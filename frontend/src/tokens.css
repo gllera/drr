@@ -1,0 +1,176 @@
+/* Design tokens — the single source of truth for SRR's visual primitives.
+   Imported first by styles.css, so every component rule resolves var()s from
+   here. Re-theming happens in THIS file: palette, fonts, the per-source color
+   ramp, radii, shadows, stacking layers, and a spacing scale. Component-level
+   rules (including dark-mode color tweaks on specific elements) stay in
+   styles.css — only primitives live here. */
+
+:root {
+   /* Palette (light) */
+   --bg: #fafaf7;
+   --surface-raised: #ffffff; /* menus / popups / dialogs — lifts off the page bg */
+   --fg: #1c1c1a;
+   --fg-2: #5e5c56; /* dimmed ink for read / secondary text — stays legible (>=4.5:1), unlike --muted */
+   --muted: #8a8780; /* metadata / chrome only — intentionally below AA for body text */
+   --faint: #d5d2cb; /* in-flow hairlines / dividers */
+   --border: #cbc7be; /* component edges (cards / menus) — a touch stronger than --faint */
+   --hover: rgba(0, 0, 0, 0.04);
+   --accent: #b35650;
+   --radius: 4px;
+   /* Split view (two-pane desktop). TWO properties, because "hidden" must not
+      cost a JS layout pass: pane.ts writes --split-pane-open-w on <html> (the
+      width the pane is SET to, never zero), and styles.css derives
+      --split-pane-w from it on <body> (the width the page RESERVES, 0 while
+      hidden). Every layout rule reads the DERIVED one. */
+   --split-pane-open-w: 380px;
+   /* The bottom toolbar's height above the safe-area inset: its 2.75rem tap
+      targets, 0.3rem of padding each side and its 1px top border (styles.css
+      .srr-toolbar). Every fixed-bottom lane that clears the bar adds
+      env(safe-area-inset-bottom) beside it; list.ts's toolbarInset() measures
+      the real bar instead, and the two must agree. */
+   --toolbar-h: calc(3.35rem + 1px);
+   --shadow: 0 1px 2px rgba(0, 0, 0, 0.04), 0 12px 28px rgba(0, 0, 0, 0.08);
+   /* modal backdrop — a FIXED dark veil, not --fg (which inverts to a pale fog in dark mode) */
+   --scrim: rgba(0, 0, 0, 0.5);
+
+   /* Fonts — system stacks only; the app ships no webfonts (no CDN font
+      dependency). --font-sans is the reading voice (prose + headings); --font-mono
+      is the "wire" voice (metadata/labels/code) that wraps the human prose. */
+   --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
+   --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+   /* Opt-in only (the reading preferences' "Serif" choice) — still a system
+      stack, so choosing it fetches nothing. Never a default voice. */
+   --font-serif: ui-serif, "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
+
+   /* The reading column and its prose. These are the DEFAULTS; reading.ts
+      overrides them inline on <html> from the reader's preferences, and every
+      rule that must line up with the column (the toolbar, the player, the
+      snackbar, the pager's preview page) reads --column-w rather than a
+      literal, so a wider column moves them together. */
+   --column-w: 680px;
+   --prose-size: 1.05rem;
+   --prose-leading: 1.65;
+   --prose-font: var(--font-sans);
+
+   /* Type scale (1.125 ratio). em multipliers in .srr-content mirror these ratios. */
+   --text-sm: 0.875rem;
+   --text-base: 1rem;
+   --text-lg: 1.125rem;
+   --text-xl: 1.25rem;
+
+   /* Stacking layers — every z-index literal references one of these. */
+   --z-sticky: 1; /* list day dividers, reader spine */
+   --z-searchbar: 5; /* pinned search bar */
+   --z-toolbar: 6; /* bottom toolbar + its upward-opening menus */
+   --z-grip: 7; /* the split pane's resize handle — over the toolbar's layer, under the picker overlay */
+   --z-overlay: 10; /* full-viewport filter-picker overlay (above toolbar, below popups) */
+   --z-popup: 1000; /* error popup / imgproxy backdrop + card */
+   --z-popup-top: 1001; /* topmost popup layer (popup accent bar) */
+
+   /* Spacing scale (used by the design panel + the design-system export; existing
+      app rules keep their rem literals — intentionally not retrofitted, a sweeping
+      diff with no payoff). Extended past --space-3 so full-screen layouts have
+      token-sized gaps to reach for. */
+   --space-1: 0.25rem;
+   --space-2: 0.5rem;
+   --space-3: 0.75rem;
+   --space-4: 1rem;
+   --space-5: 1.5rem;
+   --space-6: 2rem;
+}
+
+/* Source color system — each feed maps to a stable slot (fmt.ts srcColorIndex →
+   data-src) so the feed can be triaged by origin at a glance. A uniform OKLCH
+   ramp: every slot shares one lightness + chroma and the 8 hues spread evenly
+   (45° apart), reordered so adjacent slots never collide — color = origin,
+   derived offline from the feed id, never a fetched favicon. (Replaces the older
+   hand-tuned hex ramp, which varied chroma/lightness and read as a paintbox.)
+   Defined on [data-src] (not just .srr-row) so both the list rows AND the reader
+   article pick up their feed's color — the rail graduates into the reader's
+   masthead. Dark-mode variants (same hues, lifted) live in the dark @media block. */
+[data-src="0"] {
+   --src: oklch(0.55 0.13 25);
+}
+[data-src="1"] {
+   --src: oklch(0.55 0.13 250);
+}
+[data-src="2"] {
+   --src: oklch(0.55 0.13 160);
+}
+[data-src="3"] {
+   --src: oklch(0.55 0.13 295);
+}
+[data-src="4"] {
+   --src: oklch(0.55 0.13 70);
+}
+[data-src="5"] {
+   --src: oklch(0.55 0.13 205);
+}
+[data-src="6"] {
+   --src: oklch(0.55 0.13 340);
+}
+[data-src="7"] {
+   --src: oklch(0.55 0.13 115);
+}
+
+/* High contrast */
+@media (prefers-contrast: more) {
+   :root {
+      --fg-2: #333;
+      --muted: #555;
+      --faint: #999;
+      --border: #777;
+   }
+}
+@media screen and (prefers-contrast: more) and (prefers-color-scheme: dark) {
+   :root {
+      --fg-2: #ccc;
+      --muted: #aaa;
+      --faint: #777;
+      --border: #999;
+   }
+}
+
+/* Dark mode — token reassignments only. The per-element dark rules
+   (a {color}) stay in styles.css. Screen only, like every dark block: paper is
+   white, so a print from a dark-mode session keeps the light palette. */
+@media screen and (prefers-color-scheme: dark) {
+   :root {
+      --bg: #111110;
+      --surface-raised: #1c1c1a;
+      --fg: #ccc9c2;
+      --fg-2: #8a877f;
+      --muted: #6e6c66;
+      --faint: #2a2928;
+      --border: #383734;
+      --hover: rgba(255, 255, 255, 0.05);
+      --accent: #d4847e;
+      --shadow: 0 1px 2px rgba(0, 0, 0, 0.4), 0 12px 28px rgba(0, 0, 0, 0.55);
+      --scrim: rgba(0, 0, 0, 0.6); /* heavier over the already-dark page so the dialog still reads as lifted */
+   }
+   /* Source ramp, dark — same hues, lifted in lightness to read on the dark bg. */
+   [data-src="0"] {
+      --src: oklch(0.74 0.125 25);
+   }
+   [data-src="1"] {
+      --src: oklch(0.74 0.125 250);
+   }
+   [data-src="2"] {
+      --src: oklch(0.74 0.125 160);
+   }
+   [data-src="3"] {
+      --src: oklch(0.74 0.125 295);
+   }
+   [data-src="4"] {
+      --src: oklch(0.74 0.125 70);
+   }
+   [data-src="5"] {
+      --src: oklch(0.74 0.125 205);
+   }
+   [data-src="6"] {
+      --src: oklch(0.74 0.125 340);
+   }
+   [data-src="7"] {
+      --src: oklch(0.74 0.125 115);
+   }
+}

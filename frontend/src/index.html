@@ -1,0 +1,341 @@
+<!doctype html>
+<html lang="en">
+   <head>
+      <title>SRR</title>
+      <meta charset="utf-8" />
+      <!-- Script-injection backstop: article HTML is untrusted and lives in the
+           main DOM two sanitizers deep — even a bypass must not execute script.
+           base-uri 'none' restricts <base href> only (our <base> sets target).
+           No img-src/media-src/connect-src on purpose: the user-configured
+           image proxy + sync endpoint + arbitrary feed media make them
+           unviable. Duplicated as a real header by the reverse proxy in front
+           of a self-hosted deployment (docs/SELF-HOSTING.md); this meta is
+           the store-root shell's only layer when there is no proxy. -->
+      <meta http-equiv="Content-Security-Policy" content="script-src 'self'; object-src 'none'; base-uri 'none'" />
+      <!-- minimum-scale=1 forbids the zoomed-out-below-1 rest state phones reach
+           when any content pokes past the viewport edge — there the fixed toolbar
+           anchors to the (now smaller) layout viewport and floats above the screen
+           bottom with a blank gap below it. Zooming IN stays unrestricted. -->
+      <meta name="viewport" content="width=device-width,initial-scale=1.0,minimum-scale=1.0,viewport-fit=cover" />
+      <meta name="description" content="Static RSS reader." />
+      <!-- Document-wide referrer suppression: fmt.ts already stamps
+           referrerpolicy=no-referrer on every <img>, but <video>/<source>/<audio>
+           take no such attribute (HTML spec gap), so hotlink-protected media
+           hosts see this page's origin as Referer and refuse — video.twimg.com
+           403s any non-Twitter Referer (measured 2026-07-05). CORS flows are
+           unaffected: cors-mode requests always send Origin regardless of
+           referrer policy, and the reader issues no cross-origin non-GET
+           no-cors requests (the one case where no-referrer nulls Origin). -->
+      <meta name="referrer" content="no-referrer" />
+      <meta name="format-detection" content="telephone=no" />
+      <meta name="theme-color" content="#fafaf7" media="(prefers-color-scheme: light)" />
+      <meta name="theme-color" content="#111110" media="(prefers-color-scheme: dark)" />
+      <meta name="apple-mobile-web-app-capable" content="yes" />
+      <meta name="apple-mobile-web-app-title" content="SRR" />
+      <meta name="mobile-web-app-capable" content="yes" />
+      <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8' fill='%23f26522'><circle cx='1' cy='7' r='1'/><path d='M0 3v1a4 4 0 014 4h1A5 5 0 000 3z'/><path d='M0 0v1a7 7 0 017 7h1A8 8 0 000 0z'/></svg>" />
+      <link rel="apple-touch-icon" href="apple-touch-icon.png" />
+      <!-- use-credentials: the manifest is fetched in CORS mode without cookies by
+           default; behind a forward-auth proxy (docs/SELF-HOSTING.md) that
+           unauthenticated fetch gets 302'd cross-origin to the login → CORS
+           error. Sending creds lets the auth session cookie ride along so it
+           returns 200. -->
+      <link rel="manifest" href="manifest.webmanifest" crossorigin="use-credentials" />
+      <link rel="stylesheet" href="styles.css" />
+      <base target="_blank" />
+   </head>
+   <body>
+      <!-- srr:skeleton:start -->
+      <div class="srr-popup" role="dialog" aria-modal="true" aria-live="assertive">
+         <span class="srr-popup-text"></span>
+         <button class="srr-popup-retry srr-hidden">Retry</button>
+         <button class="srr-popup-close" aria-label="Close">&times;</button>
+      </div>
+      <!-- Image-proxy settings dialog — a true centered modal (dimmed backdrop),
+           opened from the ⋯ overflow menu. dropdown.ts injects the editable body
+           (input + Save/Disable/Cancel) into .srr-imgproxy-body on open, shows the
+           overlay, traps focus, and closes on Escape / backdrop / commit. -->
+      <div class="srr-dialog srr-imgproxy-dialog" role="dialog" aria-modal="true" aria-labelledby="srr-imgproxy-title">
+         <div class="srr-dialog-card srr-imgproxy-card">
+            <h2 class="srr-dialog-title srr-imgproxy-title" id="srr-imgproxy-title">Image proxy</h2>
+            <p class="srr-imgproxy-desc">Route article images through a proxy URL (the https:// prefix is optional) — useful for upgrading insecure images to HTTPS. Leave it empty to load images straight from the source.</p>
+            <div class="srr-imgproxy-body"></div>
+         </div>
+      </div>
+      <!-- Backup / Restore dialog — export the portable profile (seen progress,
+           saved articles, preferences) as JSON, or import a blob from another
+           device. dropdown.ts populates .srr-backup-body on open. -->
+      <div class="srr-dialog srr-backup-dialog" role="dialog" aria-modal="true" aria-labelledby="srr-backup-title">
+         <div class="srr-dialog-card srr-backup-card">
+            <h2 class="srr-dialog-title srr-backup-title" id="srr-backup-title">Backup / Restore</h2>
+            <p class="srr-backup-desc">Copy or download your reading progress, saved articles, and preferences — then paste the file on another device to restore them.</p>
+            <div class="srr-backup-body"></div>
+         </div>
+      </div>
+      <!-- Sync dialog — set the optional cross-device sync endpoint (any URL
+           answering GET/PUT of the profile JSON). Same editor shape as the
+           image-proxy dialog; dropdown.ts populates .srr-sync-body on open. -->
+      <div class="srr-dialog srr-sync-dialog" role="dialog" aria-modal="true" aria-labelledby="srr-sync-title">
+         <div class="srr-dialog-card srr-sync-card">
+            <h2 class="srr-dialog-title srr-sync-title" id="srr-sync-title">Sync</h2>
+            <p class="srr-sync-desc">Keep reading progress and saved articles in sync across devices through a URL you control — any endpoint that stores what this reader sends it (HTTP GET and PUT). Leave it empty to keep everything on this device.</p>
+            <div class="srr-sync-body"></div>
+         </div>
+      </div>
+      <!-- Feed / tag info dialog — opened by tapping a picker filter row while
+           the header Info (stats) toggle is pressed. A read-only detail card;
+           picker.ts builds the per-feed / per-tag / store body into
+           .srr-info-body on open. Same centered-modal pattern as the
+           image-proxy / backup dialogs (dimmed backdrop, focus trap, Escape /
+           backdrop close). -->
+      <div class="srr-dialog srr-info-dialog" role="dialog" aria-modal="true" aria-labelledby="srr-info-title">
+         <div class="srr-dialog-card srr-info-card">
+            <header class="srr-info-head">
+               <h2 class="srr-dialog-title srr-info-title" id="srr-info-title"></h2>
+               <button class="srr-info-close" aria-label="Close" title="Close">&times;</button>
+            </header>
+            <div class="srr-info-body"></div>
+         </div>
+      </div>
+      <main class="srr-container">
+         <div class="srr-searchbar" role="search">
+            <div class="srr-searchbar-row">
+               <span class="srr-search-icon" aria-hidden="true"></span>
+               <input type="search" class="srr-search-input" aria-label="Search article titles" placeholder="Search titles…" autocomplete="off" enterkeyhint="search" />
+               <button class="srr-search-clear" aria-label="Clear search" title="Clear search">&times;</button>
+            </div>
+            <div class="srr-search-note" role="status" hidden></div>
+         </div>
+         <article class="srr-reader" hidden>
+            <!-- The whole masthead row is the article's "open original" permalink
+                 (source · date · title) — one link, so the title's former inner <a>
+                 is unwrapped (no <a> nesting). A titleless feed hides just the <h1>
+                 and the source · date kicker stands in as the permalink; the reader
+                 empty-state hides the whole row. app.ts sets/removes its href. -->
+            <a class="srr-title-row" rel="noreferrer">
+               <div class="srr-kicker">
+                  <span class="srr-source"></span>
+                  <!-- Desk/section the dispatch is filed under (the feed's tag), a
+                       wire slug after the source name. Empty (hidden) when untagged. -->
+                  <span class="srr-desk"></span>
+                  <time class="srr-date"></time>
+               </div>
+               <h1 class="srr-title" tabindex="-1" dir="auto"></h1>
+            </a>
+            <div class="srr-content"></div>
+         </article>
+         <div class="srr-list" id="srr-list" aria-label="Article list" hidden></div>
+         <!-- The column rule: the split pane's resize handle, and the round's one
+              new visual. A hairline between the list and the article that
+              thickens into the accent under the cursor. pane.ts stamps its ARIA
+              (role=separator + aria-value*) and owns the drag; it is empty here
+              so a narrow viewport renders nothing at all. It stops at the
+              toolbar's top edge, so the rail below reads as continuous and the
+              two never contend for a layer. -->
+         <div class="srr-pane-grip"></div>
+         <!-- Filter picker overlay (ephemeral; not hash-routed). Opened by the
+              toolbar's filter button (.srr-filter, both surfaces); a fixed
+              full-viewport panel with its own scroll, so the list keeps its scroll
+              position untouched underneath. picker.ts renders the [ALL] / ★ Saved
+              scope-chip pair and the feed / tag rows (tag groups, feeds — chips,
+              health tints, inline ×N unread counts) into .srr-picker-filter;
+              picking one closes the overlay and
+              re-filters the list — unless the header Info (stats) toggle is
+              pressed, in which case a tap opens the row's detail card instead.
+              The settings that used to share this surface live on the
+              now-viewing readout's anchored menu (app.ts openSettingsMenu). -->
+         <section class="srr-picker" aria-label="Feeds" hidden>
+            <header class="srr-picker-head">
+               <button class="srr-picker-close" aria-label="Close" title="Close">
+                  <svg class="srr-dismiss-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9.5l6 6 6-6" /></svg>
+               </button>
+               <h2 class="srr-picker-title">Feeds</h2>
+               <!-- The favorites-mode toggle (RDR9): while pressed, tapping a FEED row
+                    marks/unmarks it instead of filtering, and the marked feeds ride a
+                    "★ Favorites" lane above the tag groups. A third row mode rather
+                    than a per-row star: it costs one control instead of one per row,
+                    and it is the same idiom that replaced the per-row ⓘ buttons. -->
+               <button class="srr-picker-fav" aria-pressed="false" aria-label="Mark favorites" title="Mark favorites">
+                  <span class="srr-picker-fav-icon" aria-hidden="true">&#9733;</span>
+               </button>
+               <!-- The stats-mode toggle: while pressed, tapping a filter row opens
+                    its detail card (the info dialog) instead of filtering.
+                    picker.ts owns the state and resets it on every open. -->
+               <button class="srr-picker-info" aria-pressed="false" aria-label="Show feed details" title="Show feed details">
+                  <svg class="srr-picker-info-icon" viewBox="0 0 24 24" aria-hidden="true">
+                     <circle cx="12" cy="12" r="8.6" />
+                     <path d="M12 11v5" />
+                     <path d="M12 7.6h.01" />
+                  </svg>
+               </button>
+               <!-- The unread-only view toggle (was in the settings menu). aria-pressed
+                    tracks the mode — pressed = read articles shown; picker.ts syncs it. -->
+               <button class="srr-picker-showread" aria-pressed="false" title="Show read articles">Show read</button>
+               <!-- Type-to-filter (RDR9). Wraps onto its own header line, so it sticks
+                    with the header inside the overlay's scroll. picker.ts narrows the
+                    ALREADY-RENDERED rows by folded substring (a visibility pass, never
+                    a rebuild — the async unread badges filling in behind it survive). -->
+               <div class="srr-picker-search">
+                  <span class="srr-search-icon" aria-hidden="true"></span>
+                  <input type="search" class="srr-picker-search-input" aria-label="Filter feeds and tags" placeholder="Filter feeds…" autocomplete="off" enterkeyhint="done" />
+                  <button class="srr-picker-search-clear" aria-label="Clear filter" title="Clear filter" hidden>&times;</button>
+               </div>
+            </header>
+            <div class="srr-picker-filter" aria-label="Filter"></div>
+         </section>
+         <!-- The bottom bar, in two SEGMENTS — one per pane. Split view parks
+              .srr-tb-pane exactly over the list pane and .srr-tb-reader over
+              the reading column, so a control sits above the surface it acts
+              on: the now-viewing readout and the filter funnel govern the
+              LIST, and pinned over the article instead they were ~700px from
+              the pane they steer. The readout is a button — tapping it opens
+              the anchored settings menu; the filter button opens the filter
+              picker overlay; the open-article button jumps to the article you
+              were reading (the tap counterpart of the reader's back button);
+              the reader's next pill doubles as the frontier-menu anchor
+              (right-click / long-press).
+              Below the split breakpoint the two wrappers are display:contents
+              (styles.css), so every button is a direct grid item of the bar
+              again and the phone templates place exactly the elements they
+              always did. That retires the DOM-interleaving trick this bar used
+              to encode — the phone reader bar now NAMES its columns, because
+              one filter button shared by both surfaces cannot be ordered
+              correctly for both by document order alone. The other surface's
+              controls are display:none per the view rules in styles.css. -->
+         <nav class="srr-toolbar" aria-label="Article navigation">
+            <span class="srr-tb-pane">
+               <!-- Split-view only: collapse / restore the list pane. aria-expanded
+                    (not aria-pressed) because it discloses a region, and
+                    aria-controls names it. The attributes here are the OPEN
+                    state's; pane.ts owns the click and keeps all three in step
+                    from that point on, including the states no press produces
+                    (a drag collapse, a restore from storage). -->
+               <button class="srr-pane-toggle" aria-expanded="true" aria-controls="srr-list" aria-keyshortcuts="l" aria-label="Hide list" title="Hide list (L)">
+                  <span class="srr-pane-toggle-icon" aria-hidden="true"></span>
+               </button>
+               <button class="srr-open-reader" aria-label="Open the current article" title="Article">
+                  <span class="srr-open-reader-icon" aria-hidden="true"></span>
+               </button>
+               <button class="srr-feed" aria-haspopup="menu" aria-label="Settings" title="Settings">
+                  <span class="srr-feed-name"></span>
+                  <!-- The visible "more" mark: the readout names the lane AND opens
+                       the settings menu, and without this nothing on screen said
+                       the second part. Drawn in CSS, so it inherits the readout's
+                       color (its source tint included). -->
+                  <span class="srr-feed-more" aria-hidden="true"></span>
+               </button>
+               <button class="srr-filter" aria-haspopup="dialog" aria-label="Filter by feed or tag" title="Filter by feed or tag">
+                  <svg class="srr-filter-icon" viewBox="0 0 24 24" aria-hidden="true">
+                     <path d="M3.5 5h17l-6.6 7.6v5.1l-3.8 2v-7.1z" />
+                  </svg>
+               </button>
+            </span>
+            <span class="srr-tb-reader">
+               <button class="srr-back" aria-label="Back to list" title="Back to list">
+                  <span class="srr-back-icon" aria-hidden="true"></span>
+                  <!-- Active-filter breadcrumb: names the filtered list this button
+                       returns to (#tag / feed name / ★ Saved). Empty (hidden) when
+                       reading the full unfiltered wire. aria-hidden: the button's
+                       aria-label carries the filter for AT (app.ts). -->
+                  <span class="srr-back-label" aria-hidden="true"></span>
+               </button>
+               <button class="srr-prev" disabled aria-label="Previous article" aria-keyshortcuts="ArrowLeft a" title="Previous article (←/A)">
+                  <span class="srr-prev-icon" aria-hidden="true"></span>
+               </button>
+               <button class="srr-next" disabled aria-label="Next article" aria-keyshortcuts="ArrowRight d" title="Next article (→/D)">
+                  <span class="srr-next-count" aria-hidden="true"></span>
+                  <span class="srr-next-icon" aria-hidden="true"></span>
+               </button>
+               <button class="srr-save" aria-label="Save article" aria-keyshortcuts="b" aria-pressed="false" title="Save article (B)" disabled>
+                  <svg class="srr-save-icon" viewBox="0 0 24 24" aria-hidden="true">
+                     <path d="M12 3.4l2.6 5.3 5.8.8-4.2 4.1 1 5.8-5.2-2.7-5.2 2.7 1-5.8-4.2-4.1 5.8-.8z" />
+                  </svg>
+               </button>
+            </span>
+         </nav>
+         <!-- Podcast mini-player (player.ts) — the transport for whatever is
+              playing right now, a sibling of the toolbar it stacks on top of.
+              The bar owns NO media element of its own: the article's live
+              <audio>/<video> is MOVED in here — one atomic appendChild, which
+              the HTML spec's "removed from a Document" pause steps let through
+              — before reader.ts's replaceChildren destroys the content that
+              held it, and moved back into its slot when you return to the
+              owning article. That relocation is why prev/next and
+              back-to-list stop killing playback: same node, same buffer, no
+              second element, no currentTime handoff, no re-buffer gap; video
+              rides the identical path, CSS-constrained to a compact frame.
+              Relocation is about SURVIVAL; this bar is about CONTROL, so it
+              shows whenever media is active and you cannot see it — its
+              article isn't rendered, or is rendered but scrolled away — which
+              is what makes the transport follow you down the show notes
+              instead of the element leaping out of the prose as you scroll.
+              data-kind ("audio"/"video") selects the media-host treatment and
+              data-src carries the feed's source color, the same ramp the list
+              rails and the reader masthead wear. -->
+         <div class="srr-player" role="region" aria-label="Player" tabindex="-1" hidden>
+            <div class="srr-player-head">
+               <button class="srr-player-close" aria-label="Hide player" title="Hide player">
+                  <svg class="srr-dismiss-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9.5l6 6 6-6" /></svg>
+               </button>
+               <button class="srr-player-rate" aria-label="Playback speed">1×</button>
+            </div>
+            <div class="srr-player-now">
+               <div class="srr-player-media"></div>
+               <button class="srr-player-expand" aria-label="Watch full screen" title="Watch full screen">
+                  <svg class="srr-player-expand-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" /></svg>
+               </button>
+               <div class="srr-player-cover" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span></div>
+               <button class="srr-player-title" aria-label="Go to this article">
+                  <span class="srr-player-source"></span>
+                  <span class="srr-player-name"></span>
+               </button>
+            </div>
+            <div class="srr-player-body">
+               <div class="srr-player-seek" role="slider" tabindex="0" aria-label="Seek" aria-valuemin="0" aria-valuemax="0" aria-valuenow="0">
+                  <div class="srr-player-seek-fill"></div>
+               </div>
+               <div class="srr-player-times"><span class="srr-player-time"></span><span class="srr-player-duration"></span></div>
+            </div>
+            <div class="srr-player-controls">
+               <button class="srr-player-prev" aria-label="Previous in playlist" hidden>«</button>
+               <button class="srr-player-back" aria-label="Back 10 seconds">−10</button>
+               <button class="srr-player-toggle" aria-label="Play" aria-pressed="false"></button>
+               <button class="srr-player-fwd" aria-label="Forward 10 seconds">+10</button>
+               <button class="srr-player-next" aria-label="Play next in playlist" hidden>»</button>
+            </div>
+            <section class="srr-player-upnext" aria-labelledby="srr-player-upnext-head">
+               <h2 class="srr-player-upnext-head" id="srr-player-upnext-head">Playlist <span class="srr-player-count"></span></h2>
+               <div class="srr-player-list" role="list" aria-labelledby="srr-player-upnext-head"></div>
+               <p class="srr-player-empty">Nothing queued. Tap + beside an episode to add it.</p>
+            </section>
+         </div>
+         <!-- The player dock (player/view.ts): a floating corner circle over the
+              toolbar, at the reading column's right edge, shown while there is
+              an episode or a queue and the player view is closed. Tap opens the
+              view; a long-press, right-click or Shift+F10 plays / pauses. The
+              ring is the episode's progress, in its feed's colour; the level
+              bars move while it plays. The lane is a pointer-transparent strip
+              positioned like the snackbar, so the circle rides the column in
+              every layout (split view included). -->
+         <div class="srr-player-dock-lane">
+            <button class="srr-player-dock" aria-label="Open the player" aria-expanded="false" title="Open the player — hold to play or pause" hidden>
+               <span class="srr-player-eq" aria-hidden="true"><span></span><span></span><span></span></span>
+            </button>
+         </div>
+         <div class="srr-pin-progress" hidden></div>
+         <!-- Transient snackbar: a report of something that already happened,
+              with at most one way to answer it (Undo a frontier jump, reload
+              after a worker update). Deliberately NOT the .srr-popup dialog —
+              that one is modal and takes focus, which is right for an error you
+              must acknowledge and wrong for a notice you may ignore. role=status
+              announces it once without stealing the reading position. -->
+         <div class="srr-snackbar" role="status" hidden>
+            <span class="srr-snackbar-text"></span>
+            <button class="srr-snackbar-action srr-hidden"></button>
+         </div>
+      </main>
+      <!-- srr:skeleton:end -->
+      <noscript><p style="text-align: center; margin: 2rem">JavaScript is required to load feeds.</p></noscript>
+      <script src="js/app.ts" type="module"></script>
+   </body>
+</html>

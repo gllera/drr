@@ -1,0 +1,74 @@
+name: Release
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*.*.*"
+
+permissions:
+  contents: write
+
+# Serialize releases so overlapping tag pushes don't race to publish.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  # Gate every release artifact on a green `make verify` (lint + format + tests +
+  # build + the boot smoke + the e2e contract layer). Without this, a tag push
+  # publishes binaries and the reader bundle without the build ever passing its
+  # own gates — exactly how a frontend that fails its tests (or a bundle that
+  # doesn't boot) could reach production.
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+    - uses: actions/checkout@v6
+    - uses: ./.github/actions/setup-toolchain
+    - run: make verify
+
+  # The browser e2e layer is NOT part of `make verify` (see the Makefile), and
+  # ci.yml has no `tags:` trigger — so without this job a tag push publishes the
+  # reader bundle with the browser layer red or never run. Mirrors ci.yml's
+  # `browser` job.
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+    - uses: actions/checkout@v6
+    # Needs Go (test-browser builds the srr binary) but never lints.
+    - uses: ./.github/actions/setup-toolchain
+      with:
+        lint: "false"
+        puppeteer: "true"
+    - run: make test-browser
+
+  release:
+    if: github.event_name == 'push'
+    needs: [verify, browser]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      VERSION: ${{ github.ref_name }}
+    steps:
+    - uses: actions/checkout@v6
+    # `verify` (a `needs:` above) already ran the backend gate on this commit,
+    # so the job runs the ungated cross-compile and needs no golangci-lint.
+    - uses: ./.github/actions/setup-toolchain
+      with:
+        lint: "false"
+    - run: make release-bins
+    # Bundle the built SPA as a flat tarball (entries are index.html, hashed
+    # assets — no leading dir) so `srr frontend update` can install it into a
+    # store root. Built with NO cdn-url (deliberately no SRR_CONFIG_INLINE here),
+    # so resolve-cdn-url.js falls back to "." — the shell fetches packs relative
+    # to its own index.html and is origin-portable: it renders from whatever
+    # store root it's installed into.
+    - run: make build-fe
+    - run: tar czf srrf.tar.gz -C dist/srrf .
+    - uses: softprops/action-gh-release@v3
+      with:
+        files: |
+          dist/srr-*
+          srrf.tar.gz

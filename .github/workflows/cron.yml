@@ -1,0 +1,22 @@
+name: Cron
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: ci
+    steps:
+    - name: Fetch
+      env:
+        GH_TOKEN: ${{ github.token }}
+        SRR_CONFIG_INLINE: ${{ secrets.SRR_CONFIG_INLINE }}
+      run: |
+        gh release download --repo ${{ github.repository }} --pattern srr-linux-amd64 --output srr
+        chmod +x srr
+        ./srr fetch -d
