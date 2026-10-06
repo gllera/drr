@@ -2,53 +2,57 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
-	"maps"
-	"slices"
+	"io/fs"
 	"strings"
 
+	"drr/engine"
 	"drr/mod"
 )
 
-// `srr watch` — the keyword-watchlist verbs (finding FMT5, watch.go).
+// `drr watch` — the keyword-watchlist verbs (spec §3.4 "Watch rules").
 //
-// Shaped exactly like `srr recipe` and `srr syndicate`: ls / show / set (upsert,
-// full replace) / rm, every mutation a single locked withDB + Commit. That is
-// not cosmetic — it is what makes the rule and its coverage floor become
-// durable by ONE root flip, so a rule can never exist without the manifest
-// saying where its lane starts.
+// Shaped like `drr recipe`: ls / show / set (upsert, full replace) / rm, every
+// mutation a single write scope + Commit. Rules apply forward only: a rule's
+// lane starts where it was declared (its `since`), and nothing backfills.
 type WatchGroup struct {
-	Ls   WatchLsCmd   `cmd:"" help:"List the keyword watch rules and where each lane starts."`
+	Ls   WatchLsCmd   `cmd:"" help:"List the keyword watch rules and when each lane starts."`
 	Show WatchShowCmd `cmd:"" help:"Print one watch rule."`
-	Set  WatchSetCmd  `cmd:"" help:"Add or replace a watch rule (its lane starts at the store's current article count)."`
+	Set  WatchSetCmd  `cmd:"" help:"Add or replace a watch rule (its lane starts now; nothing is backfilled)."`
 	Rm   WatchRmCmd   `cmd:"" help:"Remove a watch rule."`
 }
 
-// watchView is the flat record ls/show print: the operator's spec plus the
-// server-owned coverage floor (read-only — `from` is stamped by set and never
-// applied back).
+// watchView is the flat record ls/show print (D26): the operator's spec plus
+// the server-owned start of the rule's lane (read-only — `since` is stamped by
+// set and never applied back).
 type watchView struct {
 	Name  string `json:"name" yaml:"name"`
 	Match string `json:"match" yaml:"match"`
-	From  int    `json:"from" yaml:"from"`
+	Since int64  `json:"since" yaml:"since"`
 }
 
-func watchViews(c *DBCore) []watchView {
-	out := make([]watchView, 0, len(c.Watch))
-	for _, name := range slices.Sorted(maps.Keys(c.Watch)) {
-		out = append(out, watchView{Name: name, Match: c.Watch[name], From: c.WatchFrom[name]})
-	}
-	return out
+func viewOfWatch(r engine.WatchRule) watchView {
+	return watchView{Name: r.Name, Match: r.Spec, Since: r.Since}
 }
 
-// WatchLsCmd prints every rule. Same -f contract as `feed ls` / `recipe ls`.
+// WatchLsCmd prints every rule, sorted by name. Same -f contract as `feed ls`
+// / `recipe ls`.
 type WatchLsCmd struct {
 	formatFlag
 }
 
 func (o *WatchLsCmd) Run() error {
-	return withDB(false, func(_ context.Context, db *DB) error {
-		return printFormatted(o.Format, watchViews(&db.core))
+	return withDB(false, func(ctx context.Context, db *DB) error {
+		rules, err := db.WatchRules(ctx)
+		if err != nil {
+			return err
+		}
+		out := make([]watchView, 0, len(rules))
+		for _, r := range rules {
+			out = append(out, viewOfWatch(r))
+		}
+		return printFormatted(o.Format, out)
 	})
 }
 
@@ -59,12 +63,17 @@ type WatchShowCmd struct {
 }
 
 func (o *WatchShowCmd) Run() error {
-	return withDB(false, func(_ context.Context, db *DB) error {
-		spec, ok := db.core.Watch[o.Name]
-		if !ok {
-			return fmt.Errorf("watch rule %q not found", o.Name)
+	return withDB(false, func(ctx context.Context, db *DB) error {
+		rules, err := db.WatchRules(ctx)
+		if err != nil {
+			return err
 		}
-		return printFormatted(o.Format, watchView{Name: o.Name, Match: spec, From: db.core.WatchFrom[o.Name]})
+		for _, r := range rules {
+			if r.Name == o.Name {
+				return printFormatted(o.Format, viewOfWatch(r))
+			}
+		}
+		return fmt.Errorf("watch rule %q not found", o.Name)
 	})
 }
 
@@ -72,8 +81,8 @@ func (o *WatchShowCmd) Run() error {
 // positional arguments joined with spaces, so both of these work and mean the
 // same thing:
 //
-//	srr watch set cve 'title=/CVE-\d{4}/i' lang=en
-//	srr watch set cve "title=/CVE-\d{4}/i lang=en"
+//	drr watch set cve 'title=/CVE-\d{4}/i' lang=en
+//	drr watch set cve "title=/CVE-\d{4}/i lang=en"
 type WatchSetCmd struct {
 	Name  string   `arg:"" help:"Watch rule name (also the reader's lane label)."`
 	Match []string `arg:"" optional:"" help:"Match conditions, #filter syntax: title=/re/[i] content=/re/[i] any=/re/[i] lang=en,es min_words=N. All must hold."`
@@ -85,11 +94,10 @@ func (o *WatchSetCmd) Run() error {
 	})
 }
 
-// validateWatchRule is what a rule must satisfy before it may be stored: a name
-// the object grammar accepts, and a spec mod.ParseMatch can compile. Both entry
-// points check it — `srr watch set` and `srr store import` — and the import path
-// is the one that writes straight into config.gz, where an uncompilable spec
-// would warn on every fetch cycle from then on instead of failing the command.
+// validateWatchRule is what a rule must satisfy before it may be stored: a
+// legible name and a spec mod.ParseMatch can compile. Both entry points check
+// it — `drr watch set` and `drr store import` — so an uncompilable spec fails
+// the command instead of warning on every fetch cycle from then on.
 func validateWatchRule(name, spec string) error {
 	if err := validateWatchName(name); err != nil {
 		return err
@@ -100,31 +108,22 @@ func validateWatchRule(name, spec string) error {
 	return nil
 }
 
-// setWatchRule validates and upserts, then commits. The whole point of doing it
-// under the store lock — rather than as a config-only edit like `srr store dedup` —
-// is the coverage stamp: WatchFrom rides the MANIFEST, so the rule and the
-// statement of where its lane begins become durable together.
-//
-// An unchanged spec is a NO-OP, deliberately: re-running the same command must
-// not restart the lane. A CHANGED spec DOES restart it — the old bits describe
-// a predicate that no longer exists, and re-stamping the floor is how the store
-// says so out loud instead of quietly serving them as if they meant the new
-// rule. Older objects keep their now-meaningless planes; nothing reads below
-// the floor, and §7's sweep reclaims them as the regions get rewritten.
+// setWatchRule validates and upserts, then commits. An unchanged spec is a
+// NO-OP, deliberately: re-running the same command must not restart the lane.
+// A CHANGED spec restarts it (its `since` moves to now), because hits counted
+// under a predicate that no longer exists mean nothing under the new one.
 func setWatchRule(ctx context.Context, db *DB, name, spec string) error {
 	if err := validateWatchRule(name, spec); err != nil {
 		return err
 	}
-	if !stampWatchRule(&db.core, name, spec) {
-		return nil
+	changed, err := db.SetWatchRule(ctx, name, spec)
+	if err != nil || !changed {
+		return err
 	}
 	return db.Commit(ctx)
 }
 
-// WatchRmCmd removes a rule. Its lane disappears from the roster immediately;
-// the bits already published stay in their immutable objects until the regions
-// holding them are rewritten or the GC window slides past, and nothing names
-// the rule so nothing reads them.
+// WatchRmCmd removes a rule and its lane.
 type WatchRmCmd struct {
 	Name string `arg:"" help:"Watch rule name to remove."`
 }
@@ -135,20 +134,33 @@ func (o *WatchRmCmd) Run() error {
 	})
 }
 
+// removeWatchRule deletes one rule and commits; an unknown name is a plain
+// error (exit 1), as it always was.
 func removeWatchRule(ctx context.Context, db *DB, name string) error {
-	c := &db.core
-	if _, ok := c.Watch[name]; !ok {
-		return fmt.Errorf("watch rule %q not found", name)
-	}
-	delete(c.Watch, name)
-	delete(c.WatchFrom, name)
-	// Removing the LAST rule returns the store to having none at all, in the
-	// same commit rather than at the next fetch cycle: the roster, the coverage
-	// and the series row go together (resetWatch), and §7 reclaims the bitmap
-	// objects because nothing names them any more.
-	if len(c.Watch) == 0 {
-		c.Watch = nil
-		db.resetWatch()
+	if err := db.DeleteWatchRule(ctx, name); err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("watch rule %q not found", name)
+		}
+		return err
 	}
 	return db.Commit(ctx)
+}
+
+// validateWatchName bounds a rule name. It is reader-displayed (the lane
+// label) and operator-typed, so keep it legible and quoting-free. Spelled out
+// rather than as a character class because the error should say which rule was
+// rejected and why.
+func validateWatchName(name string) error {
+	switch {
+	case name == "":
+		return fmt.Errorf("watch rule name is required")
+	case len(name) > 64:
+		return fmt.Errorf("watch rule name %q is longer than 64 bytes", name)
+	}
+	for _, r := range name {
+		if r <= ' ' || r == '"' || r == 0x7f {
+			return fmt.Errorf("watch rule name %q must not contain whitespace, quotes or control characters", name)
+		}
+	}
+	return nil
 }

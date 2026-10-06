@@ -133,7 +133,7 @@ func (p *fetchProgress) feedDone(failed bool, newArticles int) {
 }
 
 // setSaving flips the line's verb once the feed fan-out is done and the cycle
-// moves on to writing packs/summaries (zopfli finalization can take a while).
+// moves on to its write phase (the pack writes and the COMMIT).
 func (p *fetchProgress) setSaving() {
 	p.saving.Store(true)
 	status.Set(p.line())

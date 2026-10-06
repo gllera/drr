@@ -180,7 +180,7 @@ func TestExitCodeForClassifiesFailures(t *testing.T) {
 	}{
 		{"lock contention", fmt.Errorf("create lock file: %w", os.ErrExist), exitLocked},
 		{"validation", fmt.Errorf("3 issue(s) found: %w", errValidation), exitValidation},
-		{"store missing", fmt.Errorf("fetch db.gz: %w", fs.ErrNotExist), exitStoreIO},
+		{"store missing", fmt.Errorf("open drr.db: %w", fs.ErrNotExist), exitStoreIO},
 		{"store permission", fmt.Errorf("open store: %w", fs.ErrPermission), exitStoreIO},
 		{"anything else", errors.New("bad recipe reference"), exitGeneric},
 	}

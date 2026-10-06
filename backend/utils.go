@@ -1,9 +1,18 @@
 package main
 
 import (
+	"bytes"
+	"compress/gzip"
+	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
+	"io/fs"
 	"reflect"
 	"strings"
+
+	"drr/store"
 )
 
 func toKebab(s string) string {
@@ -29,9 +38,9 @@ func fieldName(f reflect.StructField) string {
 	return toKebab(f.Name)
 }
 
-// maskSecret renders a `secret:"true"`-tagged field's value so `srr config` never
-// prints credentials (S3 secret key / session token, SFTP password) in cleartext:
-// a fixed placeholder when set, empty when unset.
+// maskSecret renders a `secret:"true"`-tagged field's value so `drr config`
+// never prints credentials in cleartext: a fixed placeholder when set, empty
+// when unset.
 func maskSecret(v any) any {
 	switch t := v.(type) {
 	case string:
@@ -46,11 +55,11 @@ func maskSecret(v any) any {
 	return "********"
 }
 
-// printFieldNamed prints the single field displayed as name ("region",
-// "cache-dir"), reporting whether it was found. Note it does NOT mask
+// printFieldNamed prints the single field displayed as name ("cache-dir"),
+// reporting whether it was found. Note it does NOT mask
 // secret-tagged values the way printFields does: the listing masks because it
-// prints everything, whereas both callers here print exactly the one field the
-// operator named.
+// prints everything, whereas its caller (`drr config KEY`) prints exactly the
+// one field the operator named.
 func printFieldNamed(v reflect.Value, name string) bool {
 	t := v.Type()
 	for i := range t.NumField() {
@@ -90,4 +99,43 @@ func toSet(keys []string) map[string]bool {
 		s[k] = true
 	}
 	return s
+}
+
+func jsonEncode(v any) ([]byte, error) {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(v); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
+}
+
+// getOptional reads key, returning (nil, nil) when the store genuinely does
+// not have it. For the objects whose ABSENCE IS A LEGAL STATE — no root yet on
+// a fresh store, no config sidecar, no lock marker, an empty inbox slot.
+//
+// This is NOT the retired Get(ignoreMissing) flag wearing a hat. That flag
+// lived inside the backends, so each of four implementations decided for itself
+// what counted as absence and answered (nil, nil) — a shape in which a timeout
+// and a 404 are the same value and no caller can tell them apart. Absence is
+// now one fact the backend states truthfully (fs.ErrNotExist) and exactly one
+// place converts it to a nil reader; every other error still propagates.
+// Callers wanting the fact rather than the reader ask errors.Is directly.
+func getOptional(ctx context.Context, b store.Backend, key string) (io.ReadCloser, error) {
+	rc, err := b.Get(ctx, key)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	return rc, err
+}
+
+// gunzip decompresses a gzip stream into a single byte slice.
+func gunzip(r io.Reader) ([]byte, error) {
+	gz, err := gzip.NewReader(r)
+	if err != nil {
+		return nil, err
+	}
+	defer gz.Close()
+	return io.ReadAll(gz)
 }

@@ -34,8 +34,8 @@ func (f *fakeWriteCloser) Close() error {
 }
 
 // TestLocalPutReturnsCloseError asserts that Local.Put propagates a close-time
-// flush error.  The test uses the localOpenFile var-seam (same pattern as
-// finalGzip in db_pack.go) to inject a WriteCloser whose Close fails.
+// flush error. The test uses the localOpenFile var-seam to inject a
+// WriteCloser whose Close fails.
 func TestLocalPutReturnsCloseError(t *testing.T) {
 	var fwc fakeWriteCloser
 

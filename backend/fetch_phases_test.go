@@ -1,30 +1,35 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
+	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"drr/engine"
 )
 
-// The FET5 contract: a fetch cycle holds `.locked` only for its short write
-// phase, never across the network fan-out. These tests drive the real runFetch
-// against a live httptest feed and observe the lock from the outside.
+// The fetch cycle's shape (spec §2.3, §2.4): the store is written only by the
+// short write phase, never across the network fan-out, and the write phase
+// folds the fan-out's results back through applyFetched's guards. These tests
+// observe the store only through the seams (step-2 design §5.5) and call
+// applyFetched inside a write scope.
 
 // TestFetchFanOutHoldsNoStoreLock pins the lock-free fan-out: the feed server
-// checks for the store's `.locked` marker while it is being fetched — the one
-// moment the pre-FET5 cycle was guaranteed to hold it.
+// checks whether any writer holds the store while it is being fetched — the
+// one moment a pre-FET5 cycle was guaranteed to hold it.
 func TestFetchFanOutHoldsNoStoreLock(t *testing.T) {
-	db, _, dir := setupTestDB(t)
+	db, _, _ := setupTestDB(t)
 	allowLoopback(t)
 
 	var lockedDuringFetch atomic.Bool
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		if _, err := os.Stat(filepath.Join(dir, dbLockKey)); err == nil {
+		if storeLockHeld(t) {
 			lockedDuringFetch.Store(true)
 		}
 		w.Header().Set("Content-Type", "application/rss+xml")
@@ -37,14 +42,11 @@ func TestFetchFanOutHoldsNoStoreLock(t *testing.T) {
 		t.Fatalf("fetchLoop: %v", err)
 	}
 	if lockedDuringFetch.Load() {
-		t.Fatal(".locked was held during the network fan-out; want a lock-free fetch phase")
+		t.Fatal("the store was write-locked during the network fan-out; want a lock-free fan-out")
 	}
-	withDB(false, func(_ context.Context, d *DB) error {
-		if d.core.TotalArticles != 1 {
-			t.Fatalf("TotalArticles = %d, want 1", d.core.TotalArticles)
-		}
-		return nil
-	})
+	if n := articleTotal(t); n != 1 {
+		t.Fatalf("articleTotal = %d, want 1", n)
+	}
 }
 
 // snapFeed builds the detached snapshot double of live that the fan-out would
@@ -53,17 +55,38 @@ func snapFeed(live *Feed) (*Feed, fetchedFeed) {
 	snap := &Feed{Title: live.Title, URL: live.URL}
 	snap.id = live.id
 	return snap, fetchedFeed{
-		feed:            snap,
-		priorURL:        live.URL,
-		priorState:      fetchState(live),
-		priorAssetBytes: live.AssetBytes,
+		feed:       snap,
+		priorURL:   live.URL,
+		priorState: fetchState(live),
 	}
 }
 
-// TestApplyFetchedFoldsResultsOntoFreshFeeds is the happy path of the locked
-// write phase: the snapshot's fetch state lands on the freshly-loaded feed, its
-// items are repointed at that feed, its dedup stamps enter the pool, and its
-// asset-bytes delta is charged.
+// applyIn runs applyFetched in a write scope, lets mutate move the live feeds
+// first (the concurrent writer a guard exists for), and commits what it
+// applied. It returns the applied records.
+func applyIn(t *testing.T, mutate func(db *DB), recs ...fetchedFeed) []appliedFeed {
+	t.Helper()
+	var applied []appliedFeed
+	if err := withDB(true, func(ctx context.Context, db *DB) error {
+		if mutate != nil {
+			mutate(db)
+		}
+		a, _, err := db.applyFetched(recs, nil)
+		if err != nil {
+			return err
+		}
+		applied = a
+		return db.Commit(ctx)
+	}); err != nil {
+		t.Fatalf("applyFetched: %v", err)
+	}
+	return applied
+}
+
+// TestApplyFetchedFoldsResultsOntoFreshFeeds is the happy path of the write
+// phase: the snapshot's fetch state lands on the freshly-loaded feed, its items
+// are repointed at that feed, and its dedup stamps come back for the write
+// phase to record.
 func TestApplyFetchedFoldsResultsOntoFreshFeeds(t *testing.T) {
 	db, _, _ := setupTestDB(t)
 	live := &Feed{Title: "A", URL: "http://x/feed"}
@@ -74,24 +97,25 @@ func TestApplyFetchedFoldsResultsOntoFreshFeeds(t *testing.T) {
 	snap.ETag = "e2"
 	snap.LastOK = 111
 	snap.LastNew = 111
-	snap.AssetBytes = 40
 	snap.newItems = []*Item{{Feed: snap, Title: "n1", Published: 5}}
 	snap.seenStamps = []uint32{7}
 
-	items := db.applyFetched([]fetchedFeed{rec}, 19000)
+	applied := applyIn(t, nil, rec)
 
-	if len(items) != 1 || items[0].Feed != live {
-		t.Fatalf("items = %v, want the snapshot's item repointed at the live feed", items)
+	if len(applied) != 1 || applied[0].feed.id != live.id {
+		t.Fatalf("applied = %+v, want the one record on feed %d", applied, live.id)
 	}
-	if live.Watermark != 99 || live.ETag != "e2" || live.LastOK != 111 || live.LastNew != 111 {
+	a := applied[0]
+	if len(a.items) != 1 || a.items[0].Feed != a.feed {
+		t.Fatalf("items = %v, want the snapshot's item repointed at the live feed", a.items)
+	}
+	if !slices.Equal(a.stamps, []uint32{7}) {
+		t.Fatalf("stamps = %v, want [7]", a.stamps)
+	}
+	got := reopenDB(t).Feeds()[live.id]
+	if got.Watermark != 99 || got.ETag != "e2" || got.LastOK != 111 || got.LastNew != 111 {
 		t.Fatalf("fetch state not adopted: wm=%d etag=%q last_ok=%d last_new=%d",
-			live.Watermark, live.ETag, live.LastOK, live.LastNew)
-	}
-	if live.AssetBytes != 40 {
-		t.Fatalf("AssetBytes = %d, want the fan-out's upload delta 40", live.AssetBytes)
-	}
-	if !db.seen.has(live.id, 7) {
-		t.Fatal("seen stamp not merged into the pool")
+			got.Watermark, got.ETag, got.LastOK, got.LastNew)
 	}
 }
 
@@ -107,20 +131,17 @@ func TestApplyFetchedPersistsDiscoveryRepoint(t *testing.T) {
 	snap.URL = "http://x/feed" // discovery repoint during the fan-out
 	snap.newItems = []*Item{{Feed: snap, Title: "n1"}}
 
-	items := db.applyFetched([]fetchedFeed{rec}, 19000)
-
-	if len(items) != 1 {
-		t.Fatalf("items = %v, want the repointed feed's item applied", items)
+	if applied := applyIn(t, nil, rec); len(applied) != 1 || len(applied[0].items) != 1 {
+		t.Fatalf("applied = %+v, want the repointed feed's item applied", applied)
 	}
-	if live.URL != "http://x/feed" {
-		t.Fatalf("URL = %q, want the discovery repoint persisted", live.URL)
+	if got := reopenDB(t).Feeds()[live.id].URL; got != "http://x/feed" {
+		t.Fatalf("URL = %q, want the discovery repoint persisted", got)
 	}
 }
 
 // TestApplyFetchedDiscardsURLRepoint: the operator repointed the feed while the
-// fan-out ran — the results describe a different source and must be discarded,
-// leaving the live feed untouched EXCEPT for its asset-bytes charge, which is
-// not discardable (see TestApplyFetchedChargesAssetBytesOnDiscard).
+// fan-out ran — the results describe a different source and are discarded,
+// leaving the live feed untouched.
 func TestApplyFetchedDiscardsURLRepoint(t *testing.T) {
 	db, _, _ := setupTestDB(t)
 	live := &Feed{Title: "A", URL: "http://x/feed"}
@@ -128,30 +149,23 @@ func TestApplyFetchedDiscardsURLRepoint(t *testing.T) {
 
 	snap, rec := snapFeed(live)
 	snap.LastOK = 111
-	snap.AssetBytes = 40 // the fan-out uploaded 40 bytes before the repoint
 	snap.newItems = []*Item{{Feed: snap, Title: "n1"}}
 	snap.seenStamps = []uint32{7}
-	live.URL = "http://y/other" // concurrent operator repoint
 
-	items := db.applyFetched([]fetchedFeed{rec}, 19000)
+	applied := applyIn(t, func(db *DB) {
+		db.Feeds()[live.id].URL = "http://y/other" // concurrent operator repoint
+	}, rec)
 
-	if len(items) != 0 {
-		t.Fatalf("items = %v, want none from a repointed feed", items)
+	if len(applied) != 0 {
+		t.Fatalf("applied = %+v, want nothing from a repointed feed", applied)
 	}
-	if live.LastOK != 0 {
-		t.Fatalf("LastOK = %d, want the live feed untouched", live.LastOK)
-	}
-	if db.seen.has(live.id, 7) {
-		t.Fatal("discarded record must not stamp the pool")
-	}
-	if live.AssetBytes != 40 {
-		t.Fatalf("AssetBytes = %d, want 40 — the fan-out's uploads are in the store"+
-			" whatever happened to its articles, so a discard must still charge them", live.AssetBytes)
+	if got := reopenDB(t).Feeds()[live.id]; got.LastOK != 0 || got.URL != "http://y/other" {
+		t.Fatalf("feed = %+v, want the operator's URL and untouched fetch state", got)
 	}
 }
 
 // TestApplyFetchedDiscardsUnknownFeed: the feed was removed while the fan-out
-// ran; its results have nowhere to land and must be dropped without a panic.
+// ran; its results have nowhere to land and are dropped without a panic.
 func TestApplyFetchedDiscardsUnknownFeed(t *testing.T) {
 	db, _, _ := setupTestDB(t)
 	live := &Feed{Title: "A", URL: "http://x/feed"}
@@ -161,15 +175,15 @@ func TestApplyFetchedDiscardsUnknownFeed(t *testing.T) {
 	snap.id = 99
 	snap.newItems = []*Item{{Feed: snap, Title: "n1"}}
 
-	if items := db.applyFetched([]fetchedFeed{rec}, 19000); len(items) != 0 {
-		t.Fatalf("items = %v, want none for an unknown feed", items)
+	if applied := applyIn(t, nil, rec); len(applied) != 0 {
+		t.Fatalf("applied = %+v, want nothing for an unknown feed", applied)
 	}
 }
 
 // TestApplyFetchedDiscardsConcurrentAdvance: another fetch of the same feed
 // committed between the snapshot and the write phase (a GUI single-feed fetch
 // racing the loop). Applying our stale result would re-ingest its articles as
-// duplicates — the whole record must be discarded instead.
+// duplicates — the whole record is discarded instead.
 func TestApplyFetchedDiscardsConcurrentAdvance(t *testing.T) {
 	db, _, _ := setupTestDB(t)
 	live := &Feed{Title: "A", URL: "http://x/feed"}
@@ -177,28 +191,88 @@ func TestApplyFetchedDiscardsConcurrentAdvance(t *testing.T) {
 
 	snap, rec := snapFeed(live)
 	snap.LastOK = 111
-	snap.AssetBytes = 40 // the fan-out uploaded 40 bytes before losing the race
 	snap.newItems = []*Item{{Feed: snap, Title: "n1"}}
-	live.LastOK = 555 // the other fetch's fold advanced the live state
 
-	items := db.applyFetched([]fetchedFeed{rec}, 19000)
+	applied := applyIn(t, func(db *DB) {
+		db.Feeds()[live.id].LastOK = 555 // the other fetch's fold advanced the live state
+	}, rec)
 
-	if len(items) != 0 {
-		t.Fatalf("items = %v, want none once another fetch advanced the feed", items)
+	if len(applied) != 0 {
+		t.Fatalf("applied = %+v, want nothing once another fetch advanced the feed", applied)
 	}
-	if live.LastOK != 555 {
-		t.Fatalf("LastOK = %d, want the other fetch's state kept", live.LastOK)
-	}
-	if live.AssetBytes != 40 {
-		t.Fatalf("AssetBytes = %d, want 40 — the fan-out's uploads are in the store"+
-			" whatever happened to its articles, so a discard must still charge them", live.AssetBytes)
+	if got := reopenDB(t).Feeds()[live.id].LastOK; got != 555 {
+		t.Fatalf("LastOK = %d, want the other fetch's state kept", got)
 	}
 }
 
-// TestFetchMutationDuringFanOutNotBlocked pins the point of FET5: a locked
-// store mutation (a GUI save, a feed edit) no longer contends with a running
-// cycle's network fan-out. The feed server wedges the fan-out open while the
-// test performs a locked title edit, which must complete promptly; the cycle
+// D4: a discovery repoint onto a URL another feed holds is skipped with a
+// warning — the feed keeps its URL and the rest of the record still applies.
+func TestApplyFetchedSkipsRepointOntoTakenURL(t *testing.T) {
+	db, _, _ := setupTestDB(t)
+	a := &Feed{Title: "A", URL: "http://x/a"}
+	b := &Feed{Title: "B", URL: "http://x/b"}
+	seedFeed(t, db, a)
+	seedFeed(t, db, b)
+	logs := captureLogs(t)
+
+	snap, rec := snapFeed(a)
+	snap.URL = b.URL // discovery found the feed B already subscribes to
+	snap.LastOK = 111
+	snap.newItems = []*Item{{Feed: snap, Title: "n1"}}
+
+	applied := applyIn(t, nil, rec)
+	if len(applied) != 1 || len(applied[0].items) != 1 {
+		t.Fatalf("applied = %+v, want the record applied without its repoint", applied)
+	}
+	got := reopenDB(t).Feeds()
+	if got[a.id].URL != a.URL || got[a.id].LastOK != 111 {
+		t.Fatalf("feed A = %+v, want its own URL kept and the fetch state applied", got[a.id])
+	}
+	if got[b.id].URL != b.URL {
+		t.Fatalf("feed B = %+v, want it untouched", got[b.id])
+	}
+	if !strings.Contains(logs.String(), "belongs to another feed") {
+		t.Errorf("no warning for the skipped repoint:\n%s", logs)
+	}
+}
+
+// D53: within one write phase, a URL another feed held when the phase LOADED is
+// taken too, so a batch where B moves u2→u3 and A moves u1→u2 skips A's repoint
+// (A repoints on a later cycle) — in either record order, and without ever
+// writing two feeds with one URL.
+func TestApplyFetchedRepointBatchNeverCollides(t *testing.T) {
+	for _, order := range []string{"B then A", "A then B"} {
+		t.Run(order, func(t *testing.T) {
+			db, _, _ := setupTestDB(t)
+			a := &Feed{Title: "A", URL: "http://x/u1"}
+			b := &Feed{Title: "B", URL: "http://x/u2"}
+			seedFeed(t, db, a)
+			seedFeed(t, db, b)
+
+			snapA, recA := snapFeed(a)
+			snapA.URL = "http://x/u2"
+			snapB, recB := snapFeed(b)
+			snapB.URL = "http://x/u3"
+			recs := []fetchedFeed{recB, recA}
+			if order == "A then B" {
+				recs = []fetchedFeed{recA, recB}
+			}
+
+			if applied := applyIn(t, nil, recs...); len(applied) != 2 {
+				t.Fatalf("applied = %+v, want both records applied", applied)
+			}
+			got := reopenDB(t).Feeds()
+			if got[a.id].URL != "http://x/u1" || got[b.id].URL != "http://x/u3" {
+				t.Fatalf("URLs = A %q, B %q; want A kept at u1, B moved to u3", got[a.id].URL, got[b.id].URL)
+			}
+		})
+	}
+}
+
+// TestFetchMutationDuringFanOutNotBlocked pins the point of FET5: a store
+// mutation (a GUI save, a feed edit) does not contend with a running cycle's
+// network fan-out. The feed server wedges the fan-out open while the test
+// performs a write-scoped title edit, which must complete promptly; the cycle
 // then finishes and must keep BOTH the edit and the fetched article.
 func TestFetchMutationDuringFanOutNotBlocked(t *testing.T) {
 	db, _, _ := setupTestDB(t)
@@ -228,11 +302,11 @@ func TestFetchMutationDuringFanOutNotBlocked(t *testing.T) {
 		t.Fatal("fetch never reached the server")
 	}
 
-	// The concurrent operator edit, bounded so a pre-FET5 lock hold fails the
-	// test after 2s instead of hanging it for the whole fan-out.
+	// The concurrent operator edit, bounded so a cycle that held the store
+	// across the fan-out fails the test after 2s instead of hanging it.
 	dctx, dcancel := context.WithTimeout(context.Background(), 2*time.Second)
 	mutErr := withDBCtx(dctx, true, func(ctx context.Context, d *DB) error {
-		d.core.Feeds[0].Title = "Renamed"
+		d.Feeds()[0].Title = "Renamed"
 		return d.Commit(ctx)
 	})
 	dcancel()
@@ -248,18 +322,49 @@ func TestFetchMutationDuringFanOutNotBlocked(t *testing.T) {
 	}
 
 	if mutErr != nil {
-		t.Fatalf("locked mutation during the fan-out failed: %v (cycle must not hold the store across network I/O)", mutErr)
+		t.Fatalf("store mutation during the fan-out failed: %v (the cycle must not hold the store across network I/O)", mutErr)
 	}
-	withDB(false, func(_ context.Context, d *DB) error {
-		ch := d.core.Feeds[0]
-		if ch.Title != "Renamed" {
-			t.Fatalf("Title = %q, want the concurrent edit %q to survive the cycle's write phase", ch.Title, "Renamed")
-		}
-		if d.core.TotalArticles != 1 {
-			t.Fatalf("TotalArticles = %d, want the fetched article stored alongside the edit", d.core.TotalArticles)
-		}
-		return nil
-	})
+	if got := reopenDB(t).Feeds()[0].Title; got != "Renamed" {
+		t.Fatalf("Title = %q, want the concurrent edit %q to survive the cycle's write phase", got, "Renamed")
+	}
+	if n := articleTotal(t); n != 1 {
+		t.Fatalf("articleTotal = %d, want the fetched article stored alongside the edit", n)
+	}
 }
 
-// --- checkStoreBusy (the FET5 fail-fast probe) -----------------------------
+// prepare encodes every new item of every fetched record with the batch stamp
+// before the write phase: member bytes, ISIZE and the record the member holds.
+func TestPrepareEncodesEveryItemWithTheBatchStamp(t *testing.T) {
+	testGlobals(t, Globals{})
+	f0 := &Feed{id: 0}
+	f1 := &Feed{id: 1}
+	f0.newItems = []*Item{{Feed: f0, Title: "a", Content: "<p>x</p>", Published: 5}, {Feed: f0, Title: "b", Content: "y"}}
+	f1.newItems = []*Item{{Feed: f1, Title: "c", Content: "z", Lang: "es"}}
+	res := &fetchResults{fetched: []fetchedFeed{{feed: f0}, {feed: f1}}, stamp: 1_700_000_000}
+
+	if err := (&FetchCmd{}).prepare(res); err != nil {
+		t.Fatalf("prepare: %v", err)
+	}
+	for _, f := range res.fetched {
+		for _, it := range f.feed.newItems {
+			if it.prep == nil {
+				t.Fatalf("item %q has no prepared member", it.Title)
+			}
+			want := it.articleData(res.stamp)
+			if it.prep.Article != want {
+				t.Errorf("item %q prepared as %+v, want %+v", it.Title, it.prep.Article, want)
+			}
+			raw, err := engine.EncodeMember(want)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if it.prep.ISize != int64(len(raw)) {
+				t.Errorf("item %q ISize = %d, want %d", it.Title, it.prep.ISize, len(raw))
+			}
+			got, err := gunzip(bytes.NewReader(it.prep.Member))
+			if err != nil || !bytes.Equal(got, raw) {
+				t.Errorf("item %q member = %q (%v), want %q", it.Title, got, err, raw)
+			}
+		}
+	}
+}

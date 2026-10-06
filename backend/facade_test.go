@@ -1,16 +1,17 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"io/fs"
+	"os"
 	"slices"
 	"strings"
 	"testing"
 )
 
-// The facade-level store tests, engine-neutral (step-2 design §5.7): they run
-// unchanged on srr's pack engine and, from 2c.2, on SQLite. They touch the
-// store only through the seeding handle and the seams in seam_*_test.go.
+// The facade-level store tests (step-2 design §5.7). They touch the store
+// only through the seeding handle and the seams in seam_test.go.
 
 func TestJSONEncodeNoHTMLEscape(t *testing.T) {
 	data, err := jsonEncode(map[string]string{"html": "<b>test</b>"})
@@ -46,10 +47,8 @@ func TestRecipeForFallback(t *testing.T) {
 	}
 }
 
-// A fresh store's first feeds are ids 0 and 1 (both engines allocate from 0),
-// removal drops the feed, and a later add gets an id no live feed holds.
-// Whether a freed id comes back is engine policy (srr reuses the lowest free
-// id; drr never reuses, D5/D42), so it is not asserted here.
+// A fresh store's first feeds are ids 0 and 1, removal drops the feed, and a
+// later add gets an id no live feed holds (drr never reuses one, D5/D42).
 func TestAddRemoveFeed(t *testing.T) {
 	db, _, _ := setupTestDB(t)
 
@@ -102,9 +101,9 @@ func TestFeedByIDUnknownAndNegative(t *testing.T) {
 	}
 }
 
-// Removing an id the store does not hold changes nothing; srr's engine answers
-// nil, drr's fs.ErrNotExist — both callers (feed rm, DELETE /api/feeds) check
-// FeedByID first, so either is acceptable here.
+// Removing an id the store does not hold changes nothing and answers
+// fs.ErrNotExist; both callers (feed rm, DELETE /api/feeds) check FeedByID
+// first.
 func TestRemoveNonExistentFeed(t *testing.T) {
 	db, _, _ := setupTestDB(t)
 	if err := db.AddFeed(&Feed{Title: "Feed", URL: "http://example.com"}); err != nil {
@@ -160,5 +159,34 @@ func TestNewDBSeedsDefaultRecipe(t *testing.T) {
 	}
 	if r.Ingest != "" {
 		t.Errorf("default recipe ingest = %q, want empty", r.Ingest)
+	}
+}
+
+// The lock seams agree with the store: while holdStoreLock
+// holds it, storeLockHeld is true and a write session answers busy
+// (os.ErrExist: 409 / exit 3) while a read session still works; after
+// release, writes succeed again.
+func TestHoldStoreLockMakesWritersBusy(t *testing.T) {
+	testGlobals(t, Globals{})
+	if storeLockHeld(t) {
+		t.Fatal("storeLockHeld before any hold = true")
+	}
+	release := holdStoreLock(t)
+	if !storeLockHeld(t) {
+		t.Fatal("storeLockHeld during the hold = false")
+	}
+	commit := func(ctx context.Context, db *DB) error { return db.Commit(ctx) }
+	if err := withDB(true, commit); !errors.Is(err, os.ErrExist) {
+		t.Fatalf("a write during the hold = %v, want an error wrapping os.ErrExist", err)
+	}
+	if err := withDB(false, func(context.Context, *DB) error { return nil }); err != nil {
+		t.Fatalf("a read during the hold = %v, want nil", err)
+	}
+	release()
+	if storeLockHeld(t) {
+		t.Fatal("storeLockHeld after release = true")
+	}
+	if err := withDB(true, commit); err != nil {
+		t.Fatalf("a write after release = %v, want nil", err)
 	}
 }

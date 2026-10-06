@@ -40,12 +40,19 @@ func (o *ServeCmd) Run() error {
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 
-	// --force disables the .locked exclusive-create, which is the mutual exclusion
-	// the 409 contract relies on. In a long-lived serve process it lets the
-	// --interval fetch cycle and concurrent GUI mutations commit db.gz/packs at
-	// once (lost writes / torn state) — safe for a one-shot CLI op, a footgun here.
+	// --force disabled srr's store lease. drr's store lock is SQLite's write
+	// lock, which no flag disables, so for serve --force does nothing; 2d.1
+	// deletes it, and this warning, with Globals.Force (D8).
 	if globals.Force {
-		slog.Warn("serve started with --force: the store lock is disabled, so the fetch loop and GUI mutations are no longer mutually exclusive")
+		slog.Warn("serve started with --force: it has no effect on serve (the store lock is SQLite's write lock)")
+	}
+
+	// drr.db opens before anything listens, with migrate rights: serve startup
+	// is one of the three moments migrations run (spec §3.4), and a data dir
+	// that cannot be opened fails the start rather than the first request.
+	// main closes the store when Run returns.
+	if err := openStoreMigrate(ctx); err != nil {
+		return err
 	}
 
 	// No ReadHeaderTimeout (G112, Slowloris). Left as-is rather than "fixed"

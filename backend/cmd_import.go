@@ -203,7 +203,7 @@ func resolveImportFeeds(ctx context.Context, feeds []*Feed, recipes map[string]R
 
 	// errgroup like every other bounded fan-out here, and deliberately NOT
 	// WithContext: a URL that fails to resolve is one skipped feed, never a
-	// reason to cancel the probes of its siblings (store.RmAll's shape).
+	// reason to cancel the probes of its siblings.
 	var g errgroup.Group
 	g.SetLimit(max(1, globals.Workers))
 	for i, c := range feeds {
@@ -250,7 +250,7 @@ func resolveImportBatch(ctx context.Context, newFeeds []*Feed, recipe, tag *stri
 	return kept, failed, nil
 }
 
-// loadRecipes reads the db.gz recipes map (read-only, unlocked) — what every
+// loadRecipes reads the store's recipes map (a read session) — what every
 // caller that must resolve a recipe outside a write scope needs: import (to
 // gate #feed discovery per feed) and preview (to render one).
 func loadRecipes(ctx context.Context) (map[string]Recipe, error) {
@@ -262,11 +262,15 @@ func loadRecipes(ctx context.Context) (map[string]Recipe, error) {
 	return recipes, err
 }
 
-// commitImportedFeeds normalizes and adds each resolved feed, then commits.
-// Shared by `srr store import` and the HTTP import handler; call it inside a
-// withDB(true)/withDBCtx(…, true) scope.
+// commitImportedFeeds claims each resolved feed's URL (D4: an OPML entry for a
+// URL another feed holds fails the whole import, naming that feed), normalizes
+// and adds it, then commits. Shared by `drr feed import` and the HTTP import
+// handler; call it inside a withDB(true)/withDBCtx(…, true) scope.
 func commitImportedFeeds(ctx context.Context, db *DB, feeds []*Feed) error {
 	for _, c := range feeds {
+		if err := claimURL(db, c, c.URL); err != nil {
+			return fmt.Errorf("feed %q: %w", c.Title, err)
+		}
 		if err := normalizeFeed(c, db.core.Recipes); err != nil {
 			return err
 		}

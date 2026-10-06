@@ -48,7 +48,7 @@ func (o *RecipeShowCmd) Run() error {
 	})
 }
 
-// RecipeSetCmd upserts a recipe (full replace, like `srr syndicate set`): the
+// RecipeSetCmd upserts a recipe (a full replace): the
 // stored recipe is exactly {Ingest from -i, Pipe from -p, Secrets from
 // --secrets}. Pass every axis to set them all. -i "" / no -p / no --secrets
 // clear that axis (inherit default).

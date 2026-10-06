@@ -67,7 +67,7 @@ func handleResolve(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, out)
 }
 
-// handleDedup sets the store-wide default seen.gz dedup horizon (db.gz
+// handleDedup sets the store-wide default dedup horizon (settings "dd",
 // DBCore.DedupDays), backing the Tools-tab control — the GUI twin of
 // `srr store dedup --days N`. Days in [0, 36500]; 0 resets to the built-in default.
 // The store default has no off switch — a per-feed -1 disables the pool. Echoes
@@ -101,10 +101,10 @@ func handleDedup(w http.ResponseWriter, r *http.Request) {
 func handleExport(w http.ResponseWriter, r *http.Request) {
 	asJSON := r.URL.Query().Get("format") == "json"
 	var data []byte
-	err := withDBCtx(r.Context(), false, func(_ context.Context, db *DB) error {
+	err := withDBCtx(r.Context(), false, func(ctx context.Context, db *DB) error {
 		var e error
 		if asJSON {
-			data, e = configDocBytes(db)
+			data, e = configDocBytes(ctx, db)
 			return e
 		}
 		feeds := make([]*Feed, 0, len(db.Feeds()))

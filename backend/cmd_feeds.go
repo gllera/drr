@@ -113,7 +113,7 @@ func validateIngest(name string) (string, error) {
 }
 
 // validateFeedFields runs the DB-independent field validations (expire bounds,
-// ingest/pipe tokens, tag) shared by normalizeFeed and resolveFeedViewURL's
+// ingest/pipe tokens, tag) shared by normalizeFeed and saveFeedTwoPhase's
 // pre-flight, so bad input is rejected BEFORE the subscribe-time network probe
 // rather than after a wasted round-trip. Pure check, no mutation. The recipe-ref
 // check is separate — it needs the recipes map and already runs inside
@@ -207,7 +207,7 @@ type AddCmd struct {
 	Pipe    []string `short:"p" sep:"none" optional:"" help:"Feed-level pipeline step; repeat -p per step. Overrides the recipe's pipe; #default expands to the recipe's effective pipe."`
 	Secrets []string `name:"secrets" sep:"none" optional:"" help:"Secret scope granted to this feed's external commands; repeat per scope. Overrides the recipe's grant."`
 	Expire  int      `short:"e" name:"expire-days" optional:"" help:"Expire articles after N days (0 = keep forever)."`
-	// DedupDays / DedupTitle tune the persistent seen.gz dedup pool per feed.
+	// DedupDays / DedupTitle tune the persistent seen (dedup) pool per feed.
 	DedupDays  int  `name:"dedup-days" optional:"" help:"Dedup horizon in days for this feed (0 = store default, -1 = disable the pool)."`
 	DedupTitle bool `name:"dedup-title" optional:"" help:"Also dedup by folded title (catches a re-promotion with a fresh guid but the same headline)."`
 }
@@ -232,8 +232,11 @@ func (o *AddCmd) Run() error {
 		DedupTitle: o.DedupTitle,
 	}
 	// The upsert every writing surface shares: offline field checks, then the
-	// subscribe-time probe with NO lock, then the write under .locked.
-	_, err := saveFeedTwoPhase(context.Background(), true, func(*DB) (*feedView, error) { return v, nil })
+	// subscribe-time probe with no store scope open, then the write scope.
+	_, err := saveFeedTwoPhase(context.Background(), true, func(*DB) (*feedView, error) {
+		c := *v // a fresh copy per call: saveFeedTwoPhase builds twice
+		return &c, nil
+	})
 	return err
 }
 
@@ -256,16 +259,14 @@ type feedView struct {
 	Secrets    []string `json:"secrets,omitempty" yaml:"secrets,omitempty"`
 	NoTitle    bool     `json:"no_title,omitempty" yaml:"no_title,omitempty"`
 	ExpireDays int      `json:"expire_days,omitempty" yaml:"expire_days,omitempty"`
-	// DedupDays / DedupTitle are the per-feed seen.gz pool overrides (0 inherits
+	// DedupDays / DedupTitle are the per-feed seen-pool overrides (0 inherits
 	// the store default; -1 disables; DedupTitle adds the folded-title axis).
 	DedupDays  int  `json:"dedup_days,omitempty" yaml:"dedup_days,omitempty"`
 	DedupTitle bool `json:"dedup_title,omitempty" yaml:"dedup_title,omitempty"`
-	// Expired is read-only (server-owned, like Error): reported by ls/show/
-	// edit, never applied back by writeFeedView.
-	Expired int `json:"expired,omitempty" yaml:"expired,omitempty"`
-	// ContentBytes/AssetBytes are read-only like Expired: the cumulative
-	// uncompressed JSONL bytes the feed's articles added to data/ packs, and
-	// the live store footprint of its self-hosted assets/ objects.
+	// ContentBytes/AssetBytes are read-only (server-owned, like Error):
+	// reported by ls/show/edit, never applied back by writeFeedView. They are
+	// the stored size of the feed's articles and of the self-hosted assets/
+	// files it owns.
 	ContentBytes int64 `json:"content_bytes,omitempty" yaml:"content_bytes,omitempty"`
 	AssetBytes   int64 `json:"asset_bytes,omitempty" yaml:"asset_bytes,omitempty"`
 }
@@ -287,7 +288,6 @@ func viewOf(ch *Feed) *feedView {
 		ExpireDays:   ch.ExpireDays,
 		DedupDays:    ch.DedupDays,
 		DedupTitle:   ch.DedupTitle,
-		Expired:      ch.Expired,
 		ContentBytes: ch.ContentBytes,
 		AssetBytes:   ch.AssetBytes,
 	}
@@ -305,7 +305,7 @@ type UpdCmd struct {
 	Pipe    []string `short:"p" sep:"none" optional:"" help:"Feed-level pipeline step; repeat -p per step (#default expands to the recipe's effective pipe). A single -p \"\" clears (⇒ recipe's)."`
 	Secrets []string `name:"secrets" sep:"none" optional:"" help:"Secret scope granted to this feed's external commands; repeat per scope. Overrides the recipe's grant. A single --secrets \"\" clears (⇒ recipe's)."`
 	Expire  *int     `short:"e" name:"expire-days" optional:"" help:"Expire articles after N days (0 = keep forever)."`
-	// DedupDays / DedupTitle tune the persistent seen.gz dedup pool per feed.
+	// DedupDays / DedupTitle tune the persistent seen (dedup) pool per feed.
 	DedupDays  *int  `name:"dedup-days" optional:"" help:"Dedup horizon in days for this feed (0 = store default, -1 = disable the pool)."`
 	DedupTitle *bool `name:"dedup-title" optional:"" help:"Also dedup by folded title (catches a re-promotion with a fresh guid but the same headline)."`
 }
@@ -349,6 +349,24 @@ func (o *UpdCmd) Run() error {
 	return err
 }
 
+// claimURL points ch at url after the one D4 check every user write path
+// shares (saveFeed, applyViews, commitImportedFeeds, applyConfigDoc): a URL
+// another feed holds now, or held when this write scope loaded (D53), is
+// refused with a validation error naming that feed — 400 from the API, exit 1
+// from the CLI, never os.ErrExist's 409. ch is a stored feed (its own URL is
+// never "another feed's") or a new one not yet added, which owns no id.
+func claimURL(db *DB, ch *Feed, url string) error {
+	self := -1
+	if live, ok := db.Feeds()[ch.id]; ok && live == ch {
+		self = ch.id
+	}
+	if owner, taken := db.urlTaken(url, self); taken {
+		return fmt.Errorf("a feed with this URL already exists (id %d)", owner)
+	}
+	setFeedURL(ch, url)
+	return nil
+}
+
 // setFeedURL points the feed at url, preserving the per-feed fetch
 // state (ETag/Watermark/BoundaryGUIDs/LastModified/FetchError) when the URL is
 // unchanged and resetting it when the URL changes — a new source shares no
@@ -363,16 +381,16 @@ func setFeedURL(ch *Feed, url string) {
 
 type RmCmd struct {
 	ID     []int `arg:"" help:"Feed ids to remove."`
-	DryRun bool  `short:"n" name:"dry-run" help:"Report what removing these feeds would do (articles, delta-chain membership) and exit without changing anything."`
+	DryRun bool  `short:"n" name:"dry-run" help:"Report what removing these feeds would do (their article counts) and exit without changing anything."`
 }
 
 func (o *RmCmd) Run() error {
 	// The dry run opens the store READ-ONLY: a preview must not even take the
 	// write lock, so it is safe to run against a store a fetch loop is using.
 	if o.DryRun {
-		return withDB(false, func(ctx context.Context, db *DB) error {
+		return withDB(false, func(_ context.Context, db *DB) error {
 			for _, id := range o.ID {
-				if err := o.report(ctx, db, id); err != nil {
+				if err := o.report(db, id); err != nil {
 					return err
 				}
 			}
@@ -386,12 +404,10 @@ func (o *RmCmd) Run() error {
 			if err != nil {
 				return err
 			}
-			// A feed with committed articles is the irreversible case: its idx
-			// entries stay in the immutable packs as orphans forever, and its
-			// dedup/fetch state is purged. Require an explicit --force so a
-			// mistyped id cannot do that in one keystroke.
-			if live := ch.LiveArt(); live > 0 && !globals.Force {
-				return fmt.Errorf("feed %d (%q) has %d stored article(s); removal is irreversible (its idx entries stay in the immutable packs). Re-run with --force, or preview with --dry-run", id, ch.Title, live)
+			// A feed with stored articles is the irreversible case. Require an
+			// explicit --force so a mistyped id cannot remove it in one keystroke.
+			if ch.Total > 0 && !globals.Force {
+				return fmt.Errorf("feed %d (%q) has %d stored article(s); removal is irreversible. Re-run with --force, or preview with --dry-run", id, ch.Title, ch.Total)
 			}
 			if err := db.RemoveFeed(ctx, id); err != nil {
 				return err
@@ -402,35 +418,14 @@ func (o *RmCmd) Run() error {
 }
 
 // report prints what removing one feed would do. Read-only.
-func (o *RmCmd) report(ctx context.Context, db *DB, id int) error {
+func (o *RmCmd) report(db *DB, id int) error {
 	ch, err := db.FeedByID(id)
 	if err != nil {
 		return err
 	}
 	fmt.Fprintf(stdout, "feed %d: %q\n", id, ch.Title)
 	fmt.Fprintf(stdout, "  url: %s\n", ch.URL)
-	fmt.Fprintf(stdout, "  live articles: %d (all-time %d, expired %d) — their idx entries stay in the immutable packs as orphans\n",
-		ch.LiveArt(), ch.TotalArt, ch.Expired)
-
-	// Delta-chain membership decides whether removal must first consolidate the
-	// live chain (RemoveFeed's id-reuse guard) — the expensive, surprising half.
-	if db.core.numDeltas() > 0 {
-		chain, err := db.loadDeltaChain(ctx)
-		if err != nil {
-			return fmt.Errorf("reading the delta chain: %w", err)
-		}
-		n := 0
-		for i := range chain.Arts {
-			if chain.Arts[i].FeedID == id {
-				n++
-			}
-		}
-		if n > 0 {
-			fmt.Fprintf(stdout, "  delta chain: %d article(s) — removal would consolidate the %d live segment(s) first\n", n, db.core.numDeltas())
-		} else {
-			fmt.Fprintf(stdout, "  delta chain: not present (no consolidation needed)\n")
-		}
-	}
+	fmt.Fprintf(stdout, "  articles: %d\n", ch.Total)
 	return nil
 }
 
@@ -532,8 +527,8 @@ func (o *ApplyCmd) Run() error {
 
 // applyViews validates the whole batch, then applies it. Commit only runs
 // if every entry validates and applies cleanly — a late failure abandons
-// the closure with the in-memory mutations unpersisted, so the on-disk
-// db.gz stays at the pre-apply state.
+// the write session without Commit, so the store stays at the pre-apply
+// state.
 func applyViews(ctx context.Context, db *DB, views []*feedView) error {
 	type pending struct {
 		view *feedView
@@ -568,6 +563,9 @@ func applyViews(ctx context.Context, db *DB, views []*feedView) error {
 		target := op.ch
 		if target == nil {
 			target = &Feed{}
+		}
+		if err := claimURL(db, target, op.view.URL); err != nil {
+			return fmt.Errorf("feed %q: %w", op.view.Title, err)
 		}
 		writeFeedView(target, op.view)
 		if err := normalizeFeed(target, db.core.Recipes); err != nil {

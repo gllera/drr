@@ -87,8 +87,7 @@ func TestParseTimeBound(t *testing.T) {
 
 // artTestStore builds and commits a small store used by the `drr art` tests:
 // two feeds (news/tech), five interleaved articles with ids 0..4 in one batch.
-// Content is padded so srr's engine splits it across several data packs (its
-// 1 KB pack floor) and drr's members are not trivially small. Returns a fresh
+// Content is padded so the members are not trivially small. Returns a fresh
 // handle opened after the commit and that handle's two feeds.
 func artTestStore(t *testing.T) (*DB, *Feed, *Feed) {
 	t.Helper()

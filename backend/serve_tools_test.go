@@ -221,27 +221,6 @@ func TestResolveInvalidURL(t *testing.T) {
 	}
 }
 
-// The overview reports the manifest counter (read-only): the store generation
-// and its bump endpoint are retired — names are never reused, so there is
-// nothing for a reader to invalidate.
-func TestOverviewReportsManifestCounter(t *testing.T) {
-	db, _, _ := setupTestDB(t)
-	if err := db.Commit(ctx); err != nil {
-		t.Fatal(err)
-	}
-	ov := doReq(t, newMux(), "GET", "/api/overview", "")
-	var got overviewView
-	if err := json.Unmarshal(ov.Body.Bytes(), &got); err != nil {
-		t.Fatalf("decode overview: %v", err)
-	}
-	if got.Manifest != 1 {
-		t.Fatalf("m = %d, want 1", got.Manifest)
-	}
-	if bump := doReq(t, newMux(), "POST", "/api/gen/bump", ""); bump.Code < 400 {
-		t.Fatalf("the retired bump endpoint answered %d, want a 4xx", bump.Code)
-	}
-}
-
 func TestServeExportImportRoundTrip(t *testing.T) {
 	db, _, _ := setupTestDB(t)
 	stubPassthroughResolve()

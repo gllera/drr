@@ -86,7 +86,7 @@ func TestMCPOverviewCarriesVitalsAndVersion(t *testing.T) {
 		t.Fatalf("feeds = %d, want 1", len(out.Store.Feeds))
 	}
 	f := out.Store.Feeds[0]
-	if f.Error != "502 bad gateway" || f.FailStreak != 3 || f.LastOK != 1700000000 || f.LastNew != 1690000000 || f.TotalArt != 7 {
+	if f.Error != "502 bad gateway" || f.FailStreak != 3 || f.LastOK != 1700000000 || f.LastNew != 1690000000 || f.Total != 7 {
 		t.Errorf("feed vitals not projected: %+v", f)
 	}
 	if len(out.Store.Tags) != 1 || out.Store.Tags[0].Tag != "news" {

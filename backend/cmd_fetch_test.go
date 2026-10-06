@@ -220,7 +220,7 @@ func TestSelectFeedsOnlyPathDedupsRepeatedIDs(t *testing.T) {
 		t.Fatalf("AddFeed: %v", err)
 	}
 
-	got, err := (&FetchCmd{only: []int{0, 0}}).selectFeeds(db)
+	got, err := (&FetchCmd{only: []int{0, 0}}).selectFeeds(db, 0)
 	if err != nil {
 		t.Fatalf("selectFeeds(only=[0,0]): %v", err)
 	}
@@ -236,7 +236,7 @@ func TestSelectFeedsOnlyPathUnknownIDErrors(t *testing.T) {
 	}
 
 	// Known id resolves.
-	got, err := (&FetchCmd{only: []int{0}}).selectFeeds(db)
+	got, err := (&FetchCmd{only: []int{0}}).selectFeeds(db, 0)
 	if err != nil {
 		t.Fatalf("selectFeeds(only=[0]): %v", err)
 	}
@@ -245,7 +245,7 @@ func TestSelectFeedsOnlyPathUnknownIDErrors(t *testing.T) {
 	}
 
 	// Unknown id is a hard error (GUI single-feed contract), unlike the filter's warn.
-	if _, err := (&FetchCmd{only: []int{999}}).selectFeeds(db); err == nil {
+	if _, err := (&FetchCmd{only: []int{999}}).selectFeeds(db, 0); err == nil {
 		t.Error("selectFeeds(only=[999]) = nil error, want an unknown-id error")
 	}
 }

@@ -2,152 +2,18 @@ package store
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
 	"log/slog"
-	"maps"
 	"net/url"
 	"os"
 	"path"
-	"regexp"
-	"slices"
-	"strconv"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"time"
-
-	"golang.org/x/sync/errgroup"
 )
-
-const (
-	// CacheImmutable stamps write-once keys: finalized packs (idx|data|
-	// meta/<n>.gz) never change once written; latest packs (L<seq>) and the
-	// summaries (idx/h<N>, meta/s<N>) are write-once names — never rewritten
-	// after the db.gz commit that publishes them; assets/ keys are
-	// content-hashed. The CDN/client may cache them all forever. Exported so
-	// `srr frontend update` stamps its hashed bundle assets with the same
-	// directive.
-	CacheImmutable = "public, max-age=31536000, immutable"
-)
-
-// PackSeries is the write-once object-name grammar, one row per series: the
-// directory plus the kind letters a stem may carry in front of the digit run.
-// Every row is now bare-stem-only — the kind letters ("L" latest generations,
-// "h"/"s" summaries, "d" delta segments) were retired at the generation-manifest
-// cutover (docs/MANIFEST-SPEC.md §4.5): a stem is drawn from a per-series
-// monotone counter that is never reused, and the manifest's ordered name list
-// says what each object holds. `idx/812.gz` means "idx-series object #812" and
-// nothing more, which is exactly what makes a rebuild write NEW names beside
-// the old ones instead of over them.
-//
-// Single source of truth for both sides of the contract: packKeyRe below and
-// the service worker's RE_PACK/parsePackName (via `srr gen-ts` →
-// format.gen.ts PACK_SERIES_KINDS) are built from it.
-//
-//   - "manifest" holds manifest/<m>.gz, the immutable generation manifest every
-//     Commit publishes (§4.2). The manifest counter IS the name.
-//   - "seen" holds the backend-only sidecars, each a manifest-named immutable
-//     object rather than a mutable slot: the persistent-dedup pool (§10.2, once
-//     a ping/pong pair) and the asset refcount table (§4.7). They share the
-//     directory and its stem counter because a manifest singleton carries its
-//     own series, so nothing here — or in the generated PACK_SERIES_KINDS, or
-//     in the SW's route regex — has to learn about a second backend-only class.
-//     The frontend/service-worker never fetch either.
-//   - "watch" holds the keyword-watchlist bitmaps (§4.8, backend/watch.go): one
-//     chron-aligned object per stride region, one bit per article per watch
-//     rule. It is a POSITIONAL series of its own rather than a seen/ singleton
-//     because it is indexed by chron like idx/ and meta/ are, and because it is
-//     the one backend-written sidecar a reader is meant to fetch (the "⚡ watch"
-//     lane); having it in the grammar is what makes the SW route it. A store
-//     with no watch rules never writes one, and the manifest then carries no
-//     row for it at all.
-var PackSeries = []struct {
-	Name  string // series directory
-	Kinds string // kind letters valid besides the finalized bare stem ("" = bare only)
-}{
-	{"idx", ""},
-	{"data", ""},
-	{"meta", ""},
-	{"manifest", ""},
-	{"seen", ""},
-	{"watch", ""},
-}
-
-// packKeyRe matches the write-once pack names, built from PackSeries.
-// Anchored strictly — "L", "Lx7" or "LL3" must not be stamped immutable, and
-// a kind letter another series owns ("data/h3.gz") is not a pack name.
-var packKeyRe = func() *regexp.Regexp {
-	alts := make([]string, len(PackSeries))
-	for i, s := range PackSeries {
-		// A kind-less series takes no character class at all: "[]?" is not a
-		// valid empty class, it would swallow the following "]" and mangle the
-		// alternation.
-		if s.Kinds == "" {
-			alts[i] = s.Name + "/"
-			continue
-		}
-		alts[i] = s.Name + "/[" + s.Kinds + "]?"
-	}
-	return regexp.MustCompile(`^(?:` + strings.Join(alts, "|") + `)[0-9]+\.gz$`)
-}()
-
-// ParsePackKey splits a write-once pack-grammar key into the series it belongs
-// to and its opaque stem, reporting false for anything the grammar cannot
-// produce. It is the only reader of packKeyRe outside this file, and it exists
-// so a sweep driven by a store LISTING (the GC's list mode) can ask "is this
-// object mine to delete?" without any caller re-deriving the shape.
-//
-// Everything else answers false — assets/, out/, inbox/, the roots, the
-// frontend shell, an AtomicPut staging leftover, a retired kind-lettered
-// name — and that is exactly the safety property the list-driven sweep rests on.
-func ParsePackKey(key string) (series string, stem int, ok bool) {
-	if !packKeyRe.MatchString(key) {
-		return "", 0, false
-	}
-	series, rest, _ := strings.Cut(key, "/")
-	stem, err := strconv.Atoi(strings.TrimSuffix(rest, ".gz"))
-	if err != nil {
-		// The grammar allows an arbitrarily long digit run; one that overflows an
-		// int is not a stem any counter here ever handed out.
-		return "", 0, false
-	}
-	return series, stem, true
-}
-
-// PackKey formats the write-once pack-grammar key of one series object —
-// ParsePackKey's inverse, kept beside the grammar so no caller spells the
-// shape for itself.
-func PackKey(series string, stem int) string {
-	return fmt.Sprintf("%s/%d.gz", series, stem)
-}
-
-// feHashedRe matches a content-hashed frontend asset at the store root —
-// "<name>.<8+ hex>.<ext>" with no path separator. Parcel emits such names
-// (frontend.5730a221.css, sw.57d1d92e.js, icon-192.936dab90.png); the hash
-// changes per build, so the bytes are write-once and may be cached forever.
-// Anchored and slash-free so it never matches a pack key (idx/0.gz) or db.gz.
-var feHashedRe = regexp.MustCompile(`^[^/]+\.[0-9a-f]{8,}\.[a-z0-9]+$`)
-
-// HashedFrontendAsset reports whether key is a content-hashed frontend asset at
-// the store root. `srr frontend update` uses it to recognise, in a store
-// LISTING, the one frontend class whose names are machine-minted per build and
-// therefore accumulate across upgrades — as opposed to db.gz, config.gz, an
-// operator's own root file, or the stable-named shell files, none of which a
-// listing may ever classify as an upgrade orphan.
-func HashedFrontendAsset(key string) bool { return feHashedRe.MatchString(key) }
-
-// EntryPage reports whether key is a frontend entry page — a *.html file at the
-// store root (index.html, admin.html). Its name is stable across builds while
-// the hashed bundle it references changes, so it must revalidate, and
-// `srr frontend update` uploads it only after every asset it could reference.
-func EntryPage(key string) bool {
-	return strings.HasSuffix(key, ".html") && !strings.Contains(key, "/")
-}
 
 // Backend defines the storage operations used by the application.
 //
@@ -183,24 +49,6 @@ type Backend interface {
 	// by backends that store it (S3); ignored by backends whose headers come from
 	// a static server at request time (local/SFTP).
 	AtomicPut(ctx context.Context, key string, r io.Reader, meta ObjectMeta) error
-	// Version returns an OPAQUE token for key's current content, or "" when the
-	// key is absent. It is meaningful only as an argument to PutIfVersion, and
-	// each backend picks whatever its store can make a write conditional on (an
-	// ETag on S3, a content digest on a filesystem) — nothing may parse it or
-	// compare tokens across backends. errors.ErrUnsupported when the backend
-	// cannot express one; callers then fall back to an unconditional AtomicPut.
-	//
-	// Intended for small MUTABLE roots (db.gz). A backend is free to read the
-	// object to answer, so do not call it on packs.
-	Version(ctx context.Context, key string) (string, error)
-	// PutIfVersion is AtomicPut with a precondition: the write lands only while
-	// key's version still equals want, where "" means "the key must not exist".
-	// It returns the stored object's NEW version, so a caller holding the token
-	// across several writes never needs a re-read.
-	//
-	// A lost race is ErrPreconditionFailed and the stored object is untouched.
-	// errors.ErrUnsupported when the backend cannot express the condition.
-	PutIfVersion(ctx context.Context, key string, r io.Reader, meta ObjectMeta, want string) (string, error)
 	Rm(ctx context.Context, key string) error
 	// List returns the store-relative keys of every object whose key starts with
 	// prefix, in lexicographic order. It is what lets a sweep ask the store what
@@ -248,11 +96,6 @@ func errMissing(op, key string) error {
 func isNotExist(err error) bool {
 	return errors.Is(err, fs.ErrNotExist) || os.IsNotExist(err)
 }
-
-// ErrPreconditionFailed reports that a conditional write did not land because
-// the object changed under it — another writer got there first. It is the
-// signal that turns a silent last-write-wins into a loud, retryable abort.
-var ErrPreconditionFailed = errors.New("store: object changed under a conditional write")
 
 // ObjectMeta is optional response metadata for a stored object. Backends that
 // persist it (S3) stamp these headers; backends whose headers are the static
@@ -429,122 +272,6 @@ func StatOptional(ctx context.Context, be Backend, key string) (size int64, exis
 func Exists(ctx context.Context, be Backend, key string) (bool, error) {
 	_, exists, err := StatOptional(ctx, be, key)
 	return exists, err
-}
-
-// RmAll deletes every key in keys and reports the ones that are still there.
-//
-// It NEVER stops at the first failure and never cancels a sibling delete,
-// because every caller is a reclaim path whose SUCCESSES are real work that
-// must not be lost or misreported: the GC's `gcm` low-water mark may advance
-// only over a generation it fully cleared, and `srr frontend update` keeps a
-// failed delete tracked in its sitemap so the next run retries exactly it.
-// "These keys are gone, those are not" is the answer both need, and a
-// first-error abort cannot express it.
-//
-// Per-key semantics are Rm's, unchanged — in particular deleting an ABSENT key
-// is success. The GC deliberately re-deletes a trailing window of already-gone
-// names to self-heal crash-leaked objects, so a missing key reported as a
-// failure would wedge the sweep permanently.
-//
-// failed is sorted and err is non-nil exactly when failed is non-empty, joining
-// every per-key cause (the backends name the key in their own errors, so
-// nothing is re-wrapped here). parallel bounds the fan-out.
-func RmAll(ctx context.Context, be Backend, keys []string, parallel int) ([]string, error) {
-	if len(keys) == 0 {
-		return nil, nil
-	}
-
-	var mu sync.Mutex
-	causes := map[string]error{}
-	g := new(errgroup.Group) // no WithContext: a failure must not cancel the rest
-	g.SetLimit(max(1, parallel))
-	for _, k := range keys {
-		g.Go(func() error {
-			if err := be.Rm(ctx, k); err != nil {
-				mu.Lock()
-				causes[k] = err
-				mu.Unlock()
-			}
-			// Failures ride causes, never the group: returning one here would
-			// make Wait's arbitrary first error the whole answer.
-			return nil
-		})
-	}
-	_ = g.Wait() // every goroutine returns nil, by construction above
-
-	return joinFailures(causes)
-}
-
-// joinFailures turns a key→cause map into the (sorted keys, joined error) pair
-// RmAll and RmBatch both answer with. Sorted so the report — and the joined
-// message — is deterministic however the concurrent deletes interleaved.
-func joinFailures(causes map[string]error) ([]string, error) {
-	if len(causes) == 0 {
-		return nil, nil
-	}
-	failed := slices.Sorted(maps.Keys(causes))
-	errs := make([]error, len(failed))
-	for i, k := range failed {
-		errs[i] = causes[k]
-	}
-	return failed, errors.Join(errs...)
-}
-
-// versionDigest is the whole Version body of both filesystem backends: open,
-// treat absence as the empty token (which is what PutIfVersion's "must not
-// exist" precondition compares against), digest, wrap. Only the open differs
-// between them, so only the open is a parameter — the absence rule and the
-// token's form are stated once, beside digestToken, for the same reason.
-func versionDigest(file string, open func() (io.ReadCloser, error)) (string, error) {
-	f, err := open()
-	if isNotExist(err) {
-		return "", nil
-	}
-	if err != nil {
-		return "", fmt.Errorf("opening file %s: %w", file, err)
-	}
-	defer f.Close()
-	token, err := digestToken(f)
-	if err != nil {
-		return "", fmt.Errorf("reading file %s: %w", file, err)
-	}
-	return token, nil
-}
-
-// digestToken is the version token of the two filesystem backends: hex sha256
-// of the object's bytes. THE THREE PRODUCERS MUST AGREE BYTE FOR BYTE — the
-// two Version implementations and putIfVersionDigest's tee below — because a
-// token is only ever compared against one another producer's. Change the hash
-// (or prefix it with a length) in one and every conditional root flip on local
-// and SFTP fails ErrPreconditionFailed forever, with no error naming the cause.
-func digestToken(r io.Reader) (string, error) {
-	h := sha256.New()
-	if _, err := io.Copy(h, r); err != nil {
-		return "", err
-	}
-	return hex.EncodeToString(h.Sum(nil)), nil
-}
-
-// putIfVersionDigest is the shared PutIfVersion body of the two filesystem
-// backends (local, SFTP): a best-effort compare-and-swap — Version, compare,
-// then AtomicPut teeing through sha256 so the caller gets the new token
-// without a re-read. Best-effort because neither backend has a conditional
-// write; see Local.PutIfVersion for what the check-then-rename window buys.
-// errPath resolves the key's display path LAZILY: the backends' path helpers
-// log at debug, and that log belongs to the precondition-failure branch alone.
-func putIfVersionDigest(ctx context.Context, b Backend, errPath func() string, key string, r io.Reader, meta ObjectMeta, want string) (string, error) {
-	cur, err := b.Version(ctx, key)
-	if err != nil {
-		return "", err
-	}
-	if cur != want {
-		return "", fmt.Errorf("%s: %w", errPath(), ErrPreconditionFailed)
-	}
-	h := sha256.New()
-	if err := b.AtomicPut(ctx, key, io.TeeReader(r, h), meta); err != nil {
-		return "", err
-	}
-	return hex.EncodeToString(h.Sum(nil)), nil // digestToken's form, teed rather than re-read
 }
 
 func Open(ctx context.Context, outputPath string) (Backend, error) {

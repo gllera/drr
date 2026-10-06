@@ -25,11 +25,13 @@ export interface FeedListView {
    fail_streak: number
    last_ok: number
    last_new: number
-   total_art: number
+   // Stored article count, and how many of them are in ★ Saved (D26). A feed's
+   // deletion deletes both, so the delete confirmation states them.
+   total: number
+   saved: number
    expire_days?: number
    dedup_days?: number
    dedup_title?: boolean
-   expired?: number
    content_bytes?: number
    asset_bytes?: number
 }
@@ -56,9 +58,12 @@ export interface OverviewView {
    feeds: FeedListView[]
    tags: TagCount[]
    recipes: Record<string, Recipe>
-   m: number
+   // The store's change counter and the highest article id ever allocated
+   // (-1 on an empty store), D26.
+   gen: number
+   last_id: number
    fetched_at: number
-   total_art: number
+   total: number
    dedup_days: number
    version: string
 }

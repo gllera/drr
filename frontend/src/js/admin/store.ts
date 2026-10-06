@@ -11,8 +11,9 @@ const EMPTY: OverviewView = {
    feeds: [],
    tags: [],
    recipes: {},
-   m: 0,
-   total_art: 0,
+   gen: 0,
+   last_id: -1,
+   total: 0,
    fetched_at: 0,
    // 0, not the backend's built-in 30: serve_overview.go states outright that
    // it always sends this value "so the webui needn't know the built-in
@@ -79,7 +80,7 @@ export async function refresh(): Promise<void> {
 // A hidden tab drifts while the background --interval loop (or a cron fetch)
 // writes the store, so a stale-enough snapshot is re-pulled when the operator
 // comes back. Tools is not redrawn in place — that would wipe its streamed
-// fetch/inspect logs; it re-reads the snapshot on its next render anyway.
+// fetch/check logs; it re-reads the snapshot on its next render anyway.
 const FOCUS_REFRESH_MS = 30000
 
 export function wireTabRouter(): void {

@@ -90,7 +90,7 @@ type FeedGroup struct {
 type StoreGroup struct {
 	Export  ExportAllCmd    `cmd:"" help:"Write the whole store configuration (feeds, recipes, watch rules, dedup default) as JSON."`
 	Import  ImportAllCmd    `cmd:"" help:"Restore a configuration written by 'drr store export' (feeds matched by url; fetch state untouched)."`
-	Dedup   DedupCmd        `cmd:"" help:"Print or set the store-wide default dedup horizon (config.gz 'dd', in days)."`
+	Dedup   DedupCmd        `cmd:"" help:"Print or set the store-wide default dedup horizon (in days)."`
 	Migrate StoreMigrateCmd `cmd:"" help:"Create or migrate drr.db in the data dir to this binary's schema version."`
 }
 
@@ -302,7 +302,11 @@ func main() {
 	// srr.yaml `secrets:` merged into external ingest/mod command environments.
 	mod.SetSecrets(secrets)
 
-	if err := ctx.Run(); err != nil {
+	err = ctx.Run()
+	// Every command shares the process's one store (openStore); it closes
+	// once, here, whatever the command was and however it ended.
+	closeStore()
+	if err != nil {
 		slog.Error(err.Error())
 		os.Exit(exitCodeFor(err))
 	}

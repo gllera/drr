@@ -1086,10 +1086,9 @@ func TestNormalizeFeedRejectsHugeExpireDays(t *testing.T) {
 	}
 }
 
-// feed rm is irreversible — the removed feed's idx entries stay in the
-// immutable packs as orphans forever. --dry-run must report the consequences
-// and change nothing; without --force, removing a feed that HAS stored
-// articles must be refused outright.
+// feed rm is irreversible: the removed feed's articles go with it. --dry-run
+// must report the consequences and change nothing; without --force, removing a
+// feed that HAS stored articles must be refused outright.
 func TestFeedRmDryRunAndForceGuard(t *testing.T) {
 	setupEmptyDB(t)
 	if err := (&AddCmd{Title: "News", URL: "https://n.example.com/rss", Tag: "world"}).Run(); err != nil {
@@ -1111,7 +1110,7 @@ func TestFeedRmDryRunAndForceGuard(t *testing.T) {
 		t.Fatalf("dry run: %v", err)
 	}
 	body := out.String()
-	for _, want := range []string{`feed 0: "News"`, "live articles: 7", "dry run"} {
+	for _, want := range []string{`feed 0: "News"`, "articles: 7", "dry run"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("dry-run report missing %q:\n%s", want, body)
 		}

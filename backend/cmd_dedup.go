@@ -5,8 +5,8 @@ import (
 	"fmt"
 )
 
-// DedupCmd prints or sets the store-wide default seen.gz dedup horizon
-// (db.gz DBCore.DedupDays) — the fallback for feeds whose own DedupDays is 0.
+// DedupCmd prints or sets the store-wide default dedup horizon
+// (settings "dd", DBCore.DedupDays) — the fallback for feeds whose own DedupDays is 0.
 // A per-feed -1 (feed add/upd --dedup-days -1) disables the pool for that feed;
 // the store default has NO off switch, so it must stay >= 0 (0 resets to the
 // built-in defaultDedupDays).

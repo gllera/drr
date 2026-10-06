@@ -27,7 +27,7 @@ func TestFeedAddStoresDedupOverrides(t *testing.T) {
 }
 
 // `feed upd --dedup-days -1 --dedup-title` disables the pool for a feed and
-// turns on the title axis; both round-trip through db.gz.
+// turns on the title axis; both round-trip through the store.
 func TestFeedUpdChangesDedup(t *testing.T) {
 	setupFeedsTestDB(t)
 	if err := (&UpdCmd{ID: 0, DedupDays: intPtr(-1), DedupTitle: boolPtr(true)}).Run(); err != nil {
@@ -49,7 +49,7 @@ func TestFeedUpdRejectsInvalidDedupDays(t *testing.T) {
 	wantErr(t, (&UpdCmd{ID: 0, DedupDays: intPtr(-2)}).Run(), "dedup days")
 }
 
-// `srr store dedup --days N` sets the store-wide default horizon in db.gz; a negative
+// `drr store dedup --days N` sets the store-wide default horizon; a negative
 // value is rejected (only a per-feed -1 disables, never the store default).
 func TestDedupCmdSetsStoreDefault(t *testing.T) {
 	setupEmptyDB(t)

@@ -65,8 +65,8 @@ func (f *cycleFlags) AfterApply() error {
 	return nil
 }
 
-// gcFlags: the GC grace window, needed by every command that runs GC — fetch,
-// serve, mcp, compact (and config).
+// gcFlags: srr's GC grace window, still accepted by fetch, serve, mcp and
+// config; nothing reads it since the swap, and 2d.4 (D14) deletes it.
 type gcFlags struct {
 	KeepManifests int `default:"${keepManifests}" env:"DRR_KEEP_MANIFESTS" help:"GC grace window K: generation manifests kept alongside the current one, and with them every object they name. A reader whose root is up to K generations stale still resolves its own snapshot; anything older is reclaimed and the reader self-heals with one guarded reload."`
 }
@@ -95,7 +95,7 @@ func (f *netFlags) AfterApply() error {
 }
 
 // formatFlag is the shared -f output-format flag of every record-listing verb
-// (feed/recipe/watch ls+show, syndicate ls), embedded anonymously so o.Format
+// (feed/recipe/watch ls+show), embedded anonymously so o.Format
 // promotes. Unlike the scoped structs above it is per-command presentation, not
 // a cycle knob: no AfterApply, no yaml resolution, not in scopedFlagNamesList.
 type formatFlag struct {
@@ -190,3 +190,30 @@ func envDur(name string, def time.Duration) time.Duration {
 }
 
 func envBool(name string, def bool) bool { return envVal(name, def, strconv.ParseBool) }
+
+// keepManifests is K, the GC grace window of §7: how many generations stale an
+// open tab's root may be before it must self-heal. It replaces the four
+// per-feature GC window formulas the cutover retired (§10.6) with one plain
+// count. 32 is comfortably wider than the pre-cutover effective tail window
+// (latestKeep + 2·maxDeltas + 1 = 27 at the default --max-deltas 12).
+const keepManifests = 32
+
+// maxBatchBytesDefault is the --max-batch-bytes default, in KB (32 MiB): srr's
+// cap on how much article JSONL one pack materialization pass carries. It
+// dies with its flag in 2d.4 (D14).
+const maxBatchBytesDefault = 32 << 10
+
+// srr's delta-tail knobs, single-sourced here (not in db.go) because the
+// kong vars and seedScopedDefaults read them on every engine. They die with
+// their flags in 2d.4 (D14).
+const (
+	// maxDeltasDefault is the --max-deltas default: how many delta segments
+	// (data/d<g>.gz, one per article-producing cycle) may accumulate before a
+	// cycle consolidates them into the tail packs (~1h at a 5-min loop).
+	// 0 (the kill switch) consolidates every cycle: the pre-delta behavior.
+	maxDeltasDefault = 12
+	// maxDeltaBytesDefault is the --max-delta-bytes default in KB: consolidate
+	// once the live deltas exceed this much uncompressed article JSONL, so a
+	// cold reader's delta payload stays bounded even under huge batches.
+	maxDeltaBytesDefault = 256
+)

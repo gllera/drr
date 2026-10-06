@@ -126,8 +126,8 @@ func ParseBodyFragment(content string) ([]*html.Node, error) {
 // VisitAssetAttrs calls fn on each attribute in the assetAttrs
 // element/attribute set, depth-first across nodes. It is the visit-style view
 // of the same table the upload step's RewriteAttrs walks, exported for the
-// main package's consumers of that set — out-feed CDN-prefixing, expiration
-// harvesting, pre-pipeline absolutizing — so none of them can drift on which
+// consumers of that set — the engine's asset-key harvesting, pre-pipeline
+// absolutizing — so none of them can drift on which
 // attributes carry asset references.
 func VisitAssetAttrs(nodes []*html.Node, fn func(a *html.Attribute)) {
 	for _, n := range nodes {

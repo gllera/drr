@@ -30,7 +30,7 @@ const configExportVersion = 1
 // configDoc is the exported document — one JSON object, stable key order.
 type configDoc struct {
 	Version int `json:"version"`
-	// DedupDays is the store-wide default dedup horizon (db.gz "dd").
+	// DedupDays is the store-wide default dedup horizon (settings "dd").
 	DedupDays int `json:"dedup_days,omitempty"`
 	// Recipes is the named {ingest, pipe} map, "default" included.
 	Recipes map[string]Recipe `json:"recipes,omitempty"`
@@ -39,9 +39,9 @@ type configDoc struct {
 	// carries it ignores it with one warning (outIgnored).
 	Out json.RawMessage `json:"out,omitempty"`
 	// Watch is the keyword-watchlist rule set: name → match specification. The
-	// PATTERNS are config and travel; the per-rule coverage floor is derived
-	// state that belongs to the store the rules land in, so an import stamps it
-	// apply-forward there, exactly as `srr watch set` does.
+	// PATTERNS are config and travel; a rule's since is derived state that
+	// belongs to the store the rules land in, so an import stamps it
+	// apply-forward there, exactly as `drr watch set` does.
 	Watch map[string]string `json:"watch,omitempty"`
 	// Feeds carries every writable per-feed field, keyed by URL on import.
 	Feeds []configFeed `json:"feeds"`
@@ -108,8 +108,8 @@ func (f *configFeed) view() *feedView {
 type ExportAllCmd struct{}
 
 func (o *ExportAllCmd) Run() error {
-	return withDB(false, func(_ context.Context, db *DB) error {
-		out, err := configDocBytes(db)
+	return withDB(false, func(ctx context.Context, db *DB) error {
+		out, err := configDocBytes(ctx, db)
 		if err != nil {
 			return err
 		}
@@ -119,10 +119,14 @@ func (o *ExportAllCmd) Run() error {
 }
 
 // configDocBytes serializes the store's export document (indented JSON +
-// trailing newline). Shared by `srr store export` and serve's
+// trailing newline). Shared by `drr store export` and serve's
 // GET /api/export?format=json so the lossless backup can't drift between them.
-func configDocBytes(db *DB) ([]byte, error) {
-	out, err := json.MarshalIndent(buildConfigDoc(db), "", "  ")
+func configDocBytes(ctx context.Context, db *DB) ([]byte, error) {
+	doc, err := buildConfigDoc(ctx, db)
+	if err != nil {
+		return nil, err
+	}
+	out, err := json.MarshalIndent(doc, "", "  ")
 	if err != nil {
 		return nil, fmt.Errorf("encoding config: %w", err)
 	}
@@ -131,8 +135,20 @@ func configDocBytes(db *DB) ([]byte, error) {
 
 // buildConfigDoc projects the live store into the export document. Feeds are
 // sorted by URL so successive exports of an unchanged store are byte-stable
-// (map iteration order is not) — a diffable backup.
-func buildConfigDoc(db *DB) configDoc {
+// (map iteration order is not) — a diffable backup. Watch rules travel as
+// name → spec; their `since` belongs to the store they land in.
+func buildConfigDoc(ctx context.Context, db *DB) (configDoc, error) {
+	rules, err := db.WatchRules(ctx)
+	if err != nil {
+		return configDoc{}, err
+	}
+	var watch map[string]string
+	if len(rules) > 0 {
+		watch = make(map[string]string, len(rules))
+		for _, r := range rules {
+			watch[r.Name] = r.Spec
+		}
+	}
 	feeds := make([]configFeed, 0, len(db.Feeds()))
 	for _, ch := range db.Feeds() {
 		feeds = append(feeds, configFeedOf(viewOf(ch)))
@@ -144,9 +160,9 @@ func buildConfigDoc(db *DB) configDoc {
 		Version:   configExportVersion,
 		DedupDays: db.core.DedupDays,
 		Recipes:   db.core.Recipes,
-		Watch:     db.core.Watch,
+		Watch:     watch,
 		Feeds:     feeds,
-	}
+	}, nil
 }
 
 // ImportAllCmd restores a document written by `srr store export`.
@@ -176,8 +192,8 @@ func (o *ImportAllCmd) Run() error {
 
 // applyConfigDoc validates the WHOLE document before mutating anything, then
 // applies it: store default → recipes → watch rules → feeds. Like applyViews, a late
-// failure abandons the closure with the in-memory mutations unpersisted, so
-// db.gz stays exactly at its pre-import state.
+// failure abandons the write session without Commit, so the store stays
+// exactly at its pre-import state.
 func applyConfigDoc(ctx context.Context, db *DB, doc *configDoc) error {
 	if doc.DedupDays < 0 {
 		return fmt.Errorf("dedup_days %d is invalid (a negative store default has no meaning; a per-feed -1 disables the pool)", doc.DedupDays)
@@ -218,7 +234,7 @@ func applyConfigDoc(ctx context.Context, db *DB, doc *configDoc) error {
 		staged = append(staged, ch)
 	}
 	// Watch rules validate up front like everything else: a spec that will not
-	// compile must fail the import, not land in config.gz and warn on every
+	// compile must fail the import, not land in drr.db and warn on every
 	// fetch cycle from then on.
 	for _, name := range slices.Sorted(maps.Keys(doc.Watch)) {
 		if err := validateWatchRule(name, doc.Watch[name]); err != nil {
@@ -230,19 +246,17 @@ func applyConfigDoc(ctx context.Context, db *DB, doc *configDoc) error {
 	db.core.DedupDays = doc.DedupDays
 	db.core.Recipes = recipes
 	for _, name := range slices.Sorted(maps.Keys(doc.Watch)) {
-		// The shared apply-forward stamp (stampWatchRule): an imported rule
-		// cannot claim a lane over articles it was never evaluated against, and
-		// the source store's floor means nothing here anyway.
-		stampWatchRule(&db.core, name, doc.Watch[name])
+		// Apply-forward, like `drr watch set`: an imported rule cannot claim a
+		// lane over articles it was never evaluated against, and the source
+		// store's `since` means nothing here anyway.
+		if _, err := db.SetWatchRule(ctx, name, doc.Watch[name]); err != nil {
+			return fmt.Errorf("watch rule %q: %w", name, err)
+		}
 	}
 
-	byURL := map[string]*Feed{}
-	for _, ch := range db.Feeds() {
-		byURL[ch.URL] = ch
-	}
 	created, updated := 0, 0
 	for _, want := range staged {
-		if ch, ok := byURL[want.URL]; ok {
+		if ch := db.FeedByURL(want.URL); ch != nil {
 			// Same source ⇒ same feed: keep its id and all fetch state
 			// (setFeedURL no-ops on an unchanged URL).
 			// viewOf carries the writable field set (plus read-only fields
@@ -252,10 +266,12 @@ func applyConfigDoc(ctx context.Context, db *DB, doc *configDoc) error {
 			updated++
 			continue
 		}
+		if err := claimURL(db, want, want.URL); err != nil {
+			return fmt.Errorf("feed %q: %w", want.Title, err)
+		}
 		if err := db.AddFeed(want); err != nil {
 			return fmt.Errorf("add feed %q: %w", want.Title, err)
 		}
-		byURL[want.URL] = want
 		created++
 	}
 

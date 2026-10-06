@@ -43,6 +43,11 @@ type File interface {
 // osFS is the production FS.
 type osFS struct{}
 
+// OSFS returns the production FS, the one a nil Options.FS means. Tests in
+// other packages wrap it to count or fail single operations (`drr`'s write
+// phase tests, design §2.2).
+func OSFS() FS { return osFS{} }
+
 func (osFS) Create(name string) (File, error) {
 	return os.OpenFile(name, os.O_RDWR|os.O_CREATE|os.O_TRUNC, 0o640)
 }

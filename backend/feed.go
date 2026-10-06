@@ -19,12 +19,9 @@ import (
 
 // maxBoundaryGUIDs caps the persisted per-feed BoundaryGUIDs array. Real
 // publishers expose at most a few hundred items per response; without a cap,
-// one misbehaving feed (thousands of dateless or same-second items) bloats the
-// dedup sidecar permanently. (The cap predates the relocation, when bg rode in
-// db.gz — the one no-cache object every reader polls; it is now a bound on the
-// backend-only seen/ object, which is why the cap is a cost question rather
-// than a reader-bandwidth one.) See the cap logic in fetchURL for the over-cap
-// semantics.
+// one misbehaving feed (thousands of dateless or same-second items) bloats its
+// feeds row (the bg column) permanently. See the cap logic in fetchURL for the
+// over-cap semantics.
 const maxBoundaryGUIDs = 1024
 
 // pipeDefault is the token expanded inline to the next pipe down the fallback
@@ -102,38 +99,27 @@ type Feed struct {
 	id    int
 	Title string `json:"title"`
 	URL   string `json:"url"`
-	// ETag / LastModified are the HTTP conditional-fetch validators. They are
-	// backend-only fetch state the reader ignores, so they live in the seen.gz
-	// sidecar (json:"-": in-memory here, never written to the hot db.gz).
-	// Hydrated onto the feed by seenPool.hydrateFeeds in NewDB and pulled back by
-	// seenPool.snapshotHTTP in SyncSeen. A lagging validator only costs a
-	// redundant full fetch (dedup then suppresses), so sidecar persistence is
-	// safe. See backend/SEEN-POOL-PLAN.md.
+	// ETag / LastModified are the HTTP conditional-fetch validators:
+	// backend-only fetch state the reader ignores (json:"-"), persisted by the
+	// engine with the feed's other fetch state. A lagging validator only costs
+	// a redundant full fetch (dedup then suppresses).
 	ETag         string `json:"-"`
 	LastModified string `json:"-"`
 	// Watermark is the max published unix-second ever seen across fetches.
 	Watermark int64 `json:"wm,omitempty"`
 	// BoundaryGUIDs is the dedup window: the GUIDs from the most recent
 	// non-empty fetch whose pub >= Watermark or == 0 (dateless). Backend-only
-	// and reader-ignored, so — like ETag/LastModified — it lives in the seen.gz
-	// sidecar (json:"-": in-memory here). Hydrated by seenPool.hydrateFeeds,
-	// pulled back by seenPool.snapshotHTTP. Relocated out of the hot db.gz
-	// (2026-07: it was ~56% of the compressed db.gz every reader re-downloads);
-	// this branch's ping/pong seen slots make that relocation atomic with the
-	// article commit (see SEEN-PINGPONG-PLAN.md). No migration: a pre-relocation
-	// db.gz's inline "bg" is simply ignored (json:"-" skips it) — the sidecar
-	// rebuilds bg on the next fetch, and Watermark (which STAYS in db.gz, also
-	// reader-displayed) floors dated duplicates meanwhile, so at most one cycle
-	// of dateless/at-watermark items could re-ingest once.
+	// and reader-ignored (json:"-"), like ETag/LastModified: the engine keeps it
+	// in the feeds row's bg column with the feed's other fetch state.
 	//
-	// NOT subsumed by the seen pool it shares the sidecar with (FMT3, verified
+	// NOT subsumed by the seen pool (FMT3, verified
 	// 2026-07-26 — do not delete it as "redundant"). The two have different
 	// shapes and cover different failures:
 	//   - bg is a SNAPSHOT, persisted verbatim and NEVER aged. A 304 or a
 	//     backoff-thinned cycle collects no pool stamp but re-persists bg
 	//     unchanged, so bg survives arbitrarily long dormancy.
-	//   - the pool is AGE-BOUNDED: cmd_fetch's evict sweeps the whole pool every
-	//     cycle, so a feed that 304s longer than its horizon has no pool entries
+	//   - the pool is AGE-BOUNDED: the write phase's eviction sweeps the whole
+	//     pool every cycle, so a feed that 304s longer than its horizon has no pool entries
 	//     left. That is deliberate, and it is exactly the window bg covers.
 	//   - the pool is also GATED PER FEED: DedupDays == -1 turns it off entirely
 	//     (poolOn below), leaving bg as the only GUID memory that feed has.
@@ -159,9 +145,7 @@ type Feed struct {
 	Recipe string `json:"recipe,omitempty"`
 	// Ingest is the feed-level ingest override: built-in ("#feed") or shell
 	// command. Set it wins over the recipe's ingest (and the default's); empty
-	// inherits the recipe (ingest.Select). Note: the pre-recipes format used the
-	// same JSON key for its per-feed ingest, so loading an ancient db.gz revives
-	// that value as an override — accepted, the meaning is the same.
+	// inherits the recipe (ingest.Select).
 	Ingest string `json:"ingest,omitempty"`
 	// Pipe is the feed-level pipeline override. Empty inherits the feed's
 	// effective recipe pipe; non-empty replaces it, with "#default" expanding
@@ -171,7 +155,7 @@ type Feed struct {
 	// Secrets is the feed-level secret-scope grant override: the srr.yaml
 	// secret scopes whose vars reach this feed's external ingest/pipe commands.
 	// Set it wins over the recipe's grant; empty inherits it (resolveSecrets).
-	// Backend-only, like recipe/ingest/pipe (config.gz half).
+	// Backend-only, like recipe/ingest/pipe.
 	Secrets []string `json:"secrets,omitempty"`
 	// NoTitle marks a feed whose article titles duplicate the content lead
 	// (microblog sources like Telegram, where the title is the first line of the
@@ -180,11 +164,10 @@ type Feed struct {
 	// external-ingest protocol emits articles, not feed config.
 	NoTitle bool `json:"nt,omitempty"`
 	// ExpireDays is the per-feed retention window in days: each fetch cycle
-	// expires this feed's articles fetched more than ExpireDays·24h ago —
-	// their assets/ objects are deleted and AddIdx is bumped past them (see
-	// db_expire.go). 0 = keep forever (the default).
+	// expires this feed's articles fetched more than ExpireDays·24h ago (spec
+	// §3.5). 0 = keep forever (the default).
 	ExpireDays int `json:"exp,omitempty"`
-	// DedupDays is the per-feed seen.gz horizon in days: how long the pool
+	// DedupDays is the per-feed seen-pool horizon in days: how long the pool
 	// remembers this feed's item GUIDs (and folded titles, when DedupTitle) after
 	// they leave the feed window, suppressing re-promotion duplicates. 0 inherits
 	// the store default (DBCore.DedupDays, else defaultDedupDays); >0 overrides
@@ -196,45 +179,30 @@ type Feed struct {
 	// a fresh GUID for the same headline. Off by default (titles are far less
 	// unique than GUIDs) and gated by !NoTitle. Backend-only.
 	DedupTitle bool `json:"dt,omitempty"`
-	// Expired is the cumulative count of this feed's expired idx entries (the
-	// entries in [incarnation start, AddIdx)). Finalized idx headers are
-	// immutable all-time cumulative counts (writeIdxHeader sources them from
-	// TotalArt), so readers subtract Expired to count only visible articles.
-	// Starts at 0 on AddFeed (id reuse included); never decreases otherwise.
-	Expired  int `json:"xp,omitempty"`
-	TotalArt int `json:"total_art"`
-
-	AddIdx int `json:"add_idx"`
-	// ContentBytes is the cumulative uncompressed size in bytes of the article
-	// JSONL lines this feed added to data/ packs (bumped per article by
-	// PutArticles, before gzip; idx/meta overhead not included). Never
-	// decreases — expiration is logical deletion, the pack bytes stay.
+	// CreatedAt is the unix second the feed was inserted (D48; 0 = unknown,
+	// the importer's value). Engine-owned and read-only, like the counters
+	// below; exposed nowhere in step 2.
+	CreatedAt int64 `json:"-"`
+	// Total is the feed's stored article count, Unread how many of them are
+	// unread, Saved how many are in ★ Saved — engine-owned, loaded with the
+	// feed and never written back from here (spec §3.4 rule (c)).
+	Total  int `json:"-"`
+	Unread int `json:"-"`
+	Saved  int `json:"-"`
+	// ContentBytes is the uncompressed size of the feed's stored articles and
+	// AssetBytes the size of the self-hosted assets/ files it is charged for
+	// (spec §3.4 cb/ab). Engine-owned: loaded with the feed for display.
 	ContentBytes int64 `json:"cb,omitempty"`
-	// AssetBytes tracks the store footprint of this feed's self-hosted assets:
-	// bumped by the stored payload size (post-asset-process) when its items
-	// upload assets/ objects — counted once at the actual Put, so content-hash
-	// dedup hits add nothing and a shared asset is charged to the feed whose
-	// fetch uploaded it first — and reduced (clamped at 0) when expiration
-	// deletes those objects (ExpireArticles stats each key before the Rm).
-	// Approximate by design: a cross-feed shared asset can be charged to one
-	// feed and expired via another's article.
-	AssetBytes int64 `json:"ab,omitempty"`
-	newItems   []*Item
+	AssetBytes   int64 `json:"ab,omitempty"`
+	newItems     []*Item
 	// seenStamps is the per-run scratch of pool stamps this feed collected in its
 	// first pass — the GUID hash of every current-window item, plus each item's
 	// folded-title hash when the title axis is on. Assigned only at fetchURL's
-	// successful tail (past the stale/empty guards) and merged into the pool
-	// single-threaded after the fan-out. Lowercase so it never serializes to
-	// db.gz (mirrors newItems).
+	// successful tail (past the stale/empty guards) and stamped into the pool
+	// by the write phase (StampSeen). Lowercase, like newItems: scratch, never
+	// serialized.
 	seenStamps []uint32
 }
-
-// LiveArt is the feed's VISIBLE article count: all-time minus expired. The
-// invariant behind it — the idx entries at chron >= AddIdx are exactly these —
-// is what `srr inspect --validate` cross-checks, what the GUI and the tag
-// buckets display, and what `feed rm` guards on, so it is named once rather
-// than open-coded at each of them.
-func (c *Feed) LiveArt() int { return c.TotalArt - c.Expired }
 
 func (c *Feed) LogValue() slog.Value {
 	return slog.GroupValue(
@@ -243,8 +211,8 @@ func (c *Feed) LogValue() slog.Value {
 	)
 }
 
-// Item is the in-memory representation of an article during fetch.
-// PutArticles converts these into ArticleData before persistence.
+// Item is the in-memory representation of an article during fetch; the write
+// phase stores it as an ArticleData (articleData).
 type Item struct {
 	Feed      *Feed
 	Title     string
@@ -252,11 +220,14 @@ type Item struct {
 	Link      string
 	Published int64
 	Lang      string
+	// prep is the article's encoded and compressed member, built by the
+	// cycle's prepare step before the write phase (spec §3.3 step 1), which
+	// appends it.
+	prep *engine.Prepared
 }
 
-// articleData is the one Item→ArticleData mapping. PutArticles applies it
-// and returns the results, so SyncMeta's derived meta entries are built
-// from the very values the packs hold.
+// articleData is the one Item→ArticleData mapping: the record an article is
+// stored as, stamped with its batch's fetched_at.
 func (it *Item) articleData(fetchedAt int64) ArticleData {
 	return ArticleData{
 		FeedID:    it.Feed.id,
@@ -269,7 +240,7 @@ func (it *Item) articleData(fetchedAt int64) ArticleData {
 	}
 }
 
-// dedupDays resolves this feed's effective seen.gz horizon from its own
+// dedupDays resolves this feed's effective seen-pool horizon from its own
 // DedupDays and the store default (DBCore.DedupDays, passed in): a positive day
 // count when the pool is active, or dedupDisabled (a non-positive sentinel) when
 // the feed opts out. Only the per-feed value may disable (-1); a store default
@@ -299,14 +270,14 @@ type fetchRun struct {
 	// Set from assets.maxBytes (already converted from KB) to avoid a redundant
 	// KB→bytes step.
 	maxAssetSize int
-	// recipes is the full db.gz recipes map, read-only during a fetch run;
+	// recipes is the store's recipes map, read-only during a fetch run;
 	// each feed resolves its recipe (and the default) from it.
 	recipes map[string]Recipe
 	// seen is the persistent dedup pool, read-only during the concurrent
 	// fan-out (the cycle-start snapshot, like each feed's priorBoundary). May be
 	// nil (pool never loaded / disabled) — seenPool's methods are nil-safe.
-	// Stamps are buffered per feed (Feed.seenStamps) and merged into it
-	// single-threaded after g.Wait().
+	// Each feed's stamps ride its record (Feed.seenStamps) to the write
+	// phase, which writes them (StampSeen); the pool itself is never written.
 	seen *seenPool
 	// dedupDays is the store-default horizon (DBCore.DedupDays), threaded onto
 	// the run so each feed's fetchURL can resolve its effective horizon (and the
@@ -447,7 +418,7 @@ func (c *Feed) fetchURL(ctx context.Context, run *fetchRun, buf []byte, processo
 	var hasDateless bool
 
 	// Persistent-dedup gate for this feed: a positive effective horizon means
-	// the seen.gz pool is active (the store default rides run.dedupDays so this
+	// the seen pool is active (the store default rides run.dedupDays so this
 	// resolves during the lock-free fan-out); the title axis additionally needs
 	// DedupTitle and a titled feed. seenBefore is the pool half of the
 	// already-seen test — the other half is priorBoundary (bg) below — and, like
@@ -827,3 +798,7 @@ func uint32Set(s []uint32) map[uint32]struct{} {
 	}
 	return m
 }
+
+// ArticleData is engine.ArticleData: one article's full record, stored as one
+// pack member (engine.Prepare).
+type ArticleData = engine.ArticleData

@@ -51,20 +51,52 @@ func TestOverview(t *testing.T) {
 	if _, ok := got.Recipes[defaultRecipeName]; !ok {
 		t.Fatalf("recipes missing %q: %+v", defaultRecipeName, got.Recipes)
 	}
-	// drr has no syndication: the snapshot carries neither slots nor a CDN URL.
+	// D26: the store counters are gen, last_id and total. Three articles were
+	// stored, so ids 0..2 exist; the feed row carries its own total and its
+	// ★ Saved count. srr's m/total_art, syndication slots and CDN URL are gone.
+	if got.Gen <= 0 || got.LastID != 2 || got.Total != 3 {
+		t.Fatalf("gen=%d last_id=%d total=%d, want gen>0, last_id 2, total 3", got.Gen, got.LastID, got.Total)
+	}
+	if got.Feeds[1].Total != 3 || got.Feeds[1].Saved != 0 {
+		t.Fatalf("Beta row total=%d saved=%d, want 3/0", got.Feeds[1].Total, got.Feeds[1].Saved)
+	}
 	var raw map[string]any
 	if err := json.Unmarshal(rec.Body.Bytes(), &raw); err != nil {
 		t.Fatalf("decode raw: %v", err)
 	}
-	for _, gone := range []string{"out", "cdn_url"} {
+	for _, gone := range []string{"out", "cdn_url", "m", "total_art"} {
 		if _, ok := raw[gone]; ok {
 			t.Errorf("overview still carries %q", gone)
 		}
 	}
-	// The generation counter reports whatever the seeded commits reached; the
-	// article total is what matters here.
-	if got.Manifest <= 0 || got.TotalArt != 3 {
-		t.Fatalf("m=%d total_art=%d, want m>0, total_art 3", got.Manifest, got.TotalArt)
+	row := raw["feeds"].([]any)[1].(map[string]any)
+	for _, want := range []string{"total", "saved"} {
+		if _, ok := row[want]; !ok {
+			t.Errorf("feed row lacks %q: %v", want, row)
+		}
+	}
+	for _, gone := range []string{"total_art", "expired"} {
+		if _, ok := row[gone]; ok {
+			t.Errorf("feed row still carries %q: %v", gone, row)
+		}
+	}
+	// gen moves on a commit that changes what it counts: renaming a feed.
+	if err := withDB(true, func(ctx context.Context, d *DB) error {
+		ch, err := d.FeedByID(beta.id)
+		if err != nil {
+			return err
+		}
+		ch.Title = "Beta renamed"
+		return d.Commit(ctx)
+	}); err != nil {
+		t.Fatalf("rename: %v", err)
+	}
+	var after overviewView
+	if err := json.Unmarshal(doReq(t, newMux(), "GET", "/api/overview", "").Body.Bytes(), &after); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if after.Gen <= got.Gen {
+		t.Fatalf("gen %d → %d across a feed rename, want it to increase", got.Gen, after.Gen)
 	}
 	// Version: the running binary's version rides the snapshot so the webui can
 	// label itself ("development" here; release ldflags set the real tag).
@@ -73,19 +105,18 @@ func TestOverview(t *testing.T) {
 	}
 }
 
-// TestOverviewTagCountsAreLive pins the overview tag buckets to LIVE article
-// counts (TotalArt − Expired), the display math the frontend mirrors. (Moved
-// here from serve_feeds_test.go — it belongs with the overview tests.)
+// TestOverviewTagCountsAreLive pins the overview tag buckets to the stored
+// article counts (Σ feeds.total over the tag's feeds).
 func TestOverviewTagCountsAreLive(t *testing.T) {
 	db, _, _ := setupTestDB(t)
-	a := &Feed{Title: "A", URL: "https://a.example/f", Tag: "news", TotalArt: 10}
+	a := &Feed{Title: "A", URL: "https://a.example/f", Tag: "news"}
+	b := &Feed{Title: "B", URL: "https://b.example/f", Tag: "news"}
 	seedFeed(t, db, a)
-	// Expired is server-owned state (AddFeed zeroes it on create), so the
-	// fixture sets it post-add and re-commits.
-	a.Expired = 4
-	if err := db.Commit(context.Background()); err != nil {
-		t.Fatalf("Commit: %v", err)
-	}
+	seedFeed(t, db, b)
+	putArticles(t,
+		&Item{Feed: a, Title: "a0", Content: "c"}, &Item{Feed: a, Title: "a1", Content: "c"},
+		&Item{Feed: a, Title: "a2", Content: "c"}, &Item{Feed: a, Title: "a3", Content: "c"},
+		&Item{Feed: b, Title: "b0", Content: "c"}, &Item{Feed: b, Title: "b1", Content: "c"})
 
 	rec := doReq(t, newMux(), "GET", "/api/overview", "")
 	if rec.Code != http.StatusOK {
@@ -95,8 +126,8 @@ func TestOverviewTagCountsAreLive(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &ov); err != nil {
 		t.Fatalf("decode: %v", err)
 	}
-	if len(ov.Tags) != 1 || ov.Tags[0].Articles != 6 {
-		t.Fatalf("tags = %+v, want one bucket with 6 live articles", ov.Tags)
+	if len(ov.Tags) != 1 || ov.Tags[0].Feeds != 2 || ov.Tags[0].Articles != 6 {
+		t.Fatalf("tags = %+v, want one news bucket: 2 feeds, 6 articles", ov.Tags)
 	}
 }
 

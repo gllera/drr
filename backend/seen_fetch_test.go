@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -261,8 +262,8 @@ func TestFetchSeenPoolDisabledFallsBackToBg(t *testing.T) {
 }
 
 // T12 — a stale-response-guarded fetch and a transient empty fetch each leave
-// the pool untouched: no stamps are collected, so the merge adds nothing and the
-// serialized pool is byte-identical.
+// the pool untouched: no stamps are collected, so the write phase stamps nothing
+// and the pool is unchanged.
 func TestFetchSeenPoolStaleAndEmptyDoNotStamp(t *testing.T) {
 	feedFresh := `<rss version="2.0"><feed>
 		<item><title>NEW</title><guid>new</guid><pubDate>Tue, 02 Jan 2024 00:00:00 GMT</pubDate></item>
@@ -293,7 +294,7 @@ func TestFetchSeenPoolStaleAndEmptyDoNotStamp(t *testing.T) {
 			if got := fetchWithPool(t, ch, srv, pool, 30, 100); len(got) != 2 {
 				t.Fatalf("fetch1: got %d, want 2", len(got))
 			}
-			before := string(pool.marshal())
+			before := maps.Clone(pool.m)
 
 			current = tc.after
 			got := fetchWithPool(t, ch, srv, pool, 30, 100)
@@ -303,8 +304,8 @@ func TestFetchSeenPoolStaleAndEmptyDoNotStamp(t *testing.T) {
 			if len(ch.seenStamps) != 0 {
 				t.Errorf("fetch2 (%s): collected %d stamps, want 0", tc.name, len(ch.seenStamps))
 			}
-			if after := string(pool.marshal()); after != before {
-				t.Errorf("fetch2 (%s): pool changed, want byte-identical", tc.name)
+			if !maps.Equal(pool.m, before) {
+				t.Errorf("fetch2 (%s): pool changed, want it unchanged", tc.name)
 			}
 		})
 	}
@@ -440,38 +441,31 @@ func TestFetchDatelessWindowDedupedByBgAfterPoolHorizon(t *testing.T) {
 	defer srv.Close()
 
 	const horizon, day1 = 30, uint16(100)
-	const day2 = day1 + horizon + 1 // one day past the horizon: evict drops day1's stamps
+	const day2 = day1 + horizon + 1 // one day past the horizon
 
-	// run does fetch1 → age the pool past the horizon → fetch2, reporting how
-	// many items fetch2 ingested and how many pool entries survived the ageing.
-	// dropBg models bg's deletion (the finding's proposal).
-	run := func(dropBg bool) (ingested, poolLeft int) {
-		pool := newSeenPool()
+	// run does fetch1 → the pool ages past the horizon → fetch2, reporting how
+	// many items fetch2 ingested. Ageing past the horizon leaves the pool with
+	// nothing for this feed (the eviction itself is the engine's, pinned by its
+	// own tests), modelled here as the empty pool fetch2 sees. dropBg models
+	// bg's deletion (the finding's proposal).
+	run := func(dropBg bool) int {
 		ch := &Feed{Title: "T"}
-		if got := fetchWithPool(t, ch, srv, pool, horizon, day1); len(got) != 2 {
+		if got := fetchWithPool(t, ch, srv, newSeenPool(), horizon, day1); len(got) != 2 {
 			t.Fatalf("fetch1: got %d, want 2 (both dateless items new)", len(got))
 		}
 		if ch.Watermark != 0 {
 			t.Fatalf("Watermark = %d, want 0 — a dateless feed has no watermark floor, which is the premise here", ch.Watermark)
 		}
-		// The feed goes quiet: cycles keep running (304 ⇒ no stamps) while evict
-		// sweeps the whole pool, so this feed's entries age out.
-		pool.evict(day2, func(int) int { return horizon }, seenFeedCap, map[int]*Feed{ch.id: ch})
-		poolLeft = len(pool.m)
 		if dropBg {
 			ch.BoundaryGUIDs = nil
 		}
-		return len(fetchWithPool(t, ch, srv, pool, horizon, day2)), poolLeft
+		return len(fetchWithPool(t, ch, srv, newSeenPool(), horizon, day2))
 	}
 
-	got, poolLeft := run(false)
-	if poolLeft != 0 {
-		t.Fatalf("pool retained %d entries past the horizon, want 0 — the premise of this test", poolLeft)
-	}
-	if got != 0 {
+	if got := run(false); got != 0 {
 		t.Errorf("fetch2 ingested %d, want 0 (bg still holds the window the pool aged out)", got)
 	}
-	if got, _ := run(true); got != 2 {
+	if got := run(true); got != 2 {
 		t.Errorf("fetch2 without bg ingested %d, want 2 — deleting bg re-ingests a dormant dateless feed's whole window as duplicates", got)
 	}
 }

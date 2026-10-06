@@ -23,7 +23,7 @@ func TestFNV32MatchesFNVBasis(t *testing.T) {
 	}
 }
 
-// A nil *seenPool must be safe on every method: has→false, stamp/evict→no-op.
+// A nil *seenPool must be safe on every method: has→false, stamp→no-op.
 // The fetch tests build fetchRun{…} literals with no pool, so an unconditional
 // run.seen.has(...) would nil-panic every existing feed test (plan §5 B1, T10).
 func TestSeenPoolNilSafe(t *testing.T) {
@@ -33,7 +33,6 @@ func TestSeenPoolNilSafe(t *testing.T) {
 	}
 	// Must not panic.
 	p.stamp(1, 2, 3)
-	p.evict(10, func(int) int { return 30 }, seenFeedCap, nil)
 }
 
 // stamp then has: membership is keyed by (feed_id, hash); a different feed id or
@@ -61,5 +60,19 @@ func TestTitleHashFolds(t *testing.T) {
 	}
 	if titleHash("Hello World") == titleHash("Goodbye World") {
 		t.Error("titleHash collided two distinct titles")
+	}
+}
+
+// D5: drr's feed ids are never reused and have no 65536 ceiling, so the pool
+// key keeps all 32 bits of the id — feed 70000 and feed 4464 (70000 mod 65536)
+// must not share entries.
+func TestSeenKeyKeepsWideFeedIDs(t *testing.T) {
+	p := newSeenPool()
+	p.stamp(70000, 5, 1)
+	if !p.has(70000, 5) {
+		t.Fatal("feed 70000 lost its stamp")
+	}
+	if p.has(70000-65536, 5) {
+		t.Fatal("feed 4464 sees feed 70000's stamp: the pool key truncates ids to 16 bits")
 	}
 }

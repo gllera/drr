@@ -26,7 +26,7 @@
    --err: #d33;
    --idle: #9a968d;
 
-   /* The "wire log" well (Tools fetch/inspect output) — a recessed console
+   /* The "wire log" well (Tools fetch/check output) — a recessed console
       surface, darker than the page in both themes. */
    --well: #1d2127;
    --well-ink: #cdd3da;
@@ -699,7 +699,7 @@ td.when {
    color: var(--signal);
 }
 
-/* --- wire log (Tools fetch/inspect output) ------------------------------- */
+/* --- wire log (Tools fetch/check output) --------------------------------- */
 pre.log {
    font-family: var(--font-mono);
    font-size: 0.82rem;

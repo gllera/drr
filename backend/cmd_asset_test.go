@@ -65,10 +65,10 @@ func TestHealAssetMissingKeyRefused(t *testing.T) {
 }
 
 // Only well-formed assets/ keys are heal-able — anything else risks
-// clobbering packs or db.gz.
+// clobbering packs or drr.db.
 func TestHealAssetRejectsNonAssetKey(t *testing.T) {
 	be := tempStore(t)
-	for _, key := range []string{"db.gz", "data/1.gz", "assets/../db.gz", "assets/zz/nothex.mp4"} {
+	for _, key := range []string{"drr.db", "packs/0.gz", "assets/../drr.db", "assets/zz/nothex.mp4"} {
 		if err := healAsset(context.Background(), be, key, healSourceFile(t, "X"), "", true, false); err == nil {
 			t.Errorf("key %q accepted, want rejection", key)
 		}

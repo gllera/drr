@@ -33,16 +33,18 @@ const FEED: FeedListView = {
    fail_streak: 0,
    last_ok: 0,
    last_new: 0,
-   total_art: 0,
+   total: 0,
+   saved: 0,
 }
 
 const snapshot = (feeds: FeedListView[]): OverviewView => ({
    feeds,
    tags: [],
    recipes: { default: {}, tg: {} },
-   m: 1,
+   gen: 1,
+   last_id: -1,
    fetched_at: Math.floor(Date.now() / 1000),
-   total_art: 0,
+   total: 0,
    dedup_days: 30,
    version: "test",
 })

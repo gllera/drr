@@ -1,7 +1,7 @@
 package main
 
 import (
-	"cmp"
+	"compress/gzip"
 	"context"
 	"fmt"
 	"io/fs"
@@ -19,7 +19,9 @@ import (
 	"syscall"
 	"time"
 
+	"drr/engine"
 	"drr/mod"
+	"drr/store"
 
 	"golang.org/x/sync/errgroup"
 )
@@ -97,6 +99,10 @@ type fetchPools struct {
 	// state (minify reuses internal buffers and is not goroutine-safe), so a
 	// single shared *mod.Module across workers is unsafe.
 	proc sync.Pool
+	// gz: one gzip writer per prepare worker (prepare Resets it onto each
+	// member's buffer), so a batch reuses compressor state instead of
+	// allocating one per article.
+	gz sync.Pool
 }
 
 // workerPools returns the command's fan-out pools, building them on first use.
@@ -110,6 +116,7 @@ func (o *FetchCmd) workerPools() *fetchPools {
 				return &buf
 			}},
 			proc: sync.Pool{New: func() any { return mod.New() }},
+			gz:   sync.Pool{New: func() any { return gzip.NewWriter(nil) }},
 		}
 	}
 	return o.pools
@@ -197,8 +204,10 @@ func feedMatchesTag(feedTag string, sels []string) bool {
 // path (o.only) hard-errors on an unknown id, then selects those ids through
 // feedFilter.apply (one pass over the feed map, so a repeated id still yields
 // its feed once); otherwise the include/exclude filter runs over every feed,
-// logging (never erroring on) any no-match selector or an empty result.
-func (o *FetchCmd) selectFeeds(db *DB) ([]*Feed, error) {
+// logging (never erroring on) any no-match selector or an empty result. now is
+// the cycle's clock: the backoff filter measures each feed's due time against
+// it and stamps it as the feed's attempt time.
+func (o *FetchCmd) selectFeeds(db *DB, now int64) ([]*Feed, error) {
 	if len(o.only) > 0 {
 		for _, id := range o.only {
 			if _, err := db.FeedByID(id); err != nil {
@@ -213,7 +222,6 @@ func (o *FetchCmd) selectFeeds(db *DB) ([]*Feed, error) {
 		slog.Warn("feed filter: " + w)
 	}
 	if o.backoffActive() {
-		now := db.core.FetchedAt
 		feeds = filterDue(feeds, o.lastAttempt, now,
 			int64(o.Interval/time.Second), int64(globals.FetchBackoffMax/time.Second))
 		// Stamp the attempt clock for everything this cycle selected, so the
@@ -389,77 +397,62 @@ func (g *hostGate) acquire(u string) func() {
 	return func() { <-ch }
 }
 
-// fetchedFeed pairs a fan-out feed (the read-only snapshot object the workers
-// mutated) with the pre-fan-out values the locked write phase guards on: the
-// URL the live store should still hold, the fetch state that must not have
-// advanced underneath (whose FailStreak is also the notify hook's pre-cycle
-// streak), and the AssetBytes baseline the upload delta is measured from.
+// fetchedFeed pairs a fan-out feed (the snapshot object the workers mutated)
+// with the pre-fan-out values the write phase guards on: the URL the live
+// store should still hold and the fetch state that must not have advanced
+// underneath (whose FailStreak is also the notify hook's pre-cycle streak).
 type fetchedFeed struct {
-	feed            *Feed
-	priorURL        string
-	priorState      feedFetchState
-	priorAssetBytes int64
+	feed       *Feed
+	priorURL   string
+	priorState feedFetchState
 }
 
-// applyFetched folds the lock-free fan-out's per-feed results onto the freshly
-// (re-)loaded DB — the local sibling of applyInbox, with the same discard
-// discipline (unknown feed, repointed URL) plus one guard applyInbox does not
-// need: another fetch of the SAME feed may have committed between the snapshot
-// and this write phase (a GUI single-feed fetch racing the interval loop —
-// spooled partitions are disjoint by rule, overlapping local cycles are not).
-// Its fold advanced the live fetch state, so our items were deduped against a
-// superseded bg/watermark/pool and would re-ingest its articles as duplicates
-// into immutable packs; discarding the whole record is the safe side, and the
-// next cycle re-fetches against the winner's state. Discards are warn-only —
-// onFeed/progress already reported the fan-out's counts, which may therefore
-// overcount by the discarded feeds (same advisory contract as a spool).
+// appliedFeed is one fan-out record that survived applyFetched's guards: the
+// live feed it folded onto, its new items (already repointed at that feed) and
+// the seen-pool hashes the write phase stamps for it.
+type appliedFeed struct {
+	feed   *Feed
+	items  []*Item
+	stamps []uint32
+}
+
+// statFunc stats asset keys inside the write transaction: the sizes of the
+// keys present, the keys missing, or an I/O error that aborts the phase. It is
+// the D3 own-key gate (step-2 design §3.5 step 5); a nil statFunc means "no
+// gate", which is every caller until 2c.4 wires the engine's StatAssets.
+type statFunc func(keys []string) (sizes map[string]int64, missing []string, err error)
+
+// applyFetched folds the lock-free fan-out's per-feed results onto the feeds
+// this write session loaded. The guards are srr's, in srr's order, and every
+// one discards the WHOLE record — no items, no seen stamps, no fetch state:
 //
-// Applied records adopt the fan-out's state wholesale like applyInbox, plus
-// one piece the envelope does not carry: a discovery repoint of the URL
-// (guarded against the LIVE feed above, so only our own fan-out's repoint can
-// land). Items are repointed at the live feed — PutArticles bumps
-// TotalArt/ContentBytes on it — and returned for the batch. The AssetBytes
-// delta is charged ABOVE the discard guards; see there for why.
-func (db *DB) applyFetched(fetched []fetchedFeed, today uint16) []*Item {
-	var articles []*Item
+//  1. the feed was removed during the fan-out;
+//  2. its URL changed during the fan-out (an operator repoint): the results
+//     describe a different source;
+//  3. another fetch of the same feed advanced its fetch state (a GUI
+//     single-feed fetch racing the loop): our items were deduped against a
+//     superseded window and would re-ingest the winner's articles.
+//
+// A surviving record adopts the fan-out's fetch state wholesale. Its own
+// discovery repoint (the snapshot's URL moved off the pre-fan-out URL) is kept
+// only when no other feed holds that URL now or held it when this session
+// loaded (D4/D53); otherwise the repoint is skipped with a warning, the feed
+// keeps its URL and the record still applies. That is what keeps a write phase
+// from ever writing two feeds with one URL, in whatever order its feeds flush.
+//
+// stat is the D3 gate described at statFunc; the sizes it reports are returned
+// for the write phase's asset accounting. Discards are warn-only — onFeed and
+// the progress line already reported the fan-out's counts.
+func (db *DB) applyFetched(fetched []fetchedFeed, stat statFunc) ([]appliedFeed, map[string]int64, error) {
+	var applied []appliedFeed
 	for _, f := range fetched {
 		snap := f.feed
-		live, ok := db.core.Feeds[snap.id]
+		live, ok := db.Feeds()[snap.id]
 		if !ok {
-			// The one discard with no live feed to charge: the bytes this
-			// fan-out uploaded for a feed that has since been REMOVED stay
-			// uncharged by construction. Accepted — there is no counter left
-			// to hold them, and `ab` is per-feed by definition.
 			slog.Warn("feed removed during the fan-out; discarding its fetch",
 				"feed_id", snap.id, "url", snap.URL)
 			continue
 		}
-
-		// Charge the fan-out's asset uploads BEFORE the two discard guards
-		// below, because the uploads are not discardable: assets/ objects are
-		// content-hash-addressed and were AtomicPut during the fan-out, so they
-		// are durably in the store whether or not this record's articles land.
-		// Charging only on the apply path lost them permanently — a later cycle
-		// referencing the same hash gets a store-existence hit, for which
-		// UploadCacheRef reports 0 bytes, so nobody ever charges them — while
-		// expiration still DECREMENTS the object's size from the owner the
-		// reference sidecar recorded when it eventually leaves. `ab` then drifts
-		// down without bound (clamped at 0) against a store that really holds
-		// the bytes.
-		//
-		// This is NOT exact, and the trade is deliberate. When the cycle that
-		// WON the race also missed the store-existence probe and led its own Put
-		// of the same bytes, both cycles charge for one object — a bounded
-		// over-count of one object's size per racing pair. Against that: the old
-		// behavior was an unbounded, permanent UNDER-count, and the counter is
-		// never recomputed, only adjusted, so an under-count clamps to 0 and
-		// hides real footprint while an over-count merely overstates it.
-		//
-		// RELATIVE, never absolute: the snapshot's total predates any expiration
-		// a peer ran between the phases, so assigning it would resurrect the
-		// released bytes (TestApplyFetchedFoldsAssetBytesRelatively).
-		live.AssetBytes += snap.AssetBytes - f.priorAssetBytes
-
 		if live.URL != f.priorURL {
 			slog.Warn("feed URL repointed during the fan-out; discarding its fetch",
 				"feed", live, "fetched_url", f.priorURL, "feed_url", live.URL)
@@ -470,19 +463,21 @@ func (db *DB) applyFetched(fetched []fetchedFeed, today uint16) []*Item {
 				"feed", live)
 			continue
 		}
-
-		live.URL = snap.URL
-		fetchState(snap).applyTo(live)
-
-		for _, h := range snap.seenStamps {
-			db.seen.stamp(live.id, h, today)
+		if snap.URL != live.URL {
+			if owner, taken := db.urlTaken(snap.URL, live.id); taken {
+				slog.Warn("discovered feed URL belongs to another feed; keeping this feed's URL",
+					"feed", live, "discovered_url", snap.URL, "owner_id", owner)
+			} else {
+				live.URL = snap.URL
+			}
 		}
+		fetchState(snap).applyTo(live)
 		for _, it := range snap.newItems {
 			it.Feed = live
-			articles = append(articles, it)
 		}
+		applied = append(applied, appliedFeed{feed: live, items: snap.newItems, stamps: snap.seenStamps})
 	}
-	return articles
+	return applied, nil, nil
 }
 
 // feedProgress reports one feed's outcome to a runFetch caller (the SSE handler).
@@ -614,75 +609,78 @@ func newFetchClient(workers int) *http.Client {
 	}
 }
 
-// fetchResults carries the read-only fetch phase's outcome across the store
-// scopes of runFetch: the snapshot feeds the fan-out mutated (plus their
-// pre-fan-out guard records for applyFetched and the notify hook), and the
-// run-scoped objects the rest of the cycle still reports on (asset counters,
-// the progress line).
+// fetchResults carries a cycle's state from the fan-out to the write phase:
+// the snapshot feeds the fan-out mutated (plus their pre-fan-out guard records
+// for applyFetched and the notify hook), the run-scoped objects the rest of the
+// cycle still reports on (asset counters, the progress line), and the batch's
+// fetched_at stamp, chosen once after the fan-out (D1/D51).
 type fetchResults struct {
 	fetched  []fetchedFeed
 	assets   *assetFetcher
 	progress *fetchProgress
+	stamp    int64
 }
 
-// checkStoreBusy is the fetch phase's advisory fail-fast probe. With the lock
-// held only by the short write phase, a cycle against a store whose writer is
-// alive elsewhere would otherwise burn a whole network fan-out before
-// discovering the contention at commit time — so a LIVE foreign lease is
-// refused up front with the same os.ErrExist contract acquireMarker answers
-// (serve's 409, MCP's "store busy"). Everything else — absent, this process's
-// own (the in-process storeWriter gate queues us properly), expired, legacy,
-// unreadable — falls through: the write phase's real acquire stays the single
-// authority, and this probe is advisory by construction (a lease may still
-// appear in the gap; the write phase then answers exactly as before).
-func checkStoreBusy(ctx context.Context, db *DB) error {
-	if globals.Force {
-		return nil
-	}
-	held, present, err := readLease(ctx, db.Backend, dbLockKey)
-	if err != nil || !present {
-		return nil
-	}
-	if held.heldByPeer(leaseNow()) {
-		return held.heldErr(dbLockKey)
-	}
-	return nil
+// fetchSnapshot is everything the fan-out reads from the store, copied inside
+// one read scope that ends before any network I/O (spec §2.3): the selected
+// feeds (objects the fan-out mutates), the recipes, the store dedup default,
+// the seen-pool view of those feeds, and the store's fetched_at — the floor of
+// this batch's stamp (D1).
+type fetchSnapshot struct {
+	feeds     []*Feed
+	recipes   map[string]Recipe
+	dedupDays int
+	seen      *seenPool
+	fetchedAt int64
 }
 
 // runFetch runs one fetch cycle over every feed, invoking onFeed (if non-nil)
 // once per feed as it finishes; onFeed may run from worker goroutines, so
 // callers must guard it.
 //
-// The cycle is TWO store scopes (FET5): a read-only phase — snapshot the feed
-// set, recipes and dedup view, then run the whole network fan-out (feed GETs,
-// pipelines, #readability fetches, asset transcodes/uploads) with NO store
-// lock held — and a short LOCKED write phase that re-loads the store, folds
-// the results back per feed (applyFetched, discarding any feed the store
-// advanced underneath), and runs the existing PutArticles→Commit chain. The
-// lock hold drops from the whole fan-out (minutes on a slow cycle) to the
-// write phase (seconds), so an operator mutation no longer 409s against a
-// running cycle — and the .locked lease is stamped far inside its TTL. What
-// follows a successful commit touches no store (the ingest-cache sweep, the
-// asset-health warnings, the notify hook), so it runs after the lock is
-// released — the hook still in commit order (notifyTurns).
+// The cycle is four steps, and only the last holds the store for writing:
+//
+//  1. snapshot — one read scope copies the feed selection and everything the
+//     fan-out reads, then ENDS (no read transaction spans network I/O);
+//  2. fanOut — the network half (feed GETs, pipelines, #readability fetches,
+//     asset uploads) with no store scope open;
+//  3. prepare — the batch's fetched_at is chosen once and every new article's
+//     member is encoded and compressed, in parallel, before the write begins;
+//  4. commitPhase — one write scope re-loads the feeds, folds the results back
+//     (applyFetched's guards) and commits.
+//
+// What follows a successful commit touches no store (the ingest-cache sweep,
+// the asset-health warnings, the notify hook), so it runs after the write scope
+// ends — the hook still in commit order (notifyTurns).
 func (o *FetchCmd) runFetch(ctx context.Context, client *http.Client, onFeed func(feedProgress)) error {
 	res := &fetchResults{}
-	// The progress line spans both phases. finish() is idempotent, so this one
-	// defer covers every error return alongside commitPhase's own pre-summary
-	// call; nil when the fetch phase failed before starting the line.
+	// The progress line spans the fan-out and the write phase. finish() is
+	// idempotent, so this one defer covers every error return alongside
+	// commitPhase's own pre-summary call; nil when the cycle failed before the
+	// fan-out started the line.
 	defer func() {
 		if res.progress != nil {
 			res.progress.finish()
 		}
 	}()
-	if err := withDBCtx(ctx, false, func(ctx context.Context, db *DB) error {
-		return o.fetchPhase(ctx, db, client, onFeed, res)
-	}); err != nil {
+	now := time.Now().UTC().Unix()
+	snap, err := o.snapshot(ctx, now)
+	if err != nil {
+		return err
+	}
+	if err := o.fanOut(ctx, client, now, snap, onFeed, res); err != nil {
+		return err
+	}
+	// D1/D51: one stamp for the whole batch, picked after the fan-out so a
+	// peer's commit during the network I/O is already behind it, and never
+	// below the fetched_at the snapshot saw (fetched_at is non-decreasing).
+	res.stamp = max(time.Now().UTC().Unix(), snap.fetchedAt)
+	if err := o.prepare(res); err != nil {
 		return err
 	}
 	// The alerts are decided by the fan-out alone; the turn that orders their
-	// delivery is taken under the lock below, once the batch is committed, and
-	// passed on whatever happens after it (notifyTurns).
+	// delivery is taken inside the write scope below, once the batch is
+	// written, and passed on whatever happens after it (notifyTurns).
 	alerts := notifyAlerts(res.fetched)
 	var turn *notifyTurn
 	defer func() { turn.done() }()
@@ -702,9 +700,9 @@ func (o *FetchCmd) runFetch(ctx context.Context, client *http.Client, onFeed fun
 	// to the store under its content-hash key) within the cycle that fetched
 	// it, so files unused past the age window are garbage — dropped items'
 	// media, interrupted-run debris, consumed downloads nothing re-references.
-	// Swept only after a successful Commit; both cache consumers refresh a
+	// Swept only after a successful commit; both cache consumers refresh a
 	// file's mtime on reuse, so a warming retry never loses its cache. Outside
-	// the lock: the walk lstat()s the whole cache and touches no store.
+	// the write scope: the walk lstat()s the whole cache and touches no store.
 	if n := sweepAssetCache(globals.CacheDir, globals.CacheMaxAge); n > 0 {
 		slog.Info("asset cache swept", "removed", n)
 	}
@@ -723,35 +721,65 @@ func (o *FetchCmd) runFetch(ctx context.Context, client *http.Client, onFeed fun
 	}
 
 	// Alert on the outages/recoveries this cycle produced. Last, after the
-	// batch is durable and the lock is released: an operator's notify command
-	// (no timeout by default) must never be able to affect what got stored, nor
-	// hold off the store's other writers. Behind any earlier cycle's alerts
-	// still being sent, so delivery keeps commit order. WithoutCancel so a
-	// shutdown mid-summary still delivers the alert the cycle already decided
-	// to send.
+	// batch is durable and the write scope has ended: an operator's notify
+	// command (no timeout by default) must never be able to affect what got
+	// stored, nor hold off the store's other writers. Behind any earlier
+	// cycle's alerts still being sent, so delivery keeps commit order.
+	// WithoutCancel so a shutdown mid-summary still delivers the alert the
+	// cycle already decided to send.
 	turn.wait()
 	fireNotify(context.WithoutCancel(ctx), alerts)
 	return nil
 }
 
-// fetchPhase is the read-only half of a cycle: it snapshots the feed set and
-// everything the fan-out reads (recipes, the dedup pool, the store-default
-// horizon) and runs the network fan-out over the snapshot Feed objects. It
-// holds no lock: the snapshot is consistent by construction (an atomic root
-// naming immutable manifests), the fan-out writes only content-hash assets,
-// and every per-feed mutation lands on snapshot objects the write phase folds
-// back explicitly.
-func (o *FetchCmd) fetchPhase(ctx context.Context, db *DB, client *http.Client, onFeed func(feedProgress), res *fetchResults) error {
-	db.core.FetchedAt = time.Now().UTC().Unix()
+// snapshot is the cycle's read scope: the feed selection (the GUI single-feed
+// fetch o.only, the include/exclude filter, or every feed — with the backoff
+// clock at now) and copies of everything the fan-out reads. The scope ends
+// when this returns; the fan-out then runs over the copied feeds with no store
+// scope open.
+func (o *FetchCmd) snapshot(ctx context.Context, now int64) (*fetchSnapshot, error) {
+	var snap *fetchSnapshot
+	err := withDBCtx(ctx, false, func(ctx context.Context, db *DB) error {
+		feeds, err := o.selectFeeds(db, now)
+		if err != nil {
+			return err
+		}
+		ids := make([]int, len(feeds))
+		for i, ch := range feeds {
+			ids[i] = ch.id
+		}
+		seen, err := db.seenSnapshot(ctx, ids)
+		if err != nil {
+			return err
+		}
+		snap = &fetchSnapshot{
+			feeds:     feeds,
+			recipes:   maps.Clone(db.core.Recipes),
+			dedupDays: db.core.DedupDays,
+			seen:      seen,
+			fetchedAt: db.FetchedAt(),
+		}
+		return nil
+	})
+	return snap, err
+}
 
-	if err := checkStoreBusy(ctx, db); err != nil {
+// fanOut is the network half of a cycle: it fetches every snapshot feed in
+// parallel with no store scope open. Its only store writes are content-hash
+// assets/ files, through its own local backend handle; every per-feed result
+// (new items, fetch state, seen stamps) lands on the snapshot Feed objects,
+// whose pre-fan-out guard records it captures first.
+func (o *FetchCmd) fanOut(ctx context.Context, client *http.Client, now int64, snap *fetchSnapshot, onFeed func(feedProgress), res *fetchResults) error {
+	be, err := store.Open(ctx, globals.Store)
+	if err != nil {
 		return err
 	}
+	defer be.Close()
 	// Asset uploader for the end-of-pipeline self-hosting step, shared across
 	// workers (the store backend is concurrent-safe). It reads files an ingest
 	// strategy left in the run's cache dir and uploads them under a
 	// content-hash key — no outbound HTTP of its own.
-	assets := newAssetFetcher(db.Backend, globals.MaxAssetSize, globals.AssetProcess)
+	assets := newAssetFetcher(be, globals.MaxAssetSize, globals.AssetProcess)
 	assets.peek = strings.Fields(globals.AssetPeek)
 	assets.procTimeout = globals.AssetProcessTimeout
 	// Run-global asset worker pool + run/shutdown ctx for the singleflight body:
@@ -768,12 +796,12 @@ func (o *FetchCmd) fetchPhase(ctx context.Context, db *DB, client *http.Client, 
 	// One asset cache dir shared by every external-ingest feed this run,
 	// created once. Each external command runs with this as its working
 	// directory and chooses its own file layout inside it. Creation is
-	// mandatory: handing a command an empty working dir would run it in SRR's
+	// mandatory: handing a command an empty working dir would run it in drr's
 	// own cwd (littering it, and its self-hosted files would never upload), so
 	// a dir we can't create is a hard error, not a silent disable. Override
 	// the location with --cache-dir/DRR_CACHE_DIR if the default is unwritable.
 	// globals.CacheDir is always set (kong ${cacheDir} default + the
-	// post-parse floor in main; tests set it in setupTestDB), so the shared
+	// post-parse floor in main; tests set it in testGlobals), so the shared
 	// cache dir needs no fallback resolution here.
 	cacheDir := globals.CacheDir
 	if err := os.MkdirAll(cacheDir, 0o700); err != nil {
@@ -790,44 +818,33 @@ func (o *FetchCmd) fetchPhase(ctx context.Context, db *DB, client *http.Client, 
 		client:       client,
 		assets:       assets,
 		cacheDir:     cacheDir,
-		fetchedAt:    db.core.FetchedAt,
-		recipes:      db.core.Recipes,
+		fetchedAt:    now,
+		recipes:      snap.recipes,
 		maxAssetSize: int(assets.maxBytes),
-		// Persistent dedup pool + its store-default horizon, read-only during
-		// the fan-out; the collected stamps are merged into it after g.Wait().
-		seen:      db.seen,
-		dedupDays: db.core.DedupDays,
-	}
-
-	// The cycle's feed set: the GUI single-feed fetch (o.only), the
-	// include/exclude filter, or every feed. The filter scopes the fan-out
-	// and the progress / summary counts below — a stale FetchError on an
-	// unselected feed must not count as this cycle's failure.
-	feeds, err := o.selectFeeds(db)
-	if err != nil {
-		return err
+		// The dedup pool view + its store-default horizon, read-only during
+		// the fan-out; the stamps each feed collects ride its record to the
+		// write phase.
+		seen:      snap.seen,
+		dedupDays: snap.dedupDays,
 	}
 
 	// The write phase's guard records, captured BEFORE the fan-out mutates the
 	// snapshot feeds: the URL and fetch state the live store should still hold
-	// when the results fold back, and the AssetBytes baseline the upload delta
-	// is measured from.
-	fetched := make([]fetchedFeed, len(feeds))
-	for i, ch := range feeds {
+	// when the results fold back.
+	fetched := make([]fetchedFeed, len(snap.feeds))
+	for i, ch := range snap.feeds {
 		fetched[i] = fetchedFeed{
-			feed:            ch,
-			priorURL:        ch.URL,
-			priorState:      fetchState(ch),
-			priorAssetBytes: ch.AssetBytes,
+			feed:       ch,
+			priorURL:   ch.URL,
+			priorState: fetchState(ch),
 		}
 	}
 
 	// Live stats on the terminal status line while the cycle runs (feeds
 	// done/total, new articles, failures, asset jobs). No-op when stderr
 	// isn't a tty (service/cron runs), so logs stay clean. Assigned to res
-	// up front so runFetch's deferred finish covers the spool path and the
-	// error returns below.
-	res.progress = startFetchProgress(len(feeds), assets)
+	// up front so runFetch's deferred finish covers the error returns.
+	res.progress = startFetchProgress(len(snap.feeds), assets)
 
 	g, gctx := errgroup.WithContext(ctx)
 	g.SetLimit(globals.Workers)
@@ -836,7 +853,7 @@ func (o *FetchCmd) fetchPhase(ctx context.Context, db *DB, client *http.Client, 
 	// whatever --workers allows overall.
 	gate := &hostGate{}
 
-	for _, ch := range feeds {
+	for _, ch := range snap.feeds {
 		if ctx.Err() != nil {
 			break
 		}
@@ -857,8 +874,7 @@ func (o *FetchCmd) fetchPhase(ctx context.Context, db *DB, client *http.Client, 
 		})
 	}
 	_ = g.Wait() // workers never return an error — per-feed failures ride ch.FetchError
-	// Feed fan-out done; the rest of the cycle writes packs/summaries
-	// (zopfli-grade finalization can take a while on a big batch).
+	// Feed fan-out done; the rest of the cycle encodes members and writes.
 	res.progress.setSaving()
 
 	res.fetched = fetched
@@ -866,115 +882,31 @@ func (o *FetchCmd) fetchPhase(ctx context.Context, db *DB, client *http.Client, 
 	return nil
 }
 
-// commitPhase is the locked half of a cycle: it re-loads the store (this db
-// handle is fresh — the fetch phase's snapshot may be a generation behind),
-// folds the fan-out's results back per feed, and runs the batch through the
-// existing PutArticles→Commit chain. Everything here is store round-trips and
-// CPU; the network is behind us, so the lock hold is seconds.
-func (o *FetchCmd) commitPhase(ctx context.Context, db *DB, res *fetchResults) error {
-	// The write phase's OWN stamp: PutArticles stamps each article with
-	// core.FetchedAt, and a peer may have committed a later batch between the
-	// phases — re-stamping keeps fetched_at chron-monotone (the property
-	// ExpireArticles' contiguous-prefix model and `art --since`'s binary
-	// search need).
-	db.core.FetchedAt = time.Now().UTC().Unix()
-
-	// The seen-pool day stamp for the fold's stamp merge.
-	today := uint16(db.core.FetchedAt / 86400)
-
-	// Fold the fan-out's results onto the freshly-loaded feeds, including the
-	// per-feed dedup-stamp merge (single-threaded here, like the articles
-	// aggregation).
-	articles := db.applyFetched(res.fetched, today)
-	slices.SortStableFunc(articles, func(a, b *Item) int {
-		return cmp.Compare(a.Published, b.Published)
-	})
-
-	// Age/cap/dead-feed eviction over the pool the folds above stamped. Runs
-	// every cycle including the GUI single-feed fetch (o.only) — evict is
-	// global maintenance, like ExpireArticles: it uses the full live feeds map
-	// so an unfetched feed's entries are retained (they age out over the
-	// horizon), while stamps come only from feeds fetched this cycle. Commit
-	// (below) persists it; the pool's dirty flag skips the write on an idle
-	// cycle that changed nothing.
-	db.seen.evict(today, func(fid int) int {
-		return db.core.Feeds[fid].dedupDays(db.core.DedupDays)
-	}, seenFeedCap, db.core.Feeds)
-
-	written, err := db.PutArticles(ctx, articles)
-	if err != nil {
-		return err
-	}
-	// Warn-only: the batch is already durable in L<Seq+1>, so a failed
-	// ~1KB summary write must not discard it. HdrPacks stays behind,
-	// readers fall back to eager idx loading, and the next run retries
-	// the rebuild. Runs unconditionally (zero-article runs included) so a
-	// pre-summary store migrates on its first fetch cycle.
-	if err := db.SyncIdxSummary(ctx); err != nil {
-		slog.Warn("sync idx summary", "error", err)
-	}
-	// Same warn-only contract: the meta series is a derived index, so a
-	// failed sync must not discard the durable batch. Coverage fields stay
-	// behind, readers keep search disabled (or miss only the newest tail),
-	// and the next run reconciles. The consolidation's replay slice lets the
-	// common cycle build its entries from memory instead of re-reading the
-	// packs just written.
-	if err := db.SyncMeta(ctx); err != nil {
-		slog.Warn("sync meta", "error", err)
-	}
-	// The keyword-watchlist bitmaps (watch.go) are a derived projection over the
-	// same chrons and take the same warn-only contract for the same reason. Its
-	// self-heal is exact rather than approximate: WatchCovered advances only on
-	// success, so a failed run leaves a gap the next run re-evaluates precisely
-	// — from this batch when it still covers it, from the packs when it does
-	// not. A store with no watch rules returns immediately and writes nothing.
-	if err := db.SyncWatch(ctx, written); err != nil {
-		slog.Warn("sync watch bitmaps", "error", err)
-	}
-	// Warn-only: retention is maintenance — a failed walk or asset delete
-	// must not block committing the durable article batch. ExpireArticles
-	// applies nothing on failure, so the next cycle recomputes the same
-	// window and retries idempotently (Rm is silent on missing). The
-	// AddIdx/Expired bumps it does apply ride this cycle's Commit.
-	// Expiration deliberately runs on every
-	// cycle including the GUI's single-feed fetch (o.only) — it's global
-	// maintenance, like SyncIdxSummary/SyncMeta.
-	if err := db.ExpireArticles(ctx, db.core.FetchedAt); err != nil {
-		slog.Warn("expire articles", "error", err)
-	}
-	// ONE GC rule (docs/MANIFEST-SPEC.md §7): delete what the last K
-	// manifests do not name. It replaces the four per-feature sweeps and
-	// their window formulas the cutover retired. Runs BEFORE the Commit, so
-	// the low-water advance rides this cycle's own root flip instead of
-	// forcing a second commit; everything it deletes is already superseded
-	// and referenced by nothing. Warn-only, idempotent (Rm is silent on
-	// missing), and a missed run resumes from the low-water rather than
-	// stranding anything.
-	if err := db.GC(ctx, globals.KeepManifests); err != nil {
-		slog.Warn("gc", "error", err)
-	}
-	// Commit persists the dedup pool and the asset refcounts with the batch
-	// (fatal, write-if-dirty). It runs after ExpireArticles, so this cycle's
-	// reference releases ride the same refcount object as its additions.
-	if err := db.Commit(ctx); err != nil {
-		return err
-	}
-
-	// Failure counting stays on the SNAPSHOT feeds — the fan-out's outcome is
-	// what this cycle did, whether or not every record survived the fold.
-	failed := 0
-	for _, rec := range res.fetched {
-		if rec.feed.FetchError != "" {
-			failed++
+// prepare encodes and compresses every new article's member before the write
+// phase begins (spec §3.3 step 1, D51): all of them carry res.stamp, one
+// pooled gzip writer per worker, globals.Workers at a time. Records the write
+// phase will discard are prepared too — that CPU is wasted, which is accepted.
+// It takes no context on purpose: a completed fan-out is never thrown away
+// for a cancelled caller (D50); members are pure CPU work over memory.
+func (o *FetchCmd) prepare(res *fetchResults) error {
+	pools := o.workerPools()
+	var g errgroup.Group
+	g.SetLimit(max(1, globals.Workers))
+	for _, f := range res.fetched {
+		for _, it := range f.feed.newItems {
+			g.Go(func() error {
+				gz := pools.gz.Get().(*gzip.Writer)
+				defer pools.gz.Put(gz)
+				p, err := engine.Prepare(it.articleData(res.stamp), gz)
+				if err != nil {
+					return fmt.Errorf("encode article %q of feed %d: %w", it.Title, f.feed.id, err)
+				}
+				it.prep = p
+				return nil
+			})
 		}
 	}
-	res.progress.finish()
-	slog.Info("fetch complete",
-		"new_articles", len(articles),
-		"fetched", len(res.fetched)-failed,
-		"failed", failed,
-	)
-	return nil
+	return g.Wait()
 }
 
 // feedFetchState is the per-feed fetch state a cycle produces: exactly the set

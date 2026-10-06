@@ -56,8 +56,9 @@ func TestCreateFeedLockContention(t *testing.T) {
 
 // TestCreateFeedProbesOutsideLock guards that subscribe-time discovery runs
 // BEFORE the store lock is taken (like handleImport), so a slow feed URL can't
-// hold .locked for the probe's duration and 409 the fetch loop / other GUI
-// mutations. The resolve seam records whether .locked exists at probe time.
+// hold the write lock for the probe's duration and 409 the fetch loop / other
+// GUI mutations. The resolve seam records whether the lock is held at probe
+// time.
 func TestCreateFeedProbesOutsideLock(t *testing.T) {
 	setupTestDB(t)
 	var lockedDuringProbe bool
@@ -369,18 +370,11 @@ func TestServeFeedSaveRejectsBadPipeToken(t *testing.T) {
 func TestServeFeedExpireDaysRoundTrip(t *testing.T) {
 	db, _, _ := setupTestDB(t)
 	stubPassthroughResolve()
-	old := &Feed{Title: "Old", URL: "https://u.example/feed"}
-	seedFeed(t, db, old)
-	// Expired is server-owned state (AddFeed zeroes it on create), so the
-	// fixture sets it post-add and re-commits.
-	old.Expired = 7
-	if err := db.Commit(context.Background()); err != nil {
-		t.Fatalf("Commit: %v", err)
-	}
+	seedFeed(t, db, &Feed{Title: "Old", URL: "https://u.example/feed"})
 
-	// expire_days is writable; expired is server-owned (like error) — a
-	// client echoing it back must not overwrite the counter.
-	body := `{"title":"Old","url":"https://u.example/feed","expire_days":30,"expired":99}`
+	// expire_days is writable; content_bytes is server-owned (like error) — a
+	// client echoing a value back must not overwrite the counter.
+	body := `{"title":"Old","url":"https://u.example/feed","expire_days":30,"content_bytes":99}`
 	rec := doReq(t, newMux(), "PUT", "/api/feeds/0", body)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d (%s)", rec.Code, rec.Body)
@@ -389,21 +383,12 @@ func TestServeFeedExpireDaysRoundTrip(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
 		t.Fatalf("decode: %v", err)
 	}
-	if got.ExpireDays != 30 || got.Expired != 7 {
-		t.Fatalf("echo expire_days=%d expired=%d, want 30/7", got.ExpireDays, got.Expired)
+	if got.ExpireDays != 30 || got.ContentBytes != 0 {
+		t.Fatalf("echo expire_days=%d content_bytes=%d, want 30/0", got.ExpireDays, got.ContentBytes)
 	}
-	err := withDB(false, func(_ context.Context, d *DB) error {
-		ch, e := d.FeedByID(0)
-		if e != nil {
-			return e
-		}
-		if ch.ExpireDays != 30 || ch.Expired != 7 {
-			t.Fatalf("stored ExpireDays=%d Expired=%d, want 30/7", ch.ExpireDays, ch.Expired)
-		}
-		return nil
-	})
-	if err != nil {
-		t.Fatal(err)
+	ch := reopenDB(t).Feeds()[0]
+	if ch.ExpireDays != 30 || ch.ContentBytes != 0 {
+		t.Fatalf("stored ExpireDays=%d ContentBytes=%d, want 30/0", ch.ExpireDays, ch.ContentBytes)
 	}
 }
 
@@ -444,7 +429,7 @@ func TestFeedListViewEmitsNoTitle(t *testing.T) {
 	}
 }
 
-// The GUI projection must carry the per-feed seen.gz pool config so the edit
+// The GUI projection must carry the per-feed seen-pool config so the edit
 // modal can seed its inputs from the overview snapshot — without it the webui
 // can't display the dedup settings and its full-replace save silently wipes them.
 func TestFeedListViewEmitsDedup(t *testing.T) {

@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"sync"
 	"testing"
 	"testing/iotest"
 	"time"
@@ -119,8 +118,8 @@ func TestLocalAtomicPutFailureRemovesTempFile(t *testing.T) {
 // writer's in-flight staging file — is kept by the age gate.
 func TestLocalAtomicPutSweepsStaleTempLeftovers(t *testing.T) {
 	b, dir := setupLocalStore(t)
-	stale := filepath.Join(dir, "db.gz.tmp.99999.1")
-	fresh := filepath.Join(dir, "db.gz.tmp.99999.2")
+	stale := filepath.Join(dir, "drr.db.tmp.99999.1")
+	fresh := filepath.Join(dir, "drr.db.tmp.99999.2")
 	for _, f := range []string{stale, fresh} {
 		if err := os.WriteFile(f, []byte("x"), 0o644); err != nil {
 			t.Fatal(err)
@@ -188,8 +187,8 @@ func TestStaleTempUsesOneClock(t *testing.T) {
 // the own-temp entry.
 func TestSweepTempLeftoversTakesNowFromOwnTemp(t *testing.T) {
 	dir := t.TempDir()
-	own := "db.gz.tmp.99999.1"
-	leftover := filepath.Join(dir, "db.gz.tmp.11111.7")
+	own := "drr.db.tmp.99999.1"
+	leftover := filepath.Join(dir, "drr.db.tmp.11111.7")
 	for _, f := range []string{filepath.Join(dir, own), leftover} {
 		if err := os.WriteFile(f, []byte("x"), 0o644); err != nil {
 			t.Fatal(err)
@@ -215,7 +214,7 @@ func TestSweepTempLeftoversTakesNowFromOwnTemp(t *testing.T) {
 // must delete nothing — never fall back to this host's clock.
 func TestSweepTempLeftoversWithoutOwnTempDeletesNothing(t *testing.T) {
 	dir := t.TempDir()
-	leftover := filepath.Join(dir, "db.gz.tmp.11111.7")
+	leftover := filepath.Join(dir, "drr.db.tmp.11111.7")
 	if err := os.WriteFile(leftover, []byte("x"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -224,14 +223,14 @@ func TestSweepTempLeftoversWithoutOwnTempDeletesNothing(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	sweepTempLeftovers(dir, "db.gz.tmp.99999.1") // never created
+	sweepTempLeftovers(dir, "drr.db.tmp.99999.1") // never created
 
 	if _, err := os.Stat(leftover); err != nil {
 		t.Errorf("an ancient leftover was swept with no reference mtime (err=%v); want no judgement", err)
 	}
 	// An unreadable directory is janitor work that must stay silent, never panic
 	// or fail the AtomicPut that triggered it.
-	sweepTempLeftovers(filepath.Join(dir, "no-such-dir"), "db.gz.tmp.99999.1")
+	sweepTempLeftovers(filepath.Join(dir, "no-such-dir"), "drr.db.tmp.99999.1")
 }
 
 // isTempLeftover must match exactly the uniqueTempName grammar
@@ -239,15 +238,15 @@ func TestSweepTempLeftoversWithoutOwnTempDeletesNothing(t *testing.T) {
 // contains ".tmp.".
 func TestIsTempLeftover(t *testing.T) {
 	for name, want := range map[string]bool{
-		"db.gz.tmp.123.4":       true,
+		"drr.db.tmp.123.4":      true,
 		"frontend.js.tmp.1.999": true,
-		"db.gz.tmp":             false,
-		"db.gz.tmp.123":         false,
-		"db.gz.tmp.12a.3":       false,
-		"db.gz.tmp..3":          false,
-		"db.gz.tmp.3.":          false,
+		"drr.db.tmp":            false,
+		"drr.db.tmp.123":        false,
+		"drr.db.tmp.12a.3":      false,
+		"drr.db.tmp..3":         false,
+		"drr.db.tmp.3.":         false,
 		"notes.tmp.backup":      false,
-		"db.gz":                 false,
+		"drr.db":                false,
 	} {
 		if got := isTempLeftover(name); got != want {
 			t.Errorf("isTempLeftover(%q) = %v, want %v", name, got, want)
@@ -317,9 +316,8 @@ func TestBackendMissingKeyConformance(t *testing.T) {
 	}
 }
 
-// TestBackendListConformance pins the List contract across every backend, one
-// statement of the rule for all four — the shape that stopped the missing-key
-// conventions drifting apart.
+// TestBackendListConformance pins the List contract of every backend
+// backendFixtures returns (the local filesystem alone, spec §2.5).
 //
 // What it asserts, and why each half matters to a caller that DELETES from a
 // listing: keys come back store-RELATIVE (no bucket prefix, no /base, no temp
@@ -331,11 +329,11 @@ func TestBackendMissingKeyConformance(t *testing.T) {
 func TestBackendListConformance(t *testing.T) {
 	seed := []string{
 		"idx/0.gz", "idx/10.gz", "idxfoo/3.gz",
-		"data/1.gz", "db.gz",
-		// "seen.gz" sorts BEFORE "seen/1.gz" as a string ('.' < '/') but a
-		// directory walk visits the seen/ subtree first: the pair is here to make
+		"data/1.gz", "drr.db",
+		// "packs.gz" sorts BEFORE "packs/1.gz" as a string ('.' < '/') but a
+		// directory walk visits the packs/ subtree first: the pair is here to make
 		// the ordering clause fail if a backend returns walk order.
-		"seen.gz", "seen/1.gz",
+		"packs.gz", "packs/1.gz",
 	}
 	for name, b := range backendFixtures(t) {
 		t.Run(name, func(t *testing.T) {
@@ -345,25 +343,15 @@ func TestBackendListConformance(t *testing.T) {
 				}
 			}
 
-			if name == "http" {
-				// Plain HTTP declines rather than guessing: there is no portable
-				// listing verb, and a caller must fall back rather than believe an
-				// empty answer.
-				if _, err := b.List(ctx, ""); !errors.Is(err, errors.ErrUnsupported) {
-					t.Fatalf("List err = %v, want errors.ErrUnsupported", err)
-				}
-				return
-			}
-
 			for _, tc := range []struct {
 				prefix string
 				want   []string
 			}{
-				{"", []string{"data/1.gz", "db.gz", "idx/0.gz", "idx/10.gz", "idxfoo/3.gz", "seen.gz", "seen/1.gz"}},
+				{"", []string{"data/1.gz", "drr.db", "idx/0.gz", "idx/10.gz", "idxfoo/3.gz", "packs.gz", "packs/1.gz"}},
 				{"idx/", []string{"idx/0.gz", "idx/10.gz"}},
 				{"idx", []string{"idx/0.gz", "idx/10.gz", "idxfoo/3.gz"}},
 				{"idx/1", []string{"idx/10.gz"}},
-				{"seen", []string{"seen.gz", "seen/1.gz"}},
+				{"packs", []string{"packs.gz", "packs/1.gz"}},
 				// A prefix naming no object and no directory: empty, nil error.
 				{"nosuch/", nil},
 				{"zzz", nil},
@@ -378,101 +366,6 @@ func TestBackendListConformance(t *testing.T) {
 				}
 			}
 		})
-	}
-}
-
-// TestBackendRmAllConformance pins the batched delete across every backend,
-// which is also the only place both of RmAll's shapes are stated together: the
-// parallel Rm fan-out (local/SFTP/HTTP) and S3's native DeleteObjects. The rule
-// is the same either way — every listed key gone, an ABSENT key counted as
-// success (the GC re-deletes a trailing window of already-gone names on
-// purpose, to self-heal crash orphans), and nothing outside the list touched.
-func TestBackendRmAllConformance(t *testing.T) {
-	for name, b := range backendFixtures(t) {
-		t.Run(name, func(t *testing.T) {
-			const keep = "data/keep.gz"
-			victims := []string{"idx/0.gz", "idx/1.gz", "meta/0.gz"}
-			for _, k := range append(slices.Clone(victims), keep) {
-				if err := b.Put(ctx, k, strings.NewReader("x"), true); err != nil {
-					t.Fatalf("Put %q: %v", k, err)
-				}
-			}
-
-			keys := append(slices.Clone(victims), "idx/never-written.gz")
-			failed, err := RmAll(ctx, b, keys, 3)
-			if err != nil || failed != nil {
-				t.Fatalf("RmAll = (%v, %v), want (nil, nil) — a missing key is success", failed, err)
-			}
-			for _, k := range victims {
-				if _, err := b.Stat(ctx, k); !errors.Is(err, fs.ErrNotExist) {
-					t.Errorf("Stat(%q) after RmAll = %v, want gone", k, err)
-				}
-			}
-			if _, err := b.Stat(ctx, keep); err != nil {
-				t.Errorf("Stat(%q) = %v, want the unlisted object untouched", keep, err)
-			}
-			// Empty input never reaches the backend at all.
-			if failed, err := RmAll(ctx, b, nil, 3); err != nil || failed != nil {
-				t.Errorf("RmAll(nil) = (%v, %v), want (nil, nil)", failed, err)
-			}
-		})
-	}
-}
-
-// rmFailBackend fails Rm for the keys its predicate picks and records every
-// delete attempted, which is what lets a test observe RmAll's central promise:
-// a failure neither aborts the run nor cancels the siblings whose deletes are
-// the caller's real work.
-type rmFailBackend struct {
-	Backend
-	fail  func(string) bool
-	mu    sync.Mutex
-	tried []string
-}
-
-func (f *rmFailBackend) Rm(ctx context.Context, key string) error {
-	f.mu.Lock()
-	f.tried = append(f.tried, key)
-	f.mu.Unlock()
-	if f.fail(key) {
-		return errors.New("injected delete failure for " + key)
-	}
-	return f.Backend.Rm(ctx, key)
-}
-
-// A partial failure must report WHICH keys survived without losing the deletes
-// that landed — the GC's low-water mark and `srr frontend update`'s sitemap
-// both decide on exactly that distinction.
-func TestRmAllReportsPartialFailure(t *testing.T) {
-	inner, _ := setupLocalStore(t)
-	keys := []string{"a.gz", "b.gz", "c.gz", "d.gz"}
-	for _, k := range keys {
-		if err := inner.Put(ctx, k, strings.NewReader("x"), true); err != nil {
-			t.Fatalf("Put %q: %v", k, err)
-		}
-	}
-	be := &rmFailBackend{Backend: inner, fail: func(k string) bool { return k == "b.gz" || k == "d.gz" }}
-
-	failed, err := RmAll(ctx, be, keys, 0) // 0 clamps to a serial fan-out
-	if err == nil {
-		t.Fatal("RmAll err = nil, want the joined per-key causes")
-	}
-	if want := []string{"b.gz", "d.gz"}; !slices.Equal(failed, want) {
-		t.Errorf("failed = %v, want %v (sorted, whatever the interleaving)", failed, want)
-	}
-	for _, k := range failed {
-		if !strings.Contains(err.Error(), k) {
-			t.Errorf("err = %v, want it to name %q", err, k)
-		}
-	}
-	for _, k := range []string{"a.gz", "c.gz"} {
-		if _, err := inner.Stat(ctx, k); !errors.Is(err, fs.ErrNotExist) {
-			t.Errorf("%q survived: a failure elsewhere must not cancel a sibling delete", k)
-		}
-	}
-	slices.Sort(be.tried)
-	if !slices.Equal(be.tried, keys) {
-		t.Errorf("attempted = %v, want every key %v (no first-error abort)", be.tried, keys)
 	}
 }
 

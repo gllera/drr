@@ -8,10 +8,8 @@ import (
 	"testing"
 )
 
-// The engine-neutral test helpers (step-2 design §5.5). Nothing in this file
-// may read engine internals: the seams that do live in seam_old_test.go (srr's
-// pack engine) and, from 2c.1, in seam_sql_test.go (SQLite), with identical
-// signatures, so every surviving test compiles and passes on both engines.
+// The shared test helpers (step-2 design §5.5). Nothing in this file reads
+// the engine: the seams that do live in seam_test.go.
 
 var ctx = context.Background()
 

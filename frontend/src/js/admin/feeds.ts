@@ -106,7 +106,7 @@ function healthBoard(): HTMLElement {
       el(
          "span",
          { class: "meta" },
-         `${state.snapshot.total_art.toLocaleString()} articles · `,
+         `${state.snapshot.total.toLocaleString()} articles · `,
          el("span", { class: "pulse", "data-grade": storePulse() }, `fetched ${relTime(state.snapshot.fetched_at)}`),
       ),
    )
@@ -204,13 +204,9 @@ function drawFeeds(): void {
    drawTable()
 }
 
-// liveArts is a feed's live article count: total_art is all-time, expired
-// articles are gone from the reader.
-const liveArts = (f: FeedListView): number => f.total_art - (f.expired || 0)
-
 // feedRow builds one Feeds-table row: a status dot (a failing feed wraps it in a
 // focusable error-tooltip trigger and carries the error inline), title, tag /
-// recipe / override chips, last-new, live count, and the row actions.
+// recipe / override chips, last-new, article count, and the row actions.
 function feedRow(f: FeedListView): HTMLElement {
    const grade = feedGrade(f)
    // The error body appears twice per failing row — in the dot's hover tip and
@@ -263,7 +259,7 @@ function feedRow(f: FeedListView): HTMLElement {
          { class: "when lastnew", title: f.last_new ? new Date(f.last_new * 1000).toLocaleString() : null },
          f.last_new ? relTime(f.last_new) : f.last_ok ? "—" : "never",
       ),
-      el("td", { class: "when artcount" }, String(liveArts(f))),
+      el("td", { class: "when artcount" }, String(f.total)),
       el(
          "td",
          { class: "actions" },
@@ -343,8 +339,8 @@ export function applyFeedEvent(p: FeedProgress): void {
       f.last_ok = now
       if (p.new) {
          f.last_new = now
-         f.total_art += p.new
-         state.snapshot.total_art += p.new
+         f.total += p.new
+         state.snapshot.total += p.new
       }
    }
    if (state.currentTab === "feeds") scheduleRedraw()
@@ -401,7 +397,7 @@ const TITLE_COLLATOR = new Intl.Collator(undefined, { sensitivity: "base" })
 const FEED_SORTS: Record<string, (a: FeedListView, b: FeedListView) => number> = {
    title: (a, b) => TITLE_COLLATOR.compare(a.title, b.title),
    last_new: (a, b) => a.last_new - b.last_new,
-   articles: (a, b) => liveArts(a) - liveArts(b),
+   articles: (a, b) => a.total - b.total,
 }
 
 // sortableTh builds a sort-toggle header cell; aria-sort marks the active column.
@@ -451,8 +447,18 @@ function drawTable(): void {
    )
 }
 
+// deleteConfirmQuestion is the delete dialog's question. Deleting a feed
+// deletes every article it stored, ★ Saved ones included (spec §3.5), so the
+// question says how many of each.
+export function deleteConfirmQuestion(f: FeedListView): string {
+   const n = f.total.toLocaleString()
+   const arts = f.total === 1 ? "article" : "articles"
+   const saved = f.saved > 0 ? ` (${f.saved.toLocaleString()} ★ Saved)` : ""
+   return `Delete feed "${f.title}" and its ${n} stored ${arts}${saved}?`
+}
+
 async function deleteFeed(f: FeedListView): Promise<boolean> {
-   return confirmDelete(`Delete feed "${f.title}"?`, "/api/feeds/" + f.id, "Deleted " + f.title)
+   return confirmDelete(deleteConfirmQuestion(f), "/api/feeds/" + f.id, "Deleted " + f.title)
 }
 
 const feedDialog = lazyDialog({ id: "feedModal" })

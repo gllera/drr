@@ -305,7 +305,7 @@ function renderTools(): void {
       ),
    )
 
-   // Store generation (read-only: the manifest counter the root points at).
+   // Store generation (read-only: the change counter, D26).
    root.append(
       el(
          "section",
@@ -314,12 +314,12 @@ function renderTools(): void {
          el(
             "div",
             { class: "toolbar" },
-            el("span", { class: "gen-readout" }, "manifest ", el("b", {}, String(state.snapshot.m ?? 0))),
+            el("span", { class: "gen-readout" }, "gen ", el("b", {}, String(state.snapshot.gen ?? 0))),
          ),
          el(
             "p",
             { class: "hint" },
-            "Every commit publishes one immutable generation manifest and repoints db.gz at it. Names are never reused, so there is nothing to invalidate and no cache to purge.",
+            "The store's change counter: it moves whenever articles are added or deleted, a feed is added, removed or renamed, or a watch rule changes.",
          ),
       ),
    )

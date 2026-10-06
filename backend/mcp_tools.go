@@ -16,7 +16,7 @@ import (
 // `jsonschema:` tags are the documentation an LLM actually reads.
 //
 // Every handler WRAPS an existing function — listArticles, buildOverview,
-// previewURL, resolveProbe, resolveFeedViewURL+saveFeed, runOnDemandCycle —
+// previewURL, resolveProbe, saveFeedTwoPhase, runOnDemandCycle —
 // rather than reimplementing it, so the tool surface and the CLI/GUI surfaces
 // can never drift. See mcp.go for the stdout-discipline rule these handlers obey.
 //
@@ -64,14 +64,14 @@ type listArticlesIn struct {
 	Tags           []string `json:"tags,omitempty" jsonschema:"Only articles from feeds carrying one of these tags. Exact tag match, not hierarchical; combined with feed_ids as a union. Omit for every feed."`
 	Query          string   `json:"query,omitempty" jsonschema:"Only articles whose TITLE contains this text, matched accent- and case-insensitively. Title-only: article bodies are not searched. Costly on a large store — an exact match count reads every article title inside the window, so pair query with since (e.g. since=\"7d\") to bound the work."`
 	Limit          int      `json:"limit,omitempty" jsonschema:"Maximum articles to return. Default 50, hard-capped at 200 — article content is large and this result lands in a context window."`
-	Before         *int     `json:"before,omitempty" jsonschema:"Pagination cursor: return only articles strictly before this chron index (exclusive). Pass back the next_cursor of the previous call; omit for the newest page. Articles are always returned newest-first."`
+	Before         *int     `json:"before,omitempty" jsonschema:"Pagination cursor: return only articles whose id is strictly below this one (exclusive). Pass back the next_cursor of the previous call; omit for the newest page. Articles are always returned newest-first."`
 	Since          string   `json:"since,omitempty" jsonschema:"Window start, INCLUSIVE. Forms: a duration before now (\"24h\", \"7d\", \"2w\", \"1d12h\"), a local date (\"2026-07-15\"), or an RFC3339 instant (\"2026-07-15T09:00:00Z\"). The clock is fetched_at (when drr ingested the article), not the publisher's date — a backfill of old posts rides its recent ingest time."`
 	Until          string   `json:"until,omitempty" jsonschema:"Window end, EXCLUSIVE — same forms as since. Consecutive windows compose without overlapping. The clock is fetched_at, not published."`
 	IncludeContent bool     `json:"include_content,omitempty" jsonschema:"Include each article's full HTML content. Off by default: content dominates the payload, so leave it off to browse or count and turn it on only when the text is actually going to be read."`
 }
 
 type mcpArticle struct {
-	ChronIdx  int    `json:"chron_idx" jsonschema:"Global 0-based article index across the whole store (the article's stable address). Feed it back as the before cursor to page."`
+	ChronIdx  int    `json:"chron_idx" jsonschema:"The article's id: permanent, never reused, and increasing with ingest order across the whole store. Feed it back as the before cursor to page."`
 	FeedID    int    `json:"feed_id" jsonschema:"Id of the feed this article came from."`
 	FeedTitle string `json:"feed_title,omitempty" jsonschema:"Title of that feed, resolved from the same store read. Absent if the feed has since been removed."`
 	Title     string `json:"title,omitempty" jsonschema:"Article title. Absent on titleless microblog-style feeds (the feed's no_title flag)."`
@@ -90,7 +90,7 @@ type listArticlesOut struct {
 
 // mcpListArticles wraps listArticles (cmd_art.go) in a read-only, unlocked DB
 // scope. Feed titles are resolved inside that same scope, so the ids and the
-// names they are labelled with come from one consistent db.gz read.
+// names they are labelled with come from one consistent read transaction.
 func mcpListArticles(ctx context.Context, _ *mcp.CallToolRequest, in listArticlesIn) (*mcp.CallToolResult, listArticlesOut, error) {
 	// The same window `srr art` resolves, labelled with the tool's field names
 	// rather than the CLI's flag names.
@@ -154,7 +154,7 @@ func mcpListArticles(ctx context.Context, _ *mcp.CallToolRequest, in listArticle
 // on purpose: buildOverview stays the single definition of the projection, so
 // the tool can never drift from what the GUI shows.
 type overviewOut struct {
-	Store overviewView `json:"store" jsonschema:"Whole-store snapshot from one db.gz read. Holds: feeds (every subscription with its id, title, url, tag, recipe, per-feed processing overrides, retention/dedup settings, fetch-health vitals last_ok/last_new/fail_streak/error, all-time total_art, expired count and the stored content_bytes/asset_bytes); tags (per-tag feed and live-article counts); recipes (the named ingest+pipe processing bundles, including the reserved default); gen, fetched_at and total_art for the store as a whole; dedup_days (the effective store-wide dedup horizon); and version (the running drr binary)."`
+	Store overviewView `json:"store" jsonschema:"Whole-store snapshot from one store read. Holds: feeds (every subscription with its id, title, url, tag, recipe, per-feed processing overrides, retention/dedup settings, fetch-health vitals last_ok/last_new/fail_streak/error, its stored article count total, how many of those are in ★ Saved (saved), and the stored content_bytes/asset_bytes); tags (per-tag feed and article counts); recipes (the named ingest+pipe processing bundles, including the reserved default); gen (the store's change counter), last_id (the highest article id ever allocated, -1 when none), fetched_at and total (articles stored across every feed); dedup_days (the effective store-wide dedup horizon); and version (the running drr binary)."`
 }
 
 // mcpOverview wraps buildOverview (serve_overview.go) — the exact projection
@@ -515,10 +515,10 @@ func addMCPTools(s *mcp.Server) {
 	mcp.AddTool(s, &mcp.Tool{
 		Name:        "drr_add_feed",
 		Title:       "Add a feed",
-		Description: "Subscribe to a new feed. Additive: it creates a feed and never alters or removes an existing one. PERFORMS AN OUTBOUND REQUEST — subscribe-time discovery probes the URL, folding a homepage to the feed it advertises and rejecting an unresolvable one. Briefly takes the store lock, so it can report that the store is busy mid-fetch-cycle; retry then.",
+		Description: "Subscribe to a new feed. Additive: it creates a feed and never alters or removes an existing one; a URL another feed already holds is refused, naming that feed's id. PERFORMS AN OUTBOUND REQUEST — subscribe-time discovery probes the URL, folding a homepage to the feed it advertises and rejecting an unresolvable one. Briefly takes the store lock, so it can report that the store is busy mid-fetch-cycle; retry then.",
 		Annotations: &mcp.ToolAnnotations{
 			// Writes, but only ever adds a feed — nothing existing is touched.
-			// Not idempotent: calling twice creates two subscriptions.
+			// Not idempotent: the second identical call is refused (D4).
 			DestructiveHint: new(false),
 			OpenWorldHint:   new(true),
 		},

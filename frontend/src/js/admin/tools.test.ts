@@ -12,9 +12,10 @@ const SNAPSHOT: OverviewView = {
    feeds: [],
    tags: [],
    recipes: { default: {} },
-   m: 7,
+   gen: 7,
+   last_id: -1,
    fetched_at: 0,
-   total_art: 0,
+   total: 0,
    dedup_days: 30,
    version: "test",
 }
@@ -108,5 +109,11 @@ describe("store check", () => {
       expect(labels).not.toContain("Validate store")
       const headings = [...document.querySelectorAll("#tools h3")].map((h) => h.textContent)
       expect(headings).not.toContain("Inspect")
+   })
+})
+
+describe("generation readout", () => {
+   it("shows the store's gen (D26), not srr's manifest number", () => {
+      expect(document.querySelector("#tools .gen-readout")?.textContent).toBe("gen 7")
    })
 })

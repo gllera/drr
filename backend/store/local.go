@@ -69,7 +69,7 @@ func (d *Local) ensureDir(file string) error {
 	return nil
 }
 
-// localOpenFile is a var to allow test seams (mirrors the finalGzip pattern).
+// localOpenFile is a var to allow test seams.
 var localOpenFile = func(name string, flag int, perm os.FileMode) (io.WriteCloser, error) {
 	return os.OpenFile(name, flag, perm)
 }
@@ -115,10 +115,9 @@ func (d *Local) AtomicPut(_ context.Context, key string, r io.Reader, _ ObjectMe
 	// to has a louder problem than a stale staging file.
 	sweepTempLeftovers(filepath.Dir(file), filepath.Base(tmpFile))
 
-	// Remove the staging file on every failure path (matching SFTP.AtomicPut), so
-	// a recurring failure (e.g. a full disk hit every serve --interval cycle)
-	// can't accumulate orphaned <key>.tmp.<pid>.<n> files — nothing else sweeps
-	// them (the pack GC only knows the pack-name grammar).
+	// Remove the staging file on every failure path, so a recurring failure
+	// (e.g. a full disk hit every serve --interval cycle) can't accumulate
+	// orphaned <key>.tmp.<pid>.<n> files — only sweepTempLeftovers knows them.
 	if _, err := io.Copy(fs, r); err != nil {
 		fs.Close()
 		_ = os.Remove(tmpFile)
@@ -126,8 +125,8 @@ func (d *Local) AtomicPut(_ context.Context, key string, r io.Reader, _ ObjectMe
 	}
 
 	// fsync the bytes before the rename so a crash/power-loss can't publish a
-	// truncated or zero-length file under the real key — db.gz is the one mutable
-	// index the whole store depends on, and finalized packs are cached forever.
+	// truncated or zero-length file under the real key: an asset key is
+	// content-addressed and served as immutable.
 	if err := fs.Sync(); err != nil {
 		fs.Close()
 		_ = os.Remove(tmpFile)
@@ -148,29 +147,6 @@ func (d *Local) AtomicPut(_ context.Context, key string, r io.Reader, _ ObjectMe
 		dir.Close()
 	}
 	return nil
-}
-
-// Version digests the file's bytes. A filesystem exposes no entity tag, and the
-// cheap surrogates (size, mtime, inode) all lie on some filesystem or other —
-// coarse mtimes, inode reuse, a rename that carries the temp file's stamp — so
-// the token is simply what is stored. Content-addressing has no ABA hazard here
-// because the only key that uses it is the root, whose generation counter is
-// monotone: it can never come back to bytes it already had.
-func (d *Local) Version(_ context.Context, key string) (string, error) {
-	file := d.localPath("version", key)
-	return versionDigest(file, func() (io.ReadCloser, error) { return os.Open(file) })
-}
-
-// PutIfVersion is a BEST-EFFORT compare-and-swap: a local store has no atomic
-// conditional write, so this checks and then renames. What it buys is real but
-// bounded — the window shrinks from "the whole cycle" to the instant between the
-// check and the rename — and it is bounded further by the two things that
-// already serialize local writers: the leased `.locked` marker and the
-// exclusive-create manifest publish, which no peer can pass concurrently. A
-// local store is one filesystem on one host; the multi-writer race this guards
-// belongs to object storage, where s3.go implements it for real.
-func (d *Local) PutIfVersion(ctx context.Context, key string, r io.Reader, meta ObjectMeta, want string) (string, error) {
-	return putIfVersionDigest(ctx, d, func() string { return d.localPath("conditional write", key) }, key, r, meta, want)
 }
 
 // sweepTempLeftovers removes uniqueTempName staging files a hard-killed

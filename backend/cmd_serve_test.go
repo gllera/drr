@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -13,6 +14,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"drr/sqlstore"
 )
@@ -214,17 +216,19 @@ func TestServeJSONBodyAllowsTrailingWhitespace(t *testing.T) {
 	stubPassthroughResolve()
 	allowLoopback(t)
 	probe := probeBody(t, map[string]any{"url": rssServer(t)})
-	for _, rt := range []struct{ method, path, body string }{
-		{"POST", "/api/feeds", `{"title":"T","url":"https://x.example/feed"}`},
-		{"PUT", "/api/feeds/0", `{"title":"U","url":"https://x.example/feed"}`},
-		{"POST", "/api/feeds/apply", `{"title":"A","url":"https://a.example/feed"}`},
-		{"POST", "/api/feeds/apply", `[{"title":"B","url":"https://b.example/feed"}]`},
-		{"PUT", "/api/recipes/x", `{"pipe":["#sanitize"]}`},
-		{"PUT", "/api/dedup", `{"days":14}`},
-		{"POST", "/api/preview", probe},
-		{"POST", "/api/resolve", probe},
-	} {
-		for _, tail := range []string{"\n", " \t\r\n"} {
+	// Each pass creates feeds under its own URLs: a second create of one URL
+	// is refused (D4), which is not what this test is about.
+	for i, tail := range []string{"\n", " \t\r\n"} {
+		for _, rt := range []struct{ method, path, body string }{
+			{"POST", "/api/feeds", fmt.Sprintf(`{"title":"T","url":"https://x%d.example/feed"}`, i)},
+			{"PUT", "/api/feeds/0", `{"title":"U","url":"https://x0.example/feed"}`},
+			{"POST", "/api/feeds/apply", fmt.Sprintf(`{"title":"A","url":"https://a%d.example/feed"}`, i)},
+			{"POST", "/api/feeds/apply", fmt.Sprintf(`[{"title":"B","url":"https://b%d.example/feed"}]`, i)},
+			{"PUT", "/api/recipes/x", `{"pipe":["#sanitize"]}`},
+			{"PUT", "/api/dedup", `{"days":14}`},
+			{"POST", "/api/preview", probe},
+			{"POST", "/api/resolve", probe},
+		} {
 			if rec := doReq(t, newMux(), rt.method, rt.path, rt.body+tail); rec.Code != http.StatusOK {
 				t.Errorf("%s %s with %q after the value = %d, want 200 (%s)", rt.method, rt.path, tail, rec.Code, rec.Body)
 			}
@@ -548,5 +552,46 @@ func TestServeWriteErrStatusIsStructural(t *testing.T) {
 	writeErr(rec4, fmt.Errorf("feed save: %w", sqlstore.ErrBusy))
 	if rec4.Code != http.StatusConflict {
 		t.Errorf("sqlstore.ErrBusy = %d, want 409", rec4.Code)
+	}
+}
+
+// drr serve opens drr.db, with migrate rights (spec §3.4), before it listens:
+// a data dir it cannot open fails the start instead of the first request.
+func TestServeOpensTheStoreBeforeListening(t *testing.T) {
+	dir := testGlobals(t, Globals{})
+	if err := os.WriteFile(filepath.Join(dir, sqlstore.FileName), []byte("not a database"), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- (&ServeCmd{Addr: "127.0.0.1:0"}).Run() }()
+	select {
+	case err := <-done:
+		if !errors.Is(err, sqlstore.ErrNotDrr) {
+			t.Fatalf("Run = %v, want an error wrapping sqlstore.ErrNotDrr", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("serve is still running on a data dir it cannot open: it listened before opening drr.db")
+	}
+}
+
+// openStoreMigrate leaves the process's store open, opened with migrate
+// rights: every later session of the process (openStore) uses that store.
+func TestOpenStoreMigratePrimesTheProcessStore(t *testing.T) {
+	testGlobals(t, Globals{})
+	if err := openStoreMigrate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	storeMemo.Lock()
+	primed, mode := storeMemo.s, storeMemo.mode
+	storeMemo.Unlock()
+	if mode != sqlstore.Migrate {
+		t.Fatalf("openStoreMigrate opened the store with mode %v, want sqlstore.Migrate", mode)
+	}
+	s, err := openStore(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s != primed || s == nil {
+		t.Fatalf("openStore = %p, want the store openStoreMigrate opened (%p)", s, primed)
 	}
 }
