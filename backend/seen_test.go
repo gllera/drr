@@ -51,7 +51,7 @@ func TestSeenPoolHasStamp(t *testing.T) {
 	}
 }
 
-// titleHash folds the title (foldSearchText) before hashing, so titles that
+// titleHash folds the title (engine.Fold) before hashing, so titles that
 // fold to the same tokens collide (the intended title-dedup behavior) while
 // distinct titles do not.
 func TestTitleHashFolds(t *testing.T) {

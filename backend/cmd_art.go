@@ -139,7 +139,7 @@ func (o *ArtCmd) Run() error {
 
 // articleResult is one listed article: its full record plus its id ("x").
 type articleResult struct {
-	ArticleData
+	engine.ArticleData
 	Idx int `json:"x"`
 }
 

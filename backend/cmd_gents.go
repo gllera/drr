@@ -10,8 +10,6 @@ import (
 	"drr/engine"
 )
 
-//go:generate go run . gen-ts
-
 // GenTSCmd emits frontend/src/js/format.gen.ts from live Go declarations, so a
 // wire shape the frontend reads has exactly one source. Since step 2 (D19) it
 // emits only what Go still owns: the article member's wire shape. The static

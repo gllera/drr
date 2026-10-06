@@ -105,7 +105,7 @@ test-race-be:
 	cd backend && go test -race -shuffle=on ./...
 
 # The fuzz gate, also kept OUT of verify: a SMOKE pass over every target (the
-# feed parser and the sanitizer; srr's store parsers left in drr step 2), long enough
+# feed parser and the sanitizer), long enough
 # to catch a target that no longer compiles or that the checked-in seed corpus
 # already breaks, short enough to run on demand. Real fuzzing is the nightly CI
 # job, which runs the same targets with a much larger FUZZTIME and reports any
@@ -137,16 +137,12 @@ lint-be:
 
 # The measurement targets, both kept OUT of verify.
 #
-# bench-be: the store hot paths (backend/bench_test.go, TST5) — gzipBest per
-# series, the delta-chain consolidation fold, the meta bloom build, the search
-# fold. Not in verify because a benchmark has no pass/fail: it produces numbers
-# a human (or benchstat) compares against another run, and the zopfli rows alone
-# cost seconds per iteration. It is what GRO5 has to be decided on — read
-# gzipBest's bytes-out/%-saved metrics against its ns/op, not the ns/op alone.
-# Tunables: `make bench-be BENCHTIME=10x` (or 5s) for a tighter measurement,
-# `make bench-be BENCH=GzipBest/data` to run one subset. The default 1s is Go's
-# own, which self-adapts: the microbenchmarks get thousands of iterations while
-# the multi-second zopfli rows get one.
+# bench-be: every backend benchmark — the title fold (backend/engine) and the
+# content pipeline's DOM pass (backend/bench_dom_test.go). Not in verify because
+# a benchmark has no pass/fail: it produces numbers a human (or benchstat)
+# compares against another run. Tunables: `make bench-be BENCHTIME=10x` (or 5s)
+# for a tighter measurement, `make bench-be BENCH=Fold` to run one subset. The
+# default 1s is Go's own, which self-adapts per benchmark.
 BENCHTIME ?= 1s
 BENCH ?= .
 

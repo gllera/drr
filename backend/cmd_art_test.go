@@ -472,7 +472,7 @@ func artQueryStore(t *testing.T) *DB {
 }
 
 // TestArtListQueryFold covers the -q title filter: the needle and every title
-// fold through foldSearchText (the shared search contract), so the match is
+// fold through engine.Fold (the shared search contract), so the match is
 // accent- and case-insensitive and lands on substrings, not just whole words;
 // Total counts the matches inside the window rather than the articles in it;
 // and the filter composes with -g, --since/--until and --before paging. A

@@ -5,7 +5,7 @@
 # Coverage on this repo used to be checked by hand: someone ran `go test
 # -cover`, eyeballed the number, and wrote it into a commit message (3703f41).
 # That catches a collapse only if a human happens to look, and it gives a
-# rewrite of db_pack.go no signal at all. This script is the machine half: it
+# rewrite of the engine's pack writer no signal at all. This script is the machine half: it
 # reads a Go coverage profile, aggregates it into the AREAS that actually carry
 # risk, and fails when any of them drops below a committed floor.
 #
@@ -25,12 +25,12 @@
 # function-weighted): covered statements over total statements, exactly what
 # `go tool cover -func` prints as its `total:` line. An area is a POSIX ERE
 # matched against the path part, so areas may overlap freely and a file counted
-# in `db` is still counted in the total.
+# in `engine` is still counted in the total.
 #
 # BLOCKS ARE DEDUPLICATED, and that is load-bearing rather than tidy. Under Go's
 # coverage redesign, `go test -coverprofile ./...` emits counters for every
-# INSTRUMENTED package linked into each test binary — so with srr, srr/store,
-# srr/mod and srr/ingest all under test in one invocation, srv/store's blocks
+# INSTRUMENTED package linked into each test binary — so with drr, drr/store,
+# drr/mod and drr/ingest all under test in one invocation, drr/store's blocks
 # land in the profile once per binary that imports it. Worse, whether they do
 # depends on which packages the build cache replayed, so the same tree measured
 # 80.4% of 683 statements on one run and 80.4% of 2049 on the next. Summing
@@ -41,7 +41,7 @@
 #
 # One caveat worth stating, because it bounds what the floors can mean:
 # `go test -coverprofile ./...` instruments each package against its OWN tests
-# only. srr/store's percentage is what store's tests cover, NOT what the whole
+# only. drr/store's percentage is what store's tests cover, NOT what the whole
 # suite exercises through it. That is the conservative reading and the useful
 # one for a ratchet — it cannot be inflated by an integration test that merely
 # walks through a package.

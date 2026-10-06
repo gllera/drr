@@ -237,8 +237,8 @@ type Item struct {
 
 // articleData is the one Item→ArticleData mapping: the record an article is
 // stored as, stamped with its batch's fetched_at.
-func (it *Item) articleData(fetchedAt int64) ArticleData {
-	return ArticleData{
+func (it *Item) articleData(fetchedAt int64) engine.ArticleData {
+	return engine.ArticleData{
 		FeedID:    it.Feed.id,
 		FetchedAt: fetchedAt,
 		Published: it.Published,
@@ -442,7 +442,7 @@ func (c *Feed) fetchURL(ctx context.Context, run *fetchRun, buf []byte, processo
 		if run.seen.has(c.id, i.GUID) {
 			return true
 		}
-		// Empty titles are excluded from the title axis: foldSearchText("") is ""
+		// Empty titles are excluded from the title axis: engine.Fold("") is ""
 		// and titleHash("") is one fixed value, so every titleless item would
 		// collide on it and all but one would be silently dropped forever. A
 		// titled feed (not NoTitle) can still carry occasional titleless posts.
@@ -819,7 +819,3 @@ func uint32Set(s []uint32) map[uint32]struct{} {
 	}
 	return m
 }
-
-// ArticleData is engine.ArticleData: one article's full record, stored as one
-// pack member (engine.Prepare).
-type ArticleData = engine.ArticleData

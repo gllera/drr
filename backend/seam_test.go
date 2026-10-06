@@ -103,9 +103,9 @@ func putArticlesAt(t *testing.T, stamp int64, items ...*Item) {
 }
 
 // storedArticles returns every stored article in ascending id order.
-func storedArticles(t *testing.T) []ArticleData {
+func storedArticles(t *testing.T) []engine.ArticleData {
 	t.Helper()
-	var out []ArticleData
+	var out []engine.ArticleData
 	err := withDB(false, func(ctx context.Context, db *DB) error {
 		page, err := db.Tx().ListArticles(ctx, engine.ArticleQuery{Limit: math.MaxInt})
 		if err != nil {

@@ -17,12 +17,6 @@ type AssetGroup struct {
 	Heal AssetHealCmd `cmd:"" help:"Overwrite an existing assets/ object's bytes in place (repair a published-broken asset)."`
 }
 
-// assetKeyRe is engine.AssetKeyRe, the strict assets/ key grammar (until
-// step 2's final sweep, 2d.5): contentHashKey's assets/<2-hex>/<16-hex><ext>
-// shape (extension optional). Anything else — packs/, drr.db, traversal
-// attempts — is refused outright.
-var assetKeyRe = engine.AssetKeyRe
-
 // AssetHealCmd replaces a published asset's bytes under its existing key.
 // Articles are immutable and reference the content-hash key forever, so
 // repairing a broken published asset (e.g. a truncated video that slipped
@@ -87,7 +81,7 @@ func bookHealedSize(ctx context.Context, key string, size int64) error {
 // given or derived Content-Type. It returns the file's size, which the caller
 // books (bookHealedSize) unless this was a dry run.
 func healAsset(ctx context.Context, be store.Backend, key, file, contentType string, create, dryRun bool) (int64, error) {
-	if !assetKeyRe.MatchString(key) {
+	if !engine.AssetKeyRe.MatchString(key) {
 		return 0, fmt.Errorf("key %q is not an assets/<2-hex>/<16-hex><ext> key", key)
 	}
 	// One Stat answers both questions. Existence, because a nil error proves

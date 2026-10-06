@@ -22,6 +22,7 @@ import (
 
 	"golang.org/x/sync/singleflight"
 
+	"drr/engine"
 	"drr/mod"
 	"drr/store"
 )
@@ -833,12 +834,12 @@ func contentHashKey(ext string, sum [32]byte) string {
 	// The extension is attacker-influenced — it comes from the marker's cache-file
 	// name (path.Ext) or an asset-peek report — so it can carry a hyphen, extra
 	// dot, space, query fragment, or non-ASCII. Such a key stores fine but is
-	// invisible to expiration's harvest and to `srr asset heal` (both gate on
-	// assetKeyRe), leaking the object forever. Drop the extension when it makes
+	// invisible to expiration's harvest and to `drr asset heal` (both gate on
+	// engine.AssetKeyRe), leaking the object forever. Drop the extension when it makes
 	// the key un-harvestable; the frontend resolves keys literally, so the
 	// no-extension key still renders (S3 carries the peek Content-Type regardless,
 	// and the hash portion is always valid hex, so the fallback always matches).
-	if !assetKeyRe.MatchString(key) {
+	if !engine.AssetKeyRe.MatchString(key) {
 		key = assetPrefix + h[:2] + "/" + h[:16]
 	}
 	return key

@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"drr/engine"
 	"drr/mod"
 	"drr/store"
 )
@@ -116,8 +117,8 @@ func TestUploadCacheRefRunsProcessBeforeUpload(t *testing.T) {
 }
 
 // TestContentHashKeyExtensionAlwaysHarvestable guards that contentHashKey never
-// mints a key whose extension the expiration harvest / `srr asset heal` grammar
-// (assetKeyRe) rejects — otherwise the object leaks forever (never expired,
+// mints a key whose extension the expiration harvest / `drr asset heal` grammar
+// (engine.AssetKeyRe) rejects — otherwise the object leaks forever (never expired,
 // un-healable). The extension comes from an attacker-influenced marker name
 // (path.Ext) or an asset-peek report, so it can carry a hyphen, extra dot,
 // space, query fragment, or non-ASCII.
@@ -128,8 +129,8 @@ func TestContentHashKeyExtensionAlwaysHarvestable(t *testing.T) {
 	// Grammar-valid extensions ride the key verbatim (still harvestable).
 	for _, ext := range []string{".jpg", ".WEBP"} {
 		key := contentHashKey(ext, sum)
-		if !assetKeyRe.MatchString(key) {
-			t.Errorf("contentHashKey(%q) = %q, not matched by assetKeyRe", ext, key)
+		if !engine.AssetKeyRe.MatchString(key) {
+			t.Errorf("contentHashKey(%q) = %q, not matched by engine.AssetKeyRe", ext, key)
 		}
 		if want := bare + ext; key != want {
 			t.Errorf("contentHashKey(%q) = %q, want the extension kept: %q", ext, key, want)
@@ -141,8 +142,8 @@ func TestContentHashKeyExtensionAlwaysHarvestable(t *testing.T) {
 	// object stays expirable / healable instead of leaking forever.
 	for _, ext := range []string{"", ".h264-hi", ".php?x=1", ".jp g", ".tar.gz", ".naïve"} {
 		key := contentHashKey(ext, sum)
-		if !assetKeyRe.MatchString(key) {
-			t.Errorf("contentHashKey(%q) = %q, not matched by assetKeyRe", ext, key)
+		if !engine.AssetKeyRe.MatchString(key) {
+			t.Errorf("contentHashKey(%q) = %q, not matched by engine.AssetKeyRe", ext, key)
 		}
 		if key != bare {
 			t.Errorf("contentHashKey(%q) = %q, want collapse to bare key %q", ext, key, bare)

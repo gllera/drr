@@ -2,12 +2,19 @@
 > step by step into a server-read reader: SQLite for config, metadata and read state; append-only
 > packs of per-article gzip members; one authenticated live API. The authoritative design is
 > `docs/DRR-DESIGN.md`. The local implementation decision log is
-> `docs/superpowers/plans/00-decisions.md` and the per-step plans sit beside it. Until the step-6
-> docs reset, the text below (and in `backend/CLAUDE.md`, `frontend/CLAUDE.md`, the `docs/*-SPEC.md`
-> files and `.claude/agents/`) describes **srr's static engine**, which is being replaced: the data
-> contract, manifests, idx/meta/delta tail, GC, multi-store, `/sync`, syndication, the S3/SFTP/HTTP
-> backends and `srr frontend update`. Where that text and `docs/DRR-DESIGN.md` disagree, the design
-> wins. Names: binary and module `drr`; configuration inputs `DRR_*`. Exported names keep srr's
+> `docs/superpowers/plans/00-decisions.md` and the per-step plans sit beside it. **Since step 2 the
+> writer is SQLite plus append-only packs of per-article gzip members**: `backend/engine` on
+> `backend/sqlstore`, in a local data dir (`-o`, default `/srv/drr`: `drr.db`, `packs/`, `assets/`).
+> srr's pack engine, manifests, idx/meta/delta tail, GC, `inspect` and `store compact` are deleted;
+> `drr store check [--repair]` checks the store. `make verify` runs no contract layer any more (the
+> static jsdom contract and stress layers are deleted, and the browser suite is in no gate until
+> step 5), and the embedded reader cannot read the new store until step 5 rebuilds it on the step-3
+> API. Until the step-6 docs reset, the text below (and in `README.md`, `backend/README.md`,
+> `backend/CLAUDE.md`, `frontend/CLAUDE.md`, the `docs/*-SPEC.md` files and `.claude/agents/`) still
+> describes **srr's static engine**: the data contract, manifests, idx/meta/delta tail, GC,
+> multi-store, `/sync`, syndication, the S3/SFTP/HTTP backends, `srr frontend update` and srr's
+> store flags (the global `--force`, `--keep-manifests`, `--pack-size`, the `./packs` default for
+> `-o`). Where that text and `docs/DRR-DESIGN.md` disagree, the design wins. Names: binary and module `drr`; configuration inputs `DRR_*`. Exported names keep srr's
 > spelling: `SRR_ASSET_DIR`, `SRR_NOTIFY_*`, and secret names inside `secrets:` scopes. Never push;
 > drr has no remote yet.
 

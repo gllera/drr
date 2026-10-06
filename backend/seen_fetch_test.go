@@ -175,7 +175,7 @@ func TestFetchSeenPoolTitleDedupSkippedForNoTitle(t *testing.T) {
 	}
 }
 
-// The title axis must NOT fire on an EMPTY title. foldSearchText("") is "" and
+// The title axis must NOT fire on an EMPTY title. engine.Fold("") is "" and
 // titleHash("") is a single fixed value, so without a guard every titleless item
 // on a DedupTitle feed collides on that one hash — a deterministic, silent,
 // indefinite drop of all-but-one titleless item. A titled feed (not NoTitle) can

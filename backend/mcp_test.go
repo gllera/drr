@@ -139,7 +139,7 @@ func TestMCPListArticles(t *testing.T) {
 	})
 
 	t.Run("folded query", func(t *testing.T) {
-		// "cafe" matches "Café central": the query rides foldSearchText, the
+		// "cafe" matches "Café central": the query rides engine.Fold, the
 		// same accent/case folding the frontend's search uses.
 		_, out, err := mcpListArticles(ctx, nil, listArticlesIn{Query: "cafe"})
 		if err != nil {
