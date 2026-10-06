@@ -109,10 +109,15 @@ func TestSetAssetSize(t *testing.T) {
 	if got := settingsOf(t, s).Gen; got != gen+1 {
 		t.Errorf("gen %d → %d, want +1 (D43)", gen, got)
 	}
+	gen = settingsOf(t, s).Gen
 	mustWrite(t, s, func(tx *Tx) error { _, err := tx.SetAssetSize(ctx, idle, 50); return err })
 	if f, r := feedRow(t, s, a), assetRefs(t, s)[idle]; f.AssetBytes != 160 || r.Size != 50 {
 		t.Errorf("unreferenced key: ab %d (want 160, unchanged), size %d (want 50)", f.AssetBytes, r.Size)
 	}
+	if got := settingsOf(t, s).Gen; got != gen+1 {
+		t.Errorf("n = 0 row: gen %d → %d, want +1 (D43: the heal is still a state change)", gen, got)
+	}
+	gen = settingsOf(t, s).Gen
 	mustWrite(t, s, func(tx *Tx) error {
 		found, err := tx.SetAssetSize(ctx, assetKey(3), 9)
 		if found {
@@ -120,6 +125,9 @@ func TestSetAssetSize(t *testing.T) {
 		}
 		return err
 	})
+	if got := settingsOf(t, s).Gen; got != gen {
+		t.Errorf("a key with no row: gen %d → %d, want unchanged (nothing was written)", gen, got)
+	}
 	if err := s.Write(ctx, func(tx *Tx) error { _, err := tx.SetAssetSize(ctx, "drr.db", 9); return err }); err == nil {
 		t.Error("SetAssetSize accepted a non-key")
 	}

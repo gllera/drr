@@ -454,7 +454,10 @@ func TestCrashAtEveryMutation(t *testing.T) {
 			if steps[i].appends {
 				st := settingsOf(t, s)
 				fi, err := os.Stat(packPath(s.packs.dir, st.Pack))
-				if err == nil && fi.Size() != st.PackSize {
+				if err != nil {
+					t.Fatalf("k=%d: after replaying %q: %v", k, steps[i].name, err)
+				}
+				if fi.Size() != st.PackSize {
 					t.Fatalf("k=%d: after replaying %q the current pack is %d bytes, pack_size %d: residue not trimmed",
 						k, steps[i].name, fi.Size(), st.PackSize)
 				}
@@ -490,7 +493,10 @@ func appendResidue(t *testing.T, s *Store) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.WriteAt([]byte("residue of another writer"), max(fi.Size(), st.PackSize)); err != nil {
+	// Longer than any member the tests append next, so only that append's
+	// final ftruncate can remove it (a pwrite over it would not).
+	residue := []byte(strings.Repeat("residue of another writer ", 64))
+	if _, err := f.WriteAt(residue, max(fi.Size(), st.PackSize)); err != nil {
 		t.Fatal(err)
 	}
 }

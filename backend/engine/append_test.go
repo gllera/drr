@@ -237,6 +237,44 @@ func TestAppendReencodeChangesTheMemberLength(t *testing.T) {
 	requireClean(t, s)
 }
 
+// D1's "every differing stamp" rule from the other side: the stored
+// fetched_at is below the phase's stamp, yet a Prepared carries an older
+// FetchedAt (prepared before the stamp was picked). It is re-encoded to the
+// stamp all the same, and the re-encode reuses the Prepared's Keys rather
+// than parse the content again. The Keys are a sentinel that differs from the
+// content's own key, so asset_refs tells the two sources apart (the store is
+// left inconsistent on purpose: no store check here).
+func TestAppendReencodesAnOlderPreparedStamp(t *testing.T) {
+	s := openT(t, Options{})
+	feed := addFeed(t, s, "https://a.example/f")
+	phase(t, s, 1000, feed, "before")
+	k, sentinel := assetKey(7), assetKey(8)
+	p := prepT(t, ArticleData{FeedID: feed, FetchedAt: 1500, Title: "x", Content: img(k)})
+	p.Keys = []string{sentinel}
+	var r AppendResult
+	mustWrite(t, s, func(tx *Tx) (err error) { r, err = tx.Append(ctx, 2000, []*Prepared{p}, nil); return err })
+	if r.Stamp != 2000 {
+		t.Fatalf("Append stamp = %d, want 2000 (the stored 1000 is older)", r.Stamp)
+	}
+	mustRead(t, s, func(tx *Tx) error {
+		ad, _, err := tx.Article(ctx, r.IDs[0])
+		if err != nil || ad.FetchedAt != 2000 {
+			t.Errorf("member carries a = %d (%v), want the re-encoded 2000", ad.FetchedAt, err)
+		}
+		return nil
+	})
+	if row := articleRows(t, s)[1]; row.FetchedAt != 2000 {
+		t.Errorf("row fetched_at = %d, want 2000", row.FetchedAt)
+	}
+	if refs := assetRefs(t, s); refs[sentinel].N != 1 || refs[k].N != 0 {
+		t.Errorf("asset_refs n: the Prepared's key %d, the content's key %d; want 1 and 0 (the re-encode reuses p.Keys)",
+			refs[sentinel].N, refs[k].N)
+	}
+	if p.Article.FetchedAt != 1500 || len(p.Keys) != 1 || p.Keys[0] != sentinel {
+		t.Error("Append mutated the caller's Prepared")
+	}
+}
+
 // D43: a phase whose stamp equals the stored fetched_at bumps gen even with
 // nothing to insert; a later stamp alone does not (fetched_at moves the ETag).
 func TestAppendSameSecondBumpsGen(t *testing.T) {

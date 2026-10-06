@@ -288,7 +288,7 @@ func (t *Tx) Append(ctx context.Context, stamp int64, arts []*Prepared, sizes ma
 			if gz == nil {
 				gz = gzip.NewWriter(io.Discard)
 			}
-			if p, err = Prepare(ad, gz); err != nil {
+			if p, err = prepare(ad, gz, p.Keys); err != nil {
 				return AppendResult{}, err
 			}
 		}
