@@ -37,6 +37,7 @@ func testGlobals(t *testing.T, g Globals) string {
 		g.CacheDir = t.TempDir()
 	}
 	globals = &g
+	fetchExclusions = excludeFilter{}
 	resetStoreForTest(t)
 	return g.Store
 }

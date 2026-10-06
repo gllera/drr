@@ -32,11 +32,15 @@ type ServeCmd struct {
 	Interval time.Duration `help:"Also run a background fetch loop at this interval (e.g. 30m); 0 disables." default:"0" env:"DRR_SERVE_INTERVAL"`
 
 	// feedFilter scopes the background fetch loop to a subset of feeds (same
-	// DRR_FETCH_* env/flags as `srr fetch`), copied into the FetchCmd below.
+	// DRR_FETCH_* env/flags as `drr fetch`), copied into the FetchCmd below; its
+	// exclusions also bind the admin page's fetches (D13).
 	feedFilter
 }
 
 func (o *ServeCmd) Run() error {
+	// The exclusions bind every fetch this process runs (D13): the loop, the
+	// admin page's fetches and anything else that reaches runFetch.
+	fetchExclusions = o.excludeFilter
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 
@@ -77,10 +81,11 @@ func (o *ServeCmd) Run() error {
 	}()
 
 	// Optional background fetch loop: when --interval is set, serve runs the same
-	// all-feeds cycle as `srr fetch --interval`, in-process, sharing the
-	// server's signal context so one Ctrl-C/SIGTERM stops both. A running cycle
-	// holds the store lock for its duration, so a concurrent GUI mutation gets a
-	// 409 (msgLockContention) — the same contract as a separate fetch process.
+	// all-feeds cycle as `drr fetch --interval`, in-process, sharing the
+	// server's signal context so one Ctrl-C/SIGTERM stops both. A cycle holds
+	// the store's write lock only for its write phase; a GUI mutation that
+	// cannot take it within the busy timeout gets a 409 (msgLockContention) —
+	// the same contract as a separate fetch process.
 	var loop sync.WaitGroup
 	if o.Interval > 0 {
 		client := newFetchClient(globals.Workers)

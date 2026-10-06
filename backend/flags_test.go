@@ -356,6 +356,19 @@ func TestCommandTree(t *testing.T) {
 			t.Error("store compact must not exist")
 		}
 	}
+	// drr mcp takes the process's fetch exclusions (D13), not the loop's
+	// include selection.
+	mcpFlags := nodeFlags(findCmd(t, parser.Model.Node, "mcp"))
+	for _, want := range []string{"exclude-feed", "exclude-tag"} {
+		if !mcpFlags[want] {
+			t.Errorf("mcp lacks --%s", want)
+		}
+	}
+	for _, gone := range []string{"tag", "feed"} {
+		if mcpFlags[gone] {
+			t.Errorf("mcp must not take --%s (it fetches what the client names)", gone)
+		}
+	}
 	// art is a leaf now (the old ls/fetch children are gone).
 	art := findCmd(t, parser.Model.Node, "art")
 	if len(art.Children) != 0 {

@@ -34,9 +34,14 @@ type McpCmd struct {
 	Cycle cycleFlags `embed:"" group:"Fetch-cycle flags:"`
 	GC    gcFlags    `embed:"" group:"Fetch-cycle flags:"`
 	Net   netFlags   `embed:"" group:"Network flags:"`
+
+	// excludeFilter: the feeds drr_fetch never fetches in this process (D13),
+	// from the same DRR_FETCH_EXCLUDE_FEED/_TAG env as the loop.
+	excludeFilter
 }
 
 func (o *McpCmd) Run() error {
+	fetchExclusions = o.excludeFilter
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 

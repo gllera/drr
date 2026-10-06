@@ -402,7 +402,7 @@ func mcpSaveFeedView(ctx context.Context, requireTitle bool, build func(db *DB) 
 // --- drr_fetch --------------------------------------------------------------
 
 type fetchIn struct {
-	FeedIDs []int `json:"feed_ids,omitempty" jsonschema:"Restrict the cycle to these feed ids. Omit to fetch every feed. An unknown id fails the whole cycle."`
+	FeedIDs []int `json:"feed_ids,omitempty" jsonschema:"Restrict the cycle to these feed ids. Omit to fetch every feed. An unknown id, or one this server is configured never to fetch, fails the whole cycle."`
 }
 
 type fetchOut struct {
@@ -416,10 +416,12 @@ type fetchOut struct {
 // runs: runFetch under runCycleSafe (so a bad cycle returns an error instead
 // of taking the process down), on a per-call SSRF-guarded client.
 //
-// It holds the store lock for the cycle's whole duration and can run for
-// minutes with no intermediate output — the stateless+JSON transport forgoes
-// progress notifications, which stay an additive future change. Cancellation
-// is honest: ctx threads into runFetch and the lock is released by db.Close.
+// It can run for minutes with no intermediate output — the stateless+JSON
+// transport forgoes progress notifications, which stay an additive future
+// change. Cancellation is honest for the fan-out (ctx threads into runFetch);
+// a fan-out that completed still commits (D50). The process's exclusions apply
+// (D13): an excluded feed is skipped, and naming one in feed_ids is a tool
+// error (D45).
 func mcpFetch(ctx context.Context, _ *mcp.CallToolRequest, in fetchIn) (*mcp.CallToolResult, fetchOut, error) {
 	// onFeed fires from the fan-out's worker goroutines, so the collector is
 	// mutex-guarded; the slice is sorted by id afterwards for a stable reply.
@@ -541,7 +543,7 @@ func addMCPTools(s *mcp.Server) {
 	mcp.AddTool(s, &mcp.Tool{
 		Name:        "drr_fetch",
 		Title:       "Run a fetch cycle",
-		Description: "Run one full fetch cycle now — poll the feeds, process and store new articles, then run the store's maintenance (retention/expiry). Optionally restricted to specific feed ids. PERFORMS OUTBOUND REQUESTS to every selected feed and, depending on the pipelines, to article pages and media. Holds the store lock for the whole cycle and may run for minutes with no intermediate progress; if another drr process holds the lock it reports that the store is busy. NOT idempotent — each call ingests whatever is new and advances retention.",
+		Description: "Run one full fetch cycle now — poll the feeds, process and store new articles, then run the store's maintenance (retention/expiry). Optionally restricted to specific feed ids. Feeds this server is configured never to fetch (DRR_FETCH_EXCLUDE_FEED/_TAG) are skipped, and naming one in feed_ids fails the call. PERFORMS OUTBOUND REQUESTS to every selected feed and, depending on the pipelines, to article pages and media. May run for minutes with no intermediate progress. The fetching takes no store lock; only the short write phase at its end does, and once the fetching has completed that phase commits even if the call is cancelled. If another writer holds the store's write lock past the busy timeout, it reports that the store is busy. NOT idempotent — each call ingests whatever is new and advances retention.",
 		Annotations: &mcp.ToolAnnotations{
 			// Expiry deletes assets and advances each feed's retention frontier,
 			// so the cycle is genuinely destructive; and every call does more

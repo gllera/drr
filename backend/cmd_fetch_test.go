@@ -104,7 +104,7 @@ func TestFeedFilterApply(t *testing.T) {
 	})
 
 	t.Run("include tag matches subtree by prefix", func(t *testing.T) {
-		sel, warns := feedFilter{Tag: []string{"news"}}.apply(filterTestFeeds())
+		sel, warns := feedFilter{includeFilter: includeFilter{Tag: []string{"news"}}}.apply(filterTestFeeds())
 		if got := selectedIDs(sel); !slices.Equal(got, []int{0, 1}) {
 			t.Errorf("selected %v, want [0 1] (news + news/tech, not news2)", got)
 		}
@@ -114,42 +114,42 @@ func TestFeedFilterApply(t *testing.T) {
 	})
 
 	t.Run("include by feed id", func(t *testing.T) {
-		sel, _ := feedFilter{Feed: []int{3}}.apply(filterTestFeeds())
+		sel, _ := feedFilter{includeFilter: includeFilter{Feed: []int{3}}}.apply(filterTestFeeds())
 		if got := selectedIDs(sel); !slices.Equal(got, []int{3}) {
 			t.Errorf("selected %v, want [3]", got)
 		}
 	})
 
 	t.Run("include union of tag and feed id", func(t *testing.T) {
-		sel, _ := feedFilter{Tag: []string{"news"}, Feed: []int{3}}.apply(filterTestFeeds())
+		sel, _ := feedFilter{includeFilter: includeFilter{Tag: []string{"news"}, Feed: []int{3}}}.apply(filterTestFeeds())
 		if got := selectedIDs(sel); !slices.Equal(got, []int{0, 1, 3}) {
 			t.Errorf("selected %v, want [0 1 3]", got)
 		}
 	})
 
 	t.Run("exclude tag drops subtree from all", func(t *testing.T) {
-		sel, _ := feedFilter{ExcludeTag: []string{"news"}}.apply(filterTestFeeds())
+		sel, _ := feedFilter{excludeFilter: excludeFilter{ExcludeTag: []string{"news"}}}.apply(filterTestFeeds())
 		if got := selectedIDs(sel); !slices.Equal(got, []int{2, 3, 4}) {
 			t.Errorf("selected %v, want [2 3 4] (news2 survives the prefix guard)", got)
 		}
 	})
 
 	t.Run("exclude by feed id", func(t *testing.T) {
-		sel, _ := feedFilter{ExcludeFeed: []int{3}}.apply(filterTestFeeds())
+		sel, _ := feedFilter{excludeFilter: excludeFilter{ExcludeFeed: []int{3}}}.apply(filterTestFeeds())
 		if got := selectedIDs(sel); !slices.Equal(got, []int{0, 1, 2, 4}) {
 			t.Errorf("selected %v, want [0 1 2 4]", got)
 		}
 	})
 
 	t.Run("include then exclude a child", func(t *testing.T) {
-		sel, _ := feedFilter{Tag: []string{"news"}, ExcludeTag: []string{"news/tech"}}.apply(filterTestFeeds())
+		sel, _ := feedFilter{includeFilter: includeFilter{Tag: []string{"news"}}, excludeFilter: excludeFilter{ExcludeTag: []string{"news/tech"}}}.apply(filterTestFeeds())
 		if got := selectedIDs(sel); !slices.Equal(got, []int{0}) {
 			t.Errorf("selected %v, want [0] (news kept, news/tech excluded)", got)
 		}
 	})
 
 	t.Run("no-match include selector warns but does not error", func(t *testing.T) {
-		sel, warns := feedFilter{Tag: []string{"typo"}}.apply(filterTestFeeds())
+		sel, warns := feedFilter{includeFilter: includeFilter{Tag: []string{"typo"}}}.apply(filterTestFeeds())
 		if len(sel) != 0 {
 			t.Errorf("selected %v, want none", selectedIDs(sel))
 		}
@@ -159,14 +159,14 @@ func TestFeedFilterApply(t *testing.T) {
 	})
 
 	t.Run("no-match exclude feed id warns", func(t *testing.T) {
-		_, warns := feedFilter{ExcludeFeed: []int{99}}.apply(filterTestFeeds())
+		_, warns := feedFilter{excludeFilter: excludeFilter{ExcludeFeed: []int{99}}}.apply(filterTestFeeds())
 		if !hasWarn(warns, "99") {
 			t.Errorf("warnings = %v, want a no-match warning mentioning 99", warns)
 		}
 	})
 
 	t.Run("empty result warns and returns none", func(t *testing.T) {
-		sel, warns := feedFilter{Tag: []string{"news"}, ExcludeTag: []string{"news"}}.apply(filterTestFeeds())
+		sel, warns := feedFilter{includeFilter: includeFilter{Tag: []string{"news"}}, excludeFilter: excludeFilter{ExcludeTag: []string{"news"}}}.apply(filterTestFeeds())
 		if len(sel) != 0 {
 			t.Errorf("selected %v, want none", selectedIDs(sel))
 		}
@@ -320,9 +320,9 @@ func TestBackoffActive(t *testing.T) {
 		{"loop mode", FetchCmd{Interval: 5 * time.Minute}, time.Hour, true},
 		{"one-shot run", FetchCmd{}, time.Hour, false},
 		{"kill switch", FetchCmd{Interval: 5 * time.Minute}, 0, false},
-		{"explicit tag selector", FetchCmd{Interval: 5 * time.Minute, feedFilter: feedFilter{Tag: []string{"news"}}}, time.Hour, false},
-		{"explicit feed selector", FetchCmd{Interval: 5 * time.Minute, feedFilter: feedFilter{Feed: []int{3}}}, time.Hour, false},
-		{"exclude selectors alone keep backoff", FetchCmd{Interval: 5 * time.Minute, feedFilter: feedFilter{ExcludeTag: []string{"x"}}}, time.Hour, true},
+		{"explicit tag selector", FetchCmd{Interval: 5 * time.Minute, feedFilter: feedFilter{includeFilter: includeFilter{Tag: []string{"news"}}}}, time.Hour, false},
+		{"explicit feed selector", FetchCmd{Interval: 5 * time.Minute, feedFilter: feedFilter{includeFilter: includeFilter{Feed: []int{3}}}}, time.Hour, false},
+		{"exclude selectors alone keep backoff", FetchCmd{Interval: 5 * time.Minute, feedFilter: feedFilter{excludeFilter: excludeFilter{ExcludeTag: []string{"x"}}}}, time.Hour, true},
 	} {
 		globals.FetchBackoffMax = tc.maxT
 		if got := tc.cmd.backoffActive(); got != tc.want {

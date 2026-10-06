@@ -28,17 +28,52 @@ import (
 
 // feedFilter restricts a fetch cycle to a subset of feeds by tag and/or feed
 // id, with both include and exclude logic. It is embedded in FetchCmd (backs
-// `srr fetch`) and ServeCmd (backs `srr serve --interval`) so the same
+// `drr fetch`) and ServeCmd (backs `drr serve --interval`) so the same
 // DRR_FETCH_* env reaches the persistent loop. All four are sep:"," slices, so
 // each accepts comma-separated values AND repeats (`--tag a,b` ≡ `--tag a
 // --tag b`), and kong splits env values on the same separator. Tag selectors
 // match hierarchically (see matchTag). Empty = no restriction (fetch every
-// feed), the historical default.
+// feed), the historical default. Its two halves are separate structs because
+// the exclusions also bind every on-demand fetch of the process (D13), and
+// `drr mcp` takes them alone.
 type feedFilter struct {
-	Tag         []string `short:"g" sep:"," env:"DRR_FETCH_TAG" help:"Only fetch feeds whose tag is (or is under) one of these; comma-separated or repeated. Hierarchical: 'news' also matches 'news/tech'."`
-	Feed        []int    `short:"i" sep:"," env:"DRR_FETCH_FEED" help:"Only fetch these feed ids; comma-separated or repeated."`
-	ExcludeTag  []string `sep:"," env:"DRR_FETCH_EXCLUDE_TAG" help:"Skip feeds whose tag is (or is under) one of these; comma-separated or repeated. Hierarchical, like --tag."`
-	ExcludeFeed []int    `sep:"," env:"DRR_FETCH_EXCLUDE_FEED" help:"Skip these feed ids; comma-separated or repeated."`
+	includeFilter
+	excludeFilter
+}
+
+// includeFilter is the loop's selection: only these tags and ids.
+type includeFilter struct {
+	Tag  []string `short:"g" sep:"," env:"DRR_FETCH_TAG" help:"Only fetch feeds whose tag is (or is under) one of these; comma-separated or repeated. Hierarchical: 'news' also matches 'news/tech'."`
+	Feed []int    `short:"i" sep:"," env:"DRR_FETCH_FEED" help:"Only fetch these feed ids; comma-separated or repeated."`
+}
+
+// excludeFilter names the feeds this process never fetches (D13): FetchCmd,
+// ServeCmd and McpCmd store theirs in fetchExclusions before anything runs, and
+// every fetch path of the process — the loop, `drr fetch`, the admin page's
+// fetch-all and per-feed fetch, MCP drr_fetch — skips them. It is the second
+// layer of the spec §7 guard that keeps a feed one box must fetch away from
+// every other box's fetches.
+type excludeFilter struct {
+	ExcludeTag  []string `sep:"," env:"DRR_FETCH_EXCLUDE_TAG" help:"Skip feeds whose tag is (or is under) one of these; comma-separated or repeated. Hierarchical, like --tag. Binds every fetch this process runs."`
+	ExcludeFeed []int    `sep:"," env:"DRR_FETCH_EXCLUDE_FEED" help:"Skip these feed ids; comma-separated or repeated. Binds every fetch this process runs."`
+}
+
+// excludes reports whether the filter names ch, by id or by (hierarchical)
+// tag.
+func (f excludeFilter) excludes(ch *Feed) bool {
+	return feedMatchesTag(ch.Tag, f.ExcludeTag) || slices.Contains(f.ExcludeFeed, ch.id)
+}
+
+// fetchExclusions is the process's excludeFilter (D13), set by the command
+// that runs the process before anything fetches; selectFeeds applies it on
+// every path.
+var fetchExclusions excludeFilter
+
+// errExcluded is D45's answer to a fetch that names an excluded feed: a plain
+// error (SSE in-band, an MCP tool error, CLI exit 1). A fetch-all skips the
+// feed silently instead.
+func errExcluded(id int) error {
+	return fmt.Errorf("feed %d is excluded from fetching in this process (DRR_FETCH_EXCLUDE_FEED/_TAG)", id)
 }
 
 // shutdownGrace bounds how long an in-flight --interval cycle may keep running
@@ -148,7 +183,7 @@ func (f feedFilter) apply(all map[int]*Feed) (selected []*Feed, warnings []strin
 	for _, id := range ids {
 		ch := all[id]
 		if !hasInclude || feedMatchesTag(ch.Tag, f.Tag) || slices.Contains(f.Feed, id) {
-			if !feedMatchesTag(ch.Tag, f.ExcludeTag) && !slices.Contains(f.ExcludeFeed, id) {
+			if !f.excludes(ch) {
 				selected = append(selected, ch)
 			}
 		}
@@ -204,23 +239,43 @@ func feedMatchesTag(feedTag string, sels []string) bool {
 // path (o.only) hard-errors on an unknown id, then selects those ids through
 // feedFilter.apply (one pass over the feed map, so a repeated id still yields
 // its feed once); otherwise the include/exclude filter runs over every feed,
-// logging (never erroring on) any no-match selector or an empty result. now is
-// the cycle's clock: the backoff filter measures each feed's due time against
-// it and stamps it as the feed's attempt time.
+// logging (never erroring on) any no-match selector or an empty result. On
+// every path the process's exclusions (fetchExclusions, D13) apply last: an
+// excluded feed is skipped, and one the caller named by id is an error (D45) —
+// o.only, or the --feed include of a one-shot `drr fetch`. An --interval loop
+// skips it and warns instead, every cycle, so a contradictory config costs that
+// feed, not every cycle (D73). now is the cycle's clock: the backoff
+// filter measures each feed's due time against it and stamps it as the feed's
+// attempt time.
 func (o *FetchCmd) selectFeeds(db *DB, now int64) ([]*Feed, error) {
 	if len(o.only) > 0 {
 		for _, id := range o.only {
-			if _, err := db.FeedByID(id); err != nil {
+			ch, err := db.FeedByID(id)
+			if err != nil {
 				return nil, err
 			}
+			if fetchExclusions.excludes(ch) {
+				return nil, errExcluded(id)
+			}
 		}
-		feeds, _ := feedFilter{Feed: o.only}.apply(db.Feeds())
+		feeds, _ := feedFilter{includeFilter: includeFilter{Feed: o.only}}.apply(db.Feeds())
 		return feeds, nil
+	}
+	for _, id := range o.Feed {
+		ch, ok := db.Feeds()[id]
+		if !ok || !fetchExclusions.excludes(ch) {
+			continue
+		}
+		if o.Interval <= 0 {
+			return nil, errExcluded(id)
+		}
+		slog.Warn(fmt.Sprintf("feed filter: --feed %d is excluded from fetching in this process (DRR_FETCH_EXCLUDE_FEED/_TAG); skipping it", id))
 	}
 	feeds, warnings := o.apply(db.Feeds())
 	for _, w := range warnings {
 		slog.Warn("feed filter: " + w)
 	}
+	feeds = slices.DeleteFunc(feeds, fetchExclusions.excludes)
 	if o.backoffActive() {
 		feeds = filterDue(feeds, o.lastAttempt, now,
 			int64(o.Interval/time.Second), int64(globals.FetchBackoffMax/time.Second))
@@ -507,6 +562,7 @@ type feedProgress struct {
 }
 
 func (o *FetchCmd) Run() error {
+	fetchExclusions = o.excludeFilter
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 

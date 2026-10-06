@@ -10,10 +10,11 @@ import (
 )
 
 // handleFetch runs one fetch cycle over every feed in parallel and streams
-// per-feed progress as SSE — the same all-feeds cycle as `srr fetch`. The
-// triggered fetch holds the store lock for its duration; if another process
-// holds it, the stream carries an in-band `event: error` (SSE has already sent
-// 200, so contention can't be a 409 here).
+// per-feed progress as SSE — the same all-feeds cycle as `drr fetch`. The
+// fan-out runs without the store's write lock; only the short write phase
+// takes it. When that lock stays taken past the busy timeout, or the cycle
+// fails (an unknown or excluded ?id=, D45), the stream carries an in-band
+// `event: error` (SSE has already sent 200, so neither can be a 4xx here).
 func handleFetch(w http.ResponseWriter, r *http.Request) {
 	flusher, ok := w.(http.Flusher)
 	if !ok {
