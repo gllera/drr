@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"strings"
 
+	"drr/engine"
 	"drr/store"
 )
 
@@ -69,7 +70,7 @@ var tsTypes = []struct {
 	doc  string
 	typ  reflect.Type
 }{
-	{"IArticleWire", "one JSONL line in data/*.gz (backend ArticleData)", reflect.TypeOf(ArticleData{})},
+	{"IArticleWire", "one JSONL line in data/*.gz (backend ArticleData)", reflect.TypeOf(engine.ArticleData{})},
 	{"IMetaWire", "one JSONL line in meta/*.gz (backend MetaEntry)", reflect.TypeOf(MetaEntry{})},
 	{"IFeedWire", "a manifest feeds{} value — the reader-facing half of a feed (backend FeedPublic)", reflect.TypeOf(FeedPublic{})},
 	{"ISeriesNamesWire", "one pack series' positional name list inside a manifest's `names` (backend seriesNamesWire): `b` base position, `r` run-length-encoded bare stems, `l` the tail's position", reflect.TypeOf(seriesNamesWire{})},

@@ -316,7 +316,7 @@ func marshalRSS(buf *bytes.Buffer, of OutFeed, items []ArticleData, cdn string) 
 		Desc:     outTitle(of),
 	}
 	for _, ad := range items {
-		ts := time.Unix(ad.displayTime(), 0).UTC().Format(time.RFC1123Z)
+		ts := time.Unix(ad.DisplayTime(), 0).UTC().Format(time.RFC1123Z)
 
 		guid := rssGUID{Value: ad.Link, IsPermaLink: "true"}
 		if ad.Link == "" {
@@ -377,7 +377,7 @@ func marshalJSONFeed(buf *bytes.Buffer, of OutFeed, items []ArticleData, cdn str
 		Items:       []jsonFeedItem{},
 	}
 	for _, ad := range items {
-		ts := time.Unix(ad.displayTime(), 0).UTC().Format(time.RFC3339)
+		ts := time.Unix(ad.DisplayTime(), 0).UTC().Format(time.RFC3339)
 
 		id := ad.Link
 		if id == "" {
@@ -410,8 +410,9 @@ func stableGUID(ad ArticleData) string {
 // The fragment parse and the asset-attribute walk live in mod/helper_assets.go
 // beside the upload step's own table, so the element/attribute set harvested
 // here can never drift from what the sanitizer keeps and the upload rewrites.
-// Aliased for this package's three consumers: rewriteAssetURLs (CDN-prefixing),
-// collectAssetRefs (expiration harvesting) and absolutizeContent (processing.go).
+// Aliased for rewriteAssetURLs (CDN-prefixing), their last user in this
+// package: expiration's harvest (engine.AssetKeys) and absolutizeContent
+// (processing.go) call mod directly.
 var (
 	parseBodyFragment = mod.ParseBodyFragment
 	visitAssetAttrs   = mod.VisitAssetAttrs

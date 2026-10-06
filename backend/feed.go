@@ -10,6 +10,7 @@ import (
 	"slices"
 	"sync/atomic"
 
+	"drr/engine"
 	"drr/ingest"
 	"drr/mod"
 
@@ -242,6 +243,32 @@ func (c *Feed) LogValue() slog.Value {
 	)
 }
 
+// Item is the in-memory representation of an article during fetch.
+// PutArticles converts these into ArticleData before persistence.
+type Item struct {
+	Feed      *Feed
+	Title     string
+	Content   string
+	Link      string
+	Published int64
+	Lang      string
+}
+
+// articleData is the one Item→ArticleData mapping. PutArticles applies it
+// and returns the results, so SyncMeta's derived meta entries are built
+// from the very values the packs hold.
+func (it *Item) articleData(fetchedAt int64) ArticleData {
+	return ArticleData{
+		FeedID:    it.Feed.id,
+		FetchedAt: fetchedAt,
+		Published: it.Published,
+		Title:     it.Title,
+		Link:      it.Link,
+		Content:   it.Content,
+		Lang:      it.Lang,
+	}
+}
+
 // dedupDays resolves this feed's effective seen.gz horizon from its own
 // DedupDays and the store default (DBCore.DedupDays, passed in): a positive day
 // count when the pool is active, or dedupDisabled (a non-positive sentinel) when
@@ -249,16 +276,7 @@ func (c *Feed) LogValue() slog.Value {
 // <= 0 is treated as unset and falls through to defaultDedupDays (there is no
 // store-wide off switch — per-feed -1 is that lever).
 func (c *Feed) dedupDays(store int) int {
-	switch {
-	case c.DedupDays == dedupDisabled:
-		return dedupDisabled
-	case c.DedupDays > 0:
-		return c.DedupDays
-	case store > 0:
-		return store
-	default:
-		return defaultDedupDays
-	}
+	return engine.EffectiveDedupDays(c.DedupDays, store)
 }
 
 // fetchRun bundles the run-scoped dependencies shared by every feed in a

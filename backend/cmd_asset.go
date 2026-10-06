@@ -7,8 +7,8 @@ import (
 	"mime"
 	"os"
 	"path"
-	"regexp"
 
+	"drr/engine"
 	"drr/store"
 )
 
@@ -17,13 +17,11 @@ type AssetGroup struct {
 	Heal AssetHealCmd `cmd:"" help:"Overwrite an existing assets/ object's bytes in place (repair a published-broken asset)."`
 }
 
-// assetKeyRe is the strict assets/ key grammar: contentHashKey's
-// assets/<2-hex>/<16-hex><ext> shape (extension optional). Anything else —
-// packs, db.gz, traversal attempts — is refused outright. Shared by asset-heal
-// key validation and expire harvesting (collectAssetRefs), where it is the
-// guard keeping adversarial feed content (`assets/../…`) out of Rm's
-// path-joining backends.
-var assetKeyRe = regexp.MustCompile(`^assets/[0-9a-f]{2}/[0-9a-f]{16}(\.[A-Za-z0-9]+)?$`)
+// assetKeyRe is engine.AssetKeyRe, the strict assets/ key grammar (until
+// step 2's final sweep, 2d.5): contentHashKey's assets/<2-hex>/<16-hex><ext>
+// shape (extension optional). Anything else — packs, db.gz, traversal
+// attempts — is refused outright.
+var assetKeyRe = engine.AssetKeyRe
 
 // AssetHealCmd replaces a published asset's bytes under its existing key.
 // Articles are immutable and reference the content-hash key forever, so

@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"slices"
 
+	"drr/engine"
 	"drr/ingest"
 	"drr/store"
 )
@@ -33,19 +34,12 @@ const (
 	// seenLegacyKey is the pre-ping-pong single-object name. Read once as a
 	// migration bridge when neither slot exists; never written.
 	seenLegacyKey = "seen.gz"
-	// defaultDedupDays is the horizon used when neither the feed nor the store
-	// sets one. The reported re-promotion gaps are days wide, so 30 is generous.
-	defaultDedupDays = 30
-	// seenFeedCap bounds a single feed's retained entries so a firehose can't
-	// grow the pool without limit under pure age eviction. A feed over the cap
-	// keeps only its newest seenFeedCap by when — sacrificing only its own
-	// horizon, never another feed's (age eviction's whole point). Size it
-	// against the chosen horizon for high-volume feeds: cap ≳ H × peak_daily.
-	seenFeedCap = 4096
-	// dedupDisabled is the non-positive horizon a feed's dedupDays returns when
-	// the feed opts out (Feed.DedupDays == -1): seenBefore treats it as bg-only,
-	// and evict drops any residual entries for it.
-	dedupDisabled = -1
+	// The dedup horizon, flood cap and off switch live in the engine
+	// (engine.DefaultDedupDays, engine.SeenFeedCap, engine.DedupDisabled);
+	// these are their names in this package.
+	defaultDedupDays = engine.DefaultDedupDays
+	seenFeedCap      = engine.SeenFeedCap
+	dedupDisabled    = engine.DedupDisabled
 
 	seenMagic   = "SEEN"
 	seenVersion = 2

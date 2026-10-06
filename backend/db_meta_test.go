@@ -15,34 +15,6 @@ import (
 	"drr/store"
 )
 
-// foldSearchText is a writer↔reader contract (mirrored by search.ts fold());
-// these vectors pin the Go side, and the e2e contract layer asserts the TS
-// side produces identical bytes.
-func TestFoldSearchText(t *testing.T) {
-	for _, tc := range []struct{ in, want string }{
-		{"", ""},
-		{"Hello, World!", "hello world"},
-		{"  --foo__bar  42  ", "foo bar 42"},
-		{"don't", "don t"},
-		{"Café Éclair", "cafe eclair"},
-		{"éclair", "eclair"},     // pre-decomposed combining mark
-		{"İstanbul", "istanbul"}, // NFD defuses the JS full-case divergence
-		{"STRAẞE", "straße"},     // U+1E9E lowers to ß on both sides
-		{"ΓΛΩΣΣΑΣ", "γλωσσασ"},   // Σ lowers context-free…
-		{"γλώσσας", "γλωσσασ"},   // …and literal final sigma maps ς→σ
-		{"日本語のニュース", "日本語のニュース"},
-		{"...a...", "a"},
-		{"ﬁle", "ﬁle"},         // NFD (not NFKD) leaves the ﬁ ligature intact
-		{"foo😀bar", "foo bar"}, // emoji is neither letter nor number → separator
-		{"́abc", "abc"},        // an orphan combining mark (Mn) is stripped
-		{"٤٢", "٤٢"},           // Arabic-Indic digits are numbers, kept as a word
-	} {
-		if got := foldSearchText(tc.in); got != tc.want {
-			t.Errorf("foldSearchText(%q) = %q, want %q", tc.in, got, tc.want)
-		}
-	}
-}
-
 func TestEachSearchGram(t *testing.T) {
 	var got []string
 	eachSearchGram("hello ab cde", func(g string) { got = append(got, g) })

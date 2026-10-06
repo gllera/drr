@@ -9,10 +9,8 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"unicode"
 
-	"golang.org/x/text/unicode/norm"
-
+	"drr/engine"
 	"drr/store"
 )
 
@@ -37,36 +35,9 @@ type MetaEntry struct {
 	Title string `json:"t,omitempty"`
 }
 
-// foldSearchText is the search folding contract, mirrored byte-for-byte by
-// frontend/src/js/search.ts fold() and enforced by the e2e contract test:
-// NFD → drop nonspacing marks → lowercase per rune → ς→σ → non-letter/number
-// runes separate words → single-space joined. NFD-before-lowercase
-// neutralizes the Go-simple vs JS-full case-mapping divergences (İ, ẞ); the
-// ς→σ map patches JS's context-sensitive final sigma.
-func foldSearchText(s string) string {
-	var b strings.Builder
-	b.Grow(len(s))
-	pending := false
-	for _, r := range norm.NFD.String(s) {
-		if unicode.Is(unicode.Mn, r) {
-			continue
-		}
-		r = unicode.ToLower(r)
-		if r == 'ς' {
-			r = 'σ'
-		}
-		if !unicode.IsLetter(r) && !unicode.IsNumber(r) {
-			pending = b.Len() > 0
-			continue
-		}
-		if pending {
-			b.WriteRune(' ')
-			pending = false
-		}
-		b.WriteRune(r)
-	}
-	return b.String()
-}
+// foldSearchText is engine.Fold under its srr name, for this package's
+// callers until step 2's final sweep (2d.5) points them at engine.Fold.
+func foldSearchText(s string) string { return engine.Fold(s) }
 
 // eachSearchGram calls fn for every searchGram-rune sliding window of every
 // word in folded (a foldSearchText result). Windows never span word gaps;
@@ -335,7 +306,7 @@ func (o *DB) SyncMeta(ctx context.Context) error {
 			rawLines = rawLines[:0]
 			start += metaPackSize
 		}
-		line, err := jsonEncode(&MetaEntry{FeedID: ad.FeedID, When: ad.displayTime(), Title: ad.Title})
+		line, err := jsonEncode(&MetaEntry{FeedID: ad.FeedID, When: ad.DisplayTime(), Title: ad.Title})
 		if err != nil {
 			return err
 		}

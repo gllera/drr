@@ -1,0 +1,86 @@
+[
+ {
+  "in": "",
+  "want": ""
+ },
+ {
+  "in": "Hello, World!",
+  "want": "hello world"
+ },
+ {
+  "in": "  --foo__bar  42  ",
+  "want": "foo bar 42"
+ },
+ {
+  "in": "don't",
+  "want": "don t"
+ },
+ {
+  "in": "Caf\u00e9 \u00c9clair",
+  "want": "cafe eclair"
+ },
+ {
+  "in": "e\u0301clair",
+  "want": "eclair"
+ },
+ {
+  "in": "\u0130stanbul",
+  "want": "istanbul"
+ },
+ {
+  "in": "STRA\u1e9eE",
+  "want": "stra\u00dfe"
+ },
+ {
+  "in": "\u0393\u039b\u03a9\u03a3\u03a3\u0391\u03a3",
+  "want": "\u03b3\u03bb\u03c9\u03c3\u03c3\u03b1\u03c3"
+ },
+ {
+  "in": "\u03b3\u03bb\u03ce\u03c3\u03c3\u03b1\u03c2",
+  "want": "\u03b3\u03bb\u03c9\u03c3\u03c3\u03b1\u03c3"
+ },
+ {
+  "in": "\u65e5\u672c\u8a9e\u306e\u30cb\u30e5\u30fc\u30b9",
+  "want": "\u65e5\u672c\u8a9e\u306e\u30cb\u30e5\u30fc\u30b9"
+ },
+ {
+  "in": "...a...",
+  "want": "a"
+ },
+ {
+  "in": "\ufb01le",
+  "want": "\ufb01le"
+ },
+ {
+  "in": "foo\ud83d\ude00bar",
+  "want": "foo bar"
+ },
+ {
+  "in": "\u0301abc",
+  "want": "abc"
+ },
+ {
+  "in": "\u0664\u0662",
+  "want": "\u0664\u0662"
+ },
+ {
+  "in": "\u0395\u03bb\u03bb\u03b7\u03bd\u03b9\u03ba\u03ac \u03bd\u03ad\u03b1: \u03b7 \u03c4\u03b5\u03bb\u03b9\u03ba\u03ae \u03c3\u03af\u03b3\u03bc\u03b1 \u03b4\u03bf\u03ba\u03b9\u03bc\u03ae \u03a3\u0399\u0393\u039c\u0391\u03a3",
+  "want": "\u03b5\u03bb\u03bb\u03b7\u03bd\u03b9\u03ba\u03b1 \u03bd\u03b5\u03b1 \u03b7 \u03c4\u03b5\u03bb\u03b9\u03ba\u03b7 \u03c3\u03b9\u03b3\u03bc\u03b1 \u03b4\u03bf\u03ba\u03b9\u03bc\u03b7 \u03c3\u03b9\u03b3\u03bc\u03b1\u03c3"
+ },
+ {
+  "in": "Pr\u00e4sident k\u00fcndigt Ma\u00dfnahmen an \u2014 Stra\u00dfe gesperrt",
+  "want": "prasident kundigt ma\u00dfnahmen an stra\u00dfe gesperrt"
+ },
+ {
+  "in": "\u00d1and\u00fa, jalape\u00f1o y a\u00e7a\u00ed: gu\u00eda de pronunciaci\u00f3n",
+  "want": "nandu jalapeno y acai guia de pronunciacion"
+ },
+ {
+  "in": "\u0130stanbul'da \u015eEH\u0130R i\u00e7i ula\u015f\u0131m \u2014 \u011f\u00fc\u015f\u0131\u00f6\u00e7",
+  "want": "istanbul da sehir ici ulas\u0131m gus\u0131oc"
+ },
+ {
+  "in": "\u00dcn\u00efc\u00f6d\u00e9   punctuation!!  (parenthesised) [bracketed] 12345",
+  "want": "unicode punctuation parenthesised bracketed 12345"
+ }
+]

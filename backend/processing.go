@@ -157,7 +157,7 @@ func absolutizeContent(sess *mod.Session, link string) {
 		return
 	}
 	changed := false
-	visitAssetAttrs([]*xhtml.Node{body}, func(a *xhtml.Attribute) {
+	mod.VisitAssetAttrs([]*xhtml.Node{body}, func(a *xhtml.Attribute) {
 		v := strings.TrimSpace(a.Val)
 		// "#" is both the ingest upload marker and an in-page fragment anchor;
 		// "assets/" is a self-hosted key the reader resolves against the pack

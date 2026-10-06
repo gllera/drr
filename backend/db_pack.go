@@ -13,6 +13,7 @@ import (
 	"github.com/foobaz/go-zopfli/zopfli"
 	"golang.org/x/sync/errgroup"
 
+	"drr/engine"
 	"drr/store"
 )
 
@@ -25,58 +26,9 @@ import (
 // transient memory, under the store lock. See PutArticles for the chunking.
 const maxBatchBytesDefault = 32 << 10
 
-// ArticleData is the on-disk JSONL representation of an article (one
-// per line in data/*.gz). Short keys match what the frontend expects.
-type ArticleData struct {
-	FeedID    int    `json:"f"`
-	FetchedAt int64  `json:"a"`
-	Published int64  `json:"p,omitempty"`
-	Title     string `json:"t,omitempty"`
-	Link      string `json:"l,omitempty"`
-	Content   string `json:"c"`
-	// Lang is the article's ISO 639-1 language code, carried from the fetch
-	// pipeline (RawItem.Lang). Packed under "g" (omitempty — the fail-open
-	// detection leaves it empty on uncertain articles, which then carry no
-	// field at all); articles written before 2026-07-19 predate it, so an
-	// absent/empty value always means "unknown", never "not applicable".
-	Lang string `json:"g,omitempty"`
-}
-
-// displayTime is the display-timestamp rule shared by meta cards
-// (MetaEntry.When) and syndication outputs: Published, falling back to
-// FetchedAt for dateless articles.
-func (ad ArticleData) displayTime() int64 {
-	if ad.Published != 0 {
-		return ad.Published
-	}
-	return ad.FetchedAt
-}
-
-// Item is the in-memory representation of an article during fetch.
-// PutArticles converts these into ArticleData before persistence.
-type Item struct {
-	Feed      *Feed
-	Title     string
-	Content   string
-	Link      string
-	Published int64
-	Lang      string
-}
-
-// articleData is the one Item→ArticleData mapping. PutArticles applies it
-// and returns the results, so SyncMeta's derived meta entries are built
-// from the very values the packs hold.
-func (it *Item) articleData(fetchedAt int64) ArticleData {
-	return ArticleData{
-		FeedID:    it.Feed.id,
-		FetchedAt: fetchedAt,
-		Published: it.Published,
-		Title:     it.Title,
-		Link:      it.Link,
-		Content:   it.Content,
-		Lang:      it.Lang,
-	}
-}
+// ArticleData is engine.ArticleData: one article's full record, the member
+// format (a JSONL line of data/*.gz until the swap).
+type ArticleData = engine.ArticleData
 
 // tailCovered is the chron seam between packs and deltas: chrons below it are
 // served by the pack series, chrons at/above it by the live delta segments.
@@ -862,7 +814,7 @@ func (o *DB) emitDelta(ctx context.Context, lines [][]byte, n int, size int64) e
 func (c *DBCore) extendHead(written []ArticleData) {
 	cards := make([]MetaEntry, len(written))
 	for i := range written {
-		cards[i] = MetaEntry{FeedID: written[i].FeedID, When: written[i].displayTime(), Title: written[i].Title}
+		cards[i] = MetaEntry{FeedID: written[i].FeedID, When: written[i].DisplayTime(), Title: written[i].Title}
 	}
 	if len(c.Head) > 0 && c.HeadBase+len(c.Head) == c.TotalArticles-len(written) {
 		cards = append(append([]MetaEntry(nil), c.Head...), cards...)

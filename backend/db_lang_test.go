@@ -4,40 +4,12 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 )
 
-// TestArticleDataLangPacked pins the lang contract on the pack writer side:
-// jsonEncode — the one data-pack line encoder — serializes Lang under the
-// short key "g", and omits the field entirely when detection came up empty
-// (omitempty), so undetected articles cost no pack bytes.
-func TestArticleDataLangPacked(t *testing.T) {
-	it := &Item{Feed: &Feed{}, Title: "T", Content: "c", Lang: "en"}
-	ad := it.articleData(42)
-	if ad.Lang != "en" {
-		t.Errorf("articleData Lang = %q, want \"en\"", ad.Lang)
-	}
-	line, err := jsonEncode(ad)
-	if err != nil {
-		t.Fatalf("jsonEncode: %v", err)
-	}
-	if !strings.Contains(string(line), `"g":"en"`) {
-		t.Errorf("pack line = %s, want a \"g\":\"en\" field", line)
-	}
-	bare := ad
-	bare.Lang = ""
-	bareLine, err := jsonEncode(bare)
-	if err != nil {
-		t.Fatalf("jsonEncode: %v", err)
-	}
-	if strings.Contains(string(bareLine), `"g"`) {
-		t.Errorf("pack line = %s, want no g field for empty Lang", bareLine)
-	}
-}
-
-// The reader half of the same contract: a stamped article survives a real
-// PutArticles → data pack → parseDataPack round trip with Lang intact.
+// A stamped article survives a real PutArticles → data pack → parseDataPack
+// round trip with Lang intact (the member encoding's half of the lang contract
+// is engine.TestArticleDataLangPacked).
 func TestPutArticlesLangRoundTrip(t *testing.T) {
 	db, c, dir := setupTestDB(t)
 	f := &Feed{Title: "F", URL: "https://e.example/f"}

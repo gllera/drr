@@ -271,42 +271,6 @@ func TestExpireDormantAdvanceKeepsInvariant(t *testing.T) {
 	}
 }
 
-func TestCollectAssetRefs(t *testing.T) {
-	keys := map[string]struct{}{}
-	content := `<img src="assets/aa/1111111111111111.webp">` +
-		`<video src="assets/bb/2222222222222222.webm" poster="assets/cc/3333333333333333.webp"></video>` +
-		`<audio src="assets/dd/4444444444444444.opus"></audio>` +
-		`<a href="assets/ee/5555555555555555.pdf">doc</a>` +
-		`<img src="https://x.example/ext.jpg"><a href="relative/path.html">r</a>` +
-		// assets/-prefixed but NOT the strict key grammar: traversal attempts
-		// and malformed hashes must never be harvested — Rm path-joins the key
-		// on local/SFTP, so a loose prefix check would delete outside assets/.
-		`<img src="assets/../db.gz"><a href="assets/../../etc/passwd">t</a>` +
-		`<img src="assets/aa/UPPERCASE.webp"><img src="assets/aa/1111.webp">`
-	collectAssetRefs(content, keys)
-	want := []string{
-		"assets/aa/1111111111111111.webp",
-		"assets/bb/2222222222222222.webm",
-		"assets/cc/3333333333333333.webp",
-		"assets/dd/4444444444444444.opus",
-		"assets/ee/5555555555555555.pdf",
-	}
-	if len(keys) != len(want) {
-		t.Fatalf("collected %d keys, want %d: %v", len(keys), len(want), keys)
-	}
-	for _, k := range want {
-		if _, ok := keys[k]; !ok {
-			t.Fatalf("missing key %s", k)
-		}
-	}
-	// Fast path + empty content contribute nothing and never error.
-	collectAssetRefs("", keys)
-	collectAssetRefs("<p>no asset refs at all</p>", keys)
-	if len(keys) != len(want) {
-		t.Fatalf("no-ref content added keys: %v", keys)
-	}
-}
-
 // Expiring an article must give its deleted assets' bytes back to the feed's
 // AssetBytes counter (measured by Stat just before the Rm), leaving assets of
 // still-live articles uncounted and untouched.

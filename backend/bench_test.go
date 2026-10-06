@@ -8,8 +8,9 @@ package main
 // itself and cannot be re-run on a different host — and every one of these
 // costs is paid on an ARM SBC, inline, while the store write lock is held.
 //
-// Run them with `make bench-be` (never in `verify` — see the Makefile). Four
-// benchmarks, each pointed at a specific open question:
+// Run them with `make bench-be` (never in `verify` — see the Makefile). Three
+// benchmarks, each pointed at a specific open question (the folding
+// contract's own, BenchmarkFold, moved to engine/fold_test.go with the fold):
 //
 //   BenchmarkGzipBest        the GRO5 decision. savePackFinal runs go-zopfli on
 //                            every finalized data pack, every 50k idx pack and
@@ -27,11 +28,6 @@ package main
 //   BenchmarkBloomBuild      one finalized meta shard's bloom pass — fold +
 //                            trigram + 7 probes over 5,000 titles, run inside
 //                            saveMetaShard for every shard SyncMeta finalizes.
-//   BenchmarkFoldSearchText  the folding contract alone (NFD normalize + mark
-//                            strip + per-rune lower). It is the inner loop of
-//                            the bloom pass above AND is mirrored byte-for-byte
-//                            in the reader's search.ts, so its cost is the
-//                            budget both sides live inside.
 //
 // Fixtures are built INSIDE the benchmark functions, never at package init and
 // never in a TestXxx: `go test ./...` must not pay a cent of this. They reuse
@@ -426,41 +422,4 @@ func BenchmarkBloomBuild(b *testing.B) {
 	}
 	b.ReportMetric(float64(grams), "grams/op")
 	b.ReportMetric(float64(len(entries)), "titles/op")
-}
-
-// benchFoldCorpus is the folding contract's real input mix. Plain ASCII is the
-// cheap case and would flatter the measurement: foldSearchText's cost is
-// dominated by norm.NFD decomposing precomposed accents and by the per-rune
-// path once anything is multi-byte, and the reader's search.ts pays the mirror
-// of exactly that on every keystroke.
-var benchFoldCorpus = []string{
-	"The Cobalt Tribune reports on quarterly earnings",
-	"Ελληνικά νέα: η τελική σίγμα δοκιμή ΣΙΓΜΑΣ",
-	"Präsident kündigt Maßnahmen an — Straße gesperrt",
-	"Ñandú, jalapeño y açaí: guía de pronunciación",
-	"日本語のタイトル、スペースなしの長い連続",
-	"Ünïcödé   punctuation!!  (parenthesised) [bracketed] 12345",
-	"İstanbul'da ŞEHİR içi ulaşım — ğüşıöç",
-	"plain ascii headline with nothing interesting in it at all",
-}
-
-// BenchmarkFoldSearchText measures the folding contract alone (db_meta.go
-// foldSearchText). It is the inner loop of BenchmarkBloomBuild above, and it is
-// mirrored byte-for-byte by frontend/src/js/search.ts fold() — so this number
-// is the budget BOTH sides of the search contract live inside, and any change
-// to the fold has to be weighed here before it is weighed anywhere else.
-func BenchmarkFoldSearchText(b *testing.B) {
-	var chars int64
-	for _, s := range benchFoldCorpus {
-		chars += int64(len(s))
-	}
-	b.SetBytes(chars)
-	b.ReportAllocs()
-	for b.Loop() {
-		for _, s := range benchFoldCorpus {
-			if foldSearchText(s) == "" {
-				b.Fatal("empty fold")
-			}
-		}
-	}
 }
