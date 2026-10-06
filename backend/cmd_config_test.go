@@ -183,3 +183,29 @@ func TestConfigPrintsNoBackendSections(t *testing.T) {
 		t.Errorf("config s3.region = %v, want unknown config key", err)
 	}
 }
+
+// D14 and D8: `drr config` prints every knob a command can still set, and
+// none of srr's retired ones — the pack size, the delta-tail and batch caps,
+// the GC window, and the global --force.
+func TestConfigPrintsNoRetiredKnobs(t *testing.T) {
+	g := &Globals{Store: "/srv/drr"}
+	seedScopedDefaults(g)
+	saved := globals
+	globals = g
+	t.Cleanup(func() { globals = saved })
+	out := captureStdout(t, func() {
+		if err := (&ConfigCmd{}).Run(); err != nil {
+			t.Fatalf("Run: %v", err)
+		}
+	})
+	for _, gone := range []string{"pack-size:", "max-deltas:", "max-delta-bytes:", "max-batch-bytes:", "keep-manifests:", "force:"} {
+		if strings.Contains(out, gone) {
+			t.Errorf("config output still prints %q\n--- got ---\n%s", gone, out)
+		}
+	}
+	for _, kept := range []string{"store: /srv/drr", "max-asset-size:", "notify-after:", "max-feed-size:"} {
+		if !strings.Contains(out, kept) {
+			t.Errorf("config output lacks %q\n--- got ---\n%s", kept, out)
+		}
+	}
+}

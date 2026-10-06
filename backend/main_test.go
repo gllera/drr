@@ -98,14 +98,14 @@ func TestReadConfig(t *testing.T) {
 // never be captured by a stray top-level key.
 func TestConfigResolver(t *testing.T) {
 	type fetchCmd struct {
-		PackSize int    `env:"DRR_PACK_SIZE"` // scoped: in scopedYAMLFlags
-		Interval string ``                    // per-command: NOT in the set
+		NotifyAfter int    `env:"DRR_NOTIFY_AFTER"` // scoped: in scopedYAMLFlags
+		Interval    string ``                       // per-command: NOT in the set
 	}
 	type resolverCLI struct {
 		Store string   `env:"DRR_STORE"`
 		Fetch fetchCmd `cmd:""`
 	}
-	yamlSrc := []byte("store: fromyaml\npack-size: 42\ninterval: fromtoplevel\n")
+	yamlSrc := []byte("store: fromyaml\nnotify-after: 42\ninterval: fromtoplevel\n")
 
 	parse := func(t *testing.T, args []string) *resolverCLI {
 		t.Helper()
@@ -146,19 +146,19 @@ func TestConfigResolver(t *testing.T) {
 		// UNSET, not empty: kong's native env handling parses a set-but-empty
 		// int env var and hard-errors before any resolver runs (pre-existing
 		// kong behavior, unchanged by the move — only string flags fall through).
-		if orig, ok := os.LookupEnv("DRR_PACK_SIZE"); ok {
-			os.Unsetenv("DRR_PACK_SIZE")
-			t.Cleanup(func() { os.Setenv("DRR_PACK_SIZE", orig) })
+		if orig, ok := os.LookupEnv("DRR_NOTIFY_AFTER"); ok {
+			os.Unsetenv("DRR_NOTIFY_AFTER")
+			t.Cleanup(func() { os.Setenv("DRR_NOTIFY_AFTER", orig) })
 		}
-		if got := parse(t, []string{"fetch"}).Fetch.PackSize; got != 42 {
-			t.Errorf("PackSize = %d, want 42 (top-level yaml key must reach the scoped flag)", got)
+		if got := parse(t, []string{"fetch"}).Fetch.NotifyAfter; got != 42 {
+			t.Errorf("NotifyAfter = %d, want 42 (top-level yaml key must reach the scoped flag)", got)
 		}
 	})
 
 	t.Run("env_beats_top_level_key_for_scoped_flag", func(t *testing.T) {
-		t.Setenv("DRR_PACK_SIZE", "9")
-		if got := parse(t, []string{"fetch"}).Fetch.PackSize; got != 9 {
-			t.Errorf("PackSize = %d, want 9 (env beats yaml through the clause)", got)
+		t.Setenv("DRR_NOTIFY_AFTER", "9")
+		if got := parse(t, []string{"fetch"}).Fetch.NotifyAfter; got != 9 {
+			t.Errorf("NotifyAfter = %d, want 9 (env beats yaml through the clause)", got)
 		}
 	})
 

@@ -32,7 +32,6 @@ import (
 // A tool handler must therefore never call printJSON or fmt.Print*.
 type McpCmd struct {
 	Cycle cycleFlags `embed:"" group:"Fetch-cycle flags:"`
-	GC    gcFlags    `embed:"" group:"Fetch-cycle flags:"`
 	Net   netFlags   `embed:"" group:"Network flags:"`
 
 	// excludeFilter: the feeds drr_fetch never fetches in this process (D13),

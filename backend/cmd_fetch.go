@@ -89,7 +89,6 @@ var shutdownGrace = 30 * time.Second
 
 type FetchCmd struct {
 	Cycle cycleFlags `embed:"" group:"Fetch-cycle flags:"`
-	GC    gcFlags    `embed:"" group:"Fetch-cycle flags:"`
 	Net   netFlags   `embed:"" group:"Network flags:"`
 
 	Interval time.Duration `help:"Run fetch in a loop with this interval." default:"0" env:"DRR_FETCH_INTERVAL"`

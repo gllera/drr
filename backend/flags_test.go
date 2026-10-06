@@ -6,6 +6,7 @@ import (
 	"os"
 	"reflect"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 
@@ -22,24 +23,21 @@ func resetGlobals(t *testing.T) *Globals {
 }
 
 // seedScopedDefaults must fill every scoped knob with compiled default or
-// SRR_* env override — never leave a Go zero value (the feed-rm delta-drain
-// guard: RemoveFeed can reach the pack writer without any flag struct
-// embedded, and a zero PackSize would roll a pack per line).
+// DRR_* env override — never leave a Go zero value, so a command that embeds
+// no flag struct still runs on defaults (a zero MaxAssetSize would turn the
+// asset size cap off).
 func TestSeedScopedDefaults(t *testing.T) {
 	t.Run("defaults_when_env_unset", func(t *testing.T) {
 		g := resetGlobals(t)
-		t.Setenv("DRR_PACK_SIZE", "")
+		t.Setenv("DRR_MAX_ASSET_SIZE", "")
 		t.Setenv("DRR_CACHE_MAX_AGE", "")
 		t.Setenv("DRR_ALLOW_PRIVATE_FETCH", "")
 		seedScopedDefaults(g)
-		if g.PackSize != defaultPackSize {
-			t.Errorf("PackSize = %d, want %d", g.PackSize, defaultPackSize)
+		if g.MaxAssetSize != defaultMaxAssetSize {
+			t.Errorf("MaxAssetSize = %d, want %d", g.MaxAssetSize, defaultMaxAssetSize)
 		}
-		if g.MaxDeltas != maxDeltasDefault {
-			t.Errorf("MaxDeltas = %d, want %d", g.MaxDeltas, maxDeltasDefault)
-		}
-		if g.KeepManifests != keepManifests {
-			t.Errorf("KeepManifests = %d, want %d", g.KeepManifests, keepManifests)
+		if g.MaxFeedSize != defaultMaxFeedSize {
+			t.Errorf("MaxFeedSize = %d, want %d", g.MaxFeedSize, defaultMaxFeedSize)
 		}
 		if g.CacheMaxAge != 72*time.Hour {
 			t.Errorf("CacheMaxAge = %v, want 72h", g.CacheMaxAge)
@@ -60,13 +58,13 @@ func TestSeedScopedDefaults(t *testing.T) {
 
 	t.Run("env_overrides", func(t *testing.T) {
 		g := resetGlobals(t)
-		t.Setenv("DRR_PACK_SIZE", "7")
+		t.Setenv("DRR_MAX_ASSET_SIZE", "7")
 		t.Setenv("DRR_CACHE_MAX_AGE", "1h")
 		t.Setenv("DRR_ALLOW_PRIVATE_FETCH", "true")
 		t.Setenv("DRR_NOTIFY", "notify-send")
 		seedScopedDefaults(g)
-		if g.PackSize != 7 {
-			t.Errorf("PackSize = %d, want 7 (env)", g.PackSize)
+		if g.MaxAssetSize != 7 {
+			t.Errorf("MaxAssetSize = %d, want 7 (env)", g.MaxAssetSize)
 		}
 		if g.CacheMaxAge != time.Hour {
 			t.Errorf("CacheMaxAge = %v, want 1h (env)", g.CacheMaxAge)
@@ -81,11 +79,11 @@ func TestSeedScopedDefaults(t *testing.T) {
 
 	t.Run("malformed_env_keeps_default", func(t *testing.T) {
 		g := resetGlobals(t)
-		t.Setenv("DRR_PACK_SIZE", "banana")
+		t.Setenv("DRR_MAX_ASSET_SIZE", "banana")
 		t.Setenv("DRR_CMD_TIMEOUT", "not-a-duration")
 		seedScopedDefaults(g)
-		if g.PackSize != defaultPackSize {
-			t.Errorf("PackSize = %d, want default on malformed env", g.PackSize)
+		if g.MaxAssetSize != defaultMaxAssetSize {
+			t.Errorf("MaxAssetSize = %d, want default on malformed env", g.MaxAssetSize)
 		}
 		if g.CmdTimeout != 0 {
 			t.Errorf("CmdTimeout = %v, want default (0, unlimited) on malformed env", g.CmdTimeout)
@@ -93,13 +91,13 @@ func TestSeedScopedDefaults(t *testing.T) {
 	})
 
 	t.Run("zero_env_is_floored", func(t *testing.T) {
-		// DRR_PACK_SIZE=0 must not smuggle a zero past the seed (the writer
-		// would roll a pack per line during a feed-rm drain).
+		// DRR_MAX_ASSET_SIZE=0 must not smuggle a zero past the seed (it
+		// would turn the asset size cap off).
 		g := resetGlobals(t)
-		t.Setenv("DRR_PACK_SIZE", "0")
+		t.Setenv("DRR_MAX_ASSET_SIZE", "0")
 		seedScopedDefaults(g)
-		if g.PackSize != defaultPackSize {
-			t.Errorf("PackSize = %d, want floor %d", g.PackSize, defaultPackSize)
+		if g.MaxAssetSize != defaultMaxAssetSize {
+			t.Errorf("MaxAssetSize = %d, want floor %d", g.MaxAssetSize, defaultMaxAssetSize)
 		}
 	})
 }
@@ -109,39 +107,20 @@ func TestSeedScopedDefaults(t *testing.T) {
 func TestFlagStructsApply(t *testing.T) {
 	t.Run("cycle_copies_and_floors", func(t *testing.T) {
 		g := resetGlobals(t)
-		f := cycleFlags{PackSize: 33, MaxDeltas: 4, CacheDir: "/tmp/x", AssetWorkers: 2,
-			MaxAssetSize: 100, CacheMaxAge: time.Hour, NotifyAfter: 9}
+		f := cycleFlags{MaxAssetSize: 33, CacheDir: "/tmp/x", AssetWorkers: 2,
+			CacheMaxAge: time.Hour, NotifyAfter: 9}
 		if err := f.AfterApply(); err != nil {
 			t.Fatal(err)
 		}
-		if g.PackSize != 33 || g.MaxDeltas != 4 || g.NotifyAfter != 9 {
-			t.Errorf("copy failed: PackSize=%d MaxDeltas=%d NotifyAfter=%d", g.PackSize, g.MaxDeltas, g.NotifyAfter)
+		if g.MaxAssetSize != 33 || g.AssetWorkers != 2 || g.NotifyAfter != 9 {
+			t.Errorf("copy failed: MaxAssetSize=%d AssetWorkers=%d NotifyAfter=%d", g.MaxAssetSize, g.AssetWorkers, g.NotifyAfter)
 		}
 		zero := cycleFlags{} // all zero → every floor fires
 		if err := zero.AfterApply(); err != nil {
 			t.Fatal(err)
 		}
-		if g.PackSize != defaultPackSize || g.MaxAssetSize != defaultMaxAssetSize ||
-			g.AssetWorkers != runtime.NumCPU() || g.CacheDir == "" {
+		if g.MaxAssetSize != defaultMaxAssetSize || g.AssetWorkers != runtime.NumCPU() || g.CacheDir == "" {
 			t.Errorf("floors failed: %+v", *g)
-		}
-	})
-
-	t.Run("gc_raises_to_contract_floor", func(t *testing.T) {
-		g := resetGlobals(t)
-		f := gcFlags{KeepManifests: 1}
-		if err := f.AfterApply(); err != nil {
-			t.Fatal(err)
-		}
-		if g.KeepManifests != keepManifests {
-			t.Errorf("KeepManifests = %d, want contract floor %d", g.KeepManifests, keepManifests)
-		}
-		raised := gcFlags{KeepManifests: keepManifests + 10}
-		if err := raised.AfterApply(); err != nil {
-			t.Fatal(err)
-		}
-		if g.KeepManifests != keepManifests+10 {
-			t.Errorf("KeepManifests = %d, a RAISED value must be honored", g.KeepManifests)
 		}
 	})
 
@@ -212,7 +191,7 @@ func TestScopedFlagStructsAreListed(t *testing.T) {
 		listed[n] = true
 	}
 	declared := map[string]bool{}
-	for _, st := range []any{cycleFlags{}, gcFlags{}, netFlags{}} {
+	for _, st := range []any{cycleFlags{}, netFlags{}} {
 		rt := reflect.TypeOf(st)
 		for i := range rt.NumField() {
 			f := rt.Field(i)
@@ -237,9 +216,8 @@ func TestScopedFlagStructsAreListed(t *testing.T) {
 // TestScopedFlagEnvNamesAreSeeded nets the OTHER axis: seedScopedDefaults
 // restates every SRR_* name a second time, in string literals, so a typo there
 // is invisible — the flag keeps working everywhere it is declared, and only the
-// non-embedding commands that still reach the writer (`feed rm` draining a live
-// delta chain) quietly ignore the env var. That is exactly the class of bug
-// seedScopedDefaults exists to prevent.
+// commands that embed no scoped struct quietly ignore the env var. That is
+// exactly the class of bug seedScopedDefaults exists to prevent.
 //
 // The check is behavioural rather than textual: set every declared env var to a
 // value distinguishable from the compiled default, seed a fresh Globals, and
@@ -249,7 +227,7 @@ func TestScopedFlagEnvNamesAreSeeded(t *testing.T) {
 	// that no compiled default uses.
 	const probeInt, probeDur, probeStr = "7", "7h", "true"
 	var g Globals
-	for _, st := range []any{cycleFlags{}, gcFlags{}, netFlags{}} {
+	for _, st := range []any{cycleFlags{}, netFlags{}} {
 		rt := reflect.TypeOf(st)
 		for i := range rt.NumField() {
 			f := rt.Field(i)
@@ -311,7 +289,7 @@ func TestScopedFlagsAreNotGlobal(t *testing.T) {
 		}
 	}
 	preview := nodeFlags(findCmd(t, parser.Model.Node, "preview"))
-	if !preview["max-feed-size"] || preview["pack-size"] {
+	if !preview["max-feed-size"] || preview["notify"] {
 		t.Error("srr preview must carry netFlags and not cycleFlags")
 	}
 }
@@ -409,6 +387,59 @@ func TestForceIsFeedRmsOwnFlag(t *testing.T) {
 	}
 	if _, err := newTestParser(t).Parse([]string{"feed", "rm", "--force", "3"}); err != nil {
 		t.Errorf("drr feed rm --force 3: %v", err)
+	}
+}
+
+// D14: srr's store-level knobs are gone with its pack engine — the pack size
+// (drr rotates packs at a fixed size), the delta tail's two caps, the batch
+// cap and the GC grace window. No command carries them, and passing one is a
+// usage error rather than a silently ignored option.
+func TestRetiredStoreKnobsAreGone(t *testing.T) {
+	parser := newTestParser(t)
+	gone := []string{"pack-size", "max-deltas", "max-delta-bytes", "max-batch-bytes", "keep-manifests"}
+	for _, cmd := range []string{"fetch", "serve", "mcp", "config"} {
+		flags := nodeFlags(findCmd(t, parser.Model.Node, cmd))
+		for _, name := range gone {
+			if flags[name] {
+				t.Errorf("drr %s still carries --%s", cmd, name)
+			}
+		}
+	}
+	for _, name := range gone {
+		if _, err := newTestParser(t).Parse([]string{"fetch", "--" + name, "3"}); err == nil {
+			t.Errorf("drr fetch --%s 3 parsed; want an unknown-flag error", name)
+		}
+	}
+}
+
+// D10: the data dir defaults to /srv/drr, and -o's help says what lives there.
+func TestStoreFlagDefaultsToTheDataDir(t *testing.T) {
+	if orig, ok := os.LookupEnv("DRR_STORE"); ok {
+		os.Unsetenv("DRR_STORE")
+		t.Cleanup(func() { os.Setenv("DRR_STORE", orig) })
+	}
+	var cli CLI
+	saved := globals
+	globals = &cli.Globals
+	t.Cleanup(func() { globals = saved })
+	parser, err := kong.New(&cli, kongOptions(nil)...)
+	if err != nil {
+		t.Fatalf("kong.New: %v", err)
+	}
+	if _, err := parser.Parse([]string{"version"}); err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	if cli.Store != "/srv/drr" {
+		t.Errorf("-o default = %q, want /srv/drr", cli.Store)
+	}
+	var help string
+	for _, f := range parser.Model.Flags {
+		if f.Name == "store" {
+			help = f.Help
+		}
+	}
+	if !strings.Contains(help, "drr.db, packs/, assets/") {
+		t.Errorf("-o help = %q, want it to name drr.db, packs/ and assets/", help)
 	}
 }
 

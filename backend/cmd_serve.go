@@ -24,7 +24,6 @@ import (
 
 type ServeCmd struct {
 	Cycle cycleFlags `embed:"" group:"Fetch-cycle flags:"`
-	GC    gcFlags    `embed:"" group:"Fetch-cycle flags:"`
 	Net   netFlags   `embed:"" group:"Network flags:"`
 
 	Addr     string        `short:"a" default:"127.0.0.1:8089" env:"DRR_SERVE_ADDR" help:"Address to listen on (loopback only by default)."`

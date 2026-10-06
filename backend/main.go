@@ -28,12 +28,11 @@ var globals *Globals
 // kong.Vars (so it shows in --help) AND used as the post-parse floor below, so
 // the literal lives in exactly one place per field.
 const (
-	defaultPackSize     = 200
 	defaultMaxFeedSize  = 5000
 	defaultMaxAssetSize = 25000
 
 	// The scoped-knob defaults seedScopedDefaults also seeds. They live here
-	// for the same reason as the three above: the kong tag and the seed are
+	// for the same reason as the two above: the kong tag and the seed are
 	// two consumers of one value, and nothing compares them — a default
 	// changed in the tag alone would give `srr fetch` one value and a
 	// non-embedding command that still reaches the writer another.
@@ -44,7 +43,7 @@ const (
 
 type Globals struct {
 	Workers int    `short:"w" default:"${nproc}" env:"DRR_WORKERS" help:"Number of concurrent downloads."`
-	Store   string `short:"o" default:"packs" env:"DRR_STORE" help:"Data directory (a local path)."`
+	Store   string `short:"o" default:"/srv/drr" env:"DRR_STORE" help:"Data directory (drr.db, packs/, assets/)."`
 	Debug   bool   `short:"d" env:"DRR_DEBUG" help:"Enable debug mode."`
 
 	// Scoped knobs — no longer global flags (kong:"-"). Their kong
@@ -52,9 +51,8 @@ type Globals struct {
 	// commands that read them (fetch, serve, mcp, preview,
 	// feed add/upd/import, config); every other command runs on
 	// seedScopedDefaults' default+env seeds. This struct stays the single
-	// runtime carrier so db_pack.go / notify.go / the mod applies are
-	// untouched, and `srr config` keeps printing every knob.
-	PackSize            int           `kong:"-"`
+	// runtime carrier the fetch path, notify.go and the mod applies read,
+	// and `drr config` prints every knob.
 	MaxFeedSize         int           `kong:"-"`
 	MaxAssetSize        int           `kong:"-"`
 	AssetProcess        string        `kong:"-"`
@@ -64,10 +62,6 @@ type Globals struct {
 	CacheDir            string        `kong:"-"`
 	CacheMaxAge         time.Duration `kong:"-"`
 	FetchBackoffMax     time.Duration `kong:"-"`
-	MaxDeltas           int           `kong:"-"`
-	MaxDeltaBytes       int           `kong:"-"`
-	MaxBatchBytes       int           `kong:"-"`
-	KeepManifests       int           `kong:"-"`
 	CmdTimeout          time.Duration `kong:"-"`
 	AllowPrivateFetch   bool          `kong:"-"`
 	Notify              string        `kong:"-"`
@@ -165,7 +159,7 @@ func defaultCacheDir() string {
 
 // scopedYAMLFlags routes the flags whose kong declarations moved off Globals
 // (flags.go) to their bare TOP-LEVEL srr.yaml key. kong-yaml resolves a flag
-// at its command path ("fetch-pack-size"), which would orphan the top-level
+// at its command path ("fetch-cache-dir"), which would orphan the top-level
 // keys existing config files use; this set restores those — and ONLY those,
 // so a stray top-level "interval:" or "tag:" can never be captured by a
 // per-command flag.
@@ -203,14 +197,9 @@ func configResolver(inner kong.Resolver, root map[string]any) kong.Resolver {
 func kongOptions(resolver kong.Resolver) []kong.Option {
 	opts := []kong.Option{
 		kong.Vars{
-			"nproc":         fmt.Sprint(runtime.NumCPU()),
-			"packSize":      fmt.Sprint(defaultPackSize),
-			"maxFeedSize":   fmt.Sprint(defaultMaxFeedSize),
-			"maxAssetSize":  fmt.Sprint(defaultMaxAssetSize),
-			"maxDeltas":     fmt.Sprint(maxDeltasDefault),
-			"maxDeltaBytes": fmt.Sprint(maxDeltaBytesDefault),
-			"maxBatchBytes": fmt.Sprint(maxBatchBytesDefault),
-			"keepManifests": fmt.Sprint(keepManifests),
+			"nproc":        fmt.Sprint(runtime.NumCPU()),
+			"maxFeedSize":  fmt.Sprint(defaultMaxFeedSize),
+			"maxAssetSize": fmt.Sprint(defaultMaxAssetSize),
 			// Rendered as whole hours, the form an operator writes and the
 			// form --help showed before these two moved here (Duration.String
 			// would print "72h0m0s").
@@ -284,7 +273,7 @@ func main() {
 	if globals.Workers < 1 {
 		globals.Workers = runtime.NumCPU()
 	}
-	// The scoped-knob floors (PackSize/MaxAssetSize/CacheDir/KeepManifests/…)
+	// The scoped-knob floors (MaxFeedSize/MaxAssetSize/AssetWorkers/CacheDir)
 	// live in Globals.floorScoped (flags.go), run by the seed and by every
 	// flag struct's AfterApply.
 
