@@ -1437,11 +1437,12 @@ export function rerender(): Promise<void> {
 // an after= page from the window's top range, or ★ Saved's refetch rule
 // (design §3.3, §6.3) — which never reloads the view. Asking again shares that
 // request, or pages after what it brought; either way the window answers
-// whether anything now lies above the top row. When something does, the
-// terminus comes off (scroll-compensated) and the top sentinel resumes paging —
-// parked at the very top the reopened runway pages in immediately but
-// invisibly (the prepend compensation keeps the viewport pinned, so the new rows
-// sit above the fold until the user scrolls up); away from the top it pages in
+// whether anything now lies above the top row. When something does, the top
+// reopens — its terminus comes off with the first batch, inside the prepend's
+// compensation bracket (fetchNewer) — and the top sentinel resumes paging —
+// parked at the very top the reopened runway pages in immediately (the prepend
+// compensation pins the rows on screen, and the new ones take the terminus's
+// place above them); away from the top it pages in
 // when the sentinel next enters its rootMargin. When nothing does, the terminus
 // stays (no flicker). An empty state (fresh store, all-caught-up, no rows)
 // rebuilds instead: there is nothing on screen to disturb.
@@ -1467,11 +1468,14 @@ export async function onStoreGrown(): Promise<void> {
       await v.pageNewer().catch(() => 0)
       // Superseded by a rebuild, or nothing above the top row for this lane.
       if (my !== tok || !rowsEl || v.edge(newest, "up") === "end") return
+      // Reopened; the terminus stays on screen until the batch that replaces it
+      // takes it off inside its own bracket (fetchNewer). Taken off here, at
+      // scroll 0 nothing above the viewport could absorb its height, so every
+      // row moved up by it — and the prepend then re-added it, compensated.
       exhaustedTop = false
-      syncTopTerminus(true)
       // Kick the observer: IntersectionObserver only fires on intersection
       // CHANGES, and at the parked-at-scroll-0 position the top sentinel is
-      // ALREADY intersecting — removing the terminus doesn't change that, and
+      // ALREADY intersecting — reopening the top doesn't change that, and
       // from scroll 0 there is no upward scroll left to create a re-entry edge.
       // Re-observing re-delivers the sentinel's CURRENT intersection state, so
       // the reopened runway pages in through the normal fetchNewer path.
@@ -1605,10 +1609,11 @@ async function fetchOlder(my: object): Promise<void> {
 // the browser from also adjusting — manual compensation is the sole adjuster, so
 // it behaves the same on engines with and without scroll anchoring (Safari has
 // none).
-async function fetchNewer(my: object): Promise<void> {
+async function fetchNewer(my: object, retry = true): Promise<void> {
    const v = lv
    if (my !== tok || exhaustedTop || loadingTop || newest === -1 || !rowsEl || v === null) return
    loadingTop = true
+   let empty = false
    try {
       const ids = await nextBatch(my, v, newest, "up") // nearest first: the rows just above
       if (my !== tok || !rowsEl) return
@@ -1616,7 +1621,10 @@ async function fetchNewer(my: object): Promise<void> {
          exhaustedTop = true
          return
       }
-      if (!ids.length) return
+      if (!ids.length) {
+         empty = true
+         return
+      }
       await v.fillCards(ids)
       if (my !== tok || !rowsEl) return
       const savedSet = savedNow() // after the awaits, as in fetchOlder
@@ -1643,9 +1651,15 @@ async function fetchNewer(my: object): Promise<void> {
          [...host.querySelectorAll<HTMLElement>("a.srr-row")].find((r) => r.getBoundingClientRect().bottom > 0) ??
          host.querySelector<HTMLElement>("a.srr-row")
       compensateAround(anchor, () => {
+         // A terminus still on top is the one onStoreGrown's reopen left there: it
+         // comes off with the rows that replace it, and goes back on top when
+         // this batch reached the lane's end, so the bracket compensates only
+         // the net shift.
+         host.querySelector(".srr-wire-top")?.remove()
          host.insertBefore(frag, host.firstChild)
          relabelDividers()
          pinHeights(filledRows(fresh))
+         syncTopTerminus()
       })
       // The compensation above is exactly what keeps these rows out of sight.
       // The pill already counts the unread among them: the window's count follows
@@ -1655,7 +1669,19 @@ async function fetchNewer(my: object): Promise<void> {
    } finally {
       if (my === tok) {
          loadingTop = false
-         syncTopTerminus(true) // prepend the terminus the moment the top is the lane's end
+         // Prepend the terminus the moment the top is the lane's end. Never
+         // take one off here: a stale one (onStoreGrown's reopen) leaves only
+         // inside the prepend's bracket above, and a batch that came back
+         // empty leaves it for the next one — off on its own at scroll 0, its
+         // height would move every row on screen.
+         if (exhaustedTop) syncTopTerminus(true)
+         // …and nothing else asks again for that next one: at scroll 0 the top
+         // sentinel never re-enters the viewport, and onStoreGrown returns on
+         // an open top. So the batch that came back empty asks once more (the
+         // retry does not: one shared, stale page is what an empty batch means,
+         // design 5b-b, and the retry's own page settles the edge).
+         else if (empty && retry && rowsEl?.querySelector(".srr-wire-top"))
+            setTimeout(() => void fetchNewer(my, false).catch((err) => reportPageError(my, err)), 0)
       }
    }
 }

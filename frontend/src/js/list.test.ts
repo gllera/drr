@@ -2060,6 +2060,126 @@ describe("list", () => {
          ])
       })
 
+      // A laid-out list for the scroll-0 cases below: the rows host's children
+      // stacked at fixed heights, under a scroller that clamps to [0, max] as a
+      // browser does. Returns the host and the restore.
+      function layOut(): { host: HTMLElement; restore: () => void } {
+         const H = (e: Element): number =>
+            e.matches("a.srr-row")
+               ? 80
+               : e.matches(".srr-wire-top")
+                 ? 78
+                 : e.matches(".srr-day-divider")
+                   ? 33
+                   : e.matches(".srr-wire-end")
+                     ? 110
+                     : 0
+         const host = $rows()[0].parentElement!
+         const extent = () => [...host.children].reduce((n, c) => n + H(c), 0)
+         let y = 0
+         list.setScroller({
+            y: () => y,
+            to: (v) => void (y = Math.max(0, Math.min(v, extent() - 200))),
+            smoothTo: (v) => void (y = Math.max(0, Math.min(v, extent() - 200))),
+            viewportH: () => 200,
+            absTop: (t) => t + y,
+            extent,
+            root: () => null,
+         })
+         const real = HTMLElement.prototype.getBoundingClientRect
+         HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) {
+            if (this.parentElement !== host) return real.call(this)
+            let top = -y
+            for (const c of host.children) {
+               if (c === this) break
+               top += H(c)
+            }
+            return rect(top, top + H(this))
+         }
+         return { host, restore: () => void (HTMLElement.prototype.getBoundingClientRect = real) }
+      }
+
+      // At scroll 0 nothing lies above the viewport to scroll into, so the
+      // terminus could not come off on its own without moving every row up by its
+      // height; the prepend then re-added it, compensated, and the rows on screen
+      // stayed one terminus too high (found by the 5k triage: refresh.e2e's first
+      // case, scrollY 0 → 158 for one 79-px row). The terminus comes off inside
+      // the prepend's own bracket, which compensates only the net shift.
+      it("holds the viewport at scroll 0: the terminus comes off inside the prepend's bracket", async () => {
+         seed(2, { read: () => true }) // every article read, Show read on: the lane opens at its top
+         await open()
+         await list.render()
+         await drainFrames()
+         expect($top()).not.toBeNull()
+         const { host, restore } = layOut()
+         try {
+            const before = $row(1).getBoundingClientRect().top
+            server.commit([{ f: 1, t: "title 2", w: 2 }])
+            await list.onStoreGrown()
+            expect($ids()).toEqual([2, 1, 0])
+            expect(host.firstElementChild).toBe($top()) // the terminus is back on top
+            expect($row(1).getBoundingClientRect().top).toBe(before) // the row on screen did not move
+         } finally {
+            restore()
+         }
+      })
+
+      // …and a reopen whose batch brings nothing (a shared page that moved
+      // nothing past the top row, design 5b-b) leaves the terminus where it is:
+      // only a bracket may take it off (the triage fix's review).
+      it("holds the viewport at scroll 0 when the reopened top's batch comes back empty", async () => {
+         seed(2, { read: () => true })
+         await open()
+         await list.render()
+         await drainFrames()
+         const { host, restore } = layOut()
+         try {
+            const before = $row(1).getBoundingClientRect().top
+            // The view says more lies above, and every page past the top row brings nothing.
+            let pages = 0
+            Object.assign(nav.view(), { edge: () => "more", page: async () => (pages++, 0), rows: () => [] })
+            await list.onStoreGrown()
+            expect($ids()).toEqual([1, 0])
+            expect(host.firstElementChild).toBe($top()) // the terminus stayed
+            expect($row(1).getBoundingClientRect().top).toBe(before)
+            // The empty batch asks once more, and only once: a retry that asked
+            // again would send a page every turn while pages come back empty.
+            for (let i = 0; i < 6; i++) await tick()
+            expect(pages).toBe(2)
+         } finally {
+            restore()
+         }
+      })
+
+      // …and asks once more by itself: at scroll 0 the top sentinel never
+      // re-enters the viewport, and onStoreGrown returns early on an open top,
+      // so without a retry the arrival waited for the user to scroll (the 5k
+      // triage's review).
+      it("asks once more after the reopened top's empty batch, and the arrival lands, the viewport held", async () => {
+         seed(2, { read: () => true })
+         await open()
+         await list.render()
+         await drainFrames()
+         const { host, restore } = layOut()
+         try {
+            const before = $row(1).getBoundingClientRect().top
+            server.commit([{ f: 1, t: "title 2", w: 2 }])
+            // The first batch past the top row comes back empty (a shared page
+            // answered before a newer one, design 5b-b); the view is real after it.
+            const v = nav.view()
+            const real = { edge: v.edge, page: v.page, rows: v.rows }
+            Object.assign(v, { edge: () => "more", page: async () => 0, rows: () => [] })
+            await list.onStoreGrown()
+            expect($ids()).toEqual([1, 0])
+            Object.assign(v, real)
+            await vi.waitFor(() => expect($ids()).toEqual([2, 1, 0]))
+            expect(host.firstElementChild).toBe($top())
+            expect($row(1).getBoundingClientRect().top).toBe(before)
+         } finally {
+            restore()
+         }
+      })
+
       it("keeps the terminus when the adoption brought nothing for this lane", async () => {
          seed(3)
          server.feed(2)
