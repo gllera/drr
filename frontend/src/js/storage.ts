@@ -69,9 +69,14 @@ export function lsGet(key: string): string {
    }
 }
 
-export function lsSet(key: string, value: string | null): void {
+// lsSet reports whether the write landed: the outbox keeps its queue in memory
+// and must know when storage did not take it (a full quota, RDR-12).
+export function lsSet(key: string, value: string | null): boolean {
    try {
       if (value === null) localStorage.removeItem(key)
       else localStorage.setItem(key, value)
-   } catch {}
+      return true
+   } catch {
+      return false
+   }
 }

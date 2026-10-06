@@ -1,0 +1,1646 @@
+{
+  "comment": "The API vectors (step-5 design 13.1, RDR-15): written by backend/api_vectors_test.go (go test -run TestAPIVectors -update-api-vectors) from the real handlers, replayed by frontend/src/js/testkit/fake-server.vectors.test.ts against the fake server. Search is compared as sets.",
+  "store": {
+    "instance": "INSTANCE",
+    "gen": 5,
+    "rgen": 5,
+    "fetched_at": 1700000300,
+    "last_id": 13,
+    "feeds": {
+      "0": {
+        "title": "Alpha",
+        "url": "https://alpha.example/feed",
+        "tag": "news",
+        "nt": false,
+        "exp": 0,
+        "wm": 0,
+        "ferr": "",
+        "last_ok": 0,
+        "fail_streak": 0,
+        "last_new": 0,
+        "cb": 329,
+        "ab": 0
+      },
+      "1": {
+        "title": "Beta",
+        "url": "https://beta.example/feed",
+        "tag": "news",
+        "nt": true,
+        "exp": 0,
+        "wm": 0,
+        "ferr": "timeout",
+        "last_ok": 1699999000,
+        "fail_streak": 2,
+        "last_new": 0,
+        "cb": 157,
+        "ab": 0
+      },
+      "2": {
+        "title": "Gamma",
+        "url": "https://gamma.example/feed",
+        "tag": "",
+        "nt": false,
+        "exp": 30,
+        "wm": 1699990000,
+        "ferr": "",
+        "last_ok": 0,
+        "fail_streak": 0,
+        "last_new": 1699999950,
+        "cb": 190,
+        "ab": 0
+      }
+    },
+    "watch": {
+      "apple": {
+        "since": 1700000000
+      },
+      "zebra": {
+        "since": 1700000001
+      }
+    },
+    "articles": [
+      {
+        "id": 0,
+        "f": 0,
+        "w": 1699000000,
+        "t": "Apple pie recipe",
+        "read": false,
+        "saved": null,
+        "hits": [
+          "apple"
+        ],
+        "body": {
+          "f": 0,
+          "a": 1700000100,
+          "p": 1699000000,
+          "t": "Apple pie recipe",
+          "c": "\u003cp\u003eApple pie\u003c/p\u003e"
+        }
+      },
+      {
+        "id": 2,
+        "f": 1,
+        "w": 1700000050,
+        "t": "",
+        "read": false,
+        "saved": null,
+        "hits": [],
+        "body": {
+          "f": 1,
+          "a": 1700000100,
+          "p": 1700000050,
+          "c": "\u003cp\u003ea short note\u003c/p\u003e"
+        }
+      },
+      {
+        "id": 3,
+        "f": 0,
+        "w": 1700000100,
+        "t": "Banana bread",
+        "read": true,
+        "saved": null,
+        "hits": [],
+        "body": {
+          "f": 0,
+          "a": 1700000100,
+          "t": "Banana bread",
+          "c": "\u003cp\u003ebread\u003c/p\u003e"
+        }
+      },
+      {
+        "id": 4,
+        "f": 2,
+        "w": 1700000100,
+        "t": "Apple orchard news",
+        "read": false,
+        "saved": 1,
+        "hits": [
+          "apple"
+        ],
+        "body": {
+          "f": 2,
+          "a": 1700000100,
+          "t": "Apple orchard news",
+          "c": "\u003cp\u003eorchard\u003c/p\u003e"
+        }
+      },
+      {
+        "id": 6,
+        "f": 0,
+        "w": 1700000200,
+        "t": "Concert in the park",
+        "read": false,
+        "saved": null,
+        "hits": [],
+        "body": {
+          "f": 0,
+          "a": 1700000200,
+          "t": "Concert in the park",
+          "c": "\u003cp\u003emusic\u003c/p\u003e"
+        }
+      },
+      {
+        "id": 7,
+        "f": 1,
+        "w": 1700000200,
+        "t": "",
+        "read": true,
+        "saved": null,
+        "hits": [],
+        "body": {
+          "f": 1,
+          "a": 1700000200,
+          "c": "\u003cp\u003eanother note\u003c/p\u003e"
+        }
+      },
+      {
+        "id": 8,
+        "f": 2,
+        "w": 1700000200,
+        "t": "De la concertación",
+        "read": false,
+        "saved": null,
+        "hits": [],
+        "body": {
+          "f": 2,
+          "a": 1700000200,
+          "t": "De la concertación",
+          "c": "\u003cp\u003ees\u003c/p\u003e"
+        }
+      },
+      {
+        "id": 9,
+        "f": 0,
+        "w": 1700000200,
+        "t": "Green apple tart",
+        "read": false,
+        "saved": 3,
+        "hits": [
+          "apple"
+        ],
+        "body": {
+          "f": 0,
+          "a": 1700000200,
+          "t": "Green apple tart",
+          "c": "\u003cp\u003etart\u003c/p\u003e"
+        }
+      },
+      {
+        "id": 11,
+        "f": 1,
+        "w": 1700000200,
+        "t": "",
+        "read": false,
+        "saved": null,
+        "hits": [],
+        "body": {
+          "f": 1,
+          "a": 1700000200,
+          "c": "\u003cp\u003ethird note\u003c/p\u003e"
+        }
+      },
+      {
+        "id": 12,
+        "f": 0,
+        "w": 1700000300,
+        "t": "Late news",
+        "read": true,
+        "saved": null,
+        "hits": [],
+        "body": {
+          "f": 0,
+          "a": 1700000300,
+          "t": "Late news",
+          "c": "\u003cp\u003elate\u003c/p\u003e"
+        }
+      },
+      {
+        "id": 13,
+        "f": 2,
+        "w": 1700000300,
+        "t": "Apple late",
+        "read": false,
+        "saved": null,
+        "hits": [
+          "apple"
+        ],
+        "body": {
+          "f": 2,
+          "a": 1700000300,
+          "t": "Apple late",
+          "c": "\u003cp\u003elate2\u003c/p\u003e"
+        }
+      }
+    ]
+  },
+  "script": [
+    {
+      "method": "GET",
+      "url": "/api/state",
+      "status": 200,
+      "etag": "\"INSTANCE.5.5.1700000300\"",
+      "response": {
+        "v": 1,
+        "instance": "INSTANCE",
+        "gen": 5,
+        "rgen": 5,
+        "fetched_at": 1700000300,
+        "last_id": 13,
+        "feeds": {
+          "0": {
+            "title": "Alpha",
+            "url": "https://alpha.example/feed",
+            "tag": "news",
+            "nt": false,
+            "exp": 0,
+            "wm": 0,
+            "ferr": "",
+            "last_ok": 0,
+            "fail_streak": 0,
+            "last_new": 0,
+            "cb": 329,
+            "ab": 0,
+            "total": 5,
+            "unread": 3
+          },
+          "1": {
+            "title": "Beta",
+            "url": "https://beta.example/feed",
+            "tag": "news",
+            "nt": true,
+            "exp": 0,
+            "wm": 0,
+            "ferr": "timeout",
+            "last_ok": 1699999000,
+            "fail_streak": 2,
+            "last_new": 0,
+            "cb": 157,
+            "ab": 0,
+            "total": 3,
+            "unread": 2
+          },
+          "2": {
+            "title": "Gamma",
+            "url": "https://gamma.example/feed",
+            "tag": "",
+            "nt": false,
+            "exp": 30,
+            "wm": 1699990000,
+            "ferr": "",
+            "last_ok": 0,
+            "fail_streak": 0,
+            "last_new": 1699999950,
+            "cb": 190,
+            "ab": 0,
+            "total": 3,
+            "unread": 3
+          }
+        },
+        "saved": [
+          4,
+          9
+        ],
+        "watch": {
+          "apple": {
+            "total": 4,
+            "unread": 4,
+            "since": 1700000000
+          },
+          "zebra": {
+            "total": 0,
+            "unread": 0,
+            "since": 1700000001
+          }
+        }
+      }
+    },
+    {
+      "method": "GET",
+      "url": "/api/state",
+      "headers": {
+        "If-None-Match": "W/\"INSTANCE.5.5.1700000300\""
+      },
+      "status": 304,
+      "etag": "\"INSTANCE.5.5.1700000300\""
+    },
+    {
+      "method": "GET",
+      "url": "/api/list?lane=all\u0026unread=0\u0026at=newest\u0026limit=3\u0026i=INSTANCE",
+      "status": 200,
+      "response": {
+        "gen": 5,
+        "rgen": 5,
+        "cards": [
+          {
+            "id": 13,
+            "f": 2,
+            "w": 1700000300,
+            "t": "Apple late",
+            "read": false
+          },
+          {
+            "id": 12,
+            "f": 0,
+            "w": 1700000300,
+            "t": "Late news",
+            "read": true
+          },
+          {
+            "id": 11,
+            "f": 1,
+            "w": 1700000200,
+            "t": "",
+            "read": false
+          }
+        ],
+        "at": {
+          "id": 13,
+          "f": 2,
+          "w": 1700000300,
+          "t": "Apple late",
+          "read": false
+        },
+        "more_older": true,
+        "more_newer": false,
+        "newer_unread": 0
+      }
+    },
+    {
+      "method": "GET",
+      "url": "/api/list?lane=all\u0026unread=0\u0026at=oldest\u0026limit=3\u0026i=INSTANCE",
+      "status": 200,
+      "response": {
+        "gen": 5,
+        "rgen": 5,
+        "cards": [
+          {
+            "id": 3,
+            "f": 0,
+            "w": 1700000100,
+            "t": "Banana bread",
+            "read": true
+          },
+          {
+            "id": 2,
+            "f": 1,
+            "w": 1700000050,
+            "t": "",
+            "read": false
+          },
+          {
+            "id": 0,
+            "f": 0,
+            "w": 1699000000,
+            "t": "Apple pie recipe",
+            "read": false
+          }
+        ],
+        "at": {
+          "id": 0,
+          "f": 0,
+          "w": 1699000000,
+          "t": "Apple pie recipe",
+          "read": false
+        },
+        "more_older": false,
+        "more_newer": true,
+        "newer_unread": 6
+      }
+    },
+    {
+      "method": "GET",
+      "url": "/api/list?lane=all\u0026unread=0\u0026at=first_unread\u0026limit=4\u0026i=INSTANCE",
+      "status": 200,
+      "response": {
+        "gen": 5,
+        "rgen": 5,
+        "cards": [
+          {
+            "id": 4,
+            "f": 2,
+            "w": 1700000100,
+            "t": "Apple orchard news",
+            "read": false
+          },
+          {
+            "id": 3,
+            "f": 0,
+            "w": 1700000100,
+            "t": "Banana bread",
+            "read": true
+          },
+          {
+            "id": 2,
+            "f": 1,
+            "w": 1700000050,
+            "t": "",
+            "read": false
+          },
+          {
+            "id": 0,
+            "f": 0,
+            "w": 1699000000,
+            "t": "Apple pie recipe",
+            "read": false
+          }
+        ],
+        "at": {
+          "id": 0,
+          "f": 0,
+          "w": 1699000000,
+          "t": "Apple pie recipe",
+          "read": false
+        },
+        "more_older": false,
+        "more_newer": true,
+        "newer_unread": 5
+      }
+    },
+    {
+      "method": "GET",
+      "url": "/api/list?lane=all\u0026unread=1\u0026at=first_unread\u0026limit=4\u0026i=INSTANCE",
+      "status": 200,
+      "response": {
+        "gen": 5,
+        "rgen": 5,
+        "cards": [
+          {
+            "id": 6,
+            "f": 0,
+            "w": 1700000200,
+            "t": "Concert in the park",
+            "read": false
+          },
+          {
+            "id": 4,
+            "f": 2,
+            "w": 1700000100,
+            "t": "Apple orchard news",
+            "read": false
+          },
+          {
+            "id": 2,
+            "f": 1,
+            "w": 1700000050,
+            "t": "",
+            "read": false
+          },
+          {
+            "id": 0,
+            "f": 0,
+            "w": 1699000000,
+            "t": "Apple pie recipe",
+            "read": false
+          }
+        ],
+        "at": {
+          "id": 0,
+          "f": 0,
+          "w": 1699000000,
+          "t": "Apple pie recipe",
+          "read": false
+        },
+        "more_older": false,
+        "more_newer": true,
+        "newer_unread": 4
+      }
+    },
+    {
+      "method": "GET",
+      "url": "/api/list?lane=all\u0026unread=0\u0026at=6\u0026limit=5\u0026i=INSTANCE",
+      "status": 200,
+      "response": {
+        "gen": 5,
+        "rgen": 5,
+        "cards": [
+          {
+            "id": 8,
+            "f": 2,
+            "w": 1700000200,
+            "t": "De la concertación",
+            "read": false
+          },
+          {
+            "id": 7,
+            "f": 1,
+            "w": 1700000200,
+            "t": "",
+            "read": true
+          },
+          {
+            "id": 6,
+            "f": 0,
+            "w": 1700000200,
+            "t": "Concert in the park",
+            "read": false
+          },
+          {
+            "id": 4,
+            "f": 2,
+            "w": 1700000100,
+            "t": "Apple orchard news",
+            "read": false
+          },
+          {
+            "id": 3,
+            "f": 0,
+            "w": 1700000100,
+            "t": "Banana bread",
+            "read": true
+          }
+        ],
+        "at": {
+          "id": 6,
+          "f": 0,
+          "w": 1700000200,
+          "t": "Concert in the park",
+          "read": false
+        },
+        "more_older": true,
+        "more_newer": true,
+        "newer_unread": 3
+      }
+    },
+    {
+      "method": "GET",
+      "url": "/api/list?lane=all\u0026unread=0\u0026at=12\u0026limit=4\u0026i=INSTANCE",
+      "status": 200,
+      "response": {
+        "gen": 5,
+        "rgen": 5,
+        "cards": [
+          {
+            "id": 13,
+            "f": 2,
+            "w": 1700000300,
+            "t": "Apple late",
+            "read": false
+          },
+          {
+            "id": 12,
+            "f": 0,
+            "w": 1700000300,
+            "t": "Late news",
+            "read": true
+          },
+          {
+            "id": 11,
+            "f": 1,
+            "w": 1700000200,
+            "t": "",
+            "read": false
+          },
+          {
+            "id": 9,
+            "f": 0,
+            "w": 1700000200,
+            "t": "Green apple tart",
+            "read": false
+          }
+        ],
+        "at": {
+          "id": 12,
+          "f": 0,
+          "w": 1700000300,
+          "t": "Late news",
+          "read": true
+        },
+        "more_older": true,
+        "more_newer": false,
+        "newer_unread": 0
+      }
+    },
+    {
+      "method": "GET",
+      "url": "/api/list?lane=all\u0026unread=1\u0026at=7\u0026limit=4\u0026i=INSTANCE",
+      "status": 200,
+      "response": {
+        "gen": 5,
+        "rgen": 5,
+        "cards": [
+          {
+            "id": 9,
+            "f": 0,
+            "w": 1700000200,
+            "t": "Green apple tart",
+            "read": false
+          },
+          {
+            "id": 8,
+            "f": 2,
+            "w": 1700000200,
+            "t": "De la concertación",
+            "read": false
+          },
+          {
+            "id": 6,
+            "f": 0,
+            "w": 1700000200,
+            "t": "Concert in the park",
+            "read": false
+          },
+          {
+            "id": 4,
+            "f": 2,
+            "w": 1700000100,
+            "t": "Apple orchard news",
+            "read": false
+          }
+        ],
+        "at": {
+          "id": 7,
+          "f": 1,
+          "w": 1700000200,
+          "t": "",
+          "read": true
+        },
+        "more_older": true,
+        "more_newer": true,
+        "newer_unread": 2
+      }
+    },
+    {
+      "method": "GET",
+      "url": "/api/list?lane=all\u0026unread=0\u0026at=5\u0026limit=4\u0026i=INSTANCE",
+      "status": 200,
+      "response": {
+        "gen": 5,
+        "rgen": 5,
+        "cards": [
+          {
+            "id": 7,
+            "f": 1,
+            "w": 1700000200,
+            "t": "",
+            "read": true
+          },
+          {
+            "id": 6,
+            "f": 0,
+            "w": 1700000200,
+            "t": "Concert in the park",
+            "read": false
+          },
+          {
+            "id": 4,
+            "f": 2,
+            "w": 1700000100,
+            "t": "Apple orchard news",
+            "read": false
+          },
+          {
+            "id": 3,
+            "f": 0,
+            "w": 1700000100,
+            "t": "Banana bread",
+            "read": true
+          }
+        ],
+        "at": null,
+        "more_older": true,
+        "more_newer": true,
+        "newer_unread": 4
+      }
+    },
+    {
+      "method": "GET",
+      "url": "/api/list?lane=f%3A99\u0026unread=0\u0026at=0\u0026limit=4\u0026i=INSTANCE",
+      "status": 200,
+      "response": {
+        "gen": 5,
+        "rgen": 5,
+        "cards": [],
+        "at": null,
+        "more_older": false,
+        "more_newer": false,
+        "newer_unread": 0
+      }
+    },
+    {
+      "method": "GET",
+      "url": "/api/list?lane=all\u0026unread=0\u0026at=9\u0026limit=1\u0026i=INSTANCE",
+      "status": 200,
+      "response": {
+        "gen": 5,
+        "rgen": 5,
+        "cards": [
+          {
+            "id": 9,
+            "f": 0,
+            "w": 1700000200,
+            "t": "Green apple tart",
+            "read": false
+          }
+        ],
+        "at": {
+          "id": 9,
+          "f": 0,
+          "w": 1700000200,
+          "t": "Green apple tart",
+          "read": false
+        },
+        "more_older": true,
+        "more_newer": true,
+        "newer_unread": 2
+      }
+    },
+    {
+      "method": "GET",
+      "url": "/api/list?lane=all\u0026unread=0\u0026before=6\u0026limit=3\u0026i=INSTANCE",
+      "status": 200,
+      "response": {
+        "gen": 5,
+        "rgen": 5,
+        "cards": [
+          {
+            "id": 4,
+            "f": 2,
+            "w": 1700000100,
+            "t": "Apple orchard news",
+            "read": false
+          },
+          {
+            "id": 3,
+            "f": 0,
+            "w": 1700000100,
+            "t": "Banana bread",
+            "read": true
+          },
+          {
+            "id": 2,
+            "f": 1,
+            "w": 1700000050,
+            "t": "",
+            "read": false
+          }
+        ],
+        "more_older": true,
+        "more_newer": true
+      }
+    },
+    {
+      "method": "GET",
+      "url": "/api/list?lane=all\u0026unread=0\u0026after=6\u0026limit=3\u0026i=INSTANCE",
+      "status": 200,
+      "response": {
+        "gen": 5,
+        "rgen": 5,
+        "cards": [
+          {
+            "id": 9,
+            "f": 0,
+            "w": 1700000200,
+            "t": "Green apple tart",
+            "read": false
+          },
+          {
+            "id": 8,
+            "f": 2,
+            "w": 1700000200,
+            "t": "De la concertación",
+            "read": false
+          },
+          {
+            "id": 7,
+            "f": 1,
+            "w": 1700000200,
+            "t": "",
+            "read": true
+          }
+        ],
+        "more_older": true,
+        "more_newer": true,
+        "newer_unread": 2
+      }
+    },
+    {
+      "method": "GET",
+      "url": "/api/list?lane=all\u0026unread=0\u0026before=0\u0026i=INSTANCE",
+      "status": 200,
+      "response": {
+        "gen": 5,
+        "rgen": 5,
+        "cards": [],
+        "more_older": false,
+        "more_newer": false
+      }
+    },
+    {
+      "method": "GET",
+      "url": "/api/list?lane=all\u0026unread=1\u0026after=13\u0026i=INSTANCE",
+      "status": 200,
+      "response": {
+        "gen": 5,
+        "rgen": 5,
+        "cards": [],
+        "more_older": false,
+        "more_newer": false,
+        "newer_unread": 0
+      }
+    },
+    {
+      "method": "GET",
+      "url": "/api/list?lane=t%3Anews\u0026unread=0\u0026at=newest\u0026i=INSTANCE",
+      "status": 200,
+      "response": {
+        "gen": 5,
+        "rgen": 5,
+        "cards": [
+          {
+            "id": 12,
+            "f": 0,
+            "w": 1700000300,
+            "t": "Late news",
+            "read": true
+          },
+          {
+            "id": 11,
+            "f": 1,
+            "w": 1700000200,
+            "t": "",
+            "read": false
+          },
+          {
+            "id": 9,
+            "f": 0,
+            "w": 1700000200,
+            "t": "Green apple tart",
+            "read": false
+          },
+          {
+            "id": 7,
+            "f": 1,
+            "w": 1700000200,
+            "t": "",
+            "read": true
+          },
+          {
+            "id": 6,
+            "f": 0,
+            "w": 1700000200,
+            "t": "Concert in the park",
+            "read": false
+          },
+          {
+            "id": 3,
+            "f": 0,
+            "w": 1700000100,
+            "t": "Banana bread",
+            "read": true
+          },
+          {
+            "id": 2,
+            "f": 1,
+            "w": 1700000050,
+            "t": "",
+            "read": false
+          },
+          {
+            "id": 0,
+            "f": 0,
+            "w": 1699000000,
+            "t": "Apple pie recipe",
+            "read": false
+          }
+        ],
+        "at": {
+          "id": 12,
+          "f": 0,
+          "w": 1700000300,
+          "t": "Late news",
+          "read": true
+        },
+        "more_older": false,
+        "more_newer": false,
+        "newer_unread": 0
+      }
+    },
+    {
+      "method": "GET",
+      "url": "/api/list?lane=w%3Aapple\u0026unread=0\u0026at=newest\u0026i=INSTANCE",
+      "status": 200,
+      "response": {
+        "gen": 5,
+        "rgen": 5,
+        "cards": [
+          {
+            "id": 13,
+            "f": 2,
+            "w": 1700000300,
+            "t": "Apple late",
+            "read": false
+          },
+          {
+            "id": 9,
+            "f": 0,
+            "w": 1700000200,
+            "t": "Green apple tart",
+            "read": false
+          },
+          {
+            "id": 4,
+            "f": 2,
+            "w": 1700000100,
+            "t": "Apple orchard news",
+            "read": false
+          },
+          {
+            "id": 0,
+            "f": 0,
+            "w": 1699000000,
+            "t": "Apple pie recipe",
+            "read": false
+          }
+        ],
+        "at": {
+          "id": 13,
+          "f": 2,
+          "w": 1700000300,
+          "t": "Apple late",
+          "read": false
+        },
+        "more_older": false,
+        "more_newer": false,
+        "newer_unread": 0
+      }
+    },
+    {
+      "method": "GET",
+      "url": "/api/list?lane=w%3Azebra\u0026unread=0\u0026at=first_unread\u0026i=INSTANCE",
+      "status": 200,
+      "response": {
+        "gen": 5,
+        "rgen": 5,
+        "cards": [],
+        "at": null,
+        "more_older": false,
+        "more_newer": false,
+        "newer_unread": 0
+      }
+    },
+    {
+      "method": "GET",
+      "url": "/api/list?lane=f%3A1\u0026unread=1\u0026at=oldest\u0026i=INSTANCE",
+      "status": 200,
+      "response": {
+        "gen": 5,
+        "rgen": 5,
+        "cards": [
+          {
+            "id": 11,
+            "f": 1,
+            "w": 1700000200,
+            "t": "",
+            "read": false
+          },
+          {
+            "id": 2,
+            "f": 1,
+            "w": 1700000050,
+            "t": "",
+            "read": false
+          }
+        ],
+        "at": {
+          "id": 2,
+          "f": 1,
+          "w": 1700000050,
+          "t": "",
+          "read": false
+        },
+        "more_older": false,
+        "more_newer": false,
+        "newer_unread": 0
+      }
+    },
+    {
+      "method": "GET",
+      "url": "/api/list?lane=f%3A3\u0026unread=0\u0026at=newest\u0026i=INSTANCE",
+      "status": 200,
+      "response": {
+        "gen": 5,
+        "rgen": 5,
+        "cards": [],
+        "at": null,
+        "more_older": false,
+        "more_newer": false,
+        "newer_unread": 0
+      }
+    },
+    {
+      "method": "GET",
+      "url": "/api/list?lane=saved\u0026at=3\u0026unread=1\u0026i=INSTANCE",
+      "status": 200,
+      "response": {
+        "gen": 5,
+        "rgen": 5,
+        "cards": [
+          {
+            "id": 4,
+            "f": 2,
+            "w": 1700000100,
+            "t": "Apple orchard news",
+            "read": false
+          },
+          {
+            "id": 9,
+            "f": 0,
+            "w": 1700000200,
+            "t": "Green apple tart",
+            "read": false
+          }
+        ],
+        "truncated": false
+      }
+    },
+    {
+      "method": "GET",
+      "url": "/api/list?lane=search\u0026q=apple\u0026i=INSTANCE",
+      "status": 200,
+      "compare": "set",
+      "response": {
+        "gen": 5,
+        "rgen": 5,
+        "cards": [
+          {
+            "id": 13,
+            "f": 2,
+            "w": 1700000300,
+            "t": "Apple late",
+            "read": false
+          },
+          {
+            "id": 9,
+            "f": 0,
+            "w": 1700000200,
+            "t": "Green apple tart",
+            "read": false
+          },
+          {
+            "id": 4,
+            "f": 2,
+            "w": 1700000100,
+            "t": "Apple orchard news",
+            "read": false
+          },
+          {
+            "id": 0,
+            "f": 0,
+            "w": 1699000000,
+            "t": "Apple pie recipe",
+            "read": false
+          }
+        ],
+        "truncated": false
+      }
+    },
+    {
+      "method": "GET",
+      "url": "/api/list?lane=search\u0026q=app\u0026scope=t%3Anews\u0026i=INSTANCE",
+      "status": 200,
+      "compare": "set",
+      "response": {
+        "gen": 5,
+        "rgen": 5,
+        "cards": [
+          {
+            "id": 9,
+            "f": 0,
+            "w": 1700000200,
+            "t": "Green apple tart",
+            "read": false
+          },
+          {
+            "id": 0,
+            "f": 0,
+            "w": 1699000000,
+            "t": "Apple pie recipe",
+            "read": false
+          }
+        ],
+        "truncated": false
+      }
+    },
+    {
+      "method": "GET",
+      "url": "/api/list?lane=search\u0026q=de%20la%20con\u0026i=INSTANCE",
+      "status": 200,
+      "compare": "set",
+      "response": {
+        "gen": 5,
+        "rgen": 5,
+        "cards": [
+          {
+            "id": 8,
+            "f": 2,
+            "w": 1700000200,
+            "t": "De la concertación",
+            "read": false
+          }
+        ],
+        "truncated": false
+      }
+    },
+    {
+      "method": "GET",
+      "url": "/api/list?lane=search\u0026q=de%20la\u0026i=INSTANCE",
+      "status": 400,
+      "response": {
+        "error": "a search needs a word of 3 or more letters"
+      }
+    },
+    {
+      "method": "GET",
+      "url": "/api/list?lane=search\u0026q=apple\u0026scope=saved\u0026i=INSTANCE",
+      "status": 400,
+      "response": {
+        "error": "scope must be an ordered lane (all, f:, t:, w:), not \"saved\""
+      }
+    },
+    {
+      "method": "GET",
+      "url": "/api/article/0?i=INSTANCE",
+      "status": 200,
+      "response": {
+        "f": 0,
+        "a": 1700000100,
+        "p": 1699000000,
+        "t": "Apple pie recipe",
+        "c": "\u003cp\u003eApple pie\u003c/p\u003e"
+      }
+    },
+    {
+      "method": "GET",
+      "url": "/api/article/2?i=INSTANCE",
+      "status": 200,
+      "response": {
+        "f": 1,
+        "a": 1700000100,
+        "p": 1700000050,
+        "c": "\u003cp\u003ea short note\u003c/p\u003e"
+      }
+    },
+    {
+      "method": "GET",
+      "url": "/api/article/5?i=INSTANCE",
+      "status": 410,
+      "response": {
+        "error": "gone"
+      }
+    },
+    {
+      "method": "GET",
+      "url": "/api/article/14?i=INSTANCE",
+      "status": 404,
+      "response": {
+        "error": "not found"
+      }
+    },
+    {
+      "method": "GET",
+      "url": "/api/article/007?i=INSTANCE",
+      "status": 400,
+      "response": {
+        "error": "invalid id \"007\""
+      }
+    },
+    {
+      "method": "GET",
+      "url": "/api/list?lane=all\u0026at=newest",
+      "status": 400,
+      "response": {
+        "error": "missing i: the store instance GET /api/state names"
+      }
+    },
+    {
+      "method": "GET",
+      "url": "/api/list?lane=all\u0026at=newest\u0026i=wrong",
+      "status": 412,
+      "response": {
+        "error": "instance"
+      }
+    },
+    {
+      "method": "GET",
+      "url": "/api/list?lane=all\u0026at=007\u0026i=INSTANCE",
+      "status": 400,
+      "response": {
+        "error": "at: invalid id \"007\""
+      }
+    },
+    {
+      "method": "GET",
+      "url": "/api/list?lane=f%3A007\u0026at=newest\u0026i=INSTANCE",
+      "status": 400,
+      "response": {
+        "error": "invalid lane token \"f:007\""
+      }
+    },
+    {
+      "method": "GET",
+      "url": "/api/list?lane=all\u0026at=newest\u0026before=3\u0026i=INSTANCE",
+      "status": 400,
+      "response": {
+        "error": "an ordered lane takes exactly one of at, before and after, not 2"
+      }
+    },
+    {
+      "method": "GET",
+      "url": "/api/list?lane=all\u0026at=newest\u0026limit=101\u0026i=INSTANCE",
+      "status": 400,
+      "response": {
+        "error": "limit must be 1 to 100 in plain decimal, not \"101\""
+      }
+    },
+    {
+      "method": "GET",
+      "url": "/api/list?lane=all\u0026at=newest\u0026unread=2\u0026i=INSTANCE",
+      "status": 400,
+      "response": {
+        "error": "unread must be 0 or 1, not \"2\""
+      }
+    },
+    {
+      "method": "POST",
+      "url": "/api/read?i=wrong",
+      "headers": {
+        "Content-Type": "text/plain"
+      },
+      "body": "ids=1",
+      "status": 412,
+      "response": {
+        "error": "instance"
+      }
+    },
+    {
+      "method": "POST",
+      "url": "/api/read?i=INSTANCE",
+      "headers": {
+        "Content-Type": "text/plain"
+      },
+      "body": "{\"ids\":[0],\"read\":true}",
+      "status": 415,
+      "response": {
+        "error": "request body must be Content-Type: application/json"
+      }
+    },
+    {
+      "method": "POST",
+      "url": "/api/read?i=INSTANCE",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body": "{\"ids\":[0]}",
+      "status": 400,
+      "response": {
+        "error": "POST /api/read needs ids (an array, possibly empty) and read"
+      }
+    },
+    {
+      "method": "POST",
+      "url": "/api/read?i=INSTANCE",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body": "{\"ids\":[0,2,4,99],\"read\":true}",
+      "status": 200,
+      "response": {
+        "rgen": 6,
+        "changed": [
+          0,
+          2,
+          4
+        ],
+        "unread": {
+          "0": 2,
+          "1": 1,
+          "2": 2
+        },
+        "watch": {
+          "apple": 2
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "url": "/api/read?i=INSTANCE",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body": "{\"ids\":[3,13],\"read\":true}",
+      "status": 200,
+      "response": {
+        "rgen": 7,
+        "changed": [
+          13
+        ],
+        "unread": {
+          "0": 2,
+          "2": 1
+        },
+        "watch": {
+          "apple": 1
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "url": "/api/read?i=INSTANCE",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body": "{\"ids\":[],\"read\":false}",
+      "status": 200,
+      "response": {
+        "rgen": 8,
+        "changed": [],
+        "unread": {},
+        "watch": {}
+      }
+    },
+    {
+      "method": "POST",
+      "url": "/api/read/lane?i=INSTANCE",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body": "{\"lane\":\"t:news\",\"upto\":9}",
+      "status": 200,
+      "response": {
+        "rgen": 9,
+        "changed": [
+          6,
+          9
+        ],
+        "unread": {
+          "0": 0,
+          "1": 1,
+          "2": 1
+        },
+        "watch": {
+          "apple": 0,
+          "zebra": 0
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "url": "/api/read/lane?i=INSTANCE",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body": "{\"lane\":\"saved\",\"upto\":9}",
+      "status": 400,
+      "response": {
+        "error": "a lane mark takes an ordered lane (all, f:, t:, w:), not \"saved\""
+      }
+    },
+    {
+      "method": "POST",
+      "url": "/api/read/lane?i=INSTANCE",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body": "{\"lane\":\"w:nothing\",\"upto\":13}",
+      "status": 200,
+      "response": {
+        "rgen": 10,
+        "changed": [],
+        "unread": {
+          "0": 0,
+          "1": 1,
+          "2": 1
+        },
+        "watch": {
+          "apple": 0,
+          "zebra": 0
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "url": "/api/saved?i=INSTANCE",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body": "{\"id\":6,\"saved\":true}",
+      "status": 200,
+      "response": {
+        "rgen": 11
+      }
+    },
+    {
+      "method": "POST",
+      "url": "/api/saved?i=INSTANCE",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body": "{\"id\":4,\"saved\":true}",
+      "status": 200,
+      "response": {
+        "rgen": 12
+      }
+    },
+    {
+      "method": "POST",
+      "url": "/api/saved?i=INSTANCE",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body": "{\"id\":5,\"saved\":true}",
+      "status": 404,
+      "response": {
+        "error": "not found"
+      }
+    },
+    {
+      "method": "POST",
+      "url": "/api/saved?i=INSTANCE",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body": "{\"id\":99,\"saved\":false}",
+      "status": 200,
+      "response": {
+        "rgen": 13
+      }
+    },
+    {
+      "method": "GET",
+      "url": "/api/state",
+      "status": 200,
+      "etag": "\"INSTANCE.5.13.1700000300\"",
+      "response": {
+        "v": 1,
+        "instance": "INSTANCE",
+        "gen": 5,
+        "rgen": 13,
+        "fetched_at": 1700000300,
+        "last_id": 13,
+        "feeds": {
+          "0": {
+            "title": "Alpha",
+            "url": "https://alpha.example/feed",
+            "tag": "news",
+            "nt": false,
+            "exp": 0,
+            "wm": 0,
+            "ferr": "",
+            "last_ok": 0,
+            "fail_streak": 0,
+            "last_new": 0,
+            "cb": 329,
+            "ab": 0,
+            "total": 5,
+            "unread": 0
+          },
+          "1": {
+            "title": "Beta",
+            "url": "https://beta.example/feed",
+            "tag": "news",
+            "nt": true,
+            "exp": 0,
+            "wm": 0,
+            "ferr": "timeout",
+            "last_ok": 1699999000,
+            "fail_streak": 2,
+            "last_new": 0,
+            "cb": 157,
+            "ab": 0,
+            "total": 3,
+            "unread": 1
+          },
+          "2": {
+            "title": "Gamma",
+            "url": "https://gamma.example/feed",
+            "tag": "",
+            "nt": false,
+            "exp": 30,
+            "wm": 1699990000,
+            "ferr": "",
+            "last_ok": 0,
+            "fail_streak": 0,
+            "last_new": 1699999950,
+            "cb": 190,
+            "ab": 0,
+            "total": 3,
+            "unread": 1
+          }
+        },
+        "saved": [
+          4,
+          9,
+          6
+        ],
+        "watch": {
+          "apple": {
+            "total": 4,
+            "unread": 0,
+            "since": 1700000000
+          },
+          "zebra": {
+            "total": 0,
+            "unread": 0,
+            "since": 1700000001
+          }
+        }
+      }
+    },
+    {
+      "method": "GET",
+      "url": "/api/list?lane=all\u0026unread=1\u0026at=first_unread\u0026i=INSTANCE",
+      "status": 200,
+      "response": {
+        "gen": 5,
+        "rgen": 13,
+        "cards": [
+          {
+            "id": 11,
+            "f": 1,
+            "w": 1700000200,
+            "t": "",
+            "read": false
+          },
+          {
+            "id": 8,
+            "f": 2,
+            "w": 1700000200,
+            "t": "De la concertación",
+            "read": false
+          }
+        ],
+        "at": {
+          "id": 8,
+          "f": 2,
+          "w": 1700000200,
+          "t": "De la concertación",
+          "read": false
+        },
+        "more_older": false,
+        "more_newer": false,
+        "newer_unread": 0
+      }
+    },
+    {
+      "method": "GET",
+      "url": "/api/list?lane=saved\u0026i=INSTANCE",
+      "status": 200,
+      "response": {
+        "gen": 5,
+        "rgen": 13,
+        "cards": [
+          {
+            "id": 4,
+            "f": 2,
+            "w": 1700000100,
+            "t": "Apple orchard news",
+            "read": true
+          },
+          {
+            "id": 9,
+            "f": 0,
+            "w": 1700000200,
+            "t": "Green apple tart",
+            "read": true
+          },
+          {
+            "id": 6,
+            "f": 0,
+            "w": 1700000200,
+            "t": "Concert in the park",
+            "read": true
+          }
+        ],
+        "truncated": false
+      }
+    },
+    {
+      "method": "GET",
+      "url": "/api/list?lane=w%3Aapple\u0026unread=0\u0026after=0\u0026limit=2\u0026i=INSTANCE",
+      "status": 200,
+      "response": {
+        "gen": 5,
+        "rgen": 13,
+        "cards": [
+          {
+            "id": 9,
+            "f": 0,
+            "w": 1700000200,
+            "t": "Green apple tart",
+            "read": true
+          },
+          {
+            "id": 4,
+            "f": 2,
+            "w": 1700000100,
+            "t": "Apple orchard news",
+            "read": true
+          }
+        ],
+        "more_older": true,
+        "more_newer": true,
+        "newer_unread": 0
+      }
+    }
+  ]
+}

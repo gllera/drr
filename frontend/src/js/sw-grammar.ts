@@ -1,40 +1,9 @@
-// Pure pack-name grammar shared by the service worker (sw.ts) and its unit
-// tests. Extracted from sw.ts so it can be imported WITHOUT the worker global
-// scope (sw.ts's `self`/`registration` access) — that module-load dependency on
-// `sw.registration.scope` is what previously made this grammar untestable and
-// forced hand-copied regexes in the tests. The reader side of the pack-name
-// contract is now verified in `make verify` like the writer side.
-//
-// Built from the frozen PACK_SERIES_KINDS table (format.legacy.ts, D19),
-// strict per-series exactly like the store's packKeyRe: a kind letter another
-// series owns (e.g. data/h3.gz) is NOT a pack name.
+// Pure request grammar the service worker's policy (sw-policy.ts) routes by.
+// Kept out of sw.ts so it can be imported WITHOUT the worker global scope.
 import { ASSET_KEY_SRC } from "./asset-key"
-import { PACK_SERIES_KINDS } from "./format.legacy"
 
 // Content-hash assets (the key grammar lives in the asset-key leaf). RE_ASSET
-// matches anywhere in the path so it holds whatever prefix the cdn-url adds.
+// matches a key at the END of a path; sw-policy.classify also requires the key
+// to start it, because drr serves /assets/ at its root (RDR-18).
 export const RE_ASSET = new RegExp(`/${ASSET_KEY_SRC}$`, "i")
-
-// The one object-name grammar: write-once names only. Every stem is an OPAQUE
-// bare digit run — the kind letters were retired with the derived names — but
-// the table still drives the letter class, so a future series that wants one
-// needs no change here. parsePackName then rejects a kind another series does
-// not own. An object is matched by its <series>/<stem>.gz SUFFIX, not a fixed
-// /packs/ prefix (like RE_ASSET above): the self-hosted bundle (cdn-url=".")
-// serves packs at the deployment root — e.g. /srr/idx/0.gz — so requiring
-// /packs/ silently disabled all pack caching there.
-const PACK_KINDS = [...new Set(Object.values(PACK_SERIES_KINDS).join(""))].join("")
-const KIND_CLASS = PACK_KINDS ? `[${PACK_KINDS}]?` : ""
-export const RE_PACK = new RegExp(`/(${Object.keys(PACK_SERIES_KINDS).join("|")})/(${KIND_CLASS})(\\d+)\\.gz$`)
-export const RE_DB = /\/db\.gz$/ // the store's only mutable key (any store root, not just /packs/)
 export const RE_SHELL_HASHED = /\.[0-9a-f]{8,}\.(?:js|css)$/i // Parcel content-hashed bundles
-
-// parsePackName decodes an object path: the series, the (now always empty)
-// stem kind, and the numeric stem. Strict per-series. Returns null for any
-// non-object path. The fetch route, the cache bound, and the manifest
-// reconciliation all consume this one grammar.
-export function parsePackName(path: string): { series: string; kind: string; n: number } | null {
-   const m = RE_PACK.exec(path)
-   if (!m || !PACK_SERIES_KINDS[m[1]].includes(m[2])) return null
-   return { series: m[1], kind: m[2].toLowerCase(), n: Number(m[3]) }
-}

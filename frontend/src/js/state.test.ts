@@ -1,0 +1,396 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import type { PageReq } from "./core-types"
+import { FakeServer, type NewArticle } from "./testkit/fake-server"
+
+// Every test gets fresh modules (state.ts holds module state) and a fake
+// server behind the real transport (step-5 design §13.1).
+let s: FakeServer
+let state: typeof import("./state")
+let api: typeof import("./api")
+let model: typeof import("./model")
+
+// Feeds 0 (tag "news") and 1; ids 0..7, feed id % 2; 1 and 6 read (so each
+// feed has 3 unread); 2 hits "apple"; 3 is ★ Saved.
+function fixture(): FakeServer {
+   const f = new FakeServer().feed(0, { tag: "news" }).feed(1).rule("apple")
+   const cards: NewArticle[] = []
+   for (let id = 0; id < 8; id++)
+      cards.push({ f: id % 2, t: `Story ${id}`, read: id === 1 || id === 6, hits: id === 2 ? ["apple"] : [] })
+   f.commit(cards)
+   f.setSaved(3, true)
+   f.requests.length = 0
+   return f
+}
+
+const FIRST_UNREAD: PageReq = { lane: "all", unread: false, cursor: { at: "first_unread" } }
+const urls = (): string[] => s.requests.map((r) => r.url)
+
+beforeEach(async () => {
+   vi.resetModules()
+   localStorage.clear()
+   s = fixture()
+   vi.stubGlobal("fetch", s.fetch)
+   state = await import("./state")
+   api = await import("./api")
+   model = await import("./model")
+})
+
+afterEach(() => {
+   vi.useRealTimers()
+   vi.unstubAllGlobals()
+})
+
+async function boot(landing: import("./state").BootLanding = {}): Promise<void> {
+   await state.init(landing)
+   state.bootDone()
+   s.requests.length = 0
+}
+
+describe("boot (§4.4)", () => {
+   it("without a persisted instance sends only the state, installs it and persists the instance", async () => {
+      await state.init({ list: FIRST_UNREAD, article: 3 })
+      expect(s.requests).toEqual([{ method: "GET", url: "/api/state" }]) // no validator: it matches the preload
+      expect(state.db.instance).toBe("inst-1")
+      expect(state.db.feeds[0]).toMatchObject({ id: 0, tag: "news", total: 4, unread: 3 })
+      expect(state.db.feeds[1]).toMatchObject({ id: 1, total: 4, unread: 3 })
+      expect(state.instance()).toBe("inst-1")
+      expect(state.countsRgen()).toBe(s.rgen)
+      expect(localStorage.getItem("drr-instance")).toBe("inst-1")
+      expect(model.instance()).toBe("inst-1")
+      expect(model.stateRev()).toBe(1)
+      expect(api.apiUrl("/api/list")).toBe("/api/list?i=inst-1")
+   })
+
+   it("with a persisted instance sends the landing list and article beside the state; the first route consumes them once", async () => {
+      localStorage.setItem("drr-instance", "inst-1")
+      const held = s.hold(/^GET \/api\/state/)
+      const done = state.init({ list: FIRST_UNREAD, article: 3 })
+      await vi.waitFor(() => expect(s.requests).toHaveLength(3))
+      expect(urls()).toEqual([
+         "/api/state",
+         "/api/list?lane=all&unread=0&at=first_unread&i=inst-1",
+         "/api/article/3?i=inst-1",
+      ])
+      held.release()
+      await done
+      const page = await state.listPage(FIRST_UNREAD)
+      expect(page).toMatchObject({ at: { id: 0 } })
+      await expect(state.loadArticle(3)).resolves.toMatchObject({ f: 1, t: "Story 3" })
+      expect(s.requests).toHaveLength(3)
+      await state.listPage(FIRST_UNREAD)
+      expect(s.requests).toHaveLength(4)
+   })
+
+   it("memoizes a saved or search landing by its canonical URL", async () => {
+      localStorage.setItem("drr-instance", "inst-1")
+      await state.init({ list: { saved: true } })
+      expect(urls()).toEqual(["/api/state", "/api/list?lane=saved&i=inst-1"])
+      await state.listSaved()
+      expect(s.requests).toHaveLength(2)
+
+      vi.resetModules()
+      state = await import("./state")
+      s.requests.length = 0
+      await state.init({ list: { search: "story", scope: "t:news" } })
+      expect(urls()).toEqual(["/api/state", "/api/list?lane=search&q=story&scope=t%3Anews&i=inst-1"])
+      await state.search("story", "t:news", { signal: new AbortController().signal })
+      expect(s.requests).toHaveLength(2)
+   })
+
+   it("sends an at=first_unread landing only once listAfter (the outbox drain) settles", async () => {
+      localStorage.setItem("drr-instance", "inst-1")
+      let drained!: (v: boolean) => void
+      const done = state.init({ list: FIRST_UNREAD, listAfter: new Promise<boolean>((r) => (drained = r)) })
+      await vi.waitFor(() => expect(state.db.instance).toBe("inst-1"))
+      expect(urls()).toEqual(["/api/state"])
+      drained(false)
+      await done
+      expect(urls()).toEqual(["/api/state", "/api/list?lane=all&unread=0&at=first_unread&i=inst-1"])
+   })
+
+   it("drops the memo when the persisted instance was replaced, and the first route refetches with the new one", async () => {
+      localStorage.setItem("drr-instance", "old")
+      await state.init({ list: FIRST_UNREAD })
+      await state.listPage(FIRST_UNREAD)
+      expect(urls()).toEqual([
+         "/api/state",
+         "/api/list?lane=all&unread=0&at=first_unread&i=old",
+         "/api/list?lane=all&unread=0&at=first_unread&i=inst-1",
+      ])
+      expect(localStorage.getItem("drr-instance")).toBe("inst-1")
+   })
+
+   it("keeps a memoized 404 or 410 (the server's answer) and refetches a memoized network failure", async () => {
+      localStorage.setItem("drr-instance", "inst-1")
+      s.delete([5])
+      s.failNext(/article\/4\?/, { network: true })
+      for (const id of [5, 99, 4]) {
+         vi.resetModules()
+         state = await import("./state")
+         s.requests.length = 0
+         await state.init({ article: id })
+         expect(s.requests).toHaveLength(2)
+      }
+      await expect(state.loadArticle(4)).resolves.toMatchObject({ t: "Story 4" })
+      expect(s.requests).toHaveLength(3) // the network failure was refetched
+
+      vi.resetModules()
+      state = await import("./state")
+      s.requests.length = 0
+      await state.init({ article: 5 })
+      await expect(state.loadArticle(5)).rejects.toBeInstanceOf(state.GoneError)
+      expect(s.requests).toHaveLength(2) // the 410 was consumed from the memo
+
+      vi.resetModules()
+      state = await import("./state")
+      s.requests.length = 0
+      await state.init({ article: 99 })
+      await expect(state.loadArticle(99)).rejects.toMatchObject({ kind: "http", status: 404 })
+      expect(s.requests).toHaveLength(2)
+   })
+
+   it("refetches a memoized transient answer: a 503 is no answer (RDR-04)", async () => {
+      localStorage.setItem("drr-instance", "inst-1")
+      s.failNext(/article\/4\?/, { status: 503, body: '{"error":"timeout"}' })
+      await state.init({ article: 4 })
+      expect(s.requests).toHaveLength(2)
+      await expect(state.loadArticle(4)).resolves.toMatchObject({ t: "Story 4" })
+      expect(s.requests).toHaveLength(3)
+   })
+
+   it("bootDone drops what the first route did not consume", async () => {
+      localStorage.setItem("drr-instance", "inst-1")
+      await state.init({ article: 3 })
+      state.bootDone()
+      await state.loadArticle(3)
+      expect(urls()).toEqual(["/api/state", "/api/article/3?i=inst-1", "/api/article/3?i=inst-1"])
+   })
+
+   it("raises TooNewError on a state whose v is above API_VERSION, installing nothing", async () => {
+      s.failNext(/state/, { status: 200, body: JSON.stringify({ ...s.state(), v: 2 }) })
+      const e = await state.init({}).catch((x: unknown) => x)
+      expect(e).toBeInstanceOf(state.TooNewError)
+      expect((e as Error).message).toBe(
+         "This reader is older than the server (API v2, supported v1) — reload to update.",
+      )
+      expect(state.db.instance).toBe("")
+   })
+})
+
+describe("adoption (§4.2)", () => {
+   it("the poll sends the ETag it holds; a 304 is unchanged and writes nothing", async () => {
+      await boot()
+      const rev = model.stateRev()
+      const tag = s.etag()
+      await expect(state.refresh()).resolves.toBe("unchanged")
+      expect(s.requests).toEqual([{ method: "GET", url: "/api/state", ifNoneMatch: tag }])
+      expect(model.stateRev()).toBe(rev)
+   })
+
+   it("a polled state whose v is above API_VERSION raises TooNewError and adopts nothing", async () => {
+      await boot()
+      const before = state.db
+      s.commit([{ f: 0 }])
+      s.failNext(/state/, { status: 200, body: JSON.stringify({ ...s.state(), v: 2 }) })
+      await expect(state.refresh()).rejects.toBeInstanceOf(state.TooNewError)
+      expect(state.db).toBe(before)
+      expect(state.db.last_id).toBe(7)
+   })
+
+   it("a new instance replaces everything and resets countsRgen to the incoming rgen", async () => {
+      await boot()
+      state.applyCounts("mark", 40, {}, {})
+      const old = state.db
+      s.reimport()
+      await expect(state.refresh()).resolves.toBe("instance")
+      expect(state.db).not.toBe(old)
+      expect([state.db.instance, state.countsRgen(), model.instance()]).toEqual(["inst-2", 1, "inst-2"])
+      expect(localStorage.getItem("drr-instance")).toBe("inst-2")
+      await state.listPage(FIRST_UNREAD)
+      expect(s.requests.at(-1)?.url).toBe("/api/list?lane=all&unread=0&at=first_unread&i=inst-2")
+   })
+
+   it("a higher gen at rgen ≥ countsRgen replaces the object, counts included", async () => {
+      await boot()
+      const old = state.db
+      s.commit([{ f: 0 }])
+      s.markRead([0], true)
+      await expect(state.refresh()).resolves.toBe("replaced")
+      expect(state.db).not.toBe(old)
+      expect(state.db.feeds[0]).toMatchObject({ total: 5, unread: 3 })
+      expect(state.db.last_id).toBe(8)
+      expect(state.countsRgen()).toBe(s.rgen)
+   })
+
+   it("a higher gen below countsRgen keeps the resident read state of feeds and rules both hold", async () => {
+      await boot()
+      state.applyCounts("mark", 99, { 0: 0 }, { apple: 0 })
+      state.applySavedOp(0, true, 99)
+      s.feed(2, { title: "New" })
+      s.commit([{ f: 2 }, { f: 0 }])
+      s.feeds.set(0, { ...s.feeds.get(0)!, title: "Renamed" })
+      await expect(state.refresh()).resolves.toBe("replaced")
+      expect(state.db.feeds[0]).toMatchObject({ title: "Renamed", total: 5, unread: 0 })
+      expect(state.db.feeds[2]).toMatchObject({ title: "New", total: 1, unread: 1 })
+      expect(state.db.watch.apple).toMatchObject({ unread: 0, total: 1 })
+      expect(state.db.saved).toEqual([3, 0])
+      expect(state.countsRgen()).toBe(99)
+   })
+
+   it("a lower gen on the same instance is a rollback: adopted whole, countsRgen reset (RDR-05)", async () => {
+      s.gen = 9
+      s.rgen = 9
+      await boot()
+      state.applyCounts("mark", 20, { 0: 0 }, {})
+      s.gen = 3
+      s.rgen = 2
+      await expect(state.refresh()).resolves.toBe("replaced")
+      expect([state.db.gen, state.countsRgen(), state.db.feeds[0].unread]).toEqual([3, 2, 3])
+   })
+
+   it("an rgen or fetched_at move at the same gen updates in place: counts, saved and health", async () => {
+      await boot()
+      const old = state.db
+      s.markRead([0], true)
+      s.setSaved(2, true)
+      s.feeds.set(0, { ...s.feeds.get(0)!, ferr: "boom", fail_streak: 2, title: "ignored until the next gen" })
+      await expect(state.refresh()).resolves.toBe("inplace")
+      expect(state.db).toBe(old)
+      expect(state.db.feeds[0]).toMatchObject({ unread: 2, ferr: "boom", fail_streak: 2, title: "Feed 0" })
+      expect(state.db.saved).toEqual([3, 2])
+      expect(state.countsRgen()).toBe(s.rgen)
+   })
+
+   it("in place below countsRgen still applies health and fetched_at, but not counts or saved", async () => {
+      await boot()
+      state.applyCounts("mark", 99, { 0: 42 }, {})
+      s.markRead([0], true)
+      s.setSaved(2, true)
+      s.fetchedAt++
+      s.feeds.set(0, { ...s.feeds.get(0)!, ferr: "x" })
+      await expect(state.refresh()).resolves.toBe("inplace")
+      expect(state.db.feeds[0]).toMatchObject({ unread: 42, ferr: "x" })
+      expect(state.db.saved).toEqual([3])
+      expect(state.db.fetched_at).toBe(s.fetchedAt)
+      expect(state.countsRgen()).toBe(99)
+   })
+})
+
+describe("counts and saved", () => {
+   it("a state applies at rgen ≥ countsRgen, a mark response only at rgen > countsRgen", async () => {
+      await boot()
+      const h = state.countsRgen()
+      expect(state.applyCounts("mark", h, { 0: 1 }, {})).toBe(false)
+      expect(state.applyCounts("state", h, { 0: 2 }, {})).toBe(true)
+      expect(state.db.feeds[0].unread).toBe(2)
+      expect(state.applyCounts("mark", h + 1, { 0: 3 }, { apple: 0 })).toBe(true)
+      expect([state.db.feeds[0].unread, state.db.watch.apple.unread, state.countsRgen()]).toEqual([3, 0, h + 1])
+      expect(state.applyCounts("state", h, { 0: 9 }, {})).toBe(false)
+   })
+
+   it("a saved ack lands at once, raises countsRgen, and an older state cannot drop the star", async () => {
+      await boot()
+      const rev = model.stateRev()
+      state.applySavedOp(4, true, 50)
+      state.applySavedOp(4, true, 50)
+      expect(state.db.saved).toEqual([3, 4])
+      expect(model.stateRev()).toBe(rev + 2)
+      s.commit([{ f: 1 }])
+      await state.refresh()
+      expect(state.db.saved).toEqual([3, 4])
+      state.applySavedOp(3, false, 51)
+      expect(state.db.saved).toEqual([4])
+   })
+})
+
+describe("the request wrappers", () => {
+   it("spell every request canonically, i last", async () => {
+      await boot()
+      await state.listPage({ lane: "t:news", unread: true, cursor: { before: 5 } })
+      await state.listPage({ lane: "all", unread: false, cursor: { at: 3 }, limit: 1 })
+      await state.listPage({ lane: "w:apple", unread: false, cursor: { after: 0 } })
+      await state.listSaved()
+      await state.search("story 2", null, { signal: new AbortController().signal })
+      expect(urls()).toEqual([
+         "/api/list?lane=t%3Anews&unread=1&before=5&i=inst-1",
+         "/api/list?lane=all&unread=0&at=3&limit=1&i=inst-1",
+         "/api/list?lane=w%3Aapple&unread=0&after=0&i=inst-1",
+         "/api/list?lane=saved&i=inst-1",
+         "/api/list?lane=search&q=story%202&i=inst-1",
+      ])
+   })
+
+   it("a 412 rejects with InstanceChangedError and asks for a refresh", async () => {
+      await boot()
+      const want = vi.fn()
+      state.onRefreshWanted(want)
+      s.reimport()
+      await expect(state.listPage(FIRST_UNREAD)).rejects.toBeInstanceOf(state.InstanceChangedError)
+      await expect(state.loadArticle(0)).rejects.toBeInstanceOf(state.InstanceChangedError)
+      expect(want).toHaveBeenCalledTimes(2)
+   })
+
+   it("a 410 rejects with GoneError carrying the id; a 404 stays an http error", async () => {
+      await boot()
+      s.delete([0])
+      const e = await state.loadArticle(0).catch((x: unknown) => x)
+      expect(e).toBeInstanceOf(state.GoneError)
+      expect((e as InstanceType<typeof state.GoneError>).id).toBe(0)
+      await expect(state.loadArticle(8)).rejects.toMatchObject({ kind: "http", status: 404 })
+   })
+
+   it("a page, saved or search answer naming a gen above ours asks for a refresh", async () => {
+      await boot()
+      const want = vi.fn()
+      state.onRefreshWanted(want)
+      await state.listPage(FIRST_UNREAD)
+      expect(want).not.toHaveBeenCalled()
+      s.commit([{ f: 0 }])
+      await state.listPage(FIRST_UNREAD)
+      await state.listSaved()
+      await state.search("story", null, { signal: new AbortController().signal })
+      expect(want).toHaveBeenCalledTimes(3)
+   })
+
+   it("keeps 32 parsed articles; prefetch warms them; an instance change clears them", async () => {
+      await boot()
+      state.prefetchArticles([0, 1])
+      await vi.waitFor(() => expect(s.requests).toHaveLength(2))
+      await state.loadArticle(0)
+      await state.loadArticle(1)
+      expect(s.requests).toHaveLength(2)
+      s.reimport()
+      await state.refresh()
+      await state.loadArticle(0)
+      expect(s.requests.at(-1)?.url).toBe("/api/article/0?i=inst-2")
+   })
+
+   it("times a wrapped request against the caller's deadline", async () => {
+      await boot()
+      vi.useFakeTimers()
+      s.failNext(/list/, { hang: true })
+      const p = state.listPage(FIRST_UNREAD, { deadline: Date.now() + 1_000 }).catch((x: unknown) => x)
+      await vi.advanceTimersByTimeAsync(1_000)
+      expect(await p).toMatchObject({ kind: "timeout" })
+   })
+
+   it("bounds a load that joins a slot already in flight by the caller's own deadline", async () => {
+      await boot()
+      vi.useFakeTimers()
+      s.failNext(/article\/0\?/, { hang: true })
+      state.prefetchArticles([0]) // armed with the full API_TIMEOUT_MS
+      await vi.advanceTimersByTimeAsync(20_000)
+      let settled = false
+      const p = state
+         .loadArticle(0, { deadline: Date.now() + 1_000 })
+         .catch((x: unknown) => x)
+         .finally(() => (settled = true))
+      await vi.advanceTimersByTimeAsync(999)
+      expect(settled).toBe(false)
+      await vi.advanceTimersByTimeAsync(1)
+      expect(settled).toBe(true)
+      expect(await p).toMatchObject({ kind: "timeout" })
+      await expect(state.loadArticle(0, { deadline: Date.now() })).rejects.toMatchObject({ kind: "timeout" })
+      expect(s.requests).toHaveLength(1) // both joined the prefetch's request
+   })
+})

@@ -1,17 +1,17 @@
-// search.ts — the pure half of title search: the fold, the highlight spans and
-// the short-query rule. A LEAF (RDR-29): it imports nothing but the format
-// constants, so the fake server, the vectors tests, the list and the picker
-// import it without the data layer. The static bloom/shard engine lives in
-// search-static.ts until step 5j.2 deletes it.
-import { SEARCH_GRAM } from "./format.legacy"
+// search.ts — the pure half of title search: the fold, the 3-letter rule, the
+// highlight spans and the truncation note. A LEAF (RDR-29): it imports nothing
+// but the generated format constants, so the fake server, the vectors tests, the
+// list and the picker import it without the data layer. The static bloom/shard
+// engine lives in search-static.ts until step 5j.2 deletes it.
+import { SEARCH_CAP, SEARCH_MIN_RUNES } from "./format.gen"
 
-// fold mirrors the backend's foldSearchText (db_meta.go) byte-for-byte —
-// the parity is enforced by the e2e contract test. Whole-string passes (a
-// shard parse folds 5k titles, so per-rune regex calls add up): NFD before
-// lowercasing neutralizes the Go-simple vs JS-full case-mapping divergences
-// (İ, ẞ); ς→σ patches JS's only other context-sensitive mapping, the final
-// sigma toLowerCase produces; everything that isn't a letter or number
-// separates words, single-space joined.
+// fold mirrors the engine's Fold (backend/engine/fold.go) byte for byte:
+// fold.vectors.test.ts checks it against the table the Go side checks too. The
+// FTS index stores the server's fold and the highlight runs over this one, so
+// the two must agree (spec §4.3). NFD before lowercasing neutralizes the
+// Go-simple vs JS-full case-mapping divergences (İ, ẞ); ς→σ patches JS's only
+// other context-sensitive mapping, the final sigma toLowerCase produces;
+// everything that isn't a letter or number separates words, single-space joined.
 const SEP = /[^\p{L}\p{N}]+/u
 const MARKS = /\p{Mn}+/gu
 // The per-CHARACTER half of the fold, shared with foldTrace below. Both passes
@@ -106,20 +106,44 @@ export function queryWords(query: string): string[] {
    return wordsMemo.words
 }
 
-// The RAW-string ranges a search row should <mark> for `query` — every
-// occurrence of every query word, merged where they overlap so a stretch gets
-// one mark rather than nested ones. Empty when the query is empty, when nothing
-// matches, or when the fold mapping could not be verified (above).
+// isLong is the 3-letter rule (spec §4.3) on one folded word, in CODE POINTS:
+// the unit FTS5's prefix='3' and engine.BuildMatch count, never bytes or UTF-16
+// units. It decides whether a query is sent at all (shortQuery) and whether its
+// last word matches as a prefix (matchSpans), as BuildMatch decides its `*`.
+// Exported for the fake server (5a.2a), so the rule has one home on the client.
+export function isLong(word: string): boolean {
+   return [...word].length >= SEARCH_MIN_RUNES
+}
+
+// The RAW-string ranges a search row should <mark> for `query`, by the server's
+// own match rule (spec §4.3, §5.3): every query word but the last, and a last
+// word under SEARCH_MIN_RUNES code points, matches a WHOLE folded word; a last
+// word of SEARCH_MIN_RUNES or more matches a word PREFIX. A match never starts
+// inside a word. Every occurrence is marked, merged where they overlap so a
+// stretch gets one mark rather than nested ones. Empty when the query is empty,
+// when nothing matches, or when the fold mapping could not be verified (above).
 export function matchSpans(title: string, query: string): Array<[number, number]> {
    if (!title || !query) return []
    const words = queryWords(query)
    if (words.length === 0) return []
    const tr = foldTrace(title)
    if (!tr) return []
+   const lastIndex = words.length - 1
+   const lastIsPrefix = isLong(words[lastIndex])
    const hits: Array<[number, number]> = []
-   for (const w of words)
-      for (let at = tr.folded.indexOf(w); at !== -1; at = tr.folded.indexOf(w, at + 1))
-         hits.push([tr.from[at], tr.to[at + w.length - 1]])
+   // fold() joins words with ONE space, so a title word starts at 0 and one past
+   // every space.
+   for (let at = 0; at < tr.folded.length; ) {
+      const space = tr.folded.indexOf(" ", at)
+      const end = space === -1 ? tr.folded.length : space
+      const word = tr.folded.slice(at, end)
+      for (let i = 0; i < words.length; i++) {
+         const w = words[i]
+         if (word === w || (i === lastIndex && lastIsPrefix && word.startsWith(w)))
+            hits.push([tr.from[at], tr.to[at + w.length - 1]])
+      }
+      at = end + 1
+   }
    hits.sort((a, b) => a[0] - b[0] || a[1] - b[1])
    const merged: Array<[number, number]> = []
    for (const [s, e] of hits) {
@@ -130,9 +154,17 @@ export function matchSpans(title: string, query: string): Array<[number, number]
    return merged
 }
 
-// shortQuery reports whether q has no word long enough to feed the blooms —
-// such a query can't prune shards, so search() scans only the latest tail
-// (the UI shows a hint instead of silently downloading the whole archive).
+// shortQuery reports whether q has no word of SEARCH_MIN_RUNES code points. The
+// server refuses such a query with a 400, so the reader sends nothing and the
+// search bar says "Type at least 3 letters" instead (spec §4.3, §5.3).
 export function shortQuery(q: string): boolean {
-   return !queryWords(q).some((w) => [...w].length >= SEARCH_GRAM)
+   return !queryWords(q).some(isLong)
+}
+
+// The search bar's note for a truncated result (spec §5.3, RDR-21), passed the
+// generated SEARCH_RANK_WINDOW. 0 ranks every match exactly; N > 0 ranks only
+// the newest N matches (D65, pending), and then the note must say so.
+export function truncationNote(rankWindow: number): string {
+   const among = rankWindow > 0 ? ` among the newest ${rankWindow.toLocaleString("en")}` : ""
+   return `Showing the ${SEARCH_CAP} best matches${among} — refine to narrow`
 }

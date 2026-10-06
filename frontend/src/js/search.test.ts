@@ -18,7 +18,7 @@ describe("search.ts is a leaf (RDR-29)", () => {
       const specs = [...src.matchAll(/\bfrom\s+["'`]([^"'`]+)["'`]|\bimport\s*\(?\s*["'`]([^"'`]+)["'`]/g)].map(
          (m) => m[1] ?? m[2],
       )
-      expect(specs).toEqual(["./format.legacy"])
+      expect(specs).toEqual(["./format.gen"])
    })
 })
 
@@ -74,12 +74,40 @@ describe("matchSpans", () => {
       expect(marked("𝐀lpha 😀 beta", "beta")).toEqual(["beta"])
    })
 
-   it("matches inside a word, not just at its start (the scan's own substring rule)", () => {
-      expect(marked("Unclimatic weather", "climat")).toEqual(["climat"])
+   // The server's match rule (spec §4.3, §5.3): every query word but the last,
+   // and a last word under SEARCH_MIN_RUNES code points, matches a WHOLE folded
+   // word; a last word of SEARCH_MIN_RUNES or more matches a word PREFIX.
+   it("never matches inside a word: a match starts a word", () => {
+      expect(marked("Unclimatic weather", "climat")).toEqual([])
+      expect(marked("urban bandana", "ban")).toEqual(["ban"])
+   })
+
+   it("matches a query word other than the last only as a whole word", () => {
+      expect(marked("Climates and climate talks", "climate talks")).toEqual(["climate", "talks"])
+      expect(marked("Berliner talks", "berl talks")).toEqual(["talks"])
+   })
+
+   it("matches a last word of 3+ code points as a word prefix", () => {
+      expect(marked("Berlin Berliner berlin", "berl")).toEqual(["Berl", "Berl", "berl"])
+   })
+
+   it("matches a last word under 3 code points only as a whole word", () => {
+      expect(marked("of offer of", "of")).toEqual(["of", "of"])
+      expect(marked("日本語 日本", "日本")).toEqual(["日本"])
+   })
+
+   it("counts the last word's code points after the fold, never UTF-16 units", () => {
+      const ab = "\u{1D400}\u{1D401}" // 𝐀𝐁: 2 code points, 4 UTF-16 units
+      expect(marked(`${ab}\u{1D402} ${ab}`, ab)).toEqual([ab])
+      // "e\u0301e\u0301" (e and a combining acute, twice) is 4 code units and
+      // folds to "ee", 2 code points.
+      expect(marked("eel ee", "e\u0301e\u0301")).toEqual(["ee"])
+      expect(marked(`${ab}\u{1D402}\u{1D403}`, `${ab}\u{1D402}`)).toEqual([`${ab}\u{1D402}`])
    })
 
    it("merges overlapping matches instead of nesting them", () => {
-      expect(marked("banana", "ban ana")).toEqual(["banana"])
+      // "banana" matches whole and "ban" (the last word) as its prefix: one mark.
+      expect(marked("banana", "banana ban")).toEqual(["banana"])
    })
 
    it("returns nothing for an empty query, an empty title, or no match", () => {
@@ -101,7 +129,19 @@ describe("matchSpans", () => {
 })
 
 describe("shortQuery", () => {
-   it("is true only when no folded word reaches SEARCH_GRAM runes", () => {
+   it("counts the code points of the FOLDED word, never UTF-16 units or raw characters", () => {
+      const ab = "\u{1D400}\u{1D401}" // 2 code points, 4 UTF-16 units
+      expect(search.shortQuery(ab)).toBe(true)
+      expect(search.shortQuery(`${ab}\u{1D402}`)).toBe(false)
+      expect(search.shortQuery("e\u0301e\u0301")).toBe(true) // 4 code units, folds to "ee"
+      expect(search.shortQuery("e\u0301te\u0301")).toBe(false) // folds to "ete"
+      expect(search.shortQuery("a\u{1F600}b")).toBe(true) // the emoji separates: "a b"
+      // The predicate itself, on one folded word (exported for the fake server).
+      expect(search.isLong(ab)).toBe(false)
+      expect(search.isLong(`${ab}\u{1D402}`)).toBe(true)
+   })
+
+   it("is true only when no folded word reaches SEARCH_MIN_RUNES code points", () => {
       expect(search.shortQuery("ab")).toBe(true)
       expect(search.shortQuery("ab cd")).toBe(true)
       expect(search.shortQuery("abc")).toBe(false)
@@ -109,5 +149,20 @@ describe("shortQuery", () => {
       expect(search.shortQuery("日本")).toBe(true)
       expect(search.shortQuery("日本語")).toBe(false)
       expect(search.shortQuery("  ")).toBe(true)
+   })
+})
+
+// The search bar's note for a truncated result (RDR-21). It must be true under
+// either ranking while D65 is pending: a bounded ranking's 500 are the best of
+// the newest N matches only, and the note has to say so.
+describe("truncationNote", () => {
+   it("under exact ranking (window 0) claims the best matches overall", () => {
+      expect(search.truncationNote(0)).toBe("Showing the 500 best matches — refine to narrow")
+   })
+
+   it("under a bounded ranking names the window it ranked", () => {
+      expect(search.truncationNote(20_000)).toBe(
+         "Showing the 500 best matches among the newest 20,000 — refine to narrow",
+      )
    })
 })

@@ -1023,12 +1023,14 @@ describe("list", () => {
          expect(titleEl().textContent).toBe("Climate talks open in Berlin")
       })
 
-      it("marks every occurrence, and merges overlapping ones into a single mark", async () => {
-         await renderTitle("banana bandana", "ban ana")
-         // In "banana" the three matches (ban@0, ana@1, ana@3) chain into one
-         // stretch — nested <mark>s would be the alternative. In "bandana" the
-         // 'd' keeps them apart, so they stay two.
-         expect(marks()).toEqual(["banana", "ban", "ana"])
+      it("marks every whole-word or word-prefix occurrence, and merges overlapping ones into a single mark", async () => {
+         await renderTitle("banana bandana urban banana", "banana ban")
+         // "banana" matches as a whole word; "ban", the last word and 3 letters
+         // long, matches as a word PREFIX. In each "banana" the two overlap and
+         // chain into one mark (nested <mark>s would be the alternative),
+         // "bandana" takes the prefix alone, and "urban" takes nothing: a match
+         // never starts inside a word.
+         expect(marks()).toEqual(["banana", "ban", "banana"])
       })
 
       it("maps a fold-only match back onto the RAW characters (accents, case)", async () => {

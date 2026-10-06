@@ -1,7 +1,7 @@
 // core-types.ts — the request and window types the client core shares, in a
 // types-only leaf, so nav/window.ts (5b) builds and tests before the modules
-// nav wires into it exist (step-5 design §2.2, §6.1). 5a.2a adds `Page` and
-// `WindowDeps`, which name the generated wire types.
+// nav wires into it exist (step-5 design §2.2, §6.1).
+import type { IListAtWire, IListPageWire, ISetLaneWire } from "./format.gen"
 
 // Where an ordered-lane page is anchored (spec §4.2): a named anchor or an id.
 export type Anchor = "newest" | "oldest" | "first_unread" | number
@@ -15,6 +15,9 @@ export interface PageReq {
    cursor: Cursor
    limit?: 1 // only a ★ Saved row's card lookup sets it (RDR-14); pages use the server default (100)
 }
+
+// One ordered-lane page: at= answers IListAtWire, before=/after= IListPageWire (D56).
+export type Page = IListAtWire | IListPageWire
 
 // What a lane view is opened over (§6.1).
 export interface LaneSpec {
@@ -32,4 +35,18 @@ export interface Flag {
    read: boolean
    rgen: number
    prev?: Flag
+}
+
+// Everything nav/window.ts needs from modules it does not import (§6.1). Every
+// member is required: nav wires the real ones (5f.4); window tests wire the
+// fake server's typed entry points and a stub overlay, so 5b needs only 5a.1
+// and 5a.2a.
+export interface WindowDeps {
+   listPage(r: PageReq, o?: { deadline?: number }): Promise<Page> // state.listPage
+   listSaved(o?: { deadline?: number }): Promise<ISetLaneWire> // state.listSaved
+   search(q: string, scope: string | null, o: { signal: AbortSignal }): Promise<ISetLaneWire> // state.search
+   effectiveRead(card: { id: number; read: boolean }, pageRgen: number): boolean // readstate.effectiveRead
+   ownMarksAbove(id: number, since: number, inLane: (id: number, feed: number) => boolean): number // readstate
+   clock(): number // outbox.clock
+   feedTag(feed: number): string | undefined // data.db.feeds[feed]?.tag: the t: lane's feed test (PROPOSED 5b-c)
 }

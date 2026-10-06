@@ -1,0 +1,418 @@
+// state.ts — the resident /api/state, its adoption rules, the one count-apply
+// rule, boot, and the request wrappers every read goes through (spec §4.4,
+// §5.1; step-5 design §4). It fetches nothing at import (map-data §0.2), and
+// imports neither outbox nor readstate: they import it.
+import { apiGet, ApiError, keepsQueued, setInstance, type ApiResponse, type Query } from "./api"
+import { canonicalUrl } from "./api-url"
+import { cachedPromise, makeLRU, type LRU } from "./cache"
+import type { Page, PageReq } from "./core-types"
+import { API_VERSION, type IArticleWire, type ISetLaneWire, type IStateFeedWire, type IStateWire } from "./format.gen"
+import { INSTANCE_KEY } from "./keys"
+import * as model from "./model"
+import { batch } from "./signals"
+import { lsGet, lsSet } from "./storage"
+
+export type { Anchor, Cursor, Page, PageReq } from "./core-types"
+
+// A state feed stamped with its own id (data.ts:445's rule). New code imports
+// these explicitly; no ambient type is added (RDR-01).
+export type Feed = IStateFeedWire & { id: number }
+export interface State extends Omit<IStateWire, "feeds"> {
+   readonly feeds: Readonly<Record<number, Feed>>
+}
+
+export class TooNewError extends Error {
+   readonly v: number
+   constructor(v: number) {
+      super(`This reader is older than the server (API v${v}, supported v${API_VERSION}) — reload to update.`)
+      this.name = "TooNewError"
+      this.v = v
+   }
+}
+
+// A 410 (spec §3.5): the row existed and is gone.
+export class GoneError extends Error {
+   readonly id: number
+   constructor(id: number) {
+      super(`article ${id} is no longer stored`)
+      this.name = "GoneError"
+      this.id = id
+   }
+}
+
+// A 412: the request named a replaced instance. A refresh is already requested.
+export class InstanceChangedError extends Error {
+   constructor(what: string) {
+      super(`${what}: the server's instance changed`)
+      this.name = "InstanceChangedError"
+   }
+}
+
+// What the boot hash asks for (§4.4); nav.bootLanding(hash) builds it.
+export interface BootLanding {
+   list?: PageReq | { saved: true } | { search: string; scope: string | null }
+   listAfter?: Promise<unknown> // an at=first_unread list waits on outbox.drained(DRAIN_WAIT_MS)
+   article?: number
+}
+
+export type RefreshResult = "unchanged" | "inplace" | "replaced" | "instance"
+
+type Mutable = Omit<IStateWire, "feeds"> & { feeds: Record<number, Feed> }
+
+const ARTICLE_LRU = 32 // parsed articles in memory; the HTTP cache and the SW hold the rest (§16 Q14)
+
+const empty = (): Mutable => ({
+   v: API_VERSION,
+   instance: "",
+   gen: 0,
+   rgen: 0,
+   fetched_at: 0,
+   last_id: -1,
+   feeds: {},
+   saved: [],
+   watch: {},
+})
+
+let cur: Mutable = empty()
+// The resident state: EMPTY until init resolves. Replaced (a new object) on a
+// higher gen, a new instance or a rollback; updated in place otherwise (§4.2).
+export let db: State = cur
+// countsRgen: the rgen of the counts and `saved` held now. One high-water mark
+// orders states, mark responses and saved responses (RDR-05).
+let high = 0
+let etag: string | null = null
+// The boot memo: requests boot sent beside the state, by canonical URL,
+// consumed once by the first route (§4.4).
+const memo = new Map<string, Promise<unknown>>()
+let articles: LRU<Promise<IArticleWire>> = makeLRU(ARTICLE_LRU)
+const wanted = new Set<() => void>()
+
+export function instance(): string {
+   return cur.instance
+}
+
+export function countsRgen(): number {
+   return high
+}
+
+// ── Requests ──────────────────────────────────────────────────────────────────
+// The canonical pair order (D57): lane, unread, at|before|after, limit, q, scope.
+function pageQuery(r: PageReq): Query {
+   const q: Array<readonly [string, string | number]> = [
+      ["lane", r.lane],
+      ["unread", r.unread ? 1 : 0],
+   ]
+   const c = r.cursor
+   if ("at" in c) q.push(["at", c.at])
+   else if ("before" in c) q.push(["before", c.before])
+   else q.push(["after", c.after])
+   if (r.limit !== undefined) q.push(["limit", r.limit])
+   return q
+}
+
+const SAVED: Query = [["lane", "saved"]]
+
+function searchQuery(q: string, scope: string | null): Query {
+   return scope === null
+      ? [
+           ["lane", "search"],
+           ["q", q],
+        ]
+      : [
+           ["lane", "search"],
+           ["q", q],
+           ["scope", scope],
+        ]
+}
+
+// One GET, with a 412 normalized: a refresh is requested and the caller gets
+// InstanceChangedError. `i` undefined = the current instance.
+async function get<T>(
+   path: string,
+   query: Query,
+   i: string | undefined,
+   o: { deadline?: number; signal?: AbortSignal },
+): Promise<T> {
+   try {
+      return (await apiGet<T>(path, query, { i, deadline: o.deadline, signal: o.signal })).body as T
+   } catch (e) {
+      if (e instanceof ApiError && e.kind === "http" && e.status === 412) {
+         wantRefresh()
+         throw new InstanceChangedError(`GET ${path}`)
+      }
+      throw e
+   }
+}
+
+async function getArticle(id: number, i: string | undefined, o: { deadline?: number }): Promise<IArticleWire> {
+   try {
+      return await get<IArticleWire>(`/api/article/${id}`, [], i, o)
+   } catch (e) {
+      if (e instanceof ApiError && e.kind === "http" && e.status === 410) throw new GoneError(id)
+      throw e
+   }
+}
+
+// A memoized boot request for this URL, consumed once; else a fresh one.
+function memoized<T>(path: string, query: Query, make: () => Promise<T>): Promise<T> {
+   const key = canonicalUrl(path, query, cur.instance === "" ? null : cur.instance)
+   const hit = memo.get(key)
+   if (hit === undefined) return make()
+   memo.delete(key)
+   return hit as Promise<T>
+}
+
+// A page, saved or search answer naming a gen above ours: refresh (spec §4.4).
+function noteGen(gen: number): void {
+   if (cur.instance !== "" && gen > cur.gen) wantRefresh()
+}
+
+export async function listPage(r: PageReq, o: { deadline?: number } = {}): Promise<Page> {
+   const q = pageQuery(r)
+   const page = await memoized("/api/list", q, () => get<Page>("/api/list", q, undefined, o))
+   noteGen(page.gen)
+   return page
+}
+
+export async function listSaved(o: { deadline?: number } = {}): Promise<ISetLaneWire> {
+   const p = await memoized("/api/list", SAVED, () => get<ISetLaneWire>("/api/list", SAVED, undefined, o))
+   noteGen(p.gen)
+   return p
+}
+
+export async function search(q: string, scope: string | null, o: { signal: AbortSignal }): Promise<ISetLaneWire> {
+   const query = searchQuery(q, scope)
+   const p = await memoized("/api/list", query, () => get<ISetLaneWire>("/api/list", query, undefined, o))
+   noteGen(p.gen)
+   return p
+}
+
+// One caller's wait on a shared promise, bounded by its own deadline (D35): a
+// timeout when the deadline passes first, at once when it already has (a
+// promise that has already settled still wins). The shared promise runs on for
+// its other holders.
+function within<T>(p: Promise<T>, deadline: number, what: string): Promise<T> {
+   let timer: ReturnType<typeof setTimeout> | undefined
+   const budget = deadline - Date.now()
+   const late =
+      budget <= 0
+         ? Promise.reject(new ApiError("timeout", 0, `${what}: the deadline had passed`))
+         : new Promise<never>((_, reject) => {
+              timer = setTimeout(() => reject(new ApiError("timeout", 0, `${what}: timed out`)), budget)
+           })
+   return Promise.race([p, late]).finally(() => clearTimeout(timer))
+}
+
+// The article, from a 32-entry LRU of parsed articles (cleared on an instance
+// change: ids are per instance). The browser decodes Content-Encoding: gzip.
+// A slot already in flight was armed with its first caller's budget, the full
+// API_TIMEOUT_MS for a prefetch, so a caller with a deadline joins it bounded.
+export function loadArticle(id: number, o: { deadline?: number } = {}): Promise<IArticleWire> {
+   const path = `/api/article/${id}`
+   const p = cachedPromise(articles, id, () => memoized(path, [], () => getArticle(id, undefined, o)))
+   return o.deadline === undefined ? p : within(p, o.deadline, `GET ${path}`)
+}
+
+// Fire-and-forget warm of the article LRU (spec §5.2: bodies ~3 ahead).
+export function prefetchArticles(ids: readonly number[]): void {
+   for (const id of ids) loadArticle(id).catch(() => {})
+}
+
+// ── Change signals ────────────────────────────────────────────────────────────
+export function onRefreshWanted(cb: () => void): () => void {
+   wanted.add(cb)
+   return () => {
+      wanted.delete(cb)
+   }
+}
+
+// Ask refresh.ts for a poll: a gen above ours, or a 412 (here or the outbox's).
+export function wantRefresh(): void {
+   for (const cb of [...wanted]) cb()
+}
+
+// ── Counts ────────────────────────────────────────────────────────────────────
+// The one ordering rule (spec §4.4): a state applies when its rgen ≥
+// countsRgen, a mark response when its rgen > countsRgen.
+function applies(source: "state" | "mark", rgen: number): boolean {
+   return source === "state" ? rgen >= high : rgen > high
+}
+
+export function applyCounts(
+   source: "state" | "mark",
+   rgen: number,
+   unread: Readonly<Record<number, number>>,
+   watch: Readonly<Record<string, number>>,
+): boolean {
+   if (!applies(source, rgen)) return false
+   for (const [id, n] of Object.entries(unread)) {
+      const f = cur.feeds[Number(id)]
+      if (f !== undefined) f.unread = n
+   }
+   for (const [rule, n] of Object.entries(watch)) {
+      const w = cur.watch[rule]
+      if (w !== undefined) w.unread = n
+   }
+   high = rgen
+   model.stateRev.update((n) => n + 1)
+   return true
+}
+
+// A 2xx POST /api/saved: the op lands on db.saved at once and raises
+// countsRgen, so a state older than the write cannot drop the star (RDR-05).
+export function applySavedOp(id: number, saved: boolean, rgen: number): void {
+   const has = cur.saved.includes(id)
+   if (saved && !has) cur.saved = [...cur.saved, id]
+   else if (!saved && has) cur.saved = cur.saved.filter((x) => x !== id)
+   high = Math.max(high, rgen)
+   model.stateRev.update((n) => n + 1)
+}
+
+// ── Adoption (§4.2) ───────────────────────────────────────────────────────────
+function stamp(s: IStateWire): Mutable {
+   const feeds: Record<number, Feed> = {}
+   for (const [id, f] of Object.entries(s.feeds)) feeds[Number(id)] = { ...f, id: Number(id) }
+   return { ...s, feeds }
+}
+
+function replace(next: Mutable): void {
+   cur = next
+   db = next
+}
+
+const HEALTH = ["wm", "ferr", "last_ok", "fail_streak", "last_new", "cb", "ab"] as const
+
+function adopt(s: IStateWire, tag: string | null): RefreshResult {
+   etag = tag
+   const prev = cur
+   if (prev.instance === "" || s.instance !== prev.instance) {
+      // Boot, or an instance replacement: everything restarts from this state.
+      high = s.rgen
+      replace(stamp(s))
+      setInstance(s.instance)
+      lsSet(INSTANCE_KEY, s.instance)
+      if (prev.instance !== "") memo.clear()
+      articles = makeLRU(ARTICLE_LRU)
+      batch(() => {
+         model.instance.set(s.instance)
+         model.stateRev.update((n) => n + 1)
+      })
+      return "instance"
+   }
+   if (s.gen !== prev.gen) {
+      const next = stamp(s)
+      if (s.gen < prev.gen || applies("state", s.rgen)) high = s.rgen
+      else {
+         // A replacement older than counts we hold keeps the resident read
+         // state of every feed and rule both objects hold (spec §5.1).
+         for (const [id, f] of Object.entries(next.feeds)) {
+            const old = prev.feeds[Number(id)]
+            if (old !== undefined) f.unread = old.unread
+         }
+         for (const [rule, w] of Object.entries(next.watch)) {
+            const old = prev.watch[rule]
+            if (old !== undefined) w.unread = old.unread
+         }
+         next.saved = [...prev.saved]
+      }
+      replace(next)
+      model.stateRev.update((n) => n + 1)
+      return "replaced"
+   }
+   if (s.rgen === prev.rgen && s.fetched_at === prev.fetched_at) return "unchanged"
+   if (applies("state", s.rgen)) {
+      for (const [id, f] of Object.entries(prev.feeds)) {
+         const inc = s.feeds[Number(id)]
+         if (inc !== undefined) f.unread = inc.unread
+      }
+      for (const [rule, w] of Object.entries(prev.watch)) {
+         const inc = s.watch[rule]
+         if (inc !== undefined) w.unread = inc.unread
+      }
+      prev.saved = [...s.saved]
+      high = s.rgen
+   }
+   prev.rgen = s.rgen
+   prev.fetched_at = s.fetched_at
+   for (const [id, f] of Object.entries(prev.feeds)) {
+      const inc = s.feeds[Number(id)]
+      if (inc === undefined) continue
+      const live = f as unknown as Record<string, unknown>
+      for (const k of HEALTH) live[k] = inc[k]
+   }
+   model.stateRev.update((n) => n + 1)
+   return "inplace"
+}
+
+// One conditional poll (spec §4.4). A 304 is "unchanged".
+export async function refresh(o: { deadline?: number } = {}): Promise<RefreshResult> {
+   const r = await apiGet<IStateWire>("/api/state", [], {
+      i: null,
+      ifNoneMatch: etag ?? undefined,
+      deadline: o.deadline,
+   })
+   if (r.body === null) return "unchanged"
+   if (r.body.v > API_VERSION) throw new TooNewError(r.body.v)
+   return adopt(r.body, r.etag)
+}
+
+// ── Boot (§4.4) ───────────────────────────────────────────────────────────────
+// A definitive rejection stays memoized (the first route consumes it without
+// asking again): a 410, or an http status the outbox's rule would drop (404,
+// 400). Everything else is refetched (RDR-04): a transport failure, a session
+// error, a 412, and a 408/409/429/5xx, which is transient by the same rule.
+const isAnswer = (e: unknown): boolean =>
+   e instanceof GoneError || (e instanceof ApiError && e.kind === "http" && !keepsQueued(e))
+
+function remember(path: string, query: Query, i: string, p: Promise<unknown>): void {
+   p.catch(() => {}) // an entry nobody consumes is not an unhandled rejection
+   memo.set(canonicalUrl(path, query, i), p)
+}
+
+export async function init(landing: BootLanding): Promise<void> {
+   const persisted = lsGet(INSTANCE_KEY)
+   // No extra header or option: this request matches the shell's preload.
+   const statePromise: Promise<ApiResponse<IStateWire>> = apiGet<IStateWire>("/api/state", [], { i: null })
+   if (persisted !== "") {
+      const l = landing.list
+      if (l !== undefined) {
+         if ("saved" in l) remember("/api/list", SAVED, persisted, get("/api/list", SAVED, persisted, {}))
+         else if ("search" in l) {
+            const q = searchQuery(l.search, l.scope)
+            remember("/api/list", q, persisted, get("/api/list", q, persisted, {}))
+         } else {
+            const q = pageQuery(l)
+            const send = (): Promise<Page> => get<Page>("/api/list", q, persisted, {})
+            const after = landing.listAfter
+            remember("/api/list", q, persisted, after === undefined ? send() : after.then(send, send))
+         }
+      }
+      if (landing.article !== undefined)
+         remember(`/api/article/${landing.article}`, [], persisted, getArticle(landing.article, persisted, {}))
+   }
+   let r: ApiResponse<IStateWire>
+   try {
+      r = await statePromise
+   } catch (e) {
+      memo.clear()
+      throw e
+   }
+   const s = r.body as IStateWire
+   if (s.v > API_VERSION) {
+      memo.clear()
+      throw new TooNewError(s.v)
+   }
+   // Requests naming another instance answer 412 (spec §5.1): drop them.
+   if (s.instance !== persisted) memo.clear()
+   adopt(s, r.etag)
+   const entries = [...memo]
+   const results = await Promise.allSettled(entries.map(([, p]) => p))
+   results.forEach((res, k) => {
+      if (res.status === "rejected" && !isAnswer(res.reason)) memo.delete(entries[k][0])
+   })
+}
+
+// The first route ran: whatever it did not consume is stale now.
+export function bootDone(): void {
+   memo.clear()
+}

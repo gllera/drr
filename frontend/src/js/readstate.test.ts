@@ -1,0 +1,377 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { FakeServer, type NewArticle } from "./testkit/fake-server"
+
+let s: FakeServer
+let state: typeof import("./state")
+let outbox: typeof import("./outbox")
+let rs: typeof import("./readstate")
+let model: typeof import("./model")
+let stop: () => void = () => {}
+
+// Feeds 0 (tag "news") and 1 (tag "news"), feed 2 untagged; ids 0..9, feed
+// id % 2; 5 and 7 read; 2 and 3 hit "apple".
+function fixture(): FakeServer {
+   const f = new FakeServer().feed(0, { tag: "news" }).feed(1, { tag: "news" }).feed(2).rule("apple")
+   const cards: NewArticle[] = []
+   for (let id = 0; id < 10; id++)
+      cards.push({ f: id % 2, read: id === 5 || id === 7, hits: id === 2 || id === 3 ? ["apple"] : [] })
+   f.commit(cards)
+   return f
+}
+
+const card = (id: number, read = s.articles.find((a) => a.id === id)?.read ?? false) => ({ id, f: id % 2, read })
+const eff = (id: number, cardRead: boolean, pageRgen: number) => rs.effectiveRead({ id, read: cardRead }, pageRgen)
+
+beforeEach(async () => {
+   vi.resetModules()
+   localStorage.clear()
+   s = fixture()
+   vi.stubGlobal("fetch", s.fetch)
+   state = await import("./state")
+   outbox = await import("./outbox")
+   rs = await import("./readstate")
+   model = await import("./model")
+})
+
+afterEach(() => {
+   stop()
+   stop = () => {}
+   vi.useRealTimers()
+   vi.restoreAllMocks()
+   vi.unstubAllGlobals()
+})
+
+async function boot(): Promise<void> {
+   stop = outbox.init()
+   await state.init({})
+   state.bootDone()
+   s.requests.length = 0
+}
+
+describe("the effective flag (spec §4.4)", () => {
+   it("a queued flag beats every page; an acknowledged one beats only pages older than its rgen", async () => {
+      await boot()
+      expect(eff(0, false, 1)).toBe(false)
+      const rev = model.readRev()
+      expect(rs.mark([card(0)], true)).toBe(1)
+      expect(model.readRev()).toBe(rev + 1)
+      expect(eff(0, false, 1_000_000)).toBe(true)
+      await outbox.flush()
+      const r = s.rgen
+      expect(eff(0, false, r - 1)).toBe(true)
+      expect(eff(0, false, r)).toBe(false)
+   })
+
+   it("records only cards whose effective flag differs", async () => {
+      await boot()
+      expect(rs.mark([card(5), card(7)], true)).toBe(0)
+      expect(outbox.pendingRead().size).toBe(0)
+      expect(rs.mark([card(5), card(6)], false)).toBe(1)
+      expect([...outbox.pendingRead().keys()]).toEqual([5])
+   })
+})
+
+describe("the four overlay transitions (§5.1)", () => {
+   it("record keeps the finite entry it replaced as prev; a re-record carries that prev over; a drop restores it", async () => {
+      await boot()
+      rs.mark([card(0)], true)
+      await outbox.flush()
+      const acked = s.rgen
+      rs.mark([card(0, true)], false)
+      rs.mark([card(0, false)], true)
+      rs.mark([card(0, true)], false)
+      s.failNext(/^POST \/api\/read\?/, { status: 400 })
+      await outbox.flush()
+      expect(eff(0, false, acked - 1)).toBe(true) // back to the acknowledged read flag
+      expect(eff(0, false, acked)).toBe(false)
+   })
+
+   it("a drop with nothing to restore deletes the entry", async () => {
+      await boot()
+      rs.mark([card(0)], true)
+      s.failNext(/^POST \/api\/read\?/, { status: 404 })
+      await outbox.flush()
+      expect(eff(0, false, 0)).toBe(false)
+   })
+
+   it("an ack lowers only the ids the outbox cleared: an id re-recorded in flight stays queued", async () => {
+      await boot()
+      rs.mark([card(0), card(2)], true)
+      const first = s.hold(/^POST \/api\/read\?/)
+      const done = outbox.flush()
+      await vi.waitFor(() => expect(s.requests).toHaveLength(1))
+      rs.mark([card(0, true)], false)
+      const seen: boolean[] = []
+      outbox.onSettled(() => seen.push(eff(0, true, 1_000_000))) // runs after readstate's own listener
+      const second = s.hold(/^POST \/api\/read\?/)
+      first.release()
+      await vi.waitFor(() => expect(s.requests).toHaveLength(2))
+      const r = s.rgen
+      expect(eff(2, false, r)).toBe(false) // acknowledged: a page at the ack's rgen is current
+      expect(eff(2, false, r - 1)).toBe(true)
+      expect(eff(0, true, r + 100)).toBe(false) // still queued: it beats every page
+      expect(seen[0]).toBe(false) // ... from the ack's own step, never lowered and repaired
+      second.release()
+      await done
+   })
+
+   it("a lane ack's changed ids read as read on any page older than the ack, resident or not", async () => {
+      await boot()
+      rs.markLane("all", 4, [], () => true)
+      await outbox.flush()
+      const r = s.rgen
+      for (const id of [0, 1, 2, 3, 4]) expect(eff(id, false, r - 1)).toBe(true)
+      expect(eff(6, false, r - 1)).toBe(false)
+      expect(eff(3, false, r)).toBe(false) // a page at the ack's rgen is the truth
+   })
+})
+
+describe("boot seeding (§4.3)", () => {
+   const queued = (i: string) => JSON.stringify({ i, read: { "1": [true, 1, false] }, saved: [], lane: [] })
+
+   it("does not seed from a queue persisted under another instance", async () => {
+      localStorage.setItem("drr-outbox", queued("old"))
+      const want = vi.fn()
+      state.onRefreshWanted(want)
+      const held = s.hold(/^POST /)
+      stop = outbox.init()
+      await state.init({})
+      expect(eff(1, false, 0)).toBe(false)
+      expect(rs.feedUnread(1)).toBe(3)
+      expect(want).not.toHaveBeenCalled() // nothing was followed before the install
+      held.release()
+   })
+
+   it("seeds from a queue persisted under this instance", async () => {
+      localStorage.setItem("drr-outbox", queued("inst-1"))
+      const held = s.hold(/^POST /)
+      stop = outbox.init()
+      await state.init({})
+      expect(eff(1, false, 1_000)).toBe(true)
+      expect(rs.feedUnread(1)).toBe(2)
+      held.release()
+   })
+
+   it("an instance change clears the overlay and the lane acks", async () => {
+      await boot()
+      rs.mark([card(0)], true)
+      rs.markLane("all", 2, [], () => true)
+      await outbox.flush()
+      s.reimport()
+      await state.refresh()
+      expect(eff(0, false, 0)).toBe(false)
+      expect(eff(1, false, 0)).toBe(false)
+   })
+
+   it("an undo after an instance change records nothing: the op's ids name other articles now", async () => {
+      await boot()
+      const h = rs.markLane("all", 4, [], () => true)
+      await outbox.flush()
+      s.reimport()
+      await state.refresh()
+      h.undo()
+      expect(outbox.pendingRead().size).toBe(0)
+      expect(localStorage.getItem("drr-outbox")).toBeNull()
+   })
+})
+
+describe("badges (spec §4.4, §5.1)", () => {
+   it("feed = applied count ± the queued entries; read-then-unread nets zero; unknown feeds count nothing", async () => {
+      await boot()
+      expect([rs.feedUnread(0), rs.feedUnread(1), rs.feedUnread(2)]).toEqual([5, 3, 0])
+      rs.mark([card(0), card(2)], true)
+      rs.mark([card(5)], false)
+      expect([rs.feedUnread(0), rs.feedUnread(1)]).toEqual([3, 4])
+      rs.mark([card(2, true)], false)
+      expect(rs.feedUnread(0)).toBe(4)
+      outbox.recordRead([{ id: 9, feed: -1, wasRead: false }], true)
+      expect(rs.feedUnread(1)).toBe(4)
+      expect([rs.tagUnread("news"), rs.tagUnread("none"), rs.allUnread()]).toEqual([8, 0, 8])
+   })
+
+   it("an ack moves a mark from the queue's share into the applied count: the badge holds", async () => {
+      await boot()
+      rs.mark([card(0)], true)
+      expect(rs.feedUnread(0)).toBe(4)
+      await outbox.flush()
+      expect(rs.feedUnread(0)).toBe(4)
+   })
+
+   it("the watch badge is applied counts only: it moves with the mark response, not the queue", async () => {
+      await boot()
+      rs.mark([card(2)], true)
+      expect(rs.watchUnread("apple")).toBe(2)
+      await outbox.flush()
+      expect(rs.watchUnread("apple")).toBe(1)
+      expect(rs.watchUnread("nothing")).toBe(0)
+   })
+
+   it("an unsettled lane op keeps the badge share of the entries it covered (no jump up), then its response rules", async () => {
+      await boot()
+      rs.mark([card(0)], true)
+      expect(rs.feedUnread(0)).toBe(4)
+      const held = s.hold(/^POST \/api\/read\/lane/)
+      rs.markLane("f:0", 9, [card(0, true), card(2), card(4)], (_id, f) => f === 0)
+      expect(outbox.pendingRead().size).toBe(0)
+      expect(rs.feedUnread(0)).toBe(4)
+      const done = outbox.flush()
+      await vi.waitFor(() => expect(s.requests).toHaveLength(1))
+      expect(rs.feedUnread(0)).toBe(4)
+      held.release()
+      await done
+      expect(rs.feedUnread(0)).toBe(0)
+   })
+})
+
+describe("mark all read and its undo (§5.3, D32)", () => {
+   it("flips the resident cards ≤ upto at once and keeps them on screen as read", async () => {
+      await boot()
+      const h = rs.markLane("f:0", 6, [card(8), card(6), card(4), card(2)], (_id, f) => f === 0)
+      expect(h.flipped).toBe(3)
+      expect([2, 4, 6, 8].map((id) => eff(id, false, 0))).toEqual([true, true, true, false])
+   })
+
+   it("a mark made while the op is in flight survives its ack", async () => {
+      await boot()
+      const held = s.hold(/^POST \/api\/read\/lane/)
+      rs.markLane("f:0", 9, [card(0), card(2)], (_id, f) => f === 0)
+      const done = outbox.flush()
+      await vi.waitFor(() => expect(s.requests).toHaveLength(1))
+      rs.mark([card(2, true)], false)
+      const seen: boolean[] = []
+      outbox.onSettled(() => seen.push(eff(2, true, 1_000_000))) // runs after readstate's own listener
+      held.release()
+      await done
+      expect(seen[0]).toBe(false)
+   })
+
+   it("1. not yet sent: undo cancels the op and restores the cards and the covered marks", async () => {
+      await boot()
+      rs.mark([card(5)], false)
+      const h = rs.markLane("all", 9, [card(4), card(5, false)], () => true)
+      expect(eff(5, false, 0)).toBe(true)
+      h.undo()
+      expect(eff(4, false, 0)).toBe(false)
+      expect(eff(5, true, 0)).toBe(false) // the queued "mark unread" is back
+      expect(outbox.pendingLaneRecords()).toHaveLength(0)
+      expect([...outbox.pendingRead()]).toEqual([[5, { read: false, feed: 1, wasRead: true }]])
+   })
+
+   it("turns a covered queued mark read too, resident or not, and a 412 drop falls back past it", async () => {
+      await boot()
+      rs.mark([card(0)], true)
+      await outbox.flush()
+      const r1 = s.rgen
+      rs.mark([card(0, true)], false) // queued unread over an acknowledged read
+      rs.mark([card(5)], false) // X = 5, not resident below
+      rs.markLane("all", 9, [], () => true)
+      expect([eff(0, true, r1 + 5), eff(5, true, r1 + 5)]).toEqual([true, true])
+      s.failNext(/^POST \/api\/read\/lane/, { status: 412 })
+      const seen: boolean[] = []
+      outbox.onDropped(() => seen.push(eff(0, true, r1 + 5))) // runs after readstate's own listener
+      await outbox.flush()
+      expect(seen).toEqual([true]) // the drop's own step lands on the acknowledged read
+      expect(eff(0, true, r1 + 5)).toBe(true) // back to the acknowledged read, not the dead queued unread
+      expect(eff(0, false, r1 - 1)).toBe(true)
+   })
+
+   it("2. settled: Y marked read before the op stays read after the undo", async () => {
+      await boot()
+      rs.mark([card(2)], true) // Y = 2, queued
+      const h = rs.markLane("f:0", 9, [card(0), card(2, true), card(4)], (_id, f) => f === 0)
+      await outbox.flush()
+      expect(s.articles.filter((a) => a.f === 0).every((a) => a.read)).toBe(true)
+      h.undo()
+      const unread = [...outbox.pendingRead()].filter(([, e]) => !e.read).map(([id]) => id)
+      expect(unread).toEqual([0, 4, 6, 8])
+      await outbox.flush()
+      expect(s.articles.find((a) => a.id === 2)?.read).toBe(true)
+      expect(s.articles.find((a) => a.id === 4)?.read).toBe(false)
+      expect(eff(2, true, 0)).toBe(true)
+      expect(eff(4, true, 0)).toBe(false)
+   })
+
+   it("2. settled: X marked unread before the op is unread and re-queued after the undo", async () => {
+      await boot()
+      rs.mark([card(5)], false) // X = 5, read on the server, queued unread
+      const h = rs.markLane("f:1", 9, [card(5, false)], (_id, f) => f === 1)
+      await outbox.flush()
+      expect(s.articles.find((a) => a.id === 5)?.read).toBe(true)
+      h.undo()
+      expect(outbox.pendingRead().get(5)).toEqual({ read: false, feed: 1, wasRead: true })
+      await outbox.flush()
+      expect(s.articles.find((a) => a.id === 5)?.read).toBe(false)
+      expect(eff(5, true, 0)).toBe(false)
+   })
+
+   it("3. in flight: the undo applies once the response arrives; a dropped op needs none", async () => {
+      await boot()
+      const held = s.hold(/^POST \/api\/read\/lane/)
+      const h = rs.markLane("all", 3, [card(3), card(2)], () => true)
+      const done = outbox.flush()
+      await vi.waitFor(() => expect(s.requests).toHaveLength(1))
+      h.undo()
+      expect(outbox.pendingRead().size).toBe(0)
+      held.release()
+      await done
+      await vi.waitFor(() => expect(outbox.pendingRead().size).toBe(4))
+      expect([...outbox.pendingRead().keys()]).toEqual([0, 1, 2, 3])
+
+      s.failNext(/^POST \/api\/read\/lane/, { status: 400 })
+      const h2 = rs.markLane("all", 9, [card(6)], () => true)
+      outbox.recordRead([], true)
+      await outbox.flush()
+      expect(eff(6, false, 0)).toBe(false) // the drop restored the rendering
+      h2.undo()
+      expect(outbox.pendingLaneRecords()).toHaveLength(0)
+   })
+})
+
+describe("another tab's write (spec §5.4)", () => {
+   const otherTab = (read: Record<string, [boolean, number, boolean]>): void => {
+      localStorage.setItem("drr-outbox", JSON.stringify({ i: "inst-1", read, saved: [], lane: [] }))
+      window.dispatchEvent(new StorageEvent("storage", { key: "drr-outbox" }))
+   }
+
+   it("moves the badges and readRev; the overlay follows the queue and asks for the counts", async () => {
+      await boot()
+      const want = vi.fn()
+      state.onRefreshWanted(want)
+      rs.mark([card(0), card(6)], true)
+      expect(rs.feedUnread(0)).toBe(3)
+      const rev = model.readRev()
+      otherTab({ "2": [true, 0, false], "4": [true, 0, false], "6": [false, 0, false], "8": [true, 0, false] })
+      expect(model.readRev()).toBeGreaterThan(rev)
+      expect(rs.feedUnread(0)).toBe(2)
+      expect([eff(2, false, 1_000), eff(4, false, 1_000)]).toEqual([true, true]) // its marks join
+      expect(eff(6, true, 1_000)).toBe(false) // it re-marked 6 unread: the flag follows
+      expect(eff(0, false, 0)).toBe(false) // ours left the queue unseen here: it falls back as a drop does
+      expect(want).toHaveBeenCalledTimes(1) // and whoever sent it moved the counts: fetch them
+   })
+
+   it("a lane op whose record another tab's write removed lets its cards go, and its undo does nothing", async () => {
+      await boot()
+      const h = rs.markLane("f:0", 9, [card(0), card(2)], (_id, f) => f === 0)
+      expect(eff(0, false, 0)).toBe(true)
+      otherTab({})
+      expect(outbox.pendingLaneRecords()).toHaveLength(0)
+      expect(eff(0, false, 0)).toBe(false)
+      h.undo()
+      expect(outbox.pendingRead().size).toBe(0)
+   })
+})
+
+describe("the pills' own-mark subtraction (§6.5)", () => {
+   it("counts read marks above an id recorded after `since`, filtered by the lane", async () => {
+      await boot()
+      const since = outbox.clock()
+      rs.mark([card(6), card(8), card(3)], true)
+      expect(rs.mark([card(7)], false)).toBe(1) // an unread mark above both pivots: never subtracted
+      const feed0 = (_id: number, f: number) => f === 0
+      expect(rs.ownMarksAbove(4, since, () => true)).toBe(2)
+      expect(rs.ownMarksAbove(4, since, feed0)).toBe(2)
+      expect(rs.ownMarksAbove(2, since, feed0)).toBe(2)
+      expect(rs.ownMarksAbove(2, since, () => true)).toBe(3)
+      expect(rs.ownMarksAbove(4, outbox.clock(), () => true)).toBe(0)
+   })
+})
