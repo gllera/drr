@@ -108,7 +108,6 @@ type CLI struct {
 	Preview   PreviewCmd     `cmd:"" aliases:"p" help:"Preview processed feed articles in a browser."`
 	Serve     ServeCmd       `cmd:"" help:"Serve the admin API (and optionally the fetch loop) for the admin page."`
 	Mcp       McpCmd         `cmd:"" help:"Serve the drr MCP tool interface over stdio."`
-	Frontend  FrontendGroup  `cmd:"" aliases:"fe" help:"Manage the self-hosted reader frontend in the store root."`
 	Config    ConfigCmd      `cmd:"" aliases:"c" help:"Print resolved configuration."`
 	Inspect   InspectCmd     `cmd:"" aliases:"i" help:"Inspect pack consistency (validate idx<->data, debug chronIdx lookup)."`
 	GenTS     GenTSCmd       `cmd:"" name:"gen-ts" hidden:"" help:"Generate frontend/src/js/format.gen.ts from the Go data-contract declarations."`
@@ -237,7 +236,6 @@ func kongOptions(resolver kong.Resolver) []kong.Option {
 			"fetchBackoffMax": fmt.Sprintf("%dh", defaultFetchBackoffMax/time.Hour),
 			"notifyAfter":     fmt.Sprint(defaultNotifyAfter),
 			"cacheDir":        defaultCacheDir(),
-			"syncDir":         defaultSyncDir(),
 		},
 		kong.Name("drr"),
 		kong.Description("drr — an RSS reader with a server-read API."),

@@ -59,16 +59,7 @@ jobs:
       with:
         lint: "false"
     - run: make release-bins
-    # Bundle the built SPA as a flat tarball (entries are index.html, hashed
-    # assets — no leading dir) so `srr frontend update` can install it into a
-    # store root. Built with NO cdn-url (deliberately no DRR_CONFIG_INLINE here),
-    # so resolve-cdn-url.js falls back to "." — the shell fetches packs relative
-    # to its own index.html and is origin-portable: it renders from whatever
-    # store root it's installed into.
-    - run: make build-fe
-    - run: tar czf srrf.tar.gz -C dist/drrf .
     - uses: softprops/action-gh-release@v3
       with:
         files: |
           dist/drr-*
-          srrf.tar.gz

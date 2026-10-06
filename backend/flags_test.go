@@ -334,7 +334,7 @@ func TestCommandTree(t *testing.T) {
 		rootCmds[c.Name] = true
 	}
 	for _, want := range []string{"fetch", "art", "feed", "store", "asset",
-		"syndicate", "recipe", "watch", "preview", "serve", "mcp", "frontend",
+		"syndicate", "recipe", "watch", "preview", "serve", "mcp",
 		"config", "inspect", "version"} {
 		if !rootCmds[want] {
 			t.Errorf("top-level command %q missing", want)
@@ -343,6 +343,13 @@ func TestCommandTree(t *testing.T) {
 	for _, gone := range []string{"export", "import", "dedup", "compact"} {
 		if rootCmds[gone] {
 			t.Errorf("top-level command %q must have moved under store", gone)
+		}
+	}
+	// Removed outright: drr embeds its reader, so `frontend update` (and its
+	// `frontend` group) no longer exists.
+	for _, gone := range []string{"frontend"} {
+		if rootCmds[gone] {
+			t.Errorf("top-level command %q must not exist", gone)
 		}
 	}
 	store := findCmd(t, parser.Model.Node, "store")

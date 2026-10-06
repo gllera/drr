@@ -1,4 +1,4 @@
-.PHONY: verify verify-fe verify-be typecheck-fe check-coverage-test fuzz-be lint-fe format-check-fe format-fe test-fe build-fe smoke-fe dev-fe vet-be lint-be format-check-be format-be build-be test-be test-race-be test-contract test-browser test-stress test-e2e generate generate-check release release-bins clean design-fixture design design-shots
+.PHONY: verify verify-fe verify-be typecheck-fe check-coverage-test fuzz-be lint-fe format-check-fe format-fe test-fe build-fe smoke-fe embed-fe dev-fe vet-be lint-be format-check-be format-be build-be test-be test-race-be test-contract test-browser test-stress test-e2e generate generate-check release release-bins clean design-fixture design design-shots
 
 SHELL := /bin/bash -e
 
@@ -21,16 +21,17 @@ verify-be: vet-be format-check-be lint-be build-be test-be generate-check check-
 
 # frontend/src/js/format.gen.ts is generated from the backend's Go
 # data-contract declarations (drr gen-ts). generate rewrites it;
-# generate-check (in verify-be) fails when it is stale — it runs the binary
-# build-be just linked rather than `go run`, which would link a second one.
+# generate-check (in verify-be) fails when it is stale. Both run an UNTAGGED
+# `go run` (the stub shell), never the build-be binary: build-be embeds the
+# reader and so needs Node, and the generator must not (D18).
 # DRR_CONFIG_INLINE={} pins an empty config: the generator must not depend on —
 # or fail on — the host's ~/.config/drr/drr.yaml (e.g. a pre-scope secrets:
 # section).
 generate:
-	cd backend && DRR_CONFIG_INLINE='{}' go generate .
+	cd backend && DRR_CONFIG_INLINE='{}' go run . gen-ts
 
-generate-check: build-be
-	cd backend && DRR_CONFIG_INLINE='{}' ../dist/drr gen-ts --check
+generate-check:
+	cd backend && DRR_CONFIG_INLINE='{}' go run . gen-ts --check
 
 # End-to-end (writer<->reader contract). All layers run the real drr binary
 # ($DRR_BIN, built by build-be) and read its packs with the real frontend code.
@@ -71,15 +72,24 @@ typecheck-fe lint-fe format-check-fe format-fe test-fe smoke-fe dev-fe: frontend
 # The npm `build` script wipes ../dist/drrf before running Parcel — Parcel never
 # cleans, so every content-hash change used to leave its predecessor behind and
 # the dir grew without bound (129 frontend.*.js at the 2026-07-20 audit). That
-# matters because the whole dir SHIPS: release.yml tars it into srrf.tar.gz, so
-# the pile was deployed too. The wipe lives in package.json (scoped to
-# dist/drrf, NEVER dist/ — the release job runs `make release-bins` BEFORE
-# `make build-fe`, so wiping dist/ would delete the cross-compiled dist/drr-*
-# binaries it is about to attach) and runs once before both Parcel builds (the
-# reader, then the admin page — two builds so a multi-entry build doesn't hoist
-# shared chunks into the reader bundle).
+# matters because the whole dir SHIPS: embed-fe copies it into the binary, so
+# the pile would be embedded too. The wipe lives in package.json (scoped to
+# dist/drrf, NEVER dist/ — dist/ also holds the linked dist/drr and the
+# cross-compiled dist/drr-* binaries) and runs once before both Parcel builds
+# (the reader, then the admin page — two builds so a multi-entry build doesn't
+# hoist shared chunks into the reader bundle).
 build-fe: frontend/node_modules/.package-lock.json
 	cd frontend && npm run build
+
+# The embedded reader (spec §2.2): mirror dist/drrf, minus source maps, into the
+# git-ignored backend/webui/dist that `-tags webui` builds compile in. Untagged
+# builds (vet/test/race/lint/gen-ts) use the committed stub and need no Node.
+WEBUI_DIST := backend/webui/dist
+
+embed-fe: build-fe
+	rm -rf $(WEBUI_DIST)
+	mkdir -p $(WEBUI_DIST)
+	cd dist/drrf && find . -type f ! -name '*.map' -exec cp --parents {} ../../$(WEBUI_DIST)/ \;
 
 # The boot smoke reads the build output, so it must run after build-fe (the
 # order-only prereq holds even under parallel make).
@@ -202,24 +212,28 @@ check-coverage-test:
 dist:
 	@mkdir -p $@
 
-# build-be is a plain go build; serve embeds nothing.
-build-be: | dist
-	cd backend && go build -o ../dist/drr .
+# build-be links the real binary: the reader is embedded (-tags webui), and the
+# tagged test asserts the embed is the built bundle, not the stub.
+build-be: embed-fe | dist
+	cd backend && go build -tags webui -o ../dist/drr .
+	cd backend && go test -tags webui -count=1 -run '^TestEmbeddedShell$$' ./webui
 
 # release is the local, gated entry point. release-bins is the bare
-# cross-compile: release.yml runs it directly, since its `verify` job has
-# already passed verify-be on the same commit. It is a RECIPE, not a sibling
-# prerequisite, so `make -j release` cannot cross-compile before the gate passes.
+# cross-compile (it builds the frontend itself, through embed-fe, since every
+# binary embeds the reader): release.yml runs it directly, since its `verify`
+# job has already passed verify-be on the same commit. It is a RECIPE, not a
+# sibling prerequisite, so `make -j release` cannot cross-compile before the
+# gate passes.
 release: verify-be
 	@$(MAKE) --no-print-directory release-bins
 
-release-bins: | dist
+release-bins: embed-fe | dist
 	@echo "release version: $(VERSION)"
 	@cd backend; for p in $(PLATFORMS); do \
 	  os=$${p%/*}; arch=$${p#*/}; \
-	  CGO_ENABLED=0 GOOS=$$os GOARCH=$$arch go build -trimpath \
+	  CGO_ENABLED=0 GOOS=$$os GOARCH=$$arch go build -tags webui -trimpath \
 	    -ldflags "-s -w -X main.version=$(VERSION)" -o ../dist/drr-$$os-$$arch .; \
 	done
 
 clean:
-	rm -rf frontend/.parcel-cache dist
+	rm -rf frontend/.parcel-cache dist $(WEBUI_DIST)

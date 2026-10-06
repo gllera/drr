@@ -54,25 +54,29 @@ func seedFeed(t *testing.T, db *DB, ch *Feed) {
 	}
 }
 
-// serve is API-only: no admin bundle at "/", no HTTP MCP transport. The admin
-// page ships in the frontend bundle and MCP is stdio (`srr mcp`) only.
-func TestServeAPIOnly(t *testing.T) {
+// serve answers two route families behind the Host guard: the embedded
+// reader/admin shell at "/" (GET/HEAD only, so any other method is 405) and
+// the admin API under /api/. There is no HTTP MCP transport — MCP is stdio
+// (`drr mcp`) only — so /mcp is just a missing shell file.
+func TestServeRoutesShellAndAPI(t *testing.T) {
 	setupTestDB(t)
-	h := newMux()
-	for _, tc := range []struct{ method, path string }{
-		{http.MethodGet, "/"},
-		{http.MethodGet, "/index.html"},
-		{http.MethodGet, "/mcp"},
-		{http.MethodPost, "/mcp"},
-		{http.MethodDelete, "/mcp"},
+	h := newMuxFS(testShell)
+	for _, tc := range []struct {
+		method, path string
+		want         int
+	}{
+		{http.MethodGet, "/", http.StatusOK},
+		{http.MethodGet, "/index.html", http.StatusOK},
+		{http.MethodGet, "/mcp", http.StatusNotFound},
+		{http.MethodPost, "/mcp", http.StatusMethodNotAllowed},
+		{http.MethodDelete, "/mcp", http.StatusMethodNotAllowed},
+		{http.MethodGet, "/api/overview", http.StatusOK},
+		{http.MethodGet, "/api/nope", http.StatusNotFound},
 	} {
 		rec := doReq(t, h, tc.method, tc.path, "")
-		if rec.Code != http.StatusNotFound {
-			t.Errorf("%s %s = %d, want 404 (%s)", tc.method, tc.path, rec.Code, rec.Body)
+		if rec.Code != tc.want {
+			t.Errorf("%s %s = %d, want %d (%s)", tc.method, tc.path, rec.Code, tc.want, rec.Body)
 		}
-	}
-	if rec := doReq(t, h, http.MethodGet, "/api/overview", ""); rec.Code != http.StatusOK {
-		t.Errorf("GET /api/overview = %d, want 200 (%s)", rec.Code, rec.Body)
 	}
 }
 
@@ -306,9 +310,9 @@ func TestServeHostGuardRebindingDespiteSameOrigin(t *testing.T) {
 // GET or same-origin, nothing the Origin check refuses — the same shape as the
 // admin page's own calls. Fetch metadata tells them apart: the admin page and
 // the reader reach serve only through fetch(), whose destination is "empty",
-// and the one navigation serve answers is the admin page's Export download.
+// and the one navigation the API answers is the admin page's Export download.
 // A request carrying no Sec-Fetch-Dest at all (curl, MCP, an older browser)
-// keeps passing.
+// keeps passing. The rule guards /api/* alone: the shell is loaded as markup.
 func TestServeHostGuardFetchDestination(t *testing.T) {
 	setupTestDB(t)
 	for _, tc := range []struct {
@@ -321,7 +325,6 @@ func TestServeHostGuardFetchDestination(t *testing.T) {
 		{"GET", "/api/overview", "video", http.StatusForbidden},
 		{"GET", "/api/overview", "iframe", http.StatusForbidden},
 		{"GET", "/api/overview", "document", http.StatusForbidden},
-		{"GET", "/sync/phone", "image", http.StatusForbidden},
 		{"POST", "/api/feeds", "document", http.StatusForbidden}, // a form post
 		{"POST", "/api/feeds", "iframe", http.StatusForbidden},   // a form posted into a frame
 		{"GET", "/api/export", "image", http.StatusForbidden},
@@ -334,6 +337,15 @@ func TestServeHostGuardFetchDestination(t *testing.T) {
 		{"GET", "/api/export", "document", http.StatusOK},
 		{"GET", "/api/export?format=json", "document", http.StatusOK},
 		{"HEAD", "/api/export", "document", http.StatusOK},
+
+		// The rule is /api/*-only: the browser legitimately loads the shell
+		// as a document, its scripts and its images.
+		{"GET", "/index.html", "document", http.StatusOK},
+		{"GET", "/index.html", "script", http.StatusOK},
+		{"GET", "/index.html", "image", http.StatusOK},
+		{"GET", "/frontend.0123abcd.js", "document", http.StatusOK},
+		{"GET", "/frontend.0123abcd.js", "script", http.StatusOK},
+		{"GET", "/frontend.0123abcd.js", "image", http.StatusOK},
 	} {
 		req := httptest.NewRequest(tc.method, tc.target, nil)
 		req.Host = "localhost:8088"
@@ -345,7 +357,8 @@ func TestServeHostGuardFetchDestination(t *testing.T) {
 			req.Header.Set("Sec-Fetch-Dest", tc.dest)
 		}
 		rec := httptest.NewRecorder()
-		newMux().ServeHTTP(rec, req)
+		// testShell carries the shell rows' files (the stub has neither).
+		newMuxFS(testShell).ServeHTTP(rec, req)
 		if rec.Code != tc.want {
 			t.Errorf("%s %s with Sec-Fetch-Dest %q = %d, want %d (%s)", tc.method, tc.target, tc.dest, rec.Code, tc.want, rec.Body)
 		}
@@ -387,7 +400,6 @@ func TestServeHostGuardFetchMode(t *testing.T) {
 	}{
 		{"a ping", "POST", "/api/fetch?id=1", "empty", "no-cors", "text/ping", "PING", http.StatusForbidden},
 		{"a prefetch", "GET", "/api/overview", "empty", "no-cors", "", "", http.StatusForbidden},
-		{"a prefetch of the sync blob", "GET", "/sync/phone", "empty", "no-cors", "", "", http.StatusForbidden},
 
 		{"fetch()", "GET", "/api/overview", "empty", "cors", "", "", http.StatusOK},
 		{"fetch() same-origin mode", "GET", "/api/overview", "empty", "same-origin", "", "", http.StatusOK},
@@ -419,45 +431,59 @@ func TestServeHostGuardFetchMode(t *testing.T) {
 	}
 }
 
-// secHeaders (SEC3) stamps the static security headers on EVERY response —
-// wrapped outside hostGuard so even a 403 carries them.
+// The API header set (SEC3) is stamped on every /api/* response and on every
+// guard 403, whichever route the refused request named. The shell sets its own
+// per-file headers (TestShellHeaders).
 func TestServeSecHeaders(t *testing.T) {
 	setupTestDB(t)
-	h := newMux()
+	h := newMuxFS(testShell)
 	want := map[string]string{
 		"Content-Security-Policy": webUICSP,
 		"X-Content-Type-Options":  "nosniff",
 		"Referrer-Policy":         "no-referrer",
 		"X-Frame-Options":         "DENY",
 	}
-	check := func(name string, rec *httptest.ResponseRecorder) {
+	type status struct {
+		desc string
+		ok   func(int) bool
+	}
+	check := func(name string, rec *httptest.ResponseRecorder, code status) {
+		if !code.ok(rec.Code) {
+			t.Errorf("%s: precondition: status %d, want %s", name, rec.Code, code.desc)
+		}
 		for k, v := range want {
 			if got := rec.Header().Get(k); got != v {
 				t.Errorf("%s: %s = %q, want %q", name, k, got, v)
 			}
 		}
 	}
-	check("GET / (404 — serve is API-only)", doReq(t, h, "GET", "/", ""))
-	check("GET /api/overview (200)", doReq(t, h, "GET", "/api/overview", ""))
-	check("DELETE missing feed (4xx)", doReq(t, h, "DELETE", "/api/feeds/99999", ""))
+	is := func(want int) status { return status{fmt.Sprint(want), func(c int) bool { return c == want }} }
+	is4xx := status{"4xx", func(c int) bool { return c >= 400 && c < 500 }}
 
-	// hostGuard 403 — secHeaders is the outer wrapper, so a rejected request
-	// still carries the headers.
-	req := httptest.NewRequest("GET", "/", nil)
-	req.Host = "evil.example.com"
+	check("GET /api/overview (200)", doReq(t, h, "GET", "/api/overview", ""), is(http.StatusOK))
+	check("DELETE missing feed (4xx)", doReq(t, h, "DELETE", "/api/feeds/99999", ""), is4xx)
+
+	for _, target := range []string{"/api/overview", "/index.html"} {
+		req := httptest.NewRequest("GET", target, nil)
+		req.Host = "evil.example.com"
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		check("non-loopback Host "+target+" (403)", rec, is(http.StatusForbidden))
+	}
+
+	req := httptest.NewRequest("GET", "/api/overview", nil)
+	req.Host = "localhost"
+	req.Header.Set("Sec-Fetch-Dest", "image")
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
-	if rec.Code != http.StatusForbidden {
-		t.Fatalf("precondition: non-loopback Host = %d, want 403", rec.Code)
-	}
-	check("hostGuard 403", rec)
+	check("Sec-Fetch-Dest image /api/overview (403)", rec, is(http.StatusForbidden))
 }
 
 // The same-origin design has NO CORS layer — a negative test so nobody
 // re-introduces Access-Control-* (Candidate A's tax) without noticing.
 func TestServeNoCORSHeaders(t *testing.T) {
 	setupTestDB(t)
-	h := newMux()
+	h := newMuxFS(testShell)
 	for _, target := range []string{"/", "/api/overview"} {
 		rec := doReq(t, h, "GET", target, "")
 		for _, k := range []string{

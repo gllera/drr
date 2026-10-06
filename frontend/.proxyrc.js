@@ -9,11 +9,10 @@
 //    http://localhost:1234/ and Parcel serves the app's HTML directly. (Parcel
 //    reads req.originalUrl || req.url when routing, so both are set.)
 //
-// 2. Dev only: the admin page calls /api/* and the reader's sync /sync/* on its
-//    own origin; forward both to a local `drr serve` (default 127.0.0.1:8089,
-//    override with DRR_SERVE_ADDR). The Host header is rewritten to the
-//    loopback address so serve's hostGuard accepts it, exactly like the
-//    production reverse proxy.
+// 2. Dev only: the admin page calls /api/* on its own origin; forward it to a
+//    local `drr serve` (default 127.0.0.1:8089, override with DRR_SERVE_ADDR).
+//    The Host header is rewritten to the loopback address so serve's hostGuard
+//    accepts it, exactly like the production reverse proxy.
 //
 // Read ONLY by `parcel serve` (dev). `parcel build` ignores it, so production
 // output is unaffected.
@@ -38,7 +37,7 @@ const proxyHost = `localhost:${apiPort}`
 
 module.exports = function (app) {
    app.use((req, res, next) => {
-      if (req.url.startsWith("/api/") || req.url.startsWith("/sync/")) {
+      if (req.url.startsWith("/api/")) {
          const up = http.request(
             { host: apiHost, port: Number(apiPort), method: req.method, path: req.url, headers: { ...req.headers, host: proxyHost } },
             (r) => {

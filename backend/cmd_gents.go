@@ -23,7 +23,8 @@ import (
 //   - backend/idx_layout.gen.go — the Go encoder/decoder for those same binary
 //     layouts, so the writer and the Go reader stop hand-mirroring the TS one.
 //
-// Hidden dev tooling: run via `make generate` (`go generate ./...`);
+// Hidden dev tooling: run via `make generate`
+// (`DRR_CONFIG_INLINE='{}' go run . gen-ts`);
 // `make verify` runs `--check` so a stale file on EITHER side fails loudly.
 type GenTSCmd struct {
 	Out   string `default:"../frontend/src/js/format.gen.ts" help:"TypeScript output path (default is relative to backend/)."`

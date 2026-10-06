@@ -19,6 +19,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"drr/webui"
 )
 
 type ServeCmd struct {
@@ -28,7 +30,6 @@ type ServeCmd struct {
 
 	Addr     string        `short:"a" default:"127.0.0.1:8089" env:"DRR_SERVE_ADDR" help:"Address to listen on (loopback only by default)."`
 	Interval time.Duration `help:"Also run a background fetch loop at this interval (e.g. 30m); 0 disables." default:"0" env:"DRR_SERVE_INTERVAL"`
-	SyncDir  string        `default:"${syncDir}" env:"SRR_SYNC_DIR" help:"Directory holding the cross-device reader-profile blobs served at /sync/<name> (GET the last-stored profile or 404, PUT to store it). Device state, kept out of the pack store on purpose. Empty disables the endpoint."`
 
 	// feedFilter scopes the background fetch loop to a subset of feeds (same
 	// DRR_FETCH_* env/flags as `srr fetch`), copied into the FetchCmd below.
@@ -57,12 +58,6 @@ func (o *ServeCmd) Run() error {
 	// to a non-loopback --addr, where the exposure becomes real; whatever value is
 	// chosen must bound HEADER reads only, since /api/fetch is a minutes-long SSE
 	// stream and OPML import bodies are operator-sized.
-	// Resolve the profile-sync store once, before anything can serve a request
-	// (serve_sync.go owns the rest). Process-wide like `globals` rather than a
-	// newMux parameter, so the handler wiring — and every test that builds a mux
-	// — keeps its zero-argument shape.
-	syncBlobDir = o.SyncDir
-
 	//nolint:gosec // G112: loopback admin server behind hostGuard; see above
 	srv := &http.Server{Addr: o.Addr, Handler: newMux()}
 	done := make(chan struct{})
@@ -86,9 +81,9 @@ func (o *ServeCmd) Run() error {
 			defer client.CloseIdleConnections()
 			(&FetchCmd{Interval: o.Interval, feedFilter: o.feedFilter}).fetchLoop(ctx, client) //nolint:errcheck // always nil when Interval > 0
 		})
-		fmt.Printf("drr at http://%s  (store: %s, fetching every %s)\n", o.Addr, globals.Store, o.Interval)
+		fmt.Printf("drr at http://%s  (reader, admin page and API; store: %s, fetching every %s)\n", o.Addr, globals.Store, o.Interval)
 	} else {
-		fmt.Printf("drr at http://%s  (store: %s)\n", o.Addr, globals.Store)
+		fmt.Printf("drr at http://%s  (reader, admin page and API; store: %s)\n", o.Addr, globals.Store)
 	}
 
 	if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
@@ -99,51 +94,63 @@ func (o *ServeCmd) Run() error {
 	return nil
 }
 
-// newMux wires the admin API and the profile-sync routes, wrapped in the Host
-// guard. serve is API-only: the admin page ships in the frontend bundle
-// (admin.html next to the reader) and reaches these routes same-origin through
-// the reverse proxy; MCP is `srr mcp` over stdio.
-func newMux() http.Handler {
-	mux := http.NewServeMux()
-	registerAPI(mux)
-	// The first-party reader-profile sync blob (RDR18), inside the same
-	// hostGuard. Rationale, storage and the deployment note: serve_sync.go.
-	registerSync(mux)
-	// secHeaders wraps OUTSIDE hostGuard so even a 403 carries the CSP/nosniff/
-	// Referrer-Policy/X-Frame-Options headers (SEC3).
-	return secHeaders(hostGuard(mux))
+// newMux wires drr serve's route families behind the loopback-Host guard
+// (spec §2.6): /api/* (fetch()-only, the API header set) and the embedded
+// reader/admin shell at "/" (GET/HEAD only, per-file headers). MCP is stdio
+// only (`drr mcp`).
+func newMux() http.Handler { return newMuxFS(webui.FS) }
+
+// newMuxFS is newMux over an explicit shell file system; tests pass a
+// fstest.MapFS so the per-file header rules are checked without a bundle.
+func newMuxFS(shell fs.FS) http.Handler {
+	api := http.NewServeMux()
+	registerAPI(api)
+	root := http.NewServeMux()
+	// "/api/" (any method) hands the request to the API mux, whose method
+	// patterns answer 405 for a wrong method; the methodless "/" is the shell,
+	// which answers 405 itself. A "GET /" catch-all would instead win GET
+	// /api/preview and answer it 200 (decision D15).
+	root.Handle("/api/", apiHeaders(fetchOnly(api)))
+	root.Handle("/", shellHandler(shell))
+	return hostGuard(root)
 }
 
-// webUICSP is a strict static policy stamped on every API response (SEC3) —
-// defense in depth, since an API response is JSON/SSE/text and never a
-// document meant to run. It no longer guards a page here (serve is API-only;
-// the admin page ships as admin.html beside the reader in the frontend
-// bundle), but it is kept byte-identical on purpose to the admin page's own
-// policy — the meta tag in frontend/src/admin.html and the reverse proxy's
-// header (docs/SELF-HOSTING.md) — so this one string documents all three.
-// Changing it means changing the other two as well.
+// webUICSP is the admin page's Content-Security-Policy, sent as a header on
+// admin.html and, as defense in depth, on every API response. Go is its source
+// of truth; the <meta> in frontend/src/admin.html must equal it minus
+// frame-ancestors, which a meta CSP cannot carry (TestAdminCSPCopiesAgree).
 const webUICSP = "default-src 'self'; img-src * data: blob:; media-src * data: blob:; " +
 	"style-src 'self'; script-src 'self'; object-src 'none'; frame-src 'self'; " +
 	"base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 
-// secHeaders stamps the static security headers on every response — the API
-// (200 and error) and a hostGuard 403 alike (it wraps outside the guard).
-// SEC3: header middleware, strict static CSP, nosniff, Referrer-Policy, plus
-// X-Frame-Options as the belt-and-braces clickjacking legacy of
-// frame-ancestors 'none'.
-func secHeaders(next http.Handler) http.Handler {
+// setAPIHeaders stamps the static API header set (SEC3): the strict admin CSP
+// as defense in depth (an API response is JSON/SSE/text, never a document
+// meant to run), nosniff, no-referrer, and X-Frame-Options as the legacy twin
+// of frame-ancestors 'none'.
+func setAPIHeaders(h http.Header) {
+	h.Set("Content-Security-Policy", webUICSP)
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("Referrer-Policy", "no-referrer")
+	h.Set("X-Frame-Options", "DENY")
+}
+
+// apiHeaders stamps setAPIHeaders on every /api/* response.
+func apiHeaders(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		h := w.Header()
-		h.Set("Content-Security-Policy", webUICSP)
-		h.Set("X-Content-Type-Options", "nosniff")
-		h.Set("Referrer-Policy", "no-referrer")
-		h.Set("X-Frame-Options", "DENY")
+		setAPIHeaders(w.Header())
 		next.ServeHTTP(w, r)
 	})
 }
 
+// forbid answers a guard refusal: text/plain (spec §4.4) with the API header set.
+func forbid(w http.ResponseWriter, msg string) {
+	setAPIHeaders(w.Header())
+	http.Error(w, msg, http.StatusForbidden)
+}
+
 // hostGuard rejects requests whose Host (or cross-origin Origin) is not a
-// loopback address — anti-CSRF/DNS-rebinding hardening for the mutating API.
+// loopback address — anti-CSRF/DNS-rebinding hardening. It wraps EVERY route:
+// the API, the shell and (step 3) /assets/*.
 // A GUI fronted by a Host-rewriting reverse proxy that rewrites Host to the
 // loopback address (docs/SELF-HOSTING.md) passes the Host check but its
 // browser mutations carry the outer, non-loopback Origin; those are allowed
@@ -152,22 +159,31 @@ func secHeaders(next http.Handler) http.Handler {
 // DNS-rebinding page is same-origin to the browser but cannot present a
 // loopback Host. Neither check can tell the admin page's own calls from a
 // request markup made the browser send on the same origin (an <img src>, a
-// form post), so fetchDestAllowed refuses those by their fetch metadata.
+// form post); fetchOnly refuses those on /api/* by their fetch metadata.
 func hostGuard(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !loopbackHost(r.Host) {
-			http.Error(w, "forbidden: non-loopback Host", http.StatusForbidden)
+			forbid(w, "forbidden: non-loopback Host")
 			return
 		}
 		if origin := r.Header.Get("Origin"); origin != "" && r.Header.Get("Sec-Fetch-Site") != "same-origin" {
 			u, err := url.Parse(origin)
 			if err != nil || !loopbackHost(u.Host) {
-				http.Error(w, "forbidden: cross-origin request", http.StatusForbidden)
+				forbid(w, "forbidden: cross-origin request")
 				return
 			}
 		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// fetchOnly refuses /api/* requests a browser made on behalf of markup (spec
+// §2.6 item 1): see fetchDestAllowed. The shell and /assets/* are exempt —
+// the browser legitimately loads them as documents, scripts and images.
+func fetchOnly(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !fetchDestAllowed(r) {
-			http.Error(w, "forbidden: not a fetch() request", http.StatusForbidden)
+			forbid(w, "forbidden: not a fetch() request")
 			return
 		}
 		next.ServeHTTP(w, r)
@@ -175,7 +191,7 @@ func hostGuard(next http.Handler) http.Handler {
 }
 
 // fetchDestAllowed reads the browser-set (unforgeable) Sec-Fetch-Dest. The
-// admin page and the reader reach this server only through fetch(), whose
+// admin page and the reader reach the API only through fetch(), whose
 // destination is "empty"; any other destination means the browser is loading
 // the response AS something — an image, a script, a frame, a document — on
 // behalf of markup, and a feed article's markup is exactly what shares this
@@ -224,8 +240,8 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 
 // writeErrStatus is the JSON error envelope, stated once. writeErr classifies
 // an error into a status and comes here; the handlers that already KNOW their
-// status (serve_sync's, which distinguish ours-vs-yours failures writeErr
-// deliberately cannot) call it directly instead of respelling the shape.
+// status (decodeJSON, whose 415 for a body not labelled JSON is no error
+// writeErr could classify) call it directly instead of respelling the shape.
 func writeErrStatus(w http.ResponseWriter, status int, msg string) {
 	writeJSON(w, status, map[string]string{"error": msg})
 }
