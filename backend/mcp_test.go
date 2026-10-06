@@ -2,10 +2,10 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -30,28 +30,17 @@ func mcpTestStore(t *testing.T) (*DB, *Feed, *Feed) {
 	stubPassthroughResolve()
 	f0 := &Feed{Title: "News feed", URL: "https://n.example/f", Tag: "news"}
 	f1 := &Feed{Title: "Tech feed", URL: "https://t.example/f", Tag: "tech"}
-	if err := db.AddFeed(f0); err != nil {
-		t.Fatalf("AddFeed f0: %v", err)
-	}
-	if err := db.AddFeed(f1); err != nil {
-		t.Fatalf("AddFeed f1: %v", err)
-	}
+	seedFeed(t, db, f0)
+	seedFeed(t, db, f1)
 	titles := [][2]string{
-		{"Café central", "beta"}, // chron 0,1
-		{"gamma", "delta"},       // chron 2,3
-		{"epsilon", "zeta"},      // chron 4,5
+		{"Café central", "beta"}, // ids 0,1
+		{"gamma", "delta"},       // ids 2,3
+		{"epsilon", "zeta"},      // ids 4,5
 	}
 	for i, pair := range titles {
-		db.core.FetchedAt = artCycleTimes[i].Unix()
-		if _, err := db.PutArticles(ctx, []*Item{
-			{Feed: f0, Title: pair[0], Content: "body", Link: "l"},
-			{Feed: f1, Title: pair[1], Content: "body", Link: "l"},
-		}); err != nil {
-			t.Fatalf("PutArticles cycle %d: %v", i, err)
-		}
-	}
-	if err := db.Commit(ctx); err != nil {
-		t.Fatalf("Commit: %v", err)
+		putArticlesAt(t, artCycleTimes[i].Unix(),
+			&Item{Feed: f0, Title: pair[0], Content: "body", Link: "l"},
+			&Item{Feed: f1, Title: pair[1], Content: "body", Link: "l"})
 	}
 	return db, f0, f1
 }
@@ -70,7 +59,7 @@ func mcpTitles(out listArticlesOut) []string {
 func TestMCPOverviewCarriesVitalsAndVersion(t *testing.T) {
 	db, _, _ := setupTestDB(t)
 	stubPassthroughResolve()
-	seedFeed(t, db, &Feed{
+	broken := &Feed{
 		Title:      "Broken feed",
 		URL:        "https://b.example/f",
 		Tag:        "news",
@@ -78,8 +67,13 @@ func TestMCPOverviewCarriesVitalsAndVersion(t *testing.T) {
 		FailStreak: 3,
 		LastOK:     1700000000,
 		LastNew:    1690000000,
-		TotalArt:   7,
-	})
+	}
+	seedFeed(t, db, broken)
+	items := make([]*Item, 7)
+	for i := range items {
+		items[i] = &Item{Feed: broken, Title: fmt.Sprintf("a%d", i), Content: "c"}
+	}
+	putArticles(t, items...)
 
 	_, out, err := mcpOverview(ctx, nil, struct{}{})
 	if err != nil {
@@ -401,16 +395,11 @@ func TestMCPUnknownFeedID(t *testing.T) {
 // not as a raw os.ErrExist / "create lock file" leak. This is the tool-layer
 // mirror of the admin API's 409 contract.
 func TestMCPFetchStoreBusy(t *testing.T) {
-	db, _, _ := setupTestDB(t)
+	setupTestDB(t)
 	stubPassthroughResolve()
 
-	// Hold the lock the way another srr PROCESS would: a live lease owned by
-	// somebody else. A second locked handle in THIS process no longer stands in
-	// for that — lock.go reclaims a marker bearing our own instance id, which is
-	// precisely what unwedges a loop whose predecessor was SIGKILLed.
-	writeMarker(t, db.Backend, dbLockKey, marshalLease(t, storeLease{
-		Owner: "otherhost/999/deadbeef", Expires: time.Now().Add(time.Hour).Unix(),
-	}))
+	// Hold the store the way another drr PROCESS would (holdStoreLock).
+	holdStoreLock(t)
 
 	_, _, err := mcpFetch(ctx, nil, fetchIn{})
 	wantErr(t, err, msgMCPStoreBusy)

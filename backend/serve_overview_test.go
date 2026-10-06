@@ -12,8 +12,13 @@ import (
 // syndication outputs, gen and scalars — so every read-tab needs one store read.
 func TestOverview(t *testing.T) {
 	db, _, _ := setupTestDB(t)
-	seedFeed(t, db, &Feed{Title: "Beta", URL: "https://b.example/feed", Tag: "news", TotalArt: 3, FetchError: "boom", FailStreak: 4})
+	beta := &Feed{Title: "Beta", URL: "https://b.example/feed", Tag: "news", FetchError: "boom", FailStreak: 4}
+	seedFeed(t, db, beta)
 	seedFeed(t, db, &Feed{Title: "Alpha", URL: "https://a.example/feed"}) // untagged
+	putArticles(t,
+		&Item{Feed: beta, Title: "b0", Content: "c"},
+		&Item{Feed: beta, Title: "b1", Content: "c"},
+		&Item{Feed: beta, Title: "b2", Content: "c"})
 
 	rec := doReq(t, newMux(), "GET", "/api/overview", "")
 	if rec.Code != http.StatusOK {
@@ -51,10 +56,10 @@ func TestOverview(t *testing.T) {
 	if got.Out == nil || len(got.Out) != 0 {
 		t.Fatalf("out = %+v, want []", got.Out)
 	}
-	// The manifest counter reports whatever generation the seeded commits
-	// reached; the article total is what matters here.
-	if got.Manifest <= 0 || got.TotalArt != 0 {
-		t.Fatalf("m=%d total_art=%d, want m>0, total_art 0", got.Manifest, got.TotalArt)
+	// The generation counter reports whatever the seeded commits reached; the
+	// article total is what matters here.
+	if got.Manifest <= 0 || got.TotalArt != 3 {
+		t.Fatalf("m=%d total_art=%d, want m>0, total_art 3", got.Manifest, got.TotalArt)
 	}
 	// Version: the running binary's version rides the snapshot so the webui can
 	// label itself ("development" here; release ldflags set the real tag).

@@ -11,38 +11,15 @@ import (
 
 func setupFeedsTestDB(t *testing.T) {
 	t.Helper()
-	dir := t.TempDir()
-	testGlobals(t, Globals{Store: dir})
-	stubPassthroughResolve()
-
-	db, err := NewDB(ctx, false)
-	if err != nil {
-		t.Fatalf("NewDB: %v", err)
-	}
-	if err := db.AddFeed(&Feed{
+	setupEmptyDB(t)
+	// The seeded fetch state (ETag, Watermark) persists with the feed, so it
+	// reads back on every reopen.
+	seedFeed(t, openDB(t), &Feed{
 		Title:     "Test",
 		URL:       "https://a.example.com/feed",
 		ETag:      "etag-a",
 		Watermark: 0x111,
-	}); err != nil {
-		t.Fatalf("AddFeed: %v", err)
-	}
-	// Commit persists the seeded ETag — seen.gz-backed — to the sidecar, so it
-	// hydrates back on reopen.
-	if err := db.Commit(ctx); err != nil {
-		t.Fatalf("Commit: %v", err)
-	}
-	db.Close(ctx)
-}
-
-func reopenDB(t *testing.T) *DB {
-	t.Helper()
-	db, err := NewDB(ctx, false)
-	if err != nil {
-		t.Fatalf("reopen NewDB: %v", err)
-	}
-	t.Cleanup(func() { db.Close(ctx) })
-	return db
+	})
 }
 
 func wantErr(t *testing.T, err error, substr string) {
@@ -585,12 +562,6 @@ func TestFeedAddSkipsResolveForFeedIngestOverride(t *testing.T) {
 	}
 }
 
-func TestFeedUpdIDTooLarge(t *testing.T) {
-	setupFeedsTestDB(t)
-	cmd := &UpdCmd{ID: 65536, Title: strPtr("X")}
-	wantErr(t, cmd.Run(), "[0, 65535]")
-}
-
 func TestFeedShowFound(t *testing.T) {
 	setupFeedsTestDB(t)
 	out := captureCmdStdout(t)
@@ -989,7 +960,7 @@ func TestValidateTag(t *testing.T) {
 // validateFeedFields, every commit (feed upd/apply, the GUI and MCP saves, OPML
 // and config import) through normalizeFeed.
 func TestTagCannotSpellAWatchToken(t *testing.T) {
-	db, _, _ := setupTestDB(t)
+	setupTestDB(t)
 	for _, tag := range []string{"w:hot", "news/w:hot", "w:"} {
 		if err := validateFeedFields(0, 0, "", nil, tag); err == nil {
 			t.Errorf("validateFeedFields accepted tag %q", tag)
@@ -999,16 +970,21 @@ func TestTagCannotSpellAWatchToken(t *testing.T) {
 		}
 	}
 	// srr serve's feed save and the MCP add/update tools (saveFeedTwoPhase → saveFeed).
-	if _, err := saveFeed(ctx, db, &feedView{Title: "A", URL: "https://example.com/g.xml", Tag: "w:hot"}, true); err == nil {
+	if err := withDB(true, func(ctx context.Context, db *DB) error {
+		_, err := saveFeed(ctx, db, &feedView{Title: "A", URL: "https://example.com/g.xml", Tag: "w:hot"}, true)
+		return err
+	}); err == nil {
 		t.Error("saveFeed accepted a watch-token tag")
 	}
 	// OPML import, CLI and HTTP.
-	if err := commitImportedFeeds(ctx, db, []*Feed{{Title: "A", URL: "https://example.com/h.xml", Tag: "w:hot"}}); err == nil {
+	if err := withDB(true, func(ctx context.Context, db *DB) error {
+		return commitImportedFeeds(ctx, db, []*Feed{{Title: "A", URL: "https://example.com/h.xml", Tag: "w:hot"}})
+	}); err == nil {
 		t.Error("commitImportedFeeds accepted a watch-token tag")
 	}
 	// Config import.
 	doc := &configDoc{Version: configExportVersion, Feeds: []configFeed{{Title: "A", URL: "https://example.com/i.xml", Tag: "w:hot"}}}
-	if err := applyConfigDoc(ctx, db, doc); err == nil {
+	if err := withDB(true, func(ctx context.Context, db *DB) error { return applyConfigDoc(ctx, db, doc) }); err == nil {
 		t.Error("applyConfigDoc accepted a watch-token tag")
 	}
 	// `srr feed add` rejects it before the store lock and the network probe.
@@ -1065,12 +1041,12 @@ func TestFeedViewEmitsNoTitle(t *testing.T) {
 }
 
 func TestFeedExpireDaysApplyRoundTrip(t *testing.T) {
-	db, _, _ := setupTestDB(t)
+	setupTestDB(t)
 	views := []*feedView{{Title: "A", URL: "https://example.com/f.xml", ExpireDays: 30}}
-	if err := applyViews(ctx, db, views); err != nil {
+	if err := withDB(true, func(ctx context.Context, db *DB) error { return applyViews(ctx, db, views) }); err != nil {
 		t.Fatalf("applyViews: %v", err)
 	}
-	ch := db.core.Feeds[0]
+	ch := reopenDB(t).Feeds()[0]
 	if ch.ExpireDays != 30 {
 		t.Fatalf("ExpireDays = %d, want 30", ch.ExpireDays)
 	}
@@ -1079,13 +1055,13 @@ func TestFeedExpireDaysApplyRoundTrip(t *testing.T) {
 	}
 }
 
-func TestWriteFeedViewIgnoresExpired(t *testing.T) {
-	// Expired is server-owned read-only state (like Error): an apply/edit
+func TestWriteFeedViewIgnoresReadOnlyCounters(t *testing.T) {
+	// ContentBytes is server-owned read-only state (like Error): an apply/edit
 	// round-trip must never zero or overwrite the counter.
-	ch := &Feed{Expired: 7}
-	writeFeedView(ch, &feedView{Title: "A", URL: "https://example.com/f.xml", ExpireDays: 3, Expired: 99})
-	if ch.Expired != 7 {
-		t.Fatalf("Expired = %d, want 7 (read-only)", ch.Expired)
+	ch := &Feed{ContentBytes: 7}
+	writeFeedView(ch, &feedView{Title: "A", URL: "https://example.com/f.xml", ExpireDays: 3, ContentBytes: 99})
+	if ch.ContentBytes != 7 {
+		t.Fatalf("ContentBytes = %d, want 7 (read-only)", ch.ContentBytes)
 	}
 	if ch.ExpireDays != 3 {
 		t.Fatalf("ExpireDays = %d, want 3", ch.ExpireDays)
@@ -1119,16 +1095,16 @@ func TestFeedRmDryRunAndForceGuard(t *testing.T) {
 	if err := (&AddCmd{Title: "News", URL: "https://n.example.com/rss", Tag: "world"}).Run(); err != nil {
 		t.Fatal(err)
 	}
-	// Give it stored articles (the irreversible case) via the db directly.
-	db, err := NewDB(ctx, true)
-	if err != nil {
-		t.Fatal(err)
+	// Give it stored articles (the irreversible case): seven real ones.
+	f := reopenDB(t).Feeds()[0]
+	items := make([]*Item, 7)
+	for i := range items {
+		items[i] = &Item{Feed: f, Title: fmt.Sprintf("a%d", i), Content: "c"}
 	}
-	db.Feeds()[0].TotalArt = 7
-	if err := db.Commit(ctx); err != nil {
-		t.Fatal(err)
+	putArticles(t, items...)
+	if n := feedTotal(t, 0); n != 7 {
+		t.Fatalf("feedTotal(0) = %d, want 7", n)
 	}
-	db.Close(ctx)
 
 	out := captureCmdStdout(t)
 	if err := (&RmCmd{ID: []int{0}, DryRun: true}).Run(); err != nil {
@@ -1142,19 +1118,14 @@ func TestFeedRmDryRunAndForceGuard(t *testing.T) {
 	}
 	assertFeedCount := func(want int) {
 		t.Helper()
-		d, err := NewDB(ctx, false)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer d.Close(ctx)
-		if got := len(d.Feeds()); got != want {
+		if got := len(reopenDB(t).Feeds()); got != want {
 			t.Fatalf("feed count = %d, want %d", got, want)
 		}
 	}
 	assertFeedCount(1)
 
 	// Unforced removal of a feed with articles is refused.
-	err = (&RmCmd{ID: []int{0}}).Run()
+	err := (&RmCmd{ID: []int{0}}).Run()
 	if err == nil {
 		t.Fatal("removal of a feed with stored articles was allowed without --force")
 	}

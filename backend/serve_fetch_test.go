@@ -1,12 +1,10 @@
 package main
 
 import (
-	"context"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"strings"
 	"testing"
 
@@ -48,12 +46,9 @@ func TestRunFetchAllAndProgress(t *testing.T) {
 	if len(seen) != 1 || seen[0].New != 1 {
 		t.Fatalf("progress = %+v, want one feed with 1 new", seen)
 	}
-	withDB(false, func(_ context.Context, d *DB) error {
-		if d.core.TotalArticles != 1 {
-			t.Fatalf("TotalArticles = %d, want 1", d.core.TotalArticles)
-		}
-		return nil
-	})
+	if n := articleTotal(t); n != 1 {
+		t.Fatalf("articleTotal = %d, want 1", n)
+	}
 }
 
 func TestFetchSSE(t *testing.T) {
@@ -110,15 +105,12 @@ func TestFetchSSESingleFeed(t *testing.T) {
 	if !strings.Contains(s, "event: done") {
 		t.Fatalf("stream missing done event:\n%s", s)
 	}
-	withDB(false, func(_ context.Context, d *DB) error {
-		if d.core.TotalArticles != 1 {
-			t.Fatalf("TotalArticles = %d, want 1 (only Live fetched)", d.core.TotalArticles)
-		}
-		if d.core.Feeds[other.id].LastOK != 0 {
-			t.Fatalf("Other feed was fetched (last_ok = %d)", d.core.Feeds[other.id].LastOK)
-		}
-		return nil
-	})
+	if n := articleTotal(t); n != 1 {
+		t.Fatalf("articleTotal = %d, want 1 (only Live fetched)", n)
+	}
+	if got, err := reopenDB(t).FeedByID(other.id); err != nil || got.LastOK != 0 {
+		t.Fatalf("Other feed was fetched (feed %+v, err %v)", got, err)
+	}
 }
 
 // An unknown id can only fail in-band: SSE has already sent 200.
@@ -156,10 +148,8 @@ func TestFetchSSEBadIDParam(t *testing.T) {
 }
 
 func TestFetchSSELockContention(t *testing.T) {
-	_, _, dir := setupTestDB(t)
-	if err := os.WriteFile(dir+"/"+dbLockKey, nil, 0o644); err != nil {
-		t.Fatal(err)
-	}
+	setupTestDB(t)
+	holdStoreLock(t)
 	srv := httptest.NewServer(newMux())
 	t.Cleanup(srv.Close)
 	res, err := http.Post(srv.URL+"/api/fetch", "", nil)

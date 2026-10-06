@@ -64,11 +64,7 @@ func TestConfigExportImportRoundTrip(t *testing.T) {
 	if err := (&ImportAllCmd{in: strings.NewReader(doc)}).Run(); err != nil {
 		t.Fatalf("ImportAllCmd: %v", err)
 	}
-	db, err := NewDB(ctx, false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close(ctx)
+	db := reopenDB(t)
 
 	if db.core.DedupDays != 45 {
 		t.Errorf("store dedup default = %d, want 45", db.core.DedupDays)
@@ -118,11 +114,7 @@ func TestConfigExportImportRoundTrip(t *testing.T) {
 	if err := (&ImportAllCmd{in: strings.NewReader(doc)}).Run(); err != nil {
 		t.Fatalf("second import: %v", err)
 	}
-	db2, err := NewDB(ctx, false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db2.Close(ctx)
+	db2 := reopenDB(t)
 	if len(db2.Feeds()) != before {
 		t.Errorf("re-import changed feed count %d → %d, want idempotent", before, len(db2.Feeds()))
 	}
@@ -159,13 +151,8 @@ func TestConfigImportRejectsInvalidDocumentAtomically(t *testing.T) {
 			if !strings.Contains(err.Error(), c.want) {
 				t.Errorf("error = %v, want it to mention %q", err, c.want)
 			}
-			db, derr := NewDB(ctx, false)
-			if derr != nil {
-				t.Fatal(derr)
-			}
-			defer db.Close(ctx)
-			if len(db.Feeds()) != 1 {
-				t.Errorf("store mutated by a rejected import: %d feeds, want 1", len(db.Feeds()))
+			if n := len(reopenDB(t).Feeds()); n != 1 {
+				t.Errorf("store mutated by a rejected import: %d feeds, want 1", n)
 			}
 		})
 	}

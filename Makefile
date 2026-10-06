@@ -105,14 +105,14 @@ test-race-be:
 	cd backend && go test -race -shuffle=on ./...
 
 # The fuzz gate, also kept OUT of verify: a SMOKE pass over every target (the
-# store's two byte-level parsers, the feed parser and the sanitizer), long enough
+# feed parser and the sanitizer; srr's store parsers left in drr step 2), long enough
 # to catch a target that no longer compiles or that the checked-in seed corpus
 # already breaks, short enough to run on demand. Real fuzzing is the nightly CI
 # job, which runs the same targets with a much larger FUZZTIME and reports any
 # crasher it writes to testdata/. Override the budget per target with
 # `make fuzz-be FUZZTIME=5m`.
 FUZZTIME ?= 20s
-FUZZ_TARGETS = .:FuzzParseIdxPack .:FuzzIdxWriteParse .:FuzzParseSeen ./ingest:FuzzParseFeed ./mod:FuzzSanitize
+FUZZ_TARGETS = ./ingest:FuzzParseFeed ./mod:FuzzSanitize
 
 fuzz-be:
 	@cd backend && for t in $(FUZZ_TARGETS); do \
@@ -120,35 +120,6 @@ fuzz-be:
 	  echo "==> $$fn ($$pkg, $(FUZZTIME))"; \
 	  go test $$pkg -run '^$$' -fuzz "^$$fn$$" -fuzztime=$(FUZZTIME) || exit 1; \
 	done
-
-# The chaos gate, kept OUT of verify for the same reason as fuzz-be and
-# test-race-be: it is a SEARCH, not a check. Every curated e2e fixture in this
-# repo is a store shape somebody thought of, and the bugs that shipped lived in
-# the combinatorics between them (the pack<->delta seam x expiration x feed
-# churn x GC window x compaction). This walks that space from a seed, drives the
-# real production write path, and asserts inspect --validate, chron permanence
-# against an independent oracle, every live chron's payload, and consolidation
-# equivalence against the --max-deltas=0 kill switch. A seeded walk finds
-# nothing on most runs and cannot gate a PR on wall-clock it may spend for no
-# signal, so `verify` never runs it (SRR_CHAOS gates the driver itself) and
-# .github/workflows/chaos.yml runs it nightly with a real budget.
-#
-# Every seed is PRINTED, so a nightly red replays locally with one command:
-#   make chaos-be CHAOS_SEED=<the seed the failure printed>
-# Tunables: CHAOS_SEEDS (how many random seeds), CHAOS_SEED (replay exactly
-# one), CHAOS_ARTICLES (article budget per seed), CHAOS_OUT (keep each seed's
-# store there instead of a temp dir — the CI artifact, and the fixture the
-# jsdom pass frontend/e2e/contract/chaos.e2e.test.ts reads), CHAOS_TIMEOUT.
-CHAOS_SEEDS ?= 4
-CHAOS_ARTICLES ?= 600
-CHAOS_TIMEOUT ?= 3600s
-
-.PHONY: chaos-be
-chaos-be:
-	cd backend && SRR_CHAOS=1 \
-	  SRR_CHAOS_SEEDS=$(CHAOS_SEEDS) SRR_CHAOS_ARTICLES=$(CHAOS_ARTICLES) \
-	  SRR_CHAOS_SEED=$(CHAOS_SEED) SRR_CHAOS_OUT=$(CHAOS_OUT) \
-	  go test -run '^TestChaosStore$$' -count=1 -timeout $(CHAOS_TIMEOUT) -v .
 
 # Go format gate + linter, mirroring lint-fe/format-fe/format-check-fe. Both
 # gate verify-be (format-check-be + lint-be; config in backend/.golangci.yml).

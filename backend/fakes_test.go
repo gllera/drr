@@ -2,10 +2,8 @@ package main
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io"
-	"strings"
 
 	"drr/store"
 )
@@ -15,13 +13,6 @@ import (
 // broke and for WHICH keys — a predicate, not a type. Fakes with genuinely
 // distinct behaviour (counting, gating, failing mid-write) stay where they are
 // used.
-
-// noListBackend is a store that cannot enumerate itself — plain HTTP's shape.
-type noListBackend struct{ store.Backend }
-
-func (noListBackend) List(context.Context, string) ([]string, error) {
-	return nil, errors.ErrUnsupported
-}
 
 // faultBackend injects a failure into one operation and promotes everything
 // else from the embedded store. A nil hook leaves that operation untouched.
@@ -59,20 +50,11 @@ func (f *faultBackend) Stat(ctx context.Context, key string) (int64, error) {
 	return f.Backend.Stat(ctx, key)
 }
 
-// failKey fails for exactly one key, failPrefix for every key under a prefix,
-// failAll for every key. Each returns a hook for one of faultBackend's fields.
+// failKey fails for exactly one key, failAll for every key. Each returns a
+// hook for one of faultBackend's fields.
 func failKey(key string) func(string) error {
 	return func(k string) error {
 		if k == key {
-			return fmt.Errorf("injected failure for %q", k)
-		}
-		return nil
-	}
-}
-
-func failPrefix(prefix string) func(string) error {
-	return func(k string) error {
-		if strings.HasPrefix(k, prefix) {
 			return fmt.Errorf("injected failure for %q", k)
 		}
 		return nil

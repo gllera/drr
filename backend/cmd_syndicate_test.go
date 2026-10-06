@@ -9,14 +9,6 @@ import (
 	"testing"
 )
 
-// captureOutput captures printJSON output by substituting stdout.
-func captureOutput(t *testing.T, fn func()) string {
-	t.Helper()
-	out := captureCmdStdout(t)
-	fn()
-	return out.String()
-}
-
 func TestSyndicateLsEmpty(t *testing.T) {
 	_, _, _ = setupTestDB(t)
 

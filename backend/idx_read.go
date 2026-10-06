@@ -70,18 +70,6 @@ func (p *idxPack) feedCount(id int) uint32 {
 	return p.feedCounts[id]
 }
 
-// ownFeedCount returns how many of this pack's entries belong to feed id.
-// ownFeedCounts is sized to the store high-water (feedSlots), NOT this pack's
-// numSlots: a feed added after the pack's header was frozen has id >= numSlots
-// yet entries inside the pack, and both readers must still count them — see
-// feedSlots and idx.ts makeIdxPack().parse() (sized to the threaded `slots`).
-func (p *idxPack) ownFeedCount(id int) uint32 {
-	if id < 0 || id >= len(p.ownFeedCounts) {
-		return 0
-	}
-	return p.ownFeedCounts[id]
-}
-
 // feedSlots mirrors data.ts (slots = max(feed id)+1, or 1 when there are no
 // feeds): the width parseIdxPack sizes ownFeedCounts to. It is the store
 // high-water, deliberately not a pack's own numSlots — see ownFeedCount.

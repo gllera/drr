@@ -1,10 +1,7 @@
 package main
 
 import (
-	"bytes"
 	"encoding/json"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -88,37 +85,28 @@ func TestParseTimeBound(t *testing.T) {
 	})
 }
 
-// artTestStore builds and commits a small multi-data-pack store used by the
-// `srr art` tests: two feeds (news/tech), five interleaved articles at
-// chron 0..4. Content is padded past the 1 KB PackSize floor so PutArticles
-// splits it across several data packs, exercising getPackRef + loadContent's
-// per-pack dataCache. Returns the (still open) db and the two seeded feeds.
+// artTestStore builds and commits a small store used by the `drr art` tests:
+// two feeds (news/tech), five interleaved articles with ids 0..4 in one batch.
+// Content is padded so srr's engine splits it across several data packs (its
+// 1 KB pack floor) and drr's members are not trivially small. Returns a fresh
+// handle opened after the commit and that handle's two feeds.
 func artTestStore(t *testing.T) (*DB, *Feed, *Feed) {
 	t.Helper()
 	db, _, _ := setupTestDB(t)
 	f0 := &Feed{Title: "News feed", URL: "https://n.example/f", Tag: "news"}
 	f1 := &Feed{Title: "Tech feed", URL: "https://t.example/f", Tag: "tech"}
-	if err := db.AddFeed(f0); err != nil {
-		t.Fatalf("AddFeed f0: %v", err)
-	}
-	if err := db.AddFeed(f1); err != nil {
-		t.Fatalf("AddFeed f1: %v", err)
-	}
-	pad := strings.Repeat("x", 700) // > PackSize/2 so 5 articles need >1 data pack
-	items := []*Item{
-		{Feed: f0, Title: "a0", Content: pad, Link: "l0", Published: 100},
-		{Feed: f1, Title: "a1", Content: pad, Link: "l1", Published: 101},
-		{Feed: f0, Title: "a2", Content: pad, Link: "l2", Published: 102},
-		{Feed: f1, Title: "a3", Content: pad, Link: "l3", Published: 103},
-		{Feed: f0, Title: "a4", Content: pad, Link: "l4", Published: 104, Lang: "es"},
-	}
-	if _, err := db.PutArticles(ctx, items); err != nil {
-		t.Fatalf("PutArticles: %v", err)
-	}
-	if err := db.Commit(ctx); err != nil {
-		t.Fatalf("Commit: %v", err)
-	}
-	return db, f0, f1
+	seedFeed(t, db, f0)
+	seedFeed(t, db, f1)
+	pad := strings.Repeat("x", 700)
+	putArticles(t,
+		&Item{Feed: f0, Title: "a0", Content: pad, Link: "l0", Published: 100},
+		&Item{Feed: f1, Title: "a1", Content: pad, Link: "l1", Published: 101},
+		&Item{Feed: f0, Title: "a2", Content: pad, Link: "l2", Published: 102},
+		&Item{Feed: f1, Title: "a3", Content: pad, Link: "l3", Published: 103},
+		&Item{Feed: f0, Title: "a4", Content: pad, Link: "l4", Published: 104, Lang: "es"},
+	)
+	fresh := reopenDB(t)
+	return fresh, fresh.Feeds()[f0.id], fresh.Feeds()[f1.id]
 }
 
 // artRun runs an ArtCmd against the committed store (which it reopens
@@ -210,32 +198,6 @@ func TestArtListFilters(t *testing.T) {
 	})
 }
 
-// TestArtListAddIdxExpiredHidden pins readAllIdx's `chron < ch.AddIdx` skip: an
-// article logically expired past the feed's AddIdx is invisible to the listing,
-// and Total counts only the surviving entries.
-func TestArtListAddIdxExpiredHidden(t *testing.T) {
-	db, f0, _ := artTestStore(t)
-
-	// Feed 0's chron-0 entry ("a0") sits below add_idx=1 → logically expired.
-	f0.AddIdx = 1
-	if err := db.Commit(ctx); err != nil {
-		t.Fatalf("Commit: %v", err)
-	}
-
-	out := artRun(t, &ArtCmd{Limit: 50})
-	if want := []string{"a4", "a3", "a2", "a1"}; !slices.Equal(artTitles(out), want) {
-		t.Errorf("titles = %v, want %v (a0 hidden by add_idx)", artTitles(out), want)
-	}
-	if out.Total != 4 {
-		t.Errorf("Total = %d, want 4 (expired entry excluded)", out.Total)
-	}
-	for _, a := range out.Articles {
-		if a.Title == "a0" {
-			t.Fatal("expired article a0 leaked into the listing")
-		}
-	}
-}
-
 // TestArtListCursorPagination walks the whole store two-at-a-time via --before,
 // asserting the next_cursor contract: it is the lowest chronIdx returned, is
 // emitted only while a full page (len==limit) with a positive lastID is
@@ -303,33 +265,23 @@ var artCycleTimes = []time.Time{
 }
 
 // artTimeStore commits three fetch cycles of two articles each (one per feed),
-// so chron 0..5 carries three distinct fetched_at stamps: a0,a1 | b0,b1 |
-// c0,c1. Index 0 is the news feed, 1 the tech feed.
+// so ids 0..5 carry three distinct fetched_at stamps: a0,a1 | b0,b1 | c0,c1.
+// Index 0 is the news feed, 1 the tech feed. Returns a fresh handle opened
+// after the commits and that handle's two feeds.
 func artTimeStore(t *testing.T) (*DB, *Feed, *Feed) {
 	t.Helper()
 	db, _, _ := setupTestDB(t)
 	f0 := &Feed{Title: "News feed", URL: "https://n.example/f", Tag: "news"}
 	f1 := &Feed{Title: "Tech feed", URL: "https://t.example/f", Tag: "tech"}
-	if err := db.AddFeed(f0); err != nil {
-		t.Fatalf("AddFeed f0: %v", err)
-	}
-	if err := db.AddFeed(f1); err != nil {
-		t.Fatalf("AddFeed f1: %v", err)
-	}
+	seedFeed(t, db, f0)
+	seedFeed(t, db, f1)
 	for i, name := range []string{"a", "b", "c"} {
-		db.core.FetchedAt = artCycleTimes[i].Unix()
-		items := []*Item{
-			{Feed: f0, Title: name + "0", Content: "body", Link: "l"},
-			{Feed: f1, Title: name + "1", Content: "body", Link: "l"},
-		}
-		if _, err := db.PutArticles(ctx, items); err != nil {
-			t.Fatalf("PutArticles cycle %d: %v", i, err)
-		}
+		putArticlesAt(t, artCycleTimes[i].Unix(),
+			&Item{Feed: f0, Title: name + "0", Content: "body", Link: "l"},
+			&Item{Feed: f1, Title: name + "1", Content: "body", Link: "l"})
 	}
-	if err := db.Commit(ctx); err != nil {
-		t.Fatalf("Commit: %v", err)
-	}
-	return db, f0, f1
+	fresh := reopenDB(t)
+	return fresh, fresh.Feeds()[f0.id], fresh.Feeds()[f1.id]
 }
 
 // artStamp renders a cycle time as an RFC3339 --since/--until value.
@@ -496,140 +448,6 @@ func TestArtListWindowBeforeAboveCeiling(t *testing.T) {
 	}
 }
 
-// artDropLastRecord rewrites the latest data pack without its final JSONL
-// record, so the newest chron's idx entry addresses an offset past the end of
-// its pack — the corrupt store the window search and the content fill are
-// documented to treat differently.
-func artDropLastRecord(t *testing.T, db *DB) {
-	t.Helper()
-	path := filepath.Join(globals.Store, tailK(&db.core, dataSeries))
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatalf("read latest data pack: %v", err)
-	}
-	plain, err := gunzip(bytes.NewReader(raw))
-	if err != nil {
-		t.Fatalf("gunzip latest data pack: %v", err)
-	}
-	lines := bytes.SplitAfter(bytes.TrimRight(plain, "\n"), []byte("\n"))
-	if len(lines) < 2 {
-		t.Fatalf("latest data pack holds %d record(s); the fixture must keep the newest article here", len(lines))
-	}
-	rewriteGz(t, path, bytes.Join(lines[:len(lines)-1], nil))
-}
-
-// TestArtListMissingRecord pins the deliberate asymmetry between the two
-// consumers of packReader.at when an idx entry addresses no data-pack record:
-// the content fill tolerates it and leaves the row blank, while the window
-// search refuses — a probe reading a zero fetched_at would silently relocate
-// the whole window instead of reporting the corrupt store.
-func TestArtListMissingRecord(t *testing.T) {
-	db, _, _ := artTimeStore(t)
-	artDropLastRecord(t, db)
-
-	// Unwindowed: the missing record is a blank row, not an error, and every
-	// other row still resolves.
-	out := artRun(t, &ArtCmd{Limit: 50})
-	if len(out.Articles) != 6 {
-		t.Fatalf("got %d articles, want 6 (idx entries are unchanged)", len(out.Articles))
-	}
-	if newest := out.Articles[0]; newest.Title != "" || newest.Content != "" {
-		t.Errorf("newest row = %+v, want it left blank for the missing record", newest)
-	}
-	if out.Articles[1].Title != "c0" {
-		t.Errorf("second row title = %q, want %q (neighbours still resolve)", out.Articles[1].Title, "c0")
-	}
-
-	// Windowed: the same store is a hard error naming the offending chron.
-	err := artRunErr(t, &ArtCmd{Limit: 50, Until: artStamp(2)})
-	if !strings.Contains(err.Error(), "no data-pack record") {
-		t.Errorf("error = %v, want the window search to refuse the corrupt store", err)
-	}
-	if !strings.Contains(err.Error(), "chron 5") {
-		t.Errorf("error = %v, want it to name the offending chron", err)
-	}
-}
-
-// TestArtListWindowUnreadablePack pins a data-pack read failure surfacing from
-// the window search. The search reads packs the result page never touches, so a
-// store with one unreadable pack fails a windowed query that would otherwise
-// have returned a plausible-looking window.
-func TestArtListWindowUnreadablePack(t *testing.T) {
-	db, _, _ := artTimeStore(t)
-	path := filepath.Join(globals.Store, tailK(&db.core, dataSeries))
-	if err := os.WriteFile(path, []byte("not gzip"), 0o644); err != nil {
-		t.Fatalf("corrupt latest data pack: %v", err)
-	}
-
-	artRunErr(t, &ArtCmd{Limit: 50, Until: artStamp(2)})
-	// The content fill propagates the same failure — nothing here is tolerated
-	// into a silently short page.
-	artRunErr(t, &ArtCmd{Limit: 50})
-}
-
-// TestArtListWindowAcrossDeltaSeam pins the window resolving across the
-// pack↔delta seam: cycle 0 is consolidated into packs while cycles 1-2 stay in
-// the live delta chain, so the binary search must probe both regions.
-func TestArtListWindowAcrossDeltaSeam(t *testing.T) {
-	db, _, _ := setupTestDB(t)
-	f0 := &Feed{Title: "News feed", URL: "https://n.example/f", Tag: "news"}
-	f1 := &Feed{Title: "Tech feed", URL: "https://t.example/f", Tag: "tech"}
-	if err := db.AddFeed(f0); err != nil {
-		t.Fatalf("AddFeed f0: %v", err)
-	}
-	if err := db.AddFeed(f1); err != nil {
-		t.Fatalf("AddFeed f1: %v", err)
-	}
-	for i, name := range []string{"a", "b", "c"} {
-		if i == 1 {
-			// Cycle 0 consolidated into packs; 1-2 stay in the chain. The byte
-			// cap is lifted out of the way so only the chain cap decides.
-			globals.MaxDeltas = 4
-			globals.MaxDeltaBytes = 1 << 20
-		}
-		db.core.FetchedAt = artCycleTimes[i].Unix()
-		items := []*Item{
-			{Feed: f0, Title: name + "0", Content: "body", Link: "l"},
-			{Feed: f1, Title: name + "1", Content: "body", Link: "l"},
-		}
-		if _, err := db.PutArticles(ctx, items); err != nil {
-			t.Fatalf("PutArticles cycle %d: %v", i, err)
-		}
-	}
-	if err := db.Commit(ctx); err != nil {
-		t.Fatalf("Commit: %v", err)
-	}
-
-	if db.core.numDeltas() == 0 {
-		t.Fatal("fixture built no delta chain — the seam is not exercised")
-	}
-
-	// Window spanning the seam: cycle 0 (packs) + cycle 1 (delta), with the
-	// exclusive --until sitting on cycle 2's stamp.
-	out := artRun(t, &ArtCmd{Limit: 50, Until: artStamp(2)})
-	if want := []string{"b1", "b0", "a1", "a0"}; !slices.Equal(artTitles(out), want) {
-		t.Errorf("titles = %v, want %v (across the pack/delta seam)", artTitles(out), want)
-	}
-	if out.Total != 4 {
-		t.Errorf("Total = %d, want 4", out.Total)
-	}
-	for _, a := range out.Articles {
-		if a.Content == "" {
-			t.Errorf("article %q has empty content", a.Title)
-		}
-	}
-
-	// The --since search walks different indices than the --until one, so pin
-	// the lower bound landing inside the delta region too.
-	out = artRun(t, &ArtCmd{Limit: 50, Since: artStamp(2)})
-	if want := []string{"c1", "c0"}; !slices.Equal(artTitles(out), want) {
-		t.Errorf("titles = %v, want %v (--since inside the delta chain)", artTitles(out), want)
-	}
-	if out.Total != 2 {
-		t.Errorf("Total = %d, want 2", out.Total)
-	}
-}
-
 // artQueryStore commits three fetch cycles of two articles each, titled so the
 // -q needle exercises the folding contract: accents, case, and a substring that
 // is not a whole word. Index 0 is the news feed, 1 the tech feed; the "Café"
@@ -639,31 +457,19 @@ func artQueryStore(t *testing.T) *DB {
 	db, _, _ := setupTestDB(t)
 	f0 := &Feed{Title: "News feed", URL: "https://n.example/f", Tag: "news"}
 	f1 := &Feed{Title: "Tech feed", URL: "https://t.example/f", Tag: "tech"}
-	if err := db.AddFeed(f0); err != nil {
-		t.Fatalf("AddFeed f0: %v", err)
-	}
-	if err := db.AddFeed(f1); err != nil {
-		t.Fatalf("AddFeed f1: %v", err)
-	}
+	seedFeed(t, db, f0)
+	seedFeed(t, db, f1)
 	titles := [][2]string{
-		{"Café society", "unrelated one"},   // cycle 0: chron 0,1
-		{"CAFETERIA hours", "Le Café noir"}, // cycle 1: chron 2,3
-		{"unrelated two", "cafe latte"},     // cycle 2: chron 4,5
+		{"Café society", "unrelated one"},   // cycle 0: ids 0,1
+		{"CAFETERIA hours", "Le Café noir"}, // cycle 1: ids 2,3
+		{"unrelated two", "cafe latte"},     // cycle 2: ids 4,5
 	}
 	for i, pair := range titles {
-		db.core.FetchedAt = artCycleTimes[i].Unix()
-		items := []*Item{
-			{Feed: f0, Title: pair[0], Content: "body", Link: "l"},
-			{Feed: f1, Title: pair[1], Content: "body", Link: "l"},
-		}
-		if _, err := db.PutArticles(ctx, items); err != nil {
-			t.Fatalf("PutArticles cycle %d: %v", i, err)
-		}
+		putArticlesAt(t, artCycleTimes[i].Unix(),
+			&Item{Feed: f0, Title: pair[0], Content: "body", Link: "l"},
+			&Item{Feed: f1, Title: pair[1], Content: "body", Link: "l"})
 	}
-	if err := db.Commit(ctx); err != nil {
-		t.Fatalf("Commit: %v", err)
-	}
-	return db
+	return reopenDB(t)
 }
 
 // TestArtListQueryFold covers the -q title filter: the needle and every title
@@ -786,119 +592,6 @@ func TestArtListQueryFold(t *testing.T) {
 			t.Errorf("error = %v, want a punctuation-only query refused", err)
 		}
 	})
-}
-
-// TestArtListQueryDanglingEntry pins a dangling idx entry — one addressing past
-// the end of its data pack — counting as a NON-match for -q rather than
-// erroring or slipping into the page with a blank title. The unqueried listing
-// still tolerates it as a blank row, so the two paths differ only in the query.
-// The fixture has no meta coverage, so the query reads titles from the data
-// packs; a covered entry's title would come from its meta card instead.
-func TestArtListQueryDanglingEntry(t *testing.T) {
-	db := artQueryStore(t)
-	artDropLastRecord(t, db) // chron 5 = "cafe latte", the newest match
-
-	out := artRun(t, &ArtCmd{Limit: 50, Query: "cafe"})
-	want := []string{"Le Café noir", "CAFETERIA hours", "Café society"}
-	if !slices.Equal(artTitles(out), want) {
-		t.Errorf("titles = %v, want %v (the unreadable entry is a non-match)", artTitles(out), want)
-	}
-	if out.Total != 3 {
-		t.Errorf("Total = %d, want 3 (dangling entry excluded from the count too)", out.Total)
-	}
-}
-
-// TestArtListQueryTitlesFromMeta pins the title query's meta-card path. Below
-// the meta coverage packReader.title reads every title from the meta/ series —
-// the finalized shard (bloom stripped) and the tail shard alike — without
-// reading one data pack, and each equals the title the data-pack path reads; a
-// chron past the coverage, or a meta shard that will not read, falls back to
-// the data pack, so the query answers the same either way.
-func TestArtListQueryTitlesFromMeta(t *testing.T) {
-	db, dir := setupMetaBoundaryDB(t) // "A0".."A4999", then "Last"
-	c := &db.core
-	if err := db.SyncMeta(ctx); err != nil {
-		t.Fatalf("SyncMeta: %v", err)
-	}
-	// One article past the meta coverage: SyncMeta is warn-only, so a lagging
-	// meta series is a legal store.
-	if _, err := db.PutArticles(ctx, []*Item{
-		{Feed: c.Feeds[1], Title: "Last uncovered", Content: "c", Published: metaPackSize + 1},
-	}); err != nil {
-		t.Fatalf("PutArticles: %v", err)
-	}
-	if err := db.Commit(ctx); err != nil {
-		t.Fatalf("Commit: %v", err)
-	}
-	if c.metaPacks() != 1 || c.MetaTail != 1 || c.TotalArticles != metaPackSize+2 {
-		t.Fatalf("fixture = (mp %d, mt %d, total %d), want a finalized shard, a 1-card tail and one uncovered article",
-			c.metaPacks(), c.MetaTail, c.TotalArticles)
-	}
-
-	entries, deltas, err := readAllIdx(ctx, db)
-	if err != nil {
-		t.Fatalf("readAllIdx: %v", err)
-	}
-	// compare resolves every entry's title through r.title and checks it
-	// against the data-pack record, reporting whether the covered chrons were
-	// served without a single data-pack read.
-	compare := func(r *packReader) (dataFree bool) {
-		t.Helper()
-		oracle := newPackReader(ctx, db, deltas)
-		for i := range entries {
-			e := &entries[i]
-			if e.ChronIdx == r.metaCover {
-				dataFree = len(r.cache) == 0
-			}
-			got, ok, err := r.title(e)
-			if err != nil || !ok {
-				t.Fatalf("title(chron %d) = ok %v, err %v", e.ChronIdx, ok, err)
-			}
-			ad, _, err := oracle.at(e.PackID, e.PackOffset)
-			if err != nil {
-				t.Fatalf("at(chron %d): %v", e.ChronIdx, err)
-			}
-			if got != ad.Title {
-				t.Fatalf("title(chron %d) = %q, want the data pack's %q", e.ChronIdx, got, ad.Title)
-			}
-		}
-		return dataFree
-	}
-
-	r := newPackReader(ctx, db, deltas)
-	if r.metaCover != metaPackSize+1 {
-		t.Fatalf("metaCover = %d, want %d", r.metaCover, metaPackSize+1)
-	}
-	if !compare(r) {
-		t.Error("the meta-covered titles read a data pack")
-	}
-	if len(r.meta) != 2 || r.meta[0] == nil || r.meta[1] == nil {
-		t.Errorf("meta shard cache = %d entries (finalized %d cards, tail %d), want both shards read",
-			len(r.meta), len(r.meta[0]), len(r.meta[1]))
-	}
-	query := func() articlesOutput { return artRun(t, &ArtCmd{Limit: 50, Query: "a499"}) }
-	want := query()
-	if want.Total != 11 { // A499, A4990..A4999
-		t.Fatalf("Total = %d, want 11", want.Total)
-	}
-	if last := artRun(t, &ArtCmd{Limit: 50, Query: "last"}); !slices.Equal(artTitles(last), []string{"Last uncovered", "Last"}) {
-		t.Errorf("titles = %v, want the uncovered article and the tail-shard card", artTitles(last))
-	}
-
-	// An unreadable finalized shard falls back to the data packs.
-	if err := os.WriteFile(filepath.Join(dir, posK(c, metaSeries, 0)), []byte("not gzip"), 0o644); err != nil {
-		t.Fatalf("corrupt meta shard: %v", err)
-	}
-	r = newPackReader(ctx, db, deltas)
-	if compare(r) {
-		t.Error("the corrupt shard's titles were served without a data-pack read")
-	}
-	if cards, read := r.meta[0]; !read || cards != nil {
-		t.Errorf("meta[0] = %d cards (read %v), want the failed shard cached as nil", len(cards), read)
-	}
-	if got := query(); !slices.Equal(artTitles(got), artTitles(want)) || got.Total != want.Total {
-		t.Errorf("fallback query = %v (Total %d), want %v (Total %d)", artTitles(got), got.Total, artTitles(want), want.Total)
-	}
 }
 
 // TestArtListEmptyStore covers the total==0 short-circuit.

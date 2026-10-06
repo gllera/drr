@@ -78,8 +78,6 @@ const (
 	// the numSlots uint32. The variable cumulative-count array (numSlots × u32)
 	// follows it.
 	idxHeaderPrefix = idxStateSize + 4
-	// idxEntrySize is the per-entry idx byte width: feed_id:u16 LE.
-	idxEntrySize = 2
 	// idxBoundarySize is the idx footer element width: each data-pack boundary
 	// is a u16 LE local entry index at which the data packId advances by 1.
 	idxBoundarySize = 2

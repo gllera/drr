@@ -20,12 +20,9 @@ func TestFetchLoopSingleShot(t *testing.T) {
 	if err := (&FetchCmd{}).fetchLoop(ctx, newFetchClient(1)); err != nil {
 		t.Fatalf("fetchLoop: %v", err)
 	}
-	withDB(false, func(_ context.Context, d *DB) error {
-		if d.core.TotalArticles != 1 {
-			t.Fatalf("TotalArticles = %d, want 1", d.core.TotalArticles)
-		}
-		return nil
-	})
+	if n := articleTotal(t); n != 1 {
+		t.Fatalf("articleTotal = %d, want 1", n)
+	}
 }
 
 // TestFetchLoopRepeatsUntilCancel verifies that fetchLoop with a positive
@@ -104,14 +101,13 @@ func TestFetchLoopCycleNotCappedByShutdownGrace(t *testing.T) {
 
 	deadline := time.After(3 * time.Second)
 	for {
-		var n int
-		withDB(false, func(_ context.Context, d *DB) error { n = d.core.TotalArticles; return nil })
+		n := articleTotal(t)
 		if n == 1 {
 			break
 		}
 		select {
 		case <-deadline:
-			t.Fatalf("article never stored (TotalArticles=%d): cycle was capped by shutdownGrace", n)
+			t.Fatalf("article never stored (articleTotal=%d): cycle was capped by shutdownGrace", n)
 		case <-time.After(10 * time.Millisecond):
 		}
 	}
@@ -169,39 +165,5 @@ func TestFetchLoopShutdownGraceBoundsWedgedCycle(t *testing.T) {
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("fetchLoop did not honor shutdownGrace: still running 2s after shutdown")
-	}
-}
-
-// TestFetchCycleExpiresArticles verifies the cycle wiring: a feed with
-// expire-days set sheds its over-age backlog (AddIdx/Expired bumped, asset
-// deleted) during a normal fetch cycle, before Commit publishes it.
-func TestFetchCycleExpiresArticles(t *testing.T) {
-	db, _, dir := setupTestDB(t)
-	allowLoopback(t)
-	ch := &Feed{Title: "Old", URL: rssServer(t), ExpireDays: 30}
-	seedFeed(t, db, ch)
-
-	key := "assets/aa/00112233445566aa.webp"
-	p := mustWriteAsset(t, dir, key)
-	db.core.FetchedAt = time.Now().Unix() - 40*86400
-	if _, err := db.PutArticles(ctx, []*Item{{Feed: ch, Title: "stale", Content: `<img src="` + key + `">`}}); err != nil {
-		t.Fatalf("PutArticles: %v", err)
-	}
-	if err := db.Commit(ctx); err != nil {
-		t.Fatalf("Commit: %v", err)
-	}
-
-	if err := (&FetchCmd{}).fetchLoop(ctx, newFetchClient(1)); err != nil {
-		t.Fatalf("fetchLoop: %v", err)
-	}
-	withDB(false, func(_ context.Context, d *DB) error {
-		got := d.core.Feeds[0]
-		if got.AddIdx != 1 || got.Expired != 1 {
-			t.Fatalf("AddIdx=%d Expired=%d, want 1/1", got.AddIdx, got.Expired)
-		}
-		return nil
-	})
-	if !assetGone(t, p) {
-		t.Fatalf("asset %s not deleted by the cycle", key)
 	}
 }

@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"encoding/xml"
 	"sort"
 	"strings"
@@ -32,10 +31,7 @@ func parseExport(t *testing.T, opml string) []*OPMLNode {
 func seedFeeds(t *testing.T, feeds ...*Feed) {
 	t.Helper()
 	setupEmptyDB(t)
-	db, err := NewDB(ctx, false)
-	if err != nil {
-		t.Fatalf("NewDB: %v", err)
-	}
+	db := openDB(t)
 	for _, ch := range feeds {
 		if err := db.AddFeed(ch); err != nil {
 			t.Fatalf("AddFeed %q: %v", ch.Title, err)
@@ -44,7 +40,6 @@ func seedFeeds(t *testing.T, feeds ...*Feed) {
 	if err := db.Commit(ctx); err != nil {
 		t.Fatalf("Commit: %v", err)
 	}
-	db.Close(ctx)
 }
 
 func feedOf(title, tag, url string) *Feed {
@@ -157,11 +152,7 @@ func TestExportImportRoundTrip(t *testing.T) {
 	if err := (&ImportCmd{Path: writeTempFile(t, out), All: true}).Run(); err != nil {
 		t.Fatalf("import of export: %v", err)
 	}
-	db, err := NewDB(context.Background(), false)
-	if err != nil {
-		t.Fatalf("NewDB: %v", err)
-	}
-	defer db.Close(context.Background())
+	db := reopenDB(t)
 
 	got := map[string]*Feed{}
 	for _, ch := range db.Feeds() {
@@ -199,13 +190,7 @@ func TestExportImportRoundTripTagIdentity(t *testing.T) {
 	if err := (&ImportCmd{Path: writeTempFile(t, out), All: true}).Run(); err != nil {
 		t.Fatalf("import of export: %v", err)
 	}
-	db, err := NewDB(context.Background(), false)
-	if err != nil {
-		t.Fatalf("NewDB: %v", err)
-	}
-	defer db.Close(context.Background())
-
-	feeds := db.Feeds()
+	feeds := reopenDB(t).Feeds()
 	if len(feeds) != 1 {
 		t.Fatalf("imported %d feeds, want 1", len(feeds))
 	}

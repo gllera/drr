@@ -75,10 +75,10 @@ func TestFetchSeenPoolSuppressesRepromotion(t *testing.T) {
 	}
 }
 
-// End-to-end through the real runFetch cycle. Each fetchLoop call opens a fresh
-// DB, so dedup state survives ONLY via db.gz + seen.gz on the store — this
-// exercises the full load → fan-out → merge → evict → SyncSeen → Commit → reload
-// chain, not just fetchURL. The re-promotion that duplicates today (cycle 3) is
+// End-to-end through the real runFetch cycle. Each fetchLoop call opens the
+// store afresh, so dedup state survives ONLY through what the write phase
+// persisted — this exercises the full load → fan-out → merge → evict → commit
+// → reload chain, not just fetchURL. The re-promotion that duplicates today (cycle 3) is
 // suppressed once the pool has persisted the GUID.
 func TestFetchCycleSeenPoolSuppressesRepromotionEndToEnd(t *testing.T) {
 	db, _, _ := setupTestDB(t)
@@ -100,88 +100,22 @@ func TestFetchCycleSeenPoolSuppressesRepromotionEndToEnd(t *testing.T) {
 			t.Fatalf("fetchLoop: %v", err)
 		}
 	}
-	total := func() int {
-		var n int
-		if err := withDB(false, func(_ context.Context, d *DB) error { n = d.core.TotalArticles; return nil }); err != nil {
-			t.Fatalf("read total: %v", err)
-		}
-		return n
-	}
+	total := func() int { return articleTotal(t) }
 
 	current = itemX("Mon, 01 Jan 2024")
 	runCycle()
 	if got := total(); got != 1 {
-		t.Fatalf("after cycle 1: TotalArticles = %d, want 1 (X new)", got)
+		t.Fatalf("after cycle 1: articleTotal = %d, want 1 (X new)", got)
 	}
 	current = itemY // X gone from the window
 	runCycle()
 	if got := total(); got != 2 {
-		t.Fatalf("after cycle 2: TotalArticles = %d, want 2 (Y new)", got)
+		t.Fatalf("after cycle 2: articleTotal = %d, want 2 (Y new)", got)
 	}
 	current = itemX("Wed, 03 Jan 2024") // X re-promoted: fresh date, stable guid, out of bg
 	runCycle()
 	if got := total(); got != 2 {
-		t.Errorf("after cycle 3: TotalArticles = %d, want 2 (re-promotion suppressed by seen.gz)", got)
-	}
-}
-
-// End-to-end guard for the id-reuse hazard: remove a feed, then add a new feed
-// for the SAME source that reuses the freed id (AddFeed picks the smallest free
-// id, with no fetch cycle between). The reused id must start with no dedup
-// history, so the same item re-ingests — RemoveFeed's synchronous pool purge
-// (dropFeed), persisted by the removal's Commit, is what makes this hold.
-func TestFetchCycleReusedFeedIdStartsClean(t *testing.T) {
-	db, _, _ := setupTestDB(t)
-	allowLoopback(t)
-
-	const item = `<item><title>Offer</title><guid>x</guid><link>https://e.example/x</link><pubDate>Mon, 01 Jan 2024 00:00:00 GMT</pubDate></item>`
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		fmt.Fprintf(w, `<?xml version="1.0"?><rss version="2.0"><channel><title>S</title>%s</channel></rss>`, item)
-	}))
-	t.Cleanup(srv.Close)
-
-	seedFeed(t, db, &Feed{Title: "A", URL: srv.URL})
-	runCycle := func() {
-		if err := (&FetchCmd{}).fetchLoop(ctx, newFetchClient(1)); err != nil {
-			t.Fatalf("fetchLoop: %v", err)
-		}
-	}
-	total := func() int {
-		var n int
-		if err := withDB(false, func(_ context.Context, d *DB) error { n = d.core.TotalArticles; return nil }); err != nil {
-			t.Fatalf("read total: %v", err)
-		}
-		return n
-	}
-
-	runCycle()
-	if got := total(); got != 1 {
-		t.Fatalf("cycle 1: TotalArticles = %d, want 1", got)
-	}
-
-	// Remove feed 0, then add a new feed for the same source — it reuses id 0.
-	// The feed has stored articles, so removal is the irreversible case that
-	// now requires --force (what a real operator would pass here).
-	// t.Cleanup, not a trailing restore: the Fatalf between them means a red rm
-	// leaks --force into every test that runs after this one in the package,
-	// where a lock-refusal test then passes for the wrong reason.
-	savedForce := globals.Force
-	t.Cleanup(func() { globals.Force = savedForce })
-	globals.Force = true
-	if err := (&RmCmd{ID: []int{0}}).Run(); err != nil {
-		t.Fatalf("rm: %v", err)
-	}
-	globals.Force = savedForce
-	stubPassthroughResolve()
-	if err := (&AddCmd{Title: "B", URL: srv.URL}).Run(); err != nil {
-		t.Fatalf("add: %v", err)
-	}
-
-	// The reused-id feed re-fetches the same guid: it must INGEST (no inherited
-	// history), so the store gains a second article.
-	runCycle()
-	if got := total(); got != 2 {
-		t.Errorf("cycle 2: TotalArticles = %d, want 2 (reused id must not inherit feed A's dedup history)", got)
+		t.Errorf("after cycle 3: articleTotal = %d, want 2 (re-promotion suppressed by the seen pool)", got)
 	}
 }
 
@@ -484,7 +418,7 @@ func TestFetchSeenPoolOverCapPoolHitStaysRemembered(t *testing.T) {
 //     verbatim and never aged. A 304 (or a backoff-thinned skip) returns from
 //     fetchURL before any stamp is collected — `c.seenStamps = nil` then the
 //     NotModified return — while applyFetched's `live.BoundaryGUIDs =
-//     snap.BoundaryGUIDs` + SyncSeen re-persist bg unchanged. So bg survives
+//     snap.BoundaryGUIDs` + the write phase re-persist bg unchanged. So bg survives
 //     arbitrarily long dormancy.
 //   - the pool is an AGE-BOUNDED memory. cmd_fetch's evict runs every cycle over
 //     the WHOLE pool, deliberately: "an unfetched feed's entries are retained

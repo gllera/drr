@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
-	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -44,13 +43,10 @@ func TestCreateFeedBadRecipe(t *testing.T) {
 }
 
 func TestCreateFeedLockContention(t *testing.T) {
-	_, _, dir := setupTestDB(t)
+	setupTestDB(t)
 	stubPassthroughResolve()
-	// Hold the lock the way another srr process would.
-	lock := dir + "/" + dbLockKey
-	if err := os.WriteFile(lock, nil, 0o644); err != nil {
-		t.Fatal(err)
-	}
+	// Hold the store the way another drr process would.
+	holdStoreLock(t)
 	body := `{"title":"X","url":"https://x.example/feed"}`
 	rec := doReq(t, newMux(), "POST", "/api/feeds", body)
 	if rec.Code != http.StatusConflict {
@@ -63,12 +59,10 @@ func TestCreateFeedLockContention(t *testing.T) {
 // hold .locked for the probe's duration and 409 the fetch loop / other GUI
 // mutations. The resolve seam records whether .locked exists at probe time.
 func TestCreateFeedProbesOutsideLock(t *testing.T) {
-	_, _, dir := setupTestDB(t)
-	lock := dir + "/" + dbLockKey
+	setupTestDB(t)
 	var lockedDuringProbe bool
 	stubResolve(t, func(_ context.Context, u string) (string, error) {
-		_, err := os.Stat(lock)
-		lockedDuringProbe = err == nil
+		lockedDuringProbe = storeLockHeld(t)
 		return u, nil
 	})
 
@@ -78,7 +72,7 @@ func TestCreateFeedProbesOutsideLock(t *testing.T) {
 		t.Fatalf("status = %d, want 200 (%s)", rec.Code, rec.Body)
 	}
 	if lockedDuringProbe {
-		t.Fatal("resolveFeedURL ran while .locked was held; the network probe must run outside the store lock")
+		t.Fatal("resolveFeedURL ran while the store was write-locked; the network probe must run outside the write scope")
 	}
 }
 

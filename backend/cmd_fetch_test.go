@@ -177,7 +177,7 @@ func TestFeedFilterApply(t *testing.T) {
 }
 
 // TestRunCycleSafeRecoversPanic guards the whole-cycle net: a panic anywhere in
-// a fetch cycle OUTSIDE the per-feed fan-out (PutArticles/Commit/sync steps)
+// a fetch cycle OUTSIDE the per-feed fan-out (the write phase and its steps)
 // must become an error so the long-running `srr serve` loop / SSE goroutine
 // survives, while a normal error passes through unchanged.
 func TestRunCycleSafeRecoversPanic(t *testing.T) {
