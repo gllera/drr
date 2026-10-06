@@ -51,6 +51,10 @@ const nav = vi.hoisted(() => {
          (e: unknown) =>
             e instanceof data.InstanceChangedError || (e instanceof Error && e.name === "SupersededLanding"),
       ),
+      // A step with no member beyond the cursor (nav.LaneEnd): its side, else null.
+      laneEndSide: vi.fn((e: unknown) =>
+         e instanceof Error && e.name === "LaneEnd" ? (e as Error & { side: "prev" | "next" }).side : null,
+      ),
       fromHash: vi.fn(async () => sf()),
       applyFilter: vi.fn((tokens: string[]) => M?.laneTokens.set([...tokens])),
       tokensSuffix: vi.fn(() => ""),
@@ -4380,6 +4384,53 @@ describe("guard() — a landing that lost its premise (nav.isStaleLanding)", () 
       expect(popup().classList.contains("srr-open")).toBe(false)
       onListError(new Error("GET /api/list: 500"))
       expect(popup().classList.contains("srr-open")).toBe(true)
+   })
+})
+
+// The lane's end (nav.LaneEnd) is no failure. A chrome armed before the end
+// was known (a placing page that failed) steps into it, and guard() answers
+// that the way a disabled arrow does: the margin bell, never the error popup
+// (the 5k triage's review).
+describe("guard() — a step past the lane's end rings the edge bell (nav.laneEndSide)", () => {
+   const popup = () => document.querySelector(".srr-popup") as HTMLElement
+   const article = () => document.querySelector("article.srr-reader") as HTMLElement
+   const laneEnd = (side: "prev" | "next") =>
+      Object.assign(new Error(`no ${side === "prev" ? "left" : "right"} match`), { name: "LaneEnd", side })
+   const open = async () => {
+      await boot()
+      nav.fromHash.mockResolvedValue(showFeed({ has_left: true, has_right: true }))
+      hashTo("#2")
+      await flush()
+   }
+
+   it("an armed Next that meets the lane's end bumps the edge, with no popup", async () => {
+      await open()
+      nav.right.mockRejectedValueOnce(laneEnd("next"))
+      const next = document.querySelector(".srr-next") as HTMLButtonElement
+      next.disabled = false
+      next.click()
+      await flush()
+      expect(nav.right).toHaveBeenCalled()
+      expect(popup().classList.contains("srr-open")).toBe(false)
+      expect(article().classList.contains("srr-bell-right")).toBe(true)
+      expect(next.classList.contains("srr-edge-pulse")).toBe(true)
+   })
+
+   it("…and so do → and ← from the keyboard, each at its own end", async () => {
+      await open()
+      ;(document.querySelector(".srr-next") as HTMLButtonElement).disabled = false
+      ;(document.querySelector(".srr-prev") as HTMLButtonElement).disabled = false
+      nav.right.mockRejectedValueOnce(laneEnd("next"))
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }))
+      await flush()
+      expect(nav.right).toHaveBeenCalled()
+      expect(article().classList.contains("srr-bell-right")).toBe(true)
+      nav.left.mockRejectedValueOnce(laneEnd("prev"))
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true, cancelable: true }))
+      await flush()
+      expect(nav.left).toHaveBeenCalled()
+      expect(article().classList.contains("srr-bell-left")).toBe(true)
+      expect(popup().classList.contains("srr-open")).toBe(false)
    })
 })
 

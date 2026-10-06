@@ -136,6 +136,25 @@ export function isStaleLanding(e: unknown): boolean {
    return e instanceof SupersededLanding || e instanceof data.InstanceChangedError
 }
 
+// A reading step with no member beyond the cursor in its direction: the
+// lane's end (design §6.1). It is no failure: a chrome armed before the end
+// was known (probeCurrent's fallback after a placing page failed) steps into
+// it. app.ts's guard answers it as a disabled arrow does, with the margin
+// bell (laneEndSide), never the error popup.
+class LaneEnd extends Error {
+   readonly side: "prev" | "next"
+   constructor(side: "prev" | "next") {
+      super(`no ${side === "prev" ? "left" : "right"} match`)
+      this.name = "LaneEnd"
+      this.side = side
+   }
+}
+
+// The side whose end a step ran into, or null for any other rejection.
+export function laneEndSide(e: unknown): "prev" | "next" | null {
+   return e instanceof LaneEnd ? e.side : null
+}
+
 // One nav command's whole network chain shares one deadline (D35, §3.3).
 function budget(): number {
    return Date.now() + LANDING_BUDGET_MS
@@ -218,21 +237,34 @@ export function laneToken(): string {
 }
 
 // ── Reading order over a view ────────────────────────────────────────────────
-// `id`'s neighbour: the ★ Saved ghost first (lane-saved.ts), then the view. An
-// ordered view answers null for an id it does not hold (a cursor left by
-// another lane): from there forward is the lane's landing and back is the end,
-// as a set view answers its own non-members (§6.1). null = a page is needed.
+// `id`'s neighbour: the ★ Saved ghost first (lane-saved.ts), then the view.
+// null = a page is needed — which is also an ordered view's answer for an id it
+// does not hold (§7.7: a null counts as a neighbour), since one at=<id> page
+// places it (stepFrom). A set view answers its own non-members (§6.1).
 function neighbour(v: LaneView, id: number, dir: Dir): number | null {
    const g = ghostNeighbour(v, id, dir)
    if (g !== null) return g
-   if (v.spec.kind === "ordered" && !v.isMember(id)) return dir === "back" ? -1 : v.landing()
    return dir === "back" ? v.back(id) : v.forward(id)
 }
 
 // The neighbour, paging when the view needs a page (one per edge, shared).
+//
+// An ordered view's non-member is still an article with an id position in the
+// lane: one read since this unread view opened (a Show-read flip under split
+// keeps the pane's article), a #pos's, a pane left by another lane. Its at-card
+// places it there (spec §4.2, §6.2), and the step goes on in id order (§6.1) —
+// never to the lane's landing, which sent → from a read article back to the
+// first unread. Only an id no row has falls back: forward is the landing, back
+// the end, as a set view answers its own non-members.
 async function stepFrom(v: LaneView, id: number, dir: Dir, deadline?: number): Promise<number> {
    const n = neighbour(v, id, dir)
-   return n !== null ? n : v.step(id, dir, { deadline })
+   if (n !== null) return n
+   if (v.spec.kind === "ordered" && !v.isMember(id)) {
+      if (!(await admit(v, id, deadline))) return dir === "back" ? -1 : v.landing()
+      const m = neighbour(v, id, dir)
+      if (m !== null) return m
+   }
+   return v.step(id, dir, { deadline })
 }
 
 // The next pill's count: the ghost's countdown, else the view's (§6.5).
@@ -402,7 +434,7 @@ async function step(dir: "left" | "right"): Promise<IShowFeed> {
    const d: Dir = dir === "left" ? "back" : "forward"
    const target = await stepFrom(v, cursorChron(), d, deadline)
    if (a !== active) throw new SupersededLanding()
-   if (target === -1) throw new Error(`no ${dir} match`)
+   if (target === -1) throw new LaneEnd(dir === "left" ? "prev" : "next")
    return resolve(target, { a, v, deadline, reading: true, replace: false, dir: d })
 }
 
@@ -454,7 +486,7 @@ export function last(o: Landing = {}): Promise<IShowFeed> {
 // Make `id` resident in `v` when it can be: a member already, or — in an
 // ordered lane — the at-card of an at=<id> page (spec §4.2: a #pos to an
 // article this unread view does not list still shows at its id position).
-async function admit(v: LaneView, id: number, deadline: number): Promise<boolean> {
+async function admit(v: LaneView, id: number, deadline?: number): Promise<boolean> {
    if (v.isMember(id)) return true
    if (v.spec.kind !== "ordered" || !Number.isSafeInteger(id) || id < 0) return false
    return v.jump(id, { deadline })
@@ -593,7 +625,14 @@ export async function probeCurrent(): Promise<IShowFeed | null> {
    const id = cursorChron()
    if (id < 0) return null
    const v = await currentView()
-   return showFeed(await articleOf(v, id), v, id)
+   // A cursor the ordered view does not list (the pane's article after a
+   // Show-read flip) is placed first, by the same at=<id> page its step would
+   // send: a null neighbour would arm both arrows, and a step off the lane's
+   // end would reject into the error popup. One no row has, or a page that
+   // failed, gets stepFrom's fallback: no ←, and → only toward the landing.
+   const placed = v.spec.kind !== "ordered" || v.isMember(id) || (await admit(v, id, budget()).catch(() => false))
+   const f = showFeed(await articleOf(v, id), v, id)
+   return placed ? f : { ...f, has_left: false, has_right: v.landing() !== -1 }
 }
 
 // The split view's resting pane, now only for the placeholders (§7.5): an

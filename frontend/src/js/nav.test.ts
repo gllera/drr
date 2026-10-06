@@ -239,11 +239,14 @@ describe("landings", () => {
       await boot()
       await nav.switchFilter("1") // 1, 4, 7, 10
       await expect(nav.right()).resolves.toMatchObject({ article: { t: "Story 10" }, has_right: false })
-      await expect(nav.right()).rejects.toThrow("no right match")
+      // The lane's end is a typed rejection app answers with the edge bell,
+      // never an error popup (laneEndSide).
+      expect(nav.laneEndSide(await nav.right().catch((e: unknown) => e))).toBe("next")
       await nav.left()
       await nav.left()
       await expect(nav.left()).resolves.toMatchObject({ article: { t: "Story 1" }, has_left: false })
-      await expect(nav.left()).rejects.toThrow("no left match")
+      expect(nav.laneEndSide(await nav.left().catch((e: unknown) => e))).toBe("prev")
+      expect(nav.laneEndSide(new Error("GET /api/list: 500"))).toBe(null)
       expect(hashes.slice(-3)).toEqual(["push #7!1", "push #4!1", "push #1!1"])
    })
 
@@ -302,6 +305,97 @@ describe("landings", () => {
       expect(nav.currentChron()).toBe(1)
       expect(r.has_right).toBe(true)
       expect(nav.view().isMember(1)).toBe(true)
+   })
+
+   // Under split a Show-read flip opens a new view while the pane keeps its
+   // article (found by the 5k triage: split.e2e's "a list rebuild leaves the
+   // cursor…"). That article is read, so the unread view does not list it, but
+   // it is still the lane's: its at-card places it at its id position (spec
+   // §4.2, design §6.2) and the arrows step on in id order (§6.1) — never a jump
+   // to the lane's landing, which sent → from 4 back to 3.
+   it("a cursor the new view does not list steps on from its own id position (the at-card)", async () => {
+      await boot()
+      await nav.switchFilter("")
+      await nav.goTo(4, { record: false }) // read, so a member of the show-read view only; 3 stays unread
+      nav.setUnreadOnly(true) // an explicit entry: the unread view lists 3, 5, 6, …
+      s.requests.length = 0
+      await expect(nav.probeCurrent()).resolves.toMatchObject({ has_left: true, has_right: true })
+      await expect(nav.right()).resolves.toMatchObject({ article: { t: "Story 5" } })
+      // One at=<id> page placed it, for the chrome and the step alike.
+      expect(lists()).toEqual([LIST("lane=all&unread=1&at=first_unread"), LIST("lane=all&unread=1&at=4")])
+      expect(nav.currentChron()).toBe(5)
+   })
+
+   // The chrome asks what the step will do, so it places the cursor first: a
+   // null neighbour armed both arrows, and a step off the lane's end then
+   // rejected "no right match" into the error popup (the triage fix's review).
+   it("the chrome of a cursor the new view does not list arms only the arrows its id position has: the lane's top", async () => {
+      await boot()
+      await nav.switchFilter("")
+      await nav.goTo(13, { record: false }) // read, the newest article of all
+      nav.setUnreadOnly(true)
+      await expect(nav.probeCurrent()).resolves.toMatchObject({ has_left: true, has_right: false })
+      await expect(nav.left()).resolves.toMatchObject({ article: { t: "Story 11" } }) // the unread member below 13
+   })
+
+   it("…and a caught-up lane: neither arrow", async () => {
+      await boot()
+      await nav.switchFilter("4") // 12 and 13, both read
+      await nav.goTo(12, { record: false })
+      nav.setUnreadOnly(true) // an empty unread view
+      await expect(nav.probeCurrent()).resolves.toMatchObject({ has_left: false, has_right: false })
+   })
+
+   // A cursor nothing can place falls back to stepFrom's answer: no ←, and →
+   // only toward the lane's landing — an id no row has any more, or a page that
+   // failed (which must not reject the chrome).
+   it("…and an id no row has any more: no ←, → toward the landing", async () => {
+      await boot()
+      await nav.switchFilter("")
+      await nav.goTo(13, { record: false }) // its body stays in the article LRU
+      s.delete([13])
+      nav.setUnreadOnly(true)
+      await expect(nav.probeCurrent()).resolves.toMatchObject({ has_left: false, has_right: true })
+   })
+
+   it("…and in a caught-up lane, an id no row has any more: neither arrow", async () => {
+      await boot()
+      await nav.switchFilter("4")
+      await nav.goTo(13, { record: false })
+      s.delete([13])
+      nav.setUnreadOnly(true) // an empty unread view: no landing either
+      await expect(nav.probeCurrent()).resolves.toMatchObject({ has_left: false, has_right: false })
+   })
+
+   it("…and a placing page that failed: the chrome still resolves, with the fallback arrows", async () => {
+      await boot()
+      await nav.switchFilter("")
+      await nav.goTo(13, { record: false })
+      nav.setUnreadOnly(true)
+      s.failNext(/at=13/, { status: 500, body: '{"error":"internal"}' })
+      await expect(nav.probeCurrent()).resolves.toMatchObject({ has_left: false, has_right: true })
+   })
+
+   // The fallback armed → on a guess; the step then places the cursor and
+   // finds the lane's top. That is the lane's end, not a failure.
+   it("→ armed by a failed placing page, at the lane's top, rejects as the lane's end", async () => {
+      await boot()
+      await nav.switchFilter("")
+      await nav.goTo(13, { record: false })
+      nav.setUnreadOnly(true)
+      s.failNext(/at=13/, { status: 500, body: '{"error":"internal"}' })
+      await expect(nav.probeCurrent()).resolves.toMatchObject({ has_right: true })
+      expect(nav.laneEndSide(await nav.right().catch((e: unknown) => e))).toBe("next")
+      expect(nav.currentChron()).toBe(13)
+   })
+
+   it("← from a cursor the new view does not list reaches the member below it", async () => {
+      await boot()
+      await nav.switchFilter("")
+      await nav.goTo(4, { record: false })
+      nav.setUnreadOnly(true)
+      await expect(nav.left()).resolves.toMatchObject({ article: { t: "Story 3" } })
+      expect(nav.currentChron()).toBe(3)
    })
 
    it("goTo an id no row has lands on the lane's landing (§7.6)", async () => {
@@ -766,6 +860,17 @@ describe("the badge accessors and the pager's neighbours (§7.8)", () => {
       await expect(nav.neighborNewer(7)).resolves.toBe(10)
       await expect(nav.neighborOlder(7)).resolves.toBe(4)
       await expect(nav.neighborNewer(10)).resolves.toBe(-1)
+   })
+
+   it("the pager's neighbours of an id the view does not list follow id order; one no row has falls back", async () => {
+      await boot()
+      nav.applyFilter(["1"]) // 1, 4, 7, 10
+      await expect(nav.neighborOlder(99)).resolves.toBe(-1) // no row: nothing behind it…
+      await expect(nav.neighborNewer(99)).resolves.toBe(7) // …and the lane's landing ahead
+      // 2 is feed 2's: its at-card places it between 1 and 4 (spec §4.2) — not
+      // at the lane's landing, 7.
+      await expect(nav.neighborNewer(2)).resolves.toBe(4)
+      await expect(nav.neighborOlder(2)).resolves.toBe(1)
    })
 })
 

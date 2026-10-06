@@ -288,9 +288,15 @@ async function guard(fn: () => Promise<IShowFeed>) {
          effects?.markChromePainted()
       }
    } catch (e) {
+      // A step into the lane's end rings the margin bell, as a disabled arrow
+      // does: the chrome armed it before the end was known (nav.laneEndSide).
       // showError drops a landing that lost its premise (nav.isStaleLanding):
       // superseded by a newer entry, or its request named a replaced instance.
-      if (token === busyToken) showError(e, () => guard(fn))
+      const end = nav.laneEndSide(e)
+      if (token === busyToken) {
+         if (end !== null) reader.bumpReaderEdge(end)
+         else showError(e, () => guard(fn))
+      }
    } finally {
       if (token === busyToken) document.body.classList.remove("srr-loading", "srr-loading-reader")
       // endRendering flushes the deferred paints; whatever one of them throws,
