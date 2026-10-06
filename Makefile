@@ -1,4 +1,4 @@
-.PHONY: verify verify-fe verify-be typecheck-fe check-coverage-test fuzz-be lint-fe format-check-fe format-fe test-fe build-fe smoke-fe embed-fe dev-fe vet-be lint-be format-check-be format-be build-be test-be test-race-be test-contract test-browser test-stress test-e2e generate generate-check release release-bins clean design-fixture design design-shots
+.PHONY: verify verify-fe verify-be typecheck-fe check-coverage-test fuzz-be lint-fe format-check-fe format-fe test-fe build-fe smoke-fe embed-fe dev-fe vet-be lint-be format-check-be format-be build-be test-be test-race-be test-browser test-e2e generate generate-check release release-bins clean design-fixture design design-shots
 
 SHELL := /bin/bash -e
 
@@ -8,9 +8,10 @@ PLATFORMS := linux/amd64 linux/arm64 darwin/amd64 darwin/arm64
 # defaults to a git description so an ad-hoc build is still traceable to a commit.
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo development)
 
-# verify includes the fast jsdom e2e contract layer; the heavier headless-browser
-# layer (test-browser) is opt-in via test-e2e.
-verify: verify-fe verify-be test-contract
+# verify is the two pipelines. The static e2e layers (jsdom contract, stress)
+# went with srr's static engine; the browser layer (test-browser) is in no gate
+# during drr steps 2-4 and returns, against `drr serve`, in step 5.
+verify: verify-fe verify-be
 # smoke-fe runs the built bundle through a fast, Chrome-free boot check — it
 # fails if Parcel dropped a build-time define, the regression that shipped a
 # bundle which threw on boot while every other gate stayed green.
@@ -35,18 +36,14 @@ generate:
 generate-check:
 	cd backend && DRR_CONFIG_INLINE='{}' go run . gen-ts --check
 
-# End-to-end (writer<->reader contract). All layers run the real drr binary
-# ($DRR_BIN, built by build-be) and read its packs with the real frontend code.
-# test-stress is the opt-in stress/performance layer (NOT in verify): it
-# generates or reuses a large (>50k-article) synthetic store via the gated Go
-# generator (genbig_test.go) and measures navigation/filtering/query cost at
-# scale. Tunable:
-#   SRR_STRESS_N=<articles>      store size to generate (default 60000)
-#   SRR_STRESS_STORE=<dir>       use an existing store instead of generating
-test-contract test-browser test-stress: build-be frontend/node_modules/.package-lock.json
+# End-to-end: the browser layer drives the real built SPA in headless Chrome
+# over the real drr binary ($DRR_BIN, built by build-be). Known broken and in
+# no gate during drr steps 2-4 (its harness serves srr's static packs); step 5
+# rewrites it against `drr serve` and restores it to CI.
+test-browser: build-be frontend/node_modules/.package-lock.json
 	cd frontend && DRR_BIN=../dist/drr npm run $@
 
-test-e2e: test-contract test-browser
+test-e2e: test-browser
 
 # Build the curated design-harness fixture store (real drr), then run the dev
 # servers against it so /design.html shows every curated state. design-fixture

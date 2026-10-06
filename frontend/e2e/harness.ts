@@ -1,20 +1,16 @@
-// Shared e2e harness: build/locate the real `srr` binary, run it to produce
-// real pack stores from canned feeds, and serve those feeds over HTTP so the
-// built-in `#feed` ingest can fetch them. Used by both the contract (jsdom) and
-// browser (puppeteer) layers.
+// Shared e2e harness: build/locate the real `drr` binary, run it against a
+// data dir from canned feeds, and serve those feeds over HTTP so the built-in
+// `#feed` ingest can fetch them. Used by the browser (puppeteer) layer and the
+// design-fixture generator.
 
 import { execFile, execFileSync } from "node:child_process"
 import { createServer, type Server } from "node:http"
 import type { AddressInfo } from "node:net"
-import { existsSync, mkdtempSync, readFileSync } from "node:fs"
+import { existsSync, mkdtempSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { promisify } from "node:util"
-import { gunzipSync } from "node:zlib"
-
-import type { IDBWire, IManifestWire } from "../src/js/format.gen"
-import { manifestNames, type StoreNames } from "../src/js/names"
 
 const execFileAsync = promisify(execFile)
 
@@ -64,117 +60,9 @@ export async function srr(storeDir: string, ...args: string[]): Promise<string> 
    }
 }
 
-// `srr inspect --validate` — the Go-side mirror of the frontend parser. Returns
-// stdout; callers assert it contains "OK: all checks passed".
-export function inspectValidate(storeDir: string): Promise<string> {
-   return srr(storeDir, "inspect", "--validate")
-}
-
 // Fresh temp store directory. Caller is responsible for cleanup (see afterAll).
 export function makeStore(): string {
    return mkdtempSync(join(tmpdir(), "srr-e2e-"))
-}
-
-// Parse a store's ROOT — the ~60-byte {v, m, t} pointer at db.gz.
-export function readRoot(dir: string): IDBWire {
-   return JSON.parse(gunzipSync(readFileSync(join(dir, "db.gz"))).toString("utf8")) as IDBWire
-}
-
-// Parse a store's published STATE: the root's manifest, which is where
-// total_art / feeds / mt / na / head all live now (docs/MANIFEST-SPEC.md §4.2).
-// The type param narrows the wire shape to just the fields the caller picks.
-// Doing the indirection here keeps every assertion below reading "the store
-// says X" rather than "this object says X".
-export function readDb<T = IManifestWire>(dir: string): T {
-   const root = readRoot(dir)
-   const m = root.m ?? 0
-   const man = JSON.parse(gunzipSync(readFileSync(join(dir, `manifest/${m}.gz`))).toString("utf8")) as IManifestWire
-   // The root's own `t` is authoritative for freshness: an idle cycle rewrites
-   // it and leaves the manifest untouched.
-   return { ...man, fetched_at: root.t ?? man.fetched_at } as T
-}
-
-// The store's resolved object names, exactly as the reader resolves them —
-// there is no computed-name fallback anywhere, so a test that wants "the tail
-// data pack" asks the manifest like everything else.
-export function storeNames(dir: string): StoreNames {
-   return manifestNames(readDb<IManifestWire>(dir))
-}
-
-// Every object the generation names, walked through the series MAP rather than
-// spelled out as idx/data/meta/deltas. names.ts documents that spelling as the
-// bug listedNames() exists to prevent — a hard-coded list silently ignores each
-// new series until someone remembers to extend it, which is exactly what the
-// `watch` series (FMT5) hit. Summaries included, since a test asserting "the
-// generation's objects are present" means all of them.
-export function namedKeys(n: StoreNames): string[] {
-   const keys = [...n.deltas]
-   for (const list of n.series.values()) keys.push(...list.keys.filter(Boolean))
-   for (const sum of [n.hsum, n.ssum]) if (sum) keys.push(sum.key)
-   return keys
-}
-
-// The same walk over the generation a store dir currently names.
-export function storeObjectKeys(dir: string): string[] {
-   return namedKeys(storeNames(dir))
-}
-
-// total_art read straight from a store's db.gz, or -1 if it isn't a readable
-// store. Used to decide whether a cached stress store can be reused.
-function storeTotalArt(dir: string): number {
-   if (!existsSync(join(dir, "db.gz"))) return -1
-   try {
-      return readDb<{ total_art?: number }>(dir).total_art ?? 0
-   } catch {
-      return -1
-   }
-}
-
-export interface StressStore {
-   dir: string
-   total: number
-   generated: boolean
-}
-
-const DEFAULT_STRESS_N = 60000
-
-// Resolve the large synthetic store the stress layer measures against. Three
-// modes, in precedence order:
-//   1. $SRR_STRESS_STORE — use an existing store as-is (e.g. one you generated
-//      to serve to the reader). Never regenerated or wiped.
-//   2. a per-N cache dir under the OS temp dir (srr-stress-store-<N>): reused
-//      across runs when it already holds >= N articles.
-//   3. otherwise generate one via the gated Go generator (genbig_test.go's
-//      TestGenBigStore — the SAME production write path a real fetch loop uses),
-//      sized by $SRR_STRESS_N (default 60,000, enough to cross the 50,000-entry
-//      idx-pack boundary into a finalized pack + multiple meta shards).
-// Unlike makeStore(), the result is a durable cache — callers must NOT delete it.
-export function stressStore(): StressStore {
-   const n = Number(process.env.SRR_STRESS_N) || DEFAULT_STRESS_N
-
-   const override = process.env.SRR_STRESS_STORE
-   if (override) {
-      const dir = resolve(process.cwd(), override)
-      const total = storeTotalArt(dir)
-      if (total < 0) throw new Error(`SRR_STRESS_STORE=${dir} is not a readable srr store (no db.gz)`)
-      return { dir, total, generated: false }
-   }
-
-   const dir = join(tmpdir(), `srr-stress-store-${n}`)
-   const cached = storeTotalArt(dir)
-   if (cached >= n) return { dir, total: cached, generated: false }
-
-   // (Re)generate. stdio inherit so the generator's progress + the validate
-   // sweep stream to the test output; FORCE wipes any short/partial cache.
-   execFileSync("go", ["test", "-run", "TestGenBigStore", "-count=1", "-timeout", "1800s", "."], {
-      cwd: resolve(REPO, "backend"),
-      stdio: "inherit",
-      env: { ...process.env, SRR_GENBIG_OUT: dir, SRR_GENBIG_N: String(n), SRR_GENBIG_FORCE: "1" },
-   })
-
-   const total = storeTotalArt(dir)
-   if (total < n) throw new Error(`stress store generation reached only ${total}/${n} articles at ${dir}`)
-   return { dir, total, generated: true }
 }
 
 // A non-XML route (e.g. an image #selfhost downloads): explicit body + type.

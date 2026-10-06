@@ -1,9 +1,9 @@
 import { defineConfig } from "vitest/config"
 
-// Browser e2e layer: real built bundle driven in headless Chrome (Puppeteer)
-// against real srr packs. Heavier than the contract layer — runs via
-// `make test-browser` / `make test-e2e`, not in `make verify`. Serialized: all
-// scenarios share one same-origin pack server (built into the bundle).
+// Browser e2e layer: real built bundle driven in headless Chrome (Puppeteer).
+// Runs via `make test-browser` / `make test-e2e`, in no gate during drr steps
+// 2-4 (its harness serves srr's static packs; step 5 rewrites it against drr
+// serve). Serialized: all scenarios share one same-origin server.
 export default defineConfig({
    test: {
       environment: "node",
