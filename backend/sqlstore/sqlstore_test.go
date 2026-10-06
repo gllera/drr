@@ -339,3 +339,37 @@ func TestHelperHoldWriteLock(t *testing.T) {
 		return nil
 	})
 }
+
+// D49: SetTimeoutsForTest changes what Open gives the stores opened after it,
+// and only those; restore puts the production values back.
+func TestSetTimeoutsForTestAffectsLaterOpens(t *testing.T) {
+	ctx := context.Background()
+	before := openT(t, t.TempDir(), Existing)
+	restore := SetTimeoutsForTest(40*time.Millisecond, 60*time.Millisecond)
+	after := openT(t, t.TempDir(), Existing)
+	restore()
+	restored := openT(t, t.TempDir(), Existing)
+
+	for _, c := range []struct {
+		name    string
+		d       *DB
+		busy    string
+		acquire time.Duration
+	}{
+		{"before", before, "15000", 30 * time.Second},
+		{"after", after, "40", 60 * time.Millisecond},
+		{"restored", restored, "15000", 30 * time.Second},
+	} {
+		if err := c.d.Write(ctx, func(tx *sql.Tx) error {
+			if got := pragma(t, tx, "busy_timeout"); got != c.busy {
+				t.Errorf("%s: busy_timeout = %s, want %s", c.name, got, c.busy)
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if c.d.acquire != c.acquire {
+			t.Errorf("%s: acquire deadline = %s, want %s", c.name, c.d.acquire, c.acquire)
+		}
+	}
+}

@@ -2,6 +2,9 @@ package engine
 
 import (
 	"bytes"
+	"compress/gzip"
+	"io"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -58,5 +61,58 @@ func TestDisplayTime(t *testing.T) {
 	}
 	if got := (ArticleData{FetchedAt: 10}).DisplayTime(); got != 10 {
 		t.Errorf("DisplayTime of a dateless article = %d, want FetchedAt 10", got)
+	}
+}
+
+// Prepare's member is deterministic (zero header) and its ISize is the
+// encoding's length; decodeMember inverts it.
+func TestPrepareIsDeterministicAndDecodes(t *testing.T) {
+	ad := ArticleData{FeedID: 2, FetchedAt: 1000, Title: "Hello", Content: `<img src="assets/aa/0123456789abcdef.webp">`}
+	a, err := Prepare(ad, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pooled := gzip.NewWriter(io.Discard)
+	b, err := Prepare(ad, pooled)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(a.Member, b.Member) {
+		t.Error("the same record gave different member bytes")
+	}
+	if a.Member[0] != 0x1f || a.Member[1] != 0x8b || !bytes.Equal(a.Member[4:8], []byte{0, 0, 0, 0}) || a.Member[9] != 255 {
+		t.Errorf("member header % x, want gzip magic, zero mtime, OS 255", a.Member[:10])
+	}
+	raw, _ := EncodeMember(ad)
+	if a.ISize != int64(len(raw)) {
+		t.Errorf("ISize = %d, want %d", a.ISize, len(raw))
+	}
+	if n, err := memberISize(a.Member); err != nil || n != a.ISize {
+		t.Errorf("trailer ISIZE = %d, %v; want %d", n, err, a.ISize)
+	}
+	if !slices.Equal(a.Keys, []string{"assets/aa/0123456789abcdef.webp"}) {
+		t.Errorf("Keys = %v", a.Keys)
+	}
+	got, isize, err := decodeMember(a.Member)
+	if err != nil || got != ad || isize != a.ISize {
+		t.Errorf("decodeMember = %+v, %d, %v", got, isize, err)
+	}
+}
+
+func TestDecodeMemberRefusesDamage(t *testing.T) {
+	p, err := Prepare(ArticleData{FeedID: 1, FetchedAt: 1, Content: "x"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	two := append(slices.Clone(p.Member), p.Member...)
+	flipped := slices.Clone(p.Member)
+	flipped[len(flipped)/2] ^= 0xff
+	notJSON := gzipped(t, "not json")
+	for name, m := range map[string][]byte{
+		"empty": nil, "truncated": p.Member[:len(p.Member)-3], "two members": two, "flipped": flipped, "not json": notJSON,
+	} {
+		if _, _, err := decodeMember(m); err == nil {
+			t.Errorf("decodeMember(%s) succeeded", name)
+		}
 	}
 }

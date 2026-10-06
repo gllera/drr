@@ -15,3 +15,245 @@ func TestEffectiveDedupDays(t *testing.T) {
 		}
 	}
 }
+
+// seenRows returns feed → hash → day for the given feeds.
+func seenRows(t *testing.T, s *Store, feeds ...int) map[int]map[uint32]int64 {
+	t.Helper()
+	out := map[int]map[uint32]int64{}
+	mustRead(t, s, func(tx *Tx) error {
+		return tx.LoadSeen(ctx, feeds, func(f int, h uint32, day int64) {
+			if out[f] == nil {
+				out[f] = map[uint32]int64{}
+			}
+			out[f][h] = day
+		})
+	})
+	return out
+}
+
+func stamp(t *testing.T, s *Store, feed int, day int64, hashes ...uint32) {
+	t.Helper()
+	mustWrite(t, s, func(tx *Tx) error { return tx.StampSeen(ctx, feed, hashes, day) })
+}
+
+func evict(t *testing.T, s *Store, today int64) {
+	t.Helper()
+	mustWrite(t, s, func(tx *Tx) error { return tx.EvictSeen(ctx, today) })
+}
+
+// Age eviction keeps a row while today − day ≤ H and drops it past that; the
+// horizon is per feed (srr's TestSeenPoolAgeEviction).
+func TestEvictSeenAge(t *testing.T) {
+	s := openT(t, Options{})
+	def := addFeed(t, s, "https://a.example/def")                                          // H = 30 (built-in)
+	wide := addFeed(t, s, "https://a.example/wide", func(f *NewFeed) { f.DedupDays = 60 }) // H = 60
+	stamp(t, s, def, 100, 0xaaaa)
+	stamp(t, s, def, 101, 0xbbbb)
+	stamp(t, s, wide, 100, 0xaaaa)
+	evict(t, s, 131)
+	got := seenRows(t, s, def, wide)
+	if _, ok := got[def][0xaaaa]; ok {
+		t.Error("H=30: a row 31 days old survived")
+	}
+	if _, ok := got[def][0xbbbb]; !ok {
+		t.Error("H=30: a row exactly 30 days old was evicted")
+	}
+	if _, ok := got[wide][0xaaaa]; !ok {
+		t.Error("H=60: a row 31 days old was evicted")
+	}
+}
+
+// A feed with no own horizon takes the store default; its own dd wins.
+func TestEvictSeenStoreDefaultVsFeedHorizon(t *testing.T) {
+	s := openT(t, Options{})
+	mustWrite(t, s, func(tx *Tx) error { return tx.SetDedupDays(ctx, 10) })
+	inherit := addFeed(t, s, "https://a.example/inherit")
+	own := addFeed(t, s, "https://a.example/own", func(f *NewFeed) { f.DedupDays = 40 })
+	stamp(t, s, inherit, 100, 1)
+	stamp(t, s, own, 100, 1)
+	evict(t, s, 115)
+	got := seenRows(t, s, inherit, own)
+	if len(got[inherit]) != 0 {
+		t.Error("store default 10: a 15-day-old row survived")
+	}
+	if len(got[own]) != 1 {
+		t.Error("feed dd 40: a 15-day-old row was evicted")
+	}
+}
+
+// The flood cap keeps a feed's newest SeenFeedCap rows by day, ties broken by
+// hash ascending, and touches no other feed (srr's TestSeenPoolFloodCap).
+func TestEvictSeenFloodCap(t *testing.T) {
+	s := openT(t, Options{})
+	big := addFeed(t, s, "https://a.example/big", func(f *NewFeed) { f.DedupDays = 10000 })
+	small := addFeed(t, s, "https://a.example/small", func(f *NewFeed) { f.DedupDays = 10000 })
+	mustWrite(t, s, func(tx *Tx) error {
+		hashes := make([]uint32, SeenFeedCap+2) // 0..4097, all on day 100
+		for i := range hashes {
+			hashes[i] = uint32(i)
+		}
+		if err := tx.StampSeen(ctx, big, hashes, 100); err != nil {
+			return err
+		}
+		if err := tx.StampSeen(ctx, big, []uint32{10_000, 10_001}, 99); err != nil { // older
+			return err
+		}
+		if err := tx.StampSeen(ctx, small, []uint32{1, 2}, 50); err != nil {
+			return err
+		}
+		return tx.EvictSeen(ctx, 100)
+	})
+	got := seenRows(t, s, big, small)
+	if len(got[big]) != SeenFeedCap {
+		t.Fatalf("big feed kept %d rows, want %d", len(got[big]), SeenFeedCap)
+	}
+	for _, h := range []uint32{SeenFeedCap, SeenFeedCap + 1, 10_000, 10_001} {
+		if _, ok := got[big][h]; ok {
+			t.Errorf("hash %d survived the cap (the older day and the highest hashes of the newest day go)", h)
+		}
+	}
+	if _, ok := got[big][SeenFeedCap-1]; !ok {
+		t.Error("the cap dropped a row it should keep")
+	}
+	if len(got[small]) != 2 {
+		t.Errorf("the cap touched another feed: %v", got[small])
+	}
+}
+
+// The cap runs only for feeds stamped in the transaction: an over-cap feed
+// nobody stamped is left alone, then capped the phase it is stamped.
+func TestEvictSeenCapsOnlyStampedFeeds(t *testing.T) {
+	s := openT(t, Options{})
+	feed := addFeed(t, s, "https://a.example/f", func(f *NewFeed) { f.DedupDays = 10000 })
+	mustWrite(t, s, func(tx *Tx) error {
+		_, err := tx.tx.ExecContext(ctx, `WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < ?)
+			INSERT INTO seen(feed_id, hash, day) SELECT ?, i, 100 FROM n`, SeenFeedCap+9, feed)
+		return err
+	})
+	evict(t, s, 100)
+	if n := len(seenRows(t, s, feed)[feed]); n != SeenFeedCap+10 {
+		t.Fatalf("an unstamped feed was capped: %d rows, want %d", n, SeenFeedCap+10)
+	}
+	mustWrite(t, s, func(tx *Tx) error {
+		if err := tx.StampSeen(ctx, feed, []uint32{1}, 100); err != nil {
+			return err
+		}
+		return tx.EvictSeen(ctx, 100)
+	})
+	if n := len(seenRows(t, s, feed)[feed]); n != SeenFeedCap {
+		t.Errorf("a stamped over-cap feed kept %d rows, want %d", n, SeenFeedCap)
+	}
+}
+
+// A dead feed's rows (srr's id-reuse hygiene) and a pool-disabled feed's rows
+// are purged by the next eviction.
+func TestEvictSeenPurgesDeadAndDisabledFeeds(t *testing.T) {
+	s := openT(t, Options{})
+	live := addFeed(t, s, "https://a.example/live")
+	off := addFeed(t, s, "https://a.example/off", func(f *NewFeed) { f.DedupDays = DedupDisabled })
+	stamp(t, s, live, 100, 0xbeef)
+	stamp(t, s, off, 100, 0xfeed)
+	stamp(t, s, 77, 100, 0xdead) // no feed 77
+	evict(t, s, 101)
+	got := seenRows(t, s, live, off, 77)
+	if len(got[77]) != 0 {
+		t.Error("a dead feed's row survived")
+	}
+	if len(got[off]) != 0 {
+		t.Error("a disabled feed's row survived")
+	}
+	if len(got[live]) != 1 {
+		t.Error("a live feed's row was purged")
+	}
+}
+
+// StampSeen re-dates an existing row and writes nothing for an unchanged day.
+func TestStampSeenUpsertsTheDay(t *testing.T) {
+	s := openT(t, Options{})
+	feed := addFeed(t, s, "https://a.example/f")
+	stamp(t, s, feed, 10, 7)
+	stamp(t, s, feed, 12, 7)
+	if got := seenRows(t, s, feed)[feed][7]; got != 12 {
+		t.Errorf("day = %d, want 12", got)
+	}
+	mustWrite(t, s, func(tx *Tx) error {
+		var before, after int64
+		if err := tx.tx.QueryRowContext(ctx, `SELECT total_changes()`).Scan(&before); err != nil {
+			return err
+		}
+		if err := tx.StampSeen(ctx, feed, []uint32{7}, 12); err != nil {
+			return err
+		}
+		if err := tx.tx.QueryRowContext(ctx, `SELECT total_changes()`).Scan(&after); err != nil {
+			return err
+		}
+		if after != before {
+			t.Error("a same-day stamp rewrote the row")
+		}
+		return nil
+	})
+}
+
+// LoadSeen copies only the selected feeds' rows; an empty selection copies
+// none.
+func TestLoadSeenSelectedFeedsOnly(t *testing.T) {
+	s := openT(t, Options{})
+	a, b, c := addFeed(t, s, "https://a.example/a"), addFeed(t, s, "https://a.example/b"), addFeed(t, s, "https://a.example/c")
+	for _, f := range []int{a, b, c} {
+		stamp(t, s, f, 5, uint32(100+f))
+	}
+	got := seenRows(t, s, a, c)
+	if len(got) != 2 || got[a][uint32(100+a)] != 5 || got[c][uint32(100+c)] != 5 || got[b] != nil {
+		t.Errorf("LoadSeen(a, c) = %v", got)
+	}
+	if got := seenRows(t, s); len(got) != 0 {
+		t.Errorf("LoadSeen() = %v, want nothing", got)
+	}
+}
+
+// D5: a feed id past 65535 and hashes with the high bit set
+// round-trip exactly, and the cap's "hash ascending" tie order is unsigned
+// order — a sign-extended int32 hash would sort 0xFFFFFFFF first and keep it.
+func TestSeenHighBitHashesAndWideFeedIDs(t *testing.T) {
+	s := openT(t, Options{})
+	feed := addFeed(t, s, "https://a.example/wide", func(f *NewFeed) {
+		f.ID, f.DedupDays = ptr(70_000), 10000
+	})
+	hashes := make([]uint32, 0, SeenFeedCap+1)
+	for i := uint32(1); i < SeenFeedCap; i++ {
+		hashes = append(hashes, i)
+	}
+	hashes = append(hashes, 0x8000_0000, 0xFFFF_FFFF) // 4097 rows on one day
+	mustWrite(t, s, func(tx *Tx) error {
+		if err := tx.StampSeen(ctx, feed, hashes, 100); err != nil {
+			return err
+		}
+		return tx.EvictSeen(ctx, 100)
+	})
+	got := seenRows(t, s, feed)[feed]
+	if len(got) != SeenFeedCap {
+		t.Fatalf("feed %d kept %d rows, want %d", feed, len(got), SeenFeedCap)
+	}
+	if _, ok := got[0x8000_0000]; !ok {
+		t.Error("hash 0x80000000 was dropped or did not round-trip")
+	}
+	if _, ok := got[0xFFFF_FFFF]; ok {
+		t.Error("hash 0xFFFFFFFF survived the cap: the tie order is not unsigned")
+	}
+	if _, ok := got[1]; !ok {
+		t.Error("hash 1 was dropped")
+	}
+}
+
+func TestSeenMutatorsOnAReadTxFail(t *testing.T) {
+	s := openT(t, Options{})
+	mustRead(t, s, func(tx *Tx) error {
+		if err := tx.StampSeen(ctx, 0, []uint32{1}, 1); err == nil {
+			t.Error("StampSeen on a read Tx succeeded")
+		}
+		if err := tx.EvictSeen(ctx, 1); err == nil {
+			t.Error("EvictSeen on a read Tx succeeded")
+		}
+		return nil
+	})
+}

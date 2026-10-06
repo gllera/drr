@@ -1,0 +1,160 @@
+package engine
+
+import (
+	"maps"
+	"slices"
+	"testing"
+)
+
+func mark(t *testing.T, s *Store, read bool, ids ...int64) MarkResult {
+	t.Helper()
+	var r MarkResult
+	mustWrite(t, s, func(tx *Tx) (err error) { r, err = tx.MarkRead(ctx, ids, read); return err })
+	return r
+}
+
+// hitsMirrorBroken counts the hits that break spec §3.4's mirror:
+// watch_hits.read must equal its article's read flag.
+func hitsMirrorBroken(t *testing.T, s *Store) int64 {
+	t.Helper()
+	return queryInt(t, s, `SELECT count(*) FROM watch_hits h JOIN articles a ON a.id = h.article_id WHERE h.read <> a.read`)
+}
+
+// A mark flips only rows whose flag differs, mirrors their hits in the same
+// transaction, moves the touched feeds' and rules' unread counters and
+// returns them with this transaction's rgen.
+func TestMarkReadFlipsOnlyChangedRows(t *testing.T) {
+	s := openT(t, Options{})
+	a := addFeed(t, s, "https://a.example/a")
+	b := addFeed(t, s, "https://a.example/b")
+	setRule(t, s, "x", "title=/x/", 1)
+	ra := phase(t, s, 1000, a, "x0", "x1", "plain")
+	rb := phase(t, s, 1000, b, "x2")
+
+	got := mark(t, s, true, ra.IDs[0], ra.IDs[1], rb.IDs[0])
+	if !slices.Equal(got.Changed, []int64{ra.IDs[0], ra.IDs[1], rb.IDs[0]}) {
+		t.Errorf("Changed = %v", got.Changed)
+	}
+	if !maps.Equal(got.Unread, map[int]int64{a: 1, b: 0}) || !maps.Equal(got.Watch, map[string]int64{"x": 0}) {
+		t.Errorf("Unread = %v Watch = %v; want {a:1 b:0} {x:0}", got.Unread, got.Watch)
+	}
+	if got.RGen != 1 {
+		t.Errorf("RGen = %d, want 1", got.RGen)
+	}
+	again := mark(t, s, true, ra.IDs[1], ra.IDs[2])
+	if !slices.Equal(again.Changed, []int64{ra.IDs[2]}) || !maps.Equal(again.Unread, map[int]int64{a: 0}) || len(again.Watch) != 0 {
+		t.Errorf("second mark = %+v, want only the plain article (no hit)", again)
+	}
+	back := mark(t, s, false, ra.IDs[0])
+	if !slices.Equal(back.Changed, []int64{ra.IDs[0]}) || back.Unread[a] != 1 || back.Watch["x"] != 1 || back.RGen != 3 {
+		t.Errorf("mark unread = %+v, want a: 1, x: 1, rgen 3", back)
+	}
+	if n := hitsMirrorBroken(t, s); n != 0 {
+		t.Errorf("%d hits disagree with their article's read flag", n)
+	}
+	if f := feedRow(t, s, a); f.Unread != 1 {
+		t.Errorf("a's unread = %d, want 1", f.Unread)
+	}
+	if r, _ := watchRule(t, s, "x"); r.Unread != 1 || r.Total != 3 {
+		t.Errorf("x = %+v, want 3 total, 1 unread", r)
+	}
+	if st := settingsOf(t, s); st.RGen != 3 {
+		t.Errorf("settings rgen = %d, want 3", st.RGen)
+	}
+}
+
+// D52: a mark that changes nothing still bumps rgen.
+func TestMarkReadThatChangesNothingBumpsRGen(t *testing.T) {
+	s := openT(t, Options{})
+	feed := addFeed(t, s, "https://a.example/f")
+	r := phase(t, s, 1000, feed, "a")
+	mark(t, s, true, r.IDs[0])
+	for i, ids := range [][]int64{nil, {r.IDs[0]}} {
+		got := mark(t, s, true, ids...)
+		if len(got.Changed) != 0 || len(got.Unread) != 0 || got.RGen != int64(i+2) {
+			t.Errorf("no-op mark %d = %+v, want nothing changed and rgen %d", i, got, i+2)
+		}
+	}
+}
+
+// Spec §4.1 (POST /api/read's changed and unread): one request naming an id
+// twice, an unknown id and id 0 counts each existing row once and ignores the
+// unknown one.
+func TestMarkReadDuplicateUnknownAndZeroIDs(t *testing.T) {
+	s := openT(t, Options{})
+	feed := addFeed(t, s, "https://a.example/f")
+	r := phase(t, s, 1000, feed, "zero", "one")
+	if r.IDs[0] != 0 {
+		t.Fatalf("premise: the first article is id %d, want 0", r.IDs[0])
+	}
+	got := mark(t, s, true, 0, 0, 999, 0, 1, 1)
+	if !slices.Equal(got.Changed, []int64{0, 1}) || got.Unread[feed] != 0 {
+		t.Errorf("mark = %+v, want Changed [0 1] and unread 0", got)
+	}
+	if f := feedRow(t, s, feed); f.Unread != 0 || f.Total != 2 {
+		t.Errorf("feed = %d unread / %d total, want 0 / 2 (no double count)", f.Unread, f.Total)
+	}
+}
+
+func TestSetSaved(t *testing.T) {
+	s := openT(t, Options{})
+	feed := addFeed(t, s, "https://a.example/f")
+	r := phase(t, s, 1000, feed, "zero", "one", "two")
+	saved := func() map[int64]int64 {
+		out := map[int64]int64{}
+		for _, row := range articleRows(t, s) {
+			if row.Saved.Valid {
+				out[row.ID] = row.Saved.Int64
+			}
+		}
+		return out
+	}
+	set := func(id int64, on bool) (bool, int64) {
+		var found bool
+		var rgen int64
+		mustWrite(t, s, func(tx *Tx) (err error) { found, rgen, err = tx.SetSaved(ctx, id, on); return err })
+		return found, rgen
+	}
+	if found, rgen := set(r.IDs[2], true); !found || rgen != 1 {
+		t.Errorf("save = %v, rgen %d", found, rgen)
+	}
+	set(r.IDs[0], true) // id 0 is an ordinary id
+	if got := saved(); !maps.Equal(got, map[int64]int64{r.IDs[2]: 1, r.IDs[0]: 2}) {
+		t.Errorf("saved = %v, want queue order 1, 2", got)
+	}
+	set(r.IDs[2], true) // re-save keeps its place
+	if got := saved(); got[r.IDs[2]] != 1 {
+		t.Errorf("a re-save moved the article to %d", got[r.IDs[2]])
+	}
+	set(r.IDs[2], false)
+	set(r.IDs[1], false) // unsaving an unsaved article is a no-op
+	set(r.IDs[2], true)  // back at the end: max + 1
+	if got := saved(); !maps.Equal(got, map[int64]int64{r.IDs[0]: 2, r.IDs[2]: 3}) {
+		t.Errorf("saved = %v, want {0: 2, 2: 3}", got)
+	}
+	if found, rgen := set(42, true); found || rgen != 7 {
+		t.Errorf("save of an unknown id = found %v, rgen %d; want false, 7 (rgen still moves)", found, rgen)
+	}
+	if f := feedRow(t, s, feed); f.Saved != 2 {
+		t.Errorf("feed saved count = %d, want 2", f.Saved)
+	}
+}
+
+func TestReadStateMutatorsOnAReadTxFail(t *testing.T) {
+	s := openT(t, Options{})
+	mustRead(t, s, func(tx *Tx) error {
+		if _, err := tx.MarkRead(ctx, []int64{0}, true); err == nil {
+			t.Error("MarkRead on a read Tx succeeded")
+		}
+		if _, _, err := tx.SetSaved(ctx, 0, true); err == nil {
+			t.Error("SetSaved on a read Tx succeeded")
+		}
+		if _, err := tx.Expire(ctx, 0, 1); err == nil {
+			t.Error("Expire on a read Tx succeeded")
+		}
+		if _, err := tx.DeleteFeed(ctx, 0); err == nil {
+			t.Error("DeleteFeed on a read Tx succeeded")
+		}
+		return nil
+	})
+}

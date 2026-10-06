@@ -33,6 +33,10 @@
 # The areas are the risk surface, not the package list: `db` and `seen` are the
 # store's byte-level writers (a regression there corrupts immutable objects
 # under names cached forever), `store` the four backends behind them.
+# `sqlstore` owns drr.db's open, pragmas and migrations (a regression there
+# migrates, WAL-switches or overwrites a file it should refuse), and `engine`
+# is drr's writer on top of it (a regression there corrupts packs, ids or
+# counters that `store check` can only report).
 
 # The trailing comment on each row is the LOWEST of the three measurements the
 # floor was derived from, on ce6825d (2026-07-26) — EXCEPT where the row says
@@ -62,4 +66,5 @@ seen        ^drr/seen\.go$            88.0  # 89.7  the dedup sidecar's binary c
 store       ^drr/store/               84.0  # 85.8  the four storage backends (STORE, above)
 mod         ^drr/mod/                 94.0  # 95.7  the content pipeline
 ingest      ^drr/ingest/              88.0  # 89.1  the feed parser + external protocol
-sqlstore    ^drr/sqlstore/            83.0  # lowest of 3 runs: 84.4% (2026-10-06, step 1)
+sqlstore    ^drr/sqlstore/            83.0  # 84.4  drr.db's open, pragmas, pools and migrations (lowest of 3 runs, 2026-10-06, step 1)
+engine      ^drr/engine/              81.0  # 82.1  the SQLite+packs engine (lowest of 3 runs, 2026-10-06, step 2a)

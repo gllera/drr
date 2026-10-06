@@ -1,0 +1,336 @@
+package engine
+
+import (
+	"compress/gzip"
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"maps"
+	"slices"
+)
+
+// NewArticle is one row for InsertArticles.
+type NewArticle struct {
+	// ID is the article id: strictly ascending within a call, the first above
+	// LastID (ids are never reused).
+	ID int64
+	// Prep is the article; the row's feed_id, fetched_at, … are
+	// Prep.Article's.
+	Prep *Prepared
+	// Read is the row's and its hits' read flag (fetch: false; the importer:
+	// true).
+	Read bool
+}
+
+// InsertOptions tunes InsertArticles.
+type InsertOptions struct {
+	// RuleFloor: rule r gets a hit only for ids ≥ RuleFloor[r]; a rule absent
+	// from the map gets hits for every id (the importer passes srr's wf).
+	RuleFloor map[string]int64
+}
+
+// feedDelta and ruleDelta aggregate one call's counter changes, applied with
+// one relative UPDATE per feed or rule (spec §3.4 rule (a)).
+type feedDelta struct{ total, unread, cb, ab int64 }
+
+type ruleDelta struct{ total, unread int64 }
+
+type deltas struct {
+	feeds map[int]*feedDelta
+	rules map[string]*ruleDelta
+}
+
+func newDeltas() *deltas {
+	return &deltas{feeds: map[int]*feedDelta{}, rules: map[string]*ruleDelta{}}
+}
+
+func (d *deltas) feed(id int) *feedDelta {
+	f := d.feeds[id]
+	if f == nil {
+		f = &feedDelta{}
+		d.feeds[id] = f
+	}
+	return f
+}
+
+func (d *deltas) rule(name string) *ruleDelta {
+	r := d.rules[name]
+	if r == nil {
+		r = &ruleDelta{}
+		d.rules[name] = r
+	}
+	return r
+}
+
+// apply writes the deltas, feeds by id and rules by name. An UPDATE of a feed
+// that no longer exists is a no-op (an ab release to a deleted owner).
+func (d *deltas) apply(ctx context.Context, tx *sql.Tx) error {
+	for _, id := range slices.Sorted(maps.Keys(d.feeds)) {
+		f := d.feeds[id]
+		if *f == (feedDelta{}) {
+			continue
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE feeds SET total = total + ?, unread = unread + ?, cb = cb + ?, ab = ab + ? WHERE id = ?`,
+			f.total, f.unread, f.cb, f.ab, id); err != nil {
+			return err
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(d.rules)) {
+		r := d.rules[name]
+		if *r == (ruleDelta{}) {
+			continue
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE watch_rules SET total = total + ?, unread = unread + ? WHERE name = ?`,
+			r.total, r.unread, name); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// InsertArticles is the low insert layer shared by Append and the importer
+// (design §1.7): it writes the members to the packs (§1.5), then per article
+// the row, its FTS entry (the folded title, empty included), its watch hits
+// and its asset references; then the relative counter updates, the new
+// pack/pack_size, and the gen bump. sizes holds the stat'd size of each key
+// the caller's stat gate saw (StatAssets); a key absent from it was not
+// stat'd. A decrease of fetched_at along ids is tolerated (the importer's
+// srr walk may have one); ids are not.
+func (t *Tx) InsertArticles(ctx context.Context, arts []NewArticle, sizes map[string]int64, opt InsertOptions) error {
+	if err := t.mustWrite(); err != nil {
+		return err
+	}
+	if len(arts) == 0 {
+		return nil
+	}
+	prev, err := t.LastID(ctx)
+	if err != nil {
+		return err
+	}
+	members := make([][]byte, len(arts))
+	for i, a := range arts {
+		if a.Prep == nil {
+			return fmt.Errorf("article %d: no prepared member", a.ID)
+		}
+		if a.ID <= prev {
+			return fmt.Errorf("article id %d is not above %d: ids ascend and are never reused", a.ID, prev)
+		}
+		prev = a.ID
+		members[i] = a.Prep.Member
+	}
+	st, err := t.Settings(ctx)
+	if err != nil {
+		return err
+	}
+	rules, err := t.watchMatchers(ctx)
+	if err != nil {
+		return err
+	}
+	places, pack, size, err := t.s.packs.write(st.Pack, st.PackSize, members)
+	if err != nil {
+		return err
+	}
+	d := newDeltas()
+	for i, a := range arts {
+		ad := a.Prep.Article
+		if _, err := t.tx.ExecContext(ctx, `INSERT INTO articles(id, feed_id, fetched_at, published, title, lang, pack, off, len, read)
+VALUES (?, ?, ?, nullif(?, 0), ?, nullif(?, ''), ?, ?, ?, ?)`,
+			a.ID, ad.FeedID, ad.FetchedAt, ad.Published, ad.Title, ad.Lang,
+			places[i].Pack, places[i].Off, places[i].Len, boolInt(a.Read)); err != nil {
+			return fmt.Errorf("article %d (feed %d): %w", a.ID, ad.FeedID, err)
+		}
+		if _, err := t.tx.ExecContext(ctx, `INSERT INTO articles_fts(rowid, tf) VALUES (?, ?)`, a.ID, Fold(ad.Title)); err != nil {
+			return err
+		}
+		for _, r := range rules {
+			if floor, ok := opt.RuleFloor[r.name]; ok && a.ID < floor {
+				continue
+			}
+			if !r.m.Match(ad.Title, ad.Content, ad.Lang) {
+				continue
+			}
+			if _, err := t.tx.ExecContext(ctx, `INSERT INTO watch_hits(article_id, rule, read) VALUES (?, ?, ?)`,
+				a.ID, r.name, boolInt(a.Read)); err != nil {
+				return err
+			}
+			rd := d.rule(r.name)
+			rd.total++
+			if !a.Read {
+				rd.unread++
+			}
+		}
+		fd := d.feed(ad.FeedID)
+		fd.total++
+		if !a.Read {
+			fd.unread++
+		}
+		fd.cb += a.Prep.ISize
+		for _, key := range a.Prep.Keys {
+			if err := t.addRef(ctx, key, ad.FeedID, sizes, d); err != nil {
+				return err
+			}
+		}
+	}
+	if err := d.apply(ctx, t.tx); err != nil {
+		return err
+	}
+	if _, err := t.tx.ExecContext(ctx, `UPDATE settings SET value = ? WHERE key = 'pack'`, pack); err != nil {
+		return err
+	}
+	if _, err := t.tx.ExecContext(ctx, `UPDATE settings SET value = ? WHERE key = 'pack_size'`, size); err != nil {
+		return err
+	}
+	_, err = t.bump(ctx, "gen")
+	return err
+}
+
+// addRef counts one article's reference to key (spec §3.4's ab rules, D3,
+// D46). A new row takes the committing feed as owner and the stat'd size —
+// or 0 for a key nobody stat'd (a feed-supplied key, or the importer's
+// missing file); raising a row from n = 0 re-owns it to the committing feed
+// with the stat'd size, else the row's last known size (D46); either way the
+// owner's ab grows by that size. A live row only counts, except that a stat'd
+// size repairs a size-0 row (imported while its file was missing), charging
+// its owner.
+func (t *Tx) addRef(ctx context.Context, key string, feed int, sizes map[string]int64, d *deltas) error {
+	sz, statted := sizes[key]
+	var (
+		n, size int64
+		owner   sql.NullInt64
+	)
+	err := t.tx.QueryRowContext(ctx, `SELECT n, owner_feed, size FROM asset_refs WHERE key = ?`, key).Scan(&n, &owner, &size)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		if !statted {
+			sz = 0
+		}
+		if _, err := t.tx.ExecContext(ctx, `INSERT INTO asset_refs(key, n, owner_feed, size) VALUES (?, 1, ?, ?)`, key, feed, sz); err != nil {
+			return err
+		}
+		d.feed(feed).ab += sz
+	case err != nil:
+		return err
+	case n <= 0:
+		if !statted {
+			sz = size
+		}
+		if _, err := t.tx.ExecContext(ctx, `UPDATE asset_refs SET n = n + 1, owner_feed = ?, size = ? WHERE key = ?`, feed, sz, key); err != nil {
+			return err
+		}
+		d.feed(feed).ab += sz
+	case statted && size == 0:
+		if _, err := t.tx.ExecContext(ctx, `UPDATE asset_refs SET n = n + 1, size = ? WHERE key = ?`, sz, key); err != nil {
+			return err
+		}
+		if owner.Valid {
+			d.feed(int(owner.Int64)).ab += sz
+		}
+	default:
+		if _, err := t.tx.ExecContext(ctx, `UPDATE asset_refs SET n = n + 1 WHERE key = ?`, key); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// AppendResult is what Append committed: the effective stamp (D1) and the
+// ids it allocated, in input order.
+type AppendResult struct {
+	Stamp int64
+	IDs   []int64
+}
+
+// Append is the fetch layer over InsertArticles. Inside BEGIN IMMEDIATE it
+// re-reads settings.fetched_at (D1): when a peer committed a later stamp, it
+// takes that stamp, and any article whose member carries another one is
+// re-encoded (CPU only, allowed by §2.3), so fetched_at is non-decreasing in
+// id with no exception. A stamp equal to the stored one bumps gen (D43: two
+// phases in one second must still move the state ETag). It sets fetched_at
+// even when arts is empty, then allocates ids from nextID in input order (the
+// caller has stable-sorted arts by published) and inserts them unread.
+func (t *Tx) Append(ctx context.Context, stamp int64, arts []*Prepared, sizes map[string]int64) (AppendResult, error) {
+	if err := t.mustWrite(); err != nil {
+		return AppendResult{}, err
+	}
+	st, err := t.Settings(ctx)
+	if err != nil {
+		return AppendResult{}, err
+	}
+	stamp = max(stamp, st.FetchedAt)
+	if stamp == st.FetchedAt {
+		if _, err := t.bump(ctx, "gen"); err != nil {
+			return AppendResult{}, err
+		}
+	}
+	if err := t.SetFetchedAt(ctx, stamp); err != nil {
+		return AppendResult{}, err
+	}
+	if len(arts) == 0 {
+		return AppendResult{Stamp: stamp}, nil
+	}
+	next, err := t.nextID(ctx, "articles")
+	if err != nil {
+		return AppendResult{}, err
+	}
+	var gz *gzip.Writer
+	news := make([]NewArticle, len(arts))
+	ids := make([]int64, len(arts))
+	for i, p := range arts {
+		if p == nil {
+			return AppendResult{}, fmt.Errorf("article %d of the batch: nil", i)
+		}
+		if p.Article.FetchedAt != stamp {
+			ad := p.Article
+			ad.FetchedAt = stamp
+			if gz == nil {
+				gz = gzip.NewWriter(io.Discard)
+			}
+			if p, err = Prepare(ad, gz); err != nil {
+				return AppendResult{}, err
+			}
+		}
+		ids[i] = next + int64(i)
+		news[i] = NewArticle{ID: ids[i], Prep: p}
+	}
+	if err := t.InsertArticles(ctx, news, sizes, InsertOptions{}); err != nil {
+		return AppendResult{}, err
+	}
+	return AppendResult{Stamp: stamp, IDs: ids}, nil
+}
+
+// StatAssets stats each key's file (the D3 gate over a record's own keys),
+// once per distinct key. A missing file is reported in missing, in input
+// order; a key outside the grammar or any other stat error is returned and
+// aborts the phase (D11). It requires the write
+// transaction: holding BEGIN IMMEDIATE is what keeps a sweep (which needs the
+// write lock) from unlinking a file between this stat and COMMIT.
+func (t *Tx) StatAssets(ctx context.Context, keys []string) (sizes map[string]int64, missing []string, err error) {
+	if err := t.mustWrite(); err != nil {
+		return nil, nil, err
+	}
+	sizes = make(map[string]int64, len(keys))
+	gone := map[string]bool{}
+	for _, key := range keys {
+		if _, ok := sizes[key]; ok || gone[key] {
+			continue
+		}
+		p, err := assetPath(t.s.dir, key)
+		if err != nil {
+			return nil, nil, err
+		}
+		n, err := t.s.fs.Stat(p)
+		if errors.Is(err, fs.ErrNotExist) {
+			gone[key] = true
+			missing = append(missing, key)
+			continue
+		}
+		if err != nil {
+			return nil, nil, fmt.Errorf("stat %s: %w", key, err)
+		}
+		sizes[key] = n
+	}
+	return sizes, missing, nil
+}

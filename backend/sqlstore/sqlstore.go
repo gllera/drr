@@ -67,12 +67,25 @@ var (
 	}
 )
 
+// SetTimeoutsForTest sets the busy_timeout and the write-connection
+// acquisition deadline that Open gives the stores it opens AFTER this call
+// (both are fixed per store at Open: busy_timeout is baked into the DSN), and
+// returns a func restoring the previous values. Test-only (decision D49):
+// tests outside this package use it to make lock contention answer in
+// milliseconds instead of 15 s. Production code never calls it.
+func SetTimeoutsForTest(busy, acquire time.Duration) (restore func()) {
+	oldBusy, oldAcquire := busyTimeoutMS, acquireTimeout
+	busyTimeoutMS, acquireTimeout = int(busy.Milliseconds()), acquire
+	return func() { busyTimeoutMS, acquireTimeout = oldBusy, oldAcquire }
+}
+
 // DB is an open drr.db.
 type DB struct {
 	path     string
 	read     *sql.DB
 	write    *sql.DB
 	dev, ino uint64
+	acquire  time.Duration // acquireTimeout as of Open
 }
 
 // Open opens (creating dir and drr.db when missing) the database in dir.
@@ -95,7 +108,7 @@ func Open(ctx context.Context, dir string, mode Mode) (*DB, error) {
 	write.SetMaxIdleConns(1)
 	write.SetConnMaxLifetime(0)
 	write.SetConnMaxIdleTime(0)
-	d := &DB{path: path, write: write}
+	d := &DB{path: path, write: write, acquire: acquireTimeout}
 	if err := d.open(ctx, mode); err != nil {
 		_ = d.Close()
 		return nil, err
@@ -242,18 +255,19 @@ func (d *DB) Write(ctx context.Context, fn func(*sql.Tx) error) error {
 }
 
 // writeConn takes this process's one write connection, waiting at most
-// acquireTimeout: database/sql's pool wait ignores busy_timeout, so without a
-// deadline a queued request would wait on the request context alone. Either
-// deadline expiring is contention (ErrBusy); a cancelled ctx passes through.
+// d.acquire (acquireTimeout as of Open): database/sql's pool wait ignores
+// busy_timeout, so without a deadline a queued request would wait on the
+// request context alone. Either deadline expiring is contention (ErrBusy); a
+// cancelled ctx passes through.
 func (d *DB) writeConn(ctx context.Context) (*sql.Conn, error) {
-	actx, cancel := context.WithTimeout(ctx, acquireTimeout)
+	actx, cancel := context.WithTimeout(ctx, d.acquire)
 	defer cancel()
 	conn, err := d.write.Conn(actx)
 	if err == nil {
 		return conn, nil
 	}
 	if ctx.Err() == nil && errors.Is(err, context.DeadlineExceeded) {
-		return nil, fmt.Errorf("%w: this process's write connection stayed taken for %s", ErrBusy, acquireTimeout)
+		return nil, fmt.Errorf("%w: this process's write connection stayed taken for %s", ErrBusy, d.acquire)
 	}
 	return nil, mapBusy(err)
 }
