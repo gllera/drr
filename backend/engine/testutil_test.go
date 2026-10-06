@@ -76,8 +76,8 @@ func feedRow(t *testing.T, s *Store, id int) FeedRow {
 	return f
 }
 
-// planOf returns the EXPLAIN QUERY PLAN detail lines of query, one per line.
-func planOf(t *testing.T, s *Store, query string, args ...any) string {
+// planLines returns the EXPLAIN QUERY PLAN detail lines of query, in order.
+func planLines(t *testing.T, s *Store, query string, args ...any) []string {
 	t.Helper()
 	var lines []string
 	mustRead(t, s, func(tx *Tx) error {
@@ -96,7 +96,7 @@ func planOf(t *testing.T, s *Store, query string, args ...any) string {
 		}
 		return rows.Err()
 	})
-	return strings.Join(lines, "\n")
+	return lines
 }
 
 func ptr[T any](v T) *T { return &v }

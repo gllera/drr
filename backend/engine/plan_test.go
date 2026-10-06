@@ -1,54 +1,294 @@
 package engine
 
 import (
+	"fmt"
+	"regexp"
 	"strings"
 	"testing"
 )
 
-// The plan gate (spec §8): each query shape uses its named index. These run
-// the production SQL constants, so a rewrite that loses the index fails here.
+// The plan gate (spec §8, design §3.8). Each production statement's EXPLAIN
+// QUERY PLAN is PARSED, line by line, rather than searched for substrings: a
+// substring check accepts an inverted join (it names the right indexes and no
+// forbidden word) and rejects correct plans that spell an index differently.
+//
+//   - outer must match the FIRST data-access line (SEARCH … / SCAN …): it pins
+//     the loop order.
+//   - each also pattern must match some other line.
+//   - every other data-access line on a gated name — a, s, articles, h,
+//     watch_hits, f, articles_fts — fails the plan: a bare SCAN a, an
+//     unexpected USING INDEX, an FTS line with a pushed rowid (0:=M1).
+//   - lines that are always allowed: allowedPlanLines.
+//   - USE TEMP B-TREE FOR ORDER BY only when temp is set, and then once: a
+//     second one sorts what the plan should stream (a bounded search whose
+//     rowid order FTS5 no longer consumes ranks every match). Any other
+//     line fails unless an also pattern names it.
+//
+// Plans come from the schema alone (drr runs no ANALYZE) and from modernc's
+// pinned SQLite: a driver upgrade that changes a line fails here and is
+// reviewed, which is the gate's point.
 
-func TestPlanFeedsSavedJoinUsesArticlesSaved(t *testing.T) {
-	s := openT(t, Options{})
-	if plan := planOf(t, s, feedsSQL); !strings.Contains(plan, "articles_saved") {
-		t.Errorf("Feeds() plan does not use articles_saved:\n%s", plan)
-	}
+type planWant struct {
+	outer *regexp.Regexp
+	also  []*regexp.Regexp
+	temp  bool
 }
 
-func TestPlanExpiryUsesArticlesFeed(t *testing.T) {
-	s := openT(t, Options{})
-	for name, q := range map[string]struct {
-		sql  string
-		args []any
-	}{
-		"probe":        {expireProbeSQL, []any{1, 5}},
-		"ranged":       {expireBelowSQL, []any{1, 9, 7}},
-		"whole window": {expireAllSQL, []any{1, 7}},
-	} {
-		if plan := planOf(t, s, q.sql, q.args...); !strings.Contains(plan, "articles_feed") {
-			t.Errorf("expiry %s plan does not use articles_feed:\n%s", name, plan)
+// planRow is one statement the gate asserts.
+type planRow struct {
+	name string
+	sql  string
+	args []any
+	want planWant
+}
+
+// planRe anchors a plan-line pattern.
+func planRe(p string) *regexp.Regexp { return regexp.MustCompile("^" + p + "$") }
+
+// wantPlan builds a planWant: outer, then the also patterns.
+func wantPlan(outer string, also ...string) planWant {
+	w := planWant{outer: planRe(outer)}
+	for _, a := range also {
+		w.also = append(w.also, planRe(a))
+	}
+	return w
+}
+
+// withTemp allows one USE TEMP B-TREE FOR ORDER BY.
+func (w planWant) withTemp() planWant {
+	w.temp = true
+	return w
+}
+
+// gatedNames are the tables and aliases whose every access line a row must
+// name: articles (a, s), watch_hits (h) and articles_fts (f).
+var gatedNames = map[string]bool{
+	"a": true, "s": true, "articles": true, "h": true, "watch_hits": true, "f": true, "articles_fts": true,
+}
+
+// allowedPlanLines are always acceptable: the tag subquery's feeds scan
+// (~600 rows), json_each, a co-routine's own output, subquery and bloom
+// markers, and lookups on feeds, watch_rules and json_each.
+var allowedPlanLines = []*regexp.Regexp{
+	planRe(`SCAN feeds`),
+	planRe(`SCAN json_each VIRTUAL TABLE INDEX \d+:`),
+	planRe(`SCAN (t|\(subquery-\d+\))`),
+	planRe(`SEARCH (feeds|watch_rules|json_each) .+`),
+	planRe(`(LIST|SCALAR) SUBQUERY \d+`),
+	planRe(`CO-ROUTINE .+`),
+	planRe(`CREATE BLOOM FILTER`),
+}
+
+func dataAccess(line string) bool {
+	return strings.HasPrefix(line, "SEARCH ") || strings.HasPrefix(line, "SCAN ")
+}
+
+// planProblems returns what is wrong with lines under w; none means the plan
+// passes.
+func planProblems(lines []string, w planWant) []string {
+	var bad []string
+	first := -1
+	for i, l := range lines {
+		if dataAccess(l) {
+			first = i
+			break
 		}
 	}
+	matched := make([]bool, len(lines))
+	switch {
+	case first < 0:
+		bad = append(bad, "no data-access line")
+	case !w.outer.MatchString(lines[first]):
+		bad = append(bad, fmt.Sprintf("outer loop is %q, want /%s/", lines[first], w.outer))
+	default:
+		matched[first] = true
+	}
+	for _, a := range w.also {
+		found := false
+		for i, l := range lines {
+			if i != first && !matched[i] && a.MatchString(l) {
+				matched[i], found = true, true
+				break
+			}
+		}
+		if !found {
+			bad = append(bad, fmt.Sprintf("no line matches /%s/", a))
+		}
+	}
+	temps := 0
+	for i, l := range lines {
+		if matched[i] {
+			continue
+		}
+		if w.temp && l == "USE TEMP B-TREE FOR ORDER BY" {
+			if temps++; temps > 1 {
+				bad = append(bad, "a second USE TEMP B-TREE FOR ORDER BY")
+			}
+			continue
+		}
+		if dataAccess(l) {
+			if name := strings.Fields(l)[1]; gatedNames[name] {
+				bad = append(bad, fmt.Sprintf("unexpected access %q", l))
+				continue
+			}
+		}
+		allowed := false
+		for _, a := range allowedPlanLines {
+			allowed = allowed || a.MatchString(l)
+		}
+		if !allowed {
+			bad = append(bad, fmt.Sprintf("unexpected line %q", l))
+		}
+	}
+	return bad
 }
 
-func TestPlanHitDeleteAndMarkUseTheWatchHitsKey(t *testing.T) {
-	s := openT(t, Options{})
-	for name, q := range map[string]struct {
-		sql  string
-		args []any
-	}{
-		"per-article hit delete": {deleteHitsSQL, []any{3}},
-		"mark's hit update":      {markHitsSQL, []any{1, "[1,2]", 1}},
-	} {
-		if plan := planOf(t, s, q.sql, q.args...); !strings.Contains(plan, "watch_hits USING PRIMARY KEY") {
-			t.Errorf("%s plan does not use the watch_hits primary key:\n%s", name, plan)
-		}
+// assertPlan fails the test when lines do not satisfy w.
+func assertPlan(t *testing.T, name string, lines []string, w planWant) {
+	t.Helper()
+	if bad := planProblems(lines, w); len(bad) > 0 {
+		t.Errorf("%s: plan rejected: %s\nplan:\n  %s", name, strings.Join(bad, "; "), strings.Join(lines, "\n  "))
 	}
 }
 
-func TestPlanSaveMaxUsesArticlesSaved(t *testing.T) {
+// runPlanRows asserts every row's plan on s.
+func runPlanRows(t *testing.T, s *Store, rows []planRow) {
+	t.Helper()
+	for _, r := range rows {
+		assertPlan(t, r.name, planLines(t, s, r.sql, r.args...), r.want)
+	}
+}
+
+// planStore is a store seeded with a few hundred articles, so the planner sees
+// real tables: two feeds tagged "big" and one "small", rules x and y, 300
+// articles (every third read), five saved.
+func planStore(t *testing.T) *Store {
+	t.Helper()
 	s := openT(t, Options{})
-	if plan := planOf(t, s, saveSQL, 3); !strings.Contains(plan, "articles_saved") {
-		t.Errorf("the save's max(saved) plan does not use articles_saved:\n%s", plan)
+	feeds := []int{
+		addFeed(t, s, "https://plan.example/1", func(f *NewFeed) { f.Tag = "big" }),
+		addFeed(t, s, "https://plan.example/2", func(f *NewFeed) { f.Tag = "big" }),
+		addFeed(t, s, "https://plan.example/3", func(f *NewFeed) { f.Tag = "small" }),
+	}
+	setRule(t, s, "x", "title=/x/", 1)
+	setRule(t, s, "y", "title=/y/", 1)
+	titles := []string{"x alpha", "beta y", "x y gamma", "delta", "con x", "des y", "de la con", "epsilon", "x", "zeta y"}
+	var all []int64
+	for i := range 10 {
+		for _, f := range feeds {
+			all = append(all, phase(t, s, int64(1000+i), f, titles...).IDs...)
+		}
+	}
+	var read []int64
+	for i, id := range all {
+		if i%3 == 0 {
+			read = append(read, id)
+		}
+	}
+	mustWrite(t, s, func(tx *Tx) error {
+		if _, err := tx.MarkRead(ctx, read, true); err != nil {
+			return err
+		}
+		for _, id := range all[:5] {
+			if _, _, err := tx.SetSaved(ctx, id, true); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	return s
+}
+
+// Step 2's statements, migrated from substring checks to the parsed gate.
+func TestPlanStepTwoStatements(t *testing.T) {
+	s := planStore(t)
+	runPlanRows(t, s, []planRow{
+		{"Feeds() saved join", feedsSQL, nil, wantPlan(`SEARCH articles USING INDEX articles_saved \(saved>\?\)`,
+			`MATERIALIZE s`, `USE TEMP B-TREE FOR GROUP BY`, `SCAN f`, `BLOOM FILTER ON s \(feed_id=\?\)`,
+			`SEARCH s USING AUTOMATIC COVERING INDEX \(feed_id=\?\) LEFT-JOIN`)},
+		{"expiry probe", expireProbeSQL, []any{1, 5}, wantPlan(`SEARCH articles USING INDEX articles_feed \(feed_id=\?\)`)},
+		{"expiry ranged delete", expireBelowSQL, []any{1, 9, 7}, wantPlan(`SEARCH articles USING INTEGER PRIMARY KEY \(rowid=\?\)`,
+			`SEARCH articles USING INDEX articles_feed \(feed_id=\? AND id<\?\)`)},
+		{"expiry whole-window delete", expireAllSQL, []any{1, 7}, wantPlan(`SEARCH articles USING INTEGER PRIMARY KEY \(rowid=\?\)`,
+			`SEARCH articles USING INDEX articles_feed \(feed_id=\?\)`)},
+		{"per-article hit delete", deleteHitsSQL, []any{3}, wantPlan(`SEARCH watch_hits USING PRIMARY KEY \(article_id=\?\)`)},
+		{"mark's article update", markArticlesSQL, []any{1, "[1,2]", 1}, wantPlan(`SEARCH articles USING INTEGER PRIMARY KEY \(rowid=\?\)`)},
+		{"mark's hit update", markHitsSQL, []any{1, "[1,2]", 1}, wantPlan(`SEARCH watch_hits USING PRIMARY KEY \(article_id=\?\)`)},
+		{"save's max(saved)", saveSQL, []any{3}, wantPlan(`SEARCH articles USING INTEGER PRIMARY KEY \(rowid=\?\)`,
+			`SEARCH articles USING COVERING INDEX articles_saved \(saved>\?\)`)},
+	})
+}
+
+func TestPlanLocate(t *testing.T) {
+	runPlanRows(t, planStore(t), []planRow{
+		{"Locate", locateSQL, []any{5}, wantPlan(`SEARCH articles USING INTEGER PRIMARY KEY \(rowid=\?\)`)},
+	})
+}
+
+// The predicate is proved to bite: deliberately wrong spellings — the loop
+// order inverted, a scope pushed into FTS5 as a rowid list, an unread filter
+// the partial index cannot be proved from — are rejected, while the right
+// spellings of the same queries pass. (A bound `read = ?` is not one of them:
+// SQLite 3.53 consults the bound value when it plans a partial index, so
+// EXPLAIN with 0 bound shows articles_unread_id; and with INDEXED BY the
+// statement fails to prepare, "no query solution". The literal `read = 0`
+// keeps the index provable at prepare time.)
+func TestPlanGateRejectsInvertedJoins(t *testing.T) {
+	s := planStore(t)
+	const cols = `a.id, a.feed_id, coalesce(a.published, a.fetched_at), coalesce(a.title, ''), a.read`
+	scoped := wantPlan(`SCAN f VIRTUAL TABLE INDEX 0:M\d+`, `SEARCH a USING INTEGER PRIMARY KEY \(rowid=\?\)`).withTemp()
+	watchBelow := wantPlan(`SEARCH h USING COVERING INDEX watch_rule \(rule=\? AND article_id<\?\)`,
+		`SEARCH a USING INTEGER PRIMARY KEY \(rowid=\?\)`)
+	unreadBelow := wantPlan(`SEARCH a USING INDEX articles_unread_id \(id<\?\)`)
+	for _, c := range []struct {
+		name string
+		sql  string
+		args []any
+		want planWant
+		ok   bool
+	}{
+		{"scoped search, FTS5 outer (right)", `SELECT ` + cols + ` FROM articles_fts f CROSS JOIN articles a ON a.id = f.rowid
+WHERE f.articles_fts MATCH ?1 AND a.feed_id = ?2 ORDER BY f.rank, f.rowid DESC LIMIT 501`, []any{`"con"*`, 0}, scoped, true},
+		{"scoped search, articles outer", `SELECT ` + cols + ` FROM articles a CROSS JOIN articles_fts f ON f.rowid = a.id
+WHERE f.articles_fts MATCH ?1 AND a.feed_id = ?2 ORDER BY f.rank, f.rowid DESC LIMIT 501`, []any{`"con"*`, 0}, scoped, false},
+		{"scoped search, scope as a rowid list (0:=M1)", `SELECT ` + cols + ` FROM articles_fts f JOIN articles a ON a.id = f.rowid
+WHERE f.articles_fts MATCH ?1 AND f.rowid IN (SELECT id FROM articles INDEXED BY articles_feed WHERE feed_id = ?2)
+ORDER BY f.rank, f.rowid DESC LIMIT 501`, []any{`"con"*`, 0}, scoped, false},
+		{"w: below, hits outer (right)", `SELECT ` + cols + ` FROM watch_hits h INDEXED BY watch_rule CROSS JOIN articles a ON a.id = h.article_id
+WHERE h.rule = ? AND h.article_id < ? ORDER BY h.article_id DESC LIMIT ?`, []any{"x", 50, 7}, watchBelow, true},
+		{"w: below, articles outer", `SELECT ` + cols + ` FROM articles a NOT INDEXED CROSS JOIN watch_hits h ON h.article_id = a.id
+WHERE h.rule = ? AND a.id < ? ORDER BY a.id DESC LIMIT ?`, []any{"x", 50, 7}, watchBelow, false},
+		{"all unread below, literal read = 0 (right)", `SELECT ` + cols + ` FROM articles a INDEXED BY articles_unread_id
+WHERE a.read = 0 AND a.id < ? ORDER BY a.id DESC LIMIT ?`, []any{50, 7}, unreadBelow, true},
+		{"all unread below, read <> 1 without INDEXED BY", `SELECT ` + cols + ` FROM articles a
+WHERE a.read <> 1 AND a.id < ? ORDER BY a.id DESC LIMIT ?`, []any{50, 7}, unreadBelow, false},
+	} {
+		lines := planLines(t, s, c.sql, c.args...)
+		if bad := planProblems(lines, c.want); (len(bad) == 0) != c.ok {
+			t.Errorf("%s: accepted = %v, want %v (problems %q)\nplan:\n  %s", c.name, len(bad) == 0, c.ok, bad,
+				strings.Join(lines, "\n  "))
+		}
+	}
+	err := s.Read(ctx, func(tx *Tx) error {
+		rows, err := tx.tx.QueryContext(ctx, `SELECT a.id FROM articles a INDEXED BY articles_unread_id
+WHERE a.read = ? AND a.id < ? ORDER BY a.id DESC LIMIT ?`, 0, 50, 7)
+		if err == nil {
+			rows.Close()
+		}
+		return err
+	})
+	if err == nil || !strings.Contains(err.Error(), "no query solution") {
+		t.Errorf("INDEXED BY articles_unread_id with a bound read = ?: err = %v, want a prepare-time \"no query solution\"", err)
+	}
+	if bad := planProblems([]string{"SCAN a"}, wantPlan(`SEARCH a USING INTEGER PRIMARY KEY \(rowid<\?\)`)); len(bad) == 0 {
+		t.Error("a bare SCAN a was accepted")
+	}
+	if bad := planProblems([]string{"SEARCH a USING INTEGER PRIMARY KEY (rowid<?)", "USE TEMP B-TREE FOR ORDER BY"},
+		wantPlan(`SEARCH a USING INTEGER PRIMARY KEY \(rowid<\?\)`)); len(bad) == 0 {
+		t.Error("a temp b-tree was accepted on a row that does not allow one")
+	}
+	if bad := planProblems([]string{"SCAN f VIRTUAL TABLE INDEX 192:M1", "USE TEMP B-TREE FOR ORDER BY", "USE TEMP B-TREE FOR ORDER BY"},
+		wantPlan(`SCAN f VIRTUAL TABLE INDEX 192:M\d+`).withTemp()); len(bad) == 0 {
+		t.Error("two temp b-trees were accepted on a row that allows one")
 	}
 }

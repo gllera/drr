@@ -62,8 +62,16 @@ type Prepared struct {
 
 // Prepare encodes and compresses one article. It is pure (CPU only), so the
 // fetch path runs it in parallel before BEGIN (decision D51). gz is Reset onto
-// a fresh buffer — pass a pooled writer, or nil for a new one.
+// a fresh buffer — pass a pooled default-level writer (gzip.NewWriter: equal
+// records give equal bytes only at one level), or nil for a new one.
 func Prepare(ad ArticleData, gz *gzip.Writer) (*Prepared, error) {
+	return prepare(ad, gz, AssetKeys(ad.Content))
+}
+
+// prepare is Prepare with the asset keys already known: Append's D1
+// re-encode changes only fetched_at, so it reuses the Prepared's Keys rather
+// than parse the content again.
+func prepare(ad ArticleData, gz *gzip.Writer, keys []string) (*Prepared, error) {
 	raw, err := EncodeMember(ad)
 	if err != nil {
 		return nil, err
@@ -80,25 +88,40 @@ func Prepare(ad ArticleData, gz *gzip.Writer) (*Prepared, error) {
 	if err := gz.Close(); err != nil {
 		return nil, err
 	}
-	return &Prepared{Article: ad, Member: buf.Bytes(), ISize: int64(len(raw)), Keys: AssetKeys(ad.Content)}, nil
+	return &Prepared{Article: ad, Member: buf.Bytes(), ISize: int64(len(raw)), Keys: keys}, nil
 }
 
-// decodeMember decompresses and decodes exactly one member, returning the
-// record and its uncompressed length (ISIZE). Bytes after the member are an
-// error: a row's (off, len) names one member exactly.
-func decodeMember(m []byte) (ArticleData, int64, error) {
+// MemberJSON inflates exactly one member into its raw JSON bytes, with no
+// re-encode: /api/article's answer to a client that does not accept gzip.
+// Bytes after the member are an error, as in decodeMember.
+func MemberJSON(m []byte) ([]byte, error) { return inflateMember(m) }
+
+// inflateMember decompresses exactly one member. Bytes after the member are
+// an error: a row's (off, len) names one member exactly. (bytes.Reader is an
+// io.ByteReader, so the gzip reader consumes exactly the member's bytes.)
+func inflateMember(m []byte) ([]byte, error) {
 	br := bytes.NewReader(m)
 	zr, err := gzip.NewReader(br)
 	if err != nil {
-		return ArticleData{}, 0, err
+		return nil, err
 	}
 	zr.Multistream(false)
 	raw, err := io.ReadAll(zr)
 	if err != nil {
-		return ArticleData{}, 0, err
+		return nil, err
 	}
 	if br.Len() != 0 {
-		return ArticleData{}, 0, fmt.Errorf("%d bytes after the member", br.Len())
+		return nil, fmt.Errorf("%d bytes after the member", br.Len())
+	}
+	return raw, nil
+}
+
+// decodeMember decompresses and decodes exactly one member, returning the
+// record and its uncompressed length (ISIZE).
+func decodeMember(m []byte) (ArticleData, int64, error) {
+	raw, err := inflateMember(m)
+	if err != nil {
+		return ArticleData{}, 0, err
 	}
 	var ad ArticleData
 	if err := json.Unmarshal(raw, &ad); err != nil {

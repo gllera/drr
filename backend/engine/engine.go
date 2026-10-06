@@ -34,17 +34,24 @@ type Options struct {
 type Store struct {
 	db       *sqlstore.DB
 	dir      string
+	instance string
 	fs       FS
 	packs    packWriter
 	matchers matcherCache
 }
 
 // Open opens (creating when missing) the data dir: sqlstore.Open for drr.db,
-// then packs/ and assets/ (0750).
+// then settings.instance (read once: a swapped drr.db is fatal at the next
+// write, spec §2.3), then packs/ and assets/ (0750).
 func Open(ctx context.Context, dir string, opt Options) (*Store, error) {
 	db, err := sqlstore.Open(ctx, dir, opt.Mode)
 	if err != nil {
 		return nil, err
+	}
+	instance, err := db.Instance(ctx)
+	if err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("settings.instance: %w", err)
 	}
 	for _, sub := range []string{packsDir, assetsDir} {
 		if err := os.MkdirAll(filepath.Join(dir, sub), 0o750); err != nil {
@@ -61,10 +68,11 @@ func Open(ctx context.Context, dir string, opt Options) (*Store, error) {
 		rotate = RotateSize
 	}
 	return &Store{
-		db:    db,
-		dir:   dir,
-		fs:    fsys,
-		packs: packWriter{fs: fsys, dir: filepath.Join(dir, packsDir), rotate: rotate},
+		db:       db,
+		dir:      dir,
+		instance: instance,
+		fs:       fsys,
+		packs:    packWriter{fs: fsys, dir: filepath.Join(dir, packsDir), rotate: rotate},
 	}, nil
 }
 
@@ -73,6 +81,10 @@ func (s *Store) Close() error { return s.db.Close() }
 
 // Dir is the data dir.
 func (s *Store) Dir() string { return s.dir }
+
+// Instance is settings.instance as Open read it: the value every reader
+// route's `i` parameter must equal (spec §4.4).
+func (s *Store) Instance() string { return s.instance }
 
 // ReadMember returns the raw gzip member at (pack, off, n): the bytes
 // /api/article serves unchanged (step 3).

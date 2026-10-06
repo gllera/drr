@@ -138,3 +138,44 @@ func nullInt(p *int64) any {
 	}
 	return *p
 }
+
+// Located is Locate's answer for an id (spec §3.5).
+type Located uint8
+
+// The three answers.
+const (
+	// Missing: no row, and the id was never allocated (404).
+	Missing Located = iota
+	// Found: the row exists; Place names its member.
+	Found
+	// Gone: no row, but the id was allocated once (410).
+	Gone
+)
+
+// locateSQL reads a row's member place by rowid (NOT INDEXED: the rowid is
+// the access path; plan_test.go pins it).
+const locateSQL = `SELECT pack, off, len FROM articles NOT INDEXED WHERE id = ?`
+
+// Locate finds id's member place. A missing row is Gone when id ≤ LastID (it
+// existed: 410) and Missing above it (404), which is also every id on an
+// empty store (LastID −1) and any negative id (spec §3.5). The caller ends the
+// read transaction before reading the bytes: a committed place never changes
+// and dead member bytes stay in their packs (no compaction in v1).
+func (t *Tx) Locate(ctx context.Context, id int64) (Place, Located, error) {
+	var p Place
+	err := t.tx.QueryRowContext(ctx, locateSQL, id).Scan(&p.Pack, &p.Off, &p.Len)
+	if err == nil {
+		return p, Found, nil
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return Place{}, Missing, err
+	}
+	last, err := t.LastID(ctx)
+	if err != nil {
+		return Place{}, Missing, err
+	}
+	if id >= 0 && id <= last {
+		return Place{}, Gone, nil
+	}
+	return Place{}, Missing, nil
+}

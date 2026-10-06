@@ -96,3 +96,7 @@ func assetPath(dir, key string) (string, error) {
 	}
 	return filepath.Join(dir, filepath.FromSlash(key)), nil
 }
+
+// AssetPath is assetPath for the asset route (step 3's /assets/ handler): dir
+// is the data dir the store opened (Store.Dir), never a re-resolved one.
+func AssetPath(dir, key string) (string, error) { return assetPath(dir, key) }
