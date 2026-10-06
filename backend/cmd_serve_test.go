@@ -81,15 +81,14 @@ func TestServeRoutesShellAndAPI(t *testing.T) {
 }
 
 // A malformed JSON body is rejected with 400 by every mutating handler that
-// decodes one (the shared decodeJSON seam): feeds save, recipe put, syndicate
-// put. decodeJSON runs before any DB scope, so a bad body never touches state.
+// decodes one (the shared decodeJSON seam): feeds save and recipe put.
+// decodeJSON runs before any DB scope, so a bad body never touches state.
 func TestServeMalformedJSONBodyRejected(t *testing.T) {
 	setupTestDB(t)
 	stubPassthroughResolve()
 	for _, tc := range []struct{ method, path string }{
 		{"POST", "/api/feeds"},
 		{"PUT", "/api/recipes/x"},
-		{"PUT", "/api/syndicate/x"},
 	} {
 		rec := doReq(t, newMux(), tc.method, tc.path, `{bad`)
 		if rec.Code != http.StatusBadRequest {
@@ -114,7 +113,6 @@ func TestServeJSONBodyRequiresJSONContentType(t *testing.T) {
 		{"PUT", "/api/feeds/0", `{"title":"T","url":"https://x.example/feed"}`},
 		{"POST", "/api/feeds/apply", `[{"title":"T","url":"https://x.example/feed"}]`},
 		{"PUT", "/api/recipes/x", `{"pipe":["#sanitize"]}`},
-		{"PUT", "/api/syndicate/x", `{"format":"rss","ext":true}`},
 		{"PUT", "/api/dedup", `{"days":14}`},
 		{"POST", "/api/preview", probe},
 		{"POST", "/api/resolve", probe},
@@ -142,7 +140,7 @@ func TestServeJSONBodyRequiresJSONContentType(t *testing.T) {
 	if err := json.Unmarshal(doReq(t, newMux(), "GET", "/api/overview", "").Body.Bytes(), &ov); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := ov.Recipes["x"]; len(ov.Feeds) != 0 || ok || len(ov.Out) != 0 || ov.DedupDays != defaultDedupDays {
+	if _, ok := ov.Recipes["x"]; len(ov.Feeds) != 0 || ok || ov.DedupDays != defaultDedupDays {
 		t.Errorf("a non-JSON body changed the store: %+v", ov)
 	}
 }
@@ -183,7 +181,6 @@ func TestServeJSONBodyRejectsTrailingData(t *testing.T) {
 		{"POST", "/api/feeds/apply", `{"title":"T","url":"https://x.example/feed"}`},
 		{"POST", "/api/feeds/apply", `[{"title":"T","url":"https://x.example/feed"}]`},
 		{"PUT", "/api/recipes/x", `{"pipe":["#sanitize"]}`},
-		{"PUT", "/api/syndicate/x", `{"format":"rss","ext":true}`},
 		{"PUT", "/api/dedup", `{"days":14}`},
 		{"POST", "/api/preview", probe},
 		{"POST", "/api/resolve", probe},
@@ -221,7 +218,6 @@ func TestServeJSONBodyAllowsTrailingWhitespace(t *testing.T) {
 		{"POST", "/api/feeds/apply", `{"title":"A","url":"https://a.example/feed"}`},
 		{"POST", "/api/feeds/apply", `[{"title":"B","url":"https://b.example/feed"}]`},
 		{"PUT", "/api/recipes/x", `{"pipe":["#sanitize"]}`},
-		{"PUT", "/api/syndicate/x", `{"format":"rss","ext":true}`},
 		{"PUT", "/api/dedup", `{"days":14}`},
 		{"POST", "/api/preview", probe},
 		{"POST", "/api/resolve", probe},
@@ -519,35 +515,6 @@ func TestLoopbackHost(t *testing.T) {
 		if got := loopbackHost(tc.host); got != tc.want {
 			t.Errorf("loopbackHost(%q) = %v, want %v", tc.host, got, tc.want)
 		}
-	}
-}
-
-// The PUT handler shares setOutFeed, so external entries round-trip through
-// the API with the same validation matrix as the CLI.
-func TestServeSyndicatePutExternal(t *testing.T) {
-	setupTestDB(t)
-
-	rec := doReq(t, newMux(), "PUT", "/api/syndicate/x", `{"format":"rss","ext":true}`)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("PUT external = %d (%s), want 200", rec.Code, rec.Body)
-	}
-	db2, err := NewDB(ctx, false)
-	if err != nil {
-		t.Fatalf("NewDB: %v", err)
-	}
-	defer db2.Close(ctx)
-	if len(db2.core.Out) != 1 || !db2.core.Out[0].External {
-		t.Errorf("Out = %+v, want one external entry", db2.core.Out)
-	}
-
-	rec = doReq(t, newMux(), "PUT", "/api/syndicate/y", `{"format":"rss","ext":true,"tags":["a"]}`)
-	if rec.Code == http.StatusOK {
-		t.Error("external entry with selectors was accepted; setOutFeed matrix not enforced")
-	}
-
-	rec = doReq(t, newMux(), "GET", "/api/overview", "")
-	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"ext":true`) {
-		t.Errorf("overview = %d %q, want 200 carrying \"ext\":true", rec.Code, rec.Body)
 	}
 }
 

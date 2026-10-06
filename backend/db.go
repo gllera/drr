@@ -364,13 +364,6 @@ type DB struct {
 	// whole chain from the store. nil until first load. See loadDeltaChain.
 	deltaMemo    *deltaChain
 	deltaMemoKey [2]int
-	// outCums / outCumsBuilt memoize outPackSkipper's parsed idx header
-	// summary per handle, so every sparse syndication output of one cycle
-	// shares a single summary read. Valid for the handle's lifetime: nothing
-	// republishes the summary between SyncIdxSummary (which runs before
-	// SyncOutFeeds) and Commit.
-	outCums      []*idxPack
-	outCumsBuilt bool
 }
 
 // deltaChain is the parsed live delta chain plus each entry's verbatim JSONL
@@ -498,14 +491,6 @@ type StoreConfig struct {
 	// unset. Backend-only, like Recipes/Out — the frontend/service-worker ignore
 	// it. omitempty; managed via `srr store dedup --days N`.
 	DedupDays int `json:"dd,omitempty"`
-	// Out is the list of named syndication output feeds written by SyncOutFeeds
-	// during each fetch cycle. Each OutFeed maps chosen tags/feed ids to one
-	// RSS 2.0 or JSON Feed 1.1 file at out/<name>.<ext> on the CDN. Off by
-	// default (nil → SyncOutFeeds no-op). Managed by `srr syndicate`.
-	// NOTE: out/* objects are the ONE documented mutable class besides db.gz;
-	// the frontend/service-worker ignores the `out` field entirely (backend-only
-	// config and output key space).
-	Out []OutFeed `json:"out,omitempty"`
 	// Watch is the keyword-watchlist rule set: rule name → its #filter-syntax
 	// match specification (watch.go). The PATTERNS live here — backend-only,
 	// never fetched by the reader — while the roster and per-rule coverage ride
@@ -548,29 +533,6 @@ type ManifestWriterState struct {
 // They are gone, along with the four GC window formulas and the eight
 // per-feature publish-order proofs they anchored. The one crash argument now
 // lives once, in manifest.go.
-
-// OutFeed declares one named syndication output: a rolling newest-N window of
-// articles from the union of matching tags and explicit feed ids, serialised as
-// RSS 2.0 or JSON Feed 1.1 and written to out/<Name>.<ext> each fetch cycle.
-type OutFeed struct {
-	// Name is the file stem: out/<Name>.rss or out/<Name>.json.
-	Name string `json:"name"`
-	// Title is the channel/feed title. Defaults to Name when empty.
-	Title string `json:"title,omitempty"`
-	// Format is "rss" (RSS 2.0) or "json" (JSON Feed 1.1).
-	Format string `json:"format"`
-	// Tags selects every feed whose Tag field is in this list.
-	Tags []string `json:"tags,omitempty"`
-	// Feeds selects individual feeds by id.
-	Feeds []int `json:"feeds,omitempty"`
-	// Limit is the maximum number of items to include (newest first).
-	// Defaults to outDefaultLimit when 0.
-	Limit int `json:"limit,omitempty"`
-	// External marks an externally-updated output: SRR reserves the slot
-	// (name, key, listing, rm cleanup) but never generates its bytes —
-	// SyncOutFeeds skips it; `srr syndicate push`/`fetch` are the only writers.
-	External bool `json:"ext,omitempty"`
-}
 
 // withDB opens the DB, runs fn, and ensures Close. Use for commands that
 // don't need to manage the parent context themselves.

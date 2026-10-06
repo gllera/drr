@@ -1,6 +1,6 @@
 // Serve-side view types the admin console renders from. These mirror the Go
 // structs in backend/serve_overview.go + backend/serve_feeds.go (overviewView /
-// feedListView / tagCount) and backend/db.go (Recipe / OutFeed). They are the
+// feedListView / tagCount) and backend/engine (Recipe). They are the
 // server's admin-API projection — NOT the writer↔reader pack contract — so they
 // are deliberately hand-written here (not emitted by `srr gen-ts`, which only
 // covers the reader-facing wire types). Keep the whole mirror in this one file
@@ -50,29 +50,16 @@ export interface Recipe {
    secrets?: string[]
 }
 
-// One syndication output slot (backend OutFeed).
-export interface OutFeed {
-   name: string
-   title?: string
-   format: string
-   tags?: string[]
-   feeds?: number[]
-   limit?: number
-   ext?: boolean
-}
-
 // The whole-store snapshot (GET /api/overview, backend overviewView). Every tab
 // renders from one of these; it is re-pulled on boot and after each mutation.
 export interface OverviewView {
    feeds: FeedListView[]
    tags: TagCount[]
    recipes: Record<string, Recipe>
-   out: OutFeed[]
    m: number
    fetched_at: number
    total_art: number
    dedup_days: number
-   cdn_url?: string
    version: string
 }
 

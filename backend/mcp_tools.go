@@ -154,7 +154,7 @@ func mcpListArticles(ctx context.Context, _ *mcp.CallToolRequest, in listArticle
 // on purpose: buildOverview stays the single definition of the projection, so
 // the tool can never drift from what the GUI shows.
 type overviewOut struct {
-	Store overviewView `json:"store" jsonschema:"Whole-store snapshot from one db.gz read. Holds: feeds (every subscription with its id, title, url, tag, recipe, per-feed processing overrides, retention/dedup settings, fetch-health vitals last_ok/last_new/fail_streak/error, all-time total_art, expired count and the stored content_bytes/asset_bytes); tags (per-tag feed and live-article counts); recipes (the named ingest+pipe processing bundles, including the reserved default); out (the syndication output slots); gen, fetched_at and total_art for the store as a whole; dedup_days (the effective store-wide dedup horizon); cdn_url; and version (the running drr binary)."`
+	Store overviewView `json:"store" jsonschema:"Whole-store snapshot from one db.gz read. Holds: feeds (every subscription with its id, title, url, tag, recipe, per-feed processing overrides, retention/dedup settings, fetch-health vitals last_ok/last_new/fail_streak/error, all-time total_art, expired count and the stored content_bytes/asset_bytes); tags (per-tag feed and live-article counts); recipes (the named ingest+pipe processing bundles, including the reserved default); gen, fetched_at and total_art for the store as a whole; dedup_days (the effective store-wide dedup horizon); and version (the running drr binary)."`
 }
 
 // mcpOverview wraps buildOverview (serve_overview.go) — the exact projection
@@ -494,7 +494,7 @@ func addMCPTools(s *mcp.Server) {
 	mcp.AddTool(s, &mcp.Tool{
 		Name:        "drr_overview",
 		Title:       "Store overview",
-		Description: "Whole-store snapshot in a single read: every feed with its configuration and fetch-health vitals, the tag buckets, the named processing recipes, the syndication slots, and the store-wide counters. Start here to learn feed ids, tags and recipe names for the other tools. Reads the store only — no outbound requests, nothing is modified.",
+		Description: "Whole-store snapshot in a single read: every feed with its configuration and fetch-health vitals, the tag buckets, the named processing recipes, and the store-wide counters. Start here to learn feed ids, tags and recipe names for the other tools. Reads the store only — no outbound requests, nothing is modified.",
 		Annotations: readOnlyTool(false),
 	}, mcpOverview)
 
@@ -541,7 +541,7 @@ func addMCPTools(s *mcp.Server) {
 	mcp.AddTool(s, &mcp.Tool{
 		Name:        "drr_fetch",
 		Title:       "Run a fetch cycle",
-		Description: "Run one full fetch cycle now — poll the feeds, process and store new articles, then run the store's maintenance (retention/expiry, derived summaries, syndication outputs). Optionally restricted to specific feed ids. PERFORMS OUTBOUND REQUESTS to every selected feed and, depending on the pipelines, to article pages and media. Holds the store lock for the whole cycle and may run for minutes with no intermediate progress; if another drr process holds the lock it reports that the store is busy. NOT idempotent — each call ingests whatever is new and advances retention.",
+		Description: "Run one full fetch cycle now — poll the feeds, process and store new articles, then run the store's maintenance (retention/expiry). Optionally restricted to specific feed ids. PERFORMS OUTBOUND REQUESTS to every selected feed and, depending on the pipelines, to article pages and media. Holds the store lock for the whole cycle and may run for minutes with no intermediate progress; if another drr process holds the lock it reports that the store is busy. NOT idempotent — each call ingests whatever is new and advances retention.",
 		Annotations: &mcp.ToolAnnotations{
 			// Expiry deletes assets and advances each feed's retention frontier,
 			// so the cycle is genuinely destructive; and every call does more

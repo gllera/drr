@@ -8,8 +8,8 @@ import (
 )
 
 // TestOverview asserts the one snapshot endpoint hands the webui the whole store
-// in a single request — feeds (UI-projected), the derived tags, recipes, the
-// syndication outputs, gen and scalars — so every read-tab needs one store read.
+// in a single request — feeds (UI-projected), the derived tags, recipes, gen and
+// scalars — so every read-tab needs one store read.
 func TestOverview(t *testing.T) {
 	db, _, _ := setupTestDB(t)
 	beta := &Feed{Title: "Beta", URL: "https://b.example/feed", Tag: "news", FetchError: "boom", FailStreak: 4}
@@ -51,10 +51,15 @@ func TestOverview(t *testing.T) {
 	if _, ok := got.Recipes[defaultRecipeName]; !ok {
 		t.Fatalf("recipes missing %q: %+v", defaultRecipeName, got.Recipes)
 	}
-	// Out: empty store ⇒ a non-nil empty slice (serialized as [], the syndicate
-	// tab reads .length).
-	if got.Out == nil || len(got.Out) != 0 {
-		t.Fatalf("out = %+v, want []", got.Out)
+	// drr has no syndication: the snapshot carries neither slots nor a CDN URL.
+	var raw map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &raw); err != nil {
+		t.Fatalf("decode raw: %v", err)
+	}
+	for _, gone := range []string{"out", "cdn_url"} {
+		if _, ok := raw[gone]; ok {
+			t.Errorf("overview still carries %q", gone)
+		}
 	}
 	// The generation counter reports whatever the seeded commits reached; the
 	// article total is what matters here.
@@ -121,33 +126,5 @@ func TestOverviewCarriesStoreDedupDefault(t *testing.T) {
 	}
 	if got.DedupDays != 7 {
 		t.Fatalf("dedup_days = %d, want the stored 7", got.DedupDays)
-	}
-}
-
-// TestOverviewCdnURL asserts the overview carries the configured CDN URL (so
-// the syndicate tab can link the produced out/<name> files), omitted when unset.
-func TestOverviewCdnURL(t *testing.T) {
-	setupTestDB(t)
-	prev := globals.CdnURL
-	globals.CdnURL = "https://cdn.example/store"
-	t.Cleanup(func() { globals.CdnURL = prev })
-
-	rec := doReq(t, newMux(), "GET", "/api/overview", "")
-	var got map[string]any
-	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
-		t.Fatalf("decode: %v", err)
-	}
-	if got["cdn_url"] != "https://cdn.example/store" {
-		t.Fatalf("cdn_url = %v, want the configured CDN URL", got["cdn_url"])
-	}
-
-	globals.CdnURL = ""
-	rec = doReq(t, newMux(), "GET", "/api/overview", "")
-	got = map[string]any{}
-	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
-		t.Fatalf("decode: %v", err)
-	}
-	if _, present := got["cdn_url"]; present {
-		t.Fatalf("cdn_url should be omitted when unset, got %v", got["cdn_url"])
 	}
 }

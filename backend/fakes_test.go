@@ -50,17 +50,7 @@ func (f *faultBackend) Stat(ctx context.Context, key string) (int64, error) {
 	return f.Backend.Stat(ctx, key)
 }
 
-// failKey fails for exactly one key, failAll for every key. Each returns a
-// hook for one of faultBackend's fields.
-func failKey(key string) func(string) error {
-	return func(k string) error {
-		if k == key {
-			return fmt.Errorf("injected failure for %q", k)
-		}
-		return nil
-	}
-}
-
+// failAll fails every key: a hook for one of faultBackend's fields.
 func failAll() func(string) error {
 	return func(k string) error { return fmt.Errorf("injected failure for %q", k) }
 }

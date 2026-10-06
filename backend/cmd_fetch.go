@@ -59,11 +59,6 @@ type FetchCmd struct {
 
 	feedFilter
 
-	// lastOutSig is the syndication-input signature (db.outFeedsSig) at the last
-	// SyncOutFeeds call, carried across --interval cycles so an idle cycle whose
-	// out config + feed tags are unchanged can skip the redundant store walk.
-	lastOutSig string
-
 	// lastAttempt records, per feed id, the cycle time at which this process
 	// last selected that feed — the clock the failure backoff below counts
 	// from, since a failing feed's LastOK is frozen by definition. In-memory
@@ -940,32 +935,12 @@ func (o *FetchCmd) commitPhase(ctx context.Context, db *DB, res *fetchResults) e
 	// must not block committing the durable article batch. ExpireArticles
 	// applies nothing on failure, so the next cycle recomputes the same
 	// window and retries idempotently (Rm is silent on missing). The
-	// AddIdx/Expired bumps it does apply ride this cycle's Commit; runs
-	// before the out-feed sync so the same cycle's syndication already
-	// excludes what just expired. Expiration deliberately runs on every
+	// AddIdx/Expired bumps it does apply ride this cycle's Commit.
+	// Expiration deliberately runs on every
 	// cycle including the GUI's single-feed fetch (o.only) — it's global
 	// maintenance, like SyncIdxSummary/SyncMeta.
 	if err := db.ExpireArticles(ctx, db.core.FetchedAt); err != nil {
 		slog.Warn("expire articles", "error", err)
-	}
-	// Warn-only: a syndication write failure must not discard the durable
-	// article batch. SyncOutFeeds is a no-op when core.Out is empty (the
-	// default) or SRR_CDN_URL is unset (degrades with a warning). Skip the
-	// store walk on a truly-idle cycle — no new articles AND unchanged
-	// syndication inputs (out config + feed tags/AddIdx) since the last
-	// sync — so the --interval loop doesn't rewrite byte-identical out/*
-	// every cycle, while still materializing config/tag edits made during
-	// the lock-free idle sleep and this cycle's expiration bumps (gating on
-	// len(written) alone would skip those — a stale-output bug).
-	sig := db.outFeedsSig()
-	if len(written) > 0 || sig != o.lastOutSig {
-		if err := db.SyncOutFeeds(ctx); err != nil {
-			// Leave lastOutSig unadvanced so the next cycle retries the failed
-			// output(s), rather than skipping until the signature next changes.
-			slog.Warn("sync out feeds", "error", err)
-		} else {
-			o.lastOutSig = sig
-		}
 	}
 	// ONE GC rule (docs/MANIFEST-SPEC.md §7): delete what the last K
 	// manifests do not name. It replaces the four per-feature sweeps and

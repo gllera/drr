@@ -1,11 +1,13 @@
 package main
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
 	"io"
+	"log/slog"
 	"maps"
 	"slices"
 )
@@ -14,8 +16,8 @@ import (
 // interop format, but its leaf carries only Title+XMLURL — restoring from it
 // yields a store that silently fetches the WRONG content: every feed's
 // recipe/ingest/pipe override, retention window, dedup tuning and no_title
-// flag is gone, as are the recipes map, the syndication list and the
-// store-wide dedup default. These verbs are the lossless backup path.
+// flag is gone, as are the recipes map, the watch rules and the store-wide
+// dedup default. These verbs are the lossless backup path.
 //
 // Deliberately NOT exported: fetch STATE (watermark, validators, dedup pool,
 // vitals, byte counters, add_idx/expired). That is derived bookkeeping the
@@ -32,9 +34,10 @@ type configDoc struct {
 	DedupDays int `json:"dedup_days,omitempty"`
 	// Recipes is the named {ingest, pipe} map, "default" included.
 	Recipes map[string]Recipe `json:"recipes,omitempty"`
-	// Out is the syndication configuration (managed and external slots alike;
-	// an external slot's published bytes are not config and are not carried).
-	Out []OutFeed `json:"out,omitempty"`
+	// Out is srr's syndication configuration. drr has no syndication (spec
+	// §2.5): an export never writes it, and importing an srr document that
+	// carries it ignores it with one warning (outIgnored).
+	Out json.RawMessage `json:"out,omitempty"`
 	// Watch is the keyword-watchlist rule set: name → match specification. The
 	// PATTERNS are config and travel; the per-rule coverage floor is derived
 	// state that belongs to the store the rules land in, so an import stamps it
@@ -141,7 +144,6 @@ func buildConfigDoc(db *DB) configDoc {
 		Version:   configExportVersion,
 		DedupDays: db.core.DedupDays,
 		Recipes:   db.core.Recipes,
-		Out:       db.core.Out,
 		Watch:     db.core.Watch,
 		Feeds:     feeds,
 	}
@@ -173,7 +175,7 @@ func (o *ImportAllCmd) Run() error {
 }
 
 // applyConfigDoc validates the WHOLE document before mutating anything, then
-// applies it: store default → recipes → out → feeds. Like applyViews, a late
+// applies it: store default → recipes → watch rules → feeds. Like applyViews, a late
 // failure abandons the closure with the in-memory mutations unpersisted, so
 // db.gz stays exactly at its pre-import state.
 func applyConfigDoc(ctx context.Context, db *DB, doc *configDoc) error {
@@ -214,14 +216,6 @@ func applyConfigDoc(ctx context.Context, db *DB, doc *configDoc) error {
 			return fmt.Errorf("feed %q: %w", f.Title, err)
 		}
 		staged = append(staged, ch)
-	}
-	// Out entries reference feed ids, which a restore into a fresh store has not
-	// assigned yet — validate the rest of the shape and drop unknown ids after
-	// the feeds land (below), rather than refusing the whole import.
-	for _, of := range doc.Out {
-		if err := validateOutShape(of); err != nil {
-			return err
-		}
 	}
 	// Watch rules validate up front like everything else: a spec that will not
 	// compile must fail the import, not land in config.gz and warn on every
@@ -265,34 +259,18 @@ func applyConfigDoc(ctx context.Context, db *DB, doc *configDoc) error {
 		created++
 	}
 
-	// Now that every feed exists, resolve the out[] slots: keep only feed ids
-	// the store actually holds (a fresh store reassigns ids, so an id from the
-	// source store may name a different feed or none at all — dropping the
-	// unknown ones keeps tag-based slots, the common case, working).
-	out := make([]OutFeed, 0, len(doc.Out))
-	dropped := 0
-	for _, of := range doc.Out {
-		ids := make([]int, 0, len(of.Feeds))
-		for _, id := range of.Feeds {
-			if _, err := db.FeedByID(id); err == nil {
-				ids = append(ids, id)
-			} else {
-				dropped++
-			}
-		}
-		of.Feeds = ids
-		if !of.External && len(of.Tags) == 0 && len(of.Feeds) == 0 {
-			return fmt.Errorf("syndicate %q: no selector survived the import (its feed ids do not exist here)", of.Name)
-		}
-		out = append(out, of)
+	if outIgnored(doc.Out) {
+		slog.Warn("store import ignores the document's \"out\" member: srr syndication slots have no meaning in drr")
 	}
-	db.core.Out = out
-
-	fmt.Fprintf(stdout, "imported: %d feeds created, %d updated, %d recipes, %d syndication slots",
-		created, updated, len(doc.Recipes), len(out))
-	if dropped > 0 {
-		fmt.Fprintf(stdout, " (%d unknown feed id(s) dropped from syndication selectors)", dropped)
-	}
-	fmt.Fprintln(stdout)
+	fmt.Fprintf(stdout, "imported: %d feeds created, %d updated, %d recipes\n",
+		created, updated, len(doc.Recipes))
 	return db.Commit(ctx)
+}
+
+// outIgnored reports whether an imported document carries srr syndication
+// slots: an "out" member that is present and is neither null nor an empty
+// array. drr imports everything else in such a document and drops these.
+func outIgnored(raw json.RawMessage) bool {
+	s := bytes.TrimSpace(raw)
+	return len(s) > 0 && !bytes.Equal(s, []byte("null")) && !bytes.Equal(s, []byte("[]"))
 }

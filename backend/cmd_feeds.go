@@ -363,7 +363,7 @@ func setFeedURL(ch *Feed, url string) {
 
 type RmCmd struct {
 	ID     []int `arg:"" help:"Feed ids to remove."`
-	DryRun bool  `short:"n" name:"dry-run" help:"Report what removing these feeds would do (articles, delta-chain membership, referencing syndication slots) and exit without changing anything."`
+	DryRun bool  `short:"n" name:"dry-run" help:"Report what removing these feeds would do (articles, delta-chain membership) and exit without changing anything."`
 }
 
 func (o *RmCmd) Run() error {
@@ -430,17 +430,6 @@ func (o *RmCmd) report(ctx context.Context, db *DB, id int) error {
 		} else {
 			fmt.Fprintf(stdout, "  delta chain: not present (no consolidation needed)\n")
 		}
-	}
-	var slots []string
-	for _, of := range db.core.Out {
-		if slices.Contains(of.Feeds, id) {
-			slots = append(slots, of.Name)
-		} else if ch.Tag != "" && slices.Contains(of.Tags, ch.Tag) {
-			slots = append(slots, of.Name+" (via tag "+ch.Tag+")")
-		}
-	}
-	if len(slots) > 0 {
-		fmt.Fprintf(stdout, "  syndication slots that reference it: %s\n", strings.Join(slots, ", "))
 	}
 	return nil
 }

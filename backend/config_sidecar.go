@@ -77,7 +77,7 @@ func (o *DB) buildConfigSidecar() configSidecar {
 // configSnapshot is a POINT-IN-TIME record of a published configuration: its
 // canonical encoding plus the feed ids that carried an entry.
 //
-// Bytes, not the struct. A configSidecar shares its Recipes map and Out slice
+// Bytes, not the struct. A configSidecar shares its Recipes map
 // with the live DBCore it was projected from, so holding the struct would make
 // the "snapshot" mutate along with the thing it is supposed to detect changes
 // against — a `recipe set` would compare equal to itself and never publish.
@@ -158,15 +158,14 @@ func (o *DB) configChanged(ctx context.Context) (changed, removals bool) {
 
 // canonicalConfig renders a sidecar into a map-order-independent form. Go's
 // encoder already sorts map keys, so this only has to sort the one slice whose
-// order is incidental (Out is operator-ordered and IS significant, so it is
-// left alone — only its content is compared).
+// order is incidental.
 func canonicalConfig(c configSidecar) any {
 	feedIDs := slices.Sorted(maps.Keys(c.Feeds))
 	feeds := make([]any, 0, len(feedIDs))
 	for _, id := range feedIDs {
 		feeds = append(feeds, []any{id, c.Feeds[id]})
 	}
-	return []any{c.Version, c.Recipes, c.DedupDays, c.Out, c.Watch, feeds}
+	return []any{c.Version, c.Recipes, c.DedupDays, c.Watch, feeds}
 }
 
 // syncConfig writes config.gz under its own advisory marker. Callers hold

@@ -61,7 +61,6 @@ type legacyCore struct {
 
 	Recipes   map[string]Recipe `json:"recipes"`
 	DedupDays int               `json:"dd"`
-	Out       []OutFeed         `json:"out"`
 
 	PackOffset int   `json:"pack_off"`
 	NextPackID int   `json:"next_pid"`
@@ -115,7 +114,7 @@ func (l *legacyCore) state() *DBCore {
 			Head:          l.Head,
 			HeadBase:      l.HeadBase,
 		},
-		StoreConfig: StoreConfig{Recipes: l.Recipes, DedupDays: l.DedupDays, Out: l.Out},
+		StoreConfig: StoreConfig{Recipes: l.Recipes, DedupDays: l.DedupDays},
 		ManifestWriterState: ManifestWriterState{
 			PackOffset: l.PackOffset,
 			NextPackID: l.NextPackID,

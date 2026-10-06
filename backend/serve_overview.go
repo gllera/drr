@@ -19,7 +19,6 @@ type overviewView struct {
 	Feeds     []feedListView    `json:"feeds"`
 	Tags      []tagCount        `json:"tags"`
 	Recipes   map[string]Recipe `json:"recipes"`
-	Out       []OutFeed         `json:"out"`
 	Manifest  int               `json:"m"`
 	FetchedAt int64             `json:"fetched_at"`
 	TotalArt  int               `json:"total_art"`
@@ -28,9 +27,6 @@ type overviewView struct {
 	// Tools tab renders and edits it. Always present so the webui needn't know
 	// the built-in default.
 	DedupDays int `json:"dedup_days"`
-	// CdnURL lets the syndicate tab link the produced out/<name> files;
-	// omitted when SRR_CDN_URL is unset (syndication writes are skipped then).
-	CdnURL string `json:"cdn_url,omitempty"`
 	// Version is the running binary's version ("development" outside release
 	// builds — main.go's ldflags var), so the webui can label itself.
 	Version string `json:"version"`
@@ -78,17 +74,13 @@ func buildOverview(db *DB) overviewView {
 	}
 	slices.SortFunc(tags, func(a, b tagCount) int { return cmp.Compare(a.Tag, b.Tag) })
 	return overviewView{
-		Feeds:   feeds,
-		Tags:    tags,
-		Recipes: db.core.Recipes,
-		// Non-nil empty so an empty store serializes Out as [] (the
-		// syndicate tab reads .length), mirroring the old listSyndicate.
-		Out:       append([]OutFeed{}, db.core.Out...),
+		Feeds:     feeds,
+		Tags:      tags,
+		Recipes:   db.core.Recipes,
 		Manifest:  db.core.ManifestNum,
 		FetchedAt: db.core.FetchedAt,
 		TotalArt:  db.core.TotalArticles,
 		DedupDays: effectiveStoreDedup(db.core.DedupDays),
-		CdnURL:    globals.CdnURL,
 		Version:   version,
 	}
 }

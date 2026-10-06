@@ -342,8 +342,6 @@ func registerAPI(mux *http.ServeMux) {
 	mux.HandleFunc("PUT /api/dedup", handleDedup)
 	mux.HandleFunc("GET /api/export", handleExport)
 	mux.HandleFunc("POST /api/import", handleImport)
-	mux.HandleFunc("PUT /api/syndicate/{name}", putSyndicate)
-	mux.HandleFunc("DELETE /api/syndicate/{name}", deleteSyndicate)
 	mux.HandleFunc("POST /api/fetch", handleFetch)
 	mux.HandleFunc("GET /api/inspect", handleInspect)
 }

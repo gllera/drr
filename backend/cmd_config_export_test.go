@@ -33,14 +33,13 @@ func TestConfigExportImportRoundTrip(t *testing.T) {
 		Expire: 30, DedupDays: 7, DedupTitle: true,
 	})
 	mustRun(&AddCmd{Title: "Beta", URL: "https://b.example.com/feed"})
-	mustRun(&SyndicateSetCmd{Name: "news", Format: "rss", Tags: []string{"news"}, Limit: 20})
 
 	out := captureCmdStdout(t)
 	mustRun(&ExportAllCmd{})
 	doc := out.String()
 	for _, want := range []string{
 		`"dedup_days": 45`, `"recipe": "read"`, `"#readability"`, `"expire_days": 30`,
-		`"dedup_title": true`, `"tag": "news"`, `"format": "rss"`, `"telegram"`,
+		`"dedup_title": true`, `"tag": "news"`, `"telegram"`,
 	} {
 		if !strings.Contains(doc, want) {
 			t.Fatalf("export missing %s:\n%s", want, doc)
@@ -53,7 +52,7 @@ func TestConfigExportImportRoundTrip(t *testing.T) {
 		t.Fatalf("export carries %d secret grant(s), want 2 (recipe read's and Alpha's):\n%s", n, doc)
 	}
 	// Fetch state is bookkeeping, not config — it must NOT ride along.
-	for _, never := range []string{`"wm"`, `"etag"`, `"add_idx"`, `"expired"`, `"content_bytes"`} {
+	for _, never := range []string{`"wm"`, `"etag"`, `"add_idx"`, `"expired"`, `"content_bytes"`, `"out"`} {
 		if strings.Contains(doc, never) {
 			t.Errorf("export leaked fetch state %s", never)
 		}
@@ -72,9 +71,6 @@ func TestConfigExportImportRoundTrip(t *testing.T) {
 	if r := db.core.Recipes["read"]; len(r.Pipe) != 2 || r.Pipe[0] != "#readability" ||
 		!slices.Equal(r.Secrets, []string{"telegram"}) {
 		t.Errorf("recipe read = %+v, want the exported pipe and secret grant", r)
-	}
-	if len(db.core.Out) != 1 || db.core.Out[0].Name != "news" || db.core.Out[0].Limit != 20 {
-		t.Errorf("syndication = %+v, want the exported slot", db.core.Out)
 	}
 	var alpha *Feed
 	alphaID := -1
@@ -140,7 +136,6 @@ func TestConfigImportRejectsInvalidDocumentAtomically(t *testing.T) {
 		{"duplicate url", `{"version":1,"feeds":[{"title":"X","url":"https://x.example.com/f"},{"title":"Y","url":"https://x.example.com/f"}]}`, "duplicate"},
 		{"negative store dedup", `{"version":1,"dedup_days":-1,"feeds":[]}`, "dedup_days"},
 		{"future version", `{"version":99,"feeds":[]}`, "newer than this drr"},
-		{"bad syndicate format", `{"version":1,"feeds":[],"out":[{"name":"n","format":"xml","tags":["t"]}]}`, "format"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -155,5 +150,43 @@ func TestConfigImportRejectsInvalidDocumentAtomically(t *testing.T) {
 				t.Errorf("store mutated by a rejected import: %d feeds, want 1", n)
 			}
 		})
+	}
+}
+
+// An srr export may carry syndication slots ("out"). drr has no syndication:
+// the import keeps everything else, ignores the slots with exactly one
+// warning, and a re-export never writes the member.
+func TestConfigImportIgnoresOutWithWarning(t *testing.T) {
+	setupEmptyDB(t)
+	logs := captureLogs(t)
+	captureCmdStdout(t)
+	doc := `{"version":1,"out":[{"name":"news","format":"rss","tags":["news"],"limit":20}],` +
+		`"feeds":[{"title":"A","url":"https://a.example.com/feed","tag":"news"}]}`
+	if err := (&ImportAllCmd{in: strings.NewReader(doc)}).Run(); err != nil {
+		t.Fatalf("import of an srr export carrying out: %v", err)
+	}
+	if n := strings.Count(logs.String(), "syndication"); n != 1 {
+		t.Errorf("syndication warnings = %d, want exactly 1:\n%s", n, logs)
+	}
+	if n := len(reopenDB(t).Feeds()); n != 1 {
+		t.Fatalf("feeds after import = %d, want 1", n)
+	}
+	out := captureCmdStdout(t)
+	if err := (&ExportAllCmd{}).Run(); err != nil {
+		t.Fatalf("export: %v", err)
+	}
+	if strings.Contains(out.String(), `"out"`) {
+		t.Errorf("re-export carries an out member:\n%s", out)
+	}
+	// An absent, null or empty out member is not a warning.
+	for _, empty := range []string{``, `"out":null,`, `"out":[],`} {
+		logs.Reset()
+		d := `{"version":1,` + empty + `"feeds":[]}`
+		if err := (&ImportAllCmd{in: strings.NewReader(d)}).Run(); err != nil {
+			t.Fatalf("import %s: %v", d, err)
+		}
+		if strings.Contains(logs.String(), "syndication") {
+			t.Errorf("import %s warned: %s", d, logs)
+		}
 	}
 }

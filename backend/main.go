@@ -47,7 +47,6 @@ type Globals struct {
 	Store   string `short:"o" default:"packs" env:"DRR_STORE" help:"Storage destination path, or a name from drr.yaml's 'stores:' alias map."`
 	Force   bool   `env:"DRR_FORCE" help:"Override DB write lock if needed."`
 	Debug   bool   `short:"d" env:"DRR_DEBUG" help:"Enable debug mode."`
-	CdnURL  string `hidden:"" env:"SRR_CDN_URL" help:"CDN URL for frontend builds."`
 
 	// Scoped knobs — no longer global flags (kong:"-"). Their kong
 	// declarations live on the shared structs in flags.go, embedded by the
@@ -89,7 +88,7 @@ type FeedGroup struct {
 }
 
 type StoreGroup struct {
-	Export  ExportAllCmd    `cmd:"" help:"Write the whole store configuration (feeds, recipes, syndication, dedup default) as JSON."`
+	Export  ExportAllCmd    `cmd:"" help:"Write the whole store configuration (feeds, recipes, watch rules, dedup default) as JSON."`
 	Import  ImportAllCmd    `cmd:"" help:"Restore a configuration written by 'drr store export' (feeds matched by url; fetch state untouched)."`
 	Dedup   DedupCmd        `cmd:"" help:"Print or set the store-wide default dedup horizon (config.gz 'dd', in days)."`
 	Compact CompactCmd      `cmd:"" help:"Physically reclaim the payload bytes of already-expired articles (opt-in; the one op that removes bytes)."`
@@ -98,21 +97,20 @@ type StoreGroup struct {
 
 type CLI struct {
 	Globals
-	Fetch     FetchCmd       `cmd:"" help:"Fetch feed articles (one cycle, or a loop with --interval)."`
-	Art       ArtCmd         `cmd:"" aliases:"a" help:"List stored articles."`
-	Feed      FeedGroup      `cmd:"" aliases:"f" help:"Feed management."`
-	StoreCmd  StoreGroup     `cmd:"" name:"store" help:"Store-level operations: config export/import, dedup default, compaction."`
-	Asset     AssetGroup     `cmd:"" help:"Self-hosted asset tooling (repair a published object)."`
-	Syndicate SyndicateGroup `cmd:"" help:"Manage syndication output feeds (out/*)."`
-	Recipe    RecipeGroup    `cmd:"" help:"Manage processing recipes (named {ingest, pipe} bundles)."`
-	Watch     WatchGroup     `cmd:"" help:"Manage keyword watchlists (named per-article match rules)."`
-	Preview   PreviewCmd     `cmd:"" aliases:"p" help:"Preview processed feed articles in a browser."`
-	Serve     ServeCmd       `cmd:"" help:"Serve the admin API (and optionally the fetch loop) for the admin page."`
-	Mcp       McpCmd         `cmd:"" help:"Serve the drr MCP tool interface over stdio."`
-	Config    ConfigCmd      `cmd:"" aliases:"c" help:"Print resolved configuration."`
-	Inspect   InspectCmd     `cmd:"" aliases:"i" help:"Inspect pack consistency (validate idx<->data, debug chronIdx lookup)."`
-	GenTS     GenTSCmd       `cmd:"" name:"gen-ts" hidden:"" help:"Generate frontend/src/js/format.gen.ts from the Go data-contract declarations."`
-	Version   VersionCmd     `cmd:"" help:"Print version information."`
+	Fetch    FetchCmd    `cmd:"" help:"Fetch feed articles (one cycle, or a loop with --interval)."`
+	Art      ArtCmd      `cmd:"" aliases:"a" help:"List stored articles."`
+	Feed     FeedGroup   `cmd:"" aliases:"f" help:"Feed management."`
+	StoreCmd StoreGroup  `cmd:"" name:"store" help:"Store-level operations: config export/import, dedup default, compaction."`
+	Asset    AssetGroup  `cmd:"" help:"Self-hosted asset tooling (repair a published object)."`
+	Recipe   RecipeGroup `cmd:"" help:"Manage processing recipes (named {ingest, pipe} bundles)."`
+	Watch    WatchGroup  `cmd:"" help:"Manage keyword watchlists (named per-article match rules)."`
+	Preview  PreviewCmd  `cmd:"" aliases:"p" help:"Preview processed feed articles in a browser."`
+	Serve    ServeCmd    `cmd:"" help:"Serve the admin API (and optionally the fetch loop) for the admin page."`
+	Mcp      McpCmd      `cmd:"" help:"Serve the drr MCP tool interface over stdio."`
+	Config   ConfigCmd   `cmd:"" aliases:"c" help:"Print resolved configuration."`
+	Inspect  InspectCmd  `cmd:"" aliases:"i" help:"Inspect pack consistency (validate idx<->data, debug chronIdx lookup)."`
+	GenTS    GenTSCmd    `cmd:"" name:"gen-ts" hidden:"" help:"Generate frontend/src/js/format.gen.ts from the Go data-contract declarations."`
+	Version  VersionCmd  `cmd:"" help:"Print version information."`
 }
 
 type VersionCmd struct{}

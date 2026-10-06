@@ -40,7 +40,6 @@ const snapshot = (feeds: FeedListView[]): OverviewView => ({
    feeds,
    tags: [],
    recipes: { default: {}, tg: {} },
-   out: [],
    m: 1,
    fetched_at: Math.floor(Date.now() / 1000),
    total_art: 0,

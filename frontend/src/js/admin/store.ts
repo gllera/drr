@@ -11,7 +11,6 @@ const EMPTY: OverviewView = {
    feeds: [],
    tags: [],
    recipes: {},
-   out: [],
    m: 0,
    total_art: 0,
    fetched_at: 0,

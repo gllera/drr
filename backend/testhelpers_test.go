@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"log/slog"
 	"runtime"
 	"testing"
 )
@@ -71,4 +72,15 @@ func captureOutput(t *testing.T, fn func()) string {
 	out := captureCmdStdout(t)
 	fn()
 	return out.String()
+}
+
+// captureLogs routes slog's default logger into a buffer for one test and
+// restores the previous logger on cleanup.
+func captureLogs(t *testing.T) *bytes.Buffer {
+	t.Helper()
+	var buf bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+	return &buf
 }

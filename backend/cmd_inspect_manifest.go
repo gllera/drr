@@ -391,8 +391,8 @@ func (o *InspectCmd) checkConfigSidecar(got *configSidecar, err error, core *DBC
 			stale++
 		}
 	}
-	fmt.Fprintf(o.w(), "[manifest] %s parses: %d recipe(s), %d out slot(s), %d feed override(s)",
-		configFileKey, len(got.Recipes), len(got.Out), len(got.Feeds))
+	fmt.Fprintf(o.w(), "[manifest] %s parses: %d recipe(s), %d feed override(s)",
+		configFileKey, len(got.Recipes), len(got.Feeds))
 	if stale > 0 {
 		fmt.Fprintf(o.w(), " (%d for feeds the store no longer has — inert, swept by the next config write)", stale)
 	}
