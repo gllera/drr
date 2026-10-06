@@ -162,11 +162,9 @@ function serverOf(u: { hostname: string; port: string }): string {
 // "https:host" ref means one thing against the store base here and another
 // against the page there, and is dropped.
 //
-// The base is the ARTICLE'S OWN store base (threaded from the caller): under
-// multi-store a peer article must resolve against its own store, never the home
-// base (docs/MULTI-STORE-SPEC.md MS7). A store base is a directory; one missing
-// its trailing slash would put the key beside it rather than under it, so it
-// keeps no key at all.
+// The base is threaded from the caller (drr passes PACK_BASE, the origin root
+// that serves /assets/). A base is a directory; one missing its trailing slash
+// would put the key beside it rather than under it, so it keeps no key at all.
 export function routeContentUrl(v: string, base: URL): ContentUrl {
    let u: URL
    try {

@@ -2,13 +2,13 @@
 
 ## This is an off-script, tokens-and-styles-only sync
 
-SRR's `frontend/` is a **Parcel single-page app, not a component library**: zero
+drr's `frontend/` is a **Parcel single-page app, not a component library**: zero
 runtime UI deps, no React/Vue/web-components, no exported components with a Props
 API, no Storybook. The standard design-sync converter (which ships a compiled
 component library so Claude Design builds with the customer's real components) does
 **not** apply — there are no components to bundle.
 
-The user chose a **tokens + styles only** import: ship SRR's design language so
+The user chose a **tokens + styles only** import: ship drr's design language so
 Claude Design uses its palette/type. Target project: `SRR`
 (`13b99a0b-d0bf-415e-9940-7efd6a9940b5`).
 
@@ -21,7 +21,7 @@ rm -rf ds-bundle && mkdir -p ds-bundle/tokens ds-bundle/fonts
 cp frontend/src/tokens.css ds-bundle/tokens/tokens.css
 cp .design-sync/fonts.css ds-bundle/fonts/fonts.css
 grep -v '@import "./tokens.css";' frontend/src/styles.css > ds-bundle/components.css
-printf '%s\n' '/* SRR styling entry — designs receive this file'"'"'s @import closure. */' \
+printf '%s\n' '/* drr styling entry — designs receive this file'"'"'s @import closure. */' \
   '@import "./fonts/fonts.css";' '@import "./tokens/tokens.css";' '@import "./components.css";' > ds-bundle/styles.css
 cp .design-sync/conventions.md ds-bundle/README.md
 ```

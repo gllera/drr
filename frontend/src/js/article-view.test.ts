@@ -109,7 +109,7 @@ describe("buildContent", () => {
 
    it("resolves an asset key against the article's own store base, not the home one", () => {
       // A base other than PACK_BASE, the home base fmt falls back to: a peer
-      // article's keys resolve against its own store (docs/MULTI-STORE-SPEC.md MS7).
+      // article's keys resolve against the base it is given.
       const key = "assets/ab/0123456789abcdef.jpg"
       const peer = new URL("https://peer.example/store/")
       const host = document.createElement("div")

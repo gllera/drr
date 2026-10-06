@@ -1,155 +1,107 @@
-# SRR
+# drr
 
-Static RSS Reader -- a self-hosted RSS reader designed for static file hosting. No server runtime needed: a CLI fetches feeds into compact pack files, and a static single-page app reads them directly from any CDN or file server.
+A self-hosted RSS reader with a server-read API. One binary fetches RSS/Atom/RDF feeds through a
+configurable processing pipeline, stores them in a local data dir, and serves the reader from the
+same process: read state lives on the server and is shared by every device, title search is ranked
+on the server, and every read goes through one API behind your reverse proxy's login.
 
-## How It Works
+## How it works
 
 ```
-srr fetch  --->  pack files (idx/ + data/ + db.gz)  --->  static SPA reader
-  (CLI)          stored on S3 / HTTP / SFTP / local       served via CDN
+  feeds ──> drr fetch / serve --interval ──> /srv/drr: drr.db (SQLite) + packs/ + assets/
+                                                   │
+  browser ── reverse proxy (TLS, login) ──> drr serve: reader, /api/*, /assets/*
 ```
 
-1. **Backend CLI** fetches RSS/Atom/RDF feeds and writes articles into gzip-compressed pack series optimized for incremental sync and HTTP caching.
-2. **Frontend SPA** loads the packs directly from any static host -- no API server, no database at runtime.
+1. **The fetch pipeline** polls each feed, runs its items through a recipe (sanitize, minify,
+   readability, filters, media self-hosting, or any shell command), and commits new articles in
+   one SQLite transaction: a row each, with its body as one gzip member in an append-only pack.
+2. **`drr serve`** answers the reader and its read API: the state (feeds, unread counts), a lane's
+   page of cards, one article, and the marks (read, unread, ★ Saved). The reader is a small
+   single-page app embedded in the binary; it keeps a light offline copy of what you have viewed.
 
-Every pack name is write-once and never reused — a tiny mutable root (`db.gz`) points at an immutable per-generation manifest that lists every live object — so the whole store is cached indefinitely; only the ~60-byte root revalidates.
+drr is a fork of srr, which served the same reader from static files; it runs beside srr and can
+import an srr store (`drr import srr`).
 
-## Quick Start
-
-### Fetch feeds
+## Quick start
 
 ```bash
-# Download the latest release binary (Linux amd64 example)
-curl -sL "$(curl -s https://api.github.com/repos/gllera/srr/releases/latest \
-  | grep browser_download_url | grep linux-amd64 | cut -d'"' -f4)" -o srr
-chmod +x srr
-
-# Add a feed
-./srr feed add -t "Hacker News" -u https://hnrss.org/frontpage
-
-# Fetch articles to local directory
-./srr fetch
-
-# Or fetch to S3
-./srr -o s3://my-bucket/feeds fetch
+make build-be                                   # dist/drr, with the reader embedded
+dist/drr -o /tmp/drr feed add -t "My feed" -u https://example.com/feed.xml   # any real feed URL
+dist/drr -o /tmp/drr fetch
+dist/drr -o /tmp/drr serve --interval 30m       # http://127.0.0.1:8089/
 ```
 
-### Serve the reader
-
-```bash
-cd frontend && npm ci && npm run build
-# Deploy dist/srrf/ (at the repo root) to any static host
-# Set SRR_CDN_URL at build time to point at your pack storage
-```
-
-Or self-host the reader from the same store as the packs — one origin serves both:
-
-```bash
-# Downloads the latest srrf.tar.gz release asset and uploads it into the store
-# root (next to db.gz), tracking files in sitemap.txt for clean upgrades.
-./srr -o ./packs frontend update
-```
-
-### Automate
-
-The included GitHub Actions workflow (`cron.yml`) runs `srr fetch` on manual dispatch. The reader itself has no separate deploy step: `release.yml` bundles the SPA into `srrf.tar.gz` on every version tag, and `srr frontend update` installs that bundle straight into the store root — see [docs/SELF-HOSTING.md](docs/SELF-HOSTING.md).
+`drr serve` accepts only loopback `Host` headers and has no login of its own. To use it from
+anywhere but the machine itself, put it behind a reverse proxy that authenticates:
+[`docs/SELF-HOSTING.md`](docs/SELF-HOSTING.md) is a worked Caddy + Authelia setup, with the systemd
+unit and the import from srr. The CLI is documented in [`backend/README.md`](backend/README.md).
 
 ## MCP
 
-`srr` exposes its store to MCP clients (Claude Code, Claude Desktop, …) as a small tool set, so an assistant can read the store and manage subscriptions without shelling out to the CLI. The tools wrap the very same functions the CLI and the admin GUI call, so the three surfaces cannot drift.
-
-### Tools
+`drr` exposes its store to MCP clients (Claude Code, Claude Desktop, …) as a small tool set, so an
+assistant can read the store and manage subscriptions without shelling out. The tools wrap the
+same functions the CLI and the admin page call, so the three surfaces cannot drift.
 
 | Tool | What it does | Network | Store |
 |---|---|---|---|
-| `srr_overview` | Whole-store snapshot in one read: every feed with its config and fetch-health vitals, tag buckets, recipes, syndication slots, store counters, running version. Start here to learn feed ids, tags and recipe names. | no | read |
-| `srr_list_articles` | Stored articles, newest first, with feed/tag, title-query and `since`/`until` filters plus cursor pagination. Content omitted unless `include_content` is set. | no | read |
-| `srr_preview_feed` | Dry-run a URL through the ingest + processing pipeline and return the articles it *would* store. Nothing is written. | yes | read |
-| `srr_resolve_feed` | Probe a URL for the canonical feed URL, its title and item count — the look-before-you-subscribe check. | yes | none |
-| `srr_add_feed` | Subscribe to a new feed (subscribe-time discovery folds a homepage to the feed it advertises). | yes | write |
-| `srr_update_feed` | Change an existing feed's settings. **Merge semantics**: only the fields you supply change; omitted fields keep their stored value, and an explicit empty value clears where clearing is allowed. | on `url` change | write |
-| `srr_fetch` | Run one full fetch cycle now (optionally restricted to feed ids), including retention, derived summaries and syndication outputs. | yes | write |
+| `drr_overview` | Whole-store snapshot: every feed with its config and health, the tags, the recipes, the store counters. Start here. | no | read |
+| `drr_list_articles` | Stored articles, newest first, with feed/tag, title-query and `since`/`until` filters and cursor pagination; content only with `include_content`. | no | read |
+| `drr_preview_feed` | Dry-run a URL through the ingest and processing pipeline; nothing is stored. | yes | read |
+| `drr_resolve_feed` | Probe a URL for its canonical feed URL, title and item count. | yes | none |
+| `drr_add_feed` | Subscribe to a new feed (a homepage folds to the feed it advertises). | yes | write |
+| `drr_update_feed` | Change a feed's settings. **Merge semantics**: only the fields you supply change. | on `url` change | write |
+| `drr_fetch` | Run one fetch cycle now, optionally for some feed ids. | yes | write |
 
-### Registering it
-
-MCP is stdio-only, where the client spawns the process itself:
+MCP is stdio only; the client spawns the process:
 
 ```bash
-claude mcp add srr -- srr mcp
+claude mcp add drr -- drr -o /srv/drr mcp
 ```
 
-Remotely, over SSH to the box that holds the store:
+Remotely, over SSH to the box that holds the store (a non-interactive `ssh` has no login PATH, so
+spell the binary's full path):
 
 ```bash
-claude mcp add srr -- ssh <host> srr mcp
+claude mcp add drr -- ssh <host> /opt/drr/bin/drr -o /srv/drr mcp
 ```
 
-A non-interactive `ssh` command runs without your login shell's PATH, so a
-bare `srr mcp` can fail "command not found" even though it works fine when
-you `ssh` in interactively — use the absolute install path and pass the store
-explicitly, e.g. `ssh host 'SRR_STORE=/srv/srr ~/.local/bin/srr mcp'`.
+- **`drr_fetch` can run for minutes** and replies once, at the end; raise the client's tool timeout
+  for a whole-store fetch (`MCP_TOOL_TIMEOUT=600000`, in ms).
+- **Writes can meet a busy store.** A write that cannot get SQLite's lock in time returns
+  "store busy" — the same 409 the admin page reports. Retry; do not change the arguments.
+- **`drr_list_articles`' exact total with `query`** reads every title in the window: pair `query`
+  with `since` on a large store.
 
-### Caveats
-
-- **`srr_fetch` can run for minutes** with no intermediate progress — the tool replies once, at the end, so there are no progress notifications. Raise the client's tool timeout when a whole-store fetch is expected: `MCP_TOOL_TIMEOUT=600000` (ms).
-- **Writes contend with the fetch loop.** `srr_add_feed`, `srr_update_feed` and `srr_fetch` take the store lock; while a `srr serve --interval` cycle holds it they return `store busy: fetch cycle in progress; retry shortly` — the same 409 contract the admin page reports. Retry, don't change the arguments.
-- **`srr_list_articles`' exact `Total` with `query` reads every article title inside the window.** Pair `query` with `since` (e.g. `"7d"`) on a large store.
-
-## Profile sync
-
-The reader can sync its device-local profile — read frontiers, the ★ Saved queue and their per-key timestamps — between devices over one HTTP endpoint. `srr serve` provides that endpoint first-party, so there is no KV worker to stand up:
-
-```
-GET  /sync/<name>   →  200 + the last-stored profile JSON, or 404 when none is stored yet
-PUT  /sync/<name>   →  204, storing the body verbatim
-```
-
-Point a reader at it from the reader's own settings menu → **Sync…** → the full endpoint URL (e.g. `https://reader.example.com/sync/phone`). Each `<name>` is a separate slot, so several people (or several profiles) share one server.
-
-- **Where the blob lives**: a file under `--sync-dir` (default `~/.config/srr/sync/<name>.json`), **not** the pack store. The profile is device state, not store state — it is deliberately absent from the manifest and the writer↔reader pack contract — and a store may be public by explicit choice, where a reading history has no business being. `SRR_SYNC_DIR=` (empty) turns the endpoint off; it then reports itself disabled.
-- **Concurrency is last-writer-wins**, whole-blob. That is what the reader already assumes: every sync cycle pulls and merges before it pushes, and it pushes whenever the endpoint is *behind* — so a device whose state an overwrite clobbered republishes it on its next cycle. Writes are atomic (temp file + rename), so a reader never sees a half-written profile.
-- **Bounds**: a PUT body must be a JSON object of at most 1 MiB; anything else is rejected without touching the stored blob.
-- **Same origin, by design.** The endpoint sits behind the same loopback `hostGuard` as `/api/*`, which refuses a browser request that is not same-origin. So route the reader and `/sync/` under **one hostname** — see [docs/SELF-HOSTING.md](docs/SELF-HOSTING.md) for a worked reverse-proxy config that routes `/api/*` and `/sync/*` to `srr serve` and the rest to the static store root. A reader on a different hostname than the endpoint is refused, and that is the guard working, not a bug. Put an auth layer (forward-auth, basic auth) in front: the reader's fetches carry `credentials: "include"`.
-
-## Project Structure
-
-```
-backend/    Go CLI -- feed fetcher and pack writer
-frontend/   TypeScript SPA -- static feed reader
-```
+## Project structure
 
 | Component | Stack | Details |
-|-----------|-------|---------|
-| [Backend](backend/) | Go | CLI via kong, storage backends (local, S3, SFTP, HTTP), module pipeline |
-| [Frontend](frontend/) | TypeScript, Parcel, plain CSS | Zero runtime deps, streaming decompression, LRU caching |
+|---|---|---|
+| [`backend/`](backend/) | Go, SQLite (pure-Go driver), kong | The binary: pipeline, store, APIs, CLI, MCP |
+| [`frontend/`](frontend/) | TypeScript, Parcel, plain CSS | The reader and the admin page; zero runtime dependencies |
+| [`docs/`](docs/) | | The design record and the deployment guide |
 
 ## Development
 
 ```bash
-make verify         # full check: lint + format + test + build (both projects)
-make dev-fe         # frontend dev server
-make test-be        # backend unit tests
-make test-fe        # frontend unit tests
+make verify          # lint, format, typecheck, tests, builds, the docs gate
+make test-browser    # the browser suite
+make perf            # the read API's performance gate (Linux, four pinned cores)
+make dev-fe DRR_DATA=/tmp/drr   # the reader's dev server over a local data dir
 ```
 
-See [backend/README.md](backend/README.md) and [frontend/README.md](frontend/README.md) for component-specific docs.
+See [`CONTRIBUTING.md`](CONTRIBUTING.md), [`backend/README.md`](backend/README.md) and
+[`frontend/README.md`](frontend/README.md).
 
-## Storage Backends
+## CI
 
-| Backend | Flag | Example |
-|---------|------|---------|
-| Local filesystem | `-o ./packs` | Default |
-| S3 | `-o s3://bucket/prefix` | AWS SDK credentials |
-| SFTP | `-o sftp://user@host/path` | SSH keys or agent |
-| HTTP | `-o https://host/path` | WebDAV-style PUT/DELETE endpoint; basic auth, bearer token, or custom headers |
+| Workflow | Trigger | What it runs |
+|---|---|---|
+| `ci.yml` | push to `main`, pull requests | `make verify`, `make test-browser`, the race run and the coverage ratchet, as parallel jobs |
+| `release.yml` | a `v*.*.*` tag | `make verify` and the browser suite, then the release binaries |
+| `fuzz.yml` | nightly | `make fuzz-be` with a 5-minute budget per target |
 
-## CI/CD
-
-| Workflow | Trigger | Action |
-|----------|---------|--------|
-| `ci.yml` | Push to `main`, PRs | Runs `make verify` (lint, format, FE+BE tests, builds, jsdom e2e contract) and `make test-browser` (Puppeteer) in parallel jobs |
-| `release.yml` (`release` job) | `v*.*.*` tag | Cross-compiles backend binaries and bundles the SPA as `srrf.tar.gz`, creates GitHub release (`srr frontend update` installs the SPA from this asset) |
-| `cron.yml` | Manual dispatch | Downloads latest `srr` binary and runs `srr fetch` against the configured store |
+drr has no remote yet, so these run nowhere today; the merge gate is local (`CLAUDE.md`).
 
 ## License
 

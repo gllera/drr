@@ -607,8 +607,6 @@ describe("anchored context menu (showContextMenu)", () => {
    })
 })
 
-// docs/MULTI-STORE-SPEC.md §3, §6.3 — the Stores dialog. Built dynamically (no
-// index.html skeleton), so it needs only the app-provided hooks.
 describe("press-menu trigger (bindPressMenu)", () => {
    let dropdown: Dropdown
    const $menu = () => document.querySelector<HTMLElement>(".srr-ctxmenu")

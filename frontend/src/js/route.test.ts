@@ -30,7 +30,7 @@ describe("hashPos — the position half", () => {
 
    it("passes a foreign hash through verbatim, so the caller can reject it", () => {
       // app.ts's boot guard classifies through this: a non-integer position is a
-      // hash SRR did not write (an OAuth fragment, an anchor link).
+      // hash drr did not write (an OAuth fragment, an anchor link).
       expect(hashPos("access_token=abc")).toBe("access_token=abc")
       expect(Number.isFinite(Number(hashPos("section-2")))).toBe(false)
    })

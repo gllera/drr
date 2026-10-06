@@ -229,7 +229,7 @@ perf-search: | dist
 # perf: the read API's performance gate (spec §8, design §7, D61), kept OUT
 # of verify (it builds or reuses two 1M-article stores and measures for
 # minutes) and part of the local merge gate from step 3 on:
-#   make verify && make release-bins && make perf
+#   make verify && make release-bins && make perf && make test-browser
 # TestPerfBuild builds whatever the shared cache (PERF_CACHE, the same entries
 # perf-search uses) lacks, unpinned on all cores. TestPerf then runs pinned
 # to PERF_CPUS with GOMAXPROCS = their count (which also sizes the read pool):

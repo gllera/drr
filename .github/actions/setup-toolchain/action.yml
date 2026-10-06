@@ -1,6 +1,6 @@
 name: Setup toolchain
 description: >
-  Set up the SRR monorepo toolchain (Go and/or Node) with dependency caching.
+  Set up the drr monorepo toolchain (Go and/or Node) with dependency caching.
   Single-sources the versions: Go from backend/go.mod, Node from .nvmrc.
 inputs:
   go:

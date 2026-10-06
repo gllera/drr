@@ -3,9 +3,10 @@
    <head>
       <meta charset="utf-8" />
       <meta name="viewport" content="width=device-width, initial-scale=1" />
-      <!-- Same origin as the reader AND the admin API behind the proxy, so this page
-           carries its own strict policy. frame-ancestors cannot be set from a meta
-           tag; the reverse proxy's header adds it (docs/SELF-HOSTING.md). -->
+      <!-- Same origin as the reader AND the admin API, so this page carries its
+           own strict policy. It is webUICSP (backend/cmd_serve.go), which drr serve
+           also sends as a header, minus frame-ancestors: a meta tag cannot carry
+           that one, and the header does (TestAdminCSPCopiesAgree). -->
       <meta
          http-equiv="Content-Security-Policy"
          content="default-src 'self'; img-src * data: blob:; media-src * data: blob:; style-src 'self'; script-src 'self'; object-src 'none'; frame-src 'self'; base-uri 'none'; form-action 'none'"

@@ -1,8 +1,8 @@
-# SRR — design tokens & styling
+# drr — design tokens & styling
 
-This is a **token-and-styles design system, not a component library.** SRR (Static
-RSS Reader) is a plain-DOM app with zero runtime UI deps — there are no React/web
-components to instantiate. What ships here is SRR's **visual language**: design
+This is a **token-and-styles design system, not a component library.** drr's reader
+is a plain-DOM app with zero runtime UI deps — there are no React/web
+components to instantiate. What ships here is drr's **visual language**: design
 tokens plus the app's reference stylesheet. **Build UI with the tokens below**;
 don't expect a `<Button>`/`<Card>` API.
 
@@ -28,7 +28,7 @@ active state).
 **Per-source accent** — set `data-src="0"`…`data-src="7"` on an element and read
 `var(--src)`: a uniform 8-slot OKLCH ramp (one lightness + chroma, 8 hues spread
 evenly so neighbours don't clash; light + dark variants) for color-coding by
-origin/category. SRR keys each feed to a slot; reuse it anywhere you want stable
+origin/category. drr keys each feed to a slot; reuse it anywhere you want stable
 categorical color (rails, eyebrows, badges).
 
 **Shape** — `--radius` (4px corners), `--shadow` (the elevation shadow for popups/cards).
@@ -50,7 +50,7 @@ dividers), `--z-searchbar` (5), `--z-toolbar` (6), `--z-popup` (1000), `--z-popu
 ## Where the truth lives
 
 - `tokens/tokens.css` — the full token set and its dark / high-contrast reassignments. Read it before styling.
-- `components.css` — SRR's own `.srr-*` rules. **Reference only:** those classes are bound to SRR's specific DOM, not a reusable utility vocabulary. Mine them to see how the tokens compose into real UI; style new screens with the tokens, not by reaching for `.srr-*`.
+- `components.css` — drr's own `.srr-*` rules. **Reference only:** those classes are bound to drr's specific DOM, not a reusable utility vocabulary. Mine them to see how the tokens compose into real UI; style new screens with the tokens, not by reaching for `.srr-*`.
 
 ## Idiomatic snippet
 

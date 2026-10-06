@@ -1,4 +1,4 @@
-/* Design tokens — the single source of truth for SRR's visual primitives.
+/* Design tokens — the single source of truth for drr's visual primitives.
    Imported first by styles.css, so every component rule resolves var()s from
    here. Re-theming happens in THIS file: palette, fonts, the per-source color
    ramp, radii, shadows, stacking layers, and a spacing scale. Component-level

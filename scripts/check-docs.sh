@@ -52,21 +52,7 @@ if ! git -C "$root" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
    exit 2
 fi
 
-PENDING=(
-   CLAUDE.md
-   README.md
-   CONTRIBUTING.md
-   backend/CLAUDE.md
-   backend/README.md
-   backend/docs
-   docs/SELF-HOSTING.md
-   frontend
-   .claude/agents/sanitizer-parity-reviewer.md
-   .claude/agents/test.md
-   .claude/agents/update-claude-md.md
-   .claude/agents/verify.md
-   .design-sync
-)
+PENDING=()
 
 RETIRED='MANIFEST-SPEC|DELTA-TAIL-SPEC|INBOX-SPEC|MULTI-STORE-SPEC|STATIC-ENGINE-DECISION|STORE-VISIBILITY|SEEN-PINGPONG-PLAN|SEEN-POOL-PLAN|idx-format-reviewer|pack-inspector|backend-conformance-checker|pre-edit-guard'
 SPELLING='(^|[`"]|\$ )srr (serve|fetch|feed|art|mcp|recipe|watch|store|config|preview|asset|inspect|syndicate|frontend|gen-ts)\b|srr\.yaml|localhost:8088|dist/srr\b|Static RSS Reader|\bSRR_(CONFIG|STORE|CDN_URL|SYNC_DIR|FE_REPO)\b'

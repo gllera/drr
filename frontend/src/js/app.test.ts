@@ -2734,7 +2734,7 @@ describe("back-button filter breadcrumb (which lane is the reader in)", () => {
    it("names a watch lane by its label, without a hashtag", async () => {
       // Set before boot, like the sibling cases above: the mocked getCurrentFilterKey
       // is static (doesn't key off the hash's actual tokens), and the feedLabel
-      // effect (model.laneTokens/activeMid/mountsRev/snapshot) only re-runs off a
+      // effect (model.laneTokens/instance/snapshot) only re-runs off a
       // list-path token application — a mocked reader-path fromHash() never moves
       // those atoms — so the boot-time initial effect run is what must see the value.
       nav.getCurrentFilterKey.mockReturnValue("w:hot")
@@ -4154,7 +4154,7 @@ describe("reader keymap — the f key (open in a new tab)", () => {
 // its self-hosted media when the feed's retention window passes. The saved set
 // is device-local, so only this device can keep those bytes.
 // RDR12 — the tally already existed; nothing outside the app's own chrome read
-// it, so an installed SRR gave no sign anything had arrived until you opened it.
+// it, so an installed drr gave no sign anything had arrived until you opened it.
 describe("unread badge + title readout", () => {
    const withBadging = async (run: (calls: { set: number[]; cleared: number }) => Promise<void>) => {
       const calls = { set: [] as number[], cleared: 0 }

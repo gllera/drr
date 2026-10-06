@@ -7,9 +7,9 @@
            main DOM two sanitizers deep — even a bypass must not execute script.
            base-uri 'none' restricts <base href> only (our <base> sets target).
            No img-src/media-src/connect-src on purpose: the user-configured
-           image proxy + arbitrary feed media make them unviable. Duplicated as a real header by the reverse proxy in front
-           of a self-hosted deployment (docs/SELF-HOSTING.md); this meta is
-           the store-root shell's only layer when there is no proxy. -->
+           image proxy + arbitrary feed media make them unviable. drr serve
+           sends the same policy as a header (readerCSP, backend/serve_shell.go;
+           TestReaderCSPMatchesIndexHTML holds the two equal). -->
       <meta http-equiv="Content-Security-Policy" content="script-src 'self'; object-src 'none'; base-uri 'none'" />
       <!-- minimum-scale=1 forbids the zoomed-out-below-1 rest state phones reach
            when any content pokes past the viewport edge — there the fixed toolbar

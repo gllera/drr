@@ -1,18 +1,25 @@
 # Contributing
 
-SRR is a monorepo: `backend/` (Go CLI, the pack writer) and `frontend/` (TypeScript SPA, the reader plus the admin page), and a shared e2e contract suite in `frontend/e2e/`.
+drr is a monorepo: `backend/` (the Go binary: the fetch pipeline, the SQLite + pack store, the
+APIs, the CLI) and `frontend/` (TypeScript: the reader and the admin page, embedded in the binary).
 
-## Before you open a PR
+## Before you open a change
 
 ```bash
-make verify        # lint + format + tests + builds + the e2e contract layer
-make test-browser  # the Puppeteer layer CI also requires
+make verify          # lint, format, typecheck, unit tests, builds, the API contract suite, the docs gate
+make test-browser    # the browser suite: the built reader against a real drr serve
+make perf            # the read API's performance gate (Linux; pins four cores)
 ```
 
-- The writer↔reader data contract is generated, never hand-mirrored: change the Go declarations and run `make generate`; `make verify` fails if `format.gen.ts` is stale.
-- The format specs live in `docs/` (`MANIFEST-SPEC.md` first) — read them before touching the commit path, object names, or GC.
-- Commit messages follow the conventional-prefix style you see in `git log`.
+- The read API's wire types are generated, never hand-mirrored: change the Go declarations in
+  `backend/api_dto.go` and run `make generate`; `make verify` fails if
+  `frontend/src/js/format.gen.ts` is stale.
+- [`docs/DRR-DESIGN.md`](docs/DRR-DESIGN.md) is the design: read its storage engine (§3) and API
+  (§4) sections before touching the write path, a query or a route.
+- Commit messages follow the conventional-prefix style in `git log`.
 
 ## Scope
 
-Bug reports and focused fixes are welcome. For format or architecture changes, open an issue first — the data contract carries invariants (chron permanence, write-once names) that a PR must not break, and the specs explain why.
+Bug reports and focused fixes are welcome. For a schema, API or architecture change, open an issue
+first: the store carries invariants (permanent ids, the append protocol, the counters) that a change
+must not break, and the design explains why.

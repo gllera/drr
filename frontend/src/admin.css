@@ -1,6 +1,6 @@
-/* SRR admin console — the operator's console for the writer side.
+/* drr admin console — the operator's console for the writer side.
 
-   The visual system is the SRR reader's ("wire chrome wraps human prose"): the
+   The visual system is the drr reader's ("wire chrome wraps human prose"): the
    same warm-paper palette, the mono "wire voice" for chrome, the per-feed
    source-color rail, and the RSS broadcast mark as the station ident that pulses
    while a fetch streams. The shared primitives (palette, fonts, the [data-src]

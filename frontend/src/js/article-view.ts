@@ -45,8 +45,8 @@ export interface ArticleRefs {
    content: HTMLElement
 }
 
-// `feed` is read for two fields only, so the facade's Feed and the legacy IFeed
-// both fit it (the reader and the pager move onto the facade in 5h and 5i).
+// `feed` is read for two fields only, `nt` and `tag`; the reader and the pager
+// both pass the resident state's Feed.
 export function paintMasthead(
    refs: ArticleRefs,
    article: IArticleWire,
@@ -110,12 +110,9 @@ export function stampContentHost(host: HTMLElement, article: IArticleWire): void
 // string round-trip) is what keeps a prev/next step from re-parsing the article.
 export function buildContent(article: IArticleWire, base: URL, opts: { inert: boolean }): DocumentFragment {
    const frag = document.createDocumentFragment()
-   // §9.3 (docs/MANIFEST-SPEC.md): `srr store compact` replaces an expired
-   // article's payload with a tombstone keeping f/a/p and DROPPING c/t/l, so `c`
-   // is absent at runtime despite its string type. Reachable only via a ★-Saved /
-   // deep-linked expired chron (normal nav filters chron < add_idx), and the
-   // explicit state below is what stops the literal "undefined"
-   // sanitizeFragment(undefined) would otherwise produce.
+   // An article without `c` (absent at runtime despite its string type) gets
+   // the "no longer stored" state below instead of the literal "undefined"
+   // sanitizeFragment(undefined) would produce.
    if (article.c == null) frag.append(expiredTombstone())
    else frag.append(sanitizeFragment(article.c, base))
    if (opts.inert) makeMediaInert(frag)

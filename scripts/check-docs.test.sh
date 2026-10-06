@@ -228,6 +228,16 @@ rm -rf "$work/r" && mkdir -p "$work/r"
 run "${NOPEND[@]}"
 check "a directory that is not a git work tree exits 2" 2 "not a git work tree"
 
+# --- the reset is done ----------------------------------------------------------
+# PENDING held what the docs reset had not reached; step 6 ended with it empty,
+# so every rule covers every file. A path added back to it is a step backwards.
+if grep -qx 'PENDING=()' "$script"; then
+   echo "ok: nothing is pending"
+else
+   echo "FAIL: check-docs.sh still lists PENDING paths: the docs reset is not finished"
+   fails=$((fails + 1))
+fi
+
 if [ "$fails" != 0 ]; then
    echo "check-docs.test.sh: $fails case(s) failed"
    exit 1
