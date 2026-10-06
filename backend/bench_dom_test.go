@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"srr/mod"
+	"drr/mod"
 )
 
 // What the one-parse content session (FET11, mod/session.go) is worth, and the

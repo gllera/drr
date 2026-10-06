@@ -553,7 +553,7 @@ function openFeedModal(f: FeedListView | null): void {
       emptyNote: "using the recipe's pipe",
       hint: "Replaces the recipe's pipe. #default expands to it.",
    })
-   // Feed-level secret-scope grant override (scope names from srr.yaml's
+   // Feed-level secret-scope grant override (scope names from drr.yaml's
    // secrets section, comma-separated). Round-trips like ingest/pipe — the
    // save body is full-replace, so omitting it would wipe the grant.
    const secretsIn = el("input", {
@@ -719,7 +719,7 @@ function openFeedModal(f: FeedListView | null): void {
       pipeBox,
       el("label", {}, "Secret scopes"),
       secretsIn,
-      el("p", { class: "hint" }, "Only this feed. srr.yaml scopes its external commands may see."),
+      el("p", { class: "hint" }, "Only this feed. drr.yaml scopes its external commands may see."),
       el(
          "div",
          { class: "field-duo" },

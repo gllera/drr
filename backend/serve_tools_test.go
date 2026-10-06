@@ -11,7 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	"srr/mod"
+	"drr/mod"
 )
 
 const sampleRSS = `<?xml version="1.0"?><rss version="2.0"><channel>

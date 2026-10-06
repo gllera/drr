@@ -1,6 +1,8 @@
-module srr
+module drr
 
 go 1.26.0
+
+toolchain go1.26.8
 
 require (
 	github.com/abadojack/whatlanggo v1.0.1

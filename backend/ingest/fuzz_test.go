@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"srr/mod"
+	"drr/mod"
 )
 
 // ParseFeed is the one function in SRR that chews raw bytes from the open

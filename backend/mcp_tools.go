@@ -57,15 +57,15 @@ func truncateRunes(s string, maxRunes int) (string, bool) {
 	return s, false
 }
 
-// --- srr_list_articles ------------------------------------------------------
+// --- drr_list_articles ------------------------------------------------------
 
 type listArticlesIn struct {
-	FeedIDs        []int    `json:"feed_ids,omitempty" jsonschema:"Only articles from these feed ids. Combined with tags as a union (an article matches if it is in ANY selected feed). Omit for every feed. Feed ids come from srr_overview."`
+	FeedIDs        []int    `json:"feed_ids,omitempty" jsonschema:"Only articles from these feed ids. Combined with tags as a union (an article matches if it is in ANY selected feed). Omit for every feed. Feed ids come from drr_overview."`
 	Tags           []string `json:"tags,omitempty" jsonschema:"Only articles from feeds carrying one of these tags. Exact tag match, not hierarchical; combined with feed_ids as a union. Omit for every feed."`
 	Query          string   `json:"query,omitempty" jsonschema:"Only articles whose TITLE contains this text, matched accent- and case-insensitively. Title-only: article bodies are not searched. Costly on a large store — an exact match count reads every article title inside the window, so pair query with since (e.g. since=\"7d\") to bound the work."`
 	Limit          int      `json:"limit,omitempty" jsonschema:"Maximum articles to return. Default 50, hard-capped at 200 — article content is large and this result lands in a context window."`
 	Before         *int     `json:"before,omitempty" jsonschema:"Pagination cursor: return only articles strictly before this chron index (exclusive). Pass back the next_cursor of the previous call; omit for the newest page. Articles are always returned newest-first."`
-	Since          string   `json:"since,omitempty" jsonschema:"Window start, INCLUSIVE. Forms: a duration before now (\"24h\", \"7d\", \"2w\", \"1d12h\"), a local date (\"2026-07-15\"), or an RFC3339 instant (\"2026-07-15T09:00:00Z\"). The clock is fetched_at (when SRR ingested the article), not the publisher's date — a backfill of old posts rides its recent ingest time."`
+	Since          string   `json:"since,omitempty" jsonschema:"Window start, INCLUSIVE. Forms: a duration before now (\"24h\", \"7d\", \"2w\", \"1d12h\"), a local date (\"2026-07-15\"), or an RFC3339 instant (\"2026-07-15T09:00:00Z\"). The clock is fetched_at (when drr ingested the article), not the publisher's date — a backfill of old posts rides its recent ingest time."`
 	Until          string   `json:"until,omitempty" jsonschema:"Window end, EXCLUSIVE — same forms as since. Consecutive windows compose without overlapping. The clock is fetched_at, not published."`
 	IncludeContent bool     `json:"include_content,omitempty" jsonschema:"Include each article's full HTML content. Off by default: content dominates the payload, so leave it off to browse or count and turn it on only when the text is actually going to be read."`
 }
@@ -77,7 +77,7 @@ type mcpArticle struct {
 	Title     string `json:"title,omitempty" jsonschema:"Article title. Absent on titleless microblog-style feeds (the feed's no_title flag)."`
 	Link      string `json:"link,omitempty" jsonschema:"Canonical URL of the article at its origin."`
 	Published int64  `json:"published,omitempty" jsonschema:"Publisher's date, unix seconds. Absent when the source item carried no date."`
-	FetchedAt int64  `json:"fetched_at" jsonschema:"When SRR ingested the article, unix seconds. This is the clock the since/until window filters on."`
+	FetchedAt int64  `json:"fetched_at" jsonschema:"When drr ingested the article, unix seconds. This is the clock the since/until window filters on."`
 	Lang      string `json:"lang,omitempty" jsonschema:"ISO 639-1 language code detected at ingest. Absent means unknown — detection is fail-open and short texts are left unstamped."`
 	Content   string `json:"content,omitempty" jsonschema:"Article HTML, already sanitized and processed by the feed's pipeline. Present only when include_content was set."`
 }
@@ -147,14 +147,14 @@ func mcpListArticles(ctx context.Context, _ *mcp.CallToolRequest, in listArticle
 	return nil, out, nil
 }
 
-// --- srr_overview -----------------------------------------------------------
+// --- drr_overview -----------------------------------------------------------
 
 // overviewOut carries the admin console's own whole-store projection verbatim.
 // It is a one-field wrapper rather than a re-listing of overviewView's fields
 // on purpose: buildOverview stays the single definition of the projection, so
 // the tool can never drift from what the GUI shows.
 type overviewOut struct {
-	Store overviewView `json:"store" jsonschema:"Whole-store snapshot from one db.gz read. Holds: feeds (every subscription with its id, title, url, tag, recipe, per-feed processing overrides, retention/dedup settings, fetch-health vitals last_ok/last_new/fail_streak/error, all-time total_art, expired count and the stored content_bytes/asset_bytes); tags (per-tag feed and live-article counts); recipes (the named ingest+pipe processing bundles, including the reserved default); out (the syndication output slots); gen, fetched_at and total_art for the store as a whole; dedup_days (the effective store-wide dedup horizon); cdn_url; and version (the running srr binary)."`
+	Store overviewView `json:"store" jsonschema:"Whole-store snapshot from one db.gz read. Holds: feeds (every subscription with its id, title, url, tag, recipe, per-feed processing overrides, retention/dedup settings, fetch-health vitals last_ok/last_new/fail_streak/error, all-time total_art, expired count and the stored content_bytes/asset_bytes); tags (per-tag feed and live-article counts); recipes (the named ingest+pipe processing bundles, including the reserved default); out (the syndication output slots); gen, fetched_at and total_art for the store as a whole; dedup_days (the effective store-wide dedup horizon); cdn_url; and version (the running drr binary)."`
 }
 
 // mcpOverview wraps buildOverview (serve_overview.go) — the exact projection
@@ -171,14 +171,14 @@ func mcpOverview(ctx context.Context, _ *mcp.CallToolRequest, _ struct{}) (*mcp.
 	return nil, out, nil
 }
 
-// --- srr_preview_feed -------------------------------------------------------
+// --- drr_preview_feed -------------------------------------------------------
 
 type previewFeedIn struct {
 	URL             string   `json:"url" jsonschema:"Feed or page URL to fetch and process. PERFORMS AN OUTBOUND REQUEST to this URL (and, depending on the pipeline, to the article pages it links)."`
-	Recipe          string   `json:"recipe,omitempty" jsonschema:"Preview as if the feed used this named recipe. Omit for the reserved default recipe. Names come from srr_overview's recipes."`
+	Recipe          string   `json:"recipe,omitempty" jsonschema:"Preview as if the feed used this named recipe. Omit for the reserved default recipe. Names come from drr_overview's recipes."`
 	Ingest          string   `json:"ingest,omitempty" jsonschema:"Ad-hoc ingest override with feed-level semantics (wins over the recipe's): the built-in \"#feed\" or an external shell command."`
 	Pipe            []string `json:"pipe,omitempty" jsonschema:"Ad-hoc processing pipeline override with feed-level semantics (replaces the recipe's pipe), one step per entry. Built-ins start with # (#sanitize, #minify, #readability, #filter, #dedupmedia, #unlazy, #embed, #enclosure, #untrack, #selfhost); #default expands inline to the recipe's effective pipe; anything else is a shell command."`
-	Secrets         []string `json:"secrets,omitempty" jsonschema:"Ad-hoc secret-scope grant override with feed-level semantics (wins over the recipe's): srr.yaml secret scopes whose vars the external commands may see. Values are scope NAMES, never secret values."`
+	Secrets         []string `json:"secrets,omitempty" jsonschema:"Ad-hoc secret-scope grant override with feed-level semantics (wins over the recipe's): drr.yaml secret scopes whose vars the external commands may see. Values are scope NAMES, never secret values."`
 	Limit           int      `json:"limit,omitempty" jsonschema:"Maximum articles to return from the preview. Default 5. The whole feed is still fetched and processed; this bounds the reply only."`
 	MaxContentChars int      `json:"max_content_chars,omitempty" jsonschema:"Truncate each article's content to this many characters (never mid-character). Default 5000; a negative value disables truncation."`
 }
@@ -230,23 +230,23 @@ func mcpPreviewFeed(ctx context.Context, _ *mcp.CallToolRequest, in previewFeedI
 	return nil, out, nil
 }
 
-// --- srr_resolve_feed -------------------------------------------------------
+// --- drr_resolve_feed -------------------------------------------------------
 
 type resolveFeedIn struct {
 	URL     string   `json:"url" jsonschema:"Feed or homepage URL to probe. PERFORMS AN OUTBOUND REQUEST to this URL. A homepage advertising a feed via <link rel=alternate> folds to that feed's URL."`
 	Recipe  string   `json:"recipe,omitempty" jsonschema:"Probe through this named recipe's ingest strategy. Omit for the reserved default recipe."`
 	Ingest  string   `json:"ingest,omitempty" jsonschema:"Ad-hoc ingest override with feed-level semantics (wins over the recipe's): the built-in \"#feed\" or an external shell command."`
-	Secrets []string `json:"secrets,omitempty" jsonschema:"Ad-hoc secret-scope grant override with feed-level semantics (wins over the recipe's). Scope NAMES from srr.yaml's secrets section, never values."`
+	Secrets []string `json:"secrets,omitempty" jsonschema:"Ad-hoc secret-scope grant override with feed-level semantics (wins over the recipe's). Scope NAMES from drr.yaml's secrets section, never values."`
 }
 
 type resolveFeedOut struct {
-	URL   string `json:"url" jsonschema:"The canonical feed URL: the input when it already serves a feed, or the discovered feed the input page advertises. Pass this to srr_add_feed."`
+	URL   string `json:"url" jsonschema:"The canonical feed URL: the input when it already serves a feed, or the discovered feed the input page advertises. Pass this to drr_add_feed."`
 	Title string `json:"title,omitempty" jsonschema:"The feed's own channel-level title, a good default for the subscription title."`
 	Items int    `json:"items" jsonschema:"How many items the feed currently carries — a quick liveness signal."`
 }
 
 // mcpResolveFeed wraps resolveProbe (cmd_preview.go) — the very probe the
-// GUI's /api/resolve answers with. It is advisory: srr_add_feed re-resolves
+// GUI's /api/resolve answers with. It is advisory: drr_add_feed re-resolves
 // server-side, so a failed probe here never blocks an add.
 func mcpResolveFeed(ctx context.Context, _ *mcp.CallToolRequest, in resolveFeedIn) (*mcp.CallToolResult, resolveFeedOut, error) {
 	out, err := resolveProbe(ctx, in.Recipe, in.Ingest, in.Secrets, in.URL)
@@ -256,7 +256,7 @@ func mcpResolveFeed(ctx context.Context, _ *mcp.CallToolRequest, in resolveFeedI
 	return nil, out, nil
 }
 
-// --- srr_add_feed / srr_update_feed ----------------------------------------
+// --- drr_add_feed / drr_update_feed ----------------------------------------
 
 // feedOut carries the stored feed exactly as the admin console lists it. Like
 // overviewOut it is a one-field wrapper, so listViewOf stays the single
@@ -266,13 +266,13 @@ type feedOut struct {
 }
 
 type addFeedIn struct {
-	Title      string   `json:"title" jsonschema:"Subscription title. Required and cannot be empty — srr_resolve_feed's title is a good default."`
+	Title      string   `json:"title" jsonschema:"Subscription title. Required and cannot be empty — drr_resolve_feed's title is a good default."`
 	URL        string   `json:"url" jsonschema:"Feed URL. PERFORMS AN OUTBOUND REQUEST: subscribe-time discovery probes it, so a homepage URL is folded to the feed it advertises and an unreachable/unparseable URL rejects the add."`
 	Tag        string   `json:"tag,omitempty" jsonschema:"Tag for grouping. Hierarchical with \"/\" (e.g. \"news/tech\"). Omit for untagged."`
 	Recipe     string   `json:"recipe,omitempty" jsonschema:"Name of an existing recipe to process this feed with. Omit for the reserved default recipe; an unknown name is rejected."`
 	Ingest     string   `json:"ingest,omitempty" jsonschema:"Feed-level ingest override on top of the recipe: the built-in \"#feed\" or an external shell command."`
 	Pipe       []string `json:"pipe,omitempty" jsonschema:"Feed-level processing pipeline override on top of the recipe, one step per entry. #default expands inline to the recipe's effective pipe."`
-	Secrets    []string `json:"secrets,omitempty" jsonschema:"Feed-level secret-scope grant override on top of the recipe: srr.yaml secret scopes whose vars this feed's external commands may see. Scope NAMES, never values. No grant anywhere means no secrets."`
+	Secrets    []string `json:"secrets,omitempty" jsonschema:"Feed-level secret-scope grant override on top of the recipe: drr.yaml secret scopes whose vars this feed's external commands may see. Scope NAMES, never values. No grant anywhere means no secrets."`
 	NoTitle    bool     `json:"no_title,omitempty" jsonschema:"Mark as a titleless microblog-style feed; the reader then hides the per-article heading."`
 	ExpireDays int      `json:"expire_days,omitempty" jsonschema:"Retention window in days: articles ingested longer ago than this are expired each cycle. 0 (default) keeps forever; maximum 36500."`
 	DedupDays  int      `json:"dedup_days,omitempty" jsonschema:"Per-feed dedup horizon in days. 0 (default) inherits the store-wide default; -1 disables the persistent dedup pool for this feed."`
@@ -301,7 +301,7 @@ func mcpAddFeed(ctx context.Context, _ *mcp.CallToolRequest, in addFeedIn) (*mcp
 }
 
 type updateFeedIn struct {
-	ID int `json:"id" jsonschema:"Id of the feed to update. Required. Ids come from srr_overview."`
+	ID int `json:"id" jsonschema:"Id of the feed to update. Required. Ids come from drr_overview."`
 	// MERGE-ON-ABSENT: every other field is a pointer, and only the ones
 	// actually present in the call are applied — see overlayUpdateFeed.
 	Title      *string   `json:"title,omitempty" jsonschema:"New title. Omit to keep the current one; it cannot be set to empty."`
@@ -310,7 +310,7 @@ type updateFeedIn struct {
 	Recipe     *string   `json:"recipe,omitempty" jsonschema:"Name of an existing recipe; pass \"\" to fall back to the reserved default. Omit to keep the current one."`
 	Ingest     *string   `json:"ingest,omitempty" jsonschema:"Feed-level ingest override; pass \"\" to clear it (inheriting the recipe's). Omit to keep the current one."`
 	Pipe       *[]string `json:"pipe,omitempty" jsonschema:"Feed-level pipeline override, one step per entry; pass an empty array to clear it (inheriting the recipe's). Omit to keep the current one."`
-	Secrets    *[]string `json:"secrets,omitempty" jsonschema:"Feed-level secret-scope grant override (scope NAMES from srr.yaml); pass an empty array to clear it (inheriting the recipe's). Omit to keep the current one."`
+	Secrets    *[]string `json:"secrets,omitempty" jsonschema:"Feed-level secret-scope grant override (scope NAMES from drr.yaml); pass an empty array to clear it (inheriting the recipe's). Omit to keep the current one."`
 	NoTitle    *bool     `json:"no_title,omitempty" jsonschema:"Titleless microblog-style flag. Omit to keep the current value."`
 	ExpireDays *int      `json:"expire_days,omitempty" jsonschema:"Retention window in days; 0 keeps forever, maximum 36500. Omit to keep the current value."`
 	DedupDays  *int      `json:"dedup_days,omitempty" jsonschema:"Per-feed dedup horizon in days; 0 inherits the store default, -1 disables the pool. Omit to keep the current value."`
@@ -327,7 +327,7 @@ func mcpUpdateFeed(ctx context.Context, _ *mcp.CallToolRequest, in updateFeedIn)
 	return mcpSaveFeedView(ctx, false, updateFeedBuild(in))
 }
 
-// titleErr is the one title rule of the partial updates, srr_update_feed and
+// titleErr is the one title rule of the partial updates, drr_update_feed and
 // `srr feed upd`: an EXPLICIT empty title is refused, an absent one keeps the
 // stored title — even an empty one, which `store import` leaves for an outline
 // with neither title= nor text=. Refusing that too would refuse every other
@@ -340,7 +340,7 @@ func (in updateFeedIn) titleErr() error {
 }
 
 // updateFeedBuild is saveFeedTwoPhase's build step for a partial update, shared
-// by srr_update_feed and `srr feed upd`: it loads the feed's current view and
+// by drr_update_feed and `srr feed upd`: it loads the feed's current view and
 // overlays only the fields in actually supplies (see overlayUpdateFeed).
 func updateFeedBuild(in updateFeedIn) func(db *DB) (*feedView, error) {
 	return func(db *DB) (*feedView, error) {
@@ -354,7 +354,7 @@ func updateFeedBuild(in updateFeedIn) func(db *DB) (*feedView, error) {
 	}
 }
 
-// overlayUpdateFeed applies srr_update_feed's MERGE-ON-ABSENT semantics onto
+// overlayUpdateFeed applies drr_update_feed's MERGE-ON-ABSENT semantics onto
 // the feed's current view: only the fields the call actually supplied are
 // written, everything else keeps its stored value.
 //
@@ -399,7 +399,7 @@ func mcpSaveFeedView(ctx context.Context, requireTitle bool, build func(db *DB) 
 	return nil, feedOut{Feed: listViewOf(saved)}, nil
 }
 
-// --- srr_fetch --------------------------------------------------------------
+// --- drr_fetch --------------------------------------------------------------
 
 type fetchIn struct {
 	FeedIDs []int `json:"feed_ids,omitempty" jsonschema:"Restrict the cycle to these feed ids. Omit to fetch every feed. An unknown id fails the whole cycle."`
@@ -464,7 +464,7 @@ func readOnlyTool(openWorld bool) *mcp.ToolAnnotations {
 	}
 }
 
-// previewTool annotates srr_preview_feed / srr_resolve_feed. They read NOTHING
+// previewTool annotates drr_preview_feed / drr_resolve_feed. They read NOTHING
 // from the store, but they are NOT read-only and NOT idempotent: they make
 // outbound requests and run the feed's ingest/pipe, which — exactly as `srr
 // preview` allows — may be arbitrary SHELL commands supplied in the tool's
@@ -481,39 +481,39 @@ func previewTool() *mcp.ToolAnnotations {
 	}
 }
 
-// addMCPTools registers every srr tool on s. Names carry the `srr_` prefix so
+// addMCPTools registers every drr tool on s. Names carry the `drr_` prefix so
 // they stay unambiguous in a client session that has other servers loaded.
 func addMCPTools(s *mcp.Server) {
 	mcp.AddTool(s, &mcp.Tool{
-		Name:        "srr_list_articles",
+		Name:        "drr_list_articles",
 		Title:       "List stored articles",
-		Description: "List articles already stored in the SRR feed store, newest first, with optional feed/tag, title-query and time-window filters and cursor pagination. Reads the store only — no outbound requests, nothing is fetched or modified. Content is omitted unless include_content is set. Note: an exact match count with `query` reads every article title in the window, so pair `query` with `since` on a large store.",
+		Description: "List articles already stored in the drr feed store, newest first, with optional feed/tag, title-query and time-window filters and cursor pagination. Reads the store only — no outbound requests, nothing is fetched or modified. Content is omitted unless include_content is set. Note: an exact match count with `query` reads every article title in the window, so pair `query` with `since` on a large store.",
 		Annotations: readOnlyTool(false),
 	}, mcpListArticles)
 
 	mcp.AddTool(s, &mcp.Tool{
-		Name:        "srr_overview",
+		Name:        "drr_overview",
 		Title:       "Store overview",
 		Description: "Whole-store snapshot in a single read: every feed with its configuration and fetch-health vitals, the tag buckets, the named processing recipes, the syndication slots, and the store-wide counters. Start here to learn feed ids, tags and recipe names for the other tools. Reads the store only — no outbound requests, nothing is modified.",
 		Annotations: readOnlyTool(false),
 	}, mcpOverview)
 
 	mcp.AddTool(s, &mcp.Tool{
-		Name:        "srr_preview_feed",
+		Name:        "drr_preview_feed",
 		Title:       "Preview a feed through a recipe",
-		Description: "Dry-run a URL through SRR's ingest and processing pipeline and return the articles it WOULD store, without storing anything. Use it to check how a candidate subscription renders, or to test a recipe/pipe change before applying it. PERFORMS OUTBOUND REQUESTS: it fetches the given URL, and pipeline steps such as #readability or #selfhost fetch the linked article pages and their media.",
+		Description: "Dry-run a URL through drr's ingest and processing pipeline and return the articles it WOULD store, without storing anything. Use it to check how a candidate subscription renders, or to test a recipe/pipe change before applying it. PERFORMS OUTBOUND REQUESTS: it fetches the given URL, and pipeline steps such as #readability or #selfhost fetch the linked article pages and their media.",
 		Annotations: previewTool(),
 	}, mcpPreviewFeed)
 
 	mcp.AddTool(s, &mcp.Tool{
-		Name:        "srr_resolve_feed",
+		Name:        "drr_resolve_feed",
 		Title:       "Resolve a feed URL",
-		Description: "Probe a URL and report the canonical feed URL, the feed's own title and its current item count — the cheap look-before-you-subscribe check. A homepage that advertises a feed folds to that feed's URL. PERFORMS AN OUTBOUND REQUEST to the given URL. Reads nothing from and writes nothing to the store; advisory only, since srr_add_feed re-resolves server-side.",
+		Description: "Probe a URL and report the canonical feed URL, the feed's own title and its current item count — the cheap look-before-you-subscribe check. A homepage that advertises a feed folds to that feed's URL. PERFORMS AN OUTBOUND REQUEST to the given URL. Reads nothing from and writes nothing to the store; advisory only, since drr_add_feed re-resolves server-side.",
 		Annotations: previewTool(),
 	}, mcpResolveFeed)
 
 	mcp.AddTool(s, &mcp.Tool{
-		Name:        "srr_add_feed",
+		Name:        "drr_add_feed",
 		Title:       "Add a feed",
 		Description: "Subscribe to a new feed. Additive: it creates a feed and never alters or removes an existing one. PERFORMS AN OUTBOUND REQUEST — subscribe-time discovery probes the URL, folding a homepage to the feed it advertises and rejecting an unresolvable one. Briefly takes the store lock, so it can report that the store is busy mid-fetch-cycle; retry then.",
 		Annotations: &mcp.ToolAnnotations{
@@ -525,7 +525,7 @@ func addMCPTools(s *mcp.Server) {
 	}, mcpAddFeed)
 
 	mcp.AddTool(s, &mcp.Tool{
-		Name:        "srr_update_feed",
+		Name:        "drr_update_feed",
 		Title:       "Update a feed",
 		Description: "Change an existing feed's settings. MERGE SEMANTICS: only the fields you supply are changed, everything omitted is kept as-is. Destructive in that supplied fields overwrite stored values — and changing `url` additionally resets the feed's etag/watermark/dedup state. Changing `url` PERFORMS AN OUTBOUND REQUEST (subscribe-time discovery). Briefly takes the store lock, so it can report that the store is busy mid-fetch-cycle; retry then.",
 		Annotations: &mcp.ToolAnnotations{
@@ -539,9 +539,9 @@ func addMCPTools(s *mcp.Server) {
 	}, mcpUpdateFeed)
 
 	mcp.AddTool(s, &mcp.Tool{
-		Name:        "srr_fetch",
+		Name:        "drr_fetch",
 		Title:       "Run a fetch cycle",
-		Description: "Run one full fetch cycle now — poll the feeds, process and store new articles, then run the store's maintenance (retention/expiry, derived summaries, syndication outputs). Optionally restricted to specific feed ids. PERFORMS OUTBOUND REQUESTS to every selected feed and, depending on the pipelines, to article pages and media. Holds the store lock for the whole cycle and may run for minutes with no intermediate progress; if another srr process holds the lock it reports that the store is busy. NOT idempotent — each call ingests whatever is new and advances retention.",
+		Description: "Run one full fetch cycle now — poll the feeds, process and store new articles, then run the store's maintenance (retention/expiry, derived summaries, syndication outputs). Optionally restricted to specific feed ids. PERFORMS OUTBOUND REQUESTS to every selected feed and, depending on the pipelines, to article pages and media. Holds the store lock for the whole cycle and may run for minutes with no intermediate progress; if another drr process holds the lock it reports that the store is busy. NOT idempotent — each call ingests whatever is new and advances retention.",
 		Annotations: &mcp.ToolAnnotations{
 			// Expiry deletes assets and advances each feed's retention frontier,
 			// so the cycle is genuinely destructive; and every call does more

@@ -8,7 +8,7 @@ import (
 	"log/slog"
 	"strings"
 
-	"srr/store"
+	"drr/store"
 )
 
 // The commit root and the one-way migration into it — docs/MANIFEST-SPEC.md

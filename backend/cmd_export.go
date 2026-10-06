@@ -83,7 +83,7 @@ func buildOPML(feeds []*Feed) OPML {
 	}
 	return OPML{
 		Version: "2.0",
-		Head:    Head{Title: "SRR feeds"},
+		Head:    Head{Title: "drr feeds"},
 		Body:    Body{Outlines: outlinesOf(root)},
 	}
 }

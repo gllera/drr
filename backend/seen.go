@@ -9,8 +9,8 @@ import (
 	"log/slog"
 	"slices"
 
-	"srr/ingest"
-	"srr/store"
+	"drr/ingest"
+	"drr/store"
 )
 
 // The seen.gz pool is SRR's persistent, age-bounded dedup memory: a

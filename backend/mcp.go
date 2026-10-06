@@ -28,8 +28,8 @@ import (
 // report, so a client can tell which binary it is talking to.
 func newMCPServer() *mcp.Server {
 	s := mcp.NewServer(&mcp.Implementation{
-		Name:    "srr",
-		Title:   "SRR — Static RSS Reader",
+		Name:    "drr",
+		Title:   "drr — RSS reader",
 		Version: version,
 	}, nil)
 	addMCPTools(s)

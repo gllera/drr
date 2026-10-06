@@ -58,14 +58,14 @@ func TestPrintFieldsRespectsYAMLTag(t *testing.T) {
 
 func TestPrintFieldsAnnotatesEnvName(t *testing.T) {
 	type S struct {
-		Workers int `env:"SRR_WORKERS"`
+		Workers int `env:"DRR_WORKERS"`
 	}
 	out := captureStdout(t, func() {
 		printFields(reflect.ValueOf(S{Workers: 4}), "", func(f reflect.StructField) string {
 			return f.Tag.Get("env")
 		})
 	})
-	if !strings.Contains(out, "workers: 4  [SRR_WORKERS]\n") {
+	if !strings.Contains(out, "workers: 4  [DRR_WORKERS]\n") {
 		t.Errorf("expected env-annotated line, got: %q", out)
 	}
 }

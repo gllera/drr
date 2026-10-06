@@ -2,7 +2,7 @@
 // curated srr store that exercises the harness's visual edge cases, then writes
 // a design.json sidecar of curated targets design.ts reads. Run via
 // `make design-fixture`; excluded from `npm test` (vitest.config.ts only scans
-// src/**) and gated on SRR_DESIGN_GEN so an accidental run is a no-op.
+// src/**) and gated on DRR_DESIGN_GEN so an accidental run is a no-op.
 import { mkdirSync, rmSync, writeFileSync, readFileSync, existsSync } from "node:fs"
 import { dirname, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -19,7 +19,7 @@ import { srr, feedServer, inspectValidate, readDb, storeNames } from "../harness
 // manifest does not carry — so the fallback made it ask for data/L1.gz, a name
 // the writer stopped producing at the cutover, and the generator ENOENT'd on
 // every run. There is no computed-name fallback anywhere; ask the manifest.
-process.env.SRR_MAX_DELTAS = "0"
+process.env.DRR_MAX_DELTAS = "0"
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const OUT = resolve(HERE, "design-store")
@@ -142,7 +142,7 @@ function readLatestData(dir: string): { f: number; t?: string }[] {
       .map((l) => JSON.parse(l) as { f: number; t?: string })
 }
 
-const gen = process.env.SRR_DESIGN_GEN ? it : it.skip
+const gen = process.env.DRR_DESIGN_GEN ? it : it.skip
 
 describe("design fixture store", () => {
    gen("generates a curated store + design.json", async () => {

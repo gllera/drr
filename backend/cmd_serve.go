@@ -26,12 +26,12 @@ type ServeCmd struct {
 	GC    gcFlags    `embed:"" group:"Fetch-cycle flags:"`
 	Net   netFlags   `embed:"" group:"Network flags:"`
 
-	Addr     string        `short:"a" default:"localhost:8088" env:"SRR_SERVE_ADDR" help:"Address to listen on (loopback only by default)."`
-	Interval time.Duration `help:"Also run a background fetch loop at this interval (e.g. 30m); 0 disables." default:"0" env:"SRR_SERVE_INTERVAL"`
+	Addr     string        `short:"a" default:"127.0.0.1:8089" env:"DRR_SERVE_ADDR" help:"Address to listen on (loopback only by default)."`
+	Interval time.Duration `help:"Also run a background fetch loop at this interval (e.g. 30m); 0 disables." default:"0" env:"DRR_SERVE_INTERVAL"`
 	SyncDir  string        `default:"${syncDir}" env:"SRR_SYNC_DIR" help:"Directory holding the cross-device reader-profile blobs served at /sync/<name> (GET the last-stored profile or 404, PUT to store it). Device state, kept out of the pack store on purpose. Empty disables the endpoint."`
 
 	// feedFilter scopes the background fetch loop to a subset of feeds (same
-	// SRR_FETCH_* env/flags as `srr fetch`), copied into the FetchCmd below.
+	// DRR_FETCH_* env/flags as `srr fetch`), copied into the FetchCmd below.
 	feedFilter
 }
 
@@ -49,7 +49,7 @@ func (o *ServeCmd) Run() error {
 
 	// No ReadHeaderTimeout (G112, Slowloris). Left as-is rather than "fixed"
 	// because the value is not obvious and this server is not the usual shape:
-	// it binds localhost:8088, its only real client is the reverse proxy
+	// it binds 127.0.0.1:8089, its only real client is the reverse proxy
 	// (docs/SELF-HOSTING.md) that terminates the public connection and
 	// re-originates, and hostGuard already refuses anything whose Host is not
 	// loopback. A slow-header attacker
@@ -86,9 +86,9 @@ func (o *ServeCmd) Run() error {
 			defer client.CloseIdleConnections()
 			(&FetchCmd{Interval: o.Interval, feedFilter: o.feedFilter}).fetchLoop(ctx, client) //nolint:errcheck // always nil when Interval > 0
 		})
-		fmt.Printf("SRR API at http://%s  (store: %s, fetching every %s)\n", o.Addr, globals.Store, o.Interval)
+		fmt.Printf("drr at http://%s  (store: %s, fetching every %s)\n", o.Addr, globals.Store, o.Interval)
 	} else {
-		fmt.Printf("SRR API at http://%s  (store: %s)\n", o.Addr, globals.Store)
+		fmt.Printf("drr at http://%s  (store: %s)\n", o.Addr, globals.Store)
 	}
 
 	if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
@@ -246,7 +246,7 @@ func mutateStore(w http.ResponseWriter, r *http.Request, status string, fn func(
 // msgLockContention is the operator-facing message when a mutating request can't
 // acquire the store lock. Shared with the SSE fetch handler, which can't go
 // through writeErr after its 200 headers are sent.
-const msgLockContention = "store is locked by another srr process — the fetch loop may be running; try again"
+const msgLockContention = "store is locked by another drr process — the fetch loop may be running; try again"
 
 // writeErr maps a handler error to a status: lock contention → 409,
 // "not found" → 404, everything else → 400. The message is always echoed.

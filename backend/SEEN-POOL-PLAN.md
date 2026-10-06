@@ -205,7 +205,7 @@ the existing `exp` / ExpireDays pattern (`feed.go:101-105`):
 - `srr feed add|upd --dedup-days N` and `--dedup-title[=false]`
   (`cmd_feeds.go`). `--dedup-days -1` disables.
 - Store default: extend `cmd_config.go` (`srr config`) with a `dedup-days`
-  setter, or accept `SRR_DEDUP_DAYS` on the fetch globals. Persist into
+  setter, or accept `DRR_DEDUP_DAYS` on the fetch globals. Persist into
   `DBCore.DedupDays` so it is a store property, not a per-box flag.
 - Surface effective values (read-only) in `feed ls/show` alongside
   `content_bytes`/`asset_bytes`.

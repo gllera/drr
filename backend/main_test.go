@@ -15,12 +15,12 @@ import (
 )
 
 // readConfig resolves the YAML config source in precedence order: the inline
-// $SRR_CONFIG_INLINE bytes, else the $SRR_CONFIG file, else the
-// $XDG_CONFIG_HOME/srr/srr.yaml fallback; a missing file is empty, not an error.
+// $DRR_CONFIG_INLINE bytes, else the $DRR_CONFIG file, else the
+// $XDG_CONFIG_HOME/drr/drr.yaml fallback; a missing file is empty, not an error.
 func TestReadConfig(t *testing.T) {
 	t.Run("inline_wins_over_path", func(t *testing.T) {
-		t.Setenv("SRR_CONFIG_INLINE", "store: inline\n")
-		t.Setenv("SRR_CONFIG", "/should/not/be/read.yaml")
+		t.Setenv("DRR_CONFIG_INLINE", "store: inline\n")
+		t.Setenv("DRR_CONFIG", "/should/not/be/read.yaml")
 		data, err := readConfig()
 		if err != nil {
 			t.Fatalf("readConfig: %v", err)
@@ -31,19 +31,19 @@ func TestReadConfig(t *testing.T) {
 	})
 
 	t.Run("path_over_xdg_fallback", func(t *testing.T) {
-		t.Setenv("SRR_CONFIG_INLINE", "")
+		t.Setenv("DRR_CONFIG_INLINE", "")
 		dir := t.TempDir()
 		path := filepath.Join(dir, "cfg.yaml")
 		if err := os.WriteFile(path, []byte("store: fromfile\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		t.Setenv("SRR_CONFIG", path)
-		// An XDG file that must be ignored because SRR_CONFIG is set.
+		t.Setenv("DRR_CONFIG", path)
+		// An XDG file that must be ignored because DRR_CONFIG is set.
 		xdg := t.TempDir()
-		if err := os.MkdirAll(filepath.Join(xdg, "srr"), 0o755); err != nil {
+		if err := os.MkdirAll(filepath.Join(xdg, "drr"), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(filepath.Join(xdg, "srr", "srr.yaml"), []byte("store: fromxdg\n"), 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(xdg, "drr", "drr.yaml"), []byte("store: fromxdg\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
 		t.Setenv("XDG_CONFIG_HOME", xdg)
@@ -53,18 +53,18 @@ func TestReadConfig(t *testing.T) {
 			t.Fatalf("readConfig: %v", err)
 		}
 		if string(data) != "store: fromfile\n" {
-			t.Errorf("data = %q, want the SRR_CONFIG file bytes", data)
+			t.Errorf("data = %q, want the DRR_CONFIG file bytes", data)
 		}
 	})
 
 	t.Run("xdg_fallback", func(t *testing.T) {
-		t.Setenv("SRR_CONFIG_INLINE", "")
-		t.Setenv("SRR_CONFIG", "")
+		t.Setenv("DRR_CONFIG_INLINE", "")
+		t.Setenv("DRR_CONFIG", "")
 		xdg := t.TempDir()
-		if err := os.MkdirAll(filepath.Join(xdg, "srr"), 0o755); err != nil {
+		if err := os.MkdirAll(filepath.Join(xdg, "drr"), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(filepath.Join(xdg, "srr", "srr.yaml"), []byte("store: fromxdg\n"), 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(xdg, "drr", "drr.yaml"), []byte("store: fromxdg\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
 		t.Setenv("XDG_CONFIG_HOME", xdg)
@@ -79,8 +79,8 @@ func TestReadConfig(t *testing.T) {
 	})
 
 	t.Run("missing_file_is_empty_not_error", func(t *testing.T) {
-		t.Setenv("SRR_CONFIG_INLINE", "")
-		t.Setenv("SRR_CONFIG", filepath.Join(t.TempDir(), "does-not-exist.yaml"))
+		t.Setenv("DRR_CONFIG_INLINE", "")
+		t.Setenv("DRR_CONFIG", filepath.Join(t.TempDir(), "does-not-exist.yaml"))
 		data, err := readConfig()
 		if err != nil {
 			t.Fatalf("readConfig on a missing file must not error: %v", err)
@@ -97,11 +97,11 @@ func TestReadConfig(t *testing.T) {
 // never be captured by a stray top-level key.
 func TestConfigResolver(t *testing.T) {
 	type fetchCmd struct {
-		PackSize int    `env:"SRR_PACK_SIZE"` // scoped: in scopedYAMLFlags
+		PackSize int    `env:"DRR_PACK_SIZE"` // scoped: in scopedYAMLFlags
 		Interval string ``                    // per-command: NOT in the set
 	}
 	type resolverCLI struct {
-		Store string   `env:"SRR_STORE"`
+		Store string   `env:"DRR_STORE"`
 		Fetch fetchCmd `cmd:""`
 	}
 	yamlSrc := []byte("store: fromyaml\npack-size: 42\ninterval: fromtoplevel\n")
@@ -128,14 +128,14 @@ func TestConfigResolver(t *testing.T) {
 	}
 
 	t.Run("env_wins_over_yaml", func(t *testing.T) {
-		t.Setenv("SRR_STORE", "fromenv")
+		t.Setenv("DRR_STORE", "fromenv")
 		if got := parse(t, []string{"fetch"}).Store; got != "fromenv" {
 			t.Errorf("Store = %q, want fromenv (env beats the config file)", got)
 		}
 	})
 
 	t.Run("empty_env_falls_through_to_yaml", func(t *testing.T) {
-		t.Setenv("SRR_STORE", "")
+		t.Setenv("DRR_STORE", "")
 		if got := parse(t, []string{"fetch"}).Store; got != "fromyaml" {
 			t.Errorf("Store = %q, want fromyaml (empty env falls through)", got)
 		}
@@ -145,9 +145,9 @@ func TestConfigResolver(t *testing.T) {
 		// UNSET, not empty: kong's native env handling parses a set-but-empty
 		// int env var and hard-errors before any resolver runs (pre-existing
 		// kong behavior, unchanged by the move — only string flags fall through).
-		if orig, ok := os.LookupEnv("SRR_PACK_SIZE"); ok {
-			os.Unsetenv("SRR_PACK_SIZE")
-			t.Cleanup(func() { os.Setenv("SRR_PACK_SIZE", orig) })
+		if orig, ok := os.LookupEnv("DRR_PACK_SIZE"); ok {
+			os.Unsetenv("DRR_PACK_SIZE")
+			t.Cleanup(func() { os.Setenv("DRR_PACK_SIZE", orig) })
 		}
 		if got := parse(t, []string{"fetch"}).Fetch.PackSize; got != 42 {
 			t.Errorf("PackSize = %d, want 42 (top-level yaml key must reach the scoped flag)", got)
@@ -155,7 +155,7 @@ func TestConfigResolver(t *testing.T) {
 	})
 
 	t.Run("env_beats_top_level_key_for_scoped_flag", func(t *testing.T) {
-		t.Setenv("SRR_PACK_SIZE", "9")
+		t.Setenv("DRR_PACK_SIZE", "9")
 		if got := parse(t, []string{"fetch"}).Fetch.PackSize; got != 9 {
 			t.Errorf("PackSize = %d, want 9 (env beats yaml through the clause)", got)
 		}

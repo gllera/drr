@@ -7,7 +7,7 @@ import (
 	"slices"
 	"strings"
 
-	"srr/mod"
+	"drr/mod"
 )
 
 // `srr watch` — the keyword-watchlist verbs (finding FMT5, watch.go).

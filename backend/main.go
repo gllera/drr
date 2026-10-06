@@ -12,9 +12,9 @@ import (
 	"runtime"
 	"time"
 
-	"srr/ingest"
-	"srr/mod"
-	"srr/store"
+	"drr/ingest"
+	"drr/mod"
+	"drr/store"
 
 	"github.com/alecthomas/kong"
 	kongyaml "github.com/alecthomas/kong-yaml"
@@ -43,10 +43,10 @@ const (
 )
 
 type Globals struct {
-	Workers int    `short:"w" default:"${nproc}" env:"SRR_WORKERS" help:"Number of concurrent downloads."`
-	Store   string `short:"o" default:"packs" env:"SRR_STORE" help:"Storage destination path, or a name from srr.yaml's 'stores:' alias map."`
-	Force   bool   `env:"SRR_FORCE" help:"Override DB write lock if needed."`
-	Debug   bool   `short:"d" env:"SRR_DEBUG" help:"Enable debug mode."`
+	Workers int    `short:"w" default:"${nproc}" env:"DRR_WORKERS" help:"Number of concurrent downloads."`
+	Store   string `short:"o" default:"packs" env:"DRR_STORE" help:"Storage destination path, or a name from drr.yaml's 'stores:' alias map."`
+	Force   bool   `env:"DRR_FORCE" help:"Override DB write lock if needed."`
+	Debug   bool   `short:"d" env:"DRR_DEBUG" help:"Enable debug mode."`
 	CdnURL  string `hidden:"" env:"SRR_CDN_URL" help:"CDN URL for frontend builds."`
 
 	// Scoped knobs — no longer global flags (kong:"-"). Their kong
@@ -90,7 +90,7 @@ type FeedGroup struct {
 
 type StoreGroup struct {
 	Export  ExportAllCmd `cmd:"" help:"Write the whole store configuration (feeds, recipes, syndication, dedup default) as JSON."`
-	Import  ImportAllCmd `cmd:"" help:"Restore a configuration written by 'srr store export' (feeds matched by url; fetch state untouched)."`
+	Import  ImportAllCmd `cmd:"" help:"Restore a configuration written by 'drr store export' (feeds matched by url; fetch state untouched)."`
 	Dedup   DedupCmd     `cmd:"" help:"Print or set the store-wide default dedup horizon (config.gz 'dd', in days)."`
 	Compact CompactCmd   `cmd:"" help:"Physically reclaim the payload bytes of already-expired articles (opt-in; the one op that removes bytes)."`
 }
@@ -107,7 +107,7 @@ type CLI struct {
 	Watch     WatchGroup     `cmd:"" help:"Manage keyword watchlists (named per-article match rules)."`
 	Preview   PreviewCmd     `cmd:"" aliases:"p" help:"Preview processed feed articles in a browser."`
 	Serve     ServeCmd       `cmd:"" help:"Serve the admin API (and optionally the fetch loop) for the admin page."`
-	Mcp       McpCmd         `cmd:"" help:"Serve the SRR MCP tool interface over stdio."`
+	Mcp       McpCmd         `cmd:"" help:"Serve the drr MCP tool interface over stdio."`
 	Frontend  FrontendGroup  `cmd:"" aliases:"fe" help:"Manage the self-hosted reader frontend in the store root."`
 	Config    ConfigCmd      `cmd:"" aliases:"c" help:"Print resolved configuration."`
 	Inspect   InspectCmd     `cmd:"" aliases:"i" help:"Inspect pack consistency (validate idx<->data, debug chronIdx lookup)."`
@@ -127,22 +127,22 @@ func fatal(msg string, attr ...any) {
 	os.Exit(1)
 }
 
-// readConfig returns YAML config bytes from $SRR_CONFIG_INLINE if set, otherwise
-// reads the file at $SRR_CONFIG (default $XDG_CONFIG_HOME/srr/srr.yaml).
+// readConfig returns YAML config bytes from $DRR_CONFIG_INLINE if set, otherwise
+// reads the file at $DRR_CONFIG (default $XDG_CONFIG_HOME/drr/drr.yaml).
 // A missing file yields empty bytes, not an error.
 func readConfig() ([]byte, error) {
-	if conf := os.Getenv("SRR_CONFIG_INLINE"); conf != "" {
+	if conf := os.Getenv("DRR_CONFIG_INLINE"); conf != "" {
 		return []byte(conf), nil
 	}
 
-	configPath := os.Getenv("SRR_CONFIG")
+	configPath := os.Getenv("DRR_CONFIG")
 	if configPath == "" {
 		configDir := os.Getenv("XDG_CONFIG_HOME")
 		if configDir == "" {
 			home, _ := os.UserHomeDir()
 			configDir = filepath.Join(home, ".config")
 		}
-		configPath = filepath.Join(configDir, "srr", "srr.yaml")
+		configPath = filepath.Join(configDir, "drr", "drr.yaml")
 	}
 
 	data, err := os.ReadFile(configPath)
@@ -153,8 +153,8 @@ func readConfig() ([]byte, error) {
 }
 
 // defaultCacheDir computes the fallback ingest-media cache location used when
-// --cache-dir/SRR_CACHE_DIR is unset: os.UserCacheDir()/srr (i.e. $XDG_CACHE_HOME
-// or ~/.cache) → $TMPDIR/srr. Always non-empty. Registered as the kong ${cacheDir}
+// --cache-dir/DRR_CACHE_DIR is unset: os.UserCacheDir()/drr (i.e. $XDG_CACHE_HOME
+// or ~/.cache) → $TMPDIR/drr. Always non-empty. Registered as the kong ${cacheDir}
 // var so this resolved path becomes the CacheDir flag default — visible in --help
 // and `srr config` — and re-applied as the post-parse floor in main(), so
 // globals.CacheDir is ALWAYS set (an explicitly empty `cache-dir:` in YAML would
@@ -162,9 +162,9 @@ func readConfig() ([]byte, error) {
 // remains the source of truth), so a less-ideal location only costs re-downloads.
 func defaultCacheDir() string {
 	if dir, err := os.UserCacheDir(); err == nil {
-		return filepath.Join(dir, "srr")
+		return filepath.Join(dir, "drr")
 	}
-	return filepath.Join(os.TempDir(), "srr")
+	return filepath.Join(os.TempDir(), "drr")
 }
 
 // scopedYAMLFlags routes the flags whose kong declarations moved off Globals
@@ -190,20 +190,20 @@ func resolveStoreAlias(root map[string]any, store string) string {
 	return store
 }
 
-// configResolver wraps the kong-yaml resolver with the two SRR-specific rules:
-// (1) an explicitly-set, non-empty SRR_* env var wins over the config file,
+// configResolver wraps the kong-yaml resolver with the two drr-specific rules:
+// (1) an explicitly-set, non-empty DRR_* env var wins over the config file,
 // restoring the documented precedence (CLI flag > env var > config file >
 // default) — kong applies a flag's env: tag during Reset but does not record
 // the value as "already set", so a later-running config resolver would
-// otherwise silently override an SRR_*-provided value, e.g. a stale `store:`
-// in srr.yaml beating SRR_STORE (CLI flags are unaffected: kong records those
+// otherwise silently override a DRR_*-provided value, e.g. a stale `store:`
+// in drr.yaml beating DRR_STORE (CLI flags are unaffected: kong records those
 // before resolvers run); (2) the scoped flags resolve from their bare
 // top-level yaml key at any command depth.
 func configResolver(inner kong.Resolver, root map[string]any) kong.Resolver {
 	return kong.ResolverFunc(func(ctx *kong.Context, parent *kong.Path, flag *kong.Flag) (any, error) {
 		for _, env := range flag.Tag.Envs {
 			// A set-but-empty env var is treated as unset (matching the
-			// SRR_CONFIG_INLINE convention) so a blank SRR_* doesn't suppress the
+			// DRR_CONFIG_INLINE convention) so a blank SRR_* doesn't suppress the
 			// YAML/default value and leave the flag empty.
 			if v, ok := os.LookupEnv(env); ok && v != "" {
 				return nil, nil
@@ -239,8 +239,8 @@ func kongOptions(resolver kong.Resolver) []kong.Option {
 			"cacheDir":        defaultCacheDir(),
 			"syncDir":         defaultSyncDir(),
 		},
-		kong.Name("srr"),
-		kong.Description("Static RSS Reader backend."),
+		kong.Name("drr"),
+		kong.Description("drr — an RSS reader with a server-read API."),
 		kong.ShortUsageOnError(),
 		kong.ConfigureHelp(kong.HelpOptions{
 			Compact:             true,
@@ -315,10 +315,10 @@ func main() {
 	// live in Globals.floorScoped (flags.go), run by the seed and by every
 	// flag struct's AfterApply.
 
-	// Identify this build to feed publishers: "SRR/<version> (+repo)" is the
+	// Identify this build to feed publishers: "drr/<version> (+repo)" is the
 	// shape feed readers are expected to send, and the version is the same one
-	// `srr version` prints.
-	ingest.SetUserAgent("SRR/" + version + " (+https://github.com/gllera/srr)")
+	// `drr version` prints.
+	ingest.SetUserAgent("drr/" + version + " (+https://github.com/gllera/srr)")
 
 	// Apply the resolved config into the mod package (its external-command
 	// timeout + SSRF opt-out were formerly read straight from the environment).

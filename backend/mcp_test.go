@@ -64,7 +64,7 @@ func mcpTitles(out listArticlesOut) []string {
 	return titles
 }
 
-// srr_overview hands back the admin console's own projection verbatim: the
+// drr_overview hands back the admin console's own projection verbatim: the
 // per-feed fetch-health vitals the GUI table renders, and the running binary's
 // version (which is how a client tells which srr it is talking to).
 func TestMCPOverviewCarriesVitalsAndVersion(t *testing.T) {
@@ -103,7 +103,7 @@ func TestMCPOverviewCarriesVitalsAndVersion(t *testing.T) {
 	}
 }
 
-// srr_list_articles is listArticles behind a tool schema: the same folded
+// drr_list_articles is listArticles behind a tool schema: the same folded
 // title query, half-open fetched_at window, cursor pagination and feed-title
 // resolution — plus its own include_content switch, off by default because
 // content dominates the payload.
@@ -241,7 +241,7 @@ func TestMCPListArticlesBadTimeBound(t *testing.T) {
 	wantErr(t, err, "the window is empty")
 }
 
-// THE merge-on-absent contract: srr_update_feed applies only the fields the
+// THE merge-on-absent contract: drr_update_feed applies only the fields the
 // call actually supplied. A call that sets nothing but `tag` must leave
 // title/url/pipe/expire_days exactly as stored — the deliberate deviation from
 // the GUI's full-replace save, where an omitted field means "clear it".
@@ -348,8 +348,8 @@ func TestMCPUpdateFeedSecretsMergeAndClear(t *testing.T) {
 	}
 }
 
-// The feed-writing tools apply the CLI's title rules. srr_add_feed refuses a
-// missing title, like `srr feed add`. srr_update_feed, like `srr feed upd`,
+// The feed-writing tools apply the CLI's title rules. drr_add_feed refuses a
+// missing title, like `srr feed add`. drr_update_feed, like `srr feed upd`,
 // refuses only an EXPLICIT empty title: a call that leaves title out keeps the
 // stored one even when it is empty (the shape a titleless OPML outline imports
 // as), so every other edit of such a feed still goes through.
@@ -390,7 +390,7 @@ func TestMCPUnknownFeedID(t *testing.T) {
 	_, _, err := mcpUpdateFeed(ctx, nil, updateFeedIn{ID: 4242, Title: strPtr("x")})
 	wantErr(t, err, "feed id 4242 not found")
 
-	// srr_fetch resolves ids before any outbound request, so an unknown id
+	// drr_fetch resolves ids before any outbound request, so an unknown id
 	// fails the whole cycle offline.
 	_, _, err = mcpFetch(ctx, nil, fetchIn{FeedIDs: []int{4242}})
 	wantErr(t, err, "feed id 4242 not found")
@@ -420,7 +420,7 @@ func TestMCPFetchStoreBusy(t *testing.T) {
 	wantErr(t, err, msgMCPStoreBusy)
 }
 
-// srr_resolve_feed probes through a recipe's ingest, so — like the GUI's
+// drr_resolve_feed probes through a recipe's ingest, so — like the GUI's
 // /api/resolve and a real fetch — it must stamp the caller's secret-scope grant
 // onto the probe's ctx. The gate (grantSecrets, feed.go) is FAIL-CLOSED: a
 // dropped or wrongly-resolved grant surfaces no error at all, it just hands the
@@ -494,19 +494,19 @@ func TestMCPInMemorySession(t *testing.T) {
 	}
 	slices.Sort(names)
 	want := []string{
-		"srr_add_feed", "srr_fetch", "srr_list_articles", "srr_overview",
-		"srr_preview_feed", "srr_resolve_feed", "srr_update_feed",
+		"drr_add_feed", "drr_fetch", "drr_list_articles", "drr_overview",
+		"drr_preview_feed", "drr_resolve_feed", "drr_update_feed",
 	}
 	if !slices.Equal(names, want) {
 		t.Errorf("tools = %v, want %v", names, want)
 	}
 
-	res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "srr_overview"})
+	res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "drr_overview"})
 	if err != nil {
 		t.Fatalf("CallTool: %v", err)
 	}
 	if res.IsError {
-		t.Fatalf("srr_overview reported an error: %s", rawJSON(t, res.Content))
+		t.Fatalf("drr_overview reported an error: %s", rawJSON(t, res.Content))
 	}
 	var got overviewOut
 	if err := json.Unmarshal([]byte(rawJSON(t, res.StructuredContent)), &got); err != nil {

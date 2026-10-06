@@ -84,7 +84,7 @@ linters:
         - G306
         # G304 "file inclusion via variable" (50) and its taint-analysis
         # sibling G703 "path traversal" (7) — this is a CLI whose job is opening
-        # paths the operator named: --store, $SRR_CONFIG, the OPML argument, the
+        # paths the operator named: --store, $DRR_CONFIG, the OPML argument, the
         # edit tempfile, the local backend's own keys, a test fixture dir from
         # $SRR_GENEXPIRE_OUT. The one path that IS attacker-influenced — an
         # ingest command's asset marker — is guarded before the open by Lstat +

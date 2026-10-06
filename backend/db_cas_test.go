@@ -8,7 +8,7 @@ import (
 	"io"
 	"testing"
 
-	"srr/store"
+	"drr/store"
 )
 
 // commitOneGeneration lands a first generation so the store has a root for the

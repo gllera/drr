@@ -29,7 +29,7 @@ import { mountReader } from "./mount"
 // shape yet. One does now.)
 //
 // The store is built to hit the richest layout in one go: cycle 1 runs with
-// SRR_MAX_DELTAS=0 so it CONSOLIDATES (real idx/data/meta tail packs), cycle 2
+// DRR_MAX_DELTAS=0 so it CONSOLIDATES (real idx/data/meta tail packs), cycle 2
 // runs at the delta default so a live segment rides on top — so the fixture
 // covers the tail names, the delta chain and the pack↔delta seam together.
 //
@@ -59,17 +59,17 @@ describe("contract: generation-manifest root", () => {
       store = makeStore()
       await srr(store, "feed", "add", "-t", "Manifest", "-g", "news", "-u", `${feeds.url}/a.xml`)
       // Cycle 1: consolidate, so the store really has tail packs.
-      process.env.SRR_MAX_DELTAS = "0"
+      process.env.DRR_MAX_DELTAS = "0"
       await srr(store, "fetch")
       // Cycle 2: the delta default, so a live segment rides on the tail.
-      delete process.env.SRR_MAX_DELTAS
+      delete process.env.DRR_MAX_DELTAS
       feeds.set("/a.xml", rssFeed("Manifest", [...batch2, ...batch1]))
       await srr(store, "fetch")
    })
 
    afterAll(async () => {
       await feeds?.close()
-      delete process.env.SRR_MAX_DELTAS
+      delete process.env.DRR_MAX_DELTAS
       if (store) rmSync(store, { recursive: true, force: true })
    })
 

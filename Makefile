@@ -2,7 +2,7 @@
 
 SHELL := /bin/bash -e
 
-PLATFORMS := linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64 windows/arm64
+PLATFORMS := linux/amd64 linux/arm64 darwin/amd64 darwin/arm64
 
 # release-bins stamps main.version. CI passes VERSION= (the tag); locally it
 # defaults to a git description so an ad-hoc build is still traceable to a commit.
@@ -20,20 +20,20 @@ verify-fe: typecheck-fe lint-fe format-check-fe test-fe build-fe smoke-fe
 verify-be: vet-be format-check-be lint-be build-be test-be generate-check check-coverage-test
 
 # frontend/src/js/format.gen.ts is generated from the backend's Go
-# data-contract declarations (srr gen-ts). generate rewrites it;
+# data-contract declarations (drr gen-ts). generate rewrites it;
 # generate-check (in verify-be) fails when it is stale — it runs the binary
 # build-be just linked rather than `go run`, which would link a second one.
-# SRR_CONFIG_INLINE={} pins an empty config: the generator must not depend on —
-# or fail on — the host's ~/.config/srr/srr.yaml (e.g. a pre-scope secrets:
+# DRR_CONFIG_INLINE={} pins an empty config: the generator must not depend on —
+# or fail on — the host's ~/.config/drr/drr.yaml (e.g. a pre-scope secrets:
 # section).
 generate:
-	cd backend && SRR_CONFIG_INLINE='{}' go generate .
+	cd backend && DRR_CONFIG_INLINE='{}' go generate .
 
 generate-check: build-be
-	cd backend && SRR_CONFIG_INLINE='{}' ../dist/srr gen-ts --check
+	cd backend && DRR_CONFIG_INLINE='{}' ../dist/drr gen-ts --check
 
-# End-to-end (writer<->reader contract). All layers run the real srr binary
-# ($SRR_BIN, built by build-be) and read its packs with the real frontend code.
+# End-to-end (writer<->reader contract). All layers run the real drr binary
+# ($DRR_BIN, built by build-be) and read its packs with the real frontend code.
 # test-stress is the opt-in stress/performance layer (NOT in verify): it
 # generates or reuses a large (>50k-article) synthetic store via the gated Go
 # generator (genbig_test.go) and measures navigation/filtering/query cost at
@@ -41,18 +41,18 @@ generate-check: build-be
 #   SRR_STRESS_N=<articles>      store size to generate (default 60000)
 #   SRR_STRESS_STORE=<dir>       use an existing store instead of generating
 test-contract test-browser test-stress: build-be frontend/node_modules/.package-lock.json
-	cd frontend && SRR_BIN=../dist/srr npm run $@
+	cd frontend && DRR_BIN=../dist/drr npm run $@
 
 test-e2e: test-contract test-browser
 
-# Build the curated design-harness fixture store (real srr), then run the dev
+# Build the curated design-harness fixture store (real drr), then run the dev
 # servers against it so /design.html shows every curated state. design-fixture
-# needs the srr binary (build-be) and gates the generator on SRR_DESIGN_GEN.
+# needs the drr binary (build-be) and gates the generator on DRR_DESIGN_GEN.
 design-fixture: build-be frontend/node_modules/.package-lock.json
-	cd frontend && SRR_BIN=../dist/srr SRR_DESIGN_GEN=1 npm run gen-design
+	cd frontend && DRR_BIN=../dist/drr DRR_DESIGN_GEN=1 npm run gen-design
 
 design: frontend/node_modules/.package-lock.json
-	cd frontend && SRR_STORE=e2e/fixtures/design-store npm run dev
+	cd frontend && DRR_STORE=e2e/fixtures/design-store npm run dev
 
 # Capture every design-harness state to PNGs (light + dark) for headless / CI
 # grounding. Needs the puppeteer Chromium (same as test-browser). Reuses the
@@ -68,13 +68,13 @@ frontend/node_modules/.package-lock.json: frontend/package-lock.json
 typecheck-fe lint-fe format-check-fe format-fe test-fe smoke-fe dev-fe: frontend/node_modules/.package-lock.json
 	cd frontend && npm run $(@:-fe=)
 
-# The npm `build` script wipes ../dist/srrf before running Parcel — Parcel never
+# The npm `build` script wipes ../dist/drrf before running Parcel — Parcel never
 # cleans, so every content-hash change used to leave its predecessor behind and
 # the dir grew without bound (129 frontend.*.js at the 2026-07-20 audit). That
 # matters because the whole dir SHIPS: release.yml tars it into srrf.tar.gz, so
 # the pile was deployed too. The wipe lives in package.json (scoped to
-# dist/srrf, NEVER dist/ — the release job runs `make release-bins` BEFORE
-# `make build-fe`, so wiping dist/ would delete the cross-compiled dist/srr-*
+# dist/drrf, NEVER dist/ — the release job runs `make release-bins` BEFORE
+# `make build-fe`, so wiping dist/ would delete the cross-compiled dist/drr-*
 # binaries it is about to attach) and runs once before both Parcel builds (the
 # reader, then the admin page — two builds so a multi-entry build doesn't hoist
 # shared chunks into the reader bundle).
@@ -204,7 +204,7 @@ dist:
 
 # build-be is a plain go build; serve embeds nothing.
 build-be: | dist
-	cd backend && go build -o ../dist/srr .
+	cd backend && go build -o ../dist/drr .
 
 # release is the local, gated entry point. release-bins is the bare
 # cross-compile: release.yml runs it directly, since its `verify` job has
@@ -216,10 +216,9 @@ release: verify-be
 release-bins: | dist
 	@echo "release version: $(VERSION)"
 	@cd backend; for p in $(PLATFORMS); do \
-	  os=$${p%/*}; arch=$${p#*/}; ext=; \
-	  [ $$os = windows ] && ext=.exe; \
+	  os=$${p%/*}; arch=$${p#*/}; \
 	  CGO_ENABLED=0 GOOS=$$os GOARCH=$$arch go build -trimpath \
-	    -ldflags "-s -w -X main.version=$(VERSION)" -o ../dist/srr-$$os-$$arch$$ext .; \
+	    -ldflags "-s -w -X main.version=$(VERSION)" -o ../dist/drr-$$os-$$arch .; \
 	done
 
 clean:

@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"srr/store"
+	"drr/store"
 )
 
 // writeMarker plants a marker with an arbitrary payload, standing in for

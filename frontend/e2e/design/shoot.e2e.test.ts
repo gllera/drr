@@ -28,7 +28,7 @@ declare global {
 const execFileAsync = promisify(execFile)
 const HERE = dirname(fileURLToPath(import.meta.url)) // frontend/e2e/design
 const CWD = resolve(HERE, "../..") // frontend/
-const APP_DIR = resolve(CWD, "../dist/srrf")
+const APP_DIR = resolve(CWD, "../dist/drrf")
 const PACKS_DIR = resolve(CWD, "e2e/fixtures/design-store")
 const SHOTS = resolve(HERE, "design-shots")
 const READER_NEWEST: DesignState = { kind: "reader", pos: 2147483647 } // clamps to last
@@ -77,7 +77,7 @@ describe("design-state screenshots", () => {
       // excludes design.html) with a same-origin /packs/ CDN path.
       await execFileAsync(
          resolve(CWD, "node_modules/.bin/parcel"),
-         ["build", "src/design.html", "--dist-dir", "../dist/srrf", "--no-cache", "--no-source-maps"],
+         ["build", "src/design.html", "--dist-dir", "../dist/drrf", "--no-cache", "--no-source-maps"],
          { cwd: CWD, env: { ...process.env, SRR_CDN_URL: "/packs/" } },
       )
       srv = await startStaticServer({ appDir: APP_DIR, packsDir: PACKS_DIR, indexFile: "design.html" })

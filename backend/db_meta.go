@@ -13,7 +13,7 @@ import (
 
 	"golang.org/x/text/unicode/norm"
 
-	"srr/store"
+	"drr/store"
 )
 
 // The meta/ pack series: derived {f,w,t} projection at 5k stride, consumed by

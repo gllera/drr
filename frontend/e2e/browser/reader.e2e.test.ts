@@ -12,7 +12,7 @@ import { nItems, rssFeed } from "../fixtures"
 // runs with the delta kill switch (every dirty cycle consolidates). Delta-chain
 // behavior is covered by contract/delta.e2e.test.ts and rides the OTHER browser
 // suites (incl. the live refresh flow) through the default --max-deltas.
-process.env.SRR_MAX_DELTAS = "0"
+process.env.DRR_MAX_DELTAS = "0"
 import {
    $rowTitles,
    $rowTop,

@@ -12,7 +12,7 @@ import (
 	"regexp"
 	"strings"
 
-	"srr/store"
+	"drr/store"
 )
 
 // keySegmentRe is the allowlist for operator-supplied names that land in a

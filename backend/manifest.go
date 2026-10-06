@@ -11,7 +11,7 @@ import (
 	"os"
 	"slices"
 
-	"srr/store"
+	"drr/store"
 )
 
 // The generation manifest — docs/MANIFEST-SPEC.md.

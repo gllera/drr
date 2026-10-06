@@ -8,7 +8,7 @@ import (
 	"slices"
 	"strings"
 
-	"srr/store"
+	"drr/store"
 )
 
 // checkManifest validates the store's commit model: the root, the manifest it

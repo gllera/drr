@@ -27,9 +27,9 @@ func resetGlobals(t *testing.T) *Globals {
 func TestSeedScopedDefaults(t *testing.T) {
 	t.Run("defaults_when_env_unset", func(t *testing.T) {
 		g := resetGlobals(t)
-		t.Setenv("SRR_PACK_SIZE", "")
-		t.Setenv("SRR_CACHE_MAX_AGE", "")
-		t.Setenv("SRR_ALLOW_PRIVATE_FETCH", "")
+		t.Setenv("DRR_PACK_SIZE", "")
+		t.Setenv("DRR_CACHE_MAX_AGE", "")
+		t.Setenv("DRR_ALLOW_PRIVATE_FETCH", "")
 		seedScopedDefaults(g)
 		if g.PackSize != defaultPackSize {
 			t.Errorf("PackSize = %d, want %d", g.PackSize, defaultPackSize)
@@ -59,10 +59,10 @@ func TestSeedScopedDefaults(t *testing.T) {
 
 	t.Run("env_overrides", func(t *testing.T) {
 		g := resetGlobals(t)
-		t.Setenv("SRR_PACK_SIZE", "7")
-		t.Setenv("SRR_CACHE_MAX_AGE", "1h")
-		t.Setenv("SRR_ALLOW_PRIVATE_FETCH", "true")
-		t.Setenv("SRR_NOTIFY", "notify-send")
+		t.Setenv("DRR_PACK_SIZE", "7")
+		t.Setenv("DRR_CACHE_MAX_AGE", "1h")
+		t.Setenv("DRR_ALLOW_PRIVATE_FETCH", "true")
+		t.Setenv("DRR_NOTIFY", "notify-send")
 		seedScopedDefaults(g)
 		if g.PackSize != 7 {
 			t.Errorf("PackSize = %d, want 7 (env)", g.PackSize)
@@ -80,8 +80,8 @@ func TestSeedScopedDefaults(t *testing.T) {
 
 	t.Run("malformed_env_keeps_default", func(t *testing.T) {
 		g := resetGlobals(t)
-		t.Setenv("SRR_PACK_SIZE", "banana")
-		t.Setenv("SRR_CMD_TIMEOUT", "not-a-duration")
+		t.Setenv("DRR_PACK_SIZE", "banana")
+		t.Setenv("DRR_CMD_TIMEOUT", "not-a-duration")
 		seedScopedDefaults(g)
 		if g.PackSize != defaultPackSize {
 			t.Errorf("PackSize = %d, want default on malformed env", g.PackSize)
@@ -92,10 +92,10 @@ func TestSeedScopedDefaults(t *testing.T) {
 	})
 
 	t.Run("zero_env_is_floored", func(t *testing.T) {
-		// SRR_PACK_SIZE=0 must not smuggle a zero past the seed (the writer
+		// DRR_PACK_SIZE=0 must not smuggle a zero past the seed (the writer
 		// would roll a pack per line during a feed-rm drain).
 		g := resetGlobals(t)
-		t.Setenv("SRR_PACK_SIZE", "0")
+		t.Setenv("DRR_PACK_SIZE", "0")
 		seedScopedDefaults(g)
 		if g.PackSize != defaultPackSize {
 			t.Errorf("PackSize = %d, want floor %d", g.PackSize, defaultPackSize)
@@ -326,6 +326,9 @@ func TestScopedFlagsAreNotGlobal(t *testing.T) {
 // holds export/import/dedup/compact, and the old top-level forms are GONE.
 func TestCommandTree(t *testing.T) {
 	parser := newTestParser(t)
+	if parser.Model.Name != "drr" {
+		t.Errorf("app name = %q, want drr", parser.Model.Name)
+	}
 	rootCmds := map[string]bool{}
 	for _, c := range parser.Model.Children {
 		rootCmds[c.Name] = true

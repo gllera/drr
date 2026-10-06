@@ -38,7 +38,7 @@ make test-browser    # headless-browser layer
 make test-e2e        # both
 make test-stress     # large-store stress/perf layer (opt-in)
 # or directly (after `make build-be`):
-cd frontend && SRR_BIN=../dist/srr npm run test-contract
+cd frontend && DRR_BIN=../dist/drr npm run test-contract
 ```
 
 ### Stress layer
@@ -79,7 +79,7 @@ What it asserts (deterministic, machine-independent) vs. logs (timings):
 The generated store is a durable cache (not deleted on teardown). The PERF table
 prints to the terminal (console interception is disabled for this layer).
 
-`$SRR_BIN` points at the `srr` binary (the Makefile sets `../dist/srr`); if
+`$DRR_BIN` points at the `drr` binary (the Makefile sets `../dist/drr`); if
 unset/missing the harness builds it on demand from `backend/`. The browser layer
 needs the Chromium under `~/.cache/puppeteer/` (installed with `puppeteer`).
 
@@ -87,7 +87,7 @@ needs the Chromium under `~/.cache/puppeteer/` (installed with `puppeteer`).
 
 - `harness.ts` — `srr()` (run the binary; async so the in-process feed server can
   answer the child's fetch — and hermetic: every invocation runs under
-  `SRR_CONFIG_INLINE={}` so the host's `~/.config/srr/srr.yaml` can't leak knobs
+  `DRR_CONFIG_INLINE={}` so the host's `~/.config/drr/drr.yaml` can't leak knobs
   like `asset-process` into the store under test), `feedServer()` (canned RSS
   over HTTP; pass a `FeedRoute` `{body, type}` for non-XML routes, e.g. an image
   for `#selfhost`), `makeStore()`, `inspectValidate()`.

@@ -338,8 +338,8 @@ func TestReadabilityDefaultUAAvoidsScraperKeywords(t *testing.T) {
 			t.Errorf("default UA contains WAF-trigger keyword %q: %q", kw, readabilityUserAgent)
 		}
 	}
-	if !strings.Contains(readabilityUserAgent, "SRR/") {
-		t.Errorf("default UA should still identify SRR: %q", readabilityUserAgent)
+	if !strings.Contains(readabilityUserAgent, "drr/") {
+		t.Errorf("default UA should still identify drr: %q", readabilityUserAgent)
 	}
 }
 

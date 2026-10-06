@@ -19,7 +19,7 @@ import (
 	"sync"
 	"sync/atomic"
 
-	"srr/mod"
+	"drr/mod"
 )
 
 // Request is what a FetchFunc receives. ETag / LastModified are advisory;
@@ -94,7 +94,7 @@ type Result struct {
 }
 
 // userAgent is the User-Agent header value sent by built-in HTTP-based
-// fetchers. A bare "SRR" scores badly with the WAF class that already blocks
+// fetchers. A bare "drr" scores badly with the WAF class that already blocks
 // datacenter egress, so it carries the version and a contact URL — the
 // convention every established feed reader follows. The zero value is a valid
 // header, so tests and any caller that never calls SetUserAgent still send a
@@ -106,7 +106,7 @@ type Result struct {
 var userAgent atomic.Pointer[string]
 
 func init() {
-	def := "SRR/dev (+https://github.com/gllera/srr)"
+	def := "drr/dev (+https://github.com/gllera/srr)"
 	userAgent.Store(&def)
 }
 

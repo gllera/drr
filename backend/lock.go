@@ -13,7 +13,7 @@ import (
 	"os"
 	"time"
 
-	"srr/store"
+	"drr/store"
 )
 
 // The advisory markers — `.locked` (the store writer) and `.config.locked` (the
@@ -160,13 +160,13 @@ func acquireMarker(ctx context.Context, b store.Backend, key string) error {
 		// no information gained, one more way for a future classifier that tests
 		// cancellation before contention to answer the wrong question.
 		//nolint:errorlint // %v is deliberate; see above
-		return fmt.Errorf("%s exists and could not be read to classify its holder (%v); if no srr is running, clear it with --force: %w", key, rerr, os.ErrExist)
+		return fmt.Errorf("%s exists and could not be read to classify its holder (%v); if no drr is running, clear it with --force: %w", key, rerr, os.ErrExist)
 	case !present:
 		// Released between our create and this read — one clean retry, and any
 		// second collision is a genuinely live peer.
 		return b.Put(ctx, key, bytes.NewReader(body), false)
 	case held.Owner == "":
-		return fmt.Errorf("%s was left by a writer that recorded no lease (an older srr, or a corrupt marker), so its liveness cannot be judged; if no srr is running, clear it with --force: %w", key, os.ErrExist)
+		return fmt.Errorf("%s was left by a writer that recorded no lease (an older srr, or a corrupt marker), so its liveness cannot be judged; if no drr is running, clear it with --force: %w", key, os.ErrExist)
 	case held.Owner == leaseOwner:
 		slog.Info("reclaiming this process's own abandoned lease", "key", key)
 	case held.heldByPeer(now):

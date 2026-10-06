@@ -8,7 +8,7 @@ import (
 	"sync"
 	"testing"
 
-	"srr/store"
+	"drr/store"
 )
 
 // getCountingBackend counts reads per key prefix, so a test can assert that

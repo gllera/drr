@@ -13,7 +13,7 @@ import (
 	"strings"
 	"testing"
 
-	"srr/store"
+	"drr/store"
 )
 
 // makeTarGz builds a gzip-compressed tar of name→content, the way

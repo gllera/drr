@@ -3,7 +3,7 @@
 #
 #   <area>   a label, printed in the report
 #   <regex>  a POSIX ERE matched against the profile's import path
-#            (`srr/db_pack.go`, `srr/store/s3.go`) — the line:col span is
+#            (`drr/db_pack.go`, `drr/store/s3.go`) — the line:col span is
 #            stripped before matching, so patterns are plain path regexes
 #   <floor>  the minimum statement coverage percentage for that area
 #
@@ -57,8 +57,8 @@
 # area      pattern                  floor    measured
 
 total       .                         84.0  # 85.1  every package in the profile
-db          ^srr/db[^/]*\.go$         83.0  # 84.6  the pack/meta/expire/out writers
-seen        ^srr/seen\.go$            88.0  # 89.7  the dedup sidecar's binary codec
-store       ^srr/store/               84.0  # 85.8  the four storage backends (STORE, above)
-mod         ^srr/mod/                 94.0  # 95.7  the content pipeline
-ingest      ^srr/ingest/              88.0  # 89.1  the feed parser + external protocol
+db          ^drr/db[^/]*\.go$         83.0  # 84.6  the pack/meta/expire/out writers
+seen        ^drr/seen\.go$            88.0  # 89.7  the dedup sidecar's binary codec
+store       ^drr/store/               84.0  # 85.8  the four storage backends (STORE, above)
+mod         ^drr/mod/                 94.0  # 95.7  the content pipeline
+ingest      ^drr/ingest/              88.0  # 89.1  the feed parser + external protocol

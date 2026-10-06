@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"srr/mod"
+	"drr/mod"
 )
 
 // requireSh skips a test on the rare platform without /bin/sh, since the

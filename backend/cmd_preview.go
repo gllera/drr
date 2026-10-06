@@ -9,8 +9,8 @@ import (
 	"net/url"
 	"time"
 
-	"srr/ingest"
-	"srr/mod"
+	"drr/ingest"
+	"drr/mod"
 )
 
 type PreviewCmd struct {
@@ -21,7 +21,7 @@ type PreviewCmd struct {
 	Pipe    []string `short:"p" sep:"none" help:"Ad-hoc pipeline override (repeat -p per step), like a feed-level pipe: overrides the recipe's pipe; #default expands to the recipe's effective pipe."`
 	Ingest  string   `short:"i" help:"Ad-hoc ingest override, like a feed-level ingest: built-in ('#feed') or shell command. Overrides the recipe's ingest."`
 	Secrets []string `name:"secrets" sep:"none" help:"Ad-hoc secret-scope grant override (repeat per scope), like a feed-level grant: overrides the recipe's."`
-	Addr    string   `short:"a" default:"localhost:8080" env:"SRR_PREVIEW_ADDR" help:"Address to listen on."`
+	Addr    string   `short:"a" default:"localhost:8080" env:"DRR_PREVIEW_ADDR" help:"Address to listen on."`
 }
 
 var previewTmpl = template.Must(template.New("preview").Funcs(template.FuncMap{
@@ -40,7 +40,7 @@ var previewTmpl = template.Must(template.New("preview").Funcs(template.FuncMap{
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8' fill='%23f26522'><circle cx='1' cy='7' r='1'/><path d='M0 3v1a4 4 0 014 4h1A5 5 0 000 3z'/><path d='M0 0v1a7 7 0 017 7h1A8 8 0 000 0z'/></svg>" />
-<title>SRR - Preview</title>
+<title>drr - Preview</title>
 <style>
   :root { color-scheme: light dark; }
   body { max-width: 800px; margin: 0 auto; padding: 1em; font-family: sans-serif; }
@@ -98,7 +98,7 @@ func previewFetch(ctx context.Context, recipes map[string]Recipe, recipeName, in
 }
 
 // resolveProbe is the look-before-you-subscribe probe behind POST /api/resolve
-// and srr_resolve_feed: it fetches rawURL through the recipe's ingest (with the
+// and drr_resolve_feed: it fetches rawURL through the recipe's ingest (with the
 // same feed-level overrides as renderPreview) and reports the resolved feed URL
 // (subscribe-time discovery folds a homepage to its advertised feed), the
 // feed-level title and the item count. Read-only and advisory — save
@@ -126,7 +126,7 @@ func resolveProbe(ctx context.Context, recipeName, ingestOverride string, secret
 }
 
 // previewURL is renderPreview over the store's own recipes — the one entry
-// point `srr preview`, POST /api/preview and srr_preview_feed share. The
+// point `srr preview`, POST /api/preview and drr_preview_feed share. The
 // recipes are read in a short read-only scope that closes before the network
 // preview starts.
 func previewURL(ctx context.Context, recipeName string, pipeOverride []string, ingestOverride string, secretsOverride []string, rawURL string) ([]*Item, error) {

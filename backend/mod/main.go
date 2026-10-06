@@ -84,7 +84,7 @@ func (t *tailBuffer) Tail() string {
 }
 
 // CmdTimeout bounds a single external (shell) command invocation when > 0.
-// main sets it from the resolved --cmd-timeout / SRR_CMD_TIMEOUT global after
+// main sets it from the resolved --cmd-timeout / DRR_CMD_TIMEOUT global after
 // parsing; zero or negative (the default) means UNLIMITED — matching
 // --asset-process-timeout's philosophy: a legitimate source (a slow archive
 // backfill, a big media download inside an ingest command) can outlast any

@@ -36,7 +36,7 @@ async function waitApi(addr: string): Promise<void> {
 }
 
 describe("browser: admin page", () => {
-   const appDir = resolve(process.cwd(), "../dist/srrf")
+   const appDir = resolve(process.cwd(), "../dist/drrf")
    let browser: Browser
    let store: string
    let feeds: FeedServer
@@ -51,7 +51,7 @@ describe("browser: admin page", () => {
       const apiPort = await freePort()
       const addr = `127.0.0.1:${apiPort}`
       serve = spawn(srrBin(), ["-o", store, "serve", "-a", addr], {
-         env: { ...process.env, SRR_CONFIG_INLINE: "{}", SRR_ALLOW_PRIVATE_FETCH: "1" },
+         env: { ...process.env, DRR_CONFIG_INLINE: "{}", DRR_ALLOW_PRIVATE_FETCH: "1" },
          stdio: "ignore",
       })
       await waitApi(addr)
@@ -73,7 +73,7 @@ describe("browser: admin page", () => {
       const p = await browser.newPage()
       await p.goto(`${withApi.baseUrl}/admin.html`)
       await p.waitForFunction(() => document.body.textContent?.includes("Admin E2E Feed"), { timeout: 10_000 })
-      expect(await p.evaluate(() => document.body.textContent)).not.toContain("needs `srr serve`")
+      expect(await p.evaluate(() => document.body.textContent)).not.toContain("needs `drr serve`")
       await p.close()
    })
 

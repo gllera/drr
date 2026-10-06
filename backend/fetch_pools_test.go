@@ -4,7 +4,7 @@ import (
 	"context"
 	"testing"
 
-	"srr/ingest"
+	"drr/ingest"
 )
 
 // The fan-out's worker pools are built once per COMMAND, not once per cycle:

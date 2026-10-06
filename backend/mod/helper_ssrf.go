@@ -12,7 +12,7 @@ import (
 
 // AllowPrivateFetch disables the SSRF guard when true. Self-hosters who
 // legitimately fetch feeds/media from LAN or loopback addresses opt out via the
-// --allow-private-fetch flag / SRR_ALLOW_PRIVATE_FETCH env; main sets this from
+// --allow-private-fetch flag / DRR_ALLOW_PRIVATE_FETCH env; main sets this from
 // the resolved global after parsing. Defaults false (guard on).
 var AllowPrivateFetch bool
 
@@ -97,7 +97,7 @@ func blockedIP(ip net.IP) bool {
 // guardDialControl is a net.Dialer.Control hook: it runs after DNS resolution
 // with the concrete address about to be dialed, so it blocks SSRF without a
 // rebinding TOCTOU and re-checks every hop of a redirect (each hop dials
-// afresh). Disabled when SRR_ALLOW_PRIVATE_FETCH is set.
+// afresh). Disabled when DRR_ALLOW_PRIVATE_FETCH is set.
 func guardDialControl(_, address string, _ syscall.RawConn) error {
 	if AllowPrivateFetch {
 		return nil
@@ -111,7 +111,7 @@ func guardDialControl(_, address string, _ syscall.RawConn) error {
 		return fmt.Errorf("ssrf guard: refusing to dial non-IP address %q", address)
 	}
 	if blockedIP(ip) {
-		return fmt.Errorf("ssrf guard: refusing to dial private/loopback address %s (set SRR_ALLOW_PRIVATE_FETCH=1 to override)", ip)
+		return fmt.Errorf("ssrf guard: refusing to dial private/loopback address %s (set DRR_ALLOW_PRIVATE_FETCH=1 to override)", ip)
 	}
 	return nil
 }

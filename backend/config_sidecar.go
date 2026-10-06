@@ -8,7 +8,7 @@ import (
 	"maps"
 	"slices"
 
-	"srr/store"
+	"drr/store"
 )
 
 // The backend-only configuration sidecar — docs/MANIFEST-SPEC.md §4.3.

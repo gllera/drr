@@ -17,7 +17,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
-	"srr/ingest"
+	"drr/ingest"
 )
 
 // stdout is the destination for printFormatted. Tests substitute this to
@@ -311,7 +311,7 @@ type UpdCmd struct {
 }
 
 func (o *UpdCmd) Run() error {
-	// The flags mean exactly what srr_update_feed's pointers mean (nil = keep),
+	// The flags mean exactly what drr_update_feed's pointers mean (nil = keep),
 	// so the CLI rides the same merge-on-absent build. A repeatable flag is nil
 	// when absent; a lone -p "" / --secrets "" is present and filters to nil =
 	// cleared (normalizeFeed's filterPipe).
@@ -336,7 +336,7 @@ func (o *UpdCmd) Run() error {
 		return fmt.Errorf("nothing to update")
 	}
 	// Offline pre-checks, before any store read or network probe. titleErr is
-	// upd's whole title rule, shared with srr_update_feed.
+	// upd's whole title rule, shared with drr_update_feed.
 	if err := in.titleErr(); err != nil {
 		return err
 	}
@@ -654,7 +654,7 @@ func (o *EditCmd) Run() error {
 		return fmt.Errorf("marshal feed: %w", err)
 	}
 
-	tmp, err := os.CreateTemp("", fmt.Sprintf("srr-feed-%d-*.json", o.ID))
+	tmp, err := os.CreateTemp("", fmt.Sprintf("drr-feed-%d-*.json", o.ID))
 	if err != nil {
 		return fmt.Errorf("create tempfile: %w", err)
 	}

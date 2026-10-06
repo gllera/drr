@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"srr/mod"
+	"drr/mod"
 )
 
 func rssServer(t *testing.T) string {

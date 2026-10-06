@@ -9,7 +9,7 @@ import (
 	"maps"
 	"slices"
 
-	"srr/store"
+	"drr/store"
 )
 
 // Physical compaction — docs/MANIFEST-SPEC.md §9.2, the one operation in the

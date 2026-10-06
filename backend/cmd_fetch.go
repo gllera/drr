@@ -19,8 +19,8 @@ import (
 	"syscall"
 	"time"
 
-	"srr/mod"
-	"srr/store"
+	"drr/mod"
+	"drr/store"
 
 	"golang.org/x/sync/errgroup"
 )
@@ -28,16 +28,16 @@ import (
 // feedFilter restricts a fetch cycle to a subset of feeds by tag and/or feed
 // id, with both include and exclude logic. It is embedded in FetchCmd (backs
 // `srr fetch`) and ServeCmd (backs `srr serve --interval`) so the same
-// SRR_FETCH_* env reaches the persistent loop. All four are sep:"," slices, so
+// DRR_FETCH_* env reaches the persistent loop. All four are sep:"," slices, so
 // each accepts comma-separated values AND repeats (`--tag a,b` ≡ `--tag a
 // --tag b`), and kong splits env values on the same separator. Tag selectors
 // match hierarchically (see matchTag). Empty = no restriction (fetch every
 // feed), the historical default.
 type feedFilter struct {
-	Tag         []string `short:"g" sep:"," env:"SRR_FETCH_TAG" help:"Only fetch feeds whose tag is (or is under) one of these; comma-separated or repeated. Hierarchical: 'news' also matches 'news/tech'."`
-	Feed        []int    `short:"i" sep:"," env:"SRR_FETCH_FEED" help:"Only fetch these feed ids; comma-separated or repeated."`
-	ExcludeTag  []string `sep:"," env:"SRR_FETCH_EXCLUDE_TAG" help:"Skip feeds whose tag is (or is under) one of these; comma-separated or repeated. Hierarchical, like --tag."`
-	ExcludeFeed []int    `sep:"," env:"SRR_FETCH_EXCLUDE_FEED" help:"Skip these feed ids; comma-separated or repeated."`
+	Tag         []string `short:"g" sep:"," env:"DRR_FETCH_TAG" help:"Only fetch feeds whose tag is (or is under) one of these; comma-separated or repeated. Hierarchical: 'news' also matches 'news/tech'."`
+	Feed        []int    `short:"i" sep:"," env:"DRR_FETCH_FEED" help:"Only fetch these feed ids; comma-separated or repeated."`
+	ExcludeTag  []string `sep:"," env:"DRR_FETCH_EXCLUDE_TAG" help:"Skip feeds whose tag is (or is under) one of these; comma-separated or repeated. Hierarchical, like --tag."`
+	ExcludeFeed []int    `sep:"," env:"DRR_FETCH_EXCLUDE_FEED" help:"Skip these feed ids; comma-separated or repeated."`
 }
 
 // shutdownGrace bounds how long an in-flight --interval cycle may keep running
@@ -56,16 +56,16 @@ type FetchCmd struct {
 	GC    gcFlags    `embed:"" group:"Fetch-cycle flags:"`
 	Net   netFlags   `embed:"" group:"Network flags:"`
 
-	Interval time.Duration `help:"Run fetch in a loop with this interval." default:"0" env:"SRR_FETCH_INTERVAL"`
+	Interval time.Duration `help:"Run fetch in a loop with this interval." default:"0" env:"DRR_FETCH_INTERVAL"`
 
 	// Spool / InboxProducers are the two halves of the inbox pattern, which
 	// splits fetch EGRESS from the single writer so a box with better network
 	// reach can fetch feeds the lock-holder cannot. See docs/INBOX-SPEC.md.
 	// Kong has no optional-value flags, so producer mode is a bool plus a name
 	// that defaults to this host's.
-	Spool          bool     `help:"Producer mode: fetch the selected feeds WITHOUT the store lock and spool the cycle to inbox/<name>.gz for a consolidator to drain, instead of writing packs. Requires an explicit --tag/--feed selector." env:"SRR_SPOOL"`
-	SpoolName      string   `name:"spool-name" help:"Producer slot name for --spool (default: this host's name)." env:"SRR_SPOOL_NAME"`
-	InboxProducers []string `name:"inbox-producers" sep:"," help:"Consolidator mode: drain these producers' inbox/<name>.gz spools into each cycle's batch." env:"SRR_INBOX_PRODUCERS"`
+	Spool          bool     `help:"Producer mode: fetch the selected feeds WITHOUT the store lock and spool the cycle to inbox/<name>.gz for a consolidator to drain, instead of writing packs. Requires an explicit --tag/--feed selector." env:"DRR_SPOOL"`
+	SpoolName      string   `name:"spool-name" help:"Producer slot name for --spool (default: this host's name)." env:"DRR_SPOOL_NAME"`
+	InboxProducers []string `name:"inbox-producers" sep:"," help:"Consolidator mode: drain these producers' inbox/<name>.gz spools into each cycle's batch." env:"DRR_INBOX_PRODUCERS"`
 
 	feedFilter
 
@@ -275,7 +275,7 @@ func validSpoolName(name string) bool { return validKeySegment(name) }
 // one-shot runs (Interval == 0), the GUI single-feed path (o.only, which
 // returns before this is consulted), and any explicit include selector are a
 // human asking for those feeds NOW, so they always poll at full rate. The
-// env kill-switch (SRR_FETCH_BACKOFF_MAX=0) disables it without a redeploy.
+// env kill-switch (DRR_FETCH_BACKOFF_MAX=0) disables it without a redeploy.
 func (o *FetchCmd) backoffActive() bool {
 	return o.Interval > 0 && globals.FetchBackoffMax > 0 &&
 		len(o.Tag) == 0 && len(o.Feed) == 0
@@ -357,7 +357,7 @@ func runCycleSafe(cycle func() error) (err error) {
 }
 
 // runOnDemandCycle runs the one-shot cycle the GUI's fetch button (SSE) and
-// srr_fetch trigger: runFetch restricted to only (empty = every feed; an
+// drr_fetch trigger: runFetch restricted to only (empty = every feed; an
 // unknown id fails the cycle), under runCycleSafe, reporting each finished
 // feed to onFeed. It owns a per-call transport and drops its idle keep-alive
 // sockets on return rather than letting them linger ~90s (IdleConnTimeout),
@@ -644,7 +644,7 @@ func sweepAssetCache(dir string, maxAge time.Duration) int {
 // feed-fetch path: the #feed fetcher drives this client for BOTH the configured
 // feed URL and the auto-discovered <link rel=alternate> target — a URL pulled
 // out of fetched HTML, i.e. attacker-influenced — and the guard re-checks every
-// redirect hop. It honors SRR_ALLOW_PRIVATE_FETCH (via mod.AllowPrivateFetch),
+// redirect hop. It honors DRR_ALLOW_PRIVATE_FETCH (via mod.AllowPrivateFetch),
 // so the flag's documented scope actually covers feed fetches. Pooling limits
 // are sized to the worker count; SafeTransport's IdleConnTimeout is 90 s.
 func newFetchClient(workers int) *http.Client {
@@ -842,7 +842,7 @@ func (o *FetchCmd) fetchPhase(ctx context.Context, db *DB, client *http.Client, 
 	// mandatory: handing a command an empty working dir would run it in SRR's
 	// own cwd (littering it, and its self-hosted files would never upload), so
 	// a dir we can't create is a hard error, not a silent disable. Override
-	// the location with --cache-dir/SRR_CACHE_DIR if the default is unwritable.
+	// the location with --cache-dir/DRR_CACHE_DIR if the default is unwritable.
 	// globals.CacheDir is always set (kong ${cacheDir} default + the
 	// post-parse floor in main; tests set it in setupTestDB), so the shared
 	// cache dir needs no fallback resolution here.

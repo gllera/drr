@@ -14,7 +14,7 @@ import (
 
 	"golang.org/x/net/html/charset"
 
-	"srr/mod"
+	"drr/mod"
 )
 
 // "#feed" is the default zero-config fetcher: HTTP GET with If-None-Match

@@ -16,7 +16,7 @@ import (
 	"testing"
 	"time"
 
-	"srr/store"
+	"drr/store"
 )
 
 var ctx = context.Background()

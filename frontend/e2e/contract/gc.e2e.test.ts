@@ -11,7 +11,7 @@ import { mountReader } from "./mount"
 // switch so every dirty cycle consolidates, as the pre-delta writer did.
 // Delta-chain behavior has its own suite (delta.e2e.test.ts) and rides every
 // OTHER suite through the default --max-deltas.
-process.env.SRR_MAX_DELTAS = "0"
+process.env.DRR_MAX_DELTAS = "0"
 
 // Four article-producing fetches advance the latest-pack generation to L4.
 // The backend GC (keep=2, run after every fetch commit) must have dropped

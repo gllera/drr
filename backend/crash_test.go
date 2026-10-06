@@ -11,7 +11,7 @@ import (
 	"sync"
 	"testing"
 
-	"srr/store"
+	"drr/store"
 )
 
 // The stop-anytime crash harness (TST1).

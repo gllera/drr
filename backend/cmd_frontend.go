@@ -19,7 +19,7 @@ import (
 	"strings"
 	"time"
 
-	"srr/store"
+	"drr/store"
 )
 
 // githubAPIBase is the GitHub REST API root. A package var so tests can point it

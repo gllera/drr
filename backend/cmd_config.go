@@ -7,7 +7,7 @@ import (
 	"slices"
 	"strings"
 
-	"srr/store"
+	"drr/store"
 )
 
 type ConfigCmd struct {
@@ -19,11 +19,11 @@ type ConfigCmd struct {
 }
 
 // expectedEnv is the conventional env-var name for a global shown as `name`:
-// SRR_<SCREAMING_SNAKE(name)>. It mirrors store.EnvName's grammar (less the
-// scheme) so cmd_config can tell whether an env name is mechanically derivable
-// from the displayed field name.
+// DRR_<SCREAMING_SNAKE(name)>. It still mirrors store.EnvName's grammar (less
+// the scheme), but with the DRR_ prefix, so cmd_config can tell whether an env
+// name is mechanically derivable from the displayed field name.
 func expectedEnv(name string) string {
-	return "SRR_" + strings.ToUpper(strings.ReplaceAll(name, "-", "_"))
+	return "DRR_" + strings.ToUpper(strings.ReplaceAll(name, "-", "_"))
 }
 
 // globalEnvName returns the env var that sets a global flag (its kong env: tag),

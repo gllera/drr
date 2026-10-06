@@ -136,11 +136,11 @@ The fetch/write-cycle knobs are declared only on the commands that read them, in
 | `--cmd-timeout` | 0 (unlimited) | Timeout for a single external ingest/mod command (Go duration). `0` (the default) means **unlimited** — no deadline; the command is still bounded by run cancellation (SIGINT/SIGTERM). Does **not** bound `--asset-process`/`--asset-peek` — those use `--asset-process-timeout`. |
 | `--allow-private-fetch` | false | Disable the SSRF guard (allow fetching feeds/media from private/loopback addresses) — security override |
 
-Global and command-scoped flags can also be set via environment variables (prefixed `SRR_`, e.g. `SRR_WORKERS`, `SRR_CMD_TIMEOUT`, `SRR_ALLOW_PRIVATE_FETCH`) or in a YAML config file using their long flag names as keys — the scoped flags deliberately keep resolving from their **top-level** YAML keys, not command-nested ones, so existing config files work unchanged:
+Global and command-scoped flags can also be set via environment variables (prefixed `DRR_`, e.g. `DRR_WORKERS`, `DRR_CMD_TIMEOUT`, `DRR_ALLOW_PRIVATE_FETCH`) or in a YAML config file using their long flag names as keys — the scoped flags deliberately keep resolving from their **top-level** YAML keys, not command-nested ones, so existing config files work unchanged:
 
 ```yaml
-# $XDG_CONFIG_HOME/srr/srr.yaml (or override path with $SRR_CONFIG,
-# or pass the YAML content directly via $SRR_CONFIG_INLINE)
+# $XDG_CONFIG_HOME/srr/srr.yaml (or override path with $DRR_CONFIG,
+# or pass the YAML content directly via $DRR_CONFIG_INLINE)
 workers: 4
 pack-size: 500             # command-scoped flag — still a top-level key
 store: /path/to/packs
@@ -149,27 +149,27 @@ stores:                    # optional --store alias map: srr -o local, srr -o pr
   prod: s3://my-bucket/feeds
 ```
 
-Precedence: CLI flags > env vars > config file > defaults. `$SRR_CONFIG_INLINE`, when set, supersedes `$SRR_CONFIG`. Run `srr config` to print the resolved values; a value's env var is shown in brackets only when its name deviates from the conventional `SRR_<FIELD>` derivation (a derivable name is omitted to cut noise).
+Precedence: CLI flags > env vars > config file > defaults. `$DRR_CONFIG_INLINE`, when set, supersedes `$DRR_CONFIG`. Run `srr config` to print the resolved values; a value's env var is shown in brackets only when its name deviates from the conventional `SRR_<FIELD>` derivation (a derivable name is omitted to cut noise).
 
 **Per-command flags** (the ones outside the three scoped groups above) are also YAML-settable, but **nested under their command path** (using the command names, not the aliases) rather than at the top level — a top-level `interval:` is ignored, `fetch: { interval: … }` is applied:
 
 ```yaml
 store: /path/to/packs      # global (top-level)
 fetch:
-  interval: 30m            # fetch --interval      (SRR_FETCH_INTERVAL)
+  interval: 30m            # fetch --interval      (DRR_FETCH_INTERVAL)
 serve:
-  addr: localhost:8088     # serve --addr          (SRR_SERVE_ADDR)
-  interval: 30m            # serve --interval      (SRR_SERVE_INTERVAL)
+  addr: localhost:8088     # serve --addr          (DRR_SERVE_ADDR)
+  interval: 30m            # serve --interval      (DRR_SERVE_INTERVAL)
 ```
 
 The command-scoped keys that carry an env var (all take a CLI flag, env var, or the nested YAML key above):
 
 | Command | Nested YAML key | Flag / env | Default | Description |
 |---------|-----------------|-----------|---------|-------------|
-| `fetch` | `fetch.interval` | `--interval` / `SRR_FETCH_INTERVAL` | 0 (single run) | Run fetch in a loop at this interval (`0` = fetch once and exit). |
-| `serve` | `serve.addr` | `--addr` / `SRR_SERVE_ADDR` | localhost:8088 | Admin GUI listen address (loopback only by default). |
-| `serve` | `serve.interval` | `--interval` / `SRR_SERVE_INTERVAL` | 0 (off) | Also run a background fetch loop at this interval. |
-| `preview` | `preview.addr` | `--addr` / `SRR_PREVIEW_ADDR` | localhost:8080 | Preview HTTP listen address. |
+| `fetch` | `fetch.interval` | `--interval` / `DRR_FETCH_INTERVAL` | 0 (single run) | Run fetch in a loop at this interval (`0` = fetch once and exit). |
+| `serve` | `serve.addr` | `--addr` / `DRR_SERVE_ADDR` | localhost:8088 | Admin GUI listen address (loopback only by default). |
+| `serve` | `serve.interval` | `--interval` / `DRR_SERVE_INTERVAL` | 0 (off) | Also run a background fetch loop at this interval. |
+| `preview` | `preview.addr` | `--addr` / `DRR_PREVIEW_ADDR` | localhost:8080 | Preview HTTP listen address. |
 | `frontend update` | `frontend.update.repo` | `--repo` / `SRR_FE_REPO` | gllera/srr | GitHub `owner/name` to install the reader release from. |
 
 ### Secrets
@@ -347,7 +347,7 @@ The command reads it, fetches its source, and prints exactly one response object
 - A **non-zero exit code** fails the fetch for that feed only (the error is recorded in the feed's `ferr`); all other feeds still fetch and commit.
 - **Empty stdout is an error** — emit at least `{"items":[]}` (or `{"not_modified":true}`).
 - stdout is capped at 64 MiB; exceeding it fails the fetch.
-- The command is **unbounded by default** — no time budget; it runs until it exits or the whole run is cancelled (SIGINT/SIGTERM). The `--cmd-timeout` flag / `SRR_CMD_TIMEOUT` env (a Go duration; ≤ 0 = unlimited) opts into a budget, after which the command is killed and the fetch fails for that feed. The command must not block waiting for more stdin after consuming the single request object.
+- The command is **unbounded by default** — no time budget; it runs until it exits or the whole run is cancelled (SIGINT/SIGTERM). The `--cmd-timeout` flag / `DRR_CMD_TIMEOUT` env (a Go duration; ≤ 0 = unlimited) opts into a budget, after which the command is killed and the fetch fails for that feed. The command must not block waiting for more stdin after consuming the single request object.
 - `not_modified: true` (or a response with zero `items`) **preserves** the feed's dedup state, so a transient empty response won't drop it.
 
 ### Self-hosting files
@@ -363,9 +363,9 @@ After the pipe pipeline runs, SRR's automatic final step scans each item's `cont
 
 > **Note:** `<video poster>` is *not* a supported marker target — the `#sanitize` step strips a `#`-prefixed poster before the upload step runs (its allowlist constrains posters to `http(s)://` or `assets/`). Reference posters as `http(s)` URLs, or host the image via `<img>` instead.
 
-> **Asset processing.** If the operator configured `--asset-process` / `SRR_ASSET_PROCESS` (e.g. `webify -m 720`), every asset is piped through that command to transcode/shrink its bytes just before upload — so a file you self-host may be re-encoded (and the size cap applies to the processed output). It runs only on the first upload of a given source file (re-used assets are never re-processed) and is fail-soft (a command error keeps the original bytes). By default the stored key keeps the *source* extension even if the format changes, and the object gets a generic `application/octet-stream` type — declare the real type either by adding an `{output}` token to `--asset-process` (its stdout JSON sets the Content-Type/-Encoding) or by configuring `--asset-peek` (its `extension`/`mimetype` set the stored key extension and Content-Type, and its `supported:false` skips processing). The dedup key always hashes the *source* bytes, so peek runs on every asset but processing still only runs on the first upload.
+> **Asset processing.** If the operator configured `--asset-process` / `DRR_ASSET_PROCESS` (e.g. `webify -m 720`), every asset is piped through that command to transcode/shrink its bytes just before upload — so a file you self-host may be re-encoded (and the size cap applies to the processed output). It runs only on the first upload of a given source file (re-used assets are never re-processed) and is fail-soft (a command error keeps the original bytes). By default the stored key keeps the *source* extension even if the format changes, and the object gets a generic `application/octet-stream` type — declare the real type either by adding an `{output}` token to `--asset-process` (its stdout JSON sets the Content-Type/-Encoding) or by configuring `--asset-peek` (its `extension`/`mimetype` set the stored key extension and Content-Type, and its `supported:false` skips processing). The dedup key always hashes the *source* bytes, so peek runs on every asset but processing still only runs on the first upload.
 
-Two dedup layers result: the **cache** (yours) avoids re-downloading; the **content hash** (SRR's) avoids re-uploading. The cache root defaults to `$XDG_CACHE_HOME/srr` — override with `--cache-dir` / `SRR_CACHE_DIR`. It is disposable (the store is the source of truth) but **grows unbounded**: prune it yourself if disk is tight.
+Two dedup layers result: the **cache** (yours) avoids re-downloading; the **content hash** (SRR's) avoids re-uploading. The cache root defaults to `$XDG_CACHE_HOME/srr` — override with `--cache-dir` / `DRR_CACHE_DIR`. It is disposable (the store is the source of truth) but **grows unbounded**: prune it yourself if disk is tight.
 
 ### Reference implementation
 
@@ -424,7 +424,7 @@ Articles pass through a chain of mods during fetch. The pipe is defined per reci
 - `#embed` — rewrites known-provider `<iframe>` embeds (YouTube incl. shorts/nocookie, Vimeo, Dailymotion, Spotify, TikTok, Twitch incl. clips, SoundCloud, Streamable, Bandcamp) into a linked thumbnail (when derivable — YouTube and Dailymotion only) plus a labelled text link, so the post's video survives sanitization as a link instead of vanishing; TikTok and Bandcamp link the normalized player page, the only target derivable from an embed URL that names no author/artist; unknown iframes are left for `#sanitize` to strip; place before `#sanitize`
 - `#enclosure` — prepends media that rides outside the article body (RSS `<enclosure>`, Atom `<link rel="enclosure">`, `media:content`/`media:thumbnail` incl. `media:group`, `itunes:image`) as leading `<img>`/`<video controls>`/`<audio controls>` blocks; skips media already visible in the body; no-ops for external-ingest items; place before `#sanitize` (and before `#dedupmedia` if used)
 - `#untrack` — strips tracking freight: beacon images (known endpoints or ≤2px declared), `utm_*`/`fbclid`-class query parameters from links and media URLs (other params preserved verbatim), and the trailing WordPress "The post … appeared first on …" footer; place before `#sanitize` and after `#unlazy`
-- `#selfhost` — downloads remote `<img>`/`<video>`/`<audio>` media → `#`-marker → existing upload step converts (`SRR_ASSET_PROCESS`) and self-hosts to `assets/`; network-bound + fail-open per asset; place after `#default` so only sanitizer-approved media is downloaded (e.g. `["#default", "#selfhost"]`)
+- `#selfhost` — downloads remote `<img>`/`<video>`/`<audio>` media → `#`-marker → existing upload step converts (`DRR_ASSET_PROCESS`) and self-hosts to `assets/`; network-bound + fail-open per asset; place after `#default` so only sanitizer-approved media is downloaded (e.g. `["#default", "#selfhost"]`)
 
 **Custom mods** — any shell command that reads/writes JSON via stdin/stdout (see [External mod protocol](#external-mod-protocol)):
 
@@ -488,7 +488,7 @@ Printing nothing (or only whitespace) leaves the item exactly as received.
 **Behavior contract.**
 
 - stdout is capped at 64 MiB; exceeding it errors.
-- The command is **unbounded by default** — no time budget; it runs until it exits or the whole run is cancelled (SIGINT/SIGTERM). The `--cmd-timeout` flag / `SRR_CMD_TIMEOUT` env (a Go duration; ≤ 0 = unlimited) opts into a budget, after which the command is killed.
+- The command is **unbounded by default** — no time budget; it runs until it exits or the whole run is cancelled (SIGINT/SIGTERM). The `--cmd-timeout` flag / `DRR_CMD_TIMEOUT` env (a Go duration; ≤ 0 = unlimited) opts into a budget, after which the command is killed.
 - A **non-zero exit code**, an **unmarshalable** stdout, or a mod that **changes `guid` or `published`** does *not* fail the feed: SRR logs a WARN and **drops just that one item**, then continues with the rest of the batch.
 
 A minimal reference mod — lowercase every title — using `jq`:

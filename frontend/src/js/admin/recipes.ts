@@ -80,7 +80,7 @@ function openRecipeModal(name: string | null, rcp: Recipe | null): void {
          name === "default" ? "no steps — articles pass through unchanged" : "inherits the default recipe's pipe",
    })
    // Secret scopes granted to the recipe's external commands: names from
-   // srr.yaml's secrets section, comma-separated. Must round-trip — the PUT
+   // drr.yaml's secrets section, comma-separated. Must round-trip — the PUT
    // body is full-replace, so omitting it would wipe the grant on every save.
    const secretsIn = el("input", {
       value: ((rcp && rcp.secrets) || []).join(", "),
@@ -128,7 +128,7 @@ function openRecipeModal(name: string | null, rcp: Recipe | null): void {
       el(
          "p",
          { class: "hint" },
-         "srr.yaml secret scopes granted to this recipe's external commands. Blank = no secrets.",
+         "drr.yaml secret scopes granted to this recipe's external commands. Blank = no secrets.",
       ),
       err,
       dialogRow(dlg, save, isEdit && name !== "default" ? () => deleteRecipe(name!) : null),

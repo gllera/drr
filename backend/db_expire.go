@@ -11,7 +11,7 @@ import (
 	"golang.org/x/net/html"
 	"golang.org/x/sync/errgroup"
 
-	"srr/store"
+	"drr/store"
 )
 
 // errExpireDone stops the expiration walk at the first article young enough

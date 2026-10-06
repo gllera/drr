@@ -16,7 +16,7 @@ import (
 
 	"golang.org/x/sync/errgroup"
 
-	"srr/store"
+	"drr/store"
 )
 
 // Format atoms of the writer↔reader data contract. These are the single

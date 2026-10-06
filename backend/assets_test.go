@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"srr/mod"
-	"srr/store"
+	"drr/mod"
+	"drr/store"
 )
 
 func tempStore(t *testing.T) store.Backend {

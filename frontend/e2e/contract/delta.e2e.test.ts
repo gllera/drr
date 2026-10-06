@@ -16,7 +16,7 @@ import { mountReader, type FetchIntercept } from "./mount"
 // DELIBERATE DEVIATION from the sibling suites (the refresh.e2e.test.ts
 // precedent): the `it`s form an ordered publish→refresh→assert sequence —
 // that temporal progression IS the contract under test.
-process.env.SRR_MAX_DELTAS = "2"
+process.env.DRR_MAX_DELTAS = "2"
 
 const all = nItems(6, "deltaseek") // published hours 0..5
 

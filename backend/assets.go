@@ -22,8 +22,8 @@ import (
 
 	"golang.org/x/sync/singleflight"
 
-	"srr/mod"
-	"srr/store"
+	"drr/mod"
+	"drr/store"
 )
 
 // errNotAsset classifies UploadCacheRef failures meaning "this reference is
@@ -111,7 +111,7 @@ type assetFetcher struct {
 	// sem is the run-global asset worker pool: only the singleflight LEADER (the
 	// goroutine that actually peeks/transcodes/uploads a unique asset) holds a
 	// slot, so followers coalescing on the same bytes never pin one. Sized by
-	// SRR_ASSET_WORKERS in cmd_fetch.go (cap >= 1).
+	// DRR_ASSET_WORKERS in cmd_fetch.go (cap >= 1).
 	sem chan struct{}
 
 	// baseCtx is the run/shutdown context the singleflight body runs under (set in
@@ -154,7 +154,7 @@ func newAssetFetcher(be store.Backend, maxKB int, procCmd string) *assetFetcher 
 		proc:     strings.Fields(procCmd),
 		// Valid out of the box so any caller can run UploadCacheRef: a never-cancel
 		// base ctx and a single-slot worker pool. FetchCmd.fetch overrides both —
-		// baseCtx with the run/shutdown ctx, sem sized by SRR_ASSET_WORKERS — before
+		// baseCtx with the run/shutdown ctx, sem sized by DRR_ASSET_WORKERS — before
 		// workers run, so run shutdown propagates and the pool matches the flag.
 		baseCtx: context.Background(),
 		sem:     make(chan struct{}, 1),
@@ -166,7 +166,7 @@ func newAssetFetcher(be store.Backend, maxKB int, procCmd string) *assetFetcher 
 // also IS the upload body (most assets are images of a few hundred KB); above it
 // the bytes are dropped and the upload streams straight off disk, so a big asset
 // costs one io.Copy buffer instead of its own size. That matters because asset
-// jobs run concurrently: slurping made peak heap SRR_ASSET_WORKERS × the largest
+// jobs run concurrently: slurping made peak heap DRR_ASSET_WORKERS × the largest
 // asset, and a video-heavy feed spikes hundreds of MB of transient heap on an
 // 8 GB host. A var so tests can shrink it (maxOutPayload's precedent).
 var assetInMemoryMax int64 = 1 << 20
@@ -687,7 +687,7 @@ func (a *assetFetcher) runProcess(ctx context.Context, full, localname string) (
 				return assetPayload{}, assetMeta{}, false
 			}
 		}
-		tmp, err := os.CreateTemp(a.procDir, "srr-asset-*"+path.Ext(localname))
+		tmp, err := os.CreateTemp(a.procDir, "drr-asset-*"+path.Ext(localname))
 		if err != nil {
 			slog.Warn("asset-process: create output file failed; uploading original", "asset", localname, "err", err)
 			return assetPayload{}, assetMeta{}, false

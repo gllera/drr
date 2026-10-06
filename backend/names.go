@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"slices"
 
-	"srr/store"
+	"drr/store"
 )
 
 // The object-name table — docs/MANIFEST-SPEC.md §4.5, "names are listed, never

@@ -2,10 +2,10 @@ package main
 
 import (
 	"bytes"
+	"drr/store"
 	"fmt"
 	"os"
 	"path/filepath"
-	"srr/store"
 	"strings"
 	"testing"
 )

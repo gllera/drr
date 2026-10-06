@@ -9,7 +9,7 @@ import (
 	"path"
 	"regexp"
 
-	"srr/store"
+	"drr/store"
 )
 
 // AssetGroup hosts operator tooling for the self-hosted assets/ store prefix.

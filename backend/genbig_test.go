@@ -43,7 +43,7 @@ package main
 //   SRR_GENBIG_OUT=../big SRR_GENBIG_N=20000 go test -run TestGenBigStore -count=1 .  # +20k/run
 // Then verify / serve:
 //   ./dist/srr -o bigstore inspect --validate
-//   SRR_STORE=$PWD/bigstore make dev-fe        # serve to the real reader
+//   DRR_STORE=$PWD/bigstore make dev-fe        # serve to the real reader
 //
 // Env knobs (all optional except SRR_GENBIG_OUT):
 //   SRR_GENBIG_OUT        output store dir (required; relative to backend/ cwd)

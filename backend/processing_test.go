@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"srr/ingest"
-	"srr/mod"
+	"drr/ingest"
+	"drr/mod"
 )
 
 func init() {

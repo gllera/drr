@@ -10,8 +10,8 @@ import (
 	"slices"
 	"sync/atomic"
 
-	"srr/ingest"
-	"srr/mod"
+	"drr/ingest"
+	"drr/mod"
 
 	"golang.org/x/sync/errgroup"
 )
@@ -54,7 +54,7 @@ func resolveSecrets(lists ...[]string) []string {
 func grantSecrets(ctx context.Context, recipes map[string]Recipe, recipeName string, override []string) context.Context {
 	scopes := effectiveRecipe(recipes, recipeName, Recipe{Secrets: override}).Secrets
 	if missing := mod.MissingScopes(scopes); len(missing) > 0 {
-		slog.Warn("granted secret scopes srr.yaml does not define", "scopes", missing)
+		slog.Warn("granted secret scopes drr.yaml does not define", "scopes", missing)
 	}
 	return mod.WithSecretScopes(ctx, scopes)
 }
@@ -312,7 +312,7 @@ func (c *Feed) Fetch(ctx context.Context, run *fetchRun, buf []byte, processor *
 	// config, so another box's grant must not fail this one's fetch; the scope
 	// simply contributes nothing (fail-closed).
 	if missing := mod.MissingScopes(eff.Secrets); len(missing) > 0 {
-		slog.Warn("feed grants secret scopes srr.yaml does not define", "feed", c, "scopes", missing)
+		slog.Warn("feed grants secret scopes drr.yaml does not define", "feed", c, "scopes", missing)
 	}
 	ctx = mod.WithSecretScopes(ctx, eff.Secrets)
 	// Validate the resolved pipeline once, before the item loop. A bad token

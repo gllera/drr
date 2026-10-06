@@ -122,10 +122,10 @@ func handleExport(w http.ResponseWriter, r *http.Request) {
 	}
 	if asJSON {
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
-		w.Header().Set("Content-Disposition", `attachment; filename="srr-config.json"`)
+		w.Header().Set("Content-Disposition", `attachment; filename="drr-config.json"`)
 	} else {
 		w.Header().Set("Content-Type", "text/x-opml; charset=utf-8")
-		w.Header().Set("Content-Disposition", `attachment; filename="srr-feeds.opml"`)
+		w.Header().Set("Content-Disposition", `attachment; filename="drr-feeds.opml"`)
 	}
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(data)

@@ -147,7 +147,7 @@ func TestConfigImportRejectsInvalidDocumentAtomically(t *testing.T) {
 		{"bad url", `{"version":1,"feeds":[{"title":"X","url":"not-a-url"}]}`, "invalid url"},
 		{"duplicate url", `{"version":1,"feeds":[{"title":"X","url":"https://x.example.com/f"},{"title":"Y","url":"https://x.example.com/f"}]}`, "duplicate"},
 		{"negative store dedup", `{"version":1,"dedup_days":-1,"feeds":[]}`, "dedup_days"},
-		{"future version", `{"version":99,"feeds":[]}`, "newer than this srr"},
+		{"future version", `{"version":99,"feeds":[]}`, "newer than this drr"},
 		{"bad syndicate format", `{"version":1,"feeds":[],"out":[{"name":"n","format":"xml","tags":["t"]}]}`, "format"},
 	}
 	for _, c := range cases {

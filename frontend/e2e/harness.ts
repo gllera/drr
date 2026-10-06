@@ -23,12 +23,12 @@ const REPO = resolve(HERE, "../..") // repo root
 
 let cachedBin: string | null = null
 
-// Resolve the srr binary. Honors $SRR_BIN (set by the Makefile, relative to the
-// cwd npm runs in — i.e. frontend/); otherwise defaults to <repo>/dist/srr and
+// Resolve the drr binary. Honors $DRR_BIN (set by the Makefile, relative to the
+// cwd npm runs in — i.e. frontend/); otherwise defaults to <repo>/dist/drr and
 // builds it on demand so `npm run test-*` works without `make`.
 export function srrBin(): string {
    if (cachedBin) return cachedBin
-   const bin = process.env.SRR_BIN ? resolve(process.cwd(), process.env.SRR_BIN) : resolve(REPO, "dist/srr")
+   const bin = process.env.DRR_BIN ? resolve(process.cwd(), process.env.DRR_BIN) : resolve(REPO, "dist/drr")
    if (!existsSync(bin)) {
       execFileSync("go", ["build", "-o", bin, "."], { cwd: resolve(REPO, "backend"), stdio: "inherit" })
    }
@@ -48,12 +48,12 @@ export async function srr(storeDir: string, ...args: string[]): Promise<string> 
       // localhost/LAN-feed deployment would (feed add's discovery probe and the
       // fetch loop both dial the test server).
       //
-      // SRR_CONFIG_INLINE={} keeps the run hermetic: without it the binary reads
-      // the HOST's ~/.config/srr/srr.yaml, whose knobs leak into the store under
+      // DRR_CONFIG_INLINE={} keeps the run hermetic: without it the binary reads
+      // the HOST's ~/.config/drr/drr.yaml, whose knobs leak into the store under
       // test (a configured asset-process, e.g., transcodes every self-hosted
       // asset — .png in, .avif out — so byte/key assertions diverge from CI).
       const { stdout } = await execFileAsync(srrBin(), ["-o", storeDir, ...args], {
-         env: { ...process.env, SRR_ALLOW_PRIVATE_FETCH: "1", SRR_CONFIG_INLINE: "{}" },
+         env: { ...process.env, DRR_ALLOW_PRIVATE_FETCH: "1", DRR_CONFIG_INLINE: "{}" },
       })
       return stdout
    } catch (e) {

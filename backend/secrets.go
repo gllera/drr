@@ -38,7 +38,7 @@ func parseSecrets(configData []byte) (map[string]map[string]string, error) {
 			Secrets map[string]string `yaml:"secrets"`
 		}
 		if yaml.Unmarshal(configData, &flat) == nil && len(flat.Secrets) > 0 {
-			return nil, fmt.Errorf("secrets are scoped now (secrets → scope → name → value): wrap the entries under a scope name and grant it via `srr recipe set --secrets <scope>` or `srr feed upd --secrets <scope>`")
+			return nil, fmt.Errorf("secrets are scoped now (secrets → scope → name → value): wrap the entries under a scope name and grant it via `drr recipe set --secrets <scope>` or `drr feed upd --secrets <scope>`")
 		}
 		return nil, fmt.Errorf("parsing secrets: %w", err)
 	}

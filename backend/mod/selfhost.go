@@ -19,7 +19,7 @@ import (
 // #selfhost downloads an item's remote <img>/<video>/<audio> media into the
 // fetch run's shared cache dir and rewrites each reference to a "#"-marker, so
 // the end-of-pipeline upload step (main.Feed.fetch -> RewriteAttrs ->
-// assetFetcher.UploadCacheRef) peeks, converts via SRR_ASSET_PROCESS, and
+// assetFetcher.UploadCacheRef) peeks, converts via DRR_ASSET_PROCESS, and
 // content-hash uploads it to assets/. The mod itself stores/converts nothing.
 //
 // Place it AFTER #default (recipe pipe ["#default", "#selfhost"]): it then downloads
@@ -37,7 +37,7 @@ import (
 const (
 	selfhostTimeout   = 10 * time.Minute
 	selfhostMaxBody   = 128 << 20
-	selfhostUserAgent = "Mozilla/5.0 (compatible; SRR/1.0; +media-self-host)"
+	selfhostUserAgent = "Mozilla/5.0 (compatible; drr/1.0; +media-self-host)"
 )
 
 // MaxAssetSize is the self-hosted-object size cap in bytes (--max-asset-size),

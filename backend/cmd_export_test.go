@@ -220,7 +220,7 @@ func TestExportImportRoundTripTagIdentity(t *testing.T) {
 func TestOPMLMarshalRoundTrip(t *testing.T) {
 	in := OPML{
 		Version: "2.0",
-		Head:    Head{Title: "SRR feeds"},
+		Head:    Head{Title: "drr feeds"},
 		Body: Body{Outlines: []Outline{
 			{Title: "tech", Text: "tech", Outlines: []Outline{
 				{Title: "Go Blog", Text: "Go Blog", XMLURL: "https://go.example.com/rss"},
@@ -232,7 +232,7 @@ func TestOPMLMarshalRoundTrip(t *testing.T) {
 		t.Fatalf("MarshalIndent: %v", err)
 	}
 	raw := string(b)
-	if !strings.Contains(raw, `<opml version="2.0">`) || !strings.Contains(raw, "<title>SRR feeds</title>") {
+	if !strings.Contains(raw, `<opml version="2.0">`) || !strings.Contains(raw, "<title>drr feeds</title>") {
 		t.Fatalf("marshalled OPML missing envelope:\n%s", raw)
 	}
 	// Group outlines must not carry an empty xmlUrl attribute.

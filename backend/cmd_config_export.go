@@ -164,7 +164,7 @@ func (o *ImportAllCmd) Run() error {
 		return fmt.Errorf("decode config: %w", err)
 	}
 	if doc.Version > configExportVersion {
-		return fmt.Errorf("config document version %d is newer than this srr supports (%d)", doc.Version, configExportVersion)
+		return fmt.Errorf("config document version %d is newer than this drr supports (%d)", doc.Version, configExportVersion)
 	}
 
 	return withDB(true, func(ctx context.Context, db *DB) error {

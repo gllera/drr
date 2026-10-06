@@ -2,6 +2,7 @@ package main
 
 import (
 	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -16,10 +17,10 @@ import (
 // the real CLI like main() does and assert the default reaches globals.
 func TestCacheDirDefaultResolved(t *testing.T) {
 	// Ensure no ambient env var masks the default (kong's native env: handling
-	// treats even an empty SRR_CACHE_DIR as a value that overrides the default).
-	if orig, ok := os.LookupEnv("SRR_CACHE_DIR"); ok {
-		os.Unsetenv("SRR_CACHE_DIR")
-		t.Cleanup(func() { os.Setenv("SRR_CACHE_DIR", orig) })
+	// treats even an empty DRR_CACHE_DIR as a value that overrides the default).
+	if orig, ok := os.LookupEnv("DRR_CACHE_DIR"); ok {
+		os.Unsetenv("DRR_CACHE_DIR")
+		t.Cleanup(func() { os.Setenv("DRR_CACHE_DIR", orig) })
 	}
 
 	var cli CLI
@@ -36,15 +37,20 @@ func TestCacheDirDefaultResolved(t *testing.T) {
 	if _, err := parser.Parse([]string{"config"}); err != nil {
 		t.Fatalf("Parse: %v", err)
 	}
-	if want := defaultCacheDir(); globals.CacheDir != want {
+	want := defaultCacheDir()
+	if globals.CacheDir != want {
 		t.Errorf("CacheDir default = %q, want %q (config/--help would print blank)", globals.CacheDir, want)
+	}
+	if filepath.Base(want) != "drr" {
+		t.Errorf("cache dir %q is not <UserCacheDir>/drr", want)
 	}
 }
 
 // With a local store (empty scheme, no active backend config), `srr config`
 // must still print every registered backend section so unset configs are
-// discoverable. Env var names follow the conventional SRR_… derivation, so they
-// are not annotated.
+// discoverable. Env var names follow the conventional DRR_… derivation, so they
+// are not annotated. (The hidden --cdn-url keeps SRR_CDN_URL, shared with the
+// frontend build until step 2 deletes it, so it is non-conventional and shown.)
 func TestConfigPrintsAllBackendSections(t *testing.T) {
 	globals = &Globals{Store: "packs"} // local scheme: no backend config active
 	out := captureStdout(t, func() {
@@ -57,7 +63,7 @@ func TestConfigPrintsAllBackendSections(t *testing.T) {
 			t.Errorf("config output missing %q\n--- got ---\n%s", want, out)
 		}
 	}
-	if strings.Contains(out, "[SRR_") {
+	if strings.Contains(out, "[DRR_") {
 		t.Errorf("conventional env names should be suppressed\n--- got ---\n%s", out)
 	}
 }
@@ -174,12 +180,12 @@ func TestConfigSecretsKeyLookup(t *testing.T) {
 	}
 }
 
-// A conventional env tag (SRR_ + screaming-snake of the field name) is
+// A conventional env tag (DRR_ + screaming-snake of the field name) is
 // suppressed; a hand-rolled tag that breaks the convention is still shown.
 func TestGlobalEnvName(t *testing.T) {
 	type g struct {
-		Workers int    `env:"SRR_WORKERS"`    // conventional → suppressed
-		Custom  string `env:"SRR_OTHER_NAME"` // deviates from SRR_CUSTOM → shown
+		Workers int    `env:"DRR_WORKERS"`    // conventional → suppressed
+		Custom  string `env:"SRR_OTHER_NAME"` // deviates from DRR_CUSTOM → shown
 		NoEnv   string ``
 	}
 	tt := reflect.TypeOf(g{})

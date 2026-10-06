@@ -39,7 +39,7 @@ import (
 // nothing keeps the original content, it never falls back to the heuristic). A
 // malformed or unknown parameter is a hard error — unlike the fail-open
 // network path, a misconfigured pipe should surface immediately.
-//   #readability timeout=30s ua="Mozilla/5.0 (compatible; SRR/1.0)" selector=div.entry-content
+//   #readability timeout=30s ua="Mozilla/5.0 (compatible; drr/1.0)" selector=div.entry-content
 
 const (
 	// readabilityTimeout is the default per-article fetch budget (override with
@@ -55,7 +55,7 @@ const (
 	// (blogdechollos.com blocks any UA containing "extractor" — the previous
 	// "+full-text-extractor" suffix), so the identity stays honest but
 	// keyword-free. Override per pipe with ua= for origins that block this too.
-	readabilityUserAgent = "Mozilla/5.0 (compatible; SRR/1.0)"
+	readabilityUserAgent = "Mozilla/5.0 (compatible; drr/1.0)"
 )
 
 func init() {

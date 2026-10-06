@@ -23,7 +23,7 @@ import { clearDir, launchBrowser, waitList } from "./helpers"
 // store). This adds a peer on its own port (a distinct origin) with an explicit
 // Access-Control-Allow-Origin so its responses are non-opaque and cacheable.
 
-process.env.SRR_MAX_DELTAS = "0" // consolidated tail, like reader.e2e.test.ts
+process.env.DRR_MAX_DELTAS = "0" // consolidated tail, like reader.e2e.test.ts
 
 const baseUrl = inject("baseUrl") // the reader origin, e.g. http://127.0.0.1:PORT/
 const packsDir = inject("packsDir") // the same-origin HOME store dir (served at /packs/)

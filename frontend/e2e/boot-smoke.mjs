@@ -13,11 +13,11 @@
 // We check only the bundle index.html actually loads (Parcel doesn't clean
 // dist/, so orphaned bundles from earlier builds accumulate and must be
 // ignored). Runs after build-fe (Makefile `smoke-fe`, in verify-fe); npm runs
-// it in frontend/, so the build output is one level up at ../dist/srrf.
+// it in frontend/, so the build output is one level up at ../dist/drrf.
 import { existsSync, readFileSync } from "node:fs"
 import { join } from "node:path"
 
-const DIST = join(process.cwd(), "..", "dist", "srrf")
+const DIST = join(process.cwd(), "..", "dist", "drrf")
 const indexPath = join(DIST, "index.html")
 
 let html

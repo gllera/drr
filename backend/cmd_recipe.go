@@ -7,7 +7,7 @@ import (
 	"sort"
 	"strings"
 
-	"srr/mod"
+	"drr/mod"
 )
 
 // RecipeGroup holds the `srr recipe` sub-commands. Recipes are named
@@ -59,7 +59,7 @@ type RecipeSetCmd struct {
 	Name    string   `arg:"" help:"Recipe name. 'default' is the reserved fallback recipe."`
 	Ingest  string   `short:"i" help:"Ingest strategy: built-in ('#feed') or shell command. Empty inherits the default recipe (⇒ #feed)."`
 	Pipe    []string `short:"p" sep:"none" help:"Pipeline step; repeat -p per step (not comma-separated). #default expands to the default recipe's pipe (not allowed in 'default')."`
-	Secrets []string `name:"secrets" sep:"none" help:"Secret scope (srr.yaml secrets section) granted to this recipe's external commands; repeat per scope. No grant ⇒ no secrets."`
+	Secrets []string `name:"secrets" sep:"none" help:"Secret scope (drr.yaml secrets section) granted to this recipe's external commands; repeat per scope. No grant ⇒ no secrets."`
 }
 
 func (o *RecipeSetCmd) Run() error {
@@ -215,7 +215,7 @@ func validatePipe(steps []string, allowDefault bool) error {
 	// `#readability timout=30s` is misspelled is to run the step — which is
 	// exactly what mod.Validate does, against a throwaway item. Without this the
 	// typo was stored happily by `srr recipe set`, `srr feed add -p`, `srr store
-	// import`, the GUI's steps editor and srr_update_feed, and then failed the
+	// import`, the GUI's steps editor and drr_update_feed, and then failed the
 	// FETCH of every feed on that recipe, every cycle, with no signal at the
 	// command that introduced it.
 	//

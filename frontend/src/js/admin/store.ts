@@ -115,7 +115,7 @@ export async function boot(): Promise<void> {
       await loadSnapshot()
    } catch (e) {
       const msg = (e as Error).message
-      // Only append the "needs `srr serve`" hint when the API itself looks
+      // Only append the "needs `drr serve`" hint when the API itself looks
       // missing (a network error, or 404/502/503/504) — an expired
       // forward-auth session (401/403) or a 409 lock means the API IS there
       // and answered, and the hint would mislead.

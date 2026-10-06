@@ -17,7 +17,7 @@ export interface FeedListView {
    recipe?: string
    ingest?: string
    pipe?: string[]
-   // Secret-scope grant override (scope NAMES from srr.yaml — never values).
+   // Secret-scope grant override (scope NAMES from drr.yaml — never values).
    // Must round-trip through the edit modal: the save body is full-replace.
    secrets?: string[]
    no_title?: boolean

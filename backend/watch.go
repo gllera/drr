@@ -10,8 +10,8 @@ import (
 	"maps"
 	"slices"
 
-	"srr/mod"
-	"srr/store"
+	"drr/mod"
+	"drr/store"
 )
 
 // Keyword watchlists — the per-ARTICLE classification axis (finding FMT5),

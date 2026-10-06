@@ -10,7 +10,7 @@ import (
 	"log/slog"
 	"slices"
 
-	"srr/store"
+	"drr/store"
 )
 
 // The inbox/spool pattern splits fetch EGRESS from the single writer: any box

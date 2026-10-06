@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"srr/mod"
+	"drr/mod"
 )
 
 func collectFeed(t *testing.T, data string) []*mod.RawItem {

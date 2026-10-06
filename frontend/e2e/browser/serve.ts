@@ -28,7 +28,7 @@ declare module "vitest" {
 
 export default async function setup({ provide }: GlobalSetupContext) {
    const cwd = process.cwd() // frontend/
-   const appDir = resolve(cwd, "../dist/srrf") // the `build` script's --dist-dir
+   const appDir = resolve(cwd, "../dist/drrf") // the `build` script's --dist-dir
    const packsDir = mkdtempSync(join(tmpdir(), "srr-e2e-browser-"))
 
    // Build through the package.json `build` script, which owns the output-dir

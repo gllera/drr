@@ -13,8 +13,8 @@ import (
 	"strings"
 	"time"
 
-	"srr/mod"
-	"srr/store"
+	"drr/mod"
+	"drr/store"
 
 	"golang.org/x/net/html"
 )

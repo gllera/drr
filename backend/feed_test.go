@@ -15,9 +15,9 @@ import (
 	"testing"
 	"time"
 
-	"srr/ingest"
-	"srr/mod"
-	"srr/store"
+	"drr/ingest"
+	"drr/mod"
+	"drr/store"
 )
 
 // The "test-stub" ingest strategy returns a fixed result for every URL —
@@ -1136,7 +1136,7 @@ func TestSelfhostMarkerRoundTripsToAssetsKey(t *testing.T) {
 	defer srv.Close()
 
 	be := tempStore(t)
-	af := newAssetFetcher(be, 1<<20, "") // no SRR_ASSET_PROCESS: store source bytes
+	af := newAssetFetcher(be, 1<<20, "") // no DRR_ASSET_PROCESS: store source bytes
 	cacheDir := t.TempDir()
 	ctx := mod.WithCacheDir(context.Background(), cacheDir)
 
@@ -1821,7 +1821,7 @@ func TestFeedFetchSecretScopeGrant(t *testing.T) {
 
 // grantSecrets (feed.go) is the SECOND, hand-written copy of the grant above —
 // the one the PROBE surfaces use (renderPreview, POST /api/resolve,
-// srr_resolve_feed), where Feed.Fetch inlines the same steps because it already
+// drr_resolve_feed), where Feed.Fetch inlines the same steps because it already
 // holds the resolved recipes. Both must resolve the same axis, and neither can
 // report its own failure: the grant is fail-CLOSED, so an unstamped ctx merges
 // nothing and a wrongly-widened one merges everything, with no error either way.

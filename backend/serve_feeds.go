@@ -118,8 +118,8 @@ func updateFeed(w http.ResponseWriter, r *http.Request) {
 // ONE consistent db.gz read.
 //
 // requireTitle is the one rule the surfaces do NOT share. The creates (`feed
-// add`, srr_add_feed) and the admin API's full-replace save reject a view whose
-// title is empty; the partial updates (`feed upd`, srr_update_feed) pass false,
+// add`, drr_add_feed) and the admin API's full-replace save reject a view whose
+// title is empty; the partial updates (`feed upd`, drr_update_feed) pass false,
 // because their view merges the STORED title and a store can hold an empty one
 // (`store import` titles a feed from its outline's title= else text=, "" when
 // it has neither). Rejecting that would refuse every other edit of such a feed,

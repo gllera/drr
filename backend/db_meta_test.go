@@ -12,7 +12,7 @@ import (
 	"strings"
 	"testing"
 
-	"srr/store"
+	"drr/store"
 )
 
 // foldSearchText is a writer↔reader contract (mirrored by search.ts fold());

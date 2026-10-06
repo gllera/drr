@@ -6,7 +6,7 @@ import (
 	"strconv"
 	"sync"
 
-	"srr/mod"
+	"drr/mod"
 )
 
 // Feed-failure alerting. Each feed already carries a FailStreak vital, but
@@ -87,7 +87,7 @@ func fireNotify(ctx context.Context, alerts []notifyAlert) {
 // cycle owing no alerts takes no turn and waits for nobody.
 //
 // In-process only. The turns order the writers of THIS process (serve's loop,
-// the admin page's fetch, srr_fetch); a separate `srr fetch` process writing
+// the admin page's fetch, drr_fetch); a separate `srr fetch` process writing
 // the same store keeps its own, so alerts across processes stay unordered.
 var notifyTurns struct {
 	sync.Mutex

@@ -13,7 +13,7 @@ import (
 	"github.com/foobaz/go-zopfli/zopfli"
 	"golang.org/x/sync/errgroup"
 
-	"srr/store"
+	"drr/store"
 )
 
 // maxBatchBytesDefault is the --max-batch-bytes default, in KB (32 MiB): the

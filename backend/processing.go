@@ -12,7 +12,7 @@ import (
 	// xhtml: the stdlib "html" above owns the unqualified name here.
 	xhtml "golang.org/x/net/html"
 
-	"srr/mod"
+	"drr/mod"
 )
 
 var titlePolicy = bluemonday.StrictPolicy()

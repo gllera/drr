@@ -14,7 +14,7 @@
     "dev": "concurrently -k npm:serve npm:servep",
     "serve": "SRR_CDN_URL=${SRR_CDN_URL:-http://localhost:3000} parcel serve src/index.html src/admin.html src/design.html --no-cache",
     "servep": "serve --cors -l 3000 \"$(node parcel/resolve-store.js)\"",
-    "build": "rm -rf ../dist/srrf && parcel build src/index.html --dist-dir ../dist/srrf --no-cache --no-source-maps && parcel build src/admin.html --dist-dir ../dist/srrf --no-cache --no-source-maps",
+    "build": "rm -rf ../dist/drrf && parcel build src/index.html --dist-dir ../dist/drrf --no-cache --no-source-maps && parcel build src/admin.html --dist-dir ../dist/drrf --no-cache --no-source-maps",
     "smoke": "node e2e/boot-smoke.mjs",
     "test": "vitest run",
     "test-contract": "vitest run --config vitest.contract.config.ts",

@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"srr/ingest"
-	"srr/mod"
+	"drr/ingest"
+	"drr/mod"
 )
 
 // fetchWithPool runs one fetchURL cycle threading a shared seenPool and a store

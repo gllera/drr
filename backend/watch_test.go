@@ -12,7 +12,7 @@ import (
 	"strings"
 	"testing"
 
-	"srr/store"
+	"drr/store"
 )
 
 // loadWatchRegion reads the bitmap object covering a chron and reports which

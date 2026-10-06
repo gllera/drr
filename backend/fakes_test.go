@@ -7,7 +7,7 @@ import (
 	"io"
 	"strings"
 
-	"srr/store"
+	"drr/store"
 )
 
 // The shared store fakes. Seven near-identical types used to live one per test
