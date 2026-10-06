@@ -82,9 +82,9 @@ func dispatchStub(t *testing.T, ch *Feed, ingestName string) []*Item {
 
 // TestFeedFetchCancelledByShutdownDoesNotRecordError guards that a fetch failing
 // because the run context was cancelled (SIGTERM mid-cycle) is NOT persisted as a
-// feed fault: on stores that ignore ctx (local/SFTP) the cycle still commits, so
-// recording FetchError/FailStreak would flip healthy feeds to "err" on a graceful
-// stop. Only a genuine fetch error (ctx live) counts.
+// feed fault: the write phase runs under context.WithoutCancel (D50), so the
+// cycle still commits, and recording FetchError/FailStreak would flip healthy
+// feeds to "err" on a graceful stop. Only a genuine fetch error (ctx live) counts.
 func TestFeedFetchCancelledByShutdownDoesNotRecordError(t *testing.T) {
 	ingest.Register("test-fetcherr", func(_ context.Context, _ *http.Client, _ []byte, _ ingest.Request) (ingest.Result, error) {
 		return ingest.Result{}, fmt.Errorf("boom")
@@ -1152,7 +1152,7 @@ func TestSelfhostMarkerRoundTripsToAssetsKey(t *testing.T) {
 
 	// 2) The upload step (mirrors feed.go fetchURL): marker -> assets/ key.
 	out, err := mod.RewriteAttrs(item.Content, func(local string) (string, bool, error) {
-		key, _, err := af.UploadCacheRef(ctx, cacheDir, local)
+		key, err := af.UploadCacheRef(ctx, cacheDir, local)
 		if err != nil {
 			return "", false, err
 		}
@@ -1224,7 +1224,7 @@ type gateBackend struct {
 	release chan struct{} // one receive unblocks one AtomicPut
 }
 
-func (g *gateBackend) AtomicPut(ctx context.Context, key string, r io.Reader, meta store.ObjectMeta) error {
+func (g *gateBackend) AtomicPut(ctx context.Context, key string, r io.Reader) error {
 	g.mu.Lock()
 	g.cur++
 	if g.cur > g.max {
@@ -1236,13 +1236,14 @@ func (g *gateBackend) AtomicPut(ctx context.Context, key string, r io.Reader, me
 	g.mu.Lock()
 	g.cur--
 	g.mu.Unlock()
-	return g.Backend.AtomicPut(ctx, key, r, meta)
+	return g.Backend.AtomicPut(ctx, key, r)
 }
 
 // ctxGateBackend blocks AtomicPut until released OR the passed ctx is cancelled,
 // so a test can prove WHICH context the singleflight body runs under: cancelling
 // the body's ctx aborts the store, cancelling an unrelated caller's ctx does not.
-// (Only S3-class stores thread ctx into AtomicPut; this models that.)
+// (A store that honoured ctx in AtomicPut would abort the same way; this
+// models one.)
 type ctxGateBackend struct {
 	store.Backend
 	arrived chan struct{} // buffered; one send per AtomicPut entry
@@ -1250,11 +1251,11 @@ type ctxGateBackend struct {
 	stored  chan struct{} // signalled after a real (non-aborted) AtomicPut
 }
 
-func (g *ctxGateBackend) AtomicPut(ctx context.Context, key string, r io.Reader, meta store.ObjectMeta) error {
+func (g *ctxGateBackend) AtomicPut(ctx context.Context, key string, r io.Reader) error {
 	g.arrived <- struct{}{}
 	select {
 	case <-g.release:
-		err := g.Backend.AtomicPut(ctx, key, r, meta)
+		err := g.Backend.AtomicPut(ctx, key, r)
 		if err == nil {
 			g.stored <- struct{}{}
 		}
@@ -1283,14 +1284,14 @@ func TestUploadCacheRefLeaderCancelDoesNotPoisonFollower(t *testing.T) {
 	leaderCtx, cancelLeader := context.WithCancel(context.Background())
 	leaderDone := make(chan struct{})
 	go func() {
-		_, _, _ = af.UploadCacheRef(leaderCtx, cacheDir, "shared.jpg") // leader; may bail on cancel
+		_, _ = af.UploadCacheRef(leaderCtx, cacheDir, "shared.jpg") // leader; may bail on cancel
 		close(leaderDone)
 	}()
 	<-gate.arrived // leader is in-flight, blocked at AtomicPut(baseCtx)
 
 	followerRes := make(chan error, 1)
 	go func() {
-		_, _, err := af.UploadCacheRef(context.Background(), cacheDir, "shared.jpg") // follower, healthy ctx
+		_, err := af.UploadCacheRef(context.Background(), cacheDir, "shared.jpg") // follower, healthy ctx
 		followerRes <- err
 	}()
 
@@ -1328,7 +1329,7 @@ func TestUploadCacheRefFollowerBailsOnOwnCtx(t *testing.T) {
 
 	leaderDone := make(chan struct{})
 	go func() {
-		if _, _, err := af.UploadCacheRef(context.Background(), cacheDir, "shared.jpg"); err != nil {
+		if _, err := af.UploadCacheRef(context.Background(), cacheDir, "shared.jpg"); err != nil {
 			t.Errorf("leader failed: %v", err)
 		}
 		close(leaderDone)
@@ -1338,7 +1339,7 @@ func TestUploadCacheRefFollowerBailsOnOwnCtx(t *testing.T) {
 	followerCtx, cancelFollower := context.WithCancel(context.Background())
 	followerRes := make(chan error, 1)
 	go func() {
-		_, _, err := af.UploadCacheRef(followerCtx, cacheDir, "shared.jpg")
+		_, err := af.UploadCacheRef(followerCtx, cacheDir, "shared.jpg")
 		followerRes <- err
 	}()
 	cancelFollower() // the follower's feed cancels; it must not wait for the leader
@@ -1678,7 +1679,7 @@ type failAfterNPutsBackend struct {
 	okPuts int
 }
 
-func (f *failAfterNPutsBackend) AtomicPut(ctx context.Context, key string, r io.Reader, meta store.ObjectMeta) error {
+func (f *failAfterNPutsBackend) AtomicPut(ctx context.Context, key string, r io.Reader) error {
 	f.mu.Lock()
 	ok := f.okPuts > 0
 	if ok {
@@ -1688,7 +1689,7 @@ func (f *failAfterNPutsBackend) AtomicPut(ctx context.Context, key string, r io.
 	if !ok {
 		return io.ErrUnexpectedEOF
 	}
-	return f.Backend.AtomicPut(ctx, key, r, meta)
+	return f.Backend.AtomicPut(ctx, key, r)
 }
 
 // A batch that fails mid-way fails the feed and records no own keys: its

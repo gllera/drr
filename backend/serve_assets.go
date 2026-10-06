@@ -29,6 +29,16 @@ var assetMime = map[string]string{
 	".txt": "text/plain; charset=utf-8", ".vtt": "text/vtt; charset=utf-8",
 }
 
+// assetContentType is the Content-Type /assets/ serves key with: assetMime's
+// entry for the key's lower-cased extension, else application/octet-stream.
+// `drr asset heal --dry-run` reports it too.
+func assetContentType(key string) string {
+	if ct, ok := assetMime[strings.ToLower(path.Ext(key))]; ok {
+		return ct
+	}
+	return "application/octet-stream"
+}
+
 // assetHandler is GET/HEAD /assets/<key> (spec §2.6 item 2, §3.6), behind
 // hostGuard only: the browser loads assets as images, media and documents,
 // so the API's fetch-only rule does not apply (D15). It runs no query.
@@ -77,11 +87,7 @@ func assetHandler() http.Handler {
 			http.NotFound(w, r)
 			return
 		}
-		ct, ok := assetMime[strings.ToLower(path.Ext(key))]
-		if !ok {
-			ct = "application/octet-stream"
-		}
-		h.Set("Content-Type", ct)
+		h.Set("Content-Type", assetContentType(key))
 		h.Set("Cache-Control", "private, max-age=31536000, immutable")
 		http.ServeContent(w, r, "", fi.ModTime(), f)
 	})

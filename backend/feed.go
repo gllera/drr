@@ -328,10 +328,10 @@ func (c *Feed) Fetch(ctx context.Context, run *fetchRun, buf []byte, processor *
 	if err != nil {
 		if ctx.Err() != nil {
 			// Run shutdown (SIGTERM/SIGINT) cancelled this fetch mid-flight — not a
-			// feed fault. Leave FetchError/FailStreak/vitals untouched: on stores
-			// that ignore ctx (local/SFTP) the cycle still commits, so recording the
-			// error would flip healthy feeds to "err" on a graceful stop. (On S3 the
-			// commit itself aborts, so nothing persists either way.)
+			// feed fault. Leave FetchError/FailStreak/vitals untouched: the write
+			// phase runs under context.WithoutCancel (D50), so the cycle still
+			// commits, and recording the error would flip healthy feeds to "err"
+			// on a graceful stop.
 			slog.Debug("feed fetch cancelled by shutdown", "feed", c, "url", c.URL)
 			return
 		}
@@ -792,7 +792,7 @@ func (run *fetchRun) rewriteItemAssets(ctx context.Context, i *Item, own func(ke
 	// fails the feed (uploadAssets → fetchURL returns no items), so the item — and
 	// this i.Content write — is discarded and never observed.
 	i.Content, err = mod.RewriteAttrs(i.Content, func(local string) (string, bool, error) {
-		key, _, err := run.assets.UploadCacheRef(ctx, run.cacheDir, local)
+		key, err := run.assets.UploadCacheRef(ctx, run.cacheDir, local)
 		switch {
 		case err == nil:
 			own(key)

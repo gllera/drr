@@ -3,42 +3,16 @@ package main
 import (
 	"context"
 	"fmt"
-	"io"
 
 	"drr/store"
 )
 
-// The shared store fakes. Seven near-identical types used to live one per test
-// file, each embedding store.Backend and differing only in WHICH operation it
-// broke and for WHICH keys — a predicate, not a type. Fakes with genuinely
-// distinct behaviour (counting, gating, failing mid-write) stay where they are
-// used.
-
-// faultBackend injects a failure into one operation and promotes everything
-// else from the embedded store. A nil hook leaves that operation untouched.
+// faultBackend injects a failure into Stat and promotes everything else from
+// the embedded store. Fakes with genuinely distinct behaviour (counting,
+// gating, failing mid-write) stay in the files that use them.
 type faultBackend struct {
 	store.Backend
-	put  func(key string) error
-	rm   func(key string) error
 	stat func(key string) error
-}
-
-func (f *faultBackend) AtomicPut(ctx context.Context, key string, r io.Reader, m store.ObjectMeta) error {
-	if f.put != nil {
-		if err := f.put(key); err != nil {
-			return err
-		}
-	}
-	return f.Backend.AtomicPut(ctx, key, r, m)
-}
-
-func (f *faultBackend) Rm(ctx context.Context, key string) error {
-	if f.rm != nil {
-		if err := f.rm(key); err != nil {
-			return err
-		}
-	}
-	return f.Backend.Rm(ctx, key)
 }
 
 func (f *faultBackend) Stat(ctx context.Context, key string) (int64, error) {
@@ -50,7 +24,7 @@ func (f *faultBackend) Stat(ctx context.Context, key string) (int64, error) {
 	return f.Backend.Stat(ctx, key)
 }
 
-// failAll fails every key: a hook for one of faultBackend's fields.
+// failAll fails every key: a hook for faultBackend's stat.
 func failAll() func(string) error {
 	return func(k string) error { return fmt.Errorf("injected failure for %q", k) }
 }

@@ -858,7 +858,7 @@ func (o *FetchCmd) snapshot(ctx context.Context, now int64) (*fetchSnapshot, err
 // (new items, fetch state, seen stamps) lands on the snapshot Feed objects,
 // whose pre-fan-out guard records it captures first.
 func (o *FetchCmd) fanOut(ctx context.Context, client *http.Client, now int64, snap *fetchSnapshot, onFeed func(feedProgress), res *fetchResults) error {
-	be, err := store.Open(ctx, globals.Store)
+	be, err := store.Open(globals.Store)
 	if err != nil {
 		return err
 	}

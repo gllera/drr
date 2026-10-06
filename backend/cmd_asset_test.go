@@ -25,36 +25,17 @@ func healSourceFile(t *testing.T, content string) string {
 // repair path for a published-broken asset (immutable articles reference the
 // key forever, so the key must keep its name).
 func TestHealAssetOverwritesExisting(t *testing.T) {
-	be := &metaCaptureBackend{Backend: tempStore(t)}
+	be := &keyCaptureBackend{Backend: tempStore(t)}
 	const key = "assets/5a/5ab110f6bbe86ae8.mp4"
-	if err := be.Put(context.Background(), key, strings.NewReader("BROKEN"), true); err != nil {
+	if err := be.AtomicPut(context.Background(), key, strings.NewReader("BROKEN")); err != nil {
 		t.Fatalf("seed: %v", err)
 	}
 
-	if _, err := healAsset(context.Background(), be, key, healSourceFile(t, "FIXED"), "", false, false); err != nil {
+	if _, err := healAsset(context.Background(), be, key, healSourceFile(t, "FIXED"), false, false); err != nil {
 		t.Fatalf("healAsset: %v", err)
 	}
 	if got := string(readKey(t, be, key)); got != "FIXED" {
 		t.Errorf("stored body = %q, want FIXED", got)
-	}
-	if be.gotMeta.ContentType != "video/mp4" {
-		t.Errorf("ContentType = %q, want video/mp4 (derived from key extension)", be.gotMeta.ContentType)
-	}
-}
-
-// An explicit --content-type wins over the extension derivation.
-func TestHealAssetContentTypeOverride(t *testing.T) {
-	be := &metaCaptureBackend{Backend: tempStore(t)}
-	const key = "assets/5a/5ab110f6bbe86ae8.mp4"
-	if err := be.Put(context.Background(), key, strings.NewReader("BROKEN"), true); err != nil {
-		t.Fatalf("seed: %v", err)
-	}
-
-	if _, err := healAsset(context.Background(), be, key, healSourceFile(t, "FIXED"), "video/webm", false, false); err != nil {
-		t.Fatalf("healAsset: %v", err)
-	}
-	if be.gotMeta.ContentType != "video/webm" {
-		t.Errorf("ContentType = %q, want the explicit video/webm", be.gotMeta.ContentType)
 	}
 }
 
@@ -62,7 +43,7 @@ func TestHealAssetContentTypeOverride(t *testing.T) {
 // than create an orphan object nothing references.
 func TestHealAssetMissingKeyRefused(t *testing.T) {
 	be := tempStore(t)
-	_, err := healAsset(context.Background(), be, "assets/ab/0123456789abcdef.mp4", healSourceFile(t, "FIXED"), "", false, false)
+	_, err := healAsset(context.Background(), be, "assets/ab/0123456789abcdef.mp4", healSourceFile(t, "FIXED"), false, false)
 	if err == nil || !strings.Contains(err.Error(), "does not exist") {
 		t.Fatalf("err = %v, want missing-key refusal", err)
 	}
@@ -73,7 +54,7 @@ func TestHealAssetMissingKeyRefused(t *testing.T) {
 func TestHealAssetRejectsNonAssetKey(t *testing.T) {
 	be := tempStore(t)
 	for _, key := range []string{"drr.db", "packs/0.gz", "assets/../drr.db", "assets/zz/nothex.mp4"} {
-		if _, err := healAsset(context.Background(), be, key, healSourceFile(t, "X"), "", true, false); err == nil {
+		if _, err := healAsset(context.Background(), be, key, healSourceFile(t, "X"), true, false); err == nil {
 			t.Errorf("key %q accepted, want rejection", key)
 		}
 	}
@@ -83,13 +64,13 @@ func TestHealAssetRejectsNonAssetKey(t *testing.T) {
 // a (possibly still-serviceable) existing one. The stored bytes stay untouched
 // and AtomicPut is never reached.
 func TestHealAssetRejectsZeroByteSource(t *testing.T) {
-	be := &metaCaptureBackend{Backend: tempStore(t)}
+	be := &keyCaptureBackend{Backend: tempStore(t)}
 	const key = "assets/5a/5ab110f6bbe86ae8.mp4"
-	if err := be.Put(context.Background(), key, strings.NewReader("ORIGINAL"), true); err != nil {
+	if err := be.Backend.AtomicPut(context.Background(), key, strings.NewReader("ORIGINAL")); err != nil {
 		t.Fatalf("seed: %v", err)
 	}
 
-	_, err := healAsset(context.Background(), be, key, healSourceFile(t, ""), "", false, false)
+	_, err := healAsset(context.Background(), be, key, healSourceFile(t, ""), false, false)
 	if err == nil || !strings.Contains(err.Error(), "zero-byte") {
 		t.Fatalf("err = %v, want a zero-byte refusal", err)
 	}
@@ -105,9 +86,9 @@ func TestHealAssetRejectsZeroByteSource(t *testing.T) {
 // broken object before the repair): the explicit flag keeps the default
 // typo-guard while allowing the legitimate case.
 func TestHealAssetCreateFlagAllowsMissingKey(t *testing.T) {
-	be := &metaCaptureBackend{Backend: tempStore(t)}
+	be := &keyCaptureBackend{Backend: tempStore(t)}
 	const key = "assets/ab/0123456789abcdef.mp4"
-	if _, err := healAsset(context.Background(), be, key, healSourceFile(t, "FIXED"), "", true, false); err != nil {
+	if _, err := healAsset(context.Background(), be, key, healSourceFile(t, "FIXED"), true, false); err != nil {
 		t.Fatalf("healAsset --create: %v", err)
 	}
 	if got := string(readKey(t, be, key)); got != "FIXED" {
@@ -121,12 +102,12 @@ func TestHealAssetCreateFlagAllowsMissingKey(t *testing.T) {
 func TestAssetHealDryRunWritesNothing(t *testing.T) {
 	be := tempStore(t)
 	const key = "assets/5a/5ab110f6bbe86ae8.mp4"
-	if err := be.Put(context.Background(), key, strings.NewReader("BROKEN"), true); err != nil {
+	if err := be.AtomicPut(context.Background(), key, strings.NewReader("BROKEN")); err != nil {
 		t.Fatalf("seed: %v", err)
 	}
 
 	out := captureCmdStdout(t)
-	if _, err := healAsset(context.Background(), be, key, healSourceFile(t, "FIXEDBYTES"), "", false, true); err != nil {
+	if _, err := healAsset(context.Background(), be, key, healSourceFile(t, "FIXEDBYTES"), false, true); err != nil {
 		t.Fatalf("dry run: %v", err)
 	}
 	body := out.String()
@@ -145,7 +126,7 @@ func TestAssetHealDryRunCreate(t *testing.T) {
 	be := tempStore(t)
 	out := captureCmdStdout(t)
 	const key = "assets/cd/fedcba9876543210.webp"
-	if _, err := healAsset(context.Background(), be, key, healSourceFile(t, "NEW"), "", true, true); err != nil {
+	if _, err := healAsset(context.Background(), be, key, healSourceFile(t, "NEW"), true, true); err != nil {
 		t.Fatalf("dry run: %v", err)
 	}
 	if !strings.Contains(out.String(), "would be CREATED") {
@@ -299,4 +280,36 @@ func TestAssetHealBookingFailureNamesTheRerun(t *testing.T) {
 		t.Errorf("ab after the re-run = %d, want 16", ab)
 	}
 	assertStoreClean(t)
+}
+
+// /assets/ serves a key as the type its extension names (spec §3.6), so the
+// dry run reports that type, not the host's mime database's: `.es` is
+// text/javascript in some /etc/mime.types and an opaque download here. Nor
+// does it tell the operator to purge a CDN edge drr does not have.
+func TestAssetHealDryRunReportsTheServedType(t *testing.T) {
+	be := tempStore(t)
+	for key, want := range map[string]string{
+		"assets/cd/fedcba9876543210.webp": "served as: image/webp",
+		"assets/cd/fedcba9876543210.es":   "served as: application/octet-stream",
+	} {
+		out := captureCmdStdout(t)
+		if _, err := healAsset(context.Background(), be, key, healSourceFile(t, "NEW"), true, true); err != nil {
+			t.Fatalf("dry run %s: %v", key, err)
+		}
+		if body := out.String(); !strings.Contains(body, want) || strings.Contains(body, "CDN") {
+			t.Errorf("dry run for %s:\n%s\nwant %q and no CDN advice", key, body, want)
+		}
+	}
+}
+
+// The asset store keeps no Content-Type, so a flag that set one would be a
+// lie: `drr asset heal --content-type` is refused at parse time.
+func TestAssetHealHasNoContentTypeFlag(t *testing.T) {
+	file := healSourceFile(t, "X")
+	if _, _, err := parseCLI(t, "asset", "heal", "--content-type", "video/webm", "assets/ab/0123456789abcdef.mp4", file); err == nil {
+		t.Fatal("asset heal accepted --content-type, want an unknown-flag error")
+	}
+	if _, _, err := parseCLI(t, "asset", "heal", "assets/ab/0123456789abcdef.mp4", file); err != nil {
+		t.Fatalf("asset heal <key> <file>: %v", err)
+	}
 }

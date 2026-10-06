@@ -19,7 +19,7 @@ import (
 func tempStore(t *testing.T) store.Backend {
 	t.Helper()
 	dir := t.TempDir()
-	be, err := store.Open(context.Background(), dir)
+	be, err := store.Open(dir)
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
@@ -100,7 +100,7 @@ func TestUploadCacheRefRunsProcessBeforeUpload(t *testing.T) {
 	cacheDir := t.TempDir()
 	writeCacheFile(t, cacheDir, "photo.jpg", jpegBytes)
 
-	key, _, err := af.UploadCacheRef(context.Background(), cacheDir, "photo.jpg")
+	key, err := af.UploadCacheRef(context.Background(), cacheDir, "photo.jpg")
 	if err != nil {
 		t.Fatalf("UploadCacheRef: %v", err)
 	}
@@ -156,7 +156,7 @@ func TestUploadCacheRefSkipsProcessWhenSourceAlreadyUploaded(t *testing.T) {
 	// Pre-seed the store at the source-hash key with a sentinel.
 	sum := sha256.Sum256([]byte(jpegBytes))
 	key := contentHashKey(".jpg", sum)
-	if err := be.Put(context.Background(), key, strings.NewReader("ALREADY"), true); err != nil {
+	if err := be.AtomicPut(context.Background(), key, strings.NewReader("ALREADY")); err != nil {
 		t.Fatalf("seed store: %v", err)
 	}
 
@@ -167,7 +167,7 @@ func TestUploadCacheRefSkipsProcessWhenSourceAlreadyUploaded(t *testing.T) {
 	cacheDir := t.TempDir()
 	writeCacheFile(t, cacheDir, "photo.jpg", jpegBytes)
 
-	got, _, err := af.UploadCacheRef(context.Background(), cacheDir, "photo.jpg")
+	got, err := af.UploadCacheRef(context.Background(), cacheDir, "photo.jpg")
 	if err != nil {
 		t.Fatalf("UploadCacheRef: %v", err)
 	}
@@ -192,7 +192,7 @@ func TestUploadCacheRefProcessRunsForEveryFileType(t *testing.T) {
 	cacheDir := t.TempDir()
 	writeCacheFile(t, cacheDir, "doc.pdf", pdfBytes)
 
-	key, _, err := af.UploadCacheRef(context.Background(), cacheDir, "doc.pdf")
+	key, err := af.UploadCacheRef(context.Background(), cacheDir, "doc.pdf")
 	if err != nil {
 		t.Fatalf("UploadCacheRef: %v", err)
 	}
@@ -214,7 +214,7 @@ func TestUploadCacheRefProcessFailsSoftToOriginal(t *testing.T) {
 	cacheDir := t.TempDir()
 	writeCacheFile(t, cacheDir, "photo.jpg", jpegBytes)
 
-	key, _, err := af.UploadCacheRef(context.Background(), cacheDir, "photo.jpg")
+	key, err := af.UploadCacheRef(context.Background(), cacheDir, "photo.jpg")
 	if err != nil {
 		t.Fatalf("UploadCacheRef should fail soft, got error: %v", err)
 	}
@@ -233,7 +233,7 @@ func TestUploadCacheRefProcessTimesOutViaAssetTimeout(t *testing.T) {
 	cacheDir := t.TempDir()
 	writeCacheFile(t, cacheDir, "photo.jpg", jpegBytes)
 
-	key, _, err := af.UploadCacheRef(context.Background(), cacheDir, "photo.jpg")
+	key, err := af.UploadCacheRef(context.Background(), cacheDir, "photo.jpg")
 	if err != nil {
 		t.Fatalf("UploadCacheRef should fail soft on timeout, got error: %v", err)
 	}
@@ -265,7 +265,7 @@ func TestUploadCacheRefProcessTimeoutUnlimited(t *testing.T) {
 	cacheDir := t.TempDir()
 	writeCacheFile(t, cacheDir, "photo.jpg", jpegBytes)
 
-	key, _, err := af.UploadCacheRef(context.Background(), cacheDir, "photo.jpg")
+	key, err := af.UploadCacheRef(context.Background(), cacheDir, "photo.jpg")
 	if err != nil {
 		t.Fatalf("UploadCacheRef: %v", err)
 	}
@@ -291,7 +291,7 @@ func TestUploadCacheRefPeekUnaffectedByCmdTimeout(t *testing.T) {
 	cacheDir := t.TempDir()
 	writeCacheFile(t, cacheDir, "photo.jpg", jpegBytes)
 
-	key, _, err := af.UploadCacheRef(context.Background(), cacheDir, "photo.jpg")
+	key, err := af.UploadCacheRef(context.Background(), cacheDir, "photo.jpg")
 	if err != nil {
 		t.Fatalf("UploadCacheRef: %v", err)
 	}
@@ -314,7 +314,7 @@ func TestUploadCacheRefProcessSubstitutesInputToken(t *testing.T) {
 	writeCacheFile(t, cacheDir, "photo.jpg", jpegBytes)
 	full := filepath.Join(cacheDir, "photo.jpg")
 
-	key, _, err := af.UploadCacheRef(context.Background(), cacheDir, "photo.jpg")
+	key, err := af.UploadCacheRef(context.Background(), cacheDir, "photo.jpg")
 	if err != nil {
 		t.Fatalf("UploadCacheRef: %v", err)
 	}
@@ -334,7 +334,7 @@ func TestUploadCacheRefProcessSubstitutesInputTokenWithinArg(t *testing.T) {
 	cacheDir := t.TempDir()
 	writeCacheFile(t, cacheDir, "photo.jpg", jpegBytes)
 
-	key, _, err := af.UploadCacheRef(context.Background(), cacheDir, "photo.jpg")
+	key, err := af.UploadCacheRef(context.Background(), cacheDir, "photo.jpg")
 	if err != nil {
 		t.Fatalf("UploadCacheRef: %v", err)
 	}
@@ -343,18 +343,16 @@ func TestUploadCacheRefProcessSubstitutesInputTokenWithinArg(t *testing.T) {
 	}
 }
 
-// metaCaptureBackend records the ObjectMeta handed to AtomicPut so a test can
-// assert the Content-Type / Content-Encoding the asset layer threaded through.
-type metaCaptureBackend struct {
+// keyCaptureBackend records the key handed to AtomicPut, so a test can tell
+// whether (and where) the asset layer wrote.
+type keyCaptureBackend struct {
 	store.Backend
-	gotKey  string
-	gotMeta store.ObjectMeta
+	gotKey string
 }
 
-func (m *metaCaptureBackend) AtomicPut(ctx context.Context, key string, r io.Reader, meta store.ObjectMeta) error {
+func (m *keyCaptureBackend) AtomicPut(ctx context.Context, key string, r io.Reader) error {
 	m.gotKey = key
-	m.gotMeta = meta
-	return m.Backend.AtomicPut(ctx, key, r, meta)
+	return m.Backend.AtomicPut(ctx, key, r)
 }
 
 func TestUploadCacheRefProcessOutputWritesFileBytes(t *testing.T) {
@@ -368,7 +366,7 @@ func TestUploadCacheRefProcessOutputWritesFileBytes(t *testing.T) {
 	cacheDir := t.TempDir()
 	writeCacheFile(t, cacheDir, "photo.jpg", jpegBytes)
 
-	key, _, err := af.UploadCacheRef(context.Background(), cacheDir, "photo.jpg")
+	key, err := af.UploadCacheRef(context.Background(), cacheDir, "photo.jpg")
 	if err != nil {
 		t.Fatalf("UploadCacheRef: %v", err)
 	}
@@ -377,48 +375,20 @@ func TestUploadCacheRefProcessOutputWritesFileBytes(t *testing.T) {
 	}
 }
 
-func TestUploadCacheRefProcessOutputThreadsObjectMeta(t *testing.T) {
-	cap := &metaCaptureBackend{Backend: tempStore(t)}
-	body := "printf 'P' > \"$2\"\nprintf '{\"mimetype\":\"image/webp\",\"extension\":\"webp\",\"encoding\":\"gzip\"}'"
-	af := newAssetFetcher(cap, 1024, fakeProcess(t, body)+" {input} {output}")
-
-	cacheDir := t.TempDir()
-	writeCacheFile(t, cacheDir, "photo.jpg", jpegBytes)
-
-	if _, _, err := af.UploadCacheRef(context.Background(), cacheDir, "photo.jpg"); err != nil {
-		t.Fatalf("UploadCacheRef: %v", err)
-	}
-	if cap.gotMeta.ContentType != "image/webp" {
-		t.Errorf("ContentType = %q, want image/webp (from process JSON)", cap.gotMeta.ContentType)
-	}
-	if cap.gotMeta.ContentEncoding != "gzip" {
-		t.Errorf("ContentEncoding = %q, want gzip (from process JSON)", cap.gotMeta.ContentEncoding)
-	}
-}
-
 func TestUploadCacheRefProcessOutputEmptyFileFailsSoft(t *testing.T) {
-	cap := &metaCaptureBackend{Backend: tempStore(t)}
+	cap := &keyCaptureBackend{Backend: tempStore(t)}
 	// Prints JSON but never writes the output file → empty output → fail-soft.
 	af := newAssetFetcher(cap, 1024, fakeProcess(t, "printf '{\"mimetype\":\"image/webp\"}'")+" {input} {output}")
 
 	cacheDir := t.TempDir()
 	writeCacheFile(t, cacheDir, "photo.jpg", jpegBytes)
 
-	key, _, err := af.UploadCacheRef(context.Background(), cacheDir, "photo.jpg")
+	key, err := af.UploadCacheRef(context.Background(), cacheDir, "photo.jpg")
 	if err != nil {
 		t.Fatalf("UploadCacheRef should fail soft, got error: %v", err)
 	}
 	if got := string(readKey(t, cap, key)); got != jpegBytes {
 		t.Errorf("stored body = %q, want original %q (fail-soft)", got, jpegBytes)
-	}
-	// The abandoned process JSON is NOT adopted. With no asset-peek configured
-	// the type then comes from sniffing the bytes actually stored (S70), so the
-	// jpeg source types itself rather than riding the discarded image/webp.
-	if cap.gotMeta.ContentType != "image/jpeg" {
-		t.Errorf("ContentType = %q, want image/jpeg (sniffed original, not the fail-soft process JSON)", cap.gotMeta.ContentType)
-	}
-	if cap.gotMeta.ContentEncoding != "" {
-		t.Errorf("ContentEncoding = %q, want empty on fail-soft", cap.gotMeta.ContentEncoding)
 	}
 }
 
@@ -431,7 +401,7 @@ func TestUploadCacheRefProcessOutputBadJSONFailsSoft(t *testing.T) {
 	cacheDir := t.TempDir()
 	writeCacheFile(t, cacheDir, "photo.jpg", jpegBytes)
 
-	key, _, err := af.UploadCacheRef(context.Background(), cacheDir, "photo.jpg")
+	key, err := af.UploadCacheRef(context.Background(), cacheDir, "photo.jpg")
 	if err != nil {
 		t.Fatalf("UploadCacheRef should fail soft, got error: %v", err)
 	}
@@ -440,15 +410,15 @@ func TestUploadCacheRefProcessOutputBadJSONFailsSoft(t *testing.T) {
 	}
 }
 
-func TestUploadCacheRefPeekSetsKeyExtensionAndMeta(t *testing.T) {
-	cap := &metaCaptureBackend{Backend: tempStore(t)}
-	af := newAssetFetcher(cap, 1024, "") // no asset-process
+func TestUploadCacheRefPeekSetsKeyExtension(t *testing.T) {
+	be := tempStore(t)
+	af := newAssetFetcher(be, 1024, "") // no asset-process
 	af.peek = strings.Fields(fakeProcess(t, `printf '{"mimetype":"image/webp","extension":"webp","supported":true}'`) + " {input}")
 
 	cacheDir := t.TempDir()
 	writeCacheFile(t, cacheDir, "photo.jpg", jpegBytes)
 
-	key, _, err := af.UploadCacheRef(context.Background(), cacheDir, "photo.jpg")
+	key, err := af.UploadCacheRef(context.Background(), cacheDir, "photo.jpg")
 	if err != nil {
 		t.Fatalf("UploadCacheRef: %v", err)
 	}
@@ -457,13 +427,14 @@ func TestUploadCacheRefPeekSetsKeyExtensionAndMeta(t *testing.T) {
 	if want := contentHashKey(".webp", sum); key != want {
 		t.Errorf("key = %q, want peek-extension key %q", key, want)
 	}
-	if cap.gotMeta.ContentType != "image/webp" {
-		t.Errorf("ContentType = %q, want image/webp (from peek)", cap.gotMeta.ContentType)
+	// /assets/ serves the key as its extension names (spec §3.6).
+	if ct := assetContentType(key); ct != "image/webp" {
+		t.Errorf("served as %q, want image/webp (the peek extension)", ct)
 	}
 }
 
 func TestUploadCacheRefPeekUnsupportedHostsOriginalSkipsProcess(t *testing.T) {
-	cap := &metaCaptureBackend{Backend: tempStore(t)}
+	cap := &keyCaptureBackend{Backend: tempStore(t)}
 	ran := filepath.Join(t.TempDir(), "ran")
 	af := newAssetFetcher(cap, 1024, fakeProcess(t, "touch '"+ran+"'\ncat \"$1\""))
 	af.peek = strings.Fields(fakeProcess(t, `printf '{"mimetype":"image/svg+xml","extension":"svg","supported":false}'`) + " {input}")
@@ -471,7 +442,7 @@ func TestUploadCacheRefPeekUnsupportedHostsOriginalSkipsProcess(t *testing.T) {
 	cacheDir := t.TempDir()
 	writeCacheFile(t, cacheDir, "photo.jpg", jpegBytes)
 
-	key, _, err := af.UploadCacheRef(context.Background(), cacheDir, "photo.jpg")
+	key, err := af.UploadCacheRef(context.Background(), cacheDir, "photo.jpg")
 	if err != nil {
 		t.Fatalf("UploadCacheRef: %v", err)
 	}
@@ -485,9 +456,6 @@ func TestUploadCacheRefPeekUnsupportedHostsOriginalSkipsProcess(t *testing.T) {
 	if got := string(readKey(t, cap, key)); got != jpegBytes {
 		t.Errorf("stored body = %q, want original %q (unsupported)", got, jpegBytes)
 	}
-	if cap.gotMeta.ContentType != "image/svg+xml" {
-		t.Errorf("ContentType = %q, want image/svg+xml (from peek)", cap.gotMeta.ContentType)
-	}
 }
 
 func TestUploadCacheRefPeekFailSoftUsesSourceExtension(t *testing.T) {
@@ -498,7 +466,7 @@ func TestUploadCacheRefPeekFailSoftUsesSourceExtension(t *testing.T) {
 	cacheDir := t.TempDir()
 	writeCacheFile(t, cacheDir, "photo.jpg", jpegBytes)
 
-	key, _, err := af.UploadCacheRef(context.Background(), cacheDir, "photo.jpg")
+	key, err := af.UploadCacheRef(context.Background(), cacheDir, "photo.jpg")
 	if err != nil {
 		t.Fatalf("UploadCacheRef: %v", err)
 	}
@@ -511,34 +479,6 @@ func TestUploadCacheRefPeekFailSoftUsesSourceExtension(t *testing.T) {
 	}
 }
 
-func TestUploadCacheRefProcessMetaOverridesPeekMeta(t *testing.T) {
-	cap := &metaCaptureBackend{Backend: tempStore(t)}
-	// asset-process declares image/avif in {output} mode; peek predicted image/webp.
-	// The actual result's type (process) wins for Content-Type; the key keeps the
-	// peek extension (decided before process runs).
-	body := "printf 'AVIF' > \"$2\"\nprintf '{\"mimetype\":\"image/avif\",\"extension\":\"webp\"}'"
-	af := newAssetFetcher(cap, 1024, fakeProcess(t, body)+" {input} {output}")
-	af.peek = strings.Fields(fakeProcess(t, `printf '{"mimetype":"image/webp","extension":"webp","supported":true}'`) + " {input}")
-
-	cacheDir := t.TempDir()
-	writeCacheFile(t, cacheDir, "photo.jpg", jpegBytes)
-
-	key, _, err := af.UploadCacheRef(context.Background(), cacheDir, "photo.jpg")
-	if err != nil {
-		t.Fatalf("UploadCacheRef: %v", err)
-	}
-	sum := sha256.Sum256([]byte(jpegBytes))
-	if want := contentHashKey(".webp", sum); key != want {
-		t.Errorf("key = %q, want peek-extension key %q", key, want)
-	}
-	if got := string(readKey(t, cap, key)); got != "AVIF" {
-		t.Errorf("stored body = %q, want process output AVIF", got)
-	}
-	if cap.gotMeta.ContentType != "image/avif" {
-		t.Errorf("ContentType = %q, want image/avif (process overrides peek)", cap.gotMeta.ContentType)
-	}
-}
-
 func TestUploadCacheRefStoresUnderContentHashKey(t *testing.T) {
 	const body = "IMAGEBYTES"
 	be := tempStore(t)
@@ -547,7 +487,7 @@ func TestUploadCacheRefStoresUnderContentHashKey(t *testing.T) {
 	cacheDir := t.TempDir()
 	writeCacheFile(t, cacheDir, "sub/photo.jpg", body)
 
-	key, _, err := af.UploadCacheRef(context.Background(), cacheDir, "sub/photo.jpg")
+	key, err := af.UploadCacheRef(context.Background(), cacheDir, "sub/photo.jpg")
 	if err != nil {
 		t.Fatalf("UploadCacheRef: %v", err)
 	}
@@ -570,17 +510,17 @@ func TestUploadCacheRefSkipsWhenAlreadyPresent(t *testing.T) {
 	cacheDir := t.TempDir()
 	writeCacheFile(t, cacheDir, "p.jpg", "ORIGINAL")
 
-	key, _, err := af.UploadCacheRef(context.Background(), cacheDir, "p.jpg")
+	key, err := af.UploadCacheRef(context.Background(), cacheDir, "p.jpg")
 	if err != nil {
 		t.Fatalf("first UploadCacheRef: %v", err)
 	}
 
 	// Overwrite the stored object with a sentinel; a second call must find the
 	// key present and skip the re-upload, leaving the sentinel intact.
-	if err := be.Put(context.Background(), key, strings.NewReader("SENTINEL"), true); err != nil {
+	if err := be.AtomicPut(context.Background(), key, strings.NewReader("SENTINEL")); err != nil {
 		t.Fatalf("seed store: %v", err)
 	}
-	key2, _, err := af.UploadCacheRef(context.Background(), cacheDir, "p.jpg")
+	key2, err := af.UploadCacheRef(context.Background(), cacheDir, "p.jpg")
 	if err != nil {
 		t.Fatalf("second UploadCacheRef: %v", err)
 	}
@@ -603,7 +543,7 @@ func TestUploadCacheRefRejectsTraversal(t *testing.T) {
 		t.Fatalf("write outside: %v", err)
 	}
 	af := newAssetFetcher(tempStore(t), 1024, "")
-	if _, _, err := af.UploadCacheRef(context.Background(), cacheDir, "../outside.jpg"); err == nil {
+	if _, err := af.UploadCacheRef(context.Background(), cacheDir, "../outside.jpg"); err == nil {
 		t.Fatal("expected traversal rejection, got nil")
 	}
 }
@@ -622,7 +562,7 @@ func TestUploadCacheRefRejectsSymlink(t *testing.T) {
 		t.Skipf("symlink unsupported: %v", err)
 	}
 	af := newAssetFetcher(tempStore(t), 1024, "")
-	if _, _, err := af.UploadCacheRef(context.Background(), cacheDir, "link.jpg"); err == nil {
+	if _, err := af.UploadCacheRef(context.Background(), cacheDir, "link.jpg"); err == nil {
 		t.Fatal("expected symlink rejection, got nil")
 	}
 }
@@ -635,7 +575,7 @@ func TestUploadCacheRefStoresOversizeSourceUnchecked(t *testing.T) {
 	cacheDir := t.TempDir()
 	big := strings.Repeat("x", 4096)
 	writeCacheFile(t, cacheDir, "big.jpg", big)
-	key, _, err := af.UploadCacheRef(context.Background(), cacheDir, "big.jpg")
+	key, err := af.UploadCacheRef(context.Background(), cacheDir, "big.jpg")
 	if err != nil {
 		t.Fatalf("UploadCacheRef should not size-check the source, got: %v", err)
 	}
@@ -655,7 +595,7 @@ func TestUploadCacheRefProcessOutputOversizeFailsSoft(t *testing.T) {
 	af := newAssetFetcher(be, 1, fakeProcess(t, body)+" {input} {output}") // 1 KB cap
 	cacheDir := t.TempDir()
 	writeCacheFile(t, cacheDir, "photo.jpg", jpegBytes)
-	key, _, err := af.UploadCacheRef(context.Background(), cacheDir, "photo.jpg")
+	key, err := af.UploadCacheRef(context.Background(), cacheDir, "photo.jpg")
 	if err != nil {
 		t.Fatalf("UploadCacheRef should fail soft on oversize output, got: %v", err)
 	}
@@ -675,7 +615,7 @@ func TestUploadCacheRefProcessStdoutOversizeFailsSoft(t *testing.T) {
 	af := newAssetFetcher(be, 1, fakeProcess(t, `head -c 4096 /dev/zero`)) // 1 KB cap
 	cacheDir := t.TempDir()
 	writeCacheFile(t, cacheDir, "photo.jpg", jpegBytes)
-	key, _, err := af.UploadCacheRef(context.Background(), cacheDir, "photo.jpg")
+	key, err := af.UploadCacheRef(context.Background(), cacheDir, "photo.jpg")
 	if err != nil {
 		t.Fatalf("UploadCacheRef should fail soft on oversize stdout output, got: %v", err)
 	}
@@ -686,7 +626,7 @@ func TestUploadCacheRefProcessStdoutOversizeFailsSoft(t *testing.T) {
 
 func TestUploadCacheRefMissingFile(t *testing.T) {
 	af := newAssetFetcher(tempStore(t), 1024, "")
-	if _, _, err := af.UploadCacheRef(context.Background(), t.TempDir(), "nope.jpg"); err == nil {
+	if _, err := af.UploadCacheRef(context.Background(), t.TempDir(), "nope.jpg"); err == nil {
 		t.Fatal("expected error for missing file, got nil")
 	}
 }
@@ -701,7 +641,7 @@ type failMidWriteBackend struct {
 
 var errMidWrite = io.ErrUnexpectedEOF
 
-func (f *failMidWriteBackend) AtomicPut(_ context.Context, _ string, r io.Reader, _ store.ObjectMeta) error {
+func (f *failMidWriteBackend) AtomicPut(_ context.Context, _ string, r io.Reader) error {
 	// Drain exactly writeOK bytes then return an error, simulating a mid-write failure.
 	buf := make([]byte, f.writeOK)
 	io.ReadFull(r, buf) //nolint:errcheck // we intentionally discard the partial read
@@ -722,7 +662,7 @@ func TestUploadCacheRefNoPartialFileOnAtomicPutFailure(t *testing.T) {
 	// Content longer than writeOK so the mid-stream failure fires.
 	writeCacheFile(t, cacheDir, "photo.jpg", jpegBytes)
 
-	_, _, err := af.UploadCacheRef(context.Background(), cacheDir, "photo.jpg")
+	_, err := af.UploadCacheRef(context.Background(), cacheDir, "photo.jpg")
 	if err == nil {
 		t.Fatal("expected upload error, got nil")
 	}
@@ -745,7 +685,7 @@ func TestUploadCacheRefNoPartialFileOnAtomicPutFailure(t *testing.T) {
 // (and the store existence round-trip it precedes), so peek runs exactly once for
 // the same source bytes.
 func TestUploadCacheRefMemoizesWithinRun(t *testing.T) {
-	cap := &metaCaptureBackend{Backend: tempStore(t)}
+	cap := &keyCaptureBackend{Backend: tempStore(t)}
 	af := newAssetFetcher(cap, 1024, "") // no asset-process; peek alone
 	runs := filepath.Join(t.TempDir(), "peekruns")
 	af.peek = strings.Fields(fakeProcess(t,
@@ -754,11 +694,11 @@ func TestUploadCacheRefMemoizesWithinRun(t *testing.T) {
 	cacheDir := t.TempDir()
 	writeCacheFile(t, cacheDir, "photo.jpg", jpegBytes)
 
-	k1, _, err := af.UploadCacheRef(context.Background(), cacheDir, "photo.jpg")
+	k1, err := af.UploadCacheRef(context.Background(), cacheDir, "photo.jpg")
 	if err != nil {
 		t.Fatalf("first UploadCacheRef: %v", err)
 	}
-	k2, _, err := af.UploadCacheRef(context.Background(), cacheDir, "photo.jpg")
+	k2, err := af.UploadCacheRef(context.Background(), cacheDir, "photo.jpg")
 	if err != nil {
 		t.Fatalf("second UploadCacheRef: %v", err)
 	}
@@ -783,7 +723,7 @@ func TestUploadCacheRefProcessOutputStagedUnderCacheDir(t *testing.T) {
 	af.procDir = filepath.Join(cacheDir, "_processed")
 
 	writeCacheFile(t, cacheDir, "photo.jpg", jpegBytes)
-	if _, _, err := af.UploadCacheRef(context.Background(), cacheDir, "photo.jpg"); err != nil {
+	if _, err := af.UploadCacheRef(context.Background(), cacheDir, "photo.jpg"); err != nil {
 		t.Fatalf("UploadCacheRef: %v", err)
 	}
 	got, err := os.ReadFile(rec)
@@ -825,7 +765,7 @@ func TestUploadCacheRefCorruptMediaMemoized(t *testing.T) {
 	writeCacheFile(t, cacheDir, "clip.mp4", "NOT-A-REAL-MP4")
 
 	for i := 0; i < 2; i++ {
-		if _, _, err := af.UploadCacheRef(context.Background(), cacheDir, "clip.mp4"); !errors.Is(err, errCorruptAsset) {
+		if _, err := af.UploadCacheRef(context.Background(), cacheDir, "clip.mp4"); !errors.Is(err, errCorruptAsset) {
 			t.Fatalf("call %d: err = %v, want errCorruptAsset", i, err)
 		}
 	}
@@ -842,7 +782,7 @@ func TestUploadCacheRefCorruptMediaDeclined(t *testing.T) {
 	cacheDir := t.TempDir()
 	writeCacheFile(t, cacheDir, "clip.mp4", "NOT-A-REAL-MP4")
 
-	_, _, err := af.UploadCacheRef(context.Background(), cacheDir, "clip.mp4")
+	_, err := af.UploadCacheRef(context.Background(), cacheDir, "clip.mp4")
 	if !errors.Is(err, errCorruptAsset) {
 		t.Fatalf("err = %v, want errCorruptAsset", err)
 	}
@@ -869,7 +809,7 @@ func TestUploadCacheRefUnidentifiedDocumentStillHosted(t *testing.T) {
 	cacheDir := t.TempDir()
 	writeCacheFile(t, cacheDir, "doc.pdf", pdfBytes)
 
-	key, _, err := af.UploadCacheRef(context.Background(), cacheDir, "doc.pdf")
+	key, err := af.UploadCacheRef(context.Background(), cacheDir, "doc.pdf")
 	if err != nil {
 		t.Fatalf("UploadCacheRef: %v", err)
 	}
@@ -888,7 +828,7 @@ func TestUploadCacheRefIdentifiedUnsupportedMediaStillHosted(t *testing.T) {
 	cacheDir := t.TempDir()
 	writeCacheFile(t, cacheDir, "clip.mp4", "REAL-BUT-EXOTIC")
 
-	key, _, err := af.UploadCacheRef(context.Background(), cacheDir, "clip.mp4")
+	key, err := af.UploadCacheRef(context.Background(), cacheDir, "clip.mp4")
 	if err != nil {
 		t.Fatalf("UploadCacheRef: %v", err)
 	}
@@ -907,7 +847,7 @@ func TestProcFailedCounterOnBrokenCommands(t *testing.T) {
 	cacheDir := t.TempDir()
 	writeCacheFile(t, cacheDir, "pic.jpg", jpegBytes)
 
-	if _, _, err := af.UploadCacheRef(context.Background(), cacheDir, "pic.jpg"); err != nil {
+	if _, err := af.UploadCacheRef(context.Background(), cacheDir, "pic.jpg"); err != nil {
 		t.Fatalf("UploadCacheRef must fail soft to the original: %v", err)
 	}
 	if got := af.procFailed.Load(); got != 2 {
@@ -915,57 +855,14 @@ func TestProcFailedCounterOnBrokenCommands(t *testing.T) {
 	}
 }
 
-// UploadCacheRef's second return is the bytes actually added to the store:
-// the stored payload size on a fresh upload, 0 on a memo or store dedup hit.
-func TestUploadCacheRefReportsUploadedBytes(t *testing.T) {
-	be := tempStore(t)
-	af := newAssetFetcher(be, 1024, "")
-	cacheDir := t.TempDir()
-	writeCacheFile(t, cacheDir, "photo.jpg", jpegBytes)
-
-	if _, n, err := af.UploadCacheRef(context.Background(), cacheDir, "photo.jpg"); err != nil || n != int64(len(jpegBytes)) {
-		t.Fatalf("first upload = (%d, %v), want (%d, nil)", n, err, len(jpegBytes))
-	}
-	// Same fetcher again: memo hit. Fresh fetcher, same store: existence hit.
-	if _, n, err := af.UploadCacheRef(context.Background(), cacheDir, "photo.jpg"); err != nil || n != 0 {
-		t.Fatalf("memo hit = (%d, %v), want (0, nil)", n, err)
-	}
-	af2 := newAssetFetcher(be, 1024, "")
-	if _, n, err := af2.UploadCacheRef(context.Background(), cacheDir, "photo.jpg"); err != nil || n != 0 {
-		t.Fatalf("store hit = (%d, %v), want (0, nil)", n, err)
-	}
-}
-
-// With asset-process configured, the charged size is the stored PROCESSED
-// payload, not the source file's.
-func TestUploadCacheRefReportsProcessedBytes(t *testing.T) {
-	out := filepath.Join(t.TempDir(), "out.bin")
-	if err := os.WriteFile(out, []byte(encodedBytes), 0o644); err != nil {
-		t.Fatalf("write out: %v", err)
-	}
-	af := newAssetFetcher(tempStore(t), 1024, fakeProcess(t, "cat '"+out+"'"))
-	cacheDir := t.TempDir()
-	writeCacheFile(t, cacheDir, "photo.jpg", jpegBytes)
-
-	_, n, err := af.UploadCacheRef(context.Background(), cacheDir, "photo.jpg")
-	if err != nil {
-		t.Fatalf("UploadCacheRef: %v", err)
-	}
-	if want := int64(len(encodedBytes)); n != want {
-		t.Fatalf("uploaded = %d, want %d (processed payload, not the %d-byte source)", n, want, len(jpegBytes))
-	}
-}
-
-// A HEAD/Stat can't tell a missing key from a zero-byte stored object (or an
-// HTTP store omitting Content-Length), so a Stat of 0 falls through to the
-// body-carrying Get probe. Seed a ZERO-byte object at the content-hash key and
-// confirm UploadCacheRef dedups on it via that Get probe: same key, no
-// re-upload, n==0, the object untouched.
-func TestUploadCacheRefGetProbeDedupsZeroByteObject(t *testing.T) {
+// A Stat of 0 is a present, empty object, never absence. Seed a ZERO-byte
+// object at the content-hash key and confirm UploadCacheRef dedups on it:
+// same key, no asset-process run, no re-upload, the object untouched.
+func TestUploadCacheRefDedupsOnAZeroByteObject(t *testing.T) {
 	be := tempStore(t)
 	sum := sha256.Sum256([]byte(jpegBytes))
 	key := contentHashKey(".jpg", sum)
-	if err := be.Put(context.Background(), key, strings.NewReader(""), true); err != nil {
+	if err := be.AtomicPut(context.Background(), key, strings.NewReader("")); err != nil {
 		t.Fatalf("seed zero-byte object: %v", err)
 	}
 
@@ -974,18 +871,15 @@ func TestUploadCacheRefGetProbeDedupsZeroByteObject(t *testing.T) {
 	cacheDir := t.TempDir()
 	writeCacheFile(t, cacheDir, "photo.jpg", jpegBytes)
 
-	got, n, err := af.UploadCacheRef(context.Background(), cacheDir, "photo.jpg")
+	got, err := af.UploadCacheRef(context.Background(), cacheDir, "photo.jpg")
 	if err != nil {
 		t.Fatalf("UploadCacheRef: %v", err)
 	}
 	if got != key {
 		t.Errorf("key = %q, want %q", got, key)
 	}
-	if n != 0 {
-		t.Errorf("uploaded bytes = %d, want 0 (Get-probe dedup hit)", n)
-	}
 	if _, err := os.Stat(ran); !os.IsNotExist(err) {
-		t.Error("asset-process ran despite the Get-probe dedup hit")
+		t.Error("asset-process ran despite the dedup hit")
 	}
 	if body := string(readKey(t, be, key)); body != "" {
 		t.Errorf("zero-byte object overwritten: stored %q, want empty (dedup, no re-upload)", body)
@@ -1003,7 +897,7 @@ func TestUploadCacheRefPeekInvalidJSONFailsSoft(t *testing.T) {
 	cacheDir := t.TempDir()
 	writeCacheFile(t, cacheDir, "photo.jpg", jpegBytes)
 
-	key, _, err := af.UploadCacheRef(context.Background(), cacheDir, "photo.jpg")
+	key, err := af.UploadCacheRef(context.Background(), cacheDir, "photo.jpg")
 	if err != nil {
 		t.Fatalf("UploadCacheRef should fail soft on invalid peek JSON, got: %v", err)
 	}
@@ -1030,7 +924,7 @@ func TestUploadCacheRefProcessStdoutEmptyFailsSoft(t *testing.T) {
 	cacheDir := t.TempDir()
 	writeCacheFile(t, cacheDir, "photo.jpg", jpegBytes)
 
-	key, _, err := af.UploadCacheRef(context.Background(), cacheDir, "photo.jpg")
+	key, err := af.UploadCacheRef(context.Background(), cacheDir, "photo.jpg")
 	if err != nil {
 		t.Fatalf("UploadCacheRef should fail soft on empty stdout, got: %v", err)
 	}
@@ -1051,7 +945,7 @@ func TestUploadCacheRefStatProbeErrorAborts(t *testing.T) {
 	cacheDir := t.TempDir()
 	writeCacheFile(t, cacheDir, "photo.jpg", jpegBytes)
 
-	_, _, err := af.UploadCacheRef(context.Background(), cacheDir, "photo.jpg")
+	_, err := af.UploadCacheRef(context.Background(), cacheDir, "photo.jpg")
 	if err == nil {
 		t.Fatal("expected an error from the existence-probe Stat, got nil")
 	}
@@ -1072,15 +966,13 @@ func TestUploadCacheRefStatProbeErrorAborts(t *testing.T) {
 // declines the reference, leaving the value untouched, rather than failing the feed).
 func TestUploadCacheRefEmptyLocalnameIsNotAsset(t *testing.T) {
 	af := newAssetFetcher(tempStore(t), 1024, "")
-	if _, _, err := af.UploadCacheRef(context.Background(), t.TempDir(), ""); !errors.Is(err, errNotAsset) {
+	if _, err := af.UploadCacheRef(context.Background(), t.TempDir(), ""); !errors.Is(err, errNotAsset) {
 		t.Fatalf("err = %v, want errNotAsset for an empty localname", err)
 	}
 }
 
-// A PNG signature + IHDR head and an HTML document: enough bytes for
-// http.DetectContentType to classify them, without being real files.
+// A PNG signature + IHDR head: a few bytes that are not a real image.
 const pngBytes = "\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01"
-const htmlBytes = "<!DOCTYPE html>\n<html><body>hi</body></html>"
 
 // shrinkAssetMemory lowers the in-memory ceiling for one test, so the
 // stream-from-disk path is exercised on a handful of bytes instead of a
@@ -1106,8 +998,8 @@ func TestHashSourceKeepsSmallSourceInMemory(t *testing.T) {
 	if p.path != "" {
 		t.Errorf("path = %q, want the payload held in memory", p.path)
 	}
-	if string(p.data) != jpegBytes || p.size != int64(len(jpegBytes)) {
-		t.Errorf("payload = (%q, %d), want the whole %d-byte source", p.data, p.size, len(jpegBytes))
+	if string(p.data) != jpegBytes {
+		t.Errorf("payload = %q, want the whole %d-byte source", p.data, len(jpegBytes))
 	}
 	if want := sha256.Sum256([]byte(jpegBytes)); sum != want {
 		t.Error("hash differs from sha256 of the source bytes")
@@ -1128,9 +1020,6 @@ func TestHashSourceStreamsLargeSourceFromDisk(t *testing.T) {
 	}
 	if p.path != full || p.data != nil {
 		t.Errorf("payload = (%q, %d bytes held), want the path alone", p.path, len(p.data))
-	}
-	if p.size != int64(len(jpegBytes)) {
-		t.Errorf("size = %d, want %d", p.size, len(jpegBytes))
 	}
 	if want := sha256.Sum256([]byte(jpegBytes)); sum != want {
 		t.Error("streaming hash differs from sha256 of the source bytes")
@@ -1155,25 +1044,21 @@ func TestHashSourcePrefixNeverPassesAsWholePayload(t *testing.T) {
 	if p.path != full || p.data != nil {
 		t.Errorf("payload = (%q, %d bytes held), want the path (the capture is only a prefix)", p.path, len(p.data))
 	}
-	if p.size != int64(len(jpegBytes)) {
-		t.Errorf("size = %d, want the %d bytes actually read", p.size, len(jpegBytes))
-	}
 	if want := sha256.Sum256([]byte(jpegBytes)); sum != want {
 		t.Error("hash covers only the captured prefix, want every byte read")
 	}
 }
 
 // End to end: an over-ceiling source is streamed from disk to the store, byte
-// for byte, under the same content-hash key, and its Content-Type is still
-// sniffed (from the file, since there are no bytes in hand).
+// for byte, under the same content-hash key.
 func TestUploadCacheRefStreamsOversizeSourceFromDisk(t *testing.T) {
 	shrinkAssetMemory(t, 8)
-	cap := &metaCaptureBackend{Backend: tempStore(t)}
+	cap := &keyCaptureBackend{Backend: tempStore(t)}
 	af := newAssetFetcher(cap, 1024, "")
 	cacheDir := t.TempDir()
 	writeCacheFile(t, cacheDir, "shot.png", pngBytes)
 
-	key, n, err := af.UploadCacheRef(context.Background(), cacheDir, "shot.png")
+	key, err := af.UploadCacheRef(context.Background(), cacheDir, "shot.png")
 	if err != nil {
 		t.Fatalf("UploadCacheRef: %v", err)
 	}
@@ -1184,17 +1069,10 @@ func TestUploadCacheRefStreamsOversizeSourceFromDisk(t *testing.T) {
 	if got := string(readKey(t, cap, key)); got != pngBytes {
 		t.Errorf("stored body = %q, want the streamed source verbatim", got)
 	}
-	if n != int64(len(pngBytes)) {
-		t.Errorf("uploaded bytes = %d, want %d", n, len(pngBytes))
-	}
-	if cap.gotMeta.ContentType != "image/png" {
-		t.Errorf("ContentType = %q, want image/png (sniffed off disk)", cap.gotMeta.ContentType)
-	}
 }
 
 // {output} mode uploads FROM the staging file (never slurped): the stored bytes
-// and the charged size both come from it, and it is removed only after the
-// upload has read it.
+// come from it, and it is removed only after the upload has read it.
 func TestUploadCacheRefProcessOutputStreamsFromStagingFile(t *testing.T) {
 	be := tempStore(t)
 	const processed = "PROCESSED-OUTPUT-FILE-BYTES"
@@ -1204,15 +1082,12 @@ func TestUploadCacheRefProcessOutputStreamsFromStagingFile(t *testing.T) {
 	af.procDir = filepath.Join(cacheDir, "_processed")
 	writeCacheFile(t, cacheDir, "photo.jpg", jpegBytes)
 
-	key, n, err := af.UploadCacheRef(context.Background(), cacheDir, "photo.jpg")
+	key, err := af.UploadCacheRef(context.Background(), cacheDir, "photo.jpg")
 	if err != nil {
 		t.Fatalf("UploadCacheRef: %v", err)
 	}
 	if got := string(readKey(t, be, key)); got != processed {
 		t.Errorf("stored body = %q, want the staging file's bytes %q", got, processed)
-	}
-	if n != int64(len(processed)) {
-		t.Errorf("uploaded bytes = %d, want %d (the staging file's size)", n, len(processed))
 	}
 	ents, err := os.ReadDir(af.procDir)
 	if err != nil {
@@ -1220,98 +1095,5 @@ func TestUploadCacheRefProcessOutputStreamsFromStagingFile(t *testing.T) {
 	}
 	if len(ents) != 0 {
 		t.Errorf("staging file survived the upload: %v", ents)
-	}
-}
-
-// Zero config — no asset-peek, no asset-process — used to store every asset as
-// the backend's application/octet-stream default, i.e. every self-hosted image
-// downloaded instead of rendering. The payload's own leading bytes now type it.
-func TestUploadCacheRefSniffsContentTypeWithoutPeek(t *testing.T) {
-	cap := &metaCaptureBackend{Backend: tempStore(t)}
-	af := newAssetFetcher(cap, 1024, "")
-	cacheDir := t.TempDir()
-	writeCacheFile(t, cacheDir, "shot.png", pngBytes)
-
-	if _, _, err := af.UploadCacheRef(context.Background(), cacheDir, "shot.png"); err != nil {
-		t.Fatalf("UploadCacheRef: %v", err)
-	}
-	if cap.gotMeta.ContentType != "image/png" {
-		t.Errorf("ContentType = %q, want image/png (sniffed)", cap.gotMeta.ContentType)
-	}
-}
-
-// The sniff classifies what is actually STORED, not the source: a stdout-mode
-// asset-process that rewrites a jpeg into PNG bytes must be typed image/png.
-func TestUploadCacheRefSniffsProcessOutputNotSource(t *testing.T) {
-	cap := &metaCaptureBackend{Backend: tempStore(t)}
-	out := filepath.Join(t.TempDir(), "out.bin")
-	if err := os.WriteFile(out, []byte(pngBytes), 0o644); err != nil {
-		t.Fatalf("write out: %v", err)
-	}
-	af := newAssetFetcher(cap, 1024, fakeProcess(t, "cat '"+out+"'"))
-	cacheDir := t.TempDir()
-	writeCacheFile(t, cacheDir, "photo.jpg", jpegBytes)
-
-	if _, _, err := af.UploadCacheRef(context.Background(), cacheDir, "photo.jpg"); err != nil {
-		t.Fatalf("UploadCacheRef: %v", err)
-	}
-	if cap.gotMeta.ContentType != "image/png" {
-		t.Errorf("ContentType = %q, want image/png (the stored process output, not the jpeg source)", cap.gotMeta.ContentType)
-	}
-}
-
-// A peek-configured install is UNCHANGED: peek is the single source of truth,
-// so a peek that reports only an extension leaves the type unset exactly as it
-// did before — the fallback is for installs with no peek command at all.
-func TestUploadCacheRefSniffSkippedWhenPeekConfigured(t *testing.T) {
-	cap := &metaCaptureBackend{Backend: tempStore(t)}
-	af := newAssetFetcher(cap, 1024, "")
-	af.peek = strings.Fields(fakePeek(t, `{"extension":"png","supported":true}`) + " {input}")
-	cacheDir := t.TempDir()
-	writeCacheFile(t, cacheDir, "shot.png", pngBytes)
-
-	if _, _, err := af.UploadCacheRef(context.Background(), cacheDir, "shot.png"); err != nil {
-		t.Fatalf("UploadCacheRef: %v", err)
-	}
-	if cap.gotMeta.ContentType != "" {
-		t.Errorf("ContentType = %q, want empty (peek is configured; no sniffing)", cap.gotMeta.ContentType)
-	}
-}
-
-// The sniff adopts INERT types only. An `a href` marker can name any file, and
-// assets/ is an origin a browser would execute a text/html document on — so an
-// HTML payload keeps the octet-stream default (an inert download).
-func TestUploadCacheRefSniffRejectsActiveContentType(t *testing.T) {
-	cap := &metaCaptureBackend{Backend: tempStore(t)}
-	af := newAssetFetcher(cap, 1024, "")
-	cacheDir := t.TempDir()
-	writeCacheFile(t, cacheDir, "page.html", htmlBytes)
-
-	key, _, err := af.UploadCacheRef(context.Background(), cacheDir, "page.html")
-	if err != nil {
-		t.Fatalf("UploadCacheRef: %v", err)
-	}
-	if cap.gotMeta.ContentType != "" {
-		t.Errorf("ContentType = %q, want empty (a sniffed text/html must never be stamped)", cap.gotMeta.ContentType)
-	}
-	if got := string(readKey(t, cap, key)); got != htmlBytes {
-		t.Errorf("stored body = %q, want the file hosted as-is", got)
-	}
-}
-
-// sniffedMediaType's allowlist, stated directly.
-func TestSniffedMediaTypeAllowlist(t *testing.T) {
-	for _, ct := range []string{"image/png", "video/webm", "audio/mpeg", "application/ogg", "application/pdf"} {
-		if sniffedMediaType(ct) != ct {
-			t.Errorf("sniffedMediaType(%q) = %q, want it adopted", ct, sniffedMediaType(ct))
-		}
-	}
-	for _, ct := range []string{
-		"text/html; charset=utf-8", "text/xml; charset=utf-8", "text/plain; charset=utf-8",
-		"application/octet-stream", "application/zip", "application/wasm", "font/woff2",
-	} {
-		if got := sniffedMediaType(ct); got != "" {
-			t.Errorf("sniffedMediaType(%q) = %q, want it refused", ct, got)
-		}
 	}
 }
