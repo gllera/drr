@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
-import { type IArticleWire } from "./format.gen"
+import { type IArticleWire } from "./format.legacy"
 
 vi.mock("./data", () => ({
    feedTitle: (f: number) => (f === 7 ? "The Wire" : "Other"),

@@ -11,7 +11,7 @@
 // wc the sync has not caught up. Both read as "no bit"; nothing here claims
 // coverage the store did not publish.
 import * as data from "../data"
-import { WATCH_PACK_SIZE } from "../format.gen"
+import { WATCH_PACK_SIZE } from "../format.legacy"
 import { bitAt, nextSet, popcountRange, prevSet, type WatchPlane } from "../watch-plane"
 import { PeekLane } from "./lane"
 

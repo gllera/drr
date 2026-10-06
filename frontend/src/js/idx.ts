@@ -7,7 +7,7 @@ import {
    idxHeaderEnd,
    idxValidate,
    type IIdxHeader,
-} from "./format.gen"
+} from "./format.legacy"
 
 export { IDX_PACK_SIZE }
 

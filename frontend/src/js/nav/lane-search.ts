@@ -7,7 +7,7 @@
 // when it was nav's state — `searchKey !== searchLoadedFor` is the one rule that
 // drops it. search.ts's loadHits cache stays warm underneath, so a returning query
 // re-resolves without re-scanning.
-import type { IMetaWire } from "../format.gen"
+import type { IMetaWire } from "../format.legacy"
 import { lowerBound } from "../idx"
 import * as search from "../search"
 import { oldestByBounds, PeekLane, SEARCH_PREFIX, type LaneEnv } from "./lane"

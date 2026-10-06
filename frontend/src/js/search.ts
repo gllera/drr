@@ -10,7 +10,7 @@
 import { cachedPromise, lazySlot, makeLRU, type LRU } from "./cache"
 import * as data from "./data"
 import { activeStore, type Store } from "./data"
-import { META_PACK_SIZE, SEARCH_BLOOM_BYTES, SEARCH_BLOOM_K, SEARCH_GRAM, type IMetaWire } from "./format.gen"
+import { META_PACK_SIZE, SEARCH_BLOOM_BYTES, SEARCH_BLOOM_K, SEARCH_GRAM, type IMetaWire } from "./format.legacy"
 import { keyAt } from "./names"
 
 // One search result: the shard entry plus its global position (chron =
@@ -402,7 +402,7 @@ export async function* search(
 export interface HitSet {
    chrons: number[]
    truncated: boolean
-   cards: Map<number, import("./format.gen").IMetaWire>
+   cards: Map<number, import("./format.legacy").IMetaWire>
 }
 
 // `cap` must be constant per query key: the cache is keyed on the query (plus
@@ -416,7 +416,7 @@ export function loadHits(query: string, cap: number, scope?: SearchScope): Promi
    const key = scope ? JSON.stringify([query, scope.key]) : query
    return cachedPromise(stateOf(activeStore()).hitCache, key, async () => {
       const chrons: number[] = []
-      const cards = new Map<number, import("./format.gen").IMetaWire>()
+      const cards = new Map<number, import("./format.legacy").IMetaWire>()
       let truncated = false
       if (query) {
          outer: for await (const batch of search(query, cap + 1, scope)) {

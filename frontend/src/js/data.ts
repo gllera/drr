@@ -8,7 +8,7 @@ import {
    SEARCH_BLOOM_BYTES,
    WATCH_PACK_SIZE,
    type IMetaWire,
-} from "./format.gen"
+} from "./format.legacy"
 import {
    countAt,
    IDX_PACK_SIZE,
@@ -35,7 +35,7 @@ import {
    type StoreNames,
    type SeriesList,
 } from "./names"
-import { ASSET_KEY_SRC } from "./sw-grammar"
+import { ASSET_KEY_SRC } from "./asset-key"
 import { emptyPlane, parseWatchPlane, type WatchPlane } from "./watch-plane"
 
 export { IDX_PACK_SIZE, META_PACK_SIZE }

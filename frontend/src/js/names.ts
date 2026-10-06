@@ -25,7 +25,7 @@ import {
    type IStemRefWire,
    type ISummaryNameWire,
    type IManifestWire,
-} from "./format.gen"
+} from "./format.legacy"
 
 export type { IManifestWire }
 

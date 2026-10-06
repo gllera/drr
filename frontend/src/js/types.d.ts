@@ -8,10 +8,10 @@ declare const process: { env: { NODE_ENV: string } }
 // import() type references keep this file ambient (a top-level import would
 // turn it into a module and un-global every name).
 
-type IArticle = import("./format.gen").IArticleWire
-type IFeedWire = import("./format.gen").IFeedWire
-type IManifestWire = import("./format.gen").IManifestWire
-type IDBWire = import("./format.gen").IDBWire // the ROOT POINTER — data.ts's IRootWire layers on it
+type IArticle = import("./format.legacy").IArticleWire
+type IFeedWire = import("./format.legacy").IFeedWire
+type IManifestWire = import("./format.legacy").IManifestWire
+type IDBWire = import("./format.legacy").IDBWire // the ROOT POINTER — data.ts's IRootWire layers on it
 
 interface IFeed extends IFeedWire {
    id: number // populated from the feeds object key at init

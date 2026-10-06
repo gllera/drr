@@ -5,16 +5,14 @@
 // forced hand-copied regexes in the tests. The reader side of the pack-name
 // contract is now verified in `make verify` like the writer side.
 //
-// Built from the generated PACK_SERIES_KINDS table (backend store.PackSeries),
+// Built from the frozen PACK_SERIES_KINDS table (format.legacy.ts, D19),
 // strict per-series exactly like the store's packKeyRe: a kind letter another
 // series owns (e.g. data/h3.gz) is NOT a pack name.
-import { PACK_SERIES_KINDS } from "./format.gen"
+import { ASSET_KEY_SRC } from "./asset-key"
+import { PACK_SERIES_KINDS } from "./format.legacy"
 
-// Content-hash assets: assets/<2hex>/<16hex><ext>. The one source string for
-// the key grammar — fmt.ts (ASSET_KEY) and data.ts (ASSET_REF_RE) build their
-// own RegExps from it with their own anchors and flags. RE_ASSET matches
-// anywhere in the path so it holds whatever prefix the cdn-url adds.
-export const ASSET_KEY_SRC = String.raw`assets/[0-9a-f]{2}/[0-9a-f]{16}(?:\.\w+)?`
+// Content-hash assets (the key grammar lives in the asset-key leaf). RE_ASSET
+// matches anywhere in the path so it holds whatever prefix the cdn-url adds.
 export const RE_ASSET = new RegExp(`/${ASSET_KEY_SRC}$`, "i")
 
 // The one object-name grammar: write-once names only. Every stem is an OPAQUE

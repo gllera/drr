@@ -6,7 +6,7 @@ import {
    IDX_HEADER_PREFIX,
    IDX_STATE_SIZE,
    PACK_SERIES_KINDS,
-} from "./format.gen"
+} from "./format.legacy"
 import type { LegacyRoot } from "./names"
 
 // --- helpers copied from data.edge.test.ts ---

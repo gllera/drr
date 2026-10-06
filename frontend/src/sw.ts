@@ -41,7 +41,7 @@
 // off the network, exactly as before. Self-contained: no SRR_CDN_URL, so it works
 // under any cdn-url prefix.
 import { cachedPromise, makeLRU, POOL_LIMIT, runPool } from "./js/cache"
-import { type IDBWire, type IManifestWire } from "./js/format.gen"
+import { type IDBWire, type IManifestWire } from "./js/format.legacy"
 import { bootWarmNames, gunzipJson, listedNames, manifestNames, type StoreNames } from "./js/names"
 import { parsePackName, RE_ASSET, RE_DB, RE_SHELL_HASHED } from "./js/sw-grammar"
 

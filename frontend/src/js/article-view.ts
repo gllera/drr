@@ -13,7 +13,7 @@
 // surface index.html never declared. No controller imports.
 import * as data from "./data"
 import { linkHref, readerDateline, sanitizeFragment, stampSrc } from "./fmt"
-import { type IArticleWire } from "./format.gen"
+import { type IArticleWire } from "./format.legacy"
 
 // An article surface's media elements IN ORDER — the positional identity FEB2's
 // harvest/restore (reader.ts), the mini-player's adopt/rehome and the queue

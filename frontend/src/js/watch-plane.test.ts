@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 
-import { WATCH_DOC_VERSION } from "./format.gen"
+import { WATCH_DOC_VERSION } from "./format.legacy"
 import { bitAt, emptyPlane, nextSet, parseWatchPlane, popcountRange, prevSet } from "./watch-plane"
 import { b64, bytesOf } from "./watch-plane.testfixtures"
 

@@ -1,6 +1,6 @@
 import { PACK_BASE } from "./base"
 import { IMG_PROXY_KEY } from "./keys"
-import { ASSET_KEY_SRC } from "./sw-grammar"
+import { ASSET_KEY_SRC } from "./asset-key"
 import { HTTP_RE, isValidHttpish, normalizeHttpish, URL_DENY } from "./urlish"
 
 // URL_DENY (imported from its side-effect-free home, urlish.ts) guards only

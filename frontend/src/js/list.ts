@@ -564,7 +564,7 @@ function markRowUnread(chron: number, feed: number): void {
 // color/name, age, title, unread weight, data-ts) arrive with the card.
 export function rowEl(
    chron: number,
-   art: import("./format.gen").IMetaWire | null,
+   art: import("./format.legacy").IMetaWire | null,
    seen: Record<string, number>,
    // One saved-set parse per BATCH, threaded by the render/page/refresh passes
    // (the default covers direct one-off callers, e.g. tests).
@@ -638,7 +638,7 @@ function paintTitle(host: Element, text: string): void {
 
 // Populate a skeleton row's feed-derived content in place once its meta card
 // lands. Idempotent: also used as rowEl's content path when a card is present.
-export function fillRow(a: HTMLElement, art: import("./format.gen").IMetaWire, seen: Record<string, number>): void {
+export function fillRow(a: HTMLElement, art: import("./format.legacy").IMetaWire, seen: Record<string, number>): void {
    const chron = Number(a.dataset.chron)
    // Stable per-source color slot (see styles.css [data-src]): the source-colored
    // left rail + eyebrow let the feed be triaged by origin.
