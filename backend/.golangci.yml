@@ -1,5 +1,12 @@
 version: "2"
 
+# Several worktrees of this repo run `make verify` at once, each with its own
+# GOLANGCI_LINT_CACHE. Without this, every run but one stops with "parallel
+# golangci-lint is running" on golangci's machine-wide lock, which guards a
+# shared cache these runs do not share.
+run:
+  allow-parallel-runners: true
+
 # golangci defaults to max-issues-per-linter: 50 and max-same-issues: 3, which
 # silently TRUNCATE the report. That is reasonable for a codebase being brought
 # under a linter and actively wrong for one that gates at zero: this repo's
