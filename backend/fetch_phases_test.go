@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -366,5 +367,52 @@ func TestPrepareEncodesEveryItemWithTheBatchStamp(t *testing.T) {
 				t.Errorf("item %q member = %q (%v), want %q", it.Title, got, err, raw)
 			}
 		}
+	}
+}
+
+// D3 at the guard: a record whose own key the stat reports missing is
+// discarded whole — its fetch state included — while a record whose own keys
+// are present applies, and their sizes come back for the append.
+func TestApplyFetchedGatesOnOwnKeys(t *testing.T) {
+	db, _, _ := setupTestDB(t)
+	a := &Feed{Title: "A", URL: "http://x/a"}
+	b := &Feed{Title: "B", URL: "http://x/b"}
+	seedFeed(t, db, a)
+	seedFeed(t, db, b)
+	const gone, kept = "assets/aa/0000000000000001.jpg", "assets/bb/0000000000000002.jpg"
+	snapA, recA := snapFeed(a)
+	snapA.ownKeys, snapA.LastOK = []string{gone}, 9
+	snapA.newItems = []*Item{{Feed: snapA, Title: "a1"}}
+	snapB, recB := snapFeed(b)
+	snapB.ownKeys, snapB.LastOK = []string{kept}, 9
+	snapB.newItems = []*Item{{Feed: snapB, Title: "b1"}}
+	stat := func(keys []string) (map[string]int64, []string, error) {
+		if slices.Contains(keys, gone) {
+			return map[string]int64{}, []string{gone}, nil
+		}
+		return map[string]int64{kept: 42}, nil, nil
+	}
+	var (
+		applied []appliedFeed
+		sizes   map[string]int64
+	)
+	if err := withDB(true, func(ctx context.Context, db *DB) error {
+		var err error
+		if applied, sizes, err = db.applyFetched([]fetchedFeed{recA, recB}, stat); err != nil {
+			return err
+		}
+		return db.Commit(ctx)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if len(applied) != 1 || applied[0].feed.id != b.id {
+		t.Fatalf("applied = %+v, want only feed B's record", applied)
+	}
+	if !maps.Equal(sizes, map[string]int64{kept: 42}) {
+		t.Fatalf("sizes = %v, want B's own key with its size", sizes)
+	}
+	got := reopenDB(t).Feeds()
+	if got[a.id].LastOK != 0 || got[b.id].LastOK != 9 {
+		t.Fatalf("last_ok = A %d, B %d; want A untouched (discarded) and B applied", got[a.id].LastOK, got[b.id].LastOK)
 	}
 }

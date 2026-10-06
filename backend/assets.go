@@ -186,7 +186,7 @@ const sniffLen = 512
 type assetPayload struct {
 	data []byte // the whole payload, when it is held in memory
 	path string // the file to stream from; empty when data holds the payload
-	size int64  // the stored size either way — the AssetBytes accounting
+	size int64  // the stored size either way
 }
 
 // open returns the reader AtomicPut writes from, plus its closer. The file form
@@ -308,6 +308,23 @@ func (w *capWriter) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
+// cacheRoot resolves a cache dir's symlinks once per run. The containment
+// check runs per asset REFERENCE while the dir itself is a run constant, so
+// this was three syscalls per reference for one unchanging answer. Keyed by
+// the dir (UploadCacheRef takes it as a parameter, so "there is only one" is
+// not this type's to assume); failures are deliberately not memoized.
+func (a *assetFetcher) cacheRoot(dir string) (string, error) {
+	if v, ok := a.roots.Load(dir); ok {
+		return v.(string), nil
+	}
+	root, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return "", err
+	}
+	a.roots.Store(dir, root)
+	return root, nil
+}
+
 // UploadCacheRef resolves localname inside cacheDir and uploads the file to the
 // store under a key derived from the ORIGINAL file's content hash, returning
 // that key. It backs the end-of-pipeline upload step (inlined in feed.fetch):
@@ -331,27 +348,10 @@ func (w *capWriter) Write(p []byte) (int, error) {
 //
 // The second return is the bytes this call actually added to the store (the Put
 // payload): 0 on a memo/store dedup hit, and 0 for singleflight followers — only
-// the leader call that ran the upload reports them, so callers summing it count
-// each stored object exactly once. (A leader that bails on its own ctx before
-// the shared body finishes leaves that upload unattributed — its feed is failing
-// anyway, and the next fetch dedups against the stored object.)
-// cacheRoot resolves a cache dir's symlinks once per run. The containment
-// check runs per asset REFERENCE while the dir itself is a run constant, so
-// this was three syscalls per reference for one unchanging answer. Keyed by
-// the dir (UploadCacheRef takes it as a parameter, so "there is only one" is
-// not this type's to assume); failures are deliberately not memoized.
-func (a *assetFetcher) cacheRoot(dir string) (string, error) {
-	if v, ok := a.roots.Load(dir); ok {
-		return v.(string), nil
-	}
-	root, err := filepath.EvalSymlinks(dir)
-	if err != nil {
-		return "", err
-	}
-	a.roots.Store(dir, root)
-	return root, nil
-}
-
+// the leader call that ran the upload reports them. No caller charges them: the
+// fetch write phase charges a feed's AssetBytes from the stat of the own keys
+// its committed articles reference (D3), so bytes uploaded for a discarded
+// record charge nobody, and a key found already stored is still charged.
 func (a *assetFetcher) UploadCacheRef(ctx context.Context, cacheDir, localname string) (string, int64, error) {
 	if localname == "" {
 		return "", 0, fmt.Errorf("empty asset reference: %w", errNotAsset)
@@ -480,7 +480,7 @@ func (a *assetFetcher) UploadCacheRef(ctx context.Context, cacheDir, localname s
 // small enough to keep, else the path to stream from), sum their hash.
 // Concurrent UploadCacheRef calls for the same sum share one invocation (see
 // flight). The second return is the size of the payload it Put (0 on a store
-// hit) — the AssetBytes accounting.
+// hit), which UploadCacheRef reports to its leader call.
 func (a *assetFetcher) resolveAndUpload(ctx context.Context, full, localname string, src assetPayload, sum [32]byte) (string, int64, error) {
 	// asset-peek (if configured) identifies the asset up front — before the dedup
 	// check — so the key reflects the post-process format while dedup still keys

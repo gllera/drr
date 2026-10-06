@@ -1512,17 +1512,18 @@ func TestFetchDoesNotReconvertAlreadySeenArticleAsset(t *testing.T) {
 	if len(first) != 1 {
 		t.Fatalf("cycle 1: got %d new items, want 1", len(first))
 	}
-	// The full fetchURL path charges the feed for the stored payload (the
-	// procCounter command is a pass-through, so payload == source bytes).
-	if want := int64(len(jpegBytes)); ch.AssetBytes != want {
-		t.Errorf("cycle 1 AssetBytes = %d, want %d", ch.AssetBytes, want)
+	// The full fetchURL path records the uploaded key as the record's own (D3;
+	// the procCounter command is a pass-through, so the key hashes the source).
+	jpegKey := contentHashKey(".jpg", sha256.Sum256([]byte(jpegBytes)))
+	if !slices.Equal(ch.ownKeys, []string{jpegKey}) {
+		t.Errorf("cycle 1 ownKeys = %v, want [%s]", ch.ownKeys, jpegKey)
 	}
 	second := fetchCycle()
 	if len(second) != 0 {
 		t.Fatalf("cycle 2: got %d new items, want 0 (article already seen)", len(second))
 	}
-	if want := int64(len(jpegBytes)); ch.AssetBytes != want {
-		t.Errorf("cycle 2 AssetBytes = %d, want %d (no double charge across cycles)", ch.AssetBytes, want)
+	if len(ch.ownKeys) != 0 {
+		t.Errorf("cycle 2 ownKeys = %v, want none (no new item, nothing uploaded)", ch.ownKeys)
 	}
 
 	if n := processRuns(); n != 1 {
@@ -1560,9 +1561,9 @@ func TestUploadAssetsProcessesSharedAssetOnce(t *testing.T) {
 	if n := processRuns(); n != 1 {
 		t.Errorf("asset-process ran %d times for one shared asset, want 1", n)
 	}
-	// One stored object ⇒ one charge, however many concurrent markers raced.
-	if want := int64(len(jpegBytes)); ch.AssetBytes != want {
-		t.Errorf("AssetBytes = %d, want %d (one charge for one stored object)", ch.AssetBytes, want)
+	// One stored object ⇒ one own key, however many concurrent markers raced.
+	if want := []string{contentHashKey(".jpg", sha256.Sum256([]byte(jpegBytes)))}; !slices.Equal(ch.ownKeys, want) {
+		t.Errorf("ownKeys = %v, want %v (one key for one stored object)", ch.ownKeys, want)
 	}
 	for k, it := range items {
 		if !strings.Contains(it.Content, "assets/") {
@@ -1582,22 +1583,32 @@ func TestRewriteItemAssetsDeclinesCorrupt(t *testing.T) {
 	run := &fetchRun{assets: af, cacheDir: cacheDir}
 
 	item := &Item{Content: `<p><video src="#/clip.mp4"></video></p>`}
-	if err := run.rewriteItemAssets(context.Background(), item, new(atomic.Int64)); err != nil {
+	var owned []string
+	if err := run.rewriteItemAssets(context.Background(), item, func(k string) { owned = append(owned, k) }); err != nil {
 		t.Fatalf("rewriteItemAssets: %v (corrupt must decline, not fail the feed)", err)
 	}
 	if !strings.Contains(item.Content, `src="#/clip.mp4"`) {
 		t.Errorf("marker rewritten despite corrupt source: %s", item.Content)
 	}
+	if len(owned) != 0 {
+		t.Errorf("a declined marker recorded own keys %v", owned)
+	}
 }
 
-// AssetBytes accounting: a feed is charged each stored object's bytes exactly
-// once — a marker repeated across the feed's items adds nothing beyond the one
-// upload, and a later run whose assets already sit in the store adds nothing.
-func TestUploadAssetsCountsBytesOncePerStoredObject(t *testing.T) {
+// Own keys (D3): a feed's own keys are the keys its upload step produced, each
+// once — a marker repeated across items adds nothing — and a later run whose
+// assets already sit in the store still owns them (claimed through the
+// existence check): the write phase gates on them all the same. The fan-out
+// charges no AssetBytes either way; the write phase does.
+func TestUploadAssetsRecordsOwnKeysOnce(t *testing.T) {
 	be := tempStore(t)
 	cacheDir := t.TempDir()
-	writeCacheFile(t, cacheDir, "a.jpg", "AAAA")     // 4 bytes
-	writeCacheFile(t, cacheDir, "b.jpg", "BBBBBBBB") // 8 bytes
+	writeCacheFile(t, cacheDir, "a.jpg", "AAAA")
+	writeCacheFile(t, cacheDir, "b.jpg", "BBBBBBBB")
+	want := slices.Sorted(slices.Values([]string{
+		contentHashKey(".jpg", sha256.Sum256([]byte("AAAA"))),
+		contentHashKey(".jpg", sha256.Sum256([]byte("BBBBBBBB"))),
+	}))
 	items := []*Item{
 		{Content: `<p><img src="#/a.jpg"></p>`},
 		{Content: `<p><img src="#/b.jpg"><img src="#/a.jpg"></p>`}, // a.jpg repeated
@@ -1607,27 +1618,28 @@ func TestUploadAssetsCountsBytesOncePerStoredObject(t *testing.T) {
 	if err := run.uploadAssets(context.Background(), ch, items); err != nil {
 		t.Fatalf("uploadAssets: %v", err)
 	}
-	if ch.AssetBytes != 12 {
-		t.Fatalf("AssetBytes = %d, want 12 (each stored object charged once)", ch.AssetBytes)
+	if !slices.Equal(ch.ownKeys, want) || ch.AssetBytes != 0 {
+		t.Fatalf("ownKeys = %v, AssetBytes = %d; want %v and no charge", ch.ownKeys, ch.AssetBytes, want)
 	}
 
 	// Fresh fetcher (no memo), same store: both keys dedup on the existence
-	// check — nothing added, nothing charged.
+	// check, and are still this feed's own.
 	ch2 := &Feed{}
 	run2 := &fetchRun{assets: testAssetFetcher(be, 1<<20, "", 4), cacheDir: cacheDir}
 	items2 := []*Item{{Content: `<p><img src="#/a.jpg"><img src="#/b.jpg"></p>`}}
 	if err := run2.uploadAssets(context.Background(), ch2, items2); err != nil {
 		t.Fatalf("uploadAssets 2: %v", err)
 	}
-	if ch2.AssetBytes != 0 {
-		t.Fatalf("AssetBytes on dedup-hit run = %d, want 0", ch2.AssetBytes)
+	if !slices.Equal(ch2.ownKeys, want) {
+		t.Fatalf("ownKeys on the dedup-hit run = %v, want %v", ch2.ownKeys, want)
 	}
 }
 
 // The run-global fetcher is shared across feeds; when several feeds' fetches
-// reference the SAME asset concurrently, exactly one of them (the singleflight
-// leader's) is charged — the total across feeds equals the stored size once.
-func TestUploadAssetsSharedAcrossFeedsChargesOnce(t *testing.T) {
+// reference the SAME asset concurrently, the singleflight leader uploads it
+// once and every feed records it as its own: each record's articles reference
+// it, so each record's write gates on it.
+func TestUploadAssetsSharedAcrossFeedsIsOwnedByEach(t *testing.T) {
 	const feeds = 4
 	cacheDir := t.TempDir()
 	writeCacheFile(t, cacheDir, "shared.jpg", jpegBytes)
@@ -1647,15 +1659,14 @@ func TestUploadAssetsSharedAcrossFeedsChargesOnce(t *testing.T) {
 	}
 	wg.Wait()
 
-	var total int64
+	want := []string{contentHashKey(".jpg", sha256.Sum256([]byte(jpegBytes)))}
 	for k, ch := range chs {
 		if errs[k] != nil {
 			t.Fatalf("uploadAssets[%d]: %v", k, errs[k])
 		}
-		total += ch.AssetBytes
-	}
-	if want := int64(len(jpegBytes)); total != want {
-		t.Fatalf("total AssetBytes across feeds = %d, want %d (charged exactly once)", total, want)
+		if !slices.Equal(ch.ownKeys, want) {
+			t.Errorf("feed %d ownKeys = %v, want %v", k, ch.ownKeys, want)
+		}
 	}
 }
 
@@ -1680,11 +1691,11 @@ func (f *failAfterNPutsBackend) AtomicPut(ctx context.Context, key string, r io.
 	return f.Backend.AtomicPut(ctx, key, r, meta)
 }
 
-// A batch that fails mid-way still charges the feed for the Puts that DID
-// complete: those bytes are in the store regardless, and the retry next fetch
-// dedups against them (adding nothing), so skipping the charge would lose
-// them forever.
-func TestUploadAssetsPartialFailureChargesCompletedPuts(t *testing.T) {
+// A batch that fails mid-way fails the feed and records no own keys: its
+// record carries no items, so nothing is gated and nothing is charged. The
+// Puts that did complete are content-addressed: the retry next fetch claims
+// them through the existence check.
+func TestUploadAssetsFailureRecordsNoOwnKeys(t *testing.T) {
 	be := &failAfterNPutsBackend{Backend: tempStore(t), okPuts: 1}
 	cacheDir := t.TempDir()
 	writeCacheFile(t, cacheDir, "a.jpg", "AAAA")     // 4 bytes — first Put, succeeds
@@ -1697,8 +1708,8 @@ func TestUploadAssetsPartialFailureChargesCompletedPuts(t *testing.T) {
 	if err := run.uploadAssets(context.Background(), ch, items); err == nil {
 		t.Fatal("expected uploadAssets to fail on the second Put")
 	}
-	if ch.AssetBytes != 4 {
-		t.Fatalf("AssetBytes = %d, want 4 (the completed a.jpg Put)", ch.AssetBytes)
+	if ch.ownKeys != nil || ch.AssetBytes != 0 {
+		t.Fatalf("ownKeys = %v, AssetBytes = %d; want none and no charge", ch.ownKeys, ch.AssetBytes)
 	}
 }
 

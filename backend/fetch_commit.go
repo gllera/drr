@@ -16,9 +16,13 @@ import (
 // prepared members (D1 re-checks the stamp), stamps and evicts the seen pool,
 // runs one budgeted expiry pass and flushes every feed's fetch state and
 // repoint. Any error rolls the whole phase back (D11); the next cycle retries.
-// It requests the one post-COMMIT asset sweep (D47).
+// It requests the one post-COMMIT asset sweep (D47). The own-key gate (D3)
+// stats inside this transaction, so no sweep can unlink a key between its
+// stat and the COMMIT that references it.
 func (o *FetchCmd) commitPhase(ctx context.Context, db *DB, res *fetchResults) error {
-	applied, sizes, err := db.applyFetched(res.fetched, nil)
+	tx := db.Tx()
+	stat := func(keys []string) (map[string]int64, []string, error) { return tx.StatAssets(ctx, keys) }
+	applied, sizes, err := db.applyFetched(res.fetched, stat)
 	if err != nil {
 		return err
 	}
@@ -37,7 +41,6 @@ func (o *FetchCmd) commitPhase(ctx context.Context, db *DB, res *fetchResults) e
 		preps[i] = it.prep
 	}
 
-	tx := db.Tx()
 	r, err := tx.Append(ctx, res.stamp, preps, sizes)
 	if err != nil {
 		return err

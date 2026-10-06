@@ -8,7 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"slices"
-	"sync/atomic"
+	"sync"
 
 	"drr/engine"
 	"drr/ingest"
@@ -191,7 +191,9 @@ type Feed struct {
 	Saved  int `json:"-"`
 	// ContentBytes is the uncompressed size of the feed's stored articles and
 	// AssetBytes the size of the self-hosted assets/ files it is charged for
-	// (spec §3.4 cb/ab). Engine-owned: loaded with the feed for display.
+	// (spec §3.4 cb/ab). Engine-owned: loaded with the feed for display, and
+	// charged by the write phase that commits the referencing articles — never
+	// by the fan-out, so bytes uploaded for a discarded record charge nobody.
 	ContentBytes int64 `json:"cb,omitempty"`
 	AssetBytes   int64 `json:"ab,omitempty"`
 	newItems     []*Item
@@ -202,6 +204,13 @@ type Feed struct {
 	// by the write phase (StampSeen). Lowercase, like newItems: scratch, never
 	// serialized.
 	seenStamps []uint32
+	// ownKeys is the per-run scratch of the assets/ keys this feed's own upload
+	// step produced (uploaded, or claimed through the run memo or an existing
+	// object): sorted and unique, set only when every upload succeeded. The
+	// write phase stats them (D3): one that vanished before its COMMIT
+	// discards the record, so no article ever references a missing own file.
+	// Keys that only appear in feed-supplied content are counted, never gated.
+	ownKeys []string
 }
 
 func (c *Feed) LogValue() slog.Value {
@@ -349,6 +358,7 @@ func (c *Feed) fetchURL(ctx context.Context, run *fetchRun, buf []byte, processo
 	// nothing into the pool. It is populated only at the successful tail, past
 	// the stale/empty guards.
 	c.seenStamps = nil
+	c.ownKeys = nil
 
 	// Every fetcher gets the run's shared cache dir as its working directory
 	// (Request.AssetDir, always non-empty here — created in FetchCmd.fetch) and
@@ -740,41 +750,52 @@ func (c *Feed) fetchURL(ctx context.Context, run *fetchRun, buf []byte, processo
 // leaves feed state (watermark, dedup, etag) untouched, so a transient store
 // error self-heals next fetch while a persistent one wedges the feed until the
 // store recovers.
+//
+// On success it records the feed's own keys (c.ownKeys, sorted and unique):
+// every key UploadCacheRef returned, whether this call uploaded it or found
+// it already stored. A failed batch records none — its feed carries no items
+// — and charges nobody: the write phase charges ab when it commits the
+// articles that reference a key (D3).
 func (run *fetchRun) uploadAssets(ctx context.Context, c *Feed, items []*Item) error {
-	var uploaded atomic.Int64
+	var (
+		mu   sync.Mutex
+		keys []string
+	)
+	own := func(key string) {
+		mu.Lock()
+		keys = append(keys, key)
+		mu.Unlock()
+	}
 	g, gctx := errgroup.WithContext(ctx)
 	for _, i := range items {
 		if !mod.HasAssetMarkers(i.Content) {
 			continue
 		}
 		g.Go(func() error {
-			return run.rewriteItemAssets(gctx, i, &uploaded)
+			return run.rewriteItemAssets(gctx, i, own)
 		})
 	}
-	err := g.Wait()
-	// Charge the feed even when the batch fails: the Puts that did complete are
-	// in the store regardless, and content-addressing means the retry next fetch
-	// dedups against them and adds nothing. Written after Wait, so only this
-	// feed's worker goroutine ever touches the field.
-	c.AssetBytes += uploaded.Load()
-	return err
+	if err := g.Wait(); err != nil {
+		return err
+	}
+	slices.Sort(keys)
+	c.ownKeys = slices.Compact(keys)
+	return nil
 }
 
 // rewriteItemAssets rewrites one item's "#"-upload markers to assets/ keys via
-// UploadCacheRef. errNotAsset references (bare #fragments, paths escaping the
-// cache dir) are declined and left untouched; any other upload failure is
-// returned (failing the feed). Bytes UploadCacheRef actually Put (nonzero only
-// when this call led the upload) accumulate into uploaded, the feed's
-// AssetBytes accounting.
-func (run *fetchRun) rewriteItemAssets(ctx context.Context, i *Item, uploaded *atomic.Int64) (err error) {
+// UploadCacheRef, passing each key it rewrote to own. errNotAsset references
+// (bare #fragments, paths escaping the cache dir) are declined and left
+// untouched; any other upload failure is returned (failing the feed).
+func (run *fetchRun) rewriteItemAssets(ctx context.Context, i *Item, own func(key string)) (err error) {
 	// On a hard upload error RewriteAttrs's returned content is unused: the error
 	// fails the feed (uploadAssets → fetchURL returns no items), so the item — and
 	// this i.Content write — is discarded and never observed.
 	i.Content, err = mod.RewriteAttrs(i.Content, func(local string) (string, bool, error) {
-		key, n, err := run.assets.UploadCacheRef(ctx, run.cacheDir, local)
-		uploaded.Add(n)
+		key, _, err := run.assets.UploadCacheRef(ctx, run.cacheDir, local)
 		switch {
 		case err == nil:
+			own(key)
 			return key, true, nil
 		case errors.Is(err, errNotAsset):
 			return "", false, nil

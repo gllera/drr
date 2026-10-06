@@ -418,8 +418,8 @@ type appliedFeed struct {
 
 // statFunc stats asset keys inside the write transaction: the sizes of the
 // keys present, the keys missing, or an I/O error that aborts the phase. It is
-// the D3 own-key gate (step-2 design §3.5 step 5); a nil statFunc means "no
-// gate", which is every caller until 2c.4 wires the engine's StatAssets.
+// the D3 own-key gate (step-2 design §3.5 step 5): the write phase passes the
+// engine's StatAssets; nil means "no gate" (tests of the other guards).
 type statFunc func(keys []string) (sizes map[string]int64, missing []string, err error)
 
 // applyFetched folds the lock-free fan-out's per-feed results onto the feeds
@@ -431,7 +431,11 @@ type statFunc func(keys []string) (sizes map[string]int64, missing []string, err
 //     describe a different source;
 //  3. another fetch of the same feed advanced its fetch state (a GUI
 //     single-feed fetch racing the loop): our items were deduped against a
-//     superseded window and would re-ingest the winner's articles.
+//     superseded window and would re-ingest the winner's articles;
+//  4. an asset its own upload step produced (Feed.ownKeys) is gone from
+//     assets/ (D3): its articles would reference a missing file. Nothing of
+//     the record is kept, so its validators do not advance and the next cycle
+//     re-fetches, re-uploads and commits it.
 //
 // A surviving record adopts the fan-out's fetch state wholesale. Its own
 // discovery repoint (the snapshot's URL moved off the pre-fan-out URL) is kept
@@ -440,11 +444,13 @@ type statFunc func(keys []string) (sizes map[string]int64, missing []string, err
 // keeps its URL and the record still applies. That is what keeps a write phase
 // from ever writing two feeds with one URL, in whatever order its feeds flush.
 //
-// stat is the D3 gate described at statFunc; the sizes it reports are returned
-// for the write phase's asset accounting. Discards are warn-only — onFeed and
-// the progress line already reported the fan-out's counts.
+// stat is the D3 gate described at statFunc; the sizes it reports for the
+// surviving records' own keys are returned for the write phase's asset
+// accounting, and its I/O error aborts the phase (D11). Discards are warn-only
+// — onFeed and the progress line already reported the fan-out's counts.
 func (db *DB) applyFetched(fetched []fetchedFeed, stat statFunc) ([]appliedFeed, map[string]int64, error) {
 	var applied []appliedFeed
+	sizes := map[string]int64{}
 	for _, f := range fetched {
 		snap := f.feed
 		live, ok := db.Feeds()[snap.id]
@@ -463,6 +469,18 @@ func (db *DB) applyFetched(fetched []fetchedFeed, stat statFunc) ([]appliedFeed,
 				"feed", live)
 			continue
 		}
+		if stat != nil && len(snap.ownKeys) > 0 {
+			got, missing, err := stat(snap.ownKeys)
+			if err != nil {
+				return nil, nil, err
+			}
+			if len(missing) > 0 {
+				slog.Warn("an asset this cycle uploaded is gone; discarding the feed's fetch (the next cycle uploads it again)",
+					"feed", live, "asset", missing[0], "missing", len(missing))
+				continue
+			}
+			maps.Copy(sizes, got)
+		}
 		if snap.URL != live.URL {
 			if owner, taken := db.urlTaken(snap.URL, live.id); taken {
 				slog.Warn("discovered feed URL belongs to another feed; keeping this feed's URL",
@@ -477,7 +495,7 @@ func (db *DB) applyFetched(fetched []fetchedFeed, stat statFunc) ([]appliedFeed,
 		}
 		applied = append(applied, appliedFeed{feed: live, items: snap.newItems, stamps: snap.seenStamps})
 	}
-	return applied, nil, nil
+	return applied, sizes, nil
 }
 
 // feedProgress reports one feed's outcome to a runFetch caller (the SSE handler).
@@ -684,10 +702,18 @@ func (o *FetchCmd) runFetch(ctx context.Context, client *http.Client, onFeed fun
 	alerts := notifyAlerts(res.fetched)
 	var turn *notifyTurn
 	defer func() { turn.done() }()
-	if err := withDBCtx(ctx, true, func(ctx context.Context, db *DB) error {
+	// The write phase runs under a context the caller cannot cancel (D50): a
+	// closed admin tab or a departed MCP client must not throw away a fan-out
+	// that already completed. Its lock waits stay bounded by busy_timeout and
+	// the 30 s write-connection deadline, and it does no network I/O.
+	wctx := context.WithoutCancel(ctx)
+	if err := withDBCtx(wctx, true, func(ctx context.Context, db *DB) error {
 		if err := o.commitPhase(ctx, db, res); err != nil {
 			return err
 		}
+		// D12: the turn is taken after the phase's SQL and before its COMMIT.
+		// A COMMIT that then fails returns below, and the deferred done passes
+		// the turn on without firing an alert.
 		if len(alerts) > 0 {
 			turn = takeNotifyTurn()
 		}
