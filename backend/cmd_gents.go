@@ -120,10 +120,9 @@ func generateTS() ([]byte, error) {
 // emitFields writes one struct's TS members, recursing through EMBEDDED
 // (anonymous, untagged) struct fields the way encoding/json does — their
 // exported fields are promoted into the outer object, so the wire shape is flat
-// even though the Go declaration is grouped. DBCore is grouped exactly that way
-// (docs/MANIFEST-SPEC.md §5.1: root / manifest / config / writer state), and the
-// grouping must not leak into the contract the reader parses. `owner` is only
-// used for error framing so a bad field names the type it was declared on.
+// even when a Go declaration groups its fields, and the grouping never leaks
+// into the contract the reader parses. `owner` is only used for error framing
+// so a bad field names the type it was declared on.
 func emitFields(b *strings.Builder, owner, typ reflect.Type, wireNames map[reflect.Type]string) error {
 	for i := range typ.NumField() {
 		f := typ.Field(i)

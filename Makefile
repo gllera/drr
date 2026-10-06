@@ -20,7 +20,7 @@ verify-fe: typecheck-fe lint-fe format-check-fe test-fe build-fe smoke-fe
 # test + contract freshness + the cross-compile of every release platform
 # (release-bins: spec §8, a platform break fails the gate rather than the
 # deploy).
-verify-be: vet-be format-check-be lint-be build-be test-be generate-check check-coverage-test release-bins
+verify-be: vet-be format-check-be lint-be build-be test-be generate-check check-coverage-test check-docs release-bins
 
 # frontend/src/js/format.gen.ts is generated from the backend's Go
 # data-contract declarations (drr gen-ts). generate rewrites it;
@@ -278,6 +278,18 @@ perf: | dist
 # area's gate just as silently by skipping a row it could not split.)
 check-coverage-test:
 	scripts/check-coverage.test.sh
+
+.PHONY: check-docs
+
+# check-docs: the docs gate (spec §8's docs reset). No tracked file names a
+# document step 6 deleted; the reset markdown cites only paths that exist and
+# names srr's static engine only as srr's (scripts/check-docs.sh says what is
+# still pending). Its test runs first, like check-coverage-test's, because a
+# gate that cannot fail is worse than none. Pure bash + git, a few seconds,
+# so it runs inside verify-be.
+check-docs:
+	scripts/check-docs.test.sh
+	scripts/check-docs.sh
 
 dist:
 	@mkdir -p $@

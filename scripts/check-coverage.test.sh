@@ -63,38 +63,38 @@ check() { # check <name> <want-rc> [<substring the output must contain>]
 
 # A profile with 4 statements, 3 of them covered => 75%.
 PROFILE='mode: set
-srr/a.go:1.1,2.2 2 1
-srr/a.go:3.1,4.2 1 1
-srr/a.go:5.1,6.2 1 0'
+drr/a.go:1.1,2.2 2 1
+drr/a.go:3.1,4.2 1 1
+drr/a.go:5.1,6.2 1 0'
 
 # --- the ordinary directions -----------------------------------------------
 
-run "$PROFILE" 'a	^srr/a	70.0'
+run "$PROFILE" 'a	^drr/a	70.0'
 check "above floor passes" 0 "every area is at or above its floor"
 
-run "$PROFILE" 'a	^srr/a	80.0'
+run "$PROFILE" 'a	^drr/a	80.0'
 check "below floor fails" 1 "coverage below floor"
 
-run "$PROFILE" 'a	^srr/a	75.0'
+run "$PROFILE" 'a	^drr/a	75.0'
 check "exactly at floor passes" 0 "every area is at or above its floor"
 
 # --- anti-vacuity 1: an area matching nothing is a FAIL, not a pass ---------
 
-run "$PROFILE" 'gone	^srr/renamed	10.0'
+run "$PROFILE" 'gone	^drr/renamed	10.0'
 check "an area matching no path fails" 1 "no match"
 
 # It must fail even when a sibling area is healthy — i.e. the whole run reds,
 # rather than the broken pattern being lost among passing rows.
-run "$PROFILE" 'a	^srr/a	70.0
-gone	^srr/renamed	10.0'
+run "$PROFILE" 'a	^drr/a	70.0
+gone	^drr/renamed	10.0'
 check "one broken pattern reds the whole run" 1 "no match"
 
 # --- anti-vacuity 2: an empty measurement is an ERROR, not 100% -------------
 
-run 'mode: set' 'a	^srr/a	70.0'
+run 'mode: set' 'a	^drr/a	70.0'
 check "a header-only profile exits 2" 2 "no statements"
 
-run '' 'a	^srr/a	70.0'
+run '' 'a	^drr/a	70.0'
 check "an empty profile exits 2" 2 "no statements"
 
 # A floors file that defines no areas is equally a broken measurement.
@@ -109,14 +109,14 @@ check "a floors file with no areas exits 2" 2 "no areas"
 # script summed naively, the duplicated profile below would report a different
 # statement count from the plain one — and the floors would drift with the cache.
 
-run "$PROFILE" 'a	^srr/a	70.0'
+run "$PROFILE" 'a	^drr/a	70.0'
 plain=$(grep -o '[0-9]* of [0-9]* statements covered' <<< "$out")
 
 DUPED="$PROFILE
-srr/a.go:1.1,2.2 2 1
-srr/a.go:3.1,4.2 1 1
-srr/a.go:5.1,6.2 1 0"
-run "$DUPED" 'a	^srr/a	70.0'
+drr/a.go:1.1,2.2 2 1
+drr/a.go:3.1,4.2 1 1
+drr/a.go:5.1,6.2 1 0"
+run "$DUPED" 'a	^drr/a	70.0'
 duped=$(grep -o '[0-9]* of [0-9]* statements covered' <<< "$out")
 
 if [ "$plain" = "$duped" ]; then
@@ -129,8 +129,8 @@ fi
 # The dedup ORs the hit flag rather than taking the last occurrence: the same
 # block instrumented in two binaries may be exercised in only one of them.
 run "mode: set
-srr/a.go:1.1,2.2 1 1
-srr/a.go:1.1,2.2 1 0" 'a	^srr/a	100.0'
+drr/a.go:1.1,2.2 1 1
+drr/a.go:1.1,2.2 1 0" 'a	^drr/a	100.0'
 check "a block hit in any binary counts as covered" 0 "every area is at or above its floor"
 
 # --- anti-vacuity 4: the FLOORS side --------------------------------------
@@ -142,36 +142,36 @@ check "a block hit in any binary counts as covered" 0 "every area is at or above
 # gate and the report simply had one fewer line in it. And a floor that is not a
 # number used to be coerced by `+ 0` to 0.0, which every measurement clears.
 
-run "$PROFILE" 'a	^srr/a'
+run "$PROFILE" 'a	^drr/a'
 check "a floors row missing its floor exits 2" 2 "malformed floors row"
 
 # It must be caught even behind a well-formed row — the mangled row must not be
 # lost among healthy ones, exactly as with a broken pattern.
-run "$PROFILE" 'a	^srr/a	70.0
-b	^srr/b'
+run "$PROFILE" 'a	^drr/a	70.0
+b	^drr/b'
 check "a malformed row behind a healthy one exits 2" 2 "malformed floors row"
 
 # A stray fourth column is malformed too: it used to be silently ignored, and
 # the thing most likely to produce one is an unmarked comment on the row.
-run "$PROFILE" 'a	^srr/a	70.0	oops'
+run "$PROFILE" 'a	^drr/a	70.0	oops'
 check "a floors row with a fourth column exits 2" 2 "malformed floors row"
 
 # The floor must be a NUMBER. Use a genuinely non-numeric token: awk parses
 # "84.O" as 84, so a test written with that would pass with the guard removed
 # and therefore assert nothing.
-run "$PROFILE" 'a	^srr/a	seventy'
+run "$PROFILE" 'a	^drr/a	seventy'
 check "a word where the floor belongs exits 2" 2 "non-numeric floor"
 
 # The realistic typo — a letter O for a zero — which without the guard coerces
 # to 0.0 and silently passes every measurement.
-run "$PROFILE" 'a	^srr/a	O84'
+run "$PROFILE" 'a	^drr/a	O84'
 check "a floor that coerces to 0 exits 2" 2 "non-numeric floor"
 
 # The strictness must stop at rows that carry data: blanks, comment-only lines
 # and trailing row comments are how the real floors file is written, so they
 # stay legal. (A decimal floor is the normal case and must survive the regex.)
 run "$PROFILE" '# the floors
-a	^srr/a	70.5  # a trailing note
+a	^drr/a	70.5  # a trailing note
 
 # another comment
 '

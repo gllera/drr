@@ -1,21 +1,12 @@
-/packs/
 /.vscode/
 /.claude/
-# The top-level spec/decision documents are PUBLISHED (2026-08-16, +
-# SELF-HOSTING 2026-09-23): they are the format contract CLAUDE.md,
-# backend/CLAUDE.md and delta_test.go cite as mandatory pre-reading, plus the
-# self-hosting deployment guide. Everything else under /docs/ — findings,
-# superpowers plans/specs — stays local-only working material (see CLAUDE.md's
-# store-visibility reasoning for why internal planning does not get published).
+# Two documents under /docs/ are published: the design record
+# (DRR-DESIGN.md, the spec) and the deployment guide (SELF-HOSTING.md).
+# Everything else there (the decision log, plans, codebase maps, findings)
+# stays local working material.
 /docs/*
-!/docs/MANIFEST-SPEC.md
-!/docs/MULTI-STORE-SPEC.md
-!/docs/DELTA-TAIL-SPEC.md
-!/docs/INBOX-SPEC.md
-!/docs/STORE-VISIBILITY.md
-!/docs/STATIC-ENGINE-DECISION.md
-!/docs/SELF-HOSTING.md
 !/docs/DRR-DESIGN.md
+!/docs/SELF-HOSTING.md
 /FINDINGS-PLAN.md
 
 # Frontend
