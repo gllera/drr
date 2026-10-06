@@ -1,23 +1,27 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { PACK_BASE } from "./base"
 
-// data.ts fires a db.gz fetch at module load, so it is mocked (the house
-// pattern); fmt is the REAL module, because what this suite pins is which URLs
-// the prefetch ends up assigning — the ones fmt's routing lets through.
+// The data facade is mocked: the article load and the resident instance are
+// all the prefetch asks of it. fmt is the REAL module, because what this suite
+// pins is which URLs the prefetch ends up assigning — the ones fmt's routing
+// lets through against PACK_BASE, drr's one store root (RDR-18).
 const data = vi.hoisted(() => ({
    loadArticle: vi.fn(),
-   activeStore: vi.fn(),
+   instance: vi.fn(() => "A"),
 }))
 vi.mock("./data", () => data)
 
 const KEY = "assets/ab/0123456789abcdef.jpg"
 
-import { abortPrefetch, schedulePrefetch } from "./prefetch"
+import { abortPrefetch, prefetchTarget, schedulePrefetch } from "./prefetch"
 
 describe("schedulePrefetch", () => {
    let assigned: string[]
 
    beforeEach(() => {
       assigned = []
+      data.loadArticle.mockReset()
+      data.instance.mockReturnValue("A")
       // Every src the prefetch hands an Image or a <video> — what the browser
       // would fetch, before the user has opened the article.
       for (const proto of [HTMLImageElement.prototype, HTMLMediaElement.prototype])
@@ -34,10 +38,9 @@ describe("schedulePrefetch", () => {
       vi.unstubAllGlobals()
    })
 
-   it("warms the neighbour's asset key and never a same-origin path a crafted ref spells", async () => {
-      // The self-hosted base is the origin root, which the admin API shares.
-      const home = { mid: "0", base: new URL("http://localhost:3000/") }
-      data.activeStore.mockReturnValue(home)
+   it("warms the neighbour's asset key at PACK_BASE and never a same-origin path a crafted ref spells", async () => {
+      // The store root IS the page origin, which the admin API shares.
+      expect(PACK_BASE.href).toBe(location.origin + "/")
       data.loadArticle.mockResolvedValue({
          c:
             '<img src="assets/../api/preview?url=x&ingest=y"><img src="/api/overview">' +
@@ -46,29 +49,13 @@ describe("schedulePrefetch", () => {
       })
       schedulePrefetch(7)
       await vi.waitFor(() => expect(assigned.length).toBeGreaterThan(0))
-      expect(data.loadArticle).toHaveBeenCalledWith(7, home)
-      expect(assigned).toEqual(["http://localhost:3000/" + KEY])
+      // One argument: an article id of the resident instance, nothing else.
+      expect(data.loadArticle).toHaveBeenCalledWith(7)
+      expect(assigned).toEqual([PACK_BASE.href + KEY])
    })
 
-   it("resolves a peer article's key against the peer's base, never the home one", async () => {
-      // A base other than PACK_BASE, the home base fmt falls back to: a prefetch
-      // that stopped passing the active store's base would warm the home URL
-      // (docs/MULTI-STORE-SPEC.md MS7).
-      const peer = "https://peer.example/store/"
-      data.activeStore.mockReturnValue({ mid: "1", base: new URL(peer) })
-      data.loadArticle.mockResolvedValue({ c: `<img src="${KEY}">` })
-      schedulePrefetch(3)
-      await vi.waitFor(() => expect(assigned.length).toBeGreaterThan(0))
-      expect(assigned).toEqual([peer + KEY])
-   })
-
-   it("never warms the page's own server from a peer article, however the ref is spelled", async () => {
-      // The page (jsdom's location) is where the admin API lives, and a peer's
-      // base is another origin: being cross-origin to the ARTICLE'S base does not
-      // make a ref to the page safe.
+   it("never warms the page's own server, however the ref is spelled", async () => {
       expect(location.origin).toBe("http://localhost:3000")
-      const peer = "https://peer.example/store/"
-      data.activeStore.mockReturnValue({ mid: "1", base: new URL(peer) })
       data.loadArticle.mockResolvedValue({
          c:
             '<img src="http://localhost:3000/api/preview?url=x&amp;ingest=y"><img src="https:/api/x">' +
@@ -77,48 +64,62 @@ describe("schedulePrefetch", () => {
       })
       schedulePrefetch(5)
       await vi.waitFor(() => expect(assigned.length).toBeGreaterThan(0))
-      expect(assigned).toEqual([peer + KEY])
+      expect(assigned).toEqual([PACK_BASE.href + KEY])
    })
 
-   // The prefetch runs on an idle callback and awaits the article, so the active
-   // lane can move under it. The article it warms belongs to the store that was
-   // active when it was SCHEDULED (the landing's neighbour), and its media are
-   // that store's content: routed against the new lane's base instead, a home
-   // key is warmed on the peer, and a home asset spelled absolutely (home being
-   // the page origin) is dropped as a crafted same-origin URL.
-   describe("judges the article against the store it was scheduled in, not the lane it lands in", () => {
-      const HOME = { mid: "0", base: new URL("http://localhost:3000/") }
-      const PEER = { mid: "1", base: new URL("https://peer.example/store/") }
-      const CONTENT = `<img src="${KEY}"><video src="http://localhost:3000/${KEY.replace(".jpg", ".mp4")}"></video>`
-      const WANT = ["http://localhost:3000/" + KEY, "http://localhost:3000/" + KEY.replace(".jpg", ".mp4")]
+   it("warms article 0 — id 0 is an article like any other (D5)", async () => {
+      data.loadArticle.mockResolvedValue({ c: `<img src="${KEY}">` })
+      schedulePrefetch(0)
+      expect(prefetchTarget()).toBe(0)
+      await vi.waitFor(() => expect(assigned.length).toBeGreaterThan(0))
+      expect(data.loadArticle).toHaveBeenCalledWith(0)
+   })
 
-      it("when the lane changes while the article loads", async () => {
-         data.activeStore.mockReturnValue(HOME)
+   it("does nothing for -1, the lane's end", () => {
+      schedulePrefetch(-1)
+      expect(prefetchTarget()).toBeUndefined()
+      expect(data.loadArticle).not.toHaveBeenCalled()
+   })
+
+   // The prefetch runs on an idle callback and awaits the article, so the
+   // resident instance can change under it (a re-import, a restored drr.db).
+   // Ids are per instance (RDR-30): the same id names another article in the
+   // new one, so a prefetch scheduled under the old instance warms nothing.
+   describe("warms nothing once the instance it was scheduled under is gone", () => {
+      const CONTENT = `<img src="${KEY}"><video src="${PACK_BASE.href}${KEY.replace(".jpg", ".mp4")}"></video>`
+
+      it("when the instance changes while the article loads", async () => {
          let land!: (a: { c: string }) => void
          data.loadArticle.mockReturnValue(new Promise((r) => (land = r)))
          schedulePrefetch(9)
          await vi.waitFor(() => expect(data.loadArticle).toHaveBeenCalled())
-         data.activeStore.mockReturnValue(PEER)
+         data.instance.mockReturnValue("B")
          land({ c: CONTENT })
-         await vi.waitFor(() => expect(assigned.length).toBeGreaterThan(0))
-         expect(assigned).toEqual(WANT)
+         await new Promise((r) => setTimeout(r))
+         expect(assigned).toEqual([])
       })
 
-      it("when the lane changes before the idle callback runs", async () => {
+      it("when the instance changes before the idle callback runs", async () => {
          let idle!: () => void
          vi.stubGlobal("requestIdleCallback", (run: () => void) => {
             idle = run
             return 0
          })
-         data.activeStore.mockReturnValue(HOME)
          data.loadArticle.mockResolvedValue({ c: CONTENT })
          schedulePrefetch(9)
-         data.activeStore.mockReturnValue(PEER)
+         data.instance.mockReturnValue("B")
          idle()
-         await vi.waitFor(() => expect(assigned.length).toBeGreaterThan(0))
-         // The scheduling store's article, not the peer's chron 9.
-         expect(data.loadArticle).toHaveBeenCalledWith(9, HOME)
-         expect(assigned).toEqual(WANT)
+         await new Promise((r) => setTimeout(r))
+         // Not even asked: id 9 of instance B is another article.
+         expect(data.loadArticle).not.toHaveBeenCalled()
+         expect(assigned).toEqual([])
+      })
+
+      it("and warms as usual while the instance holds", async () => {
+         data.loadArticle.mockResolvedValue({ c: CONTENT })
+         schedulePrefetch(9)
+         await vi.waitFor(() => expect(assigned.length).toBe(2))
+         expect(assigned).toEqual([PACK_BASE.href + KEY, PACK_BASE.href + KEY.replace(".jpg", ".mp4")])
       })
    })
 })

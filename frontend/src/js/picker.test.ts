@@ -1,33 +1,28 @@
 import { describe, it, expect, vi, afterEach, beforeEach } from "vitest"
+import type { Feed } from "./data"
+import type { IWatchStateWire } from "./format.gen"
 
-// picker.ts owns the filter-picker overlay (feed / tag rows + info dialogs) and
-// the renderStatus builder the settings menu borrows for its footer. It reads
-// DOM refs inside setup(), so the skeleton is seeded first; the module holds
-// per-instance state (fill tokens, focus restore), so each test gets a fresh
-// instance via vi.resetModules() + dynamic import.
-const data = vi.hoisted(() => {
-   const home = { mid: "0", base: new URL("http://localhost/"), cred: "same-origin", role: "home", db: { feeds: {} } }
-   const mock = {
-      db: { feeds: {} } as IDB,
-      groupFeedsByTag: vi.fn(() => ({ tagged: new Map(), sortedTags: [] as string[], untagged: [] as IFeed[] })),
-      lastFetchedAt: vi.fn(() => 0),
-      hasArticles: vi.fn(() => true),
-      metaReady: vi.fn(() => true),
-      idxSummaryDegraded: vi.fn(() => false),
-      // Multi-store (single home mount by default → the switcher stays hidden,
-      // so the picker is byte-identical to single-store here).
-      activeStore: vi.fn(() => home),
-      mountedStores: vi.fn(() => [home]),
-      mountRecords: vi.fn(() => [{ id: "0", url: "http://localhost/", label: "", ord: 0, role: "home", cred: false }]),
-      mountStatus: vi.fn(() => ({ state: "ok", kind: "", error: "" })),
-      unreadTally: vi.fn(() => ({ counts: new Map<number, number>(), rare: [] as IFeed[] })),
-      // The keyword-watchlist roster (nav lanes P3); "no rules" by default.
-      watchRules: vi.fn<() => Record<string, number>>(() => ({})),
-      watchCovered: vi.fn<() => number>(() => 0),
-      loadMeta: vi.fn(async (chron: number) => ({ f: 0, w: 1000 + chron })),
-   }
-   return mock
-})
+// picker.ts owns the filter-picker overlay (feed / tag / rule rows + info
+// dialogs) and the renderStatus builder the settings menu borrows for its
+// footer. It reads DOM refs inside setup(), so the skeleton is seeded first; the
+// module holds per-instance state (focus restore, scroll memory), so each test
+// gets a fresh instance via vi.resetModules() + dynamic import.
+//
+// Since 5i.1 every number it paints comes from the resident /api/state, read
+// synchronously: the data facade's db/groupFeedsByTag/watchRules, and nav's
+// read-state accessors (step-5 design §7.8), which already fold the outbox's
+// queued marks into the applied counts. Nothing fills in later.
+const data = vi.hoisted(() => ({
+   db: { feeds: {} as Record<number, Feed> },
+   groupFeedsByTag: vi.fn(() => ({
+      tagged: new Map<string, Feed[]>(),
+      sortedTags: [] as string[],
+      untagged: [] as Feed[],
+   })),
+   lastFetchedAt: vi.fn(() => 0),
+   // The keyword-watchlist roster, state.watch: "no rules" by default.
+   watchRules: vi.fn<() => Record<string, IWatchStateWire>>(() => ({})),
+}))
 vi.mock("./data", () => data)
 
 const nav = vi.hoisted(() => ({
@@ -38,14 +33,15 @@ const nav = vi.hoisted(() => ({
    // The real rule (nav/lane.ts): a `w:` key names a lane only while the store
    // lists that rule, so a TAG spelled `w:x` stays a tag.
    isWatchKey: vi.fn((k: string) => k.startsWith("w:") && Object.hasOwn(data.watchRules(), k.slice(2))),
-   watchLaneCount: vi.fn<(rule: string) => Promise<number>>(async () => 0),
    feedIdOf: (token: string) => (/^\d+$/.test(token) ? Number(token) : null),
    isUnreadOnly: vi.fn(() => false),
    setUnreadOnly: vi.fn<(on: boolean) => void>(),
-   unreadCounts: vi.fn<(chs: IFeed[]) => Promise<Map<number, number>>>(async () => new Map()),
-   tagUnreadFromCounts: vi.fn<(group: IFeed[], counts: Map<number, number>) => number>((group, counts) =>
-      group.reduce((sum, ch) => sum + Math.max(0, counts.get(ch.id) ?? 0), 0),
-   ),
+   // The read-state accessors. Zero everywhere by default; seedUnread below
+   // fills them the way nav derives them.
+   feedUnread: vi.fn<(feed: number) => number>(() => 0),
+   tagUnread: vi.fn<(tag: string) => number>(() => 0),
+   allUnread: vi.fn<() => number>(() => 0),
+   watchUnread: vi.fn<(rule: string) => number>(() => 0),
 }))
 vi.mock("./nav", () => nav)
 
@@ -63,12 +59,6 @@ vi.mock("./fmt", () => ({
    ageSince: (unix: number) => Math.max(0, Math.floor(Date.now() / 1000) - unix),
 }))
 import { isStale } from "./fmt"
-
-// The sync status readout consumed by renderStatus.
-const sync = vi.hoisted(() => ({
-   state: vi.fn(() => ({ on: false, okAt: 0, error: "" })),
-}))
-vi.mock("./sync", () => sync)
 
 // picker.ts reads refresh.lastRefreshError() in renderStatus; the live content
 // refresh itself is app.ts's wiring, so the status source is all picker needs.
@@ -96,22 +86,63 @@ const SKELETON =
    `<h2 class="srr-info-title"></h2><button class="srr-info-close"></button></header>` +
    `<div class="srr-info-body"></div></div></div>`
 
-const feed = (over: Partial<IFeed>): IFeed =>
-   ({ id: 1, title: "Test", url: "http://x", total_art: 1, ...over }) as IFeed
+// A feed as /api/state lists it (IStateFeedWire + its id): healthy, one live
+// article, nothing unread, no stored bytes.
+const feed = (over: Partial<Feed> & { id: number }): Feed => ({
+   title: "Test",
+   url: "http://x",
+   tag: "",
+   nt: false,
+   exp: 0,
+   wm: 0,
+   ferr: "",
+   last_ok: 0,
+   fail_streak: 0,
+   last_new: 0,
+   cb: 0,
+   ab: 0,
+   total: 1,
+   unread: 0,
+   ...over,
+})
+const rule = (over: Partial<IWatchStateWire> = {}): IWatchStateWire => ({
+   total: 0,
+   unread: 0,
+   since: 0,
+   ...over,
+})
+
+// Seed nav's accessors the way nav derives them (step-5 design §5.1): a tag's
+// count is the sum over its feeds (`tags` names each tag's member ids) and
+// [ALL]'s the sum over every feed.
+function seedUnread(feeds: Record<number, number>, tags: Record<string, number[]> = {}): void {
+   const of = (id: number): number => feeds[id] ?? 0
+   nav.feedUnread.mockImplementation(of)
+   nav.tagUnread.mockImplementation((tag: string) => (tags[tag] ?? []).reduce((sum, id) => sum + of(id), 0))
+   nav.allUnread.mockReturnValue(Object.values(feeds).reduce((sum, n) => sum + n, 0))
+}
 
 const $ = <T extends HTMLElement>(sel: string) => document.querySelector<T>(sel)!
 const $$ = <T extends HTMLElement>(sel: string) => [...document.querySelectorAll<T>(sel)]
-const flush = () => new Promise((r) => setTimeout(r, 0)) // let fillUnread's await settle
 const key = (el: EventTarget, k: string, shiftKey = false) =>
-   el.dispatchEvent(new KeyboardEvent("keydown", { key: k, shiftKey, bubbles: true, cancelable: true }))
+   el.dispatchEvent(
+      new KeyboardEvent("keydown", {
+         key: k,
+         shiftKey,
+         bubbles: true,
+         cancelable: true,
+      }),
+   )
 const md = () => new MouseEvent("mousedown", { bubbles: true, cancelable: true })
 const click = () => new MouseEvent("click", { bubbles: true, cancelable: true })
+// The info card's rows, label → value.
+const infoRows = () =>
+   new Map($$(".srr-info-grid dt").map((dt) => [dt.textContent, dt.nextElementSibling!.textContent]))
 
 const hooks = {
    onSelect: vi.fn(),
    onClose: vi.fn(),
    onToggleShowRead: vi.fn(),
-   onSwitchMount: vi.fn(),
 }
 
 async function mount(): Promise<Picker> {
@@ -129,17 +160,16 @@ beforeEach(() => {
    nav.getCurrentFilterKey.mockReturnValue("")
    nav.savedCount.mockReturnValue(0)
    nav.isUnreadOnly.mockReturnValue(false)
-   nav.unreadCounts.mockResolvedValue(new Map())
-   data.groupFeedsByTag.mockReturnValue({ tagged: new Map(), sortedTags: [], untagged: [] })
+   seedUnread({})
+   nav.watchUnread.mockReturnValue(0)
+   data.groupFeedsByTag.mockReturnValue({
+      tagged: new Map(),
+      sortedTags: [],
+      untagged: [],
+   })
    data.watchRules.mockReturnValue({})
-   data.watchCovered.mockReturnValue(0)
-   nav.watchLaneCount.mockResolvedValue(0)
    data.lastFetchedAt.mockReturnValue(0)
-   data.hasArticles.mockReturnValue(true)
-   data.metaReady.mockReturnValue(true)
-   data.idxSummaryDegraded.mockReturnValue(false)
    ;(isStale as ReturnType<typeof vi.fn>).mockReturnValue(false)
-   sync.state.mockReturnValue({ on: false, okAt: 0, error: "" })
    refresh.lastRefreshError.mockReturnValue("")
 })
 
@@ -252,38 +282,61 @@ describe("filter list", () => {
          untagged: [feed({ id: 1, title: "Has" }), feed({ id: 2, title: "None" })],
       })
       nav.isUnreadOnly.mockReturnValue(true)
-      nav.unreadCounts.mockResolvedValue(
-         new Map([
-            [1, 3],
-            [2, 0],
-         ]),
-      )
+      seedUnread({ 1: 3, 2: 0 })
       const picker = await mount()
       picker.open()
-      await flush()
       const has = $<HTMLAnchorElement>('.srr-picker-filter a[data-value="1"]')
       const none = $<HTMLAnchorElement>('.srr-picker-filter a[data-value="2"]')
       expect(has.querySelector(".srr-unread")!.textContent).toBe("×3")
       expect(none.classList.contains("srr-hidden")).toBe(true) // 0 unread, hidden in unread-only
    })
 
-   it("badges [ALL] with the total unread across every listed feed", async () => {
+   it("paints every badge with the rows — open() returns a numbered panel, with nothing left to fill in", async () => {
       data.groupFeedsByTag.mockReturnValue({
          tagged: new Map([["news", [feed({ id: 1, title: "A", tag: "news" })]]]),
          sortedTags: ["news"],
          untagged: [feed({ id: 2, title: "B" })],
       })
-      nav.unreadCounts.mockResolvedValue(
-         new Map([
-            [1, 3],
-            [2, 4],
-         ]),
-      )
+      data.watchRules.mockReturnValue({ hot: rule({ total: 9, unread: 2 }) })
+      seedUnread({ 1: 3, 2: 4 }, { news: [1] })
+      nav.watchUnread.mockImplementation((r: string) => (r === "hot" ? 2 : 0))
+      const picker = await mount()
+      picker.open() // no await, no flush: the counts are the resident state's
+      const badge = (sel: string) => $(sel).querySelector(".srr-unread")?.textContent
+      expect(badge('.srr-picker-filter a[data-value=""]')).toBe("×7")
+      expect(badge(".srr-picker-filter .srr-tag-header")).toBe("×3")
+      expect(badge('.srr-picker-filter a[data-value="1"]')).toBe("×3")
+      expect(badge('.srr-picker-filter a[data-value="2"]')).toBe("×4")
+      expect(badge(".srr-watch-group [data-value='w:hot']")).toBe("×2")
+   })
+
+   it("a render reads the counts again: a mark that moved them shows on the next render", async () => {
+      data.groupFeedsByTag.mockReturnValue({
+         tagged: new Map(),
+         sortedTags: [],
+         untagged: [feed({ id: 1, title: "A" })],
+      })
+      seedUnread({ 1: 3 })
       const picker = await mount()
       picker.open()
-      await flush()
+      expect($('.srr-picker-filter a[data-value="1"]').querySelector(".srr-unread")!.textContent).toBe("×3")
+      seedUnread({ 1: 2 }) // the pickerRows effect re-renders on model.readRev / stateRev
+      picker.render()
+      expect($$('.srr-picker-filter a[data-value="1"] .srr-unread').map((e) => e.textContent)).toEqual(["×2"])
+   })
+
+   it("badges [ALL] with nav's store-wide total, not a sum over the rows", async () => {
+      data.groupFeedsByTag.mockReturnValue({
+         tagged: new Map([["news", [feed({ id: 1, title: "A", tag: "news" })]]]),
+         sortedTags: ["news"],
+         untagged: [feed({ id: 2, title: "B" })],
+      })
+      seedUnread({ 1: 3, 2: 4 })
+      nav.allUnread.mockReturnValue(11) // e.g. a feed this mode does not list
+      const picker = await mount()
+      picker.open()
       const all = $<HTMLAnchorElement>('.srr-picker-filter a[data-value=""]')
-      expect(all.querySelector(".srr-unread")!.textContent).toBe("×7")
+      expect(all.querySelector(".srr-unread")!.textContent).toBe("×11")
    })
 
    it("leaves [ALL] unnumbered when everything is read (badge only above zero)", async () => {
@@ -292,11 +345,28 @@ describe("filter list", () => {
          sortedTags: [],
          untagged: [feed({ id: 1, title: "A" })],
       })
-      nav.unreadCounts.mockResolvedValue(new Map([[1, 0]]))
+      seedUnread({ 1: 0 })
       const picker = await mount()
       picker.open()
-      await flush()
       expect($<HTMLAnchorElement>('.srr-picker-filter a[data-value=""]').querySelector(".srr-unread")).toBeNull()
+   })
+
+   it("a feed with id 0 is a row like any other: listed, badged and picked (D5)", async () => {
+      // Id 0 is a valid feed id (D5): it must be listed, badged and pickable.
+      const zero = feed({ id: 0, title: "Zero", tag: "news" })
+      data.groupFeedsByTag.mockReturnValue({
+         tagged: new Map([["news", [zero]]]),
+         sortedTags: ["news"],
+         untagged: [],
+      })
+      seedUnread({ 0: 2 }, { news: [0] })
+      const picker = await mount()
+      picker.open()
+      const row = $<HTMLAnchorElement>('.srr-picker-filter a[data-value="0"]')
+      expect(row.querySelector(".srr-unread")!.textContent).toBe("×2")
+      expect(nav.feedUnread).toHaveBeenCalledWith(0)
+      row.dispatchEvent(click())
+      expect(hooks.onSelect).toHaveBeenCalledWith("0")
    })
 
    it("marks a feed with a fetch error by tinting its label, no leading dot", async () => {
@@ -337,7 +407,12 @@ describe("filter list", () => {
    it("grades a 7-day-stale feed as warn", async () => {
       // The warn window (3–14 days) — the middle grade no crit/ferr test reaches.
       const lastOk = Math.floor(Date.now() / 1000) - 7 * 86400
-      const stale = feed({ id: 3, title: "Weekly", tag: "news", last_ok: lastOk })
+      const stale = feed({
+         id: 3,
+         title: "Weekly",
+         tag: "news",
+         last_ok: lastOk,
+      })
       data.groupFeedsByTag.mockReturnValue({
          tagged: new Map([["news", [stale]]]),
          sortedTags: ["news"],
@@ -388,16 +463,28 @@ describe("filter list", () => {
          untagged: [],
       })
       nav.isUnreadOnly.mockReturnValue(true)
-      nav.unreadCounts.mockResolvedValue(new Map([[1, 0]])) // whole group fully read
+      seedUnread({ 1: 0 }, { news: [1] }) // whole group fully read
       const picker = await mount()
       picker.open()
-      await flush()
       expect($(".srr-picker-filter .srr-tag-group").classList.contains("srr-hidden")).toBe(true)
       // The active tag's own group stays visible even fully read.
       nav.getCurrentFilterKey.mockReturnValue("news")
       picker.render()
-      await flush()
       expect($(".srr-picker-filter .srr-tag-group").classList.contains("srr-hidden")).toBe(false)
+   })
+
+   it("badges a tag header with nav.tagUnread, the tag's own count", async () => {
+      data.groupFeedsByTag.mockReturnValue({
+         tagged: new Map([["news", [feed({ id: 1, title: "A", tag: "news" })]]]),
+         sortedTags: ["news"],
+         untagged: [],
+      })
+      seedUnread({ 1: 2 })
+      nav.tagUnread.mockReturnValue(5) // the tag's feeds as the state lists them
+      const picker = await mount()
+      picker.open()
+      expect(nav.tagUnread).toHaveBeenCalledWith("news")
+      expect($(".srr-picker-filter .srr-tag-header").querySelector(".srr-unread")!.textContent).toBe("×5")
    })
 
    it("auto-expands the active single-feed filter's tag group", async () => {
@@ -423,19 +510,16 @@ describe("filter list", () => {
       })
       const picker = await mount()
       picker.open()
-      await flush()
       const active = () => $$(".srr-picker-filter .srr-active").map((e) => e.getAttribute("data-value"))
       // Default current key "" → [ALL] wears the tint alone.
       expect(active()).toEqual([""])
       // Feed 5 active → the tint moves to its row (and off [ALL]).
       nav.getCurrentFilterKey.mockReturnValue("5")
       picker.render()
-      await flush()
       expect(active()).toEqual(["5"])
       // ★ Saved active → the scope chip wears it.
       nav.getCurrentFilterKey.mockReturnValue(nav.SAVED_TOKEN)
       picker.render()
-      await flush()
       expect(active()).toEqual([nav.SAVED_TOKEN])
    })
 })
@@ -474,7 +558,8 @@ describe("show-read toggle (picker header)", () => {
 
 // The stats-mode dialogs: while the header Info toggle is pressed, tapping a
 // row opens its detail card instead of filtering (the per-row ⓘ buttons this
-// replaced are gone).
+// replaced are gone). Every value on a card is the resident state's, read when
+// the card opens.
 describe("info dialog", () => {
    const statsOn = () => $(".srr-picker-info").click()
 
@@ -531,13 +616,16 @@ describe("info dialog", () => {
    it("a tag spelled like a watch key opens its tag card when the store lists no such rule", async () => {
       const a = feed({ id: 1, title: "A", tag: "w:x" })
       data.db.feeds = { 1: a }
-      data.groupFeedsByTag.mockReturnValue({ tagged: new Map([["w:x", [a]]]), sortedTags: ["w:x"], untagged: [] })
-      data.watchRules.mockReturnValue({ hot: 0 }) // a roster that does not list "x"
+      data.groupFeedsByTag.mockReturnValue({
+         tagged: new Map([["w:x", [a]]]),
+         sortedTags: ["w:x"],
+         untagged: [],
+      })
+      data.watchRules.mockReturnValue({ hot: rule() }) // a roster that does not list "x"
       const picker = await mount()
       picker.open()
       statsOn()
       $(".srr-picker-filter .srr-tag-header").dispatchEvent(click())
-      await flush()
       expect($(".srr-info-dialog").classList.contains("srr-open")).toBe(true)
       expect($(".srr-info-title").textContent).toBe("w:x")
    })
@@ -553,7 +641,14 @@ describe("info dialog", () => {
    })
 
    it("opens a tag rollup card from a tag header — members only, no store-wide rows", async () => {
-      const a = feed({ id: 1, title: "A", tag: "news", total_art: 10, xp: 2, cb: 1_000, ab: 500 })
+      const a = feed({
+         id: 1,
+         title: "A",
+         tag: "news",
+         total: 8,
+         cb: 1_000,
+         ab: 500,
+      })
       const b = feed({ id: 2, title: "B", tag: "news", ferr: "boom", cb: 234 })
       const other = feed({ id: 3, title: "C" })
       data.db.feeds = { 1: a, 2: b, 3: other }
@@ -562,22 +657,16 @@ describe("info dialog", () => {
          sortedTags: ["news"],
          untagged: [other],
       })
-      nav.unreadCounts.mockResolvedValue(
-         new Map([
-            [1, 4],
-            [2, 1],
-         ]),
-      )
+      seedUnread({ 1: 4, 2: 1, 3: 9 }, { news: [1, 2] })
       const picker = await mount()
       picker.open()
       statsOn()
       $(".srr-picker-filter .srr-tag-header").dispatchEvent(click())
-      await flush()
       expect(hooks.onSelect).not.toHaveBeenCalled()
       expect($(".srr-info-title").textContent).toBe("news")
-      const rows = new Map($$(".srr-info-grid dt").map((dt) => [dt.textContent, dt.nextElementSibling!.textContent]))
+      const rows = infoRows()
       expect(rows.get("Feeds")).toBe("2") // the tag's members, not the whole store
-      expect(rows.get("Articles")).toBe("9") // live: (10−2) + 1, expired excluded
+      expect(rows.get("Articles")).toBe("9") // live totals: 8 + 1
       expect(rows.get("Stored content")).toBe("1234B")
       expect(rows.get("Stored assets")).toBe("500B")
       expect(rows.get("Healthy")).toBe("1")
@@ -585,12 +674,19 @@ describe("info dialog", () => {
       // Store-wide-only rows stay off the tag card.
       expect(rows.has("Tags")).toBe(false)
       expect(rows.has("Saved")).toBe(false)
-      expect($(".srr-info-unread").textContent).toBe("5") // async sum over members
+      expect(rows.get("Unread")).toBe("5") // nav.tagUnread("news"), at once
    })
 
    it("opens the store-wide card from [ALL] — inventory, health census, live unread", async () => {
-      const a = feed({ id: 1, title: "A", tag: "news", total_art: 10, xp: 2, cb: 1_000_000, ab: 500_000 })
-      const b = feed({ id: 2, title: "B", ferr: "boom", cb: 234_000 }) // crit; total_art 1
+      const a = feed({
+         id: 1,
+         title: "A",
+         tag: "news",
+         total: 8,
+         cb: 1_000_000,
+         ab: 500_000,
+      })
+      const b = feed({ id: 2, title: "B", ferr: "boom", cb: 234_000 }) // crit; total 1
       data.db.feeds = { 1: a, 2: b }
       data.groupFeedsByTag.mockReturnValue({
          tagged: new Map([["news", [a]]]),
@@ -598,34 +694,27 @@ describe("info dialog", () => {
          untagged: [b],
       })
       nav.savedCount.mockReturnValue(3)
-      nav.unreadCounts.mockResolvedValue(
-         new Map([
-            [1, 4],
-            [2, 1],
-         ]),
-      )
+      seedUnread({ 1: 4, 2: 1 })
       const picker = await mount()
       picker.open()
       statsOn()
       $('.srr-picker-filter a[data-value=""]').dispatchEvent(click())
-      await flush()
       expect($(".srr-info-title").textContent).toBe("All feeds")
-      const rows = new Map($$(".srr-info-grid dt").map((dt) => [dt.textContent, dt.nextElementSibling!.textContent]))
+      const rows = infoRows()
       expect(rows.get("Feeds")).toBe("2")
       expect(rows.get("Tags")).toBe("1")
-      expect(rows.get("Articles")).toBe("9") // live: (10−2) + 1, expired excluded
+      expect(rows.get("Articles")).toBe("9") // live totals: 8 + 1
       expect(rows.get("Saved")).toBe("3")
       expect(rows.get("Stored content")).toBe("1234000B") // cb summed across feeds
       expect(rows.get("Stored assets")).toBe("500000B") // ab summed; only a has any
       expect(rows.get("Healthy")).toBe("1")
       expect(rows.get("Error")).toBe("1")
       expect(rows.has("Stale")).toBe(false) // zero problem rows stay absent
-      // Pack internals stay off the reader-facing card (generation, latest-pack
-      // names, search-index state — the settings footer owns the last one).
+      // Engine internals stay off the reader-facing card.
       expect(rows.has("Generation")).toBe(false)
       expect(rows.has("Latest packs")).toBe(false)
       expect(rows.has("Search index")).toBe(false)
-      expect($(".srr-info-unread").textContent).toBe("5") // async store-wide sum
+      expect(rows.get("Unread")).toBe("5") // nav.allUnread(), at once
       expect(hooks.onSelect).not.toHaveBeenCalled() // a stats-mode tap never selects
    })
 
@@ -634,8 +723,7 @@ describe("info dialog", () => {
          id: 5,
          title: "Feed5",
          url: "http://example.com/rss",
-         recipe: "default",
-         total_art: 12,
+         total: 12,
          cb: 1_234_567,
          ab: 89_000_000,
          exp: 30,
@@ -646,7 +734,7 @@ describe("info dialog", () => {
          sortedTags: [],
          untagged: [f],
       })
-      nav.unreadCounts.mockResolvedValue(new Map([[5, 7]]))
+      seedUnread({ 5: 7 })
       const picker = await mount()
       picker.open()
       statsOn()
@@ -662,37 +750,42 @@ describe("info dialog", () => {
          expect(dts).not.toContain(label)
       }
       // Storage + retention rows wired to cb / ab / exp (formatBytes stubbed).
-      const rows = new Map($$(".srr-info-grid dt").map((dt) => [dt.textContent, dt.nextElementSibling!.textContent]))
+      const rows = infoRows()
+      expect(rows.get("Articles")).toBe("12")
       expect(rows.get("Stored content")).toBe("1234567B")
       expect(rows.get("Stored assets")).toBe("89000000B")
       expect(rows.get("Retention")).toBe("30 days")
-      await flush()
-      expect($(".srr-info-unread").textContent).toBe("7")
+      expect(rows.get("Unread")).toBe("7") // nav.feedUnread(5), at once
       $(".srr-info-close").click()
       expect($(".srr-info-dialog").classList.contains("srr-open")).toBe(false)
    })
 
-   it("shows the live article count (total_art − xp) in the detail card", async () => {
-      const f = feed({ id: 5, title: "Feed5", url: "http://example.com/rss", total_art: 10, xp: 4 })
+   it("shows the live article count — the state's total, expired articles already gone", async () => {
+      const f = feed({
+         id: 5,
+         title: "Feed5",
+         url: "http://example.com/rss",
+         total: 6,
+      })
       data.db.feeds = { 5: f }
       data.groupFeedsByTag.mockReturnValue({
          tagged: new Map(),
          sortedTags: [],
          untagged: [f],
       })
-      nav.unreadCounts.mockResolvedValue(new Map([[5, 0]]))
       const picker = await mount()
       picker.open()
       statsOn()
       $('.srr-picker-filter a[data-value="5"]').dispatchEvent(click())
       // dt "Articles" and dd "6" concatenate in textContent.
       expect($(".srr-info-body").textContent).toContain("Articles6")
-      // Counter-less feed: zero stored content, no assets row (nothing to
-      // report), retention defaults to Forever (exp absent == 0 == keep).
-      const rows = new Map($$(".srr-info-grid dt").map((dt) => [dt.textContent, dt.nextElementSibling!.textContent]))
+      // A feed with no stored bytes: zero stored content, no assets row (nothing
+      // to report), retention defaults to Forever (exp 0 == keep).
+      const rows = infoRows()
       expect(rows.get("Stored content")).toBe("0B")
       expect(rows.has("Stored assets")).toBe(false)
       expect(rows.get("Retention")).toBe("Forever")
+      expect(rows.get("Unread")).toBe("0")
    })
 
    it("feed info card shows Status/Failed-attempts/error for an unhealthy feed", async () => {
@@ -712,8 +805,7 @@ describe("info dialog", () => {
       expect(chip.textContent).toBe("Error")
       expect(chip.dataset.grade).toBe("crit")
       // The fail-streak row and the raw error text both surface.
-      const rows = new Map($$(".srr-info-grid dt").map((dt) => [dt.textContent, dt.nextElementSibling!.textContent]))
-      expect(rows.get("Failed attempts")).toBe("4")
+      expect(infoRows().get("Failed attempts")).toBe("4")
       expect($(".srr-info-error").textContent).toBe("boom")
    })
 
@@ -730,7 +822,7 @@ describe("info dialog", () => {
       picker.open()
       statsOn()
       $('.srr-picker-filter a[data-value=""]').dispatchEvent(click())
-      const rows = new Map($$(".srr-info-grid dt").map((dt) => [dt.textContent, dt.nextElementSibling!.textContent]))
+      const rows = infoRows()
       expect(rows.get("Healthy")).toBe("0")
       expect(rows.get("Stale")).toBe("1") // one warn feed → census "Stale" row
       expect(rows.has("Error")).toBe(false) // no crit feed → the Error row stays absent
@@ -757,8 +849,13 @@ describe("info dialog", () => {
 // capture-phase Escape/Tab trap, backdrop-vs-card mousedown, focus restore, and
 // no-stacking on a second open.
 describe("info dialog modal shell", () => {
-   const openFeedInfo = async (over: Partial<IFeed> = {}) => {
-      const f = feed({ id: 5, title: "Feed5", url: "http://example.com/rss", ...over })
+   const openFeedInfo = async (over: Partial<Feed> = {}) => {
+      const f = feed({
+         id: 5,
+         title: "Feed5",
+         url: "http://example.com/rss",
+         ...over,
+      })
       data.db.feeds = { 5: f }
       data.groupFeedsByTag.mockReturnValue({
          tagged: new Map(),
@@ -834,7 +931,6 @@ describe("renderStatus (the settings menu's footer)", () => {
       return picker
    }
    const flagText = () => [...box.querySelectorAll(".srr-status-flag")].map((f) => f.textContent)
-   const noteText = () => [...box.querySelectorAll(".srr-status-note")].map((n) => n.textContent)
 
    it("shows the freshness line relative-only when healthy (no flag, no absolute date)", async () => {
       data.lastFetchedAt.mockReturnValue(100)
@@ -853,31 +949,11 @@ describe("renderStatus (the settings menu's footer)", () => {
       expect(box.textContent).not.toContain("backend")
    })
 
-   it("flags a rebuilding search index and a degrading idx", async () => {
+   it("has none of the static engine's rows: no search-index, optimizing or sync line (spec §5.2)", async () => {
       data.lastFetchedAt.mockReturnValue(100)
-      data.metaReady.mockReturnValue(false)
-      data.idxSummaryDegraded.mockReturnValue(true)
       await render()
-      expect(flagText()).toContain("Search unavailable while the index rebuilds")
-      expect(noteText()).toContain("Optimizing for faster loading…")
-   })
-
-   it("reports sync state only when a sync endpoint is configured", async () => {
-      data.lastFetchedAt.mockReturnValue(100)
-      const picker = await render()
-      expect(box.textContent).not.toContain("Sync") // off → silent
-
-      sync.state.mockReturnValue({ on: true, okAt: 0, error: "" })
-      picker.renderStatus(box)
-      expect(noteText()).toContain("Sync pending…")
-
-      sync.state.mockReturnValue({ on: true, okAt: 200, error: "" })
-      picker.renderStatus(box)
-      expect(noteText()).toContain("Synced ago200")
-
-      sync.state.mockReturnValue({ on: true, okAt: 200, error: "HTTP 401" })
-      picker.renderStatus(box)
-      expect(flagText()).toContain("Sync failed — HTTP 401")
+      expect([...box.children].map((c) => c.className)).toEqual(["srr-status-fresh", "srr-status-version"])
+      for (const gone of ["Search unavailable", "Optimizing", "Sync"]) expect(box.textContent).not.toContain(gone)
    })
 
    it("renderStatus surfaces a refresh failure", async () => {
@@ -887,22 +963,19 @@ describe("renderStatus (the settings menu's footer)", () => {
       expect(flagText()).toContain("Refresh failed — HTTP 500")
    })
 
-   it("always shows the build version, even before anything is fetched", async () => {
+   it("always shows the build version, under drr's name, even before anything is fetched", async () => {
       // SRR_VERSION is a build-time define; vitest.shared.ts pins it to "test".
       data.lastFetchedAt.mockReturnValue(0)
       await render()
-      expect(box.querySelector(".srr-status-version")!.textContent).toBe("srr test")
+      expect(box.querySelector(".srr-status-version")!.textContent).toBe("drr test")
       // …and it is the ONLY status content on an empty store.
-      expect(box.textContent).toBe("srr test")
+      expect(box.textContent).toBe("drr test")
    })
 })
 
-// docs/MULTI-STORE-SPEC.md §6.3 — the mount switcher (the store axis above
-// tags/feeds), rendered ONLY when >1 store is mounted so a single-store picker
-// is unchanged.
 // RDR9 — type-to-filter. The query narrows the rows ALREADY in the DOM (a
-// visibility pass), so the async unread badges survive it; matching folds
-// through search.ts's `fold`, the same normalizer the article index uses.
+// visibility pass), so the unread badges survive it; matching folds through
+// search.ts's `fold`, the same normalizer the article index uses.
 describe("type-to-filter (RDR9)", () => {
    const type = (v: string) => {
       const input = $<HTMLInputElement>(".srr-picker-search-input")
@@ -952,18 +1025,11 @@ describe("type-to-filter (RDR9)", () => {
       expect($(".srr-picker-filter .srr-tag-group").classList.contains("srr-qexpand")).toBe(true)
    })
 
-   it("keeps the async unread badges through a keystroke (narrowing never re-renders)", async () => {
+   it("keeps the unread badges through a keystroke (narrowing never re-renders)", async () => {
       threeFeeds()
-      nav.unreadCounts.mockResolvedValue(
-         new Map([
-            [1, 3],
-            [2, 5],
-            [3, 0],
-         ]),
-      )
+      seedUnread({ 1: 3, 2: 5, 3: 0 })
       const picker = await mount()
       picker.open()
-      await flush()
       data.groupFeedsByTag.mockClear()
       type("ambito")
       // Same node, same badge — and no rebuild was asked for.
@@ -971,6 +1037,25 @@ describe("type-to-filter (RDR9)", () => {
          "×5",
       )
       expect(data.groupFeedsByTag).not.toHaveBeenCalled()
+   })
+
+   it("never matches a row by its badge: a number finds no feed whose count it is", async () => {
+      threeFeeds()
+      seedUnread({ 2: 5 })
+      const picker = await mount()
+      picker.open()
+      type("5")
+      expect(visible()).toEqual([])
+   })
+
+   it("counts only rows the mode shows: a query that matches only fully-read rows says nothing matches", async () => {
+      threeFeeds()
+      nav.isUnreadOnly.mockReturnValue(true)
+      seedUnread({ 1: 1, 2: 0, 3: 0 }, { news: [1] })
+      const picker = await mount()
+      picker.open() // the badges, and the rows they hide, land with the render
+      type("ambito")
+      expect($(".srr-picker-empty").hidden).toBe(false)
    })
 
    it("says so when nothing matches, and stops saying it once the query clears", async () => {
@@ -1026,15 +1111,13 @@ describe("type-to-filter (RDR9)", () => {
       const picker = await mount()
       picker.open()
       type("ambito")
-      picker.render() // e.g. the Show-read flip or a favorite mark
+      picker.render() // e.g. the Show-read flip, a favorite mark or a count change
       expect(visible()).toEqual(["2"])
    })
 })
 
-// RDR9 — the overlay remembers where it was scrolled, but only while that
-// offset still describes the same panel.
 describe("scroll memory (RDR9)", () => {
-   const rows = (extra: IFeed[] = []) =>
+   const rows = (extra: Feed[] = []) =>
       data.groupFeedsByTag.mockReturnValue({
          tagged: new Map(),
          sortedTags: [],
@@ -1095,7 +1178,7 @@ describe("scroll memory (RDR9)", () => {
 // RDR9 — the ★ Favorites lane above the tag groups, marked through a third
 // header row-mode (the same idiom the per-row ⓘ buttons were replaced by).
 describe("favorites lane (RDR9)", () => {
-   const FAV_KEY = "srr-favorites" // keys.ts favoritesKey(HOME_MID) — the home store keeps the bare name
+   const FAV_KEY = "srr-favorites" // keys.ts favoritesKey(HOME_MID): drr's one store keeps the bare name
    const twoFeeds = () =>
       data.groupFeedsByTag.mockReturnValue({
          tagged: new Map([["news", [feed({ id: 1, title: "A", tag: "news" })]]]),
@@ -1147,21 +1230,17 @@ describe("favorites lane (RDR9)", () => {
       expect($$(".srr-picker-filter a[data-value]").length).toBeGreaterThan(0)
    })
 
-   it("counts a favorite ONCE in [ALL] though its row renders twice", async () => {
+   it("counts a favorite ONCE in [ALL] though its row renders twice; the lane header sums its members", async () => {
       localStorage.setItem(FAV_KEY, JSON.stringify([1]))
       twoFeeds()
-      nav.unreadCounts.mockResolvedValue(
-         new Map([
-            [1, 3],
-            [2, 4],
-         ]),
-      )
+      seedUnread({ 1: 3, 2: 4 }, { news: [1] })
       const picker = await mount()
       picker.open()
-      await flush()
       expect($('.srr-picker-filter a[data-value=""]').querySelector(".srr-unread")!.textContent).toBe("×7")
       // Both copies of the favorite still carry their own badge.
       expect($$('.srr-picker-filter a[data-value="1"] .srr-unread').map((e) => e.textContent)).toEqual(["×3", "×3"])
+      // The ★ Favorites header is not a tag: its badge is the sum over the lane.
+      expect($(".srr-picker-filter .srr-fav-header").querySelector(".srr-unread")!.textContent).toBe("×3")
    })
 
    it("is inert on rows that have no favorite — tags and the scope chips", async () => {
@@ -1195,70 +1274,9 @@ describe("favorites lane (RDR9)", () => {
    })
 })
 
-describe("mount switcher (§6.3)", () => {
-   const home = { mid: "0", base: new URL("http://localhost/"), cred: "same-origin", role: "home", db: { feeds: {} } }
-   const peer = {
-      mid: "s3f9a1c22",
-      base: new URL("https://peer/"),
-      cred: "same-origin",
-      role: "peer",
-      db: { feeds: {} },
-   }
-
-   it("is hidden with a single mount (picker byte-identical to single-store)", async () => {
-      const picker = await mount()
-      picker.render()
-      expect($(".srr-picker").querySelector(".srr-picker-mounts")).toBeNull()
-   })
-
-   it("renders a row per mount when >1 is mounted, active one marked", async () => {
-      data.mountedStores.mockReturnValue([home, peer])
-      data.mountRecords.mockReturnValue([
-         { id: "0", url: "http://localhost/", label: "Home", ord: 0, role: "home", cred: false },
-         { id: "s3f9a1c22", url: "https://peer/", label: "Alice", ord: 10, role: "peer", cred: false },
-      ])
-      const picker = await mount()
-      picker.render()
-      const rows = [...$(".srr-picker").querySelectorAll(".srr-mount-row")]
-      expect(rows.map((r) => (r as HTMLElement).dataset.mount)).toEqual(["0", "s3f9a1c22"])
-      // Active (home) is marked; the peer is not.
-      expect(rows[0].classList.contains("srr-active")).toBe(true)
-      expect(rows[1].classList.contains("srr-active")).toBe(false)
-   })
-
-   it("shows a state chip for an errored mount instead of a rollup", async () => {
-      data.mountedStores.mockReturnValue([home, peer])
-      data.mountStatus.mockImplementation((mid: string) =>
-         mid === "s3f9a1c22"
-            ? { state: "error", kind: "offline", error: "Unreachable" }
-            : { state: "ok", kind: "", error: "" },
-      )
-      const picker = await mount()
-      picker.render()
-      const peerRow = $(".srr-picker").querySelector('[data-mount="s3f9a1c22"]') as HTMLElement
-      expect(peerRow.querySelector(".srr-mount-chip")?.textContent).toBe("Unreachable")
-   })
-
-   it("shows a loading chip for a mount still booting instead of a rollup", async () => {
-      data.mountedStores.mockReturnValue([home, peer])
-      data.mountStatus.mockImplementation((mid: string) =>
-         mid === "s3f9a1c22" ? { state: "booting", kind: "", error: "" } : { state: "ok", kind: "", error: "" },
-      )
-      const picker = await mount()
-      picker.render()
-      const peerRow = $(".srr-picker").querySelector('[data-mount="s3f9a1c22"]') as HTMLElement
-      expect(peerRow.querySelector(".srr-mount-chip")?.textContent).toBe("Loading…")
-   })
-
-   it("clicking a mount row calls onSwitchMount with its mid", async () => {
-      data.mountedStores.mockReturnValue([home, peer])
-      const picker = await mount()
-      picker.render()
-      ;($(".srr-picker").querySelector('[data-mount="s3f9a1c22"]') as HTMLElement).dispatchEvent(click())
-      expect(hooks.onSwitchMount).toHaveBeenCalledWith("s3f9a1c22")
-   })
-})
-
+// The keyword-watchlist lanes. In drr a rule is an ordered lane (RDR-22): its
+// badge is its UNREAD hits — applied counts only (spec §4.4) — and its card
+// reads the state's total and since.
 describe("the Watch group (keyword-watchlist lanes)", () => {
    it("renders nothing when the store lists no rules", async () => {
       const picker = await mount()
@@ -1266,78 +1284,59 @@ describe("the Watch group (keyword-watchlist lanes)", () => {
       expect($$(".srr-watch-group")).toHaveLength(0)
    })
 
-   it("lists one row per rule, sorted, picked like any lane, badged with its hit count", async () => {
-      data.watchRules.mockReturnValue({ hot: 5, cve: 0 })
-      nav.watchLaneCount.mockImplementation(async (rule: string) => (rule === "hot" ? 3 : 0))
+   it("lists one row per rule, sorted, picked like any lane, badged with its unread hits", async () => {
+      data.watchRules.mockReturnValue({
+         hot: rule({ total: 5, unread: 3 }),
+         cve: rule({ total: 2 }),
+      })
+      nav.watchUnread.mockImplementation((r: string) => (r === "hot" ? 3 : 0))
       const picker = await mount()
       picker.open()
-      await flush()
       expect($(".srr-watch-header").textContent).toContain("Watch")
       const rows = $$<HTMLAnchorElement>(".srr-watch-group [data-value]")
       expect(rows.map((r) => r.dataset.value)).toEqual(["w:cve", "w:hot"])
-      expect(rows[1].querySelector(".srr-unread")!.textContent).toBe("×3")
-      expect(rows[0].querySelector(".srr-unread")).toBeNull()
+      expect(rows[1].querySelector(".srr-unread")!.textContent).toBe("×3") // unread, not the 5 matches
+      expect(rows[0].querySelector(".srr-unread")).toBeNull() // 2 matches, none unread
       rows[1].dispatchEvent(click())
       expect(hooks.onSelect).toHaveBeenCalledWith("w:hot")
    })
 
-   it("marks the active rule, and unread-only never hides a rule (it has no unread)", async () => {
-      data.watchRules.mockReturnValue({ hot: 0 })
+   it("marks the active rule, and unread-only never hides a rule row, however read", async () => {
+      data.watchRules.mockReturnValue({ hot: rule({ total: 4 }) })
       nav.getCurrentFilterKey.mockReturnValue("w:hot")
       nav.isUnreadOnly.mockReturnValue(true)
       const picker = await mount()
       picker.open()
-      await flush()
       const row = $<HTMLAnchorElement>(".srr-watch-group [data-value='w:hot']")
       expect(row.classList.contains("srr-active")).toBe(true)
       expect(row.classList.contains("srr-hidden")).toBe(false)
+      // Not the active lane either: still listed.
+      nav.getCurrentFilterKey.mockReturnValue("")
+      picker.render()
+      expect($(".srr-watch-group [data-value='w:hot']").classList.contains("srr-hidden")).toBe(false)
    })
 
-   it("in Info mode a rule row opens its card: coverage as two dates and the match count", async () => {
-      data.watchRules.mockReturnValue({ hot: 5 })
-      data.watchCovered.mockReturnValue(10)
-      nav.watchLaneCount.mockResolvedValue(3)
+   it("in Info mode a rule row opens its card: coverage from `since` to now, and its total matches", async () => {
+      data.watchRules.mockReturnValue({
+         hot: rule({ total: 5, unread: 3, since: 1000 }),
+      })
       const picker = await mount()
       picker.open()
       $(".srr-picker-info").click()
       $(".srr-watch-group [data-value='w:hot']").dispatchEvent(click())
-      await flush()
       expect($(".srr-info-title").textContent).toBe("hot")
-      expect($(".srr-info-coverage").textContent).toBe("D1005 – D1009") // loadMeta(5).w, loadMeta(9).w
-      expect($(".srr-info-unread").textContent).toBe("3")
+      const rows = infoRows()
+      expect(rows.get("Rule")).toBe("hot")
+      expect(rows.get("Coverage")).toBe("D1000 – now") // formatDate(since), no card load
+      expect(rows.get("Matches")).toBe("5") // total, not the 3 unread
    })
 
-   it("one rule's rejected count fetch leaves only its own row unbadged — the others still fill in", async () => {
-      data.watchRules.mockReturnValue({ hot: 5, cve: 3 })
-      nav.watchLaneCount.mockImplementation(async (rule: string) => {
-         if (rule === "cve") throw new Error("region failed to load")
-         return 3
-      })
+   it("a rule with no recorded since reads its coverage as unknown", async () => {
+      data.watchRules.mockReturnValue({ hot: rule({ total: 1, since: 0 }) })
       const picker = await mount()
       picker.open()
-      await flush()
-      const rows = $$<HTMLAnchorElement>(".srr-watch-group [data-value]")
-      const hot = rows.find((r) => r.dataset.value === "w:hot")!
-      const cve = rows.find((r) => r.dataset.value === "w:cve")!
-      expect(hot.querySelector(".srr-unread")!.textContent).toBe("×3")
-      expect(cve.querySelector(".srr-unread")).toBeNull() // the rejecting rule's row is simply left unbadged
-   })
-
-   it("a re-render supersedes a still-pending watch count fetch, so a stale badge never lands on the rebuilt rows", async () => {
-      data.watchRules.mockReturnValue({ hot: 5 })
-      let resolveStale!: (n: number) => void
-      nav.watchLaneCount.mockImplementation(() => new Promise<number>((res) => (resolveStale = res)))
-      const picker = await mount()
-      picker.open() // the first render's fetch never settles before the re-render below
-
-      nav.watchLaneCount.mockImplementation(async () => 7) // the rebuild's own fetch
-      picker.render() // e.g. the Show-read flip or a favorite mark, mid-fetch
-      await flush()
-      const row = $<HTMLAnchorElement>(".srr-watch-group [data-value='w:hot']")
-      expect(row.querySelector(".srr-unread")!.textContent).toBe("×7")
-
-      resolveStale(3) // the superseded pass's promise finally lands, late
-      await flush()
-      expect(row.querySelector(".srr-unread")!.textContent).toBe("×7") // unchanged, no stray/duplicate badge
+      $(".srr-picker-info").click()
+      $(".srr-watch-group [data-value='w:hot']").dispatchEvent(click())
+      expect(infoRows().get("Coverage")).toBe("—")
    })
 })

@@ -17,7 +17,7 @@ function syncMetadata(a: Active | null, paused: boolean): void {
       return
    }
    if (typeof MediaMetadata === "function") {
-      ms.metadata = new MediaMetadata({ title: entryLabel(a.title), artist: data.feedTitle(a.feedId), album: "SRR" })
+      ms.metadata = new MediaMetadata({ title: entryLabel(a.title), artist: data.feedTitle(a.feedId), album: "drr" })
    }
    ms.playbackState = paused ? "paused" : "playing"
 }

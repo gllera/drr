@@ -1,86 +1,47 @@
-// The admin page is a static file of the frontend bundle that talks to
-// `srr serve` (API-only) on its own origin through a Host-rewriting proxy —
-// the production topology in miniature.
-import { spawn, type ChildProcess } from "node:child_process"
-import { rmSync } from "node:fs"
-import { createServer as netServer, type AddressInfo } from "node:net"
-import { resolve } from "node:path"
+// The admin page is embedded in `drr serve` beside the reader (spec §2.2) and
+// calls /api/* on its own origin. Here it is served the production way: by
+// serve itself, behind the per-file proxy (drr-serve.ts). There is no case
+// for an admin page without an API any more: serve never ships one.
 import type { Browser } from "puppeteer"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
-import { NO_API_HINT } from "../../src/js/admin/api"
-import { rssFeed, nItems } from "../fixtures"
-import { feedServer, makeStore, srr, srrBin, type FeedServer } from "../harness"
-import { launchBrowser } from "./helpers"
-import { startStaticServer, stopStaticServer, type StaticServer } from "../static-serve"
-
-const freePort = () =>
-   new Promise<number>((ok) => {
-      const s = netServer().listen(0, "127.0.0.1", () => {
-         const { port } = s.address() as AddressInfo
-         s.close(() => ok(port))
-      })
-   })
-
-async function waitApi(addr: string): Promise<void> {
-   for (let i = 0; i < 100; i++) {
-      try {
-         const r = await fetch(`http://${addr}/api/overview`)
-         if (r.ok) return
-      } catch {
-         /* not up yet */
-      }
-      await new Promise((r) => setTimeout(r, 100))
-   }
-   throw new Error(`srr serve never answered on ${addr}`)
-}
+import { startDrr, type DrrServe } from "../drr-serve"
+import { nItems, rssFeed } from "../fixtures"
+import { feedServer, type FeedServer } from "../harness"
+import { launchBrowser, withPage } from "./helpers"
 
 describe("browser: admin page", () => {
-   const appDir = resolve(process.cwd(), "../dist/drrf")
    let browser: Browser
-   let store: string
+   let d: DrrServe
    let feeds: FeedServer
-   let serve: ChildProcess
-   let withApi: StaticServer
-   let noApi: StaticServer
 
    beforeAll(async () => {
-      store = makeStore()
+      d = await startDrr()
       feeds = await feedServer({ "/admin.xml": rssFeed("Admin E2E Feed", nItems(2, "a")) })
-      await srr(store, "feed", "add", "-t", "Admin E2E Feed", "-u", `${feeds.url}/admin.xml`)
-      const apiPort = await freePort()
-      const addr = `127.0.0.1:${apiPort}`
-      serve = spawn(srrBin(), ["-o", store, "serve", "-a", addr], {
-         env: { ...process.env, DRR_CONFIG_INLINE: "{}", DRR_ALLOW_PRIVATE_FETCH: "1" },
-         stdio: "ignore",
-      })
-      await waitApi(addr)
-      withApi = await startStaticServer({ appDir, packsDir: store, apiPort })
-      noApi = await startStaticServer({ appDir, packsDir: store })
+      await d.drr("feed", "add", "-t", "Admin E2E Feed", "-u", `${feeds.url}/admin.xml`)
       browser = await launchBrowser()
    })
 
    afterAll(async () => {
       await browser?.close()
-      serve?.kill()
-      if (withApi) await stopStaticServer(withApi.server)
-      if (noApi) await stopStaticServer(noApi.server)
+      await d?.stop()
       await feeds?.close()
-      if (store) rmSync(store, { recursive: true, force: true })
    })
 
-   it("lists the store's feeds through the proxied API", async () => {
-      const p = await browser.newPage()
-      await p.goto(`${withApi.baseUrl}/admin.html`)
-      await p.waitForFunction(() => document.body.textContent?.includes("Admin E2E Feed"), { timeout: 10_000 })
-      expect(await p.evaluate(() => document.body.textContent)).not.toContain("needs `drr serve`")
-      await p.close()
+   it("lists the data dir's feeds through drr serve's own API", async () => {
+      await withPage(browser, async (p) => {
+         await p.goto(`${d.baseUrl}admin.html`)
+         await p.waitForFunction(() => document.body.textContent?.includes("Admin E2E Feed"), { timeout: 10_000 })
+         expect(await p.evaluate(() => document.body.textContent)).not.toContain("needs `drr serve`")
+         expect(d.proxy.log.some((e) => e.url === "/api/overview" && e.status === 200)).toBe(true)
+      })
    })
 
-   it("admin page without an API explains itself", async () => {
-      const p = await browser.newPage()
-      await p.goto(`${noApi.baseUrl}/admin.html`)
-      await p.waitForFunction((hint) => document.body.textContent?.includes(hint), { timeout: 10_000 }, NO_API_HINT)
-      await p.close()
+   it("names itself drr, not srr", async () => {
+      await withPage(browser, async (p) => {
+         await p.goto(`${d.baseUrl}admin.html`)
+         expect(await p.title()).toBe("drr admin")
+         expect(await p.$eval(".wordmark", (e) => e.textContent)).toBe("drr")
+      })
    })
 })

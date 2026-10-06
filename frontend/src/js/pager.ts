@@ -12,6 +12,7 @@
 // path is the SAME guard(nav.left/right) the keyboard uses — zero
 // navigation-semantics change.
 import { buildContent, paintMasthead, stampContentHost, type ArticleRefs } from "./article-view"
+import { PACK_BASE } from "./base"
 import * as data from "./data"
 import { el } from "./els"
 import { stampSrc, timeAgo } from "./fmt"
@@ -256,8 +257,8 @@ function engage(s: PagerSide): "page" | "resist" | "skip" {
    return mode
 }
 
-// Best-effort: a probe/meta blip leaves the skeleton, and the commit still
-// renders the real article through the normal path.
+// Best-effort: a step or article blip leaves the skeleton, and the commit
+// still renders the real article through the normal path.
 async function fillPage(s: PagerSide): Promise<void> {
    const my = ++fillTok
    const { box, refs } = ensurePage()
@@ -268,40 +269,43 @@ async function fillPage(s: PagerSide): Promise<void> {
    refs.content.replaceChildren()
    delete refs.root.dataset.src
    box.classList.remove("srr-pager-filled")
-   // The neighbour is a chron of the store active NOW, and the fill awaits three
-   // times before it paints. Pin the store here and read everything from it —
-   // the card, the article, the feed and the base its content URLs are routed
-   // against (fmt.routeContentUrl) — so a lane change mid-fill can never judge
-   // one store's article against another store's base.
-   const store = data.activeStore()
+   // The neighbour is an article id of the instance resident NOW, and the fill
+   // awaits twice before it paints. Ids are per instance (RDR-30): a re-import
+   // or a restored drr.db reuses them for other articles, so a fill that
+   // outlives its instance paints nothing rather than another article.
+   const inst = data.instance()
+   const live = (): boolean => my === fillTok && data.instance() === inst
    try {
+      // The neighbour in READING order — the article the commit's nav.left /
+      // nav.right lands on (back / forward in the lane window, design §7.8).
       const from = nav.currentChron()
       const target = await (s === "prev" ? nav.neighborOlder(from) : nav.neighborNewer(from))
-      if (my !== fillTok || target < 0) return
-      // The article is normally already warm — prefetch.ts loads the speculative
-      // neighbour after every step — but not always (a deep link, a filter
-      // change, an evicted entry). So paint the masthead from the cheap meta card
-      // FIRST and show a skeleton, rather than holding an empty page on the
-      // uncommon path. Today's masthead-only pane is now the degraded state.
-      // The article load starts alongside the card, not after it: on the cold
-      // path that is one round-trip window instead of two (a rejection surfaces
-      // at its await below, so the early one is swallowed here).
-      const articleP = data.loadArticle(target, store)
+      if (!live() || target < 0) return
+      // The article is normally already warm — nav prefetches the bodies ahead
+      // of every landing (design §6.7) — but not always (a deep link, a filter
+      // change, an evicted entry). So paint the masthead from the window's card
+      // FIRST, which is resident and synchronous, and show a skeleton, rather
+      // than holding an empty page on the uncommon path. A ★ Saved id whose card
+      // is still being looked up has none yet: its page waits for the article.
+      // The article load starts first (a rejection surfaces at its await below,
+      // so this early handle is swallowed).
+      const articleP = data.loadArticle(target)
       articleP.catch(() => {})
-      const card = await data.loadMeta(target, store)
-      if (my !== fillTok) return
-      stampSrc(refs.root, card.f)
-      refs.source.textContent = data.feedTitle(card.f, store)
-      refs.date.textContent = timeAgo(card.w)
-      refs.title.textContent = card.t ?? ""
-      refs.content.replaceChildren(skeleton())
+      const card = nav.view().card(target)
+      if (card) {
+         stampSrc(refs.root, card.f)
+         refs.source.textContent = data.feedTitle(card.f)
+         refs.date.textContent = timeAgo(card.w)
+         refs.title.textContent = card.t
+         refs.content.replaceChildren(skeleton())
+      }
       const article = await articleP
-      if (my !== fillTok) return
-      const feed = store.db.feeds[article.f]
-      paintMasthead(refs, article, feed, store.base)
+      if (!live()) return
+      // One store, one base: drr serves /assets/ at its root (RDR-18).
+      paintMasthead(refs, article, data.db.feeds[article.f], PACK_BASE)
       stampContentHost(refs.content, article)
       // inert: the preview never holds live audio/video (article-view §2).
-      refs.content.replaceChildren(buildContent(article, store.base, { inert: true }))
+      refs.content.replaceChildren(buildContent(article, PACK_BASE, { inert: true }))
       box.classList.add("srr-pager-filled")
    } catch {}
 }

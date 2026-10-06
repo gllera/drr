@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 // the list's row pass. A hidden tab paints none of that, so it republishes once
 // when it becomes visible instead of once per event; a visible tab keeps
 // following each write as it lands.
-vi.mock("./data", () => ({ activeStore: () => ({ mid: "0" }), db: { feeds: {} } }))
+vi.mock("./data-static", () => ({ activeStore: () => ({ mid: "0" }), db: { feeds: {} } }))
 vi.mock("./sync", () => ({ pushSoon: vi.fn() }))
 
 let hidden = false

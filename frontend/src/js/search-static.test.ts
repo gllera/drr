@@ -79,7 +79,7 @@ const mockData = vi.hoisted(() => {
    }
    return data
 })
-vi.mock("./data", () => mockData)
+vi.mock("./data-static", () => mockData)
 
 type SearchMod = typeof import("./search-static")
 let search: SearchMod

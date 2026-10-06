@@ -1,7 +1,7 @@
 {
-   "name": "SRR — Static RSS Reader",
-   "short_name": "SRR",
-   "description": "Static RSS reader.",
+   "name": "drr — RSS reader",
+   "short_name": "drr",
+   "description": "RSS reader.",
    "start_url": ".",
    "scope": ".",
    "display": "standalone",

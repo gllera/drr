@@ -9,21 +9,29 @@
 // .srr-list, so list.rerender (which clears .srr-list) never disturbs the focused
 // input.
 //
-// RDR8 — search carries a SCOPE. Entering it from a feed/tag lane keeps that
-// lane as the query's scope ("search within this tag", `#!q:x+tech`), every
-// keystroke re-applies the same pair, and leaving search returns to the lane you
-// searched inside rather than dumping you in [ALL]. [ALL] and ★ Saved search
-// everything: ★ Saved's membership is a device-local chron set, not a feed
-// map, so there is nothing for nav's scope intersection to take.
+// RDR8 — search carries a SCOPE. Entering it from a feed, tag or watch lane
+// keeps that lane as the query's scope ("search within this tag", `#!q:x+tech`),
+// every keystroke re-applies the same pair, and leaving search returns to the
+// lane you searched inside rather than dumping you in [ALL]. The server scopes a
+// search to an ORDERED lane only (all, f:, t:, w:; RDR-21), so [ALL] and the set
+// lanes — ★ Saved, a search — search everything.
+//
+// The bar is also where a search explains itself (RDR-31): the view's note —
+// under the 3-letter rule, over the 1,024-byte cap, the server's search
+// deadline, a truncated result — is a line under the input, never the error
+// popup.
 //
 // The debounce timer lives here, and every other surface that must supersede a
 // pending query (the reader's render, a URL-driven route, an explicit filter
 // change) calls clearSearchDebounce() — one owner, so the timer can't be cleared
 // from two places that disagree about who holds it.
 import { el } from "./els"
+import { SEARCH_MIN_RUNES, SEARCH_RANK_WINDOW } from "./format.gen"
 import { layout } from "./layout"
 import * as nav from "./nav"
+import { MAX_QUERY_BYTES } from "./nav/window"
 import { togglePane } from "./pane"
+import { truncationNote } from "./search"
 import { isSplit } from "./split"
 
 export interface SearchDeps {
@@ -54,6 +62,7 @@ export function clearSearchDebounce(): void {
 export function setup(deps: SearchDeps): void {
    d = deps
    el.searchInput.addEventListener("input", () => {
+      capInput()
       clearTimeout(searchDebounce)
       searchDebounce = setTimeout(() => applySearchQuery(el.searchInput.value), 200)
    })
@@ -71,15 +80,37 @@ export function setup(deps: SearchDeps): void {
 }
 
 // The lane a query is (or would be) scoped to — "" for an unscoped one. Already
-// searching: nav owns the answer. Otherwise it is the lane you are looking at,
-// except ★ Saved (see the header) and a multi-token URL filter, both of which
-// getCurrentFilterKey already reports as something the scope can't be.
+// searching: nav owns the answer. Otherwise it is the lane you are looking at
+// when that lane is ordered — [ALL] (whose key is ""), a feed, a tag or a watch
+// rule; a set lane (★ Saved) searches everything (see the header).
 function scopeToken(): string {
    if (nav.isSearchFilter()) return nav.searchScope()
-   const key = nav.getCurrentFilterKey()
-   // Only a membership lane can scope a query: a peek lane (★ Saved, …) is not a
-   // feed map the scan's intersection can take.
-   return nav.lanePeek() ? "" : key
+   return nav.isOrderedLane() ? nav.getCurrentFilterKey() : ""
+}
+
+// D57: the server answers a `q` over MAX_QUERY_BYTES UTF-8 bytes with a 400. The
+// bar never sends one: it keeps the longest prefix of whole code points that
+// fits, so a pasted passage searches its beginning instead of failing. A lone
+// surrogate counts 3, as TextEncoder encodes it (U+FFFD). With the cap in place,
+// the "long" note is reachable only through a hand-edited hash.
+function capQuery(q: string): string {
+   let bytes = 0
+   let end = 0
+   for (const ch of q) {
+      const cp = ch.codePointAt(0)!
+      const n = cp < 0x80 ? 1 : cp < 0x800 ? 2 : cp < 0x10000 ? 3 : 4
+      if (bytes + n > MAX_QUERY_BYTES) return q.slice(0, end)
+      bytes += n
+      end += ch.length
+   }
+   return q
+}
+
+// The cap applied to the field itself, so what the user sees is what is sent.
+function capInput(): void {
+   const v = el.searchInput.value
+   const capped = capQuery(v)
+   if (capped !== v) el.searchInput.value = capped
 }
 
 // The token pair for a query under the current scope — the ONE place the
@@ -101,7 +132,6 @@ export function toggleSearch(): void {
 // `/`-from-the-reader): selectTokens routes through the list surface, which is
 // where the pinned bar lives — search has always been a list filter mode.
 export async function enterSearch(): Promise<void> {
-   if (!nav.searchAvailable()) return
    // The pinned bar rides the PANE, at the pane's width — so over a hidden pane
    // it is a 0px box (styles.css takes it off screen with the pane outright).
    // Un-hiding is therefore a correctness rule, not a courtesy, and enterSearch
@@ -129,8 +159,10 @@ function exitSearch(): Promise<void> {
 }
 
 // A keystroke's query is the lane write plus the history replace. The rebuild,
-// the bar's re-sync after it (the short-query/truncation note needs the loaded
-// hit set), the reader's chrome and the tab title all follow model.laneTokens.
+// the bar's re-sync after it (the note is the view's the query opens), the
+// reader's chrome and the tab title all follow model.laneTokens. The query is
+// capped here too: Enter can apply a value no `input` event has capped (one
+// seeded from a hand-edited hash).
 function applySearchQuery(q: string): void {
    clearTimeout(searchDebounce)
    // Defense in depth against a debounce that fired after the user already left
@@ -139,14 +171,32 @@ function applySearchQuery(q: string): void {
    // the bar itself, or stepping the split reader pane through hits would
    // swallow every further keystroke into a bar still on screen and focusable.
    if (!layout().listMounted || !nav.isSearchFilter()) return
-   nav.applyFilter(searchTokens(q, nav.searchScope()))
+   nav.applyFilter(searchTokens(capQuery(q), nav.searchScope()))
    d.commitListHash(false)
+}
+
+// Why a search view is empty or partial (nav.searchNote, the view's note:
+// design §6.6, §9), as the bar says it. The truncation copy is the search leaf's,
+// over the generated ranking window, so it is right under either D65 ranking.
+function noteText(note: ReturnType<typeof nav.searchNote>): string {
+   switch (note) {
+      case "short":
+         return `Type at least ${SEARCH_MIN_RUNES} letters`
+      case "long":
+         return "That query is too long — shorten it"
+      case "timeout":
+         return "Search took too long — try a longer word"
+      case "truncated":
+         return truncationNote(SEARCH_RANK_WINDOW)
+      default:
+         return ""
+   }
 }
 
 // Reflect the active search state into the bar: show/hide it (CSS gates display
 // on body.srr-searching + .srr-view-list), seed the input from the query (unless
-// the user is mid-type), and surface the short-query / truncation hint. (Search is
-// entered from the settings menu's "Search articles…" row, not a toolbar button.)
+// the user is mid-type), and surface the view's note. (Search is entered from
+// the settings menu's "Search articles…" row, not a toolbar button.)
 export function syncSearchBar(): void {
    const on = nav.isSearchFilter()
    // The bar shows while the list pane does (layout().listMounted) — under
@@ -168,10 +218,8 @@ export function syncSearchBar(): void {
    const lane = scope ? nav.filterLabel(scope) : ""
    el.searchInput.placeholder = lane ? `Search titles in ${lane}…` : "Search titles…"
    el.searchInput.setAttribute("aria-label", lane ? `Search article titles in ${lane}` : "Search article titles")
-   let note = ""
-   if (q && nav.searchShort(q))
-      note = "Short words search only recent articles — type a longer word to reach the archive."
-   else if (nav.searchTruncated()) note = "Showing the most recent matches — refine to reach older ones."
+   // An empty bar has said nothing yet: no "type at least" before the first key.
+   const note = q === "" ? "" : noteText(nav.searchNote())
    el.searchNote.textContent = note
    el.searchNote.hidden = !note
    syncPaneReserve(searching)

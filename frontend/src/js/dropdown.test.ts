@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest"
 
-// dropdown.ts now owns the centered modals — the image-proxy editor, the
-// backup/restore dialog, the sync editor — plus the anchored context menu
+// dropdown.ts now owns the centered modals — the image-proxy editor and the
+// backup/restore dialog — plus the anchored context menu
 // (showContextMenu, the card behind both the frontier menu and the gear's
 // settings menu: checked toggle rows, disabled rows, and an optional status
 // footer). The filter-picker rendering lives in picker.ts (covered in
@@ -27,19 +27,12 @@ const BACKUP_DIALOG =
    `<h2 class="srr-backup-title" id="srr-backup-title">Backup / Restore</h2>` +
    `<div class="srr-backup-body"></div>` +
    `</div></div>`
-// Sync dialog scaffold — same editor shape as the imgproxy dialog.
-const SYNC_DIALOG =
-   `<div class="srr-sync-dialog" role="dialog">` +
-   `<div class="srr-sync-card">` +
-   `<h2 class="srr-sync-title" id="srr-sync-title">Sync</h2>` +
-   `<div class="srr-sync-body"></div>` +
-   `</div></div>`
 // A stand-in opener (a config quick-action / the frontier menu's toolbar anchor,
 // in production) so the focus-restore tests have something to return focus to.
 // dropdown.ts binds its dialog lookups at module load, so the scaffold must
 // exist before import.
 const OPENER = `<button class="srr-opener"></button>`
-const SKELETON = OPENER + IMG_DIALOG + BACKUP_DIALOG + SYNC_DIALOG
+const SKELETON = OPENER + IMG_DIALOG + BACKUP_DIALOG
 
 function key(el: HTMLElement, k: string, shiftKey = false): void {
    el.dispatchEvent(new KeyboardEvent("keydown", { key: k, shiftKey, bubbles: true, cancelable: true }))
@@ -213,11 +206,13 @@ describe("image-proxy dialog", () => {
 })
 
 describe("backup/restore dialog", () => {
+   // The backup is the device preferences and nothing else (profile.ts
+   // exportPrefs / importPrefs; step-5 design §8.2): read state and ★ Saved
+   // live on the server.
    let dropdown: Dropdown
    const $dialog = () => document.querySelector<HTMLElement>(".srr-backup-dialog")!
    const $exportArea = () => $dialog().querySelector<HTMLTextAreaElement>(".srr-backup-export")
    const $importArea = () => $dialog().querySelector<HTMLTextAreaElement>(".srr-backup-import")
-   const $prefsCheck = () => $dialog().querySelector<HTMLInputElement>(".srr-backup-prefs")
    const $btn = (cls: string) => $dialog().querySelector<HTMLButtonElement>(cls)
    const isOpen = () => $dialog().classList.contains("srr-open")
 
@@ -233,58 +228,48 @@ describe("backup/restore dialog", () => {
       }
    })
 
-   it("opens with export textarea pre-seeded with the current profile JSON", () => {
+   it("opens with the export textarea pre-seeded with the preferences — no read state, no saved set", () => {
+      localStorage.setItem("srr-unread-only", "1")
+      localStorage.setItem("srr-img-proxy", "https://p.example/?url=")
       localStorage.setItem("srr-seen", JSON.stringify({ "feed:1": 5 }))
       localStorage.setItem("srr-saved", JSON.stringify([3, 7]))
       dropdown.showBackupDialog()
-      const exportText = $exportArea()!.value
-      const obj = JSON.parse(exportText)
-      expect(obj.v).toBe(2)
-      expect(obj.seen).toEqual({ "feed:1": 5 })
-      expect(obj.saved).toEqual([3, 7])
+      expect(JSON.parse($exportArea()!.value)).toEqual({ v: 3, unreadOnly: true, imgProxy: "https://p.example/?url=" })
    })
 
-   it("a valid paste into the import area and clicking Import merges and closes", async () => {
+   it("a valid paste restores the preferences, announces it through the model, and closes", async () => {
       const model = await import("./model")
-      const blob = JSON.stringify({ v: 1, seen: { "feed:2": 10 }, saved: [1, 2], unreadOnly: false, imgProxy: "" })
       dropdown.showBackupDialog()
-      $importArea()!.value = blob
+      $importArea()!.value = JSON.stringify({ v: 3, unreadOnly: true, imgProxy: "https://p.example/?url=" })
       $btn(".srr-backup-import-btn")!.click()
       expect(isOpen()).toBe(false)
+      expect(localStorage.getItem("srr-unread-only")).toBe("1")
+      expect(localStorage.getItem("srr-img-proxy")).toBe("https://p.example/?url=")
       expect(model.profileRev()).toBe(1)
-      // data was merged
-      const seen = JSON.parse(localStorage.getItem("srr-seen")!)
-      expect(seen["feed:2"]).toBe(10)
    })
 
-   it("announces a restore that moved the mount table through the model", async () => {
-      // A restored backup can carry a mount table differing from this device's;
-      // profile.ts announces it so menus.ts re-adopts it — the sibling of the
-      // sync-pull re-adopt, previously wired only on that path.
-      const model = await import("./model")
+   it("restores an srr backup's preferences and ignores its read state and saved set", () => {
       const blob = JSON.stringify({
          v: 2,
-         ts: 0,
-         seen: {},
-         saved: [],
-         mnt: [{ id: "sP", url: "https://peer/", label: "Peer", ord: 10, role: "peer", cred: false, ts: 9 }],
+         ts: 9,
+         seen: { "feed:2": 10 },
+         saved: [1, 2],
+         unreadOnly: false,
+         imgProxy: "",
       })
       dropdown.showBackupDialog()
       $importArea()!.value = blob
       $btn(".srr-backup-import-btn")!.click()
-      expect(model.profileMountsRev()).toBe(1)
+      expect(isOpen()).toBe(false)
+      expect(localStorage.getItem("srr-unread-only")).toBe("0")
+      expect(localStorage.getItem("srr-seen")).toBeNull()
+      expect(localStorage.getItem("srr-saved")).toBeNull()
    })
 
-   it("a plain seen/saved restore announces no mount-table move", async () => {
-      // The common case: a backup with no differing mount table must NOT trigger
-      // the re-adopt.
-      const model = await import("./model")
-      const blob = JSON.stringify({ v: 1, seen: { "feed:2": 10 }, saved: [1], unreadOnly: false, imgProxy: "" })
+   it("has no 'also import preferences' checkbox: a restore IS the preferences", () => {
       dropdown.showBackupDialog()
-      $importArea()!.value = blob
-      $btn(".srr-backup-import-btn")!.click()
-      expect(model.profileRev()).toBe(1)
-      expect(model.profileMountsRev()).toBe(0)
+      expect($dialog().querySelector(".srr-backup-prefs")).toBeNull()
+      expect($dialog().querySelector('input[type="checkbox"]')).toBeNull()
    })
 
    it("invalid JSON in the import area shows an error message and keeps the dialog open", () => {
@@ -294,29 +279,7 @@ describe("backup/restore dialog", () => {
       expect(isOpen()).toBe(true)
       const errEl = $dialog().querySelector(".srr-backup-import-error")
       expect(errEl).not.toBeNull()
-      expect(errEl!.textContent).toBeTruthy()
-   })
-
-   it("prefs checkbox defaults to unchecked and gates pref import", () => {
-      const blob = JSON.stringify({ v: 1, seen: {}, saved: [], unreadOnly: true, imgProxy: "https://p.example/?url=" })
-      dropdown.showBackupDialog()
-      // checkbox must default to unchecked (off)
-      expect($prefsCheck()!.checked).toBe(false)
-      $importArea()!.value = blob
-      $btn(".srr-backup-import-btn")!.click()
-      // prefs NOT applied because checkbox was off
-      expect(localStorage.getItem("srr-unread-only")).toBeNull()
-      expect(localStorage.getItem("srr-img-proxy") ?? "").toBe("")
-   })
-
-   it("checking prefs checkbox applies preferences on import", () => {
-      const blob = JSON.stringify({ v: 1, seen: {}, saved: [], unreadOnly: true, imgProxy: "https://p.example/?url=" })
-      dropdown.showBackupDialog()
-      $prefsCheck()!.checked = true
-      $importArea()!.value = blob
-      $btn(".srr-backup-import-btn")!.click()
-      expect(localStorage.getItem("srr-unread-only")).toBe("1")
-      expect(localStorage.getItem("srr-img-proxy")).toBe("https://p.example/?url=")
+      expect(errEl!.textContent).toBe("Invalid JSON")
    })
 
    it("Escape closes the dialog without importing", () => {
@@ -351,7 +314,7 @@ describe("backup/restore dialog", () => {
       expect(document.activeElement).toBe(opener)
    })
 
-   it("backup Copy writes the profile to the clipboard", () => {
+   it("backup Copy writes the preferences to the clipboard", () => {
       const writeText = vi.fn().mockResolvedValue(undefined)
       Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true })
       try {
@@ -382,7 +345,7 @@ describe("backup/restore dialog", () => {
       }
    })
 
-   it("backup Download saves srr-profile.json", () => {
+   it("backup Download saves drr-profile.json", () => {
       vi.useFakeTimers()
       const createObjectURL = vi.fn(() => "blob:fake-url")
       const revokeObjectURL = vi.fn()
@@ -398,7 +361,7 @@ describe("backup/restore dialog", () => {
          // vitest records each call's `this` (the clicked anchor) in mock.instances.
          const clicked = clickSpy.mock.instances[0] as HTMLAnchorElement
          expect(clicked).toBeDefined()
-         expect(clicked.download).toBe("srr-profile.json")
+         expect(clicked.download).toBe("drr-profile.json")
          // revokeObjectURL is deferred (setTimeout 10s) so the download can start.
          expect(revokeObjectURL).not.toHaveBeenCalled()
          vi.advanceTimersByTime(10000)
@@ -421,77 +384,6 @@ describe("backup/restore dialog", () => {
       expect(errEl.hidden).toBe(false)
       $importArea()!.dispatchEvent(new Event("input", { bubbles: true }))
       expect(errEl.hidden).toBe(true)
-   })
-})
-
-describe("sync dialog", () => {
-   let dropdown: Dropdown
-   let sync: typeof import("./sync")
-   let fetchMock: ReturnType<typeof vi.fn>
-   const $dialog = () => document.querySelector<HTMLElement>(".srr-sync-dialog")!
-   const $input = () => $dialog().querySelector<HTMLInputElement>(".srr-sync-input")
-   const $btn = (cls: string) => $dialog().querySelector<HTMLButtonElement>(cls)
-   const isOpen = () => $dialog().classList.contains("srr-open")
-
-   beforeEach(async () => {
-      document.body.innerHTML = SKELETON
-      localStorage.clear()
-      // Saving a new endpoint kicks a real syncNow({manual:true}) cycle — stub
-      // the network so the test asserts the kick without leaving jsdom.
-      fetchMock = vi.fn(async () => ({ ok: true, status: 200, text: async () => JSON.stringify({ v: 1 }) }))
-      vi.stubGlobal("fetch", fetchMock)
-      vi.resetModules()
-      sync = await import("./sync")
-      dropdown = await import("./dropdown")
-   })
-   afterEach(() => {
-      if ($dialog()?.classList.contains("srr-open")) key(document.body, "Escape")
-      vi.unstubAllGlobals()
-   })
-
-   it("opens seeded from the stored endpoint", () => {
-      sync.setSyncUrl("https://sync.example/profile")
-      dropdown.showSyncDialog()
-      expect($input()!.value).toBe("https://sync.example/profile")
-   })
-
-   it("Save normalizes (https default, no trailing slash), stores, and kicks a first cycle", async () => {
-      dropdown.showSyncDialog()
-      $input()!.value = "sync.example/profile"
-      $btn(".srr-sync-save")!.click()
-      expect(isOpen()).toBe(false)
-      expect(sync.getSyncUrl()).toBe("https://sync.example/profile")
-      await Promise.resolve()
-      expect(fetchMock).toHaveBeenCalledWith("https://sync.example/profile", expect.anything())
-   })
-
-   it("rejects an invalid URL, marks the input, and stays open", () => {
-      dropdown.showSyncDialog()
-      $input()!.value = "javascript:alert(1)"
-      $btn(".srr-sync-save")!.click()
-      expect(isOpen()).toBe(true)
-      expect($input()!.classList.contains("srr-input-invalid")).toBe(true)
-      expect(sync.getSyncUrl()).toBe("")
-   })
-
-   it("Disable appears only when an endpoint is set, and clears it without a cycle", () => {
-      dropdown.showSyncDialog()
-      expect($btn(".srr-sync-clear")).toBeNull()
-      key(document.body, "Escape")
-
-      sync.setSyncUrl("https://sync.example/profile")
-      dropdown.showSyncDialog()
-      $btn(".srr-sync-clear")!.click()
-      expect(isOpen()).toBe(false)
-      expect(sync.getSyncUrl()).toBe("")
-      expect(fetchMock).not.toHaveBeenCalled()
-   })
-
-   it("opening one modal closes another (shared shell, no stacking)", () => {
-      dropdown.showImgProxyDialog()
-      dropdown.showSyncDialog()
-      expect(document.querySelector(".srr-imgproxy-dialog")!.classList.contains("srr-open")).toBe(false)
-      expect(isOpen()).toBe(true)
    })
 })
 
@@ -782,72 +674,6 @@ describe("press-menu trigger (bindPressMenu)", () => {
    })
 })
 
-describe("mounts (stores) dialog", () => {
-   let dropdown: Dropdown
-   const $dialog = () => document.querySelector<HTMLElement>(".srr-mounts-dialog")
-   const rows = () => [...($dialog()?.querySelectorAll(".srr-mount-item") ?? [])] as HTMLElement[]
-
-   beforeEach(async () => {
-      document.body.innerHTML = OPENER
-      localStorage.clear()
-      vi.resetModules()
-      dropdown = await import("./dropdown")
-   })
-   afterEach(() => {
-      if ($dialog()?.classList.contains("srr-open")) key(document.body, "Escape")
-   })
-
-   const hooks = () => ({
-      list: vi.fn(() => [
-         { id: "0", url: "http://localhost/", label: "Home", role: "home", chip: "" },
-         { id: "s3f9a1c22", url: "https://peer/", label: "Alice", role: "peer", chip: "Offline" },
-      ]),
-      add: vi.fn(() => null),
-      remove: vi.fn(),
-      forget: vi.fn(),
-   })
-
-   it("lists mounts; home has no unmount, a peer does, and shows its state chip", () => {
-      dropdown.showMountsDialog(hooks())
-      expect(rows()).toHaveLength(2)
-      // Home row has no action buttons; the peer row does.
-      expect(rows()[0].querySelector(".srr-mount-remove")).toBeNull()
-      expect(rows()[1].querySelector(".srr-mount-remove")).not.toBeNull()
-      expect(rows()[1].querySelector(".srr-mount-item-chip")?.textContent).toBe("Offline")
-   })
-
-   it("Add calls hooks.add with the entered URL and clears on success", () => {
-      const h = hooks()
-      dropdown.showMountsDialog(h)
-      const input = $dialog()!.querySelector<HTMLInputElement>(".srr-mount-input")!
-      input.value = "https://new.example/store/"
-      $dialog()!.querySelector<HTMLButtonElement>(".srr-mount-add-btn")!.click()
-      expect(h.add).toHaveBeenCalledWith("https://new.example/store/")
-      // doAdd clears the input before the re-render, so the (now detached) node is empty.
-      expect(input.value).toBe("")
-   })
-
-   it("a rejected Add keeps the dialog open and shows the error", () => {
-      const h = hooks()
-      h.add.mockReturnValue("Enter a full https:// store URL" as unknown as null)
-      dropdown.showMountsDialog(h)
-      const input = $dialog()!.querySelector<HTMLInputElement>(".srr-mount-input")!
-      input.value = "garbage"
-      $dialog()!.querySelector<HTMLButtonElement>(".srr-mount-add-btn")!.click()
-      expect($dialog()!.querySelector(".srr-mount-err")?.textContent).toBe("Enter a full https:// store URL")
-      expect($dialog()!.classList.contains("srr-open")).toBe(true)
-   })
-
-   it("Unmount + Forget call their hooks with the mount id", () => {
-      const h = hooks()
-      dropdown.showMountsDialog(h)
-      rows()[1].querySelector<HTMLButtonElement>(".srr-mount-remove")!.click()
-      expect(h.remove).toHaveBeenCalledWith("s3f9a1c22")
-      rows()[1].querySelector<HTMLButtonElement>(".srr-mount-forget")!.click()
-      expect(h.forget).toHaveBeenCalledWith("s3f9a1c22")
-   })
-})
-
 // RDR10 — the keyboard-shortcuts card. Built dynamically (no index.html
 // skeleton, so design.html's drift guard is untouched) and riding the SAME modal
 // shell as every other dialog, which is what these cases pin: it is a named
@@ -891,6 +717,19 @@ describe("keyboard shortcuts dialog", () => {
       expect(terms).toEqual(expect.arrayContaining(["Swipe a row left", "Hold the next button"]))
    })
 
+   // drr marks one article, not a frontier (spec §5.2): the rows name the two
+   // marks the reader has — U and the next button's menu.
+   it("names drr's marks: U marks the current article unread; the next button's hold marks all read or unread", () => {
+      dropdown.showShortcutsDialog()
+      const rows = new Map(
+         [...$dialog()!.querySelectorAll(".srr-keys-rows dt")].map((dt) => [
+            dt.textContent,
+            dt.nextElementSibling!.textContent,
+         ]),
+      )
+      expect(rows.get("U")).toBe("Mark unread")
+      expect(rows.get("Hold the next button")).toBe("Mark all read, or mark unread")
+   })
    it("is a NAMED modal dialog (an unnamed role=dialog announces as a bare group)", () => {
       dropdown.showShortcutsDialog()
       expect($dialog()!.getAttribute("role")).toBe("dialog")
@@ -923,10 +762,10 @@ describe("keyboard shortcuts dialog", () => {
    })
 
    it("shares the single modal slot — opening it closes whatever was open", () => {
-      dropdown.showMountsDialog({ list: () => [], add: () => null, remove: () => {}, forget: () => {} })
-      expect(document.querySelector(".srr-mounts-dialog")!.classList.contains("srr-open")).toBe(true)
+      dropdown.showReadingDialog()
+      expect(document.querySelector(".srr-reading-dialog")!.classList.contains("srr-open")).toBe(true)
       dropdown.showShortcutsDialog()
-      expect(document.querySelector(".srr-mounts-dialog")!.classList.contains("srr-open")).toBe(false)
+      expect(document.querySelector(".srr-reading-dialog")!.classList.contains("srr-open")).toBe(false)
       expect(isOpen()).toBe(true)
    })
 })

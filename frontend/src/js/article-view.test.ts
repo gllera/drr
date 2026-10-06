@@ -1,10 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
-import { type IArticleWire } from "./format.legacy"
+import type { Feed } from "./data"
+import { type IArticleWire } from "./format.gen"
 
 vi.mock("./data", () => ({
    feedTitle: (f: number) => (f === 7 ? "The Wire" : "Other"),
-   activeStore: () => ({ base: "https://cdn.example/", mid: "m1" }),
 }))
 
 import { buildContent, paintMasthead, stampContentHost, type ArticleRefs } from "./article-view"
@@ -128,6 +128,19 @@ describe("buildContent", () => {
       host.append(frag)
       expect(host.textContent).not.toContain("undefined")
       expect(host.textContent!.length).toBeGreaterThan(0)
+   })
+})
+
+describe("the 410 tombstone nav builds (design §7.6, RDR-10)", () => {
+   it("keeps the card's feed and title in the masthead and says the article is no longer stored", () => {
+      const refs = makeRefs()
+      const base = new URL("https://store.example/s/")
+      const gone: IArticleWire = { f: 7, a: 1, t: "x", c: undefined as unknown as string }
+      const facadeFeed = (): Feed | undefined => undefined // what the reader passes from 5h on
+      paintMasthead(refs, gone, facadeFeed(), base)
+      refs.content.append(buildContent(gone, base, { inert: false }))
+      expect([refs.source.textContent, refs.title.textContent]).toEqual(["The Wire", "x"])
+      expect(refs.content.textContent).toBe("This article is no longer stored")
    })
 })
 

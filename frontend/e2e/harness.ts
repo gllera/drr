@@ -1,68 +1,75 @@
-// Shared e2e harness: build/locate the real `drr` binary, run it against a
-// data dir from canned feeds, and serve those feeds over HTTP so the built-in
-// `#feed` ingest can fetch them. Used by the browser (puppeteer) layer and the
+// Shared e2e harness: locate the real `drr` binary, run its CLI against a data
+// dir, and serve canned feeds over HTTP so the built-in `#feed` ingest can
+// fetch them. Used by the browser layer (through drr-serve.ts) and the
 // design-fixture generator.
 
-import { execFile, execFileSync } from "node:child_process"
+import { execFile } from "node:child_process"
 import { createServer, type Server } from "node:http"
 import type { AddressInfo } from "node:net"
-import { existsSync, mkdtempSync } from "node:fs"
+import { accessSync, constants, mkdtempSync } from "node:fs"
 import { tmpdir } from "node:os"
-import { dirname, join, resolve } from "node:path"
-import { fileURLToPath } from "node:url"
+import { join, resolve } from "node:path"
 import { promisify } from "node:util"
 
 const execFileAsync = promisify(execFile)
 
-const HERE = dirname(fileURLToPath(import.meta.url)) // frontend/e2e
-const REPO = resolve(HERE, "../..") // repo root
+// The drr settings every drr process the harness starts runs under, CLI and
+// serve alike. feedServer() binds loopback, which the SSRF guard refuses by
+// default, so DRR_ALLOW_PRIVATE_FETCH opts out exactly as a real LAN-feed
+// deployment would. DRR_CONFIG_INLINE={} keeps the run hermetic: without it the
+// binary reads the host's ~/.config/drr/drr.yaml, whose knobs (an asset
+// transcode, a recipe) would leak into the data dir under test.
+export const DRR_ENV = { DRR_ALLOW_PRIVATE_FETCH: "1", DRR_CONFIG_INLINE: "{}" } as const
 
-let cachedBin: string | null = null
+// The whole environment of such a process: the host's, minus every DRR_*
+// variable, plus DRR_ENV. The same leak as drr.yaml's, through the
+// environment: an exported DRR_SERVE_INTERVAL would start a fetch loop under
+// every file, DRR_FETCH_* would filter the tests' fetches, and DRR_NOTIFY or
+// DRR_ASSET_PROCESS would run host commands.
+export function drrEnv(): Record<string, string> {
+   const env: Record<string, string> = {}
+   for (const [k, v] of Object.entries(process.env)) if (v !== undefined && !k.startsWith("DRR_")) env[k] = v
+   return { ...env, ...DRR_ENV }
+}
 
-// Resolve the drr binary. Honors $DRR_BIN (set by the Makefile, relative to the
-// cwd npm runs in — i.e. frontend/); otherwise defaults to <repo>/dist/drr and
-// builds it on demand so `npm run test-*` works without `make`.
-export function srrBin(): string {
-   if (cachedBin) return cachedBin
-   const bin = process.env.DRR_BIN ? resolve(process.cwd(), process.env.DRR_BIN) : resolve(REPO, "dist/drr")
-   if (!existsSync(bin)) {
-      execFileSync("go", ["build", "-o", bin, "."], { cwd: resolve(REPO, "backend"), stdio: "inherit" })
+// The drr binary under test: $DRR_BIN, relative to the cwd npm runs in
+// (frontend/). The Makefile sets it after build-be, so the binary carries the
+// reader the suite drives (-tags webui). There is deliberately no fallback
+// build: an untagged `go build` embeds the stub shell, and every browser case
+// would then test a page that is not the reader.
+export function drrBin(): string {
+   const raw = process.env.DRR_BIN
+   if (!raw) throw new Error("DRR_BIN is not set: run this through make (make test-browser, make design-fixture)")
+   const bin = resolve(process.cwd(), raw)
+   try {
+      accessSync(bin, constants.X_OK)
+   } catch {
+      throw new Error(`DRR_BIN ${bin} is not an executable file: run make build-be`)
    }
-   cachedBin = bin
    return bin
 }
 
-// Run `srr -o <storeDir> <args...>` and return stdout. Async (execFile, not
-// execFileSync) is REQUIRED: `srr fetch` reaches back to feedServer() which runs
-// in this same Node process — a synchronous spawn would block the event loop and
-// the feed server could never answer, so every fetch would time out. Throws on
-// non-zero exit, surfacing stderr so a CLI failure is legible.
-export async function srr(storeDir: string, ...args: string[]): Promise<string> {
+// Run `drr -o <dir> <args...>` and return stdout. Async (execFile, not
+// execFileSync) is REQUIRED: `drr fetch` reaches back to feedServer(), which
+// runs in this same Node process — a synchronous spawn would block the event
+// loop, the feed server could never answer, and every fetch would time out.
+// Throws on a non-zero exit, with stderr, so a CLI failure is legible.
+export async function drr(dir: string, ...args: string[]): Promise<string> {
    try {
-      // feedServer() binds loopback (127.0.0.1), which the production SSRF guard
-      // refuses by default; opt out via the documented flag, exactly as a real
-      // localhost/LAN-feed deployment would (feed add's discovery probe and the
-      // fetch loop both dial the test server).
-      //
-      // DRR_CONFIG_INLINE={} keeps the run hermetic: without it the binary reads
-      // the HOST's ~/.config/drr/drr.yaml, whose knobs leak into the store under
-      // test (a configured asset-process, e.g., transcodes every self-hosted
-      // asset — .png in, .avif out — so byte/key assertions diverge from CI).
-      const { stdout } = await execFileAsync(srrBin(), ["-o", storeDir, ...args], {
-         env: { ...process.env, DRR_ALLOW_PRIVATE_FETCH: "1", DRR_CONFIG_INLINE: "{}" },
-      })
+      const { stdout } = await execFileAsync(drrBin(), ["-o", dir, ...args], { env: drrEnv() })
       return stdout
    } catch (e) {
       const err = e as { stderr?: Buffer | string; stdout?: Buffer | string; message: string }
       const stderr = err.stderr ? String(err.stderr) : ""
       const stdout = err.stdout ? String(err.stdout) : ""
-      throw new Error(`srr ${args.join(" ")} failed:\n${stderr}${stdout}\n${err.message}`, { cause: e })
+      throw new Error(`drr ${args.join(" ")} failed:\n${stderr}${stdout}\n${err.message}`, { cause: e })
    }
 }
 
-// Fresh temp store directory. Caller is responsible for cleanup (see afterAll).
-export function makeStore(): string {
-   return mkdtempSync(join(tmpdir(), "srr-e2e-"))
+// A fresh, empty temp data dir. The caller removes it, and only once no serve
+// runs over it (D38).
+export function makeDataDir(): string {
+   return mkdtempSync(join(tmpdir(), "drr-e2e-"))
 }
 
 // A non-XML route (e.g. an image #selfhost downloads): explicit body + type.
@@ -73,7 +80,7 @@ export interface FeedRoute {
 
 export interface FeedServer {
    url: string
-   // Replace/add a route's body so a second `srr fetch` sees new content.
+   // Replace/add a route's body so a second `drr fetch` sees new content.
    set(path: string, body: string | FeedRoute): void
    // Drop a route so subsequent fetches 404 (e.g. to provoke a ferr on a feed
    // that had to resolve validly at `feed add` time).

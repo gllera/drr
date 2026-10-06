@@ -83,7 +83,7 @@ async function mount(files: Files) {
       }),
    )
    vi.resetModules()
-   const data = await import("./data")
+   const data = await import("./data-static")
    return data
 }
 
@@ -218,7 +218,7 @@ describe("refresh across the dual path", () => {
          }),
       )
       vi.resetModules()
-      const data = await import("./data")
+      const data = await import("./data-static")
       await data.init()
       const before = data.storeNames()
       expect(before.deltas).toEqual(["data/1.gz"])
@@ -258,7 +258,7 @@ describe("refresh across the dual path", () => {
          }),
       )
       vi.resetModules()
-      const data = await import("./data")
+      const data = await import("./data-static")
       await data.init()
 
       expect(await data.refresh()).toBe("unchanged")

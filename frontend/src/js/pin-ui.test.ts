@@ -1,65 +1,54 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { PACK_BASE } from "./base"
 
-// The ★-Saved asset pinning (pin-ui.initSavedAssets, an effect over model.saved)
-// against the REAL saved.ts: which publishes of the saved set are saves made on
-// this device — and so pinned — and which only replace the set a store, a merge
-// or another tab owns. Each case gets a fresh registry (model, signals, saved,
+// The ★-Saved asset pinning (pin-ui.initSavedAssets): which writes are saves
+// made on this device — and so pinned — and which only replace the set (a state
+// from the server, another tab, the boot publish). The trigger is
+// model.savedToggle, which saved.toggleSaved alone writes; this suite writes it
+// directly, beside the saved set that saved.isSaved reads, so it pins pin-ui's
+// rules and not saved.ts's (5f.3's suite owns those; app.test.ts the wiring
+// through the real toggle). Each case gets a fresh registry (model, signals,
 // pin-ui share one instance); the effects a case creates are disposed after it,
 // because the SW controller they post to is a global.
-const state = vi.hoisted(() => ({ mid: "0" }))
-const base = (mid: string) => new URL(mid === "0" ? "http://localhost/" : `http://localhost/${mid}/`)
-const loadArticle = vi.hoisted(() =>
-   vi.fn<(chron: number) => Promise<IArticle>>(async () => ({ f: 1, a: 0, p: 0, c: "" }) as IArticle),
-)
-vi.mock("./data", () => ({
-   activeStore: () => ({ mid: state.mid, base: base(state.mid) }),
-   loadArticle,
-}))
-// nav.isSaved reads the ACTIVE store's set, exactly as the real re-export does.
-vi.mock("./nav", async () => {
-   const { readIdSet } = await import("./storage")
-   const { savedKey } = await import("./keys")
-   return { SAVED_TOKEN: "~saved", isSaved: (c: number) => readIdSet(savedKey(state.mid)).has(c) }
-})
-vi.mock("./sync", () => ({ pushSoon: vi.fn() }))
-vi.mock("./mounts", () => ({ forgetStoreState: vi.fn() }))
+const state = vi.hoisted(() => ({ saved: new Set<number>(), instance: "A" }))
+const loadArticle = vi.hoisted(() => vi.fn<(id: number) => Promise<{ f: number; a: number; c: string }>>())
+vi.mock("./data", () => ({ loadArticle, instance: () => state.instance }))
+vi.mock("./saved", () => ({ SAVED_TOKEN: "~saved", isSaved: (id: number) => state.saved.has(id) }))
 const KEYS = ["assets/ab/0123456789abcdef.jpg", "assets/cd/fedcba9876543210.mp4"]
 const extractAssetKeys = vi.hoisted(() => vi.fn<(content: string) => string[]>(() => []))
 vi.mock("./fmt", () => ({ extractAssetKeys }))
 
 const post = vi.fn()
-const pins = () => post.mock.calls.filter(([m]) => m.type === "pin").map(([m]) => m)
+const sent = () => post.mock.calls.map(([m]) => m)
 const tick = () => new Promise((r) => setTimeout(r))
-const ctx = { savedMode: false, pos: -1 }
 const stops: Array<() => void> = []
 
 let model: typeof import("./model")
-let signals: typeof import("./signals")
-let saved: typeof import("./saved")
 let pinUI: typeof import("./pin-ui")
+let pin: typeof import("./pin")
 
-// Boot the way app.ts does: saved.ts's module-scope subscriptions exist first,
-// then whatever app.ts wires before the pin effect (`before` — menus.setup's
-// mount-merge subscription is created there), the first publish lands, and the
-// pin effect registers last.
-async function load(active = "0", before?: () => void) {
+async function load() {
    vi.resetModules()
    model = await import("./model")
-   signals = await import("./signals")
-   saved = await import("./saved")
    pinUI = await import("./pin-ui")
-   state.mid = active
-   model.activeMid.set(active)
-   before?.()
-   saved.publishSaved()
+   pin = await import("./pin")
    stops.push(pinUI.initSavedAssets())
+}
+// A star tapped on this device, as saved.toggleSaved publishes it: the set
+// first, the toggle beside it.
+function toggle(id: number, on: boolean) {
+   if (on) state.saved.add(id)
+   else state.saved.delete(id)
+   model.saved.set([...state.saved])
+   model.savedToggle.set({ chron: id, on })
 }
 
 beforeEach(() => {
    localStorage.clear()
-   state.mid = "0"
+   state.saved = new Set()
+   state.instance = "A"
    loadArticle.mockReset()
-   loadArticle.mockImplementation(async () => ({ f: 1, a: 0, p: 0, c: "" }))
+   loadArticle.mockImplementation(async () => ({ f: 1, a: 0, c: "" }))
    post.mockReset()
    extractAssetKeys.mockReset()
    extractAssetKeys.mockReturnValue(["assets/aa/0123456789abcdef.png"])
@@ -73,172 +62,208 @@ afterEach(() => {
 })
 
 describe("★-Saved asset pinning", () => {
-   it("records the pinned scope under the save's store", async () => {
-      extractAssetKeys.mockReturnValue(KEYS)
+   it("pins a save made here once: the article's asset keys, against PACK_BASE", async () => {
       await load()
-      saved.toggleSaved(77, ctx)
+      toggle(5, true)
       await tick()
-      const { listPins } = await import("./pin")
-      expect(listPins().get("~saved:77")?.names).toEqual(KEYS)
+      expect(loadArticle.mock.calls).toEqual([[5]])
+      expect(sent()).toEqual([{ type: "pin", names: ["assets/aa/0123456789abcdef.png"], base: PACK_BASE.href }])
    })
 
-   // The un-save path is synchronous, so a star tapped twice over a COLD pack
-   // runs it to completion inside the save's await — before there is any
+   it("records the pinned scope under the instance and the saved id", async () => {
+      extractAssetKeys.mockReturnValue(KEYS)
+      await load()
+      toggle(77, true)
+      await tick()
+      expect(pin.listPins().get("~saved:A:77")?.names).toEqual(KEYS)
+   })
+
+   it("pins article 0 like any other (D5)", async () => {
+      await load()
+      toggle(0, true)
+      await tick()
+      expect(loadArticle.mock.calls).toEqual([[0]])
+      expect(pin.listPins().has("~saved:A:0")).toBe(true)
+   })
+
+   // The un-save path is synchronous, so a star tapped twice over a COLD
+   // article runs it to completion inside the save's await — before there is any
    // registry entry to release. Pinning anyway would leave an un-saved article's
    // media in the eviction-exempt PINNED bucket with a registry entry nothing
    // ever clears.
-   it("pins nothing when the star is un-tapped while the pack is still loading", async () => {
+   it("pins nothing when the star is un-tapped while the article is still loading", async () => {
       extractAssetKeys.mockReturnValue(KEYS)
       await load()
       let release!: () => void
       loadArticle.mockImplementationOnce(async () => {
          await new Promise<void>((r) => (release = r))
-         return { f: 1, a: 0, p: 0, c: "" }
+         return { f: 1, a: 0, c: "" }
       })
-      saved.toggleSaved(77, ctx)
-      saved.toggleSaved(77, ctx)
+      toggle(77, true)
+      toggle(77, false)
       release()
       await tick()
-      const { listPins } = await import("./pin")
-      expect(pins()).toEqual([])
-      expect(listPins().has("~saved:77")).toBe(false)
+      expect(sent().filter((m) => m.type === "pin")).toEqual([])
+      expect(pin.listPins().has("~saved:A:77")).toBe(false)
+   })
+
+   // Ids are per instance (RDR-30): after a re-import or a restored drr.db the
+   // same id names another article, whose media this save never asked for.
+   it("pins nothing when the instance changes while the article loads", async () => {
+      extractAssetKeys.mockReturnValue(KEYS)
+      await load()
+      let release!: () => void
+      loadArticle.mockImplementationOnce(async () => {
+         await new Promise<void>((r) => (release = r))
+         return { f: 1, a: 0, c: "" }
+      })
+      toggle(77, true)
+      state.instance = "B" // id 77 is saved in B too, but it is another article
+      release()
+      await tick()
+      expect(sent()).toEqual([])
+      expect(pin.listPins().has("~saved:A:77")).toBe(false)
+      expect(pin.listPins().has("~saved:B:77")).toBe(false)
+   })
+
+   // After a re-import, saving id 77 again saves ANOTHER article. A scope keyed
+   // by the id alone would be taken over by that save, and the old article's
+   // names would stay pinned with nothing left to release them.
+   it("a save of the same id under another instance gets a scope of its own", async () => {
+      await load()
+      pin.pinFilter("~saved:A:77", KEYS) // pinned under instance A
+      state.instance = "B"
+      toggle(77, true)
+      await tick()
+      expect(pin.listPins().get("~saved:A:77")?.names).toEqual(KEYS)
+      expect(pin.listPins().get("~saved:B:77")?.names).toEqual(["assets/aa/0123456789abcdef.png"])
+      toggle(77, false) // un-saving B's 77 releases B's scope alone
+      await tick()
+      expect(sent().at(-1)).toEqual({ type: "unpin", names: ["assets/aa/0123456789abcdef.png"], base: PACK_BASE.href })
+      expect(pin.listPins().get("~saved:A:77")?.names).toEqual(KEYS)
    })
 
    it("releases an un-saved article's assets — but only what nothing else still shows", async () => {
-      localStorage.setItem("srr-saved", JSON.stringify([77, 88]))
-      const { listPins, pinFilter } = await import("./pin")
-      pinFilter("~saved:77", KEYS)
-      pinFilter("~saved:88", [KEYS[0]]) // another saved article shares the image
       await load()
-      saved.toggleSaved(77, ctx)
+      pin.pinFilter("~saved:A:77", KEYS)
+      pin.pinFilter("~saved:A:88", [KEYS[0]]) // another saved article shares the image
+      state.saved = new Set([77, 88])
+      toggle(77, false)
       await tick()
-      expect(post.mock.calls.map(([m]) => m)).toEqual([{ type: "unpin", names: [KEYS[1]], base: "http://localhost/" }])
-      expect(listPins().has("~saved:77")).toBe(false)
+      expect(sent()).toEqual([{ type: "unpin", names: [KEYS[1]], base: PACK_BASE.href }])
+      expect(pin.listPins().has("~saved:A:77")).toBe(false)
+      expect(pin.listPins().get("~saved:A:88")?.names).toEqual([KEYS[0]])
    })
 
    it("says nothing for an article with no self-hosted media", async () => {
       extractAssetKeys.mockReturnValue([])
       await load()
-      saved.toggleSaved(77, ctx)
+      toggle(77, true)
       await tick()
-      const { listPins } = await import("./pin")
       expect(post).not.toHaveBeenCalled()
-      expect(listPins().size).toBe(0)
+      expect(pin.listPins().size).toBe(0)
    })
 
    it("is a silent no-op with no SW controller (dev / insecure context)", async () => {
       Object.defineProperty(navigator, "serviceWorker", { value: { controller: null }, configurable: true })
       extractAssetKeys.mockReturnValue(KEYS)
       await load()
-      saved.toggleSaved(77, ctx)
+      toggle(77, true)
       await tick()
       // Nothing to pin into, so nothing is claimed in the registry either.
-      const { listPins } = await import("./pin")
-      expect(listPins().size).toBe(0)
-   })
-
-   it("pins a save made here once", async () => {
-      await load()
-      saved.toggleSaved(5, ctx)
-      await tick()
-      expect(loadArticle.mock.calls).toEqual([[5]])
-      expect(pins()).toEqual([{ type: "pin", names: ["assets/aa/0123456789abcdef.png"], base: "http://localhost/" }])
-   })
-
-   // Another tab's star taps (and its sync merges) reach this tab as a
-   // storage event. They are not saves made here: the tab that made them pinned
-   // them (or deliberately did not, for a merge).
-   it("does not pin again what another tab saved", async () => {
-      localStorage.setItem("srr-saved", JSON.stringify([1]))
-      await load()
-      localStorage.setItem("srr-saved", JSON.stringify(Array.from({ length: 40 }, (_, i) => i + 1)))
-      window.dispatchEvent(new StorageEvent("storage", { key: "srr-saved" }))
-      await tick()
-      expect(model.saved()).toHaveLength(40) // the set did follow the other tab
       expect(loadArticle).not.toHaveBeenCalled()
-      expect(pins()).toEqual([])
+      expect(pin.listPins().size).toBe(0)
    })
 
-   it("does not pin another tab's saves that follow a save made here", async () => {
+   it("an article that will not load pins nothing and throws nothing", async () => {
+      loadArticle.mockRejectedValueOnce(new Error("410 gone"))
       await load()
-      saved.toggleSaved(1, ctx)
-      localStorage.setItem("srr-saved", JSON.stringify([1, 2, 3]))
-      window.dispatchEvent(new StorageEvent("storage", { key: "srr-saved" }))
+      toggle(5, true)
       await tick()
-      expect(loadArticle.mock.calls).toEqual([[1]])
+      expect(post).not.toHaveBeenCalled()
+      expect(pin.listPins().size).toBe(0)
    })
 
-   it("still pins a local save after another tab's write", async () => {
+   // A state adopted from the server (a save made on another device), another
+   // tab's write and the boot publish all replace model.saved without a toggle.
+   // Not saves made here: the device that made them pinned them, or not.
+   it("pins nothing for a publish of the set that is not a toggle made here", async () => {
       await load()
-      localStorage.setItem("srr-saved", JSON.stringify([1, 2]))
-      window.dispatchEvent(new StorageEvent("storage", { key: "srr-saved" }))
-      saved.toggleSaved(7, ctx)
+      state.saved = new Set([1, 2, 3])
+      model.saved.set([1, 2, 3])
+      await tick()
+      expect(loadArticle).not.toHaveBeenCalled()
+      expect(post).not.toHaveBeenCalled()
+   })
+
+   it("still pins a local save after such a publish", async () => {
+      await load()
+      model.saved.set([1, 2])
+      toggle(7, true)
       await tick()
       expect(loadArticle.mock.calls).toEqual([[7]])
    })
+})
 
-   // A merge that unmounts the ACTIVE store switches stores in a later
-   // flush pass than saved.ts's republish for the merge, so the pin effect sees
-   // (new store, old store's set) and then (new store, new store's set).
-   it("pins nothing when a merge drops the active store and the home set replaces it", async () => {
-      localStorage.setItem("srr-saved@s7", JSON.stringify([1, 2]))
-      localStorage.setItem("srr-saved", JSON.stringify([10, 20]))
-      // menus.setup()'s subscription (created before the pin effect, as in
-      // app.ts), as afterMountChange behaves when the merged table dropped the
-      // active mount: data.setActive(home).
-      await load("s7", () =>
-         stops.push(
-            signals.onChange(
-               () => model.profileMountsRev(),
-               () => {
-                  state.mid = "0"
-                  model.activeMid.set("0")
-               },
-            ),
-         ),
+// The registry keeps the live instance's ★ Saved scopes only (5i-m): the boot
+// and every instance change release the rest — a gone instance's scopes, srr's
+// `~saved:<id>` and its filter pins — through the subtraction an un-save uses,
+// and only with a worker to tell.
+describe("the registry sweep (5i-m)", () => {
+   // A registry a previous session left, written before this one loads.
+   const seed = (scopes: Record<string, string[]>) =>
+      localStorage.setItem(
+         "srr-pins",
+         JSON.stringify(Object.fromEntries(Object.entries(scopes).map(([k, names]) => [k, { names, ts: 1 }]))),
       )
-      expect(model.saved()).toEqual([1, 2])
-      signals.batch(() => {
-         model.profileRev.update((n) => n + 1)
-         model.profileMountsRev.update((n) => n + 1)
+
+   it("at boot releases a gone instance's scopes and srr's leftovers, keeping what a live scope still shows", async () => {
+      // KEYS[0] is the live scope's too, so it stays pinned. KEYS[1] is two
+      // foreign scopes' and no live one's: released once, by the last drop.
+      seed({
+         "~saved:A:1": [KEYS[0]],
+         "~saved:OLD:2": [KEYS[0], KEYS[1]],
+         "~saved:3": [KEYS[1], "assets/ee/eeeeeeeeeeeeeeee.png"],
+         news: ["data/1.gz"],
       })
-      await tick()
-      expect(model.saved()).toEqual([10, 20])
-      expect(loadArticle).not.toHaveBeenCalled()
-      expect(pins()).toEqual([])
+      await load()
+      expect([...pin.listPins().keys()]).toEqual(["~saved:A:1"])
+      expect(sent()).toEqual([
+         { type: "unpin", names: [KEYS[1], "assets/ee/eeeeeeeeeeeeeeee.png", "data/1.gz"], base: PACK_BASE.href },
+      ])
    })
 
-   // The re-check after the article load asks the store the save was made in,
-   // not whichever store is active by the time the load lands.
-   it("still pins a save whose article loads after a store switch", async () => {
+   it("keeps every scope of the live instance, saved article 0 included (D5), and posts nothing", async () => {
+      seed({ "~saved:A:0": [KEYS[0]], "~saved:A:77": [KEYS[1]] })
       await load()
-      let release!: () => void
-      loadArticle.mockImplementationOnce(async () => {
-         await new Promise<void>((r) => (release = r))
-         return { f: 1, a: 0, p: 0, c: "" }
-      })
-      saved.toggleSaved(5, ctx)
-      state.mid = "s7" // nothing is saved in s7
-      model.activeMid.set("s7")
-      release()
-      await tick()
-      expect(pins()).toEqual([{ type: "pin", names: ["assets/aa/0123456789abcdef.png"], base: "http://localhost/" }])
+      expect([...pin.listPins().keys()]).toEqual(["~saved:A:0", "~saved:A:77"])
+      expect(post).not.toHaveBeenCalled()
    })
 
-   it("does not pin a save undone before its article loaded, even where the next store saved that chron", async () => {
-      localStorage.setItem("srr-saved@s7", JSON.stringify([5]))
+   it("an instance change sweeps against the new instance, keeping what its scopes still show", async () => {
+      seed({ "~saved:A:77": KEYS })
       await load()
-      let release!: () => void
-      loadArticle.mockImplementationOnce(async () => {
-         await new Promise<void>((r) => (release = r))
-         return { f: 1, a: 0, p: 0, c: "" }
-      })
-      saved.toggleSaved(5, ctx) // save…
-      saved.toggleSaved(5, ctx) // …and un-save while the load is out
-      state.mid = "s7"
-      model.activeMid.set("s7")
-      release()
-      await tick()
-      expect(pins()).toEqual([])
+      model.instance.set("A") // boot installs the instance the first sweep kept
+      expect(post).not.toHaveBeenCalled()
+      pin.pinFilter("~saved:B:5", [KEYS[1]]) // a save another tab made under B
+      state.instance = "B"
+      model.instance.set("B")
+      expect([...pin.listPins().keys()]).toEqual(["~saved:B:5"])
+      expect(sent()).toEqual([{ type: "unpin", names: [KEYS[0]], base: PACK_BASE.href }])
+   })
+
+   it("with no worker to tell it releases nothing, so a later boot still can", async () => {
+      Object.defineProperty(navigator, "serviceWorker", { value: { controller: null }, configurable: true })
+      seed({ "~saved:OLD:2": KEYS })
+      await load()
+      expect(pin.listPins().get("~saved:OLD:2")?.names).toEqual(KEYS)
+   })
+
+   it("before boot has installed an instance it releases nothing", async () => {
+      state.instance = ""
+      seed({ "~saved:OLD:2": KEYS })
+      await load()
+      expect(pin.listPins().get("~saved:OLD:2")?.names).toEqual(KEYS)
+      expect(post).not.toHaveBeenCalled()
    })
 })

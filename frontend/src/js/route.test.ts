@@ -1,20 +1,13 @@
 // @vitest-environment node
 // No DOM: this suite is pure logic, so it skips jsdom construction (~0.7s/file).
-import { describe, expect, it, vi } from "vitest"
+import { describe, expect, it } from "vitest"
+import type { LaneSpec } from "./core-types"
+import { feedIdOf, hashPos, isPosInt, laneOf, parseHashTokens, tokensSuffix } from "./route"
 
-// route.ts reads only data.activeStore().mid (the mount half of the token
-// grammar, §6.3); a stub keeps this suite a pure test of the string grammar.
-const store = vi.hoisted(() => ({ mid: "0" }))
-vi.mock("./data", () => ({ activeStore: () => store }))
-
-import { hashPos, parseHashTokens, tokensSuffix } from "./route"
-
-// route.ts is the `#pos[!tokens]` grammar extracted from nav.ts (ENG3). nav's own
-// suite drives the WRITE side (updateHash's pushState/replaceState strings) and
-// parseHashMount's mount extraction through the nav facade; what had no direct
-// coverage — and what app.ts's boot guard and route() classify on — is the split
-// itself: hashPos and parseHashTokens. Those two are pinned here, plus the
-// escape round-trip that makes a `+` inside a token survive the `+` separator.
+// route.ts is the `#pos[!tokens]` grammar and the token → lane map (step-5
+// design §7.1). nav's suite drives the WRITE side (updateHash's
+// pushState/replaceState strings) through the nav facade; the split itself,
+// the canonical position, and laneOf are pinned here.
 
 describe("hashPos — the position half", () => {
    it("returns the whole hash when there is no ! segment", () => {
@@ -85,7 +78,107 @@ describe("tokensSuffix ↔ parseHashTokens round-trip", () => {
       expect(parseHashTokens("7" + tokensSuffix(tokens))).toEqual(tokens)
    })
 
-   it("emits nothing for an empty token list ([ALL] on the home mount)", () => {
+   it("emits nothing for an empty token list ([ALL])", () => {
       expect(tokensSuffix([])).toBe("")
+   })
+
+   it("spells every token bare: drr has one store, so no @mid prefix (D37)", () => {
+      expect(tokensSuffix(["tech", "5"])).toBe("!tech+5")
+      expect(tokensSuffix(["~saved"])).toBe("!~saved")
+   })
+})
+
+describe("isPosInt — only what D57 accepts as an id (§7.1)", () => {
+   it("accepts 0 and canonical digit runs up to 2^53 − 1", () => {
+      for (const p of ["0", "7", "10", "123456", "9007199254740991"]) expect(isPosInt(p)).toBe(true)
+   })
+
+   it("refuses a sign, a leading zero, a fraction, an exponent, blanks and anything past 2^53 − 1", () => {
+      for (const p of [
+         "",
+         "-5",
+         "-0",
+         "+5",
+         "007",
+         "00",
+         "1.5",
+         "1e3",
+         " 5",
+         "5 ",
+         "0x10",
+         "9007199254740992",
+         "12345678901234567",
+      ])
+         expect(isPosInt(p)).toBe(false)
+   })
+})
+
+describe("feedIdOf — a feed token is exactly a digit run", () => {
+   it("reads digit runs, leading zeros included, and nothing else", () => {
+      expect(feedIdOf("0")).toBe(0)
+      expect(feedIdOf("007")).toBe(7)
+      for (const t of ["1e3", "1.5", " 12", "-1", "news", ""]) expect(feedIdOf(t)).toBe(null)
+   })
+})
+
+describe("laneOf — hash tokens to a lane (§7.1, RDR-24)", () => {
+   const KNOWN = new Set(["f:0", "f:7", "t:news", "t:quiet", "w:apple"])
+   const known = (api: string): boolean => KNOWN.has(api)
+   const all: LaneSpec = { kind: "ordered", token: "all" }
+
+   it("maps no tokens to all and ~saved to the saved lane", () => {
+      expect(laneOf([], known)).toEqual(all)
+      expect(laneOf(["~saved"], known)).toEqual({ kind: "saved", token: "saved" })
+   })
+
+   it("maps a digit run to its canonical f: token, id 0 included", () => {
+      expect(laneOf(["0"], known)).toEqual({ kind: "ordered", token: "f:0" })
+      expect(laneOf(["7"], known)).toEqual({ kind: "ordered", token: "f:7" })
+      expect(laneOf(["007"], known)).toEqual({ kind: "ordered", token: "f:7" })
+   })
+
+   it("maps a tag to t: and a watch token to itself", () => {
+      expect(laneOf(["news"], known)).toEqual({ kind: "ordered", token: "t:news" })
+      expect(laneOf(["quiet"], known)).toEqual({ kind: "ordered", token: "t:quiet" })
+      expect(laneOf(["w:apple"], known)).toEqual({ kind: "ordered", token: "w:apple" })
+   })
+
+   it("maps a dead lane (a token known() rejects) to all", () => {
+      expect(laneOf(["9"], known)).toEqual(all)
+      expect(laneOf(["gone"], known)).toEqual(all)
+      expect(laneOf(["w:pear"], known)).toEqual(all)
+      expect(laneOf(["@2:news"], known)).toEqual(all) // a legacy peer-store token is a dead tag
+   })
+
+   it("asks known() the API token, never the hash token", () => {
+      const asked: string[] = []
+      laneOf(["7"], (t) => (asked.push(t), true))
+      laneOf(["news"], (t) => (asked.push(t), true))
+      laneOf(["w:apple"], (t) => (asked.push(t), true))
+      expect(asked).toEqual(["f:7", "t:news", "w:apple"])
+   })
+
+   it("maps a multi-token union to all (D37)", () => {
+      expect(laneOf(["news", "7"], known)).toEqual(all)
+      expect(laneOf(["news", "7", "q:x"], known)).toEqual(all)
+   })
+
+   it("maps a query to search, its one companion to the scope when it is an ordered lane other than all", () => {
+      expect(laneOf(["q:climate"], known)).toEqual({ kind: "search", token: "search", q: "climate", scope: null })
+      expect(laneOf(["q:climate", "news"], known)).toEqual({
+         kind: "search",
+         token: "search",
+         q: "climate",
+         scope: "t:news",
+      })
+      expect(laneOf(["0", "q:c++"], known)).toEqual({ kind: "search", token: "search", q: "c++", scope: "f:0" })
+      expect(laneOf(["q:x", "w:apple"], known)).toMatchObject({ scope: "w:apple" })
+      expect(laneOf(["q:"], known)).toEqual({ kind: "search", token: "search", q: "", scope: null })
+   })
+
+   it("searches everything when the companion is a set lane, a dead lane or another query", () => {
+      expect(laneOf(["q:x", "~saved"], known)).toMatchObject({ kind: "search", scope: null })
+      expect(laneOf(["q:x", "gone"], known)).toMatchObject({ kind: "search", scope: null })
+      expect(laneOf(["q:x", "q:y"], known)).toMatchObject({ kind: "search", q: "x", scope: null })
    })
 })

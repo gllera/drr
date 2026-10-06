@@ -1,292 +1,138 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest"
+import { FakeServer, type NewArticle } from "./testkit/fake-server"
 
 // list.ts captures its container at setup() and holds module-scoped paging
-// state, so each test gets a fresh instance via vi.resetModules() + dynamic
-// import. ./data and ./nav are mocked (no real fetches / localStorage); ./fmt's
-// timeAgo is stubbed to a deterministic string.
+// state, so each test gets a fresh module graph via vi.resetModules() + dynamic
+// import. Nothing the list reads is mocked: the REAL nav, lane window, resident
+// state, read overlay and outbox run over the fake API server
+// (testkit/fake-server.ts, pinned to the real handlers by the API vectors)
+// through the real transport (step-5 design §8.1, §13.1). Two modules are
+// stubbed: ./refresh (the pull-to-refresh action, which would pull the poll in
+// behind it) and ./fmt's clock-dependent formatters.
 
-const data = vi.hoisted(() => {
-   // The ACTIVE mount id. Per-store device state is namespaced by it (chronIdx
-   // and feed ids are only unique within one store), and list.ts stamps the
-   // row-swipe undo snapshot with it — so the mock is settable, and the swipe
-   // block's beforeEach resets it to home.
-   let mid = "0"
-   const mock = {
-      db: { total_art: 0, feeds: {} } as IDB,
-      _arts: new Map<number, IArticle>(),
-      // Largest chron <= from whose article exists and matches the active filter
-      // (mirrors data.findLeft over filter.feeds); -1 when none.
-      findLeft: vi.fn(async (from: number) => {
-         for (let i = from; i >= 0; i--) {
-            const a = mock._arts.get(i)
-            if (!a) continue
-            if (nav.filter.feeds.size > 0 && !nav.filter.feeds.has(a.f)) continue
-            return i
-         }
-         return -1
-      }),
-      // Smallest chron >= from whose article exists and matches the active filter
-      // (mirrors data.findRight over filter.feeds); -1 when none.
-      findRight: vi.fn(async (from: number) => {
-         for (let i = from; i < mock.db.total_art; i++) {
-            const a = mock._arts.get(i)
-            if (!a) continue
-            if (nav.filter.feeds.size > 0 && !nav.filter.feeds.has(a.f)) continue
-            return i
-         }
-         return -1
-      }),
-      loadArticle: vi.fn(async (chron: number) => mock._arts.get(chron)!),
-      loadMeta: vi.fn(async (chron: number) => {
-         const a = mock._arts.get(chron)!
-         return { f: a.f, w: a.p || a.a, t: a.t }
-      }),
-      feedTitle: vi.fn((id: number) => "Feed" + id),
-      // Resident after the anchor walk; the list reads it to sync nav.select's
-      // feed arg when it makes the resolved anchor the current selection.
-      getFeedId: vi.fn(async (chron: number) => mock._arts.get(chron)!.f),
-      // Only `.mid` is read by list.ts (the row-swipe undo's mount stamp).
-      activeStore: vi.fn(() => ({ mid })),
-      _setMid: (m: string) => (mid = m),
-   }
-   return mock
-})
-vi.mock("./data", () => data)
-
-const nav = vi.hoisted(() => {
-   const filter = { feeds: new Map<number, number>(), active: false, saved: false, search: false, watch: false }
-   let seen: Record<string, number> = {}
-   let saved = new Set<number>()
-   let searchTerm = ""
-   let searchScopeTok = ""
-   let unreadOnly = false
-   // Reader position + list anchor (settable per test). Default -1 == "newest"
-   // (no valid reader article), so render() lays a newest-first feed like before.
-   let pos = -1
-   let anchor = -1
-   // list.ts's refresh() now reads model.seen/model.saved directly (they're what
-   // seen.ts/saved.ts publish on every real write) instead of re-parsing
-   // localStorage per row — so this mock's `seen`/`saved`
-   // must mirror into whichever `./model` instance the test currently has
-   // (rebound per test via `_setModel`, since vi.resetModules() gives every
-   // test a fresh model registry). Every mutator below calls syncModel().
-   let modelRef: typeof import("./model") | null = null
-   function syncModel() {
-      modelRef?.seen.set({ ...seen })
-      modelRef?.saved.set([...saved])
-   }
-   return {
-      filter,
-      _setModel: (m: typeof import("./model")) => {
-         modelRef = m
-         syncModel()
-      },
-      _syncModel: syncModel,
-      _setSeen: (s: Record<string, number>) => {
-         seen = s
-         syncModel()
-      },
-      _setSaved: (s: number[]) => {
-         saved = new Set(s)
-         syncModel()
-      },
-      _setSearch: (term: string) => {
-         filter.search = true
-         filter.active = true
-         searchTerm = term
-      },
-      _setPos: (p: number) => (pos = p),
-      // Set both the reader position and the list anchor (the common case: the
-      // list anchors at the article the reader sits on).
-      _setAnchor: (a: number) => {
-         anchor = a
-         pos = a
-      },
-      // Set ONLY the list anchor (leave pos), simulating listAnchor resolving a
-      // resume / oldest position with no live reader article.
-      _setListAnchor: (a: number) => (anchor = a),
-      isSearchFilter: vi.fn(() => filter.search),
-      // The other two filter-mode read accessors (ENG4), reading the same mock
-      // `filter` object the cases below seed — list.ts now calls these instead of
-      // reaching into nav.filter.saved / nav.filter.active.
-      isSavedFilter: vi.fn(() => filter.saved),
-      isFilterActive: vi.fn(() => filter.active),
-      // The lane reads (nav lanes P2), answered from the same mock `filter` the
-      // cases seed — exactly what the real lane answers for each mode.
-      laneDividers: vi.fn(() => !filter.saved && !filter.search && !filter.watch),
-      lanePeek: vi.fn(() => filter.saved || filter.search || filter.watch),
-      laneChronOrdered: vi.fn(() => !filter.saved),
-      // "" outside search, as the real accessor answers — the list's term
-      // highlighting keys on it.
-      searchQuery: vi.fn(() => (filter.search ? searchTerm : "")),
-      // RDR8 — the lane an active query is scoped to; "" unless a test sets one.
-      searchScope: vi.fn(() => searchScopeTok),
-      _setSearchScope: (t: string) => (searchScopeTok = t),
-      // Search snapshot cards (fe-opt#F1): default undefined so renderSearch takes
-      // its defensive loadMeta fallback, matching the existing search-render tests.
-      searchCard: vi.fn(() => undefined),
-      isUnreadOnly: vi.fn(() => unreadOnly),
-      _setUnreadOnly: (v: boolean) => (unreadOnly = v),
-      filterKey: vi.fn(() => (filter.saved ? "S" : filter.search ? "q:" + searchTerm : filter.active ? "F" : "")),
-      getCurrentFilterKey: vi.fn(() => ""),
-      filterLabel: vi.fn((key: string) => (/^\d+$/.test(key) ? data.feedTitle(Number(key)) : key)),
-      tokensSuffix: vi.fn(() => (filter.saved ? "!~saved" : filter.active ? "!F" : "")),
-      currentChron: vi.fn(() => pos),
-      // The list's keyboard cursor sets model.cursor to the selected row (the feed
-      // arg is still recorded for assertions; the real setter also clears prefetch).
-      select: vi.fn((chron: number) => (pos = chron)),
-      anchorChron: vi.fn(() => anchor),
-      // The real listAnchor resolves resume/oldest per filter; the list only
-      // consumes the resolved chronIdx, so the mock hands back the test's anchor
-      // (that resolution is exercised in nav.test.ts against the real nav). ★ Saved
-      // has no chronIdx value order to seed from, so — matching real nav — with no
-      // explicit anchor it resolves to the FRONT of the queue (save-index 0).
-      listAnchor: vi.fn(async () => (filter.saved && anchor === -1 ? ([...saved][0] ?? -1) : anchor)),
-      getSeenMap: vi.fn(() => seen),
-      isRowUnread: vi.fn((chron: number, feed: number, s: Record<string, number>) => {
-         const v = s["feed:" + feed]
-         return v === undefined || chron > v
-      }),
-      // The S57 undo machinery nav re-exports from ./seen. The row-swipe read
-      // toggle (RDR14) keeps the snapshot of its OWN raise so the inverse swipe
-      // restores the frontier exactly; the ./seen mock below writes `_undo` the
-      // way snapshotRaise does.
-      _undo: null as null | { prev: Record<string, number | undefined>; to: number },
-      pendingFrontierUndo: vi.fn(() => nav._undo),
-      markFrontierUndoOffered: vi.fn(),
-      undoFrontierMove: vi.fn((u: { prev: Record<string, number | undefined>; to: number }) => {
-         for (const [k, prev] of Object.entries(u.prev)) seen[k] = prev ?? -1
-         nav._undo = null
-         syncModel()
-         return true
-      }),
-      isSaved: vi.fn((chron: number) => saved.has(chron)),
-      toggleSaved: vi.fn((chron: number) => {
-         if (saved.has(chron)) {
-            saved.delete(chron)
-            syncModel()
-            return false
-         }
-         saved.add(chron)
-         syncModel()
-         return true
-      }),
-      savedCount: vi.fn(() => saved.size),
-      // The list's neighbor walk: feed mode delegates to data.findLeft/Right
-      // (which read filter.feeds), saved mode walks the explicit set.
-      feedLeft: vi.fn(async (from: number) => {
-         if (!filter.saved) return data.findLeft(from)
-         let res = -1
-         for (const c of [...saved].sort((a, b) => a - b)) {
-            if (c > from) break
-            res = c
-         }
-         return res
-      }),
-      feedRight: vi.fn(async (from: number) => {
-         if (!filter.saved) return data.findRight(from)
-         for (const c of [...saved].sort((a, b) => a - b)) if (c >= from) return c
-         return -1
-      }),
-      // Strict neighbor of MEMBER `chron`: feed mode = the value seam (member ∓ 1);
-      // saved mode = save-index step over the insertion-ordered saved set.
-      neighborOlder: vi.fn(async (chron: number) => {
-         if (!filter.saved) return data.findLeft(chron - 1)
-         const order = [...saved]
-         const i = order.indexOf(chron)
-         return i < 0 ? -1 : (order[i - 1] ?? -1)
-      }),
-      neighborNewer: vi.fn(async (chron: number) => {
-         if (!filter.saved) return data.findRight(chron + 1)
-         const order = [...saved]
-         const i = order.indexOf(chron)
-         return i < 0 ? -1 : (order[i + 1] ?? -1)
-      }),
-   }
-})
-vi.mock("./nav", () => nav)
-
-// The two frontier-write primitives list.ts takes straight from ./seen for the
-// row-swipe read toggle (RDR14) — a row gesture's scope is one feed and one
-// chron, which nav's filter-scoped markAllRead/markUnreadFrom cannot express.
-// The mocks apply the SAME writes to the nav mock's seen map (a raise to `pos`
-// for the article's feed plus the scope's members; a rewind to chron−1 for each
-// member) and record the snapshot recordSeen would have taken, so the tests
-// exercise list's own logic rather than a reimplementation of ./seen's.
-const seenMod = vi.hoisted(() => ({
-   feedKey: (id: number) => "feed:" + id,
-   recordSeen: vi.fn((feedId: number, pos: number, scope: { peek: boolean; members: Iterable<number> }) => {
-      if (scope.peek) return
-      const map = nav.getSeenMap()
-      const prev: Record<string, number | undefined> = {}
-      for (const id of [feedId, ...scope.members]) {
-         const k = "feed:" + id
-         if (map[k] !== undefined && map[k] >= pos) continue
-         prev[k] = map[k]
-         map[k] = pos
-      }
-      if (Object.keys(prev).length > 0) nav._undo = { prev, to: pos }
-      nav._syncModel()
-   }),
-   markUnreadFrom: vi.fn((chron: number, scope: { peek: boolean; members: Iterable<number> }) => {
-      if (scope.peek) return false
-      const map = nav.getSeenMap()
-      let moved = false
-      for (const id of scope.members) {
-         const k = "feed:" + id
-         if (map[k] === undefined || map[k] <= chron - 1) continue
-         map[k] = chron - 1
-         moved = true
-      }
-      if (moved) nav._syncModel()
-      return moved
-   }),
-}))
-vi.mock("./seen", () => seenMod)
-
-// list.setup registers the pull-to-refresh action (RDR11) with gestures.ts —
-// the real gestures module is harmless here (it only stores the callback), but
-// ./refresh would pull the real ./search + ./data graph in behind it.
 vi.mock("./refresh", () => ({ refreshNow: vi.fn(async () => "") }))
 
-vi.mock("./fmt", () => ({
+vi.mock("./fmt", async (importOriginal) => ({
+   ...(await importOriginal<typeof import("./fmt")>()),
    timeAgo: (n: number) => `${n}s`,
-   srcColorIndex: (id: number) => id % 8,
-   stampSrc: (n: HTMLElement, id: number) => (n.dataset.src = String(id % 8)),
-   // Two chrons per "day" so a small fixture spans multiple strata. list.ts
-   // relabels through the hoisted-ctx pair; the ctx itself is opaque to it.
+   // Two units of w per "day" (the fixtures set w = id), so a small store spans
+   // several strata. list.ts relabels through the hoisted-ctx pair; the ctx
+   // itself is opaque to it.
    dayLabelCtx: () => ({ nowYear: 0, midnightNow: 0 }),
    dayLabelWith: (n: number) => "D" + Math.floor(n / 2),
-   // The real cap-at-999 readout; the "N new" pill shares it with the reader's
-   // pending count, so the mock mirrors it rather than inventing a format.
-   countBadge: (n: number) => (n > 999 ? "999+" : String(n)),
-   CHECK_SVG: "<svg></svg>",
 }))
 
 type List = typeof import("./list")
-// The directed empty state moved to its own leaf (empty-state.ts) so the reader
-// can show it without importing the list surface; it reads the same mocked
-// ./data + ./nav + ./fmt this suite installs, so it re-imports alongside `list`.
-let emptyStateEl: (typeof import("./empty-state"))["emptyStateEl"]
 
-const art = (over: Partial<IArticle>): IArticle => ({ f: 1, a: 100, p: 0, t: "T", l: "", c: "", ...over }) as IArticle
+const tick = () => new Promise((r) => setTimeout(r, 0))
 
-// Seed the fake index with one article per chron (0..n-1). `feed(chron)` lets a
-// test interleave feeds; default everything to feed 1.
-function setIndex(n: number, feed: (chron: number) => number = () => 1) {
-   data._arts.clear()
-   for (let i = 0; i < n; i++) data._arts.set(i, art({ f: feed(i), t: "title " + i, a: i }))
-   data.db.total_art = n
-}
+// A stub DOMRect for the scroll-positioning tests (jsdom reports zero rects).
+const rect = (top: number, bottom: number) =>
+   ({
+      top,
+      bottom,
+      height: bottom - top,
+      left: 0,
+      right: 0,
+      width: 0,
+      x: 0,
+      y: top,
+      toJSON: () => ({}),
+   }) as DOMRect
 
-const $rows = () => Array.from(document.querySelector(".srr-list")!.querySelectorAll<HTMLElement>("a.srr-row"))
-const $chrons = () => $rows().map((a) => Number(a.dataset.chron))
+let seq = 0
 
 describe("list", () => {
+   let server: FakeServer
    let list: List
+   let nav: typeof import("./nav")
+   let data: typeof import("./data")
    let model: typeof import("./model")
    let container: HTMLElement
    let opened: number[]
+
+   const $rows = () => Array.from(container.querySelectorAll<HTMLElement>("a.srr-row"))
+   const $ids = () => $rows().map((a) => Number(a.dataset.chron))
+   const $row = (id: number) => $rows().find((a) => Number(a.dataset.chron) === id)!
+   const $current = () =>
+      $rows()
+         .filter((a) => a.classList.contains("srr-row-current"))
+         .map((a) => Number(a.dataset.chron))
+   const $unread = () =>
+      $rows()
+         .filter((a) => a.classList.contains("srr-row-unread"))
+         .map((a) => Number(a.dataset.chron))
+   const $end = () => container.querySelector(".srr-wire-end")
+   const $top = () => container.querySelector(".srr-wire-top")
+   // This case's own API requests, as "METHOD /path?query". Every API request
+   // but GET /api/state names its instance (`i=`, last), and each case has its
+   // own (beforeEach). That is what makes the filter exact: an earlier case's
+   // module graph can still flush its outbox (the 1 s idle timer) through the
+   // global fetch — this case's server by then — and the fake logs that request
+   // before it answers the foreign instance 412. Compared whole, never as a
+   // prefix: "inst-1" is a prefix of "inst-10". (The fake answers anything that
+   // is not /api/ — the static layer's db.gz — with a 404 nothing reads.)
+   const mine = (url: string) => new URLSearchParams(url.split("?")[1] ?? "").get("i") === server.instance
+   const apiCalls = () =>
+      server.requests.filter((r) => r.url.startsWith("/api/") && mine(r.url)).map((r) => `${r.method} ${r.url}`)
+
+   // A store of `n` articles, ids 0..n-1 (a store's first id is 0, D42), in one
+   // fetch commit: feed `feed(id)` (default 1), title "title <id>", w = id (the
+   // day-label stub's clock). Every feed an article names is seeded first.
+   function seed(
+      n: number,
+      o: {
+         feed?: (id: number) => number
+         read?: (id: number) => boolean
+         saved?: (id: number) => number | null // the save sequence
+         hits?: (id: number) => string[]
+         title?: (id: number) => string
+      } = {},
+   ): void {
+      const cards: NewArticle[] = []
+      for (let id = 0; id < n; id++) {
+         const f = o.feed?.(id) ?? 1
+         if (!server.feeds.has(f)) server.feed(f)
+         cards.push({
+            f,
+            t: o.title?.(id) ?? "title " + id,
+            w: id,
+            read: o.read?.(id) ?? false,
+            saved: o.saved?.(id) ?? null,
+            hits: o.hits?.(id) ?? [],
+         })
+      }
+      server.commit(cards)
+   }
+
+   // Boot the reader's core over the server as it stands — the resident state,
+   // then the lane — the way app.ts's list route does (data.init,
+   // nav.applyFilter). The list's own render then opens the view through
+   // nav.listAnchor(). `cursor` puts the reader's cursor on an article first.
+   async function open(tokens: string[] = [], o: { unread?: boolean; cursor?: number } = {}): Promise<void> {
+      await data.init({})
+      nav.setUnreadOnly(o.unread ?? false)
+      nav.applyFilter(tokens)
+      if (o.cursor !== undefined) point(o.cursor)
+   }
+
+   // The reader's cursor on `id`: what a landing, or the list's own selection,
+   // leaves behind.
+   function point(id: number): void {
+      nav.select(id, server.articles.find((a) => a.id === id)!.f)
+   }
+
+   // Animation frames run only when a case drains them: an anchored build's
+   // settle loop (fonts.ready, then a frame per measurement) would otherwise
+   // commit — and scroll — whenever jsdom's timer-driven frames happen to fire,
+   // into whichever case is running by then.
+   let frames: FrameRequestCallback[] = []
+   // fonts.ready's microtask first (it queues the settle loop's first frame),
+   // then every frame: an unsettled tick queues the next one.
+   async function drainFrames(): Promise<void> {
+      for (let i = 0; i < 6; i++) await Promise.resolve()
+      while (frames.length) frames.shift()!(0)
+   }
 
    beforeEach(async () => {
       document.body.innerHTML = '<div class="srr-list"></div>'
@@ -294,248 +140,352 @@ describe("list", () => {
       opened = []
       // jsdom has no real scroll; keep scrollTo a no-op spy.
       window.scrollTo = vi.fn()
-      nav.filter.feeds = new Map()
-      nav.filter.active = false
-      nav.filter.saved = false
-      nav.filter.search = false
-      nav.filter.watch = false
-      nav._setUnreadOnly(false)
-      nav._setSeen({})
-      nav._setSaved([])
-      nav._setPos(-1)
-      nav._setAnchor(-1)
-      nav._setSearchScope("")
+      localStorage.clear()
+      server = new FakeServer()
+      // A fresh instance per case: an earlier case's module graph may still flush
+      // its outbox (the 1 s idle timer) into this case's server. The foreign
+      // instance keeps those marks from APPLYING here (a 412); it does not keep
+      // the requests from arriving, so every request count reads this case's
+      // instance alone (apiCalls, sentReads).
+      server.instance = `inst-${++seq}`
+      vi.stubGlobal("fetch", server.fetch)
+      frames = []
+      vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => frames.push(cb))
+      vi.stubGlobal("cancelAnimationFrame", () => {})
       vi.resetModules()
-      model = await import("./model") // the instance list.ts reads (same registry)
-      nav._setModel(model) // rebind the nav mock's seen/saved mirror to this instance
+      model = await import("./model")
+      data = await import("./data")
+      nav = await import("./nav")
       list = await import("./list")
-      emptyStateEl = (await import("./empty-state")).emptyStateEl
-      list.setup(container, (chron) => opened.push(chron))
+      list.setup(container, (id) => opened.push(id))
    })
 
-   it("renders rows newest-first with title + feed·age meta", async () => {
-      setIndex(4)
+   afterEach(() => {
+      vi.useRealTimers()
+      vi.unstubAllGlobals()
+   })
+
+   it("renders rows from the window's cards, newest first, with title + feed·age meta", async () => {
+      seed(4)
+      await open()
       await list.render()
-      expect($chrons()).toEqual([3, 2, 1, 0])
+      expect($ids()).toEqual([3, 2, 1, 0])
       const top = $rows()[0]
       expect(top.querySelector(".srr-row-title")!.textContent).toBe("title 3")
       // Source-first head: feed name leads, age right-aligned beside it.
-      expect(top.querySelector(".srr-row-source")!.textContent).toBe("Feed1")
-      // timeAgo is stubbed to `${when}s`; when = published || fetched_at (=chron here)
+      expect(top.querySelector(".srr-row-source")!.textContent).toBe("Feed 1")
+      // timeAgo is stubbed to `${w}s`, and the fixture's w is the id.
       expect(top.querySelector(".srr-row-age")!.textContent).toBe("3s")
       expect(top.getAttribute("href")).toBe("#3")
+      // One request opened the view; the rows needed no other (no per-row fill).
+      expect(apiCalls().filter((c) => c.startsWith("GET /api/list"))).toHaveLength(1)
    })
 
    it("inserts a sticky day divider before the first row of each day stratum", async () => {
-      // dayLabelWith stub buckets 2 chrons/day; rows 5..0 → D2,D2,D1,D1,D0,D0.
-      setIndex(6)
+      // dayLabelWith stub buckets 2 ids/day; rows 5..0 → D2,D2,D1,D1,D0,D0.
+      seed(6)
+      await open()
       await list.render()
-      const divs = Array.from(document.querySelectorAll(".srr-day-divider"))
+      const divs = Array.from(container.querySelectorAll(".srr-day-divider"))
       expect(divs.map((d) => d.textContent)).toEqual(["D2", "D1", "D0"])
       // Each divider sits immediately before the newest row of its day.
       expect((divs[0].nextElementSibling as HTMLElement).dataset.chron).toBe("5")
       expect((divs[1].nextElementSibling as HTMLElement).dataset.chron).toBe("3")
    })
 
-   it("omits day dividers in search mode (title hits are cross-time)", async () => {
-      setIndex(6)
-      nav._setSearch("x")
+   it("omits day dividers in a search (rank order is cross-time)", async () => {
+      seed(6)
+      await open(["q:title"])
       await list.render()
-      expect(document.querySelectorAll(".srr-day-divider").length).toBe(0)
+      expect($rows().length).toBe(6)
+      expect(container.querySelectorAll(".srr-day-divider").length).toBe(0)
    })
 
-   it("draws day strata when the LANE says so, not when a mode name is absent", async () => {
-      setIndex(6)
-      nav.laneDividers.mockReturnValue(false) // a lane with no date order that is neither saved nor search
-      try {
-         await list.render()
-         expect(document.querySelectorAll(".srr-day-divider").length).toBe(0)
-      } finally {
-         nav.laneDividers.mockImplementation(() => !nav.filter.saved && !nav.filter.search && !nav.filter.watch)
-      }
+   it("draws day strata in a w: lane — an ordered lane like any other (RDR-22)", async () => {
+      server.rule("hot")
+      seed(6, { hits: () => ["hot"] })
+      await open(["w:hot"])
+      await list.render()
+      expect($ids()).toEqual([5, 4, 3, 2, 1, 0])
+      expect(Array.from(container.querySelectorAll(".srr-day-divider")).map((d) => d.textContent)).toEqual([
+         "D2",
+         "D1",
+         "D0",
+      ])
    })
 
-   it("paints skeleton rows immediately, then fills them in place", async () => {
-      setIndex(3) // chrons 0,1,2 → titles "title 0..2", newest-first 2,1,0
-      // Gate loadMeta so we can inspect the skeleton phase before content lands.
-      let release: (() => void) | null = null
-      const gate = new Promise<void>((r) => (release = () => r()))
-      data.loadMeta.mockImplementation(async (chron: number) => {
-         await gate
-         const a = data._arts.get(chron)!
-         return { f: a.f, w: a.p || a.a, t: a.t }
-      })
-
-      const p = list.render()
-      // Flush microtasks (the async feed walk) without resolving the gated fills.
-      await new Promise((r) => setTimeout(r, 0))
-      const skeletons = $rows()
-      expect(skeletons.length).toBe(3)
-      expect(skeletons.every((r) => r.classList.contains("srr-row-skeleton"))).toBe(true)
-      expect(skeletons[0].querySelector(".srr-row-title")!.textContent).toBe("")
-
-      release!()
-      await p
-      const filled = $rows()
-      expect(filled.every((r) => !r.classList.contains("srr-row-skeleton"))).toBe(true)
-      expect(filled[0].querySelector(".srr-row-title")!.textContent).toBe("title 2")
-
-      // Restore the default (non-gated) loadMeta so later tests aren't affected.
-      data.loadMeta.mockImplementation(async (chron: number) => {
-         const a = data._arts.get(chron)!
-         return { f: a.f, w: a.p || a.a, t: a.t }
-      })
-   })
-
-   it("fills packs nearest the navigation anchor first, with bounded concurrency", async () => {
-      setIndex(10) // chrons 0..9, all feed 1
-      nav._setAnchor(5) // returning to chron 5 → list anchors (centers) there
-      const calls: number[] = []
-      let release: (() => void) | null = null
-      const gate = new Promise<void>((r) => (release = () => r()))
-      data.loadMeta.mockImplementation(async (chron: number) => {
-         calls.push(chron)
-         await gate
-         const a = data._arts.get(chron)!
-         return { f: a.f, w: a.p || a.a, t: a.t }
-      })
-
-      const p = list.render()
-      await new Promise((r) => setTimeout(r, 0)) // skeletons placed + first wave dispatched
-      // Bounded concurrency: only the pool's width is in flight before any resolve.
-      expect(calls.length).toBe(6)
-      // …and that first wave is the six rows nearest the anchor (chron 5), never
-      // the far ends (0, 9, 1) — content you're looking at loads first.
-      expect(calls.slice().sort((a, b) => a - b)).toEqual([3, 4, 5, 6, 7, 8])
-
-      release!()
-      await p
-      expect($rows().every((r) => !r.classList.contains("srr-row-skeleton"))).toBe(true)
-
-      data.loadMeta.mockImplementation(async (chron: number) => {
-         const a = data._arts.get(chron)!
-         return { f: a.f, w: a.p || a.a, t: a.t }
-      })
-   })
-
-   // Default (non-gated) loadMeta, restored by tests that install a gated one.
-   const defaultLoadMeta = () =>
-      data.loadMeta.mockImplementation(async (chron: number) => {
-         const a = data._arts.get(chron)!
-         return { f: a.f, w: a.p || a.a, t: a.t }
-      })
-
-   it("fires onInteractive at first paint (before fills) and on an empty store", async () => {
-      setIndex(3)
-      let release: (() => void) | null = null
-      const gate = new Promise<void>((r) => (release = () => r()))
-      data.loadMeta.mockImplementation(async (chron: number) => {
-         await gate
-         const a = data._arts.get(chron)!
-         return { f: a.f, w: a.p || a.a, t: a.t }
-      })
+   it("fires onInteractive at first paint, before a ★ Saved card lookup answers", async () => {
+      // Five saves, then a sixth made on this device after the view opened: its
+      // card is in neither the view nor the card cache, so its row is born a
+      // skeleton and looked up (at=<id>&limit=1, RDR-14).
+      seed(8, { saved: (id) => (id < 5 ? id + 1 : null) })
+      await open(["~saved"])
+      await list.render()
+      nav.toggleSaved(6)
+      const held = server.hold(/limit=1/)
       const cb = vi.fn()
       const p = list.render(false, cb)
-      await new Promise((r) => setTimeout(r, 0))
-      expect(cb).toHaveBeenCalledTimes(1) // fired at first paint, fills still gated
-      release!()
+      await tick()
+      await tick()
+      expect(cb).toHaveBeenCalledTimes(1) // fired at first paint, the lookup still held
+      expect($row(6).classList.contains("srr-row-skeleton")).toBe(true)
+      held.release()
       await p
-      expect(cb).toHaveBeenCalledTimes(1) // not re-fired after fills
-      defaultLoadMeta()
+      expect(cb).toHaveBeenCalledTimes(1) // not re-fired after the fill
+      expect($row(6).classList.contains("srr-row-skeleton")).toBe(false)
+   })
 
-      // An empty store must STILL fire it — otherwise the surface stays 'busy'.
-      data.db.total_art = 0
-      const cb2 = vi.fn()
-      await list.render(false, cb2)
-      expect(cb2).toHaveBeenCalledTimes(1)
+   it("paints a ★ Saved seed that has no card at once: first paint never waits for a lookup (D35)", async () => {
+      // The reader sits on a save made on this device after the view opened: the
+      // seed is a member with no card anywhere. renderListSurface holds the list
+      // mutex until first paint, and a card lookup has no deadline (step-5
+      // design §15 #10), so the seed is painted as a skeleton and filled after.
+      seed(8, { saved: (id) => (id < 5 ? id + 1 : null) })
+      await open(["~saved"])
+      await list.render()
+      nav.toggleSaved(6)
+      point(6)
+      const held = server.hold(/limit=1/)
+      const cb = vi.fn()
+      const p = list.render(false, cb)
+      await tick()
+      await tick()
+      expect(cb).toHaveBeenCalledTimes(1) // painted, the lookup still held
+      expect($row(6).classList.contains("srr-row-skeleton")).toBe(true)
+      expect($current()).toEqual([6]) // the reader's article, highlighted already
+      held.release()
+      await p
+      expect($row(6).classList.contains("srr-row-skeleton")).toBe(false)
+      expect(nav.currentChron()).toBe(6)
+   })
+
+   it("claims a seed once its card arrives after first paint, and lands on it", async () => {
+      // 5b's ★ Saved window lands on a save it holds the card of, so today a
+      // seed with no card is always the reader's own article, which needs no
+      // claim. A view that landed on one — stood in for here by the real view
+      // with its landing() overridden — still gets its claim, with the card's
+      // feed, once the lookup answers; and land-once lands on it.
+      seed(9, { saved: (id) => (id < 5 ? id + 1 : null) })
+      await open(["~saved"])
+      await list.render()
+      nav.toggleSaved(6)
+      nav.toggleSaved(7) // 7 sits above 6: the seed is mid-lane
+      const v = nav.view()
+      v.landing = () => 6
+      nav.select(-1, -1) // no cursor: the build seeds on the landing
+      const held = server.hold(/limit=1/)
+      const scrollSpy = window.scrollTo as unknown as ReturnType<typeof vi.fn>
+      const p = list.render()
+      await tick()
+      await tick()
+      expect(nav.currentChron()).toBe(-1) // no feed to select it with yet
+      held.release()
+      await p
+      expect(nav.currentChron()).toBe(6)
+      expect(model.cursor().feedId).toBe(1)
+      expect($current()).toEqual([6])
+      const n = scrollSpy.mock.calls.length
+      await drainFrames()
+      expect(scrollSpy.mock.calls.length).toBeGreaterThan(n) // land-once re-armed on the claim, and landed
+   })
+
+   it("fires onInteractive on an empty store too, or the surface stays 'busy'", async () => {
+      server.feed(1)
+      await open()
+      const cb = vi.fn()
+      await list.render(false, cb)
+      expect(cb).toHaveBeenCalledTimes(1)
+      expect(container.querySelector(".srr-list-empty")).not.toBeNull()
    })
 
    it("fires onInteractive on the show() reuse path (no rebuild)", async () => {
-      setIndex(4)
-      nav._setAnchor(2) // a rendered row, so show() takes the reuse path
+      seed(4)
+      await open([], { cursor: 2 }) // a rendered row, so show() takes the reuse path
       await list.render()
       const cb = vi.fn()
       await list.show(false, cb) // builtKey matches + row present → reuse
       expect(cb).toHaveBeenCalledTimes(1)
    })
 
-   it("a superseding render aborts the gated one cleanly (no dup rows, bounded waste)", async () => {
-      setIndex(20)
-      let release: (() => void) | null = null
-      const gate = new Promise<void>((r) => (release = () => r()))
-      const calls: number[] = []
-      data.loadMeta.mockImplementation(async (chron: number) => {
-         calls.push(chron)
-         await gate
-         const a = data._arts.get(chron)!
-         return { f: a.f, w: a.p || a.a, t: a.t }
-      })
+   it("a superseding render retires the one waiting on the entry page (no duplicate rows)", async () => {
+      seed(20)
+      await open()
+      const held = server.hold(/GET \/api\/list/)
       const p1 = list.render()
-      await new Promise((r) => setTimeout(r, 0))
-      expect(calls.length).toBe(6) // p1's first pool wave only
-      const p2 = list.render() // supersede before releasing
-      await new Promise((r) => setTimeout(r, 0))
-      expect(calls.length).toBe(12) // + p2's first wave
-      release!()
+      await tick()
+      const p2 = list.render() // supersede while the entry page is in flight
+      await tick()
+      held.release()
       await Promise.all([p1, p2])
-      // p1 dispatched only its first wave (6) then aborted on the token guard; p2
-      // ran all 20. 6 + 20 = 26 (not 40), proving the superseded run stops fetching.
-      expect(calls.length).toBe(26)
-      // One clean set of 20 filled rows — no duplicates from the superseded run.
-      expect($rows().length).toBe(20)
-      expect($rows().every((r) => !r.classList.contains("srr-row-skeleton"))).toBe(true)
-      defaultLoadMeta()
+      // One clean set of 20 rows — nothing from the superseded build.
+      expect($ids()).toEqual([...Array(20).keys()].reverse())
+      expect(new Set($ids()).size).toBe(20)
    })
 
-   it("search stops the initial render at one batch (BATCH=30) and pages older via loadMore", async () => {
-      // 31 consecutive hits: walk collects first 30 (BATCH), leaving chron 0 for loadMore.
-      nav.filter.search = true
-      data._arts.clear()
-      for (let k = 0; k <= 30; k++) data._arts.set(k, art({ f: 1, a: k, t: "t" + k }))
-      data.db.total_art = 31
+   it("a lane change while the entry page is in flight paints the lane as it is now", async () => {
+      // A search keystroke (or a pick) replaces the lane while the build waits on
+      // the previous view's entry page: the answer it gets is that view's, and
+      // the build asks again instead of painting the old lane under the new one.
+      seed(6, { feed: (id) => (id % 2 === 0 ? 1 : 2) })
+      await open(["1"])
+      const held = server.hold(/lane=f%3A1&/)
+      const p = list.render()
+      await tick()
+      nav.applyFilter(["2"])
+      held.release()
+      await p
+      expect($ids()).toEqual([5, 3, 1])
+      expect(list.reconcile(true)).toBeNull() // the build is the new lane's, not one to redo
+   })
+
+   // nav answers listAnchor() for the view it holds when the entry page lands,
+   // and the build reads nav.view() a few microtasks later. An entry made in
+   // between (an instance or a rollback adoption) leaves the build a seed from
+   // the replaced view. The entry is made here from inside nav's answer — the
+   // real view's seed(), overridden once — which is exactly that gap.
+   function enterDuringAnswer(tokens: string[]): void {
+      const v = nav.view()
+      const seedOf = v.seed.bind(v)
+      v.seed = (cursor) => {
+         v.seed = seedOf
+         nav.applyFilter(tokens)
+         return seedOf(cursor)
+      }
+   }
+
+   it("an entry made between nav's answer and the build's read of the view builds the lane it made", async () => {
+      seed(6, { feed: (id) => (id % 2 === 0 ? 1 : 2) })
+      await open(["1"])
+      await list.render() // feed 1's view is open: [4, 2, 0]
+      enterDuringAnswer(["2"])
+      await list.rerender()
+      // Not feed 1's seed painted as a skeleton under feed 2's key.
+      expect($ids()).toEqual([5, 3, 1])
+      expect(container.querySelector(".srr-row-skeleton")).toBeNull()
+      expect(list.reconcile(true)).toBeNull()
+   })
+
+   it("…and when the replaced view's answer was an empty lane", async () => {
+      seed(4)
+      server.feed(99) // a known feed with nothing in it
+      await open(["99"])
+      await list.render() // feed 99's view is open, and empty
+      enterDuringAnswer(["1"])
+      await list.rerender()
+      expect($ids()).toEqual([3, 2, 1, 0]) // not feed 99's empty state under feed 1's key
+      expect(list.reconcile(true)).toBeNull()
+   })
+
+   it("a search paints one batch (BATCH=30) and pages the rest of the response on loadMore", async () => {
+      // 31 matches, all in the one response (≤ SEARCH_CAP): the first 30 are
+      // painted, the 31st comes from the view's resident cards with no request.
+      seed(31, { title: (id) => "t" + id + " match" })
+      await open(["q:match"])
       await list.render()
-      expect($rows().length).toBe(30) // first BATCH of 30 hits
+      expect($rows().length).toBe(30) // the first BATCH, best match first
+      const before = apiCalls().length
       await list.loadMore()
-      expect($rows().length).toBe(31) // the 31st hit paged in
-      expect($rows()[30].querySelector(".srr-row-title")!.textContent).toBe("t0")
+      expect($rows().length).toBe(31)
+      expect($rows()[30].querySelector(".srr-row-title")!.textContent).toBe("t0 match")
+      expect(apiCalls().length).toBe(before) // painted from the response, no request
    })
 
    it("fillRow falls back to '(untitled)' for an empty title", () => {
-      const row = list.rowEl(1, null, {})
-      list.fillRow(row, { f: 1, w: 100, t: "" }, {})
+      const row = list.rowEl(1, undefined, false)
+      list.fillRow(row, { id: 1, f: 1, w: 100, t: "", read: false }, false)
       expect(row.querySelector(".srr-row-title")!.textContent).toBe("(untitled)")
    })
 
    it("relabelDividers builds nothing while every row is still a skeleton", () => {
       const rows = document.createElement("div")
       rows.className = "srr-list-rows"
-      rows.append(list.rowEl(2, null, {}), list.rowEl(1, null, {}), list.rowEl(0, null, {}))
-      document.querySelector(".srr-list")!.replaceChildren(rows)
+      rows.append(list.rowEl(2, undefined, false), list.rowEl(1, undefined, false), list.rowEl(0, undefined, false))
+      container.replaceChildren(rows)
       list.__setRowsForTest(rows)
       list.__relabelDividersForTest()
       expect(rows.querySelectorAll(".srr-day-divider").length).toBe(0)
    })
 
-   it("skips the post-fill anchor re-assert after a user scroll gesture", async () => {
-      setIndex(10)
-      nav._setAnchor(5) // anchoredMid → render positions and would re-assert on fill
-      let release: (() => void) | null = null
-      const gate = new Promise<void>((r) => (release = () => r()))
-      data.loadMeta.mockImplementation(async (chron: number) => {
-         await gate
-         const a = data._arts.get(chron)!
-         return { f: a.f, w: a.p || a.a, t: a.t }
-      })
-      const scrollSpy = window.scrollTo as unknown as ReturnType<typeof vi.fn>
-      const p = list.render()
-      await new Promise((r) => setTimeout(r, 0))
-      const afterPaint = scrollSpy.mock.calls.length // initial positioning done
-      document.dispatchEvent(new Event("wheel")) // user takes over scrolling
-      release!()
+   it("relabelDividers skips skeleton rows (no data-ts)", () => {
+      // Build a rows container by hand: one filled row, one skeleton.
+      const rows = document.createElement("div")
+      rows.className = "srr-list-rows"
+      const filled = list.rowEl(5, { id: 5, f: 1, w: 1700000000, t: "a", read: false }, false)
+      const skel = list.rowEl(4, undefined, false)
+      rows.append(filled, skel)
+      container.replaceChildren(rows)
+      list.__setRowsForTest(rows)
+      list.__relabelDividersForTest()
+      // Exactly one divider — for the filled row; the skeleton contributes none.
+      expect(rows.querySelectorAll(".srr-day-divider").length).toBe(1)
+   })
+
+   it("builds a skeleton row when no card is given, then fills it", () => {
+      server.feed(1) // data.feedTitle reads the state; before init it is "[DELETED]"
+      const row = list.rowEl(3, undefined, false)
+      expect(row.classList.contains("srr-row-skeleton")).toBe(true)
+      expect(row.dataset.chron).toBe("3")
+      expect(row.getAttribute("href")).toContain("#3")
+      // No content yet, and no data-ts (dividers must skip it).
+      expect(row.querySelector(".srr-row-title")!.textContent).toBe("")
+      expect(row.dataset.ts).toBeUndefined()
+
+      list.fillRow(row, { id: 3, f: 1, w: 1700000003, t: "title 3", read: false }, false)
+      expect(row.classList.contains("srr-row-skeleton")).toBe(false)
+      expect(row.classList.contains("srr-row-unread")).toBe(true)
+      expect(row.dataset.ts).toBe("1700000003")
+      expect(row.dataset.feed).toBe("1")
+      expect(row.querySelector(".srr-row-title")!.textContent).toBe("title 3")
+      // A feed the resident state does not list reads as deleted (data.feedTitle).
+      expect(row.querySelector(".srr-row-source")!.textContent).toBe("[DELETED]")
+   })
+
+   it("a ★ Saved row with no card yet is a skeleton until its lookup answers, then takes the card's flag", async () => {
+      seed(8, { saved: (id) => (id < 5 ? id + 1 : null), read: (id) => id === 6 })
+      await open(["~saved"])
+      await list.render()
+      nav.toggleSaved(6) // saved on this device after the view opened: no card anywhere
+      const held = server.hold(/GET \/api\/list\?lane=all&unread=0&at=6&limit=1&/)
+      const p = list.rerender()
+      await tick()
+      await tick()
+      const row = $row(6)
+      expect(row.classList.contains("srr-row-skeleton")).toBe(true)
+      expect(row.querySelector(".srr-row-title")!.textContent).toBe("")
+      held.release()
       await p
-      // No additional scrollTo from the per-fill / final re-assert — user wins.
+      expect(row.classList.contains("srr-row-skeleton")).toBe(false)
+      expect(row.querySelector(".srr-row-title")!.textContent).toBe("title 6")
+      expect(row.dataset.feed).toBe("1")
+      expect(row.classList.contains("srr-row-unread")).toBe(false) // the card's effective flag: read
+   })
+
+   it("a ★ Saved card lookup that failed is asked again on the next refresh", async () => {
+      // srr never left a skeleton for good. The listRows effect runs refresh() on
+      // every state, page and mark, so a lookup that failed is retried there.
+      seed(8, { saved: (id) => (id < 5 ? id + 1 : null) })
+      await open(["~saved"])
+      await list.render()
+      nav.toggleSaved(6) // saved on this device after the view opened: no card anywhere
+      server.failNext(/limit=1/, { status: 500, body: '{"error":"internal"}' })
+      await list.rerender()
+      expect($row(6).classList.contains("srr-row-skeleton")).toBe(true) // its lookup failed
+      list.refresh()
+      await vi.waitFor(() => expect($row(6).classList.contains("srr-row-skeleton")).toBe(false))
+      expect($row(6).querySelector(".srr-row-title")!.textContent).toBe("title 6")
+   })
+
+   it("a user scroll gesture before the land-once commit keeps the user's position", async () => {
+      seed(10)
+      await open([], { cursor: 5 }) // mid-lane + anchorNow=false → the deferred land-once
+      const scrollSpy = window.scrollTo as unknown as ReturnType<typeof vi.fn>
+      await list.render()
+      const afterPaint = scrollSpy.mock.calls.length // the top-of-list hold during load
+      document.dispatchEvent(new Event("wheel")) // the user takes over scrolling
+      await drainFrames()
+      // No centring scroll from the commit — the user wins.
       expect(scrollSpy.mock.calls.length).toBe(afterPaint)
-      defaultLoadMeta()
+      expect(container.classList.contains("srr-list-anchoring")).toBe(false) // it still committed
    })
 
    it("suppresses the deferred land-once scroll once the reader is showing over the list", async () => {
@@ -544,393 +494,347 @@ describe("list", () => {
       // gated on document.fonts.ready). The list and the reader SHARE the window
       // scroll, so if a row is opened (app.ts showReader → el.listView.hidden) before
       // that deferred commit fires, the commit would yank the now-showing article
-      // view off its top — the reported "article view isn't scrolled up" bug. Take
-      // deterministic control of the rAF queue so we can open the reader between the
-      // arm and the commit (jsdom's real rAF is timer-based).
-      setIndex(10)
-      nav._setAnchor(5) // anchoredMid + default anchorNow=false → deferred land-once
-      const rafCbs: FrameRequestCallback[] = []
-      vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => rafCbs.push(cb))
-      vi.stubGlobal("cancelAnimationFrame", () => {})
-      // Run the armed convergence to its single commit: first flush the microtask
-      // that fontsReady.then queues the initial tick, then drain the rAF queue (each
-      // unsettled tick reschedules by pushing another).
-      const drain = async (): Promise<void> => {
-         for (let i = 0; i < 6; i++) await Promise.resolve()
-         while (rafCbs.length) rafCbs.shift()!(0)
-      }
+      // view off its top. Take deterministic control of the rAF queue so we can
+      // open the reader between the arm and the commit (jsdom's real rAF is
+      // timer-based).
+      seed(10)
+      await open([], { cursor: 5 })
       const scrollSpy = window.scrollTo as unknown as ReturnType<typeof vi.fn>
       try {
          // Control: with the list the visible surface, the land-once DOES scroll.
          await list.render()
          const beforeVisible = scrollSpy.mock.calls.length
-         await drain()
+         await drainFrames()
          expect(scrollSpy.mock.calls.length).toBeGreaterThan(beforeVisible)
 
          // Regression: re-arm, then open the reader (hide the list) before the commit.
          await list.render()
          const beforeHidden = scrollSpy.mock.calls.length
          container.hidden = true // el.listView.hidden — the reader owns the window now
-         await drain()
+         await drainFrames()
          expect(scrollSpy.mock.calls.length).toBe(beforeHidden)
       } finally {
-         vi.unstubAllGlobals()
          container.hidden = false
       }
    })
 
    it("an immediate anchor follows its row as the rows above it settle to their real heights", async () => {
       // The immediate anchor (returning from the reader, and a split view's cold
-      // build beside a deep-linked article) centres its row during the fill. With
+      // build beside a deep-linked article) centres its row at mount. With
       // content-visibility:auto, an off-screen row reports the size the browser
       // last REMEMBERED until the next frame, so that centring can be measured on
       // rows that turn out hundreds of pixels taller a frame later — the deep-linked
       // row then sat off the bottom of the split pane. The settle loop must follow
       // the row until its position holds. Rows here "grow" after the first frame:
-      // the seed measures at 100px during the fill and at 1200px from then on.
-      setIndex(10)
-      nav._setAnchor(5) // anchoredMid + anchorNow → the immediate path
-      const rafCbs: FrameRequestCallback[] = []
-      vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => rafCbs.push(cb))
-      vi.stubGlobal("cancelAnimationFrame", () => {})
-      let frames = 0
-      const drain = async (): Promise<void> => {
+      // the seed measures at 100px at mount and at 1200px from then on.
+      seed(10)
+      await open([], { cursor: 5 }) // mid-lane + anchorNow → the immediate path
+      let ran = 0 // frames run so far
+      const drainCounted = async (): Promise<void> => {
          for (let i = 0; i < 6; i++) await Promise.resolve()
-         while (rafCbs.length) {
-            frames++
-            rafCbs.shift()!(0)
+         while (frames.length) {
+            ran++
+            frames.shift()!(0)
          }
       }
-      const rect = (top: number, bottom: number) =>
-         ({
-            top,
-            bottom,
-            height: bottom - top,
-            left: 0,
-            right: 0,
-            width: 0,
-            x: 0,
-            y: top,
-            toJSON: () => ({}),
-         }) as DOMRect
       const real = HTMLElement.prototype.getBoundingClientRect
       HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) {
          if (this.dataset.chron !== "5") return real.call(this)
-         return frames ? rect(1200, 1250) : rect(100, 150)
+         return ran ? rect(1200, 1250) : rect(100, 150)
       }
       const scrollSpy = window.scrollTo as unknown as ReturnType<typeof vi.fn>
       try {
          await list.render(true)
-         // During the fill it centred on the stale measurement (clamped to the top).
+         // At mount it centred on the stale measurement (clamped to the top).
          expect(scrollSpy).toHaveBeenLastCalledWith(0, 0)
-         await drain()
+         await drainCounted()
          // …and followed the row once it settled: 1200 + 50/2 − innerHeight/2.
          expect(scrollSpy).toHaveBeenLastCalledWith(0, 1225 - window.innerHeight / 2)
          // A user scroll during the settle wins over the follow.
          await list.render(true)
-         frames = 0
+         ran = 0
          const n = scrollSpy.mock.calls.length
          document.dispatchEvent(new Event("wheel"))
-         await drain()
+         await drainCounted()
          expect(scrollSpy.mock.calls.length).toBe(n)
       } finally {
          HTMLElement.prototype.getBoundingClientRect = real
-         vi.unstubAllGlobals()
       }
    })
 
    it("a split pane's cold immediate build stays unpainted until its settle commits", async () => {
       // Reloading a `#pos` link at desktop width builds the pane cold on the
       // immediate path, which scrolls onto still-settling rows and follows the seed
-      // frame by frame. Painted, each of those scrolls is a flicker (on the prod
-      // store the highlighted row swept ~1700px out of the pane and back). The pane
-      // is veiled until the settle commits, and only in split — the narrow reader
+      // frame by frame. Painted, each of those scrolls is a flicker. The pane is
+      // veiled until the settle commits, and only in split — the narrow reader
       // return keeps painting.
-      setIndex(10)
-      nav._setAnchor(5)
-      const rafCbs: FrameRequestCallback[] = []
-      vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => rafCbs.push(cb))
-      vi.stubGlobal("cancelAnimationFrame", () => {})
+      seed(10)
+      await open([], { cursor: 5 })
       vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
-      const drain = async (): Promise<void> => {
-         for (let i = 0; i < 6; i++) await Promise.resolve()
-         while (rafCbs.length) rafCbs.shift()!(0)
-      }
       const veiled = (): boolean => container.classList.contains("srr-list-settling")
-      try {
-         await list.render(true) // narrow: never veiled
-         expect(veiled()).toBe(false)
-         await drain()
+      await list.render(true) // narrow: never veiled
+      expect(veiled()).toBe(false)
+      await drainFrames()
 
-         model.split.set(true)
-         await list.render(true)
-         expect(veiled()).toBe(true) // mounted, positioned, not painted
-         await drain()
-         expect(veiled()).toBe(false) // settled → shown once, on its row
+      model.split.set(true)
+      await list.render(true)
+      expect(veiled()).toBe(true) // mounted, positioned, not painted
+      await drainFrames()
+      expect(veiled()).toBe(false) // settled → shown once, on its row
 
-         // A settle that never commits (here: no frame ever runs) still lifts it.
-         await list.render(true)
-         expect(veiled()).toBe(true)
-         vi.advanceTimersByTime(2000)
-         expect(veiled()).toBe(false)
-         rafCbs.length = 0
-      } finally {
-         model.split.set(false)
-         vi.useRealTimers()
-         vi.unstubAllGlobals()
-      }
+      // A settle that never commits (here: no frame ever runs) still lifts it.
+      await list.render(true)
+      expect(veiled()).toBe(true)
+      vi.advanceTimersByTime(2000)
+      expect(veiled()).toBe(false)
+      frames.length = 0
    })
 
    it("an anchored build is marked anchoring until its settle commits, and only an anchored one", async () => {
       // A filled list is not yet a LANDED one: land-once scrolls a single time
       // after fonts.ready and the settle frames, and the immediate anchor follows
-      // its row over those same frames. Anything driving the page in between —
-      // the browser e2e's waitList, then a menu that the landing's scroll
-      // dismisses — needs a tell that the scroll is still to come, and the veil
-      // is not it (split-immediate only, and lifted by a timeout).
-      setIndex(10)
-      const rafCbs: FrameRequestCallback[] = []
-      vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => rafCbs.push(cb))
-      vi.stubGlobal("cancelAnimationFrame", () => {})
-      const drain = async (): Promise<void> => {
-         for (let i = 0; i < 6; i++) await Promise.resolve()
-         while (rafCbs.length) rafCbs.shift()!(0)
-      }
+      // its row over those same frames. Anything driving the page in between
+      // needs a tell that the scroll is still to come, and the veil is not it
+      // (split-immediate only, and lifted by a timeout).
+      seed(10)
+      await open()
       const anchoring = (): boolean => container.classList.contains("srr-list-anchoring")
-      try {
-         // The newest-default anchor has nothing to land: never marked.
-         await list.render()
-         expect(anchoring()).toBe(false)
-         await drain()
+      // A seed at the very top of its lane has nothing to land: never marked.
+      point(9)
+      await list.render()
+      expect(anchoring()).toBe(false)
+      await drainFrames()
 
-         nav._setAnchor(5)
-         await list.render() // land-once: filled, scroll still to come
-         expect(container.querySelector(".srr-row-skeleton")).toBeNull()
-         expect(anchoring()).toBe(true)
-         await drain()
-         expect(anchoring()).toBe(false) // committed: landed, observer live
+      point(5)
+      await list.render() // land-once: painted, scroll still to come
+      expect(container.querySelector(".srr-row-skeleton")).toBeNull()
+      expect(anchoring()).toBe(true)
+      await drainFrames()
+      expect(anchoring()).toBe(false) // committed: landed, observer live
 
-         await list.render(true) // the immediate anchor's follow loop
-         expect(anchoring()).toBe(true)
-         await drain()
-         expect(anchoring()).toBe(false)
+      await list.render(true) // the immediate anchor's follow loop
+      expect(anchoring()).toBe(true)
+      await drainFrames()
+      expect(anchoring()).toBe(false)
 
-         // A build superseded mid-settle never commits; the next build owns the mark.
-         await list.render()
-         expect(anchoring()).toBe(true)
-         rafCbs.length = 0
-         nav._setAnchor(-1)
-         await list.render()
-         expect(anchoring()).toBe(false)
-      } finally {
-         vi.unstubAllGlobals()
-      }
+      // A build superseded mid-settle never commits; the next build owns the mark.
+      await list.render()
+      expect(anchoring()).toBe(true)
+      frames.length = 0
+      point(9)
+      await list.render()
+      expect(anchoring()).toBe(false)
    })
 
-   it("propagates a fill failure so the app can surface it (no silent permanent skeleton)", async () => {
-      setIndex(3)
-      data.loadMeta.mockImplementation(async (chron: number) => {
-         if (chron === 2) throw new Error("meta fetch failed")
-         const a = data._arts.get(chron)!
-         return { f: a.f, w: a.p || a.a, t: a.t }
+   it("propagates a failed entry page so the app can surface it", async () => {
+      seed(3)
+      await open()
+      server.failNext(/GET \/api\/list/, {
+         status: 500,
+         body: '{"error":"internal"}',
       })
-      await expect(list.render()).rejects.toThrow("meta fetch failed")
-      defaultLoadMeta()
+      await expect(list.render()).rejects.toMatchObject({ status: 500 }) // the transport's ApiError
    })
 
    // ── Scroll-paging error sink (reportPageError → onError) ─────────────────────
    // setup()'s 4th arg surfaces paging failures from the fire-and-forget
    // IntersectionObserver paths (loadMore/loadNewer hand their promise back to the
    // caller instead). jsdom has no IO, so stub one, capture its callback, and fire a
-   // top-sentinel intersection whose fetchNewer 404s.
-   it("surfaces a paging fetch error through onError", async () => {
-      let ioCb: ((entries: { isIntersecting: boolean; target: Element }[]) => void) | null = null
-      class FakeIO {
-         constructor(cb: (entries: { isIntersecting: boolean; target: Element }[]) => void) {
-            ioCb = cb
+   // top-sentinel intersection whose page request fails.
+   describe("paging errors", () => {
+      let ioCb: ((entries: { isIntersecting: boolean; target: Element }[]) => void) | null
+      beforeEach(() => {
+         ioCb = null
+         class FakeIO {
+            constructor(cb: (entries: { isIntersecting: boolean; target: Element }[]) => void) {
+               ioCb = cb
+            }
+            observe(): void {}
+            unobserve(): void {}
+            disconnect(): void {}
          }
-         observe(): void {}
-         unobserve(): void {}
-         disconnect(): void {}
-      }
-      vi.stubGlobal("IntersectionObserver", FakeIO)
-      const onErr = vi.fn()
-      try {
-         list.setup(container, (c) => opened.push(c), undefined, onErr)
-         setIndex(100)
-         nav._setAnchor(50) // mid-anchored + anchorNow → observe() runs synchronously, top not exhausted
-         await list.render(true)
-         const topSentinel = container.querySelector(".srr-list-sentinel")!
-         // The next newer-batch fill 404s.
-         data.loadMeta.mockRejectedValueOnce(new Error("meta pack 404"))
-         ioCb!([{ isIntersecting: true, target: topSentinel }])
-         await new Promise((r) => setTimeout(r, 0)) // let fetchNewer reject and reach the sink
-         expect(onErr).toHaveBeenCalledTimes(1)
-         expect(onErr.mock.calls[0][0]).toBeInstanceOf(Error)
-      } finally {
-         vi.unstubAllGlobals()
-         defaultLoadMeta()
-      }
-   })
+         vi.stubGlobal("IntersectionObserver", FakeIO)
+      })
 
-   it("a superseded paging error stays silent", async () => {
-      let ioCb: ((entries: { isIntersecting: boolean; target: Element }[]) => void) | null = null
-      class FakeIO {
-         constructor(cb: (entries: { isIntersecting: boolean; target: Element }[]) => void) {
-            ioCb = cb
-         }
-         observe(): void {}
-         unobserve(): void {}
-         disconnect(): void {}
+      // 250 unread articles: the entry page (at=first_unread, the oldest) holds
+      // ids 0..99, so painting up from 50 reaches the window's top edge at 99,
+      // and the next batch above needs an after=99 page.
+      async function toTheEdge(onErr: (e: unknown) => void): Promise<Element> {
+         list.setup(container, (id) => opened.push(id), undefined, onErr)
+         seed(250)
+         await open([], { cursor: 50 })
+         await list.render(true) // mid-lane + anchorNow → observe() runs at once
+         await list.loadNewer() // paints 81..99, the last of what the window holds
+         expect($ids()[0]).toBe(99)
+         return container.querySelector(".srr-list-sentinel")!
       }
-      vi.stubGlobal("IntersectionObserver", FakeIO)
-      const onErr = vi.fn()
-      try {
-         list.setup(container, (c) => opened.push(c), undefined, onErr)
-         setIndex(100)
-         nav._setAnchor(50)
-         await list.render(true)
-         const topSentinel = container.querySelector(".srr-list-sentinel")!
-         // Gate the newer-batch loadMeta so fetchNewer stays in flight while a fresh
-         // render bumps the freshness token out from under it.
-         let release: (() => void) | null = null
-         const gate = new Promise<void>((r) => (release = () => r()))
-         data.loadMeta.mockImplementationOnce(async () => {
-            await gate
-            throw new Error("late 404")
+
+      it("surfaces a paging request's failure through onError", async () => {
+         const onErr = vi.fn()
+         const topSentinel = await toTheEdge(onErr)
+         server.failNext(/after=99/, {
+            status: 500,
+            body: '{"error":"internal"}',
          })
          ioCb!([{ isIntersecting: true, target: topSentinel }])
-         await new Promise((r) => setTimeout(r, 0)) // fetchNewer dispatched, now awaiting the gate
+         await tick()
+         await tick()
+         expect(onErr).toHaveBeenCalledTimes(1)
+         expect(onErr.mock.calls[0][0]).toBeInstanceOf(Error)
+      })
 
+      it("a superseded paging error stays silent", async () => {
+         const onErr = vi.fn()
+         const topSentinel = await toTheEdge(onErr)
+         // Hold the page, then fail it: it stays in flight while a fresh render
+         // bumps the freshness token out from under it.
+         server.failNext(/after=99/, {
+            status: 500,
+            body: '{"error":"internal"}',
+         })
+         const held = server.hold(/after=99/)
+         ioCb!([{ isIntersecting: true, target: topSentinel }])
+         await tick() // fetchNewer dispatched, now awaiting the page
          await list.render() // supersede: a fresh token retires the in-flight page
-         release!() // the now-stale fetch finally rejects
-         await new Promise((r) => setTimeout(r, 0))
+         held.release() // the now-stale page finally fails
+         await tick()
+         await tick()
          // reportPageError's my===tok guard drops the superseded failure — no popup.
          expect(onErr).not.toHaveBeenCalled()
-      } finally {
-         vi.unstubAllGlobals()
-         defaultLoadMeta()
-      }
+      })
    })
 
-   it("search render: fills rows via loadMeta, selects newest, shows terminus", async () => {
-      // renderSearch uses the skeleton→loadMeta fill pattern. After awaiting render()
-      // all rows are filled (no skeletons). The newest hit becomes the current article.
-      nav.filter.search = true
-      data._arts.clear()
-      data._arts.set(9, art({ f: 1, a: 1700000009, t: "alpha nine" }))
-      data._arts.set(5, art({ f: 1, a: 1700000005, t: "alpha five" }))
-      data._arts.set(1, art({ f: 1, a: 1700000001, t: "alpha one" }))
-      data.db.total_art = 10
-
+   it("a search renders the response's matches in rank order, selects the best one, and caps both ends", async () => {
+      // The fake orders matches newest first (it cannot rank by BM25), so the
+      // display order asserted here is simply the server's order (D31).
+      server.feed(1)
+      server.commit([
+         { f: 1, w: 1, t: "alpha one" },
+         { f: 1, w: 2, t: "zzz" },
+         { f: 1, w: 5, t: "alpha five" },
+         { f: 1, w: 9, t: "alpha nine" },
+      ])
+      await open(["q:alpha"])
       await list.render()
-      const rows = $rows()
-      expect(rows.map((r) => r.querySelector(".srr-row-title")!.textContent)).toEqual([
+      expect($rows().map((r) => r.querySelector(".srr-row-title")!.textContent)).toEqual([
          "alpha nine",
          "alpha five",
          "alpha one",
       ])
-      // Rows are filled by loadMeta — no skeletons remain after await.
-      expect(rows.some((r) => r.classList.contains("srr-row-skeleton"))).toBe(false)
-      // Newest hit selected as the reader position.
-      expect(rows.find((r) => r.classList.contains("srr-row-current"))?.dataset.chron).toBe("9")
-      expect(nav.select).toHaveBeenCalledWith(9, 1)
-      // Hit set exhausted → terminus shown.
-      expect(container.querySelector(".srr-wire-end")).not.toBeNull()
-   })
-
-   it("relabelDividers skips skeleton rows (no data-ts)", () => {
-      // Build a rows container by hand: one filled row, one skeleton.
-      const rows = document.createElement("div")
-      rows.className = "srr-list-rows"
-      const filled = list.rowEl(5, { f: 1, w: 1700000000, t: "a" }, {})
-      const skel = list.rowEl(4, null, {})
-      rows.append(filled, skel)
-      document.querySelector(".srr-list")!.replaceChildren(rows)
-      list.__setRowsForTest(rows)
-      list.__relabelDividersForTest()
-      // Exactly one divider — for the filled row; the skeleton contributes none.
-      expect(rows.querySelectorAll(".srr-day-divider").length).toBe(1)
-   })
-
-   it("builds a skeleton row when no card is given, then fills it", () => {
-      const row = list.rowEl(3, null, {})
-      expect(row.classList.contains("srr-row-skeleton")).toBe(true)
-      expect(row.dataset.chron).toBe("3")
-      expect(row.getAttribute("href")).toContain("#3")
-      // No content yet, and no data-ts (dividers must skip it).
-      expect(row.querySelector(".srr-row-title")!.textContent).toBe("")
-      expect(row.dataset.ts).toBeUndefined()
-
-      list.fillRow(row, { f: 1, w: 1700000003, t: "title 3" }, {})
-      expect(row.classList.contains("srr-row-skeleton")).toBe(false)
-      expect(row.dataset.ts).toBe("1700000003")
-      expect(row.dataset.feed).toBe("1")
-      expect(row.querySelector(".srr-row-title")!.textContent).toBe("title 3")
-      expect(row.querySelector(".srr-row-source")!.textContent).toBe("Feed1")
+      expect($current()).toEqual([3]) // the best match is the cursor (its id is 3)
+      expect(nav.currentChron()).toBe(3)
+      // Rank order is not time order: the termini say so (plan 5g, 5g-e).
+      expect($top()!.textContent).toBe("BEST MATCH")
+      expect($end()!.textContent).toBe("END OF RESULTS")
    })
 
    it("steps the keyboard cursor across a day boundary, skipping the divider", async () => {
-      setIndex(6)
-      nav._setAnchor(3) // start on chron 3 (a D1 row); chron 4 is D2, across a divider
+      seed(6)
+      await open([], { cursor: 3 }) // start on 3 (a D1 row); 4 is D2, across a divider
       await list.render()
       expect(await list.moveSelection("newer")).toBe(4)
    })
 
-   it("marks rows unread strictly after the feed's seen high-water", async () => {
-      setIndex(5)
-      nav._setSeen({ "feed:1": 2 }) // 0,1,2 read · 3,4 unread
+   it("a row's read weight is its card's effective flag", async () => {
+      seed(5, { read: (id) => id <= 2 }) // 0,1,2 read · 3,4 unread
+      await open()
       await list.render()
-      const unread = (chron: number) =>
-         $rows()
-            .find((a) => Number(a.dataset.chron) === chron)!
-            .classList.contains("srr-row-unread")
-      expect(unread(4)).toBe(true)
-      expect(unread(3)).toBe(true)
-      expect(unread(2)).toBe(false)
-      expect(unread(0)).toBe(false)
-   })
-
-   it("a never-seen feed renders every row unread", async () => {
-      setIndex(3)
-      await list.render()
-      expect($rows().every((a) => a.classList.contains("srr-row-unread"))).toBe(true)
+      expect($unread()).toEqual([4, 3])
    })
 
    it("opens an article (and intercepts the row click) on tap", async () => {
-      setIndex(4)
+      seed(4)
+      await open()
       await list.render()
-      const row = $rows().find((a) => Number(a.dataset.chron) === 2)!
       const ev = new MouseEvent("click", { bubbles: true, cancelable: true })
-      row.dispatchEvent(ev)
+      $row(2).dispatchEvent(ev)
       expect(opened).toEqual([2])
       expect(ev.defaultPrevented).toBe(true)
    })
 
-   it("pages older batches on loadMore, then exhausts", async () => {
-      setIndex(65) // BATCH=30 → 30, 60, 65
+   // Everything read and Show-read on: the view lands on its newest card (no
+   // unread to start from), which is the top of the lane — the list opens there.
+   it("pages older batches on loadMore from what the window holds, then exhausts", async () => {
+      seed(65, { read: () => true }) // BATCH=30 → 30, 60, 65
+      await open()
       await list.render()
       expect($rows().length).toBe(30)
-      expect($chrons()[0]).toBe(64)
+      expect($ids()[0]).toBe(64)
       await list.loadMore()
       expect($rows().length).toBe(60)
       await list.loadMore()
       expect($rows().length).toBe(65)
-      expect($chrons()[64]).toBe(0)
+      expect($ids()[64]).toBe(0)
       // Exhausted: further loads are no-ops.
       await list.loadMore()
       expect($rows().length).toBe(65)
+      // All 65 were in the entry page: painting them cost no further request.
+      expect(apiCalls().filter((c) => c.startsWith("GET /api/list"))).toHaveLength(1)
    })
 
-   const $end = () => container.querySelector(".srr-wire-end")
+   it("pages the window past what it holds with one before= page, then paints from it", async () => {
+      // 250 read articles: the entry page (at=first_unread → newest) holds
+      // 249..150 and says more lie below. Painting reaches 150 without a
+      // request; the next batch needs before=150, which brings 149..50.
+      seed(250, { read: () => true })
+      await open()
+      await list.render()
+      for (let i = 0; i < 3; i++) await list.loadMore()
+      expect($ids()[$ids().length - 1]).toBe(150)
+      expect(apiCalls().filter((c) => c.includes("before="))).toEqual([])
+      await list.loadMore()
+      expect($ids()[$ids().length - 1]).toBe(120)
+      expect(apiCalls().filter((c) => c.includes("before="))).toEqual([
+         `GET /api/list?lane=all&unread=0&before=150&i=${server.instance}`,
+      ])
+      // The page brought 100 cards; the next three batches come from them alone.
+      await list.loadMore()
+      await list.loadMore()
+      await list.loadMore()
+      expect($ids()[$ids().length - 1]).toBe(50)
+      expect(apiCalls().filter((c) => c.includes("before="))).toHaveLength(1)
+   })
+
+   it("a page that brings nothing past the edge is not the end: the next batch asks again", async () => {
+      // A page answered before a newer one (design 5b-b) can prove nothing new;
+      // the list must not take it for the lane's end and cap the rows.
+      seed(250, { read: () => true })
+      await open()
+      await list.render()
+      for (let i = 0; i < 3; i++) await list.loadMore() // painted down to 150, the window's edge
+      server.failNext(/before=150/, {
+         status: 200,
+         body: JSON.stringify({ gen: server.gen, rgen: server.rgen, cards: [], more_older: true, more_newer: true }),
+      })
+      await list.loadMore()
+      expect($ids()[$ids().length - 1]).toBe(150)
+      expect($end()).toBeNull() // no OLDEST: the edge is still open
+      await list.loadMore() // asks again, and this page brings 149..
+      expect($ids()[$ids().length - 1]).toBe(120)
+   })
+
+   it("a row trimmed off the top comes back from the window, never from the server", async () => {
+      seed(250, { read: () => true })
+      await open()
+      await list.render() // 249..220
+      for (let i = 0; i < 4; i++) await list.loadMore() // 130 rows: past the 90-row jsdom budget
+      const top = $ids()[0]
+      expect(top).toBeLessThan(249) // the DOM window recycled its far end
+      expect($top()).toBeNull() // and a trimmed edge is re-pageable, not an end
+      const calls = apiCalls().length
+      await list.loadNewer()
+      expect($ids()[0]).toBeGreaterThan(top) // re-materialized above…
+      expect(apiCalls().length).toBe(calls) // …from resident cards
+   })
 
    it("caps the oldest end with the end-of-wire terminus once exhausted, not before", async () => {
-      setIndex(65)
+      seed(65, { read: () => true })
+      await open()
       await list.render()
-      expect($end()).toBeNull() // first batch loaded, more below
+      expect($end()).toBeNull() // first batch painted, more below
       await list.loadMore()
       expect($end()).toBeNull()
-      await list.loadMore() // reaches chron 0 → exhausted downward
+      await list.loadMore() // reaches id 0 → the window says the lane ends here
       expect($end()).not.toBeNull()
       expect($end()!.querySelector(".srr-wire-end-rule")!.textContent).toBe("OLDEST")
       // Idempotent — a further no-op load doesn't add a second.
@@ -939,21 +843,20 @@ describe("list", () => {
    })
 
    it("shows the terminus at render when the whole view fits one batch", async () => {
-      setIndex(4)
+      seed(4)
+      await open()
       await list.render()
       expect($end()).not.toBeNull()
    })
 
-   const $top = () => container.querySelector(".srr-wire-top")
-
    it("caps the newest end with the LATEST terminus once exhausted upward, not before", async () => {
-      setIndex(65)
-      nav._setAnchor(2) // open mid-feed: newer articles exist above
+      seed(65)
+      await open([], { cursor: 2 }) // mid-lane: newer articles exist above
       await list.render()
-      expect($top()).toBeNull() // the newer batch above isn't exhausted yet
+      expect($top()).toBeNull() // the batch above isn't the lane's top yet
       await list.loadNewer()
       expect($top()).toBeNull()
-      await list.loadNewer() // pages up to chron 64 → exhausted upward
+      await list.loadNewer() // pages up to 64 → the top of the lane
       expect($top()).not.toBeNull()
       expect($top()!.querySelector(".srr-wire-end-rule")!.textContent).toBe("LATEST")
       // Idempotent — a further no-op load doesn't add a second.
@@ -962,47 +865,39 @@ describe("list", () => {
    })
 
    it("shows the LATEST terminus at render when opened at the newest", async () => {
-      setIndex(4) // default anchor -1 → opens at the newest end
+      seed(4, { read: () => true }) // nothing unread → the view lands on its newest
+      await open()
       await list.render()
       expect($top()).not.toBeNull()
    })
 
-   it("only includes feeds in the active filter", async () => {
-      setIndex(6, (c) => (c % 2 === 0 ? 1 : 2)) // even=feed1, odd=feed2
-      nav.filter.active = true
-      nav.filter.feeds = new Map([[1, 0]])
+   it("only includes the lane's articles", async () => {
+      seed(6, { feed: (id) => (id % 2 === 0 ? 1 : 2) }) // even=feed1, odd=feed2
+      await open(["1"])
       await list.render()
-      expect($chrons()).toEqual([4, 2, 0])
+      expect($ids()).toEqual([4, 2, 0])
    })
 
    it("shows an empty state for an empty store", async () => {
-      setIndex(0)
+      server.feed(1)
+      await open()
       await list.render()
       expect(container.querySelector(".srr-list-empty")).not.toBeNull()
       expect($rows().length).toBe(0)
    })
 
-   it("shows an empty state when the filter matches nothing", async () => {
-      setIndex(4, () => 1)
-      nav.filter.active = true
-      nav.filter.feeds = new Map([[99, 0]]) // no articles in feed 99
+   it("names the lane's feed (not its raw id) when the lane holds nothing", async () => {
+      seed(4)
+      server.feed(99) // a known feed with no articles: its lane stays scoped to it
+      await open(["99"])
       await list.render()
-      expect(container.querySelector(".srr-list-empty")).not.toBeNull()
-   })
-
-   it("names the filtered feed (not its raw id) in the no-articles message", async () => {
-      setIndex(4, () => 1)
-      nav.filter.active = true
-      nav.filter.feeds = new Map([[99, 0]]) // an empty single-feed filter
-      nav.getCurrentFilterKey.mockReturnValueOnce("99") // single untagged-feed filter: key is the id
-      await list.render()
-      const empty = container.querySelector(".srr-list-empty")
-      expect(empty!.querySelector(".srr-empty-em")!.textContent).toBe("Feed99")
-      expect(empty!.querySelector(".srr-empty-msg")!.textContent).toBe("Nothing in Feed99 yet.")
+      const empty = container.querySelector(".srr-list-empty")!
+      expect(empty.querySelector(".srr-empty-em")!.textContent).toBe("Feed 99")
+      expect(empty.querySelector(".srr-empty-msg")!.textContent).toBe("Nothing in Feed 99 yet.")
    })
 
    // RDR8 — term highlighting. The match runs through search.ts's own fold (the
-   // real module: a highlight computed on a different fold than the hit would
+   // real module: a highlight computed on a different fold than the match would
    // disagree with the row it is drawn on), and the marks are built as elements,
    // never from an HTML string — a title is untrusted feed content.
    describe("search term highlighting (<mark>)", () => {
@@ -1010,10 +905,9 @@ describe("list", () => {
       const marks = () => [...titleEl().querySelectorAll("mark")].map((m) => m.textContent)
 
       async function renderTitle(title: string, query: string) {
-         data._arts.clear()
-         data._arts.set(0, art({ f: 1, a: 0, t: title }))
-         data.db.total_art = 1
-         nav._setSearch(query)
+         server.feed(1)
+         server.commit([{ f: 1, w: 0, t: title }])
+         await open(["q:" + query])
          await list.render()
       }
 
@@ -1034,7 +928,7 @@ describe("list", () => {
       })
 
       it("maps a fold-only match back onto the RAW characters (accents, case)", async () => {
-         // The hit matched on the folded title ("cafe cerrado"); the mark has to
+         // The match was on the folded title ("cafe cerrado"); the mark has to
          // land on the accented source text, not on folded offsets.
          await renderTitle("Café Cerrado", "cafe")
          expect(marks()).toEqual(["Café"])
@@ -1042,9 +936,8 @@ describe("list", () => {
       })
 
       it("does not mark anything outside search mode", async () => {
-         data._arts.clear()
-         data._arts.set(0, art({ f: 1, a: 0, t: "Climate talks" }))
-         data.db.total_art = 1
+         seed(1, { title: () => "Climate talks" })
+         await open()
          await list.render()
          expect(marks()).toEqual([])
          expect(titleEl().textContent).toBe("Climate talks")
@@ -1060,19 +953,16 @@ describe("list", () => {
          expect([...titleEl().querySelectorAll("*")].map((e) => e.tagName)).toEqual(["MARK"])
       })
 
-      it("marks nothing when the query matches no word of the title", async () => {
-         await renderTitle("Climate talks", "zzz")
-         expect(marks()).toEqual([])
-         expect(titleEl().textContent).toBe("Climate talks")
+      it("marks a word start only: an occurrence inside a word takes no mark", async () => {
+         await renderTitle("Unclimatic climate", "climat")
+         expect(marks()).toEqual(["climat"])
+         expect(titleEl().textContent).toBe("Unclimatic climate")
       })
    })
 
-   it("search mode shows a 'no matching articles' state when the query has no hits", async () => {
-      setIndex(4, () => 1)
-      nav._setSearch("zzz")
-      // The first (and only) walk finds nothing → empty list. Once, so the
-      // default findLeft impl is restored for the following tests.
-      data.findLeft.mockResolvedValueOnce(-1)
+   it("search mode shows a 'no matching articles' state when the query has no matches", async () => {
+      seed(4)
+      await open(["q:zzz"])
       await list.render()
       const empty = container.querySelector(".srr-list-empty")
       expect(empty).not.toBeNull()
@@ -1083,42 +973,38 @@ describe("list", () => {
 
    it("shows the search prompt when the query is empty", async () => {
       // An empty search term is the invitational prompt, distinct from the "No
-      // titles match" state above (a non-empty query with no hits).
-      setIndex(4, () => 1)
-      nav._setSearch("") // search filter mode, empty term
-      data.findLeft.mockResolvedValueOnce(-1) // the hit-set walk finds nothing → empty state
+      // titles match" state above (a non-empty query with no matches).
+      seed(4)
+      await open(["q:"])
       await list.render()
       const empty = container.querySelector(".srr-list-empty")
       expect(empty).not.toBeNull()
       expect(empty!.querySelector(".srr-empty-eyebrow")!.textContent).toBe("Search")
       expect(empty!.querySelector(".srr-empty-msg")!.textContent).toBe("Find any article by its title.")
+      expect(apiCalls().filter((c) => c.includes("lane=search"))).toEqual([]) // nothing to ask
    })
 
    // RDR8 — a scoped query only ever looked inside one lane, so "no match" has to
    // say so; the pinned bar shows the words but never the scope.
    it("names the scope in both search empty states", async () => {
-      setIndex(4, () => 1)
-      nav._setSearch("zzz")
-      nav._setSearchScope("tech")
-      data.findLeft.mockResolvedValueOnce(-1)
+      seed(4)
+      server.feed(1, { tag: "tech" })
+      await open(["q:zzz", "tech"])
       await list.render()
       let empty = container.querySelector(".srr-list-empty")!
       expect(empty.textContent).toContain("No titles match")
       expect([...empty.querySelectorAll(".srr-empty-em")].map((e) => e.textContent)).toEqual(["“zzz”", "tech"])
 
-      nav._setSearch("") // the invitational prompt, still scoped
-      data.findLeft.mockResolvedValueOnce(-1)
+      nav.applyFilter(["q:", "tech"]) // the invitational prompt, still scoped
       await list.render()
       empty = container.querySelector(".srr-list-empty")!
       expect(empty.querySelector(".srr-empty-msg")!.textContent).toBe("Find an article in tech by its title.")
-      nav._setSearchScope("")
    })
 
-   it("shows an 'all caught up' state when unseen-only leaves nothing unread", async () => {
-      setIndex(4, () => 1)
-      nav.filter.active = true
-      nav.filter.feeds = new Map([[99, 0]]) // nothing matches → empty feed
-      nav._setUnreadOnly(true)
+   it("shows an 'all caught up' state when an unread-only view comes back empty", async () => {
+      seed(4)
+      server.feed(99) // a known feed with nothing in it
+      await open(["99"], { unread: true })
       await list.render()
       const empty = container.querySelector(".srr-list-empty")
       expect(empty).not.toBeNull()
@@ -1128,286 +1014,225 @@ describe("list", () => {
       expect(empty!.querySelector(".srr-empty-eyebrow")!.textContent).toBe("All caught up")
    })
 
-   it("names the filtered feed (not its raw id) in the caught-up message", async () => {
-      setIndex(4, () => 1)
-      nav.filter.active = true
-      nav.filter.feeds = new Map([[99, 0]]) // nothing matches → caught-up empty
-      nav._setUnreadOnly(true)
-      nav.getCurrentFilterKey.mockReturnValueOnce("99") // a single untagged-feed filter: key is the id
-      await list.render()
-      const empty = container.querySelector(".srr-list-empty")
-      // The emphasized name is the feed's title (filterLabel resolves the id), not "99".
-      expect(empty!.querySelector(".srr-empty-em")!.textContent).toBe("Feed99")
-      expect(empty!.querySelector(".srr-empty-msg")!.textContent).toBe("Nothing unread in Feed99.")
-   })
-
-   it("a watch lane with no hits names its rule instead of claiming all caught up", async () => {
-      setIndex(4, () => 1)
-      nav.filter.active = true
-      nav.filter.watch = true
-      nav.filter.feeds = new Map([[99, 0]]) // nothing matches
-      nav._setUnreadOnly(true)
-      nav.getCurrentFilterKey.mockReturnValueOnce("w:hot")
+   it("names the lane's feed (not its raw id) in the caught-up message", async () => {
+      seed(4, { read: () => true }) // feed 1 holds articles, every one read
+      await open(["1"], { unread: true })
       await list.render()
       const empty = container.querySelector(".srr-list-empty")!
-      expect(empty.querySelector(".srr-caughtup-check")).toBeNull()
-      expect(empty.querySelector(".srr-empty-eyebrow")!.textContent).toBe("Watch")
-      expect(empty.querySelector(".srr-empty-msg")!.textContent).toBe("No articles match w:hot yet.")
+      // The emphasized name is the feed's title (filterLabel resolves the id), not "1".
+      expect(empty.querySelector(".srr-empty-em")!.textContent).toBe("Feed 1")
+      expect(empty.querySelector(".srr-empty-msg")!.textContent).toBe("Nothing unread in Feed 1.")
    })
 
-   it("renders the 'not started' message for a never-opened feed (distinct from caught-up)", () => {
-      // The reader's not-started placeholder (a feed with unread you've never
-      // opened): its own directed line, NOT the "All caught up" reward — the feed
-      // HAS unread. The directive points at the armed Next button (reading starts
-      // in place — nav.switchFilter arms it), no detour through the list.
-      // Reachable only via emptyStateEl({notStarted}) (the reader path);
-      // the list surface itself shows the unread rows and never this state.
-      // No startFeed here (the probe-blip fallback): the lane label names it.
-      nav._setUnreadOnly(true)
-      nav.getCurrentFilterKey.mockReturnValueOnce("99")
-      const empty = emptyStateEl({ notStarted: true })
-      expect(empty.querySelector(".srr-empty-eyebrow")!.textContent).toBe("Not started")
-      expect(empty.querySelector(".srr-caughtup-check")).toBeNull() // not the reward state
-      expect(empty.querySelector(".srr-empty-msg")!.textContent).toBe("Tap Next to start reading.")
-      // The wire-head (dashed-rule flanked masthead-voice label) OPENS the
-      // station — masthead-first like the article that replaces it.
-      const head = empty.querySelector(".srr-empty-wirehead")!
-      expect(empty.firstElementChild).toBe(head)
-      expect(head.querySelector(".srr-empty-name")!.textContent).toBe("Feed99")
-   })
-
-   it("names the never-read feed itself (source-tinted) on the not-started placeholder", () => {
-      // A tag lane's label alone can't say WHICH member feed is the new one —
-      // startFeed (the feed of the oldest unread, threaded from nav.switchFilter)
-      // names it, tinted with its source color like every other feed identity.
-      nav._setUnreadOnly(true)
-      nav.getCurrentFilterKey.mockReturnValueOnce("news") // a tag lane
-      const empty = emptyStateEl({ notStarted: true, startFeed: 7 })
-      expect(empty.querySelector(".srr-empty-eyebrow")!.textContent).toBe("Not started")
-      expect(empty.querySelector(".srr-empty-msg")!.textContent).toBe("Tap Next to start reading.")
-      // The wire-head names the member feed (not the tag), source-tinted, as the
-      // station's opening line above the state + directive.
-      const head = empty.querySelector(".srr-empty-wirehead")!
-      expect(empty.firstElementChild).toBe(head)
-      const name = head.querySelector(".srr-empty-name") as HTMLElement
-      expect(name.textContent).toBe("Feed7") // the member feed, not the tag
-      expect(name.dataset.src).toBe(String(7 % 8)) // srcColorIndex — the feed's ramp color
-   })
-
-   it("shows 'Nothing saved' (not the caught-up reward) for an empty Saved view with unread-only on", () => {
-      // unread-only is a global flag orthogonal to the saved peek mode and
-      // defaults ON, so the reward branch must not shadow the saved empty state.
-      data.db.total_art = 4
-      nav.filter.saved = true
-      nav._setUnreadOnly(true)
-      const empty = emptyStateEl({})
-      expect(empty.querySelector(".srr-empty-eyebrow")!.textContent).toBe("Nothing saved")
-      expect(empty.querySelector(".srr-caughtup-check")).toBeNull() // not the reward state
-   })
-
-   it("refresh re-derives read/unread dots from the live seen map", async () => {
-      setIndex(4)
+   it("a w: lane with no unread hits reads caught up, like every ordered lane (RDR-22)", async () => {
+      server.rule("hot")
+      seed(4, { hits: () => ["hot"], read: () => true })
+      await open(["w:hot"], { unread: true })
       await list.render()
-      expect($rows().every((a) => a.classList.contains("srr-row-unread"))).toBe(true)
-      nav._setSeen({ "feed:1": 3 }) // now all read
+      const empty = container.querySelector(".srr-list-empty")!
+      expect(empty.querySelector(".srr-caughtup-check")).not.toBeNull()
+      expect(empty.querySelector(".srr-empty-eyebrow")!.textContent).toBe("All caught up")
+      expect(empty.querySelector(".srr-empty-msg")!.textContent).toBe("Nothing unread in hot.")
+   })
+
+   it("refresh greys a row read elsewhere and keeps it: the unread-only view is frozen (spec §5.2)", async () => {
+      seed(4)
+      await open([], { unread: true })
+      await list.render()
+      expect($unread()).toEqual([3, 2, 1, 0])
+      nav.markRead(2, true) // e.g. read in the reader
       list.refresh()
-      expect($rows().some((a) => a.classList.contains("srr-row-unread"))).toBe(false)
+      expect($ids()).toEqual([3, 2, 1, 0]) // still there…
+      expect($unread()).toEqual([3, 1, 0]) // …and greyed
    })
 
-   it("rerender rebuilds even when the filter key is unchanged", async () => {
-      setIndex(3)
+   it("rerender repaints the rows even when the membership key is unchanged", async () => {
+      seed(3)
+      await open()
       await list.render()
-      expect($chrons()).toEqual([2, 1, 0])
-      setIndex(5) // store grew (e.g. unseen-only flip changed membership)
+      const before = $rows()[0]
       await list.rerender()
-      expect($chrons()).toEqual([4, 3, 2, 1, 0])
+      expect($ids()).toEqual([2, 1, 0])
+      expect($rows()[0]).not.toBe(before) // new nodes, from the same view's cards
    })
 
-   it("show() re-anchors (no rebuild/walk) when the reader's article is a rendered row", async () => {
-      setIndex(3)
+   it("show() re-anchors (no rebuild, no request) when the reader's article is a rendered row", async () => {
+      seed(3)
+      await open()
       await list.render()
-      data.findLeft.mockClear()
-      data.findRight.mockClear()
-      nav._setPos(1) // the reader sat on a row that's already in the window
-      await list.show() // same filterKey + row present → reuse path, no walk
-      expect(data.findLeft).not.toHaveBeenCalled()
-      expect(data.findRight).not.toHaveBeenCalled()
+      const before = $rows()[0]
+      const calls = apiCalls().length
+      point(1) // the reader sat on a row that's already in the window
+      await list.show() // same membership + row present → reuse path
+      expect($rows()[0]).toBe(before)
+      expect(apiCalls().length).toBe(calls)
    })
 
    describe("followCursor", () => {
       it("re-derives the highlight and scrolls the cursor row when it is rendered", async () => {
-         setIndex(4)
+         seed(4)
+         await open()
          await list.render()
-         const chron = Number(document.querySelector<HTMLElement>("a.srr-row")!.dataset.chron)
-         nav._setPos(chron) // point the reader cursor at that rendered row
+         point(3) // point the reader cursor at a rendered row
          list.followCursor()
-         expect(document.querySelector(".srr-row-current")?.getAttribute("data-chron")).toBe(String(chron))
+         expect($current()).toEqual([3])
       })
 
-      it("is inert with no current article", () => {
-         // beforeEach leaves pos at -1: no current article, nothing to follow.
+      it("is inert with no current article", async () => {
+         // A fresh module graph: no cursor, nothing built.
          expect(() => list.followCursor()).not.toThrow()
       })
 
-      // …inert, but only while the window still fits the filter. A landing with
-      // NO cursor is still a landing: nav.switchFilter answers an unstarted lane
-      // with the armed "not started" placeholder at pos = -1, so a lane picked
-      // (or cycled to) from the READER surface arrived here with nothing to
-      // follow and returned — leaving the pane on the PREVIOUS lane's rows while
-      // the toolbar readout and the hash both named the new one. Below the
-      // breakpoint that staleness is invisible and self-correcting (display:none,
-      // rebuilt on return); the split pane never closes.
-      it("rebuilds for a new filter even with no cursor to follow", async () => {
-         setIndex(4)
+      // …inert, but only while the window still fits the lane. A lane change
+      // that leaves no cursor (an empty lane lands nowhere) is still a lane
+      // change, and under split the pane is on screen.
+      it("rebuilds for a new lane even with no cursor to follow", async () => {
+         seed(4)
+         await open()
          await list.render()
          const before = $rows()[0]
-         expect(before).toBeDefined()
-         nav._setPos(-1) // the placeholder landing: no cursor
-         list.invalidate() // …and the window no longer fits the filter
-         list.followCursor()
-         await Promise.resolve()
-         await Promise.resolve()
+         nav.select(-1, -1) // no cursor
+         list.invalidate() // …and the window no longer fits the lane
+         await list.followCursor()
          expect($rows()[0]).not.toBe(before)
       })
 
-      // The FAST path has to be observably fast: the two cases above pass just
-      // as happily if followCursor always rebuilt, which is what made them
-      // mutation-blind. A rebuild replaces the row elements, so identity is the
-      // discriminator.
+      // The FAST path has to be observably fast: a rebuild replaces the row
+      // elements, so identity is the discriminator.
       it("re-uses the built rows rather than rebuilding them", async () => {
-         setIndex(4)
+         seed(4)
+         await open()
          await list.render()
          const before = $rows()[0]
-         nav._setPos(Number(before.dataset.chron))
+         point(Number(before.dataset.chron))
          list.followCursor()
          expect($rows()[0]).toBe(before)
       })
 
       // …and the freshness gate is load-bearing: an invalidate() (a breakpoint
-      // crossing, a frontier move) means the window on screen was built for a
-      // filter that no longer applies, so the cursor must REBUILD it — taking
-      // the fast path there left the pane on a stale row set whose observer had
-      // just been torn down, with infinite scroll dead for good.
+      // crossing) means the window on screen was built for a layout that no
+      // longer applies, so the cursor must REBUILD it.
       it("rebuilds instead of scrolling when the window was invalidated", async () => {
-         setIndex(4)
+         seed(4)
+         await open()
          await list.render()
          const before = $rows()[0]
-         nav._setPos(Number(before.dataset.chron))
+         point(Number(before.dataset.chron))
          list.invalidate()
-         list.followCursor()
-         await Promise.resolve()
-         await Promise.resolve()
+         await list.followCursor()
          expect($rows()[0]).not.toBe(before)
       })
 
       it("joins a rebuild already in flight for the same cursor instead of starting a second", async () => {
-         setIndex(4)
+         seed(4)
+         await open([], { cursor: 2 })
          await list.render()
-         nav._setAnchor(2)
-         nav.listAnchor.mockClear()
          const build = list.rerender() // the listSurface effect's rebuild…
-         list.followCursor() // …and, in the same flush, listRows' follow
-         expect(nav.listAnchor).toHaveBeenCalledTimes(1)
+         expect(list.followCursor()).toBeNull() // …and, in the same flush, listRows' follow
          await build
       })
    })
 
-   // The listSurface effect's entry point (state-store P5). A built window is FOR
-   // one membership — the store, the filter, and under unread-only the frontier
-   // epoch its raised bounds came from.
+   // The listSurface effect's entry point. A built window is FOR one view: the
+   // instance, the lane tokens, Show-read and the lane-entry epoch (design §7.2).
    describe("reconcile", () => {
       it("does nothing before the first build", () => {
          expect(list.reconcile(true)).toBeNull()
       })
 
       it("does nothing while the built window still matches its membership", async () => {
-         setIndex(3)
+         seed(3)
+         await open()
          await list.render()
          expect(list.reconcile(true)).toBeNull()
       })
 
-      it("rebuilds a mounted list whose unread-only mode flipped", async () => {
-         setIndex(3)
+      it("rebuilds a mounted list whose unread-only mode flipped, under the new filter", async () => {
+         seed(3, { read: (id) => id === 1 })
+         await open()
          await list.render()
-         model.unreadOnly.set(true)
+         expect($ids()).toEqual([2, 1, 0])
+         nav.setUnreadOnly(true)
          const build = list.reconcile(true)
          expect(build).not.toBeNull()
          await build
-         expect($chrons()).toEqual([2, 1, 0])
+         expect($ids()).toEqual([2, 0]) // the read article is not in the unread-only view
          expect(list.reconcile(true)).toBeNull() // current again
       })
 
-      it("rebuilds under unread-only when the frontier epoch moved, but not under show-read", async () => {
-         setIndex(3)
+      it("rebuilds when the instance changed (a re-import: ids name other articles now)", async () => {
+         seed(3)
+         await open()
          await list.render()
-         model.frontierEpoch.set(1) // show-read: membership does not depend on the frontier
+         server.reimport()
+         server.instance = `inst-${++seq}` // still this case's own (see beforeEach)
+         await data.refresh()
+         const build = list.reconcile(true)
+         expect(build).not.toBeNull()
+         await build
+         expect($ids()).toEqual([2, 1, 0])
+         expect(apiCalls().filter((c) => c.startsWith("GET /api/list"))).toHaveLength(1) // asked under the new instance
          expect(list.reconcile(true)).toBeNull()
-         model.unreadOnly.set(true)
-         await list.reconcile(true)
-         model.frontierEpoch.set(2)
+      })
+
+      it("rebuilds when the lane is entered again (a new lane epoch), but not for a mark", async () => {
+         seed(3)
+         await open()
+         await list.render()
+         nav.markRead(1, true) // marks never reload the view (spec §5.2)
+         expect(list.reconcile(true)).toBeNull()
+         model.laneEpoch.update((n) => n + 1) // explicit entry: nav's next view
          const again = list.reconcile(true)
          expect(again).not.toBeNull()
          await again // never leave a rebuild running into the next case
       })
 
       it("invalidates a hidden list instead of rebuilding it", async () => {
-         setIndex(3)
+         seed(3)
+         await open()
          await list.render()
-         model.activeMid.set("s7")
+         model.laneEpoch.update((n) => n + 1)
          expect(list.reconcile(false)).toBeNull()
          // Invalidated: nothing is built, so even a mounted reconcile waits for show().
          expect(list.reconcile(true)).toBeNull()
-         model.activeMid.set("0")
       })
    })
 
-   it("anchors at the current position: newer ('next') rows above, older below", async () => {
-      setIndex(10)
-      nav._setAnchor(5) // the reader's article
+   it("anchors at the current position: later rows above, earlier below", async () => {
+      seed(10)
+      await open([], { cursor: 5 }) // the reader's article
       await list.render()
-      // Newest-first: newer (will-be-seen-next) above the anchor, older below.
-      expect($chrons()).toEqual([9, 8, 7, 6, 5, 4, 3, 2, 1, 0])
+      expect($ids()).toEqual([9, 8, 7, 6, 5, 4, 3, 2, 1, 0])
    })
 
    it("highlights the reader's current article row, moving it as you read", async () => {
-      const current = () =>
-         $rows()
-            .filter((a) => a.classList.contains("srr-row-current"))
-            .map((a) => Number(a.dataset.chron))
-      setIndex(10)
-      nav._setAnchor(5) // the reader's article
+      seed(10)
+      await open([], { cursor: 5 })
       await list.render()
-      expect(current()).toEqual([5]) // exactly the reader's row is highlighted
+      expect($current()).toEqual([5]) // exactly the reader's row is highlighted
       // Reading another article moves the highlight on the next refresh (return path).
-      nav._setPos(7)
+      point(7)
       list.refresh()
-      expect(current()).toEqual([7])
+      expect($current()).toEqual([7])
    })
 
-   it("selects the filter's resolved article (the anchor) as the current row on a fresh filter", async () => {
-      // No live reader article (pos -1); listAnchor resolved the filter to a
-      // specific article — a feed/tag's oldest-unread position. Updating the filter
-      // makes that article the selection, so the list highlights the same article
-      // the reader would open under it.
-      const current = () =>
-         $rows()
-            .filter((a) => a.classList.contains("srr-row-current"))
-            .map((a) => Number(a.dataset.chron))
-      setIndex(10, (c) => c) // feed id == chron, so getFeedId(3) === 3
-      nav._setListAnchor(3)
-      nav.select.mockClear()
+   it("selects the view's landing — the lane's oldest unread — as the current row", async () => {
+      // No live reader article; the view lands on its oldest unread card (3).
+      // Building makes that article the selection, so the list highlights the
+      // same article the reader would open.
+      seed(10, { feed: (id) => id, read: (id) => id < 3 })
+      await open()
       await list.render()
-      expect(current()).toEqual([3]) // the resolved article is the highlighted row
-      expect(nav.select).toHaveBeenCalledWith(3, 3) // pos + feed synced from the anchor
+      expect($current()).toEqual([3])
       expect(nav.currentChron()).toBe(3)
+      expect(model.cursor().feedId).toBe(3) // the feed came from the card
    })
 
    // …but under split that same seeding would STEAL the cursor: model.cursor is
    // one cursor for two surfaces, and the reader pane is on screen holding an
    // article of its own. A Show-read flip or a search keystroke rebuilds the
    // list underneath it, and re-seeding there left the pane highlighting one
-   // article while the reader showed another — with the toolbar arrows stepping
-   // from the highlight (measured: 20 → 25, skipping four).
+   // article while the reader showed another.
    describe("split view: a rebuild must not claim the reader's cursor", () => {
       // Who holds the shared cursor is app.ts's readerLive, injected (setCursorOwner).
       // These cases drive it directly, because the distinction that matters —
@@ -1422,162 +1247,137 @@ describe("list", () => {
       })
       afterEach(() => {
          document.body.classList.remove("srr-split")
-         model.split.set(false)
-         list.setCursorOwner(() => false)
       })
 
-      it("leaves the cursor on the open article when the rebuild re-anchors", async () => {
-         setIndex(10, (c) => c)
-         readerLive = true // an article is mounted in the pane
-         nav._setPos(7) // …and it is the one the cursor names
-         nav._setListAnchor(3) // …while the rebuild would anchor somewhere else
-         nav.select.mockClear()
+      it("leaves the cursor on the open article when the rebuild anchors elsewhere", async () => {
+         seed(10, { feed: (id) => (id < 5 ? 1 : 2), read: (id) => id < 3 })
+         readerLive = true // an article is mounted in the pane…
+         await open(["1"], { cursor: 7 }) // …from another lane; this view lands on 3
          await list.render()
-         expect(nav.select).not.toHaveBeenCalled()
          expect(nav.currentChron()).toBe(7)
+         expect($current()).toEqual([])
       })
 
       it("still seeds when the pane is resting (nothing open)", async () => {
-         setIndex(10, (c) => c)
-         nav._setPos(-1) // no article in the pane — nothing holds the cursor
-         nav._setListAnchor(3)
-         nav.select.mockClear()
+         seed(10, { read: (id) => id < 3 })
+         await open()
          await list.render()
-         expect(nav.select).toHaveBeenCalledWith(3, 3)
+         expect(nav.currentChron()).toBe(3)
       })
 
       it("re-seeds beside a RESTING pane even though the cursor is already set", async () => {
-         // The list's own anchor seed sets pos at boot, so "pos >= 0" says nothing
-         // about the reader. Reading it as ownership meant the list could never
-         // re-seed ITSELF: a lane picked beside a resting pane rebuilt its rows
-         // with no .srr-row-current at all, the cursor still naming the lane just
-         // left. The owner — not the cursor's value — decides.
-         setIndex(10, (c) => c)
-         readerLive = false // the pane is resting; the LIST set pos, at boot
-         nav._setPos(7)
-         nav._setListAnchor(3)
-         nav.select.mockClear()
+         // The list's own anchor seed sets the cursor at boot, so "cursor >= 0"
+         // says nothing about the reader. The owner — not the cursor's value —
+         // decides.
+         seed(10, { feed: (id) => (id < 5 ? 1 : 2), read: (id) => id < 3 })
+         readerLive = false // the pane is resting; the LIST set the cursor, at boot
+         await open(["1"], { cursor: 7 })
          await list.render()
-         expect(nav.select).toHaveBeenCalledWith(3, 3)
-         expect($rows().filter((a) => a.classList.contains("srr-row-current")).length).toBe(1)
+         expect(nav.currentChron()).toBe(3)
+         expect($current()).toEqual([3])
       })
 
       it("leaves the cursor alone on a search rebuild too (the query is typed while reading)", async () => {
-         setIndex(10, (c) => c)
+         seed(10)
          readerLive = true
-         nav._setPos(7)
-         nav._setSearch("title")
-         nav.select.mockClear()
+         await open(["q:title"], { cursor: 7 })
          await list.render()
-         expect(nav.select).not.toHaveBeenCalled()
          expect(nav.currentChron()).toBe(7)
       })
    })
 
    it("does not move the cursor when the anchor is already the current article (reader return)", async () => {
-      setIndex(10)
-      nav._setAnchor(5) // live reader article: anchor === pos === 5, so seed === pos
-      nav.select.mockClear()
+      seed(10)
+      await open([], { cursor: 5 })
+      const writes: number[] = []
+      const { onChange } = await import("./signals")
+      onChange(
+         () => model.cursor(),
+         (c) => writes.push(c.chron),
+      )
       await list.render()
-      expect(nav.select).not.toHaveBeenCalled() // no redundant cursor move
+      expect(writes).toEqual([]) // no redundant cursor move
    })
 
-   it("leaves the newest-default view ([ALL]/search) unselected so the first arrow establishes the cursor", async () => {
-      // listAnchor returns -1 (newest) for a caught-up [ALL] and search; there's no
-      // specific resolved article, so the list stays cursor-less — a fresh [ALL] boot
-      // shows nothing selected, and the first arrow drops the cursor on the visible row.
-      const current = () =>
-         $rows()
-            .filter((a) => a.classList.contains("srr-row-current"))
-            .map((a) => Number(a.dataset.chron))
-      setIndex(10) // default anchor -1, pos -1
-      nav.select.mockClear()
+   it("claims the landing at the top of the lane too: every view lands on an article (design §6.4)", async () => {
+      // srr left a newest-default view unselected; drr has no newest default —
+      // a lane with nothing unread lands on its newest card, and that is the row
+      // the reader would open.
+      seed(10, { read: () => true })
+      await open()
       await list.render()
-      expect(current()).toEqual([]) // nothing pre-selected
-      expect(nav.select).not.toHaveBeenCalled()
+      expect($current()).toEqual([9])
+      expect(nav.currentChron()).toBe(9)
    })
 
-   it("anchors at the oldest article (no nav info) with the newer rows above it", async () => {
-      setIndex(10)
-      nav._setListAnchor(0) // listAnchor resolved the filter's oldest article
+   it("anchors at the oldest unread with the later rows above it", async () => {
+      seed(10)
+      await open()
       await list.render()
-      // Oldest at the bottom; every newer article sits above it (scroll up to advance).
-      expect($chrons()).toEqual([9, 8, 7, 6, 5, 4, 3, 2, 1, 0])
-      expect($chrons()[$rows().length - 1]).toBe(0)
-      // The oldest row is the anchor scrolled to the top (jsdom scroll is a spy).
+      // Oldest at the bottom; every later article sits above it (scroll up to advance).
+      expect($ids()).toEqual([9, 8, 7, 6, 5, 4, 3, 2, 1, 0])
+      expect($current()).toEqual([0])
       expect(window.scrollTo).toHaveBeenCalled()
    })
 
-   it("pages newer batches above on loadNewer (prepend), then exhausts at the top", async () => {
-      setIndex(100)
-      nav._setAnchor(50)
+   it("pages later batches above on loadNewer (prepend), then exhausts at the top", async () => {
+      seed(100)
+      await open([], { cursor: 50 })
       await list.render()
-      // One batch each side of the anchor: newer [80..51] above, [50..21] below.
-      expect($chrons()[0]).toBe(80)
-      expect($chrons()[$rows().length - 1]).toBe(21)
+      // One batch each side of the anchor: later [80..51] above, [50..21] below.
+      expect($ids()[0]).toBe(80)
+      expect($ids()[$rows().length - 1]).toBe(21)
       await list.loadNewer()
-      expect($chrons()[0]).toBe(99) // paged up to the newest, prepended above
+      expect($ids()[0]).toBe(99) // painted up to the newest, prepended above
       await list.loadNewer() // exhausted upward: no-op
-      expect($chrons()[0]).toBe(99)
+      expect($ids()[0]).toBe(99)
       // Older paging downward still works from the same window.
       await list.loadMore()
-      expect($chrons()[$rows().length - 1]).toBe(0)
+      expect($ids()[$rows().length - 1]).toBe(0)
    })
 
    it("pins every row's intrinsic size so scrolling up doesn't jump", async () => {
-      // Rows are content-visibility:auto with a 4rem placeholder, so an unpinned row
-      // above the viewport would render at the placeholder and correct to its real
-      // height only as you scroll into it — and with overflow-anchor:none that resize
-      // jumps the viewport. Every insertion path (render + prepend) renders the new
-      // rows once to measure, pins the measured height as contain-intrinsic-size,
-      // then hands them back to the virtualizer, so no row ever corrects.
-      setIndex(100)
-      nav._setAnchor(50)
-      await list.render() // window top is chron 80, with a newer batch above
+      // Rows are content-visibility:auto with a placeholder height, so an unpinned
+      // row above the viewport would render at the placeholder and correct to its
+      // real height only as you scroll into it — and with overflow-anchor:none that
+      // resize jumps the viewport. Every insertion path (render + prepend) renders
+      // the new rows once to measure, pins the measured height as
+      // contain-intrinsic-size, then hands them back to the virtualizer.
+      seed(100)
+      await open([], { cursor: 50 })
+      await list.render() // window top is 80, with a later batch above
       await list.loadNewer() // prepends 99..81 above
       const pinned = (row: HTMLElement): void => {
-         // The temporary render-for-measurement override is handed back to the
-         // .srr-row class's content-visibility:auto (no inline override left)...
          expect(row.style.getPropertyValue("content-visibility")).toBe("")
-         // ...with the measured height pinned as the intrinsic-size placeholder.
          expect(row.style.getPropertyValue("contain-intrinsic-size")).toMatch(/^auto \d+px$/)
       }
       const prepended = $rows().filter((a) => Number(a.dataset.chron) > 80)
       expect(prepended.length).toBeGreaterThan(0)
       for (const row of prepended) pinned(row)
-      // Initial-render rows are pinned the same way — the invariant holds at every
-      // insertion path, not just the prepend.
-      pinned($rows().find((a) => Number(a.dataset.chron) === 80)!)
+      pinned($row(80)) // and the rows the render laid
    })
 
-   it("show() rebuilds when the reader's article is outside the loaded window", async () => {
-      setIndex(100)
-      nav._setAnchor(50)
-      await list.render() // window [80..21]
-      expect($chrons()).not.toContain(5)
-      data.findLeft.mockClear()
-      nav._setAnchor(5) // the reader jumped far below the window
+   it("show() rebuilds when the reader's article is outside the rendered rows", async () => {
+      seed(100)
+      await open([], { cursor: 50 })
+      await list.render() // rows [80..21]
+      expect($ids()).not.toContain(5)
+      const before = $rows()[0]
+      point(5) // the reader jumped far below the rendered rows
       await list.show()
-      expect(data.findLeft).toHaveBeenCalled() // rebuilt
-      expect($chrons()).toContain(5)
+      expect($ids()).toContain(5)
+      expect($rows()[0]).not.toBe(before) // rebuilt
    })
 
-   const $star = (chron: number) =>
-      $rows()
-         .find((a) => Number(a.dataset.chron) === chron)!
-         .querySelector<HTMLElement>(".srr-row-star")!
-   const tapStar = (chron: number) =>
-      $star(chron).dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }))
+   const $star = (id: number) => $row(id).querySelector<HTMLElement>(".srr-row-star")!
+   const tapStar = (id: number) => $star(id).dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }))
 
    it("renders a save star per row; saved rows carry srr-row-saved", async () => {
-      setIndex(3)
-      nav._setSaved([1])
+      seed(3, { saved: (id) => (id === 1 ? 1 : null) })
+      await open()
       await list.render()
       expect($rows().every((a) => a.querySelector(".srr-row-star") !== null)).toBe(true)
-      const saved = (chron: number) =>
-         $rows()
-            .find((a) => Number(a.dataset.chron) === chron)!
-            .classList.contains("srr-row-saved")
+      const saved = (id: number) => $row(id).classList.contains("srr-row-saved")
       expect(saved(1)).toBe(true)
       expect(saved(0)).toBe(false)
       expect(saved(2)).toBe(false)
@@ -1585,261 +1385,311 @@ describe("list", () => {
    })
 
    it("tapping a row's star toggles saved without opening the reader", async () => {
-      setIndex(3)
+      seed(3)
+      await open()
       await list.render()
       tapStar(2)
-      expect(nav.toggleSaved).toHaveBeenCalledWith(2)
+      expect(nav.isSaved(2)).toBe(true)
       expect(opened).toEqual([]) // the reader did NOT open
-      const row = $rows().find((a) => Number(a.dataset.chron) === 2)!
-      expect(row.classList.contains("srr-row-saved")).toBe(true)
+      expect($row(2).classList.contains("srr-row-saved")).toBe(true)
       expect($star(2).getAttribute("aria-pressed")).toBe("true")
    })
 
-   it("the saved view renders only saved chrons, in save order (newest save on top)", async () => {
-      setIndex(6)
-      nav._setSaved([0, 2, 4]) // saved in that order → same as chronIdx order here
-      nav.filter.saved = true
+   it("the saved view renders only saved articles, in save order (last save on top)", async () => {
+      seed(6, { saved: (id) => (id % 2 === 0 ? id + 1 : null) }) // saved 0, then 2, then 4
+      await open(["~saved"])
       await list.render()
-      expect($chrons()).toEqual([4, 2, 0]) // newest save (4) at the top, front (0) at the bottom
+      expect($ids()).toEqual([4, 2, 0]) // last save (4) on top, the front (0) at the bottom
    })
 
-   it("the saved view is ordered by SAVE time, not chronIdx (appended, not sorted)", async () => {
-      setIndex(6)
-      nav._setSaved([4, 0, 2]) // saved 4 first, then 0, then 2
-      nav.filter.saved = true
+   it("the saved view is ordered by SAVE time, not by id", async () => {
+      seed(6, { saved: (id) => ({ 4: 1, 0: 2, 2: 3 })[id] ?? null }) // saved 4 first, then 0, then 2
+      await open(["~saved"])
       await list.render()
-      // Newest save (2) on top → front of the queue (4, saved first) at the bottom.
-      // A chronIdx sort would be [4,2,0]; save order is not that.
-      expect($chrons()).toEqual([2, 0, 4])
+      // Last save (2) on top → front of the queue (4, saved first) at the bottom.
+      // An id sort would be [4,2,0]; save order is not that.
+      expect($ids()).toEqual([2, 0, 4])
    })
 
-   it("saved paging is not cut short by a mid-queue chron 0 (save-order exhaustion)", async () => {
-      // A saved article with chronIdx 0 can sit MID-queue in save order. The
-      // chronIdx==0 "global oldest" exhaustion shortcut must not fire there, or the
-      // earlier-saved (front-ward) rows below it would never page in.
-      setIndex(200)
-      const order = Array.from({ length: 35 }, (_, i) => 100 + i) // 35 distinct nonzero chrons
-      order[5] = 0 // chron 0 saved mid-queue (save-index 5, with 5 more saves in front)
-      nav._setSaved(order)
-      nav.filter.saved = true
-      nav._setListAnchor(order[order.length - 1]) // anchor at the newest save
-      await list.render() // older batch = save-indices 34..5; its bottom edge (oldest) is chron 0
-      await list.loadMore() // must page the front-ward saves (indices 4..0) past the chron-0 boundary
-      const chrons = $chrons()
-      expect(chrons).toContain(order[0]) // front-ward rows reached
-      expect(chrons[chrons.length - 1]).toBe(order[0]) // the very front (first save) sits at the bottom
+   it("saved paging is not cut short by a mid-queue id 0 (save-order exhaustion)", async () => {
+      // An article with id 0 can sit MID-queue in save order; the paging below it
+      // must reach the earlier-saved (front-ward) rows.
+      const order = Array.from({ length: 35 }, (_, i) => 100 + i)
+      order[5] = 0 // id 0 saved mid-queue (save-index 5, with 5 saves in front)
+      seed(200, {
+         saved: (id) => (order.includes(id) ? order.indexOf(id) + 1 : null),
+      })
+      await open(["~saved"], { cursor: order[34] }) // the reader on the newest save
+      await list.render() // the batch below = save-indices 34..5; its bottom is id 0
+      expect($ids()[$ids().length - 1]).toBe(0)
+      await list.loadMore() // must page the front-ward saves (indices 4..0) past it
+      const ids = $ids()
+      expect(ids).toContain(order[0])
+      expect(ids[ids.length - 1]).toBe(order[0]) // the very front (first save) sits at the bottom
    })
 
    it("the saved view drops a row when its star is un-saved", async () => {
-      setIndex(6)
-      nav._setSaved([0, 2, 4])
-      nav.filter.saved = true
+      seed(6, { saved: (id) => (id % 2 === 0 ? id + 1 : null) })
+      await open(["~saved"])
       await list.render()
       tapStar(2)
-      expect(nav.toggleSaved).toHaveBeenCalledWith(2)
-      expect($chrons()).toEqual([4, 0]) // 2 left the feed
+      expect(nav.isSaved(2)).toBe(false)
+      expect($ids()).toEqual([4, 0]) // 2 left the feed
+   })
+
+   it("un-saving the bottom row keeps the earlier saves below it pageable", async () => {
+      // 40 saves, the cursor on the 36th: the rows below it run down to the
+      // 7th save and the six earlier ones are still to page in. Un-saving the
+      // bottom row must not leave paging stuck on an article that is no longer a
+      // member.
+      seed(40, { saved: (id) => id + 1 })
+      await open(["~saved"], { cursor: 35 })
+      await list.render()
+      const bottom = $ids()[$ids().length - 1]
+      expect(bottom).toBe(6)
+      tapStar(bottom)
+      await list.loadMore()
+      expect($ids().slice(-6)).toEqual([5, 4, 3, 2, 1, 0])
+   })
+
+   it("…and so does un-saving it in the reader (refresh drops the row)", async () => {
+      // The common phone path: un-save in the reader, then come back. The
+      // listRows effect's refresh() drops the row; paging must continue from the
+      // rows that remain.
+      seed(40, { saved: (id) => id + 1 })
+      await open(["~saved"], { cursor: 35 })
+      await list.render()
+      const bottom = $ids()[$ids().length - 1]
+      expect(bottom).toBe(6)
+      nav.toggleSaved(bottom)
+      list.refresh()
+      expect($ids()).not.toContain(bottom)
+      await list.loadMore()
+      expect($ids().slice(-6)).toEqual([5, 4, 3, 2, 1, 0])
+   })
+
+   it("a ★ Saved page-in is born filled: cards not resident are looked up before the rows are drawn", async () => {
+      seed(45, { saved: (id) => (id < 40 ? id + 1 : null) })
+      await open(["~saved"], { cursor: 5 }) // rows 35..0
+      await list.render()
+      for (const id of [40, 41, 42]) nav.toggleSaved(id) // saved here since: no card anywhere
+      await list.loadNewer() // 36..42
+      expect($ids().slice(0, 7)).toEqual([42, 41, 40, 39, 38, 37, 36])
+      expect(container.querySelector(".srr-row-skeleton")).toBeNull()
+      expect(apiCalls().filter((c) => c.includes("limit=1"))).toHaveLength(3)
    })
 
    it("the saved view shows an empty state once the last row is un-saved", async () => {
-      setIndex(3)
-      nav._setSaved([1])
-      nav.filter.saved = true
+      seed(3, { saved: (id) => (id === 1 ? 1 : null) })
+      await open(["~saved"])
       await list.render()
-      expect($chrons()).toEqual([1])
+      expect($ids()).toEqual([1])
       tapStar(1)
       expect($rows().length).toBe(0)
       expect(container.querySelector(".srr-list-empty")).not.toBeNull()
    })
 
    it("refresh drops rows un-saved elsewhere (e.g. from the reader) in the saved view", async () => {
-      setIndex(6)
-      nav._setSaved([0, 2, 4])
-      nav.filter.saved = true
+      seed(6, { saved: (id) => (id % 2 === 0 ? id + 1 : null) })
+      await open(["~saved"])
       await list.render()
-      expect($chrons()).toEqual([4, 2, 0])
-      nav._setSaved([0, 4]) // article 2 un-saved in the reader
+      expect($ids()).toEqual([4, 2, 0])
+      nav.toggleSaved(2) // un-saved in the reader
       list.refresh()
-      expect($chrons()).toEqual([4, 0])
+      expect($ids()).toEqual([4, 0])
    })
 
    // ── Keyboard selection cursor (moveSelection) ──────────────────────────────
-   // A/← step to the older neighbor (row below), D/→ to the newer (row above) —
-   // mirroring the reader's left()/right(). The highlight is .srr-row-current.
-   const $current = () =>
-      $rows()
-         .filter((a) => a.classList.contains("srr-row-current"))
-         .map((a) => Number(a.dataset.chron))
+   // A/← step to the row below (older), D/→ to the row above (newer) — mirroring
+   // the reader's left()/right(). The highlight is .srr-row-current.
 
    it("moveSelection steps the highlight to the older (down) / newer (up) neighbor", async () => {
-      setIndex(10)
-      nav._setAnchor(5) // reader's article → row 5 starts highlighted
+      seed(10)
+      await open([], { cursor: 5 })
       await list.render()
       expect($current()).toEqual([5])
 
-      expect(await list.moveSelection("older")).toBe(4) // A/← → older = the row below
+      expect(await list.moveSelection("older")).toBe(4) // A/← → the row below
       expect($current()).toEqual([4]) // exactly one row highlighted
-      expect(nav.select).toHaveBeenLastCalledWith(4, 1) // pos + feed synced
+      expect(nav.currentChron()).toBe(4) // the cursor follows
 
-      expect(await list.moveSelection("newer")).toBe(5) // D/→ → newer = the row above
+      expect(await list.moveSelection("newer")).toBe(5) // D/→ → the row above
       expect(await list.moveSelection("newer")).toBe(6)
       expect($current()).toEqual([6])
    })
 
-   it("moveSelection pages the next batch when stepping past the loaded edge", async () => {
-      setIndex(35)
-      nav._setAnchor(34) // newest; one older batch below → window [34..5]
+   it("moveSelection pages the next batch when stepping past the painted edge", async () => {
+      seed(35, { read: () => true })
+      await open() // the newest (34) and one batch below → rows [34..5]
       await list.render()
       expect($rows().length).toBe(30)
-      // Walk the cursor down to the oldest loaded row (5).
       for (let i = 0; i < 29; i++) await list.moveSelection("older")
       expect($current()).toEqual([5])
-      // One more older step pages the next batch in and lands on 4.
+      // One more step paints the next batch in and lands on 4.
       expect(await list.moveSelection("older")).toBe(4)
       expect($rows().length).toBe(35)
       expect($current()).toEqual([4])
    })
 
-   const $rowFor = (chron: number) => $rows().find((a) => Number(a.dataset.chron) === chron)!
-
-   // A stub DOMRect for the scroll-positioning tests (jsdom reports zero rects).
-   const rect = (top: number, bottom: number) =>
-      ({ top, bottom, height: bottom - top, left: 0, right: 0, width: 0, x: 0, y: top, toJSON: () => ({}) }) as DOMRect
-
    it("at the oldest article it bumps the row (down) instead of moving", async () => {
-      setIndex(5)
-      nav._setAnchor(0) // oldest = current, at the bottom of the window
+      seed(5)
+      await open() // the oldest unread (0) is the landing, at the bottom
       await list.render()
       expect($current()).toEqual([0])
       expect(await list.moveSelection("older")).toBe(-1)
       expect($current()).toEqual([0]) // unchanged
-      expect($rowFor(0).classList.contains("srr-row-bump-down")).toBe(true) // boundary cue
+      expect($row(0).classList.contains("srr-row-bump-down")).toBe(true) // boundary cue
    })
 
    it("at the newest article it bumps the row (up) instead of moving", async () => {
-      setIndex(5)
-      nav._setAnchor(4) // newest = current, at the top of the window
+      seed(5)
+      await open([], { cursor: 4 }) // newest = current, at the top
       await list.render()
       expect($current()).toEqual([4])
       expect(await list.moveSelection("newer")).toBe(-1)
       expect($current()).toEqual([4])
-      expect($rowFor(4).classList.contains("srr-row-bump-up")).toBe(true)
+      expect($row(4).classList.contains("srr-row-bump-up")).toBe(true)
    })
 
-   it("with no cursor yet, the first step establishes the selection on a visible row", async () => {
-      setIndex(4) // newest-default ([ALL]) → nothing pre-selected (pos -1)
+   // No cursor on any row: a live reader under split holding an article of
+   // another lane keeps the cursor, so the rebuild claims nothing.
+   async function withoutCursor(n: number): Promise<void> {
+      model.split.set(true)
+      list.setCursorOwner(() => true)
+      seed(n, { feed: (id) => (id === n - 1 ? 2 : 1) })
+      await open(["1"], { cursor: n - 1 }) // the reader's article is feed 2's
       await list.render()
       expect($current()).toEqual([])
+   }
+
+   it("with no cursor yet, the first step establishes the selection on a visible row", async () => {
+      await withoutCursor(5) // rows [3,2,1,0], none current
       const landed = await list.moveSelection("newer")
       // The first key drops the cursor (no step); jsdom's zero-rect geometry
-      // falls back to the oldest visible row. Exactly one row is now current.
-      expect(landed).toBeGreaterThanOrEqual(0)
+      // falls back to the bottom row. Exactly one row is now current.
+      expect(landed).toBe(0)
       expect($current()).toEqual([landed])
-      expect(nav.select).toHaveBeenCalledWith(landed, expect.anything())
+      expect(nav.currentChron()).toBe(landed)
    })
 
    it("the first arrow with no cursor selects the topmost visible row", async () => {
       // firstVisibleRow scans real geometry for the topmost row in the viewport; the
-      // test above only reaches the jsdom zero-rect fallback (the oldest row). Stub
-      // the newest row off-screen above so it's skipped and the first in-band row wins.
-      setIndex(4) // newest-default: no cursor, rows [3,2,1,0]
-      await list.render()
-      expect($current()).toEqual([])
-      $rowFor(3).getBoundingClientRect = () => rect(-100, -50) // scrolled off the top (bottom ≤ inset)
-      $rowFor(2).getBoundingClientRect = () => rect(10, 60) // first row reaching into the viewport
-      nav.select.mockClear()
+      // test above only reaches the jsdom zero-rect fallback (the bottom row). Stub
+      // the top row off-screen above so it's skipped and the first in-band row wins.
+      await withoutCursor(5)
+      $row(3).getBoundingClientRect = () => rect(-100, -50) // scrolled off the top
+      $row(2).getBoundingClientRect = () => rect(10, 60) // first row reaching into the viewport
       const landed = await list.moveSelection("newer")
       expect(landed).toBe(2) // row 3 skipped, row 2 is the topmost in-band row
       expect($current()).toEqual([2])
-      expect(nav.select).toHaveBeenCalledWith(2, 1)
+      expect(nav.currentChron()).toBe(2)
    })
 
    it("moveSelection returns -1 on an empty list (no rows rendered)", async () => {
-      setIndex(0) // total_art 0 → emptyState, rowsEl never created
+      server.feed(1)
+      await open()
       await list.render()
       expect(await list.moveSelection("older")).toBe(-1)
       expect(await list.moveSelection("newer")).toBe(-1)
    })
 
-   it("on a single-row list, the first press establishes the cursor and the next bumps the edge", async () => {
-      setIndex(1)
+   it("on a single-row list both directions bump the edge", async () => {
+      seed(1)
+      await open()
       await list.render()
-      expect($chrons()).toEqual([0])
-      expect(await list.moveSelection("older")).toBe(0) // no cursor → establish on the only row
-      expect($current()).toEqual([0])
-      // Genuinely exhausted both ways → no neighbor → bump + no move.
+      expect($ids()).toEqual([0])
+      expect($current()).toEqual([0]) // the landing is claimed
       expect(await list.moveSelection("older")).toBe(-1)
       expect($rows()[0].classList.contains("srr-row-bump-down")).toBe(true)
+      expect(await list.moveSelection("newer")).toBe(-1)
+      expect($rows()[0].classList.contains("srr-row-bump-up")).toBe(true)
    })
 
    it("stepping up to an off-screen row scrolls it clear of the sticky day divider", async () => {
-      setIndex(10)
-      nav._setAnchor(5) // reader's article → row 5 current; row 6 is its newer neighbor
+      seed(10)
+      await open([], { cursor: 5 }) // row 5 current; row 6 is its newer neighbor
       await list.render()
       expect($current()).toEqual([5])
 
       // Row 6 sits off-screen ABOVE the viewport. The day dividers are sticky at
       // top:0, so top-aligning to the viewport edge alone parks the row beneath the
       // divider — its top hidden. The scroll must reserve the divider's height too.
-      const target = $rowFor(6)
-      target.getBoundingClientRect = () => rect(-100, -50)
-      document
-         .querySelectorAll<HTMLElement>(".srr-day-divider")
-         .forEach((d) => Object.defineProperty(d, "offsetHeight", { value: 30, configurable: true }))
-      Object.defineProperty(window, "scrollY", { value: 200, configurable: true })
-
-      const spy = window.scrollTo as unknown as ReturnType<typeof vi.fn>
-      spy.mockClear()
-      expect(await list.moveSelection("newer")).toBe(6)
-      // scrollY 200 + rect.top -100 − (sticky 0 + divider 30) = 70: flush below the
-      // divider, no top margin (a margin would expose the same-day row above as a
-      // gap). Without reserving the divider it lands at 92, leaving the top hidden.
-      expect(spy).toHaveBeenCalledWith(0, 70)
-
-      Object.defineProperty(window, "scrollY", { value: 0, configurable: true })
+      $row(6).getBoundingClientRect = () => rect(-100, -50)
+      container.querySelectorAll<HTMLElement>(".srr-day-divider").forEach((d) =>
+         Object.defineProperty(d, "offsetHeight", {
+            value: 30,
+            configurable: true,
+         }),
+      )
+      Object.defineProperty(window, "scrollY", {
+         value: 200,
+         configurable: true,
+      })
+      try {
+         const spy = window.scrollTo as unknown as ReturnType<typeof vi.fn>
+         spy.mockClear()
+         expect(await list.moveSelection("newer")).toBe(6)
+         // scrollY 200 + rect.top -100 − (sticky 0 + divider 30) = 70: flush below the
+         // divider, no top margin.
+         expect(spy).toHaveBeenCalledWith(0, 70)
+      } finally {
+         Object.defineProperty(window, "scrollY", {
+            value: 0,
+            configurable: true,
+         })
+      }
    })
 
    it("snaps flush when the same-day row above is clipped by the pinned divider (no gap)", async () => {
-      setIndex(10) // dayLabelWith = 2 chrons/day, so row 6 is the 2nd row of its day (row 7 above)
-      nav._setAnchor(5)
+      seed(10) // dayLabelWith = 2 ids/day, so row 6 is the 2nd row of its day (row 7 above)
+      await open([], { cursor: 5 })
       await list.render()
 
       // The target row 6 sits comfortably in-band (top 80, not behind the inset),
       // but its same-day neighbour row 7 above is clipped by the pinned divider
       // (top 20 < divider-bottom 30 < bottom 80) — its empty lower edge would show
       // as a gap. The fix snaps row 6 flush to the divider bottom instead.
-      $rowFor(6).getBoundingClientRect = () => rect(80, 140)
-      $rowFor(7).getBoundingClientRect = () => rect(20, 80) // straddles the divider bottom
-      document
-         .querySelectorAll<HTMLElement>(".srr-day-divider")
-         .forEach((d) => Object.defineProperty(d, "offsetHeight", { value: 30, configurable: true }))
-      Object.defineProperty(window, "scrollY", { value: 200, configurable: true })
-
-      const spy = window.scrollTo as unknown as ReturnType<typeof vi.fn>
-      spy.mockClear()
-      expect(await list.moveSelection("newer")).toBe(6)
-      // scrollY 200 + rect.top 80 − (sticky 0 + divider 30) = 250 → row top lands at
-      // 30 (flush), hiding the clipped row above. Old behavior left it at 80 (gap).
-      expect(spy).toHaveBeenCalledWith(0, 250)
-
-      Object.defineProperty(window, "scrollY", { value: 0, configurable: true })
+      $row(6).getBoundingClientRect = () => rect(80, 140)
+      $row(7).getBoundingClientRect = () => rect(20, 80) // straddles the divider bottom
+      container.querySelectorAll<HTMLElement>(".srr-day-divider").forEach((d) =>
+         Object.defineProperty(d, "offsetHeight", {
+            value: 30,
+            configurable: true,
+         }),
+      )
+      Object.defineProperty(window, "scrollY", {
+         value: 200,
+         configurable: true,
+      })
+      try {
+         const spy = window.scrollTo as unknown as ReturnType<typeof vi.fn>
+         spy.mockClear()
+         expect(await list.moveSelection("newer")).toBe(6)
+         // scrollY 200 + rect.top 80 − (sticky 0 + divider 30) = 250 → row top lands at
+         // 30 (flush), hiding the clipped row above.
+         expect(spy).toHaveBeenCalledWith(0, 250)
+      } finally {
+         Object.defineProperty(window, "scrollY", {
+            value: 0,
+            configurable: true,
+         })
+      }
    })
 
    it("stepping down parks the row flush above the toolbar (no bottom gap)", async () => {
-      setIndex(10)
-      nav._setAnchor(5) // row 5 current; older neighbour (row 4) is the step-down target
+      seed(10)
+      await open([], { cursor: 5 }) // row 5 current; row 4 is the step-down target
       await list.render()
 
       // Row 4 is below the live band (bottom 900 > innerHeight 768). It must land
-      // flush against the toolbar inset (no toolbar in jsdom → bottom = 768), not
-      // 8px above it — symmetric with the flush top, so going down leaves no gap.
-      $rowFor(4).getBoundingClientRect = () => rect(840, 900)
+      // flush against the toolbar inset (no toolbar in jsdom → bottom = 768).
+      $row(4).getBoundingClientRect = () => rect(840, 900)
       Object.defineProperty(window, "scrollY", { value: 0, configurable: true })
 
       const spy = window.scrollTo as unknown as ReturnType<typeof vi.fn>
       spy.mockClear()
       expect(await list.moveSelection("older")).toBe(4)
-      // scrollY 0 + rect.bottom 900 − bottom 768 = 132 → row bottom lands at 768
-      // (flush). With the old +8 margin it parked at 140, leaving an 8px gap.
+      // scrollY 0 + rect.bottom 900 − bottom 768 = 132 → row bottom lands at 768 (flush).
       expect(spy).toHaveBeenCalledWith(0, 132)
    })
 
@@ -1852,23 +1702,21 @@ describe("list", () => {
          .map((a) => Number(a.dataset.chron))
 
    it("keeps only the selected row in the Tab order", async () => {
-      setIndex(10)
-      nav._setAnchor(5) // reader's article → row 5 is the selection
+      seed(10)
+      await open([], { cursor: 5 })
       await list.render()
       expect($tabbable()).toEqual([5]) // exactly one Tab stop, on the cursor
       expect($rows().every((a) => a.tabIndex === (Number(a.dataset.chron) === 5 ? 0 : -1))).toBe(true)
    })
 
    it("with no selection, the first row is the lone Tab stop", async () => {
-      setIndex(4) // newest-default ([ALL]) → nothing pre-selected (pos -1)
-      await list.render()
-      expect($current()).toEqual([]) // no cursor…
-      expect($tabbable()).toEqual([3]) // …so the first (newest) row is reachable by Tab
+      await withoutCursor(5) // nothing selected
+      expect($tabbable()).toEqual([3]) // the first (top) row is reachable by Tab
    })
 
    it("the Tab stop follows the cursor as moveSelection steps", async () => {
-      setIndex(10)
-      nav._setAnchor(5)
+      seed(10)
+      await open([], { cursor: 5 })
       await list.render()
       expect($tabbable()).toEqual([5])
       await list.moveSelection("older")
@@ -1878,205 +1726,119 @@ describe("list", () => {
    })
 
    it("re-establishes the Tab stop when un-saving removes the row that held it", async () => {
-      setIndex(6)
-      nav._setSaved([0, 2, 4])
-      nav.filter.saved = true
+      seed(6, { saved: (id) => (id % 2 === 0 ? id + 1 : null) })
+      await open(["~saved"])
       await list.render()
-      // Opens at the FRONT of the queue (save-index 0 = chron 0), selected as the
+      // Opens at the FRONT of the queue (the first save, 0), selected as the
       // current row and so the lone Tab stop.
       expect($tabbable()).toEqual([0])
       tapStar(0) // un-save the row holding the Tab stop
-      expect($chrons()).toEqual([4, 2])
+      expect($ids()).toEqual([4, 2])
       expect($tabbable()).toEqual([4]) // a remaining row must re-take the Tab order
    })
 
-   // ── Anchor re-seed + divider integrity ─────────────────────────────────────
-   it("re-seeds to the newest match when the anchor lies below the filter's oldest article", async () => {
-      // 0,1 = ch2 (excluded); 2,3 = ch1. Anchor at 0 (a ch2 row): feedLeft(0)
-      // under the ch1 filter is -1, so render re-seeds to the newest ch1 (3) and
-      // opens newest-first there instead of anchoring on the non-matching row.
-      setIndex(4, (c) => (c < 2 ? 2 : 1))
-      nav.filter.feeds = new Map([[1, 0]])
-      nav.filter.active = true
-      nav._setPos(-1)
-      nav._setListAnchor(0)
+   it("a cursor outside the lane seeds on the lane's landing", async () => {
+      // The reader sits on an article of another feed: this lane does not hold
+      // it, so the view's landing (its oldest unread, 2) seeds instead.
+      seed(6, { feed: (id) => (id < 2 ? 2 : 1) })
+      await open(["1"], { cursor: 0 })
       await list.render()
-      expect($chrons()).toEqual([3, 2]) // ch1 only, newest-first; never anchored on ch2's 0/1
+      expect($ids()).toEqual([5, 4, 3, 2])
+      expect($current()).toEqual([2])
    })
 
    it("omits day dividers in the saved view (save order is cross-time)", async () => {
-      // Save order isn't date-monotonic, so day strata would repeat chaotically —
-      // suppressed like search mode.
-      setIndex(6)
-      nav._setSaved([0, 2, 4])
-      nav.filter.saved = true
+      seed(6, { saved: (id) => (id % 2 === 0 ? id + 1 : null) })
+      await open(["~saved"])
       await list.render()
-      expect($chrons()).toEqual([4, 2, 0])
-      expect(document.querySelectorAll(".srr-day-divider").length).toBe(0)
+      expect($ids()).toEqual([4, 2, 0])
+      expect(container.querySelectorAll(".srr-day-divider").length).toBe(0)
    })
 
    // ── Bug #1 — refresh() saved-view empty state despite non-row children ───────
-   // saved=[0,2,4] → three rows; the view is fully exhausted both ways, so rowsEl
-   // holds non-row children (the wire terminus blocks — dividers are suppressed in
-   // saved mode). refresh() after un-saving all three must show the empty state
-   // even though childElementCount > 0 (the skip bug), and leave no dividers.
+   // The view is exhausted both ways, so rowsEl holds non-row children (the
+   // termini). refresh() after un-saving all three must show the empty state
+   // even though childElementCount > 0, and leave no dividers.
    it("refresh() shows the empty state when all saved rows are removed", async () => {
-      setIndex(6)
-      nav._setSaved([0, 2, 4])
-      nav.filter.saved = true
+      seed(6, { saved: (id) => (id % 2 === 0 ? id + 1 : null) })
+      await open(["~saved"])
       await list.render()
-      expect(document.querySelectorAll(".srr-day-divider").length).toBe(0)
-
-      // Un-save all three articles (simulating reader action) then call refresh()
-      nav._setSaved([])
-      list.refresh()
-
-      // #1: empty state must appear (previously skipped because childElementCount > 0)
-      expect(container.querySelector(".srr-list-empty")).not.toBeNull()
-      expect(document.querySelectorAll(".srr-day-divider").length).toBe(0)
-   })
-
-   // ── Bug #4 — fetchOlder TypeError when rowsEl nulled mid-fetch ───────────────
-   // Saved view with >=BATCH+1 articles so a second page is needed.  While
-   // loadMeta is in flight, un-save the last visible row → showEmptyState() sets
-   // rowsEl=null.  The re-check after loadMeta must also guard rowsEl or
-   // rowsEl.appendChild throws.
-   it("fetchOlder does not throw when rowsEl is nulled mid-loadMeta (saved view)", async () => {
-      // 35 saved articles triggers a second page load (BATCH=30)
-      const n = 35
-      setIndex(n)
-      const chronList = Array.from({ length: n }, (_, i) => i)
-      nav._setSaved(chronList)
-      nav.filter.saved = true
-      nav._setListAnchor(chronList[n - 1]) // anchor at the newest save so older-paging is exercised
-      await list.render() // lays the first 30 rows
-
-      // Gate the next loadMeta batch so we can null rowsEl in flight
-      let releaseLoadMeta: (() => void) | null = null
-      const gate = new Promise<void>((r) => (releaseLoadMeta = () => r()))
-      data.loadMeta.mockImplementation(async (chron: number) => {
-         await gate
-         const a = data._arts.get(chron)!
-         return { f: a.f, w: a.p || a.a, t: a.t }
-      })
-
-      // Start paging; don't await yet
-      const paging = list.loadMore()
-
-      // While loadMeta is gated: un-save every visible row → showEmptyState → rowsEl=null
-      nav._setSaved([])
+      for (const id of [0, 2, 4]) nav.toggleSaved(id) // un-saved from the reader
       list.refresh()
       expect(container.querySelector(".srr-list-empty")).not.toBeNull()
-
-      // Release the gated batch and let fetchOlder finish — must NOT throw
-      releaseLoadMeta!()
-      await expect(paging).resolves.not.toThrow()
-
-      // Restore default loadMeta
-      data.loadMeta.mockImplementation(async (chron: number) => {
-         const a = data._arts.get(chron)!
-         return { f: a.f, w: a.p || a.a, t: a.t }
-      })
+      expect(container.querySelectorAll(".srr-day-divider").length).toBe(0)
    })
 
-   // ── Bug #10 — NaN feedId from a skeleton row in selectRow ────────────────────
-   // selectRow on a skeleton (no dataset.feed) must NOT call nav.select with NaN.
-   // It selects once, with the (chron, feed) data.getFeedId resolves — without
-   // waiting for the row's meta card.
-   it("selectRow on a skeleton does not call nav.select with NaN; selects with the resolved feed", async () => {
-      setIndex(3)
-      // Gate loadMeta so skeletons remain when we call moveSelection
-      let releaseLoadMeta: (() => void) | null = null
-      const gate = new Promise<void>((r) => (releaseLoadMeta = () => r()))
-      data.loadMeta.mockImplementation(async (chron: number) => {
-         await gate
-         const a = data._arts.get(chron)!
-         return { f: a.f, w: a.p || a.a, t: a.t }
-      })
-
-      const p = list.render()
-      // Flush microtasks so skeletons are in DOM but fills are gated
-      await new Promise((r) => setTimeout(r, 0))
-      expect($rows().every((r) => r.classList.contains("srr-row-skeleton"))).toBe(true)
-
-      // Move selection while rows are still skeletons
-      nav.select.mockClear()
-      await list.moveSelection("older") // establishes cursor on first visible row (skeleton)
-      await new Promise((r) => setTimeout(r, 0)) // let the feed id resolve
-
-      // The highlighted row is still a skeleton, and it is selected exactly once
-      // with its real feed — never NaN.
-      const currentRow = $rows().find((r) => r.classList.contains("srr-row-current"))
-      expect(currentRow).not.toBeUndefined()
-      expect(currentRow!.classList.contains("srr-row-skeleton")).toBe(true)
-      const chron = Number(currentRow!.dataset.chron)
-      expect(nav.select.mock.calls).toEqual([[chron, data._arts.get(chron)!.f]])
-
-      releaseLoadMeta!()
-      await p
-      data.loadMeta.mockImplementation(async (c: number) => {
-         const a = data._arts.get(c)!
-         return { f: a.f, w: a.p || a.a, t: a.t }
-      })
-   })
-
-   // ── Bug #10 follow-up — stale skeleton select after cursor move ────────────
-   // refresh() can run between selectRow (skeleton) and the feed id resolving,
-   // moving .srr-row-current to a different row. The late answer must NOT call
-   // nav.select with the stale skeleton's chron.
-   it("a skeleton select whose row lost .srr-row-current before its feed resolved does not select", async () => {
-      setIndex(3)
-      // Gate loadMeta so skeletons remain after render()
-      let releaseLoadMeta: (() => void) | null = null
-      const gate = new Promise<void>((r) => (releaseLoadMeta = () => r()))
-      data.loadMeta.mockImplementation(async (chron: number) => {
-         await gate
-         const a = data._arts.get(chron)!
-         return { f: a.f, w: a.p || a.a, t: a.t }
-      })
-
-      const p = list.render()
-      // Flush microtasks so skeletons are in DOM but fills are gated
-      await new Promise((r) => setTimeout(r, 0))
-      expect($rows().every((r) => r.classList.contains("srr-row-skeleton"))).toBe(true)
-
-      // Hold the skeleton's feed-id lookup until the cursor has moved
-      let releaseFeedId: (() => void) | null = null
-      const feedGate = new Promise<void>((r) => (releaseFeedId = () => r()))
-      data.getFeedId.mockImplementationOnce(async (chron: number) => {
-         await feedGate
-         return data._arts.get(chron)!.f
-      })
-
-      // Establish cursor on chron=2 (newest) skeleton
-      nav.select.mockClear()
-      await list.moveSelection("older")
-      const skeletonRow = $rows().find((r) => r.classList.contains("srr-row-current"))
-      expect(skeletonRow).not.toBeUndefined()
-      const skeletonChron = Number(skeletonRow!.dataset.chron)
-      expect(nav.select).not.toHaveBeenCalled()
-
-      // Simulate refresh() moving the cursor to a DIFFERENT chron (e.g. the reader
-      // navigated away while the feed id was pending) — pick a row that is NOT
-      // the skeleton we just selected.
-      const otherChron = $chrons().find((c) => c !== skeletonChron)!
-      nav._setPos(otherChron)
+   // ── Bug #4 — a page-in after the Saved view emptied under it ─────────────────
+   // While a page-in waits on its card lookups, un-saving every visible row runs
+   // showEmptyState() (rowsEl = null). The checks after the await must guard
+   // rowsEl, or appending the page throws.
+   it("loadNewer does not throw when the saved view empties while its card lookups are in flight", async () => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] }) // no outbox flush of the 40+ toggles below
+      seed(45, { saved: (id) => (id < 40 ? id + 1 : null) })
+      await open(["~saved"], { cursor: 5 }) // rows 35..0: the top is not the last save
+      await list.render()
+      expect($ids()[0]).toBe(35)
+      for (const id of [40, 41, 42]) nav.toggleSaved(id) // saved here since: no card anywhere
+      const held = server.hold(/limit=1/)
+      const paging = list.loadNewer() // 36..42, three of them to look up
+      await Promise.resolve()
+      await Promise.resolve()
+      for (const id of [...Array(43).keys()]) nav.toggleSaved(id) // un-save everything
       list.refresh()
-      expect(skeletonRow!.classList.contains("srr-row-current")).toBe(false)
+      expect(container.querySelector(".srr-list-empty")).not.toBeNull()
+      held.release()
+      await expect(paging).resolves.toBeUndefined()
+   })
 
-      // Now let the feed id answer, release fills and wait for render to settle
-      releaseFeedId!()
-      releaseLoadMeta!()
-      await p
-      await new Promise((r) => setTimeout(r, 0))
+   // ── Bug #10 — selecting a row whose card is still being looked up ───────────
+   // A ★ Saved row whose card is not resident yet has no data-feed: selecting it
+   // must not call nav.select with NaN. It selects once, with the card's feed,
+   // when the lookup answers — and not at all if the highlight moved meanwhile.
+   describe("selecting a ★ Saved row whose card is still being looked up", () => {
+      // Saves 0..9, then 10 saved on this device after the view opened (no card
+      // anywhere): a rebuild paints 10 as a skeleton on top while its lookup is
+      // held; the cursor sits on 9, just below it.
+      async function skeletonOnTop(): Promise<{
+         release(): void
+         build: Promise<void>
+      }> {
+         seed(12, { saved: (id) => (id < 10 ? id + 1 : null) })
+         await open(["~saved"])
+         await list.render()
+         nav.toggleSaved(10)
+         const held = server.hold(/limit=1/)
+         const build = list.rerender()
+         await tick()
+         await tick()
+         expect($row(10).classList.contains("srr-row-skeleton")).toBe(true)
+         point(9)
+         list.refresh()
+         return { release: () => held.release(), build }
+      }
 
-      // nav.select must NOT have been called with the stale skeleton's chron
-      const staleCall = nav.select.mock.calls.find((args) => args[0] === skeletonChron)
-      expect(staleCall).toBeUndefined()
+      it("selects once with the resolved feed — never NaN", async () => {
+         const { release, build } = await skeletonOnTop()
+         expect(await list.moveSelection("newer")).toBe(10)
+         expect($current()).toEqual([10])
+         expect(nav.currentChron()).toBe(9) // no select until the card is resident
+         release()
+         await build
+         await tick()
+         expect(nav.currentChron()).toBe(10)
+         expect(model.cursor().feedId).toBe(1)
+      })
 
-      data.loadMeta.mockImplementation(async (c: number) => {
-         const a = data._arts.get(c)!
-         return { f: a.f, w: a.p || a.a, t: a.t }
+      it("does not select once the row lost the highlight before its card arrived", async () => {
+         const { release, build } = await skeletonOnTop()
+         await list.moveSelection("newer")
+         point(3) // the reader navigated away while the lookup was pending
+         list.refresh()
+         expect($row(10).classList.contains("srr-row-current")).toBe(false)
+         release()
+         await build
+         await tick()
+         expect(nav.currentChron()).toBe(3)
       })
    })
 
@@ -2091,8 +1853,14 @@ describe("list", () => {
       // only .length and [i].clientX/clientY off touches/changedTouches.
       const touch = (type: string, pts: { clientX: number; clientY: number }[], target: EventTarget) => {
          const e = new Event(type, { bubbles: true, cancelable: true })
-         Object.defineProperty(e, "touches", { value: type === "touchend" ? [] : pts, configurable: true })
-         Object.defineProperty(e, "changedTouches", { value: pts, configurable: true })
+         Object.defineProperty(e, "touches", {
+            value: type === "touchend" ? [] : pts,
+            configurable: true,
+         })
+         Object.defineProperty(e, "changedTouches", {
+            value: pts,
+            configurable: true,
+         })
          target.dispatchEvent(e)
          return e
       }
@@ -2107,6 +1875,12 @@ describe("list", () => {
       }
       const READ = -90 // past ROW_SWIPE_TRIGGER (64)
       const SAVE = 90
+      // The marks this case's outbox sent, once flushed: its own instance only
+      // (an earlier case's late flush lands in this server's log too, see apiCalls).
+      const sentReads = () =>
+         server.requests
+            .filter((r) => r.method === "POST" && r.url === `/api/read?i=${server.instance}`)
+            .map((r) => r.body)
 
       beforeEach(async () => {
          // The list's own touchstart listeners are already registered by setup();
@@ -2116,153 +1890,62 @@ describe("list", () => {
          const bar = document.createElement("nav")
          document.body.appendChild(bar)
          gestures.setupGestures({ toolbar: bar, onCycle: vi.fn() })
-         // The hoisted mocks live for the whole FILE (only modules are reset), and
-         // every case here asserts on call counts — clear the frontier ones per
-         // case rather than reading another test's history.
-         seenMod.recordSeen.mockClear()
-         seenMod.markUnreadFrom.mockClear()
-         nav.pendingFrontierUndo.mockClear()
-         nav.markFrontierUndoOffered.mockClear()
-         nav.undoFrontierMove.mockClear()
-         nav.toggleSaved.mockClear()
-         nav._undo = null
-         // Same reason: the mount id lives for the whole file, and the
-         // cross-mount case below switches lanes mid-test.
-         data._setMid("0")
       })
 
-      it("a left swipe marks an unread row read — its own feed's frontier only", async () => {
-         setIndex(4, (c) => (c < 2 ? 1 : 2)) // chrons 0,1 → feed 1; 2,3 → feed 2
+      it("a left swipe marks that row read — that article alone", async () => {
+         seed(4, { feed: (id) => (id < 2 ? 1 : 2) }) // 0,1 → feed 1; 2,3 → feed 2
+         await open()
          await list.render()
-         const row = $rows().find((r) => Number(r.dataset.chron) === 1)!
-         expect(row.classList.contains("srr-row-unread")).toBe(true)
-         swipe(row, READ)
-         // ./seen's raise primitive, with an EMPTY membership: opening the row
-         // would raise the whole navigation list, a row gesture raises one feed.
-         expect(seenMod.recordSeen).toHaveBeenCalledTimes(1)
-         const [feedId, pos, scope] = seenMod.recordSeen.mock.calls[0]
-         expect(feedId).toBe(1)
-         expect(pos).toBe(1)
-         expect([...scope.members]).toEqual([])
-         expect(scope.peek).toBe(false)
-         // The row (and the older one of the same feed) re-derive as read; the
-         // other feed's rows are untouched.
-         expect(row.classList.contains("srr-row-unread")).toBe(false)
-         expect(
-            $rows()
-               .find((r) => r.dataset.chron === "0")!
-               .classList.contains("srr-row-unread"),
-         ).toBe(false)
-         expect(
-            $rows()
-               .find((r) => r.dataset.chron === "2")!
-               .classList.contains("srr-row-unread"),
-         ).toBe(true)
+         expect($unread()).toEqual([3, 2, 1, 0])
+         swipe($row(1), READ)
+         // One article: srr's frontier read everything older in the feed with it.
+         expect($unread()).toEqual([3, 2, 0])
+         expect(nav.isRead(1)).toBe(true)
+         await (await import("./outbox")).flush()
+         expect(sentReads()).toEqual([{ ids: [1], read: true }])
+         expect(server.articles.find((a) => a.id === 1)!.read).toBe(true)
       })
 
-      it("a left swipe on a read row rewinds that feed alone (the explicit rewind)", async () => {
-         setIndex(3)
-         nav._setSeen({ "feed:1": 2 }) // everything read
+      it("a left swipe on a read row marks it unread", async () => {
+         seed(3, { read: () => true })
+         await open()
          await list.render()
-         const row = $rows().find((r) => r.dataset.chron === "1")!
-         swipe(row, READ)
-         expect(seenMod.recordSeen).not.toHaveBeenCalled()
-         expect(seenMod.markUnreadFrom).toHaveBeenCalledWith(1, expect.objectContaining({ peek: false }))
-         expect([...seenMod.markUnreadFrom.mock.calls[0][1].members]).toEqual([1])
-         expect(row.classList.contains("srr-row-unread")).toBe(true)
+         swipe($row(1), READ)
+         expect($row(1).classList.contains("srr-row-unread")).toBe(true)
+         await (await import("./outbox")).flush()
+         expect(sentReads()).toEqual([{ ids: [1], read: false }])
       })
 
-      it("the inverse swipe restores the frontier EXACTLY (S57's snapshot, not chron−1)", async () => {
-         setIndex(6)
-         nav._setSeen({ "feed:1": 1 }) // read up to chron 1, four unread above
+      it("swiping a row twice puts it back, and the outbox nets the two marks out", async () => {
+         seed(3)
+         await open()
          await list.render()
-         const row = $rows().find((r) => r.dataset.chron === "5")!
-         swipe(row, READ) // raises feed:1 from 1 to 5 — four articles consumed
-         expect(nav.getSeenMap()["feed:1"]).toBe(5)
-         // The offer slot is taken here: app.ts asks for it on a READER render,
-         // which for a list swipe is another surface, minutes later.
-         expect(nav.markFrontierUndoOffered).toHaveBeenCalledTimes(1)
-         swipe(row, READ) // the same row again: undo, not "lower to chron−1"
-         expect(nav.undoFrontierMove).toHaveBeenCalledTimes(1)
-         expect(seenMod.markUnreadFrom).not.toHaveBeenCalled()
-         expect(nav.getSeenMap()["feed:1"]).toBe(1) // exactly where it was
-      })
-
-      // A swipe far ahead of a feed's frontier reads everything behind it, which
-      // is exactly the silent bulk move RDR1's snackbar exists to announce — so
-      // the mark-read routes through the SAME offer the reader's gestures use
-      // (app.ts injects menus.offerFrontierUndo), instead of merely consuming the
-      // slot. The offer marks the slot itself and applies its own size bar, so an
-      // ordinary one-row swipe still says nothing.
-      it("routes the mark-read through the injected frontier-undo offer", async () => {
-         const offer = vi.fn(async () => {})
-         list.setup(container, (c) => opened.push(c), undefined, undefined, offer)
-         setIndex(6)
-         nav._setSeen({ "feed:1": 1 })
-         await list.render()
-         const row = $rows().find((r) => r.dataset.chron === "5")!
-         swipe(row, READ)
-         expect(offer).toHaveBeenCalledTimes(1)
-         // The offer owns marking the slot; the swipe must not double-answer it.
-         expect(nav.markFrontierUndoOffered).not.toHaveBeenCalled()
-         // Re-wire the default (no offer) so later cases keep the fallback path.
-         list.setup(container, (c) => opened.push(c))
-      })
-
-      it("falls back to the rewind when the frontier moved since the swipe", async () => {
-         setIndex(6)
-         nav._setSeen({ "feed:1": 1 })
-         await list.render()
-         const row = $rows().find((r) => r.dataset.chron === "5")!
-         swipe(row, READ)
-         expect(nav.getSeenMap()["feed:1"]).toBe(5)
-         // A later raise moves the frontier past where the swipe left it (reading
-         // in the reader, a Mark-all-read, a sync merge — all write a high-water
-         // that may be a foreign chron). The snapshot no longer describes the live
-         // frontier, so replaying it would un-read what has been read since.
-         nav._setSeen({ ...nav.getSeenMap(), "feed:1": 7 })
-         swipe(row, READ)
-         expect(nav.undoFrontierMove).not.toHaveBeenCalled()
-         expect(seenMod.markUnreadFrom).toHaveBeenCalledTimes(1)
-      })
-
-      // …and likewise when the frontier did NOT move but the LANE did. The reader
-      // is multi-store: chrons and feed ids are only unique within one mount, and
-      // nav's seen map is the ACTIVE mount's. So a snapshot taken on store A can
-      // match every other term of the guard on store B — same row number, same
-      // feed number, B's own frontier sitting at the same value — and replaying it
-      // would write A's frontier into B. The mount stamp is what rules it out.
-      it("never replays another mount's snapshot after a store switch", async () => {
-         setIndex(6)
-         nav._setSeen({ "feed:1": 1 })
-         await list.render()
-         const row = $rows().find((r) => r.dataset.chron === "5")!
-         swipe(row, READ) // the snapshot is taken on the home mount
-         expect(nav.getSeenMap()["feed:1"]).toBe(5)
-         // Switch lanes. Everything else the guard checks still matches — this is
-         // the whole point: only the mid distinguishes the two stores.
-         data._setMid("7")
-         swipe(row, READ)
-         expect(nav.undoFrontierMove).not.toHaveBeenCalled()
-         expect(seenMod.markUnreadFrom).toHaveBeenCalledTimes(1)
-         expect([...seenMod.markUnreadFrom.mock.calls[0][1].members]).toEqual([1])
+         swipe($row(1), READ)
+         swipe($row(1), READ)
+         expect($row(1).classList.contains("srr-row-unread")).toBe(true)
+         await (await import("./outbox")).flush()
+         // One entry, re-recorded: the server is told the id's final flag.
+         expect(sentReads()).toEqual([{ ids: [1], read: false }])
+         expect(server.articles.find((a) => a.id === 1)!.read).toBe(false)
       })
 
       it("a right swipe toggles ★ Saved without opening the reader", async () => {
-         setIndex(3)
+         seed(3)
+         await open()
          await list.render()
-         const row = $rows().find((r) => r.dataset.chron === "2")!
+         const row = $row(2)
          swipe(row, SAVE)
-         expect(nav.toggleSaved).toHaveBeenCalledWith(2)
+         expect(nav.isSaved(2)).toBe(true)
          expect(row.classList.contains("srr-row-saved")).toBe(true)
          expect(row.querySelector(".srr-row-star")!.getAttribute("aria-pressed")).toBe("true")
          expect(opened).toEqual([])
       })
 
       it("the finger-lift's click after a committed swipe does not open the reader", async () => {
-         setIndex(3)
+         seed(3)
+         await open()
          await list.render()
-         const row = $rows().find((r) => r.dataset.chron === "2")!
+         const row = $row(2)
          swipe(row, SAVE)
          row.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }))
          expect(opened).toEqual([])
@@ -2272,9 +1955,10 @@ describe("list", () => {
       })
 
       it("paints the outcome while the finger is down and clears it on release", async () => {
-         setIndex(3)
+         seed(3)
+         await open()
          await list.render()
-         const row = $rows().find((r) => r.dataset.chron === "2")!
+         const row = $row(2)
          touch("touchstart", pt(200), row)
          touch("touchmove", pt(170), row) // 30px left: engaged, not yet armed
          expect(row.dataset.swipe).toBe("read")
@@ -2289,146 +1973,152 @@ describe("list", () => {
          expect(row.style.getPropertyValue("--swipe")).toBe("")
       })
 
-      it("stays still for the read toggle in a peek mode (★ Saved / search)", async () => {
-         setIndex(3)
-         nav._setSearch("title")
+      // Read flags are global, so the ← swipe reads and unreads in every lane —
+      // srr's ★ Saved and search had no read state to toggle (spec §5.2).
+      it.each([
+         ["a search", ["q:title"]],
+         ["★ Saved", ["~saved"]],
+      ])("toggles read in %s too", async (_name, tokens) => {
+         seed(3, { saved: (id) => id + 1 })
+         await open(tokens)
          await list.render()
-         const row = $rows().find((r) => r.dataset.chron === "2")!
-         touch("touchstart", pt(200), row)
-         touch("touchmove", pt(110), row)
-         expect(row.dataset.swipe).toBeUndefined() // no affordance for an inert action
-         touch("touchend", pt(110), row)
-         expect(seenMod.recordSeen).not.toHaveBeenCalled()
-         expect(seenMod.markUnreadFrom).not.toHaveBeenCalled()
+         const row = $row(2)
+         expect(row.classList.contains("srr-row-unread")).toBe(true)
+         swipe(row, READ)
+         expect(row.classList.contains("srr-row-unread")).toBe(false)
+         expect(nav.isRead(2)).toBe(true)
       })
 
-      it("is inert on a skeleton row (read state is per feed, and its feed is unknown)", async () => {
-         setIndex(3)
-         let release: (() => void) | null = null
-         const gate = new Promise<void>((r) => (release = () => r()))
-         data.loadMeta.mockImplementation(async (chron: number) => {
-            await gate
-            const a = data._arts.get(chron)!
-            return { f: a.f, w: a.p || a.a, t: a.t }
-         })
-         const p = list.render()
+      it("the read toggle is inert on a row whose card is still being looked up; ★ still works", async () => {
+         seed(8, { saved: (id) => (id < 5 ? id + 1 : null) })
+         await open(["~saved"])
+         await list.render()
+         nav.toggleSaved(6)
+         const held = server.hold(/limit=1/)
+         const build = list.rerender()
+         await tick()
+         await tick()
          try {
-            await new Promise((r) => setTimeout(r, 0))
-            const row = $rows()[0]
+            const row = $row(6)
             expect(row.classList.contains("srr-row-skeleton")).toBe(true)
-            swipe(row, READ)
-            expect(seenMod.recordSeen).not.toHaveBeenCalled()
-            // The ★ direction still works: it is addressed by chron alone.
+            touch("touchstart", pt(200), row)
+            touch("touchmove", pt(110), row)
+            expect(row.dataset.swipe).toBeUndefined() // no affordance for an inert action
+            touch("touchend", pt(110), row)
+            // The ★ direction still works: it is addressed by id alone.
             swipe(row, SAVE)
-            expect(nav.toggleSaved).toHaveBeenCalled()
+            expect(nav.isSaved(6)).toBe(false)
          } finally {
-            // Ungate in a finally: a failed assertion here would otherwise leave
-            // loadMeta blocked for every later case in the file.
-            release!()
-            await p
-            data.loadMeta.mockImplementation(async (chron: number) => {
-               const a = data._arts.get(chron)!
-               return { f: a.f, w: a.p || a.a, t: a.t }
-            })
+            held.release()
+            await build
          }
       })
 
       it("a vertical drag on a row is a scroll, never a row action", async () => {
-         setIndex(3)
+         seed(3)
+         await open()
          await list.render()
-         const row = $rows().find((r) => r.dataset.chron === "2")!
+         const row = $row(2)
          touch("touchstart", [{ clientX: 200, clientY: 300 }], row)
          touch("touchmove", [{ clientX: 210, clientY: 400 }], row) // dy dominates
          touch("touchmove", [{ clientX: 320, clientY: 410 }], row) // a late horizontal drift
          touch("touchend", [{ clientX: 320, clientY: 410 }], row)
          expect(row.dataset.swipe).toBeUndefined()
-         expect(seenMod.recordSeen).not.toHaveBeenCalled()
-         expect(nav.toggleSaved).not.toHaveBeenCalled()
+         expect(nav.isRead(2)).toBe(false)
+         expect(nav.isSaved(2)).toBe(false)
       })
    })
 
-   // ── onStoreGrown — silent top-reopen after a store refresh ───────────────
-   // A grown store (data.refresh + nav.onStoreRefreshed, both merged) must NOT
-   // rebuild or move the viewport: the top merely reopens (terminus off, sentinel
-   // kicked live again) so newer rows arrive through the existing prepend +
-   // scroll-compensation machinery — invisibly above the fold when parked at the
-   // top, on the next upward scroll otherwise. Exception: an empty state
-   // (nothing on screen to disturb) rebuilds instead.
+   // ── onStoreGrown — silent top-reopen after a gen adoption ───────────────
+   // An adopted state that brought new articles must NOT rebuild or move the
+   // viewport: the view pages in newer cards (pageNewer, which nav already started
+   // on the adoption) and the top merely reopens (terminus off, sentinel kicked
+   // live again), so newer rows arrive through the existing prepend +
+   // scroll-compensation machinery. Exception: an empty state (nothing on screen
+   // to disturb) rebuilds instead.
    describe("onStoreGrown", () => {
       it("reopens an exhausted top and pages the arrivals in, without rebuilding", async () => {
-         setIndex(3) // chrons 0..2, anchored at newest → exhaustedTop, LATEST terminus
+         seed(3) // [2,1,0]; the top of the lane is painted → LATEST terminus
+         await open()
          await list.render()
          expect($top()).not.toBeNull()
          const keptRow = $rows()[0] // the node that was on top before
          const rowsBefore = $rows().length
 
-         // Grow the store: article 3 lands above the current window.
-         data._arts.set(3, art({ f: 1, t: "title 3", a: 3 }))
-         data.db.total_art = 4
+         server.commit([{ f: 1, t: "title 3", w: 3 }]) // id 3 lands above the window
 
          await list.onStoreGrown()
-         // The reopen PAGES: the observer it also kicks only re-delivers an
-         // intersection that is already true, i.e. only for a list parked at its
-         // top — and an anchored list sits centered on the article being read.
-         expect($chrons()[0]).toBe(3)
+         expect($ids()[0]).toBe(3)
          expect($rows().length).toBe(rowsBefore + 1)
          // Prepended, not rebuilt: the surrounding rows are the same nodes.
          expect($rows()[1]).toBe(keptRow)
          // …and the top re-exhausted at the new newest end.
          expect($top()).not.toBeNull()
+         // The view paged newer (after=2) instead of reloading (spec §5.2).
+         expect(apiCalls().filter((c) => c.includes("after="))).toEqual([
+            `GET /api/list?lane=all&unread=0&after=2&i=${server.instance}`,
+         ])
       })
 
-      it("keeps the terminus when the refresh brought nothing for this filter", async () => {
-         setIndex(3)
+      it("keeps the terminus when the adoption brought nothing for this lane", async () => {
+         seed(3)
+         server.feed(2)
+         await open(["1"])
          await list.render()
          expect($top()).not.toBeNull()
-         await list.onStoreGrown() // no growth: the probe finds nothing newer
+         server.commit([{ f: 2, t: "elsewhere", w: 3 }]) // another feed's article
+         await list.onStoreGrown()
+         expect($ids()).toEqual([2, 1, 0])
          expect($top()).not.toBeNull() // terminus untouched, no flicker
       })
 
       it("rebuilds when the list shows an empty state", async () => {
-         setIndex(0)
+         server.feed(1)
+         await open()
          await list.render()
          expect(container.querySelector(".srr-list-empty")).not.toBeNull()
 
-         data._arts.set(0, art({ f: 1, t: "title 0", a: 0 }))
-         data.db.total_art = 1
+         server.commit([{ f: 1, t: "title 0", w: 0 }])
+         await data.refresh() // the adoption that grew the store
 
          await list.onStoreGrown()
-         expect($rows().length).toBeGreaterThan(0)
+         expect($ids()).toEqual([0])
          expect(container.querySelector(".srr-list-empty")).toBeNull()
       })
 
-      it("a stale probe bails on the token guard when a rerender supersedes it mid-flight", async () => {
-         // Same discipline as "a superseding render aborts the gated one": gate
-         // the reopen probe, rebuild while it's pending, then release it — the
-         // stale onStoreGrown must not reopen the NEW render's top.
-         setIndex(3)
+      it("an empty view rebuilds from the first cards its pageNewer brought", async () => {
+         seed(2, { read: () => true })
+         await open([], { unread: true }) // caught up: the unread view opened empty
          await list.render()
-         data._arts.set(3, art({ f: 1, t: "title 3", a: 3 }))
-         data.db.total_art = 4
+         expect(container.querySelector(".srr-caughtup-check")).not.toBeNull()
+         server.commit([{ f: 1, t: "fresh", w: 2 }])
+         await data.refresh()
+         await list.onStoreGrown()
+         expect($ids()).toEqual([2])
+      })
 
-         let release: (() => void) | null = null
-         const gate = new Promise<void>((r) => (release = () => r()))
-         nav.neighborNewer.mockImplementationOnce(async (chron: number) => {
-            await gate
-            return data.findRight(chron + 1)
-         })
-
-         const p = list.onStoreGrown() // probe dispatched, gated
-         await list.rerender() // supersede: fresh token, rows [3..0], terminus present
-         expect($chrons()).toEqual([3, 2, 1, 0])
+      it("a stale reopen bails on the token guard when a rerender supersedes it mid-flight", async () => {
+         seed(3)
+         await open()
+         await list.render()
+         server.commit([{ f: 1, t: "title 3", w: 3 }])
+         const held = server.hold(/after=2/)
+         const p = list.onStoreGrown() // the after= page dispatched, held
+         await tick()
+         await list.rerender() // supersede: a fresh token, rows [2..0], terminus present
+         expect($ids()).toEqual([2, 1, 0])
          expect($top()).not.toBeNull()
-         release!()
+         held.release()
          await p
-         // The stale probe found a match but bailed on the token guard: the new
-         // render's terminus stays, exactly once.
+         // The stale reopen bailed on the token guard: the new render's terminus
+         // stays, exactly once.
          expect(container.querySelectorAll(".srr-wire-top").length).toBe(1)
+         expect($ids()).toEqual([2, 1, 0])
       })
 
       it("kicks the top-sentinel observer on reopen so a user parked at the top still pages", async () => {
          // IntersectionObserver only fires on intersection CHANGES, and the usual
-         // exhaustedTop position is parked at scroll 0 with the top sentinel
+         // exhausted-top position is parked at scroll 0 with the top sentinel
          // ALREADY intersecting — removing the terminus alone would never resume
          // paging there. The reopen must unobserve+re-observe the top sentinel,
          // which re-delivers its CURRENT intersection state.
@@ -2440,88 +2130,130 @@ describe("list", () => {
             unobserve(el: Element): void {
                calls.push({ op: "unobserve", el })
             }
-            disconnect(): void {
-               // teardownObserver calls this on rebuild; nothing to record
-            }
+            disconnect(): void {}
          }
          vi.stubGlobal("IntersectionObserver", FakeIO)
-         try {
-            setIndex(3)
-            await list.render()
-            // render lays [topSentinel, rows, bottomSentinel] into the container.
-            const sentinel = container.firstElementChild!
-            expect(sentinel.className).toBe("srr-list-sentinel")
-            calls.length = 0
+         seed(3)
+         await open()
+         await list.render()
+         await drainFrames() // the land-once settle commits, and starts the observer
+         // render lays [topSentinel, rows, bottomSentinel] into the container
+         // (after the pill, when one is showing): the first sentinel is the top one.
+         const sentinel = container.querySelector(".srr-list-sentinel")!
+         expect(sentinel.nextElementSibling!.className).toBe("srr-list-rows")
+         calls.length = 0
 
-            data._arts.set(3, art({ f: 1, t: "title 3", a: 3 }))
-            data.db.total_art = 4
-            await list.onStoreGrown()
-            expect(calls).toEqual([
-               { op: "unobserve", el: sentinel },
-               { op: "observe", el: sentinel },
-            ])
-         } finally {
-            vi.unstubAllGlobals()
-         }
+         server.commit([{ f: 1, t: "title 3", w: 3 }])
+         await list.onStoreGrown()
+         expect(calls).toEqual([
+            { op: "unobserve", el: sentinel },
+            { op: "observe", el: sentinel },
+         ])
       })
    })
 
-   // ── "N new" arrivals pill (RDR3) ─────────────────────────────────────────
-   // The silent prepend keeps the viewport pinned, which also makes the new rows
-   // invisible. The pill is the signal — an OVERLAY, so the list's layout (and
-   // therefore the pinning contract) is untouched — counting only what the
-   // prepend already handed it.
-   describe("new-arrivals pill", () => {
+   // ── "N new" arrivals pill (RDR-07) and the newest card shown (RDR-32) ──────
+   // The pill counts the unread lane members above the viewport: the unread
+   // cards above the first visible row, plus its range's newer_unread, less this
+   // reader's own marks since. The same scan reports that row to the view as
+   // shown — mark-all-read's upto. Both read real geometry, which jsdom does not
+   // have: scrolledTo lays the rows out by hand.
+   describe("arrivals pill and the newest card shown", () => {
       const $pill = () => container.querySelector<HTMLElement>(".srr-new-pill")
 
-      // Reopen an exhausted top with one fresh article waiting above it.
-      async function grow(from: number, added: number): Promise<void> {
-         setIndex(from)
-         await list.render()
-         for (let i = from; i < from + added; i++) data._arts.set(i, art({ f: 1, t: "title " + i, a: i }))
-         data.db.total_art = from + added
-         await list.onStoreGrown()
+      // Lay the rows out so `id`'s row is the first to reach into the viewport:
+      // every row above it in the list sits above the fold. A row painted later
+      // keeps jsdom's zero rect, which reads as above the fold too.
+      function scrolledTo(id: number): void {
+         const rows = $rows()
+         const k = rows.findIndex((r) => Number(r.dataset.chron) === id)
+         rows.forEach((r, i) => (r.getBoundingClientRect = () => (i < k ? rect(-100, -50) : rect(10, 60))))
+      }
+      // A scroll, then the frames it (and any settle in flight) schedules.
+      async function scroll(): Promise<void> {
+         window.dispatchEvent(new Event("scroll"))
+         await drainFrames()
       }
 
-      it("raises the pill with the arrivals the reopened runway prepends", async () => {
-         // The reopen prepends its first batch itself, so the announcement lands
-         // with the rows rather than waiting for a scroll that may never come —
-         // the pill exists precisely for arrivals the reader would not otherwise
-         // notice, and one that only appears once you have scrolled to the top
-         // announces rows already on screen.
-         await grow(3, 1)
-         expect($chrons()[0]).toBe(3)
+      it("counts the unread lane members above the first visible row", async () => {
+         seed(10, { read: (id) => id === 7 })
+         await open()
+         await list.render() // [9..0], landing on 0
+         scrolledTo(5)
+         await scroll()
+         // 6, 8 and 9 are unread above 5; 7 was read.
          const pill = $pill()
-         expect(pill).not.toBeNull()
-         expect(pill!.textContent).toContain("1 new")
+         expect(pill!.textContent).toContain("3 new")
          expect(pill!.tagName).toBe("BUTTON") // a control, not decoration
-         expect(pill!.getAttribute("aria-label")).toBe("1 new article — jump to the top of the list")
+         expect(pill!.getAttribute("aria-label")).toBe("3 new articles — jump to the top of the list")
       })
 
-      it("accumulates across the batches one reopened runway drains", async () => {
-         // 40 arrivals > BATCH(30): the runway pages twice before re-exhausting.
-         await grow(3, 40) // the reopen pages the first batch
-         expect($pill()!.textContent).toContain("30 new")
-         await list.loadNewer()
-         expect($pill()!.textContent).toContain("40 new")
-         // Runway drained (top exhausted again) — a further page-in is a no-op
-         // and, crucially, nothing else counts as an arrival from here.
-         await list.loadNewer()
-         expect($pill()!.textContent).toContain("40 new")
+      it("adds the unread members the window does not hold yet (the range's newer_unread)", async () => {
+         seed(250)
+         await open([], { cursor: 50 }) // the entry page holds 0..99; 150 unread lie above it
+         await list.render() // [80..21]
+         scrolledTo(80)
+         await scroll()
+         expect($pill()!.textContent).toContain("169 new") // 81..99 resident, plus 150
       })
 
-      it("stays away for ordinary upward paging (no store growth)", async () => {
-         setIndex(100)
-         nav._setAnchor(50)
+      it("subtracts this reader's own marks above the row since the count was fetched", async () => {
+         seed(250)
+         await open([], { cursor: 50 })
          await list.render()
-         await list.loadNewer() // the user scrolling toward rows they already know about
-         expect($chrons()[0]).toBe(99)
+         nav.markRead(90, true) // a resident card above the top visible row
+         const readstate = await import("./readstate")
+         readstate.mark([{ id: 200, f: 1, read: false }], true) // and one past the window's top
+         scrolledTo(80)
+         await scroll()
+         expect($pill()!.textContent).toContain("167 new")
+      })
+
+      it("follows a mark made elsewhere on the next refresh (the listRows effect)", async () => {
+         seed(10)
+         await open()
+         await list.render()
+         scrolledTo(7)
+         await scroll()
+         expect($pill()!.textContent).toContain("2 new") // 8, 9
+         nav.markRead(9, true) // e.g. read in the reader
+         list.refresh()
+         await drainFrames()
+         expect($pill()!.textContent).toContain("1 new")
+      })
+
+      it("is hidden with nothing unread above, and comes back as the reader scrolls away from the top", async () => {
+         seed(10)
+         await open()
+         await list.render()
+         scrolledTo(9)
+         await scroll()
          expect($pill()).toBeNull()
+         scrolledTo(6)
+         await scroll()
+         expect($pill()!.textContent).toContain("3 new")
+      })
+
+      it("counts the arrivals a gen adoption paged in above the fold", async () => {
+         seed(3)
+         await open()
+         await list.render() // [2,1,0]
+         scrolledTo(2) // the top row in view: nothing above it
+         await scroll()
+         expect($pill()).toBeNull()
+         server.commit([{ f: 1, t: "title 3", w: 3 }])
+         await list.onStoreGrown() // 3 prepended above, compensated out of sight
+         await drainFrames()
+         expect($ids()[0]).toBe(3)
+         expect($pill()!.textContent).toContain("1 new")
       })
 
       it("tapping it scrolls to the top and dismisses", async () => {
-         await grow(3, 1)
-         await list.loadNewer()
+         seed(10)
+         await open()
+         await list.render()
+         scrolledTo(5)
+         await scroll()
          const spy = window.scrollTo as unknown as ReturnType<typeof vi.fn>
          spy.mockClear()
          $pill()!.click()
@@ -2529,225 +2261,265 @@ describe("list", () => {
          expect($pill()).toBeNull()
       })
 
-      it("dismisses itself when the top is reached organically", async () => {
-         await grow(3, 1)
-         await list.loadNewer()
-         expect($pill()).not.toBeNull()
-         // jsdom parks scrollY at 0 — a scroll event there IS "reached the top".
-         window.dispatchEvent(new Event("scroll"))
-         expect($pill()).toBeNull()
-      })
-
-      it("a rebuild drops it (and its scroll listener)", async () => {
-         await grow(3, 1)
-         await list.loadNewer()
+      it("a rebuild drops it", async () => {
+         seed(10)
+         await open()
+         await list.render()
+         scrolledTo(5)
+         await scroll()
          expect($pill()).not.toBeNull()
          await list.rerender()
          expect($pill()).toBeNull()
-         // The listener went with it: a scroll after the rebuild must not throw
-         // or resurrect anything.
+      })
+
+      it("stays out of search and ★ Saved: the window counts 0 for a set lane", async () => {
+         seed(10, { saved: (id) => id + 1 })
+         await open(["q:title"])
+         await list.render()
+         scrolledTo(3)
+         await scroll()
+         expect($pill()).toBeNull()
+         nav.applyFilter(["~saved"])
+         await list.render()
+         scrolledTo(3)
+         await scroll()
+         expect($pill()).toBeNull()
+      })
+
+      it("reports the first visible row as the newest card shown — never a row only paged in (RDR-32)", async () => {
+         seed(250)
+         await open([], { cursor: 50 })
+         await list.render() // rows [80..21]; 81..99 are resident but not painted
+         expect(nav.view().newestShown()).toBe(-1) // nothing on screen has been scanned yet
+         scrolledTo(60)
+         await scroll()
+         expect(nav.view().newestShown()).toBe(60)
+         await list.loadNewer() // 81..99 painted above, out of sight (compensated)
+         await drainFrames()
+         expect(nav.view().newestShown()).toBe(60) // still the top visible row
+         scrolledTo(85)
+         await scroll()
+         expect(nav.view().newestShown()).toBe(85)
+      })
+
+      it("a hidden list (the reader over it) reports nothing and shows no pill", async () => {
+         seed(10)
+         await open()
+         await list.render()
+         container.hidden = true
+         scrolledTo(5)
+         await scroll()
+         expect(nav.view().newestShown()).toBe(-1)
+         expect($pill()).toBeNull()
+      })
+
+      it("a land-once build reports nothing until it has landed: upto never covers rows above the landing (RDR-32)", async () => {
+         // Land-once holds at the top of the list until its settle commits, with
+         // the rows above the landing on screen. A scan in that hold — a scroll,
+         // or any refresh() — would note the top row, and mark-all-read would
+         // then mark up to it: articles the reader never saw.
+         seed(10)
+         await open() // lands on 0, the oldest unread, under 9..1
+         await list.render()
+         expect(container.classList.contains("srr-list-anchoring")).toBe(true)
+         scrolledTo(9) // the hold: the top of the list is what is on screen
+         const k = frames.length // the settle's first frame is already queued
          window.dispatchEvent(new Event("scroll"))
+         list.refresh()
+         for (const f of frames.splice(k)) f(0) // the scan's frame alone
+         expect(nav.view().newestShown()).toBe(-1)
          expect($pill()).toBeNull()
+         scrolledTo(3) // landed: the rows around 0's are in view
+         await drainFrames() // the settle commits, and its scan runs: no scroll needed
+         expect(container.classList.contains("srr-list-anchoring")).toBe(false)
+         expect(nav.view().newestShown()).toBe(3)
       })
 
-      it("stays out of search mode (explicit result set, and the search bar owns that strip)", async () => {
-         setIndex(3)
-         nav._setSearch("title")
+      // A list opened and never scrolled still has a newest card shown — or
+      // mark-all-read would never arm (canMarkLaneRead). Each build path scans
+      // once it shows its rows, with no scroll event.
+      it("a top seed reports its top visible row once painted, unscrolled", async () => {
+         seed(10, { read: () => true }) // nothing unread: the view lands on its newest, the top
+         await open()
          await list.render()
-         data._arts.set(3, art({ f: 1, t: "title 3", a: 3 }))
-         data.db.total_art = 4
-         await list.onStoreGrown()
-         await list.loadNewer()
-         expect($pill()).toBeNull()
+         expect(container.classList.contains("srr-list-anchoring")).toBe(false)
+         scrolledTo(8)
+         await drainFrames()
+         expect(nav.view().newestShown()).toBe(8)
       })
 
-      it("stays out of ★ Saved too — a lane you curate, not a feed you follow", async () => {
-         // Saving an article from the reader can itself reopen an exhausted
-         // Saved runway (the new save arrives newer than every row on screen);
-         // an "N new" pill announcing an article the reader just saved
-         // themself would be noise, not news — see nav.lanePeek() (D11).
-         setIndex(6)
-         nav._setSaved([0, 2, 4])
-         nav.filter.saved = true
+      it("an immediate anchor reports its top visible row at its settle commit, unscrolled", async () => {
+         seed(10)
+         await open([], { cursor: 5 })
+         await list.render(true) // returning from the reader
+         scrolledTo(6)
+         await drainFrames()
+         expect(nav.view().newestShown()).toBe(6)
+      })
+
+      it("follows the pane's own scroll in split view (the window does not scroll there)", async () => {
+         model.split.set(true)
+         seed(10)
+         await open([], { cursor: 5 })
+         await list.render(true)
+         scrolledTo(3)
+         await drainFrames()
+         expect(nav.view().newestShown()).toBe(3)
+         scrolledTo(7)
+         container.dispatchEvent(new Event("scroll")) // the pane scrolled; scroll does not bubble
+         await drainFrames()
+         expect(nav.view().newestShown()).toBe(7)
+      })
+
+      it("reports to the view its rows came from, never to a newer one nav has opened since (5g-i)", async () => {
+         seed(6, { feed: (id) => (id % 2 === 0 ? 1 : 2) })
+         await open(["1"])
+         await list.render() // feed 1: [4, 2, 0]
+         await drainFrames()
+         const built = nav.view()
+         nav.applyFilter([]) // the next lane, its view opened (by the reader) before the list rebuilds
+         await nav.listAnchor()
+         const next = nav.view()
+         expect(next).not.toBe(built)
+         scrolledTo(2)
+         await scroll()
+         expect(built.newestShown()).toBe(2)
+         expect(next.newestShown()).toBe(-1) // [ALL] holds 2 as well, and was told nothing
+      })
+
+      it("rewrites the pill only when its count changes, and is no live region (5g-o)", async () => {
+         seed(10)
+         await open()
          await list.render()
-         expect($chrons()).toEqual([4, 2, 0])
-         data._arts.set(5, art({ f: 1, t: "title 5", a: 5 }))
-         data.db.total_art = 6
-         nav._setSaved([0, 2, 4, 5]) // the new save, appended (newest)
-         await list.onStoreGrown()
-         await list.loadNewer()
-         expect($pill()).toBeNull()
+         scrolledTo(5)
+         await scroll()
+         const pill = $pill()!
+         expect(pill.textContent).toContain("4 new") // 6..9
+         expect(pill.hasAttribute("aria-live")).toBe(false) // the count follows the scroll: a live region would talk on every frame
+         const text = pill.querySelector(".srr-new-pill-label")!.firstChild
+         await scroll() // the same rows in view: the same count
+         expect(pill.querySelector(".srr-new-pill-label")!.firstChild).toBe(text)
+         scrolledTo(6)
+         await scroll()
+         expect(pill.textContent).toContain("3 new")
       })
    })
 
    // followCursor hands back the rebuild it starts, so app.ts can chain the
    // search bar's sync after a pane built this way.
    it("followCursor returns the rebuild it starts, and null when it starts none", async () => {
-      setIndex(4)
+      seed(4)
+      await open()
       await list.render()
-      nav._setPos(Number($rows()[0].dataset.chron))
+      point(Number($rows()[0].dataset.chron))
       expect(list.followCursor()).toBeNull() // fast path: a rendered row
       list.invalidate()
       const stale = list.followCursor()
       expect(stale).toBeInstanceOf(Promise)
       await stale
-      nav._setPos(-1)
+      nav.select(-1, -1)
       expect(list.followCursor()).toBeNull() // no cursor, window still fits
       list.invalidate()
       const unanchored = list.followCursor()
       expect(unanchored).toBeInstanceOf(Promise)
       await unanchored
-      nav._setAnchor(2)
+      point(2)
       const build = list.rerender()
       expect(list.followCursor()).toBeNull() // joins the rebuild in flight
       await build
    })
 
-   // A row, a page or a cursor claim applies the device state and the cursor as
-   // they are when it lands, not as they were when its build or fetch started.
+   // A row, a page or a cursor claim applies the read state, the saved set and
+   // the cursor as they are when it lands, not as they were when its build or
+   // its page started.
    describe("rows and cursor claims use the state current when they apply", () => {
-      const tick = () => new Promise((r) => setTimeout(r, 0))
-      const unread = () =>
-         $rows()
-            .filter((a) => a.classList.contains("srr-row-unread"))
-            .map((a) => a.dataset.chron)
-      // loadMeta held for the chrons `held` names; everything else answers at once.
-      const gateMeta = (held: (chron: number) => boolean) => {
-         let release!: () => void
-         const gate = new Promise<void>((r) => (release = r))
-         data.loadMeta.mockImplementation(async (chron: number) => {
-            if (held(chron)) await gate
-            const a = data._arts.get(chron)!
-            return { f: a.f, w: a.p || a.a, t: a.t }
-         })
-         return () => {
-            release()
-            data.loadMeta.mockImplementation(async (chron: number) => {
-               const a = data._arts.get(chron)!
-               return { f: a.f, w: a.p || a.a, t: a.t }
-            })
-         }
-      }
-
       // The fast path centres the anchor; in ★ Saved a row un-saved from the
       // reader must already be gone, or its removal (listRows' refresh, later)
       // shifts the centred row by its height.
       it("the show() fast path drops ★ Saved rows un-saved elsewhere before centring the anchor", async () => {
-         setIndex(8)
-         nav.filter.saved = true
-         nav._setSaved([2, 3, 4, 5, 6])
+         seed(8, { saved: (id) => (id >= 2 && id <= 6 ? id : null) })
+         await open(["~saved"])
          await list.render()
-         expect($chrons()).toContain(5)
-         nav._setPos(4)
-         nav._setSaved([2, 3, 4, 6]) // 5 un-saved from the reader, above the anchor
+         expect($ids()).toContain(5)
+         point(4)
+         nav.toggleSaved(5) // 5 un-saved from the reader, above the anchor
          const fiveAtScroll: boolean[] = []
-         vi.mocked(window.scrollTo).mockImplementation(() => void fiveAtScroll.push($chrons().includes(5)))
+         vi.mocked(window.scrollTo).mockImplementation(() => void fiveAtScroll.push($ids().includes(5)))
          await list.show()
          expect(fiveAtScroll).toEqual([false])
       })
 
-      // A fill paints the read state as of the fill, not as of the build.
-      it("a row filled after a mid-fill seen write paints the new read state", async () => {
-         setIndex(4)
-         const release = gateMeta((c) => c === 0)
-         const p = list.render()
-         await tick()
-         nav._setSeen({ "feed:1": 3 }) // read everything while row 0's card is in flight
-         list.refresh()
-         release()
-         await p
-         expect(unread()).toEqual([])
-      })
-
-      it("a page appended after a mid-fetch seen write paints the new read state", async () => {
-         setIndex(40)
-         await list.render() // 39..10
-         const release = gateMeta((c) => c < 10)
+      it("a page appended after a mark recorded mid-flight paints the mark", async () => {
+         seed(250, { read: () => true })
+         await open()
+         await list.render()
+         for (let i = 0; i < 3; i++) await list.loadMore() // painted down to 150, the window's edge
+         const held = server.hold(/before=150/)
          const page = list.loadMore()
          await tick()
-         nav._setSeen({ "feed:1": 39 })
-         release()
+         // Marked unread while the page is in flight (an id the window does not
+         // hold yet): the overlay entry, not the page's card, decides its row.
+         const readstate = await import("./readstate")
+         readstate.mark([{ id: 149, f: 1, read: true }], false)
+         held.release()
          await page
-         expect($chrons()).toContain(0)
-         expect(unread().filter((c) => Number(c) < 10)).toEqual([]) // the page, not the rows already on screen
+         expect($row(149).classList.contains("srr-row-unread")).toBe(true)
+         expect($row(148).classList.contains("srr-row-unread")).toBe(false)
       })
 
-      it("a page prepended after a mid-fetch seen write paints the new read state", async () => {
-         setIndex(100)
-         nav._setAnchor(50)
-         await list.render() // a window around 50, newer rows still to page in
-         const top = Math.max(...$chrons())
-         const release = gateMeta((c) => c > top)
+      it("a page prepended after a mark recorded mid-flight paints the mark", async () => {
+         seed(250)
+         await open([], { cursor: 50 })
+         await list.render()
+         await list.loadNewer() // painted up to 99, the window's edge
+         const held = server.hold(/after=99/)
          const page = list.loadNewer()
          await tick()
-         nav._setSeen({ "feed:1": 99 })
-         release()
+         const readstate = await import("./readstate")
+         readstate.mark([{ id: 100, f: 1, read: false }], true)
+         held.release()
          await page
-         expect(Math.max(...$chrons())).toBeGreaterThan(top)
-         expect(unread().filter((c) => Number(c) > top)).toEqual([]) // the page, not the rows already on screen
+         expect($row(100).classList.contains("srr-row-unread")).toBe(false)
+         expect($row(101).classList.contains("srr-row-unread")).toBe(true)
       })
 
-      it("a search row filled after a mid-fill seen write paints the new read state", async () => {
-         setIndex(3)
-         nav._setSearch("title")
-         const release = gateMeta((c) => c === 0)
-         const p = list.render()
-         await tick()
-         nav._setSeen({ "feed:1": 2 })
-         list.refresh()
-         release()
-         await p
-         expect(unread()).toEqual([])
-      })
-
-      // A rebuild that started before a landing must not claim the cursor
-      // the landing just wrote — the reader would show one article while the
+      // A rebuild that started before a landing must not claim the cursor the
+      // landing just wrote — the reader would show one article while the
       // cursor, the star and the arrows describe the list's seed.
       it("a rebuild does not claim the cursor once a landing moved it mid-build", async () => {
-         setIndex(8)
-         nav._setListAnchor(2) // the lane's resume row: a claim candidate
-         let release!: () => void
-         const gate = new Promise<void>((r) => (release = r))
-         const feedLeft = nav.feedLeft.getMockImplementation()!
-         nav.feedLeft.mockImplementationOnce(async (from: number) => {
-            await gate
-            return feedLeft(from)
-         })
-         nav.select.mockClear()
+         // The view (feed 1) lands on 2: a claim candidate. The landing made
+         // meanwhile is on another feed's article, which the view does not hold,
+         // so the seed stays 2 — and the claim must still stand down.
+         seed(8, { feed: (id) => (id < 6 ? 1 : 2), read: (id) => id < 2 })
+         await open(["1"])
+         const held = server.hold(/GET \/api\/list/)
          const p = list.render()
          await tick()
-         nav._setPos(6) // a landing committed while the build was walking
-         release()
+         point(7) // a landing committed while the entry page was in flight
+         held.release()
          await p
-         expect(nav.select).not.toHaveBeenCalled()
-         expect(nav.currentChron()).toBe(6)
+         expect(nav.currentChron()).toBe(7)
+         expect($current()).toEqual([])
       })
 
       it("a search rebuild does not claim the cursor once a landing moved it mid-build", async () => {
-         setIndex(8)
-         nav._setSearch("title")
-         let release!: () => void
-         const gate = new Promise<void>((r) => (release = r))
-         const feedLeft = nav.feedLeft.getMockImplementation()!
-         nav.feedLeft.mockImplementationOnce(async (from: number) => {
-            await gate
-            return feedLeft(from)
-         })
-         nav.select.mockClear()
+         seed(8, { title: (id) => (id < 4 ? "title " + id : "other " + id) }) // 0..3 match
+         await open(["q:title"])
+         const held = server.hold(/lane=search/)
          const p = list.render()
          await tick()
-         nav._setPos(3)
-         release()
+         point(6) // not a match: the seed stays the best match, 3
+         held.release()
          await p
-         expect(nav.select).not.toHaveBeenCalled()
+         expect(nav.currentChron()).toBe(6)
+         expect($current()).toEqual([])
       })
 
-      it("a rebuild with no landing mid-build still claims its resume row", async () => {
-         setIndex(8)
-         nav._setListAnchor(2)
-         nav.select.mockClear()
+      it("a rebuild with no landing mid-build still claims its landing", async () => {
+         seed(8, { read: (id) => id < 2 })
+         await open()
          await list.render()
-         expect(nav.select).toHaveBeenCalledWith(2, 1)
+         expect(nav.currentChron()).toBe(2)
       })
    })
 })

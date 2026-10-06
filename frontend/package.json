@@ -11,9 +11,8 @@
     }
   },
   "scripts": {
-    "dev": "concurrently -k npm:serve npm:servep",
-    "serve": "SRR_CDN_URL=${SRR_CDN_URL:-http://localhost:3000} parcel serve src/index.html src/admin.html src/design.html --no-cache",
-    "servep": "serve --cors -l 3000 \"$(node parcel/resolve-store.js)\"",
+    "dev": "npm run serve",
+    "serve": "parcel serve src/index.html src/admin.html src/design.html --no-cache",
     "build": "rm -rf ../dist/drrf && parcel build src/index.html --dist-dir ../dist/drrf --no-cache --no-source-maps && parcel build src/admin.html --dist-dir ../dist/drrf --no-cache --no-source-maps",
     "smoke": "node e2e/boot-smoke.mjs",
     "test": "vitest run",
@@ -37,7 +36,6 @@
     "parcel": "^2.16.4",
     "prettier": "^3.8.1",
     "puppeteer": "25.0.2",
-    "serve": "^14.2.6",
     "typescript-eslint": "^8.58.0",
     "vitest": "^4.1.2"
   }

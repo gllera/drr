@@ -39,29 +39,11 @@ interface IDB extends Partial<Omit<IManifestWire, "names" | "feeds">> {
 interface IShowFeed {
    has_left: boolean
    has_right: boolean
-   // The next pill's pending readout (pendingRight). Feed/tag/[ALL]: the
-   // filter's live unread count with each member's frontier floored at the
-   // cursor — what is UNREAD AND AHEAD. Identical to the picker badges on
-   // every recorded landing (recordSeen already raised the members to pos),
-   // ticking down by exactly 1 per forward step; on an unrecorded landing
-   // (switch resume, restored #pos) it reads one below the badge — the badge
-   // counts the not-yet-consumed article on screen, the pill counts what →
-   // still has. The last article reads 0 either way. Saved/search count their
-   // explicit set strictly after this article (a queue/hit countdown — no
-   // badge to agree with). -1 = unknown (a degraded count probe): the pill
-   // hides its digits but next still works off has_right.
+   // The next pill's count (nav.ts aheadOf, design §6.5): what → still has
+   // from this article — the ★ Saved ghost's countdown, else the view's. -1 =
+   // unknown: the pill hides its digits but next still works off has_right.
    right_count: number
    article: IArticle
    // True only for the synthetic "(no matching articles)" placeholder.
    placeholder?: boolean
-   // Distinguishes the two unread-only placeholders so the reader can pick the
-   // right empty-state message: true = a feed/tag you've never opened (it HAS
-   // unread, but no already-read article to resume onto → "start from the list");
-   // false/absent = the caught-up placeholder (nothing unread) or a plain no-match.
-   notStarted?: boolean
-   // Set only alongside notStarted: the feed of the oldest unread article — the
-   // one the armed Next opens — so the placeholder can name WHICH feed is the
-   // never-read one (a tag lane's label alone can't). Absent on a probe blip;
-   // the message then falls back to the lane label.
-   startFeed?: number
 }

@@ -6,8 +6,9 @@ const { readConfigYaml, parseKey } = require("./srr-config")
 // store sits next to index.html, so PACK_BASE resolves to the bundle's own
 // directory via base.ts's `new URL(".", window.location.href)` — the bundle
 // renders AND fetches packs from any store root it's installed into). The dev
-// pack server does NOT rely on this fallback: `serve` (package.json) sets
-// SRR_CDN_URL=http://localhost:3000 explicitly, which the env check below wins.
+// server relies on this fallback too: its bundle's base is the Parcel origin's
+// root, where .proxyrc.js forwards /assets/ to drr serve. drr's config has no
+// cdn-url key, so only a stale srr-era drr.yaml could set one.
 //
 // Normalized with a trailing slash HERE, in the producer. A store base is a
 // DIRECTORY, and every consumer that treats it as one was re-deriving that:

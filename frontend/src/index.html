@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en">
    <head>
-      <title>SRR</title>
+      <title>drr</title>
       <meta charset="utf-8" />
       <!-- Script-injection backstop: article HTML is untrusted and lives in the
            main DOM two sanitizers deep — even a bypass must not execute script.
@@ -17,7 +17,7 @@
            anchors to the (now smaller) layout viewport and floats above the screen
            bottom with a blank gap below it. Zooming IN stays unrestricted. -->
       <meta name="viewport" content="width=device-width,initial-scale=1.0,minimum-scale=1.0,viewport-fit=cover" />
-      <meta name="description" content="Static RSS reader." />
+      <meta name="description" content="RSS reader." />
       <!-- Document-wide referrer suppression: fmt.ts already stamps
            referrerpolicy=no-referrer on every <img>, but <video>/<source>/<audio>
            take no such attribute (HTML spec gap), so hotlink-protected media
@@ -31,7 +31,7 @@
       <meta name="theme-color" content="#fafaf7" media="(prefers-color-scheme: light)" />
       <meta name="theme-color" content="#111110" media="(prefers-color-scheme: dark)" />
       <meta name="apple-mobile-web-app-capable" content="yes" />
-      <meta name="apple-mobile-web-app-title" content="SRR" />
+      <meta name="apple-mobile-web-app-title" content="drr" />
       <meta name="mobile-web-app-capable" content="yes" />
       <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8' fill='%23f26522'><circle cx='1' cy='7' r='1'/><path d='M0 3v1a4 4 0 014 4h1A5 5 0 000 3z'/><path d='M0 0v1a7 7 0 017 7h1A8 8 0 000 0z'/></svg>" />
       <link rel="apple-touch-icon" href="apple-touch-icon.png" />
@@ -62,13 +62,13 @@
             <div class="srr-imgproxy-body"></div>
          </div>
       </div>
-      <!-- Backup / Restore dialog — export the portable profile (seen progress,
-           saved articles, preferences) as JSON, or import a blob from another
-           device. dropdown.ts populates .srr-backup-body on open. -->
+      <!-- Backup / Restore dialog — export the device preferences (unread-only,
+           the image proxy) as JSON, or restore them from another device's file.
+           dropdown.ts populates .srr-backup-body on open. -->
       <div class="srr-dialog srr-backup-dialog" role="dialog" aria-modal="true" aria-labelledby="srr-backup-title">
          <div class="srr-dialog-card srr-backup-card">
             <h2 class="srr-dialog-title srr-backup-title" id="srr-backup-title">Backup / Restore</h2>
-            <p class="srr-backup-desc">Copy or download your reading progress, saved articles, and preferences — then paste the file on another device to restore them.</p>
+            <p class="srr-backup-desc">Copy or download your preferences — the unread-only filter and the image proxy — then paste them on another device to restore them. Reading progress and saved articles live on the server.</p>
             <div class="srr-backup-body"></div>
          </div>
       </div>

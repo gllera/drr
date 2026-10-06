@@ -1,34 +1,19 @@
-// nav/make-lane.ts — the ONE place a token list becomes a lane. It lives apart
-// from lane.ts so the interface and its implementations never import each other.
-import { readSeen } from "../seen"
-import { classifyTokens, isWatchKey, type Lane, type LaneEnv } from "./lane"
-import { isKnownToken, MembersLane, resolveMembership } from "./lane-members"
-import { SavedLane } from "./lane-saved"
-import { SearchLane } from "./lane-search"
-import { WatchLane } from "./lane-watch"
+// nav/make-lane.ts — the ONE place a token list becomes a lane (step-5 design
+// §7.1): route.laneOf over the resident state's lanes (data.hasLane), so a dead
+// feed, tag or rule falls back to all while a known feed or tag with no
+// articles stays scoped to itself (its empty state).
+import * as data from "../data"
+import { laneOf } from "../route"
+import { keyOf, type Lane } from "./lane"
 
-// `keepKnownEmpty`: applyFilter and switchFilter keep a KNOWN feed/tag with no
-// articles scoped to itself — an empty lane under its own token, so a reload or
-// back to `#!<token>` shows its empty state — while fromHash and a bare
-// `filter.set` fall back to [ALL] like any unresolved token.
-export function makeLane(tokens: readonly string[], env: LaneEnv, opts: { keepKnownEmpty?: boolean } = {}): Lane {
-   const c = classifyTokens(tokens)
-   if (c.kind === "saved") return new SavedLane(tokens)
-   if (c.kind === "search") return new SearchLane(tokens, c.q, env)
-   // A rule the store no longer lists is an unknown token like any other: it falls
-   // through to membership resolution, which finds nothing and lands on [ALL].
-   if (c.kind === "watch" && isWatchKey(tokens[0])) return new WatchLane(tokens, c.rule)
-   if (tokens.length > 0) {
-      const members = resolveMembership(tokens)
-      if (members.size > 0) return withUnseen(new MembersLane(tokens, members, env))
-      if (opts.keepKnownEmpty && tokens.length === 1 && isKnownToken(tokens[0]))
-         return new MembersLane(tokens, new Map(), env)
-   }
-   return withUnseen(new MembersLane([], resolveMembership([]), env))
+export function makeLane(tokens: readonly string[]): Lane {
+   const spec = laneOf(tokens, data.hasLane)
+   // all — whether named, dead or a union — is spelled by no token at all.
+   const canon = spec.kind === "ordered" && spec.token === "all" ? [] : [...tokens]
+   return { tokens: canon, key: keyOf(canon), spec }
 }
 
-// Fold unread-only into a just-built membership (applyUnseen is a no-op unless on).
-function withUnseen(lane: MembersLane): MembersLane {
-   lane.applyUnseen(readSeen())
-   return lane
+// Two lanes are the same lane when the hash spells them the same.
+export function sameLane(a: Lane, b: Lane): boolean {
+   return a.tokens.length === b.tokens.length && a.tokens.every((t, i) => t === b.tokens[i])
 }

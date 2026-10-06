@@ -9,8 +9,14 @@
 // which is what lets effects.test.ts register the real table against fakes.
 //
 // Deliberately NOT here: the article render (guard() does it — it IS the
-// navigation), the frontier-undo snackbar offer (a response to one write, not a
+// navigation), the mark-all-read undo snackbar (a response to one write, not a
 // projection of state), and anything that navigates.
+//
+// The read API's revisions (step-5 design §8.4): model.stateRev moves when the
+// resident state or its counts change, model.readRev when the read-flag
+// overlay does (this tab's marks, an acknowledgement, another tab's write),
+// model.windowRev when a lane window absorbs a page, model.laneEpoch on every
+// explicit lane entry, model.instance when the server's database is replaced.
 import { layout, type Layout } from "./layout"
 import * as model from "./model"
 import { arrayEqual, diffed, effect, resource, signal, untracked } from "./signals"
@@ -32,9 +38,10 @@ function deferred<T extends readonly unknown[]>(
 }
 
 export interface EffectSurfaces {
-   // titleAndBadge: the active store's [ALL] unread tally, the list's tab title,
-   // and the one writer of the badge + the title's leading count.
-   unreadTotal(): Promise<number>
+   // titleAndBadge: the [ALL] unread (nav.allUnread: applied counts ± queued
+   // marks, design §5.1), the list's tab title, and the one writer of the badge
+   // + the title's leading count.
+   unreadTotal(): number
    setListTitle(): void
    applyUnreadTotal(total: number): void
 
@@ -99,43 +106,46 @@ export function registerEffects(s: EffectSurfaces): Effects {
    }
 
    // ── titleAndBadge (RDR12) ───────────────────────────────────────────────────
-   // The tally is a resource keyed on what can change it — the seen map, the
-   // adopted snapshot, the active store — so a burst of writes collapses to the
-   // newest key (the token guard drops older runs), and a rejection leaves the
-   // last written total up rather than surfacing anywhere.
-   const total = resource(
-      () => [model.seen(), model.snapshot(), model.activeMid()],
-      () => s.unreadTotal(),
-      arrayEqual,
-   )
+   // The tally is synchronous over the resident state and the overlay, so it is
+   // a plain effect on what can change it: the counts (stateRev), the overlay
+   // (readRev) and the instance. An unchanged total writes nothing.
+   let total: number | undefined
    effect(() => {
-      const n = total.value()
-      if (n !== undefined) paint(() => s.applyUnreadTotal(n))
+      model.stateRev()
+      model.readRev()
+      model.instance()
+      paint(() => {
+         const n = s.unreadTotal()
+         if (n === total) return
+         s.applyUnreadTotal(n)
+         total = n // after the write: a write that threw is retried on the next change
+      })
    })
    // The LIST's tab title, whenever the list holds focus and whenever what it
-   // names moved under it (a lane, a store, a feed renamed by a refresh). The
+   // names moved under it (a lane, an instance, a feed renamed by a refresh). The
    // reader names its own article through ReaderDeps.setTitle on each render.
    deferred(
-      () => [layout().focus, model.laneTokens(), model.activeMid(), model.snapshot()],
+      () => [layout().focus, model.laneTokens(), model.instance(), model.snapshot()],
       ([focus]) => {
          if (focus === "list") paint(s.setListTitle)
       },
    )
 
    // ── pickerStatus ────────────────────────────────────────────────────────────
-   // The settings menu's footer reads sync.state(), refresh.lastRefreshError()
-   // and the store's freshness; each of those publishes an atom.
+   // The settings menu's footer reads refresh.lastRefreshError() and the
+   // state's freshness (fetched_at, adopted in place); each publishes an atom.
    effect(() => {
-      model.syncStatus()
       model.refreshError()
       model.snapshot()
+      model.stateRev()
       paint(s.refreshSettingsStatus)
    })
 
    // ── readerChrome (D3) ───────────────────────────────────────────────────────
    // prev/next + the pending pill for the article the pane shows, re-derived
-   // whenever something it counts moved WITHOUT a render: a frontier gesture, a
-   // Show-read flip, a store refresh, a row swipe, a sync merge. A landing is
+   // whenever something it counts moved WITHOUT a render: a mark, a Show-read
+   // flip, a state refresh, a row swipe, a page the window absorbed, another
+   // tab's mark. A landing is
    // painted by reader.render from the IShowFeed showFeed already computed, so
    // guard() holds model.rendering across it and records the key it painted;
    // the resource starts nothing for those inputs, and a landing costs exactly
@@ -147,19 +157,21 @@ export function registerEffects(s: EffectSurfaces): Effects {
          c.feedId,
          model.laneTokens(),
          model.unreadOnly(),
-         model.frontierEpoch(),
-         model.seen(),
+         model.laneEpoch(),
+         model.readRev(),
+         model.stateRev(),
          model.saved(),
+         model.windowRev(),
          model.snapshot(),
-         model.activeMid(),
+         model.instance(),
       ]
    }
    let paintedKey: unknown[] | null = null
    let paintedGrowth = untracked(() => model.storeGrown())
    // The chrome inputs as the landing COMMITTED them: nav's resolve() writes the
-   // cursor, its seen raise and model.landed in one batch, so this runs once per
-   // landing with all of them in place. A write that lands later, while
-   // showFeed's probes are still awaited (a sync merge, a row ★), is not in what
+   // cursor, its read mark and model.landed in one batch, so this runs once per
+   // landing with all of them in place. A write that lands later, while the
+   // landing's awaits are still pending (another tab's mark, a row ★), is not in what
    // reader.render is about to paint — so markChromePainted records this key
    // rather than the one current at paint time, and that later write still gets
    // its probe. Keyed on model.landed, not the cursor: a landing on the row the
@@ -185,7 +197,7 @@ export function registerEffects(s: EffectSurfaces): Effects {
       // Tracked, not untracked: a probe that resolves to the SAME object a
       // prior probe already applied (a static fake, or a store that genuinely
       // hasn't changed) must still repaint — the input that triggered it (a
-      // frontier move, a merge) is real even when the projected chrome isn't.
+      // mark, a page) is real even when the projected chrome isn't.
       // Reading pending() here is what makes a settled fetch retrigger this
       // effect regardless of the resolved value's identity. A failed probe
       // applies nothing: the resource keeps the previous value, which describes
@@ -201,7 +213,8 @@ export function registerEffects(s: EffectSurfaces): Effects {
 
    // ── saveButton (S20) ────────────────────────────────────────────────────────
    // Synchronous: a star written anywhere — the reader's button, a row's star, a
-   // row swipe, a sync merge — repaints the button describing that article.
+   // row swipe, another device's save adopted with a state — repaints the button
+   // describing that article.
    effect(() => {
       const c = model.cursor()
       const saved = model.saved()
@@ -213,12 +226,11 @@ export function registerEffects(s: EffectSurfaces): Effects {
    })
 
    // ── feedLabel (S20) ─────────────────────────────────────────────────────────
-   // The readout names the lane and — with more than one store mounted — the
-   // store; reader.paintFeedLabel memoizes on both, so a no-change run is cheap.
+   // The readout names the lane (a feed renamed by a refresh included);
+   // reader.paintFeedLabel memoizes on it, so a no-change run is cheap.
    effect(() => {
       model.laneTokens()
-      model.activeMid()
-      model.mountsRev()
+      model.instance()
       model.snapshot()
       paint(s.paintFeedLabel)
    })
@@ -241,12 +253,12 @@ export function registerEffects(s: EffectSurfaces): Effects {
          resting(layout()),
          model.laneTokens(),
          model.unreadOnly(),
-         model.frontierEpoch(),
-         // The panel's pill and copy count the device state too: a row swipe or
-         // a sync merge moves them while the pane rests.
-         model.seen(),
+         model.laneEpoch(),
+         // The panel's pill and copy count the read state too: a row swipe or
+         // another tab's mark moves them while the pane rests.
+         model.readRev(),
          model.saved(),
-         model.activeMid(),
+         model.instance(),
          model.snapshot(),
          restingRetry(),
       ],
@@ -266,11 +278,12 @@ export function registerEffects(s: EffectSurfaces): Effects {
    // (.then runs outside any effect, so those reads subscribe nothing.)
 
    // ── listSurface ─────────────────────────────────────────────────────────────
-   // The list's MEMBERSHIP moved without a list command (a Show-read flip, a
-   // bulk frontier move under unread-only, a typed query, a store switch): let the
-   // list decide between nothing, invalidate (hidden) and rebuild (on screen).
+   // The list's WINDOW changed without a list command (a Show-read flip, a typed
+   // query, an explicit lane entry, an instance change): let the list decide
+   // between nothing, invalidate (hidden) and rebuild (on screen). A mark is not
+   // here: the frozen view keeps its rows (spec §5.2, D32).
    deferred(
-      () => [layout().listMounted, model.laneTokens(), model.unreadOnly(), model.frontierEpoch(), model.activeMid()],
+      () => [layout().listMounted, model.laneTokens(), model.unreadOnly(), model.laneEpoch(), model.instance()],
       ([listMounted]) => {
          paint(() => {
             const build = s.reconcileList(listMounted)
@@ -284,16 +297,26 @@ export function registerEffects(s: EffectSurfaces): Effects {
    )
 
    // ── listRows ────────────────────────────────────────────────────────────────
-   // Read/unread weight, stars and the current-row highlight follow the seen
-   // map, the saved set and the cursor. Under split with a live pane, a cursor
+   // Read/unread weight, stars and the current-row highlight follow the read
+   // state (the overlay and the counts), the saved set, the pages the window
+   // absorbed and the cursor. Under split with a live pane, a cursor
    // the READER moved brings its row along (followCursor refreshes too) — but
    // not on the crossing itself, whose re-layout tail (app.ts relayoutPane)
    // rebuilds or follows on its own. A cursor the LIST moved (its own row step,
    // with no live reader) needs nothing: selectRow already painted it. A list
    // hidden behind the single-surface reader re-derives on its way back.
    deferred(
-      () => [layout().listMounted, layout().split, layout().readerLive, model.cursor(), model.seen(), model.saved()],
-      ([listMounted, split, readerLive, c, seen, saved], prev) => {
+      () => [
+         layout().listMounted,
+         layout().split,
+         layout().readerLive,
+         model.cursor(),
+         model.readRev(),
+         model.stateRev(),
+         model.saved(),
+         model.windowRev(),
+      ],
+      ([listMounted, split, readerLive, c, readRev, stateRev, saved, windowRev], prev) => {
          if (!listMounted) return
          // A split pane with nothing under the cursor has no row to follow, but it
          // may have no ROWS either: a guarded placeholder landing (a reload onto a
@@ -304,7 +327,12 @@ export function registerEffects(s: EffectSurfaces): Effects {
             const moved = prev[3].chron !== c.chron
             const becameLive = !prev[2] && readerLive
             if (split && readerLive && (moved || becameLive)) return paint(s.followListCursor)
-            const onlyCursor = prev[2] === readerLive && prev[4] === seen && prev[5] === saved
+            const onlyCursor =
+               prev[2] === readerLive &&
+               prev[4] === readRev &&
+               prev[5] === stateRev &&
+               prev[6] === saved &&
+               prev[7] === windowRev
             if (onlyCursor && !readerLive) return
          }
          paint(s.refreshListRows)
@@ -323,17 +351,17 @@ export function registerEffects(s: EffectSurfaces): Effects {
    )
 
    // ── pickerRows ──────────────────────────────────────────────────────────────
-   // An open picker's rows, badges and scope chips count the lane, the device
-   // state, the store and the mount table.
+   // An open picker's rows, badges and scope chips count the lane, the read
+   // state, the saved set and the state itself.
    deferred(
       () => [
          model.laneTokens(),
-         model.seen(),
+         model.readRev(),
+         model.stateRev(),
          model.saved(),
          model.snapshot(),
          model.unreadOnly(),
-         model.mountsRev(),
-         model.activeMid(),
+         model.instance(),
       ],
       () => {
          if (s.pickerOpen()) paint(s.renderPicker)

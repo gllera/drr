@@ -108,6 +108,9 @@ export interface LaneView {
    // from a window since closed; §6.6); resolves to how many became resident.
    // Ordered and search views hold every card they order, and answer 0.
    fillCards(ids: readonly number[]): Promise<number>
+   // Every card the view holds, in no order: mark-all-read flips the resident
+   // ones at once and keeps them on screen as read (D32; nav, 5f.5).
+   resident(): readonly WindowCard[]
 }
 
 let cache: LRU<WindowCard> = makeLRU<WindowCard>(CARD_CACHE_SIZE)
@@ -367,6 +370,11 @@ class OrderedWindow implements LaneView {
       return Promise.resolve(0)
    }
 
+   // Every card received joins a range (absorb), so the cards are the members.
+   resident(): readonly WindowCard[] {
+      return [...this.cards.values()]
+   }
+
    // The entry page (openOrdered).
    async enter(anchor: Anchor, o?: { deadline?: number }): Promise<void> {
       const cursor: Cursor = { at: anchor }
@@ -571,6 +579,10 @@ abstract class SetWindow implements LaneView {
 
    card(id: number): WindowCard | undefined {
       return this.cards.get(id)
+   }
+
+   resident(): readonly WindowCard[] {
+      return [...this.cards.values()]
    }
 
    isMember(id: number): boolean {

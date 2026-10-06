@@ -1,9 +1,10 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest"
+import { PACK_BASE } from "./base"
 import { extractAssetKeys, srcColorIndex } from "./fmt"
 // pin.ts is NOT mocked — it's a thin localStorage registry (stateless: every
 // call reads/writes srr-pins), so the top-level instance here and the fresh one
 // app.ts imports after vi.resetModules() both see the same localStorage.
-import { isPinned, listPins, pinFilter } from "./pin"
+import { listPins, pinFilter } from "./pin"
 
 // app.ts is the DOM/async orchestrator: it has no exports, runs init() at import,
 // and wires every listener. We mock its collaborators, seed the full toolbar +
@@ -18,8 +19,6 @@ interface ShowFeed {
    right_count: number
    feed?: { id: number; tag: string }
    placeholder?: boolean
-   notStarted?: boolean
-   startFeed?: number
    filtered?: boolean
 }
 const showFeed = (o: Partial<ShowFeed> = {}): ShowFeed => ({
@@ -43,9 +42,15 @@ const nav = vi.hoisted(() => {
       WATCH_PREFIX: "w:",
       // Faithful: a watch key names a rule the store lists, not any "w:" spelling.
       isWatchKey: vi.fn((k: string) => k.startsWith("w:") && Object.hasOwn(data.watchRules(), k.slice(2))),
-      pruneSeen: vi.fn(),
-      // nav.resolve() throws this when the active store moved across its awaits.
-      isStaleLanding: vi.fn((e: unknown) => e instanceof Error && e.message === "stale landing"),
+      // The boot's landing request (design §4.4): what data.init sends beside
+      // the state for this hash. The mock's is empty; boot cases set their own.
+      bootLanding: vi.fn((): object => ({})),
+      // The landings nav drops (5f-b): one a newer entry superseded, or one whose
+      // request named a replaced instance. app.ts reports neither.
+      isStaleLanding: vi.fn(
+         (e: unknown) =>
+            e instanceof data.InstanceChangedError || (e instanceof Error && e.name === "SupersededLanding"),
+      ),
       fromHash: vi.fn(async () => sf()),
       applyFilter: vi.fn((tokens: string[]) => M?.laneTokens.set([...tokens])),
       tokensSuffix: vi.fn(() => ""),
@@ -70,23 +75,6 @@ const nav = vi.hoisted(() => {
                }
             })
       },
-      // Faithful inline copy of the real §6.3 mount extractor (pure grammar).
-      parseHashMount: (raw: string[]) => {
-         if (raw.length === 0 || !raw[0].startsWith("@")) return { mid: "0", tokens: raw }
-         const parseTok = (t: string) => {
-            const c = t.indexOf(":")
-            return c === -1 ? { mid: t.slice(1), tok: "" } : { mid: t.slice(1, c), tok: t.slice(c + 1) }
-         }
-         const mid = parseTok(raw[0]).mid
-         const tokens: string[] = []
-         for (const r of raw) {
-            if (!r.startsWith("@")) break
-            const p = parseTok(r)
-            if (p.mid !== mid) break
-            if (p.tok) tokens.push(p.tok)
-         }
-         return { mid, tokens }
-      },
       SAVED_TOKEN: "~saved",
       getCurrentFilterKey: vi.fn(() => ""),
       filterLabel: vi.fn((key: string) =>
@@ -96,32 +84,23 @@ const nav = vi.hoisted(() => {
       cycleFilter: vi.fn(async () => sf()),
       cycleToken: vi.fn(async () => ""),
       isSearchFilter: vi.fn(() => false),
-      searchAvailable: vi.fn(() => true),
       searchQuery: vi.fn(() => ""),
       // RDR8 — the lane an active query is scoped to ("" = search everything).
       searchScope: vi.fn(() => ""),
-      searchShort: vi.fn(() => false),
-      searchTruncated: vi.fn(() => false),
+      // The open search view's note (nav.searchNote, design §6.6) — search-ui's bar
+      // renders it (5i.2). "" = no note.
+      searchNote: vi.fn((): "" | "short" | "long" | "timeout" | "truncated" => ""),
+      // An ordered lane (all, f:, t:, w:) — what search-ui scopes a query to.
+      isOrderedLane: vi.fn(() => true),
       isUnreadOnly: vi.fn(() => M?.unreadOnly() ?? false),
       setUnreadOnly: vi.fn((on: boolean) => seedUnreadOnly(on)),
-      markAllRead: vi.fn(() => {
-         bumpFrontierAndSeen()
-         return true
-      }),
-      markUnreadFrom: vi.fn(() => {
-         bumpFrontierAndSeen()
-         return true
-      }),
-      pendingFrontierUndo: vi.fn(() => null as { prev: Record<string, number | undefined>; to: number } | null),
-      frontierUndoSize: vi.fn(async () => 0),
-      undoFrontierMove: vi.fn(() => {
-         seedSeen({})
-         return true
-      }),
-      markFrontierUndoOffered: vi.fn(),
-      clearFrontierUndo: vi.fn(),
-      unreadCounts: vi.fn(async () => new Map<number, number>()),
-      tagUnreadFromCounts: vi.fn(() => 0),
+      // The marks (design §7.4): what nav offers, and the two acts. markLaneRead
+      // answers readstate's handle, or null when nothing is offered.
+      canMarkLaneRead: vi.fn(() => false),
+      markLaneRead: vi.fn((): { flipped: number; undo: () => void } | null => null),
+      markCurrentUnread: vi.fn(),
+      // The [ALL] unread the badge and the title lead with (design §5.1).
+      allUnread: vi.fn(() => 0),
       probeCurrent: vi.fn(async () => null),
       currentChron: vi.fn(() => M?.cursor().chron ?? -1),
       isSaved: vi.fn(() => false),
@@ -132,10 +111,7 @@ const nav = vi.hoisted(() => {
       // The focus-only re-entry's hash write (openArticle): no landing, so
       // nothing else in the mock moves — only that the URL was published.
       publishHash: vi.fn(),
-      // nav's model-facing additions (state-store P2 + Lanes): the frontier
-      // epoch bump and the boot publish of the device-state atoms.
-      bumpFrontierEpoch: vi.fn(() => M?.frontierEpoch.update((n) => n + 1)),
-      publishSeen: vi.fn(),
+      // The boot publish of ★ Saved.
       publishSaved: vi.fn(),
       select: vi.fn((chron: number, feedId: number) => seedCursor(chron, feedId)),
       reapplyLane: vi.fn(),
@@ -150,7 +126,7 @@ const nav = vi.hoisted(() => {
       listAnchor: vi.fn(async () => M?.cursor().chron ?? -1),
       // The split view's resting-pane placeholder (the restingPane effect): a paint,
       // not a navigation, so the mock is a plain placeholder IShowFeed.
-      restingState: vi.fn(async () => ({ ...sf(), placeholder: true, notStarted: true, has_right: true })),
+      restingState: vi.fn(async () => ({ ...sf(), placeholder: true, has_right: true })),
       switchFilter: vi.fn(async () => sf()),
       // The active lane re-entered through its own entry decision (rerunPlaceholder).
       reenterLane: vi.fn(async () => sf()),
@@ -167,25 +143,31 @@ const nav = vi.hoisted(() => {
       // one — which is exactly how this mock first went wrong.
       isSavedFilter: vi.fn(() => mock.filter.saved),
       isFilterActive: vi.fn(() => mock.filter.active),
-      filterFeeds: vi.fn(() => mock.filter.feeds),
-      // nav lanes P2: the peek test every consumer asks, answered as the real lanes
-      // answer it before the watch lane exists.
-      lanePeek: vi.fn(() => mock.filter.saved || mock.isSearchFilter()),
       // The route.ts grammar re-exports — real logic, not spies: app's routing
       // decisions under test ARE these classifications.
-      isPosInt: (s: string) => /^-?\d+$/.test(s),
+      // Canonical decimals in [0, 2^53−1] only (RDR-31, route.ts).
+      isPosInt: (s: string) => /^(0|[1-9]\d*)$/.test(s) && Number(s) <= Number.MAX_SAFE_INTEGER,
       feedIdOf: (token: string) => (/^\d+$/.test(token) ? Number(token) : null),
-      // The mount-prefix strip: the mock has no mount table, so a bare token
-      // passes through unchanged (the only shape these cases drive).
-      resolveMountToken: vi.fn((token: string) => token),
    }
    return mock
 })
 vi.mock("./nav", () => nav)
 
+// The read API's facade (./data, design §4.5) and the static layer the modules
+// not yet moved still import (./data-static, 5f.1's rename) are ONE mock: every
+// module this suite runs for real reads the same store whichever path it
+// imports.
 const data = vi.hoisted(() => ({
    init: vi.fn(async () => {}),
-   db: { total_art: 0, fetched_at: 0, feeds: {} } as unknown as IDB,
+   bootDone: vi.fn(),
+   instance: vi.fn(() => "inst-1"),
+   // state.ts's class, as the facade re-exports it: nav's isStaleLanding (the
+   // mock above) tells a landing that named a replaced instance by it.
+   InstanceChangedError: class InstanceChangedError extends Error {},
+   // The resident state's shape (State) beside the legacy fields the static
+   // layer's readers take: a real module that reads `db.saved` or `db.watch`
+   // off either path (saved.ts republishing on model.instance) finds them.
+   db: { total_art: 0, fetched_at: 0, last_id: -1, feeds: {}, saved: [], watch: {} } as unknown as IDB,
    feedTitle: vi.fn(() => "Feed"),
    lastFetchedAt: vi.fn(() => 0),
    hasArticles: vi.fn(() => false),
@@ -193,20 +175,18 @@ const data = vi.hoisted(() => ({
    idxSummaryDegraded: vi.fn(() => false),
    packNamesForFilter: vi.fn(async () => ["idx/L1.gz", "data/L1.gz"]),
    loadArticle: vi.fn(async () => ({ f: 1, a: 0, p: 0, c: "<p>x</p>" })),
-   // The active store context app reads for the pin message base/mid and the
-   // article base it hands the fmt sanitizer (home mid "0", loopback base).
-   activeStore: () => ({ mid: "0", base: new URL("http://localhost/") }),
-   setActive: vi.fn((mid: string) => {
-      M?.activeMid.set(mid)
-      return true
-   }),
-   mountedStores: vi.fn(() => [{ mid: "0", base: new URL("http://localhost/"), cred: "same-origin", role: "home" }]),
-   mountRecords: vi.fn(() => [{ id: "0", url: "http://localhost/", label: "", ord: 0, role: "home", cred: false }]),
-   mountStatus: vi.fn(() => ({ state: "ok", kind: "", error: "" })),
-   applyMountTable: vi.fn(async () => {}),
    watchRules: vi.fn<() => Record<string, number>>(() => ({})),
 }))
 vi.mock("./data", () => data)
+vi.mock("./data-static", () => data)
+
+// The outbox runs for real (saved.ts reads it), but app.ts's init() of it is a
+// spy: the boot order is this suite's business, the queue outbox.test.ts's.
+const outboxInit = vi.hoisted(() => vi.fn(() => () => {}))
+vi.mock("./outbox", async (importOriginal) => ({
+   ...(await importOriginal<typeof import("./outbox")>()),
+   init: outboxInit,
+}))
 
 const list = vi.hoisted(() => ({
    setup: vi.fn(),
@@ -240,9 +220,7 @@ const dropdown = vi.hoisted(() => {
    const mock = {
       showImgProxyDialog: vi.fn(),
       showBackupDialog: vi.fn(),
-      showSyncDialog: vi.fn(),
       showContextMenu: vi.fn(),
-      showMountsDialog: vi.fn(),
       showShortcutsDialog: vi.fn(),
       showReadingDialog: vi.fn(),
       // The real bindPressMenu opens through dropdown's own internal
@@ -266,19 +244,9 @@ const dropdown = vi.hoisted(() => {
 // below exercises it against app.ts's own popup markup.
 vi.mock("./dropdown", async (importOriginal) => ({ ...(await importOriginal<object>()), ...dropdown }))
 
-// Cross-device sync: app.ts only wires it (sync.init with the shared
-// after-merge refresh, after the first route); the cycles themselves are
-// sync.test.ts's business.
-const sync = vi.hoisted(() => ({
-   init: vi.fn(),
-   syncNow: vi.fn(async () => {}),
-   pushSoon: vi.fn(), // saved.ts (real here) calls it on a toggle
-}))
-vi.mock("./sync", () => sync)
-
 // Live content sync: app.ts only wires it (refresh.init with the background
-// guard + after-store refresh). The refresh cycles themselves are
-// refresh.test.ts's business.
+// guard and the instance re-route). The polls themselves are refresh.test.ts's
+// business.
 const refresh = vi.hoisted(() => ({
    init: vi.fn(),
    refreshNow: vi.fn(async () => ""),
@@ -437,25 +405,9 @@ const seedUnreadOnly = (on: boolean) => {
    seeded.unreadOnly = on
    M?.unreadOnly.set(on)
 }
-// What seen.ts publishes after a frontier write (a row swipe, a merge).
-const seedSeen = (map: Record<string, number>) => M?.seen.set({ ...map })
-// Mirrors the batched frontier write real nav.ts makes: a single batch() writing
-// both model.seen (raiseFilterRead/lowerFilterFrom) and model.frontierEpoch,
-// one flush — so a frontier gesture starts the readerChrome effect's probe
-// exactly once, matching production.
-let bumpSeq = 0
-const bumpFrontierAndSeen = () => {
-   const b = M?.frontierEpoch
-   const s = M?.seen
-   if (!b || !s || !S) return
-   S.batch(() => {
-      b.update((n) => n + 1)
-      // A real frontier write always raises some feed's stored chron — content
-      // that genuinely differs, not a same-shape {} — so it must still bump
-      // model.seen's version under its shallowEqual cutoff.
-      s.update((prev) => ({ ...prev, [`__bump${bumpSeq++}`]: 0 }))
-   })
-}
+// What readstate.ts publishes on every overlay change: a mark (a row swipe, a
+// menu item, a reading landing), an acknowledgement, another tab's write.
+const bumpRead = () => M?.readRev.update((n) => n + 1)
 // What refresh.publishSnapshot does after nav reconciled to a new db.gz.
 const publishStore = (grown: boolean) => {
    M?.snapshot.update((n) => n + 1)
@@ -523,6 +475,8 @@ beforeEach(() => {
    data.watchRules.mockReturnValue({})
    nav.listAnchor.mockImplementation(async () => M?.cursor().chron ?? -1)
    nav.fromHash.mockResolvedValue(showFeed())
+   nav.canMarkLaneRead.mockReturnValue(false)
+   data.instance.mockReturnValue("inst-1")
    // vi.clearAllMocks clears calls but NOT mockReturnValue — pin the picker's
    // open-state explicitly so a test that flips it can't leak into the next.
    picker.isOpen.mockReturnValue(false)
@@ -601,12 +555,10 @@ describe("layout inputs mirror into the model", () => {
       await flush()
    })
 
-   it("publishes the stored device state before the first route", async () => {
+   it("publishes ★ Saved before the first route", async () => {
       await boot()
-      expect(nav.publishSeen).toHaveBeenCalledTimes(1)
       expect(nav.publishSaved).toHaveBeenCalledTimes(1)
       const firstRoute = Math.min(...nav.applyFilter.mock.invocationCallOrder)
-      expect(nav.publishSeen.mock.invocationCallOrder[0]).toBeLessThan(firstRoute)
       expect(nav.publishSaved.mock.invocationCallOrder[0]).toBeLessThan(firstRoute)
    })
 
@@ -647,77 +599,113 @@ describe("layout inputs mirror into the model", () => {
       expect(list.reconcile).toHaveBeenCalled()
       expect(list.reconcile.mock.invocationCallOrder[0]).toBeGreaterThan(list.show.mock.invocationCallOrder[0])
    })
+})
 
-   it("a store switch holds rendering across its writes too", async () => {
-      await boot()
-      list.reconcile.mockClear()
-      list.show.mockClear()
-      pickerHooks()!.onSwitchMount("s7")
-      await flush()
-      expect(list.show).toHaveBeenCalledTimes(1)
-      expect(list.reconcile.mock.invocationCallOrder[0]).toBeGreaterThan(list.show.mock.invocationCallOrder[0])
+// Clicks the popup's button with location.reload stubbed; answers how many
+// times it reloaded.
+function clickRetryReloads(): number {
+   const realLoc = window.location
+   const reload = vi.fn()
+   Object.defineProperty(window, "location", {
+      value: { ...realLoc, hash: realLoc.hash, reload },
+      configurable: true,
+      writable: true,
+   })
+   try {
+      ;(document.querySelector(".srr-popup-retry") as HTMLButtonElement).click()
+      return reload.mock.calls.length
+   } finally {
+      Object.defineProperty(window, "location", { value: realLoc, configurable: true, writable: true })
+   }
+}
+
+// The boot on the read API (design §4.4, §8.2).
+describe("boot on the read API", () => {
+   const at = (f: { mock: { invocationCallOrder: number[] } }) => f.mock.invocationCallOrder[0]
+
+   it("writes the unread-only default and starts the outbox before data.init, which takes the hash's landing", async () => {
+      const landing = { article: 2 }
+      nav.bootLanding.mockReturnValueOnce(landing)
+      await boot("#2")
+      expect(nav.bootLanding).toHaveBeenCalledWith("2")
+      expect(data.init).toHaveBeenCalledWith(landing)
+      // The landing list carries `unread`, so the first-run default comes first;
+      // the outbox is loaded before the landing is built, because the landing
+      // list waits on it to drain (outbox.drained sees an empty queue otherwise).
+      expect(at(nav.setUnreadOnly)).toBeLessThan(at(nav.bootLanding))
+      expect(at(outboxInit)).toBeLessThan(at(nav.bootLanding))
+      expect(at(outboxInit)).toBeLessThan(at(data.init))
    })
 
-   it("unmounting the active store from the Stores dialog builds the home list once, never under the gone store's lane", async () => {
-      let active = "0"
-      const activeStore = data.activeStore
-      data.activeStore = () => ({ mid: active, base: new URL("http://localhost/") })
-      data.setActive.mockImplementationOnce((m: string) => {
-         active = m
-         M?.activeMid.set(m)
-         return true
-      })
-      try {
-         await boot("#!@s7:5")
-         expect(M!.activeMid()).toBe("s7")
-         nav.applyFilter.mockClear()
-         list.show.mockClear()
-         list.reconcile.mockClear()
-         data.applyMountTable.mockImplementationOnce(async () => {
-            active = "0"
-            M!.activeMid.set("0") // setActive(home) publishes before the first await
-         })
-         // A dialog click: outside any flush, so the publish runs its effects at once.
-         ;(await import("./menus")).afterMountChange([])
-         await flush()
-         expect(nav.applyFilter).toHaveBeenCalledWith([])
-         expect(list.show).toHaveBeenCalledTimes(1)
-         const filtered = nav.applyFilter.mock.invocationCallOrder[0]
-         for (const at of list.reconcile.mock.invocationCallOrder) expect(at).toBeGreaterThan(filtered)
-      } finally {
-         data.activeStore = activeStore
-      }
-   })
-
-   it("a mount change that keeps the active store leaves its lane and list alone", async () => {
+   it("drops the boot memo once the first route has run", async () => {
       await boot("#!news")
-      nav.applyFilter.mockClear()
-      list.show.mockClear()
-      ;(await import("./menus")).afterMountChange([]) // e.g. a peer mounted beside it
-      await flush()
-      expect(nav.applyFilter).not.toHaveBeenCalled()
-      expect(list.show).not.toHaveBeenCalled()
+      expect(data.bootDone).toHaveBeenCalledTimes(1)
+      expect(at(data.bootDone)).toBeGreaterThan(at(list.show))
    })
 
-   it("unmounting the active store by a merge routes to the home list, dropping its lane", async () => {
-      let active = "s7"
-      const activeStore = data.activeStore
-      data.activeStore = () => ({ mid: active, base: new URL("http://localhost/") })
-      try {
-         await boot("#!@s7:5")
-         nav.applyFilter.mockClear()
-         list.show.mockClear()
-         data.applyMountTable.mockImplementationOnce(async () => {
-            active = "0" // data falls back to home before its first await
-         })
-         M!.profileMountsRev.update((n) => n + 1) // a sync merge dropped s7
-         await flush()
-         expect(nav.applyFilter).toHaveBeenCalledWith([])
-         expect(list.show).toHaveBeenCalledTimes(1)
-         expect(history.replaceState).toHaveBeenLastCalledWith(null, "", "#")
-      } finally {
-         data.activeStore = activeStore
-      }
+   it("a boot the server refuses shows its message with a Reload that reloads, and routes nothing", async () => {
+      const msg = "This reader is older than the server (API v2, supported v1) — reload to update."
+      data.init.mockRejectedValueOnce(new Error(msg))
+      await boot()
+      expect(document.querySelector(".srr-popup")!.classList.contains("srr-open")).toBe(true)
+      expect(document.querySelector(".srr-popup-text")!.textContent).toBe(msg)
+      expect(document.querySelector(".srr-popup-retry")!.textContent).toBe("Reload")
+      expect(nav.applyFilter).not.toHaveBeenCalled()
+      expect(data.bootDone).not.toHaveBeenCalled()
+      // The popup's buttons are wired before the boot can fail: an installed app
+      // has no browser reload to fall back on.
+      expect(clickRetryReloads()).toBe(1)
+   })
+})
+
+// RDR-11: a redirected or non-JSON answer, or a 401, sets model.sessionExpired
+// (api.ts); the outbox keeps its queue and the one useful act is a reload.
+describe("session expired", () => {
+   const popup = () => document.querySelector(".srr-popup") as HTMLElement
+   const text = () => document.querySelector(".srr-popup-text")!.textContent
+   const retry = () => document.querySelector(".srr-popup-retry") as HTMLButtonElement
+   const close = () => document.querySelector(".srr-popup-close") as HTMLButtonElement
+   const SESSION = "Your session expired — reload to sign in again"
+
+   it("raises one prompt to reload that nothing dismisses and no later failure replaces", async () => {
+      await boot()
+      M!.sessionExpired.set(true)
+      expect(popup().classList.contains("srr-open")).toBe(true)
+      expect(text()).toBe(SESSION)
+      expect(retry().textContent).toBe("Reload")
+      expect(retry().classList.contains("srr-hidden")).toBe(false)
+      expect(close().classList.contains("srr-hidden")).toBe(true)
+      close().click()
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }))
+      document.body.dispatchEvent(new MouseEvent("mousedown", { bubbles: true })) // a click outside
+      expect(popup().classList.contains("srr-open")).toBe(true)
+      nav.left.mockRejectedValueOnce(new Error("GET /api/list: the session expired"))
+      const prev = document.querySelector(".srr-prev") as HTMLButtonElement
+      prev.disabled = false
+      prev.click()
+      await flush()
+      expect(text()).toBe(SESSION)
+   })
+
+   it("its button reloads the page", async () => {
+      await boot()
+      M!.sessionExpired.set(true)
+      expect(clickRetryReloads()).toBe(1)
+   })
+
+   // The commonest way in: the app opened after the login cookie lapsed, so the
+   // boot's own GET /api/state is the request the proxy redirects.
+   it("a session that expired at boot prompts the same, and its button reloads", async () => {
+      data.init.mockImplementationOnce(async () => {
+         M!.sessionExpired.set(true)
+         throw new Error("GET /api/state: the session expired")
+      })
+      await boot()
+      expect(popup().classList.contains("srr-open")).toBe(true)
+      expect(text()).toBe(SESSION) // the boot failure does not replace it
+      expect(close().classList.contains("srr-hidden")).toBe(true)
+      expect(nav.applyFilter).not.toHaveBeenCalled()
+      expect(clickRetryReloads()).toBe(1)
    })
 })
 
@@ -781,7 +769,7 @@ describe("split view (body.srr-split)", () => {
       // case after it and turn one real failure into a cascade.
       seedCursor(-1)
       nav.isSearchFilter.mockReturnValue(false)
-      nav.tagUnreadFromCounts.mockReturnValue(0)
+      nav.allUnread.mockReturnValue(0)
       nav.listAnchor.mockImplementation(async () => M?.cursor().chron ?? -1)
       data.db.feeds = {} as unknown as IDB["feeds"]
    })
@@ -1020,8 +1008,6 @@ describe("split view (body.srr-split)", () => {
    // rows drop to 24 unread and the pill still says 25, for good. Narrow only
    // ever hid it: re-entering the reader re-derived both.
    it("a row swipe's mark-read re-derives the pane's pill and the unread badge", async () => {
-      // The badge tallies the store's feeds, so there has to be one to tally.
-      data.db.feeds = { 1: { id: 1, title: "F", total_art: 9 } } as unknown as IDB["feeds"]
       await boot()
       nav.fromHash.mockResolvedValue(showFeed({ has_left: true, has_right: true, right_count: 25 }))
       seedCursor(2)
@@ -1031,8 +1017,8 @@ describe("split view (body.srr-split)", () => {
 
       // The swipe consumed one of them.
       nav.probeCurrent.mockResolvedValue(showFeed({ has_left: true, has_right: true, right_count: 24 }))
-      nav.tagUnreadFromCounts.mockReturnValue(24)
-      seedSeen({ "feed:1": 3 }) // the swipe's frontier write, as seen.ts publishes it
+      nav.allUnread.mockReturnValue(24)
+      bumpRead() // the swipe's mark, as readstate publishes it
       await flush()
       expect(document.querySelector(".srr-next-count")!.textContent).toBe("24")
       expect(document.title).toContain("(24)")
@@ -1089,7 +1075,7 @@ describe("split view (body.srr-split)", () => {
    // article" is the whole test.
    it("starts reading AT the highlighted article from a reader-surface placeholder too", async () => {
       await boot()
-      nav.fromHash.mockResolvedValue({ ...showFeed({ has_right: true }), placeholder: true, notStarted: true })
+      nav.fromHash.mockResolvedValue({ ...showFeed({ has_right: true }), placeholder: true })
       hashTo("#0") // a POSITIONED hash routes to the reader surface
       await flush()
       expect(document.body.classList.contains("srr-view-list")).toBe(false)
@@ -1110,7 +1096,7 @@ describe("split view (body.srr-split)", () => {
    it("keeps Next stepping on a placeholder in the narrow layout", async () => {
       await boot()
       await setSplit(false)
-      nav.fromHash.mockResolvedValue({ ...showFeed({ has_right: true }), placeholder: true, notStarted: true })
+      nav.fromHash.mockResolvedValue({ ...showFeed({ has_right: true }), placeholder: true })
       hashTo("#0")
       await flush()
       expect(reader().classList.contains("srr-reader-empty")).toBe(true)
@@ -1238,46 +1224,16 @@ describe("split view (body.srr-split)", () => {
       expect(document.querySelector(".srr-next-count")!.textContent).not.toBe("9")
    })
 
-   // Same shape, sync half: a pulled profile changes what is read, and the pane
-   // is on screen showing those rows.
-   it("rebuilds the pane after a profile merge while the reader has focus", async () => {
+   // Same shape, read-state half: another tab's mark changes what is read, and
+   // the pane is on screen showing those rows.
+   it("re-derives the pane's rows when the read state moves while the reader has focus", async () => {
       await boot("#2")
       hashTo("#5")
       await flush()
       seedCursor(5)
       list.refresh.mockClear()
-      seedSeen({ "feed:1": 9 }) // another device's reads, as seen.ts republishes them
+      bumpRead() // another tab's mark, as readstate publishes it
       await flush()
-      expect(list.refresh).toHaveBeenCalled()
-   })
-
-   // The boot-pull re-anchor re-applies the filter and rebuilds the list from its
-   // anchor — but ONLY for a boot with no live article beside it. L14's own case
-   // is the FOCUS back on the list (view/focus === "list") while a real article
-   // still sits live in the split pane: the OLD `view === "list"` check would
-   // wrongly re-anchor under it, discarding the article's context; the record's
-   // `listMounted && !readerLive` gets it right because readerLive is true here.
-   // So this scenario — not a plain reader-hash boot — is what actually tells
-   // the two conditions apart (a boot straight onto the reader leaves `view`
-   // "reader" for both checks, which is gentle either way and proves nothing).
-   it("keeps a pre-interaction profile merge gentle under a split deep link", async () => {
-      await boot()
-      nav.fromHash.mockResolvedValue(showFeed({ has_left: true, has_right: true }))
-      hashTo("#2")
-      await flush()
-      seedCursor(2)
-      hashTo("#!news") // the LIST takes focus; the article stays live in the pane
-      await flush()
-      expect(document.body.classList.contains("srr-view-list")).toBe(true)
-      expect(reader().classList.contains("srr-reader-empty")).toBe(false) // readerLive
-      list.render.mockClear()
-      list.refresh.mockClear()
-      nav.reapplyLane.mockClear()
-      M!.profileRev.update((n) => n + 1) // profile.ts's announcement…
-      seedSeen({ "feed:1": 9 }) // …and seen.ts's republish, as another device's reads
-      await flush()
-      expect(nav.reapplyLane).not.toHaveBeenCalled()
-      expect(list.render).not.toHaveBeenCalled()
       expect(list.refresh).toHaveBeenCalled()
    })
 
@@ -1397,23 +1353,6 @@ describe("split view (body.srr-split)", () => {
          expect(nav.last).not.toHaveBeenCalled()
       })
 
-      // A history step onto ANOTHER STORE's list: the pane's article belongs to the
-      // store left behind, so even an anchor with the same chron number is a
-      // landing — exactly as selectFilter's peer pick treats it.
-      it("a list hash of another store lands the pane even on the same chron number", async () => {
-         await withArticleOpen() // chron 20 of store "0"
-         nav.listAnchor.mockResolvedValue(20) // s7's anchor happens to be chron 20 too
-         data.setActive.mockImplementationOnce((m: string) => {
-            M?.activeMid.set(m)
-            seedCursor(-1) // what nav.ts's store-switch handler does
-            return true
-         })
-         nav.goTo.mockClear()
-         hashTo("#!@s7:")
-         await flush()
-         expect(nav.goTo).toHaveBeenCalledWith(20, { record: false, replace: true })
-      })
-
       it("a list hash reached by history whose lane still holds the article leaves the pane alone", async () => {
          await withArticleOpen()
          nav.listAnchor.mockResolvedValue(20)
@@ -1436,6 +1375,77 @@ describe("split view (body.srr-split)", () => {
          expect(nav.last).toHaveBeenCalledWith({ record: false, replace: true })
       })
 
+      // D33 (design §7.5): a RESTING pane is landed too — the resting condition a
+      // list command creates shows the lane's landing article, unmarked.
+      it("lands a resting pane on the lane's landing too, unrecorded, keeping the list (D33)", async () => {
+         await boot()
+         expect(reader().classList.contains("srr-reader-empty")).toBe(true) // resting: nothing open
+         nav.listAnchor.mockResolvedValue(9)
+         nav.goTo.mockClear()
+         pickerHooks()!.onSelect("42")
+         await flush()
+         expect(nav.goTo).toHaveBeenCalledWith(9, { record: false, replace: true })
+         expect(document.body.classList.contains("srr-view-list")).toBe(true)
+      })
+
+      it("a list hash for the lane already applied lands a RESTING pane (D33)", async () => {
+         await boot()
+         nav.listAnchor.mockResolvedValue(9)
+         nav.goTo.mockClear()
+         hashTo("#!") // the lane already applied, beside a pane with nothing open
+         await flush()
+         expect(nav.goTo).toHaveBeenCalledWith(9, { record: false, replace: true })
+      })
+
+      it("an empty lane leaves a resting pane resting: the resting panel answers it", async () => {
+         await boot()
+         nav.listAnchor.mockResolvedValue(-1)
+         nav.goTo.mockClear()
+         nav.last.mockClear()
+         nav.restingState.mockClear()
+         pickerHooks()!.onSelect("42")
+         await flush()
+         expect(nav.goTo).not.toHaveBeenCalled()
+         expect(nav.last).not.toHaveBeenCalled()
+         expect(nav.restingState).toHaveBeenCalled()
+         expect(reader().classList.contains("srr-reader-empty")).toBe(true)
+      })
+
+      it("a search lane is exempt: a query never moves the pane", async () => {
+         await boot()
+         nav.listAnchor.mockResolvedValue(9)
+         nav.isSearchFilter.mockReturnValue(true)
+         nav.goTo.mockClear()
+         nav.last.mockClear()
+         hashTo("#!q%3Acon")
+         await flush()
+         expect(nav.goTo).not.toHaveBeenCalled()
+         expect(nav.last).not.toHaveBeenCalled()
+      })
+
+      // The anchor is a request now. Its failure is the list's to report (it
+      // asked the same question), and every caller of the landing is un-awaited.
+      it("an anchor request that fails leaves the pane alone, and nothing escapes", async () => {
+         const escaped: unknown[] = []
+         const onEscape = (e: unknown) => void escaped.push(e)
+         process.on("unhandledRejection", onEscape)
+         try {
+            await boot()
+            nav.listAnchor.mockRejectedValue(new Error("GET /api/list: 500"))
+            nav.goTo.mockClear()
+            nav.last.mockClear()
+            pickerHooks()!.onSelect("42")
+            await flush()
+            await flush()
+            expect(nav.goTo).not.toHaveBeenCalled()
+            expect(nav.last).not.toHaveBeenCalled()
+            expect(document.querySelector(".srr-popup")!.classList.contains("srr-open")).toBe(false)
+            expect(escaped).toEqual([])
+         } finally {
+            process.off("unhandledRejection", onEscape)
+         }
+      })
+
       it("leaves the pane alone in the narrow layout", async () => {
          await withArticleOpen()
          await setSplit(false)
@@ -1449,13 +1459,10 @@ describe("split view (body.srr-split)", () => {
       })
    })
 
-   // The other half of the same control. A pick made while the READER holds focus
-   // goes through nav.switchFilter, which answers a lane you have never opened
-   // with its "not started" placeholder — so the always-on-screen pane BLANKED,
-   // beside a list that had just built the lane and highlighted its first unread,
-   // while the identical pick with the list focused landed the pane on it. Under
-   // split `view` is only which surface the keyboard drives, and nothing on
-   // screen says which one that is: one control, one answer.
+   // A pick made while the READER holds focus goes through nav.switchFilter, a
+   // RESUME landing on the new lane's landing article (design §7.3): the pane
+   // shows what it answered, and app.ts adds no follow-up.
+
    describe("a lane picked from the READER surface", () => {
       const readingWhenPicked = async () => {
          await boot()
@@ -1466,87 +1473,44 @@ describe("split view (body.srr-split)", () => {
          expect(document.body.classList.contains("srr-view-list")).toBe(false)
       }
 
-      it("lands the pane on the lane's anchor when the switch leaves it blank", async () => {
-         await readingWhenPicked()
-         // switchFilter's "not started" answer: a placeholder, no article.
-         nav.switchFilter.mockResolvedValue({ ...showFeed({ has_right: true }), placeholder: true, notStarted: true })
-         nav.listAnchor.mockResolvedValue(9)
-         nav.goTo.mockClear()
-         pickerHooks()!.onSelect("42")
-         await flush()
-         expect(reader().classList.contains("srr-reader-empty")).toBe(false)
-         expect(nav.goTo).toHaveBeenCalledWith(9, { record: false, replace: true })
-      })
-
-      // A lane that DOES resume onto an article is switchFilter's own answer and
-      // must not be second-guessed — the follow-up asks the pane, not model.cursor.
-      it("leaves a lane that resumed onto an article alone", async () => {
+      it("is switchFilter's own landing: no follow-up lands the pane", async () => {
          await readingWhenPicked()
          nav.switchFilter.mockResolvedValue(showFeed({ has_left: true, has_right: true }))
          nav.listAnchor.mockResolvedValue(9)
          nav.goTo.mockClear()
          pickerHooks()!.onSelect("42")
          await flush()
+         expect(nav.switchFilter).toHaveBeenCalledWith("42")
          expect(nav.goTo).not.toHaveBeenCalled()
+         expect(reader().classList.contains("srr-reader-empty")).toBe(false)
       })
 
-      // Caught-up / empty lanes answer -1. "All caught up" is the RIGHT panel
-      // there, and nav.last would open something already read.
+      // Caught-up / empty lanes answer a placeholder, and "All caught up" is the
+      // RIGHT panel there: nav.last would open something already read.
       it("leaves a caught-up lane on its placeholder", async () => {
          await readingWhenPicked()
          nav.switchFilter.mockResolvedValue({ ...showFeed({ has_right: false }), placeholder: true })
-         nav.listAnchor.mockResolvedValue(-1)
+         nav.listAnchor.mockResolvedValue(9)
          nav.goTo.mockClear()
          nav.last.mockClear()
          pickerHooks()!.onSelect("42")
          await flush()
          expect(nav.goTo).not.toHaveBeenCalled()
          expect(nav.last).not.toHaveBeenCalled()
-      })
-
-      it("leaves the pane alone in the narrow layout", async () => {
-         await readingWhenPicked()
-         await setSplit(false)
-         nav.switchFilter.mockResolvedValue({ ...showFeed({ has_right: true }), placeholder: true, notStarted: true })
-         nav.listAnchor.mockResolvedValue(9)
-         nav.goTo.mockClear()
-         pickerHooks()!.onSelect("42")
-         await flush()
-         expect(nav.goTo).not.toHaveBeenCalled()
-      })
-
-      // …and the mirror of selectTokens' own rule rather than its opposite: a
-      // pane that was ALREADY resting is left resting there, so a pick that only
-      // moves the keyboard focus must not be the one thing that starts a lane.
-      it("leaves a pane that was already resting resting", async () => {
-         await boot()
-         // The reader surface holding a PLACEHOLDER: a positioned hash routes
-         // here, so `view` is "reader" while the pane shows no article.
-         nav.fromHash.mockResolvedValue({ ...showFeed({ has_right: true }), placeholder: true, notStarted: true })
-         hashTo("#0")
-         await flush()
-         expect(document.body.classList.contains("srr-view-list")).toBe(false)
          expect(reader().classList.contains("srr-reader-empty")).toBe(true)
-         nav.switchFilter.mockResolvedValue({ ...showFeed({ has_right: true }), placeholder: true, notStarted: true })
-         nav.listAnchor.mockResolvedValue(9)
-         nav.goTo.mockClear()
-         pickerHooks()!.onSelect("42")
-         await flush()
-         expect(nav.goTo).not.toHaveBeenCalled()
       })
 
       // The W/S keymap and the two-finger cycle are the same lane change through
-      // a different door, so they carry the same follow-up.
-      it("carries the follow-up on the W/S filter cycle too", async () => {
+      // a different door: the same single landing.
+      it("the W/S filter cycle is the same single landing", async () => {
          await readingWhenPicked()
          nav.getFilterEntries.mockReturnValue(["", "news", "sport"])
-         nav.cycleFilter.mockResolvedValue({ ...showFeed({ has_right: true }), placeholder: true, notStarted: true })
-         nav.listAnchor.mockResolvedValue(9)
+         nav.cycleFilter.mockResolvedValue(showFeed({ has_right: true }))
          nav.goTo.mockClear()
          document.dispatchEvent(new KeyboardEvent("keydown", { key: "s", bubbles: true, cancelable: true }))
          await flush()
          expect(nav.cycleFilter).toHaveBeenCalled()
-         expect(nav.goTo).toHaveBeenCalledWith(9, { record: false, replace: true })
+         expect(nav.goTo).not.toHaveBeenCalled()
       })
    })
 
@@ -1649,7 +1613,7 @@ describe("split view (body.srr-split)", () => {
    // resting panel's to replace, under split or not (plan D4).
    it("never paints the resting panel over a reader-surface placeholder", async () => {
       await boot()
-      nav.fromHash.mockResolvedValue({ ...showFeed({ has_right: true }), placeholder: true, notStarted: true })
+      nav.fromHash.mockResolvedValue({ ...showFeed({ has_right: true }), placeholder: true })
       hashTo("#0")
       await flush()
       nav.restingState.mockClear()
@@ -1701,26 +1665,6 @@ describe("split view (body.srr-split)", () => {
       }
    })
 
-   it("a peer-lane pick beside a live pane lands the pane in the new store", async () => {
-      await boot()
-      nav.fromHash.mockImplementationOnce(async () => {
-         seedCursor(2)
-         return showFeed()
-      })
-      hashTo("#2")
-      await flush()
-      M!.focus.set("list") // the list holds the keyboard; the article stays live in the pane
-      // The real nav clears the cursor on a store switch; the mock does it by hand.
-      nav.resolveMountToken.mockImplementationOnce((t: string) => {
-         seedCursor(-1)
-         return t.slice(t.indexOf(":") + 1)
-      })
-      nav.last.mockClear()
-      pickerHooks()!.onSelect("@s7:5")
-      await flush()
-      expect(nav.last).toHaveBeenCalledTimes(1) // listAnchor answered -1: the lane's newest
-   })
-
    it("a real crossing into split re-seats the cursor before any paint reads it, and re-lays out the pane", async () => {
       stubBreakpoint(true)
       const probedAt: number[] = []
@@ -1766,19 +1710,40 @@ describe("split view (body.srr-split)", () => {
       }
    })
 
-   // chronIdx is only unique within a mount: the article a hidden reader still
-   // holds belongs to the store it was painted from, never to the one switched to.
-   // nav clears the cursor on a store switch (mocked here, so setActive does it).
-   const switchStoreClearingCursor = (mid: string) => {
-      data.setActive.mockImplementationOnce((m: string) => {
-         M?.activeMid.set(m)
-         seedCursor(-1)
-         return true
-      })
-      pickerHooks()!.onSwitchMount(mid)
+   it("boots a list hash under split with the pane on the lane's landing, unrecorded (D33)", async () => {
+      nav.listAnchor.mockResolvedValue(4)
+      await boot("#!news")
+      expect(nav.goTo).toHaveBeenCalledWith(4, { record: false, replace: true })
+      expect(document.body.classList.contains("srr-view-list")).toBe(true)
+   })
+
+   it("a crossing into split with the list focused lands the resting pane (D33)", async () => {
+      stubBreakpoint(false)
+      try {
+         await boot("#!news")
+         nav.listAnchor.mockResolvedValue(4)
+         nav.goTo.mockClear()
+         crossSplit(true)
+         await flush()
+         await flush()
+         expect(nav.goTo).toHaveBeenCalledWith(4, { record: false, replace: true })
+         expect(document.body.classList.contains("srr-view-list")).toBe(true)
+      } finally {
+         crossSplit(false)
+         vi.unstubAllGlobals()
+      }
+   })
+
+   // An instance change (a re-import) leaves the reader holding an article of the
+   // replaced database; its id names another article now (design §4.3, RDR-30).
+   // nav clears the cursor on it — by hand here, the mock being no nav.
+   const changeInstanceClearingCursor = () => {
+      data.instance.mockReturnValue("inst-2")
+      M!.instance.set("inst-2")
+      seedCursor(-1)
    }
 
-   it("a crossing after a narrow store switch re-seats no cursor from the store left behind", async () => {
+   it("a crossing after a narrow instance change re-seats no cursor from the replaced instance", async () => {
       stubBreakpoint(false)
       try {
          await boot()
@@ -1789,7 +1754,7 @@ describe("split view (body.srr-split)", () => {
          hashTo("#2")
          await flush()
          M!.focus.set("list")
-         switchStoreClearingCursor("s7")
+         changeInstanceClearingCursor()
          await flush()
          nav.select.mockClear()
          crossSplit(true)
@@ -1802,7 +1767,7 @@ describe("split view (body.srr-split)", () => {
       }
    })
 
-   it("a store switch beside a live pane leaves it resting, even once the list claims the cursor", async () => {
+   it("an instance change beside a live pane leaves it resting, even once the list claims the cursor", async () => {
       await boot()
       await setSplit(true)
       nav.fromHash.mockImplementationOnce(async () => {
@@ -1812,11 +1777,11 @@ describe("split view (body.srr-split)", () => {
       hashTo("#2")
       await flush()
       M!.focus.set("list") // the list holds the keyboard; the article stays live in the pane
-      switchStoreClearingCursor("s7")
-      seedCursor(9) // the new store's list seeds its anchored row
+      changeInstanceClearingCursor()
+      seedCursor(9) // the new instance's list seeds its anchored row
       await flush()
       expect((await import("./layout")).layout().readerLive).toBe(false)
-      expect(reader().classList.contains("srr-reader-empty")).toBe(true) // the resting panel, not store "0"'s article
+      expect(reader().classList.contains("srr-reader-empty")).toBe(true) // the resting panel, not the old article
    })
 })
 
@@ -1940,16 +1905,14 @@ describe("reader placeholder — directed empty state (no matching articles)", (
       expect((document.querySelector(".srr-save") as HTMLButtonElement).disabled).toBe(true)
    })
 
-   it("keeps Next armed (enabled + full-backlog pill) on the not-started placeholder", async () => {
-      // nav.switchFilter arms the "not started" placeholder (has_right + the
-      // backlog count): reading starts with a →/D/click/swipe from right here —
-      // the placeholder must NOT force a detour through the list.
+   it("keeps Next armed (enabled + the pill's count) on a placeholder with articles ahead", async () => {
+      // A placeholder nav arms (has_right + the pill's count, design §7.5):
+      // reading starts with a →/D/click/swipe from right here — the placeholder
+      // must NOT force a detour through the list.
       await boot()
       nav.fromHash.mockResolvedValue(
          showFeed({
             placeholder: true,
-            notStarted: true,
-            startFeed: 3,
             has_right: true,
             right_count: 7,
             article: { f: 0, a: 0, p: 0, t: "(no matching articles)", l: "", c: "" },
@@ -1958,8 +1921,7 @@ describe("reader placeholder — directed empty state (no matching articles)", (
       hashTo("#5")
       await flush()
 
-      // The empty state names the feed the armed Next opens (startFeed threads through).
-      expect(emptyState.emptyStateEl).toHaveBeenCalledWith({ notStarted: true, startFeed: 3 })
+      expect(emptyState.emptyStateEl).toHaveBeenCalledWith()
       const next = document.querySelector(".srr-next") as HTMLButtonElement
       expect(next.disabled).toBe(false)
       expect((document.querySelector(".srr-next-count") as HTMLElement).textContent).toBe("7")
@@ -2144,6 +2106,22 @@ describe("reader media state survives prev/next", () => {
       const second = content().querySelector("audio") as HTMLMediaElement
       second.dispatchEvent(new Event("loadedmetadata"))
       expect(second.currentTime).toBe(0) // article 1's position must not leak here
+   })
+
+   // RDR-30: ids are only unique within one database. A re-import reuses them,
+   // so a position remembered under the old instance must not restore onto the
+   // new instance's article at the same id.
+   it("keys the position by instance: the same id under a new instance restores nothing", async () => {
+      await boot()
+      await showAt(1, PODCAST)
+      ;(content().querySelector("audio") as HTMLMediaElement).currentTime = 12.5
+      await showAt(2, "<p>x</p>")
+      data.instance.mockReturnValue("inst-2")
+      M!.instance.set("inst-2") // state.ts installed the re-imported database
+      await showAt(1, PODCAST)
+      const fresh = content().querySelector("audio") as HTMLMediaElement
+      fresh.dispatchEvent(new Event("loadedmetadata"))
+      expect(fresh.currentTime).toBe(0)
    })
 
    // RDR16 — the step past position memory: a PLAYING episode is not re-created
@@ -2631,115 +2609,6 @@ describe("pagerCommit — app.ts's seam to the pager", () => {
    })
 })
 
-// RDR1/RDR2 — the offer is deliberately quiet: ordinary reading (one article)
-// says nothing, a backlog-swallowing jump says what it took and hands back one
-// way to undo it.
-describe("frontier undo snackbar", () => {
-   const bar = () => document.querySelector(".srr-snackbar") as HTMLElement
-   const action = () => document.querySelector(".srr-snackbar-action") as HTMLButtonElement
-   const pending = { prev: { "feed:1": 0 }, to: 40 }
-
-   const land = async (chron: number) => {
-      nav.fromHash.mockResolvedValue(showFeed({ article: { f: 1, a: 0, p: 0, c: "<p>x</p>" } as IArticle }))
-      hashTo("#" + chron)
-      await flush()
-   }
-
-   it("offers Undo after a landing that consumed a backlog", async () => {
-      await boot()
-      nav.pendingFrontierUndo.mockReturnValue(pending)
-      nav.frontierUndoSize.mockResolvedValue(42)
-      await land(40)
-      expect(bar().hidden).toBe(false)
-      expect(bar().textContent).toContain("42")
-      expect(action().textContent).toBe("Undo")
-   })
-
-   it("stays silent for ordinary reading", async () => {
-      await boot()
-      nav.pendingFrontierUndo.mockReturnValue(pending)
-      nav.frontierUndoSize.mockResolvedValue(1)
-      await land(41)
-      expect(bar().hidden).toBe(true)
-   })
-
-   it("stays silent when the landing moved no frontier at all", async () => {
-      await boot()
-      nav.pendingFrontierUndo.mockReturnValue(null)
-      await land(42)
-      expect(bar().hidden).toBe(true)
-   })
-
-   it("Undo restores the frontier and reconciles the surface", async () => {
-      await boot()
-      nav.pendingFrontierUndo.mockReturnValue(pending)
-      nav.frontierUndoSize.mockResolvedValue(42)
-      await land(43)
-      action().click()
-      // The snapshot it ANNOUNCED, not whatever is pending by the time the
-      // button is pressed — a raise can land while the snackbar is up.
-      expect(nav.undoFrontierMove).toHaveBeenCalledWith(pending)
-      expect(bar().hidden).toBe(true)
-   })
-
-   // Every render asks, so the offer has to close itself — otherwise a render
-   // that raised no frontier of its own (a step back, a filter switch, a peek
-   // mode) re-measures and re-announces a jump from minutes ago.
-   it("closes the offer after announcing it", async () => {
-      await boot()
-      nav.pendingFrontierUndo.mockReturnValue(pending)
-      nav.frontierUndoSize.mockResolvedValue(42)
-      await land(45)
-      expect(nav.markFrontierUndoOffered).toHaveBeenCalled()
-   })
-
-   // Equally for a move too small to mention: it was still CONSIDERED, and
-   // leaving it pending would re-measure the same snapshot on every later render
-   // (and re-show it the moment a bigger threshold ever applied).
-   it("closes the offer even when it stays silent", async () => {
-      await boot()
-      nav.pendingFrontierUndo.mockReturnValue(pending)
-      nav.frontierUndoSize.mockResolvedValue(1)
-      await land(46)
-      expect(nav.markFrontierUndoOffered).toHaveBeenCalled()
-      expect(bar().hidden).toBe(true)
-   })
-
-   it("'Mark all read' offers the same way back (RDR2)", async () => {
-      await boot()
-      hashTo("#2")
-      await flush()
-      nav.isSearchFilter.mockReturnValue(false)
-      nav.filter.feeds = new Map([[1, 0]])
-      nav.pendingFrontierUndo.mockReturnValue(pending)
-      nav.frontierUndoSize.mockResolvedValue(99)
-      // The frontier menu is dropdown.showContextMenu, which the suite mocks —
-      // reach the action the same way its own tests do.
-      document.querySelector(".srr-next")!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true }))
-      const items = (dropdown.showContextMenu as ReturnType<typeof vi.fn>).mock.calls.at(-1)?.[1] as {
-         label: string
-         action: () => void
-      }[]
-      items.find((i) => i.label === "Mark all read")!.action()
-      await flush()
-      expect(nav.markAllRead).toHaveBeenCalled()
-      expect(bar().hidden).toBe(false)
-      expect(bar().textContent).toContain("99")
-   })
-
-   it("drops a stale offer superseded by a newer move mid-measurement", async () => {
-      await boot()
-      nav.pendingFrontierUndo.mockReturnValue(pending)
-      // The measurement resolves after a newer raise replaced the snapshot.
-      nav.frontierUndoSize.mockImplementation(async () => {
-         nav.pendingFrontierUndo.mockReturnValue({ prev: { "feed:2": 1 }, to: 50 })
-         return 42
-      })
-      await land(44)
-      expect(bar().hidden).toBe(true)
-   })
-})
-
 describe("reader dateline + permalink structure", () => {
    // readerDateline is mocked to a constant {text,title}; these assert app.ts's
    // render actually WIRES it into the masthead date element and shapes the permalink
@@ -2832,6 +2701,24 @@ describe("back-button filter breadcrumb (which lane is the reader in)", () => {
       expect(backLabel().dataset.src).toBe(String(srcColorIndex(7)))
    })
 
+   it("repaints a feed a refresh renamed: the readout's memo keys on the label, not the lane alone", async () => {
+      nav.getCurrentFilterKey.mockReturnValue("7")
+      await boot()
+      hashTo("#3!7")
+      await flush()
+      expect(backLabel().textContent).toBe("Feed")
+      data.feedTitle.mockReturnValue("Renamed")
+      try {
+         publishStore(false) // the same lane, a new snapshot: the feedLabel effect re-runs
+         await flush()
+         expect(backLabel().textContent).toBe("Renamed")
+         expect(back().getAttribute("aria-label")).toBe("Back to list — filtered: Renamed")
+         expect((document.querySelector(".srr-feed-name") as HTMLElement).textContent).toBe("Renamed")
+      } finally {
+         data.feedTitle.mockReturnValue("Feed")
+      }
+   })
+
    it("names the saved smart-folder without a hashtag", async () => {
       nav.getCurrentFilterKey.mockReturnValue("~saved")
       await boot()
@@ -2885,6 +2772,12 @@ describe("init() — foreign-hash rejection (OAuth/Access fragment)", () => {
       const replaced = (history.replaceState as unknown as { mock: { calls: unknown[][] } }).mock.calls.map((c) => c[2])
       expect(replaced.some((u) => typeof u === "string" && !u.includes("#"))).toBe(true)
       expect(nav.fromHash).not.toHaveBeenCalled()
+   })
+
+   it("treats a non-canonical number (a leading zero, a sign) as no position either", async () => {
+      await boot("#007")
+      expect(nav.fromHash).not.toHaveBeenCalled()
+      expect(nav.applyFilter).toHaveBeenCalled()
    })
 })
 
@@ -3268,11 +3161,22 @@ describe("filter picker — the toolbar's filter button (both surfaces)", () => 
    })
 
    it("onSelect('') routes to [ALL] (empty token list)", async () => {
-      await boot()
+      await boot("#!42")
       nav.applyFilter.mockClear()
       pickerHooks()!.onSelect("")
       await flush()
       expect(nav.applyFilter).toHaveBeenCalledWith([])
+   })
+
+   // A pick is an explicit entry (design §7.2). A same-lane applyFilter keeps
+   // the view (a back/forward step, RDR-27), so the pick of the lane already
+   // shown says so (5f-a).
+   it("a pick of the lane already shown re-enters it", async () => {
+      await boot("#!42")
+      nav.applyFilter.mockClear()
+      pickerHooks()!.onSelect("42")
+      await flush()
+      expect(nav.applyFilter).toHaveBeenCalledWith(["42"], { enter: true })
    })
 
    it("the same filter button opens the picker overlay over the reader", async () => {
@@ -3442,14 +3346,13 @@ describe("settings menu — the now-viewing readout", () => {
       const { items } = menuCall()
       // No SW controller in jsdom → the contextual pin row is absent. "Show read"
       // moved to the filter picker's header (see the picker toggle tests).
+      // drr has one store and no sync endpoint (spec §2.5): no Stores…, no Sync….
       expect(items.map((i) => i.label)).toEqual([
          "Search articles…",
          "Reading…",
          "Shortcuts and gestures…",
-         "Stores…",
          "Image proxy…",
          "Backup / Restore…",
-         "Sync…",
          "Admin…",
       ])
    })
@@ -3474,28 +3377,20 @@ describe("settings menu — the now-viewing readout", () => {
       expect(dropdown.showReadingDialog).toHaveBeenCalled()
    })
 
-   // The frontier menu's whole-backlog raise, given a visible home: the same
-   // action on the lane the list shows, absent wherever it would do nothing.
-   it("offers 'Mark all as read' on a lane with members, and runs the frontier raise", async () => {
+   // Mark all read, given a visible home: the same act on the lane the list
+   // shows, absent wherever it would do nothing.
+   it("offers 'Mark all as read' where nav offers a lane mark, and runs it", async () => {
       await boot()
-      nav.isSearchFilter.mockReturnValue(false)
-      nav.filter.feeds = new Map([[1, 0]])
+      nav.canMarkLaneRead.mockReturnValue(true)
       openMenu()
       const row = menuCall().items.find((i) => i.label === "Mark all as read")
       expect(row).toBeDefined()
-      nav.markAllRead.mockClear()
       row!.action()
-      expect(nav.markAllRead).toHaveBeenCalledTimes(1)
+      expect(nav.markLaneRead).toHaveBeenCalledTimes(1)
    })
 
-   it("omits 'Mark all as read' on a peek lane and on an empty lane", async () => {
+   it("omits 'Mark all as read' where nav offers none (★ Saved, search, nothing shown yet)", async () => {
       await boot()
-      nav.isSearchFilter.mockReturnValue(false)
-      nav.filter.feeds = new Map([[1, 0]])
-      nav.lanePeek.mockReturnValueOnce(true)
-      openMenu()
-      expect(menuCall().items.map((i) => i.label)).not.toContain("Mark all as read")
-      nav.filter.feeds = new Map()
       openMenu()
       expect(menuCall().items.map((i) => i.label)).not.toContain("Mark all as read")
    })
@@ -3514,24 +3409,20 @@ describe("settings menu — the now-viewing readout", () => {
       expect(document.body.classList.contains("srr-view-list")).toBe(true)
    })
 
-   it("lists search disabled (not hidden) while the index rebuilds", async () => {
+   it("never lists search disabled: the server searches, there is no index to wait for", async () => {
       await boot()
-      nav.searchAvailable.mockReturnValue(false)
       openMenu()
-      expect(menuCall().items.find((i) => i.label === "Search articles…")!.disabled).toBe(true)
-      nav.searchAvailable.mockReturnValue(true)
+      expect(menuCall().items.find((i) => i.label === "Search articles…")!.disabled).toBeUndefined()
    })
 
-   it("the dialog rows open the image-proxy, backup, and sync modals", async () => {
+   it("the dialog rows open the image-proxy and backup modals", async () => {
       await boot()
       openMenu()
       const { items } = menuCall()
       items.find((i) => i.label === "Image proxy…")!.action()
       items.find((i) => i.label === "Backup / Restore…")!.action()
-      items.find((i) => i.label === "Sync…")!.action()
       expect(dropdown.showImgProxyDialog).toHaveBeenCalledTimes(1)
       expect(dropdown.showBackupDialog).toHaveBeenCalledTimes(1)
-      expect(dropdown.showSyncDialog).toHaveBeenCalledTimes(1)
    })
 
    it("'Admin…' navigates to the admin page beside the reader", async () => {
@@ -3564,7 +3455,7 @@ describe("settings menu — the now-viewing readout", () => {
    })
 })
 
-describe("the frontier menu — right-click / long-press on the reader's next pill, + the reader's U key", () => {
+describe("the mark menu — right-click / long-press on the reader's next pill, + the reader's U key", () => {
    // The items app.ts handed to the (mocked) showContextMenu on its last open.
    const menuItems = () =>
       dropdown.showContextMenu.mock.calls.at(-1)?.[1] as { label: string; action: () => void }[] | undefined
@@ -3573,122 +3464,95 @@ describe("the frontier menu — right-click / long-press on the reader's next pi
       document.querySelector(sel)!.dispatchEvent(e)
       return e
    }
+   const bar = () => document.querySelector(".srr-snackbar") as HTMLElement
 
-   it("offers both actions on the reader's next pill and consumes the right-click", async () => {
+   it("offers both marks on the reader's next pill and consumes the right-click", async () => {
       await boot()
       hashTo("#2")
       await flush()
-      nav.isSearchFilter.mockReturnValue(false) // vi.fn return values leak across tests
-      nav.filter.feeds = new Map([[1, 0]])
+      nav.canMarkLaneRead.mockReturnValue(true)
       seedCursor(7)
       const e = rightClick(".srr-next")
       expect(e.defaultPrevented).toBe(true) // ours, not the browser's menu
       expect(dropdown.showContextMenu).toHaveBeenCalledWith(document.querySelector(".srr-next"), expect.anything())
-      expect(menuItems()!.map((i) => i.label)).toEqual(["Mark all read", "Mark unread from here"])
+      expect(menuItems()!.map((i) => i.label)).toEqual(["Mark all read", "Mark unread"])
    })
 
-   it("offers nothing on ANY peek lane, not only ★ Saved and search", async () => {
+   it("offers no mark all read where nav offers none (★ Saved, search, nothing shown yet)", async () => {
       await boot()
       hashTo("#2")
       await flush()
-      nav.isSearchFilter.mockReturnValue(false)
-      nav.filter.feeds = new Map([[1, 0]])
       seedCursor(7)
-      nav.lanePeek.mockReturnValueOnce(true) // a peek lane that is neither mode
-      const e = rightClick(".srr-next")
-      expect(e.defaultPrevented).toBe(false) // no items: the browser's own menu
+      rightClick(".srr-next")
+      expect(menuItems()!.map((i) => i.label)).toEqual(["Mark unread"])
    })
 
-   it("'Mark all read' raises and (unread-only, reader view) re-applies + invalidates the hidden list", async () => {
+   it("'Mark all read' keeps the rows (D32), re-derives the chrome, and offers an Undo that undoes it (RDR-13)", async () => {
+      const undo = vi.fn()
       await boot()
       seedCursor(7) // a real article on screen, seeded before the landing
       hashTo("#2")
       await flush()
-      nav.isSearchFilter.mockReturnValue(false)
-      nav.filter.feeds = new Map([[1, 0]])
-      seedUnreadOnly(true)
-      nav.applyFilter.mockClear()
+      nav.canMarkLaneRead.mockReturnValue(true)
+      nav.markLaneRead.mockImplementationOnce(() => {
+         bumpRead() // readstate flips the resident cards
+         return { flipped: 4, undo }
+      })
       nav.probeCurrent.mockClear()
       list.reconcile.mockClear()
       rightClick(".srr-next")
       menuItems()!
          .find((i) => i.label === "Mark all read")!
          .action()
-      expect(nav.markAllRead).toHaveBeenCalledTimes(1)
-      // Unread-only: the membership changed wholesale. The re-apply itself is
-      // now internal to nav (Task 20's membership effect, pinned in
-      // nav.test.ts's D1 suite) — what's left to check here is that the
-      // frontier-epoch bump still reaches the hidden list's invalidation.
-      expect(list.reconcile).toHaveBeenCalledWith(false)
-      expect(nav.probeCurrent).toHaveBeenCalledTimes(1) // reader chrome re-derives
+      expect(nav.markLaneRead).toHaveBeenCalledTimes(1)
+      expect(list.reconcile).not.toHaveBeenCalled() // the frozen view keeps its rows until re-entry
+      await flush()
+      expect(nav.probeCurrent).toHaveBeenCalledTimes(1) // the reader chrome re-derives
+      expect(bar().hidden).toBe(false)
+      expect(bar().textContent).toContain("Marked as read")
+      ;(document.querySelector(".srr-snackbar-action") as HTMLButtonElement).click()
+      expect(undo).toHaveBeenCalledTimes(1)
+      expect(bar().hidden).toBe(true)
+   })
+
+   it("'Mark unread' marks the article on screen, and only it", async () => {
+      await boot()
+      seedCursor(7)
+      hashTo("#2")
+      await flush()
+      nav.canMarkLaneRead.mockReturnValue(true)
+      rightClick(".srr-next")
+      menuItems()!
+         .find((i) => i.label === "Mark unread")!
+         .action()
+      expect(nav.markCurrentUnread).toHaveBeenCalledTimes(1)
+      expect(nav.markLaneRead).not.toHaveBeenCalled()
+      expect(bar().hidden).toBe(true)
    })
 
    it("the lane readout is NOT an anchor — its right-click falls through to the browser's menu", async () => {
       await boot() // list surface
-      nav.isSearchFilter.mockReturnValue(false)
-      nav.filter.feeds = new Map([[1, 0]])
+      nav.canMarkLaneRead.mockReturnValue(true)
       seedCursor(7) // items WOULD apply — the anchor is what's absent
       const e = rightClick(".srr-feed")
       expect(e.defaultPrevented).toBe(false)
       expect(dropdown.showContextMenu).not.toHaveBeenCalled()
    })
 
-   it("with read items shown nothing re-applies; only the reader chrome re-probes", async () => {
+   it("stays silent with nothing to act on — the native menu is left alone", async () => {
       await boot()
-      seedCursor(7) // a real article on screen, seeded before the landing
-      hashTo("#2")
-      await flush()
-      nav.isSearchFilter.mockReturnValue(false)
-      nav.filter.feeds = new Map([[1, 0]])
-      seedUnreadOnly(false)
-      nav.probeCurrent.mockClear()
-      rightClick(".srr-next")
-      menuItems()!
-         .find((i) => i.label === "Mark all read")!
-         .action()
-      expect(nav.markAllRead).toHaveBeenCalledTimes(1)
-      expect(nav.probeCurrent).toHaveBeenCalledTimes(1)
-   })
-
-   it("'Mark unread from here' rewinds from the current article and re-probes the reader chrome", async () => {
-      await boot()
-      seedCursor(7) // seeded before the landing
-      hashTo("#2")
-      await flush()
-      nav.isSearchFilter.mockReturnValue(false)
-      nav.filter.feeds = new Map([[1, 0]])
-      nav.probeCurrent.mockClear()
-      rightClick(".srr-next")
-      menuItems()!
-         .find((i) => i.label === "Mark unread from here")!
-         .action()
-      expect(nav.markUnreadFrom).toHaveBeenCalledWith(7)
-      expect(nav.probeCurrent).toHaveBeenCalledTimes(1)
-   })
-
-   it("stays silent in peek modes / with nothing to act on — the native menu is left alone", async () => {
-      await boot()
-      nav.isSearchFilter.mockReturnValue(false)
       seedCursor(-1)
-      // Empty membership + no current article: nothing applies.
-      expect(rightClick(".srr-next").defaultPrevented).toBe(false)
-      nav.filter.feeds = new Map([[1, 0]])
-      nav.filter.saved = true
-      expect(rightClick(".srr-next").defaultPrevented).toBe(false)
-      nav.filter.saved = false
-      nav.isSearchFilter.mockReturnValue(true)
       expect(rightClick(".srr-next").defaultPrevented).toBe(false)
       expect(dropdown.showContextMenu).not.toHaveBeenCalled()
    })
 
-   // The 500ms touch-hold open + lift-click swallow moved to dropdown.test.ts
-   // ("press-menu trigger") with the wiring itself — bindPressMenu owns it now,
-   // and this suite's dropdown mock only re-wires the contextmenu path.
+   // The 500ms touch-hold open + lift-click swallow lives in dropdown.test.ts
+   // ("press-menu trigger") with the wiring itself — bindPressMenu owns it, and
+   // this suite's dropdown mock only re-wires the contextmenu path.
 
-   it("a touch hold on the lane readout opens no frontier menu; its lift's click stays the plain settings tap", async () => {
+   it("a touch hold on the lane readout opens no mark menu; its lift's click stays the plain settings tap", async () => {
       await boot() // list surface — the readout is a tap-to-open-settings button only
-      nav.isSearchFilter.mockReturnValue(false)
-      nav.filter.feeds = new Map([[1, 0]])
+      nav.canMarkLaneRead.mockReturnValue(true)
       seedCursor(7)
       const readout = document.querySelector(".srr-feed") as HTMLButtonElement
       vi.useFakeTimers()
@@ -3697,7 +3561,7 @@ describe("the frontier menu — right-click / long-press on the reader's next pi
          Object.defineProperty(down, "pointerType", { value: "touch" })
          readout.dispatchEvent(down)
          vi.advanceTimersByTime(500)
-         expect(dropdown.showContextMenu).not.toHaveBeenCalled() // no frontier menu on the hold
+         expect(dropdown.showContextMenu).not.toHaveBeenCalled() // no mark menu on the hold
          readout.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }))
          // The hold was just a tap: the lift's click opens the settings menu.
          expect(dropdown.showContextMenu).toHaveBeenCalledTimes(1)
@@ -3707,57 +3571,13 @@ describe("the frontier menu — right-click / long-press on the reader's next pi
       }
    })
 
-   it("U in the reader rewinds from the current article (the keyboard shortcut)", async () => {
+   it("U in the reader marks the current article unread (the keyboard shortcut)", async () => {
       await boot()
       hashTo("#2")
       await flush()
-      nav.isSearchFilter.mockReturnValue(false)
       seedCursor(2)
       document.dispatchEvent(new KeyboardEvent("keydown", { key: "u", bubbles: true }))
-      expect(nav.markUnreadFrom).toHaveBeenCalledWith(2)
-   })
-})
-
-describe("cross-device sync wiring", () => {
-   it("boots sync with no callbacks; a merged profile re-derives the rows and an open picker", async () => {
-      await boot() // list surface
-      expect(sync.init).toHaveBeenCalledWith()
-      // An interaction first: the pre-interaction merge re-anchors instead
-      // (covered in the profile re-anchor suite) — this pins the GENTLE path.
-      document.dispatchEvent(new KeyboardEvent("keydown", { key: "j", bubbles: true }))
-      list.refresh.mockClear()
-      picker.render.mockClear()
-      picker.isOpen.mockReturnValue(true)
-      M!.profileRev.update((n) => n + 1) // profile.ts's announcement…
-      seedSeen({ "feed:1": 4 }) // …and seen.ts's republish
-      expect(list.refresh).toHaveBeenCalled()
-      expect(picker.render).toHaveBeenCalledTimes(1)
-      picker.isOpen.mockReturnValue(false)
-   })
-
-   it("a sync status change refills an OPEN settings menu's footer, and skips a closed one", async () => {
-      await boot()
-      // Open the menu; the real showContextMenu attaches the footer to the DOM —
-      // the mock must too, since the refill gates on footer.isConnected.
-      dropdown.showContextMenu.mockImplementation((_a: HTMLElement, _i: unknown, opts?: { footer?: HTMLElement }) => {
-         if (opts?.footer) document.body.appendChild(opts.footer)
-      })
-      document.querySelector<HTMLButtonElement>(".srr-feed")!.dispatchEvent(new MouseEvent("click", { bubbles: true }))
-      const footer = (dropdown.showContextMenu.mock.calls.at(-1)?.[2] as { footer: HTMLElement }).footer
-      picker.renderStatus.mockClear()
-      M!.syncStatus.set({ on: true, okAt: 5, error: "" }) // sync.ts's publish after a cycle
-      expect(picker.renderStatus).toHaveBeenCalledWith(footer) // live refill in place
-      footer.remove() // the menu closed
-      picker.renderStatus.mockClear()
-      M!.syncStatus.set({ on: true, okAt: 6, error: "" })
-      expect(picker.renderStatus).not.toHaveBeenCalled() // disconnected footer → skipped
-   })
-
-   it("leaves a list hidden behind the reader alone (show() re-derives on return)", async () => {
-      await boot("#2") // reader surface
-      list.refresh.mockClear()
-      seedSeen({ "feed:1": 4 })
-      expect(list.refresh).not.toHaveBeenCalled()
+      expect(nav.markCurrentUnread).toHaveBeenCalledTimes(1)
    })
 })
 
@@ -3783,11 +3603,24 @@ describe("live content sync wiring", () => {
       await flush()
    }
 
-   it("wires refresh.init with the background guard alone (the rest follows the model)", async () => {
-      await boot()
+   it("wires refresh.init with the background guard and an instance hook that re-routes the hash", async () => {
+      await boot("#7")
       expect(refresh.init).toHaveBeenCalledTimes(1)
-      expect(refresh.init.mock.calls[0]).toHaveLength(1)
-      expect(typeof refresh.init.mock.calls[0][0]).toBe("function") // guardBg
+      const [guardBg, onInstance] = refresh.init.mock.calls[0] as unknown as [unknown, () => void]
+      expect(typeof guardBg).toBe("function")
+      nav.fromHash.mockClear()
+      onInstance() // refresh adopted a new instance (design §4.3)
+      await flush()
+      expect(nav.fromHash).toHaveBeenCalledWith("7") // a fresh window under the same hash
+   })
+
+   it("the instance hook re-routes a list hash to the list", async () => {
+      await boot("#!news")
+      const onInstance = (refresh.init.mock.calls[0] as unknown as [unknown, () => void])[1]
+      nav.applyFilter.mockClear()
+      onInstance()
+      await flush()
+      expect(nav.applyFilter).toHaveBeenCalledWith(["news"])
    })
 
    // RDR3, reader half: the store growing is the ONE thing that raises the
@@ -3806,20 +3639,19 @@ describe("live content sync wiring", () => {
       expect(pulsing()).toBe(false)
    })
 
-   it("does not pulse for a frontier gesture that raises the same count", async () => {
-      // Mark-unread-from-here grows the pending count too, but it is the user's
-      // own action on screen — the `readerChrome` effect's applyChrome(pulseOnGrowth)
-      // only pulses for the store-refresh path.
+   it("does not pulse for a mark that raises the same count", async () => {
+      // Mark unread grows the pending count too, but it is the user's own act on
+      // screen — the readerChrome effect pulses only for a grown store.
       await boot("#2")
       nav.fromHash.mockResolvedValue(showFeed({ has_right: true, right_count: 2 }))
       hashTo("#5")
       await flush()
-      nav.isSearchFilter.mockReturnValue(false)
       seedCursor(7)
+      nav.markCurrentUnread.mockImplementationOnce(() => bumpRead())
       nav.probeCurrent.mockResolvedValue(showFeed({ has_right: true, right_count: 40 }))
       rightClick(".srr-next")
       menuItems()!
-         .find((i) => i.label === "Mark unread from here")!
+         .find((i) => i.label === "Mark unread")!
          .action()
       await flush()
       expect((document.querySelector(".srr-next-count") as HTMLElement).textContent).toBe("40")
@@ -3834,108 +3666,6 @@ describe("live content sync wiring", () => {
       expect(nav.probeCurrent).not.toHaveBeenCalled()
       expect(list.onStoreGrown).toHaveBeenCalledTimes(1)
       expect(pulsing()).toBe(false)
-   })
-})
-
-// The navigator half of the sync feature: the profile syncs on PAGE LOAD (there
-// is deliberately no button) — when the boot pull CHANGES the read state (read
-// elsewhere, then reload this tab: the device-switch moment), the navigable
-// range is stale, so before the first interaction the list re-derives its
-// filter bounds from the new seen map and re-anchors at the new resume
-// position. Everything after the first interaction stays gentle.
-describe("profile re-anchor — the boot pull changed read positions", () => {
-   it("re-anchors the list before any interaction (device-switch moment)", async () => {
-      await boot() // list view, nothing touched yet
-      nav.reapplyLane.mockClear()
-      list.render.mockClear()
-      M!.profileRev.update((n) => n + 1)
-      await flush()
-      expect(nav.reapplyLane).toHaveBeenCalledTimes(1) // re-snapshot bounds for the current tokens (Task 20)
-      expect(list.render).toHaveBeenCalledTimes(1) // the full re-anchor…
-   })
-
-   it("a merge after the first interaction never RE-ANCHORS (show-read: stays fully gentle)", async () => {
-      await boot()
-      document.dispatchEvent(new KeyboardEvent("keydown", { key: "j", bubbles: true }))
-      seedUnreadOnly(false) // show-read: membership doesn't key off the frontier at all
-      nav.reapplyLane.mockClear()
-      nav.bumpFrontierEpoch.mockClear()
-      list.render.mockClear()
-      M!.profileRev.update((n) => n + 1)
-      await flush()
-      expect(nav.bumpFrontierEpoch).not.toHaveBeenCalled()
-      expect(nav.reapplyLane).not.toHaveBeenCalled()
-      expect(list.render).not.toHaveBeenCalled()
-   })
-
-   // D1: a mid-session merge re-derives nothing. Bumping the frontier epoch here
-   // re-applied the lane under the open article, so another device's read of it
-   // dropped it from the lane and ← went dead. The old refreshAfterMerge rebuilt
-   // with UNCHANGED bounds; the rows now follow the merged seen map in place.
-   it("a merge after the first interaction moves no bounds, even under unread-only — the rows re-derive in place", async () => {
-      await boot()
-      document.dispatchEvent(new KeyboardEvent("keydown", { key: "j", bubbles: true }))
-      seedUnreadOnly(true)
-      nav.reapplyLane.mockClear()
-      nav.bumpFrontierEpoch.mockClear()
-      list.render.mockClear()
-      list.refresh.mockClear()
-      M!.profileRev.update((n) => n + 1) // profile.ts's announcement…
-      seedSeen({ "feed:1": 9 }) // …another device's reads, as seen.ts republishes them
-      await flush()
-      expect(nav.bumpFrontierEpoch).not.toHaveBeenCalled()
-      expect(nav.reapplyLane).not.toHaveBeenCalled()
-      expect(list.render).not.toHaveBeenCalled()
-      expect(list.refresh).toHaveBeenCalled() // listRows: the weights follow the merge
-   })
-
-   it("re-anchors a hidden split pane too — it stays laid out", async () => {
-      // layout.ts's effect stamps body.srr-split/srr-pane-hidden from the split/
-      // paneHidden written below, and boot()'s innerHTML reset doesn't touch the
-      // body's OWN class attribute (the "split view" describe's own comment on
-      // this) — so this must come off, or the next test's fresh model gets
-      // reseeded from the leftover class (split.ts's no-matchMedia fallback
-      // reads body.srr-split back).
-      try {
-         await boot()
-         await setSplit(true)
-         M!.paneHidden.set(true)
-         nav.reapplyLane.mockClear()
-         list.render.mockClear()
-         M!.profileRev.update((n) => n + 1)
-         await flush()
-         expect(nav.reapplyLane).toHaveBeenCalledTimes(1)
-         expect(list.render).toHaveBeenCalledTimes(1)
-      } finally {
-         document.body.classList.remove("srr-split", "srr-pane-hidden")
-      }
-   })
-
-   it("exempts the saved/search peek modes (gentle rebuild instead), even under unread-only", async () => {
-      await boot()
-      document.dispatchEvent(new KeyboardEvent("keydown", { key: "j", bubbles: true }))
-      seedUnreadOnly(true)
-      nav.filter.saved = true
-      try {
-         nav.reapplyLane.mockClear()
-         nav.bumpFrontierEpoch.mockClear()
-         list.render.mockClear()
-         M!.profileRev.update((n) => n + 1)
-         await flush()
-         expect(nav.reapplyLane).not.toHaveBeenCalled()
-         expect(nav.bumpFrontierEpoch).not.toHaveBeenCalled()
-         expect(list.render).not.toHaveBeenCalled()
-      } finally {
-         nav.filter.saved = false
-      }
-   })
-
-   it("a boot merge in the READER stays gentle (restored positions and deep links hold)", async () => {
-      await boot("#2") // reader view, no interaction
-      list.render.mockClear()
-      M!.profileRev.update((n) => n + 1)
-      await flush()
-      expect(list.render).not.toHaveBeenCalled()
    })
 })
 
@@ -4121,86 +3851,6 @@ describe("list cycle keys — W/S and ↑/↓ step the filter on the list too", 
 // footer now (picker.renderStatus, covered in picker.test.ts), so app.ts no
 // longer owns a status banner — that describe was removed with the move.
 
-// Helper: invoke the pin action from the settings menu's contextual pin row
-// (simulates the "Download for offline" tap) and wait for the async pin to
-// settle. Sets up a fake SW controller so pinCurrentFilter doesn't bail early.
-async function invokePinAction(isUnreadOnly: boolean): Promise<void> {
-   // In unread-only mode the filter must be active (a feed/tag scope, not [ALL])
-   // so the snapshot note fires.
-   seedUnreadOnly(isUnreadOnly)
-   nav.filter = { feeds: new Map([[0, 0]]), saved: false, search: false, active: isUnreadOnly, tokens: [] }
-
-   // Stub a SW controller so the pin row appears and pinCurrentFilter doesn't no-op.
-   const fakePort = { onmessage: null }
-   const fakeSW = { postMessage: vi.fn() }
-   Object.defineProperty(navigator, "serviceWorker", {
-      value: {
-         controller: fakeSW,
-         getRegistrations: () => Promise.resolve([]),
-         register: () => Promise.resolve(),
-         // Load-bearing, and the only one of the seven SW stubs that lacked it:
-         // app.ts's `navigator.serviceWorker?.addEventListener("controllerchange")`
-         // guards a missing OBJECT, not a missing METHOD, so init() threw there,
-         // init().catch(showError) swallowed it, and everything after — the
-         // listener, the effects registration, the srr:ready dispatch — was
-         // silently skipped while these cases still passed on handlers bound
-         // earlier.
-         addEventListener: () => {},
-      },
-      configurable: true,
-   })
-   // MessageChannel: the SW progress messages are sent over a port; simulate the
-   // pin completing immediately (done===total) via the port's onmessage.
-   const realMC = globalThis.MessageChannel
-   const fakePort1 = { onmessage: null as ((e: MessageEvent) => void) | null }
-   const fakePort2 = {}
-   vi.stubGlobal("MessageChannel", function () {
-      return { port1: fakePort1, port2: fakePort2 }
-   })
-
-   await boot()
-   // Open the settings menu and find the contextual pin row among its items.
-   document.querySelector<HTMLButtonElement>(".srr-feed")!.dispatchEvent(new MouseEvent("click", { bubbles: true }))
-   const items = dropdown.showContextMenu.mock.calls.at(-1)?.[1] as { label: string; action: () => void }[]
-   const entry = items.find((i) => i.label === "Download for offline")
-   expect(entry).not.toBeUndefined()
-
-   // Trigger the pin action (async).
-   entry!.action()
-   await flush()
-
-   // Simulate the SW sending pin-progress: done=2, total=2 (all packs cached).
-   if (fakePort1.onmessage) {
-      fakePort1.onmessage(new MessageEvent("message", { data: { type: "pin-progress", done: 2, total: 2 } }))
-   }
-   await flush()
-
-   // Restore globals.
-   vi.stubGlobal("MessageChannel", realMC)
-   Object.defineProperty(navigator, "serviceWorker", { value: undefined, configurable: true })
-   void fakePort
-}
-
-describe("pinCurrentFilter — unread-snapshot note in the status bar", () => {
-   // Pin progress/caveat now renders in the dedicated non-live .srr-pin-progress
-   // node (not the aria-live .srr-status banner) — see fe-feat#F2/F3/F4 fixes.
-   const status = () => document.querySelector(".srr-pin-progress") as HTMLElement
-
-   it("shows the snapshot caveat when pinning in unread-only mode with an active filter", async () => {
-      await invokePinAction(true)
-      const text = status().textContent ?? ""
-      expect(text).toContain("Offline copy saved")
-      expect(text).toContain("new unread won't update automatically")
-   })
-
-   it("does NOT show the snapshot caveat when pinning outside unread-only mode", async () => {
-      await invokePinAction(false)
-      const text = status().textContent ?? ""
-      expect(text).toContain("Offline copy saved")
-      expect(text).not.toContain("new unread")
-   })
-})
-
 // The SW-stub tests below (and the existing invokePinAction) leave
 // navigator.serviceWorker defined as `undefined`, which keeps
 // `"serviceWorker" in navigator` true and makes the next clean boot's
@@ -4214,35 +3864,38 @@ function clearServiceWorker() {
 describe("search-bar hints (syncSearchBar)", () => {
    beforeEach(clearServiceWorker)
    const note = () => document.querySelector(".srr-search-note") as HTMLElement
-
-   it("shows the short-query hint", async () => {
+   // Route into the list under a search whose open view carries `n`. The
+   // return values are reset after each case (vi.clearAllMocks keeps them).
+   const searchWith = async (q: string, n: "short" | "truncated" | "timeout") => {
       await boot()
       nav.isSearchFilter.mockReturnValue(true)
-      nav.searchQuery.mockReturnValue("ab")
-      nav.searchShort.mockReturnValue(true)
-      hashTo("#!q:ab") // route into the list under a search filter
+      nav.searchQuery.mockReturnValue(q)
+      nav.searchNote.mockReturnValue(n)
+      hashTo(`#!q:${q}`)
       await flush()
-      expect(note().textContent).toContain("Short words search only recent articles")
-      expect(note().hidden).toBe(false)
-      // Reset the leaked return values (vi.clearAllMocks keeps them — see beforeEach).
+   }
+   afterEach(() => {
       nav.isSearchFilter.mockReturnValue(false)
       nav.searchQuery.mockReturnValue("")
-      nav.searchShort.mockReturnValue(false)
+      nav.searchNote.mockReturnValue("")
    })
 
-   it("shows the truncated-results hint", async () => {
-      await boot()
-      nav.isSearchFilter.mockReturnValue(true)
-      nav.searchQuery.mockReturnValue("climate")
-      nav.searchShort.mockReturnValue(false) // not short → falls through to the truncation note
-      nav.searchTruncated.mockReturnValue(true)
-      hashTo("#!q:climate")
-      await flush()
-      expect(note().textContent).toContain("Showing the most recent matches")
+   it("shows the 3-letter rule's note", async () => {
+      await searchWith("ab", "short")
+      expect(note().textContent).toBe("Type at least 3 letters")
       expect(note().hidden).toBe(false)
-      nav.isSearchFilter.mockReturnValue(false)
-      nav.searchQuery.mockReturnValue("")
-      nav.searchTruncated.mockReturnValue(false)
+   })
+
+   it("shows the truncation note", async () => {
+      await searchWith("climate", "truncated")
+      expect(note().textContent).toContain("Showing the 500 best matches")
+      expect(note().hidden).toBe(false)
+   })
+
+   it("shows the timeout note in the bar, with no popup", async () => {
+      await searchWith("con", "timeout")
+      expect(note().textContent).toBe("Search took too long — try a longer word")
+      expect(document.querySelector(".srr-popup")!.classList.contains("srr-open")).toBe(false)
    })
 })
 
@@ -4277,6 +3930,18 @@ describe("search input keys — leaving / applying from the pinned bar", () => {
       input().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }))
       await flush()
       expect(nav.applyFilter).toHaveBeenCalledWith(["q:climate"])
+      nav.isSearchFilter.mockReturnValue(false)
+   })
+
+   it("a pasted query over 1,024 bytes reaches nav capped (D57)", async () => {
+      await boot()
+      nav.isSearchFilter.mockReturnValue(true)
+      nav.applyFilter.mockClear()
+      input().value = "é".repeat(600) // 1,200 bytes
+      input().dispatchEvent(new Event("input", { bubbles: true }))
+      input().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }))
+      await flush()
+      expect(nav.applyFilter).toHaveBeenCalledWith(["q:" + "é".repeat(512)])
       nav.isSearchFilter.mockReturnValue(false)
    })
 
@@ -4482,152 +4147,6 @@ describe("reader keymap — the f key (open in a new tab)", () => {
    })
 })
 
-describe("offline pin — unpin subtraction & SW purge", () => {
-   it("unpin posts only names not still needed by another pinned scope", async () => {
-      // Two pinned scopes — the current [ALL] ("") and a feed ("7") — sharing the
-      // latest packs. Unpinning [ALL] must keep the shared names (the feed still
-      // needs them) and delete only [ALL]'s unique finalized pack.
-      pinFilter("", ["idx/L1.gz", "data/L1.gz", "data/3.gz"])
-      pinFilter("7", ["idx/L1.gz", "data/L1.gz", "data/9.gz"])
-      const fakeSW = { postMessage: vi.fn() }
-      Object.defineProperty(navigator, "serviceWorker", {
-         value: { controller: fakeSW, getRegistrations: () => Promise.resolve([]), addEventListener: () => {} },
-         configurable: true,
-      })
-      try {
-         await boot()
-         document
-            .querySelector<HTMLButtonElement>(".srr-feed")!
-            .dispatchEvent(new MouseEvent("click", { bubbles: true }))
-         const items = dropdown.showContextMenu.mock.calls.at(-1)?.[1] as { label: string; action: () => void }[]
-         const remove = items.find((i) => i.label === "Remove offline copy")
-         expect(remove).not.toBeUndefined()
-         remove!.action()
-         // Only the name unique to this scope is dropped; the shared latest packs stay.
-         expect(fakeSW.postMessage).toHaveBeenCalledWith(
-            expect.objectContaining({ type: "unpin", names: ["data/3.gz"] }),
-         )
-      } finally {
-         Object.defineProperty(navigator, "serviceWorker", { value: undefined, configurable: true })
-      }
-   })
-
-   it("forget drops a peer mount's pinned SW-cache entries before wiping its registry", async () => {
-      // The PINNED bucket is eviction-exempt, and pinsKey(mid) is the only record
-      // of those cached URLs — so forgetting a pinned peer must tell the SW to
-      // delete them first, resolved against the mount's OWN base (== the pin-time
-      // base), or the bytes leak forever.
-      data.mountRecords.mockReturnValue([
-         { id: "0", url: "http://localhost/", label: "", ord: 0, role: "home", cred: false },
-         { id: "sP", url: "https://peer/", label: "Peer", ord: 10, role: "peer", cred: false },
-      ])
-      pinFilter("all", ["idx/L1.gz", "data/3.gz"], "sP")
-      const fakeSW = { postMessage: vi.fn() }
-      Object.defineProperty(navigator, "serviceWorker", {
-         value: { controller: fakeSW, getRegistrations: () => Promise.resolve([]), addEventListener: () => {} },
-         configurable: true,
-      })
-      try {
-         await boot()
-         document
-            .querySelector<HTMLButtonElement>(".srr-feed")!
-            .dispatchEvent(new MouseEvent("click", { bubbles: true }))
-         const items = dropdown.showContextMenu.mock.calls.at(-1)?.[1] as { label: string; action: () => void }[]
-         items.find((i) => i.label === "Stores…")!.action()
-         const cfg = dropdown.showMountsDialog.mock.calls.at(-1)?.[0] as { forget: (mid: string) => void }
-         cfg.forget("sP")
-         expect(fakeSW.postMessage).toHaveBeenCalledWith(
-            expect.objectContaining({ type: "unpin", names: ["idx/L1.gz", "data/3.gz"], base: "https://peer/" }),
-         )
-         expect(listPins("sP").size).toBe(0) // the local registry for the forgotten mid is gone
-      } finally {
-         Object.defineProperty(navigator, "serviceWorker", { value: undefined, configurable: true })
-      }
-   })
-
-   // (A "clears the local pin registry when the SW reports pins-purged" case sat
-   // here. The handler it drove had no sender — `gen` and its PINNED purge were
-   // retired at the manifest cutover — so the test's own MessageEvent was the
-   // only thing in the system that ever produced that message. Both are gone,
-   // and so is the registry reset that only that handler called.)
-})
-
-// The existing invokePinAction sends {done,total} with NO `cached`; here the SW
-// reports `cached` so the record-vs-warn completion branch is pinned.
-async function firePin(cached: number): Promise<void> {
-   seedUnreadOnly(false)
-   nav.filter = { feeds: new Map([[0, 0]]), saved: false, search: false, active: false, tokens: [] }
-   const fakeSW = { postMessage: vi.fn() }
-   Object.defineProperty(navigator, "serviceWorker", {
-      value: { controller: fakeSW, getRegistrations: () => Promise.resolve([]), addEventListener: () => {} },
-      configurable: true,
-   })
-   const realMC = globalThis.MessageChannel
-   const fakePort1 = { onmessage: null as ((e: MessageEvent) => void) | null }
-   vi.stubGlobal("MessageChannel", function () {
-      return { port1: fakePort1, port2: {} }
-   })
-   await boot()
-   document.querySelector<HTMLButtonElement>(".srr-feed")!.dispatchEvent(new MouseEvent("click", { bubbles: true }))
-   const items = dropdown.showContextMenu.mock.calls.at(-1)?.[1] as { label: string; action: () => void }[]
-   items.find((i) => i.label === "Download for offline")!.action()
-   await flush()
-   fakePort1.onmessage?.(new MessageEvent("message", { data: { type: "pin-progress", done: 2, total: 2, cached } }))
-   await flush()
-   vi.stubGlobal("MessageChannel", realMC)
-   Object.defineProperty(navigator, "serviceWorker", { value: undefined, configurable: true })
-}
-
-describe("offline pin — record vs warn on completion", () => {
-   const status = () => document.querySelector(".srr-pin-progress") as HTMLElement
-
-   it("a pin that cached nothing warns and records no pin", async () => {
-      await firePin(0)
-      expect(status().textContent).toContain("Couldn't save offline copy")
-      // cached === 0 → unpinFilter path, so nothing lands in the registry.
-      expect(listPins().size).toBe(0)
-   })
-
-   it("a successful pin records the scope to the registry", async () => {
-      await firePin(2)
-      expect(status().textContent).toContain("Offline copy saved")
-      expect(isPinned("")).toBe(true)
-      expect(listPins().get("")?.names).toEqual(["idx/L1.gz", "data/L1.gz"])
-   })
-
-   // PWA2: the PINNED bucket is exempt from SRR's own eviction, which is all the
-   // eviction SRR controls — the browser can still drop the whole origin. Asking
-   // at the moment the user says "keep this" is what makes the feature durable.
-   it("asks for persistent storage when a pin is taken — exactly once per page life", async () => {
-      const persist = vi.fn(async () => true)
-      Object.defineProperty(navigator, "storage", { value: { persist }, configurable: true })
-      try {
-         await firePin(2)
-         expect(persist).toHaveBeenCalledTimes(1)
-      } finally {
-         Object.defineProperty(navigator, "storage", { value: undefined, configurable: true })
-      }
-   })
-
-   it("never asks on boot alone — the pin is what earns the request", async () => {
-      const persist = vi.fn(async () => true)
-      Object.defineProperty(navigator, "storage", { value: { persist }, configurable: true })
-      // A booted page WITH a worker but no pin taken: the prompt belongs to the
-      // moment the user says "keep this", not to page load.
-      Object.defineProperty(navigator, "serviceWorker", {
-         value: { controller: null, getRegistrations: () => Promise.resolve([]), addEventListener: () => {} },
-         configurable: true,
-      })
-      try {
-         await boot()
-         expect(persist).not.toHaveBeenCalled()
-      } finally {
-         Object.defineProperty(navigator, "storage", { value: undefined, configurable: true })
-         Object.defineProperty(navigator, "serviceWorker", { value: undefined, configurable: true })
-      }
-   })
-})
-
 // FMT2a — a ★-saved article keeps its text forever (immutable packs) but loses
 // its self-hosted media when the feed's retention window passes. The saved set
 // is device-local, so only this device can keep those bytes.
@@ -4652,17 +4171,13 @@ describe("unread badge + title readout", () => {
       }
    }
 
-   beforeEach(() => {
-      data.db.feeds = { 1: { id: 1, title: "F", total_art: 9 } } as unknown as IDB["feeds"]
-      nav.tagUnreadFromCounts.mockReturnValue(0)
-   })
    afterEach(() => {
-      data.db.feeds = {} as unknown as IDB["feeds"]
+      nav.allUnread.mockReturnValue(0)
    })
 
-   it("badges the store-wide unread and leads the title with it", async () => {
+   it("badges the [ALL] unread and leads the title with it", async () => {
       await withBadging(async (calls) => {
-         nav.tagUnreadFromCounts.mockReturnValue(7)
+         nav.allUnread.mockReturnValue(7)
          await boot()
          await flush()
          expect(calls.set).toContain(7)
@@ -4674,19 +4189,27 @@ describe("unread badge + title readout", () => {
 
    it("clears the badge at zero — caught up is not 'no news'", async () => {
       await withBadging(async (calls) => {
-         nav.tagUnreadFromCounts.mockReturnValue(3)
+         nav.allUnread.mockReturnValue(3)
          await boot()
          await flush()
-         nav.tagUnreadFromCounts.mockReturnValue(0)
-         // A frontier gesture is one of the things that can zero it.
-         nav.filter.feeds = new Map([[1, 0]])
-         document.querySelector(".srr-next")!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true }))
-         const items = dropdown.showContextMenu.mock.calls.at(-1)?.[1] as { label: string; action: () => void }[]
-         items.find((i) => i.label === "Mark all read")!.action()
+         // A mark is one of the things that can zero it: the overlay moved.
+         nav.allUnread.mockReturnValue(0)
+         bumpRead()
          await flush()
          expect(calls.cleared).toBeGreaterThan(0)
          expect(document.title.startsWith("(")).toBe(false)
       })
+   })
+
+   it("re-tallies on an instance change", async () => {
+      nav.allUnread.mockReturnValue(3)
+      await boot()
+      await flush()
+      expect(document.title.startsWith("(3) ")).toBe(true)
+      nav.allUnread.mockReturnValue(8)
+      M!.instance.set("inst-2")
+      await flush()
+      expect(document.title.startsWith("(8) ")).toBe(true)
    })
 
    // An app badge outlives the session that set it — it sits on the installed
@@ -4695,29 +4218,36 @@ describe("unread badge + title readout", () => {
    // number up is a notification for mail that was read on another device.
    it("clears a previous session's badge on a launch with nothing unread", async () => {
       await withBadging(async (calls) => {
-         nav.tagUnreadFromCounts.mockReturnValue(0)
          await boot()
          await flush()
+         expect(calls.set).toEqual([])
          expect(calls.cleared).toBeGreaterThan(0)
          expect(document.title.startsWith("(")).toBe(false)
       })
    })
 
    it("runs without the Badging API at all (Firefox / iOS Safari keep the title)", async () => {
-      nav.tagUnreadFromCounts.mockReturnValue(5)
+      nav.allUnread.mockReturnValue(5)
       await boot()
       await flush()
       expect(document.title.startsWith("(5) ")).toBe(true)
    })
+})
 
-   it("says nothing on an empty store", async () => {
-      await withBadging(async (calls) => {
-         data.db.feeds = {} as unknown as IDB["feeds"]
-         await boot()
-         await flush()
-         expect(calls.set).toEqual([])
-         expect(document.title.startsWith("(")).toBe(false)
-      })
+// The tab titles name the reader drr (5a-n).
+describe("tab titles", () => {
+   it("names the list 'drr', a lane after it, and an article 'drr - <its title>'", async () => {
+      await boot()
+      expect(document.title).toBe("drr")
+      nav.getCurrentFilterKey.mockReturnValue("news")
+      M!.laneTokens.set(["news"])
+      await flush()
+      expect(document.title).toBe("drr · news")
+      nav.fromHash.mockResolvedValue(showFeed())
+      hashTo("#2")
+      await flush()
+      expect(document.title).toBe("drr - Title")
+      nav.getCurrentFilterKey.mockReturnValue("")
    })
 })
 
@@ -4753,14 +4283,6 @@ describe("service-worker update notice", () => {
       fire()
       expect(bar().hidden).toBe(true)
    })
-
-   it("still re-posts the mounted roots first (the PWA0 fix must not regress)", async () => {
-      const controller = { postMessage: vi.fn() }
-      const fire = await bootWithSW(controller)
-      controller.postMessage.mockClear()
-      fire()
-      expect(controller.postMessage).toHaveBeenCalledWith(expect.objectContaining({ type: "mounts" }))
-   })
 })
 
 describe("saved-article asset pinning", () => {
@@ -4790,23 +4312,25 @@ describe("saved-article asset pinning", () => {
          await boot()
          await toggle(77)
          await flush()
-         expect(sw.postMessage).toHaveBeenCalledWith(expect.objectContaining({ type: "pin", names: KEYS }))
-         expect(listPins().get("~saved:77")?.names).toEqual(KEYS)
+         expect(sw.postMessage).toHaveBeenCalledWith({ type: "pin", names: KEYS, base: PACK_BASE.href })
+         expect(listPins().get("~saved:inst-1:77")?.names).toEqual(KEYS)
       })
    })
 
    it("releases them on un-save — but only what nothing else still shows", async () => {
       await withSW(async (sw) => {
          // Another saved article shares the image; only the video is unique.
-         localStorage.setItem("srr-saved", JSON.stringify([77, 88]))
-         pinFilter("~saved:77", KEYS)
-         pinFilter("~saved:88", [KEYS[0]])
+         pinFilter("~saved:inst-1:77", KEYS)
+         pinFilter("~saved:inst-1:88", [KEYS[0]])
          await boot()
-         ;(await import("./saved")).publishSaved() // the boot publish (nav, which does it in app, is mocked)
+         // The state carries both saves: an applied saved op republishes the set (design §4.2).
+         const core = await import("./state")
+         core.applySavedOp(77, true, 1)
+         core.applySavedOp(88, true, 2)
          await toggle(77)
          await flush()
          expect(sw.postMessage).toHaveBeenCalledWith(expect.objectContaining({ type: "unpin", names: [KEYS[1]] }))
-         expect(listPins().has("~saved:77")).toBe(false)
+         expect(listPins().has("~saved:inst-1:77")).toBe(false)
       })
    })
 
@@ -4822,22 +4346,41 @@ describe("saved-article asset pinning", () => {
    })
 })
 
-describe("guard() — a landing the store switched under", () => {
+describe("guard() — a landing that lost its premise (nav.isStaleLanding)", () => {
+   const popup = () => document.querySelector(".srr-popup") as HTMLElement
+   const superseded = () => Object.assign(new Error("superseded"), { name: "SupersededLanding" })
+
    it("is dropped silently: no error popup, no retry", async () => {
       await boot()
-      const popup = document.querySelector(".srr-popup") as HTMLElement
-      nav.left.mockRejectedValueOnce(new Error("stale landing"))
+      nav.left.mockRejectedValueOnce(new data.InstanceChangedError("GET /api/list: the server's instance changed"))
       const prev = document.querySelector(".srr-prev") as HTMLButtonElement
       prev.disabled = false
       prev.click()
       await flush()
       expect(nav.left).toHaveBeenCalledTimes(1)
-      expect(popup.classList.contains("srr-open")).toBe(false)
-      nav.left.mockRejectedValueOnce(new Error("pack 404")) // any other failure still reports
+      expect(popup().classList.contains("srr-open")).toBe(false)
+      nav.left.mockRejectedValueOnce(superseded()) // a newer entry replaced its lane (5f-b)
       prev.disabled = false
       prev.click()
       await flush()
-      expect(popup.classList.contains("srr-open")).toBe(true)
+      expect(popup().classList.contains("srr-open")).toBe(false)
+      nav.left.mockRejectedValueOnce(new Error("GET /api/list: 500")) // any other failure still reports
+      prev.disabled = false
+      prev.click()
+      await flush()
+      expect(popup().classList.contains("srr-open")).toBe(true)
+   })
+
+   // The list paths report through showError without guard(): a scroll page, a
+   // list build, the effects' list error.
+   it("is dropped on a list path too", async () => {
+      await boot()
+      const onListError = (list.setup.mock.calls[0] as unknown[])[3] as (e: unknown) => void
+      onListError(new data.InstanceChangedError("GET /api/list: the server's instance changed"))
+      onListError(superseded())
+      expect(popup().classList.contains("srr-open")).toBe(false)
+      onListError(new Error("GET /api/list: 500"))
+      expect(popup().classList.contains("srr-open")).toBe(true)
    })
 })
 
@@ -4877,6 +4420,25 @@ describe("split — the resting pane after a crossing from the narrow list", () 
          await boot("#5")
          expect(article().classList.contains("srr-reader-empty")).toBe(true)
          expect(list.show.mock.calls.length + list.followCursor.mock.calls.length).toBeGreaterThan(0)
+      } finally {
+         crossSplit(false)
+         vi.unstubAllGlobals()
+      }
+   })
+
+   it("replaces the old instance's article a narrow instance change left in the pane", async () => {
+      stubBreakpoint(false)
+      try {
+         await boot("#2")
+         expect(document.querySelector(".srr-content")!.textContent).toContain("body")
+         hashTo("#!")
+         await flush()
+         data.instance.mockReturnValue("inst-2")
+         M!.instance.set("inst-2") // a re-import adopted by a poll: its id 2 is another article
+         expect(M!.readerPainted()).toBe(false)
+         await crossWhileTheListBuilds()
+         expect(article().classList.contains("srr-reader-empty")).toBe(true)
+         expect(document.querySelector(".srr-content")!.textContent).not.toContain("body")
       } finally {
          crossSplit(false)
          vi.unstubAllGlobals()
@@ -4927,25 +4489,6 @@ describe("split — the resting pane after a crossing from the narrow list", () 
             vi.unstubAllGlobals()
          }
       })
-   })
-
-   it("replaces the other store's article a narrow store switch left in the pane", async () => {
-      stubBreakpoint(false)
-      try {
-         await boot("#2")
-         expect(document.querySelector(".srr-content")!.textContent).toContain("body")
-         hashTo("#!")
-         await flush()
-         hashTo("#!@s7:") // a peer store's list: its chron 2 is another article
-         await flush()
-         expect(M!.readerPainted()).toBe(false)
-         await crossWhileTheListBuilds()
-         expect(article().classList.contains("srr-reader-empty")).toBe(true)
-         expect(document.querySelector(".srr-content")!.textContent).not.toContain("body")
-      } finally {
-         crossSplit(false)
-         vi.unstubAllGlobals()
-      }
    })
 })
 

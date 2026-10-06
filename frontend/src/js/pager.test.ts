@@ -8,19 +8,22 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 // is tested there; this suite owns the surface's lifecycle.
 
 const mocks = vi.hoisted(() => {
-   const db = { feeds: {} as Record<number, unknown> }
-   const store = { mid: "0", base: new URL("https://cdn.example/"), db }
+   // The lane window's resident cards (nav.view().card), keyed by article id.
+   const cards = new Map<number, { id: number; f: number; w: number; t: string; read: boolean; rgen: number }>([
+      [1, { id: 1, f: 4, w: 1_700_000_000, t: "Older title", read: false, rgen: 1 }],
+      [3, { id: 3, f: 4, w: 1_700_000_000, t: "Neighbor title", read: false, rgen: 1 }],
+   ])
    return {
       setPager: vi.fn(),
       currentChron: vi.fn(() => 2),
       neighborOlder: vi.fn(async () => 1),
       neighborNewer: vi.fn(async () => 3),
-      loadMeta: vi.fn(async () => ({ f: 4, w: 1_700_000_000, t: "Neighbor title" })),
+      cards,
+      card: vi.fn((id: number) => cards.get(id)),
       loadArticle: vi.fn(async () => ({ f: 4, a: 1_700_000_000, t: "Neighbor title", c: "<p>body</p>" })),
       feedTitle: vi.fn(() => "Feed A"),
-      db,
-      store,
-      activeStore: vi.fn(() => store),
+      instance: vi.fn(() => "A"),
+      db: { feeds: {} as Record<number, unknown> },
    }
 })
 vi.mock("./gestures", () => ({ setPager: mocks.setPager }))
@@ -28,16 +31,17 @@ vi.mock("./nav", () => ({
    currentChron: mocks.currentChron,
    neighborOlder: mocks.neighborOlder,
    neighborNewer: mocks.neighborNewer,
+   view: () => ({ card: mocks.card }),
 }))
-// article-view.ts imports ./data too, so this one mock serves both modules.
+// The data facade (article-view.ts reads it too, so this one mock serves both).
 vi.mock("./data", () => ({
-   loadMeta: mocks.loadMeta,
    loadArticle: mocks.loadArticle,
    feedTitle: mocks.feedTitle,
+   instance: mocks.instance,
    db: mocks.db,
-   activeStore: mocks.activeStore,
 }))
 
+import { PACK_BASE } from "./base"
 import type { Pager } from "./gestures"
 
 let pager: typeof import("./pager")
@@ -114,23 +118,24 @@ describe("page mode visuals", () => {
       expect(article().style.transform).toBe("translateX(0px)")
    })
 
-   it("fills the page from the neighbor's meta card, then its article", async () => {
+   it("fills the page from the window's card, then its article", async () => {
       spec.engage("next")
       await flush()
       expect(mocks.neighborNewer).toHaveBeenCalledWith(2)
-      expect(mocks.loadMeta).toHaveBeenCalledWith(3, mocks.store)
-      expect(mocks.loadArticle).toHaveBeenCalledWith(3, mocks.store)
+      expect(mocks.card).toHaveBeenCalledWith(3)
+      // The facade's loadArticle takes the id alone: one store, one instance.
+      expect(mocks.loadArticle).toHaveBeenCalledWith(3)
       expect(page()!.querySelector(".srr-title")!.textContent).toBe("Neighbor title")
       expect(page()!.querySelector(".srr-source")!.textContent).toBe("Feed A")
       expect((page()!.querySelector(".srr-reader") as HTMLElement).dataset.src).toBeDefined()
    })
 
    it("a cancelled drag orphans its in-flight fill (freshness token)", async () => {
-      let release!: (v: { f: number; w: number; t: string }) => void
-      mocks.loadMeta.mockReturnValueOnce(new Promise((r) => (release = r)))
+      let release!: (id: number) => void
+      mocks.neighborNewer.mockReturnValueOnce(new Promise((r) => (release = r)))
       spec.engage("next")
       spec.cancel()
-      release({ f: 1, w: 1, t: "stale" })
+      release(3)
       await flush()
       expect(document.querySelector(".srr-title")?.textContent ?? "").toBe("")
    })
@@ -257,12 +262,13 @@ describe("prev direction (the mirrored branches)", () => {
       expect(article().style.transform).toBe("translateX(0px)")
    })
 
-   it("probes the OLDER neighbor for the page fill", async () => {
+   it("asks the window for the neighbour BEHIND for the page fill", async () => {
       spec.engage("prev")
       await flush()
       expect(mocks.neighborOlder).toHaveBeenCalledWith(2)
       expect(mocks.neighborNewer).not.toHaveBeenCalled()
-      expect(mocks.loadMeta).toHaveBeenCalledWith(1, mocks.store)
+      expect(mocks.card).toHaveBeenCalledWith(1)
+      expect(page()!.querySelector(".srr-title")!.textContent).toBe("Neighbor title") // the article's own, once it lands
    })
 
    it("commits outward to the right, then rests", async () => {
@@ -545,7 +551,7 @@ describe("cold neighbour", () => {
    it("shows the masthead and a skeleton before the article resolves", async () => {
       let release!: (a: { f: number; a: number; t: string; c: string }) => void
       mocks.loadArticle.mockReturnValueOnce(new Promise((r) => (release = r)))
-      mocks.loadMeta.mockResolvedValueOnce({ f: 7, w: 1000, t: "Cold headline" })
+      mocks.card.mockReturnValueOnce({ id: 3, f: 7, w: 1000, t: "Cold headline", read: false, rgen: 1 })
       spec.engage("next")
       await flush()
       const box = page()!
@@ -557,10 +563,27 @@ describe("cold neighbour", () => {
       expect(box.querySelector(".srr-content p")!.textContent).toBe("body")
    })
 
+   it("a neighbour the window has no card for yet waits for its article, then paints it whole", async () => {
+      // ★ Saved looks some cards up lazily (RDR-14): the step can name an id
+      // whose card has not arrived. The page then has no masthead to show early.
+      let release!: (a: { f: number; a: number; t: string; c: string }) => void
+      mocks.loadArticle.mockReturnValueOnce(new Promise((r) => (release = r)))
+      mocks.card.mockReturnValueOnce(undefined)
+      spec.engage("next")
+      await flush()
+      const box = page()!
+      expect(box.querySelector(".srr-title")!.textContent).toBe("")
+      expect(box.querySelector(".srr-pager-skeleton")).toBeNull()
+      release({ f: 4, a: 1, t: "Looked up", c: "<p>body</p>" })
+      await flush()
+      expect(box.querySelector(".srr-title")!.textContent).toBe("Looked up")
+      expect(box.classList.contains("srr-pager-filled")).toBe(true)
+   })
+
    it("does not paint a late article over a newer drag", async () => {
       let release!: (a: { f: number; a: number; t: string; c: string }) => void
       mocks.loadArticle.mockReturnValueOnce(new Promise((r) => (release = r)))
-      mocks.loadMeta.mockResolvedValueOnce({ f: 7, w: 1000, t: "Stale" })
+      mocks.card.mockReturnValueOnce({ id: 3, f: 7, w: 1000, t: "Stale", read: false, rgen: 1 })
       spec.engage("next")
       await flush()
       spec.cancel()
@@ -571,41 +594,68 @@ describe("cold neighbour", () => {
    })
 })
 
-// The fill awaits the neighbour probe, its meta card and its article, and the
-// active lane can move across any of them. What the preview paints is the
-// article of the store the fill started in, so its content URLs are that
-// store's — judged against the lane it lands in instead, a home asset (home
-// being the page origin in the self-hosted layout) reads as a crafted
-// same-origin URL on a peer's base and is dropped, and a bare key is resolved
-// on the wrong store.
-describe("multi-store", () => {
+// The fill awaits the neighbour step and its article, and the resident
+// instance can change across either (a re-import, a restored drr.db). Ids are
+// per instance (RDR-30): the same id names another article in the new one, so
+// the fill paints nothing. Every content URL is routed against PACK_BASE, the
+// one root drr serves /assets/ from (RDR-18).
+describe("instance and base", () => {
    const KEY = "assets/ab/0123456789abcdef.jpg"
-   const HOME = { mid: "0", base: new URL("http://localhost:3000/"), db: { feeds: {} } }
-   const PEER = { mid: "1", base: new URL("https://peer.example/store/"), db: { feeds: {} } }
-   afterEach(() => mocks.activeStore.mockImplementation(() => mocks.store))
+   afterEach(() => mocks.instance.mockReturnValue("A"))
 
-   it("paints the neighbour against the store the fill started in, even if the lane changes mid-fill", async () => {
-      mocks.activeStore.mockImplementation(() => HOME)
-      let release!: (a: { f: number; a: number; t: string; l: string; c: string }) => void
-      mocks.loadArticle.mockReturnValueOnce(new Promise((r) => (release = r)))
-      spec.engage("next")
-      await flush()
-      mocks.activeStore.mockImplementation(() => PEER)
-      release({
+   it("routes the neighbour's content against PACK_BASE", async () => {
+      expect(PACK_BASE.href).toBe("http://localhost:3000/")
+      mocks.loadArticle.mockResolvedValueOnce({
          f: 4,
          a: 1_700_000_000,
          t: "Neighbor title",
-         l: `http://localhost:3000/${KEY}`,
-         c: `<img src="${KEY}"><img src="http://localhost:3000/${KEY}">`,
-      })
+         l: `${PACK_BASE.href}${KEY}`,
+         c: `<img src="${KEY}"><img src="${PACK_BASE.href}${KEY}"><img src="/api/overview">`,
+      } as unknown as { f: number; a: number; t: string; c: string })
+      spec.engage("next")
       await flush()
       const box = page()!
       expect(box.classList.contains("srr-pager-filled")).toBe(true)
       expect([...box.querySelectorAll(".srr-content img")].map((i) => i.getAttribute("src"))).toEqual([
-         HOME.base.href + KEY,
-         HOME.base.href + KEY,
+         PACK_BASE.href + KEY,
+         PACK_BASE.href + KEY,
+         null, // a same-origin non-asset path is dropped (spec §2.6 item 4)
       ])
-      expect(box.querySelector<HTMLAnchorElement>(".srr-title-row")!.getAttribute("href")).toBe(HOME.base.href + KEY)
+      expect(box.querySelector<HTMLAnchorElement>(".srr-title-row")!.getAttribute("href")).toBe(PACK_BASE.href + KEY)
+   })
+
+   it("paints nothing when the instance changes while the article loads", async () => {
+      let release!: (a: { f: number; a: number; t: string; c: string }) => void
+      mocks.loadArticle.mockReturnValueOnce(new Promise((r) => (release = r)))
+      spec.engage("next")
+      await flush()
+      expect(page()!.querySelector(".srr-pager-skeleton")).not.toBeNull()
+      mocks.instance.mockReturnValue("B")
+      release({ f: 4, a: 1, t: "Instance A's article 3", c: "<p>A's body</p>" })
+      await flush()
+      expect(page()!.classList.contains("srr-pager-filled")).toBe(false)
+      expect(page()!.querySelector(".srr-content p")).toBeNull()
+   })
+
+   it("asks for no card when the instance changes while the step resolves", async () => {
+      let release!: (id: number) => void
+      mocks.neighborNewer.mockReturnValueOnce(new Promise((r) => (release = r)))
+      spec.engage("next")
+      mocks.instance.mockReturnValue("B")
+      release(3)
+      await flush()
+      expect(mocks.card).not.toHaveBeenCalled()
+      expect(mocks.loadArticle).not.toHaveBeenCalled()
+   })
+
+   it("previews article 0 — id 0 is an article like any other (D5)", async () => {
+      mocks.neighborNewer.mockResolvedValueOnce(0)
+      mocks.card.mockReturnValueOnce({ id: 0, f: 4, w: 1000, t: "Article zero", read: false, rgen: 1 })
+      spec.engage("next")
+      await flush()
+      expect(mocks.card).toHaveBeenCalledWith(0)
+      expect(mocks.loadArticle).toHaveBeenCalledWith(0)
+      expect(page()!.classList.contains("srr-pager-filled")).toBe(true)
    })
 })
 

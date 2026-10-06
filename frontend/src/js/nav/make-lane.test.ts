@@ -1,65 +1,62 @@
-import { beforeEach, describe, expect, it, vi } from "vitest"
+// nav/make-lane.ts over the real data facade, against the fake server: tokens
+// to a lane through route.laneOf and data.hasLane (step-5 design §7.1).
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { FakeServer } from "../testkit/fake-server"
 
-const data = vi.hoisted(() => ({
-   db: { total_art: 6, feeds: {} as Record<number, IFeed> } as unknown as IDB,
-   feedTitle: vi.fn((id: number) => `F${id}`),
-   watchRules: vi.fn(() => ({ hot: 0 }) as Record<string, number>),
-   watchCovered: vi.fn(() => 0),
-   activeStore: () => ({ mid: "0", base: new URL("http://localhost/") }),
-}))
-vi.mock("../data", () => data)
-vi.mock("../search-static", () => ({ loadHits: vi.fn() }))
+let ml: typeof import("./make-lane")
 
-import type { LaneEnv } from "./lane"
-import { makeLane } from "./make-lane"
-
-const env = (unreadOnly = false): LaneEnv => ({ unreadOnly: () => unreadOnly, searchKey: () => "" })
-
-beforeEach(() => {
+beforeEach(async () => {
+   vi.resetModules()
    localStorage.clear()
-   data.db.feeds = {
-      1: { id: 1, title: "F1", url: "u", tag: "news", total_art: 3, add_idx: 0 } as IFeed,
-      2: { id: 2, title: "F2", url: "u", tag: "news", total_art: 3, add_idx: 0 } as IFeed,
-      3: { id: 3, title: "F3", url: "u", tag: "empty", total_art: 0, add_idx: 0 } as IFeed,
-   }
+   const s = new FakeServer().feed(0, { tag: "news" }).feed(3, { tag: "quiet" }).rule("apple")
+   s.commit([{ f: 0 }])
+   vi.stubGlobal("fetch", s.fetch)
+   ml = await import("./make-lane")
+   await (await import("../data")).init({})
+})
+
+afterEach(() => {
+   vi.unstubAllGlobals()
 })
 
 describe("makeLane", () => {
-   it("classifies every token shape", () => {
-      expect(makeLane([], env()).kind).toBe("all")
-      expect(makeLane(["~saved"], env()).kind).toBe("saved")
-      expect(makeLane(["q:x"], env()).kind).toBe("search")
-      expect(makeLane(["news", "q:x"], env()).kind).toBe("search")
-      expect(makeLane(["news"], env()).kind).toBe("members")
-      expect(makeLane(["q:x", "news", "1"], env()).kind).toBe("members")
+   it("keeps the hash tokens of a lane the state lists, and spells all by no token", () => {
+      expect(ml.makeLane([])).toEqual({ tokens: [], key: "", spec: { kind: "ordered", token: "all" } })
+      expect(ml.makeLane(["0"])).toEqual({ tokens: ["0"], key: "0", spec: { kind: "ordered", token: "f:0" } })
+      expect(ml.makeLane(["news"])).toMatchObject({ tokens: ["news"], spec: { token: "t:news" } })
+      expect(ml.makeLane(["w:apple"])).toMatchObject({ tokens: ["w:apple"], spec: { token: "w:apple" } })
+      expect(ml.makeLane(["~saved"])).toEqual({
+         tokens: ["~saved"],
+         key: "~saved",
+         spec: { kind: "saved", token: "saved" },
+      })
    })
 
-   it("folds unread-only into a membership lane it builds, and only then", () => {
-      localStorage.setItem("srr-seen", JSON.stringify({ "feed:1": 2 }))
-      expect([...makeLane(["news"], env(true)).members]).toEqual([
-         [1, 3],
-         [2, 0],
-      ])
-      expect(makeLane([], env(true)).members.get(1)).toBe(3)
-      expect(makeLane(["news"], env(false)).members.get(1)).toBe(0)
+   it("keeps a known feed or tag with no articles scoped to itself (its empty state)", () => {
+      expect(ml.makeLane(["3"]).spec).toEqual({ kind: "ordered", token: "f:3" })
+      expect(ml.makeLane(["quiet"]).spec).toEqual({ kind: "ordered", token: "t:quiet" })
    })
 
-   it("falls back to [ALL] for an unresolved token", () => {
-      const nope = makeLane(["nope"], env(), { keepKnownEmpty: true })
-      expect([nope.kind, nope.tokens]).toEqual(["all", []])
-      expect(makeLane(["empty"], env()).kind).toBe("all")
-      expect(makeLane(["empty", "nope"], env(), { keepKnownEmpty: true }).kind).toBe("all")
+   it("maps a dead lane and a union to all, with no tokens", () => {
+      for (const t of [["9"], ["gone"], ["w:pear"], ["news", "0"]])
+         expect(ml.makeLane(t)).toEqual({ tokens: [], key: "", spec: { kind: "ordered", token: "all" } })
    })
 
-   it("builds a watch lane only for a rule the store lists", () => {
-      expect(makeLane(["w:hot"], env()).kind).toBe("watch")
-      const gone = makeLane(["w:gone"], env(), { keepKnownEmpty: true })
-      expect([gone.kind, gone.tokens]).toEqual(["all", []])
-      expect(makeLane(["w:hot", "1"], env()).kind).toBe("members")
+   it("keeps a query's tokens verbatim; its scope is the companion when the state lists it", () => {
+      expect(ml.makeLane(["q:x", "news"])).toEqual({
+         tokens: ["q:x", "news"],
+         key: "",
+         spec: { kind: "search", token: "search", q: "x", scope: "t:news" },
+      })
+      expect(ml.makeLane(["q:x", "gone"]).spec).toMatchObject({ kind: "search", scope: null })
    })
+})
 
-   it("keeps a KNOWN empty feed or tag scoped to itself when asked (D8)", () => {
-      const l = makeLane(["empty"], env(), { keepKnownEmpty: true })
-      expect([l.kind, l.tokens, l.members.size]).toEqual(["members", ["empty"], 0])
+describe("sameLane", () => {
+   it("compares the hash spelling", () => {
+      expect(ml.sameLane(ml.makeLane(["news"]), ml.makeLane(["news"]))).toBe(true)
+      expect(ml.sameLane(ml.makeLane(["9"]), ml.makeLane([]))).toBe(true) // a dead lane is all
+      expect(ml.sameLane(ml.makeLane(["news"]), ml.makeLane(["0"]))).toBe(false)
+      expect(ml.sameLane(ml.makeLane(["q:x"]), ml.makeLane(["q:x", "news"]))).toBe(false)
    })
 })

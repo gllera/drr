@@ -1,128 +1,74 @@
-import { beforeEach, describe, expect, it, vi } from "vitest"
+// nav/lane.ts over the real data facade, against the fake server: the key,
+// the label and the empty view (step-5 design §7.1).
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import type { LaneSpec } from "../core-types"
+import { FakeServer } from "../testkit/fake-server"
 
-const data = vi.hoisted(() => ({
-   db: { total_art: 0, feeds: {} as Record<number, IFeed> } as unknown as IDB,
-   ids: [] as number[],
-   getFeedId: vi.fn(async (chron: number) => data.ids[chron]),
-   feedTitle: vi.fn((id: number) => data.db.feeds[id]?.title ?? "[DELETED]"),
-   watchRules: vi.fn((): Record<string, number> => ({ hot: 0 })),
-   activeStore: () => ({ mid: "0", base: new URL("http://localhost/") }),
-}))
-vi.mock("../data", () => data)
+let lane: typeof import("./lane")
+let data: typeof import("../data")
 
-import { classifyTokens, isWatchKey, keyOf, labelFor, minOf, oldestByBounds, type Lane } from "./lane"
-
-// A lane with every method answering "nothing", overridden per case — the
-// helpers under test must work over ANY implementation of the interface.
-function fakeLane(over: Partial<Lane> = {}): Lane {
-   const base: Lane = {
-      kind: "members",
-      tokens: [],
-      key: "",
-      peek: false,
-      members: new Map(),
-      dividers: true,
-      chronOrdered: true,
-      matches: () => false,
-      atOrBelow: async () => -1,
-      atOrAbove: async () => -1,
-      older: async () => -1,
-      newer: async () => -1,
-      oldest: async () => -1,
-      newest: async () => -1,
-      anchor: async () => -1,
-      ahead: async () => 0,
-      entry: async () => ({ land: -1 }),
-      prepare: async () => {},
-      refreshed: async () => {},
-      landed: () => {},
-      applyUnseen: () => {},
-      entryAnchor: () => -1,
-      admits: async () => false,
-      firstUnread: async () => ({ chron: -1, known: false }),
-   }
-   return { ...base, ...over }
-}
-
-beforeEach(() => {
-   // chron: 0 1 2 3 4 5 — feed: 1 2 1 2 1 2; feed 2's articles start at chron 2.
-   data.ids = [1, 2, 1, 2, 1, 2]
-   data.db.total_art = 6
-   data.db.feeds = {
-      1: { id: 1, title: "One", url: "u1", total_art: 3, add_idx: 0 } as IFeed,
-      2: { id: 2, title: "Two", url: "u2", total_art: 3, add_idx: 2 } as IFeed,
-   }
+beforeEach(async () => {
+   vi.resetModules()
+   localStorage.clear()
+   const s = new FakeServer().feed(0, { title: "Zeta", tag: "news" }).feed(7, { title: "Seven" }).rule("apple")
+   s.commit([{ f: 0 }])
+   vi.stubGlobal("fetch", s.fetch)
+   lane = await import("./lane")
+   data = await import("../data")
+   await data.init({})
 })
 
-describe("classifyTokens — the one place a token list is classified", () => {
-   it("tells saved, search and membership apart exactly as filter.set did", () => {
-      expect(classifyTokens([])).toEqual({ kind: "members" })
-      expect(classifyTokens(["~saved"])).toEqual({ kind: "saved" })
-      expect(classifyTokens(["~saved", "1"])).toEqual({ kind: "members" })
-      expect(classifyTokens(["q:x"])).toEqual({ kind: "search", q: 0 })
-      expect(classifyTokens(["tech", "q:x"])).toEqual({ kind: "search", q: 1 })
-      expect(classifyTokens(["q:x", "q:y"])).toEqual({ kind: "search", q: 0 })
-      expect(classifyTokens(["q:x", "a", "b"])).toEqual({ kind: "members" })
-   })
+afterEach(() => {
+   vi.unstubAllGlobals()
+})
 
-   it("classifies a lone w: token as a watch lane, and only a lone one", () => {
-      expect(classifyTokens(["w:hot"])).toEqual({ kind: "watch", rule: "hot" })
-      expect(classifyTokens(["w:hot", "1"])).toEqual({ kind: "members" })
+describe("keyOf", () => {
+   it("is the one token, else empty", () => {
+      expect(lane.keyOf([])).toBe("")
+      expect(lane.keyOf(["news"])).toBe("news")
+      expect(lane.keyOf(["q:x", "news"])).toBe("")
    })
 })
 
-describe("keyOf / labelFor / minOf", () => {
-   it("keys a lane by its single token, else ''", () => {
-      expect(keyOf([])).toBe("")
-      expect(keyOf(["5"])).toBe("5")
-      expect(keyOf(["5", "9"])).toBe("")
+describe("isWatchKey and labelFor", () => {
+   it("names a watch lane only while the state lists its rule", () => {
+      expect(lane.isWatchKey("w:apple")).toBe(true)
+      expect(lane.isWatchKey("w:pear")).toBe(false)
+      expect(lane.isWatchKey("apple")).toBe(false)
    })
 
-   it("labels every key shape nav produces", () => {
-      expect(labelFor("")).toBe("All")
-      expect(labelFor("~saved")).toBe("★ Saved")
-      expect(labelFor("q:rust")).toBe("Search: rust")
-      expect(labelFor("q:")).toBe("Search")
-      expect(labelFor("2")).toBe("Two")
-      expect(labelFor("99")).toBe("[DELETED]")
-      expect(labelFor("news")).toBe("news")
-      expect(labelFor("1e3")).toBe("1e3")
+   it("labels every key shape: never a raw feed id or a raw q: token", () => {
+      expect(lane.labelFor("")).toBe("All")
+      expect(lane.labelFor("~saved")).toBe("★ Saved")
+      expect(lane.labelFor("q:climate")).toBe("Search: climate")
+      expect(lane.labelFor("q:")).toBe("Search")
+      expect(lane.labelFor("w:apple")).toBe("apple")
+      expect(lane.labelFor("w:pear")).toBe("w:pear") // a dead rule is just a string
+      expect(lane.labelFor("0")).toBe("Zeta") // id 0 is a feed
+      expect(lane.labelFor("7")).toBe("Seven")
+      expect(lane.labelFor("8")).toBe("[DELETED]")
+      expect(lane.labelFor("news")).toBe("news")
    })
 
-   it("labels a watch lane by its rule name", () => {
-      expect(labelFor("w:hot")).toBe("hot")
-   })
-
-   it("labels a tag spelled like a watch token as the tag it is", () => {
-      expect(labelFor("w:hot")).toBe("hot") // the store lists `hot`
-      expect(labelFor("w:news")).toBe("w:news")
-      expect(isWatchKey("w:hot")).toBe(true)
-      expect(isWatchKey("w:news")).toBe(false)
-   })
-
-   it("takes a minimum without spreading, 0 for nothing", () => {
-      expect(minOf([3, 1, 2])).toBe(1)
-      expect(minOf([])).toBe(0)
-      expect(minOf(new Set(Array.from({ length: 70000 }, (_, i) => 70000 - i)))).toBe(1)
+   it("re-exports route's prefixes", () => {
+      expect([lane.SEARCH_PREFIX, lane.WATCH_PREFIX]).toEqual(["q:", "w:"])
    })
 })
 
-describe("oldestByBounds", () => {
-   it("is the first member at or after the smallest bound, else the newest", async () => {
-      const atOrAbove = vi.fn(async () => 3)
-      const members = new Map([
-         [1, 4],
-         [2, 2],
-      ])
-      expect(await oldestByBounds(fakeLane({ members, atOrAbove, newest: async () => 5 }))).toBe(3)
-      expect(atOrAbove).toHaveBeenCalledWith(2)
-      expect(await oldestByBounds(fakeLane({ members, newest: async () => 5 }))).toBe(5)
-   })
-
-   it("skips the walk when the smallest bound is past the store", async () => {
-      const atOrAbove = vi.fn(async () => 0)
-      const lane = fakeLane({ members: new Map([[1, 6]]), atOrAbove, newest: async () => -1 })
-      expect(await oldestByBounds(lane)).toBe(-1)
-      expect(atOrAbove).not.toHaveBeenCalled()
+describe("emptyView", () => {
+   it("is a total view over nothing: no card, no member, no landing, no page", async () => {
+      const spec: LaneSpec = { kind: "ordered", token: "f:7" }
+      const v = lane.emptyView(spec)
+      expect([v.spec, v.unread, v.dividers, v.note]).toEqual([spec, false, true, ""])
+      expect([v.card(0), v.isMember(0), v.effectiveRead(0)]).toEqual([undefined, false, false])
+      expect([v.back(0), v.forward(0), v.landing(), v.seed(0), v.newestShown()]).toEqual([-1, -1, -1, -1, -1])
+      expect([v.compare(1, 0), v.ahead(0), v.arrivals(0), v.inLane(0, 0)]).toEqual([0, 0, 0, false])
+      expect([v.lookahead(0, "forward", 3), v.rows(0, "down", 30), v.edge(0, "up")]).toEqual([[], [], "end"])
+      await expect(v.step(0, "forward")).resolves.toBe(-1)
+      await expect(v.jump(0)).resolves.toBe(false)
+      await expect(v.page("down", 0)).resolves.toBe(0)
+      await expect(v.pageNewer()).resolves.toBe(0)
+      await expect(v.fillCards([0])).resolves.toBe(0)
+      expect(lane.emptyView({ kind: "saved", token: "saved" }).dividers).toBe(false)
    })
 })

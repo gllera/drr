@@ -1,21 +1,14 @@
 // Puppeteer setup shared by the browser e2e suites (the design screenshotter
-// borrows launchBrowser too): the one Chromium launch recipe, the shared
-// packsDir clear, the wait/read helpers each suite used to duplicate, and the
-// fresh-incognito-context open() and withPage().
+// borrows launchBrowser too): the one Chromium launch recipe, the wait/read
+// helpers each suite used to duplicate, and the fresh-incognito-context open()
+// and withPage(). Data dirs are drr-serve.ts's: a suite never empties one under
+// a live serve (D38).
 
-import { readdirSync, rmSync } from "node:fs"
-import { join } from "node:path"
 import puppeteer, { type Browser, type Page } from "puppeteer"
 
 // Headless Chromium with the no-sandbox flags containerized CI needs.
 export const launchBrowser = () =>
    puppeteer.launch({ headless: true, args: ["--no-sandbox", "--disable-dev-shm-usage"] })
-
-// Empty a directory in place — each suite/scenario clears the shared packsDir
-// before writing its own store into it.
-export const clearDir = (dir: string) => {
-   for (const f of readdirSync(dir)) rmSync(join(dir, f), { recursive: true, force: true })
-}
 
 export const $rowTitles = (p: Page) =>
    p.$$eval(".srr-list a.srr-row .srr-row-title", (els) => els.map((e) => e.textContent))

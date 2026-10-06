@@ -3,9 +3,9 @@ import { describe, expect, it } from "vitest"
 import { refuseIfFramed } from "./frame"
 
 // The admin page drives a mutating API with the operator's session, so it must
-// not run inside someone else's frame (clickjacking). A reverse proxy can say so
-// with frame-ancestors, but a <meta> CSP cannot, and `srr frontend update`
-// installs admin.html on any static host — so the page refuses on its own.
+// not run inside someone else's frame (clickjacking). drr serve says so in its
+// headers (frame-ancestors, X-Frame-Options), but a <meta> CSP cannot, and the
+// Parcel dev server sends neither — so the page refuses on its own too.
 describe("refuseIfFramed", () => {
    it("lets a top-level page run", () => {
       const self = {} as Window
@@ -18,7 +18,7 @@ describe("refuseIfFramed", () => {
       body.innerHTML = "<main>console</main>"
       const framed = { top: {} as Window } as Window
       expect(refuseIfFramed(framed, body)).toBe(true)
-      expect(body.textContent).toContain("frame")
+      expect(body.textContent).toBe("The drr admin page refuses to run inside a frame. Open it directly.")
       expect(body.querySelector("main")).toBeNull()
    })
 

@@ -77,7 +77,32 @@ if (!referrerMeta) {
    failed = true
 }
 
-// The admin page ships in the same bundle (srr serve is API-only). It must be
+// The boot request's preload (spec §5.1, "Boot"; step-5 design §11): exactly
+// one <link rel=preload> for /api/state, as=fetch, WITH crossorigin. Without
+// that attribute the preload is a no-cors request, which api.ts's cors fetch
+// never reuses — the boot would pay for /api/state twice. No db.gz preload may
+// survive: there has been no db.gz since step 2. Attribute order and quoting
+// tolerant, like the referrer check: htmlnano may rewrite both.
+const preloads = [...html.matchAll(/<link\b[^>]*>/g)].map((m) => m[0]).filter((t) => /\brel=["']?preload\b/.test(t))
+const statePreloads = preloads.filter((t) => /\bhref=["']?\/api\/state(?=["'\s>])/.test(t))
+if (
+   statePreloads.length !== 1 ||
+   !/\bas=["']?fetch\b/.test(statePreloads[0]) ||
+   !/\bcrossorigin\b/.test(statePreloads[0])
+) {
+   console.error(
+      `boot-smoke: index.html needs exactly one <link rel=preload href=/api/state as=fetch crossorigin>; found ${JSON.stringify(statePreloads)}`,
+   )
+   failed = true
+}
+if (preloads.some((t) => t.includes("db.gz"))) {
+   console.error(
+      "boot-smoke: index.html still preloads db.gz — the static store is gone; the boot request is /api/state",
+   )
+   failed = true
+}
+
+// The admin page ships in the same bundle (drr serve is API-only). It must be
 // present and every bundle it loads must exist — a missing admin.html means the
 // second Parcel build never ran or the first one's wipe took it.
 const adminPath = join(DIST, "admin.html")
@@ -106,4 +131,6 @@ if (!existsSync(adminPath)) {
 }
 
 if (failed) process.exit(1)
-console.log(`boot-smoke: OK — ${refs.length} loaded bundle(s) inlined all build-time defines + referrer meta present`)
+console.log(
+   `boot-smoke: OK — ${refs.length} loaded bundle(s) inlined all build-time defines + referrer meta + /api/state preload present`,
+)

@@ -1,30 +1,19 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { playerStateKey } from "./keys"
+import { PACK_BASE } from "./base"
 
-// data.ts fires a db.gz fetch at module load, so it is mocked wholesale (the
-// house pattern — see app.test.ts / list.test.ts). fmt is mocked only for
-// srcColorIndex; urlish and keys are side-effect-free and used for real, which
-// is the point of the persisted-src validation tests below.
-//
-// The mount table is a real (if tiny) one: a playlist outlives lane switches, so
-// an entry is validated against the base of the store it came from, which is
-// mountStore(entry.mid) and not whatever activeStore() is by then. The
-// multi-store cases below re-point `mounts`/`at`; beforeEach puts them back.
+// The data facade is mocked: the feed titles the bar labels itself with and the
+// resident instance an episode belongs to (RDR-30: an id is only unique within
+// one instance). fmt is mocked only for srcColorIndex; urlish and keys are
+// side-effect-free and used for real, which is the point of the persisted-src
+// validation tests below. Every src is judged against PACK_BASE, drr's one store
+// root (RDR-18) — in this suite the page origin, http://localhost:3000/.
+const INST = "inst-A"
 const data = vi.hoisted(() => {
-   const HOME = { mid: "0", base: new URL("https://cdn.example/store/") }
-   const mounts = new Map<string, { mid: string; base: URL }>()
-   const at = { mid: "0" }
+   const state = { instance: "inst-A" }
    return {
       feedTitle: (id: number) => (id === 7 ? "The Daily" : `Feed ${id}`),
-      activeStore: () => mounts.get(at.mid)!,
-      mountStore: (mid: string) => mounts.get(mid),
-      mounts,
-      at,
-      resetMounts: () => {
-         mounts.clear()
-         mounts.set(HOME.mid, HOME)
-         at.mid = HOME.mid
-      },
+      instance: () => state.instance,
+      state,
    }
 })
 vi.mock("./data", () => data)
@@ -133,13 +122,16 @@ const withDuration = (m: HTMLMediaElement, d: number) =>
 // src a store base keeps (fmt.ts routeContentUrl), so every fixture src is one.
 const assetKey = (n: number, ext = "mp3") => `assets/aa/${String(n).padStart(16, "0")}.${ext}`
 
+// A blob as save() writes it: stamped with the instance its entries belong to.
+const persisted = (o: object): string => JSON.stringify({ i: INST, ...o })
+
 // Render n <audio> elements into the content host, as sanitizeFragment would.
 const putAudio = (n = 1) => {
    content().innerHTML = Array.from({ length: n }, (_, i) => `<audio src="${assetKey(i)}" controls></audio>`).join("")
    return [...content().querySelectorAll("audio")] as HTMLMediaElement[]
 }
 
-const MOUNTED = { mid: "0", chron: 42, title: "Episode 12", feedId: 7 }
+const MOUNTED = { mid: INST, chron: 42, title: "Episode 12", feedId: 7 }
 
 // Claim an element the way a real tap does: queue it (the player controls its
 // queue only — see "outside media" below), then a `play` event, which player.ts
@@ -167,7 +159,7 @@ const playElsewhere = () => {
 const seedQueue = (...entries: { chron: number; title: string }[]) => {
    localStorage.setItem(
       "srr-player",
-      JSON.stringify({
+      persisted({
          queue: entries.map((e) => ({
             chron: e.chron,
             index: 0,
@@ -199,7 +191,7 @@ beforeEach(async () => {
    // is what reveals it, and the reader IS the surface you press play on.
    q<HTMLElement>(".srr-reader").hidden = false
    localStorage.clear()
-   data.resetMounts()
+   data.state.instance = INST
    HTMLMediaElement.prototype.play = vi.fn().mockResolvedValue(undefined)
    HTMLMediaElement.prototype.pause = vi.fn()
    HTMLMediaElement.prototype.load = vi.fn()
@@ -443,7 +435,7 @@ describe("claiming an episode", () => {
       claim(a)
       a.currentTime = 30
       claim(b)
-      expect(deps.rememberPosition).toHaveBeenCalledWith("0", 42, 0, { time: 30, rate: 1 })
+      expect(deps.rememberPosition).toHaveBeenCalledWith(42, 0, { time: 30, rate: 1 })
    })
 })
 
@@ -465,7 +457,7 @@ describe("relocation", () => {
       player.adoptFromContent()
       // The article re-renders: two FRESH elements, neither of them the live one.
       const fresh = putAudio(2)
-      player.rehomeInto("0", 42)
+      player.rehomeInto(INST, 42)
       const now = [...content().querySelectorAll("audio")]
       expect(now[1]).toBe(second) // the live node, at its original index
       expect(now).toHaveLength(2)
@@ -479,16 +471,16 @@ describe("relocation", () => {
       claim(m)
       player.adoptFromContent()
       putAudio(1)
-      player.rehomeInto("0", 43)
+      player.rehomeInto(INST, 43)
       expect(m.parentElement).toBe(media())
    })
 
-   it("rehomeInto ignores the same chron in a DIFFERENT store (chron is per-mount)", () => {
+   it("rehomeInto ignores the same id in another instance (ids are per instance, RDR-30)", () => {
       const [m] = putAudio()
       claim(m)
       player.adoptFromContent()
       putAudio(1)
-      player.rehomeInto("s3f9a1c22", 42)
+      player.rehomeInto("inst-B", 42)
       expect(m.parentElement).toBe(media())
    })
 
@@ -497,7 +489,7 @@ describe("relocation", () => {
       claim(second)
       player.adoptFromContent()
       putAudio(1) // a compacted payload, or a changed pipeline
-      player.rehomeInto("0", 42)
+      player.rehomeInto(INST, 42)
       expect(second.parentElement).toBe(media())
       expect(bar().hidden).toBe(false)
    })
@@ -521,7 +513,7 @@ describe("transport", () => {
       // …and a reload must not bring it back.
       expect(localStorage.getItem("srr-player")).toBeNull()
       expect(m.pause).toHaveBeenCalled()
-      expect(deps.rememberPosition).toHaveBeenCalledWith("0", 42, 0, { time: 61, rate: 1 })
+      expect(deps.rememberPosition).toHaveBeenCalledWith(42, 0, { time: 61, rate: 1 })
       expect(player.isActive()).toBe(false)
       expect(bar().hidden).toBe(true)
       expect(media().children).toHaveLength(0) // the adopted node is discarded
@@ -601,7 +593,7 @@ describe("transport", () => {
    it("the title button routes back to the episode's own article", () => {
       claim(putAudio()[0])
       q<HTMLButtonElement>(".srr-player-title").click()
-      expect(deps.openArticle).toHaveBeenCalledWith("0", 42)
+      expect(deps.openArticle).toHaveBeenCalledWith(42)
    })
 })
 
@@ -609,7 +601,7 @@ describe("persistence", () => {
    it("the READY cursor survives a reload — the play button starts where you left off", () => {
       localStorage.setItem(
          "srr-player",
-         JSON.stringify({
+         persisted({
             queue: [
                { chron: 43, index: 0, src: assetKey(43), kind: "audio", title: "Played one", feedId: 7 },
                { chron: 44, index: 0, src: assetKey(44), kind: "audio", title: "Next one", feedId: 7 },
@@ -631,7 +623,7 @@ describe("persistence", () => {
       // The old model held the interrupted episode OUTSIDE its queue.
       localStorage.setItem(
          "srr-player",
-         JSON.stringify({
+         persisted({
             chron: 43,
             index: 0,
             time: 75,
@@ -650,13 +642,14 @@ describe("persistence", () => {
       expect(document.querySelectorAll(".srr-player-row")[0].classList.contains("srr-player-row-now")).toBe(true)
    })
 
-   it("writes a mid-qualified entry carrying enough to render with no pack fetch", () => {
+   it("writes an entry stamped with its instance, carrying enough to render with no fetch", () => {
       const [m] = putAudio()
       claim(m)
       m.currentTime = 90
       m.dispatchEvent(new Event("pause"))
       const saved = JSON.parse(localStorage.getItem("srr-player") as string)
       expect(saved).toMatchObject({
+         i: INST,
          chron: 42,
          index: 0,
          time: 90,
@@ -670,7 +663,7 @@ describe("persistence", () => {
    it("restores into a PAUSED bar, seeking once metadata lands — never autoplaying", () => {
       localStorage.setItem(
          "srr-player",
-         JSON.stringify({
+         persisted({
             chron: 42,
             index: 0,
             time: 75,
@@ -689,7 +682,7 @@ describe("persistence", () => {
       // currentTime is only settable once duration is known (the FEB2 pattern).
       m.dispatchEvent(new Event("loadedmetadata"))
       expect(m.currentTime).toBe(75)
-      expect(m.src).toBe("https://cdn.example/store/" + assetKey(0))
+      expect(m.src).toBe(PACK_BASE.href + assetKey(0))
    })
 
    it("claims the article's OWN element when the persisted episode is the mounted article", () => {
@@ -701,7 +694,7 @@ describe("persistence", () => {
       const [live] = putAudio()
       localStorage.setItem(
          "srr-player",
-         JSON.stringify({
+         persisted({
             chron: 42, // === MOUNTED.chron
             index: 0,
             time: 75,
@@ -737,7 +730,7 @@ describe("persistence", () => {
       content().innerHTML = `<video src="${assetKey(0, "webm")}" controls playsinline poster="assets/aa/p.jpg"></video>`
       localStorage.setItem(
          "srr-player",
-         JSON.stringify({
+         persisted({
             chron: 42,
             index: 0,
             time: 5,
@@ -752,7 +745,7 @@ describe("persistence", () => {
       player.adoptFromContent()
       // A fresh render of the same article, then the rehome.
       content().innerHTML = `<video src="${assetKey(0, "webm")}" controls playsinline poster="assets/aa/p.jpg"></video>`
-      player.rehomeInto("0", 42)
+      player.rehomeInto(INST, 42)
       const back = content().querySelector("video") as HTMLVideoElement
       expect(content().querySelectorAll("video").length).toBe(1)
       expect(back.hasAttribute("playsinline")).toBe(true)
@@ -769,7 +762,7 @@ describe("persistence", () => {
       const OTHER = 99 // != MOUNTED.chron, so the claimed-element path is not taken
       localStorage.setItem(
          "srr-player",
-         JSON.stringify({
+         persisted({
             chron: OTHER,
             index: 0,
             time: 5,
@@ -788,7 +781,7 @@ describe("persistence", () => {
       // Now walk to the owning article, freshly rendered by the sanitizer.
       player.noteMounted({ ...MOUNTED, chron: OTHER, title: "Episode 99" })
       content().innerHTML = `<video src="${assetKey(0, "webm")}" controls playsinline poster="assets/aa/p.jpg"></video>`
-      player.rehomeInto("0", OTHER)
+      player.rehomeInto(INST, OTHER)
 
       const back = content().querySelector("video") as HTMLVideoElement
       expect(content().querySelectorAll("video").length).toBe(1)
@@ -800,7 +793,7 @@ describe("persistence", () => {
    it("restores a video as a <video>", () => {
       localStorage.setItem(
          "srr-player",
-         JSON.stringify({
+         persisted({
             chron: 1,
             index: 0,
             time: 5,
@@ -818,7 +811,7 @@ describe("persistence", () => {
    it("the video thumbnail's button takes the video full screen, with native controls only while there", async () => {
       localStorage.setItem(
          "srr-player",
-         JSON.stringify({
+         persisted({
             chron: 1,
             index: 0,
             time: 5,
@@ -855,7 +848,7 @@ describe("persistence", () => {
       for (const src of ["javascript:alert(1)", "data:audio/mp3;base64,AAAA", "vbscript:x", "file:///etc/passwd"]) {
          localStorage.setItem(
             "srr-player",
-            JSON.stringify({ chron: 1, index: 0, time: 5, rate: 1, src, kind: "audio", title: "x", feedId: 1 }),
+            persisted({ chron: 1, index: 0, time: 5, rate: 1, src, kind: "audio", title: "x", feedId: 1 }),
          )
          player.restorePersisted()
          expect(player.isActive()).toBe(false)
@@ -866,7 +859,7 @@ describe("persistence", () => {
    it("REJECTS a relative src that escapes the store base", () => {
       localStorage.setItem(
          "srr-player",
-         JSON.stringify({
+         persisted({
             chron: 1,
             index: 0,
             time: 5,
@@ -885,7 +878,7 @@ describe("persistence", () => {
       for (const src of ["assets/../api/preview?url=x&ingest=y", "api/preview", `${assetKey(0)}?x=1`]) {
          localStorage.setItem(
             "srr-player",
-            JSON.stringify({ chron: 1, index: 0, time: 5, rate: 1, src, kind: "audio", title: "x", feedId: 1 }),
+            persisted({ chron: 1, index: 0, time: 5, rate: 1, src, kind: "audio", title: "x", feedId: 1 }),
          )
          player.restorePersisted()
          expect(player.isActive(), src).toBe(false)
@@ -893,11 +886,11 @@ describe("persistence", () => {
       }
    })
 
-   it("REJECTS a src that resolves onto the page's server or the store's, however it is spelled", () => {
-      // The store base here is https://cdn.example/store/; the page (jsdom's
-      // location, where the admin API lives) is another origin, and is guarded
-      // just the same.
+   it("REJECTS a src that resolves onto the page's server — drr's one store — however it is spelled", () => {
+      // PACK_BASE is the page origin (jsdom's location, where the admin API
+      // lives): only base + an asset key may be fetched from it.
       expect(location.origin).toBe("http://localhost:3000")
+      expect(PACK_BASE.href).toBe("http://localhost:3000/")
       for (const src of [
          "https:/api/x",
          "https:api/x",
@@ -905,12 +898,12 @@ describe("persistence", () => {
          "HTTP:/api/x",
          "http://localhost:3000/api/preview?url=x&ingest=y",
          "https://localhost:3000/api/x",
-         "https://cdn.example/api/x",
-         "http://cdn.example/api/x",
+         "/api/x",
+         "//localhost:3000/api/x",
       ]) {
          localStorage.setItem(
             "srr-player",
-            JSON.stringify({ chron: 1, index: 0, time: 5, rate: 1, src, kind: "audio", title: "x", feedId: 1 }),
+            persisted({ chron: 1, index: 0, time: 5, rate: 1, src, kind: "audio", title: "x", feedId: 1 }),
          )
          player.restorePersisted()
          expect(player.isActive(), src).toBe(false)
@@ -919,10 +912,10 @@ describe("persistence", () => {
    })
 
    it("keeps an asset key spelled absolutely as base + key — what save() persists from a rendered element", () => {
-      const src = "https://cdn.example/store/" + assetKey(0)
+      const src = PACK_BASE.href + assetKey(0)
       localStorage.setItem(
          "srr-player",
-         JSON.stringify({ chron: 1, index: 0, time: 5, rate: 1, src, kind: "audio", title: "x", feedId: 1 }),
+         persisted({ chron: 1, index: 0, time: 5, rate: 1, src, kind: "audio", title: "x", feedId: 1 }),
       )
       player.restorePersisted()
       expect(player.isActive()).toBe(true)
@@ -932,7 +925,7 @@ describe("persistence", () => {
    it("keeps an absolute http(s) src (whatever the feed carried)", () => {
       localStorage.setItem(
          "srr-player",
-         JSON.stringify({
+         persisted({
             chron: 1,
             index: 0,
             time: 5,
@@ -953,7 +946,7 @@ describe("persistence", () => {
       expect(player.isActive()).toBe(false)
       localStorage.setItem(
          "srr-player",
-         JSON.stringify({
+         persisted({
             chron: 1,
             index: 0,
             time: 0,
@@ -969,81 +962,157 @@ describe("persistence", () => {
    })
 })
 
-// A playlist outlives lane switches, so an entry queued in one store comes up
-// while another is the active lane. Its src is content of ITS store — what the
-// sanitizer rendered against that store's base, or what save() persisted from
-// such an element — so it is judged against that base and never the active
-// one. The self-hosted layout is what makes the difference fatal rather than
-// cosmetic: the home store IS the page origin, where only base + an asset key
-// is kept, so judged against a peer's base every home episode reads as a
-// crafted same-origin URL and is dropped.
-describe("multi-store: an entry is judged against its OWN store's base", () => {
-   const HOME_BASE = "http://localhost:3000/" // self-hosted: the store is the page origin
-   const PEER_BASE = "https://peer.example/store/"
-   const PEER = "p1"
+// An id names an article of ONE instance (RDR-30): after a re-import or a
+// restored drr.db the same id names another article. So a blob records the
+// instance it was written under and restores nothing under another, and the
+// title button drops an episode of a gone instance instead of jumping to the
+// article that now holds its id. Every src is judged against PACK_BASE.
+describe("instance and base (RDR-30, RDR-18)", () => {
    const SRC_KEY = assetKey(50)
-
-   beforeEach(() => {
-      expect(location.origin + "/").toBe(HOME_BASE)
-      data.mounts.set("0", { mid: "0", base: new URL(HOME_BASE) })
-      data.mounts.set(PEER, { mid: PEER, base: new URL(PEER_BASE) })
-   })
-
-   // A one-entry playlist restored into the READY bar while `mid` is the active
-   // lane: the blob is per-mount, so restorePersisted reads it from that mount's
-   // own key and validates it against that mount's own base.
-   const restoreQueueIn = (mid: string, src: string) => {
-      data.at.mid = mid
+   const restoreQueue = (i: string, src: string) => {
       localStorage.setItem(
-         playerStateKey(mid),
-         JSON.stringify({ queue: [{ chron: 50, index: 0, src, kind: "audio", title: "Queued", feedId: 7 }] }),
+         "srr-player",
+         JSON.stringify({ i, queue: [{ chron: 50, index: 0, src, kind: "audio", title: "Queued", feedId: 7 }] }),
       )
       player.restorePersisted()
-      expect(bar().hidden, "restored into the ready bar").toBe(false)
-      expect(player.isActive()).toBe(false)
-   }
-   // Switch the active lane to `mid` with another of its articles on screen, so
-   // the queued entry is built detached rather than claimed in place.
-   const viewIn = (mid: string) => {
-      data.at.mid = mid
-      content().innerHTML = ""
-      player.noteMounted({ mid, chron: 7, title: "On screen", feedId: 2 })
    }
    const playReady = () => q<HTMLButtonElement>(".srr-player-toggle").click()
    const built = () => media().querySelector("audio")
-
-   it("plays a queued home episode while a peer store is the active lane", () => {
-      // Absolute, as save() persists it off the rendered element.
-      restoreQueueIn("0", HOME_BASE + SRC_KEY)
-      viewIn(PEER)
-      playReady()
-      expect(player.isActive()).toBe(true)
-      expect(built()?.src).toBe(HOME_BASE + SRC_KEY)
-      expect(HTMLMediaElement.prototype.play).toHaveBeenCalled()
+   afterEach(() => {
+      data.state.instance = INST
    })
 
-   it.each([
-      ["absolute, as save() persists it", PEER_BASE + SRC_KEY],
-      ["a bare asset key, as an older build persisted it", SRC_KEY],
-   ])("plays a queued peer episode at the PEER's base while home is the active lane (%s)", (_, src) => {
-      restoreQueueIn(PEER, src)
-      viewIn("0")
-      playReady()
-      expect(player.isActive()).toBe(true)
-      // Never the home store's object at the same key.
-      expect(built()?.src).toBe(PEER_BASE + SRC_KEY)
-   })
-
-   it("refuses an entry whose store is no longer mounted — there is no base left to judge it by", () => {
-      restoreQueueIn(PEER, PEER_BASE + SRC_KEY)
-      viewIn("0")
-      data.mounts.delete(PEER)
-      playReady()
+   it("restores nothing from a blob written under another instance, and clears it", () => {
+      restoreQueue("inst-B", PACK_BASE.href + SRC_KEY)
+      expect(bar().hidden).toBe(true)
       expect(player.isActive()).toBe(false)
-      expect(built()).toBeNull()
-      expect(HTMLMediaElement.prototype.play).not.toHaveBeenCalled()
-      // Refused, not dropped: it stays listed like any unplayable entry.
-      expect(bar().hidden).toBe(false)
+      expect(localStorage.getItem("srr-player")).toBeNull()
+   })
+
+   it("restores nothing from a blob that names no instance (a pre-drr blob)", () => {
+      localStorage.setItem(
+         "srr-player",
+         JSON.stringify({
+            chron: 1,
+            index: 0,
+            time: 5,
+            rate: 1,
+            src: assetKey(1),
+            kind: "audio",
+            title: "x",
+            feedId: 1,
+         }),
+      )
+      player.restorePersisted()
+      expect(player.isActive()).toBe(false)
+      expect(localStorage.getItem("srr-player")).toBeNull()
+   })
+
+   it("before boot has installed an instance, neither restores nor clears the blob", () => {
+      data.state.instance = ""
+      const blob = persisted({ queue: [{ chron: 50, index: 0, src: SRC_KEY, kind: "audio", title: "Q", feedId: 7 }] })
+      localStorage.setItem("srr-player", blob)
+      player.restorePersisted()
+      expect(bar().hidden).toBe(true)
+      expect(localStorage.getItem("srr-player")).toBe(blob)
+   })
+
+   it("a save before boot has installed an instance leaves the blob alone", async () => {
+      // save() runs on pagehide; a tab closed while it boots must not clear the
+      // episode the next boot is about to restore. (Called directly: earlier
+      // cases' module instances still listen for pagehide on this window.)
+      const blob = persisted({ queue: [{ chron: 50, index: 0, src: SRC_KEY, kind: "audio", title: "Q", feedId: 7 }] })
+      localStorage.setItem("srr-player", blob)
+      data.state.instance = ""
+      const { save } = await import("./player/persist")
+      save()
+      expect(localStorage.getItem("srr-player")).toBe(blob)
+   })
+
+   it("plays a queued episode at PACK_BASE, its src spelled absolutely or as a bare asset key", () => {
+      for (const src of [PACK_BASE.href + SRC_KEY, SRC_KEY]) {
+         restoreQueue(INST, src)
+         content().innerHTML = "" // another article on screen: built detached
+         player.noteMounted({ mid: INST, chron: 7, title: "On screen", feedId: 2 })
+         playReady()
+         expect(player.isActive(), src).toBe(true)
+         expect(built()?.src, src).toBe(PACK_BASE.href + SRC_KEY)
+         removeNow()
+      }
+   })
+
+   it("the title button drops an episode of another instance instead of jumping", () => {
+      claim(putAudio()[0])
+      data.state.instance = "inst-B" // a re-import: id 42 is another article now
+      q<HTMLButtonElement>(".srr-player-title").click()
+      expect(deps.openArticle).not.toHaveBeenCalled()
+      expect(player.isActive()).toBe(false)
+      expect(bar().hidden).toBe(true) // nothing left: the playlist held only that one
+      expect(localStorage.getItem("srr-player")).toBeNull()
+   })
+
+   // The reader keys a media position by the LIVE instance (5h-g): a position
+   // handed back for an episode of another instance would land on the article
+   // that now holds its id, which would then resume at that episode's time.
+   it("dropping a foreign episode hands no position to the reader", () => {
+      claim(putAudio()[0])
+      data.state.instance = "inst-B" // a re-import: id 42 is another article now
+      deps.rememberPosition.mockClear()
+      q<HTMLButtonElement>(".srr-player-title").click()
+      expect(player.isActive()).toBe(false)
+      expect(deps.rememberPosition).not.toHaveBeenCalled()
+   })
+
+   it("a queued episode of another instance plays from the start, asking the reader for no position", () => {
+      deps.readPosition.mockReturnValue({ time: 300, rate: 1 })
+      seedQueue({ chron: 42, title: "Episode 12" }, { chron: 43, title: "Episode 13" })
+      const [m] = putAudio(1)
+      claim(m)
+      data.state.instance = "inst-B"
+      m.dispatchEvent(new Event("ended")) // the advance builds 43, of inst-A, detached
+      const next = built()!
+      expect(next).toBeTruthy()
+      expect(deps.readPosition).not.toHaveBeenCalled()
+      expect(deps.rememberPosition).not.toHaveBeenCalled()
+      withDuration(next, 3600)
+      next.dispatchEvent(new Event("loadedmetadata"))
+      expect(next.currentTime).toBe(0)
+   })
+
+   it("a save while another instance's episode plays records the resident instance's playlist", async () => {
+      playElsewhere() // an episode of inst-A, adopted into the bar
+      built()!.currentTime = 90 // with a position worth a head
+      data.state.instance = "inst-B"
+      player.noteMounted({ mid: "inst-B", chron: 5, title: "New world", feedId: 7 })
+      enqueue(putAudio(1)[0]) // queued under inst-B, behind the playing one
+      const { save } = await import("./player/persist")
+      save()
+      const blob = JSON.parse(localStorage.getItem("srr-player") as string)
+      expect(blob).toMatchObject({ i: "inst-B", queue: [{ chron: 5, title: "New world" }] })
+      expect(blob.chron).toBeUndefined() // inst-A's episode is no head of inst-B's blob
+   })
+
+   it("dropping keeps the playlist's entries of the resident instance, in order", () => {
+      playElsewhere() // an episode of inst-A, adopted into the bar
+      data.state.instance = "inst-B"
+      player.noteMounted({ mid: "inst-B", chron: 5, title: "New world", feedId: 7 })
+      enqueue(putAudio(1)[0]) // queued under inst-B, behind the playing one
+      q<HTMLButtonElement>(".srr-player-title").click() // the playing episode is inst-A's
+      expect(deps.openArticle).not.toHaveBeenCalled()
+      expect(player.isActive()).toBe(false)
+      const names = [...document.querySelectorAll(".srr-player-row-name")].map((n) => n.textContent)
+      expect(names).toEqual(["New world"])
+      expect(JSON.parse(localStorage.getItem("srr-player") as string)).toMatchObject({ i: "inst-B" })
+      // …and the title now routes to the kept entry, of the resident instance.
+      q<HTMLButtonElement>(".srr-player-title").click()
+      expect(deps.openArticle).toHaveBeenCalledWith(5)
+   })
+
+   it("the title button routes to article 0 (D5)", () => {
+      player.noteMounted({ ...MOUNTED, chron: 0 })
+      claim(putAudio()[0])
+      q<HTMLButtonElement>(".srr-player-title").click()
+      expect(deps.openArticle).toHaveBeenCalledWith(0)
    })
 })
 
@@ -1276,7 +1345,7 @@ describe("playlist", () => {
       expect(player.isActive()).toBe(true)
       const built = media().querySelector("audio") as HTMLAudioElement
       expect(built).toBeTruthy()
-      expect(built.src).toBe("https://cdn.example/store/" + assetKey(43))
+      expect(built.src).toBe(PACK_BASE.href + assetKey(43))
       expect(HTMLMediaElement.prototype.play).toHaveBeenCalled()
       expect(q(".srr-player-name").textContent).toBe("Episode 13")
       expect(bar().hidden).toBe(false)
@@ -1405,7 +1474,7 @@ describe("playlist", () => {
    it("restores a persisted queue into the ready bar, dropping invalid entries", () => {
       localStorage.setItem(
          "srr-player",
-         JSON.stringify({
+         persisted({
             queue: [
                { chron: 43, index: 0, src: assetKey(9), kind: "audio", title: "Episode 13", feedId: 7 },
                { chron: 44, index: 0, src: "javascript:alert(1)", kind: "audio", title: "evil", feedId: 7 },
@@ -1432,7 +1501,7 @@ describe("playlist", () => {
       putAudio(1)
       localStorage.setItem(
          "srr-player",
-         JSON.stringify({
+         persisted({
             chron: 42,
             index: 0,
             time: 75,
@@ -1453,7 +1522,7 @@ describe("playlist", () => {
    it("caps a restored queue at 50 entries", () => {
       localStorage.setItem(
          "srr-player",
-         JSON.stringify({
+         persisted({
             queue: Array.from({ length: 60 }, (_, i) => ({
                chron: 100 + i,
                index: 0,
@@ -1629,7 +1698,7 @@ describe("Playlist — reorder and swipe", () => {
       expect(prev.hidden).toBe(true) // READY at B, the head: nothing before it
       localStorage.setItem(
          "srr-player",
-         JSON.stringify({
+         persisted({
             queue: ["B", "C"].map((title, i) => ({
                chron: 43 + i,
                index: 0,
@@ -1694,7 +1763,7 @@ describe("Playlist — reorder and swipe", () => {
       const seedAt = (c: number) => {
          localStorage.setItem(
             "srr-player",
-            JSON.stringify({
+            persisted({
                queue: ["A", "B", "C", "D", "E", "F"].map((title, i) => ({
                   chron: 43 + i,
                   index: 0,
@@ -1955,12 +2024,10 @@ describe("queue resume — FEB2 positions", () => {
    }
 
    it("a detached queue entry resumes from FEB2's remembered position", () => {
-      deps.readPosition.mockImplementation((_mid: string, chron: number) =>
-         chron === 43 ? { time: 300, rate: 1 } : undefined,
-      )
+      deps.readPosition.mockImplementation((chron: number) => (chron === 43 ? { time: 300, rate: 1 } : undefined))
       const built = advanceIntoDetached()
       expect(built).toBeTruthy()
-      expect(deps.readPosition).toHaveBeenCalledWith("0", 43, 0)
+      expect(deps.readPosition).toHaveBeenCalledWith(43, 0)
       // currentTime is only settable once duration is known (the FEB2 pattern).
       withDuration(built, 3600)
       built.dispatchEvent(new Event("loadedmetadata"))
@@ -2011,7 +2078,7 @@ describe("media session", () => {
       expect((ms.metadata as FakeMetadata).init).toMatchObject({
          title: "Episode 12",
          artist: "The Daily",
-         album: "SRR",
+         album: "drr",
       })
       expect(ms.playbackState).toBe("playing")
 
@@ -2153,6 +2220,7 @@ describe("state → projections", () => {
    })
 
    const HEAD = {
+      i: INST,
       chron: 43,
       index: 0,
       time: 75,

@@ -1,11 +1,9 @@
 import { getImgProxy, isValidProxy, normalizeProxy, setImgProxy } from "./fmt"
-import { exportProfile, importProfile } from "./profile"
+import { exportPrefs, importPrefs } from "./profile"
 import { DEFAULTS, SIZES, readPrefs, setPrefs, type ReadingPrefs } from "./reading"
-import { getSyncUrl, isValidSyncUrl, normalizeSyncUrl, setSyncUrl, syncNow } from "./sync"
 
 const imgProxyDialog = document.querySelector<HTMLElement>(".srr-imgproxy-dialog")
 const backupDialog = document.querySelector<HTMLElement>(".srr-backup-dialog")
-const syncDialog = document.querySelector<HTMLElement>(".srr-sync-dialog")
 
 // Exported for picker.ts, which builds its overlay rows the same way.
 export function divEl(className: string): HTMLDivElement {
@@ -70,7 +68,8 @@ export function svgIcon(d: string, className?: string): SVGSVGElement {
    return svg
 }
 
-// The one URL-editor dialog body shared by the image-proxy and sync modals: a
+// The URL-editor dialog body of the image-proxy modal (it was shared with the
+// sync modal, which drr does not have): a
 // URL input plus the action row — Save commits after `valid`, Disable commits
 // "" to turn the feature off (shown only when a value is currently set —
 // destructive-ish, sits apart far left via CSS margin; otherwise Save-of-empty
@@ -80,7 +79,7 @@ export function svgIcon(d: string, className?: string): SVGSVGElement {
 // (replaceChildren, so re-opens don't stack). Class names derive from `cls`
 // (srr-<cls>-input/-actions/-clear/-cancel/-save) — tests select on them.
 interface UrlEditor {
-   cls: string // class-name infix: "imgproxy" | "sync"
+   cls: string // class-name infix: "imgproxy"
    placeholder: string
    ariaLabel: string // the input's aria-label
    disableLabel: string // the Disable button's aria-label
@@ -143,7 +142,7 @@ function imgProxyBody(close: () => void): DocumentFragment {
 }
 
 // ── Modal shell ──────────────────────────────────────────────────────────────
-// One shared shell for the centered modals (image proxy / backup / sync, and
+// One shared shell for the centered modals (image proxy / backup, and
 // picker.ts's info dialog). They are real modals — dimmed backdrop, focus
 // trapped inside, Escape and a backdrop click both cancel — distinct from the
 // toast-style .srr-popup. The keydown handler is capture-phase +
@@ -224,64 +223,12 @@ export function showImgProxyDialog(): void {
    openModal(imgProxyDialog, imgProxyDialog.querySelector<HTMLElement>(".srr-imgproxy-body")!, imgProxyBody)
 }
 
-// syncBody is the sync flavor of the URL editor. Saving a NEW url kicks a
-// MANUAL cycle immediately (the one-reader merge: raise seen from the
-// endpoint's blob, adopt its saved set when newer, then push) so enabling sync
-// seeds the endpoint / takes over its stored progress without waiting for the
-// next reading session — a fresh device's empty seen map takes the endpoint's
-// progress wholesale, every value being a raise from absent. The config status
-// footer reports how it went.
-function syncBody(close: () => void): DocumentFragment {
-   return urlEditorBody(close, {
-      cls: "sync",
-      placeholder: "sync.example.com/profile",
-      ariaLabel: "Sync endpoint URL (empty disables)",
-      disableLabel: "disable sync",
-      saveLabel: "save sync endpoint",
-      get: getSyncUrl,
-      valid: isValidSyncUrl,
-      normalize: normalizeSyncUrl,
-      set: setSyncUrl,
-      onSet: (value) => {
-         if (value) void syncNow({ manual: true })
-      },
-   })
-}
-
-export function showSyncDialog(): void {
-   if (!syncDialog) return
-   openModal(syncDialog, syncDialog.querySelector<HTMLElement>(".srr-sync-body")!, syncBody)
-}
-
-// ── Mounts dialog (docs/MULTI-STORE-SPEC.md §3, §6.3) ─────────────────────────
-// Manage the mounted store table: mount a new store by URL, unmount a peer, or
-// remove-and-forget its reading history. Built DYNAMICALLY (not from an
-// index.html skeleton) so it needs no design.html drift-guard change; it reuses
-// the shared modal CSS (lazyDialog stamps the .srr-dialog / -card / -title
-// classes). app.ts owns the mount mutations (mounts.ts + data.applyMountTable
-// + the SW mounts post) and passes them as hooks; the dialog is pure UI and
-// re-renders itself after each action.
-export interface MountRow {
-   id: string
-   url: string
-   label: string
-   role: string
-   chip: string // "" when healthy, else the state chip ("Offline" / "Too new" / …)
-}
-export interface MountsDialogHooks {
-   list: () => MountRow[]
-   add: (url: string) => string | null // returns an error message, or null on success
-   remove: (mid: string) => void
-   forget: (mid: string) => void
-}
-
-// The lazily-built modal skeleton the JS-only dialogs (Stores, Keyboard
-// shortcuts, Reading) share — built on first open so index.html/design.html need
-// no markup for them, then memoized in the returned closure. Each part wears the
-// shared .srr-dialog* class (the modal shell's styling) beside its own. `label`
-// is the accessible name where it differs from the visible title; passing
-// undefined keeps the element without one, which is what the Stores dialog has
-// always shipped.
+// The lazily-built modal skeleton the JS-only dialogs (Keyboard shortcuts,
+// Reading) share — built on first open so index.html/design.html need no markup
+// for them, then memoized in the returned closure. Each part wears the shared
+// .srr-dialog* class (the modal shell's styling) beside its own. `label` is the
+// accessible name where it differs from the visible title; undefined leaves the
+// element without one.
 function lazyDialog(cls: string, title: string, label?: string): () => HTMLElement {
    let dialog: HTMLElement | null = null
    return () => {
@@ -302,83 +249,6 @@ function lazyDialog(cls: string, title: string, label?: string): () => HTMLEleme
    }
 }
 
-const ensureMountsDialog = lazyDialog("mounts", "Stores")
-
-function mountsContent(close: () => void, hooks: MountsDialogHooks, rerender: () => void): DocumentFragment {
-   const frag = document.createDocumentFragment()
-   const listBox = divEl("srr-mounts-list")
-   for (const m of hooks.list()) {
-      const row = divEl("srr-mount-item")
-      const label = document.createElement("div")
-      label.className = "srr-mount-item-label"
-      label.textContent = m.label // already resolved by menus.ts through mounts.mountLabel
-      const url = document.createElement("div")
-      url.className = "srr-mount-item-url"
-      url.textContent = m.url
-      row.append(label, url)
-      if (m.chip) {
-         const chip = document.createElement("span")
-         chip.className = "srr-mount-item-chip"
-         chip.textContent = m.chip
-         label.appendChild(chip)
-      }
-      if (m.role !== "home") {
-         const actions = divEl("srr-mount-item-actions")
-         actions.append(
-            btn("srr-dialog-btn srr-mount-remove", "unmount store", "Unmount", () => {
-               hooks.remove(m.id)
-               rerender()
-            }),
-            btn("srr-dialog-btn srr-mount-forget", "remove and forget reading history", "Forget", () => {
-               hooks.forget(m.id)
-               rerender()
-            }),
-         )
-         row.appendChild(actions)
-      }
-      listBox.appendChild(row)
-   }
-   frag.appendChild(listBox)
-
-   // Add-a-store row: a URL input + Add button. Invalid / unmountable URLs mark
-   // the input and show the error, keeping the dialog open.
-   const input = editorInput("url", "srr-mount-input", "Store URL to mount")
-   input.placeholder = "cdn.example.org/store/"
-   const err = document.createElement("div")
-   err.className = "srr-mount-err"
-   const doAdd = () => {
-      const e = hooks.add(input.value.trim())
-      if (e) {
-         input.classList.add("srr-input-invalid")
-         err.textContent = e
-         input.focus()
-         return
-      }
-      err.textContent = ""
-      input.value = ""
-      rerender()
-   }
-   editorKeys(input, doAdd, close)
-   const addRow = divEl("srr-mount-add")
-   addRow.append(input, btn("srr-dialog-btn srr-dialog-primary srr-mount-add-btn", "mount store", "Add", doAdd))
-   frag.append(addRow, err)
-
-   const actions = divEl("srr-mounts-actions")
-   actions.append(btn("srr-dialog-btn srr-mounts-close", "close", "Close", close))
-   frag.appendChild(actions)
-   return frag
-}
-
-export function showMountsDialog(hooks: MountsDialogHooks): void {
-   const dialog = ensureMountsDialog()
-   const body = dialog.querySelector<HTMLElement>(".srr-mounts-body")!
-   const build = (close: () => void): Node => {
-      const rerender = () => body.replaceChildren(mountsContent(close, hooks, rerender))
-      return mountsContent(close, hooks, rerender)
-   }
-   openModal(dialog, body, build)
-}
-
 // ── Keyboard shortcuts card (RDR10) ───────────────────────────────────────────
 // The app has two keymaps — app.ts's KEY_ACTIONS (reader) and the list branch of
 // the same keydown listener — and until now the only thing that ever named a key
@@ -388,8 +258,8 @@ export function showMountsDialog(hooks: MountsDialogHooks): void {
 //
 // It lives HERE rather than in app.ts because two callers need it (the `?` key
 // and the settings menu, and menus.ts must not import the orchestrator) and
-// because every dialog in the app shares one shell. Built dynamically like the
-// Stores dialog, so index.html/design.html need no matching skeleton.
+// because every dialog in the app shares one shell. Built dynamically, so
+// index.html/design.html need no matching skeleton.
 //
 // ⚠ This table is a hand-kept mirror of app.ts's keydown listener. A binding
 // added, removed or re-lettered there belongs here in the same commit.
@@ -427,7 +297,7 @@ const SHORTCUT_GROUPS: ReadonlyArray<{ title: string; touch?: boolean; rows: Rea
          [["E"], "Newest article in this filter"],
          [["B"], "Save / unsave (★)"],
          [["P"], "Add / remove the enclosure in the playlist"],
-         [["U"], "Mark unread from here"],
+         [["U"], "Mark unread"],
          [["F"], "Open the original in a new tab"],
          [["+", "-"], "Larger / smaller text"],
       ],
@@ -448,7 +318,7 @@ const SHORTCUT_GROUPS: ReadonlyArray<{ title: string; touch?: boolean; rows: Rea
          [["Pull the list down"], "Check for new articles"],
          [["Swipe the article"], "Previous / next article"],
          [["Two-finger swipe up / down"], "Previous / next filter"],
-         [["Hold the next button"], "Mark all read, or unread from here"],
+         [["Hold the next button"], "Mark all read, or mark unread"],
          [["Tap an image"], "Enlarge it; pinch to zoom"],
       ],
    },
@@ -808,31 +678,32 @@ export function showContextMenu(anchor: HTMLElement, items: MenuItem[], opts?: {
    menu.focus()
 }
 
-// showBackupDialog opens the backup/restore modal. A successful import is
-// followed through the model: profile.ts bumps profileRev (and
-// profileMountsRev when the restore moved the mount table), which nav, seen,
-// saved and menus follow.
+// showBackupDialog opens the backup/restore modal: the device preferences
+// (profile.ts exportPrefs / importPrefs). A successful restore is followed
+// through the model: profile.ts bumps profileRev, and nav adopts a restored
+// unread-only from it.
 export function showBackupDialog(): void {
    if (!backupDialog) return
    openModal(backupDialog, backupDialog.querySelector<HTMLElement>(".srr-backup-body")!, (close) => backupBody(close))
 }
 
 // backupBody builds the backup/restore modal's content: the export textarea
-// (+ copy / download), a divider, and the import textarea + prefs checkbox +
-// Import button.
+// (+ copy / download), a divider, and the import textarea + Import button. A
+// backup is the preferences and nothing else, so restoring one restores them:
+// there is no opt-in checkbox any more.
 function backupBody(close: () => void): DocumentFragment {
    const frag = document.createDocumentFragment()
 
-   // Export section: read-only textarea pre-filled with the current profile.
+   // Export section: read-only textarea pre-filled with the preferences.
    const exportLabel = document.createElement("label")
    exportLabel.className = "srr-backup-label"
-   exportLabel.textContent = "Your current data (copy or download to back up)"
+   exportLabel.textContent = "Your preferences (copy or download to back up)"
    const exportArea = document.createElement("textarea")
    exportArea.className = "srr-backup-export srr-backup-textarea"
    exportArea.readOnly = true
-   exportArea.setAttribute("aria-label", "Export data")
+   exportArea.setAttribute("aria-label", "Export preferences")
    exportArea.rows = 4
-   exportArea.value = exportProfile()
+   exportArea.value = exportPrefs()
 
    const exportActions = divEl("srr-backup-export-actions")
 
@@ -853,7 +724,7 @@ function backupBody(close: () => void): DocumentFragment {
       const url = URL.createObjectURL(blob)
       const a = document.createElement("a")
       a.href = url
-      a.download = "srr-profile.json"
+      a.download = "drr-profile.json"
       a.click()
       setTimeout(() => URL.revokeObjectURL(url), 10000)
    })
@@ -867,31 +738,20 @@ function backupBody(close: () => void): DocumentFragment {
    hr.className = "srr-backup-sep"
    frag.append(hr)
 
-   // Import section: paste textarea + prefs checkbox + Import button.
+   // Import section: paste textarea + Import button.
    const importLabel = document.createElement("label")
    importLabel.className = "srr-backup-label"
-   importLabel.textContent = "Paste a backup here to restore"
+   importLabel.textContent = "Paste a backup here to restore its preferences"
    const importArea = document.createElement("textarea")
    importArea.className = "srr-backup-import srr-backup-textarea"
    importArea.setAttribute("aria-label", "Paste backup data")
-   importArea.placeholder = '{"v":1,...}'
+   importArea.placeholder = '{"v":3,...}'
    importArea.rows = 4
    importArea.addEventListener("input", () => {
       errEl.textContent = ""
       errEl.hidden = true
    })
    importLabel.appendChild(importArea)
-
-   // "Also import preferences" checkbox — default OFF.
-   const prefsRow = divEl("srr-backup-prefs-row")
-   const prefsCheck = document.createElement("input")
-   prefsCheck.type = "checkbox"
-   prefsCheck.className = "srr-backup-prefs"
-   prefsCheck.id = "srr-backup-prefs-check"
-   const prefsCheckLabel = document.createElement("label")
-   prefsCheckLabel.htmlFor = "srr-backup-prefs-check"
-   prefsCheckLabel.textContent = "Also import preferences (image proxy, unread-only filter)"
-   prefsRow.append(prefsCheck, prefsCheckLabel)
 
    // Inline error message (hidden until an import fails). role=alert makes it an
    // assertive live region: the node is hidden+empty until a failure, so setting
@@ -902,7 +762,7 @@ function backupBody(close: () => void): DocumentFragment {
    errEl.hidden = true
 
    const importBtn = btn("srr-dialog-btn srr-dialog-primary srr-backup-import-btn", "import backup", "Import", () => {
-      const result = importProfile(importArea.value, { prefs: prefsCheck.checked })
+      const result = importPrefs(importArea.value)
       if (!result.ok) {
          errEl.textContent = result.error ?? "Import failed"
          errEl.hidden = false
@@ -911,6 +771,6 @@ function backupBody(close: () => void): DocumentFragment {
       close()
    })
 
-   frag.append(importLabel, prefsRow, errEl, importBtn)
+   frag.append(importLabel, errEl, importBtn)
    return frag
 }

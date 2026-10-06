@@ -1,97 +1,57 @@
-// Hash routing — the `#pos[!tokens]` grammar, in one place. Split out of nav.ts
-// (finding ENG3): encoding a filter into the fragment and parsing one back is
-// pure string work over the token list, so it needs none of nav's state. nav
-// passes its current tokens (and cursor) in; app.ts's route() and boot
-// foreign-hash guard classify through the parse half.
-//
-// Multi-store (docs/MULTI-STORE-SPEC.md §6.3): the active mount rides IN the
-// token grammar — see tokensSuffix/parseHashMount below.
-import * as data from "./data"
-import { HOME_MID } from "./keys"
+// Hash routing — the `#pos[!tokens]` grammar, in one place, and the one map
+// from hash tokens to a lane (step-5 design §7.1). Pure string work over the
+// token list: nav passes its tokens (and cursor) in, app.ts's route() and its
+// boot foreign-hash guard classify through the parse half. drr has one store,
+// so srr's `@mid` half of the grammar is gone (D37); `pos` is the article id.
+import type { LaneSpec } from "./core-types"
+
+// The reserved hash tokens: ★ Saved alone, a title query (`q:<query>`, with at
+// most one companion, its scope), a keyword-watch lane (`w:<rule>`). Anything
+// else is a feed id (a digit run) or a tag.
+export const SAVED_TOKEN = "~saved"
+export const SEARCH_PREFIX = "q:"
+export const WATCH_PREFIX = "w:"
 
 const encTok = (t: string): string => encodeURIComponent(t)
 
 // The `!tokens` hash suffix for the given filter tokens ("" when there are none)
 // — shared by updateHash (reader `#pos!tokens`) and the list surface
-// (`#!tokens`, no pos).
-// `+` joins tokens, and a literal `+` inside one (e.g. a search query "c++")
-// survives that join because encodeURIComponent escapes it to %2B itself — `+`
-// is not in its unreserved set — and decodeURIComponent restores it after the
-// split on the read side (route/fromHash).
-//
-// Multi-store (docs/MULTI-STORE-SPEC.md §6.3): the active mount rides IN the
-// token grammar. The HOME mount emits BARE tokens exactly as before, so every
-// existing deep link and stored srr-hash keeps working untouched; a PEER mount
-// prefixes each token with `@<mid>:`, and a peer [ALL] (no tokens) emits a bare
-// `@<mid>` marker so the mount survives.
+// (`#!tokens`, no pos). `+` joins tokens, and a literal `+` inside one (e.g. a
+// search query "c++") survives that join because encodeURIComponent escapes it
+// to %2B, and decodeURIComponent restores it after the split on the read side.
 export function tokensSuffix(tokens: readonly string[]): string {
-   // An empty token list IS an inactive filter ([ALL]) — the same predicate
-   // nav's filter.active getter is.
-   const active = tokens.length > 0
-   const mid = data.activeStore().mid
-   if (mid === HOME_MID) {
-      return active ? "!" + tokens.map(encTok).join("+") : ""
-   }
-   if (!active) return "!@" + mid
-   return "!" + tokens.map((t) => "@" + mid + ":" + encTok(t)).join("+")
-}
-
-// Extract the mount + the bare filter tokens from a hash's decoded token list
-// (§6.3). All-bare tokens ⇒ the home mount. A peer token is `@<mid>` ([ALL]) or
-// `@<mid>:<token>`. All tokens must share ONE mount prefix; a MIXED hash keeps
-// the first mount's tokens and drops the rest (the same forgiving posture as a
-// malformed escape). The `@`/`:` are literal in the fragment; the token VALUE
-// after the first `:` is already decoded, so a token containing `:` (a search
-// `q:…`, a tag with a colon) survives — only the FIRST colon splits.
-export function parseHashMount(rawTokens: string[]): { mid: string; tokens: string[] } {
-   if (rawTokens.length === 0 || !rawTokens[0].startsWith("@")) {
-      return { mid: HOME_MID, tokens: rawTokens }
-   }
-   const parseTok = (t: string): { mid: string; tok: string } => {
-      const colon = t.indexOf(":")
-      return colon === -1 ? { mid: t.slice(1), tok: "" } : { mid: t.slice(1, colon), tok: t.slice(colon + 1) }
-   }
-   const mid = parseTok(rawTokens[0]).mid
-   const tokens: string[] = []
-   for (const raw of rawTokens) {
-      if (!raw.startsWith("@")) break // a bare token after a peer prefix — mixed, stop
-      const p = parseTok(raw)
-      if (p.mid !== mid) break // a different mount — first mount wins, drop the rest
-      if (p.tok) tokens.push(p.tok)
-   }
-   return { mid, tokens }
+   return tokens.length > 0 ? "!" + tokens.map(encTok).join("+") : ""
 }
 
 // The position part of a `#pos[!tokens]` hash — everything before the first
 // `!` (the whole hash when there is none). "" means no position (a list hash);
-// an integer (isPosInt) routes to the reader; anything else is a foreign hash
-// (app.ts's boot guard drops those). parseHashTokens below is the suffix half.
+// a canonical id (isPosInt) routes to the reader; anything else is a foreign
+// hash (app.ts's boot guard drops those). parseHashTokens below is the suffix half.
 export function hashPos(hash: string): string {
    const bang = hash.indexOf("!")
    return bang === -1 ? hash : hash.substring(0, bang)
 }
 
-// Is a hashPos() result a well-formed reader position — a bare integer? The
-// classifier behind app.ts's route() (reader vs list surface) and its boot
-// foreign-hash guard (an OAuth token fragment is neither "" nor an integer),
-// living beside the grammar it classifies.
+// Is a hashPos() result a reader position? Only what D57 accepts as an id: 0
+// or a digit run without a leading zero, at most 2^53 − 1. Anything else (−5,
+// 007, a 17-digit number) is no position, so the hash lands on its lane like a
+// foreign fragment, instead of reaching the server as a 400 (§7.1).
+const CANONICAL = /^(0|[1-9][0-9]*)$/
 export function isPosInt(posStr: string): boolean {
-   return /^-?\d+$/.test(posStr)
+   return CANONICAL.test(posStr) && Number(posStr) <= Number.MAX_SAFE_INTEGER
 }
 
 // Is this filter token a feed id? Returns the id, or null for a tag/meta token.
 // One classifier for the whole token grammar: a feed token is exactly a digit
 // run (String(id)), so a tag that merely LOOKS numeric to Number() — "1e3",
-// "1.5", " 12 " — stays a tag everywhere instead of classifying as a feed at
-// some sites and a tag at others (the two idioms this replaced disagreed).
+// "1.5", " 12 " — stays a tag everywhere.
 export function feedIdOf(token: string): number | null {
    return /^\d+$/.test(token) ? Number(token) : null
 }
 
 // Parse the `!tokens` segment of a hash into an array of decoded token strings.
-// Called by both app.ts route() (the list path) and fromHash() (the reader path).
-// A malformed %-escape passes through verbatim rather than crashing navigation.
-// Token prefixes the lanes classify (nav/lane.ts): `~saved`, `q:<query>`, `w:<rule>` — the grammar itself has no knowledge of them.
+// Called by both app.ts route() (the list path) and nav (the reader path). A
+// malformed %-escape passes through verbatim rather than crashing navigation.
 export function parseHashTokens(hash: string): string[] {
    const bang = hash.indexOf("!")
    if (bang === -1) return []
@@ -106,6 +66,30 @@ export function parseHashTokens(hash: string): string[] {
             return t
          }
       })
+}
+
+const ALL: LaneSpec = { kind: "ordered", token: "all" }
+
+// The lane a hash's tokens name (§7.1, RDR-24). `known` is data.hasLane: an
+// ordered token it rejects is a dead lane and maps to all (spec §5.1), while a
+// known feed or tag with no articles stays scoped to itself (its empty state).
+// A multi-token union (srr's URL-only filters) maps to all (D37). A query keeps
+// at most one companion, its scope, which must be an ordered lane other than
+// all; a set lane or an unknown scope searches everything.
+export function laneOf(tokens: readonly string[], known: (apiToken: string) => boolean): LaneSpec {
+   const q = tokens.findIndex((t) => t.startsWith(SEARCH_PREFIX))
+   if (q >= 0 && tokens.length <= 2) {
+      const rest = tokens.filter((_, i) => i !== q)
+      const s = rest.length === 1 ? laneOf(rest, known) : ALL
+      const scope = s.kind === "ordered" && s.token !== "all" ? s.token : null
+      return { kind: "search", token: "search", q: tokens[q].slice(SEARCH_PREFIX.length), scope }
+   }
+   if (tokens.length !== 1) return ALL
+   const t = tokens[0]
+   if (t === SAVED_TOKEN) return { kind: "saved", token: "saved" }
+   const id = feedIdOf(t)
+   const api = id !== null ? `f:${id}` : t.startsWith(WATCH_PREFIX) ? t : `t:${t}`
+   return known(api) ? { kind: "ordered", token: api } : ALL
 }
 
 // Write the reader's cursor + filter into the fragment. `pos` < 0 (no article on

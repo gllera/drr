@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url"
 
 import { beforeEach, describe, expect, it } from "vitest"
 
-import { stateHash, forceTransient, clearTransients, TRANSIENTS, buildPanel } from "./design"
+import { stateHash, forceTransient, clearTransients, TRANSIENTS, buildPanel, type DesignTargets } from "./design"
 
 // A minimal stand-in for the real skeleton: just the nodes the forcers touch.
 function seedSkeleton() {
@@ -91,11 +91,45 @@ describe("buildPanel", () => {
    })
 
    it("adds curated buttons when targets are present", () => {
-      const panel = buildPanel({ sampleTag: "tech", ferrToken: "4", longTitlePos: 9, savedDeletedChron: 3 })
+      const panel = buildPanel({ sampleTag: "tech", ferrToken: "4", longTitlePos: 9, richPos: 11, rtlPos: 12 })
       const labels = [...panel.querySelectorAll(".srr-design-btn")].map((e) => e.textContent)
       expect(labels).toContain("Tag: tech")
       expect(labels).toContain("Feed w/ error")
       expect(labels).toContain("Long title")
-      expect(labels).toContain("Saved (deleted feed)")
+      expect(labels).toContain("Rich article")
+      expect(labels).toContain("RTL article")
+   })
+
+   // The fixture's targets are article ids (drr has no positions), and the
+   // newest article is one of them: an id above last_id is a 404 that lands on
+   // the lane, not on its newest article.
+   const click = (panel: HTMLElement, label: string) =>
+      ([...panel.querySelectorAll(".srr-design-btn")].find((e) => e.textContent === label) as HTMLElement).click()
+
+   it("opens the reader on the fixture's article ids", () => {
+      const panel = buildPanel({ longTitlePos: 9, richPos: 11, rtlPos: 12, newestPos: 13 })
+      for (const [label, hash] of [
+         ["Long title", "#9"],
+         ["Rich article", "#11"],
+         ["RTL article", "#12"],
+         ["Reader (newest)", "#13"],
+      ]) {
+         click(panel, label)
+         expect([label, location.hash]).toEqual([label, hash])
+      }
+   })
+
+   it("jumps past every id for the newest article when there is no fixture", () => {
+      click(buildPanel({}), "Reader (newest)")
+      expect(location.hash).toBe("#2147483647")
+   })
+
+   it("ignores an srr-era design.json's saved target: ★ Saved is seeded on the server, never in storage", () => {
+      localStorage.clear()
+      const panel = buildPanel({ sampleTag: "tech", savedDeletedChron: 3 } as DesignTargets)
+      const buttons = [...panel.querySelectorAll(".srr-design-btn")] as HTMLElement[]
+      expect(buttons.map((b) => b.textContent)).not.toContain("Saved (deleted feed)")
+      for (const b of buttons) b.click()
+      expect(localStorage.length).toBe(0)
    })
 })

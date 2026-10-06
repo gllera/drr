@@ -1,58 +1,28 @@
-// nav/lane-saved.ts — ★ Saved: the device-local read-later queue, walked in SAVE
-// order. saved.ts owns the set, its queue arithmetic and the unsave-of-current
-// ghost (which stays module state there: it must survive a re-apply of this lane,
-// and nav clears it on every landing). Feed-agnostic and a peek mode: membership
-// is the set, and the frontier scope is empty.
-import { isSaved, savedAhead, savedNeighbor, savedOrder } from "../saved"
-import { PeekLane, type LaneEntry } from "./lane"
+// nav/lane-saved.ts — ★ Saved's one rule the window cannot hold: the
+// unsave-of-current ghost (saved.ts). A just-unsaved article on screen is no
+// longer a member, so the view answers it as any non-member (forward = the
+// landing, back = the end); while saved.ts still holds the slot it sat in, the
+// reader steps from there instead (step-5 design §6.6).
+import { savedAhead, savedNeighbor } from "../saved"
+import type { Dir, LaneView } from "./window"
 
-export class SavedLane extends PeekLane {
-   readonly kind = "saved" as const
-   // No chronIdx order to step by value: goTo never relies on the value seam
-   // (chronOrdered false — it tests membership directly), and the neighbours
-   // step by save-INDEX below.
-   readonly chronOrdered = false
+// saved.ts answers −1 on both sides for an id that is neither a member nor the
+// ghost. A ghost with no neighbour on either side was the only save when it was
+// unsaved, so the view's own non-member answer is the same, and null (ask the
+// view) covers it too.
+function ghostSlot(v: LaneView, id: number): { older: number; newer: number } | null {
+   if (v.spec.kind !== "saved" || v.isMember(id)) return null
+   const slot = { older: savedNeighbor(id, "older"), newer: savedNeighbor(id, "newer") }
+   return slot.older === -1 && slot.newer === -1 ? null : slot
+}
 
-   matches(_feedId: number, chron: number): boolean {
-      return isSaved(chron)
-   }
+// The ghost's save-order neighbour in reading order, else null (ask the view).
+export function ghostNeighbour(v: LaneView, id: number, dir: Dir): number | null {
+   const slot = ghostSlot(v, id)
+   return slot === null ? null : dir === "back" ? slot.older : slot.newer
+}
 
-   atOrBelow(): Promise<number> {
-      return Promise.resolve(-1)
-   }
-
-   atOrAbove(): Promise<number> {
-      return Promise.resolve(-1)
-   }
-
-   override older(chron: number): Promise<number> {
-      return Promise.resolve(savedNeighbor(chron, "older"))
-   }
-
-   override newer(chron: number): Promise<number> {
-      return Promise.resolve(savedNeighbor(chron, "newer"))
-   }
-
-   // The FRONT of the queue: the earliest save, not the lowest chronIdx.
-   oldest(): Promise<number> {
-      return Promise.resolve(savedOrder()[0] ?? -1)
-   }
-
-   override newest(): Promise<number> {
-      const order = savedOrder()
-      return Promise.resolve(order.length ? order[order.length - 1] : -1)
-   }
-
-   // The queue is read front-to-back: land at its front.
-   override anchor(): Promise<number> {
-      return this.oldest()
-   }
-
-   ahead(floor: number): Promise<number> {
-      return Promise.resolve(savedAhead(floor))
-   }
-
-   override async entry(): Promise<LaneEntry> {
-      return { land: await this.oldest() }
-   }
+// The saves still ahead of the ghost, else null (ask the view).
+export function ghostAhead(v: LaneView, id: number): number | null {
+   return ghostSlot(v, id) === null ? null : savedAhead(id)
 }

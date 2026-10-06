@@ -9,8 +9,8 @@ PLATFORMS := linux/amd64 linux/arm64 darwin/amd64 darwin/arm64
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo development)
 
 # verify is the two pipelines. The static e2e layers (jsdom contract, stress)
-# went with srr's static engine; the browser layer (test-browser) is in no gate
-# during drr steps 2-4 and returns, against `drr serve`, in step 5.
+# went with srr's static engine. The browser layer (test-browser) runs beside
+# verify in the local merge gate (RDR-26), not inside it: it needs Chromium.
 verify: verify-fe verify-be
 # smoke-fe runs the built bundle through a fast, Chrome-free boot check — it
 # fails if Parcel dropped a build-time define, the regression that shipped a
@@ -36,37 +36,68 @@ generate:
 generate-check:
 	cd backend && DRR_CONFIG_INLINE='{}' go run . gen-ts --check
 
-# End-to-end: the browser layer drives the real built SPA in headless Chrome
-# over the real drr binary ($DRR_BIN, built by build-be). Known broken and in
-# no gate during drr steps 2-4 (its harness serves srr's static packs); step 5
-# rewrites it against `drr serve` and restores it to CI.
+# End-to-end: the browser layer drives the reader embedded in the real drr
+# binary ($DRR_BIN, built by build-be) in headless Chrome. Each test file runs
+# its own `drr serve` over its own data dir behind a fault-injecting proxy
+# (frontend/e2e/drr-serve.ts, D38). In the local merge gate from step 5e.1 on
+# (RDR-26), and in CI's browser job.
 test-browser: build-be frontend/node_modules/.package-lock.json
 	cd frontend && DRR_BIN=../dist/drr npm run $@
 
 test-e2e: test-browser
 
-# Build the curated design-harness fixture store (real drr), then run the dev
-# servers against it so /design.html shows every curated state. design-fixture
-# needs the drr binary (build-be) and gates the generator on DRR_DESIGN_GEN.
-design-fixture: build-be frontend/node_modules/.package-lock.json
-	cd frontend && DRR_BIN=../dist/drr DRR_DESIGN_GEN=1 npm run gen-design
+# The design harness. design-fixture builds the curated fixture — a drr data
+# dir plus design.json, its curated targets (frontend/e2e/fixtures/design-store,
+# git-ignored) — through the real drr binary (build-be) and its own serve; the
+# generator is gated on DRR_DESIGN_GEN. design runs dev-fe over a COPY of the
+# fixture in dist/, so what you open and mark there never drifts the fixture
+# that design-shots captures. Both build the fixture only when it is missing
+# (run `make design-fixture` to force a rebuild).
+DESIGN_FIXTURE := frontend/e2e/fixtures/design-store
+DESIGN_COPY := dist/design-store
+gen-design-fixture = cd frontend && DRR_BIN=../dist/drr DRR_DESIGN_GEN=1 npm run gen-design
 
-design: frontend/node_modules/.package-lock.json
-	cd frontend && DRR_STORE=e2e/fixtures/design-store npm run dev
+design-fixture: build-be frontend/node_modules/.package-lock.json
+	$(gen-design-fixture)
+
+design: build-be frontend/node_modules/.package-lock.json | dist
+	@test -f $(DESIGN_FIXTURE)/drr.db || ($(gen-design-fixture))
+	rm -rf $(DESIGN_COPY) && cp -R $(DESIGN_FIXTURE) $(DESIGN_COPY)
+	DRR_CONFIG_INLINE='{}' $(MAKE) dev-fe DRR_DATA=$(DESIGN_COPY) DRR_DESIGN_DIR=$(DESIGN_COPY)
 
 # Capture every design-harness state to PNGs (light + dark) for headless / CI
-# grounding. Needs the puppeteer Chromium (same as test-browser). Reuses the
-# fixture store if it's already present; builds it only when missing (run
-# `make design-fixture` to force a rebuild).
-design-shots: frontend/node_modules/.package-lock.json
-	@test -f frontend/e2e/fixtures/design-store/db.gz || $(MAKE) design-fixture
-	cd frontend && npm run shoot-design
+# grounding. Needs the drr binary and the puppeteer Chromium (as test-browser
+# does); serves its own copy of the fixture.
+design-shots: build-be frontend/node_modules/.package-lock.json
+	@test -f $(DESIGN_FIXTURE)/drr.db || ($(gen-design-fixture))
+	cd frontend && DRR_BIN=../dist/drr npm run shoot-design
 
 frontend/node_modules/.package-lock.json: frontend/package-lock.json
 	cd frontend && npm ci
 
-typecheck-fe lint-fe format-check-fe format-fe test-fe smoke-fe dev-fe: frontend/node_modules/.package-lock.json
+typecheck-fe lint-fe format-check-fe format-fe test-fe smoke-fe: frontend/node_modules/.package-lock.json
 	cd frontend && npm run $(@:-fe=)
+
+# dev-fe: Parcel's dev server (:1234) for index.html, admin.html and
+# design.html. Its .proxyrc.js forwards /api/ and /assets/ to a drr serve at
+# DRR_SERVE_ADDR and answers /design.json from DRR_DESIGN_DIR. With
+# DRR_DATA=<data dir>, that serve runs beside Parcel (DEV_DRR_BIN, a path from
+# the repo root: build-be's dist/drr by default — not DRR_BIN, which the
+# browser and design harnesses resolve from frontend/; concurrently stops
+# both together — and strips a quote that starts or ends a command, hence the
+# leading `exec`); without it, start your own `drr serve` at DRR_SERVE_ADDR.
+DEV_DRR_BIN ?= dist/drr
+DRR_SERVE_ADDR ?= 127.0.0.1:8089
+
+dev-fe: frontend/node_modules/.package-lock.json
+	@if [ -z "$(DRR_DATA)" ]; then \
+	  cd frontend && DRR_SERVE_ADDR='$(DRR_SERVE_ADDR)' DRR_DESIGN_DIR='$(abspath $(DRR_DESIGN_DIR))' npm run serve; \
+	else \
+	  test -x '$(DEV_DRR_BIN)' || { echo "dev-fe: no $(DEV_DRR_BIN) to serve $(DRR_DATA) with: run make build-be, or pass DEV_DRR_BIN="; exit 2; }; \
+	  cd frontend && DRR_SERVE_ADDR='$(DRR_SERVE_ADDR)' DRR_DESIGN_DIR='$(abspath $(DRR_DESIGN_DIR))' \
+	    npx concurrently -k -n parcel,drr 'npm run serve' \
+	    "exec '$(abspath $(DEV_DRR_BIN))' -o '$(abspath $(DRR_DATA))' serve -a $(DRR_SERVE_ADDR)"; \
+	fi
 
 # The npm `build` script wipes ../dist/drrf before running Parcel — Parcel never
 # cleans, so every content-hash change used to leave its predecessor behind and

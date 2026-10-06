@@ -9,9 +9,8 @@
 // media position harvest/restore that makes prev/next non-destructive.
 //
 // It imports no sibling controller: the router (which surface is showing, the
-// hash, the title, the save button) and the two cross-surface follow-ups (the
-// frontier-undo offer, the unread badge) arrive through ReaderDeps, so the
-// module graph stays acyclic with app.ts at the top.
+// hash, the title) arrives through ReaderDeps, so the module graph stays
+// acyclic with app.ts at the top.
 import {
    buildContent,
    mediaList,
@@ -24,10 +23,10 @@ import { makeLRU } from "./cache"
 import * as data from "./data"
 import { el } from "./els"
 import { countBadge, stampSrc } from "./fmt"
+import { PACK_BASE } from "./base"
 import { emptyStateEl } from "./empty-state"
 import * as model from "./model"
 import { restartAnimation } from "./motion"
-import { mountLabel } from "./mounts"
 import * as nav from "./nav"
 import * as player from "./player"
 import { onChange } from "./signals"
@@ -57,8 +56,6 @@ export interface ReaderDeps {
    resetScroll: () => void
    // Showing the reader supersedes a pending debounced search query.
    clearSearchDebounce: () => void
-   // RDR1/RDR2 — offer to take back a landing that swallowed a backlog.
-   offerFrontierUndo: () => Promise<void>
 }
 
 let d: ReaderDeps
@@ -197,36 +194,36 @@ export interface MediaState {
    time: number
    rate: number
 }
-// Keyed `<mid>:<chron>`, bounded: a long session must not accumulate one entry
+// Keyed `<instance>:<id>`, bounded: a long session must not accumulate one entry
 // per article ever opened, and the value is only interesting for the handful you
 // might step back to.
 //
-// The mid is part of the key because chronIdx is only unique WITHIN a mount
-// (S38 multi-store): two mounted stores both have a chron 42, so a bare-chron
-// key would restore one store's playback position onto a different store's
-// article the first time you stepped between them.
+// The instance is part of the key because article ids are only unique WITHIN
+// one database (RDR-30): a re-import reuses them for other articles, so a
+// bare-id key would restore one article's playback position onto another.
 const mediaStates = makeLRU<MediaState[], string>(20)
-const stateKey = (mid: string, chron: number): string => `${mid}:${chron}`
+const stateKey = (instance: string, id: number): string => `${instance}:${id}`
 // The article whose content is currently mounted, so the harvest knows whose
-// positions it is taking. chron -1 = nothing to harvest (boot, or an empty state).
+// positions it is taking. -1 = nothing to harvest (boot, or an empty state).
 let mountedChron = -1
-let mountedMid = ""
+let mountedInstance = ""
 // The mounted article's FEED, tracked beside its chron for mountedArticle()'s
 // pair — nav.select needs both, and data.getFeedId(chron) would be a second
 // source of truth for something render() already has in hand.
 let mountedFeed = -1
 
-// A store switch leaves this surface holding an article of the store it was
-// painted from. chronIdx is only unique within a mount, so it is not painted
-// for the NEW store: a narrow reader hidden under the list would otherwise
-// hand its chron to a later crossing's cursor re-seat, and a split pane would
-// count as live the moment the new store's list seeded the cursor. The DOM stays
-// as it is — a resting paint or the next landing replaces it — and mountedMid
-// still keys the media harvest to the store the content came from.
+// An instance change (a re-import, design §4.3) leaves this surface holding an
+// article of the database that was replaced. Its id names another article now,
+// so it is not painted for the new instance: a narrow reader hidden under the
+// list would otherwise hand its id to a later crossing's cursor re-seat, and a
+// split pane would count as live the moment the new list seeded the cursor. The
+// DOM stays as it is — a resting paint or the next landing replaces it — and
+// mountedInstance still keys the media harvest to the instance the content
+// came from.
 onChange(
-   () => model.activeMid(),
-   (mid) => {
-      if (mid !== mountedMid) model.readerPainted.set(false)
+   () => model.instance(),
+   (instance) => {
+      if (instance !== mountedInstance) model.readerPainted.set(false)
    },
 )
 // State a restore has QUEUED but not yet applied (currentTime is only settable
@@ -237,7 +234,7 @@ const pendingRestore = new WeakMap<HTMLMediaElement, MediaState>()
 
 function harvestMediaState(): void {
    if (mountedChron < 0) return
-   const key = stateKey(mountedMid, mountedChron)
+   const key = stateKey(mountedInstance, mountedChron)
    mountedChron = -1
    const media = mediaList(el.content)
    if (!media.length) return
@@ -260,10 +257,12 @@ function harvestMediaState(): void {
 // player.ts's release path hands a live episode's position back here, so closing
 // the mini-player leaves the article exactly as resumable as if the player had
 // never been opened. Injected as a PlayerDeps callback rather than imported,
-// because player.ts must not depend on reader.ts (reader imports player).
-export function rememberPosition(mid: string, chron: number, index: number, s: MediaState): void {
+// because player.ts must not depend on reader.ts (reader imports player). The
+// position is keyed by the live instance, which is the only one whose entries
+// the player still holds (it drops another instance's, design §4.3).
+export function rememberPosition(chron: number, index: number, s: MediaState): void {
    if (chron < 0 || s.time <= 0) return
-   const key = stateKey(mid, chron)
+   const key = stateKey(data.instance(), chron)
    const out = mediaStates.get(key)?.slice() ?? []
    out[index] = s
    mediaStates.put(key, out)
@@ -272,12 +271,12 @@ export function rememberPosition(mid: string, chron: number, index: number, s: M
 // The read half of the same seam: player.ts's detached playEntry path asks for
 // the position the harvest (or a release) stored, so a half-listened queued
 // episode resumes instead of restarting. Injected like rememberPosition.
-export function readPosition(mid: string, chron: number, index: number): MediaState | undefined {
-   return mediaStates.get(stateKey(mid, chron))?.[index]
+export function readPosition(chron: number, index: number): MediaState | undefined {
+   return mediaStates.get(stateKey(data.instance(), chron))?.[index]
 }
 
-function restoreMediaState(mid: string, chron: number): void {
-   const saved = mediaStates.get(stateKey(mid, chron))
+function restoreMediaState(instance: string, chron: number): void {
+   const saved = mediaStates.get(stateKey(instance, chron))
    if (!saved) return
    // Positional pairing: the same immutable article renders the same media in
    // the same order, so index IS the identity (src would break on a re-proxied
@@ -319,7 +318,7 @@ export function render(o: IShowFeed) {
    // Source tint, source name, desk, title, permalink and dateline in one call —
    // shared with the pager's preview page, so the two surfaces cannot drift (the
    // per-field prose lives in article-view.ts paintMasthead).
-   paintMasthead(readerRefs, o.article, feed, data.activeStore().base)
+   paintMasthead(readerRefs, o.article, feed, PACK_BASE)
    // The slide's arrival is already animated (flag consumed above); every other
    // entry dims first and fades in over the two rAFs below.
    if (slide) clearContentTransition()
@@ -349,22 +348,23 @@ export function render(o: IShowFeed) {
    // no attribute; renderEmptyReader REMOVES it instead, because reader chrome
    // IS ours to declare).
    stampContentHost(el.content, o.article)
-   el.content.replaceChildren(buildContent(o.article, data.activeStore().base, { inert: false }))
+   el.content.replaceChildren(buildContent(o.article, PACK_BASE, { inert: false }))
    mountedChron = nav.currentChron()
-   mountedMid = data.activeStore().mid
+   mountedInstance = data.instance()
    mountedFeed = o.article.f
    if (mountedChron >= 0) {
-      restoreMediaState(mountedMid, mountedChron)
+      restoreMediaState(mountedInstance, mountedChron)
       // Tell the player what is on screen: a `play` in this article needs an
       // identity, and the bar needs a title/feed it can label itself with
-      // without a pack fetch.
+      // without a fetch. The identity is the instance and the article id
+      // (RDR-30): the player drops an episode of another instance.
       player.noteMounted({
-         mid: mountedMid,
+         mid: mountedInstance,
          chron: mountedChron,
          title: o.article.t ?? "",
          feedId: o.article.f,
       })
-      player.rehomeInto(mountedMid, mountedChron)
+      player.rehomeInto(mountedInstance, mountedChron)
       // 6. chips — the playlist add-affordance beside each eligible media
       //    element. After rehome so the walk sees the final element set; a chip
       //    is a <button>, never audio/video, so the index pairing the steps
@@ -379,7 +379,7 @@ export function render(o: IShowFeed) {
    wireTTS({ title: el.title, content: el.content })
    applyChrome(o, false)
 
-   d.setTitle("SRR - " + (o.article.t ?? ""))
+   d.setTitle("drr - " + (o.article.t ?? ""))
    scrollReaderTop()
    // A titleless feed hides the <h1>; focusing a display:none element is a no-op,
    // so move focus to the visible body instead to keep the reader region focused.
@@ -394,9 +394,6 @@ export function render(o: IShowFeed) {
    if (!slide) requestAnimationFrame(() => requestAnimationFrame(clearContentTransition))
 
    d.persistHash(location.hash)
-   // If this landing consumed a backlog, say so and offer one way back (RDR1).
-   // Un-awaited: it measures the move against the idx and must not hold up paint.
-   void d.offerFrontierUndo()
 }
 
 // The reader's no-match state. Instead of a bare "(no matching articles)" title
@@ -445,13 +442,13 @@ function renderEmptyReader(o: IShowFeed, resting = false) {
    // "All caught up" in. `dir` goes with it for the same reason.
    el.content.removeAttribute("lang")
    el.content.removeAttribute("dir")
-   el.content.replaceChildren(emptyStateEl({ notStarted: o.notStarted, startFeed: o.startFeed }))
+   el.content.replaceChildren(emptyStateEl())
    // Narration sync: the empty state has no narration; drop any binding so a
    // mini-player-adopted episode can't paint or ghost-seek this surface.
    wireTTS({ title: el.title, content: el.content })
 
    if (resting) return
-   d.setTitle("SRR")
+   d.setTitle("drr")
    scrollReaderTop()
    // The empty state hides the whole title row; focus the (visible) content host,
    // which carries the directed empty-state element.
@@ -511,18 +508,10 @@ export function renderResting(o: IShowFeed): void {
    renderEmptyReader(o, true)
 }
 
-// The active mount's display label, or "" when only one store is mounted (the
-// single-store case shows no mount prefix — §6.3).
-function activeMountName(): string {
-   if (data.mountedStores().length <= 1) return ""
-   const mid = data.activeStore().mid
-   const rec = data.mountRecords().find((r) => r.id === mid)
-   return rec ? mountLabel(rec) : mid
-}
-
-// The toolbar readout's memo key (mount + lane), so an unchanged label is not
-// repainted; see paintFeedLabel.
-let lastFeedLabel: string | null = null
+// The toolbar readout's memo (the lane and its label), so an unchanged label is
+// not repainted; see paintFeedLabel. The label is part of it: a refresh can
+// rename a feed, and a re-import can reuse a feed id under another title.
+let lastFeedLabel: { key: string; label: string } | null = null
 
 export function paintFeedLabel() {
    // The article's source now lives in the header kicker, so the toolbar label
@@ -534,17 +523,11 @@ export function paintFeedLabel() {
    // back button returns to, and getCurrentFilterKey collapses the two-token
    // filter to "" and would otherwise claim the query spans everything.
    const key = nav.isSearchFilter() ? nav.searchScope() : nav.getCurrentFilterKey() // "" (all/multi) | tag name | numeric feed id
-   // Multi-store breadcrumb (docs/MULTI-STORE-SPEC.md §6.3): prefix the readout
-   // with the active mount "MOUNT · LANE" ONLY when more than one store is
-   // mounted — a single-store user sees byte-identical chrome. The mount rides in
-   // the early-return cache key so a mount switch repaints even at the same lane.
-   const mountName = activeMountName()
-   const cacheKey = mountName + "\0" + key
-   if (cacheKey === lastFeedLabel) return
-   lastFeedLabel = cacheKey
-
    const label = nav.filterLabel(key)
-   el.feedName.textContent = mountName ? mountName + " · " + label : label
+   if (lastFeedLabel?.key === key && lastFeedLabel.label === label) return
+   lastFeedLabel = { key, label }
+
+   el.feedName.textContent = label
    // A single-feed filter tints the toolbar label with that feed's source
    // color (the wire-desk identity in the toolbar); [ALL]/tag/saved/search stay
    // neutral. The chip-less label still says which source you're viewing.

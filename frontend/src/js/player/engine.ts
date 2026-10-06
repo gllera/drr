@@ -5,6 +5,7 @@
 // those writes through the effects the other player modules register. Multi-atom
 // updates run in batch() so the effects see one consistent state, once.
 import { mediaList, whenMetadata } from "../article-view"
+import { PACK_BASE } from "../base"
 import * as data from "../data"
 import { el } from "../els"
 import { PLAYER_RATE_KEY } from "../keys"
@@ -138,7 +139,13 @@ function release(): void {
    const a = active()
    if (!a) return
    const m = a.media
-   deps().rememberPosition(a.mid, a.chron, a.index, { time: m.currentTime, rate: m.playbackRate })
+   // The reader keys a position by the LIVE instance (reader.ts, 5h-g): an
+   // episode of another instance has no position to hand back here, because
+   // its id now names another article, which would resume at this episode's
+   // time (RDR-30).
+   if (a.mid === data.instance()) {
+      deps().rememberPosition(a.chron, a.index, { time: m.currentTime, rate: m.playbackRate })
+   }
    unbindMedia(m)
    if (retryTimer) {
       clearTimeout(retryTimer)
@@ -278,19 +285,12 @@ export function playEntry(entry: QueueEntry, autoplay: boolean): boolean {
    let src: string | null = null
    if (!live) {
       // In-session captures came off a sanitized element and persisted ones
-      // were validated at restore, but safeSrc is one call — run it anyway.
-      //
-      // Against the base of the entry's OWN store, never the active one: a
-      // playlist outlives lane switches, so the active lane may be another
-      // mount entirely, and a src is only meaningful against the base it was
-      // rendered or validated on. Judged against a peer's base, a home episode
-      // in the self-hosted layout (home = the page origin) reads as a crafted
-      // same-origin URL and is dropped; a bare asset key would resolve to the
-      // other store's object at that key. An entry whose store has since been
-      // unmounted has no base left to judge it by, so it is refused — skipped
-      // like any unplayable entry, still listed.
-      const store = data.mountStore(entry.mid)
-      src = store ? safeSrc(entry.src, store.base) : null
+      // were validated at restore, but safeSrc is one call — run it anyway,
+      // against PACK_BASE: drr has one store, served at the page's root
+      // (RDR-18), so every episode was rendered and validated on that base.
+      // An unplayable src is refused — skipped like any unplayable entry,
+      // still listed.
+      src = safeSrc(entry.src, PACK_BASE)
       if (!src) return false
    }
    batch(() => {
@@ -334,7 +334,11 @@ function liveMedia(e: { mid: string; chron: number; index: number }): HTMLMediaE
 // the very end are ignored: onEnded hands FEB2 the finished position (time ==
 // duration), and resuming there would re-end instantly and cascade the queue.
 function resumeRemembered(m: HTMLMediaElement, entry: QueueEntry): void {
-   const pos = deps().readPosition(entry.mid, entry.chron, entry.index)
+   // Positions are the live instance's (release above): an entry of another
+   // instance would read the article that now holds its id. It plays from the
+   // start instead.
+   if (entry.mid !== data.instance()) return
+   const pos = deps().readPosition(entry.chron, entry.index)
    if (!pos || !(pos.time > 0)) return
    // currentTime is only settable once metadata is known (the FEB2 pattern) —
    // and the end guard needs the duration anyway.
@@ -497,14 +501,13 @@ export function cycleRate(): void {
 export function close(): void {
    const a = active()
    if (!a && !queue().length) return
-   const mid = a?.mid ?? data.activeStore().mid
    a?.media.pause()
    batch(() => {
       queue.set([])
       cursor.set(null)
       unfolded.set(false)
       releaseOutgoing()
-      clearSaved(mid)
+      clearSaved()
    })
 }
 
@@ -534,10 +537,34 @@ export function removeCurrent(): void {
 }
 
 // The title button: jump to the article that owns the episode (or, in the READY
-// state, the queue head's).
+// state, the queue head's). An episode of another instance — a re-import or a
+// restored drr.db since it was queued — has no article to jump to here: its id
+// now names another one (RDR-30). It is dropped instead of opened, together
+// with every other entry of an instance that is gone.
 export function openOwner(): void {
    const a = active() ?? currentEntry()
-   if (a) deps().openArticle(a.mid, a.chron)
+   if (!a) return
+   if (a.mid !== data.instance()) return dropForeign()
+   deps().openArticle(a.chron)
+}
+
+// Drop the claimed episode and every playlist entry that belong to another
+// instance: a foreign claim stops and is released (with no position handed
+// back — release() keeps another instance's out of the reader), the rest of the
+// playlist keeps its order, a cursor left on a dropped entry clears, and the
+// blob is rewritten from what is left.
+function dropForeign(): void {
+   const inst = data.instance()
+   const a = active()
+   const foreign = a !== null && a.mid !== inst ? a : null
+   const keep = queue().filter((e) => e.mid === inst)
+   if (foreign) foreign.media.pause()
+   batch(() => {
+      if (foreign) releaseOutgoing()
+      queue.set(keep)
+      if (!keep.some((e) => entryKey(e) === cursor())) cursor.set(null)
+   })
+   save()
 }
 
 // ---------------------------------------------------------------------------
@@ -558,15 +585,20 @@ export function openOwner(): void {
 // persisted, since a claim whose metadata has not landed reads as position 0,
 // which save() treats as "never played" and would drop the head from the blob.
 export function restorePersisted(): void {
-   const store = data.activeStore()
-   const saved = readSaved(store)
+   // An id names an article of ONE instance (RDR-30): readSaved returns nothing
+   // from a blob written under another, and this clears it below. Before boot
+   // has installed a state there is no instance to judge the blob by, so it is
+   // neither read nor cleared.
+   const inst = data.instance()
+   if (inst === "") return
+   const saved = readSaved(inst)
    if (!saved) return
    // The playlist half first — every entry validated by readSaved
    // (localStorage is untrusted input), invalid ones dropped.
    const list: QueueEntry[] = saved.queue ? [...saved.queue] : []
    const head = saved.head
    const headEntry: QueueEntry | null = head && {
-      mid: store.mid,
+      mid: inst,
       chron: head.chron,
       index: head.index,
       src: head.src,
@@ -589,7 +621,7 @@ export function restorePersisted(): void {
    if (!head || !headEntry) {
       // No restorable active half. A playlist alone still presents the player
       // (the READY state, on its saved cursor); nothing at all clears the blob.
-      if (!queue().length) return clearSaved(store.mid)
+      if (!queue().length) return clearSaved()
       return save()
    }
    const seek = (m: HTMLMediaElement): void => {
@@ -623,10 +655,10 @@ export function restorePersisted(): void {
       return
    }
 
-   // No upper bound check on the chron: the store may have been compacted or the
-   // article expired since, and nav already clamps an unaddressable chron to the
-   // last article. The player's own label comes from the persisted title, so a
-   // stale entry costs a wrong caption on the jump target at worst.
+   // No check that the id still exists: the article may have expired since. The
+   // player's own label comes from the persisted title, and a jump to a gone id
+   // lands on the lane (design §7.6), so a stale entry costs a jump that finds
+   // nothing at worst.
    const m = document.createElement(head.kind)
    m.src = head.src
    m.preload = "metadata"
@@ -634,7 +666,7 @@ export function restorePersisted(): void {
    quietly(() =>
       batch(() => {
          active.set({
-            mid: store.mid,
+            mid: inst,
             chron: head.chron,
             index: head.index,
             title: head.title,

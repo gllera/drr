@@ -1,13 +1,15 @@
 // shoot.e2e.test.ts — opt-in design-state screenshotter. Builds the design.html
-// harness page (single entry → the SRR_CDN_URL injection's load order holds)
-// pointed at a same-origin /packs/ path, serves it next to the curated
-// design-store fixture, then drives it through every panel state in light + dark
-// and writes a PNG per state to e2e/design/design-shots/. These PNGs are the
-// artifacts Claude reads to ground a design round. Run via `make design-shots`
-// (needs the design-store fixture + the puppeteer Chromium, same as
-// `make test-browser`). Excluded from `npm test` (vitest.config.ts scans src/**).
+// harness page alone (single entry → the build-time define's load order holds)
+// into a temp dir, serves it in front of a `drr serve` over a copy of the
+// curated design-store fixture (same origin: /api/ and /assets/ are proxied),
+// then drives it through every panel state in light + dark and writes a PNG per
+// state to e2e/design/design-shots/. These PNGs are the artifacts Claude reads
+// to ground a design round. Run via `make design-shots` (needs the fixture,
+// $DRR_BIN and the puppeteer Chromium, like `make test-browser`). Excluded
+// from `npm test` (vitest.config.ts excludes e2e/**).
 import { execFile } from "node:child_process"
-import { existsSync, mkdirSync, readFileSync, rmSync, statSync } from "node:fs"
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs"
+import { tmpdir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { promisify } from "node:util"
@@ -15,8 +17,9 @@ import { promisify } from "node:util"
 import type { Page } from "puppeteer"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
-import { stateHash, TRANSIENTS, type DesignState, type DesignTargets } from "../../src/js/design"
+import { NEWEST_FALLBACK, stateHash, TRANSIENTS, type DesignState, type DesignTargets } from "../../src/js/design"
 import { launchBrowser } from "../browser/helpers"
+import { startDrr, type DrrServe } from "../drr-serve"
 import { startStaticServer, stopStaticServer, type StaticServer } from "../static-serve"
 
 declare global {
@@ -28,10 +31,10 @@ declare global {
 const execFileAsync = promisify(execFile)
 const HERE = dirname(fileURLToPath(import.meta.url)) // frontend/e2e/design
 const CWD = resolve(HERE, "../..") // frontend/
-const APP_DIR = resolve(CWD, "../dist/drrf")
-const PACKS_DIR = resolve(CWD, "e2e/fixtures/design-store")
+const FIXTURE = resolve(CWD, "e2e/fixtures/design-store")
 const SHOTS = resolve(HERE, "design-shots")
-const READER_NEWEST: DesignState = { kind: "reader", pos: 2147483647 } // clamps to last
+// The reader on the fixture's newest article (design.ts's "Reader (newest)").
+const readerNewest = (t: DesignTargets): DesignState => ({ kind: "reader", pos: t.newestPos ?? NEWEST_FALLBACK })
 
 // Two passes. Mobile is the primary target and gets every state; desktop —
 // safely above the styles.css breakpoint — gets the three states whose layout
@@ -49,7 +52,7 @@ const DESKTOP_SURFACES = new Set(["list", "reader-newest", "reader-rich"])
 function surfaceShots(t: DesignTargets): { name: string; state: DesignState }[] {
    const shots: { name: string; state: DesignState }[] = [
       { name: "list", state: { kind: "list" } },
-      { name: "reader-newest", state: READER_NEWEST },
+      { name: "reader-newest", state: readerNewest(t) },
       { name: "saved", state: { kind: "saved" } },
       { name: "search", state: { kind: "search", query: "a" } },
    ]
@@ -65,30 +68,44 @@ const waitReady = (page: Page) =>
    page.waitForFunction(() => window.__srrReady === true, { timeout: 15_000 }).catch(() => {})
 
 let srv: StaticServer
+let drr: DrrServe | undefined
+let work: string // the run's scratch: the built page and the fixture's copy
 
 describe("design-state screenshots", () => {
    beforeAll(async () => {
-      if (!existsSync(join(PACKS_DIR, "db.gz")))
-         throw new Error(`no design-store fixture at ${PACKS_DIR} — run \`make design-fixture\` first`)
+      if (!existsSync(join(FIXTURE, "drr.db")))
+         throw new Error(`no design-store fixture at ${FIXTURE} — run \`make design-fixture\` first`)
       rmSync(SHOTS, { recursive: true, force: true })
       mkdirSync(SHOTS, { recursive: true })
+      work = mkdtempSync(join(tmpdir(), "drr-design-shots-"))
 
       // Build the harness page alone (single entry; the production `npm run build`
-      // excludes design.html) with a same-origin /packs/ CDN path.
+      // excludes design.html) into the scratch dir: dist/drrf is what the binary
+      // embeds, and a design build there would ship. An empty inline config and
+      // no SRR_CDN_URL leave the bundle's base at its own origin.
+      const env: Record<string, string | undefined> = { ...process.env, DRR_CONFIG_INLINE: "{}" }
+      delete env.SRR_CDN_URL
       await execFileAsync(
          resolve(CWD, "node_modules/.bin/parcel"),
-         ["build", "src/design.html", "--dist-dir", "../dist/drrf", "--no-cache", "--no-source-maps"],
-         { cwd: CWD, env: { ...process.env, SRR_CDN_URL: "/packs/" } },
+         ["build", "src/design.html", "--dist-dir", join(work, "app"), "--no-cache", "--no-source-maps"],
+         { cwd: CWD, env },
       )
-      srv = await startStaticServer({ appDir: APP_DIR, packsDir: PACKS_DIR, indexFile: "design.html" })
+      // Serve a copy: the shots open articles, and an opened article is marked
+      // read on the server, which must not drift the fixture between runs.
+      cpSync(FIXTURE, join(work, "data"), { recursive: true })
+      drr = await startDrr({ dir: join(work, "data") })
+      const apiPort = Number(new URL(drr.baseUrl).port)
+      srv = await startStaticServer({ appDir: join(work, "app"), apiPort, indexFile: "design.html" })
    }, 120_000)
 
    afterAll(async () => {
       if (srv) await stopStaticServer(srv.server)
+      await drr?.stop()
+      if (work) rmSync(work, { recursive: true, force: true })
    })
 
    it("captures every panel + transient state in light + dark", async () => {
-      const targets = JSON.parse(readFileSync(join(PACKS_DIR, "design.json"), "utf8")) as DesignTargets
+      const targets = JSON.parse(readFileSync(join(FIXTURE, "design.json"), "utf8")) as DesignTargets
       const browser = await launchBrowser()
       const taken: string[] = []
 
@@ -130,13 +147,12 @@ describe("design-state screenshots", () => {
                await page.setViewport(vp.size)
                await page.emulateMediaFeatures([{ name: "prefers-color-scheme", value: scheme }])
                // Runs on every navigation (before app scripts): flag srr:ready so the
-               // wait can't miss the event, and seed the tombstoned saved article so
-               // ★ Saved isn't empty — no extra round-trip to set localStorage.
-               await page.evaluateOnNewDocument((saved: number | null) => {
+               // wait can't miss the event. ★ Saved needs no seed: the generator
+               // saved two articles on the server.
+               await page.evaluateOnNewDocument(() => {
                   window.__srrReady = false
                   document.addEventListener("srr:ready", () => (window.__srrReady = true), { once: true })
-                  if (saved != null) localStorage.setItem("srr-saved", JSON.stringify([saved]))
-               }, targets.savedDeletedChron ?? null)
+               })
 
                for (const s of surfaceShots(targets)) {
                   if (!vp.full && !DESKTOP_SURFACES.has(s.name)) continue
@@ -186,7 +202,9 @@ describe("design-state screenshots", () => {
                // Transients need a populated surface — capture them all over a reader
                // article, applying/clearing each via its TRANSIENTS recipe (the same
                // table design.ts forces from, so no class lists are duplicated here).
-               await page.goto(`${srv.baseUrl}/design.html${stateHash(READER_NEWEST)}`, { waitUntil: "networkidle0" })
+               await page.goto(`${srv.baseUrl}/design.html${stateHash(readerNewest(targets))}`, {
+                  waitUntil: "networkidle0",
+               })
                await waitReady(page)
                for (const t of TRANSIENTS) {
                   await page.evaluate((tr: (typeof TRANSIENTS)[number]) => {

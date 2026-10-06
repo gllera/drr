@@ -1,133 +1,156 @@
-// @vitest-environment node
-// No DOM: this suite is pure logic, so it skips jsdom construction (~0.7s/file).
-import { describe, it, expect, vi } from "vitest"
+// The data.ts facade over the real state.ts and transport, against the fake
+// server (step-5 design §4.5, §13.2: data tests use the fake server, never a
+// mock of the module under test). Fresh modules per test: state.ts holds the
+// resident state.
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { FakeServer, type NewArticle } from "./testkit/fake-server"
 
-// data.ts has top-level side effects (fetch at module load), so we mock the
-// module and re-export the real pure functions with writable state.
-const state = vi.hoisted(() => ({
-   db: {} as IDB,
-}))
+let s: FakeServer
+let data: typeof import("./data")
+let state: typeof import("./state")
 
-vi.mock("./data", () => ({
-   IDX_PACK_SIZE: 50000,
-   get db() {
-      return state.db
-   },
-   set db(v: IDB) {
-      state.db = v
-   },
-   lastFetchedAt(): number {
-      return state.db.fetched_at ?? 0
-   },
-   numFinalizedIdx(): number {
-      return state.db.total_art > 0 ? Math.floor((state.db.total_art - 1) / 50000) : 0
-   },
-   idxSummaryDegraded(): boolean {
-      const nf =
-         (state.db as IDB & { total_art: number }).total_art > 0
-            ? Math.floor(((state.db as IDB & { total_art: number }).total_art - 1) / 50000)
-            : 0
-      const hdrs = (state.db as IDB & { hdrs?: number }).hdrs ?? 0
-      return nf > 0 && hdrs > 0 && hdrs < nf
-   },
-   groupFeedsByTag(includeEmpty = false): { tagged: Map<string, IFeed[]>; sortedTags: string[]; untagged: IFeed[] } {
-      const subs = Object.values(state.db.feeds ?? {})
-         .filter((sub: IFeed) => includeEmpty || sub.total_art > 0)
-         .sort((a: IFeed, b: IFeed) => (a.title < b.title ? -1 : 1))
-      const tagged = new Map<string, IFeed[]>()
-      const untagged: IFeed[] = []
-      for (const sub of subs) {
-         if (sub.tag) {
-            let group = tagged.get(sub.tag)
-            if (!group) {
-               group = []
-               tagged.set(sub.tag, group)
-            }
-            group.push(sub)
-         } else {
-            untagged.push(sub)
-         }
-      }
-      return { tagged, sortedTags: Array.from(tagged.keys()).sort(), untagged }
-   },
-}))
+// Feeds 0 ("Zeta", tag "news"), 1 ("Alpha", tag "news"), 2 ("Mid", untagged)
+// and 3 (no articles, tag "empty"); ids 0..5 on feeds 0, 1, 2 in turn; 1 is
+// read; 4 hits "apple". Feed 0 and id 0 exist: no id is ever tested for truth.
+function fixture(): FakeServer {
+   const f = new FakeServer()
+      .feed(0, { title: "Zeta", tag: "news" })
+      .feed(1, { title: "Alpha", tag: "news" })
+      .feed(2, { title: "Mid" })
+      .feed(3, { title: "Quiet", tag: "empty" })
+      .rule("apple")
+   const cards: NewArticle[] = []
+   for (let id = 0; id < 6; id++)
+      cards.push({ f: id % 3, t: `Story ${id}`, read: id === 1, hits: id === 4 ? ["apple"] : [] })
+   f.commit(cards)
+   f.requests.length = 0
+   return f
+}
 
-const data = await import("./data")
+beforeEach(async () => {
+   vi.resetModules()
+   localStorage.clear()
+   s = fixture()
+   vi.stubGlobal("fetch", s.fetch)
+   data = await import("./data")
+   state = await import("./state")
+})
 
-describe("groupFeedsByTag", () => {
-   it("returns empty collections when no feeds", () => {
-      state.db = { feeds: {} } as IDB
-      const result = data.groupFeedsByTag()
-      expect(result.tagged.size).toBe(0)
-      expect(result.sortedTags).toEqual([])
-      expect(result.untagged).toEqual([])
-   })
+afterEach(() => {
+   vi.unstubAllGlobals()
+})
 
-   it("separates tagged and untagged subs", () => {
-      state.db = {
-         feeds: {
-            1: { id: 1, title: "A", total_art: 1, tag: "news" },
-            2: { id: 2, title: "B", total_art: 1 },
-         },
-      } as unknown as IDB
-      const result = data.groupFeedsByTag()
-      expect(result.sortedTags).toEqual(["news"])
-      expect(result.tagged.get("news")!.length).toBe(1)
-      expect(result.untagged.length).toBe(1)
-      expect(result.untagged[0].id).toBe(2)
-   })
+async function boot(): Promise<void> {
+   await data.init({})
+   data.bootDone()
+}
 
-   it("sorts tags alphabetically", () => {
-      state.db = {
-         feeds: {
-            1: { id: 1, title: "A", total_art: 1, tag: "zebra" },
-            2: { id: 2, title: "B", total_art: 1, tag: "alpha" },
-         },
-      } as unknown as IDB
-      const result = data.groupFeedsByTag()
-      expect(result.sortedTags).toEqual(["alpha", "zebra"])
-   })
-
-   it("groups multiple subs under same tag", () => {
-      state.db = {
-         feeds: {
-            1: { id: 1, title: "A", total_art: 1, tag: "tech" },
-            2: { id: 2, title: "B", total_art: 1, tag: "tech" },
-         },
-      } as unknown as IDB
-      const result = data.groupFeedsByTag()
-      expect(result.tagged.get("tech")!.length).toBe(2)
-      expect(result.sortedTags).toEqual(["tech"])
-   })
-
-   it("excludes subs with zero articles", () => {
-      state.db = {
-         feeds: {
-            1: { id: 1, title: "A", total_art: 0, tag: "news" },
-            2: { id: 2, title: "B", total_art: 1 },
-         },
-      } as unknown as IDB
-      const result = data.groupFeedsByTag()
-      expect(result.tagged.size).toBe(0)
-      expect(result.untagged.length).toBe(1)
-   })
-
-   it("includes subs with zero articles when includeEmpty is set", () => {
-      state.db = {
-         feeds: {
-            1: { id: 1, title: "A", total_art: 0, tag: "news" },
-            2: { id: 2, title: "B", total_art: 1 },
-         },
-      } as unknown as IDB
-      const result = data.groupFeedsByTag(true)
-      expect(result.sortedTags).toEqual(["news"])
-      expect(result.tagged.get("news")!.length).toBe(1)
-      expect(result.untagged.length).toBe(1)
+describe("the facade re-exports state.ts (§4.5)", () => {
+   it("is state.ts's own functions and classes, and db is live across a replacement", async () => {
+      expect(data.init).toBe(state.init)
+      expect(data.bootDone).toBe(state.bootDone)
+      expect(data.refresh).toBe(state.refresh)
+      expect(data.onRefreshWanted).toBe(state.onRefreshWanted)
+      expect(data.instance).toBe(state.instance)
+      expect(data.loadArticle).toBe(state.loadArticle)
+      expect(data.TooNewError).toBe(state.TooNewError)
+      expect(data.GoneError).toBe(state.GoneError)
+      expect(data.InstanceChangedError).toBe(state.InstanceChangedError)
+      await boot()
+      const before = data.db
+      expect(before).toBe(state.db)
+      s.commit([{ f: 0, t: "New" }])
+      await expect(data.refresh()).resolves.toBe("replaced")
+      expect(data.db).not.toBe(before)
+      expect(data.db).toBe(state.db)
+      expect(data.instance()).toBe("inst-1")
    })
 })
 
-// NOTE: the lastFetchedAt / idxSummaryDegraded cases moved to data.edge.test.ts,
-// where they run against the REAL data.ts via mount(). The versions that lived
-// here asserted the reimplementations in this file's vi.mock factory — a copy of
-// the module, not the module — so they were vacuous. The factory keeps those
-// exports (groupFeedsByTag's test still needs the mock).
+describe("projections over the resident state", () => {
+   it("answers from the empty state before boot: no feed, no article, last_id −1", () => {
+      expect(data.feedTitle(0)).toBe("[DELETED]")
+      expect(data.lastFetchedAt()).toBe(0)
+      expect(data.lastId()).toBe(-1)
+      expect(data.totalArticles()).toBe(0)
+      expect(data.hasLane("all")).toBe(true)
+      expect(data.hasLane("f:0")).toBe(false)
+      expect(data.watchRules()).toEqual({})
+      expect(data.groupFeedsByTag()).toEqual({ tagged: new Map(), sortedTags: [], untagged: [] })
+   })
+
+   it("feedTitle, lastFetchedAt, lastId and totalArticles; a deleted feed reads [DELETED]", async () => {
+      await boot()
+      expect(data.feedTitle(0)).toBe("Zeta")
+      expect(data.feedTitle(2)).toBe("Mid")
+      expect(data.feedTitle(9)).toBe("[DELETED]")
+      expect(data.lastFetchedAt()).toBe(s.fetchedAt)
+      expect(data.lastId()).toBe(5)
+      expect(data.totalArticles()).toBe(6)
+      s.delete([0, 3])
+      await data.refresh()
+      expect(data.totalArticles()).toBe(4) // live articles, not last_id + 1
+      expect(data.lastId()).toBe(5)
+   })
+
+   it("an empty store: last_id −1 and no articles, every feed still a lane", async () => {
+      s = new FakeServer().feed(0, { title: "Zeta" })
+      vi.stubGlobal("fetch", s.fetch)
+      await boot()
+      expect(data.lastId()).toBe(-1)
+      expect(data.totalArticles()).toBe(0)
+      expect(data.hasLane("f:0")).toBe(true)
+   })
+
+   it("hasLane: all, a listed feed (id 0 included, articles or not), a tag naming a feed, a listed rule", async () => {
+      await boot()
+      expect(data.hasLane("all")).toBe(true)
+      expect(data.hasLane("f:0")).toBe(true)
+      expect(data.hasLane("f:3")).toBe(true) // known but empty: still its own lane (§7.1)
+      expect(data.hasLane("f:9")).toBe(false)
+      expect(data.hasLane("f:00")).toBe(false) // not canonical (D57)
+      expect(data.hasLane("f:-1")).toBe(false)
+      expect(data.hasLane("t:news")).toBe(true)
+      expect(data.hasLane("t:empty")).toBe(true)
+      expect(data.hasLane("t:gone")).toBe(false)
+      expect(data.hasLane("t:")).toBe(false)
+      expect(data.hasLane("w:apple")).toBe(true)
+      expect(data.hasLane("w:pear")).toBe(false)
+      expect(data.hasLane("saved")).toBe(false) // a set lane is not an ordered token
+      expect(data.hasLane("news")).toBe(false)
+      expect(data.hasLane("")).toBe(false)
+   })
+
+   it("watchRules is the state's watch map", async () => {
+      await boot()
+      expect(data.watchRules()).toEqual({ apple: { total: 1, unread: 1, since: s.watch.get("apple")!.since } })
+   })
+})
+
+describe("groupFeedsByTag", () => {
+   it("groups by tag, sorts tags and titles, and leaves out feeds with no articles", async () => {
+      await boot()
+      const g = data.groupFeedsByTag()
+      expect(g.sortedTags).toEqual(["news"])
+      expect(g.tagged.get("news")!.map((f) => f.title)).toEqual(["Alpha", "Zeta"])
+      expect(g.untagged.map((f) => f.id)).toEqual([2])
+      const all = data.groupFeedsByTag(true)
+      expect(all.sortedTags).toEqual(["empty", "news"])
+      expect(all.tagged.get("empty")!.map((f) => f.id)).toEqual([3])
+   })
+
+   it("is memoized on the state object: kept by an in-place adoption, recomputed after a replacement", async () => {
+      await boot()
+      const g = data.groupFeedsByTag()
+      expect(data.groupFeedsByTag()).toBe(g)
+      s.markRead([0], true) // rgen moves, gen does not: an in-place adoption
+      await expect(data.refresh()).resolves.toBe("inplace")
+      expect(data.groupFeedsByTag()).toBe(g)
+      s.feed(1, { title: "Beta", tag: "news" })
+      s.commit([{ f: 2 }])
+      await expect(data.refresh()).resolves.toBe("replaced")
+      const h = data.groupFeedsByTag()
+      expect(h).not.toBe(g)
+      expect(h.tagged.get("news")!.map((f) => f.title)).toEqual(["Beta", "Zeta"])
+   })
+})

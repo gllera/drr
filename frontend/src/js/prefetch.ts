@@ -3,11 +3,12 @@
 // constructs `Image`/`<video>` elements, which is exactly why it did not belong
 // beside the filter state machine.
 //
-// After each left()/right(), nav's speculative neighbor lookup resolves to a
-// chronIdx and hands it to schedulePrefetch: the neighbor's article is loaded on
+// After each landing, nav hands the next article in the direction of travel —
+// an article id, from the lane window — to schedulePrefetch: its article is loaded on
 // requestIdleCallback and its media warmed, so stepping onto it finds the
 // connection already primed. The abort / freshness / arrival discipline below is
 // load-bearing — see each docblock before editing.
+import { PACK_BASE } from "./base"
 import * as data from "./data"
 import { extractPrefetchMedia } from "./fmt"
 
@@ -36,7 +37,7 @@ interface Prefetch {
 }
 let currentPrefetch: Prefetch | null = null
 
-// The chron the in-flight prefetch is warming (undefined = none). Read by nav's
+// The article id the in-flight prefetch is warming (undefined = none). Read by nav's
 // resolve() to tell "we arrived at the article we were prefetching" from any
 // other navigation — the ONE case that must NOT abort.
 export function prefetchTarget(): number | undefined {
@@ -65,19 +66,20 @@ export function schedulePrefetch(target: number) {
    if (target === -1) return
    const my: Prefetch = { target, imgs: [], vids: [] }
    currentPrefetch = my
-   // `target` is a chron of the store active NOW (the landing's neighbour); the
-   // idle callback and the article load are both async, and the lane can move
-   // across either. Pin the store here, so the article loaded and the base its
-   // media are routed against (fmt.routeContentUrl) are the same store's —
-   // re-reading activeStore() after the awaits judged one store's content
-   // against another's base.
-   const store = data.activeStore()
+   // `target` is an article id of the instance resident NOW (the landing's
+   // neighbour); the idle callback and the article load are both async, and an
+   // instance change can land across either. Ids are per instance (RDR-30): a
+   // re-import or a restored drr.db reuses them for other articles, so a
+   // prefetch that outlives its instance warms nothing. Every kept URL is routed
+   // against PACK_BASE, the root drr serves /assets/ from (RDR-18).
+   const inst = data.instance()
+   const live = (): boolean => my === currentPrefetch && data.instance() === inst
    const run = async () => {
-      if (my !== currentPrefetch) return
+      if (!live()) return
       try {
-         const art = await data.loadArticle(target, store)
-         if (my !== currentPrefetch) return
-         const media = extractPrefetchMedia(art.c, store.base)
+         const art = await data.loadArticle(target)
+         if (!live()) return
+         const media = extractPrefetchMedia(art.c, PACK_BASE)
          for (const url of media.images.slice(0, PREFETCH_IMAGES)) {
             const img = new Image()
             img.fetchPriority = "low"
@@ -97,8 +99,8 @@ export function schedulePrefetch(target: number) {
          // Best-effort; errors surface on user nav.
       }
    }
-   // WebKit has no requestIdleCallback — without the timeout fallback every
-   // iOS reader would stall at each data-pack boundary instead of prefetching.
+   // WebKit has no requestIdleCallback — without the timeout fallback no iOS
+   // reader would ever prefetch.
    if (typeof window.requestIdleCallback === "function") window.requestIdleCallback(run, { timeout: 500 })
    else setTimeout(run, 200)
 }

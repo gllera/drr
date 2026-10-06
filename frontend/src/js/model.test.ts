@@ -7,15 +7,16 @@ import { effect } from "./signals"
 
 // The ownership table (docs/superpowers/plans/2026-09-15-frontend-architecture-trio-index.md
 // §3, plus S14 and the print override): the ONLY module allowed to write each atom. A write from
-// anywhere else is a review finding, and this test is that review.
+// anywhere else is a review finding, and this test is that review. Owners are paths under
+// src/js, so admin/api.ts is not api.ts and player/state.ts is not state.ts.
 const OWNERS: Record<string, string> = {
    cursor: "nav.ts",
    landed: "nav.ts",
    laneTokens: "nav.ts",
    unreadOnly: "nav.ts",
    frontierEpoch: "nav.ts",
-   activeMid: "data.ts",
-   mountsRev: "data.ts",
+   activeMid: "data-static.ts",
+   mountsRev: "data-static.ts",
    seen: "seen.ts",
    saved: "saved.ts",
    savedToggle: "saved.ts",
@@ -35,7 +36,7 @@ const OWNERS: Record<string, string> = {
    instance: "state.ts",
    stateRev: "state.ts",
    readRev: "readstate.ts",
-   windowRev: "window.ts",
+   windowRev: "nav/window.ts",
    laneEpoch: "nav.ts",
    sessionExpired: "api.ts",
 }
@@ -112,11 +113,11 @@ describe("model", () => {
       const write = /\bmodel\.(\w+)\.(?:set|update)\(/g
       const offenders: string[] = []
       for (const file of sources(here)) {
-         const base = file.split(/[\\/]/).pop()!
+         const path = relative(here, file).split(/[\\/]/).join("/")
          for (const m of readFileSync(file, "utf8").matchAll(write)) {
             const owner = OWNERS[m[1]]
             if (owner === undefined) offenders.push(`${relative(here, file)}: unknown atom model.${m[1]}`)
-            else if (owner !== base) offenders.push(`${relative(here, file)} writes model.${m[1]} (owner: ${owner})`)
+            else if (owner !== path) offenders.push(`${relative(here, file)} writes model.${m[1]} (owner: ${owner})`)
          }
       }
       expect(offenders).toEqual([])

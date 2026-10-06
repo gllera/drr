@@ -9,6 +9,9 @@ let signals: typeof import("./signals")
 let effects: typeof import("./effects")
 
 const tick = () => new Promise((r) => setTimeout(r))
+// What readstate.ts does on every overlay change (a mark, an acknowledgement,
+// another tab's write): the read-state revision moves.
+const read = () => model.readRev.update((n) => n + 1)
 
 const PROBED = {
    article: { f: 1, a: 0, p: 0, t: "T", l: "", c: "" },
@@ -19,7 +22,7 @@ const PROBED = {
 
 function fakes() {
    return {
-      unreadTotal: vi.fn(async () => 3),
+      unreadTotal: vi.fn(() => 3),
       setListTitle: vi.fn(),
       applyUnreadTotal: vi.fn(),
       refreshSettingsStatus: vi.fn(),
@@ -49,53 +52,38 @@ beforeEach(async () => {
 })
 
 describe("titleAndBadge", () => {
-   it("tallies once on registration and applies the total", async () => {
+   it("tallies once on registration and applies the total", () => {
       const s = fakes()
       effects.registerEffects(s)
-      await tick()
       expect(s.unreadTotal).toHaveBeenCalledTimes(1)
       expect(s.applyUnreadTotal).toHaveBeenCalledWith(3)
    })
 
-   it("re-tallies when the seen map, the snapshot or the active store moves — not on a cursor move", async () => {
+   it("re-tallies when the read state, the counts or the instance moves — not on a cursor move or a snapshot", () => {
       const s = fakes()
       effects.registerEffects(s)
-      await tick()
       model.cursor.set({ chron: 4, feedId: 1 })
-      await tick()
+      model.snapshot.update((n) => n + 1) // a gen adoption bumps stateRev too; the snapshot alone counts nothing
       expect(s.unreadTotal).toHaveBeenCalledTimes(1)
-      model.seen.set({ "feed:1": 4 })
-      await tick()
+      read()
       expect(s.unreadTotal).toHaveBeenCalledTimes(2)
-      model.snapshot.update((n) => n + 1)
-      await tick()
+      model.stateRev.update((n) => n + 1)
       expect(s.unreadTotal).toHaveBeenCalledTimes(3)
-      model.activeMid.set("s7")
-      await tick()
+      model.instance.set("inst-2")
       expect(s.unreadTotal).toHaveBeenCalledTimes(4)
+      expect(s.applyUnreadTotal).toHaveBeenLastCalledWith(3)
    })
 
-   it("a burst writes only the newest tally (the old burst-collapse, by token)", async () => {
-      const lands: Array<(v: number) => void> = []
+   it("a tally that throws is reported, and the next change tallies again", () => {
       const s = fakes()
-      s.unreadTotal.mockImplementation(() => new Promise<number>((res) => lands.push(res)))
+      s.unreadTotal.mockImplementationOnce(() => {
+         throw new Error("blip")
+      })
       effects.registerEffects(s)
-      model.seen.set({ a: 1 })
-      model.seen.set({ a: 2 })
-      lands[2](30)
-      await tick()
-      lands[0](10)
-      lands[1](20)
-      await tick()
-      expect(s.applyUnreadTotal.mock.calls).toEqual([[30]])
-   })
-
-   it("a failed tally writes nothing", async () => {
-      const s = fakes()
-      s.unreadTotal.mockRejectedValue(new Error("blip"))
-      effects.registerEffects(s)
-      await tick()
+      expect(s.onPaintError).toHaveBeenCalledWith(new Error("blip"))
       expect(s.applyUnreadTotal).not.toHaveBeenCalled()
+      read()
+      expect(s.applyUnreadTotal).toHaveBeenCalledWith(3)
    })
 
    it("sets the list's title while the list holds focus, and again when what it names moves", () => {
@@ -113,19 +101,20 @@ describe("titleAndBadge", () => {
 })
 
 describe("pickerStatus", () => {
-   it("refills the settings footer when the sync status, the refresh error or the snapshot moves", () => {
+   it("refills the settings footer when the refresh error, the snapshot or the state moves", () => {
       const s = fakes()
       effects.registerEffects(s)
       s.refreshSettingsStatus.mockClear()
-      model.syncStatus.set({ on: true, okAt: 1, error: "" })
-      expect(s.refreshSettingsStatus).toHaveBeenCalledTimes(1)
-      model.syncStatus.set({ on: true, okAt: 1, error: "" }) // equal record: nothing to refill
-      expect(s.refreshSettingsStatus).toHaveBeenCalledTimes(1)
       model.refreshError.set("boom")
-      expect(s.refreshSettingsStatus).toHaveBeenCalledTimes(2)
+      expect(s.refreshSettingsStatus).toHaveBeenCalledTimes(1)
+      model.refreshError.set("boom") // equal value: nothing to refill
+      expect(s.refreshSettingsStatus).toHaveBeenCalledTimes(1)
       model.snapshot.update((n) => n + 1)
+      expect(s.refreshSettingsStatus).toHaveBeenCalledTimes(2)
+      model.stateRev.update((n) => n + 1) // fetched_at adopted in place
       expect(s.refreshSettingsStatus).toHaveBeenCalledTimes(3)
       model.cursor.set({ chron: 1, feedId: 1 })
+      read()
       expect(s.refreshSettingsStatus).toHaveBeenCalledTimes(3)
    })
 })
@@ -145,7 +134,7 @@ describe("readerChrome (D3)", () => {
       await tick()
       s.probeChrome.mockClear()
       s.applyChrome.mockClear()
-      model.seen.set({ "feed:1": 5 }) // a row swipe, a merge — no render
+      read() // a row swipe, another tab's mark — no render
       await tick()
       expect(s.probeChrome).toHaveBeenCalledTimes(1)
       expect(s.applyChrome).toHaveBeenCalledWith(PROBED, false)
@@ -159,7 +148,7 @@ describe("readerChrome (D3)", () => {
          model.split.set(true)
          model.readerPainted.set(true)
          model.cursor.set({ chron: 5, feedId: 1 })
-         model.seen.set({ "feed:1": 5 })
+         read()
       })
       fx.markChromePainted()
       model.rendering.set(false)
@@ -175,10 +164,10 @@ describe("readerChrome (D3)", () => {
          model.split.set(true)
          model.readerPainted.set(true)
          model.cursor.set({ chron: 5, feedId: 1 }) // resolve()'s commit…
-         model.seen.set({ "feed:1": 5 })
+         read()
          model.landed.update((n) => n + 1)
       })
-      model.seen.set({ "feed:1": 5, "feed:2": 9 }) // …a sync merge while showFeed awaits
+      read() // …another tab's mark while the landing awaits
       fx.markChromePainted() // reader.render painted the counts from BEFORE the merge
       model.rendering.set(false)
       await tick()
@@ -195,7 +184,7 @@ describe("readerChrome (D3)", () => {
          model.focus.set("reader")
          model.readerPainted.set(true)
          model.cursor.set({ chron: 5, feedId: 1 })
-         model.seen.set({ "feed:1": 5 })
+         read()
          model.landed.update((n) => n + 1)
       })
       fx.markChromePainted()
@@ -213,10 +202,10 @@ describe("readerChrome (D3)", () => {
       model.rendering.set(true) // guard(() => nav.goTo(7)) on the row the list selected
       signals.batch(() => {
          model.cursor.set({ chron: 7, feedId: 1 }) // unchanged
-         model.seen.set({ "feed:1": 7 }) // recordSeen
+         read() // the landing's own mark
          model.landed.update((n) => n + 1)
       })
-      model.seen.set({ "feed:1": 7, "feed:2": 9 }) // a sync merge while showFeed awaits
+      read() // another tab's mark while the landing awaits
       model.focus.set("reader")
       fx.markChromePainted() // painted the counts from before the merge
       model.rendering.set(false)
@@ -235,7 +224,7 @@ describe("readerChrome (D3)", () => {
       model.rendering.set(true) // the user taps the highlighted row
       signals.batch(() => {
          model.cursor.set({ chron: 7, feedId: 1 }) // unchanged
-         model.seen.set({ "feed:1": 7 })
+         read()
          model.landed.update((n) => n + 1)
       })
       model.focus.set("reader")
@@ -276,10 +265,10 @@ describe("readerChrome (D3)", () => {
       await tick()
       s.applyChrome.mockClear()
       s.probeChrome.mockRejectedValueOnce(new Error("offline"))
-      model.seen.set({ "feed:1": 5 })
+      read()
       await tick()
       expect(s.applyChrome).not.toHaveBeenCalled() // the previous probe's result is not re-applied
-      model.seen.set({ "feed:1": 6 })
+      read()
       await tick()
       expect(s.probeChrome).toHaveBeenCalledTimes(3)
       expect(s.applyChrome).toHaveBeenCalledTimes(1)
@@ -288,13 +277,13 @@ describe("readerChrome (D3)", () => {
    it("does not probe while the reader is not live", async () => {
       const s = fakes()
       effects.registerEffects(s)
-      model.seen.set({ "feed:1": 1 })
+      read()
       model.snapshot.update((n) => n + 1)
       await tick()
       expect(s.probeChrome).not.toHaveBeenCalled()
    })
 
-   it("pulses only when articles arrived, never for a frontier move", async () => {
+   it("pulses only when articles arrived, never for a mark", async () => {
       const s = fakes()
       effects.registerEffects(s)
       goLive()
@@ -306,9 +295,27 @@ describe("readerChrome (D3)", () => {
       })
       await tick()
       expect(s.applyChrome).toHaveBeenLastCalledWith(PROBED, true)
-      model.frontierEpoch.update((n) => n + 1)
+      read()
       await tick()
       expect(s.applyChrome).toHaveBeenLastCalledWith(PROBED, false)
+   })
+
+   it("re-probes on each read-API input: the counts, a page absorbed, an explicit entry, an instance", async () => {
+      const s = fakes()
+      effects.registerEffects(s)
+      goLive()
+      await tick()
+      s.probeChrome.mockClear()
+      for (const bump of [
+         () => model.stateRev.update((n) => n + 1),
+         () => model.windowRev.update((n) => n + 1),
+         () => model.laneEpoch.update((n) => n + 1),
+         () => model.instance.set("inst-2"),
+      ]) {
+         bump()
+         await tick()
+      }
+      expect(s.probeChrome).toHaveBeenCalledTimes(4)
    })
 
    it("a layout move that leaves the chrome inputs alone starts no probe", async () => {
@@ -362,15 +369,16 @@ describe("saveButton", () => {
 })
 
 describe("feedLabel", () => {
-   it("repaints the readout when the lane, the store or the mount table moves", () => {
+   it("repaints the readout when the lane, the instance or the snapshot moves", () => {
       const s = fakes()
       effects.registerEffects(s)
       expect(s.paintFeedLabel).toHaveBeenCalledTimes(1)
       model.laneTokens.set(["news"])
-      model.activeMid.set("s7")
-      model.mountsRev.update((n) => n + 1)
+      model.instance.set("inst-2")
+      model.snapshot.update((n) => n + 1) // a feed renamed by a refresh
       expect(s.paintFeedLabel).toHaveBeenCalledTimes(4)
       model.cursor.set({ chron: 9, feedId: 2 })
+      read()
       expect(s.paintFeedLabel).toHaveBeenCalledTimes(4)
    })
 })
@@ -412,14 +420,14 @@ describe("restingPane (D4)", () => {
       expect(s.restingState).toHaveBeenCalledTimes(1)
    })
 
-   it("repaints when the seen map or the saved set moves — its pill and copy count them", async () => {
+   it("repaints when the read state or the saved set moves — its pill and copy count them", async () => {
       const s = fakes()
       s.restingState.mockResolvedValue(PANEL)
       effects.registerEffects(s)
       splitList()
       await tick()
       s.restingState.mockClear()
-      model.seen.set({ "feed:1": 4 }) // a row swipe, a sync merge
+      read() // a row swipe, another tab's mark
       await tick()
       expect(s.restingState).toHaveBeenCalledTimes(1)
       model.saved.set([3]) // a row ★
@@ -485,8 +493,19 @@ describe("listSurface", () => {
       model.unreadOnly.set(true)
       expect(s.reconcileList).toHaveBeenLastCalledWith(true) // focus list → mounted
       model.focus.set("reader") // single-surface reader: the list is not mounted
-      model.frontierEpoch.update((n) => n + 1)
+      model.laneEpoch.update((n) => n + 1)
       expect(s.reconcileList).toHaveBeenLastCalledWith(false)
+   })
+
+   it("an instance change rebuilds the list; a mark does not (the frozen view keeps its rows, D32)", () => {
+      const s = fakes()
+      effects.registerEffects(s)
+      s.reconcileList.mockClear()
+      read()
+      model.stateRev.update((n) => n + 1)
+      expect(s.reconcileList).not.toHaveBeenCalled()
+      model.instance.set("inst-2")
+      expect(s.reconcileList).toHaveBeenCalledTimes(1)
    })
 
    it("waits out a command, then runs once over the state it left (S16)", () => {
@@ -524,16 +543,18 @@ describe("listRows", () => {
          model.cursor.set({ chron: 1, feedId: 1 })
       })
 
-   it("re-derives the rows of a mounted list when seen or saved moves", () => {
+   it("re-derives the rows of a mounted list when the read state, the counts, the saved set or a page moves", () => {
       const s = fakes()
       effects.registerEffects(s)
       s.refreshListRows.mockClear()
-      model.seen.set({ "feed:1": 2 })
+      read()
+      model.stateRev.update((n) => n + 1)
       model.saved.set([4])
-      expect(s.refreshListRows).toHaveBeenCalledTimes(2)
+      model.windowRev.update((n) => n + 1)
+      expect(s.refreshListRows).toHaveBeenCalledTimes(4)
       model.focus.set("reader") // hidden behind the single-surface reader
-      model.seen.set({ "feed:1": 3 })
-      expect(s.refreshListRows).toHaveBeenCalledTimes(2)
+      read()
+      expect(s.refreshListRows).toHaveBeenCalledTimes(4)
    })
 
    it("brings the split pane's cursor row along after a reader-side step, once", () => {
@@ -544,7 +565,7 @@ describe("listRows", () => {
       s.refreshListRows.mockClear()
       model.rendering.set(true)
       model.cursor.set({ chron: 2, feedId: 1 })
-      model.seen.set({ "feed:1": 2 })
+      read()
       model.rendering.set(false)
       expect(s.followListCursor).toHaveBeenCalledTimes(1)
       expect(s.refreshListRows).not.toHaveBeenCalled()
@@ -631,14 +652,17 @@ describe("pickerRows", () => {
    it("repaints an OPEN picker when anything its rows count moves", () => {
       const s = fakes()
       effects.registerEffects(s)
-      model.seen.set({ "feed:1": 1 })
+      read()
       expect(s.renderPicker).not.toHaveBeenCalled() // closed
       s.pickerOpen.mockReturnValue(true)
       model.unreadOnly.set(true)
-      model.mountsRev.update((n) => n + 1)
-      expect(s.renderPicker).toHaveBeenCalledTimes(2)
+      read()
+      model.stateRev.update((n) => n + 1)
+      model.instance.set("inst-2")
+      expect(s.renderPicker).toHaveBeenCalledTimes(4)
       model.cursor.set({ chron: 3, feedId: 1 })
-      expect(s.renderPicker).toHaveBeenCalledTimes(2)
+      model.windowRev.update((n) => n + 1)
+      expect(s.renderPicker).toHaveBeenCalledTimes(4)
    })
 })
 
@@ -660,20 +684,21 @@ describe("one landing, one run each", () => {
       await tick()
       for (const fake of Object.values(s)) fake.mockClear()
 
-      // What nav.resolve + guard() do for one landing (D3).
+      // What nav.resolve + guard() do for one reading landing (D3): the cursor
+      // and the landing's own mark, in one batch.
       model.rendering.set(true)
       signals.batch(() => {
          model.cursor.set({ chron: 2, feedId: 1 })
-         model.seen.set({ "feed:1": 2 })
+         read()
       })
       fx.markChromePainted()
       model.rendering.set(false)
       await tick()
 
-      expect(s.unreadTotal).toHaveBeenCalledTimes(1) // seen moved
+      expect(s.unreadTotal).toHaveBeenCalledTimes(1) // the read state moved
       expect(s.paintSaveButton).toHaveBeenCalledTimes(1) // cursor moved
       expect(s.followListCursor).toHaveBeenCalledTimes(1) // split + live + moved
-      expect(s.renderPicker).toHaveBeenCalledTimes(1) // seen moved, picker open
+      expect(s.renderPicker).toHaveBeenCalledTimes(1) // the read state moved, picker open
       expect(s.probeChrome).not.toHaveBeenCalled() // render painted it
       expect(s.applyChrome).not.toHaveBeenCalled()
       expect(s.refreshListRows).not.toHaveBeenCalled()
@@ -711,12 +736,12 @@ describe("a surface that throws", () => {
          model.cursor.set({ chron: 5, feedId: 1 })
       })
    const cases: Array<{ surface: keyof Fakes; drive: (s: Fakes) => void }> = [
-      { surface: "applyUnreadTotal", drive: () => model.seen.set({ "feed:1": 1 }) },
+      { surface: "applyUnreadTotal", drive: read },
       { surface: "setListTitle", drive: () => model.laneTokens.set(["news"]) },
       { surface: "refreshSettingsStatus", drive: () => model.refreshError.set("boom") },
       { surface: "applyChrome", drive: live },
       { surface: "paintSaveButton", drive: () => model.saved.set([3]) },
-      { surface: "paintFeedLabel", drive: () => model.activeMid.set("s7") },
+      { surface: "paintFeedLabel", drive: () => model.instance.set("inst-2") },
       {
          surface: "renderResting",
          drive: (s) => {
@@ -737,7 +762,7 @@ describe("a surface that throws", () => {
             model.rendering.set(false)
          },
       },
-      { surface: "refreshListRows", drive: () => model.seen.set({ "feed:1": 2 }) },
+      { surface: "refreshListRows", drive: read },
       { surface: "listGrown", drive: () => model.snapshot.update((n) => n + 1) },
       {
          surface: "renderPicker",

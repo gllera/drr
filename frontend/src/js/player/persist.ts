@@ -3,9 +3,10 @@
 // in a src the browser will fetch). Which episode to claim from it is the
 // engine's business (engine.ts restorePersisted); this module only speaks the
 // shape.
+import { PACK_BASE } from "../base"
 import * as data from "../data"
 import { routeContentUrl } from "../fmt"
-import { playerStateKey } from "../keys"
+import { HOME_MID, playerStateKey } from "../keys"
 import { lsJson, lsSet } from "../storage"
 import { arrayEqual, diffed } from "../signals"
 import { active, cursor, entryKey, mediaKind, QUEUE_MAX, queue, RATES, ratePref, type QueueEntry } from "./state"
@@ -14,10 +15,14 @@ import { active, cursor, entryKey, mediaKind, QUEUE_MAX, queue, RATES, ratePref,
 // can render at boot with ZERO pack fetches, preserving the reader's O(1) boot.
 // A blob may be active-only (pre-playlist builds wrote just that), active+queue,
 // or queue-only (`{queue}` with no src field at all) — restore treats the two
-// halves independently. Queue entries drop `mid`: it is implicit in the storage
-// key, which is per-mount exactly because chron is only unique within a mount.
+// halves independently. drr has one store and so one key — the home spelling,
+// `srr-player` (step 5j collapses keys.ts's builder into a constant) — and the
+// blob names the instance (`i`) its entries belong to, since an id is only
+// unique within one (RDR-30). Its entries drop `mid`: `i` is theirs.
+const PLAYER_KEY = playerStateKey(HOME_MID)
 type SavedEntry = Omit<QueueEntry, "mid">
 interface Persisted extends SavedEntry {
+   i: string
    time: number
    rate: number
    queue?: SavedEntry[]
@@ -33,11 +38,15 @@ let lastSave = 0
 
 export function save(): void {
    const a = active()
-   // The key follows the active episode's store, falling back to the mounted
-   // store for a queue with nothing playing. Entries of another mount stay
-   // in-memory only — a documented non-goal, not an accident.
-   const mid = a?.mid ?? data.activeStore().mid
-   const mine = queue().filter((e) => e.mid === mid)
+   // The blob records the RESIDENT instance (RDR-30): its entries are the ones
+   // whose ids name articles here. An episode or an entry of another instance
+   // — one an instance change left in the bar — stays in-memory only, never the
+   // blob's head: a reload would restore the resident queue, and the title
+   // button drops the foreign rest. Before boot has installed a state there is
+   // no instance to record, so nothing is written.
+   const inst = data.instance()
+   if (inst === "") return
+   const mine = queue().filter((e) => e.mid === inst)
    const qlist = mine.map((e) => ({
       chron: e.chron,
       index: e.index,
@@ -47,8 +56,8 @@ export function save(): void {
       feedId: e.feedId,
    }))
    const c = mine.findIndex((e) => entryKey(e) === cursor())
-   let head: Omit<Persisted, "queue"> | null = null
-   if (a) {
+   let head: Omit<Persisted, "queue" | "i"> | null = null
+   if (a && a.mid === inst) {
       const m = a.media
       head = {
          chron: a.chron,
@@ -64,14 +73,15 @@ export function save(): void {
       // what makes the entry restorable at all.
       if (!head.src || head.time <= 0) head = null
    }
-   if (!head && !qlist.length) return clearSaved(mid)
+   if (!head && !qlist.length) return clearSaved()
    const state = {
+      i: inst,
       ...(head ?? {}),
       ...(qlist.length ? { queue: qlist } : {}),
       ...(!head && c >= 0 ? { c } : {}),
    }
    // A full or blocked localStorage must never break playback — lsSet swallows.
-   lsSet(playerStateKey(mid), JSON.stringify(state))
+   lsSet(PLAYER_KEY, JSON.stringify(state))
    lastSave = Date.now()
 }
 
@@ -110,15 +120,15 @@ export function watchPersist(): () => void {
    )
 }
 
-export function clearSaved(mid: string): void {
-   lsSet(playerStateKey(mid), null)
+export function clearSaved(): void {
+   lsSet(PLAYER_KEY, null)
 }
 
 // The persisted `src` comes back from localStorage, which makes it UNTRUSTED
 // input on a path that ends in an assignment the browser will fetch. It gets the
 // same treatment article content gets in fmt.ts, by the same function
-// (routeContentUrl): an http(s) src on the page's or the store's server must be
-// exactly base + an asset key — which is also what save() persists from a
+// (routeContentUrl): an http(s) src on the page's server — drr's one store —
+// must be exactly base + an asset key — which is also what save() persists from a
 // rendered element — a third-party one is whatever the feed carried, the same
 // trust level as any <audio src> the sanitizer already lets through, and
 // nothing else plays (no javascript:/data:/vbscript:/file:, no other scheme).
@@ -132,9 +142,11 @@ export function safeSrc(raw: string, base: URL): string | null {
    return r.kind === "asset" || r.kind === "external" ? r.href : null
 }
 
-// The restorable halves of a store's blob, every field validated. `head` is the
-// interrupted episode (null when there is none worth offering back); `queue` is
-// the entries that survived validation, capped.
+// The restorable halves of the blob, every field validated against PACK_BASE.
+// `head` is the interrupted episode (null when there is none worth offering
+// back); `queue` is the entries that survived validation, capped. A blob written
+// under another instance than `instance` restores nothing — both halves come
+// back empty, and restore clears it (RDR-30).
 export interface SavedState {
    queue: QueueEntry[] | null
    // The READY cursor's index into `queue` (only meaningful without a head).
@@ -142,16 +154,17 @@ export interface SavedState {
    head: (SavedEntry & { time: number; rate: number | null }) | null
 }
 
-export function readSaved(store: { mid: string; base: URL }): SavedState | null {
-   const saved = lsJson(playerStateKey(store.mid)) as Persisted | undefined
+export function readSaved(instance: string): SavedState | null {
+   const saved = lsJson(PLAYER_KEY) as Persisted | undefined
    if (!saved || typeof saved !== "object") return null
+   if (saved.i !== instance) return { queue: null, head: null, cursor: null }
    const q = Array.isArray(saved.queue)
       ? saved.queue
            .filter(
               (e) =>
                  !!e &&
                  typeof e.src === "string" &&
-                 safeSrc(e.src, store.base) !== null &&
+                 safeSrc(e.src, PACK_BASE) !== null &&
                  typeof e.chron === "number" &&
                  e.chron >= 0 &&
                  typeof e.index === "number" &&
@@ -160,7 +173,7 @@ export function readSaved(store: { mid: string; base: URL }): SavedState | null 
            )
            .slice(0, QUEUE_MAX)
            .map((e) => ({
-              mid: store.mid,
+              mid: instance,
               chron: e.chron,
               index: e.index,
               src: e.src,
@@ -169,7 +182,7 @@ export function readSaved(store: { mid: string; base: URL }): SavedState | null 
               feedId: typeof e.feedId === "number" ? e.feedId : 0,
            }))
       : null
-   const src = typeof saved.src === "string" ? safeSrc(saved.src, store.base) : null
+   const src = typeof saved.src === "string" ? safeSrc(saved.src, PACK_BASE) : null
    const head =
       src && saved.chron >= 0 && saved.time > 0
          ? {

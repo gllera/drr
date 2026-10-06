@@ -35,7 +35,7 @@ async function mountInit() {
       return gz ? new Response(gz, { status: 200 }) : new Response("not found", { status: 404 })
    }) as unknown as typeof fetch
    vi.resetModules()
-   const data = await import("./data")
+   const data = await import("./data-static")
    await data.init()
    return data
 }
@@ -186,7 +186,7 @@ describe("a peer still booting", () => {
             new Response(new TextEncoder().encode(text)).body!.pipeThrough(new CompressionStream("gzip")),
          ).arrayBuffer(),
       )
-   const peerRecord = async (data: typeof import("./data")) => {
+   const peerRecord = async (data: typeof import("./data-static")) => {
       const { mountId, normalizeStoreUrl } = await import("./mounts")
       const url = normalizeStoreUrl(new URL("peer/", data.activeStore().base).href)!
       const rec = {

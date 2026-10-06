@@ -13,8 +13,8 @@
 // impossible), so the Go/TS folding parity (search.ts's fold) is a recall optimization,
 // not a correctness gate, except for the query side which only ever folds in TS.
 import { cachedPromise, lazySlot, makeLRU, type LRU } from "./cache"
-import * as data from "./data"
-import { activeStore, type Store } from "./data"
+import * as data from "./data-static"
+import { activeStore, type Store } from "./data-static"
 import { META_PACK_SIZE, SEARCH_BLOOM_BYTES, SEARCH_BLOOM_K, SEARCH_GRAM, type IMetaWire } from "./format.legacy"
 import { keyAt } from "./names"
 import { fold, queryWords } from "./search"

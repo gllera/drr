@@ -1,5 +1,5 @@
-// Shared read-only access to the SRR YAML config for the Parcel dev tooling
-// (resolve-cdn-url.js, resolve-store.js). Mirrors the backend's config source
+// Read-only access to the drr YAML config for the Parcel build tooling
+// (resolve-cdn-url.js). Mirrors the backend's config source
 // precedence (backend/main.go readConfig): $DRR_CONFIG_INLINE (raw YAML
 // content) → $DRR_CONFIG (file path) → $XDG_CONFIG_HOME/drr/drr.yaml. Returns
 // "" when no source is readable, so callers fall back to their own defaults.

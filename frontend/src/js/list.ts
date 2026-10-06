@@ -1,75 +1,69 @@
-import { POOL_LIMIT, runPool } from "./cache"
 import * as data from "./data"
 import { el, emptyStateEl } from "./empty-state"
 import { timeAgo, stampSrc, dayLabelCtx, dayLabelWith, countBadge, type DayLabelCtx } from "./fmt"
+import type { ICardWire } from "./format.gen"
 import { ROW_SWIPE_TRIGGER, setPullRefresh, setRowSwipe } from "./gestures"
 import { prefersReducedMotion, restartAnimation } from "./motion"
 import * as nav from "./nav"
+import type { LaneView } from "./nav/window"
 import * as model from "./model"
 // Named, NOT `import * as refresh`: this module exports its own refresh(), and a
 // namespace binding of that name is shadowed by the local function declaration —
 // silently, since the collision only shows up when the callback below runs.
 import { refreshNow } from "./refresh"
 // The fold-aware term matcher (RDR8). Taken from ./search rather than
-// reimplemented here for the same reason the hit set is: a highlight computed on
-// anything but search.ts's own fold would disagree with the hit that put the row
-// on screen. search.ts stays DOM-free — it hands back raw-string ranges and the
-// element building lives below.
+// reimplemented here: a highlight computed on anything but search.ts's own fold
+// would disagree with the match that put the row on screen (spec §4.3: the
+// index, the query and the highlighting share one folding). search.ts stays
+// DOM-free — it hands back raw-string ranges and the element building lives
+// below.
 import { matchSpans } from "./search"
 import { untracked } from "./signals"
 import { windowScroller, type Scroller } from "./scroller"
 import { isSplit } from "./split"
-// The two frontier-write primitives, taken from ./seen rather than through nav's
-// facade — the one place in the reader that does so, and deliberately:
-// nav.markAllRead/markUnreadFrom bake in the ACTIVE FILTER's scope (that is what
-// nav owns), while a row gesture's scope is one feed and one chron. The
-// FrontierScope argument is exactly the seam ENG3 created for a caller that
-// knows its own scope, so the row swipe passes its own instead of adding a
-// second frontier-write path. Everything else — the tallies, the seen map, the
-// undo machinery — still comes through nav.
-import { feedKey, markUnreadFrom as lowerFeedFrom, recordSeen as raiseFeedTo } from "./seen"
 
-// The device state as the model holds it: seen.ts/saved.ts publish every write
-// — this tab's and, through their storage listeners, every other tab's — so a
-// row pass never re-parses localStorage. Untracked: list code runs inside
-// effect surfaces.
-function seenNow(): Record<string, number> {
-   return untracked(() => model.seen()) as Record<string, number>
-}
+// The ★ Saved set as the model holds it (saved.ts publishes state.saved with the
+// outbox's pending saved ops replayed over it, another tab's included), so a row
+// pass never re-derives it. Untracked: list code runs inside effect surfaces.
 function savedNow(): Set<number> {
    return new Set(untracked(() => model.saved()))
 }
 
 // The list surface — the app's home: a scannable feed of headlines under the
-// current filter, newest-first, source-keyed with read/unread weighting. Tapping a row
-// opens the reader (app wires that via setup's `open`). The list owns no nav
-// state of its own — it walks nav.feedLeft/feedRight over the active filter (the
-// same neighbor seam the reader steps through, just unbounded in both
-// directions) and reads the seen map for dots, so the filter/unseen-only/saved/
-// search semantics are identical to the reader's.
+// current lane, source-keyed with read/unread weighting. Tapping a row opens the
+// reader (app wires that via setup's `open`). The list owns no lane state of its
+// own: every row is a card of the lane window nav opened for the view (spec
+// §5.2, "The lane window"; step-5 design §6) — the window the reader steps
+// through too — so the lane, Show-read, ★ Saved and search semantics are the
+// reader's by construction. A row's read weight is the window's effective flag:
+// the card's own, unless the client knows better (a queued or acknowledged
+// mark, design §5.1).
 //
-// Bidirectional infinite window, anchored at the filter's reading position. On
-// open the list anchors at nav.listAnchor() — the article the reader last sat on
-// when it still matches the filter, else a tag/feed's remembered resume
-// position, else (a tag/feed with no navigation information) its OLDEST
-// article, else ★ Saved's OLDEST saved article (the read-later queue is consumed
-// front-to-back), else the newest match ([ALL]/search). The anchored article is
-// CENTERED in the viewport and highlighted (.srr-row-current) on every arrival —
-// reader return, filter switch, boot — so you land back on it with context above
-// and below; returning from the reader commits that scroll immediately (warm
-// pack), a cold build lands it once after layout settles. NEWER ("next")
-// articles load ABOVE the anchor (scroll up) and older ones below (scroll
-// down), both paged lazily off IntersectionObserver sentinels.
+// Bidirectional infinite list, anchored where the view lands. On open the list
+// anchors at nav.listAnchor() — the article the reader sits on when the view
+// holds it, else the view's landing: an ordered lane's oldest unread card, else
+// its newest; ★ Saved's earliest unread save, else its earliest save; a search's
+// best match (spec §5.2; design §6.4). The anchored article is CENTERED in the
+// viewport and highlighted (.srr-row-current) on every arrival — reader return,
+// lane switch, boot — so you land back on it with context above and below;
+// returning from the reader commits that scroll immediately, a cold build lands
+// it once after layout settles. A seed at the very top of its lane has nothing
+// above it to center against and opens at the top instead. Display order is the
+// window's, top → bottom: an ordered lane and ★ Saved put the newest card / the
+// last save on top, a search its best match. Both directions page lazily off
+// IntersectionObserver sentinels.
 //
 // The rendered rows ARE a persisted, expandable navigation list: returning from
 // the reader to an article that's already a rendered row (the common case — you
 // stepped a few within the loaded window) re-anchors by scrolling to it with NO
-// feed walk, NO fetch and NO rebuild (see show()). Only a filter change or an
-// article outside the window triggers a bounded rebuild (≤ 2 batches).
+// request and NO rebuild (see show()). Only a lane change or an article outside
+// the rendered rows triggers a rebuild, and that rebuild paints from the cards
+// the window already holds.
 
-// Rows fetched per batch in either direction. One batch spans roughly one
-// meta shard (5,000-card shards held in the LRU, falling back to data/ when
-// meta lags), so this is a paint-budget knob, not a fetch-count one.
+// Rows painted per batch in either direction (spec §5.3: cards arrive in pages
+// of 100 and are painted 30 at a time). A paint-budget knob: a batch is drawn
+// from the window's resident cards, and a page is requested only when the
+// painted rows reach the edge of what the window holds.
 const BATCH = 30
 
 // Start fetching the next batch this far beyond the fold (a scroll runway so
@@ -92,12 +86,12 @@ let container: HTMLElement
 let rowsEl: HTMLElement | null = null
 let topSentinel: HTMLElement
 let bottomSentinel: HTMLElement
-let onOpen: (chron: number) => void = () => {}
+let onOpen: (id: number) => void = () => {}
 // Called after every programmatic scroll the list performs (anchor positioning,
 // prepend compensation) so the gesture layer can resync its toolbar-hide
 // baseline — otherwise the jump reads as a downward scroll and hides the toolbar.
 let notifyScroll: () => void = () => {}
-// Surfaces a scroll-paging failure (a meta pack 404/network drop during fetchOlder/
+// Surfaces a scroll-paging failure (a page request that failed during fetchOlder/
 // fetchNewer). The initial render reports errors through its awaited show() chain;
 // the incremental paging fired off the IntersectionObserver has no such caller, so
 // without this its rejection would be an unhandled promise — the list would just
@@ -123,79 +117,70 @@ export function setCursorOwner(fn: () => boolean): void {
 }
 
 // Freshness token: a new render() reassigns it so any in-flight load (or pending
-// observer callback) from the prior filter bails before touching the DOM — the
+// observer callback) from the prior lane bails before touching the DOM — the
 // same discipline as dropdown's fill tokens and nav's prefetch.
 let tok: object = {}
-let newest = -1 // chronIdx of the newest (topmost) row rendered (-1 = none yet)
-let oldest = -1 // chronIdx of the oldest (bottommost) row rendered (-1 = none yet)
-let exhaustedTop = false // walked off the newest end (no newer matches above)
-let exhaustedBottom = false // walked off the oldest end of the (filtered) feed
+// The view the current build's rows came from (nav.view() when render() seeded
+// it). Every row, every page and every flag of this build is read from it, never
+// from whatever view nav holds by the time a page lands.
+let lv: LaneView | null = null
+let newest = -1 // id of the topmost row rendered (-1 = none yet)
+let oldest = -1 // id of the bottommost row rendered (-1 = none yet)
+let exhaustedTop = false // the window says nothing lies above the top row
+let exhaustedBottom = false // the window says nothing lies below the bottom row
 let loadingTop = false // a newer-load is in flight (re-entry guard for fetchNewer)
 let loadingBottom = false // an older-load is in flight (re-entry guard for fetchOlder)
 let pumping = false // a downward viewport-fill loop is running (re-entry guard for pump)
 let growing = false // an onStoreGrown reopen/rebuild is in flight (re-entry guard)
 let builtKey: string | null = null // membershipKey() the current DOM was built for
-let builtFor = -1 // the cursor chron the current (or in-flight) build anchored on
+let builtFor = -1 // the cursor id the current (or in-flight) build anchored on
 let observer: IntersectionObserver | null = null
 // Set by a genuine user scroll gesture (wheel/touch/key) during a render, so the
 // post-fill anchor re-assert never yanks the page out from under the reader.
 // Programmatic scrolls (sc.to) don't fire these, so they don't trip it.
 let userScrolled = false
 
-// ── "N new" arrivals pill ────────────────────────────────────────────────────
-// A store refresh prepends fresh rows ABOVE the fold and compensates the scroll
-// so nothing you are looking at moves (fetchNewer, the no-jank contract). The
-// price of that silence is that the arrivals are undiscoverable — you have to
-// scroll up on a hunch. The pill is the missing SIGNAL and nothing more:
+// ── "N new" arrivals pill (RDR-07) ───────────────────────────────────────────
+// The unread lane members ABOVE THE VIEWPORT (step-5 design §6.5): the unread
+// cards resident above the first visible row, in that row's range, plus that
+// range's newer_unread — the unread members past the top of what the window
+// holds — less this reader's own marks above it since that count was fetched.
+// The window computes it (LaneView.arrivals, 0 for a set lane); the list only
+// asks, from the row at the top of the viewport. So it keeps both halves of the
+// signal: arrivals a gen adoption paged in silently above the fold (fetchNewer's
+// compensation keeps them out of sight), and the unloaded rest newer_unread
+// adds — the half srr's pill could not count.
 //
 //  - it is an OVERLAY (position:fixed, styles.css) — it takes no layout, so the
-//    scroll-pinning contract it advertises stays exactly intact;
-//  - it COUNTS NOTHING of its own: it consumes the batch sizes the prepend
-//    already produced (article counting lives in nav.tallyWith, not here);
-//  - it does not persist — a rebuild, a filter change or reaching the top
-//    organically all drop it.
-//
-// Known gap, deliberate: onStoreGrown only reopens a top that was EXHAUSTED, so
-// arrivals landing while the loaded window's top edge is already open (paged
-// away from the newest end) are not signalled — there is no cheap count for
-// them, and the pill must never invent one.
-const PILL_TOP_EPS = 4 // px from the document top that still counts as "at the top"
-let newAbove = 0 // rows a store-grown prepend put above the fold, still unseen
+//    scroll-pinning contract stays exactly intact;
+//  - it is recomputed, never accumulated: after a scroll (once per frame), a
+//    build that has landed, and every refresh() (the listRows effect: a mark, a
+//    page nav absorbed, an adopted state). A rebuild or a lane change drops it,
+//    and a count of 0 hides it.
 let pillEl: HTMLElement | null = null
-let pillOnScroll: (() => void) | null = null
-// Open between a store-grown top reopen and the moment that reopened runway is
-// drained (exhaustedTop again). Only prepends inside that window are FRESH
-// ARRIVALS: the same fetchNewer path serves ordinary upward paging, where the
-// rows are ones the user is deliberately scrolling toward and a pill is noise.
-let grownRunway = false
-// Injected by setup(); see the offerFrontierUndo parameter.
-let offerUndo: (() => Promise<void>) | null = null
+let pillCount = 0 // the count the pill shows (0: no pill)
+// The pending viewport scan's frame (scheduleScan): at most one per frame.
+let scanFrame = 0
 
 export function setup(
    el: HTMLElement,
-   open: (chron: number) => void,
+   open: (id: number) => void,
    onScroll?: () => void,
    onPageError?: (e: unknown) => void,
-   // The seen-frontier undo offer (menus.offerFrontierUndo), injected rather than
-   // imported: it lives behind app.ts's snackbar deps, and importing menus here
-   // would close a list↔menus cycle. Absent = no announcement, only the slot
-   // marked (see markRowRead).
-   offerFrontierUndo?: () => Promise<void>,
 ): void {
    container = el
    onOpen = open
    notifyScroll = onScroll ?? (() => {})
    onError = onPageError ?? (() => {})
-   offerUndo = offerFrontierUndo ?? null
    container.addEventListener("click", (e) => {
       const target = e.target as HTMLElement
       const a = target.closest("a.srr-row") as HTMLElement | null
       if (!a) return
-      // The row is a real <a href="#chron"> for keyboard/semantics, but
+      // The row is a real <a href="#id"> for keyboard/semantics, but
       // <base target="_blank"> would open it in a new tab — intercept and
       // route in-SPA instead (covers a star tap too: the star lives inside <a>).
       e.preventDefault()
-      const chron = Number(a.dataset.chron)
+      const id = Number(a.dataset.chron)
       // A committed row swipe (RDR14) has already acted on this row; the
       // finger-lift's click must not ALSO open the reader. Engines differ on
       // whether a canceled touchmove sequence still synthesizes the click, so
@@ -210,7 +195,7 @@ export function setup(
          toggleRowSave(a)
          return
       }
-      onOpen(chron)
+      onOpen(id)
    })
    // A genuine scroll gesture during a progressive render disables the post-fill
    // anchor re-assert (the user's position wins). A programmatic sc.to
@@ -218,8 +203,12 @@ export function setup(
    const markScrolled = () => {
       userScrolled = true
    }
-   container.ownerDocument.addEventListener("wheel", markScrolled, { passive: true })
-   container.ownerDocument.addEventListener("touchstart", markScrolled, { passive: true })
+   container.ownerDocument.addEventListener("wheel", markScrolled, {
+      passive: true,
+   })
+   container.ownerDocument.addEventListener("touchstart", markScrolled, {
+      passive: true,
+   })
    container.ownerDocument.addEventListener("keydown", markScrolled)
    // A new touch means the previous gesture's synthesized click can no longer
    // arrive, so the swipe's click guard has done its job (or was never needed —
@@ -251,28 +240,58 @@ export function setup(
       move: paintRowSwipe,
       end: endRowSwipe,
    })
+   // The viewport scan follows every scroll — the window's below the breakpoint,
+   // this container's in split. Registered once (the same listener is never
+   // added twice); a scan with no rows or no view does nothing.
+   window.addEventListener("scroll", scheduleScan, { passive: true })
+   container.addEventListener("scroll", scheduleScan, { passive: true })
 }
 
-// Count `n` freshly prepended rows toward the arrivals pill and (re)paint it.
-// A peek lane's rows are an explicit set the user curates (saved articles,
-// search hits), so an "N new" pill has no meaning there — stand down for any
-// peek lane, not just search (and search's pinned bar owns the strip of
-// viewport the pill would sit in anyway).
-function noteNewAbove(n: number): void {
-   if (n <= 0 || nav.lanePeek()) return
-   newAbove += n
-   paintNewPill()
+// The viewport scan: ask the view what lies above the first visible row, and
+// report that row as shown — "the newest card shown", mark-all-read's upto, is
+// the top visible row, never a card only paged in above the fold (RDR-32; the
+// window keeps the highest id it was told, so one wrong report outlives every
+// right one). Two states show rows the reader is not looking at, and report
+// nothing: a hidden list (the reader over it), and an anchored build that has
+// not landed — land-once holds at the top of the list, with up to a batch of
+// rows above the landing on screen, until its settle commits (the commit
+// scans). The window's own view, never nav's: nav may hold the next lane's by
+// now (plan 5g, 5g-i).
+function scanViewport(): void {
+   scanFrame = 0
+   if (!rowsEl || lv === null || container.hidden || container.classList.contains(ANCHORING_CLASS)) return
+   const row = firstVisibleRow()
+   if (row === null) return
+   const id = Number(row.dataset.chron)
+   lv.noteShown(id)
+   paintNewPill(lv.arrivals(id))
 }
 
-function paintNewPill(): void {
+// One scan per frame however many scrolls, pages and refreshes ask for it. With
+// no requestAnimationFrame (an environment without one) it runs at once.
+function scheduleScan(): void {
+   if (typeof requestAnimationFrame !== "function") return scanViewport()
+   if (!scanFrame) scanFrame = requestAnimationFrame(scanViewport)
+}
+
+// Show `n` (the arrivals above the first visible row) on the pill, or hide it.
+// The scan runs on every scrolled frame: a count that did not change leaves the
+// pill exactly as it is.
+function paintNewPill(n: number): void {
+   if (n <= 0) {
+      resetNewPill()
+      return
+   }
+   if (n === pillCount && pillEl !== null) return
+   pillCount = n
    if (!pillEl) {
       const b = document.createElement("button")
       b.type = "button"
       b.className = "srr-new-pill"
-      // It reports something that already happened off-screen — which is what a
-      // polite live region is for. It is still a real <button> (keyboard
-      // reachable, labelled), not decoration.
-      b.setAttribute("aria-live", "polite")
+      // A real <button> (keyboard reachable, labelled), not decoration — and no
+      // live region: its count follows the scroll position now (RDR-07), so a
+      // polite region would speak on every scrolled frame. Its label is always
+      // current (plan 5g, PROPOSED 5g-o).
       const arrow = el("span", "srr-new-pill-arrow")
       arrow.setAttribute("aria-hidden", "true")
       arrow.textContent = "↑"
@@ -283,25 +302,20 @@ function paintNewPill(): void {
       // so DOM order matches where it paints (it is fixed, so this costs the
       // rows no layout either way).
       container.insertBefore(b, container.firstChild)
-      pillOnScroll = () => {
-         // Reaching the top by hand IS the dismissal — the arrivals are on
-         // screen, so the signal has done its job.
-         if (sc.y() <= PILL_TOP_EPS) resetNewPill()
-      }
-      window.addEventListener("scroll", pillOnScroll, { passive: true })
-      container.addEventListener("scroll", pillOnScroll, { passive: true })
    }
-   const badge = countBadge(newAbove)
+   const badge = countBadge(n)
    pillEl.querySelector(".srr-new-pill-label")!.textContent = `${badge} new`
-   const name = `${badge} new ${newAbove === 1 ? "article" : "articles"} — jump to the top of the list`
+   const name = `${badge} new ${n === 1 ? "article" : "articles"} — jump to the top of the list`
    pillEl.setAttribute("aria-label", name)
    pillEl.title = name
 }
 
-// Tap/Enter on the pill: ride up to the arrivals and drop the signal. Smooth,
-// because the whole point is showing you the rows travel past — except under
-// prefers-reduced-motion, where the same jump happens instantly (the CSS can't
-// reach a scroll behavior, so this one check lives here).
+// Tap/Enter on the pill: ride up to the top of the painted rows and drop the
+// signal. Smooth, because the whole point is showing you the rows travel past —
+// except under prefers-reduced-motion, where the same jump happens instantly
+// (the CSS can't reach a scroll behavior, so this one check lives here). The
+// scans that scroll triggers count again from the top: what lies above it still
+// (newer_unread) brings the pill back while the top sentinel pages it in.
 function jumpToNew(): void {
    resetNewPill()
    if (prefersReducedMotion()) sc.to(0)
@@ -309,26 +323,22 @@ function jumpToNew(): void {
    notifyScroll()
 }
 
-// Drop the pill, its listener and its count. Every rebuild/collapse path goes
-// through here, so a filter change can't leave a detached node's scroll
-// listener alive or a stale count to be added onto.
+// Drop the pill. Every rebuild/collapse path goes through here, so a lane
+// change can't leave a count that belongs to another view on screen.
 function resetNewPill(): void {
-   newAbove = 0
-   if (pillOnScroll) {
-      window.removeEventListener("scroll", pillOnScroll)
-      container.removeEventListener("scroll", pillOnScroll)
-      pillOnScroll = null
-   }
+   pillCount = 0
    pillEl?.remove()
    pillEl = null
 }
 
 // ── Row swipe actions (RDR14) ────────────────────────────────────────────────
 // A one-finger horizontal swipe on a row acts on THAT row: → toggles ★ Saved
-// (the star's own action, with the whole row as the target), ← toggles read. The
-// touch state machine and the axis lock live in gestures.ts (one machine, or the
-// row swipe could not lock against the pull and the reader's prev/next); what
-// lives here is the row shape, the affordance, and the two actions.
+// (the star's own action, with the whole row as the target), ← toggles read, in
+// every lane — ★ Saved, search and w: included, because read flags are global
+// (spec §5.2). The touch state machine and the axis lock live in gestures.ts
+// (one machine, or the row swipe could not lock against the pull and the
+// reader's prev/next); what lives here is the row shape, the affordance, and
+// the two actions.
 //
 // The affordance is a CSS custom property, not a class per state: the row's
 // children translate by --swipe while the row box itself stays put, revealing a
@@ -348,35 +358,6 @@ const SWIPE_RESIST = 0.35
 // otherwise open the reader — see setup's click handler).
 let swipeClickGuard = false
 
-// One step of EXACT reversibility for the read toggle — RDR14 riding S57's undo
-// machinery. Marking a row read raises its feed's frontier to that row, which
-// reads everything older in that feed with it; "swipe back" therefore cannot be
-// expressed as "lower to chron−1", which would leave the swallowed backlog read,
-// silently and for good. So the mark-read swipe keeps the FrontierUndo snapshot
-// ./seen took of its own raise, and the inverse swipe on the same row restores it
-// verbatim (nav.undoFrontierMove) as long as the frontier is still exactly where
-// the swipe left it. That equality test is the whole validity rule; anything else
-// falls back to the explicit rewind.
-//
-// It carries the MOUNT it was taken on, and the guard compares it first. The
-// reader mounts N stores and every per-store piece of device state is namespaced
-// by a mount id, because chronIdx AND feed id are only unique WITHIN a mount —
-// feed 7 in store A is a different feed from feed 7 in store B, and nav's seen
-// map is the ACTIVE store's. Without the mid, a swipe-back on store B could match
-// a snapshot taken on store A (same chron, same feed number, and B's frontier
-// happening to sit at that value) and replay A's frontier onto B. This module is
-// the one consumer of the record, so the invariant stays local to it: a snapshot
-// from another lane simply fails the guard and falls through to the explicit
-// rewind, which is exactly what a caller with no valid snapshot should do.
-let readSwipeUndo: { mid: string; chron: number; feed: number; undo: nav.FrontierUndo } | null = null
-
-// ★ Saved / search are peek modes: ./seen exempts them from every frontier write,
-// so the read toggle has nothing to act on there. swipeAction declines the
-// direction outright (no affordance for an inert action), and the scope still
-// carries the flag — the exemption stays structural in ./seen rather than resting
-// on this module's gate.
-const frontierPeek = () => nav.lanePeek()
-
 interface RowAction {
    // Which edge the affordance reveals, and what it means (styles.css).
    kind: "read" | "save"
@@ -388,33 +369,41 @@ interface RowAction {
 // What a swipe in `dir` would do to this row, or null when it would do nothing —
 // which is also how the affordance learns to stay still (paintRowSwipe).
 function swipeAction(row: HTMLElement, dir: -1 | 1): RowAction | null {
-   const chron = Number(row.dataset.chron)
-   if (!Number.isFinite(chron)) return null
+   const id = Number(row.dataset.chron)
+   if (!Number.isFinite(id)) return null
    if (dir > 0) {
-      // → ★ Saved. Addressed by chron alone, so it works on a still-skeleton row
-      // and in every mode (in the Saved view it un-saves and the row leaves).
-      const saved = nav.isSaved(chron)
-      return { kind: "save", icon: saved ? "☆" : "★", run: () => toggleRowSave(row) }
+      // → ★ Saved. Addressed by id alone, so it works on a ★ Saved row whose
+      // card is still being looked up, and in every lane (in the Saved view it
+      // un-saves and the row leaves).
+      const saved = nav.isSaved(id)
+      return {
+         kind: "save",
+         icon: saved ? "☆" : "★",
+         run: () => toggleRowSave(row),
+      }
    }
-   // ← the read toggle. Read state is per FEED, so a skeleton row whose meta card
-   // hasn't landed yet has no frontier to move.
-   if (frontierPeek()) return null
-   const feed = Number(row.dataset.feed)
-   if (!Number.isFinite(feed)) return null
-   const unread = nav.isRowUnread(chron, feed, seenNow())
+   // ← the read toggle: this one article, through nav (design §7.4), which
+   // applies it at once and queues it in the outbox — no other row moves. A
+   // skeleton row (a ★ Saved card still being looked up) has no card, so no
+   // flag, to flip yet.
+   if (row.dataset.feed === undefined) return null
+   const unread = !nav.isRead(id)
    return {
       kind: "read",
       icon: unread ? "✓" : "↺",
-      run: () => (unread ? markRowRead(chron, feed) : markRowUnread(chron, feed)),
+      run: () => nav.markRead(id, unread),
    }
 }
 
 // The resolved action for the gesture in flight. It is cached for two reasons:
-// the affordance must not change its mind mid-drag, and swipeAction reads the
-// seen map (a localStorage parse) which has no business running on every
-// touchmove. Keyed on the row AND the direction, so a finger that crosses back
-// over zero gets the other action honestly.
-let swipeCache: { row: HTMLElement; dir: -1 | 1; act: RowAction | null } | null = null
+// the affordance must not change its mind mid-drag, and there is no reason to
+// re-derive it on every touchmove. Keyed on the row AND the direction, so a
+// finger that crosses back over zero gets the other action honestly.
+let swipeCache: {
+   row: HTMLElement
+   dir: -1 | 1
+   act: RowAction | null
+} | null = null
 
 function actionFor(row: HTMLElement, dir: -1 | 1): RowAction | null {
    if (swipeCache && swipeCache.row === row && swipeCache.dir === dir) return swipeCache.act
@@ -461,127 +450,72 @@ function endRowSwipe(row: HTMLElement, dir: -1 | 0 | 1): void {
    if (!act) return
    swipeClickGuard = true
    act.run()
-   // Re-derive the loaded window from live state instead of patching one row: a
-   // frontier move reads across the row's whole feed and a save can drop the
-   // row. The listRows effect makes the same pass, but it is DEFERRED — while a
-   // command holds model.rendering (a landing in flight beside the pane) it
-   // waits — and a swipe owes its feedback now. Deliberately NOT a rebuild:
-   // under unread-only the membership has changed, but re-snapshotting it here
-   // would move the ground out from under a gesture aimed at a single row.
+   // Re-derive the rendered rows from live state instead of patching one row: a
+   // save can drop the row (★ Saved), and the listRows effect that makes the
+   // same pass is DEFERRED — while a command holds model.rendering (a landing in
+   // flight beside the pane) it waits — and a swipe owes its feedback now.
+   // Deliberately NOT a rebuild: the view is frozen (spec §5.2), so a row read
+   // in an unread-only view stays, greyed, until the lane is entered again.
    refresh()
-   // The pill, the badge and the other pane follow the frontier/saved write the
-   // action made (model.seen / model.saved) — nothing to announce from here.
+   // The badges and the other pane follow the mark/save the action made
+   // (model.readRev / model.saved) — nothing to announce from here.
 }
 
 // The ★ Saved toggle, shared by the star tap and the → swipe so the two cannot
 // drift — the swipe is the same action with the whole row as its target.
 function toggleRowSave(a: HTMLElement): void {
-   const chron = Number(a.dataset.chron)
-   const nowSaved = nav.toggleSaved(chron)
+   const id = Number(a.dataset.chron)
+   const nowSaved = nav.toggleSaved(id)
    // Painted here, not left to the deferred listRows effect: a ★ tap owes its
    // feedback now, even while a command holds rendering.
    a.classList.toggle("srr-row-saved", nowSaved)
    a.querySelector(".srr-row-star")?.setAttribute("aria-pressed", String(nowSaved))
-   if (nav.isSavedFilter() && !nowSaved) {
+   if (savedView() && !nowSaved) {
       a.remove()
+      syncEdges() // the removed row may have been the one paging continues from
       relabelDividers() // drop a day divider the removed row may have orphaned
       if (rowsEl && !rowsEl.querySelector("a.srr-row")) showEmptyState()
       else syncRovingTab() // the removed row may have held the lone Tab stop
    }
 }
 
-// Mark the row read: raise its feed's seen frontier to this chron.
-//
-// recordSeen is ./seen's raise primitive — it raises the feed's frontier to
-// `pos` plus every member of the scope, stamps the per-key ordering timestamp,
-// pushes to sync, and snapshots the move for S57's undo. An EMPTY membership is
-// exactly the single-feed raise this gesture means: OPENING a row makes the same
-// statement across the whole navigation list, and a row gesture is about one row.
-// Going through that body keeps one owner for the seen write, the sync push and
-// the snapshot.
-function markRowRead(chron: number, feed: number): void {
-   const key = feedKey(feed)
-   raiseFeedTo(feed, chron, { peek: frontierPeek(), members: [] })
-   // Adopt the snapshot only if it is unmistakably the raise just made (this
-   // feed's key alone, moved to this chron) — pendingFrontierUndo() otherwise
-   // still holds whatever came before, e.g. when the feed is unknown to the store
-   // and the raise did nothing.
-   const u = nav.pendingFrontierUndo()
-   readSwipeUndo =
-      u && u.to === chron && Object.keys(u.prev).length === 1 && key in u.prev
-         ? { mid: data.activeStore().mid, chron, feed, undo: u }
-         : null
-   // Answer the offer HERE, not on the next reader render — by then the swipe is
-   // minutes old and on another surface, announcing a number nobody can place.
-   //
-   // Which matters because a swipe is not necessarily one article: swiping a row
-   // that sits far ahead of its feed's frontier reads everything behind it too,
-   // and that silent bulk move is precisely what RDR1's snackbar exists to
-   // announce (offerFrontierUndo stays below its own UNDO_MIN_ARTICLES bar for
-   // the ordinary one-row case, so the common swipe stays silent). The offer also
-   // marks the slot itself, which is the only thing that has to happen — hence
-   // the fallback for a caller that wires no offer.
-   if (readSwipeUndo) {
-      if (offerUndo) void offerUndo()
-      else nav.markFrontierUndoOffered()
-   }
-}
-
-// Mark the row unread again — the inverse swipe.
-function markRowUnread(chron: number, feed: number): void {
-   const u = readSwipeUndo
-   readSwipeUndo = null
-   // Exact restore while this row's own mark-read swipe is still the last thing
-   // that touched the feed's frontier — ON THE MOUNT IT WAS TAKEN ON (the mid
-   // term is first because everything after it is only meaningful within one
-   // store: chrons and feed ids are per-mount, and seenNow() is the ACTIVE
-   // mount's map). If anything moved it since (reading in the reader, another
-   // swipe, a sync merge), replaying the snapshot would un-read articles that
-   // have since been read — so the explicit rewind takes over.
-   if (
-      u &&
-      u.mid === data.activeStore().mid &&
-      u.chron === chron &&
-      u.feed === feed &&
-      seenNow()[feedKey(feed)] === chron
-   ) {
-      if (nav.undoFrontierMove(u.undo)) return
-   }
-   // The explicit rewind, scoped to this row's feed: this chron and everything
-   // after it become unread for it again. ./seen's markUnreadFrom is the one path
-   // allowed to LOWER a frontier and is deliberately not itself undoable — the
-   // rewind IS the undo.
-   lowerFeedFrom(chron, { peek: frontierPeek(), members: [feed] })
+// Is the built view ★ Saved? Asked of the view the rows came from, not of the
+// lane nav holds now, which may already be the next one.
+function savedView(): boolean {
+   return lv !== null && lv.spec.kind === "saved"
 }
 
 // One headline row: a source-colored rail + ("source · age" eyebrow over the
 // title). Unread reads as full-ink weight + saturated rail, read as dimmed.
 // Display fallbacks ("(untitled)", the "[DELETED]" feed tombstone) live here.
-// One headline row. With a card it is born complete (search hits, paging); with
-// `art === null` it is a height-reserved SKELETON that fillRow() later populates
-// in place (the feed/[ALL]/saved progressive path). Chron-derived bits (href,
-// saved star, current highlight) are set up front; feed-derived bits (source
-// color/name, age, title, unread weight, data-ts) arrive with the card.
+// Born complete from its card; with no card (`card` undefined — a ★ Saved row
+// whose card is still being looked up, design §6.6) it is a height-reserved
+// SKELETON that fillRow() populates in place once the card arrives. Id-derived
+// bits (href, saved star, current highlight) are set up front; card-derived bits
+// (source color/name, age, title, read weight, data-ts) come with the card.
+//
+// The row keeps srr's `data-chron` attribute name (the styles, the browser
+// suite and the pager read it); its value is the article id.
 export function rowEl(
-   chron: number,
-   art: import("./format.legacy").IMetaWire | null,
-   seen: Record<string, number>,
-   // One saved-set parse per BATCH, threaded by the render/page/refresh passes
-   // (the default covers direct one-off callers, e.g. tests).
+   id: number,
+   card: ICardWire | undefined,
+   read: boolean,
+   // One saved-set read per BATCH, threaded by the render/page passes (the
+   // default covers direct one-off callers, e.g. tests).
    savedSet: Set<number> = savedNow(),
 ): HTMLElement {
    const a = document.createElement("a")
    a.className = "srr-row"
-   a.href = "#" + chron + nav.tokensSuffix()
-   a.dataset.chron = String(chron)
+   a.href = "#" + id + nav.tokensSuffix()
+   a.dataset.chron = String(id)
    // Roving tabindex: every row defaults OUT of the Tab order; syncRovingTab puts
    // exactly one back in (the cursor, or the first row), so Tab lands on the
    // selection instead of stepping through every article.
    a.tabIndex = -1
    // The article currently in the reader (the one you were just reading) is
    // highlighted wherever it appears, so returning to the list lands you on it.
-   if (chron === nav.currentChron()) a.classList.add("srr-row-current")
-   const saved = savedSet.has(chron)
+   if (id === nav.currentChron()) a.classList.add("srr-row-current")
+   const saved = savedSet.has(id)
    if (saved) a.classList.add("srr-row-saved")
    const body = el("div", "srr-row-body")
    // Source-first head: the source name (the primary triage key) leads as a
@@ -603,9 +537,16 @@ export function rowEl(
    star.setAttribute("aria-pressed", String(saved))
    star.appendChild(STAR_SVG.cloneNode(true))
    a.append(body, star)
-   if (art) fillRow(a, art, seen)
+   if (card !== undefined) fillRow(a, card, read)
    else a.classList.add("srr-row-skeleton")
    return a
+}
+
+// A row for `id` as the view holds it: its card (if resident) and its effective
+// read flag, read at the moment the row is built — a mark that landed while the
+// row's page was in flight is already in it.
+function viewRow(v: LaneView, id: number, savedSet: Set<number>): HTMLElement {
+   return rowEl(id, v.card(id), v.effectiveRead(id), savedSet)
 }
 
 // Write a row title, marking the matched terms while a query is what put the row
@@ -636,18 +577,18 @@ function paintTitle(host: Element, text: string): void {
    if (at < text.length) host.append(text.slice(at))
 }
 
-// Populate a skeleton row's feed-derived content in place once its meta card
-// lands. Idempotent: also used as rowEl's content path when a card is present.
-export function fillRow(a: HTMLElement, art: import("./format.legacy").IMetaWire, seen: Record<string, number>): void {
-   const chron = Number(a.dataset.chron)
+// Populate a row's card-derived content in place: a skeleton once its card has
+// been looked up, or rowEl's own content path when the card is present.
+// Idempotent. `read` is the view's effective flag for the card.
+export function fillRow(a: HTMLElement, card: ICardWire, read: boolean): void {
    // Stable per-source color slot (see styles.css [data-src]): the source-colored
    // left rail + eyebrow let the feed be triaged by origin.
-   a.dataset.feed = String(art.f)
-   stampSrc(a, art.f)
-   // The article's own timestamp — relabelDividers buckets rows into day strata
-   // by comparing the day label of consecutive rows.
-   a.dataset.ts = String(art.w)
-   a.classList.toggle("srr-row-unread", nav.isRowUnread(chron, art.f, seen))
+   a.dataset.feed = String(card.f)
+   stampSrc(a, card.f)
+   // The article's own timestamp (published, else fetched) — relabelDividers
+   // buckets rows into day strata by comparing the day label of consecutive rows.
+   a.dataset.ts = String(card.w)
+   a.classList.toggle("srr-row-unread", !read)
    // rowEl builds every row as a.append(body, star) / body.append(head, title) /
    // head.append(source, age), and fillRow is only ever handed a row rowEl made
    // — so these are O(1) sibling reads rather than three descendant queries per
@@ -655,9 +596,9 @@ export function fillRow(a: HTMLElement, art: import("./format.legacy").IMetaWire
    // it couples this function to rowEl's shape, which is why they sit together.
    const body = a.firstElementChild!
    const head = body.firstElementChild!
-   head.firstElementChild!.textContent = data.feedTitle(art.f) // .srr-row-source
-   head.lastElementChild!.textContent = timeAgo(art.w) // .srr-row-age
-   paintTitle(body.lastElementChild as HTMLElement, art.t || "(untitled)")
+   head.firstElementChild!.textContent = data.feedTitle(card.f) // .srr-row-source
+   head.lastElementChild!.textContent = timeAgo(card.w) // .srr-row-age
+   paintTitle(body.lastElementChild as HTMLElement, card.t || "(untitled)")
    a.classList.remove("srr-row-skeleton")
 }
 
@@ -667,8 +608,9 @@ export function fillRow(a: HTMLElement, art: import("./format.legacy").IMetaWire
 // Rows used to be kept forever, so a deep walk through a 50k+ [ALL] lane
 // accumulated tens of thousands of nodes (content-visibility:auto caps PAINT,
 // not memory) and every page-in walked ALL of them in pinHeights and
-// relabelDividers — so paging got slower the further you scrolled. The data
-// layer is O(1)-boot and lazy; the DOM was the reader's only unbounded axis.
+// relabelDividers — so paging got slower the further you scrolled. The DOM is
+// bounded here; the cards stay resident in the lane window (spec §5.2), which
+// is where a trimmed row comes back from.
 const WINDOW_VIEWPORTS = 7
 
 // Fallback budget where row heights aren't measurable (jsdom). Generous enough
@@ -709,9 +651,9 @@ function compensateAround(anchor: HTMLElement | null, mutate: () => void): void 
 //
 // A trimmed edge is RE-PAGEABLE, never exhausted: the matching exhausted flag is
 // cleared and its terminus removed, so scrolling back re-materializes those rows
-// through the existing fetch paths (rowEl/fillRow), which is the whole point —
-// nothing here knows how to build a row. The removal runs inside
-// compensateAround, whose bracket is what keeps the viewport still.
+// through the existing fetch paths — from the window's resident cards, with no
+// request (spec §5.2: trimmed rows never come back from the server). The removal
+// runs inside compensateAround, whose bracket is what keeps the viewport still.
 function trimWindow(side: "top" | "bottom"): void {
    if (!rowsEl) return
    // Every budget rowBudget can return is at least MIN_WINDOW_ROWS, so a window
@@ -740,10 +682,6 @@ function trimWindow(side: "top" | "bottom"): void {
          newest = Number(kept[0].dataset.chron)
          exhaustedTop = false
          syncTopTerminus() // no compensate: the enclosing bracket covers this removal too
-         // The rows the pill points at just left the window (paged far enough down
-         // that the recycler reclaimed them), so "jump to the top" would no longer
-         // land on them. A pointer that has lost its referent is dropped, not kept.
-         resetNewPill()
       } else {
          oldest = Number(kept[kept.length - 1].dataset.chron)
          exhaustedBottom = false
@@ -751,6 +689,18 @@ function trimWindow(side: "top" | "bottom"): void {
       }
       relabelDividers()
    })
+}
+
+// After rows left the list by hand (★ Saved un-saves), re-read its edges from
+// the DOM: paging continues from the rows actually on screen. Left alone, an
+// edge would name an article that is no longer a member, and the view has
+// nothing to page beyond a non-member — the rows past it would never come.
+function syncEdges(): void {
+   if (!rowsEl) return
+   const rows = rowsEl.querySelectorAll<HTMLElement>("a.srr-row")
+   if (!rows.length) return
+   newest = Number(rows[0].dataset.chron)
+   oldest = Number(rows[rows.length - 1].dataset.chron)
 }
 
 // The per-row chrome (padding + border) subtracted from every measured height.
@@ -796,6 +746,10 @@ function pinHeights(rows: HTMLElement[]): void {
    })
 }
 
+// The rows of `rows` that carry their card: a skeleton's height is still the
+// placeholder's, and it is pinned when its card fills it.
+const filledRows = (rows: HTMLElement[]): HTMLElement[] => rows.filter((r) => r.dataset.feed !== undefined)
+
 function emptyState(): void {
    container.appendChild(emptyStateEl())
 }
@@ -810,11 +764,10 @@ function showEmptyState(): void {
    emptyState()
 }
 
-// "Nothing to show, and the surface is done": the exit render()/renderSearch()
-// take from all five of their no-rows branches (an empty store, a dead seed, an
-// empty walk). Paired on purpose — an empty render still has to release the
-// caller's first-paint signal, and splitting the two is how a bail leaves the
-// loading veil up forever.
+// "Nothing to show, and the surface is done": the exit render() takes from its
+// no-rows branches (an empty store, an empty view). Paired on purpose — an
+// empty render still has to release the caller's first-paint signal, and
+// splitting the two is how a bail leaves the loading veil up forever.
 function bailEmpty(onInteractive?: () => void): void {
    emptyState()
    onInteractive?.()
@@ -822,8 +775,8 @@ function bailEmpty(onInteractive?: () => void): void {
 
 // The settle veil (see render). Every exit of the settle loop commits, which
 // lifts it; the timeout is the backstop for the exits that never reach commit —
-// a build superseded mid-fill, a rejected meta load, a fonts.ready that never
-// resolves — so no failure can leave the pane blank.
+// a build superseded mid-settle, a card lookup that never answers, a fonts.ready
+// that never resolves — so no failure can leave the pane blank.
 const VEIL_CLASS = "srr-list-settling"
 const VEIL_MAX_MS = 1500
 let veilTimer = 0
@@ -838,30 +791,31 @@ function unveil(): void {
    container.classList.remove(VEIL_CLASS)
 }
 
-// An anchored build whose settle has not committed yet (see render): the fill is
-// done, but land-once's single scroll is still to come, or the immediate anchor
-// is still following its row. Unstyled — state, not presentation, and a wider
-// window than the veil, which is the split pane's painted half of it and lifts
-// on a timeout. It is how the browser e2e tells "filled" from "landed": a page
-// driven in between has its open menu dismissed by the landing's scroll. Only
-// commit and the next build clear it, so a settle that never commits leaves it.
+// An anchored build whose settle has not committed yet (see render): the rows
+// are painted, but land-once's single scroll is still to come, or the immediate
+// anchor is still following its row. Unstyled — state, not presentation, and a
+// wider window than the veil, which is the split pane's painted half of it and
+// lifts on a timeout. It is how the browser e2e tells "filled" from "landed": a
+// page driven in between has its open menu dismissed by the landing's scroll.
+// Only commit and the next build clear it, so a settle that never commits
+// leaves it.
 const ANCHORING_CLASS = "srr-list-anchoring"
 
-// Re-assert the anchor after a progressive fill changed row heights, unless the
-// user has scrolled (then their position wins). Only meaningful for an
-// anchoredMid seed (rows above it can grow/shrink); a newest-top anchor is at
-// scroll 0 and grows downward, so it never needs this.
+// Re-assert the anchor after a fill changed row heights, unless the user has
+// scrolled (then their position wins). Only meaningful for a mid-lane seed (rows
+// above it can grow/shrink); a top seed is at scroll 0 and grows downward, so it
+// never needs this.
 function reassertAnchor(seed: number): void {
    if (userScrolled) return
    scrollChronToView(seed)
 }
 
-// The day label memo. relabelDividers runs once per fill FRAME during a
-// progressive render and again at both paging edges, each time walking the whole
-// loaded window and allocating two Dates per row — for a label that is a pure
-// function of (ts, ctx) and that consecutive rows repeat by definition. Keyed on
-// the context's own local midnight, so it self-invalidates at the day boundary
-// rather than going stale in a session left open overnight.
+// The day label memo. relabelDividers runs on every insertion path and again at
+// both paging edges, each time walking the whole loaded window and allocating
+// two Dates per row — for a label that is a pure function of (ts, ctx) and that
+// consecutive rows repeat by definition. Keyed on the context's own local
+// midnight, so it self-invalidates at the day boundary rather than going stale
+// in a session left open overnight.
 let dayMemo = new Map<number, string>()
 let dayMemoAt = -1
 function dayLabel(ts: number, ctx: DayLabelCtx): string {
@@ -879,20 +833,20 @@ function dayLabel(ts: number, ctx: DayLabelCtx): string {
 
 // The list's TIME axis: rebuild the sticky day-strata dividers from scratch over
 // the currently rendered rows (idempotent — drop the old ones, walk the rows
-// newest-first, and insert a divider before the first row of each new day).
-// Cheap: the window is bounded, and the day label is unique per calendar day so a
-// label change IS a day boundary. Suppressed in search and ★ Saved (both are
-// cross-time explicit sets, not a date-ordered walk). Callers run
-// it inside any scroll-compensation bracket so the divider heights ride the same
-// scrollHeight delta as the rows.
+// top-down, and insert a divider before the first row of each new day). Cheap:
+// the window is bounded, and the day label is unique per calendar day so a
+// label change IS a day boundary. Callers run it inside any scroll-compensation
+// bracket so the divider heights ride the same scrollHeight delta as the rows.
 function relabelDividers(): void {
    if (!rowsEl) return
    rowsEl.querySelectorAll(".srr-day-divider").forEach((d) => d.remove())
-   // Suppressed in search AND ★ Saved: both are cross-time explicit sets whose
-   // rows aren't in date order (search hits span time; saved reads in save
-   // order), so day strata would repeat chaotically instead of marking a walk
-   // down through the days.
-   if (!nav.laneDividers()) return
+   // The view decides (LaneView.dividers): an ordered lane, w: included
+   // (RDR-22), walks down through the days. ★ Saved (save order) and search
+   // (rank order) are cross-time sets whose rows aren't in date order, so day
+   // strata would repeat chaotically instead of marking a walk. A rows
+   // container laid by hand (the test seam, no view) relabels as an ordered
+   // lane would.
+   if (lv !== null && !lv.dividers) return
    let prev: string | null = null
    const ctx = dayLabelCtx() // hoisted: the pass walks every loaded row
    for (const row of rowsEl.querySelectorAll<HTMLElement>("a.srr-row")) {
@@ -907,10 +861,19 @@ function relabelDividers(): void {
    }
 }
 
-// The list's oldest-end terminus: once the feed is exhausted downward, cap the
-// rows with an "OLDEST" sign-off so scrolling to the bottom reads as a definite
-// end. Idempotent (one terminus at most) and cleared on every rebuild via
-// replaceChildren; rowSibling skips it, so it never intercepts cursor stepping.
+// The termini's copy. An ordered lane and ★ Saved are newest-first (the last
+// save on top), so their ends are LATEST and OLDEST. A search is in rank order,
+// best match first (D31), and neither of those words is true of it.
+function terminusLabel(end: "top" | "bottom"): string {
+   if (lv !== null && lv.spec.kind === "search") return end === "top" ? "BEST MATCH" : "END OF RESULTS"
+   return end === "top" ? "LATEST" : "OLDEST"
+}
+
+// The list's bottom terminus: once the window says nothing lies below the
+// bottom row, cap the rows with a sign-off so scrolling to the bottom reads as a
+// definite end. Idempotent (one terminus at most) and cleared on every rebuild
+// via replaceChildren; rowSibling skips it, so it never intercepts cursor
+// stepping.
 function syncBottomTerminus(): void {
    if (!rowsEl) return
    const existing = rowsEl.querySelector(".srr-wire-end")
@@ -921,15 +884,14 @@ function syncBottomTerminus(): void {
    if (existing) return
    const end = el("div", "srr-wire-end")
    const rule = el("div", "srr-wire-end-rule")
-   rule.textContent = "OLDEST" // the bottom of a newest-first list is its oldest end
+   rule.textContent = terminusLabel("bottom")
    end.append(rule)
    rowsEl.appendChild(end)
 }
 
-// The list's newest-end terminus — the symmetric cap at the top: once the upward
-// walk is exhausted, prepend a "LATEST" sign-off so scrolling up to the newest
-// reads as a definite end. Same idempotent/cleared-on-rebuild/rowSibling-skipped
-// contract as the bottom. When
+// The list's top terminus — the symmetric cap: once nothing lies above the top
+// row, prepend a sign-off so scrolling up reads as a definite end. Same
+// idempotent/cleared-on-rebuild/rowSibling-skipped contract as the bottom. When
 // `compensate`, it keeps the viewport put across the prepend (the incremental
 // fetchNewer path, which compensates its own prepended rows the same way);
 // render passes false because it sets scroll explicitly right after.
@@ -943,7 +905,7 @@ function syncTopTerminus(compensate = false): void {
    } else {
       const top = el("div", "srr-wire-top")
       const rule = el("div", "srr-wire-end-rule")
-      rule.textContent = "LATEST" // the top of a newest-first list is its newest end
+      rule.textContent = terminusLabel("top")
       top.append(rule)
       rowsEl.insertBefore(top, rowsEl.firstChild)
    }
@@ -956,35 +918,27 @@ function syncTopTerminus(compensate = false): void {
    }
 }
 
-// Walk the filtered feed from MEMBER `start` (inclusive) collecting up to `max`
-// matching chronIdxs, stepping the strict neighbor each iteration through nav's
-// mode-aware seam (feed/search: the chronIdx value scan; ★ Saved: save-index
-// order). "older" walks toward the front (feed: DESCENDING chrons, so the caller
-// can append them newest-first); "newer" walks toward the back (feed: ASCENDING).
-// `exhausted` is true when the walk ran off the end (a -1 neighbor) rather than
-// merely filling `max`. A `start` of -1 yields an empty, exhausted result.
-async function walk(
-   my: object,
-   start: number,
-   max: number,
-   dir: "older" | "newer",
-): Promise<{ chrons: number[]; exhausted: boolean }> {
-   const chrons: number[] = []
-   let cur = start
-   while (chrons.length < max) {
-      if (cur === -1) return { chrons, exhausted: true }
-      chrons.push(cur)
-      const found = await (dir === "older" ? nav.neighborOlder(cur) : nav.neighborNewer(cur))
-      if (my !== tok) return { chrons, exhausted: false }
-      cur = found
-   }
-   return { chrons, exhausted: cur === -1 }
+// The next rows beyond `from` on `side`, nearest first: the window's resident
+// rows, else — at an edge the window says is open — what one page brings (a
+// before=/after= of 100, design §6.3; one request per edge, shared with the
+// reader's background paging). null when the lane ends there. [] when the page
+// answered but brought nothing past `from`: a request shared with a page that
+// was answered before a newer one changes nothing (design 5b-b); the next call
+// asks again instead of calling it the end.
+async function nextBatch(my: object, v: LaneView, from: number, side: "up" | "down"): Promise<number[] | null> {
+   const ids = v.rows(from, side, BATCH)
+   if (ids.length) return ids
+   if (v.edge(from, side) === "end") return null
+   await v.page(side, from)
+   if (my !== tok) return []
+   const more = v.rows(from, side, BATCH)
+   if (more.length) return more
+   return v.edge(from, side) === "end" ? null : []
 }
 
 // Mount a fresh row window: the sentinel/rows scaffold plus the post-mount
 // syncs — the termini caps and the roving Tab stop (the seed/current row, or
-// the first) — that BOTH renderers owe. Each caller keeps its own seed,
-// exhaustion and scroll logic; a post-mount sync added here reaches both paths.
+// the first).
 function mountRows(rows: HTMLElement[]): void {
    rowsEl = el("div", "srr-list-rows")
    topSentinel = el("div", "srr-list-sentinel")
@@ -994,22 +948,43 @@ function mountRows(rows: HTMLElement[]): void {
    rowsEl.appendChild(frag)
    container.append(topSentinel, rowsEl, bottomSentinel)
    syncBottomTerminus() // cap the rows when the whole view fits one batch
-   syncTopTerminus() // and cap the top when already anchored at the newest
+   syncTopTerminus() // and cap the top when the seed is the lane's top
    syncRovingTab()
 }
 
-// Full (re)build: clears the list, resolves the anchor (the reader's article when
-// it matches, else newest), loads a batch older (incl. the anchor) and — when
-// anchored mid-feed — a batch newer above it, then positions the anchor,
-// CENTERED in the viewport (context above and below, the same mid-screen
-// framing on every arrival). `anchorNow` (set when returning from the reader)
-// commits that scroll immediately — the seed's pack is warm — instead of the
-// cold-build land-once below. When the filter resolves to a SPECIFIC article
-// (anchoredMid — a fresh feed/tag's oldest-unread position), that article also
-// becomes the current selection (nav.select), so the highlighted row tracks what
-// the reader would open; the newest-default anchor (-1: [ALL]/saved/search) is
-// left unselected. `renderSearch` selects the newest hit for a query. Sets
-// builtKey so show() can later refresh-vs-rebuild.
+// Fill the skeleton rows among `ids` once their cards are resident. The view
+// looks each one up (at=<id>&limit=1 on all, POOL_LIMIT at a time, RDR-14),
+// shares a lookup already in flight, and never rejects: a lookup that fails
+// leaves its skeleton, and the next refresh() asks again; one the server
+// answered with no row is not asked again in this view (5b's SavedWindow), and
+// its row stays a skeleton. `seed` ≥ 0 re-asserts an immediate anchor after the
+// heights changed.
+async function fillSkeletons(my: object, v: LaneView, ids: readonly number[], seed = -1): Promise<void> {
+   await v.fillCards(ids)
+   if (my !== tok || !rowsEl) return
+   const filled: HTMLElement[] = []
+   for (const id of ids) {
+      const c = v.card(id)
+      const row = findRow(id)
+      if (c === undefined || row === null || row.dataset.feed !== undefined) continue
+      fillRow(row, c, v.effectiveRead(id))
+      filled.push(row)
+   }
+   if (!filled.length) return
+   pinHeights(filled)
+   relabelDividers()
+   if (seed >= 0) reassertAnchor(seed)
+}
+
+// Full (re)build: clears the list, asks nav for the seed (the reader's article
+// when the view holds it, else the view's landing), paints a batch from the
+// seed down and — when the seed is mid-lane — a batch above it, then positions
+// the seed CENTERED in the viewport (context above and below, the same
+// mid-screen framing on every arrival). `anchorNow` (set when returning from
+// the reader) commits that scroll immediately instead of the cold-build
+// land-once below. The seed becomes the current selection (nav.select) when the
+// build may claim the cursor, so the highlighted row tracks what the reader
+// would open. Sets builtKey so show() can later refresh-vs-rebuild.
 //
 // May this REBUILD seed the shared cursor? model.cursor is one cursor for two
 // surfaces, and under split the reader is on screen holding an article of its
@@ -1035,32 +1010,28 @@ function mayClaimCursor(): boolean {
 // moved the cursor since the build started (render() records it in builtFor):
 // that landing is about to render ITS article, and a claim here would leave the
 // reader showing it while the cursor — the star, the arrows, the highlight —
-// named the seed. Re-checked after the feed-id await for the same reason.
-async function claimCursor(my: object, seed: number): Promise<void> {
-   const claimable = () => my === tok && nav.currentChron() === builtFor && seed !== builtFor && mayClaimCursor()
-   if (!claimable()) return
-   const feedId = await data.getFeedId(seed)
-   if (claimable()) nav.select(seed, feedId)
+// named the seed. The feed comes from the seed's card; a seed with no card yet
+// has no feed to select it with, and render claims it once its lookup fills it.
+// True when it selected.
+function claimCursor(my: object, v: LaneView, seed: number): boolean {
+   if (my !== tok || nav.currentChron() !== builtFor || seed === builtFor || !mayClaimCursor()) return false
+   const c = v.card(seed)
+   if (c === undefined) return false
+   nav.select(seed, c.f)
+   return true
 }
 
-// The global ends of the chron axis. Both shortcuts hold only where display
-// order IS chronIdx order (feed/tag/[ALL]/search): ★ Saved walks by save-index,
-// so a saved chron 0 can sit mid-queue and only that walk's own exhaustion (a
-// -1 neighbour) ends the lane. Stated once because it was the same carve-out
-// copied to four sites, one of which had already lost it.
-const atOldestEnd = (chron: number): boolean => nav.laneChronOrdered() && chron === 0
-const atNewestEnd = (chron: number): boolean => nav.laneChronOrdered() && chron === data.db.total_art - 1
-
-// What a built window is FOR: the store, the filter, and — under unread-only —
-// the frontier epoch its raised bounds were derived at. Show-read membership does
-// not depend on the frontier, so a Mark-all-read there re-greys rows in place
-// (the listRows effect) instead of rebuilding under the reader's scroll. Read
-// untracked: render() can run inside an effect's surface call.
+// What a built window is FOR: the view nav opens for this instance, these lane
+// tokens, this Show-read mode and this lane-entry epoch (design §7.2) — the
+// identity LaneView.key carries, read from the atoms that move it, so it answers
+// before nav has opened the next view (it opens on the next listAnchor()). A
+// mark, a page or a gen adoption moves none of them: the view is frozen for its
+// lifetime (spec §5.2), and the listRows effect re-greys its rows in place.
+// Read untracked: render() can run inside an effect's surface call.
 function membershipKey(): string {
-   return untracked(() => {
-      const epoch = model.unreadOnly() ? `u${model.frontierEpoch()}` : "r"
-      return [model.activeMid(), nav.filterKey(), epoch].join("\0")
-   })
+   return untracked(() =>
+      [model.instance(), nav.filterKey(), model.unreadOnly() ? "u" : "r", model.laneEpoch()].join("\0"),
+   )
 }
 
 // The listSurface effect's entry point: rebuild a window built for a membership
@@ -1088,86 +1059,84 @@ export async function render(anchorNow = false, onInteractive?: () => void): Pro
    builtKey = membershipKey()
    builtFor = nav.currentChron()
    rowsEl = null
-   // A rebuild lays a fresh window: whatever the pill was pointing at is gone
-   // with the old rows, and no reopened runway is in flight any more.
+   lv = null
+   // A rebuild lays a fresh window: the pill's count belongs to the old one.
    resetNewPill()
    dayMemo.clear() // bounded to one build's timestamps, not a whole archive walk's
    rowChrome = -1 // re-sample once per build (a zoom or font change between builds)
-   grownRunway = false
    unveil() // a superseded build's settle veil must not outlive it
    container.classList.remove(ANCHORING_CLASS) // nor its settle-pending mark
    container.replaceChildren()
 
-   if (data.db.total_art === 0) {
+   // An empty store reads as one in every lane, search included ("No
+   // dispatches", spec §5.2: Σ feeds[].total); no view is opened for it.
+   if (data.totalArticles() === 0) {
       bailEmpty(onInteractive)
       return
    }
 
-   // Search is always newest-top (listAnchor returns -1 for search) and discovers
-   // its rows by walking nav's pre-loaded hit-set snapshot — a different path from
-   // the feed walk + skeleton-fill below.
-   if (nav.isSearchFilter()) return renderSearch(my, onInteractive)
-
-   const anchor = await nav.listAnchor()
-   // The seed is the topmost row of the older batch: the anchor itself when it's
-   // a real match, the newest match when anchored at -1, and (defensively) the
-   // nearest match below a non-matching anchor. ★ Saved's listAnchor already
-   // returns a member (the front of the queue, or the live reader article), and
-   // has no chronIdx value order to scan, so it seeds directly.
-   let seed = nav.laneChronOrdered() ? await nav.feedLeft(anchor === -1 ? data.db.total_art - 1 : anchor) : anchor
-   if (my !== tok) return
-   if (seed === -1 && anchor !== -1 && nav.laneChronOrdered()) seed = await nav.feedLeft(data.db.total_art - 1)
-   if (my !== tok) return
-   if (seed === -1) {
-      bailEmpty(onInteractive)
-      return
-   }
-   const anchoredMid = anchor !== -1 && seed === anchor
-
-   // When the filter resolves to a SPECIFIC article — the anchoredMid seed, i.e.
-   // a fresh feed/tag's oldest-unread position or ★ Saved's oldest saved — make
-   // it the current selection so the list highlight tracks the article the reader
-   // would open under that filter. Returning from the reader already holds it as
-   // pos (guard no-ops). The newest-default anchor (-1: [ALL]/search, or a
-   // caught-up feed/tag) is deliberately left unselected, so the first arrow
-   // still establishes the cursor on the row in view (moveSelection) and a fresh
-   // [ALL] boot shows no selection.
-   // getFeedId is resident — feedLeft just walked the seed's idx pack — no fetch.
-   if (anchoredMid) {
-      await claimCursor(my, seed)
+   // The seed: nav opens the view's window when it is not open yet (its entry
+   // page), then answers view.seed(cursor) for the lane as it is when the answer
+   // comes — a lane replaced while the page was in flight (a search keystroke
+   // aborts the previous query's request) gives way to the one that replaced it
+   // (design §7.8). A newer build (tok) supersedes this one outright; any other
+   // rejection is the entry page's failure, and app's error popup reports it.
+   let seed: number
+   try {
+      seed = await nav.listAnchor()
+   } catch (e) {
       if (my !== tok) return
+      throw e
    }
-
-   // The older batch is [seed, ...older], descending. The newer batch (anchoredMid
-   // only) sits above the seed, ascending, and starts at the seed's strict newer
-   // neighbor (walk includes its start member, and the seed already belongs to
-   // the older batch); a -1 start walks nothing. The two directions share only
-   // the seed, so they walk together: a cold idx pack on one side loads
-   // alongside the other's rather than after it.
-   const [older, newer] = await Promise.all([
-      walk(my, seed, BATCH, "older"),
-      (anchoredMid ? nav.neighborNewer(seed) : Promise.resolve(-1)).then((n) => walk(my, n, BATCH, "newer")),
-   ])
    if (my !== tok) return
-   if (older.chrons.length === 0) {
+   // These rows are the view nav holds now: the membership it was opened for is
+   // the build's, whatever moved during the await.
+   builtKey = membershipKey()
+   const v = (lv = nav.view())
+   // nav answered for the view it held when the entry page landed, and this
+   // continuation runs some microtasks later. An entry made in between (an
+   // instance or a rollback adoption) has replaced that view: its seed is no
+   // member of the view in hand — and an empty lane's −1 meets nav's view over
+   // nothing (lane.ts emptyView, key ""), since a view nav just answered for is
+   // open. Painted, either would sit under a key that already reads as current,
+   // so no reconcile would repair it. Build again, for the lane as it is now.
+   if (seed >= 0 ? !v.isMember(seed) : v.key === "") return render(anchorNow, onInteractive)
+   if (seed < 0) {
       bailEmpty(onInteractive)
       return
    }
+   // A seed with rows above it — or an open edge above it — sits mid-lane: it
+   // is centered, with the later rows above it. A seed at the very top of its
+   // lane opens at the top, with nothing to land.
+   const anchoredMid = v.edge(seed, "up") !== "end"
 
-   oldest = older.chrons[older.chrons.length - 1]
-   newest = newer.chrons.length ? newer.chrons[newer.chrons.length - 1] : older.chrons[0]
-   // The chronIdx==0 / ==total_art-1 shortcuts (global first/last article) only
-   // hold when display order IS chronIdx order (feed/search). ★ Saved walks by
-   // save-index, so a saved chron 0 can sit mid-queue — its own walk exhaustion
-   // (a -1 neighbor) is the only reliable end signal there.
-   exhaustedBottom = older.exhausted || atOldestEnd(oldest)
-   exhaustedTop = newer.exhausted || atNewestEnd(newest)
+   // The seed is a specific article in every view (the landing, or the
+   // reader's article; srr's "-1 = newest, leave it unselected" default went
+   // with the frontier, design §6.4), so the build makes it the current
+   // selection: the highlight tracks the article the reader would open.
+   // Returning from the reader already holds it (no-op). A seed whose card is
+   // not resident (a ★ Saved member past SAVED_CAP, or saved since the view
+   // opened) is painted as a skeleton like any such row and claimed once its
+   // lookup fills it (below): first paint never waits for a card lookup, which
+   // has no deadline, while renderListSurface holds the list mutex until first
+   // paint (D35; step-5 design §15 #10).
+   const seedCard = v.card(seed) !== undefined
+   if (seedCard) claimCursor(my, v, seed)
 
-   const chronsDesc = newer.chrons.slice().reverse().concat(older.chrons) // newest-first
-   const seen = seenNow()
+   // The batch below is [seed, ...below], the batch above (mid-lane only) the
+   // rows nearest the seed upward; both come from the window's resident cards.
+   // An edge the window says is open but holds nothing beyond yet is left to
+   // the observer, which pages it in.
+   const below = [seed, ...v.rows(seed, "down", BATCH - 1)]
+   const above = anchoredMid ? v.rows(seed, "up", BATCH) : []
+   oldest = below[below.length - 1]
+   newest = above.length ? above[above.length - 1] : seed
+   exhaustedBottom = v.edge(oldest, "down") === "end"
+   exhaustedTop = v.edge(newest, "up") === "end"
+
+   const ids = above.slice().reverse().concat(below) // top → bottom
    const savedSet = savedNow()
-
-   const rows = chronsDesc.map((c) => rowEl(c, null, seen, savedSet)) // skeletons, in order
+   const rows = ids.map((id) => viewRow(v, id, savedSet))
    // The immediate anchor (reader return, or a split pane's cold build beside an
    // open article — see the settle below); landOnceMode is its anchored complement.
    const immediate = anchoredMid && anchorNow
@@ -1185,103 +1154,89 @@ export async function render(anchorNow = false, onInteractive?: () => void): Pro
    // frame shows these rows without it before the commit clears it.
    if (anchoredMid) container.classList.add(ANCHORING_CLASS)
    mountRows(rows)
+   // The rows are born filled, so their strata and their real heights are laid
+   // before anything is positioned (pinHeights: one forced layout).
+   relabelDividers()
+   pinHeights(filledRows(rows))
 
-   // Position the surface, then hand it over (interactive) before the fills land.
-   // Returning from the reader (anchorNow) centers the live article immediately —
-   // its pack is warm, so it anchors before the fill and re-asserts as neighbors
-   // grow. A FRESH anchor (boot/filter change — landOnceMode) instead stays at the
-   // top during load and lands ONCE, centered the same way, after layout settles
-   // (below): scrolling onto still-skeleton, pre-font rows and then correcting as
-   // they paint/reflow taller is exactly the visible "bump". The newest-default
-   // (-1) is plain top.
+   // Position the surface, then hand it over (interactive). Returning from the
+   // reader (anchorNow) centers the live article immediately and re-asserts as
+   // heights settle. A FRESH anchor (boot/lane change — landOnceMode) instead
+   // stays at the top during load and lands ONCE, centered the same way, after
+   // layout settles (below): scrolling onto pre-font rows and then correcting as
+   // they reflow taller is exactly the visible "bump". A top seed is plain top.
    const landOnceMode = anchoredMid && !anchorNow
    // The cursor as land-once is ARMED. A normal boot never moves it again before
-   // the deferred landing (the anchoredMid select above already ran; -1 stays -1,
-   // a filter-change resume stays put), so the landing commits exactly as before.
-   // Any reader open or cursor step meanwhile moves it — and in SPLIT view the
-   // list stays visible, so the container.hidden bail below never trips — leaving
-   // a landing computed for the OLD anchor: it must yield to followCursor instead
-   // of overwriting it (the checkpoints below compare against this).
-   const armedChron = nav.currentChron()
+   // the deferred landing (the claim above already ran; a lane-change resume
+   // stays put), so the landing commits exactly as armed. Any reader open or
+   // cursor step meanwhile moves it — and in SPLIT view the list stays visible,
+   // so the container.hidden bail below never trips — leaving a landing computed
+   // for the OLD anchor: it must yield to followCursor instead of overwriting it
+   // (the checkpoints below compare against this). The one move it re-arms on is
+   // this build's own late claim of its seed (below).
+   let armedChron = nav.currentChron()
    if (immediate) scrollChronToView(seed)
    else sc.to(0)
    notifyScroll()
    userScrolled = false
    onInteractive?.()
    // Hold the infinite-scroll observer until the land-once scroll: at the top during
-   // load its top sentinel would page newer rows in (a large filter could runaway)
-   // before we've reached the seed. The centered/newest paths observe right away.
+   // load its top sentinel would page newer rows in (a large lane could runaway)
+   // before we've reached the seed. The centered/top paths observe right away.
    if (!landOnceMode) observe(my)
 
-   // Fill rows NEAREST the anchor first (bounded concurrency), so the packs for
-   // what you're looking at resolve before off-screen rows — progressive fill
-   // prioritized by navigation position. Out-of-order arrival within a wave is
-   // fine: each card fills its own row. Pin the rows' real heights, relabel
-   // dividers (which skip still-skeleton rows), and re-assert the anchor
-   // (immediate-anchor reader return only) so a height change above the seed
-   // doesn't drift it —
-   // coalesced to ONE flush per animation frame, not per card: pinHeights'
-   // offsetHeight read after relabelDividers' divider churn forces a full
-   // synchronous relayout, and per-card that's O(rows) forced reflows packed into
-   // first paint (the fetchOlder/fetchNewer paths already batch per fetch). A
-   // warm cache drains every card in one task, so without the frame gate the
-   // whole batch still thrashed. No requestAnimationFrame (jsdom) → flush per
-   // card, the order the unit tests observe.
-   const pendingFill: HTMLElement[] = []
-   let fillFrame = 0
-   const flushFill = (): void => {
-      fillFrame = 0
-      if (my !== tok || !pendingFill.length) return
-      pinHeights(pendingFill.splice(0))
-      relabelDividers()
-      if (immediate) reassertAnchor(seed)
+   // A ★ Saved row whose card is not resident (past SAVED_CAP, or saved since
+   // the view opened) was born a skeleton: look the cards up now, the rows
+   // nearest the seed first, and fill them in place before the settle measures.
+   const missing = ids.filter((id) => v.card(id) === undefined)
+   if (missing.length) {
+      const at = ids.indexOf(seed)
+      missing.sort((a, b) => Math.abs(ids.indexOf(a) - at) - Math.abs(ids.indexOf(b) - at))
+      await fillSkeletons(my, v, missing, immediate ? seed : -1)
+      if (my !== tok) return
+      // The seed's own card arrived: claim it now, on the claim's own rules (no
+      // landing since the build started, nothing holding the cursor). The
+      // highlight follows at once, and land-once re-arms on it: the cursor moved
+      // by this build's hand, not a landing's.
+      if (!seedCard && claimCursor(my, v, seed)) {
+         refresh()
+         armedChron = nav.currentChron()
+      }
    }
-   const anchorIdx = chronsDesc.indexOf(seed)
-   const fillOrder = chronsDesc.map((_, k) => k).sort((a, b) => Math.abs(a - anchorIdx) - Math.abs(b - anchorIdx))
-   await runPool(fillOrder, POOL_LIMIT, async (k) => {
-      if (my !== tok) return
-      const card = await data.loadMeta(chronsDesc[k])
-      if (my !== tok) return
-      fillRow(rows[k], card, seenNow()) // the read state as of this fill, not of the build
-      pendingFill.push(rows[k])
-      if (typeof requestAnimationFrame !== "function") flushFill()
-      else if (!fillFrame) fillFrame = requestAnimationFrame(flushFill)
-   })
-   if (my !== tok) return
-   if (fillFrame) cancelAnimationFrame(fillFrame)
-   // Final authoritative pass: pin whatever a cancelled frame left pending, then
-   // the full divider/anchor sync (keeps the every-row-pinned invariant — see
-   // pinHeights — before the land-once measurement below).
-   if (pendingFill.length) pinHeights(pendingFill.splice(0))
-   relabelDividers()
-   if (immediate) reassertAnchor(seed)
 
    // Both anchored modes finish by CONVERGING THE MEASUREMENT over frames:
-   // content-visibility rows paint taller and web fonts reflow AFTER the fill,
+   // content-visibility rows paint taller and web fonts reflow AFTER the mount,
    // and an off-screen row reports the size the browser last REMEMBERED for it
    // (contain-intrinsic-size: auto) until the next rendering update — so a
-   // centring measured in the fill's own task lands short, by hundreds of pixels
+   // centring measured in the mount's own task lands short, by hundreds of pixels
    // when the rows above are tall. Each frame re-pins every row's current true
    // height (so even off-screen rows reserve their real size) and computes where
    // the seed centres; once that target has held for two frames the layout has
    // settled. Bounded so a never-settling layout can't spin; abandoned if the
    // user scrolls first. No requestAnimationFrame (jsdom) → settle synchronously.
    //
-   // - Land-once (a fresh anchor: boot/filter change) measures WITHOUT moving and
+   // - Land-once (a fresh anchor: boot/lane change) measures WITHOUT moving and
    //   scrolls a single time at the end: scrolling onto still-growing rows and
    //   then correcting is exactly the visible "bump". Only then does the observer
    //   start.
    // - The immediate anchor (anchorNow: returning from the reader, and a split
    //   view's cold build beside an open article) is already on screen, so it
    //   FOLLOWS the target each frame it moves, keeping the row in view.
-   // Anything else (the newest-default -1) has nothing to land: the observer is
-   // already live (started above), so this is the whole of render's tail.
-   if (!landOnceMode && !immediate) return
+   // Anything else (a top seed) has nothing to land: the observer is already
+   // live (started above), so the first viewport scan is the whole of render's
+   // tail.
+   if (!landOnceMode && !immediate) {
+      scheduleScan()
+      return
+   }
    const allRows = (): HTMLElement[] => (rowsEl ? [...rowsEl.querySelectorAll<HTMLElement>("a.srr-row")] : [])
    const commit = (): void => {
       unveil()
       container.classList.remove(ANCHORING_CLASS)
-      if (!landOnceMode) return // the immediate anchor followed as it went; its observer is live
+      if (!landOnceMode) {
+         scheduleScan() // landed: the viewport shows the build now
+         return // the immediate anchor followed as it went; its observer is live
+      }
       // The list and the reader share the window scroll. This scroll is DEFERRED
       // (fonts.ready + a settle loop), so a row opened meanwhile — layout.ts's effect
       // sets container.hidden (el.listView.hidden) once focus moves to the reader —
@@ -1297,6 +1252,7 @@ export async function render(anchorNow = false, onInteractive?: () => void): Pro
          userScrolled = false
       }
       observe(my)
+      scheduleScan() // landed: the scan's frame runs after the scroll above
    }
    if (typeof requestAnimationFrame === "function") {
       let lastTarget = -1
@@ -1308,7 +1264,7 @@ export async function render(anchorNow = false, onInteractive?: () => void): Pro
          // cursor has moved off the armed anchor (commit then skips the scroll
          // but still starts the observer).
          if (container.hidden || userScrolled || !rowsEl || nav.currentChron() !== armedChron) return commit()
-         pinHeights(allRows()) // re-measure true (post-paint/post-font) heights
+         pinHeights(filledRows(allRows())) // re-measure true (post-paint/post-font) heights
          const target = chronScrollTarget(seed) ?? -1
          if (target === lastTarget) stable++
          else {
@@ -1322,107 +1278,46 @@ export async function render(anchorNow = false, onInteractive?: () => void): Pro
       const fontsReady = document.fonts?.ready ?? Promise.resolve()
       void fontsReady.then(() => requestAnimationFrame(tick))
    } else {
-      pinHeights(allRows())
+      pinHeights(filledRows(allRows()))
       if (immediate) reassertAnchor(seed)
       commit()
    }
 }
 
-// Search render: the full hit-set is pre-loaded into nav's snapshot via
-// SearchLane.prepare() (nav/lane-search.ts; search.ts caches results per query).
-// Rows are built directly from the search snapshot's per-hit {f,w,t} cards
-// (nav.searchCard) — no per-row meta fetch, since search.loadHits already parsed
-// them during the scan. Search suppresses day dividers (relabelDividers returns
-// early in search mode).
-async function renderSearch(my: object, onInteractive?: () => void): Promise<void> {
-   // Walk newest-first from the total_art ceiling to get the first batch.
-   const seed = await nav.feedLeft(data.db.total_art - 1)
-   if (my !== tok) return
-   if (seed === -1) {
-      bailEmpty(onInteractive)
-      return
-   }
-   // The newest hit is the cursor position for a search render (the article
-   // switchFilter → last() opens); select it before building rows so
-   // rowEl paints .srr-row-current on it. Under split the reader's open article
-   // keeps the cursor instead (mayClaimCursor) — a query is typed WHILE reading,
-   // and the arrows must keep stepping from what is on screen.
-   await claimCursor(my, seed)
-   if (my !== tok) return
-
-   const older = await walk(my, seed, BATCH, "older")
-   if (my !== tok) return
-   if (older.chrons.length === 0) {
-      bailEmpty(onInteractive)
-      return
-   }
-   oldest = older.chrons[older.chrons.length - 1]
-   newest = older.chrons[0]
-   exhaustedBottom = older.exhausted || atOldestEnd(oldest)
-   exhaustedTop = true // nothing newer than the newest hit
-
-   const seen = seenNow()
-   const savedSet = savedNow()
-   const rows = older.chrons.map((c) => rowEl(c, nav.searchCard(c) ?? null, seen, savedSet))
-   mountRows(rows)
-   sc.to(0)
-   notifyScroll()
-   userScrolled = false
-   onInteractive?.()
-   observe(my)
-
-   // Rows already carry their {f,w,t} from the search snapshot (no extra fetch).
-   // Pin the heights of those filled rows; only a chron missing from the snapshot
-   // (defensive — shouldn't happen) falls back to a lazy meta fill.
-   const prefilled = rows.filter((_, k) => nav.searchCard(older.chrons[k]))
-   if (prefilled.length) pinHeights(prefilled)
-   const missing = older.chrons.map((c, k) => (nav.searchCard(c) ? -1 : k)).filter((k) => k >= 0)
-   if (missing.length) {
-      await runPool(missing, POOL_LIMIT, async (k) => {
-         if (my !== tok) return
-         const card = await data.loadMeta(older.chrons[k])
-         if (my !== tok) return
-         fillRow(rows[k], card, seenNow())
-         pinHeights([rows[k]])
-      })
-   }
-}
-
 // Drop the built-window claim so the NEXT show() takes the rebuild path even
-// under an unchanged filter key. For actions that change the filter's
-// MEMBERSHIP while the list is hidden behind the reader (markUnreadFrom
-// re-raising the unseen bounds: newly-unread rows are missing from the loaded
-// window) — rebuilding the display:none list immediately would pin zero row
-// heights, so invalidate now, rebuild on return.
+// under an unchanged membership key. For a list hidden behind the reader whose
+// rows no longer fit (a breakpoint crossing re-lays the pane) — rebuilding the
+// display:none list immediately would pin zero row heights, so invalidate now,
+// rebuild on return.
 export function invalidate(): void {
    builtKey = null
    // Also drop the live observer and the arrivals pill NOW, not at the next
    // render: a split→narrow crossing in the reader view re-routes without
-   // rendering the list, so the pane-rooted IntersectionObserver and the pill's
-   // window/container scroll listeners would otherwise dangle until the list is
-   // next shown. Strictly cleaner for every caller (frontier moves, mount
-   // changes) — the rebuild this claims recreates both anyway.
+   // rendering the list, so the pane-rooted IntersectionObserver and a count
+   // that belongs to the old layout would otherwise outlive it until the list is
+   // next shown. Strictly cleaner for every caller — the rebuild this claims
+   // recreates both anyway.
    teardownObserver()
    resetNewPill()
 }
 
-// Re-show an already-built list (same filter). When the reader's article is
+// Re-show an already-built list (same lane). When the reader's article is
 // already a rendered row — the common return path: you stepped a few articles
 // within the loaded window — re-anchor by scrolling to it (centered, like every
-// list anchor), with NO feed walk, fetch or rebuild. Filter change, or an
-// article outside the window (you jumped, or navigated past the loaded batch),
-// falls through to a bounded rebuild. `anchorNow` (returning from the reader)
-// only matters on that rebuild path: it makes render() commit the centered
-// anchor immediately instead of land-once.
+// list anchor), with NO request and NO rebuild. A lane change, or an article
+// outside the rendered rows (you jumped, or navigated past them), falls through
+// to a rebuild. `anchorNow` (returning from the reader) only matters on that
+// rebuild path: it makes render() commit the centered anchor immediately
+// instead of land-once.
 // The fast path re-derives nothing itself: the listRows effect refreshes a list
-// whose mount, seen map or saved set moved, when this command's rendering hold
+// whose flags, saved set or cursor moved, when this command's rendering hold
 // ends. The one exception is geometry: in ★ Saved that refresh DROPS rows
 // un-saved from the reader, and a dropped row above the anchor would shift it
 // by its height after the centring scroll — so those rows go first.
 export async function show(anchorNow = false, onInteractive?: () => void): Promise<void> {
    const pos = nav.currentChron()
    if (builtKey === membershipKey() && rowsEl && pos >= 0 && findRow(pos)) {
-      if (nav.isSavedFilter()) dropUnsavedRows(savedNow())
+      if (savedView()) dropUnsavedRows(savedNow())
       scrollChronToView(pos)
       notifyScroll()
       onInteractive?.() // reuse path is already interactive
@@ -1433,28 +1328,27 @@ export async function show(anchorNow = false, onInteractive?: () => void): Promi
 
 // Split view: after a reader-pane step, bring the list along — re-derive the
 // row highlight and nudge the cursor row into the pane's live band without
-// re-centering on every keypress. A cursor that stepped outside the loaded
-// window falls back to show(true)'s bounded rebuild (whose fast path is
-// exactly this scroll when the row exists). Returns that rebuild (its failure
-// already reported through onError), or null when none started — a pane built
-// here still owes the search bar its sync, which the caller chains.
+// re-centering on every keypress. A cursor that stepped outside the rendered
+// rows falls back to show(true)'s rebuild (whose fast path is exactly this
+// scroll when the row exists). Returns that rebuild (its failure already
+// reported through onError), or null when none started — a pane built here
+// still owes the search bar its sync, which the caller chains.
 export function followCursor(): Promise<void> | null {
-   const chron = nav.currentChron()
-   // A landing with NO cursor is still a landing. nav.switchFilter answers an
-   // unstarted lane with the armed "not started" placeholder at pos = -1, so
-   // picking a lane (or cycling to one with W/S) from the READER surface got
-   // here with nothing to follow and returned — leaving the pane on the PREVIOUS
-   // lane's rows while the toolbar readout and the hash both named the new one:
-   // 31 [ALL] rows under a "Sport" heading that has 15. Below the breakpoint that
-   // staleness is invisible and self-correcting (the list is display:none and
-   // rebuilds on return); under split the pane is on screen, and "it re-derives
-   // on its next open" is a promise about a surface that never closes. There is
-   // no row to anchor, so rebuild unanchored rather than early-returning.
-   if (chron < 0) {
+   const id = nav.currentChron()
+   // A lane change that leaves no cursor (an empty lane lands nowhere) is still
+   // a lane change. Picking such a lane (or cycling to one with W/S) from the
+   // READER surface got here with nothing to follow and returned — leaving the
+   // pane on the PREVIOUS lane's rows while the toolbar readout and the hash
+   // both named the new one. Below the breakpoint that staleness is invisible
+   // and self-correcting (the list is display:none and rebuilds on return);
+   // under split the pane is on screen, and "it re-derives on its next open" is
+   // a promise about a surface that never closes. There is no row to anchor, so
+   // rebuild unanchored rather than early-returning.
+   if (id < 0) {
       return builtKey !== membershipKey() ? show(true).catch(onError) : null
    }
    // The same freshness gate show() applies, and for the same reason: a window
-   // built for another filter — or invalidated (builtKey === null) — must
+   // built for another lane — or invalidated (builtKey === null) — must
    // REBUILD, never merely be scrolled. Without this an invalidate() that is
    // NOT followed by a render lands here on the fast path over a stale row set
    // whose observer invalidate() just tore down, leaving the pane on screen with
@@ -1464,12 +1358,12 @@ export function followCursor(): Promise<void> | null {
    // render() clears the rows synchronously and anchors on the cursor itself —
    // typically the listSurface effect's, in this same flush. A second show()
    // would only supersede it.
-   if (!rowsEl && builtKey === membershipKey() && builtFor === chron) return null
-   const row = builtKey === membershipKey() ? findRow(chron) : null
+   if (!rowsEl && builtKey === membershipKey() && builtFor === id) return null
+   const row = builtKey === membershipKey() ? findRow(id) : null
    if (!row) {
       // Report a failed rebuild instead of swallowing it. Under split this
       // fallback IS the pane's only build path for a reader-side step, so a
-      // dropped pack left a permanently blank pane with no message and no
+      // failed page left a permanently blank pane with no message and no
       // retry — the one place a silent catch costs a whole surface. onError is
       // the same seam a scroll-paging failure uses (app.ts: the popup, whose
       // retry re-renders the list).
@@ -1480,28 +1374,37 @@ export function followCursor(): Promise<void> | null {
    return null
 }
 
-// Re-derive read/unread dots + saved stars + the current-article highlight from
-// the live state (you may have read or saved some in the reader), and in the
+// Re-derive read/unread weight + saved stars + the current-article highlight
+// from live state (you may have read or saved some in the reader), and in the
 // Saved view drop rows un-saved elsewhere. Does NOT move scroll — show() owns
-// re-anchoring.
+// re-anchoring. The read weight is the build's view's effective flag: a mark
+// the overlay holds greys its row here, and the row STAYS (spec §5.2: marks
+// never reload the view; only an explicit entry collapses an unread-only list).
+// It is also where a skeleton whose card lookup failed is asked for again: the
+// listRows effect runs it on every state, page and mark.
 export function refresh(): void {
    if (!rowsEl) return
-   const seen = seenNow()
+   const v = lv
    const savedSet = savedNow()
    const current = nav.currentChron()
    rowsEl.querySelectorAll<HTMLElement>("a.srr-row").forEach((a) => {
-      const chron = Number(a.dataset.chron)
-      a.classList.toggle("srr-row-unread", nav.isRowUnread(chron, Number(a.dataset.feed), seen))
-      a.classList.toggle("srr-row-current", chron === current)
-      const saved = savedSet.has(chron)
+      const id = Number(a.dataset.chron)
+      // A skeleton has no card, hence no flag, to show yet.
+      if (v !== null && a.dataset.feed !== undefined) a.classList.toggle("srr-row-unread", !v.effectiveRead(id))
+      a.classList.toggle("srr-row-current", id === current)
+      const saved = savedSet.has(id)
       a.classList.toggle("srr-row-saved", saved)
       // rowEl builds every row as `a.append(body, star)`, so the star IS the last
       // element child — an O(1) read where the descendant query ran ~90 times per
       // refresh(), and refresh() runs on every reader-pane step under split.
       a.lastElementChild?.setAttribute("aria-pressed", String(saved))
    })
-   if (nav.isSavedFilter()) dropUnsavedRows(savedSet)
+   if (savedView()) dropUnsavedRows(savedSet)
    syncRovingTab() // the live current highlight (or a saved-view removal) may have moved the cursor
+   scheduleScan() // the arrivals above the viewport follow the same marks and pages
+   if (rowsEl === null || v === null) return
+   const skeletons = [...rowsEl.querySelectorAll<HTMLElement>("a.srr-row-skeleton")].map((a) => Number(a.dataset.chron))
+   if (skeletons.length) void fillSkeletons(tok, v, skeletons)
 }
 
 // In the Saved view, an article un-saved from the reader is gone from the feed —
@@ -1516,51 +1419,56 @@ function dropUnsavedRows(savedSet: Set<number>): void {
       removedAny = true
    })
    if (!removedAny) return
+   syncEdges() // page on from the rows that remain, not from a removed one
    relabelDividers() // drop any day divider orphaned by the removed rows (#11)
    if (rowsEl && !rowsEl.querySelector("a.srr-row")) showEmptyState() // (#1)
 }
 
-// Force a rebuild regardless of builtKey — used after an unseen-only toggle or a
-// search-query change, where the filter token may be unchanged but its
-// membership (raised bounds / new hit set) is not.
+// Force a rebuild regardless of builtKey: the same view repainted from the
+// cards it holds (its membership key is unchanged, so show() would only scroll).
 export function rerender(): Promise<void> {
    builtKey = null
    return render()
 }
 
-// After a store refresh grew the feed: reopen the top of the list WITHOUT
-// rebuilding or moving the viewport (the fully-silent contract). Probes for a
-// newer MATCH first so the LATEST terminus doesn't flicker off when the refresh
-// brought nothing for this filter; when one exists, the terminus comes off
-// (scroll-compensated) and the top sentinel resumes paging — parked at the very
-// top (the usual exhaustedTop position) the reopened runway pages in immediately
-// but invisibly (the prepend compensation keeps the viewport pinned, so the new
-// rows sit above the fold until the user scrolls up); away from the top it pages
-// in when the sentinel next enters its rootMargin. An empty state (fresh store,
-// all-caught-up, no rows) rebuilds instead: there is nothing on screen to
-// disturb.
+// After an adopted state brought new articles (a gen adoption): reopen the top
+// of the list WITHOUT rebuilding or moving the viewport (the fully-silent
+// contract). nav.onStoreRefreshed has already started the view's pageNewer —
+// an after= page from the window's top range, or ★ Saved's refetch rule
+// (design §3.3, §6.3) — which never reloads the view. Asking again shares that
+// request, or pages after what it brought; either way the window answers
+// whether anything now lies above the top row. When something does, the
+// terminus comes off (scroll-compensated) and the top sentinel resumes paging —
+// parked at the very top the reopened runway pages in immediately but
+// invisibly (the prepend compensation keeps the viewport pinned, so the new rows
+// sit above the fold until the user scrolls up); away from the top it pages in
+// when the sentinel next enters its rootMargin. When nothing does, the terminus
+// stays (no flicker). An empty state (fresh store, all-caught-up, no rows)
+// rebuilds instead: there is nothing on screen to disturb.
 export async function onStoreGrown(): Promise<void> {
    if (growing) return
    growing = true
    try {
       if (!rowsEl || !rowsEl.querySelector("a.srr-row")) {
+         // A view that was empty at entry gains its first cards through that same
+         // pageNewer (an at=oldest page, design 5b-h): wait for it, so the
+         // rebuild seeds from them instead of finding the view still empty.
+         if (lv !== null) await lv.pageNewer().catch(() => 0)
          await rerender()
          return
       }
-      refresh() // re-derive row state; cheap, covers a gen-rebuild's changed feeds
+      refresh() // re-derive row state; cheap, covers flags the new state moved
       // refresh() can collapse a now-empty Saved view to its empty state
       // (showEmptyState nulls rowsEl) — nothing left to reopen.
-      if (!rowsEl) return
+      if (!rowsEl || lv === null) return
       if (!exhaustedTop || newest < 0) return
       const my = tok
-      const found = await nav.neighborNewer(newest).catch(() => -1)
-      if (my !== tok || found === -1) return // superseded by a rebuild, or nothing newer
+      const v = lv
+      await v.pageNewer().catch(() => 0)
+      // Superseded by a rebuild, or nothing above the top row for this lane.
+      if (my !== tok || !rowsEl || v.edge(newest, "up") === "end") return
       exhaustedTop = false
       syncTopTerminus(true)
-      // Open the arrivals window: every batch the reopened runway prepends from
-      // here until the top re-exhausts is fresh content the user has not seen,
-      // so fetchNewer counts it toward the "N new" pill (noteNewAbove).
-      grownRunway = true
       // Kick the observer: IntersectionObserver only fires on intersection
       // CHANGES, and at the parked-at-scroll-0 position the top sentinel is
       // ALREADY intersecting — removing the terminus doesn't change that, and
@@ -1582,37 +1490,39 @@ export async function onStoreGrown(): Promise<void> {
       // this exactly as silent as the observer path: same freshness token, same
       // loadingTop guard (so the kick above and this call cannot both prepend
       // the same batch), and its viewport-anchored scroll compensation means
-      // nothing the user is looking at moves.
+      // nothing the user is looking at moves. The pill needs nothing from here:
+      // it counts from the window, which holds these arrivals now (the page
+      // bumped windowRev, and the listRows effect's refresh() rescans).
       await fetchNewer(my)
    } finally {
       growing = false
    }
 }
 
-function findRow(chron: number): HTMLElement | null {
-   return rowsEl ? rowsEl.querySelector<HTMLElement>(`a.srr-row[data-chron="${chron}"]`) : null
+function findRow(id: number): HTMLElement | null {
+   return rowsEl ? rowsEl.querySelector<HTMLElement>(`a.srr-row[data-chron="${id}"]`) : null
 }
 
-// Scroll the row for `chron` into view: its vertical midpoint lands at the
+// Scroll the row for `id` into view: its vertical midpoint lands at the
 // center of the area below the sticky search bar — keep the anchored article in
 // the middle, with context above and below, on every list arrival (reader
-// return, filter change, boot). sc.to clamps to [0, maxScroll], so an
-// anchor near the top or bottom of the feed lands as close to centered as the
+// return, lane change, boot). sc.to clamps to [0, maxScroll], so an
+// anchor near the top or bottom of the lane lands as close to centered as the
 // content allows. A no-op if the row isn't rendered (e.g. saved view dropped it
 // on return) — the caller then keeps the current scroll.
-function scrollChronToView(chron: number): void {
-   const target = chronScrollTarget(chron)
+function scrollChronToView(id: number): void {
+   const target = chronScrollTarget(id)
    if (target !== null) sc.to(target)
 }
 
-// The clamped scrollY that would center `chron`'s row — the pure computation
+// The clamped scrollY that would center `id`'s row — the pure computation
 // behind scrollChronToView, also used by the land-once loop to detect when the
 // target has stopped moving (layout settled) BEFORE committing a single scroll.
 // null if the row isn't rendered. Centering parks the row mid-band, away from
 // the sticky day divider, reserving only the bar (topInset stays the
 // top-alignment inset for scrollRowIntoView / the cursor seed).
-function chronScrollTarget(chron: number): number | null {
-   const row = findRow(chron)
+function chronScrollTarget(id: number): number | null {
+   const row = findRow(id)
    if (!row) return null
    const rect = row.getBoundingClientRect()
    const top = sc.absTop(rect.top)
@@ -1642,79 +1552,82 @@ function topInset(): number {
    return stickyOffset() + dividerInset()
 }
 
-// Pull the next older batch and append it below. Guarded against re-entry; bails
-// on a stale token without touching the DOM.
+// Paint the next batch below the bottom row and append it, from the window's
+// resident cards — paging the window first only when the painted rows have
+// reached the edge of what it holds (nextBatch). Guarded against re-entry;
+// bails on a stale token without touching the DOM.
 async function fetchOlder(my: object): Promise<void> {
-   if (my !== tok || exhaustedBottom || loadingBottom || !rowsEl) return
+   const v = lv
+   if (my !== tok || exhaustedBottom || loadingBottom || !rowsEl || v === null) return
    loadingBottom = true
    try {
-      const start = await nav.neighborOlder(oldest) // strict older neighbor of the current bottom edge
-      if (my !== tok) return
-      const { chrons, exhausted } = await walk(my, start, BATCH, "older")
-      if (my !== tok) return
-      if (chrons.length === 0) {
+      const ids = await nextBatch(my, v, oldest, "down")
+      if (my !== tok || !rowsEl) return
+      if (ids === null) {
          exhaustedBottom = true
          return
       }
-      const arts = await Promise.all(chrons.map((c) => data.loadMeta(c)))
+      // A page that brought nothing here yet: the next scroll (or pump round)
+      // asks again rather than calling it the end.
+      if (!ids.length) return
+      // ★ Saved: cards not resident yet are looked up before the rows are drawn,
+      // so a page-in is born filled like every other (no request otherwise). A
+      // lookup that failed draws its row a skeleton, which refresh() asks again for.
+      await v.fillCards(ids)
       if (my !== tok || !rowsEl) return
-      // Read AFTER the fetch: a seen/saved write that landed meanwhile is already
-      // in the rows it repainted, and this page must not undo it.
-      const seen = seenNow()
+      // Read AFTER the awaits: a mark or a save that landed meanwhile is in the
+      // flags and the set read here, and this page must not undo it.
       const savedSet = savedNow()
-      // Commit the window cursor only after loadMeta resolves: a transient
-      // rejection must not advance oldest/exhaustedBottom past a batch that never
-      // rendered, which would permanently skip those rows on the next page.
-      oldest = chrons[chrons.length - 1]
-      if (exhausted || atOldestEnd(oldest)) exhaustedBottom = true
+      oldest = ids[ids.length - 1]
+      if (v.edge(oldest, "down") === "end") exhaustedBottom = true
       const frag = document.createDocumentFragment()
       const older: HTMLElement[] = []
-      chrons.forEach((c, k) => {
-         const row = rowEl(c, arts[k], seen, savedSet)
+      for (const id of ids) {
+         const row = viewRow(v, id, savedSet)
          older.push(row)
          frag.appendChild(row)
-      })
+      }
       rowsEl.appendChild(frag)
       relabelDividers()
-      pinHeights(older) // keep the every-row-pinned invariant (see pinHeights)
+      pinHeights(filledRows(older)) // keep the every-row-pinned invariant (see pinHeights)
       trimWindow("top") // paged down: recycle the far end above
    } finally {
       if (my === tok) {
          loadingBottom = false
-         syncBottomTerminus() // append the terminus the moment we page off the oldest end
+         syncBottomTerminus() // append the terminus the moment the bottom is the lane's end
       }
    }
 }
 
-// Pull the next newer batch and PREPEND it above, compensating window scroll so
-// the viewport stays put (the content above the fold shifts down by the new
-// rows' height). overflow-anchor:none on the list (see styles.css) keeps the
-// browser from also adjusting — manual compensation is the sole adjuster, so it
-// behaves the same on engines with and without scroll anchoring (Safari has none).
+// Paint the next batch above the top row and PREPEND it, compensating window
+// scroll so the viewport stays put (the content above the fold shifts down by
+// the new rows' height). overflow-anchor:none on the list (see styles.css) keeps
+// the browser from also adjusting — manual compensation is the sole adjuster, so
+// it behaves the same on engines with and without scroll anchoring (Safari has
+// none).
 async function fetchNewer(my: object): Promise<void> {
-   if (my !== tok || exhaustedTop || loadingTop || newest === -1 || !rowsEl) return
+   const v = lv
+   if (my !== tok || exhaustedTop || loadingTop || newest === -1 || !rowsEl || v === null) return
    loadingTop = true
    try {
-      const start = await nav.neighborNewer(newest) // strict newer neighbor of the current top edge
-      if (my !== tok) return
-      const { chrons, exhausted } = await walk(my, start, BATCH, "newer") // ascending
-      if (my !== tok) return
-      if (chrons.length === 0) {
+      const ids = await nextBatch(my, v, newest, "up") // nearest first: the rows just above
+      if (my !== tok || !rowsEl) return
+      if (ids === null) {
          exhaustedTop = true
          return
       }
-      const arts = await Promise.all(chrons.map((c) => data.loadMeta(c)))
-      if (my !== tok) return
-      const seen = seenNow() // after the fetch, as in fetchOlder
-      const savedSet = savedNow()
-      // Commit the cursor only after loadMeta resolves (see fetchOlder).
-      newest = chrons[chrons.length - 1]
-      if (exhausted || atNewestEnd(newest)) exhaustedTop = true
+      if (!ids.length) return
+      await v.fillCards(ids)
+      if (my !== tok || !rowsEl) return
+      const savedSet = savedNow() // after the awaits, as in fetchOlder
+      newest = ids[ids.length - 1]
+      if (v.edge(newest, "up") === "end") exhaustedTop = true
       const frag = document.createDocumentFragment()
-      // chrons is ascending; prepend newest-first so the block reads top-down.
+      // ids run nearest first (upward); prepend top-down so the block reads in
+      // display order.
       const fresh: HTMLElement[] = []
-      for (let k = chrons.length - 1; k >= 0; k--) {
-         const row = rowEl(chrons[k], arts[k], seen, savedSet)
+      for (let k = ids.length - 1; k >= 0; k--) {
+         const row = viewRow(v, ids[k], savedSet)
          fresh.push(row)
          frag.appendChild(row)
       }
@@ -1732,19 +1645,17 @@ async function fetchNewer(my: object): Promise<void> {
       compensateAround(anchor, () => {
          host.insertBefore(frag, host.firstChild)
          relabelDividers()
-         pinHeights(fresh)
+         pinHeights(filledRows(fresh))
       })
-      // The compensation above is exactly what makes these rows invisible when
-      // they are fresh arrivals — so that is where the pill's count comes from.
-      // Ordinary upward paging (grownRunway false) stays silent as before.
-      if (grownRunway) noteNewAbove(chrons.length)
+      // The compensation above is exactly what keeps these rows out of sight.
+      // The pill already counts the unread among them: the window's count follows
+      // what the window holds (a page it absorbs reaches refresh() through the
+      // listRows effect), never what the list has painted.
       trimWindow("bottom") // paged up: recycle the far end below
    } finally {
       if (my === tok) {
          loadingTop = false
-         syncTopTerminus(true) // prepend the terminus the moment we page off the newest end
-         // The reopened runway is drained — later prepends are the user paging.
-         if (exhaustedTop) grownRunway = false
+         syncTopTerminus(true) // prepend the terminus the moment the top is the lane's end
       }
    }
 }
@@ -1781,10 +1692,10 @@ function observe(my: object): void {
    )
    observer.observe(topSentinel)
    observer.observe(bottomSentinel)
-   // The older batch below the anchor may not fill the viewport (tall screen /
-   // sparse filter); pump until the bottom sentinel sits below the fold or the
-   // feed is exhausted. The newer side above needs no initial pump — it's
-   // off-screen until the user scrolls up, where the observer pages it in.
+   // The batch below the anchor may not fill the viewport (tall screen / sparse
+   // lane); pump until the bottom sentinel sits below the fold or the lane is
+   // exhausted. The side above needs no initial pump — it's off-screen until the
+   // user scrolls up, where the observer pages it in.
    pump(my).catch((err) => reportPageError(my, err))
 }
 
@@ -1798,19 +1709,17 @@ async function pump(my: object): Promise<void> {
          // el.listView.hidden = true) has no layout box, so getClientRects() is
          // empty and getBoundingClientRect() below returns all-zeros — making the
          // below-the-fold break (rect.top > …) never fire. pump would then page to
-         // EXHAUSTION, walking the whole archive. This is the unread-only freeze:
-         // the toggle lives in config, so its list.rerender() runs while the list
-         // is hidden; with a live anchor that has a long older-unread tail (e.g. a
-         // list-cursor selection near the newest end) pump fetched every pack and
-         // hung the tab. Bailing loses nothing — the IntersectionObserver re-pumps
-         // when the list is shown and the sentinel intersects.
+         // EXHAUSTION, requesting the whole lane page by page. A rebuild while
+         // the list is hidden (a Show-read flip from the reader) is exactly that
+         // case. Bailing loses nothing — the IntersectionObserver re-pumps when
+         // the list is shown and the sentinel intersects.
          if (!bottomSentinel.getClientRects().length) break
          const rect = bottomSentinel.getBoundingClientRect()
          if (rect.top > sc.viewportH() + 800) break
          const before = rowsEl.childElementCount
          await fetchOlder(my)
-         // No progress and not exhausted (a transient fetchOlder no-op) — stop to
-         // avoid a busy spin; the next scroll/observer tick will retry.
+         // No progress and not exhausted (a page that brought nothing yet) — stop
+         // to avoid a busy spin; the next scroll/observer tick will retry.
          if (rowsEl && rowsEl.childElementCount === before && !exhaustedBottom) break
       }
    } finally {
@@ -1824,22 +1733,23 @@ function teardownObserver(): void {
 }
 
 // ── Keyboard selection cursor ────────────────────────────────────────────────
-// The list is a window over the SAME feed sequence the reader steps through, so
-// its rows top→bottom are strictly newest→oldest (the filter's order). A/← select
-// the OLDER neighbor (the row below) and D/→ the NEWER (the row above), mirroring
+// The list is a window over the SAME view the reader steps through, so its rows
+// top→bottom are the view's display order. A/← select the row below and D/→ the
+// row above — in an ordered lane the OLDER and the NEWER neighbour, mirroring
 // the reader's left()/right() so the same key reaches the same article on either
-// surface. The selected row carries .srr-row-current (the reader's highlight) and
-// nav.select() tracks it in model.cursor, so opening it (tap) or re-anchoring the list
-// later stays consistent. The neighbor is just the adjacent row — no feed walk —
-// and the infinite window pages one batch when the neighbor isn't loaded yet.
-// Returns the now-selected chronIdx, or -1 when there's nowhere to move.
+// surface. The selected row carries .srr-row-current (the reader's highlight)
+// and nav.select() tracks it in model.cursor, so opening it (tap) or
+// re-anchoring the list later stays consistent. The neighbor is just the
+// adjacent row, and the infinite list pages one batch when the neighbor isn't
+// painted yet. Returns the now-selected id, or -1 when there's nowhere to move.
 export async function moveSelection(dir: "older" | "newer"): Promise<number> {
    if (!rowsEl) return -1
    const my = tok
    const cur = rowsEl.querySelector<HTMLElement>("a.srr-row.srr-row-current")
    if (!cur) {
-      // No cursor yet (fresh list, or the reader's article isn't a rendered row):
-      // the first key just drops the cursor on the topmost row in view, no step.
+      // No cursor yet (the reader's article isn't a rendered row, or a live
+      // reader kept the cursor under split): the first key just drops the
+      // cursor on the topmost row in view, no step.
       const start = firstVisibleRow()
       if (!start) return -1
       selectRow(start)
@@ -1847,15 +1757,15 @@ export async function moveSelection(dir: "older" | "newer"): Promise<number> {
    }
    let target = rowSibling(cur, dir)
    if (!target) {
-      // At the loaded edge — page one batch that way (append older / prepend
-      // newer), then retry the sibling once. A stale token or an in-flight load
+      // At the painted edge — page one batch that way (append below / prepend
+      // above), then retry the sibling once. A stale token or an in-flight load
       // leaves target null and the keypress no-ops; the next press retries.
       await (dir === "older" ? fetchOlder(my) : fetchNewer(my))
       if (my !== tok || !rowsEl) return -1
       target = rowSibling(cur, dir)
    }
    if (!target) {
-      // Still no neighbor. When the feed is genuinely exhausted that way we're at
+      // Still no neighbor. When the lane is genuinely exhausted that way we're at
       // the end/beginning of the list — bump the current row to make the boundary
       // clear. (A null target while NOT exhausted is a transient in-flight page;
       // no cue, since the next press will advance once it lands.)
@@ -1868,8 +1778,8 @@ export async function moveSelection(dir: "older" | "newer"): Promise<number> {
 
 // Nudge the current row toward the edge it can't pass and let it spring back — a
 // localized "rubber-band" so a key press at the start/end of the list reads as a
-// boundary, not a dropped input. Direction-aware (down at the oldest end, up at
-// the newest); the animation self-clears, and a remove+reflow restarts it on a
+// boundary, not a dropped input. Direction-aware (down at the bottom end, up at
+// the top); the animation self-clears, and a remove+reflow restarts it on a
 // rapid repeat. Honors prefers-reduced-motion via the CSS (animation: none).
 function bumpEdge(row: HTMLElement, dir: "older" | "newer"): void {
    // Clear the OTHER direction's bump first; restartAnimation only knows its own.
@@ -1878,8 +1788,8 @@ function bumpEdge(row: HTMLElement, dir: "older" | "newer"): void {
 }
 
 // The adjacent row in `dir` (older = below / next sibling, newer = above /
-// previous sibling), or null at the loaded edge. Skips day-strata dividers, which
-// sit between rows inside rowsEl.
+// previous sibling), or null at the painted edge. Skips day-strata dividers,
+// which sit between rows inside rowsEl.
 function rowSibling(row: HTMLElement, dir: "older" | "newer"): HTMLElement | null {
    let sib = (dir === "older" ? row.nextElementSibling : row.previousElementSibling) as HTMLElement | null
    while (sib && !sib.classList.contains("srr-row")) {
@@ -1922,21 +1832,21 @@ function selectRow(row: HTMLElement): void {
    // positioning to scrollRowIntoView below (the visual highlight alone never
    // moves focus, so the cursor was invisible to assistive tech).
    row.focus({ preventScroll: true })
-   // Skeleton rows have no dataset.feed yet — Number(undefined) = NaN which
-   // poisons the cursor's feedId and breaks anchorChron(). Ask the idx for the
-   // feed instead (as claimCursor does), and select only if the row is still the
-   // live cursor when it answers: refresh() can move the highlight meanwhile. A
-   // failed load stays a quiet no-op.
-   const chron = Number(row.dataset.chron)
+   const id = Number(row.dataset.chron)
    if (row.dataset.feed !== undefined) {
-      nav.select(chron, Number(row.dataset.feed))
+      nav.select(id, Number(row.dataset.feed))
    } else {
-      void data.getFeedId(chron).then(
-         (f) => {
-            if (row.isConnected && row.classList.contains("srr-row-current")) nav.select(chron, f)
-         },
-         () => {},
-      )
+      // A ★ Saved row whose card is still being looked up has no feed yet —
+      // Number(undefined) = NaN would poison the cursor's feed. Select it once
+      // its card is resident, and only if the row is still the live cursor then:
+      // refresh() can move the highlight meanwhile. A lookup that finds nothing
+      // leaves the cursor where it was (fillCards never rejects).
+      const v = lv
+      if (v !== null)
+         void v.fillCards([id]).then(() => {
+            const c = v.card(id)
+            if (c !== undefined && row.isConnected && row.classList.contains("srr-row-current")) nav.select(id, c.f)
+         })
    }
    scrollRowIntoView(row)
    notifyScroll()
@@ -1945,7 +1855,7 @@ function selectRow(row: HTMLElement): void {
 // The topmost row at least partly below the top chrome (sticky search bar + day
 // divider) — where the cursor lands when none is set yet, so it appears where
 // you're looking rather than at a fixed end, and clear of the divider like every
-// scrolled-to row. Falls back to the last (oldest) row when geometry is
+// scrolled-to row. Falls back to the last (bottom) row when geometry is
 // unavailable (jsdom reports zero rects).
 function firstVisibleRow(): HTMLElement | null {
    if (!rowsEl) return null

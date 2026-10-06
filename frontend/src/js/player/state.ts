@@ -19,18 +19,26 @@ import { computed, shallowEqual, signal } from "../signals"
 import { PLAYER_RATE_KEY } from "../keys"
 import { lsGet } from "../storage"
 
+// Every `mid` below carries the INSTANCE an article belongs to, and every
+// `chron` its article id (RDR-30): ids are per instance, so the pair is the
+// identity. reader.ts passes data.instance() where it once passed the mount id;
+// the field names are srr's.
+//
+// The deps take the article id alone: the player calls them only for an entry
+// of the live instance (engine.ts openOwner, release, resumeRemembered), and
+// reader.ts keys its positions by that instance itself (5h-g).
 export interface PlayerDeps {
    // The title button — jump to the article that owns the active media.
-   openArticle: (mid: string, chron: number) => void
+   openArticle: (chron: number) => void
    // Hand a position back to FEB2's store (which lives in reader.ts, so this is
    // injected rather than imported). Closing the player therefore still leaves
    // the article resumable exactly as if you had never opened it.
-   rememberPosition: (mid: string, chron: number, index: number, s: { time: number; rate: number }) => void
+   rememberPosition: (chron: number, index: number, s: { time: number; rate: number }) => void
    // The read half of the same store: what FEB2 last saw for that element, so a
    // half-listened episode played from the QUEUE resumes instead of restarting.
    // Only the detached playEntry path consults it — a live in-content element
    // already carries its truth (restoreMediaState applied it at render).
-   readPosition: (mid: string, chron: number, index: number) => { time: number; rate: number } | undefined
+   readPosition: (chron: number, index: number) => { time: number; rate: number } | undefined
 }
 
 let injected: PlayerDeps | null = null
@@ -42,9 +50,9 @@ export function deps(): PlayerDeps {
    return injected
 }
 
-// Which article reader.ts currently has mounted. The player needs the chron to
-// give a claimed element an identity, and the title/feed to label the player
-// without a pack fetch. A plain variable, not a signal: nothing is a projection
+// Which article reader.ts currently has mounted. The player needs the instance
+// and id to give a claimed element an identity, and the title/feed to label the
+// player without a fetch. A plain variable, not a signal: nothing is a projection
 // of it — reader.ts re-injects the chips itself after every render.
 export interface MountedArticle {
    mid: string
@@ -75,10 +83,10 @@ export const active = signal<Active | null>(null)
 // in order — and an entry STAYS after it plays (user call 2026-09-23: "don't
 // remove an element after played"), like a music playlist. The episode playing
 // now is a member; `cursor` says which. Entries carry everything needed to play
-// with zero pack fetches: the Persisted shape plus mid, because a playlist
-// outlives navigation and may hold episodes of articles that are no longer
-// rendered anywhere. Immutable: every write is a fresh array, so identity is the
-// change signal every effect keys on.
+// with zero fetches: the Persisted shape plus the instance (`mid`), because a
+// playlist outlives navigation — and, rarely, its instance — and may hold
+// episodes of articles that are no longer rendered anywhere. Immutable: every
+// write is a fresh array, so identity is the change signal every effect keys on.
 export interface QueueEntry {
    mid: string
    chron: number

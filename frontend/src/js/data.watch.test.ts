@@ -63,7 +63,7 @@ async function mount(f: Record<string, string>) {
       }),
    )
    vi.resetModules()
-   const data = await import("./data")
+   const data = await import("./data-static")
    await data.init()
    return data
 }

@@ -5,7 +5,7 @@
 //
 // The four controllers it wires — reader.ts (the article surface), pin-ui.ts (the
 // offline-pin + SW message protocol), search-ui.ts (title search) and menus.ts
-// (the settings + frontier menus) — never import this module. Whatever they need
+// (the settings + mark menus) — never import this module. Whatever they need
 // from here arrives through their setup() deps or as explicit arguments, which is
 // what keeps the module graph acyclic; the shared DOM reference map lives in the
 // leaf els.ts for the same reason.
@@ -21,6 +21,7 @@ import * as list from "./list"
 import * as menus from "./menus"
 import * as model from "./model"
 import * as nav from "./nav"
+import * as outbox from "./outbox"
 import * as pager from "./pager"
 import { initLayout, layout } from "./layout"
 import { appliedPaneW, initPane, togglePane } from "./pane"
@@ -36,7 +37,6 @@ import * as searchUI from "./search-ui"
 import { initSplit, isSplit, onSplitChange } from "./split"
 import { arrayEqual, effect, onChange } from "./signals"
 import { lsGet, lsSet } from "./storage"
-import * as sync from "./sync"
 import { BUSY_STUCK_MS } from "./timing"
 
 // Which surface has the KEYBOARD is model.focus, written by showList /
@@ -54,7 +54,7 @@ let gestures: Gestures | null = null
 let effects: Effects | null = null
 // The single navigation mutex. Every reader action runs through guard()/guardBg()
 // so a store swap can't interleave with a render. It self-heals: a mutex held far
-// past any bounded operation (every store fetch is abort-timed at 30s in data.ts)
+// past any bounded operation (every request is abort-timed by api.ts, D35)
 // means a wedged await that never settled, so it is treated as free rather than
 // no-opping every swipe/arrow/button until the page is reloaded — the reported
 // "swipe stops working until refresh". busyToken makes release() ownership-guarded
@@ -68,6 +68,7 @@ let busyAt = 0
 // holds every bound that relationship rests on, and timing.test.ts pins the
 // inequalities (D35). It is a leaf no test mocks, so the value is real even in
 // app.test.ts, which replaces ./data with a factory.
+
 // Held by a LIVE owner? A stale hold (past BUSY_STUCK_MS) reads as free so the
 // next caller reclaims it. Shared by acquire() and the pre-mutation bail-outs
 // (goToList/selectFilter) so every busy check agrees on staleness.
@@ -81,7 +82,7 @@ function acquire(): number | null {
    // Reclaiming a STALE mutex (busy, but past BUSY_STUCK_MS): the wedged
    // owner's rendering holds will never be released, so drop them — every hold
    // taken before the mutex went stale. A hold taken since is live: the list
-   // commands (route, selectTokens, selectFilter, switchMount) take their outer
+   // commands (route, selectTokens, selectFilter) take their outer
    // hold BEFORE acquiring, and dropping it would flip rendering false in the
    // middle of the reclaiming command. model.rendering is re-derived here too,
    // not left to the caller's begin/endRendering pair: guardBg() takes no hold,
@@ -147,11 +148,10 @@ function showReader() {
    picker.close()
 }
 
-// Landing a pane on a lane it did not navigate to: don't consume unread, and
-// don't leave a history entry — the user's own act was the pick, not this
-// follow-up. Named because the two call sites below used to spell it as the
-// same two booleans in opposite orders (nav.last(true,false) beside
-// nav.goTo(anchor,false,true)) and read as two different intentions.
+// A RESUME landing (design §7.3): the pane following a lane change made on the
+// list (D33). It marks nothing — a lane change must not consume an unread
+// article — and leaves no history entry: the user's own act was the pick, not
+// this follow-up.
 const RESUME: nav.Landing = { record: false, replace: true }
 
 function showList() {
@@ -204,9 +204,19 @@ function persistHash(hash: string) {
    lsSet(HASH_KEY, hash)
 }
 
-function showError(e: unknown, retry?: () => void) {
+function showError(e: unknown, retry?: () => void, label = "Retry") {
+   // The session prompt owns the popup until the page reloads: nothing behind
+   // an expired session can succeed, so no later failure may replace it.
+   if (sessionLocked) return
+   // A landing that lost its premise — a newer entry superseded it, or its
+   // request named a replaced instance (a 412, design §4.1) — committed nothing
+   // a retry could fix: the refresh the 412 asked for installs the new instance,
+   // and the instance hook (refresh.init, below) re-routes. Every path that
+   // reports comes through here: guard(), the list build, a scroll page.
+   if (nav.isStaleLanding(e)) return
    el.popupText.textContent = e instanceof Error ? e.message : String(e)
    retryFn = retry ?? null
+   el.popupRetry.textContent = label
    el.popupRetry.classList.toggle("srr-hidden", !retry)
    previousFocus = document.activeElement as HTMLElement
    el.popup.classList.add("srr-open")
@@ -214,8 +224,21 @@ function showError(e: unknown, retry?: () => void) {
 }
 
 function closePopup() {
+   if (sessionLocked) return
    el.popup.classList.remove("srr-open")
    previousFocus?.focus()
+}
+
+// The session expired (api.ts sets model.sessionExpired on a redirected or
+// non-JSON answer, or a 401 — RDR-11). Every request behind the auth proxy now
+// fails, and the outbox keeps its queue, so the one useful act is a reload,
+// which signs in again and then flushes it. Shown once, and not dismissable:
+// Close, Escape and a click outside are all inert while it is up.
+let sessionLocked = false
+function showSessionExpired(): void {
+   showError(new Error("Your session expired — reload to sign in again"), () => location.reload(), "Reload")
+   sessionLocked = true
+   el.popupClose.classList.add("srr-hidden")
 }
 
 // The transient snackbar: one line about something that already happened, with
@@ -265,9 +288,9 @@ async function guard(fn: () => Promise<IShowFeed>) {
          effects?.markChromePainted()
       }
    } catch (e) {
-      // A landing the active store switched under committed nothing (nav refuses
-      // it): nothing failed that a retry could fix, and the switch routes itself.
-      if (token === busyToken && !nav.isStaleLanding(e)) showError(e, () => guard(fn))
+      // showError drops a landing that lost its premise (nav.isStaleLanding):
+      // superseded by a newer entry, or its request named a replaced instance.
+      if (token === busyToken) showError(e, () => guard(fn))
    } finally {
       if (token === busyToken) document.body.classList.remove("srr-loading", "srr-loading-reader")
       // endRendering flushes the deferred paints; whatever one of them throws,
@@ -294,44 +317,17 @@ async function guardBg(fn: () => Promise<void>): Promise<boolean> {
    }
 }
 
-// The lane-change follow-up for the READER surface, the twin of selectTokens'.
-// A pick (or a cycle) made while the reader holds focus goes through
-// nav.switchFilter, which answers a lane you have never opened with its "not
-// started" placeholder. On the phone that placeholder IS the surface and reads
-// correctly. Under split it blanks two thirds of the window beside a list that
-// has just built the new lane and highlighted its first unread — and the
-// identical pick made while the LIST holds focus lands the pane on that article.
-// `focus` is only which surface the keyboard drives here, and nothing on screen
-// says which one that is, so one control must not answer two ways.
-//
-// record: FALSE, exactly as selectTokens' landing — a lane change must not
-// consume an unread article. replace: TRUE — switchFilter already wrote the
-// lane's entry, and a second would make the first browser-back a visual no-op.
-// A caught-up or empty lane answers -1 and is LEFT on its placeholder: "All
-// caught up" is the right answer there, and falling back to the newest would
-// open something already read.
-//
-// `hadArticle` is the pane's state BEFORE the switch, and it is what keeps this
-// the mirror of selectTokens rather than its opposite: a pane that was already
-// RESTING is left resting there ("a pick is not a reason to start reading
-// something"), so a pick that merely moves the keyboard focus must not be the
-// one thing that starts it.
-async function landPaneOnLane(hadArticle: boolean): Promise<void> {
-   if (!isSplit() || !hadArticle || reader.hasArticle()) return
-   const anchor = await nav.listAnchor()
-   if (anchor >= 0) await guard(() => nav.goTo(anchor, RESUME))
-}
-
 // Every lane change made from the READER surface — the picker's pick, the W/S
-// keymap, the two-finger cycle — is this switch plus that follow-up.
-async function laneChange(fn: () => Promise<IShowFeed>): Promise<void> {
-   const hadArticle = reader.hasArticle()
-   await guard(fn)
-   await landPaneOnLane(hadArticle)
+// keymap, the two-finger cycle — is nav.switchFilter, a RESUME landing on the
+// new lane's landing article (design §7.3), so the pane beside the list already
+// shows what D33 asks for: there is no follow-up to make. (srr's "not started"
+// placeholder, which used to leave the pane blank here, is gone.)
+function laneChange(fn: () => Promise<IShowFeed>): Promise<void> {
+   return guard(fn)
 }
 
-// Re-resolve a reader PLACEHOLDER after its lane's bounds or mode shifted (a
-// frontier gesture, a Show-read flip). A real article needs nothing here — the
+// Re-resolve a reader PLACEHOLDER after its lane's mode shifted (a Show-read
+// flip). A real article needs nothing here — the
 // readerChrome effect re-derives its arrows and pill. A placeholder has no
 // article to probe — and the question is what the READER shows, not whether the
 // cursor is set: under split the list pane claims the cursor beside a
@@ -341,9 +337,8 @@ async function laneChange(fn: () => Promise<IShowFeed>): Promise<void> {
 function rerunPlaceholder() {
    // "The reader needs re-deriving" is a LAYOUT question under split: the pane
    // is on screen with its arrows and pending pill live even while the LIST has
-   // focus, so a frontier gesture or a Show-read flip made from there left both
-   // stale — a next-count that no longer matched the lane, arrows armed against
-   // bounds that had moved.
+   // focus, so a Show-read flip made from there left both stale — a next-count
+   // that no longer matched the lane, arrows armed against a lane that had moved.
    if (!layout().readerSteppable) return
    if (reader.hasArticle()) return
    void guard(() => nav.reenterLane())
@@ -361,11 +356,11 @@ function toggleSave() {
 // at: the launcher badge and the tab title.
 //
 // The tally already exists (it is what fills every picker badge); nothing was
-// reading it outside the app's own chrome, so an installed SRR gave no sign that
-// anything had arrived until you opened it. Scope is the ACTIVE store's [ALL] —
-// the same thing the picker's [ALL] row counts, so the two can never disagree.
+// reading it outside the app's own chrome, so an installed reader gave no sign
+// that anything had arrived until you opened it. Scope is [ALL] — nav.allUnread,
+// the same tally the picker's [ALL] row counts, so the two can never disagree.
 let unreadTotal = -1
-let titleBase = "SRR"
+let titleBase = "drr"
 
 // The single writer of document.title, so the count and the surface's own name
 // can never get out of step. The count LEADS: a tab title is truncated from the
@@ -398,12 +393,6 @@ function applyUnreadTotal(total: number): void {
    })()
 }
 
-// The active store's [ALL] unread — the same tally the picker's [ALL] row shows.
-async function unreadTotalOfActiveStore(): Promise<number> {
-   const feeds = Object.values(data.db?.feeds ?? {})
-   return feeds.length ? nav.tagUnreadFromCounts(feeds, await nav.unreadCounts(feeds)) : 0
-}
-
 function listTitle(): string {
    if (nav.isSearchFilter()) {
       const q = nav.searchQuery()
@@ -411,11 +400,11 @@ function listTitle(): string {
       // readout that survives the tab being in the background.
       const scope = nav.searchScope()
       const lane = scope ? " in " + nav.filterLabel(scope) : ""
-      return (q ? `SRR · Search: ${q}` : "SRR · Search") + lane
+      return (q ? `drr · Search: ${q}` : "drr · Search") + lane
    }
    const key = nav.getCurrentFilterKey()
-   if (key === "") return "SRR"
-   return "SRR · " + nav.filterLabel(key)
+   if (key === "") return "drr"
+   return "drr · " + nav.filterLabel(key)
 }
 
 // Show the list surface and (re)render it under the current filter. Shares the
@@ -485,13 +474,19 @@ const paneGeometry = (): string => `${isSplit()}:${appliedPaneW()}`
 function relayoutPane(): void {
    const geometry = paneGeometry()
    if (geometry === laidOutFor) return
+   const crossedIn = isSplit() && !laidOutFor.startsWith("true:")
    laidOutFor = geometry
    list.invalidate()
    if (layout().focus === "reader") {
       // followCursor rebuilds the PANE beside the article; off split there is no
       // pane to rebuild and the reader owns the whole window.
       if (isSplit()) followListCursor()
-   } else void renderListSurface()
+   } else {
+      // A crossing INTO split with the list focused creates the resting
+      // condition, which D33 lands once the list is built (design §7.5).
+      const built = renderListSurface()
+      if (crossedIn) void built.then(() => landPaneOnListLane(nav.currentChron()))
+   }
 }
 
 // A rebuild list.followCursor starts is a list build like the other two
@@ -559,20 +554,12 @@ async function route(hash: string) {
       // link/restore already builds the list pane beside the article.
       return
    }
-   // The list hash carries the mount too (§6.3) — extract it and switch the
-   // active lane before applying the (bare) filter tokens, mirroring
-   // nav.fromHash's reader path. setActive fails softly for an unmounted/errored
-   // mount, resolving against the current lane rather than blanking (MS4).
-   const { mid, tokens } = nav.parseHashMount(nav.parseHashTokens(hash))
-   // Read before the store and lane writes, exactly as selectFilter reads them.
-   const paneLive = layout().readerLive
+   const tokens = nav.parseHashTokens(hash)
+   // Read before the lane write, exactly as selectTokens reads it.
    const beforeChron = nav.currentChron()
-   const beforeMid = data.activeStore().mid
    const beforeLane = model.laneTokens()
-   // Held across the store + lane writes until renderListSurface takes its own
-   // hold — S16.
+   // Held across the lane write until renderListSurface takes its own hold — S16.
    await holdRendering(() => {
-      if (mid !== data.activeStore().mid) data.setActive(mid)
       nav.applyFilter(tokens)
       // Canonicalize the URL (boot may restore an empty location.hash from
       // localStorage) without growing history.
@@ -580,16 +567,11 @@ async function route(hash: string) {
       return renderListSurface()
    })
    // A history step onto ANOTHER lane's list entry is that lane's pick made by
-   // the browser: under split the live pane follows it the same way. Back onto
-   // the lane already applied is Escape made by the browser, and keeps the pane's
-   // article like Escape does — even though re-applying the lane under
-   // unread-only has raised its bounds past the article just read.
-   // Onto another STORE, the pane's article belongs to the store left behind, so
-   // any anchor is a landing — selectFilter's peer pick reads the cursor after
-   // the switch cleared it, to the same effect.
-   const storeMoved = mid !== beforeMid
-   const laneMoved = storeMoved || !arrayEqual(beforeLane, model.laneTokens())
-   if (laneMoved) await landPaneOnListLane(paneLive, storeMoved ? -1 : beforeChron)
+   // the browser: under split the pane follows it the same way. Back onto the
+   // lane already applied is Escape made by the browser, and keeps the pane's
+   // article like Escape does (RDR-27) — unless the pane shows none: then this
+   // list hash (a boot, a reload) created the resting condition D33 lands.
+   if (!arrayEqual(beforeLane, model.laneTokens()) || !reader.hasArticle()) await landPaneOnListLane(beforeChron)
 }
 
 // Return to the list from the reader (back button / two-finger cycle / filter
@@ -606,11 +588,11 @@ async function goToList(push: boolean) {
 
 // Apply an explicit token LIST and land on the list. The multi-token front door,
 // which search-ui needs for a scoped query (RDR8: `q:<query>` + one lane token);
-// selectFilter below is the single-token one every picker row and cycle uses,
-// and it resolves a mount-qualified token before coming through here. Tokens
-// arriving this way are already in the active store's context (nav hands them
-// back bare — the mount rides in tokensSuffix), so there is no `@mid:` to strip.
-async function selectTokens(tokens: string[], paneLive = layout().readerLive) {
+// selectFilter below is the single-token one every picker row and cycle uses.
+// `enter`: a pick of the lane already shown, an explicit entry (design §7.2)
+// that re-enters it; any other apply of the lane shown keeps its view (RDR-27,
+// 5f-a).
+async function selectTokens(tokens: string[], enter = false) {
    // Bail BEFORE applyFilter/goToList: goToList drops on a held mutex, but
    // applyFilter would already have mutated nav.filter (and goToList's pushState
    // the URL) for a render that never ran. Dropping the whole handler keeps
@@ -624,45 +606,55 @@ async function selectTokens(tokens: string[], paneLive = layout().readerLive) {
    searchUI.clearSearchDebounce()
    const beforeChron = nav.currentChron()
    await holdRendering(() => {
-      nav.applyFilter(tokens)
+      if (enter) nav.applyFilter(tokens, { enter: true })
+      else nav.applyFilter(tokens)
       return goToList(true)
    })
-   await landPaneOnListLane(paneLive, beforeChron)
+   await landPaneOnListLane(beforeChron)
 }
 
-// The follow-up of a lane change made on the LIST — a pick (selectTokens) or a
-// history step onto another lane's list entry (route()).
+// D33 (design §7.5): under split, the pane beside the list shows the lane's
+// landing article as a RESUME landing — whenever a list command leaves it
+// resting (no article) or showing an article of another lane. Its callers are
+// the commands that create that condition: a pick (selectTokens), a list hash
+// (route(): another lane, or a pane with no article — the boot included), and
+// a crossing into split (relayoutPane). An effect may not navigate (S17), so
+// it is these commands, never the restingPane effect, that land.
 //
-// Split view (paneLive — read when the command started): the reader pane never
-// left, so the article on screen may not belong to the lane just applied — and
-// the still-live toolbar arrows would then step from a position nothing on
-// screen names. Ask the SAME question the list just asked (nav.listAnchor: the
-// live article while it still matches, else the lane's oldest unread, else -1 =
-// newest) and land the pane on that answer, so both panes name one article. An
-// unchanged answer means the article is still a member: no re-render, no scroll
-// back to its top.
+// It asks the SAME question the list just asked (nav.listAnchor: the cursor
+// while it is a member of the view, else the view's landing; -1 = an empty or
+// caught-up lane) and lands there, so both panes name one article. The pane's
+// article answered again (`beforeChron`, the cursor the command started from)
+// is still a member: no re-render, no scroll back to its top. An empty lane
+// beside a pane that shows nothing either is left to the restingPane effect's
+// placeholder; beside an article of another lane it lands the placeholder
+// (nav.last answers one), so the pane never names an article the lane lacks.
 //
-// record: FALSE. A mere lane switch must not consume an unread article —
-// nav.switchFilter passes record = false at every one of its landings for
-// exactly that reason, and the READER-surface path through the picker IS
-// switchFilter, so recording here would make one pick mean two different things
-// depending on which surface had focus. On the phone none of this runs: the
-// reader is hidden and re-derives on its next open. A pane that is RESTING is
-// left resting — the restingPane effect repaints its panel for the new lane; a
-// pick is not a reason to start reading something.
+// record: FALSE (RESUME): a lane change must not consume an unread article —
+// nav.switchFilter, the READER-surface path through the same picker, is a
+// resume landing too. On the phone none of this runs: the reader is hidden.
 //
-// SEARCH is exempt, and not as a special case: a query is a LIST presentation
-// mode (nav.listAnchor answers -1 = newest-first for it, which is a statement
-// about row order, not a landing), and it is typed WHILE reading. Following it
-// would yank the pane onto the newest hit at every keystroke — and onto the
-// no-match placeholder the moment the bar opens empty.
-async function landPaneOnListLane(paneLive: boolean, beforeChron: number): Promise<void> {
-   if (!paneLive || nav.isSearchFilter()) return
-   const anchor = await nav.listAnchor()
-   // beforeChron < 0 with a live pane means a store switch cleared the cursor
-   // (selectFilter's peer pick): the pane's article belongs to the store just
-   // left, so even a newest (-1) answer is a landing.
-   if (anchor === beforeChron && beforeChron >= 0) return
+// SEARCH is exempt: a query is typed WHILE reading, and a pane that followed it
+// would jump on every keystroke (§7.5 keeps the exemption). The pane stays
+// where it is, member of the result or not (design §6.1 defines the steps from
+// there).
+//
+// The anchor is a request (the view's first page). When it fails the pane is
+// left as it is: the list asked the same question and reports its own failure
+// with its Retry, which a second popup here would replace — and a landing that
+// lost its premise (an instance change) is nobody's error. Nothing escapes:
+// every caller runs this un-awaited.
+async function landPaneOnListLane(beforeChron: number): Promise<void> {
+   if (!isSplit() || nav.isSearchFilter()) return
+   let anchor: number
+   try {
+      anchor = await nav.listAnchor()
+   } catch {
+      return
+   }
+   const hasArticle = reader.hasArticle()
+   if (hasArticle && anchor >= 0 && anchor === beforeChron) return
+   if (!hasArticle && anchor < 0) return
    // replace, not push: the list command already wrote this filter's entry, and
    // a second would make the first browser-back a visual no-op.
    await guard(() => (anchor < 0 ? nav.last(RESUME) : nav.goTo(anchor, RESUME)))
@@ -671,43 +663,20 @@ async function landPaneOnListLane(paneLive: boolean, beforeChron: number): Promi
    // guard()'s render path calls showReader(), and the landing rewrites the
    // `#!tokens` entry into a reader `#pos!tokens`. Left alone, picking a lane
    // from the list moved focus into the article and made a reload open it,
-   // against both this surface's contract ("you land back on the headlines under
-   // the new lane") and the resting pane's. Put both back — showList() is
-   // idempotent and keeps the pane's article on screen.
+   // against this surface's contract ("you land back on the headlines under the
+   // new lane"). Put both back — showList() is idempotent and keeps the pane's
+   // article on screen.
    showList()
    commitListHash(false)
 }
 
-async function selectFilter(token: string) {
+// `pick`: a picker row, an explicit entry (design §7.2) — the lane already
+// shown is re-entered (5f-a). The W/S cycle and the two-finger swipe step to
+// another lane, so they pass none.
+async function selectFilter(token: string, pick = false) {
    if (held()) return
-   searchUI.clearSearchDebounce()
-   // Read BEFORE the mount token resolves: a peer pick switches the store, which
-   // clears the cursor, and a pane that was showing an article must still land.
-   const paneLive = layout().readerLive
-   // A mount-qualified token (a peer lane picked from the picker) switches the
-   // active lane and resolves to its bare half — nav owns that grammar (§6.3).
-   // Held: the store switch is a write the list must not react to alone (S16).
-   await holdRendering(() => {
-      const bare = nav.resolveMountToken(token)
-      return selectTokens(bare === "" ? [] : [bare], paneLive)
-   })
-}
-
-// Switch the active mount from the picker's mount switcher WITHOUT closing the
-// overlay (§6.3): re-point the active lane to that store's [ALL], rebuild the
-// list underneath, and re-render the picker's lanes in place for the new store.
-// A failed/unmounted mount (setActive returns false) is a no-op.
-async function switchMount(mid: string) {
-   if (held()) return
-   if (mid === data.activeStore().mid) return
-   const listed = holdRendering(() => {
-      if (!data.setActive(mid)) return null
-      nav.applyFilter([])
-      commitListHash(true)
-      return renderListSurface()
-   })
-   // The picker's rows for the new store are the pickerRows effect's.
-   if (listed) await listed
+   const tokens = token === "" ? [] : [token]
+   await selectTokens(tokens, pick && arrayEqual(tokens, model.laneTokens()))
 }
 
 // The unread (catch-up) toggle — the picker header's "Show read" button. The
@@ -819,9 +788,9 @@ const KEY_ACTIONS: Record<string, () => void> = {
    // The playlist toggle's keyboard path (parity with b-for-save): the article's
    // first enclosure, via the chip's own click; no enclosure = quiet no-op.
    p: () => player.queueKey(),
-   // The unread rewind's direct power-user path (its pointer home is the
-   // frontier menu); markUnreadFromHere no-ops without an article / in peek modes.
-   u: () => menus.markUnreadFromHere(),
+   // Mark the article on screen unread (spec §5.2) — the mark menu's second
+   // item, here without the pointer; nav no-ops without an article.
+   u: () => nav.markCurrentUnread(),
    // Text size, one step of the reading preferences' scale (reading.ts; the
    // pointer home is the settings menu's Reading… dialog). `=` rides with `+`
    // because it is the same key unshifted on most layouts.
@@ -837,14 +806,25 @@ const KEY_ACTIONS: Record<string, () => void> = {
 }
 
 async function init() {
+   // The popup's own controls, before anything can fail: a boot the server
+   // refuses and a session that expired before the boot both end in this
+   // popup, and its button is the one way out (an installed app has no browser
+   // reload). Escape and Tab ride the global keymap, wired once the boot is done.
+   el.popupClose.addEventListener("click", closePopup)
+   el.popupRetry.addEventListener("click", () => {
+      closePopup()
+      if (retryFn) retryFn()
+   })
+   window.addEventListener("mousedown", (e) => {
+      if (el.popup.classList.contains("srr-open") && !el.popup.contains(e.target as Node)) closePopup()
+   })
    // Gate the device's stored SHAPE before anything reads it (ENG6): stamp a
    // device that has never run this build, walk the migration ladder for one on
-   // an older shape. It must come first — postMounts() below derives the SW's
-   // roots from the mount table, data.init() reconciles that table, and every
-   // reader after them (pruneSeen, the unread-only default, the HASH_KEY restore
-   // feeding route(), sync's profile merge) assumes the shape is settled. Never
-   // throws, and outside the try below on purpose: a migration failure is warned
-   // internally, not a boot error the popup should offer to reload past.
+   // an older shape. It must come first — every reader after it (the unread-only
+   // default, the HASH_KEY restore feeding route(), the outbox's queue) assumes
+   // the shape is settled. Never throws, and outside the try below on purpose: a
+   // migration failure is warned internally, not a boot error the popup should
+   // offer to reload past.
    ensureSchema()
    // The reading preferences write CSS properties the reader's first paint
    // depends on, so they land before anything renders (a device-local read;
@@ -906,58 +886,33 @@ async function init() {
       picker.close()
       relayoutPane()
    })
-   // Tell the SW its mounted roots BEFORE data.init() (the PWA0 fix, §5.1): the
-   // roots come from the mount TABLE (valid pre-init), so a peer store's boot
-   // fetches — kicked inside data.init() — are already routed + cached by the SW
-   // instead of passing through uncached. Re-posted after init (reconcile may
-   // change the table) and on controllerchange.
-   pinUI.postMounts()
-   try {
-      await data.init()
-   } catch (e) {
-      showError(e, () => location.reload())
-      return
-   }
-   nav.pruneSeen()
-
    // First run (no stored preference) defaults to unread-only — a new reader opens
    // on just what's unread. An explicit choice persists as "1"/"0" via
    // setUnreadOnly, so a user who turns it off stays off; only a never-set key
-   // (null) trips this default. Set before route() so the first render is filtered.
+   // trips this default. Before data.init(): the landing list boot sends beside
+   // the state carries `unread` (design §4.4).
    if (lsGet(UNREAD_ONLY_KEY) === "") nav.setUnreadOnly(true)
-
-   // Has the person touched anything yet this session? The boot sync pull
-   // re-anchors the list only BEFORE the first interaction (the device-switch
-   // moment: read on the phone, then reload this tab); once you've tapped /
-   // typed / scrolled, a background merge must not move anything under you.
-   let hasInteracted = false
-   for (const t of ["pointerdown", "keydown", "wheel", "touchstart"])
-      document.addEventListener(t, () => (hasInteracted = true), { capture: true, passive: true, once: true })
-
-   // The boot pull's re-anchor — the device-switch moment, the navigator half of
-   // the sync feature: a merge that lands BEFORE the first interaction, while the
-   // list is mounted with no live article beside it, re-derives the unseen bounds
-   // from the new seen map and re-anchors the list at the new oldest unread. A
-   // hidden split pane counts: it stays laid out, so its rebuild measures. ★ Saved
-   // and search are exempt peek modes, and a boot into the READER stays gentle:
-   // that position is a restored mid-article read or a shared deep link.
-   //
-   // AFTER the first interaction a merge moves nothing. Re-deriving the bounds
-   // under an open article would strand ← (D1), and rebuilding the list would
-   // yank a session in progress. Everything a merge changes — row weights, the
-   // badge, the picker, the ★, the pending pill — is derived; a row another
-   // device read stays in an unread-only list, greyed, until the lane is next
-   // built, exactly like a row read on this device.
+   // The mark queue (spec §5.4): load drr-outbox and start a flush if anything is
+   // queued, before the landing list waits on it to drain (design §5.3).
+   outbox.init()
+   // Before the first request, so a boot that meets an expired session prompts.
    onChange(
-      () => model.profileRev(),
-      () => {
-         if (hasInteracted) return
-         const l = layout()
-         if (!l.listMounted || l.readerLive || nav.lanePeek()) return
-         nav.reapplyLane()
-         void list.render()
+      () => model.sessionExpired(),
+      (expired) => {
+         if (expired) showSessionExpired()
       },
    )
+   // The boot (design §4.4): GET /api/state — the request the shell's preload
+   // warmed — and, when this device knows the instance, the landing list and
+   // article beside it, memoized for the first route() below.
+   try {
+      await data.init(nav.bootLanding(hash))
+   } catch (e) {
+      // A reader older than the server says so (TooNewError's message); either
+      // way the one fix is a reload.
+      showError(e, () => location.reload(), "Reload")
+      return
+   }
 
    // Hand the extracted controllers what they need from the orchestrator (the
    // house DI pattern — see list.setup / picker.setup / setupGestures). None of
@@ -971,28 +926,20 @@ async function init() {
       // Read lazily: gestures is wired further down, after list.setup.
       resetScroll: () => gestures?.resetScroll(),
       clearSearchDebounce: searchUI.clearSearchDebounce,
-      offerFrontierUndo: menus.offerFrontierUndo,
    })
    // RDR16 — the mini-player. reader.ts drives the relocation seam directly
    // (it owns the render path); what the player needs from the orchestrator is
    // the ability to route back to an episode's article, and a way to hand a
    // position to FEB2's store without importing reader.ts.
    player.setup({
-      openArticle: (mid, chron) => {
+      // The player drops an entry of another instance before it asks (design
+      // §4.3), so the id names an article of the live one.
+      openArticle: (id) => {
          void (async () => {
-            // chron is per-mount, so an episode can belong to a store that is not
-            // the active one — switch first, then open. switchMount no-ops when
-            // the mutex is held or the mid is unknown, so re-check before routing
-            // rather than navigating into the wrong store.
-            if (mid !== data.activeStore().mid) {
-               await switchMount(mid)
-               if (mid !== data.activeStore().mid) return
-            }
             // The exact jump, not goTo: the bar names ONE article, and goTo's
             // filter snap showed a neighbor whenever the active lane could not
-            // address the episode's chron (another tag, ★ Saved, or its own
-            // lane once unread-only's re-applied bounds excluded it).
-            await guard(() => nav.goToArticle(chron))
+            // address it (another tag, ★ Saved, or its own lane under unread-only).
+            await guard(() => nav.goToArticle(id))
             // The landing may have CHANGED the filter — the one player path
             // that can exit search mode. Under split nothing else re-derives
             // the pinned bar (the pane never closes), so it would stay up with
@@ -1007,15 +954,6 @@ async function init() {
       showError,
       showSnackbar,
       hideSnackbar,
-      rerunPlaceholder,
-      // A mount-table adoption that unmounted the active store falls back to
-      // home inside `adopt` and publishes the switch at once; the hold keeps the
-      // list from rebuilding under the gone store's lane before route("") resets
-      // it (route takes its own hold synchronously, before this one ends).
-      rehome: (adopt) =>
-         holdRendering(() => {
-            if (adopt()) void route("")
-         }),
    })
 
    // The filter picker overlay: a pick closes it and routes per surface — from
@@ -1031,17 +969,13 @@ async function init() {
       onSelect: (token) => {
          picker.close()
          if (layout().focus === "reader") void laneChange(() => nav.switchFilter(token))
-         else void selectFilter(token)
+         else void selectFilter(token, true)
       },
       onClose: () => picker.close(),
       // The header "Show read" toggle: flip unread-only and reconcile the surface
       // under the overlay (the picker re-renders its own rows). The overlay stays
       // open so you keep browsing feeds in the new mode.
       onToggleShowRead: toggleUnseenOnly,
-      // The mount switcher: switch the active store in place (§6.3). switchMount
-      // re-points the lane, rebuilds the list underneath, and re-renders the
-      // picker's rows for the new store.
-      onSwitchMount: (mid) => void switchMount(mid),
    })
 
    // The list opens an article in the reader through the same guard mutex as
@@ -1055,11 +989,6 @@ async function init() {
       // retry rebuilds the list at the current anchor, same recovery as a failed
       // initial render.
       (e) => showError(e, () => void renderListSurface()),
-      // A row swipe's mark-read is a frontier move like any other, so it gets the
-      // same "Marked N read · Undo" announcement the reader's gestures get —
-      // which matters because a swipe far ahead of a feed's frontier reads
-      // everything behind it, not just that row.
-      menus.offerFrontierUndo,
    )
 
    el.prev.addEventListener("click", () => guard(() => nav.left()))
@@ -1072,26 +1001,23 @@ async function init() {
    // backlog, opens its SECOND article, and marks the first read behind you.
    //
    // The test is the physical one — "the pane holds no article" — not "it is the
-   // RESTING panel". Both panels are the same panel: nav.switchFilter answers a
-   // never-opened lane with its own "not started" placeholder, painted through
-   // render() rather than renderResting, and routing on which of the two it was
-   // simply moved the skip from one to the other. A lane change made from the
-   // reader surface then consumed the new lane's first unread unseen — the very
-   // defect the resting flag had been added to fix, one code path over.
+   // RESTING panel": a reader-surface placeholder and the resting panel are the
+   // same panel, and routing on which of the two it was only moves the skip from
+   // one to the other.
    //
    // enterReader resolves the same answer Escape and a row tap give, which is
    // also the row the list is highlighting as it says this.
    el.next.addEventListener("click", () =>
       isSplit() && !reader.hasArticle() ? void enterReader() : guard(() => nav.right()),
    )
-   // The frontier menu rides the reader's next pill as a secondary gesture —
-   // its only anchor; see menus.frontierMenuItems.
-   menus.bindFrontierMenu(el.next)
+   // The mark menu rides the reader's next pill as a secondary gesture — its
+   // only anchor; see menus.markMenuItems.
+   menus.bindMarkMenu(el.next)
    // A plain tap on the lane readout (list-only — hidden in the reader) opens
-   // the anchored settings menu: search · offline pin · the three dialogs, with
-   // the status readout as its footer. Its right-click / long-press stays the
-   // browser's own menu (deliberately not a frontier-menu anchor — see
-   // menus.frontierMenuItems).
+   // the anchored settings menu: search · offline pin · the dialogs, with the
+   // status readout as its footer. Its right-click / long-press stays the
+   // browser's own menu (deliberately not a mark-menu anchor — see
+   // menus.markMenuItems).
    el.feed.addEventListener("click", () => menus.openSettingsMenu())
    // The filter button at the toolbar's right edge (both surfaces) opens the
    // picker overlay; the surface-aware onSelect above re-filters the list from
@@ -1123,14 +1049,6 @@ async function init() {
       commitListHash,
    })
    el.save.addEventListener("click", () => !el.save.disabled && toggleSave())
-   el.popupClose.addEventListener("click", closePopup)
-   el.popupRetry.addEventListener("click", () => {
-      closePopup()
-      if (retryFn) retryFn()
-   })
-   window.addEventListener("mousedown", (e) => {
-      if (el.popup.classList.contains("srr-open") && !el.popup.contains(e.target as Node)) closePopup()
-   })
 
    // (There was a "pins-purged" listener here. It reset the pin registry after
    // the SW's gen-change purge of the PINNED bucket — but `gen` was retired at
@@ -1270,7 +1188,6 @@ async function init() {
    pager.setup({ commit: pagerCommit, abandon: () => reader.setEntryTransition(null) })
 
    // The device-state atoms as stored, before anything derives from them.
-   nav.publishSeen()
    nav.publishSaved()
    pinUI.initSavedAssets()
    // Derived rendering (effects.ts): registered once, after every surface is
@@ -1282,7 +1199,7 @@ async function init() {
    // synchronously, before its first await, so the release below leaves no gap.
    await holdRendering(() => {
       effects = registerEffects({
-         unreadTotal: unreadTotalOfActiveStore,
+         unreadTotal: nav.allUnread,
          setListTitle: () => setTitle(listTitle()),
          applyUnreadTotal,
          refreshSettingsStatus: menus.refreshSettingsStatus,
@@ -1304,34 +1221,26 @@ async function init() {
       })
       return route(location.hash === bootLocation ? hash : bootHash())
    })
+   // The first route consumed what the boot memoized; whatever it did not is
+   // stale now (design §4.4).
+   data.bootDone()
    // RDR16 — offer back an episode a reload interrupted. After route() so the
    // active store is settled and the first surface has painted; PAUSED, never
    // auto-resumed (browsers block it, and audio starting by itself on a cold
    // boot is what people disable autoplay to avoid).
    player.restorePersisted()
-   // Cross-device sync: run the LWW profile cycle (pull-adopt when the remote is
-   // newer, guarded push when local changes are pending) only after the first
-   // surface has rendered (local state is authoritative and paints instantly;
-   // an adopt rerenders when it lands), then keep cycling on tab re-focus and
-   // reconnect, flushing pending pushes on hide. No-op until a sync endpoint is
-   // configured (settings menu → Sync).
-   sync.init()
    // Live content sync: boot is already fresh (data.init just ran), so only the
-   // ongoing triggers are wired — re-focus (throttled), reconnect, heartbeat.
-   refresh.init(guardBg)
+   // ongoing triggers are wired — re-focus (throttled), reconnect, heartbeat, and
+   // every refresh the core asks for. An adopted instance change re-routes the
+   // current hash, which opens a fresh window (design §4.3); refresh calls it
+   // once the mutex is free, because route() goes through guard().
+   refresh.init(guardBg, () => void route(location.hash.substring(1)))
 
-   // Tell the SW its mounted roots (the PWA0 fix, §5.1). A controller may not be
-   // active yet on a first visit, so also post whenever a worker takes control.
-   pinUI.postMounts()
-   // ONE controllerchange listener, in this order: the mount roots first (a
-   // fresh worker starts with none and would otherwise route nothing), then the
-   // update notice. A second listener would race this one for that ordering.
    // A `let`, re-read after every takeover: a session long enough to see TWO
    // worker activations must be told about the second one too, and a value
    // captured once at boot would suppress every change after the first.
    let hadController = !!navigator.serviceWorker?.controller
    navigator.serviceWorker?.addEventListener("controllerchange", () => {
-      pinUI.postMounts()
       const first = !hadController
       hadController = !!navigator.serviceWorker?.controller
       // PWA1 — a new worker takes over MID-SESSION with, until now, zero signal.
@@ -1348,7 +1257,7 @@ async function init() {
 
    // Signal to the dev design harness (design.ts) that the real app has booted
    // and the first surface is rendered. Inert in production — nothing else
-   // listens. Only fires on the success path (init returns early on db.gz error).
+   // listens. Only fires on the success path (init returns early on a boot error).
    document.dispatchEvent(new CustomEvent("srr:ready"))
 }
 

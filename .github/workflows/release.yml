@@ -28,10 +28,25 @@ jobs:
     - uses: ./.github/actions/setup-toolchain
     - run: make verify
 
+  # The browser e2e layer is NOT part of `make verify` (see the Makefile), and
+  # ci.yml has no `tags:` trigger — so without this job a tag push publishes the
+  # reader bundle with the browser layer red or never run. Mirrors ci.yml's
+  # `browser` job.
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+    - uses: actions/checkout@v6
+    # Needs Go (test-browser builds the drr binary) but never lints.
+    - uses: ./.github/actions/setup-toolchain
+      with:
+        lint: "false"
+        puppeteer: "true"
+    - run: make test-browser
+
   release:
     if: github.event_name == 'push'
-    # The browser job returns in step 5 (drr steps 2-4 have no e2e gate).
-    needs: [verify]
+    needs: [verify, browser]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:

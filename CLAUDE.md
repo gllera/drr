@@ -7,9 +7,9 @@
 > `backend/sqlstore`, in a local data dir (`-o`, default `/srv/drr`: `drr.db`, `packs/`, `assets/`).
 > srr's pack engine, manifests, idx/meta/delta tail, GC, `inspect` and `store compact` are deleted;
 > `drr store check [--repair]` checks the store. `make verify` runs no contract layer any more (the
-> static jsdom contract and stress layers are deleted, and the browser suite is in no gate until
-> step 5), and the embedded reader cannot read the new store until step 5 rebuilds it on the step-3
-> API. Until the step-6 docs reset, the text below (and in `README.md`, `backend/README.md`,
+> static jsdom contract and stress layers are deleted; the browser suite, rebuilt on `drr serve` in
+> step 5e.1, runs beside it in the merge gate below), and the embedded reader cannot read the new
+> store until step 5 rebuilds it on the step-3 API. Until the step-6 docs reset, the text below (and in `README.md`, `backend/README.md`,
 > `backend/CLAUDE.md`, `frontend/CLAUDE.md`, the `docs/*-SPEC.md` files and `.claude/agents/`) still
 > describes **srr's static engine**: the data contract, manifests, idx/meta/delta tail, GC,
 > multi-store, `/sync`, syndication, the S3/SFTP/HTTP backends, `srr frontend update` and srr's
@@ -22,9 +22,12 @@
 > `GET /api/article/{id}`, `POST /api/read`, `POST /api/read/lane`, `POST /api/saved` and
 > `/assets/*`, in `backend/serve_{reader,list,article,marks,assets}.go` over the engine's read side.
 > Their wire contract is `backend/api_dto.go`, emitted into `frontend/src/js/format.gen.ts` by
-> `make generate`. The local merge gate is now `make verify && make release-bins && make perf`:
-> `make perf` measures spec §8's p95 budgets on gateway against the shared 1M-article stores in
-> `~/.cache/drr-perf`, and a breach goes to the operator, never worked around (D61).
+> `make generate`. The local merge gate is now `make verify && make release-bins && make perf &&
+> make test-browser`: `make perf` measures spec §8's p95 budgets on gateway against the shared
+> 1M-article stores in `~/.cache/drr-perf`, and a breach goes to the operator, never worked around
+> (D61). `make test-browser` (since step 5e.1) builds `dist/drr` and drives its embedded reader in
+> headless Chrome, one `drr serve` per test file (`frontend/e2e/drr-serve.ts`); until the reader
+> boots on the read API (step 5h) it covers the harness and the admin page only.
 
 # CLAUDE.md
 

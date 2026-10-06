@@ -8,7 +8,7 @@
 // A feed's seen position is its read high-water: recordSeen only RAISES it,
 // markUnreadFrom is the one explicit rewind, and every write goes through
 // persistSeen so no mutation ships without its per-key ordering stamp.
-import * as data from "./data"
+import * as data from "./data-static"
 import { seenKey, seenTsKey } from "./keys"
 import * as model from "./model"
 import { feedIdOf } from "./route"

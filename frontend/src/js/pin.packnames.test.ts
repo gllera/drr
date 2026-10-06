@@ -132,7 +132,7 @@ async function mount(db: StoreDesc, packs: Record<string, ArrayBuffer | string> 
       return gz ? new Response(gz, { status: 200 }) : new Response("not found", { status: 404 })
    }) as unknown as typeof fetch
    vi.resetModules()
-   const data = await import("./data")
+   const data = await import("./data-static")
    await data.init()
    return data
 }

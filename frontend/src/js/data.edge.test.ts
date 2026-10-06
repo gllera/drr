@@ -71,7 +71,7 @@ async function mount(db: Partial<IDB & LegacyRoot>, packs: Record<string, ArrayB
       return gz ? new Response(gz, { status: 200 }) : new Response("not found", { status: 404 })
    }) as unknown as typeof fetch
    vi.resetModules()
-   const data = await import("./data")
+   const data = await import("./data-static")
    await data.init()
    return data
 }
@@ -211,7 +211,7 @@ describe("data.parseDb — a non-OK db.gz surfaces clearly", () => {
          async () => new Response("<html>not found</html>", { status: 404 }),
       ) as unknown as typeof fetch
       vi.resetModules()
-      const data = await import("./data")
+      const data = await import("./data-static")
       await expect(data.init()).rejects.toThrow(/db\.gz fetch failed: 404/)
    })
 })
@@ -240,7 +240,7 @@ describe("data.assertPackOk — stale-latest-pack self-heal", () => {
                   : new Response("not found", { status: 404 })
             }) as unknown as typeof fetch
             vi.resetModules()
-            const data = await import("./data")
+            const data = await import("./data-static")
             return data.init()
          }
 

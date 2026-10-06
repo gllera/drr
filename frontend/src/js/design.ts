@@ -4,16 +4,8 @@
 // setting location.hash (the app's hashchange router reacts) and forces
 // transient/interaction-only states by toggling the SAME CSS classes
 // app.ts/list.ts use. So what the harness shows is the real rendering — no mock
-// components, nothing to drift.
-//
-// keys.ts and storage.ts are side-effect-free leaves (unlike the app modules this
-// harness avoids, they pull in no db.gz fetch), so importing them is safe here.
-import { HOME_MID, savedKey } from "./keys"
-import { readIdSet, writeIdSet } from "./storage"
-
-// The harness is single-store by construction, so its seed writes the HOME
-// store's saved key (bare `srr-saved`) — finding ENG5's dev-harness bypasser.
-const SAVED_KEY = savedKey(HOME_MID)
+// components, nothing to drift. It writes no storage either: ★ Saved lives on
+// the server, and the fixture generator seeds it through the API.
 
 // ---- State jumps -----------------------------------------------------------
 
@@ -58,7 +50,7 @@ export const TRANSIENTS: Transient[] = [
       id: "error",
       label: "Error popup",
       apply: [{ sel: ".srr-popup", cls: "srr-open" }],
-      text: { sel: ".srr-popup-text", value: "Sample error: failed to load db.gz (HTTP 503)." },
+      text: { sel: ".srr-popup-text", value: "Sample error: the server answered HTTP 503." },
    },
    {
       id: "bell-left",
@@ -122,14 +114,20 @@ export function clearTransients(root: Document): void {
 
 // ---- Optional curated targets (emitted by the fixture generator) -----------
 
+// Every position is an article id: the fixture's ids skip where its deleted
+// feed's articles were, so nothing here is an offset.
 export interface DesignTargets {
-   savedDeletedChron?: number // a saved article whose feed was removed (tombstone)
    ferrToken?: string // a feed id (as string) whose ferr is set
-   longTitlePos?: number // chronIdx of the deliberately long-titled article
+   longTitlePos?: number // the deliberately long-titled article
    sampleTag?: string // a tag that groups multiple feeds
-   richPos?: number // chronIdx of the long, element-rich article (typography grounding)
-   rtlPos?: number // chronIdx of the right-to-left (Arabic) article
+   richPos?: number // the long, element-rich article (typography grounding)
+   rtlPos?: number // the right-to-left (Arabic) article
+   newestPos?: number // the newest article
 }
+
+// "Reader (newest)" without a fixture: past every id, so the reader answers
+// with the lane's own landing.
+export const NEWEST_FALLBACK = 2147483647
 
 async function loadTargets(): Promise<DesignTargets> {
    try {
@@ -180,7 +178,7 @@ export function buildPanel(targets: DesignTargets): HTMLElement {
    const surfaces = group(
       "Surfaces",
       button("List", () => go({ kind: "list" })),
-      button("Reader (newest)", () => go({ kind: "reader", pos: 2147483647 })), // clamps to last
+      button("Reader (newest)", () => go({ kind: "reader", pos: targets.newestPos ?? NEWEST_FALLBACK })),
       button("★ Saved", () => go({ kind: "saved" })),
       button("Search 'a'", () => go({ kind: "search", query: "a" })),
    )
@@ -195,13 +193,6 @@ export function buildPanel(targets: DesignTargets): HTMLElement {
    if (targets.richPos != null)
       curated.append(button("Rich article", () => go({ kind: "reader", pos: targets.richPos! })))
    if (targets.rtlPos != null) curated.append(button("RTL article", () => go({ kind: "reader", pos: targets.rtlPos! })))
-   if (targets.savedDeletedChron != null)
-      curated.append(
-         button("Saved (deleted feed)", () => {
-            seedSaved(targets.savedDeletedChron!)
-            go({ kind: "saved" })
-         }),
-      )
    if (curated.childElementCount === 1) curated.append(disabledNote("run `make design-fixture`"))
 
    const transients = group(
@@ -226,13 +217,6 @@ function disabledNote(text: string): HTMLElement {
    n.className = "srr-design-note"
    n.textContent = text
    return n
-}
-
-// Seed the device-local saved set so the ★ Saved view shows a tombstoned row.
-function seedSaved(chron: number): void {
-   const set = readIdSet(SAVED_KEY)
-   set.add(chron)
-   writeIdSet(SAVED_KEY, set)
 }
 
 // ---- Boot ------------------------------------------------------------------
