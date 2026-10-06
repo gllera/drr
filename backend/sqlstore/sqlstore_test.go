@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -120,9 +121,9 @@ func TestOpenRejectsDSNMetacharacters(t *testing.T) {
 	}
 }
 
-// RF#4: a SQLite file drr did not create is refused without being touched —
-// in particular the pools' journal_mode=WAL pragma, a persistent change, must
-// never reach it.
+// Spec §3.4 (a refused file is never migrated or overwritten): a SQLite file
+// drr did not create is refused without being touched — in particular the
+// pools' journal_mode=WAL pragma, a persistent change, must never reach it.
 func TestOpenLeavesForeignFileUntouched(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()
@@ -371,5 +372,74 @@ func TestSetTimeoutsForTestAffectsLaterOpens(t *testing.T) {
 		if c.d.acquire != c.acquire {
 			t.Errorf("%s: acquire deadline = %s, want %s", c.name, c.d.acquire, c.acquire)
 		}
+	}
+}
+
+// A fresh drr.db carries ApplicationID. A SQLite file without it is not
+// drr's even at user_version 1 with tables (both modes refuse it, untouched),
+// and drr's own id beside tables at user_version 0 is refused as well.
+func TestApplicationIDIsStampedAndChecked(t *testing.T) {
+	ctx := context.Background()
+	d := openT(t, t.TempDir(), Existing)
+	if err := d.Read(ctx, func(tx *sql.Tx) error {
+		if got, want := pragma(t, tx, "application_id"), strconv.Itoa(ApplicationID); got != want {
+			t.Errorf("fresh application_id = %s, want %s", got, want)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	dir := t.TempDir()
+	path := filepath.Join(dir, FileName)
+	db, err := sql.Open("sqlite", "file:"+path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(ctx, "CREATE TABLE other(x); PRAGMA user_version = 1"); err != nil {
+		t.Fatal(err)
+	}
+	_ = db.Close()
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, mode := range []Mode{Existing, Migrate} {
+		if _, err := Open(ctx, dir, mode); !errors.Is(err, ErrNotDrr) || !strings.Contains(err.Error(), "application_id") {
+			t.Errorf("Open(mode %d) on a foreign v1 database = %v, want ErrNotDrr naming application_id", mode, err)
+		}
+	}
+	if after, _ := os.ReadFile(path); !bytes.Equal(before, after) {
+		t.Error("a refused Open changed the foreign file's bytes")
+	}
+
+	dir = t.TempDir()
+	d = openT(t, dir, Existing)
+	if _, err := d.write.ExecContext(ctx, "PRAGMA user_version = 0"); err != nil {
+		t.Fatal(err)
+	}
+	_ = d.Close()
+	if _, err := Open(ctx, dir, Migrate); !errors.Is(err, ErrNotDrr) || !strings.Contains(err.Error(), "no drr schema version") {
+		t.Errorf("Open on drr's id at user_version 0 = %v, want ErrNotDrr (no schema version)", err)
+	}
+}
+
+// A file that is not SQLite at all is ErrNotDrr, not the driver's raw "file
+// is not a database (26)", and the refusal leaves it untouched.
+func TestOpenRefusesANonSQLiteFile(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	path := filepath.Join(dir, FileName)
+	junk := bytes.Repeat([]byte("this is not a database\n"), 100)
+	if err := os.WriteFile(path, junk, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, mode := range []Mode{Existing, Migrate} {
+		if _, err := Open(ctx, dir, mode); !errors.Is(err, ErrNotDrr) {
+			t.Errorf("Open(mode %d) on a non-SQLite file = %v, want ErrNotDrr", mode, err)
+		}
+	}
+	if after, _ := os.ReadFile(path); !bytes.Equal(junk, after) {
+		t.Error("a refused Open changed the file")
 	}
 }

@@ -71,6 +71,9 @@ func migrateV1(ctx context.Context, tx *sql.Tx) error {
 	if _, err := tx.ExecContext(ctx, schemaV1); err != nil {
 		return err
 	}
+	if _, err := tx.ExecContext(ctx, fmt.Sprintf("PRAGMA application_id = %d", ApplicationID)); err != nil {
+		return err
+	}
 	var b [16]byte
 	if _, err := rand.Read(b[:]); err != nil {
 		return err

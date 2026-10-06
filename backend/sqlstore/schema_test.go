@@ -97,12 +97,19 @@ func TestFreshDatabaseSettings(t *testing.T) {
 func TestInstanceIsPerDatabaseAndStable(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()
+	instance := func(d *DB) string {
+		t.Helper()
+		s, err := d.Instance(ctx)
+		if err != nil {
+			t.Fatalf("Instance: %v", err)
+		}
+		return s
+	}
 	a := openT(t, dir, Existing)
-	ia, _ := a.Instance(ctx)
+	ia := instance(a)
 	_ = a.Close()
-	again := openT(t, dir, Existing)
-	ia2, _ := again.Instance(ctx)
-	ib, _ := openT(t, t.TempDir(), Existing).Instance(ctx)
+	ia2 := instance(openT(t, dir, Existing))
+	ib := instance(openT(t, t.TempDir(), Existing))
 	if ia != ia2 {
 		t.Errorf("reopen changed the instance: %s → %s", ia, ia2)
 	}
@@ -132,6 +139,23 @@ func TestExistingModeRefusesLowerVersionMigrateApplies(t *testing.T) {
 	_, err := Open(ctx, dir, Existing)
 	if !errors.Is(err, ErrSchemaVersion) || !strings.Contains(err.Error(), "drr store migrate") {
 		t.Fatalf("Open(Existing) on v1 with v2 compiled in = %v, want ErrSchemaVersion naming `drr store migrate`", err)
+	}
+	// The refusal migrated nothing: still version 1, no v2 row (read raw —
+	// Open(Existing) refuses v1 while v2 is compiled in).
+	raw, err := sql.Open("sqlite", "file:"+dir+"/"+FileName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var uv, v2 int
+	if err := raw.QueryRowContext(ctx, "PRAGMA user_version").Scan(&uv); err != nil {
+		t.Fatal(err)
+	}
+	if err := raw.QueryRowContext(ctx, "SELECT count(*) FROM settings WHERE key='v2'").Scan(&v2); err != nil {
+		t.Fatal(err)
+	}
+	_ = raw.Close()
+	if uv != 1 || v2 != 0 {
+		t.Fatalf("after the refused Open: user_version %d, %d v2 rows; want 1 and 0", uv, v2)
 	}
 	d := openT(t, dir, Migrate)
 	var n int

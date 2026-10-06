@@ -29,6 +29,11 @@ const FileName = "drr.db"
 // last entry of migrations (TestSchemaVersionIsLatestMigration).
 const SchemaVersion = 1
 
+// ApplicationID is the PRAGMA application_id migrateV1 stamps on every
+// drr.db ("drr\x00"). A SQLite file with tables but without it is not drr's,
+// whatever its user_version says.
+const ApplicationID = 0x64727200
+
 var (
 	// ErrBusy is SQLite's write lock — or this process's single write
 	// connection — staying taken past its wait. It wraps os.ErrExist, the
@@ -123,11 +128,11 @@ func (d *DB) open(ctx context.Context, mode Mode) error {
 	if err := checkFTS5(ctx, d.write); err != nil {
 		return err
 	}
-	v, fresh, err := inspect(ctx, d.write)
+	st, err := inspect(ctx, d.write)
 	if err != nil {
-		return err
+		return d.inspectError(err)
 	}
-	pending, err := d.admit(v, fresh, mode)
+	pending, err := d.admit(st, mode)
 	if err != nil {
 		return err
 	}
@@ -151,33 +156,51 @@ func (d *DB) open(ctx context.Context, mode Mode) error {
 // precheck judges an existing drr.db through a read-only connection that
 // carries no journal_mode pragma, before any pool connects: the pools' DSN
 // switches the file to WAL at connect time, a persistent change a foreign or
-// refused database must never receive (Review Focus #4). open re-judges the
-// file through the write pool afterwards; this pass only keeps a refused file
-// untouched.
+// refused database must never receive (spec §3.4: a refused file is never
+// migrated or overwritten). open re-judges the file through the write pool
+// afterwards; this pass only keeps a refused file untouched.
 func (d *DB) precheck(ctx context.Context, mode Mode) error {
 	if _, err := os.Stat(d.path); errors.Is(err, fs.ErrNotExist) {
 		return nil
 	} else if err != nil {
 		return err
 	}
+	// On a cleanly closed drr.db (WAL mode, no -wal or -shm left) this
+	// read-only probe creates both files and cannot remove them when it
+	// closes. That is harmless: they are SQLite's own, empty, and the pools
+	// that connect next use them.
 	probe, err := sql.Open("sqlite", fmt.Sprintf("file:%s?mode=ro&_pragma=busy_timeout(%d)", d.path, busyTimeoutMS))
 	if err != nil {
 		return err
 	}
 	defer func() { _ = probe.Close() }()
-	v, fresh, err := inspect(ctx, probe)
+	st, err := inspect(ctx, probe)
 	if err != nil {
-		return mapBusy(err)
+		return d.inspectError(err)
 	}
-	_, err = d.admit(v, fresh, mode)
+	_, err = d.admit(st, mode)
 	return err
 }
 
-// admit decides what a database at user_version v (fresh: no schema at all)
-// allows in mode: an error refuses it, pending says migrations must run.
-func (d *DB) admit(v int, fresh bool, mode Mode) (pending bool, err error) {
+// inspectError maps SQLite's "file is not a database" (a file that is not
+// SQLite at all) to ErrNotDrr, and contention to ErrBusy.
+func (d *DB) inspectError(err error) error {
+	var se *sqlite.Error
+	if errors.As(err, &se) && se.Code()&0xff == sqlite3.SQLITE_NOTADB {
+		return fmt.Errorf("%w: %s is not a SQLite database: %w", ErrNotDrr, d.path, err)
+	}
+	return mapBusy(err)
+}
+
+// admit decides what the database inspect described allows in mode: an error
+// refuses it, pending says migrations must run. A fresh file (no schema at
+// all) is drr's to create unless another application already claimed it.
+func (d *DB) admit(st dbState, mode Mode) (pending bool, err error) {
 	latest := latestVersion()
+	v, fresh := st.version, st.fresh
 	switch {
+	case st.appID != ApplicationID && (st.appID != 0 || !fresh):
+		return false, fmt.Errorf("%w: %s has application_id %#x, drr's is %#x", ErrNotDrr, d.path, st.appID, ApplicationID)
 	case v > latest:
 		return false, fmt.Errorf("%w: %s is at version %d, newer than this drr (%d)", ErrSchemaVersion, d.path, v, latest)
 	case v == 0 && !fresh:
@@ -340,16 +363,38 @@ func checkFTS5(ctx context.Context, db *sql.DB) error {
 	return err
 }
 
-// inspect reads user_version and whether the database holds any schema yet.
-func inspect(ctx context.Context, db *sql.DB) (version int, fresh bool, err error) {
-	if err = db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
-		return 0, false, err
+// dbState is what inspect reads from a database before admit judges it.
+type dbState struct {
+	version int  // PRAGMA user_version
+	appID   int  // PRAGMA application_id
+	fresh   bool // no schema object at all
+}
+
+// inspect reads user_version, application_id and whether the database holds
+// any schema yet, in ONE read transaction: as separate autocommit reads, a
+// concurrent first Open's migration could commit between them and show
+// version 0 beside a full schema, a false ErrNotDrr. ReadOnly makes modernc
+// issue a plain deferred BEGIN even on the write pool, whose
+// _txlock=immediate would otherwise take the write lock and make Open wait
+// out another process's write.
+func inspect(ctx context.Context, db *sql.DB) (st dbState, err error) {
+	tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return st, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err = tx.QueryRowContext(ctx, "PRAGMA user_version").Scan(&st.version); err != nil {
+		return st, err
+	}
+	if err = tx.QueryRowContext(ctx, "PRAGMA application_id").Scan(&st.appID); err != nil {
+		return st, err
 	}
 	var n int
-	if err = db.QueryRowContext(ctx, "SELECT count(*) FROM sqlite_schema").Scan(&n); err != nil {
-		return 0, false, err
+	if err = tx.QueryRowContext(ctx, "SELECT count(*) FROM sqlite_schema").Scan(&n); err != nil {
+		return st, err
 	}
-	return version, n == 0, nil
+	st.fresh = n == 0
+	return st, nil
 }
 
 func statID(path string) (dev, ino uint64, err error) {
