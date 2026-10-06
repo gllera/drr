@@ -137,7 +137,7 @@ func TestNormalizeLang(t *testing.T) {
 	}
 }
 
-// NormalizeLangCode is normalizeLang plus the validation gate, for tags SRR
+// NormalizeLangCode is normalizeLang plus the validation gate, for tags drr
 // did not detect but was told: a feed's own <language>, an external strategy's
 // wire value. Junk must answer "" — the caller stamps whatever comes back, and
 // the whole detection design refuses to be confidently wrong.

@@ -87,7 +87,7 @@ func fireNotify(ctx context.Context, alerts []notifyAlert) {
 // cycle owing no alerts takes no turn and waits for nobody.
 //
 // In-process only. The turns order the writers of THIS process (serve's loop,
-// the admin page's fetch, drr_fetch); a separate `srr fetch` process writing
+// the admin page's fetch, drr_fetch); a separate `drr fetch` process writing
 // the same store keeps its own, so alerts across processes stay unordered.
 var notifyTurns struct {
 	sync.Mutex
@@ -139,7 +139,7 @@ func (t *notifyTurn) done() {
 
 func runNotify(ctx context.Context, ch *Feed, event notifyEvent) {
 	// The notify hook is operator-global config (--notify), trusted like the
-	// srr.yaml that declares it — it gets EVERY secret scope, unlike per-feed
+	// drr.yaml that declares it — it gets EVERY secret scope, unlike per-feed
 	// pipe/ingest commands, whose grant is the feed's `secrets` axis.
 	env := append(mod.SubprocessEnv(mod.WithSecretScopes(ctx, mod.AllScopes())),
 		"SRR_NOTIFY_EVENT="+string(event),

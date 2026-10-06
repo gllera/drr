@@ -20,7 +20,7 @@ func TestConfigExportImportRoundTrip(t *testing.T) {
 	}
 	// The secret-scope grants (SEC5) ride BOTH halves of the split — a recipe's
 	// and a feed-level override — because they are fail-closed: no grant means
-	// no srr.yaml secret reaches the feed's external ingest/pipe commands. A
+	// no drr.yaml secret reaches the feed's external ingest/pipe commands. A
 	// restore that drops the field therefore raises no error at all; it just
 	// revokes every credential and the next fetch cycle quietly stops
 	// authenticating. That is the one loss this round trip must not tolerate.

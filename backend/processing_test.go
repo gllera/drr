@@ -320,7 +320,7 @@ func TestProcessItemFeedLangFallback(t *testing.T) {
 	ctx := context.Background()
 
 	// (a) Below the detection gate, so detection abstains → the feed's tag fills
-	// it, folded to the bare subtag SRR stores.
+	// it, folded to the bare subtag drr stores.
 	item := &mod.RawItem{Title: "Hi", Content: "Too short", Link: "http://example.com"}
 	if err := processItem(ctx, mod.New(), nil, item, "en-US"); err != nil {
 		t.Fatalf("processItem: %v", err)
@@ -525,9 +525,9 @@ func TestProcessItemTitleStripsC1Controls(t *testing.T) {
 	}
 }
 
-// The reader resolves a relative reference against the PACK BASE, so plain
+// The reader resolves a relative reference against its own origin, so plain
 // #feed content carrying site-relative URLs must be absolutized against the
-// item's own link before it reaches immutable packs. Ingest "#"-markers,
+// item's own link before it is stored. Ingest "#"-markers,
 // in-page fragment anchors, self-hosted assets/ keys, and anything already
 // absolute must survive untouched.
 func TestProcessItemAbsolutizesRelativeURLs(t *testing.T) {

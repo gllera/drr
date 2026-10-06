@@ -3,16 +3,11 @@ package main
 import (
 	"bytes"
 	"compress/gzip"
-	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"reflect"
 	"strings"
-
-	"drr/store"
 )
 
 func toKebab(s string) string {
@@ -38,19 +33,12 @@ func fieldName(f reflect.StructField) string {
 	return toKebab(f.Name)
 }
 
-// maskSecret renders a `secret:"true"`-tagged field's value so `drr config`
-// never prints credentials in cleartext: a fixed placeholder when set, empty
-// when unset.
+// maskSecret renders a secret value (a `secret:"true"`-tagged field, or a
+// value in drr.yaml's secrets: section) so `drr config` never prints it in
+// cleartext: a fixed placeholder when set, empty when unset.
 func maskSecret(v any) any {
-	switch t := v.(type) {
-	case string:
-		if t == "" {
-			return ""
-		}
-	case map[string]string:
-		if len(t) == 0 {
-			return ""
-		}
+	if s, ok := v.(string); ok && s == "" {
+		return ""
 	}
 	return "********"
 }
@@ -109,25 +97,6 @@ func jsonEncode(v any) ([]byte, error) {
 		return nil, err
 	}
 	return buf.Bytes(), nil
-}
-
-// getOptional reads key, returning (nil, nil) when the store genuinely does
-// not have it. For the objects whose ABSENCE IS A LEGAL STATE — no root yet on
-// a fresh store, no config sidecar, no lock marker, an empty inbox slot.
-//
-// This is NOT the retired Get(ignoreMissing) flag wearing a hat. That flag
-// lived inside the backends, so each of four implementations decided for itself
-// what counted as absence and answered (nil, nil) — a shape in which a timeout
-// and a 404 are the same value and no caller can tell them apart. Absence is
-// now one fact the backend states truthfully (fs.ErrNotExist) and exactly one
-// place converts it to a nil reader; every other error still propagates.
-// Callers wanting the fact rather than the reader ask errors.Is directly.
-func getOptional(ctx context.Context, b store.Backend, key string) (io.ReadCloser, error) {
-	rc, err := b.Get(ctx, key)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
-	}
-	return rc, err
 }
 
 // gunzip decompresses a gzip stream into a single byte slice.

@@ -8,7 +8,7 @@ import (
 	"strings"
 )
 
-// secrets holds the operator-declared secret scopes from srr.yaml's `secrets:`
+// secrets holds the operator-declared secret scopes from drr.yaml's `secrets:`
 // section — scope name → (env-var name → value). A command's environment only
 // ever receives the scopes its feed/recipe GRANTED (the `secrets` axis,
 // resolved by main and stamped onto the fetch ctx via WithSecretScopes), so the
@@ -17,13 +17,13 @@ import (
 // nil/empty means "no secrets".
 var secrets map[string]map[string]string
 
-// SetSecrets registers the srr.yaml `secrets:` scopes for SubprocessEnv.
+// SetSecrets registers the drr.yaml `secrets:` scopes for SubprocessEnv.
 // Passing nil clears them (used by tests and the no-section case).
 func SetSecrets(s map[string]map[string]string) { secrets = s }
 
 // AllScopes returns every configured scope name, sorted — the grant for
 // operator-global commands (the notify hook), which are trusted like the
-// srr.yaml that declares both them and the secrets.
+// drr.yaml that declares both them and the secrets.
 func AllScopes() []string {
 	if len(secrets) == 0 {
 		return nil
@@ -31,9 +31,9 @@ func AllScopes() []string {
 	return slices.Sorted(maps.Keys(secrets))
 }
 
-// MissingScopes returns, in grant order, the scopes that srr.yaml does not
+// MissingScopes returns, in grant order, the scopes that drr.yaml does not
 // define — the fetch call site warns on them once per feed, since a recipe in
-// the (shared) store may legitimately name scopes another box's srr.yaml
+// the (shared) store may legitimately name scopes another box's drr.yaml
 // lacks. An unknown scope simply contributes no vars.
 func MissingScopes(scopes []string) []string {
 	var missing []string

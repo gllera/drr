@@ -254,7 +254,7 @@ type feedView struct {
 	Recipe string   `json:"recipe,omitempty" yaml:"recipe,omitempty"`
 	Ingest string   `json:"ingest,omitempty" yaml:"ingest,omitempty"`
 	Pipe   []string `json:"pipe,omitempty" yaml:"pipe,omitempty"`
-	// Secrets is the feed-level secret-scope grant override (srr.yaml scopes
+	// Secrets is the feed-level secret-scope grant override (drr.yaml scopes
 	// whose vars reach the feed's external commands); empty inherits the recipe's.
 	Secrets    []string `json:"secrets,omitempty" yaml:"secrets,omitempty"`
 	NoTitle    bool     `json:"no_title,omitempty" yaml:"no_title,omitempty"`

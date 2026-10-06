@@ -26,13 +26,14 @@ func TestStoreMigrateCreatesDatabase(t *testing.T) {
 	if !strings.Contains(out, "schema version 1") || !strings.Contains(out, "instance ") {
 		t.Errorf("output = %q", out)
 	}
-	// Idempotent: a second run reports the same version.
+	// Idempotent: a second run migrates nothing and reports the same
+	// database, version and instance, byte for byte.
 	buf.Reset()
 	if err := (&StoreMigrateCmd{}).Run(); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(buf.String(), "schema version 1") {
-		t.Errorf("second run output = %q", buf.String())
+	if again := buf.String(); again != out {
+		t.Errorf("second run output = %q, want the first run's %q", again, out)
 	}
 }
 

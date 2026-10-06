@@ -13,7 +13,7 @@ import (
 // The CacheDir flag has no static default (its value is computed at runtime), so
 // its cycleFlags field must carry a default:"${cacheDir}" tag wired to the kong
 // var, and the AfterApply hook must land the resolved value in the runtime
-// globals; otherwise `srr config` / --help print a blank cache-dir line. Parse
+// globals; otherwise `drr config` / --help print a blank cache-dir line. Parse
 // the real CLI like main() does and assert the default reaches globals.
 func TestCacheDirDefaultResolved(t *testing.T) {
 	// Ensure no ambient env var masks the default (kong's native env: handling
@@ -46,7 +46,7 @@ func TestCacheDirDefaultResolved(t *testing.T) {
 	}
 }
 
-// `srr config` (no arg) appends a masked `secrets:` section: scopes and their
+// `drr config` (no arg) appends a masked `secrets:` section: scopes and their
 // keys listed, values rendered as the shared maskSecret placeholder so the raw
 // value never leaks.
 func TestConfigSecretsMaskedNoArg(t *testing.T) {
@@ -87,8 +87,8 @@ func TestConfigNoSecretsOmitsSection(t *testing.T) {
 	}
 }
 
-// `srr config secrets` prints the masked section; `srr config secrets.<scope>`
-// one scope's masked entries; `srr config secrets.<scope>.<NAME>` just the
+// `drr config secrets` prints the masked section; `drr config secrets.<scope>`
+// one scope's masked entries; `drr config secrets.<scope>.<NAME>` just the
 // masked value; an unknown scope or sub-key errors.
 func TestConfigSecretsKeyLookup(t *testing.T) {
 	globals = &Globals{Store: "packs"}
@@ -135,33 +135,29 @@ func TestConfigSecretsKeyLookup(t *testing.T) {
 func TestGlobalEnvName(t *testing.T) {
 	type g struct {
 		Workers int    `env:"DRR_WORKERS"`    // conventional → suppressed
-		Custom  string `env:"SRR_OTHER_NAME"` // deviates from DRR_CUSTOM → shown
+		Custom  string `env:"DRR_OTHER_NAME"` // deviates from DRR_CUSTOM → shown
 		NoEnv   string ``
 	}
 	tt := reflect.TypeOf(g{})
 	if got := globalEnvName(tt.Field(0)); got != "" {
 		t.Errorf("globalEnvName(Workers) = %q, want \"\" (conventional, suppressed)", got)
 	}
-	if got := globalEnvName(tt.Field(1)); got != "SRR_OTHER_NAME" {
-		t.Errorf("globalEnvName(Custom) = %q, want SRR_OTHER_NAME", got)
+	if got := globalEnvName(tt.Field(1)); got != "DRR_OTHER_NAME" {
+		t.Errorf("globalEnvName(Custom) = %q, want DRR_OTHER_NAME", got)
 	}
 	if got := globalEnvName(tt.Field(2)); got != "" {
 		t.Errorf("globalEnvName(NoEnv) = %q, want empty", got)
 	}
 }
 
-// maskSecret must render an unset (nil/empty) secret map as empty, and any
-// populated one as the fixed placeholder — never the values (the http backend's
-// secret-tagged `headers` map rides the no-arg print through it).
-func TestMaskSecretMap(t *testing.T) {
-	if got := maskSecret(map[string]string(nil)); got != "" {
-		t.Errorf("maskSecret(nil map) = %v, want empty", got)
+// maskSecret renders an unset secret as empty and a set one as the fixed
+// placeholder, never the value.
+func TestMaskSecret(t *testing.T) {
+	if got := maskSecret(""); got != "" {
+		t.Errorf("maskSecret(\"\") = %v, want empty", got)
 	}
-	if got := maskSecret(map[string]string{}); got != "" {
-		t.Errorf("maskSecret(empty map) = %v, want empty", got)
-	}
-	if got := maskSecret(map[string]string{"X-Api-Key": "abc"}); got != "********" {
-		t.Errorf("maskSecret(populated map) = %v, want ********", got)
+	if got := maskSecret("hunter2"); got != "********" {
+		t.Errorf("maskSecret(set) = %v, want ********", got)
 	}
 }
 

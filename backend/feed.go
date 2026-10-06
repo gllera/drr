@@ -44,7 +44,7 @@ func resolveSecrets(lists ...[]string) []string {
 }
 
 // grantSecrets resolves the effective secret-scope grant for a recipe (+ an
-// optional feed-level-style override), warns once on scopes srr.yaml does not
+// optional feed-level-style override), warns once on scopes drr.yaml does not
 // define, and stamps the grant onto ctx for mod.SubprocessEnv. Used by the
 // preview/resolve paths, which simulate a feed carrying the overrides;
 // Feed.Fetch resolves the same grant through effectiveRecipe (it wants the
@@ -152,7 +152,7 @@ type Feed struct {
 	// inline to that recipe pipe (resolvePipe, chained per level). Same
 	// pre-recipes key-revival note as Ingest.
 	Pipe []string `json:"pipe,omitempty"`
-	// Secrets is the feed-level secret-scope grant override: the srr.yaml
+	// Secrets is the feed-level secret-scope grant override: the drr.yaml
 	// secret scopes whose vars reach this feed's external ingest/pipe commands.
 	// Set it wins over the recipe's grant; empty inherits it (resolveSecrets).
 	// Backend-only, like recipe/ingest/pipe.
@@ -299,13 +299,13 @@ func (c *Feed) Fetch(ctx context.Context, run *fetchRun, buf []byte, processor *
 	// Expose the run's shared asset cache dir to pipeline mods (e.g. #selfhost)
 	// via context, so a built-in can download media into it and emit upload
 	// markers. Set before Validate so every downstream step (and the throwaway
-	// Validate run) sees it; srr preview never sets it, so #selfhost no-ops there.
+	// Validate run) sees it; drr preview never sets it, so #selfhost no-ops there.
 	ctx = mod.WithCacheDir(ctx, run.cacheDir)
 	eff := effectiveRecipe(run.recipes, c.Recipe, Recipe{Ingest: c.Ingest, Pipe: c.Pipe, Secrets: c.Secrets})
 	pipe := eff.Pipe
 	// Stamp the resolved secret-scope grant onto the fetch ctx: only these
 	// scopes' vars reach this feed's external ingest/pipe commands
-	// (mod.SubprocessEnv). A scope srr.yaml does not define is warn-only —
+	// (mod.SubprocessEnv). A scope drr.yaml does not define is warn-only —
 	// recipes live in the (possibly shared) store while secrets are per-box
 	// config, so another box's grant must not fail this one's fetch; the scope
 	// simply contributes nothing (fail-closed).

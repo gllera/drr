@@ -614,7 +614,7 @@ func TestModuleExternalAssetDir(t *testing.T) {
 }
 
 // TestModuleExternalRelativePathRuns is the regression guard for the cwd
-// contract above: a mod invoked by a path relative to SRR's own working
+// contract above: a mod invoked by a path relative to drr's own working
 // directory must still execute on the fetch path (cache dir present).
 func TestModuleExternalRelativePathRuns(t *testing.T) {
 	dir := t.TempDir()
@@ -637,8 +637,7 @@ func TestModuleExternalRelativePathRuns(t *testing.T) {
 
 // TestRawItemLangWire: lang rides the external-mod JSON wire like drop —
 // readable and settable by shell mods/ingest strategies — and is omitted
-// when empty. It is backend-internal only: ArticleData excludes it from the
-// data packs (json:"-", pinned in the srr package).
+// when empty. The stored article keeps it as engine.ArticleData's "g".
 func TestRawItemLangWire(t *testing.T) {
 	b, err := json.Marshal(&RawItem{GUID: 1, Lang: "en"})
 	if err != nil {

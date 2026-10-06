@@ -93,7 +93,7 @@ func TestReadConfig(t *testing.T) {
 }
 
 // configResolver: env > yaml, and the scoped (moved) flags resolve from their
-// TOP-LEVEL srr.yaml key regardless of command depth — the boxes' existing
+// TOP-LEVEL drr.yaml key regardless of command depth — the boxes' existing
 // config files keep working with zero edits — while per-command flags can
 // never be captured by a stray top-level key.
 func TestConfigResolver(t *testing.T) {

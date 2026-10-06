@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-// recipeSet runs `srr recipe set` against the test store.
+// recipeSet runs `drr recipe set` against the test store.
 func recipeSet(t *testing.T, name, ingest string, pipe ...string) error {
 	t.Helper()
 	cmd := &RecipeSetCmd{Name: name, Ingest: ingest, Pipe: pipe}

@@ -331,7 +331,7 @@ func TestReadabilityDefaultUAAvoidsScraperKeywords(t *testing.T) {
 	// Keyword-scanning WAFs block scraper-sounding UA tokens with a 406
 	// (blogdechollos.com rejects any UA containing "extractor"), so the
 	// default identity must stay keyword-free while still honestly naming
-	// SRR. TestReadabilityUAParam pins that this constant is what actually
+	// drr. TestReadabilityUAParam pins that this constant is what actually
 	// rides the wire when ua= is absent.
 	for _, kw := range []string{"extractor", "scraper", "crawler", "spider"} {
 		if strings.Contains(strings.ToLower(readabilityUserAgent), kw) {

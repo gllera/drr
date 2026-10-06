@@ -28,7 +28,7 @@ import (
 //
 // Fail-open per asset: a bad URL, non-2xx, oversize, SSRF-blocked dial, or write
 // error leaves the original remote URL in place (WARN). It is a no-op when the
-// fetch context carries no cache dir (srr preview / the Validate sentinel).
+// fetch context carries no cache dir (drr preview / the Validate sentinel).
 //
 // Parameters tune the per-asset fetch (defaults below): "timeout" (Go duration)
 // and "maxbody" (byte size). A malformed/unknown parameter is a hard error.

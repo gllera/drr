@@ -271,7 +271,7 @@ func (a *assetFetcher) cacheRoot(dir string) (string, error) {
 // store under a key derived from the ORIGINAL file's content hash, returning
 // that key. It backs the end-of-pipeline upload step (inlined in feed.fetch):
 // an out-of-repo ingest fetcher downloads files into the run's shared cache dir
-// and refers to them by relative path in item content; SRR owns the assets/ key
+// and refers to them by relative path in item content; drr owns the assets/ key
 // (sha256 of the source bytes, so identical content from any source dedups) and
 // the upload, so the fetcher needs no store credentials.
 //
@@ -558,7 +558,7 @@ type peekResult struct {
 // before upload, returning the processed payload and (in {output} mode) the
 // metadata it declared. The cache file path is substituted for every {input}
 // token (per arg); with no token it is appended as the final argument. In
-// {output} mode (an arg carries {output}) SRR substitutes a fresh staging path
+// {output} mode (an arg carries {output}) drr substitutes a fresh staging path
 // under procDir (<cache-dir>/_processed; OS temp dir when unset) and returns
 // THAT FILE as the payload — the upload streams from it, so a transcode's result
 // is never slurped into the heap — plus the metadata JSON parsed from stdout;
@@ -580,7 +580,7 @@ func (a *assetFetcher) runProcess(ctx context.Context, full, localname string) (
 
 	// {output} mode: a fresh staging file the command writes its result to,
 	// under <cache-dir>/_processed (procDir; OS temp dir when unset). The
-	// source extension is a hint for tools that pick a format from it; SRR takes
+	// source extension is a hint for tools that pick a format from it; drr takes
 	// the bytes regardless. Removed on every failure path below and by the caller
 	// after a successful upload; a leak from a crash mid-transcode ages out via
 	// the cache sweep.

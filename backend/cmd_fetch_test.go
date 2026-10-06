@@ -178,7 +178,7 @@ func TestFeedFilterApply(t *testing.T) {
 
 // TestRunCycleSafeRecoversPanic guards the whole-cycle net: a panic anywhere in
 // a fetch cycle OUTSIDE the per-feed fan-out (the write phase and its steps)
-// must become an error so the long-running `srr serve` loop / SSE goroutine
+// must become an error so the long-running `drr serve` loop / SSE goroutine
 // survives, while a normal error passes through unchanged.
 func TestRunCycleSafeRecoversPanic(t *testing.T) {
 	if err := runCycleSafe(func() error { panic("boom") }); err == nil {
@@ -196,7 +196,7 @@ func TestRunCycleSafeRecoversPanic(t *testing.T) {
 // TestRunFeedFetchRecoversPanic guards that a panic while processing one feed's
 // (third-party, attacker-influenced) content is recovered and recorded as that
 // feed's error, rather than propagating out of the fan-out goroutine and
-// crashing the whole process — the `srr serve` loop/SSE goroutines run outside
+// crashing the whole process — the `drr serve` loop/SSE goroutines run outside
 // net/http's per-request recover, so an unrecovered panic there takes the admin
 // GUI and the fetch loop down together.
 func TestRunFeedFetchRecoversPanic(t *testing.T) {

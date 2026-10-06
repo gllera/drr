@@ -13,7 +13,7 @@ import (
 // asset cache dir. main.Feed.Fetch stamps it via WithCacheDir; #selfhost reads
 // it via cacheDirFromContext. A run-scoped working directory crossing the
 // main->mod boundary is a legitimate context.Value use; an absent value (e.g.
-// srr preview, the Validate sentinel) reads back as "" and #selfhost no-ops.
+// drr preview, the Validate sentinel) reads back as "" and #selfhost no-ops.
 type cacheDirKey struct{}
 
 // WithCacheDir returns ctx with the fetch run's shared cache dir attached.

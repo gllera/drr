@@ -11,7 +11,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-// This file holds the srr MCP tool set: one named top-level handler per tool
+// This file holds the drr MCP tool set: one named top-level handler per tool
 // (so they are unit-testable without a transport) plus the I/O structs whose
 // `jsonschema:` tags are the documentation an LLM actually reads.
 //
@@ -26,7 +26,7 @@ import (
 // --- shared limits ----------------------------------------------------------
 
 const (
-	// mcpDefaultArticleLimit mirrors `srr art -l`'s default.
+	// mcpDefaultArticleLimit mirrors `drr art -l`'s default.
 	mcpDefaultArticleLimit = 50
 	// mcpMaxArticleLimit caps one tool response. Article content is large and a
 	// tool result is a context-window payload, not a file download.
@@ -92,7 +92,7 @@ type listArticlesOut struct {
 // scope. Feed titles are resolved inside that same scope, so the ids and the
 // names they are labelled with come from one consistent read transaction.
 func mcpListArticles(ctx context.Context, _ *mcp.CallToolRequest, in listArticlesIn) (*mcp.CallToolResult, listArticlesOut, error) {
-	// The same window `srr art` resolves, labelled with the tool's field names
+	// The same window `drr art` resolves, labelled with the tool's field names
 	// rather than the CLI's flag names.
 	since, until, err := parseWindow(in.Since, in.Until, time.Now(), "since", "until")
 	if err != nil {
@@ -197,7 +197,7 @@ type previewFeedOut struct {
 }
 
 // mcpPreviewFeed wraps previewURL (cmd_preview.go) — the same code path as
-// `srr preview` and POST /api/preview. Nothing is stored: this is a dry run.
+// `drr preview` and POST /api/preview. Nothing is stored: this is a dry run.
 func mcpPreviewFeed(ctx context.Context, _ *mcp.CallToolRequest, in previewFeedIn) (*mcp.CallToolResult, previewFeedOut, error) {
 	limit := in.Limit
 	if limit <= 0 {
@@ -318,7 +318,7 @@ type updateFeedIn struct {
 }
 
 // mcpUpdateFeed runs the very same two-phase save as mcpAddFeed over the
-// merge-on-absent view updateFeedBuild produces, under `srr feed upd`'s title
+// merge-on-absent view updateFeedBuild produces, under `drr feed upd`'s title
 // rule (titleErr).
 func mcpUpdateFeed(ctx context.Context, _ *mcp.CallToolRequest, in updateFeedIn) (*mcp.CallToolResult, feedOut, error) {
 	if err := in.titleErr(); err != nil {
@@ -328,7 +328,7 @@ func mcpUpdateFeed(ctx context.Context, _ *mcp.CallToolRequest, in updateFeedIn)
 }
 
 // titleErr is the one title rule of the partial updates, drr_update_feed and
-// `srr feed upd`: an EXPLICIT empty title is refused, an absent one keeps the
+// `drr feed upd`: an EXPLICIT empty title is refused, an absent one keeps the
 // stored title — even an empty one, which `store import` leaves for an outline
 // with neither title= nor text=. Refusing that too would refuse every other
 // edit of such a feed, so both save with requireTitle false.
@@ -340,7 +340,7 @@ func (in updateFeedIn) titleErr() error {
 }
 
 // updateFeedBuild is saveFeedTwoPhase's build step for a partial update, shared
-// by drr_update_feed and `srr feed upd`: it loads the feed's current view and
+// by drr_update_feed and `drr feed upd`: it loads the feed's current view and
 // overlays only the fields in actually supplies (see overlayUpdateFeed).
 func updateFeedBuild(in updateFeedIn) func(db *DB) (*feedView, error) {
 	return func(db *DB) (*feedView, error) {
@@ -468,7 +468,7 @@ func readOnlyTool(openWorld bool) *mcp.ToolAnnotations {
 
 // previewTool annotates drr_preview_feed / drr_resolve_feed. They read NOTHING
 // from the store, but they are NOT read-only and NOT idempotent: they make
-// outbound requests and run the feed's ingest/pipe, which — exactly as `srr
+// outbound requests and run the feed's ingest/pipe, which — exactly as `drr
 // preview` allows — may be arbitrary SHELL commands supplied in the tool's
 // `ingest`/`pipe` params (no #-builtin gate on this path). A client must not
 // treat them as side-effect-free and auto-approve them; ReadOnlyHint:true

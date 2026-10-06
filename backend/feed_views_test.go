@@ -22,7 +22,7 @@ func jsonTags(t reflect.Type) map[string]bool {
 
 // TestWritableFeedFieldsRouteEverywhere pins the ONE writable-feed projection
 // against its hand-written copies. feedView (feed ls/show/apply/edit) is the
-// canonical shape; configFeed (srr config export/import) and addFeedIn /
+// canonical shape; configFeed (drr store export/import) and addFeedIn /
 // updateFeedIn (the MCP tools) must each carry every writable field — a knob
 // missing from any of them is silently WIPED by a save through that surface, the
 // bug class the TestServeFeedSave…RoundTrips* pins each caught once, one field

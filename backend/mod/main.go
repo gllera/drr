@@ -169,7 +169,7 @@ func RunSubprocessJSON(ctx context.Context, args string, env []string, dir strin
 // Unlike RunSubprocess (whose external ingest/mod commands own the passthrough
 // stderr as their documented log channel), stderr here is CAPTURED, not leaked:
 // asset commands narrate progress on stderr (a transcoder's tty progress bar),
-// and with many running in parallel that garbles srr's own output. On failure
+// and with many running in parallel that garbles drr's own output. On failure
 // the tail of the captured stderr is folded into the returned error so the
 // caller's warn line carries the diagnostic; on success it is discarded.
 func RunCommandTimeout(ctx context.Context, timeout time.Duration, name string, args ...string) ([]byte, error) {
@@ -230,8 +230,9 @@ type RawItem struct {
 	// GUID is retained in the feed's dedup boundary so they are not
 	// re-evaluated on subsequent fetches. Drop is NOT a pipeline error.
 	Drop bool `json:"drop,omitempty"`
-	// Lang is the article's ISO 639-1 language code, persisted to the data
-	// packs under ArticleData's "g" key (empty = unknown, field omitted).
+	// Lang is the article's ISO 639-1 language code, persisted in the
+	// article's pack member as engine.ArticleData's "g" (empty = unknown,
+	// field omitted).
 	// Stamped by the caller's PRE-pipeline detection (DetectLangNode in
 	// processItem) unless the ingest strategy declared one, so every pipeline
 	// step can read it — #filter keep_lang decides from it — and a mod can

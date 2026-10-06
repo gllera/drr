@@ -799,7 +799,7 @@ func TestUploadCacheRefCorruptMediaDeclined(t *testing.T) {
 }
 
 // The same unidentifiable peek on a NON-media source (a document) keeps the
-// host-as-is contract: srr cannot judge a .bin/.pdf by refusing to parse it
+// host-as-is contract: drr cannot judge a .bin/.pdf by refusing to parse it
 // as media.
 func TestUploadCacheRefUnidentifiedDocumentStillHosted(t *testing.T) {
 	be := tempStore(t)

@@ -34,7 +34,7 @@ func globalEnvName(f reflect.StructField) string {
 }
 
 // printSecretScope prints one scope's secrets, sorted by name, with values
-// masked by the shared maskSecret placeholder so `srr config` never reveals them.
+// masked by the shared maskSecret placeholder so `drr config` never reveals them.
 func printSecretScope(indent string, vars map[string]string) {
 	for _, name := range slices.Sorted(maps.Keys(vars)) {
 		fmt.Printf("%s%s: %v\n", indent, name, maskSecret(vars[name]))

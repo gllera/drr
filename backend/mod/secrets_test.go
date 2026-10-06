@@ -90,7 +90,7 @@ func TestSubprocessEnvUngrantedScopeExcluded(t *testing.T) {
 	}
 }
 
-// TestSubprocessEnvUnknownScopeContributesNothing: granting a scope srr.yaml
+// TestSubprocessEnvUnknownScopeContributesNothing: granting a scope drr.yaml
 // does not define adds no vars and does not fail — the loud feedback lives at
 // the fetch call site (MissingScopes), not in the env merge.
 func TestSubprocessEnvUnknownScopeContributesNothing(t *testing.T) {
@@ -120,7 +120,7 @@ func TestSubprocessEnvLaterScopeWins(t *testing.T) {
 
 // TestAllScopesAndMissingScopes covers the two scope-list helpers: AllScopes is
 // the sorted grant operator-global commands (notify) use, MissingScopes is the
-// fetch-time warn signal for a grant srr.yaml no longer defines.
+// fetch-time warn signal for a grant drr.yaml no longer defines.
 func TestAllScopesAndMissingScopes(t *testing.T) {
 	t.Cleanup(func() { SetSecrets(nil) })
 	SetSecrets(map[string]map[string]string{"b": {}, "a": {}})

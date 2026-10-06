@@ -7,7 +7,7 @@ import (
 	"drr/mod"
 )
 
-// ParseFeed is the one function in SRR that chews raw bytes from the open
+// ParseFeed is the one function in drr that chews raw bytes from the open
 // internet, on every feed, every five minutes, in the process that holds the
 // store lock — so a panic here is not a crashed parse, it is a fetch loop that
 // stops fetching. It is also, deliberately, a LENIENT parser (non-strict XML,
@@ -46,7 +46,7 @@ func FuzzParseFeed(f *testing.F) {
 			n++
 			// Every item is about to be persisted, so the invariants the pack
 			// writer assumes must already hold here. A title carrying a NUL
-			// would ride into a data pack line and out to every reader.
+			// would ride into the stored article and out to every reader.
 			if strings.ContainsRune(i.Title, 0) || strings.ContainsRune(i.Link, 0) {
 				t.Fatalf("item %d carries a NUL in its title/link", n)
 			}

@@ -67,7 +67,7 @@ type ArtCmd struct {
 // fetched_at (ingest time), not published: it is chron-monotone, so a window
 // is a contiguous chron range. Both bounds resolve against ONE now (so a
 // relative window can't straddle a clock tick), either may be open (a nil
-// bound), and an empty window is refused — the rules the CLI (`srr art`) and
+// bound), and an empty window is refused — the rules the CLI (`drr art`) and
 // the MCP tool must answer identically, stated here once. The labels are the
 // caller's names for the two bounds (`--since`/`--until` for the flags,
 // `since`/`until` for the tool's fields), which is the only thing that ever

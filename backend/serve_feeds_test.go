@@ -557,7 +557,7 @@ func TestServeFeedSaveRoundTripsSecrets(t *testing.T) {
 	}
 }
 
-// A grant entry carrying '.' can never match a srr.yaml scope (parseSecrets
+// A grant entry carrying '.' can never match a drr.yaml scope (parseSecrets
 // forbids '.' there) — rejected offline (400), like a bad pipe token.
 func TestServeFeedSaveRejectsDottedSecretScope(t *testing.T) {
 	setupTestDB(t)

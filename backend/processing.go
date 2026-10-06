@@ -38,8 +38,8 @@ func processItem(ctx context.Context, processor *mod.Module, pipeline []string, 
 	defer sess.Close()
 
 	// Always-on URL normalization, BEFORE the pipeline: relative refs in the
-	// feed's own markup resolve against the item's link, not the pack base the
-	// reader would use (see absolutizeContent).
+	// feed's own markup resolve against the item's link, not the reader's own
+	// origin (see absolutizeContent).
 	absolutizeContent(sess, i.Link)
 	// Always-on language stamp, BEFORE the pipeline so every step can read
 	// i.Lang — #filter keep_lang consumes it instead of detecting on its own.
@@ -139,9 +139,9 @@ func processItem(ctx context.Context, processor *mod.Module, pipeline []string, 
 
 // absolutizeContent resolves relative URL references in the session's content
 // against the item's own link. The reader resolves a relative reference
-// against the PACK BASE, so a feed shipping src="/images/x.jpg" would
-// otherwise publish a URL that 404s against the CDN forever — packs are
-// immutable, there is no repair. Runs pre-pipeline (beside the lang stamp) so
+// against its own origin, so a feed shipping src="/images/x.jpg" would
+// otherwise store a URL that 404s against drr forever: a stored article is
+// never rewritten, so there is no repair. Runs pre-pipeline (beside the lang stamp) so
 // every step, #selfhost included, sees resolvable URLs; #readability replacing
 // the content afterwards is fine, it absolutizes its own output. An unusable
 // link, unparseable content, and a no-op pass all leave the content verbatim —
@@ -160,8 +160,8 @@ func absolutizeContent(sess *mod.Session, link string) {
 	mod.VisitAssetAttrs([]*xhtml.Node{body}, func(a *xhtml.Attribute) {
 		v := strings.TrimSpace(a.Val)
 		// "#" is both the ingest upload marker and an in-page fragment anchor;
-		// "assets/" is a self-hosted key the reader resolves against the pack
-		// base. Neither is a reference into the publisher's site.
+		// "assets/" is a self-hosted key the reader resolves against its own
+		// origin. Neither is a reference into the publisher's site.
 		if v == "" || strings.HasPrefix(v, "#") || strings.HasPrefix(v, assetPrefix) {
 			return
 		}

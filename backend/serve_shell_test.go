@@ -106,10 +106,32 @@ func TestShellMethodNotAllowed(t *testing.T) {
 func TestShellRejectsNestedAndTraversalPaths(t *testing.T) {
 	setupTestDB(t)
 	h := newMuxFS(testShell)
-	for _, p := range []string{"/../drr.db", "/%2e%2e/index.html", "/a/index.html", "/missing.js", "/.", "/mcp", "//index.html"} {
+	// Each path answers exactly: 404, or net/http's 307 to the cleaned path,
+	// which is then a shell file (200) or nothing (404). drr.db is never
+	// served.
+	for p, want := range map[string]struct {
+		code     int
+		location string
+		then     int
+	}{
+		"/../drr.db":         {http.StatusTemporaryRedirect, "/drr.db", http.StatusNotFound},
+		"/%2e%2e/index.html": {http.StatusNotFound, "", 0},
+		"/a/index.html":      {http.StatusNotFound, "", 0},
+		"/missing.js":        {http.StatusNotFound, "", 0},
+		"/.":                 {http.StatusTemporaryRedirect, "/", http.StatusOK},
+		"/mcp":               {http.StatusNotFound, "", 0},
+		"//index.html":       {http.StatusTemporaryRedirect, "/index.html", http.StatusOK},
+	} {
 		rec := shellReq(t, h, http.MethodGet, p, nil)
-		if rec.Code == http.StatusOK {
-			t.Errorf("GET %s = 200, want a non-200 (404 or a redirect to a path that 404s)", p)
+		loc := rec.Result().Header.Get("Location")
+		if rec.Code != want.code || loc != want.location {
+			t.Errorf("GET %s = %d Location %q, want %d Location %q", p, rec.Code, loc, want.code, want.location)
+			continue
+		}
+		if want.location != "" {
+			if next := shellReq(t, h, http.MethodGet, loc, nil); next.Code != want.then {
+				t.Errorf("GET %s → %s = %d, want %d", p, loc, next.Code, want.then)
+			}
 		}
 	}
 }

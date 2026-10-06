@@ -211,7 +211,7 @@ func createFeed(w http.ResponseWriter, r *http.Request) {
 }
 
 func applyFeedsHandler(w http.ResponseWriter, r *http.Request) {
-	// Raw, because parseApplyInput (shared with `srr feed apply`) decides
+	// Raw, because parseApplyInput (shared with `drr feed apply`) decides
 	// between one object and an array itself.
 	var data json.RawMessage
 	if !decodeJSON(w, r, &data) {
@@ -233,7 +233,7 @@ func applyFeedsHandler(w http.ResponseWriter, r *http.Request) {
 }
 
 // tagCount is one tag bucket for the GUI tag filter. Tag "" is the untagged
-// bucket. Unlike `srr inspect --list-tags`, feeds with 0 articles are counted
+// bucket. Unlike srr's `inspect --list-tags`, feeds with 0 articles are counted
 // so brand-new feeds' tags still appear in the filter.
 type tagCount struct {
 	Tag      string `json:"tag"`

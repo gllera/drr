@@ -174,7 +174,7 @@ func hoistSourceSrc(n *html.Node) bool {
 }
 
 // hoistableSrc accepts a <source src> worth promoting: a relative reference
-// (the reader resolves it against the pack base) or an absolute http(s) URL. A
+// (the reader resolves it against its own origin) or an absolute http(s) URL. A
 // data:/blob:/javascript: value is never promoted — bluemonday would strip it
 // downstream, and #unlazy may run in a pipe without #sanitize.
 func hoistableSrc(v string) bool {

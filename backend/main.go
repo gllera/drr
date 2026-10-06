@@ -96,11 +96,11 @@ type CLI struct {
 	Feed     FeedGroup   `cmd:"" aliases:"f" help:"Feed management."`
 	StoreCmd StoreGroup  `cmd:"" name:"store" help:"Store-level operations: config export/import, dedup default, migrate, check."`
 	Import   ImportGroup `cmd:"" help:"One-shot import from another store format (drr import srr)."`
-	Asset    AssetGroup  `cmd:"" help:"Self-hosted asset tooling (repair a published object)."`
+	Asset    AssetGroup  `cmd:"" help:"Self-hosted asset tooling (repair a stored object)."`
 	Recipe   RecipeGroup `cmd:"" help:"Manage processing recipes (named {ingest, pipe} bundles)."`
 	Watch    WatchGroup  `cmd:"" help:"Manage keyword watchlists (named per-article match rules)."`
 	Preview  PreviewCmd  `cmd:"" aliases:"p" help:"Preview processed feed articles in a browser."`
-	Serve    ServeCmd    `cmd:"" help:"Serve the admin API (and optionally the fetch loop) for the admin page."`
+	Serve    ServeCmd    `cmd:"" help:"Serve the reader, its read API, the admin page and its API, and /assets/ (and optionally the fetch loop)."`
 	Mcp      McpCmd      `cmd:"" help:"Serve the drr MCP tool interface over stdio."`
 	Config   ConfigCmd   `cmd:"" aliases:"c" help:"Print resolved configuration."`
 	GenTS    GenTSCmd    `cmd:"" name:"gen-ts" hidden:"" help:"Generate frontend/src/js/format.gen.ts from the Go data-contract declarations."`

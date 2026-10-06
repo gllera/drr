@@ -3,15 +3,32 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
+	"io"
+	"io/fs"
 	"log/slog"
 	"runtime"
 	"testing"
+
+	"drr/store"
 )
 
 // The shared test helpers (step-2 design §5.5). Nothing in this file reads
 // the engine: the seams that do live in seam_test.go.
 
 var ctx = context.Background()
+
+// getOptional reads key from the asset store, returning (nil, nil) when the
+// store does not have it. Absence is the one fact the store states as
+// fs.ErrNotExist, and this is the one place a test turns it into a nil
+// reader; every other error still propagates.
+func getOptional(ctx context.Context, b store.Backend, key string) (io.ReadCloser, error) {
+	rc, err := b.Get(ctx, key)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	return rc, err
+}
 
 // testGlobals installs g as the process globals for one test and returns the
 // data dir, filling in whatever g leaves unset with the same values main()

@@ -15,7 +15,7 @@ import (
 //  1. HANDLER — the tool semantics themselves (mcp_tools.go), called directly
 //     with no transport in the way.
 //  2. STDIO-EQUIVALENT — newMCPServer().Run over an in-memory transport pair,
-//     which is the `srr mcp` code path minus the OS pipes (no subprocess). MCP
+//     which is the `drr mcp` code path minus the OS pipes (no subprocess). MCP
 //     is stdio-only — serve mounts no HTTP transport.
 
 // --- layer 1: handlers ------------------------------------------------------
@@ -23,7 +23,7 @@ import (
 // mcpTestStore commits three fetch cycles of two articles each against two
 // tagged feeds, so chron 0..5 carries three distinct fetched_at stamps (the
 // window clock) and one accented title (the folded-query probe). Cycle stamps
-// are shared with the `srr art` window tests (artCycleTimes).
+// are shared with the `drr art` window tests (artCycleTimes).
 func mcpTestStore(t *testing.T) (*DB, *Feed, *Feed) {
 	t.Helper()
 	db, _, _ := setupTestDB(t)
@@ -55,7 +55,7 @@ func mcpTitles(out listArticlesOut) []string {
 
 // drr_overview hands back the admin console's own projection verbatim: the
 // per-feed fetch-health vitals the GUI table renders, and the running binary's
-// version (which is how a client tells which srr it is talking to).
+// version (which is how a client tells which drr it is talking to).
 func TestMCPOverviewCarriesVitalsAndVersion(t *testing.T) {
 	db, _, _ := setupTestDB(t)
 	stubPassthroughResolve()
@@ -217,7 +217,7 @@ func TestMCPListArticles(t *testing.T) {
 
 // A bad since/until value fails with parseTimeBound's grammar message, prefixed
 // by the FIELD name (not the CLI flag name): the tool passes parseWindow its own
-// labels, which is why `srr art`'s test-pinned "--since" messages stay untouched.
+// labels, which is why `drr art`'s test-pinned "--since" messages stay untouched.
 func TestMCPListArticlesBadTimeBound(t *testing.T) {
 	mcpTestStore(t)
 
@@ -343,7 +343,7 @@ func TestMCPUpdateFeedSecretsMergeAndClear(t *testing.T) {
 }
 
 // The feed-writing tools apply the CLI's title rules. drr_add_feed refuses a
-// missing title, like `srr feed add`. drr_update_feed, like `srr feed upd`,
+// missing title, like `drr feed add`. drr_update_feed, like `drr feed upd`,
 // refuses only an EXPLICIT empty title: a call that leaves title out keeps the
 // stored one even when it is empty (the shape a titleless OPML outline imports
 // as), so every other edit of such a feed still goes through.
@@ -390,7 +390,7 @@ func TestMCPUnknownFeedID(t *testing.T) {
 	wantErr(t, err, "feed id 4242 not found")
 }
 
-// A store lock held by another srr process — in production almost always the
+// A store lock held by another drr process — in production almost always the
 // fetch loop mid-cycle — surfaces as the operator-grade "store busy" message,
 // not as a raw os.ErrExist / "create lock file" leak. This is the tool-layer
 // mirror of the admin API's 409 contract.
@@ -454,10 +454,10 @@ func rawJSON(t *testing.T, v any) string {
 
 // --- layer 2: stdio-equivalent session --------------------------------------
 
-// The `srr mcp` path exercised without OS pipes: the very same
+// The `drr mcp` path exercised without OS pipes: the very same
 // newMCPServer().Run a stdio session drives, wired to a real mcp.Client over an
 // in-memory transport pair. Pins that the registry a locally-spawned client
-// sees is the same registry `srr mcp` serves.
+// sees is the same registry `drr mcp` serves.
 func TestMCPInMemorySession(t *testing.T) {
 	db, _, _ := setupTestDB(t)
 	stubPassthroughResolve()
@@ -467,7 +467,7 @@ func TestMCPInMemorySession(t *testing.T) {
 	srvErr := make(chan error, 1)
 	go func() { srvErr <- newMCPServer().Run(ctx, serverT) }()
 
-	cs, err := mcp.NewClient(&mcp.Implementation{Name: "srr-test", Version: "0"}, nil).
+	cs, err := mcp.NewClient(&mcp.Implementation{Name: "drr-test", Version: "0"}, nil).
 		Connect(ctx, clientT, nil)
 	if err != nil {
 		t.Fatalf("Connect: %v", err)

@@ -294,7 +294,7 @@ func TestResolveFetchFails(t *testing.T) {
 	}
 }
 
-// TestSetStoreDedupDefault drives PUT /api/dedup — the GUI twin of `srr store dedup
+// TestSetStoreDedupDefault drives PUT /api/dedup — the GUI twin of `drr store dedup
 // --days N`: it persists the store-wide default and echoes the effective value,
 // with 0 resetting to the built-in default.
 func TestSetStoreDedupDefault(t *testing.T) {
@@ -400,7 +400,7 @@ func TestServeExportJSONFormat(t *testing.T) {
 // below make an external command REPORT what it sees: the pipe step writes the
 // scoped var to a file, the ingest strategy returns it as the wire's title.
 
-// secretScopeEnv is the var srr.yaml's "tg" scope overrides. It is set in the
+// secretScopeEnv is the var drr.yaml's "tg" scope overrides. It is set in the
 // ambient environment too, so "granted" vs "ambient" distinguishes a real
 // grant from a merely-inherited process env — an over-grant and a revocation
 // are then two different wrong answers rather than one absent value.
@@ -411,7 +411,7 @@ func TestServeExportJSONFormat(t *testing.T) {
 //nolint:gosec // G101: an env-var name, not a credential
 const secretScopeEnv = "SRR_TEST_SCOPED"
 
-// setSecretScopeFixture declares one srr.yaml scope ("tg") that overrides
+// setSecretScopeFixture declares one drr.yaml scope ("tg") that overrides
 // secretScopeEnv, plus the ambient value it must beat.
 func setSecretScopeFixture(t *testing.T) {
 	t.Helper()

@@ -133,7 +133,7 @@ func artTitles(out articlesOutput) []string {
 }
 
 // TestArtListNewestFirst covers the un-filtered read path: articles come back
-// in descending chronIdx order (newest first) with content loaded, Total is the
+// in descending id order (newest first) with content loaded, Total is the
 // full count, and no next_cursor is emitted when the page isn't full.
 func TestArtListNewestFirst(t *testing.T) {
 	artTestStore(t)
@@ -145,7 +145,7 @@ func TestArtListNewestFirst(t *testing.T) {
 	if want := []string{"a4", "a3", "a2", "a1", "a0"}; !slices.Equal(artTitles(out), want) {
 		t.Errorf("titles = %v, want %v (newest-first)", artTitles(out), want)
 	}
-	// Idx (chronIdx) strictly descending; content + link resolved from data packs.
+	// Idx (the article id) strictly descending; content + link read from the packs.
 	for i, a := range out.Articles {
 		if i > 0 && out.Articles[i-1].Idx <= a.Idx {
 			t.Errorf("Idx not strictly descending at %d: %d then %d", i, out.Articles[i-1].Idx, a.Idx)
@@ -198,7 +198,7 @@ func TestArtListFilters(t *testing.T) {
 }
 
 // TestArtListCursorPagination walks the whole store two-at-a-time via --before,
-// asserting the next_cursor contract: it is the lowest chronIdx returned, is
+// asserting the next_cursor contract: it is the lowest id returned, is
 // emitted only while a full page (len==limit) with a positive lastID is
 // produced, and drives the following page's --before cursor.
 func TestArtListCursorPagination(t *testing.T) {

@@ -10,7 +10,7 @@ import (
 	"drr/mod"
 )
 
-// RecipeGroup holds the `srr recipe` sub-commands. Recipes are named
+// RecipeGroup holds the `drr recipe` sub-commands. Recipes are named
 // {ingest, pipe} bundles that feeds reference by name; the reserved "default"
 // recipe is the fallback for every feed and is edited through the same
 // `recipe set` path as any other.
@@ -81,12 +81,12 @@ func (o *RecipeRmCmd) Run() error {
 	})
 }
 
-// setRecipe upserts a recipe (full-replace), shared by `srr recipe set` and the
+// setRecipe upserts a recipe (full-replace), shared by `drr recipe set` and the
 // PUT /api/recipes handler. filterPipe + validatePipe enforce the #default rules.
 // normalizeRecipe filters and validates one recipe, returning the value to
 // store. It is the recipe axis's chokepoint, the sibling of normalizeFeed and
 // validateWatchRule, and it exists because recipes are the one config object
-// with TWO writers: `srr recipe set` and `srr store import`. Those two had
+// with TWO writers: `drr recipe set` and `drr store import`. Those two had
 // already drifted — the import path re-spelled the pipe and secrets checks and
 // omitted validateIngest entirely, so a document carrying {"ingest":"#feeds"}
 // imported clean and then dispatched as `/bin/sh -c '#feeds'` (a shell comment:
@@ -121,7 +121,7 @@ func setRecipe(ctx context.Context, db *DB, name, ingest string, pipe, secrets [
 }
 
 // removeRecipe deletes a recipe, refusing 'default' and any name still
-// referenced by a feed. Shared by `srr recipe rm` and the DELETE handler.
+// referenced by a feed. Shared by `drr recipe rm` and the DELETE handler.
 func removeRecipe(ctx context.Context, db *DB, name string) error {
 	if name == defaultRecipeName {
 		return fmt.Errorf("cannot remove the reserved %q recipe", defaultRecipeName)
@@ -164,12 +164,12 @@ func filterPipe(in []string) []string {
 	return out
 }
 
-// validateSecretScopes rejects grant entries that could never match a srr.yaml
-// scope: parseSecrets forbids '.' in scope names (it is the `srr config
+// validateSecretScopes rejects grant entries that could never match a drr.yaml
+// scope: parseSecrets forbids '.' in scope names (it is the `drr config
 // secrets.<scope>.<NAME>` lookup separator), so a '.'-carrying grant is a typo
 // caught here rather than silently contributing nothing at fetch time. Scope
 // EXISTENCE is deliberately not checked: recipes live in the (possibly shared)
-// store while secrets are per-box srr.yaml config, so another box may define a
+// store while secrets are per-box drr.yaml config, so another box may define a
 // scope this one lacks — that case is a fetch-time warn (mod.MissingScopes).
 // Run after filterPipe (which trims and drops empty entries).
 func validateSecretScopes(scopes []string) error {
@@ -214,7 +214,7 @@ func validatePipe(steps []string, allowDefault bool) error {
 	// parsed inside its per-item closure, so the only way to learn that
 	// `#readability timout=30s` is misspelled is to run the step — which is
 	// exactly what mod.Validate does, against a throwaway item. Without this the
-	// typo was stored happily by `srr recipe set`, `srr feed add -p`, `srr store
+	// typo was stored happily by `drr recipe set`, `drr feed add -p`, `drr store
 	// import`, the GUI's steps editor and drr_update_feed, and then failed the
 	// FETCH of every feed on that recipe, every cycle, with no signal at the
 	// command that introduced it.

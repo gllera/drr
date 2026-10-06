@@ -12,7 +12,7 @@ import (
 	"slices"
 )
 
-// Whole-configuration export/import. OPML (`srr feed export`) stays the
+// Whole-configuration export/import. OPML (`drr feed export`) stays the
 // interop format, but its leaf carries only Title+XMLURL — restoring from it
 // yields a store that silently fetches the WRONG content: every feed's
 // recipe/ingest/pipe override, retention window, dedup tuning and no_title
@@ -20,8 +20,9 @@ import (
 // dedup default. These verbs are the lossless backup path.
 //
 // Deliberately NOT exported: fetch STATE (watermark, validators, dedup pool,
-// vitals, byte counters, add_idx/expired). That is derived bookkeeping the
-// next fetch cycle rebuilds — this is a config backup, not a store clone.
+// vitals, byte counters) and read state. That is derived bookkeeping the
+// next fetch cycle rebuilds, or reading history — this is a config backup,
+// not a store clone.
 
 // configExportVersion is the envelope version of the export document. Bumped
 // only if the shape changes incompatibly; import refuses anything higher.
@@ -165,7 +166,7 @@ func buildConfigDoc(ctx context.Context, db *DB) (configDoc, error) {
 	}, nil
 }
 
-// ImportAllCmd restores a document written by `srr store export`.
+// ImportAllCmd restores a document written by `drr store export`.
 type ImportAllCmd struct {
 	File string `short:"f" type:"path" help:"Read JSON from PATH instead of stdin."`
 

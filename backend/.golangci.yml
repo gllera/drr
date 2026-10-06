@@ -25,22 +25,21 @@ linters:
   # or suppressed at the narrowest scope that works — see the rules below and
   # the site comments they point at (TST7).
   enable:
-    # A leaked resp.Body in a 24/7 five-minute loop is an unbounded connection
-    # leak. It cannot see through store/http.go's drainClose helper (it matches
-    # a literal Close on the body value), so those three sites are suppressed
-    # in place; every other HTTP call site in the tree passed unaided.
+    # A leaked resp.Body in a 24/7 fetch loop is an unbounded connection leak.
+    # Every HTTP call site in the tree passes unaided.
     - bodyclose
-    # The store layer dispatches on sentinels (os.ErrExist for lock contention,
-    # store.ErrPreconditionFailed for a lost root CAS, errors.ErrUnsupported for
-    # a backend declining a verb), and a `==` where errors.Is belongs silently
-    # unclassifies a wrapped one. Every surviving `==` is a test asserting an
-    # error propagates by IDENTITY, suppressed at the site — errors.Is there
-    # would accept exactly the wrapping the test exists to rule out.
+    # drr dispatches on sentinels (os.ErrExist for a busy store, which
+    # sqlstore.ErrBusy wraps; fs.ErrNotExist for an absent asset; errNotAsset
+    # and errCorruptAsset for a declined upload marker), and a `==` where
+    # errors.Is belongs silently unclassifies a wrapped one. Every surviving
+    # `==` is a test asserting an error propagates by IDENTITY, suppressed at
+    # the site — errors.Is there would accept exactly the wrapping the test
+    # exists to rule out.
     - errorlint
     # The fetch loop must die on SIGTERM mid-cycle, so a request that cannot be
-    # cancelled is a hung deploy. The two production sites left context-less are
-    # a local unix-socket dial and an interactive editor, both suppressed at the
-    # site; tests are excluded wholesale below.
+    # cancelled is a hung deploy. The one production site left context-less is
+    # an interactive editor, suppressed at the site; tests are excluded
+    # wholesale below.
     - noctx
     # This binary shells out to operator-configured commands, parses hostile
     # HTML and writes a store, so the exec/TLS/host-key rules earn their keep.
@@ -68,36 +67,36 @@ linters:
         # be made twice, in two syntaxes, and the second copy has no way to say
         # "deferred Close is fine". Duplication, not coverage.
         - G104
-        # G115 "integer overflow conversion" (33) — the idx/seen/meta formats
-        # ARE fixed-width binary, so every narrowing here is the encoding, not
-        # a bug: feed_id is a u16 by contract and feedIDCeiling is enforced at
-        # allocation (db.go), on the CLI (db.go), and at load (root.go); idx
-        # boundaries are local indices under a 50,000 stride; the seen day
-        # stamp is unix-days, which reaches u16 in 2149; and db_meta's
-        # uint32(sum), uint32(sum>>32) IS the FNV-1a-64 double-hash split,
-        # mirrored byte-for-byte in TypeScript by the data contract. Each of
-        # the 18 production sites was read against its bound. The format's real
-        # guards are elsewhere and stronger: FuzzParseIdxPack, FuzzIdxWriteParse
-        # and `srr inspect --validate`.
+        # G115 "integer overflow conversion" — the seen pool's widths are its
+        # format, so each narrowing is the encoding, not a bug: the dedup hash
+        # is FNV-1a 32-bit by contract (seen.go, engine/seen.go), the seen day
+        # stamp is unix-days in a u16 (facade.go; it reaches 65535 in 2149),
+        # and internal/srrimport reads srr's own fixed-width seen sidecar
+        # (frozen code). Each production site was read against its bound; the
+        # rest are tests building fixtures.
         - G115
-        # G301/G302/G306 "directory/file permissions" (12 + 1 + 46) — gosec
-        # wants 0750 and 0600. Both are actively wrong here: a local store is a
-        # directory tree a static web server reads (store/local.go, including
-        # the AtomicPut staging file that gets renamed INTO that tree), and
-        # cmd_gents.go writes a checked-in TypeScript source file the frontend
-        # build must read. The rest is tests writing fixtures.
+        # G301/G302/G306 "directory/file permissions" — gosec wants 0750 and
+        # 0600. The production sites write for more readers than the writer:
+        # the data dir's files are group-readable so a backup or the
+        # operator's tooling can read them, namely the asset store's shard
+        # directories (0755) and objects (0644, store/local.go), the engine's
+        # packs (0640, engine/fs.go) and the importer's copies of srr's assets
+        # (0640, importer/build.go); cmd_gents.go writes a checked-in
+        # TypeScript source the frontend build reads (0644); internal/perfdb's
+        # cache files are 0640. The rest is tests writing fixtures.
         - G301
         - G302
         - G306
-        # G304 "file inclusion via variable" (50) and its taint-analysis
-        # sibling G703 "path traversal" (7) — this is a CLI whose job is opening
-        # paths the operator named: --store, $DRR_CONFIG, the OPML argument, the
-        # edit tempfile, the local backend's own keys, a test fixture dir from
-        # $SRR_GENEXPIRE_OUT. The one path that IS attacker-influenced — an
-        # ingest command's asset marker — is guarded before the open by Lstat +
-        # EvalSymlinks + filepath.Rel containment in assets.go, which gosec
-        # cannot model and which has its own tests; note it did not flag that
-        # site under either rule. A check that cannot tell operator input from
+        # G304 "file inclusion via variable" and its taint-analysis sibling
+        # G703 "path traversal" — this is a CLI and a server whose job is
+        # opening paths the operator named or that it derives from a validated
+        # key: -o/--store, $DRR_CONFIG, the OPML argument, the edit tempfile,
+        # the importer's --from tree, pack files, and asset keys (engine.AssetPath
+        # and engine.AssetKeyRe gate every /assets/ and heal key before the
+        # open). The one path that IS attacker-influenced — an ingest command's
+        # asset marker — is guarded before the open by Lstat + EvalSymlinks +
+        # filepath.Rel containment in assets.go, which gosec cannot model and
+        # which has its own tests. A check that cannot tell operator input from
         # feed input flags the whole program and ranks them the same.
         - G304
         - G703

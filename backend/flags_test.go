@@ -183,7 +183,7 @@ func findCmd(t *testing.T, n *kong.Node, path ...string) *kong.Node {
 // the scoped STRUCTS declare must appear in scopedFlagNamesList. The list is
 // the yaml-resolution allowlist, so a field added to a struct but not to the
 // list keeps parsing and keeps showing in --help while silently losing its
-// bare top-level srr.yaml key — a failure that lands on the operator, not the
+// bare top-level drr.yaml key — a failure that lands on the operator, not the
 // build. The tests below iterate the list, so they could never see it.
 func TestScopedFlagStructsAreListed(t *testing.T) {
 	listed := map[string]bool{}
@@ -201,7 +201,7 @@ func TestScopedFlagStructsAreListed(t *testing.T) {
 			}
 			declared[name] = true
 			if !listed[name] {
-				t.Errorf("%s.%s declares --%s, which is missing from scopedFlagNamesList (its srr.yaml key will not resolve)",
+				t.Errorf("%s.%s declares --%s, which is missing from scopedFlagNamesList (its drr.yaml key will not resolve)",
 					rt.Name(), f.Name, name)
 			}
 		}
@@ -279,18 +279,18 @@ func TestScopedFlagsAreNotGlobal(t *testing.T) {
 	fetch := nodeFlags(findCmd(t, parser.Model.Node, "fetch"))
 	for _, name := range scopedFlagNamesList {
 		if !fetch[name] {
-			t.Errorf("srr fetch is missing --%s", name)
+			t.Errorf("drr fetch is missing --%s", name)
 		}
 	}
 	feedRm := nodeFlags(findCmd(t, parser.Model.Node, "feed", "rm"))
 	for _, name := range scopedFlagNamesList {
 		if feedRm[name] {
-			t.Errorf("srr feed rm --help still carries --%s", name)
+			t.Errorf("drr feed rm --help still carries --%s", name)
 		}
 	}
 	preview := nodeFlags(findCmd(t, parser.Model.Node, "preview"))
 	if !preview["max-feed-size"] || preview["notify"] {
-		t.Error("srr preview must carry netFlags and not cycleFlags")
+		t.Error("drr preview must carry netFlags and not cycleFlags")
 	}
 }
 

@@ -362,7 +362,7 @@ func filterDue(feeds []*Feed, lastAttempt map[int]int64, now, base, maxT int64) 
 
 // runCycleSafe runs one fetch cycle, converting a panic anywhere in it (outside
 // the per-feed fan-out, which recovers itself via runFeedFetch) into an error so
-// the long-running `srr serve` --interval loop and the SSE fetch goroutine
+// the long-running `drr serve` --interval loop and the SSE fetch goroutine
 // survive a bad cycle instead of crashing the whole process. A normal cycle
 // error passes through unchanged.
 func runCycleSafe(cycle func() error) (err error) {
@@ -391,7 +391,7 @@ func runOnDemandCycle(ctx context.Context, only []int, onFeed func(feedProgress)
 // runFeedFetch runs one feed's fetch and converts a panic in the (third-party,
 // attacker-influenced) content pipeline into a recorded feed error, so a single
 // feed can never crash the whole fetch process. The fan-out goroutines below —
-// and the `srr serve` --interval loop and SSE fetch that drive runFetch — run
+// and the `drr serve` --interval loop and SSE fetch that drive runFetch — run
 // OUTSIDE net/http's per-request panic recovery, so an unrecovered panic there
 // would terminate the admin GUI and the fetch loop together. A recovered feed
 // is marked failed (like any fetch error) and the cycle continues.
@@ -578,7 +578,7 @@ func (o *FetchCmd) Run() error {
 // cancelled, returning nil on clean shutdown and logging (not propagating) a
 // failed cycle so a transient error never tears the loop down. With a
 // non-positive interval it runs a single cycle and returns its result. Shared
-// by `srr fetch --interval` and `srr serve --interval`; the supplied client
+// by `drr fetch --interval` and `drr serve --interval`; the supplied client
 // is reused across every cycle so its idle-conn pool isn't orphaned per cycle.
 func (o *FetchCmd) fetchLoop(ctx context.Context, client *http.Client) error {
 	if o.Interval <= 0 {
@@ -643,7 +643,7 @@ func sweepAssetCache(dir string, maxAge time.Duration) int {
 			return nil
 		}
 		// G122 warns about symlink TOCTOU between WalkDir's stat and this Remove.
-		// The tree is SRR's own ingest cache, written only by this process; WalkDir
+		// The tree is drr's own ingest cache, written only by this process; WalkDir
 		// does not follow symlinks and the IsRegular guard above already skips any
 		// it finds, so a swap would have to be won by something that can already
 		// write inside the cache dir. Rewriting the sweep on os.Root would buy

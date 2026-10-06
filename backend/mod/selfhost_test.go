@@ -177,7 +177,7 @@ func TestSelfhostNoCacheDirIsNoop(t *testing.T) {
 	content := `<img src="` + srv.URL + `/x.jpg">`
 	item := &RawItem{Content: content}
 	m := New()
-	// No WithCacheDir on the context (mirrors srr preview).
+	// No WithCacheDir on the context (mirrors drr preview).
 	if err := m.Process(context.Background(), "#selfhost", item); err != nil {
 		t.Fatalf("Process: %v", err)
 	}

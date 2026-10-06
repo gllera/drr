@@ -33,7 +33,7 @@ import (
 // was ever looked at — which let a broken pipe validate clean and then silently
 // ingest nothing forever. A Match cannot have that bug by construction: parsing
 // is a CONSTRUCTOR that happens once, when the operator declares the rule
-// (`srr watch set` rejects it there), and evaluation touches no strings it has
+// (`drr watch set` rejects it there), and evaluation touches no strings it has
 // not already compiled.
 //
 // Parameters (all optional individually, at least one required):

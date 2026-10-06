@@ -70,7 +70,7 @@ func handleResolve(w http.ResponseWriter, r *http.Request) {
 
 // handleDedup sets the store-wide default dedup horizon (settings "dd",
 // DBCore.DedupDays), backing the Tools-tab control — the GUI twin of
-// `srr store dedup --days N`. Days in [0, 36500]; 0 resets to the built-in default.
+// `drr store dedup --days N`. Days in [0, 36500]; 0 resets to the built-in default.
 // The store default has no off switch — a per-feed -1 disables the pool. Echoes
 // the *effective* default so the UI re-displays the built-in after a 0 reset.
 func handleDedup(w http.ResponseWriter, r *http.Request) {
@@ -96,7 +96,7 @@ func handleDedup(w http.ResponseWriter, r *http.Request) {
 }
 
 // handleExport serves the feed list as OPML (default, the interop format) or —
-// with ?format=json — the LOSSLESS whole-configuration document `srr store export`
+// with ?format=json — the LOSSLESS whole-configuration document `drr store export`
 // writes: OPML's leaf carries only title+url, so it is a backup that silently
 // restores the wrong processing config.
 func handleExport(w http.ResponseWriter, r *http.Request) {
@@ -160,7 +160,7 @@ func handleStoreCheck(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, res)
 }
 
-// handleImport imports every feed in the uploaded OPML body (like `srr store import -a`).
+// handleImport imports every feed in the uploaded OPML body (like `drr feed import -a`).
 // Optional query params: tag (override OPML group tags), recipe (stamp all),
 // dry_run=1 (preview only). Subscribe-time discovery resolves homepage URLs.
 // The webui only calls the dry run — its review sheet commits the operator's

@@ -969,7 +969,7 @@ func TestTagCannotSpellAWatchToken(t *testing.T) {
 			t.Errorf("normalizeFeed accepted tag %q", tag)
 		}
 	}
-	// srr serve's feed save and the MCP add/update tools (saveFeedTwoPhase → saveFeed).
+	// drr serve's feed save and the MCP add/update tools (saveFeedTwoPhase → saveFeed).
 	if err := withDB(true, func(ctx context.Context, db *DB) error {
 		_, err := saveFeed(ctx, db, &feedView{Title: "A", URL: "https://example.com/g.xml", Tag: "w:hot"}, true)
 		return err
@@ -987,7 +987,7 @@ func TestTagCannotSpellAWatchToken(t *testing.T) {
 	if err := withDB(true, func(ctx context.Context, db *DB) error { return applyConfigDoc(ctx, db, doc) }); err == nil {
 		t.Error("applyConfigDoc accepted a watch-token tag")
 	}
-	// `srr feed add` rejects it before the store lock and the network probe.
+	// `drr feed add` rejects it before the store lock and the network probe.
 	wantErr(t, (&AddCmd{Title: "A", URL: "https://example.com/j.xml", Tag: "w:hot"}).Run(), "tag")
 }
 

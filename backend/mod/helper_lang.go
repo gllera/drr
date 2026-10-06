@@ -87,13 +87,13 @@ func validLangCode(code string) bool {
 }
 
 // NormalizeLangCode folds a DECLARED language tag ("en-US", "ES", "pt_BR") to
-// the bare lowercase ISO 639-1 subtag SRR stores, returning "" when the result
+// the bare lowercase ISO 639-1 subtag drr stores, returning "" when the result
 // is not a code this package recognizes ("zz", "english", ""). Declared tags
 // come from outside — a feed's own <language> element, an external strategy's
 // wire value — so junk must stamp NOTHING: the always-on detection is
 // deliberately fail-open, and a confidently wrong stamp is the one outcome
 // that costs more than an empty one (`#filter keep_lang` decides on it, and
-// the value rides into an immutable data pack).
+// the stored article keeps the value for good).
 func NormalizeLangCode(s string) string {
 	code := normalizeLang(s)
 	if !validLangCode(code) {

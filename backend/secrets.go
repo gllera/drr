@@ -7,20 +7,20 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// secrets holds the srr.yaml `secrets:` section — scope → env-var name → value.
+// secrets holds the drr.yaml `secrets:` section — scope → env-var name → value.
 // A scope is a named bundle of credentials (e.g. `telegram`, `github`) that
 // recipes and feeds GRANT to their external ingest/mod commands via the
 // `secrets` axis; only granted scopes reach a command's environment
 // (mod.SubprocessEnv), so the blast radius of one misbehaving script is the
 // scopes it was granted, never the whole credential set. Parsed once at startup
 // and pushed into the mod package via mod.SetSecrets; nil when the section is
-// absent. Read by `srr config` (masked).
+// absent. Read by `drr config` (masked).
 var secrets map[string]map[string]string
 
 // parseSecrets extracts the optional top-level `secrets:` section from the raw
-// srr.yaml bytes — scope name → (env-var name → value). Other top-level keys
+// drr.yaml bytes — scope name → (env-var name → value). Other top-level keys
 // (globals, backend sections) are ignored. An empty scope name, or one
-// containing '.', is rejected ('.' would break the `srr config
+// containing '.', is rejected ('.' would break the `drr config
 // secrets.<scope>.<NAME>` lookup); an empty var name, or one containing '=',
 // is rejected (either would corrupt the KEY=VALUE environment wire). A
 // pre-scope flat map (name → value directly under `secrets:`) fails with a

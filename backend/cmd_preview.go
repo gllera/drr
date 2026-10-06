@@ -25,7 +25,7 @@ type PreviewCmd struct {
 }
 
 var previewTmpl = template.Must(template.New("preview").Funcs(template.FuncMap{
-	// Emitting the article body UNESCAPED is the entire point of `srr preview`:
+	// Emitting the article body UNESCAPED is the entire point of `drr preview`:
 	// the operator runs it to see what a recipe's pipeline actually produces,
 	// and an escaped body would render the HTML as literal text — showing them
 	// nothing they came to look at. The page is served on localhost to the
@@ -126,7 +126,7 @@ func resolveProbe(ctx context.Context, recipeName, ingestOverride string, secret
 }
 
 // previewURL is renderPreview over the store's own recipes — the one entry
-// point `srr preview`, POST /api/preview and drr_preview_feed share. The
+// point `drr preview`, POST /api/preview and drr_preview_feed share. The
 // recipes are read in a short read-only scope that closes before the network
 // preview starts.
 func previewURL(ctx context.Context, recipeName string, pipeOverride []string, ingestOverride string, secretsOverride []string, rawURL string) ([]*Item, error) {
