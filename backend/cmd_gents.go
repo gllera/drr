@@ -11,11 +11,11 @@ import (
 )
 
 // GenTSCmd emits frontend/src/js/format.gen.ts from live Go declarations, so a
-// wire shape the frontend reads has exactly one source. Since step 2 (D19) it
-// emits only what Go still owns: the article member's wire shape. The static
+// wire shape the frontend reads has exactly one source (D19): the article
+// member, the read API's DTOs (api_dto.go) and the API's bounds. The static
 // engine's constants, pack-name grammar, manifest types and binary layouts were
 // frozen into the hand-kept frontend/src/js/format.legacy.ts, which dies with
-// the static reader. Step 3 adds the API DTOs here.
+// the static reader.
 //
 // Hidden dev tooling: run via `make generate`
 // (`DRR_CONFIG_INLINE='{}' go run . gen-ts`);
@@ -34,6 +34,34 @@ var tsTypes = []struct {
 	typ  reflect.Type
 }{
 	{"IArticleWire", "one article member: a pack's gzip member and an article listing record (backend ArticleData)", reflect.TypeOf(engine.ArticleData{})},
+	{"IStateFeedWire", "one feed in GET /api/state (backend stateFeedWire)", reflect.TypeOf(stateFeedWire{})},
+	{"IWatchStateWire", "one watch rule in GET /api/state (backend watchStateWire)", reflect.TypeOf(watchStateWire{})},
+	{"IStateWire", "GET /api/state's body (backend stateWire)", reflect.TypeOf(stateWire{})},
+	{"ICardWire", "one list row (backend cardWire)", reflect.TypeOf(cardWire{})},
+	{"IListAtWire", "an ordered lane's at= page (backend listAtWire)", reflect.TypeOf(listAtWire{})},
+	{"IListPageWire", "an ordered lane's before= or after= page (backend listPageWire)", reflect.TypeOf(listPageWire{})},
+	{"ISetLaneWire", "the saved and search lanes' answer (backend setLaneWire)", reflect.TypeOf(setLaneWire{})},
+	{"IMarkWire", "POST /api/read's and /api/read/lane's answer (backend markWire)", reflect.TypeOf(markWire{})},
+	{"ISavedWire", "POST /api/saved's answer (backend savedWire)", reflect.TypeOf(savedWire{})},
+	{"IErrorWire", "every JSON error body (backend errorWire)", reflect.TypeOf(errorWire{})},
+	{"IReadReq", "POST /api/read's body (backend readReq)", reflect.TypeOf(readReq{})},
+	{"ILaneReadReq", "POST /api/read/lane's body (backend laneReadReq)", reflect.TypeOf(laneReadReq{})},
+	{"ISavedReq", "POST /api/saved's body (backend savedReq)", reflect.TypeOf(savedReq{})},
+}
+
+// tsConsts are the read API's bounds the reader compiles against, emitted in
+// this order as `export const NAME = <value> // doc`.
+var tsConsts = []struct {
+	name, doc string
+	value     int64
+}{
+	{"API_VERSION", "GET /api/state's v: the read API's version (spec §4.4)", apiVersion},
+	{"MAX_PAGE_LIMIT", "an ordered-lane page's largest limit (spec §4.1)", engine.MaxPageLimit},
+	{"NEWER_UNREAD_CAP", "newer_unread's cap (spec §4.2)", engine.NewerUnreadCap},
+	{"SAVED_CAP", "how many saves the saved lane returns (spec §4.2)", engine.SavedCap},
+	{"SEARCH_CAP", "how many hits a search returns (spec §4.3)", engine.SearchCap},
+	{"SEARCH_MIN_RUNES", "the 3-letter rule, in code points of a folded word (spec §4.3)", engine.SearchMinRunes},
+	{"SEARCH_RANK_WINDOW", "the production search ranking: 0 ranks every match, N the newest N (D65)", engine.SearchRankWindow},
 }
 
 func (o *GenTSCmd) Run() error {
@@ -64,8 +92,15 @@ func generateTS() ([]byte, error) {
 // format.legacy.ts (D19).
 //
 // Wire-type conventions: ` + "`?`" + ` = json omitempty (key absent at the Go zero
-// value); ` + "`| null`" + ` = a Go nil map/slice serialized while the key is present.
+// value); ` + "`| null`" + ` = a Go nil map/slice/pointer serialized while the key is
+// present. A map, slice or pointer tagged ts:"nonnull" in Go is one the server
+// never sends as null, so it carries no ` + "`| null`" + `.
 `)
+
+	b.WriteString("\n// The read API's bounds (backend apiVersion and drr/engine's constants).\n")
+	for _, c := range tsConsts {
+		fmt.Fprintf(&b, "export const %s = %d // %s\n", c.name, c.value, c.doc)
+	}
 
 	wireNames := map[reflect.Type]string{}
 	for _, t := range tsTypes {
@@ -124,6 +159,18 @@ func emitFields(b *strings.Builder, owner, typ reflect.Type, wireNames map[refle
 		tsT, nilable, err := tsType(f.Type, wireNames)
 		if err != nil {
 			return fmt.Errorf("%s.%s: %w", owner.Name(), f.Name, err)
+		}
+		// ts:"nonnull" says the server never sends this map, slice or pointer
+		// as null; on a type that can never be null it is a mistake.
+		switch tag := f.Tag.Get("ts"); tag {
+		case "":
+		case "nonnull":
+			if !nilable {
+				return fmt.Errorf("%s.%s: ts:\"nonnull\" on %s, which is never null", owner.Name(), f.Name, f.Type)
+			}
+			nilable = false
+		default:
+			return fmt.Errorf("%s.%s: unknown ts tag %q", owner.Name(), f.Name, tag)
 		}
 		switch {
 		case strings.Contains(","+opts+",", ",omitempty,"):

@@ -6,7 +6,18 @@
 // format.legacy.ts (D19).
 //
 // Wire-type conventions: `?` = json omitempty (key absent at the Go zero
-// value); `| null` = a Go nil map/slice serialized while the key is present.
+// value); `| null` = a Go nil map/slice/pointer serialized while the key is
+// present. A map, slice or pointer tagged ts:"nonnull" in Go is one the server
+// never sends as null, so it carries no `| null`.
+
+// The read API's bounds (backend apiVersion and drr/engine's constants).
+export const API_VERSION = 1 // GET /api/state's v: the read API's version (spec §4.4)
+export const MAX_PAGE_LIMIT = 100 // an ordered-lane page's largest limit (spec §4.1)
+export const NEWER_UNREAD_CAP = 1000 // newer_unread's cap (spec §4.2)
+export const SAVED_CAP = 1000 // how many saves the saved lane returns (spec §4.2)
+export const SEARCH_CAP = 500 // how many hits a search returns (spec §4.3)
+export const SEARCH_MIN_RUNES = 3 // the 3-letter rule, in code points of a folded word (spec §4.3)
+export const SEARCH_RANK_WINDOW = 0 // the production search ranking: 0 ranks every match, N the newest N (D65)
 
 // Wire shape of one article member: a pack's gzip member and an article listing record (backend ArticleData).
 export interface IArticleWire {
@@ -17,4 +28,116 @@ export interface IArticleWire {
    l?: string // Link
    c: string // Content
    g?: string // Lang
+}
+
+// Wire shape of one feed in GET /api/state (backend stateFeedWire).
+export interface IStateFeedWire {
+   title: string // Title
+   url: string // URL
+   tag: string // Tag
+   nt: boolean // NoTitle
+   exp: number // ExpireDays
+   wm: number // Watermark
+   ferr: string // FetchError
+   last_ok: number // LastOK
+   fail_streak: number // FailStreak
+   last_new: number // LastNew
+   cb: number // ContentBytes
+   ab: number // AssetBytes
+   total: number // Total
+   unread: number // Unread
+}
+
+// Wire shape of one watch rule in GET /api/state (backend watchStateWire).
+export interface IWatchStateWire {
+   total: number // Total
+   unread: number // Unread
+   since: number // Since
+}
+
+// Wire shape of GET /api/state's body (backend stateWire).
+export interface IStateWire {
+   v: number // V
+   instance: string // Instance
+   gen: number // Gen
+   rgen: number // RGen
+   fetched_at: number // FetchedAt
+   last_id: number // LastID
+   feeds: Record<number, IStateFeedWire> // Feeds
+   saved: number[] // Saved
+   watch: Record<string, IWatchStateWire> // Watch
+}
+
+// Wire shape of one list row (backend cardWire).
+export interface ICardWire {
+   id: number // ID
+   f: number // Feed
+   w: number // W
+   t: string // Title
+   read: boolean // Read
+}
+
+// Wire shape of an ordered lane's at= page (backend listAtWire).
+export interface IListAtWire {
+   gen: number // Gen
+   rgen: number // RGen
+   cards: ICardWire[] // Cards
+   at: ICardWire | null // At
+   more_older: boolean // MoreOlder
+   more_newer: boolean // MoreNewer
+   newer_unread: number // NewerUnread
+}
+
+// Wire shape of an ordered lane's before= or after= page (backend listPageWire).
+export interface IListPageWire {
+   gen: number // Gen
+   rgen: number // RGen
+   cards: ICardWire[] // Cards
+   more_older: boolean // MoreOlder
+   more_newer: boolean // MoreNewer
+   newer_unread?: number // NewerUnread
+}
+
+// Wire shape of the saved and search lanes' answer (backend setLaneWire).
+export interface ISetLaneWire {
+   gen: number // Gen
+   rgen: number // RGen
+   cards: ICardWire[] // Cards
+   truncated: boolean // Truncated
+}
+
+// Wire shape of POST /api/read's and /api/read/lane's answer (backend markWire).
+export interface IMarkWire {
+   rgen: number // RGen
+   changed: number[] // Changed
+   unread: Record<number, number> // Unread
+   watch: Record<string, number> // Watch
+}
+
+// Wire shape of POST /api/saved's answer (backend savedWire).
+export interface ISavedWire {
+   rgen: number // RGen
+}
+
+// Wire shape of every JSON error body (backend errorWire).
+export interface IErrorWire {
+   error: string // Error
+}
+
+// Wire shape of POST /api/read's body (backend readReq).
+export interface IReadReq {
+   ids: number[] // IDs
+   read: boolean // Read
+}
+
+// Wire shape of POST /api/read/lane's body (backend laneReadReq).
+export interface ILaneReadReq {
+   lane: string // Lane
+   upto: number // Upto
+}
+
+// Wire shape of POST /api/saved's body (backend savedReq).
+export interface ISavedReq {
+   id: number // ID
+   saved: boolean // Saved
 }

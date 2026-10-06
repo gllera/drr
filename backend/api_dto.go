@@ -1,0 +1,224 @@
+package main
+
+import "drr/engine"
+
+// The read API's wire contract (spec §4.1, step-3 design §5.1): every
+// response and request body of the six reader routes, with its json tags.
+// gen-ts emits each one into frontend/src/js/format.gen.ts (D19), so these
+// tags are the contract the reader compiles against, and
+// TestAPIResponsesMatchTheirDTOs checks real responses against them.
+//
+// No omitempty on state or cards (D56): every field spec §4.1 lists is always
+// present, so the reader's in-place state update (spec §5.1) sees a recovered
+// feed's "ferr": "" and "fail_streak": 0 instead of a missing key. A
+// ts:"nonnull" tag marks a map, slice or pointer the server never sends as
+// null: gen-ts drops the `| null` it otherwise emits for those.
+
+// apiVersion is GET /api/state's v (spec §4.4): a shell that supports a lower
+// version raises its TooNewError.
+const apiVersion = 1
+
+// stateFeedWire is one feed in GET /api/state: srr's reader-facing feed names
+// (FeedPublic) minus total_art/add_idx/xp, plus the live total and unread.
+type stateFeedWire struct {
+	Title        string `json:"title"`
+	URL          string `json:"url"`
+	Tag          string `json:"tag"` // "" when untagged
+	NoTitle      bool   `json:"nt"`
+	ExpireDays   int    `json:"exp"`  // 0 = keep forever
+	Watermark    int64  `json:"wm"`   // 0 = none yet
+	FetchError   string `json:"ferr"` // "" when healthy
+	LastOK       int64  `json:"last_ok"`
+	FailStreak   int    `json:"fail_streak"`
+	LastNew      int64  `json:"last_new"`
+	ContentBytes int64  `json:"cb"`
+	AssetBytes   int64  `json:"ab"`
+	Total        int    `json:"total"`
+	Unread       int    `json:"unread"`
+}
+
+// watchStateWire is one watch rule in GET /api/state. The rule's match spec
+// is operator config and never ships (spec §4.1).
+type watchStateWire struct {
+	Total  int64 `json:"total"`
+	Unread int64 `json:"unread"`
+	Since  int64 `json:"since"` // unix seconds the spec was set
+}
+
+// stateWire is GET /api/state's body.
+type stateWire struct {
+	V         int                       `json:"v"`
+	Instance  string                    `json:"instance"`
+	Gen       int64                     `json:"gen"`
+	RGen      int64                     `json:"rgen"`
+	FetchedAt int64                     `json:"fetched_at"`
+	LastID    int64                     `json:"last_id"` // −1 on a store that never had an article (D42)
+	Feeds     map[int]stateFeedWire     `json:"feeds" ts:"nonnull"`
+	Saved     []int64                   `json:"saved" ts:"nonnull"` // the complete ★ Saved set, save order
+	Watch     map[string]watchStateWire `json:"watch" ts:"nonnull"`
+}
+
+// cardWire is one list row (spec §4.1's {id, f, w, t, read}).
+type cardWire struct {
+	ID    int64  `json:"id"`
+	Feed  int    `json:"f"`
+	W     int64  `json:"w"` // published, else fetched_at
+	Title string `json:"t"` // "" for a titleless article
+	Read  bool   `json:"read"`
+}
+
+// listAtWire is an ordered lane's at= response: at (a card or null) and
+// newer_unread are always present (D56).
+type listAtWire struct {
+	Gen         int64      `json:"gen"`
+	RGen        int64      `json:"rgen"`
+	Cards       []cardWire `json:"cards" ts:"nonnull"`
+	At          *cardWire  `json:"at"` // null: no row has the anchor id, or the lane token names nothing
+	MoreOlder   bool       `json:"more_older"`
+	MoreNewer   bool       `json:"more_newer"`
+	NewerUnread int        `json:"newer_unread"`
+}
+
+// listPageWire is an ordered lane's before= or after= response: no at, and
+// newer_unread on after= only (D56).
+type listPageWire struct {
+	Gen         int64      `json:"gen"`
+	RGen        int64      `json:"rgen"`
+	Cards       []cardWire `json:"cards" ts:"nonnull"`
+	MoreOlder   bool       `json:"more_older"`
+	MoreNewer   bool       `json:"more_newer"`
+	NewerUnread *int       `json:"newer_unread,omitempty"` // after= only
+}
+
+// setLaneWire is the saved and search lanes' response.
+type setLaneWire struct {
+	Gen       int64      `json:"gen"`
+	RGen      int64      `json:"rgen"`
+	Cards     []cardWire `json:"cards" ts:"nonnull"` // saved: save order; search: rank order, best first
+	Truncated bool       `json:"truncated"`
+}
+
+// markWire is POST /api/read's and POST /api/read/lane's response: the ids
+// that flipped and the new counts of the feeds and rules the mark covers
+// (D64).
+type markWire struct {
+	RGen    int64            `json:"rgen"`
+	Changed []int64          `json:"changed" ts:"nonnull"`
+	Unread  map[int]int64    `json:"unread" ts:"nonnull"`
+	Watch   map[string]int64 `json:"watch" ts:"nonnull"`
+}
+
+// savedWire is POST /api/saved's response.
+type savedWire struct {
+	RGen int64 `json:"rgen"`
+}
+
+// errorWire is every JSON error body (spec §4.4).
+type errorWire struct {
+	Error string `json:"error"`
+}
+
+// The request bodies. A pointer or a nil slice detects a missing required
+// field: an absent "ids" decodes to nil, an empty array to a non-nil slice.
+
+// readReq is POST /api/read's body: both fields required, ids may be empty.
+type readReq struct {
+	IDs  []int64 `json:"ids" ts:"nonnull"`
+	Read *bool   `json:"read" ts:"nonnull"`
+}
+
+// laneReadReq is POST /api/read/lane's body: an ordered lane token and the
+// highest id to mark.
+type laneReadReq struct {
+	Lane string `json:"lane"`
+	Upto *int64 `json:"upto" ts:"nonnull"`
+}
+
+// savedReq is POST /api/saved's body.
+type savedReq struct {
+	ID    *int64 `json:"id" ts:"nonnull"`
+	Saved *bool  `json:"saved" ts:"nonnull"`
+}
+
+// stateWireOf projects the engine's state onto the wire. engine.State's feeds
+// carry no config; a rule's Spec is dropped here, so no pattern an operator
+// watches for leaves the server (spec §4.1).
+func stateWireOf(s engine.State) stateWire {
+	out := stateWire{
+		V: apiVersion, Instance: s.Instance, Gen: s.Gen, RGen: s.RGen, FetchedAt: s.FetchedAt, LastID: s.LastID,
+		Feeds: make(map[int]stateFeedWire, len(s.Feeds)),
+		Saved: s.Saved,
+		Watch: make(map[string]watchStateWire, len(s.Watch)),
+	}
+	if out.Saved == nil {
+		out.Saved = []int64{}
+	}
+	for _, f := range s.Feeds {
+		out.Feeds[f.ID] = stateFeedWire{
+			Title: f.Title, URL: f.URL, Tag: f.Tag, NoTitle: f.NoTitle, ExpireDays: f.ExpireDays,
+			Watermark: f.Watermark, FetchError: f.FetchError, LastOK: f.LastOK, FailStreak: f.FailStreak,
+			LastNew: f.LastNew, ContentBytes: f.ContentBytes, AssetBytes: f.AssetBytes,
+			Total: f.Total, Unread: f.Unread,
+		}
+	}
+	for _, r := range s.Watch {
+		out.Watch[r.Name] = watchStateWire{Total: r.Total, Unread: r.Unread, Since: r.Since}
+	}
+	return out
+}
+
+func cardWireOf(c engine.Card) cardWire {
+	return cardWire{ID: c.ID, Feed: c.Feed, W: c.W, Title: c.Title, Read: c.Read}
+}
+
+// cardsWireOf is never nil: an empty page answers "cards": [].
+func cardsWireOf(cs []engine.Card) []cardWire {
+	out := make([]cardWire, len(cs))
+	for i, c := range cs {
+		out[i] = cardWireOf(c)
+	}
+	return out
+}
+
+// listAtWireOf is an at= page's response.
+func listAtWireOf(p engine.Page) listAtWire {
+	out := listAtWire{
+		Gen: p.Gen, RGen: p.RGen, Cards: cardsWireOf(p.Cards),
+		MoreOlder: p.MoreOlder, MoreNewer: p.MoreNewer, NewerUnread: p.NewerUnread,
+	}
+	if p.At != nil {
+		at := cardWireOf(*p.At)
+		out.At = &at
+	}
+	return out
+}
+
+// listPageWireOf is a before= (after false) or after= page's response.
+func listPageWireOf(p engine.Page, after bool) listPageWire {
+	out := listPageWire{Gen: p.Gen, RGen: p.RGen, Cards: cardsWireOf(p.Cards), MoreOlder: p.MoreOlder, MoreNewer: p.MoreNewer}
+	if after {
+		n := p.NewerUnread
+		out.NewerUnread = &n
+	}
+	return out
+}
+
+// setLaneWireOf is a saved or search response.
+func setLaneWireOf(p engine.SetPage) setLaneWire {
+	return setLaneWire{Gen: p.Gen, RGen: p.RGen, Cards: cardsWireOf(p.Cards), Truncated: p.Truncated}
+}
+
+// markWireOf is a mark's response; its slices and maps are never null.
+func markWireOf(m engine.MarkResult) markWire {
+	out := markWire{RGen: m.RGen, Changed: m.Changed, Unread: m.Unread, Watch: m.Watch}
+	if out.Changed == nil {
+		out.Changed = []int64{}
+	}
+	if out.Unread == nil {
+		out.Unread = map[int]int64{}
+	}
+	if out.Watch == nil {
+		out.Watch = map[string]int64{}
+	}
+	return out
+}

@@ -98,7 +98,8 @@ func (o *ServeCmd) Run() error {
 }
 
 // newMux wires drr serve's route families behind the loopback-Host guard
-// (spec §2.6): /api/* (fetch()-only, the API header set) and the embedded
+// (spec §2.6): /api/* (fetch()-only, the API header set), the data dir's
+// /assets/* (GET/HEAD only, the asset header set) and the embedded
 // reader/admin shell at "/" (GET/HEAD only, per-file headers). MCP is stdio
 // only (`drr mcp`).
 func newMux() http.Handler { return newMuxFS(webui.FS) }
@@ -114,6 +115,7 @@ func newMuxFS(shell fs.FS) http.Handler {
 	// which answers 405 itself. A "GET /" catch-all would instead win GET
 	// /api/preview and answer it 200 (decision D15).
 	root.Handle("/api/", apiHeaders(fetchOnly(api)))
+	root.Handle("/assets/", assetHandler())
 	root.Handle("/", shellHandler(shell))
 	return hostGuard(root)
 }
@@ -153,7 +155,7 @@ func forbid(w http.ResponseWriter, msg string) {
 
 // hostGuard rejects requests whose Host (or cross-origin Origin) is not a
 // loopback address — anti-CSRF/DNS-rebinding hardening. It wraps EVERY route:
-// the API, the shell and (step 3) /assets/*.
+// the API, the shell and /assets/*.
 // A GUI fronted by a Host-rewriting reverse proxy that rewrites Host to the
 // loopback address (docs/SELF-HOSTING.md) passes the Host check but its
 // browser mutations carry the outer, non-loopback Origin; those are allowed
@@ -298,8 +300,9 @@ const maxRequestBody = 8 << 20
 
 // decodeJSON decodes a JSON request body into v. It writes the rejection
 // itself and reports false when the handler must stop: 415 unless the body is
-// labelled application/json (parameters such as charset ride along), 400 when
-// it is not exactly one JSON value (whitespace may follow it). The label is
+// labelled application/json (parameters such as charset ride along), 413 when
+// it is over maxRequestBody, 400 when it is not exactly one JSON value
+// (whitespace may follow it). The label is
 // the point: an HTML form can submit only text/plain, urlencoded or multipart
 // bodies, and a text/plain one can be made to parse as JSON, so a route that
 // decoded whatever arrived could be driven by a form. Every route that takes a
@@ -317,6 +320,13 @@ func decodeJSON(w http.ResponseWriter, r *http.Request, v any) bool {
 		err = json.Unmarshal(body, v)
 	}
 	if err != nil {
+		// The cap answers 413, naming the cause (D55); every other failure is
+		// a malformed body: 400 through writeErr.
+		var tooBig *http.MaxBytesError
+		if errors.As(err, &tooBig) {
+			writeErrStatus(w, http.StatusRequestEntityTooLarge, fmt.Sprintf("request body over %d MiB", maxRequestBody>>20))
+			return false
+		}
 		writeErr(w, fmt.Errorf("decode request body: %w", err))
 		return false
 	}
@@ -333,6 +343,7 @@ func pathID(r *http.Request) (int, error) {
 
 // registerAPI is grown across phases. Routes are added by their tasks.
 func registerAPI(mux *http.ServeMux) {
+	registerReader(mux)
 	mux.HandleFunc("GET /api/overview", getOverview)
 	mux.HandleFunc("POST /api/feeds", createFeed)
 	mux.HandleFunc("POST /api/feeds/apply", applyFeedsHandler)

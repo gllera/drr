@@ -1,0 +1,988 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"drr/engine"
+)
+
+// The read API's contract suite (spec §8 "API contract", step-3 design
+// §6.3): every reader route's statuses, headers, ETag movement and wire
+// shapes, and the srr fix's guard and attack corpus extended to the reader
+// routes. cmd_serve_test.go's corpus is left exactly as it is; the rows for
+// the reader routes are the sibling tests at the end of this file, which
+// send the corpus's own request shapes (3b-d).
+
+// contractReq is one request of the suite. In target, {i} is the test
+// store's instance.
+type contractReq struct {
+	method, target, contentType, body string
+	header                            map[string]string
+}
+
+func (c contractReq) do(t *testing.T, h http.Handler) *httptest.ResponseRecorder {
+	t.Helper()
+	var body io.Reader
+	if c.body != "" {
+		body = strings.NewReader(c.body)
+	}
+	req := httptest.NewRequest(c.method, strings.ReplaceAll(c.target, "{i}", storeInstance(t)), body)
+	req.Host = "localhost"
+	if c.contentType != "" {
+		req.Header.Set("Content-Type", c.contentType)
+	}
+	for k, v := range c.header {
+		req.Header.Set(k, v)
+	}
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	return rec
+}
+
+// get, post and getWith build the suite's requests.
+func get(target string) contractReq { return contractReq{method: "GET", target: target} }
+
+func getWith(target string, header map[string]string) contractReq {
+	return contractReq{method: "GET", target: target, header: header}
+}
+
+func post(target, body string) contractReq {
+	return contractReq{method: "POST", target: target, contentType: "application/json", body: body}
+}
+
+// stateTag is GET /api/state's current ETag.
+func stateTag(t *testing.T) string {
+	t.Helper()
+	rec := doReq(t, newMux(), "GET", "/api/state", "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /api/state = %d (%s)", rec.Code, rec.Body)
+	}
+	return rec.Result().Header.Get("ETag")
+}
+
+// The route × status table (spec §8, design §6.3): one row per cell. Busy,
+// the 503, the empty store and a deleted id 0 have their own tests below.
+func TestReaderRouteStatuses(t *testing.T) {
+	news, _, misc := seedReaderFixture(t)
+	key := putAssetFile(t, "assets/ab/0123456789abcdef.png", []byte("0123456789"))
+	tag := stateTag(t)
+	h := newMuxFS(testShell)
+	f := fmt.Sprintf
+	rows := []struct {
+		name string
+		req  contractReq
+		want int
+	}{
+		{"state", get("/api/state"), 200},
+		{"state 304 exact", getWith("/api/state", map[string]string{"If-None-Match": tag}), 304},
+		{"state 304 weak", getWith("/api/state", map[string]string{"If-None-Match": "W/" + tag}), 304},
+		{"state 304 list", getWith("/api/state", map[string]string{"If-None-Match": `"x", ` + tag}), 304},
+		{"state 304 star", getWith("/api/state", map[string]string{"If-None-Match": "*"}), 304},
+		{"state POST", contractReq{method: "POST", target: "/api/state"}, 405},
+		{"state PUT", contractReq{method: "PUT", target: "/api/state"}, 405},
+		{"state DELETE", contractReq{method: "DELETE", target: "/api/state"}, 405},
+
+		{"list all at=newest", get("/api/list?lane=all&at=newest&i={i}"), 200},
+		{"list all at=oldest unread", get("/api/list?lane=all&at=oldest&unread=1&i={i}"), 200},
+		{"list all at=first_unread", get("/api/list?lane=all&at=first_unread&i={i}"), 200},
+		{"list all at=id", get("/api/list?lane=all&at=5&i={i}"), 200},
+		{"list f: before", get(f("/api/list?lane=f:%d&before=8&i={i}", news.id)), 200},
+		{"list f: after", get(f("/api/list?lane=f:%d&after=0&i={i}", news.id)), 200},
+		{"list t: at", get("/api/list?lane=t:news&at=3&limit=3&i={i}"), 200},
+		{"list t: before unread", get("/api/list?lane=t:news&before=11&unread=1&i={i}"), 200},
+		{"list w: at", get("/api/list?lane=w:apple&at=newest&i={i}"), 200},
+		{"list w: after", get("/api/list?lane=w:apple&after=0&unread=1&i={i}"), 200},
+		{"list an empty known lane", get(f("/api/list?lane=f:%d&at=newest&i={i}", misc.id)), 200},
+		{"list an unknown lane, an existing anchor", get("/api/list?lane=f:99&at=5&i={i}"), 200},
+		{"list saved", get("/api/list?lane=saved&i={i}"), 200},
+		{"list search", get("/api/list?lane=search&q=apple&i={i}"), 200},
+		{"list search scoped", get("/api/list?lane=search&q=apple&scope=w:apple&i={i}"), 200},
+		{"list no i", get("/api/list?lane=all&at=newest"), 400},
+		{"list bad lane", get("/api/list?lane=x:1&at=newest&i={i}"), 400},
+		{"list f:007", get("/api/list?lane=f:007&at=newest&i={i}"), 400},
+		{"list at=007", get("/api/list?lane=all&at=007&i={i}"), 400},
+		{"list two cursors", get("/api/list?lane=all&at=1&after=1&i={i}"), 400},
+		{"list no cursor", get("/api/list?lane=all&i={i}"), 400},
+		{"list limit 0", get("/api/list?lane=all&at=newest&limit=0&i={i}"), 400},
+		{"list limit 101", get("/api/list?lane=all&at=newest&limit=101&i={i}"), 400},
+		{"list unread=2", get("/api/list?lane=all&at=newest&unread=2&i={i}"), 400},
+		{"list id 2^53", get("/api/list?lane=all&before=9007199254740992&i={i}"), 400},
+		{"list short query", get("/api/list?lane=search&q=de&i={i}"), 400},
+		{"list scope=saved", get("/api/list?lane=search&q=apple&scope=saved&i={i}"), 400},
+		{"list POST", post("/api/list?lane=all&at=newest&i={i}", `{}`), 405},
+		{"list wrong i", get("/api/list?lane=all&at=newest&i=wrong"), 412},
+
+		{"article gzip", getWith("/api/article/0?i={i}", map[string]string{"Accept-Encoding": "gzip"}), 200},
+		{"article identity", get("/api/article/0?i={i}"), 200},
+		{"article no i", get("/api/article/0"), 400},
+		{"article x", get("/api/article/x?i={i}"), 400},
+		{"article -1", get("/api/article/-1?i={i}"), 400},
+		{"article 007", get("/api/article/007?i={i}"), 400},
+		{"article POST", post("/api/article/0?i={i}", `{}`), 405},
+		{"article above last_id", get("/api/article/13?i={i}"), 404},
+		{"article deleted", get("/api/article/12?i={i}"), 410},
+		{"article wrong i", get("/api/article/0?i=wrong"), 412},
+
+		{"read", post("/api/read?i={i}", `{"ids":[0],"read":true}`), 200},
+		{"read ids []", post("/api/read?i={i}", `{"ids":[],"read":true}`), 200},
+		{"read unknown ids, never 410", post("/api/read?i={i}", `{"ids":[12,13],"read":false}`), 200},
+		{"read no i", post("/api/read", `{"ids":[0],"read":true}`), 400},
+		{"read without read", post("/api/read?i={i}", `{"ids":[0]}`), 400},
+		{"read without ids", post("/api/read?i={i}", `{"read":true}`), 400},
+		{"read ids null", post("/api/read?i={i}", `{"ids":null,"read":true}`), 400},
+		{"read GET", get("/api/read?i={i}"), 405},
+		{"read wrong i", post("/api/read?i=wrong", `{"ids":[0],"read":true}`), 412},
+		{"read text/plain", contractReq{method: "POST", target: "/api/read?i={i}", contentType: "text/plain", body: `{"ids":[0],"read":true}`}, 415},
+		{"read trailing JSON", post("/api/read?i={i}", `{"ids":[0],"read":true}{}`), 400},
+
+		{"lane mark", post("/api/read/lane?i={i}", `{"lane":"all","upto":3}`), 200},
+		{"lane mark unknown token", post("/api/read/lane?i={i}", `{"lane":"t:nothing","upto":11}`), 200},
+		{"lane mark no i", post("/api/read/lane", `{"lane":"all","upto":3}`), 400},
+		{"lane mark saved", post("/api/read/lane?i={i}", `{"lane":"saved","upto":3}`), 400},
+		{"lane mark search", post("/api/read/lane?i={i}", `{"lane":"search","upto":3}`), 400},
+		{"lane mark without upto", post("/api/read/lane?i={i}", `{"lane":"all"}`), 400},
+		{"lane mark GET", get("/api/read/lane?i={i}"), 405},
+		{"lane mark wrong i", post("/api/read/lane?i=wrong", `{"lane":"all","upto":3}`), 412},
+		{"lane mark text/plain", contractReq{method: "POST", target: "/api/read/lane?i={i}", contentType: "text/plain", body: `{"lane":"all","upto":3}`}, 415},
+		{"lane mark trailing JSON", post("/api/read/lane?i={i}", `{"lane":"all","upto":3} 1`), 400},
+
+		{"save", post("/api/saved?i={i}", `{"id":8,"saved":true}`), 200},
+		{"resave", post("/api/saved?i={i}", `{"id":4,"saved":true}`), 200},
+		{"unsave unknown", post("/api/saved?i={i}", `{"id":99,"saved":false}`), 200},
+		{"save no i", post("/api/saved", `{"id":8,"saved":true}`), 400},
+		{"save without saved", post("/api/saved?i={i}", `{"id":8}`), 400},
+		{"save without id", post("/api/saved?i={i}", `{"saved":true}`), 400},
+		{"save GET", get("/api/saved?i={i}"), 405},
+		{"save unknown", post("/api/saved?i={i}", `{"id":99,"saved":true}`), 404},
+		{"save wrong i", post("/api/saved?i=wrong", `{"id":8,"saved":true}`), 412},
+		{"save text/plain", contractReq{method: "POST", target: "/api/saved?i={i}", contentType: "text/plain", body: `{"id":8,"saved":true}`}, 415},
+		{"save trailing JSON", post("/api/saved?i={i}", `{"id":8,"saved":true}]`), 400},
+
+		{"asset", get("/" + key), 200},
+		{"asset range", getWith("/"+key, map[string]string{"Range": "bytes=0-1"}), 206},
+		{"asset HEAD", contractReq{method: "HEAD", target: "/" + key}, 200},
+		{"asset POST", contractReq{method: "POST", target: "/" + key}, 405},
+		{"asset PUT", contractReq{method: "PUT", target: "/" + key}, 405},
+		{"asset DELETE", contractReq{method: "DELETE", target: "/" + key}, 405},
+		{"asset invalid key", get("/assets/ab/0123"), 404},
+		{"asset missing file", get("/assets/ab/0123456789abcdee.png"), 404},
+		{"asset bare prefix", get("/assets/"), 404},
+	}
+	for _, r := range rows {
+		rec := r.req.do(t, h)
+		if rec.Code != r.want {
+			t.Errorf("%s: %s %s = %d (%.200s), want %d", r.name, r.req.method, r.req.target, rec.Code, rec.Body, r.want)
+		}
+	}
+	// The unknown-token row's at is null although row 5 exists (D56).
+	if m := decodeBody(t, get("/api/list?lane=f:99&at=5&i={i}").do(t, h)); m["at"] != nil {
+		t.Errorf("an unknown lane token with an existing anchor: at = %v, want null", m["at"])
+	}
+}
+
+// The cells the table cannot hold: an empty store's 404s, a deleted id 0's
+// 410, the search deadline's 503 and busy's 409 on every mark route.
+func TestReaderRouteStatusesSpecialStores(t *testing.T) {
+	db, _, _ := setupTestDB(t)
+	h := newMux()
+	for _, id := range []string{"0", "1", "9007199254740991"} {
+		if rec := readerReq(t, h, "GET", "/api/article/"+id, ""); rec.Code != http.StatusNotFound {
+			t.Errorf("article %s on an empty store = %d, want 404", id, rec.Code)
+		}
+	}
+	if m := decodeBody(t, readerReq(t, h, "GET", "/api/list?lane=all&at=newest", "")); m["at"] != nil || len(m["cards"].([]any)) != 0 {
+		t.Errorf("an empty store's newest page = %v, want no cards and at: null", m)
+	}
+	f := &Feed{Title: "One", URL: "https://one.example/feed"}
+	seedFeed(t, db, f)
+	putArticlesAt(t, fixtureStamp, &Item{Feed: f, Title: "Only", Content: "<p>x</p>"})
+	if err := db.RemoveFeed(ctx, f.id); err != nil {
+		t.Fatal(err)
+	}
+	if rec := readerReq(t, h, "GET", "/api/article/0", ""); rec.Code != http.StatusGone {
+		t.Errorf("deleted article 0 = %d, want 410", rec.Code)
+	}
+
+	seedReaderFixture(t)
+	restore := setSearchDeadlineForTest(time.Nanosecond)
+	rec := readerReq(t, newMux(), "GET", "/api/list?lane=search&q=apple", "")
+	restore()
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Errorf("search past its deadline = %d, want 503", rec.Code)
+	}
+	release := holdStoreLock(t)
+	defer release()
+	for _, c := range []contractReq{
+		post("/api/read?i={i}", `{"ids":[0],"read":true}`),
+		post("/api/read/lane?i={i}", `{"lane":"all","upto":3}`),
+		post("/api/saved?i={i}", `{"id":0,"saved":true}`),
+	} {
+		if rec := c.do(t, newMux()); rec.Code != http.StatusConflict {
+			t.Errorf("%s under a held lock = %d, want 409", c.target, rec.Code)
+		}
+	}
+}
+
+// D55: a request whose client went away — before the handler ran, or while
+// it waited on the store — writes nothing and logs no error, on every reader
+// route. The reader aborts superseded searches on every keystroke and flushes
+// marks on pagehide; neither may turn into a 500 or an error line.
+func TestReaderClientGoneWritesNothing(t *testing.T) {
+	seedReaderFixture(t)
+	logs := captureLogs(t)
+	for _, target := range []string{
+		"/api/state",
+		withI(t, "/api/list?lane=all&at=newest"),
+		withI(t, "/api/list?lane=saved"),
+		withI(t, "/api/list?lane=search&q=apple"),
+		withI(t, "/api/article/0"),
+	} {
+		spy := &spyWriter{}
+		newMux().ServeHTTP(spy, goneRequest(t, "GET", target, ""))
+		if spy.status != 0 {
+			t.Errorf("GET %s from a gone client = %d %q, want nothing written", target, spy.status, spy.body.String())
+		}
+	}
+	marks := []struct{ path, body string }{
+		{"/api/read", `{"ids":[0],"read":true}`},
+		{"/api/read/lane", `{"lane":"all","upto":3}`},
+		{"/api/saved", `{"id":0,"saved":true}`},
+	}
+	for _, m := range marks {
+		spy := &spyWriter{}
+		newMux().ServeHTTP(spy, goneRequest(t, "POST", withI(t, m.path), m.body))
+		if spy.status != 0 {
+			t.Errorf("POST %s from a gone client = %d %q, want nothing written", m.path, spy.status, spy.body.String())
+		}
+	}
+	// During: the client leaves while its mark waits on another process's
+	// write lock (50 ms timeouts); the busy error arrives after it left.
+	inst := storeInstance(t)
+	release := holdStoreLock(t)
+	for _, m := range marks {
+		c, cancel := context.WithCancel(ctx)
+		req := httptest.NewRequest("POST", m.path+"?i="+inst, strings.NewReader(m.body)).WithContext(c)
+		req.Host = "localhost"
+		req.Header.Set("Content-Type", "application/json")
+		timer := time.AfterFunc(10*time.Millisecond, cancel)
+		spy := &spyWriter{}
+		newMux().ServeHTTP(spy, req)
+		timer.Stop()
+		cancel()
+		if spy.status != 0 {
+			t.Errorf("POST %s abandoned mid-wait = %d %q, want nothing written", m.path, spy.status, spy.body.String())
+		}
+	}
+	release()
+	if strings.Contains(logs.String(), "level=ERROR") {
+		t.Errorf("a gone client was logged as an error:\n%s", logs)
+	}
+}
+
+// Per-route headers (design §6.3): the API header set on every reader answer
+// — 200s, 304s and errors alike; state's ETag and no-cache, also on its 304;
+// list, mark and article-error answers no-store (D59), the instance check's
+// own 412 included.
+func TestReaderHeaders(t *testing.T) {
+	seedReaderFixture(t)
+	tag := stateTag(t)
+	h := newMux()
+	for _, c := range []struct {
+		req          contractReq
+		cacheControl string
+	}{
+		{get("/api/state"), "no-cache"},
+		{getWith("/api/state", map[string]string{"If-None-Match": tag}), "no-cache"},
+		{get("/api/list?lane=all&at=newest&i={i}"), "no-store"},
+		{get("/api/list?lane=all&at=007&i={i}"), "no-store"},
+		{get("/api/list?lane=search&q=apple&i={i}"), "no-store"},
+		{get("/api/list?lane=all&at=newest&i=wrong"), "no-store"},
+		{get("/api/article/0?i={i}"), "private, max-age=31536000, immutable"},
+		{get("/api/article/12?i={i}"), "no-store"},
+		{get("/api/article/13?i={i}"), "no-store"},
+		{get("/api/article/0?i=wrong"), "no-store"},
+		{get("/api/article/007?i={i}"), "no-store"},
+		{post("/api/read?i={i}", `{"ids":[0],"read":true}`), "no-store"},
+		{post("/api/read?i={i}", `{"ids":[0]}`), "no-store"},
+		{post("/api/read/lane?i={i}", `{"lane":"all","upto":0}`), "no-store"},
+		{post("/api/saved?i={i}", `{"id":99,"saved":true}`), "no-store"},
+		{post("/api/saved?i=wrong", `{"id":0,"saved":true}`), "no-store"},
+	} {
+		rec := c.req.do(t, h)
+		for k, v := range map[string]string{
+			"Content-Security-Policy": webUICSP,
+			"X-Content-Type-Options":  "nosniff",
+			"Referrer-Policy":         "no-referrer",
+			"X-Frame-Options":         "DENY",
+			"Cache-Control":           c.cacheControl,
+		} {
+			if got := rec.Result().Header.Get(k); got != v {
+				t.Errorf("%s %s (%d): %s = %q, want %q", c.req.method, c.req.target, rec.Code, k, got, v)
+			}
+		}
+		if strings.HasPrefix(c.req.target, "/api/state") && rec.Result().Header.Get("ETag") != tag {
+			t.Errorf("%s: ETag %q, want %q", c.req.target, rec.Result().Header.Get("ETag"), tag)
+		}
+	}
+}
+
+// Every state-visible writer moves the ETag, so a conditional GET after it is
+// a 200 with a new tag: new articles, an empty fetch phase in the same second
+// (D43), a feed edit, a mark and a no-op mark (D52), a save, a watch rule,
+// asset heal's booking (D43: Tx.SetAssetSize, what `drr asset heal` books
+// through) and store check --repair (D44: Store.Repair). Writers that change
+// nothing state carries — a recipe, the dd default — keep the 304.
+func TestStateETagMovesOnEveryVisibleChange(t *testing.T) {
+	news, _, _ := seedReaderFixture(t)
+	stubResolve(t, func(_ context.Context, u string) (string, error) { return u, nil })
+	key := putAssetFile(t, "assets/ab/0123456789abcdef.png", []byte("png"))
+	st, err := openStore(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stamp := fixtureStamp + 600
+	mustOK := func(rec *httptest.ResponseRecorder) {
+		t.Helper()
+		if rec.Code != http.StatusOK {
+			t.Fatalf("writer answered %d (%s)", rec.Code, rec.Body)
+		}
+	}
+	for _, c := range []struct {
+		name    string
+		visible bool
+		write   func()
+	}{
+		{"a fetch phase with new articles", true, func() {
+			putArticlesAt(t, stamp, &Item{Feed: news, Title: "Pic", Content: `<img src="` + key + `">`})
+		}},
+		{"an empty fetch phase in the same second (D43)", true, func() { putArticlesAt(t, stamp) }},
+		{"a feed title edit", true, func() {
+			mustOK(doReq(t, newMux(), "PUT", fmt.Sprintf("/api/feeds/%d", news.id), `{"title":"News 2","url":"https://news.example/feed","tag":"news"}`))
+		}},
+		{"a mark", true, func() { mustOK(readerReq(t, newMux(), "POST", "/api/read", `{"ids":[0],"read":true}`)) }},
+		{"a no-op mark (D52)", true, func() { mustOK(readerReq(t, newMux(), "POST", "/api/read", `{"ids":[],"read":true}`)) }},
+		{"a save", true, func() { mustOK(readerReq(t, newMux(), "POST", "/api/saved", `{"id":8,"saved":true}`)) }},
+		{"a watch rule", true, func() {
+			if err := withDB(true, func(ctx context.Context, db *DB) error { return setWatchRule(ctx, db, "pear", "title=/pear/") }); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{"asset heal's booking (D43)", true, func() {
+			if err := st.Write(ctx, func(tx *engine.Tx) error {
+				found, err := tx.SetAssetSize(ctx, key, 999)
+				if err == nil && !found {
+					err = fmt.Errorf("%s has no asset_refs row", key)
+				}
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{"store check --repair (D44)", true, func() {
+			if _, err := st.Repair(ctx); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{"a recipe edit", false, func() { mustOK(doReq(t, newMux(), "PUT", "/api/recipes/x", `{"pipe":["#sanitize"]}`)) }},
+		{"the dd default", false, func() { mustOK(doReq(t, newMux(), "PUT", "/api/dedup", `{"days":14}`)) }},
+	} {
+		tag := stateTag(t)
+		c.write()
+		req := httptest.NewRequest("GET", "/api/state", nil)
+		req.Host = "localhost"
+		req.Header.Set("If-None-Match", tag)
+		rec := httptest.NewRecorder()
+		newMux().ServeHTTP(rec, req)
+		switch {
+		case c.visible && (rec.Code != http.StatusOK || rec.Result().Header.Get("ETag") == tag):
+			t.Errorf("%s: conditional GET = %d, ETag %s → %s; want 200 with a new tag", c.name, rec.Code, tag, rec.Result().Header.Get("ETag"))
+		case !c.visible && rec.Code != http.StatusNotModified:
+			t.Errorf("%s: conditional GET = %d, want 304 (state did not change)", c.name, rec.Code)
+		}
+	}
+}
+
+// shapeErrs checks a decoded JSON value against a DTO's Go type: every key
+// without omitempty present, no undeclared key, null only where the type is
+// a map, slice or pointer without ts:"nonnull", recursively into structs,
+// pointers, slices and map values.
+func shapeErrs(path string, v any, typ reflect.Type) []string {
+	switch typ.Kind() {
+	case reflect.Pointer:
+		if v == nil {
+			return nil
+		}
+		return shapeErrs(path, v, typ.Elem())
+	case reflect.Struct:
+		m, ok := v.(map[string]any)
+		if !ok {
+			return []string{fmt.Sprintf("%s: %T, want an object", path, v)}
+		}
+		var errs []string
+		declared := map[string]bool{}
+		for i := range typ.NumField() {
+			fld := typ.Field(i)
+			name, opts, _ := strings.Cut(fld.Tag.Get("json"), ",")
+			declared[name] = true
+			val, present := m[name]
+			switch {
+			case !present && !strings.Contains(opts, "omitempty"):
+				errs = append(errs, fmt.Sprintf("%s.%s: missing", path, name))
+			case present && val == nil:
+				k := fld.Type.Kind()
+				if (k != reflect.Map && k != reflect.Slice && k != reflect.Pointer) || fld.Tag.Get("ts") == "nonnull" {
+					errs = append(errs, fmt.Sprintf("%s.%s: null", path, name))
+				}
+			case present:
+				errs = append(errs, shapeErrs(path+"."+name, val, fld.Type)...)
+			}
+		}
+		for k := range m {
+			if !declared[k] {
+				errs = append(errs, fmt.Sprintf("%s.%s: undeclared", path, k))
+			}
+		}
+		return errs
+	case reflect.Slice:
+		a, ok := v.([]any)
+		if !ok {
+			return []string{fmt.Sprintf("%s: %T, want an array", path, v)}
+		}
+		var errs []string
+		for i, e := range a {
+			errs = append(errs, shapeErrs(fmt.Sprintf("%s[%d]", path, i), e, typ.Elem())...)
+		}
+		return errs
+	case reflect.Map:
+		m, ok := v.(map[string]any)
+		if !ok {
+			return []string{fmt.Sprintf("%s: %T, want an object", path, v)}
+		}
+		var errs []string
+		for k, e := range m {
+			errs = append(errs, shapeErrs(path+"["+k+"]", e, typ.Elem())...)
+		}
+		return errs
+	case reflect.String:
+		if _, ok := v.(string); !ok {
+			return []string{fmt.Sprintf("%s: %T, want a string", path, v)}
+		}
+	case reflect.Bool:
+		if _, ok := v.(bool); !ok {
+			return []string{fmt.Sprintf("%s: %T, want a boolean", path, v)}
+		}
+	default:
+		if n, ok := v.(float64); !ok || n != float64(int64(n)) {
+			return []string{fmt.Sprintf("%s: %v, want an integer", path, v)}
+		}
+	}
+	return nil
+}
+
+// jsonKeys is a DTO's json key set, in declaration order.
+func jsonKeys(typ reflect.Type) []string {
+	var out []string
+	for i := range typ.NumField() {
+		name, _, _ := strings.Cut(typ.Field(i).Tag.Get("json"), ",")
+		out = append(out, name)
+	}
+	return out
+}
+
+// "The json tags are the wire contract" is a tested statement: real responses
+// on an empty and a seeded store match their DTOs, and the DTOs' key sets are
+// spec §4.1's, written out here. The seeded store has an untagged healthy
+// feed, a titleless article and a feed that recovered from an error, so
+// D56's always-present fields are seen at their zero values.
+func TestAPIResponsesMatchTheirDTOs(t *testing.T) {
+	for typ, want := range map[reflect.Type]string{
+		reflect.TypeFor[stateWire]():      "v instance gen rgen fetched_at last_id feeds saved watch",
+		reflect.TypeFor[stateFeedWire]():  "title url tag nt exp wm ferr last_ok fail_streak last_new cb ab total unread",
+		reflect.TypeFor[watchStateWire](): "total unread since",
+		reflect.TypeFor[cardWire]():       "id f w t read",
+		reflect.TypeFor[listAtWire]():     "gen rgen cards at more_older more_newer newer_unread",
+		reflect.TypeFor[listPageWire]():   "gen rgen cards more_older more_newer newer_unread",
+		reflect.TypeFor[setLaneWire]():    "gen rgen cards truncated",
+		reflect.TypeFor[markWire]():       "rgen changed unread watch",
+		reflect.TypeFor[savedWire]():      "rgen",
+		reflect.TypeFor[errorWire]():      "error",
+	} {
+		if got := strings.Join(jsonKeys(typ), " "); got != want {
+			t.Errorf("%s keys = %q, want spec §4.1's %q", typ.Name(), got, want)
+		}
+	}
+	check := func(c contractReq, typ reflect.Type, status int) map[string]any {
+		t.Helper()
+		rec := c.do(t, newMux())
+		if rec.Code != status {
+			t.Fatalf("%s %s = %d (%s), want %d", c.method, c.target, rec.Code, rec.Body, status)
+		}
+		var v map[string]any
+		if err := json.Unmarshal(rec.Body.Bytes(), &v); err != nil {
+			t.Fatalf("%s %s: %v", c.method, c.target, err)
+		}
+		for _, e := range shapeErrs(typ.Name(), v, typ) {
+			t.Errorf("%s %s: %s", c.method, c.target, e)
+		}
+		return v
+	}
+	setupTestDB(t)
+	check(get("/api/state"), reflect.TypeFor[stateWire](), 200)
+	check(get("/api/list?lane=all&at=newest&i={i}"), reflect.TypeFor[listAtWire](), 200)
+	check(get("/api/list?lane=saved&i={i}"), reflect.TypeFor[setLaneWire](), 200)
+
+	news, _, _ := seedReaderFixture(t)
+	if err := withDB(true, func(ctx context.Context, db *DB) error {
+		f, err := db.FeedByID(news.id)
+		if err == nil {
+			f.FetchError, f.FailStreak = "timeout", 3
+			err = db.Commit(ctx)
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := withDB(true, func(ctx context.Context, db *DB) error {
+		f, err := db.FeedByID(news.id)
+		if err == nil {
+			f.FetchError, f.FailStreak = "", 0
+			err = db.Commit(ctx)
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	state := check(get("/api/state"), reflect.TypeFor[stateWire](), 200)
+	if fd := state["feeds"].(map[string]any)[fmt.Sprint(news.id)].(map[string]any); fd["ferr"] != "" || fd["fail_streak"] != 0.0 {
+		t.Errorf("a recovered feed: ferr %v, fail_streak %v; want both present at their zero values", fd["ferr"], fd["fail_streak"])
+	}
+	at := check(get("/api/list?lane=all&at=1&limit=3&i={i}"), reflect.TypeFor[listAtWire](), 200)
+	if c := at["at"].(map[string]any); c["t"] != "" {
+		t.Errorf("a titleless card: t = %v, want \"\"", c["t"])
+	}
+	check(get("/api/list?lane=f:99&at=1&i={i}"), reflect.TypeFor[listAtWire](), 200)
+	check(get("/api/list?lane=all&before=5&i={i}"), reflect.TypeFor[listPageWire](), 200)
+	check(get("/api/list?lane=all&after=5&i={i}"), reflect.TypeFor[listPageWire](), 200)
+	check(get("/api/list?lane=saved&i={i}"), reflect.TypeFor[setLaneWire](), 200)
+	check(get("/api/list?lane=search&q=apple&i={i}"), reflect.TypeFor[setLaneWire](), 200)
+	check(post("/api/read?i={i}", `{"ids":[0,1],"read":true}`), reflect.TypeFor[markWire](), 200)
+	check(post("/api/read/lane?i={i}", `{"lane":"w:apple","upto":11}`), reflect.TypeFor[markWire](), 200)
+	check(post("/api/saved?i={i}", `{"id":0,"saved":true}`), reflect.TypeFor[savedWire](), 200)
+	check(get("/api/list?lane=all&i={i}"), reflect.TypeFor[errorWire](), 400)
+	check(get("/api/list?lane=all&at=newest&i=wrong"), reflect.TypeFor[errorWire](), 412)
+	check(get("/api/article/13?i={i}"), reflect.TypeFor[errorWire](), 404)
+	check(get("/api/article/12?i={i}"), reflect.TypeFor[errorWire](), 410)
+	check(post("/api/saved?i={i}", `{"id":99,"saved":true}`), reflect.TypeFor[errorWire](), 404)
+}
+
+// The leak-shrinker survives the private API (spec §4.1): GET /api/state
+// carries no rule spec, recipe, pipe, ingest, secret scope, dedup setting or
+// fetch validator, under any key or as any value.
+func TestStateCarriesNoConfig(t *testing.T) {
+	db, _, _ := setupTestDB(t)
+	mustOK := func(rec *httptest.ResponseRecorder) {
+		t.Helper()
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%d (%s)", rec.Code, rec.Body)
+		}
+	}
+	mustOK(doReq(t, newMux(), "PUT", "/api/recipes/zzrecipe", `{"ingest":"echo zzrecipeingest","pipe":["#sanitize"],"secrets":["zzrecipescope"]}`))
+	mustOK(doReq(t, newMux(), "PUT", "/api/dedup", `{"days":17}`))
+	seedFeed(t, db, &Feed{
+		Title: "F", URL: "https://f.example/feed", Recipe: "zzrecipe", Ingest: "echo zzingest",
+		Pipe: []string{"#sanitize", "zzpipe-command"}, Secrets: []string{"zzscope"}, DedupDays: 7, DedupTitle: true,
+		ETag: `"zzetag"`, LastModified: "zzlastmodified", BoundaryGUIDs: []uint32{1, 2},
+	})
+	if err := withDB(true, func(ctx context.Context, db *DB) error {
+		return setWatchRule(ctx, db, "r", "title=/zzpattern/")
+	}); err != nil {
+		t.Fatal(err)
+	}
+	body := doReq(t, newMux(), "GET", "/api/state", "").Body.String()
+	if strings.Contains(body, "zz") {
+		t.Errorf("state carries operator config:\n%s", body)
+	}
+	var v map[string]any
+	if err := json.Unmarshal([]byte(body), &v); err != nil {
+		t.Fatal(err)
+	}
+	var keys []string
+	var walk func(any)
+	walk = func(x any) {
+		switch x := x.(type) {
+		case map[string]any:
+			for k, e := range x {
+				keys = append(keys, k)
+				walk(e)
+			}
+		case []any:
+			for _, e := range x {
+				walk(e)
+			}
+		}
+	}
+	walk(v)
+	for _, k := range keys {
+		if slices.Contains([]string{"recipe", "recipes", "pipe", "ingest", "secrets", "dd", "dt", "etag", "last_modified", "bg", "spec", "match"}, k) {
+			t.Errorf("state carries the config key %q", k)
+		}
+	}
+}
+
+// ---- The srr fix's guard and attack corpus, extended to the reader routes.
+// Each test below sends the request shapes of its namesake in
+// cmd_serve_test.go, which stays as it is (3b-d).
+
+// TestServeHostGuardFetchDestination's rows for the reader: markup's
+// destinations are refused on every reader route — including a form-shaped
+// POST /api/read — while fetch() (empty) and a client without fetch metadata
+// pass; /assets/* is loaded as markup and passes every destination.
+func TestReaderHostGuardFetchDestination(t *testing.T) {
+	seedReaderFixture(t)
+	key := putAssetFile(t, "assets/ab/0123456789abcdef.png", []byte("png"))
+	for _, tc := range []struct {
+		method, target, dest string
+		want                 int
+	}{
+		{"GET", "/api/state", "image", 403},
+		{"GET", "/api/state", "script", 403},
+		{"GET", "/api/state", "document", 403},
+		{"GET", "/api/state", "iframe", 403},
+		{"GET", "/api/list?lane=all&at=newest&i={i}", "image", 403},
+		{"GET", "/api/list?lane=all&at=newest&i={i}", "script", 403},
+		{"GET", "/api/list?lane=all&at=newest&i={i}", "document", 403},
+		{"GET", "/api/list?lane=all&at=newest&i={i}", "iframe", 403},
+		{"GET", "/api/article/0?i={i}", "image", 403},
+		{"GET", "/api/article/0?i={i}", "script", 403},
+		{"GET", "/api/article/0?i={i}", "document", 403},
+		{"GET", "/api/article/0?i={i}", "iframe", 403},
+		{"POST", "/api/read?i={i}", "document", 403}, // a form post
+		{"POST", "/api/read?i={i}", "iframe", 403},   // a form posted into a frame
+		{"POST", "/api/saved?i={i}", "document", 403},
+		{"POST", "/api/read/lane?i={i}", "document", 403},
+
+		{"GET", "/api/state", "empty", 200},
+		{"GET", "/api/state", "", 200},
+		{"GET", "/api/list?lane=all&at=newest&i={i}", "empty", 200},
+		{"GET", "/api/list?lane=all&at=newest&i={i}", "", 200},
+		{"GET", "/api/article/0?i={i}", "empty", 200},
+		{"GET", "/api/article/0?i={i}", "", 200},
+
+		{"GET", "/" + key, "image", 200},
+		{"GET", "/" + key, "video", 200},
+		{"GET", "/" + key, "audio", 200},
+		{"GET", "/" + key, "document", 200},
+		{"GET", "/" + key, "script", 200},
+	} {
+		req := httptest.NewRequest(tc.method, strings.ReplaceAll(tc.target, "{i}", storeInstance(t)), nil)
+		req.Host = "localhost:8088"
+		req.Header.Set("Sec-Fetch-Site", "same-origin")
+		if tc.method != http.MethodGet && tc.method != http.MethodHead {
+			req.Header.Set("Origin", "https://drr.example.com")
+		}
+		if tc.dest != "" {
+			req.Header.Set("Sec-Fetch-Dest", tc.dest)
+		}
+		rec := httptest.NewRecorder()
+		newMuxFS(testShell).ServeHTTP(rec, req)
+		if rec.Code != tc.want {
+			t.Errorf("%s %s with Sec-Fetch-Dest %q = %d, want %d (%s)", tc.method, tc.target, tc.dest, rec.Code, tc.want, rec.Body)
+		}
+	}
+}
+
+// TestServeHostGuardFetchMode's rows for the reader: an <a ping> to a mark
+// route and a <link rel=prefetch> of an article are destination "empty" in
+// mode "no-cors", and refused; the reader's keepalive fetch() runs in "cors"
+// and passes.
+func TestReaderHostGuardFetchMode(t *testing.T) {
+	seedReaderFixture(t)
+	rgen := readerSettings(t).RGen
+	for _, tc := range []struct {
+		name, method, target, mode, contentType, body string
+		want                                          int
+	}{
+		{"a ping at /api/read", "POST", "/api/read?i={i}", "no-cors", "text/ping", "PING", 403},
+		{"a ping at /api/saved", "POST", "/api/saved?i={i}", "no-cors", "text/ping", "PING", 403},
+		{"a ping at /api/read/lane", "POST", "/api/read/lane?i={i}", "no-cors", "text/ping", "PING", 403},
+		{"a prefetch of an article", "GET", "/api/article/0?i={i}", "no-cors", "", "", 403},
+		{"a prefetch of a list", "GET", "/api/list?lane=all&at=newest&i={i}", "no-cors", "", "", 403},
+	} {
+		req := httptest.NewRequest(tc.method, strings.ReplaceAll(tc.target, "{i}", storeInstance(t)), strings.NewReader(tc.body))
+		req.Host = "localhost:8088"
+		req.Header.Set("Sec-Fetch-Site", "same-origin")
+		req.Header.Set("Sec-Fetch-Dest", "empty")
+		req.Header.Set("Sec-Fetch-Mode", tc.mode)
+		if tc.method == http.MethodPost {
+			req.Header.Set("Origin", "https://drr.example.com")
+		}
+		if tc.contentType != "" {
+			req.Header.Set("Content-Type", tc.contentType)
+		}
+		rec := httptest.NewRecorder()
+		newMux().ServeHTTP(rec, req)
+		if rec.Code != tc.want {
+			t.Errorf("%s = %d, want %d (%s)", tc.name, rec.Code, tc.want, rec.Body)
+		}
+	}
+	if readerSettings(t).RGen != rgen {
+		t.Error("a refused ping wrote")
+	}
+	req := httptest.NewRequest("POST", withI(t, "/api/read"), strings.NewReader(`{"ids":[0],"read":true}`))
+	req.Host = "localhost:8088"
+	req.Header.Set("Sec-Fetch-Site", "same-origin")
+	req.Header.Set("Sec-Fetch-Dest", "empty")
+	req.Header.Set("Sec-Fetch-Mode", "cors")
+	req.Header.Set("Origin", "https://drr.example.com")
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	newMux().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Errorf("the reader's keepalive fetch() = %d, want 200 (%s)", rec.Code, rec.Body)
+	}
+}
+
+// An <img src="/api/read?ids=0&read=true&i=…"> cannot mark: its destination
+// is refused (403), and the same GET without fetch metadata has no route
+// (405). Either way nothing is written.
+func TestServeImageCannotMark(t *testing.T) {
+	seedReaderFixture(t)
+	rgen := readerSettings(t).RGen
+	for _, dest := range []string{"image", ""} {
+		req := httptest.NewRequest("GET", withI(t, "/api/read?ids=0&read=true"), nil)
+		req.Host = "localhost:8088"
+		req.Header.Set("Sec-Fetch-Site", "same-origin")
+		if dest != "" {
+			req.Header.Set("Sec-Fetch-Dest", dest)
+		}
+		rec := httptest.NewRecorder()
+		newMux().ServeHTTP(rec, req)
+		want := http.StatusForbidden
+		if dest == "" {
+			want = http.StatusMethodNotAllowed
+		}
+		if rec.Code != want {
+			t.Errorf("GET /api/read (dest %q) = %d, want %d", dest, rec.Code, want)
+		}
+	}
+	if readerSettings(t).RGen != rgen {
+		t.Error("a GET marked")
+	}
+}
+
+// readerPosts are the three reader write routes and a valid body each.
+var readerPosts = []struct{ path, body string }{
+	{"/api/read", `{"ids":[0],"read":true}`},
+	{"/api/read/lane", `{"lane":"all","upto":3}`},
+	{"/api/saved", `{"id":0,"saved":true}`},
+}
+
+// TestServeJSONBodyRequiresJSONContentType's rows for the reader: with a
+// valid i, anything but application/json is 415 and nothing is written.
+func TestReaderJSONBodyRequiresJSONContentType(t *testing.T) {
+	seedReaderFixture(t)
+	rgen := readerSettings(t).RGen
+	for _, rt := range readerPosts {
+		for _, ct := range []string{
+			"",
+			"text/plain",
+			"text/plain;charset=UTF-8",
+			"application/x-www-form-urlencoded",
+			"multipart/form-data; boundary=x",
+			"application/jsonx",
+			"application/json, text/plain",
+		} {
+			rec := doRawReq(t, newMux(), "POST", withI(t, rt.path), ct, rt.body)
+			if rec.Code != http.StatusUnsupportedMediaType {
+				t.Errorf("POST %s with Content-Type %q = %d, want 415 (%s)", rt.path, ct, rec.Code, rec.Body)
+			}
+		}
+	}
+	if readerSettings(t).RGen != rgen {
+		t.Error("a non-JSON body wrote")
+	}
+}
+
+// TestServeJSONBodyRejectsTrailingData's rows for the reader: one JSON value
+// and nothing after it, else 400 from the decode and nothing written.
+func TestReaderJSONBodyRejectsTrailingData(t *testing.T) {
+	seedReaderFixture(t)
+	rgen := readerSettings(t).RGen
+	for _, rt := range readerPosts {
+		for _, tail := range []string{"\n" + rt.body, " trailing-garbage", "}", "]"} {
+			rec := readerReq(t, newMux(), "POST", rt.path, rt.body+tail)
+			if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "decode request body") {
+				t.Errorf("POST %s with %q after the value = %d (%s), want 400 from the decode", rt.path, tail, rec.Code, rec.Body)
+			}
+		}
+	}
+	if readerSettings(t).RGen != rgen {
+		t.Error("a body with trailing data wrote")
+	}
+}
+
+// TestServeJSONBodyAllowsTrailingWhitespace's rows for the reader.
+func TestReaderJSONBodyAllowsTrailingWhitespace(t *testing.T) {
+	seedReaderFixture(t)
+	for _, rt := range readerPosts {
+		for _, tail := range []string{"\n", " \t\r\n"} {
+			if rec := readerReq(t, newMux(), "POST", rt.path, rt.body+tail); rec.Code != http.StatusOK {
+				t.Errorf("POST %s with %q after the value = %d, want 200 (%s)", rt.path, tail, rec.Code, rec.Body)
+			}
+		}
+	}
+}
+
+// TestServeSecHeaders' rows for the reader: the API set on every reader
+// answer and on every guard 403 — /assets/'s included — while a served
+// asset carries the asset set instead.
+func TestReaderSecHeaders(t *testing.T) {
+	seedReaderFixture(t)
+	key := putAssetFile(t, "assets/ab/0123456789abcdef.png", []byte("png"))
+	api := map[string]string{"Content-Security-Policy": webUICSP, "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer", "X-Frame-Options": "DENY"}
+	expect := func(name string, rec *httptest.ResponseRecorder, want map[string]string) {
+		t.Helper()
+		for k, v := range want {
+			if got := rec.Result().Header.Get(k); got != v {
+				t.Errorf("%s (%d): %s = %q, want %q", name, rec.Code, k, got, v)
+			}
+		}
+	}
+	h := newMuxFS(testShell)
+	expect("GET /api/state", doReq(t, h, "GET", "/api/state", ""), api)
+	expect("GET /api/list", readerReq(t, h, "GET", "/api/list?lane=all&at=newest", ""), api)
+	expect("GET /api/article/0", readerReq(t, h, "GET", "/api/article/0", ""), api)
+	expect("GET /api/article/13 (404)", readerReq(t, h, "GET", "/api/article/13", ""), api)
+	expect("POST /api/read", readerReq(t, h, "POST", "/api/read", `{"ids":[0],"read":true}`), api)
+	expect("GET /"+key, doReq(t, h, "GET", "/"+key, ""), map[string]string{"Content-Security-Policy": "sandbox", "X-Content-Type-Options": "nosniff", "X-Frame-Options": "", "Referrer-Policy": ""})
+	for _, target := range []string{"/api/state", "/" + key} {
+		req := httptest.NewRequest("GET", target, nil)
+		req.Host = "evil.example.com"
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusForbidden {
+			t.Errorf("non-loopback Host %s = %d, want 403", target, rec.Code)
+		}
+		expect("non-loopback Host "+target+" (403)", rec, api)
+	}
+}
+
+// TestServeNoCORSHeaders' rows for the reader.
+func TestReaderNoCORSHeaders(t *testing.T) {
+	seedReaderFixture(t)
+	key := putAssetFile(t, "assets/ab/0123456789abcdef.png", []byte("png"))
+	h := newMuxFS(testShell)
+	for _, target := range []string{"/api/state", withI(t, "/api/list?lane=all&at=newest"), "/" + key} {
+		rec := doReq(t, h, "GET", target, "")
+		for k := range rec.Result().Header {
+			if strings.HasPrefix(k, "Access-Control-") {
+				t.Errorf("GET %s emitted %s", target, k)
+			}
+		}
+	}
+}
+
+// TestServeHostGuardRejectsNonLoopback's and …CrossOrigin's rows for the
+// reader: /api/state and /assets/<key>.
+func TestReaderHostGuardRejectsNonLoopbackAndCrossOrigin(t *testing.T) {
+	seedReaderFixture(t)
+	key := putAssetFile(t, "assets/ab/0123456789abcdef.png", []byte("png"))
+	for _, target := range []string{"/api/state", "/" + key} {
+		for name, set := range map[string]func(*http.Request){
+			"non-loopback Host": func(r *http.Request) { r.Host = "evil.example.com" },
+			"cross-origin":      func(r *http.Request) { r.Host = "localhost"; r.Header.Set("Origin", "http://evil.example.com") },
+		} {
+			req := httptest.NewRequest("GET", target, nil)
+			set(req)
+			rec := httptest.NewRecorder()
+			newMux().ServeHTTP(rec, req)
+			if rec.Code != http.StatusForbidden {
+				t.Errorf("%s GET %s = %d, want 403", name, target, rec.Code)
+			}
+		}
+	}
+}
+
+// proxiedReq is a production reader request: through the reverse proxy, with
+// the rewritten loopback Host, the browser's non-loopback Origin (D40) and
+// Sec-Fetch-Site; keepalive adds the outbox pagehide flush's fetch metadata.
+func proxiedReq(t *testing.T, host, site, method, target, body string, keepalive bool) *httptest.ResponseRecorder {
+	t.Helper()
+	var rd io.Reader
+	if body != "" {
+		rd = strings.NewReader(body)
+	}
+	req := httptest.NewRequest(method, withI(t, target), rd)
+	req.Host = host
+	req.Header.Set("Origin", "https://drr.example.com")
+	if site != "" {
+		req.Header.Set("Sec-Fetch-Site", site)
+	}
+	if body != "" {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	if keepalive {
+		req.Header.Set("Sec-Fetch-Mode", "cors")
+		req.Header.Set("Sec-Fetch-Dest", "empty")
+	}
+	rec := httptest.NewRecorder()
+	newMux().ServeHTTP(rec, req)
+	return rec
+}
+
+// TestServeHostGuardProxiedOrigin's rows for the reader: every reader write
+// arrives through the proxy with a loopback Host and the browser's
+// non-loopback Origin, and passes only when Sec-Fetch-Site says same-origin —
+// in the plain shape and in the outbox's keepalive shape — as do the reads.
+// Step 5's browser suite runs without the proxy, so nothing else covers it.
+func TestReaderProxiedOrigin(t *testing.T) {
+	seedReaderFixture(t)
+	reqs := append([]struct{ path, body string }{{"/api/list?lane=all&at=newest", ""}, {"/api/article/0", ""}}, readerPosts...)
+	for _, r := range reqs {
+		method := "GET"
+		if r.body != "" {
+			method = "POST"
+		}
+		for _, keepalive := range []bool{false, true} {
+			for site, want := range map[string]int{"same-origin": 200, "cross-site": 403, "same-site": 403, "": 403} {
+				if rec := proxiedReq(t, "localhost:8088", site, method, r.path, r.body, keepalive); rec.Code != want {
+					t.Errorf("%s %s (keepalive %v) with Sec-Fetch-Site %q = %d, want %d (%s)", method, r.path, keepalive, site, rec.Code, want, rec.Body)
+				}
+			}
+		}
+	}
+}
+
+// TestServeHostGuardRebindingDespiteSameOrigin's rows for the reader: a
+// DNS-rebinding page is same-origin to the browser, but its Host is not
+// loopback, so every reader write and read is refused whatever its fetch
+// metadata, and nothing is written.
+func TestReaderRebindingDespiteSameOrigin(t *testing.T) {
+	seedReaderFixture(t)
+	rgen := readerSettings(t).RGen
+	reqs := append([]struct{ path, body string }{{"/api/list?lane=all&at=newest", ""}, {"/api/article/0", ""}}, readerPosts...)
+	for _, r := range reqs {
+		method := "GET"
+		if r.body != "" {
+			method = "POST"
+		}
+		for _, keepalive := range []bool{false, true} {
+			if rec := proxiedReq(t, "evil.example.com:8088", "same-origin", method, r.path, r.body, keepalive); rec.Code != http.StatusForbidden {
+				t.Errorf("rebound %s %s (keepalive %v) = %d, want 403", method, r.path, keepalive, rec.Code)
+			}
+		}
+	}
+	if readerSettings(t).RGen != rgen {
+		t.Error("a rebound request wrote")
+	}
+}

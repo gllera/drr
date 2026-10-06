@@ -6,11 +6,10 @@ import (
 	"testing"
 )
 
-// D19: gen-ts emits only what Go still owns — the article member's wire shape.
-// srr's static contract (the format constants, the pack-name grammar, the
-// manifest types, the binary layouts and their Go twin) is frozen in
-// frontend/src/js/format.legacy.ts and no longer generated.
-func TestGenerateTSEmitsOnlyTheArticleMember(t *testing.T) {
+// gen-ts emits what Go owns (D19): the article member, the read API's DTOs
+// (api_dto.go, step-3 design §5.2) and the API's bounds. srr's static
+// contract stays frozen in frontend/src/js/format.legacy.ts.
+func TestGenerateTSEmitsTheAPIContract(t *testing.T) {
 	ts, err := generateTS()
 	if err != nil {
 		t.Fatalf("generateTS: %v", err)
@@ -19,21 +18,81 @@ func TestGenerateTSEmitsOnlyTheArticleMember(t *testing.T) {
 	var exports []string
 	for line := range strings.SplitSeq(src, "\n") {
 		if strings.HasPrefix(line, "export ") {
-			exports = append(exports, line)
+			name, _, _ := strings.Cut(line, " = ")
+			exports = append(exports, strings.TrimSuffix(name, " {"))
 		}
 	}
-	if len(exports) != 1 || exports[0] != "export interface IArticleWire {" {
-		t.Fatalf("exports = %q, want only the IArticleWire interface", exports)
+	want := []string{
+		"export const API_VERSION", "export const MAX_PAGE_LIMIT", "export const NEWER_UNREAD_CAP",
+		"export const SAVED_CAP", "export const SEARCH_CAP", "export const SEARCH_MIN_RUNES",
+		"export const SEARCH_RANK_WINDOW",
+		"export interface IArticleWire", "export interface IStateFeedWire", "export interface IWatchStateWire",
+		"export interface IStateWire", "export interface ICardWire", "export interface IListAtWire",
+		"export interface IListPageWire", "export interface ISetLaneWire", "export interface IMarkWire",
+		"export interface ISavedWire", "export interface IErrorWire", "export interface IReadReq",
+		"export interface ILaneReadReq", "export interface ISavedReq",
 	}
-	for _, field := range []string{"   f: number // FeedID", "   a: number // FetchedAt", "   c: string // Content", "   g?: string // Lang"} {
-		if !strings.Contains(src, field+"\n") {
-			t.Errorf("IArticleWire lacks %q:\n%s", field, src)
+	if !reflect.DeepEqual(exports, want) {
+		t.Fatalf("exports =\n%q\nwant\n%q", exports, want)
+	}
+	for _, line := range []string{
+		// The article member keeps its omitempty keys.
+		"   f: number // FeedID", "   c: string // Content", "   g?: string // Lang",
+		// D56: every feed and card field is always present, so none is optional.
+		"   ferr: string // FetchError", "   fail_streak: number // FailStreak", "   t: string // Title",
+		// ts:"nonnull": no `| null` on what the server never sends as null.
+		"   feeds: Record<number, IStateFeedWire> // Feeds", "   saved: number[] // Saved",
+		"   cards: ICardWire[] // Cards", "   changed: number[] // Changed",
+		"   unread: Record<number, number> // Unread", "   ids: number[] // IDs", "   upto: number // Upto",
+		// at= always carries at, an object or null; after= alone carries newer_unread.
+		"   at: ICardWire | null // At", "   newer_unread: number // NewerUnread", "   newer_unread?: number // NewerUnread",
+		"export const API_VERSION = 1 // ", "export const SEARCH_CAP = 500 // ", "export const SEARCH_MIN_RUNES = 3 // ",
+	} {
+		if !strings.Contains(src, "\n"+line) {
+			t.Errorf("the generated contract lacks the line %q", line)
 		}
+	}
+	if strings.Contains(src, "| null // Cards") || strings.Contains(src, "?: string // FetchError") {
+		t.Error("a nonnull slice or an always-present feed field is emitted as nullable or optional")
 	}
 	if !strings.Contains(src, "format.legacy.ts") {
 		t.Error("the generated header does not point at the frozen format.legacy.ts")
 	}
 	if _, ok := reflect.TypeFor[GenTSCmd]().FieldByName("OutGo"); ok {
 		t.Error("gen-ts still has the Go layout output (--out-go)")
+	}
+}
+
+// ts:"nonnull" is only for a map, slice or pointer: on a field that can never
+// be null it is a mistake, and so is a misspelt ts tag.
+func TestGenTSNonnullRejectsNonNilable(t *testing.T) {
+	for _, c := range []struct {
+		typ  reflect.Type
+		want string
+	}{
+		{reflect.TypeFor[struct {
+			N int `json:"n" ts:"nonnull"`
+		}](), `ts:"nonnull" on int, which is never null`},
+		{reflect.TypeFor[struct {
+			S []int `json:"s" ts:"nonull"`
+		}](), `unknown ts tag "nonull"`},
+	} {
+		var b strings.Builder
+		err := emitFields(&b, c.typ, c.typ, map[reflect.Type]string{})
+		if err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("emitFields(%s) = %v, want an error containing %q", c.typ, err, c.want)
+		}
+	}
+	var b strings.Builder
+	ok := reflect.TypeFor[struct {
+		M map[string]int `json:"m" ts:"nonnull"`
+		P *int           `json:"p" ts:"nonnull"`
+		Q *int           `json:"q"`
+	}]()
+	if err := emitFields(&b, ok, ok, map[reflect.Type]string{}); err != nil {
+		t.Fatal(err)
+	}
+	if want := "   m: Record<string, number> // M\n   p: number // P\n   q: number | null // Q\n"; b.String() != want {
+		t.Errorf("emitFields = %q, want %q", b.String(), want)
 	}
 }
