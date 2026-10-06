@@ -1,7 +1,7 @@
 // @vitest-environment node
 // No DOM: this suite is pure logic, so it skips jsdom construction (~0.7s/file).
 import { describe, it, expect } from "vitest"
-import { makeLRU, cachedPromise, lazySlot } from "./cache"
+import { makeLRU, cachedPromise } from "./cache"
 
 const tick = () => new Promise((r) => setTimeout(r))
 
@@ -187,33 +187,5 @@ describe("cachedPromise", () => {
       await p1.catch(() => {})
       await tick()
       expect(lru.peek(5)).toBe(replacement) // p1's stale catch must not drop it
-   })
-})
-
-describe("lazySlot", () => {
-   it("memoizes a single promise across calls (make runs once)", async () => {
-      let calls = 0
-      const load = lazySlot(() => {
-         calls++
-         return Promise.resolve("x")
-      })
-      const a = load()
-      expect(load()).toBe(a)
-      expect(calls).toBe(1)
-      await a
-      expect(load()).toBe(a) // resolved slot keeps serving
-      expect(calls).toBe(1)
-   })
-
-   it("retries after a rejection (the failed slot is dropped)", async () => {
-      let calls = 0
-      const load = lazySlot(() => {
-         calls++
-         return calls === 1 ? Promise.reject(new Error("e")) : Promise.resolve("ok")
-      })
-      await expect(load()).rejects.toThrow("e")
-      await tick()
-      await expect(load()).resolves.toBe("ok")
-      expect(calls).toBe(2)
    })
 })

@@ -42,7 +42,6 @@ export const el = {
    popupRetry: q<HTMLButtonElement>(".srr-popup-retry"),
    popupClose: q(".srr-popup-close"),
    popup: q(".srr-popup"),
-   pinProgress: q(".srr-pin-progress"),
    snackbar: q(".srr-snackbar"),
    snackbarText: q(".srr-snackbar-text"),
    snackbarAction: q<HTMLButtonElement>(".srr-snackbar-action"),

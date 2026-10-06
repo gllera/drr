@@ -153,10 +153,8 @@ const nav = vi.hoisted(() => {
 })
 vi.mock("./nav", () => nav)
 
-// The read API's facade (./data, design §4.5) and the static layer the modules
-// not yet moved still import (./data-static, 5f.1's rename) are ONE mock: every
-// module this suite runs for real reads the same store whichever path it
-// imports.
+// The read API's facade (./data, design §4.5): every module this suite runs
+// for real reads the same mock store.
 const data = vi.hoisted(() => ({
    init: vi.fn(async () => {}),
    bootDone: vi.fn(),
@@ -164,21 +162,23 @@ const data = vi.hoisted(() => ({
    // state.ts's class, as the facade re-exports it: nav's isStaleLanding (the
    // mock above) tells a landing that named a replaced instance by it.
    InstanceChangedError: class InstanceChangedError extends Error {},
-   // The resident state's shape (State) beside the legacy fields the static
-   // layer's readers take: a real module that reads `db.saved` or `db.watch`
-   // off either path (saved.ts republishing on model.instance) finds them.
-   db: { total_art: 0, fetched_at: 0, last_id: -1, feeds: {}, saved: [], watch: {} } as unknown as IDB,
+   // The resident state's shape (State, writable here so a case can swap the
+   // feeds): a real module that reads `db.saved` or `db.watch` (saved.ts
+   // republishing on model.instance) finds them.
+   db: {
+      total_art: 0,
+      fetched_at: 0,
+      last_id: -1,
+      feeds: {},
+      saved: [],
+      watch: {},
+   } as unknown as { -readonly [K in keyof import("./data").State]: import("./data").State[K] },
    feedTitle: vi.fn(() => "Feed"),
    lastFetchedAt: vi.fn(() => 0),
-   hasArticles: vi.fn(() => false),
-   metaReady: vi.fn(() => true),
-   idxSummaryDegraded: vi.fn(() => false),
-   packNamesForFilter: vi.fn(async () => ["idx/L1.gz", "data/L1.gz"]),
    loadArticle: vi.fn(async () => ({ f: 1, a: 0, p: 0, c: "<p>x</p>" })),
    watchRules: vi.fn<() => Record<string, number>>(() => ({})),
 }))
 vi.mock("./data", () => data)
-vi.mock("./data-static", () => data)
 
 // The outbox runs for real (saved.ts reads it), but app.ts's init() of it is a
 // spy: the boot order is this suite's business, the queue outbox.test.ts's.
@@ -359,7 +359,6 @@ const SKELETON = `
             <p class="srr-player-empty"></p>
          </section>
       </div>
-      <div class="srr-pin-progress" hidden></div>
       <div class="srr-snackbar" hidden><span class="srr-snackbar-text"></span>
          <button class="srr-snackbar-action srr-hidden"></button></div>
    </main>`
@@ -771,7 +770,7 @@ describe("split view (body.srr-split)", () => {
       nav.isSearchFilter.mockReturnValue(false)
       nav.allUnread.mockReturnValue(0)
       nav.listAnchor.mockImplementation(async () => M?.cursor().chron ?? -1)
-      data.db.feeds = {} as unknown as IDB["feeds"]
+      data.db.feeds = {} as unknown as import("./data").State["feeds"]
    })
 
    it("keeps both panes visible when an article opens, without force-disabling prev/next", async () => {
@@ -1969,7 +1968,7 @@ describe("reader titleless feeds (Telegram-style: title duplicates the body)", (
    it("flags the reader titleless and points the masthead permalink at the article link", async () => {
       await boot()
       // Feed 7 is flagged nt (its titles duplicate the content lead).
-      data.db.feeds = { 7: { nt: true } } as unknown as IDB["feeds"]
+      data.db.feeds = { 7: { nt: true } } as unknown as import("./data").State["feeds"]
       nav.fromHash.mockResolvedValue(
          showFeed({ article: { f: 7, a: 0, p: 0, t: "Dup line", l: "http://example.com/p/7", c: "<p>Dup line</p>" } }),
       )
@@ -2004,7 +2003,7 @@ describe("reader titleless feeds (Telegram-style: title duplicates the body)", (
    it("moves focus into the visible content, not the hidden heading", async () => {
       // feed.nt hides the <h1>; focus must land on .srr-content instead.
       await boot()
-      data.db.feeds = { 7: { nt: true } } as unknown as IDB["feeds"]
+      data.db.feeds = { 7: { nt: true } } as unknown as import("./data").State["feeds"]
       nav.fromHash.mockResolvedValue(
          showFeed({ article: { f: 7, a: 0, p: 0, t: "Dup line", l: "http://example.com/p/7", c: "<p>Dup line</p>" } }),
       )
@@ -2658,7 +2657,7 @@ describe("reader dateline + permalink structure", () => {
 describe("reader desk (the article's tag, shown above the byline)", () => {
    it("fills the desk with the feed's tag", async () => {
       await boot()
-      data.db.feeds = { 3: { tag: "ofertas" } } as unknown as IDB["feeds"]
+      data.db.feeds = { 3: { tag: "ofertas" } } as unknown as import("./data").State["feeds"]
       nav.fromHash.mockResolvedValue(showFeed({ article: { f: 3, a: 0, p: 0, t: "Deal", l: "", c: "<p>x</p>" } }))
       hashTo("#3")
       await flush()
@@ -2668,7 +2667,7 @@ describe("reader desk (the article's tag, shown above the byline)", () => {
 
    it("leaves the desk empty (hidden) for an untagged feed", async () => {
       await boot()
-      data.db.feeds = { 1: {} } as unknown as IDB["feeds"]
+      data.db.feeds = { 1: {} } as unknown as import("./data").State["feeds"]
       nav.fromHash.mockResolvedValue(showFeed({ article: { f: 1, a: 0, p: 0, t: "Plain", l: "", c: "<p>x</p>" } }))
       hashTo("#4")
       await flush()

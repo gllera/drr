@@ -964,7 +964,7 @@ describe("renderStatus (the settings menu's footer)", () => {
    })
 
    it("always shows the build version, under drr's name, even before anything is fetched", async () => {
-      // SRR_VERSION is a build-time define; vitest.shared.ts pins it to "test".
+      // DRR_VERSION is a build-time define; vitest.shared.ts pins it to "test".
       data.lastFetchedAt.mockReturnValue(0)
       await render()
       expect(box.querySelector(".srr-status-version")!.textContent).toBe("drr test")
@@ -1178,7 +1178,7 @@ describe("scroll memory (RDR9)", () => {
 // RDR9 — the ★ Favorites lane above the tag groups, marked through a third
 // header row-mode (the same idiom the per-row ⓘ buttons were replaced by).
 describe("favorites lane (RDR9)", () => {
-   const FAV_KEY = "srr-favorites" // keys.ts favoritesKey(HOME_MID): drr's one store keeps the bare name
+   const FAV_KEY = "srr-favorites" // keys.ts FAVORITES_KEY: the home store's spelling (RDR-17)
    const twoFeeds = () =>
       data.groupFeedsByTag.mockReturnValue({
          tagged: new Map([["news", [feed({ id: 1, title: "A", tag: "news" })]]]),

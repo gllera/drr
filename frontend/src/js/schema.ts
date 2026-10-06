@@ -1,12 +1,12 @@
 // schema.ts — the device localStorage SHAPE version gate (finding ENG6).
 //
 // Everything else this reader persists is versioned only by the tolerance of its
-// readers. profile.ts's export blob carries `v:2` because it travels BETWEEN
+// readers. profile.ts's backup carries `v:3` because it travels BETWEEN
 // devices, but the localStorage keys themselves carry no version at all, so
 // every shape change so far has been absorbed implicitly: parsers that shrug at
-// anything unexpected (profile.ts's v1/v2 interop, every `try { JSON.parse } catch
-// { return {} }`) plus nav.pruneSeen's sweeps of keys that stopped meaning
-// anything. That has worked because no change has ever been BREAKING. This
+// anything unexpected (importPrefs taking srr's v1/v2 files, every
+// `try { JSON.parse } catch { return {} }`). That has worked because no change
+// has ever been BREAKING. This
 // module is the hook for the first one that is: one global `srr-schema` key,
 // read once at boot, and a migration ladder with an obvious place to put it.
 //
@@ -18,7 +18,7 @@
 //
 // Side-effect-free at import (the gate runs only when ensureSchema() is called),
 // and it imports keys.ts alone — the same rule profile.ts and urlish.ts follow,
-// so it unit-tests without a pack server.
+// so it unit-tests without a server.
 
 import { SCHEMA_KEY } from "./keys"
 

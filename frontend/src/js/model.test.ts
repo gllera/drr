@@ -14,16 +14,11 @@ const OWNERS: Record<string, string> = {
    landed: "nav.ts",
    laneTokens: "nav.ts",
    unreadOnly: "nav.ts",
-   frontierEpoch: "nav.ts",
-   activeMid: "data-static.ts",
-   mountsRev: "data-static.ts",
-   seen: "seen.ts",
    saved: "saved.ts",
    savedToggle: "saved.ts",
    snapshot: "refresh.ts",
    storeGrown: "refresh.ts",
    refreshError: "refresh.ts",
-   syncStatus: "sync.ts",
    rendering: "app.ts",
    focus: "app.ts",
    split: "split.ts",
@@ -31,7 +26,6 @@ const OWNERS: Record<string, string> = {
    paneHidden: "pane.ts",
    readerPainted: "reader.ts",
    profileRev: "profile.ts",
-   profileMountsRev: "profile.ts",
    // The read API's client core (step-5 design §8.4), all added in 5a.1.
    instance: "state.ts",
    stateRev: "state.ts",
@@ -66,15 +60,10 @@ describe("model", () => {
       expect(model.cursor()).toEqual({ chron: -1, feedId: -1 })
       expect(model.laneTokens()).toEqual([])
       expect(model.unreadOnly()).toBe(false)
-      expect(model.activeMid()).toBe("0")
-      expect(model.seen()).toEqual({})
       expect(model.saved()).toEqual([])
-      expect(model.syncStatus()).toEqual({ on: false, okAt: 0, error: "" })
       expect(model.refreshError()).toBe("")
       expect(model.focus()).toBe("list")
-      for (const n of [model.frontierEpoch, model.landed, model.snapshot, model.storeGrown, model.mountsRev])
-         expect(n()).toBe(0)
-      for (const n of [model.profileRev, model.profileMountsRev]) expect(n()).toBe(0)
+      for (const n of [model.landed, model.snapshot, model.storeGrown, model.profileRev]) expect(n()).toBe(0)
       for (const b of [model.rendering, model.split, model.paneHidden, model.readerPainted]) expect(b()).toBe(false)
       expect(model.printSplit()).toBe(null)
       expect(model.instance()).toBe("")
@@ -82,30 +71,21 @@ describe("model", () => {
       expect(model.sessionExpired()).toBe(false)
    })
 
-   it("cursor, laneTokens, syncStatus, seen and saved ignore structurally equal writes", () => {
+   it("cursor, laneTokens and saved ignore structurally equal writes", () => {
       const runs = vi.fn()
-      const stop = effect(
-         () => void runs(model.cursor(), model.laneTokens(), model.syncStatus(), model.seen(), model.saved()),
-      )
+      const stop = effect(() => void runs(model.cursor(), model.laneTokens(), model.saved()))
       model.cursor.set({ chron: -1, feedId: -1 })
       model.laneTokens.set([])
-      model.syncStatus.set({ on: false, okAt: 0, error: "" })
-      model.seen.set({}) // a fresh object, content-equal to the default
       model.saved.set([]) // a fresh array, content-equal to the default
       expect(runs).toHaveBeenCalledTimes(1)
-      model.laneTokens.set(["news"])
+      model.laneTokens.set(["news"]) // a genuine change still gets through
       expect(runs).toHaveBeenCalledTimes(2)
-      model.seen.set({ "feed:1": 9 }) // a genuine change still gets through
-      expect(runs).toHaveBeenCalledTimes(3)
-      model.seen.set({ "feed:1": 9 }) // a fresh object, same content as just written
-      expect(runs).toHaveBeenCalledTimes(3)
       model.saved.set([1, 2])
-      expect(runs).toHaveBeenCalledTimes(4)
-      model.saved.set([1, 2])
-      expect(runs).toHaveBeenCalledTimes(4)
+      expect(runs).toHaveBeenCalledTimes(3)
+      model.saved.set([1, 2]) // a fresh array, same content as just written
+      expect(runs).toHaveBeenCalledTimes(3)
       stop()
       model.laneTokens.set([])
-      model.seen.set({})
       model.saved.set([])
    })
 

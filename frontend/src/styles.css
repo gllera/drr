@@ -439,30 +439,9 @@ video {
    }
 }
 
-/* Offline-pin progress — a dedicated NON-live node (NOT aria-live), so per-pack
-   ticks don't flood screen readers and a concurrent refreshStatus (which only
-   writes .srr-status) can't clobber it. Same fixed-above-toolbar placement as the
-   status banner, stacked just above it so the two never overlap. Hidden by default
-   via the [hidden] attribute. */
-.srr-pin-progress {
-   position: fixed;
-   left: 0;
-   right: 0;
-   bottom: 5.5rem;
-   max-width: var(--column-w);
-   margin: 0 auto;
-   z-index: var(--z-searchbar);
-   font-size: 0.75rem;
-   color: var(--muted);
-   text-align: center;
-   padding: 0.35rem 0.5rem;
-   background: var(--bg);
-}
-
 /* Transient snackbar — a report with at most one answer (Undo a frontier jump,
-   reload after a worker update). Sits in the same fixed-above-the-toolbar lane
-   as .srr-pin-progress, one step higher so the two never overlap, and it is
-   NOT the modal .srr-popup: nothing here is worth taking focus or blocking the
+   reload after a worker update). Sits in the fixed-above-the-toolbar lane, and
+   it is NOT the modal .srr-popup: nothing here is worth taking focus or blocking the
    page for. Hidden via the [hidden] attribute. */
 .srr-snackbar {
    position: fixed;
@@ -767,15 +746,12 @@ body.srr-playing .srr-container {
 html:has(body.srr-playing) {
    scroll-padding-bottom: 7.5rem;
 }
-/* Part 2: the two transient lanes above the toolbar. Both are positioned by
-   arithmetic off the bottom chrome, so both step up by the bar's height while
-   it occupies that space — otherwise a pin's progress line or an UNDO snackbar
-   lands on top of the transport. */
+/* Part 2: the transient lane above the toolbar. The snackbar is positioned by
+   arithmetic off the bottom chrome, so it steps up by the bar's height while it
+   occupies that space — otherwise an UNDO snackbar lands on top of the
+   transport. */
 body.srr-playing .srr-snackbar {
    bottom: calc(4.6rem + 4rem);
-}
-body.srr-playing .srr-pin-progress {
-   bottom: calc(5.5rem + 4rem);
 }
 
 /* The media host. The live element lands in here with its `controls` stripped
@@ -1894,39 +1870,6 @@ body:not(.srr-view-list):not(.srr-split) .srr-toolbar {
    & a.srr-scope-chip + a.srr-scope-chip {
       border-left: 1px solid var(--faint);
    }
-   /* The mount switcher (docs/MULTI-STORE-SPEC.md §6.3) — the store axis above
-      tags/feeds. Only rendered when >1 store is mounted, so a single-store
-      picker is byte-identical. Each row is the store's label + an unread rollup
-      or a state chip; the active store wears the shared srr-active tint. */
-   & .srr-picker-mounts {
-      display: flex;
-      flex-direction: column;
-      gap: 0.15rem;
-      margin-bottom: 0.5rem;
-      padding-bottom: 0.5rem;
-      border-bottom: 1px solid var(--faint);
-   }
-   & a.srr-mount-row {
-      display: flex;
-      align-items: center;
-      font-weight: 600;
-   }
-   & a.srr-mount-row .srr-row-title {
-      flex: 0 1 auto;
-   }
-   & .srr-mount-chip {
-      flex-shrink: 0;
-      margin-left: 0.4rem;
-      font-family: var(--font-mono);
-      font-size: 0.7rem;
-      text-transform: uppercase;
-      letter-spacing: 0.05em;
-      color: var(--muted);
-   }
-   & .srr-mount-chip[data-kind="toonew"],
-   & .srr-mount-chip[data-kind="error"] {
-      color: var(--accent);
-   }
    /* Source-color chip on feed rows — the same per-feed color (data-src →
       --src) as the row's list rail and the reader spine, so a source is picked
       here by the color it wears everywhere else. */
@@ -2968,39 +2911,6 @@ body:not(.srr-split) .srr-pane-toggle {
 .srr-empty-em {
    font-weight: 650;
 }
-/* The not-started wire-head: the never-read feed's name set as the head of the
-   unplayed wire — the reader-masthead voice (mono, uppercase, source-tinted:
-   the same identity the real masthead shows once Next is tapped) between the
-   same dashed hairlines that cap the list at LATEST/OLDEST. It OPENS the
-   station, masthead-first like the article that replaces it; the state +
-   directive read under it. */
-.srr-empty-wirehead {
-   display: flex;
-   align-items: center;
-   gap: 0.7rem;
-   width: 100%;
-   max-width: 21rem;
-   margin-bottom: var(--space-2);
-}
-.srr-empty-wirehead::before,
-.srr-empty-wirehead::after {
-   content: "";
-   flex: 1;
-   border-top: 1px dashed var(--faint);
-}
-.srr-empty-name {
-   min-width: 0;
-   font-family: var(--font-mono);
-   font-size: var(--text-lg);
-   font-weight: 600;
-   letter-spacing: 0.07em;
-   text-transform: uppercase;
-   text-align: center;
-   color: var(--fg);
-}
-.srr-empty-name[data-src] {
-   color: var(--src);
-}
 .srr-empty-star {
    color: var(--accent);
 }
@@ -3351,16 +3261,10 @@ html:has(body.srr-view-list) {
    color: var(--fg);
 }
 
-/* Image-proxy + sync dialogs share one editor shape (URL input +
-   Disable/Cancel/Save row — dropdown.ts urlEditorBody). */
-.srr-imgproxy-card,
-.srr-sync-card {
+/* The image-proxy dialog's editor (URL input + Disable/Cancel/Save row —
+   dropdown.ts urlEditorBody). */
+.srr-imgproxy-card {
    width: min(26rem, 100%);
-}
-
-/* The Mounts dialog (§3, §6.3): a store list + an add-a-store input. */
-.srr-mounts-card {
-   width: min(30rem, 100%);
 }
 
 /* The keyboard-shortcuts card (RDR10, dropdown.ts showShortcutsDialog): a
@@ -3512,75 +3416,19 @@ html:has(body.srr-view-list) {
    justify-content: space-between;
    margin-top: 1.1rem;
 }
-
-.srr-mounts-list {
-   display: flex;
-   flex-direction: column;
-   gap: 0.5rem;
-   margin-bottom: 1rem;
-}
-.srr-mount-item {
-   border: 1px solid var(--border);
-   border-radius: var(--radius);
-   padding: 0.6rem 0.75rem;
-}
-.srr-mount-item-label {
-   font-weight: 600;
-   display: flex;
-   align-items: center;
-   gap: 0.4rem;
-}
-.srr-mount-item-url {
-   font-size: var(--text-sm);
-   color: var(--muted);
-   word-break: break-all;
-}
-.srr-mount-item-chip {
-   font-family: var(--font-mono);
-   font-size: 0.65rem;
-   text-transform: uppercase;
-   letter-spacing: 0.05em;
-   color: var(--accent);
-}
-.srr-mount-item-actions {
-   display: flex;
-   gap: 0.4rem;
-   margin-top: 0.5rem;
-}
-.srr-mount-add {
-   display: flex;
-   gap: 0.5rem;
-}
-.srr-mount-add .srr-mount-input {
-   flex: 1 1 auto;
-}
-.srr-mount-err {
-   margin-top: 0.4rem;
-   font-size: var(--text-sm);
-   color: var(--accent);
-   min-height: 1em;
-}
-.srr-mounts-actions {
-   display: flex;
-   justify-content: flex-end;
-   margin-top: 1rem;
-}
 .srr-imgproxy-desc,
-.srr-sync-desc,
 .srr-backup-desc {
    margin: 0 0 1rem;
    font-size: var(--text-sm);
    line-height: 1.5;
    color: var(--muted);
 }
-.srr-imgproxy-body,
-.srr-sync-body {
+.srr-imgproxy-body {
    display: flex;
    flex-direction: column;
    gap: 0.9rem;
 }
-.srr-imgproxy-input,
-.srr-sync-input {
+.srr-imgproxy-input {
    width: 100%;
    font: inherit;
    font-size: var(--text-sm);
@@ -3598,15 +3446,13 @@ html:has(body.srr-view-list) {
       background: color-mix(in srgb, var(--accent) 10%, transparent);
    }
 }
-.srr-imgproxy-actions,
-.srr-sync-actions {
+.srr-imgproxy-actions {
    display: flex;
    gap: 0.5rem;
    align-items: center;
 }
 /* Disable sits apart from Cancel/Save — pushed to the far left of the row. */
-.srr-imgproxy-clear,
-.srr-sync-clear {
+.srr-imgproxy-clear {
    margin-right: auto;
 }
 .srr-dialog-btn {
@@ -3676,13 +3522,6 @@ html:has(body.srr-view-list) {
    border: none;
    border-top: 1px solid var(--faint);
    margin: 0.25rem 0;
-}
-.srr-backup-prefs-row {
-   display: flex;
-   align-items: center;
-   gap: 0.5rem;
-   font-size: var(--text-sm);
-   color: var(--muted);
 }
 .srr-backup-import-error {
    font-size: var(--text-sm);
@@ -4089,7 +3928,7 @@ html:has(body.srr-view-list) {
 @media print {
    /* Every fixed-position piece of chrome, so a print carries the article and
       nothing else. A transient that happens to be up when Ctrl-P is pressed
-      (the snackbar's "Marked 43 read / UNDO", a pin's progress line) belongs
+      (the snackbar's "Marked as read / UNDO") belongs
       here as much as the toolbar does: it is on screen for seconds, and those
       are exactly the seconds someone hits print. Add new chrome here. */
    .srr-toolbar,
@@ -4099,7 +3938,6 @@ html:has(body.srr-view-list) {
    .srr-snackbar,
    .srr-new-pill,
    .srr-pull,
-   .srr-pin-progress,
    .srr-picker,
    .srr-ctxmenu,
    .srr-dialog {
@@ -4391,7 +4229,6 @@ body.srr-split {
       its own reader segment — moving its left edge would drag the pane segment
       off the pane it names. */
    & .srr-snackbar,
-   & .srr-pin-progress,
    & .srr-player-dock-lane {
       left: var(--split-pane-w);
    }
@@ -4403,7 +4240,6 @@ body.srr-split {
       which lands the bar on exactly .srr-container's box instead of letting it
       span pane→window-edge. */
    & .srr-snackbar,
-   & .srr-pin-progress,
    & .srr-player-dock-lane {
       max-width: min(var(--column-w), calc(100% - var(--split-pane-w) - 6rem));
    }

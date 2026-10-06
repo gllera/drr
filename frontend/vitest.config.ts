@@ -1,8 +1,8 @@
 import { defineConfig, configDefaults } from "vitest/config"
-import { cdnDefine } from "./vitest.shared"
+import { buildDefines } from "./vitest.shared"
 
 export default defineConfig({
-   define: cdnDefine,
+   define: buildDefines,
    test: {
       environment: "jsdom",
       // e2e specs (e2e/**/*.e2e.test.ts) match the default test glob; keep the

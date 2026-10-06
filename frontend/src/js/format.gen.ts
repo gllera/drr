@@ -2,8 +2,7 @@
 //
 // The Go declarations in backend/ are the single source of truth for the wire
 // shapes listed here. Regenerate with `make generate`; `make verify` fails when
-// this file is stale. The static engine's contract is frozen in
-// format.legacy.ts (D19).
+// this file is stale.
 //
 // Wire-type conventions: `?` = json omitempty (key absent at the Go zero
 // value); `| null` = a Go nil map/slice/pointer serialized while the key is

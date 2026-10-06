@@ -2,13 +2,13 @@
 // let a dead build pass `make verify` and ship.
 //
 // The build-time define transformer (parcel/transformer-define.js) must
-// substitute SRR_CDN_URL and process.env.NODE_ENV with string literals in the
-// emitted JS. Parcel 2.16.4 once silently dropped both (it tree-shook the
-// side-effect-only runtime entry and left process.env un-inlined), so the
-// deployed app threw "SRR_CDN_URL is not defined" / "process is not defined" on
-// boot and never rendered — while lint, format, unit tests and `parcel build`
-// all stayed green. This is the cheap, Chrome-free guard that closes that gap:
-// if either bare token survives into the entry bundle, the boot is dead.
+// substitute DRR_VERSION and process.env.NODE_ENV with string literals in the
+// emitted JS. Parcel 2.16.4 once silently dropped such defines (it tree-shook
+// the side-effect-only runtime entry and left process.env un-inlined), so the
+// deployed app threw "… is not defined" / "process is not defined" on boot and
+// never rendered — while lint, format, unit tests and `parcel build` all
+// stayed green. This is the cheap, Chrome-free guard that closes that gap: if
+// a bare token survives into the entry bundle, the boot is dead.
 //
 // We check only the bundle index.html actually loads (Parcel doesn't clean
 // dist/, so orphaned bundles from earlier builds accumulate and must be
@@ -39,8 +39,7 @@ if (refs.length === 0) {
 // Bare tokens that MUST have been replaced by literals at build time. Their
 // survival means the define transformer didn't run on that asset.
 const FORBIDDEN = [
-   ["SRR_CDN_URL", "CDN base global was not inlined — boot throws ReferenceError"],
-   ["SRR_VERSION", "version global was not inlined — the settings-menu footer throws ReferenceError"],
+   ["DRR_VERSION", "version global was not inlined — the settings-menu footer throws ReferenceError"],
    ["process.env.NODE_ENV", "NODE_ENV was not inlined — boot throws 'process is not defined'"],
 ]
 

@@ -8,7 +8,8 @@ import (
 
 // gen-ts emits what Go owns (D19): the article member, the read API's DTOs
 // (api_dto.go, step-3 design §5.2) and the API's bounds. srr's static
-// contract stays frozen in frontend/src/js/format.legacy.ts.
+// contract, frozen in format.legacy.ts until the static reader was deleted, is
+// not named any more.
 func TestGenerateTSEmitsTheAPIContract(t *testing.T) {
 	ts, err := generateTS()
 	if err != nil {
@@ -55,8 +56,8 @@ func TestGenerateTSEmitsTheAPIContract(t *testing.T) {
 	if strings.Contains(src, "| null // Cards") || strings.Contains(src, "?: string // FetchError") {
 		t.Error("a nonnull slice or an always-present feed field is emitted as nullable or optional")
 	}
-	if !strings.Contains(src, "format.legacy.ts") {
-		t.Error("the generated header does not point at the frozen format.legacy.ts")
+	if strings.Contains(src, "format.legacy") {
+		t.Error("the generated header still points at format.legacy.ts, which no longer exists")
 	}
 	if _, ok := reflect.TypeFor[GenTSCmd]().FieldByName("OutGo"); ok {
 		t.Error("gen-ts still has the Go layout output (--out-go)")

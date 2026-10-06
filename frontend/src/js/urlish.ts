@@ -1,9 +1,9 @@
 // Shared http(s)-URL validate/normalize helpers, side-effect-free (like
-// keys.ts — no imports): fmt.ts, profile.ts, and sync.ts all consume them, and
-// the latter two deliberately do not import fmt.ts (which pulls base.ts's
-// module-load `new URL(SRR_CDN_URL, …)` side effect and would break their
-// unit-testability), so this is the one home the three used to hand-sync copies
-// around.
+// keys.ts — no imports): fmt.ts and profile.ts both consume them, and
+// profile.ts deliberately does not import fmt.ts (which pulls base.ts's
+// module-load `new URL("/", window.location.href)` side effect and would break
+// its unit-testability), so this is the one home the copies used to be
+// hand-synced around.
 
 // Mirror the backend bluemonday allowlist (mailto, http, https) for defense-in-depth.
 // data:/vbscript:/javascript:/file: in href or src are XSS or info-leak vectors

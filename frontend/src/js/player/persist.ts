@@ -6,7 +6,7 @@
 import { PACK_BASE } from "../base"
 import * as data from "../data"
 import { routeContentUrl } from "../fmt"
-import { HOME_MID, playerStateKey } from "../keys"
+import { PLAYER_KEY } from "../keys"
 import { lsJson, lsSet } from "../storage"
 import { arrayEqual, diffed } from "../signals"
 import { active, cursor, entryKey, mediaKind, QUEUE_MAX, queue, RATES, ratePref, type QueueEntry } from "./state"
@@ -15,11 +15,10 @@ import { active, cursor, entryKey, mediaKind, QUEUE_MAX, queue, RATES, ratePref,
 // can render at boot with ZERO pack fetches, preserving the reader's O(1) boot.
 // A blob may be active-only (pre-playlist builds wrote just that), active+queue,
 // or queue-only (`{queue}` with no src field at all) — restore treats the two
-// halves independently. drr has one store and so one key — the home spelling,
-// `srr-player` (step 5j collapses keys.ts's builder into a constant) — and the
-// blob names the instance (`i`) its entries belong to, since an id is only
-// unique within one (RDR-30). Its entries drop `mid`: `i` is theirs.
-const PLAYER_KEY = playerStateKey(HOME_MID)
+// halves independently. drr has one store and so one key — keys.ts
+// PLAYER_KEY, the home spelling `srr-player` — and the blob names the instance
+// (`i`) its entries belong to, since an id is only unique within one (RDR-30).
+// Its entries drop `mid`: `i` is theirs.
 type SavedEntry = Omit<QueueEntry, "mid">
 interface Persisted extends SavedEntry {
    i: string

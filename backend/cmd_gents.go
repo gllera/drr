@@ -13,9 +13,9 @@ import (
 // GenTSCmd emits frontend/src/js/format.gen.ts from live Go declarations, so a
 // wire shape the frontend reads has exactly one source (D19): the article
 // member, the read API's DTOs (api_dto.go) and the API's bounds. The static
-// engine's constants, pack-name grammar, manifest types and binary layouts were
-// frozen into the hand-kept frontend/src/js/format.legacy.ts, which dies with
-// the static reader.
+// engine's constants, pack-name grammar, manifest types and binary layouts
+// lived in a hand-kept frontend/src/js/format.legacy.ts until the static reader
+// was deleted.
 //
 // Hidden dev tooling: run via `make generate`
 // (`DRR_CONFIG_INLINE='{}' go run . gen-ts`);
@@ -88,8 +88,7 @@ func generateTS() ([]byte, error) {
 //
 // The Go declarations in backend/ are the single source of truth for the wire
 // shapes listed here. Regenerate with ` + "`make generate`; `make verify` fails when" + `
-// this file is stale. The static engine's contract is frozen in
-// format.legacy.ts (D19).
+// this file is stale.
 //
 // Wire-type conventions: ` + "`?`" + ` = json omitempty (key absent at the Go zero
 // value); ` + "`| null`" + ` = a Go nil map/slice/pointer serialized while the key is

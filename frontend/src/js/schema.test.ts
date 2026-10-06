@@ -4,7 +4,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from "vitest"
 // normal static import is fine (the last test re-imports it dynamically to prove
 // that importing it writes nothing).
 import { ensureSchema, SCHEMA_VERSION, type Migration } from "./schema"
-import { SCHEMA_KEY, seenKey, HOME_MID } from "./keys"
+import { OUTBOX_KEY, SCHEMA_KEY } from "./keys"
 
 let warn: ReturnType<typeof vi.spyOn>
 
@@ -129,11 +129,11 @@ describe("ensureSchema — a stamp from a newer build", () => {
 
    it("does not touch any other stored key", () => {
       // The higher branch is the one where a wipe would be tempting; it must not
-      // cost a real person their read frontier.
+      // cost a real person their queued marks.
       localStorage.setItem(SCHEMA_KEY, "99")
-      localStorage.setItem(seenKey(HOME_MID), '{"feed:3":41}')
+      localStorage.setItem(OUTBOX_KEY, '{"v":1,"q":[]}')
       ensureSchema()
-      expect(localStorage.getItem(seenKey(HOME_MID))).toBe('{"feed:3":41}')
+      expect(localStorage.getItem(OUTBOX_KEY)).toBe('{"v":1,"q":[]}')
    })
 })
 
@@ -162,9 +162,9 @@ describe("ensureSchema — a corrupt stamp", () => {
 
    it("does not touch any other stored key", () => {
       localStorage.setItem(SCHEMA_KEY, "garbage")
-      localStorage.setItem(seenKey(HOME_MID), '{"feed:3":41}')
+      localStorage.setItem(OUTBOX_KEY, '{"v":1,"q":[]}')
       ensureSchema()
-      expect(localStorage.getItem(seenKey(HOME_MID))).toBe('{"feed:3":41}')
+      expect(localStorage.getItem(OUTBOX_KEY)).toBe('{"v":1,"q":[]}')
    })
 })
 

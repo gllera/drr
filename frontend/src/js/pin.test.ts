@@ -2,28 +2,25 @@ import { describe, it, expect, beforeEach } from "vitest"
 
 // pin.ts is a pure localStorage module — no module-level side effects
 // that require resetting, so a normal import is fine.
-import { pinFilter, unpinFilter, isPinned, listPins } from "./pin"
+import { PINS_KEY } from "./keys"
+import { pinFilter, unpinFilter, listPins } from "./pin"
 
 beforeEach(() => {
    localStorage.clear()
 })
 
 describe("pin registry", () => {
-   it("isPinned returns false when nothing is stored", () => {
-      expect(isPinned("all")).toBe(false)
-   })
-
-   it("pinFilter/isPinned round-trip", () => {
+   it("pinFilter/listPins round-trip", () => {
       pinFilter("all", ["meta/0.gz", "data/1.gz"])
-      expect(isPinned("all")).toBe(true)
+      expect(listPins().has("all")).toBe(true)
    })
 
    it("unpinFilter removes a specific key", () => {
       pinFilter("all", ["meta/0.gz"])
       pinFilter("feed:3", ["data/1.gz"])
       unpinFilter("all")
-      expect(isPinned("all")).toBe(false)
-      expect(isPinned("feed:3")).toBe(true)
+      expect(listPins().has("all")).toBe(false)
+      expect(listPins().has("feed:3")).toBe(true)
    })
 
    it("listPins returns all pinned entries", () => {
@@ -49,25 +46,25 @@ describe("pin registry", () => {
       expect(pins.get("all")!.names).toEqual(["data/1.gz", "data/2.gz"])
    })
 
-   it("the home registry lives under the bare srr-pins key", () => {
+   it("the registry lives under PINS_KEY, the one key whatever wrote it (no per-store argument)", () => {
       pinFilter("x", ["a"])
-      expect(localStorage.getItem("srr-pins")).not.toBeNull()
+      expect(JSON.parse(localStorage.getItem(PINS_KEY)!)).toEqual({ x: { names: ["a"], ts: expect.any(Number) } })
    })
 
    it("listPins is tolerant of junk JSON", () => {
-      localStorage.setItem("srr-pins", "NOT JSON {{{")
+      localStorage.setItem(PINS_KEY, "NOT JSON {{{")
       expect(listPins().size).toBe(0)
    })
 
    it("listPins is tolerant of non-object stored value", () => {
-      localStorage.setItem("srr-pins", "42")
+      localStorage.setItem(PINS_KEY, "42")
       expect(listPins().size).toBe(0)
    })
 
    it("listPins skips malformed entries", () => {
       // A partially malformed registry: only 'good' entry should survive
       const raw = JSON.stringify({ good: { names: ["meta/0.gz"], ts: 123 }, bad: "not-an-object" })
-      localStorage.setItem("srr-pins", raw)
+      localStorage.setItem(PINS_KEY, raw)
       const pins = listPins()
       expect(pins.size).toBe(1)
       expect(pins.has("good")).toBe(true)

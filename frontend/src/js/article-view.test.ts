@@ -36,12 +36,7 @@ describe("paintMasthead", () => {
    })
 
    it("fills source, title, desk and the source tint", () => {
-      paintMasthead(
-         refs,
-         { f: 7, a: 1, t: "Headline", l: "https://ex.com/a", c: "<p>x</p>" },
-         { tag: "world" } as IFeed,
-         base,
-      )
+      paintMasthead(refs, { f: 7, a: 1, t: "Headline", l: "https://ex.com/a", c: "<p>x</p>" }, { tag: "world" }, base)
       expect(refs.source.textContent).toBe("The Wire")
       expect(refs.title.textContent).toBe("Headline")
       expect(refs.desk.textContent).toBe("#world")
@@ -82,7 +77,7 @@ describe("paintMasthead", () => {
    })
 
    it("marks a titleless feed on the root", () => {
-      paintMasthead(refs, { f: 7, a: 1, c: "" }, { nt: true } as IFeed, base)
+      paintMasthead(refs, { f: 7, a: 1, c: "" }, { nt: true }, base)
       expect(refs.root.classList.contains("srr-reader-titleless")).toBe(true)
    })
 })

@@ -21,7 +21,7 @@ import { VERSION } from "./base"
 import * as data from "./data"
 import { divEl, openModal } from "./dropdown"
 import { ageSince, countBadge, formatBytes, formatDate, isStale, STALE_AFTER_SEC, stampSrc, timeAgoProse } from "./fmt"
-import { favoritesKey, HOME_MID } from "./keys"
+import { FAVORITES_KEY } from "./keys"
 import * as nav from "./nav"
 import * as refresh from "./refresh"
 // The row search folds through search.ts's `fold` — the SAME normalizer the
@@ -292,17 +292,16 @@ function applyQuery(): void {
 
 // ── Favorites (RDR9) ─────────────────────────────────────────────────────────
 
-// The favorite feed ids, device-local, under the one store's key: the home
-// spelling `srr-favorites` (keys.ts favoritesKey(HOME_MID); step 5j collapses it
-// into a constant). Storage that throws (private mode, disabled by policy)
-// degrades to "no favorites"; the lane is a convenience and must never be able
-// to break the panel.
+// The favorite feed ids, device-local, under the one store's key (keys.ts
+// FAVORITES_KEY, the home spelling `srr-favorites`). Storage that throws
+// (private mode, disabled by policy) degrades to "no favorites"; the lane is a
+// convenience and must never be able to break the panel.
 function readFavorites(): Set<number> {
-   return readIdSet(favoritesKey(HOME_MID))
+   return readIdSet(FAVORITES_KEY)
 }
 
 function writeFavorites(ids: Set<number>): void {
-   writeIdSet(favoritesKey(HOME_MID), ids)
+   writeIdSet(FAVORITES_KEY, ids)
 }
 
 // A favorites-mode row tap. Only FEEDS have favorites — a tag is already a lane

@@ -81,10 +81,9 @@ describe("design-state screenshots", () => {
 
       // Build the harness page alone (single entry; the production `npm run build`
       // excludes design.html) into the scratch dir: dist/drrf is what the binary
-      // embeds, and a design build there would ship. An empty inline config and
-      // no SRR_CDN_URL leave the bundle's base at its own origin.
-      const env: Record<string, string | undefined> = { ...process.env, DRR_CONFIG_INLINE: "{}" }
-      delete env.SRR_CDN_URL
+      // embeds, and a design build there would ship. The bundle's base is its own
+      // origin's root (base.ts), whatever the environment says.
+      const env = process.env
       await execFileAsync(
          resolve(CWD, "node_modules/.bin/parcel"),
          ["build", "src/design.html", "--dist-dir", join(work, "app"), "--no-cache", "--no-source-maps"],

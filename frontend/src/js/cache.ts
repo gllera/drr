@@ -47,14 +47,6 @@ export function cachedPromise<T, K = number>(lru: LRU<Promise<T>, K>, key: K, ma
    return promise
 }
 
-// lazySlot memoizes one promise with the same drop-on-rejection retry
-// discipline: a single-slot cachedPromise (a 1-entry LRU with one constant
-// key never evicts).
-export function lazySlot<T>(make: () => Promise<T>): () => Promise<T> {
-   const slot = makeLRU<Promise<T>>(1)
-   return () => cachedPromise(slot, 0, make)
-}
-
 // The default in-flight cap for every pooled fetch loop. It is a property of the
 // TRANSPORT — roughly the per-origin connection budget — not of any one caller,
 // which is why it lives beside runPool rather than being re-declared next to each

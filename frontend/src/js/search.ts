@@ -1,8 +1,8 @@
 // search.ts — the pure half of title search: the fold, the 3-letter rule, the
 // highlight spans and the truncation note. A LEAF (RDR-29): it imports nothing
 // but the generated format constants, so the fake server, the vectors tests, the
-// list and the picker import it without the data layer. The static bloom/shard
-// engine lives in search-static.ts until step 5j.2 deletes it.
+// list and the picker import it without the data layer. Search itself is the
+// server's (GET /api/list?lane=search, spec §4.3).
 import { SEARCH_CAP, SEARCH_MIN_RUNES } from "./format.gen"
 
 // fold mirrors the engine's Fold (backend/engine/fold.go) byte for byte:

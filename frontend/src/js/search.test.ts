@@ -1,7 +1,7 @@
 // @vitest-environment node
 // No DOM: this suite is pure logic, so it skips jsdom construction (~0.7s/file).
 // search.ts is a leaf (RDR-29), so it is imported for real with no mock of the
-// data layer; the static engine's cases are in search-static.test.ts.
+// data layer.
 import { readFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
