@@ -16,8 +16,10 @@ verify: verify-fe verify-be test-contract
 # bundle which threw on boot while every other gate stayed green.
 verify-fe: typecheck-fe lint-fe format-check-fe test-fe build-fe smoke-fe
 # verify-be mirrors verify-fe's gates: vet + gofmt check + lint + build +
-# test + contract freshness.
-verify-be: vet-be format-check-be lint-be build-be test-be generate-check check-coverage-test
+# test + contract freshness + the cross-compile of every release platform
+# (release-bins: spec §8, a platform break fails the gate rather than the
+# deploy).
+verify-be: vet-be format-check-be lint-be build-be test-be generate-check check-coverage-test release-bins
 
 # frontend/src/js/format.gen.ts is generated from the backend's Go
 # data-contract declarations (drr gen-ts). generate rewrites it;
@@ -218,14 +220,13 @@ build-be: embed-fe | dist
 	cd backend && go build -tags webui -o ../dist/drr .
 	cd backend && go test -tags webui -count=1 -run '^TestEmbeddedShell$$' ./webui
 
-# release is the local, gated entry point. release-bins is the bare
-# cross-compile (it builds the frontend itself, through embed-fe, since every
-# binary embeds the reader): release.yml runs it directly, since its `verify`
-# job has already passed verify-be on the same commit. It is a RECIPE, not a
-# sibling prerequisite, so `make -j release` cannot cross-compile before the
-# gate passes.
+# release is the local, gated entry point. verify-be already cross-compiles
+# every platform (release-bins is one of its prerequisites), so the gate IS
+# the release build. release-bins stays callable on its own: it builds the
+# frontend itself, through embed-fe, since every binary embeds the reader, and
+# release.yml runs it directly, since its `verify` job has already passed
+# verify-be on the same commit.
 release: verify-be
-	@$(MAKE) --no-print-directory release-bins
 
 release-bins: embed-fe | dist
 	@echo "release version: $(VERSION)"
