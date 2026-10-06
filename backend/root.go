@@ -272,24 +272,6 @@ func errFutureFormat(key string, v int) error {
 	return fmt.Errorf("%s was written by a newer srr (format v%d, this binary supports v%d)", key, v, dbFormatVersion)
 }
 
-// loadStore resolves the store root through whichever shape it carries and
-// returns the in-memory core, INCLUDING its object-name table. It is the single
-// root resolver: NewDB and the read-only tools (`srr inspect`, `srr art`)
-// both go through it, so the writer and the checkers can never disagree about
-// what a store's objects are called. It range-checks the addressing integers
-// on the way through (validateCore).
-//
-// The returned core carries no configuration for a v3 store — that lives in
-// config.gz, which only the callers that need it read (NewDB always; inspect
-// for its cross-check).
-func loadStore(fetch keyGetter) (*DBCore, error) {
-	data, err := fetch(dbFileKey)
-	if err != nil {
-		return nil, fmt.Errorf("fetch %s: %w", dbFileKey, err)
-	}
-	return parseStoreRoot(data, fetch)
-}
-
 func parseStoreRoot(data []byte, fetch keyGetter) (*DBCore, error) {
 	var root RootState
 	if err := json.Unmarshal(data, &root); err != nil {

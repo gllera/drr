@@ -1,12 +1,10 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"fmt"
 	"io"
 	"net/http"
-	"strings"
 )
 
 // previewArticle is the JSON shape POST /api/preview returns (decoupled from
@@ -192,50 +190,4 @@ func handleImport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"imported": len(kept), "skipped": failed})
-}
-
-// handleInspect runs `srr inspect` in-process for the supported GUI modes
-// (validate, from-hash) and returns its textual report, collected through
-// InspectCmd.out (a per-request buffer).
-func handleInspect(w http.ResponseWriter, r *http.Request) {
-	mode := r.URL.Query().Get("mode")
-	cmd := &InspectCmd{}
-	switch mode {
-	case "validate":
-		cmd.Validate = true
-	case "from-hash":
-		hash := r.URL.Query().Get("hash")
-		if hash == "" {
-			writeErr(w, fmt.Errorf("hash is required for mode=from-hash"))
-			return
-		}
-		cmd.FromHash = hash
-	default:
-		writeErr(w, fmt.Errorf("unsupported mode %q (use validate or from-hash)", mode))
-		return
-	}
-
-	// Read-only: InspectCmd.Run opens the store with NewDB(locked=false) and only
-	// reads db.gz + packs, so /api/inspect never touches .locked (per the locking
-	// contract). A store with no committed db.gz (a fresh, never-fetched dir)
-	// surfaces as ok=false with the read error in the report — inspect must not
-	// create db.gz as a side effect.
-	// The report goes to a per-request buffer via InspectCmd.out — no swapping of
-	// the process-global os.Stdout, so concurrent requests need no mutex and a
-	// stray log line can never land in a caller's report.
-	var report bytes.Buffer
-	cmd.out = &report
-	runErr := cmd.Run()
-	writeJSON(w, http.StatusOK, map[string]any{
-		"report": strings.TrimRight(report.String(), "\n"),
-		"ok":     runErr == nil,
-		"error":  errString(runErr),
-	})
-}
-
-func errString(err error) string {
-	if err == nil {
-		return ""
-	}
-	return err.Error()
 }

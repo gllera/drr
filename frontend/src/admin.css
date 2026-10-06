@@ -320,9 +320,6 @@ textarea {
 .dedup-in {
    width: 6em;
 }
-.hash-in {
-   min-width: 18em;
-}
 /* Every <select> wears the console's Feather chevron instead of the native
    widget arrow. SVG data URIs can't reference CSS vars, so the stroke is the
    literal --muted value per theme (overridden in the dark block above). */

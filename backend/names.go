@@ -322,8 +322,6 @@ func singletonKey[T interface{ key() string }](n *ManifestNames, p *T) string {
 
 func (n *ManifestNames) seenKey() string { return singletonKey(n, n.Seen) }
 func (n *ManifestNames) arefKey() string { return singletonKey(n, n.ARef) }
-func (n *ManifestNames) hsumKey() string { return singletonKey(n, n.HSum) }
-func (n *ManifestNames) ssumKey() string { return singletonKey(n, n.SSum) }
 
 // tailKey resolves a series' tail object, "" when it has none.
 func (n *ManifestNames) tailKey(series string) string {

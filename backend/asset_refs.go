@@ -131,17 +131,6 @@ func (p *assetRefs) covers(chron int) bool {
 	return p != nil && p.covered != noCoverage && chron >= p.covered
 }
 
-// live reports whether the sidecar still counts a reference to key. Used by the
-// paths that delete assets outside expiration's own accounting (compaction), so
-// they inherit the same liveness gate instead of re-deriving one.
-func (p *assetRefs) live(key string) bool {
-	if p == nil {
-		return false
-	}
-	e, ok := p.m[key]
-	return ok && e.Refs > 0
-}
-
 // add counts every assets/ key the article at chron references, charging a
 // newly-tracked key to feedID. Called once per article from PutArticles'
 // accounting preamble — the writer's single funnel for stored articles, local

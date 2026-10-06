@@ -92,15 +92,6 @@ func bloomAdd(bloom []byte, gram string) {
 	}
 }
 
-func bloomHas(bloom []byte, gram string) bool {
-	for _, b := range bloomBits(gram) {
-		if bloom[b>>3]&(1<<(b&7)) == 0 {
-			return false
-		}
-	}
-	return true
-}
-
 // walkArticles streams the articles at chron [from, to) in order, handing fn
 // each article's chron alongside it (the walk already holds the index, so no
 // caller carries a parallel counter): the consolidated region ([from,

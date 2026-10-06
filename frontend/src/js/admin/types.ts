@@ -85,7 +85,7 @@ export interface PreviewArticle {
    content: string
 }
 
-// GET /api/inspect report.
+// The store check report (POST /api/store/check, D25).
 export interface InspectResult {
    ok: boolean
    error?: string

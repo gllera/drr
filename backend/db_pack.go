@@ -529,32 +529,6 @@ func (o *DB) readIdxHeader(ctx context.Context, key string) ([]byte, error) {
 	})
 }
 
-// eachSummaryHeader walks a decompressed idx header summary — the
-// concatenation saveSummary published: finalized pack k's variable-length
-// header per chunk — calling fn once per chunk with the header decoded
-// header-only (no entries). The stride is each header's own declared length
-// via the generated geometry (idx_layout.gen.go), so the walk cannot drift
-// from the headers the writer concatenated. A truncated buffer stops the walk
-// with an error; a chunk that will not parse is fn's to judge (perr), so the
-// checker can tally and continue while the out-feed skipper aborts. Returns
-// the bytes consumed, for the checker's trailing-data report.
-func eachSummaryHeader(buf []byte, n int, fn func(k int, hdr *idxPack, perr error) error) (int, error) {
-	off := 0
-	for k := range n {
-		span, err := idxHeaderSpan(buf[off:])
-		if err != nil {
-			return off, fmt.Errorf("truncated at chunk %d/%d (offset %d of %d): %w", k, n, off, len(buf), err)
-		}
-		end := off + span
-		hdr, perr := parseIdxPack(buf[off:end], k, 0, 0)
-		off = end
-		if err := fn(k, hdr, perr); err != nil {
-			return off, err
-		}
-	}
-	return off, nil
-}
-
 // saveSummary publishes a summary pack: the gzip concatenation of the headers
 // of the packs named by keys, in that order, each read by the `header`
 // callback. Shared by the idx header summary (variable-length header) and the

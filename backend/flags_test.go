@@ -309,13 +309,6 @@ func TestScopedFlagsAreNotGlobal(t *testing.T) {
 			t.Errorf("srr feed rm --help still carries --%s", name)
 		}
 	}
-	compact := nodeFlags(findCmd(t, parser.Model.Node, "store", "compact"))
-	if !compact["keep-manifests"] {
-		t.Error("srr store compact is missing --keep-manifests")
-	}
-	if compact["asset-process"] {
-		t.Error("srr store compact must not carry cycleFlags")
-	}
 	preview := nodeFlags(findCmd(t, parser.Model.Node, "preview"))
 	if !preview["max-feed-size"] || preview["pack-size"] {
 		t.Error("srr preview must carry netFlags and not cycleFlags")
@@ -323,7 +316,7 @@ func TestScopedFlagsAreNotGlobal(t *testing.T) {
 }
 
 // The approved tree: fetch top-level, art lists directly, the store group
-// holds export/import/dedup/compact, and the old top-level forms are GONE.
+// holds export/import/dedup/migrate, and the old top-level forms are GONE.
 func TestCommandTree(t *testing.T) {
 	parser := newTestParser(t)
 	if parser.Model.Name != "drr" {
@@ -335,7 +328,7 @@ func TestCommandTree(t *testing.T) {
 	}
 	for _, want := range []string{"fetch", "art", "feed", "store", "asset",
 		"recipe", "watch", "preview", "serve", "mcp",
-		"config", "inspect", "version"} {
+		"config", "version"} {
 		if !rootCmds[want] {
 			t.Errorf("top-level command %q missing", want)
 		}
@@ -346,15 +339,22 @@ func TestCommandTree(t *testing.T) {
 		}
 	}
 	// Removed outright: drr embeds its reader, so `frontend update` (and its
-	// `frontend` group) no longer exists, and drr has no syndication.
-	for _, gone := range []string{"frontend", "syndicate"} {
+	// `frontend` group) no longer exists, drr has no syndication, and `inspect`
+	// (srr's pack checker) is replaced by `store check`.
+	for _, gone := range []string{"frontend", "syndicate", "inspect"} {
 		if rootCmds[gone] {
 			t.Errorf("top-level command %q must not exist", gone)
 		}
 	}
 	store := findCmd(t, parser.Model.Node, "store")
-	for _, want := range []string{"export", "import", "dedup", "compact", "migrate"} {
+	for _, want := range []string{"export", "import", "dedup", "migrate"} {
 		findCmd(t, store, want)
+	}
+	// `store compact` is removed: drr has no compaction in v1 (spec §3.5).
+	for _, c := range store.Children {
+		if c.Name == "compact" {
+			t.Error("store compact must not exist")
+		}
 	}
 	// art is a leaf now (the old ls/fetch children are gone).
 	art := findCmd(t, parser.Model.Node, "art")

@@ -1,10 +1,10 @@
 // The Tools tab: the streamed fetch panel (with cancel), the OPML import review
 // sheet + export (OPML and the lossless JSON config export, §33), the store-wide
-// dedup default, the read-only generation readout, and the inspect console. This
+// dedup default, the read-only generation readout, and the store check. This
 // tab is never redrawn in place — that would wipe its streamed logs. Ported from
 // app.js's tools section (which also housed openImportModal).
 
-import { api, apiGet, streamSSE } from "./api"
+import { api, streamSSE } from "./api"
 import { banner, clearBanner } from "./banner"
 import { el } from "./dom"
 import { applyFeedEvent } from "./feeds"
@@ -324,13 +324,14 @@ function renderTools(): void {
       ),
    )
 
-   // Inspect.
-   const out = el("pre", { class: "log", "data-placeholder": "No report yet — validate the store or look up a hash." })
-   const hashIn = el("input", { class: "hash-in", placeholder: "hash e.g. 0,2485!big_info" })
-   const runInspect = async (mode: string, extra?: string) => {
+   // Store check (POST /api/store/check, D25): read-only, never repairs. The
+   // route answers 404 until `drr store check` lands (step 2d); the catch
+   // below prints that like any other failure.
+   const out = el("pre", { class: "log", "data-placeholder": "No report yet — check the store." })
+   const runCheck = async () => {
       out.textContent = "running…"
       try {
-         const r = (await apiGet(`/api/inspect?mode=${mode}${extra || ""}`)) as InspectResult
+         const r = (await api("POST", "/api/store/check")) as InspectResult
          out.textContent = (r.ok ? "" : "FAILED: " + (r.error || "") + "\n\n") + r.report
       } catch (e) {
          out.textContent = (e as Error).message
@@ -340,18 +341,8 @@ function renderTools(): void {
       el(
          "section",
          { class: "panel" },
-         el("h3", {}, "Inspect"),
-         el(
-            "div",
-            { class: "toolbar" },
-            el("button", { class: "btn", onclick: () => runInspect("validate") }, "Validate store"),
-            hashIn,
-            el(
-               "button",
-               { class: "btn", onclick: () => runInspect("from-hash", "&hash=" + encodeURIComponent(hashIn.value)) },
-               "From hash",
-            ),
-         ),
+         el("h3", {}, "Store check"),
+         el("div", { class: "toolbar" }, el("button", { class: "btn", onclick: runCheck }, "Check store")),
          out,
       ),
    )

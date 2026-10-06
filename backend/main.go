@@ -50,7 +50,7 @@ type Globals struct {
 
 	// Scoped knobs — no longer global flags (kong:"-"). Their kong
 	// declarations live on the shared structs in flags.go, embedded by the
-	// commands that read them (fetch, serve, mcp, store compact, preview,
+	// commands that read them (fetch, serve, mcp, preview,
 	// feed add/upd/import, config); every other command runs on
 	// seedScopedDefaults' default+env seeds. This struct stays the single
 	// runtime carrier so db_pack.go / notify.go / the mod applies are
@@ -91,7 +91,6 @@ type StoreGroup struct {
 	Export  ExportAllCmd    `cmd:"" help:"Write the whole store configuration (feeds, recipes, watch rules, dedup default) as JSON."`
 	Import  ImportAllCmd    `cmd:"" help:"Restore a configuration written by 'drr store export' (feeds matched by url; fetch state untouched)."`
 	Dedup   DedupCmd        `cmd:"" help:"Print or set the store-wide default dedup horizon (config.gz 'dd', in days)."`
-	Compact CompactCmd      `cmd:"" help:"Physically reclaim the payload bytes of already-expired articles (opt-in; the one op that removes bytes)."`
 	Migrate StoreMigrateCmd `cmd:"" help:"Create or migrate drr.db in the data dir to this binary's schema version."`
 }
 
@@ -100,7 +99,7 @@ type CLI struct {
 	Fetch    FetchCmd    `cmd:"" help:"Fetch feed articles (one cycle, or a loop with --interval)."`
 	Art      ArtCmd      `cmd:"" aliases:"a" help:"List stored articles."`
 	Feed     FeedGroup   `cmd:"" aliases:"f" help:"Feed management."`
-	StoreCmd StoreGroup  `cmd:"" name:"store" help:"Store-level operations: config export/import, dedup default, compaction."`
+	StoreCmd StoreGroup  `cmd:"" name:"store" help:"Store-level operations: config export/import, dedup default, migrate."`
 	Asset    AssetGroup  `cmd:"" help:"Self-hosted asset tooling (repair a published object)."`
 	Recipe   RecipeGroup `cmd:"" help:"Manage processing recipes (named {ingest, pipe} bundles)."`
 	Watch    WatchGroup  `cmd:"" help:"Manage keyword watchlists (named per-article match rules)."`
@@ -108,7 +107,6 @@ type CLI struct {
 	Serve    ServeCmd    `cmd:"" help:"Serve the admin API (and optionally the fetch loop) for the admin page."`
 	Mcp      McpCmd      `cmd:"" help:"Serve the drr MCP tool interface over stdio."`
 	Config   ConfigCmd   `cmd:"" aliases:"c" help:"Print resolved configuration."`
-	Inspect  InspectCmd  `cmd:"" aliases:"i" help:"Inspect pack consistency (validate idx<->data, debug chronIdx lookup)."`
 	GenTS    GenTSCmd    `cmd:"" name:"gen-ts" hidden:"" help:"Generate frontend/src/js/format.gen.ts from the Go data-contract declarations."`
 	Version  VersionCmd  `cmd:"" help:"Print version information."`
 }
@@ -339,9 +337,14 @@ func main() {
 const (
 	exitGeneric    = 1 // anything unclassified (also kong's usage-error code)
 	exitLocked     = 3 // another process (or in-process writer) holds the store
-	exitValidation = 4 // srr inspect --validate found store inconsistencies
+	exitValidation = 4 // drr store check found store inconsistencies
 	exitStoreIO    = 5 // the store could not be read/written
 )
+
+// errValidation marks a store-consistency failure (as opposed to a config or
+// IO error), so `drr store check` exits with its own code and a cron health
+// check can tell "the store is broken" from "I could not look".
+var errValidation = errors.New("store validation failed")
 
 func exitCodeFor(err error) int {
 	switch {

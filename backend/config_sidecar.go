@@ -190,20 +190,6 @@ func (o *DB) syncConfig(ctx context.Context) error {
 	return nil
 }
 
-// loadConfigSidecar reads config.gz through an arbitrary fetcher (the checkers'
-// path, local or HTTP).
-func loadConfigSidecar(fetch keyGetter) (*configSidecar, error) {
-	data, err := fetch(configFileKey)
-	if err != nil {
-		return nil, err
-	}
-	var c configSidecar
-	if err := json.Unmarshal(data, &c); err != nil {
-		return nil, fmt.Errorf("decode %s: %w", configFileKey, err)
-	}
-	return &c, nil
-}
-
 // loadConfig reads the sidecar into the open store's core. ABSENCE IS LEGAL
 // (§4.3): a store with no config.gz behaves exactly as one whose configuration
 // is all defaults, which is what makes the cutover's first commit — and any

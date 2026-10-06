@@ -343,5 +343,4 @@ func registerAPI(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/export", handleExport)
 	mux.HandleFunc("POST /api/import", handleImport)
 	mux.HandleFunc("POST /api/fetch", handleFetch)
-	mux.HandleFunc("GET /api/inspect", handleInspect)
 }

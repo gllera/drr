@@ -52,24 +52,6 @@ type idxPack struct {
 	ownFeedCounts []uint32 // counted during parse (len = store high-water slots)
 }
 
-// feedIDAt returns the feed owning an ABSOLUTE chron, the sibling of
-// getPackRef's addressing: packIndex is this pack's position, so subtracting
-// its base chron is what turns a global address into a local entry index. It
-// exists so the one place that spells that arithmetic is the file that mirrors
-// the binary format (and frontend idx.ts), not each of its callers.
-func (p *idxPack) feedIDAt(chron int) int {
-	return int(p.feedIDs[chron-p.packIndex*idxPackSize])
-}
-
-// feedCount returns the cumulative count for id, 0 when id is beyond this
-// pack's slots (a feed added after the pack was written).
-func (p *idxPack) feedCount(id int) uint32 {
-	if id < 0 || id >= p.numSlots {
-		return 0
-	}
-	return p.feedCounts[id]
-}
-
 // feedSlots mirrors data.ts (slots = max(feed id)+1, or 1 when there are no
 // feeds): the width parseIdxPack sizes ownFeedCounts to. It is the store
 // high-water, deliberately not a pack's own numSlots — see ownFeedCount.
@@ -337,20 +319,4 @@ func (p *idxPack) getPackRef(chron int) (packID, offset int) {
 	}) - 1
 	b := p.bounds[idx]
 	return b.packID, chron - b.startChron
-}
-
-// packAt is packIdxFor's lookup form: the pack holding chron. Callers that
-// also need the position keep packIdxFor; the rest say what they mean.
-func packAt(packs []*idxPack, chron int) *idxPack {
-	return packs[packIdxFor(chron, len(packs))]
-}
-
-// packIdxFor mirrors frontend/src/js/data.ts packIdx(): the index of the
-// idx pack holding chron, clamped to the last pack.
-func packIdxFor(chron, n int) int {
-	p := chron / idxPackSize
-	if p >= n {
-		return n - 1
-	}
-	return p
 }
