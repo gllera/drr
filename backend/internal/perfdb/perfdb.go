@@ -1,0 +1,644 @@
+// Package perfdb builds the perf stores (design §7.1, D62): a data dir of
+// Spec.Articles live articles over Spec.Feeds feeds, built entirely through
+// the engine — bulk InsertArticles in 5,000-row transactions, a 4 % tail
+// through Append in 100-article commits, an expiry history leaving FTS
+// tombstones and swept assets, 1,200 saves — in two read distributions:
+// caught up, and a backlog derived from it by batched MarkRead calls. A
+// shared, flock-guarded cache (the caller holds <root>/.lock) keeps one copy
+// of each, keyed by the schema version, GeneratorVersion and a fingerprint
+// of the schema and Fold; each run measures a Clone. Test-only importers: it
+// is never linked into drr.
+package perfdb
+
+import (
+	"compress/gzip"
+	"context"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io/fs"
+	"math"
+	"os"
+	"path/filepath"
+	"runtime"
+	"sync"
+
+	"modernc.org/sqlite"
+
+	"drr/engine"
+	"drr/sqlstore"
+)
+
+// Dist is a read distribution (spec §8).
+type Dist uint8
+
+// The two distributions.
+const (
+	// CaughtUp: everything below the fetch tail is read, the tail (4 %) is
+	// unread, plus one old unread article at 1 % of the archive.
+	CaughtUp Dist = iota + 1
+	// Backlog: every live article unread with probability 0.2.
+	Backlog
+)
+
+func (d Dist) String() string {
+	switch d {
+	case CaughtUp:
+		return "caughtup"
+	case Backlog:
+		return "backlog"
+	}
+	return fmt.Sprintf("dist(%d)", uint8(d))
+}
+
+// Spec is one perf store.
+type Spec struct {
+	Articles int // LIVE rows after the build: 1_000_000
+	Feeds    int // 600
+	Dist     Dist
+	Seed     uint64
+}
+
+// Production is the gate's store shape (spec §8).
+func Production(d Dist) Spec { return Spec{Articles: 1_000_000, Feeds: 600, Dist: d, Seed: 2026} }
+
+// GeneratorVersion is bumped whenever the builder's output changes: it is
+// part of the cache key. 3: rule markers keep their lower case at a title's
+// start, the dense rate is 30.5 %, the whole-word alpha is √13−3.
+const GeneratorVersion = 3
+
+// Times: fetched_at = base + 31·id, about a year of archive.
+const (
+	baseTime = 1_700_000_000
+	idStep   = 31
+	day      = 86400
+)
+
+// layout is a Spec's derived counts (every one scales with Articles).
+type layout struct {
+	bulk, tail, expired, realistic, assetKeys, saves int
+}
+
+func (s Spec) layout() layout {
+	l := layout{
+		tail:      s.Articles * 4 / 100,
+		expired:   s.Articles * 25 / 1000,
+		realistic: s.Articles * 35 / 1000,
+		saves:     min(1200, s.Articles/2), // past SavedCap: the saved lane truncates
+	}
+	l.bulk = s.Articles - l.tail + l.expired
+	l.assetKeys = max(1, l.realistic*20_000/35_000)
+	return l
+}
+
+func fetchedAt(id int64) int64 { return baseTime + idStep*id }
+
+// zipf is the feed-size table: P(feed k) ∝ (k+1)^-0.9.
+type zipf []float64
+
+func newZipf(n int) zipf {
+	z := make(zipf, n)
+	total := 0.0
+	for k := range n {
+		total += math.Pow(float64(k+1), -0.9)
+		z[k] = total
+	}
+	for k := range z {
+		z[k] /= total
+	}
+	return z
+}
+
+// feedOf is article id's feed: the first Feeds ids one per feed (so every
+// feed, and every tag, has a member at any size), then Zipf.
+func (s Spec) feedOf(z zipf, id int64) int {
+	if id < int64(s.Feeds) {
+		return int(id)
+	}
+	u := unitDraw(s.Seed, id, 21)
+	lo, hi := 0, len(z)-1
+	for lo < hi {
+		mid := (lo + hi) / 2
+		if z[mid] < u {
+			lo = mid + 1
+		} else {
+			hi = mid
+		}
+	}
+	return lo
+}
+
+// tagOf is spec §8's tag layout: feed 0 and every 15th feed → big (it holds
+// the largest feed), the last three → small, the rest t<f mod 40>.
+func (s Spec) tagOf(f int) string {
+	switch {
+	case f%15 == 0:
+		return "big"
+	case f >= s.Feeds-3:
+		return "small"
+	}
+	return fmt.Sprintf("t%d", f%40)
+}
+
+// Build makes spec's store in dir (created; it must not hold a store).
+// Backlog builds the caught-up store and then derives the backlog in place.
+func Build(ctx context.Context, dir string, spec Spec) error {
+	if err := buildCaughtUp(ctx, dir, spec); err != nil {
+		return err
+	}
+	if spec.Dist == Backlog {
+		return applyBacklog(ctx, dir, spec)
+	}
+	return nil
+}
+
+func buildCaughtUp(ctx context.Context, dir string, spec Spec) error {
+	l := spec.layout()
+	st, err := engine.Open(ctx, dir, engine.Options{})
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+	v := newVocab(spec.Seed)
+	z := newZipf(spec.Feeds)
+	// 1. feeds and the two rules.
+	if err := st.Write(ctx, func(tx *engine.Tx) error {
+		for f := range spec.Feeds {
+			url := fmt.Sprintf("https://perf.example/%d", f)
+			if _, err := tx.InsertFeed(ctx, engine.NewFeed{FeedConfig: engine.FeedConfig{URL: url, Title: fmt.Sprint("feed ", f), Tag: spec.tagOf(f)}}); err != nil {
+				return err
+			}
+		}
+		if _, err := tx.SetWatchRule(ctx, "dense", "title=/"+denseMarker+"/", baseTime); err != nil {
+			return err
+		}
+		_, err := tx.SetWatchRule(ctx, "sparse", "title=/"+sparseMarker+"/", baseTime)
+		return err
+	}); err != nil {
+		return err
+	}
+	// The realistic bodies are feed 0's oldest l.realistic rows; their keys
+	// point at l.assetKeys shared 256-byte files, written as the fan-out's
+	// upload would.
+	sizes := map[string]int64{}
+	for k := range l.assetKeys {
+		key := AssetKey(k)
+		p, err := engine.AssetPath(dir, key)
+		if err != nil {
+			return err
+		}
+		if err := os.MkdirAll(filepath.Dir(p), 0o750); err != nil {
+			return err
+		}
+		body := make([]byte, 256)
+		for i := range body {
+			body[i] = byte(mix(uint64(k*256 + i))) //nolint:gosec // G115: a filler byte
+		}
+		if err := os.WriteFile(p, body, 0o640); err != nil {
+			return err
+		}
+		sizes[key] = 256
+	}
+	realistic := map[int64]bool{}
+	feed0 := 0
+	unreadOld := int64(-1)
+	for id := int64(0); id < int64(l.bulk); id++ {
+		f := spec.feedOf(z, id)
+		if f == 0 && feed0 < l.realistic {
+			realistic[id] = true
+			feed0++
+		}
+		if unreadOld < 0 && id >= int64(l.bulk/100) && f != 0 {
+			unreadOld = id
+		}
+	}
+	art := func(id int64, stamp int64, inPrefix bool) engine.ArticleData {
+		ad := engine.ArticleData{FeedID: spec.feedOf(z, id), FetchedAt: stamp,
+			Title:   v.Title(id, spec.Seed, inPrefix),
+			Content: v.Body(id, spec.Seed, realistic[id], l.assetKeys), Lang: "es"}
+		if draw(spec.Seed, id, 22)%2 == 0 {
+			ad.Lang = "en"
+		}
+		if draw(spec.Seed, id, 23)%10 != 0 {
+			ad.Published = stamp - int64(draw(spec.Seed, id, 24)%day) //nolint:gosec // G115: < a day
+		}
+		return ad
+	}
+	// 2. the bulk, through the importer's layer, in 5,000-row transactions.
+	const chunk = 5000
+	for lo := int64(0); lo < int64(l.bulk); lo += chunk {
+		hi := min(lo+chunk, int64(l.bulk))
+		ads := make([]engine.ArticleData, hi-lo)
+		for i := range ads {
+			id := lo + int64(i)
+			ads[i] = art(id, fetchedAt(id), true)
+		}
+		preps, err := prepareAll(ads)
+		if err != nil {
+			return err
+		}
+		news := make([]engine.NewArticle, len(preps))
+		for i, p := range preps {
+			id := lo + int64(i)
+			news[i] = engine.NewArticle{ID: id, Prep: p, Read: id != unreadOld}
+		}
+		if err := st.Write(ctx, func(tx *engine.Tx) error {
+			return tx.InsertArticles(ctx, news, sizes, engine.InsertOptions{})
+		}); err != nil {
+			return fmt.Errorf("bulk %d..%d: %w", lo, hi, err)
+		}
+	}
+	// 3. the fetch tail through Append, 100 articles a commit: each commit
+	// adds an FTS5 segment and automerge runs as in production.
+	for lo := int64(l.bulk); lo < int64(l.bulk+l.tail); lo += 100 {
+		hi := min(lo+100, int64(l.bulk+l.tail))
+		stamp := fetchedAt(lo)
+		ads := make([]engine.ArticleData, hi-lo)
+		for i := range ads {
+			ads[i] = art(lo+int64(i), stamp, false)
+		}
+		preps, err := prepareAll(ads)
+		if err != nil {
+			return err
+		}
+		var r engine.AppendResult
+		if err := st.Write(ctx, func(tx *engine.Tx) (err error) { r, err = tx.Append(ctx, stamp, preps, nil); return err }); err != nil {
+			return fmt.Errorf("tail %d: %w", lo, err)
+		}
+		if r.IDs[0] != lo {
+			return fmt.Errorf("tail: Append allocated %d, want %d", r.IDs[0], lo)
+		}
+	}
+	// 4. ★ Saved: spread over the archive, never feed 0 (whose oldest rows
+	// expire next: a save would exempt them).
+	if err := st.Write(ctx, func(tx *engine.Tx) error {
+		step := max(int64(l.bulk)/int64(l.saves*5/4), 1)
+		saved := 0
+		for id := int64(0); saved < l.saves && id < int64(l.bulk+l.tail); id++ {
+			if id%step != 0 || spec.feedOf(z, id) == 0 {
+				continue
+			}
+			if _, _, err := tx.SetSaved(ctx, id, true); err != nil {
+				return err
+			}
+			saved++
+		}
+		if saved < l.saves {
+			return fmt.Errorf("only %d of %d saves placed", saved, l.saves)
+		}
+		return nil
+	}); err != nil {
+		return err
+	}
+	// 5. the expiry history: feed 0's oldest l.expired rows fall due, and
+	// Expire runs at the engine's budget until they are gone, each phase
+	// followed by its sweep, as fetch phases do. Then exp returns to 0.
+	var due int64 = -1
+	seen := 0
+	for id := int64(0); id < int64(l.bulk); id++ {
+		if spec.feedOf(z, id) == 0 {
+			if seen == l.expired {
+				due = id
+				break
+			}
+			seen++
+		}
+	}
+	if due < 0 {
+		return errors.New("feed 0 is too small for the expiry history")
+	}
+	one, zero := 1, 0
+	now := fetchedAt(due) + day // exactly the first l.expired rows are older than a day
+	if err := st.Write(ctx, func(tx *engine.Tx) error { return tx.UpdateFeed(ctx, 0, engine.FeedPatch{ExpireDays: &one}) }); err != nil {
+		return err
+	}
+	for {
+		var n int
+		if err := st.Write(ctx, func(tx *engine.Tx) (err error) { n, err = tx.Expire(ctx, now, engine.ExpireBudget); return err }); err != nil {
+			return err
+		}
+		if _, err := st.SweepAssets(ctx); err != nil {
+			return err
+		}
+		if n == 0 {
+			break
+		}
+	}
+	// 6. exp back to 0, and fetched_at at the last stamp.
+	return st.Write(ctx, func(tx *engine.Tx) error {
+		if err := tx.UpdateFeed(ctx, 0, engine.FeedPatch{ExpireDays: &zero}); err != nil {
+			return err
+		}
+		return tx.SetFetchedAt(ctx, fetchedAt(int64(l.bulk+l.tail-1)))
+	})
+}
+
+// prepareAll runs engine.Prepare over ads in a pool, one gzip writer each.
+func prepareAll(ads []engine.ArticleData) ([]*engine.Prepared, error) {
+	out := make([]*engine.Prepared, len(ads))
+	errs := make([]error, len(ads))
+	var wg sync.WaitGroup
+	workers := runtime.GOMAXPROCS(0)
+	for w := range workers {
+		wg.Go(func() {
+			gz := gzip.NewWriter(nil)
+			for i := w; i < len(ads); i += workers {
+				out[i], errs[i] = engine.Prepare(ads[i], gz)
+			}
+		})
+	}
+	wg.Wait()
+	return out, errors.Join(errs...)
+}
+
+// applyBacklog derives the backlog from a caught-up store in dir: batched
+// MarkRead calls (5,000 ids each) bring every live article to "unread with
+// probability 0.2", churning the partial indexes and the hit mirror as
+// production's marks do.
+func applyBacklog(ctx context.Context, dir string, spec Spec) error {
+	st, err := engine.Open(ctx, dir, engine.Options{})
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+	var toUnread, toRead []int64
+	cursor := int64(engine.MaxCursorID)
+	for {
+		var p engine.Page
+		if err := st.Read(ctx, func(tx *engine.Tx) (err error) {
+			p, err = tx.ListPage(ctx, engine.PageQuery{Lane: engine.Lane{Kind: engine.LaneAll},
+				Cursor: engine.Cursor{Kind: engine.CursorBefore, ID: cursor}, Limit: engine.MaxPageLimit})
+			return err
+		}); err != nil {
+			return err
+		}
+		for _, c := range p.Cards {
+			unread := unitDraw(spec.Seed, c.ID, 31) < 0.2
+			switch {
+			case unread && c.Read:
+				toUnread = append(toUnread, c.ID)
+			case !unread && !c.Read:
+				toRead = append(toRead, c.ID)
+			}
+		}
+		if !p.MoreOlder {
+			break
+		}
+		cursor = p.Cards[len(p.Cards)-1].ID
+	}
+	for _, batch := range []struct {
+		ids  []int64
+		read bool
+	}{{toUnread, false}, {toRead, true}} {
+		for lo := 0; lo < len(batch.ids); lo += 5000 {
+			ids := batch.ids[lo:min(lo+5000, len(batch.ids))]
+			if err := st.Write(ctx, func(tx *engine.Tx) error { _, err := tx.MarkRead(ctx, ids, batch.read); return err }); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// Key is spec's cache entry name: s<schema>-g<generator>-<fp12>-<dist>-<n>.
+// The fingerprint is sha256 over a fresh store's sqlite_schema (its DDL and
+// the FTS5 arguments, read through SQLite), Fold over the vocabulary and the
+// gated tokens (the index stores Fold(title): a Fold change must rebuild) and
+// GeneratorVersion.
+func Key(ctx context.Context, spec Spec) (string, error) {
+	tmp, err := os.MkdirTemp("", "drr-perf-key-")
+	if err != nil {
+		return "", err
+	}
+	defer os.RemoveAll(tmp)
+	st, err := engine.Open(ctx, tmp, engine.Options{})
+	if err != nil {
+		return "", err
+	}
+	if err := st.Close(); err != nil {
+		return "", err
+	}
+	h := sha256.New()
+	db, err := sql.Open("sqlite", "file:"+filepath.Join(tmp, sqlstore.FileName)+"?mode=ro")
+	if err != nil {
+		return "", err
+	}
+	defer db.Close()
+	rows, err := db.QueryContext(ctx, `SELECT type, name, coalesce(sql, '') FROM sqlite_schema ORDER BY name`)
+	if err != nil {
+		return "", err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var typ, name, ddl string
+		if err := rows.Scan(&typ, &name, &ddl); err != nil {
+			return "", err
+		}
+		fmt.Fprintf(h, "%s\x00%s\x00%s\n", typ, name, ddl)
+	}
+	if err := rows.Err(); err != nil {
+		return "", err
+	}
+	v := newVocab(spec.Seed)
+	for _, w := range append(v.words, "De", "LA", "Con", "des", denseMarker, sparseMarker) {
+		fmt.Fprintf(h, "%s\n", engine.Fold(w))
+	}
+	fmt.Fprintf(h, "generator %d seed %d feeds %d\n", GeneratorVersion, spec.Seed, spec.Feeds)
+	fp := hex.EncodeToString(h.Sum(nil))[:12]
+	return fmt.Sprintf("s%d-g%d-%s-%s-%d", sqlstore.SchemaVersion, GeneratorVersion, fp, spec.Dist, spec.Articles), nil
+}
+
+// Cached returns spec's store under root, building it when missing: in a
+// root/.tmp-* dir, renamed into place when complete, so a present entry is a
+// complete one. A backlog entry is a Clone of the caught-up entry plus
+// applyBacklog. The caller holds root/.lock (make's flock), so no live build
+// owns a .tmp-* dir: each call first removes the ones a killed build left
+// (about 0.6 GB each at 1M rows).
+func Cached(ctx context.Context, root string, spec Spec) (string, error) {
+	stale, err := filepath.Glob(filepath.Join(root, ".tmp-*"))
+	if err != nil {
+		return "", err
+	}
+	for _, d := range stale {
+		if err := os.RemoveAll(d); err != nil {
+			return "", err
+		}
+	}
+	key, err := Key(ctx, spec)
+	if err != nil {
+		return "", err
+	}
+	dst := filepath.Join(root, key)
+	if _, err := os.Stat(filepath.Join(dst, sqlstore.FileName)); err == nil {
+		return dst, nil
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return "", err
+	}
+	// The caught-up source first: its own call clears .tmp-* dirs, so it
+	// must not run while this call's is live.
+	var src string
+	if spec.Dist == Backlog {
+		up := spec
+		up.Dist = CaughtUp
+		if src, err = Cached(ctx, root, up); err != nil {
+			return "", err
+		}
+	}
+	if err := os.MkdirAll(root, 0o750); err != nil {
+		return "", err
+	}
+	tmp, err := os.MkdirTemp(root, ".tmp-")
+	if err != nil {
+		return "", err
+	}
+	defer os.RemoveAll(tmp)
+	build := filepath.Join(tmp, "store")
+	if spec.Dist == Backlog {
+		if err := Clone(ctx, src, build); err != nil {
+			return "", err
+		}
+		if err := applyBacklog(ctx, build, spec); err != nil {
+			return "", err
+		}
+	} else if err := Build(ctx, build, spec); err != nil {
+		return "", err
+	}
+	if err := os.Rename(build, dst); err != nil {
+		return "", err
+	}
+	return dst, nil
+}
+
+// backuper is modernc's connection, which can run SQLite's online backup.
+type backuper interface {
+	NewBackup(dstURI string) (*sqlite.Backup, error)
+}
+
+// Clone copies the store in src to dst (created): drr.db through SQLite's
+// online backup API on a dedicated read-only connection (no code copies a
+// SQLite file byte-wise, spec §2.3), so the clone keeps the source's exact
+// page layout, FTS5 segments and tombstones; packs/ and assets/ are copied,
+// never linked (an expiry sweep unlinks assets).
+func Clone(ctx context.Context, src, dst string) error {
+	if err := os.MkdirAll(dst, 0o750); err != nil {
+		return err
+	}
+	db, err := sql.Open("sqlite", "file:"+filepath.Join(src, sqlstore.FileName)+"?mode=ro")
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	conn, err := db.Conn(ctx)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	if err := conn.Raw(func(dc any) error {
+		b, ok := dc.(backuper)
+		if !ok {
+			return fmt.Errorf("driver connection %T cannot back up", dc)
+		}
+		bk, err := b.NewBackup(filepath.Join(dst, sqlstore.FileName))
+		if err != nil {
+			return err
+		}
+		for {
+			more, err := bk.Step(-1)
+			if err != nil {
+				_ = bk.Finish()
+				return err
+			}
+			if !more {
+				break
+			}
+		}
+		return bk.Finish()
+	}); err != nil {
+		return fmt.Errorf("backup %s: %w", src, err)
+	}
+	for _, sub := range []string{"packs", "assets"} {
+		if err := copyTree(filepath.Join(src, sub), filepath.Join(dst, sub)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func copyTree(src, dst string) error {
+	return filepath.WalkDir(src, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(src, p)
+		if err != nil {
+			return err
+		}
+		target := filepath.Join(dst, rel)
+		if d.IsDir() {
+			return os.MkdirAll(target, 0o750)
+		}
+		b, err := os.ReadFile(p) //nolint:gosec // G122: the perf cache's own tree
+		if err != nil {
+			return err
+		}
+		return os.WriteFile(target, b, 0o640)
+	})
+}
+
+// Stats describes a store for the probe's report, read on a dedicated
+// read-only connection.
+type Stats struct {
+	SQLiteVersion      string
+	Articles, Feeds    int64
+	DBBytes, PackBytes int64
+	FTSSegments        int64
+	Unread             int64
+}
+
+// ReadStats reads s's Stats from the store in dir.
+func ReadStats(ctx context.Context, dir string) (Stats, error) {
+	var s Stats
+	db, err := sql.Open("sqlite", "file:"+filepath.Join(dir, sqlstore.FileName)+"?mode=ro")
+	if err != nil {
+		return s, err
+	}
+	defer db.Close()
+	for q, dst := range map[string]any{
+		`SELECT sqlite_version()`:                                                    &s.SQLiteVersion,
+		`SELECT count(*) FROM articles`:                                              &s.Articles,
+		`SELECT count(*) FROM feeds`:                                                 &s.Feeds,
+		`SELECT count(DISTINCT segid) FROM articles_fts_idx`:                         &s.FTSSegments,
+		`SELECT coalesce(sum(unread), 0) FROM feeds`:                                 &s.Unread,
+		`SELECT page_count * page_size FROM pragma_page_count(), pragma_page_size()`: &s.DBBytes,
+	} {
+		if err := db.QueryRowContext(ctx, q).Scan(dst); err != nil {
+			return s, fmt.Errorf("%s: %w", q, err)
+		}
+	}
+	err = filepath.WalkDir(filepath.Join(dir, "packs"), func(_ string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		fi, err := d.Info()
+		if err == nil {
+			s.PackBytes += fi.Size()
+		}
+		return err
+	})
+	return s, err
+}
+
+// MatchCount is how many titles match an FTS5 expression (the probe's µs per
+// match), on a dedicated read-only connection.
+func MatchCount(ctx context.Context, dir, match string) (int64, error) {
+	db, err := sql.Open("sqlite", "file:"+filepath.Join(dir, sqlstore.FileName)+"?mode=ro")
+	if err != nil {
+		return 0, err
+	}
+	defer db.Close()
+	var n int64
+	err = db.QueryRowContext(ctx, `SELECT count(*) FROM articles_fts WHERE articles_fts MATCH ?`, match).Scan(&n)
+	return n, err
+}

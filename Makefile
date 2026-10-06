@@ -133,7 +133,7 @@ format-check-be:
 lint-be:
 	cd backend && golangci-lint run ./...
 
-.PHONY: bench-be cover-be
+.PHONY: bench-be cover-be perf-search
 
 # The measurement targets, both kept OUT of verify.
 #
@@ -162,6 +162,32 @@ COVER_FLOORS ?= scripts/coverage-floors.tsv
 cover-be: | dist
 	cd backend && go test -coverprofile=../$(COVER_PROFILE) -covermode=set ./...
 	scripts/check-coverage.sh $(COVER_PROFILE) $(COVER_FLOORS)
+
+# perf-search: the early search probe (design §7.4), kept OUT of verify like
+# bench-be. It builds — or reuses — the shared 1M-article perf stores
+# (backend/internal/perfdb: D62's cache under PERF_CACHE, one copy for every
+# worktree, keyed by schema, generator and Fold), unpinned on all cores; then,
+# pinned to PERF_CPUS with GOMAXPROCS = their count, it calibrates every CPU
+# (a spread over 15 % refuses to measure: "environment unfit", D61 c), times
+# Tx.Search under both rankings plus the deep-anchor pages, and proves the
+# 2 s deadline interrupts a ranking mid-step. The flock serializes the build
+# and the measurement, so two worktrees queue instead of sharing four CPUs.
+# D65 is pending: a search row over 150 ms prints WARN and passes; every
+# other row gates. A search row over or within 20 % of 150 ms, under either
+# ranking, is flagged, and the probe ends with that list as D65's evidence.
+# Step 3b's `make perf` reuses the cache.
+PERF_CACHE ?= $(HOME)/.cache/drr-perf
+PERF_CPUS  ?= 0-3
+PERF_PROCS ?= 4
+
+perf-search: | dist
+	@command -v taskset >/dev/null && command -v flock >/dev/null || { echo "make perf-search needs taskset and flock (Linux; the gate runs on gateway)"; exit 2; }
+	mkdir -p $(PERF_CACHE)
+	cd backend && go test -c -o ../dist/drr-perfdb.test ./internal/perfdb
+	flock $(PERF_CACHE)/.lock sh -c '\
+	  DRR_PERF=1 DRR_PERF_CACHE=$(PERF_CACHE) dist/drr-perfdb.test -test.run "^TestPerfStoreBuild$$" -test.v -test.timeout 120m && \
+	  DRR_PERF=1 DRR_PERF_CACHE=$(PERF_CACHE) DRR_PERF_CPUS=$(PERF_CPUS) GOMAXPROCS=$(PERF_PROCS) \
+	    taskset -c $(PERF_CPUS) dist/drr-perfdb.test -test.run "^TestPerfSearch(Probe|Interrupt)$$" -test.v -test.timeout 60m'
 
 # check-coverage-test: the ratchet's own test. It runs in verify (not just
 # beside cover-be) because it is pure bash+awk and takes milliseconds, and
