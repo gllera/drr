@@ -1,0 +1,117 @@
+{
+ "comment": "BuildMatch's vectors (spec 4.3: the folded words, quoting, the 3-letter rule in code points, the * on a last word of 3+). Consumers: backend/engine/search_test.go TestBuildMatchVectors (step 3) and frontend/src/js/search.vectors.test.ts (step 5: shortQuery(q) === (match === null)). Generated with ensure_ascii, so no invisible character depends on an editor.",
+ "vectors": [
+  {
+   "q": "de la con",
+   "match": "\"de\" \"la\" \"con\"*"
+  },
+  {
+   "q": "con de",
+   "match": "\"con\" \"de\""
+  },
+  {
+   "q": "de con la",
+   "match": "\"de\" \"con\" \"la\""
+  },
+  {
+   "q": "de la",
+   "match": null
+  },
+  {
+   "q": "",
+   "match": null
+  },
+  {
+   "q": "   ",
+   "match": null
+  },
+  {
+   "q": "ab",
+   "match": null
+  },
+  {
+   "q": "ab cd",
+   "match": null
+  },
+  {
+   "q": "abc",
+   "match": "\"abc\"*"
+  },
+  {
+   "q": "abc de",
+   "match": "\"abc\" \"de\""
+  },
+  {
+   "q": "CON",
+   "match": "\"con\"*"
+  },
+  {
+   "q": "\u65e5\u672c",
+   "match": null
+  },
+  {
+   "q": "\u65e5\u672c\u8a9e",
+   "match": "\"\u65e5\u672c\u8a9e\"*"
+  },
+  {
+   "q": "\u00e9t\u00e9",
+   "match": "\"ete\"*"
+  },
+  {
+   "q": "e\u0301te\u0301",
+   "match": "\"ete\"*"
+  },
+  {
+   "q": "\ud83d\ude00\ud83d\ude00\ud83d\ude00",
+   "match": null
+  },
+  {
+   "q": "a\ud83d\ude00b",
+   "match": null
+  },
+  {
+   "q": "con\ud83d\ude00des",
+   "match": "\"con\" \"des\"*"
+  },
+  {
+   "q": "c++",
+   "match": null
+  },
+  {
+   "q": "x\"y",
+   "match": null
+  },
+  {
+   "q": "2026",
+   "match": "\"2026\"*"
+  },
+  {
+   "q": "\u0664\u0662\u0663",
+   "match": "\"\u0664\u0662\u0663\"*"
+  },
+  {
+   "q": "\ufb01lm",
+   "match": "\"\ufb01lm\"*"
+  },
+  {
+   "q": "  \u00bfQu\u00e9?  ",
+   "match": "\"que\"*"
+  },
+  {
+   "q": "--con--",
+   "match": "\"con\"*"
+  },
+  {
+   "q": "\u03a3\u039f\u03a6\u039f\u03a3",
+   "match": "\"\u03c3\u03bf\u03c6\u03bf\u03c3\"*"
+  },
+  {
+   "q": "\u19b0\u19b0\u19b0",
+   "match": "\"\u19b0\u19b0\u19b0\"*"
+  },
+  {
+   "q": "de \u19b0\u19b0\u19b0",
+   "match": "\"de\" \"\u19b0\u19b0\u19b0\"*"
+  }
+ ]
+}
