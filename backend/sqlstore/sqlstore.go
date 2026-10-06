@@ -1,0 +1,355 @@
+// Package sqlstore owns drr.db (spec §2.3, §3.4): opening it with the
+// mandatory pragmas, the read pool and the single-connection write pool, the
+// schema and its migrations, and the preconditions every write transaction
+// checks. It knows the DDL and nothing else about feeds or articles.
+package sqlstore
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"io/fs"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"syscall"
+	"time"
+
+	"modernc.org/sqlite"
+	sqlite3 "modernc.org/sqlite/lib"
+)
+
+// FileName is the database file inside a data dir.
+const FileName = "drr.db"
+
+// SchemaVersion is the PRAGMA user_version this binary reads and writes: the
+// last entry of migrations (TestSchemaVersionIsLatestMigration).
+const SchemaVersion = 1
+
+var (
+	// ErrBusy is SQLite's write lock — or this process's single write
+	// connection — staying taken past its wait. It wraps os.ErrExist, the
+	// contention signal serve maps to 409, MCP to "store busy" and the CLI to
+	// exit code 3 (decision D7).
+	ErrBusy = fmt.Errorf("store busy: %w", os.ErrExist)
+	// ErrSchemaVersion: drr.db's user_version is not the one this binary
+	// expects, and this process may not (or cannot) migrate it.
+	ErrSchemaVersion = errors.New("drr.db schema version mismatch")
+	// ErrReplaced: <data>/drr.db is no longer the file this process opened.
+	ErrReplaced = errors.New("drr.db was replaced under this process")
+	// ErrNotDrr: the file is a SQLite database drr did not create.
+	ErrNotDrr = errors.New("not a drr database")
+)
+
+// Mode says what Open may do to an existing database's schema.
+type Mode int
+
+const (
+	// Existing requires the database to be at SchemaVersion. A missing
+	// drr.db is still created and migrated: creating a fresh database is one
+	// of the three moments migrations run (spec §3.4).
+	Existing Mode = iota
+	// Migrate also applies pending migrations: `drr serve` startup and
+	// `drr store migrate`.
+	Migrate
+)
+
+// Seams, swapped by tests.
+var (
+	busyTimeoutMS  = 15000            // PRAGMA busy_timeout: the cross-process lock wait
+	acquireTimeout = 30 * time.Second // wait for this process's one write connection
+	onFatal        = func(err error) {
+		slog.Error("drr.db changed under this process; exiting", "err", err)
+		os.Exit(70)
+	}
+)
+
+// DB is an open drr.db.
+type DB struct {
+	path     string
+	read     *sql.DB
+	write    *sql.DB
+	dev, ino uint64
+}
+
+// Open opens (creating dir and drr.db when missing) the database in dir.
+func Open(ctx context.Context, dir string, mode Mode) (*DB, error) {
+	// dir is spliced into a file: URI, where '?' and '#' end the path and
+	// %HH is decoded: "x%41" would silently open (and create, and migrate)
+	// "xA"'s drr.db instead.
+	if strings.ContainsAny(dir, "?#%") {
+		return nil, fmt.Errorf("data dir %q: '?', '#' and '%%' are not allowed in the path", dir)
+	}
+	if err := os.MkdirAll(dir, 0o750); err != nil {
+		return nil, fmt.Errorf("data dir: %w", err)
+	}
+	path := filepath.Join(dir, FileName)
+	write, err := sql.Open("sqlite", dsn(path, "_txlock=immediate"))
+	if err != nil {
+		return nil, err
+	}
+	write.SetMaxOpenConns(1)
+	write.SetMaxIdleConns(1)
+	write.SetConnMaxLifetime(0)
+	write.SetConnMaxIdleTime(0)
+	d := &DB{path: path, write: write}
+	if err := d.open(ctx, mode); err != nil {
+		_ = d.Close()
+		return nil, err
+	}
+	return d, nil
+}
+
+func (d *DB) open(ctx context.Context, mode Mode) error {
+	if err := d.precheck(ctx, mode); err != nil {
+		return err
+	}
+	if err := checkFTS5(ctx, d.write); err != nil {
+		return err
+	}
+	v, fresh, err := inspect(ctx, d.write)
+	if err != nil {
+		return err
+	}
+	pending, err := d.admit(v, fresh, mode)
+	if err != nil {
+		return err
+	}
+	if pending {
+		if err := d.migrate(ctx); err != nil {
+			return err
+		}
+	}
+	if d.dev, d.ino, err = statID(d.path); err != nil {
+		return err
+	}
+	read, err := sql.Open("sqlite", dsn(d.path, "_pragma=query_only(1)"))
+	if err != nil {
+		return err
+	}
+	read.SetMaxOpenConns(runtime.GOMAXPROCS(0))
+	d.read = read
+	return nil
+}
+
+// precheck judges an existing drr.db through a read-only connection that
+// carries no journal_mode pragma, before any pool connects: the pools' DSN
+// switches the file to WAL at connect time, a persistent change a foreign or
+// refused database must never receive (Review Focus #4). open re-judges the
+// file through the write pool afterwards; this pass only keeps a refused file
+// untouched.
+func (d *DB) precheck(ctx context.Context, mode Mode) error {
+	if _, err := os.Stat(d.path); errors.Is(err, fs.ErrNotExist) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	probe, err := sql.Open("sqlite", fmt.Sprintf("file:%s?mode=ro&_pragma=busy_timeout(%d)", d.path, busyTimeoutMS))
+	if err != nil {
+		return err
+	}
+	defer func() { _ = probe.Close() }()
+	v, fresh, err := inspect(ctx, probe)
+	if err != nil {
+		return mapBusy(err)
+	}
+	_, err = d.admit(v, fresh, mode)
+	return err
+}
+
+// admit decides what a database at user_version v (fresh: no schema at all)
+// allows in mode: an error refuses it, pending says migrations must run.
+func (d *DB) admit(v int, fresh bool, mode Mode) (pending bool, err error) {
+	latest := latestVersion()
+	switch {
+	case v > latest:
+		return false, fmt.Errorf("%w: %s is at version %d, newer than this drr (%d)", ErrSchemaVersion, d.path, v, latest)
+	case v == 0 && !fresh:
+		return false, fmt.Errorf("%w: %s holds tables but no drr schema version", ErrNotDrr, d.path)
+	case v < latest && !fresh && mode != Migrate:
+		return false, fmt.Errorf("%w: %s is at version %d, this drr needs %d — run `drr store migrate` or restart drr.service",
+			ErrSchemaVersion, d.path, v, latest)
+	}
+	return v < latest, nil
+}
+
+// Path is the database file's path.
+func (d *DB) Path() string { return d.path }
+
+// Close closes both pools.
+func (d *DB) Close() error {
+	var errs []error
+	if d.read != nil {
+		errs = append(errs, d.read.Close())
+	}
+	if d.write != nil {
+		errs = append(errs, d.write.Close())
+	}
+	return errors.Join(errs...)
+}
+
+// Read runs fn in one read transaction from the read pool. Read connections
+// are query_only, so fn cannot write by mistake.
+func (d *DB) Read(ctx context.Context, fn func(*sql.Tx) error) error {
+	tx, err := d.read.BeginTx(ctx, nil)
+	if err != nil {
+		return mapBusy(err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err := fn(tx); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// Write runs fn in one BEGIN IMMEDIATE transaction on the single write
+// connection and commits it. Right after BEGIN it checks that drr.db is still
+// at this binary's schema version and still the file this process opened
+// (spec §2.3); a mismatch rolls back and calls onFatal (the process exits).
+// Contention returns an error wrapping ErrBusy.
+func (d *DB) Write(ctx context.Context, fn func(*sql.Tx) error) error {
+	conn, err := d.writeConn(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = conn.Close() }()
+	tx, err := conn.BeginTx(ctx, nil) // _txlock=immediate: BEGIN IMMEDIATE
+	if err != nil {
+		return mapBusy(err)
+	}
+	finished := false
+	defer func() {
+		if !finished {
+			_ = tx.Rollback()
+		}
+	}()
+	if err := d.checkUnchanged(ctx, tx); err != nil {
+		if errors.Is(err, ErrSchemaVersion) || errors.Is(err, ErrReplaced) {
+			_ = tx.Rollback()
+			finished = true
+			onFatal(err)
+		}
+		return err
+	}
+	if err := fn(tx); err != nil {
+		return mapBusy(err)
+	}
+	finished = true
+	return mapBusy(tx.Commit())
+}
+
+// writeConn takes this process's one write connection, waiting at most
+// acquireTimeout: database/sql's pool wait ignores busy_timeout, so without a
+// deadline a queued request would wait on the request context alone. Either
+// deadline expiring is contention (ErrBusy); a cancelled ctx passes through.
+func (d *DB) writeConn(ctx context.Context) (*sql.Conn, error) {
+	actx, cancel := context.WithTimeout(ctx, acquireTimeout)
+	defer cancel()
+	conn, err := d.write.Conn(actx)
+	if err == nil {
+		return conn, nil
+	}
+	if ctx.Err() == nil && errors.Is(err, context.DeadlineExceeded) {
+		return nil, fmt.Errorf("%w: this process's write connection stayed taken for %s", ErrBusy, acquireTimeout)
+	}
+	return nil, mapBusy(err)
+}
+
+func (d *DB) checkUnchanged(ctx context.Context, tx *sql.Tx) error {
+	var v int
+	if err := tx.QueryRowContext(ctx, "PRAGMA user_version").Scan(&v); err != nil {
+		return err
+	}
+	if latest := latestVersion(); v != latest {
+		return fmt.Errorf("%w: %s is now at version %d, this process runs %d", ErrSchemaVersion, d.path, v, latest)
+	}
+	dev, ino, err := statID(d.path)
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrReplaced, err)
+	}
+	if dev != d.dev || ino != d.ino {
+		return fmt.Errorf("%w: %s", ErrReplaced, d.path)
+	}
+	return nil
+}
+
+// mapBusy turns SQLite contention (BUSY, LOCKED) and a context deadline into
+// an error wrapping ErrBusy; everything else passes through.
+func mapBusy(err error) error {
+	if err == nil || errors.Is(err, ErrBusy) {
+		return err
+	}
+	var se *sqlite.Error
+	if errors.As(err, &se) {
+		switch se.Code() & 0xff {
+		case sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED:
+			return fmt.Errorf("%w: %w", ErrBusy, err)
+		}
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return fmt.Errorf("%w: %w", ErrBusy, err)
+	}
+	return err
+}
+
+func dsn(path string, extra ...string) string {
+	params := []string{
+		"_pragma=journal_mode(WAL)",
+		fmt.Sprintf("_pragma=busy_timeout(%d)", busyTimeoutMS),
+		"_pragma=synchronous(FULL)",
+		"_pragma=foreign_keys(ON)",
+		"_pragma=journal_size_limit(16777216)",
+	}
+	return "file:" + path + "?" + strings.Join(append(params, extra...), "&")
+}
+
+// ftsArgs is articles_fts's exact definition (spec §3.4).
+const ftsArgs = "fts5(tf, content='', contentless_delete=1, detail=full, " +
+	"tokenize='unicode61 remove_diacritics 0', prefix='3')"
+
+// checkFTS5 creates (and drops) a temporary table with articles_fts's exact
+// definition: a driver without FTS5, or a SQLite too old for
+// contentless_delete, refuses to start rather than failing at the first search.
+func checkFTS5(ctx context.Context, db *sql.DB) error {
+	conn, err := db.Conn(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = conn.Close() }()
+	if _, err := conn.ExecContext(ctx, "CREATE VIRTUAL TABLE temp.drr_fts5_probe USING "+ftsArgs); err != nil {
+		return fmt.Errorf("sqlite FTS5 with contentless_delete is unavailable: %w", err)
+	}
+	_, err = conn.ExecContext(ctx, "DROP TABLE temp.drr_fts5_probe")
+	return err
+}
+
+// inspect reads user_version and whether the database holds any schema yet.
+func inspect(ctx context.Context, db *sql.DB) (version int, fresh bool, err error) {
+	if err = db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
+		return 0, false, err
+	}
+	var n int
+	if err = db.QueryRowContext(ctx, "SELECT count(*) FROM sqlite_schema").Scan(&n); err != nil {
+		return 0, false, err
+	}
+	return version, n == 0, nil
+}
+
+func statID(path string) (dev, ino uint64, err error) {
+	fi, err := os.Stat(path)
+	if err != nil {
+		return 0, 0, err
+	}
+	st, ok := fi.Sys().(*syscall.Stat_t)
+	if !ok {
+		return 0, 0, fmt.Errorf("stat %s: no device/inode on this platform", path)
+	}
+	return widen(st.Dev), st.Ino, nil
+}
+
+// widen converts Stat_t.Dev (uint64 on linux, int32 on darwin) without a
+// platform-specific file.
+func widen[T ~int32 | ~uint64](v T) uint64 { return uint64(v) } //nolint:gosec // device ids are non-negative

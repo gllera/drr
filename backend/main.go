@@ -89,10 +89,11 @@ type FeedGroup struct {
 }
 
 type StoreGroup struct {
-	Export  ExportAllCmd `cmd:"" help:"Write the whole store configuration (feeds, recipes, syndication, dedup default) as JSON."`
-	Import  ImportAllCmd `cmd:"" help:"Restore a configuration written by 'drr store export' (feeds matched by url; fetch state untouched)."`
-	Dedup   DedupCmd     `cmd:"" help:"Print or set the store-wide default dedup horizon (config.gz 'dd', in days)."`
-	Compact CompactCmd   `cmd:"" help:"Physically reclaim the payload bytes of already-expired articles (opt-in; the one op that removes bytes)."`
+	Export  ExportAllCmd    `cmd:"" help:"Write the whole store configuration (feeds, recipes, syndication, dedup default) as JSON."`
+	Import  ImportAllCmd    `cmd:"" help:"Restore a configuration written by 'drr store export' (feeds matched by url; fetch state untouched)."`
+	Dedup   DedupCmd        `cmd:"" help:"Print or set the store-wide default dedup horizon (config.gz 'dd', in days)."`
+	Compact CompactCmd      `cmd:"" help:"Physically reclaim the payload bytes of already-expired articles (opt-in; the one op that removes bytes)."`
+	Migrate StoreMigrateCmd `cmd:"" help:"Create or migrate drr.db in the data dir to this binary's schema version."`
 }
 
 type CLI struct {

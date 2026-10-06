@@ -62,3 +62,4 @@ seen        ^drr/seen\.go$            88.0  # 89.7  the dedup sidecar's binary c
 store       ^drr/store/               84.0  # 85.8  the four storage backends (STORE, above)
 mod         ^drr/mod/                 94.0  # 95.7  the content pipeline
 ingest      ^drr/ingest/              88.0  # 89.1  the feed parser + external protocol
+sqlstore    ^drr/sqlstore/            83.0  # lowest of 3 runs: 84.4% (2026-10-06, step 1)

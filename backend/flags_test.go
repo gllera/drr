@@ -353,7 +353,7 @@ func TestCommandTree(t *testing.T) {
 		}
 	}
 	store := findCmd(t, parser.Model.Node, "store")
-	for _, want := range []string{"export", "import", "dedup", "compact"} {
+	for _, want := range []string{"export", "import", "dedup", "compact", "migrate"} {
 		findCmd(t, store, want)
 	}
 	// art is a leaf now (the old ls/fetch children are gone).
