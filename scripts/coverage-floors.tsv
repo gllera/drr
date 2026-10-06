@@ -48,11 +48,23 @@
 # its pack engine and its seen-sidecar codec. A row re-derived later carries its
 # own note.
 #
+# `importer` is `drr import srr` (backend/importer): the directory protocol,
+# the snapshot, the build and the verification. A regression there publishes
+# an incomplete store, imports the wrong rows, or deletes what is not a failed
+# import's leftover. Its decoders, backend/internal/srrimport, are srr code
+# frozen at the drr-fork-point tag (spec §6) and belong to no area: the
+# Makefile's cover-be filters them out of the profile before this file is
+# read, because the `total` row's `.` cannot say "everything except". At
+# that change (step 4b.6, 2026-10-06) the profile held 8356 statements
+# with srrimport and 8123 without; `total` was re-derived from the
+# filtered runs and carries its own note.
+#
 # area      pattern                  floor    measured
 
-total       .                         87.0  # 88.3  every package in the profile
+total       .                         87.0  # 88.2  every package but internal/srrimport (re-derived at step 4b.6, 2026-10-06)
 engine      ^drr/engine/              81.0  # 82.5  the SQLite+packs writer
 sqlstore    ^drr/sqlstore/            83.0  # 84.8  drr.db's open, pragmas, pools and migrations
 store       ^drr/store/               81.0  # 82.6  the local data-dir backend (asset uploads)
 mod         ^drr/mod/                 94.0  # 95.4  the content pipeline
 ingest      ^drr/ingest/              92.0  # 93.5  the feed parser + external protocol
+importer    ^drr/importer/            87.0  # 88.8  drr import srr (lowest of 3 runs, 2026-10-06, step 4b.6)

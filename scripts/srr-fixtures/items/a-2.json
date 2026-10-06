@@ -1,0 +1,3 @@
+{"etag":"\"a-2\"","last_modified":"Mon, 05 Oct 2026 11:00:00 GMT","items":[
+ {"guid":103,"title":"Alpha three","content":"<p>beta in content</p>","link":"https://feeds.example.com/a/3","published":"2026-10-05T10:30:00Z"},
+ {"guid":101,"title":"Alpha one","content":"<p>Alpha one body <img src=\"#/shared.png\"></p>","link":"https://feeds.example.com/a/1","published":"2026-10-05T09:00:00Z"}]}

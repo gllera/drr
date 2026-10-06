@@ -306,17 +306,38 @@ func TestCommandTree(t *testing.T) {
 	for _, c := range parser.Model.Children {
 		rootCmds[c.Name] = true
 	}
-	for _, want := range []string{"fetch", "art", "feed", "store", "asset",
+	for _, want := range []string{"fetch", "art", "feed", "store", "import", "asset",
 		"recipe", "watch", "preview", "serve", "mcp",
 		"config", "version"} {
 		if !rootCmds[want] {
 			t.Errorf("top-level command %q missing", want)
 		}
 	}
-	for _, gone := range []string{"export", "import", "dedup", "compact"} {
+	for _, gone := range []string{"export", "dedup", "compact"} {
 		if rootCmds[gone] {
 			t.Errorf("top-level command %q must have moved under store", gone)
 		}
+	}
+	// `import` is top-level again, but only as the one-shot store importer: a
+	// group whose single child is `srr` (step-4 design §6.3). srr's own
+	// top-level `import <config.json>` stays `store import` (asserted below),
+	// and a bare `drr import <file>` must not parse.
+	imp := findCmd(t, parser.Model.Node, "import")
+	var children []string
+	for _, c := range imp.Children {
+		children = append(children, c.Name)
+	}
+	if len(children) != 1 || children[0] != "srr" {
+		t.Errorf("import's children = %v, want exactly [srr]", children)
+	}
+	srrFlags := nodeFlags(findCmd(t, imp, "srr"))
+	for _, want := range []string{"from", "sample"} {
+		if !srrFlags[want] {
+			t.Errorf("import srr lacks --%s", want)
+		}
+	}
+	if _, err := parser.Parse([]string{"import", "cfg.json"}); err == nil {
+		t.Error("drr import cfg.json parsed: srr's top-level config import must stay gone (it is drr store import)")
 	}
 	// Removed outright: drr embeds its reader, so `frontend update` (and its
 	// `frontend` group) no longer exists, drr has no syndication, and `inspect`

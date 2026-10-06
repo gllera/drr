@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"drr/importer"
 	"drr/ingest"
 	"drr/mod"
 
@@ -34,7 +35,7 @@ const (
 	// The scoped-knob defaults seedScopedDefaults also seeds. They live here
 	// for the same reason as the two above: the kong tag and the seed are
 	// two consumers of one value, and nothing compares them — a default
-	// changed in the tag alone would give `srr fetch` one value and a
+	// changed in the tag alone would give `drr fetch` one value and a
 	// non-embedding command that still reaches the writer another.
 	defaultCacheMaxAge     = 72 * time.Hour
 	defaultFetchBackoffMax = time.Hour
@@ -94,6 +95,7 @@ type CLI struct {
 	Art      ArtCmd      `cmd:"" aliases:"a" help:"List stored articles."`
 	Feed     FeedGroup   `cmd:"" aliases:"f" help:"Feed management."`
 	StoreCmd StoreGroup  `cmd:"" name:"store" help:"Store-level operations: config export/import, dedup default, migrate, check."`
+	Import   ImportGroup `cmd:"" help:"One-shot import from another store format (drr import srr)."`
 	Asset    AssetGroup  `cmd:"" help:"Self-hosted asset tooling (repair a published object)."`
 	Recipe   RecipeGroup `cmd:"" help:"Manage processing recipes (named {ingest, pipe} bundles)."`
 	Watch    WatchGroup  `cmd:"" help:"Manage keyword watchlists (named per-article match rules)."`
@@ -146,7 +148,7 @@ func readConfig() ([]byte, error) {
 // --cache-dir/DRR_CACHE_DIR is unset: os.UserCacheDir()/drr (i.e. $XDG_CACHE_HOME
 // or ~/.cache) → $TMPDIR/drr. Always non-empty. Registered as the kong ${cacheDir}
 // var so this resolved path becomes the CacheDir flag default — visible in --help
-// and `srr config` — and re-applied as the post-parse floor in main(), so
+// and `drr config` — and re-applied as the post-parse floor in main(), so
 // globals.CacheDir is ALWAYS set (an explicitly empty `cache-dir:` in YAML would
 // otherwise slip past the kong default). The cache is disposable (the store
 // remains the source of truth), so a less-ideal location only costs re-downloads.
@@ -158,7 +160,7 @@ func defaultCacheDir() string {
 }
 
 // scopedYAMLFlags routes the flags whose kong declarations moved off Globals
-// (flags.go) to their bare TOP-LEVEL srr.yaml key. kong-yaml resolves a flag
+// (flags.go) to their bare TOP-LEVEL drr.yaml key. kong-yaml resolves a flag
 // at its command path ("fetch-cache-dir"), which would orphan the top-level
 // keys existing config files use; this set restores those — and ONLY those,
 // so a stray top-level "interval:" or "tag:" can never be captured by a
@@ -178,7 +180,7 @@ func configResolver(inner kong.Resolver, root map[string]any) kong.Resolver {
 	return kong.ResolverFunc(func(ctx *kong.Context, parent *kong.Path, flag *kong.Flag) (any, error) {
 		for _, env := range flag.Tag.Envs {
 			// A set-but-empty env var is treated as unset (matching the
-			// DRR_CONFIG_INLINE convention) so a blank SRR_* doesn't suppress the
+			// DRR_CONFIG_INLINE convention) so a blank DRR_* doesn't suppress the
 			// YAML/default value and leave the flag empty.
 			if v, ok := os.LookupEnv(env); ok && v != "" {
 				return nil, nil
@@ -207,6 +209,7 @@ func kongOptions(resolver kong.Resolver) []kong.Option {
 			"fetchBackoffMax": fmt.Sprintf("%dh", defaultFetchBackoffMax/time.Hour),
 			"notifyAfter":     fmt.Sprint(defaultNotifyAfter),
 			"cacheDir":        defaultCacheDir(),
+			"importSample":    fmt.Sprint(importer.DefaultSample),
 		},
 		kong.Name("drr"),
 		kong.Description("drr — an RSS reader with a server-read API."),
@@ -232,7 +235,7 @@ func main() {
 
 	var cli CLI
 	globals = &cli.Globals
-	// Seed the scoped knobs (compiled default + SRR_* env) BEFORE Parse:
+	// Seed the scoped knobs (compiled default + DRR_* env) BEFORE Parse:
 	// commands embedding the flag structs overwrite these via AfterApply with
 	// fully-resolved values; the rest never run on Go zero values (flags.go).
 	seedScopedDefaults(globals)
@@ -288,7 +291,7 @@ func main() {
 	mod.AllowPrivateFetch = globals.AllowPrivateFetch
 	// #selfhost enforces the asset size cap at download (KB → bytes).
 	mod.MaxAssetSize = int64(globals.MaxAssetSize) * (1 << 10)
-	// srr.yaml `secrets:` merged into external ingest/mod command environments.
+	// drr.yaml `secrets:` merged into external ingest/mod command environments.
 	mod.SetSecrets(secrets)
 
 	err = ctx.Run()

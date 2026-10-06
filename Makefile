@@ -156,12 +156,18 @@ bench-be:
 # test-be's wall time) to gate a P3 ratchet — the point is that the number
 # cannot silently rot, not that every commit pays for it. Ratcheting a floor up
 # is a one-line diff in the .tsv.
+#
+# The profile is filtered before the check: backend/internal/srrimport is srr's
+# decoders frozen at the drr-fork-point tag (spec §6), excluded from every
+# floor, and the floors file's `total` row (`.`) cannot express "everything
+# except" in an ERE. The filtered copy sits beside the profile.
 COVER_PROFILE ?= dist/coverage-be.out
 COVER_FLOORS ?= scripts/coverage-floors.tsv
 
 cover-be: | dist
 	cd backend && go test -coverprofile=../$(COVER_PROFILE) -covermode=set ./...
-	scripts/check-coverage.sh $(COVER_PROFILE) $(COVER_FLOORS)
+	grep -v '^drr/internal/srrimport/' $(COVER_PROFILE) > $(COVER_PROFILE).filtered
+	scripts/check-coverage.sh $(COVER_PROFILE).filtered $(COVER_FLOORS)
 
 # perf-search: the early search probe (design §7.4), kept OUT of verify like
 # bench-be. It builds — or reuses — the shared 1M-article perf stores
@@ -228,3 +234,16 @@ release-bins: embed-fe | dist
 
 clean:
 	rm -rf frontend/.parcel-cache dist $(WEBUI_DIST)
+
+.PHONY: srr-fixtures
+
+# srr-fixtures regenerates the srr stores drr's importer is tested against
+# (backend/internal/srrimport/testdata/srr; step-4 design §7). Kept OUT of
+# verify: it builds srr at the drr-fork-point tag in a temporary git worktree,
+# which needs the tag's module graph (a warm module cache, or the network).
+# The stores are committed; after regenerating, review the diff and re-record
+# the importer's golden dump.
+SRR_FIXTURES ?= backend/internal/srrimport/testdata/srr
+
+srr-fixtures:
+	bash scripts/srr-fixtures/generate.sh $(SRR_FIXTURES)
