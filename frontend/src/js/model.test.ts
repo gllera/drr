@@ -31,6 +31,13 @@ const OWNERS: Record<string, string> = {
    readerPainted: "reader.ts",
    profileRev: "profile.ts",
    profileMountsRev: "profile.ts",
+   // The read API's client core (step-5 design §8.4), all added in 5a.1.
+   instance: "state.ts",
+   stateRev: "state.ts",
+   readRev: "readstate.ts",
+   windowRev: "window.ts",
+   laneEpoch: "nav.ts",
+   sessionExpired: "api.ts",
 }
 
 const here = dirname(fileURLToPath(import.meta.url))
@@ -69,6 +76,9 @@ describe("model", () => {
       for (const n of [model.profileRev, model.profileMountsRev]) expect(n()).toBe(0)
       for (const b of [model.rendering, model.split, model.paneHidden, model.readerPainted]) expect(b()).toBe(false)
       expect(model.printSplit()).toBe(null)
+      expect(model.instance()).toBe("")
+      for (const n of [model.stateRev, model.readRev, model.windowRev, model.laneEpoch]) expect(n()).toBe(0)
+      expect(model.sessionExpired()).toBe(false)
    })
 
    it("cursor, laneTokens, syncStatus, seen and saved ignore structurally equal writes", () => {

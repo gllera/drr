@@ -18,6 +18,7 @@ import { stampSrc, timeAgo } from "./fmt"
 import { setPager, type PagerSide } from "./gestures"
 import { prefersReducedMotion } from "./motion"
 import * as nav from "./nav"
+import { COMMIT_WAIT_MS } from "./timing"
 
 export interface PagerDeps {
    // app.ts's guarded step. Resolves false when nothing moved — a busy mutex or
@@ -49,10 +50,10 @@ const SETTLE_EASE = "cubic-bezier(0.2, 0, 0, 1)"
 // The timer that closes a settle, a hair past the longest it can run.
 const SETTLE_CLOSE_PAD_MS = 50
 // How long a committed step may hold the surface parked off-screen before the
-// pager takes it back (see commitStep). Comfortably under app.ts's
-// BUSY_STUCK_MS (60s) — that relationship is the point, not the number: raising
-// this past the stale-mutex window reopens the invisible-article hole below it.
-const COMMIT_WAIT_MS = 15_000
+// pager takes it back (see commitStep) is COMMIT_WAIT_MS (timing.ts), under
+// app.ts's BUSY_STUCK_MS — that relationship is the point, not the number:
+// raising it past the stale-mutex window reopens the invisible-article hole
+// below. timing.test.ts pins it.
 
 let d: PagerDeps
 // The preview page and the nodes inside it, kept together: the box is what

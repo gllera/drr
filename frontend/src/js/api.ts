@@ -1,0 +1,181 @@
+// api.ts — the reader's one transport (spec §5.1; step-5 design §3.2). Every
+// /api/* request goes through apiGet/apiPost, which own: the `i` parameter, the
+// 30 s abort armed over the request AND the body read (the bound app.ts's
+// stuck-mutex reclaim rests on, timing.ts), the JSON content-type check, and
+// the classification the outbox's keep/drop rule (spec §5.4) and the
+// session-expired prompt are built on.
+//
+// It reads an {error} body structurally rather than through the generated
+// IErrorWire, so this module needs nothing from step 3's DTOs.
+import { canonicalUrl, type Query } from "./api-url"
+import * as model from "./model"
+import { API_TIMEOUT_MS } from "./timing"
+
+export type { Query } from "./api-url"
+
+export type ApiErrorKind =
+   | "http" // a non-2xx answer; `status`, and `error` when the body was {error} JSON
+   | "session" // the session expired: a redirected response, a non-JSON 2xx, or a 401 (RDR-11)
+   | "timeout" // our timer fired (API_TIMEOUT_MS, or the caller's deadline)
+   | "network" // fetch rejected for any other reason (offline, DNS, reset)
+   | "abort" // the caller's signal aborted (a superseded search)
+   | "json" // a 2xx JSON response whose body did not parse
+
+export class ApiError extends Error {
+   readonly kind: ApiErrorKind
+   readonly status: number // 0 when no response arrived
+   readonly error?: string // the {error} field of a JSON error body
+
+   constructor(kind: ApiErrorKind, status: number, message: string, error?: string) {
+      super(message)
+      this.name = "ApiError"
+      this.kind = kind
+      this.status = status
+      this.error = error
+   }
+}
+
+export interface ApiOptions {
+   i?: string | null // undefined = the current instance (setInstance); null = no `i` (GET /api/state only)
+   signal?: AbortSignal // the caller's abort; rejects with kind "abort"
+   deadline?: number // absolute Date.now() ms; the timer is min(API_TIMEOUT_MS, deadline − now)
+   ifNoneMatch?: string // GET /api/state's poll; a 304 resolves with body null
+   keepalive?: boolean // the outbox's pagehide / hidden flush
+}
+
+export interface ApiResponse<T> {
+   status: number
+   etag: string | null
+   body: T | null // null only for a 304
+}
+
+let current: string | null = null
+
+// The instance every request carries unless its caller names another. state.ts
+// sets it when it installs a state.
+export function setInstance(i: string | null): void {
+   current = i
+}
+
+export function apiUrl(path: string, query: Query = [], i?: string | null): string {
+   return canonicalUrl(path, query, i === undefined ? current : i)
+}
+
+export function apiGet<T>(path: string, query: Query = [], o: ApiOptions = {}): Promise<ApiResponse<T>> {
+   return send<T>("GET", apiUrl(path, query, o.i), undefined, o)
+}
+
+export function apiPost<T>(path: string, body: unknown, o: ApiOptions = {}): Promise<ApiResponse<T>> {
+   return send<T>("POST", apiUrl(path, [], o.i), JSON.stringify(body), o)
+}
+
+// The outbox's keep rule (spec §5.4, RDR-11): timeout, network, session, json
+// and http 408/409/429/5xx keep the queued entries; any other http status —
+// 400, 404, 412 (the instance changed), 413 — drops them. Anything that is not
+// an ApiError is a bug, and keeping is the side that loses no mark.
+export function keepsQueued(e: unknown): boolean {
+   if (!(e instanceof ApiError) || e.kind !== "http") return true
+   return e.status === 408 || e.status === 409 || e.status === 429 || e.status >= 500
+}
+
+export function isAbort(e: unknown): boolean {
+   return e instanceof ApiError && e.kind === "abort"
+}
+
+const JSON_TYPE = /^application\/json\s*(;|$)/i
+
+function isJson(res: Response): boolean {
+   return JSON_TYPE.test(res.headers.get("Content-Type") ?? "")
+}
+
+// A response that proves the session expired (an auth proxy's redirect to its
+// login page, its HTML answered with 200, or its 401): the outbox keeps its
+// queue and app.ts shows the reload prompt.
+function expired(status: number, what: string): ApiError {
+   model.sessionExpired.set(true)
+   return new ApiError("session", status, `${what}: the session expired`)
+}
+
+// What a rejected fetch or body read means: our timer, the caller's abort, or
+// `fallback` when neither fired.
+function lost(why: "timeout" | "abort" | null, what: string, e: unknown, fallback: ApiErrorKind, status = 0): ApiError {
+   if (why === "timeout") return new ApiError("timeout", status, `${what}: timed out`)
+   if (why === "abort") return new ApiError("abort", status, `${what}: aborted`)
+   return new ApiError(fallback, status, `${what}: ${e instanceof Error ? e.message : String(e)}`)
+}
+
+async function send<T>(
+   method: "GET" | "POST",
+   url: string,
+   body: string | undefined,
+   o: ApiOptions,
+): Promise<ApiResponse<T>> {
+   const what = `${method} ${url}`
+   if (o.signal?.aborted) throw new ApiError("abort", 0, `${what}: aborted`)
+   const budget = o.deadline === undefined ? API_TIMEOUT_MS : Math.min(API_TIMEOUT_MS, o.deadline - Date.now())
+   if (budget <= 0) throw new ApiError("timeout", 0, `${what}: the deadline had passed`)
+
+   // One controller per call. The caller's signal is linked by a listener, not
+   // AbortSignal.any: the unit tests' jsdom AbortSignal is not the one
+   // AbortSignal.any composes. The timer stays armed until the body is read, so
+   // a response that sends its headers and then stalls aborts too.
+   const ctrl = new AbortController()
+   let why: "timeout" | "abort" | null = null
+   const timer = setTimeout(() => {
+      why ??= "timeout"
+      ctrl.abort(new DOMException(`${what} timed out`, "TimeoutError"))
+   }, budget)
+   const onAbort = (): void => {
+      why ??= "abort"
+      ctrl.abort(o.signal?.reason)
+   }
+   o.signal?.addEventListener("abort", onAbort)
+   try {
+      // A GET sends no Content-Type: the boot GET /api/state must match the
+      // shell's <link rel=preload as=fetch crossorigin> (spec §5.1).
+      const headers: Record<string, string> = {}
+      if (body !== undefined) headers["Content-Type"] = "application/json"
+      if (o.ifNoneMatch !== undefined) headers["If-None-Match"] = o.ifNoneMatch
+      let res: Response
+      try {
+         res = await fetch(url, {
+            method,
+            headers,
+            body,
+            credentials: "same-origin",
+            signal: ctrl.signal,
+            keepalive: o.keepalive ?? false,
+         })
+      } catch (e) {
+         throw lost(why, what, e, "network")
+      }
+      const etag = res.headers.get("ETag")
+      if (res.redirected) throw expired(res.status, what)
+      if (res.status === 401) throw expired(401, what)
+      if (res.status === 304 && o.ifNoneMatch !== undefined) return { status: 304, etag, body: null }
+      if (res.status >= 200 && res.status < 300) {
+         if (!isJson(res)) throw expired(res.status, what)
+         try {
+            return { status: res.status, etag, body: (await res.json()) as T }
+         } catch (e) {
+            throw lost(why, what, e, "json", res.status)
+         }
+      }
+      // Any other status is an error whatever its body (spec §4.4); a JSON
+      // {error} body only names it.
+      let error: string | undefined
+      if (isJson(res)) {
+         try {
+            const j: unknown = await res.json()
+            if (j !== null && typeof j === "object" && typeof (j as { error?: unknown }).error === "string")
+               error = (j as { error: string }).error
+         } catch (e) {
+            if (why !== null) throw lost(why, what, e, "http", res.status)
+         }
+      }
+      throw new ApiError("http", res.status, `${what}: ${res.status}${error === undefined ? "" : ` ${error}`}`, error)
+   } finally {
+      clearTimeout(timer)
+      o.signal?.removeEventListener("abort", onAbort)
+   }
+}

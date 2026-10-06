@@ -1,0 +1,275 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { apiGet, apiPost, apiUrl, ApiError, isAbort, keepsQueued, setInstance } from "./api"
+import { articleUrl, canonicalUrl } from "./api-url"
+import * as model from "./model"
+import { API_TIMEOUT_MS } from "./timing"
+
+// A canned fetch: each test says what the next call answers. The fake server
+// (testkit/fake-server.ts, 5a.2a) drives the transport in every later test;
+// these cases are the transport's own contract.
+type Init = RequestInit & { signal: AbortSignal }
+const calls: Array<{ url: string; init: Init }> = []
+let answer: (url: string, init: Init) => Promise<Response>
+
+const json = (status: number, body: unknown, headers: Record<string, string> = {}): Response =>
+   new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json", ...headers } })
+
+// Headers now, then a body that never arrives and errors once the request is
+// aborted: the "timer armed over the body" case.
+function stalledBody(signal: AbortSignal, status = 200): Response {
+   const stream = new ReadableStream<Uint8Array>({
+      start(c) {
+         signal.addEventListener("abort", () => c.error(signal.reason))
+      },
+   })
+   return new Response(stream, { status, headers: { "Content-Type": "application/json" } })
+}
+
+// No headers at all until the request is aborted.
+const hung = (init: Init): Promise<Response> =>
+   new Promise((_, reject) => init.signal.addEventListener("abort", () => reject(init.signal.reason)))
+
+function settled<T>(p: Promise<T>): { done: () => boolean; error: () => unknown } {
+   let done = false
+   let error: unknown
+   p.then(
+      () => (done = true),
+      (e: unknown) => {
+         done = true
+         error = e
+      },
+   )
+   return { done: () => done, error: () => error }
+}
+
+beforeEach(() => {
+   calls.length = 0
+   answer = async () => json(200, {})
+   vi.stubGlobal("fetch", (url: string, init: Init) => {
+      calls.push({ url, init })
+      return answer(url, init)
+   })
+   setInstance("inst")
+   model.sessionExpired.set(false)
+})
+
+afterEach(() => {
+   vi.useRealTimers()
+   vi.unstubAllGlobals()
+   setInstance(null)
+})
+
+describe("canonical URLs (api-url.ts)", () => {
+   it("keeps the caller's pair order and puts i last", () => {
+      expect(
+         canonicalUrl(
+            "/api/list",
+            [
+               ["lane", "t:news & more"],
+               ["unread", 1],
+               ["at", "first_unread"],
+            ],
+            "a/b",
+         ),
+      ).toBe("/api/list?lane=t%3Anews%20%26%20more&unread=1&at=first_unread&i=a%2Fb")
+   })
+
+   it("sends no i when it is null, and no ? when nothing is sent", () => {
+      expect(canonicalUrl("/api/state", [], null)).toBe("/api/state")
+      expect(canonicalUrl("/api/list", [["lane", "saved"]], null)).toBe("/api/list?lane=saved")
+   })
+
+   it("prints ids in canonical decimal, id 0 included", () => {
+      expect(articleUrl(0, "x")).toBe("/api/article/0?i=x")
+      expect(articleUrl(2 ** 53 - 1, "x")).toBe("/api/article/9007199254740991?i=x")
+   })
+
+   it("apiUrl takes the current instance unless the caller names one or none", () => {
+      expect(apiUrl("/api/list", [["lane", "all"]])).toBe("/api/list?lane=all&i=inst")
+      expect(apiUrl("/api/list", [["lane", "all"]], "other")).toBe("/api/list?lane=all&i=other")
+      expect(apiUrl("/api/state", [], null)).toBe("/api/state")
+   })
+})
+
+describe("requests", () => {
+   it("a GET sends no Content-Type, same-origin credentials and the current instance", async () => {
+      answer = async () => json(200, { ok: 1 }, { ETag: '"e1"' })
+      const r = await apiGet<{ ok: number }>("/api/list", [["lane", "all"]])
+      expect(r).toEqual({ status: 200, etag: '"e1"', body: { ok: 1 } })
+      expect(calls[0].url).toBe("/api/list?lane=all&i=inst")
+      expect(calls[0].init.method).toBe("GET")
+      expect(calls[0].init.credentials).toBe("same-origin")
+      expect(calls[0].init.headers).toEqual({})
+      expect(calls[0].init.body).toBeUndefined()
+      expect(calls[0].init.keepalive).toBe(false)
+   })
+
+   it("a POST sends one JSON value labelled application/json, keepalive when asked", async () => {
+      await apiPost("/api/read", { ids: [0, 3], read: true }, { keepalive: true })
+      expect(calls[0].url).toBe("/api/read?i=inst")
+      expect(calls[0].init.method).toBe("POST")
+      expect(calls[0].init.headers).toEqual({ "Content-Type": "application/json" })
+      expect(calls[0].init.body).toBe('{"ids":[0,3],"read":true}')
+      expect(calls[0].init.keepalive).toBe(true)
+   })
+
+   it("a conditional state poll resolves a 304 with a null body", async () => {
+      answer = async () => new Response(null, { status: 304, headers: { ETag: '"e1"' } })
+      const r = await apiGet("/api/state", [], { i: null, ifNoneMatch: '"e1"' })
+      expect(calls[0].url).toBe("/api/state")
+      expect(calls[0].init.headers).toEqual({ "If-None-Match": '"e1"' })
+      expect(r).toEqual({ status: 304, etag: '"e1"', body: null })
+   })
+
+   it("a 304 nobody asked for is an http error", async () => {
+      answer = async () => new Response(null, { status: 304 })
+      await expect(apiGet("/api/state", [], { i: null })).rejects.toMatchObject({ kind: "http", status: 304 })
+   })
+})
+
+describe("classification and the outbox's keep rule (spec §5.4)", () => {
+   const cases: Array<[number, boolean]> = [
+      [400, false],
+      [404, false],
+      [410, false],
+      [412, false],
+      [413, false],
+      [415, false],
+      [408, true],
+      [409, true],
+      [429, true],
+      [500, true],
+      [503, true],
+   ]
+   it.each(cases)("http %i → keepsQueued %s", async (status, keep) => {
+      answer = async () => json(status, { error: `e${status}` })
+      const e = await apiPost("/api/read", { ids: [], read: true }).catch((x: unknown) => x)
+      expect(e).toBeInstanceOf(ApiError)
+      expect(e).toMatchObject({ kind: "http", status, error: `e${status}` })
+      expect(keepsQueued(e)).toBe(keep)
+      expect(model.sessionExpired()).toBe(false)
+   })
+
+   it("a text/plain error (the guard's 403, the mux's 405) is an http error without an error field", async () => {
+      answer = async () => new Response("forbidden", { status: 403, headers: { "Content-Type": "text/plain" } })
+      const e = await apiGet("/api/list").catch((x: unknown) => x)
+      expect(e).toMatchObject({ kind: "http", status: 403 })
+      expect((e as ApiError).error).toBeUndefined()
+      expect(keepsQueued(e)).toBe(false)
+   })
+
+   it("a non-JSON 200 (the auth proxy's login page) is session-expired: kept, and the prompt is raised", async () => {
+      answer = async () => new Response("<html>login</html>", { status: 200, headers: { "Content-Type": "text/html" } })
+      const e = await apiPost("/api/read", { ids: [1], read: true }).catch((x: unknown) => x)
+      expect(e).toMatchObject({ kind: "session", status: 200 })
+      expect(keepsQueued(e)).toBe(true)
+      expect(model.sessionExpired()).toBe(true)
+   })
+
+   it("a redirected 200 is session-expired even when it is JSON", async () => {
+      answer = async () => {
+         const r = json(200, {})
+         Object.defineProperty(r, "redirected", { value: true })
+         return r
+      }
+      const e = await apiGet("/api/list").catch((x: unknown) => x)
+      expect(e).toMatchObject({ kind: "session" })
+      expect(keepsQueued(e)).toBe(true)
+      expect(model.sessionExpired()).toBe(true)
+   })
+
+   it("a 401 is session-expired (RDR-11): kept, and the prompt is raised", async () => {
+      answer = async () => json(401, { error: "unauthorized" })
+      const e = await apiPost("/api/saved", { id: 1, saved: true }).catch((x: unknown) => x)
+      expect(e).toMatchObject({ kind: "session", status: 401 })
+      expect(keepsQueued(e)).toBe(true)
+      expect(model.sessionExpired()).toBe(true)
+   })
+
+   it("a rejected fetch is a network error, kept", async () => {
+      answer = async () => {
+         throw new TypeError("Failed to fetch")
+      }
+      const e = await apiGet("/api/list").catch((x: unknown) => x)
+      expect(e).toMatchObject({ kind: "network", status: 0 })
+      expect(keepsQueued(e)).toBe(true)
+   })
+
+   it("a 2xx JSON body that does not parse is a json error, kept", async () => {
+      answer = async () => new Response("{nope", { status: 200, headers: { "Content-Type": "application/json" } })
+      const e = await apiGet("/api/list").catch((x: unknown) => x)
+      expect(e).toMatchObject({ kind: "json", status: 200 })
+      expect(keepsQueued(e)).toBe(true)
+   })
+
+   it("a charset parameter on the JSON type is still JSON", async () => {
+      answer = async () =>
+         new Response('{"a":1}', { status: 200, headers: { "Content-Type": "application/json; charset=utf-8" } })
+      await expect(apiGet("/api/list")).resolves.toMatchObject({ body: { a: 1 } })
+   })
+
+   it("anything that is not an ApiError keeps: losing a mark to a bug is the worse failure", () => {
+      expect(keepsQueued(new Error("bug"))).toBe(true)
+      expect(isAbort(new Error("x"))).toBe(false)
+   })
+})
+
+describe("timers and aborts", () => {
+   it("aborts a request whose headers never arrive at API_TIMEOUT_MS", async () => {
+      vi.useFakeTimers()
+      answer = (_u, init) => hung(init)
+      const s = settled(apiGet("/api/list"))
+      await vi.advanceTimersByTimeAsync(API_TIMEOUT_MS - 1)
+      expect(s.done()).toBe(false)
+      await vi.advanceTimersByTimeAsync(1)
+      expect(s.error()).toMatchObject({ kind: "timeout" })
+      expect(keepsQueued(s.error())).toBe(true)
+   })
+
+   it("keeps the timer armed over the body: headers then a stalled body still time out", async () => {
+      vi.useFakeTimers()
+      answer = async (_u, init) => stalledBody(init.signal)
+      const s = settled(apiGet("/api/list"))
+      await vi.advanceTimersByTimeAsync(API_TIMEOUT_MS - 1)
+      expect(s.done()).toBe(false)
+      await vi.advanceTimersByTimeAsync(1)
+      expect(s.error()).toMatchObject({ kind: "timeout" })
+   })
+
+   it("keeps it armed over an error body too: a 503 whose JSON body stalls is a timeout", async () => {
+      vi.useFakeTimers()
+      answer = async (_u, init) => stalledBody(init.signal, 503)
+      const s = settled(apiGet("/api/list"))
+      await vi.advanceTimersByTimeAsync(API_TIMEOUT_MS)
+      expect(s.error()).toMatchObject({ kind: "timeout", status: 503 })
+   })
+
+   it("times a request at min(API_TIMEOUT_MS, deadline − now)", async () => {
+      vi.useFakeTimers()
+      answer = (_u, init) => hung(init)
+      const s = settled(apiGet("/api/list", [], { deadline: Date.now() + 5_000 }))
+      await vi.advanceTimersByTimeAsync(4_999)
+      expect(s.done()).toBe(false)
+      await vi.advanceTimersByTimeAsync(1)
+      expect(s.error()).toMatchObject({ kind: "timeout" })
+   })
+
+   it("rejects at once, sending nothing, when the deadline has passed", async () => {
+      await expect(apiGet("/api/list", [], { deadline: Date.now() - 1 })).rejects.toMatchObject({ kind: "timeout" })
+      expect(calls).toHaveLength(0)
+   })
+
+   it("the caller's abort rejects with kind abort, before and during the request", async () => {
+      const pre = new AbortController()
+      pre.abort()
+      const e1 = await apiGet("/api/list", [], { signal: pre.signal }).catch((x: unknown) => x)
+      expect(isAbort(e1)).toBe(true)
+      expect(calls).toHaveLength(0)
+
+      answer = (_u, init) => hung(init)
+      const ctrl = new AbortController()
+      const p = apiGet("/api/list", [], { signal: ctrl.signal }).catch((x: unknown) => x)
+      ctrl.abort()
+      expect(isAbort(await p)).toBe(true)
+   })
+})

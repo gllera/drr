@@ -68,6 +68,21 @@ export const rendering = signal(false)
 // from here rather than from model.split.
 export const printSplit = signal<boolean | null>(null)
 
+// ── The read API's client core (step-5 design §8.4) ───────────────────────────
+// All six are added in one commit so no later lane edits this file for them.
+// The /api/state instance the resident state belongs to; "" until boot installs one.
+export const instance = signal("")
+// Bumped whenever state.ts adopts a state or applies counts, saved, health or fetched_at.
+export const stateRev = signal(0)
+// Bumped on every change of readstate.ts's read-flag overlay.
+export const readRev = signal(0)
+// Bumped whenever a lane window absorbs a page (nav/window.ts).
+export const windowRev = signal(0)
+// Bumped by every explicit lane entry (nav.ts); a view's identity includes it.
+export const laneEpoch = signal(0)
+// Set by api.ts when a response proves the session expired (app.ts prompts a reload).
+export const sessionExpired = signal(false)
+
 // ── Status the settings footer reads ──────────────────────────────────────────
 export const syncStatus = signal<SyncStatus>({ on: false, okAt: 0, error: "" }, shallowEqual)
 export const refreshError = signal("")

@@ -37,6 +37,7 @@ import { initSplit, isSplit, onSplitChange } from "./split"
 import { arrayEqual, effect, onChange } from "./signals"
 import { lsGet, lsSet } from "./storage"
 import * as sync from "./sync"
+import { BUSY_STUCK_MS } from "./timing"
 
 // Which surface has the KEYBOARD is model.focus, written by showList /
 // showReader below, and once directly by init() to seed the reader-boot
@@ -62,18 +63,11 @@ let effects: Effects | null = null
 let busy = false
 let busyToken = 0
 let busyAt = 0
-// INVARIANT (ENG7): this must stay comfortably ABOVE data.ts's FETCH_TIMEOUT_MS
-// (30s), the abort budget every store fetch is armed with. That is the whole
-// reason 60s is safe to treat as "stale": the longest bounded thing a mutex
-// holder can be waiting on is a store fetch, so a hold older than this cannot be
-// live work — it is a wedged await. Raising FETCH_TIMEOUT_MS without raising
-// this would make a slow-but-honest fetch look dead and let a second caller
-// reclaim the mutex underneath it. Documented rather than derived
-// (`2 * data.FETCH_TIMEOUT_MS`) on purpose: app.test.ts replaces the whole
-// ./data module with a mock factory, so a derived value would read undefined
-// there and quietly disable the mutex in every test. Appendix D of the findings
-// puts it as "document, don't narrow".
-const BUSY_STUCK_MS = 60_000
+// BUSY_STUCK_MS (timing.ts) must stay ABOVE every chain a mutex holder awaits:
+// a hold older than it cannot be live work, it is a wedged await. timing.ts
+// holds every bound that relationship rests on, and timing.test.ts pins the
+// inequalities (D35). It is a leaf no test mocks, so the value is real even in
+// app.test.ts, which replaces ./data with a factory.
 // Held by a LIVE owner? A stale hold (past BUSY_STUCK_MS) reads as free so the
 // next caller reclaims it. Shared by acquire() and the pre-mutation bail-outs
 // (goToList/selectFilter) so every busy check agrees on staleness.

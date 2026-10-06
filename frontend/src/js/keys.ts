@@ -98,3 +98,9 @@ export const PANE_HIDDEN_KEY = "srr-pane-hidden"
 // portable profile for the same reason as the pane width: text size and column
 // width are properties of this screen, not of any store.
 export const READING_KEY = "srr-reading"
+// The read API's client core (step 5). New keys take the drr- prefix; the
+// surviving srr-* keys keep theirs (RDR-17). The outbox's queue (outbox.ts),
+// exactly spec §5.4's shape, and the last /api/state instance this device saw
+// (state.ts), which lets boot send the landing list beside the state.
+export const OUTBOX_KEY = "drr-outbox"
+export const INSTANCE_KEY = "drr-instance"
