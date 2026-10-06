@@ -45,33 +45,66 @@ func (o *AssetHealCmd) Run() error {
 		return err
 	}
 	defer be.Close()
-	return healAsset(ctx, be, o.Key, o.File, o.ContentType, o.Create, o.DryRun)
+	size, err := healAsset(ctx, be, o.Key, o.File, o.ContentType, o.Create, o.DryRun)
+	if err != nil || o.DryRun {
+		return err
+	}
+	return bookHealedSize(ctx, o.Key, size)
+}
+
+// bookHealedSize records a healed asset's new size (spec §3.4): one write
+// transaction sets asset_refs.size, moves the owning feed's ab by the
+// difference when articles still reference the key, and bumps gen (D43: ab is
+// in /api/state and nothing else changes), so ab stays the owner sum that
+// `drr store check` compares it with. A key no article references has no row,
+// and nothing is booked. The bytes are already on disk when this runs. If the
+// booking fails, asset_refs.size and ab both still hold the old size and
+// agree with each other, so the store check (which never stats an asset file)
+// cannot see the drift and --repair cannot fix it: the error names the re-run
+// instead, which rewrites the same bytes and books the size.
+func bookHealedSize(ctx context.Context, key string, size int64) error {
+	var found bool
+	err := withDBCtx(ctx, true, func(ctx context.Context, db *DB) error {
+		var err error
+		if found, err = db.Tx().SetAssetSize(ctx, key, size); err != nil {
+			return err
+		}
+		return db.Commit(ctx)
+	})
+	if err != nil {
+		return fmt.Errorf("asset %q is healed on disk, but booking its new size failed, so the owning feed's ab still counts the old one; re-run the same drr asset heal command to book it (rewriting the same bytes is harmless): %w", key, err)
+	}
+	if !found {
+		slog.Info("healed asset is not referenced by any article; no size to book", "key", key)
+	}
+	return nil
 }
 
 // healAsset validates the key, requires the object to already exist unless
 // create is set (a missing key is usually a typo, and creating it would orphan
 // an object nothing references — but a referenced-but-deleted key is
 // legitimately re-created), and overwrites it with the file's bytes and the
-// given or derived Content-Type.
-func healAsset(ctx context.Context, be store.Backend, key, file, contentType string, create, dryRun bool) error {
+// given or derived Content-Type. It returns the file's size, which the caller
+// books (bookHealedSize) unless this was a dry run.
+func healAsset(ctx context.Context, be store.Backend, key, file, contentType string, create, dryRun bool) (int64, error) {
 	if !assetKeyRe.MatchString(key) {
-		return fmt.Errorf("key %q is not an assets/<2-hex>/<16-hex><ext> key", key)
+		return 0, fmt.Errorf("key %q is not an assets/<2-hex>/<16-hex><ext> key", key)
 	}
 	// One Stat answers both questions. Existence, because a nil error proves
 	// presence and fs.ErrNotExist proves absence — anything else is "could not
 	// tell", which must NOT read as "does not exist" here: --create would then
 	// happily publish a brand-new object over a transient outage. And oldSize,
-	// because a heal that CHANGES the size skews the owning feed's AssetBytes
-	// counter (see the accepted-skew note below), so both numbers belong in the
-	// log line and in the preview. (This used to be a body-carrying Get plus a
-	// Stat — two round-trips, the first pulling bytes only to drop them.)
+	// because a heal that CHANGES the size moves the owning feed's ab (booked
+	// by the caller), so both numbers belong in the log line and in the
+	// preview. (This used to be a body-carrying Get plus a Stat — two
+	// round-trips, the first pulling bytes only to drop them.)
 	oldSize, exists, err := store.StatOptional(ctx, be, key)
 	switch {
 	case err != nil:
-		return fmt.Errorf("check %q: %w", key, err)
+		return 0, fmt.Errorf("check %q: %w", key, err)
 	case exists:
 	case !create:
-		return fmt.Errorf("key %q does not exist — pass --create if an article really references it", key)
+		return 0, fmt.Errorf("key %q does not exist — pass --create if an article really references it", key)
 	default:
 		oldSize = 0
 	}
@@ -81,15 +114,15 @@ func healAsset(ctx context.Context, be store.Backend, key, file, contentType str
 	}
 	f, err := os.Open(file)
 	if err != nil {
-		return fmt.Errorf("open %q: %w", file, err)
+		return 0, fmt.Errorf("open %q: %w", file, err)
 	}
 	defer f.Close()
 	fi, err := f.Stat()
 	if err != nil {
-		return fmt.Errorf("stat %q: %w", file, err)
+		return 0, fmt.Errorf("stat %q: %w", file, err)
 	}
 	if fi.Size() == 0 {
-		return fmt.Errorf("%q is empty — refusing to publish a zero-byte asset", file)
+		return 0, fmt.Errorf("%q is empty — refusing to publish a zero-byte asset", file)
 	}
 	if dryRun {
 		fmt.Fprintf(stdout, "key: %s\n", key)
@@ -98,15 +131,13 @@ func healAsset(ctx context.Context, be store.Backend, key, file, contentType str
 		fmt.Fprintf(stdout, "  content-type: %s\n", contentType)
 		fmt.Fprintf(stdout, "  after writing you MUST purge this exact URL on the CDN edge, or the old bytes keep serving\n")
 		fmt.Fprintln(stdout, "(dry run — nothing was written)")
-		return nil
+		return fi.Size(), nil
 	}
 	if err := be.AtomicPut(ctx, key, f, store.ObjectMeta{ContentType: contentType}); err != nil {
-		return fmt.Errorf("store %q: %w", key, err)
+		return 0, fmt.Errorf("store %q: %w", key, err)
 	}
-	// old_bytes/new_bytes make the AssetBytes skew auditable: the counter is
-	// per-feed and a heal does not know the owning feed, so it is NOT adjusted
-	// here (a documented, accepted skew — see backend/CLAUDE.md asset
-	// accounting). Logging the delta is what lets an operator reconcile it.
+	// old_bytes/new_bytes keep the change auditable; the owning feed's ab
+	// moves by the same delta when the caller books the new size.
 	slog.Info("asset healed", "key", key, "old_bytes", oldSize, "new_bytes", fi.Size(),
 		"delta_bytes", fi.Size()-oldSize, "content_type", contentType)
 	// The heal overwrites an existing content-hash key in place — the one
@@ -114,5 +145,5 @@ func healAsset(ctx context.Context, be store.Backend, key, file, contentType str
 	// asset keys under a year-long immutable TTL, so the heal stays invisible
 	// there (HEAD and GET cached separately) until that exact URL is purged.
 	slog.Warn("healed key overwrote published bytes: purge this URL on the CDN edge or the old bytes keep serving", "key", key)
-	return nil
+	return fi.Size(), nil
 }
