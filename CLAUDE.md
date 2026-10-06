@@ -1,3 +1,16 @@
+> **drr transition — read first.** This repository is **drr**, a hard fork of srr being converted
+> step by step into a server-read reader: SQLite for config, metadata and read state; append-only
+> packs of per-article gzip members; one authenticated live API. The authoritative design is
+> `docs/DRR-DESIGN.md`. The local implementation decision log is
+> `docs/superpowers/plans/00-decisions.md` and the per-step plans sit beside it. Until the step-6
+> docs reset, the text below (and in `backend/CLAUDE.md`, `frontend/CLAUDE.md`, the `docs/*-SPEC.md`
+> files and `.claude/agents/`) describes **srr's static engine**, which is being replaced: the data
+> contract, manifests, idx/meta/delta tail, GC, multi-store, `/sync`, syndication, the S3/SFTP/HTTP
+> backends and `srr frontend update`. Where that text and `docs/DRR-DESIGN.md` disagree, the design
+> wins. Names: binary and module `drr`; configuration inputs `DRR_*`. Exported names keep srr's
+> spelling: `SRR_ASSET_DIR`, `SRR_NOTIFY_*`, and secret names inside `secrets:` scopes. Never push;
+> drr has no remote yet.
+
 # CLAUDE.md
 
 ## Project

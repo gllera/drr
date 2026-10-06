@@ -1,7 +1,7 @@
 /packs/
 /.vscode/
 /.claude/
-# The seven top-level spec/decision documents are PUBLISHED (2026-08-16, +
+# The top-level spec/decision documents are PUBLISHED (2026-08-16, +
 # SELF-HOSTING 2026-09-23): they are the format contract CLAUDE.md,
 # backend/CLAUDE.md and delta_test.go cite as mandatory pre-reading, plus the
 # self-hosting deployment guide. Everything else under /docs/ — findings,
@@ -15,6 +15,7 @@
 !/docs/STORE-VISIBILITY.md
 !/docs/STATIC-ENGINE-DECISION.md
 !/docs/SELF-HOSTING.md
+!/docs/DRR-DESIGN.md
 /FINDINGS-PLAN.md
 
 # Frontend
