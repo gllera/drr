@@ -20,7 +20,6 @@ import (
 	"time"
 
 	"drr/mod"
-	"drr/store"
 
 	"golang.org/x/sync/errgroup"
 )
@@ -57,15 +56,6 @@ type FetchCmd struct {
 	Net   netFlags   `embed:"" group:"Network flags:"`
 
 	Interval time.Duration `help:"Run fetch in a loop with this interval." default:"0" env:"DRR_FETCH_INTERVAL"`
-
-	// Spool / InboxProducers are the two halves of the inbox pattern, which
-	// splits fetch EGRESS from the single writer so a box with better network
-	// reach can fetch feeds the lock-holder cannot. See docs/INBOX-SPEC.md.
-	// Kong has no optional-value flags, so producer mode is a bool plus a name
-	// that defaults to this host's.
-	Spool          bool     `help:"Producer mode: fetch the selected feeds WITHOUT the store lock and spool the cycle to inbox/<name>.gz for a consolidator to drain, instead of writing packs. Requires an explicit --tag/--feed selector." env:"DRR_SPOOL"`
-	SpoolName      string   `name:"spool-name" help:"Producer slot name for --spool (default: this host's name)." env:"DRR_SPOOL_NAME"`
-	InboxProducers []string `name:"inbox-producers" sep:"," help:"Consolidator mode: drain these producers' inbox/<name>.gz spools into each cycle's batch." env:"DRR_INBOX_PRODUCERS"`
 
 	feedFilter
 
@@ -243,34 +233,6 @@ func (o *FetchCmd) selectFeeds(db *DB) ([]*Feed, error) {
 	return feeds, nil
 }
 
-// spoolSlot resolves this producer's slot name: --spool-name, else the host's
-// name. It also enforces the deliberate-partition rule — a producer must carry
-// an explicit include selector, or it would spool the whole store and duplicate
-// the consolidator's own fetching.
-func (o *FetchCmd) spoolSlot() (string, error) {
-	if len(o.Tag) == 0 && len(o.Feed) == 0 {
-		return "", fmt.Errorf("--spool requires an explicit --tag or --feed selector (a spooled partition must be deliberate)")
-	}
-	name := o.SpoolName
-	if name == "" {
-		h, err := os.Hostname()
-		if err != nil {
-			return "", fmt.Errorf("resolve spool name: %w", err)
-		}
-		name = h
-	}
-	if !validSpoolName(name) {
-		return "", fmt.Errorf("invalid spool name %q: use letters, digits, '-', '_' or '.'", name)
-	}
-	return name, nil
-}
-
-// validSpoolName keeps a producer name inside one store key segment — the name
-// is operator-supplied and lands in a store key, so it must not be able to
-// escape the inbox/ prefix. Same grammar as every other operator name that
-// lands in a key (validKeySegment).
-func validSpoolName(name string) bool { return validKeySegment(name) }
-
 // backoffActive gates the dormancy backoff to the unattended full-set loop:
 // one-shot runs (Interval == 0), the GUI single-feed path (o.only, which
 // returns before this is consulted), and any explicit include selector are a
@@ -440,7 +402,7 @@ func (g *hostGate) acquire(u string) func() {
 type fetchedFeed struct {
 	feed            *Feed
 	priorURL        string
-	priorState      inboxState
+	priorState      feedFetchState
 	priorAssetBytes int64
 }
 
@@ -707,9 +669,7 @@ func checkStoreBusy(ctx context.Context, db *DB) error {
 // running cycle — and the .locked lease is stamped far inside its TTL. What
 // follows a successful commit touches no store (the ingest-cache sweep, the
 // asset-health warnings, the notify hook), so it runs after the lock is
-// released — the hook still in commit order (notifyTurns). A producer
-// (--spool) runs only the first phase: it publishes its results as an inbox
-// envelope instead of folding them, and never locks at all.
+// released — the hook still in commit order (notifyTurns).
 func (o *FetchCmd) runFetch(ctx context.Context, client *http.Client, onFeed func(feedProgress)) error {
 	res := &fetchResults{}
 	// The progress line spans both phases. finish() is idempotent, so this one
@@ -722,7 +682,7 @@ func (o *FetchCmd) runFetch(ctx context.Context, client *http.Client, onFeed fun
 	}()
 	if err := withDBCtx(ctx, false, func(ctx context.Context, db *DB) error {
 		return o.fetchPhase(ctx, db, client, onFeed, res)
-	}); err != nil || o.Spool {
+	}); err != nil {
 		return err
 	}
 	// The alerts are decided by the fan-out alone; the turn that orders their
@@ -781,41 +741,15 @@ func (o *FetchCmd) runFetch(ctx context.Context, client *http.Client, onFeed fun
 
 // fetchPhase is the read-only half of a cycle: it snapshots the feed set and
 // everything the fan-out reads (recipes, the dedup pool, the store-default
-// horizon), runs the network fan-out over the snapshot Feed objects, and — in
-// producer mode — publishes the spool envelope and ends the cycle. It holds
-// no lock: the snapshot is consistent by construction (an atomic root naming
-// immutable manifests), the fan-out writes only content-hash assets (safe
-// from any box, like a producer), and every per-feed mutation lands on
-// snapshot objects the write phase folds back explicitly.
+// horizon) and runs the network fan-out over the snapshot Feed objects. It
+// holds no lock: the snapshot is consistent by construction (an atomic root
+// naming immutable manifests), the fan-out writes only content-hash assets,
+// and every per-feed mutation lands on snapshot objects the write phase folds
+// back explicitly.
 func (o *FetchCmd) fetchPhase(ctx context.Context, db *DB, client *http.Client, onFeed func(feedProgress), res *fetchResults) error {
 	db.core.FetchedAt = time.Now().UTC().Unix()
 
-	var spoolName string
-	if o.Spool {
-		var err error
-		if spoolName, err = o.spoolSlot(); err != nil {
-			return err
-		}
-		// Single-slot backpressure: an undrained previous spool means this
-		// producer's read-only view of the dedup state is already one cycle
-		// ahead of the store, so fetching again would re-ingest against stale
-		// state. Skip the cycle entirely instead. PRESENCE is the signal, not
-		// size: a spool that is present but reports 0 bytes (a store whose HEAD
-		// omits Content-Length) is still undrained, and treating it as drained
-		// would overwrite a cycle the consolidator has not folded in yet.
-		slot, err := inboxKey(spoolName)
-		if err != nil {
-			return err
-		}
-		undrained, err := store.Exists(ctx, db.Backend, slot)
-		if err != nil {
-			return fmt.Errorf("probe spool slot: %w", err)
-		}
-		if undrained {
-			slog.Info("previous spool not yet drained; skipping cycle", "producer", spoolName)
-			return nil
-		}
-	} else if err := checkStoreBusy(ctx, db); err != nil {
+	if err := checkStoreBusy(ctx, db); err != nil {
 		return err
 	}
 	// Asset uploader for the end-of-pipeline self-hosting step, shared across
@@ -932,23 +866,6 @@ func (o *FetchCmd) fetchPhase(ctx context.Context, db *DB, client *http.Client, 
 	// (zopfli-grade finalization can take a while on a big batch).
 	res.progress.setSaving()
 
-	// Producer mode ends here: publish the cycle as one write-once envelope
-	// and touch nothing else. No packs, no summaries, no expiration, no GC —
-	// all of that belongs to the lock-holding consolidator.
-	if o.Spool {
-		env := spoolEnvelope(spoolName, db.core.FetchedAt, feeds)
-		if err := writeInbox(ctx, db.Backend, spoolName, env); err != nil {
-			return err
-		}
-		spooled := 0
-		for _, rec := range env.Feeds {
-			spooled += len(rec.Items)
-		}
-		slog.Info("spooled fetch cycle", "producer", spoolName,
-			"cycle_id", env.CycleID, "feeds", len(env.Feeds), "articles", spooled)
-		return nil
-	}
-
 	res.fetched = fetched
 	res.assets = assets
 	return nil
@@ -964,24 +881,16 @@ func (o *FetchCmd) commitPhase(ctx context.Context, db *DB, res *fetchResults) e
 	// core.FetchedAt, and a peer may have committed a later batch between the
 	// phases — re-stamping keeps fetched_at chron-monotone (the property
 	// ExpireArticles' contiguous-prefix model and `art --since`'s binary
-	// search need), the same reason the inbox consolidator stamps drained
-	// items itself.
+	// search need).
 	db.core.FetchedAt = time.Now().UTC().Unix()
 
-	// The seen-pool day stamp, shared by the inbox drain below and the fold's
-	// own stamp merge.
+	// The seen-pool day stamp for the fold's stamp merge.
 	today := uint16(db.core.FetchedAt / 86400)
 
-	// Fold in any producer spools BEFORE the batch is assembled, so drained
-	// articles ride this cycle's published-sort and — crucially — its
-	// fetched_at stamp, keeping fetched_at chron-monotone (see
-	// docs/INBOX-SPEC.md).
-	articles, drainedSlots := db.drainInbox(ctx, o.InboxProducers, today)
-
-	// Fold the local fan-out's results onto the freshly-loaded feeds — the
-	// same shape as the inbox drain above, including the per-feed dedup-stamp
-	// merge (single-threaded here, like the articles aggregation).
-	articles = append(articles, db.applyFetched(res.fetched, today)...)
+	// Fold the fan-out's results onto the freshly-loaded feeds, including the
+	// per-feed dedup-stamp merge (single-threaded here, like the articles
+	// aggregation).
+	articles := db.applyFetched(res.fetched, today)
 	slices.SortStableFunc(articles, func(a, b *Item) int {
 		return cmp.Compare(a.Published, b.Published)
 	})
@@ -1075,11 +984,6 @@ func (o *FetchCmd) commitPhase(ctx context.Context, db *DB, res *fetchResults) e
 	if err := db.Commit(ctx); err != nil {
 		return err
 	}
-	gcCtx := context.WithoutCancel(ctx)
-	// The drained watermark is durable now, so the slots can go. Warn-only
-	// and idempotent: a slot that survives is SKIPPED (never re-applied) next
-	// cycle by the watermark check, and reaped then.
-	reapInbox(gcCtx, db.Backend, drainedSlots)
 
 	// Failure counting stays on the SNAPSHOT feeds — the fan-out's outcome is
 	// what this cycle did, whether or not every record survived the fold.
@@ -1096,4 +1000,62 @@ func (o *FetchCmd) commitPhase(ctx context.Context, db *DB, res *fetchResults) e
 		"failed", failed,
 	)
 	return nil
+}
+
+// feedFetchState is the per-feed fetch state a cycle produces: exactly the set
+// Feed.Fetch mutates and the write phase persists. The fan-out's guard record
+// captures it before the network I/O (fetchedFeed.priorState) and the write
+// phase compares and adopts it.
+type feedFetchState struct {
+	Watermark     int64
+	BoundaryGUIDs []uint32
+	ETag          string
+	LastModified  string
+	FetchError    string
+	LastOK        int64
+	FailStreak    int
+	LastNew       int64
+}
+
+// fetchState projects the per-feed fetch state Feed.Fetch mutates — the
+// feedFetchState set — so the guard, the fold and setFeedURL's reset share one
+// field list.
+func fetchState(ch *Feed) feedFetchState {
+	return feedFetchState{
+		Watermark:     ch.Watermark,
+		BoundaryGUIDs: ch.BoundaryGUIDs,
+		ETag:          ch.ETag,
+		LastModified:  ch.LastModified,
+		FetchError:    ch.FetchError,
+		LastOK:        ch.LastOK,
+		FailStreak:    ch.FailStreak,
+		LastNew:       ch.LastNew,
+	}
+}
+
+// applyTo adopts the state wholesale onto f — the single write-side fold of
+// the projection above, shared by applyFetched and setFeedURL's reset (a zero
+// feedFetchState IS the fresh-source state), so the field set can't drift.
+func (s feedFetchState) applyTo(f *Feed) {
+	f.Watermark = s.Watermark
+	f.BoundaryGUIDs = s.BoundaryGUIDs
+	f.ETag = s.ETag
+	f.LastModified = s.LastModified
+	f.FetchError = s.FetchError
+	f.LastOK = s.LastOK
+	f.FailStreak = s.FailStreak
+	f.LastNew = s.LastNew
+}
+
+// equal reports whether two fetch states are identical — the "did anything
+// advance this feed underneath the fan-out" guard of applyFetched.
+func (s feedFetchState) equal(o feedFetchState) bool {
+	return s.Watermark == o.Watermark &&
+		slices.Equal(s.BoundaryGUIDs, o.BoundaryGUIDs) &&
+		s.ETag == o.ETag &&
+		s.LastModified == o.LastModified &&
+		s.FetchError == o.FetchError &&
+		s.LastOK == o.LastOK &&
+		s.FailStreak == o.FailStreak &&
+		s.LastNew == o.LastNew
 }

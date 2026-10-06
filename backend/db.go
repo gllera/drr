@@ -539,16 +539,6 @@ type ManifestWriterState struct {
 	// fixed trailing window — the direct heir of GCLatestSwept's argument.
 	// Writer-only; the frontend/service-worker ignore it. omitempty.
 	GCManifest int `json:"gcm,omitempty"`
-	// Inbox is the per-producer drained watermark of the spool pattern
-	// (docs/INBOX-SPEC.md): the highest cycle_id of `inbox/<name>.gz` this store
-	// has folded in. Published atomically with the batch it describes by the
-	// existing Commit — the same crash argument as Seq/SeenFlag — so a crash
-	// before Commit re-drains cleanly and a crash after it skips the stale
-	// envelope. Writer-only, like GCLatestSwept/DeltaBytes: the
-	// frontend/service-worker ignore it. omitempty; absent == nothing drained.
-	// It rides the MANIFEST rather than any other object because that atomicity
-	// is the whole crash argument of INBOX-SPEC (§4.4 — non-negotiable).
-	Inbox map[string]int64 `json:"inbox,omitempty"`
 }
 
 // The retired name-derivation counters (§5.1) used to live here: `seq`, `sf`,

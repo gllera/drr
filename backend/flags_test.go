@@ -370,3 +370,18 @@ func TestCommandTree(t *testing.T) {
 		t.Errorf("art --since/--until shorts = %q/%q, want s/u", artFlags["since"], artFlags["until"])
 	}
 }
+
+// The inbox pattern is gone (2b.5): `fetch` carries none of its flags, and
+// passing one is a usage error rather than a silently ignored option.
+func TestFetchHasNoSpoolFlags(t *testing.T) {
+	parser := newTestParser(t)
+	fetch := nodeFlags(findCmd(t, parser.Model.Node, "fetch"))
+	for _, gone := range []string{"spool", "spool-name", "inbox-producers"} {
+		if fetch[gone] {
+			t.Errorf("drr fetch still carries --%s", gone)
+		}
+	}
+	if _, err := parser.Parse([]string{"fetch", "--spool"}); err == nil {
+		t.Error("drr fetch --spool parsed; want an unknown-flag error")
+	}
+}

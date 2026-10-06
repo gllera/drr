@@ -63,11 +63,10 @@ type legacyCore struct {
 	DedupDays int               `json:"dd"`
 	Out       []OutFeed         `json:"out"`
 
-	PackOffset int              `json:"pack_off"`
-	NextPackID int              `json:"next_pid"`
-	DeltaBytes int64            `json:"dby"`
-	GCManifest int              `json:"gcm"`
-	Inbox      map[string]int64 `json:"inbox"`
+	PackOffset int   `json:"pack_off"`
+	NextPackID int   `json:"next_pid"`
+	DeltaBytes int64 `json:"dby"`
+	GCManifest int   `json:"gcm"`
 
 	// The retired name-derivation counters (§5.1), read only to reconstruct
 	// the object names the migration then re-publishes under opaque stems.
@@ -122,7 +121,6 @@ func (l *legacyCore) state() *DBCore {
 			NextPackID: l.NextPackID,
 			DeltaBytes: l.DeltaBytes,
 			GCManifest: l.GCManifest,
-			Inbox:      l.Inbox,
 		},
 		Feeds: l.Feeds,
 	}

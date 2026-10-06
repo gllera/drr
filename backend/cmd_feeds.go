@@ -358,7 +358,7 @@ func setFeedURL(ch *Feed, url string) {
 		return
 	}
 	ch.URL = url
-	inboxState{}.applyTo(ch)
+	feedFetchState{}.applyTo(ch)
 }
 
 type RmCmd struct {
