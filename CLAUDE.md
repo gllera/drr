@@ -17,6 +17,14 @@
 > `-o`). Where that text and `docs/DRR-DESIGN.md` disagree, the design wins. Names: binary and module `drr`; configuration inputs `DRR_*`. Exported names keep srr's
 > spelling: `SRR_ASSET_DIR`, `SRR_NOTIFY_*`, and secret names inside `secrets:` scopes. Never push;
 > drr has no remote yet.
+>
+> **Since step 3 the read API exists** (spec §4): `GET /api/state`, `GET /api/list`,
+> `GET /api/article/{id}`, `POST /api/read`, `POST /api/read/lane`, `POST /api/saved` and
+> `/assets/*`, in `backend/serve_{reader,list,article,marks,assets}.go` over the engine's read side.
+> Their wire contract is `backend/api_dto.go`, emitted into `frontend/src/js/format.gen.ts` by
+> `make generate`. The local merge gate is now `make verify && make release-bins && make perf`:
+> `make perf` measures spec §8's p95 budgets on gateway against the shared 1M-article stores in
+> `~/.cache/drr-perf`, and a breach goes to the operator, never worked around (D61).
 
 # CLAUDE.md
 

@@ -133,7 +133,7 @@ format-check-be:
 lint-be:
 	cd backend && golangci-lint run ./...
 
-.PHONY: bench-be cover-be perf-search
+.PHONY: bench-be cover-be perf-search perf
 
 # The measurement targets, both kept OUT of verify.
 #
@@ -194,6 +194,47 @@ perf-search: | dist
 	  DRR_PERF=1 DRR_PERF_CACHE=$(PERF_CACHE) dist/drr-perfdb.test -test.run "^TestPerfStoreBuild$$" -test.v -test.timeout 120m && \
 	  DRR_PERF=1 DRR_PERF_CACHE=$(PERF_CACHE) DRR_PERF_CPUS=$(PERF_CPUS) GOMAXPROCS=$(PERF_PROCS) \
 	    taskset -c $(PERF_CPUS) dist/drr-perfdb.test -test.run "^TestPerfSearch(Probe|Interrupt)$$" -test.v -test.timeout 60m'
+
+# perf: the read API's performance gate (spec §8, design §7, D61), kept OUT
+# of verify (it builds or reuses two 1M-article stores and measures for
+# minutes) and part of the local merge gate from step 3 on:
+#   make verify && make release-bins && make perf
+# TestPerfBuild builds whatever the shared cache (PERF_CACHE, the same entries
+# perf-search uses) lacks, unpinned on all cores. TestPerf then runs pinned
+# to PERF_CPUS with GOMAXPROCS = their count (which also sizes the read pool):
+# a per-CPU calibration first (a spread over 15 % refuses to measure:
+# "environment unfit"), then spec §8's mixes as client round trips through
+# the real handlers on a clone of each store. The four spec budgets gate per
+# shape and so do the four write ceilings (D61 a, b); the search rows WARN
+# while the production ranking (D65) is pending; the interrupt rows are
+# correctness. The table prints first, then every breach FAILs the target and
+# goes to the operator (D61 e): no implementer loosens a budget or a shape.
+# The report is also written to dist/perf-last.json. The flock serializes the
+# build and the measurement, so two worktrees' gates queue instead of sharing
+# four CPUs. `make perf DRR_PERF_STORE=<data dir>` measures a clone of an
+# existing store instead (step 4's first import), gating nothing; the shapes
+# that store lacks (a tag, a rule, a live article) are reported as skipped.
+#
+# dmz, operator-run only and once before deploying (design §7.5, D61 f): the
+# dmz table decides spec §4.3's search remedy. dmz serves production and has
+# no Go toolchain, so an agent never runs this:
+#   cd backend && GOOS=linux GOARCH=arm64 go test -c -o ../dist/drr-perf-arm64.test .
+#   ssh dmz 'mkdir -p /var/tmp/drr-perf' && scp ../dist/drr-perf-arm64.test dmz:/var/tmp/drr-perf/
+#   ssh dmz 'cd /var/tmp/drr-perf && flock .lock env DRR_PERF=1 DRR_PERF_CACHE=/var/tmp/drr-perf \
+#     ./drr-perf-arm64.test -test.run "^TestPerfBuild$" -test.timeout 180m'
+#   ssh dmz 'cd /var/tmp/drr-perf && flock .lock env DRR_PERF=1 DRR_PERF_CACHE=/var/tmp/drr-perf \
+#     DRR_PERF_CPUS=0-3 DRR_PERF_REPORT=perf-last.json GOMAXPROCS=4 taskset -c 0-3 \
+#     ./drr-perf-arm64.test -test.run "^TestPerf$" -test.timeout 60m'
+#   scp dmz:/var/tmp/drr-perf/perf-last.json ../dist/perf-dmz.json && ssh dmz 'rm -rf /var/tmp/drr-perf'
+# (Run it at a quiet hour: dmz's four cores also serve production.)
+perf: | dist
+	@command -v taskset >/dev/null && command -v flock >/dev/null || { echo "make perf needs taskset and flock (Linux; the gate runs on gateway)"; exit 2; }
+	mkdir -p $(PERF_CACHE)
+	cd backend && go test -c -o ../dist/drr-perf.test .
+	cd backend && flock $(PERF_CACHE)/.lock sh -c '\
+	  DRR_PERF=1 DRR_PERF_CACHE=$(PERF_CACHE) ../dist/drr-perf.test -test.run "^TestPerfBuild$$" -test.timeout 120m && \
+	  DRR_PERF=1 DRR_PERF_CACHE=$(PERF_CACHE) DRR_PERF_CPUS=$(PERF_CPUS) DRR_PERF_REPORT=../dist/perf-last.json \
+	    GOMAXPROCS=$(PERF_PROCS) taskset -c $(PERF_CPUS) ../dist/drr-perf.test -test.run "^TestPerf$$" -test.timeout 60m'
 
 # check-coverage-test: the ratchet's own test. It runs in verify (not just
 # beside cover-be) because it is pure bash+awk and takes milliseconds, and
