@@ -24,6 +24,7 @@ async function importDryRun(xml: string): Promise<ImportDryRun> {
 // readout would just disagree with the boxes.
 interface ImportRow {
    known: boolean
+   duplicate: boolean
    url: string
    error: string
    check: HTMLInputElement
@@ -38,7 +39,9 @@ const importDialog = lazyDialog({ class: "import-dialog" })
 // include-checkbox, title, tag, recipe — so the operator prunes and adjusts the
 // set before anything is written. A subscribed URL starts unchecked; an
 // unresolvable one is a row too (a different recipe may resolve it), unchecked
-// with its error inline. Import commits the checked rows via /api/feeds/apply.
+// with its error inline, and so is a duplicate (an entry resolving to the feed
+// an earlier entry brings in), labelled as such rather than as unresolved.
+// Import commits the checked rows via /api/feeds/apply.
 function openImportModal(dry: ImportDryRun): void {
    const dlg = importDialog()
    const subscribed = new Set(state.snapshot.feeds.map((f) => f.url))
@@ -53,6 +56,7 @@ function openImportModal(dry: ImportDryRun): void {
       appendRecipeOptions(recipe, f.recipe || "", state.snapshot.recipes)
       return {
          known,
+         duplicate: !!f.duplicate,
          url: f.url,
          error: f.error || "",
          check: el("input", { type: "checkbox", checked: !known && !f.error }),
@@ -67,8 +71,12 @@ function openImportModal(dry: ImportDryRun): void {
 
    function syncHeader(): void {
       const n = chosen().length
-      const unres = rows.filter((r) => r.error).length
-      counts.textContent = `${n} of ${rows.length} selected` + (unres ? ` · ${unres} unresolved` : "")
+      const unres = rows.filter((r) => r.error && !r.duplicate).length
+      const dups = rows.filter((r) => r.duplicate).length
+      counts.textContent =
+         `${n} of ${rows.length} selected` +
+         (unres ? ` · ${unres} unresolved` : "") +
+         (dups ? ` · ${dups} duplicate${dups === 1 ? "" : "s"}` : "")
       importBtn.textContent = n ? `Import ${n} feed${n === 1 ? "" : "s"}` : "Import"
       importBtn.disabled = n === 0
       master.checked = n > 0 && n === rows.length
@@ -88,7 +96,11 @@ function openImportModal(dry: ImportDryRun): void {
             "div",
             { class: "import-url" },
             r.known ? el("span", { class: "dup" }, "subscribed") : "",
-            r.error ? el("span", { class: "unres" }, "unresolved") : "",
+            r.duplicate
+               ? el("span", { class: "dup" }, "duplicate")
+               : r.error
+                 ? el("span", { class: "unres" }, "unresolved")
+                 : "",
             el("span", { class: "muted" }, r.url + (r.error ? " — " + r.error : "")),
          ),
       )

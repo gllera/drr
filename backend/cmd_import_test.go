@@ -2,8 +2,10 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -457,5 +459,99 @@ func TestImportRunFlagsThreadIntoFeeds(t *testing.T) {
 	}
 	if feeds[0].Tag != "news" {
 		t.Errorf("Tag = %q", feeds[0].Tag)
+	}
+}
+
+// dupOPML has two entries that discovery resolves to one feed: a homepage and
+// the feed URL it advertises. The walker sorts by name, so "Blog feed" comes
+// first.
+const dupOPML = `<?xml version="1.0"?><opml version="2.0"><body>
+<outline title="Blog home" text="Blog home" xmlUrl="https://blog.example.com/"/>
+<outline title="Blog feed" text="Blog feed" xmlUrl="https://blog.example.com/feed.xml"/>
+<outline title="Other" text="Other" xmlUrl="https://other.example.com/feed.xml"/>
+</body></opml>`
+
+// stubBlogDiscovery resolves the blog's homepage to its feed and every other
+// URL to itself.
+func stubBlogDiscovery(t *testing.T) {
+	t.Helper()
+	stubResolve(t, func(_ context.Context, url string) (string, error) {
+		if url == "https://blog.example.com/" {
+			return "https://blog.example.com/feed.xml", nil
+		}
+		return url, nil
+	})
+}
+
+// Two entries of one OPML file that resolve to the same feed URL are one
+// feed: the first is imported and the second is skipped, named as a
+// duplicate. It does not fail the whole import, as a URL an existing feed
+// holds does (D4).
+func TestImportSkipsEntriesThatResolveToOneFeed(t *testing.T) {
+	setupEmptyDB(t)
+	stubBlogDiscovery(t)
+	out := captureCmdStdout(t)
+	if err := (&ImportCmd{Path: writeTempFile(t, dupOPML), All: true}).Run(); err != nil {
+		t.Fatalf("import: %v", err)
+	}
+	got := map[string]string{}
+	for _, ch := range reopenDB(t).Feeds() {
+		got[ch.Title] = ch.URL
+	}
+	want := map[string]string{"Blog feed": "https://blog.example.com/feed.xml", "Other": "https://other.example.com/feed.xml"}
+	if len(got) != len(want) || got["Blog feed"] != want["Blog feed"] || got["Other"] != want["Other"] {
+		t.Errorf("imported %v, want %v", got, want)
+	}
+	for _, w := range []string{"Skipped 1 feed(s)", "Blog home", "duplicate of an entry earlier in this file"} {
+		if !strings.Contains(out.String(), w) {
+			t.Errorf("report:\n%s\nwant %q", out, w)
+		}
+	}
+}
+
+// The admin page's OPML review reads the same split from the dry run: the
+// duplicate is a skipped row carrying its reason and `duplicate: true` (the
+// flag the review sheet labels it by), not a second feed row. The answer is
+// decoded as the page reads it, by JSON name.
+func TestHandleImportDryRunListsADuplicateAsSkipped(t *testing.T) {
+	setupEmptyDB(t)
+	stubBlogDiscovery(t)
+	rec := doRawReq(t, newMux(), "POST", "/api/import?dry_run=1", "application/xml", dupOPML)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("dry run = %d %s", rec.Code, rec.Body)
+	}
+	var res struct {
+		Feeds   []feedView `json:"feeds"`
+		Skipped []struct {
+			Title     string `json:"title"`
+			Error     string `json:"error"`
+			Duplicate bool   `json:"duplicate"`
+		} `json:"skipped"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &res); err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Feeds) != 2 || len(res.Skipped) != 1 || res.Skipped[0].Title != "Blog home" ||
+		!res.Skipped[0].Duplicate || !strings.Contains(res.Skipped[0].Error, "duplicate of an entry earlier in this file") {
+		t.Errorf("dry run = %+v, want two feeds and Blog home skipped as a duplicate (duplicate: true)", res)
+	}
+}
+
+// D4 still fails the whole import for a URL an EXISTING feed holds, even when
+// two entries of the file resolve to it: de-duplicating the file never
+// swallows the conflict with the store.
+func TestImportOfAnExistingFeedsURLStillFails(t *testing.T) {
+	setupEmptyDB(t)
+	stubBlogDiscovery(t)
+	if err := (&AddCmd{Title: "Mine", URL: "https://blog.example.com/feed.xml"}).Run(); err != nil {
+		t.Fatal(err)
+	}
+	captureCmdStdout(t)
+	err := (&ImportCmd{Path: writeTempFile(t, dupOPML), All: true}).Run()
+	if err == nil || !strings.Contains(err.Error(), "a feed with this URL already exists (id 0)") {
+		t.Fatalf("import over an existing feed's URL = %v, want the D4 refusal naming feed 0", err)
+	}
+	if n := len(reopenDB(t).Feeds()); n != 1 {
+		t.Errorf("feeds = %d, want 1 (the failed import added nothing)", n)
 	}
 }

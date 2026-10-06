@@ -105,9 +105,14 @@ export interface ImportFeed {
    tag?: string
    recipe?: string
    error?: string
+   // A skipped entry that resolves to the feed an earlier entry of the file
+   // already brings in (error then says which); every other skipped entry is
+   // one whose URL did not resolve.
+   duplicate?: boolean
 }
 
-// The OPML dry-run result: resolvable feeds + unresolvable (skipped) ones.
+// The OPML dry-run result: resolvable feeds + skipped ones (unresolvable, or
+// duplicates of an earlier entry).
 export interface ImportDryRun {
    feeds?: ImportFeed[]
    skipped?: ImportFeed[]

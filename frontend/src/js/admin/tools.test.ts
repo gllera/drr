@@ -117,3 +117,50 @@ describe("generation readout", () => {
       expect(document.querySelector("#tools .gen-readout")?.textContent).toBe("gen 7")
    })
 })
+
+describe("OPML review sheet", () => {
+   beforeAll(() => {
+      // jsdom implements <dialog> but neither showModal nor close, and the
+      // dry run's progress note needs the banner strip.
+      const proto = HTMLDialogElement.prototype as unknown as Record<string, unknown>
+      proto.showModal ??= function (this: HTMLDialogElement) {
+         this.open = true
+      }
+      proto.close ??= function (this: HTMLDialogElement) {
+         this.open = false
+      }
+      const b = document.createElement("div")
+      b.id = "banner"
+      document.body.append(b)
+   })
+
+   // The dry run marks an entry that resolves to the feed an earlier entry
+   // brings in (duplicate: true). It is an unchecked row like an unresolvable
+   // one, but labelled "duplicate" and counted apart.
+   it("labels a duplicate entry as a duplicate, not as unresolved", async () => {
+      stubFetch(200, {
+         feeds: [{ title: "Blog feed", url: "https://blog.example.com/feed.xml" }],
+         skipped: [
+            {
+               title: "Blog home",
+               url: "https://blog.example.com/",
+               error: 'duplicate of an entry earlier in this file ("Blog feed"): both resolve to https://blog.example.com/feed.xml',
+               duplicate: true,
+            },
+            { title: "Gone", url: "https://gone.example.com/", error: "no feed found" },
+         ],
+      })
+      const input = document.querySelector<HTMLInputElement>('#tools input[type="file"]')!
+      Object.defineProperty(input, "files", { value: [new File(["<opml/>"], "feeds.opml")], configurable: true })
+      input.dispatchEvent(new Event("change"))
+      await vi.waitFor(() => expect(document.querySelectorAll(".import-dialog .import-row")).toHaveLength(3))
+
+      const badges = [...document.querySelectorAll(".import-dialog .import-row")].map((row) =>
+         [...row.querySelectorAll(".import-url .dup, .import-url .unres")].map((b) => b.textContent).join(","),
+      )
+      expect(badges).toEqual(["", "duplicate", "unresolved"])
+      expect(document.querySelector(".import-dialog .count")?.textContent).toBe(
+         "1 of 3 selected · 1 unresolved · 1 duplicate",
+      )
+   })
+})

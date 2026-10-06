@@ -176,8 +176,10 @@ func applyImportDefaults(feeds []*Feed, recipe, tag *string) {
 	}
 }
 
-// importFailure records a feed whose URL could not be resolved to a feed at
-// subscribe time, so it is skipped (and reported) rather than aborting the batch.
+// importFailure records a feed the import skips (and reports) rather than
+// aborting the batch: its URL could not be resolved to a feed at subscribe
+// time, or it resolves to the feed an earlier entry of the file already
+// brings in (Duplicate).
 // Error is the failure text as a string (not an error) so the HTTP import handler
 // can serialize the slice directly to JSON. Tag rides along because the failure
 // is only final for the CLI's import-all: the webui review sheet keeps these
@@ -189,14 +191,23 @@ type importFailure struct {
 	URL   string `json:"url"`
 	Tag   string `json:"tag,omitempty"`
 	Error string `json:"error"`
+	// Duplicate marks an entry skipped because it resolves to the feed an
+	// earlier entry of the file brings in, so the admin's review sheet can
+	// label it without parsing Error.
+	Duplicate bool `json:"duplicate,omitempty"`
 }
 
 // resolveImportFeeds runs subscribe-time discovery over the import set: feeds
 // whose effective ingest is the built-in #feed are probed concurrently (a
 // homepage URL is repointed to its discovered <link rel=alternate> feed),
 // external-ingest feeds pass through untouched. It returns the feeds to import
-// (with resolved URLs) and the ones that could not be resolved — import is
-// partial-success, not all-or-nothing.
+// (with resolved URLs) and the ones it skipped — import is partial-success,
+// not all-or-nothing. An entry is skipped when its URL could not be resolved,
+// or when it resolves to the same feed URL as an entry earlier in the file (a
+// homepage and the feed it advertises, say): the walker can only collapse URLs
+// the file spells identically, and the later entry would otherwise fail the
+// whole import under D4 as a second claim on one URL. The URL an EXISTING
+// feed holds still fails it (commitImportedFeeds).
 func resolveImportFeeds(ctx context.Context, feeds []*Feed, recipes map[string]Recipe) (kept []*Feed, failed []importFailure) {
 	resolved := make([]string, len(feeds))
 	errs := make([]error, len(feeds))
@@ -218,11 +229,18 @@ func resolveImportFeeds(ctx context.Context, feeds []*Feed, recipes map[string]R
 	}
 	_ = g.Wait()
 
+	first := map[string]string{} // resolved URL → title of the entry that kept it
 	for i, c := range feeds {
 		if errs[i] != nil {
 			failed = append(failed, importFailure{Title: c.Title, URL: c.URL, Tag: c.Tag, Error: errs[i].Error()})
 			continue
 		}
+		if title, dup := first[resolved[i]]; dup {
+			failed = append(failed, importFailure{Title: c.Title, URL: c.URL, Tag: c.Tag, Duplicate: true,
+				Error: fmt.Sprintf("duplicate of an entry earlier in this file (%q): both resolve to %s", title, resolved[i])})
+			continue
+		}
+		first[resolved[i]] = c.Title
 		c.URL = resolved[i]
 		kept = append(kept, c)
 	}
@@ -281,13 +299,14 @@ func commitImportedFeeds(ctx context.Context, db *DB, feeds []*Feed) error {
 	return db.Commit(ctx)
 }
 
-// reportImportFailures prints the feeds skipped because no feed could be
-// resolved at their URL, to the (test-overridable) stdout.
+// reportImportFailures prints the skipped feeds — no feed found at the URL,
+// or a duplicate of an earlier entry — each with its reason, to the
+// (test-overridable) stdout.
 func reportImportFailures(failed []importFailure) {
 	if len(failed) == 0 {
 		return
 	}
-	fmt.Fprintf(stdout, "\nSkipped %d feed(s) — no feed found at the URL:\n", len(failed))
+	fmt.Fprintf(stdout, "\nSkipped %d feed(s):\n", len(failed))
 	for _, f := range failed {
 		fmt.Fprintf(stdout, "  %s\t%s\t%s\n", f.Title, f.URL, f.Error)
 	}
