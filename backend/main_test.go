@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/alecthomas/kong"
@@ -192,35 +193,19 @@ func TestExitCodeForClassifiesFailures(t *testing.T) {
 	}
 }
 
-// resolveStoreAlias: srr.yaml's optional top-level `stores:` map lets
-// `-o local` name a store. Exact-name match substitutes; anything else —
-// no section, no match, non-string or empty target — keeps the literal.
-func TestResolveStoreAlias(t *testing.T) {
-	root := map[string]any{
-		"stores": map[string]any{
-			"local": "packs",
-			"prod":  "s3://mybucket/",
-			"bad":   7,
-			"empty": "",
-		},
-	}
-	cases := []struct{ in, want string }{
-		{"local", "packs"},
-		{"prod", "s3://mybucket/"},
-		{"packs", "packs"}, // no alias -> literal
-		{"s3://other/", "s3://other/"},
-		{"bad", "bad"},     // non-string target -> literal
-		{"empty", "empty"}, // empty target -> literal
-	}
-	for _, c := range cases {
-		if got := resolveStoreAlias(root, c.in); got != c.want {
-			t.Errorf("resolveStoreAlias(%q) = %q, want %q", c.in, got, c.want)
+// drr has only the local filesystem backend: every command refuses a data dir
+// spelled as a URL before anything opens it (validateLocalStore, called from
+// main and from store migrate).
+func TestValidateLocalStore(t *testing.T) {
+	for _, ok := range []string{"packs", "/srv/drr", "./data", "rel/dir", "/tmp/a:b"} {
+		if err := validateLocalStore(ok); err != nil {
+			t.Errorf("validateLocalStore(%q) = %v, want nil", ok, err)
 		}
 	}
-	if got := resolveStoreAlias(nil, "local"); got != "local" {
-		t.Errorf("nil root: got %q, want literal", got)
-	}
-	if got := resolveStoreAlias(map[string]any{"stores": "junk"}, "local"); got != "local" {
-		t.Errorf("non-map stores section: got %q, want literal", got)
+	for _, bad := range []string{"s3://bucket/prefix", "sftp://host/path", "https://cdn.example.com/store", "http://h/x", "file:///srv/drr"} {
+		err := validateLocalStore(bad)
+		if err == nil || !strings.Contains(err.Error(), "local directory") {
+			t.Errorf("validateLocalStore(%q) = %v, want a local-directory refusal", bad, err)
+		}
 	}
 }

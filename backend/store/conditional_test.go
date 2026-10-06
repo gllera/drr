@@ -68,27 +68,3 @@ func TestLocalConditionalWrite(t *testing.T) {
 	b, _ := setupLocalStore(t)
 	conditionalConformance(t, b)
 }
-
-func TestSFTPConditionalWrite(t *testing.T) {
-	d, _ := setupSFTPPipe(t)
-	conditionalConformance(t, d)
-}
-
-func TestS3ConditionalWrite(t *testing.T) {
-	b, _ := setupFakeS3(t)
-	conditionalConformance(t, b)
-}
-
-// The HTTP backend cannot promise the condition is honoured (a server may
-// return an ETag and ignore If-Match, with no way to tell in band), so it
-// declines rather than degrade silently — and DB.flipRoot falls back to the
-// unconditional AtomicPut on exactly this signal.
-func TestHTTPConditionalWriteUnsupported(t *testing.T) {
-	b := openHTTPStore(t, newHTTPFixture(t))
-	if _, err := b.Version(ctx, "root"); !errors.Is(err, errors.ErrUnsupported) {
-		t.Errorf("Version = %v, want errors.ErrUnsupported", err)
-	}
-	if _, err := b.PutIfVersion(ctx, "root", strings.NewReader("x"), ObjectMeta{}, ""); !errors.Is(err, errors.ErrUnsupported) {
-		t.Errorf("PutIfVersion = %v, want errors.ErrUnsupported", err)
-	}
-}

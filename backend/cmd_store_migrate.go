@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"fmt"
-	"strings"
 
 	"drr/sqlstore"
 )
@@ -14,8 +13,8 @@ import (
 type StoreMigrateCmd struct{}
 
 func (o *StoreMigrateCmd) Run() error {
-	if strings.Contains(globals.Store, "://") {
-		return fmt.Errorf("store migrate needs a local data dir, got %q", globals.Store)
+	if err := validateLocalStore(globals.Store); err != nil {
+		return err
 	}
 	ctx := context.Background()
 	db, err := sqlstore.Open(ctx, globals.Store, sqlstore.Migrate)

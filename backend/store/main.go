@@ -1,8 +1,6 @@
 package store
 
 import (
-	"bytes"
-	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -15,7 +13,6 @@ import (
 	"net/url"
 	"os"
 	"path"
-	"reflect"
 	"regexp"
 	"slices"
 	"strconv"
@@ -25,7 +22,6 @@ import (
 	"time"
 
 	"golang.org/x/sync/errgroup"
-	"gopkg.in/yaml.v3"
 )
 
 const (
@@ -37,10 +33,6 @@ const (
 	// `srr frontend update` stamps its hashed bundle assets with the same
 	// directive.
 	CacheImmutable = "public, max-age=31536000, immutable"
-	// cacheRevalidate stamps db.gz: the store's only mutable key (the
-	// consistency root naming the current L<seq> generation), rewritten every
-	// fetch. Must-revalidate forces a conditional request every load.
-	cacheRevalidate = "no-cache, must-revalidate"
 )
 
 // PackSeries is the write-once object-name grammar, one row per series: the
@@ -155,88 +147,6 @@ func HashedFrontendAsset(key string) bool { return feHashedRe.MatchString(key) }
 // `srr frontend update` uploads it only after every asset it could reference.
 func EntryPage(key string) bool {
 	return strings.HasSuffix(key, ".html") && !strings.Contains(key, "/")
-}
-
-// cacheControlForKey returns the HTTP Cache-Control directive a backend should
-// attach when writing key, or "" for keys with no caching policy (e.g. the
-// lock marker). Backends that carry HTTP metadata (S3) emit it; filesystem
-// backends ignore it. Centralised here so writer and the contract stay in one
-// place.
-func cacheControlForKey(key string) string {
-	switch {
-	case key == "db.gz" || key == "config.gz":
-		// db.gz is the ~60-byte commit root {v, m, t} — the store's ONE mutable
-		// key on the reader path, rewritten every cycle.
-		//
-		// config.gz is the backend-only configuration sidecar
-		// (docs/MANIFEST-SPEC.md §4.3): mutable like db.gz, rewritten only when
-		// the operator changes configuration, and never fetched by the frontend
-		// or the service worker. Deliberately NOT in PackSeries.
-		return cacheRevalidate
-	case strings.HasPrefix(key, "inbox/"):
-		// A producer's fetch spool (docs/INBOX-SPEC.md): transient and rewritten
-		// each producer cycle, deliberately NOT in PackSeries — never immutable,
-		// never reader-fetched. A cached copy would let the consolidator drain a
-		// spool the producer has already replaced.
-		return cacheRevalidate
-	case strings.HasPrefix(key, "out/"):
-		// out/* is the one mutable object class besides db.gz: an output
-		// syndication feed (out/<name>.rss or out/<name>.json) is overwritten
-		// on every fetch cycle. Must-revalidate so clients always see the
-		// latest window. Not in PackSeries/packKeyRe — NOT immutable.
-		return cacheRevalidate
-	case EntryPage(key) || key == "manifest.webmanifest" || key == "sitemap.txt":
-		// The self-hosted frontend's mutable root files (`srr frontend update`):
-		// the entry pages (the SPA's index.html, the admin shell), the PWA
-		// manifest, and the sitemap manifest are rewritten on every upgrade, so
-		// revalidate.
-		return cacheRevalidate
-	case strings.HasPrefix(key, "assets/") || packKeyRe.MatchString(key) || feHashedRe.MatchString(key):
-		return CacheImmutable
-	default:
-		return ""
-	}
-}
-
-// contentTypeGzip is the Content-Type of SRR's own gzip object classes (RFC
-// 6713): db.gz and every pack-grammar name. It describes the bytes on the
-// wire — the reader decompresses packs itself (DecompressionStream in
-// data.ts), so these objects must NEVER carry `Content-Encoding: gzip`: a
-// transparently-decompressing CDN/browser would hand the reader already-
-// inflated bytes and break every deployed client.
-const contentTypeGzip = "application/gzip"
-
-// contentTypeForKey returns the Content-Type a backend should attach when
-// writing key with no explicit ObjectMeta type, or "" for keys with no
-// key-derived type (unknown keys fall to the backend's
-// application/octet-stream default). This is grammar classification of SRR's
-// own key classes, never extension guessing: a pack key's .gz is truthful by
-// construction. Centralised next to cacheControlForKey so the writer↔CDN
-// contract stays in one place.
-//
-// An asset's type is never derived HERE. asset-peek/asset-process is its single
-// source of truth wherever either is configured, and the caller has already
-// resolved that into ObjectMeta by the time a backend asks this. With neither
-// configured the asset layer sniffs the payload's own leading bytes and stamps
-// an inert media type (assets.go sniffedMediaType) — a zero-config install would
-// otherwise serve every self-hosted image as an octet-stream download. Either
-// way the type arrives as meta; a key extension never speaks for one.
-// contentTypeFor resolves the type a write actually sends: the caller's explicit
-// meta, else what the key's grammar implies, else the neutral default. The
-// precedence is the same on every backend that stores metadata (S3, HTTP), and
-// each of them used to spell it — plus restate it in prose — for itself.
-// contentTypeDefault is what a key whose grammar implies nothing gets.
-const contentTypeDefault = "application/octet-stream"
-
-func contentTypeFor(meta ObjectMeta, key string) string {
-	return cmp.Or(meta.ContentType, contentTypeForKey(key), contentTypeDefault)
-}
-
-func contentTypeForKey(key string) string {
-	if key == "db.gz" || key == "config.gz" || strings.HasPrefix(key, "inbox/") || packKeyRe.MatchString(key) {
-		return contentTypeGzip
-	}
-	return ""
 }
 
 // Backend defines the storage operations used by the application.
@@ -358,7 +268,6 @@ type ObjectMeta struct {
 type InitFunc func(context.Context, *url.URL) (Backend, error)
 
 var registry = map[string]InitFunc{}
-var configs = map[string]any{}
 
 // Register registers a built-in backend available by URL scheme.
 func Register(scheme string, init InitFunc) {
@@ -370,138 +279,6 @@ func Register(scheme string, init InitFunc) {
 		panic(fmt.Sprintf("db: backend already registered for scheme %q", scheme))
 	}
 	registry[scheme] = init
-}
-
-// RegisterConfig registers a config struct pointer for a backend scheme.
-func RegisterConfig(scheme string, cfg any) {
-	configs[scheme] = cfg
-}
-
-// LoadConfigs decodes YAML config bytes and unmarshals backend-specific
-// sections into registered config structs. Empty input is allowed; env
-// var overrides still apply.
-func LoadConfigs(data []byte) error {
-	if len(data) > 0 {
-		var raw map[string]yaml.Node
-		if err := yaml.Unmarshal(data, &raw); err != nil {
-			return fmt.Errorf("parsing config: %w", err)
-		}
-		for scheme, cfg := range configs {
-			if node, ok := raw[scheme]; ok {
-				// Decode strictly so a misspelled/unknown key (e.g. "endpont:")
-				// is a hard error rather than silently dropped — matching the
-				// loud-on-unknown-key philosophy elsewhere (mod Params.only,
-				// loadEnv's unsupported-kind error). yaml.Node.Decode has no
-				// KnownFields knob, so round-trip the node through a strict Decoder.
-				buf, err := yaml.Marshal(&node)
-				if err != nil {
-					return fmt.Errorf("encoding %q config: %w", scheme, err)
-				}
-				dec := yaml.NewDecoder(bytes.NewReader(buf))
-				dec.KnownFields(true)
-				if err := dec.Decode(cfg); err != nil {
-					return fmt.Errorf("decoding %q config: %w", scheme, err)
-				}
-			}
-		}
-	}
-
-	for scheme, cfg := range configs {
-		if err := loadEnv(scheme, cfg); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-// EnvName returns the SRR_<SCHEME>_<FIELD> environment variable that overrides a
-// backend config field — the scheme and the field's yaml key upper-cased with
-// dashes turned to underscores — or "" for a field with no yaml tag. It is the
-// single source of truth for the backend env-override grammar: loadEnv reads
-// this key, and because it is always that conventional derivation `srr config`
-// never needs to annotate a backend field with it.
-func EnvName(scheme string, f reflect.StructField) string {
-	tag, _, _ := strings.Cut(f.Tag.Get("yaml"), ",")
-	if tag == "" {
-		return ""
-	}
-	return "SRR_" + strings.ToUpper(scheme) + "_" + strings.ToUpper(strings.ReplaceAll(tag, "-", "_"))
-}
-
-// loadEnv overrides config fields with SRR_<SCHEME>_<FIELD> env vars (see
-// EnvName). Returns an error when an override is present for a field it can't
-// apply — a malformed int, or a field kind with no override support — so the
-// "env beats YAML" invariant can never silently fail to apply (e.g. a new int
-// field that would otherwise be YAML-settable but un-overridable by env).
-func loadEnv(scheme string, cfg any) error {
-	v := reflect.ValueOf(cfg).Elem()
-	t := v.Type()
-	for i := range t.NumField() {
-		envKey := EnvName(scheme, t.Field(i))
-		if envKey == "" {
-			continue
-		}
-		val, ok := os.LookupEnv(envKey)
-		if !ok {
-			continue
-		}
-		f := v.Field(i)
-		switch f.Kind() {
-		case reflect.String:
-			f.SetString(val)
-		case reflect.Bool:
-			b, err := strconv.ParseBool(val)
-			if err != nil {
-				return fmt.Errorf("%s: %w", envKey, err)
-			}
-			f.SetBool(b)
-		case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
-			n, err := strconv.ParseInt(val, 10, 64)
-			if err != nil {
-				return fmt.Errorf("%s: %w", envKey, err)
-			}
-			f.SetInt(n)
-		case reflect.Map:
-			if f.Type() != reflect.TypeFor[map[string]string]() {
-				return fmt.Errorf("%s: unsupported config field type %s", envKey, f.Type())
-			}
-			m, err := parseEnvMap(val)
-			if err != nil {
-				return fmt.Errorf("%s: %w", envKey, err)
-			}
-			f.Set(reflect.ValueOf(m))
-		default:
-			return fmt.Errorf("%s: unsupported config field kind %s", envKey, f.Kind())
-		}
-	}
-	return nil
-}
-
-// parseEnvMap parses the env-var encoding of a map[string]string config field
-// (e.g. SRR_HTTP_HEADERS): comma-separated "Name: value" entries, split on the
-// FIRST colon per entry, names and values space-trimmed. The env value
-// replaces the YAML map whole (same env-beats-YAML rule as scalar fields). A
-// value containing a comma is not expressible here — set it in YAML instead.
-func parseEnvMap(val string) (map[string]string, error) {
-	m := map[string]string{}
-	for entry := range strings.SplitSeq(val, ",") {
-		entry = strings.TrimSpace(entry)
-		if entry == "" {
-			continue
-		}
-		name, value, ok := strings.Cut(entry, ":")
-		name = strings.TrimSpace(name)
-		if !ok || name == "" {
-			return nil, fmt.Errorf("malformed entry %q (want \"Name: value\")", entry)
-		}
-		m[name] = strings.TrimSpace(value)
-	}
-	return m, nil
-}
-
-// Configs returns the registered backend config structs keyed by scheme.
-func Configs() map[string]any {
-	return configs
 }
 
 // tmpWriteCounter makes atomic-write temp names unique across concurrent writers
@@ -626,23 +403,6 @@ func rmErr(err error, file string) error {
 	return fmt.Errorf("removing %s: %w", file, err)
 }
 
-// BatchRemover is the optional Backend extension for a store whose own protocol
-// deletes MANY keys per round-trip. RmAll uses it when the backend implements
-// it and falls back to its parallel Rm fan-out otherwise, so a backend
-// implements it only when the protocol offers something concurrency cannot:
-// S3's DeleteObjects takes 1000 keys per request, which turns a thousand-object
-// sweep into one call instead of a thousand.
-//
-// It is deliberately NOT on Backend. Every backend must answer Rm; only some
-// have a batch verb, and a default implementation on the interface would be the
-// fan-out RmAll already provides.
-type BatchRemover interface {
-	// RmBatch deletes every key, batching as its protocol allows, and reports
-	// the keys still in the store. Same contract as RmAll — which is the only
-	// caller — down to never stopping at the first failure.
-	RmBatch(ctx context.Context, keys []string) (failed []string, err error)
-}
-
 // StatOptional answers the question every existence probe actually asks:
 // present (with its size), provably absent, or COULD NOT TELL. The Backend
 // contract already settles it — a nil error proves presence, fs.ErrNotExist
@@ -688,14 +448,10 @@ func Exists(ctx context.Context, be Backend, key string) (bool, error) {
 //
 // failed is sorted and err is non-nil exactly when failed is non-empty, joining
 // every per-key cause (the backends name the key in their own errors, so
-// nothing is re-wrapped here). parallel bounds the fan-out; it is ignored by a
-// BatchRemover, whose batching IS its concurrency.
+// nothing is re-wrapped here). parallel bounds the fan-out.
 func RmAll(ctx context.Context, be Backend, keys []string, parallel int) ([]string, error) {
 	if len(keys) == 0 {
 		return nil, nil
-	}
-	if br, ok := be.(BatchRemover); ok {
-		return br.RmBatch(ctx, keys)
 	}
 
 	var mu sync.Mutex

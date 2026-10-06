@@ -6,8 +6,6 @@ import (
 	"reflect"
 	"slices"
 	"strings"
-
-	"drr/store"
 )
 
 type ConfigCmd struct {
@@ -19,9 +17,8 @@ type ConfigCmd struct {
 }
 
 // expectedEnv is the conventional env-var name for a global shown as `name`:
-// DRR_<SCREAMING_SNAKE(name)>. It still mirrors store.EnvName's grammar (less
-// the scheme), but with the DRR_ prefix, so cmd_config can tell whether an env
-// name is mechanically derivable from the displayed field name.
+// DRR_<SCREAMING_SNAKE(name)>, so cmd_config can tell whether an env name is
+// mechanically derivable from the displayed field name.
 func expectedEnv(name string) string {
 	return "DRR_" + strings.ToUpper(strings.ReplaceAll(name, "-", "_"))
 }
@@ -57,21 +54,8 @@ func printSecretEntries(indent string) {
 func (o *ConfigCmd) Run() error {
 	gv := reflect.ValueOf(*globals)
 
-	// Every registered backend section is printed regardless of the active store
-	// scheme, so unset (inactive-backend) configs are discoverable too. Sorted
-	// for deterministic output (store.Configs returns a map).
-	cfgs := store.Configs()
-	schemes := slices.Sorted(maps.Keys(cfgs))
-
 	if o.Key == "" {
 		printFields(gv, "", globalEnvName)
-		// Backend sections carry no env annotation: store.EnvName is the
-		// conventional SRR_<SCHEME>_<FIELD> derivation by construction, so there
-		// is never a deviating name to show.
-		for _, scheme := range schemes {
-			fmt.Printf("%s:\n", scheme)
-			printFields(reflect.ValueOf(cfgs[scheme]).Elem(), "  ", nil)
-		}
 		if len(secrets) > 0 {
 			fmt.Println("secrets:")
 			printSecretEntries("  ")
@@ -79,11 +63,10 @@ func (o *ConfigCmd) Run() error {
 		return nil
 	}
 
-	// The srr.yaml secrets section, always masked: the whole section ("secrets"),
+	// The drr.yaml secrets section, always masked: the whole section ("secrets"),
 	// one scope ("secrets.telegram"), or one entry ("secrets.telegram.TOKEN").
-	// Resolved before the backend-section lookup since "secrets" is not a store
-	// scheme. Scope names may not contain '.' (parseSecrets rejects them), so the
-	// first Cut is unambiguous.
+	// Scope names may not contain '.' (parseSecrets rejects them), so the first
+	// Cut is unambiguous.
 	if o.Key == "secrets" {
 		printSecretEntries("")
 		return nil
@@ -104,21 +87,6 @@ func (o *ConfigCmd) Run() error {
 
 	if printFieldNamed(gv, o.Key) {
 		return nil
-	}
-
-	// A whole backend section by scheme ("s3"), then a single field ("s3.region"),
-	// both resolved against the registry rather than the active store's scheme.
-	if cfg, ok := cfgs[o.Key]; ok {
-		printFields(reflect.ValueOf(cfg).Elem(), "", nil)
-		return nil
-	}
-
-	if scheme, field, ok := strings.Cut(o.Key, "."); ok {
-		if cfg, ok := cfgs[scheme]; ok {
-			if printFieldNamed(reflect.ValueOf(cfg).Elem(), field) {
-				return nil
-			}
-		}
 	}
 
 	return fmt.Errorf("unknown config key: %s", o.Key)

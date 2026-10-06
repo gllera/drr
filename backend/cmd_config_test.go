@@ -46,56 +46,6 @@ func TestCacheDirDefaultResolved(t *testing.T) {
 	}
 }
 
-// With a local store (empty scheme, no active backend config), `srr config`
-// must still print every registered backend section so unset configs are
-// discoverable. Env var names follow the conventional DRR_… derivation, so they
-// are not annotated. (The hidden --cdn-url keeps SRR_CDN_URL, shared with the
-// frontend build until step 2 deletes it, so it is non-conventional and shown.)
-func TestConfigPrintsAllBackendSections(t *testing.T) {
-	globals = &Globals{Store: "packs"} // local scheme: no backend config active
-	out := captureStdout(t, func() {
-		if err := (&ConfigCmd{}).Run(); err != nil {
-			t.Fatalf("Run: %v", err)
-		}
-	})
-	for _, want := range []string{"s3:\n", "  region:", "sftp:\n", "  user:"} {
-		if !strings.Contains(out, want) {
-			t.Errorf("config output missing %q\n--- got ---\n%s", want, out)
-		}
-	}
-	if strings.Contains(out, "[DRR_") {
-		t.Errorf("conventional env names should be suppressed\n--- got ---\n%s", out)
-	}
-}
-
-// A key argument must resolve against any registered scheme, not only the one
-// matching the active store.
-func TestConfigKeyResolvesInactiveScheme(t *testing.T) {
-	globals = &Globals{Store: "packs"} // local active; s3/sftp inactive
-
-	out := captureStdout(t, func() {
-		if err := (&ConfigCmd{Key: "sftp"}).Run(); err != nil {
-			t.Fatalf("Run(sftp): %v", err)
-		}
-	})
-	if !strings.Contains(out, "user:") {
-		t.Errorf("section lookup for inactive scheme failed, got: %q", out)
-	}
-
-	out = captureStdout(t, func() {
-		if err := (&ConfigCmd{Key: "s3.region"}).Run(); err != nil {
-			t.Fatalf("Run(s3.region): %v", err)
-		}
-	})
-	if strings.Contains(out, "[SRR_") {
-		t.Errorf("single-field lookup should print value only, got: %q", out)
-	}
-
-	if err := (&ConfigCmd{Key: "s3.nope"}).Run(); err == nil {
-		t.Error("unknown backend field should error")
-	}
-}
-
 // `srr config` (no arg) appends a masked `secrets:` section: scopes and their
 // keys listed, values rendered as the shared maskSecret placeholder so the raw
 // value never leaks.
@@ -212,5 +162,24 @@ func TestMaskSecretMap(t *testing.T) {
 	}
 	if got := maskSecret(map[string]string{"X-Api-Key": "abc"}); got != "********" {
 		t.Errorf("maskSecret(populated map) = %v, want ********", got)
+	}
+}
+
+// drr has no remote store backends, so `drr config` prints no backend sections
+// (srr printed s3:/sftp:/http: blocks from the store config registry).
+func TestConfigPrintsNoBackendSections(t *testing.T) {
+	globals = &Globals{Store: "packs"}
+	out := captureStdout(t, func() {
+		if err := (&ConfigCmd{}).Run(); err != nil {
+			t.Fatalf("Run: %v", err)
+		}
+	})
+	for _, gone := range []string{"s3:\n", "sftp:\n", "http:\n", "https:\n"} {
+		if strings.Contains(out, gone) {
+			t.Errorf("config output still carries the %q section\n--- got ---\n%s", gone, out)
+		}
+	}
+	if err := (&ConfigCmd{Key: "s3.region"}).Run(); err == nil || !strings.Contains(err.Error(), "unknown config key") {
+		t.Errorf("config s3.region = %v, want unknown config key", err)
 	}
 }

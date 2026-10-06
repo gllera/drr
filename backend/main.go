@@ -10,11 +10,11 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"time"
 
 	"drr/ingest"
 	"drr/mod"
-	"drr/store"
 
 	"github.com/alecthomas/kong"
 	kongyaml "github.com/alecthomas/kong-yaml"
@@ -44,7 +44,7 @@ const (
 
 type Globals struct {
 	Workers int    `short:"w" default:"${nproc}" env:"DRR_WORKERS" help:"Number of concurrent downloads."`
-	Store   string `short:"o" default:"packs" env:"DRR_STORE" help:"Storage destination path, or a name from drr.yaml's 'stores:' alias map."`
+	Store   string `short:"o" default:"packs" env:"DRR_STORE" help:"Data directory (a local path)."`
 	Force   bool   `env:"DRR_FORCE" help:"Override DB write lock if needed."`
 	Debug   bool   `short:"d" env:"DRR_DEBUG" help:"Enable debug mode."`
 
@@ -171,21 +171,6 @@ func defaultCacheDir() string {
 // per-command flag.
 var scopedYAMLFlags = toSet(scopedFlagNamesList)
 
-// resolveStoreAlias maps --store through srr.yaml's optional top-level
-// `stores:` alias table (exact-name match → the mapped path/URL). A miss, a
-// non-string target, or an alias mapped to "" keeps the literal value —
-// aliasing must never turn a valid literal store into nothing.
-func resolveStoreAlias(root map[string]any, store string) string {
-	m, ok := root["stores"].(map[string]any)
-	if !ok {
-		return store
-	}
-	if v, ok := m[store].(string); ok && v != "" {
-		return v
-	}
-	return store
-}
-
 // configResolver wraps the kong-yaml resolver with the two drr-specific rules:
 // (1) an explicitly-set, non-empty DRR_* env var wins over the config file,
 // restoring the documented precedence (CLI flag > env var > config file >
@@ -273,18 +258,13 @@ func main() {
 		fatal("parsing config", "err", err)
 	}
 
-	// The raw top-level document, for the scoped-flag clause in configResolver
-	// and the `stores:` alias map.
+	// The raw top-level document, for the scoped-flag clause in configResolver.
 	var rootCfg map[string]any
 	if err := yaml.Unmarshal(configData, &rootCfg); err != nil {
 		fatal("parsing config", "err", err)
 	}
 
 	ctx := kong.Parse(&cli, kongOptions(configResolver(resolver, rootCfg))...)
-
-	if err := store.LoadConfigs(configData); err != nil {
-		fatal("loading backend configs", "err", err)
-	}
 
 	if secrets, err = parseSecrets(configData); err != nil {
 		fatal("loading secrets", "err", err)
@@ -294,13 +274,11 @@ func main() {
 		slog.SetLogLoggerLevel(slog.LevelDebug)
 	}
 
-	// `stores:` alias map: `-o local` instead of remembering `-o packs` vs the
-	// prod URL. Runs after Parse, so the flag/env/yaml-resolved value is what
-	// gets aliased.
-	globals.Store = resolveStoreAlias(rootCfg, globals.Store)
-
 	if globals.Store == "" {
 		fatal("store path is required")
+	}
+	if err := validateLocalStore(globals.Store); err != nil {
+		fatal(err.Error())
 	}
 
 	if globals.Workers < 1 {
@@ -340,6 +318,18 @@ const (
 	exitValidation = 4 // drr store check found store inconsistencies
 	exitStoreIO    = 5 // the store could not be read/written
 )
+
+// validateLocalStore refuses a data dir that is not a local directory: drr has
+// only the local filesystem backend (spec §2.4), so an s3://, sftp:// or
+// http(s):// store — or any other URL — is a configuration error, reported
+// before anything opens it. main() calls it for every command; `store migrate`
+// calls it again because its tests run it without main().
+func validateLocalStore(dir string) error {
+	if strings.Contains(dir, "://") {
+		return fmt.Errorf("drr's data dir is a local directory, got %q", dir)
+	}
+	return nil
+}
 
 // errValidation marks a store-consistency failure (as opposed to a config or
 // IO error), so `drr store check` exits with its own code and a cron health

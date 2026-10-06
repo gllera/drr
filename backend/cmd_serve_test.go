@@ -13,6 +13,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"drr/sqlstore"
 )
 
 // doReq sends body as JSON, labelled the way the admin console's api() labels
@@ -538,5 +540,13 @@ func TestServeWriteErrStatusIsStructural(t *testing.T) {
 	writeErr(rec3, fmt.Errorf("busy: %w", os.ErrExist))
 	if rec3.Code != http.StatusConflict {
 		t.Errorf("lock contention = %d, want 409", rec3.Code)
+	}
+
+	// drr's write lock is SQLite's: sqlstore.ErrBusy wraps os.ErrExist, so the
+	// same structural rule answers 409 for it (D7).
+	rec4 := httptest.NewRecorder()
+	writeErr(rec4, fmt.Errorf("feed save: %w", sqlstore.ErrBusy))
+	if rec4.Code != http.StatusConflict {
+		t.Errorf("sqlstore.ErrBusy = %d, want 409", rec4.Code)
 	}
 }
