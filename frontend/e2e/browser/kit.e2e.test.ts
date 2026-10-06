@@ -4,16 +4,17 @@
 // all — the API answers from the test process, and the page cases only read
 // localStorage — so they hold whatever the embedded reader does. The page
 // cases open the admin page, which runs no reader code: the reader's own
-// `online` handler flushes the outbox and drops a foreign one, which would
-// race drain()'s timeout case.
+// outbox flushes and drops a foreign queue, which would race drain()'s
+// timeout case. The last two open the reader, because what they pin is how
+// drain() leaves it: ready for the next key.
 import type { Browser } from "puppeteer"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
 import { startDrr, type DrrServe } from "../drr-serve"
 import { nItems, rssFeed } from "../fixtures"
 import { feedServer, type FeedServer } from "../harness"
-import { launchBrowser } from "./helpers"
-import { api, drain, mark, openPage, quiet, since, sleep, waitFlag, waitLogged } from "./kit"
+import { launchBrowser, waitReader, waitTitle } from "./helpers"
+import { api, drain, mark, openPage, quiet, settled, since, sleep, waitFlag, waitLogged } from "./kit"
 
 describe("browser kit: the read API, the proxy log and the page helpers", () => {
    let d: DrrServe
@@ -175,6 +176,62 @@ describe("browser kit: the read API, the proxy log and the page helpers", () => 
             localStorage.removeItem("drr-outbox")
          })
       } finally {
+         await close()
+      }
+   })
+
+   // A refresh poll holds the app's navigation mutex until it has taken its
+   // state answer, and app.ts's guard() drops a key that meets it. drain()
+   // starts none, so the key right after it lands even when the page takes
+   // every state answer a second late (found by the 5k triage).
+   it("drain() starts no refresh poll: the key right after it lands, however late the page takes a state answer", async () => {
+      await api(d).reset()
+      const [p, close] = await openPage(browser, `${d.baseUrl}#0`, { wait: waitReader })
+      try {
+         await waitTitle(p, "alpha title 0")
+         await p.evaluate(() => {
+            const real = window.fetch
+            window.fetch = async (...a: Parameters<typeof fetch>) => {
+               const r = await real(...a)
+               const url = a[0] instanceof Request ? a[0].url : String(a[0])
+               if (new URL(url, location.href).pathname === "/api/state") await new Promise((s) => setTimeout(s, 1_000))
+               return r
+            }
+         })
+         await settled(p)
+         await p.keyboard.press("ArrowRight") // a reading landing: its mark is queued
+         await waitTitle(p, "alpha title 1")
+         await drain(p)
+         expect((await api(d).flags()).get(1)).toBe(true)
+         await p.keyboard.press("ArrowRight")
+         await waitTitle(p, "alpha title 2")
+      } finally {
+         await close()
+      }
+   })
+
+   it("drain({ kick: true }) delivers a queue a failed round kept, and returns once the poll it starts has its answer", async () => {
+      await api(d).reset()
+      const [p, close] = await openPage(browser, `${d.baseUrl}#0`, { wait: waitReader })
+      try {
+         await waitTitle(p, "alpha title 0")
+         d.proxy.fail(/^POST \/api\/read\?/, { status: 409, body: '{"error":"busy"}' })
+         const at = mark(d)
+         await settled(p)
+         await p.keyboard.press("ArrowRight")
+         await waitTitle(p, "alpha title 1")
+         await waitLogged(d, at, /^POST \/api\/read\?/) // the idle flush meets the 409…
+         await sleep(300)
+         expect(await p.evaluate(() => localStorage.getItem("drr-outbox"))).not.toBeNull() // …and keeps the mark
+         // The poll `online` starts takes a second to be answered.
+         const held = d.proxy.hold(/^GET \/api\/state$/)
+         setTimeout(() => held.release(), 1_000)
+         await drain(p, { kick: true })
+         await p.keyboard.press("ArrowRight")
+         await waitTitle(p, "alpha title 2")
+         expect((await api(d).flags()).get(1)).toBe(true)
+      } finally {
+         d.proxy.reset()
          await close()
       }
    })

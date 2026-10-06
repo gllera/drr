@@ -244,7 +244,10 @@ export interface OpenOptions {
 }
 
 // A fresh incognito context (its own localStorage, caches and service worker)
-// on `url`. close() drains the page's outbox first, best effort, then closes.
+// on `url`. close() delivers the page's outbox first, best effort, then
+// closes. It fires `online` (a queue a failed round kept has no timer of its
+// own, and would otherwise go out with the context's pagehide, after the next
+// case's reset) and does not wait for the poll that starts: the page is going.
 export async function openPage(
    browser: Browser,
    url: string,
@@ -264,19 +267,38 @@ export async function openPage(
    return [
       page,
       async () => {
+         await page.evaluate(() => window.dispatchEvent(new Event("online"))).catch(() => undefined)
          await drain(page).catch(() => undefined)
          await ctx.close()
       },
    ]
 }
 
-// Flush the page's outbox now and wait until drr-outbox is gone: the queue
-// empties (persist() removes the key) only once every mark has been answered.
-// The `online` event is the outbox's own trigger (outbox.ts init), and
-// refresh.ts's, which flushes too.
-export async function drain(p: Page, timeout = 15_000): Promise<void> {
-   await p.evaluate(() => window.dispatchEvent(new Event("online")))
+export interface DrainOptions {
+   timeout?: number // default 15 s
+   kick?: boolean // fire `online` first, for a queue a failed round kept (below)
+}
+
+// Wait until the page's outbox has delivered everything it queued: drr-outbox
+// is gone (persist() removes the key) only once every mark has been answered.
+// It fires nothing. A queued mark goes out on the outbox's own idle flush
+// (IDLE_FLUSH_MS after it was recorded), and no refresh poll starts: a poll
+// holds the app's navigation mutex until it has taken its GET /api/state
+// answer (guardBg, design §3.3), raises no loading veil while it does, and
+// app.ts's guard() drops a key or a click that meets it. A drain that fired
+// `online` made the next input race that poll (the 5k triage: landings' D33
+// case failed 3 runs in 4 under load).
+//
+// { kick: true } is for a queue the last round KEPT (a 409, a network error,
+// the proxy down): nothing resends it until a trigger, so it fires `online`,
+// as the browser does on regained connectivity — the outbox's trigger, and
+// refresh.ts's, whose poll starts too. It then waits until the page has had
+// no request in flight for 100 ms: the poll has its answer and has let go.
+export async function drain(p: Page, o: number | DrainOptions = {}): Promise<void> {
+   const { timeout = 15_000, kick = false } = typeof o === "number" ? { timeout: o } : o
+   if (kick) await p.evaluate(() => window.dispatchEvent(new Event("online")))
    await p.waitForFunction(() => localStorage.getItem("drr-outbox") === null, { timeout })
+   if (kick) await p.waitForNetworkIdle({ idleTime: 100, timeout })
 }
 
 // The page's queued outbox, as drr-outbox stores it (spec §5.4), or null.
@@ -293,8 +315,11 @@ export const $outbox = (p: Page) =>
            })
    })
 
-// A landing holds the guard mutex until after its render; a key pressed before
-// it lets go is dropped as busy. The loading veil is up for exactly that span.
+// A landing holds the app's navigation mutex until after its render, and a key
+// pressed before it lets go is dropped as busy: the loading veil is up for
+// exactly that span of a landing. The mutex's other holder, refresh.ts's poll,
+// raises no veil, so settled() cannot see it: drain() starts none, and
+// drain({ kick: true }) waits out the one it starts.
 export const settled = (p: Page) =>
    p.waitForFunction(() => !document.body.classList.contains("srr-loading"), { timeout: 20_000 })
 

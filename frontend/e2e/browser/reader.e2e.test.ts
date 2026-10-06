@@ -1,0 +1,581 @@
+// The reader's UX over the read API, in headless Chrome against `drr serve`
+// (ported from srr's reader.e2e at drr-fork-point; plan 5k, step-5 design
+// §13.4). It proves the build, app.ts's render, hash routing (list home and
+// reader drill-down), the keyboard, the list's anchoring and selection, search
+// and ★ Saved — end to end, over the real handlers.
+//
+// What changed from srr: a lane opens at the SERVER's first unread (at=
+// first_unread), not at a device frontier; the boot asks for the state and one
+// list page and nothing else (srr's "db.gz head, no data/ pack" case); a search
+// walks its hits in rank order (D31: → is the next lower-ranked match), in the
+// order the server answered; ★ Saved and the read flags live on the server.
+// srr's service-worker cases are offline.e2e's and instance.e2e's now (plan
+// 5k.5); the pin cases went with the filter pins (D34).
+import type { Browser, Page } from "puppeteer"
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest"
+
+import { startDrr, type DrrServe } from "../drr-serve"
+import { nItems, rssFeed } from "../fixtures"
+import { feedServer, type FeedServer } from "../harness"
+import { $rowTitles, $rowTop, launchBrowser, waitList, waitReader, waitTitle, withPage } from "./helpers"
+import { api, drain, mark, openPage, since } from "./kit"
+
+// Tagged 6-article store. Disjoint published ranges → ids: news0,news1 (0,1)
+// · tech0,tech1 (2,3) · sport0,sport1 (4,5). Latest = sport1.
+const news = nItems(2, "news", 0, 0)
+const tech = nItems(2, "tech", 0, 10)
+const sport = nItems(2, "sport", 0, 20)
+
+const $title = (p: Page) => p.$eval(".srr-title", (e) => e.textContent)
+const $content = (p: Page) => p.$eval(".srr-content", (e) => e.textContent ?? "")
+const $link = (p: Page) => p.$eval(".srr-title-row", (e) => e.getAttribute("href"))
+const $nextDisabled = (p: Page) => p.$eval(".srr-next", (e) => (e as HTMLButtonElement).disabled)
+const $popupOpen = (p: Page) => p.$eval(".srr-popup", (e) => e.classList.contains("srr-open"))
+
+// Title of the list's currently selected (highlighted) row, or null if none.
+const $currentTitle = (p: Page) =>
+   p.$$eval(".srr-list a.srr-row", (els) => {
+      const row = els.find((e) => e.classList.contains("srr-row-current"))
+      return row?.querySelector(".srr-row-title")?.textContent ?? null
+   })
+// Wait until the selected (.srr-row-current) row's title matches.
+const waitCurrent = (p: Page, t: string) =>
+   p.waitForFunction(
+      (want) => {
+         const row = [...document.querySelectorAll(".srr-list a.srr-row")].find((e) =>
+            e.classList.contains("srr-row-current"),
+         )
+         return (row?.querySelector(".srr-row-title")?.textContent ?? null) === want
+      },
+      { timeout: 20000 },
+      t,
+   )
+
+// The app has booted into EITHER surface (used where the surface is irrelevant).
+const waitBoot = (p: Page) =>
+   p.waitForFunction(
+      () =>
+         (document.querySelector(".srr-title")?.textContent?.length ?? 0) > 0 ||
+         (document.querySelector(".srr-list a.srr-row") != null &&
+            document.querySelector(".srr-list a.srr-row.srr-row-skeleton") == null),
+      { timeout: 20000 },
+   )
+
+// Open the filter picker and pick ★ Saved.
+async function pickSaved(page: Page): Promise<void> {
+   await page.click(".srr-filter")
+   await page.waitForSelector('.srr-picker-filter a[data-value="~saved"]', { timeout: 20000 })
+   await page.click('.srr-picker-filter a[data-value="~saved"]')
+   await waitList(page)
+}
+
+describe("browser: the reader over the read API", () => {
+   let d: DrrServe
+   let feeds: FeedServer
+   let browser: Browser
+
+   beforeAll(async () => {
+      d = await startDrr()
+      feeds = await feedServer({
+         "/news.xml": rssFeed("News", news),
+         "/tech.xml": rssFeed("Tech", tech),
+         "/sport.xml": rssFeed("Sport", sport),
+      })
+      await d.drr("feed", "add", "-t", "News", "-g", "world", "-u", `${feeds.url}/news.xml`)
+      await d.drr("feed", "add", "-t", "Tech", "-g", "world", "-u", `${feeds.url}/tech.xml`)
+      await d.drr("feed", "add", "-t", "Sport", "-g", "play", "-u", `${feeds.url}/sport.xml`)
+      await d.drr("fetch")
+      browser = await launchBrowser()
+   })
+
+   // Reading marks articles read on the server, which every case shares.
+   beforeEach(() => api(d).reset())
+
+   afterAll(async () => {
+      await browser?.close()
+      await d?.stop()
+      await feeds?.close()
+   })
+
+   const open = (hash = "") => openPage(browser, d.baseUrl + hash, { wait: waitBoot })
+
+   it("boots into the list, newest-first", async () => {
+      const [page, close] = await open()
+      try {
+         await waitList(page)
+         // The list IS home: no article is shown until a row is tapped.
+         expect(await page.$eval(".srr-reader", (e) => (e as HTMLElement).hidden)).toBe(true)
+         expect(await $rowTitles(page)).toEqual([
+            "sport title 1",
+            "sport title 0",
+            "tech title 1",
+            "tech title 0",
+            "news title 1",
+            "news title 0",
+         ])
+         // Nothing read on the server → every row unread.
+         expect(
+            await page.$$eval(".srr-list a.srr-row", (els) => els.every((e) => e.classList.contains("srr-row-unread"))),
+         ).toBe(true)
+      } finally {
+         await close()
+      }
+   })
+
+   it("opens an article from the list, navigates with the keyboard, and returns", async () => {
+      const [page, close] = await open()
+      try {
+         await waitList(page)
+         // Tap the top row (latest) → reader.
+         await page.click(".srr-list a.srr-row")
+         await waitReader(page)
+         expect(await $title(page)).toBe("sport title 1")
+         expect(await $content(page)).toContain("sport body 1")
+         expect(await $link(page)).toBe("http://example.com/sport/1")
+         expect(await $popupOpen(page)).toBe(false)
+
+         await page.keyboard.press("ArrowLeft")
+         await waitTitle(page, "sport title 0")
+         await page.keyboard.press("ArrowLeft")
+         await waitTitle(page, "tech title 1")
+
+         // Back to the list via the toolbar back button.
+         await page.click(".srr-back")
+         await waitList(page)
+         expect(await page.$eval(".srr-reader", (e) => (e as HTMLElement).hidden)).toBe(true)
+      } finally {
+         await close()
+      }
+   })
+
+   // On the LIST, the same A/D and ←/→ keys that step prev/next in the reader move
+   // the highlighted SELECTION (.srr-row-current) through the feed WITHOUT opening
+   // it: A/← to the older neighbor (the row below, newest-first), D/→ to the newer
+   // (the row above) — so the same key reaches the same article on both surfaces.
+   it("steps the list selection with the reader's prev/next keys", async () => {
+      const [page, close] = await open()
+      try {
+         await page.setViewport({ width: 500, height: 600 }) // tall enough for all 6 rows
+         await waitList(page)
+         // [ALL] opens at its first unread — nothing read, so the oldest article.
+         await waitCurrent(page, "news title 0")
+
+         // D / → step to the NEWER neighbor (up the newest-first list).
+         await page.keyboard.press("d")
+         await waitCurrent(page, "news title 1")
+         await page.keyboard.press("ArrowRight")
+         await waitCurrent(page, "tech title 0")
+
+         // A / ← step back to the OLDER neighbor (down).
+         await page.keyboard.press("ArrowLeft")
+         await waitCurrent(page, "news title 1")
+         await page.keyboard.press("a")
+         await waitCurrent(page, "news title 0")
+
+         // Exactly one row is ever highlighted, and the reader never opened.
+         expect(await page.$$eval(".srr-list a.srr-row-current", (e) => e.length)).toBe(1)
+         expect(await page.$eval(".srr-reader", (e) => (e as HTMLElement).hidden)).toBe(true)
+      } finally {
+         await close()
+      }
+   })
+
+   // Stepping the selection DOWN (older) must keep the highlighted row clear of
+   // the toolbar fixed to the bottom of the viewport — otherwise the row you just
+   // selected is parked behind it and you can't see it.
+   it("keeps the downward-stepped selection above the bottom toolbar", async () => {
+      const [page, close] = await open()
+      try {
+         // Short viewport so stepping to the oldest row must scroll the list and
+         // could collide with the bottom toolbar.
+         await page.setViewport({ width: 500, height: 320 })
+         await waitList(page)
+         await waitCurrent(page, "news title 0") // opens at the first unread, selected
+         // Climb to the newest, then step back DOWN to the oldest so the final
+         // downward step has to scroll the list toward the bottom toolbar.
+         for (let i = 0; i < 5; i++) await page.keyboard.press("d") // newer ×5 → the newest row
+         await waitCurrent(page, "sport title 1")
+         for (let i = 0; i < 5; i++) await page.keyboard.press("a") // older ×5 → the oldest row
+         await waitCurrent(page, "news title 0")
+         // The selected row sits ENTIRELY above the (visible) toolbar.
+         const clear = await page.evaluate(() => {
+            const row = [...document.querySelectorAll(".srr-list a.srr-row")].find((e) =>
+               e.classList.contains("srr-row-current"),
+            )!
+            const bar = document.querySelector(".srr-toolbar")!
+            const r = row.getBoundingClientRect()
+            const b = bar.getBoundingClientRect()
+            return r.bottom <= b.top + 0.5 && r.top >= 0 // above the toolbar and on screen
+         })
+         expect(clear).toBe(true)
+      } finally {
+         await close()
+      }
+   })
+
+   // Stepping past the start/end of the list can't move — instead the current row
+   // gets a directional "bump" so the boundary is clear, not a dropped key.
+   it("bumps the current row when stepping past the oldest end", async () => {
+      const [page, close] = await open()
+      try {
+         await waitList(page)
+         await waitCurrent(page, "news title 0") // opens at the oldest end, selected
+         // Already at the oldest — one more older step can't advance; the row takes the down-bump cue.
+         await page.keyboard.press("a")
+         await page.waitForFunction(
+            () => {
+               const row = [...document.querySelectorAll(".srr-list a.srr-row")].find((e) =>
+                  e.classList.contains("srr-row-current"),
+               )
+               return !!row && row.classList.contains("srr-row-bump-down")
+            },
+            { timeout: 5000 },
+         )
+         expect(await $currentTitle(page)).toBe("news title 0") // selection held at the edge
+      } finally {
+         await close()
+      }
+   })
+
+   // The list is a bidirectional infinite window anchored at the reader's
+   // position: returning from the reader drops you back at the article you were
+   // reading — CENTERED in the viewport and highlighted (.srr-row-current) — with
+   // newer ("next") articles loaded ABOVE it and older ones below.
+   it("centers + highlights the article you were reading, newer above / older below", async () => {
+      const [page, close] = await open()
+      try {
+         // A short viewport so this 6-row store is taller than the fold — only
+         // then is there room above AND below the anchor to actually center it.
+         await page.setViewport({ width: 500, height: 140 })
+         await waitList(page)
+         await page.click(".srr-list a.srr-row") // top row = sport title 1 (newest)
+         await waitReader(page)
+         expect(await $title(page)).toBe("sport title 1")
+         // Step older (prev) into the middle of the feed.
+         await page.keyboard.press("ArrowLeft")
+         await waitTitle(page, "sport title 0")
+         await page.keyboard.press("ArrowLeft")
+         await waitTitle(page, "tech title 1")
+         await page.keyboard.press("ArrowLeft")
+         await waitTitle(page, "tech title 0")
+
+         // Return to the list — it re-anchors at the article we were reading,
+         // centered in the viewport (the row's midpoint near the viewport center).
+         await page.click(".srr-back")
+         await waitList(page)
+         await page.waitForFunction(
+            () => {
+               const row = [...document.querySelectorAll(".srr-list a.srr-row")].find(
+                  (e) => e.querySelector(".srr-row-title")?.textContent === "tech title 0",
+               )
+               if (!row) return false
+               const r = row.getBoundingClientRect()
+               return Math.abs(r.top + r.height / 2 - window.innerHeight / 2) <= 3
+            },
+            { timeout: 20000 },
+         )
+         // The anchored row carries the current-article highlight.
+         const anchorIsCurrent = await page.$$eval(".srr-list a.srr-row", (els) => {
+            const row = els.find((e) => e.querySelector(".srr-row-title")?.textContent === "tech title 0")
+            return row?.classList.contains("srr-row-current") ?? false
+         })
+         expect(anchorIsCurrent).toBe(true)
+         // Newer ("next") articles are loaded ABOVE the anchor...
+         const anchorTop = (await $rowTop(page, "tech title 0"))!
+         expect(await $rowTop(page, "sport title 1")).toBeLessThan(anchorTop)
+         expect(await $rowTop(page, "tech title 1")).toBeLessThan(anchorTop)
+         // ...and older ones are BELOW it.
+         expect(await $rowTop(page, "news title 0")).toBeGreaterThan(anchorTop)
+      } finally {
+         await close()
+      }
+   })
+
+   // A lane opens at the SERVER's first unread (at=first_unread, spec §4.2):
+   // with news title 0 read elsewhere, "world" opens at news title 1 — not at
+   // its oldest article — and selects it. The unread-only view holds only the
+   // unread three.
+   it("a lane opens at its first unread on the server, selected", async () => {
+      await api(d).read([0], true)
+      const at = mark(d)
+      const [page, close] = await open("#!world")
+      try {
+         await waitList(page)
+         await waitCurrent(page, "news title 1")
+         expect(await $rowTitles(page)).toEqual(["tech title 1", "tech title 0", "news title 1"])
+         expect(since(d, at, /^GET \/api\/list\?lane=t%3Aworld&unread=1&at=first_unread&i=[0-9a-f]+$/)).toHaveLength(1)
+         const sel = await page.evaluate(() => {
+            const row = [...document.querySelectorAll(".srr-list a.srr-row")].find((e) =>
+               e.classList.contains("srr-row-current"),
+            )!
+            const r = row.getBoundingClientRect()
+            const b = document.querySelector(".srr-toolbar")!.getBoundingClientRect()
+            return r.top >= 0 && r.bottom <= b.top + 0.5
+         })
+         expect(sel).toBe(true) // the selected row is fully on screen
+      } finally {
+         await close()
+      }
+   })
+
+   it("deep-links to an article id (reader)", async () => {
+      const [page, close] = await open("#2")
+      try {
+         await waitReader(page)
+         await waitTitle(page, "tech title 0")
+         expect(await $content(page)).toContain("tech body 0")
+         expect(await $link(page)).toBe("http://example.com/tech/0")
+      } finally {
+         await close()
+      }
+   })
+
+   it("deep-links to a filtered list (#!tag)", async () => {
+      const [page, close] = await open("#!world")
+      try {
+         await waitList(page)
+         // world = News + Tech, newest-first; Sport excluded.
+         expect(await $rowTitles(page)).toEqual(["tech title 1", "tech title 0", "news title 1", "news title 0"])
+      } finally {
+         await close()
+      }
+   })
+
+   it("filters to a tag and traverses only that subset in the reader", async () => {
+      const [page, close] = await open("#0!world")
+      try {
+         await waitReader(page)
+         await waitTitle(page, "news title 0")
+         const titles = [await $title(page)]
+         while (!(await $nextDisabled(page))) {
+            const before = await $title(page)
+            await page.keyboard.press("ArrowRight")
+            await page.waitForFunction(
+               (b) => document.querySelector(".srr-title")?.textContent !== b,
+               { timeout: 20000 },
+               before,
+            )
+            titles.push(await $title(page))
+         }
+         expect(titles).toEqual(["news title 0", "news title 1", "tech title 0", "tech title 1"])
+      } finally {
+         await close()
+      }
+   })
+
+   // Search drives the MAIN list (no dropdown): `/` opens the pinned bar, the
+   // query rides in the #!q:… hash, and the hits render as ordinary rows in the
+   // SERVER's order — best match first (D31). The rank itself is the server's
+   // (D65 is pending, so this asserts "the server's order is the display
+   // order", never a particular ranking). The reader then walks the hits in
+   // that order: → is the next lower-ranked match.
+   it("search renders the server's hits in its order, and the reader walks them in rank order", async () => {
+      const [page, close] = await open()
+      try {
+         await waitList(page)
+         await page.keyboard.press("/")
+         await page.waitForFunction(() => document.body.classList.contains("srr-searching"), { timeout: 20000 })
+         expect(await page.$eval(".srr-searchbar .srr-search-icon", (e) => e.tagName)).toBe("SPAN")
+         await page.type(".srr-search-input", "tech")
+         await page.waitForFunction(
+            () => {
+               const t = [...document.querySelectorAll(".srr-list a.srr-row .srr-row-title")].map((e) => e.textContent)
+               return t.length === 2 && t.every((x) => (x ?? "").includes("tech"))
+            },
+            { timeout: 20000 },
+         )
+         const ranked = (
+            await api(d).list([
+               ["lane", "search"],
+               ["q", "tech"],
+            ])
+         ).cards.map((c) => c.t)
+         expect(await $rowTitles(page)).toEqual(ranked)
+         expect(await page.evaluate(() => location.hash)).toContain("q")
+         // Tapping the best match opens the reader; → steps to the next one.
+         await page.click(".srr-list a.srr-row")
+         await waitReader(page)
+         expect(await $title(page)).toBe(ranked[0])
+         await page.keyboard.press("ArrowRight")
+         await waitTitle(page, ranked[1])
+      } finally {
+         await close()
+      }
+   })
+
+   // The boot asks for the state and the landing page — nothing else — and an
+   // article is requested when it is opened (srr's "rows from the db.gz head,
+   // no data/ pack until a row is opened", on the read API).
+   it("a list boot asks for the state and one page only; opening a row asks for that article", async () => {
+      const at = mark(d)
+      const [page, close] = await openPage(browser, d.baseUrl, { wait: waitList })
+      try {
+         const apiCalls = () =>
+            since(d, at, /^\w+ \/api\//).map((e) => `${e.method} ${e.url.replace(/[?&]i=[0-9a-f]+$/, "")}`)
+         expect(apiCalls()).toEqual(["GET /api/state", "GET /api/list?lane=all&unread=1&at=first_unread"])
+         await page.click(".srr-list a.srr-row")
+         await waitReader(page)
+         expect(await $title(page)).toBe("sport title 1")
+         expect(apiCalls()).toContain("GET /api/article/5")
+      } finally {
+         await close()
+      }
+   })
+
+   // ★ Saved lives on the server: the reader's ★ toggle queues POST /api/saved,
+   // the "★ Saved" lane shows exactly that set, and a reload re-enters it from
+   // the #!~saved hash with the set the server holds.
+   it("saves an article, lists it under ★ Saved, and persists across reload", async () => {
+      const [page, close] = await open()
+      try {
+         await waitList(page)
+         await page.click(".srr-list a.srr-row")
+         await waitReader(page)
+         expect(await $title(page)).toBe("sport title 1")
+         await page.keyboard.press("b")
+         await page.waitForFunction(() => document.querySelector(".srr-save")?.classList.contains("srr-saved"), {
+            timeout: 20000,
+         })
+         expect(await page.$eval(".srr-save", (e) => e.getAttribute("aria-pressed"))).toBe("true")
+         await drain(page)
+         expect((await api(d).state()).saved).toEqual([5])
+
+         await page.click(".srr-back")
+         await waitList(page)
+         await pickSaved(page)
+         expect(await page.$eval(".srr-picker", (e) => (e as HTMLElement).hidden)).toBe(true)
+         await page.waitForFunction(() => document.querySelectorAll(".srr-list a.srr-row").length === 1, {
+            timeout: 20000,
+         })
+         expect(await $rowTitles(page)).toEqual(["sport title 1"])
+         expect(await page.$eval(".srr-list a.srr-row", (e) => e.classList.contains("srr-row-saved"))).toBe(true)
+         expect(await page.evaluate(() => location.hash)).toBe("#!~saved")
+
+         await page.reload({ waitUntil: "load" })
+         await waitList(page)
+         await page.waitForFunction(() => document.querySelectorAll(".srr-list a.srr-row").length === 1, {
+            timeout: 20000,
+         })
+         expect(await $rowTitles(page)).toEqual(["sport title 1"])
+      } finally {
+         await close()
+      }
+   })
+
+   // ★ Saved is a save-ordered queue (spec §4.2, §5.3): a new save appends, so
+   // the list reads in SAVE order, newest save on top — not by article id.
+   it("orders the ★ Saved view by save time (appended), not by id", async () => {
+      const [page, close] = await open()
+      try {
+         await waitList(page)
+         await page.click(".srr-list a.srr-row") // the newest article, first
+         await waitReader(page)
+         expect(await $title(page)).toBe("sport title 1")
+         await page.keyboard.press("b")
+         await page.waitForFunction(() => document.querySelector(".srr-save")?.classList.contains("srr-saved"), {
+            timeout: 20000,
+         })
+         await page.click(".srr-back")
+         await waitList(page)
+
+         const rows = await page.$$(".srr-list a.srr-row") // the oldest article, second
+         await rows[rows.length - 1].click()
+         await waitReader(page)
+         expect(await $title(page)).toBe("news title 0")
+         await page.keyboard.press("b")
+         await page.waitForFunction(() => document.querySelector(".srr-save")?.classList.contains("srr-saved"), {
+            timeout: 20000,
+         })
+
+         await page.click(".srr-back")
+         await waitList(page)
+         await pickSaved(page)
+         await page.waitForFunction(() => document.querySelectorAll(".srr-list a.srr-row").length === 2, {
+            timeout: 20000,
+         })
+         expect(await $rowTitles(page)).toEqual(["news title 0", "sport title 1"])
+         await drain(page)
+         expect((await api(d).state()).saved).toEqual([5, 0])
+      } finally {
+         await close()
+      }
+   })
+
+   // Installability: a linked, valid web app manifest plus the SW's fetch handler
+   // are what make the reader an installable PWA. This checks the manifest contract
+   // (name, deployment-relative start_url, standalone, 192+512+maskable icons) and
+   // that every icon — and the apple-touch-icon for iOS — actually resolves.
+   it("exposes a valid, installable web app manifest", async () => {
+      const [page, close] = await open()
+      try {
+         const href = await page.$eval("link[rel=manifest]", (l) => (l as HTMLLinkElement).href)
+         const manifest = await page.evaluate(async (u) => (await fetch(u)).json(), href)
+
+         expect(manifest.name).toBeTruthy()
+         expect(manifest.display).toBe("standalone")
+         // start_url/scope are deployment-relative so the bundle works under any path.
+         expect(manifest.start_url).toBe(".")
+         expect(manifest.scope).toBe(".")
+
+         // At least a 512 "any" and a 512 "maskable" icon — Chrome's install bar.
+         const icons = manifest.icons as { src: string; sizes: string; purpose?: string }[]
+         expect(icons.some((i) => i.sizes.includes("512") && (i.purpose ?? "any").includes("any"))).toBe(true)
+         expect(icons.some((i) => (i.purpose ?? "").includes("maskable"))).toBe(true)
+
+         // Shortcut urls resolve against the MANIFEST's url, land on the same
+         // document start_url does, and keep a non-empty fragment (an empty one
+         // collapses and boots wherever the user last was).
+         const appUrl = new URL(manifest.start_url as string, href)
+         const shortcuts = manifest.shortcuts as { name: string; url: string }[]
+         expect(shortcuts.length).toBeGreaterThan(0)
+         for (const s of shortcuts) {
+            expect(new URL(s.url, href).pathname).toBe(appUrl.pathname)
+            expect(new URL(s.url, href).hash).not.toBe("")
+         }
+         expect(shortcuts.some((s) => new URL(s.url, href).hash.includes("~saved"))).toBe(true)
+
+         // Every icon src (resolved against the manifest URL) must actually load,
+         // plus the iOS apple-touch-icon.
+         const appleHref = await page.$eval("link[rel=apple-touch-icon]", (l) => (l as HTMLLinkElement).href)
+         const urls = [...new Set(icons.map((i) => new URL(i.src, href).href)), appleHref]
+         const statuses = await page.evaluate(
+            (list) => Promise.all(list.map((u) => fetch(u).then((r) => r.status))),
+            urls,
+         )
+         expect(statuses.every((s) => s === 200)).toBe(true)
+      } finally {
+         await close()
+      }
+   })
+
+   // srr's flip of unread-only from the filter picker paged the whole archive
+   // through a runaway pump; the drr list paints from the window 30 at a time,
+   // and the flip must still rebuild a window near that batch, never 100 rows.
+   // It adds a 100-article feed (ids 6-105, feed 3) to the shared dir and removes it after.
+   it("keeps the rerender window bounded when unread-only is toggled from the filter picker", async () => {
+      feeds.set("/bulk.xml", rssFeed("Bulk", nItems(100, "bulk", 0, 100)))
+      await d.drr("feed", "add", "-t", "Bulk", "-u", `${feeds.url}/bulk.xml`)
+      await d.drr("fetch")
+
+      try {
+         await withPage(browser, async (page) => {
+            await page.goto(`${d.baseUrl}#!3`, { waitUntil: "load" })
+            await waitList(page)
+            // The Bulk lane opens at its first unread: its oldest article.
+            await waitCurrent(page, "bulk title 0")
+            await page.click(".srr-filter")
+            await page.waitForSelector(".srr-picker-showread", { visible: true })
+            expect(await page.$eval(".srr-list", (e) => (e as HTMLElement).hidden)).toBe(false)
+            // Flip "Show read" — the surface beneath rerenders in place.
+            await page.click(".srr-picker-showread")
+            // Give a runaway pump ample time to page the whole lane if it regressed.
+            await new Promise((r) => setTimeout(r, 1500))
+            const rows = await page.$$eval(".srr-list a.srr-row", (els) => els.length)
+            expect(rows).toBeGreaterThan(0) // it DID rerender (initial batch loaded)
+            expect(rows).toBeLessThanOrEqual(45) // ~BATCH, NOT all 100
+         })
+      } finally {
+         await d.drr("feed", "rm", "3", "--force") // the other cases' six-article dir again
+      }
+   })
+})
