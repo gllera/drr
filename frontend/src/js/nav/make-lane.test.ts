@@ -8,7 +8,7 @@ const data = vi.hoisted(() => ({
    activeStore: () => ({ mid: "0", base: new URL("http://localhost/") }),
 }))
 vi.mock("../data", () => data)
-vi.mock("../search", () => ({ loadHits: vi.fn() }))
+vi.mock("../search-static", () => ({ loadHits: vi.fn() }))
 
 import type { LaneEnv } from "./lane"
 import { makeLane } from "./make-lane"

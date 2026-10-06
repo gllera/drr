@@ -14,7 +14,7 @@
 import * as data from "./data"
 import * as model from "./model"
 import * as nav from "./nav"
-import * as search from "./search"
+import * as search from "./search-static"
 import { batch, untracked } from "./signals"
 
 const FOCUS_MIN_INTERVAL_MS = 60_000 // at most one check per minute on re-focus

@@ -5,11 +5,11 @@
 // re-created on every re-apply of the same tokens (a Show-read flip, the list
 // re-applying its filter), and the snapshot must survive that exactly as it did
 // when it was nav's state — `searchKey !== searchLoadedFor` is the one rule that
-// drops it. search.ts's loadHits cache stays warm underneath, so a returning query
+// drops it. search-static.ts's loadHits cache stays warm underneath, so a returning query
 // re-resolves without re-scanning.
 import type { IMetaWire } from "../format.legacy"
 import { lowerBound } from "../idx"
-import * as search from "../search"
+import * as search from "../search-static"
 import { oldestByBounds, PeekLane, SEARCH_PREFIX, type LaneEnv } from "./lane"
 import { reconcileMembers, resolveMembership } from "./lane-members"
 
@@ -93,8 +93,8 @@ export class SearchLane extends PeekLane {
          searchLoadedFor = key
          return
       }
-      // A scope reaches search.ts as the membership map itself, so the scan applies
-      // this lane's own rule; its key rides along for search.ts's hit cache.
+      // A scope reaches search-static.ts as the membership map itself, so the scan applies
+      // this lane's own rule; its key rides along for search-static.ts's hit cache.
       const scope = this.scope.length > 0 ? { key: JSON.stringify(this.scope), feeds: this.feeds } : undefined
       const { chrons, truncated, cards } = await search.loadHits(this.query, SEARCH_CAP, scope)
       if (key !== this.env.searchKey()) return

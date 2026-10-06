@@ -19,6 +19,7 @@ import {
 } from "./route"
 import { clearSavedGhost, isSaved, SAVED_TOKEN, savedCount, toggleSaved as toggleSavedSet } from "./saved"
 import * as search from "./search"
+import * as searchStatic from "./search-static"
 import {
    markAllRead as raiseFilterRead,
    markUnreadFrom as lowerFilterFrom,
@@ -257,7 +258,7 @@ export function searchQuery(): string {
    return searchLane()?.query ?? ""
 }
 export function searchAvailable(): boolean {
-   return search.available()
+   return searchStatic.available()
 }
 export function searchShort(q: string): boolean {
    return search.shortQuery(q)

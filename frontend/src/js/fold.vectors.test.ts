@@ -6,11 +6,9 @@
 import { readFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
-import { describe, expect, it, vi } from "vitest"
+import { describe, expect, it } from "vitest"
 
-// search.ts imports the static data layer; fold() needs none of it.
-vi.mock("./data", () => ({ activeStore: () => ({}) }))
-
+// search.ts is a leaf (RDR-29): imported for real, with no mock.
 import { fold } from "./search"
 
 interface FoldVector {

@@ -8,7 +8,7 @@ const data = vi.hoisted(() => ({
 vi.mock("../data", () => data)
 
 const searchMod = vi.hoisted(() => ({ loadHits: vi.fn() }))
-vi.mock("../search", () => searchMod)
+vi.mock("../search-static", () => searchMod)
 
 import type { LaneEnv } from "./lane"
 import { resetSearchStream, SearchLane, searchCard, searchTruncated } from "./lane-search"

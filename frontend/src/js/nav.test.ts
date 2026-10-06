@@ -61,14 +61,14 @@ const data = vi.hoisted(() => ({
 
 vi.mock("./data", () => data)
 
-// nav.ts imports ./search for its "q:<query>" filter mode; mock it so tests
-// drive the hit set directly instead of fetching real shards.
+// nav.ts and nav/lane-search.ts take the static engine (available, loadHits)
+// from ./search-static; mock it so tests drive the hit set directly instead of
+// fetching real shards. The ./search leaf is imported for real (RDR-29).
 const searchMod = vi.hoisted(() => {
    const mod = {
       available: vi.fn(() => true),
-      shortQuery: vi.fn(() => false),
       search: vi.fn(),
-      // Faithful stand-in for search.ts loadHits: drive the generator, cap, dedup
+      // Faithful stand-in for search-static.ts loadHits: drive the generator, cap, dedup
       // and sort exactly as buildHits does (like the data mock mirrors findLeft).
       loadHits: vi.fn(async (query: string, cap: number) => {
          const seen = new Set<number>()
@@ -94,7 +94,7 @@ const searchMod = vi.hoisted(() => {
    }
    return mod
 })
-vi.mock("./search", () => searchMod)
+vi.mock("./search-static", () => searchMod)
 
 import * as nav from "./nav"
 import { setImgProxy } from "./fmt"
@@ -1377,7 +1377,6 @@ describe("recordSeen marks previous articles seen across the list", () => {
    it("query (search) mode never advances the seen frontier", async () => {
       setupIndex([{ feedId: 1 }, { feedId: 2 }, { feedId: 1 }])
       searchMod.available.mockReturnValue(true)
-      searchMod.shortQuery.mockReturnValue(false)
       searchMod.search.mockImplementation(async function* () {
          yield [{ chron: 2, f: 1, w: 1000, t: "t" }]
       })
@@ -2606,7 +2605,6 @@ describe("search filter mode (q:<query>)", () => {
          return { chrons, truncated }
       })
       searchMod.available.mockReturnValue(true)
-      searchMod.shortQuery.mockReturnValue(false)
    })
 
    it("walks the hit set newest-first via feedLeft / feedRight", async () => {
@@ -2721,7 +2719,7 @@ describe("search filter mode (q:<query>)", () => {
 })
 
 // RDR8 — a q: token may ride with ONE feed/tag token, the scope. The
-// intersection itself lives in search.ts's scan (nav hands it the membership
+// intersection itself lives in search-static.ts's scan (nav hands it the membership
 // map), so the loadHits stand-in here applies the same rule the real scan does;
 // what these cases pin is nav's half: which tokens make a scoped query, what
 // filter.feeds becomes, the snapshot identity, the hash round-trip, the label,
@@ -2741,7 +2739,7 @@ describe("scoped search (q: + one lane token)", () => {
       searchMod.loadHits.mockReset()
       // Faithful stand-in for the scoped scan: collect the generator's hits,
       // dropping any whose feed is outside the scope map (or below its bound) —
-      // the same test search.ts's matchShard applies.
+      // the same test search-static.ts's matchShard applies.
       searchMod.loadHits.mockImplementation(
          async (query: string, cap: number, scope?: { key: string; feeds: Map<number, number> }) => {
             const chrons: number[] = []
@@ -2766,7 +2764,6 @@ describe("scoped search (q: + one lane token)", () => {
          },
       )
       searchMod.available.mockReturnValue(true)
-      searchMod.shortQuery.mockReturnValue(false)
    })
 
    // chron 0..5 alternating feeds 1/2; feed 2 also carries the tag "tech".
@@ -2920,7 +2917,6 @@ describe("search hit-set snapshot (ensureSearchSet / loadHits)", () => {
       searchMod.search.mockReset()
       searchMod.loadHits.mockReset()
       searchMod.available.mockReturnValue(true)
-      searchMod.shortQuery.mockReturnValue(false)
    })
 
    it("feedLeft/feedRight load the full set once via loadHits then use the snapshot", async () => {
@@ -3221,7 +3217,6 @@ describe("ensureSearchSet supersession guard (#3)", () => {
    beforeEach(() => {
       searchMod.loadHits.mockReset()
       searchMod.available.mockReturnValue(true)
-      searchMod.shortQuery.mockReturnValue(false)
    })
 
    it("a superseded load's result does NOT overwrite the active query's snapshot", async () => {
@@ -3565,7 +3560,7 @@ describe("resolveNoMatch writes positionless hash (#9)", () => {
 
 // ── Task 6: onStoreRefreshed / probeCurrent ─────────────────────────────────
 // data.refresh() (merged) swaps in a fresh db.gz snapshot; search.invalidate()
-// (merged) drops search.ts's caches. onStoreRefreshed() is nav's side of that
+// (merged) drops search-static.ts's caches. onStoreRefreshed() is nav's side of that
 // same reconciliation: adopt the new snapshot's membership/bounds WITHOUT
 // re-snapshotting the walk (bounds only ever RISE, by a grown add_idx —
 // re-deriving from seen would yank the unseen-only sequence mid-session), drop
