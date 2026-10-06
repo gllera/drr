@@ -41,9 +41,12 @@ func TestMarkReadFlipsOnlyChangedRows(t *testing.T) {
 	if got.RGen != 1 {
 		t.Errorf("RGen = %d, want 1", got.RGen)
 	}
+	// D64: the counts cover every named id with a row, flipped or not, so
+	// the already-read x1 still reports its rule.
 	again := mark(t, s, true, ra.IDs[1], ra.IDs[2])
-	if !slices.Equal(again.Changed, []int64{ra.IDs[2]}) || !maps.Equal(again.Unread, map[int]int64{a: 0}) || len(again.Watch) != 0 {
-		t.Errorf("second mark = %+v, want only the plain article (no hit)", again)
+	if !slices.Equal(again.Changed, []int64{ra.IDs[2]}) || !maps.Equal(again.Unread, map[int]int64{a: 0}) ||
+		!maps.Equal(again.Watch, map[string]int64{"x": 0}) {
+		t.Errorf("second mark = %+v, want only the plain article changed, counts {a: 0} {x: 0}", again)
 	}
 	back := mark(t, s, false, ra.IDs[0])
 	if !slices.Equal(back.Changed, []int64{ra.IDs[0]}) || back.Unread[a] != 1 || back.Watch["x"] != 1 || back.RGen != 3 {
@@ -63,16 +66,20 @@ func TestMarkReadFlipsOnlyChangedRows(t *testing.T) {
 	}
 }
 
-// D52: a mark that changes nothing still bumps rgen.
+// D52: a mark that changes nothing still bumps rgen. D64: naming an
+// already-read id still reports its feed's count.
 func TestMarkReadThatChangesNothingBumpsRGen(t *testing.T) {
 	s := openT(t, Options{})
 	feed := addFeed(t, s, "https://a.example/f")
 	r := phase(t, s, 1000, feed, "a")
 	mark(t, s, true, r.IDs[0])
-	for i, ids := range [][]int64{nil, {r.IDs[0]}} {
-		got := mark(t, s, true, ids...)
-		if len(got.Changed) != 0 || len(got.Unread) != 0 || got.RGen != int64(i+2) {
-			t.Errorf("no-op mark %d = %+v, want nothing changed and rgen %d", i, got, i+2)
+	for i, c := range []struct {
+		ids    []int64
+		unread map[int]int64
+	}{{nil, map[int]int64{}}, {[]int64{r.IDs[0]}, map[int]int64{feed: 0}}} {
+		got := mark(t, s, true, c.ids...)
+		if len(got.Changed) != 0 || !maps.Equal(got.Unread, c.unread) || got.RGen != int64(i+2) {
+			t.Errorf("no-op mark %d = %+v, want nothing changed, counts %v and rgen %d", i, got, c.unread, i+2)
 		}
 	}
 }
@@ -148,6 +155,9 @@ func TestReadStateMutatorsOnAReadTxFail(t *testing.T) {
 		}
 		if _, _, err := tx.SetSaved(ctx, 0, true); err == nil {
 			t.Error("SetSaved on a read Tx succeeded")
+		}
+		if _, err := tx.MarkLane(ctx, Lane{Kind: LaneAll}, 0); err == nil {
+			t.Error("MarkLane on a read Tx succeeded")
 		}
 		if _, err := tx.Expire(ctx, 0, 1); err == nil {
 			t.Error("Expire on a read Tx succeeded")
