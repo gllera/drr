@@ -692,6 +692,9 @@ type fetchResults struct {
 	assets   *assetFetcher
 	progress *fetchProgress
 	stamp    int64
+	// expiry is what the write phase's expiry would read from its members,
+	// collected before the phase (D6's remedy, collectExpiryFacts).
+	expiry engine.ExpiryFacts
 }
 
 // fetchSnapshot is everything the fan-out reads from the store, copied inside
@@ -751,6 +754,10 @@ func (o *FetchCmd) runFetch(ctx context.Context, client *http.Client, onFeed fun
 	if err := o.prepare(res); err != nil {
 		return err
 	}
+	// D6's remedy: the members the phase's expiry deletes are read here,
+	// outside the write lock, under the write phase's own uncancellable
+	// context (D50).
+	res.expiry = collectExpiryFacts(context.WithoutCancel(ctx), res.stamp)
 	// The alerts are decided by the fan-out alone; the turn that orders their
 	// delivery is taken inside the write scope below, once the batch is
 	// written, and passed on whatever happens after it (notifyTurns).

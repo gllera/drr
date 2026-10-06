@@ -127,6 +127,10 @@ type Tx struct {
 	stamped map[int]bool
 	// zeroed is set when this transaction brought an asset_refs.n to 0.
 	zeroed bool
+	// facts are the members' ISIZE and asset keys collected before this
+	// transaction began (UseExpiryFacts, D6's remedy); dropArticle reads
+	// any member they do not cover.
+	facts map[int64]memberFacts
 }
 
 func (t *Tx) mustWrite() error {
@@ -287,7 +291,8 @@ func (t *Tx) SetSequence(ctx context.Context, table string, seq int64) error {
 }
 
 // SetFetchedAt sets settings.fetched_at to exactly at (Append's own use; the
-// importer writes srr's root t).
+// importer writes max(srr's root t, the manifest's fetched_at, the highest
+// imported a), IMP-k, so D1's stamps stay monotone across the import).
 func (t *Tx) SetFetchedAt(ctx context.Context, at int64) error {
 	if err := t.mustWrite(); err != nil {
 		return err

@@ -65,27 +65,8 @@ func (t *Tx) Expire(ctx context.Context, now int64, budget int) (deleted int, er
 	if err := t.mustWrite(); err != nil {
 		return 0, err
 	}
-	type expiring struct {
-		id  int
-		exp int64
-	}
-	rows, err := t.tx.QueryContext(ctx, `SELECT id, exp FROM feeds WHERE exp > 0 ORDER BY id`)
+	feeds, err := t.expiringFeeds(ctx)
 	if err != nil {
-		return 0, err
-	}
-	var feeds []expiring
-	for rows.Next() {
-		var f expiring
-		if err := rows.Scan(&f.id, &f.exp); err != nil {
-			rows.Close()
-			return 0, err
-		}
-		feeds = append(feeds, f)
-	}
-	if err := rows.Close(); err != nil {
-		return 0, err
-	}
-	if err := rows.Err(); err != nil {
 		return 0, err
 	}
 	d := newDeltas()
@@ -123,6 +104,31 @@ func (t *Tx) Expire(ctx context.Context, now int64, budget int) (deleted int, er
 		return 0, err
 	}
 	return deleted, nil
+}
+
+// expiringFeed is one feed with exp > 0.
+type expiringFeed struct {
+	id  int
+	exp int64
+}
+
+// expiringFeeds lists the feeds with exp > 0, in id order: Expire's and
+// CollectExpiryFacts' one order.
+func (t *Tx) expiringFeeds(ctx context.Context) ([]expiringFeed, error) {
+	rows, err := t.tx.QueryContext(ctx, `SELECT id, exp FROM feeds WHERE exp > 0 ORDER BY id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var feeds []expiringFeed
+	for rows.Next() {
+		var f expiringFeed
+		if err := rows.Scan(&f.id, &f.exp); err != nil {
+			return nil, err
+		}
+		feeds = append(feeds, f)
+	}
+	return feeds, rows.Err()
 }
 
 // FeedDeleted is what DeleteFeed removed: the feed's article count and how
@@ -183,9 +189,10 @@ func (t *Tx) feedExists(ctx context.Context, id int) (bool, error) {
 }
 
 // dropArticle finishes one deleted article row (shared by Expire and
-// DeleteFeed): one member read (D6) yields its ISIZE and asset keys; its FTS
-// entry and hits go, with the counter deltas taken from RETURNING; its keys
-// are released.
+// DeleteFeed): one member read (D6) yields its ISIZE and asset keys — or the
+// facts collected before the transaction cover it (UseExpiryFacts, D6's
+// remedy) and nothing is read; its FTS entry and hits go, with the counter
+// deltas taken from RETURNING; its keys are released.
 //
 // An unreadable member (D41, amending D11) does not stop the delete: the row
 // is gone with its FTS entry and hits, cb is released by the member's trailer
@@ -193,21 +200,14 @@ func (t *Tx) feedExists(ctx context.Context, id int) (bool, error) {
 // released — a leak, the safe direction. `store check` then reports the
 // drift and `--repair` plus the sweep reclaim it.
 func (t *Tx) dropArticle(ctx context.Context, r deletedRow, d *deltas) error {
-	var (
-		keys  []string
-		isize int64
-	)
-	m, err := t.s.ReadMember(r.pack, r.off, r.len)
-	if err == nil {
-		var ad ArticleData
-		if ad, isize, err = decodeMember(m); err == nil {
-			keys = AssetKeys(ad.Content)
+	f, ok := t.facts[r.id]
+	if !ok {
+		var err error
+		if f, err = t.s.memberFacts(r.pack, r.off, r.len); err != nil {
+			f = memberFacts{isize: t.s.trailerISize(r.pack, r.off, r.len)}
+			slog.Warn("deleted an article whose member is unreadable; its asset keys stay referenced until `drr store check --repair`",
+				"article", r.id, "feed", r.feed, "pack", r.pack, "offset", r.off, "error", err)
 		}
-	}
-	if err != nil {
-		isize = t.s.trailerISize(r.pack, r.off, r.len)
-		slog.Warn("deleted an article whose member is unreadable; its asset keys stay referenced until `drr store check --repair`",
-			"article", r.id, "feed", r.feed, "pack", r.pack, "offset", r.off, "error", err)
 	}
 	if _, err := t.tx.ExecContext(ctx, `DELETE FROM articles_fts WHERE rowid = ?`, r.id); err != nil {
 		return err
@@ -242,8 +242,8 @@ func (t *Tx) dropArticle(ctx context.Context, r deletedRow, d *deltas) error {
 	if !r.read {
 		fd.unread--
 	}
-	fd.cb -= isize
-	for _, key := range keys {
+	fd.cb -= f.isize
+	for _, key := range f.keys {
 		if err := t.releaseRef(ctx, key, d); err != nil {
 			return err
 		}

@@ -10,6 +10,23 @@ import (
 	"drr/engine"
 )
 
+// collectExpiryFacts is D6's remedy, run before the write phase: the members
+// its expiry will delete — the rows due at now, a subset of those due at the
+// phase's own stamp, which D1 only raises — read and decoded with no
+// transaction open, so the phase reads none of them under the write lock.
+// A failure only costs that speed: the phase reads what the facts lack.
+func collectExpiryFacts(ctx context.Context, now int64) engine.ExpiryFacts {
+	st, err := openStore(ctx)
+	if err == nil {
+		var f engine.ExpiryFacts
+		if f, err = st.CollectExpiryFacts(ctx, now, engine.ExpireBudget); err == nil {
+			return f
+		}
+	}
+	slog.Warn("expiry facts not collected; the write phase reads its members itself", "error", err)
+	return engine.ExpiryFacts{}
+}
+
 // commitPhase is the locked half of a cycle, inside the session's BEGIN
 // IMMEDIATE: it folds the fan-out's results back onto the feeds loaded in
 // this transaction (applyFetched's guards), appends the surviving articles'
@@ -54,6 +71,7 @@ func (o *FetchCmd) commitPhase(ctx context.Context, db *DB, res *fetchResults) e
 	if err := tx.EvictSeen(ctx, today); err != nil {
 		return err
 	}
+	tx.UseExpiryFacts(res.expiry)
 	if _, err := tx.Expire(ctx, r.Stamp, engine.ExpireBudget); err != nil {
 		return err
 	}
