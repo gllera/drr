@@ -243,9 +243,9 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 }
 
 // writeErrStatus is the JSON error envelope, stated once. writeErr classifies
-// an error into a status and comes here; the handlers that already KNOW their
-// status (decodeJSON, whose 415 for a body not labelled JSON is no error
-// writeErr could classify) call it directly instead of respelling the shape.
+// an error into a status and comes here; code that already KNOWS its status
+// (the decodeJSON helper, whose 415 for a body not labelled JSON is no error
+// writeErr could classify) calls it directly instead of respelling the shape.
 func writeErrStatus(w http.ResponseWriter, status int, msg string) {
 	writeJSON(w, status, map[string]string{"error": msg})
 }
@@ -312,7 +312,7 @@ func decodeJSON(w http.ResponseWriter, r *http.Request, v any) bool {
 	}
 	// Unmarshal, not a json.Decoder: Decode stops at the end of the first
 	// value, so a second value or garbage after it would be dropped and the
-	// first acted on, where Unmarshal refuses it — as `srr feed apply` does.
+	// first acted on, where Unmarshal refuses it — as `drr feed apply` does.
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxRequestBody))
 	if err == nil {
 		err = json.Unmarshal(body, v)
@@ -347,4 +347,5 @@ func registerAPI(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/export", handleExport)
 	mux.HandleFunc("POST /api/import", handleImport)
 	mux.HandleFunc("POST /api/fetch", handleFetch)
+	mux.HandleFunc("POST /api/store/check", handleStoreCheck)
 }

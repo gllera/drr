@@ -317,7 +317,8 @@ func TestScopedFlagsAreNotGlobal(t *testing.T) {
 }
 
 // The approved tree: fetch top-level, art lists directly, the store group
-// holds export/import/dedup/migrate, and the old top-level forms are GONE.
+// holds export/import/dedup/migrate/check, and the old top-level forms are
+// GONE.
 func TestCommandTree(t *testing.T) {
 	parser := newTestParser(t)
 	if parser.Model.Name != "drr" {
@@ -348,8 +349,11 @@ func TestCommandTree(t *testing.T) {
 		}
 	}
 	store := findCmd(t, parser.Model.Node, "store")
-	for _, want := range []string{"export", "import", "dedup", "migrate"} {
+	for _, want := range []string{"export", "import", "dedup", "migrate", "check"} {
 		findCmd(t, store, want)
+	}
+	if !nodeFlags(findCmd(t, store, "check"))["repair"] {
+		t.Error("drr store check carries no --repair")
 	}
 	// `store compact` is removed: drr has no compaction in v1 (spec §3.5).
 	for _, c := range store.Children {

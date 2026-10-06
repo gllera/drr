@@ -324,9 +324,9 @@ function renderTools(): void {
       ),
    )
 
-   // Store check (POST /api/store/check, D25): read-only, never repairs. The
-   // route answers 404 until `drr store check` lands (step 2d); the catch
-   // below prints that like any other failure.
+   // Store check (POST /api/store/check, D25): read-only, never repairs (the
+   // repair is the operator's `drr store check --repair`). A failure to run
+   // the check at all lands in the catch below, like any other failure.
    const out = el("pre", { class: "log", "data-placeholder": "No report yet — check the store." })
    const runCheck = async () => {
       out.textContent = "running…"

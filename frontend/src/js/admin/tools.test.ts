@@ -1,7 +1,7 @@
 // The Tools tab's store check (D25): one button that POSTs /api/store/check
 // with no body and prints the report. The from-hash lookup went with
-// `srr inspect`. The route answers 404 until `drr store check` lands (step 2d),
-// so the fetch is stubbed here.
+// `srr inspect`. The fetch is stubbed: the route's own tests are Go's
+// (cmd_store_check_test.go).
 
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 import { renderers, state } from "./store"

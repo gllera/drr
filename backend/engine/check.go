@@ -468,7 +468,14 @@ var errRefused = errors.New("repair refused")
 // and rgen, then sweeps and re-checks: the returned report is the re-check
 // plus the Repaired list. (The precondition runs inside the repair's own
 // write transaction rather than a separate read: the members are read once,
-// and the recount it writes is the one taken under the write lock.)
+// and the recount it writes is the one taken under the write lock.) The
+// sweep and the re-check run under context.WithoutCancel, D50's rule for work
+// after a COMMIT: the repair is durable by then, so a caller that goes away
+// must not cut the sweep short or lose the report of what was repaired. For
+// the same reason a re-check that cannot run does not lose it either: Repair
+// then returns the Repaired list (and any sweep warning) beside the error,
+// with an error line saying the re-check did not run, so the report never
+// reads as a clean store.
 func (s *Store) Repair(ctx context.Context) (*Report, error) {
 	var repaired []string
 	pre := &Report{}
@@ -498,16 +505,18 @@ func (s *Store) Repair(ctx context.Context) (*Report, error) {
 	if err != nil {
 		return nil, err
 	}
-	_, sweepErr := s.SweepAssets(ctx)
-	r, err := s.Check(ctx)
+	post := context.WithoutCancel(ctx)
+	_, sweepErr := s.SweepAssets(post)
+	r, err := s.Check(post)
 	if err != nil {
-		return nil, err
+		r = &Report{}
+		r.errorf("the post-repair check could not run: %v", err)
 	}
 	if sweepErr != nil {
 		r.warnf("asset sweep after the repair: %v", sweepErr)
 	}
 	r.Repaired = repaired
-	return r, nil
+	return r, err
 }
 
 // rewrite is Repair's write half: absolute rewrites, the documented

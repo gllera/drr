@@ -91,6 +91,7 @@ type StoreGroup struct {
 	Import  ImportAllCmd    `cmd:"" help:"Restore a configuration written by 'drr store export' (feeds matched by url; fetch state untouched)."`
 	Dedup   DedupCmd        `cmd:"" help:"Print or set the store-wide default dedup horizon (in days)."`
 	Migrate StoreMigrateCmd `cmd:"" help:"Create or migrate drr.db in the data dir to this binary's schema version."`
+	Check   StoreCheckCmd   `cmd:"" help:"Check the store's consistency: drr.db's integrity, every article against its pack member, every counter and asset reference (exit 4 on an inconsistency). --repair rewrites what a recount can fix."`
 }
 
 type CLI struct {
@@ -98,7 +99,7 @@ type CLI struct {
 	Fetch    FetchCmd    `cmd:"" help:"Fetch feed articles (one cycle, or a loop with --interval)."`
 	Art      ArtCmd      `cmd:"" aliases:"a" help:"List stored articles."`
 	Feed     FeedGroup   `cmd:"" aliases:"f" help:"Feed management."`
-	StoreCmd StoreGroup  `cmd:"" name:"store" help:"Store-level operations: config export/import, dedup default, migrate."`
+	StoreCmd StoreGroup  `cmd:"" name:"store" help:"Store-level operations: config export/import, dedup default, migrate, check."`
 	Asset    AssetGroup  `cmd:"" help:"Self-hosted asset tooling (repair a published object)."`
 	Recipe   RecipeGroup `cmd:"" help:"Manage processing recipes (named {ingest, pipe} bundles)."`
 	Watch    WatchGroup  `cmd:"" help:"Manage keyword watchlists (named per-article match rules)."`

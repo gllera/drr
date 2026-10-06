@@ -2,7 +2,11 @@ package engine
 
 import (
 	"bytes"
+	"context"
+	"errors"
+	"io/fs"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -365,5 +369,88 @@ func TestRepairRebuildsFTSUnderAWarmReadConnection(t *testing.T) {
 			}
 			requireClean(t, s)
 		})
+	}
+}
+
+// hookFS runs onRemove each time the asset sweep unlinks a file: after a
+// repair has committed, before its sweep and re-check are done.
+type hookFS struct {
+	FS
+	onRemove func()
+}
+
+func (f hookFS) Remove(name string) error {
+	f.onRemove()
+	return f.FS.Remove(name)
+}
+
+// seedUnreferencedRow gives s one article and an asset_refs row nothing
+// references, and returns its key: the repair sets the row's n to 0, and the
+// sweep that follows unlinks the file, which runs s's hookFS.
+func seedUnreferencedRow(t *testing.T, s *Store) string {
+	t.Helper()
+	feed := addFeed(t, s, "https://a.example/f")
+	phase(t, s, 1000, feed, "one")
+	unref := assetKey(9)
+	writeAsset(t, s, unref, []byte("x"))
+	exec(t, s, `INSERT INTO asset_refs(key, n, owner_feed, size) VALUES (?, 1, ?, 1)`, unref, feed)
+	return unref
+}
+
+// The committed repair's sweep and re-check run on an uncancellable context
+// (D50's rule for work after a COMMIT): a caller that leaves mid-way (an
+// operator's ^C) still gets the swept store and the report, because the
+// repair itself is already durable.
+func TestRepairFinishesAfterTheCallerGoesAway(t *testing.T) {
+	cctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	s := openT(t, Options{FS: hookFS{FS: osFS{}, onRemove: cancel}})
+	unref := seedUnreferencedRow(t, s)
+
+	r, err := s.Repair(cctx)
+	if err != nil {
+		t.Fatalf("Repair after the caller left: %v", err)
+	}
+	if !r.OK() || len(r.Warnings) != 0 || len(r.Repaired) == 0 {
+		var b bytes.Buffer
+		_, _ = r.WriteTo(&b)
+		t.Fatalf("report:\n%s\nwant repairs, no errors, no warnings (the sweep finished)", b.String())
+	}
+	if cctx.Err() == nil {
+		t.Fatal("premise: the sweep's unlink cancels the caller's context")
+	}
+	if _, ok := assetRefs(t, s)[unref]; ok {
+		t.Error("the swept row survived: the sweep was cut short")
+	}
+	p, _ := assetPath(s.Dir(), unref)
+	if _, err := os.Stat(p); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("the unreferenced file: %v, want it unlinked", err)
+	}
+}
+
+// A re-check that cannot run after a committed repair (packs/ vanishes during
+// the sweep, so the re-check cannot list it) still returns what the repair
+// rewrote, beside the error: the repair is durable, and its list is the only
+// record of what the store had wrong. An error line says the re-check did not
+// run, so the report can never read as a clean store.
+func TestRepairKeepsItsListWhenTheRecheckFails(t *testing.T) {
+	var dir string
+	s := openT(t, Options{FS: hookFS{FS: osFS{}, onRemove: func() {
+		if err := os.Rename(filepath.Join(dir, "packs"), filepath.Join(dir, "packs.gone")); err != nil {
+			t.Errorf("hide packs/: %v", err)
+		}
+	}}})
+	dir = s.Dir()
+	seedUnreferencedRow(t, s)
+
+	r, err := s.Repair(ctx)
+	if !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("Repair with packs/ gone after its COMMIT = %v, want the re-check's fs.ErrNotExist", err)
+	}
+	if r == nil || len(r.Repaired) == 0 || r.OK() {
+		t.Fatalf("report = %+v, want the repair's list and an error line beside the error", r)
+	}
+	if !strings.Contains(strings.Join(r.Errors, "\n"), "the post-repair check could not run: ") {
+		t.Errorf("errors %q do not say the re-check did not run", r.Errors)
 	}
 }

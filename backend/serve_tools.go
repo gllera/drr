@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 )
 
 // previewArticle is the JSON shape POST /api/preview returns (decoupled from
@@ -127,6 +128,36 @@ func handleExport(w http.ResponseWriter, r *http.Request) {
 	}
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(data)
+}
+
+// storeCheckResult is POST /api/store/check's answer (D25): the shape of srr's
+// /api/inspect, which the admin page's InspectResult reads.
+type storeCheckResult struct {
+	Report string `json:"report"`
+	OK     bool   `json:"ok"`
+	Error  string `json:"error"`
+}
+
+// handleStoreCheck runs `drr store check` in-process: the check only, never
+// the repair, which stays an operator action (`drr store check --repair`).
+// It always answers 200: a failed check, or one that could not run, is a
+// result, carried in ok and error.
+func handleStoreCheck(w http.ResponseWriter, r *http.Request) {
+	var res storeCheckResult
+	rep, err := storeCheck(r.Context(), false)
+	if rep != nil {
+		var b strings.Builder
+		_, _ = rep.WriteTo(&b)
+		res.Report = strings.TrimRight(b.String(), "\n")
+	}
+	if err == nil {
+		err = checkFailure(rep)
+	}
+	res.OK = err == nil
+	if err != nil {
+		res.Error = err.Error()
+	}
+	writeJSON(w, http.StatusOK, res)
 }
 
 // handleImport imports every feed in the uploaded OPML body (like `srr store import -a`).

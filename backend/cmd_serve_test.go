@@ -76,6 +76,13 @@ func TestServeRoutesShellAndAPI(t *testing.T) {
 		{http.MethodDelete, "/mcp", http.StatusMethodNotAllowed},
 		{http.MethodGet, "/api/overview", http.StatusOK},
 		{http.MethodGet, "/api/nope", http.StatusNotFound},
+		// drr store check's route (D25): a POST, never a GET.
+		{http.MethodPost, "/api/store/check", http.StatusOK},
+		{http.MethodGet, "/api/store/check", http.StatusMethodNotAllowed},
+		// srr's retired routes stay gone: the generation bump (the manifest
+		// counter has no drr equivalent) and the pack inspector.
+		{http.MethodPost, "/api/gen/bump", http.StatusNotFound},
+		{http.MethodGet, "/api/inspect", http.StatusNotFound},
 	} {
 		rec := doReq(t, h, tc.method, tc.path, "")
 		if rec.Code != tc.want {
@@ -311,7 +318,7 @@ func TestServeHostGuardRebindingDespiteSameOrigin(t *testing.T) {
 // Host-rewriting proxy such a request presents a loopback Host and, being a
 // GET or same-origin, nothing the Origin check refuses — the same shape as the
 // admin page's own calls. Fetch metadata tells them apart: the admin page and
-// the reader reach serve only through fetch(), whose destination is "empty",
+// the reader reach the API only through fetch(), whose destination is "empty",
 // and the one navigation the API answers is the admin page's Export download.
 // A request carrying no Sec-Fetch-Dest at all (curl, MCP, an older browser)
 // keeps passing. The rule guards /api/* alone: the shell is loaded as markup.
@@ -333,6 +340,8 @@ func TestServeHostGuardFetchDestination(t *testing.T) {
 		{"GET", "/api/export", "iframe", http.StatusForbidden},
 		{"POST", "/api/export", "document", http.StatusForbidden},
 		{"GET", "/api/export/x", "document", http.StatusForbidden},
+		{"GET", "/api/store/check", "image", http.StatusForbidden},
+		{"POST", "/api/store/check", "document", http.StatusForbidden}, // a form post
 
 		{"GET", "/api/overview", "empty", http.StatusOK},
 		{"GET", "/api/overview", "", http.StatusOK},
