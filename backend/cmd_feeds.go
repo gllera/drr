@@ -381,7 +381,8 @@ func setFeedURL(ch *Feed, url string) {
 
 type RmCmd struct {
 	ID     []int `arg:"" help:"Feed ids to remove."`
-	DryRun bool  `short:"n" name:"dry-run" help:"Report what removing these feeds would do (their article counts) and exit without changing anything."`
+	DryRun bool  `short:"n" name:"dry-run" help:"Report what removing these feeds would do (their article and ★ Saved counts) and exit without changing anything."`
+	Force  bool  `help:"Remove a feed that still has articles. They are deleted with it, ★ Saved ones included, and cannot be recovered."`
 }
 
 func (o *RmCmd) Run() error {
@@ -404,10 +405,12 @@ func (o *RmCmd) Run() error {
 			if err != nil {
 				return err
 			}
-			// A feed with stored articles is the irreversible case. Require an
-			// explicit --force so a mistyped id cannot remove it in one keystroke.
-			if ch.Total > 0 && !globals.Force {
-				return fmt.Errorf("feed %d (%q) has %d stored article(s); removal is irreversible. Re-run with --force, or preview with --dry-run", id, ch.Title, ch.Total)
+			// A feed with stored articles is the irreversible case: its articles
+			// go with it, ★ Saved ones included (D8). Require this command's own
+			// --force so a mistyped id cannot remove it in one keystroke.
+			if ch.Total > 0 && !o.Force {
+				return fmt.Errorf("feed %d (%q) has %d stored article(s), %d of them ★ Saved; removing it deletes them and cannot be undone. Re-run with --force, or preview with --dry-run",
+					id, ch.Title, ch.Total, ch.Saved)
 			}
 			if err := db.RemoveFeed(ctx, id); err != nil {
 				return err
@@ -426,6 +429,7 @@ func (o *RmCmd) report(db *DB, id int) error {
 	fmt.Fprintf(stdout, "feed %d: %q\n", id, ch.Title)
 	fmt.Fprintf(stdout, "  url: %s\n", ch.URL)
 	fmt.Fprintf(stdout, "  articles: %d\n", ch.Total)
+	fmt.Fprintf(stdout, "  saved: %d\n", ch.Saved)
 	return nil
 }
 

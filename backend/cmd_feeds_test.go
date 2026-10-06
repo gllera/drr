@@ -1087,8 +1087,9 @@ func TestNormalizeFeedRejectsHugeExpireDays(t *testing.T) {
 }
 
 // feed rm is irreversible: the removed feed's articles go with it. --dry-run
-// must report the consequences and change nothing; without --force, removing a
-// feed that HAS stored articles must be refused outright.
+// must report the consequences and change nothing; without feed rm's own
+// --force (D8), removing a feed that HAS stored articles must be refused
+// outright.
 func TestFeedRmDryRunAndForceGuard(t *testing.T) {
 	setupEmptyDB(t)
 	if err := (&AddCmd{Title: "News", URL: "https://n.example.com/rss", Tag: "world"}).Run(); err != nil {
@@ -1110,7 +1111,7 @@ func TestFeedRmDryRunAndForceGuard(t *testing.T) {
 		t.Fatalf("dry run: %v", err)
 	}
 	body := out.String()
-	for _, want := range []string{`feed 0: "News"`, "articles: 7", "dry run"} {
+	for _, want := range []string{`feed 0: "News"`, "articles: 7", "saved: 0", "dry run"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("dry-run report missing %q:\n%s", want, body)
 		}
@@ -1133,14 +1134,78 @@ func TestFeedRmDryRunAndForceGuard(t *testing.T) {
 	}
 	assertFeedCount(1)
 
-	// --force goes through.
-	saved := globals.Force
-	globals.Force = true
-	t.Cleanup(func() { globals.Force = saved })
-	if err := (&RmCmd{ID: []int{0}}).Run(); err != nil {
+	// feed rm's own --force goes through, and the articles go with the feed.
+	if err := (&RmCmd{ID: []int{0}, Force: true}).Run(); err != nil {
 		t.Fatalf("forced removal: %v", err)
 	}
 	assertFeedCount(0)
+	if n := len(storedArticles(t)); n != 0 {
+		t.Errorf("%d articles survived their feed's removal", n)
+	}
+}
+
+// saveArticles ★-saves the given article ids in one write session.
+func saveArticles(t *testing.T, ids ...int64) {
+	t.Helper()
+	err := withDB(true, func(ctx context.Context, db *DB) error {
+		for _, id := range ids {
+			found, _, err := db.Tx().SetSaved(ctx, id, true)
+			if err != nil {
+				return err
+			}
+			if !found {
+				return fmt.Errorf("no article %d", id)
+			}
+		}
+		return db.Commit(ctx)
+	})
+	if err != nil {
+		t.Fatalf("save %v: %v", ids, err)
+	}
+}
+
+// D8: a feed with ★ Saved articles says so before it goes. The dry run and
+// the refusal both state the saved count, because a save is the one thing a
+// reader marks to keep, and removing the feed deletes it with the rest.
+func TestFeedRmStatesTheSavedCount(t *testing.T) {
+	setupEmptyDB(t)
+	if err := (&AddCmd{Title: "Keepers", URL: "https://k.example.com/rss"}).Run(); err != nil {
+		t.Fatal(err)
+	}
+	f := reopenDB(t).Feeds()[0]
+	putArticles(t, &Item{Feed: f, Title: "one", Content: "c"}, &Item{Feed: f, Title: "two", Content: "c"},
+		&Item{Feed: f, Title: "three", Content: "c"})
+	saveArticles(t, 0, 2)
+
+	out := captureCmdStdout(t)
+	if err := (&RmCmd{ID: []int{0}, DryRun: true}).Run(); err != nil {
+		t.Fatalf("dry run: %v", err)
+	}
+	for _, want := range []string{"articles: 3", "saved: 2"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("dry-run report missing %q:\n%s", want, out)
+		}
+	}
+
+	err := (&RmCmd{ID: []int{0}}).Run()
+	if err == nil {
+		t.Fatal("a feed with saved articles was removed without --force")
+	}
+	for _, want := range []string{"3 stored article(s)", "2 of them ★ Saved", "--force"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("refusal %q does not say %q", err, want)
+		}
+	}
+	if n := len(storedArticles(t)); n != 3 {
+		t.Fatalf("the refused removal left %d articles, want 3", n)
+	}
+
+	if err := (&RmCmd{ID: []int{0}, Force: true}).Run(); err != nil {
+		t.Fatalf("forced removal: %v", err)
+	}
+	if n := len(storedArticles(t)); n != 0 {
+		t.Errorf("%d articles survived, ★ Saved ones included; want none", n)
+	}
 }
 
 // An empty feed (nothing stored yet) stays removable without ceremony — the

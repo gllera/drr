@@ -170,8 +170,8 @@ func TestConfigResolver(t *testing.T) {
 }
 
 // A cron health check must be able to tell the failure CLASSES apart without
-// scraping the message. kong owns 1 for usage errors, so the classes start
-// above it.
+// scraping the message. A usage error is kong's own exit 80, before any
+// command runs (TestForceIsFeedRmsOwnFlag pins it).
 func TestExitCodeForClassifiesFailures(t *testing.T) {
 	cases := []struct {
 		name string

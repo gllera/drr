@@ -144,8 +144,8 @@ func uniqueTempName(file string) string {
 // no GC knows it (the pack sweeps only speak the pack-name grammar): without
 // the sweep each such crash strands one file in the store forever. The age
 // gate keeps the sweep from racing a live writer's in-flight staging file
-// (another process mid-AtomicPut under --force); no single atomic write runs
-// anywhere near this long.
+// (another process uploading into the same data dir); no single atomic write
+// runs anywhere near this long.
 const tempSweepMaxAge = 24 * time.Hour
 
 // staleTemp reports whether a staging file stamped mod is old enough to sweep.

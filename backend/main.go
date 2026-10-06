@@ -45,7 +45,6 @@ const (
 type Globals struct {
 	Workers int    `short:"w" default:"${nproc}" env:"DRR_WORKERS" help:"Number of concurrent downloads."`
 	Store   string `short:"o" default:"packs" env:"DRR_STORE" help:"Data directory (a local path)."`
-	Force   bool   `env:"DRR_FORCE" help:"Override DB write lock if needed."`
 	Debug   bool   `short:"d" env:"DRR_DEBUG" help:"Enable debug mode."`
 
 	// Scoped knobs — no longer global flags (kong:"-"). Their kong
@@ -314,10 +313,10 @@ func main() {
 
 // Exit codes. A cron health check must be able to tell "the store is broken"
 // from "someone else holds the lock" from "I could not read the store" without
-// scraping the message — kong already owns 1 for usage errors, so the classes
-// start above it.
+// scraping the message. A usage error never reaches them: kong exits 80 (its
+// exitUsageError) before any command runs.
 const (
-	exitGeneric    = 1 // anything unclassified (also kong's usage-error code)
+	exitGeneric    = 1 // anything unclassified, and fatal()'s startup failures
 	exitLocked     = 3 // another process (or in-process writer) holds the store
 	exitValidation = 4 // drr store check found store inconsistencies
 	exitStoreIO    = 5 // the store could not be read/written

@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"log/slog"
 	"mime"
 	"net"
 	"net/http"
@@ -43,13 +42,6 @@ func (o *ServeCmd) Run() error {
 	fetchExclusions = o.excludeFilter
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
-
-	// --force disabled srr's store lease. drr's store lock is SQLite's write
-	// lock, which no flag disables, so for serve --force does nothing; 2d.1
-	// deletes it, and this warning, with Globals.Force (D8).
-	if globals.Force {
-		slog.Warn("serve started with --force: it has no effect on serve (the store lock is SQLite's write lock)")
-	}
 
 	// drr.db opens before anything listens, with migrate rights: serve startup
 	// is one of the three moments migrations run (spec §3.4), and a data dir

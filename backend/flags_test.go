@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"reflect"
@@ -381,6 +382,29 @@ func TestCommandTree(t *testing.T) {
 	}
 	if artFlags["since"] != 's' || artFlags["until"] != 'u' {
 		t.Errorf("art --since/--until shorts = %q/%q, want s/u", artFlags["since"], artFlags["until"])
+	}
+}
+
+// D8: --force is feed rm's own flag. The global --force (srr's override of its
+// store lock file) is gone: drr's store lock is SQLite's, which no flag
+// disables, so the flag survives only where it means "delete the articles
+// too". A root-level --force is now a usage error, which kong exits with 80
+// (its exitUsageError) before any command runs, not with drr's generic 1.
+func TestForceIsFeedRmsOwnFlag(t *testing.T) {
+	parser := newTestParser(t)
+	if nodeFlags(parser.Model.Node)["force"] {
+		t.Error("--force is still a root (global) flag")
+	}
+	if !nodeFlags(findCmd(t, parser.Model.Node, "feed", "rm"))["force"] {
+		t.Error("drr feed rm carries no --force")
+	}
+	_, err := parser.Parse([]string{"--force", "version"})
+	var pe *kong.ParseError
+	if !errors.As(err, &pe) || pe.ExitCode() != 80 {
+		t.Errorf("drr --force version = %v; want kong's usage error, which exits 80", err)
+	}
+	if _, err := newTestParser(t).Parse([]string{"feed", "rm", "--force", "3"}); err != nil {
+		t.Errorf("drr feed rm --force 3: %v", err)
 	}
 }
 
