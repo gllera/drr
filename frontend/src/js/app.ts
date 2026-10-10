@@ -323,15 +323,6 @@ async function guardBg(fn: () => Promise<void>): Promise<boolean> {
    }
 }
 
-// Every lane change made from the READER surface — the picker's pick, the W/S
-// keymap, the two-finger cycle — is nav.switchFilter, a RESUME landing on the
-// new lane's landing article (design §7.3), so the pane beside the list already
-// shows what D33 asks for: there is no follow-up to make. (srr's "not started"
-// placeholder, which used to leave the pane blank here, is gone.)
-function laneChange(fn: () => Promise<IShowFeed>): Promise<void> {
-   return guard(fn)
-}
-
 // Re-resolve a reader PLACEHOLDER after its lane's mode shifted (a Show-read
 // flip). A real article needs nothing here — the
 // readerChrome effect re-derives its arrows and pill. A placeholder has no
@@ -720,7 +711,7 @@ function onCycle(dir: number) {
       void nav.cycleToken(dir).then((tok) => {
          if (gen === listCycleGen) void selectFilter(tok)
       })
-   } else void laneChange(() => nav.cycleFilter(dir))
+   } else void guard(() => nav.cycleFilter(dir))
 }
 
 // Each step/cycle key has an arrow + letter alias; define the action once and
@@ -967,14 +958,15 @@ async function init() {
    // history entry; you land back on the headlines under the new lane); from
    // the reader, switchFilter stays IN the reader on the picked lane's resume
    // article (the same semantics as the W/S / two-finger filter cycle — see
-   // onCycle), plus laneChange's follow-up, so a lane with no resume position
-   // does not leave the always-on-screen pane blank. ✕ / Escape just close it —
-   // the surface underneath never moved.
+   // onCycle). That is a RESUME landing on the new lane's landing article
+   // (design §7.3), so the pane beside the list already shows what D33 asks for,
+   // with no follow-up to make. ✕ / Escape just close it — the surface
+   // underneath never moved.
    // The settings that used to share this surface live in menus.openSettingsMenu.
    picker.setup(el.picker, {
       onSelect: (token) => {
          picker.close()
-         if (layout().focus === "reader") void laneChange(() => nav.switchFilter(token))
+         if (layout().focus === "reader") void guard(() => nav.switchFilter(token))
          else void selectFilter(token, true)
       },
       onClose: () => picker.close(),

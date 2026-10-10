@@ -167,24 +167,24 @@ function noteGen(gen: number): void {
    if (cur.instance !== "" && gen > cur.gen) wantRefresh()
 }
 
+// One /api/list answer: the boot request when it is memoized, and a gen above
+// ours noted.
+async function list<T extends { gen: number }>(q: Query, o: { deadline?: number; signal?: AbortSignal }): Promise<T> {
+   const p = await memoized("/api/list", q, () => get<T>("/api/list", q, undefined, o))
+   noteGen(p.gen)
+   return p
+}
+
 export async function listPage(r: PageReq, o: { deadline?: number } = {}): Promise<Page> {
-   const q = pageQuery(r)
-   const page = await memoized("/api/list", q, () => get<Page>("/api/list", q, undefined, o))
-   noteGen(page.gen)
-   return page
+   return list<Page>(pageQuery(r), o)
 }
 
 export async function listSaved(o: { deadline?: number } = {}): Promise<ISetLaneWire> {
-   const p = await memoized("/api/list", SAVED, () => get<ISetLaneWire>("/api/list", SAVED, undefined, o))
-   noteGen(p.gen)
-   return p
+   return list<ISetLaneWire>(SAVED, o)
 }
 
 export async function search(q: string, scope: string | null, o: { signal: AbortSignal }): Promise<ISetLaneWire> {
-   const query = searchQuery(q, scope)
-   const p = await memoized("/api/list", query, () => get<ISetLaneWire>("/api/list", query, undefined, o))
-   noteGen(p.gen)
-   return p
+   return list<ISetLaneWire>(searchQuery(q, scope), o)
 }
 
 // One caller's wait on a shared promise, bounded by its own deadline (D35): a
@@ -282,6 +282,15 @@ function replace(next: Mutable): void {
 
 const HEALTH = ["wm", "ferr", "last_ok", "fail_streak", "last_new", "cb", "ab"] as const
 
+// Gives every feed or rule in `dst` the unread count `src` holds for it; one
+// `src` does not hold keeps its own.
+function takeUnread(dst: Record<PropertyKey, { unread: number }>, src: Record<PropertyKey, { unread: number }>): void {
+   for (const [k, d] of Object.entries(dst)) {
+      const from = src[k]
+      if (from !== undefined) d.unread = from.unread
+   }
+}
+
 function adopt(s: IStateWire, tag: string | null): RefreshResult {
    etag = tag
    const prev = cur
@@ -305,14 +314,8 @@ function adopt(s: IStateWire, tag: string | null): RefreshResult {
       else {
          // A replacement older than counts we hold keeps the resident read
          // state of every feed and rule both objects hold (spec §5.1).
-         for (const [id, f] of Object.entries(next.feeds)) {
-            const old = prev.feeds[Number(id)]
-            if (old !== undefined) f.unread = old.unread
-         }
-         for (const [rule, w] of Object.entries(next.watch)) {
-            const old = prev.watch[rule]
-            if (old !== undefined) w.unread = old.unread
-         }
+         takeUnread(next.feeds, prev.feeds)
+         takeUnread(next.watch, prev.watch)
          next.saved = [...prev.saved]
       }
       replace(next)
@@ -321,14 +324,8 @@ function adopt(s: IStateWire, tag: string | null): RefreshResult {
    }
    if (s.rgen === prev.rgen && s.fetched_at === prev.fetched_at) return "unchanged"
    if (applies("state", s.rgen)) {
-      for (const [id, f] of Object.entries(prev.feeds)) {
-         const inc = s.feeds[Number(id)]
-         if (inc !== undefined) f.unread = inc.unread
-      }
-      for (const [rule, w] of Object.entries(prev.watch)) {
-         const inc = s.watch[rule]
-         if (inc !== undefined) w.unread = inc.unread
-      }
+      takeUnread(prev.feeds, s.feeds)
+      takeUnread(prev.watch, s.watch)
       prev.saved = [...s.saved]
       high = s.rgen
    }

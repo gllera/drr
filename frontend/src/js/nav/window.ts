@@ -31,6 +31,15 @@ export const CARD_CACHE_SIZE = 5_000
 // D57: a q of more UTF-8 bytes than this answers 400, so it is never sent.
 export const MAX_QUERY_BYTES = 1_024
 
+// Why a search query is never sent — over MAX_QUERY_BYTES, or below the
+// 3-letter rule (spec §4.3) — or null when it is. The one spelling of the rule:
+// openSearch's empty view and the boot landing's request both ask it.
+export function unsentNote(q: string): "long" | "short" | null {
+   if (new TextEncoder().encode(q).length > MAX_QUERY_BYTES) return "long"
+   if (shortQuery(q)) return "short"
+   return null
+}
+
 // A card as the view holds it: the wire card plus the rgen of the page that
 // delivered it, which is what readstate.effectiveRead compares (§5.1).
 export type WindowCard = ICardWire & { rgen: number }
@@ -123,6 +132,17 @@ export function resetCardCache(): void {
    cache = makeLRU<WindowCard>(CARD_CACHE_SIZE)
 }
 onChange(() => model.instance(), resetCardCache)
+
+// One card a view received, stamped with its page's rgen: it goes to the view's
+// card cache, and becomes resident unless the view holds it already — a card is
+// never replaced, the frozen view (spec §5.2). True when it became resident.
+function takeCard(c: ICardWire, rgen: number, cards: Map<number, WindowCard>, cardCache: LRU<WindowCard>): boolean {
+   const w = { ...c, rgen }
+   cardCache.put(c.id, w)
+   if (cards.has(c.id)) return false
+   cards.set(c.id, w)
+   return true
+}
 
 // ── Ranges ────────────────────────────────────────────────────────────────────
 
@@ -450,11 +470,7 @@ class OrderedWindow implements LaneView {
    private absorb(page: Page, cursor: Cursor, since: number): number {
       let added = 0
       const take = (c: ICardWire): void => {
-         const w = { ...c, rgen: page.rgen }
-         this.cardCache.put(c.id, w)
-         if (this.cards.has(c.id)) return // never replaced: the frozen view (spec §5.2)
-         this.cards.set(c.id, w)
-         added++
+         if (takeCard(c, page.rgen, this.cards, this.cardCache)) added++
       }
       for (const c of page.cards) take(c)
       const cov = this.coverage(page, cursor)
@@ -476,17 +492,7 @@ class OrderedWindow implements LaneView {
       if (at !== null && !run.ids.includes(at.id)) {
          take(at)
          if (at.id >= cov.lo && at.id <= cov.hi) run.ids = unionDesc([run.ids, [at.id]])
-         else
-            alone = {
-               ids: [at.id],
-               moreOlder: true,
-               moreNewer: true,
-               newerUnread: 0,
-               newerAt: since,
-               gen: page.gen,
-               olderGen: page.gen,
-               newerGen: page.gen,
-            }
+         else alone = { ...run, ids: [at.id], moreOlder: true, moreNewer: true, newerUnread: 0 }
       }
       this.insert(run, cov)
       if (alone !== null) this.insert(alone, { lo: alone.ids[0], hi: alone.ids[0] })
@@ -681,13 +687,7 @@ abstract class SetWindow implements LaneView {
    // to the view's card cache as well. Bumps model.windowRev.
    protected absorb(cards: readonly ICardWire[], rgen: number): number {
       let added = 0
-      for (const c of cards) {
-         const w = { ...c, rgen }
-         this.cardCache.put(c.id, w)
-         if (this.cards.has(c.id)) continue
-         this.cards.set(c.id, w)
-         added++
-      }
+      for (const c of cards) if (takeCard(c, rgen, this.cards, this.cardCache)) added++
       model.windowRev.update((n) => n + 1)
       return added
    }
@@ -829,8 +829,8 @@ export async function openSaved(deps: WindowDeps, o?: { deadline?: number }): Pr
 export async function openSearch(deps: WindowDeps, spec: LaneSpec, signal: AbortSignal): Promise<LaneView> {
    if (spec.kind !== "search") throw new TypeError(`openSearch: ${spec.kind} is not a search`)
    const q = spec.q ?? ""
-   if (new TextEncoder().encode(q).length > MAX_QUERY_BYTES) return new SearchWindow(deps, spec, null, "long")
-   if (shortQuery(q)) return new SearchWindow(deps, spec, null, "short")
+   const unsent = unsentNote(q)
+   if (unsent !== null) return new SearchWindow(deps, spec, null, unsent)
    try {
       const res = await deps.search(q, spec.scope ?? null, { signal })
       return new SearchWindow(deps, spec, res, res.truncated ? "truncated" : "")

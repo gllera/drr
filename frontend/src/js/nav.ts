@@ -18,10 +18,10 @@ import { ghostAhead, ghostNeighbour } from "./nav/lane-saved"
 import { abortSearch, openSearchLane } from "./nav/lane-search"
 import { makeLane, sameLane } from "./nav/make-lane"
 import {
-   MAX_QUERY_BYTES,
    openOrdered,
    openSaved,
    resetCardCache,
+   unsentNote,
    type Dir,
    type LaneView,
    type WindowCard,
@@ -39,7 +39,6 @@ import {
    updateHash as writeHash,
 } from "./route"
 import { clearSavedGhost, isSaved, SAVED_TOKEN, savedCount, toggleSaved as toggleSavedSet } from "./saved"
-import { shortQuery } from "./search"
 import { batch, onChange, untracked } from "./signals"
 import * as state from "./state"
 import { lsGet, lsSet } from "./storage"
@@ -225,9 +224,6 @@ export function view(): LaneView {
    return active.view ?? emptyView(active.lane.spec)
 }
 
-export function isSetLane(): boolean {
-   return active.lane.spec.kind !== "ordered"
-}
 export function isOrderedLane(): boolean {
    return active.lane.spec.kind === "ordered"
 }
@@ -721,7 +717,7 @@ export function onStoreRefreshed(): Promise<void> {
    const gen = data.db.gen
    if (gen < reconciledGen) {
       resetCardCache()
-      enter(makeLane([...active.lane.tokens]))
+      reapplyLane()
    } else if (active.view !== null) void active.view.pageNewer().catch(() => {})
    reconciledGen = gen
    return Promise.resolve()
@@ -741,8 +737,7 @@ export function bootLanding(hash: string): data.BootLanding {
    if (spec.kind === "saved") out.list = { saved: true }
    else if (spec.kind === "search") {
       const q = spec.q ?? ""
-      if (!shortQuery(q) && new TextEncoder().encode(q).length <= MAX_QUERY_BYTES)
-         out.list = { search: q, scope: spec.scope ?? null }
+      if (unsentNote(q) === null) out.list = { search: q, scope: spec.scope ?? null }
    } else {
       out.list = { lane: spec.token, unread: isUnreadOnly(), cursor: { at: pos >= 0 ? pos : "first_unread" } }
       if (pos < 0) out.listAfter = outbox.drained(DRAIN_WAIT_MS)
@@ -811,10 +806,6 @@ export function isSavedFilter(): boolean {
 // True when a lane other than [ALL] is active.
 export function isFilterActive(): boolean {
    return active.lane.tokens.length > 0
-}
-// Day dividers: the ordered lanes, w: included (RDR-22).
-export function laneDividers(): boolean {
-   return active.lane.spec.kind === "ordered"
 }
 
 // The cycle origin: like getCurrentFilterKey, but a single feed that has a tag
@@ -914,7 +905,7 @@ onChange(
    () => model.instance(),
    () => {
       reconciledGen = data.db.gen
-      enter(makeLane([...active.lane.tokens]))
+      reapplyLane()
       model.cursor.set({ chron: -1, feedId: -1 })
       clearSavedGhost()
       abortPrefetch()

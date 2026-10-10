@@ -38,8 +38,8 @@ export function writeIdSet(key: string, ids: Set<number>): void {
 //
 // Deliberately NOT the home of every localStorage touch in the app: schema.ts
 // must distinguish "storage threw" from "key absent" (a plain string cannot say
-// that), and a module whose accessor IS its public API — fmt's image proxy —
-// keeps its own.
+// that). A module whose accessor IS its public API — fmt's image proxy — keeps
+// that accessor, over these.
 export function lsGet(key: string): string {
    try {
       return localStorage.getItem(key) ?? ""

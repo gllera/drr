@@ -601,8 +601,7 @@ describe("★ Saved", () => {
       expect(lists()).toEqual([LIST("lane=saved")])
       expect(urls()).toContain(ART(9))
       expect(nav.isSavedFilter()).toBe(true)
-      expect(nav.isSetLane()).toBe(true)
-      expect(nav.laneDividers()).toBe(false)
+      expect(nav.isOrderedLane()).toBe(false)
       await expect(nav.right()).resolves.toMatchObject({ article: { t: "Story 1" }, right_count: 1 })
       await expect(nav.right()).resolves.toMatchObject({ article: { t: "Story 6" }, has_right: false })
       await expect(nav.first()).resolves.toMatchObject({ article: { t: "Story 9" } })
@@ -823,12 +822,8 @@ describe("keys, labels and cycling", () => {
       expect(nav.getCurrentFilterKey()).toBe("")
       expect(nav.tokensSuffix()).toBe("!q%3Ac%2B%2B+news")
       nav.applyFilter(["w:apple"])
-      expect([nav.getCurrentFilterKey(), nav.laneToken(), nav.isOrderedLane(), nav.laneDividers()]).toEqual([
-         "w:apple",
-         "w:apple",
-         true,
-         true,
-      ])
+      // A watch rule's lane is an ordered lane (RDR-22).
+      expect([nav.getCurrentFilterKey(), nav.laneToken(), nav.isOrderedLane()]).toEqual(["w:apple", "w:apple", true])
    })
 
    it("cycles from a tagged feed's tag, skips ★ Saved, and under unread-only skips lanes with no unread badge", async () => {

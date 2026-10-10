@@ -1,5 +1,5 @@
 // search.ts — the pure half of title search: the fold, the 3-letter rule, the
-// highlight spans and the truncation note. A LEAF (RDR-29): it imports nothing
+// highlight spans and the search bar's notes. A LEAF (RDR-29): it imports nothing
 // but the generated format constants, so the fake server, the vectors tests, the
 // list and the picker import it without the data layer. Search itself is the
 // server's (GET /api/list?lane=search, spec §4.3).
@@ -159,6 +159,16 @@ export function matchSpans(title: string, query: string): Array<[number, number]
 // search bar says "Type at least 3 letters" instead (spec §4.3, §5.3).
 export function shortQuery(q: string): boolean {
    return !queryWords(q).some(isLong)
+}
+
+// Why a search came back empty without matching anything, in the search bar's
+// words (step-5 design §8.3), by the view's note: the query never ran (spec
+// §4.3's 3-letter rule, or over D57's 1,024 bytes), or it ran out of time
+// (D55's 503). The bar shows them as they are, the empty state as a sentence.
+export const UNRUN_NOTES: Readonly<Record<string, string>> = {
+   short: `Type at least ${SEARCH_MIN_RUNES} letters`,
+   long: "That query is too long — shorten it",
+   timeout: "Search took too long — try a longer word",
 }
 
 // The search bar's note for a truncated result (spec §5.3, RDR-21), passed the

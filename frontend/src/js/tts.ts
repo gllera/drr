@@ -97,14 +97,21 @@ function onSeekClick(e: Event): void {
    paint()
 }
 
+// The narration's audio events, one table for bind and unbind so the two
+// cannot drift: a moving position repaints the highlight, an end or a new
+// source clears it.
+const AUDIO_EVENTS: ReadonlyArray<[string, EventListener]> = [
+   ["timeupdate", paint],
+   ["seeked", paint],
+   ["play", paint],
+   ["ended", clear],
+   ["emptied", clear],
+]
+
 function unbind(): void {
    if (!b) return
    clear()
-   b.audio.removeEventListener("timeupdate", paint)
-   b.audio.removeEventListener("seeked", paint)
-   b.audio.removeEventListener("play", paint)
-   b.audio.removeEventListener("ended", clear)
-   b.audio.removeEventListener("emptied", clear)
+   for (const [ev, fn] of AUDIO_EVENTS) b.audio.removeEventListener(ev, fn)
    b.refs.content.removeEventListener("click", onSeekClick)
    b = null
 }
@@ -128,10 +135,6 @@ export function wireTTS(refs: TTSRefs): void {
    }
    if (!targets.has(0)) targets.set(0, refs.title) // the title segment
    b = { refs, audio, starts, targets, current: null }
-   audio.addEventListener("timeupdate", paint)
-   audio.addEventListener("seeked", paint)
-   audio.addEventListener("play", paint)
-   audio.addEventListener("ended", clear)
-   audio.addEventListener("emptied", clear)
+   for (const [ev, fn] of AUDIO_EVENTS) audio.addEventListener(ev, fn)
    refs.content.addEventListener("click", onSeekClick)
 }

@@ -26,12 +26,12 @@
 // change) calls clearSearchDebounce() — one owner, so the timer can't be cleared
 // from two places that disagree about who holds it.
 import { el } from "./els"
-import { SEARCH_MIN_RUNES, SEARCH_RANK_WINDOW } from "./format.gen"
+import { SEARCH_RANK_WINDOW } from "./format.gen"
 import { layout } from "./layout"
 import * as nav from "./nav"
 import { MAX_QUERY_BYTES } from "./nav/window"
 import { togglePane } from "./pane"
-import { truncationNote } from "./search"
+import { truncationNote, UNRUN_NOTES } from "./search"
 import { isSplit } from "./split"
 
 export interface SearchDeps {
@@ -90,20 +90,12 @@ function scopeToken(): string {
 
 // D57: the server answers a `q` over MAX_QUERY_BYTES UTF-8 bytes with a 400. The
 // bar never sends one: it keeps the longest prefix of whole code points that
-// fits, so a pasted passage searches its beginning instead of failing. A lone
-// surrogate counts 3, as TextEncoder encodes it (U+FFFD). With the cap in place,
-// the "long" note is reachable only through a hand-edited hash.
+// fits, so a pasted passage searches its beginning instead of failing:
+// encodeInto stops before a code point that would not fit, and counts a lone
+// surrogate 3, as the over-cap check's TextEncoder does (U+FFFD). With the cap in
+// place, the "long" note is reachable only through a hand-edited hash.
 function capQuery(q: string): string {
-   let bytes = 0
-   let end = 0
-   for (const ch of q) {
-      const cp = ch.codePointAt(0)!
-      const n = cp < 0x80 ? 1 : cp < 0x800 ? 2 : cp < 0x10000 ? 3 : 4
-      if (bytes + n > MAX_QUERY_BYTES) return q.slice(0, end)
-      bytes += n
-      end += ch.length
-   }
-   return q
+   return q.slice(0, new TextEncoder().encodeInto(q, new Uint8Array(MAX_QUERY_BYTES)).read)
 }
 
 // The cap applied to the field itself, so what the user sees is what is sent.
@@ -179,18 +171,7 @@ function applySearchQuery(q: string): void {
 // design §6.6, §9), as the bar says it. The truncation copy is the search leaf's,
 // over the generated ranking window, so it is right under either D65 ranking.
 function noteText(note: ReturnType<typeof nav.searchNote>): string {
-   switch (note) {
-      case "short":
-         return `Type at least ${SEARCH_MIN_RUNES} letters`
-      case "long":
-         return "That query is too long — shorten it"
-      case "timeout":
-         return "Search took too long — try a longer word"
-      case "truncated":
-         return truncationNote(SEARCH_RANK_WINDOW)
-      default:
-         return ""
-   }
+   return note === "truncated" ? truncationNote(SEARCH_RANK_WINDOW) : (UNRUN_NOTES[note] ?? "")
 }
 
 // Reflect the active search state into the bar: show/hide it (CSS gates display

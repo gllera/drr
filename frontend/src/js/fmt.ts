@@ -1,6 +1,7 @@
 import { PACK_BASE } from "./base"
 import { IMG_PROXY_KEY } from "./keys"
 import { ASSET_KEY_SRC } from "./asset-key"
+import { lsGet, lsSet } from "./storage"
 import { HTTP_RE, isValidHttpish, normalizeHttpish, URL_DENY } from "./urlish"
 
 // URL_DENY (imported from its side-effect-free home, urlish.ts) guards only
@@ -82,17 +83,11 @@ const ASSET_KEY = new RegExp(`^${ASSET_KEY_SRC}$`, "i")
 // Prefix is the URL-encoded-source-appender shape (wsrv.nl, imgproxy, imagor).
 // Configured per-user via localStorage `srr-img-proxy`; empty/absent = passthrough.
 export function getImgProxy(): string {
-   try {
-      return localStorage.getItem(IMG_PROXY_KEY) ?? ""
-   } catch {
-      return ""
-   }
+   return lsGet(IMG_PROXY_KEY)
 }
 
 export function setImgProxy(value: string): void {
-   try {
-      localStorage.setItem(IMG_PROXY_KEY, value)
-   } catch {}
+   lsSet(IMG_PROXY_KEY, value)
 }
 
 // A proxy prefix is concatenated straight before the URL-encoded image URL, so
@@ -620,6 +615,16 @@ export function readerDateline(unix: number): { text: string; title: string } {
       return { text: sec < 60 ? "just now" : `${timeAgo(unix)} ago`, title: formatDate(unix) }
    }
    return { text: formatDate(unix), title: timeAgo(unix) }
+}
+
+// The element factory the surfaces build their rows, chips and dialogs with:
+// tag + class, typed by the tag. It lives here for stampSrc's reason: every
+// module that builds with it (list, empty-state, dropdown, picker) already
+// imports this leaf, so sharing it costs no module edge.
+export function el<K extends keyof HTMLElementTagNameMap>(tag: K, className: string): HTMLElementTagNameMap[K] {
+   const e = document.createElement(tag)
+   e.className = className
+   return e
 }
 
 // Number of source-color slots. MUST match the `.srr-row[data-src="N"]` rules in

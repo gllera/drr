@@ -45,11 +45,13 @@ export function savedOrder(): readonly number[] {
    return untracked(() => model.saved())
 }
 
-// isSaved runs per list row, so the membership set is rebuilt only when the
-// published array changes.
+// The membership set, untracked like savedOrder. isSaved runs per list row and
+// the list takes it once per row pass, so it is rebuilt only when the published
+// array changes; a set handed out is never mutated, so it stays the snapshot of
+// its moment.
 let setOf: readonly number[] | null = null
 let set = new Set<number>()
-function savedSet(): ReadonlySet<number> {
+export function savedNow(): ReadonlySet<number> {
    const order = savedOrder()
    if (order !== setOf) {
       set = new Set(order)
@@ -59,7 +61,7 @@ function savedSet(): ReadonlySet<number> {
 }
 
 export function isSaved(id: number): boolean {
-   return savedSet().has(id)
+   return savedNow().has(id)
 }
 
 export function savedCount(): number {

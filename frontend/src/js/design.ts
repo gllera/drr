@@ -1,11 +1,13 @@
 // design.ts — a dev-only control panel that drives the REAL app (booted by
 // design-boot.ts) so Claude can see every visual state. It imports no app module
-// (so the unit tests can import it without self-booting app.ts): it navigates by
-// setting location.hash (the app's hashchange router reacts) and forces
-// transient/interaction-only states by toggling the SAME CSS classes
+// but the pure route.ts (so the unit tests can import it without self-booting
+// app.ts): it navigates by setting location.hash (the app's hashchange router
+// reacts) and forces transient/interaction-only states by toggling the SAME CSS classes
 // app.ts/list.ts use. So what the harness shows is the real rendering — no mock
 // components, nothing to drift. It writes no storage either: ★ Saved lives on
 // the server, and the fixture generator seeds it through the API.
+
+import { SAVED_TOKEN, SEARCH_PREFIX, tokensSuffix } from "./route"
 
 // ---- State jumps -----------------------------------------------------------
 
@@ -16,20 +18,20 @@ export type DesignState =
    | { kind: "search"; query: string }
    | { kind: "reader"; pos: number; token?: string }
 
-// Mirror nav.ts's hash grammar: `#pos[!tokens]`, tokens encodeURIComponent'd,
-// the search filter mode riding as the `q:<query>` token.
+// The app's own hash grammar, `#pos[!tokens]`, spelled by route.ts: the search
+// filter mode rides as the `q:<query>` token.
 export function stateHash(s: DesignState): string {
    switch (s.kind) {
       case "list":
          return "#"
       case "saved":
-         return "#!" + encodeURIComponent("~saved")
+         return "#" + tokensSuffix([SAVED_TOKEN])
       case "filter":
-         return "#!" + encodeURIComponent(s.token)
+         return "#" + tokensSuffix([s.token])
       case "search":
-         return "#!" + encodeURIComponent("q:" + s.query)
+         return "#" + tokensSuffix([SEARCH_PREFIX + s.query])
       case "reader":
-         return "#" + s.pos + (s.token ? "!" + encodeURIComponent(s.token) : "")
+         return "#" + s.pos + tokensSuffix(s.token ? [s.token] : [])
    }
 }
 

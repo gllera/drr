@@ -2,36 +2,17 @@
 // show, extracted from list.ts so the reader does not have to import the whole
 // list surface to reach it.
 //
-// It is a LEAF by the article-view.ts / els.ts rule: it imports data/nav/fmt and
-// no controller, and builds its own nodes rather than reaching for a caller's.
+// It is a LEAF by the article-view.ts / els.ts rule: it imports data/nav/fmt/search
+// and no controller, and builds its own nodes rather than reaching for a caller's.
 // That is the same argument article-view.ts makes for the article fill — two
 // surfaces owe the reader the identical thing, so the builder belongs to
 // NEITHER of them. Before this the reader borrowed it off list.ts, which
 // falsified reader.ts's own "imports no sibling controller" invariant and pulled
 // list's gestures/refresh/search/scroller edges into the reader's graph.
 import * as data from "./data"
-import { CHECK_SVG } from "./fmt"
+import { CHECK_SVG, el } from "./fmt"
 import * as nav from "./nav"
-
-// The two-argument element factory both this module and list.ts build rows and
-// stations with. It lives here rather than in list.ts because list.ts already
-// imports this module — so sharing it costs no edge — and because a leaf is
-// where a shape with no dependencies belongs.
-export function el(tag: string, className: string): HTMLElement {
-   const e = document.createElement(tag)
-   e.className = className
-   return e
-}
-
-// Why a search came back empty without matching anything, in the search bar's
-// words (step-5 design §8.3): the query never ran (spec §4.3's 3-letter rule,
-// or over D57's 1,024 bytes), or it ran out of time (D55's 503). "No titles
-// match" would be false for all three.
-const UNRUN: Readonly<Record<string, string>> = {
-   short: "Type at least 3 letters.",
-   long: "That query is too long — shorten it.",
-   timeout: "Search took too long — try a longer word.",
-}
+import { UNRUN_NOTES } from "./search"
 
 // The "wire when it's quiet": each empty/in-between state is a directed station —
 // a mono eyebrow (the wire voice) over one plain, specific line that says what's
@@ -61,10 +42,12 @@ export function emptyStateEl(): HTMLElement {
       // different when the search only ever looked inside one feed or tag, and
       // the pinned bar shows the words but never the scope.
       const scope = nav.searchScope()
-      const unrun = q ? UNRUN[nav.searchNote()] : undefined
+      // A query that never ran, or ran out of time, says why in the bar's words
+      // (search.ts UNRUN_NOTES): "No titles match" would be false for all three.
+      const unrun = q ? UNRUN_NOTES[nav.searchNote()] : undefined
       if (unrun !== undefined) {
          eyebrow("Search")
-         msg.textContent = unrun
+         msg.textContent = `${unrun}.`
       } else if (q) {
          msg.append("No titles match ", em(`“${q}”`))
          if (scope) msg.append(" in ", em(nav.filterLabel(scope)))

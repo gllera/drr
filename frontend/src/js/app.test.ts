@@ -299,6 +299,8 @@ vi.mock("./fmt", async (importOriginal) => {
       // path or accept a foreign one.
       routeContentUrl: real.routeContentUrl,
       linkHref: real.linkHref,
+      // The element factory the real dropdown.ts builds its menus and dialogs with.
+      el: real.el,
    }
 })
 

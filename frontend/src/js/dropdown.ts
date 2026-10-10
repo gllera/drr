@@ -1,16 +1,9 @@
-import { getImgProxy, isValidProxy, normalizeProxy, setImgProxy } from "./fmt"
+import { el, getImgProxy, isValidProxy, normalizeProxy, setImgProxy } from "./fmt"
 import { exportPrefs, importPrefs } from "./profile"
 import { DEFAULTS, SIZES, readPrefs, setPrefs, type ReadingPrefs } from "./reading"
 
 const imgProxyDialog = document.querySelector<HTMLElement>(".srr-imgproxy-dialog")
 const backupDialog = document.querySelector<HTMLElement>(".srr-backup-dialog")
-
-// Exported for picker.ts, which builds its overlay rows the same way.
-export function divEl(className: string): HTMLDivElement {
-   const d = document.createElement("div")
-   d.className = className
-   return d
-}
 
 // editorInput builds an editor's <input> — typing clears any invalid marker,
 // and the initial focus is scheduled for after the row is attached.
@@ -24,7 +17,7 @@ function editorInput(type: string, className: string, ariaLabel: string): HTMLIn
    return input
 }
 
-// editorKeys wires the shared editor keymap: Enter commits; Escape cancels
+// editorKeys wires the editor keymap: Enter commits; Escape cancels
 // the edit only — stopPropagation keeps the document-level Escape handler
 // from also closing the whole dropdown.
 function editorKeys(input: HTMLInputElement, commit: () => void, cancel: () => void): void {
@@ -68,77 +61,46 @@ export function svgIcon(d: string, className?: string): SVGSVGElement {
    return svg
 }
 
-// The URL-editor dialog body of the image-proxy modal (it was shared with the
-// sync modal, which drr does not have): a
-// URL input plus the action row — Save commits after `valid`, Disable commits
-// "" to turn the feature off (shown only when a value is currently set —
-// destructive-ish, sits apart far left via CSS margin; otherwise Save-of-empty
-// already covers it), Cancel discards. Enter commits from the input, Escape
-// cancels — both via `close`, which the caller wires to tear the dialog down.
-// Returns a fragment dropped into the dialog's stable body host
-// (replaceChildren, so re-opens don't stack). Class names derive from `cls`
-// (srr-<cls>-input/-actions/-clear/-cancel/-save) — tests select on them.
-interface UrlEditor {
-   cls: string // class-name infix: "imgproxy"
-   placeholder: string
-   ariaLabel: string // the input's aria-label
-   disableLabel: string // the Disable button's aria-label
-   saveLabel: string // the Save button's aria-label
-   get: () => string
-   valid: (v: string) => boolean
-   normalize: (v: string) => string
-   set: (v: string) => void
-   onSet?: (v: string) => void // runs after a CHANGED value is stored
-}
-
-function urlEditorBody(close: () => void, ed: UrlEditor): DocumentFragment {
+// The image-proxy modal's body: a URL input plus the action row — Save commits
+// a valid prefix, Disable commits "" to turn the proxy off (shown only when one
+// is set — destructive-ish, sits apart far left via CSS margin; otherwise
+// Save-of-empty already covers it), Cancel discards. Enter commits from the
+// input, Escape cancels — both via `close`, which the caller wires to tear the
+// dialog down. Returns a fragment dropped into the dialog's stable body host
+// (replaceChildren, so re-opens don't stack); tests select on the
+// srr-imgproxy-* classes. The proxy only affects reader images, so a commit just
+// persists the prefix for the next reader open; there's nothing on screen to
+// re-render.
+function imgProxyBody(close: () => void): DocumentFragment {
    const frag = document.createDocumentFragment()
-   const input = editorInput("url", `srr-${ed.cls}-input`, ed.ariaLabel)
-   input.placeholder = ed.placeholder
-   input.value = ed.get()
+   const input = editorInput("url", "srr-imgproxy-input", "Image proxy URL prefix (empty disables)")
+   input.placeholder = "proxy.example/?url="
+   input.value = getImgProxy()
 
    const commit = (raw: string) => {
       const next = raw.trim()
-      if (!ed.valid(next)) {
+      if (!isValidProxy(next)) {
          input.classList.add("srr-input-invalid")
          input.focus()
          return
       }
       // Scheme is optional (https default) — see urlish.ts for the shape rules.
-      const value = ed.normalize(next)
-      if (value !== ed.get()) {
-         ed.set(value)
-         ed.onSet?.(value)
-      }
+      const value = normalizeProxy(next)
+      if (value !== getImgProxy()) setImgProxy(value)
       close()
    }
    editorKeys(input, () => commit(input.value), close)
 
-   const actions = divEl(`srr-${ed.cls}-actions`)
-   if (ed.get()) actions.append(btn(`srr-dialog-btn srr-${ed.cls}-clear`, ed.disableLabel, "Disable", () => commit("")))
+   const actions = el("div", "srr-imgproxy-actions")
+   if (getImgProxy()) {
+      actions.append(btn("srr-dialog-btn srr-imgproxy-clear", "disable image proxy", "Disable", () => commit("")))
+   }
    actions.append(
-      btn(`srr-dialog-btn srr-${ed.cls}-cancel`, "cancel", "Cancel", close),
-      btn(`srr-dialog-btn srr-dialog-primary srr-${ed.cls}-save`, ed.saveLabel, "Save", () => commit(input.value)),
+      btn("srr-dialog-btn srr-imgproxy-cancel", "cancel", "Cancel", close),
+      btn("srr-dialog-btn srr-dialog-primary srr-imgproxy-save", "save image proxy", "Save", () => commit(input.value)),
    )
    frag.append(input, actions)
    return frag
-}
-
-// imgProxyBody is the image-proxy flavor of the URL editor. The proxy only
-// affects reader images, so a commit just persists the prefix for the next
-// reader open; there's nothing on screen to re-render.
-function imgProxyBody(close: () => void): DocumentFragment {
-   return urlEditorBody(close, {
-      cls: "imgproxy",
-      placeholder: "proxy.example/?url=",
-      ariaLabel: "Image proxy URL prefix (empty disables)",
-      disableLabel: "disable image proxy",
-      saveLabel: "save image proxy",
-      get: getImgProxy,
-      valid: isValidProxy,
-      normalize: normalizeProxy,
-      set: setImgProxy,
-   })
 }
 
 // ── Modal shell ──────────────────────────────────────────────────────────────
@@ -233,15 +195,14 @@ function lazyDialog(cls: string, title: string, label?: string): () => HTMLEleme
    let dialog: HTMLElement | null = null
    return () => {
       if (dialog) return dialog
-      const d = divEl(`srr-dialog srr-${cls}-dialog`)
+      const d = el("div", `srr-dialog srr-${cls}-dialog`)
       d.setAttribute("role", "dialog")
       d.setAttribute("aria-modal", "true")
       if (label) d.setAttribute("aria-label", label)
-      const card = divEl(`srr-dialog-card srr-${cls}-card`)
-      const h = document.createElement("h2")
-      h.className = `srr-dialog-title srr-${cls}-title`
+      const card = el("div", `srr-dialog-card srr-${cls}-card`)
+      const h = el("h2", `srr-dialog-title srr-${cls}-title`)
       h.textContent = title
-      card.append(h, divEl(`srr-${cls}-body`))
+      card.append(h, el("div", `srr-${cls}-body`))
       d.append(card)
       document.body.appendChild(d)
       dialog = d
@@ -331,25 +292,22 @@ const ensureShortcutsDialog = lazyDialog("keys", "Shortcuts and gestures", "Shor
 function shortcutsContent(close: () => void): DocumentFragment {
    const frag = document.createDocumentFragment()
    for (const group of SHORTCUT_GROUPS) {
-      const section = divEl("srr-keys-group")
-      const title = divEl("srr-keys-group-title")
+      const section = el("div", "srr-keys-group")
+      const title = el("div", "srr-keys-group-title")
       title.textContent = group.title
       section.appendChild(title)
       // A definition list is what a keymap IS — term (the keys) and description
       // (what they do) — so AT reads the pairing instead of two loose columns.
-      const dl = document.createElement("dl")
-      dl.className = "srr-keys-rows"
+      const dl = el("dl", "srr-keys-rows")
       for (const [keys, what] of group.rows) {
-         const dt = document.createElement("dt")
-         dt.className = "srr-keys-keys"
+         const dt = el("dt", "srr-keys-keys")
          if (group.touch) {
             dt.classList.add("srr-keys-gesture")
             dt.textContent = keys.join(" / ")
          } else
             keys.forEach((k, i) => {
                if (i > 0) {
-                  const or = document.createElement("span")
-                  or.className = "srr-keys-or"
+                  const or = el("span", "srr-keys-or")
                   or.textContent = "or"
                   dt.appendChild(or)
                }
@@ -357,15 +315,14 @@ function shortcutsContent(close: () => void): DocumentFragment {
                kbd.textContent = k
                dt.appendChild(kbd)
             })
-         const dd = document.createElement("dd")
-         dd.className = "srr-keys-what"
+         const dd = el("dd", "srr-keys-what")
          dd.textContent = what
          dl.append(dt, dd)
       }
       section.appendChild(dl)
       frag.appendChild(section)
    }
-   const actions = divEl("srr-keys-actions")
+   const actions = el("div", "srr-keys-actions")
    // The card is pure reading, so this button is also the modal shell's Tab-trap
    // anchor: openModal traps focus among "input, button, textarea", and a card
    // with none of those would have nothing to hold it.
@@ -433,22 +390,20 @@ const READING_CHOICES: ReadonlyArray<Choice<keyof ReadingPrefs>> = [
 
 function readingContent(close: () => void): DocumentFragment {
    const frag = document.createDocumentFragment()
-   const preview = divEl("srr-reading-preview")
+   const preview = el("div", "srr-reading-preview")
    preview.textContent =
       "The quick brown fox jumps over the lazy dog. A longer sentence shows how lines wrap at this size and spacing, so the column reads the way an article will."
    frag.appendChild(preview)
 
    const groups: Array<() => void> = [] // each re-syncs its radios from storage
    for (const choice of READING_CHOICES) {
-      const fs = document.createElement("fieldset")
-      fs.className = "srr-reading-group"
+      const fs = el("fieldset", "srr-reading-group")
       const legend = document.createElement("legend")
       legend.textContent = choice.legend
-      const seg = divEl("srr-reading-seg")
+      const seg = el("div", "srr-reading-seg")
       const inputs: HTMLInputElement[] = []
       for (const [value, label] of choice.options) {
-         const lab = document.createElement("label")
-         lab.className = "srr-reading-opt"
+         const lab = el("label", "srr-reading-opt")
          const input = document.createElement("input")
          input.type = "radio"
          input.name = `srr-reading-${choice.key}`
@@ -479,7 +434,7 @@ function readingContent(close: () => void): DocumentFragment {
    const sync = () => groups.forEach((g) => g())
    sync()
 
-   const actions = divEl("srr-reading-actions")
+   const actions = el("div", "srr-reading-actions")
    actions.append(
       btn("srr-dialog-btn srr-reading-reset", "Reset reading preferences", "Reset", () => {
          setPrefs({ ...DEFAULTS })
@@ -571,7 +526,7 @@ export function bindPressMenu(anchor: HTMLElement, items: () => MenuItem[]): voi
 export function showContextMenu(anchor: HTMLElement, items: MenuItem[], opts?: { footer?: HTMLElement }): void {
    if (activeClose) activeClose() // never stack two opens
    if (items.length === 0) return
-   const menu = divEl("srr-ctxmenu")
+   const menu = el("div", "srr-ctxmenu")
    menu.setAttribute("role", "menu")
    for (const item of items) {
       const b = document.createElement("button")
@@ -695,17 +650,15 @@ function backupBody(close: () => void): DocumentFragment {
    const frag = document.createDocumentFragment()
 
    // Export section: read-only textarea pre-filled with the preferences.
-   const exportLabel = document.createElement("label")
-   exportLabel.className = "srr-backup-label"
+   const exportLabel = el("label", "srr-backup-label")
    exportLabel.textContent = "Your preferences (copy or download to back up)"
-   const exportArea = document.createElement("textarea")
-   exportArea.className = "srr-backup-export srr-backup-textarea"
+   const exportArea = el("textarea", "srr-backup-export srr-backup-textarea")
    exportArea.readOnly = true
    exportArea.setAttribute("aria-label", "Export preferences")
    exportArea.rows = 4
    exportArea.value = exportPrefs()
 
-   const exportActions = divEl("srr-backup-export-actions")
+   const exportActions = el("div", "srr-backup-export-actions")
 
    // Copy button: tries Clipboard API, falls back to select+execCommand.
    const copyBtn = btn("srr-dialog-btn srr-backup-copy", "copy to clipboard", "Copy", () => {
@@ -734,16 +687,13 @@ function backupBody(close: () => void): DocumentFragment {
    frag.append(exportLabel, exportActions)
 
    // Divider
-   const hr = document.createElement("hr")
-   hr.className = "srr-backup-sep"
+   const hr = el("hr", "srr-backup-sep")
    frag.append(hr)
 
    // Import section: paste textarea + Import button.
-   const importLabel = document.createElement("label")
-   importLabel.className = "srr-backup-label"
+   const importLabel = el("label", "srr-backup-label")
    importLabel.textContent = "Paste a backup here to restore its preferences"
-   const importArea = document.createElement("textarea")
-   importArea.className = "srr-backup-import srr-backup-textarea"
+   const importArea = el("textarea", "srr-backup-import srr-backup-textarea")
    importArea.setAttribute("aria-label", "Paste backup data")
    importArea.placeholder = '{"v":3,...}'
    importArea.rows = 4
@@ -756,8 +706,7 @@ function backupBody(close: () => void): DocumentFragment {
    // Inline error message (hidden until an import fails). role=alert makes it an
    // assertive live region: the node is hidden+empty until a failure, so setting
    // its text and unhiding announces the message to screen readers.
-   const errEl = document.createElement("span")
-   errEl.className = "srr-backup-import-error"
+   const errEl = el("span", "srr-backup-import-error")
    errEl.setAttribute("role", "alert")
    errEl.hidden = true
 

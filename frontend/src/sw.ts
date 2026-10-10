@@ -106,15 +106,28 @@ async function store(cache: Cache, url: string, ok: (res: Response) => boolean, 
    } catch {}
 }
 
+// A cache and its copy of `url`: the lookup cacheFirst starts with, which a
+// caller can start early (assetResponse).
+type Lookup = { cache: Cache | null; hit: Response | undefined }
+async function lookup(name: string, url: string): Promise<Lookup> {
+   const cache = await tryOpen(name)
+   return { cache, hit: await cache?.match(url) }
+}
+
 // Cache-first: every name served this way is immutable, so a hit is final. A
 // miss fetches and keeps a cacheable answer. `touch` re-stores a hit once per
 // worker lifetime, which moves it to the end of the asset bound's order.
 const touched = new Set<string>()
-async function cacheFirst(event: FetchEvent, name: string, ok: (r: Response) => boolean, touch = false) {
+async function cacheFirst(
+   event: FetchEvent,
+   name: string,
+   ok: (r: Response) => boolean,
+   touch = false,
+   found: Promise<Lookup> = lookup(name, event.request.url),
+) {
    const url = event.request.url
-   const cache = await tryOpen(name)
+   const { cache, hit } = await found
    if (!cache) return fetch(event.request)
-   const hit = await cache.match(url)
    if (hit) {
       if (touch && !touched.has(url)) {
          touched.add(url)
@@ -206,9 +219,14 @@ async function articleResponse(event: FetchEvent, i: string): Promise<Response> 
    return cacheFirst(event, articlesCache(i), cacheableApi)
 }
 
+// The pinned copy first, else the asset bound's. Both lookups start together;
+// the bound's is acted on (touched, or filled from the network) only when the
+// pinned cache has no copy, and is dropped unread when it has one.
 async function assetResponse(event: FetchEvent): Promise<Response> {
-   const pinned = await (await tryOpen(PINNED))?.match(event.request.url)
-   return pinned ?? cacheFirst(event, ASSETS, cacheableShell, true)
+   const assets = lookup(ASSETS, event.request.url)
+   assets.catch(() => {}) // left unread when PINNED answers: never an unhandled rejection
+   const pinned = (await lookup(PINNED, event.request.url)).hit
+   return pinned ?? cacheFirst(event, ASSETS, cacheableShell, true, assets)
 }
 
 // The shell document: the browser's preloaded answer, else the network, kept

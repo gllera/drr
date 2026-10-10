@@ -19,8 +19,18 @@
 // groups fed by a third header row-mode.
 import { VERSION } from "./base"
 import * as data from "./data"
-import { divEl, openModal } from "./dropdown"
-import { ageSince, countBadge, formatBytes, formatDate, isStale, STALE_AFTER_SEC, stampSrc, timeAgoProse } from "./fmt"
+import { openModal } from "./dropdown"
+import {
+   ageSince,
+   countBadge,
+   el,
+   formatBytes,
+   formatDate,
+   isStale,
+   STALE_AFTER_SEC,
+   stampSrc,
+   timeAgoProse,
+} from "./fmt"
 import { FAVORITES_KEY } from "./keys"
 import * as nav from "./nav"
 import * as refresh from "./refresh"
@@ -328,8 +338,7 @@ function toggleFavorite(value: string): void {
 // tag header / watch rule — every row is one) ellipsizes it while chips and
 // counts keep their size.
 function rowTitle(text: string): HTMLSpanElement {
-   const title = document.createElement("span")
-   title.className = "srr-row-title"
+   const title = el("span", "srr-row-title")
    title.textContent = text
    return title
 }
@@ -371,8 +380,7 @@ function feedGrade(ch: Feed): "" | "warn" | "crit" {
 }
 
 function srcChip(feedId: number): HTMLSpanElement {
-   const s = document.createElement("span")
-   s.className = "srr-src-chip"
+   const s = el("span", "srr-src-chip")
    stampSrc(s, feedId)
    s.setAttribute("aria-hidden", "true")
    return s
@@ -384,8 +392,7 @@ function feedLink(ch: Feed, className: string, fav: boolean): HTMLAnchorElement 
    const a = link(String(ch.id), ch.title, `${className} srr-feed-row`.trim(), ch.title, ch.tag ?? "")
    if (fav) {
       a.dataset.fav = "1"
-      const star = document.createElement("span")
-      star.className = "srr-fav-star"
+      const star = el("span", "srr-fav-star")
       // aria-hidden: the ★ Favorites lane, with a real text header, is what
       // carries this membership non-visually — the glyph would otherwise read
       // out on every row of that lane AND its twin in the tag group.
@@ -418,8 +425,7 @@ function feedLink(ch: Feed, className: string, fav: boolean): HTMLAnchorElement 
 // The inline unread count, reading as one phrase with the name it follows:
 // "Source ×12" (italic, slightly smaller — CSS).
 function unreadBadge(n: number): HTMLSpanElement {
-   const s = document.createElement("span")
-   s.className = "srr-unread"
+   const s = el("span", "srr-unread")
    s.textContent = `×${countBadge(n)}`
    return s
 }
@@ -438,8 +444,7 @@ function activeTag(): string {
 // regular tag groups, so the collapse behavior cannot drift between them. It
 // stops its own click so the header's delegated filter-pick never fires.
 function collapseToggle(groupDiv: HTMLElement): HTMLElement {
-   const toggle = document.createElement("span")
-   toggle.className = "srr-tag-toggle"
+   const toggle = el("span", "srr-tag-toggle")
    toggle.addEventListener("click", (e) => {
       e.preventDefault()
       e.stopPropagation()
@@ -480,14 +485,13 @@ function renderFilterList(): void {
    // as scope pills rather than list members. [ALL]'s unread count is the
    // whole-store total; ★ Saved only shows when something is saved, and [ALL]
    // goes full-width alone until then.
-   const scope = divEl("srr-picker-scope")
+   const scope = el("div", "srr-picker-scope")
    const allRow = link("", "[ALL]", cls("srr-scope-chip", ""))
    scope.appendChild(allRow)
    const savedN = nav.savedCount()
    if (savedN > 0) {
       const savedRow = link(nav.SAVED_TOKEN, "★ Saved", cls("srr-scope-chip", nav.SAVED_TOKEN))
-      const num = document.createElement("span")
-      num.className = "srr-saved-num"
+      const num = el("span", "srr-saved-num")
       // Same inline "×N" phrase as the unread counts, so the two chips read alike.
       num.textContent = `×${savedN}`
       savedRow.appendChild(num)
@@ -520,7 +524,7 @@ function renderFilterList(): void {
    // `unread` is the header's badge: the tag's own count (nav.tagUnread), or for
    // the ★ Favorites lane — which is not a tag — the sum over its members.
    const addGroup = (header: HTMLElement, members: Feed[], groupCls: string, unread: number): void => {
-      const groupDiv = divEl(groupCls)
+      const groupDiv = el("div", groupCls)
       headerRows.push([header, members, unread])
       header.appendChild(collapseToggle(groupDiv))
       groupDiv.appendChild(header)
@@ -532,7 +536,7 @@ function renderFilterList(): void {
    if (favFeeds.length > 0) {
       // A plain div, not a link: the lane is a VIEW of feeds you marked, not a
       // filter token nav can resolve, so a tap on it has nothing to select.
-      const header = divEl("srr-tag-header srr-fav-header")
+      const header = el("div", "srr-tag-header srr-fav-header")
       header.appendChild(rowTitle("★ Favorites"))
       stampMatch(header, "★ Favorites")
       // Every member is a favourite by construction, so feedLink's own
@@ -562,9 +566,9 @@ function renderFilterList(): void {
    const watchRows: [HTMLAnchorElement, string][] = []
    const rules = Object.keys(data.watchRules()).sort()
    if (rules.length > 0) {
-      const groupDiv = divEl("srr-tag-group srr-watch-group")
+      const groupDiv = el("div", "srr-tag-group srr-watch-group")
       // A plain div, like the ★ Favorites header: the group is not a lane itself.
-      const header = divEl("srr-tag-header srr-watch-header")
+      const header = el("div", "srr-tag-header srr-watch-header")
       header.appendChild(rowTitle("Watch"))
       stampMatch(header, "Watch")
       header.appendChild(collapseToggle(groupDiv))
@@ -578,12 +582,12 @@ function renderFilterList(): void {
       frag.appendChild(groupDiv)
    }
 
-   if (sortedTags.length > 0 && untagged.length > 0) frag.appendChild(divEl("srr-tag-sep"))
+   if (sortedTags.length > 0 && untagged.length > 0) frag.appendChild(el("div", "srr-tag-sep"))
    for (const ch of untagged) frag.appendChild(feedRow(ch, ""))
 
    // The row-search's empty state, built with the rows so applyQuery only has to
    // toggle it. role=status so a narrowing that finds nothing is announced.
-   emptyNote = divEl("srr-picker-empty")
+   emptyNote = el("div", "srr-picker-empty")
    emptyNote.setAttribute("role", "status")
    emptyNote.hidden = true
    frag.appendChild(emptyNote)
@@ -649,9 +653,8 @@ function fillWatch(rows: [HTMLAnchorElement, string][]): void {
 // A flagged status — an amber caution row with a leading dot, matching the
 // graded-health "warn" used by the feed-error dots and the feed info card.
 function statusFlag(text: string): HTMLElement {
-   const row = divEl("srr-status-flag")
-   const dot = document.createElement("span")
-   dot.className = "srr-status-dot"
+   const row = el("div", "srr-status-flag")
+   const dot = el("span", "srr-status-dot")
    dot.setAttribute("aria-hidden", "true")
    row.append(dot, text)
    return row
@@ -669,7 +672,7 @@ export function renderStatus(box: HTMLElement): void {
 
    box.replaceChildren()
    if (fetchedAt > 0) {
-      const fresh = divEl("srr-status-fresh")
+      const fresh = el("div", "srr-status-fresh")
       fresh.textContent = `Updated ${timeAgoProse(fetchedAt)}`
       box.append(fresh)
       if (isStale(fetchedAt)) box.append(statusFlag("Feed updates may have paused"))
@@ -680,7 +683,7 @@ export function renderStatus(box: HTMLElement): void {
    // The build's version label, always last and always present (even on an
    // empty store — it's exactly what a bug report needs). VERSION is base.ts's
    // build-time define: the release tag in CI builds, "dev" locally.
-   const ver = divEl("srr-status-version")
+   const ver = el("div", "srr-status-version")
    ver.textContent = `drr ${VERSION}`
    box.append(ver)
 }
@@ -712,13 +715,10 @@ function openRowInfo(value: string): void {
 }
 
 function infoSection(title: string): { sec: HTMLElement; dl: HTMLDListElement } {
-   const sec = document.createElement("section")
-   sec.className = "srr-info-sec"
-   const h = document.createElement("h3")
-   h.className = "srr-info-sec-title"
+   const sec = el("section", "srr-info-sec")
+   const h = el("h3", "srr-info-sec-title")
    h.textContent = title
-   const dl = document.createElement("dl")
-   dl.className = "srr-info-grid"
+   const dl = el("dl", "srr-info-grid")
    sec.append(h, dl)
    return { sec, dl }
 }
@@ -734,8 +734,7 @@ function addRow(dl: HTMLDListElement, label: string, value: string | Node): void
 
 // A colored dot + word for a feed/tag health grade, reusing feedGrade()'s scale.
 function healthChip(grade: "" | "warn" | "crit"): HTMLSpanElement {
-   const s = document.createElement("span")
-   s.className = "srr-info-health"
+   const s = el("span", "srr-info-health")
    if (grade) s.dataset.grade = grade
    s.append(document.createTextNode(grade === "crit" ? "Error" : grade === "warn" ? "Stale" : "Healthy"))
    return s
@@ -786,8 +785,7 @@ function buildFeedInfo(ch: Feed): DocumentFragment {
    addRow(health.dl, "Latest published", fmtTime(ch.wm ?? 0, "—"))
    if ((ch.fail_streak ?? 0) > 0) addRow(health.dl, "Failed attempts", String(ch.fail_streak))
    if (ferr) {
-      const box = document.createElement("p")
-      box.className = "srr-info-error"
+      const box = el("p", "srr-info-error")
       box.textContent = ferr
       health.sec.appendChild(box)
    }

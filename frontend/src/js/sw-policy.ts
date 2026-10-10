@@ -4,6 +4,7 @@
 // the Cache API, so every rule here is reachable from a unit test without a
 // worker scope (sw-policy.test.ts).
 import { articleUrl } from "./api-url"
+import { isPosInt } from "./route"
 import { RE_ASSET, RE_SHELL_HASHED } from "./sw-grammar"
 
 export const SHELL = "drr-shell-v1" // the "/" navigation + the content-hashed bundles
@@ -39,11 +40,9 @@ export interface RouteRequest {
    readonly headers: Headers
 }
 
-// D57's id grammar: canonical decimal in [0, 2^53 − 1].
-const ID = /^(?:0|[1-9]\d{0,15})$/
+// D57's id grammar (route.ts's isPosInt): canonical decimal in [0, 2^53 − 1].
 function parseId(s: string): number | null {
-   const n = ID.test(s) ? Number(s) : NaN
-   return Number.isSafeInteger(n) ? n : null
+   return isPosInt(s) ? Number(s) : null
 }
 
 const ARTICLE_PATH = /^\/api\/article\/([^/]+)$/

@@ -1,6 +1,6 @@
 import * as data from "./data"
-import { el, emptyStateEl } from "./empty-state"
-import { timeAgo, stampSrc, dayLabelCtx, dayLabelWith, countBadge, type DayLabelCtx } from "./fmt"
+import { emptyStateEl } from "./empty-state"
+import { timeAgo, stampSrc, dayLabelCtx, dayLabelWith, countBadge, el, type DayLabelCtx } from "./fmt"
 import type { ICardWire } from "./format.gen"
 import { ROW_SWIPE_TRIGGER, setPullRefresh, setRowSwipe } from "./gestures"
 import { prefersReducedMotion, restartAnimation } from "./motion"
@@ -11,6 +11,10 @@ import * as model from "./model"
 // namespace binding of that name is shadowed by the local function declaration —
 // silently, since the collision only shows up when the callback below runs.
 import { refreshNow } from "./refresh"
+// The ★ Saved set as the model holds it (state.saved with the outbox's pending
+// saved ops replayed, another tab's included), memoized and untracked: list
+// code runs inside effect surfaces.
+import { savedNow } from "./saved"
 // The fold-aware term matcher (RDR8). Taken from ./search rather than
 // reimplemented here: a highlight computed on anything but search.ts's own fold
 // would disagree with the match that put the row on screen (spec §4.3: the
@@ -21,13 +25,6 @@ import { matchSpans } from "./search"
 import { untracked } from "./signals"
 import { windowScroller, type Scroller } from "./scroller"
 import { isSplit } from "./split"
-
-// The ★ Saved set as the model holds it (saved.ts publishes state.saved with the
-// outbox's pending saved ops replayed over it, another tab's included), so a row
-// pass never re-derives it. Untracked: list code runs inside effect surfaces.
-function savedNow(): Set<number> {
-   return new Set(untracked(() => model.saved()))
-}
 
 // The list surface — the app's home: a scannable feed of headlines under the
 // current lane, source-keyed with read/unread weighting. Tapping a row opens the
@@ -502,10 +499,9 @@ export function rowEl(
    read: boolean,
    // One saved-set read per BATCH, threaded by the render/page passes (the
    // default covers direct one-off callers, e.g. tests).
-   savedSet: Set<number> = savedNow(),
+   savedSet: ReadonlySet<number> = savedNow(),
 ): HTMLElement {
-   const a = document.createElement("a")
-   a.className = "srr-row"
+   const a = el("a", "srr-row")
    a.href = "#" + id + nav.tokensSuffix()
    a.dataset.chron = String(id)
    // Roving tabindex: every row defaults OUT of the Tab order; syncRovingTab puts
@@ -545,7 +541,7 @@ export function rowEl(
 // A row for `id` as the view holds it: its card (if resident) and its effective
 // read flag, read at the moment the row is built — a mark that landed while the
 // row's page was in flight is already in it.
-function viewRow(v: LaneView, id: number, savedSet: Set<number>): HTMLElement {
+function viewRow(v: LaneView, id: number, savedSet: ReadonlySet<number>): HTMLElement {
    return rowEl(id, v.card(id), v.effectiveRead(id), savedSet)
 }
 
@@ -1410,7 +1406,7 @@ export function refresh(): void {
 // In the Saved view, an article un-saved from the reader is gone from the feed —
 // drop its row on the way back. Its own step because show()'s fast path must run
 // it BEFORE centring the anchor (a removal above the anchor moves it).
-function dropUnsavedRows(savedSet: Set<number>): void {
+function dropUnsavedRows(savedSet: ReadonlySet<number>): void {
    if (!rowsEl) return
    let removedAny = false
    rowsEl.querySelectorAll<HTMLElement>("a.srr-row").forEach((a) => {

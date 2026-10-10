@@ -45,8 +45,10 @@ const nav = vi.hoisted(() => ({
 }))
 vi.mock("./nav", () => nav)
 
-// Deterministic pure-fn stand-ins so the status assertions are stable.
-vi.mock("./fmt", () => ({
+// Deterministic pure-fn stand-ins so the status assertions are stable; the
+// element factory is the real one.
+vi.mock("./fmt", async (importOriginal) => ({
+   el: (await importOriginal<typeof import("./fmt")>()).el,
    srcColorIndex: (id: number) => id % 8,
    stampSrc: (n: HTMLElement, id: number) => (n.dataset.src = String(id % 8)),
    formatDate: (t: number) => `D${t}`,
