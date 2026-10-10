@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 )
 
@@ -114,24 +115,10 @@ func (t *Tx) EvictSeen(ctx context.Context, today int64) error {
 		live bool
 		dd   int
 	}
-	rows, err := t.tx.QueryContext(ctx, `SELECT s.feed_id, f.id IS NOT NULL, coalesce(f.dd, 0)
+	feeds, err := queryAll(ctx, t.tx, func(r *sql.Rows, f *poolFeed) error { return r.Scan(&f.id, &f.live, &f.dd) },
+		`SELECT s.feed_id, f.id IS NOT NULL, coalesce(f.dd, 0)
 FROM (SELECT DISTINCT feed_id FROM seen) s LEFT JOIN feeds f ON f.id = s.feed_id`)
 	if err != nil {
-		return err
-	}
-	var feeds []poolFeed
-	for rows.Next() {
-		var f poolFeed
-		if err := rows.Scan(&f.id, &f.live, &f.dd); err != nil {
-			rows.Close()
-			return err
-		}
-		feeds = append(feeds, f)
-	}
-	if err := rows.Close(); err != nil {
-		return err
-	}
-	if err := rows.Err(); err != nil {
 		return err
 	}
 	for _, f := range feeds {

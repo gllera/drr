@@ -38,20 +38,9 @@ type deletedRow struct {
 // deleteReturning runs a DELETE … RETURNING id, feed_id, pack, off, len, read
 // and drains its rows before any follow-up statement runs.
 func (t *Tx) deleteReturning(ctx context.Context, q string, args ...any) ([]deletedRow, error) {
-	rows, err := t.tx.QueryContext(ctx, q, args...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []deletedRow
-	for rows.Next() {
-		var r deletedRow
-		if err := rows.Scan(&r.id, &r.feed, &r.pack, &r.off, &r.len, &r.read); err != nil {
-			return nil, err
-		}
-		out = append(out, r)
-	}
-	return out, rows.Err()
+	return queryAll(ctx, t.tx, func(rows *sql.Rows, r *deletedRow) error {
+		return rows.Scan(&r.id, &r.feed, &r.pack, &r.off, &r.len, &r.read)
+	}, q, args...)
 }
 
 // Expire deletes, for each feed with exp > 0 in id order until budget rows
@@ -115,20 +104,8 @@ type expiringFeed struct {
 // expiringFeeds lists the feeds with exp > 0, in id order: Expire's and
 // CollectExpiryFacts' one order.
 func (t *Tx) expiringFeeds(ctx context.Context) ([]expiringFeed, error) {
-	rows, err := t.tx.QueryContext(ctx, `SELECT id, exp FROM feeds WHERE exp > 0 ORDER BY id`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var feeds []expiringFeed
-	for rows.Next() {
-		var f expiringFeed
-		if err := rows.Scan(&f.id, &f.exp); err != nil {
-			return nil, err
-		}
-		feeds = append(feeds, f)
-	}
-	return feeds, rows.Err()
+	return queryAll(ctx, t.tx, func(r *sql.Rows, f *expiringFeed) error { return r.Scan(&f.id, &f.exp) },
+		`SELECT id, exp FROM feeds WHERE exp > 0 ORDER BY id`)
 }
 
 // FeedDeleted is what DeleteFeed removed: the feed's article count and how

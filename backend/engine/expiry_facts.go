@@ -61,24 +61,13 @@ func (s *Store) CollectExpiryFacts(ctx context.Context, now int64, budget int) (
 			case !errors.Is(err, sql.ErrNoRows):
 				return err
 			}
-			rows, err := t.tx.QueryContext(ctx, q, args...)
+			got, err := queryAll(ctx, t.tx, func(r *sql.Rows, c *candidate) error {
+				return r.Scan(&c.id, &c.pack, &c.off, &c.n)
+			}, q, args...)
 			if err != nil {
 				return err
 			}
-			for rows.Next() {
-				var c candidate
-				if err := rows.Scan(&c.id, &c.pack, &c.off, &c.n); err != nil {
-					rows.Close()
-					return err
-				}
-				cands = append(cands, c)
-			}
-			if err := rows.Close(); err != nil {
-				return err
-			}
-			if err := rows.Err(); err != nil {
-				return err
-			}
+			cands = append(cands, got...)
 		}
 		return nil
 	})
@@ -103,11 +92,7 @@ func (t *Tx) UseExpiryFacts(f ExpiryFacts) { t.facts = f.m }
 
 // memberFacts reads and decodes one member: its ISIZE and asset keys.
 func (s *Store) memberFacts(pack, off, n int64) (memberFacts, error) {
-	m, err := s.ReadMember(pack, off, n)
-	if err != nil {
-		return memberFacts{}, err
-	}
-	ad, isize, err := decodeMember(m)
+	ad, isize, err := s.readArticle(pack, off, n)
 	if err != nil {
 		return memberFacts{}, err
 	}

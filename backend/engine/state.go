@@ -1,6 +1,9 @@
 package engine
 
-import "context"
+import (
+	"context"
+	"database/sql"
+)
 
 // StateFeed is the reader-facing feed (spec §4.1's feeds entry): no config,
 // no fetch validators, no boundary GUIDs.
@@ -63,26 +66,15 @@ func (t *Tx) State(ctx context.Context) (State, error) {
 	if out.LastID, err = t.LastID(ctx); err != nil {
 		return out, err
 	}
-	rows, err := t.tx.QueryContext(ctx, stateFeedsSQL)
+	feeds, err := queryAll(ctx, t.tx, func(r *sql.Rows, f *StateFeed) error {
+		return r.Scan(&f.ID, &f.URL, &f.Title, &f.Tag, &f.NoTitle, &f.ExpireDays, &f.Watermark,
+			&f.FetchError, &f.LastOK, &f.FailStreak, &f.LastNew,
+			&f.ContentBytes, &f.AssetBytes, &f.Total, &f.Unread)
+	}, stateFeedsSQL)
 	if err != nil {
 		return out, err
 	}
-	for rows.Next() {
-		var f StateFeed
-		if err := rows.Scan(&f.ID, &f.URL, &f.Title, &f.Tag, &f.NoTitle, &f.ExpireDays, &f.Watermark,
-			&f.FetchError, &f.LastOK, &f.FailStreak, &f.LastNew,
-			&f.ContentBytes, &f.AssetBytes, &f.Total, &f.Unread); err != nil {
-			rows.Close()
-			return out, err
-		}
-		out.Feeds = append(out.Feeds, f)
-	}
-	if err := rows.Close(); err != nil {
-		return out, err
-	}
-	if err := rows.Err(); err != nil {
-		return out, err
-	}
+	out.Feeds = append(out.Feeds, feeds...)
 	if out.Saved, err = t.queryIDs(ctx, stateSavedSQL); err != nil {
 		return out, err
 	}

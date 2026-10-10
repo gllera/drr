@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"log/slog"
 	"maps"
@@ -71,20 +72,7 @@ type markedRow struct {
 
 // marked runs a mark UPDATE and drains its RETURNING rows.
 func (t *Tx) marked(ctx context.Context, q string, args ...any) ([]markedRow, error) {
-	rows, err := t.tx.QueryContext(ctx, q, args...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []markedRow
-	for rows.Next() {
-		var r markedRow
-		if err := rows.Scan(&r.id, &r.feed); err != nil {
-			return nil, err
-		}
-		out = append(out, r)
-	}
-	return out, rows.Err()
+	return queryAll(ctx, t.tx, func(rows *sql.Rows, r *markedRow) error { return rows.Scan(&r.id, &r.feed) }, q, args...)
 }
 
 // MarkRead sets the read flag of ids. Only rows whose flag differs change (an

@@ -181,20 +181,16 @@ type pager struct {
 
 // cards runs a card-column statement; the result is never nil.
 func (t *Tx) cards(ctx context.Context, query string, args ...any) ([]Card, error) {
-	rows, err := t.tx.QueryContext(ctx, query, args...)
+	out, err := queryAll(ctx, t.tx, func(r *sql.Rows, c *Card) error {
+		return r.Scan(&c.ID, &c.Feed, &c.W, &c.Title, &c.Read)
+	}, query, args...)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	out := []Card{}
-	for rows.Next() {
-		var c Card
-		if err := rows.Scan(&c.ID, &c.Feed, &c.W, &c.Title, &c.Read); err != nil {
-			return nil, err
-		}
-		out = append(out, c)
+	if out == nil {
+		out = []Card{}
 	}
-	return out, rows.Err()
+	return out, nil
 }
 
 // below returns up to n members with id < x, newest first; above up to n with

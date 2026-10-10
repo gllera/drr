@@ -127,20 +127,10 @@ func scanFeed(sc rowScanner) (FeedRow, error) {
 
 // Feeds returns every feed, in id order.
 func (t *Tx) Feeds(ctx context.Context) ([]FeedRow, error) {
-	rows, err := t.tx.QueryContext(ctx, feedsSQL)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []FeedRow
-	for rows.Next() {
-		f, err := scanFeed(rows)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, f)
-	}
-	return out, rows.Err()
+	return queryAll(ctx, t.tx, func(r *sql.Rows, f *FeedRow) (err error) {
+		*f, err = scanFeed(r)
+		return err
+	}, feedsSQL)
 }
 
 // Feed returns one feed; an unknown id wraps fs.ErrNotExist.

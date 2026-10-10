@@ -133,16 +133,33 @@ func (t *Tx) InsertArticles(ctx context.Context, arts []NewArticle, sizes map[st
 	if err != nil {
 		return err
 	}
+	// One statement per row shape, compiled once for the whole batch: the
+	// driver has no statement cache, so ExecContext would compile each one
+	// per article.
+	insArticle, err := t.tx.PrepareContext(ctx, `INSERT INTO articles(id, feed_id, fetched_at, published, title, lang, pack, off, len, read)
+VALUES (?, ?, ?, nullif(?, 0), ?, nullif(?, ''), ?, ?, ?, ?)`)
+	if err != nil {
+		return err
+	}
+	defer insArticle.Close()
+	insFTS, err := t.tx.PrepareContext(ctx, `INSERT INTO articles_fts(rowid, tf) VALUES (?, ?)`)
+	if err != nil {
+		return err
+	}
+	defer insFTS.Close()
+	insHit, err := t.tx.PrepareContext(ctx, `INSERT INTO watch_hits(article_id, rule, read) VALUES (?, ?, ?)`)
+	if err != nil {
+		return err
+	}
+	defer insHit.Close()
 	d := newDeltas()
 	for i, a := range arts {
 		ad := a.Prep.Article
-		if _, err := t.tx.ExecContext(ctx, `INSERT INTO articles(id, feed_id, fetched_at, published, title, lang, pack, off, len, read)
-VALUES (?, ?, ?, nullif(?, 0), ?, nullif(?, ''), ?, ?, ?, ?)`,
-			a.ID, ad.FeedID, ad.FetchedAt, ad.Published, ad.Title, ad.Lang,
+		if _, err := insArticle.ExecContext(ctx, a.ID, ad.FeedID, ad.FetchedAt, ad.Published, ad.Title, ad.Lang,
 			places[i].Pack, places[i].Off, places[i].Len, boolInt(a.Read)); err != nil {
 			return fmt.Errorf("article %d (feed %d): %w", a.ID, ad.FeedID, err)
 		}
-		if _, err := t.tx.ExecContext(ctx, `INSERT INTO articles_fts(rowid, tf) VALUES (?, ?)`, a.ID, Fold(ad.Title)); err != nil {
+		if _, err := insFTS.ExecContext(ctx, a.ID, Fold(ad.Title)); err != nil {
 			return err
 		}
 		for _, r := range rules {
@@ -152,8 +169,7 @@ VALUES (?, ?, ?, nullif(?, 0), ?, nullif(?, ''), ?, ?, ?, ?)`,
 			if !r.m.Match(ad.Title, ad.Content, ad.Lang) {
 				continue
 			}
-			if _, err := t.tx.ExecContext(ctx, `INSERT INTO watch_hits(article_id, rule, read) VALUES (?, ?, ?)`,
-				a.ID, r.name, boolInt(a.Read)); err != nil {
+			if _, err := insHit.ExecContext(ctx, a.ID, r.name, boolInt(a.Read)); err != nil {
 				return err
 			}
 			rd := d.rule(r.name)

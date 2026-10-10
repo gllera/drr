@@ -19,23 +19,9 @@ func (s *Store) SweepAssets(ctx context.Context) (removed int, err error) {
 	var failed []error
 	err = s.Write(ctx, func(tx *Tx) error {
 		removed, failed = 0, nil
-		rows, err := tx.tx.QueryContext(ctx, `SELECT key FROM asset_refs WHERE n = 0 ORDER BY key`)
+		keys, err := queryAll(ctx, tx.tx, func(r *sql.Rows, k *string) error { return r.Scan(k) },
+			`SELECT key FROM asset_refs WHERE n = 0 ORDER BY key`)
 		if err != nil {
-			return err
-		}
-		var keys []string
-		for rows.Next() {
-			var k string
-			if err := rows.Scan(&k); err != nil {
-				rows.Close()
-				return err
-			}
-			keys = append(keys, k)
-		}
-		if err := rows.Close(); err != nil {
-			return err
-		}
-		if err := rows.Err(); err != nil {
 			return err
 		}
 		for _, key := range keys {

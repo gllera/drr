@@ -22,20 +22,9 @@ type WatchRule struct {
 
 // WatchRules returns every rule, by name.
 func (t *Tx) WatchRules(ctx context.Context) ([]WatchRule, error) {
-	rows, err := t.tx.QueryContext(ctx, `SELECT name, spec, since, total, unread FROM watch_rules ORDER BY name`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []WatchRule
-	for rows.Next() {
-		var r WatchRule
-		if err := rows.Scan(&r.Name, &r.Spec, &r.Since, &r.Total, &r.Unread); err != nil {
-			return nil, err
-		}
-		out = append(out, r)
-	}
-	return out, rows.Err()
+	return queryAll(ctx, t.tx, func(rows *sql.Rows, r *WatchRule) error {
+		return rows.Scan(&r.Name, &r.Spec, &r.Since, &r.Total, &r.Unread)
+	}, `SELECT name, spec, since, total, unread FROM watch_rules ORDER BY name`)
 }
 
 // SetWatchRule sets a rule's spec with spec §3.4's apply-forward semantics:

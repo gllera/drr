@@ -20,11 +20,7 @@ func (t *Tx) Article(ctx context.Context, id int64) (ArticleData, bool, error) {
 	if err != nil {
 		return ArticleData{}, false, err
 	}
-	m, err := t.s.ReadMember(pack, off, n)
-	if err != nil {
-		return ArticleData{}, false, fmt.Errorf("article %d: %w", id, err)
-	}
-	ad, _, err := decodeMember(m)
+	ad, _, err := t.s.readArticle(pack, off, n)
 	if err != nil {
 		return ArticleData{}, false, fmt.Errorf("article %d: %w", id, err)
 	}
@@ -113,11 +109,7 @@ func (t *Tx) ListArticles(ctx context.Context, q ArticleQuery) (ArticlePage, err
 		return page, err
 	}
 	for _, r := range picked {
-		ad := r.ad
-		m, err := t.s.ReadMember(r.pack, r.off, r.len)
-		if err == nil {
-			ad, _, err = decodeMember(m)
-		}
+		ad, _, err := t.s.readArticle(r.pack, r.off, r.len)
 		if err != nil {
 			slog.Warn("article member unreadable; listed from its row", "article", r.id, "feed", r.ad.FeedID,
 				"pack", r.pack, "offset", r.off, "error", err)

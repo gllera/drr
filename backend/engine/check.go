@@ -125,12 +125,7 @@ func (t *Tx) walk(ctx context.Context, st Settings, r *Report) (*recount, error)
 			rc.unreadable++
 			continue
 		}
-		m, err := t.s.ReadMember(pack, off, n)
-		var ad ArticleData
-		var isize int64
-		if err == nil {
-			ad, isize, err = decodeMember(m)
-		}
+		ad, isize, err := t.s.readArticle(pack, off, n)
 		if err != nil {
 			r.errorf("article %d (feed %d): member at pack %d offset %d is unreadable: %v", id, feed, pack, off, err)
 			rc.unreadable++
@@ -187,20 +182,7 @@ func (t *Tx) integrity(ctx context.Context, r *Report) (ok bool, err error) {
 
 // queryIDs runs a one-column integer query.
 func (t *Tx) queryIDs(ctx context.Context, q string) ([]int64, error) {
-	rows, err := t.tx.QueryContext(ctx, q)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []int64
-	for rows.Next() {
-		var v int64
-		if err := rows.Scan(&v); err != nil {
-			return nil, err
-		}
-		out = append(out, v)
-	}
-	return out, rows.Err()
+	return queryAll(ctx, t.tx, func(r *sql.Rows, v *int64) error { return r.Scan(v) }, q)
 }
 
 // ruleCount is one rule's stored counters and their recount from its hits.
@@ -214,20 +196,9 @@ LEFT JOIN (SELECT rule, count(*) AS n, sum(read = 0) AS u FROM watch_hits GROUP 
 ORDER BY r.name`
 
 func (t *Tx) ruleCounts(ctx context.Context) ([]ruleCount, error) {
-	rows, err := t.tx.QueryContext(ctx, ruleCountSQL)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []ruleCount
-	for rows.Next() {
-		var c ruleCount
-		if err := rows.Scan(&c.name, &c.total, &c.unread, &c.hits, &c.unreadH); err != nil {
-			return nil, err
-		}
-		out = append(out, c)
-	}
-	return out, rows.Err()
+	return queryAll(ctx, t.tx, func(r *sql.Rows, c *ruleCount) error {
+		return r.Scan(&c.name, &c.total, &c.unread, &c.hits, &c.unreadH)
+	}, ruleCountSQL)
 }
 
 // storedFeed is the member-backed counters a feed row stores.
@@ -241,20 +212,9 @@ LEFT JOIN (SELECT owner_feed, sum(size) AS s FROM asset_refs WHERE n > 0 GROUP B
 ORDER BY f.id`
 
 func (t *Tx) storedFeeds(ctx context.Context) ([]storedFeed, error) {
-	rows, err := t.tx.QueryContext(ctx, storedFeedsSQL)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []storedFeed
-	for rows.Next() {
-		var f storedFeed
-		if err := rows.Scan(&f.id, &f.total, &f.unread, &f.cb, &f.ab, &f.o); err != nil {
-			return nil, err
-		}
-		out = append(out, f)
-	}
-	return out, rows.Err()
+	return queryAll(ctx, t.tx, func(r *sql.Rows, f *storedFeed) error {
+		return r.Scan(&f.id, &f.total, &f.unread, &f.cb, &f.ab, &f.o)
+	}, storedFeedsSQL)
 }
 
 // assetRow is one asset_refs row's key and count.
@@ -264,20 +224,8 @@ type assetRow struct {
 }
 
 func (t *Tx) assetRows(ctx context.Context) ([]assetRow, error) {
-	rows, err := t.tx.QueryContext(ctx, `SELECT key, n FROM asset_refs ORDER BY key`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []assetRow
-	for rows.Next() {
-		var a assetRow
-		if err := rows.Scan(&a.key, &a.n); err != nil {
-			return nil, err
-		}
-		out = append(out, a)
-	}
-	return out, rows.Err()
+	return queryAll(ctx, t.tx, func(r *sql.Rows, a *assetRow) error { return r.Scan(&a.key, &a.n) },
+		`SELECT key, n FROM asset_refs ORDER BY key`)
 }
 
 // check runs every read-only check of spec §2.4 / design §1.4 into r.
@@ -604,27 +552,13 @@ WHERE read <> (SELECT a.read FROM articles a WHERE a.id = article_id)`)
 	if _, err := t.tx.ExecContext(ctx, `DELETE FROM articles_fts`); err != nil {
 		return nil, err
 	}
-	rows, err := t.tx.QueryContext(ctx, `SELECT id, coalesce(title, '') FROM articles ORDER BY id`)
-	if err != nil {
-		return nil, err
-	}
 	type titled struct {
 		id    int64
 		title string
 	}
-	var all []titled
-	for rows.Next() {
-		var a titled
-		if err := rows.Scan(&a.id, &a.title); err != nil {
-			rows.Close()
-			return nil, err
-		}
-		all = append(all, a)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
+	all, err := queryAll(ctx, t.tx, func(r *sql.Rows, a *titled) error { return r.Scan(&a.id, &a.title) },
+		`SELECT id, coalesce(title, '') FROM articles ORDER BY id`)
+	if err != nil {
 		return nil, err
 	}
 	for _, a := range all {

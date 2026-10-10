@@ -92,6 +92,16 @@ func (s *Store) ReadMember(pack, off, n int64) ([]byte, error) {
 	return readMember(s.packs.dir, pack, off, n)
 }
 
+// readArticle reads and decodes the member at (pack, off, n): its article and
+// its ISIZE.
+func (s *Store) readArticle(pack, off, n int64) (ArticleData, int64, error) {
+	m, err := s.ReadMember(pack, off, n)
+	if err != nil {
+		return ArticleData{}, 0, err
+	}
+	return decodeMember(m)
+}
+
 // Read runs fn in one read transaction. Mutators on its Tx return an error
 // (and the read pool's query_only refuses anyway).
 func (s *Store) Read(ctx context.Context, fn func(*Tx) error) error {
@@ -165,6 +175,26 @@ type Settings struct {
 	FetchedAt      int64
 	Pack, PackSize int64
 	DedupDays      int // 0 = no row = the built-in default
+}
+
+// queryAll runs q and collects every row, scanned by scan, into a slice (nil
+// for none). The rows are closed before it returns, so the caller's next
+// statement on the transaction never runs beside an open cursor.
+func queryAll[T any](ctx context.Context, tx *sql.Tx, scan func(*sql.Rows, *T) error, q string, args ...any) ([]T, error) {
+	rows, err := tx.QueryContext(ctx, q, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []T
+	for rows.Next() {
+		var v T
+		if err := scan(rows, &v); err != nil {
+			return nil, err
+		}
+		out = append(out, v)
+	}
+	return out, rows.Err()
 }
 
 // Settings reads the settings rows.
