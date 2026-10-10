@@ -18,13 +18,13 @@ import { startDrr, type DrrServe } from "../drr-serve"
 import { nItems, rssFeed } from "../fixtures"
 import { feedServer, type FeedServer } from "../harness"
 import { $rowTitles, $rowTop, launchBrowser, waitList, waitReader, waitTitle, withPage } from "./helpers"
-import { api, drain, mark, openPage, since } from "./kit"
+import { api, drain, mark, openPage, since, sleep } from "./kit"
 
 // Tagged 6-article store. Disjoint published ranges → ids: news0,news1 (0,1)
 // · tech0,tech1 (2,3) · sport0,sport1 (4,5). Latest = sport1.
-const news = nItems(2, "news", 0, 0)
-const tech = nItems(2, "tech", 0, 10)
-const sport = nItems(2, "sport", 0, 20)
+const news = nItems(2, "news", 0)
+const tech = nItems(2, "tech", 10)
+const sport = nItems(2, "sport", 20)
 
 const $title = (p: Page) => p.$eval(".srr-title", (e) => e.textContent)
 const $content = (p: Page) => p.$eval(".srr-content", (e) => e.textContent ?? "")
@@ -553,7 +553,7 @@ describe("browser: the reader over the read API", () => {
    // and the flip must still rebuild a window near that batch, never 100 rows.
    // It adds a 100-article feed (ids 6-105, feed 3) to the shared dir and removes it after.
    it("keeps the rerender window bounded when unread-only is toggled from the filter picker", async () => {
-      feeds.set("/bulk.xml", rssFeed("Bulk", nItems(100, "bulk", 0, 100)))
+      feeds.set("/bulk.xml", rssFeed("Bulk", nItems(100, "bulk", 100)))
       await d.drr("feed", "add", "-t", "Bulk", "-u", `${feeds.url}/bulk.xml`)
       await d.drr("fetch")
 
@@ -569,7 +569,7 @@ describe("browser: the reader over the read API", () => {
             // Flip "Show read" — the surface beneath rerenders in place.
             await page.click(".srr-picker-showread")
             // Give a runaway pump ample time to page the whole lane if it regressed.
-            await new Promise((r) => setTimeout(r, 1500))
+            await sleep(1500)
             const rows = await page.$$eval(".srr-list a.srr-row", (els) => els.length)
             expect(rows).toBeGreaterThan(0) // it DID rerender (initial batch loaded)
             expect(rows).toBeLessThanOrEqual(45) // ~BATCH, NOT all 100

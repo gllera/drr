@@ -11,13 +11,13 @@
 // sat in the article LRU, in drr-articles-<old> and in the HTTP cache, and only
 // the instance in the key keeps the reader from showing it (§15 #21).
 import { rmSync } from "node:fs"
-import puppeteer, { type Browser, type Page } from "puppeteer"
+import type { Browser, Page } from "puppeteer"
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest"
 
 import { startDrr, type DrrServe } from "../drr-serve"
 import { pubDate, rssFeed, wavBytes, type FeedItem } from "../fixtures"
 import { feedServer, makeDataDir, type FeedServer } from "../harness"
-import { clickRow, waitList, waitReader, waitTitle } from "./helpers"
+import { AUTOPLAY, clickRow, launchBrowser, waitList, waitReader, waitTitle } from "./helpers"
 import { api, drain, openPage, settled, sleep, waitController } from "./kit"
 
 const EPISODE = "inst title 3"
@@ -34,13 +34,6 @@ const items = (build: string, wav: string): FeedItem[] =>
       pubDate: pubDate(i),
       content: `<p>${build} body ${i}</p>` + (i === 3 ? `<audio src="${wav}" controls></audio>` : ""),
    }))
-
-// The player starts real playback from its chip (player.e2e's recipe).
-const launchAudioBrowser = () =>
-   puppeteer.launch({
-      headless: true,
-      args: ["--no-sandbox", "--disable-dev-shm-usage", "--autoplay-policy=no-user-gesture-required"],
-   })
 
 const waitBody = (p: Page, text: string) =>
    p.waitForFunction(
@@ -83,7 +76,8 @@ describe("browser: a re-import swapped in under the open page", () => {
       }
       expect(instB).not.toBe(instA)
       expect((await api(d).article(2)).body).toMatchObject({ t: "inst title 2", c: "<p>first body 2" })
-      browser = await launchAudioBrowser()
+      // The player starts real playback from its chip (player.e2e's recipe).
+      browser = await launchBrowser([AUTOPLAY])
    })
 
    // Every case starts on the first build, all unread.

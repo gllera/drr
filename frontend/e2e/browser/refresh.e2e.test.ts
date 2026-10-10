@@ -171,7 +171,7 @@ describe("browser: in-place refresh via a background trigger", () => {
    // pill. A long lane, so the pane sits well away from its top.
    it("grows the split list pane from a store refresh while the reader has focus", async () => {
       // Serve it BEFORE adding it: `feed add` probes the URL to resolve the feed.
-      feeds.set("/long.xml", rssFeed("Long", nItems(25, "long", 0, 100)))
+      feeds.set("/long.xml", rssFeed("Long", nItems(25, "long", 100)))
       await d.drr("feed", "add", "-t", "Long", "-u", `${feeds.url}/long.xml`)
       await d.drr("fetch") // ids 4-28
       // Every article read and Show read on, as in the first case. The pill

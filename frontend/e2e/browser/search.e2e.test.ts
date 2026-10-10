@@ -92,7 +92,7 @@ describe("browser: search on the read API", () => {
       d = await startDrr()
       feeds = await feedServer({
          "/w.xml": rssFeed("Words", words),
-         "/z.xml": rssFeed("Zeta", nItems(510, "zeta", 0, 100)),
+         "/z.xml": rssFeed("Zeta", nItems(510, "zeta", 100)),
       })
       await d.drr("feed", "add", "-t", "Words", "-u", `${feeds.url}/w.xml`)
       await d.drr("feed", "add", "-t", "Zeta", "-u", `${feeds.url}/z.xml`)

@@ -22,13 +22,14 @@ import {
    openPage,
    quiet,
    since,
+   sleep,
    waitPill,
    waitSnackbar,
 } from "./kit"
 
 // Disjoint published ranges → ids 0,1 = news (feed 0, tag "world") · 2,3 = sport (feed 1).
-const news = nItems(2, "news", 0, 0)
-const sport = nItems(2, "sport", 0, 10)
+const news = nItems(2, "news", 0)
+const sport = nItems(2, "sport", 10)
 
 const waitPicker = (p: Page) =>
    p.waitForFunction(() => {
@@ -147,7 +148,7 @@ describe("browser: filter picker & mark menu", () => {
          await page.waitForSelector(".srr-ctxmenu")
          // The menu must OUTLIVE the boot, not just appear: any scroll under an
          // open menu dismisses it, and waitList hands over a LANDED list.
-         await new Promise((r) => setTimeout(r, 500))
+         await sleep(500)
          expect(await page.$(".srr-ctxmenu"), "the boot's landing scroll dismissed the menu").not.toBeNull()
          const labels = await page.$$eval(".srr-ctxmenu-item", (els) => els.map((e) => e.textContent))
          expect(labels).toContain("Search articles…")

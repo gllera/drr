@@ -5,6 +5,7 @@ import { startDrr, type DrrServe } from "../drr-serve"
 import { feedServer, type FeedServer } from "../harness"
 import { pubDate, rssFeed, type FeedItem } from "../fixtures"
 import { launchBrowser, waitReader } from "./helpers"
+import { sleep } from "./kit"
 
 // A `#pos!tag` deep link on a desktop (split) boot: the reader opens the
 // article and the list pane beside it must SCROLL to that article's row. No
@@ -82,7 +83,7 @@ describe("browser: split view — a deep link's row is scrolled into the pane", 
             CHRON,
          )
          // Let the fills and any settling finish before judging where it landed.
-         await new Promise((r) => setTimeout(r, 1500))
+         await sleep(1500)
          const at = await p.evaluate(() => {
             const pane = document.querySelector(".srr-list") as HTMLElement
             const row = document.querySelector(".srr-list .srr-row-current") as HTMLElement

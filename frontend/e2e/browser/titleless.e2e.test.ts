@@ -21,7 +21,7 @@ let baseUrl = ""
 
 // micro = the titleless feed (newest, startIdx 30 → top of the list). news =
 // an ordinary feed for contrast.
-const micro = nItems(1, "micro", 0, 30)
+const micro = nItems(1, "micro", 30)
 // long = a microblog post whose title is its whole opening paragraph, the case
 // the list's two-line title clamp exists for — and the case where a search term
 // can sit past those two lines (the last word here).
@@ -35,7 +35,7 @@ const long: FeedItem = {
    pubDate: pubDate(31),
    content: `<p>${LONG_TITLE}</p>`,
 }
-const news = nItems(1, "news", 0, 0)
+const news = nItems(1, "news", 0)
 // wall = a titleless article TALLER than the viewport: many paragraphs, no
 // media, so its full height is laid out the instant it renders. Focusing a
 // partially-visible element taller than the scrollport aligns its top edge with

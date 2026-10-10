@@ -19,6 +19,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
 import { NEWEST_FALLBACK, stateHash, TRANSIENTS, type DesignState, type DesignTargets } from "../../src/js/design"
 import { launchBrowser } from "../browser/helpers"
+import { sleep } from "../browser/kit"
 import { startDrr, type DrrServe } from "../drr-serve"
 import { startStaticServer, stopStaticServer, type StaticServer } from "../static-serve"
 
@@ -186,7 +187,7 @@ describe("design-state screenshots", () => {
                await page.click(".srr-picker-info")
                await page.click(".srr-feed-row:not(.srr-tag-item)")
                await page.waitForSelector(".srr-info-dialog.srr-open")
-               await new Promise((r) => setTimeout(r, 250))
+               await sleep(250)
                await shoot(page, `picker-info-feed.${sfx}`)
                await page.evaluate(() => (document.querySelector(".srr-info-close") as HTMLElement | null)?.click())
                await page.keyboard.press("Escape")

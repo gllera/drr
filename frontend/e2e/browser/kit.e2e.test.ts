@@ -24,8 +24,8 @@ describe("browser kit: the read API, the proxy log and the page helpers", () => 
    beforeAll(async () => {
       d = await startDrr()
       feeds = await feedServer({
-         "/a.xml": rssFeed("Alpha", nItems(3, "alpha", 0, 0)),
-         "/b.xml": rssFeed("Beta", nItems(2, "beta", 0, 10)),
+         "/a.xml": rssFeed("Alpha", nItems(3, "alpha", 0)),
+         "/b.xml": rssFeed("Beta", nItems(2, "beta", 10)),
       })
       await d.drr("feed", "add", "-t", "Alpha", "-u", `${feeds.url}/a.xml`)
       await d.drr("feed", "add", "-t", "Beta", "-g", "bee", "-u", `${feeds.url}/b.xml`)

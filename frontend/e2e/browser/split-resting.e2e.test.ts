@@ -30,7 +30,7 @@ describe("split view — panes built outside a list command", () => {
 
    beforeAll(async () => {
       d = await startDrr()
-      feeds = await feedServer({ "/news.xml": rssFeed("News", nItems(40, "news", 0, 0)) })
+      feeds = await feedServer({ "/news.xml": rssFeed("News", nItems(40, "news", 0)) })
       await d.drr("feed", "add", "-t", "News", "-u", `${feeds.url}/news.xml`)
       await d.drr("fetch")
       browser = await launchBrowser()

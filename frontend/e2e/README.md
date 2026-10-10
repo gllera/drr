@@ -50,9 +50,9 @@ await d.stop()                         // afterAll
 - `harness.ts` — `drr(dir, …args)` (run the binary hermetically), `makeDataDir()`, `drrBin()`,
   `feedServer(routes)` (canned feeds over HTTP at `url`, with `set` and `remove` to change a route
   between fetches; a `FeedRoute` serves a non-XML body, an image for `#selfhost` say).
-- `fixtures.ts` — RSS builders: `rssFeed`, `nItems(count, prefix, pad?, startIdx?)` (pass a
-  distinct `startIdx` per feed so published times are disjoint; `pad > 0` appends incompressible
-  content), `HOSTILE_HTML` (the attack corpus's markup), `wavBytes` (a playable audio file).
+- `fixtures.ts` — RSS builders: `rssFeed`, `nItems(count, prefix, startIdx?)` (pass a distinct
+  `startIdx` per feed so published times are disjoint), `HOSTILE_HTML` (the attack corpus's
+  markup), `wavBytes` (a playable audio file).
 - `static-serve.ts` — serves a built `design.html` for the screenshot run, proxying `/api/` and
   `/assets/` to the fixture's serve.
 - `browser/helpers.ts` — the DOM helpers every suite shares (`open`, `withPage`, `waitList`,

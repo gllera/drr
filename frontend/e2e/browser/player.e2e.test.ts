@@ -1,10 +1,10 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest"
-import puppeteer, { type Browser, type Page } from "puppeteer"
+import type { Browser, Page } from "puppeteer"
 
 import { startDrr, type DrrServe } from "../drr-serve"
 import { feedServer, type FeedServer } from "../harness"
 import { pubDate, rssFeed, wavBytes, type FeedItem } from "../fixtures"
-import { clickRow, waitList, waitTitle } from "./helpers"
+import { AUTOPLAY, clickRow, launchBrowser, waitList, waitTitle } from "./helpers"
 import { api, openPage } from "./kit"
 
 // The mini-player's ONE mechanism (RDR16), in a real browser with real decoded
@@ -41,16 +41,6 @@ const SHORT = "short episode"
 // attribute on the element itself, so it travels with the node and cannot be
 // reproduced by any code path that builds a fresh <audio>.
 const PROBE = "audio[data-probe='rdr16']"
-
-// This suite's own browser, deliberately NOT helpers.launchBrowser: headless
-// Chrome refuses play() without a user gesture, and adding the override to the
-// shared launcher would hand every other suite an autoplay policy it does not
-// model. The other two flags are the shared launcher's, unchanged.
-const launchAudioBrowser = () =>
-   puppeteer.launch({
-      headless: true,
-      args: ["--no-sandbox", "--disable-dev-shm-usage", "--autoplay-policy=no-user-gesture-required"],
-   })
 
 interface Probe {
    time: number
@@ -196,7 +186,7 @@ describe("browser: mini-player relocation keeps real audio playing", () => {
       baseUrl = d.baseUrl
       await d.drr("feed", "add", "-t", "Pod", "-u", `${feeds.url}/pod.xml`)
       await d.drr("fetch")
-      browser = await launchAudioBrowser()
+      browser = await launchBrowser([AUTOPLAY])
    })
 
    // Reading marks articles read on the server, which every case shares.

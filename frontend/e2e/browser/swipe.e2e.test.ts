@@ -17,7 +17,7 @@ import { startDrr, type DrrServe } from "../drr-serve"
 import { nItems, rssFeed } from "../fixtures"
 import { feedServer, type FeedServer } from "../harness"
 import { launchBrowser, waitList } from "./helpers"
-import { api, openPage, swipeRow, waitFlag } from "./kit"
+import { api, openPage, sleep, swipeRow, waitFlag } from "./kit"
 
 const items = nItems(4, "swipe") // ids 0-3: "swipe title 0" … "swipe title 3"
 
@@ -110,7 +110,7 @@ describe("browser: row swipe actions", () => {
          const touch = await p.touchscreen.touchStart(from.x, from.y)
          for (const dy of [30, 60, 90]) await touch.move(from.x + 12, from.y - dy)
          await touch.end()
-         await new Promise((r) => setTimeout(r, 1500)) // past the outbox's idle flush
+         await sleep(1500) // past the outbox's idle flush
          expect([...(await api(d).flags())]).toEqual(flagsBefore)
          expect((await api(d).state()).saved).toEqual([3])
 

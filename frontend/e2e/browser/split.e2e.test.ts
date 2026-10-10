@@ -5,7 +5,7 @@ import { startDrr, type DrrServe } from "../drr-serve"
 import { feedServer, type FeedServer } from "../harness"
 import { nItems, pubDate, rssFeed } from "../fixtures"
 import { clickRow as clickRowOnly, launchBrowser, waitFilled, waitList, waitReader } from "./helpers"
-import { api, drain, settled } from "./kit"
+import { api, drain, settled, sleep } from "./kit"
 
 // The two-pane split view (body.srr-split, ≥1000px), driven through the real
 // SPA in real Chrome: the breakpoint stamp, the resting pane (D33: the lane's
@@ -27,8 +27,8 @@ let baseUrl = ""
 // Disjoint published ranges → chron 0..14 = news, 15..29 = sport. 30 articles
 // make the fixed list pane genuinely taller than a 900px viewport, so the
 // pane-scroll independence case measures a real (non-zero) scroll position.
-const news = nItems(15, "news", 0, 0)
-const sport = nItems(15, "sport", 0, 20)
+const news = nItems(15, "news", 0)
+const sport = nItems(15, "sport", 20)
 // One article carrying a video whose bytes are NOT servable: DEAD becomes the
 // feed server's /dead.mp4 in beforeAll (it 404s), so the element fires
 // `error`, fmt.ts stamps .srr-broken (display:none) and the queue chip beside it
@@ -316,7 +316,7 @@ describe("browser: split view (two-pane desktop)", () => {
                () => !document.querySelector(".srr-list")!.classList.contains("srr-list-anchoring"),
                { timeout: 20_000 },
             )
-            await new Promise((r) => setTimeout(r, 1200)) // well past the commit
+            await sleep(1200) // well past the commit
             const ok = await p.evaluate(() => {
                const pane = document.querySelector<HTMLElement>(".srr-list")!
                const row = document.querySelector<HTMLElement>(".srr-row-current")
@@ -582,7 +582,7 @@ describe("browser: split view (two-pane desktop)", () => {
             await p.evaluate(() => document.querySelector<HTMLElement>(".srr-toolbar .srr-filter")?.click())
             await p.waitForFunction(() => !!document.querySelector(".srr-picker-showread"), { timeout: 20_000 })
             await p.evaluate(() => document.querySelector<HTMLElement>(".srr-picker-showread")?.click())
-            await new Promise((r) => setTimeout(r, 400))
+            await sleep(400)
             await p.keyboard.press("Escape")
             await p.waitForFunction(() => !document.body.classList.contains("srr-loading"), { timeout: 20_000 })
          }
@@ -696,9 +696,9 @@ describe("browser: split view (two-pane desktop)", () => {
          }))
          expect(before.y).toBeGreaterThan(0)
          await p.setViewport({ width: 800, height: 900 })
-         await new Promise((r) => setTimeout(r, 400))
+         await sleep(400)
          await p.setViewport({ width: 1280, height: 900 })
-         await new Promise((r) => setTimeout(r, 600))
+         await sleep(600)
          const after = await p.evaluate(() => ({
             y: window.scrollY,
             hash: location.hash,
@@ -741,9 +741,9 @@ describe("browser: split view (two-pane desktop)", () => {
          expect(before.resting).toBe(false)
 
          await p.setViewport({ width: 800, height: 900 })
-         await new Promise((r) => setTimeout(r, 400))
+         await sleep(400)
          await p.setViewport({ width: 1280, height: 900 })
-         await new Promise((r) => setTimeout(r, 700))
+         await sleep(700)
 
          // Byte-for-byte the state it left with: the crossing re-asserts the
          // layout, it does not re-decide what the reader is showing.
@@ -773,7 +773,7 @@ describe("browser: split view (two-pane desktop)", () => {
             document.querySelector(".srr-content")!.append(tall)
             window.scrollTo(0, 300)
          })
-         await new Promise((r) => setTimeout(r, 300))
+         await sleep(300)
          const scrolled = await p.evaluate(() => Math.round(scrollY))
          expect(scrolled).toBeGreaterThan(0)
 
@@ -781,7 +781,7 @@ describe("browser: split view (two-pane desktop)", () => {
          await p.waitForFunction(() => document.body.classList.contains("srr-view-list"), { timeout: 10_000 })
          await p.keyboard.press("Escape") // → back into the reader
          await p.waitForFunction(() => !document.body.classList.contains("srr-view-list"), { timeout: 10_000 })
-         await new Promise((r) => setTimeout(r, 400))
+         await sleep(400)
 
          expect(
             await p.evaluate(() => ({
@@ -814,7 +814,7 @@ describe("browser: split view (two-pane desktop)", () => {
             document.querySelector(".srr-content")!.append(tall)
             window.scrollTo(0, 300)
          })
-         await new Promise((r) => setTimeout(r, 300))
+         await sleep(300)
          const scrolled = await p.evaluate(() => Math.round(scrollY))
          expect(scrolled).toBeGreaterThan(0)
 
@@ -822,7 +822,7 @@ describe("browser: split view (two-pane desktop)", () => {
          await p.waitForFunction(() => document.body.classList.contains("srr-view-list"), { timeout: 10_000 })
          await clickRow(p, "news title 5") // …and back in through the ROW
          await p.waitForFunction(() => !document.body.classList.contains("srr-view-list"), { timeout: 10_000 })
-         await new Promise((r) => setTimeout(r, 400))
+         await sleep(400)
 
          expect(
             await p.evaluate(() => ({
@@ -929,7 +929,7 @@ describe("browser: split view (two-pane desktop)", () => {
             ;(row as HTMLElement | undefined)?.click()
          })
          await p.waitForFunction(() => location.hash.includes("!"), { timeout: 10_000 })
-         await new Promise((r) => setTimeout(r, 900))
+         await sleep(900)
 
          // The pane must already show the new lane — not on the next return to it.
          const after = await p.evaluate(() => ({
@@ -971,9 +971,9 @@ describe("browser: split view (two-pane desktop)", () => {
          }))
 
          await p.setViewport({ width: 800, height: 900 })
-         await new Promise((r) => setTimeout(r, 600))
+         await sleep(600)
          await p.setViewport({ width: 1280, height: 900 })
-         await new Promise((r) => setTimeout(r, 900))
+         await sleep(900)
 
          // The pane still shows its article AND its chrome still describes that
          // article's place in the hit set — not the row the narrow list seated.

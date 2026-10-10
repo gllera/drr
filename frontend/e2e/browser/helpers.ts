@@ -6,9 +6,15 @@
 
 import puppeteer, { type Browser, type Page } from "puppeteer"
 
-// Headless Chromium with the no-sandbox flags containerized CI needs.
-export const launchBrowser = () =>
-   puppeteer.launch({ headless: true, args: ["--no-sandbox", "--disable-dev-shm-usage"] })
+// Headless Chromium with the no-sandbox flags containerized CI needs, plus any
+// flags of a suite's own (AUTOPLAY).
+export const launchBrowser = (extraArgs: string[] = []) =>
+   puppeteer.launch({ headless: true, args: ["--no-sandbox", "--disable-dev-shm-usage", ...extraArgs] })
+
+// The media suites' extra flag: headless Chrome refuses play() without a user
+// gesture, and they start real playback. It stays out of the default launch,
+// which would hand every other suite an autoplay policy it does not model.
+export const AUTOPLAY = "--autoplay-policy=no-user-gesture-required"
 
 export const $rowTitles = (p: Page) =>
    p.$$eval(".srr-list a.srr-row .srr-row-title", (els) => els.map((e) => e.textContent))

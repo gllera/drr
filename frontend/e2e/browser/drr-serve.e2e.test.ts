@@ -14,6 +14,7 @@ import { startDrr, type DrrServe } from "../drr-serve"
 import { nItems, rssFeed } from "../fixtures"
 import { feedServer, makeDataDir, type FeedServer } from "../harness"
 import { launchBrowser, withPage } from "./helpers"
+import { sleep } from "./kit"
 import { shellProblem } from "./setup"
 
 interface StateLike {
@@ -28,7 +29,7 @@ const titles = (s: StateLike) => Object.values(s.feeds).map((f) => f.title)
 async function until(cond: () => boolean, what: string): Promise<void> {
    for (let i = 0; i < 200; i++) {
       if (cond()) return
-      await new Promise((r) => setTimeout(r, 25))
+      await sleep(25)
    }
    throw new Error(`timed out waiting for ${what}`)
 }

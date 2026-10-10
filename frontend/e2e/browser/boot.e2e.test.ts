@@ -21,9 +21,9 @@ import { api, mark, openPage, since, sleep, waitController, waitLogged } from ".
 
 // ids 0-2 = news (tag world), 3-5 = sport; 6-7 = gone, whose feed is removed
 // below, so 6 answers 410 and the lane f:2 no longer exists.
-const news = nItems(3, "news", 0, 0)
-const sport = nItems(3, "sport", 0, 10)
-const gone = nItems(2, "gone", 0, 20)
+const news = nItems(3, "news", 0)
+const sport = nItems(3, "sport", 10)
+const gone = nItems(2, "gone", 20)
 
 const ALL_TITLES = ["sport title 2", "sport title 1", "sport title 0", "news title 2", "news title 1", "news title 0"]
 const STATE = /^GET \/api\/state$/

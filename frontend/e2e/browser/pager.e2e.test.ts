@@ -1,11 +1,11 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest"
-import puppeteer, { type Browser, type Page } from "puppeteer"
+import type { Browser, Page } from "puppeteer"
 
 import { startDrr, type DrrServe } from "../drr-serve"
 import { feedServer, type FeedServer } from "../harness"
 import { nItems, rssFeed, wavBytes } from "../fixtures"
-import { clickRow, waitList, waitReader, waitTitle } from "./helpers"
-import { api, drain } from "./kit"
+import { AUTOPLAY, clickRow, launchBrowser, waitList, waitReader, waitTitle } from "./helpers"
+import { api, drain, sleep } from "./kit"
 
 // Reader swipe pager (spec 2026-07-27-reader-pager-carousel-design.md) driven
 // with REAL Chrome touch input. The unit layers prove the geometry
@@ -39,19 +39,6 @@ let baseUrl = ""
 // build a ghost duplicate of a node currently living in .srr-player-media.
 const PODCAST = "pager title 1"
 const NEIGHBOR = "pager title 2"
-
-// This suite launches its OWN Chromium rather than helpers.launchBrowser:
-// headless Chrome refuses play() without a user gesture, and the media guard has
-// to start real playback. The flag rides beside the shared launcher's two
-// (player.e2e.test.ts's recipe and its argument) instead of going INTO the shared
-// launcher, which would hand every other suite an autoplay policy it does not
-// model. It cannot disturb the gesture cases above it either: it only permits a
-// play() something asked for, and nothing in this fixture carries `autoplay`.
-const launchAudioBrowser = () =>
-   puppeteer.launch({
-      headless: true,
-      args: ["--no-sandbox", "--disable-dev-shm-usage", "--autoplay-policy=no-user-gesture-required"],
-   })
 
 // What the drag looked like at full extension, sampled after the last move and
 // BEFORE the lift. This is what separates the three engage outcomes from each
@@ -117,7 +104,7 @@ async function holdDrag(p: Page, dx: number, opts: { from?: string; slow?: boole
    )
    const touch = await p.touchscreen.touchStart(at.x, at.y)
    for (const s of [0.2, 0.5, 0.8, 1]) {
-      if (opts.slow) await new Promise((r) => setTimeout(r, 150))
+      if (opts.slow) await sleep(150)
       await touch.move(at.x + dx * s, at.y)
    }
    return touch
@@ -203,7 +190,10 @@ describe("browser: reader swipe pager", () => {
       baseUrl = d.baseUrl
       await d.drr("feed", "add", "-t", "Pager", "-u", `${feeds.url}/pager.xml`)
       await d.drr("fetch")
-      browser = await launchAudioBrowser()
+      // The media guard starts real playback, so this suite's browser takes
+      // AUTOPLAY. It cannot disturb the gesture cases either: it only permits a
+      // play() something asked for, and nothing in this fixture carries `autoplay`.
+      browser = await launchBrowser([AUTOPLAY])
    })
 
    // Reading marks articles read on the server, which every case shares.
@@ -277,7 +267,7 @@ describe("browser: reader swipe pager", () => {
          expect(dead.tx).toBeLessThan(0) // toward the wall, and…
          expect(dead.tx).toBeGreaterThanOrEqual(-64) // …damped (pager.ts RESIST_MAX)
          expect(dead.page).toBe(false) // nothing to preview at a dead edge
-         await new Promise((r) => setTimeout(r, 400)) // let any wrong commit land
+         await sleep(400) // let any wrong commit land
          expect(await $hash(p)).toBe(startHash)
          expect(await $title(p)).toBe(startTitle)
 
@@ -303,7 +293,7 @@ describe("browser: reader swipe pager", () => {
          // velocity, and a fast 80px drag commits on that alone.
          const short = await dragReader(p, 80, { slow: true })
          expect(short.tx).toBeCloseTo(80, 0) // it tracked — it just wasn't enough
-         await new Promise((r) => setTimeout(r, 400))
+         await sleep(400)
          expect(await $hash(p)).toBe(prevHash)
          await waitSettled(p)
 
@@ -315,7 +305,7 @@ describe("browser: reader swipe pager", () => {
          const vetoed = await dragReader(p, -300, { from: ".srr-content pre" })
          expect(vetoed.tx).toBe(0)
          expect(vetoed.page).toBe(false)
-         await new Promise((r) => setTimeout(r, 400))
+         await sleep(400)
          expect(await $hash(p)).toBe(prevHash)
       } finally {
          await close()

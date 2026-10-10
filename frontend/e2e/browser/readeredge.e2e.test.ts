@@ -16,8 +16,8 @@ import { launchBrowser, waitReader, waitTitle } from "./helpers"
 import { $pill, api, openPage, settled, waitPill } from "./kit"
 
 // Disjoint ranges → ids 0,1 = news (feed 0) · 2,3 = sport (feed 1, newest).
-const news = nItems(2, "news", 0, 0)
-const sport = nItems(2, "sport", 0, 10)
+const news = nItems(2, "news", 0)
+const sport = nItems(2, "sport", 10)
 
 // The bell class is transient (240ms): record it with an observer armed
 // BEFORE the keypress instead of racing a poll against it.

@@ -19,8 +19,8 @@ import { clickRow, launchBrowser, waitList, waitReader, waitTitle } from "./help
 import { api, drain, openPage, settled } from "./kit"
 
 // ids 0-5 = alpha (feed 0), 6-9 = beta (feed 1).
-const alpha = nItems(6, "alpha", 0, 0)
-const beta = nItems(4, "beta", 0, 10)
+const alpha = nItems(6, "alpha", 0)
+const beta = nItems(4, "beta", 10)
 
 describe("browser: reading and resume landings", () => {
    let d: DrrServe

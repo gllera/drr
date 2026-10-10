@@ -5,6 +5,7 @@ import { startDrr, type DrrServe } from "../drr-serve"
 import { feedServer, type FeedServer } from "../harness"
 import { nItems, rssFeed } from "../fixtures"
 import { launchBrowser, waitList } from "./helpers"
+import { sleep } from "./kit"
 
 // The desktop pane's width and visibility, driven through the real SPA in real
 // Chrome. Two layers, in this order:
@@ -21,8 +22,8 @@ import { launchBrowser, waitList } from "./helpers"
 // The per-file proxy's origin (drr-serve.ts, D38), assigned in beforeAll.
 let baseUrl = ""
 
-const news = nItems(15, "news", 0, 0)
-const sport = nItems(15, "sport", 0, 20)
+const news = nItems(15, "news", 0)
+const sport = nItems(15, "sport", 20)
 
 // The px width the page actually reserves for the pane. NaN when the property
 // resolves to nothing at all, which is a louder failure than a wrong number.
@@ -170,7 +171,7 @@ describe("browser: split pane width + visibility", () => {
       // (split.e2e.test.ts's own idiom) and then for the pane to have actually
       // stopped moving, so the only thing that can touch scrollTop afterwards
       // is the class toggle under test.
-      await new Promise((r) => setTimeout(r, 1300))
+      await sleep(1300)
       await page.waitForFunction(
          () => {
             const w = window as unknown as { __paneY?: number; __paneStill?: number }
