@@ -398,8 +398,7 @@ func runOnDemandCycle(ctx context.Context, only []int, onFeed func(feedProgress)
 func runFeedFetch(ch *Feed, fetch func()) {
 	defer func() {
 		if r := recover(); r != nil {
-			ch.FetchError = fmt.Sprintf("panic: %v", r)
-			ch.FailStreak++
+			ch.fail(fmt.Sprintf("panic: %v", r))
 			slog.Error("feed fetch panicked; recovered", "feed", ch, "panic", r, "stack", string(debug.Stack()))
 		}
 	}()
@@ -934,34 +933,36 @@ func (o *FetchCmd) fanOut(ctx context.Context, client *http.Client, now int64, s
 	// up front so runFetch's deferred finish covers the error returns.
 	res.progress = startFetchProgress(len(snap.feeds), assets)
 
-	g, gctx := errgroup.WithContext(ctx)
-	g.SetLimit(globals.Workers)
-
 	// Politeness: at most perHostConns feeds of one hostname in flight,
-	// whatever --workers allows overall.
+	// whatever --workers allows overall. A feed takes its host slot BEFORE a
+	// worker slot, so a run of same-host feeds (an OPML batch, consecutive ids)
+	// waits on its host without holding workers the other hosts could use.
 	gate := &hostGate{}
+	workers := make(chan struct{}, globals.Workers)
 
+	var wg sync.WaitGroup
 	for _, ch := range snap.feeds {
-		if ctx.Err() != nil {
-			break
-		}
-		g.Go(func() error {
+		wg.Go(func() {
 			release := gate.acquire(ch.URL)
 			defer release()
+			workers <- struct{}{}
+			defer func() { <-workers }()
+			if ctx.Err() != nil {
+				return // cancelled before this feed started: it is not fetched
+			}
 
 			buf := pools.buf.Get().(*[]byte)
 			defer pools.buf.Put(buf)
 			processor := pools.proc.Get().(*mod.Module)
 			defer pools.proc.Put(processor)
-			runFeedFetch(ch, func() { ch.Fetch(gctx, run, *buf, processor) })
+			runFeedFetch(ch, func() { ch.Fetch(ctx, run, *buf, processor) })
 			res.progress.feedDone(ch.FetchError != "", len(ch.newItems))
 			if onFeed != nil {
 				onFeed(feedProgress{ID: ch.id, Title: ch.Title, Error: ch.FetchError, New: len(ch.newItems)})
 			}
-			return nil
 		})
 	}
-	_ = g.Wait() // workers never return an error — per-feed failures ride ch.FetchError
+	wg.Wait() // per-feed failures ride ch.FetchError
 	// Feed fan-out done; the rest of the cycle encodes members and writes.
 	res.progress.setSaving()
 

@@ -97,20 +97,20 @@ func effectiveRecipe(recipes map[string]Recipe, recipeName string, override Reci
 
 type Feed struct {
 	id    int
-	Title string `json:"title"`
-	URL   string `json:"url"`
+	Title string
+	URL   string
 	// ETag / LastModified are the HTTP conditional-fetch validators:
-	// backend-only fetch state the reader ignores (json:"-"), persisted by the
-	// engine with the feed's other fetch state. A lagging validator only costs
-	// a redundant full fetch (dedup then suppresses).
-	ETag         string `json:"-"`
-	LastModified string `json:"-"`
+	// backend-only fetch state, persisted by the engine with the feed's other
+	// fetch state. A lagging validator only costs a redundant full fetch (dedup
+	// then suppresses).
+	ETag         string
+	LastModified string
 	// Watermark is the max published unix-second ever seen across fetches.
-	Watermark int64 `json:"wm,omitempty"`
+	Watermark int64
 	// BoundaryGUIDs is the dedup window: the GUIDs from the most recent
-	// non-empty fetch whose pub >= Watermark or == 0 (dateless). Backend-only
-	// and reader-ignored (json:"-"), like ETag/LastModified: the engine keeps it
-	// in the feeds row's bg column with the feed's other fetch state.
+	// non-empty fetch whose pub >= Watermark or == 0 (dateless). Backend-only,
+	// like ETag/LastModified: the engine keeps it in the feeds row's bg column
+	// with the feed's other fetch state.
 	//
 	// NOT subsumed by the seen pool (FMT3, verified
 	// 2026-07-26 — do not delete it as "redundant"). The two have different
@@ -127,82 +127,82 @@ type Feed struct {
 	// either gap means re-ingesting the whole window. Pinned by
 	// TestFetchDatelessWindowDedupedByBgAfterPoolHorizon and
 	// TestFetchDisabledPoolDedupsDatelessWindowViaBgOnly.
-	BoundaryGUIDs []uint32 `json:"-"`
-	FetchError    string   `json:"ferr,omitempty"`
+	BoundaryGUIDs []uint32
+	FetchError    string
 	// LastOK is the unix-second of the last successful fetch (including 304
 	// Not-Modified). Zero when the feed has never been fetched successfully.
-	LastOK int64 `json:"last_ok,omitempty"`
+	LastOK int64
 	// FailStreak is the number of consecutive fetch failures. Reset to 0 on any
 	// success (including 304 Not-Modified). Incremented on each failure.
-	FailStreak int `json:"fail_streak,omitempty"`
+	FailStreak int
 	// LastNew is the unix-second of the last fetch that ingested ≥1 new article.
 	// Not updated on 304 or on a 200 with zero new items.
-	LastNew int64  `json:"last_new,omitempty"`
-	Tag     string `json:"tag,omitempty"`
+	LastNew int64
+	Tag     string
 	// Recipe is the name of the {ingest, pipe} recipe this feed uses. Empty
 	// resolves to the "default" recipe (recipeFor). A dangling name is tolerated
 	// at read time (⇒ default) but the CLI refuses to create one.
-	Recipe string `json:"recipe,omitempty"`
+	Recipe string
 	// Ingest is the feed-level ingest override: built-in ("#feed") or shell
 	// command. Set it wins over the recipe's ingest (and the default's); empty
 	// inherits the recipe (ingest.Select).
-	Ingest string `json:"ingest,omitempty"`
+	Ingest string
 	// Pipe is the feed-level pipeline override. Empty inherits the feed's
 	// effective recipe pipe; non-empty replaces it, with "#default" expanding
 	// inline to that recipe pipe (resolvePipe, chained per level). Same
 	// pre-recipes key-revival note as Ingest.
-	Pipe []string `json:"pipe,omitempty"`
+	Pipe []string
 	// Secrets is the feed-level secret-scope grant override: the drr.yaml
 	// secret scopes whose vars reach this feed's external ingest/pipe commands.
 	// Set it wins over the recipe's grant; empty inherits it (resolveSecrets).
 	// Backend-only, like recipe/ingest/pipe.
-	Secrets []string `json:"secrets,omitempty"`
+	Secrets []string
 	// NoTitle marks a feed whose article titles duplicate the content lead
 	// (microblog sources like Telegram, where the title is the first line of the
 	// body). The reader hides the heading for these; the home list still uses the
 	// title as its row label. Set out-of-band via `feed apply`/`edit` — the
 	// external-ingest protocol emits articles, not feed config.
-	NoTitle bool `json:"nt,omitempty"`
+	NoTitle bool
 	// ExpireDays is the per-feed retention window in days: each fetch cycle
 	// expires this feed's articles fetched more than ExpireDays·24h ago (spec
 	// §3.5). 0 = keep forever (the default).
-	ExpireDays int `json:"exp,omitempty"`
+	ExpireDays int
 	// DedupDays is the per-feed seen-pool horizon in days: how long the pool
 	// remembers this feed's item GUIDs (and folded titles, when DedupTitle) after
 	// they leave the feed window, suppressing re-promotion duplicates. 0 inherits
 	// the store default (DBCore.DedupDays, else defaultDedupDays); >0 overrides
 	// it; -1 disables the pool for this feed (exact bg-only dedup). Resolved by
 	// (*Feed).dedupDays. Backend-only, like recipe/ingest/pipe.
-	DedupDays int `json:"dd,omitempty"`
+	DedupDays int
 	// DedupTitle opts this feed into the title dedup axis: the pool also
 	// remembers each item's folded-title hash, catching a re-promotion that mints
 	// a fresh GUID for the same headline. Off by default (titles are far less
 	// unique than GUIDs) and gated by !NoTitle. Backend-only.
-	DedupTitle bool `json:"dt,omitempty"`
+	DedupTitle bool
 	// CreatedAt is the unix second the feed was inserted (D48; 0 = unknown,
 	// the importer's value). Engine-owned and read-only, like the counters
 	// below; exposed nowhere in step 2.
-	CreatedAt int64 `json:"-"`
+	CreatedAt int64
 	// Total is the feed's stored article count, Unread how many of them are
 	// unread, Saved how many are in ★ Saved — engine-owned, loaded with the
 	// feed and never written back from here (spec §3.4 rule (c)).
-	Total  int `json:"-"`
-	Unread int `json:"-"`
-	Saved  int `json:"-"`
+	Total  int
+	Unread int
+	Saved  int
 	// ContentBytes is the uncompressed size of the feed's stored articles and
 	// AssetBytes the size of the self-hosted assets/ files it is charged for
 	// (spec §3.4 cb/ab). Engine-owned: loaded with the feed for display, and
 	// charged by the write phase that commits the referencing articles — never
 	// by the fan-out, so bytes uploaded for a discarded record charge nobody.
-	ContentBytes int64 `json:"cb,omitempty"`
-	AssetBytes   int64 `json:"ab,omitempty"`
+	ContentBytes int64
+	AssetBytes   int64
 	newItems     []*Item
 	// seenStamps is the per-run scratch of pool stamps this feed collected in its
 	// first pass — the GUID hash of every current-window item, plus each item's
 	// folded-title hash when the title axis is on. Assigned only at fetchURL's
 	// successful tail (past the stale/empty guards) and stamped into the pool
-	// by the write phase (StampSeen). Lowercase, like newItems: scratch, never
-	// serialized.
+	// by the write phase (StampSeen). Lowercase, like newItems: per-run
+	// scratch.
 	seenStamps []uint32
 	// ownKeys is the per-run scratch of the assets/ keys this feed's own upload
 	// step produced (uploaded, or claimed through the run memo or an existing
@@ -320,8 +320,7 @@ func (c *Feed) Fetch(ctx context.Context, run *fetchRun, buf []byte, processor *
 	if err := processor.Validate(ctx, pipe); err != nil {
 		err = fmt.Errorf("invalid pipeline %v: %w", pipe, err)
 		slog.Error("feed pipeline invalid; skipping fetch", "feed", c, "err", err)
-		c.FetchError = err.Error()
-		c.FailStreak++
+		c.fail(err.Error())
 		return
 	}
 	items, err := c.fetchURL(ctx, run, buf, processor, pipe, eff.Ingest)
@@ -335,8 +334,7 @@ func (c *Feed) Fetch(ctx context.Context, run *fetchRun, buf []byte, processor *
 			slog.Debug("feed fetch cancelled by shutdown", "feed", c, "url", c.URL)
 			return
 		}
-		c.FetchError = err.Error()
-		c.FailStreak++
+		c.fail(err.Error())
 		slog.Error("feed fetch failed", "feed", c, "url", c.URL, "err", err)
 		return
 	}
@@ -344,6 +342,13 @@ func (c *Feed) Fetch(ctx context.Context, run *fetchRun, buf []byte, processor *
 	c.LastOK = run.fetchedAt
 	c.FailStreak = 0
 	c.newItems = append(c.newItems, items...)
+}
+
+// fail records one failed fetch: its message, and one more in the streak the
+// backoff and the health grade read.
+func (c *Feed) fail(msg string) {
+	c.FetchError = msg
+	c.FailStreak++
 }
 
 // fetchURL routes the feed's single URL through the selected FetchFunc so
@@ -466,13 +471,6 @@ func (c *Feed) fetchURL(ctx context.Context, run *fetchRun, buf []byte, processo
 	}
 	candidates := make([]candidate, 0, len(result.Items))
 	for _, i := range result.Items {
-		// An external ingest strategy returns items as a JSON array; a null
-		// element decodes to a nil *mod.RawItem. Skip it before any field access
-		// — otherwise i.GUID below panics, and (with no recover in the worker)
-		// crashes the whole fetch process, taking every feed down with it.
-		if i == nil {
-			continue
-		}
 		// Skip subsequent occurrences of the same GUID first so a within-fetch
 		// duplicate cannot pollute boundary or maxPub with a stale pub.
 		if _, dup := boundary[i.GUID]; dup {
@@ -524,18 +522,6 @@ func (c *Feed) fetchURL(ctx context.Context, run *fetchRun, buf []byte, processo
 			continue
 		}
 		candidates = append(candidates, candidate{i, pubUnix})
-	}
-
-	// An all-nil (or otherwise emptied-after-nil-skip) response carried no usable
-	// item — e.g. an external strategy emitting {"items":[null]}. len(result.Items)
-	// was non-zero so the early empty-guard above didn't fire, but nothing
-	// survived: treat it like a 200-with-zero-items, advancing the HTTP validators
-	// while preserving Watermark/BoundaryGUIDs, so this transient malformed fetch
-	// doesn't wipe bg and re-ingest the remembered window as duplicates next time.
-	if len(boundary) == 0 {
-		c.ETag = result.ETag
-		c.LastModified = result.LastModified
-		return nil, nil
 	}
 
 	// Stale-response guard: a 200 whose newest dated item sits strictly below

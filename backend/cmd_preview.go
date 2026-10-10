@@ -162,9 +162,6 @@ func renderPreview(ctx context.Context, recipes map[string]Recipe, recipeName st
 
 	articles := make([]*Item, 0, len(result.Items))
 	for _, i := range result.Items {
-		if i == nil {
-			continue
-		}
 		if err := processItem(ctx, processor, pipe, i, result.Lang); err != nil {
 			return nil, err
 		}

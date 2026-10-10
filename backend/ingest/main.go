@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -232,9 +233,19 @@ func Select(names ...string) string {
 // is a hard error (fails just this feed's fetch). The author-facing spec and a
 // reference implementation live in README.md (Ingest Strategies).
 //
+// A null element of items (an external fetcher's `{"items":[null]}` decodes to
+// a nil *mod.RawItem) is dropped here, once, so no consumer of Result.Items
+// meets one: an all-null response is an empty one.
+//
 // Concurrent-safe: the registry is written only at init, the built-ins are
 // stateless, and the shell path spawns a subprocess per call.
 func Fetch(ctx context.Context, args string, client *http.Client, buf []byte, req Request) (Result, error) {
+	res, err := fetch(ctx, args, client, buf, req)
+	res.Items = slices.DeleteFunc(res.Items, func(i *mod.RawItem) bool { return i == nil })
+	return res, err
+}
+
+func fetch(ctx context.Context, args string, client *http.Client, buf []byte, req Request) (Result, error) {
 	if fn, ok := registry[args]; ok {
 		return fn(ctx, client, buf, req)
 	}

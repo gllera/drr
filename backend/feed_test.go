@@ -107,9 +107,9 @@ func TestFeedFetchCancelledByShutdownDoesNotRecordError(t *testing.T) {
 
 // TestFetchAllNilItemsPreservesDedupState guards that an external ingest
 // returning only null items ({"items":[null,null]}) preserves Watermark/
-// BoundaryGUIDs. len(result.Items) != 0 so the plain empty-response guard
-// doesn't cover it, yet no usable item survives the nil-skip — wiping bg would
-// re-ingest the whole remembered window as duplicates on the next real fetch.
+// BoundaryGUIDs: ingest.Fetch drops the nulls, so the empty-response guard
+// covers it — wiping bg would re-ingest the whole remembered window as
+// duplicates on the next real fetch.
 func TestFetchAllNilItemsPreservesDedupState(t *testing.T) {
 	ingest.Register("test-allnil", func(_ context.Context, _ *http.Client, _ []byte, _ ingest.Request) (ingest.Result, error) {
 		return ingest.Result{Items: []*mod.RawItem{nil, nil}}, nil
