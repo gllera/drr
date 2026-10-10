@@ -192,19 +192,6 @@ func tsType(t reflect.Type, wireNames map[reflect.Type]string) (ts string, nilab
 	case reflect.Slice:
 		ts, _, err = tsType(t.Elem(), wireNames)
 		return ts + "[]", true, err
-	case reflect.Array:
-		// A fixed-size Go array serializes as a JSON array. The manifest's
-		// run-length encoding uses [2]int pairs, and TS's tuple type says
-		// exactly that.
-		ts, _, err = tsType(t.Elem(), wireNames)
-		if err != nil {
-			return "", false, err
-		}
-		parts := make([]string, t.Len())
-		for i := range parts {
-			parts[i] = ts
-		}
-		return "[" + strings.Join(parts, ", ") + "]", false, nil
 	case reflect.Map:
 		var key string
 		switch t.Key().Kind() {

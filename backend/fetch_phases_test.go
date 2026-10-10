@@ -2,7 +2,9 @@ package main
 
 import (
 	"bytes"
+	"compress/gzip"
 	"context"
+	"io"
 	"maps"
 	"net/http"
 	"net/http/httptest"
@@ -415,4 +417,14 @@ func TestApplyFetchedGatesOnOwnKeys(t *testing.T) {
 	if got[a.id].LastOK != 0 || got[b.id].LastOK != 9 {
 		t.Fatalf("last_ok = A %d, B %d; want A untouched (discarded) and B applied", got[a.id].LastOK, got[b.id].LastOK)
 	}
+}
+
+// gunzip decompresses a gzip stream into a single byte slice.
+func gunzip(r io.Reader) ([]byte, error) {
+	gz, err := gzip.NewReader(r)
+	if err != nil {
+		return nil, err
+	}
+	defer gz.Close()
+	return io.ReadAll(gz)
 }

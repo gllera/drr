@@ -202,8 +202,7 @@ func applyConfigDoc(ctx context.Context, db *DB, doc *configDoc) error {
 	// Recipes must validate before the feeds that reference them, and a feed
 	// may name a recipe this document introduces — so stage the merged map and
 	// validate feeds against THAT, not against the store's current recipes.
-	recipes := map[string]Recipe{}
-	maps.Copy(recipes, db.core.Recipes)
+	recipes := maps.Clone(db.core.Recipes)
 	for name, r := range doc.Recipes {
 		norm, err := normalizeRecipe(name, r)
 		if err != nil {

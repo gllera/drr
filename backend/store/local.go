@@ -2,8 +2,10 @@ package store
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -37,7 +39,7 @@ func (d *Local) localPath(op, key string) string {
 func (d *Local) Get(_ context.Context, key string) (io.ReadCloser, error) {
 	file := d.localPath("read", key)
 	f, err := os.Open(file)
-	if isNotExist(err) {
+	if errors.Is(err, fs.ErrNotExist) {
 		return nil, errMissing("opening file", file)
 	}
 	if err != nil {
@@ -138,7 +140,7 @@ func sweepTempLeftovers(dir, ownTemp string) {
 func (d *Local) Stat(_ context.Context, key string) (int64, error) {
 	file := d.localPath("stat", key)
 	fi, err := os.Stat(file)
-	if isNotExist(err) {
+	if errors.Is(err, fs.ErrNotExist) {
 		return 0, errMissing("stat file", file)
 	}
 	if err != nil {

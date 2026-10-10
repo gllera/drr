@@ -350,11 +350,12 @@ func (o *UpdCmd) Run() error {
 }
 
 // claimURL points ch at url after the one D4 check every user write path
-// shares (saveFeed, applyViews, commitImportedFeeds, applyConfigDoc): a URL
-// another feed holds now, or held when this write scope loaded (D53), is
-// refused with a validation error naming that feed — 400 from the API, exit 1
-// from the CLI, never os.ErrExist's 409. ch is a stored feed (its own URL is
-// never "another feed's") or a new one not yet added, which owns no id.
+// shares (upsertView, for saveFeed and applyViews; commitImportedFeeds;
+// applyConfigDoc): a URL another feed holds now, or held when this write scope
+// loaded (D53), is refused with a validation error naming that feed — 400 from
+// the API, exit 1 from the CLI, never os.ErrExist's 409. ch is a stored feed
+// (its own URL is never "another feed's") or a new one not yet added, which
+// owns no id.
 func claimURL(db *DB, ch *Feed, url string) error {
 	self := -1
 	if live, ok := db.Feeds()[ch.id]; ok && live == ch {
@@ -480,13 +481,6 @@ type ApplyCmd struct {
 // stdin-or-file convention the `--file` commands share is spelled — including
 // the scope-sensitive Close, which is the part a fourth copy gets subtly wrong.
 func readInput(seam io.Reader, path string) ([]byte, error) {
-	return readInputCapped(seam, path, 0)
-}
-
-// readInputCapped is readInput refusing more than maxBytes of input (0 = no
-// cap): it reads one byte past the cap, so an over-cap input is an error
-// rather than a silent truncation.
-func readInputCapped(seam io.Reader, path string, maxBytes int64) ([]byte, error) {
 	src := seam
 	if src == nil {
 		if path == "" || path == "-" {
@@ -500,15 +494,9 @@ func readInputCapped(seam io.Reader, path string, maxBytes int64) ([]byte, error
 			src = f
 		}
 	}
-	if maxBytes > 0 {
-		src = io.LimitReader(src, maxBytes+1)
-	}
 	data, err := io.ReadAll(src)
 	if err != nil {
 		return nil, fmt.Errorf("read input: %w", err)
-	}
-	if maxBytes > 0 && int64(len(data)) > maxBytes {
-		return nil, fmt.Errorf("payload exceeds %d bytes", maxBytes)
 	}
 	return data, nil
 }
@@ -564,24 +552,34 @@ func applyViews(ctx context.Context, db *DB, views []*feedView) error {
 	}
 
 	for _, op := range ops {
-		target := op.ch
-		if target == nil {
-			target = &Feed{}
-		}
-		if err := claimURL(db, target, op.view.URL); err != nil {
+		if _, err := upsertView(db, op.ch, op.view); err != nil {
 			return fmt.Errorf("feed %q: %w", op.view.Title, err)
-		}
-		writeFeedView(target, op.view)
-		if err := normalizeFeed(target, db.core.Recipes); err != nil {
-			return fmt.Errorf("feed %q: %w", op.view.Title, err)
-		}
-		if op.ch == nil {
-			if err := db.AddFeed(target); err != nil {
-				return err
-			}
 		}
 	}
 	return db.Commit(ctx)
+}
+
+// upsertView writes v onto the stored feed ch, or onto a new feed when ch is
+// nil, inside db's write scope: claimURL, the writable fields, normalizeFeed,
+// and AddFeed for a new one. The caller commits.
+func upsertView(db *DB, ch *Feed, v *feedView) (*Feed, error) {
+	isNew := ch == nil
+	if isNew {
+		ch = &Feed{}
+	}
+	if err := claimURL(db, ch, v.URL); err != nil {
+		return nil, err
+	}
+	writeFeedView(ch, v)
+	if err := normalizeFeed(ch, db.core.Recipes); err != nil {
+		return nil, err
+	}
+	if isNew {
+		if err := db.AddFeed(ch); err != nil {
+			return nil, err
+		}
+	}
+	return ch, nil
 }
 
 // writeFeedView applies a feedView onto ch. The URL goes through

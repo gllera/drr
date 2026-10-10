@@ -320,7 +320,7 @@ func (a *assetFetcher) UploadCacheRef(ctx context.Context, cacheDir, localname s
 	if err != nil {
 		return "", fmt.Errorf("resolve asset %q: %w", localname, err)
 	}
-	if rel, err := filepath.Rel(root, real); err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+	if rel, err := filepath.Rel(root, real); err != nil || !filepath.IsLocal(rel) {
 		return "", fmt.Errorf("asset %q escapes cache dir: %w", localname, errNotAsset)
 	}
 
@@ -624,12 +624,9 @@ func (a *assetFetcher) runProcess(ctx context.Context, full, localname string) (
 			slog.Warn("asset-process command produced no output; uploading original", "asset", localname, "cmd", a.proc[0])
 			return assetPayload{}, assetMeta{}, false
 		}
-		// Same fail-soft size guard as the {output} path (checkProcOutput): the
-		// process output is generated here and isn't download-bounded, so an
-		// over-cap result uploads the original instead. (RunCommandTimeout already
-		// bounds stdout at 64 MiB for OOM safety; this enforces --max-asset-size.)
-		if a.maxBytes > 0 && int64(len(out)) > a.maxBytes {
-			slog.Warn("asset-process output exceeds cap; uploading original", "asset", localname, "size", len(out), "cap", a.maxBytes)
+		// RunCommandTimeout already bounds stdout at 64 MiB for OOM safety; this
+		// enforces --max-asset-size, as the {output} path does.
+		if a.overCap(int64(len(out)), localname) {
 			return assetPayload{}, assetMeta{}, false
 		}
 		return assetPayload{data: out}, assetMeta{}, true
@@ -667,8 +664,7 @@ func (a *assetFetcher) checkProcOutput(outPath, localname string) bool {
 		slog.Warn("asset-process: stat output failed; uploading original", "asset", localname, "err", err)
 		return false
 	}
-	if a.maxBytes > 0 && fi.Size() > a.maxBytes {
-		slog.Warn("asset-process output exceeds cap; uploading original", "asset", localname, "size", fi.Size(), "cap", a.maxBytes)
+	if a.overCap(fi.Size(), localname) {
 		return false
 	}
 	if fi.Size() == 0 {
@@ -676,6 +672,17 @@ func (a *assetFetcher) checkProcOutput(outPath, localname string) bool {
 		return false
 	}
 	return true
+}
+
+// overCap is the fail-soft size guard on an asset-process output: the output is
+// generated here and isn't download-bounded, so one over --max-asset-size is
+// logged and the caller uploads the original instead.
+func (a *assetFetcher) overCap(size int64, localname string) bool {
+	if a.maxBytes > 0 && size > a.maxBytes {
+		slog.Warn("asset-process output exceeds cap; uploading original", "asset", localname, "size", size, "cap", a.maxBytes)
+		return true
+	}
+	return false
 }
 
 // runPeek runs the configured asset-peek command on the cache file to identify

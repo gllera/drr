@@ -46,13 +46,6 @@ func errMissing(op, key string) error {
 	return fmt.Errorf("%s %s: %w", op, key, fs.ErrNotExist)
 }
 
-// isNotExist reports whether an error from the os package means "no such
-// file": errors.Is catches a wrapped sentinel, os.IsNotExist a bare
-// *PathError or syscall.ENOENT.
-func isNotExist(err error) bool {
-	return errors.Is(err, fs.ErrNotExist) || os.IsNotExist(err)
-}
-
 // tmpWriteCounter makes atomic-write temp names unique across concurrent
 // writers of the SAME key. The asset uploader writes one content-hash key from
 // several fetch workers at once; a fixed "<file>.tmp" would have them share,

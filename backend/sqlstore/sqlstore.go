@@ -148,7 +148,10 @@ func (d *DB) open(ctx context.Context, mode Mode) error {
 	if err != nil {
 		return err
 	}
+	// Keep every open connection idle between bursts: database/sql's default
+	// of 2 would close and reopen (pragmas, schema parse) the rest each time.
 	read.SetMaxOpenConns(runtime.GOMAXPROCS(0))
+	read.SetMaxIdleConns(runtime.GOMAXPROCS(0))
 	d.read = read
 	return nil
 }

@@ -2,6 +2,8 @@ package perfdb
 
 import (
 	"context"
+	"maps"
+	"slices"
 	"sort"
 
 	"drr/engine"
@@ -63,7 +65,7 @@ func DeriveShapes(ctx context.Context, st *engine.Store) (Shapes, error) {
 		}
 	}
 	small := -1
-	for _, tag := range sortedKeys(tags) {
+	for _, tag := range slices.Sorted(maps.Keys(tags)) {
 		if n := tags[tag]; n > 0 && (small < 0 || n < small) {
 			small, sh.SmallTag = n, tag
 		}
@@ -77,13 +79,4 @@ func DeriveShapes(ctx context.Context, st *engine.Store) (Shapes, error) {
 		sh.SparseRule = rules[n-1].Name
 	}
 	return sh, nil
-}
-
-func sortedKeys(m map[string]int) []string {
-	out := make([]string, 0, len(m))
-	for k := range m {
-		out = append(out, k)
-	}
-	sort.Strings(out)
-	return out
 }

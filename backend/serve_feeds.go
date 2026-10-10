@@ -53,30 +53,19 @@ func saveFeed(ctx context.Context, db *DB, v *feedView, requireTitle bool) (*Fee
 	if !validFeedURL(v.URL) {
 		return nil, fmt.Errorf("invalid url %q", v.URL)
 	}
-	isCreate := v.ID == nil
 	var ch *Feed
-	if isCreate {
-		ch = &Feed{}
-	} else {
+	if v.ID != nil {
 		existing, err := db.FeedByID(*v.ID)
 		if err != nil {
 			return nil, err
 		}
 		ch = existing
 	}
-	if err := claimURL(db, ch, v.URL); err != nil {
-		return nil, err
-	}
 	// v.URL was resolved by phase 1 (outside any write scope); the
 	// field-writer just folds it in. No network probe on this path.
-	writeFeedView(ch, v)
-	if err := normalizeFeed(ch, db.core.Recipes); err != nil {
+	ch, err := upsertView(db, ch, v)
+	if err != nil {
 		return nil, err
-	}
-	if isCreate {
-		if err := db.AddFeed(ch); err != nil {
-			return nil, err
-		}
 	}
 	return ch, db.Commit(ctx)
 }

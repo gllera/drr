@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"os"
 	"path/filepath"
 	"strings"
@@ -11,10 +10,7 @@ import (
 func TestStoreMigrateCreatesDatabase(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "data")
 	testGlobals(t, Globals{Store: dir})
-	var buf bytes.Buffer
-	old := stdout
-	stdout = &buf
-	t.Cleanup(func() { stdout = old })
+	buf := captureCmdStdout(t)
 
 	if err := (&StoreMigrateCmd{}).Run(); err != nil {
 		t.Fatal(err)

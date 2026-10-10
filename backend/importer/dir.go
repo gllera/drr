@@ -94,7 +94,7 @@ func within(a, b string) bool {
 	if err != nil {
 		return false
 	}
-	return rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)))
+	return filepath.IsLocal(rel)
 }
 
 // resolveDirs is design §2.1 steps 1–2: <dir> exists and is a writable

@@ -101,7 +101,6 @@ type built struct {
 	lines, dataLines, deltaLines int
 	segments                     []segment
 	imported                     int
-	perFeed                      map[int]int
 	skippedBelow, skippedRemoved int
 	maxA                         int64
 	// lastID is the highest imported id, −1 for none.
@@ -169,7 +168,7 @@ func walkSource(ctx context.Context, from string, keys []string, chron int64, fn
 // build fills the open, fresh store st from the snapshot (design §4): W1, the
 // walk in batches, W2.
 func build(ctx context.Context, st *engine.Store, from string, s *snapshot, o buildOptions) (*built, error) {
-	b := &built{perFeed: map[int]int{}, since: map[string]int64{}, lastID: -1}
+	b := &built{since: map[string]int64{}, lastID: -1}
 	if err := writeSetup(ctx, st, s, o.now, b); err != nil {
 		return nil, fmt.Errorf("import the feeds, recipes, seen pool and watch rules: %w", err)
 	}
@@ -333,7 +332,6 @@ type builder struct {
 	// missingKeys the missing ones.
 	handled, missingKeys map[string]bool
 	rng                  *rand.Rand
-	offered              int64
 }
 
 // line applies the skip rule to one srr line (spec §6; design §4.2): it is
@@ -366,7 +364,6 @@ func (bd *builder) line(chron int64, raw []byte, ln srrimport.Line) error {
 		slog.Info("drr import srr: walking the srr store", "imported", b.imported, "chron", chron)
 	}
 	b.lastID = chron
-	b.perFeed[ln.FeedID]++
 	b.maxA = max(b.maxA, ln.FetchedAt)
 	for _, r := range bd.s.rules {
 		if _, set := b.since[r.name]; !set && chron >= r.floor {
@@ -384,16 +381,16 @@ func (bd *builder) line(chron int64, raw []byte, ln srrimport.Line) error {
 	return nil
 }
 
-// offer is reservoir sampling (algorithm R) over the imported articles.
+// offer is reservoir sampling (algorithm R) over the imported articles: the
+// one offered is the b.imported-th.
 func (bd *builder) offer(id int64, raw []byte) {
-	bd.offered++
 	k := bd.o.sample
 	switch {
 	case k <= 0:
 	case len(bd.b.sample) < k:
 		bd.b.sample = append(bd.b.sample, sampled{id: id, raw: bytes.Clone(raw)})
 	default:
-		if j := bd.rng.Int64N(bd.offered); j < int64(k) {
+		if j := bd.rng.Int64N(int64(bd.b.imported)); j < int64(k) {
 			bd.b.sample[j] = sampled{id: id, raw: bytes.Clone(raw)}
 		}
 	}
@@ -545,10 +542,10 @@ func (bd *builder) copyAssets(keys []string) error {
 // may be symlinks (assets/ on another disk). The copy is a temp file renamed
 // into place at 0640; syncfs at publish makes it durable.
 func copyAsset(from, dst, key string) (size int64, missing bool, err error) {
-	if !engine.AssetKeyRe.MatchString(key) {
-		return 0, false, fmt.Errorf("asset key %q is outside the asset grammar", key)
+	src, err := engine.AssetPath(from, key)
+	if err != nil {
+		return 0, false, err
 	}
-	src := filepath.Join(from, filepath.FromSlash(key))
 	in, err := os.OpenFile(src, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
@@ -566,7 +563,10 @@ func copyAsset(from, dst, key string) (size int64, missing bool, err error) {
 	if !fi.Mode().IsRegular() {
 		return 0, false, fmt.Errorf("srr asset %s is not a regular file (%s)", key, fi.Mode().Type())
 	}
-	out := filepath.Join(dst, filepath.FromSlash(key))
+	out, err := engine.AssetPath(dst, key)
+	if err != nil {
+		return 0, false, err
+	}
 	dir := filepath.Dir(out)
 	if err := os.MkdirAll(dir, 0o750); err != nil {
 		return 0, false, fmt.Errorf("copy %s: %w", key, err)
