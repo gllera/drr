@@ -31,8 +31,8 @@ func registerReader(mux *http.ServeMux) {
 }
 
 // readerHandler is a reader route past the instance check: st is the store
-// whose instance the request's i named.
-type readerHandler func(w http.ResponseWriter, r *http.Request, st *engine.Store)
+// whose instance the request's i named, q the query reader already parsed.
+type readerHandler func(w http.ResponseWriter, r *http.Request, st *engine.Store, q url.Values)
 
 // reader is spec §4.4's instance check, run before anything is read or
 // written and before a body is decoded (D57: 412 before 415): a malformed
@@ -66,7 +66,7 @@ func reader(h readerHandler) http.Handler {
 			writeErrStatus(w, http.StatusPreconditionFailed, "instance")
 			return
 		}
-		h(w, r, st)
+		h(w, r, st, q)
 	})
 }
 

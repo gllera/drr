@@ -137,7 +137,7 @@ func TestReaderInstanceCheck(t *testing.T) {
 	setupTestDB(t)
 	inst := storeInstance(t)
 	reached := 0
-	h := apiHeaders(reader(func(w http.ResponseWriter, _ *http.Request, st *engine.Store) {
+	h := apiHeaders(reader(func(w http.ResponseWriter, _ *http.Request, st *engine.Store, _ url.Values) {
 		if st.Instance() != inst {
 			t.Errorf("the handler got the store of instance %q, want %q", st.Instance(), inst)
 		}

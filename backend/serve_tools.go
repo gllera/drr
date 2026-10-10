@@ -4,7 +4,9 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
+	"slices"
 	"strings"
 )
 
@@ -108,11 +110,7 @@ func handleExport(w http.ResponseWriter, r *http.Request) {
 			data, e = configDocBytes(ctx, db)
 			return e
 		}
-		feeds := make([]*Feed, 0, len(db.Feeds()))
-		for _, ch := range db.Feeds() {
-			feeds = append(feeds, ch)
-		}
-		data, e = opmlBytes(feeds)
+		data, e = opmlBytes(slices.Collect(maps.Values(db.Feeds())))
 		return e
 	})
 	if err != nil {

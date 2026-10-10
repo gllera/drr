@@ -26,13 +26,7 @@ var searchDeadline = func() *atomic.Int64 {
 
 // getList is GET /api/list (spec §4.1–§4.3): an ordered lane's page, the
 // saved lane or a search, by the lane token. Every answer is no-store (D59).
-func getList(w http.ResponseWriter, r *http.Request, st *engine.Store) {
-	w.Header().Set("Cache-Control", "no-store")
-	q, err := readerQuery(r)
-	if err != nil {
-		writeErrStatus(w, http.StatusBadRequest, err.Error())
-		return
-	}
+func getList(w http.ResponseWriter, r *http.Request, st *engine.Store, q url.Values) {
 	tok, ok, err := param(q, "lane")
 	if err == nil && !ok {
 		err = errors.New("missing lane")

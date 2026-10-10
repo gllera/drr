@@ -62,6 +62,13 @@ func (o *ServeCmd) Run() error {
 	// stream and OPML import bodies are operator-sized.
 	//nolint:gosec // G112: loopback admin server behind hostGuard; see above
 	srv := &http.Server{Addr: o.Addr, Handler: newMux()}
+	// Bind before anything starts or is announced: a taken port fails here,
+	// before the fetch loop, and the banner names the address actually bound
+	// (the kernel's port for :0).
+	ln, err := (&net.ListenConfig{}).Listen(ctx, "tcp", o.Addr)
+	if err != nil {
+		return err
+	}
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
@@ -84,12 +91,12 @@ func (o *ServeCmd) Run() error {
 			defer client.CloseIdleConnections()
 			(&FetchCmd{Interval: o.Interval, feedFilter: o.feedFilter}).fetchLoop(ctx, client) //nolint:errcheck // always nil when Interval > 0
 		})
-		fmt.Printf("drr at http://%s  (reader, admin page and API; store: %s, fetching every %s)\n", o.Addr, globals.Store, o.Interval)
+		fmt.Printf("drr at http://%s  (reader, admin page and API; store: %s, fetching every %s)\n", ln.Addr(), globals.Store, o.Interval)
 	} else {
-		fmt.Printf("drr at http://%s  (reader, admin page and API; store: %s)\n", o.Addr, globals.Store)
+		fmt.Printf("drr at http://%s  (reader, admin page and API; store: %s)\n", ln.Addr(), globals.Store)
 	}
 
-	if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+	if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}
 	<-done
@@ -333,10 +340,13 @@ func decodeJSON(w http.ResponseWriter, r *http.Request, v any) bool {
 	return true
 }
 
-func pathID(r *http.Request) (int, error) {
-	id, err := strconv.Atoi(r.PathValue("id"))
+func pathID(r *http.Request) (int, error) { return parseFeedID(r.PathValue("id")) }
+
+// parseFeedID parses a feed id from a route path or query value.
+func parseFeedID(s string) (int, error) {
+	id, err := strconv.Atoi(s)
 	if err != nil {
-		return 0, fmt.Errorf("invalid feed id %q: %w", r.PathValue("id"), err)
+		return 0, fmt.Errorf("invalid feed id %q: %w", s, err)
 	}
 	return id, nil
 }

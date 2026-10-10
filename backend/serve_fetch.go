@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"net/http"
 	"os"
-	"strconv"
 )
 
 // handleFetch runs one fetch cycle over every feed in parallel and streams
@@ -27,9 +26,9 @@ func handleFetch(w http.ResponseWriter, r *http.Request) {
 	// id surfaces in-band below, like lock contention.
 	var only []int
 	for _, s := range r.URL.Query()["id"] {
-		id, err := strconv.Atoi(s)
+		id, err := parseFeedID(s)
 		if err != nil {
-			writeErr(w, fmt.Errorf("invalid feed id %q: %w", s, err))
+			writeErr(w, err)
 			return
 		}
 		only = append(only, id)

@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 
@@ -18,8 +19,7 @@ import (
 // otherwise; either form private and immutable (D59), with Vary:
 // Accept-Encoding. A reverse proxy's encode leaves a response that already
 // carries Content-Encoding alone, so the member is never compressed twice.
-func getArticle(w http.ResponseWriter, r *http.Request, st *engine.Store) {
-	w.Header().Set("Cache-Control", "no-store")
+func getArticle(w http.ResponseWriter, r *http.Request, st *engine.Store, _ url.Values) {
 	id, err := engine.ParseID(r.PathValue("id"))
 	if err != nil {
 		writeErrStatus(w, http.StatusBadRequest, err.Error())

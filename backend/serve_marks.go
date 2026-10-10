@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 
 	"drr/engine"
 )
@@ -21,8 +22,7 @@ var errNoRow = errors.New("no article has this id")
 // empty, a no-op that still bumps rgen (D52). Unknown ids are ignored and
 // never answer 410 (spec §4.2). The counts cover the feeds and rules of every
 // named id that has a row, flipped or not (D64).
-func postRead(w http.ResponseWriter, r *http.Request, st *engine.Store) {
-	w.Header().Set("Cache-Control", "no-store")
+func postRead(w http.ResponseWriter, r *http.Request, st *engine.Store, _ url.Values) {
 	var req readReq
 	if !decodeJSON(w, r, &req) {
 		return
@@ -43,8 +43,7 @@ func postRead(w http.ResponseWriter, r *http.Request, st *engine.Store) {
 // of an ordered lane with id ≤ upto (spec §4.2; 400 for saved and search). A
 // token naming no feed, tag or rule marks nothing and answers 200. The counts
 // cover every feed and rule (D64).
-func postReadLane(w http.ResponseWriter, r *http.Request, st *engine.Store) {
-	w.Header().Set("Cache-Control", "no-store")
+func postReadLane(w http.ResponseWriter, r *http.Request, st *engine.Store, _ url.Values) {
 	var req laneReadReq
 	if !decodeJSON(w, r, &req) {
 		return
@@ -73,8 +72,7 @@ func postReadLane(w http.ResponseWriter, r *http.Request, st *engine.Store) {
 // with no row is 404 with nothing written (spec §4.1); saving a saved id
 // keeps its place, and unsaving an unsaved or unknown one is a no-op 200
 // (spec §4.2).
-func postSaved(w http.ResponseWriter, r *http.Request, st *engine.Store) {
-	w.Header().Set("Cache-Control", "no-store")
+func postSaved(w http.ResponseWriter, r *http.Request, st *engine.Store, _ url.Values) {
 	var req savedReq
 	if !decodeJSON(w, r, &req) {
 		return
