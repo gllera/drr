@@ -80,7 +80,7 @@ function healthBoard(): HTMLElement {
          total === 1 ? " source" : " sources",
       ),
    )
-   const add = (grade: string, n: number, dot: string, label: string) => {
+   const add = (grade: string, n: number, label: string) => {
       if (!n) return
       const active = feedsState.grade === grade
       board.append(
@@ -91,17 +91,17 @@ function healthBoard(): HTMLElement {
                title: active ? "clear the filter" : "show only " + label + " feeds",
                onclick: () => setGrade(active ? "" : grade),
             },
-            el("i", { class: "dot " + dot }),
+            el("i", { class: "dot " + GRADE_DOT[grade] }),
             el("b", {}, String(n)),
             " " + label,
          ),
       )
    }
-   add("ok", c.ok, "green", "live")
-   add("warn", c.warn, "amber", "warn")
-   add("err", c.err, "red", "fault")
-   add("stale", c.stale, "dim", "stale")
-   add("idle", c.idle, "gray", "idle")
+   add("ok", c.ok, "live")
+   add("warn", c.warn, "warn")
+   add("err", c.err, "fault")
+   add("stale", c.stale, "stale")
+   add("idle", c.idle, "idle")
    board.append(
       el(
          "span",

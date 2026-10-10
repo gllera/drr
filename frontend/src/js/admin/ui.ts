@@ -201,34 +201,6 @@ export function stepsEditor(steps: string[], opts?: StepsOpts): HTMLElement {
    return box
 }
 
-// checkList renders a scrollable checkbox list and returns [element, selected
-// Set]. Selection lives in the Set; the caller reads it at save time.
-export function checkList<T>(items: { value: T; label: string }[], initial: T[]): [HTMLElement, Set<T>] {
-   const sel = new Set<T>(initial)
-   const box = el("div", { class: "picker" })
-   if (!items.length) box.append(el("div", { class: "muted" }, "none available"))
-   for (const it of items) {
-      const cb = el("input", {
-         type: "checkbox",
-         onchange: () => (cb.checked ? sel.add(it.value) : sel.delete(it.value)),
-      })
-      cb.checked = sel.has(it.value)
-      box.append(el("label", { class: "check" }, cb, it.label))
-   }
-   return [box, sel]
-}
-
-// emptyState is the shared directed empty panel — a wire eyebrow over a one-line
-// invitation, matching the reader's empty-state voice.
-export function emptyState(eyebrow: string, msg: string): HTMLElement {
-   return el(
-      "div",
-      { class: "empty" },
-      el("div", { class: "empty-eyebrow" }, eyebrow),
-      el("div", { class: "empty-msg" }, msg),
-   )
-}
-
 // pipeTokens renders a recipe's pipe steps as connected wire tokens (mono chips
 // joined by → arrows); a built-in #mod gets the signal tint. Empty pipe → em dash.
 export function pipeTokens(pipe?: string[]): HTMLElement {

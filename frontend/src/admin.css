@@ -913,22 +913,6 @@ details.adv[open] .adv-chips {
 dialog#feedModal {
    width: min(36em, 92vw);
 }
-.picker {
-   max-height: 11em;
-   overflow: auto;
-   border: 1px solid var(--border);
-   border-radius: var(--radius);
-   background: var(--surface-raised);
-   padding: 0.25em 0.6em;
-}
-dialog .picker label.check {
-   margin: 0.35em 0;
-   font-family: var(--font-sans);
-   font-size: 0.9rem;
-   letter-spacing: normal;
-   text-transform: none;
-   color: var(--fg);
-}
 /* Import review sheet. */
 dialog.import-dialog {
    width: min(56em, 94vw);
@@ -1027,26 +1011,6 @@ article.preview h4 {
 }
 article.preview h4 a {
    color: var(--fg);
-}
-
-/* --- directed empty states (the reader's voice) -------------------------- */
-.empty {
-   text-align: center;
-   padding: 2.6em 1em;
-   color: var(--fg-2);
-}
-.empty-eyebrow {
-   font-family: var(--font-mono);
-   font-size: 0.68rem;
-   font-weight: 600;
-   letter-spacing: 0.16em;
-   text-transform: uppercase;
-   color: var(--muted);
-   margin-bottom: 0.5em;
-}
-.empty-msg {
-   max-width: 42ch;
-   margin: 0 auto;
 }
 
 .muted {
