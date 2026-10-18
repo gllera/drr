@@ -2,7 +2,7 @@ import * as data from "./data"
 import { emptyStateEl } from "./empty-state"
 import { timeAgo, stampSrc, dayLabelCtx, dayLabelWith, countBadge, el, type DayLabelCtx } from "./fmt"
 import type { ICardWire } from "./format.gen"
-import { ROW_SWIPE_TRIGGER, setPullRefresh, setRowSwipe } from "./gestures"
+import { setPullRefresh, setRowSwipe } from "./gestures"
 import { prefersReducedMotion, restartAnimation } from "./motion"
 import * as nav from "./nav"
 import type { LaneView } from "./nav/window"
@@ -339,17 +339,30 @@ function resetNewPill(): void {
 //
 // The affordance is a CSS custom property, not a class per state: the row's
 // children translate by --swipe while the row box itself stays put, revealing a
-// pseudo-element glyph at the edge the finger came from (styles.css). That
-// division matters twice — the row keeps its layout box (pinHeights' measured
-// intrinsic size stays exact, so a swipe can never shift the scroll) and the
-// bump/edge animations that own `transform` on the row are untouched.
+// full-width action panel with a glyph at the edge the finger came from
+// (styles.css). That division matters twice — the row keeps its layout box
+// (pinHeights' measured intrinsic size stays exact, so a swipe can never shift
+// the scroll) and the bump/edge animations that own `transform` on the row are
+// untouched.
+//
+// The feel is Gmail's, in three motions. While the finger is down the content
+// tracks it 1:1 (no damping: the panel it uncovers IS the progress). A release
+// short of the trigger springs the content back under a CSS transition. A
+// commit carries the content on to the edge, the action lands at once (the
+// state is never held hostage to an animation), and the content slides back in
+// from the same edge wearing its new state — the greyed title, the filled star.
+// Each settle phase waits for the body's `transitionend` (with a timer as the
+// fallback, for a transition the engine never ran), and the affordance comes
+// off only once the last one has landed; under reduced motion every phase is
+// skipped and the retract is instant, the state change its only confirmation.
 
-// How far the row travels, and how hard it resists past the arm point: 1:1 with
-// the finger up to the trigger (so the arm point is a distance you can feel),
-// then damped — a committed release should read as hitting a wall, not as a row
-// sliding off the screen.
-const SWIPE_MAX = 96
-const SWIPE_RESIST = 0.35
+// The settle transition's length (styles.css .srr-row-settle), and the slack
+// the fallback timer adds before it concludes the engine ran no transition.
+const SETTLE_MS = 200
+const SETTLE_SLACK_MS = 100
+// The haptic tick as the swipe arms (Android's Vibration API; engines without it
+// — iOS, jsdom — simply get none). Short: a tick, not a buzz.
+const HAPTIC_MS = 10
 
 // A committed swipe suppresses the finger-lift's click on the row (which would
 // otherwise open the reader — see setup's click handler).
@@ -416,35 +429,93 @@ function paintRowSwipe(row: HTMLElement, dx: number, armed: boolean): void {
       clearRowSwipe(row)
       return
    }
+   // A finger landing on a row still easing home takes it over live: the settle
+   // is dropped (clearRowSwipe) and the content snaps under the finger.
+   if (settling?.row === row) clearRowSwipe(row)
+   const wasArmed = row.classList.contains("srr-row-armed")
    row.dataset.swipe = act.kind
    row.dataset.swipeIcon = act.icon
    row.classList.toggle("srr-row-armed", armed)
-   row.style.setProperty("--swipe", swipeOffset(dx) + "px")
-}
-
-function swipeOffset(dx: number): number {
-   const a = Math.abs(dx)
-   const d =
-      a <= ROW_SWIPE_TRIGGER ? a : Math.min(ROW_SWIPE_TRIGGER + (a - ROW_SWIPE_TRIGGER) * SWIPE_RESIST, SWIPE_MAX)
-   return dx < 0 ? -d : d
+   // The tick marks the CROSSING: once as the swipe arms, again only after it
+   // has disarmed and re-armed.
+   if (armed && !wasArmed) navigator.vibrate?.(HAPTIC_MS)
+   row.style.setProperty("--swipe", dx + "px")
 }
 
 function clearRowSwipe(row: HTMLElement): void {
+   if (settling?.row === row) cancelSettle()
    delete row.dataset.swipe
    delete row.dataset.swipeIcon
-   row.classList.remove("srr-row-armed")
+   row.classList.remove("srr-row-armed", "srr-row-settle")
    row.style.removeProperty("--swipe")
 }
 
-// The gesture ended (dir 0 = retracted or cancelled). The affordance comes off
-// first, so a row the action removes is never left mid-swipe.
+// The settle in flight (one at a time: a second row's gesture ends the first's
+// early, which is also what makes cancellation a single null check).
+let settling: { row: HTMLElement; stop: () => void } | null = null
+
+function cancelSettle(): void {
+   const s = settling
+   settling = null
+   s?.stop()
+}
+
+// Ease the row's content home from wherever the finger left it — via the far
+// edge first when `dir` is a commit (Gmail's exit-and-return), straight back
+// when it is 0. Each phase is one transition on the row's body; the affordance
+// comes off after the last.
+function settleRowSwipe(row: HTMLElement, dir: -1 | 0 | 1): void {
+   cancelSettle()
+   // Nothing painted (an inert direction), nothing to ease. A row the action
+   // removed from the list has no screen to ease across either.
+   if (row.dataset.swipe === undefined || !row.isConnected || prefersReducedMotion()) {
+      clearRowSwipe(row)
+      return
+   }
+   const body = row.querySelector(".srr-row-body")
+   // The phases left to run: exit to the far edge (a commit only), then return.
+   const phases: string[] = []
+   if (dir !== 0) phases.push(`${dir * (row.clientWidth || window.innerWidth)}px`)
+   phases.push("0px")
+   let timer = 0
+   const onEnd = (e: Event) => {
+      // The star translates alongside the body and ends its own transition:
+      // only the body's counts, or the return phase would be cut short.
+      if (e.target !== body || (e as TransitionEvent).propertyName !== "transform") return
+      next()
+   }
+   const stop = () => {
+      clearTimeout(timer)
+      row.removeEventListener("transitionend", onEnd)
+   }
+   const next = () => {
+      stop()
+      const to = phases.shift()
+      if (to === undefined) {
+         settling = null
+         clearRowSwipe(row)
+         return
+      }
+      row.style.setProperty("--swipe", to)
+      row.addEventListener("transitionend", onEnd)
+      timer = window.setTimeout(next, SETTLE_MS + SETTLE_SLACK_MS)
+   }
+   settling = { row, stop }
+   row.classList.add("srr-row-settle")
+   next()
+}
+
+// The gesture ended (dir 0 = retracted or cancelled). The action lands first,
+// then the content eases home over the row's new state.
 function endRowSwipe(row: HTMLElement, dir: -1 | 0 | 1): void {
    const act = dir === 0 ? null : actionFor(row, dir)
-   clearRowSwipe(row)
    // gestures.ts calls end() for a commit AND for every retract/cancel, so this
    // is the one exit where the gesture's cached action can be dropped.
    swipeCache = null
-   if (!act) return
+   if (!act) {
+      settleRowSwipe(row, 0)
+      return
+   }
    swipeClickGuard = true
    act.run()
    // Re-derive the rendered rows from live state instead of patching one row: a
@@ -454,6 +525,7 @@ function endRowSwipe(row: HTMLElement, dir: -1 | 0 | 1): void {
    // Deliberately NOT a rebuild: the view is frozen (spec §5.2), so a row read
    // in an unread-only view stays, greyed, until the lane is entered again.
    refresh()
+   settleRowSwipe(row, dir)
    // The badges and the other pane follow the mark/save the action made
    // (model.readRev / model.saved) — nothing to announce from here.
 }

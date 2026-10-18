@@ -16,6 +16,11 @@
    --border: #cbc7be; /* component edges (cards / menus) — a touch stronger than --faint */
    --hover: rgba(0, 0, 0, 0.04);
    --accent: #b35650;
+   /* The row swipe's action panels (styles.css [data-swipe]): Gmail's cues, a
+      blue for the read toggle and an amber for ★ Saved, both carrying a white
+      glyph. Affordance colours, not palette — nothing else may use them. */
+   --swipe-read: #1a73e8;
+   --swipe-save: #e59400;
    --radius: 4px;
    /* Split view (two-pane desktop). TWO properties, because "hidden" must not
       cost a JS layout pass: pane.ts writes --split-pane-open-w on <html> (the
@@ -145,6 +150,8 @@
       --border: #383734;
       --hover: rgba(255, 255, 255, 0.05);
       --accent: #d4847e;
+      --swipe-read: #1967d2;
+      --swipe-save: #c47f00;
       --shadow: 0 1px 2px rgba(0, 0, 0, 0.4), 0 12px 28px rgba(0, 0, 0, 0.55);
       --scrim: rgba(0, 0, 0, 0.6); /* heavier over the already-dark page so the dialog still reads as lifted */
    }

@@ -79,7 +79,7 @@ describe("browser: row swipe actions", () => {
          expect(await $unread(p)).toEqual([true, true, true, true])
 
          // ← on the second-newest row (id 2): that article, and nothing older.
-         await swipeRow(p, "swipe title 2", -110)
+         await swipeRow(p, "swipe title 2", -220)
          await waitUnread(p, "swipe title 2", false)
          expect(await $unread(p)).toEqual([true, false, true, true])
          await waitFlag(d, 2, true)
@@ -87,12 +87,12 @@ describe("browser: row swipe actions", () => {
          expect(await listShown(p)).toBe(true) // the finger-lift did not open the reader
 
          // ← on the same row again: unread again, on the server too.
-         await swipeRow(p, "swipe title 2", -110)
+         await swipeRow(p, "swipe title 2", -220)
          await waitUnread(p, "swipe title 2", true)
          await waitFlag(d, 2, false)
 
          // → on the newest row: ★ Saved, in place.
-         await swipeRow(p, "swipe title 3", 110)
+         await swipeRow(p, "swipe title 3", 220)
          await p.waitForFunction(() => !!document.querySelector(".srr-list a.srr-row.srr-row-saved"), {
             timeout: 20_000,
          })
@@ -138,10 +138,10 @@ describe("browser: row swipe actions", () => {
          const [p, close] = await open(hash)
          try {
             await waitUnread(p, title, true)
-            await swipeRow(p, title, -110)
+            await swipeRow(p, title, -220)
             await waitUnread(p, title, false)
             await waitFlag(d, 1, true)
-            await swipeRow(p, title, -110)
+            await swipeRow(p, title, -220)
             await waitUnread(p, title, true)
             await waitFlag(d, 1, false)
             expect(await listShown(p)).toBe(true)

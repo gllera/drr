@@ -300,14 +300,27 @@ function hidePull(): void {
 // at |dx| > |dy| (with the tie going to neither), all measured against the one
 // AXIS_SLOP above.
 //
+// The commit rule is Gmail's, and the pager's: a release past a SHARE of the
+// surface's width (ROW_SWIPE_FRACTION, floored at ROW_SWIPE_TRIGGER), or a
+// FLICK — a last-segment velocity in the drag's own direction past ROW_FLICK_VX
+// — short of it. The distance half is decided on the last MOVE (what the
+// affordance showed armed is what commits); the flick is the lift's alone.
+//
 // Module-level state for the pull's reason: setRowSwipe has no gesture instance
 // to hang it on.
 
-// Horizontal travel that ARMS the row action — deliberately past the reader's
-// 50px prev/next threshold, so the two horizontal gestures can't both read as
-// committed on the same drag. Exported because the surface paints the row's
-// progress against it and a second copy of the number would drift.
+// Horizontal travel that ARMS the row action: Gmail's rule, a SHARE of the
+// surface's width (ROW_SWIPE_FRACTION), so a wide phone asks the thumb for the
+// same proportion of the row as a narrow one — with ROW_SWIPE_TRIGGER as the
+// floor for a surface too narrow to measure (jsdom reports 0; the player's
+// queue rows, which run their own swipe, read the floor as their whole rule).
+// Exported because a second copy of either number would drift.
 export const ROW_SWIPE_TRIGGER = 64
+export const ROW_SWIPE_FRACTION = 0.35
+// ...or a flick: last-segment velocity in the drag's own direction, px/ms — the
+// pager's PAGE_FLICK_VX, and the same number on purpose: "how fast is a fling"
+// is one judgement for every horizontal gesture on the page.
+const ROW_FLICK_VX = 0.5
 
 // What the surface that owns the rows hands over. gestures.ts never touches the
 // row itself: it owns the geometry (which axis, how far, armed or not) and the
@@ -343,6 +356,20 @@ let rowDir: -1 | 0 | 1 = 0
 let rowConsumed = false
 let rowStartX = 0
 let rowStartY = 0
+// Last-segment velocity, the pager's measure (pagerVx): px/ms over the final
+// move, so a fast drag that stops before the lift reads as a considered release.
+let rowVx = 0
+let rowLastX = 0
+let rowLastT = 0
+let rowDx = 0
+
+// The distance a release must have travelled to commit, for the surface as it
+// is NOW (its width is read per move: an orientation change mid-gesture is
+// measured, not remembered).
+function rowTrigger(): number {
+   const width = rowSurface?.clientWidth || window.innerWidth
+   return Math.max(ROW_SWIPE_TRIGGER, width * ROW_SWIPE_FRACTION)
+}
 
 // Register the row actions: `surface` is the element a swipe must START inside,
 // `spec` the row resolver + affordance + action. list.ts calls this from setup().
@@ -362,6 +389,10 @@ function rowStart(target: EventTarget | null, x: number, y: number): void {
    rowConsumed = false
    rowStartX = x
    rowStartY = y
+   rowVx = 0
+   rowDx = 0
+   rowLastX = x
+   rowLastT = performance.now()
    if (!rowSpec || !inSurface(rowSurface, target)) return
    rowNode = rowSpec.row(target)
    rowEligible = !!rowNode
@@ -387,7 +418,13 @@ function rowMove(e: Event, x: number, y: number): void {
    // the finger would otherwise be doing. (touchmove is the non-passive
    // listener, for the pull's sake — see setupGestures.)
    e.preventDefault()
-   rowDir = Math.abs(dx) >= ROW_SWIPE_TRIGGER ? (dx < 0 ? -1 : 1) : 0
+   const now = performance.now()
+   const dt = now - rowLastT
+   if (dt > 0) rowVx = (x - rowLastX) / dt
+   rowLastX = x
+   rowLastT = now
+   rowDx = dx
+   rowDir = Math.abs(dx) >= rowTrigger() ? (dx < 0 ? -1 : 1) : 0
    rowSpec.move(rowNode, dx, rowDir !== 0)
 }
 
@@ -401,7 +438,10 @@ function rowEnd(): boolean {
       return rowConsumed
    }
    const row = rowNode
-   const dir = rowDir
+   // The distance decided at the last MOVE (what the affordance showed is what
+   // commits), or a flick in the drag's own direction short of it.
+   const flick = Math.sign(rowVx) === Math.sign(rowDx) && Math.abs(rowVx) >= ROW_FLICK_VX
+   const dir: -1 | 0 | 1 = rowDir !== 0 ? rowDir : flick && rowDx !== 0 ? (rowDx < 0 ? -1 : 1) : 0
    rowSwiping = false
    rowEligible = false
    rowConsumed = true

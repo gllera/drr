@@ -137,6 +137,9 @@ describe("list", () => {
    beforeEach(async () => {
       document.body.innerHTML = '<div class="srr-list"></div>'
       container = document.querySelector(".srr-list")!
+      // jsdom has no layout: pin the list's width so the row-swipe trigger (the
+      // larger of its 64px floor and 35% of the surface) is the floor here.
+      Object.defineProperty(container, "clientWidth", { value: 160, configurable: true })
       opened = []
       // jsdom has no real scroll; keep scrollTo a no-op spy.
       window.scrollTo = vi.fn()
@@ -1865,16 +1868,31 @@ describe("list", () => {
          return e
       }
       const pt = (x: number, y = 300) => [{ clientX: x, clientY: y }]
-      // A committed horizontal swipe on `row`: engage, cross the 64px trigger,
-      // release. `dx < 0` is a left swipe (read), `dx > 0` a right one (★).
+      // The machine measures a last-segment velocity (a flick commits), so a
+      // move carries elapsed time: one frame by default, on the faked
+      // performance clock alone (every other timer stays real).
+      const move = (x: number, row: HTMLElement, ms = 16) => {
+         vi.advanceTimersByTime(ms)
+         return touch("touchmove", pt(x), row)
+      }
+      // A committed horizontal swipe on `row`: engage, cross the 64px trigger
+      // with a slow last segment (distance decides, not a flick), release.
+      // `dx < 0` is a left swipe (read), `dx > 0` a right one (★).
       const swipe = (row: HTMLElement, dx: number) => {
          touch("touchstart", pt(200), row)
-         touch("touchmove", pt(200 + Math.sign(dx) * 20), row)
-         touch("touchmove", pt(200 + dx), row)
+         move(200 + Math.sign(dx) * 20, row)
+         move(200 + dx, row, 300)
          touch("touchend", pt(200 + dx), row)
       }
       const READ = -90 // past ROW_SWIPE_TRIGGER (64)
       const SAVE = 90
+      // The settle phases run on transitionend from the row's BODY (the star
+      // transitions too, and is ignored). jsdom runs no transitions.
+      const settled = (row: HTMLElement) => {
+         const e = new Event("transitionend", { bubbles: true })
+         Object.defineProperty(e, "propertyName", { value: "transform" })
+         row.querySelector(".srr-row-body")!.dispatchEvent(e)
+      }
       // The marks this case's outbox sent, once flushed: its own instance only
       // (an earlier case's late flush lands in this server's log too, see apiCalls).
       const sentReads = () =>
@@ -1890,6 +1908,10 @@ describe("list", () => {
          const bar = document.createElement("nav")
          document.body.appendChild(bar)
          gestures.setupGestures({ toolbar: bar, onCycle: vi.fn() })
+         vi.useFakeTimers({ toFake: ["performance"] })
+      })
+      afterEach(() => {
+         vi.useRealTimers()
       })
 
       it("a left swipe marks that row read — that article alone", async () => {
@@ -1954,23 +1976,107 @@ describe("list", () => {
          expect(opened).toEqual([2])
       })
 
-      it("paints the outcome while the finger is down and clears it on release", async () => {
+      it("paints the outcome while the finger is down, tracking it 1:1 past the trigger", async () => {
          seed(3)
          await open()
          await list.render()
          const row = $row(2)
          touch("touchstart", pt(200), row)
-         touch("touchmove", pt(170), row) // 30px left: engaged, not yet armed
+         move(170, row) // 30px left: engaged, not yet armed
          expect(row.dataset.swipe).toBe("read")
          expect(row.dataset.swipeIcon).toBe("✓") // an unread row will be marked read
          expect(row.style.getPropertyValue("--swipe")).toBe("-30px")
          expect(row.classList.contains("srr-row-armed")).toBe(false)
-         touch("touchmove", pt(110), row) // 90px: armed, and damped past the trigger
+         move(110, row) // 90px: armed — and the row is still under the finger, no damping
          expect(row.classList.contains("srr-row-armed")).toBe(true)
-         expect(parseFloat(row.style.getPropertyValue("--swipe"))).toBeGreaterThan(-90)
-         touch("touchend", pt(110), row)
+         expect(row.style.getPropertyValue("--swipe")).toBe("-90px")
+      })
+
+      // Gmail's feel, in three motions: a release short of the trigger springs
+      // the row back; a commit carries the row off the edge, the action lands,
+      // and the row slides back in wearing its new state; and every settle is a
+      // CSS transition the row waits out before its affordance comes off.
+      it("a release short of the trigger springs back, then clears once settled", async () => {
+         seed(3)
+         await open()
+         await list.render()
+         const row = $row(2)
+         touch("touchstart", pt(200), row)
+         move(170, row, 300) // short of the trigger, and slow: no flick
+         touch("touchend", pt(170), row)
+         // Settling: still painted (the panel shows under the sliding content)
+         expect(row.classList.contains("srr-row-settle")).toBe(true)
+         expect(row.dataset.swipe).toBe("read")
+         expect(row.style.getPropertyValue("--swipe")).toBe("0px")
+         expect(nav.isRead(2)).toBe(false) // nothing committed
+         settled(row)
+         expect(row.classList.contains("srr-row-settle")).toBe(false)
          expect(row.dataset.swipe).toBeUndefined()
          expect(row.style.getPropertyValue("--swipe")).toBe("")
+      })
+
+      it("a commit exits off the edge, acts at once, then returns with the new state", async () => {
+         seed(3)
+         await open()
+         await list.render()
+         const row = $row(2)
+         swipe(row, READ)
+         // Exit: the content carries on to the edge (jsdom rows have no width;
+         // the viewport stands in), and the action has ALREADY landed.
+         expect(row.classList.contains("srr-row-settle")).toBe(true)
+         expect(row.style.getPropertyValue("--swipe")).toBe(`-${window.innerWidth}px`)
+         expect(nav.isRead(2)).toBe(true)
+         expect(row.classList.contains("srr-row-unread")).toBe(false)
+         settled(row)
+         // Return: back from the same edge, wearing the new state.
+         expect(row.classList.contains("srr-row-settle")).toBe(true)
+         expect(row.style.getPropertyValue("--swipe")).toBe("0px")
+         expect(row.dataset.swipe).toBe("read")
+         settled(row)
+         expect(row.classList.contains("srr-row-settle")).toBe(false)
+         expect(row.dataset.swipe).toBeUndefined()
+         expect(row.style.getPropertyValue("--swipe")).toBe("")
+      })
+
+      it("a new touch on a settling row takes it over live", async () => {
+         seed(3)
+         await open()
+         await list.render()
+         const row = $row(2)
+         touch("touchstart", pt(200), row)
+         move(170, row, 300)
+         touch("touchend", pt(170), row)
+         expect(row.classList.contains("srr-row-settle")).toBe(true)
+         touch("touchstart", pt(200), row)
+         move(160, row)
+         expect(row.classList.contains("srr-row-settle")).toBe(false) // tracking, not easing
+         expect(row.style.getPropertyValue("--swipe")).toBe("-40px")
+         settled(row) // the old settle's late event must not clear a live swipe
+         expect(row.dataset.swipe).toBe("read")
+         expect(row.style.getPropertyValue("--swipe")).toBe("-40px")
+      })
+
+      it("ticks the haptic once as the swipe arms, not on every move after", async () => {
+         const vibrate = vi.fn(() => true)
+         Object.defineProperty(navigator, "vibrate", { value: vibrate, configurable: true })
+         try {
+            seed(3)
+            await open()
+            await list.render()
+            const row = $row(2)
+            touch("touchstart", pt(200), row)
+            move(170, row)
+            expect(vibrate).not.toHaveBeenCalled()
+            move(120, row) // armed
+            move(110, row) // still armed
+            expect(vibrate).toHaveBeenCalledTimes(1)
+            move(170, row) // back under the trigger...
+            move(120, row) // ...and armed again
+            expect(vibrate).toHaveBeenCalledTimes(2)
+            touch("touchend", pt(120), row)
+         } finally {
+            delete (navigator as { vibrate?: unknown }).vibrate
+         }
       })
 
       // Read flags are global, so the ← swipe reads and unreads in every lane —
@@ -2002,7 +2108,7 @@ describe("list", () => {
             const row = $row(6)
             expect(row.classList.contains("srr-row-skeleton")).toBe(true)
             touch("touchstart", pt(200), row)
-            touch("touchmove", pt(110), row)
+            move(110, row, 300)
             expect(row.dataset.swipe).toBeUndefined() // no affordance for an inert action
             touch("touchend", pt(110), row)
             // The ★ direction still works: it is addressed by id alone.

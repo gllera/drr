@@ -23,6 +23,7 @@ import type { Gestures } from "./gestures"
 // test's mocks, so they can neither engage nor touch what this test asserts on.
 type G = typeof import("./gestures")
 let ROW_SWIPE_TRIGGER: G["ROW_SWIPE_TRIGGER"]
+let ROW_SWIPE_FRACTION: G["ROW_SWIPE_FRACTION"]
 let setPullRefresh: G["setPullRefresh"]
 let setRowSwipe: G["setRowSwipe"]
 let setPager: G["setPager"]
@@ -55,6 +56,7 @@ async function mount(): Promise<void> {
    vi.resetModules()
    const mod = await import("./gestures")
    ROW_SWIPE_TRIGGER = mod.ROW_SWIPE_TRIGGER
+   ROW_SWIPE_FRACTION = mod.ROW_SWIPE_FRACTION
    setPullRefresh = mod.setPullRefresh
    setRowSwipe = mod.setRowSwipe
    setPager = mod.setPager
@@ -70,6 +72,10 @@ async function mount(): Promise<void> {
       `<div class="srr-player"></div>`
    toolbar = document.querySelector(".srr-toolbar")!
    listEl = document.querySelector(".srr-list")!
+   // jsdom has no layout: pin the list's width so the row trigger (the larger of
+   // ROW_SWIPE_TRIGGER and ROW_SWIPE_FRACTION of the surface) is its 64px floor
+   // here, and the +20 arithmetic below reads as "past the trigger".
+   Object.defineProperty(listEl, "clientWidth", { value: 160, configurable: true })
    rowA = document.querySelector("a.srr-row")!
    onCycle = vi.fn()
    pullRun = vi.fn(async () => "")
@@ -629,19 +635,32 @@ describe("pull to refresh", () => {
 // mirror it too — commit, sub-threshold, the three faces of the axis lock, and
 // every way a gesture can be taken away mid-drag.
 describe("row swipe actions", () => {
+   // The pager's fake clock: the machine measures a last-segment velocity, and a
+   // synchronous dispatch would make every move an instantaneous flick. Each
+   // move carries `ms` of elapsed time, one frame by default.
+   beforeEach(() => {
+      vi.useFakeTimers({ toFake: ["performance", "setTimeout", "clearTimeout"] })
+   })
+   afterEach(() => {
+      vi.useRealTimers()
+   })
    // A drag from (x0, y0) to (x1, y1) in one move, dispatched on `target` so the
    // spec's row resolution sees it.
    const on = (target: EventTarget = rowA) => ({
       start: (x: number, y = 300) => dispatchTouch("touchstart", [{ clientX: x, clientY: y }], undefined, target),
-      move: (x: number, y = 300) => dispatchTouch("touchmove", [{ clientX: x, clientY: y }], undefined, target),
+      move: (x: number, y = 300, ms = 16) => {
+         vi.advanceTimersByTime(ms)
+         return dispatchTouch("touchmove", [{ clientX: x, clientY: y }], undefined, target)
+      },
       end: (x: number, y = 300) => dispatchTouch("touchend", [], [{ clientX: x, clientY: y }], target),
    })
-   // Past the trigger and released — the gesture as a thumb performs it.
+   // Released after a considered drag — the gesture as a thumb performs it: the
+   // last segment is slow (300ms), so only the DISTANCE decides the commit.
    const swipe = (dx: number, target: EventTarget = rowA) => {
       const t = on(target)
       t.start(200)
       t.move(200 + Math.sign(dx) * 20) // engaged (past the slop), short of the trigger
-      t.move(200 + dx)
+      t.move(200 + dx, 300, 300)
       t.end(200 + dx)
    }
 
@@ -656,10 +675,62 @@ describe("row swipe actions", () => {
       expect(rowAct).toHaveBeenCalledWith(rowA, 1)
    })
 
+   // Gmail's rule: the trigger is a share of the ROW'S width, not a fixed
+   // distance, so a wide phone asks for the same proportion of travel as a
+   // narrow one — the 64px is only a floor for a surface too narrow to measure.
+   it("the trigger scales with the surface: 35% of its width once that beats the floor", () => {
+      Object.defineProperty(listEl, "clientWidth", { value: 400, configurable: true })
+      const trigger = ROW_SWIPE_FRACTION * 400 // 140
+      expect(trigger).toBeGreaterThan(ROW_SWIPE_TRIGGER)
+      swipe(-(trigger - 10))
+      expect(rowAct).toHaveBeenLastCalledWith(rowA, 0) // short of 140: retracted
+      swipe(-(trigger + 10))
+      expect(rowAct).toHaveBeenLastCalledWith(rowA, -1)
+   })
+
+   it("reports armed against the width-scaled trigger, not the floor", () => {
+      Object.defineProperty(listEl, "clientWidth", { value: 400, configurable: true })
+      const t = on()
+      t.start(200)
+      t.move(200 - (ROW_SWIPE_TRIGGER + 10)) // past the floor, short of 140
+      expect(rowMove).toHaveBeenLastCalledWith(rowA, -(ROW_SWIPE_TRIGGER + 10), false)
+      t.move(200 - 141)
+      expect(rowMove).toHaveBeenLastCalledWith(rowA, -141, true)
+   })
+
+   // ...or a flick: a fast last segment commits short of the distance, as the
+   // pager's does — a thumb that flings a row across has said what it wants.
+   it("a flick commits short of the trigger", () => {
+      const t = on()
+      t.start(200)
+      t.move(180)
+      t.move(150) // 30px in 16ms ≈ 1.9 px/ms, |dx| = 50 < 64
+      t.end(150)
+      expect(rowAct).toHaveBeenLastCalledWith(rowA, -1)
+   })
+
+   it("a fast drag that stops before the lift is a considered release, not a flick", () => {
+      const t = on()
+      t.start(200)
+      t.move(150) // fast...
+      t.move(149, 300, 300) // ...then held still: the last segment is slow
+      t.end(149)
+      expect(rowAct).toHaveBeenLastCalledWith(rowA, 0)
+   })
+
+   it("a flick back toward the origin commits nothing: the fling must point the drag's way", () => {
+      const t = on()
+      t.start(200)
+      t.move(140, 300, 300) // out past the floor, slowly
+      t.move(170) // then flung back: |dx| = 30, velocity against the drag
+      t.end(170)
+      expect(rowAct).toHaveBeenLastCalledWith(rowA, 0)
+   })
+
    it("retracts without committing when the swipe stops short of the trigger", () => {
       const t = on()
       t.start(200)
-      t.move(240) // engaged, never armed
+      t.move(240, 300, 300) // engaged, never armed — and slow, so no flick either
       t.end(240)
       expect(rowAct).toHaveBeenCalledWith(rowA, 0)
    })

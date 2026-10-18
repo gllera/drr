@@ -2412,54 +2412,96 @@ body:not(.srr-split) .srr-pane-toggle {
    }
 }
 /* Row swipe actions (gestures.ts setRowSwipe, wired by list.setup — RDR14): a
-   horizontal drag on a row slides its CONTENT under the finger and reveals what
-   releasing would do — → toggles ★ Saved, ← toggles read.
+   horizontal drag on a row slides its CONTENT under the finger, 1:1, off a
+   full-width action panel in the action's colour — Gmail's affordance: → the
+   ★ Saved amber, ← the read blue — with the outcome's glyph at the edge the
+   content came from.
 
-   The content translates, never the row: the row keeps the layout box whose real
-   height list.ts pinned as its contain-intrinsic-size (a swipe must not be able
-   to shift the scroll), and `transform` on the row itself stays free for the
-   keyboard edge bump. Both selectors are gated on [data-swipe] — only ever set on
-   the row under the finger — so a row at rest (and the picker's rows, which share
-   these class names) carries no transform at all, and therefore no extra
-   containing block or stacking context. The retract is instant on purpose: the
-   attribute goes with the release, and the row's new state (greyed / star filled)
-   is the confirmation. */
+   Three layers inside the row's own box, which never moves: the row keeps the
+   layout box whose real height list.ts pinned as its contain-intrinsic-size (a
+   swipe must not be able to shift the scroll), and `transform` on the row
+   itself stays free for the keyboard edge bump. The ::after panel sits at the
+   bottom (the colour and the glyph), the ::before backing — the row's own
+   background, translated with the content — rides over it so the panel shows
+   only where the content has LEFT, and the body and star translate on top.
+   Every selector is gated on [data-swipe] — only ever set on the row under the
+   finger or easing home — so a row at rest (and the picker's rows, which share
+   these class names) carries no transform, no pseudo-elements and no extra
+   stacking context. The source rail (the row's border) stays put: it is the
+   row's edge, not its content. */
 .srr-row[data-swipe] .srr-row-body,
 .srr-row[data-swipe] .srr-row-star {
+   position: relative;
+   z-index: 2;
    transform: translateX(var(--swipe, 0));
 }
-/* The glyph the swipe uncovers, at the edge the content came FROM. Content is
-   the outcome (list.ts picks ✓/↺/★/☆), so the row says what it will do rather
-   than what it is. Quiet until armed — past the trigger it takes the accent and
-   firms up, which is the whole "release now" signal. */
+.srr-row[data-swipe]::before {
+   content: "";
+   position: absolute;
+   inset: 0;
+   z-index: 1;
+   background: var(--bg);
+   transform: translateX(var(--swipe, 0));
+   pointer-events: none;
+}
+.srr-row-current[data-swipe]::before {
+   background: color-mix(in srgb, var(--src, var(--accent)) 13%, var(--bg));
+}
+/* The panel: the action's colour across the whole row, the glyph at the edge
+   the content came FROM. Content is the outcome (list.ts picks ✓/↺/★/☆), so the
+   row says what it will do rather than what it is. The glyph is quiet until
+   armed — past the trigger it firms up and grows a step, which with the
+   haptic tick is the whole "release now" signal. */
 .srr-row[data-swipe]::after {
    content: attr(data-swipe-icon);
    position: absolute;
-   top: 0;
-   bottom: 0;
+   inset: 0;
+   z-index: 0;
    display: flex;
-   width: 3.5rem;
    align-items: center;
-   justify-content: center;
-   font-size: 1.05rem;
+   padding: 0 1.1rem;
+   font-size: 1.25rem;
    line-height: 1;
-   color: var(--muted);
-   opacity: 0.55;
+   color: #fff;
+   opacity: 0.7;
+   transition:
+      opacity 0.12s ease,
+      font-size 0.12s ease;
    /* It reports a gesture; it must never intercept one (the .srr-pull rule). */
    pointer-events: none;
 }
 .srr-row[data-swipe="read"]::after {
-   right: 0;
+   justify-content: flex-end;
+   background: var(--swipe-read);
 }
 .srr-row[data-swipe="save"]::after {
-   left: 0;
+   justify-content: flex-start;
+   background: var(--swipe-save);
 }
 .srr-row[data-swipe].srr-row-armed::after {
-   color: var(--accent);
    opacity: 1;
+   font-size: 1.5rem;
 }
-.srr-row[data-swipe].srr-row-armed {
-   background: color-mix(in srgb, var(--accent) 8%, transparent);
+/* The settle (list.ts settleRowSwipe): once the finger lifts, --swipe is set
+   per phase — the far edge, then 0 — and the content EASES there instead of
+   jumping. 0.2s is list.ts's SETTLE_MS: its fallback timer waits this long
+   (plus slack) before concluding the engine ran no transition. Live tracking
+   has no transition, or the content would lag the thumb. */
+.srr-row-settle[data-swipe]::before,
+.srr-row-settle[data-swipe] .srr-row-body,
+.srr-row-settle[data-swipe] .srr-row-star {
+   transition: transform 0.2s ease;
+}
+@media (prefers-reduced-motion: reduce) {
+   /* list.ts skips the settle outright under reduced motion (the retract is
+      instant, the state change its confirmation); this keeps the stylesheet
+      honest about it should a phase ever run. */
+   .srr-row-settle[data-swipe]::before,
+   .srr-row-settle[data-swipe] .srr-row-body,
+   .srr-row-settle[data-swipe] .srr-row-star,
+   .srr-row[data-swipe]::after {
+      transition: none;
+   }
 }
 /* Progressive render: a row whose meta card hasn't arrived yet. Shimmer bars
    stand in for source/age/title; the title's two reserved lines (.srr-list
