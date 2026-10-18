@@ -3110,14 +3110,16 @@ html:has(body.srr-view-list) {
    font-size: var(--text-base);
    line-height: 1;
    color: var(--muted);
-   transition:
-      transform 0.18s ease,
-      color 0.18s ease;
+   /* The arrow turns WITH the pull (gestures.ts paintPull writes --pull, 0..1,
+      on the badge), Material's badge as Gmail shows it: at the trigger it has
+      completed its half turn, and the armed accent below lands on an arrow that
+      is already pointing up. */
+   transform: rotate(calc(var(--pull, 0) * 180deg));
+   transition: color 0.18s ease;
 }
-/* Past the threshold: the arrow flips and takes the accent — release now and it
+/* Past the threshold: the arrow takes the accent — release now and it
    refreshes. */
 .srr-pull-armed .srr-pull-icon {
-   transform: rotate(180deg);
    color: var(--accent);
 }
 /* Running: the glyph steps aside (font-size 0) and the same box becomes the

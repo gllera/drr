@@ -617,6 +617,21 @@ describe("pull to refresh", () => {
       }
    })
 
+   // Material's badge turns its arrow WITH the pull (Gmail's), not only at the
+   // trigger: the progress is written as a custom property the stylesheet maps
+   // to the rotation, so the flip the armed class makes is the end of a turn
+   // the finger watched happen.
+   it("writes the pull's progress for the arrow to turn with", () => {
+      const t = on(listEl)
+      t.start(100)
+      t.move(136) // 36px: half the 72px trigger
+      expect(badge()!.style.getPropertyValue("--pull")).toBe("0.5")
+      t.move(300) // well past: capped at 1
+      expect(badge()!.style.getPropertyValue("--pull")).toBe("1")
+      t.end(300)
+      expect(badge()!.style.getPropertyValue("--pull")).toBe("") // cleared with the rest
+   })
+
    it("does not stack a second cycle while one is still running", async () => {
       vi.useFakeTimers()
       try {

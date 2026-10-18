@@ -206,6 +206,7 @@ function pullEnd(): boolean {
    const d = ensurePullEl()
    d.classList.remove("srr-pull-live", "srr-pull-armed")
    d.classList.add("srr-pull-busy")
+   d.style.removeProperty("--pull") // the spinner replaces the arrow
    d.style.transform = `translate(-50%, ${PULL_REST}px)`
    d.style.opacity = "1"
    const settle = () => {
@@ -259,6 +260,9 @@ function paintPull(dist: number): void {
    d.classList.add("srr-pull-live")
    d.style.transform = `translate(-50%, ${offset}px)`
    d.style.opacity = String(0.25 + progress * 0.75)
+   // The arrow turns WITH the pull (styles.css maps --pull to its rotation):
+   // the flip the armed class completes is the end of a turn the finger watched.
+   d.style.setProperty("--pull", String(progress))
    pullArmed = progress >= 1
    d.classList.toggle("srr-pull-armed", pullArmed)
 }
@@ -270,6 +274,7 @@ function hidePull(): void {
    // transition srr-pull-live was suppressing.
    pullEl.style.transform = ""
    pullEl.style.opacity = ""
+   pullEl.style.removeProperty("--pull")
 }
 
 // ── Row swipe actions (RDR14) ────────────────────────────────────────────────
