@@ -7,8 +7,6 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -30,20 +28,16 @@ func articleReq(t *testing.T, h http.Handler, id, encoding string) *httptest.Res
 	return rec
 }
 
-// storedMember is article id's raw member, read the way the route reads it.
+// storedMember is article id's raw member: its row's body, read by SQL on a
+// second connection (D74, the storage-collapse spec §2.2).
 func storedMember(t *testing.T, id int64) []byte {
 	t.Helper()
-	st, err := openStore(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var p engine.Place
-	if err := st.Read(ctx, func(tx *engine.Tx) (err error) { p, _, err = tx.Locate(ctx, id); return err }); err != nil {
-		t.Fatal(err)
-	}
-	m, err := st.ReadMember(p.Pack, p.Off, p.Len)
-	if err != nil {
-		t.Fatal(err)
+	other, conn := lockConn(t)
+	defer other.Close()
+	defer conn.Close()
+	var m []byte
+	if err := conn.QueryRowContext(ctx, `SELECT body FROM articles WHERE id = ?`, id).Scan(&m); err != nil {
+		t.Fatalf("article %d: %v", id, err)
 	}
 	return m
 }
@@ -153,19 +147,24 @@ func TestArticleGzipPassthroughAndIdentity(t *testing.T) {
 	}
 }
 
-// A member the packs cannot supply is a 500 naming the id, the pack and the
-// offset, logged, and never cached (D55, D59).
-func TestArticleMissingPackIs500(t *testing.T) {
+// A body that does not inflate is a 500 naming the article for a client that
+// needs it inflated, logged and never cached (D55, D59); a gzip client gets
+// the stored bytes as they are, since the server never inflates for it (D58).
+func TestArticleCorruptBody(t *testing.T) {
 	seedReaderFixture(t)
-	if err := os.Remove(filepath.Join(globals.Store, "packs", "0.gz")); err != nil {
-		t.Fatal(err)
-	}
+	storeSQL(t, `UPDATE articles SET body = x'00' WHERE id = 0`)
 	logs := captureLogs(t)
-	rec := articleReq(t, newMux(), "0", "gzip")
-	if rec.Code != http.StatusInternalServerError || !strings.Contains(errMsg(t, rec), "article 0 (pack 0, offset 0)") {
-		t.Fatalf("a missing pack = %d %q, want 500 naming the article, pack and offset", rec.Code, rec.Body)
+	rec := articleReq(t, newMux(), "0", "-")
+	if rec.Code != http.StatusInternalServerError || !strings.Contains(errMsg(t, rec), "article 0: ") {
+		t.Fatalf("a corrupt body, identity = %d %q, want 500 naming the article", rec.Code, rec.Body)
 	}
 	if rec.Result().Header.Get("Cache-Control") != "no-store" || !strings.Contains(logs.String(), "level=ERROR") {
 		t.Errorf("Cache-Control %q, logs %q: want no-store and an error line", rec.Result().Header.Get("Cache-Control"), logs)
+	}
+	rec = articleReq(t, newMux(), "0", "gzip")
+	h := rec.Result().Header
+	if rec.Code != http.StatusOK || !bytes.Equal(rec.Body.Bytes(), []byte{0}) || h.Get("Content-Encoding") != "gzip" || h.Get("Content-Length") != "1" {
+		t.Errorf("a corrupt body, gzip = %d, Content-Encoding %q, Content-Length %q, body %x; want the stored byte as is",
+			rec.Code, h.Get("Content-Encoding"), h.Get("Content-Length"), rec.Body.Bytes())
 	}
 }

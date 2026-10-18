@@ -1,5 +1,5 @@
 // Package engine owns drr's store (spec §3, design §1): every SQL statement
-// over drr.db, the pack writer and its member encoding, title folding,
+// over drr.db, the article bodies and their member encoding, title folding,
 // asset-key harvesting, expiry, feed deletion, read state, `store check` and
 // the low-level insert primitives the importer calls, plus the connection
 // layer under it (open, pragmas, pools, schema, migrations: sqldb.go,

@@ -1,7 +1,6 @@
 [settings]
 key="dd" value=45
 key="fetched_at" value=1791284410
-key="pack" value=0
 [sqlite_sequence]
 name="articles" seq=7
 name="feeds" seq=1
@@ -38,13 +37,19 @@ key="assets/26/26b94dda26090741.png" n=1 owner_feed=0 size=0
 key="assets/dc/dcd56398f05949d4.png" n=1 owner_feed=1 size=69
 key="assets/f8/f8b784c85c7c8173.png" n=3 owner_feed=1 size=69
 [articles]
-id=0 feed_id=1 fetched_at=1791284409 published=NULL title="alpha bee" lang=NULL pack=0 read=1 saved=NULL
-id=2 feed_id=1 fetched_at=1791284409 published=1791187200 title="Bee one" lang="en" pack=0 read=1 saved=NULL
-id=3 feed_id=0 fetched_at=1791284409 published=1791190800 title="Alpha one" lang=NULL pack=0 read=1 saved=NULL
-id=4 feed_id=0 fetched_at=1791284409 published=1791192600 title="Plain two" lang=NULL pack=0 read=1 saved=NULL
-id=5 feed_id=1 fetched_at=1791284410 published=1791194400 title="Bee three" lang=NULL pack=0 read=1 saved=NULL
-id=6 feed_id=0 fetched_at=1791284410 published=1791196200 title="Alpha three" lang=NULL pack=0 read=1 saved=NULL
-id=7 feed_id=0 fetched_at=1791284410 published=1791199800 title="Alpha four" lang=NULL pack=0 read=1 saved=NULL
+id=0 feed_id=1 fetched_at=1791284409 published=NULL title="alpha bee" lang=NULL read=1 saved=NULL isize=140
+id=2 feed_id=1 fetched_at=1791284409 published=1791187200 title="Bee one" lang="en" read=1 saved=NULL isize=185
+id=3 feed_id=0 fetched_at=1791284409 published=1791190800 title="Alpha one" lang=NULL read=1 saved=NULL isize=163
+id=4 feed_id=0 fetched_at=1791284409 published=1791192600 title="Plain two" lang=NULL read=1 saved=NULL isize=157
+id=5 feed_id=1 fetched_at=1791284410 published=1791194400 title="Bee three" lang=NULL read=1 saved=NULL isize=159
+id=6 feed_id=0 fetched_at=1791284410 published=1791196200 title="Alpha three" lang=NULL read=1 saved=NULL isize=116
+id=7 feed_id=0 fetched_at=1791284410 published=1791199800 title="Alpha four" lang=NULL read=1 saved=NULL isize=104
+[article_assets]
+article_id=0 key="assets/dc/dcd56398f05949d4.png"
+article_id=2 key="assets/f8/f8b784c85c7c8173.png"
+article_id=3 key="assets/f8/f8b784c85c7c8173.png"
+article_id=4 key="assets/26/26b94dda26090741.png"
+article_id=5 key="assets/f8/f8b784c85c7c8173.png"
 [members]
 0 isize=140 {"f":1,"a":1791284409,"t":"alpha bee","l":"https://feeds.example.com/b/2","c":"<p>b only <img src=\"assets/dc/dcd56398f05949d4.png\"/></p>"}
 2 isize=185 {"f":1,"a":1791284409,"p":1791187200,"t":"Bee one","l":"https://feeds.example.com/b/1","c":"<p>Shared picture <img src=\"assets/f8/f8b784c85c7c8173.png\"/> and beta words</p>","g":"en"}

@@ -24,9 +24,9 @@ import (
 // tagged feeds, so chron 0..5 carries three distinct fetched_at stamps (the
 // window clock) and one accented title (the folded-query probe). Cycle stamps
 // are shared with the `drr art` window tests (artCycleTimes).
-func mcpTestStore(t *testing.T) (*DB, *Feed, *Feed) {
+func mcpTestStore(t *testing.T) (*testDB, *Feed, *Feed) {
 	t.Helper()
-	db, _, _ := setupTestDB(t)
+	db, _ := setupTestDB(t)
 	stubPassthroughResolve()
 	f0 := &Feed{Title: "News feed", URL: "https://n.example/f", Tag: "news"}
 	f1 := &Feed{Title: "Tech feed", URL: "https://t.example/f", Tag: "tech"}
@@ -57,7 +57,7 @@ func mcpTitles(out listArticlesOut) []string {
 // per-feed fetch-health vitals the GUI table renders, and the running binary's
 // version (which is how a client tells which drr it is talking to).
 func TestMCPOverviewCarriesVitalsAndVersion(t *testing.T) {
-	db, _, _ := setupTestDB(t)
+	db, _ := setupTestDB(t)
 	stubPassthroughResolve()
 	broken := &Feed{
 		Title:      "Broken feed",
@@ -348,7 +348,7 @@ func TestMCPUpdateFeedSecretsMergeAndClear(t *testing.T) {
 // stored one even when it is empty (the shape a titleless OPML outline imports
 // as), so every other edit of such a feed still goes through.
 func TestMCPFeedToolsTitleRule(t *testing.T) {
-	db, _, _ := setupTestDB(t)
+	db, _ := setupTestDB(t)
 	stubPassthroughResolve()
 	seedFeed(t, db, &Feed{URL: "https://t.example.com/feed"})
 
@@ -459,7 +459,7 @@ func rawJSON(t *testing.T, v any) string {
 // in-memory transport pair. Pins that the registry a locally-spawned client
 // sees is the same registry `drr mcp` serves.
 func TestMCPInMemorySession(t *testing.T) {
-	db, _, _ := setupTestDB(t)
+	db, _ := setupTestDB(t)
 	stubPassthroughResolve()
 	seedFeed(t, db, &Feed{Title: "News feed", URL: "https://n.example/f", Tag: "news"})
 

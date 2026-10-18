@@ -433,8 +433,8 @@ func perfMeasure(t *testing.T, d perfDist, enforce bool, env func(string, ...any
 	if err != nil {
 		return nil, err
 	}
-	env("%s: SQLite %s; %d articles, %d feeds, drr.db %d MB, packs %d MB; FTS5 %d segments in %d levels (%d with entries)",
-		d.name, stats.SQLiteVersion, stats.Articles, stats.Feeds, stats.DBBytes>>20, stats.PackBytes>>20, segs, levels, stats.FTSSegments)
+	env("%s: SQLite %s; %d articles, %d feeds, drr.db %d MB (bodies %d MB); FTS5 %d segments in %d levels (%d with entries)",
+		d.name, stats.SQLiteVersion, stats.Articles, stats.Feeds, stats.DBBytes>>20, stats.BodyBytes>>20, segs, levels, stats.FTSSegments)
 	srv := httptest.NewServer(newMux())
 	defer srv.Close()
 	c := &perfClient{base: srv.URL, hc: srv.Client()}
@@ -791,19 +791,12 @@ func perfWrites(c *perfClient, st *engine.Store, dir, dist string, sh perfdb.Sha
 	}); err != nil {
 		return rows, err
 	}
-	// As the fetch cycle runs it: the members' facts collected before the
-	// write (D6's remedy, info), then the phase's write transaction (gated),
-	// then the sweep after its COMMIT (info).
-	start := time.Now()
-	facts, err := st.CollectExpiryFacts(ctx, due+86400, engine.ExpireBudget)
-	if err != nil {
-		return rows, err
-	}
-	collected := time.Since(start)
+	// As the fetch cycle runs it: the phase's write transaction (gated), then
+	// the sweep after its COMMIT (info). No body is read: keys are released
+	// from article_assets (D74, the storage-collapse spec §2.2).
 	var n int
-	start = time.Now()
+	start := time.Now()
 	if err := st.Write(ctx, func(tx *engine.Tx) (err error) {
-		tx.UseExpiryFacts(facts)
 		n, err = tx.Expire(ctx, due+86400, engine.ExpireBudget)
 		return err
 	}); err != nil {
@@ -816,7 +809,6 @@ func perfWrites(c *perfClient, st *engine.Store, dir, dist string, sh perfdb.Sha
 		return rows, err
 	}
 	rows = append(rows,
-		newPerfRow("expiry", dist, fmt.Sprintf("its facts, before BEGIN (D6: %d members)", facts.Len()), []time.Duration{collected}, 0, gateInfo, 0, false, enforce),
 		newPerfRow("expiry", dist, fmt.Sprintf("one phase (%d rows)", n), []time.Duration{phase}, perfExpireCeiling, gateBudget, 0, false, enforce),
 		newPerfRow("expiry", dist, fmt.Sprintf("its asset sweep (%d files)", swept), []time.Duration{time.Since(start)}, 0, gateInfo, 0, false, enforce))
 	return rows, nil
@@ -930,7 +922,7 @@ func TestPerfMeasureOnAPartialStore(t *testing.T) {
 		}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			db, _, dir := setupTestDB(t)
+			db, dir := setupTestDB(t)
 			f := &Feed{Title: "Solo", URL: "http://x/solo"}
 			seedFeed(t, db, f)
 			for i := range int64(30) {

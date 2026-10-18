@@ -13,8 +13,8 @@ import (
 
 // fakeBuild stands in for the real build (4b.4 wires that): it asserts
 // .import is empty when handed over (the RENAME_NOREPLACE probe cleaned up),
-// then writes a drr.db, a pack and an asset the way engine.Open and the build
-// would, and returns a no-op closer.
+// then writes a drr.db and an asset the way engine.Open and the build would,
+// and returns a no-op closer.
 func fakeBuild(t *testing.T) func(string) (func() error, error) {
 	t.Helper()
 	return func(imp string) (func() error, error) {
@@ -22,7 +22,6 @@ func fakeBuild(t *testing.T) func(string) (func() error, error) {
 			t.Errorf(".import at build start: %v, %v (want empty)", entries, err)
 		}
 		writeFile(t, filepath.Join(imp, dbName), "not really sqlite")
-		writeFile(t, filepath.Join(imp, packsName, "0.gz"), "pack")
 		writeFile(t, filepath.Join(imp, assetsName, "ab", "abcdef0123456789.png"), "png")
 		return func() error { return nil }, nil
 	}
@@ -85,8 +84,8 @@ func TestProtocolPublishesIntoAnEmptyDir(t *testing.T) {
 	if err := runFake(t, dir, from, nil); err != nil {
 		t.Fatal(err)
 	}
-	wantShape(t, dir, "assets/", dbName, "packs/")
-	wantShape(t, filepath.Join(dir, packsName), "0.gz")
+	wantShape(t, dir, "assets/", dbName)
+	wantShape(t, filepath.Join(dir, assetsName), "ab/")
 }
 
 func TestProtocolRefusesAMissingDirAndCreatesNothing(t *testing.T) {
@@ -135,16 +134,24 @@ func TestProtocolRefusesForeignEntriesAndKeepsThem(t *testing.T) {
 	wantShape(t, dir, "notes.txt")
 }
 
-func TestProtocolRefusesABarePacksOrAssetsDir(t *testing.T) {
-	for _, name := range []string{packsName, assetsName} {
-		t.Run(name, func(t *testing.T) {
-			dir := t.TempDir()
-			writeFile(t, filepath.Join(dir, name, "keep"), "data")
-			wantRefusal(t, runFake(t, dir, t.TempDir(), nil), name+"/ is not a leftover of drr import srr (no .import/ beside it)")
-			wantShape(t, dir, name+"/")
-			wantShape(t, filepath.Join(dir, name), "keep")
-		})
-	}
+func TestProtocolRefusesABareAssetsDir(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, assetsName, "keep"), "data")
+	wantRefusal(t, runFake(t, dir, t.TempDir(), nil), "assets/ is not a leftover of drr import srr (no .import/ beside it)")
+	wantShape(t, dir, "assets/")
+	wantShape(t, filepath.Join(dir, assetsName), "keep")
+}
+
+// A packs/ directory is no import's leftover (D74, the storage-collapse spec
+// §2.6): the build never creates one, so even beside .import/ it is a foreign
+// entry, refused and kept.
+func TestProtocolRefusesAPacksDirEvenBesideImport(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, importDirName, "stale"), "old run")
+	writeFile(t, filepath.Join(dir, "packs", "0.gz"), "data")
+	wantRefusal(t, runFake(t, dir, t.TempDir(), nil), "did not create: packs")
+	wantShape(t, dir, ".import/", "packs/")
+	wantShape(t, filepath.Join(dir, "packs"), "0.gz")
 }
 
 func TestProtocolRefusesAnAllowlistedNameThatIsNotADirectory(t *testing.T) {
@@ -158,10 +165,10 @@ func TestProtocolRefusesAnAllowlistedNameThatIsNotADirectory(t *testing.T) {
 		if err := os.Mkdir(filepath.Join(dir, importDirName), 0o750); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.Symlink(elsewhere, filepath.Join(dir, packsName)); err != nil {
+		if err := os.Symlink(elsewhere, filepath.Join(dir, assetsName)); err != nil {
 			t.Fatal(err)
 		}
-		wantRefusal(t, runFake(t, dir, t.TempDir(), nil), "packs is not a directory")
+		wantRefusal(t, runFake(t, dir, t.TempDir(), nil), "assets is not a directory")
 		if _, err := os.Stat(elsewhere); err != nil {
 			t.Fatalf("the symlink's target is gone: %v", err)
 		}
@@ -194,9 +201,7 @@ func TestProtocolRefusesOverlap(t *testing.T) {
 func TestProtocolClearsEveryAllowedLeftoverShape(t *testing.T) {
 	for _, set := range [][]string{
 		{importDirName},
-		{importDirName, packsName},
 		{importDirName, assetsName},
-		{importDirName, packsName, assetsName},
 	} {
 		t.Run(strings.Join(set, "+"), func(t *testing.T) {
 			dir := t.TempDir()
@@ -206,9 +211,9 @@ func TestProtocolClearsEveryAllowedLeftoverShape(t *testing.T) {
 			if err := runFake(t, dir, t.TempDir(), nil); err != nil {
 				t.Fatal(err)
 			}
-			wantShape(t, dir, "assets/", dbName, "packs/")
-			if _, err := os.Stat(filepath.Join(dir, packsName, "stale")); !errors.Is(err, os.ErrNotExist) {
-				t.Fatalf("packs/stale survived the clear: %v", err)
+			wantShape(t, dir, "assets/", dbName)
+			if _, err := os.Stat(filepath.Join(dir, assetsName, "stale")); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("assets/stale survived the clear: %v", err)
 			}
 		})
 	}
@@ -216,7 +221,7 @@ func TestProtocolClearsEveryAllowedLeftoverShape(t *testing.T) {
 
 func TestProtocolClearsImportLastAndACrashInsideTheClearConverges(t *testing.T) {
 	dir := t.TempDir()
-	for _, n := range []string{importDirName, packsName, assetsName} {
+	for _, n := range []string{importDirName, assetsName} {
 		writeFile(t, filepath.Join(dir, n, "stale"), "old run")
 	}
 	var order []string
@@ -235,7 +240,7 @@ func TestProtocolClearsImportLastAndACrashInsideTheClearConverges(t *testing.T) 
 		!strings.Contains(err.Error(), "clear a failed import's") {
 		t.Fatalf("the crashed clear: err = %v, want a clear failure that is not os.ErrExist (exit 3 is the lock's alone)", err)
 	}
-	if want := []string{packsName, assetsName}; !slices.Equal(order, want) {
+	if want := []string{assetsName}; !slices.Equal(order, want) {
 		t.Fatalf("clear order %v, want %v first (.import last)", order, want)
 	}
 	wantShape(t, dir, ".import/", "assets/")
@@ -243,7 +248,7 @@ func TestProtocolClearsImportLastAndACrashInsideTheClearConverges(t *testing.T) 
 	if err := runFake(t, dir, t.TempDir(), nil); err != nil {
 		t.Fatalf("the run after a crash inside the clear: %v", err)
 	}
-	wantShape(t, dir, "assets/", dbName, "packs/")
+	wantShape(t, dir, "assets/", dbName)
 }
 
 func TestProtocolLockBusyWrapsErrExistAndReleases(t *testing.T) {
@@ -267,7 +272,7 @@ func TestProtocolLockBusyWrapsErrExistAndReleases(t *testing.T) {
 }
 
 func TestProtocolPublishConflictIsNotErrExist(t *testing.T) {
-	for _, name := range []string{packsName, dbName} {
+	for _, name := range []string{assetsName, dbName} {
 		t.Run(name, func(t *testing.T) {
 			dir := t.TempDir()
 			build := fakeBuild(t)
@@ -297,11 +302,10 @@ func TestProtocolCrashTable(t *testing.T) {
 		{hookWALChecked, []string{".import/"}, ""},
 		{hookSynced, []string{".import/"}, ""},
 		{hookIdentity, []string{".import/"}, ""},
-		{hookPacksMoved, []string{".import/", "packs/"}, ""},
-		{hookAssetsMoved, []string{".import/", "assets/", "packs/"}, ""},
-		{hookDirSynced, []string{".import/", "assets/", "packs/"}, ""},
-		{hookDBMoved, []string{".import/", "assets/", dbName, "packs/"}, "is a completed import"},
-		{hookDone, []string{"assets/", dbName, "packs/"}, "already holds a drr store"},
+		{hookAssetsMoved, []string{".import/", "assets/"}, ""},
+		{hookDirSynced, []string{".import/", "assets/"}, ""},
+		{hookDBMoved, []string{".import/", "assets/", dbName}, "is a completed import"},
+		{hookDone, []string{"assets/", dbName}, "already holds a drr store"},
 	} {
 		t.Run(c.after, func(t *testing.T) {
 			dir := t.TempDir()
@@ -320,7 +324,7 @@ func TestProtocolCrashTable(t *testing.T) {
 				if err != nil {
 					t.Fatalf("re-run: %v", err)
 				}
-				wantShape(t, dir, "assets/", dbName, "packs/")
+				wantShape(t, dir, "assets/", dbName)
 				return
 			}
 			wantRefusal(t, err, c.rerun)
@@ -341,7 +345,7 @@ func TestProtocolPlantedWALFailsThePublish(t *testing.T) {
 		t.Fatalf("err = %v, want the WAL refusal", err)
 	}
 	wantShape(t, dir, ".import/")
-	wantShape(t, filepath.Join(dir, importDirName), "assets/", dbName, dbName+"-wal", "packs/")
+	wantShape(t, filepath.Join(dir, importDirName), "assets/", dbName, dbName+"-wal")
 }
 
 func TestProtocolBuildFailureLeavesImportAndNamesIt(t *testing.T) {

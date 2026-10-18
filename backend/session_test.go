@@ -10,7 +10,7 @@ import (
 	"testing"
 )
 
-// The facade-level store tests (step-2 design §5.7). They touch the store
+// The session-level store tests (step-2 design §5.7). They touch the store
 // only through the seeding handle and the seams in seam_test.go.
 
 func TestJSONEncodeNoHTMLEscape(t *testing.T) {
@@ -50,7 +50,7 @@ func TestRecipeForFallback(t *testing.T) {
 // A fresh store's first feeds are ids 0 and 1, removal drops the feed, and a
 // later add gets an id no live feed holds (drr never reuses one, D5/D42).
 func TestAddRemoveFeed(t *testing.T) {
-	db, _, _ := setupTestDB(t)
+	db, _ := setupTestDB(t)
 
 	s1 := &Feed{Title: "Feed 1", URL: "http://example.com/1"}
 	s2 := &Feed{Title: "Feed 2", URL: "http://example.com/2"}
@@ -92,7 +92,7 @@ func TestAddRemoveFeed(t *testing.T) {
 // An unknown id is fs.ErrNotExist (serve's writeErr maps it to 404); a
 // negative id is an error too. drr has no id ceiling (D5), so none is asserted.
 func TestFeedByIDUnknownAndNegative(t *testing.T) {
-	db, _, _ := setupTestDB(t)
+	db, _ := setupTestDB(t)
 	if _, err := db.FeedByID(999); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("FeedByID(999) = %v, want fs.ErrNotExist", err)
 	}
@@ -105,7 +105,7 @@ func TestFeedByIDUnknownAndNegative(t *testing.T) {
 // fs.ErrNotExist; both callers (feed rm, DELETE /api/feeds) check FeedByID
 // first.
 func TestRemoveNonExistentFeed(t *testing.T) {
-	db, _, _ := setupTestDB(t)
+	db, _ := setupTestDB(t)
 	if err := db.AddFeed(&Feed{Title: "Feed", URL: "http://example.com"}); err != nil {
 		t.Fatalf("AddFeed: %v", err)
 	}
@@ -120,7 +120,7 @@ func TestRemoveNonExistentFeed(t *testing.T) {
 // What one session commits — a feed and a batch with its fetched_at — is what
 // a fresh handle reads back.
 func TestCommitAndReopen(t *testing.T) {
-	db, _, _ := setupTestDB(t)
+	db, _ := setupTestDB(t)
 	f := &Feed{Title: "Persist Feed", URL: "http://example.com/feed"}
 	seedFeed(t, db, f)
 	putArticlesAt(t, 1234567890, &Item{Feed: f, Title: "one", Content: "c"})
@@ -149,8 +149,8 @@ func TestDBOpenEmptyDir(t *testing.T) {
 }
 
 func TestNewDBSeedsDefaultRecipe(t *testing.T) {
-	db, _, _ := setupTestDB(t) // fresh, empty store
-	r, ok := db.core.Recipes[defaultRecipeName]
+	db, _ := setupTestDB(t) // fresh, empty store
+	r, ok := db.Recipes()[defaultRecipeName]
 	if !ok {
 		t.Fatalf("fresh DB has no %q recipe", defaultRecipeName)
 	}
@@ -175,7 +175,7 @@ func TestHoldStoreLockMakesWritersBusy(t *testing.T) {
 	if !storeLockHeld(t) {
 		t.Fatal("storeLockHeld during the hold = false")
 	}
-	commit := func(ctx context.Context, db *DB) error { return db.Commit(ctx) }
+	commit := func(context.Context, *DB) error { return nil }
 	if err := withDB(true, commit); !errors.Is(err, os.ErrExist) {
 		t.Fatalf("a write during the hold = %v, want an error wrapping os.ErrExist", err)
 	}

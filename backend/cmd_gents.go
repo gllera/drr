@@ -33,7 +33,7 @@ var tsTypes = []struct {
 	doc  string
 	typ  reflect.Type
 }{
-	{"IArticleWire", "one article member: a pack's gzip member and an article listing record (backend ArticleData)", reflect.TypeOf(engine.ArticleData{})},
+	{"IArticleWire", "one article member: the body's gzip member and an article listing record (backend ArticleData)", reflect.TypeOf(engine.ArticleData{})},
 	{"IStateFeedWire", "one feed in GET /api/state (backend stateFeedWire)", reflect.TypeOf(stateFeedWire{})},
 	{"IWatchStateWire", "one watch rule in GET /api/state (backend watchStateWire)", reflect.TypeOf(watchStateWire{})},
 	{"IStateWire", "GET /api/state's body (backend stateWire)", reflect.TypeOf(stateWire{})},

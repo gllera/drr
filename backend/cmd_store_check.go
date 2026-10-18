@@ -4,26 +4,23 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	"os/signal"
-	"path/filepath"
 	"syscall"
 
 	"drr/engine"
 )
 
-// StoreCheckCmd is `drr store check [--repair]` (spec §2.4): drr.db's
-// integrity_check, every article row against its pack member, rows past a
-// pack's end, the FTS rowid set, every feed and watch-rule counter, asset
-// references and ab, and the watch-hit read mirror, all in one read
-// transaction, plus the two crash-residue probes (warnings, never failures).
+// StoreCheckCmd is `drr store check [--repair]` (spec §2.4; D74): drr.db's
+// integrity_check, every body's gzip framing against its isize, the FTS rowid
+// set, every feed and watch-rule counter, asset references and ab, and the
+// watch-hit read mirror, all SQL in one read transaction; no body is inflated.
 // The report goes to stdout. A report with errors exits 4 (errValidation), so
 // a cron health check can tell "the store is inconsistent" from "the store is
 // busy" (3) and "the store could not be read" (5). A data dir with no drr.db
 // is the last of those: this command never creates a store (PROPOSED D72).
 type StoreCheckCmd struct {
-	Repair bool `help:"Also repair what a recount can fix, in one write transaction: every feed and watch-rule counter, every existing asset reference count, ab, the watch-hit read flags, orphan hits and the title index. Then sweep unreferenced assets and check again. Refuses, writing nothing, when drr.db fails its integrity check or a live article's member is unreadable."`
+	Repair bool `help:"Also repair what a recount can fix, in one write transaction: every feed and watch-rule counter, every existing asset reference count, ab, the watch-hit read flags, orphan hits, orphan article asset rows and the title index. Then sweep unreferenced assets and check again. Refuses, writing nothing, when drr.db fails its integrity check or an article's body is damaged."`
 }
 
 // Run prints the report and exits by it. It runs under signal.NotifyContext,
@@ -52,15 +49,11 @@ func (o *StoreCheckCmd) Run() error {
 // one "repaired:" line per rewrite, so it states both what was wrong and what
 // is left; a refused repair's report is the failures that refused it; a
 // committed repair whose re-check could not run returns its list beside the
-// error. It never creates a store (PROPOSED D72): unlike every other
-// command's open (D10), it first requires drr.db in the data dir, so a
-// mistyped -o or DRR_STORE fails as store I/O instead of checking the empty
-// store an open would create.
+// error. It never creates a store (requireExistingStore), so a mistyped -o
+// or DRR_STORE fails as store I/O instead of checking the empty store an open
+// would create.
 func storeCheck(ctx context.Context, repair bool) (*engine.Report, error) {
-	if _, err := os.Stat(filepath.Join(globals.Store, engine.FileName)); err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			return nil, fmt.Errorf("no drr store in %s (check -o or DRR_STORE; store check never creates one): %w", globals.Store, err)
-		}
+	if err := requireExistingStore("store check"); err != nil {
 		return nil, err
 	}
 	s, err := openStore(ctx)
@@ -74,8 +67,8 @@ func storeCheck(ctx context.Context, repair bool) (*engine.Report, error) {
 }
 
 // checkFailure is the verdict on a report: nil when it holds no errors
-// (warnings are crash residue and unreferenced keys), else errValidation with
-// the count.
+// (warnings are referenced keys with no row and a failed sweep), else
+// errValidation with the count.
 func checkFailure(rep *engine.Report) error {
 	if rep.OK() {
 		return nil

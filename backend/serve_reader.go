@@ -15,7 +15,7 @@ import (
 
 // The reader routes (spec §4.1–§4.4, step-3 design §4): the six /api/ routes
 // the reader speaks. They call the engine directly on the process's store
-// (openStore): none of them needs the facade's feed mirror, and none can zero
+// (openStore): none of them needs a store session (db.go), and none can zero
 // an asset reference, so none needs D47's sweep.
 
 // registerReader adds the reader routes to the API mux. GET /api/state takes

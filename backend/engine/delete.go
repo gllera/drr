@@ -20,26 +20,27 @@ const (
 	expireProbeSQL = `SELECT id FROM articles WHERE feed_id = ? AND fetched_at >= ? ORDER BY id LIMIT 1`
 	expireBelowSQL = `DELETE FROM articles WHERE id IN
   (SELECT id FROM articles WHERE feed_id = ? AND id < ? AND saved IS NULL ORDER BY id LIMIT ?)
-  RETURNING id, feed_id, pack, off, len, read`
+  RETURNING id, feed_id, isize, read`
 	expireAllSQL = `DELETE FROM articles WHERE id IN
   (SELECT id FROM articles WHERE feed_id = ? AND saved IS NULL ORDER BY id LIMIT ?)
-  RETURNING id, feed_id, pack, off, len, read`
-	deleteHitsSQL = `DELETE FROM watch_hits WHERE article_id = ? RETURNING rule, read`
+  RETURNING id, feed_id, isize, read`
+	deleteHitsSQL   = `DELETE FROM watch_hits WHERE article_id = ? RETURNING rule, read`
+	deleteAssetsSQL = `DELETE FROM article_assets WHERE article_id = ? RETURNING key`
 )
 
 // deletedRow is one article row a DELETE … RETURNING removed.
 type deletedRow struct {
-	id             int64
-	feed           int
-	pack, off, len int64
-	read           bool
+	id    int64
+	feed  int
+	isize int64
+	read  bool
 }
 
-// deleteReturning runs a DELETE … RETURNING id, feed_id, pack, off, len, read
-// and drains its rows before any follow-up statement runs.
+// deleteReturning runs a DELETE … RETURNING id, feed_id, isize, read and
+// drains its rows before any follow-up statement runs.
 func (t *Tx) deleteReturning(ctx context.Context, q string, args ...any) ([]deletedRow, error) {
 	return queryAll(ctx, t.tx, func(rows *sql.Rows, r *deletedRow) error {
-		return rows.Scan(&r.id, &r.feed, &r.pack, &r.off, &r.len, &r.read)
+		return rows.Scan(&r.id, &r.feed, &r.isize, &r.read)
 	}, q, args...)
 }
 
@@ -101,8 +102,7 @@ type expiringFeed struct {
 	exp int64
 }
 
-// expiringFeeds lists the feeds with exp > 0, in id order: Expire's and
-// CollectExpiryFacts' one order.
+// expiringFeeds lists the feeds with exp > 0, in id order: Expire's order.
 func (t *Tx) expiringFeeds(ctx context.Context) ([]expiringFeed, error) {
 	return queryAll(ctx, t.tx, func(r *sql.Rows, f *expiringFeed) error { return r.Scan(&f.id, &f.exp) },
 		`SELECT id, exp FROM feeds WHERE exp > 0 ORDER BY id`)
@@ -131,7 +131,7 @@ func (t *Tx) DeleteFeed(ctx context.Context, id int) (FeedDeleted, error) {
 		Scan(&res.Articles, &res.Saved); err != nil {
 		return res, err
 	}
-	drs, err := t.deleteReturning(ctx, `DELETE FROM articles WHERE feed_id = ? RETURNING id, feed_id, pack, off, len, read`, id)
+	drs, err := t.deleteReturning(ctx, `DELETE FROM articles WHERE feed_id = ? RETURNING id, feed_id, isize, read`, id)
 	if err != nil {
 		return res, err
 	}
@@ -166,26 +166,12 @@ func (t *Tx) feedExists(ctx context.Context, id int) (bool, error) {
 }
 
 // dropArticle finishes one deleted article row (shared by Expire and
-// DeleteFeed): one member read (D6) yields its ISIZE and asset keys — or the
-// facts collected before the transaction cover it (UseExpiryFacts, D6's
-// remedy) and nothing is read; its FTS entry and hits go, with the counter
-// deltas taken from RETURNING; its keys are released.
-//
-// An unreadable member (D41, amending D11) does not stop the delete: the row
-// is gone with its FTS entry and hits, cb is released by the member's trailer
-// ISIZE when its last 4 bytes are readable, and none of its asset keys is
-// released — a leak, the safe direction. `store check` then reports the
-// drift and `--repair` plus the sweep reclaim it.
+// DeleteFeed): its FTS entry and hits go, with the counter deltas taken from
+// RETURNING; its article_assets rows go and each key they held is released;
+// cb drops by the row's isize. No body is read or decoded under the write
+// lock (D74, the storage-collapse spec §2.2): everything a delete needs is in
+// the row and in article_assets.
 func (t *Tx) dropArticle(ctx context.Context, r deletedRow, d *deltas) error {
-	f, ok := t.facts[r.id]
-	if !ok {
-		var err error
-		if f, err = t.s.memberFacts(r.pack, r.off, r.len); err != nil {
-			f = memberFacts{isize: t.s.trailerISize(r.pack, r.off, r.len)}
-			slog.Warn("deleted an article whose member is unreadable; its asset keys stay referenced until `drr store check --repair`",
-				"article", r.id, "feed", r.feed, "pack", r.pack, "offset", r.off, "error", err)
-		}
-	}
 	if _, err := t.tx.ExecContext(ctx, `DELETE FROM articles_fts WHERE rowid = ?`, r.id); err != nil {
 		return err
 	}
@@ -219,30 +205,17 @@ func (t *Tx) dropArticle(ctx context.Context, r deletedRow, d *deltas) error {
 	if !r.read {
 		fd.unread--
 	}
-	fd.cb -= f.isize
-	for _, key := range f.keys {
+	fd.cb -= r.isize
+	keys, err := queryAll(ctx, t.tx, func(rows *sql.Rows, k *string) error { return rows.Scan(k) }, deleteAssetsSQL, r.id)
+	if err != nil {
+		return err
+	}
+	for _, key := range keys {
 		if err := t.releaseRef(ctx, key, d); err != nil {
 			return err
 		}
 	}
 	return nil
-}
-
-// trailerISize reads a member's last 4 bytes (its ISIZE) on their own, for a
-// member that will not decode; 0 when even they are unreadable.
-func (s *Store) trailerISize(pack, off, n int64) int64 {
-	if n < 4 {
-		return 0
-	}
-	tail, err := readMember(s.packs.dir, pack, off+n-4, 4)
-	if err != nil {
-		return 0
-	}
-	isize, err := memberISize(tail)
-	if err != nil {
-		return 0
-	}
-	return isize
 }
 
 // releaseRef releases one article's reference to key. Reaching n = 0

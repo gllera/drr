@@ -37,9 +37,6 @@ func seedFeeds(t *testing.T, feeds ...*Feed) {
 			t.Fatalf("AddFeed %q: %v", ch.Title, err)
 		}
 	}
-	if err := db.Commit(ctx); err != nil {
-		t.Fatalf("Commit: %v", err)
-	}
 }
 
 func feedOf(title, tag, url string) *Feed {

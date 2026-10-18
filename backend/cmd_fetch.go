@@ -78,12 +78,12 @@ func errExcluded(id int) error {
 // shutdownGrace bounds how long an in-flight --interval cycle may keep running
 // AFTER SIGTERM/SIGINT — and only then. The loop stops starting new cycles at
 // once, but letting the current one finish is what keeps a fetched-but-uncommitted
-// batch (and the packs it is mid-write on) from being thrown away by every
-// graceful restart; the bound only stops a cycle that is already wedged from
-// blocking shutdown forever, and a second signal still hard-kills. A cycle in
-// NORMAL operation (no shutdown pending) runs uncapped — a legitimately long
-// cycle (a big consolidation, slow asset transcodes) must not be guillotined
-// mid-commit and rolled back. A var, not a const, so tests can shrink it.
+// batch from being thrown away by every graceful restart; the bound only stops
+// a cycle that is already wedged from blocking shutdown forever, and a second
+// signal still hard-kills. A cycle in NORMAL operation (no shutdown pending)
+// runs uncapped — a legitimately long cycle (a big consolidation, slow asset
+// transcodes) must not be guillotined mid-commit and rolled back. A var, not a
+// const, so tests can shrink it.
 var shutdownGrace = 30 * time.Second
 
 type FetchCmd struct {
@@ -245,10 +245,10 @@ func feedMatchesTag(feedTag string, sels []string) bool {
 // feed, not every cycle (D73). now is the cycle's clock: the backoff
 // filter measures each feed's due time against it and stamps it as the feed's
 // attempt time.
-func (o *FetchCmd) selectFeeds(db *DB, now int64) ([]*Feed, error) {
+func (o *FetchCmd) selectFeeds(ctx context.Context, db *DB, now int64) ([]*Feed, error) {
 	if len(o.only) > 0 {
 		for _, id := range o.only {
-			ch, err := db.FeedByID(id)
+			ch, err := db.FeedByID(ctx, id)
 			if err != nil {
 				return nil, err
 			}
@@ -256,11 +256,17 @@ func (o *FetchCmd) selectFeeds(db *DB, now int64) ([]*Feed, error) {
 				return nil, errExcluded(id)
 			}
 		}
-		feeds, _ := feedFilter{includeFilter: includeFilter{Feed: o.only}}.apply(db.Feeds())
+	}
+	all, err := db.Feeds(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if len(o.only) > 0 {
+		feeds, _ := feedFilter{includeFilter: includeFilter{Feed: o.only}}.apply(all)
 		return feeds, nil
 	}
 	for _, id := range o.Feed {
-		ch, ok := db.Feeds()[id]
+		ch, ok := all[id]
 		if !ok || !fetchExclusions.excludes(ch) {
 			continue
 		}
@@ -269,7 +275,7 @@ func (o *FetchCmd) selectFeeds(db *DB, now int64) ([]*Feed, error) {
 		}
 		slog.Warn(fmt.Sprintf("feed filter: --feed %d is excluded from fetching in this process (DRR_FETCH_EXCLUDE_FEED/_TAG); skipping it", id))
 	}
-	feeds, warnings := o.apply(db.Feeds())
+	feeds, warnings := o.apply(all)
 	for _, w := range warnings {
 		slog.Warn("feed filter: " + w)
 	}
@@ -475,8 +481,9 @@ type appliedFeed struct {
 type statFunc func(keys []string) (sizes map[string]int64, missing []string, err error)
 
 // applyFetched folds the lock-free fan-out's per-feed results onto the feeds
-// this write session loaded. The guards are srr's, in srr's order, and every
-// one discards the WHOLE record — no items, no seen stamps, no fetch state:
+// this write session reads (once, at its start), and saves each surviving
+// feed's changed fields. The guards are srr's, in srr's order, and every one
+// discards the WHOLE record — no items, no seen stamps, no fetch state:
 //
 //  1. the feed was removed during the fan-out;
 //  2. its URL changed during the fan-out (an operator repoint): the results
@@ -491,21 +498,26 @@ type statFunc func(keys []string) (sizes map[string]int64, missing []string, err
 //
 // A surviving record adopts the fan-out's fetch state wholesale. Its own
 // discovery repoint (the snapshot's URL moved off the pre-fan-out URL) is kept
-// only when no other feed holds that URL now or held it when this session
-// loaded (D4/D53); otherwise the repoint is skipped with a warning, the feed
-// keeps its URL and the record still applies. That is what keeps a write phase
-// from ever writing two feeds with one URL, in whatever order its feeds flush.
+// only when no other feed holds that URL in this transaction now (D4: a URL an
+// earlier record of the phase gave up may be taken, D74, the storage-collapse
+// spec §2.5); otherwise the repoint is skipped with a warning, the feed keeps
+// its URL and the record still applies. That is what keeps a write phase from
+// ever writing two feeds with one URL, in whatever order its records come.
 //
 // stat is the D3 gate described at statFunc; the sizes it reports for the
 // surviving records' own keys are returned for the write phase's asset
 // accounting, and its I/O error aborts the phase (D11). Discards are warn-only
 // — onFeed and the progress line already reported the fan-out's counts.
-func (db *DB) applyFetched(fetched []fetchedFeed, stat statFunc) ([]appliedFeed, map[string]int64, error) {
+func applyFetched(ctx context.Context, db *DB, fetched []fetchedFeed, stat statFunc) ([]appliedFeed, map[string]int64, error) {
+	feeds, err := db.Feeds(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
 	var applied []appliedFeed
 	sizes := map[string]int64{}
 	for _, f := range fetched {
 		snap := f.feed
-		live, ok := db.Feeds()[snap.id]
+		live, ok := feeds[snap.id]
 		if !ok {
 			slog.Warn("feed removed during the fan-out; discarding its fetch",
 				"feed_id", snap.id, "url", snap.URL)
@@ -533,8 +545,13 @@ func (db *DB) applyFetched(fetched []fetchedFeed, stat statFunc) ([]appliedFeed,
 			}
 			maps.Copy(sizes, got)
 		}
+		base := live.clone()
 		if snap.URL != live.URL {
-			if owner, taken := db.urlTaken(snap.URL, live.id); taken {
+			owner, taken, err := db.Tx().FeedIDByURL(ctx, snap.URL)
+			if err != nil {
+				return nil, nil, err
+			}
+			if taken && owner != live.id {
 				slog.Warn("discovered feed URL belongs to another feed; keeping this feed's URL",
 					"feed", live, "discovered_url", snap.URL, "owner_id", owner)
 			} else {
@@ -542,6 +559,9 @@ func (db *DB) applyFetched(fetched []fetchedFeed, stat statFunc) ([]appliedFeed,
 			}
 		}
 		fetchState(snap).applyTo(live)
+		if err := db.SaveFeed(ctx, base, live); err != nil {
+			return nil, nil, err
+		}
 		for _, it := range snap.newItems {
 			it.Feed = live
 		}
@@ -690,9 +710,6 @@ type fetchResults struct {
 	assets   *assetFetcher
 	progress *fetchProgress
 	stamp    int64
-	// expiry is what the write phase's expiry would read from its members,
-	// collected before the phase (D6's remedy, collectExpiryFacts).
-	expiry engine.ExpiryFacts
 }
 
 // fetchSnapshot is everything the fan-out reads from the store, copied inside
@@ -752,10 +769,6 @@ func (o *FetchCmd) runFetch(ctx context.Context, client *http.Client, onFeed fun
 	if err := o.prepare(res); err != nil {
 		return err
 	}
-	// D6's remedy: the members the phase's expiry deletes are read here,
-	// outside the write lock, under the write phase's own uncancellable
-	// context (D50).
-	res.expiry = collectExpiryFacts(context.WithoutCancel(ctx), res.stamp)
 	// The alerts are decided by the fan-out alone; the turn that orders their
 	// delivery is taken inside the write scope below, once the batch is
 	// written, and passed on whatever happens after it (notifyTurns).
@@ -826,7 +839,7 @@ func (o *FetchCmd) runFetch(ctx context.Context, client *http.Client, onFeed fun
 func (o *FetchCmd) snapshot(ctx context.Context, now int64) (*fetchSnapshot, error) {
 	var snap *fetchSnapshot
 	err := withDBCtx(ctx, false, func(ctx context.Context, db *DB) error {
-		feeds, err := o.selectFeeds(db, now)
+		feeds, err := o.selectFeeds(ctx, db, now)
 		if err != nil {
 			return err
 		}
@@ -838,12 +851,20 @@ func (o *FetchCmd) snapshot(ctx context.Context, now int64) (*fetchSnapshot, err
 		if err != nil {
 			return err
 		}
+		recipes, err := db.Recipes(ctx)
+		if err != nil {
+			return err
+		}
+		set, err := db.Settings(ctx)
+		if err != nil {
+			return err
+		}
 		snap = &fetchSnapshot{
 			feeds:     feeds,
-			recipes:   maps.Clone(db.core.Recipes),
-			dedupDays: db.core.DedupDays,
+			recipes:   recipes,
+			dedupDays: set.DedupDays,
 			seen:      seen,
-			fetchedAt: db.FetchedAt(),
+			fetchedAt: set.FetchedAt,
 		}
 		return nil
 	})

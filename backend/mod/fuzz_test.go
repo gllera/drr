@@ -11,7 +11,7 @@ import (
 )
 
 // #sanitize is the writer half of the XSS boundary: whatever it lets through is
-// written into IMMUTABLE packs and rendered by every reader forever. The
+// written into IMMUTABLE article bodies and rendered by every reader forever. The
 // frontend's own sanitizer is defence in depth, not a second chance — a stored
 // script tag is a stored script tag on any client whose filter has a gap.
 //

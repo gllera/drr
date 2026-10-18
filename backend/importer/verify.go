@@ -161,11 +161,12 @@ func verify(ctx context.Context, st *engine.Store, from string, s *snapshot, b *
 	return v, nil
 }
 
-// sameMember is V4 for one article: drr's member and srr's raw line, both
-// decoded generically (UseNumber), must be equal. srr's side never goes
-// through srrimport.Lines, so a decoder bug cannot hide on both sides; the
-// comparison is not byte equality, because older srr packs may escape HTML
-// differently from D2's encoding.
+// sameMember is V4 for one article: drr's member (EncodeMember of the built
+// row's decoded body, tx.Article) and srr's raw line, both decoded
+// generically (UseNumber), must be equal. srr's side never goes through
+// srrimport.Lines, so a decoder bug cannot hide on both sides; the comparison
+// is not byte equality, because older srr packs may escape HTML differently
+// from D2's encoding.
 func sameMember(ctx context.Context, tx *engine.Tx, id int64, raw []byte, fails *failures) error {
 	ad, ok, err := tx.Article(ctx, id)
 	if err != nil {

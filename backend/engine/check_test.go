@@ -4,15 +4,20 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
+
+	"modernc.org/sqlite"
 )
 
 // checkStore is a store exercising every counter the check recounts: two
-// feeds across two packs, a watch rule with read and unread hits, own,
+// feeds, a watch rule with read and unread hits, own,
 // shared and feed-supplied asset keys, a saved article, an expired article
 // and a deleted feed.
 type checkStore struct {
@@ -24,7 +29,7 @@ type checkStore struct {
 
 func newCheckStore(t *testing.T) checkStore {
 	t.Helper()
-	s := openT(t, Options{RotateSize: 400})
+	s := openT(t, Options{})
 	c := checkStore{s: s, own: assetKey(1), plain: assetKey(2)}
 	c.a = addFeed(t, s, "https://a.example/a", func(f *NewFeed) { f.ExpireDays = 1 })
 	c.b = addFeed(t, s, "https://a.example/b")
@@ -52,9 +57,6 @@ func newCheckStore(t *testing.T) checkStore {
 		return err
 	})
 	c.ids = []int64{c.ids[0], c.ids[1], c.ids[2], c.ids[4]}
-	if st := settingsOf(t, s); st.Pack == 0 {
-		t.Fatal("premise: the check store spans more than one pack")
-	}
 	return c
 }
 
@@ -63,9 +65,9 @@ func TestCheckIsCleanOnAStoreThatWentThroughEveryOperation(t *testing.T) {
 	requireClean(t, c.s)
 }
 
-// Spec §2.4 (store check's row↔member comparison): a dateless, titleless,
-// langless, linkless, empty article — with id 0 — must not read as drift, and
-// gets its FTS row.
+// A dateless, titleless, langless, linkless, empty article — with id 0 — is
+// no drift: its isize sums into cb like any other's, it references no key,
+// and it gets its FTS row.
 func TestCheckIsCleanOnSparseArticles(t *testing.T) {
 	s := openT(t, Options{})
 	feed := addFeed(t, s, "https://a.example/f")
@@ -79,96 +81,144 @@ func TestCheckIsCleanOnSparseArticles(t *testing.T) {
 	requireClean(t, s)
 }
 
-// Each check fires on its injected corruption (design §1.4's table).
+// Each item of the check's list (D74, the storage-collapse spec §2.4) fires on
+// a drift injected by SQL, in the list's order. integrity_check has its own
+// test (TestRepairRefusesWhenIntegrityCheckFails), and so do the bodies
+// (TestCheckReportsADamagedBody) and the warning
+// (TestCheckWarnsOnAReferencedKeyWithNoRow).
 func TestCheckFindsEachCorruption(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
 		inject func(t *testing.T, c checkStore)
-		want   string
+		want   func(c checkStore) string
 	}{
-		{"feed total", func(t *testing.T, c checkStore) {
-			exec(t, c.s, `UPDATE feeds SET total = total + 1 WHERE id = ?`, c.b)
-		}, "total"},
-		{"feed unread", func(t *testing.T, c checkStore) {
-			exec(t, c.s, `UPDATE feeds SET unread = unread - 1 WHERE id = ?`, c.b)
-		}, "unread"},
-		{"feed cb", func(t *testing.T, c checkStore) {
-			exec(t, c.s, `UPDATE feeds SET cb = cb + 3 WHERE id = ?`, c.a)
-		}, "cb"},
 		{"missing FTS row", func(t *testing.T, c checkStore) {
 			exec(t, c.s, `DELETE FROM articles_fts WHERE rowid = ?`, c.ids[1])
-		}, "has no FTS row"},
+		}, func(c checkStore) string { return fmt.Sprintf("article %d has no FTS row", c.ids[1]) }},
 		{"FTS row with no article", func(t *testing.T, c checkStore) {
 			exec(t, c.s, `INSERT INTO articles_fts(rowid, tf) VALUES (999, 'ghost')`)
-		}, "FTS row 999 has no article"},
-		{"row and member disagree", func(t *testing.T, c checkStore) {
-			exec(t, c.s, `UPDATE articles SET title = 'other' WHERE id = ?`, c.ids[1])
-		}, "disagree"},
-		{"row past the file's end", func(t *testing.T, c checkStore) {
-			exec(t, c.s, `UPDATE articles SET len = len + 100000 WHERE id = ?`, c.ids[3])
-		}, "past the file's end"},
-		{"row past the current pack's committed size", func(t *testing.T, c checkStore) {
-			st := settingsOf(t, c.s)
-			rows := articleRows(t, c.s)
-			last := rows[len(rows)-1]
-			if last.Pack != st.Pack || last.Off+last.Len != st.PackSize {
-				t.Fatalf("premise: the last article (%+v) does not end the current pack (%+v)", last, st)
-			}
-			f, err := os.OpenFile(packPath(c.s.packs.dir, st.Pack), os.O_WRONLY|os.O_APPEND, 0)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if _, err := f.Write([]byte("residue")); err != nil {
-				t.Fatal(err)
-			}
-			if err := f.Close(); err != nil {
-				t.Fatal(err)
-			}
-			exec(t, c.s, `UPDATE articles SET len = len + 5 WHERE id = ?`, last.ID)
-		}, "past the current pack's committed size"},
-		{"rule counters", func(t *testing.T, c checkStore) {
-			exec(t, c.s, `UPDATE watch_rules SET unread = unread + 2`)
-		}, "watch rule"},
-		{"asset_refs.n", func(t *testing.T, c checkStore) {
-			exec(t, c.s, `UPDATE asset_refs SET n = n + 1 WHERE key = ?`, c.own)
-		}, "asset key " + assetKey(1)},
+		}, func(checkStore) string { return "FTS row 999 has no article" }},
+		{"feed total", func(t *testing.T, c checkStore) {
+			exec(t, c.s, `UPDATE feeds SET total = total + 1 WHERE id = ?`, c.b)
+		}, func(c checkStore) string { return fmt.Sprintf("feed %d: total 4, recount 3", c.b) }},
+		{"feed unread", func(t *testing.T, c checkStore) {
+			exec(t, c.s, `UPDATE feeds SET unread = unread - 1 WHERE id = ?`, c.b)
+		}, func(c checkStore) string { return fmt.Sprintf("feed %d: unread 1, recount 2", c.b) }},
+		{"feed cb", func(t *testing.T, c checkStore) {
+			exec(t, c.s, `UPDATE feeds SET cb = cb + 3 WHERE id = ?`, c.a)
+		}, func(c checkStore) string { return fmt.Sprintf("feed %d: cb ", c.a) }},
 		{"ab of a feed that owns nothing", func(t *testing.T, c checkStore) {
 			exec(t, c.s, `UPDATE feeds SET ab = 5 WHERE id = ?`, c.b)
-		}, "ab 5, owner sum 0"},
+		}, func(c checkStore) string { return fmt.Sprintf("feed %d: ab 5, owner sum 0", c.b) }},
+		{"ab of an owner", func(t *testing.T, c checkStore) {
+			exec(t, c.s, `UPDATE feeds SET ab = ab + 1 WHERE id = ?`, c.a)
+		}, func(c checkStore) string { return fmt.Sprintf("feed %d: ab 65, owner sum 64", c.a) }},
+		{"rule total", func(t *testing.T, c checkStore) {
+			exec(t, c.s, `UPDATE watch_rules SET total = total + 2`)
+		}, func(checkStore) string { return `watch rule "news": total 4, recount 2` }},
+		{"rule unread", func(t *testing.T, c checkStore) {
+			exec(t, c.s, `UPDATE watch_rules SET unread = unread + 2`)
+		}, func(checkStore) string { return `watch rule "news": unread 2, recount 0` }},
 		{"a hit for a missing rule", func(t *testing.T, c checkStore) {
 			exec(t, c.s, `INSERT INTO watch_hits(article_id, rule, read) VALUES (?, 'ghost', 0)`, c.ids[1])
-		}, `rule "ghost"`},
-		{"hit read mismatch", func(t *testing.T, c checkStore) {
-			exec(t, c.s, `UPDATE watch_hits SET read = 1 - read WHERE article_id = ?`, c.ids[2])
-		}, "disagree with their article's read flag"},
+		}, func(checkStore) string { return `1 watch hits name rule "ghost", which does not exist` }},
 		{"orphan hit", func(t *testing.T, c checkStore) {
 			exec(t, c.s, `INSERT INTO watch_hits(article_id, rule, read) VALUES (999, 'news', 0)`)
-		}, "an article that does not exist"},
+		}, func(checkStore) string { return "1 watch hits name an article that does not exist" }},
+		{"hit read mismatch", func(t *testing.T, c checkStore) {
+			exec(t, c.s, `UPDATE watch_hits SET read = 1 - read WHERE article_id = ?`, c.ids[2])
+		}, func(checkStore) string { return "1 watch hits disagree with their article's read flag" }},
 		{"invalid key row", func(t *testing.T, c checkStore) {
 			exec(t, c.s, `INSERT INTO asset_refs(key, n, owner_feed, size) VALUES ('drr.db', 0, 0, 1)`)
-		}, `"drr.db" is not an asset key`},
-		{"row in a pack above the current one", func(t *testing.T, c checkStore) {
-			st := settingsOf(t, c.s)
-			rows := articleRows(t, c.s)
-			last := rows[len(rows)-1]
-			m, err := c.s.ReadMember(last.Pack, last.Off, last.Len)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := os.WriteFile(packPath(c.s.packs.dir, st.Pack+1), m, 0o640); err != nil {
-				t.Fatal(err)
-			}
-			exec(t, c.s, `UPDATE articles SET pack = ?, off = 0 WHERE id = ?`, st.Pack+1, last.ID)
-		}, "is above the current pack"},
+		}, func(checkStore) string { return `asset_refs row "drr.db" is not an asset key` }},
+		{"asset_refs.n", func(t *testing.T, c checkStore) {
+			exec(t, c.s, `UPDATE asset_refs SET n = n + 1 WHERE key = ?`, c.own)
+		}, func(c checkStore) string { return "asset key " + c.own + ": n 3, recount 2" }},
+		{"asset_refs.n of a key nothing references", func(t *testing.T, c checkStore) {
+			exec(t, c.s, `INSERT INTO asset_refs(key, n, owner_feed, size) VALUES (?, 2, ?, 0)`, assetKey(8), c.a)
+		}, func(checkStore) string { return "asset key " + assetKey(8) + ": n 2, recount 0" }},
+		{"orphan article_assets row", func(t *testing.T, c checkStore) {
+			exec(t, c.s, `INSERT INTO article_assets(article_id, key) VALUES (999, ?)`, c.own)
+		}, func(checkStore) string { return "1 article_assets rows name an article that does not exist" }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			c := newCheckStore(t)
 			tc.inject(t, c)
 			r := checkOf(t, c.s)
-			if r.OK() || !strings.Contains(strings.Join(r.Errors, "\n"), tc.want) {
-				t.Errorf("errors = %q, want one containing %q", r.Errors, tc.want)
+			if want := tc.want(c); r.OK() || !strings.Contains(strings.Join(r.Errors, "\n"), want) {
+				t.Errorf("errors = %q, want one containing %q", r.Errors, want)
 			}
 		})
+	}
+}
+
+// The check reads each body's framing, inflating nothing (D74): a body too
+// short for a gzip member or without gzip's magic, and a member whose ISIZE
+// trailer differs from the row's isize, are each one error naming the
+// article and its feed. The isize case moves the feed's cb with it, so the
+// body's line is the only error.
+func TestCheckReportsADamagedBody(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		damage []string
+		want   func(id, feed, isize int64) string
+	}{
+		{"empty body", []string{`UPDATE articles SET body = x'' WHERE id = ?`},
+			func(id, feed, _ int64) string {
+				return fmt.Sprintf("article %d (feed %d): body is not a gzip member (0 bytes)", id, feed)
+			}},
+		{"20 zero bytes", []string{`UPDATE articles SET body = x'` + strings.Repeat("00", 20) + `' WHERE id = ?`},
+			func(id, feed, _ int64) string {
+				return fmt.Sprintf("article %d (feed %d): body is not a gzip member (20 bytes)", id, feed)
+			}},
+		{"isize off by one", []string{
+			`UPDATE articles SET isize = isize + 1 WHERE id = ?`,
+			`UPDATE feeds SET cb = cb + 1 WHERE id = (SELECT feed_id FROM articles WHERE id = ?)`,
+		}, func(id, feed, isize int64) string {
+			return fmt.Sprintf("article %d (feed %d): isize %d, gzip trailer %d", id, feed, isize+1, isize)
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := newCheckStore(t)
+			id := c.ids[1]
+			feed := queryInt(t, c.s, `SELECT feed_id FROM articles WHERE id = ?`, id)
+			isize := queryInt(t, c.s, `SELECT isize FROM articles WHERE id = ?`, id)
+			for _, q := range tc.damage {
+				exec(t, c.s, q, id)
+			}
+			if r := checkOf(t, c.s); !slices.Equal(r.Errors, []string{tc.want(id, feed, isize)}) {
+				t.Errorf("errors = %q, want exactly %q", r.Errors, tc.want(id, feed, isize))
+			}
+		})
+	}
+}
+
+// A damaged body refuses the repair as a failing integrity_check does (D44,
+// D74), writing nothing: not the counter drift it would otherwise fix, not
+// gen or rgen. The report is the refusal followed by the body's line.
+func TestRepairRefusesWithADamagedBody(t *testing.T) {
+	c := newCheckStore(t)
+	id := c.ids[1]
+	feed := queryInt(t, c.s, `SELECT feed_id FROM articles WHERE id = ?`, id)
+	exec(t, c.s, `UPDATE feeds SET total = total + 1 WHERE id = ?`, c.b) // a drift it would otherwise fix
+	exec(t, c.s, `UPDATE articles SET body = x'' WHERE id = ?`, id)
+	before, totalBefore := settingsOf(t, c.s), feedRow(t, c.s, c.b).Total
+	rr, err := c.s.Repair(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		"repair refused: integrity_check failed or a body is damaged; nothing was written",
+		fmt.Sprintf("article %d (feed %d): body is not a gzip member (0 bytes)", id, feed),
+	}
+	if !slices.Equal(rr.Errors, want) || len(rr.Repaired) != 0 {
+		t.Fatalf("Repair = %+v, want errors %q and nothing repaired", rr, want)
+	}
+	if after := settingsOf(t, c.s); after != before {
+		t.Errorf("settings changed %+v → %+v", before, after)
+	}
+	if total := feedRow(t, c.s, c.b).Total; total != totalBefore {
+		t.Errorf("the refused repair rewrote total %d → %d", totalBefore, total)
 	}
 }
 
@@ -178,37 +228,73 @@ func TestCheckWarnsOnAReferencedKeyWithNoRow(t *testing.T) {
 	c := newCheckStore(t)
 	exec(t, c.s, `DELETE FROM asset_refs WHERE key = ?`, c.plain) // size 0: no ab moves
 	r := checkOf(t, c.s)
-	if !r.OK() || len(r.Warnings) != 1 || !strings.Contains(r.Warnings[0], c.plain) {
+	if !r.OK() || len(r.Warnings) != 1 || r.Warnings[0] != "asset key "+c.plain+" is referenced by 1 articles but has no asset_refs row" {
 		t.Errorf("report = %+v, want OK with one warning naming %s", r, c.plain)
 	}
 }
 
-// Crash residue — bytes past pack_size, a pack numbered above pack — is a
-// warning, never an error.
-func TestCheckReportsResidueAsAWarning(t *testing.T) {
+// An asset_refs row at n = 0 that nothing references is a pending sweep, not
+// drift: the commit that zeroed it and the sweep that unlinks it are separate
+// transactions (spec §3.3). It is neither an error nor a warning, and its size
+// is in no feed's ab.
+func TestCheckLeavesAZeroRowToTheSweep(t *testing.T) {
 	c := newCheckStore(t)
-	st := settingsOf(t, c.s)
-	f, err := os.OpenFile(packPath(c.s.packs.dir, st.Pack), os.O_WRONLY|os.O_APPEND, 0)
+	exec(t, c.s, `INSERT INTO asset_refs(key, n, owner_feed, size) VALUES (?, 0, ?, 7)`, assetKey(8), c.a)
+	requireClean(t, c.s)
+}
+
+// An article_assets row or a watch hit naming an article that does not exist
+// is an error, and the repair deletes both (D74, the storage-collapse spec
+// §2.4): a delete releases its article's rows in its own transaction, so
+// either is drift, never a pending state. An orphan article_assets row is no
+// reference: n is judged by the live articles' rows alone.
+func TestCheckReportsOrphanAssetRowsAndOrphanHits(t *testing.T) {
+	c := newCheckStore(t)
+	exec(t, c.s, `INSERT INTO article_assets(article_id, key) VALUES (999, ?), (998, ?)`, c.own, c.plain)
+	exec(t, c.s, `INSERT INTO watch_hits(article_id, rule, read) VALUES (999, 'news', 0)`)
+	r := checkOf(t, c.s)
+	errs := strings.Join(r.Errors, "\n")
+	for _, want := range []string{
+		"2 article_assets rows name an article that does not exist",
+		"1 watch hits name an article that does not exist",
+	} {
+		if !strings.Contains(errs, want) {
+			t.Errorf("errors = %q, want one containing %q", r.Errors, want)
+		}
+	}
+	if strings.Contains(errs, "asset key ") {
+		t.Errorf("an orphan article_assets row moved a key's recount: %q", r.Errors)
+	}
+
+	rr, err := c.s.Repair(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.Write([]byte("residue")); err != nil {
-		t.Fatal(err)
+	repaired := strings.Join(rr.Repaired, "\n")
+	for _, want := range []string{
+		"deleted 2 article_assets rows whose article does not exist",
+		"deleted 1 watch hits whose rule or article does not exist",
+	} {
+		if !strings.Contains(repaired, want) {
+			t.Errorf("repaired = %q, want a line containing %q", rr.Repaired, want)
+		}
 	}
-	f.Close()
-	if err := os.WriteFile(packPath(c.s.packs.dir, st.Pack+1), []byte("orphan"), 0o640); err != nil {
-		t.Fatal(err)
+	if !rr.OK() || len(rr.Warnings) != 0 {
+		t.Errorf("re-check after the repair = %+v, want clean", rr)
 	}
-	r := checkOf(t, c.s)
-	if !r.OK() || len(r.Warnings) != 2 {
-		t.Errorf("report = %+v, want OK with two residue warnings", r)
+	if n := queryInt(t, c.s, `SELECT count(*) FROM article_assets WHERE article_id IN (998, 999)`); n != 0 {
+		t.Errorf("%d orphan article_assets rows survived the repair", n)
 	}
+	if n := queryInt(t, c.s, `SELECT count(*) FROM watch_hits WHERE article_id = 999`); n != 0 {
+		t.Errorf("%d orphan hits survived the repair", n)
+	}
+	requireClean(t, c.s)
 }
 
-// Repair fixes every repairable drift at once (D44): counters, FTS, the hit
-// mirror and orphan hits, asset_refs.n of existing rows (an unreferenced row
-// goes to 0 and is swept) and ab; it creates no asset_refs row and bumps gen
-// and rgen.
+// Repair fixes every repairable drift at once (D44) and lists each: the feed
+// counters, FTS, the hit mirror and orphan hits, orphan article_assets rows,
+// asset_refs.n of existing rows (an unreferenced row goes to 0 and is swept)
+// and ab; it creates no asset_refs row and bumps gen and rgen.
 func TestRepairFixesEveryRepairableDrift(t *testing.T) {
 	c := newCheckStore(t)
 	unref := assetKey(7)
@@ -219,6 +305,7 @@ func TestRepairFixesEveryRepairableDrift(t *testing.T) {
 	exec(t, c.s, `UPDATE asset_refs SET n = n + 2 WHERE key = ?`, c.own)
 	exec(t, c.s, `INSERT INTO asset_refs(key, n, owner_feed, size) VALUES (?, 3, ?, 1)`, unref, c.a)
 	exec(t, c.s, `DELETE FROM asset_refs WHERE key = ?`, c.plain)
+	exec(t, c.s, `INSERT INTO article_assets(article_id, key) VALUES (999, ?)`, c.own)
 	exec(t, c.s, `INSERT INTO watch_hits(article_id, rule, read) VALUES (?, 'ghost', 0), (999, 'news', 0)`, c.ids[1])
 	exec(t, c.s, `UPDATE watch_hits SET read = 1 - read WHERE article_id = ?`, c.ids[2])
 	exec(t, c.s, `UPDATE watch_rules SET total = total + 5`)
@@ -227,10 +314,26 @@ func TestRepairFixesEveryRepairableDrift(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !r.OK() || len(r.Repaired) == 0 {
+	if !r.OK() {
 		var b bytes.Buffer
 		_, _ = r.WriteTo(&b)
-		t.Fatalf("repair left errors or repaired nothing:\n%s", b.String())
+		t.Fatalf("repair left errors:\n%s", b.String())
+	}
+	repaired := strings.Join(r.Repaired, "\n")
+	for _, want := range []string{
+		fmt.Sprintf("feed %d: total/unread/cb 4/3/", c.b),
+		"deleted 2 watch hits whose rule or article does not exist",
+		"re-mirrored 1 watch hits from their articles' read flags",
+		`watch rule "news": total/unread 7/0 → 2/0`,
+		"deleted 1 article_assets rows whose article does not exist",
+		"asset key " + c.own + ": n 4 → 2",
+		"asset key " + unref + ": n 3 → 0",
+		fmt.Sprintf("feed %d: ab 4 → 0", c.b),
+		"articles_fts rebuilt (4 rows)",
+	} {
+		if !strings.Contains(repaired, want) {
+			t.Errorf("repaired = %q, want a line containing %q", r.Repaired, want)
+		}
 	}
 	refs := assetRefs(t, c.s)
 	if _, ok := refs[unref]; ok {
@@ -248,54 +351,89 @@ func TestRepairFixesEveryRepairableDrift(t *testing.T) {
 	}
 }
 
-// What a recount cannot fix stays an error after a repair: a row that
-// disagrees with its member (the member is the truth; v1 has no rebuild) and
-// a row naming no asset key (never unlinked).
+// What a recount cannot fix stays after a repair: a row naming no asset key
+// stays an error (it is never unlinked, so the sweep keeps it), and a key live
+// articles reference with no asset_refs row stays a warning (repair creates
+// no row, §3.5).
 func TestRepairLeavesWhatItCannotFix(t *testing.T) {
 	c := newCheckStore(t)
-	exec(t, c.s, `UPDATE articles SET title = 'other' WHERE id = ?`, c.ids[1])
+	exec(t, c.s, `DELETE FROM asset_refs WHERE key = ?`, c.plain)
 	exec(t, c.s, `INSERT INTO asset_refs(key, n, owner_feed, size) VALUES ('../x', 1, 0, 1)`)
+	logs := captureSlog(t)
 	r, err := c.s.Repair(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	joined := strings.Join(r.Errors, "\n")
-	if !strings.Contains(joined, "disagree") || !strings.Contains(joined, `"../x" is not an asset key`) || len(r.Errors) != 2 {
-		t.Errorf("errors after repair = %q", r.Errors)
+	if len(r.Errors) != 1 || r.Errors[0] != `asset_refs row "../x" is not an asset key` {
+		t.Errorf("errors after repair = %q, want the row naming no asset key alone", r.Errors)
+	}
+	if len(r.Warnings) != 1 || r.Warnings[0] != "asset key "+c.plain+" is referenced by 1 articles but has no asset_refs row" {
+		t.Errorf("warnings after repair = %q, want the row-less referenced key", r.Warnings)
+	}
+	refs := assetRefs(t, c.s)
+	if _, ok := refs[c.plain]; ok {
+		t.Error("repair created an asset_refs row")
+	}
+	if _, ok := refs["../x"]; !ok {
+		t.Error("the sweep deleted the row naming no asset key")
+	}
+	if !strings.Contains(logs.String(), "asset_refs row is not an asset key; kept, nothing unlinked") {
+		t.Errorf("the sweep did not warn about the row it kept:\n%s", logs.String())
 	}
 }
 
-// D44: an unreadable live member refuses the repair with no writes — a recount
-// missing its keys would zero a shared asset's n and the sweep would unlink
-// media a live article references.
-func TestRepairRefusesWithAnUnreadableLiveMember(t *testing.T) {
+// breakIndex redefines the partial index articles_unread_id in sqlite_schema
+// without rebuilding it, so its entries no longer match the rows it indexes:
+// SQL-made damage that PRAGMA integrity_check reports. It returns the store
+// reopened, so every connection parses the new definition.
+func breakIndex(t *testing.T, s *Store) *Store {
+	t.Helper()
+	mustWrite(t, s, func(tx *Tx) error {
+		for _, q := range []string{
+			`PRAGMA writable_schema = ON`,
+			`UPDATE sqlite_schema SET sql = 'CREATE INDEX articles_unread_id ON articles(feed_id) WHERE read = 0'
+WHERE name = 'articles_unread_id'`,
+			`PRAGMA writable_schema = OFF`,
+		} {
+			if _, err := tx.tx.ExecContext(ctx, q); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return openAt(t, s.Dir(), Options{})
+}
+
+// integrity_check is the one item of the check's list a repair cannot run
+// past (D74, the storage-collapse spec §2.4): Check reports its lines, and
+// Repair refuses, writing nothing — not even the counter drift it would
+// otherwise fix.
+func TestRepairRefusesWhenIntegrityCheckFails(t *testing.T) {
 	c := newCheckStore(t)
 	exec(t, c.s, `UPDATE feeds SET total = total + 1 WHERE id = ?`, c.b) // a drift it would otherwise fix
-	corruptMember(t, c.s, c.ids[1])                                      // feed b's article referencing own
-	before := settingsOf(t, c.s)
-	ownBefore := assetRefs(t, c.s)[c.own]
-	r, err := c.s.Repair(ctx)
+	s := breakIndex(t, c.s)
+	r := checkOf(t, s)
+	if r.OK() || !strings.HasPrefix(r.Errors[0], "integrity_check: ") {
+		t.Fatalf("Check = %+v, want integrity_check's lines first", r)
+	}
+	before, totalBefore := settingsOf(t, s), feedRow(t, s, c.b).Total
+	rr, err := s.Repair(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r.OK() || len(r.Repaired) != 0 || !strings.HasPrefix(r.Errors[0], "repair refused") {
-		t.Fatalf("report = %+v, want a refusal", r)
+	if rr.OK() || len(rr.Repaired) != 0 || len(rr.Errors) < 2 ||
+		rr.Errors[0] != "repair refused: integrity_check failed or a body is damaged; nothing was written" ||
+		!strings.HasPrefix(rr.Errors[1], "integrity_check: ") {
+		t.Fatalf("Repair = %+v, want the refusal followed by integrity_check's lines", rr)
 	}
-	if !strings.Contains(strings.Join(r.Errors, "\n"), "unreadable") {
-		t.Errorf("the refusal does not name the unreadable member: %q", r.Errors)
-	}
-	if after := settingsOf(t, c.s); after != before {
+	if after := settingsOf(t, s); after != before {
 		t.Errorf("settings changed %+v → %+v", before, after)
 	}
-	if got := assetRefs(t, c.s)[c.own]; got != ownBefore {
-		t.Errorf("the shared asset's row changed %+v → %+v", ownBefore, got)
-	}
-	if f := feedRow(t, c.s, c.b); f.Total != 4 {
-		t.Errorf("the refused repair rewrote total to %d", f.Total)
-	}
-	ownPath, _ := assetPath(c.s.Dir(), c.own)
-	if _, err := os.Stat(ownPath); err != nil {
-		t.Errorf("the shared asset's file is gone: %v", err)
+	if total := feedRow(t, s, c.b).Total; total != totalBefore {
+		t.Errorf("the refused repair rewrote total %d → %d", totalBefore, total)
 	}
 }
 
@@ -313,31 +451,6 @@ func TestReportWriteTo(t *testing.T) {
 	if _, err := (&Report{}).WriteTo(&b); err != nil || b.String() != "store check: ok (0 warnings)\n" {
 		t.Errorf("clean WriteTo = %q, %v", b.String(), err)
 	}
-}
-
-// D41's recovery path: a delete that could not read its member leaves its
-// key referenced; check reports the drift, and repair plus the sweep reclaim
-// the file.
-func TestCheckAndRepairAfterAnUnreadableDelete(t *testing.T) {
-	s := openT(t, Options{})
-	feed := addFeed(t, s, "https://a.example/f", func(f *NewFeed) { f.ExpireDays = 1 })
-	k := assetKey(3)
-	writeAsset(t, s, k, []byte("media"))
-	ids := appendAt(t, s, 1000, map[string]int64{k: 5}, ArticleData{FeedID: feed, Title: "t", Content: img(k)})
-	corruptMember(t, s, ids[0])
-	expire(t, s, 1000+2*day, ExpireBudget)
-	r := checkOf(t, s)
-	if r.OK() || !strings.Contains(strings.Join(r.Errors, "\n"), "asset key "+k+": n 1, recount 0") {
-		t.Fatalf("errors = %q, want the leaked reference", r.Errors)
-	}
-	if r, err := s.Repair(ctx); err != nil || !r.OK() {
-		t.Fatalf("Repair = %+v, %v", r, err)
-	}
-	p, _ := assetPath(s.Dir(), k)
-	if _, err := os.Stat(p); !os.IsNotExist(err) {
-		t.Errorf("the leaked file survived repair + sweep: %v", err)
-	}
-	requireClean(t, s)
 }
 
 // The FTS rebuild must leave an index that a read connection which read it
@@ -372,21 +485,10 @@ func TestRepairRebuildsFTSUnderAWarmReadConnection(t *testing.T) {
 	}
 }
 
-// hookFS runs onRemove each time the asset sweep unlinks a file: after a
-// repair has committed, before its sweep and re-check are done.
-type hookFS struct {
-	FS
-	onRemove func()
-}
-
-func (f hookFS) Remove(name string) error {
-	f.onRemove()
-	return f.FS.Remove(name)
-}
-
-// seedUnreferencedRow gives s one article and an asset_refs row nothing
-// references, and returns its key: the repair sets the row's n to 0, and the
-// sweep that follows unlinks the file, which runs s's hookFS.
+// seedUnreferencedRow gives s one article and an asset_refs row at n = 1 that
+// nothing references, with its file, and returns its key: the repair sets the
+// row's n to 0, and the sweep that follows unlinks the file and deletes the
+// row. Nothing reads through s's read pool.
 func seedUnreferencedRow(t *testing.T, s *Store) string {
 	t.Helper()
 	feed := addFeed(t, s, "https://a.example/f")
@@ -397,27 +499,62 @@ func seedUnreferencedRow(t *testing.T, s *Store) string {
 	return unref
 }
 
+// onCommit runs fn inside every COMMIT of s's write connection (SQLite's
+// commit hook): the moment a write transaction becomes durable, before the
+// code after it runs. The write pool is that one connection, kept for the
+// store's life. The hook is removed at cleanup.
+func onCommit(t *testing.T, s *Store, fn func()) {
+	t.Helper()
+	set := func(hook sqlite.CommitHookFn) error {
+		conn, err := s.db.write.Conn(ctx)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = conn.Close() }()
+		return conn.Raw(func(dc any) error {
+			h, ok := dc.(sqlite.HookRegisterer)
+			if !ok {
+				return fmt.Errorf("driver connection %T takes no commit hook", dc)
+			}
+			h.RegisterCommitHook(hook)
+			return nil
+		})
+	}
+	if err := set(func() int32 { fn(); return 0 }); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := set(nil); err != nil {
+			t.Error(err)
+		}
+	})
+}
+
 // The committed repair's sweep and re-check run on an uncancellable context
-// (D50's rule for work after a COMMIT): a caller that leaves mid-way (an
-// operator's ^C) still gets the swept store and the report, because the
-// repair itself is already durable.
+// (D50's rule for work after a COMMIT): a caller that leaves the moment the
+// repair commits (an operator's ^C) still gets the swept store and the
+// report, because the repair itself is already durable. The caller's context
+// is cancelled from inside the repair's COMMIT, so it is already cancelled
+// when Repair reaches the sweep.
 func TestRepairFinishesAfterTheCallerGoesAway(t *testing.T) {
+	s := openT(t, Options{})
+	unref := seedUnreferencedRow(t, s)
 	cctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	s := openT(t, Options{FS: hookFS{FS: osFS{}, onRemove: cancel}})
-	unref := seedUnreferencedRow(t, s)
+	var commits atomic.Int32
+	onCommit(t, s, func() { commits.Add(1); cancel() })
 
 	r, err := s.Repair(cctx)
 	if err != nil {
 		t.Fatalf("Repair after the caller left: %v", err)
 	}
+	if commits.Load() == 0 || cctx.Err() == nil {
+		t.Fatal("premise: the repair's COMMIT cancels the caller's context")
+	}
 	if !r.OK() || len(r.Warnings) != 0 || len(r.Repaired) == 0 {
 		var b bytes.Buffer
 		_, _ = r.WriteTo(&b)
 		t.Fatalf("report:\n%s\nwant repairs, no errors, no warnings (the sweep finished)", b.String())
-	}
-	if cctx.Err() == nil {
-		t.Fatal("premise: the sweep's unlink cancels the caller's context")
 	}
 	if _, ok := assetRefs(t, s)[unref]; ok {
 		t.Error("the swept row survived: the sweep was cut short")
@@ -426,31 +563,84 @@ func TestRepairFinishesAfterTheCallerGoesAway(t *testing.T) {
 	if _, err := os.Stat(p); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("the unreferenced file: %v, want it unlinked", err)
 	}
+	// What makes the above mean something: under the caller's context, the
+	// sweep would not have run at all.
+	if _, err := s.SweepAssets(cctx); !errors.Is(err, context.Canceled) {
+		t.Errorf("premise: a sweep under the cancelled context = %v, want context.Canceled", err)
+	}
 }
 
-// A re-check that cannot run after a committed repair (packs/ vanishes during
-// the sweep, so the re-check cannot list it) still returns what the repair
-// rewrote, beside the error: the repair is durable, and its list is the only
-// record of what the store had wrong. An error line says the re-check did not
-// run, so the report can never read as a clean store.
-func TestRepairKeepsItsListWhenTheRecheckFails(t *testing.T) {
-	var dir string
-	s := openT(t, Options{FS: hookFS{FS: osFS{}, onRemove: func() {
-		if err := os.Rename(filepath.Join(dir, "packs"), filepath.Join(dir, "packs.gone")); err != nil {
-			t.Errorf("hide packs/: %v", err)
-		}
-	}}})
-	dir = s.Dir()
-	seedUnreferencedRow(t, s)
+// A sweep that fails after a committed repair loses nothing: Repair returns
+// what it rewrote, the re-check still runs, and the failure is a warning. The
+// zeroed row stays for the next sweep, which reclaims the file. The unlink
+// fails because the key's shard directory is read-only.
+func TestRepairKeepsItsListWhenTheSweepFails(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root ignores directory permissions: a read-only shard cannot make the sweep's unlink fail")
+	}
+	s := openT(t, Options{})
+	unref := seedUnreferencedRow(t, s)
+	p, _ := assetPath(s.Dir(), unref)
+	shard := filepath.Dir(p)
+	if err := os.Chmod(shard, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(shard, 0o750) }) // before TempDir's removal
 
 	r, err := s.Repair(ctx)
-	if !errors.Is(err, fs.ErrNotExist) {
-		t.Fatalf("Repair with packs/ gone after its COMMIT = %v, want the re-check's fs.ErrNotExist", err)
+	if err != nil {
+		t.Fatalf("Repair with a failing sweep = %v, want the report alone", err)
+	}
+	if !r.OK() || !strings.Contains(strings.Join(r.Repaired, "\n"), "asset key "+unref+": n 1 → 0") {
+		t.Errorf("report = %+v, want the repair's list and a clean re-check", r)
+	}
+	if len(r.Warnings) != 1 || !strings.HasPrefix(r.Warnings[0], "asset sweep after the repair: unlink "+unref+": ") {
+		t.Errorf("warnings = %q, want the sweep's unlink failure", r.Warnings)
+	}
+	if ref, ok := assetRefs(t, s)[unref]; !ok || ref.N != 0 {
+		t.Errorf("the zeroed row = %+v, %v; want it kept at n 0 for the next sweep", ref, ok)
+	}
+	if _, err := os.Stat(p); err != nil {
+		t.Errorf("the file the sweep could not unlink: %v", err)
+	}
+	if err := os.Chmod(shard, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := s.SweepAssets(ctx); n != 1 || err != nil {
+		t.Errorf("the next sweep = %d, %v; want the row reclaimed", n, err)
+	}
+	requireClean(t, s)
+}
+
+// A re-check that cannot run after a committed repair still returns what the
+// repair rewrote, beside the error: the repair is durable, and its list is the
+// only record of what the store had wrong. An error line says the re-check
+// did not run, so the report can never read as a clean store. The re-check
+// is Repair's only read (its precondition and recount run inside its own
+// write transaction, and the sweep is a write), so a closed read pool fails
+// it alone.
+func TestRepairKeepsItsListWhenTheRecheckFails(t *testing.T) {
+	s := openT(t, Options{})
+	unref := seedUnreferencedRow(t, s)
+	if err := s.db.read.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	r, err := s.Repair(ctx)
+	if err == nil || !strings.Contains(err.Error(), "database is closed") {
+		t.Fatalf("Repair with no read pool = %v, want the re-check's error", err)
 	}
 	if r == nil || len(r.Repaired) == 0 || r.OK() {
 		t.Fatalf("report = %+v, want the repair's list and an error line beside the error", r)
 	}
 	if !strings.Contains(strings.Join(r.Errors, "\n"), "the post-repair check could not run: ") {
 		t.Errorf("errors %q do not say the re-check did not run", r.Errors)
+	}
+	var rows int64
+	mustWrite(t, s, func(tx *Tx) error {
+		return tx.tx.QueryRowContext(ctx, `SELECT count(*) FROM asset_refs WHERE key = ?`, unref).Scan(&rows)
+	})
+	if rows != 0 {
+		t.Error("the repair or its sweep did not commit")
 	}
 }

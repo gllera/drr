@@ -29,7 +29,7 @@ func allowLoopback(t *testing.T) {
 }
 
 func TestRunFetchAllAndProgress(t *testing.T) {
-	db, _, _ := setupTestDB(t)
+	db, _ := setupTestDB(t)
 	allowLoopback(t)
 	seedFeed(t, db, &Feed{Title: "Live", URL: rssServer(t)})
 
@@ -52,7 +52,7 @@ func TestRunFetchAllAndProgress(t *testing.T) {
 }
 
 func TestFetchSSE(t *testing.T) {
-	db, _, _ := setupTestDB(t)
+	db, _ := setupTestDB(t)
 	allowLoopback(t)
 	seedFeed(t, db, &Feed{Title: "Live", URL: rssServer(t)})
 
@@ -83,7 +83,7 @@ func TestFetchSSE(t *testing.T) {
 // TestFetchSSESingleFeed asserts POST /api/fetch?id=N restricts the cycle to
 // that one feed: only its feed event streams, and only its articles land.
 func TestFetchSSESingleFeed(t *testing.T) {
-	db, _, _ := setupTestDB(t)
+	db, _ := setupTestDB(t)
 	allowLoopback(t)
 	live := &Feed{Title: "Live", URL: rssServer(t)}
 	other := &Feed{Title: "Other", URL: rssServer(t)}
@@ -115,7 +115,7 @@ func TestFetchSSESingleFeed(t *testing.T) {
 
 // An unknown id can only fail in-band: SSE has already sent 200.
 func TestFetchSSESingleFeedUnknownID(t *testing.T) {
-	db, _, _ := setupTestDB(t)
+	db, _ := setupTestDB(t)
 	allowLoopback(t)
 	seedFeed(t, db, &Feed{Title: "Live", URL: rssServer(t)})
 
@@ -134,7 +134,7 @@ func TestFetchSSESingleFeedUnknownID(t *testing.T) {
 
 // A malformed id is caught before the SSE headers, so it is a plain 400.
 func TestFetchSSEBadIDParam(t *testing.T) {
-	_, _, _ = setupTestDB(t)
+	_, _ = setupTestDB(t)
 	srv := httptest.NewServer(newMux())
 	t.Cleanup(srv.Close)
 	res, err := http.Post(srv.URL+"/api/fetch?id=abc", "", nil)

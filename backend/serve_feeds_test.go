@@ -78,7 +78,7 @@ func TestCreateFeedProbesOutsideLock(t *testing.T) {
 }
 
 func TestUpdateFeedPreservesStateOnSameURL(t *testing.T) {
-	db, _, _ := setupTestDB(t)
+	db, _ := setupTestDB(t)
 	stubPassthroughResolve()
 	seedFeed(t, db, &Feed{Title: "Old", URL: "https://u.example/feed", FailStreak: 3, FetchError: "x"})
 
@@ -89,7 +89,7 @@ func TestUpdateFeedPreservesStateOnSameURL(t *testing.T) {
 	}
 	// Same URL ⇒ fetch state preserved.
 	err := withDB(false, func(_ context.Context, d *DB) error {
-		ch, e := d.FeedByID(0)
+		ch, e := d.FeedByID(ctx, 0)
 		if e != nil {
 			return e
 		}
@@ -107,7 +107,7 @@ func TestUpdateFeedPreservesStateOnSameURL(t *testing.T) {
 }
 
 func TestUpdateFeedResetsStateOnNewURL(t *testing.T) {
-	db, _, _ := setupTestDB(t)
+	db, _ := setupTestDB(t)
 	stubPassthroughResolve()
 	seedFeed(t, db, &Feed{Title: "Old", URL: "https://u.example/feed", FailStreak: 3, FetchError: "x"})
 
@@ -117,7 +117,7 @@ func TestUpdateFeedResetsStateOnNewURL(t *testing.T) {
 		t.Fatalf("status = %d (%s)", rec.Code, rec.Body)
 	}
 	err := withDB(false, func(_ context.Context, d *DB) error {
-		ch, e := d.FeedByID(0)
+		ch, e := d.FeedByID(ctx, 0)
 		if e != nil {
 			return e
 		}
@@ -132,7 +132,7 @@ func TestUpdateFeedResetsStateOnNewURL(t *testing.T) {
 }
 
 func TestDeleteFeed(t *testing.T) {
-	db, _, _ := setupTestDB(t)
+	db, _ := setupTestDB(t)
 	seedFeed(t, db, &Feed{Title: "Doomed", URL: "https://d.example/feed"})
 
 	rec := doReq(t, newMux(), "DELETE", "/api/feeds/0", "")
@@ -141,7 +141,7 @@ func TestDeleteFeed(t *testing.T) {
 	}
 	// Verify deletion via direct DB read (GET /api/feeds/{id} was removed).
 	err := withDB(false, func(_ context.Context, d *DB) error {
-		_, e := d.FeedByID(0)
+		_, e := d.FeedByID(ctx, 0)
 		if e == nil {
 			t.Fatalf("feed 0 still exists after delete")
 		}
@@ -200,7 +200,7 @@ func TestCreateFeedRequiresTitle(t *testing.T) {
 // The GUI's PUT is a full replace, so a body without a title asks to blank it:
 // saveFeed's guard refuses that too (400), and the stored title stays.
 func TestUpdateFeedRequiresTitle(t *testing.T) {
-	db, _, _ := setupTestDB(t)
+	db, _ := setupTestDB(t)
 	stubPassthroughResolve()
 	seedFeed(t, db, &Feed{Title: "Keep", URL: "https://x.example/feed"})
 	rec := doReq(t, newMux(), "PUT", "/api/feeds/0", `{"url":"https://x.example/feed"}`)
@@ -259,7 +259,7 @@ func TestApplyFeedsAtomicOnBadElement(t *testing.T) {
 // A GUI feed save carries the titleless flag (the edit modal checkbox), so a
 // PUT sets and clears it with full-replace semantics like `feed apply`.
 func TestServeFeedSaveRoundTripsNoTitle(t *testing.T) {
-	db, _, _ := setupTestDB(t)
+	db, _ := setupTestDB(t)
 	seedFeed(t, db, &Feed{Title: "Chan", URL: "https://t.example.com/feed"})
 
 	// Read the persisted state (not the in-memory db which predates the handler).
@@ -267,7 +267,7 @@ func TestServeFeedSaveRoundTripsNoTitle(t *testing.T) {
 		t.Helper()
 		var noTitle bool
 		err := withDB(false, func(_ context.Context, d *DB) error {
-			ch, e := d.FeedByID(0)
+			ch, e := d.FeedByID(ctx, 0)
 			if e != nil {
 				return e
 			}
@@ -304,7 +304,7 @@ func TestServeFeedSaveRoundTripsNoTitle(t *testing.T) {
 // overrides must round-trip through PUT: set → echoed + stored, omitted →
 // cleared.
 func TestServeFeedSaveRoundTripsIngestPipe(t *testing.T) {
-	db, _, _ := setupTestDB(t)
+	db, _ := setupTestDB(t)
 	stubPassthroughResolve()
 	seedFeed(t, db, &Feed{Title: "Chan", URL: "https://t.example.com/feed"})
 
@@ -321,7 +321,7 @@ func TestServeFeedSaveRoundTripsIngestPipe(t *testing.T) {
 		t.Fatalf("echo ingest=%q pipe=%v, want my-fetcher/[#readability #default]", got.Ingest, got.Pipe)
 	}
 	err := withDB(false, func(_ context.Context, d *DB) error {
-		ch, e := d.FeedByID(0)
+		ch, e := d.FeedByID(ctx, 0)
 		if e != nil {
 			return e
 		}
@@ -341,7 +341,7 @@ func TestServeFeedSaveRoundTripsIngestPipe(t *testing.T) {
 		t.Fatalf("PUT status = %d, body %s", rec.Code, rec.Body.String())
 	}
 	err = withDB(false, func(_ context.Context, d *DB) error {
-		ch, e := d.FeedByID(0)
+		ch, e := d.FeedByID(ctx, 0)
 		if e != nil {
 			return e
 		}
@@ -368,7 +368,7 @@ func TestServeFeedSaveRejectsBadPipeToken(t *testing.T) {
 }
 
 func TestServeFeedExpireDaysRoundTrip(t *testing.T) {
-	db, _, _ := setupTestDB(t)
+	db, _ := setupTestDB(t)
 	stubPassthroughResolve()
 	seedFeed(t, db, &Feed{Title: "Old", URL: "https://u.example/feed"})
 
@@ -393,7 +393,7 @@ func TestServeFeedExpireDaysRoundTrip(t *testing.T) {
 }
 
 func TestServeFeedSaveOmittedExpireDaysZeroes(t *testing.T) {
-	db, _, _ := setupTestDB(t)
+	db, _ := setupTestDB(t)
 	stubPassthroughResolve()
 	seedFeed(t, db, &Feed{Title: "Old", URL: "https://u.example/feed", ExpireDays: 30})
 
@@ -405,7 +405,7 @@ func TestServeFeedSaveOmittedExpireDaysZeroes(t *testing.T) {
 		t.Fatalf("status = %d (%s)", rec.Code, rec.Body)
 	}
 	err := withDB(false, func(_ context.Context, d *DB) error {
-		ch, e := d.FeedByID(0)
+		ch, e := d.FeedByID(ctx, 0)
 		if e != nil {
 			return e
 		}
@@ -443,7 +443,7 @@ func TestFeedListViewEmitsDedup(t *testing.T) {
 // that omits them resets both — the reason the webui modal must always send
 // them (mirrors TestServeFeedSaveRoundTripsIngestPipe / …OmittedExpireDaysZeroes).
 func TestServeFeedSaveRoundTripsDedup(t *testing.T) {
-	db, _, _ := setupTestDB(t)
+	db, _ := setupTestDB(t)
 	stubPassthroughResolve()
 	seedFeed(t, db, &Feed{Title: "Chan", URL: "https://t.example.com/feed"})
 
@@ -460,7 +460,7 @@ func TestServeFeedSaveRoundTripsDedup(t *testing.T) {
 		t.Fatalf("echo dedup_days=%d dedup_title=%v, want -1/true", got.DedupDays, got.DedupTitle)
 	}
 	if err := withDB(false, func(_ context.Context, d *DB) error {
-		ch, e := d.FeedByID(0)
+		ch, e := d.FeedByID(ctx, 0)
 		if e != nil {
 			return e
 		}
@@ -479,7 +479,7 @@ func TestServeFeedSaveRoundTripsDedup(t *testing.T) {
 		t.Fatalf("PUT status = %d, body %s", rec.Code, rec.Body.String())
 	}
 	if err := withDB(false, func(_ context.Context, d *DB) error {
-		ch, e := d.FeedByID(0)
+		ch, e := d.FeedByID(ctx, 0)
 		if e != nil {
 			return e
 		}
@@ -508,7 +508,7 @@ func TestServeFeedSaveRejectsBadDedupDays(t *testing.T) {
 // store — and a full-replace body that omits it clears it: the reason the webui
 // modal must always send the field (mirrors TestServeFeedSaveRoundTripsDedup).
 func TestServeFeedSaveRoundTripsSecrets(t *testing.T) {
-	db, _, _ := setupTestDB(t)
+	db, _ := setupTestDB(t)
 	stubPassthroughResolve()
 	seedFeed(t, db, &Feed{Title: "Chan", URL: "https://t.example.com/feed"})
 
@@ -525,7 +525,7 @@ func TestServeFeedSaveRoundTripsSecrets(t *testing.T) {
 		t.Fatalf("echo secrets=%v, want [telegram github]", got.Secrets)
 	}
 	if err := withDB(false, func(_ context.Context, d *DB) error {
-		ch, e := d.FeedByID(0)
+		ch, e := d.FeedByID(ctx, 0)
 		if e != nil {
 			return e
 		}
@@ -544,7 +544,7 @@ func TestServeFeedSaveRoundTripsSecrets(t *testing.T) {
 		t.Fatalf("PUT status = %d, body %s", rec.Code, rec.Body.String())
 	}
 	if err := withDB(false, func(_ context.Context, d *DB) error {
-		ch, e := d.FeedByID(0)
+		ch, e := d.FeedByID(ctx, 0)
 		if e != nil {
 			return e
 		}

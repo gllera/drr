@@ -56,7 +56,7 @@ func TestDedupCmdSetsStoreDefault(t *testing.T) {
 	if err := (&DedupCmd{Days: intPtr(45)}).Run(); err != nil {
 		t.Fatalf("set: %v", err)
 	}
-	if got := reopenDB(t).core.DedupDays; got != 45 {
+	if got := reopenDB(t).DedupDays(); got != 45 {
 		t.Errorf("store DedupDays = %d, want 45", got)
 	}
 	wantErr(t, (&DedupCmd{Days: intPtr(-1)}).Run(), "store default")

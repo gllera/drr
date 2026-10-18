@@ -29,7 +29,7 @@ const FileName = "drr.db"
 
 // SchemaVersion is the PRAGMA user_version this binary reads and writes: the
 // last entry of migrations (TestSchemaVersionIsLatestMigration).
-const SchemaVersion = 1
+const SchemaVersion = 2
 
 // ApplicationID is the PRAGMA application_id migrateV1 stamps on every
 // drr.db ("drr\x00"). A SQLite file with tables but without it is not drr's,

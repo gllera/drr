@@ -299,7 +299,7 @@ func TestEtagMatch(t *testing.T) {
 // too — an untagged, healthy feed says "tag": "", "ferr": "" and
 // "fail_streak": 0 — and the counters are the live ones.
 func TestStateCarriesEveryFeedFieldAtItsZeroValue(t *testing.T) {
-	db, _, _ := setupTestDB(t)
+	db, _ := setupTestDB(t)
 	f := &Feed{Title: "T", URL: "https://x.example/f"}
 	seedFeed(t, db, f)
 	putArticlesAt(t, 1_700_000_000, &Item{Feed: f, Content: "<p>untitled</p>"})

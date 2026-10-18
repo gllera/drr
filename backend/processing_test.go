@@ -350,7 +350,7 @@ func TestProcessItemFeedLangFallback(t *testing.T) {
 
 	// (d) A junk declaration stamps NOTHING — the no-wrong-confident-stamp
 	// property. An unstamped article fails open everywhere downstream; a
-	// wrongly stamped one rides into an immutable pack.
+	// wrongly stamped one rides into an immutable article body.
 	item = &mod.RawItem{Title: "Hi", Content: "Too short", Link: "http://example.com"}
 	if err := processItem(ctx, mod.New(), nil, item, "zz"); err != nil {
 		t.Fatalf("processItem: %v", err)
@@ -547,7 +547,7 @@ func TestProcessItemAbsolutizesRelativeURLs(t *testing.T) {
 		`poster="https://ex.com/p.jpg"`,   // dot-segment relative
 		`href="#fn1"`,                     // in-page anchor
 		`src="#/photo.jpg"`,               // ingest upload marker
-		`src="assets/ab/cdef.webp"`,       // self-hosted key (pack-base relative)
+		`src="assets/ab/cdef.webp"`,       // self-hosted key (data-dir relative)
 		`src="https://other.org/v.mp4"`,   // already absolute
 	} {
 		if !strings.Contains(i.Content, want) {
@@ -563,7 +563,7 @@ func TestProcessItemAbsolutizesRelativeURLs(t *testing.T) {
 // with only the defer, a session still dirty when the loop ends renders its DOM
 // back into i.Content when processItem RETURNS, i.e. AFTER the strip — putting
 // exactly the control characters normalization removed back into an immutable,
-// cached-forever pack, with no repair downstream.
+// cached-forever article body, with no repair downstream.
 //
 // Both shapes that leave the session dirty at that boundary are covered: the
 // always-on absolutizer (so a feed with no pipe at all reaches it) and a

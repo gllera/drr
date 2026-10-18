@@ -146,9 +146,9 @@ var hoistSchemeRe = regexp.MustCompile(`(?i)^[a-z][a-z0-9+.\-]*:`)
 // no usable src of its own. #sanitize allows src only on the media element and
 // drops <source> wholesale, so the standard WordPress/Gutenberg video block —
 // <video controls> wrapping <source> children — publishes as an empty element
-// into immutable packs with no repair downstream. The best preferred-container
-// candidate wins (a declared type= outranks the URL extension); ties keep
-// document order.
+// into an immutable article body with no repair downstream. The best
+// preferred-container candidate wins (a declared type= outranks the URL
+// extension); ties keep document order.
 func hoistSourceSrc(n *html.Node) bool {
 	if src := strings.TrimSpace(mediaAttr(n, "src")); src != "" && !lazyPlaceholderRe.MatchString(src) {
 		return false

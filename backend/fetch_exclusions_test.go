@@ -32,7 +32,7 @@ func setExclusions(t *testing.T, ex excludeFilter) {
 
 // countingFeed seeds a feed served by a sampleRSS server that counts its
 // requests.
-func countingFeed(t *testing.T, db *DB, title, tag string) (*Feed, *atomic.Int64) {
+func countingFeed(t *testing.T, db *testDB, title, tag string) (*Feed, *atomic.Int64) {
 	t.Helper()
 	var hits atomic.Int64
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -62,7 +62,7 @@ func postFetch(t *testing.T, srv *httptest.Server, query string) string {
 // The admin page's fetch-all skips an excluded feed (its server is never hit)
 // and fetches the rest; naming the excluded feed reports the refusal in-band.
 func TestFetchExclusionsBindTheAdminFetches(t *testing.T) {
-	db, _, _ := setupTestDB(t)
+	db, _ := setupTestDB(t)
 	allowLoopback(t)
 	kept, keptHits := countingFeed(t, db, "Kept", "")
 	skipped, skippedHits := countingFeed(t, db, "Skipped", "")
@@ -92,7 +92,7 @@ func TestFetchExclusionsBindTheAdminFetches(t *testing.T) {
 // MCP drr_fetch: an excluded feed (here by tag, hierarchically) is skipped by
 // a fetch of everything, and naming it is a tool error.
 func TestFetchExclusionsBindMCPFetch(t *testing.T) {
-	db, _, _ := setupTestDB(t)
+	db, _ := setupTestDB(t)
 	allowLoopback(t)
 	kept, _ := countingFeed(t, db, "Kept", "news")
 	skipped, skippedHits := countingFeed(t, db, "Skipped", "tg/private")
@@ -116,7 +116,7 @@ func TestFetchExclusionsBindMCPFetch(t *testing.T) {
 // `drr fetch -i N` naming a feed the process excludes is an error (exit 1),
 // not an empty cycle.
 func TestFetchCLIRefusesAnExcludedFeedID(t *testing.T) {
-	db, _, _ := setupTestDB(t)
+	db, _ := setupTestDB(t)
 	allowLoopback(t)
 	f, hits := countingFeed(t, db, "F", "")
 	setExclusions(t, excludeFilter{})
@@ -207,7 +207,7 @@ func TestFetchExclusionEnvReachesEveryFetchingCommand(t *testing.T) {
 // every cycle: feedFilter.apply warns only about selectors that match no feed,
 // so without its own warning the contradiction would be silent.
 func TestFetchLoopSkipsAnExcludedIncludeID(t *testing.T) {
-	db, _, _ := setupTestDB(t)
+	db, _ := setupTestDB(t)
 	a := &Feed{Title: "A", URL: "http://x/a"}
 	b := &Feed{Title: "B", URL: "http://x/b"}
 	seedFeed(t, db, a)
@@ -218,8 +218,8 @@ func TestFetchLoopSkipsAnExcludedIncludeID(t *testing.T) {
 		includeFilter: includeFilter{Feed: []int{a.id, b.id}},
 		excludeFilter: excludeFilter{ExcludeFeed: []int{a.id}},
 	}}
-	if err := withDB(false, func(_ context.Context, db *DB) error {
-		feeds, err := loop.selectFeeds(db, time.Now().Unix())
+	if err := withDB(false, func(ctx context.Context, db *DB) error {
+		feeds, err := loop.selectFeeds(ctx, db, time.Now().Unix())
 		if err != nil {
 			return err
 		}

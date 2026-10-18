@@ -59,15 +59,13 @@ func testGlobals(t *testing.T, g Globals) string {
 	return g.Store
 }
 
-// setupTestDB gives a test a fresh data dir and a handle on it. The handle is
-// for SEEDING only (AddFeed, RemoveFeed, Commit, Feeds, FeedByID,
-// core.Recipes, core.DedupDays): a production function that takes a *DB is
+// setupTestDB gives a test a fresh data dir (installed as globals.Store) and
+// a seeding handle on it (testDB): a production function that takes a *DB is
 // called inside withDB/withDBCtx, never on this handle (design §5.5).
-func setupTestDB(t *testing.T) (*DB, *DBCore, string) {
+func setupTestDB(t *testing.T) (*testDB, string) {
 	t.Helper()
 	dir := testGlobals(t, Globals{})
-	db := openDB(t)
-	return db, &db.core, dir
+	return openDB(t), dir
 }
 
 // captureCmdStdout redirects the `stdout` command seam (not os.Stdout, which

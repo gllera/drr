@@ -1,7 +1,6 @@
 package importer
 
 import (
-	"compress/gzip"
 	"context"
 	"crypto/sha256"
 	"database/sql"
@@ -9,7 +8,6 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"io"
 	"io/fs"
 	"maps"
 	"os"
@@ -168,9 +166,9 @@ func TestImportChaosStores(t *testing.T) {
 // dumpStore renders a CLOSED import as sorted, line-oriented sections
 // (design §7.4), read through SQLite with immutable=1 — a plain mode=ro open
 // of a cleanly closed WAL database would create drr.db-wal and -shm. It
-// leaves out what is random (instance), transaction-shaped (gen, rgen) or a
-// compressed byte position (pack_size, off, len); members are decoded from
-// the packs with their ISIZE.
+// leaves out what is random (instance), transaction-shaped (gen, rgen) or
+// compressed bytes (body); members are inflated from each row's body and
+// listed with their length, which must be the row's isize.
 func dumpStore(t *testing.T, dir string) string {
 	t.Helper()
 	db, err := sql.Open("sqlite", "file:"+filepath.Join(dir, dbName)+"?mode=ro&immutable=1")
@@ -211,7 +209,7 @@ func dumpStore(t *testing.T, dir string) string {
 			t.Fatal(err)
 		}
 	}
-	section("settings", `SELECT key, value FROM settings WHERE key IN ('dd', 'fetched_at', 'pack') ORDER BY key`)
+	section("settings", `SELECT key, value FROM settings WHERE key IN ('dd', 'fetched_at') ORDER BY key`)
 	section("sqlite_sequence", `SELECT name, seq FROM sqlite_sequence ORDER BY name`)
 	section("feeds", `SELECT * FROM feeds ORDER BY id`)
 	section("recipes", `SELECT * FROM recipes ORDER BY name`)
@@ -219,19 +217,29 @@ func dumpStore(t *testing.T, dir string) string {
 	section("watch_hits", `SELECT * FROM watch_hits ORDER BY article_id, rule`)
 	section("seen", `SELECT * FROM seen ORDER BY feed_id, hash`)
 	section("asset_refs", `SELECT * FROM asset_refs ORDER BY key`)
-	section("articles", `SELECT * FROM articles ORDER BY id`, "off", "len")
+	section("articles", `SELECT * FROM articles ORDER BY id`, "body")
+	section("article_assets", `SELECT * FROM article_assets ORDER BY article_id, key`)
 	b.WriteString("[members]\n")
-	rows, err := db.Query(`SELECT id, pack, off, len FROM articles ORDER BY id`)
+	rows, err := db.Query(`SELECT id, body, isize FROM articles ORDER BY id`)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var id, pack, off, n int64
-		if err := rows.Scan(&id, &pack, &off, &n); err != nil {
+		var (
+			id, isize int64
+			body      []byte
+		)
+		if err := rows.Scan(&id, &body, &isize); err != nil {
 			t.Fatal(err)
 		}
-		raw := member(t, filepath.Join(dir, packsName, strconv.FormatInt(pack, 10)+".gz"), off, n)
+		raw, err := engine.MemberJSON(body)
+		if err != nil {
+			t.Fatalf("article %d: %v", id, err)
+		}
+		if int64(len(raw)) != isize {
+			t.Errorf("article %d: isize %d, its body inflates to %d bytes", id, isize, len(raw))
+		}
 		fmt.Fprintf(&b, "%d isize=%d %s\n", id, len(raw), raw)
 	}
 	if err := rows.Err(); err != nil {
@@ -251,26 +259,6 @@ func dumpValue(v any) string {
 	default:
 		return fmt.Sprint(x)
 	}
-}
-
-// member reads and inflates the one gzip member at (off, n) of a pack.
-func member(t *testing.T, pack string, off, n int64) []byte {
-	t.Helper()
-	f, err := os.Open(pack)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer f.Close()
-	zr, err := gzip.NewReader(io.NewSectionReader(f, off, n))
-	if err != nil {
-		t.Fatal(err)
-	}
-	zr.Multistream(false)
-	raw, err := io.ReadAll(zr)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return raw
 }
 
 // query runs q over a CLOSED import (immutable=1, like dumpStore).
@@ -655,7 +643,7 @@ func TestImportCrashTableEndToEnd(t *testing.T) {
 	mustRun(t, Options{From: fixtureDir("small"), Dir: clean})
 	want := dumpStore(t, clean)
 	inj := errors.New("injected crash")
-	for _, label := range []string{hookClosed, hookWALChecked, hookSynced, hookIdentity, hookPacksMoved, hookAssetsMoved, hookDirSynced, hookDBMoved, hookDone} {
+	for _, label := range []string{hookClosed, hookWALChecked, hookSynced, hookIdentity, hookAssetsMoved, hookDirSynced, hookDBMoved, hookDone} {
 		t.Run(label, func(t *testing.T) {
 			dir := t.TempDir()
 			_, err := Run(context.Background(), Options{From: fixtureDir("small"), Dir: dir, Now: fixedNow,

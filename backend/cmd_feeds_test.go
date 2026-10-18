@@ -1157,7 +1157,7 @@ func saveArticles(t *testing.T, ids ...int64) {
 				return fmt.Errorf("no article %d", id)
 			}
 		}
-		return db.Commit(ctx)
+		return nil
 	})
 	if err != nil {
 		t.Fatalf("save %v: %v", ids, err)

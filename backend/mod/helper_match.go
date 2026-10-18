@@ -108,9 +108,10 @@ func ParseMatch(spec string) (*Match, error) {
 }
 
 // Match reports whether an article satisfies EVERY declared condition. It takes
-// the three stored fields rather than a *RawItem because its caller is the pack
-// writer, which holds an ArticleData — keeping this decoupled from the ingest
-// wire type is what lets one predicate serve both sides.
+// the three stored fields rather than a *RawItem because its caller is the
+// article writer ((*engine.Tx).Append), which holds an ArticleData — keeping
+// this decoupled from the ingest wire type is what lets one predicate serve
+// both sides.
 func (m *Match) Match(title, content, lang string) bool {
 	switch {
 	case m == nil:

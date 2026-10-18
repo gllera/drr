@@ -80,7 +80,7 @@ func fireNotify(ctx context.Context, alerts []notifyAlert) {
 // whose last alert says a healthy feed is down.
 //
 // So a cycle that owes alerts takes a turn while it still holds the store
-// writer, right after its Commit — the writer gate already serializes commits,
+// writer, right after its write phase — the writer gate already serializes commits,
 // so turn order IS commit order — and, outside the lock, waits for every
 // earlier turn before delivering. Nothing is held across anyone's alerts: a
 // slow hook delays only the alerts queued behind it, never a commit, and a

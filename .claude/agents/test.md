@@ -42,10 +42,12 @@ rely on a memorized inventory of test files — the suite grows constantly. Disc
 - Table-driven tests with `t.Run`; helpers call `t.Helper()`; `t.TempDir()` and `t.Cleanup()` for
   temp state; `t.Errorf` for soft failures, `t.Fatalf` for hard stops; messages read
   `"got X, want Y"`.
-- No mocking frameworks: a real SQLite database in a temp data dir, real files, real
-  subprocesses. In package `main`, `testGlobals(t, Globals{…})` and `setupTestDB(t)`
-  (`testhelpers_test.go`) give each test its own data dir; `seam_test.go` holds the engine seams.
-- Engine tests use `engine/testutil_test.go` (`openT`, `phase`, `recountSQL`, `digest`). A new
+- No mocking frameworks and no I/O seam: a real SQLite database in a temp data dir, real files,
+  real subprocesses; a failure is a real condition (a chmod'd shard dir, a deferred foreign key
+  that fails the COMMIT). In package `main`, `testGlobals(t, Globals{…})` and `setupTestDB(t)`
+  (`testhelpers_test.go`) give each test its own data dir; `seam_test.go` holds the store-touching
+  helpers (`openDB`/`reopenDB`'s snapshot, `editFeed`, `putArticles`, `holdStoreLock`).
+- Engine tests use `engine/testutil_test.go` (`openT`, `phase`, `recountSQL`, `requireClean`). A new
   statement needs its plan case (`EXPLAIN QUERY PLAN`, `plan_test.go`), and a new query or mark
   belongs in the brute-force oracle (`oracle_test.go`), not only in hand-picked cases.
 - The read API's contract cases go in `serve_contract_test.go`; `cmd_serve_test.go`'s attack

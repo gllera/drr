@@ -170,7 +170,7 @@ type Feed struct {
 	// DedupDays is the per-feed seen-pool horizon in days: how long the pool
 	// remembers this feed's item GUIDs (and folded titles, when DedupTitle) after
 	// they leave the feed window, suppressing re-promotion duplicates. 0 inherits
-	// the store default (DBCore.DedupDays, else defaultDedupDays); >0 overrides
+	// the store default (settings dd, else defaultDedupDays); >0 overrides
 	// it; -1 disables the pool for this feed (exact bg-only dedup). Resolved by
 	// (*Feed).dedupDays. Backend-only, like recipe/ingest/pipe.
 	DedupDays int
@@ -213,6 +213,18 @@ type Feed struct {
 	ownKeys []string
 }
 
+// clone copies f with its writable slices (Pipe, Secrets, BoundaryGUIDs)
+// deep-copied and its id kept: the base a caller reads before an edit and
+// hands to DB.SaveFeed with the edited feed. The per-run scratch is shared,
+// which no base reads.
+func (f *Feed) clone() *Feed {
+	c := *f
+	c.Pipe = slices.Clone(f.Pipe)
+	c.Secrets = slices.Clone(f.Secrets)
+	c.BoundaryGUIDs = slices.Clone(f.BoundaryGUIDs)
+	return &c
+}
+
 func (c *Feed) LogValue() slog.Value {
 	return slog.GroupValue(
 		slog.Int("id", c.id),
@@ -250,7 +262,7 @@ func (it *Item) articleData(fetchedAt int64) engine.ArticleData {
 }
 
 // dedupDays resolves this feed's effective seen-pool horizon from its own
-// DedupDays and the store default (DBCore.DedupDays, passed in): a positive day
+// DedupDays and the store default (settings dd, passed in): a positive day
 // count when the pool is active, or dedupDisabled (a non-positive sentinel) when
 // the feed opts out. Only the per-feed value may disable (-1); a store default
 // <= 0 is treated as unset and falls through to defaultDedupDays (there is no
@@ -288,7 +300,7 @@ type fetchRun struct {
 	// Each feed's stamps ride its record (Feed.seenStamps) to the write
 	// phase, which writes them (StampSeen); the pool itself is never written.
 	seen *seenPool
-	// dedupDays is the store-default horizon (DBCore.DedupDays), threaded onto
+	// dedupDays is the store-default horizon (settings dd), threaded onto
 	// the run so each feed's fetchURL can resolve its effective horizon (and the
 	// disabled gate) during the lock-free fan-out, before the pool is written.
 	dedupDays int

@@ -44,7 +44,7 @@ const (
 
 type Globals struct {
 	Workers int    `short:"w" default:"${nproc}" env:"DRR_WORKERS" help:"Number of concurrent downloads."`
-	Store   string `short:"o" default:"/srv/drr" env:"DRR_STORE" help:"Data directory (drr.db, packs/, assets/)."`
+	Store   string `short:"o" default:"/srv/drr" env:"DRR_STORE" help:"Data directory (drr.db, assets/)."`
 	Debug   bool   `short:"d" env:"DRR_DEBUG" help:"Enable debug mode."`
 
 	// Scoped knobs — no longer global flags (kong:"-"). Their kong
@@ -86,7 +86,7 @@ type StoreGroup struct {
 	Import  ImportAllCmd    `cmd:"" help:"Restore a configuration written by 'drr store export' (feeds matched by url; fetch state untouched)."`
 	Dedup   DedupCmd        `cmd:"" help:"Print or set the store-wide default dedup horizon (in days)."`
 	Migrate StoreMigrateCmd `cmd:"" help:"Create or migrate drr.db in the data dir to this binary's schema version."`
-	Check   StoreCheckCmd   `cmd:"" help:"Check the store's consistency: drr.db's integrity, every article against its pack member, every counter and asset reference (exit 4 on an inconsistency). --repair rewrites what a recount can fix."`
+	Check   StoreCheckCmd   `cmd:"" help:"Check the store's consistency: drr.db's integrity, the title index, every counter and asset reference (exit 4 on an inconsistency). --repair rewrites what a recount can fix."`
 }
 
 type CLI struct {

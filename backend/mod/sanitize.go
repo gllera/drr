@@ -81,7 +81,7 @@ var sanitizePolicy = sync.OnceValue(func() *bluemonday.Policy {
 	// allowlist.
 	// bluemonday URL-scheme-validates a video's "src" but NOT its "poster",
 	// so a poster="javascript:…"/"data:…" would otherwise survive into the
-	// stored packs. Constrain poster to http(s) or the relative assets/ key
+	// stored articles. Constrain poster to http(s) or the relative assets/ key
 	// (the only forms the writer emits) so dangerous schemes are stripped.
 	policy.AllowAttrs("src").OnElements("video")
 	policy.AllowAttrs("poster").Matching(reVideoPoster).OnElements("video")

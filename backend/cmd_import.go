@@ -273,30 +273,36 @@ func resolveImportBatch(ctx context.Context, newFeeds []*Feed, recipe, tag *stri
 // gate #feed discovery per feed) and preview (to render one).
 func loadRecipes(ctx context.Context) (map[string]Recipe, error) {
 	var recipes map[string]Recipe
-	err := withDBCtx(ctx, false, func(_ context.Context, db *DB) error {
-		recipes = db.core.Recipes
-		return nil
+	err := withDBCtx(ctx, false, func(ctx context.Context, db *DB) error {
+		var err error
+		recipes, err = db.Recipes(ctx)
+		return err
 	})
 	return recipes, err
 }
 
 // commitImportedFeeds claims each resolved feed's URL (D4: an OPML entry for a
 // URL another feed holds fails the whole import, naming that feed), normalizes
-// and adds it, then commits. Shared by `drr feed import` and the HTTP import
-// handler; call it inside a withDB(true)/withDBCtx(…, true) scope.
+// and adds it; the session commits them together. Shared by `drr feed import`
+// and the HTTP import handler; call it inside a withDB(true)/withDBCtx(…, true)
+// scope.
 func commitImportedFeeds(ctx context.Context, db *DB, feeds []*Feed) error {
+	recipes, err := db.Recipes(ctx)
+	if err != nil {
+		return err
+	}
 	for _, c := range feeds {
-		if err := claimURL(db, c, c.URL); err != nil {
+		if err := claimURL(ctx, db, c, -1, c.URL); err != nil {
 			return fmt.Errorf("feed %q: %w", c.Title, err)
 		}
-		if err := normalizeFeed(c, db.core.Recipes); err != nil {
+		if err := normalizeFeed(c, recipes); err != nil {
 			return err
 		}
-		if err := db.AddFeed(c); err != nil {
+		if err := db.AddFeed(ctx, c); err != nil {
 			return err
 		}
 	}
-	return db.Commit(ctx)
+	return nil
 }
 
 // reportImportFailures prints the skipped feeds — no feed found at the URL,

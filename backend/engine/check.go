@@ -1,16 +1,13 @@
 package engine
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
-	"maps"
-	"os"
-	"slices"
-	"strconv"
 	"strings"
 )
 
@@ -19,8 +16,8 @@ type Report struct {
 	Errors, Warnings, Repaired []string
 }
 
-// OK reports whether the check found no errors (warnings are crash residue
-// and unreferenced-key notes, never failures).
+// OK reports whether the check found no errors (warnings are
+// unreferenced-key notes, never failures).
 func (r *Report) OK() bool { return len(r.Errors) == 0 }
 
 func (r *Report) errorf(format string, args ...any) {
@@ -53,112 +50,6 @@ func (r *Report) WriteTo(w io.Writer) (int64, error) {
 	return int64(n), err
 }
 
-// feedCount is one feed's recount from its rows and members.
-type feedCount struct{ total, unread, cb int64 }
-
-// recount is the member walk shared by Check and Repair: every live row
-// checked against its pack and its member, with the counts the member-backed
-// counters must equal.
-type recount struct {
-	feeds map[int]*feedCount
-	// keys counts the live articles referencing each asset key.
-	keys map[string]int64
-	// unreadable counts rows whose member cannot be read and decoded (D44:
-	// a repair refuses while any exists).
-	unreadable int
-}
-
-// walk checks every article row against its pack and its member, reporting
-// into r, and returns the recount. An unreadable member's cb share is its
-// trailer's ISIZE when readable (the amount D41's delete would release).
-func (t *Tx) walk(ctx context.Context, st Settings, r *Report) (*recount, error) {
-	rc := &recount{feeds: map[int]*feedCount{}, keys: map[string]int64{}}
-	rows, err := t.tx.QueryContext(ctx, `SELECT id, feed_id, fetched_at, coalesce(published, 0), coalesce(title, ''),
-       coalesce(lang, ''), pack, off, len, read FROM articles ORDER BY id`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	sizes := map[int64]int64{} // pack → file size, -1 when missing
-	for rows.Next() {
-		var (
-			id, fetched, published, pack, off, n int64
-			feed                                 int
-			title, lang                          string
-			read                                 bool
-		)
-		if err := rows.Scan(&id, &feed, &fetched, &published, &title, &lang, &pack, &off, &n, &read); err != nil {
-			return nil, err
-		}
-		fc := rc.feeds[feed]
-		if fc == nil {
-			fc = &feedCount{}
-			rc.feeds[feed] = fc
-		}
-		fc.total++
-		if !read {
-			fc.unread++
-		}
-		size, ok := sizes[pack]
-		if !ok {
-			size = -1
-			if fi, err := os.Stat(packPath(t.s.packs.dir, pack)); err == nil {
-				size = fi.Size()
-			} else if !errors.Is(err, fs.ErrNotExist) {
-				return nil, err
-			}
-			sizes[pack] = size
-		}
-		var bad string
-		switch {
-		case pack > st.Pack:
-			bad = fmt.Sprintf("pack %d is above the current pack %d", pack, st.Pack)
-		case size < 0:
-			bad = fmt.Sprintf("pack %d is missing", pack)
-		case off+n > size:
-			bad = fmt.Sprintf("pack %d offset %d +%d ends past the file's end (%d bytes)", pack, off, n, size)
-		case pack == st.Pack && off+n > st.PackSize:
-			bad = fmt.Sprintf("pack %d offset %d +%d ends past the current pack's committed size %d", pack, off, n, st.PackSize)
-		}
-		if bad != "" {
-			r.errorf("article %d (feed %d): %s", id, feed, bad)
-			rc.unreadable++
-			continue
-		}
-		ad, isize, err := t.s.readArticle(pack, off, n)
-		if err != nil {
-			r.errorf("article %d (feed %d): member at pack %d offset %d is unreadable: %v", id, feed, pack, off, err)
-			rc.unreadable++
-			fc.cb += t.s.trailerISize(pack, off, n)
-			continue
-		}
-		fc.cb += isize
-		var diffs []string
-		if ad.FeedID != feed {
-			diffs = append(diffs, fmt.Sprintf("feed %d ≠ %d", feed, ad.FeedID))
-		}
-		if ad.FetchedAt != fetched {
-			diffs = append(diffs, fmt.Sprintf("fetched_at %d ≠ %d", fetched, ad.FetchedAt))
-		}
-		if ad.Published != published {
-			diffs = append(diffs, fmt.Sprintf("published %d ≠ %d", published, ad.Published))
-		}
-		if ad.Title != title {
-			diffs = append(diffs, fmt.Sprintf("title %q ≠ %q", title, ad.Title))
-		}
-		if ad.Lang != lang {
-			diffs = append(diffs, fmt.Sprintf("lang %q ≠ %q", lang, ad.Lang))
-		}
-		if len(diffs) > 0 {
-			r.errorf("article %d (feed %d): row and member disagree: %s", id, feed, strings.Join(diffs, ", "))
-		}
-		for _, k := range AssetKeys(ad.Content) {
-			rc.keys[k]++
-		}
-	}
-	return rc, rows.Err()
-}
-
 // integrity runs PRAGMA integrity_check, reporting any line but "ok".
 func (t *Tx) integrity(ctx context.Context, r *Report) (ok bool, err error) {
 	rows, err := t.tx.QueryContext(ctx, `PRAGMA integrity_check`)
@@ -180,9 +71,85 @@ func (t *Tx) integrity(ctx context.Context, r *Report) (ok bool, err error) {
 	return ok, rows.Err()
 }
 
+// framingSQL reads each article's body framing and not its body: the length,
+// the first two bytes (gzip's magic) and the last four (the member's ISIZE
+// trailer), beside the row's isize.
+const framingSQL = `SELECT id, feed_id, isize, length(body), substr(body, 1, 2), substr(body, -4)
+FROM articles ORDER BY id`
+
+// minMember is a gzip member's fixed framing, a 10-byte header and an 8-byte
+// trailer (CRC-32, ISIZE): a shorter body cannot be a member.
+const minMember = 18
+
+var gzipMagic = []byte{0x1f, 0x8b}
+
+// bodies checks every article's body framing into r (D74), inflating
+// nothing: a body shorter than minMember or without gzip's magic is not a
+// gzip member, and a member whose ISIZE trailer differs from the row's isize
+// contradicts the cb it sums into. It reports whether every body passed.
+func (t *Tx) bodies(ctx context.Context, r *Report) (ok bool, err error) {
+	rows, err := t.tx.QueryContext(ctx, framingSQL)
+	if err != nil {
+		return false, err
+	}
+	defer rows.Close()
+	ok = true
+	for rows.Next() {
+		var (
+			id, feed, isize, n int64
+			head, tail         []byte
+		)
+		if err := rows.Scan(&id, &feed, &isize, &n, &head, &tail); err != nil {
+			return false, err
+		}
+		if n < minMember || !bytes.Equal(head, gzipMagic) {
+			r.errorf("article %d (feed %d): body is not a gzip member (%d bytes)", id, feed, n)
+			ok = false
+			continue
+		}
+		if trailer := binary.LittleEndian.Uint32(tail); int64(trailer) != isize {
+			r.errorf("article %d (feed %d): isize %d, gzip trailer %d", id, feed, isize, trailer)
+			ok = false
+		}
+	}
+	return ok, rows.Err()
+}
+
 // queryIDs runs a one-column integer query.
 func (t *Tx) queryIDs(ctx context.Context, q string) ([]int64, error) {
 	return queryAll(ctx, t.tx, func(r *sql.Rows, v *int64) error { return r.Scan(v) }, q)
+}
+
+// count runs a one-value count query.
+func (t *Tx) count(ctx context.Context, q string) (n int64, err error) {
+	err = t.tx.QueryRowContext(ctx, q).Scan(&n)
+	return n, err
+}
+
+// feedRecount is one feed's stored row-backed counters beside their recounts:
+// total, unread and cb from its article rows (cb is Σ isize, D74, the
+// storage-collapse spec §2.2), and ab's owner sum, the size of the asset_refs
+// rows it owns with n > 0.
+type feedRecount struct {
+	id                    int
+	total, unread, cb, ab int64
+	rTotal, rUnread, rCB  int64
+	owned                 int64
+}
+
+const feedRecountSQL = `SELECT f.id, f.total, f.unread, f.cb, f.ab,
+       coalesce(a.n, 0), coalesce(a.u, 0), coalesce(a.s, 0), coalesce(o.s, 0)
+FROM feeds f
+LEFT JOIN (SELECT feed_id, count(*) AS n, sum(read = 0) AS u, sum(isize) AS s FROM articles GROUP BY feed_id) a
+  ON a.feed_id = f.id
+LEFT JOIN (SELECT owner_feed, sum(size) AS s FROM asset_refs WHERE n > 0 GROUP BY owner_feed) o
+  ON o.owner_feed = f.id
+ORDER BY f.id`
+
+func (t *Tx) feedRecounts(ctx context.Context) ([]feedRecount, error) {
+	return queryAll(ctx, t.tx, func(r *sql.Rows, f *feedRecount) error {
+		return r.Scan(&f.id, &f.total, &f.unread, &f.cb, &f.ab, &f.rTotal, &f.rUnread, &f.rCB, &f.owned)
+	}, feedRecountSQL)
 }
 
 // ruleCount is one rule's stored counters and their recount from its hits.
@@ -201,80 +168,100 @@ func (t *Tx) ruleCounts(ctx context.Context) ([]ruleCount, error) {
 	}, ruleCountSQL)
 }
 
-// storedFeed is the member-backed counters a feed row stores.
-type storedFeed struct {
-	id                       int
-	total, unread, cb, ab, o int64 // o: Σ size of the asset_refs rows it owns with n > 0
+// assetRecount is one asset_refs row's key and n beside its recount: the
+// live articles whose article_assets rows name the key.
+type assetRecount struct {
+	key     string
+	n, refs int64
 }
 
-const storedFeedsSQL = `SELECT f.id, f.total, f.unread, f.cb, f.ab, coalesce(o.s, 0) FROM feeds f
-LEFT JOIN (SELECT owner_feed, sum(size) AS s FROM asset_refs WHERE n > 0 GROUP BY owner_feed) o ON o.owner_feed = f.id
-ORDER BY f.id`
+// assetRecountSQL counts only the article_assets rows of articles that exist:
+// an orphan row is drift of its own (orphanAssetsSQL), never a reference. A
+// row at n = 0 with no references is a pending sweep and recounts equal.
+const assetRecountSQL = `SELECT r.key, r.n, coalesce(c.n, 0) FROM asset_refs r
+LEFT JOIN (SELECT key, count(*) AS n FROM article_assets
+           WHERE article_id IN (SELECT id FROM articles) GROUP BY key) c ON c.key = r.key
+ORDER BY r.key`
 
-func (t *Tx) storedFeeds(ctx context.Context) ([]storedFeed, error) {
-	return queryAll(ctx, t.tx, func(r *sql.Rows, f *storedFeed) error {
-		return r.Scan(&f.id, &f.total, &f.unread, &f.cb, &f.ab, &f.o)
-	}, storedFeedsSQL)
+func (t *Tx) assetRecounts(ctx context.Context) ([]assetRecount, error) {
+	return queryAll(ctx, t.tx, func(r *sql.Rows, a *assetRecount) error { return r.Scan(&a.key, &a.n, &a.refs) },
+		assetRecountSQL)
 }
 
-// assetRow is one asset_refs row's key and count.
-type assetRow struct {
+// The check's remaining statements: each reports drift by rows or by a count.
+const (
+	orphanFTSSQL  = `SELECT rowid FROM articles_fts EXCEPT SELECT id FROM articles ORDER BY 1`
+	missingFTSSQL = `SELECT id FROM articles EXCEPT SELECT rowid FROM articles_fts ORDER BY 1`
+	ghostHitsSQL  = `SELECT rule, count(*) FROM watch_hits
+WHERE rule NOT IN (SELECT name FROM watch_rules) GROUP BY rule ORDER BY rule`
+	orphanHitsSQL = `SELECT count(*) FROM watch_hits WHERE article_id NOT IN (SELECT id FROM articles)`
+	hitReadSQL    = `SELECT count(*) FROM watch_hits h JOIN articles a ON a.id = h.article_id
+WHERE h.read <> a.read`
+	orphanAssetsSQL = `SELECT count(*) FROM article_assets WHERE article_id NOT IN (SELECT id FROM articles)`
+	rowlessKeysSQL  = `SELECT key, count(*) FROM article_assets
+WHERE article_id IN (SELECT id FROM articles) AND key NOT IN (SELECT key FROM asset_refs)
+GROUP BY key ORDER BY key`
+)
+
+// keyCount is a key or rule name and how many rows name it.
+type keyCount struct {
 	key string
 	n   int64
 }
 
-func (t *Tx) assetRows(ctx context.Context) ([]assetRow, error) {
-	return queryAll(ctx, t.tx, func(r *sql.Rows, a *assetRow) error { return r.Scan(&a.key, &a.n) },
-		`SELECT key, n FROM asset_refs ORDER BY key`)
+func (t *Tx) keyCounts(ctx context.Context, q string) ([]keyCount, error) {
+	return queryAll(ctx, t.tx, func(r *sql.Rows, k *keyCount) error { return r.Scan(&k.key, &k.n) }, q)
 }
 
-// check runs every read-only check of spec §2.4 / design §1.4 into r.
+// check is `drr store check`'s list (spec §2.4; D74), in its order, into r:
+// integrity_check; each article's body framing (bodies: a gzip member whose
+// ISIZE trailer is its isize); the FTS rowid set against articles.id both
+// ways; each feed's total/unread/cb against its rows and ab against its owner
+// sum; each watch rule's counters against its hits; ghost, orphan and
+// mismatched hits; asset_refs rows that name no asset key or whose n differs
+// from the key's live article_assets rows; a referenced key with no
+// asset_refs row (a warning, §3.5); article_assets rows naming no article.
+// Each is one SQL statement over the rows and no body is inflated: a body is
+// written in the statement that writes the row it describes, so its framing
+// and isize are what can disagree, and page-level damage is
+// integrity_check's.
 func (t *Tx) check(ctx context.Context, r *Report) error {
 	if _, err := t.integrity(ctx, r); err != nil {
 		return err
 	}
-	st, err := t.Settings(ctx)
-	if err != nil {
+	if _, err := t.bodies(ctx, r); err != nil {
 		return err
 	}
-	rc, err := t.walk(ctx, st, r)
-	if err != nil {
-		return err
-	}
-	orphanFTS, err := t.queryIDs(ctx, `SELECT rowid FROM articles_fts EXCEPT SELECT id FROM articles ORDER BY 1`)
+	orphanFTS, err := t.queryIDs(ctx, orphanFTSSQL)
 	if err != nil {
 		return err
 	}
 	for _, id := range orphanFTS {
 		r.errorf("FTS row %d has no article", id)
 	}
-	missingFTS, err := t.queryIDs(ctx, `SELECT id FROM articles EXCEPT SELECT rowid FROM articles_fts ORDER BY 1`)
+	missingFTS, err := t.queryIDs(ctx, missingFTSSQL)
 	if err != nil {
 		return err
 	}
 	for _, id := range missingFTS {
 		r.errorf("article %d has no FTS row", id)
 	}
-	feeds, err := t.storedFeeds(ctx)
+	feeds, err := t.feedRecounts(ctx)
 	if err != nil {
 		return err
 	}
 	for _, f := range feeds {
-		want := rc.feeds[f.id]
-		if want == nil {
-			want = &feedCount{}
+		if f.total != f.rTotal {
+			r.errorf("feed %d: total %d, recount %d", f.id, f.total, f.rTotal)
 		}
-		if f.total != want.total {
-			r.errorf("feed %d: total %d, recount %d", f.id, f.total, want.total)
+		if f.unread != f.rUnread {
+			r.errorf("feed %d: unread %d, recount %d", f.id, f.unread, f.rUnread)
 		}
-		if f.unread != want.unread {
-			r.errorf("feed %d: unread %d, recount %d", f.id, f.unread, want.unread)
+		if f.cb != f.rCB {
+			r.errorf("feed %d: cb %d, recount %d", f.id, f.cb, f.rCB)
 		}
-		if f.cb != want.cb {
-			r.errorf("feed %d: cb %d, recount %d", f.id, f.cb, want.cb)
-		}
-		if f.ab != f.o {
-			r.errorf("feed %d: ab %d, owner sum %d", f.id, f.ab, f.o)
+		if f.ab != f.owned {
+			r.errorf("feed %d: ab %d, owner sum %d", f.id, f.ab, f.owned)
 		}
 	}
 	rules, err := t.ruleCounts(ctx)
@@ -289,112 +276,60 @@ func (t *Tx) check(ctx context.Context, r *Report) error {
 			r.errorf("watch rule %q: unread %d, recount %d", c.name, c.unread, c.unreadH)
 		}
 	}
-	ghostRows, err := t.tx.QueryContext(ctx, `SELECT rule, count(*) FROM watch_hits
-WHERE rule NOT IN (SELECT name FROM watch_rules) GROUP BY rule ORDER BY rule`)
+	ghosts, err := t.keyCounts(ctx, ghostHitsSQL)
 	if err != nil {
 		return err
 	}
-	for ghostRows.Next() {
-		var (
-			rule string
-			n    int64
-		)
-		if err := ghostRows.Scan(&rule, &n); err != nil {
-			ghostRows.Close()
+	for _, g := range ghosts {
+		r.errorf("%d watch hits name rule %q, which does not exist", g.n, g.key)
+	}
+	for _, c := range []struct{ q, format string }{
+		{orphanHitsSQL, "%d watch hits name an article that does not exist"},
+		{hitReadSQL, "%d watch hits disagree with their article's read flag"},
+	} {
+		n, err := t.count(ctx, c.q)
+		if err != nil {
 			return err
 		}
-		r.errorf("%d watch hits name rule %q, which does not exist", n, rule)
+		if n > 0 {
+			r.errorf(c.format, n)
+		}
 	}
-	if err := ghostRows.Close(); err != nil {
-		return err
-	}
-	if err := ghostRows.Err(); err != nil {
-		return err
-	}
-	var mismatched, orphans int64
-	if err := t.tx.QueryRowContext(ctx, `SELECT count(*) FROM watch_hits h JOIN articles a ON a.id = h.article_id
-WHERE h.read <> a.read`).Scan(&mismatched); err != nil {
-		return err
-	}
-	if mismatched > 0 {
-		r.errorf("%d watch hits disagree with their article's read flag", mismatched)
-	}
-	if err := t.tx.QueryRowContext(ctx, `SELECT count(*) FROM watch_hits
-WHERE article_id NOT IN (SELECT id FROM articles)`).Scan(&orphans); err != nil {
-		return err
-	}
-	if orphans > 0 {
-		r.errorf("%d watch hits name an article that does not exist", orphans)
-	}
-	assets, err := t.assetRows(ctx)
+	assets, err := t.assetRecounts(ctx)
 	if err != nil {
 		return err
 	}
-	rowed := map[string]bool{}
 	for _, a := range assets {
-		rowed[a.key] = true
 		if !AssetKeyRe.MatchString(a.key) {
 			r.errorf("asset_refs row %q is not an asset key", a.key)
 			continue
 		}
-		if want := rc.keys[a.key]; a.n != want {
-			r.errorf("asset key %s: n %d, recount %d", a.key, a.n, want)
+		if a.n != a.refs {
+			r.errorf("asset key %s: n %d, recount %d", a.key, a.n, a.refs)
 		}
 	}
-	for _, k := range slices.Sorted(maps.Keys(rc.keys)) {
-		if !rowed[k] {
-			r.warnf("asset key %s is referenced by %d articles but has no asset_refs row", k, rc.keys[k])
-		}
+	rowless, err := t.keyCounts(ctx, rowlessKeysSQL)
+	if err != nil {
+		return err
+	}
+	for _, k := range rowless {
+		r.warnf("asset key %s is referenced by %d articles but has no asset_refs row", k.key, k.n)
+	}
+	orphans, err := t.count(ctx, orphanAssetsSQL)
+	if err != nil {
+		return err
+	}
+	if orphans > 0 {
+		r.errorf("%d article_assets rows name an article that does not exist", orphans)
 	}
 	return nil
 }
 
-// errRollback ends a probe transaction without committing it.
-var errRollback = errors.New("rollback")
-
-// checkInFlight runs the two checks that look at an in-flight append inside a
-// short BEGIN IMMEDIATE (rolled back), so no append of this or another
-// process is running: what they find is crash residue, a warning, which the
-// next append (or rotation) trims or empties (spec §3.3).
-func (s *Store) checkInFlight(ctx context.Context, r *Report) error {
-	err := s.db.Write(ctx, func(tx *sql.Tx) error {
-		st, err := (&Tx{s: s, tx: tx}).Settings(ctx)
-		if err != nil {
-			return err
-		}
-		if fi, err := os.Stat(packPath(s.packs.dir, st.Pack)); err == nil && fi.Size() > st.PackSize {
-			r.warnf("pack %d holds %d bytes past its committed size %d (crash residue; the next append trims it)",
-				st.Pack, fi.Size()-st.PackSize, st.PackSize)
-		}
-		entries, err := os.ReadDir(s.packs.dir)
-		if err != nil {
-			return err
-		}
-		for _, e := range entries {
-			n, err := strconv.ParseInt(strings.TrimSuffix(e.Name(), ".gz"), 10, 64)
-			if err != nil || !strings.HasSuffix(e.Name(), ".gz") {
-				continue
-			}
-			if n > st.Pack {
-				r.warnf("pack %d is above the current pack %d (crash residue; the next rotation empties it)", n, st.Pack)
-			}
-		}
-		return errRollback
-	})
-	if errors.Is(err, errRollback) {
-		return nil
-	}
-	return err
-}
-
-// Check runs `drr store check` (spec §2.4): every check in one read
-// transaction, then the in-flight probes. It writes nothing.
+// Check runs `drr store check` (spec §2.4; D74): check's list in one read
+// transaction. It writes nothing and reads no file.
 func (s *Store) Check(ctx context.Context) (*Report, error) {
 	r := &Report{}
 	if err := s.Read(ctx, func(tx *Tx) error { return tx.check(ctx, r) }); err != nil {
-		return nil, err
-	}
-	if err := s.checkInFlight(ctx, r); err != nil {
 		return nil, err
 	}
 	return r, nil
@@ -403,27 +338,23 @@ func (s *Store) Check(ctx context.Context) (*Report, error) {
 // errRefused rolls back a repair whose precondition failed.
 var errRefused = errors.New("repair refused")
 
-// Repair runs `drr store check --repair` (spec §2.4, decision D44). In one
-// write transaction it first requires `integrity_check` = ok and every live
-// member readable and decodable — otherwise it rolls back, writing nothing,
-// and returns the failures, because an undercounted recount would set a live
-// key's n to 0 and the sweep would unlink media live articles reference.
-// Then it rewrites, from the recount: feeds.total/unread/cb; orphan hits
-// (rule or article gone) deleted; watch_hits.read re-mirrored from
-// articles.read; watch_rules.total/unread; every EXISTING asset_refs.n (none
-// is created; an unreferenced key gets 0); feeds.ab from the owner sums; and
-// articles_fts rebuilt (emptied, then every title re-folded). It bumps gen
-// and rgen, then sweeps and re-checks: the returned report is the re-check
-// plus the Repaired list. (The precondition runs inside the repair's own
-// write transaction rather than a separate read: the members are read once,
-// and the recount it writes is the one taken under the write lock.) The
-// sweep and the re-check run under context.WithoutCancel, D50's rule for work
-// after a COMMIT: the repair is durable by then, so a caller that goes away
-// must not cut the sweep short or lose the report of what was repaired. For
-// the same reason a re-check that cannot run does not lose it either: Repair
-// then returns the Repaired list (and any sweep warning) beside the error,
-// with an error line saying the re-check did not run, so the report never
-// reads as a clean store.
+// Repair runs `drr store check --repair` (spec §2.4, decision D44; D74). In one
+// write transaction it first requires `integrity_check` = ok and then every
+// body's framing sound (bodies) — otherwise it rolls back, writing nothing, and
+// returns the failures under a refusal line, because absolute rewrites from a
+// recount over damaged pages could zero a live key's n, and the sweep would
+// unlink media a live article references; and the cb that rewrite recounts sums
+// isize, which a damaged body leaves unverified. Then rewrite applies every
+// repair a recount can make. Repair then sweeps and re-checks: the returned
+// report is the re-check plus the Repaired list. (The precondition runs inside
+// the repair's own write transaction rather than a separate read: the recount
+// it writes is the one taken under the write lock.) The sweep and the re-check
+// run under context.WithoutCancel, D50's rule for work after a COMMIT: the
+// repair is durable by then, so a caller that goes away must not cut the sweep
+// short or lose the report of what was repaired. For the same reason a re-check
+// that cannot run does not lose it either: Repair then returns the Repaired
+// list (and any sweep warning) beside the error, with an error line saying the
+// re-check did not run, so the report never reads as a clean store.
 func (s *Store) Repair(ctx context.Context) (*Report, error) {
 	var repaired []string
 	pre := &Report{}
@@ -432,22 +363,21 @@ func (s *Store) Repair(ctx context.Context) (*Report, error) {
 		if err != nil {
 			return err
 		}
-		st, err := tx.Settings(ctx)
-		if err != nil {
-			return err
-		}
-		rc, err := tx.walk(ctx, st, pre)
-		if err != nil {
-			return err
-		}
-		if !intact || rc.unreadable > 0 {
+		if !intact {
 			return errRefused
 		}
-		repaired, err = tx.rewrite(ctx, rc)
+		sound, err := tx.bodies(ctx, pre)
+		if err != nil {
+			return err
+		}
+		if !sound {
+			return errRefused
+		}
+		repaired, err = tx.rewrite(ctx)
 		return err
 	})
 	if errors.Is(err, errRefused) {
-		pre.Errors = append([]string{"repair refused: integrity_check failed or a live member is unreadable; nothing was written"}, pre.Errors...)
+		pre.Errors = append([]string{"repair refused: integrity_check failed or a body is damaged; nothing was written"}, pre.Errors...)
 		return pre, nil
 	}
 	if err != nil {
@@ -467,44 +397,53 @@ func (s *Store) Repair(ctx context.Context) (*Report, error) {
 	return r, err
 }
 
-// rewrite is Repair's write half: absolute rewrites, the documented
-// exception to "counters move only by relative SQL".
-func (t *Tx) rewrite(ctx context.Context, rc *recount) ([]string, error) {
+// rewrite is Repair's write half, the documented exception to "counters move
+// only by relative SQL": from the recounts it rewrites each feed's
+// total/unread/cb; deletes the hits whose rule or article is gone and
+// re-mirrors every hit's read from its article; rewrites each watch rule's
+// counters; deletes the article_assets rows whose article is gone; sets every
+// EXISTING asset_refs.n to its live references (it creates no row, §3.5; an
+// unreferenced key gets 0, for the sweep); rewrites each feed's ab from its
+// owner sum, after n, which decides which rows count; and rebuilds
+// articles_fts from articles.title. It bumps gen and rgen and returns one
+// line per change.
+func (t *Tx) rewrite(ctx context.Context) ([]string, error) {
 	var out []string
 	note := func(format string, args ...any) { out = append(out, fmt.Sprintf(format, args...)) }
-	feeds, err := t.storedFeeds(ctx)
+	// affected runs q and notes how many rows it changed, if any.
+	affected := func(q, format string) error {
+		res, err := t.tx.ExecContext(ctx, q)
+		if err != nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n > 0 {
+			note(format, n)
+		}
+		return nil
+	}
+	feeds, err := t.feedRecounts(ctx)
 	if err != nil {
 		return nil, err
 	}
 	for _, f := range feeds {
-		want := rc.feeds[f.id]
-		if want == nil {
-			want = &feedCount{}
-		}
-		if f.total == want.total && f.unread == want.unread && f.cb == want.cb {
+		if f.total == f.rTotal && f.unread == f.rUnread && f.cb == f.rCB {
 			continue
 		}
 		if _, err := t.tx.ExecContext(ctx, `UPDATE feeds SET total = ?, unread = ?, cb = ? WHERE id = ?`,
-			want.total, want.unread, want.cb, f.id); err != nil {
+			f.rTotal, f.rUnread, f.rCB, f.id); err != nil {
 			return nil, err
 		}
-		note("feed %d: total/unread/cb %d/%d/%d → %d/%d/%d", f.id, f.total, f.unread, f.cb, want.total, want.unread, want.cb)
+		note("feed %d: total/unread/cb %d/%d/%d → %d/%d/%d", f.id, f.total, f.unread, f.cb, f.rTotal, f.rUnread, f.rCB)
 	}
-	res, err := t.tx.ExecContext(ctx, `DELETE FROM watch_hits
-WHERE rule NOT IN (SELECT name FROM watch_rules) OR article_id NOT IN (SELECT id FROM articles)`)
-	if err != nil {
+	if err := affected(`DELETE FROM watch_hits
+WHERE rule NOT IN (SELECT name FROM watch_rules) OR article_id NOT IN (SELECT id FROM articles)`,
+		"deleted %d watch hits whose rule or article does not exist"); err != nil {
 		return nil, err
 	}
-	if n, _ := res.RowsAffected(); n > 0 {
-		note("deleted %d watch hits whose rule or article does not exist", n)
-	}
-	res, err = t.tx.ExecContext(ctx, `UPDATE watch_hits SET read = (SELECT a.read FROM articles a WHERE a.id = article_id)
-WHERE read <> (SELECT a.read FROM articles a WHERE a.id = article_id)`)
-	if err != nil {
+	if err := affected(`UPDATE watch_hits SET read = (SELECT a.read FROM articles a WHERE a.id = article_id)
+WHERE read <> (SELECT a.read FROM articles a WHERE a.id = article_id)`,
+		"re-mirrored %d watch hits from their articles' read flags"); err != nil {
 		return nil, err
-	}
-	if n, _ := res.RowsAffected(); n > 0 {
-		note("re-mirrored %d watch hits from their articles' read flags", n)
 	}
 	rules, err := t.ruleCounts(ctx)
 	if err != nil {
@@ -520,28 +459,34 @@ WHERE read <> (SELECT a.read FROM articles a WHERE a.id = article_id)`)
 		}
 		note("watch rule %q: total/unread %d/%d → %d/%d", c.name, c.total, c.unread, c.hits, c.unreadH)
 	}
-	assets, err := t.assetRows(ctx)
+	if err := affected(`DELETE FROM article_assets WHERE article_id NOT IN (SELECT id FROM articles)`,
+		"deleted %d article_assets rows whose article does not exist"); err != nil {
+		return nil, err
+	}
+	assets, err := t.assetRecounts(ctx)
 	if err != nil {
 		return nil, err
 	}
 	for _, a := range assets {
-		if want := rc.keys[a.key]; a.n != want {
-			if _, err := t.tx.ExecContext(ctx, `UPDATE asset_refs SET n = ? WHERE key = ?`, want, a.key); err != nil {
-				return nil, err
-			}
-			note("asset key %s: n %d → %d", a.key, a.n, want)
+		if a.n == a.refs {
+			continue
 		}
+		if _, err := t.tx.ExecContext(ctx, `UPDATE asset_refs SET n = ? WHERE key = ?`, a.refs, a.key); err != nil {
+			return nil, err
+		}
+		note("asset key %s: n %d → %d", a.key, a.n, a.refs)
 	}
-	if feeds, err = t.storedFeeds(ctx); err != nil {
+	if feeds, err = t.feedRecounts(ctx); err != nil {
 		return nil, err
 	}
 	for _, f := range feeds {
-		if f.ab != f.o {
-			if _, err := t.tx.ExecContext(ctx, `UPDATE feeds SET ab = ? WHERE id = ?`, f.o, f.id); err != nil {
-				return nil, err
-			}
-			note("feed %d: ab %d → %d", f.id, f.ab, f.o)
+		if f.ab == f.owned {
+			continue
 		}
+		if _, err := t.tx.ExecContext(ctx, `UPDATE feeds SET ab = ? WHERE id = ?`, f.owned, f.id); err != nil {
+			return nil, err
+		}
+		note("feed %d: ab %d → %d", f.id, f.ab, f.owned)
 	}
 	// DELETE, not FTS5's 'delete-all' command (decision D54): on this
 	// contentless_delete table, after earlier per-row deletes, a read

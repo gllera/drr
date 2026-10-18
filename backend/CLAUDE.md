@@ -2,14 +2,15 @@
 
 ## Project
 
-**drr backend** — one Go binary, `drr`: the fetch pipeline, the store (SQLite plus append-only
-packs of per-article gzip members), the read and admin APIs, the embedded reader, the CLI and the
-MCP tools. The Go module is `drr`, rooted at `backend/`. The contract is the published design,
-[`docs/DRR-DESIGN.md`](../docs/DRR-DESIGN.md): §2 (shape, SQLite and writer exclusion, the
-security baseline), §3 (storage engine), §4 (the API), §6 (importer), §8 (tests and gates).
-Implementation decisions that refine it (D1–D73 and the per-step ratifications) are in the local,
-git-ignored decision log `docs/superpowers/plans/00-decisions.md`; where the two disagree, the
-decision log is the later word.
+**drr backend** — one Go binary, `drr`: the fetch pipeline, the store (one SQLite database, each
+article's body a gzip member in its row, plus the `assets/` tree), the read and admin APIs, the
+embedded reader, the CLI and the MCP tools. The Go module is `drr`, rooted at `backend/`. The
+contract is the published design, [`docs/DRR-DESIGN.md`](../docs/DRR-DESIGN.md): §2 (shape,
+SQLite and writer exclusion, the security baseline), §3 (storage engine), §4 (the API), §6
+(importer), §8 (tests and gates). Implementation decisions that refine it (D1–D74 and the
+per-step ratifications) are in the local, git-ignored decision log
+`docs/superpowers/plans/00-decisions.md`; where the two disagree, the decision log is the later
+word.
 
 ## Commands
 
@@ -41,8 +42,8 @@ untagged binary serves the stub page instead of the reader).
 
 | Package | What it owns |
 |---|---|
-| `.` (main) | The CLI (kong), `drr serve` and its routes, the MCP server, the fetch cycle, and the session facade the commands use over the engine |
-| `engine/` | The store: every SQL statement, packs and members, the write protocol, the read side (state, pages, search), read state, expiry, asset accounting, `store check`/`--repair`. Its filesystem goes through the `FS` crash seam (`engine/fs.go`). It also holds `drr.db`'s connection layer (`sqldb.go`, `schema.go`: the mandatory pragmas, the read pool and the one-connection write pool, the migrations, the per-write preconditions) and the `assets/` tree's five `Asset*` methods on `*Store` (`assetstore.go`) |
+| `.` (main) | The CLI (kong), `drr serve` and its routes, the MCP server, the fetch cycle, and the store session (`db.go`) the commands use over the engine |
+| `engine/` | The whole storage layer (D74): `drr.db` and every SQL statement, the article rows with their bodies (`member.go`: the member encoding), the write protocol, the read side (state, pages, search), read state, expiry, asset accounting, `store check`/`--repair` (SQL only, each body's gzip framing against its `isize` included; a repair refuses over a failing `integrity_check` or a damaged body). It also holds `drr.db`'s connection layer (`sqldb.go`, `schema.go`: the mandatory pragmas, the read pool and the one-connection write pool, the migrations, the per-write preconditions) and the `assets/` tree's five `Asset*` methods on `*Store` (`assetstore.go`) |
 | `mod/` | The content pipeline's modules (`#sanitize`, `#minify`, `#readability`, `#filter`, `#dedupmedia`, `#unlazy`, `#embed`, `#enclosure`, `#untrack`, `#selfhost`), external mods, the subprocess environment and secret scopes |
 | `ingest/` | Ingest strategies: the built-in `#feed` parser and discovery, and the external-command protocol |
 | `importer/`, `internal/srrimport/` | `drr import srr` (spec §6), over srr's v3 decoders frozen at `drr-fork-point` (no coverage floor; never edited except to follow a decoder bug) |
@@ -61,19 +62,26 @@ are in [`backend/docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md). Read the section 
   elsewhere: the engine's `onFatal` exits 70 when `drr.db` changed under the process (another
   schema version, or the file replaced), and kong exits 80 on a usage error), `flags.go` (the
   scoped fetch-cycle and network flag groups), and one `cmd_*.go` per command group.
-- **Store sessions** — `db.go`: a `DB` is one SQLite transaction plus an in-memory mirror of the
-  small operator tables (feeds, recipes, the dedup default), loaded inside it; `Commit` flushes, in
-  feed-id order, exactly the columns the caller changed (spec §3.4 rule (c)). `withDB`/`withDBCtx`
-  run one session; `facade.go` holds the reads the commands need beyond it. `art.go`, `watch.go`,
+- **Store sessions** — `db.go`: a `DB` is the process store plus one SQLite transaction, and each
+  write names what it writes (D74): `SaveFeed` diffs a feed against the `clone` taken before the
+  edit and writes exactly the changed columns (spec §3.4 rule (c)), beside `AddFeed`,
+  `RemoveFeed`, `PutRecipe`, `SetDedupDays`; reads query the transaction on every call, except
+  `Recipes`, read once per session and re-read after the session's own `PutRecipe` or
+  `DeleteRecipe`. `requireExistingStore` is the guard of the two commands that never create a store
+  (`store check`, `asset heal`).
+  `withDB`/`withDBCtx` run one session, which commits when its function returns nil;
+  `errRollback` rolls it back and answers nil (the dry runs). A committed write that requested a
+  sweep or zeroed an asset reference runs one asset sweep after it (D47). `art.go`, `watch.go`,
   `seen.go` and `recipes.go` are the listing, the watch rules, the dedup pool and the recipe
   resolution over it.
 - **The fetch cycle** — `cmd_fetch.go`: a snapshot read; the network fan-out with **no
   transaction open** (`feed.go` per feed: ingest, `processing.go`'s pipeline, `assets.go`'s
-  uploads); `collectExpiryFacts` (the members expiry will delete, read before the lock); then one
-  write phase (`fetch_commit.go`) whose `applyFetched` re-reads each feed row and discards a record
-  when the feed was deleted, its URL changed, another fetch advanced its fetch state, or an own
-  asset file is missing; then the asset sweep. `--interval` loops it with per-feed backoff.
-  `notify.go` is the failure hook; `progress.go` the status line.
+  uploads, each article's member prepared); then one write phase (`fetch_commit.go`) whose
+  `applyFetched` re-reads each feed row and discards a record when the feed was deleted, its URL
+  changed, another fetch advanced its fetch state, or an own asset file is missing, then appends
+  the survivors, stamps the seen pool and runs one budgeted expiry pass; then the asset sweep.
+  `--interval` loops it with per-feed backoff. `notify.go` is the failure hook; `progress.go` the
+  status line.
 - **HTTP** — `cmd_serve.go` builds the mux (`/api/` → the API with its headers and the fetch-only
   guard; `/assets/`; `/` → the shell; `hostGuard` around everything) and the admin routes.
   `serve_reader.go`, `serve_list.go`, `serve_article.go` and `serve_marks.go` are the read API;
@@ -100,10 +108,11 @@ Spec §2.3, §3.3–§3.5 and §2.6 have the reasons; these are the rules an ord
 - **Every write transaction checks its preconditions** right after `BEGIN IMMEDIATE`: the schema
   version is the compiled one and `drr.db`'s `(dev, ino)` is the one opened; otherwise it rolls
   back and the process exits. Nothing opens `drr.db`, `-wal` or `-shm` except through SQLite.
-- **The append protocol is the crash argument**: `pwrite` at `settings.pack_size`, `ftruncate` to
-  the last member, `fsync` (and the `packs/` directory after a rotation), then the rows, then
-  `COMMIT`. Bytes past `pack_size` and an orphan next pack are trimmed or emptied by the next
-  append; there is no recovery step. Every pack mutation and every COMMIT goes through `engine.FS`.
+- **The body is in the row; one COMMIT is the crash argument** (D74): an article's row, its body
+  (the gzip member, with its `isize`), FTS entry, watch hits, `article_assets` rows, asset
+  references and counter deltas are written in one transaction, so there is no file to order
+  against it and no recovery step. `article_assets` carries the keys a delete releases: expiry and
+  feed deletion release them by SQL and never decode a body under the write lock.
 - **Counters move by relative SQL only**, and a read-dependent quantity is computed in the
   statement that changes rows (`DELETE … RETURNING`). No column is written from a value read
   before its own `BEGIN IMMEDIATE`.
@@ -140,12 +149,15 @@ masked.
 
 ## Tests
 
-- **Engine** — `engine/crash_test.go` stops the `FS` seam after every mutation and proves
-  convergence (`TestCrashAtEveryMutation`); `oracle_test.go` and `oracle_concurrent_test.go` check
-  every query and mark against a brute-force model over a slice; `plan_test.go`,
-  `plan_lanes_test.go` and the `TestPlan*` case beside each statement family assert the index each
-  statement uses (`EXPLAIN QUERY PLAN`, spec §8's table); `property_test.go` checks the counters
-  against a recount after random operations. Under `-race` the oracles walk shorter (D71).
+- **Engine** — `oracle_test.go` and `oracle_concurrent_test.go` check every query and mark against
+  a brute-force model over a slice; `plan_test.go`, `plan_lanes_test.go` and the `TestPlan*` case
+  beside each statement family assert the index each statement uses (`EXPLAIN QUERY PLAN`, spec
+  §8's table); `property_test.go` checks the counters against a recount after random operations.
+  Under `-race` the oracles walk shorter (D71). `migrate_v2_test.go` writes a schema-1 data dir by
+  hand, `packs/` included, and migrates it (every body carried, `isize` stored before `body`, an
+  unreadable member refusing the whole migration, the progress lines, the `packs/` note once);
+  `body_test.go` reads bodies back; `check_test.go` drifts each item of the SQL check by SQL, a
+  damaged body included, and repairs it.
 - **API** — `serve_contract_test.go` is the read API's contract suite; `cmd_serve_test.go` is the
   guard and attack corpus; `api_vectors_test.go` writes `backend/testdata/api-vectors.json` from
   the real handlers (`-update-api-vectors`), and the frontend's fake server is checked against it.
@@ -159,14 +171,24 @@ masked.
   spec §8's p95 budgets and D61's write ceilings through the real handlers on 4 pinned cores. The
   search rows WARN while the production ranking (D65) is pending. A breach goes to the operator; no
   implementer loosens a budget.
+- **Real conditions, no I/O seam** — a failure a test needs is a real one: a shard dir without
+  search permission fails the D3 stat gate (D11, `TestFetchStatErrorAbortsTheWholePhase`); a
+  deferred foreign key fails the write phase's COMMIT (D12, `commitTrap`); a planted `n = 0` row
+  witnesses that a write sweeps only after it zeroed a reference (D47,
+  `TestSweepsOnceAfterAWriteThatZeroedARef`); a commit hook, a read-only shard and a closed read
+  pool keep repair's sweep, re-check and list honest (D50,
+  `TestRepairFinishesAfterTheCallerGoesAway` and its two siblings in `check_test.go`).
 - **Helpers** — `testhelpers_test.go` (`testGlobals`, `setupTestDB`, `captureCmdStdout`,
-  `getOptional`), `seam_test.go` (the engine seams the main package needs). No mocking frameworks: real SQLite, real files, real subprocesses.
+  `getOptional`), `seam_test.go` (the store-touching helpers: `openDB`/`reopenDB`'s snapshot,
+  `editFeed`/`editIn`, `putArticles`, `holdStoreLock`); `session_test.go` holds the session-level
+  store tests. No mocking frameworks: real SQLite, real files, real subprocesses.
 
 ## Conventions
 
 - Imports: stdlib, external, internal, blank-line separated.
 - Errors: wrap with `fmt.Errorf("context: %w", err)`; classify with `errors.Is`. The sentinels are
   few on purpose (`engine.ErrBusy`, `ErrSchemaVersion`, `ErrReplaced`, `ErrNotDrr`,
-  `errNotFeed`, `errNotAsset`, `errCorruptAsset`, `errValidation`); do not add one without need.
+  `errNotFeed`, `errNotAsset`, `errCorruptAsset`, `errValidation`, `errRollback`); do not add one
+  without need.
 - Comments say why, cite the spec section or decision that binds the code, and never describe
   srr's static engine as drr's.

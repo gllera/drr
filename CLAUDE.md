@@ -3,10 +3,10 @@
 ## Project
 
 **drr** — a self-hosted RSS reader with a server-read API. One Go binary fetches feeds through a
-configurable processing pipeline into a local data dir (SQLite for config, metadata and read state;
-append-only packs of per-article gzip members for the bodies) and serves the reader, its read API,
-the admin page and the self-hosted media from that dir, behind an authenticating reverse proxy.
-Read state lives on the server and is shared by every device.
+configurable processing pipeline into a local data dir (one SQLite database for config, metadata,
+read state and the article bodies, each body one gzip member in its row; the self-hosted media
+beside it) and serves the reader, its read API, the admin page and the media from that dir, behind
+an authenticating reverse proxy. Read state lives on the server and is shared by every device.
 
 - **`backend/`** — the Go module `drr`: the fetch pipeline, the store, the HTTP routes, the CLI and
   the MCP tools. Guide: [`backend/CLAUDE.md`](backend/CLAUDE.md).
@@ -15,7 +15,7 @@ Read state lives on the server and is shared by every device.
 
 drr is a hard fork of srr, a static RSS reader, taken at the tag `drr-fork-point`; srr's static
 engine and its documents are in the history at that tag. The design is
-[`docs/DRR-DESIGN.md`](docs/DRR-DESIGN.md). The implementation decisions that refine it (D1–D73
+[`docs/DRR-DESIGN.md`](docs/DRR-DESIGN.md). The implementation decisions that refine it (D1–D74
 and the per-step ratifications) and the step plans are local, git-ignored working material under
 `docs/superpowers/`; where the decision log and the design disagree, the decision log is the later
 word.
@@ -51,12 +51,12 @@ pending (D65), `make perf`'s search rows warn instead of failing.
   the admin page at `/admin.html`, the read and admin APIs under `/api/`, the media under
   `/assets/`, and with `--interval` the fetch loop. The CLI and `drr mcp` open the same data dir;
   SQLite's write lock is the only writer exclusion.
-- **The data dir** (`-o`, default `/srv/drr`): `drr.db`, `packs/<n>.gz`, `assets/<2hex>/<16hex><ext>`.
-  An article is one SQLite row plus one gzip member; its id is permanent and never reused, and id 0
-  is valid. Spec §3 is the storage engine.
+- **The data dir** (`-o`, default `/srv/drr`): `drr.db` and `assets/<2hex>/<16hex><ext>`. An
+  article is one SQLite row whose body is its gzip member; its id is permanent and never reused,
+  and id 0 is valid. Spec §3 is the storage engine.
 - **The read API** (spec §4): `GET /api/state` (feeds, counts, watch rules, `instance`, `gen`,
   `rgen`), `GET /api/list` (a lane's page, by `before=`/`after=`/`at=`, or the saved and search
-  sets), `GET /api/article/{id}` (the member, gzip passed through; 410 once gone),
+  sets), `GET /api/article/{id}` (the row's member, gzip passed through; 410 once gone),
   `POST /api/read`, `/api/read/lane`, `/api/saved`. Its wire types are `backend/api_dto.go`,
   generated into `frontend/src/js/format.gen.ts`; the frontend's fake server is pinned to the real
   handlers by `backend/testdata/api-vectors.json`.

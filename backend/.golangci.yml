@@ -70,20 +70,20 @@ linters:
         # G115 "integer overflow conversion" — the seen pool's widths are its
         # format, so each narrowing is the encoding, not a bug: the dedup hash
         # is FNV-1a 32-bit by contract (seen.go, engine/seen.go), the seen day
-        # stamp is unix-days in a u16 (facade.go; it reaches 65535 in 2149),
-        # and internal/srrimport reads srr's own fixed-width seen sidecar
-        # (frozen code). Each production site was read against its bound; the
-        # rest are tests building fixtures.
+        # stamp is unix-days in a u16 (db.go's seenSnapshot; it reaches 65535
+        # in 2149), and internal/srrimport reads srr's own fixed-width seen
+        # sidecar (frozen code). Each production site was read against its
+        # bound; the rest are tests building fixtures.
         - G115
         # G301/G302/G306 "directory/file permissions" — gosec wants 0750 and
         # 0600. The production sites write for more readers than the writer:
         # the data dir's files are group-readable so a backup or the
         # operator's tooling can read them, namely the asset store's shard
-        # directories (0755) and objects (0644, store/local.go), the engine's
-        # packs (0640, engine/fs.go) and the importer's copies of srr's assets
-        # (0640, importer/build.go); cmd_gents.go writes a checked-in
-        # TypeScript source the frontend build reads (0644); internal/perfdb's
-        # cache files are 0640. The rest is tests writing fixtures.
+        # directories (0755) and objects (0644, engine/assetstore.go) and the
+        # importer's copies of srr's assets (0640, importer/build.go);
+        # cmd_gents.go writes a checked-in TypeScript source the frontend
+        # build reads (0644); internal/perfdb's cache files are 0640. The rest
+        # is tests writing fixtures.
         - G301
         - G302
         - G306
@@ -91,13 +91,14 @@ linters:
         # G703 "path traversal" — this is a CLI and a server whose job is
         # opening paths the operator named or that it derives from a validated
         # key: -o/--store, $DRR_CONFIG, the OPML argument, the edit tempfile,
-        # the importer's --from tree, pack files, and asset keys (engine.AssetPath
-        # and engine.AssetKeyRe gate every /assets/ and heal key before the
-        # open). The one path that IS attacker-influenced — an ingest command's
-        # asset marker — is guarded before the open by Lstat + EvalSymlinks +
-        # filepath.Rel containment in assets.go, which gosec cannot model and
-        # which has its own tests. A check that cannot tell operator input from
-        # feed input flags the whole program and ranks them the same.
+        # the importer's --from tree, schema 1's pack files (read once by
+        # migration 2), and asset keys (engine.AssetPath and engine.AssetKeyRe
+        # gate every /assets/ and heal key before the open). The one path
+        # that IS attacker-influenced — an ingest command's asset marker — is
+        # guarded before the open by Lstat + EvalSymlinks + filepath.Rel
+        # containment in assets.go, which gosec cannot model and which has its
+        # own tests. A check that cannot tell operator input from feed input
+        # flags the whole program and ranks them the same.
         - G304
         - G703
 

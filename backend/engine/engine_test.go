@@ -17,19 +17,21 @@ func TestOpenCreatesTheDataDir(t *testing.T) {
 	if s.Dir() != dir {
 		t.Errorf("Dir = %q, want %q", s.Dir(), dir)
 	}
-	for _, name := range []string{"drr.db", "packs", "assets"} {
+	for _, name := range []string{"drr.db", "assets"} {
 		if _, err := os.Stat(filepath.Join(dir, name)); err != nil {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
-	for _, sub := range []string{"packs", "assets"} {
-		fi, err := os.Stat(filepath.Join(dir, sub))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if perm := fi.Mode().Perm(); perm&^0o750 != 0 {
-			t.Errorf("%s mode %o, want at most 0750", sub, perm)
-		}
+	fi, err := os.Stat(filepath.Join(dir, "assets"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if perm := fi.Mode().Perm(); perm&^0o750 != 0 {
+		t.Errorf("assets mode %o, want at most 0750", perm)
+	}
+	// D74, the storage-collapse spec §2.2: bodies live in drr.db.
+	if _, err := os.Stat(filepath.Join(dir, "packs")); !os.IsNotExist(err) {
+		t.Errorf("Open created packs/: %v", err)
 	}
 }
 
@@ -39,7 +41,7 @@ func TestSettingsOfAFreshStore(t *testing.T) {
 	if !regexp.MustCompile(`^[0-9a-f]{32}$`).MatchString(st.Instance) {
 		t.Errorf("Instance = %q, want 32 hex chars", st.Instance)
 	}
-	if st.Gen != 0 || st.RGen != 0 || st.FetchedAt != 0 || st.Pack != 0 || st.PackSize != 0 || st.DedupDays != 0 {
+	if st.Gen != 0 || st.RGen != 0 || st.FetchedAt != 0 || st.DedupDays != 0 {
 		t.Errorf("fresh settings = %+v, want all zero", st)
 	}
 	mustRead(t, s, func(tx *Tx) error {
@@ -139,39 +141,30 @@ func TestMutatorsOnAReadTxFail(t *testing.T) {
 	})
 }
 
-// gateFS fails the Commit gate on demand.
-type gateFS struct {
-	osFS
-	fail error
-}
-
-func (g *gateFS) Commit() error { return g.fail }
-
-// The gate is the last act before COMMIT: its error rolls the whole
-// transaction back, exactly like a crash before COMMIT.
-func TestCommitGateErrorRollsBack(t *testing.T) {
-	g := &gateFS{}
-	s := openT(t, Options{FS: g})
-	boom := errors.New("gate refused")
-	g.fail = boom
+// A write whose fn fails rolls the whole transaction back, the id it
+// allocated included: the rolled-back id is not consumed.
+func TestWriteErrorRollsBack(t *testing.T) {
+	s := openT(t, Options{})
+	boom := errors.New("refused")
 	err := s.Write(ctx, func(tx *Tx) error {
-		_, err := tx.InsertFeed(ctx, NewFeed{FeedConfig: FeedConfig{URL: "https://a.example/f"}})
-		return err
+		if _, err := tx.InsertFeed(ctx, NewFeed{FeedConfig: FeedConfig{URL: "https://a.example/f"}}); err != nil {
+			return err
+		}
+		return boom
 	})
 	if !errors.Is(err, boom) {
-		t.Fatalf("Write = %v, want the gate's error", err)
+		t.Fatalf("Write = %v, want fn's error", err)
 	}
 	mustRead(t, s, func(tx *Tx) error {
 		feeds, err := tx.Feeds(ctx)
 		if len(feeds) != 0 {
-			t.Errorf("a refused gate committed %d feeds", len(feeds))
+			t.Errorf("a rolled-back write committed %d feeds", len(feeds))
 		}
 		return err
 	})
 	if st := settingsOf(t, s); st.Gen != 0 {
 		t.Errorf("gen = %d after a rolled-back write, want 0", st.Gen)
 	}
-	g.fail = nil
 	if id := addFeed(t, s, "https://a.example/f"); id != 0 {
 		t.Errorf("first committed feed id = %d, want 0 (the rolled-back id is not consumed)", id)
 	}

@@ -105,7 +105,7 @@ func TestUnlazyNoOpVerbatim(t *testing.T) {
 
 // #sanitize keeps src only on <video>/<audio> and drops <source> wholesale, so
 // a src-less media element wrapping <source> children must be rescued here or
-// it publishes empty into immutable packs. The best preferred container wins:
+// it publishes empty into an immutable article body. The best preferred container wins:
 // a declared type= outranks a URL extension, and ties keep document order.
 func TestUnlazyHoistsSourceOntoMedia(t *testing.T) {
 	cases := []struct {

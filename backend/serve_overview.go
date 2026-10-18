@@ -40,8 +40,24 @@ type overviewView struct {
 // the whole body of the `/api/overview` handler, factored out so other
 // consumers of the same projection (the MCP tool layer) wrap it instead of
 // forking it — the wire shape stays defined in exactly one place. The caller
-// owns the DB scope; this reads only what that scope already loaded.
-func buildOverview(db *DB) overviewView {
+// owns the DB scope; every read is in its one transaction.
+func buildOverview(ctx context.Context, db *DB) (overviewView, error) {
+	all, err := db.Feeds(ctx)
+	if err != nil {
+		return overviewView{}, err
+	}
+	recipes, err := db.Recipes(ctx)
+	if err != nil {
+		return overviewView{}, err
+	}
+	set, err := db.Settings(ctx)
+	if err != nil {
+		return overviewView{}, err
+	}
+	lastID, err := db.LastID(ctx)
+	if err != nil {
+		return overviewView{}, err
+	}
 	// Project feeds to the UI list shape, sorted case-insensitively by title —
 	// on one precomputed key per feed, not a ToLower per comparison (the
 	// console re-pulls this snapshot after every fetch stream).
@@ -49,9 +65,9 @@ func buildOverview(db *DB) overviewView {
 		key  string
 		view feedListView
 	}
-	rows := make([]keyedView, 0, len(db.Feeds()))
+	rows := make([]keyedView, 0, len(all))
 	total := 0
-	for _, ch := range db.Feeds() {
+	for _, ch := range all {
 		v := listViewOf(ch)
 		rows = append(rows, keyedView{strings.ToLower(v.Title), v})
 		total += ch.Total
@@ -63,7 +79,7 @@ func buildOverview(db *DB) overviewView {
 	}
 	// Aggregate feeds into tag buckets (tag "" = untagged), sorted by tag.
 	agg := map[string]*tagCount{}
-	for _, ch := range db.Feeds() {
+	for _, ch := range all {
 		tc := agg[ch.Tag]
 		if tc == nil {
 			tc = &tagCount{Tag: ch.Tag}
@@ -80,21 +96,22 @@ func buildOverview(db *DB) overviewView {
 	return overviewView{
 		Feeds:     feeds,
 		Tags:      tags,
-		Recipes:   db.core.Recipes,
-		Gen:       db.Gen(),
-		LastID:    db.LastID(),
-		FetchedAt: db.FetchedAt(),
+		Recipes:   recipes,
+		Gen:       set.Gen,
+		LastID:    lastID,
+		FetchedAt: set.FetchedAt,
 		Total:     total,
-		DedupDays: effectiveStoreDedup(db.core.DedupDays),
+		DedupDays: effectiveStoreDedup(set.DedupDays),
 		Version:   version,
-	}
+	}, nil
 }
 
 func getOverview(w http.ResponseWriter, r *http.Request) {
 	var out overviewView
-	err := withDBCtx(r.Context(), false, func(_ context.Context, db *DB) error {
-		out = buildOverview(db)
-		return nil
+	err := withDBCtx(r.Context(), false, func(ctx context.Context, db *DB) error {
+		var e error
+		out, e = buildOverview(ctx, db)
+		return e
 	})
 	if err != nil {
 		writeErr(w, err)

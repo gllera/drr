@@ -27,8 +27,12 @@ type RecipeLsCmd struct {
 }
 
 func (o *RecipeLsCmd) Run() error {
-	return withDB(false, func(_ context.Context, db *DB) error {
-		return printFormatted(o.Format, db.core.Recipes)
+	return withDB(false, func(ctx context.Context, db *DB) error {
+		recipes, err := db.Recipes(ctx)
+		if err != nil {
+			return err
+		}
+		return printFormatted(o.Format, recipes)
 	})
 }
 
@@ -39,8 +43,12 @@ type RecipeShowCmd struct {
 }
 
 func (o *RecipeShowCmd) Run() error {
-	return withDB(false, func(_ context.Context, db *DB) error {
-		r, ok := db.core.Recipes[o.Name]
+	return withDB(false, func(ctx context.Context, db *DB) error {
+		recipes, err := db.Recipes(ctx)
+		if err != nil {
+			return err
+		}
+		r, ok := recipes[o.Name]
 		if !ok {
 			return fmt.Errorf("recipe %q not found", o.Name)
 		}
@@ -116,8 +124,7 @@ func setRecipe(ctx context.Context, db *DB, name, ingest string, pipe, secrets [
 	if err != nil {
 		return err
 	}
-	db.core.Recipes[name] = r
-	return db.Commit(ctx)
+	return db.PutRecipe(ctx, name, r)
 }
 
 // removeRecipe deletes a recipe, refusing 'default' and any name still
@@ -126,11 +133,19 @@ func removeRecipe(ctx context.Context, db *DB, name string) error {
 	if name == defaultRecipeName {
 		return fmt.Errorf("cannot remove the reserved %q recipe", defaultRecipeName)
 	}
-	if _, ok := db.core.Recipes[name]; !ok {
+	recipes, err := db.Recipes(ctx)
+	if err != nil {
+		return err
+	}
+	if _, ok := recipes[name]; !ok {
 		return fmt.Errorf("recipe %q not found", name)
 	}
+	feeds, err := db.Feeds(ctx)
+	if err != nil {
+		return err
+	}
 	var refs []int
-	for id, ch := range db.Feeds() {
+	for id, ch := range feeds {
 		if ch.Recipe == name {
 			refs = append(refs, id)
 		}
@@ -143,8 +158,7 @@ func removeRecipe(ctx context.Context, db *DB, name string) error {
 		}
 		return fmt.Errorf("recipe %q is referenced by feed(s) %s; re-point them first", name, strings.Join(parts, ", "))
 	}
-	delete(db.core.Recipes, name)
-	return db.Commit(ctx)
+	return db.DeleteRecipe(ctx, name)
 }
 
 // filterPipe trims each step and drops empty/whitespace-only entries. Returns

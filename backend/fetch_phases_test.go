@@ -27,7 +27,7 @@ import (
 // checks whether any writer holds the store while it is being fetched — the
 // one moment a pre-FET5 cycle was guaranteed to hold it.
 func TestFetchFanOutHoldsNoStoreLock(t *testing.T) {
-	db, _, _ := setupTestDB(t)
+	db, _ := setupTestDB(t)
 	allowLoopback(t)
 
 	var lockedDuringFetch atomic.Bool
@@ -67,19 +67,18 @@ func snapFeed(live *Feed) (*Feed, fetchedFeed) {
 // applyIn runs applyFetched in a write scope, lets mutate move the live feeds
 // first (the concurrent writer a guard exists for), and commits what it
 // applied. It returns the applied records.
-func applyIn(t *testing.T, mutate func(db *DB), recs ...fetchedFeed) []appliedFeed {
+func applyIn(t *testing.T, mutate func(ctx context.Context, db *DB) error, recs ...fetchedFeed) []appliedFeed {
 	t.Helper()
 	var applied []appliedFeed
 	if err := withDB(true, func(ctx context.Context, db *DB) error {
 		if mutate != nil {
-			mutate(db)
+			if err := mutate(ctx, db); err != nil {
+				return err
+			}
 		}
-		a, _, err := db.applyFetched(recs, nil)
-		if err != nil {
-			return err
-		}
-		applied = a
-		return db.Commit(ctx)
+		var err error
+		applied, _, err = applyFetched(ctx, db, recs, nil)
+		return err
 	}); err != nil {
 		t.Fatalf("applyFetched: %v", err)
 	}
@@ -91,7 +90,7 @@ func applyIn(t *testing.T, mutate func(db *DB), recs ...fetchedFeed) []appliedFe
 // are repointed at that feed, and its dedup stamps come back for the write
 // phase to record.
 func TestApplyFetchedFoldsResultsOntoFreshFeeds(t *testing.T) {
-	db, _, _ := setupTestDB(t)
+	db, _ := setupTestDB(t)
 	live := &Feed{Title: "A", URL: "http://x/feed"}
 	seedFeed(t, db, live)
 
@@ -126,7 +125,7 @@ func TestApplyFetchedFoldsResultsOntoFreshFeeds(t *testing.T) {
 // (subscribe-time discovery on an HTML page) is not a conflict — the live feed
 // still holds the pre-fan-out URL, and the repoint must persist.
 func TestApplyFetchedPersistsDiscoveryRepoint(t *testing.T) {
-	db, _, _ := setupTestDB(t)
+	db, _ := setupTestDB(t)
 	live := &Feed{Title: "A", URL: "http://x/page"}
 	seedFeed(t, db, live)
 
@@ -146,7 +145,7 @@ func TestApplyFetchedPersistsDiscoveryRepoint(t *testing.T) {
 // fan-out ran — the results describe a different source and are discarded,
 // leaving the live feed untouched.
 func TestApplyFetchedDiscardsURLRepoint(t *testing.T) {
-	db, _, _ := setupTestDB(t)
+	db, _ := setupTestDB(t)
 	live := &Feed{Title: "A", URL: "http://x/feed"}
 	seedFeed(t, db, live)
 
@@ -155,8 +154,8 @@ func TestApplyFetchedDiscardsURLRepoint(t *testing.T) {
 	snap.newItems = []*Item{{Feed: snap, Title: "n1"}}
 	snap.seenStamps = []uint32{7}
 
-	applied := applyIn(t, func(db *DB) {
-		db.Feeds()[live.id].URL = "http://y/other" // concurrent operator repoint
+	applied := applyIn(t, func(ctx context.Context, db *DB) error {
+		return editIn(ctx, db, live.id, func(f *Feed) { f.URL = "http://y/other" }) // concurrent operator repoint
 	}, rec)
 
 	if len(applied) != 0 {
@@ -170,7 +169,7 @@ func TestApplyFetchedDiscardsURLRepoint(t *testing.T) {
 // TestApplyFetchedDiscardsUnknownFeed: the feed was removed while the fan-out
 // ran; its results have nowhere to land and are dropped without a panic.
 func TestApplyFetchedDiscardsUnknownFeed(t *testing.T) {
-	db, _, _ := setupTestDB(t)
+	db, _ := setupTestDB(t)
 	live := &Feed{Title: "A", URL: "http://x/feed"}
 	seedFeed(t, db, live)
 
@@ -188,7 +187,7 @@ func TestApplyFetchedDiscardsUnknownFeed(t *testing.T) {
 // racing the loop). Applying our stale result would re-ingest its articles as
 // duplicates — the whole record is discarded instead.
 func TestApplyFetchedDiscardsConcurrentAdvance(t *testing.T) {
-	db, _, _ := setupTestDB(t)
+	db, _ := setupTestDB(t)
 	live := &Feed{Title: "A", URL: "http://x/feed"}
 	seedFeed(t, db, live)
 
@@ -196,8 +195,8 @@ func TestApplyFetchedDiscardsConcurrentAdvance(t *testing.T) {
 	snap.LastOK = 111
 	snap.newItems = []*Item{{Feed: snap, Title: "n1"}}
 
-	applied := applyIn(t, func(db *DB) {
-		db.Feeds()[live.id].LastOK = 555 // the other fetch's fold advanced the live state
+	applied := applyIn(t, func(ctx context.Context, db *DB) error {
+		return editIn(ctx, db, live.id, func(f *Feed) { f.LastOK = 555 }) // the other fetch's fold advanced the live state
 	}, rec)
 
 	if len(applied) != 0 {
@@ -211,7 +210,7 @@ func TestApplyFetchedDiscardsConcurrentAdvance(t *testing.T) {
 // D4: a discovery repoint onto a URL another feed holds is skipped with a
 // warning — the feed keeps its URL and the rest of the record still applies.
 func TestApplyFetchedSkipsRepointOntoTakenURL(t *testing.T) {
-	db, _, _ := setupTestDB(t)
+	db, _ := setupTestDB(t)
 	a := &Feed{Title: "A", URL: "http://x/a"}
 	b := &Feed{Title: "B", URL: "http://x/b"}
 	seedFeed(t, db, a)
@@ -239,14 +238,20 @@ func TestApplyFetchedSkipsRepointOntoTakenURL(t *testing.T) {
 	}
 }
 
-// D53: within one write phase, a URL another feed held when the phase LOADED is
-// taken too, so a batch where B moves u2→u3 and A moves u1→u2 skips A's repoint
-// (A repoints on a later cycle) — in either record order, and without ever
-// writing two feeds with one URL.
+// D4 within one write phase: a repoint is checked against the URLs the
+// transaction holds when it is applied, so a batch where B moves u2→u3 and A
+// moves u1→u2 never writes two feeds with one URL, in either record order. B's
+// record first frees u2 and A takes it (D74, the storage-collapse spec §2.5,
+// retires D53's "held at load"); A's record first finds u2 still B's, keeps u1
+// and repoints on a later cycle.
 func TestApplyFetchedRepointBatchNeverCollides(t *testing.T) {
-	for _, order := range []string{"B then A", "A then B"} {
+	for _, tc := range []struct{ order, wantA string }{
+		{"B then A", "http://x/u2"},
+		{"A then B", "http://x/u1"},
+	} {
+		order := tc.order
 		t.Run(order, func(t *testing.T) {
-			db, _, _ := setupTestDB(t)
+			db, _ := setupTestDB(t)
 			a := &Feed{Title: "A", URL: "http://x/u1"}
 			b := &Feed{Title: "B", URL: "http://x/u2"}
 			seedFeed(t, db, a)
@@ -265,8 +270,8 @@ func TestApplyFetchedRepointBatchNeverCollides(t *testing.T) {
 				t.Fatalf("applied = %+v, want both records applied", applied)
 			}
 			got := reopenDB(t).Feeds()
-			if got[a.id].URL != "http://x/u1" || got[b.id].URL != "http://x/u3" {
-				t.Fatalf("URLs = A %q, B %q; want A kept at u1, B moved to u3", got[a.id].URL, got[b.id].URL)
+			if got[a.id].URL != tc.wantA || got[b.id].URL != "http://x/u3" {
+				t.Fatalf("URLs = A %q, B %q; want A at %s, B moved to u3", got[a.id].URL, got[b.id].URL, tc.wantA)
 			}
 		})
 	}
@@ -278,7 +283,7 @@ func TestApplyFetchedRepointBatchNeverCollides(t *testing.T) {
 // performs a write-scoped title edit, which must complete promptly; the cycle
 // then finishes and must keep BOTH the edit and the fetched article.
 func TestFetchMutationDuringFanOutNotBlocked(t *testing.T) {
-	db, _, _ := setupTestDB(t)
+	db, _ := setupTestDB(t)
 	allowLoopback(t)
 
 	release := make(chan struct{})
@@ -309,8 +314,7 @@ func TestFetchMutationDuringFanOutNotBlocked(t *testing.T) {
 	// across the fan-out fails the test after 2s instead of hanging it.
 	dctx, dcancel := context.WithTimeout(context.Background(), 2*time.Second)
 	mutErr := withDBCtx(dctx, true, func(ctx context.Context, d *DB) error {
-		d.Feeds()[0].Title = "Renamed"
-		return d.Commit(ctx)
+		return editIn(ctx, d, 0, func(f *Feed) { f.Title = "Renamed" })
 	})
 	dcancel()
 
@@ -376,7 +380,7 @@ func TestPrepareEncodesEveryItemWithTheBatchStamp(t *testing.T) {
 // discarded whole — its fetch state included — while a record whose own keys
 // are present applies, and their sizes come back for the append.
 func TestApplyFetchedGatesOnOwnKeys(t *testing.T) {
-	db, _, _ := setupTestDB(t)
+	db, _ := setupTestDB(t)
 	a := &Feed{Title: "A", URL: "http://x/a"}
 	b := &Feed{Title: "B", URL: "http://x/b"}
 	seedFeed(t, db, a)
@@ -400,10 +404,8 @@ func TestApplyFetchedGatesOnOwnKeys(t *testing.T) {
 	)
 	if err := withDB(true, func(ctx context.Context, db *DB) error {
 		var err error
-		if applied, sizes, err = db.applyFetched([]fetchedFeed{recA, recB}, stat); err != nil {
-			return err
-		}
-		return db.Commit(ctx)
+		applied, sizes, err = applyFetched(ctx, db, []fetchedFeed{recA, recB}, stat)
+		return err
 	}); err != nil {
 		t.Fatal(err)
 	}

@@ -71,7 +71,7 @@ func handleResolve(w http.ResponseWriter, r *http.Request) {
 }
 
 // handleDedup sets the store-wide default dedup horizon (settings "dd",
-// DBCore.DedupDays), backing the Tools-tab control — the GUI twin of
+// DB.SetDedupDays), backing the Tools-tab control — the GUI twin of
 // `drr store dedup --days N`. Days in [0, 36500]; 0 resets to the built-in default.
 // The store default has no off switch — a per-feed -1 disables the pool. Echoes
 // the *effective* default so the UI re-displays the built-in after a 0 reset.
@@ -87,8 +87,7 @@ func handleDedup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	err := withDBCtx(r.Context(), true, func(ctx context.Context, db *DB) error {
-		db.core.DedupDays = body.Days
-		return db.Commit(ctx)
+		return db.SetDedupDays(ctx, body.Days)
 	})
 	if err != nil {
 		writeErr(w, err)
@@ -110,7 +109,11 @@ func handleExport(w http.ResponseWriter, r *http.Request) {
 			data, e = configDocBytes(ctx, db)
 			return e
 		}
-		data, e = opmlBytes(slices.Collect(maps.Values(db.Feeds())))
+		feeds, e := db.Feeds(ctx)
+		if e != nil {
+			return e
+		}
+		data, e = opmlBytes(slices.Collect(maps.Values(feeds)))
 		return e
 	})
 	if err != nil {

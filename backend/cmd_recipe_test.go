@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"slices"
 	"strings"
 	"testing"
@@ -20,15 +19,8 @@ func TestRecipeSetUpsertAndShow(t *testing.T) {
 	if err := recipeSet(t, "read", "", "#readability", "#sanitize"); err != nil {
 		t.Fatalf("recipe set: %v", err)
 	}
-	err := withDB(false, func(_ context.Context, db *DB) error {
-		r := db.core.Recipes["read"]
-		if !slices.Equal(r.Pipe, []string{"#readability", "#sanitize"}) {
-			t.Errorf("read pipe = %v", r.Pipe)
-		}
-		return nil
-	})
-	if err != nil {
-		t.Fatal(err)
+	if r := reopenDB(t).Recipes()["read"]; !slices.Equal(r.Pipe, []string{"#readability", "#sanitize"}) {
+		t.Errorf("read pipe = %v", r.Pipe)
 	}
 }
 
@@ -50,12 +42,9 @@ func TestRecipeSetTrimsIngest(t *testing.T) {
 	if err := recipeSet(t, "foo", "  #feed  ", "#sanitize"); err != nil {
 		t.Fatalf("recipe set: %v", err)
 	}
-	_ = withDB(false, func(_ context.Context, db *DB) error {
-		if got := db.core.Recipes["foo"].Ingest; got != "#feed" {
-			t.Errorf("ingest = %q, want %q (trimmed)", got, "#feed")
-		}
-		return nil
-	})
+	if got := reopenDB(t).Recipes()["foo"].Ingest; got != "#feed" {
+		t.Errorf("ingest = %q, want %q (trimmed)", got, "#feed")
+	}
 }
 
 func TestRecipeSetClearIngest(t *testing.T) {
@@ -64,12 +53,9 @@ func TestRecipeSetClearIngest(t *testing.T) {
 	if err := recipeSet(t, "tg", "", "#sanitize"); err != nil { // -i "" clears
 		t.Fatalf("recipe set clear ingest: %v", err)
 	}
-	_ = withDB(false, func(_ context.Context, db *DB) error {
-		if db.core.Recipes["tg"].Ingest != "" {
-			t.Errorf("tg ingest = %q, want empty", db.core.Recipes["tg"].Ingest)
-		}
-		return nil
-	})
+	if got := reopenDB(t).Recipes()["tg"].Ingest; got != "" {
+		t.Errorf("tg ingest = %q, want empty", got)
+	}
 }
 
 func TestRecipeRmRefusesDefault(t *testing.T) {
@@ -87,12 +73,9 @@ func TestRecipeRmRemoves(t *testing.T) {
 	if err := (&RecipeRmCmd{Name: "gone"}).Run(); err != nil {
 		t.Fatalf("recipe rm: %v", err)
 	}
-	_ = withDB(false, func(_ context.Context, db *DB) error {
-		if _, ok := db.core.Recipes["gone"]; ok {
-			t.Error("recipe \"gone\" still present after rm")
-		}
-		return nil
-	})
+	if _, ok := reopenDB(t).Recipes()["gone"]; ok {
+		t.Error("recipe \"gone\" still present after rm")
+	}
 }
 
 func TestRecipeSetDefaultRejectsDefaultToken(t *testing.T) {
@@ -141,12 +124,9 @@ func TestRecipeLsAndShow(t *testing.T) {
 func TestRecipeRmRefusesReferenced(t *testing.T) {
 	setupEmptyDB(t)
 	_ = recipeSet(t, "read", "", "#readability", "#default")
-	_ = withDB(true, func(ctx context.Context, db *DB) error {
-		if err := db.AddFeed(&Feed{Title: "T", URL: "http://example.com/rss", Recipe: "read"}); err != nil {
-			return err
-		}
-		return db.Commit(ctx)
-	})
+	if err := openDB(t).AddFeed(&Feed{Title: "T", URL: "http://example.com/rss", Recipe: "read"}); err != nil {
+		t.Fatal(err)
+	}
 	if err := (&RecipeRmCmd{Name: "read"}).Run(); err == nil {
 		t.Error("recipe rm of a referenced recipe accepted, want error listing feed ids")
 	}
@@ -161,12 +141,9 @@ func TestRecipeSetSecrets(t *testing.T) {
 	if err := (&RecipeSetCmd{Name: "tg", Pipe: []string{"#sanitize"}, Secrets: []string{" telegram ", ""}}).Run(); err != nil {
 		t.Fatalf("recipe set: %v", err)
 	}
-	_ = withDB(false, func(_ context.Context, db *DB) error {
-		if got := db.core.Recipes["tg"].Secrets; !slices.Equal(got, []string{"telegram"}) {
-			t.Errorf("secrets = %v, want [telegram] (trimmed, empty dropped)", got)
-		}
-		return nil
-	})
+	if got := reopenDB(t).Recipes()["tg"].Secrets; !slices.Equal(got, []string{"telegram"}) {
+		t.Errorf("secrets = %v, want [telegram] (trimmed, empty dropped)", got)
+	}
 
 	if err := (&RecipeSetCmd{Name: "tg", Secrets: []string{"a.b"}}).Run(); err == nil {
 		t.Error("dotted secret scope accepted, want config-time rejection")
@@ -176,12 +153,9 @@ func TestRecipeSetSecrets(t *testing.T) {
 	if err := (&RecipeSetCmd{Name: "tg", Pipe: []string{"#sanitize"}}).Run(); err != nil {
 		t.Fatalf("recipe set (clear): %v", err)
 	}
-	_ = withDB(false, func(_ context.Context, db *DB) error {
-		if got := db.core.Recipes["tg"].Secrets; got != nil {
-			t.Errorf("secrets = %v, want nil after a set without --secrets", got)
-		}
-		return nil
-	})
+	if got := reopenDB(t).Recipes()["tg"].Secrets; got != nil {
+		t.Errorf("secrets = %v, want nil after a set without --secrets", got)
+	}
 }
 
 // TestValidatePipeChecksParameters pins the config-time gate on a built-in's

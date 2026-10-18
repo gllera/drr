@@ -1,11 +1,11 @@
 package engine
 
 import (
+	"bytes"
 	"context"
-	"crypto/sha256"
 	"database/sql"
 	"fmt"
-	"io/fs"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -29,6 +29,18 @@ func openAt(t *testing.T, dir string, opt Options) *Store {
 	}
 	t.Cleanup(func() { _ = s.Close() })
 	return s
+}
+
+// captureSlog points slog's default logger at a buffer for the rest of the
+// test, restored through t.Cleanup so a t.Fatal cannot leave the package
+// logger writing into a dead test's buffer.
+func captureSlog(t *testing.T) *bytes.Buffer {
+	t.Helper()
+	prev := slog.Default()
+	t.Cleanup(func() { slog.SetDefault(prev) })
+	var logs bytes.Buffer
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	return &logs
 }
 
 // mustWrite runs fn in one write transaction and fails the test on error.
@@ -143,14 +155,14 @@ func writeAsset(t *testing.T, s *Store, key string, body []byte) {
 	}
 }
 
-// articleRow is the SQL side of one article.
+// articleRow is the SQL side of one article (its body aside).
 type articleRow struct {
-	ID, FetchedAt, Pack, Off, Len int64
-	Feed                          int
-	Published                     sql.NullInt64
-	Title, Lang                   sql.NullString
-	Read                          bool
-	Saved                         sql.NullInt64
+	ID, FetchedAt, ISize int64
+	Feed                 int
+	Published            sql.NullInt64
+	Title, Lang          sql.NullString
+	Read                 bool
+	Saved                sql.NullInt64
 }
 
 // articleRows returns every article row in id order.
@@ -158,7 +170,7 @@ func articleRows(t *testing.T, s *Store) []articleRow {
 	t.Helper()
 	var out []articleRow
 	mustRead(t, s, func(tx *Tx) error {
-		rows, err := tx.tx.QueryContext(ctx, `SELECT id, feed_id, fetched_at, published, title, lang, pack, off, len, read, saved
+		rows, err := tx.tx.QueryContext(ctx, `SELECT id, feed_id, fetched_at, published, title, lang, isize, read, saved
 			FROM articles ORDER BY id`)
 		if err != nil {
 			return err
@@ -167,7 +179,7 @@ func articleRows(t *testing.T, s *Store) []articleRow {
 		for rows.Next() {
 			var r articleRow
 			if err := rows.Scan(&r.ID, &r.Feed, &r.FetchedAt, &r.Published, &r.Title, &r.Lang,
-				&r.Pack, &r.Off, &r.Len, &r.Read, &r.Saved); err != nil {
+				&r.ISize, &r.Read, &r.Saved); err != nil {
 				return err
 			}
 			out = append(out, r)
@@ -280,18 +292,21 @@ func exec(t *testing.T, s *Store, q string, args ...any) {
 	mustWrite(t, s, func(tx *Tx) error { _, err := tx.tx.ExecContext(ctx, q, args...); return err })
 }
 
-// recountSQL is the property test's per-operation check, SQL only (no member
-// reads): feed and rule counters against GROUP BY recounts, the hit mirror,
-// orphan hits, ab against the owner sums, and the FTS rowid set. It returns
-// one line per violation.
+// recountSQL is the property test's per-operation check, SQL only (no body
+// is decoded): feed counters (cb as Σ isize) and rule counters against GROUP
+// BY recounts, the hit mirror, orphan hits, ab against the owner sums, the
+// FTS rowid set, and asset_refs.n against article_assets. It returns one line
+// per violation.
 func recountSQL(t *testing.T, s *Store) []string {
 	t.Helper()
 	var bad []string
 	mustRead(t, s, func(tx *Tx) error {
 		for _, q := range []string{
-			`SELECT 'feed ' || f.id || ' total/unread ' || f.total || '/' || f.unread || ' vs ' || coalesce(c.n, 0) || '/' || coalesce(c.u, 0)
-			 FROM feeds f LEFT JOIN (SELECT feed_id, count(*) AS n, sum(read = 0) AS u FROM articles GROUP BY feed_id) c ON c.feed_id = f.id
-			 WHERE f.total <> coalesce(c.n, 0) OR f.unread <> coalesce(c.u, 0)`,
+			`SELECT 'feed ' || f.id || ' total/unread/cb ' || f.total || '/' || f.unread || '/' || f.cb
+			   || ' vs ' || coalesce(c.n, 0) || '/' || coalesce(c.u, 0) || '/' || coalesce(c.cb, 0)
+			 FROM feeds f LEFT JOIN (SELECT feed_id, count(*) AS n, sum(read = 0) AS u, sum(isize) AS cb FROM articles GROUP BY feed_id) c
+			   ON c.feed_id = f.id
+			 WHERE f.total <> coalesce(c.n, 0) OR f.unread <> coalesce(c.u, 0) OR f.cb <> coalesce(c.cb, 0)`,
 			`SELECT 'rule ' || r.name || ' total/unread ' || r.total || '/' || r.unread || ' vs ' || coalesce(h.n, 0) || '/' || coalesce(h.u, 0)
 			 FROM watch_rules r LEFT JOIN (SELECT rule, count(*) AS n, sum(read = 0) AS u FROM watch_hits GROUP BY rule) h ON h.rule = r.name
 			 WHERE r.total <> coalesce(h.n, 0) OR r.unread <> coalesce(h.u, 0)`,
@@ -304,6 +319,13 @@ func recountSQL(t *testing.T, s *Store) []string {
 			`SELECT 'fts row ' || rowid || ' has no article' FROM (SELECT rowid FROM articles_fts EXCEPT SELECT id FROM articles)`,
 			`SELECT 'article ' || id || ' has no fts row' FROM (SELECT id FROM articles EXCEPT SELECT rowid FROM articles_fts)`,
 			`SELECT 'asset ' || key || ' n ' || n || ' < 0' FROM asset_refs WHERE n < 0`,
+			`SELECT 'asset ' || r.key || ' n ' || r.n || ' vs article_assets ' || coalesce(c.n, 0)
+			 FROM asset_refs r LEFT JOIN (SELECT key, count(*) AS n FROM article_assets GROUP BY key) c ON c.key = r.key
+			 WHERE r.n <> coalesce(c.n, 0)`,
+			`SELECT 'article_assets key ' || key || ' has no asset_refs row' FROM (SELECT DISTINCT key FROM article_assets)
+			 WHERE key NOT IN (SELECT key FROM asset_refs)`,
+			`SELECT 'article_assets row ' || article_id || ' ' || key || ' has no article' FROM article_assets
+			 WHERE article_id NOT IN (SELECT id FROM articles)`,
 		} {
 			rows, err := tx.tx.QueryContext(ctx, q)
 			if err != nil {
@@ -324,170 +346,4 @@ func recountSQL(t *testing.T, s *Store) []string {
 		return nil
 	})
 	return bad
-}
-
-// digest is design §2.2's per-step state D_s: the settings that move, every
-// row of feeds, articles (with a hash of its member bytes), watch_rules,
-// watch_hits, seen and recipes, the asset_refs rows with n > 0, and the FTS
-// rowid set. One line per fact, in a fixed order.
-func digest(t *testing.T, s *Store) []string {
-	t.Helper()
-	var out []string
-	st := settingsOf(t, s)
-	out = append(out, fmt.Sprintf("settings pack=%d pack_size=%d fetched_at=%d gen=%d rgen=%d dd=%d",
-		st.Pack, st.PackSize, st.FetchedAt, st.Gen, st.RGen, st.DedupDays))
-	mustRead(t, s, func(tx *Tx) error {
-		feeds, err := tx.Feeds(ctx)
-		if err != nil {
-			return err
-		}
-		for _, f := range feeds {
-			out = append(out, fmt.Sprintf("feed %+v", f))
-		}
-		for _, q := range []string{
-			`SELECT 'rule ' || name || ' ' || spec || ' ' || since || ' ' || total || ' ' || unread FROM watch_rules ORDER BY name`,
-			`SELECT 'hit ' || article_id || ' ' || rule || ' ' || read FROM watch_hits ORDER BY article_id, rule`,
-			`SELECT 'seen ' || feed_id || ' ' || hash || ' ' || day FROM seen ORDER BY feed_id, hash`,
-			`SELECT 'recipe ' || name || ' ' || coalesce(ingest, '') || ' ' || coalesce(pipe, '') || ' ' || coalesce(secrets, '') FROM recipes ORDER BY name`,
-			`SELECT 'ref ' || key || ' ' || n || ' ' || coalesce(owner_feed, -1) || ' ' || size FROM asset_refs WHERE n > 0 ORDER BY key`,
-			`SELECT 'fts ' || rowid FROM articles_fts ORDER BY rowid`,
-		} {
-			lines, err := queryLines(tx, q)
-			if err != nil {
-				return err
-			}
-			out = append(out, lines...)
-		}
-		return nil
-	})
-	for _, r := range articleRows(t, s) {
-		m, err := s.ReadMember(r.Pack, r.Off, r.Len)
-		if err != nil {
-			t.Fatalf("digest: article %d: %v", r.ID, err)
-		}
-		out = append(out, fmt.Sprintf("article %+v member %x", r, sha256.Sum256(m)))
-	}
-	return out
-}
-
-func queryLines(tx *Tx, q string) ([]string, error) {
-	rows, err := tx.tx.QueryContext(ctx, q)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []string
-	for rows.Next() {
-		var line string
-		if err := rows.Scan(&line); err != nil {
-			return nil, err
-		}
-		out = append(out, line)
-	}
-	return out, rows.Err()
-}
-
-// fullState is design §2.2's F: the digest plus every asset_refs row (n = 0
-// included), the assets/ listing and every pack file's bytes.
-func fullState(t *testing.T, s *Store) []string {
-	t.Helper()
-	out := digest(t, s)
-	mustRead(t, s, func(tx *Tx) error {
-		lines, err := queryLines(tx, `SELECT 'allref ' || key || ' ' || n || ' ' || coalesce(owner_feed, -1) || ' ' || size FROM asset_refs ORDER BY key`)
-		out = append(out, lines...)
-		return err
-	})
-	for _, sub := range []string{assetsDir, packsDir} {
-		root := filepath.Join(s.Dir(), sub)
-		err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
-			if err != nil || d.IsDir() {
-				return err
-			}
-			b, err := os.ReadFile(p) //nolint:gosec // G122: the test's own temp tree, no symlinks
-			if err != nil {
-				return err
-			}
-			rel, _ := filepath.Rel(s.Dir(), p)
-			out = append(out, fmt.Sprintf("file %s %x", filepath.ToSlash(rel), sha256.Sum256(b)))
-			return nil
-		})
-		if err != nil {
-			t.Fatal(err)
-		}
-	}
-	return out
-}
-
-// diffLines reports the first difference between two states.
-func diffLines(got, want []string) string {
-	for i := range max(len(got), len(want)) {
-		var g, w string
-		if i < len(got) {
-			g = got[i]
-		}
-		if i < len(want) {
-			w = want[i]
-		}
-		if g != w {
-			return fmt.Sprintf("line %d:\n got %s\nwant %s", i, g, w)
-		}
-	}
-	return ""
-}
-
-// snapshotStore captures the CLOSED store at dir into snap: drr.db through
-// SQLite (VACUUM INTO keeps user_version, the settings rows and
-// sqlite_sequence — no code copies a SQLite file byte-wise, spec §2.3), and
-// packs/ and assets/ as plain file copies.
-func snapshotStore(t *testing.T, dir, snap string) {
-	t.Helper()
-	vacuumInto(t, filepath.Join(dir, "drr.db"), filepath.Join(snap, "drr.db"))
-	for _, sub := range []string{packsDir, assetsDir} {
-		copyTree(t, filepath.Join(dir, sub), filepath.Join(snap, sub))
-	}
-}
-
-// restoreStore materializes snap into a fresh dir, the same way.
-func restoreStore(t *testing.T, snap string) string {
-	t.Helper()
-	dir := t.TempDir()
-	snapshotStore(t, snap, dir)
-	return dir
-}
-
-func vacuumInto(t *testing.T, src, dst string) {
-	t.Helper()
-	if err := os.MkdirAll(filepath.Dir(dst), 0o750); err != nil {
-		t.Fatal(err)
-	}
-	db, err := sql.Open("sqlite", "file:"+src+"?mode=ro")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	if _, err := db.ExecContext(ctx, `VACUUM INTO ?`, dst); err != nil {
-		t.Fatalf("VACUUM INTO: %v", err)
-	}
-}
-
-func copyTree(t *testing.T, src, dst string) {
-	t.Helper()
-	err := filepath.WalkDir(src, func(p string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		rel, _ := filepath.Rel(src, p)
-		target := filepath.Join(dst, rel)
-		if d.IsDir() {
-			return os.MkdirAll(target, 0o750)
-		}
-		b, err := os.ReadFile(p) //nolint:gosec // G122: the test's own temp tree, no symlinks
-		if err != nil {
-			return err
-		}
-		return os.WriteFile(target, b, 0o640)
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
 }

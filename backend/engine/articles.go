@@ -9,18 +9,18 @@ import (
 	"strings"
 )
 
-// Article returns one article's full record, decoded from its member; ok is
+// Article returns one article's full record, decoded from its body; ok is
 // false when no row has that id.
 func (t *Tx) Article(ctx context.Context, id int64) (ArticleData, bool, error) {
-	var pack, off, n int64
-	err := t.tx.QueryRowContext(ctx, `SELECT pack, off, len FROM articles WHERE id = ?`, id).Scan(&pack, &off, &n)
+	var m []byte
+	err := t.tx.QueryRowContext(ctx, bodySQL, id).Scan(&m)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ArticleData{}, false, nil
 	}
 	if err != nil {
 		return ArticleData{}, false, err
 	}
-	ad, _, err := t.s.readArticle(pack, off, n)
+	ad, _, err := decodeMember(m)
 	if err != nil {
 		return ArticleData{}, false, fmt.Errorf("article %d: %w", id, err)
 	}
@@ -52,7 +52,7 @@ type ListedArticle struct {
 
 // ArticlePage is one listing page.
 type ArticlePage struct {
-	// Articles is the page, newest first, each decoded from its member.
+	// Articles is the page, newest first, each decoded from its body.
 	Articles []ListedArticle
 	// Total counts the matches in the whole window, ignoring Before and
 	// Limit.
@@ -63,7 +63,9 @@ type ArticlePage struct {
 	NextCursor *int64
 }
 
-const listSQL = `SELECT id, feed_id, fetched_at, coalesce(published, 0), coalesce(title, ''), coalesce(lang, ''), pack, off, len
+// listSQL scans the rows' SQL half only: a body is read for the page's rows
+// alone (bodySQL), never for every match Total counts.
+const listSQL = `SELECT id, feed_id, fetched_at, coalesce(published, 0), coalesce(title, ''), coalesce(lang, '')
 FROM articles
 WHERE (?1 OR feed_id IN (SELECT value FROM json_each(?2)))
   AND (?3 IS NULL OR fetched_at >= ?3) AND (?4 IS NULL OR fetched_at < ?4)
@@ -71,15 +73,14 @@ ORDER BY id DESC`
 
 // ListArticles lists articles newest first: the feed filter and the
 // fetched_at window in SQL, the folded-title substring in Go, Total over the
-// whole window, the page below Before up to Limit, each page row's member
-// read for the full record. A page row whose member is unreadable is listed
-// from its row (no link or content) with a warning: `store check` reports it.
+// whole window, the page below Before up to Limit, each page row's body read
+// and decoded for the full record. A page row whose body will not decode is
+// listed from its row (no link or content) with a warning.
 func (t *Tx) ListArticles(ctx context.Context, q ArticleQuery) (ArticlePage, error) {
 	page := ArticlePage{Articles: []ListedArticle{}}
 	type pageRow struct {
-		ad             ArticleData
-		id             int64
-		pack, off, len int64
+		ad ArticleData
+		id int64
 	}
 	var picked []pageRow
 	rows, err := t.tx.QueryContext(ctx, listSQL, q.FeedIDs == nil, jsonInts(q.FeedIDs), nullInt(q.Since), nullInt(q.Until))
@@ -89,8 +90,7 @@ func (t *Tx) ListArticles(ctx context.Context, q ArticleQuery) (ArticlePage, err
 	defer rows.Close()
 	for rows.Next() {
 		var r pageRow
-		if err := rows.Scan(&r.id, &r.ad.FeedID, &r.ad.FetchedAt, &r.ad.Published, &r.ad.Title, &r.ad.Lang,
-			&r.pack, &r.off, &r.len); err != nil {
+		if err := rows.Scan(&r.id, &r.ad.FeedID, &r.ad.FetchedAt, &r.ad.Published, &r.ad.Title, &r.ad.Lang); err != nil {
 			return page, err
 		}
 		if q.Needle != "" && !strings.Contains(Fold(r.ad.Title), q.Needle) {
@@ -108,14 +108,25 @@ func (t *Tx) ListArticles(ctx context.Context, q ArticleQuery) (ArticlePage, err
 	if err := rows.Err(); err != nil {
 		return page, err
 	}
-	for _, r := range picked {
-		ad, _, err := t.s.readArticle(r.pack, r.off, r.len)
+	if len(picked) > 0 {
+		// Compiled once for the page: the driver has no statement cache.
+		readBody, err := t.tx.PrepareContext(ctx, bodySQL)
 		if err != nil {
-			slog.Warn("article member unreadable; listed from its row", "article", r.id, "feed", r.ad.FeedID,
-				"pack", r.pack, "offset", r.off, "error", err)
-			ad = r.ad
+			return page, err
 		}
-		page.Articles = append(page.Articles, ListedArticle{ID: r.id, ArticleData: ad})
+		defer readBody.Close()
+		for _, r := range picked {
+			var m []byte
+			if err := readBody.QueryRowContext(ctx, r.id).Scan(&m); err != nil {
+				return page, err
+			}
+			ad, _, err := decodeMember(m)
+			if err != nil {
+				slog.Warn("article member unreadable; listed from its row", "article", r.id, "feed", r.ad.FeedID, "error", err)
+				ad = r.ad
+			}
+			page.Articles = append(page.Articles, ListedArticle{ID: r.id, ArticleData: ad})
+		}
 	}
 	if n := len(picked); n > 0 && n == q.Limit && picked[n-1].id > 0 {
 		last := picked[n-1].id
@@ -131,43 +142,42 @@ func nullInt(p *int64) any {
 	return *p
 }
 
-// Located is Locate's answer for an id (spec §3.5).
+// Located is Body's answer for an id (spec §3.5).
 type Located uint8
 
 // The three answers.
 const (
 	// Missing: no row, and the id was never allocated (404).
 	Missing Located = iota
-	// Found: the row exists; Place names its member.
+	// Found: the row exists; Body returns its bytes.
 	Found
 	// Gone: no row, but the id was allocated once (410).
 	Gone
 )
 
-// locateSQL reads a row's member place by rowid (NOT INDEXED: the rowid is
-// the access path; plan_test.go pins it).
-const locateSQL = `SELECT pack, off, len FROM articles NOT INDEXED WHERE id = ?`
+// bodySQL reads a row's body by rowid (plan_test.go pins the rowid lookup).
+const bodySQL = `SELECT body FROM articles WHERE id = ?`
 
-// Locate finds id's member place. A missing row is Gone when id ≤ LastID (it
-// existed: 410) and Missing above it (404), which is also every id on an
-// empty store (LastID −1) and any negative id (spec §3.5). The caller ends the
-// read transaction before reading the bytes: a committed place never changes
-// and dead member bytes stay in their packs (no compaction in v1).
-func (t *Tx) Locate(ctx context.Context, id int64) (Place, Located, error) {
-	var p Place
-	err := t.tx.QueryRowContext(ctx, locateSQL, id).Scan(&p.Pack, &p.Off, &p.Len)
+// Body returns id's body — its gzip member, the bytes /api/article serves —
+// read inside the caller's read transaction (D74, the storage-collapse spec
+// §2.2). A missing row is Gone when id ≤ LastID (it existed: 410) and Missing
+// above it (404), which is also every id on an empty store (LastID −1) and
+// any negative id (spec §3.5).
+func (t *Tx) Body(ctx context.Context, id int64) ([]byte, Located, error) {
+	var m []byte
+	err := t.tx.QueryRowContext(ctx, bodySQL, id).Scan(&m)
 	if err == nil {
-		return p, Found, nil
+		return m, Found, nil
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
-		return Place{}, Missing, err
+		return nil, Missing, err
 	}
 	last, err := t.LastID(ctx)
 	if err != nil {
-		return Place{}, Missing, err
+		return nil, Missing, err
 	}
 	if id >= 0 && id <= last {
-		return Place{}, Gone, nil
+		return nil, Gone, nil
 	}
-	return Place{}, Missing, nil
+	return nil, Missing, nil
 }

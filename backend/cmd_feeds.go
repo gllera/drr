@@ -233,7 +233,7 @@ func (o *AddCmd) Run() error {
 	}
 	// The upsert every writing surface shares: offline field checks, then the
 	// subscribe-time probe with no store scope open, then the write scope.
-	_, err := saveFeedTwoPhase(context.Background(), true, func(*DB) (*feedView, error) {
+	_, err := saveFeedTwoPhase(context.Background(), true, func(context.Context, *DB) (*feedView, error) {
 		c := *v // a fresh copy per call: saveFeedTwoPhase builds twice
 		return &c, nil
 	})
@@ -351,17 +351,17 @@ func (o *UpdCmd) Run() error {
 
 // claimURL points ch at url after the one D4 check every user write path
 // shares (upsertView, for saveFeed and applyViews; commitImportedFeeds;
-// applyConfigDoc): a URL another feed holds now, or held when this write scope
-// loaded (D53), is refused with a validation error naming that feed — 400 from
-// the API, exit 1 from the CLI, never os.ErrExist's 409. ch is a stored feed
-// (its own URL is never "another feed's") or a new one not yet added, which
-// owns no id.
-func claimURL(db *DB, ch *Feed, url string) error {
-	self := -1
-	if live, ok := db.Feeds()[ch.id]; ok && live == ch {
-		self = ch.id
+// applyConfigDoc), before any field is written: a URL another feed holds in
+// this session's transaction now is refused with a validation error naming
+// that feed — 400 from the API, exit 1 from the CLI, never os.ErrExist's 409.
+// self is ch's id when ch is a stored feed (its own URL is never "another
+// feed's"), -1 for a new one not yet added.
+func claimURL(ctx context.Context, db *DB, ch *Feed, self int, url string) error {
+	owner, taken, err := db.Tx().FeedIDByURL(ctx, url)
+	if err != nil {
+		return err
 	}
-	if owner, taken := db.urlTaken(url, self); taken {
+	if taken && owner != self {
 		return fmt.Errorf("a feed with this URL already exists (id %d)", owner)
 	}
 	setFeedURL(ch, url)
@@ -390,9 +390,9 @@ func (o *RmCmd) Run() error {
 	// The dry run opens the store READ-ONLY: a preview must not even take the
 	// write lock, so it is safe to run against a store a fetch loop is using.
 	if o.DryRun {
-		return withDB(false, func(_ context.Context, db *DB) error {
+		return withDB(false, func(ctx context.Context, db *DB) error {
 			for _, id := range o.ID {
-				if err := o.report(db, id); err != nil {
+				if err := o.report(ctx, db, id); err != nil {
 					return err
 				}
 			}
@@ -402,7 +402,7 @@ func (o *RmCmd) Run() error {
 	}
 	return withDB(true, func(ctx context.Context, db *DB) error {
 		for _, id := range o.ID {
-			ch, err := db.FeedByID(id)
+			ch, err := db.FeedByID(ctx, id)
 			if err != nil {
 				return err
 			}
@@ -417,13 +417,13 @@ func (o *RmCmd) Run() error {
 				return err
 			}
 		}
-		return db.Commit(ctx)
+		return nil
 	})
 }
 
 // report prints what removing one feed would do. Read-only.
-func (o *RmCmd) report(db *DB, id int) error {
-	ch, err := db.FeedByID(id)
+func (o *RmCmd) report(ctx context.Context, db *DB, id int) error {
+	ch, err := db.FeedByID(ctx, id)
 	if err != nil {
 		return err
 	}
@@ -440,9 +440,13 @@ type LsCmd struct {
 }
 
 func (o *LsCmd) Run() error {
-	return withDB(false, func(_ context.Context, db *DB) error {
-		out := make([]*feedView, 0, len(db.Feeds()))
-		for _, ch := range db.Feeds() {
+	return withDB(false, func(ctx context.Context, db *DB) error {
+		feeds, err := db.Feeds(ctx)
+		if err != nil {
+			return err
+		}
+		out := make([]*feedView, 0, len(feeds))
+		for _, ch := range feeds {
 			if o.Tag != nil && ch.Tag != *o.Tag {
 				continue
 			}
@@ -461,8 +465,8 @@ type ShowCmd struct {
 }
 
 func (o *ShowCmd) Run() error {
-	return withDB(false, func(_ context.Context, db *DB) error {
-		ch, err := db.FeedByID(o.ID)
+	return withDB(false, func(ctx context.Context, db *DB) error {
+		ch, err := db.FeedByID(ctx, o.ID)
 		if err != nil {
 			return err
 		}
@@ -517,16 +521,18 @@ func (o *ApplyCmd) Run() error {
 	})
 }
 
-// applyViews validates the whole batch, then applies it. Commit only runs
-// if every entry validates and applies cleanly — a late failure abandons
-// the write session without Commit, so the store stays at the pre-apply
-// state.
+// applyViews validates the whole batch, then applies it. The session commits
+// only if every entry validates and applies cleanly — a late failure returns
+// its error, which rolls the write session back, so the store stays at the
+// pre-apply state. An id named twice is one feed object, so the later entry
+// replaces the earlier one in full, as a full-replace apply means.
 func applyViews(ctx context.Context, db *DB, views []*feedView) error {
 	type pending struct {
 		view *feedView
 		ch   *Feed // existing feed for update; nil for create
 	}
 	ops := make([]pending, 0, len(views))
+	loaded := map[int]*Feed{}
 	for i, v := range views {
 		if v == nil {
 			return fmt.Errorf("feed #%d: null entry", i)
@@ -544,40 +550,54 @@ func applyViews(ctx context.Context, db *DB, views []*feedView) error {
 			ops = append(ops, pending{view: v})
 			continue
 		}
-		ch, err := db.FeedByID(*v.ID)
-		if err != nil {
-			return err
+		ch, ok := loaded[*v.ID]
+		if !ok {
+			var err error
+			if ch, err = db.FeedByID(ctx, *v.ID); err != nil {
+				return err
+			}
+			loaded[*v.ID] = ch
 		}
 		ops = append(ops, pending{view: v, ch: ch})
 	}
 
 	for _, op := range ops {
-		if _, err := upsertView(db, op.ch, op.view); err != nil {
+		if _, err := upsertView(ctx, db, op.ch, op.view); err != nil {
 			return fmt.Errorf("feed %q: %w", op.view.Title, err)
 		}
 	}
-	return db.Commit(ctx)
+	return nil
 }
 
 // upsertView writes v onto the stored feed ch, or onto a new feed when ch is
 // nil, inside db's write scope: claimURL, the writable fields, normalizeFeed,
-// and AddFeed for a new one. The caller commits.
-func upsertView(db *DB, ch *Feed, v *feedView) (*Feed, error) {
-	isNew := ch == nil
-	if isNew {
+// then SaveFeed of the fields v changed, or AddFeed for a new one.
+func upsertView(ctx context.Context, db *DB, ch *Feed, v *feedView) (*Feed, error) {
+	var base *Feed // nil for a new feed
+	self := -1
+	if ch == nil {
 		ch = &Feed{}
+	} else {
+		self, base = ch.id, ch.clone()
 	}
-	if err := claimURL(db, ch, v.URL); err != nil {
+	if err := claimURL(ctx, db, ch, self, v.URL); err != nil {
 		return nil, err
 	}
 	writeFeedView(ch, v)
-	if err := normalizeFeed(ch, db.core.Recipes); err != nil {
+	recipes, err := db.Recipes(ctx)
+	if err != nil {
 		return nil, err
 	}
-	if isNew {
-		if err := db.AddFeed(ch); err != nil {
-			return nil, err
-		}
+	if err := normalizeFeed(ch, recipes); err != nil {
+		return nil, err
+	}
+	if base == nil {
+		err = db.AddFeed(ctx, ch)
+	} else {
+		err = db.SaveFeed(ctx, base, ch)
+	}
+	if err != nil {
+		return nil, err
 	}
 	return ch, nil
 }
@@ -712,8 +732,8 @@ func (o *EditCmd) Run() error {
 // in EditCmd.Run.
 func loadFeedView(id int) (*feedView, error) {
 	var view *feedView
-	err := withDB(false, func(_ context.Context, db *DB) error {
-		ch, err := db.FeedByID(id)
+	err := withDB(false, func(ctx context.Context, db *DB) error {
+		ch, err := db.FeedByID(ctx, id)
 		if err != nil {
 			return err
 		}

@@ -306,8 +306,8 @@ func TestFeedsCarryTheSavedCount(t *testing.T) {
 	a := addFeed(t, s, "https://a.example/f")
 	b := addFeed(t, s, "https://b.example/f")
 	mustWrite(t, s, func(tx *Tx) error {
-		_, err := tx.tx.ExecContext(ctx, `INSERT INTO articles(id, feed_id, fetched_at, pack, off, len, saved) VALUES
-			(0, ?, 1, 0, 0, 1, 1), (1, ?, 1, 0, 1, 1, NULL), (2, ?, 1, 0, 2, 1, 2), (3, ?, 1, 0, 3, 1, NULL)`, a, a, a, b)
+		_, err := tx.tx.ExecContext(ctx, `INSERT INTO articles(id, feed_id, fetched_at, saved) VALUES
+			(0, ?, 1, 1), (1, ?, 1, NULL), (2, ?, 1, 2), (3, ?, 1, NULL)`, a, a, a, b)
 		return err
 	})
 	mustRead(t, s, func(tx *Tx) error {

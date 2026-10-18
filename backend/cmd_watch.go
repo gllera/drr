@@ -14,7 +14,7 @@ import (
 // `drr watch` — the keyword-watchlist verbs (spec §3.4 "Watch rules").
 //
 // Shaped like `drr recipe`: ls / show / set (upsert, full replace) / rm, every
-// mutation a single write scope + Commit. Rules apply forward only: a rule's
+// mutation a single write scope. Rules apply forward only: a rule's
 // lane starts where it was declared (its `since`), and nothing backfills.
 type WatchGroup struct {
 	Ls   WatchLsCmd   `cmd:"" help:"List the keyword watch rules and when each lane starts."`
@@ -108,19 +108,23 @@ func validateWatchRule(name, spec string) error {
 	return nil
 }
 
-// setWatchRule validates and upserts, then commits. An unchanged spec is a
-// NO-OP, deliberately: re-running the same command must not restart the lane.
-// A CHANGED spec restarts it (its `since` moves to now), because hits counted
-// under a predicate that no longer exists mean nothing under the new one.
+// setWatchRule validates and upserts. An unchanged spec is a NO-OP,
+// deliberately: re-running the same command must not restart the lane, so
+// the session rolls back (errRollback). A CHANGED spec restarts it (its
+// `since` moves to now), because hits counted under a predicate that no
+// longer exists mean nothing under the new one.
 func setWatchRule(ctx context.Context, db *DB, name, spec string) error {
 	if err := validateWatchRule(name, spec); err != nil {
 		return err
 	}
 	changed, err := db.SetWatchRule(ctx, name, spec)
-	if err != nil || !changed {
+	if err != nil {
 		return err
 	}
-	return db.Commit(ctx)
+	if !changed {
+		return errRollback
+	}
+	return nil
 }
 
 // WatchRmCmd removes a rule and its lane.
@@ -134,8 +138,8 @@ func (o *WatchRmCmd) Run() error {
 	})
 }
 
-// removeWatchRule deletes one rule and commits; an unknown name is a plain
-// error (exit 1), as it always was.
+// removeWatchRule deletes one rule; an unknown name is a plain error
+// (exit 1), as it always was.
 func removeWatchRule(ctx context.Context, db *DB, name string) error {
 	if err := db.DeleteWatchRule(ctx, name); err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
@@ -143,7 +147,7 @@ func removeWatchRule(ctx context.Context, db *DB, name string) error {
 		}
 		return err
 	}
-	return db.Commit(ctx)
+	return nil
 }
 
 // validateWatchName bounds a rule name. It is reader-displayed (the lane

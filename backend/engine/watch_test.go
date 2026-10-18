@@ -18,7 +18,7 @@ func watchRule(t *testing.T, s *Store, name string) (WatchRule, bool) {
 	return WatchRule{}, false
 }
 
-// seedHits inserts article rows (no members needed) and hits for rule, unread
+// seedHits inserts article rows (no bodies needed) and hits for rule, unread
 // where read is false, and sets the rule's counters to match — a consistent
 // state without the insert path, which is 2a.5's.
 func seedHits(t *testing.T, s *Store, feed int, rule string, ids []int64, read []bool) {
@@ -27,8 +27,8 @@ func seedHits(t *testing.T, s *Store, feed int, rule string, ids []int64, read [
 		var unread int
 		for i, id := range ids {
 			r := boolInt(read[i])
-			if _, err := tx.tx.ExecContext(ctx, `INSERT OR IGNORE INTO articles(id, feed_id, fetched_at, pack, off, len, read)
-				VALUES (?, ?, 1, 0, 0, 1, ?)`, id, feed, r); err != nil {
+			if _, err := tx.tx.ExecContext(ctx, `INSERT OR IGNORE INTO articles(id, feed_id, fetched_at, read)
+				VALUES (?, ?, 1, ?)`, id, feed, r); err != nil {
 				return err
 			}
 			if _, err := tx.tx.ExecContext(ctx, `INSERT INTO watch_hits(article_id, rule, read) VALUES (?, ?, ?)`, id, rule, r); err != nil {

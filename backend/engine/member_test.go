@@ -87,9 +87,6 @@ func TestPrepareIsDeterministicAndDecodes(t *testing.T) {
 	if a.ISize != int64(len(raw)) {
 		t.Errorf("ISize = %d, want %d", a.ISize, len(raw))
 	}
-	if n, err := memberISize(a.Member); err != nil || n != a.ISize {
-		t.Errorf("trailer ISIZE = %d, %v; want %d", n, err, a.ISize)
-	}
 	if !slices.Equal(a.Keys, []string{"assets/aa/0123456789abcdef.webp"}) {
 		t.Errorf("Keys = %v", a.Keys)
 	}
@@ -115,4 +112,17 @@ func TestDecodeMemberRefusesDamage(t *testing.T) {
 			t.Errorf("decodeMember(%s) succeeded", name)
 		}
 	}
+}
+
+func gzipped(t *testing.T, s string) []byte {
+	t.Helper()
+	var b bytes.Buffer
+	zw := gzip.NewWriter(&b)
+	if _, err := zw.Write([]byte(s)); err != nil {
+		t.Fatal(err)
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return b.Bytes()
 }

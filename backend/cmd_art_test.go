@@ -89,9 +89,9 @@ func TestParseTimeBound(t *testing.T) {
 // two feeds (news/tech), five interleaved articles with ids 0..4 in one batch.
 // Content is padded so the members are not trivially small. Returns a fresh
 // handle opened after the commit and that handle's two feeds.
-func artTestStore(t *testing.T) (*DB, *Feed, *Feed) {
+func artTestStore(t *testing.T) (*testDB, *Feed, *Feed) {
 	t.Helper()
-	db, _, _ := setupTestDB(t)
+	db, _ := setupTestDB(t)
 	f0 := &Feed{Title: "News feed", URL: "https://n.example/f", Tag: "news"}
 	f1 := &Feed{Title: "Tech feed", URL: "https://t.example/f", Tag: "tech"}
 	seedFeed(t, db, f0)
@@ -145,7 +145,7 @@ func TestArtListNewestFirst(t *testing.T) {
 	if want := []string{"a4", "a3", "a2", "a1", "a0"}; !slices.Equal(artTitles(out), want) {
 		t.Errorf("titles = %v, want %v (newest-first)", artTitles(out), want)
 	}
-	// Idx (the article id) strictly descending; content + link read from the packs.
+	// Idx (the article id) strictly descending; content + link read from the bodies.
 	for i, a := range out.Articles {
 		if i > 0 && out.Articles[i-1].Idx <= a.Idx {
 			t.Errorf("Idx not strictly descending at %d: %d then %d", i, out.Articles[i-1].Idx, a.Idx)
@@ -157,7 +157,7 @@ func TestArtListNewestFirst(t *testing.T) {
 	if out.Articles[0].Link != "l4" {
 		t.Errorf("newest link = %q, want l4", out.Articles[0].Link)
 	}
-	// Lang rides the embedded ArticleData ("g") through pack write, read-back,
+	// Lang rides the embedded ArticleData ("g") through the body write, read-back,
 	// and the printed JSON — present when stamped, absent otherwise.
 	if out.Articles[0].Lang != "es" {
 		t.Errorf("newest Lang = %q, want es", out.Articles[0].Lang)
@@ -267,9 +267,9 @@ var artCycleTimes = []time.Time{
 // so ids 0..5 carry three distinct fetched_at stamps: a0,a1 | b0,b1 | c0,c1.
 // Index 0 is the news feed, 1 the tech feed. Returns a fresh handle opened
 // after the commits and that handle's two feeds.
-func artTimeStore(t *testing.T) (*DB, *Feed, *Feed) {
+func artTimeStore(t *testing.T) (*testDB, *Feed, *Feed) {
 	t.Helper()
-	db, _, _ := setupTestDB(t)
+	db, _ := setupTestDB(t)
 	f0 := &Feed{Title: "News feed", URL: "https://n.example/f", Tag: "news"}
 	f1 := &Feed{Title: "Tech feed", URL: "https://t.example/f", Tag: "tech"}
 	seedFeed(t, db, f0)
@@ -451,9 +451,9 @@ func TestArtListWindowBeforeAboveCeiling(t *testing.T) {
 // -q needle exercises the folding contract: accents, case, and a substring that
 // is not a whole word. Index 0 is the news feed, 1 the tech feed; the "Café"
 // family spans all three cycles so a query composes with a window and paging.
-func artQueryStore(t *testing.T) *DB {
+func artQueryStore(t *testing.T) *testDB {
 	t.Helper()
-	db, _, _ := setupTestDB(t)
+	db, _ := setupTestDB(t)
 	f0 := &Feed{Title: "News feed", URL: "https://n.example/f", Tag: "news"}
 	f1 := &Feed{Title: "Tech feed", URL: "https://t.example/f", Tag: "tech"}
 	seedFeed(t, db, f0)
@@ -595,10 +595,7 @@ func TestArtListQueryFold(t *testing.T) {
 
 // TestArtListEmptyStore covers the total==0 short-circuit.
 func TestArtListEmptyStore(t *testing.T) {
-	db, _, _ := setupTestDB(t)
-	if err := db.Commit(ctx); err != nil {
-		t.Fatalf("Commit: %v", err)
-	}
+	setupTestDB(t)
 	out := artRun(t, &ArtCmd{Limit: 50})
 	if out.Total != 0 || len(out.Articles) != 0 {
 		t.Errorf("empty store = %+v, want zero articles", out)

@@ -18,7 +18,7 @@ export const SEARCH_CAP = 500 // how many hits a search returns (spec §4.3)
 export const SEARCH_MIN_RUNES = 3 // the 3-letter rule, in code points of a folded word (spec §4.3)
 export const SEARCH_RANK_WINDOW = 0 // the production search ranking: 0 ranks every match, N the newest N (D65)
 
-// Wire shape of one article member: a pack's gzip member and an article listing record (backend ArticleData).
+// Wire shape of one article member: the body's gzip member and an article listing record (backend ArticleData).
 export interface IArticleWire {
    f: number // FeedID
    a: number // FetchedAt

@@ -150,8 +150,20 @@ func buildConfigDoc(ctx context.Context, db *DB) (configDoc, error) {
 			watch[r.Name] = r.Spec
 		}
 	}
-	feeds := make([]configFeed, 0, len(db.Feeds()))
-	for _, ch := range db.Feeds() {
+	all, err := db.Feeds(ctx)
+	if err != nil {
+		return configDoc{}, err
+	}
+	recipes, err := db.Recipes(ctx)
+	if err != nil {
+		return configDoc{}, err
+	}
+	dd, err := db.DedupDays(ctx)
+	if err != nil {
+		return configDoc{}, err
+	}
+	feeds := make([]configFeed, 0, len(all))
+	for _, ch := range all {
 		feeds = append(feeds, configFeedOf(viewOf(ch)))
 	}
 	slices.SortFunc(feeds, func(a, b configFeed) int {
@@ -159,8 +171,8 @@ func buildConfigDoc(ctx context.Context, db *DB) (configDoc, error) {
 	})
 	return configDoc{
 		Version:   configExportVersion,
-		DedupDays: db.core.DedupDays,
-		Recipes:   db.core.Recipes,
+		DedupDays: dd,
+		Recipes:   recipes,
 		Watch:     watch,
 		Feeds:     feeds,
 	}, nil
@@ -193,8 +205,8 @@ func (o *ImportAllCmd) Run() error {
 
 // applyConfigDoc validates the WHOLE document before mutating anything, then
 // applies it: store default → recipes → watch rules → feeds. Like applyViews, a late
-// failure abandons the write session without Commit, so the store stays
-// exactly at its pre-import state.
+// failure returns its error, which rolls the write session back, so the store
+// stays exactly at its pre-import state.
 func applyConfigDoc(ctx context.Context, db *DB, doc *configDoc) error {
 	if doc.DedupDays < 0 {
 		return fmt.Errorf("dedup_days %d is invalid (a negative store default has no meaning; a per-feed -1 disables the pool)", doc.DedupDays)
@@ -202,7 +214,10 @@ func applyConfigDoc(ctx context.Context, db *DB, doc *configDoc) error {
 	// Recipes must validate before the feeds that reference them, and a feed
 	// may name a recipe this document introduces — so stage the merged map and
 	// validate feeds against THAT, not against the store's current recipes.
-	recipes := maps.Clone(db.core.Recipes)
+	recipes, err := db.Recipes(ctx)
+	if err != nil {
+		return err
+	}
 	for name, r := range doc.Recipes {
 		norm, err := normalizeRecipe(name, r)
 		if err != nil {
@@ -243,8 +258,16 @@ func applyConfigDoc(ctx context.Context, db *DB, doc *configDoc) error {
 	}
 
 	// --- apply (validation passed) ---
-	db.core.DedupDays = doc.DedupDays
-	db.core.Recipes = recipes
+	if err := db.SetDedupDays(ctx, doc.DedupDays); err != nil {
+		return err
+	}
+	// PutRecipe writes only a recipe that differs from the stored one (the
+	// in-memory default included), so an unchanged default stays unstored.
+	for _, name := range slices.Sorted(maps.Keys(doc.Recipes)) {
+		if err := db.PutRecipe(ctx, name, recipes[name]); err != nil {
+			return err
+		}
+	}
 	for _, name := range slices.Sorted(maps.Keys(doc.Watch)) {
 		// Apply-forward, like `drr watch set`: an imported rule cannot claim a
 		// lane over articles it was never evaluated against, and the source
@@ -256,20 +279,28 @@ func applyConfigDoc(ctx context.Context, db *DB, doc *configDoc) error {
 
 	created, updated := 0, 0
 	for _, want := range staged {
-		if ch := db.FeedByURL(want.URL); ch != nil {
+		ch, err := db.FeedByURL(ctx, want.URL)
+		if err != nil {
+			return err
+		}
+		if ch != nil {
 			// Same source ⇒ same feed: keep its id and all fetch state
 			// (setFeedURL no-ops on an unchanged URL).
 			// viewOf carries the writable field set (plus read-only fields
 			// writeFeedView ignores by construction), so this cannot fall
 			// behind a newly added knob the way a hand-listed literal did.
+			base := ch.clone()
 			writeFeedView(ch, viewOf(want))
+			if err := db.SaveFeed(ctx, base, ch); err != nil {
+				return err
+			}
 			updated++
 			continue
 		}
-		if err := claimURL(db, want, want.URL); err != nil {
+		if err := claimURL(ctx, db, want, -1, want.URL); err != nil {
 			return fmt.Errorf("feed %q: %w", want.Title, err)
 		}
-		if err := db.AddFeed(want); err != nil {
+		if err := db.AddFeed(ctx, want); err != nil {
 			return fmt.Errorf("add feed %q: %w", want.Title, err)
 		}
 		created++
@@ -280,7 +311,7 @@ func applyConfigDoc(ctx context.Context, db *DB, doc *configDoc) error {
 	}
 	fmt.Fprintf(stdout, "imported: %d feeds created, %d updated, %d recipes\n",
 		created, updated, len(doc.Recipes))
-	return db.Commit(ctx)
+	return nil
 }
 
 // outIgnored reports whether an imported document carries srr syndication

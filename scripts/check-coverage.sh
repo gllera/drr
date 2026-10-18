@@ -5,7 +5,7 @@
 # Coverage on this repo used to be checked by hand: someone ran `go test
 # -cover`, eyeballed the number, and wrote it into a commit message (3703f41).
 # That catches a collapse only if a human happens to look, and it gives a
-# rewrite of the engine's pack writer no signal at all. This script is the machine half: it
+# rewrite of the engine's writer no signal at all. This script is the machine half: it
 # reads a Go coverage profile, aggregates it into the AREAS that actually carry
 # risk, and fails when any of them drops below a committed floor.
 #

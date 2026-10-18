@@ -2,6 +2,7 @@ package engine
 
 import (
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"slices"
@@ -151,9 +152,14 @@ func TestExpireReleasesAssets(t *testing.T) {
 		ArticleData{FeedID: a, Content: img(only, shared, foreign)})
 	appendAt(t, s, 1000+3*day, nil, ArticleData{FeedID: b, Content: img(shared)})
 
+	before := articleAssets(t, s)
 	n, zeroed := expire(t, s, 1000+2*day, ExpireBudget)
 	if n != 1 || !zeroed {
 		t.Fatalf("expire = %d deleted, zeroed %v; want 1, true", n, zeroed)
+	}
+	// The expired article (id 1) held three rows; the others keep theirs.
+	if got, want := articleAssets(t, s), []string{"0 " + foreign, "2 " + shared}; !slices.Equal(got, want) {
+		t.Errorf("article_assets = %q, want %q (before: %q)", got, want, before)
 	}
 	refs := assetRefs(t, s)
 	if r := refs[only]; r.N != 0 {
@@ -197,32 +203,30 @@ func TestExpireReleaseToADeletedOwnerIsANoop(t *testing.T) {
 	}
 }
 
-// corruptMember overwrites the middle of article id's member with garbage,
-// leaving its 4-byte trailer intact.
-func corruptMember(t *testing.T, s *Store, id int64) articleRow {
+// corruptBody overwrites the middle of article id's body, in its row, with
+// garbage: the body no longer inflates.
+func corruptBody(t *testing.T, s *Store, id int64) {
 	t.Helper()
-	for _, r := range articleRows(t, s) {
-		if r.ID != id {
-			continue
-		}
-		f, err := os.OpenFile(packPath(s.packs.dir, r.Pack), os.O_RDWR, 0)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer f.Close()
-		if _, err := f.WriteAt([]byte("garbage!"), r.Off+10); err != nil {
-			t.Fatal(err)
-		}
-		return r
+	b, l := body(t, s, id)
+	if l != Found {
+		t.Fatalf("no article %d", id)
 	}
-	t.Fatalf("no article %d", id)
-	return articleRow{}
+	b = slices.Clone(b)
+	copy(b[10:], "garbage!")
+	exec(t, s, `UPDATE articles SET body = ? WHERE id = ?`, b, id)
 }
 
-// D41: an unreadable member does not stop expiry. The row goes with its FTS
-// entry and hits; cb is released by the trailer's ISIZE; its asset keys stay
-// referenced (a leak, the safe direction).
-func TestExpireDeletesAnArticleWithAnUnreadableMember(t *testing.T) {
+// articleAssets returns the article_assets rows as "id key", in key order.
+func articleAssets(t *testing.T, s *Store) []string {
+	t.Helper()
+	return queryStrings(t, s, `SELECT article_id || ' ' || key FROM article_assets ORDER BY article_id, key`)
+}
+
+// D74, the storage-collapse spec §2.2: a delete decodes no body. An article
+// whose body would not inflate expires like any other: cb drops by its row's
+// isize, its FTS entry and hits go, and its keys are released from
+// article_assets.
+func TestExpireNeverReadsTheBody(t *testing.T) {
 	s := openT(t, Options{})
 	feed := addFeed(t, s, "https://a.example/f", func(f *NewFeed) { f.ExpireDays = 1 })
 	setRule(t, s, "all", "title=/./", 1)
@@ -230,40 +234,26 @@ func TestExpireDeletesAnArticleWithAnUnreadableMember(t *testing.T) {
 	ids0 := appendAt(t, s, 1000, map[string]int64{k: 9}, ArticleData{FeedID: feed, Title: "broken", Content: img(k)})
 	appendAt(t, s, 1000+5*day, nil, ArticleData{FeedID: feed, Title: "fine"})
 	before := feedRow(t, s, feed)
-	broken := corruptMember(t, s, ids0[0])
-	if n, _ := expire(t, s, 1000+2*day, ExpireBudget); n != 1 {
-		t.Fatalf("expiry with an unreadable member deleted %d, want 1", n)
+	isize := articleRows(t, s)[0].ISize
+	corruptBody(t, s, ids0[0])
+	if n, zeroed := expire(t, s, 1000+2*day, ExpireBudget); n != 1 || !zeroed {
+		t.Fatalf("expiry of a corrupt body = %d deleted, zeroed %v; want 1, true", n, zeroed)
 	}
-	m, _ := os.ReadFile(packPath(s.packs.dir, broken.Pack))
-	isize, _ := memberISize(m[broken.Off : broken.Off+broken.Len])
 	after := feedRow(t, s, feed)
-	if after.ContentBytes != before.ContentBytes-isize || after.Total != 1 {
-		t.Errorf("cb %d → %d, want −%d (the trailer's ISIZE)", before.ContentBytes, after.ContentBytes, isize)
+	if after.ContentBytes != before.ContentBytes-isize || after.Total != 1 || after.AssetBytes != 0 {
+		t.Errorf("cb %d → %d (want −%d, the row's isize), total %d, ab %d", before.ContentBytes, after.ContentBytes, isize,
+			after.Total, after.AssetBytes)
 	}
 	if n := queryInt(t, s, `SELECT count(*) FROM watch_hits WHERE article_id = ?`, ids0[0]); n != 0 {
-		t.Error("the unreadable article's hit survived")
+		t.Error("the deleted article's hit survived")
 	}
-	if r := assetRefs(t, s)[k]; r.N != 1 {
-		t.Errorf("the unreadable article's key = %+v, want n still 1 (not released)", r)
+	if r := assetRefs(t, s)[k]; r.N != 0 {
+		t.Errorf("the deleted article's key = %+v, want n 0 (released)", r)
 	}
-}
-
-// Without even a readable trailer (the pack was truncated under the row), cb
-// is released by nothing; the delete still succeeds.
-func TestExpireWithATruncatedPackStillDeletes(t *testing.T) {
-	s := openT(t, Options{})
-	feed := addFeed(t, s, "https://a.example/f", func(f *NewFeed) { f.ExpireDays = 1 })
-	phase(t, s, 1000, feed, "gone")
-	if err := os.Truncate(packPath(s.packs.dir, 0), 5); err != nil {
-		t.Fatal(err)
+	if got := articleAssets(t, s); len(got) != 0 {
+		t.Errorf("article_assets = %q, want none", got)
 	}
-	before := feedRow(t, s, feed).ContentBytes
-	if n, _ := expire(t, s, 1000+2*day, ExpireBudget); n != 1 {
-		t.Fatalf("deleted %d", n)
-	}
-	if f := feedRow(t, s, feed); f.ContentBytes != before || f.Total != 0 {
-		t.Errorf("cb %d → %d (want unchanged: no trailer to read), total %d", before, f.ContentBytes, f.Total)
-	}
+	requireClean(t, s)
 }
 
 // Spec §3.5: deleting a feed deletes all its articles (saved ones included),
@@ -330,15 +320,60 @@ func TestDeleteFeed(t *testing.T) {
 	}
 }
 
-// D41 on the delete path: a feed whose member is unreadable is still
-// deletable.
-func TestDeleteFeedWithAnUnreadableMember(t *testing.T) {
+// D74, the storage-collapse spec §2.2, on the delete path: a feed whose
+// article's body would not inflate is deleted like any other, its keys
+// released.
+func TestDeleteFeedNeverReadsTheBody(t *testing.T) {
 	s := openT(t, Options{})
 	feed := addFeed(t, s, "https://a.example/f")
-	r := phase(t, s, 1000, feed, "broken")
-	corruptMember(t, s, r.IDs[0])
+	k := assetKey(1)
+	r := appendAt(t, s, 1000, map[string]int64{k: 9}, ArticleData{FeedID: feed, Title: "broken", Content: img(k)})
+	corruptBody(t, s, r[0])
 	mustWrite(t, s, func(tx *Tx) error { _, err := tx.DeleteFeed(ctx, feed); return err })
 	if n := len(articleRows(t, s)); n != 0 {
 		t.Errorf("%d rows left", n)
+	}
+	if got, ref := articleAssets(t, s), assetRefs(t, s)[k]; len(got) != 0 || ref.N != 0 {
+		t.Errorf("article_assets %q, asset_refs %+v; want none and n 0", got, ref)
+	}
+}
+
+// D74, the storage-collapse spec §2.2: a key two feeds' articles share is
+// released once per article. Deleting one feed leaves n = 1 and the file
+// (the sweep keeps it); deleting the other zeroes it and the sweep unlinks it.
+func TestDeleteFeedReleasesSharedKeyOnce(t *testing.T) {
+	s := openT(t, Options{})
+	a := addFeed(t, s, "https://a.example/a")
+	b := addFeed(t, s, "https://a.example/b")
+	k := assetKey(4)
+	writeAsset(t, s, k, []byte("shared"))
+	appendAt(t, s, 1000, map[string]int64{k: 6}, ArticleData{FeedID: a, Title: "a", Content: img(k, k)})
+	rb := appendAt(t, s, 1001, nil, ArticleData{FeedID: b, Title: "b", Content: img(k)})
+	p, _ := assetPath(s.Dir(), k)
+
+	var zeroed bool
+	mustWrite(t, s, func(tx *Tx) error { _, err := tx.DeleteFeed(ctx, a); zeroed = tx.ZeroedRefs(); return err })
+	if r := assetRefs(t, s)[k]; r.N != 1 || zeroed {
+		t.Fatalf("after deleting a: %+v, zeroed %v; want n 1 and nothing zeroed", r, zeroed)
+	}
+	if got := articleAssets(t, s); len(got) != 1 || got[0] != fmt.Sprint(rb[0], " ", k) {
+		t.Errorf("article_assets = %q, want only b's article", got)
+	}
+	if removed, err := s.SweepAssets(ctx); removed != 0 || err != nil {
+		t.Errorf("sweep = %d, %v; want nothing removed", removed, err)
+	}
+	if _, err := os.Stat(p); err != nil {
+		t.Errorf("the shared file is gone while b references it: %v", err)
+	}
+
+	mustWrite(t, s, func(tx *Tx) error { _, err := tx.DeleteFeed(ctx, b); zeroed = tx.ZeroedRefs(); return err })
+	if r := assetRefs(t, s)[k]; r.N != 0 || !zeroed {
+		t.Fatalf("after deleting b: %+v, zeroed %v; want n 0, zeroed", r, zeroed)
+	}
+	if removed, err := s.SweepAssets(ctx); removed != 1 || err != nil {
+		t.Errorf("sweep = %d, %v; want the zeroed key", removed, err)
+	}
+	if _, err := os.Stat(p); !os.IsNotExist(err) {
+		t.Errorf("the released file survived the sweep: %v", err)
 	}
 }

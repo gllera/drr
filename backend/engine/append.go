@@ -9,6 +9,7 @@ import (
 	"io"
 	"io/fs"
 	"maps"
+	"os"
 	"slices"
 )
 
@@ -92,13 +93,14 @@ func (d *deltas) apply(ctx context.Context, tx *sql.Tx) error {
 }
 
 // InsertArticles is the low insert layer shared by Append and the importer
-// (design §1.7): it writes the members to the packs (§1.5), then per article
-// the row, its FTS entry (the folded title, empty included), its watch hits
-// and its asset references; then the relative counter updates, the new
-// pack/pack_size, and the gen bump. sizes holds the stat'd size of each key
-// the caller's stat gate saw (StatAssets); a key absent from it was not
-// stat'd. A decrease of fetched_at along ids is tolerated (the importer's
-// srr walk may have one); ids are not.
+// (design §1.7): per article the row with its body and isize (D74, the
+// storage-collapse spec §2.2), its FTS entry (the folded title, empty
+// included), its watch hits, and per Prep.Keys entry its article_assets row
+// and asset reference; then the relative counter updates and the gen bump.
+// sizes holds the stat'd size of each key the caller's stat gate saw
+// (StatAssets); a key absent from it was not stat'd. A decrease of
+// fetched_at along ids is tolerated (the importer's srr walk may have one);
+// ids are not.
 func (t *Tx) InsertArticles(ctx context.Context, arts []NewArticle, sizes map[string]int64, opt InsertOptions) error {
 	if err := t.mustWrite(); err != nil {
 		return err
@@ -110,8 +112,7 @@ func (t *Tx) InsertArticles(ctx context.Context, arts []NewArticle, sizes map[st
 	if err != nil {
 		return err
 	}
-	members := make([][]byte, len(arts))
-	for i, a := range arts {
+	for _, a := range arts {
 		if a.Prep == nil {
 			return fmt.Errorf("article %d: no prepared member", a.ID)
 		}
@@ -119,29 +120,25 @@ func (t *Tx) InsertArticles(ctx context.Context, arts []NewArticle, sizes map[st
 			return fmt.Errorf("article id %d is not above %d: ids ascend and are never reused", a.ID, prev)
 		}
 		prev = a.ID
-		members[i] = a.Prep.Member
-	}
-	st, err := t.Settings(ctx)
-	if err != nil {
-		return err
 	}
 	rules, err := t.watchMatchers(ctx)
-	if err != nil {
-		return err
-	}
-	places, pack, size, err := t.s.packs.write(st.Pack, st.PackSize, members)
 	if err != nil {
 		return err
 	}
 	// One statement per row shape, compiled once for the whole batch: the
 	// driver has no statement cache, so ExecContext would compile each one
 	// per article.
-	insArticle, err := t.tx.PrepareContext(ctx, `INSERT INTO articles(id, feed_id, fetched_at, published, title, lang, pack, off, len, read)
-VALUES (?, ?, ?, nullif(?, 0), ?, nullif(?, ''), ?, ?, ?, ?)`)
+	insArticle, err := t.tx.PrepareContext(ctx, `INSERT INTO articles(id, feed_id, fetched_at, published, title, lang, body, isize, read)
+VALUES (?, ?, ?, nullif(?, 0), ?, nullif(?, ''), ?, ?, ?)`)
 	if err != nil {
 		return err
 	}
 	defer insArticle.Close()
+	insAsset, err := t.tx.PrepareContext(ctx, `INSERT INTO article_assets(article_id, key) VALUES (?, ?)`)
+	if err != nil {
+		return err
+	}
+	defer insAsset.Close()
 	insFTS, err := t.tx.PrepareContext(ctx, `INSERT INTO articles_fts(rowid, tf) VALUES (?, ?)`)
 	if err != nil {
 		return err
@@ -153,10 +150,10 @@ VALUES (?, ?, ?, nullif(?, 0), ?, nullif(?, ''), ?, ?, ?, ?)`)
 	}
 	defer insHit.Close()
 	d := newDeltas()
-	for i, a := range arts {
+	for _, a := range arts {
 		ad := a.Prep.Article
 		if _, err := insArticle.ExecContext(ctx, a.ID, ad.FeedID, ad.FetchedAt, ad.Published, ad.Title, ad.Lang,
-			places[i].Pack, places[i].Off, places[i].Len, boolInt(a.Read)); err != nil {
+			a.Prep.Member, a.Prep.ISize, boolInt(a.Read)); err != nil {
 			return fmt.Errorf("article %d (feed %d): %w", a.ID, ad.FeedID, err)
 		}
 		if _, err := insFTS.ExecContext(ctx, a.ID, Fold(ad.Title)); err != nil {
@@ -185,18 +182,15 @@ VALUES (?, ?, ?, nullif(?, 0), ?, nullif(?, ''), ?, ?, ?, ?)`)
 		}
 		fd.cb += a.Prep.ISize
 		for _, key := range a.Prep.Keys {
+			if _, err := insAsset.ExecContext(ctx, a.ID, key); err != nil {
+				return fmt.Errorf("article %d: asset key %s: %w", a.ID, key, err)
+			}
 			if err := t.addRef(ctx, key, ad.FeedID, sizes, d); err != nil {
 				return err
 			}
 		}
 	}
 	if err := d.apply(ctx, t.tx); err != nil {
-		return err
-	}
-	if _, err := t.tx.ExecContext(ctx, `UPDATE settings SET value = ? WHERE key = 'pack'`, pack); err != nil {
-		return err
-	}
-	if _, err := t.tx.ExecContext(ctx, `UPDATE settings SET value = ? WHERE key = 'pack_size'`, size); err != nil {
 		return err
 	}
 	_, err = t.bump(ctx, "gen")
@@ -337,7 +331,7 @@ func (t *Tx) StatAssets(ctx context.Context, keys []string) (sizes map[string]in
 		if err != nil {
 			return nil, nil, err
 		}
-		n, err := t.s.fs.Stat(p)
+		fi, err := os.Stat(p)
 		if errors.Is(err, fs.ErrNotExist) {
 			gone[key] = true
 			missing = append(missing, key)
@@ -346,7 +340,7 @@ func (t *Tx) StatAssets(ctx context.Context, keys []string) (sizes map[string]in
 		if err != nil {
 			return nil, nil, fmt.Errorf("stat %s: %w", key, err)
 		}
-		sizes[key] = n
+		sizes[key] = fi.Size()
 	}
 	return sizes, missing, nil
 }

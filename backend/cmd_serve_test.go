@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -48,13 +47,10 @@ func doRawReq(t *testing.T, h http.Handler, method, target, contentType, body st
 	return rec
 }
 
-func seedFeed(t *testing.T, db *DB, ch *Feed) {
+func seedFeed(t *testing.T, db *testDB, ch *Feed) {
 	t.Helper()
 	if err := db.AddFeed(ch); err != nil {
 		t.Fatalf("AddFeed: %v", err)
-	}
-	if err := db.Commit(context.Background()); err != nil {
-		t.Fatalf("Commit: %v", err)
 	}
 }
 

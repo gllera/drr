@@ -2,12 +2,9 @@ package main
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"io/fs"
 	"log/slog"
 	"os"
-	"path/filepath"
 
 	"drr/engine"
 )
@@ -36,11 +33,8 @@ func (o *AssetHealCmd) Run() error {
 	ctx := context.Background()
 	// Like storeCheck, never create a store: openStore would MkdirAll the dir
 	// and build drr.db, so a mistyped -o (or --dry-run) would leave a fresh
-	// store behind. The old asset-store open stat-checked the dir the same way.
-	if _, err := os.Stat(filepath.Join(globals.Store, engine.FileName)); err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			return fmt.Errorf("no drr store in %s (check -o or DRR_STORE; asset heal never creates one): %w", globals.Store, err)
-		}
+	// store behind.
+	if err := requireExistingStore("asset heal"); err != nil {
 		return err
 	}
 	// The process store (db.go's memo owns it; no Close here).
@@ -69,10 +63,8 @@ func bookHealedSize(ctx context.Context, key string, size int64) error {
 	var found bool
 	err := withDBCtx(ctx, true, func(ctx context.Context, db *DB) error {
 		var err error
-		if found, err = db.Tx().SetAssetSize(ctx, key, size); err != nil {
-			return err
-		}
-		return db.Commit(ctx)
+		found, err = db.Tx().SetAssetSize(ctx, key, size)
+		return err
 	})
 	if err != nil {
 		return fmt.Errorf("asset %q is healed on disk, but booking its new size failed, so the owning feed's ab still counts the old one; re-run the same drr asset heal command to book it (rewriting the same bytes is harmless): %w", key, err)

@@ -26,7 +26,7 @@ const fixtureStamp = int64(1_700_000_000)
 // last_id is 12 and id 12 is gone.
 func seedReaderFixture(t *testing.T) (news, notes, misc *Feed) {
 	t.Helper()
-	db, _, _ := setupTestDB(t)
+	db, _ := setupTestDB(t)
 	news = &Feed{Title: "News", URL: "https://news.example/feed", Tag: "news"}
 	notes = &Feed{Title: "Notes", URL: "https://notes.example/feed", Tag: "news", NoTitle: true}
 	misc = &Feed{Title: "Misc", URL: "https://misc.example/feed"}

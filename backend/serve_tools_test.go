@@ -222,7 +222,7 @@ func TestResolveInvalidURL(t *testing.T) {
 }
 
 func TestServeExportImportRoundTrip(t *testing.T) {
-	db, _, _ := setupTestDB(t)
+	db, _ := setupTestDB(t)
 	stubPassthroughResolve()
 	seedFeed(t, db, &Feed{Title: "Alpha", URL: "https://a.example/feed", Tag: "news"})
 
@@ -311,13 +311,8 @@ func TestSetStoreDedupDefault(t *testing.T) {
 	if got["dedup_days"] != 14 {
 		t.Fatalf("echo dedup_days = %d, want 14", got["dedup_days"])
 	}
-	if err := withDB(false, func(_ context.Context, d *DB) error {
-		if d.core.DedupDays != 14 {
-			t.Fatalf("stored DedupDays = %d, want 14", d.core.DedupDays)
-		}
-		return nil
-	}); err != nil {
-		t.Fatal(err)
+	if got := reopenDB(t).DedupDays(); got != 14 {
+		t.Fatalf("stored DedupDays = %d, want 14", got)
 	}
 
 	// 0 stores 0 but the echo reports the effective built-in default.
@@ -347,7 +342,7 @@ func TestSetStoreDedupRejectsNegative(t *testing.T) {
 // GET /api/export?format=json serves the lossless configuration document
 // (OPML, the default, drops every processing field).
 func TestServeExportJSONFormat(t *testing.T) {
-	db, _, _ := setupTestDB(t)
+	db, _ := setupTestDB(t)
 	stubPassthroughResolve()
 	seedFeed(t, db, &Feed{Title: "Alpha", URL: "https://a.example/feed", Tag: "news", ExpireDays: 30, DedupTitle: true})
 

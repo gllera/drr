@@ -1,34 +1,26 @@
 package engine
 
 import (
-	"errors"
 	"os"
 	"path/filepath"
 	"testing"
 )
 
-// removeFailFS fails Remove for one path.
-type removeFailFS struct {
-	osFS
-	fail string
-}
-
-func (r *removeFailFS) Remove(name string) error {
-	if name == r.fail {
-		return errors.New("injected unlink failure")
-	}
-	return r.osFS.Remove(name)
-}
-
 func TestSweepAssets(t *testing.T) {
-	rf := &removeFailFS{}
-	s := openT(t, Options{FS: rf})
+	s := openT(t, Options{})
 	dead, vanished, live, stuck := assetKey(1), assetKey(2), assetKey(3), assetKey(4)
-	for _, k := range []string{dead, live, stuck} {
+	for _, k := range []string{dead, live} {
 		writeAsset(t, s, k, []byte(k))
 	}
+	// The stuck key's path is a non-empty directory, so its unlink fails
+	// (ENOTEMPTY) the way a real one can, without any seam.
 	stuckPath, _ := assetPath(s.Dir(), stuck)
-	rf.fail = stuckPath
+	if err := os.MkdirAll(stuckPath, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(stuckPath, "pin"), nil, 0o640); err != nil {
+		t.Fatal(err)
+	}
 	// Two rows no key grammar admits, at n = 0: the sweep must never unlink
 	// what they name (drr.db itself, a file outside the data dir).
 	outside := filepath.Join(filepath.Dir(s.Dir()), "x")
@@ -75,7 +67,9 @@ func TestSweepAssets(t *testing.T) {
 		}
 	}
 	// The stuck row is retried by the next sweep once its unlink works.
-	rf.fail = ""
+	if err := os.Remove(filepath.Join(stuckPath, "pin")); err != nil {
+		t.Fatal(err)
+	}
 	if removed, err := s.SweepAssets(ctx); removed != 1 || err != nil {
 		t.Errorf("retry sweep = %d, %v; want 1, nil", removed, err)
 	}

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -210,17 +211,29 @@ func TestRunFeedFetchRecoversPanic(t *testing.T) {
 	}
 }
 
+// selectIn runs o.selectFeeds in a read session, at clock 0.
+func selectIn(t *testing.T, o *FetchCmd) ([]*Feed, error) {
+	t.Helper()
+	var got []*Feed
+	err := withDB(false, func(ctx context.Context, db *DB) error {
+		var err error
+		got, err = o.selectFeeds(ctx, db, 0)
+		return err
+	})
+	return got, err
+}
+
 // TestSelectFeedsOnlyPathDedupsRepeatedIDs guards against a crafted
 // /api/fetch?id=5&id=5: without dedup, selectFeeds returns the SAME *Feed
 // pointer twice, so the fan-out races two goroutines on it and the aggregation
-// writes that feed's new articles into the immutable packs twice.
+// writes that feed's new articles into the store twice.
 func TestSelectFeedsOnlyPathDedupsRepeatedIDs(t *testing.T) {
-	db, _, _ := setupTestDB(t)
+	db, _ := setupTestDB(t)
 	if err := db.AddFeed(&Feed{Title: "A", URL: "http://a.example/feed"}); err != nil {
 		t.Fatalf("AddFeed: %v", err)
 	}
 
-	got, err := (&FetchCmd{only: []int{0, 0}}).selectFeeds(db, 0)
+	got, err := selectIn(t, &FetchCmd{only: []int{0, 0}})
 	if err != nil {
 		t.Fatalf("selectFeeds(only=[0,0]): %v", err)
 	}
@@ -230,13 +243,13 @@ func TestSelectFeedsOnlyPathDedupsRepeatedIDs(t *testing.T) {
 }
 
 func TestSelectFeedsOnlyPathUnknownIDErrors(t *testing.T) {
-	db, _, _ := setupTestDB(t)
+	db, _ := setupTestDB(t)
 	if err := db.AddFeed(&Feed{Title: "A", URL: "http://a.example/feed"}); err != nil {
 		t.Fatalf("AddFeed: %v", err)
 	}
 
 	// Known id resolves.
-	got, err := (&FetchCmd{only: []int{0}}).selectFeeds(db, 0)
+	got, err := selectIn(t, &FetchCmd{only: []int{0}})
 	if err != nil {
 		t.Fatalf("selectFeeds(only=[0]): %v", err)
 	}
@@ -245,7 +258,7 @@ func TestSelectFeedsOnlyPathUnknownIDErrors(t *testing.T) {
 	}
 
 	// Unknown id is a hard error (GUI single-feed contract), unlike the filter's warn.
-	if _, err := (&FetchCmd{only: []int{999}}).selectFeeds(db, 0); err == nil {
+	if _, err := selectIn(t, &FetchCmd{only: []int{999}}); err == nil {
 		t.Error("selectFeeds(only=[999]) = nil error, want an unknown-id error")
 	}
 }

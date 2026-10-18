@@ -82,7 +82,7 @@ func TestFetchSeenPoolSuppressesRepromotion(t *testing.T) {
 // → reload chain, not just fetchURL. The re-promotion that duplicates today (cycle 3) is
 // suppressed once the pool has persisted the GUID.
 func TestFetchCycleSeenPoolSuppressesRepromotionEndToEnd(t *testing.T) {
-	db, _, _ := setupTestDB(t)
+	db, _ := setupTestDB(t)
 	allowLoopback(t)
 
 	itemX := func(day string) string {

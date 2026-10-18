@@ -14,11 +14,10 @@ import (
 // operations — appends with shared, own and feed-supplied assets, expiry with
 // small budgets, marks, saves and unsaves, feed additions and deletions,
 // watch rule set/change/rm, dd changes, sweeps and heals — with the SQL-only
-// recount after every operation and a full member-reading Check every 50 and
-// at the end.
+// recount after every operation and a full Check every 50 and at the end.
 func TestCountersEqualRecountsUnderRandomOperations(t *testing.T) {
 	rng := rand.New(rand.NewPCG(2026, 10)) //nolint:gosec // G404: a fixed seed is the point — the walk must replay
-	s := openT(t, Options{RotateSize: 2048})
+	s := openT(t, Options{})
 	now := int64(20_000) * day
 	var feeds []int
 	addRandomFeed := func() {

@@ -168,3 +168,46 @@ func TestReadStateMutatorsOnAReadTxFail(t *testing.T) {
 		return nil
 	})
 }
+
+// The engine-level form of spec §8's "a mark committed between the snapshot
+// and the write transaction leaves counters equal to a recount": the fan-out's
+// read scope copies a feed's state; then a mark (of a row the next expiry
+// deletes, and of one it would delete but for the save) and a save commit;
+// then the write phase appends and expires. Expiry's deltas come from its
+// DELETE … RETURNING, so the deleted read row costs no unread.
+func TestMarkBetweenSnapshotAndWritePhase(t *testing.T) {
+	s := openT(t, Options{})
+	feed := addFeed(t, s, "https://a.example/f", func(f *NewFeed) { f.ExpireDays = 1 })
+	setRule(t, s, "all", "title=/./", 1)
+	old := phase(t, s, 1000, feed, "old one", "old two", "old three")
+	var snap FeedRow
+	mustRead(t, s, func(tx *Tx) (err error) { snap, err = tx.Feed(ctx, feed); return err })
+	mustWrite(t, s, func(tx *Tx) error {
+		if _, err := tx.MarkRead(ctx, old.IDs[1:], true); err != nil {
+			return err
+		}
+		_, _, err := tx.SetSaved(ctx, old.IDs[2], true)
+		return err
+	})
+	if snap.Unread != 3 {
+		t.Fatalf("premise: the snapshot predates the mark (unread %d)", snap.Unread)
+	}
+	stamp := 1000 + 2*day
+	fresh := prepT(t, ArticleData{FeedID: feed, FetchedAt: stamp, Title: "new"})
+	mustWrite(t, s, func(tx *Tx) error {
+		res, err := tx.Append(ctx, stamp, []*Prepared{fresh}, nil)
+		if err != nil {
+			return err
+		}
+		_, err = tx.Expire(ctx, res.Stamp, 3)
+		return err
+	})
+	requireClean(t, s)
+	f := feedRow(t, s, feed)
+	if f.Total != 2 || f.Unread != 1 {
+		t.Errorf("feed = %d total / %d unread, want 2 / 1 (the saved, read old article and the new one)", f.Total, f.Unread)
+	}
+	if got := ids(t, s); len(got) != 2 || got[0] != old.IDs[2] {
+		t.Errorf("ids = %v, want the saved article to survive expiry", got)
+	}
+}

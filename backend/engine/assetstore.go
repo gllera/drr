@@ -154,6 +154,22 @@ func (s *Store) AssetExists(ctx context.Context, key string) (bool, error) {
 	return exists, err
 }
 
+// assetPath is the ONLY function that joins an asset key onto the data dir.
+// It refuses anything AssetKeyRe rejects — drr.db, drr.db-wal, `..`, absolute
+// paths, any name outside assets/ — so no key read from content or from
+// asset_refs can name a file outside assets/ (design §1.4, "asset paths are
+// validated at every join").
+func assetPath(dir, key string) (string, error) {
+	if !AssetKeyRe.MatchString(key) {
+		return "", fmt.Errorf("invalid asset key %q", key)
+	}
+	return filepath.Join(dir, filepath.FromSlash(key)), nil
+}
+
+// AssetPath is assetPath for the asset route (step 3's /assets/ handler): dir
+// is the data dir the store opened (Store.Dir), never a re-resolved one.
+func AssetPath(dir, key string) (string, error) { return assetPath(dir, key) }
+
 // assetFile joins key under the data dir (an invalid key is an error) and
 // logs the operation.
 func (s *Store) assetFile(op, key string) (string, error) {

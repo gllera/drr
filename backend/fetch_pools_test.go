@@ -24,7 +24,7 @@ func TestWorkerPoolsBuiltOncePerCommand(t *testing.T) {
 // Two cycles of one command share the pools; a separate command gets its own
 // (serve and the MCP tool construct a FetchCmd per request).
 func TestWorkerPoolsSurviveCycles(t *testing.T) {
-	db, _, _ := setupTestDB(t)
+	db, _ := setupTestDB(t)
 	allowLoopback(t)
 	seedFeed(t, db, &Feed{Title: "Live", URL: rssServer(t)})
 

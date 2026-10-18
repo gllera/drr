@@ -433,18 +433,3 @@ func TestBuildChaos7(t *testing.T) {
 	}
 	checkOK(t, st)
 }
-
-func TestBuildRotatesPacks(t *testing.T) {
-	st, _, _, err := buildInto(t, fixtureDir("chaos-7"), testBuildOptions(), engine.Options{RotateSize: 4 << 10})
-	if err != nil {
-		t.Fatal(err)
-	}
-	read(t, st, func(tx *engine.Tx) error {
-		set, err := tx.Settings(context.Background())
-		if err != nil || set.Pack < 2 {
-			t.Errorf("current pack %d, %v; want several packs at a 4 KiB rotation", set.Pack, err)
-		}
-		return nil
-	})
-	checkOK(t, st)
-}

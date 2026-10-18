@@ -21,8 +21,8 @@ type ImportGroup struct {
 
 // ImportSrrCmd is `drr import srr --from <srr dir> [-o <dir>] [--sample N]`
 // (step-4 design §6). The data dir is the global -o, and the command never
-// opens it through the facade (IMP-l): openStore would create a drr.db there
-// (D10), which the importer refuses.
+// opens it through the store session (IMP-l): openStore would create a drr.db
+// there (D10), which the importer refuses.
 //
 // --from is a plain string, not kong's existingdir (PROPOSED 4c-a):
 // existingdir resolves an empty --from to the working directory and turns a

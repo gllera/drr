@@ -17,8 +17,9 @@ func TestSchemaVersionIsLatestMigration(t *testing.T) {
 	}
 }
 
-// Spec §3.4: a fresh database is schema version 1, with exactly these objects.
-func TestFreshDatabaseIsSchemaV1(t *testing.T) {
+// Spec §3.4 and D74, the storage-collapse spec §2.3: a fresh database runs
+// migrations 1 and 2 and is schema version 2, with exactly these objects.
+func TestFreshDatabaseIsSchemaV2(t *testing.T) {
 	d := openDBT(t, t.TempDir(), Existing)
 	ctx := context.Background()
 	var names []string
@@ -46,13 +47,13 @@ func TestFreshDatabaseIsSchemaV1(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if uv != 1 {
-		t.Errorf("user_version = %d, want 1", uv)
+	if uv != 2 {
+		t.Errorf("user_version = %d, want 2", uv)
 	}
 	want := []string{
 		"index articles_feed", "index articles_saved", "index articles_unread", "index articles_unread_id",
 		"index watch_rule", "index watch_unread",
-		"table articles", "table articles_fts", "table asset_refs", "table feeds", "table recipes",
+		"table article_assets", "table articles", "table articles_fts", "table asset_refs", "table feeds", "table recipes",
 		"table seen", "table settings", "table watch_hits", "table watch_rules",
 	}
 	sort.Strings(names)
@@ -72,7 +73,7 @@ func TestFreshDatabaseSettings(t *testing.T) {
 		t.Errorf("instance = %q, want 32 lowercase hex chars", inst)
 	}
 	err = d.Read(ctx, func(tx *sql.Tx) error {
-		for _, k := range []string{"gen", "rgen", "fetched_at", "pack", "pack_size"} {
+		for _, k := range []string{"gen", "rgen", "fetched_at"} {
 			var v int64
 			if err := tx.QueryRowContext(ctx, "SELECT value FROM settings WHERE key = ?", k).Scan(&v); err != nil {
 				t.Errorf("settings %s: %v", k, err)
@@ -86,6 +87,12 @@ func TestFreshDatabaseSettings(t *testing.T) {
 		}
 		if n != 0 {
 			t.Error("a fresh database has a dd row; absent means the 30-day default")
+		}
+		if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM settings WHERE key IN ('pack', 'pack_size')").Scan(&n); err != nil {
+			return err
+		}
+		if n != 0 {
+			t.Error("a fresh database has schema 1's pack rows; migration 2 deletes them")
 		}
 		return nil
 	})
@@ -118,7 +125,8 @@ func TestInstanceIsPerDatabaseAndStable(t *testing.T) {
 	}
 }
 
-// withMigration appends a test migration (version latest+1) for one test.
+// withMigration appends a test migration (version SchemaVersion+1) for one
+// test.
 func withMigration(t *testing.T, m migration) {
 	t.Helper()
 	old := migrations
@@ -131,39 +139,39 @@ func withMigration(t *testing.T, m migration) {
 func TestExistingModeRefusesLowerVersionMigrateApplies(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()
-	openDBT(t, dir, Existing).Close() // at v1
-	withMigration(t, migration{version: 2, up: func(ctx context.Context, tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, "INSERT INTO settings(key, value) VALUES ('v2', 1)")
+	openDBT(t, dir, Existing).Close() // at SchemaVersion
+	withMigration(t, migration{version: SchemaVersion + 1, up: func(ctx context.Context, tx *sql.Tx, _ string) error {
+		_, err := tx.ExecContext(ctx, "INSERT INTO settings(key, value) VALUES ('next', 1)")
 		return err
 	}})
 	_, err := openDB(ctx, dir, Existing)
 	if !errors.Is(err, ErrSchemaVersion) || !strings.Contains(err.Error(), "drr store migrate") {
-		t.Fatalf("Open(Existing) on v1 with v2 compiled in = %v, want ErrSchemaVersion naming `drr store migrate`", err)
+		t.Fatalf("Open(Existing) with a newer version compiled in = %v, want ErrSchemaVersion naming `drr store migrate`", err)
 	}
-	// The refusal migrated nothing: still version 1, no v2 row (read raw —
-	// Open(Existing) refuses v1 while v2 is compiled in).
+	// The refusal migrated nothing: still SchemaVersion, no 'next' row (read
+	// raw — Open(Existing) refuses it while a newer version is compiled in).
 	raw, err := sql.Open("sqlite", "file:"+dir+"/"+FileName)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var uv, v2 int
+	var uv, next int
 	if err := raw.QueryRowContext(ctx, "PRAGMA user_version").Scan(&uv); err != nil {
 		t.Fatal(err)
 	}
-	if err := raw.QueryRowContext(ctx, "SELECT count(*) FROM settings WHERE key='v2'").Scan(&v2); err != nil {
+	if err := raw.QueryRowContext(ctx, "SELECT count(*) FROM settings WHERE key='next'").Scan(&next); err != nil {
 		t.Fatal(err)
 	}
 	_ = raw.Close()
-	if uv != 1 || v2 != 0 {
-		t.Fatalf("after the refused Open: user_version %d, %d v2 rows; want 1 and 0", uv, v2)
+	if uv != SchemaVersion || next != 0 {
+		t.Fatalf("after the refused Open: user_version %d, %d 'next' rows; want %d and 0", uv, next, SchemaVersion)
 	}
 	d := openDBT(t, dir, Migrate)
 	var n int
 	_ = d.Read(ctx, func(tx *sql.Tx) error {
-		return tx.QueryRowContext(ctx, "SELECT count(*) FROM settings WHERE key='v2'").Scan(&n)
+		return tx.QueryRowContext(ctx, "SELECT count(*) FROM settings WHERE key='next'").Scan(&n)
 	})
 	if n != 1 {
-		t.Error("migration 2 did not run")
+		t.Errorf("migration %d did not run", SchemaVersion+1)
 	}
 }
 
@@ -205,7 +213,7 @@ func TestRebuildMigrationRunsWithForeignKeysOff(t *testing.T) {
 	dir := t.TempDir()
 	openDBT(t, dir, Existing).Close()
 	var fkDuring string
-	withMigration(t, migration{version: 2, rebuild: true, up: func(ctx context.Context, tx *sql.Tx) error {
+	withMigration(t, migration{version: SchemaVersion + 1, rebuild: true, up: func(ctx context.Context, tx *sql.Tx, _ string) error {
 		if err := tx.QueryRowContext(ctx, "PRAGMA foreign_keys").Scan(&fkDuring); err != nil {
 			return err
 		}
@@ -234,24 +242,23 @@ func TestRebuildMigrationAbortsOnForeignKeyViolation(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()
 	openDBT(t, dir, Existing).Close()
-	withMigration(t, migration{version: 2, rebuild: true, up: func(ctx context.Context, tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx,
-			"INSERT INTO articles(feed_id, fetched_at, pack, off, len) VALUES (12345, 1, 0, 0, 1)")
+	withMigration(t, migration{version: SchemaVersion + 1, rebuild: true, up: func(ctx context.Context, tx *sql.Tx, _ string) error {
+		_, err := tx.ExecContext(ctx, "INSERT INTO articles(feed_id, fetched_at) VALUES (12345, 1)")
 		return err
 	}})
 	if _, err := openDB(ctx, dir, Migrate); err == nil || !strings.Contains(err.Error(), "foreign key") {
 		t.Fatalf("Open = %v, want a foreign key violation error", err)
 	}
-	// The migration rolled back: the file is still at version 1 (read it raw —
-	// Open would now refuse v1, since the test compiled v2 in).
+	// The migration rolled back: the file is still at SchemaVersion (read it
+	// raw — Open would now refuse it, since the test compiled a newer one in).
 	raw, err := sql.Open("sqlite", "file:"+dir+"/"+FileName)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer raw.Close()
 	var uv int
-	if err := raw.QueryRowContext(ctx, "PRAGMA user_version").Scan(&uv); err != nil || uv != 1 {
-		t.Fatalf("user_version after the failed migration = %d (%v), want 1", uv, err)
+	if err := raw.QueryRowContext(ctx, "PRAGMA user_version").Scan(&uv); err != nil || uv != SchemaVersion {
+		t.Fatalf("user_version after the failed migration = %d (%v), want %d", uv, err, SchemaVersion)
 	}
 }
 

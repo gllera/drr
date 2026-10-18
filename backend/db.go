@@ -6,7 +6,8 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
-	"maps"
+	"os"
+	"path/filepath"
 	"slices"
 	"sync"
 	"time"
@@ -14,51 +15,32 @@ import (
 	"drr/engine"
 )
 
-// The store facade over drr's engine (step-2 design §1.6): one store session
-// is one SQLite transaction plus an in-memory mirror of the small operator
-// tables (feeds, recipes, the dd default), loaded inside that transaction.
-// Commit flushes, in feed-id order, a patch of exactly the columns the caller
-// changed (spec §3.4 rule (c)); the SQL COMMIT happens when the session's
-// function returns.
+// The store session over drr's engine (D74, the storage-collapse spec §2.5):
+// one session is one SQLite transaction, and each write names what it writes.
+// Reads query the session's transaction on every call, except Recipes, which
+// reads the table once per session; a feed read before an edit is the base
+// SaveFeed diffs against, so a write names exactly the columns its caller
+// changed (spec §3.4 rule (c)). The SQL COMMIT happens when the session's
+// function returns nil.
 
-// DB is one store session.
+// DB is one store session: the process store and the session's transaction.
 type DB struct {
 	store *engine.Store
-	// tx is the session's transaction; nil only on a detached test handle.
-	tx *engine.Tx
-	// detached is set only by openDetached (a test seam), never by
-	// production code: such a handle runs each AddFeed, RemoveFeed and Commit
-	// in its own write transaction.
-	detached bool
-	core     DBCore
-	set      engine.Settings // read-only: the settings as loaded
-	lastID   int64
-	// loaded holds a value copy of every feed as loaded (or as inserted, or
-	// as last flushed): the base Commit diffs against.
-	loaded map[int]feedValues
-	// urlAtLoad maps each URL to the feed id that held it at load: D53's
-	// "held at load" half of urlTaken.
-	urlAtLoad map[string]int
-	recipes0  map[string]Recipe // the recipes as loaded, the in-memory `default` included
-	dd0       int
+	tx    *engine.Tx
 	// sweep requests one SweepAssets after a successful COMMIT (D47): every
 	// fetch write phase sets it; a transaction that zeroed a reference
 	// requests one through Tx.ZeroedRefs.
-	sweep     bool
-	committed bool
+	sweep bool
+	// recipes is the session's read of the recipes table, `default` seeded,
+	// nil until the first Recipes or PutRecipe. Inside the session's
+	// transaction only the session writes the table, through PutRecipe and
+	// DeleteRecipe, and each of those drops it.
+	recipes map[string]Recipe
 }
 
-// DBCore is the session's in-memory mirror of the operator tables. Common
-// code reads and writes exactly these three (the facade contract, §5.3).
-type DBCore struct {
-	Feeds     map[int]*Feed
-	Recipes   map[string]Recipe
-	DedupDays int
-}
-
-// storeOptions is the engine options openStore opens with: zero in
-// production; tests set the crash seam or a small rotation size (after
-// closeStore, so the next open uses them).
+// storeOptions is the engine options openStore opens with: zero, in
+// production and in every test (resetStoreForTest); openStoreMigrate adds
+// Mode Migrate.
 var storeOptions engine.Options
 
 // storeMemo is the process's one open store, keyed on its data dir: every
@@ -70,6 +52,21 @@ var storeMemo struct {
 	// openStoreMigrate (serve startup).
 	mode engine.Mode
 	s    *engine.Store
+}
+
+// requireExistingStore is the guard of the commands that never create a
+// store (PROPOSED D72): unlike every other command's open (D10), they first
+// require drr.db in the data dir, so a mistyped -o or DRR_STORE fails as
+// store I/O instead of acting on the empty store an open would create. cmd
+// names the command in the hint.
+func requireExistingStore(cmd string) error {
+	if _, err := os.Stat(filepath.Join(globals.Store, engine.FileName)); err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("no drr store in %s (check -o or DRR_STORE; %s never creates one): %w", globals.Store, cmd, err)
+		}
+		return err
+	}
+	return nil
 }
 
 // openStore returns the process's store for globals.Store, opening it
@@ -122,10 +119,10 @@ func closeStore() {
 	}
 }
 
-// errNoCommit rolls back a write session whose function returned without
-// calling Commit: nothing persists without Commit (srr's rule — setWatchRule's
-// no-op path and the dry runs rely on it). withDBCtx turns it into nil.
-var errNoCommit = errors.New("write session ended without Commit")
+// errRollback, returned by a write session's function, rolls the session
+// back and is not an error: withDBCtx answers nil. The dry runs and
+// setWatchRule's no-op path return it so that nothing they wrote persists.
+var errRollback = errors.New("session rolled back")
 
 // withDB opens a session, runs fn, and ends it. Use for commands that don't
 // need to manage the parent context themselves.
@@ -134,10 +131,11 @@ func withDB(locked bool, fn func(ctx context.Context, db *DB) error) error {
 }
 
 // withDBCtx runs fn in one store session: a read transaction, or (locked) a
-// BEGIN IMMEDIATE write transaction that commits when fn returns nil after
-// calling Commit. After a committed write that asked for it, it runs the one
-// asset sweep (D47) under a context the caller cannot cancel, warning on
-// failure: the sweep is maintenance the next write retries.
+// BEGIN IMMEDIATE write transaction that commits when fn returns nil and
+// rolls back when it returns an error (errRollback: a rollback that answers
+// nil). After a committed write that asked for it, it runs the one asset
+// sweep (D47) under a context the caller cannot cancel, warning on failure:
+// the sweep is maintenance the next write retries.
 func withDBCtx(ctx context.Context, locked bool, fn func(ctx context.Context, db *DB) error) error {
 	s, err := openStore(ctx)
 	if err != nil {
@@ -145,28 +143,15 @@ func withDBCtx(ctx context.Context, locked bool, fn func(ctx context.Context, db
 	}
 	if !locked {
 		return s.Read(ctx, func(tx *engine.Tx) error {
-			db := &DB{store: s, tx: tx}
-			if err := db.load(ctx); err != nil {
-				return err
-			}
-			return fn(ctx, db)
+			return fn(ctx, &DB{store: s, tx: tx})
 		})
 	}
 	var db *DB
 	err = s.Write(ctx, func(tx *engine.Tx) error {
 		db = &DB{store: s, tx: tx}
-		if err := db.load(ctx); err != nil {
-			return err
-		}
-		if err := fn(ctx, db); err != nil {
-			return err
-		}
-		if !db.committed {
-			return errNoCommit
-		}
-		return nil
+		return fn(ctx, db)
 	})
-	if errors.Is(err, errNoCommit) {
+	if errors.Is(err, errRollback) {
 		return nil
 	}
 	if err != nil {
@@ -187,196 +172,182 @@ func sweepAfter(ctx context.Context, s *engine.Store) {
 	}
 }
 
-// load reads the session's mirror inside its transaction: the settings, the
-// highest article id, every feed and every recipe, with the reserved
-// `default` recipe seeded in memory when the store holds none.
-func (db *DB) load(ctx context.Context) error {
-	t := db.tx
-	var err error
-	if db.set, err = t.Settings(ctx); err != nil {
-		return err
-	}
-	if db.lastID, err = t.LastID(ctx); err != nil {
-		return err
-	}
-	rows, err := t.Feeds(ctx)
+// Tx is the session's engine transaction, for the calls DB does not wrap.
+func (db *DB) Tx() *engine.Tx { return db.tx }
+
+// Feeds returns every feed, keyed by id, as the session's transaction sees
+// it now. Each call reads the table; a caller that needs it more than once in
+// one session keeps the map.
+func (db *DB) Feeds(ctx context.Context) (map[int]*Feed, error) {
+	rows, err := db.tx.Feeds(ctx)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	recipes, err := t.Recipes(ctx)
-	if err != nil {
-		return err
-	}
-	if _, ok := recipes[defaultRecipeName]; !ok {
-		recipes[defaultRecipeName] = Recipe{Pipe: defaultRootPipe()}
-	}
-	db.core = DBCore{Feeds: make(map[int]*Feed, len(rows)), Recipes: recipes, DedupDays: db.set.DedupDays}
-	db.loaded = make(map[int]feedValues, len(rows))
-	db.urlAtLoad = make(map[string]int, len(rows))
+	out := make(map[int]*Feed, len(rows))
 	for _, r := range rows {
-		f := rowToFeed(r)
-		db.core.Feeds[r.ID] = f
-		db.loaded[r.ID] = valuesOf(f)
-		db.urlAtLoad[r.URL] = r.ID
+		out[r.ID] = rowToFeed(r)
 	}
-	db.recipes0 = maps.Clone(recipes)
-	db.dd0 = db.core.DedupDays
-	return nil
+	return out, nil
 }
-
-// Tx is the session's engine transaction, for the calls the facade does not
-// wrap. A detached test handle has none.
-func (db *DB) Tx() *engine.Tx {
-	if db.tx == nil {
-		panic("db.Tx() on a detached handle: run the call inside withDB")
-	}
-	return db.tx
-}
-
-// Feeds is the session's feed mirror, keyed by id.
-func (db *DB) Feeds() map[int]*Feed { return db.core.Feeds }
 
 // FeedByID returns the feed with id; an unknown id wraps fs.ErrNotExist
 // (serve's writeErr maps it to 404). drr has no id ceiling (D5).
-func (db *DB) FeedByID(id int) (*Feed, error) {
+func (db *DB) FeedByID(ctx context.Context, id int) (*Feed, error) {
 	if id < 0 {
 		return nil, fmt.Errorf("feed id must be ≥ 0, got %d", id)
 	}
-	ch := db.core.Feeds[id]
-	if ch == nil {
+	r, err := db.tx.Feed(ctx, id)
+	if errors.Is(err, fs.ErrNotExist) {
 		return nil, fmt.Errorf("feed id %d not found: %w", id, fs.ErrNotExist)
 	}
-	return ch, nil
+	if err != nil {
+		return nil, err
+	}
+	return rowToFeed(r), nil
+}
+
+// FeedByURL returns the feed that holds url now, or nil, nil when none does.
+func (db *DB) FeedByURL(ctx context.Context, url string) (*Feed, error) {
+	id, ok, err := db.tx.FeedIDByURL(ctx, url)
+	if err != nil || !ok {
+		return nil, err
+	}
+	return db.FeedByID(ctx, id)
 }
 
 // AddFeed inserts c now (config and fetch state in one INSERT, created_at =
-// now, D48), so its id is known at once, and adds it to the mirror. A URL
-// another feed holds now or held at load is D4's error (D53). A feed carrying
+// now, D48), so its id is known at once, and sets c's id and CreatedAt. A URL
+// another feed holds is D4's error (the engine's). A feed carrying
 // engine-owned values (counters, byte counts, created_at) is refused: those
 // are the engine's, and a silent drop would hide a seeding bug.
-func (db *DB) AddFeed(c *Feed) error {
-	if owner, taken := db.urlTaken(c.URL, -1); taken {
-		return fmt.Errorf("a feed with this URL already exists (id %d)", owner)
-	}
+func (db *DB) AddFeed(ctx context.Context, c *Feed) error {
 	if c.Total != 0 || c.Unread != 0 || c.Saved != 0 || c.ContentBytes != 0 || c.AssetBytes != 0 || c.CreatedAt != 0 {
 		return fmt.Errorf("feed %q carries engine-owned values (total, unread, saved, cb, ab, created_at): the engine sets those", c.URL)
 	}
 	nf := newFeedOf(c, time.Now().UTC().Unix())
-	insert := func(ctx context.Context, t *engine.Tx) error {
-		id, err := t.InsertFeed(ctx, nf)
-		if err != nil {
-			return err
-		}
-		c.id = id
-		return nil
-	}
-	if err := db.write(context.Background(), insert); err != nil {
+	id, err := db.tx.InsertFeed(ctx, nf)
+	if err != nil {
 		return err
 	}
-	c.CreatedAt = nf.CreatedAt
-	db.core.Feeds[c.id] = c
-	db.loaded[c.id] = valuesOf(c)
+	c.id, c.CreatedAt = id, nf.CreatedAt
 	return nil
+}
+
+// SaveFeed writes the fields cur changed against base, its copy as read
+// before the edit (Feed.clone): one UpdateFeed naming exactly those columns,
+// so a column a peer wrote since is never overwritten, and no statement at
+// all when nothing changed. The engine bumps gen for a reader-facing column
+// and refuses a URL another feed holds (D4). Within one session a URL freed
+// by an earlier write may be taken again (D74, the storage-collapse spec
+// §2.5, which retires D53's "held at load").
+func (db *DB) SaveFeed(ctx context.Context, base, cur *Feed) error {
+	if base.id != cur.id {
+		return fmt.Errorf("save of feed %d against the base of feed %d", cur.id, base.id)
+	}
+	p, changed := patchOf(valuesOf(base), valuesOf(cur))
+	if !changed {
+		return nil
+	}
+	return db.tx.UpdateFeed(ctx, cur.id, p)
 }
 
 // RemoveFeed deletes a feed with its articles, hits, seen rows and asset
-// references (spec §3.5) and drops it from the mirror. Its URL stays taken
-// for the rest of the session (D53). An unknown id wraps fs.ErrNotExist.
+// references (spec §3.5). An unknown id wraps fs.ErrNotExist.
 func (db *DB) RemoveFeed(ctx context.Context, id int) error {
-	if err := db.write(ctx, func(ctx context.Context, t *engine.Tx) error {
-		_, err := t.DeleteFeed(ctx, id)
-		return err
-	}); err != nil {
-		return err
-	}
-	delete(db.core.Feeds, id)
-	delete(db.loaded, id)
-	return nil
+	_, err := db.tx.DeleteFeed(ctx, id)
+	return err
 }
 
-// Commit flushes the session's changes: the dd default and the recipes that
-// differ from load, then, in ascending feed id, one UpdateFeed per feed
-// naming exactly the fields that differ from its load-time copy. On a
-// session the write commits when its function returns; on a detached handle
-// the flush is its own write transaction.
-func (db *DB) Commit(ctx context.Context) error {
-	if err := db.write(ctx, db.flush); err != nil {
-		return err
+// Recipes returns the stored recipes, with the reserved `default` recipe
+// seeded in memory when the store holds none. The session reads the table
+// once and answers from that read until its own PutRecipe or DeleteRecipe
+// writes; every call returns a fresh copy, which the caller may edit.
+func (db *DB) Recipes(ctx context.Context) (map[string]Recipe, error) {
+	cur, err := db.sessionRecipes(ctx)
+	if err != nil {
+		return nil, err
 	}
-	db.rebase()
-	db.committed = true
-	return nil
+	out := make(map[string]Recipe, len(cur))
+	for name, r := range cur {
+		out[name] = Recipe{Ingest: r.Ingest, Pipe: slices.Clone(r.Pipe), Secrets: slices.Clone(r.Secrets)}
+	}
+	return out, nil
 }
 
-// write runs fn on the session's transaction, or, on a detached handle, in a
-// write transaction of its own followed by the sweep it asked for.
-func (db *DB) write(ctx context.Context, fn func(context.Context, *engine.Tx) error) error {
-	if !db.detached {
-		return fn(ctx, db.tx)
+// sessionRecipes is db.recipes, read from the session's transaction (and
+// `default` seeded) when the session has not read it yet or has written a
+// recipe since. Callers must not edit it.
+func (db *DB) sessionRecipes(ctx context.Context) (map[string]Recipe, error) {
+	if db.recipes != nil {
+		return db.recipes, nil
 	}
-	var zeroed bool
-	if err := db.store.Write(ctx, func(t *engine.Tx) error {
-		if err := fn(ctx, t); err != nil {
-			return err
-		}
-		zeroed = t.ZeroedRefs()
+	recipes, err := db.tx.Recipes(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if _, ok := recipes[defaultRecipeName]; !ok {
+		recipes[defaultRecipeName] = Recipe{Pipe: defaultRootPipe()}
+	}
+	db.recipes = recipes
+	return recipes, nil
+}
+
+// PutRecipe stores r under name unless Recipes already answers r for it, so
+// an unchanged recipe writes nothing and the in-memory `default` reaches the
+// table only once edited. Recipes do not bump gen.
+func (db *DB) PutRecipe(ctx context.Context, name string, r Recipe) error {
+	cur, err := db.sessionRecipes(ctx)
+	if err != nil {
+		return err
+	}
+	if old, ok := cur[name]; ok && recipeEqual(old, r) {
 		return nil
-	}); err != nil {
-		return err
 	}
-	if zeroed {
-		sweepAfter(ctx, db.store)
-	}
-	return nil
+	db.recipes = nil
+	return db.tx.PutRecipe(ctx, name, r)
 }
 
-// flush writes the differences between the mirror and its load-time copies.
-// A key of core.Feeds that load or AddFeed did not produce is a programming
-// error: only those two may put a feed in the mirror.
-func (db *DB) flush(ctx context.Context, t *engine.Tx) error {
-	if db.core.DedupDays != db.dd0 {
-		if err := t.SetDedupDays(ctx, db.core.DedupDays); err != nil {
-			return err
-		}
-	}
-	for _, name := range slices.Sorted(maps.Keys(db.core.Recipes)) {
-		r := db.core.Recipes[name]
-		if r0, ok := db.recipes0[name]; ok && recipeEqual(r, r0) {
-			continue
-		}
-		if err := t.PutRecipe(ctx, name, r); err != nil {
-			return err
-		}
-	}
-	for _, name := range slices.Sorted(maps.Keys(db.recipes0)) {
-		if _, ok := db.core.Recipes[name]; !ok {
-			if err := t.DeleteRecipe(ctx, name); err != nil {
-				return err
-			}
-		}
-	}
-	for _, id := range slices.Sorted(maps.Keys(db.core.Feeds)) {
-		f := db.core.Feeds[id]
-		base, ok := db.loaded[id]
-		if !ok || f.id != id {
-			return fmt.Errorf("feed %d was not loaded or added by this session", id)
-		}
-		if p, changed := patchOf(base, valuesOf(f)); changed {
-			if err := t.UpdateFeed(ctx, id, p); err != nil {
-				return err
-			}
-		}
-	}
-	return nil
+// DeleteRecipe deletes a stored recipe; an absent one is a no-op.
+func (db *DB) DeleteRecipe(ctx context.Context, name string) error {
+	db.recipes = nil
+	return db.tx.DeleteRecipe(ctx, name)
 }
 
-// rebase makes the mirror's current values the base of the next Commit.
-func (db *DB) rebase() {
-	for id, f := range db.core.Feeds {
-		db.loaded[id] = valuesOf(f)
+// DedupDays is the stored store-wide dedup default (settings dd); 0 means
+// the built-in defaultDedupDays.
+func (db *DB) DedupDays(ctx context.Context) (int, error) {
+	set, err := db.tx.Settings(ctx)
+	return set.DedupDays, err
+}
+
+// SetDedupDays sets the store-wide dedup default; 0 resets it.
+func (db *DB) SetDedupDays(ctx context.Context, d int) error {
+	return db.tx.SetDedupDays(ctx, d)
+}
+
+// Settings is the settings table as the session's transaction sees it now:
+// gen, rgen, fetched_at, the dd default.
+func (db *DB) Settings(ctx context.Context) (engine.Settings, error) {
+	return db.tx.Settings(ctx)
+}
+
+// LastID is the highest article id ever allocated, -1 on an empty store
+// (D42).
+func (db *DB) LastID(ctx context.Context) (int64, error) {
+	return db.tx.LastID(ctx)
+}
+
+// seenSnapshot is the dedup-pool view of the given feeds the fan-out reads:
+// their seen rows, copied into a fresh pool inside this read transaction.
+func (db *DB) seenSnapshot(ctx context.Context, ids []int) (*seenPool, error) {
+	pool := newSeenPool()
+	err := db.tx.LoadSeen(ctx, ids, func(feedID int, h uint32, day int64) {
+		pool.stamp(feedID, h, uint16(day))
+	})
+	if err != nil {
+		return nil, err
 	}
-	db.recipes0 = maps.Clone(db.core.Recipes)
-	db.dd0 = db.core.DedupDays
+	return pool, nil
 }
 
 func recipeEqual(a, b Recipe) bool {
@@ -384,7 +355,7 @@ func recipeEqual(a, b Recipe) bool {
 }
 
 // feedValues is the writable half of a feed — config and fetch state — as a
-// value copy: what Commit diffs.
+// value copy: what SaveFeed diffs.
 type feedValues struct {
 	engine.FeedConfig
 	engine.FetchState

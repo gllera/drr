@@ -207,8 +207,8 @@ func TestPerfSearchProbe(t *testing.T) {
 	}
 	key, _ := Key(ctx, Production(CaughtUp))
 	t.Logf("go %s GOMAXPROCS %d cpus %v; SQLite %s; cache %s", runtime.Version(), runtime.GOMAXPROCS(0), cpus, stats.SQLiteVersion, key)
-	t.Logf("%d articles, %d feeds, drr.db %d MB, packs %d MB, %d FTS5 segments", stats.Articles, stats.Feeds,
-		stats.DBBytes>>20, stats.PackBytes>>20, stats.FTSSegments)
+	t.Logf("%d articles, %d feeds, drr.db %d MB (bodies %d MB), %d FTS5 segments", stats.Articles, stats.Feeds,
+		stats.DBBytes>>20, stats.BodyBytes>>20, stats.FTSSegments)
 	t.Logf("production ranking: SearchRankWindow = %d (D65 pending); sequential timing is search's best case", engine.SearchRankWindow)
 	type shape struct {
 		name, q string

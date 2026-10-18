@@ -8,14 +8,14 @@ on the server, and every read goes through one API behind your reverse proxy's l
 ## How it works
 
 ```
-  feeds ──> drr fetch / serve --interval ──> /srv/drr: drr.db (SQLite) + packs/ + assets/
+  feeds ──> drr fetch / serve --interval ──> /srv/drr: drr.db (SQLite) + assets/
                                                    │
   browser ── reverse proxy (TLS, login) ──> drr serve: reader, /api/*, /assets/*
 ```
 
 1. **The fetch pipeline** polls each feed, runs its items through a recipe (sanitize, minify,
    readability, filters, media self-hosting, or any shell command), and commits new articles in
-   one SQLite transaction: a row each, with its body as one gzip member in an append-only pack.
+   one SQLite transaction: a row each, with its body as one gzip member in that row.
 2. **`drr serve`** answers the reader and its read API: the state (feeds, unread counts), a lane's
    page of cards, one article, and the marks (read, unread, ★ Saved). The reader is a small
    single-page app embedded in the binary; it keeps a light offline copy of what you have viewed.

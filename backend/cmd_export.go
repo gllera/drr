@@ -21,9 +21,13 @@ type ExportCmd struct {
 }
 
 func (o *ExportCmd) Run() error {
-	return withDB(false, func(_ context.Context, db *DB) error {
-		feeds := make([]*Feed, 0, len(db.Feeds()))
-		for _, ch := range db.Feeds() {
+	return withDB(false, func(ctx context.Context, db *DB) error {
+		all, err := db.Feeds(ctx)
+		if err != nil {
+			return err
+		}
+		feeds := make([]*Feed, 0, len(all))
+		for _, ch := range all {
 			if o.Tag != nil && ch.Tag != *o.Tag {
 				continue
 			}

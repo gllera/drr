@@ -11,7 +11,7 @@ import (
 // in a single request — feeds (UI-projected), the derived tags, recipes, gen and
 // scalars — so every read-tab needs one store read.
 func TestOverview(t *testing.T) {
-	db, _, _ := setupTestDB(t)
+	db, _ := setupTestDB(t)
 	beta := &Feed{Title: "Beta", URL: "https://b.example/feed", Tag: "news", FetchError: "boom", FailStreak: 4}
 	seedFeed(t, db, beta)
 	seedFeed(t, db, &Feed{Title: "Alpha", URL: "https://a.example/feed"}) // untagged
@@ -81,16 +81,7 @@ func TestOverview(t *testing.T) {
 		}
 	}
 	// gen moves on a commit that changes what it counts: renaming a feed.
-	if err := withDB(true, func(ctx context.Context, d *DB) error {
-		ch, err := d.FeedByID(beta.id)
-		if err != nil {
-			return err
-		}
-		ch.Title = "Beta renamed"
-		return d.Commit(ctx)
-	}); err != nil {
-		t.Fatalf("rename: %v", err)
-	}
+	editFeed(t, beta.id, func(ch *Feed) { ch.Title = "Beta renamed" })
 	var after overviewView
 	if err := json.Unmarshal(doReq(t, newMux(), "GET", "/api/overview", "").Body.Bytes(), &after); err != nil {
 		t.Fatalf("decode: %v", err)
@@ -108,7 +99,7 @@ func TestOverview(t *testing.T) {
 // TestOverviewTagCountsAreLive pins the overview tag buckets to the stored
 // article counts (Σ feeds.total over the tag's feeds).
 func TestOverviewTagCountsAreLive(t *testing.T) {
-	db, _, _ := setupTestDB(t)
+	db, _ := setupTestDB(t)
 	a := &Feed{Title: "A", URL: "https://a.example/f", Tag: "news"}
 	b := &Feed{Title: "B", URL: "https://b.example/f", Tag: "news"}
 	seedFeed(t, db, a)
@@ -135,7 +126,7 @@ func TestOverviewTagCountsAreLive(t *testing.T) {
 // store-wide dedup default (the built-in when unset, else the stored value) so
 // the Tools tab can render and edit it without knowing the built-in constant.
 func TestOverviewCarriesStoreDedupDefault(t *testing.T) {
-	db, _, _ := setupTestDB(t)
+	setupTestDB(t)
 
 	rec := doReq(t, newMux(), "GET", "/api/overview", "")
 	var got overviewView
@@ -146,9 +137,8 @@ func TestOverviewCarriesStoreDedupDefault(t *testing.T) {
 		t.Fatalf("dedup_days = %d, want built-in default %d when unset", got.DedupDays, defaultDedupDays)
 	}
 
-	db.core.DedupDays = 7
-	if err := db.Commit(context.Background()); err != nil {
-		t.Fatalf("Commit: %v", err)
+	if err := withDB(true, func(ctx context.Context, db *DB) error { return db.SetDedupDays(ctx, 7) }); err != nil {
+		t.Fatalf("set dd: %v", err)
 	}
 	rec = doReq(t, newMux(), "GET", "/api/overview", "")
 	got = overviewView{}

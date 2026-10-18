@@ -6,7 +6,7 @@ import (
 )
 
 // DedupCmd prints or sets the store-wide default dedup horizon
-// (settings "dd", DBCore.DedupDays) — the fallback for feeds whose own DedupDays is 0.
+// (settings "dd", DB.DedupDays) — the fallback for feeds whose own DedupDays is 0.
 // A per-feed -1 (feed add/upd --dedup-days -1) disables the pool for that feed;
 // the store default has NO off switch, so it must stay >= 0 (0 resets to the
 // built-in defaultDedupDays).
@@ -16,16 +16,19 @@ type DedupCmd struct {
 
 func (o *DedupCmd) Run() error {
 	if o.Days == nil {
-		return withDB(false, func(_ context.Context, db *DB) error {
-			return printJSON(effectiveStoreDedup(db.core.DedupDays))
+		return withDB(false, func(ctx context.Context, db *DB) error {
+			d, err := db.DedupDays(ctx)
+			if err != nil {
+				return err
+			}
+			return printJSON(effectiveStoreDedup(d))
 		})
 	}
 	if err := validateStoreDedupDays(*o.Days); err != nil {
 		return err
 	}
 	return withDB(true, func(ctx context.Context, db *DB) error {
-		db.core.DedupDays = *o.Days
-		return db.Commit(ctx)
+		return db.SetDedupDays(ctx, *o.Days)
 	})
 }
 

@@ -4,15 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io/fs"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"drr/engine"
 )
 
 // storeSQL runs one statement on drr.db through a second connection: how a
@@ -27,34 +24,36 @@ func storeSQL(t *testing.T, q string, args ...any) {
 	}
 }
 
-// corruptStoredMember overwrites the middle of one article's gzip member in
-// its pack file, so the member no longer reads.
-func corruptStoredMember(t *testing.T, id int64) {
+// breakStoreIndex redefines an index in sqlite_schema under writable_schema
+// (as the engine's check tests do), so drr.db's integrity_check reports rows
+// missing from it, then closes the process store: the next open reads the
+// redefined schema.
+func breakStoreIndex(t *testing.T) {
 	t.Helper()
 	other, conn := lockConn(t)
 	defer other.Close()
 	defer conn.Close()
-	var pack, off int64
-	if err := conn.QueryRowContext(ctx, `SELECT pack, off FROM articles WHERE id = ?`, id).Scan(&pack, &off); err != nil {
-		t.Fatalf("article %d: %v", id, err)
+	for _, q := range []string{
+		`PRAGMA writable_schema = ON`,
+		`UPDATE sqlite_schema SET sql = 'CREATE INDEX articles_unread_id ON articles(feed_id) WHERE read = 0'
+WHERE name = 'articles_unread_id'`,
+		`PRAGMA writable_schema = OFF`,
+	} {
+		if _, err := conn.ExecContext(ctx, q); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
 	}
-	f, err := os.OpenFile(filepath.Join(globals.Store, "packs", fmt.Sprintf("%d.gz", pack)), os.O_RDWR, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer f.Close()
-	if _, err := f.WriteAt([]byte("garbage!"), off+10); err != nil {
-		t.Fatal(err)
-	}
+	closeStore()
 }
 
 // storeGen is the store's change counter, read in its own session.
 func storeGen(t *testing.T) int64 {
 	t.Helper()
 	var gen int64
-	if err := withDB(false, func(_ context.Context, db *DB) error {
-		gen = db.Gen()
-		return nil
+	if err := withDB(false, func(ctx context.Context, db *DB) error {
+		set, err := db.Settings(ctx)
+		gen = set.Gen
+		return err
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -64,7 +63,7 @@ func storeGen(t *testing.T) int64 {
 // checkedStore seeds feed 0 with three articles: a store that checks clean.
 func checkedStore(t *testing.T) {
 	t.Helper()
-	db, _, _ := setupTestDB(t)
+	db, _ := setupTestDB(t)
 	f := &Feed{Title: "A", URL: "https://a.example/feed"}
 	seedFeed(t, db, f)
 	putArticles(t, &Item{Feed: f, Title: "one", Content: "<p>1</p>"},
@@ -119,25 +118,28 @@ func TestStoreCheckReportsDriftAndRepairFixesIt(t *testing.T) {
 	}
 }
 
-// D44: an unreadable live member refuses the repair and nothing is written —
-// a recount missing that member's asset keys would let the sweep unlink media
-// a live article references. The refusal is a validation failure (exit 4),
-// and the report names the member, not only the refusal.
-func TestStoreCheckRepairRefusesWithAnUnreadableMember(t *testing.T) {
+// D74 (the storage-collapse spec §2.4): a repair refuses only when drr.db
+// fails its integrity check, and then writes nothing — not even the counter
+// drift it would otherwise fix. The refusal is a validation failure (exit 4),
+// and the report carries integrity_check's lines, not only the refusal.
+func TestStoreCheckRepairRefusesWhenIntegrityCheckFails(t *testing.T) {
 	checkedStore(t)
 	storeSQL(t, `UPDATE feeds SET total = total + 5 WHERE id = 0`) // a drift the repair would otherwise fix
-	corruptStoredMember(t, 1)
+	breakStoreIndex(t)
 	gen := storeGen(t)
 
 	out := captureCmdStdout(t)
 	err := (&StoreCheckCmd{Repair: true}).Run()
 	if !errors.Is(err, errValidation) {
-		t.Fatalf("store check --repair with an unreadable member = %v, want errValidation", err)
+		t.Fatalf("store check --repair on a store failing integrity_check = %v, want errValidation", err)
 	}
-	for _, want := range []string{"error: repair refused", "error: article 1 (feed 0): member at pack ", " is unreadable: "} {
+	for _, want := range []string{"error: repair refused: integrity_check failed or a body is damaged; nothing was written\n", "error: integrity_check: "} {
 		if !strings.Contains(out.String(), want) {
-			t.Errorf("report:\n%s\nwant %q: the refusal and the member that caused it", out, want)
+			t.Errorf("report:\n%s\nwant %q: the refusal and the integrity lines that caused it", out, want)
 		}
+	}
+	if strings.Contains(out.String(), "repaired: ") {
+		t.Errorf("report:\n%s\nlists a repair the refusal did not write", out)
 	}
 	if got := storeGen(t); got != gen {
 		t.Errorf("gen %d → %d: the refused repair wrote", gen, got)
@@ -208,29 +210,21 @@ func TestStoreCheckRefusesAMissingStore(t *testing.T) {
 	}
 }
 
-// renameOnRemoveFS renames from to to when the asset sweep unlinks a file:
-// after a repair's COMMIT, before its re-check.
-type renameOnRemoveFS struct {
-	engine.FS
-	from, to string
-}
-
-func (f renameOnRemoveFS) Remove(name string) error {
-	if err := os.Rename(f.from, f.to); err != nil {
-		return err
+// A committed repair whose asset sweep fails still prints what it repaired,
+// with the sweep's failure as a warning, and exits 0: the repair is durable,
+// the SQL-only re-check runs and is clean (D74, the storage-collapse spec
+// §2.4), and the zeroed row waits for the next sweep. A read-only shard
+// directory fails the sweep's unlink. (A re-check that cannot run after the
+// COMMIT is the engine's TestRepairKeepsItsListWhenTheRecheckFails: nothing
+// reachable from this package fails the SQL-only re-check alone.)
+func TestStoreCheckRepairPrintsItsListWhenTheSweepFails(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root ignores directory permissions: a read-only shard cannot make the sweep's unlink fail")
 	}
-	return f.FS.Remove(name)
-}
-
-// A committed repair whose re-check cannot run still prints what it
-// repaired, then fails with the re-check's error (here store I/O, exit 5):
-// the repair is durable, and its list is the only record of what the store
-// had wrong. packs/ vanishes during the sweep, so the re-check cannot list it.
-func TestStoreCheckRepairPrintsItsListWhenTheRecheckFails(t *testing.T) {
 	checkedStore(t)
 	storeSQL(t, `UPDATE feeds SET total = total + 5 WHERE id = 0`)
 	// A row nothing references: the repair sets its n to 0, and the sweep
-	// unlinks its file, which renames packs/ away.
+	// cannot unlink its file.
 	const key = "assets/ab/0123456789abcdef.jpg"
 	p := filepath.Join(globals.Store, filepath.FromSlash(key))
 	if err := os.MkdirAll(filepath.Dir(p), 0o750); err != nil {
@@ -240,21 +234,27 @@ func TestStoreCheckRepairPrintsItsListWhenTheRecheckFails(t *testing.T) {
 		t.Fatal(err)
 	}
 	storeSQL(t, `INSERT INTO asset_refs(key, n, owner_feed, size) VALUES (?, 1, 0, 1)`, key)
-	closeStore()
-	storeOptions.FS = renameOnRemoveFS{FS: engine.OSFS(),
-		from: filepath.Join(globals.Store, "packs"), to: filepath.Join(globals.Store, "packs.gone")}
+	shard := filepath.Dir(p)
+	if err := os.Chmod(shard, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(shard, 0o750) }) // before TempDir's removal
 
 	out := captureCmdStdout(t)
-	err := (&StoreCheckCmd{Repair: true}).Run()
-	if !errors.Is(err, fs.ErrNotExist) || exitCodeFor(err) != exitStoreIO {
-		t.Fatalf("store check --repair with a failed re-check = %v (exit %d), want store I/O (exit %d)", err, exitCodeFor(err), exitStoreIO)
+	if err := (&StoreCheckCmd{Repair: true}).Run(); err != nil {
+		t.Fatalf("store check --repair with a failed sweep = %v, want exit 0 (a warning)\n%s", err, out)
 	}
-	for _, want := range []string{"repaired: feed 0: total/unread/cb 8/", "error: the post-repair check could not run: "} {
+	for _, want := range []string{
+		"repaired: feed 0: total/unread/cb 8/",
+		"repaired: asset key " + key + ": n 1 → 0\n",
+		"warning: asset sweep after the repair: unlink " + key + ": ",
+		"store check: ok (1 warnings)\n",
+	} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("report:\n%s\nwant %q", out, want)
 		}
 	}
-	if strings.Contains(out.String(), "store check: ok") {
-		t.Errorf("report:\n%s\nclaims ok for a check that did not run", out)
+	if _, err := os.Stat(p); err != nil {
+		t.Errorf("the file the sweep could not unlink: %v", err)
 	}
 }

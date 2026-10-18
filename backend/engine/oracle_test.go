@@ -47,7 +47,7 @@ type oracle struct {
 }
 
 func newOracle(t *testing.T, seed uint64) *oracle {
-	o := &oracle{t: t, s: openT(t, Options{RotateSize: 4096}), m: newModel(),
+	o := &oracle{t: t, s: openT(t, Options{}), m: newModel(),
 		rng: rand.New(rand.NewPCG(seed, 2026)), now: 20_000 * day} //nolint:gosec // G404: a fixed seed is the point — the walk must replay
 	for range 3 {
 		o.addFeed()

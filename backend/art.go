@@ -17,8 +17,15 @@ func (db *DB) queryArticles(ctx context.Context, q artQuery, needle string) (*ar
 	eq := engine.ArticleQuery{Limit: q.limit, Since: q.since, Until: q.until, Needle: needle}
 	if len(q.ids) > 0 || len(q.tags) > 0 {
 		eq.FeedIDs = append([]int{}, q.ids...)
+		var feeds map[int]*Feed
+		if len(q.tags) > 0 {
+			var err error
+			if feeds, err = db.Feeds(ctx); err != nil {
+				return nil, err
+			}
+		}
 		for _, tag := range q.tags {
-			for id, ch := range db.Feeds() {
+			for id, ch := range feeds {
 				if ch.Tag == tag {
 					eq.FeedIDs = append(eq.FeedIDs, id)
 				}

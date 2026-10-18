@@ -13,11 +13,10 @@ import (
 )
 
 // The entries `drr import srr` creates in its target <dir> (design §2.1). A
-// failed run can leave .import/, and — only beside it — packs/ and assets/;
-// drr.db appears last, at the commit point.
+// failed run can leave .import/, and — only beside it — assets/; drr.db
+// appears last, at the commit point.
 const (
 	importDirName = ".import"
-	packsName     = "packs"
 	assetsName    = "assets"
 	dbName        = engine.FileName
 )
@@ -29,7 +28,6 @@ const (
 	hookWALChecked  = "walChecked"
 	hookSynced      = "synced"
 	hookIdentity    = "identity"
-	hookPacksMoved  = "packsMoved"
 	hookAssetsMoved = "assetsMoved"
 	hookDirSynced   = "dirSynced"
 	hookDBMoved     = "dbMoved"
@@ -119,11 +117,11 @@ func resolveDirs(dir, from string) (string, error) {
 }
 
 // leftovers is what a failed run left in <dir> (design §2.2).
-type leftovers struct{ importDir, packs, assets bool }
+type leftovers struct{ importDir, assets bool }
 
 // checkContents is design §2.1 step 4 (D66-imp-c): <dir> may hold only real
-// directories named .import, packs and assets, and packs/assets only beside
-// .import; drr.db refuses outright. It reads only.
+// directories named .import and assets, and assets only beside .import;
+// drr.db refuses outright. It reads only.
 func checkContents(dir string) (leftovers, error) {
 	var lo leftovers
 	entries, err := os.ReadDir(dir)
@@ -140,7 +138,7 @@ func checkContents(dir string) (leftovers, error) {
 		case dbName:
 			hasDB = true
 			continue
-		case importDirName, packsName, assetsName:
+		case importDirName, assetsName:
 		default:
 			foreign = append(foreign, name)
 			continue
@@ -156,8 +154,6 @@ func checkContents(dir string) (leftovers, error) {
 		switch name {
 		case importDirName:
 			lo.importDir = true
-		case packsName:
-			lo.packs = true
 		case assetsName:
 			lo.assets = true
 		}
@@ -177,16 +173,11 @@ func checkContents(dir string) (leftovers, error) {
 	for _, n := range notDirs {
 		problems = append(problems, n+" is not a directory (a file or a symlink): move it away")
 	}
-	if !lo.importDir {
-		if lo.packs {
-			problems = append(problems, "packs/ is not a leftover of drr import srr (no .import/ beside it): move it away")
-		}
-		if lo.assets {
-			problems = append(problems, "assets/ is not a leftover of drr import srr (no .import/ beside it): move it away")
-		}
+	if !lo.importDir && lo.assets {
+		problems = append(problems, "assets/ is not a leftover of drr import srr (no .import/ beside it): move it away")
 	}
 	if len(problems) > 0 {
-		return lo, fmt.Errorf("%s must be empty apart from a failed import's leftovers (.import/, and packs/ and assets/ beside it): %s",
+		return lo, fmt.Errorf("%s must be empty apart from a failed import's leftovers (.import/, and assets/ beside it): %s",
 			dir, strings.Join(problems, "; "))
 	}
 	return lo, nil
@@ -201,15 +192,15 @@ func emptyDir(p string) bool {
 // and to stop it part-way, as a crash inside the deletion would.
 var removeAll = os.RemoveAll
 
-// clearLeftovers is design §2.1 step 6: packs, then assets, then .import
-// LAST, so a crash inside the deletion still leaves a shape step 4 accepts.
+// clearLeftovers is design §2.1 step 6: assets, then .import LAST, so a
+// crash inside the deletion still leaves a shape step 4 accepts.
 // Its errors go through sysErr: an ENOTEMPTY from RemoveAll (something
 // refilling the directory) must not read as the lock's os.ErrExist (IMP-o).
 func clearLeftovers(dir string, lo leftovers) error {
 	for _, e := range []struct {
 		name    string
 		present bool
-	}{{packsName, lo.packs}, {assetsName, lo.assets}, {importDirName, lo.importDir}} {
+	}{{assetsName, lo.assets}, {importDirName, lo.importDir}} {
 		if !e.present {
 			continue
 		}

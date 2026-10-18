@@ -13,7 +13,7 @@ import (
 // runs exactly one fetch cycle and returns runFetch's result directly — the
 // behaviour `drr fetch` (no --interval) relies on.
 func TestFetchLoopSingleShot(t *testing.T) {
-	db, _, _ := setupTestDB(t)
+	db, _ := setupTestDB(t)
 	allowLoopback(t)
 	seedFeed(t, db, &Feed{Title: "Live", URL: rssServer(t)})
 
@@ -39,7 +39,7 @@ func TestFetchLoopRepeatsUntilCancel(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 
-	db, _, _ := setupTestDB(t)
+	db, _ := setupTestDB(t)
 	seedFeed(t, db, &Feed{Title: "Live", URL: srv.URL})
 
 	cctx, cancel := context.WithCancel(context.Background())
@@ -91,7 +91,7 @@ func TestFetchLoopCycleNotCappedByShutdownGrace(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 
-	db, _, _ := setupTestDB(t)
+	db, _ := setupTestDB(t)
 	seedFeed(t, db, &Feed{Title: "Slow", URL: srv.URL})
 
 	cctx, cancel := context.WithCancel(context.Background())
@@ -144,7 +144,7 @@ func TestFetchLoopShutdownGraceBoundsWedgedCycle(t *testing.T) {
 	t.Cleanup(srv.Close)
 	t.Cleanup(func() { close(release) }) // runs before srv.Close (LIFO) so Close doesn't hang
 
-	db, _, _ := setupTestDB(t)
+	db, _ := setupTestDB(t)
 	seedFeed(t, db, &Feed{Title: "Wedged", URL: srv.URL})
 
 	cctx, cancel := context.WithCancel(context.Background())

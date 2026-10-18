@@ -8,9 +8,9 @@ import (
 	"io"
 )
 
-// ArticleData is one article's full record: the JSON object a pack member
-// holds and `drr art` prints (srr's db_pack.go ArticleData, verbatim). The
-// short keys are the member's wire format.
+// ArticleData is one article's full record: the JSON object an article's
+// body (its gzip member) holds and `drr art` prints (srr's db_pack.go
+// ArticleData, verbatim). The short keys are the member's wire format.
 type ArticleData struct {
 	FeedID    int    `json:"f"`
 	FetchedAt int64  `json:"a"`
@@ -97,8 +97,8 @@ func prepare(ad ArticleData, gz *gzip.Writer, keys []string) (*Prepared, error) 
 func MemberJSON(m []byte) ([]byte, error) { return inflateMember(m) }
 
 // inflateMember decompresses exactly one member. Bytes after the member are
-// an error: a row's (off, len) names one member exactly. (bytes.Reader is an
-// io.ByteReader, so the gzip reader consumes exactly the member's bytes.)
+// an error: a body is exactly one member. (bytes.Reader is an io.ByteReader,
+// so the gzip reader consumes exactly the member's bytes.)
 func inflateMember(m []byte) ([]byte, error) {
 	br := bytes.NewReader(m)
 	zr, err := gzip.NewReader(br)

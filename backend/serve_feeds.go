@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"maps"
 	"net/http"
 )
 
@@ -45,7 +44,8 @@ func listViewOf(ch *Feed) feedListView {
 // saveFeedTwoPhase's write half, so every surface writes a feed the same way.
 // requireTitle rejects a view whose title is empty; see saveFeedTwoPhase for
 // which surfaces ask for it. claimURL refuses a URL another feed holds (D4)
-// before any field is written. Returns the stored *Feed for echo-back.
+// before any field is written. Returns the stored *Feed for echo-back; the
+// session commits it when its function returns.
 func saveFeed(ctx context.Context, db *DB, v *feedView, requireTitle bool) (*Feed, error) {
 	if requireTitle && v.Title == "" {
 		return nil, fmt.Errorf("title required")
@@ -55,7 +55,7 @@ func saveFeed(ctx context.Context, db *DB, v *feedView, requireTitle bool) (*Fee
 	}
 	var ch *Feed
 	if v.ID != nil {
-		existing, err := db.FeedByID(*v.ID)
+		existing, err := db.FeedByID(ctx, *v.ID)
 		if err != nil {
 			return nil, err
 		}
@@ -63,11 +63,7 @@ func saveFeed(ctx context.Context, db *DB, v *feedView, requireTitle bool) (*Fee
 	}
 	// v.URL was resolved by phase 1 (outside any write scope); the
 	// field-writer just folds it in. No network probe on this path.
-	ch, err := upsertView(db, ch, v)
-	if err != nil {
-		return nil, err
-	}
-	return ch, db.Commit(ctx)
+	return upsertView(ctx, db, ch, v)
 }
 
 func updateFeed(w http.ResponseWriter, r *http.Request) {
@@ -91,7 +87,7 @@ var betweenSavePhases func()
 // checks, copy the recipes and the stored URL, and end. The subscribe-time
 // discovery probe then runs with no store scope open — it is network I/O and
 // must never hold the write lock. Phase 2 is the write scope, and it calls
-// build AGAIN against the rows it loaded (spec §3.4 rule (c)): a partial
+// build AGAIN against the rows it reads (spec §3.4 rule (c)): a partial
 // update's merge base is the stored feed as of this write, never a copy read
 // before it, so a peer's change between the phases (a discovery repoint, an
 // advanced ETag) survives an edit that did not name those fields. The probe's
@@ -110,12 +106,12 @@ var betweenSavePhases func()
 // (`store import` titles a feed from its outline's title= else text=, "" when
 // it has neither). Rejecting that would refuse every other edit of such a feed,
 // so they refuse only an explicit empty title (updateFeedIn.titleErr).
-func saveFeedTwoPhase(ctx context.Context, requireTitle bool, build func(db *DB) (*feedView, error)) (*Feed, error) {
+func saveFeedTwoPhase(ctx context.Context, requireTitle bool, build func(ctx context.Context, db *DB) (*feedView, error)) (*Feed, error) {
 	var v1 *feedView
 	var recipes map[string]Recipe
 	oldURL := ""
-	if err := withDBCtx(ctx, false, func(_ context.Context, db *DB) error {
-		v, err := build(db)
+	if err := withDBCtx(ctx, false, func(ctx context.Context, db *DB) error {
+		v, err := build(ctx, db)
 		if err != nil {
 			return err
 		}
@@ -124,14 +120,15 @@ func saveFeedTwoPhase(ctx context.Context, requireTitle bool, build func(db *DB)
 			return err
 		}
 		if v.ID != nil {
-			existing, err := db.FeedByID(*v.ID)
+			existing, err := db.FeedByID(ctx, *v.ID)
 			if err != nil {
 				return err
 			}
 			oldURL = existing.URL
 		}
-		v1, recipes = v, maps.Clone(db.core.Recipes)
-		return nil
+		v1 = v
+		recipes, err = db.Recipes(ctx)
+		return err
 	}); err != nil {
 		return nil, err
 	}
@@ -144,7 +141,7 @@ func saveFeedTwoPhase(ctx context.Context, requireTitle bool, build func(db *DB)
 	}
 	var saved *Feed
 	err = withDBCtx(ctx, true, func(ctx context.Context, db *DB) error {
-		v2, err := build(db)
+		v2, err := build(ctx, db)
 		if err != nil {
 			return err
 		}
@@ -167,7 +164,7 @@ func handleFeedSave(w http.ResponseWriter, r *http.Request, id *int) {
 		return
 	}
 	v.ID = id
-	saved, err := saveFeedTwoPhase(r.Context(), true, func(*DB) (*feedView, error) {
+	saved, err := saveFeedTwoPhase(r.Context(), true, func(context.Context, *DB) (*feedView, error) {
 		c := v // a fresh copy per call: saveFeedTwoPhase builds twice
 		return &c, nil
 	})
@@ -185,13 +182,10 @@ func deleteFeed(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	mutateStore(w, r, "deleted", func(ctx context.Context, db *DB) error {
-		if _, e := db.FeedByID(id); e != nil {
+		if _, e := db.FeedByID(ctx, id); e != nil {
 			return e // 404 when absent
 		}
-		if e := db.RemoveFeed(ctx, id); e != nil {
-			return e
-		}
-		return db.Commit(ctx)
+		return db.RemoveFeed(ctx, id)
 	})
 }
 

@@ -10,15 +10,15 @@ import (
 	"drr/engine"
 )
 
-// getArticle is GET /api/article/{id} (spec §3.5, §4.1): the article's pack
-// member. A malformed id is 400 (D57); an id at or below last_id with no row
-// is 410 and any other missing id 404, both no-store (D59). A found member is
-// read after the read transaction ends — a committed (pack, off, len) never
-// changes and dead bytes stay in their packs — and served unchanged as
-// Content-Encoding: gzip to a client that accepts gzip (D58), inflated
-// otherwise; either form private and immutable (D59), with Vary:
-// Accept-Encoding. A reverse proxy's encode leaves a response that already
-// carries Content-Encoding alone, so the member is never compressed twice.
+// getArticle is GET /api/article/{id} (spec §3.5, §4.1): the article's gzip
+// member, its row's body (D74, the storage-collapse spec §2.2). A malformed id
+// is 400 (D57); an id at or below last_id with no row is 410 and any other
+// missing id 404, both no-store (D59). The body is read inside the read
+// transaction and served unchanged as Content-Encoding: gzip to a client that
+// accepts gzip (D58), inflated after the transaction otherwise; either form
+// private and immutable (D59), with Vary: Accept-Encoding. A reverse proxy's
+// encode leaves a response that already carries Content-Encoding alone, so the
+// member is never compressed twice.
 func getArticle(w http.ResponseWriter, r *http.Request, st *engine.Store, _ url.Values) {
 	id, err := engine.ParseID(r.PathValue("id"))
 	if err != nil {
@@ -26,10 +26,10 @@ func getArticle(w http.ResponseWriter, r *http.Request, st *engine.Store, _ url.
 		return
 	}
 	var (
-		place engine.Place
-		loc   engine.Located
+		body []byte
+		loc  engine.Located
 	)
-	if err := st.Read(r.Context(), func(tx *engine.Tx) (err error) { place, loc, err = tx.Locate(r.Context(), id); return err }); err != nil {
+	if err := st.Read(r.Context(), func(tx *engine.Tx) (err error) { body, loc, err = tx.Body(r.Context(), id); return err }); err != nil {
 		readerErr(w, r, err)
 		return
 	}
@@ -41,14 +41,12 @@ func getArticle(w http.ResponseWriter, r *http.Request, st *engine.Store, _ url.
 		writeErrStatus(w, http.StatusGone, "gone")
 		return
 	}
-	body, err := st.ReadMember(place.Pack, place.Off, place.Len)
 	gz := acceptsGzip(r.Header.Values("Accept-Encoding"))
-	if err == nil && !gz {
-		body, err = engine.MemberJSON(body)
-	}
-	if err != nil {
-		readerErr(w, r, fmt.Errorf("article %d (pack %d, offset %d): %w", id, place.Pack, place.Off, err))
-		return
+	if !gz {
+		if body, err = engine.MemberJSON(body); err != nil {
+			readerErr(w, r, fmt.Errorf("article %d: %w", id, err))
+			return
+		}
 	}
 	h := w.Header()
 	h.Set("Content-Type", "application/json")

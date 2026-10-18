@@ -16,7 +16,6 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
-	"syscall"
 	"testing"
 	"time"
 
@@ -57,11 +56,11 @@ func commitIn(t *testing.T, res *fetchResults) {
 }
 
 // One write phase: the batch lands sorted by published with the phase's
-// stamp, fetched_at moves to it, the record's fetch state is flushed, its
+// stamp, fetched_at moves to it, the record's fetch state is saved, its
 // seen stamps are written at the stamp's day, eviction drops a pool-disabled
 // feed's rows, and expiry deletes another feed's articles past its window.
 func TestCommitPhaseEndToEnd(t *testing.T) {
-	db, _, _ := setupTestDB(t)
+	db, _ := setupTestDB(t)
 	now := time.Now().UTC().Unix()
 	fresh := &Feed{Title: "Fresh", URL: "http://x/fresh"}
 	old := &Feed{Title: "Old", URL: "http://x/old", ExpireDays: 1}
@@ -71,10 +70,7 @@ func TestCommitPhaseEndToEnd(t *testing.T) {
 	seedFeed(t, db, off)
 	putArticlesAt(t, now-3*86400, &Item{Feed: old, Title: "stale", Content: "c"})
 	if err := withDB(true, func(ctx context.Context, db *DB) error {
-		if err := db.Tx().StampSeen(ctx, off.id, []uint32{1, 2}, now/86400); err != nil {
-			return err
-		}
-		return db.Commit(ctx)
+		return db.Tx().StampSeen(ctx, off.id, []uint32{1, 2}, now/86400)
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -118,12 +114,19 @@ func TestCommitPhaseEndToEnd(t *testing.T) {
 	}
 }
 
-// D53 at the write phase: "B u2→u3, A u1→u2" in one batch commits in either
-// record order — A keeps u1, B moves to u3 — and never reaches UNIQUE.
+// D4 at the write phase: "B u2→u3, A u1→u2" in one batch commits in either
+// record order and never reaches UNIQUE. B always moves to u3; A takes u2
+// only when B's record gave it up first (D74, the storage-collapse spec §2.5:
+// a URL freed earlier in the transaction may be taken), and keeps u1 when it
+// comes first.
 func TestCommitPhaseRepointBatchNeverHitsUnique(t *testing.T) {
-	for _, order := range []string{"B then A", "A then B"} {
+	for _, tc := range []struct{ order, wantA string }{
+		{"B then A", "http://x/u2"},
+		{"A then B", "http://x/u1"},
+	} {
+		order := tc.order
 		t.Run(order, func(t *testing.T) {
-			db, _, _ := setupTestDB(t)
+			db, _ := setupTestDB(t)
 			a := &Feed{Title: "A", URL: "http://x/u1"}
 			b := &Feed{Title: "B", URL: "http://x/u2"}
 			seedFeed(t, db, a)
@@ -138,8 +141,8 @@ func TestCommitPhaseRepointBatchNeverHitsUnique(t *testing.T) {
 			}
 			commitIn(t, &fetchResults{fetched: recs, stamp: time.Now().UTC().Unix()})
 			got := reopenDB(t).Feeds()
-			if got[a.id].URL != "http://x/u1" || got[b.id].URL != "http://x/u3" {
-				t.Fatalf("URLs = A %q, B %q; want A kept at u1, B moved to u3", got[a.id].URL, got[b.id].URL)
+			if got[a.id].URL != tc.wantA || got[b.id].URL != "http://x/u3" {
+				t.Fatalf("URLs = A %q, B %q; want A at %s, B moved to u3", got[a.id].URL, got[b.id].URL, tc.wantA)
 			}
 		})
 	}
@@ -150,7 +153,7 @@ func TestCommitPhaseRepointBatchNeverHitsUnique(t *testing.T) {
 // never ran (a crash between its COMMIT and the sweep: Store.Write never
 // sweeps on its own) is collected by the next cycle, which zeroes nothing.
 func TestFetchWritePhaseAlwaysSweeps(t *testing.T) {
-	db, _, dir := setupTestDB(t)
+	db, dir := setupTestDB(t)
 	allowLoopback(t)
 	gone := &Feed{Title: "Gone", URL: "http://x/gone"}
 	live := &Feed{Title: "Live", URL: rssServer(t)}
@@ -204,7 +207,7 @@ func assertStoreClean(t *testing.T) {
 // plus a plain RSS feed, and returns both feeds and the uploaded file's key.
 func mediaFixture(t *testing.T) (media, plain *Feed, key, dir string) {
 	t.Helper()
-	db, _, dir := setupTestDB(t)
+	db, dir := setupTestDB(t)
 	allowLoopback(t)
 	media = &Feed{Title: "Media", URL: "stub://media", Ingest: "#asset-stub"}
 	plain = &Feed{Title: "Plain", URL: rssServer(t)}
@@ -260,7 +263,7 @@ func TestFetchDiscardsARecordWhoseOwnAssetVanished(t *testing.T) {
 // articles name an assets/ key that does not exist commits every cycle; the
 // key is counted (size 0) and charges nothing.
 func TestFetchFeedSuppliedAssetKeysNeverGate(t *testing.T) {
-	db, _, _ := setupTestDB(t)
+	db, _ := setupTestDB(t)
 	f := &Feed{Title: "Phantom", URL: "stub://phantom", Ingest: "#asset-stub"}
 	seedFeed(t, db, f)
 	const phantom = "assets/ab/0123456789abcdef.png"
@@ -300,12 +303,7 @@ func TestFetchChargesNobodyForADiscardedRecordsUpload(t *testing.T) {
 		}
 		// Another fetch of the media feed commits first: the record's guard
 		// (fetch state advanced) discards it.
-		if err := withDB(true, func(ctx context.Context, db *DB) error {
-			db.Feeds()[media.id].LastOK = 555
-			return db.Commit(ctx)
-		}); err != nil {
-			t.Errorf("advance the media feed: %v", err)
-		}
+		editFeed(t, media.id, func(f *Feed) { f.LastOK = 555 })
 	}
 	if err := runOnDemandCycle(ctx, nil, advance); err != nil {
 		t.Fatal(err)
@@ -334,22 +332,30 @@ func TestFetchChargesNobodyForADiscardedRecordsUpload(t *testing.T) {
 	assertStoreClean(t)
 }
 
-// statFailFS fails every stat with an I/O error.
-type statFailFS struct{ engine.FS }
-
-func (statFailFS) Stat(string) (int64, error) { return 0, syscall.EIO }
-
 // D11 at the gate: a stat that fails with anything but ENOENT aborts the whole
 // write phase — no feed's record commits — and the next cycle commits both.
+// The media feed's upload lands, then its shard directory loses search
+// permission, so the gate's stat answers EACCES.
 func TestFetchStatErrorAbortsTheWholePhase(t *testing.T) {
-	media, plain, _, _ := mediaFixture(t)
-	closeStore()
-	storeOptions.FS = statFailFS{engine.OSFS()}
-	if err := runOnDemandCycle(ctx, nil, nil); !errors.Is(err, syscall.EIO) {
-		t.Fatalf("cycle with a failing stat = %v, want an error wrapping EIO", err)
+	if os.Geteuid() == 0 {
+		t.Skip("root ignores directory permissions: a shard without search permission cannot fail the stat")
 	}
-	closeStore()
-	storeOptions.FS = nil
+	media, plain, key, dir := mediaFixture(t)
+	shard := filepath.Dir(filepath.Join(dir, filepath.FromSlash(key)))
+	t.Cleanup(func() { _ = os.Chmod(shard, 0o750) }) // before TempDir's removal
+	lock := func(p feedProgress) {
+		if p.ID == media.id {
+			if err := os.Chmod(shard, 0); err != nil {
+				t.Errorf("lock the shard: %v", err)
+			}
+		}
+	}
+	if err := runOnDemandCycle(ctx, nil, lock); !errors.Is(err, fs.ErrPermission) {
+		t.Fatalf("cycle with a failing stat = %v, want an error wrapping EACCES", err)
+	}
+	if err := os.Chmod(shard, 0o750); err != nil {
+		t.Fatal(err)
+	}
 	for _, f := range []*Feed{media, plain} {
 		if got := reopenDB(t).Feeds()[f.id]; got.Total != 0 || got.LastOK != 0 {
 			t.Fatalf("feed %d after the aborted phase: total %d, last_ok %d; want nothing committed", f.id, got.Total, got.LastOK)
@@ -393,7 +399,7 @@ func downServer(t *testing.T) string {
 // write transaction leave every counter equal to a recount, and the saved row
 // survives the expiry pass that deletes its unsaved, read neighbour.
 func TestFetchMarkDuringTheFanOutKeepsCountersExact(t *testing.T) {
-	db, _, _ := setupTestDB(t)
+	db, _ := setupTestDB(t)
 	f := &Feed{Title: "F", ExpireDays: 1}
 	var once sync.Once
 	f.URL = hookedRSSServer(t, func() {
@@ -402,10 +408,8 @@ func TestFetchMarkDuringTheFanOutKeepsCountersExact(t *testing.T) {
 				if _, err := db.Tx().MarkRead(ctx, []int64{1, 2}, true); err != nil {
 					return err
 				}
-				if _, _, err := db.Tx().SetSaved(ctx, 0, true); err != nil {
-					return err
-				}
-				return db.Commit(ctx)
+				_, _, err := db.Tx().SetSaved(ctx, 0, true)
+				return err
 			}); err != nil {
 				t.Errorf("mark during the fan-out: %v", err)
 			}
@@ -437,7 +441,7 @@ func TestFetchMarkDuringTheFanOutKeepsCountersExact(t *testing.T) {
 // another connection can take the write lock and truncate the WAL — which a
 // read transaction left open across the network I/O would pin.
 func TestFetchFanOutHoldsNoTransaction(t *testing.T) {
-	db, _, dir := setupTestDB(t)
+	db, dir := setupTestDB(t)
 	var probed atomic.Bool
 	url := hookedRSSServer(t, func() {
 		other, err := sql.Open("sqlite", "file:"+filepath.Join(dir, engine.FileName)+"?mode=rw&_pragma=busy_timeout(0)")
@@ -473,93 +477,48 @@ func TestFetchFanOutHoldsNoTransaction(t *testing.T) {
 	}
 }
 
-// syncFailFS fails every pack fsync: the write phase's durability barrier.
-type syncFailFS struct{ engine.FS }
-
-type syncFailFile struct{ engine.File }
-
-func (syncFailFile) Sync() error { return syscall.EIO }
-
-func (f syncFailFS) Create(name string) (engine.File, error) {
-	fl, err := f.FS.Create(name)
-	if err != nil {
-		return nil, err
+// commitTrap makes the next write that updates a feed fail at its COMMIT, a
+// real one: a trigger inserts a dangling reference under a deferred foreign
+// key, which SQLite checks only when the transaction commits (the store runs
+// with foreign_keys on). The returned func removes the trap.
+func commitTrap(t *testing.T) func() {
+	t.Helper()
+	for _, q := range []string{
+		`CREATE TABLE commit_trap(feed INTEGER REFERENCES feeds(id) DEFERRABLE INITIALLY DEFERRED)`,
+		`CREATE TRIGGER commit_trap AFTER UPDATE ON feeds BEGIN INSERT INTO commit_trap VALUES (-1); END`,
+	} {
+		storeSQL(t, q)
 	}
-	return syncFailFile{fl}, nil
+	closeStore() // the next open prepares its statements over the new schema
+	return func() {
+		storeSQL(t, `DROP TRIGGER commit_trap`)
+		storeSQL(t, `DROP TABLE commit_trap`)
+		closeStore()
+	}
 }
-
-func (f syncFailFS) OpenRW(name string) (engine.File, error) {
-	fl, err := f.FS.OpenRW(name)
-	if err != nil {
-		return nil, err
-	}
-	return syncFailFile{fl}, nil
-}
-
-// D11: a pack fsync that fails rolls the whole write phase back — no rows, no
-// fetch state, no seen rows, fetched_at unchanged — and the next cycle
-// commits.
-func TestFetchPackSyncFailureRollsBackThePhase(t *testing.T) {
-	db, _, _ := setupTestDB(t)
-	allowLoopback(t)
-	f := &Feed{Title: "F", URL: rssServer(t)}
-	seedFeed(t, db, f)
-	closeStore()
-	storeOptions.FS = syncFailFS{engine.OSFS()}
-	if err := runOnDemandCycle(ctx, nil, nil); !errors.Is(err, syscall.EIO) {
-		t.Fatalf("cycle = %v, want an error wrapping EIO", err)
-	}
-	closeStore()
-	storeOptions.FS = nil
-	got := reopenDB(t)
-	if ch := got.Feeds()[f.id]; ch.Total != 0 || ch.LastOK != 0 || len(ch.BoundaryGUIDs) != 0 {
-		t.Fatalf("feed after the failed phase: total %d, last_ok %d, bg %v; want nothing committed", ch.Total, ch.LastOK, ch.BoundaryGUIDs)
-	}
-	if got.FetchedAt() != 0 {
-		t.Fatalf("fetched_at = %d, want 0 (unchanged)", got.FetchedAt())
-	}
-	if rows := seenRows(t, f.id); len(rows[f.id]) != 0 {
-		t.Fatalf("seen rows = %v, want none", rows[f.id])
-	}
-	if err := runOnDemandCycle(ctx, nil, nil); err != nil {
-		t.Fatalf("retry: %v", err)
-	}
-	if n := feedTotal(t, f.id); n != 1 {
-		t.Fatalf("total after the retry = %d, want 1", n)
-	}
-	assertStoreClean(t)
-}
-
-// errCommitRefused is commitFailFS's gate error.
-var errCommitRefused = errors.New("COMMIT refused (test)")
-
-// commitFailFS refuses every COMMIT: the gate is the last act before each
-// write transaction's COMMIT (design §2.1).
-type commitFailFS struct{ engine.FS }
-
-func (commitFailFS) Commit() error { return errCommitRefused }
 
 // D12: a write phase whose COMMIT fails fires none of its alerts and passes
 // its notify turn on, so a later cycle's alert is delivered rather than
 // waiting forever.
 func TestFetchFailedCommitFiresNoAlertAndReleasesItsTurn(t *testing.T) {
-	db, _, dir := setupTestDB(t)
+	db, dir := setupTestDB(t)
 	alerts := filepath.Join(dir, "notify.log")
 	globals.Notify = `echo "$SRR_NOTIFY_FEED_ID $SRR_NOTIFY_EVENT" >> '` + alerts + `'`
 	globals.NotifyAfter = 1
 	f := &Feed{Title: "Down", URL: downServer(t)}
 	seedFeed(t, db, f)
 
-	closeStore()
-	storeOptions.FS = commitFailFS{engine.OSFS()}
-	if err := runOnDemandCycle(ctx, nil, nil); !errors.Is(err, errCommitRefused) {
-		t.Fatalf("cycle = %v, want the refused COMMIT", err)
+	untrap := commitTrap(t)
+	if err := runOnDemandCycle(ctx, nil, nil); err == nil || !strings.Contains(err.Error(), "FOREIGN KEY constraint failed") {
+		t.Fatalf("cycle = %v, want the failed COMMIT", err)
 	}
 	if b, _ := os.ReadFile(alerts); len(b) != 0 {
 		t.Fatalf("alerts after a failed COMMIT = %q, want none", b)
 	}
-	closeStore()
-	storeOptions.FS = nil
+	if got := reopenDB(t).Feeds()[f.id]; got.FailStreak != 0 {
+		t.Fatalf("fail streak after the failed COMMIT = %d, want 0 (nothing committed)", got.FailStreak)
+	}
+	untrap()
 
 	done := make(chan error, 1)
 	go func() { done <- runOnDemandCycle(ctx, nil, nil) }()
@@ -581,7 +540,7 @@ func TestFetchFailedCommitFiresNoAlertAndReleasesItsTurn(t *testing.T) {
 // are deleted with their counters and content bytes, and the sweep after the
 // phase unlinks an asset only they referenced while a shared one survives.
 func TestFetchCycleExpiresArticles(t *testing.T) {
-	db, _, dir := setupTestDB(t)
+	db, dir := setupTestDB(t)
 	allowLoopback(t)
 	f := &Feed{Title: "F", URL: rssServer(t), ExpireDays: 1}
 	seedFeed(t, db, f)
@@ -618,7 +577,7 @@ func TestFetchCycleExpiresArticles(t *testing.T) {
 // departed MCP client) does not throw the completed fan-out away: the write
 // phase commits under a context the caller cannot cancel.
 func TestFetchCommitsAfterTheCallerGoesAway(t *testing.T) {
-	db, _, _ := setupTestDB(t)
+	db, _ := setupTestDB(t)
 	allowLoopback(t)
 	f := &Feed{Title: "F", URL: rssServer(t)}
 	seedFeed(t, db, f)
@@ -636,7 +595,7 @@ func TestFetchCommitsAfterTheCallerGoesAway(t *testing.T) {
 // second; D1 makes fetched_at non-decreasing, not increasing) still moves
 // gen, so a health change alone cannot hide behind the state ETag.
 func TestFetchPhaseInTheSameSecondMovesGen(t *testing.T) {
-	db, _, _ := setupTestDB(t)
+	db, _ := setupTestDB(t)
 	f := &Feed{Title: "Down", URL: downServer(t)}
 	seedFeed(t, db, f)
 	// A stored fetched_at in the future pins this phase's stamp to it (D1:

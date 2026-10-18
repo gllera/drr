@@ -41,7 +41,7 @@ func TestRunImportsTheBasicStore(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantShape(t, dir, "assets/", dbName, "packs/")
+	wantShape(t, dir, "assets/", dbName)
 	noWAL(t, dir)
 	checkOK(t, openImported(t, dir))
 	if rep.Imported != 3 || rep.ArticlesSeq != 4 || rep.FeedsSeq != 2 || rep.FetchedAt != basicT || len(rep.Missing) != 1 {
@@ -92,10 +92,10 @@ func TestRunRefusalLeavesEarlierLeftovers(t *testing.T) {
 	m.Feeds[2] = srcFeed{URL: urlA, TotalArt: 1, AddIdx: 4}
 	src.manifest(m)
 	writeFile(t, filepath.Join(dir, importDirName, "stale"), "an earlier run")
-	writeFile(t, filepath.Join(dir, packsName, "0.gz"), "an earlier run")
+	writeFile(t, filepath.Join(dir, assetsName, "stale"), "an earlier run")
 	_, err := Run(context.Background(), Options{From: src.dir, Dir: dir})
 	wantRefusal(t, err, "one feed per URL (D4)")
-	wantShape(t, dir, ".import/", "packs/")
+	wantShape(t, dir, ".import/", "assets/")
 	wantShape(t, filepath.Join(dir, importDirName), "stale")
 }
 

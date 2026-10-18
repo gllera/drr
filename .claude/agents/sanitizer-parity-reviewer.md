@@ -84,7 +84,7 @@ Run `git diff HEAD~5 -- backend/mod/sanitize.go frontend/src/js/fmt.ts frontend/
 - Removing `RequireParseableURLs(true)` or `AllowRelativeURLs(true)`
 - Adding `AllowAttrs("style")` (style attributes can carry CSS injection — backend currently does not allow it, and the frontend strip loop removes `style`/`class` outright as compensating defense-in-depth)
 - Loosening the `<video poster>` matcher (bluemonday does not URL-validate poster — see F)
-- Frontend adding tags to `DANGEROUS_SELECTOR` that the backend already stores in existing pack members (would silently break old articles — members are immutable)
+- Frontend adding tags to `DANGEROUS_SELECTOR` that the backend already stores in existing article bodies (would silently break old articles — bodies are immutable)
 
 ## Output Format
 

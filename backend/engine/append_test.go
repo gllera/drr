@@ -1,7 +1,8 @@
 package engine
 
 import (
-	"os"
+	"bytes"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -78,46 +79,8 @@ func TestAppendRowsAndMembersRoundTrip(t *testing.T) {
 	}
 }
 
-// Members land in id order, so (pack, off) is monotone in id; rotation splits
-// the batch across packs that each end exactly at their last member (srr's
-// PutArticlesDataPackSplitting).
-func TestAppendPlacesAreMonotoneAndPacksEndAtTheirLastMember(t *testing.T) {
-	s := openT(t, Options{RotateSize: 300})
-	feed := addFeed(t, s, "https://a.example/f")
-	var titles []string
-	for i := range 12 {
-		titles = append(titles, strings.Repeat("word ", 10)+string(rune('a'+i)))
-	}
-	phase(t, s, 1000, feed, titles[:7]...)
-	phase(t, s, 2000, feed, titles[7:]...)
-	rows := articleRows(t, s)
-	ends := map[int64]int64{}
-	for i, r := range rows {
-		if i > 0 && (r.Pack < rows[i-1].Pack || r.Pack == rows[i-1].Pack && r.Off <= rows[i-1].Off) {
-			t.Errorf("row %d at (%d, %d) is not after row %d at (%d, %d)", r.ID, r.Pack, r.Off, rows[i-1].ID, rows[i-1].Pack, rows[i-1].Off)
-		}
-		ends[r.Pack] = max(ends[r.Pack], r.Off+r.Len)
-	}
-	if len(ends) < 2 {
-		t.Fatalf("12 members at rotate 300 used %d pack(s), want a rotation", len(ends))
-	}
-	st := settingsOf(t, s)
-	for pack, end := range ends {
-		fi, err := os.Stat(packPath(s.packs.dir, pack))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if fi.Size() != end {
-			t.Errorf("pack %d is %d bytes, want exactly its last member's end %d", pack, fi.Size(), end)
-		}
-	}
-	if last := rows[len(rows)-1]; st.Pack != last.Pack || st.PackSize != last.Off+last.Len {
-		t.Errorf("settings pack/pack_size = %d/%d, want %d/%d", st.Pack, st.PackSize, last.Pack, last.Off+last.Len)
-	}
-}
-
-// A reopened store appends at the committed size (srr's
-// PutArticlesResumption).
+// A reopened store appends after its last id, and both articles read back
+// (srr's PutArticlesResumption).
 func TestAppendResumesAfterReopen(t *testing.T) {
 	dir := t.TempDir()
 	s, err := Open(ctx, dir, Options{})
@@ -131,9 +94,8 @@ func TestAppendResumesAfterReopen(t *testing.T) {
 	}
 	s = openAt(t, dir, Options{})
 	phase(t, s, 2000, feed, "second")
-	rows := articleRows(t, s)
-	if len(rows) != 2 || rows[1].Pack != 0 || rows[1].Off != rows[0].Len {
-		t.Fatalf("rows = %+v, want the second member right after the first in pack 0", rows)
+	if got := ids(t, s); !slices.Equal(got, []int64{0, 1}) {
+		t.Fatalf("ids = %v, want [0 1]", got)
 	}
 	mustRead(t, s, func(tx *Tx) error {
 		for _, id := range []int64{0, 1} {
@@ -145,7 +107,7 @@ func TestAppendResumesAfterReopen(t *testing.T) {
 	})
 }
 
-// An empty append still sets fetched_at, touches no pack, and allocates no id
+// An empty append still sets fetched_at, writes no row, and allocates no id
 // (srr's PutArticlesEmpty).
 func TestAppendEmptySetsFetchedAtOnly(t *testing.T) {
 	s := openT(t, Options{})
@@ -157,11 +119,17 @@ func TestAppendEmptySetsFetchedAtOnly(t *testing.T) {
 		return err
 	})
 	st := settingsOf(t, s)
-	if st.FetchedAt != 1000 || st.Pack != 0 || st.PackSize != 0 || st.Gen != 0 {
+	if st.FetchedAt != 1000 || st.Gen != 0 {
 		t.Errorf("settings after an empty append = %+v, want fetched_at 1000 and nothing else", st)
 	}
-	if _, err := os.Stat(packPath(s.packs.dir, 0)); !os.IsNotExist(err) {
-		t.Errorf("an empty append touched packs/0.gz: %v", err)
+	mustRead(t, s, func(tx *Tx) error {
+		if last, err := tx.LastID(ctx); last != -1 || err != nil {
+			t.Errorf("LastID after an empty append = %d, %v; want -1", last, err)
+		}
+		return nil
+	})
+	if rows := articleRows(t, s); len(rows) != 0 {
+		t.Errorf("an empty append wrote %d rows", len(rows))
 	}
 }
 
@@ -206,8 +174,8 @@ func TestAppendReencodesWithAPeersLaterStamp(t *testing.T) {
 }
 
 // D1: the re-encode can change the member's length (999 → 1000 adds a
-// digit); cb, the row's len and the pack bytes must all follow the
-// re-encoded member, not the prepared one.
+// digit); cb, the row's isize and its body must all follow the re-encoded
+// member, not the prepared one.
 func TestAppendReencodeChangesTheMemberLength(t *testing.T) {
 	s := openT(t, Options{})
 	feed := addFeed(t, s, "https://a.example/f")
@@ -223,16 +191,13 @@ func TestAppendReencodeChangesTheMemberLength(t *testing.T) {
 		t.Errorf("cb = %d, want the re-encoded ISIZE %d", f.ContentBytes, len(want))
 	}
 	row := articleRows(t, s)[0]
-	m, err := s.ReadMember(row.Pack, row.Off, row.Len)
-	if err != nil {
-		t.Fatal(err)
-	}
+	m, _ := body(t, s, row.ID)
 	ad, isize, err := decodeMember(m)
 	if err != nil || ad.FetchedAt != 1000 || isize != int64(len(want)) {
 		t.Errorf("stored member = %+v, isize %d, %v", ad, isize, err)
 	}
-	if st := settingsOf(t, s); st.PackSize != row.Len {
-		t.Errorf("pack_size = %d, want the re-encoded member's length %d", st.PackSize, row.Len)
+	if row.ISize != int64(len(want)) {
+		t.Errorf("row isize = %d, want the re-encoded member's %d", row.ISize, len(want))
 	}
 	requireClean(t, s)
 }
@@ -295,6 +260,48 @@ func TestAppendSameSecondBumpsGen(t *testing.T) {
 	phase(t, s, 2000, feed, "b") // same second, with an article: still one bump
 	if got := settingsOf(t, s).Gen; got != gen+1 {
 		t.Errorf("same-second phase with an article: gen %d → %d, want +1", gen, got)
+	}
+}
+
+// D74, the storage-collapse spec §2.2: the row holds the Prepared's member as
+// its body and its ISize, and article_assets one row per Prepared.Keys entry
+// (sorted, unique: a key twice in the content is one row).
+func TestInsertWritesBodyISizeAndAssetRows(t *testing.T) {
+	s := openT(t, Options{})
+	feed := addFeed(t, s, "https://a.example/f")
+	k1, k2 := assetKey(1), assetKey(2)
+	arts := []*Prepared{
+		prepT(t, ArticleData{FeedID: feed, FetchedAt: 1000, Title: "two keys", Content: img(k2, k1, k2)}),
+		prepT(t, ArticleData{FeedID: feed, FetchedAt: 1000, Title: "none", Content: "<p>text</p>"}),
+		prepT(t, ArticleData{FeedID: feed, FetchedAt: 1000, Title: "shared", Content: img(k1)}),
+	}
+	var r AppendResult
+	mustWrite(t, s, func(tx *Tx) (err error) { r, err = tx.Append(ctx, 1000, arts, nil); return err })
+	var want []string
+	for i, id := range r.IDs {
+		var (
+			b     []byte
+			isize int64
+		)
+		mustRead(t, s, func(tx *Tx) error {
+			return tx.tx.QueryRowContext(ctx, `SELECT body, isize FROM articles WHERE id = ?`, id).Scan(&b, &isize)
+		})
+		if !bytes.Equal(b, arts[i].Member) || isize != arts[i].ISize {
+			t.Errorf("article %d: body %d bytes, isize %d; want the Prepared's %d bytes and %d", id, len(b), isize,
+				len(arts[i].Member), arts[i].ISize)
+		}
+		for _, k := range arts[i].Keys {
+			want = append(want, fmt.Sprint(id, " ", k))
+		}
+	}
+	if !slices.Equal(arts[0].Keys, []string{k1, k2}) {
+		t.Fatalf("premise: Keys = %v, want sorted and unique", arts[0].Keys)
+	}
+	if got := articleAssets(t, s); !slices.Equal(got, want) {
+		t.Errorf("article_assets = %q, want %q", got, want)
+	}
+	if refs := assetRefs(t, s); refs[k1].N != 2 || refs[k2].N != 1 {
+		t.Errorf("asset_refs n = %d, %d; want 2, 1", refs[k1].N, refs[k2].N)
 	}
 }
 
@@ -389,7 +396,8 @@ func TestInsertArticlesRefusesBadIDs(t *testing.T) {
 	s := openT(t, Options{})
 	feed := addFeed(t, s, "https://a.example/f")
 	phase(t, s, 1, feed, "a", "b") // ids 0, 1
-	p := prepT(t, ArticleData{FeedID: feed, FetchedAt: 1, Title: "x"})
+	gen := settingsOf(t, s).Gen
+	p := prepT(t, ArticleData{FeedID: feed, FetchedAt: 1, Title: "x", Content: img(assetKey(1))})
 	for name, arts := range map[string][]NewArticle{
 		"equal to LastID":   {{ID: 1, Prep: p}},
 		"below LastID":      {{ID: 0, Prep: p}},
@@ -406,8 +414,11 @@ func TestInsertArticlesRefusesBadIDs(t *testing.T) {
 	if len(rows) != 2 {
 		t.Errorf("%d rows after refused inserts, want 2", len(rows))
 	}
-	if st := settingsOf(t, s); st.PackSize != rows[1].Off+rows[1].Len {
-		t.Errorf("a refused insert moved pack_size to %d", st.PackSize)
+	if st := settingsOf(t, s); st.Gen != gen {
+		t.Errorf("a refused insert moved gen %d → %d", gen, st.Gen)
+	}
+	if n := queryInt(t, s, `SELECT count(*) FROM article_assets`); n != 0 {
+		t.Errorf("a refused insert left %d article_assets rows", n)
 	}
 }
 

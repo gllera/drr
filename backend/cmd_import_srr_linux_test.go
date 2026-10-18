@@ -70,12 +70,12 @@ func TestImportSrrCommandImportsTheSmallStore(t *testing.T) {
 			t.Errorf("report lacks %q:\n%s", want, report)
 		}
 	}
-	for _, name := range []string{"drr.db", "packs", "assets"} {
+	for _, name := range []string{"drr.db", "assets"} {
 		if _, err := os.Stat(filepath.Join(dir, name)); err != nil {
 			t.Errorf("published store: %v", err)
 		}
 	}
-	for _, name := range []string{".import", "drr.db-wal", "drr.db-shm"} {
+	for _, name := range []string{".import", "drr.db-wal", "drr.db-shm", "packs"} {
 		if _, err := os.Lstat(filepath.Join(dir, name)); !errors.Is(err, fs.ErrNotExist) {
 			t.Errorf("%s after a successful import: err = %v, want it absent", name, err)
 		}

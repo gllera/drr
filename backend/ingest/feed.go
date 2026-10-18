@@ -266,7 +266,7 @@ func parseDate(r mod.RawFeedItem, hint *string) time.Time {
 		}
 	}
 	// Unix(0,0) sentinel for "no date". time.Time{}.Unix() is -62135596800,
-	// which would leak negative timestamps into pack data and the watermark;
+	// which would leak negative timestamps into article data and the watermark;
 	// time.Now() would non-deterministically reorder undated items.
 	return time.Unix(0, 0).UTC()
 }

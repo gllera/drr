@@ -212,6 +212,7 @@ func TestPlanStepTwoStatements(t *testing.T) {
 		{"expiry whole-window delete", expireAllSQL, []any{1, 7}, wantPlan(`SEARCH articles USING INTEGER PRIMARY KEY \(rowid=\?\)`,
 			`SEARCH articles USING INDEX articles_feed \(feed_id=\?\)`)},
 		{"per-article hit delete", deleteHitsSQL, []any{3}, wantPlan(`SEARCH watch_hits USING PRIMARY KEY \(article_id=\?\)`)},
+		{"per-article asset release", deleteAssetsSQL, []any{3}, wantPlan(`SEARCH article_assets USING PRIMARY KEY \(article_id=\?\)`)},
 		{"mark's article update", markArticlesSQL, []any{1, "[1,2]", 1}, wantPlan(`SEARCH articles USING INTEGER PRIMARY KEY \(rowid=\?\)`)},
 		{"mark's hit update", markHitsSQL, []any{1, "[1,2]", 1}, wantPlan(`SEARCH watch_hits USING PRIMARY KEY \(article_id=\?\)`)},
 		{"save's max(saved)", saveSQL, []any{3}, wantPlan(`SEARCH articles USING INTEGER PRIMARY KEY \(rowid=\?\)`,
@@ -219,9 +220,10 @@ func TestPlanStepTwoStatements(t *testing.T) {
 	})
 }
 
-func TestPlanLocate(t *testing.T) {
+// Body (and Article, and ListArticles' page reads) is one rowid lookup.
+func TestPlanBody(t *testing.T) {
 	runPlanRows(t, planStore(t), []planRow{
-		{"Locate", locateSQL, []any{5}, wantPlan(`SEARCH articles USING INTEGER PRIMARY KEY \(rowid=\?\)`)},
+		{"Body", bodySQL, []any{5}, wantPlan(`SEARCH articles USING INTEGER PRIMARY KEY \(rowid=\?\)`)},
 	})
 }
 

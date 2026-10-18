@@ -10,37 +10,28 @@ import (
 	"strconv"
 )
 
-// The data dir's two file trees beside drr.db (spec §3.1).
-const (
-	packsDir  = "packs"
-	assetsDir = "assets"
-)
+// assetsDir is the data dir's one file tree beside drr.db (spec §3.1; D74,
+// the storage-collapse spec §2.2: article bodies live in drr.db).
+const assetsDir = "assets"
 
 // Options configures Open.
 type Options struct {
 	// Mode is Existing (the zero value) or Migrate (serve
 	// startup, `store migrate`).
 	Mode Mode
-	// RotateSize is the pack rotation threshold; 0 means RotateSize. Tests
-	// shrink it.
-	RotateSize int64
-	// FS is the crash seam; nil means the real filesystem.
-	FS FS
 }
 
-// Store is an open data dir: drr.db, packs/ and assets/.
+// Store is an open data dir: drr.db and assets/.
 type Store struct {
 	db       *sqlDB
 	dir      string
 	instance string
-	fs       FS
-	packs    packWriter
 	matchers matcherCache
 }
 
 // Open opens (creating when missing) the data dir: openDB for drr.db,
 // then settings.instance (read once: a swapped drr.db is fatal at the next
-// write, spec §2.3), then packs/ and assets/ (0750).
+// write, spec §2.3), then assets/ (0750).
 func Open(ctx context.Context, dir string, opt Options) (*Store, error) {
 	db, err := openDB(ctx, dir, opt.Mode)
 	if err != nil {
@@ -51,27 +42,11 @@ func Open(ctx context.Context, dir string, opt Options) (*Store, error) {
 		_ = db.Close()
 		return nil, fmt.Errorf("settings.instance: %w", err)
 	}
-	for _, sub := range []string{packsDir, assetsDir} {
-		if err := os.MkdirAll(filepath.Join(dir, sub), 0o750); err != nil {
-			_ = db.Close()
-			return nil, fmt.Errorf("data dir: %w", err)
-		}
+	if err := os.MkdirAll(filepath.Join(dir, assetsDir), 0o750); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("data dir: %w", err)
 	}
-	fsys := opt.FS
-	if fsys == nil {
-		fsys = osFS{}
-	}
-	rotate := opt.RotateSize
-	if rotate <= 0 {
-		rotate = RotateSize
-	}
-	return &Store{
-		db:       db,
-		dir:      dir,
-		instance: instance,
-		fs:       fsys,
-		packs:    packWriter{fs: fsys, dir: filepath.Join(dir, packsDir), rotate: rotate},
-	}, nil
+	return &Store{db: db, dir: dir, instance: instance}, nil
 }
 
 // Close closes drr.db.
@@ -84,39 +59,19 @@ func (s *Store) Dir() string { return s.dir }
 // route's `i` parameter must equal (spec §4.4).
 func (s *Store) Instance() string { return s.instance }
 
-// ReadMember returns the raw gzip member at (pack, off, n): the bytes
-// /api/article serves unchanged (step 3).
-func (s *Store) ReadMember(pack, off, n int64) ([]byte, error) {
-	return readMember(s.packs.dir, pack, off, n)
-}
-
-// readArticle reads and decodes the member at (pack, off, n): its article and
-// its ISIZE.
-func (s *Store) readArticle(pack, off, n int64) (ArticleData, int64, error) {
-	m, err := s.ReadMember(pack, off, n)
-	if err != nil {
-		return ArticleData{}, 0, err
-	}
-	return decodeMember(m)
-}
-
 // Read runs fn in one read transaction. Mutators on its Tx return an error
 // (and the read pool's query_only refuses anyway).
 func (s *Store) Read(ctx context.Context, fn func(*Tx) error) error {
 	return s.db.Read(ctx, func(tx *sql.Tx) error { return fn(&Tx{s: s, tx: tx}) })
 }
 
-// Write runs fn in one BEGIN IMMEDIATE transaction (sqlDB.Write) and, when
-// fn succeeds, calls the FS gate as the last act before COMMIT: a gate error
-// rolls everything back, exactly like a crash before COMMIT (design §2.1).
-// Counters are bumped eagerly inside fn (Tx.bump), so nothing happens after it.
+// Write runs fn in one BEGIN IMMEDIATE transaction (sqlDB.Write), which
+// commits when fn succeeds. Everything a write changes is inside drr.db, so
+// that COMMIT is the whole crash argument (D74, the storage-collapse spec
+// §2.2). Counters are bumped eagerly inside fn (Tx.bump), so nothing happens
+// after it.
 func (s *Store) Write(ctx context.Context, fn func(*Tx) error) error {
-	return s.db.Write(ctx, func(tx *sql.Tx) error {
-		if err := fn(&Tx{s: s, tx: tx, write: true}); err != nil {
-			return err
-		}
-		return s.fs.Commit()
-	})
+	return s.db.Write(ctx, func(tx *sql.Tx) error { return fn(&Tx{s: s, tx: tx, write: true}) })
 }
 
 // errReadOnly is a mutator called on a read transaction.
@@ -135,10 +90,6 @@ type Tx struct {
 	stamped map[int]bool
 	// zeroed is set when this transaction brought an asset_refs.n to 0.
 	zeroed bool
-	// facts are the members' ISIZE and asset keys collected before this
-	// transaction began (UseExpiryFacts, D6's remedy); dropArticle reads
-	// any member they do not cover.
-	facts map[int64]memberFacts
 }
 
 func (t *Tx) mustWrite() error {
@@ -168,11 +119,10 @@ func (t *Tx) bump(ctx context.Context, key string) (int64, error) {
 
 // Settings is the settings table (spec §3.4).
 type Settings struct {
-	Instance       string
-	Gen, RGen      int64
-	FetchedAt      int64
-	Pack, PackSize int64
-	DedupDays      int // 0 = no row = the built-in default
+	Instance  string
+	Gen, RGen int64
+	FetchedAt int64
+	DedupDays int // 0 = no row = the built-in default
 }
 
 // queryAll runs q and collects every row, scanned by scan, into a slice (nil
@@ -199,7 +149,7 @@ func queryAll[T any](ctx context.Context, tx *sql.Tx, scan func(*sql.Rows, *T) e
 func (t *Tx) Settings(ctx context.Context) (Settings, error) {
 	var st Settings
 	rows, err := t.tx.QueryContext(ctx,
-		`SELECT key, value FROM settings WHERE key IN ('instance','gen','rgen','fetched_at','pack','pack_size','dd')`)
+		`SELECT key, value FROM settings WHERE key IN ('instance','gen','rgen','fetched_at','dd')`)
 	if err != nil {
 		return st, err
 	}
@@ -225,10 +175,6 @@ func (t *Tx) Settings(ctx context.Context) (Settings, error) {
 			st.RGen = n
 		case "fetched_at":
 			st.FetchedAt = n
-		case "pack":
-			st.Pack = n
-		case "pack_size":
-			st.PackSize = n
 		case "dd":
 			st.DedupDays = int(n)
 		}

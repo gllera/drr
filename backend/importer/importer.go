@@ -3,7 +3,7 @@
 // dir. It snapshots the source consistently (snapshot.go), builds the store
 // in <dir>/.import through the engine's import contract (build.go), verifies
 // it (verify.go) and publishes it by renames (dir.go, dir_linux.go). It never
-// opens <dir> through drr's facade, never runs an ingest, pipe or asset
+// opens <dir> through drr's store session, never runs an ingest, pipe or asset
 // command, and imports only the standard library, drr/engine,
 // drr/internal/srrimport, drr/mod and golang.org/x/sys/unix
 // (TestImporterImportAllowlist).
@@ -43,8 +43,7 @@ type Options struct {
 	Batch int
 	// Out receives the text report of a successful import; nil discards it.
 	Out io.Writer
-	// Engine is passed to engine.Open for the new store (tests shrink
-	// RotateSize).
+	// Engine is passed to engine.Open for the new store: its Mode only.
 	Engine engine.Options
 	// Now is the import time (a watch rule's fallback since); nil = time.Now.
 	Now func() time.Time

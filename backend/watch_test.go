@@ -95,7 +95,7 @@ func TestWatchRuleCRUD(t *testing.T) {
 // TestWatchSurvivesAReopen: a rule set through one session reads back from a
 // store reopened cold, across a batch of articles stored in between.
 func TestWatchSurvivesAReopen(t *testing.T) {
-	db, _, _ := setupTestDB(t)
+	db, _ := setupTestDB(t)
 	f := &Feed{Title: "F", URL: "https://f.example/x"}
 	seedFeed(t, db, f)
 	watchSet(t, "cve", "title=/cve/i")

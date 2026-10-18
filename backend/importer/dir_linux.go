@@ -129,13 +129,11 @@ func (w *workdir) publish(closer func() error, hook func(string) error) (warning
 	if err := done(hookIdentity); err != nil {
 		return nil, false, err
 	}
-	for _, m := range []struct{ name, label string }{{packsName, hookPacksMoved}, {assetsName, hookAssetsMoved}} {
-		if err := unix.Renameat2(w.importFD, m.name, w.fd, m.name, unix.RENAME_NOREPLACE); err != nil {
-			return nil, false, sysErr("publish "+m.name, err)
-		}
-		if err := done(m.label); err != nil {
-			return nil, false, err
-		}
+	if err := unix.Renameat2(w.importFD, assetsName, w.fd, assetsName, unix.RENAME_NOREPLACE); err != nil {
+		return nil, false, sysErr("publish "+assetsName, err)
+	}
+	if err := done(hookAssetsMoved); err != nil {
+		return nil, false, err
 	}
 	if err := unix.Fsync(w.fd); err != nil {
 		return nil, false, sysErr("fsync "+w.path, err)

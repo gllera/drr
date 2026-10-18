@@ -167,8 +167,9 @@ sudo systemctl start drr
 ```
 
 Delete `/srv/drr.old` once the new store has run for a while. A first install imports straight into
-`/srv/drr`. Every import gets a new instance id, so open readers reload onto it. Copying the srr
-store's media costs as much disk again as its `assets/` tree.
+`/srv/drr`. The new data dir is `drr.db`, the articles' bodies included, and `assets/`. Every import
+gets a new instance id, so open readers reload onto it. Copying the srr store's media costs as much
+disk again as its `assets/` tree.
 
 drr first ran beside srr on one box, with fewer resources than srr (`CPUWeight=50`,
 `DRR_ASSET_WORKERS=1`, its own cache dir) and with srr's login-session ingest (a Telegram client)
@@ -202,9 +203,9 @@ claude mcp add drr -- ssh drr.example.com sudo -u drr env DRR_CONFIG=/etc/drr/dr
 
 ## 8. Backups
 
-Stop the service (and any CLI or MCP session) and copy the whole data dir: `drr.db`, `packs/` and
-`assets/` belong together. A copy taken while drr writes can pair a database with packs from a
-different moment.
+Stop the service (and any CLI or MCP session) and copy the whole data dir: `drr.db` (the articles'
+bodies included) and `assets/` belong together. A copy taken while drr writes can pair a database
+with an asset tree from a different moment.
 
 ## 9. Toolchain and updates
 
@@ -230,6 +231,34 @@ What lands where, all `root:root` and not writable by the `drr` user:
 Re-run `sudo /opt/drr/bin/drr-update` (sudo's `secure_path` omits `/opt/drr/bin`) to update; a run with nothing new changes nothing. Name components to
 update only those (`sudo /opt/drr/bin/drr-update webify`). The `drr` binary itself is not part of this: it is
 still copied over with `scp` and `install` as in section 2, then the service is restarted.
+
+**After an upgrade that changes the schema**, `drr serve` migrates `drr.db` when it starts, before it
+listens, and every other command refuses the old schema until then. Schema version 2 moves the
+article bodies out of `packs/` into `drr.db`. It is one-way for the binary: the previous binary
+refuses a schema-2 file. So **back up `drr.db` and `packs/` first**.
+
+Budget disk before you start. Measured on a 308 MB `packs/`, the WAL peaked at 403 MB and `drr.db`
+grew by 388 MB, so keep roughly 2.6 times the size of `packs/` free, on top of `packs/` itself.
+
+`drr serve` migrates before it listens, so the port stays closed until the COMMIT, and a reverse-proxy
+health check or a watchdog sees the service down for the whole run. The measured 13 s for 110,000
+articles is a 30-core x86 development box; a 4-core aarch64 host should expect several times that.
+
+The recommended procedure is to stop the service, run the migration in a terminal, where progress
+(a `migrating articles` line every 10,000 articles and one at the end) and errors are visible, and
+then start the service:
+
+```
+sudo -u <user> env DRR_CONFIG=/etc/drr/drr.yaml drr store migrate
+```
+
+If the migration refuses (a member that cannot be read), the store is unchanged, the error names the
+article id, and the previous binary still works. Under `Restart=always` an unattended `drr serve`
+would retry the same failure in a loop, which is why the terminal run is recommended.
+
+The migration leaves next to no free space in `drr.db` (under 1 MB on the store above), so no
+`VACUUM` is needed after it. It only reads `packs/` and logs that it is no longer used; remove it
+once a backup exists.
 
 ## 10. The daily digest
 

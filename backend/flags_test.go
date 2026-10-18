@@ -412,7 +412,7 @@ func TestForceIsFeedRmsOwnFlag(t *testing.T) {
 }
 
 // D14: srr's store-level knobs are gone with its pack engine — the pack size
-// (drr rotates packs at a fixed size), the delta tail's two caps, the batch
+// (drr keeps bodies in drr.db), the delta tail's two caps, the batch
 // cap and the GC grace window. No command carries them, and passing one is a
 // usage error rather than a silently ignored option.
 func TestRetiredStoreKnobsAreGone(t *testing.T) {
@@ -459,8 +459,8 @@ func TestStoreFlagDefaultsToTheDataDir(t *testing.T) {
 			help = f.Help
 		}
 	}
-	if !strings.Contains(help, "drr.db, packs/, assets/") {
-		t.Errorf("-o help = %q, want it to name drr.db, packs/ and assets/", help)
+	if !strings.Contains(help, "drr.db, assets/") {
+		t.Errorf("-o help = %q, want it to name drr.db and assets/", help)
 	}
 }
 

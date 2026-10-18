@@ -1,7 +1,10 @@
 package engine
 
 import (
+	"bytes"
+	"log/slog"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -53,7 +56,7 @@ func TestListArticlesPagesNewestFirst(t *testing.T) {
 	}
 }
 
-// Each page row is its member's full record.
+// Each page row is its body's full record.
 func TestListArticlesReturnsFullRecords(t *testing.T) {
 	s := openT(t, Options{})
 	feed := addFeed(t, s, "https://a.example/f")
@@ -122,13 +125,21 @@ func TestListArticlesOnAnEmptyStore(t *testing.T) {
 	}
 }
 
-// A page row whose member is unreadable is listed from its row.
+// A page row whose body will not decode is listed from its row, with one
+// warning naming the article.
 func TestListArticlesListsAnUnreadableMemberFromItsRow(t *testing.T) {
 	s := openT(t, Options{})
 	feed := addFeed(t, s, "https://a.example/f")
 	r := phase(t, s, 1000, feed, "broken")
-	corruptMember(t, s, r.IDs[0])
+	corruptBody(t, s, r.IDs[0])
+	var logs bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelWarn})))
+	t.Cleanup(func() { slog.SetDefault(prev) })
 	p := list(t, s, ArticleQuery{Limit: 10})
+	if n := strings.Count(logs.String(), "level=WARN"); n != 1 || !strings.Contains(logs.String(), "article=0") {
+		t.Errorf("logged %d warnings, want one naming article 0:\n%s", n, logs.String())
+	}
 	if len(p.Articles) != 1 || p.Articles[0].Title != "broken" || p.Articles[0].FeedID != feed || p.Articles[0].Content != "" {
 		t.Errorf("page = %+v, want the row's title and feed with no content", p.Articles)
 	}

@@ -10,25 +10,22 @@ import (
 	"reflect"
 	"slices"
 	"strings"
-	"sync/atomic"
 	"testing"
-	"time"
 
 	"drr/engine"
 )
 
-// The facade's own tests (step-2 design §1.6): what one store session loads,
-// flushes and refuses.
+// The store session's own tests (D74, the storage-collapse spec §2.5): what a
+// session writes, what it refuses, and what a rolled-back one leaves behind.
 
-// engineOwned are the Feed fields the engine owns: loaded read-only, never
-// flushed, refused by AddFeed.
+// engineOwned are the Feed fields the engine owns: read with the feed, never
+// written by SaveFeed, refused by AddFeed.
 var engineOwned = map[string]bool{
 	"Total": true, "Unread": true, "Saved": true, "ContentBytes": true, "AssetBytes": true, "CreatedAt": true,
 }
 
 // writableFeedFields are the indexes of the Feed fields a session writes:
-// exported, not embedded, not engine-owned. Both reflection tests below walk
-// exactly this set.
+// exported, not embedded, not engine-owned.
 func writableFeedFields() []int {
 	ft := reflect.TypeFor[Feed]()
 	var out []int
@@ -65,10 +62,67 @@ func setDistinct(v reflect.Value, n int) bool {
 	return true
 }
 
-// Every writable Feed field reaches exactly one FeedPatch field, and every
-// FeedPatch field is reached: a field valuesOf or patchOf forgot would never
-// be flushed, and nothing else would notice.
-func TestFacadePatchCoversEveryWritableFeedField(t *testing.T) {
+// A save names exactly the columns its feed changed: a title edit writes the
+// title alone, so a column a peer wrote after the base was read survives, and
+// gen moves once (title is reader-facing). An unchanged save issues no
+// statement at all: it succeeds even for a feed the store does not hold, and
+// gen does not move.
+func TestSaveFeedWritesOnlyTheChangedColumns(t *testing.T) {
+	db, _ := setupTestDB(t)
+	seedFeed(t, db, &Feed{Title: "A", URL: "http://x/a", ETag: "e0"})
+	gen0 := storeGen(t)
+	if err := withDB(true, func(ctx context.Context, db *DB) error {
+		base, err := db.FeedByID(ctx, 0)
+		if err != nil {
+			return err
+		}
+		// The peer: the same column set, written after base was read.
+		peer := base.clone()
+		peer.ETag = "peer"
+		if err := db.SaveFeed(ctx, base, peer); err != nil {
+			return err
+		}
+		cur := base.clone()
+		cur.Title = "B"
+		return db.SaveFeed(ctx, base, cur)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	got := reopenDB(t).Feeds()[0]
+	if got.Title != "B" || got.ETag != "peer" {
+		t.Fatalf("feed = title %q etag %q; want B and the peer's etag kept", got.Title, got.ETag)
+	}
+	if g := storeGen(t); g != gen0+1 {
+		t.Fatalf("gen %d → %d, want one bump for the title edit", gen0, g)
+	}
+
+	if err := withDB(true, func(ctx context.Context, db *DB) error {
+		f, err := db.FeedByID(ctx, 0)
+		if err != nil {
+			return err
+		}
+		if err := db.SaveFeed(ctx, f, f.clone()); err != nil {
+			return fmt.Errorf("unchanged save: %w", err)
+		}
+		ghost := &Feed{id: 99, Title: "G", URL: "http://x/g"}
+		if err := db.SaveFeed(ctx, ghost, ghost.clone()); err != nil {
+			return fmt.Errorf("unchanged save of an unknown feed ran a statement: %w", err)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if g := storeGen(t); g != gen0+1 {
+		t.Fatalf("gen moved to %d on an unchanged save, want %d", g, gen0+1)
+	}
+}
+
+// Every writable Feed field reaches exactly one FeedPatch field, every
+// FeedPatch field is reached, and a save of each field alone — then of all of
+// them at once — is what a fresh session reads back, the other fields
+// untouched: a field valuesOf, patchOf or rowToFeed forgot would never be
+// written or read, and nothing else would notice.
+func TestSaveFeedCoversEveryWritableField(t *testing.T) {
 	ft := reflect.TypeFor[Feed]()
 	hit := map[string]string{}
 	for _, i := range writableFeedFields() {
@@ -104,70 +158,129 @@ func TestFacadePatchCoversEveryWritableFeedField(t *testing.T) {
 			t.Errorf("FeedPatch.%s is reached by no Feed field", pt.Field(j).Name)
 		}
 	}
-}
 
-// Every writable field a session sets is what a fresh handle reads back. The
-// feed is built by reflection over writableFeedFields, each field a distinct
-// value, and compared field by field: a field rowToFeed forgets, or reads from
-// another field's column, fails here even when valuesOf and patchOf have it.
-func TestFacadeEveryWritableFieldRoundTrips(t *testing.T) {
-	db, _, _ := setupTestDB(t)
+	db, _ := setupTestDB(t)
 	seedFeed(t, db, &Feed{Title: "A", URL: "http://x/a"})
+	save := func(edit func(cur reflect.Value)) (before, after *Feed) {
+		t.Helper()
+		if err := withDB(true, func(ctx context.Context, db *DB) error {
+			base, err := db.FeedByID(ctx, 0)
+			if err != nil {
+				return err
+			}
+			before = base.clone()
+			cur := base.clone()
+			edit(reflect.ValueOf(cur).Elem())
+			return db.SaveFeed(ctx, base, cur)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return before, reopenDB(t).Feeds()[0]
+	}
+	for _, i := range writableFeedFields() {
+		name := ft.Field(i).Name
+		var want reflect.Value
+		before, after := save(func(cur reflect.Value) {
+			setDistinct(cur.Field(i), i)
+			want = cur.Field(i)
+		})
+		av, bv := reflect.ValueOf(after).Elem(), reflect.ValueOf(before).Elem()
+		if !reflect.DeepEqual(av.Field(i).Interface(), want.Interface()) {
+			t.Errorf("Feed.%s read back %v, want %v", name, av.Field(i).Interface(), want.Interface())
+		}
+		for _, j := range writableFeedFields() {
+			if j != i && !reflect.DeepEqual(av.Field(j).Interface(), bv.Field(j).Interface()) {
+				t.Errorf("saving Feed.%s alone changed Feed.%s: %v → %v", name, ft.Field(j).Name, bv.Field(j).Interface(), av.Field(j).Interface())
+			}
+		}
+	}
 	var want Feed
 	wv := reflect.ValueOf(&want).Elem()
 	for _, i := range writableFeedFields() {
-		if !setDistinct(wv.Field(i), i) {
-			t.Fatalf("Feed.%s: unhandled kind %s", wv.Type().Field(i).Name, wv.Type().Field(i).Type)
+		setDistinct(wv.Field(i), i+1000)
+	}
+	_, after := save(func(cur reflect.Value) {
+		for _, i := range writableFeedFields() {
+			cur.Field(i).Set(wv.Field(i))
 		}
-	}
-	if err := withDB(true, func(ctx context.Context, db *DB) error {
-		f := db.Feeds()[0]
-		id := f.id
-		*f = want
-		f.id = id
-		return db.Commit(ctx)
-	}); err != nil {
-		t.Fatal(err)
-	}
-	gv := reflect.ValueOf(reopenDB(t).Feeds()[0]).Elem()
+	})
+	av := reflect.ValueOf(after).Elem()
 	for _, i := range writableFeedFields() {
-		if g, w := gv.Field(i).Interface(), wv.Field(i).Interface(); !reflect.DeepEqual(g, w) {
-			t.Errorf("Feed.%s read back %v, want %v", wv.Type().Field(i).Name, g, w)
+		if g, w := av.Field(i).Interface(), wv.Field(i).Interface(); !reflect.DeepEqual(g, w) {
+			t.Errorf("all at once: Feed.%s read back %v, want %v", ft.Field(i).Name, g, w)
 		}
+	}
+}
+
+// A save onto a URL another feed holds is D4's error naming that feed, never
+// the busy class, and the session returning it persists nothing — not even
+// the feed it added first.
+func TestSaveFeedRefusesATakenURL(t *testing.T) {
+	db, _ := setupTestDB(t)
+	seedFeed(t, db, &Feed{Title: "A", URL: "http://x/u1"})
+	seedFeed(t, db, &Feed{Title: "B", URL: "http://x/u2"})
+	err := withDB(true, func(ctx context.Context, db *DB) error {
+		if err := db.AddFeed(ctx, &Feed{Title: "C", URL: "http://x/u3"}); err != nil {
+			return err
+		}
+		base, err := db.FeedByID(ctx, 0)
+		if err != nil {
+			return err
+		}
+		cur := base.clone()
+		cur.URL = "http://x/u2"
+		return db.SaveFeed(ctx, base, cur)
+	})
+	if err == nil || !strings.Contains(err.Error(), "a feed with this URL already exists (id 1)") || errors.Is(err, os.ErrExist) {
+		t.Fatalf("withDB = %v, want D4's error naming id 1", err)
+	}
+	got := reopenDB(t).Feeds()
+	if len(got) != 2 || got[0].URL != "http://x/u1" || got[1].URL != "http://x/u2" {
+		t.Fatalf("feeds = %v; want A and B untouched and no C", got)
 	}
 }
 
 // A fresh store's first feed is id 0, and AddFeed knows the id at once: the
-// row is in the session's transaction before Commit.
-func TestFacadeAddFeedIDIsKnownAtOnce(t *testing.T) {
+// row is in the session's transaction, found by id and by URL.
+func TestAddFeedIDIsKnownAtOnce(t *testing.T) {
 	testGlobals(t, Globals{})
 	if err := withDB(true, func(ctx context.Context, db *DB) error {
 		f := &Feed{Title: "A", URL: "http://x/a"}
-		if err := db.AddFeed(f); err != nil {
+		if err := db.AddFeed(ctx, f); err != nil {
 			return err
 		}
-		if f.id != 0 {
-			t.Errorf("first feed id = %d, want 0", f.id)
+		if f.id != 0 || f.CreatedAt == 0 {
+			t.Errorf("first feed id = %d, created_at %d; want 0 and the insert's time", f.id, f.CreatedAt)
 		}
 		if row, err := db.Tx().Feed(ctx, f.id); err != nil || row.URL != f.URL {
-			t.Errorf("Tx().Feed(%d) before Commit = %+v, %v; want the inserted row", f.id, row, err)
+			t.Errorf("Tx().Feed(%d) = %+v, %v; want the inserted row", f.id, row, err)
 		}
-		return db.Commit(ctx)
+		if got, err := db.FeedByURL(ctx, f.URL); err != nil || got == nil || got.id != f.id {
+			t.Errorf("FeedByURL(%q) = %v, %v; want feed %d", f.URL, got, err, f.id)
+		}
+		if got, err := db.FeedByURL(ctx, "http://x/none"); got != nil || err != nil {
+			t.Errorf("FeedByURL of an unheld URL = %v, %v; want nil, nil", got, err)
+		}
+		return nil
 	}); err != nil {
 		t.Fatal(err)
+	}
+	if n := len(reopenDB(t).Feeds()); n != 1 {
+		t.Fatalf("store holds %d feeds, want 1", n)
 	}
 }
 
 // AddFeed refuses a feed carrying values the engine owns, and inserts nothing.
-func TestFacadeAddFeedRefusesEngineOwnedValues(t *testing.T) {
-	db, _, _ := setupTestDB(t)
+func TestAddFeedRefusesEngineOwnedValues(t *testing.T) {
+	setupTestDB(t)
 	created := &Feed{URL: "http://x/6"}
 	created.CreatedAt = 1
 	for _, f := range []*Feed{
 		{URL: "http://x/1", Total: 1}, {URL: "http://x/2", Unread: 1}, {URL: "http://x/3", Saved: 1},
 		{URL: "http://x/4", ContentBytes: 1}, {URL: "http://x/5", AssetBytes: 1}, created,
 	} {
-		if err := db.AddFeed(f); err == nil || !strings.Contains(err.Error(), "engine-owned") {
+		err := withDB(true, func(ctx context.Context, db *DB) error { return db.AddFeed(ctx, f) })
+		if err == nil || !strings.Contains(err.Error(), "engine-owned") {
 			t.Errorf("AddFeed(%s) = %v, want the engine-owned refusal", f.URL, err)
 		}
 	}
@@ -179,8 +292,8 @@ func TestFacadeAddFeedRefusesEngineOwnedValues(t *testing.T) {
 // AddFeed writes config and fetch state in one INSERT: a seeded ETag,
 // watermark, error, streak, health stamps and boundary GUIDs persist, and
 // created_at is set.
-func TestFacadeAddFeedPersistsSeededFetchState(t *testing.T) {
-	db, _, _ := setupTestDB(t)
+func TestAddFeedPersistsSeededFetchState(t *testing.T) {
+	db, _ := setupTestDB(t)
 	f := &Feed{Title: "A", URL: "http://x/a", ETag: "e", LastModified: "lm", Watermark: 5, FetchError: "x",
 		FailStreak: 2, LastOK: 7, LastNew: 9, BoundaryGUIDs: []uint32{1, 2}}
 	if err := db.AddFeed(f); err != nil {
@@ -195,30 +308,63 @@ func TestFacadeAddFeedPersistsSeededFetchState(t *testing.T) {
 	}
 }
 
-// A write session whose function returns without Commit persists nothing —
-// not even the row AddFeed inserted at once — and is not an error.
-func TestFacadeWriteWithoutCommitPersistsNothing(t *testing.T) {
-	db, _, _ := setupTestDB(t)
+// A write session whose function returns errRollback persists nothing — not
+// the feed edit, the dd default, the recipe, the watch rule, nor the row
+// AddFeed inserted at once — and withDB answers nil. Any other error is
+// returned as is.
+func TestRollbackPersistsNothing(t *testing.T) {
+	db, _ := setupTestDB(t)
 	seedFeed(t, db, &Feed{Title: "A", URL: "http://x/a"})
-	if err := withDB(true, func(_ context.Context, db *DB) error {
-		db.Feeds()[0].Title = "B"
-		db.core.DedupDays = 9
-		db.core.Recipes["r"] = Recipe{Ingest: "cmd"}
-		return db.AddFeed(&Feed{Title: "C", URL: "http://x/c"})
+	gen0 := storeGen(t)
+	if err := withDB(true, func(ctx context.Context, db *DB) error {
+		base, err := db.FeedByID(ctx, 0)
+		if err != nil {
+			return err
+		}
+		cur := base.clone()
+		cur.Title = "B"
+		if err := db.SaveFeed(ctx, base, cur); err != nil {
+			return err
+		}
+		if err := db.SetDedupDays(ctx, 9); err != nil {
+			return err
+		}
+		if err := db.PutRecipe(ctx, "r", Recipe{Ingest: "cmd"}); err != nil {
+			return err
+		}
+		if _, err := db.SetWatchRule(ctx, "w", "title=/x/"); err != nil {
+			return err
+		}
+		if err := db.AddFeed(ctx, &Feed{Title: "C", URL: "http://x/c"}); err != nil {
+			return err
+		}
+		return errRollback
 	}); err != nil {
 		t.Fatalf("withDB = %v, want nil", err)
 	}
 	got := reopenDB(t)
-	if len(got.Feeds()) != 1 || got.Feeds()[0].Title != "A" || got.core.DedupDays != 0 {
-		t.Fatalf("feeds = %v, dd = %d; want only feed A, untouched, and no dd", got.Feeds(), got.core.DedupDays)
+	if feeds := got.Feeds(); len(feeds) != 1 || feeds[0].Title != "A" || got.DedupDays() != 0 {
+		t.Fatalf("feeds = %v, dd = %d; want only feed A, untouched, and no dd", feeds, got.DedupDays())
 	}
-	if _, ok := got.core.Recipes["r"]; ok {
-		t.Fatal("recipe r persisted without Commit")
+	if _, ok := got.Recipes()["r"]; ok {
+		t.Fatal("recipe r persisted from a rolled-back session")
+	}
+	if specs := watchSpecs(t); len(specs) != 0 {
+		t.Fatalf("watch rules = %v, want none", specs)
+	}
+	if g := got.Gen(); g != gen0 {
+		t.Fatalf("gen %d → %d, want it rolled back", gen0, g)
+	}
+
+	boom := errors.New("boom")
+	if err := withDB(true, func(context.Context, *DB) error { return fmt.Errorf("wrapped: %w", boom) }); !errors.Is(err, boom) {
+		t.Fatalf("withDB of a failing session = %v, want it returned", err)
 	}
 }
 
-// The `default` recipe is seeded in memory and written only once edited.
-func TestFacadeDefaultRecipeStaysInMemoryUntilEdited(t *testing.T) {
+// The `default` recipe is seeded in memory and written only once edited: a
+// put of the value the session already answers writes nothing.
+func TestDefaultRecipeStaysInMemoryUntilEdited(t *testing.T) {
 	testGlobals(t, Globals{})
 	stored := func() map[string]Recipe {
 		var r map[string]Recipe
@@ -232,19 +378,23 @@ func TestFacadeDefaultRecipeStaysInMemoryUntilEdited(t *testing.T) {
 		return r
 	}
 	if err := withDB(true, func(ctx context.Context, db *DB) error {
-		if _, ok := db.core.Recipes[defaultRecipeName]; !ok {
-			t.Error("no in-memory default recipe")
+		recipes, err := db.Recipes(ctx)
+		if err != nil {
+			return err
 		}
-		return db.Commit(ctx)
+		r, ok := recipes[defaultRecipeName]
+		if !ok || !slices.Equal(r.Pipe, defaultRootPipe()) {
+			t.Errorf("Recipes()[default] = %+v, %v; want the in-memory default", r, ok)
+		}
+		return db.PutRecipe(ctx, defaultRecipeName, Recipe{Pipe: defaultRootPipe()})
 	}); err != nil {
 		t.Fatal(err)
 	}
 	if r := stored(); len(r) != 0 {
-		t.Fatalf("stored recipes after an unchanged Commit = %v, want none", r)
+		t.Fatalf("stored recipes after an unchanged put = %v, want none", r)
 	}
 	if err := withDB(true, func(ctx context.Context, db *DB) error {
-		db.core.Recipes[defaultRecipeName] = Recipe{Pipe: []string{"#minify"}}
-		return db.Commit(ctx)
+		return db.PutRecipe(ctx, defaultRecipeName, Recipe{Pipe: []string{"#minify"}})
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -253,150 +403,82 @@ func TestFacadeDefaultRecipeStaysInMemoryUntilEdited(t *testing.T) {
 	}
 }
 
+// A session reads the recipes table once: Recipes keeps answering that read
+// while nothing but the engine below the session writes the table, and the
+// session's own PutRecipe and DeleteRecipe drop it, so Recipes follows them.
+// Each answer is the caller's copy: editing it changes no later answer.
+func TestSessionReadsRecipesOnce(t *testing.T) {
+	testGlobals(t, Globals{})
+	want := Recipe{Ingest: "cmd", Pipe: []string{"#minify"}}
+	if err := withDB(true, func(ctx context.Context, db *DB) error {
+		first, err := db.Recipes(ctx)
+		if err != nil {
+			return err
+		}
+		first["edited"] = Recipe{Ingest: "x"}
+		first[defaultRecipeName].Pipe[0] = "#edited"
+		if err := db.Tx().PutRecipe(ctx, "below", Recipe{Ingest: "y"}); err != nil {
+			return err
+		}
+		again, err := db.Recipes(ctx)
+		if err != nil {
+			return err
+		}
+		if len(again) != 1 || !slices.Equal(again[defaultRecipeName].Pipe, defaultRootPipe()) {
+			t.Errorf("second Recipes = %v, want the first read's answer, unedited: the in-memory default alone", again)
+		}
+		if err := db.PutRecipe(ctx, "r", want); err != nil {
+			return err
+		}
+		afterPut, err := db.Recipes(ctx)
+		if err != nil {
+			return err
+		}
+		if r, ok := afterPut["r"]; !ok || !recipeEqual(r, want) {
+			t.Errorf("Recipes after PutRecipe = %v, want r = %+v", afterPut, want)
+		}
+		if _, ok := afterPut["below"]; !ok {
+			t.Errorf("Recipes after PutRecipe = %v, want a fresh read of the table", afterPut)
+		}
+		if err := db.DeleteRecipe(ctx, "r"); err != nil {
+			return err
+		}
+		afterDelete, err := db.Recipes(ctx)
+		if err != nil {
+			return err
+		}
+		if _, ok := afterDelete["r"]; ok {
+			t.Errorf("Recipes after DeleteRecipe = %v, still holds r", afterDelete)
+		}
+		return errRollback
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // RemoveFeed deletes the feed in the session: FeedByID answers
-// fs.ErrNotExist at once and in a fresh handle; an unknown id is
+// fs.ErrNotExist at once and in a fresh session; an unknown id is
 // fs.ErrNotExist.
-func TestFacadeRemoveFeed(t *testing.T) {
-	db, _, _ := setupTestDB(t)
+func TestRemoveFeed(t *testing.T) {
+	db, _ := setupTestDB(t)
 	seedFeed(t, db, &Feed{Title: "A", URL: "http://x/a"})
 	if err := withDB(true, func(ctx context.Context, db *DB) error {
 		if err := db.RemoveFeed(ctx, 0); err != nil {
 			return err
 		}
-		if _, err := db.FeedByID(0); !errors.Is(err, fs.ErrNotExist) {
+		if _, err := db.FeedByID(ctx, 0); !errors.Is(err, fs.ErrNotExist) {
 			t.Errorf("FeedByID(0) after RemoveFeed = %v, want fs.ErrNotExist", err)
 		}
 		if err := db.RemoveFeed(ctx, 99); !errors.Is(err, fs.ErrNotExist) {
 			t.Errorf("RemoveFeed(99) = %v, want fs.ErrNotExist", err)
 		}
-		return db.Commit(ctx)
+		return nil
 	}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := reopenDB(t).FeedByID(0); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("FeedByID(0) after reopen = %v, want fs.ErrNotExist", err)
 	}
-}
-
-// D53: a URL a feed held when the session loaded stays taken for the whole
-// session, even after that feed is removed; a later session may claim it.
-func TestFacadeURLHeldAtLoadStaysTaken(t *testing.T) {
-	db, _, _ := setupTestDB(t)
-	seedFeed(t, db, &Feed{Title: "A", URL: "http://x/a"})
-	if err := withDB(true, func(ctx context.Context, db *DB) error {
-		if err := db.RemoveFeed(ctx, 0); err != nil {
-			return err
-		}
-		err := db.AddFeed(&Feed{Title: "B", URL: "http://x/a"})
-		if err == nil || err.Error() != "a feed with this URL already exists (id 0)" || errors.Is(err, os.ErrExist) {
-			t.Errorf("AddFeed of a URL held at load = %v, want D4's error naming id 0", err)
-		}
-		return db.Commit(ctx)
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if err := withDB(true, func(ctx context.Context, db *DB) error {
-		if err := db.AddFeed(&Feed{Title: "B", URL: "http://x/a"}); err != nil {
-			return err
-		}
-		return db.Commit(ctx)
-	}); err != nil {
-		t.Fatalf("a later session cannot claim the freed URL: %v", err)
-	}
-}
-
-// The flush runs in id order and never reaches the UNIQUE index: a session
-// that moved feed 0 onto the URL feed 1 still holds in the database (bypassing
-// claimURL) gets D4's error from the engine's pre-check, and nothing persists.
-func TestFacadeFlushNeverHitsUnique(t *testing.T) {
-	db, _, _ := setupTestDB(t)
-	seedFeed(t, db, &Feed{Title: "A", URL: "http://x/u1"})
-	seedFeed(t, db, &Feed{Title: "B", URL: "http://x/u2"})
-	err := withDB(true, func(ctx context.Context, db *DB) error {
-		db.Feeds()[0].URL = "http://x/u2"
-		db.Feeds()[1].URL = "http://x/u3"
-		return db.Commit(ctx)
-	})
-	if err == nil || !strings.Contains(err.Error(), "a feed with this URL already exists (id 1)") || errors.Is(err, os.ErrExist) {
-		t.Fatalf("Commit = %v, want D4's error naming id 1", err)
-	}
-	got := reopenDB(t).Feeds()
-	if got[0].URL != "http://x/u1" || got[1].URL != "http://x/u2" {
-		t.Fatalf("URLs = %q, %q; want both untouched", got[0].URL, got[1].URL)
-	}
-}
-
-// A detached handle's Commit names only the fields its test changed: a value
-// another session committed after the handle loaded — a column, a counter —
-// survives.
-func TestFacadeDetachedCommitKeepsAPeersColumns(t *testing.T) {
-	db, _, _ := setupTestDB(t)
-	f := &Feed{Title: "A", URL: "http://x/a"}
-	seedFeed(t, db, f)
-	stale := reopenDB(t)
-	if err := withDB(true, func(ctx context.Context, db *DB) error {
-		db.Feeds()[0].ETag = "peer"
-		db.Feeds()[0].Tag = "peer-tag"
-		return db.Commit(ctx)
-	}); err != nil {
-		t.Fatal(err)
-	}
-	putArticles(t, &Item{Feed: f, Title: "one", Content: "c"})
-	stale.Feeds()[0].Title = "B"
-	if err := stale.Commit(ctx); err != nil {
-		t.Fatal(err)
-	}
-	got := reopenDB(t).Feeds()[0]
-	if got.Title != "B" || got.ETag != "peer" || got.Tag != "peer-tag" || got.Total != 1 {
-		t.Fatalf("feed = title %q etag %q tag %q total %d; want B, peer, peer-tag, 1", got.Title, got.ETag, got.Tag, got.Total)
-	}
-}
-
-// A write session loads inside its BEGIN IMMEDIATE (spec §3.4 rule (c)): a
-// session queued behind another writer sees that writer's committed values.
-func TestFacadeWriteSessionLoadsInsideItsTransaction(t *testing.T) {
-	db, _, _ := setupTestDB(t)
-	seedFeed(t, db, &Feed{Title: "A", URL: "http://x/a"})
-	inA, releaseA := make(chan struct{}), make(chan struct{})
-	errA, errB := make(chan error, 1), make(chan error, 1)
-	go func() {
-		errA <- withDB(true, func(ctx context.Context, db *DB) error {
-			db.Feeds()[0].ETag = "set-by-A"
-			close(inA)
-			<-releaseA
-			return db.Commit(ctx)
-		})
-	}()
-	<-inA
-	var seen string
-	go func() {
-		errB <- withDB(true, func(ctx context.Context, db *DB) error {
-			seen = db.Feeds()[0].ETag
-			return db.Commit(ctx)
-		})
-	}()
-	time.Sleep(100 * time.Millisecond) // B is queued on the write connection
-	close(releaseA)
-	if err := <-errA; err != nil {
-		t.Fatal(err)
-	}
-	if err := <-errB; err != nil {
-		t.Fatal(err)
-	}
-	if seen != "set-by-A" {
-		t.Fatalf("the queued session loaded ETag %q, want A's committed %q", seen, "set-by-A")
-	}
-}
-
-// commitCountFS counts the engine's COMMIT gate: one per write transaction.
-type commitCountFS struct {
-	engine.FS
-	commits atomic.Int64
-}
-
-func (c *commitCountFS) Commit() error {
-	c.commits.Add(1)
-	return c.FS.Commit()
 }
 
 // writeAssetFile writes an asset file under the data dir.
@@ -412,42 +494,72 @@ func writeAssetFile(t *testing.T, dir, key string) string {
 	return p
 }
 
-// D47: a write that zeroed an asset reference is followed by exactly one
-// sweep (its own write transaction), which unlinks the file; a write that
-// zeroed nothing runs none.
-func TestFacadeSweepsOnceAfterAWriteThatZeroedARef(t *testing.T) {
-	db, _, dir := setupTestDB(t)
-	f := &Feed{Title: "A", URL: "http://x/a"}
-	seedFeed(t, db, f)
-	const key = "assets/ab/0123456789abcdef.png"
-	p := writeAssetFile(t, dir, key)
-	putArticles(t, &Item{Feed: f, Title: "pic", Content: `<img src="` + key + `">`})
-
-	cfs := &commitCountFS{FS: engine.OSFS()}
-	closeStore()
-	storeOptions.FS = cfs
-	if err := withDB(true, func(ctx context.Context, db *DB) error {
-		db.Feeds()[0].Title = "B"
-		return db.Commit(ctx)
+// D47: the asset sweep runs once after a committed write that zeroed a
+// reference, and not after one that zeroed nothing nor after a rolled-back
+// one. An unreferenced key left by a write that never swept (here a raw
+// engine write) is the witness: only a sweep unlinks it.
+func TestSweepsOnceAfterAWriteThatZeroedARef(t *testing.T) {
+	db, dir := setupTestDB(t)
+	a := &Feed{Title: "A", URL: "http://x/a"}
+	b := &Feed{Title: "B", URL: "http://x/b"}
+	seedFeed(t, db, a)
+	seedFeed(t, db, b)
+	const keyA, keyB = "assets/ab/0123456789abcdef.png", "assets/cd/0123456789abcdef.png"
+	pa, pb := writeAssetFile(t, dir, keyA), writeAssetFile(t, dir, keyB)
+	putArticles(t, &Item{Feed: a, Title: "a", Content: `<img src="` + keyA + `">`},
+		&Item{Feed: b, Title: "b", Content: `<img src="` + keyB + `">`})
+	s, err := openStore(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Write(ctx, func(tx *engine.Tx) error {
+		_, err := tx.DeleteFeed(ctx, a.id)
+		return err
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if n := cfs.commits.Load(); n != 1 {
-		t.Fatalf("a write that zeroed nothing: %d commits, want 1 (no sweep)", n)
+	stillThere := func(when string) {
+		t.Helper()
+		if _, err := os.Stat(pa); err != nil {
+			t.Fatalf("%s: the unreferenced asset is gone (%v), want no sweep", when, err)
+		}
 	}
-	cfs.commits.Store(0)
+	stillThere("after the raw delete")
+
 	if err := withDB(true, func(ctx context.Context, db *DB) error {
-		if err := db.RemoveFeed(ctx, 0); err != nil {
+		base, err := db.FeedByID(ctx, b.id)
+		if err != nil {
 			return err
 		}
-		return db.Commit(ctx)
+		cur := base.clone()
+		cur.Title = "B2"
+		return db.SaveFeed(ctx, base, cur)
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if n := cfs.commits.Load(); n != 2 {
-		t.Fatalf("a write that zeroed a reference: %d commits, want 2 (the write, then one sweep)", n)
+	stillThere("after a write that zeroed nothing")
+
+	if err := withDB(true, func(ctx context.Context, db *DB) error {
+		if err := db.RemoveFeed(ctx, b.id); err != nil {
+			return err
+		}
+		return errRollback
+	}); err != nil {
+		t.Fatal(err)
 	}
-	if _, err := os.Stat(p); !errors.Is(err, fs.ErrNotExist) {
-		t.Fatalf("asset after the sweep: %v, want it unlinked", err)
+	stillThere("after a rolled-back write that zeroed a reference")
+	if _, err := os.Stat(pb); err != nil {
+		t.Fatalf("a rolled-back delete unlinked its asset: %v", err)
+	}
+
+	if err := withDB(true, func(ctx context.Context, db *DB) error {
+		return db.RemoveFeed(ctx, b.id)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{pa, pb} {
+		if _, err := os.Stat(p); !errors.Is(err, fs.ErrNotExist) {
+			t.Fatalf("asset %s after the sweep: %v, want it unlinked", p, err)
+		}
 	}
 }

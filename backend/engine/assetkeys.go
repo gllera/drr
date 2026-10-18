@@ -15,9 +15,9 @@ import (
 const assetPrefix = "assets/"
 
 // AssetKeyRe is the strict asset key grammar: assets/<2-hex>/<16-hex><ext>,
-// extension optional. Anything else — drr.db, packs/…, traversal attempts —
-// is refused outright. It is the guard on every join of a key onto the data
-// dir (assetPath).
+// extension optional. Anything else — drr.db, a schema-1 pack file left beside
+// it, traversal attempts — is refused outright. It is the guard on every join
+// of a key onto the data dir (assetPath).
 var AssetKeyRe = regexp.MustCompile(`^assets/[0-9a-f]{2}/[0-9a-f]{16}(\.[A-Za-z0-9]+)?$`)
 
 // AssetKeys returns every self-hosted asset key (assets/…) referenced by

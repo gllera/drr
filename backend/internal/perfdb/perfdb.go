@@ -518,8 +518,9 @@ type backuper interface {
 // Clone copies the store in src to dst (created): drr.db through SQLite's
 // online backup API on a dedicated read-only connection (no code copies a
 // SQLite file byte-wise, spec §2.3), so the clone keeps the source's exact
-// page layout, FTS5 segments and tombstones; packs/ and assets/ are copied,
-// never linked (an expiry sweep unlinks assets).
+// page layout, FTS5 segments and tombstones, the article bodies included
+// (D74, the storage-collapse spec §2.2); assets/ is copied, never linked (an
+// expiry sweep unlinks assets).
 func Clone(ctx context.Context, src, dst string) error {
 	if err := os.MkdirAll(dst, 0o750); err != nil {
 		return err
@@ -557,12 +558,7 @@ func Clone(ctx context.Context, src, dst string) error {
 	}); err != nil {
 		return fmt.Errorf("backup %s: %w", src, err)
 	}
-	for _, sub := range []string{"packs", "assets"} {
-		if err := copyTree(filepath.Join(src, sub), filepath.Join(dst, sub)); err != nil {
-			return err
-		}
-	}
-	return nil
+	return copyTree(filepath.Join(src, "assets"), filepath.Join(dst, "assets"))
 }
 
 func copyTree(src, dst string) error {
@@ -591,7 +587,7 @@ func copyTree(src, dst string) error {
 type Stats struct {
 	SQLiteVersion      string
 	Articles, Feeds    int64
-	DBBytes, PackBytes int64
+	DBBytes, BodyBytes int64
 	FTSSegments        int64
 	Unread             int64
 }
@@ -611,22 +607,13 @@ func ReadStats(ctx context.Context, dir string) (Stats, error) {
 		`SELECT count(DISTINCT segid) FROM articles_fts_idx`:                         &s.FTSSegments,
 		`SELECT coalesce(sum(unread), 0) FROM feeds`:                                 &s.Unread,
 		`SELECT page_count * page_size FROM pragma_page_count(), pragma_page_size()`: &s.DBBytes,
+		`SELECT coalesce(sum(length(body)), 0) FROM articles`:                        &s.BodyBytes,
 	} {
 		if err := db.QueryRowContext(ctx, q).Scan(dst); err != nil {
 			return s, fmt.Errorf("%s: %w", q, err)
 		}
 	}
-	err = filepath.WalkDir(filepath.Join(dir, "packs"), func(_ string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
-			return err
-		}
-		fi, err := d.Info()
-		if err == nil {
-			s.PackBytes += fi.Size()
-		}
-		return err
-	})
-	return s, err
+	return s, nil
 }
 
 // MatchCount is how many titles match an FTS5 expression (the probe's µs per

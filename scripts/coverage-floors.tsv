@@ -3,7 +3,7 @@
 #
 #   <area>   a label, printed in the report
 #   <regex>  a POSIX ERE matched against the profile's import path
-#            (`drr/engine/packs.go`, `drr/engine/sqldb.go`) — the line:col span
+#            (`drr/engine/append.go`, `drr/engine/sqldb.go`) — the line:col span
 #            is stripped before matching, so patterns are plain path regexes
 #   <floor>  the minimum statement coverage percentage for that area
 #
@@ -34,7 +34,7 @@
 # tests lands, truncate the new measurement and commit it.
 #
 # The areas are the risk surface, not the package list: `engine` is drr's
-# writer (a regression there corrupts packs, ids or counters that `store check`
+# writer (a regression there corrupts bodies, ids or counters that `store check`
 # can only report); its connection layer (sqldb.go, schema.go: open, pragmas,
 # migrations; a regression there migrates, WAL-switches or overwrites a file it
 # should refuse) and the asset tree (assetstore.go) the fetch path's uploads
@@ -47,7 +47,9 @@
 # and its trailing comment is the lowest of those three measurements (for
 # `ingest`, its low mode; see THE MARGIN). srr's `db` and `seen` areas went with
 # its pack engine and its seen-sidecar codec. A row re-derived later carries its
-# own note.
+# own note. `engine` and `total` were re-derived (three runs, 2026-10-18) after
+# the storage collapse (D74), which moved the bodies into the row and deleted
+# the pack writer, its crash seam and the expiry facts.
 #
 # `importer` is `drr import srr` (backend/importer): the directory protocol,
 # the snapshot, the build and the verification. A regression there publishes
@@ -62,8 +64,8 @@
 #
 # area      pattern                  floor    measured
 
-total       .                         87.0  # 88.2  every package but internal/srrimport (re-derived at step 4b.6, 2026-10-06)
-engine      ^drr/engine/              81.0  # 82.5  the SQLite+packs writer
+total       .                         88.0  # 89.2  every package but internal/srrimport (re-derived after D74, 2026-10-18)
+engine      ^drr/engine/              83.0  # 84.5  the storage layer: drr.db, bodies, assets (re-derived after D74, 2026-10-18)
 mod         ^drr/mod/                 94.0  # 95.4  the content pipeline
 ingest      ^drr/ingest/              92.0  # 93.5  the feed parser + external protocol
 importer    ^drr/importer/            87.0  # 88.8  drr import srr (lowest of 3 runs, 2026-10-06, step 4b.6)

@@ -193,7 +193,7 @@ func TestReaderRouteStatuses(t *testing.T) {
 // The cells the table cannot hold: an empty store's 404s, a deleted id 0's
 // 410, the search deadline's 503 and busy's 409 on every mark route.
 func TestReaderRouteStatusesSpecialStores(t *testing.T) {
-	db, _, _ := setupTestDB(t)
+	db, _ := setupTestDB(t)
 	h := newMux()
 	for _, id := range []string{"0", "1", "9007199254740991"} {
 		if rec := readerReq(t, h, "GET", "/api/article/"+id, ""); rec.Code != http.StatusNotFound {
@@ -542,26 +542,8 @@ func TestAPIResponsesMatchTheirDTOs(t *testing.T) {
 	check(get("/api/list?lane=saved&i={i}"), reflect.TypeFor[setLaneWire](), 200)
 
 	news, _, _ := seedReaderFixture(t)
-	if err := withDB(true, func(ctx context.Context, db *DB) error {
-		f, err := db.FeedByID(news.id)
-		if err == nil {
-			f.FetchError, f.FailStreak = "timeout", 3
-			err = db.Commit(ctx)
-		}
-		return err
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if err := withDB(true, func(ctx context.Context, db *DB) error {
-		f, err := db.FeedByID(news.id)
-		if err == nil {
-			f.FetchError, f.FailStreak = "", 0
-			err = db.Commit(ctx)
-		}
-		return err
-	}); err != nil {
-		t.Fatal(err)
-	}
+	editFeed(t, news.id, func(f *Feed) { f.FetchError, f.FailStreak = "timeout", 3 })
+	editFeed(t, news.id, func(f *Feed) { f.FetchError, f.FailStreak = "", 0 })
 	state := check(get("/api/state"), reflect.TypeFor[stateWire](), 200)
 	if fd := state["feeds"].(map[string]any)[fmt.Sprint(news.id)].(map[string]any); fd["ferr"] != "" || fd["fail_streak"] != 0.0 {
 		t.Errorf("a recovered feed: ferr %v, fail_streak %v; want both present at their zero values", fd["ferr"], fd["fail_streak"])
@@ -589,7 +571,7 @@ func TestAPIResponsesMatchTheirDTOs(t *testing.T) {
 // carries no rule spec, recipe, pipe, ingest, secret scope, dedup setting or
 // fetch validator, under any key or as any value.
 func TestStateCarriesNoConfig(t *testing.T) {
-	db, _, _ := setupTestDB(t)
+	db, _ := setupTestDB(t)
 	mustOK := func(rec *httptest.ResponseRecorder) {
 		t.Helper()
 		if rec.Code != http.StatusOK {

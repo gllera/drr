@@ -44,14 +44,14 @@ func FuzzParseFeed(f *testing.F) {
 				t.Fatal("ParseFeed streamed a nil item")
 			}
 			n++
-			// Every item is about to be persisted, so the invariants the pack
+			// Every item is about to be persisted, so the invariants the article
 			// writer assumes must already hold here. A title carrying a NUL
 			// would ride into the stored article and out to every reader.
 			if strings.ContainsRune(i.Title, 0) || strings.ContainsRune(i.Link, 0) {
 				t.Fatalf("item %d carries a NUL in its title/link", n)
 			}
 			// A dateless item is legal (nil); a dated one must carry a real
-			// instant — the pack writer stamps Published straight from it.
+			// instant — the article writer stamps Published straight from it.
 			if i.Published != nil && i.Published.IsZero() {
 				t.Fatalf("item %d carries a zero-valued published time", n)
 			}

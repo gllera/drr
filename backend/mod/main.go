@@ -226,12 +226,12 @@ type RawItem struct {
 	Raw       any        `json:"raw"`
 	// Drop, when true, signals that this item should be silently discarded by
 	// the pipeline. Set by #filter or by an external mod that emits
-	// {"drop":true}. Dropped items are never written to the packs but their
+	// {"drop":true}. Dropped items are never written to the store but their
 	// GUID is retained in the feed's dedup boundary so they are not
 	// re-evaluated on subsequent fetches. Drop is NOT a pipeline error.
 	Drop bool `json:"drop,omitempty"`
 	// Lang is the article's ISO 639-1 language code, persisted in the
-	// article's pack member as engine.ArticleData's "g" (empty = unknown,
+	// article's member as engine.ArticleData's "g" (empty = unknown,
 	// field omitted).
 	// Stamped by the caller's PRE-pipeline detection (DetectLangNode in
 	// processItem) unless the ingest strategy declared one, so every pipeline

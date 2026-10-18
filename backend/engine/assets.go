@@ -5,7 +5,9 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
+	"os"
 )
 
 // SweepAssets is spec §3.3 step 5, in its own write transaction: every
@@ -30,7 +32,7 @@ func (s *Store) SweepAssets(ctx context.Context) (removed int, err error) {
 				slog.Warn("asset_refs row is not an asset key; kept, nothing unlinked", "key", key)
 				continue
 			}
-			if err := s.fs.Remove(p); err != nil {
+			if err := os.Remove(p); err != nil && !errors.Is(err, fs.ErrNotExist) {
 				failed = append(failed, fmt.Errorf("unlink %s: %w", key, err))
 				continue
 			}

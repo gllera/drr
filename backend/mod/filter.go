@@ -10,7 +10,7 @@ import (
 // #filter — content-based item dropping.
 //
 // A pipeline step that deliberately DROPs items that match (or fail to match)
-// user-configurable predicates. Dropped items are never written to the packs,
+// user-configurable predicates. Dropped items are never written to the store,
 // but their GUID is retained in the feed's dedup boundary so they are not
 // re-evaluated on subsequent fetches. A dropped item is NOT a pipeline error;
 // processItem returns nil and sets i.Drop=true.

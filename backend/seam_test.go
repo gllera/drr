@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"math"
@@ -33,36 +34,107 @@ func resetStoreForTest(t *testing.T) {
 	})
 }
 
-// openDetached returns a detached seeding handle on globals.Store (design
-// §1.6): it loads in one read transaction and keeps the load-time copies;
-// its AddFeed, RemoveFeed and Commit each run their own write transaction.
-func openDetached(t *testing.T) *DB {
-	t.Helper()
-	s, err := openStore(ctx)
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
-	db := &DB{store: s, detached: true}
-	if err := s.Read(ctx, func(tx *engine.Tx) error {
-		db.tx = tx
-		defer func() { db.tx = nil }()
-		return db.load(ctx)
-	}); err != nil {
-		t.Fatalf("load store: %v", err)
-	}
-	return db
+// testDB is a test's seeding and inspection handle on globals.Store: a
+// snapshot of the feeds, recipes and settings read in one withDB read
+// session, which its own AddFeed and RemoveFeed (each one withDB write
+// session, committed at once) keep current. It never writes an edit of a
+// feed it holds: a test that edits one does so through a session (editFeed),
+// and production code that takes a *DB runs inside withDB/withDBCtx.
+type testDB struct {
+	t       *testing.T
+	feeds   map[int]*Feed
+	recipes map[string]Recipe
+	set     engine.Settings
 }
 
 // openDB returns a seeding handle on globals.Store.
-func openDB(t *testing.T) *DB {
+func openDB(t *testing.T) *testDB {
 	t.Helper()
-	return openDetached(t)
+	d := &testDB{t: t}
+	if err := withDB(false, func(ctx context.Context, db *DB) error {
+		var err error
+		if d.feeds, err = db.Feeds(ctx); err != nil {
+			return err
+		}
+		if d.recipes, err = db.Recipes(ctx); err != nil {
+			return err
+		}
+		d.set, err = db.Settings(ctx)
+		return err
+	}); err != nil {
+		t.Fatalf("read store: %v", err)
+	}
+	return d
 }
 
 // reopenDB is a fresh handle that sees everything committed so far.
-func reopenDB(t *testing.T) *DB {
+func reopenDB(t *testing.T) *testDB {
 	t.Helper()
-	return openDetached(t)
+	return openDB(t)
+}
+
+// Feeds is the snapshot's feeds, keyed by id.
+func (d *testDB) Feeds() map[int]*Feed { return d.feeds }
+
+// FeedByID is the snapshot's feed id, or an error wrapping fs.ErrNotExist.
+func (d *testDB) FeedByID(id int) (*Feed, error) {
+	if f := d.feeds[id]; f != nil {
+		return f, nil
+	}
+	return nil, fmt.Errorf("feed id %d not found: %w", id, fs.ErrNotExist)
+}
+
+// Recipes is the snapshot's recipes, the in-memory `default` included.
+func (d *testDB) Recipes() map[string]Recipe { return d.recipes }
+
+// DedupDays is the snapshot's stored dd default (0: unset).
+func (d *testDB) DedupDays() int { return d.set.DedupDays }
+
+// Gen and FetchedAt are the snapshot's settings.gen and fetched_at.
+func (d *testDB) Gen() int64       { return d.set.Gen }
+func (d *testDB) FetchedAt() int64 { return d.set.FetchedAt }
+
+// AddFeed inserts f in a write session of its own (f's id and CreatedAt are
+// set) and adds it to the snapshot.
+func (d *testDB) AddFeed(f *Feed) error {
+	if err := withDB(true, func(ctx context.Context, db *DB) error { return db.AddFeed(ctx, f) }); err != nil {
+		return err
+	}
+	d.feeds[f.id] = f
+	return nil
+}
+
+// RemoveFeed deletes feed id in a write session of its own (and its asset
+// sweep) and drops it from the snapshot.
+func (d *testDB) RemoveFeed(ctx context.Context, id int) error {
+	if err := withDBCtx(ctx, true, func(ctx context.Context, db *DB) error { return db.RemoveFeed(ctx, id) }); err != nil {
+		return err
+	}
+	delete(d.feeds, id)
+	return nil
+}
+
+// editIn applies edit to feed id inside db's write session and saves the
+// fields it changed (DB.SaveFeed).
+func editIn(ctx context.Context, db *DB, id int, edit func(f *Feed)) error {
+	base, err := db.FeedByID(ctx, id)
+	if err != nil {
+		return err
+	}
+	cur := base.clone()
+	edit(cur)
+	return db.SaveFeed(ctx, base, cur)
+}
+
+// editFeed is editIn in a write session of its own: a test's stand-in for an
+// operator edit or a concurrent writer.
+func editFeed(t *testing.T, id int, edit func(f *Feed)) {
+	t.Helper()
+	if err := withDB(true, func(ctx context.Context, db *DB) error {
+		return editIn(ctx, db, id, edit)
+	}); err != nil {
+		t.Errorf("edit feed %d: %v", id, err)
+	}
 }
 
 // putArticles commits items as one fetch batch stamped now.
@@ -81,7 +153,7 @@ func putArticlesAt(t *testing.T, stamp int64, items ...*Item) {
 		gz := gzip.NewWriter(io.Discard)
 		preps := make([]*engine.Prepared, len(items))
 		for i, it := range items {
-			live, err := db.FeedByID(it.Feed.id)
+			live, err := db.FeedByID(ctx, it.Feed.id)
 			if err != nil {
 				return err
 			}
@@ -91,10 +163,8 @@ func putArticlesAt(t *testing.T, stamp int64, items ...*Item) {
 				return err
 			}
 		}
-		if _, err := db.Tx().Append(ctx, stamp, preps, nil); err != nil {
-			return err
-		}
-		return db.Commit(ctx)
+		_, err := db.Tx().Append(ctx, stamp, preps, nil)
+		return err
 	})
 	if err != nil {
 		t.Fatalf("putArticles: %v", err)
@@ -125,11 +195,12 @@ func storedArticles(t *testing.T) []engine.ArticleData {
 func articleTotal(t *testing.T) int {
 	t.Helper()
 	var n int
-	if err := withDB(false, func(_ context.Context, db *DB) error {
-		for _, ch := range db.Feeds() {
+	if err := withDB(false, func(ctx context.Context, db *DB) error {
+		feeds, err := db.Feeds(ctx)
+		for _, ch := range feeds {
 			n += ch.Total
 		}
-		return nil
+		return err
 	}); err != nil {
 		t.Fatalf("articleTotal: %v", err)
 	}
@@ -140,8 +211,8 @@ func articleTotal(t *testing.T) int {
 func feedTotal(t *testing.T, id int) int {
 	t.Helper()
 	var n int
-	if err := withDB(false, func(_ context.Context, db *DB) error {
-		ch, err := db.FeedByID(id)
+	if err := withDB(false, func(ctx context.Context, db *DB) error {
+		ch, err := db.FeedByID(ctx, id)
 		if err != nil {
 			return err
 		}

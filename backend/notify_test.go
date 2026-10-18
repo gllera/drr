@@ -181,7 +181,7 @@ func (h notifyTap) WithGroup(string) slog.Handler      { return h }
 func TestNotifyAlertsFollowCommitOrder(t *testing.T) {
 	saved := globals
 	t.Cleanup(func() { globals = saved })
-	db, _, dir := setupTestDB(t)
+	db, dir := setupTestDB(t)
 	allowLoopback(t)
 	alerts, gate := filepath.Join(dir, "notify.log"), filepath.Join(dir, "gate")
 	// Every alert is recorded as "<feed id> <event>"; feed 0's fail alert —

@@ -154,7 +154,7 @@ func TestBuildSmallStore(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if stats.Articles != int64(small.Articles) || stats.FTSSegments < 2 || stats.PackBytes == 0 || stats.DBBytes == 0 {
+	if stats.Articles != int64(small.Articles) || stats.FTSSegments < 2 || stats.BodyBytes == 0 || stats.DBBytes == 0 {
 		t.Errorf("stats = %+v", stats)
 	}
 	if n, err := MatchCount(ctx, dir, `"con"*`); err != nil || n < int64(small.Articles/10) {

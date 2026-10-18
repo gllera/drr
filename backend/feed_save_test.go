@@ -18,7 +18,7 @@ const d4Msg = "a feed with this URL already exists (id 0)"
 // d4Store seeds feed 0 (url u0) and feed 1 (url u1) and stubs discovery.
 func d4Store(t *testing.T) (u0, u1 string) {
 	t.Helper()
-	db, _, _ := setupTestDB(t)
+	db, _ := setupTestDB(t)
 	stubPassthroughResolve()
 	u0, u1 = "https://a.example.com/feed", "https://b.example.com/feed"
 	seedFeed(t, db, &Feed{Title: "A", URL: u0})
@@ -109,9 +109,9 @@ func TestFeedURLUniqueOnEveryWritePath(t *testing.T) {
 	})
 }
 
-// D53: within one write, a URL another feed holds is taken even when that feed
-// gives it up in the same batch, so an apply that swaps two feeds' URLs is
-// refused as a whole (do it in two steps).
+// D4: within one write, a URL another feed still holds is taken, so an apply
+// that swaps two feeds' URLs is refused as a whole at its first entry (do it
+// in two steps).
 func TestFeedApplyRefusesURLSwap(t *testing.T) {
 	u0, u1 := d4Store(t)
 	err := applyFromString(t, `[{"id":0,"title":"A","url":"`+u1+`"},{"id":1,"title":"B","url":"`+u0+`"}]`)
@@ -160,10 +160,7 @@ func TestSaveFeedDeletedBetweenPhasesIs404(t *testing.T) {
 	setupFeedsTestDB(t)
 	betweenSavePhases = func() {
 		if err := withDB(true, func(ctx context.Context, db *DB) error {
-			if err := db.RemoveFeed(ctx, 0); err != nil {
-				return err
-			}
-			return db.Commit(ctx)
+			return db.RemoveFeed(ctx, 0)
 		}); err != nil {
 			t.Errorf("delete between phases: %v", err)
 		}
@@ -184,12 +181,13 @@ func TestSaveFeedDeletedBetweenPhasesIs404(t *testing.T) {
 func repointFeed0(t *testing.T, url, etag string) {
 	t.Helper()
 	if err := withDB(true, func(ctx context.Context, db *DB) error {
-		ch, err := db.FeedByID(0)
+		base, err := db.FeedByID(ctx, 0)
 		if err != nil {
 			return err
 		}
+		ch := base.clone()
 		ch.URL, ch.ETag = url, etag
-		return db.Commit(ctx)
+		return db.SaveFeed(ctx, base, ch)
 	}); err != nil {
 		t.Errorf("repoint between phases: %v", err)
 	}

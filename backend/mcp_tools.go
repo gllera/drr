@@ -118,7 +118,10 @@ func mcpListArticles(ctx context.Context, _ *mcp.CallToolRequest, in listArticle
 		if e != nil {
 			return e
 		}
-		feeds := db.Feeds()
+		feeds, e := db.Feeds(ctx)
+		if e != nil {
+			return e
+		}
 		for _, a := range res.Articles {
 			m := mcpArticle{
 				ChronIdx:  a.Idx,
@@ -161,9 +164,10 @@ type overviewOut struct {
 // GET /api/overview serves — in a read-only, unlocked DB scope.
 func mcpOverview(ctx context.Context, _ *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, overviewOut, error) {
 	var out overviewOut
-	err := withDBCtx(ctx, false, func(_ context.Context, db *DB) error {
-		out.Store = buildOverview(db)
-		return nil
+	err := withDBCtx(ctx, false, func(ctx context.Context, db *DB) error {
+		var e error
+		out.Store, e = buildOverview(ctx, db)
+		return e
 	})
 	if err != nil {
 		return nil, overviewOut{}, mcpToolErr(err)
@@ -282,7 +286,7 @@ type addFeedIn struct {
 // mcpAddFeed creates one feed through the shared two-phase upsert below, which
 // mirrors handleFeedSave (serve_feeds.go) exactly.
 func mcpAddFeed(ctx context.Context, _ *mcp.CallToolRequest, in addFeedIn) (*mcp.CallToolResult, feedOut, error) {
-	return mcpSaveFeedView(ctx, true, func(*DB) (*feedView, error) {
+	return mcpSaveFeedView(ctx, true, func(context.Context, *DB) (*feedView, error) {
 		// Nil ID ⇒ create.
 		return &feedView{
 			Title:      in.Title,
@@ -342,9 +346,9 @@ func (in updateFeedIn) titleErr() error {
 // updateFeedBuild is saveFeedTwoPhase's build step for a partial update, shared
 // by drr_update_feed and `drr feed upd`: it loads the feed's current view and
 // overlays only the fields in actually supplies (see overlayUpdateFeed).
-func updateFeedBuild(in updateFeedIn) func(db *DB) (*feedView, error) {
-	return func(db *DB) (*feedView, error) {
-		ch, err := db.FeedByID(in.ID)
+func updateFeedBuild(in updateFeedIn) func(ctx context.Context, db *DB) (*feedView, error) {
+	return func(ctx context.Context, db *DB) (*feedView, error) {
+		ch, err := db.FeedByID(ctx, in.ID)
 		if err != nil {
 			return nil, err
 		}
@@ -391,7 +395,7 @@ func setIfPresent[T any](dst, src *T) {
 // mcpSaveFeedView adapts saveFeedTwoPhase (serve_feeds.go — resolve networked
 // and unlocked, then save locked) to the tool result shape both feed-writing
 // tools share. A nil view ID ⇒ create, non-nil ⇒ update.
-func mcpSaveFeedView(ctx context.Context, requireTitle bool, build func(db *DB) (*feedView, error)) (*mcp.CallToolResult, feedOut, error) {
+func mcpSaveFeedView(ctx context.Context, requireTitle bool, build func(ctx context.Context, db *DB) (*feedView, error)) (*mcp.CallToolResult, feedOut, error) {
 	saved, err := saveFeedTwoPhase(ctx, requireTitle, build)
 	if err != nil {
 		return nil, feedOut{}, mcpToolErr(err)

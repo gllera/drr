@@ -1,11 +1,11 @@
 # drr backend
 
 The `drr` binary: it fetches RSS/Atom/RDF feeds through a configurable processing pipeline into a
-local data dir (SQLite plus append-only packs of per-article gzip members), and serves the reader,
-its read API, the admin page and the self-hosted media from that same dir. One process, `drr
-serve`, is the whole runtime; the other commands open the same database directly. The design is
-[`docs/DRR-DESIGN.md`](../docs/DRR-DESIGN.md); deploying it behind a reverse proxy is
-[`docs/SELF-HOSTING.md`](../docs/SELF-HOSTING.md).
+local data dir (one SQLite database, each article's body a gzip member in its row, and the
+self-hosted media beside it), and serves the reader, its read API, the admin page and the media
+from that same dir. One process, `drr serve`, is the whole runtime; the other commands open the
+same database directly. The design is [`docs/DRR-DESIGN.md`](../docs/DRR-DESIGN.md); deploying it
+behind a reverse proxy is [`docs/SELF-HOSTING.md`](../docs/SELF-HOSTING.md).
 
 ## Build
 
@@ -24,17 +24,18 @@ instead of the reader.
 `-o/--store` (default `/srv/drr`, env `DRR_STORE`) names a local directory:
 
 ```
-drr.db, drr.db-wal, drr.db-shm   SQLite in WAL mode: feeds, recipes, watch rules, article rows, read state
-packs/<n>.gz                      article bodies, one gzip member per article, append-only
+drr.db, drr.db-wal, drr.db-shm   SQLite in WAL mode: feeds, recipes, watch rules, articles with their bodies, read state
 assets/<2hex>/<16hex><ext>        self-hosted media, content-addressed
 ```
 
 Opening a data dir creates it, with a fresh `drr.db`, when it is missing; `drr store check` never
 creates one, and `drr import srr` needs an existing directory that holds no store. A `drr.db` from
 an older drr is migrated by `drr serve` at startup or by `drr store migrate`; every other command
-refuses it until then. SQLite's write lock is the only
-writer exclusion: `drr serve`, a CLI command and `drr mcp` can share one data dir, and a write that
-cannot get the lock in time fails with "store busy" (exit 3, HTTP 409).
+refuses it until then. A data dir from before schema version 2 also holds `packs/`, which that
+migration reads once into `drr.db` and never touches again: remove it once a backup of the migrated
+store exists. SQLite's write lock is the only writer exclusion: `drr serve`, a CLI command and
+`drr mcp` can share one data dir, and a write that cannot get the lock in time fails with "store
+busy" (exit 3, HTTP 409).
 
 ## Usage
 
@@ -54,7 +55,7 @@ drr <command> [flags]
 | `store export` / `import` | The whole configuration as JSON (feeds, recipes, watch rules, the dedup default) |
 | `store dedup` | Print or set the store-wide dedup horizon |
 | `store migrate` | Create or migrate `drr.db` to this binary's schema |
-| `store check` | Check `drr.db`, every article against its member, every counter and asset reference; `--repair` rewrites what a recount can fix |
+| `store check` | Check `drr.db`'s integrity, the title index, every counter and asset reference; `--repair` rewrites what a recount can fix |
 | `import srr` | One-shot import of an srr store into a new data dir (Linux) |
 | `asset heal` | Overwrite one `assets/` object in place |
 | `preview` | Run a URL through the pipeline and show the result in a browser |
@@ -508,13 +509,14 @@ it decodes back and compares (0: all). Spec §6 is the full contract.
 
 ## Store maintenance
 
-- `drr store check` reads `drr.db`'s integrity, every article against its pack member, the
-  title index, every counter, every asset reference count, `ab` and the watch hits' read flags, in
-  one read transaction, and exits 4 on an inconsistency. Bytes past the current pack's end are
-  reported as crash residue, a warning: the next append trims them. `--repair` rewrites, in one write
-  transaction, every counter, every existing asset reference count and the title index, then
-  sweeps unreferenced assets and checks again; it refuses, writing nothing, when the integrity check
-  fails or a live member cannot be read.
+- `drr store check` reads `drr.db`'s integrity, every article body's gzip framing against its
+  recorded uncompressed length, the title index, every counter, every asset reference count against
+  the articles that reference the key, `ab` and the watch hits, in one read transaction of SQL only
+  (no body is inflated), and exits 4 on an inconsistency. `--repair` rewrites, in one write
+  transaction, every counter, the watch hits' read flags, every existing asset reference count and
+  the title index, and deletes orphan watch hits and orphan article asset rows; then it sweeps
+  unreferenced assets and checks again. It refuses, writing nothing, when the integrity check fails
+  or a body is damaged.
 - `drr asset heal <key> <file>` overwrites one `assets/` object in place (the one write that reuses
   an asset key) and books its new size; `--create` allows a key that does not exist,
   `-n/--dry-run` reports the old and new size and the type `/assets/` serves it as. Readers that

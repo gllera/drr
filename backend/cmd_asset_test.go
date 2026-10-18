@@ -52,7 +52,7 @@ func TestHealAssetMissingKeyRefused(t *testing.T) {
 }
 
 // Only well-formed assets/ keys are heal-able — anything else risks
-// clobbering packs or drr.db.
+// clobbering drr.db or a schema-1 pack left beside it.
 func TestHealAssetRejectsNonAssetKey(t *testing.T) {
 	be := tempStore(t)
 	for _, key := range []string{"drr.db", "packs/0.gz", "assets/../drr.db", "assets/zz/nothex.mp4"} {
@@ -146,7 +146,7 @@ func TestAssetHealDryRunCreate(t *testing.T) {
 // and charged its size to the feed (D3).
 func healedStore(t *testing.T, key, body string) {
 	t.Helper()
-	db, _, dir := setupTestDB(t)
+	db, dir := setupTestDB(t)
 	f := &Feed{Title: "Media", URL: "https://m.example/feed"}
 	seedFeed(t, db, f)
 	p := filepath.Join(dir, filepath.FromSlash(key))
@@ -162,10 +162,8 @@ func healedStore(t *testing.T, key, body string) {
 		if err != nil {
 			return err
 		}
-		if _, err := db.Tx().Append(ctx, 1_700_000_000, []*engine.Prepared{prep}, map[string]int64{key: int64(len(body))}); err != nil {
-			return err
-		}
-		return db.Commit(ctx)
+		_, err = db.Tx().Append(ctx, 1_700_000_000, []*engine.Prepared{prep}, map[string]int64{key: int64(len(body))})
+		return err
 	})
 	if err != nil {
 		t.Fatalf("seed the article: %v", err)
@@ -207,7 +205,7 @@ func TestAssetHealBooksTheNewSizeToTheOwner(t *testing.T) {
 // A key no article references has no asset_refs row: the heal (here a
 // --create) writes the file, says it booked nothing, and moves nothing.
 func TestAssetHealOfAnUnreferencedKeyBooksNothing(t *testing.T) {
-	_, _, dir := setupTestDB(t)
+	_, dir := setupTestDB(t)
 	const key = "assets/cd/fedcba9876543210.webp"
 	gen := storeGen(t)
 	logs := captureLogs(t)
@@ -315,7 +313,7 @@ func TestAssetHealHasNoContentTypeFlag(t *testing.T) {
 
 // heal never creates a store: a mistyped -o fails naming the dir and leaves
 // nothing behind, with or without --create or --dry-run (openStore would have
-// built drr.db, packs/ and assets/).
+// built drr.db and assets/).
 func TestAssetHealRefusesMissingStore(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "typo")
 	testGlobals(t, Globals{Store: dir})

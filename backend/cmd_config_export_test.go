@@ -65,10 +65,10 @@ func TestConfigExportImportRoundTrip(t *testing.T) {
 	}
 	db := reopenDB(t)
 
-	if db.core.DedupDays != 45 {
-		t.Errorf("store dedup default = %d, want 45", db.core.DedupDays)
+	if db.DedupDays() != 45 {
+		t.Errorf("store dedup default = %d, want 45", db.DedupDays())
 	}
-	if r := db.core.Recipes["read"]; len(r.Pipe) != 2 || r.Pipe[0] != "#readability" ||
+	if r := db.Recipes()["read"]; len(r.Pipe) != 2 || r.Pipe[0] != "#readability" ||
 		!slices.Equal(r.Secrets, []string{"telegram"}) {
 		t.Errorf("recipe read = %+v, want the exported pipe and secret grant", r)
 	}

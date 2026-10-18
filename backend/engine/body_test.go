@@ -5,59 +5,74 @@ import (
 	"compress/gzip"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"testing"
 )
 
-func locate(t *testing.T, s *Store, id int64) (Place, Located) {
+func body(t *testing.T, s *Store, id int64) ([]byte, Located) {
 	t.Helper()
 	var (
-		p Place
+		b []byte
 		l Located
 	)
-	mustRead(t, s, func(tx *Tx) (err error) { p, l, err = tx.Locate(ctx, id); return err })
-	return p, l
+	mustRead(t, s, func(tx *Tx) (err error) { b, l, err = tx.Body(ctx, id); return err })
+	return b, l
 }
 
-// Spec §3.5: a row is Found at its member's place; a missing id at or below
-// last_id is Gone (410), above it Missing (404); an empty store has no Gone id.
-func TestLocateBoundaries(t *testing.T) {
+// Spec §3.5 and D74, the storage-collapse spec §2.2: a row is Found with its
+// body, the exact bytes Prepare produced; a missing id at or below last_id is
+// Gone (410), above it Missing (404), and so is a negative id; an empty store
+// has no Gone id.
+func TestBodyFoundGoneMissing(t *testing.T) {
 	s := openT(t, Options{})
-	for _, id := range []int64{0, 1, MaxCursorID} {
-		if _, l := locate(t, s, id); l != Missing {
-			t.Errorf("empty store: Locate(%d) = %d, want Missing", id, l)
+	for _, id := range []int64{0, 1, -1, MaxCursorID} {
+		if b, l := body(t, s, id); l != Missing || b != nil {
+			t.Errorf("empty store: Body(%d) = %d bytes, %d; want Missing", id, len(b), l)
 		}
 	}
 	feed := addFeed(t, s, "https://a.example/f")
-	r := phase(t, s, 1000, feed, "zero", "one", "two") // ids 0, 1, 2
-	rows := articleRows(t, s)
+	titles := []string{"zero", "one", "two"}
+	r := phase(t, s, 1000, feed, titles...) // ids 0, 1, 2
 	for i, id := range r.IDs {
-		p, l := locate(t, s, id)
-		want := Place{Pack: rows[i].Pack, Off: rows[i].Off, Len: rows[i].Len}
-		if l != Found || p != want {
-			t.Errorf("Locate(%d) = %+v, %d; want %+v, Found", id, p, l, want)
+		want := prepT(t, ArticleData{FeedID: feed, FetchedAt: 1000, Title: titles[i], Content: "<p>" + titles[i] + "</p>"})
+		if b, l := body(t, s, id); l != Found || !bytes.Equal(b, want.Member) {
+			t.Errorf("Body(%d) = %d bytes, %d; want Found with Prepare's %d-byte member", id, len(b), l, len(want.Member))
 		}
 	}
 	exec(t, s, `DELETE FROM articles WHERE id IN (0, 2)`) // last_id stays 2
 	for id, want := range map[int64]Located{0: Gone, 1: Found, 2: Gone, 3: Missing, MaxCursorID: Missing, -1: Missing} {
-		if _, l := locate(t, s, id); l != want {
-			t.Errorf("after deleting 0 and 2: Locate(%d) = %d, want %d", id, l, want)
+		if b, l := body(t, s, id); l != want || (l != Found && b != nil) {
+			t.Errorf("after deleting 0 and 2: Body(%d) = %d bytes, %d; want %d", id, len(b), l, want)
 		}
 	}
 }
 
-// Locate's place reads back the exact member ReadMember serves.
-func TestLocateNamesTheMember(t *testing.T) {
+// The body is the member /api/article serves: it inflates to the record's
+// JSON, byte for byte.
+func TestBodyIsTheMember(t *testing.T) {
 	s := openT(t, Options{})
 	feed := addFeed(t, s, "https://a.example/f")
 	r := phase(t, s, 1000, feed, "a", "b")
-	p, _ := locate(t, s, r.IDs[1])
-	m, err := s.ReadMember(p.Pack, p.Off, p.Len)
-	if err != nil {
-		t.Fatal(err)
-	}
-	raw, err := MemberJSON(m)
+	b, _ := body(t, s, r.IDs[1])
+	raw, err := MemberJSON(b)
 	if err != nil || string(raw) != `{"f":0,"a":1000,"t":"b","c":"<p>b</p>"}` {
 		t.Errorf("MemberJSON = %s, %v", raw, err)
+	}
+}
+
+// A body that will not inflate is Article's error, naming the id; Body still
+// returns its bytes (the route decides what to serve).
+func TestArticleOfACorruptBodyIsAnError(t *testing.T) {
+	s := openT(t, Options{})
+	feed := addFeed(t, s, "https://a.example/f")
+	r := phase(t, s, 1000, feed, "broken")
+	corruptBody(t, s, r.IDs[0])
+	err := s.Read(ctx, func(tx *Tx) error { _, _, err := tx.Article(ctx, r.IDs[0]); return err })
+	if err == nil || !strings.HasPrefix(err.Error(), "article 0: ") {
+		t.Errorf("Article of a corrupt body = %v, want an error naming article 0", err)
+	}
+	if b, l := body(t, s, r.IDs[0]); l != Found || len(b) == 0 {
+		t.Errorf("Body of a corrupt body = %d bytes, %d; want Found", len(b), l)
 	}
 }
 
@@ -130,5 +145,21 @@ func TestAssetPath(t *testing.T) {
 		if p, err := AssetPath(dir, bad); err == nil {
 			t.Errorf("AssetPath(%q) = %q, want an error", bad, p)
 		}
+	}
+}
+
+func TestAssetPathRefusesNonKeys(t *testing.T) {
+	dir := t.TempDir()
+	for _, key := range []string{
+		"drr.db", "drr.db-wal", "packs/0.gz", "../x", "/etc/passwd",
+		"assets/zz/0123456789abcdef.webp", "assets/../drr.db", "assets/aa/0123456789abcdef/../../../drr.db", "",
+	} {
+		if p, err := assetPath(dir, key); err == nil {
+			t.Errorf("assetPath(%q) = %q, want a refusal", key, p)
+		}
+	}
+	p, err := assetPath(dir, "assets/aa/0123456789abcdef.webp")
+	if err != nil || p != filepath.Join(dir, "assets", "aa", "0123456789abcdef.webp") {
+		t.Errorf("assetPath(valid key) = %q, %v", p, err)
 	}
 }
