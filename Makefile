@@ -1,4 +1,4 @@
-.PHONY: verify verify-fe verify-be typecheck-fe check-coverage-test fuzz-be lint-fe format-check-fe format-fe test-fe build-fe smoke-fe embed-fe dev-fe vet-be lint-be format-check-be format-be build-be test-be test-race-be test-browser test-e2e generate generate-check release release-bins clean design-fixture design design-shots
+.PHONY: drr-update-test verify verify-fe verify-be typecheck-fe check-coverage-test fuzz-be lint-fe format-check-fe format-fe test-fe build-fe smoke-fe embed-fe dev-fe vet-be lint-be format-check-be format-be build-be test-be test-race-be test-browser test-e2e generate generate-check release release-bins clean design-fixture design design-shots
 
 SHELL := /bin/bash -e
 
@@ -20,7 +20,7 @@ verify-fe: typecheck-fe lint-fe format-check-fe test-fe build-fe smoke-fe
 # test + contract freshness + the cross-compile of every release platform
 # (release-bins: spec §8, a platform break fails the gate rather than the
 # deploy).
-verify-be: vet-be format-check-be lint-be build-be test-be generate-check check-coverage-test check-docs release-bins
+verify-be: vet-be format-check-be lint-be build-be test-be generate-check check-coverage-test drr-update-test check-docs release-bins
 
 # frontend/src/js/format.gen.ts is generated from the backend's Go
 # data-contract declarations (drr gen-ts). generate rewrites it;
@@ -278,6 +278,11 @@ perf: | dist
 # area's gate just as silently by skipping a row it could not split.)
 check-coverage-test:
 	scripts/check-coverage.test.sh
+
+# drr-update-test: scripts/drr-update's own test, on a throwaway bare repo and
+# prefix, no network. Pure bash + git + uv, a few seconds.
+drr-update-test:
+	@bash scripts/drr-update.test.sh
 
 .PHONY: check-docs
 

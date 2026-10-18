@@ -50,6 +50,7 @@ User=drr
 Group=drr
 Environment=DRR_CONFIG=/etc/drr/drr.yaml
 Environment=DRR_CACHE_DIR=/var/cache/drr
+Environment=PATH=/opt/drr/bin:/usr/bin:/bin
 ExecStart=/opt/drr/bin/drr -o /srv/drr serve --interval 30m
 Restart=always
 CacheDirectory=drr
@@ -207,3 +208,58 @@ claude mcp add drr -- ssh drr.example.com sudo -u drr env DRR_CONFIG=/etc/drr/dr
 Stop the service (and any CLI or MCP session) and copy the whole data dir: `drr.db`, `packs/` and
 `assets/` belong together. A copy taken while drr writes can pair a database with packs from a
 different moment.
+
+## 9. Toolchain and updates
+
+drr's pipeline shells out to `webify` (media conversion), `uv` and the Python ingest scripts of the
+public `srr-toolbox` repository. `scripts/drr-update` installs and refreshes all three under
+`/opt/drr`, which is why the unit in section 2 puts `/opt/drr/bin` first on `PATH`.
+
+```bash
+sudo install -o root -g root -m 0755 scripts/drr-update /opt/drr/bin/drr-update
+sudo /opt/drr/bin/drr-update   # uv, webify, toolbox, in that order
+```
+
+What lands where, all `root:root` and not writable by the `drr` user:
+
+- `/opt/drr/bin/webify` and `/opt/drr/bin/uv`: the latest GitHub releases of `gllera/webify` and
+  `astral-sh/uv`, each sanity-checked with `--version` and installed atomically.
+- `/opt/drr/toolbox`: a clone of `gllera/srr-toolbox` with its `.venv` built by `uv sync --locked`
+  on the system Python.
+- `/opt/drr/bin/<script>`: one absolute symlink per executable in the toolbox's `bin/`. A script
+  the toolbox drops loses its link on the next run; a name that is a real file there (the `drr`
+  binary) is never replaced, and links that point elsewhere are left alone.
+
+Re-run `sudo /opt/drr/bin/drr-update` (sudo's `secure_path` omits `/opt/drr/bin`) to update; a run with nothing new changes nothing. Name components to
+update only those (`sudo /opt/drr/bin/drr-update webify`). The `drr` binary itself is not part of this: it is
+still copied over with `scp` and `install` as in section 2, then the service is restarted.
+
+## 10. The daily digest
+
+`drr-digest-gen`, from the toolbox, has `claude -p` write an editorial digest of the last day's
+articles and publishes it as an RSS feed that drr can subscribe to like any other. It needs the
+`claude` CLI logged in, so run it as a user that has that, not as `drr`. It reads the articles
+through the drr CLI and writes the feed to a directory; `--drr-cmd` names the command it runs for
+that and `--out-dir` the directory.
+
+The `drr` user owns the data dir, so the digest user runs the CLI through `sudo`. A sudoers rule of
+this shape (`/etc/sudoers.d/drr-digest`) allows the two read commands the generator needs and
+nothing else (no admin or write subcommand):
+
+```
+digest ALL=(drr) NOPASSWD: NOLOG_OUTPUT: /opt/drr/bin/drr -o /srv/drr feed ls, /opt/drr/bin/drr -o /srv/drr art *
+```
+
+`NOLOG_OUTPUT` keeps article text out of the sudo log. Then pass the command to the generator
+(`feed ls` and `art` need no `DRR_CONFIG`, so no `env` wrapper, which sudo would match instead of `drr`):
+
+```bash
+drr-digest-gen --drr-cmd "sudo -n -u drr /opt/drr/bin/drr -o /srv/drr" --out-dir /srv/digest
+```
+
+Serve `--out-dir` from the proxy as a public static directory (a `file_server` site in Caddy, for
+instance `https://digest.example.com/`; the feed is not secret) and subscribe drr to the feed URL.
+
+Run it daily with the usual systemd trio, as the digest user's units: `drr-digest.service` (a
+oneshot running the command above), `drr-digest.timer` (`OnCalendar=*-*-* 07:00`,
+`Persistent=true`) and `drr-digest-failed.service` (`OnFailure=` of the first, to alert you).

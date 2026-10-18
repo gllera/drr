@@ -1,0 +1,148 @@
+#!/usr/bin/env bash
+# drr-update — install and refresh the toolchain drr's pipeline runs.
+#
+# Usage:
+#   sudo drr-update [toolbox|webify|uv ...]
+#
+# Updates each named component, in the order given (no arguments = all three,
+# uv, webify, toolbox: uv first, the toolbox sync needs it). Installs root:root under /opt/drr, never writable by
+# the service user:
+#
+#   /opt/drr/bin      webify, uv, and a symlink per executable of the toolbox's
+#                     bin/ (the ONE dir the unit puts on PATH)
+#   /opt/drr/toolbox  the srr-toolbox clone + its .venv (built on the system
+#                     python, never a uv-managed one that would live in /root)
+#
+#   toolbox -> clone-if-missing, else fast-forward, gllera/srr-toolbox; uv sync
+#              --locked; mirror its bin/ as absolute symlinks in /opt/drr/bin.
+#              Links for scripts the toolbox dropped are pruned; a name that
+#              is a real file in /opt/drr/bin (the drr binary) is never
+#              replaced, and links that point elsewhere are never touched.
+#   webify  -> latest gllera/webify release -> /opt/drr/bin/webify
+#   uv      -> latest astral-sh/uv release  -> /opt/drr/bin/uv
+#
+# This does NOT install the drr binary itself (docs/SELF-HOSTING.md, section 2).
+#
+# Environment (all optional):
+#   DRR_PREFIX        install root (default /opt/drr); when set, the root check
+#                     is skipped (tests run unprivileged)
+#   DRR_TOOLBOX_REPO  toolbox git URL (default https://github.com/gllera/srr-toolbox.git)
+#   DRR_UV            the uv that runs `sync` (default $DRR_PREFIX/bin/uv)
+#
+# Releases come from public repos via curl (the /releases/latest redirect gives
+# the tag: no API, no auth). Idempotent: a second run changes nothing.
+set -euo pipefail
+
+die() { echo "drr-update: $*" >&2; exit 1; }
+need() { command -v "$1" >/dev/null || die "$1 not on PATH (needed for $2)"; }
+
+case "${1:-}" in
+   -h|--help|help) exec awk 'NR==1{next} /^#/{sub(/^# ?/,""); print; next} {exit}' "$0" ;;
+esac
+
+if [ -z "${DRR_PREFIX:-}" ]; then
+   [ "$(id -u)" -eq 0 ] || die "installs into /opt/drr: run it with sudo"
+fi
+PREFIX=${DRR_PREFIX:-/opt/drr}
+BIN=$PREFIX/bin
+TOOLBOX=$PREFIX/toolbox
+REPO=${DRR_TOOLBOX_REPO:-https://github.com/gllera/srr-toolbox.git}
+UV=${DRR_UV:-$BIN/uv}
+umask 022
+# The venv links its interpreter: a uv-managed python would land in /root,
+# which the service user cannot reach, so only ever build on the system one.
+export UV_PYTHON_PREFERENCE=only-system
+
+latest_tag() {  # latest_tag <owner/repo>: the tag off the /releases/latest redirect
+   local url
+   url=$(curl -fsSLI -o /dev/null -w '%{url_effective}' "https://github.com/$1/releases/latest") \
+      || die "cannot resolve latest release of $1"
+   echo "${url##*/}"
+}
+
+install_bin() {  # install_bin <src> <dest>: atomic replace (.new + mv); swaps out a symlink dest
+   mkdir -p "$(dirname "$2")"
+   cp -f "$1" "$2.new"
+   chmod +x "$2.new"
+   mv -f "$2.new" "$2"
+}
+
+link_bin() {  # link_bin <dir> <label>: mirror <dir>'s executables into $BIN, prune dangling
+   local dir="$1" label="$2" f dest
+   mkdir -p "$BIN"
+   for f in "$dir"/*; do
+      [ -f "$f" ] && [ -x "$f" ] || continue
+      dest="$BIN/$(basename "$f")"
+      if [ -e "$dest" ] && [ ! -L "$dest" ]; then
+         echo "    $label: NOT linking $(basename "$f"): $dest exists and is not a symlink" >&2
+         continue
+      fi
+      [ "$(readlink "$dest" 2>/dev/null)" = "$f" ] || ln -sfT "$f" "$dest"   # untouched when already right
+   done
+   find "$BIN" -maxdepth 1 -xtype l -lname "$dir/*" -delete
+   echo "==> $label: mirrored $dir into $BIN ($(find "$BIN" -maxdepth 1 -lname "$dir/*" | wc -l) commands)"
+}
+
+targets=("$@")
+[ ${#targets[@]} -eq 0 ] && targets=(uv webify toolbox)   # uv first: the toolbox sync needs it
+for t in "${targets[@]}"; do
+   case "$t" in toolbox|webify|uv) ;; *) die "unknown component '$t' (use: toolbox | webify | uv)" ;; esac
+done
+have_uv() { [ -x "$UV" ] || command -v "$UV" >/dev/null; }
+uv_ahead=
+for t in "${targets[@]}"; do
+   case "$t" in
+      uv) uv_ahead=1 ;;
+   esac
+   case "$t" in
+      toolbox) need git "the toolbox clone"
+               [ -n "$uv_ahead" ] || have_uv || die "no uv at $UV: run 'drr-update uv' first" ;;
+      webify|uv) need curl "release downloads"; need tar "release downloads" ;;
+   esac
+done
+case "$(uname -m)" in
+   x86_64)  arch=amd64; uv_triple=x86_64-unknown-linux-gnu ;;
+   aarch64) arch=arm64; uv_triple=aarch64-unknown-linux-gnu ;;
+   *)       die "unsupported arch '$(uname -m)' (releases ship amd64|arm64 only)" ;;
+esac
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+
+for t in "${targets[@]}"; do
+   case "$t" in
+   toolbox)
+      if [ ! -d "$TOOLBOX/.git" ]; then
+         echo "==> toolbox: cloning $REPO into $TOOLBOX"
+         mkdir -p "$PREFIX"
+         git clone -q "$REPO" "$TOOLBOX"
+      else
+         echo "==> toolbox: fast-forwarding $TOOLBOX"
+         git -C "$TOOLBOX" pull -q --ff-only
+      fi
+      have_uv || die "no uv at $UV"
+      echo "==> toolbox: syncing python deps from uv.lock"
+      ( cd "$TOOLBOX" && "$UV" sync --locked )
+      # uv creates .venv files group/world-writable; the service user must not write here.
+      chmod -R go-w "$TOOLBOX"
+      link_bin "$TOOLBOX/bin" toolbox
+      ;;
+   webify)
+      tag=$(latest_tag gllera/webify)
+      echo "==> webify: downloading webify-linux-$arch.tar.gz from gllera/webify $tag"
+      curl -fsSL "https://github.com/gllera/webify/releases/download/$tag/webify-linux-$arch.tar.gz" -o "$tmp/webify.tar.gz"
+      tar -C "$tmp" -xzf "$tmp/webify.tar.gz" webify
+      "$tmp/webify" --version >/dev/null 2>&1 || die "downloaded webify fails '--version': not installing"
+      install_bin "$tmp/webify" "$BIN/webify"
+      echo "==> webify: installed $BIN/webify ($("$BIN/webify" --version 2>/dev/null | head -1))"
+      ;;
+   uv)
+      tag=$(latest_tag astral-sh/uv)
+      echo "==> uv: downloading uv-$uv_triple.tar.gz from astral-sh/uv $tag"
+      curl -fsSL "https://github.com/astral-sh/uv/releases/download/$tag/uv-$uv_triple.tar.gz" -o "$tmp/uv.tar.gz"
+      tar -C "$tmp" -xzf "$tmp/uv.tar.gz" --strip-components=1 "uv-$uv_triple/uv"
+      "$tmp/uv" --version >/dev/null 2>&1 || die "downloaded uv fails '--version': not installing"
+      install_bin "$tmp/uv" "$BIN/uv"
+      echo "==> uv: installed $BIN/uv ($("$BIN/uv" --version))"
+      ;;
+   esac
+done
