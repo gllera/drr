@@ -65,7 +65,7 @@ pending (D65), `make perf`'s search rows warn instead of failing.
   fixed type table, and the reader's rule for article URLs that resolve to its own origin.
   Authentication is the reverse proxy's ([`docs/SELF-HOSTING.md`](docs/SELF-HOSTING.md)).
 - **The importer** (`drr import srr`, spec §6) builds a drr data dir from an srr store, read-only on
-  the source, so drr can run beside srr.
+  the source, so drr could run beside srr.
 
 ## Conventions
 
