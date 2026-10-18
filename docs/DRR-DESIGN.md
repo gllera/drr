@@ -607,7 +607,10 @@ f.rowid DESC LIMIT 20000) ORDER BY r, id DESC LIMIT 501` (applied outside the bo
 loses most of its hits). Measured in C SQLite on x86: 13.4 ms bounded, against 77.0 ms for `"con"*`
 with exact ranking (151.8 ms for the now-disallowed `"de"*`); results are identical whenever 20,000
 or fewer titles match. Adopting it is an operator decision at that point; the truncation note would
-then read "Showing the 500 best matches among the newest 20,000 — refine to narrow".
+then read "Showing the 500 best matches among the newest 20,000 — refine to narrow". Decided on
+2026-10-18 (D77): exact ranking stays in production, where the store is a tenth of the perf store's
+and every search sits well inside the budget; the perf gate's search rows stay informational, and
+the window is revisited once the production store passes about 500,000 articles.
 
 ### 4.4 Consistency, instance, live updates, versioning, errors
 

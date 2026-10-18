@@ -66,7 +66,7 @@ type perfGate uint8
 
 const (
 	gateBudget  perfGate = iota // a spec §8 budget or a D61 ceiling: FAIL over the limit
-	gateSearch                  // a search row under the production ranking: WARN over it (D65 pending)
+	gateSearch                  // a search row under the production ranking: WARN over it (D65: exact ranking stays; informational)
 	gateCorrect                 // a correctness row: FAIL when its check failed
 	gateInfo                    // reported only
 )
@@ -89,9 +89,9 @@ func perfVerdict(g perfGate, p95, limit time.Duration, checkFailed, enforce bool
 	case g == gateCorrect:
 		return "PASS", false
 	case g == gateSearch && over:
-		return "WARN (over budget; D65 pending: reported, not gated)", false
+		return "WARN (over budget; D65: exact ranking stays, reported, not gated)", false
 	case g == gateSearch:
-		return "PASS (D65 pending: not gated)", false
+		return "PASS (D65: not gated)", false
 	case !enforce && over:
 		return "info (over the limit; DRR_PERF_STORE gates nothing)", false
 	case !enforce:
@@ -356,7 +356,7 @@ func TestPerf(t *testing.T) {
 	}
 	env("go %s, GOMAXPROCS %d, cpus %v; %s", runtime.Version(), runtime.GOMAXPROCS(0), cpus, cpuModel())
 	env("cores of the pinned cpus (lscpu -e): %s", pinnedCores(cpus))
-	env("production search ranking: SearchRankWindow = %d (D65 pending: search rows WARN, never FAIL)", engine.SearchRankWindow)
+	env("production search ranking: SearchRankWindow = %d (D65: exact ranking stays; search rows WARN, never FAIL)", engine.SearchRankWindow)
 	env("sequential searches are search's best case: modernc serializes FTS5 ranking across connections (see the concurrent row)")
 	var dists []perfDist
 	if store := os.Getenv("DRR_PERF_STORE"); store != "" {
@@ -581,7 +581,7 @@ func perfReads(c *perfClient, dist string, sh perfdb.Shapes, enforce bool) ([]pe
 }
 
 // perfSearches is the search group: the production ranking's four shapes
-// (WARN, D65 pending), the other ranking and two more scopes (info), two
+// (WARN, D65: informational), the other ranking and two more scopes (info), two
 // concurrent searches (info), the interrupt (correctness) and D67's search
 // right after a cancelled one (info).
 func perfSearches(t *testing.T, c *perfClient, dist, dir string, sh perfdb.Shapes, enforce bool) ([]perfRow, error) {
@@ -877,8 +877,8 @@ func TestPerfVerdicts(t *testing.T) {
 		{gateBudget, 30 * ms, 30 * ms, false, true, "PASS", false},
 		{gateBudget, 31 * ms, 30 * ms, false, true, "FAIL", true},
 		{gateBudget, 31 * ms, 30 * ms, false, false, "info (over the limit; DRR_PERF_STORE gates nothing)", false},
-		{gateSearch, 151 * ms, 150 * ms, false, true, "WARN (over budget; D65 pending: reported, not gated)", false},
-		{gateSearch, 149 * ms, 150 * ms, false, true, "PASS (D65 pending: not gated)", false},
+		{gateSearch, 151 * ms, 150 * ms, false, true, "WARN (over budget; D65: exact ranking stays, reported, not gated)", false},
+		{gateSearch, 149 * ms, 150 * ms, false, true, "PASS (D65: not gated)", false},
 		{gateCorrect, 60 * ms, 50 * ms, true, true, "FAIL", true},
 		{gateCorrect, 60 * ms, 50 * ms, false, true, "PASS", false},
 		{gateCorrect, 0, 0, true, false, "info (check failed; DRR_PERF_STORE gates nothing)", false},
