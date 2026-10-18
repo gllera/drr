@@ -20,8 +20,8 @@ on the server, and every read goes through one API behind your reverse proxy's l
    page of cards, one article, and the marks (read, unread, ★ Saved). The reader is a small
    single-page app embedded in the binary; it keeps a light offline copy of what you have viewed.
 
-drr is a fork of srr, which served the same reader from static files; it runs beside srr and can
-import an srr store (`drr import srr`).
+drr is a fork of srr, which served the same reader from static files; it ran beside srr until srr
+was retired, and can still import an srr store (`drr import srr`).
 
 ## Quick start
 

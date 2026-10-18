@@ -749,6 +749,10 @@ clear. It runs as `drr` with the `caddy` group (§7). `drr import srr` is Linux-
 
 ## 7. Running beside srr (operator-run)
 
+**2026-10-18:** the beside-srr period ended — srr was retired and drr runs alone, and the two
+Telegram guards below were lifted (`drr.yaml` now carries the `telegram` scope, nothing excludes
+those feeds, and drr is the session's only client); what follows records the deployment as it ran.
+
 Every step on dmz or bastion is an operator action; it is prepared, then executed only with the
 operator's go-ahead.
 

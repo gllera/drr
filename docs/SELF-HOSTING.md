@@ -170,12 +170,9 @@ Delete `/srv/drr.old` once the new store has run for a while. A first install im
 `/srv/drr`. Every import gets a new instance id, so open readers reload onto it. Copying the srr
 store's media costs as much disk again as its `assets/` tree.
 
-**Beside srr on one box**: give drr fewer resources than srr (`CPUWeight=50` in the unit,
-`DRR_ASSET_WORKERS=1`) and its own cache dir. An ingest command that keeps a login session (a
-Telegram client, say) must not run in both: omit its secret scope from `drr.yaml` (its feeds then
-get no credentials on any path) and exclude its feeds from drr's fetches
-(`DRR_FETCH_EXCLUDE_FEED` / `DRR_FETCH_EXCLUDE_TAG`, which bind the loop, the admin page's fetch
-and MCP alike).
+drr first ran beside srr on one box, with fewer resources than srr (`CPUWeight=50`,
+`DRR_ASSET_WORKERS=1`, its own cache dir) and with srr's login-session ingest (a Telegram client)
+kept out of drr, through an omitted secret scope and `DRR_FETCH_EXCLUDE_TAG`, until srr was retired.
 
 ## 6. CLI and MCP on the server
 
