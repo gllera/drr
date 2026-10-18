@@ -27,7 +27,6 @@ import (
 
 	"drr/engine"
 	"drr/internal/perfdb"
-	"drr/sqlstore"
 )
 
 // make perf (spec §8, step-3 design §7, D61): the read API's performance
@@ -278,7 +277,7 @@ func (c *perfClient) getJSON(path string, v any) error {
 // segment counts as SQLite varints. It reads through a dedicated read-only
 // connection, as perfdb does.
 func ftsStructure(dir string) (levels, segments uint64, err error) {
-	db, err := sql.Open("sqlite", "file:"+filepath.Join(dir, sqlstore.FileName)+"?mode=ro")
+	db, err := sql.Open("sqlite", "file:"+filepath.Join(dir, engine.FileName)+"?mode=ro")
 	if err != nil {
 		return 0, 0, err
 	}
@@ -767,7 +766,7 @@ func perfWrites(c *perfClient, st *engine.Store, dir, dist string, sh perfdb.Sha
 	rows = append(rows, newPerfRow("mark", dist, fmt.Sprintf("lane-mark undo (%d ids, %d KB)", len(lane.Changed), len(undo)>>10), []time.Duration{d}, perfUndoCeiling, gateBudget, 0, false, enforce))
 	// The expiry phase: the largest feed's exp set so its oldest 5,000 live
 	// rows fall due, then one Write{Expire} at the engine's budget, timed.
-	ro, err := sql.Open("sqlite", "file:"+filepath.Join(dir, sqlstore.FileName)+"?mode=ro")
+	ro, err := sql.Open("sqlite", "file:"+filepath.Join(dir, engine.FileName)+"?mode=ro")
 	if err != nil {
 		return rows, err
 	}

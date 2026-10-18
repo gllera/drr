@@ -14,7 +14,6 @@ import (
 	"testing"
 
 	"drr/engine"
-	"drr/sqlstore"
 )
 
 // The reader routes' shared helpers (step-3 design §6.3) and the tests of
@@ -186,7 +185,7 @@ func TestReaderInstanceCheck(t *testing.T) {
 // error under a live request is a failure like any other.
 func TestReaderErrClassification(t *testing.T) {
 	logs := captureLogs(t)
-	for _, err := range []error{context.Canceled, fmt.Errorf("begin: %w", sqlstore.ErrBusy)} {
+	for _, err := range []error{context.Canceled, fmt.Errorf("begin: %w", engine.ErrBusy)} {
 		spy := &spyWriter{}
 		readerErr(spy, goneRequest(t, "GET", "/api/state", ""), err)
 		if spy.status != 0 || spy.body.Len() != 0 {
@@ -203,7 +202,7 @@ func TestReaderErrClassification(t *testing.T) {
 		body   string
 		logged bool
 	}{
-		{fmt.Errorf("read: %w", sqlstore.ErrBusy), http.StatusConflict, msgLockContention, false},
+		{fmt.Errorf("read: %w", engine.ErrBusy), http.StatusConflict, msgLockContention, false},
 		{errors.New("boom"), http.StatusInternalServerError, `{"error":"boom"}`, true},
 		{context.Canceled, http.StatusInternalServerError, `{"error":"context canceled"}`, true},
 	} {

@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"drr/engine"
-	"drr/sqlstore"
 )
 
 var ctx = context.Background()
@@ -218,7 +217,7 @@ func TestKey(t *testing.T) {
 	other := small
 	other.Articles++
 	c, _ := Key(ctx, other)
-	prefix := fmt.Sprintf("s%d-g%d-", sqlstore.SchemaVersion, GeneratorVersion)
+	prefix := fmt.Sprintf("s%d-g%d-", engine.SchemaVersion, GeneratorVersion)
 	if a != b || a == c || !strings.HasPrefix(a, prefix) || !strings.HasSuffix(a, "-caughtup-3000") {
 		t.Errorf("keys %s / %s / %s", a, b, c)
 	}

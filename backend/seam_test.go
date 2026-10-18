@@ -16,7 +16,6 @@ import (
 	"time"
 
 	"drr/engine"
-	"drr/sqlstore"
 )
 
 // The test seams (step-2 design §5.5): the store-touching helpers surviving
@@ -181,7 +180,7 @@ func holdStoreLock(t *testing.T) (release func()) {
 		t.Fatalf("holdStoreLock: open store: %v", err)
 	}
 	closeStore()
-	restore := sqlstore.SetTimeoutsForTest(50*time.Millisecond, 50*time.Millisecond)
+	restore := engine.SetTimeoutsForTest(50*time.Millisecond, 50*time.Millisecond)
 	other, conn := lockConn(t)
 	if _, err := conn.ExecContext(ctx, "BEGIN IMMEDIATE"); err != nil {
 		t.Fatalf("holdStoreLock: BEGIN IMMEDIATE: %v", err)
@@ -206,7 +205,7 @@ func holdStoreLock(t *testing.T) (release func()) {
 // second connection's BEGIN IMMEDIATE with busy_timeout 0 answers busy.
 func storeLockHeld(t *testing.T) bool {
 	t.Helper()
-	if _, err := os.Stat(filepath.Join(globals.Store, sqlstore.FileName)); errors.Is(err, fs.ErrNotExist) {
+	if _, err := os.Stat(filepath.Join(globals.Store, engine.FileName)); errors.Is(err, fs.ErrNotExist) {
 		return false // no drr.db, so nobody can hold it
 	}
 	other, conn := lockConn(t)
@@ -225,7 +224,7 @@ func storeLockHeld(t *testing.T) bool {
 // with busy_timeout 0: another process's view of the file.
 func lockConn(t *testing.T) (*sql.DB, *sql.Conn) {
 	t.Helper()
-	path := filepath.Join(globals.Store, sqlstore.FileName)
+	path := filepath.Join(globals.Store, engine.FileName)
 	other, err := sql.Open("sqlite", "file:"+path+"?mode=rw&_pragma=busy_timeout(0)")
 	if err != nil {
 		t.Fatalf("open %s: %v", path, err)

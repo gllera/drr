@@ -153,7 +153,7 @@ func listSaved(w http.ResponseWriter, r *http.Request, st *engine.Store) {
 // (400 without a word of SearchMinRunes or more); scope, an ordered lane, is
 // applied inside the statement. The search runs under searchDeadline: past
 // it, 503 {"error":"timeout"} — decided after D55's client-gone rule and
-// before busy, since sqlstore reports a deadline at BEGIN as busy.
+// before busy, since the engine reports a deadline at BEGIN as busy.
 func listSearch(w http.ResponseWriter, r *http.Request, st *engine.Store, q url.Values) {
 	text, ok, err := param(q, "q")
 	switch {

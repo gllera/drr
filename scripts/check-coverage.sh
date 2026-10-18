@@ -29,8 +29,8 @@
 #
 # BLOCKS ARE DEDUPLICATED, and that is load-bearing rather than tidy. Under Go's
 # coverage redesign, `go test -coverprofile ./...` emits counters for every
-# INSTRUMENTED package linked into each test binary — so with drr, drr/store,
-# drr/mod and drr/ingest all under test in one invocation, drr/store's blocks
+# INSTRUMENTED package linked into each test binary — so with drr, drr/engine,
+# drr/mod and drr/ingest all under test in one invocation, drr/engine's blocks
 # land in the profile once per binary that imports it. Worse, whether they do
 # depends on which packages the build cache replayed, so the same tree measured
 # 80.4% of 683 statements on one run and 80.4% of 2049 on the next. Summing
@@ -41,7 +41,7 @@
 #
 # One caveat worth stating, because it bounds what the floors can mean:
 # `go test -coverprofile ./...` instruments each package against its OWN tests
-# only. drr/store's percentage is what store's tests cover, NOT what the whole
+# only. drr/engine's percentage is what engine's tests cover, NOT what the whole
 # suite exercises through it. That is the conservative reading and the useful
 # one for a ratchet — it cannot be inflated by an integration test that merely
 # walks through a package.

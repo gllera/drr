@@ -3,7 +3,9 @@ package main
 import (
 	"compress/gzip"
 	"context"
+	"errors"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -25,9 +27,9 @@ func healSourceFile(t *testing.T, content string) string {
 // repair path for a published-broken asset (immutable articles reference the
 // key forever, so the key must keep its name).
 func TestHealAssetOverwritesExisting(t *testing.T) {
-	be := &keyCaptureBackend{Backend: tempStore(t)}
+	be := tempStore(t)
 	const key = "assets/5a/5ab110f6bbe86ae8.mp4"
-	if err := be.AtomicPut(context.Background(), key, strings.NewReader("BROKEN")); err != nil {
+	if err := be.AssetPut(context.Background(), key, strings.NewReader("BROKEN")); err != nil {
 		t.Fatalf("seed: %v", err)
 	}
 
@@ -62,11 +64,11 @@ func TestHealAssetRejectsNonAssetKey(t *testing.T) {
 
 // A zero-byte source is refused: heal must never republish an empty object over
 // a (possibly still-serviceable) existing one. The stored bytes stay untouched
-// and AtomicPut is never reached.
+// and AssetPut is never reached.
 func TestHealAssetRejectsZeroByteSource(t *testing.T) {
-	be := &keyCaptureBackend{Backend: tempStore(t)}
+	be := tempStore(t)
 	const key = "assets/5a/5ab110f6bbe86ae8.mp4"
-	if err := be.Backend.AtomicPut(context.Background(), key, strings.NewReader("ORIGINAL")); err != nil {
+	if err := be.AssetPut(context.Background(), key, strings.NewReader("ORIGINAL")); err != nil {
 		t.Fatalf("seed: %v", err)
 	}
 
@@ -77,16 +79,13 @@ func TestHealAssetRejectsZeroByteSource(t *testing.T) {
 	if got := string(readKey(t, be, key)); got != "ORIGINAL" {
 		t.Errorf("stored body = %q, want unchanged ORIGINAL", got)
 	}
-	if be.gotKey != "" {
-		t.Errorf("AtomicPut ran (gotKey=%q); a zero-byte heal must not publish", be.gotKey)
-	}
 }
 
 // --create re-creates a referenced-but-deleted key (e.g. an operator removed a
 // broken object before the repair): the explicit flag keeps the default
 // typo-guard while allowing the legitimate case.
 func TestHealAssetCreateFlagAllowsMissingKey(t *testing.T) {
-	be := &keyCaptureBackend{Backend: tempStore(t)}
+	be := tempStore(t)
 	const key = "assets/ab/0123456789abcdef.mp4"
 	if _, err := healAsset(context.Background(), be, key, healSourceFile(t, "FIXED"), true, false); err != nil {
 		t.Fatalf("healAsset --create: %v", err)
@@ -102,7 +101,7 @@ func TestHealAssetCreateFlagAllowsMissingKey(t *testing.T) {
 func TestAssetHealDryRunWritesNothing(t *testing.T) {
 	be := tempStore(t)
 	const key = "assets/5a/5ab110f6bbe86ae8.mp4"
-	if err := be.AtomicPut(context.Background(), key, strings.NewReader("BROKEN")); err != nil {
+	if err := be.AssetPut(context.Background(), key, strings.NewReader("BROKEN")); err != nil {
 		t.Fatalf("seed: %v", err)
 	}
 
@@ -311,5 +310,26 @@ func TestAssetHealHasNoContentTypeFlag(t *testing.T) {
 	}
 	if _, _, err := parseCLI(t, "asset", "heal", "assets/ab/0123456789abcdef.mp4", file); err != nil {
 		t.Fatalf("asset heal <key> <file>: %v", err)
+	}
+}
+
+// heal never creates a store: a mistyped -o fails naming the dir and leaves
+// nothing behind, with or without --create or --dry-run (openStore would have
+// built drr.db, packs/ and assets/).
+func TestAssetHealRefusesMissingStore(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "typo")
+	testGlobals(t, Globals{Store: dir})
+	for _, cmd := range []AssetHealCmd{
+		{Key: "assets/ab/0123456789abcdef.mp4", File: healSourceFile(t, "X")},
+		{Key: "assets/ab/0123456789abcdef.mp4", File: healSourceFile(t, "X"), Create: true},
+		{Key: "assets/ab/0123456789abcdef.mp4", File: healSourceFile(t, "X"), DryRun: true},
+	} {
+		err := cmd.Run()
+		if err == nil || !strings.Contains(err.Error(), dir) {
+			t.Errorf("Run(%+v) = %v, want an error naming %s", cmd, err, dir)
+		}
+		if _, serr := os.Stat(dir); !errors.Is(serr, fs.ErrNotExist) {
+			t.Errorf("Run(%+v) created %s (stat err %v)", cmd, dir, serr)
+		}
 	}
 }

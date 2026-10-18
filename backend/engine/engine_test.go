@@ -9,8 +9,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"drr/sqlstore"
 )
 
 func TestOpenCreatesTheDataDir(t *testing.T) {
@@ -223,9 +221,9 @@ func TestBumpIsEagerAndOncePerTransaction(t *testing.T) {
 }
 
 // Another connection holding SQLite's write lock makes Write answer
-// sqlstore.ErrBusy (os.ErrExist: 409 / exit 3) once busy_timeout expires.
+// ErrBusy (os.ErrExist: 409 / exit 3) once busy_timeout expires.
 func TestWriteIsBusyWhileAnotherConnectionHoldsTheLock(t *testing.T) {
-	restore := sqlstore.SetTimeoutsForTest(50*time.Millisecond, 50*time.Millisecond)
+	restore := SetTimeoutsForTest(50*time.Millisecond, 50*time.Millisecond)
 	s := openT(t, Options{})
 	restore()
 
@@ -242,8 +240,8 @@ func TestWriteIsBusyWhileAnotherConnectionHoldsTheLock(t *testing.T) {
 		t.Fatal(err)
 	}
 	err = s.Write(ctx, func(tx *Tx) error { return tx.SetFetchedAt(ctx, 1) })
-	if !errors.Is(err, sqlstore.ErrBusy) || !errors.Is(err, os.ErrExist) {
-		t.Fatalf("Write under a held lock = %v, want sqlstore.ErrBusy", err)
+	if !errors.Is(err, ErrBusy) || !errors.Is(err, os.ErrExist) {
+		t.Fatalf("Write under a held lock = %v, want ErrBusy", err)
 	}
 	if _, err := conn.ExecContext(ctx, "ROLLBACK"); err != nil {
 		t.Fatal(err)

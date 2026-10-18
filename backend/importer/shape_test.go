@@ -30,7 +30,7 @@ func importAllowed(p string) bool {
 func TestImporterImportAllowlist(t *testing.T) {
 	for p, want := range map[string]bool{
 		"fmt": true, "golang.org/x/sys/unix": true, "drr/engine": true,
-		"drr/ingest": false, "drr": false, "drr/sqlstore": false, "github.com/alecthomas/kong": false, "golang.org/x/net/html": false,
+		"drr/ingest": false, "drr": false, "github.com/alecthomas/kong": false, "golang.org/x/net/html": false,
 	} {
 		if got := importAllowed(p); got != want {
 			t.Fatalf("importAllowed(%q) = %v, want %v (the rule itself is broken)", p, got, want)

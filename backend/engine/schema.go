@@ -1,4 +1,4 @@
-package sqlstore
+package engine
 
 import (
 	"context"
@@ -87,7 +87,7 @@ func migrateV1(ctx context.Context, tx *sql.Tx) error {
 // migrate applies every pending migration, each in its own BEGIN IMMEDIATE
 // (spec §3.4). A concurrent migrator is harmless: each step re-reads
 // user_version inside its transaction and skips work already done.
-func (d *DB) migrate(ctx context.Context) error {
+func (d *sqlDB) migrate(ctx context.Context) error {
 	conn, err := d.writeConn(ctx)
 	if err != nil {
 		return err

@@ -2,12 +2,14 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"os"
+	"path/filepath"
 
 	"drr/engine"
-	"drr/store"
 )
 
 // AssetGroup hosts operator tooling for the self-hosted assets/ tree.
@@ -32,12 +34,21 @@ type AssetHealCmd struct {
 
 func (o *AssetHealCmd) Run() error {
 	ctx := context.Background()
-	be, err := store.Open(globals.Store)
+	// Like storeCheck, never create a store: openStore would MkdirAll the dir
+	// and build drr.db, so a mistyped -o (or --dry-run) would leave a fresh
+	// store behind. The old asset-store open stat-checked the dir the same way.
+	if _, err := os.Stat(filepath.Join(globals.Store, engine.FileName)); err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("no drr store in %s (check -o or DRR_STORE; asset heal never creates one): %w", globals.Store, err)
+		}
+		return err
+	}
+	// The process store (db.go's memo owns it; no Close here).
+	st, err := openStore(ctx)
 	if err != nil {
 		return err
 	}
-	defer be.Close()
-	size, err := healAsset(ctx, be, o.Key, o.File, o.Create, o.DryRun)
+	size, err := healAsset(ctx, st, o.Key, o.File, o.Create, o.DryRun)
 	if err != nil || o.DryRun {
 		return err
 	}
@@ -78,7 +89,7 @@ func bookHealedSize(ctx context.Context, key string, size int64) error {
 // legitimately re-created), and overwrites it with the file's bytes. It
 // returns the file's size, which the caller books (bookHealedSize) unless this
 // was a dry run.
-func healAsset(ctx context.Context, be store.Backend, key, file string, create, dryRun bool) (int64, error) {
+func healAsset(ctx context.Context, st *engine.Store, key, file string, create, dryRun bool) (int64, error) {
 	if !engine.AssetKeyRe.MatchString(key) {
 		return 0, fmt.Errorf("key %q is not an assets/<2-hex>/<16-hex><ext> key", key)
 	}
@@ -88,7 +99,7 @@ func healAsset(ctx context.Context, be store.Backend, key, file string, create, 
 	// write a brand-new object over a transient error. And oldSize, because a
 	// heal that CHANGES the size moves the owning feed's ab (booked by the
 	// caller), so both numbers belong in the log line and in the preview.
-	oldSize, exists, err := store.StatOptional(ctx, be, key)
+	oldSize, exists, err := st.AssetStatOptional(ctx, key)
 	switch {
 	case err != nil:
 		return 0, fmt.Errorf("check %q: %w", key, err)
@@ -120,7 +131,7 @@ func healAsset(ctx context.Context, be store.Backend, key, file string, create, 
 		fmt.Fprintln(stdout, "(dry run — nothing was written)")
 		return fi.Size(), nil
 	}
-	if err := be.AtomicPut(ctx, key, f); err != nil {
+	if err := st.AssetPut(ctx, key, f); err != nil {
 		return 0, fmt.Errorf("store %q: %w", key, err)
 	}
 	// old_bytes/new_bytes keep the change auditable; the owning feed's ab

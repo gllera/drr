@@ -29,7 +29,7 @@ linters:
     # Every HTTP call site in the tree passes unaided.
     - bodyclose
     # drr dispatches on sentinels (os.ErrExist for a busy store, which
-    # sqlstore.ErrBusy wraps; fs.ErrNotExist for an absent asset; errNotAsset
+    # engine.ErrBusy wraps; fs.ErrNotExist for an absent asset; errNotAsset
     # and errCorruptAsset for a declined upload marker), and a `==` where
     # errors.Is belongs silently unclassifies a wrapped one. Every surviving
     # `==` is a test asserting an error propagates by IDENTITY, suppressed at

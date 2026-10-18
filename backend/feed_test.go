@@ -15,9 +15,9 @@ import (
 	"testing"
 	"time"
 
+	"drr/engine"
 	"drr/ingest"
 	"drr/mod"
-	"drr/store"
 )
 
 // The "test-stub" ingest strategy returns a fixed result for every URL —
@@ -1211,20 +1211,20 @@ func TestFetchRedatedDuplicateDoesNotPoisonWatermark(t *testing.T) {
 	}
 }
 
-// gateBackend wraps a store.Backend to make AtomicPut block on a per-call
+// gateBackend makes the asset put block on a per-call
 // release, so a test can drive exactly how many uploads run concurrently and
 // assert the observed peak never exceeds the semaphore cap. Deterministic: no
 // sleeps — the test releases jobs one at a time and watches arrivals.
 type gateBackend struct {
-	store.Backend
+	*engine.Store
 	mu      sync.Mutex
 	cur     int
 	max     int
-	arrived chan struct{} // one send per AtomicPut entry
-	release chan struct{} // one receive unblocks one AtomicPut
+	arrived chan struct{} // one send per AssetPut entry
+	release chan struct{} // one receive unblocks one AssetPut
 }
 
-func (g *gateBackend) AtomicPut(ctx context.Context, key string, r io.Reader) error {
+func (g *gateBackend) put(ctx context.Context, key string, r io.Reader) error {
 	g.mu.Lock()
 	g.cur++
 	if g.cur > g.max {
@@ -1236,26 +1236,26 @@ func (g *gateBackend) AtomicPut(ctx context.Context, key string, r io.Reader) er
 	g.mu.Lock()
 	g.cur--
 	g.mu.Unlock()
-	return g.Backend.AtomicPut(ctx, key, r)
+	return g.AssetPut(ctx, key, r)
 }
 
-// ctxGateBackend blocks AtomicPut until released OR the passed ctx is cancelled,
+// ctxGateBackend blocks the asset put until released OR the passed ctx is cancelled,
 // so a test can prove WHICH context the singleflight body runs under: cancelling
 // the body's ctx aborts the store, cancelling an unrelated caller's ctx does not.
-// (A store that honoured ctx in AtomicPut would abort the same way; this
+// (A store that honoured ctx in AssetPut would abort the same way; this
 // models one.)
 type ctxGateBackend struct {
-	store.Backend
-	arrived chan struct{} // buffered; one send per AtomicPut entry
+	*engine.Store
+	arrived chan struct{} // buffered; one send per AssetPut entry
 	release chan struct{} // buffered; one receive unblocks the store
-	stored  chan struct{} // signalled after a real (non-aborted) AtomicPut
+	stored  chan struct{} // signalled after a real (non-aborted) AssetPut
 }
 
-func (g *ctxGateBackend) AtomicPut(ctx context.Context, key string, r io.Reader) error {
+func (g *ctxGateBackend) put(ctx context.Context, key string, r io.Reader) error {
 	g.arrived <- struct{}{}
 	select {
 	case <-g.release:
-		err := g.Backend.AtomicPut(ctx, key, r)
+		err := g.AssetPut(ctx, key, r)
 		if err == nil {
 			g.stored <- struct{}{}
 		}
@@ -1272,12 +1272,12 @@ func (g *ctxGateBackend) AtomicPut(ctx context.Context, key string, r io.Reader)
 // context.Canceled to every waiter.
 func TestUploadCacheRefLeaderCancelDoesNotPoisonFollower(t *testing.T) {
 	gate := &ctxGateBackend{
-		Backend: tempStore(t),
+		Store:   tempStore(t),
 		arrived: make(chan struct{}, 4),
 		release: make(chan struct{}, 1),
 		stored:  make(chan struct{}, 1),
 	}
-	af := testAssetFetcher(gate, 1<<20, "", 4) // baseCtx defaults to Background (the run ctx)
+	af := testAssetFetcherPut(gate.Store, gate.put, 1<<20, "", 4) // baseCtx defaults to Background (the run ctx)
 	cacheDir := t.TempDir()
 	writeCacheFile(t, cacheDir, "shared.jpg", jpegBytes)
 
@@ -1287,7 +1287,7 @@ func TestUploadCacheRefLeaderCancelDoesNotPoisonFollower(t *testing.T) {
 		_, _ = af.UploadCacheRef(leaderCtx, cacheDir, "shared.jpg") // leader; may bail on cancel
 		close(leaderDone)
 	}()
-	<-gate.arrived // leader is in-flight, blocked at AtomicPut(baseCtx)
+	<-gate.arrived // leader is in-flight, blocked at AssetPut(baseCtx)
 
 	followerRes := make(chan error, 1)
 	go func() {
@@ -1307,7 +1307,7 @@ func TestUploadCacheRefLeaderCancelDoesNotPoisonFollower(t *testing.T) {
 		t.Fatalf("follower feed poisoned by the leader's cancel: %v", err)
 	}
 	<-leaderDone
-	select { // coalesced: no second AtomicPut arrival
+	select { // coalesced: no second AssetPut arrival
 	case <-gate.arrived:
 		t.Error("asset uploaded more than once (singleflight did not coalesce)")
 	default:
@@ -1319,11 +1319,11 @@ func TestUploadCacheRefLeaderCancelDoesNotPoisonFollower(t *testing.T) {
 // the leader — and never held a worker slot. Covers the slot-pinning fix.
 func TestUploadCacheRefFollowerBailsOnOwnCtx(t *testing.T) {
 	gate := &gateBackend{
-		Backend: tempStore(t),
+		Store:   tempStore(t),
 		arrived: make(chan struct{}, 4),
 		release: make(chan struct{}),
 	}
-	af := testAssetFetcher(gate, 1<<20, "", 4)
+	af := testAssetFetcherPut(gate.Store, gate.put, 1<<20, "", 4)
 	cacheDir := t.TempDir()
 	writeCacheFile(t, cacheDir, "shared.jpg", jpegBytes)
 
@@ -1363,9 +1363,17 @@ func TestUploadCacheRefFollowerBailsOnOwnCtx(t *testing.T) {
 // run/shutdown baseCtx and a worker pool of the given size (cap >= 1), which the
 // singleflight leader job holds. Tests that drive uploadAssets construct the
 // fetcher through this so the pool/ctx live where production puts them.
-func testAssetFetcher(be store.Backend, maxKB int, procCmd string, workers int) *assetFetcher {
+func testAssetFetcher(be *engine.Store, maxKB int, procCmd string, workers int) *assetFetcher {
 	a := newAssetFetcher(be, maxKB, procCmd)
 	a.sem = make(chan struct{}, max(1, workers))
+	return a
+}
+
+// testAssetFetcherPut is testAssetFetcher with the asset put replaced: the
+// seam the blocking and failing fakes plug into.
+func testAssetFetcherPut(st *engine.Store, put func(context.Context, string, io.Reader) error, maxKB int, procCmd string, workers int) *assetFetcher {
+	a := testAssetFetcher(st, maxKB, procCmd, workers)
+	a.put = put
 	return a
 }
 
@@ -1386,20 +1394,20 @@ func assetItems(t *testing.T, n int) (string, []*Item) {
 func TestUploadAssetsConcurrencyBound(t *testing.T) {
 	const limit, n = 2, 3
 	gate := &gateBackend{
-		Backend: tempStore(t),
+		Store:   tempStore(t),
 		arrived: make(chan struct{}),
 		release: make(chan struct{}),
 	}
 	cacheDir, items := assetItems(t, n)
 	run := &fetchRun{
-		assets:   testAssetFetcher(gate, 1<<20, "", limit),
+		assets:   testAssetFetcherPut(gate.Store, gate.put, 1<<20, "", limit),
 		cacheDir: cacheDir,
 	}
 
 	done := make(chan error, 1)
 	go func() { done <- run.uploadAssets(context.Background(), &Feed{}, items) }()
 
-	// Exactly `limit` jobs reach AtomicPut and block.
+	// Exactly `limit` jobs reach AssetPut and block.
 	for k := 0; k < limit; k++ {
 		<-gate.arrived
 	}
@@ -1451,10 +1459,10 @@ func TestUploadAssetsRewritesAndSkipsMarkerless(t *testing.T) {
 }
 
 func TestUploadAssetsFailsFeedOnUploadError(t *testing.T) {
-	be := &failMidWriteBackend{Backend: tempStore(t), writeOK: 2}
+	st := tempStore(t)
 	cacheDir, items := assetItems(t, 2)
 	run := &fetchRun{
-		assets:   testAssetFetcher(be, 1<<20, "", 4),
+		assets:   testAssetFetcherPut(st, failMidWritePut(2), 1<<20, "", 4),
 		cacheDir: cacheDir,
 	}
 	if err := run.uploadAssets(context.Background(), &Feed{}, items); err == nil {
@@ -1671,15 +1679,15 @@ func TestUploadAssetsSharedAcrossFeedsIsOwnedByEach(t *testing.T) {
 	}
 }
 
-// failAfterNPutsBackend lets okPuts AtomicPuts through to the inner backend,
+// failAfterNPutsBackend lets okPuts AssetPuts through to the inner backend,
 // then fails every subsequent one.
 type failAfterNPutsBackend struct {
-	store.Backend
+	*engine.Store
 	mu     sync.Mutex
 	okPuts int
 }
 
-func (f *failAfterNPutsBackend) AtomicPut(ctx context.Context, key string, r io.Reader) error {
+func (f *failAfterNPutsBackend) put(ctx context.Context, key string, r io.Reader) error {
 	f.mu.Lock()
 	ok := f.okPuts > 0
 	if ok {
@@ -1689,7 +1697,7 @@ func (f *failAfterNPutsBackend) AtomicPut(ctx context.Context, key string, r io.
 	if !ok {
 		return io.ErrUnexpectedEOF
 	}
-	return f.Backend.AtomicPut(ctx, key, r)
+	return f.AssetPut(ctx, key, r)
 }
 
 // A batch that fails mid-way fails the feed and records no own keys: its
@@ -1697,7 +1705,7 @@ func (f *failAfterNPutsBackend) AtomicPut(ctx context.Context, key string, r io.
 // Puts that did complete are content-addressed: the retry next fetch claims
 // them through the existence check.
 func TestUploadAssetsFailureRecordsNoOwnKeys(t *testing.T) {
-	be := &failAfterNPutsBackend{Backend: tempStore(t), okPuts: 1}
+	be := &failAfterNPutsBackend{Store: tempStore(t), okPuts: 1}
 	cacheDir := t.TempDir()
 	writeCacheFile(t, cacheDir, "a.jpg", "AAAA")     // 4 bytes — first Put, succeeds
 	writeCacheFile(t, cacheDir, "b.jpg", "BBBBBBBB") // second Put, fails
@@ -1705,7 +1713,7 @@ func TestUploadAssetsFailureRecordsNoOwnKeys(t *testing.T) {
 	// order, so the success/failure split is deterministic.
 	items := []*Item{{Content: `<p><img src="#/a.jpg"><img src="#/b.jpg"></p>`}}
 	ch := &Feed{}
-	run := &fetchRun{assets: testAssetFetcher(be, 1<<20, "", 1), cacheDir: cacheDir}
+	run := &fetchRun{assets: testAssetFetcherPut(be.Store, be.put, 1<<20, "", 1), cacheDir: cacheDir}
 	if err := run.uploadAssets(context.Background(), ch, items); err == nil {
 		t.Fatal("expected uploadAssets to fail on the second Put")
 	}

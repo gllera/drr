@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"drr/engine"
-	"drr/sqlstore"
 )
 
 // The store facade over drr's engine (step-2 design §1.6): one store session
@@ -67,9 +66,9 @@ var storeOptions engine.Options
 var storeMemo struct {
 	sync.Mutex
 	dir string
-	// mode is the sqlstore mode s was opened with: Migrate only through
+	// mode is the engine mode s was opened with: Migrate only through
 	// openStoreMigrate (serve startup).
-	mode sqlstore.Mode
+	mode engine.Mode
 	s    *engine.Store
 }
 
@@ -92,7 +91,7 @@ func openStoreMigrate(ctx context.Context) error {
 	storeMemo.Lock()
 	defer storeMemo.Unlock()
 	opt := storeOptions
-	opt.Mode = sqlstore.Migrate
+	opt.Mode = engine.Migrate
 	_, err := openStoreLocked(ctx, opt)
 	return err
 }

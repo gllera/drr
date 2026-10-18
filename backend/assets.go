@@ -23,7 +23,6 @@ import (
 
 	"drr/engine"
 	"drr/mod"
-	"drr/store"
 )
 
 // errNotAsset classifies UploadCacheRef failures meaning "this reference is
@@ -44,12 +43,16 @@ var errNotAsset = errors.New("not a cache asset")
 // it forever.
 var errCorruptAsset = errors.New("corrupt media asset")
 
-// assetFetcher uploads files into the store backend under a content-hash key,
+// assetFetcher uploads files into the data dir's assets/ tree under a content-hash key,
 // returning the relative key. The same key for given bytes makes uploads
 // overwrite-safe and idempotent: it backs the end-of-pipeline self-hosting step
 // (see UploadCacheRef).
 type assetFetcher struct {
-	be store.Backend
+	st *engine.Store
+	// put writes one asset object: st.AssetPut in production, a test seam for
+	// the uploads that must block, count or fail (D74, the storage-collapse spec §2.1, removed the Backend
+	// interface that used to carry this).
+	put func(ctx context.Context, key string, r io.Reader) error
 	// maxBytes is the asset size cap in bytes. The cap is ENFORCED AT DOWNLOAD
 	// (#selfhost / external ingest); here it survives only as a fail-soft OOM
 	// bound on the asset-process output (checkProcOutput), which is generated
@@ -148,9 +151,10 @@ const assetPrefix = "assets/"
 // asset-peek command is assigned to the returned fetcher's peek field by the
 // caller (cmd_fetch), before workers run. See runProcess / runPeek for the
 // {input}/{output} token contract.
-func newAssetFetcher(be store.Backend, maxKB int, procCmd string) *assetFetcher {
+func newAssetFetcher(st *engine.Store, maxKB int, procCmd string) *assetFetcher {
 	return &assetFetcher{
-		be:       be,
+		st:       st,
+		put:      st.AssetPut,
 		maxBytes: int64(maxKB) * (1 << 10),
 		proc:     strings.Fields(procCmd),
 		// Valid out of the box so any caller can run UploadCacheRef: a never-cancel
@@ -185,7 +189,7 @@ type assetPayload struct {
 	path string // the file to stream from; empty when data holds the payload
 }
 
-// open returns the reader AtomicPut writes from, plus its closer: the in-memory
+// open returns the reader AssetPut writes from, plus its closer: the in-memory
 // bytes, or the file streamed from disk.
 func (p assetPayload) open() (io.Reader, func(), error) {
 	if p.path == "" {
@@ -453,7 +457,7 @@ func (a *assetFetcher) resolveAndUpload(ctx context.Context, full, localname str
 	// PROVES presence, so this is the whole check: absence is fs.ErrNotExist and
 	// nothing else is. The size is deliberately not consulted: a zero-byte
 	// stored asset is present.
-	stored, err := store.Exists(ctx, a.be, key)
+	stored, err := a.st.AssetExists(ctx, key)
 	if err != nil {
 		return "", fmt.Errorf("check asset %q: %w", key, err)
 	}
@@ -493,7 +497,7 @@ func (a *assetFetcher) resolveAndUpload(ctx context.Context, full, localname str
 		return "", fmt.Errorf("read asset %q: %w", localname, err)
 	}
 	defer closeBody()
-	if err := a.be.AtomicPut(ctx, key, body); err != nil {
+	if err := a.put(ctx, key, body); err != nil {
 		return "", fmt.Errorf("store asset %q: %w", key, err)
 	}
 	a.seen.Store(sum, key)

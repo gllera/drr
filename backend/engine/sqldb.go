@@ -1,8 +1,10 @@
-// Package sqlstore owns drr.db (spec §2.3, §3.4): opening it with the
-// mandatory pragmas, the read pool and the single-connection write pool, the
-// schema and its migrations, and the preconditions every write transaction
-// checks. It knows the DDL and nothing else about feeds or articles.
-package sqlstore
+package engine
+
+// This file owns drr.db's connection layer (spec §2.3, §3.4; D74, the storage-collapse spec §2.1): opening it
+// with the mandatory pragmas, the read pool and the single-connection write
+// pool, the schema and its migrations (schema.go), and the preconditions every
+// write transaction checks. It knows the DDL and nothing else about feeds or
+// articles.
 
 import (
 	"context"
@@ -84,8 +86,8 @@ func SetTimeoutsForTest(busy, acquire time.Duration) (restore func()) {
 	return func() { busyTimeoutMS, acquireTimeout = oldBusy, oldAcquire }
 }
 
-// DB is an open drr.db.
-type DB struct {
+// sqlDB is an open drr.db.
+type sqlDB struct {
 	path     string
 	read     *sql.DB
 	write    *sql.DB
@@ -93,8 +95,8 @@ type DB struct {
 	acquire  time.Duration // acquireTimeout as of Open
 }
 
-// Open opens (creating dir and drr.db when missing) the database in dir.
-func Open(ctx context.Context, dir string, mode Mode) (*DB, error) {
+// openDB opens (creating dir and drr.db when missing) the database in dir.
+func openDB(ctx context.Context, dir string, mode Mode) (*sqlDB, error) {
 	// dir is spliced into a file: URI, where '?' and '#' end the path and
 	// %HH is decoded: "x%41" would silently open (and create, and migrate)
 	// "xA"'s drr.db instead.
@@ -113,7 +115,7 @@ func Open(ctx context.Context, dir string, mode Mode) (*DB, error) {
 	write.SetMaxIdleConns(1)
 	write.SetConnMaxLifetime(0)
 	write.SetConnMaxIdleTime(0)
-	d := &DB{path: path, write: write, acquire: acquireTimeout}
+	d := &sqlDB{path: path, write: write, acquire: acquireTimeout}
 	if err := d.open(ctx, mode); err != nil {
 		_ = d.Close()
 		return nil, err
@@ -121,7 +123,7 @@ func Open(ctx context.Context, dir string, mode Mode) (*DB, error) {
 	return d, nil
 }
 
-func (d *DB) open(ctx context.Context, mode Mode) error {
+func (d *sqlDB) open(ctx context.Context, mode Mode) error {
 	if err := d.precheck(ctx, mode); err != nil {
 		return err
 	}
@@ -162,7 +164,7 @@ func (d *DB) open(ctx context.Context, mode Mode) error {
 // refused database must never receive (spec §3.4: a refused file is never
 // migrated or overwritten). open re-judges the file through the write pool
 // afterwards; this pass only keeps a refused file untouched.
-func (d *DB) precheck(ctx context.Context, mode Mode) error {
+func (d *sqlDB) precheck(ctx context.Context, mode Mode) error {
 	if _, err := os.Stat(d.path); errors.Is(err, fs.ErrNotExist) {
 		return nil
 	} else if err != nil {
@@ -187,7 +189,7 @@ func (d *DB) precheck(ctx context.Context, mode Mode) error {
 
 // inspectError maps SQLite's "file is not a database" (a file that is not
 // SQLite at all) to ErrNotDrr, and contention to ErrBusy.
-func (d *DB) inspectError(err error) error {
+func (d *sqlDB) inspectError(err error) error {
 	var se *sqlite.Error
 	if errors.As(err, &se) && se.Code()&0xff == sqlite3.SQLITE_NOTADB {
 		return fmt.Errorf("%w: %s is not a SQLite database: %w", ErrNotDrr, d.path, err)
@@ -198,7 +200,7 @@ func (d *DB) inspectError(err error) error {
 // admit decides what the database inspect described allows in mode: an error
 // refuses it, pending says migrations must run. A fresh file (no schema at
 // all) is drr's to create unless another application already claimed it.
-func (d *DB) admit(st dbState, mode Mode) (pending bool, err error) {
+func (d *sqlDB) admit(st dbState, mode Mode) (pending bool, err error) {
 	latest := latestVersion()
 	v, fresh := st.version, st.fresh
 	switch {
@@ -216,10 +218,10 @@ func (d *DB) admit(st dbState, mode Mode) (pending bool, err error) {
 }
 
 // Path is the database file's path.
-func (d *DB) Path() string { return d.path }
+func (d *sqlDB) Path() string { return d.path }
 
 // Close closes both pools.
-func (d *DB) Close() error {
+func (d *sqlDB) Close() error {
 	var errs []error
 	if d.read != nil {
 		errs = append(errs, d.read.Close())
@@ -232,7 +234,7 @@ func (d *DB) Close() error {
 
 // Read runs fn in one read transaction from the read pool. Read connections
 // are query_only, so fn cannot write by mistake.
-func (d *DB) Read(ctx context.Context, fn func(*sql.Tx) error) error {
+func (d *sqlDB) Read(ctx context.Context, fn func(*sql.Tx) error) error {
 	tx, err := d.read.BeginTx(ctx, nil)
 	if err != nil {
 		return mapBusy(err)
@@ -249,7 +251,7 @@ func (d *DB) Read(ctx context.Context, fn func(*sql.Tx) error) error {
 // at this binary's schema version and still the file this process opened
 // (spec §2.3); a mismatch rolls back and calls onFatal (the process exits).
 // Contention returns an error wrapping ErrBusy.
-func (d *DB) Write(ctx context.Context, fn func(*sql.Tx) error) error {
+func (d *sqlDB) Write(ctx context.Context, fn func(*sql.Tx) error) error {
 	conn, err := d.writeConn(ctx)
 	if err != nil {
 		return err
@@ -285,7 +287,7 @@ func (d *DB) Write(ctx context.Context, fn func(*sql.Tx) error) error {
 // busy_timeout, so without a deadline a queued request would wait on the
 // request context alone. Either deadline expiring is contention (ErrBusy); a
 // cancelled ctx passes through.
-func (d *DB) writeConn(ctx context.Context) (*sql.Conn, error) {
+func (d *sqlDB) writeConn(ctx context.Context) (*sql.Conn, error) {
 	actx, cancel := context.WithTimeout(ctx, d.acquire)
 	defer cancel()
 	conn, err := d.write.Conn(actx)
@@ -298,7 +300,7 @@ func (d *DB) writeConn(ctx context.Context) (*sql.Conn, error) {
 	return nil, mapBusy(err)
 }
 
-func (d *DB) checkUnchanged(ctx context.Context, tx *sql.Tx) error {
+func (d *sqlDB) checkUnchanged(ctx context.Context, tx *sql.Tx) error {
 	var v int
 	if err := tx.QueryRowContext(ctx, "PRAGMA user_version").Scan(&v); err != nil {
 		return err

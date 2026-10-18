@@ -11,7 +11,6 @@ import (
 	"syscall"
 
 	"drr/engine"
-	"drr/sqlstore"
 )
 
 // StoreCheckCmd is `drr store check [--repair]` (spec §2.4): drr.db's
@@ -58,7 +57,7 @@ func (o *StoreCheckCmd) Run() error {
 // mistyped -o or DRR_STORE fails as store I/O instead of checking the empty
 // store an open would create.
 func storeCheck(ctx context.Context, repair bool) (*engine.Report, error) {
-	if _, err := os.Stat(filepath.Join(globals.Store, sqlstore.FileName)); err != nil {
+	if _, err := os.Stat(filepath.Join(globals.Store, engine.FileName)); err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil, fmt.Errorf("no drr store in %s (check -o or DRR_STORE; store check never creates one): %w", globals.Store, err)
 		}

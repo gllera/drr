@@ -3,8 +3,9 @@ package main
 import (
 	"context"
 	"fmt"
+	"path/filepath"
 
-	"drr/sqlstore"
+	"drr/engine"
 )
 
 // StoreMigrateCmd creates or migrates drr.db in the data dir (spec §3.4):
@@ -17,15 +18,11 @@ func (o *StoreMigrateCmd) Run() error {
 		return err
 	}
 	ctx := context.Background()
-	db, err := sqlstore.Open(ctx, globals.Store, sqlstore.Migrate)
+	st, err := engine.Open(ctx, globals.Store, engine.Options{Mode: engine.Migrate})
 	if err != nil {
 		return err
 	}
-	defer func() { _ = db.Close() }()
-	inst, err := db.Instance(ctx)
-	if err != nil {
-		return err
-	}
-	_, err = fmt.Fprintf(stdout, "drr.db %s: schema version %d, instance %s\n", db.Path(), sqlstore.SchemaVersion, inst)
+	defer func() { _ = st.Close() }()
+	_, err = fmt.Fprintf(stdout, "drr.db %s: schema version %d, instance %s\n", filepath.Join(st.Dir(), engine.FileName), engine.SchemaVersion, st.Instance())
 	return err
 }

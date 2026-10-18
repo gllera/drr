@@ -1,4 +1,4 @@
-package sqlstore
+package engine
 
 import (
 	"bufio"
@@ -7,7 +7,7 @@ import (
 	"database/sql"
 	"errors"
 	"os"
-	"os/exec"
+	osexec "os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -15,11 +15,11 @@ import (
 	"time"
 )
 
-func openT(t *testing.T, dir string, mode Mode) *DB {
+func openDBT(t *testing.T, dir string, mode Mode) *sqlDB {
 	t.Helper()
-	d, err := Open(context.Background(), dir, mode)
+	d, err := openDB(context.Background(), dir, mode)
 	if err != nil {
-		t.Fatalf("Open: %v", err)
+		t.Fatalf("openDB: %v", err)
 	}
 	t.Cleanup(func() { _ = d.Close() })
 	return d
@@ -39,7 +39,7 @@ func pragma(t *testing.T, q interface {
 // Spec §2.3: every connection, read and write pool alike, carries the five
 // pragmas; read connections are query_only.
 func TestOpenAppliesPragmas(t *testing.T) {
-	d := openT(t, t.TempDir(), Existing)
+	d := openDBT(t, t.TempDir(), Existing)
 	want := map[string]string{
 		"journal_mode": "wal", "busy_timeout": "15000", "synchronous": "2",
 		"foreign_keys": "1", "journal_size_limit": "16777216",
@@ -77,7 +77,7 @@ func TestOpenAppliesPragmas(t *testing.T) {
 
 func TestOpenCreatesDirAndDatabase(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "a", "b")
-	d := openT(t, dir, Existing)
+	d := openDBT(t, dir, Existing)
 	if d.Path() != filepath.Join(dir, FileName) {
 		t.Errorf("Path = %q", d.Path())
 	}
@@ -100,7 +100,7 @@ func TestOpenRejectsDSNMetacharacters(t *testing.T) {
 			}
 		}
 		dir := filepath.Join(parent, tc.name)
-		_, err := Open(context.Background(), dir, Existing)
+		_, err := openDB(context.Background(), dir, Existing)
 		if err == nil || !strings.Contains(err.Error(), "not allowed") {
 			t.Errorf("Open(%q) = %v, want the metacharacter refusal", dir, err)
 		}
@@ -144,7 +144,7 @@ func TestOpenLeavesForeignFileUntouched(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, mode := range []Mode{Existing, Migrate} {
-		if _, err := Open(ctx, dir, mode); !errors.Is(err, ErrNotDrr) {
+		if _, err := openDB(ctx, dir, mode); !errors.Is(err, ErrNotDrr) {
 			t.Fatalf("Open(mode %d) on a foreign database = %v, want ErrNotDrr", mode, err)
 		}
 	}
@@ -166,14 +166,14 @@ func TestOpenLeavesForeignFileUntouched(t *testing.T) {
 }
 
 func TestFTS5ProbeSucceeds(t *testing.T) {
-	d := openT(t, t.TempDir(), Existing)
+	d := openDBT(t, t.TempDir(), Existing)
 	if err := checkFTS5(context.Background(), d.write); err != nil {
 		t.Fatalf("checkFTS5: %v", err)
 	}
 }
 
 func TestReadSeesCommittedWriteAndRunsDuringAWrite(t *testing.T) {
-	d := openT(t, t.TempDir(), Existing)
+	d := openDBT(t, t.TempDir(), Existing)
 	ctx := context.Background()
 	if err := d.Write(ctx, func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(ctx, "INSERT INTO settings(key, value) VALUES ('probe', 'one')")
@@ -206,7 +206,7 @@ func TestReadSeesCommittedWriteAndRunsDuringAWrite(t *testing.T) {
 }
 
 func TestWriteRollsBackOnError(t *testing.T) {
-	d := openT(t, t.TempDir(), Existing)
+	d := openDBT(t, t.TempDir(), Existing)
 	ctx := context.Background()
 	boom := errors.New("boom")
 	err := d.Write(ctx, func(tx *sql.Tx) error {
@@ -233,7 +233,7 @@ func TestWriteAcquireTimeoutIsBusy(t *testing.T) {
 	old := acquireTimeout
 	acquireTimeout = 50 * time.Millisecond
 	t.Cleanup(func() { acquireTimeout = old })
-	d := openT(t, t.TempDir(), Existing)
+	d := openDBT(t, t.TempDir(), Existing)
 	ctx := context.Background()
 	held, release := make(chan struct{}), make(chan struct{})
 	go func() {
@@ -251,7 +251,7 @@ func TestWriteAcquireTimeoutIsBusy(t *testing.T) {
 // the write connection is contention (409 / exit 3), like acquireTimeout; a
 // cancelled context is not, and passes through.
 func TestWriteParentDeadlineIsBusyCancelIsNot(t *testing.T) {
-	d := openT(t, t.TempDir(), Existing)
+	d := openDBT(t, t.TempDir(), Existing)
 	held, release := make(chan struct{}), make(chan struct{})
 	done := make(chan struct{})
 	go func() {
@@ -287,9 +287,9 @@ func TestBusyAcrossProcessesAndKill9Releases(t *testing.T) {
 	busyTimeoutMS = 300
 	t.Cleanup(func() { busyTimeoutMS = old })
 	dir := t.TempDir()
-	openT(t, dir, Existing).Close()
+	openDBT(t, dir, Existing).Close()
 
-	cmd := exec.Command(os.Args[0], "-test.run=^TestHelperHoldWriteLock$", "-test.v") //nolint:gosec // G204: re-runs this test binary as the lock-holder helper
+	cmd := osexec.Command(os.Args[0], "-test.run=^TestHelperHoldWriteLock$", "-test.v") //nolint:gosec // G204: re-runs this test binary as the lock-holder helper
 	cmd.Env = append(os.Environ(), "DRR_SQLSTORE_HOLDER="+dir)
 	out, err := cmd.StdoutPipe()
 	if err != nil {
@@ -303,7 +303,7 @@ func TestBusyAcrossProcessesAndKill9Releases(t *testing.T) {
 	for sc.Scan() && !strings.Contains(sc.Text(), "HOLDING") {
 	}
 
-	d := openT(t, dir, Existing)
+	d := openDBT(t, dir, Existing)
 	ctx := context.Background()
 	start := time.Now()
 	err = d.Write(ctx, func(*sql.Tx) error { return nil })
@@ -330,7 +330,7 @@ func TestHelperHoldWriteLock(t *testing.T) {
 	if dir == "" {
 		t.Skip("helper process only")
 	}
-	d, err := Open(context.Background(), dir, Existing)
+	d, err := openDB(context.Background(), dir, Existing)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -345,15 +345,15 @@ func TestHelperHoldWriteLock(t *testing.T) {
 // and only those; restore puts the production values back.
 func TestSetTimeoutsForTestAffectsLaterOpens(t *testing.T) {
 	ctx := context.Background()
-	before := openT(t, t.TempDir(), Existing)
+	before := openDBT(t, t.TempDir(), Existing)
 	restore := SetTimeoutsForTest(40*time.Millisecond, 60*time.Millisecond)
-	after := openT(t, t.TempDir(), Existing)
+	after := openDBT(t, t.TempDir(), Existing)
 	restore()
-	restored := openT(t, t.TempDir(), Existing)
+	restored := openDBT(t, t.TempDir(), Existing)
 
 	for _, c := range []struct {
 		name    string
-		d       *DB
+		d       *sqlDB
 		busy    string
 		acquire time.Duration
 	}{
@@ -380,7 +380,7 @@ func TestSetTimeoutsForTestAffectsLaterOpens(t *testing.T) {
 // and drr's own id beside tables at user_version 0 is refused as well.
 func TestApplicationIDIsStampedAndChecked(t *testing.T) {
 	ctx := context.Background()
-	d := openT(t, t.TempDir(), Existing)
+	d := openDBT(t, t.TempDir(), Existing)
 	if err := d.Read(ctx, func(tx *sql.Tx) error {
 		if got, want := pragma(t, tx, "application_id"), strconv.Itoa(ApplicationID); got != want {
 			t.Errorf("fresh application_id = %s, want %s", got, want)
@@ -405,7 +405,7 @@ func TestApplicationIDIsStampedAndChecked(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, mode := range []Mode{Existing, Migrate} {
-		if _, err := Open(ctx, dir, mode); !errors.Is(err, ErrNotDrr) || !strings.Contains(err.Error(), "application_id") {
+		if _, err := openDB(ctx, dir, mode); !errors.Is(err, ErrNotDrr) || !strings.Contains(err.Error(), "application_id") {
 			t.Errorf("Open(mode %d) on a foreign v1 database = %v, want ErrNotDrr naming application_id", mode, err)
 		}
 	}
@@ -414,12 +414,12 @@ func TestApplicationIDIsStampedAndChecked(t *testing.T) {
 	}
 
 	dir = t.TempDir()
-	d = openT(t, dir, Existing)
+	d = openDBT(t, dir, Existing)
 	if _, err := d.write.ExecContext(ctx, "PRAGMA user_version = 0"); err != nil {
 		t.Fatal(err)
 	}
 	_ = d.Close()
-	if _, err := Open(ctx, dir, Migrate); !errors.Is(err, ErrNotDrr) || !strings.Contains(err.Error(), "no drr schema version") {
+	if _, err := openDB(ctx, dir, Migrate); !errors.Is(err, ErrNotDrr) || !strings.Contains(err.Error(), "no drr schema version") {
 		t.Errorf("Open on drr's id at user_version 0 = %v, want ErrNotDrr (no schema version)", err)
 	}
 }
@@ -435,7 +435,7 @@ func TestOpenRefusesANonSQLiteFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, mode := range []Mode{Existing, Migrate} {
-		if _, err := Open(ctx, dir, mode); !errors.Is(err, ErrNotDrr) {
+		if _, err := openDB(ctx, dir, mode); !errors.Is(err, ErrNotDrr) {
 			t.Errorf("Open(mode %d) on a non-SQLite file = %v, want ErrNotDrr", mode, err)
 		}
 	}

@@ -276,7 +276,7 @@ func TestListMatchesTheEngine(t *testing.T) {
 }
 
 // A search past its deadline answers 503 {"error":"timeout"} (spec §4.3),
-// never 409: sqlstore reports a deadline at BEGIN as busy, so the deadline is
+// never 409: the engine reports a deadline at BEGIN as busy, so the deadline is
 // decided first (D55).
 func TestListSearchDeadlineIs503(t *testing.T) {
 	seedReaderFixture(t)

@@ -16,7 +16,7 @@ import (
 
 	"github.com/alecthomas/kong"
 
-	"drr/sqlstore"
+	"drr/engine"
 )
 
 // D13/D45: the process's fetch exclusions bind every fetch path of the
@@ -140,7 +140,7 @@ func TestServeInstallsItsFetchExclusions(t *testing.T) {
 	setExclusions(t, excludeFilter{})
 	// A data dir serve cannot open makes Run return right after its first
 	// steps instead of listening.
-	if err := os.WriteFile(filepath.Join(dir, sqlstore.FileName), []byte("not a database"), 0o640); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, engine.FileName), []byte("not a database"), 0o640); err != nil {
 		t.Fatal(err)
 	}
 	want := excludeFilter{ExcludeTag: []string{"tg"}, ExcludeFeed: []int{4}}

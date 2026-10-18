@@ -28,7 +28,6 @@ import (
 	"modernc.org/sqlite"
 
 	"drr/engine"
-	"drr/sqlstore"
 )
 
 // Dist is a read distribution (spec §8).
@@ -421,7 +420,7 @@ func Key(ctx context.Context, spec Spec) (string, error) {
 		return "", err
 	}
 	h := sha256.New()
-	db, err := sql.Open("sqlite", "file:"+filepath.Join(tmp, sqlstore.FileName)+"?mode=ro")
+	db, err := sql.Open("sqlite", "file:"+filepath.Join(tmp, engine.FileName)+"?mode=ro")
 	if err != nil {
 		return "", err
 	}
@@ -447,7 +446,7 @@ func Key(ctx context.Context, spec Spec) (string, error) {
 	}
 	fmt.Fprintf(h, "generator %d seed %d feeds %d\n", GeneratorVersion, spec.Seed, spec.Feeds)
 	fp := hex.EncodeToString(h.Sum(nil))[:12]
-	return fmt.Sprintf("s%d-g%d-%s-%s-%d", sqlstore.SchemaVersion, GeneratorVersion, fp, spec.Dist, spec.Articles), nil
+	return fmt.Sprintf("s%d-g%d-%s-%s-%d", engine.SchemaVersion, GeneratorVersion, fp, spec.Dist, spec.Articles), nil
 }
 
 // Cached returns spec's store under root, building it when missing: in a
@@ -471,7 +470,7 @@ func Cached(ctx context.Context, root string, spec Spec) (string, error) {
 		return "", err
 	}
 	dst := filepath.Join(root, key)
-	if _, err := os.Stat(filepath.Join(dst, sqlstore.FileName)); err == nil {
+	if _, err := os.Stat(filepath.Join(dst, engine.FileName)); err == nil {
 		return dst, nil
 	} else if !errors.Is(err, fs.ErrNotExist) {
 		return "", err
@@ -525,7 +524,7 @@ func Clone(ctx context.Context, src, dst string) error {
 	if err := os.MkdirAll(dst, 0o750); err != nil {
 		return err
 	}
-	db, err := sql.Open("sqlite", "file:"+filepath.Join(src, sqlstore.FileName)+"?mode=ro")
+	db, err := sql.Open("sqlite", "file:"+filepath.Join(src, engine.FileName)+"?mode=ro")
 	if err != nil {
 		return err
 	}
@@ -540,7 +539,7 @@ func Clone(ctx context.Context, src, dst string) error {
 		if !ok {
 			return fmt.Errorf("driver connection %T cannot back up", dc)
 		}
-		bk, err := b.NewBackup(filepath.Join(dst, sqlstore.FileName))
+		bk, err := b.NewBackup(filepath.Join(dst, engine.FileName))
 		if err != nil {
 			return err
 		}
@@ -600,7 +599,7 @@ type Stats struct {
 // ReadStats reads s's Stats from the store in dir.
 func ReadStats(ctx context.Context, dir string) (Stats, error) {
 	var s Stats
-	db, err := sql.Open("sqlite", "file:"+filepath.Join(dir, sqlstore.FileName)+"?mode=ro")
+	db, err := sql.Open("sqlite", "file:"+filepath.Join(dir, engine.FileName)+"?mode=ro")
 	if err != nil {
 		return s, err
 	}
@@ -633,7 +632,7 @@ func ReadStats(ctx context.Context, dir string) (Stats, error) {
 // MatchCount is how many titles match an FTS5 expression (the probe's µs per
 // match), on a dedicated read-only connection.
 func MatchCount(ctx context.Context, dir, match string) (int64, error) {
-	db, err := sql.Open("sqlite", "file:"+filepath.Join(dir, sqlstore.FileName)+"?mode=ro")
+	db, err := sql.Open("sqlite", "file:"+filepath.Join(dir, engine.FileName)+"?mode=ro")
 	if err != nil {
 		return 0, err
 	}

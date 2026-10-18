@@ -1,4 +1,4 @@
-package sqlstore
+package engine
 
 import (
 	"context"
@@ -19,7 +19,7 @@ func TestSchemaVersionIsLatestMigration(t *testing.T) {
 
 // Spec §3.4: a fresh database is schema version 1, with exactly these objects.
 func TestFreshDatabaseIsSchemaV1(t *testing.T) {
-	d := openT(t, t.TempDir(), Existing)
+	d := openDBT(t, t.TempDir(), Existing)
 	ctx := context.Background()
 	var names []string
 	var uv int
@@ -62,7 +62,7 @@ func TestFreshDatabaseIsSchemaV1(t *testing.T) {
 }
 
 func TestFreshDatabaseSettings(t *testing.T) {
-	d := openT(t, t.TempDir(), Existing)
+	d := openDBT(t, t.TempDir(), Existing)
 	ctx := context.Background()
 	inst, err := d.Instance(ctx)
 	if err != nil {
@@ -97,7 +97,7 @@ func TestFreshDatabaseSettings(t *testing.T) {
 func TestInstanceIsPerDatabaseAndStable(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()
-	instance := func(d *DB) string {
+	instance := func(d *sqlDB) string {
 		t.Helper()
 		s, err := d.Instance(ctx)
 		if err != nil {
@@ -105,11 +105,11 @@ func TestInstanceIsPerDatabaseAndStable(t *testing.T) {
 		}
 		return s
 	}
-	a := openT(t, dir, Existing)
+	a := openDBT(t, dir, Existing)
 	ia := instance(a)
 	_ = a.Close()
-	ia2 := instance(openT(t, dir, Existing))
-	ib := instance(openT(t, t.TempDir(), Existing))
+	ia2 := instance(openDBT(t, dir, Existing))
+	ib := instance(openDBT(t, t.TempDir(), Existing))
 	if ia != ia2 {
 		t.Errorf("reopen changed the instance: %s → %s", ia, ia2)
 	}
@@ -131,12 +131,12 @@ func withMigration(t *testing.T, m migration) {
 func TestExistingModeRefusesLowerVersionMigrateApplies(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()
-	openT(t, dir, Existing).Close() // at v1
+	openDBT(t, dir, Existing).Close() // at v1
 	withMigration(t, migration{version: 2, up: func(ctx context.Context, tx *sql.Tx) error {
 		_, err := tx.ExecContext(ctx, "INSERT INTO settings(key, value) VALUES ('v2', 1)")
 		return err
 	}})
-	_, err := Open(ctx, dir, Existing)
+	_, err := openDB(ctx, dir, Existing)
 	if !errors.Is(err, ErrSchemaVersion) || !strings.Contains(err.Error(), "drr store migrate") {
 		t.Fatalf("Open(Existing) on v1 with v2 compiled in = %v, want ErrSchemaVersion naming `drr store migrate`", err)
 	}
@@ -157,7 +157,7 @@ func TestExistingModeRefusesLowerVersionMigrateApplies(t *testing.T) {
 	if uv != 1 || v2 != 0 {
 		t.Fatalf("after the refused Open: user_version %d, %d v2 rows; want 1 and 0", uv, v2)
 	}
-	d := openT(t, dir, Migrate)
+	d := openDBT(t, dir, Migrate)
 	var n int
 	_ = d.Read(ctx, func(tx *sql.Tx) error {
 		return tx.QueryRowContext(ctx, "SELECT count(*) FROM settings WHERE key='v2'").Scan(&n)
@@ -170,13 +170,13 @@ func TestExistingModeRefusesLowerVersionMigrateApplies(t *testing.T) {
 func TestRefusesNewerVersion(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()
-	d := openT(t, dir, Existing)
+	d := openDBT(t, dir, Existing)
 	if _, err := d.write.ExecContext(ctx, "PRAGMA user_version = 99"); err != nil {
 		t.Fatal(err)
 	}
 	_ = d.Close()
 	for _, mode := range []Mode{Existing, Migrate} {
-		if _, err := Open(ctx, dir, mode); !errors.Is(err, ErrSchemaVersion) {
+		if _, err := openDB(ctx, dir, mode); !errors.Is(err, ErrSchemaVersion) {
 			t.Errorf("Open(mode %d) on v99 = %v, want ErrSchemaVersion", mode, err)
 		}
 	}
@@ -193,7 +193,7 @@ func TestRefusesForeignSQLiteFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = db.Close()
-	if _, err := Open(ctx, dir, Migrate); !errors.Is(err, ErrNotDrr) {
+	if _, err := openDB(ctx, dir, Migrate); !errors.Is(err, ErrNotDrr) {
 		t.Fatalf("Open on a foreign database = %v, want ErrNotDrr", err)
 	}
 }
@@ -203,7 +203,7 @@ func TestRefusesForeignSQLiteFile(t *testing.T) {
 func TestRebuildMigrationRunsWithForeignKeysOff(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()
-	openT(t, dir, Existing).Close()
+	openDBT(t, dir, Existing).Close()
 	var fkDuring string
 	withMigration(t, migration{version: 2, rebuild: true, up: func(ctx context.Context, tx *sql.Tx) error {
 		if err := tx.QueryRowContext(ctx, "PRAGMA foreign_keys").Scan(&fkDuring); err != nil {
@@ -216,7 +216,7 @@ func TestRebuildMigrationRunsWithForeignKeysOff(t *testing.T) {
 			ALTER TABLE recipes_new RENAME TO recipes;`)
 		return err
 	}})
-	d := openT(t, dir, Migrate)
+	d := openDBT(t, dir, Migrate)
 	if fkDuring != "0" {
 		t.Errorf("foreign_keys during a rebuild migration = %s, want 0", fkDuring)
 	}
@@ -233,13 +233,13 @@ func TestRebuildMigrationRunsWithForeignKeysOff(t *testing.T) {
 func TestRebuildMigrationAbortsOnForeignKeyViolation(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()
-	openT(t, dir, Existing).Close()
+	openDBT(t, dir, Existing).Close()
 	withMigration(t, migration{version: 2, rebuild: true, up: func(ctx context.Context, tx *sql.Tx) error {
 		_, err := tx.ExecContext(ctx,
 			"INSERT INTO articles(feed_id, fetched_at, pack, off, len) VALUES (12345, 1, 0, 0, 1)")
 		return err
 	}})
-	if _, err := Open(ctx, dir, Migrate); err == nil || !strings.Contains(err.Error(), "foreign key") {
+	if _, err := openDB(ctx, dir, Migrate); err == nil || !strings.Contains(err.Error(), "foreign key") {
 		t.Fatalf("Open = %v, want a foreign key violation error", err)
 	}
 	// The migration rolled back: the file is still at version 1 (read it raw —
@@ -264,8 +264,8 @@ func TestWriteAbortsWhenSchemaVersionChanged(t *testing.T) {
 	onFatal = func(err error) { fatal = err }
 	t.Cleanup(func() { onFatal = old })
 	dir := t.TempDir()
-	d := openT(t, dir, Existing)
-	other := openT(t, dir, Existing)
+	d := openDBT(t, dir, Existing)
+	other := openDBT(t, dir, Existing)
 	if _, err := other.write.ExecContext(ctx, "PRAGMA user_version = 7"); err != nil {
 		t.Fatal(err)
 	}
@@ -286,10 +286,10 @@ func TestWriteAbortsWhenDatabaseReplaced(t *testing.T) {
 	onFatal = func(err error) { fatal = err }
 	t.Cleanup(func() { onFatal = old })
 	dir := t.TempDir()
-	d := openT(t, dir, Existing)
+	d := openDBT(t, dir, Existing)
 	// Swap a different database file in under the same name.
 	other := t.TempDir()
-	openT(t, other, Existing).Close()
+	openDBT(t, other, Existing).Close()
 	if err := os.Rename(other+"/"+FileName, dir+"/"+FileName); err != nil {
 		t.Fatal(err)
 	}

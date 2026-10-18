@@ -3,7 +3,7 @@
 #
 #   <area>   a label, printed in the report
 #   <regex>  a POSIX ERE matched against the profile's import path
-#            (`drr/engine/packs.go`, `drr/store/local.go`) — the line:col span
+#            (`drr/engine/packs.go`, `drr/engine/sqldb.go`) — the line:col span
 #            is stripped before matching, so patterns are plain path regexes
 #   <floor>  the minimum statement coverage percentage for that area
 #
@@ -35,12 +35,13 @@
 #
 # The areas are the risk surface, not the package list: `engine` is drr's
 # writer (a regression there corrupts packs, ids or counters that `store check`
-# can only report); `sqlstore` owns drr.db's open, pragmas and migrations (a
-# regression there migrates, WAL-switches or overwrites a file it should
-# refuse); `store` is the local data-dir backend the fetch path's asset uploads
-# go through; `mod` is the content pipeline, and `ingest` the feed parser and
-# the external-ingest protocol. `total` is everything in the profile, the
-# command layer in package drr included.
+# can only report); its connection layer (sqldb.go, schema.go: open, pragmas,
+# migrations; a regression there migrates, WAL-switches or overwrites a file it
+# should refuse) and the asset tree (assetstore.go) the fetch path's uploads
+# go through are inside it since the storage collapse (D74, the storage-collapse spec §2.1);
+# `mod` is the content pipeline, and `ingest` the feed parser and the
+# external-ingest protocol. `total` is everything in the profile, the command
+# layer in package drr included.
 #
 # Every row was re-derived for drr's packages at the end of step 2 (2026-10-06),
 # and its trailing comment is the lowest of those three measurements (for
@@ -63,8 +64,6 @@
 
 total       .                         87.0  # 88.2  every package but internal/srrimport (re-derived at step 4b.6, 2026-10-06)
 engine      ^drr/engine/              81.0  # 82.5  the SQLite+packs writer
-sqlstore    ^drr/sqlstore/            83.0  # 84.8  drr.db's open, pragmas, pools and migrations
-store       ^drr/store/               81.0  # 82.6  the local data-dir backend (asset uploads)
 mod         ^drr/mod/                 94.0  # 95.4  the content pipeline
 ingest      ^drr/ingest/              92.0  # 93.5  the feed parser + external protocol
 importer    ^drr/importer/            87.0  # 88.8  drr import srr (lowest of 3 runs, 2026-10-06, step 4b.6)

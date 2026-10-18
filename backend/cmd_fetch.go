@@ -21,7 +21,6 @@ import (
 
 	"drr/engine"
 	"drr/mod"
-	"drr/store"
 
 	"golang.org/x/sync/errgroup"
 )
@@ -853,20 +852,19 @@ func (o *FetchCmd) snapshot(ctx context.Context, now int64) (*fetchSnapshot, err
 
 // fanOut is the network half of a cycle: it fetches every snapshot feed in
 // parallel with no store scope open. Its only store writes are content-hash
-// assets/ files, through its own local backend handle; every per-feed result
+// assets/ files, through the process store (assets/ tree); every per-feed result
 // (new items, fetch state, seen stamps) lands on the snapshot Feed objects,
 // whose pre-fan-out guard records it captures first.
 func (o *FetchCmd) fanOut(ctx context.Context, client *http.Client, now int64, snap *fetchSnapshot, onFeed func(feedProgress), res *fetchResults) error {
-	be, err := store.Open(globals.Store)
+	st, err := openStore(ctx)
 	if err != nil {
 		return err
 	}
-	defer be.Close()
 	// Asset uploader for the end-of-pipeline self-hosting step, shared across
-	// workers (the store backend is concurrent-safe). It reads files an ingest
+	// workers (the process store is concurrent-safe). It reads files an ingest
 	// strategy left in the run's cache dir and uploads them under a
 	// content-hash key — no outbound HTTP of its own.
-	assets := newAssetFetcher(be, globals.MaxAssetSize, globals.AssetProcess)
+	assets := newAssetFetcher(st, globals.MaxAssetSize, globals.AssetProcess)
 	assets.peek = strings.Fields(globals.AssetPeek)
 	assets.procTimeout = globals.AssetProcessTimeout
 	// Run-global asset worker pool + run/shutdown ctx for the singleflight body:

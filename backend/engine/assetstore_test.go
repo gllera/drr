@@ -1,7 +1,6 @@
-package store
+package engine
 
 import (
-	"context"
 	"errors"
 	"io"
 	"io/fs"
@@ -13,17 +12,16 @@ import (
 	"time"
 )
 
-var ctx = context.Background()
+// Valid asset keys (AssetKeyRe): two keys sharing one shard directory.
+const (
+	keyA = "assets/ab/0123456789abcdef.txt"
+	keyB = "assets/ab/fedcba9876543210.txt"
+)
 
-func setupLocalStore(t *testing.T) (Backend, string) {
+func setupLocalStore(t *testing.T) (*Store, string) {
 	t.Helper()
-	dir := t.TempDir()
-	b, err := Open(dir)
-	if err != nil {
-		t.Fatalf("Open: %v", err)
-	}
-	t.Cleanup(func() { b.Close() })
-	return b, dir
+	st := openT(t, Options{})
+	return st, st.Dir()
 }
 
 func readAllClose(t *testing.T, rc io.ReadCloser) string {
@@ -39,13 +37,12 @@ func readAllClose(t *testing.T, rc io.ReadCloser) string {
 	return string(data)
 }
 
-// Open takes the data dir as a path, verbatim. It once parsed it as a URL,
-// so a name holding a %-escape (x%41) opened another directory (xA) than the
-// one the engine opens, and a '#' cut the name short. sqlstore refuses those
-// three bytes in a data dir (a file: URI is spliced from it), but `drr asset
-// heal` opens the asset store before drr.db, so the asset store must not
-// depend on that refusal.
-func TestOpenTakesTheDirVerbatim(t *testing.T) {
+// The asset methods join a key onto the data dir as a path, verbatim. The old
+// asset store once parsed the dir as a URL, so a name holding a %-escape (x%41)
+// wrote under another directory (xA) than the one the engine opens, and a '#'
+// cut the name short. Engine.Open now refuses those bytes outright (a file:
+// URI is spliced from the dir), so the join is exercised on a bare Store.
+func TestAssetPutTakesTheDirVerbatim(t *testing.T) {
 	root := t.TempDir()
 	for _, name := range []string{"x%41", "xA", "y#z", "y"} {
 		if err := os.Mkdir(filepath.Join(root, name), 0o755); err != nil {
@@ -53,14 +50,11 @@ func TestOpenTakesTheDirVerbatim(t *testing.T) {
 		}
 	}
 	for _, name := range []string{"x%41", "y#z"} {
-		b, err := Open(filepath.Join(root, name))
-		if err != nil {
-			t.Fatalf("Open(%q): %v", name, err)
+		st := &Store{dir: filepath.Join(root, name)}
+		if err := st.AssetPut(ctx, keyA, strings.NewReader(name)); err != nil {
+			t.Fatalf("AssetPut under %q: %v", name, err)
 		}
-		if err := b.AtomicPut(ctx, "assets/ab/k.txt", strings.NewReader(name)); err != nil {
-			t.Fatalf("AtomicPut under %q: %v", name, err)
-		}
-		got, err := os.ReadFile(filepath.Join(root, name, "assets", "ab", "k.txt"))
+		got, err := os.ReadFile(filepath.Join(root, name, "assets", "ab", "0123456789abcdef.txt"))
 		if err != nil || string(got) != name {
 			t.Errorf("the object for %q is not under %q: (%q, %v)", name, name, got, err)
 		}
@@ -72,29 +66,31 @@ func TestOpenTakesTheDirVerbatim(t *testing.T) {
 	}
 }
 
-// Open rejects a path that is a regular file ("is not a directory") or that
-// does not exist ("checking path"): distinct errors, so an operator can tell
-// a typo'd path from a wrong target.
-func TestOpenRejects(t *testing.T) {
-	file := filepath.Join(t.TempDir(), "file.txt")
-	if err := os.WriteFile(file, []byte("x"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := Open(file); err == nil || !strings.Contains(err.Error(), "is not a directory") {
-		t.Errorf("Open(regular file) err = %v, want 'is not a directory'", err)
-	}
-	missing := filepath.Join(t.TempDir(), "does-not-exist")
-	if _, err := Open(missing); err == nil || !strings.Contains(err.Error(), "checking path") {
-		t.Errorf("Open(missing path) err = %v, want 'checking path'", err)
+// An invalid key is an error on every method, never a join (assetPath).
+func TestAssetMethodsRefuseInvalidKeys(t *testing.T) {
+	st, _ := setupLocalStore(t)
+	for _, key := range []string{"drr.db", "assets/../drr.db", "atomic.txt", "assets/ab/k.txt"} {
+		if _, err := st.AssetGet(ctx, key); err == nil {
+			t.Errorf("AssetGet(%q) = nil error, want refusal", key)
+		}
+		if _, err := st.AssetStat(ctx, key); err == nil {
+			t.Errorf("AssetStat(%q) = nil error, want refusal", key)
+		}
+		if err := st.AssetPut(ctx, key, strings.NewReader("x")); err == nil {
+			t.Errorf("AssetPut(%q) = nil error, want refusal", key)
+		}
+		if _, _, err := st.AssetStatOptional(ctx, key); err == nil {
+			t.Errorf("AssetStatOptional(%q) = nil error, want refusal", key)
+		}
 	}
 }
 
-func TestLocalAtomicPutCreatesSubdirectories(t *testing.T) {
+func TestAssetPutCreatesSubdirectories(t *testing.T) {
 	b, dir := setupLocalStore(t)
-	if err := b.AtomicPut(ctx, "assets/ab/file.txt", strings.NewReader("data")); err != nil {
-		t.Fatalf("AtomicPut: %v", err)
+	if err := b.AssetPut(ctx, keyA, strings.NewReader("data")); err != nil {
+		t.Fatalf("AssetPut: %v", err)
 	}
-	rc, err := b.Get(ctx, "assets/ab/file.txt")
+	rc, err := b.AssetGet(ctx, keyA)
 	if err != nil {
 		t.Fatalf("Get: %v", err)
 	}
@@ -106,48 +102,51 @@ func TestLocalAtomicPutCreatesSubdirectories(t *testing.T) {
 	}
 }
 
-func TestLocalAtomicPutNoTempFileRemains(t *testing.T) {
+func TestAssetPutNoTempFileRemains(t *testing.T) {
 	b, dir := setupLocalStore(t)
-	if err := b.AtomicPut(ctx, "atomic.txt", strings.NewReader("content")); err != nil {
-		t.Fatalf("AtomicPut: %v", err)
+	if err := b.AssetPut(ctx, keyA, strings.NewReader("content")); err != nil {
+		t.Fatalf("AssetPut: %v", err)
 	}
-	if matches, _ := filepath.Glob(filepath.Join(dir, "atomic.txt.tmp.*")); len(matches) != 0 {
-		t.Errorf("temp file(s) remain after AtomicPut: %v", matches)
+	if matches, _ := filepath.Glob(filepath.Join(dir, keyA+".tmp.*")); len(matches) != 0 {
+		t.Errorf("temp file(s) remain after AssetPut: %v", matches)
 	}
-	rc, _ := b.Get(ctx, "atomic.txt")
+	rc, _ := b.AssetGet(ctx, keyA)
 	if got := readAllClose(t, rc); got != "content" {
 		t.Errorf("content = %q, want %q", got, "content")
 	}
 }
 
-// A failed AtomicPut (here a failing reader) must not leave the
+// A failed AssetPut (here a failing reader) must not leave the
 // uniqueTempName(<key>) staging file behind: otherwise a recurring failure (a
 // full disk hit every serve --interval cycle) accumulates orphans.
-func TestLocalAtomicPutFailureRemovesTempFile(t *testing.T) {
+func TestAssetPutFailureRemovesTempFile(t *testing.T) {
 	b, dir := setupLocalStore(t)
 	wantErr := errors.New("injected read failure")
-	if err := b.AtomicPut(ctx, "atomic.txt", iotest.ErrReader(wantErr)); err == nil {
-		t.Fatal("AtomicPut with a failing reader should return an error")
+	if err := b.AssetPut(ctx, keyA, iotest.ErrReader(wantErr)); err == nil {
+		t.Fatal("AssetPut with a failing reader should return an error")
 	}
 	// uniqueTempName appends .tmp.<pid>.<counter>, so glob rather than a fixed name.
-	matches, _ := filepath.Glob(filepath.Join(dir, "atomic.txt.tmp.*"))
+	matches, _ := filepath.Glob(filepath.Join(dir, keyA+".tmp.*"))
 	if len(matches) != 0 {
-		t.Errorf("temp file(s) leaked after failed AtomicPut: %v", matches)
+		t.Errorf("temp file(s) leaked after failed AssetPut: %v", matches)
 	}
-	if _, err := os.Stat(filepath.Join(dir, "atomic.txt")); !os.IsNotExist(err) {
-		t.Error("destination file should not exist after a failed AtomicPut")
+	if _, err := os.Stat(filepath.Join(dir, keyA)); !os.IsNotExist(err) {
+		t.Error("destination file should not exist after a failed AssetPut")
 	}
 }
 
-// AtomicPut sweeps uniqueTempName leftovers a hard-killed predecessor stranded
+// AssetPut sweeps uniqueTempName leftovers a hard-killed predecessor stranded
 // in the target's directory (its rename never ran, and the per-process unique
 // name means nothing would ever overwrite them): stale ones (older than
 // tempSweepMaxAge) are removed, while a fresh one, potentially another live
 // writer's in-flight staging file, is kept by the age gate.
-func TestLocalAtomicPutSweepsStaleTempLeftovers(t *testing.T) {
+func TestAssetPutSweepsStaleTempLeftovers(t *testing.T) {
 	b, dir := setupLocalStore(t)
-	stale := filepath.Join(dir, "k.webp.tmp.99999.1")
-	fresh := filepath.Join(dir, "k.webp.tmp.99999.2")
+	stale := filepath.Join(dir, "assets", "ab", "0123456789abcdef.webp.tmp.99999.1")
+	fresh := filepath.Join(dir, "assets", "ab", "0123456789abcdef.txt.tmp.99999.2")
+	if err := os.MkdirAll(filepath.Dir(stale), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	for _, f := range []string{stale, fresh} {
 		if err := os.WriteFile(f, []byte("x"), 0o644); err != nil {
 			t.Fatal(err)
@@ -160,8 +159,8 @@ func TestLocalAtomicPutSweepsStaleTempLeftovers(t *testing.T) {
 
 	// A write to a DIFFERENT key in the same directory triggers the sweep:
 	// leftovers heal on any sibling write, not only a rewrite of their own key.
-	if err := b.AtomicPut(ctx, "other.txt", strings.NewReader("content")); err != nil {
-		t.Fatalf("AtomicPut: %v", err)
+	if err := b.AssetPut(ctx, keyB, strings.NewReader("content")); err != nil {
+		t.Fatalf("AssetPut: %v", err)
 	}
 	if _, err := os.Stat(stale); !os.IsNotExist(err) {
 		t.Errorf("stale temp leftover survived the sweep (err=%v), want removed", err)
@@ -206,7 +205,7 @@ func TestStaleTempUsesOneClock(t *testing.T) {
 
 // staleTemp comparing one clock is only half the fix: the sweep must actually
 // SUPPLY the filesystem's clock, i.e. its own just-created staging file's
-// mtime, rather than time.Now(). Both readings are host-now in the AtomicPut
+// mtime, rather than time.Now(). Both readings are host-now in the AssetPut
 // tests above, so those pass either way. Here the filesystem's clock reads
 // 48h AHEAD of this host's: a leftover stamped at host-now is then 48h old by
 // its reckoning and must be swept, which only happens if the reference came
@@ -255,7 +254,7 @@ func TestSweepTempLeftoversWithoutOwnTempDeletesNothing(t *testing.T) {
 		t.Errorf("an ancient leftover was swept with no reference mtime (err=%v); want no judgement", err)
 	}
 	// An unreadable directory is janitor work that must stay silent, never
-	// panic or fail the AtomicPut that triggered it.
+	// panic or fail the AssetPut that triggered it.
 	sweepTempLeftovers(filepath.Join(dir, "no-such-dir"), "k.webp.tmp.99999.1")
 }
 
@@ -287,42 +286,42 @@ func TestIsTempLeftover(t *testing.T) {
 // that was right there.
 func TestMissingKeyContract(t *testing.T) {
 	b, _ := setupLocalStore(t)
-	const missing = "assets/no-such-key.txt"
+	const missing = "assets/ab/00000000000000ff.txt"
 
-	rc, err := b.Get(ctx, missing)
+	rc, err := b.AssetGet(ctx, missing)
 	if rc != nil {
 		rc.Close()
 	}
 	if !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("Get(missing) err = %v, want errors.Is(err, fs.ErrNotExist)", err)
 	}
-	if err != nil && !strings.Contains(err.Error(), "no-such-key") {
+	if err != nil && !strings.Contains(err.Error(), "00000000000000ff") {
 		t.Errorf("Get(missing) err = %v, want it to name the key", err)
 	}
-	if _, err := b.Stat(ctx, missing); !errors.Is(err, fs.ErrNotExist) {
+	if _, err := b.AssetStat(ctx, missing); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("Stat(missing) err = %v, want errors.Is(err, fs.ErrNotExist)", err)
 	}
-	if size, exists, err := StatOptional(ctx, b, missing); err != nil || exists || size != 0 {
+	if size, exists, err := b.AssetStatOptional(ctx, missing); err != nil || exists || size != 0 {
 		t.Errorf("StatOptional(missing) = (%d, %v, %v), want (0, false, nil)", size, exists, err)
 	}
 
 	for _, tc := range []struct{ name, key, body string }{
-		{"nonempty", "assets/present.txt", "12345"},
-		{"zero-byte", "assets/empty.txt", ""},
+		{"nonempty", "assets/cd/1111111111111111.txt", "12345"},
+		{"zero-byte", "assets/cd/2222222222222222.txt", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if err := b.AtomicPut(ctx, tc.key, strings.NewReader(tc.body)); err != nil {
-				t.Fatalf("AtomicPut: %v", err)
+			if err := b.AssetPut(ctx, tc.key, strings.NewReader(tc.body)); err != nil {
+				t.Fatalf("AssetPut: %v", err)
 			}
-			rc, err := b.Get(ctx, tc.key)
+			rc, err := b.AssetGet(ctx, tc.key)
 			if err != nil {
 				t.Fatalf("Get(present) = %v, want nil", err)
 			}
 			rc.Close()
-			if n, err := b.Stat(ctx, tc.key); err != nil || n != int64(len(tc.body)) {
+			if n, err := b.AssetStat(ctx, tc.key); err != nil || n != int64(len(tc.body)) {
 				t.Errorf("Stat(present) = (%d, %v), want (%d, nil)", n, err, len(tc.body))
 			}
-			if ok, err := Exists(ctx, b, tc.key); err != nil || !ok {
+			if ok, err := b.AssetExists(ctx, tc.key); err != nil || !ok {
 				t.Errorf("Exists(present) = (%v, %v), want (true, nil)", ok, err)
 			}
 		})
@@ -334,10 +333,14 @@ func TestMissingKeyContract(t *testing.T) {
 // with ENOTDIR, which is not fs.ErrNotExist.
 func TestStatOptionalPassesOtherErrorsThrough(t *testing.T) {
 	b, dir := setupLocalStore(t)
+	// engine.Open created assets/ empty: swap it for a regular file.
+	if err := os.Remove(filepath.Join(dir, "assets")); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(filepath.Join(dir, "assets"), []byte("x"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	size, exists, err := StatOptional(ctx, b, "assets/ab/k.txt")
+	size, exists, err := b.AssetStatOptional(ctx, keyA)
 	if err == nil || errors.Is(err, fs.ErrNotExist) || exists || size != 0 {
 		t.Errorf("StatOptional under a regular file = (%d, %v, %v), want (0, false, a non-absence error)", size, exists, err)
 	}

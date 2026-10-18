@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -13,23 +14,21 @@ import (
 
 	"drr/engine"
 	"drr/mod"
-	"drr/store"
 )
 
-func tempStore(t *testing.T) store.Backend {
+func tempStore(t *testing.T) *engine.Store {
 	t.Helper()
-	dir := t.TempDir()
-	be, err := store.Open(dir)
+	st, err := engine.Open(context.Background(), t.TempDir(), engine.Options{})
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
-	t.Cleanup(func() { be.Close() })
-	return be
+	t.Cleanup(func() { st.Close() })
+	return st
 }
 
-func readKey(t *testing.T, be store.Backend, key string) []byte {
+func readKey(t *testing.T, st *engine.Store, key string) []byte {
 	t.Helper()
-	rc, err := be.Get(context.Background(), key)
+	rc, err := st.AssetGet(context.Background(), key)
 	if err != nil {
 		t.Fatalf("get %q: %v", key, err)
 	}
@@ -156,7 +155,7 @@ func TestUploadCacheRefSkipsProcessWhenSourceAlreadyUploaded(t *testing.T) {
 	// Pre-seed the store at the source-hash key with a sentinel.
 	sum := sha256.Sum256([]byte(jpegBytes))
 	key := contentHashKey(".jpg", sum)
-	if err := be.AtomicPut(context.Background(), key, strings.NewReader("ALREADY")); err != nil {
+	if err := be.AssetPut(context.Background(), key, strings.NewReader("ALREADY")); err != nil {
 		t.Fatalf("seed store: %v", err)
 	}
 
@@ -343,18 +342,6 @@ func TestUploadCacheRefProcessSubstitutesInputTokenWithinArg(t *testing.T) {
 	}
 }
 
-// keyCaptureBackend records the key handed to AtomicPut, so a test can tell
-// whether (and where) the asset layer wrote.
-type keyCaptureBackend struct {
-	store.Backend
-	gotKey string
-}
-
-func (m *keyCaptureBackend) AtomicPut(ctx context.Context, key string, r io.Reader) error {
-	m.gotKey = key
-	return m.Backend.AtomicPut(ctx, key, r)
-}
-
 func TestUploadCacheRefProcessOutputWritesFileBytes(t *testing.T) {
 	be := tempStore(t)
 	// {output} mode: the command writes the processed bytes to the output file
@@ -376,7 +363,7 @@ func TestUploadCacheRefProcessOutputWritesFileBytes(t *testing.T) {
 }
 
 func TestUploadCacheRefProcessOutputEmptyFileFailsSoft(t *testing.T) {
-	cap := &keyCaptureBackend{Backend: tempStore(t)}
+	cap := tempStore(t)
 	// Prints JSON but never writes the output file → empty output → fail-soft.
 	af := newAssetFetcher(cap, 1024, fakeProcess(t, "printf '{\"mimetype\":\"image/webp\"}'")+" {input} {output}")
 
@@ -434,7 +421,7 @@ func TestUploadCacheRefPeekSetsKeyExtension(t *testing.T) {
 }
 
 func TestUploadCacheRefPeekUnsupportedHostsOriginalSkipsProcess(t *testing.T) {
-	cap := &keyCaptureBackend{Backend: tempStore(t)}
+	cap := tempStore(t)
 	ran := filepath.Join(t.TempDir(), "ran")
 	af := newAssetFetcher(cap, 1024, fakeProcess(t, "touch '"+ran+"'\ncat \"$1\""))
 	af.peek = strings.Fields(fakeProcess(t, `printf '{"mimetype":"image/svg+xml","extension":"svg","supported":false}'`) + " {input}")
@@ -517,7 +504,7 @@ func TestUploadCacheRefSkipsWhenAlreadyPresent(t *testing.T) {
 
 	// Overwrite the stored object with a sentinel; a second call must find the
 	// key present and skip the re-upload, leaving the sentinel intact.
-	if err := be.AtomicPut(context.Background(), key, strings.NewReader("SENTINEL")); err != nil {
+	if err := be.AssetPut(context.Background(), key, strings.NewReader("SENTINEL")); err != nil {
 		t.Fatalf("seed store: %v", err)
 	}
 	key2, err := af.UploadCacheRef(context.Background(), cacheDir, "p.jpg")
@@ -631,33 +618,28 @@ func TestUploadCacheRefMissingFile(t *testing.T) {
 	}
 }
 
-// failMidWriteBackend wraps a real Backend and fails AtomicPut after writing
-// writeOK bytes, simulating a mid-stream crash or I/O error.  Get/Put/Rm/Close
-// are promoted from the embedded backend so the existence check works normally.
-type failMidWriteBackend struct {
-	store.Backend       // inner backend; Get/Put/Rm/Close pass through
-	writeOK       int64 // bytes to copy before injecting an error
+// failMidWritePut is an asset put that fails after draining writeOK bytes,
+// simulating a mid-stream crash or I/O error. It writes nothing, so the
+// existence check still reads the real store untouched.
+func failMidWritePut(writeOK int64) func(context.Context, string, io.Reader) error {
+	return func(_ context.Context, _ string, r io.Reader) error {
+		buf := make([]byte, writeOK)
+		io.ReadFull(r, buf) //nolint:errcheck // we intentionally discard the partial read
+		return errMidWrite
+	}
 }
 
 var errMidWrite = io.ErrUnexpectedEOF
 
-func (f *failMidWriteBackend) AtomicPut(_ context.Context, _ string, r io.Reader) error {
-	// Drain exactly writeOK bytes then return an error, simulating a mid-write failure.
-	buf := make([]byte, f.writeOK)
-	io.ReadFull(r, buf) //nolint:errcheck // we intentionally discard the partial read
-	return errMidWrite
-}
-
-// TestUploadCacheRefNoPartialFileOnAtomicPutFailure is the B6 regression test:
+// TestUploadCacheRefNoPartialFileOnAssetPutFailure is the B6 regression test:
 // a mid-upload failure must leave no partial object at the immutable
-// content-hash key.  With AtomicPut the write goes to a .tmp file; on failure
+// content-hash key.  With AssetPut the write goes to a .tmp file; on failure
 // the tmp is abandoned and the final key is never created, so the next
 // existence check returns "not found" rather than truncated bytes.
-func TestUploadCacheRefNoPartialFileOnAtomicPutFailure(t *testing.T) {
+func TestUploadCacheRefNoPartialFileOnAssetPutFailure(t *testing.T) {
 	inner := tempStore(t)
-	be := &failMidWriteBackend{Backend: inner, writeOK: 4} // fail after 4 bytes
-
-	af := newAssetFetcher(be, 1024, "")
+	af := newAssetFetcher(inner, 1024, "")
+	af.put = failMidWritePut(4) // fail after 4 bytes
 	cacheDir := t.TempDir()
 	// Content longer than writeOK so the mid-stream failure fires.
 	writeCacheFile(t, cacheDir, "photo.jpg", jpegBytes)
@@ -676,7 +658,7 @@ func TestUploadCacheRefNoPartialFileOnAtomicPutFailure(t *testing.T) {
 	}
 	if rc != nil {
 		rc.Close()
-		t.Errorf("partial object found at immutable key %q after failed upload; AtomicPut should prevent this", key)
+		t.Errorf("partial object found at immutable key %q after failed upload; AssetPut should prevent this", key)
 	}
 }
 
@@ -685,7 +667,7 @@ func TestUploadCacheRefNoPartialFileOnAtomicPutFailure(t *testing.T) {
 // (and the store existence round-trip it precedes), so peek runs exactly once for
 // the same source bytes.
 func TestUploadCacheRefMemoizesWithinRun(t *testing.T) {
-	cap := &keyCaptureBackend{Backend: tempStore(t)}
+	cap := tempStore(t)
 	af := newAssetFetcher(cap, 1024, "") // no asset-process; peek alone
 	runs := filepath.Join(t.TempDir(), "peekruns")
 	af.peek = strings.Fields(fakeProcess(t,
@@ -862,7 +844,7 @@ func TestUploadCacheRefDedupsOnAZeroByteObject(t *testing.T) {
 	be := tempStore(t)
 	sum := sha256.Sum256([]byte(jpegBytes))
 	key := contentHashKey(".jpg", sum)
-	if err := be.AtomicPut(context.Background(), key, strings.NewReader("")); err != nil {
+	if err := be.AssetPut(context.Background(), key, strings.NewReader("")); err != nil {
 		t.Fatalf("seed zero-byte object: %v", err)
 	}
 
@@ -939,26 +921,29 @@ func TestUploadCacheRefProcessStdoutEmptyFailsSoft(t *testing.T) {
 // A non-missing error from the existence-probe Stat must abort with a "check
 // asset" error — never a silent upload that races the real object.
 func TestUploadCacheRefStatProbeErrorAborts(t *testing.T) {
-	inner := tempStore(t)
-	be := &faultBackend{Backend: inner, stat: failAll()}
-	af := newAssetFetcher(be, 1024, "")
+	st := tempStore(t)
+	af := newAssetFetcher(st, 1024, "")
+	af.put = func(_ context.Context, key string, _ io.Reader) error {
+		t.Errorf("asset %q was uploaded despite the Stat probe error", key)
+		return nil
+	}
 	cacheDir := t.TempDir()
 	writeCacheFile(t, cacheDir, "photo.jpg", jpegBytes)
+
+	// A regular file where the key's shard directory belongs makes the probe's
+	// stat fail with ENOTDIR: neither presence nor fs.ErrNotExist.
+	sum := sha256.Sum256([]byte(jpegBytes))
+	shard := filepath.Join(st.Dir(), filepath.Dir(contentHashKey(".jpg", sum)))
+	if err := os.WriteFile(shard, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 
 	_, err := af.UploadCacheRef(context.Background(), cacheDir, "photo.jpg")
 	if err == nil {
 		t.Fatal("expected an error from the existence-probe Stat, got nil")
 	}
-	if !strings.Contains(err.Error(), "check asset") {
-		t.Errorf("err = %v, want it to mention 'check asset'", err)
-	}
-	// It must NOT have silently uploaded despite the probe failure.
-	sum := sha256.Sum256([]byte(jpegBytes))
-	if rc, gerr := getOptional(context.Background(), inner, contentHashKey(".jpg", sum)); gerr != nil {
-		t.Fatalf("Get: %v", gerr)
-	} else if rc != nil {
-		rc.Close()
-		t.Error("asset was uploaded despite the Stat probe error")
+	if errors.Is(err, fs.ErrNotExist) || !strings.Contains(err.Error(), "check asset") {
+		t.Errorf("err = %v, want a non-absence error mentioning 'check asset'", err)
 	}
 }
 
@@ -1053,7 +1038,7 @@ func TestHashSourcePrefixNeverPassesAsWholePayload(t *testing.T) {
 // for byte, under the same content-hash key.
 func TestUploadCacheRefStreamsOversizeSourceFromDisk(t *testing.T) {
 	shrinkAssetMemory(t, 8)
-	cap := &keyCaptureBackend{Backend: tempStore(t)}
+	cap := tempStore(t)
 	af := newAssetFetcher(cap, 1024, "")
 	cacheDir := t.TempDir()
 	writeCacheFile(t, cacheDir, "shot.png", pngBytes)

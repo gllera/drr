@@ -16,7 +16,7 @@ import (
 	"testing"
 	"time"
 
-	"drr/sqlstore"
+	"drr/engine"
 )
 
 // doReq sends body as JSON, labelled the way the admin console's api() labels
@@ -555,12 +555,12 @@ func TestServeWriteErrStatusIsStructural(t *testing.T) {
 		t.Errorf("lock contention = %d, want 409", rec3.Code)
 	}
 
-	// drr's write lock is SQLite's: sqlstore.ErrBusy wraps os.ErrExist, so the
+	// drr's write lock is SQLite's: engine.ErrBusy wraps os.ErrExist, so the
 	// same structural rule answers 409 for it (D7).
 	rec4 := httptest.NewRecorder()
-	writeErr(rec4, fmt.Errorf("feed save: %w", sqlstore.ErrBusy))
+	writeErr(rec4, fmt.Errorf("feed save: %w", engine.ErrBusy))
 	if rec4.Code != http.StatusConflict {
-		t.Errorf("sqlstore.ErrBusy = %d, want 409", rec4.Code)
+		t.Errorf("engine.ErrBusy = %d, want 409", rec4.Code)
 	}
 }
 
@@ -568,15 +568,15 @@ func TestServeWriteErrStatusIsStructural(t *testing.T) {
 // a data dir it cannot open fails the start instead of the first request.
 func TestServeOpensTheStoreBeforeListening(t *testing.T) {
 	dir := testGlobals(t, Globals{})
-	if err := os.WriteFile(filepath.Join(dir, sqlstore.FileName), []byte("not a database"), 0o640); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, engine.FileName), []byte("not a database"), 0o640); err != nil {
 		t.Fatal(err)
 	}
 	done := make(chan error, 1)
 	go func() { done <- (&ServeCmd{Addr: "127.0.0.1:0"}).Run() }()
 	select {
 	case err := <-done:
-		if !errors.Is(err, sqlstore.ErrNotDrr) {
-			t.Fatalf("Run = %v, want an error wrapping sqlstore.ErrNotDrr", err)
+		if !errors.Is(err, engine.ErrNotDrr) {
+			t.Fatalf("Run = %v, want an error wrapping engine.ErrNotDrr", err)
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("serve is still running on a data dir it cannot open: it listened before opening drr.db")
@@ -593,8 +593,8 @@ func TestOpenStoreMigratePrimesTheProcessStore(t *testing.T) {
 	storeMemo.Lock()
 	primed, mode := storeMemo.s, storeMemo.mode
 	storeMemo.Unlock()
-	if mode != sqlstore.Migrate {
-		t.Fatalf("openStoreMigrate opened the store with mode %v, want sqlstore.Migrate", mode)
+	if mode != engine.Migrate {
+		t.Fatalf("openStoreMigrate opened the store with mode %v, want engine.Migrate", mode)
 	}
 	s, err := openStore(ctx)
 	if err != nil {

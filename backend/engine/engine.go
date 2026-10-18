@@ -8,8 +8,6 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
-
-	"drr/sqlstore"
 )
 
 // The data dir's two file trees beside drr.db (spec §3.1).
@@ -20,9 +18,9 @@ const (
 
 // Options configures Open.
 type Options struct {
-	// Mode is sqlstore's: Existing (the zero value) or Migrate (serve
+	// Mode is Existing (the zero value) or Migrate (serve
 	// startup, `store migrate`).
-	Mode sqlstore.Mode
+	Mode Mode
 	// RotateSize is the pack rotation threshold; 0 means RotateSize. Tests
 	// shrink it.
 	RotateSize int64
@@ -32,7 +30,7 @@ type Options struct {
 
 // Store is an open data dir: drr.db, packs/ and assets/.
 type Store struct {
-	db       *sqlstore.DB
+	db       *sqlDB
 	dir      string
 	instance string
 	fs       FS
@@ -40,11 +38,11 @@ type Store struct {
 	matchers matcherCache
 }
 
-// Open opens (creating when missing) the data dir: sqlstore.Open for drr.db,
+// Open opens (creating when missing) the data dir: openDB for drr.db,
 // then settings.instance (read once: a swapped drr.db is fatal at the next
 // write, spec §2.3), then packs/ and assets/ (0750).
 func Open(ctx context.Context, dir string, opt Options) (*Store, error) {
-	db, err := sqlstore.Open(ctx, dir, opt.Mode)
+	db, err := openDB(ctx, dir, opt.Mode)
 	if err != nil {
 		return nil, err
 	}
@@ -108,7 +106,7 @@ func (s *Store) Read(ctx context.Context, fn func(*Tx) error) error {
 	return s.db.Read(ctx, func(tx *sql.Tx) error { return fn(&Tx{s: s, tx: tx}) })
 }
 
-// Write runs fn in one BEGIN IMMEDIATE transaction (sqlstore.Write) and, when
+// Write runs fn in one BEGIN IMMEDIATE transaction (sqlDB.Write) and, when
 // fn succeeds, calls the FS gate as the last act before COMMIT: a gate error
 // rolls everything back, exactly like a crash before COMMIT (design §2.1).
 // Counters are bumped eagerly inside fn (Tx.bump), so nothing happens after it.

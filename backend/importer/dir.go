@@ -8,6 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"drr/engine"
 )
 
 // The entries `drr import srr` creates in its target <dir> (design §2.1). A
@@ -17,9 +19,7 @@ const (
 	importDirName = ".import"
 	packsName     = "packs"
 	assetsName    = "assets"
-	// dbName is sqlstore.FileName, spelled out: the importer's import
-	// allowlist has drr/engine but not drr/sqlstore.
-	dbName = "drr.db"
+	dbName        = engine.FileName
 )
 
 // The labels publish passes to the publishHook test seam, each right after

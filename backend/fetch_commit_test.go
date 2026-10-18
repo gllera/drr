@@ -22,7 +22,6 @@ import (
 
 	"drr/engine"
 	"drr/mod"
-	"drr/sqlstore"
 )
 
 // The write phase end to end (step-2 design §3.5).
@@ -441,7 +440,7 @@ func TestFetchFanOutHoldsNoTransaction(t *testing.T) {
 	db, _, dir := setupTestDB(t)
 	var probed atomic.Bool
 	url := hookedRSSServer(t, func() {
-		other, err := sql.Open("sqlite", "file:"+filepath.Join(dir, sqlstore.FileName)+"?mode=rw&_pragma=busy_timeout(0)")
+		other, err := sql.Open("sqlite", "file:"+filepath.Join(dir, engine.FileName)+"?mode=rw&_pragma=busy_timeout(0)")
 		if err != nil {
 			t.Errorf("open a second connection: %v", err)
 			return

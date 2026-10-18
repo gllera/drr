@@ -10,7 +10,7 @@ import (
 	"runtime"
 	"testing"
 
-	"drr/store"
+	"drr/engine"
 )
 
 // The shared test helpers (step-2 design §5.5). Nothing in this file reads
@@ -22,8 +22,8 @@ var ctx = context.Background()
 // store does not have it. Absence is the one fact the store states as
 // fs.ErrNotExist, and this is the one place a test turns it into a nil
 // reader; every other error still propagates.
-func getOptional(ctx context.Context, b store.Backend, key string) (io.ReadCloser, error) {
-	rc, err := b.Get(ctx, key)
+func getOptional(ctx context.Context, st *engine.Store, key string) (io.ReadCloser, error) {
+	rc, err := st.AssetGet(ctx, key)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	}

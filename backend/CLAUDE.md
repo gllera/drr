@@ -42,9 +42,7 @@ untagged binary serves the stub page instead of the reader).
 | Package | What it owns |
 |---|---|
 | `.` (main) | The CLI (kong), `drr serve` and its routes, the MCP server, the fetch cycle, and the session facade the commands use over the engine |
-| `engine/` | The store: every SQL statement, packs and members, the write protocol, the read side (state, pages, search), read state, expiry, asset accounting, `store check`/`--repair`. Its filesystem goes through the `FS` crash seam (`engine/fs.go`) |
-| `sqlstore/` | `drr.db` itself: open with the mandatory pragmas, the read pool and the one-connection write pool, the schema and its migrations, and the preconditions every write transaction checks. It knows the DDL and nothing about feeds |
-| `store/` | The asset store: the data dir's `assets/` tree as the uploader and `drr asset heal` write it (`Get`, `Stat`, `AtomicPut`) |
+| `engine/` | The store: every SQL statement, packs and members, the write protocol, the read side (state, pages, search), read state, expiry, asset accounting, `store check`/`--repair`. Its filesystem goes through the `FS` crash seam (`engine/fs.go`). It also holds `drr.db`'s connection layer (`sqldb.go`, `schema.go`: the mandatory pragmas, the read pool and the one-connection write pool, the migrations, the per-write preconditions) and the `assets/` tree's five `Asset*` methods on `*Store` (`assetstore.go`) |
 | `mod/` | The content pipeline's modules (`#sanitize`, `#minify`, `#readability`, `#filter`, `#dedupmedia`, `#unlazy`, `#embed`, `#enclosure`, `#untrack`, `#selfhost`), external mods, the subprocess environment and secret scopes |
 | `ingest/` | Ingest strategies: the built-in `#feed` parser and discovery, and the external-command protocol |
 | `importer/`, `internal/srrimport/` | `drr import srr` (spec §6), over srr's v3 decoders frozen at `drr-fork-point` (no coverage floor; never edited except to follow a decoder bug) |
@@ -60,7 +58,7 @@ are in [`backend/docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md). Read the section 
   `exitCodeFor` maps: 1 generic; 3 busy, the store's write lock or another `import srr` holding
   the target directory's lock (`os.ErrExist`); 4 `errValidation`, an inconsistency `store check`
   found or a failed `import srr` verification (`importErr`); 5 store I/O. Two more come from
-  elsewhere: `sqlstore`'s `onFatal` exits 70 when `drr.db` changed under the process (another
+  elsewhere: the engine's `onFatal` exits 70 when `drr.db` changed under the process (another
   schema version, or the file replaced), and kong exits 80 on a usage error), `flags.go` (the
   scoped fetch-cycle and network flag groups), and one `cmd_*.go` per command group.
 - **Store sessions** — `db.go`: a `DB` is one SQLite transaction plus an in-memory mirror of the
@@ -94,7 +92,7 @@ Spec §2.3, §3.3–§3.5 and §2.6 have the reasons; these are the rules an ord
 
 - **SQLite's write lock is the only writer exclusion.** Writes go through the one-connection write
   pool and always `BEGIN IMMEDIATE`; there is no lock file, flock, lease or global `--force`.
-  `SQLITE_BUSY`, `SQLITE_LOCKED` and a write-connection wait past 30 s are `sqlstore.ErrBusy`,
+  `SQLITE_BUSY`, `SQLITE_LOCKED` and a write-connection wait past 30 s are `engine.ErrBusy`,
   which wraps `os.ErrExist`: serve answers 409, MCP "store busy", the CLI exit 3 (D7).
 - **No network I/O and no ingest, pipe or asset command inside a write transaction.** Members are
   compressed and asset keys collected before `BEGIN`; the fan-out's read transaction ends before
@@ -162,14 +160,13 @@ masked.
   search rows WARN while the production ranking (D65) is pending. A breach goes to the operator; no
   implementer loosens a budget.
 - **Helpers** — `testhelpers_test.go` (`testGlobals`, `setupTestDB`, `captureCmdStdout`,
-  `getOptional`), `seam_test.go` (the engine seams the main package needs), `fakes_test.go`
-  (`faultBackend`). No mocking frameworks: real SQLite, real files, real subprocesses.
+  `getOptional`), `seam_test.go` (the engine seams the main package needs). No mocking frameworks: real SQLite, real files, real subprocesses.
 
 ## Conventions
 
 - Imports: stdlib, external, internal, blank-line separated.
 - Errors: wrap with `fmt.Errorf("context: %w", err)`; classify with `errors.Is`. The sentinels are
-  few on purpose (`sqlstore.ErrBusy`, `ErrSchemaVersion`, `ErrReplaced`, `ErrNotDrr`,
+  few on purpose (`engine.ErrBusy`, `ErrSchemaVersion`, `ErrReplaced`, `ErrNotDrr`,
   `errNotFeed`, `errNotAsset`, `errCorruptAsset`, `errValidation`); do not add one without need.
 - Comments say why, cite the spec section or decision that binds the code, and never describe
   srr's static engine as drr's.

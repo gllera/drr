@@ -98,12 +98,12 @@ func param(q url.Values, name string) (v string, ok bool, err error) {
 //  1. the request's own context is done — the client went away (the reader
 //     aborts a superseded search on every keystroke): write nothing, log at
 //     most at Debug;
-//  2. busy (os.ErrExist, which sqlstore.ErrBusy wraps): 409;
+//  2. busy (os.ErrExist, which engine.ErrBusy wraps): 409;
 //  3. anything else: 500 {error} and an error log.
 //
 // Validation answers 400 where it is found and never comes here; the search
 // deadline's 503 is decided by the caller, after rule 1 and before this,
-// because sqlstore reports a deadline at BEGIN as busy.
+// because the engine reports a deadline at BEGIN as busy.
 func readerErr(w http.ResponseWriter, r *http.Request, err error) {
 	if r.Context().Err() != nil {
 		slog.Debug("reader request ended by its client", "method", r.Method, "path", r.URL.Path, "error", err)
