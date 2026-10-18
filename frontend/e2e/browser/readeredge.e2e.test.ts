@@ -13,9 +13,9 @@ import { startDrr, type DrrServe } from "../drr-serve"
 import { nItems, rssFeed } from "../fixtures"
 import { feedServer, type FeedServer } from "../harness"
 import { launchBrowser, waitReader, waitTitle } from "./helpers"
-import { $pill, api, openPage, settled, waitPill } from "./kit"
+import { $pill, api, fetchInTurn, openPage, settled, waitPill } from "./kit"
 
-// Disjoint ranges → ids 0,1 = news (feed 0) · 2,3 = sport (feed 1, newest).
+// Feeds seeded in turn (fetchInTurn, D75) → ids 0,1 = news (feed 0) · 2,3 = sport (feed 1, newest).
 const news = nItems(2, "news", 0)
 const sport = nItems(2, "sport", 10)
 
@@ -44,7 +44,7 @@ describe("browser: reader edge states", () => {
       })
       await d.drr("feed", "add", "-t", "News", "-u", `${feeds.url}/news.xml`)
       await d.drr("feed", "add", "-t", "Sport", "-u", `${feeds.url}/sport.xml`)
-      await d.drr("fetch")
+      await fetchInTurn(d, 2)
       browser = await launchBrowser()
    })
 

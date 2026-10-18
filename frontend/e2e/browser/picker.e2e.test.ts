@@ -18,6 +18,7 @@ import {
    clickMenuItem,
    clickSnackbarAction,
    drain,
+   fetchInTurn,
    mark,
    openPage,
    quiet,
@@ -27,7 +28,7 @@ import {
    waitSnackbar,
 } from "./kit"
 
-// Disjoint published ranges → ids 0,1 = news (feed 0, tag "world") · 2,3 = sport (feed 1).
+// Feeds seeded in turn (fetchInTurn, D75) → ids 0,1 = news (feed 0, tag "world") · 2,3 = sport (feed 1).
 const news = nItems(2, "news", 0)
 const sport = nItems(2, "sport", 10)
 
@@ -76,7 +77,7 @@ describe("browser: filter picker & mark menu", () => {
       // two titles ending in 1, ids 1 and 3. (A match spec is space-separated
       // key=value conditions, so its regexes hold no space.)
       await d.drr("watch", "set", "ones", "title=/1$/")
-      await d.drr("fetch")
+      await fetchInTurn(d, 2)
       expect((await api(d).state()).watch.ones).toMatchObject({ total: 2, unread: 2 })
       browser = await launchBrowser()
    })

@@ -6,7 +6,7 @@ import { startDrr, type DrrServe } from "../drr-serve"
 import { feedServer, type FeedServer } from "../harness"
 import { pubDate, rssFeed, type FeedItem } from "../fixtures"
 import { launchBrowser, waitList, waitReader } from "./helpers"
-import { api, openPage } from "./kit"
+import { api, fetchInTurn, openPage } from "./kit"
 
 // Automated a11y (axe-core) over the REAL built SPA — the regression net the
 // hand-maintained ARIA never had. The reader's roles, `aria-pressed` toggles,
@@ -151,7 +151,7 @@ describe("browser: a11y (axe-core)", () => {
       baseUrl = d.baseUrl
       await d.drr("feed", "add", "-t", "News", "-g", "world", "-u", `${feeds.url}/news.xml`)
       await d.drr("feed", "add", "-t", "Sport", "-u", `${feeds.url}/sport.xml`)
-      await d.drr("fetch")
+      await fetchInTurn(d, 2)
       browser = await launchBrowser()
    })
 

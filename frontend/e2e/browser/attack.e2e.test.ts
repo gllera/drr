@@ -20,7 +20,7 @@ import { startDrr, type DrrServe } from "../drr-serve"
 import { HOSTILE_HTML, pubDate, rssFeed, type FeedItem } from "../fixtures"
 import { feedServer, type FeedServer } from "../harness"
 import { clickRow, launchBrowser, waitList, waitTitle } from "./helpers"
-import { api, mark, openPage, quiet, settled, since, sleep } from "./kit"
+import { api, fetchInTurn, mark, openPage, quiet, settled, since, sleep } from "./kit"
 
 // Paths this origin answers that the reader itself may request.
 const OWN_API = /^\/api\/(state|list|article\/\d+|read|read\/lane|saved)$/
@@ -62,7 +62,7 @@ describe("browser: the reader attack corpus", () => {
       await d.drr("feed", "add", "-t", "Sanitized", "-u", `${feeds.url}/sane.xml`)
       await d.drr("feed", "add", "-t", "Raw", "-u", `${feeds.url}/raw.xml`, "-p", "#minify")
       await d.drr("feed", "add", "-t", "Calm", "-u", `${feeds.url}/calm.xml`)
-      await d.drr("fetch")
+      await fetchInTurn(d, 3)
       // The premise, stated: the stored payloads name the reader's origin.
       const raw = (await api(d).article(1)).body as { c: string }
       expect(raw.c).toContain(`${d.baseUrl}api/preview?`)

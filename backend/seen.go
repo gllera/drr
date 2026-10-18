@@ -14,13 +14,15 @@ import (
 // bg (the GUID aged out) can. The engine owns the rows (stamp, age, flood cap,
 // dead-feed purge: engine/seen.go); a fetch cycle copies the selected feeds'
 // rows into a seenPool in its snapshot (DB.seenSnapshot), the fan-out reads
-// it lock-free, and the write phase stamps what each surviving record saw.
+// it lock-free, and each feed's write session stamps what its record saw, if
+// the record survived (D75).
 //
-// The pool does NOT make bg redundant (FMT3): the pool is age-bounded
-// (eviction runs every write phase over the whole table, so a feed that 304s
-// past its horizon keeps nothing) and gated per feed (DedupDays == -1 turns
-// it off), while bg is an un-aged, ungated snapshot of the last window. They
-// cover complementary failures — see Feed.BoundaryGUIDs for the full case.
+// The pool does NOT make bg redundant (FMT3): the pool is age-bounded (the
+// cycle end's eviction sweeps the whole pool every cycle, so a feed that 304s
+// past its horizon keeps nothing; a feed's session trims only its own flood
+// cap, EvictSeenCap, D75) and gated per feed (DedupDays == -1 turns it off),
+// while bg is an un-aged, ungated snapshot of the last window. They cover complementary failures —
+// see Feed.BoundaryGUIDs for the full case.
 
 const (
 	// The dedup horizon and its off switch live in the engine
@@ -33,8 +35,8 @@ const (
 // seenPool is the fan-out's read-only view of the pool: one flat map keyed
 // feed_id<<32 | hash → the day it was last seen (unix days). Reads (has) are
 // lock-free — the pool is the cycle's snapshot, immutable during the
-// concurrent feed fan-out; each feed's new stamps ride its record to the write
-// phase instead. Every method is nil-receiver-safe so the fetch tests'
+// concurrent feed fan-out; each feed's new stamps ride its record to its write
+// session instead. Every method is nil-receiver-safe so the fetch tests'
 // pool-less fetchRun literals (and a feed with the pool disabled) don't panic.
 type seenPool struct {
 	m map[uint64]uint16

@@ -258,7 +258,7 @@ type AppendResult struct {
 // takes that stamp, and any article whose member carries another one is
 // re-encoded (CPU only, allowed by §2.3), so fetched_at is non-decreasing in
 // id with no exception. A stamp equal to the stored one bumps gen (D43: two
-// phases in one second must still move the state ETag). It sets fetched_at
+// commits in one second must still move the state ETag). It sets fetched_at
 // even when arts is empty, then allocates ids from nextID in input order (the
 // caller has stable-sorted arts by published) and inserts them unread.
 func (t *Tx) Append(ctx context.Context, stamp int64, arts []*Prepared, sizes map[string]int64) (AppendResult, error) {
@@ -314,9 +314,9 @@ func (t *Tx) Append(ctx context.Context, stamp int64, arts []*Prepared, sizes ma
 // StatAssets stats each key's file (the D3 gate over a record's own keys),
 // once per distinct key. A missing file is reported in missing, in input
 // order; a key outside the grammar or any other stat error is returned and
-// aborts the phase (D11). It requires the write
-// transaction: holding BEGIN IMMEDIATE is what keeps a sweep (which needs the
-// write lock) from unlinking a file between this stat and COMMIT.
+// aborts the transaction (D11). It requires the write transaction: holding
+// BEGIN IMMEDIATE is what keeps a sweep (which needs the write lock) from
+// unlinking a file between this stat and COMMIT.
 func (t *Tx) StatAssets(ctx context.Context, keys []string) (sizes map[string]int64, missing []string, err error) {
 	if err := t.mustWrite(); err != nil {
 		return nil, nil, err

@@ -2,78 +2,248 @@ package main
 
 import (
 	"cmp"
+	"compress/gzip"
 	"context"
 	"fmt"
 	"log/slog"
 	"slices"
+	"time"
 
 	"drr/engine"
 )
 
-// commitPhase is the locked half of a cycle, inside the session's BEGIN
-// IMMEDIATE: it folds the fan-out's results back onto the feeds read in this
-// transaction (applyFetched's guards), saving every surviving feed's fetch
-// state and repoint, appends the surviving articles' prepared members (D1
-// re-checks the stamp), stamps and evicts the seen pool and runs one budgeted
-// expiry pass. Any error rolls the whole phase back (D11); the next cycle retries.
-// It requests the one post-COMMIT asset sweep (D47). The own-key gate (D3)
-// stats inside this transaction, so no sweep can unlink a key between its
-// stat and the COMMIT that references it.
-func (o *FetchCmd) commitPhase(ctx context.Context, db *DB, res *fetchResults) error {
-	tx := db.Tx()
-	stat := func(keys []string) (map[string]int64, []string, error) { return tx.StatAssets(ctx, keys) }
-	applied, sizes, err := applyFetched(ctx, db, res.fetched, stat)
-	if err != nil {
-		return err
-	}
-	// Dateless items keep the lowest ids of the batch: a stable sort by
-	// published over the records in fan-out order.
-	var items []*Item
-	for _, a := range applied {
-		items = append(items, a.items...)
-	}
-	slices.SortStableFunc(items, func(a, b *Item) int { return cmp.Compare(a.Published, b.Published) })
-	preps := make([]*engine.Prepared, len(items))
-	for i, it := range items {
-		if it.prep == nil {
-			return fmt.Errorf("article %q of feed %d was not prepared", it.Title, it.Feed.id)
+// feedCommit is what a feed's write session hands back to its worker: the
+// articles it appended, why a guard discarded its record ("" when it
+// applied), and the alert it owes, which the worker delivers once it has
+// given back its slots.
+type feedCommit struct {
+	appended  int
+	discarded string
+	alert     *alertDelivery
+}
+
+// commitFeed is one feed's write session (D75, spec §3.3), run by the feed's
+// worker as soon as its fetch returns, success or failure: a failed feed still
+// saves its error and streak, and may owe a notify alert. It sorts the feed's
+// new items by published (stable, so dateless items keep the lowest ids of the
+// feed's batch; there is no sort across feeds), prepares their members at the
+// stamp max(now, the cycle's floor) with no lock held, then, inside one BEGIN
+// IMMEDIATE under a context the caller cannot cancel (D50), folds the record
+// onto the live row (applyFetched's guards, the D3 own-key stat included, so no
+// sweep can unlink a key between its stat and the COMMIT that references it),
+// appends the articles when there are any (D1 re-checks the stamp), stamps
+// the feed's seen hashes and applies the feed's own flood cap (EvictSeenCap).
+// A guard discard is not an error: the session commits having written
+// nothing. Any error rolls the whole session back (D11), so nothing of the
+// feed is written and the next cycle retries it.
+//
+// The session only adds asset references, so it never requests the sweep: a
+// sweep here could unlink a zero-reference file a slower feed's uploader found
+// on disk and skipped, failing that feed's D3 gate (closeCycle sweeps once).
+// The feed's alert is decided after the guards, and only for a record they
+// kept: a discarded record alerts nothing, since its crossing is not the
+// stored one (the feed is gone or repointed, a peer's commit that alerted on
+// its own crossing superseded it, or the next cycle fetches it again). It
+// takes its notify turn before COMMIT (D12) and comes back undelivered: the
+// worker delivers it after giving back its slots, so a slow hook never holds
+// a fetch. A session that took its turn and then failed (its COMMIT, or a
+// panic) owes no alert, and hands the bare turn off instead of passing it on
+// here: passing it on waits for every earlier turn, and an earlier hook still
+// running must not pin this worker's slots.
+func (o *FetchCmd) commitFeed(ctx context.Context, res *fetchResults, pools *fetchPools, rec fetchedFeed) (feedCommit, error) {
+	var turn *notifyTurn
+	// On every path but the one that hands the turn to the delivery, a panic
+	// included (no result reaches the worker then, so the hand-off starts
+	// here; it never blocks): the turn is passed on in its place, behind the
+	// earlier ones, by a goroutine runFetch waits for (notifyTurns).
+	defer func() {
+		if turn != nil {
+			res.handOff(ctx, &alertDelivery{turn: turn})
 		}
-		preps[i] = it.prep
+	}()
+
+	items := rec.feed.newItems
+	slices.SortStableFunc(items, func(a, b *Item) int { return cmp.Compare(a.Published, b.Published) })
+	stamp := max(time.Now().UTC().Unix(), res.stampFloor.Load())
+	if err := o.prepareFeed(items, stamp, pools); err != nil {
+		return feedCommit{}, err
+	}
+	// A session that committed while this one prepared has raised the floor
+	// past stamp: re-stamp and re-prepare once, here, rather than leave the
+	// re-encode to Append under the write lock (it still covers a commit that
+	// lands while this session waits for the lock, or a peer process's, D1).
+	if floor := res.stampFloor.Load(); floor > stamp {
+		stamp = max(time.Now().UTC().Unix(), floor)
+		if err := o.prepareFeed(items, stamp, pools); err != nil {
+			return feedCommit{}, err
+		}
 	}
 
-	r, err := tx.Append(ctx, res.stamp, preps, sizes)
-	if err != nil {
-		return err
-	}
-	today := r.Stamp / 86400
-	for _, a := range applied {
-		if err := tx.StampSeen(ctx, a.feed.id, a.stamps, today); err != nil {
+	recs := []fetchedFeed{rec}
+	var (
+		applied   bool
+		effective = stamp
+		out       feedCommit
+		alerts    []notifyAlert
+	)
+	if err := withDBCtx(context.WithoutCancel(ctx), true, func(ctx context.Context, db *DB) error {
+		tx := db.Tx()
+		stat := func(keys []string) (map[string]int64, []string, error) { return tx.StatAssets(ctx, keys) }
+		got, sizes, err := applyFetched(ctx, db, recs, stat)
+		if err != nil {
 			return err
 		}
-	}
-	if err := tx.EvictSeen(ctx, today); err != nil {
-		return err
-	}
-	if _, err := tx.Expire(ctx, r.Stamp, engine.ExpireBudget); err != nil {
-		return err
-	}
-	db.sweep = true
-
-	// Failure counting stays on the SNAPSHOT feeds — the fan-out's outcome is
-	// what this cycle did, whether or not every record survived the fold.
-	failed := 0
-	for _, rec := range res.fetched {
-		if rec.feed.FetchError != "" {
-			failed++
+		if applied = len(got) == 1; applied {
+			a := got[0]
+			if len(a.items) > 0 {
+				preps := make([]*engine.Prepared, len(a.items))
+				for i, it := range a.items {
+					preps[i] = it.prep
+				}
+				r, err := tx.Append(ctx, stamp, preps, sizes)
+				if err != nil {
+					return err
+				}
+				effective, out.appended = r.Stamp, len(r.IDs)
+			}
+			if len(a.stamps) > 0 {
+				day := effective / 86400
+				if err := tx.StampSeen(ctx, a.feed.id, a.stamps, day); err != nil {
+					return err
+				}
+				// The flood cap (engine.SeenFeedCap) applies only to the feeds
+				// stamped in the evicting transaction, so it runs here, in the
+				// session that stamped, for this feed alone (D75): the age,
+				// dead- and disabled-feed passes walk the whole pool, and
+				// closeCycle runs them once per cycle.
+				if err := tx.EvictSeenCap(ctx, a.feed.id); err != nil {
+					return err
+				}
+			}
+			// Only a record the guards kept owes its alert.
+			alerts = notifyAlerts(recs)
 		}
+		// D12: the turn is taken after the session's SQL and before its
+		// COMMIT. A COMMIT that then fails returns below, and the deferred
+		// hand-off passes the turn on without firing an alert.
+		if len(alerts) > 0 {
+			turn = takeNotifyTurn()
+		}
+		return nil
+	}); err != nil {
+		return feedCommit{}, err
 	}
+
+	res.raiseFloor(effective)
+	if applied {
+		res.committed.Add(1)
+		res.newArticles.Add(int64(out.appended))
+	} else {
+		res.discarded.Add(1)
+		out.discarded = recs[0].discarded
+	}
+	if turn != nil {
+		out.alert = &alertDelivery{turn: turn, alerts: alerts}
+		turn = nil // the delivery passes it on now
+	}
+	return out, nil
+}
+
+// prepareFeed encodes and compresses one feed's new members before its write
+// session begins (spec §3.3 step 1, D51, D75): every one carries the feed's
+// stamp, through one pooled gzip writer. Sequential: the fan-out already runs
+// one worker per feed. It takes no context on purpose: a fetched feed is never
+// thrown away for a cancelled caller (D50); members are pure CPU work over
+// memory.
+func (o *FetchCmd) prepareFeed(items []*Item, stamp int64, pools *fetchPools) error {
+	if len(items) == 0 {
+		return nil
+	}
+	gz := pools.gz.Get().(*gzip.Writer)
+	defer pools.gz.Put(gz)
+	for _, it := range items {
+		p, err := engine.Prepare(it.articleData(stamp), gz)
+		if err != nil {
+			return fmt.Errorf("encode article %q of feed %d: %w", it.Title, it.Feed.id, err)
+		}
+		it.prep = p
+	}
+	return nil
+}
+
+// closeCycle is the cycle end (D75, spec §3.3), run once every worker has
+// committed its feed or given up. One write session, under a context the
+// caller cannot cancel (D50), appends nothing at the stamp max(now, the
+// cycle's floor) — which sets settings.fetched_at, so a quiet cycle still moves
+// it, and bumps gen when that stamp equals the stored one (D43) — runs the seen
+// pool's full eviction once (EvictSeen: age, dead and disabled feeds; its cap
+// applies to no feed here, since this session stamps none), runs one budgeted
+// expiry pass and requests the one post-COMMIT asset sweep (D47): expiry is
+// what can zero a reference, and no feed of the cycle still has an upload in
+// flight. Then, outside the write scope, the ingest-cache sweep (after a
+// committed cycle end only), the asset-health summary and the cycle's summary
+// line, which is logged whether or not the session committed; its error is
+// returned after them.
+func (o *FetchCmd) closeCycle(ctx context.Context, res *fetchResults) error {
+	err := withDBCtx(context.WithoutCancel(ctx), true, func(ctx context.Context, db *DB) error {
+		tx := db.Tx()
+		r, err := tx.Append(ctx, max(time.Now().UTC().Unix(), res.stampFloor.Load()), nil, nil)
+		if err != nil {
+			return err
+		}
+		if err := tx.EvictSeen(ctx, r.Stamp/86400); err != nil {
+			return err
+		}
+		if _, err := tx.Expire(ctx, r.Stamp, engine.ExpireBudget); err != nil {
+			return err
+		}
+		db.sweep = true
+		return nil
+	})
 	if res.progress != nil {
 		res.progress.finish()
 	}
+
+	// The ingest cache is self-maintaining: a download is consumed (uploaded
+	// to the store under its content-hash key) within the cycle that fetched
+	// it, so files unused past the age window are garbage — dropped items'
+	// media, interrupted-run debris, consumed downloads nothing re-references.
+	// Both cache consumers refresh a file's mtime on reuse, so a failed feed
+	// retrying next cycle never loses its cache. Outside the write scope: the
+	// walk lstat()s the whole cache and touches no store.
+	if err == nil {
+		if n := sweepAssetCache(globals.CacheDir, globals.CacheMaxAge); n > 0 {
+			slog.Info("asset cache swept", "removed", n)
+		}
+	}
+
+	// Aggregate asset-pipeline health: each peek/process failure and each
+	// declined corrupt asset already warned per asset, but a systemic cause
+	// (webify missing from the service PATH, a broken transcoder) drowns in
+	// per-asset noise while every asset silently degrades to an unprocessed
+	// original — surface it once per cycle, loudly.
+	if a := res.assets; a != nil {
+		if pf := a.procFailed.Load(); pf > 0 {
+			slog.Warn("asset processing degraded this cycle — check the asset-peek/asset-process commands (PATH?)",
+				"failed_commands", pf, "asset_jobs", a.done.Load())
+		}
+		if c := a.corrupt.Load(); c > 0 {
+			slog.Warn("corrupt media assets declined this cycle (published without media)", "count", c)
+		}
+	}
+
+	// The fetch outcomes count the feeds the fan-out started (a cancelled one
+	// was cut before it recorded anything, and ran no session); the session
+	// outcomes say what each of the others left in the store, which stands
+	// whether or not the cycle end committed.
 	slog.Info("fetch complete",
-		"new_articles", len(preps),
-		"fetched", len(res.fetched)-failed,
-		"failed", failed,
+		"new_articles", res.newArticles.Load(),
+		"fetched", res.fetched.Load(),
+		"failed", res.failed.Load(),
+		"cancelled", res.cancelled.Load(),
+		"committed", res.committed.Load(),
+		"discarded", res.discarded.Load(),
+		"errored", res.errored.Load(),
 	)
-	return nil
+	return err
 }

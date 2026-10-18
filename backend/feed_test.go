@@ -82,9 +82,10 @@ func dispatchStub(t *testing.T, ch *Feed, ingestName string) []*Item {
 
 // TestFeedFetchCancelledByShutdownDoesNotRecordError guards that a fetch failing
 // because the run context was cancelled (SIGTERM mid-cycle) is NOT persisted as a
-// feed fault: the write phase runs under context.WithoutCancel (D50), so the
-// cycle still commits, and recording FetchError/FailStreak would flip healthy
-// feeds to "err" on a graceful stop. Only a genuine fetch error (ctx live) counts.
+// feed fault: the feed's write session runs under context.WithoutCancel (D50,
+// D75), so the feed still commits, and recording FetchError/FailStreak would
+// flip healthy feeds to "err" on a graceful stop. Only a genuine fetch error
+// (ctx live) counts.
 func TestFeedFetchCancelledByShutdownDoesNotRecordError(t *testing.T) {
 	ingest.Register("test-fetcherr", func(_ context.Context, _ *http.Client, _ []byte, _ ingest.Request) (ingest.Result, error) {
 		return ingest.Result{}, fmt.Errorf("boom")
@@ -1607,8 +1608,8 @@ func TestRewriteItemAssetsDeclinesCorrupt(t *testing.T) {
 // Own keys (D3): a feed's own keys are the keys its upload step produced, each
 // once — a marker repeated across items adds nothing — and a later run whose
 // assets already sit in the store still owns them (claimed through the
-// existence check): the write phase gates on them all the same. The fan-out
-// charges no AssetBytes either way; the write phase does.
+// existence check): the feed's write session gates on them all the same. The
+// fan-out charges no AssetBytes either way; the write session does.
 func TestUploadAssetsRecordsOwnKeysOnce(t *testing.T) {
 	be := tempStore(t)
 	cacheDir := t.TempDir()

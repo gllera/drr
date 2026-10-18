@@ -9,9 +9,10 @@ import (
 	"log/slog"
 )
 
-// ExpireBudget caps the article rows one write phase's expiry deletes, feeds
-// taken in id order (spec §2.3): a feed the cap did not reach waits for the
-// next phase, which keeps the write transaction short.
+// ExpireBudget caps the article rows one expiry pass deletes, feeds taken in
+// id order (spec §2.3): a feed the cap did not reach waits for the next pass
+// (the fetch cycle runs one, at its end), which keeps the write transaction
+// short.
 const ExpireBudget = 5000
 
 // The expiry statements (spec §3.5), constants so plan_test.go checks the

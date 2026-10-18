@@ -7,7 +7,7 @@ article's body a gzip member in its row, plus the `assets/` tree), the read and 
 embedded reader, the CLI and the MCP tools. The Go module is `drr`, rooted at `backend/`. The
 contract is the published design, [`docs/DRR-DESIGN.md`](../docs/DRR-DESIGN.md): §2 (shape,
 SQLite and writer exclusion, the security baseline), §3 (storage engine), §4 (the API), §6
-(importer), §8 (tests and gates). Implementation decisions that refine it (D1–D74 and the
+(importer), §8 (tests and gates). Implementation decisions that refine it (D1–D75 and the
 per-step ratifications) are in the local, git-ignored decision log
 `docs/superpowers/plans/00-decisions.md`; where the two disagree, the decision log is the later
 word.
@@ -61,7 +61,10 @@ are in [`backend/docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md). Read the section 
   found or a failed `import srr` verification (`importErr`); 5 store I/O. Two more come from
   elsewhere: the engine's `onFatal` exits 70 when `drr.db` changed under the process (another
   schema version, or the file replaced), and kong exits 80 on a usage error), `flags.go` (the
-  scoped fetch-cycle and network flag groups), and one `cmd_*.go` per command group.
+  scoped fetch-cycle and network flag groups), and one `cmd_*.go` per command group. With
+  per-feed sessions (D75), a `drr fetch` that exits 3 ("store busy") had at least one session of
+  its cycle, a feed's or the cycle end's, fail to commit, and the "fetch complete" line says how
+  many feeds did (`committed=`, `errored=`).
 - **Store sessions** — `db.go`: a `DB` is the process store plus one SQLite transaction, and each
   write names what it writes (D74): `SaveFeed` diffs a feed against the `clone` taken before the
   edit and writes exactly the changed columns (spec §3.4 rule (c)), beside `AddFeed`,
@@ -74,14 +77,29 @@ are in [`backend/docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md). Read the section 
   sweep or zeroed an asset reference runs one asset sweep after it (D47). `art.go`, `watch.go`,
   `seen.go` and `recipes.go` are the listing, the watch rules, the dedup pool and the recipe
   resolution over it.
-- **The fetch cycle** — `cmd_fetch.go`: a snapshot read; the network fan-out with **no
-  transaction open** (`feed.go` per feed: ingest, `processing.go`'s pipeline, `assets.go`'s
-  uploads, each article's member prepared); then one write phase (`fetch_commit.go`) whose
-  `applyFetched` re-reads each feed row and discards a record when the feed was deleted, its URL
-  changed, another fetch advanced its fetch state, or an own asset file is missing, then appends
-  the survivors, stamps the seen pool and runs one budgeted expiry pass; then the asset sweep.
-  `--interval` loops it with per-feed backoff. `notify.go` is the failure hook; `progress.go` the
-  status line.
+- **The fetch cycle** — `cmd_fetch.go` (`runFetch`, D75): a snapshot read, whose `fetched_at`
+  seeds the cycle's stamp floor; then the fan-out, one worker per feed behind the host gate, which
+  fetches its feed with **no transaction open** (`feed.go`: ingest, `processing.go`'s pipeline,
+  `assets.go`'s uploads) and then commits it at once in its own short write session
+  (`fetch_commit.go`'s `commitFeed`): the feed's items sorted by published, their members
+  prepared at `max(now, floor)` before `BEGIN`; inside it, `applyFetched` re-reads the feed's row
+  and discards the record when the feed was deleted, its URL changed, another fetch advanced its
+  fetch state, or an own asset file is missing; a surviving record saves its fetch state, `Append`s
+  its articles only when it has any, and runs `StampSeen` plus `EvictSeenCap` (that feed's own
+  flood cap, nothing else) when it stamped hashes; a kept record owing an alert takes its notify
+  turn before COMMIT (a discarded one owes none). A fetch the cycle's cancellation cut before it
+  recorded anything runs no session and is counted `cancelled=` (`fetchedFeed.untouched`). The
+  worker reports the feed (progress line, `onFeed`) with what its session left, both errors when
+  the fetch and the session failed, then gives back its slots and hands the alert to a goroutine
+  `runFetch` waits for
+  (`fetchResults.handOff`); `runCycleSafe` recovers a panic in the cycle, in a feed's session and
+  in an alert's delivery, naming which. After the last worker, `closeCycle` runs the cycle-end
+  session (an empty `Append` that stamps `fetched_at`, the cycle's one full `EvictSeen` — age,
+  dead and disabled feeds — and one budgeted `Expire`), then the one asset sweep, the
+  ingest-cache sweep and the "fetch complete" line.
+  `runFetch` returns once the alerts are out, with the first feed error joined with the cycle
+  end's. `--interval` loops it with per-feed backoff. `notify.go` is the failure hook;
+  `progress.go` the status line.
 - **HTTP** — `cmd_serve.go` builds the mux (`/api/` → the API with its headers and the fetch-only
   guard; `/assets/`; `/` → the shell; `hostGuard` around everything) and the admin routes.
   `serve_reader.go`, `serve_list.go`, `serve_article.go` and `serve_marks.go` are the read API;
@@ -92,7 +110,9 @@ are in [`backend/docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md). Read the section 
 - **MCP** — `mcp.go`, `mcp_tools.go`, `cmd_mcp.go`: seven tools (`drr_overview`,
   `drr_list_articles`, `drr_preview_feed`, `drr_resolve_feed`, `drr_add_feed`, `drr_update_feed`,
   `drr_fetch`) over stdio only, each wrapping the function the CLI and the admin page call.
-  `drr_update_feed` alone merges on absent fields.
+  `drr_update_feed` alone merges on absent fields. A `drr_fetch` cycle that fails after feeds
+  reported returns an error result that still carries the per-feed report (D75), as the admin
+  page's fetch stream keeps its feed events before its in-band error.
 
 ## Invariants (preserve when editing)
 
@@ -103,8 +123,10 @@ Spec §2.3, §3.3–§3.5 and §2.6 have the reasons; these are the rules an ord
   `SQLITE_BUSY`, `SQLITE_LOCKED` and a write-connection wait past 30 s are `engine.ErrBusy`,
   which wraps `os.ErrExist`: serve answers 409, MCP "store busy", the CLI exit 3 (D7).
 - **No network I/O and no ingest, pipe or asset command inside a write transaction.** Members are
-  compressed and asset keys collected before `BEGIN`; the fan-out's read transaction ends before
-  any request. Write transactions stay short: expiry deletes at most 5,000 rows per phase.
+  compressed and asset keys collected before `BEGIN`, per feed, by its worker; the fan-out's read
+  transaction ends before any request. Write transactions stay short: a fetch cycle commits each
+  feed in a session of its own (D75), and expiry deletes at most 5,000 rows per cycle, in the
+  cycle-end session.
 - **Every write transaction checks its preconditions** right after `BEGIN IMMEDIATE`: the schema
   version is the compiled one and `drr.db`'s `(dev, ino)` is the one opened; otherwise it rolls
   back and the process exits. Nothing opens `drr.db`, `-wal` or `-shm` except through SQLite.
@@ -124,9 +146,15 @@ Spec §2.3, §3.3–§3.5 and §2.6 have the reasons; these are the rules an ord
   (D52).
 - **Assets**: a key is written by temp file + fsync + rename and never changed in place, except
   by `drr asset heal`; a file is unlinked only by the sweep, after the durable commit that left
-  `n = 0`. `/assets/` serves the type its key's extension names and nothing else (spec §3.6).
+  `n = 0`. A fetch cycle sweeps only after its cycle-end session, never after a feed's session: a
+  slower feed's uploader may have found a zero-reference file on disk and skipped its upload (spec
+  §3.3, D75). `/assets/` serves the type its key's extension names and nothing else (spec §3.6).
 - **The fetch pipeline's guards stay exact** (spec §2.4): a record is discarded, never partially
-  applied.
+  applied. A feed's failed session writes nothing of that feed and costs no other (D11, D75).
+- **Alerts go out in commit order** (D12): a feed session owing an alert takes its notify turn
+  after its SQL and before its COMMIT, and the turn is passed on on every path — by the delivery,
+  after the worker has given back its slots, or, when the session failed or panicked, as a bare
+  turn `commitFeed`'s defer hands off. Nothing that holds a fetch slot waits on a hook.
 - **The security baseline** (spec §2.6): every route requires a loopback `Host`; `/api/*` accepts
   only `fetch()`-shaped requests (the one exception is a `document` navigation to `GET
   /api/export`); no GET has a side effect; JSON bodies must be `application/json` and exactly one
@@ -172,16 +200,31 @@ masked.
   search rows WARN while the production ranking (D65) is pending. A breach goes to the operator; no
   implementer loosens a budget.
 - **Real conditions, no I/O seam** — a failure a test needs is a real one: a shard dir without
-  search permission fails the D3 stat gate (D11, `TestFetchStatErrorAbortsTheWholePhase`); a
-  deferred foreign key fails the write phase's COMMIT (D12, `commitTrap`); a planted `n = 0` row
-  witnesses that a write sweeps only after it zeroed a reference (D47,
-  `TestSweepsOnceAfterAWriteThatZeroedARef`); a commit hook, a read-only shard and a closed read
-  pool keep repair's sweep, re-check and list honest (D50,
+  search permission fails the D3 stat gate (D11, `TestFetchStatErrorAbortsThatFeedsSession`); a
+  deferred foreign key fails a feed session's COMMIT (D12, `commitTrap`, or `commitTrapWhen` for
+  one feed's row); a planted `n = 0` row witnesses that a write sweeps only after it zeroed a
+  reference (D47, `TestSweepsOnceAfterAWriteThatZeroedARef`); a commit hook, a read-only shard and
+  a closed read pool keep repair's sweep, re-check and list honest (D50,
   `TestRepairFinishesAfterTheCallerGoesAway` and its two siblings in `check_test.go`).
+- **The fetch cycle** — `fetch_perfeed_test.go` pins the per-feed commits of spec §3.3 end to end
+  (D75): `TestFetchCommitsEachFeedAsItFinishes`,
+  `TestFetchWithinFeedOrderDatelessFirstNoCrossFeedSort`, `TestFetchFailedFeedCommitIsIsolated`,
+  `TestFetchReturnsTheFeedErrorAndTheCycleEndError`,
+  `TestFetchGuardDiscardLeavesTheOthersCommitted`, `TestFetchShutdownCommitsReadyFeeds`,
+  `TestFetchSweepsOnlyAtTheCycleEnd`, `TestFetchQuietCycleStillStamps`,
+  `TestFetchCycleEndAgesOutAQuietFeedsSeenRows`,
+  `TestFetchAlertsFollowFeedCommitOrder`, `TestFetchBlockedNotifyHookHoldsNoSlot`,
+  `TestFetchAlertHandOffRecoversAPanic`. They synchronise on channels, gate files, the server's
+  request order and polls of the store, never on a fixed sleep; `fetch_commit_test.go` drives
+  `commitFeed` and `closeCycle` directly (`commitIn`), and
+  `TestFetchMarkDuringTheFanOutKeepsCountersExact` is the counter oracle across a cycle.
 - **Helpers** — `testhelpers_test.go` (`testGlobals`, `setupTestDB`, `captureCmdStdout`,
   `getOptional`), `seam_test.go` (the store-touching helpers: `openDB`/`reopenDB`'s snapshot,
   `editFeed`/`editIn`, `putArticles`, `holdStoreLock`); `session_test.go` holds the session-level
-  store tests. No mocking frameworks: real SQLite, real files, real subprocesses.
+  store tests. The fetch cycle's: `holdWriterUntil` (takes the write connection so an action lands
+  between a feed's fetch and its session), `commitTrap`/`commitTrapWhen`, `startCycle` (a cycle on
+  a goroutine that never outlives the test), `feedGates`, `requestOrder` and `tapNotify`. No
+  mocking frameworks: real SQLite, real files, real subprocesses.
 
 ## Conventions
 

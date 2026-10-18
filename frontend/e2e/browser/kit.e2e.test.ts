@@ -14,7 +14,7 @@ import { startDrr, type DrrServe } from "../drr-serve"
 import { nItems, rssFeed } from "../fixtures"
 import { feedServer, type FeedServer } from "../harness"
 import { launchBrowser, waitReader, waitTitle } from "./helpers"
-import { api, drain, mark, openPage, quiet, settled, since, sleep, waitFlag, waitLogged } from "./kit"
+import { api, drain, fetchInTurn, mark, openPage, quiet, settled, since, sleep, waitFlag, waitLogged } from "./kit"
 
 describe("browser kit: the read API, the proxy log and the page helpers", () => {
    let d: DrrServe
@@ -29,7 +29,7 @@ describe("browser kit: the read API, the proxy log and the page helpers", () => 
       })
       await d.drr("feed", "add", "-t", "Alpha", "-u", `${feeds.url}/a.xml`)
       await d.drr("feed", "add", "-t", "Beta", "-g", "bee", "-u", `${feeds.url}/b.xml`)
-      await d.drr("fetch")
+      await fetchInTurn(d, 2)
       browser = await launchBrowser()
    })
 

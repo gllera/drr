@@ -77,10 +77,10 @@ func TestFetchSeenPoolSuppressesRepromotion(t *testing.T) {
 }
 
 // End-to-end through the real runFetch cycle. Each fetchLoop call opens the
-// store afresh, so dedup state survives ONLY through what the write phase
-// persisted — this exercises the full load → fan-out → merge → evict → commit
-// → reload chain, not just fetchURL. The re-promotion that duplicates today (cycle 3) is
-// suppressed once the pool has persisted the GUID.
+// store afresh, so dedup state survives ONLY through what the feed sessions
+// persisted — this exercises the full load → fan-out → merge → commit (stamp,
+// evict) → reload chain, not just fetchURL. The re-promotion that duplicates
+// today (cycle 3) is suppressed once the pool has persisted the GUID.
 func TestFetchCycleSeenPoolSuppressesRepromotionEndToEnd(t *testing.T) {
 	db, _ := setupTestDB(t)
 	allowLoopback(t)
@@ -262,8 +262,8 @@ func TestFetchSeenPoolDisabledFallsBackToBg(t *testing.T) {
 }
 
 // T12 — a stale-response-guarded fetch and a transient empty fetch each leave
-// the pool untouched: no stamps are collected, so the write phase stamps nothing
-// and the pool is unchanged.
+// the pool untouched: no stamps are collected, so the feed's session stamps
+// nothing and the pool is unchanged.
 func TestFetchSeenPoolStaleAndEmptyDoNotStamp(t *testing.T) {
 	feedFresh := `<rss version="2.0"><feed>
 		<item><title>NEW</title><guid>new</guid><pubDate>Tue, 02 Jan 2024 00:00:00 GMT</pubDate></item>
@@ -419,8 +419,8 @@ func TestFetchSeenPoolOverCapPoolHitStaysRemembered(t *testing.T) {
 //     verbatim and never aged. A 304 (or a backoff-thinned skip) returns from
 //     fetchURL before any stamp is collected — `c.seenStamps = nil` then the
 //     NotModified return — while applyFetched's `live.BoundaryGUIDs =
-//     snap.BoundaryGUIDs` + the write phase re-persist bg unchanged. So bg survives
-//     arbitrarily long dormancy.
+//     snap.BoundaryGUIDs` + the feed's write session re-persist bg unchanged.
+//     So bg survives arbitrarily long dormancy.
 //   - the pool is an AGE-BOUNDED memory. cmd_fetch's evict runs every cycle over
 //     the WHOLE pool, deliberately: "an unfetched feed's entries are retained
 //     (they age out over the horizon), while stamps come only from feeds fetched

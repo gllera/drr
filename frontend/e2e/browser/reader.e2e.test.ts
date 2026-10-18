@@ -18,9 +18,9 @@ import { startDrr, type DrrServe } from "../drr-serve"
 import { nItems, rssFeed } from "../fixtures"
 import { feedServer, type FeedServer } from "../harness"
 import { $rowTitles, $rowTop, launchBrowser, waitList, waitReader, waitTitle, withPage } from "./helpers"
-import { api, drain, mark, openPage, since, sleep } from "./kit"
+import { api, drain, fetchInTurn, mark, openPage, since, sleep } from "./kit"
 
-// Tagged 6-article store. Disjoint published ranges → ids: news0,news1 (0,1)
+// Tagged 6-article store. Feeds seeded in turn (fetchInTurn, D75) → ids: news0,news1 (0,1)
 // · tech0,tech1 (2,3) · sport0,sport1 (4,5). Latest = sport1.
 const news = nItems(2, "news", 0)
 const tech = nItems(2, "tech", 10)
@@ -84,7 +84,7 @@ describe("browser: the reader over the read API", () => {
       await d.drr("feed", "add", "-t", "News", "-g", "world", "-u", `${feeds.url}/news.xml`)
       await d.drr("feed", "add", "-t", "Tech", "-g", "world", "-u", `${feeds.url}/tech.xml`)
       await d.drr("feed", "add", "-t", "Sport", "-g", "play", "-u", `${feeds.url}/sport.xml`)
-      await d.drr("fetch")
+      await fetchInTurn(d, 3)
       browser = await launchBrowser()
    })
 

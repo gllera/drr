@@ -5,7 +5,7 @@ import { startDrr, type DrrServe } from "../drr-serve"
 import { feedServer, type FeedServer } from "../harness"
 import { nItems, pubDate, rssFeed } from "../fixtures"
 import { clickRow as clickRowOnly, launchBrowser, waitFilled, waitList, waitReader } from "./helpers"
-import { api, drain, settled, sleep } from "./kit"
+import { api, drain, fetchInTurn, settled, sleep } from "./kit"
 
 // The two-pane split view (body.srr-split, ≥1000px), driven through the real
 // SPA in real Chrome: the breakpoint stamp, the resting pane (D33: the lane's
@@ -24,7 +24,7 @@ import { api, drain, settled, sleep } from "./kit"
 // The per-file proxy's origin (drr-serve.ts, D38), assigned in beforeAll.
 let baseUrl = ""
 
-// Disjoint published ranges → chron 0..14 = news, 15..29 = sport. 30 articles
+// Feeds seeded in turn (fetchInTurn, D75) → chron 0..14 = news, 15..29 = sport. 30 articles
 // make the fixed list pane genuinely taller than a 900px viewport, so the
 // pane-scroll independence case measures a real (non-zero) scroll position.
 const news = nItems(15, "news", 0)
@@ -141,7 +141,7 @@ describe("browser: split view (two-pane desktop)", () => {
       await d.drr("feed", "add", "-t", "News", "-u", `${feeds.url}/news.xml`)
       await d.drr("feed", "add", "-t", "Sport", "-u", `${feeds.url}/sport.xml`)
       await d.drr("feed", "add", "-t", "Media", "-u", `${feeds.url}/media.xml`)
-      await d.drr("fetch")
+      await fetchInTurn(d, 3)
       browser = await launchBrowser()
       page = await browser.newPage()
    })

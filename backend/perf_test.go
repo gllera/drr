@@ -791,7 +791,7 @@ func perfWrites(c *perfClient, st *engine.Store, dir, dist string, sh perfdb.Sha
 	}); err != nil {
 		return rows, err
 	}
-	// As the fetch cycle runs it: the phase's write transaction (gated), then
+	// As the fetch cycle's end runs it: its write transaction (gated), then
 	// the sweep after its COMMIT (info). No body is read: keys are released
 	// from article_assets (D74, the storage-collapse spec §2.2).
 	var n int

@@ -28,8 +28,9 @@ type DB struct {
 	store *engine.Store
 	tx    *engine.Tx
 	// sweep requests one SweepAssets after a successful COMMIT (D47): every
-	// fetch write phase sets it; a transaction that zeroed a reference
-	// requests one through Tx.ZeroedRefs.
+	// fetch cycle end sets it (closeCycle, D75; a feed's own session never
+	// does); a transaction that zeroed a reference requests one through
+	// Tx.ZeroedRefs.
 	sweep bool
 	// recipes is the session's read of the recipes table, `default` seeded,
 	// nil until the first Recipes or PutRecipe. Inside the session's

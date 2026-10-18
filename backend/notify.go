@@ -31,17 +31,18 @@ const (
 	notifyRecover notifyEvent = "recover"
 )
 
-// notifyAlert is one alert a cycle owes: the feed and the edge it crossed.
+// notifyAlert is one alert a feed's fetch owes: the feed and the edge it
+// crossed.
 type notifyAlert struct {
 	feed  *Feed
 	event notifyEvent
 }
 
-// notifyAlerts lists the alerts a cycle owes: every fan-out feed that crossed
-// the threshold or recovered, comparing each one's streak with the one its
-// guard record captured before the fan-out (priorState). Nil when no notify
-// command is configured, so the whole feature costs one check on the default
-// path.
+// notifyAlerts lists the alerts the records owe — a feed's write session
+// passes its one record (D75): every feed that crossed the threshold or
+// recovered, comparing each one's streak with the one its guard record
+// captured before the fetch (priorState). Nil when no notify command is
+// configured, so the whole feature costs one check on the default path.
 func notifyAlerts(fetched []fetchedFeed) []notifyAlert {
 	if globals.Notify == "" {
 		return nil
@@ -72,19 +73,27 @@ func fireNotify(ctx context.Context, alerts []notifyAlert) {
 }
 
 // Alerts are delivered in COMMIT order. The hook runs after the store lock is
-// released (runFetch), so the next writer can commit while an earlier cycle is
-// still working through its alerts — one subprocess per feed, no timeout by
-// default. Sent as each cycle got to them, a recovery the later cycle
-// committed would overtake the earlier cycle's "fail" for the same feed, and
+// released, so the next writer can commit while an earlier feed session is
+// still working through its alert — one subprocess per feed, no timeout by
+// default. Sent as each session got to them, a recovery a later cycle
+// committed would overtake an earlier session's "fail" for the same feed, and
 // crossing semantics are stateless: nothing would ever correct an operator
 // whose last alert says a healthy feed is down.
 //
-// So a cycle that owes alerts takes a turn while it still holds the store
-// writer, right after its write phase — the writer gate already serializes commits,
-// so turn order IS commit order — and, outside the lock, waits for every
-// earlier turn before delivering. Nothing is held across anyone's alerts: a
-// slow hook delays only the alerts queued behind it, never a commit, and a
-// cycle owing no alerts takes no turn and waits for nobody.
+// So a feed session that owes an alert takes a turn while it still holds the
+// store writer, after its SQL and before its COMMIT — the writer gate already
+// serializes commits, so turn order IS commit order — and hands it to its
+// worker as an alertDelivery, which waits for every earlier turn before
+// delivering, on a goroutine of its own once the worker has given back its
+// host and worker slots (D75). A session that fails after taking its turn
+// (its COMMIT, or a panic) owes no alert: commitFeed's defer hands off the
+// bare turn as a delivery with no alerts, while the worker still holds its
+// slots, but the hand-off only starts that goroutine, so the place is passed
+// on in order and the worker waits for nobody. Nothing is held across
+// anyone's alerts: a slow or hung hook delays only the alerts queued behind
+// it, never a commit, a fetch or the cycle end (runFetch returns once its
+// alerts are out), and a session owing no alert takes no turn and waits for
+// nobody.
 //
 // In-process only. The turns order the writers of THIS process (serve's loop,
 // the admin page's fetch, drr_fetch); a separate `drr fetch` process writing
@@ -94,14 +103,36 @@ var notifyTurns struct {
 	last chan struct{} // the newest turn's next; nil before the first turn
 }
 
-// notifyTurn is one cycle's place in the alert order: prev closes when the
-// turn before it is passed on (nil when there was none), next when this one
-// is. A nil *notifyTurn is the cycle that owes no alerts: both methods no-op.
+// notifyTurn is one feed session's place in the alert order: prev closes when
+// the turn before it is passed on (nil when there was none), next when this
+// one is. A nil *notifyTurn is the session that owes no alert: both methods
+// no-op.
 type notifyTurn struct{ prev, next chan struct{} }
 
+// alertDelivery is a feed session's place in the alert order and the alerts
+// it owes: a committed session's, or a failed session's bare turn, which owes
+// none. A nil *alertDelivery holds no turn.
+type alertDelivery struct {
+	turn   *notifyTurn
+	alerts []notifyAlert
+}
+
+// deliver runs the hook for d's alerts behind every earlier turn, then passes
+// the turn on, a panic included. The hook runs under WithoutCancel: a cycle
+// shutting down still delivers the alerts it committed to send.
+func (d *alertDelivery) deliver(ctx context.Context) {
+	if d == nil {
+		return
+	}
+	defer d.turn.done()
+	d.turn.wait()
+	fireNotify(context.WithoutCancel(ctx), d.alerts)
+}
+
 // takeNotifyTurn hands out the next place in the alert order. The caller must
-// hold the store writer and have committed, and must pass the turn on (done)
-// on every path from here, or each later cycle's alerts wait on it forever.
+// hold the store writer, with its writes done and its COMMIT next, and must
+// pass the turn on (done, or a delivery handed off) on every path from here,
+// or each later session's alerts wait on it forever.
 func takeNotifyTurn() *notifyTurn {
 	notifyTurns.Lock()
 	defer notifyTurns.Unlock()
@@ -111,9 +142,10 @@ func takeNotifyTurn() *notifyTurn {
 }
 
 // wait blocks until every earlier turn has been passed on, logging once when
-// it has to, so a fetch held up by a slow hook says why. Deliberately not
+// it has to, so an alert held up by a slow hook says why. Deliberately not
 // cancellable: like the hook itself (WithoutCancel), a cycle shutting down
-// still delivers the alerts it already decided to send — in their place.
+// still delivers the alerts its sessions already decided to send — in their
+// place.
 func (t *notifyTurn) wait() {
 	if t == nil || t.prev == nil {
 		return
@@ -121,14 +153,16 @@ func (t *notifyTurn) wait() {
 	select {
 	case <-t.prev:
 	default:
-		slog.Info("notify waiting for an earlier fetch cycle's alerts")
+		slog.Info("notify waiting for an earlier commit's alerts")
 		<-t.prev
 	}
 }
 
-// done passes the turn on, waiting for it first if the cycle never did: one
-// that panicked between its commit and its alerts must neither strand every
-// later turn nor let one overtake an earlier cycle still sending.
+// done passes the turn on, after waiting for the turn before it. That wait is
+// a safety net: every turn reaches done through deliver, which waits before
+// firing — a hook that panicked and a failed session's bare turn included — so
+// it returns at once; without it, a holder that had not waited would let the
+// turns after its own overtake an earlier delivery still sending.
 func (t *notifyTurn) done() {
 	if t == nil {
 		return

@@ -392,3 +392,12 @@ export async function swipeRow(p: Page, title: string, dx: number): Promise<void
 }
 
 export const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms))
+
+// ── Seeding ─────────────────────────────────────────────────────────────────
+
+// Fetch feeds 0..count-1 one at a time, in id order, each in a process of its own. One cycle commits
+// each feed as it is ready, with no promised order across feeds (D75), so a fixture whose comment
+// says "news ids 0,1 · sport ids 2,3" must seed its feeds in turn. Fetch order is what allocates ids.
+export async function fetchInTurn(d: DrrServe, count: number): Promise<void> {
+   for (let id = 0; id < count; id++) await d.drr("fetch", "-i", String(id))
+}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"fmt"
 )
 
 // Dedup pool constants (srr seen.go, unchanged semantics).
@@ -70,7 +71,8 @@ func (t *Tx) LoadSeen(ctx context.Context, feedIDs []int, fn func(feedID int, h 
 }
 
 // StampSeen records that the feed saw each hash on day (an upsert that only
-// writes a changed day), and marks the feed stamped for EvictSeen's cap.
+// writes a changed day), and marks the feed stamped for the flood cap
+// (EvictSeen, EvictSeenCap).
 func (t *Tx) StampSeen(ctx context.Context, feedID int, hashes []uint32, day int64) error {
 	if err := t.mustWrite(); err != nil {
 		return err
@@ -96,12 +98,17 @@ func (t *Tx) StampSeen(ctx context.Context, feedID int, hashes []uint32, day int
 	return nil
 }
 
-// EvictSeen applies srr's three bounds (seen.go evict) after a write phase's
+// EvictSeen applies srr's three bounds (seen.go evict) after a transaction's
 // stamps: a dead feed's rows and a pool-disabled feed's rows go; every feed's
 // rows older than its horizon go (H = EffectiveDedupDays: kept while
 // today − day ≤ H); and, for the feeds stamped in this transaction only — no
 // other feed's row count can have grown — rows beyond the newest SeenFeedCap
 // by day, ties by hash ascending, go.
+//
+// It is the full pass, and walks every feed in the pool: a fetch cycle runs
+// it once, in its cycle-end session (D75, spec §3.3). A feed's write session
+// runs EvictSeenCap instead, the flood cap of the one feed it stamped, so a
+// session's cost does not grow with the pool's feed count.
 func (t *Tx) EvictSeen(ctx context.Context, today int64) error {
 	if err := t.mustWrite(); err != nil {
 		return err
@@ -133,11 +140,34 @@ FROM (SELECT DISTINCT feed_id FROM seen) s LEFT JOIN feeds f ON f.id = s.feed_id
 			return err
 		}
 		if t.stamped[f.id] {
-			if _, err := t.tx.ExecContext(ctx, `DELETE FROM seen WHERE feed_id = ? AND hash IN
-  (SELECT hash FROM seen WHERE feed_id = ? ORDER BY day DESC, hash ASC LIMIT -1 OFFSET ?)`, f.id, f.id, SeenFeedCap); err != nil {
+			if err := t.capSeen(ctx, f.id); err != nil {
 				return err
 			}
 		}
 	}
 	return nil
+}
+
+// EvictSeenCap applies the flood cap alone to one feed this transaction
+// stamped (D75: a feed's write session): its rows beyond the newest
+// SeenFeedCap by day, ties by hash ascending, go. No other bound runs — no
+// age pass, no dead- or disabled-feed purge, for this feed or any other;
+// those are the cycle end's EvictSeen. A feed the transaction did not stamp is
+// an error: only a stamped feed's row count can have grown.
+func (t *Tx) EvictSeenCap(ctx context.Context, feedID int) error {
+	if err := t.mustWrite(); err != nil {
+		return err
+	}
+	if !t.stamped[feedID] {
+		return fmt.Errorf("EvictSeenCap(%d): feed not stamped in this transaction", feedID)
+	}
+	return t.capSeen(ctx, feedID)
+}
+
+// capSeen deletes the feed's rows beyond its newest SeenFeedCap by day, ties
+// by hash ascending: the flood cap both evictions run.
+func (t *Tx) capSeen(ctx context.Context, feedID int) error {
+	_, err := t.tx.ExecContext(ctx, `DELETE FROM seen WHERE feed_id = ? AND hash IN
+  (SELECT hash FROM seen WHERE feed_id = ? ORDER BY day DESC, hash ASC LIMIT -1 OFFSET ?)`, feedID, feedID, SeenFeedCap)
+	return err
 }

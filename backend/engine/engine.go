@@ -86,7 +86,8 @@ type Tx struct {
 	// once per transaction, at the first qualifying change.
 	bumped map[string]int64
 	// stamped holds the feeds StampSeen recorded rows for in this
-	// transaction: only those can be over the flood cap (EvictSeen).
+	// transaction: only those can be over the flood cap (EvictSeen,
+	// EvictSeenCap).
 	stamped map[int]bool
 	// zeroed is set when this transaction brought an asset_refs.n to 0.
 	zeroed bool

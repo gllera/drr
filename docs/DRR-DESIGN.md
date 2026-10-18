@@ -6,6 +6,10 @@ six-lens simplification/optimization review whose 28 accepted changes and three 
 folded in. Amended 2026-10-18 for D74: the article bodies moved from packs into their SQLite rows
 (schema version 2), and the storage text of §2.3, §2.4, §3, §4.1, §6 and §8 describes drr as built;
 the pack-era decisions and measurements it replaces are kept as history where they explain a choice.
+Amended again the same day for D75: a fetch cycle commits each feed in its own short write
+transaction as soon as that feed is ready, and a cycle-end session stamps `fetched_at`, evicts,
+expires and sweeps (§2.3, §2.4, §3.3–§3.5, §8); the single write phase this replaces is kept as
+history.
 **Repo:** `~/ws/drr` (new). This file lives in srr's git-ignored `docs/superpowers/specs/` until the
 drr repo exists, then becomes drr's first commit.
 
@@ -119,15 +123,16 @@ Embedding (the Go module root is `backend/`, and `go:embed` cannot reach outside
     compressed and asset keys collected before `BEGIN`.
   - No code opens `drr.db`, `-wal` or `-shm` except through SQLite (POSIX locks drop when any fd on
     the file closes).
-  - Write transactions stay short against `busy_timeout`: expiry deletes at most 5,000 rows per
-    write phase in total, feeds taken in id order (a feed the cap did not reach waits for the next
-    phase). Feed deletion, `store check --repair` and a `POST /api/read/lane` over a large backlog are
-    the long write transactions. The first two are operator actions; marks made meanwhile 409 and are
-    retried by the outbox (§5.4).
+  - Write transactions stay short against `busy_timeout`: a fetch cycle writes one transaction per
+    feed, holding that feed's batch only (D75), and its expiry deletes at most 5,000 rows in total,
+    in the cycle-end session, feeds taken in id order (a feed the cap did not reach waits for the
+    next cycle; until D75 the budget was per write phase). Feed deletion, `store check --repair` and
+    a `POST /api/read/lane` over a large backlog are the long write transactions. The first two are
+    operator actions; marks made meanwhile 409 and are retried by the outbox (§5.4).
 - **Read-state writes** (`POST /api/read`, `/api/read/lane`, `/api/saved`) are ordinary write
   transactions touching only SQLite rows. Behind a fetch commit they wait for its transaction (about
-  80 ms for a 5,000-article batch, measured when the bodies were still pack writes); a mark alone
-  takes about 0.4–2.4 ms.
+  80 ms for a 5,000-article batch, measured when the bodies were still pack writes; since D75 a
+  fetch commit holds one feed's batch); a mark alone takes about 0.4–2.4 ms.
 - The fetch fan-out copies the feed rows and seen entries it needs, then **ends its read
   transaction before any network I/O** (a read transaction held across minutes of fetching would pin
   the WAL and block checkpoints).
@@ -135,11 +140,13 @@ Embedding (the Go module root is `backend/`, and `go:embed` cannot reach outside
 ### 2.4 Kept, re-plumbed onto SQLite
 
 - **The fetch pipeline** (`feed.go`, `ingest/`, `mod/`, `processing.go`) and its FET5 shape: the
-  network fan-out runs lock-free against copied rows, then a short write transaction re-reads each
-  feed row and folds results back. `applyFetched`'s guards are kept exactly: discard when the feed
-  was deleted, its URL changed, or another fetch advanced its fetch state (`wm`, `bg`, `etag`,
-  `last_modified` and the health fields) since the snapshot. Their helpers (`inboxState`,
-  `fetchState`, `applyTo`, `equal`) move from `inbox.go` into `cmd_fetch.go` before `inbox.go` goes.
+  network fan-out runs lock-free against copied rows, then **each feed's own short write
+  transaction** re-reads its row and folds its results back, as soon as that feed is ready (D75,
+  §3.3; until D75 one write transaction after the whole fan-out did this for every feed).
+  `applyFetched`'s guards are kept exactly: discard when the feed was deleted, its URL changed, or
+  another fetch advanced its fetch state (`wm`, `bg`, `etag`, `last_modified` and the health
+  fields) since the snapshot. Their helpers (`inboxState`, `fetchState`, `applyTo`, `equal`) move
+  from `inbox.go` into `cmd_fetch.go` before `inbox.go` goes.
   srr's relative `ab` charge (`priorAssetBytes`) is replaced by §3.4's `asset_refs.size` rule.
 - Recipes and scoped secrets (SEC5), the dedup seen pool (`dd`/`dt`/`bg`, flood cap, eviction),
   per-feed expiry, watch rules, OPML import/export and `feed apply`, the notify hook, the admin
@@ -263,32 +270,69 @@ decodes it. A client that does not accept gzip gets it decompressed server-side.
 
 ### 3.3 Write protocol and crash safety
 
-Every write phase that appends articles is **one write transaction**:
+A fetch cycle writes **one write transaction per feed** (since D75): each fan-out worker opens its
+feed's own as soon as the feed's fetch returns, success or failure (a failed feed still saves its
+error and streak). Once every worker is done, one **cycle-end session** closes the cycle. A feed's
+transaction:
 
-1. Before `BEGIN`, in the fan-out workers: compress each candidate member (one pooled `gzip.Writer`
-   per worker, `Reset`) and collect its asset keys.
-2. `BEGIN IMMEDIATE`. Re-read each fetched feed's row and apply `applyFetched`'s guards. For each
-   surviving record, stat every asset key its new articles reference. If any file is missing, discard
+1. Before `BEGIN`, in the feed's worker: stable-sort the feed's new items by `published` (dateless
+   items first; there is no sort across feeds), pick the stamp `max(now, the cycle's floor)` — the
+   floor starts at the snapshot's `fetched_at`, and every feed commit raises it to its own stamp —
+   compress each candidate member with it (one pooled `gzip.Writer` per worker, `Reset`) and
+   collect its asset keys. If another feed's commit raised the floor past the stamp meanwhile, the
+   worker re-stamps and re-compresses once, still before `BEGIN`.
+2. `BEGIN IMMEDIATE`. Re-read the feed's row and apply `applyFetched`'s guards. If the record
+   survives, stat every asset key its own uploads produced (D3). If any file is missing, discard
    the record exactly like the guards — no members, rows, seen entries or fetch state;
    `etag`/`last_modified` not advanced — and log the key. The next cycle's fan-out re-uploads it
    lock-free.
 3. *(No file write: until D74 this step `pwrite`d the members into the current pack, rotated it at
    64 MiB and `fsync`ed it, all before the rows. The members now go into the rows in step 4.)*
-4. Insert the article rows with their `body` (the member) and `isize`, their FTS entries, watch
-   hits, `article_assets` rows (one per asset key the article's content references), seen entries
-   and asset-ref changes; fold fetch state; run expiry (§3.5); apply relative counter deltas; bump
-   `gen` if any article was inserted or deleted; `COMMIT` (durable, since `synchronous=FULL`).
-5. **Asset sweep**, run by every write phase in a follow-up `BEGIN IMMEDIATE`: select `asset_refs`
-   rows with `n = 0`, unlink each file (ignoring `ENOENT`), delete those rows, `COMMIT`. If a crash
-   lands between the commit that reached `n = 0` and the unlink, the row is still there and the next
-   sweep retries it.
+4. Fold the fetch state. **Only when the feed has new items**, insert the article rows with their
+   `body` (the member) and `isize`, their FTS entries, watch hits, `article_assets` rows (one per
+   asset key the article's content references) and asset-ref changes; that insert also sets
+   `settings.fetched_at` to the stamp (D1: raised to the stored value if a peer process committed
+   later, re-encoding the members it changes, CPU only). Stamp the feed's seen entries and apply
+   its own flood cap, `EvictSeenCap` (the cap applies only to the feeds stamped in the evicting
+   transaction; the age, dead-feed and disabled-feed passes walk the whole pool and are the cycle
+   end's). Apply relative counter deltas; bump `gen` if any article was inserted or a
+   reader-facing feed field changed; take the feed's notify turn if it owes an alert (D12);
+   `COMMIT` (durable, since `synchronous=FULL`).
 
-A write phase with nothing to append runs the same transaction without step 1.
+A feed's transaction only adds asset references, so it never requests the sweep. The
+**cycle-end session** then inserts nothing at the stamp `max(now, the floor)`, which sets
+`settings.fetched_at` — so a quiet cycle, every feed answering 304, still moves it, and a stamp
+equal to the stored one bumps `gen` (D43) — evicts the seen pool by age and purges a dead or
+pool-disabled feed's entries (`EvictSeen`, the one full pass of the cycle), runs expiry (§3.5) and
+`COMMIT`s, and is followed by:
+
+5. **Asset sweep**, in a follow-up `BEGIN IMMEDIATE`: select `asset_refs` rows with `n = 0`, unlink
+   each file (ignoring `ENOENT`), delete those rows, `COMMIT`. If a crash lands between the commit
+   that reached `n = 0` and the unlink, the row is still there and the next sweep retries it. A
+   fetch cycle sweeps once, after its cycle-end session (expiry is what can zero a reference), and
+   never after a feed's transaction: that sweep could unlink a zero-reference file a slower feed's
+   uploader found on disk and did not upload again, and fail that feed's step-2 stat. At the cycle
+   end no upload of the cycle is in flight. (An admin's feed deletion during a cycle sweeps after
+   its own commit, as it always has.)
+
+A feed whose members fail to compress, or whose transaction fails (a lock wait past the deadline,
+an I/O error, a failed `COMMIT`), writes nothing of itself — no rows, seen entries or fetch state;
+its validators do not advance (D11) — and retries next cycle. The other feeds are unaffected, the
+cycle end runs, and the cycle returns the first such error, joined with the cycle end's own. On a
+graceful stop (the loop cancels the cycle once its grace period runs out) a feed already fetched
+commits, a fetch the cancellation cuts short records nothing, a feed not yet started is not
+fetched, and the cycle end runs; every transaction runs under a context the caller cannot cancel
+(D50).
+
+Until D75 the fan-out was followed by one **write phase**: a single transaction ran steps 2–4 for
+every fetched feed, with expiry in it, and every write phase swept. A write phase with nothing to
+append ran the same transaction without step 1; the cycle-end session's empty insert keeps that
+rule.
 
 A crash before `COMMIT` leaves nothing a reader can see: SQLite rolls the whole transaction back,
-the bodies included, and readers read only committed rows. There is no recovery step; the one
-`COMMIT` is the whole crash argument. (Before D74, a crash could leave bytes past `pack_size` or an
-orphan next pack, which the next append trimmed or emptied.)
+the bodies included, and readers read only committed rows. There is no recovery step; each
+transaction's one `COMMIT` is the whole crash argument. (Before D74, a crash could leave bytes past
+`pack_size` or an orphan next pack, which the next append trimmed or emptied.)
 
 ### 3.4 Schema (version 2)
 
@@ -371,9 +415,10 @@ next to no free space: a `VACUUM` after it reclaims under 1 MB.
 Rules the schema encodes:
 
 - **Article ids** are allocated at commit, one global monotone sequence across feeds, never reused
-  (`AUTOINCREMENT`). Within one commit batch, articles are stable-sorted by `published` ascending and
-  all carry that commit's `fetched_at` (srr's `commitPhase` order). Gaps are allowed: the server, not
-  the client, reports where a list ends.
+  (`AUTOINCREMENT`). Within one commit batch — since D75 one feed's — articles are stable-sorted by
+  `published` ascending, dateless ones first, and all carry that commit's `fetched_at` (srr's
+  `commitPhase` order); across feeds, ids follow commit order, whatever the dates. Gaps are allowed:
+  the server, not the client, reports where a list ends.
 - **`fetched_at` is non-decreasing in id**: each commit stamps `max(now, settings.fetched_at)`; the
   importer sets `settings.fetched_at` to srr's root `t`.
 - **Feed ids** are never reused. Deleting a feed deletes its articles and their watch hits in the
@@ -382,8 +427,10 @@ Rules the schema encodes:
   removes a feed, edits a feed's `title`, `url`, `tag`, `nt` or `exp`, or changes a watch rule. `rgen`
   increases in every read-state transaction (read flags, ★ Saved). Fetch state, health (`wm`, `ferr`,
   `last_ok`, `fail_streak`, `last_new`) and `cb`/`ab` change without either counter: they change in
-  fetch write phases, which always set `settings.fetched_at`, so the state `ETag` still changes and
-  the reader applies them in place (§5.1).
+  a feed's fetch transaction, which sets `settings.fetched_at` only when it inserts articles, and
+  every cycle ends with a session that always sets it (§3.3, D75; until D75 the one write phase
+  did), so the state `ETag` still changes, at the latest when the cycle ends, and the reader
+  applies them in place (§5.1).
 - **Counters, not scans.** `feeds.total/unread/cb/ab` and `watch_rules.total/unread` are maintained
   in the transactions that change them, always with relative SQL (`unread = unread + ?`), so
   `/api/state` reads no index. `drr store check` recomputes and compares them; `--repair` rewrites
@@ -422,8 +469,9 @@ Rules the schema encodes:
 
 ### 3.5 Expiry and deletion
 
-Inside each write phase's transaction (§3.3 step 4), for each feed with `exp > 0` in id order until
-the phase's 5,000-row budget is spent (§2.3), it runs
+Inside each fetch cycle's cycle-end session (§3.3; until D75, inside each write phase's
+transaction), for each feed with `exp > 0` in id order until the cycle's 5,000-row budget is spent
+(§2.3), it runs
 `SELECT id FROM articles WHERE feed_id=? AND fetched_at>=:cutoff ORDER BY id LIMIT 1`, then
 `DELETE FROM articles WHERE id IN (SELECT id FROM articles WHERE feed_id=? AND id<:first AND saved IS
 NULL ORDER BY id LIMIT :remaining) RETURNING id, feed_id, isize, read` (with no `id<` bound
@@ -441,8 +489,8 @@ articles, saved ones included (the admin confirmation states how many are saved)
 transaction.
 
 Assets: a file is unlinked only by the asset sweep (§3.3 step 5), after the durable commit that left
-`n = 0`. Releasing a key with no row is a logged no-op; a referenced key with no row is kept, never
-unlinked.
+`n = 0`; a fetch cycle sweeps once, after its cycle-end session. Releasing a key with no row is a
+logged no-op; a referenced key with no row is kept, never unlinked.
 
 `GET /api/article/{id}` answers **410 Gone** for any id at or below the highest allocated id
 (`sqlite_sequence`) that has no row; ids above it answer 404. A deleted article's body goes with
@@ -849,9 +897,28 @@ operator's go-ahead.
   process's `BEGIN IMMEDIATE` waits, then answers 409, and a holder killed with `kill -9` releases
   the lock. Expiry skips saved rows, and expiry and feed deletion release keys through
   `article_assets` without reading a body; the asset-vanished discard; a mark committed between the
-  snapshot and the write transaction leaves counters equal to a recount; a stale `user_version` or a
-  swapped `drr.db` aborts a write; a table-rebuild migration runs under `foreign_keys=OFF`; the FTS5
-  availability check.
+  snapshot and a feed's write transaction leaves counters equal to a recount; a stale `user_version`
+  or a swapped `drr.db` aborts a write; a table-rebuild migration runs under `foreign_keys=OFF`; the
+  FTS5 availability check.
+- **The fetch cycle (Go, D75)**, end to end through `runFetch` against local servers: a feed held at
+  its server does not keep another feed's articles or `gen` from the reader, and `fetched_at` stays
+  non-decreasing in id across their commits (`TestFetchCommitsEachFeedAsItFinishes`); a feed's batch
+  takes ids in publication order, dateless items first, and the feeds take theirs in commit order
+  whatever their dates (`TestFetchWithinFeedOrderDatelessFirstNoCrossFeedSort`); a feed whose
+  `COMMIT` fails writes nothing of itself, fetch state included, while the others commit and the
+  cycle end still stamps and expires (`TestFetchFailedFeedCommitIsIsolated`), and the cycle returns
+  that error joined with a failed cycle end's (`TestFetchReturnsTheFeedErrorAndTheCycleEndError`); a
+  guard discard costs its feed alone (`TestFetchGuardDiscardLeavesTheOthersCommitted`); a graceful
+  stop commits the feed already fetched, never starts the next and runs the cycle end
+  (`TestFetchShutdownCommitsReadyFeeds`); a zero-reference asset a slower feed finds on disk
+  survives a faster feed's commit and is referenced by the slower one's, because only the cycle end
+  sweeps (`TestFetchSweepsOnlyAtTheCycleEnd`); a cycle where every feed answers 304 still moves
+  `fetched_at`, or `gen` within the same second (`TestFetchQuietCycleStillStamps`); alerts follow
+  feed commit order, and a feed whose `COMMIT` fails fires none and hands its turn on without
+  holding a slot (`TestFetchAlertsFollowFeedCommitOrder`); a blocked notify hook holds no fetch slot
+  and the cycle returns only once its alerts are out (`TestFetchBlockedNotifyHookHoldsNoSlot`); a
+  panic in an alert's delivery is recovered and strands no later turn
+  (`TestFetchAlertHandOffRecoversAPanic`).
 - **Query semantics (Go)**: `list` (every cursor, the `at` card and its fill rule, `more_*`, members
   and non-members, unknown lane tokens), `first_unread`, `newer_unread`, `search` (fold, quoting, the
   3-letter rule counted in code points, whole-word matching of words under 3 characters including a

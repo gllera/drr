@@ -203,7 +203,7 @@ func TestAppendReencodeChangesTheMemberLength(t *testing.T) {
 }
 
 // D1's "every differing stamp" rule from the other side: the stored
-// fetched_at is below the phase's stamp, yet a Prepared carries an older
+// fetched_at is below the append's stamp, yet a Prepared carries an older
 // FetchedAt (prepared before the stamp was picked). It is re-encoded to the
 // stamp all the same, and the re-encode reuses the Prepared's Keys rather
 // than parse the content again. The Keys are a sentinel that differs from the

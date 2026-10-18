@@ -5,7 +5,7 @@ import { startDrr, type DrrServe } from "../drr-serve"
 import { feedServer, type FeedServer } from "../harness"
 import { pubDate, rssFeed, type FeedItem } from "../fixtures"
 import { launchBrowser, waitReader } from "./helpers"
-import { sleep } from "./kit"
+import { fetchInTurn, sleep } from "./kit"
 
 // A `#pos!tag` deep link on a desktop (split) boot: the reader opens the
 // article and the list pane beside it must SCROLL to that article's row. No
@@ -17,18 +17,18 @@ import { sleep } from "./kit"
 // depends on real data and did not reproduce with this fixture — list.test.ts
 // pins it deterministically ("an immediate anchor follows its row…"); this
 // case guards the end-to-end contract over a tag of interleaved feeds with
-// rows of uneven height. One fetch publishes all three feeds, so the ids are
-// the interleaved published order (i * 3 + offset), as srr's chrons were.
+// rows of uneven height. The three feeds are seeded in turn (fetchInTurn, D75), so the ids
+// follow feed order, then published order: shop A 0-149, shop B 150-299, news 300-449.
 
 // The per-file proxy's origin (drr-serve.ts, D38), assigned in beforeAll.
 let baseUrl = ""
-// A chron of the deals tag with most of the tag newer than it. The case waits
+// A chron of the deals tag (shop A's) with most of the tag newer than it. The case waits
 // for this row to be the pane's highlighted one, so a fixture change that moved
 // it out of the tag fails there, loudly, rather than passing vacuously.
-const CHRON = 150
+const CHRON = 100
 
 const WORDS = "pack oferta leche desnatada sin lactosa descuento envío gratis cupón precio mínimo histórico".split(" ")
-// Three interleaved feeds, two of them under one tag (a deals tag spread over
+// Three feeds, two of them under one tag (a deals tag spread over
 // several shops, among other traffic), 150 articles each, with titles running
 // from a few words to three lines at the pane's width — deterministically.
 const items = (feed: string, offset: number): FeedItem[] =>
@@ -58,7 +58,7 @@ describe("browser: split view — a deep link's row is scrolled into the pane", 
       await d.drr("feed", "add", "-t", "Shop A", "-g", "deals", "-u", `${feeds.url}/shop-a.xml`)
       await d.drr("feed", "add", "-t", "Shop B", "-g", "deals", "-u", `${feeds.url}/shop-b.xml`)
       await d.drr("feed", "add", "-t", "News", "-g", "news", "-u", `${feeds.url}/news.xml`)
-      await d.drr("fetch")
+      await fetchInTurn(d, 3)
       browser = await launchBrowser()
    })
 

@@ -5,7 +5,7 @@ import { startDrr, type DrrServe } from "../drr-serve"
 import { feedServer, type FeedServer } from "../harness"
 import { nItems, rssFeed } from "../fixtures"
 import { launchBrowser, waitList } from "./helpers"
-import { sleep } from "./kit"
+import { fetchInTurn, sleep } from "./kit"
 
 // The desktop pane's width and visibility, driven through the real SPA in real
 // Chrome. Two layers, in this order:
@@ -101,7 +101,7 @@ describe("browser: split pane width + visibility", () => {
       baseUrl = d.baseUrl
       await d.drr("feed", "add", "-t", "News", "-u", `${feeds.url}/news.xml`)
       await d.drr("feed", "add", "-t", "Sport", "-u", `${feeds.url}/sport.xml`)
-      await d.drr("fetch")
+      await fetchInTurn(d, 2)
       browser = await launchBrowser()
       page = await browser.newPage()
       await page.setViewport({ width: 1600, height: 900 })

@@ -17,9 +17,9 @@ import { startDrr, type DrrServe } from "../drr-serve"
 import { nItems, rssFeed } from "../fixtures"
 import { feedServer, type FeedServer } from "../harness"
 import { $rowTitles, launchBrowser, waitList, waitReader, waitTitle } from "./helpers"
-import { api, mark, openPage, since, sleep, waitController, waitLogged } from "./kit"
+import { api, fetchInTurn, mark, openPage, since, sleep, waitController, waitLogged } from "./kit"
 
-// ids 0-2 = news (tag world), 3-5 = sport; 6-7 = gone, whose feed is removed
+// Feeds seeded in turn (fetchInTurn, D75): ids 0-2 = news (tag world), 3-5 = sport; 6-7 = gone, whose feed is removed
 // below, so 6 answers 410 and the lane f:2 no longer exists.
 const news = nItems(3, "news", 0)
 const sport = nItems(3, "sport", 10)
@@ -43,7 +43,7 @@ describe("browser: boot over the read API", () => {
       await d.drr("feed", "add", "-t", "News", "-g", "world", "-u", `${feeds.url}/news.xml`)
       await d.drr("feed", "add", "-t", "Sport", "-u", `${feeds.url}/sport.xml`)
       await d.drr("feed", "add", "-t", "Gone", "-u", `${feeds.url}/gone.xml`)
-      await d.drr("fetch")
+      await fetchInTurn(d, 3)
       await d.drr("feed", "rm", "2", "--force")
       // The premises, stated: six live articles, 6 and 7 allocated and gone.
       const st = await api(d).state()

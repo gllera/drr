@@ -142,8 +142,8 @@ func TestAssetHealDryRunCreate(t *testing.T) {
 }
 
 // healedStore seeds feed 0 with one article whose content references key, an
-// asset its own upload stored with body: the write phase measured the file
-// and charged its size to the feed (D3).
+// asset its own upload stored with body: the feed's write session measured
+// the file and charged its size to the feed (D3).
 func healedStore(t *testing.T, key, body string) {
 	t.Helper()
 	db, dir := setupTestDB(t)

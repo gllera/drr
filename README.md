@@ -14,8 +14,9 @@ on the server, and every read goes through one API behind your reverse proxy's l
 ```
 
 1. **The fetch pipeline** polls each feed, runs its items through a recipe (sanitize, minify,
-   readability, filters, media self-hosting, or any shell command), and commits new articles in
-   one SQLite transaction: a row each, with its body as one gzip member in that row.
+   readability, filters, media self-hosting, or any shell command), and commits each feed's new
+   articles in one SQLite transaction of their own as soon as that feed is ready: a row each, with
+   its body as one gzip member in that row.
 2. **`drr serve`** answers the reader and its read API: the state (feeds, unread counts), a lane's
    page of cards, one article, and the marks (read, unread, ★ Saved). The reader is a small
    single-page app embedded in the binary; it keeps a light offline copy of what you have viewed.
@@ -70,6 +71,8 @@ claude mcp add drr -- ssh <host> /opt/drr/bin/drr -o /srv/drr mcp
   for a whole-store fetch (`MCP_TOOL_TIMEOUT=600000`, in ms).
 - **Writes can meet a busy store.** A write that cannot get SQLite's lock in time returns
   "store busy" — the same 409 the admin page reports. Retry; do not change the arguments.
+  `drr_fetch` commits each feed on its own, so its error result still lists every feed (as JSON in a second text block, and as structured
+  content): the ones reported without an error are stored.
 - **`drr_list_articles`' exact total with `query`** reads every title in the window: pair `query`
   with `since` on a large store.
 

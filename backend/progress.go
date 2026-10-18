@@ -122,8 +122,10 @@ func startFetchProgress(total int, assets *assetFetcher) *fetchProgress {
 	return p
 }
 
-// feedDone records one finished feed (failed when its FetchError is set,
-// otherwise contributing newArticles).
+// feedDone records one finished feed, once its write session is over (D75):
+// failed when the feed's report carries an Error (a failed fetch, a guard
+// discard or a failed session), otherwise contributing the newArticles its
+// session appended.
 func (p *fetchProgress) feedDone(failed bool, newArticles int) {
 	p.feedsDone.Add(1)
 	if failed {
@@ -132,17 +134,18 @@ func (p *fetchProgress) feedDone(failed bool, newArticles int) {
 	p.articles.Add(int64(newArticles))
 }
 
-// setSaving flips the line's verb once the feed fan-out is done and the cycle
-// moves on to its write phase (the row writes and the COMMIT).
+// setSaving flips the line's verb once the last feed has committed and the
+// cycle moves on to its cycle end (the fetched_at stamp, eviction, expiry and
+// the sweep, D75): each feed counted as done is already durable.
 func (p *fetchProgress) setSaving() {
 	p.saving.Store(true)
 	status.Set(p.line())
 }
 
-// finish stops the renderer and clears the line. Idempotent: runFetch calls
+// finish stops the renderer and clears the line. Idempotent: closeCycle calls
 // it before the cycle-summary log (so the line doesn't flash a redraw beneath
-// it) AND defers it for the error returns. Safe on a non-terminal stderr (no
-// goroutine was started; Clear is a no-op).
+// it) AND runFetch defers it for the error returns. Safe on a non-terminal
+// stderr (no goroutine was started; Clear is a no-op).
 func (p *fetchProgress) finish() {
 	p.stopOnce.Do(func() {
 		if status.tty {

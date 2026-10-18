@@ -1,12 +1,19 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
+	"drr/engine"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -403,6 +410,9 @@ func TestMCPFetchStoreBusy(t *testing.T) {
 
 	_, _, err := mcpFetch(ctx, nil, fetchIn{})
 	wantErr(t, err, msgMCPStoreBusy)
+	if strings.Contains(err.Error(), "file already exists") {
+		t.Errorf("error leaks the raw os.ErrExist text: %v", err)
+	}
 
 	// A feed write takes the same lock and reports the same thing.
 	_, _, err = mcpAddFeed(ctx, nil, addFeedIn{Title: "News", URL: "https://n.example/feed"})
@@ -462,16 +472,7 @@ func TestMCPInMemorySession(t *testing.T) {
 	db, _ := setupTestDB(t)
 	stubPassthroughResolve()
 	seedFeed(t, db, &Feed{Title: "News feed", URL: "https://n.example/f", Tag: "news"})
-
-	clientT, serverT := mcp.NewInMemoryTransports()
-	srvErr := make(chan error, 1)
-	go func() { srvErr <- newMCPServer().Run(ctx, serverT) }()
-
-	cs, err := mcp.NewClient(&mcp.Implementation{Name: "drr-test", Version: "0"}, nil).
-		Connect(ctx, clientT, nil)
-	if err != nil {
-		t.Fatalf("Connect: %v", err)
-	}
+	cs := mcpSession(t)
 
 	tools, err := cs.ListTools(ctx, nil)
 	if err != nil {
@@ -504,11 +505,225 @@ func TestMCPInMemorySession(t *testing.T) {
 	if got.Store.Version != version || len(got.Store.Feeds) != 1 {
 		t.Errorf("store snapshot = %+v, want version %q and the one seeded feed", got.Store, version)
 	}
+}
 
-	if err := cs.Close(); err != nil {
-		t.Fatalf("Close: %v", err)
+// mcpSession connects a real mcp.Client to newMCPServer().Run over an
+// in-memory transport pair. The cleanup closes the session and checks that
+// the server's Run ended cleanly.
+func mcpSession(t *testing.T) *mcp.ClientSession {
+	t.Helper()
+	clientT, serverT := mcp.NewInMemoryTransports()
+	srvErr := make(chan error, 1)
+	go func() { srvErr <- newMCPServer().Run(ctx, serverT) }()
+	cs, err := mcp.NewClient(&mcp.Implementation{Name: "drr-test", Version: "0"}, nil).
+		Connect(ctx, clientT, nil)
+	if err != nil {
+		t.Fatalf("Connect: %v", err)
 	}
-	if err := <-srvErr; err != nil {
-		t.Fatalf("server Run: %v", err)
+	t.Cleanup(func() {
+		if err := cs.Close(); err != nil {
+			t.Errorf("Close: %v", err)
+		}
+		if err := <-srvErr; err != nil {
+			t.Errorf("server Run: %v", err)
+		}
+	})
+	return cs
+}
+
+// A failed feed session fails drr_fetch without hiding what committed (D75):
+// over the wire the result is an error whose text names the failed session
+// and carries the cycle's summary, and whose structured content is the
+// per-feed report, the committed feed's article included. Feed A's COMMIT
+// fails on the commit trap, armed for A alone.
+func TestMCPFetchFailedSessionKeepsTheReport(t *testing.T) {
+	db, _ := setupTestDB(t)
+	allowLoopback(t)
+	base := rssServer(t)
+	a := &Feed{Title: "A", URL: base + "/a"}
+	b := &Feed{Title: "B", URL: base + "/b"}
+	seedFeed(t, db, a)
+	seedFeed(t, db, b)
+	commitTrapWhen(t, fmt.Sprintf("NEW.id = %d", a.id))
+
+	res, err := mcpSession(t).CallTool(ctx, &mcp.CallToolParams{Name: "drr_fetch"})
+	if err != nil {
+		t.Fatalf("CallTool: %v", err)
+	}
+	if !res.IsError || len(res.Content) != 2 {
+		t.Fatalf("result: is_error %v, %d content blocks; want an error result with two text blocks", res.IsError, len(res.Content))
+	}
+	text, ok := res.Content[0].(*mcp.TextContent)
+	if !ok || !strings.Contains(text.Text, fmt.Sprintf("commit feed %d: ", a.id)) ||
+		!strings.Contains(text.Text, "FOREIGN KEY constraint failed") ||
+		!strings.Contains(text.Text, "new_articles=1 fetched=2 failed=0 discarded=0 errored=1") {
+		t.Fatalf("result text = %s; want feed %d's failed COMMIT and the cycle's summary", rawJSON(t, res.Content), a.id)
+	}
+	var out fetchOut
+	if err := json.Unmarshal([]byte(rawJSON(t, res.StructuredContent)), &out); err != nil {
+		t.Fatalf("decode structured content: %v", err)
+	}
+	// A client reading only content gets the same report in block 2.
+	t2, ok := res.Content[1].(*mcp.TextContent)
+	var viaText fetchOut
+	if !ok || json.Unmarshal([]byte(t2.Text), &viaText) != nil || len(viaText.Feeds) != 2 || viaText.NewArticles != 1 {
+		t.Fatalf("second block = %s; want the report as JSON with both feeds", rawJSON(t, res.Content[1]))
+	}
+	if out.NewArticles != 1 || out.Fetched != 1 || out.Failed != 1 || len(out.Feeds) != 2 {
+		t.Fatalf("report = %+v; want both feeds, one committed with its article and one failed", out)
+	}
+	for _, p := range out.Feeds {
+		switch p.ID {
+		case a.id:
+			if p.New != 0 || !strings.Contains(p.Error, "FOREIGN KEY constraint failed") {
+				t.Errorf("feed A reported %+v; want nothing stored and its failed COMMIT", p)
+			}
+		case b.id:
+			if p.New != 1 || p.Error != "" {
+				t.Errorf("feed B reported %+v; want its one article committed", p)
+			}
+		}
+	}
+	if got := reopenDB(t).Feeds(); got[a.id].Total != 0 || got[b.id].Total != 1 {
+		t.Fatalf("totals A %d, B %d; want 0 and 1", got[a.id].Total, got[b.id].Total)
+	}
+}
+
+// A busy feed session fails drr_fetch without hiding what committed and
+// without the raw contention text (D75): the result is an error whose text
+// puts the store-busy hint in front of the cycle's summary, the per-feed
+// report gives the busy feed's session as "store busy" and carries the other
+// feed's committed article, and neither block nor the structured content
+// leaks engine.ErrBusy's os.ErrExist text or SQLite's. One worker takes the
+// feeds in turn, so the second request comes only after the first feed's
+// session has failed and reported: holdWriterUntil holds the process's write
+// connection from before the cycle until that request, and the second feed's
+// answer waits for the release, so its session finds the connection free.
+func TestMCPFetchBusySessionKeepsTheReport(t *testing.T) {
+	db, _ := setupTestDB(t)
+	allowLoopback(t)
+	globals.Workers = 1
+	logs := captureLogs(t)
+	var order requestOrder
+	released := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if _, n := order.arrive(r); n == 2 {
+			select {
+			case <-released:
+			case <-time.After(15 * time.Second): // the held session fails the test
+			}
+		}
+		w.Header().Set("Content-Type", "application/rss+xml")
+		_, _ = w.Write([]byte(sampleRSS))
+	}))
+	t.Cleanup(srv.Close)
+	order.seed(t, db, srv.URL, "/x", "/y")
+	before := map[int]feedFetchState{}
+	for id, f := range reopenDB(t).Feeds() {
+		before[id] = fetchState(f)
+	}
+	closeStore() // the cycle's open takes the short timeouts below
+	t.Cleanup(engine.SetTimeoutsForTest(50*time.Millisecond, 50*time.Millisecond))
+	wait := holdWriterUntil(t, func() bool { return order.count() >= 2 }, func(context.Context, *DB) error { return nil })
+	go func() {
+		wait()
+		close(released)
+	}()
+	t.Cleanup(func() { <-released })
+
+	res, err := mcpSession(t).CallTool(ctx, &mcp.CallToolParams{Name: "drr_fetch"})
+	if err != nil {
+		t.Fatalf("CallTool: %v", err)
+	}
+	busy, done := order.nth(0), order.nth(1)
+	if busy == nil || done == nil || order.count() != 2 {
+		t.Fatalf("%d feed requests, want 2", order.count())
+	}
+	// The operator's log names the feed whose session was busy.
+	assertOneCommitFailure(t, logs.String(), busy.id)
+	if !res.IsError || len(res.Content) != 2 {
+		t.Fatalf("result: is_error %v, %d content blocks; want an error result with two text blocks", res.IsError, len(res.Content))
+	}
+	text, ok := res.Content[0].(*mcp.TextContent)
+	if !ok || !strings.HasPrefix(text.Text, msgMCPStoreBusy+"\n") ||
+		!strings.Contains(text.Text, "new_articles=1 fetched=2 failed=0 discarded=0 errored=1") {
+		t.Fatalf("result text = %s; want the store-busy hint, then the cycle's summary", rawJSON(t, res.Content))
+	}
+	t2, ok := res.Content[1].(*mcp.TextContent)
+	if !ok {
+		t.Fatalf("second block = %s; want text", rawJSON(t, res.Content[1]))
+	}
+	structured := rawJSON(t, res.StructuredContent)
+	for what, s := range map[string]string{"block 1": text.Text, "block 2": t2.Text, "structured content": structured} {
+		for _, raw := range []string{"file already exists", "database is locked"} {
+			if strings.Contains(s, raw) {
+				t.Errorf("%s leaks the raw busy text %q: %s", what, raw, s)
+			}
+		}
+	}
+	var out, viaText fetchOut
+	if err := json.Unmarshal([]byte(structured), &out); err != nil {
+		t.Fatalf("decode structured content: %v", err)
+	}
+	// A client reading only content gets the same report in block 2.
+	if err := json.Unmarshal([]byte(t2.Text), &viaText); err != nil || !reflect.DeepEqual(viaText, out) {
+		t.Fatalf("second block = %s (%v); want the structured report %s", t2.Text, err, structured)
+	}
+	if out.NewArticles != 1 || out.Fetched != 1 || out.Failed != 1 || len(out.Feeds) != 2 {
+		t.Fatalf("report = %+v; want both feeds, one committed with its article and one failed", out)
+	}
+	for _, p := range out.Feeds {
+		switch p.ID {
+		case busy.id:
+			if p.Title != busy.Title || p.New != 0 || p.Error != "store busy" {
+				t.Errorf("busy feed reported %+v; want feed %d (%s), nothing stored and the error %q", p, busy.id, busy.Title, "store busy")
+			}
+		case done.id:
+			if p.Title != done.Title || p.New != 1 || p.Error != "" {
+				t.Errorf("other feed reported %+v; want feed %d (%s) with its one article committed", p, done.id, done.Title)
+			}
+		default:
+			t.Errorf("report names feed %d, which was not seeded", p.ID)
+		}
+	}
+	for _, a := range storedArticles(t) {
+		if a.FeedID != done.id {
+			t.Errorf("stored article %q of feed %d; want only feed %d's", a.Title, a.FeedID, done.id)
+		}
+	}
+	got := reopenDB(t).Feeds()
+	if got[busy.id].Total != 0 || got[done.id].Total != 1 {
+		t.Fatalf("totals: busy feed %d, other feed %d; want 0 and 1", got[busy.id].Total, got[done.id].Total)
+	}
+	if st := fetchState(got[busy.id]); !reflect.DeepEqual(st, before[busy.id]) {
+		t.Errorf("busy feed's fetch state = %+v, want it unchanged: %+v", st, before[busy.id])
+	}
+	if st := fetchState(got[done.id]); st.LastOK == 0 {
+		t.Errorf("other feed's fetch state = %+v, want its fetch saved", st)
+	}
+}
+
+// presentFetchErr turns the busy part of a joined cycle error into the hint
+// and keeps the other parts, so no raw "file already exists" text leaks.
+func TestPresentFetchErr(t *testing.T) {
+	if busy, rest := presentFetchErr(nil); busy || rest != "" {
+		t.Errorf("nil = %v, %q", busy, rest)
+	}
+	if got := commitErrText(engine.ErrBusy); got != "store busy" {
+		t.Errorf("commitErrText(busy) = %q", got)
+	}
+	busy, rest := presentFetchErr(engine.ErrBusy)
+	if !busy || rest != "" {
+		t.Errorf("pure busy = %v, %q", busy, rest)
+	}
+	busy, rest = presentFetchErr(errors.Join(fmt.Errorf("x: %w", engine.ErrBusy), errors.New("commit feed 3: boom")))
+	if !busy || rest != "commit feed 3: boom" {
+		t.Errorf("joined = %v, %q", busy, rest)
+	}
+	if got := cycleErrMsg(engine.ErrBusy); got != msgLockContention {
+		t.Errorf("cycleErrMsg(busy) = %q", got)
+	}
+	if busy, rest = presentFetchErr(errors.New("plain")); busy || rest != "plain" {
+		t.Errorf("plain = %v, %q", busy, rest)
 	}
 }

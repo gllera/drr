@@ -1,6 +1,11 @@
 package engine
 
-import "testing"
+import (
+	"errors"
+	"fmt"
+	"maps"
+	"testing"
+)
 
 func TestEffectiveDedupDays(t *testing.T) {
 	for _, tc := range []struct{ feed, store, want int }{
@@ -121,7 +126,7 @@ func TestEvictSeenFloodCap(t *testing.T) {
 }
 
 // The cap runs only for feeds stamped in the transaction: an over-cap feed
-// nobody stamped is left alone, then capped the phase it is stamped.
+// nobody stamped is left alone, then capped by the transaction that stamps it.
 func TestEvictSeenCapsOnlyStampedFeeds(t *testing.T) {
 	s := openT(t, Options{})
 	feed := addFeed(t, s, "https://a.example/f", func(f *NewFeed) { f.DedupDays = 10000 })
@@ -142,6 +147,98 @@ func TestEvictSeenCapsOnlyStampedFeeds(t *testing.T) {
 	})
 	if n := len(seenRows(t, s, feed)[feed]); n != SeenFeedCap {
 		t.Errorf("a stamped over-cap feed kept %d rows, want %d", n, SeenFeedCap)
+	}
+}
+
+// EvictSeenCap is a feed session's eviction (D75): the flood cap of the one
+// feed it stamped — the newest SeenFeedCap rows by day, ties by hash
+// ascending — and nothing else. Another feed's rows past its horizon, a dead
+// feed's rows and a pool-disabled feed's rows all wait for the cycle end's
+// EvictSeen.
+func TestEvictSeenCapTrimsOnlyTheStampedFeed(t *testing.T) {
+	s := openT(t, Options{})
+	big := addFeed(t, s, "https://a.example/big", func(f *NewFeed) { f.DedupDays = 10000 })
+	other := addFeed(t, s, "https://a.example/other") // H = 30 (built-in)
+	off := addFeed(t, s, "https://a.example/off", func(f *NewFeed) { f.DedupDays = DedupDisabled })
+	stamp(t, s, other, 1, 0xa1, 0xa2) // 99 days old on day 100: past its horizon
+	stamp(t, s, other, 100, 0xa3)
+	stamp(t, s, off, 100, 0xfeed)
+	stamp(t, s, 77, 100, 0xdead) // no feed 77
+	mustWrite(t, s, func(tx *Tx) error {
+		hashes := make([]uint32, SeenFeedCap+2) // 0..4097, all on day 100
+		for i := range hashes {
+			hashes[i] = uint32(i)
+		}
+		if err := tx.StampSeen(ctx, big, hashes, 100); err != nil {
+			return err
+		}
+		if err := tx.StampSeen(ctx, big, []uint32{10_000, 10_001}, 99); err != nil { // older
+			return err
+		}
+		return tx.EvictSeenCap(ctx, big)
+	})
+	got := seenRows(t, s, big, other, off, 77)
+	if len(got[big]) != SeenFeedCap {
+		t.Fatalf("stamped feed kept %d rows, want %d", len(got[big]), SeenFeedCap)
+	}
+	for _, h := range []uint32{SeenFeedCap, SeenFeedCap + 1, 10_000, 10_001} {
+		if _, ok := got[big][h]; ok {
+			t.Errorf("hash %d survived the cap (the older day and the highest hashes of the newest day go)", h)
+		}
+	}
+	for _, h := range []uint32{0, SeenFeedCap - 1} {
+		if _, ok := got[big][h]; !ok {
+			t.Errorf("the cap dropped hash %d, which it should keep", h)
+		}
+	}
+	if want := map[uint32]int64{0xa1: 1, 0xa2: 1, 0xa3: 100}; !maps.Equal(got[other], want) {
+		t.Errorf("another feed's rows = %v, want %v untouched (its age pass is the cycle end's)", got[other], want)
+	}
+	if len(got[off]) != 1 {
+		t.Errorf("a pool-disabled feed's rows = %v, want its one row untouched", got[off])
+	}
+	if len(got[77]) != 1 {
+		t.Errorf("a dead feed's rows = %v, want its one row untouched", got[77])
+	}
+}
+
+// EvictSeenCap refuses a feed the transaction did not stamp — only a stamped
+// feed's row count can have grown — and deletes nothing, even when the feed
+// is over the cap and another feed was stamped. The count is read inside the
+// refusing transaction, which then commits: a version that deleted before it
+// refused fails here, not only one that refused nothing.
+func TestEvictSeenCapRefusesAnUnstampedFeed(t *testing.T) {
+	s := openT(t, Options{})
+	feed := addFeed(t, s, "https://a.example/f", func(f *NewFeed) { f.DedupDays = 10000 })
+	peer := addFeed(t, s, "https://a.example/peer")
+	mustWrite(t, s, func(tx *Tx) error {
+		_, err := tx.tx.ExecContext(ctx, `WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < ?)
+			INSERT INTO seen(feed_id, hash, day) SELECT ?, i, 100 FROM n`, SeenFeedCap+9, feed)
+		return err
+	})
+	want := fmt.Sprintf("EvictSeenCap(%d): feed not stamped in this transaction", feed)
+	mustWrite(t, s, func(tx *Tx) error {
+		if err := tx.StampSeen(ctx, peer, []uint32{1}, 100); err != nil {
+			return err
+		}
+		if err := tx.EvictSeenCap(ctx, feed); err == nil || err.Error() != want {
+			t.Errorf("EvictSeenCap of an unstamped feed = %v, want %q", err, want)
+		}
+		var n int
+		if err := tx.tx.QueryRowContext(ctx, `SELECT count(*) FROM seen WHERE feed_id = ?`, feed).Scan(&n); err != nil {
+			return err
+		}
+		if n != SeenFeedCap+10 {
+			t.Errorf("after the refusal, in its transaction, the feed has %d rows, want all %d", n, SeenFeedCap+10)
+		}
+		return nil
+	})
+	got := seenRows(t, s, feed, peer)
+	if n := len(got[feed]); n != SeenFeedCap+10 {
+		t.Errorf("the refused feed kept %d rows after COMMIT, want all %d", n, SeenFeedCap+10)
+	}
+	if len(got[peer]) != 1 {
+		t.Errorf("the peer's stamp = %v, want its one row committed", got[peer])
 	}
 }
 
@@ -253,6 +350,9 @@ func TestSeenMutatorsOnAReadTxFail(t *testing.T) {
 		}
 		if err := tx.EvictSeen(ctx, 1); err == nil {
 			t.Error("EvictSeen on a read Tx succeeded")
+		}
+		if err := tx.EvictSeenCap(ctx, 0); !errors.Is(err, errReadOnly) {
+			t.Errorf("EvictSeenCap on a read Tx = %v, want errReadOnly", err)
 		}
 		return nil
 	})

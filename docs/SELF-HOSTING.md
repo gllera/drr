@@ -197,9 +197,15 @@ claude mcp add drr -- ssh drr.example.com sudo -u drr env DRR_CONFIG=/etc/drr/dr
   redirect. Anything else means the proxy or the gate is down.
 - The service, over loopback on the box: `curl -s -H 'Host: localhost:8089'
   http://127.0.0.1:8089/api/state` returns the state as JSON. Its `fetched_at` (unix seconds)
-  older than three fetch intervals means the loop has stalled.
+  older than three fetch intervals means the loop has stalled: it advances with each feed that
+  commits new articles and at the end of every cycle, quiet ones included, so a stale value means
+  no feed has committed new articles and no cycle has ended since.
 - `drr store check` (as the service user) checks the store's consistency; it reads only, and exits
   4 on an inconsistency.
+- A one-shot `drr fetch` exits 3 ("store busy") when a write met the store's lock past the busy
+  timeout. Each feed commits in its own session, so that means at least one session of the cycle
+  did not commit, and the `fetch complete` log line says how many feeds did (`committed=`,
+  `errored=`): the others are stored.
 
 ## 8. Backups
 

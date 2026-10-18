@@ -178,18 +178,24 @@ func TestFeedFilterApply(t *testing.T) {
 }
 
 // TestRunCycleSafeRecoversPanic guards the whole-cycle net: a panic anywhere in
-// a fetch cycle OUTSIDE the per-feed fan-out (the write phase and its steps)
+// a fetch cycle OUTSIDE the per-feed fan-out (the cycle end and its steps)
 // must become an error so the long-running `drr serve` loop / SSE goroutine
-// survives, while a normal error passes through unchanged.
+// survives, while a normal error passes through unchanged. The error and the
+// log line name the work that panicked, so a feed commit's panic and an alert
+// delivery's read apart from a cycle's.
 func TestRunCycleSafeRecoversPanic(t *testing.T) {
-	if err := runCycleSafe(func() error { panic("boom") }); err == nil {
-		t.Fatal("panic was not converted to an error")
+	logs := captureLogs(t)
+	if err := runCycleSafe("feed commit", func() error { panic("boom") }); err == nil || err.Error() != "feed commit panicked: boom" {
+		t.Fatalf("panic converted to %v, want the error naming the feed commit", err)
+	}
+	if !strings.Contains(logs.String(), `msg="feed commit panicked; recovered"`) {
+		t.Fatalf("no recovered-panic line naming the feed commit:\n%s", logs)
 	}
 	sentinel := fmt.Errorf("plain cycle error")
 	// Identity, not errors.Is: "passes through unchanged" is the assertion, and
 	// errors.Is would still pass if runCycleSafe wrapped the error.
 	//nolint:errorlint // deliberate identity check
-	if got := runCycleSafe(func() error { return sentinel }); got != sentinel {
+	if got := runCycleSafe("fetch cycle", func() error { return sentinel }); got != sentinel {
 		t.Fatalf("runCycleSafe passthrough = %v, want %v", got, sentinel)
 	}
 }

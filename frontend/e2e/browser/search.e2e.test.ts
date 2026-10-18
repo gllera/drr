@@ -19,7 +19,7 @@ import { startDrr, type DrrServe } from "../drr-serve"
 import { nItems, pubDate, rssFeed, type FeedItem } from "../fixtures"
 import { feedServer, type FeedServer } from "../harness"
 import { $rowTitles, launchBrowser, waitList } from "./helpers"
-import { api, mark, openPage, since, sleep, waitLogged } from "./kit"
+import { api, fetchInTurn, mark, openPage, since, sleep, waitLogged } from "./kit"
 
 const TITLES = [
    "Cartas de la constitución",
@@ -96,7 +96,7 @@ describe("browser: search on the read API", () => {
       })
       await d.drr("feed", "add", "-t", "Words", "-u", `${feeds.url}/w.xml`)
       await d.drr("feed", "add", "-t", "Zeta", "-u", `${feeds.url}/z.xml`)
-      await d.drr("fetch")
+      await fetchInTurn(d, 2)
       browser = await launchBrowser()
    })
 

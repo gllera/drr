@@ -173,7 +173,7 @@ func TestReadStateMutatorsOnAReadTxFail(t *testing.T) {
 // and the write transaction leaves counters equal to a recount": the fan-out's
 // read scope copies a feed's state; then a mark (of a row the next expiry
 // deletes, and of one it would delete but for the save) and a save commit;
-// then the write phase appends and expires. Expiry's deltas come from its
+// then a write transaction appends and expires. Expiry's deltas come from its
 // DELETE … RETURNING, so the deleted read row costs no unread.
 func TestMarkBetweenSnapshotAndWritePhase(t *testing.T) {
 	s := openT(t, Options{})

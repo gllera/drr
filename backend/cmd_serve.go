@@ -81,9 +81,10 @@ func (o *ServeCmd) Run() error {
 	// Optional background fetch loop: when --interval is set, serve runs the same
 	// all-feeds cycle as `drr fetch --interval`, in-process, sharing the
 	// server's signal context so one Ctrl-C/SIGTERM stops both. A cycle holds
-	// the store's write lock only for its write phase; a GUI mutation that
-	// cannot take it within the busy timeout gets a 409 (msgLockContention) —
-	// the same contract as a separate fetch process.
+	// the store's write lock only for its short write sessions, one per feed
+	// and one at its end (D75); a GUI mutation that cannot take it within the
+	// busy timeout gets a 409 (msgLockContention) — the same contract as a
+	// separate fetch process.
 	var loop sync.WaitGroup
 	if o.Interval > 0 {
 		client := newFetchClient(globals.Workers)

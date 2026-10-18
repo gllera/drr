@@ -1,13 +1,17 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
+	"drr/engine"
 	"drr/mod"
 )
 
@@ -147,18 +151,117 @@ func TestFetchSSEBadIDParam(t *testing.T) {
 	}
 }
 
+// A cycle end that meets the store busy fails in-band with the lock hint in
+// front of what failed.
 func TestFetchSSELockContention(t *testing.T) {
 	setupTestDB(t)
 	holdStoreLock(t)
 	srv := httptest.NewServer(newMux())
 	t.Cleanup(srv.Close)
-	res, err := http.Post(srv.URL+"/api/fetch", "", nil)
-	if err != nil {
-		t.Fatal(err)
+	evs := fetchEvents(t, srv)
+	if last := evs[len(evs)-1]; last.name != "error" ||
+		!strings.HasPrefix(last.str("error"), msgLockContention) || strings.Contains(last.str("error"), "file already exists") {
+		t.Fatalf("last event = %+v, want an in-band error with the lock hint and no raw busy text", last)
 	}
-	defer res.Body.Close()
-	body, _ := io.ReadAll(res.Body)
-	if !strings.Contains(string(body), "event: error") || !strings.Contains(string(body), "locked") {
-		t.Fatalf("expected in-band lock error event, got:\n%s", body)
+}
+
+// One feed session that meets the store busy costs that feed alone (D75):
+// the stream still carries every feed, the committed one with its article,
+// and the error event names the failed session behind the lock hint rather
+// than calling the whole cycle locked. One worker takes the feeds in turn;
+// another connection holds the write lock through the first feed's session
+// and lets go once the second feed is asked for.
+func TestFetchSSEBusySessionNamesTheFeed(t *testing.T) {
+	db, _ := setupTestDB(t)
+	allowLoopback(t)
+	globals.Workers = 1
+	var order requestOrder
+	var unlock func()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if _, n := order.arrive(r); n == 2 {
+			unlock()
+		}
+		w.Header().Set("Content-Type", "application/rss+xml")
+		w.Write([]byte(sampleRSS))
+	}))
+	t.Cleanup(srv.Close)
+	order.seed(t, db, srv.URL, "/x", "/y")
+	closeStore() // the cycle's open takes the short timeouts below
+	t.Cleanup(engine.SetTimeoutsForTest(50*time.Millisecond, 50*time.Millisecond))
+	other, conn := lockConn(t)
+	t.Cleanup(func() { _ = conn.Close(); _ = other.Close() })
+	if _, err := conn.ExecContext(ctx, "BEGIN IMMEDIATE"); err != nil {
+		t.Fatalf("take the write lock: %v", err)
 	}
+	unlock = sync.OnceFunc(func() {
+		if _, err := conn.ExecContext(ctx, "ROLLBACK"); err != nil {
+			t.Errorf("release the write lock: %v", err)
+		}
+	})
+	t.Cleanup(unlock)
+
+	api := httptest.NewServer(newMux())
+	t.Cleanup(api.Close)
+	evs := fetchEvents(t, api)
+	busy, done := order.nth(0), order.nth(1)
+	if busy == nil || done == nil {
+		t.Fatalf("%d feed requests, want 2", order.count())
+	}
+	feeds := map[int]sseEvent{}
+	for _, ev := range evs {
+		if strings.Contains(fmt.Sprint(ev.data), "file already exists") {
+			t.Errorf("event %+v leaks the raw busy text", ev)
+		}
+	}
+	for _, ev := range evs[:len(evs)-1] {
+		if ev.name != "feed" {
+			t.Fatalf("event %+v before the last, want only feed events", ev)
+		}
+		feeds[int(ev.data["id"].(float64))] = ev
+	}
+	if ev := feeds[busy.id]; ev.data["new"] != 0.0 || !strings.Contains(ev.str("error"), "store busy") {
+		t.Errorf("busy feed's event = %+v, want nothing stored and its session's busy error", ev)
+	}
+	if ev := feeds[done.id]; ev.data["new"] != 1.0 || ev.str("error") != "" {
+		t.Errorf("other feed's event = %+v, want its article committed", ev)
+	}
+	last := evs[len(evs)-1]
+	if msg := last.str("error"); last.name != "error" || msg != msgLockContention {
+		t.Fatalf("last event = %+v, want the bare lock hint (feed %d's event carries its failure)", last, busy.id)
+	}
+	if got := reopenDB(t).Feeds(); got[busy.id].Total != 0 || got[done.id].Total != 1 {
+		t.Fatalf("totals: busy feed %d, other %d; want 0 and 1", got[busy.id].Total, got[done.id].Total)
+	}
+}
+
+// sseEvent is one event of the fetch stream: its name and its data object.
+type sseEvent struct {
+	name string
+	data map[string]any
+}
+
+// str is the event's data field k as a string, "" when absent.
+func (e sseEvent) str(k string) string {
+	s, _ := e.data[k].(string)
+	return s
+}
+
+// fetchEvents runs POST /api/fetch against a test server (postFetch) and
+// parses every event of its stream.
+func fetchEvents(t *testing.T, srv *httptest.Server) []sseEvent {
+	t.Helper()
+	body := postFetch(t, srv, "")
+	var evs []sseEvent
+	for _, block := range strings.Split(strings.TrimSpace(body), "\n\n") {
+		name, data, ok := strings.Cut(block, "\ndata: ")
+		ev := sseEvent{name: strings.TrimPrefix(name, "event: ")}
+		if !ok || json.Unmarshal([]byte(data), &ev.data) != nil {
+			t.Fatalf("malformed event %q in the stream:\n%s", block, body)
+		}
+		evs = append(evs, ev)
+	}
+	if len(evs) == 0 {
+		t.Fatal("empty fetch stream")
+	}
+	return evs
 }

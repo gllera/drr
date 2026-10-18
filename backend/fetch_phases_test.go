@@ -17,11 +17,12 @@ import (
 	"drr/engine"
 )
 
-// The fetch cycle's shape (spec §2.3, §2.4): the store is written only by the
-// short write phase, never across the network fan-out, and the write phase
-// folds the fan-out's results back through applyFetched's guards. These tests
-// observe the store only through the seams (step-2 design §5.5) and call
-// applyFetched inside a write scope.
+// The fetch cycle's shape (spec §2.3, §2.4): the store is written only by
+// short write sessions — each feed's own and the cycle end's (D75) — never
+// across a feed's network fetch, and a feed's session folds its result back
+// through applyFetched's guards. These tests observe the store only through
+// the seams (step-2 design §5.5) and call applyFetched inside a write scope,
+// one record per session as a feed's worker does.
 
 // TestFetchFanOutHoldsNoStoreLock pins the lock-free fan-out: the feed server
 // checks whether any writer holds the store while it is being fetched — the
@@ -85,10 +86,10 @@ func applyIn(t *testing.T, mutate func(ctx context.Context, db *DB) error, recs 
 	return applied
 }
 
-// TestApplyFetchedFoldsResultsOntoFreshFeeds is the happy path of the write
-// phase: the snapshot's fetch state lands on the freshly-loaded feed, its items
-// are repointed at that feed, and its dedup stamps come back for the write
-// phase to record.
+// TestApplyFetchedFoldsResultsOntoFreshFeeds is the happy path of a feed's
+// write session: the snapshot's fetch state lands on the freshly-loaded feed,
+// its items are repointed at that feed, and its dedup stamps come back for the
+// session to record.
 func TestApplyFetchedFoldsResultsOntoFreshFeeds(t *testing.T) {
 	db, _ := setupTestDB(t)
 	live := &Feed{Title: "A", URL: "http://x/feed"}
@@ -183,9 +184,10 @@ func TestApplyFetchedDiscardsUnknownFeed(t *testing.T) {
 }
 
 // TestApplyFetchedDiscardsConcurrentAdvance: another fetch of the same feed
-// committed between the snapshot and the write phase (a GUI single-feed fetch
-// racing the loop). Applying our stale result would re-ingest its articles as
-// duplicates — the whole record is discarded instead.
+// committed between the snapshot and the feed's write session (a GUI
+// single-feed fetch racing the loop). Applying our stale result would
+// re-ingest its articles as duplicates — the whole record is discarded
+// instead.
 func TestApplyFetchedDiscardsConcurrentAdvance(t *testing.T) {
 	db, _ := setupTestDB(t)
 	live := &Feed{Title: "A", URL: "http://x/feed"}
@@ -238,12 +240,12 @@ func TestApplyFetchedSkipsRepointOntoTakenURL(t *testing.T) {
 	}
 }
 
-// D4 within one write phase: a repoint is checked against the URLs the
-// transaction holds when it is applied, so a batch where B moves u2→u3 and A
-// moves u1→u2 never writes two feeds with one URL, in either record order. B's
-// record first frees u2 and A takes it (D74, the storage-collapse spec §2.5,
-// retires D53's "held at load"); A's record first finds u2 still B's, keeps u1
-// and repoints on a later cycle.
+// D4 across feed sessions: a repoint is checked against the URLs the store
+// holds when its session applies it, so a cycle where B moves u2→u3 and A
+// moves u1→u2 never writes two feeds with one URL, in either commit order.
+// B's session first frees u2 and A takes it (D74, the storage-collapse spec
+// §2.5, retires D53's "held at load"); A's session first finds u2 still B's,
+// keeps u1 and repoints on a later cycle.
 func TestApplyFetchedRepointBatchNeverCollides(t *testing.T) {
 	for _, tc := range []struct{ order, wantA string }{
 		{"B then A", "http://x/u2"},
@@ -266,8 +268,10 @@ func TestApplyFetchedRepointBatchNeverCollides(t *testing.T) {
 				recs = []fetchedFeed{recA, recB}
 			}
 
-			if applied := applyIn(t, nil, recs...); len(applied) != 2 {
-				t.Fatalf("applied = %+v, want both records applied", applied)
+			for _, rec := range recs {
+				if applied := applyIn(t, nil, rec); len(applied) != 1 {
+					t.Fatalf("applied = %+v, want feed %d's record applied", applied, rec.feed.id)
+				}
 			}
 			got := reopenDB(t).Feeds()
 			if got[a.id].URL != tc.wantA || got[b.id].URL != "http://x/u3" {
@@ -332,32 +336,34 @@ func TestFetchMutationDuringFanOutNotBlocked(t *testing.T) {
 		t.Fatalf("store mutation during the fan-out failed: %v (the cycle must not hold the store across network I/O)", mutErr)
 	}
 	if got := reopenDB(t).Feeds()[0].Title; got != "Renamed" {
-		t.Fatalf("Title = %q, want the concurrent edit %q to survive the cycle's write phase", got, "Renamed")
+		t.Fatalf("Title = %q, want the concurrent edit %q to survive the feed's write session", got, "Renamed")
 	}
 	if n := articleTotal(t); n != 1 {
 		t.Fatalf("articleTotal = %d, want the fetched article stored alongside the edit", n)
 	}
 }
 
-// prepare encodes every new item of every fetched record with the batch stamp
-// before the write phase: member bytes, ISIZE and the record the member holds.
-func TestPrepareEncodesEveryItemWithTheBatchStamp(t *testing.T) {
+// prepareFeed encodes every new item of one feed with that feed's stamp
+// before its write session (D75): member bytes, ISIZE and the record the
+// member holds. Two feeds prepared at two stamps each carry their own.
+func TestPrepareFeedEncodesEveryItemWithTheFeedStamp(t *testing.T) {
 	testGlobals(t, Globals{})
 	f0 := &Feed{id: 0}
 	f1 := &Feed{id: 1}
 	f0.newItems = []*Item{{Feed: f0, Title: "a", Content: "<p>x</p>", Published: 5}, {Feed: f0, Title: "b", Content: "y"}}
 	f1.newItems = []*Item{{Feed: f1, Title: "c", Content: "z", Lang: "es"}}
-	res := &fetchResults{fetched: []fetchedFeed{{feed: f0}, {feed: f1}}, stamp: 1_700_000_000}
+	stamps := map[*Feed]int64{f0: 1_700_000_000, f1: 1_700_000_007}
 
-	if err := (&FetchCmd{}).prepare(res); err != nil {
-		t.Fatalf("prepare: %v", err)
-	}
-	for _, f := range res.fetched {
-		for _, it := range f.feed.newItems {
+	o := &FetchCmd{}
+	for _, f := range []*Feed{f0, f1} {
+		if err := o.prepareFeed(f.newItems, stamps[f], o.workerPools()); err != nil {
+			t.Fatalf("prepareFeed of feed %d: %v", f.id, err)
+		}
+		for _, it := range f.newItems {
 			if it.prep == nil {
 				t.Fatalf("item %q has no prepared member", it.Title)
 			}
-			want := it.articleData(res.stamp)
+			want := it.articleData(stamps[f])
 			if it.prep.Article != want {
 				t.Errorf("item %q prepared as %+v, want %+v", it.Title, it.prep.Article, want)
 			}
@@ -378,7 +384,8 @@ func TestPrepareEncodesEveryItemWithTheBatchStamp(t *testing.T) {
 
 // D3 at the guard: a record whose own key the stat reports missing is
 // discarded whole — its fetch state included — while a record whose own keys
-// are present applies, and their sizes come back for the append.
+// are present applies in its own session, and their sizes come back for the
+// append.
 func TestApplyFetchedGatesOnOwnKeys(t *testing.T) {
 	db, _ := setupTestDB(t)
 	a := &Feed{Title: "A", URL: "http://x/a"}
@@ -398,19 +405,23 @@ func TestApplyFetchedGatesOnOwnKeys(t *testing.T) {
 		}
 		return map[string]int64{kept: 42}, nil, nil
 	}
-	var (
-		applied []appliedFeed
-		sizes   map[string]int64
-	)
-	if err := withDB(true, func(ctx context.Context, db *DB) error {
-		var err error
-		applied, sizes, err = applyFetched(ctx, db, []fetchedFeed{recA, recB}, stat)
-		return err
-	}); err != nil {
-		t.Fatal(err)
+	session := func(rec fetchedFeed) (applied []appliedFeed, sizes map[string]int64) {
+		t.Helper()
+		if err := withDB(true, func(ctx context.Context, db *DB) error {
+			var err error
+			applied, sizes, err = applyFetched(ctx, db, []fetchedFeed{rec}, stat)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return applied, sizes
 	}
+	if applied, sizes := session(recA); len(applied) != 0 || len(sizes) != 0 {
+		t.Fatalf("feed A: applied %+v, sizes %v; want its record discarded", applied, sizes)
+	}
+	applied, sizes := session(recB)
 	if len(applied) != 1 || applied[0].feed.id != b.id {
-		t.Fatalf("applied = %+v, want only feed B's record", applied)
+		t.Fatalf("applied = %+v, want feed B's record", applied)
 	}
 	if !maps.Equal(sizes, map[string]int64{kept: 42}) {
 		t.Fatalf("sizes = %v, want B's own key with its size", sizes)

@@ -16,9 +16,9 @@ import { startDrr, type DrrServe } from "../drr-serve"
 import { nItems, rssFeed } from "../fixtures"
 import { feedServer, type FeedServer } from "../harness"
 import { clickRow, launchBrowser, waitList, waitReader, waitTitle } from "./helpers"
-import { api, drain, openPage, settled } from "./kit"
+import { api, drain, fetchInTurn, openPage, settled } from "./kit"
 
-// ids 0-5 = alpha (feed 0), 6-9 = beta (feed 1).
+// Feeds seeded in turn (fetchInTurn, D75): ids 0-5 = alpha (feed 0), 6-9 = beta (feed 1).
 const alpha = nItems(6, "alpha", 0)
 const beta = nItems(4, "beta", 10)
 
@@ -47,7 +47,7 @@ describe("browser: reading and resume landings", () => {
       feeds = await feedServer({ "/a.xml": rssFeed("Alpha", alpha), "/b.xml": rssFeed("Beta", beta) })
       await d.drr("feed", "add", "-t", "Alpha", "-u", `${feeds.url}/a.xml`)
       await d.drr("feed", "add", "-t", "Beta", "-u", `${feeds.url}/b.xml`)
-      await d.drr("fetch")
+      await fetchInTurn(d, 2)
       expect((await api(d).cards()).map((c) => c.t)).toEqual([
          ...alpha.map((i) => i.title),
          ...beta.map((i) => i.title),

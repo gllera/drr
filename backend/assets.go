@@ -292,10 +292,10 @@ func (a *assetFetcher) cacheRoot(dir string) (string, error) {
 // at download by whoever fetched the file (#selfhost / external ingest), so the
 // cache file is trusted; only the asset-process output keeps a fail-soft guard.
 //
-// Nothing here charges a feed for the bytes: the fetch write phase charges a
-// feed's AssetBytes from the stat of the own keys its committed articles
-// reference (D3), so bytes uploaded for a discarded record charge nobody, and
-// a key found already stored is still charged.
+// Nothing here charges a feed for the bytes: the feed's own write session
+// (commitFeed, D75) charges its AssetBytes from the stat of the own keys its
+// committed articles reference (D3), so bytes uploaded for a discarded record
+// charge nobody, and a key found already stored is still charged.
 func (a *assetFetcher) UploadCacheRef(ctx context.Context, cacheDir, localname string) (string, error) {
 	if localname == "" {
 		return "", fmt.Errorf("empty asset reference: %w", errNotAsset)

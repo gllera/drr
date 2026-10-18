@@ -23,7 +23,8 @@ import (
 	"drr/mod"
 )
 
-// The write phase end to end (step-2 design §3.5).
+// The fetch cycle's writes end to end (step-2 design §3.5): each feed's own
+// write session (commitFeed) and the cycle end (closeCycle), D75.
 
 // seenRows reads the seen pool's rows of the given feeds: feed → hash → day.
 func seenRows(t *testing.T, ids ...int) map[int]map[uint32]int64 {
@@ -42,26 +43,42 @@ func seenRows(t *testing.T, ids ...int) map[int]map[uint32]int64 {
 	return out
 }
 
-// commitIn prepares res's members and runs commitPhase in one write session.
-func commitIn(t *testing.T, res *fetchResults) {
+// newCycle is the cycle state runFetch hands its workers, its stamp floor
+// seeded with floor (the snapshot's fetched_at). A floor ahead of the clock
+// pins every session's stamp to it, so a test can name the stamp exactly.
+func newCycle(floor int64) *fetchResults {
+	res := &fetchResults{}
+	res.stampFloor.Store(floor)
+	return res
+}
+
+// commitIn runs each record's feed session (commitFeed) in order, as the
+// cycle's workers would commit them, delivering any alert it owes, then the
+// cycle end (closeCycle).
+func commitIn(t *testing.T, res *fetchResults, recs ...fetchedFeed) {
 	t.Helper()
-	if err := (&FetchCmd{}).prepare(res); err != nil {
-		t.Fatalf("prepare: %v", err)
+	o := &FetchCmd{}
+	for _, rec := range recs {
+		c, err := o.commitFeed(ctx, res, o.workerPools(), rec)
+		if err != nil {
+			t.Fatalf("commitFeed of feed %d: %v", rec.feed.id, err)
+		}
+		c.alert.deliver(ctx)
 	}
-	if err := withDB(true, func(ctx context.Context, db *DB) error {
-		return (&FetchCmd{}).commitPhase(ctx, db, res)
-	}); err != nil {
-		t.Fatalf("commitPhase: %v", err)
+	if err := o.closeCycle(ctx, res); err != nil {
+		t.Fatalf("closeCycle: %v", err)
 	}
 }
 
-// One write phase: the batch lands sorted by published with the phase's
-// stamp, fetched_at moves to it, the record's fetch state is saved, its
-// seen stamps are written at the stamp's day, eviction drops a pool-disabled
-// feed's rows, and expiry deletes another feed's articles past its window.
-func TestCommitPhaseEndToEnd(t *testing.T) {
+// One feed session and the cycle end: the feed's batch lands sorted by
+// published (dateless first) at the session's stamp, fetched_at moves to it,
+// the record's fetch state is saved, its seen stamps are written at the
+// stamp's day, eviction drops a pool-disabled feed's rows, and the cycle end's
+// expiry deletes another feed's articles past its window.
+func TestCommitFeedAndCycleEndEndToEnd(t *testing.T) {
 	db, _ := setupTestDB(t)
 	now := time.Now().UTC().Unix()
+	stamp := now + 3600 // the cycle's floor, ahead of the clock: every stamp is it
 	fresh := &Feed{Title: "Fresh", URL: "http://x/fresh"}
 	old := &Feed{Title: "Old", URL: "http://x/old", ExpireDays: 1}
 	off := &Feed{Title: "Off", URL: "http://x/off", DedupDays: dedupDisabled}
@@ -79,47 +96,84 @@ func TestCommitPhaseEndToEnd(t *testing.T) {
 	snap.ETag, snap.LastOK, snap.LastNew = "e2", now, now
 	snap.newItems = []*Item{
 		{Feed: snap, Title: "late", Content: "b", Published: 20},
+		{Feed: snap, Title: "dateless", Content: "d"},
 		{Feed: snap, Title: "early", Content: "a", Published: 10},
 	}
 	snap.seenStamps = []uint32{11, 12}
-	commitIn(t, &fetchResults{fetched: []fetchedFeed{rec}, stamp: now})
+	commitIn(t, newCycle(stamp), rec)
 
 	arts := storedArticles(t)
 	var titles []string
 	for _, a := range arts {
 		titles = append(titles, a.Title)
-		if a.FeedID != fresh.id || a.FetchedAt != now {
-			t.Errorf("article %+v: want feed %d fetched at %d", a, fresh.id, now)
+		if a.FeedID != fresh.id || a.FetchedAt != stamp {
+			t.Errorf("article %+v: want feed %d fetched at %d", a, fresh.id, stamp)
 		}
 	}
-	if !slices.Equal(titles, []string{"early", "late"}) {
-		t.Fatalf("stored titles = %v, want [early late] (stale expired; batch sorted by published)", titles)
+	if !slices.Equal(titles, []string{"dateless", "early", "late"}) {
+		t.Fatalf("stored titles = %v, want [dateless early late] (stale expired; the feed's batch sorted by published, dateless first)", titles)
 	}
 	got := reopenDB(t)
-	if f := got.Feeds()[fresh.id]; f.ETag != "e2" || f.LastOK != now || f.Total != 2 {
-		t.Fatalf("fresh feed = etag %q last_ok %d total %d; want e2, %d, 2", f.ETag, f.LastOK, f.Total, now)
+	if f := got.Feeds()[fresh.id]; f.ETag != "e2" || f.LastOK != now || f.Total != 3 {
+		t.Fatalf("fresh feed = etag %q last_ok %d total %d; want e2, %d, 3", f.ETag, f.LastOK, f.Total, now)
 	}
 	if f := got.Feeds()[old.id]; f.Total != 0 {
 		t.Fatalf("old feed total = %d, want 0 after expiry", f.Total)
 	}
-	if got.FetchedAt() != now {
-		t.Fatalf("fetched_at = %d, want %d", got.FetchedAt(), now)
+	if got.FetchedAt() != stamp {
+		t.Fatalf("fetched_at = %d, want %d", got.FetchedAt(), stamp)
 	}
 	rows := seenRows(t, fresh.id, off.id)
-	if hs := slices.Sorted(maps.Keys(rows[fresh.id])); !slices.Equal(hs, []uint32{11, 12}) || rows[fresh.id][11] != now/86400 {
-		t.Fatalf("fresh seen rows = %v, want 11 and 12 at day %d", rows[fresh.id], now/86400)
+	if hs := slices.Sorted(maps.Keys(rows[fresh.id])); !slices.Equal(hs, []uint32{11, 12}) || rows[fresh.id][11] != stamp/86400 {
+		t.Fatalf("fresh seen rows = %v, want 11 and 12 at day %d", rows[fresh.id], stamp/86400)
 	}
 	if len(rows[off.id]) != 0 {
 		t.Fatalf("pool-disabled feed keeps seen rows %v, want none", rows[off.id])
 	}
 }
 
-// D4 at the write phase: "B u2→u3, A u1→u2" in one batch commits in either
-// record order and never reaches UNIQUE. B always moves to u3; A takes u2
-// only when B's record gave it up first (D74, the storage-collapse spec §2.5:
-// a URL freed earlier in the transaction may be taken), and keeps u1 when it
-// comes first.
-func TestCommitPhaseRepointBatchNeverHitsUnique(t *testing.T) {
+// A feed session evicts only its own flood cap (D75, EvictSeenCap): feed B's
+// seen row past its horizon survives feed A's session, which stamped, and
+// goes at the cycle end, whose full pass (EvictSeen) ages out every feed.
+func TestFeedSessionLeavesOtherFeedsSeenRowsToTheCycleEnd(t *testing.T) {
+	db, _ := setupTestDB(t)
+	now := time.Now().UTC().Unix()
+	a := &Feed{Title: "A", URL: "http://x/a"}
+	b := &Feed{Title: "B", URL: "http://x/b"}
+	seedFeed(t, db, a)
+	seedFeed(t, db, b)
+	stale := now/86400 - int64(b.dedupDays(reopenDB(t).DedupDays())) - 10
+	storeSQL(t, `INSERT INTO seen(feed_id, hash, day) VALUES (?, 1, ?)`, b.id, stale)
+
+	res := newCycle(now)
+	snap, rec := snapFeed(a)
+	snap.ETag, snap.LastOK = "e1", now
+	snap.seenStamps = []uint32{7}
+	o := &FetchCmd{}
+	if _, err := o.commitFeed(ctx, res, o.workerPools(), rec); err != nil {
+		t.Fatalf("commitFeed of feed A: %v", err)
+	}
+	rows := seenRows(t, a.id, b.id)
+	if _, ok := rows[a.id][7]; !ok {
+		t.Fatalf("feed A seen rows = %v, want hash 7: its session stamped", rows[a.id])
+	}
+	if got := rows[b.id]; len(got) != 1 || got[1] != stale {
+		t.Fatalf("feed B seen rows after A's session = %v, want its row at day %d: a feed session evicts only its own flood cap", got, stale)
+	}
+	if err := o.closeCycle(ctx, res); err != nil {
+		t.Fatalf("closeCycle: %v", err)
+	}
+	if got := seenRows(t, b.id)[b.id]; len(got) != 0 {
+		t.Fatalf("feed B seen rows after the cycle end = %v, want none: the row at day %d is past the horizon", got, stale)
+	}
+}
+
+// D4 across feed sessions: "B u2→u3, A u1→u2" in one cycle commits in either
+// session order and never reaches UNIQUE. B always moves to u3; A takes u2
+// only when B's session gave it up first (D74, the storage-collapse spec
+// §2.5: a URL freed by an earlier commit may be taken), and keeps u1 when it
+// commits first.
+func TestCommitFeedRepointsNeverHitUnique(t *testing.T) {
 	for _, tc := range []struct{ order, wantA string }{
 		{"B then A", "http://x/u2"},
 		{"A then B", "http://x/u1"},
@@ -139,7 +193,7 @@ func TestCommitPhaseRepointBatchNeverHitsUnique(t *testing.T) {
 			if order == "A then B" {
 				recs = []fetchedFeed{recA, recB}
 			}
-			commitIn(t, &fetchResults{fetched: recs, stamp: time.Now().UTC().Unix()})
+			commitIn(t, newCycle(0), recs...)
 			got := reopenDB(t).Feeds()
 			if got[a.id].URL != tc.wantA || got[b.id].URL != "http://x/u3" {
 				t.Fatalf("URLs = A %q, B %q; want A at %s, B moved to u3", got[a.id].URL, got[b.id].URL, tc.wantA)
@@ -148,11 +202,11 @@ func TestCommitPhaseRepointBatchNeverHitsUnique(t *testing.T) {
 	}
 }
 
-// D47: every fetch write phase requests the asset sweep, not only one whose
+// D47: every fetch cycle end requests the asset sweep, not only one whose
 // transaction zeroed a reference. A reference zeroed by a write whose sweep
 // never ran (a crash between its COMMIT and the sweep: Store.Write never
 // sweeps on its own) is collected by the next cycle, which zeroes nothing.
-func TestFetchWritePhaseAlwaysSweeps(t *testing.T) {
+func TestFetchCycleEndAlwaysSweeps(t *testing.T) {
 	db, dir := setupTestDB(t)
 	allowLoopback(t)
 	gone := &Feed{Title: "Gone", URL: "http://x/gone"}
@@ -179,7 +233,7 @@ func TestFetchWritePhaseAlwaysSweeps(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(p); !errors.Is(err, fs.ErrNotExist) {
-		t.Fatalf("asset after a fetch write phase: %v, want it swept (D47)", err)
+		t.Fatalf("asset after a fetch cycle: %v, want it swept at the cycle end (D47)", err)
 	}
 }
 
@@ -221,21 +275,91 @@ func mediaFixture(t *testing.T) (media, plain *Feed, key, dir string) {
 	return media, plain, contentHashKey(".jpg", sha256.Sum256([]byte(jpegBytes))), dir
 }
 
-// D3: an asset a record's own upload produced, gone before the write phase,
-// discards that record — no rows, no seen stamps, no fetch state — while
-// another feed's record commits; the next cycle uploads it again and commits,
-// charging the bytes to the feed whose articles reference them.
-func TestFetchDiscardsARecordWhoseOwnAssetVanished(t *testing.T) {
-	media, plain, key, dir := mediaFixture(t)
-	vanish := func(p feedProgress) {
-		if p.ID == media.id {
-			if err := os.Remove(filepath.Join(dir, filepath.FromSlash(key))); err != nil {
-				t.Errorf("remove the uploaded asset: %v", err)
+// holdWriterUntil takes the process's one write connection before a cycle
+// starts and holds it until ready reports true, then runs act in that session
+// and commits: act lands after a feed's fetch and before the feed's own write
+// session, which waits for the connection meanwhile (D75). The fan-out needs
+// no write connection, so the cycle runs up to its first commit. The returned
+// func waits for the held session and fails the test on its error.
+func holdWriterUntil(t *testing.T, ready func() bool, act func(ctx context.Context, db *DB) error) (wait func()) {
+	t.Helper()
+	held := make(chan struct{})
+	done := make(chan error, 1)
+	go func() {
+		done <- withDB(true, func(ctx context.Context, db *DB) error {
+			close(held)
+			for deadline := time.Now().Add(10 * time.Second); !ready(); time.Sleep(5 * time.Millisecond) {
+				if time.Now().After(deadline) {
+					return errors.New("the feed never got ready")
+				}
 			}
+			return act(ctx, db)
+		})
+	}()
+	select {
+	case <-held:
+	case err := <-done:
+		t.Fatalf("hold the write session: %v", err)
+	}
+	return func() {
+		t.Helper()
+		if err := <-done; err != nil {
+			t.Errorf("held write session: %v", err)
 		}
 	}
-	if err := runOnDemandCycle(ctx, nil, vanish); err != nil {
+}
+
+// progressLog collects a cycle's onFeed reports, which arrive from the
+// workers' goroutines.
+type progressLog struct {
+	mu   sync.Mutex
+	byID map[int]feedProgress
+}
+
+func feedReports() *progressLog { return &progressLog{byID: map[int]feedProgress{}} }
+
+func (l *progressLog) onFeed(p feedProgress) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.byID[p.ID] = p
+}
+
+func (l *progressLog) of(id int) feedProgress {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.byID[id]
+}
+
+// uploaded reports whether the media fixture's upload has landed: its feed is
+// fetched, and its session is next (or waiting for the write connection).
+func uploaded(dir, key string) func() bool {
+	return func() bool {
+		_, err := os.Stat(filepath.Join(dir, filepath.FromSlash(key)))
+		return err == nil
+	}
+}
+
+// D3: an asset a record's own upload produced, gone before the feed's write
+// session, discards that record — no rows, no seen stamps, no fetch state —
+// while another feed's record commits; the next cycle uploads it again and
+// commits, charging the bytes to the feed whose articles reference them.
+func TestFetchDiscardsARecordWhoseOwnAssetVanished(t *testing.T) {
+	media, plain, key, dir := mediaFixture(t)
+	wait := holdWriterUntil(t, uploaded(dir, key), func(context.Context, *DB) error {
+		return os.Remove(filepath.Join(dir, filepath.FromSlash(key)))
+	})
+	reports := feedReports()
+	err := runOnDemandCycle(ctx, nil, reports.onFeed)
+	wait()
+	if err != nil {
 		t.Fatalf("cycle 1: %v", err)
+	}
+	// The report is the session's outcome: nothing stored, and why.
+	if p := reports.of(media.id); p.New != 0 || !strings.HasPrefix(p.Error, "discarded: ") {
+		t.Fatalf("media feed reported %+v; want new 0 and the discard as its error", p)
+	}
+	if p := reports.of(plain.id); p.New != 1 || p.Error != "" {
+		t.Fatalf("plain feed reported %+v; want its one article stored", p)
 	}
 	got := reopenDB(t).Feeds()
 	if f := got[media.id]; f.Total != 0 || f.LastOK != 0 || f.AssetBytes != 0 {
@@ -294,18 +418,17 @@ func TestFetchFeedSuppliedAssetKeysNeverGate(t *testing.T) {
 // charged to no feed. The file stays (content-addressed), and the next cycle,
 // which finds it already stored (UploadCacheRef reports 0 bytes), commits the
 // record and charges the stat's size to the feed whose articles reference it:
-// ab is charged by the write phase, never by the upload.
+// ab is charged by the feed's write session, never by the upload.
 func TestFetchChargesNobodyForADiscardedRecordsUpload(t *testing.T) {
 	media, plain, key, dir := mediaFixture(t)
-	advance := func(p feedProgress) {
-		if p.ID != media.id {
-			return
-		}
-		// Another fetch of the media feed commits first: the record's guard
-		// (fetch state advanced) discards it.
-		editFeed(t, media.id, func(f *Feed) { f.LastOK = 555 })
-	}
-	if err := runOnDemandCycle(ctx, nil, advance); err != nil {
+	// Another fetch of the media feed commits first: the record's guard
+	// (fetch state advanced) discards it.
+	wait := holdWriterUntil(t, uploaded(dir, key), func(ctx context.Context, db *DB) error {
+		return editIn(ctx, db, media.id, func(f *Feed) { f.LastOK = 555 })
+	})
+	err := runOnDemandCycle(ctx, nil, nil)
+	wait()
+	if err != nil {
 		t.Fatal(err)
 	}
 	for id, f := range reopenDB(t).Feeds() {
@@ -332,34 +455,39 @@ func TestFetchChargesNobodyForADiscardedRecordsUpload(t *testing.T) {
 	assertStoreClean(t)
 }
 
-// D11 at the gate: a stat that fails with anything but ENOENT aborts the whole
-// write phase — no feed's record commits — and the next cycle commits both.
-// The media feed's upload lands, then its shard directory loses search
-// permission, so the gate's stat answers EACCES.
-func TestFetchStatErrorAbortsTheWholePhase(t *testing.T) {
+// D11 at the gate: a stat that fails with anything but ENOENT aborts the
+// feed's whole write session — nothing of that feed commits — while the other
+// feed commits, the cycle runs to its end and returns the error; the next
+// cycle commits the failed feed. The media feed's upload lands, then its shard
+// directory loses search permission, so the gate's stat answers EACCES.
+func TestFetchStatErrorAbortsThatFeedsSession(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("root ignores directory permissions: a shard without search permission cannot fail the stat")
 	}
 	media, plain, key, dir := mediaFixture(t)
 	shard := filepath.Dir(filepath.Join(dir, filepath.FromSlash(key)))
 	t.Cleanup(func() { _ = os.Chmod(shard, 0o750) }) // before TempDir's removal
-	lock := func(p feedProgress) {
-		if p.ID == media.id {
-			if err := os.Chmod(shard, 0); err != nil {
-				t.Errorf("lock the shard: %v", err)
-			}
-		}
-	}
-	if err := runOnDemandCycle(ctx, nil, lock); !errors.Is(err, fs.ErrPermission) {
+	wait := holdWriterUntil(t, uploaded(dir, key), func(context.Context, *DB) error {
+		return os.Chmod(shard, 0)
+	})
+	reports := feedReports()
+	err := runOnDemandCycle(ctx, nil, reports.onFeed)
+	wait()
+	if !errors.Is(err, fs.ErrPermission) {
 		t.Fatalf("cycle with a failing stat = %v, want an error wrapping EACCES", err)
+	}
+	if p := reports.of(media.id); p.New != 0 || !strings.Contains(p.Error, "permission denied") {
+		t.Fatalf("media feed reported %+v; want new 0 and its session's error", p)
 	}
 	if err := os.Chmod(shard, 0o750); err != nil {
 		t.Fatal(err)
 	}
-	for _, f := range []*Feed{media, plain} {
-		if got := reopenDB(t).Feeds()[f.id]; got.Total != 0 || got.LastOK != 0 {
-			t.Fatalf("feed %d after the aborted phase: total %d, last_ok %d; want nothing committed", f.id, got.Total, got.LastOK)
-		}
+	got := reopenDB(t).Feeds()
+	if f := got[media.id]; f.Total != 0 || f.LastOK != 0 {
+		t.Fatalf("media feed after its aborted session: total %d, last_ok %d; want nothing committed", f.Total, f.LastOK)
+	}
+	if f := got[plain.id]; f.Total != 1 || f.LastOK == 0 {
+		t.Fatalf("plain feed: total %d, last_ok %d; want its own session committed", f.Total, f.LastOK)
 	}
 	if err := runOnDemandCycle(ctx, nil, nil); err != nil {
 		t.Fatalf("retry: %v", err)
@@ -395,9 +523,10 @@ func downServer(t *testing.T) string {
 	return srv.URL
 }
 
-// Spec §8: a mark and a save committed between the cycle's snapshot and its
-// write transaction leave every counter equal to a recount, and the saved row
-// survives the expiry pass that deletes its unsaved, read neighbour.
+// Spec §8: a mark and a save committed between the cycle's snapshot and the
+// feed's write session leave every counter equal to a recount, and the saved
+// row survives the cycle end's expiry pass that deletes its unsaved, read
+// neighbour.
 func TestFetchMarkDuringTheFanOutKeepsCountersExact(t *testing.T) {
 	db, _ := setupTestDB(t)
 	f := &Feed{Title: "F", ExpireDays: 1}
@@ -483,9 +612,20 @@ func TestFetchFanOutHoldsNoTransaction(t *testing.T) {
 // with foreign_keys on). The returned func removes the trap.
 func commitTrap(t *testing.T) func() {
 	t.Helper()
+	return commitTrapWhen(t, "")
+}
+
+// commitTrapWhen is commitTrap for the writes that update a feed row matching
+// cond, an SQL condition over the updated row (NEW); "" matches every row.
+func commitTrapWhen(t *testing.T, cond string) func() {
+	t.Helper()
+	when := ""
+	if cond != "" {
+		when = "WHEN " + cond + " "
+	}
 	for _, q := range []string{
 		`CREATE TABLE commit_trap(feed INTEGER REFERENCES feeds(id) DEFERRABLE INITIALLY DEFERRED)`,
-		`CREATE TRIGGER commit_trap AFTER UPDATE ON feeds BEGIN INSERT INTO commit_trap VALUES (-1); END`,
+		`CREATE TRIGGER commit_trap AFTER UPDATE ON feeds ` + when + `BEGIN INSERT INTO commit_trap VALUES (-1); END`,
 	} {
 		storeSQL(t, q)
 	}
@@ -497,9 +637,10 @@ func commitTrap(t *testing.T) func() {
 	}
 }
 
-// D12: a write phase whose COMMIT fails fires none of its alerts and passes
+// D12: a feed session whose COMMIT fails fires none of its alerts and passes
 // its notify turn on, so a later cycle's alert is delivered rather than
-// waiting forever.
+// waiting forever. Its report keeps the failed fetch's error beside the
+// session's: neither was saved.
 func TestFetchFailedCommitFiresNoAlertAndReleasesItsTurn(t *testing.T) {
 	db, dir := setupTestDB(t)
 	alerts := filepath.Join(dir, "notify.log")
@@ -509,8 +650,14 @@ func TestFetchFailedCommitFiresNoAlertAndReleasesItsTurn(t *testing.T) {
 	seedFeed(t, db, f)
 
 	untrap := commitTrap(t)
-	if err := runOnDemandCycle(ctx, nil, nil); err == nil || !strings.Contains(err.Error(), "FOREIGN KEY constraint failed") {
+	reports := feedReports()
+	if err := runOnDemandCycle(ctx, nil, reports.onFeed); err == nil || !strings.Contains(err.Error(), "FOREIGN KEY constraint failed") {
 		t.Fatalf("cycle = %v, want the failed COMMIT", err)
+	}
+	p := reports.of(f.id)
+	if fetchErr, commitErr, ok := strings.Cut(strings.TrimPrefix(p.Error, "fetch: "), "; commit: "); !strings.HasPrefix(p.Error, "fetch: ") ||
+		!ok || !strings.Contains(fetchErr, "500") || !strings.Contains(commitErr, "FOREIGN KEY constraint failed") {
+		t.Errorf("feed reported %q, want \"fetch: <its HTTP 500>; commit: <the failed COMMIT>\"", p.Error)
 	}
 	if b, _ := os.ReadFile(alerts); len(b) != 0 {
 		t.Fatalf("alerts after a failed COMMIT = %q, want none", b)
@@ -536,9 +683,51 @@ func TestFetchFailedCommitFiresNoAlertAndReleasesItsTurn(t *testing.T) {
 	}
 }
 
-// Expiry inside the fetch cycle (spec §3.5): articles past their feed's window
-// are deleted with their counters and content bytes, and the sweep after the
-// phase unlinks an asset only they referenced while a shared one survives.
+// A record a guard discards alerts nothing (D12, D75): its crossing is not the
+// stored one. Feed A's fetch crosses the fail threshold, but another session
+// advances A's fetch state while A's server is answering, so A's record is
+// discarded; feed B crosses too and commits, and its alert is the only one.
+func TestFetchGuardDiscardedRecordAlertsNothing(t *testing.T) {
+	db, dir := setupTestDB(t)
+	allowLoopback(t)
+	alerts := filepath.Join(dir, "notify.log")
+	globals.Notify = `echo "$SRR_NOTIFY_FEED_ID $SRR_NOTIFY_EVENT" >> '` + alerts + `'`
+	globals.NotifyAfter = 1
+	dbPath := filepath.Join(dir, engine.FileName)
+	var a *Feed
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/a" {
+			if err := storeExec(dbPath, `UPDATE feeds SET last_ok = 555 WHERE id = ?`, a.id); err != nil {
+				t.Errorf("advance feed A's fetch state during its fetch: %v", err)
+			}
+		}
+		http.Error(w, "down", http.StatusInternalServerError)
+	}))
+	t.Cleanup(srv.Close)
+	a = &Feed{Title: "A", URL: srv.URL + "/a"}
+	b := &Feed{Title: "B", URL: srv.URL + "/b"}
+	seedFeed(t, db, a)
+	seedFeed(t, db, b)
+	logs := captureLogs(t)
+
+	if err := runOnDemandCycle(ctx, nil, nil); err != nil {
+		t.Fatalf("cycle: %v", err)
+	}
+	if !strings.Contains(logs.String(), "another fetch advanced this feed during the fan-out") {
+		t.Fatalf("feed A's record was not discarded:\n%s", logs)
+	}
+	if got, want := alertLines(t, alerts), []string{fmt.Sprintf("%d fail", b.id)}; !slices.Equal(got, want) {
+		t.Fatalf("alerts = %q, want %q: none for the discarded record", got, want)
+	}
+	if got := reopenDB(t).Feeds()[a.id]; got.FailStreak != 0 || got.LastOK != 555 {
+		t.Fatalf("feed A: fail streak %d, last_ok %d; want the other session's state, 0 and 555", got.FailStreak, got.LastOK)
+	}
+}
+
+// Expiry inside the fetch cycle (spec §3.5): at the cycle end, articles past
+// their feed's window are deleted with their counters and content bytes, and
+// the sweep after it unlinks an asset only they referenced while a shared one
+// survives.
 func TestFetchCycleExpiresArticles(t *testing.T) {
 	db, dir := setupTestDB(t)
 	allowLoopback(t)
@@ -573,33 +762,57 @@ func TestFetchCycleExpiresArticles(t *testing.T) {
 	assertStoreClean(t) // cb, total and the references equal a recount
 }
 
-// D50: a caller that goes away after the fan-out (a closed SSE request, a
-// departed MCP client) does not throw the completed fan-out away: the write
-// phase commits under a context the caller cannot cancel.
+// D50: a caller that goes away once a feed is fetched (a closed SSE request,
+// a departed MCP client) does not throw the fetched feed away: its write
+// session, and the cycle end after it, commit under a context the caller
+// cannot cancel.
 func TestFetchCommitsAfterTheCallerGoesAway(t *testing.T) {
 	db, _ := setupTestDB(t)
 	allowLoopback(t)
 	f := &Feed{Title: "F", URL: rssServer(t)}
 	seedFeed(t, db, f)
+
+	// The sessions themselves, on a context already cancelled.
+	gone, cancel := context.WithCancel(ctx)
+	cancel()
+	snap, rec := snapFeed(f)
+	snap.LastOK = 7
+	snap.newItems = []*Item{{Feed: snap, Title: "fetched", Content: "c"}}
+	res := newCycle(0)
+	o := &FetchCmd{}
+	if _, err := o.commitFeed(gone, res, o.workerPools(), rec); err != nil {
+		t.Fatalf("feed session after the caller left = %v, want nil", err)
+	}
+	if err := o.closeCycle(gone, res); err != nil {
+		t.Fatalf("cycle end after the caller left = %v, want nil", err)
+	}
+	if got := reopenDB(t); got.Feeds()[f.id].Total != 1 || got.FetchedAt() == 0 {
+		t.Fatalf("total %d, fetched_at %d; want the fetched feed and the cycle end committed",
+			got.Feeds()[f.id].Total, got.FetchedAt())
+	}
+
+	// A whole cycle whose caller leaves as the feed reports done: the cycle
+	// end still runs and the cycle succeeds.
 	cctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	if err := runOnDemandCycle(cctx, nil, func(feedProgress) { cancel() }); err != nil {
-		t.Fatalf("cycle whose caller left after the fan-out = %v, want nil", err)
+		t.Fatalf("cycle whose caller left after the feed committed = %v, want nil", err)
 	}
-	if n := feedTotal(t, f.id); n != 1 {
-		t.Fatalf("total = %d, want the completed feed committed", n)
+	if n := feedTotal(t, f.id); n != 2 {
+		t.Fatalf("total = %d, want the cycle's article committed beside the first", n)
 	}
 }
 
-// D43: a phase whose stamp equals the stored fetched_at (two phases in one
-// second; D1 makes fetched_at non-decreasing, not increasing) still moves
-// gen, so a health change alone cannot hide behind the state ETag.
-func TestFetchPhaseInTheSameSecondMovesGen(t *testing.T) {
+// D43: a cycle end whose stamp equals the stored fetched_at (two cycles in
+// one second; D1 makes fetched_at non-decreasing, not increasing) still moves
+// gen, so a health change alone cannot hide behind the state ETag: the feed's
+// own session saves only its error and streak, which move no gen.
+func TestFetchCycleEndInTheSameSecondMovesGen(t *testing.T) {
 	db, _ := setupTestDB(t)
 	f := &Feed{Title: "Down", URL: downServer(t)}
 	seedFeed(t, db, f)
-	// A stored fetched_at in the future pins this phase's stamp to it (D1:
-	// stamp = max(now, fetched_at)), the same second as the last phase.
+	// A stored fetched_at in the future pins this cycle's stamp to it (D1:
+	// stamp = max(now, fetched_at)), the same second as the last cycle.
 	putArticlesAt(t, time.Now().UTC().Unix()+3600, &Item{Feed: f, Title: "x", Content: "c"})
 	before := reopenDB(t)
 	if err := runOnDemandCycle(ctx, nil, nil); err != nil {

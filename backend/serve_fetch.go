@@ -5,15 +5,20 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"os"
+	"strings"
+
+	"drr/engine"
 )
 
 // handleFetch runs one fetch cycle over every feed in parallel and streams
-// per-feed progress as SSE — the same all-feeds cycle as `drr fetch`. The
-// fan-out runs without the store's write lock; only the short write phase
-// takes it. When that lock stays taken past the busy timeout, or the cycle
-// fails (an unknown or excluded ?id=, D45), the stream carries an in-band
-// `event: error` (SSE has already sent 200, so neither can be a 4xx here).
+// per-feed progress as SSE — the same all-feeds cycle as `drr fetch`. A
+// feed's fetch runs without the store's write lock; only the short write
+// sessions take it, each feed's own as it finishes and the cycle end's (D75),
+// so a feed's event is sent once the feed is committed. When the cycle fails
+// (an unknown or excluded ?id=, D45; a feed's session or the cycle end's, the
+// lock taken past the busy timeout among them) the stream carries an in-band
+// `event: error` (SSE has already sent 200, so none of these can be a 4xx
+// here), whose message is cycleErrMsg's.
 func handleFetch(w http.ResponseWriter, r *http.Request) {
 	flusher, ok := w.(http.Flusher)
 	if !ok {
@@ -53,14 +58,57 @@ func handleFetch(w http.ResponseWriter, r *http.Request) {
 		writeSSE(w, flusher, "feed", p)
 	}
 	if err := <-done; err != nil {
-		msg := err.Error()
-		if errors.Is(err, os.ErrExist) {
-			msg = msgLockContention
-		}
-		writeSSE(w, flusher, "error", map[string]string{"error": msg})
+		writeSSE(w, flusher, "error", map[string]string{"error": cycleErrMsg(err)})
 		return
 	}
 	writeSSE(w, flusher, "done", map[string]string{"status": "ok"})
+}
+
+// cycleErrMsg is the fetch stream's error message: the cycle's whole error,
+// its joined parts on one line. With per-feed sessions (D75) that error may be
+// one feed's failed session among committed others, or the cycle end's, so
+// contention puts the 409 contract's hint (msgLockContention) in front and
+// never in place of what failed: the feed events already sent stand.
+func cycleErrMsg(err error) string {
+	busy, rest := presentFetchErr(err)
+	rest = strings.ReplaceAll(rest, "\n", "; ")
+	switch {
+	case !busy:
+		return rest
+	case rest == "":
+		return msgLockContention
+	}
+	return msgLockContention + " (" + rest + ")"
+}
+
+// presentFetchErr splits a cycle's error for presentation: whether any part
+// is lock contention (engine.ErrBusy, whose raw text wraps os.ErrExist and
+// reads as a leak), and the text of the parts that are not, joined by "\n".
+// Each handler puts its own hint for the first in front of the second.
+func presentFetchErr(err error) (busy bool, rest string) {
+	if err == nil {
+		return false, ""
+	}
+	var keep []string
+	var walk func(error)
+	walk = func(e error) {
+		if e == nil {
+			return
+		}
+		if j, ok := e.(interface{ Unwrap() []error }); ok {
+			for _, c := range j.Unwrap() {
+				walk(c)
+			}
+			return
+		}
+		if errors.Is(e, engine.ErrBusy) {
+			busy = true
+			return
+		}
+		keep = append(keep, e.Error())
+	}
+	walk(err)
+	return busy, strings.Join(keep, "\n")
 }
 
 func writeSSE(w http.ResponseWriter, f http.Flusher, event string, v any) {

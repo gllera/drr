@@ -162,7 +162,7 @@ type ruleMatcher struct {
 
 // watchMatchers compiles the store's rules, by name, skipping (and warning
 // about) any that will not compile: one bad rule must not stop the other
-// lanes, nor a write phase (srr's watchRules).
+// lanes, nor an insert (InsertArticles; srr's watchRules).
 func (t *Tx) watchMatchers(ctx context.Context) ([]ruleMatcher, error) {
 	rows, err := t.tx.QueryContext(ctx, `SELECT name, spec FROM watch_rules ORDER BY name`)
 	if err != nil {

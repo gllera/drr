@@ -118,9 +118,10 @@ type Feed struct {
 	//   - bg is a SNAPSHOT, persisted verbatim and NEVER aged. A 304 or a
 	//     backoff-thinned cycle collects no pool stamp but re-persists bg
 	//     unchanged, so bg survives arbitrarily long dormancy.
-	//   - the pool is AGE-BOUNDED: the write phase's eviction sweeps the whole
-	//     pool every cycle, so a feed that 304s longer than its horizon has no pool entries
-	//     left. That is deliberate, and it is exactly the window bg covers.
+	//   - the pool is AGE-BOUNDED: the cycle end's eviction sweeps the whole
+	//     pool every cycle (D75), so a feed that 304s longer than its horizon
+	//     has no pool entries left. That is deliberate, and it is exactly the
+	//     window bg covers.
 	//   - the pool is also GATED PER FEED: DedupDays == -1 turns it off entirely
 	//     (poolOn below), leaving bg as the only GUID memory that feed has.
 	// On a dateless feed (no pubDate ⇒ Watermark stays 0 ⇒ no watermark floor)
@@ -192,8 +193,9 @@ type Feed struct {
 	// ContentBytes is the uncompressed size of the feed's stored articles and
 	// AssetBytes the size of the self-hosted assets/ files it is charged for
 	// (spec §3.4 cb/ab). Engine-owned: loaded with the feed for display, and
-	// charged by the write phase that commits the referencing articles — never
-	// by the fan-out, so bytes uploaded for a discarded record charge nobody.
+	// charged by the feed's write session that commits the referencing
+	// articles (D75) — never by the fan-out, so bytes uploaded for a discarded
+	// record charge nobody.
 	ContentBytes int64
 	AssetBytes   int64
 	newItems     []*Item
@@ -201,14 +203,15 @@ type Feed struct {
 	// first pass — the GUID hash of every current-window item, plus each item's
 	// folded-title hash when the title axis is on. Assigned only at fetchURL's
 	// successful tail (past the stale/empty guards) and stamped into the pool
-	// by the write phase (StampSeen). Lowercase, like newItems: per-run
-	// scratch.
+	// by the feed's write session (StampSeen). Lowercase, like newItems:
+	// per-run scratch.
 	seenStamps []uint32
 	// ownKeys is the per-run scratch of the assets/ keys this feed's own upload
 	// step produced (uploaded, or claimed through the run memo or an existing
 	// object): sorted and unique, set only when every upload succeeded. The
-	// write phase stats them (D3): one that vanished before its COMMIT
-	// discards the record, so no article ever references a missing own file.
+	// feed's write session stats them (D3): one that vanished before its
+	// COMMIT discards the record, so no article ever references a missing own
+	// file.
 	// Keys that only appear in feed-supplied content are counted, never gated.
 	ownKeys []string
 }
@@ -232,8 +235,8 @@ func (c *Feed) LogValue() slog.Value {
 	)
 }
 
-// Item is the in-memory representation of an article during fetch; the write
-// phase stores it as an ArticleData (articleData).
+// Item is the in-memory representation of an article during fetch; its
+// feed's write session stores it as an ArticleData (articleData).
 type Item struct {
 	Feed      *Feed
 	Title     string
@@ -241,9 +244,9 @@ type Item struct {
 	Link      string
 	Published int64
 	Lang      string
-	// prep is the article's encoded and compressed member, built by the
-	// cycle's prepare step before the write phase (spec §3.3 step 1), which
-	// appends it.
+	// prep is the article's encoded and compressed member, built by its
+	// feed's worker (prepareFeed) before the feed's write session (spec §3.3
+	// step 1, D75), which appends it.
 	prep *engine.Prepared
 }
 
@@ -297,8 +300,8 @@ type fetchRun struct {
 	// seen is the persistent dedup pool, read-only during the concurrent
 	// fan-out (the cycle-start snapshot, like each feed's priorBoundary). May be
 	// nil (pool never loaded / disabled) — seenPool's methods are nil-safe.
-	// Each feed's stamps ride its record (Feed.seenStamps) to the write
-	// phase, which writes them (StampSeen); the pool itself is never written.
+	// Each feed's stamps ride its record (Feed.seenStamps) to its write
+	// session, which writes them (StampSeen); the pool itself is never written.
 	seen *seenPool
 	// dedupDays is the store-default horizon (settings dd), threaded onto
 	// the run so each feed's fetchURL can resolve its effective horizon (and the
@@ -339,8 +342,8 @@ func (c *Feed) Fetch(ctx context.Context, run *fetchRun, buf []byte, processor *
 	if err != nil {
 		if ctx.Err() != nil {
 			// Run shutdown (SIGTERM/SIGINT) cancelled this fetch mid-flight — not a
-			// feed fault. Leave FetchError/FailStreak/vitals untouched: the write
-			// phase runs under context.WithoutCancel (D50), so the cycle still
+			// feed fault. Leave FetchError/FailStreak/vitals untouched: the feed's
+			// write session runs under context.WithoutCancel (D50), so it still
 			// commits, and recording the error would flip healthy feeds to "err"
 			// on a graceful stop.
 			slog.Debug("feed fetch cancelled by shutdown", "feed", c, "url", c.URL)
@@ -752,8 +755,8 @@ func (c *Feed) fetchURL(ctx context.Context, run *fetchRun, buf []byte, processo
 // On success it records the feed's own keys (c.ownKeys, sorted and unique):
 // every key UploadCacheRef returned, whether this call uploaded it or found
 // it already stored. A failed batch records none — its feed carries no items
-// — and charges nobody: the write phase charges ab when it commits the
-// articles that reference a key (D3).
+// — and charges nobody: the feed's write session charges ab when it commits
+// the articles that reference a key (D3).
 func (run *fetchRun) uploadAssets(ctx context.Context, c *Feed, items []*Item) error {
 	var (
 		mu   sync.Mutex

@@ -98,10 +98,7 @@ func TestNotifyDisabledByDefault(t *testing.T) {
 	// delivers, so a tap that stays silent is what shows nothing was sent. An
 	// empty alert list alone says only that none was owed, and would keep
 	// passing if delivery stopped depending on it.
-	logs := make(chan string, 4)
-	prevLog := slog.Default()
-	slog.SetDefault(slog.New(notifyTap(logs)))
-	t.Cleanup(func() { slog.SetDefault(prevLog) })
+	logs, _ := tapNotify(t)
 
 	ch := &Feed{Title: "X"}
 	rec := fetchedFeed{feed: ch, priorState: fetchState(ch)}
@@ -173,16 +170,41 @@ func (h notifyTap) Handle(_ context.Context, r slog.Record) error {
 func (h notifyTap) WithAttrs([]slog.Attr) slog.Handler { return h }
 func (h notifyTap) WithGroup(string) slog.Handler      { return h }
 
-// The notify hook runs after the store lock is released, so a second cycle can
-// commit while the first is still sending its alerts. Delivery must still
-// follow commit order: a feed whose failure one cycle committed and whose
-// recovery the next cycle committed must alert fail-then-recover, never leave
-// the operator with a stale "fail" as the last word on a healthy feed.
+// tapNotify routes slog's default logger into a notifyTap for one test and
+// restores the previous logger on cleanup. It returns the tap's lines, and
+// next, which waits for the next line and fails the test after 30 s.
+func tapNotify(t *testing.T) (lines <-chan string, next func() string) {
+	t.Helper()
+	c := make(chan string, 16)
+	prev := slog.Default()
+	slog.SetDefault(slog.New(notifyTap(c)))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+	return c, func() string {
+		t.Helper()
+		select {
+		case l := <-c:
+			return l
+		case <-time.After(30 * time.Second):
+			t.Fatal("timed out waiting for a notify log line")
+			return ""
+		}
+	}
+}
+
+// The notify hook runs after the store lock is released, so another feed
+// session — of the same cycle or of the next — can commit while an earlier one
+// is still sending its alert. Delivery must still follow commit order (D12,
+// per feed session since D75): two feeds failing in one cycle alert in the
+// order their sessions committed, and a feed whose failure one cycle committed
+// and whose recovery the next cycle committed must alert fail-then-recover,
+// never leave the operator with a stale "fail" as the last word on a healthy
+// feed.
 func TestNotifyAlertsFollowCommitOrder(t *testing.T) {
 	saved := globals
 	t.Cleanup(func() { globals = saved })
 	db, dir := setupTestDB(t)
 	allowLoopback(t)
+	globals.Workers = max(globals.Workers, 2) // feed 1 runs while feed 0's worker delivers its alert
 	alerts, gate := filepath.Join(dir, "notify.log"), filepath.Join(dir, "gate")
 	// Every alert is recorded as "<feed id> <event>"; feed 0's fail alert —
 	// cycle A's first — then holds A's notify loop until the test opens the gate.
@@ -192,8 +214,15 @@ if [ "$SRR_NOTIFY_FEED_ID $SRR_NOTIFY_EVENT" = "0 fail" ]; then
 fi`
 	globals.NotifyAfter = 1
 
+	// Feed 1's first answer waits until feed 0's alert is under way, so cycle
+	// A's two sessions commit in a known order: feed 0's, then feed 1's.
 	var up atomic.Bool
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	oneWaits := make(chan struct{})
+	releaseOne := sync.OnceFunc(func() { close(oneWaits) })
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/1" {
+			<-oneWaits
+		}
 		if !up.Load() {
 			http.Error(w, "down", http.StatusInternalServerError)
 			return
@@ -202,42 +231,43 @@ fi`
 		w.Write([]byte(sampleRSS))
 	}))
 	t.Cleanup(srv.Close)
+	t.Cleanup(releaseOne) // before srv.Close, which waits for the handler
 	seedFeed(t, db, &Feed{Title: "Zero", URL: srv.URL + "/0"})
 	seedFeed(t, db, &Feed{Title: "One", URL: srv.URL + "/1"})
 
-	logs := make(chan string, 16)
-	prevLog := slog.Default()
-	slog.SetDefault(slog.New(notifyTap(logs)))
-	t.Cleanup(func() { slog.SetDefault(prevLog) })
+	_, next := tapNotify(t)
 	openGate := sync.OnceFunc(func() {
 		if err := os.WriteFile(gate, nil, 0o600); err != nil {
 			t.Errorf("open gate: %v", err)
 		}
 	})
-	defer openGate() // a failed assertion must not leave cycle A's alerts held
-	next := func() string {
-		t.Helper()
-		select {
-		case l := <-logs:
-			return l
-		case <-time.After(30 * time.Second):
-			t.Fatal("timed out waiting for a notify log line")
-			return ""
-		}
-	}
+	// A failed assertion must neither leave cycle A's alerts held nor let a
+	// cycle outlive the test's store: open the gate, answer feed 1, and wait.
+	var cycles sync.WaitGroup
+	t.Cleanup(func() {
+		openGate()
+		releaseOne()
+		cycles.Wait()
+	})
 
-	// Cycle A: both feeds fail and cross the threshold. Its alerts start once
-	// it has committed and released the store, and feed 0's holds the rest.
+	// Cycle A: both feeds fail and cross the threshold. Feed 0's session
+	// commits first and its alert, held at the gate, holds every later one.
+	// Two connections: feed 1's held request must not keep feed 0's waiting.
 	aDone := make(chan error, 1)
-	go func() { aDone <- (&FetchCmd{}).runFetch(ctx, newFetchClient(1), nil) }()
+	cycles.Go(func() { aDone <- (&FetchCmd{}).runFetch(ctx, newFetchClient(2), nil) })
 	if l := next(); l != "feed notify fail" {
 		t.Fatalf("cycle A's first notify line = %q, want feed 0's fail alert", l)
+	}
+	// Feed 1's session commits second and its alert waits behind feed 0's.
+	releaseOne()
+	if l := next(); l != "notify waiting for an earlier commit's alerts" {
+		t.Fatalf("cycle A's feed 1 logged %q while feed 0's alert was pending, want it to wait its turn", l)
 	}
 
 	// A cycle that owes no alerts (feed 1 is still down, past the crossing)
 	// commits and returns without waiting for A's.
 	idle := make(chan error, 1)
-	go func() { idle <- (&FetchCmd{only: []int{1}}).runFetch(ctx, newFetchClient(1), nil) }()
+	cycles.Go(func() { idle <- (&FetchCmd{only: []int{1}}).runFetch(ctx, newFetchClient(1), nil) })
 	select {
 	case err := <-idle:
 		if err != nil {
@@ -251,8 +281,8 @@ fi`
 	// no lock — but its recovery must wait for A's pending fail for feed 1.
 	up.Store(true)
 	bDone := make(chan error, 1)
-	go func() { bDone <- (&FetchCmd{only: []int{1}}).runFetch(ctx, newFetchClient(1), nil) }()
-	if l := next(); l != "notify waiting for an earlier fetch cycle's alerts" {
+	cycles.Go(func() { bDone <- (&FetchCmd{only: []int{1}}).runFetch(ctx, newFetchClient(1), nil) })
+	if l := next(); l != "notify waiting for an earlier commit's alerts" {
 		t.Errorf("cycle B logged %q while cycle A's alerts were still pending, want it to wait its turn", l)
 	}
 
