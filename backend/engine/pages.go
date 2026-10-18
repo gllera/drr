@@ -81,6 +81,11 @@ type laneSQL struct {
 // laneShape is the table design §3.2 generates the statements from.
 type laneShape struct {
 	from, fromU, filter, unread, idcol, exists string
+	// countFrom replaces fromU in the newerUnread count alone ("" keeps
+	// fromU). The watch lane counts from watch_unread without the join to
+	// articles, which reads one article page per hit; the counts differ only
+	// for a hit whose article is gone, corruption `store check` reports.
+	countFrom string
 }
 
 var laneShapes = map[LaneKind]laneShape{
@@ -102,7 +107,8 @@ var laneShapes = map[LaneKind]laneShape{
 		from:   `watch_hits h INDEXED BY watch_rule CROSS JOIN articles a ON a.id = h.article_id`,
 		fromU:  `watch_hits h INDEXED BY watch_unread CROSS JOIN articles a ON a.id = h.article_id`,
 		filter: `h.rule = ?`, unread: `h.read = 0`, idcol: `h.article_id`,
-		exists: `SELECT 1 FROM watch_rules WHERE name = ?`,
+		countFrom: `watch_hits h INDEXED BY watch_unread`,
+		exists:    `SELECT 1 FROM watch_rules WHERE name = ?`,
 	},
 }
 
@@ -117,12 +123,16 @@ func buildLaneStmts() map[LaneKind]laneSQL {
 				` ? ORDER BY ` + sh.idcol + ` ` + dir + ` LIMIT ?`
 		}
 		u := ` AND ` + sh.unread
+		countFrom := sh.countFrom
+		if countFrom == "" {
+			countFrom = sh.fromU
+		}
 		out[k] = laneSQL{
 			below:  sel(sh.from, "", "<", "DESC"),
 			above:  sel(sh.from, "", ">", "ASC"),
 			belowU: sel(sh.fromU, u, "<", "DESC"),
 			aboveU: sel(sh.fromU, u, ">", "ASC"),
-			newerUnread: `SELECT count(*) FROM (SELECT 1 FROM ` + sh.fromU + ` WHERE ` + sh.filter + u + ` AND ` + sh.idcol +
+			newerUnread: `SELECT count(*) FROM (SELECT 1 FROM ` + countFrom + ` WHERE ` + sh.filter + u + ` AND ` + sh.idcol +
 				` > ? LIMIT ` + fmt.Sprint(NewerUnreadCap) + `)`,
 			exists: sh.exists,
 		}

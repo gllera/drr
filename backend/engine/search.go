@@ -69,55 +69,51 @@ func BuildMatch(q string) (match string, ok bool) {
 // DESC is BM25 ascending (FTS5's rank: lower is better), ties newest first.
 type searchSQL struct{ exact, bounded string }
 
-// searchScope is a scope's predicate over an articles alias, its one
-// argument bound as ?2.
+// searchScope is a scope's test on an FTS5 row f, its one argument bound as
+// ?2. None reads an articles row, whose body (D74) makes each a page or more
+// (D76): f: is one probe of articles_feed; t: one probe of articles_id_feed,
+// the tag's feeds a filter on the feed_id it carries (the + keeps the IN from
+// becoming one probe per tagged feed); w: one probe of watch_hits' key.
 var searchScope = map[LaneKind]string{
-	LaneFeed:  `%[1]s.feed_id = ?2`,
-	LaneTag:   `%[1]s.feed_id IN (SELECT id FROM feeds WHERE tag = ?2)`,
-	LaneWatch: `EXISTS (SELECT 1 FROM watch_hits h WHERE h.article_id = %[1]s.id AND h.rule = ?2)`,
+	LaneFeed:  `EXISTS (SELECT 1 FROM articles s INDEXED BY articles_feed WHERE s.feed_id = ?2 AND s.id = f.rowid)`,
+	LaneTag:   `EXISTS (SELECT 1 FROM articles s INDEXED BY articles_id_feed WHERE s.id = f.rowid AND +s.feed_id IN (SELECT id FROM feeds WHERE tag = ?2))`,
+	LaneWatch: `EXISTS (SELECT 1 FROM watch_hits h WHERE h.article_id = f.rowid AND h.rule = ?2)`,
 }
 
 var searchStmts = buildSearchStmts()
 
+// buildSearchStmts builds every scope kind's statements in one shape (design
+// §3.5, D76): FTS5 ranks in a subquery — the scope test, if any, inside the
+// MATCH statement, before ranking (spec §4.3) — cut to 501, then the ≤ 501
+// cards come by rowid (NOT INDEXED: never through articles_id_feed). LEFT
+// JOIN keeps an orphan FTS row (corruption only; store check reports it) as
+// a row with NULL article columns, which Search skips but still counts
+// toward 501, so Truncated stays right; in a scope only w: can hold one, as
+// f: and t: test the article's own feed.
 func buildSearchStmts() map[LaneKind]searchSQL {
 	limit := fmt.Sprint(SearchCap + 1)
-	const leftCols = `t.id, a.feed_id, coalesce(a.published, a.fetched_at), coalesce(a.title, ''), a.read`
-	out := map[LaneKind]searchSQL{
-		// Unscoped: FTS5 ranks alone in a subquery, then the ≤ 501 cards come by
-		// rowid. LEFT JOIN keeps an orphan FTS row (corruption only; store
-		// check reports it) as a row with NULL article columns, which Search
-		// skips but still counts toward 501, so Truncated stays right.
-		LaneAll: {
-			exact: `SELECT ` + leftCols + `
-FROM (SELECT rowid AS id, rank AS r FROM articles_fts WHERE articles_fts MATCH ?1
-      ORDER BY rank, rowid DESC LIMIT ` + limit + `) t
-LEFT JOIN articles a ON a.id = t.id
+	const cols = `t.id, a.feed_id, coalesce(a.published, a.fetched_at), coalesce(a.title, ''), a.read`
+	shape := func(scope, window string) searchSQL {
+		return searchSQL{
+			exact: `SELECT ` + cols + `
+FROM (SELECT f.rowid AS id, f.rank AS r FROM articles_fts f WHERE f.articles_fts MATCH ?1` + scope + `
+      ORDER BY f.rank, f.rowid DESC LIMIT ` + limit + `) t
+LEFT JOIN articles a NOT INDEXED ON a.id = t.id
 ORDER BY t.r, t.id DESC`,
-			bounded: `SELECT ` + leftCols + `
-FROM (SELECT id, r FROM (SELECT f.rowid AS id, f.rank AS r FROM articles_fts f
-      WHERE f.articles_fts MATCH ?1 ORDER BY f.rowid DESC LIMIT ?2)
+			// Bounded: spec §4.3's shape, the scope inside the bound (D66): FTS5
+			// yields the newest matches in scope, the window stops it, and they
+			// are ranked and cut to 501 before the card join.
+			bounded: `SELECT ` + cols + `
+FROM (SELECT id, r FROM (SELECT f.rowid AS id, f.rank AS r FROM articles_fts f WHERE f.articles_fts MATCH ?1` + scope + `
+      ORDER BY f.rowid DESC LIMIT ` + window + `)
       ORDER BY r, id DESC LIMIT ` + limit + `) t
-LEFT JOIN articles a ON a.id = t.id
-ORDER BY t.r, t.id DESC`,
-		},
-	}
-	for k, pred := range searchScope {
-		out[k] = searchSQL{
-			// Scoped: the predicate INSIDE the MATCH statement, before ranking
-			// (spec §4.3); CROSS JOIN pins FTS5 as the outer loop (design §3.1).
-			exact: `SELECT ` + cardCols + ` FROM articles_fts f CROSS JOIN articles a ON a.id = f.rowid
-WHERE f.articles_fts MATCH ?1 AND ` + fmt.Sprintf(pred, "a") + `
-ORDER BY f.rank, f.rowid DESC LIMIT ` + limit,
-			// Bounded: spec §4.3's shape, the scope inside the bound, ranked
-			// and cut to 501 before the card join (D66).
-			bounded: `SELECT ` + leftCols + `
-FROM (SELECT id, r FROM (SELECT f.rowid AS id, f.rank AS r FROM articles_fts f CROSS JOIN articles s ON s.id = f.rowid
-      WHERE f.articles_fts MATCH ?1 AND ` + fmt.Sprintf(pred, "s") + `
-      ORDER BY f.rowid DESC LIMIT ?3)
-      ORDER BY r, id DESC LIMIT ` + limit + `) t
-LEFT JOIN articles a ON a.id = t.id
+LEFT JOIN articles a NOT INDEXED ON a.id = t.id
 ORDER BY t.r, t.id DESC`,
 		}
+	}
+	out := map[LaneKind]searchSQL{LaneAll: shape("", "?2")}
+	for k, pred := range searchScope {
+		out[k] = shape(" AND "+pred, "?3")
 	}
 	return out
 }

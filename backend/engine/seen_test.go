@@ -357,3 +357,51 @@ func TestSeenMutatorsOnAReadTxFail(t *testing.T) {
 		return nil
 	})
 }
+
+// The count guard keeps the cap exact: a feed at SeenFeedCap loses nothing,
+// one row over loses exactly the oldest by day (ties: the highest hash), for
+// both evictions.
+func TestSeenCapBoundaryIsExact(t *testing.T) {
+	for _, via := range []string{"EvictSeen", "EvictSeenCap"} {
+		t.Run(via, func(t *testing.T) {
+			s := openT(t, Options{})
+			f := addFeed(t, s, "https://a.example/edge", func(f *NewFeed) { f.DedupDays = 10000 })
+			run := func() {
+				mustWrite(t, s, func(tx *Tx) error {
+					if err := tx.StampSeen(ctx, f, []uint32{1}, 100); err != nil { // marks stamped
+						return err
+					}
+					if via == "EvictSeen" {
+						return tx.EvictSeen(ctx, 100)
+					}
+					return tx.EvictSeenCap(ctx, f)
+				})
+			}
+			hashes := make([]uint32, SeenFeedCap-3) // with hash 1 and two day-50 rows: exactly the cap
+			for i := range hashes {
+				hashes[i] = uint32(i + 10)
+			}
+			stamp(t, s, f, 100, hashes...)
+			stamp(t, s, f, 50, 5, 6)
+			run()
+			if n := len(seenRows(t, s, f)[f]); n != SeenFeedCap {
+				t.Fatalf("at the cap: %d rows, want %d", n, SeenFeedCap)
+			}
+			stamp(t, s, f, 50, 7) // cap+1
+			run()
+			got := seenRows(t, s, f)[f]
+			if len(got) != SeenFeedCap {
+				t.Fatalf("at cap+1: %d rows, want %d", len(got), SeenFeedCap)
+			}
+			if _, ok := got[7]; ok {
+				t.Error("hash 7 (day 50, highest hash) survived")
+			}
+			if _, ok := got[5]; !ok {
+				t.Error("hash 5 was trimmed, but 7 was the one to go")
+			}
+			if _, ok := got[6]; !ok {
+				t.Error("hash 6 was trimmed, but 7 was the one to go")
+			}
+		})
+	}
+}

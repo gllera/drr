@@ -2,8 +2,10 @@ package engine
 
 import (
 	"bytes"
+	"fmt"
 	"log/slog"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -143,4 +145,191 @@ func TestListArticlesListsAnUnreadableMemberFromItsRow(t *testing.T) {
 	if len(p.Articles) != 1 || p.Articles[0].Title != "broken" || p.Articles[0].FeedID != feed || p.Articles[0].Content != "" {
 		t.Errorf("page = %+v, want the row's title and feed with no content", p.Articles)
 	}
+}
+
+// bruteList is ListArticles' contract evaluated over every row (articleRows):
+// the feed set and the [Since, Until) window on the row's fetched_at, the
+// folded-title needle, Total over the whole window, the page below Before
+// newest first up to Limit, and the NextCursor rule.
+func bruteList(rows []articleRow, q ArticleQuery) (ids []int64, total int, next int64) {
+	ids, next = []int64{}, -1
+	for i := len(rows) - 1; i >= 0; i-- {
+		r := rows[i]
+		if q.FeedIDs != nil && !slices.Contains(q.FeedIDs, r.Feed) ||
+			q.Since != nil && r.FetchedAt < *q.Since || q.Until != nil && r.FetchedAt >= *q.Until ||
+			q.Needle != "" && !strings.Contains(Fold(r.Title.String), q.Needle) {
+			continue
+		}
+		total++
+		if (q.Before == nil || r.ID < *q.Before) && len(ids) < q.Limit {
+			ids = append(ids, r.ID)
+		}
+	}
+	if n := len(ids); n > 0 && n == q.Limit && ids[n-1] > 0 {
+		next = ids[n-1]
+	}
+	return ids, total, next
+}
+
+// checkAgainstBrute runs every combination of the given filters through
+// ListArticles and compares each page with bruteList over the same rows.
+func checkAgainstBrute(t *testing.T, s *Store, feedSets [][]int, bounds, befores []*int64) {
+	t.Helper()
+	rows := articleRows(t, s)
+	for _, feeds := range feedSets {
+		for _, since := range bounds {
+			for _, until := range bounds {
+				for _, before := range befores {
+					for _, limit := range []int{0, 1, 3, 1000} {
+						for _, needle := range []string{"", Fold("x")} {
+							q := ArticleQuery{FeedIDs: feeds, Since: since, Until: until, Before: before, Limit: limit, Needle: needle}
+							wantIDs, wantTotal, wantNext := bruteList(rows, q)
+							p := list(t, s, q)
+							if !slices.Equal(pageIDs(p), wantIDs) || p.Total != wantTotal || cursor(p) != wantNext {
+								t.Errorf("feeds %v since %v until %v before %v limit %d needle %q: ids %v total %d next %d; want %v, %d, %d",
+									feeds, deref(since), deref(until), deref(before), limit, needle,
+									pageIDs(p), p.Total, cursor(p), wantIDs, wantTotal, wantNext)
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+}
+
+// deref prints an optional bound: "-" for none.
+func deref(p *int64) string {
+	if p == nil {
+		return "-"
+	}
+	return strconv.FormatInt(*p, 10)
+}
+
+// The window, the feed set and the cursor together, every shape the
+// statements are built from: Total and the page equal a brute-force filter
+// over the rows (D76). A feed listed twice (-i 3 -g with 3's tag) counts its
+// articles once.
+func TestListArticlesWindowWithCursorAndFeeds(t *testing.T) {
+	s := openT(t, Options{})
+	a := addFeed(t, s, "https://a.example/a")
+	b := addFeed(t, s, "https://a.example/b")
+	c := addFeed(t, s, "https://a.example/c")
+	for i, at := range []int64{100, 200, 300, 400, 500} {
+		phase(t, s, at, []int{a, b, c}[i%3], "x one", "two")
+		phase(t, s, at, []int{b, c, a}[i%3], "three x", "four", "X five")
+	}
+	if p := list(t, s, ArticleQuery{FeedIDs: []int{a, c}, Since: ptr(int64(200)), Until: ptr(int64(500)), Before: ptr(int64(17)), Limit: 3}); !slices.Equal(pageIDs(p), []int64{16, 15, 14}) || p.Total != 10 || cursor(p) != 14 {
+		t.Errorf("feeds a, c over [200, 500) below 17: ids %v total %d next %d; want [16 15 14], 10, 14", pageIDs(p), p.Total, cursor(p))
+	}
+	checkAgainstBrute(t, s, [][]int{nil, {}, {b}, {a, c}, {c, a, c}, {a, b, c, 99}},
+		[]*int64{nil, ptr(int64(0)), ptr(int64(200)), ptr(int64(350)), ptr(int64(500)), ptr(int64(600))},
+		[]*int64{nil, ptr(int64(0)), ptr(int64(1)), ptr(int64(13)), ptr(int64(1000))})
+}
+
+// Review focus 1: fetched_at is non-decreasing in id (D1), but an imported
+// store may dip. A window is evaluated on fetched_at itself, never as an id
+// range, so it returns exactly the rows whose fetched_at lies in it.
+func TestListArticlesExactUnderAFetchedAtDip(t *testing.T) {
+	s := openT(t, Options{})
+	a := addFeed(t, s, "https://a.example/a")
+	b := addFeed(t, s, "https://a.example/b")
+	phase(t, s, 100, a, "a0", "a1 x") // ids 0, 1
+	phase(t, s, 200, b, "b2", "b3 x") // ids 2, 3
+	phase(t, s, 300, a, "a4", "x a5") // ids 4, 5
+	phase(t, s, 400, b, "b6 x", "b7") // ids 6, 7
+	// The dips: id 5 falls below every earlier id, id 1 rises above every
+	// later one, id 6 falls between ids 0's and 2's.
+	exec(t, s, `UPDATE articles SET fetched_at = 50 WHERE id = 5`)
+	exec(t, s, `UPDATE articles SET fetched_at = 450 WHERE id = 1`)
+	exec(t, s, `UPDATE articles SET fetched_at = 150 WHERE id = 6`)
+	for _, c := range []struct {
+		since, until int64
+		feeds        []int
+		ids          []int64
+	}{
+		{0, 100, nil, []int64{5}},
+		{100, 200, nil, []int64{6, 0}},
+		{300, 500, nil, []int64{7, 4, 1}},
+		{400, 1000, []int{a}, []int64{1}},
+		{0, 160, []int{b}, []int64{6}},
+	} {
+		p := list(t, s, ArticleQuery{FeedIDs: c.feeds, Since: &c.since, Until: &c.until, Limit: 10})
+		if !slices.Equal(pageIDs(p), c.ids) || p.Total != len(c.ids) {
+			t.Errorf("feeds %v [%d, %d): ids %v total %d; want %v", c.feeds, c.since, c.until, pageIDs(p), p.Total, c.ids)
+		}
+	}
+	checkAgainstBrute(t, s, [][]int{nil, {a}, {b}},
+		[]*int64{nil, ptr(int64(50)), ptr(int64(150)), ptr(int64(300)), ptr(int64(450)), ptr(int64(451))},
+		[]*int64{nil, ptr(int64(2)), ptr(int64(6)), ptr(int64(7))})
+}
+
+// Every statement ListArticles can build names its access path and plans on
+// it (D76): the count and the page ids read an index alone; a window ranges
+// articles_feed_fetched, a feed set without a window articles_feed; only the
+// unfiltered page (bounded by its LIMIT) and the unfiltered needle scan (every
+// title must be read) walk the rowid tree. The page rows are one rowid read
+// each. The loops cover every input that shapes a statement's text — Since,
+// Until, FeedIDs nil or not, Before nil or not — so no statement goes
+// unplanned.
+func TestListArticlesPlans(t *testing.T) {
+	s := planStore(t)
+	const (
+		jsonFeeds = `LIST SUBQUERY \d+`
+		allFeeds  = `USING ROWID SEARCH ON TABLE feeds FOR IN-OPERATOR`
+	)
+	windows := []struct {
+		name         string
+		since, until *int64
+		key          string // the articles_feed_fetched range
+	}{
+		{"no window", nil, nil, ""},
+		{"since", ptr(int64(1003)), nil, `\(feed_id=\? AND fetched_at>\?\)`},
+		{"until", nil, ptr(int64(1007)), `\(feed_id=\? AND fetched_at<\?\)`},
+		{"since and until", ptr(int64(1003)), ptr(int64(1007)), `\(feed_id=\? AND fetched_at>\? AND fetched_at<\?\)`},
+	}
+	var rows []planRow
+	for _, w := range windows {
+		for _, feeds := range [][]int{nil, {1, 2}} {
+			for _, before := range []*int64{nil, ptr(int64(150))} {
+				q := ArticleQuery{FeedIDs: feeds, Since: w.since, Until: w.until, Before: before, Limit: 7, Needle: "x"}
+				name := fmt.Sprintf("%s, feeds %v, before %s", w.name, feeds, deref(before))
+				feedLine := allFeeds
+				if feeds != nil {
+					feedLine = jsonFeeds
+				}
+				var count, ids, scan planWant
+				switch {
+				case w.key != "":
+					count = wantPlan(`SEARCH articles USING COVERING INDEX articles_feed_fetched `+w.key, feedLine)
+					ids = wantPlan(`SEARCH articles USING COVERING INDEX articles_feed_fetched `+w.key, feedLine).withTemp()
+					scan = wantPlan(`SEARCH articles USING INDEX articles_feed_fetched `+w.key, feedLine).withTemp()
+				case feeds != nil:
+					idsKey := `\(feed_id=\?\)`
+					if before != nil {
+						idsKey = `\(feed_id=\? AND id<\?\)`
+					}
+					count = wantPlan(`SEARCH articles USING COVERING INDEX articles_feed \(feed_id=\?\)`, jsonFeeds)
+					ids = wantPlan(`SEARCH articles USING COVERING INDEX articles_feed `+idsKey, jsonFeeds).withTemp()
+					scan = wantPlan(`SEARCH articles USING INDEX articles_feed \(feed_id=\?\)`, jsonFeeds).withTemp()
+				default:
+					count = wantPlan(`SCAN articles USING COVERING INDEX articles_id_feed`)
+					ids = wantPlan(`SCAN articles USING COVERING INDEX articles_id_feed`)
+					if before != nil {
+						ids = wantPlan(`SEARCH articles USING COVERING INDEX articles_id_feed \(id<\?\)`)
+					}
+					scan = wantPlan(`SCAN articles`)
+				}
+				for _, st := range []struct {
+					kind listKind
+					want planWant
+				}{{listCount, count}, {listIDs, ids}, {listScan, scan}} {
+					sql, args := listStatement(q, st.kind)
+					rows = append(rows, planRow{fmt.Sprintf("%s: %s", name, st.kind), sql, args, st.want})
+				}
+			}
+		}
+	}
+	rows = append(rows, planRow{"page row read", listRowSQL, []any{5}, wantPlan(`SEARCH articles USING INTEGER PRIMARY KEY \(rowid=\?\)`)})
+	runPlanRows(t, s, rows)
 }

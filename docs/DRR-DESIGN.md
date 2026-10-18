@@ -104,7 +104,9 @@ Embedding (the Go module root is `backend/`, and `go:embed` cannot reach outside
 - **Pragmas** on every connection (with modernc, the DSN `_pragma=`): `journal_mode=WAL`,
   `busy_timeout=15000`, `synchronous=FULL`, `foreign_keys=ON`, `journal_size_limit=16777216`. The WAL
   may grow to the size of the largest single transaction while it runs; the limit trims it at the
-  next WAL reset, and closing the last connection deletes it.
+  next WAL reset, and closing the last connection deletes it. Measured and rejected under D76, each
+  against the 1M store with no gain worth its cost: a bodies side table, another page size,
+  `cache_size`, `mmap_size`, `synchronous=NORMAL`, `ANALYZE`/`optimize` and a statement cache.
 - **Reads** use a pool of `GOMAXPROCS` connections, each request in its own read transaction.
 - **Writes** use a pool of exactly one connection (`SetMaxOpenConns(1)`, which is the in-process
   queue) and always `BEGIN IMMEDIATE` (a deferred read→write upgrade fails with
@@ -334,7 +336,7 @@ the bodies included, and readers read only committed rows. There is no recovery 
 transaction's one `COMMIT` is the whole crash argument. (Before D74, a crash could leave bytes past
 `pack_size` or an orphan next pack, which the next append trimmed or emptied.)
 
-### 3.4 Schema (version 2)
+### 3.4 Schema (version 3)
 
 ```sql
 feeds(
@@ -363,6 +365,9 @@ CREATE INDEX articles_feed      ON articles(feed_id, id);
 CREATE INDEX articles_unread    ON articles(feed_id, id) WHERE read = 0;
 CREATE INDEX articles_unread_id ON articles(id) WHERE read = 0;
 CREATE INDEX articles_saved     ON articles(saved) WHERE saved IS NOT NULL;
+-- Version 3 (D76): two covering indexes, so a statement needing only these columns reads no row.
+CREATE INDEX articles_feed_fetched ON articles(feed_id, fetched_at);  -- the expiry probe, `drr art`'s window
+CREATE INDEX articles_id_feed      ON articles(id, feed_id);
 
 -- Title search: the FOLDED title (foldSearchText), contentless, written by Go code inside the
 -- commit transaction (no triggers); rowid = article id.
@@ -479,13 +484,15 @@ when the probe finds nothing). Every deleted row precedes a young row, so a viol
 only delays expiry. **A saved article is never expired**; it becomes eligible the cycle after it is
 unsaved.
 
-Deleting an article row (expiry or feed deletion) deletes its FTS entry and its hits
-(`DELETE FROM watch_hits WHERE article_id=? RETURNING rule, read`) and applies relative deltas from
-the RETURNING values: `total −1`; `unread −1` if unread; `cb −` its `isize`; for each hit, its
-rule's `total −1`, and `unread −1` if the hit was unread. It deletes the article's `article_assets`
-rows (`DELETE FROM article_assets WHERE article_id=? RETURNING key`) and releases each key they
-held; no body is read or decoded under the write lock (D74). Deleting a feed deletes all its
-articles, saved ones included (the admin confirmation states how many are saved), in one
+Deleting article rows (one feed's expiry batch, or a feed deletion) deletes their FTS entries and
+their hits by set statements over the deleted ids (D76:
+`DELETE FROM watch_hits WHERE article_id IN (SELECT value FROM json_each(?)) RETURNING rule, read`)
+and applies relative deltas from the RETURNING values: per row `total −1`; `unread −1` if unread;
+`cb −` its `isize`; for each hit, its rule's `total −1`, and `unread −1` if the hit was unread. It
+deletes the articles' `article_assets` rows (`DELETE FROM article_assets WHERE article_id IN (…)
+RETURNING key`) and releases each returned key, once per article that held it; no body is read or
+decoded under the write lock (D74). Deleting a feed deletes all its articles, saved ones included
+(the admin confirmation states how many are saved, counted from that DELETE's RETURNING), in one
 transaction.
 
 Assets: a file is unlinked only by the asset sweep (§3.3 step 5), after the durable commit that left
@@ -580,6 +587,10 @@ The **server** builds the FTS5 expression from `foldSearchText(q)` split on spac
   word gets `*` (prefix match) only when it has 3 or more characters, counted the same way; shorter
   words always match as whole words.
 - `scope` (an ordered-lane token) is applied inside the same statement as the MATCH, before ranking.
+  Its test reads indexes only (`articles_feed` for a feed, `articles_id_feed` for a tag, the
+  `watch_hits` key for a rule), so FTS5 ranks the in-scope matches without reading an article row
+  and only the ≤ 501 rows kept are read for the cards (D76); an orphan FTS row in scope counts
+  toward the cap and is never listed, as in an unscoped search.
 
 Execution runs under the request context's 2 s deadline; past it the server answers
 `503 {"error":"timeout"}`, and search-ui aborts the superseded request on each debounced keystroke.
@@ -587,7 +598,9 @@ Execution runs under the request context's 2 s deadline; past it the server answ
 the query and the reader's highlighting share one folding by construction.
 
 If the performance gate (§8) fails for search on dmz, the documented remedy is to rank only the
-newest 20,000 matches, with the scope predicate **inside** that bound:
+newest 20,000 matches, with the scope predicate **inside** that bound. Its shape as measured before
+D76, which scopes through `articles` (the shipped scoped query now ranks in FTS5 first and tests
+the scope through indexes, above):
 `SELECT id FROM (SELECT a.id, f.rank AS r FROM articles_fts f JOIN articles a ON a.id = f.rowid
 WHERE articles_fts MATCH ?1 [AND a.feed_id IN (<scope feeds>) | AND EXISTS (<w: hit>)] ORDER BY
 f.rowid DESC LIMIT 20000) ORDER BY r, id DESC LIMIT 501` (applied outside the bound, a narrow scope
@@ -936,11 +949,14 @@ operator's go-ahead.
   | `w:` | `watch_rule` |
   | `w:` with `unread=1`, `first_unread`, `newer_unread`; `POST /api/read/lane` on `w:` | `watch_unread` |
   | Per-article hit delete and update | the `watch_hits` primary key |
-  | Expiry probe and ranged delete | `articles_feed` |
+  | Expiry probe | `articles_feed_fetched` |
+  | Expiry ranged delete | `articles_feed` |
   | Saved lane | `articles_saved` |
 
-  A temp b-tree is allowed only on the `t:` IN-list
-  (`feed_id IN (SELECT id FROM feeds WHERE tag=?) [AND read=0] AND id<? ORDER BY id DESC LIMIT n`).
+  A temp b-tree is allowed only where a plan row says `.withTemp()`: the `t:` IN-list
+  (`feed_id IN (SELECT id FROM feeds WHERE tag=?) [AND read=0] AND id<? ORDER BY id DESC LIMIT n`),
+  the expiry probe (which sorts the feed's young `(feed_id, fetched_at)` index entries by id, index-only),
+  the listing's ranged page ids and needle scan, and the search ranking.
 - **API contract**: Go `httptest` over every route — statuses, 304s, 400 (missing `i`), 405, 410,
   412, 415, trailing-JSON 400, the guard tables (API fetch-only; shell and assets allowed per
   destination; loopback Host), the per-route headers, the asset Content-Type table, `Vary`, and the
@@ -961,8 +977,10 @@ operator's go-ahead.
   rules (one created mid-history), assets shared by two feeds plus one referenced key deleted from
   disk, a non-default recipe with feed overrides and a secrets grant, `etag`/`last_modified`/`bg` on a
   feed, and seen entries with `dd`/`dt`; its expectation is a recorded dump of the imported rows.
-- **Performance gate** (`make perf`): a 1M-row drr database built by bulk SQL with tiny bodies and
-  cached per schema version, with two read distributions — *caught up* (a ~96 % read prefix, an unread
+- **Performance gate** (`make perf`): a 1M-row drr database built by bulk SQL with bodies whose
+  stored gzip members follow the production store's sizes (median ≈ 2.3 KB, p95 ≈ 7.2 KB, ≈ 23 %
+  over 4 KB, max ≈ 280 KB), so its rows have production's density, and cached per schema version,
+  with two read distributions — *caught up* (a ~96 % read prefix, an unread
   tail, one old unread article) and *backlog* (~20 % unread) — anchors `newest`, `oldest`,
   `first_unread` and a deep id, a tag containing the largest feed, a caught-up watch rule and a dense
   rule (≥ 30 % of rows), and a search mix including `"con"*`, `"des"*`, a short-word query

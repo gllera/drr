@@ -128,7 +128,8 @@ func queryStrings(t *testing.T, s *Store, q string, args ...any) []string {
 
 // D74, the storage-collapse spec §2.3: migration 2 copies every member out of
 // the packs into its row, byte for byte, with its ISIZE and its asset keys,
-// drops the pack columns and settings, and leaves a store at version 2.
+// drops the pack columns and settings; migrations run to the latest, so the
+// store ends at version 3 (D76).
 func TestMigrateV2CarriesEveryMember(t *testing.T) {
 	dir := t.TempDir()
 	placed := buildV1Store(t, dir, 3, v1Fixture(), 6)
@@ -152,8 +153,11 @@ func TestMigrateV2CarriesEveryMember(t *testing.T) {
 		t.Errorf("the migration changed packs/: %d files before, %d after, or their bytes", len(packsBefore), len(packsAfter))
 	}
 
-	if v := queryInt(t, s, `PRAGMA user_version`); v != 2 {
-		t.Errorf("user_version = %d, want 2", v)
+	if v := queryInt(t, s, `PRAGMA user_version`); v != 3 {
+		t.Errorf("user_version = %d, want 3", v)
+	}
+	if n := queryInt(t, s, `SELECT count(*) FROM sqlite_schema WHERE type = 'index' AND name IN ('articles_feed_fetched', 'articles_id_feed')`); n != 2 {
+		t.Errorf("%d of the 2 migration-3 indexes exist, want 2", n)
 	}
 	cols := queryStrings(t, s, `SELECT name FROM pragma_table_info('articles')`)
 	for _, c := range []string{"body", "isize"} {
@@ -374,11 +378,11 @@ func v1Fixture3Off(t *testing.T) int64 {
 	return int64(len(prepT(t, v1Fixture()[0].ad).Member))
 }
 
-// A fresh store runs migrations 1 and 2 on empty tables: version 2, the
+// A fresh store runs migrations 1 to 3 on empty tables: version 3, the
 // article_assets table, isize before body, and no packs/ directory. It logs
 // no "migrating drr.db" line, which is for existing data (D74), and no
 // progress: there is no article to migrate.
-func TestFreshStoreIsSchemaTwo(t *testing.T) {
+func TestFreshStoreIsSchemaThree(t *testing.T) {
 	logs := captureSlog(t)
 	s := openT(t, Options{})
 	for _, unwanted := range []string{"migrating drr.db", "migrating articles"} {
@@ -386,8 +390,8 @@ func TestFreshStoreIsSchemaTwo(t *testing.T) {
 			t.Errorf("opening a fresh store logged %q:\n%s", unwanted, logs.String())
 		}
 	}
-	if v := queryInt(t, s, `PRAGMA user_version`); v != 2 {
-		t.Errorf("user_version = %d, want 2", v)
+	if v := queryInt(t, s, `PRAGMA user_version`); v != 3 {
+		t.Errorf("user_version = %d, want 3", v)
 	}
 	requireIsizeBeforeBody(t, s)
 	if n := queryInt(t, s, `SELECT count(*) FROM sqlite_schema WHERE type = 'table' AND name = 'article_assets'`); n != 1 {

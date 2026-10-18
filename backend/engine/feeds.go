@@ -71,17 +71,30 @@ type FeedPatch struct {
 	Watermark, LastOK, LastNew                                      *int64
 }
 
-// feedSelect reads every feeds column plus the ★ Saved count. INDEXED BY is
-// required: without it SQLite picks articles_feed for the GROUP BY and scans
-// the whole table (design §1.4: 801 ms at 1M rows; 0.27 ms with it).
-const feedSelect = `SELECT f.id, f.url, coalesce(f.title,''), coalesce(f.tag,''), coalesce(f.nt,0), coalesce(f.exp,0),
+// feedColumns is every feeds column feedSelect and feedRowSQL read, in
+// scanFeed's order, up to the saved count (the last scanned column).
+const feedColumns = `SELECT f.id, f.url, coalesce(f.title,''), coalesce(f.tag,''), coalesce(f.nt,0), coalesce(f.exp,0),
        coalesce(f.recipe,''), coalesce(f.ingest,''), f.pipe, f.secrets, coalesce(f.dd,0), coalesce(f.dt,0),
        coalesce(f.etag,''), coalesce(f.last_modified,''), f.bg, coalesce(f.wm,0), coalesce(f.ferr,''),
        coalesce(f.last_ok,0), coalesce(f.fail_streak,0), coalesce(f.last_new,0),
-       f.cb, f.ab, f.total, f.unread, coalesce(f.created_at,0), coalesce(s.n,0)
+       f.cb, f.ab, f.total, f.unread, coalesce(f.created_at,0), `
+
+// feedSelect reads every feeds column plus the ★ Saved count. INDEXED BY is
+// required: without it SQLite picks articles_feed for the GROUP BY and scans
+// the whole table (design §1.4: 801 ms at 1M rows; 0.27 ms with it).
+const feedSelect = feedColumns + `coalesce(s.n,0)
 FROM feeds f
 LEFT JOIN (SELECT feed_id, count(*) AS n FROM articles INDEXED BY articles_saved
            WHERE saved IS NOT NULL GROUP BY feed_id) s ON s.feed_id = f.id`
+
+// feedRowSQL is feedSQL without the saved-count join: the same columns from
+// feeds f alone, a constant 0 for the count. The aggregate materialises over
+// every saved article (one table page per saved row, since bodies live in the
+// row), and a write session that never reads the count must not pay for it
+// under the write lock.
+const feedRowSQL = feedColumns + `0
+FROM feeds f
+WHERE f.id = ?`
 
 const (
 	feedsSQL = feedSelect + `
@@ -135,11 +148,24 @@ func (t *Tx) Feeds(ctx context.Context) ([]FeedRow, error) {
 
 // Feed returns one feed; an unknown id wraps fs.ErrNotExist.
 func (t *Tx) Feed(ctx context.Context, id int) (FeedRow, error) {
-	f, err := scanFeed(t.tx.QueryRowContext(ctx, feedSQL, id))
+	return t.feedBy(ctx, feedSQL, id)
+}
+
+// feedBy reads the one feed row query selects for id.
+func (t *Tx) feedBy(ctx context.Context, query string, id int) (FeedRow, error) {
+	f, err := scanFeed(t.tx.QueryRowContext(ctx, query, id))
 	if errors.Is(err, sql.ErrNoRows) {
 		return f, fmt.Errorf("feed %d: %w", id, fs.ErrNotExist)
 	}
 	return f, err
+}
+
+// FeedRow is Feed without the ★ Saved count: Saved is always 0 and no caller
+// may read it. It is for the write path (UpdateFeed's diff, the fetch
+// session's guard read), which holds the write lock and uses every other
+// column but never the count; display paths use Feed.
+func (t *Tx) FeedRow(ctx context.Context, id int) (FeedRow, error) {
+	return t.feedBy(ctx, feedRowSQL, id)
 }
 
 // FeedIDByURL returns the id of the feed holding url.
@@ -259,7 +285,7 @@ func (t *Tx) UpdateFeed(ctx context.Context, id int, p FeedPatch) error {
 	if err := t.mustWrite(); err != nil {
 		return err
 	}
-	row, err := t.Feed(ctx, id)
+	row, err := t.FeedRow(ctx, id)
 	if err != nil {
 		return err
 	}

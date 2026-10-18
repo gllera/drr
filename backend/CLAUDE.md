@@ -7,7 +7,7 @@ article's body a gzip member in its row, plus the `assets/` tree), the read and 
 embedded reader, the CLI and the MCP tools. The Go module is `drr`, rooted at `backend/`. The
 contract is the published design, [`docs/DRR-DESIGN.md`](../docs/DRR-DESIGN.md): §2 (shape,
 SQLite and writer exclusion, the security baseline), §3 (storage engine), §4 (the API), §6
-(importer), §8 (tests and gates). Implementation decisions that refine it (D1–D75 and the
+(importer), §8 (tests and gates). Implementation decisions that refine it (D1–D76 and the
 per-step ratifications) are in the local, git-ignored decision log
 `docs/superpowers/plans/00-decisions.md`; where the two disagree, the decision log is the later
 word.
@@ -43,7 +43,7 @@ untagged binary serves the stub page instead of the reader).
 | Package | What it owns |
 |---|---|
 | `.` (main) | The CLI (kong), `drr serve` and its routes, the MCP server, the fetch cycle, and the store session (`db.go`) the commands use over the engine |
-| `engine/` | The whole storage layer (D74): `drr.db` and every SQL statement, the article rows with their bodies (`member.go`: the member encoding), the write protocol, the read side (state, pages, search), read state, expiry, asset accounting, `store check`/`--repair` (SQL only, each body's gzip framing against its `isize` included; a repair refuses over a failing `integrity_check` or a damaged body). It also holds `drr.db`'s connection layer (`sqldb.go`, `schema.go`: the mandatory pragmas, the read pool and the one-connection write pool, the migrations, the per-write preconditions) and the `assets/` tree's five `Asset*` methods on `*Store` (`assetstore.go`) |
+| `engine/` | The whole storage layer (D74): `drr.db` and every SQL statement, the article rows with their bodies (`member.go`: the member encoding), the write protocol, the read side (state, pages, search), read state, expiry, asset accounting, `store check`/`--repair` (SQL only, each body's gzip framing against its `isize` included; a repair refuses over a failing `integrity_check` or a damaged body). It also holds `drr.db`'s connection layer (`sqldb.go`, `schema.go`: the mandatory pragmas, the read pool and the one-connection write pool, the migrations — schema 3 adds the covering indexes `articles_feed_fetched` and `articles_id_feed` (D76) — and the per-write preconditions) and the `assets/` tree's five `Asset*` methods on `*Store` (`assetstore.go`) |
 | `mod/` | The content pipeline's modules (`#sanitize`, `#minify`, `#readability`, `#filter`, `#dedupmedia`, `#unlazy`, `#embed`, `#enclosure`, `#untrack`, `#selfhost`), external mods, the subprocess environment and secret scopes |
 | `ingest/` | Ingest strategies: the built-in `#feed` parser and discovery, and the external-command protocol |
 | `importer/`, `internal/srrimport/` | `drr import srr` (spec §6), over srr's v3 decoders frozen at `drr-fork-point` (no coverage floor; never edited except to follow a decoder bug) |
@@ -68,7 +68,7 @@ are in [`backend/docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md). Read the section 
 - **Store sessions** — `db.go`: a `DB` is the process store plus one SQLite transaction, and each
   write names what it writes (D74): `SaveFeed` diffs a feed against the `clone` taken before the
   edit and writes exactly the changed columns (spec §3.4 rule (c)), beside `AddFeed`,
-  `RemoveFeed`, `PutRecipe`, `SetDedupDays`; reads query the transaction on every call, except
+  `RemoveFeed`, `PutRecipe`, `SetDedupDays`; reads query the transaction on every call (the write path's feed read, `feedForWrite` over `engine.Tx.FeedRow`, skips the saved-count join the display reads `Feed`/`FeedByID` make, D76), except
   `Recipes`, read once per session and re-read after the session's own `PutRecipe` or
   `DeleteRecipe`. `requireExistingStore` is the guard of the two commands that never create a store
   (`store check`, `asset heal`).
@@ -134,7 +134,8 @@ Spec §2.3, §3.3–§3.5 and §2.6 have the reasons; these are the rules an ord
   (the gzip member, with its `isize`), FTS entry, watch hits, `article_assets` rows, asset
   references and counter deltas are written in one transaction, so there is no file to order
   against it and no recovery step. `article_assets` carries the keys a delete releases: expiry and
-  feed deletion release them by SQL and never decode a body under the write lock.
+  feed deletion release them by SQL, in set statements over the deleted ids (D76), and never decode
+  a body under the write lock.
 - **Counters move by relative SQL only**, and a read-dependent quantity is computed in the
   statement that changes rows (`DELETE … RETURNING`). No column is written from a value read
   before its own `BEGIN IMMEDIATE`.
@@ -185,7 +186,10 @@ masked.
   hand, `packs/` included, and migrates it (every body carried, `isize` stored before `body`, an
   unreadable member refusing the whole migration, the progress lines, the `packs/` note once);
   `body_test.go` reads bodies back; `check_test.go` drifts each item of the SQL check by SQL, a
-  damaged body included, and repairs it.
+  damaged body included, and repairs it. D76's pins: `TestExpireExactUnderAFetchedAtDip`,
+  `TestListArticlesExactUnderAFetchedAtDip`, `TestScopedSearchMatchesTheOldShape` (the scoped
+  ranking against the pre-D76 statement), `TestDropArticlesReleasesSharedKeysOnce`,
+  `TestSeenCapBoundaryIsExact`.
 - **API** — `serve_contract_test.go` is the read API's contract suite; `cmd_serve_test.go` is the
   guard and attack corpus; `api_vectors_test.go` writes `backend/testdata/api-vectors.json` from
   the real handlers (`-update-api-vectors`), and the frontend's fake server is checked against it.
@@ -195,7 +199,7 @@ masked.
   `scripts/srr-fixtures/` (`make srr-fixtures`); `serve_imported_linux_test.go` serves an imported
   store through the read API.
 - **Performance** — `make perf` builds or reuses two 1M-article stores (`~/.cache/drr-perf`,
-  flock-guarded), calibrates each pinned CPU (a spread over 15 % refuses to measure), then gates
+  flock-guarded; generator 4 draws every body from production's size quantiles, `TestPerfBodiesMatchProductionShape`, and the cache key moves with the schema and generator versions), calibrates each pinned CPU (a spread over 15 % refuses to measure), then gates
   spec §8's p95 budgets and D61's write ceilings through the real handlers on 4 pinned cores. The
   search rows WARN while the production ranking (D65) is pending. A breach goes to the operator; no
   implementer loosens a budget.

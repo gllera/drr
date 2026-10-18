@@ -266,6 +266,11 @@ The migration leaves next to no free space in `drr.db` (under 1 MB on the store 
 `VACUUM` is needed after it. It only reads `packs/` and logs that it is no longer used; remove it
 once a backup exists.
 
+Schema version 3 is only two indexes on `articles`, applied by `drr serve` at startup or by `drr store
+migrate` in about a second at 110,000 articles with the file in cache, a few seconds from a cold disk; it needs no backup procedure beyond the one above. Like migration 2 it is one-way for the binary: the
+previous binary refuses a schema-3 file. To roll back, restore the backup or, with drr stopped, run
+`DROP INDEX articles_feed_fetched; DROP INDEX articles_id_feed; PRAGMA user_version = 2;` in `sqlite3`.
+
 ## 10. The daily digest
 
 `drr-digest-gen`, from the toolbox, has `claude -p` write an editorial digest of the last day's

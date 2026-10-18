@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -76,6 +77,38 @@ func TestExpireKeepsTheExactAge(t *testing.T) {
 	}
 	if n, _ := expire(t, s, 1000+3*day+1, ExpireBudget); n != 1 {
 		t.Errorf("an article 3 days + 1 s old was kept")
+	}
+}
+
+// D76, Review Focus 1: fetched_at is non-decreasing in id (D1) but an imported
+// store may dip. The expiry probe must still be the smallest id among the
+// young rows, never a proxy through fetched_at order: with fetched_at 1000,
+// 3000, 2600 and a cutoff of 2500, only id 0 is old; id 1 (the smallest young
+// id) is the probe's answer, and id 2 must not become it.
+func TestExpireExactUnderAFetchedAtDip(t *testing.T) {
+	s := openT(t, Options{})
+	feed := addFeed(t, s, "https://a.example/f", func(f *NewFeed) { f.ExpireDays = 1 })
+	p := phase(t, s, 1000, feed, "a", "b", "c")
+	if !slices.Equal(p.IDs, []int64{0, 1, 2}) {
+		t.Fatalf("premise: ids = %v, want 0, 1, 2", p.IDs)
+	}
+	mustWrite(t, s, func(tx *Tx) error {
+		_, err := tx.tx.ExecContext(ctx, `UPDATE articles SET fetched_at = CASE id WHEN 0 THEN 1000 WHEN 1 THEN 3000 ELSE 2600 END`)
+		return err
+	})
+	const cutoff = 2500
+	var first int64
+	mustWrite(t, s, func(tx *Tx) error {
+		return tx.tx.QueryRowContext(ctx, expireProbeSQL, feed, cutoff).Scan(&first)
+	})
+	if first != 1 {
+		t.Errorf("probe = %d, want 1 (the smallest young id)", first)
+	}
+	if n, _ := expire(t, s, cutoff+86400, ExpireBudget); n != 1 {
+		t.Fatalf("deleted %d, want only id 0", n)
+	}
+	if got := ids(t, s); !slices.Equal(got, []int64{1, 2}) {
+		t.Errorf("ids left = %v, want [1 2]", got)
 	}
 }
 
@@ -375,5 +408,159 @@ func TestDeleteFeedReleasesSharedKeyOnce(t *testing.T) {
 	}
 	if _, err := os.Stat(p); !os.IsNotExist(err) {
 		t.Errorf("the released file survived the sweep: %v", err)
+	}
+}
+
+// D76: DeleteFeed takes its confirmation counts from the article DELETE's
+// RETURNING, with no count pass: they equal the feed's rows and saves counted
+// before the delete — feed id 0, with saved and read rows, while another
+// feed's rows and saves stay out of them — and a feed with no articles
+// reports zero and is deleted.
+func TestDeleteFeedCountsFromReturning(t *testing.T) {
+	s := openT(t, Options{})
+	gone := addFeed(t, s, "https://a.example/gone")
+	other := addFeed(t, s, "https://a.example/other")
+	empty := addFeed(t, s, "https://a.example/empty")
+	if gone != 0 {
+		t.Fatalf("the first feed got id %d; the test wants id 0", gone)
+	}
+	r := phase(t, s, 1000, gone, "a", "b", "c", "d", "e")
+	o := phase(t, s, 1001, other, "x", "y")
+	mustWrite(t, s, func(tx *Tx) error {
+		for _, id := range []int64{r.IDs[0], r.IDs[3], o.IDs[0]} {
+			if _, _, err := tx.SetSaved(ctx, id, true); err != nil {
+				return err
+			}
+		}
+		_, err := tx.MarkRead(ctx, []int64{r.IDs[1], r.IDs[2], r.IDs[3]}, true) // 3 read, 2 saved
+		return err
+	})
+	count := func(feed int) FeedDeleted {
+		return FeedDeleted{
+			Articles: int(queryInt(t, s, `SELECT count(*) FROM articles WHERE feed_id = ?`, feed)),
+			Saved:    int(queryInt(t, s, `SELECT count(saved) FROM articles WHERE feed_id = ?`, feed)),
+		}
+	}
+	for _, c := range []struct {
+		feed int
+		want FeedDeleted
+	}{{gone, FeedDeleted{Articles: 5, Saved: 2}}, {empty, FeedDeleted{}}} {
+		before := count(c.feed)
+		if before != c.want {
+			t.Fatalf("feed %d holds %+v before the delete, want %+v", c.feed, before, c.want)
+		}
+		var res FeedDeleted
+		mustWrite(t, s, func(tx *Tx) (err error) { res, err = tx.DeleteFeed(ctx, c.feed); return err })
+		if res != before {
+			t.Errorf("DeleteFeed(%d) = %+v, want the counts before the delete, %+v", c.feed, res, before)
+		}
+		if n := queryInt(t, s, `SELECT count(*) FROM feeds WHERE id = ?`, c.feed); n != 0 || count(c.feed) != (FeedDeleted{}) {
+			t.Errorf("feed %d: %d feed rows and %+v left, want none", c.feed, n, count(c.feed))
+		}
+	}
+	if got := count(other); got != (FeedDeleted{Articles: 2, Saved: 1}) {
+		t.Errorf("the other feed holds %+v, want {2 1}", got)
+	}
+	if bad := recountSQL(t, s); len(bad) > 0 {
+		t.Errorf("counters drifted:\n%s", strings.Join(bad, "\n"))
+	}
+}
+
+// Review focus 3 (D76): the set release still calls releaseRef once per
+// returned key. A key that two articles of the deleted feed and one of
+// another feed share drops n 3 → 1, with nothing zeroed and its owner (the
+// other feed) still charged; expiring the last referrer takes n to 0, releases
+// the owner's ab and lets the sweep unlink the file.
+func TestDropArticlesReleasesSharedKeysOnce(t *testing.T) {
+	s := openT(t, Options{})
+	owner := addFeed(t, s, "https://a.example/owner", func(f *NewFeed) { f.ExpireDays = 1 })
+	gone := addFeed(t, s, "https://a.example/gone")
+	k := assetKey(7)
+	writeAsset(t, s, k, []byte("shared"))
+	appendAt(t, s, 900, map[string]int64{k: 30}, ArticleData{FeedID: owner, Title: "o", Content: img(k)})
+	appendAt(t, s, 1000, nil,
+		ArticleData{FeedID: gone, Title: "g1", Content: img(k)}, ArticleData{FeedID: gone, Title: "g2", Content: img(k)})
+	if r := assetRefs(t, s)[k]; r.N != 3 || int(r.Owner.Int64) != owner || feedRow(t, s, owner).AssetBytes != 30 {
+		t.Fatalf("before: %+v, owner ab %d; want n 3 owned by %d, ab 30", r, feedRow(t, s, owner).AssetBytes, owner)
+	}
+
+	var zeroed bool
+	mustWrite(t, s, func(tx *Tx) error { _, err := tx.DeleteFeed(ctx, gone); zeroed = tx.ZeroedRefs(); return err })
+	if r := assetRefs(t, s)[k]; r.N != 1 || int(r.Owner.Int64) != owner || zeroed {
+		t.Fatalf("after deleting the feed: %+v, zeroed %v; want n 1, still owned by %d, nothing zeroed", r, zeroed, owner)
+	}
+	if ab := feedRow(t, s, owner).AssetBytes; ab != 30 {
+		t.Errorf("the owner's ab = %d after a release above 0, want 30", ab)
+	}
+
+	if n, z := expire(t, s, 900+2*day, ExpireBudget); n != 1 || !z {
+		t.Fatalf("expiring the last referrer = %d deleted, zeroed %v; want 1, true", n, z)
+	}
+	if r := assetRefs(t, s)[k]; r.N != 0 || feedRow(t, s, owner).AssetBytes != 0 {
+		t.Errorf("after the last release: %+v, owner ab %d; want n 0, ab 0", r, feedRow(t, s, owner).AssetBytes)
+	}
+	if removed, err := s.SweepAssets(ctx); removed != 1 || err != nil {
+		t.Errorf("sweep = %d, %v; want the zeroed key", removed, err)
+	}
+	requireClean(t, s)
+}
+
+// D76: the three set statements delete exactly the dropped ids — FTS
+// entries, hits and article_assets rows — never a neighbour's. Three feeds'
+// ids interleave; a budgeted expiry batch (id 0 among it) and then a feed
+// deletion each leave the FTS rowids and the hit ids equal to the live ids,
+// the live articles' asset rows untouched, and the counters clean.
+func TestDropArticlesDeletesExactlyTheDroppedIDs(t *testing.T) {
+	s := openT(t, Options{})
+	a := addFeed(t, s, "https://a.example/a", func(f *NewFeed) { f.ExpireDays = 1 })
+	b := addFeed(t, s, "https://a.example/b")
+	c := addFeed(t, s, "https://a.example/c")
+	setRule(t, s, "all", "title=/./", 1)
+	var aIDs []int64
+	var bAssets []string
+	for i := range 4 {
+		r := appendAt(t, s, int64(1000+i), map[string]int64{assetKey(i): 1},
+			ArticleData{FeedID: a, Title: "a", Content: img(assetKey(i))},
+			ArticleData{FeedID: b, Title: "b", Content: img(assetKey(10 + i))},
+			ArticleData{FeedID: c, Title: "c"})
+		aIDs = append(aIDs, r[0])
+		bAssets = append(bAssets, fmt.Sprint(r[1], " ", assetKey(10+i)))
+	}
+	if aIDs[0] != 0 {
+		t.Fatalf("the first article got id %d; the test wants id 0 dropped", aIDs[0])
+	}
+	exact := func(when string, wantAssets []string) {
+		t.Helper()
+		live := queryStrings(t, s, `SELECT id FROM articles ORDER BY id`)
+		for _, q := range []string{
+			`SELECT rowid FROM articles_fts ORDER BY rowid`,
+			`SELECT DISTINCT article_id FROM watch_hits ORDER BY article_id`,
+		} {
+			if got := queryStrings(t, s, q); !slices.Equal(got, live) {
+				t.Errorf("%s: %s = %v, want the live ids %v", when, q, got, live)
+			}
+		}
+		got := articleAssets(t, s)
+		slices.Sort(got)
+		slices.Sort(wantAssets)
+		if !slices.Equal(got, wantAssets) {
+			t.Errorf("%s: article_assets = %q, want %q", when, got, wantAssets)
+		}
+		if bad := recountSQL(t, s); len(bad) > 0 {
+			t.Errorf("%s: counters drifted:\n%s", when, strings.Join(bad, "\n"))
+		}
+	}
+	if n, _ := expire(t, s, 1000+10*day, 3); n != 3 {
+		t.Fatalf("expiry deleted %d, want the budget of 3", n)
+	}
+	if got := queryStrings(t, s, `SELECT id FROM articles WHERE feed_id = ?`, a); !slices.Equal(got, []string{fmt.Sprint(aIDs[3])}) {
+		t.Fatalf("feed a keeps %v, want only %d", got, aIDs[3])
+	}
+	aLast := fmt.Sprint(aIDs[3], " ", assetKey(3))
+	exact("after expiry", append(slices.Clone(bAssets), aLast))
+	mustWrite(t, s, func(tx *Tx) error { _, err := tx.DeleteFeed(ctx, b); return err })
+	exact("after deleting b", []string{aLast})
+	if n := queryInt(t, s, `SELECT count(*) FROM articles`); n != 5 {
+		t.Errorf("%d articles left, want a's last and c's four", n)
 	}
 }

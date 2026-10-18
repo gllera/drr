@@ -191,13 +191,27 @@ func (db *DB) Feeds(ctx context.Context) (map[int]*Feed, error) {
 	return out, nil
 }
 
+// feedForWrite is FeedByID for a write session that never reads Saved: the
+// returned feed's Saved is 0 (the saved-count join is skipped, D76). The
+// fetch session's guard read uses it; display, admin, CLI and MCP reads stay
+// on FeedByID.
+func (db *DB) feedForWrite(ctx context.Context, id int) (*Feed, error) {
+	return db.feedVia(ctx, id, db.tx.FeedRow)
+}
+
 // FeedByID returns the feed with id; an unknown id wraps fs.ErrNotExist
 // (serve's writeErr maps it to 404). drr has no id ceiling (D5).
 func (db *DB) FeedByID(ctx context.Context, id int) (*Feed, error) {
+	return db.feedVia(ctx, id, db.tx.Feed)
+}
+
+// feedVia reads feed id with read and converts the row, wrapping a missing
+// feed's error.
+func (db *DB) feedVia(ctx context.Context, id int, read func(context.Context, int) (engine.FeedRow, error)) (*Feed, error) {
 	if id < 0 {
 		return nil, fmt.Errorf("feed id must be ≥ 0, got %d", id)
 	}
-	r, err := db.tx.Feed(ctx, id)
+	r, err := read(ctx, id)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, fmt.Errorf("feed id %d not found: %w", id, fs.ErrNotExist)
 	}

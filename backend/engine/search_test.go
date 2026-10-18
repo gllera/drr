@@ -2,9 +2,11 @@ package engine
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"slices"
 	"strings"
@@ -421,27 +423,254 @@ func TestSearchOrphanRowsAndBadScopes(t *testing.T) {
 	}
 }
 
+// oldSearchScope and oldSearchStmts are the scoped statements before D76,
+// kept as TestScopedSearchMatchesTheOldShape's oracle: the scope read each
+// match's articles row (a CROSS JOIN, FTS5 outer) before ranking.
+var oldSearchScope = map[LaneKind]string{
+	LaneFeed:  `%[1]s.feed_id = ?2`,
+	LaneTag:   `%[1]s.feed_id IN (SELECT id FROM feeds WHERE tag = ?2)`,
+	LaneWatch: `EXISTS (SELECT 1 FROM watch_hits h WHERE h.article_id = %[1]s.id AND h.rule = ?2)`,
+}
+
+func oldSearchStmts() map[LaneKind]searchSQL {
+	limit := fmt.Sprint(SearchCap + 1)
+	const leftCols = `t.id, a.feed_id, coalesce(a.published, a.fetched_at), coalesce(a.title, ''), a.read`
+	out := map[LaneKind]searchSQL{}
+	for k, pred := range oldSearchScope {
+		out[k] = searchSQL{
+			exact: `SELECT ` + cardCols + ` FROM articles_fts f CROSS JOIN articles a ON a.id = f.rowid
+WHERE f.articles_fts MATCH ?1 AND ` + fmt.Sprintf(pred, "a") + `
+ORDER BY f.rank, f.rowid DESC LIMIT ` + limit,
+			bounded: `SELECT ` + leftCols + `
+FROM (SELECT id, r FROM (SELECT f.rowid AS id, f.rank AS r FROM articles_fts f CROSS JOIN articles s ON s.id = f.rowid
+      WHERE f.articles_fts MATCH ?1 AND ` + fmt.Sprintf(pred, "s") + `
+      ORDER BY f.rowid DESC LIMIT ?3)
+      ORDER BY r, id DESC LIMIT ` + limit + `) t
+LEFT JOIN articles a ON a.id = t.id
+ORDER BY t.r, t.id DESC`,
+		}
+	}
+	return out
+}
+
+// scanSearch runs a search statement and reads it as Search does: at most
+// SearchCap cards, Truncated past them, a row with no article counted and
+// skipped.
+func scanSearch(tx *Tx, q string, args ...any) (cards []Card, truncated bool, err error) {
+	rows, err := tx.tx.QueryContext(ctx, q, args...)
+	if err != nil {
+		return nil, false, err
+	}
+	defer rows.Close()
+	cards = []Card{}
+	n := 0
+	for rows.Next() {
+		if n++; n > SearchCap {
+			truncated = true
+			break
+		}
+		var (
+			id      int64
+			feed, w sql.NullInt64
+			title   sql.NullString
+			read    sql.NullBool
+		)
+		if err := rows.Scan(&id, &feed, &w, &title, &read); err != nil {
+			return nil, false, err
+		}
+		if feed.Valid {
+			cards = append(cards, Card{ID: id, Feed: int(feed.Int64), W: w.Int64, Title: title.String, Read: read.Bool})
+		}
+	}
+	return cards, truncated, rows.Err()
+}
+
+// scopeStore is TestScopedSearchMatchesTheOldShape's fixture: five feeds —
+// two tagged "news" (the first is feed 0), two "tech", one untagged — rules
+// kiwi and lime, and about 1,900 articles over several fetches whose titles
+// draw repeated words from a small vocabulary, so ranks spread and tie,
+// every fourth article is read, every other one has a published time, and
+// "plum" matches past 501 in feed 0, in tag news and under rule kiwi.
+func scopeStore(t *testing.T) (s *Store, feeds []int) {
+	t.Helper()
+	s = openT(t, Options{})
+	for i, tag := range []string{"news", "news", "tech", "tech", ""} {
+		feeds = append(feeds, addFeed(t, s, fmt.Sprintf("https://scope.example/%d", i), func(f *NewFeed) { f.Tag = tag }))
+	}
+	setRule(t, s, "kiwi", "title=/kiwi/", 1)
+	setRule(t, s, "lime", "title=/lime/", 1)
+	words := []string{"plum", "plum", "plum", "kiwi", "kiwi", "lime", "pear", "peach", "con", "contra", "the", "tail"}
+	rng := uint64(7)
+	next := func(n int) int { rng = rng*6364136223846793005 + 1442695040888963407; return int(rng>>33) % n }
+	var all []int64
+	for i, n := range []int{700, 400, 350, 250, 200} {
+		for batch := range 4 {
+			stamp := int64(1000 + 10*batch + i)
+			arts := make([]ArticleData, n/4)
+			for j := range arts {
+				var title []string
+				for range 1 + next(5) {
+					title = append(title, words[next(len(words))])
+				}
+				if next(3) > 0 && !slices.Contains(title, "plum") {
+					title = append(title, "plum")
+				}
+				arts[j] = ArticleData{FeedID: feeds[i], Title: strings.Join(title, " ")}
+				if j%2 == 0 {
+					arts[j].Published = stamp - 500 + int64(j)
+				}
+				arts[j].Content = "<p>" + arts[j].Title + "</p>"
+			}
+			all = append(all, appendAt(t, s, stamp, nil, arts...)...)
+		}
+	}
+	var read []int64
+	for i, id := range all {
+		if i%4 == 0 {
+			read = append(read, id)
+		}
+	}
+	mark(t, s, true, read...)
+	return s, feeds
+}
+
+// D76: the scoped statements rank inside FTS5 and test the scope from
+// indexes alone, yet on a consistent store they answer exactly what the
+// pre-D76 statements answered — the same cards, field for field, in the same
+// order, with the same Truncated — for every scope kind, exact and bounded,
+// over scopes that pass 501 matches, scopes that do not, and scopes that are
+// empty or name nothing. Both run in one read transaction.
+func TestScopedSearchMatchesTheOldShape(t *testing.T) {
+	s, feeds := scopeStore(t)
+	if feeds[0] != 0 {
+		t.Fatalf("premise: the first feed is id 0, got %d", feeds[0])
+	}
+	old := oldSearchStmts()
+	var scopes []Lane
+	for _, f := range append(slices.Clone(feeds), 99) {
+		scopes = append(scopes, Lane{Kind: LaneFeed, Feed: f})
+	}
+	for _, tag := range []string{"news", "tech", "none"} {
+		scopes = append(scopes, Lane{Kind: LaneTag, Name: tag})
+	}
+	for _, rule := range []string{"kiwi", "lime", "none"} {
+		scopes = append(scopes, Lane{Kind: LaneWatch, Name: rule})
+	}
+	truncated := map[string]bool{}
+	cases := 0
+	for _, window := range []int{0, 50, 600, 100_000} {
+		restore := SetSearchRankWindowForTest(window)
+		mustRead(t, s, func(tx *Tx) error {
+			for _, match := range []string{`"plum"*`, `"kiwi"*`, `"lime" "plum"`, `"pea"*`, `"con"*`, `"the" "tail"`, `"zzz"*`} {
+				for _, scope := range scopes {
+					got, err := tx.Search(ctx, match, scope)
+					if err != nil {
+						return err
+					}
+					q, args := old[scope.Kind].exact, append([]any{match}, laneArgs(scope)...)
+					if window > 0 {
+						q, args = old[scope.Kind].bounded, append(args, window)
+					}
+					cards, trunc, err := scanSearch(tx, q, args...)
+					if err != nil {
+						return err
+					}
+					type answer struct {
+						Cards     []Card
+						Truncated bool
+					}
+					gb, _ := json.Marshal(answer{got.Cards, got.Truncated})
+					wb, _ := json.Marshal(answer{cards, trunc})
+					if string(gb) != string(wb) {
+						t.Errorf("window %d, %s %s: %d cards %v… truncated %v; the old shape %d %v… truncated %v", window, match, scope,
+							len(got.Cards), cardIDs(got.Cards)[:min(5, len(got.Cards))], got.Truncated,
+							len(cards), cardIDs(cards)[:min(5, len(cards))], trunc)
+					}
+					if trunc {
+						truncated[scope.String()] = true
+					}
+					cases++
+				}
+			}
+			return nil
+		})
+		restore()
+	}
+	for _, scope := range []Lane{{Kind: LaneFeed, Feed: feeds[0]}, {Kind: LaneTag, Name: "news"}, {Kind: LaneWatch, Name: "kiwi"}} {
+		if !truncated[scope.String()] {
+			t.Errorf("premise: %s never passed %d matches; the fixture no longer exercises the cap", scope, SearchCap+1)
+		}
+	}
+	t.Logf("%d scoped searches compared; truncated in %v", cases, slices.Sorted(maps.Keys(truncated)))
+}
+
+// Review Focus 4 (D76): an orphan FTS row — corruption only, store check
+// reports it — that falls inside a scope counts toward the 501 cap and is
+// never listed, as in the unscoped search. Only a w: scope can hold one: its
+// test reads watch_hits, while f: and t: test the article's own feed, which
+// an orphan has none of, so there it is outside the scope and counts for
+// nothing. Both rankings.
+func TestScopedSearchOrphanRowsCountTowardTheCap(t *testing.T) {
+	s := openT(t, Options{})
+	feed := addFeed(t, s, "https://q.example/f", func(f *NewFeed) { f.Tag = "food" })
+	setRule(t, s, "fig", "title=/fig/", 1)
+	phase(t, s, 1000, feed, "fig", "fig jam", "figs")
+	exec(t, s, `INSERT INTO articles_fts(rowid, tf) VALUES (9999, 'fig')`)
+	exec(t, s, `INSERT INTO watch_hits(article_id, rule, read) VALUES (9999, 'fig', 0)`)
+	watch, byFeed, byTag := Lane{Kind: LaneWatch, Name: "fig"}, Lane{Kind: LaneFeed, Feed: feed}, Lane{Kind: LaneTag, Name: "food"}
+	check := func(stage string, want map[Lane]int, trunc map[Lane]bool) {
+		t.Helper()
+		for _, window := range []int{0, 20_000} {
+			restore := SetSearchRankWindowForTest(window)
+			for _, scope := range []Lane{watch, byFeed, byTag} {
+				p := searchOf(t, s, `"fig"*`, scope)
+				if len(p.Cards) != want[scope] || p.Truncated != trunc[scope] || slices.Contains(cardIDs(p.Cards), 9999) {
+					t.Errorf("%s, window %d, %s: %d cards, truncated %v, orphan listed %v; want %d, %v, false", stage, window, scope,
+						len(p.Cards), p.Truncated, slices.Contains(cardIDs(p.Cards), 9999), want[scope], trunc[scope])
+				}
+			}
+			restore()
+		}
+	}
+	check("3 articles and the orphan", map[Lane]int{watch: 3, byFeed: 3, byTag: 3}, nil)
+	// 497 more: 500 articles. Under w: the orphan's one-word row ranks first
+	// and takes one of the 501 slots: 499 cards and truncated (one real match
+	// is left out); an orphan that did not count would answer all 500, not
+	// truncated. Under f: and t: it is outside the scope: all 500.
+	more := make([]string, 497)
+	for i := range more {
+		more[i] = fmt.Sprint("fig tart ", i)
+	}
+	phase(t, s, 2000, feed, more...)
+	check("500 articles and the orphan", map[Lane]int{watch: SearchCap - 1, byFeed: SearchCap, byTag: SearchCap},
+		map[Lane]bool{watch: true})
+}
+
 func searchPlanRows() []planRow {
 	const (
-		ftsExact = `SCAN (f|articles_fts) VIRTUAL TABLE INDEX 0:M\d+`
+		ftsExact = `SCAN f VIRTUAL TABLE INDEX 0:M\d+`
 		// 192 is FTS5's ORDER BY rowid DESC (0x40 | 0x80): FTS5 itself yields
 		// the newest matches first and the window's LIMIT stops it.
 		ftsBounded = `SCAN f VIRTUAL TABLE INDEX 192:M\d+`
-		aRowid     = `SEARCH a USING INTEGER PRIMARY KEY \(rowid=\?\)`
 		aLeft      = `SEARCH a USING INTEGER PRIMARY KEY \(rowid=\?\) LEFT-JOIN`
-		sRowid     = `SEARCH s USING INTEGER PRIMARY KEY \(rowid=\?\)`
-		hExists    = `SEARCH h EXISTS USING PRIMARY KEY \(article_id=\? AND rule=\?\)`
+		// The scope tests read an index and never an articles row (D76): f: is
+		// one probe of articles_feed, t: one probe of articles_id_feed with the
+		// tag's feeds a filter on its feed_id (never an IN-list of probes), w:
+		// one probe of watch_hits' key.
+		sFeed   = `SEARCH s EXISTS USING COVERING INDEX articles_feed \(feed_id=\? AND id=\? AND rowid=\?\)`
+		sTag    = `SEARCH s EXISTS USING COVERING INDEX articles_id_feed \(id=\?\)`
+		hExists = `SEARCH h EXISTS USING PRIMARY KEY \(article_id=\? AND rule=\?\)`
 	)
 	m := `"con"*`
 	return []planRow{
 		{"search all, exact", searchStmts[LaneAll].exact, []any{m}, wantPlan(ftsExact, aLeft).withTemp()},
 		{"search all, bounded", searchStmts[LaneAll].bounded, []any{m, 600}, wantPlan(ftsBounded, aLeft).withTemp()},
-		{"search f:, exact", searchStmts[LaneFeed].exact, []any{m, 0}, wantPlan(ftsExact, aRowid).withTemp()},
-		{"search t:, exact", searchStmts[LaneTag].exact, []any{m, "big"}, wantPlan(ftsExact, aRowid).withTemp()},
-		{"search w:, exact", searchStmts[LaneWatch].exact, []any{m, "x"}, wantPlan(ftsExact, aRowid, hExists).withTemp()},
-		{"search f:, bounded", searchStmts[LaneFeed].bounded, []any{m, 0, 600}, wantPlan(ftsBounded, sRowid, aLeft).withTemp()},
-		{"search t:, bounded", searchStmts[LaneTag].bounded, []any{m, "big", 600}, wantPlan(ftsBounded, sRowid, aLeft).withTemp()},
-		{"search w:, bounded", searchStmts[LaneWatch].bounded, []any{m, "x", 600}, wantPlan(ftsBounded, sRowid, hExists, aLeft).withTemp()},
+		{"search f:, exact", searchStmts[LaneFeed].exact, []any{m, 0}, wantPlan(ftsExact, sFeed, aLeft).withTemp()},
+		{"search t:, exact", searchStmts[LaneTag].exact, []any{m, "big"}, wantPlan(ftsExact, sTag, aLeft).withTemp()},
+		{"search w:, exact", searchStmts[LaneWatch].exact, []any{m, "x"}, wantPlan(ftsExact, hExists, aLeft).withTemp()},
+		{"search f:, bounded", searchStmts[LaneFeed].bounded, []any{m, 0, 600}, wantPlan(ftsBounded, sFeed, aLeft).withTemp()},
+		{"search t:, bounded", searchStmts[LaneTag].bounded, []any{m, "big", 600}, wantPlan(ftsBounded, sTag, aLeft).withTemp()},
+		{"search w:, bounded", searchStmts[LaneWatch].bounded, []any{m, "x", 600}, wantPlan(ftsBounded, hExists, aLeft).withTemp()},
 	}
 }
 
@@ -459,6 +688,34 @@ func TestPlanSearch(t *testing.T) {
 		}
 		if bad := planProblems(planLines(t, s, q, bounded.args...), bounded.want); len(bad) == 0 {
 			t.Errorf("a bounded search spelled %q was accepted", spelling)
+		}
+	}
+	// The scoped rows bite: the pre-D76 shape (each match's row read by the
+	// CROSS JOIN before ranking), a scope test that reads the row (its index
+	// unnamed), and a t: test that probes the index once per tagged feed are
+	// each rejected.
+	rows := map[string]planRow{}
+	for _, r := range searchPlanRows() {
+		rows[r.name] = r
+	}
+	old := oldSearchStmts()
+	for _, c := range []struct{ row, sql string }{
+		{"search f:, exact", old[LaneFeed].exact},
+		{"search t:, exact", old[LaneTag].exact},
+		{"search w:, exact", old[LaneWatch].exact},
+		{"search f:, bounded", old[LaneFeed].bounded},
+		{"search t:, bounded", old[LaneTag].bounded},
+		{"search w:, bounded", old[LaneWatch].bounded},
+		{"search f:, exact", strings.Replace(rows["search f:, exact"].sql, "INDEXED BY articles_feed", "NOT INDEXED", 1)},
+		{"search t:, exact", strings.Replace(rows["search t:, exact"].sql, "INDEXED BY articles_id_feed", "NOT INDEXED", 1)},
+		{"search t:, bounded", strings.Replace(rows["search t:, bounded"].sql, "+s.feed_id IN", "s.feed_id IN", 1)},
+	} {
+		r := rows[c.row]
+		if c.sql == r.sql {
+			t.Fatalf("%s: the variant left the statement unchanged", c.row)
+		}
+		if bad := planProblems(planLines(t, s, c.sql, r.args...), r.want); len(bad) == 0 {
+			t.Errorf("%s: a wrong spelling was accepted:\n%s", c.row, c.sql)
 		}
 	}
 }

@@ -206,13 +206,16 @@ func TestPlanStepTwoStatements(t *testing.T) {
 		{"Feeds() saved join", feedsSQL, nil, wantPlan(`SEARCH articles USING INDEX articles_saved \(saved>\?\)`,
 			`MATERIALIZE s`, `USE TEMP B-TREE FOR GROUP BY`, `SCAN f`, `BLOOM FILTER ON s \(feed_id=\?\)`,
 			`SEARCH s USING AUTOMATIC COVERING INDEX \(feed_id=\?\) LEFT-JOIN`)},
-		{"expiry probe", expireProbeSQL, []any{1, 5}, wantPlan(`SEARCH articles USING INDEX articles_feed \(feed_id=\?\)`)},
+		{"expiry probe", expireProbeSQL, []any{1, 5}, wantPlan(`SEARCH articles USING COVERING INDEX articles_feed_fetched \(feed_id=\? AND fetched_at>\?\)`, `USE TEMP B-TREE FOR ORDER BY`)},
 		{"expiry ranged delete", expireBelowSQL, []any{1, 9, 7}, wantPlan(`SEARCH articles USING INTEGER PRIMARY KEY \(rowid=\?\)`,
 			`SEARCH articles USING INDEX articles_feed \(feed_id=\? AND id<\?\)`)},
 		{"expiry whole-window delete", expireAllSQL, []any{1, 7}, wantPlan(`SEARCH articles USING INTEGER PRIMARY KEY \(rowid=\?\)`,
 			`SEARCH articles USING INDEX articles_feed \(feed_id=\?\)`)},
-		{"per-article hit delete", deleteHitsSQL, []any{3}, wantPlan(`SEARCH watch_hits USING PRIMARY KEY \(article_id=\?\)`)},
-		{"per-article asset release", deleteAssetsSQL, []any{3}, wantPlan(`SEARCH article_assets USING PRIMARY KEY \(article_id=\?\)`)},
+		{"feed delete's article delete", deleteFeedArticlesSQL, []any{1},
+			wantPlan(`SEARCH articles USING COVERING INDEX articles_feed \(feed_id=\?\)`)},
+		{"set FTS delete", deleteFTSSQL, []any{"[1,2]"}, wantPlan(`SCAN articles_fts VIRTUAL TABLE INDEX 0:=`)},
+		{"set hit delete", deleteHitsSQL, []any{"[1,2]"}, wantPlan(`SEARCH watch_hits USING PRIMARY KEY \(article_id=\?\)`)},
+		{"set asset release", deleteAssetsSQL, []any{"[1,2]"}, wantPlan(`SEARCH article_assets USING PRIMARY KEY \(article_id=\?\)`)},
 		{"mark's article update", markArticlesSQL, []any{1, "[1,2]", 1}, wantPlan(`SEARCH articles USING INTEGER PRIMARY KEY \(rowid=\?\)`)},
 		{"mark's hit update", markHitsSQL, []any{1, "[1,2]", 1}, wantPlan(`SEARCH watch_hits USING PRIMARY KEY \(article_id=\?\)`)},
 		{"save's max(saved)", saveSQL, []any{3}, wantPlan(`SEARCH articles USING INTEGER PRIMARY KEY \(rowid=\?\)`,
@@ -220,7 +223,8 @@ func TestPlanStepTwoStatements(t *testing.T) {
 	})
 }
 
-// Body (and Article, and ListArticles' page reads) is one rowid lookup.
+// Body (and Article) is one rowid lookup; ListArticles' page reads have their
+// own one-row statement (listRowSQL), pinned in articles_test.go.
 func TestPlanBody(t *testing.T) {
 	runPlanRows(t, planStore(t), []planRow{
 		{"Body", bodySQL, []any{5}, wantPlan(`SEARCH articles USING INTEGER PRIMARY KEY \(rowid=\?\)`)},

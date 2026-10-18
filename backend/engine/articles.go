@@ -63,83 +63,189 @@ type ArticlePage struct {
 	NextCursor *int64
 }
 
-// listSQL scans the rows' SQL half only: a body is read for the page's rows
-// alone (bodySQL), never for every match Total counts.
-const listSQL = `SELECT id, feed_id, fetched_at, coalesce(published, 0), coalesce(title, ''), coalesce(lang, '')
-FROM articles
-WHERE (?1 OR feed_id IN (SELECT value FROM json_each(?2)))
-  AND (?3 IS NULL OR fetched_at >= ?3) AND (?4 IS NULL OR fetched_at < ?4)
-ORDER BY id DESC`
+// listKind names one of ListArticles' statements.
+type listKind uint8
 
-// ListArticles lists articles newest first: the feed filter and the
-// fetched_at window in SQL, the folded-title substring in Go, Total over the
-// whole window, the page below Before up to Limit, each page row's body read
-// and decoded for the full record. A page row whose body will not decode is
-// listed from its row (no link or content) with a warning.
+// The three.
+const (
+	// listCount is Total when Needle is "".
+	listCount listKind = iota
+	// listIDs is the page's ids when Needle is "".
+	listIDs
+	// listScan reads id and title over the window when Needle is set, so Go
+	// can count and pick the folded-title matches.
+	listScan
+)
+
+// listKinds is each kind's name and select list, one table so they cannot
+// drift.
+var listKinds = [...]struct{ name, cols string }{
+	listCount: {"count", `count(*)`},
+	listIDs:   {"page ids", `id`},
+	listScan:  {"needle scan", `id, coalesce(title, '')`},
+}
+
+func (k listKind) String() string { return listKinds[k].name }
+
+// listStatement builds q's statement of kind and its arguments from the
+// predicates q gives (D76): no `?1 OR ...` or `? IS NULL OR ...` form, which
+// would block every index. The first case that applies wins, so the switch
+// order matters:
+//   - a window: FROM articles INDEXED BY articles_feed_fetched, feed_id IN
+//     the feed set (every feed when FeedIDs is nil), fetched_at tested
+//     itself, never as an id range (an imported store's fetched_at may dip);
+//   - a feed set without a window: FROM articles INDEXED BY articles_feed,
+//     feed_id IN the feed set;
+//   - the count without either: FROM articles INDEXED BY articles_id_feed,
+//     no predicate (SQLite's whole-table count ignores the hint and takes
+//     the narrowest index);
+//   - the page ids without either: FROM articles INDEXED BY articles_id_feed,
+//     no predicate (the covering index walk stops at the LIMIT); the needle
+//     scan without either: FROM articles NOT INDEXED (it reads title).
+//
+// listIDs adds Before as id < ?. TestListArticlesPlans pins every shape.
+func listStatement(q ArticleQuery, kind listKind) (string, []any) {
+	const feedSet = `feed_id IN (SELECT value FROM json_each(?))`
+	var from string
+	var where []string
+	var args []any
+	switch {
+	case q.Since != nil || q.Until != nil:
+		from = `articles INDEXED BY articles_feed_fetched`
+		if q.FeedIDs == nil {
+			where = append(where, `feed_id IN (SELECT id FROM feeds)`)
+		} else {
+			where, args = append(where, feedSet), append(args, jsonInts(q.FeedIDs))
+		}
+		if q.Since != nil {
+			where, args = append(where, `fetched_at >= ?`), append(args, *q.Since)
+		}
+		if q.Until != nil {
+			where, args = append(where, `fetched_at < ?`), append(args, *q.Until)
+		}
+	case q.FeedIDs != nil:
+		from = `articles INDEXED BY articles_feed`
+		where, args = append(where, feedSet), append(args, jsonInts(q.FeedIDs))
+	case kind == listCount:
+		from = `articles INDEXED BY articles_id_feed`
+	case kind == listIDs:
+		from = `articles INDEXED BY articles_id_feed`
+	default:
+		from = `articles NOT INDEXED`
+	}
+	if kind == listIDs && q.Before != nil {
+		where, args = append(where, `id < ?`), append(args, *q.Before)
+	}
+	var b strings.Builder
+	b.WriteString(`SELECT ` + listKinds[kind].cols)
+	b.WriteString(` FROM ` + from)
+	if len(where) > 0 {
+		b.WriteString(` WHERE ` + strings.Join(where, ` AND `))
+	}
+	if kind != listCount {
+		b.WriteString(` ORDER BY id DESC`)
+	}
+	if kind == listIDs {
+		b.WriteString(` LIMIT ?`)
+		args = append(args, q.Limit)
+	}
+	return b.String(), args
+}
+
+// listRowSQL reads one page row by rowid: the fields an unreadable body is
+// listed from, and the body.
+const listRowSQL = `SELECT feed_id, fetched_at, coalesce(published, 0), coalesce(title, ''), coalesce(lang, ''), body
+FROM articles NOT INDEXED WHERE id = ?`
+
+// ListArticles lists articles newest first: Total over the whole window, the
+// page below Before up to Limit (listStatement's statements; the
+// folded-title substring is matched in Go over a scan of the window's
+// titles), then each page row read by rowid and its body decoded for the
+// full record. A page row whose body will not decode is listed from its row
+// (no link or content) with a warning.
 func (t *Tx) ListArticles(ctx context.Context, q ArticleQuery) (ArticlePage, error) {
 	page := ArticlePage{Articles: []ListedArticle{}}
-	type pageRow struct {
-		ad ArticleData
-		id int64
+	var ids []int64
+	var err error
+	if q.Needle == "" {
+		ids, page.Total, err = t.listIndexed(ctx, q)
+	} else {
+		ids, page.Total, err = t.listNeedle(ctx, q)
 	}
-	var picked []pageRow
-	rows, err := t.tx.QueryContext(ctx, listSQL, q.FeedIDs == nil, jsonInts(q.FeedIDs), nullInt(q.Since), nullInt(q.Until))
 	if err != nil {
 		return page, err
 	}
-	defer rows.Close()
-	for rows.Next() {
-		var r pageRow
-		if err := rows.Scan(&r.id, &r.ad.FeedID, &r.ad.FetchedAt, &r.ad.Published, &r.ad.Title, &r.ad.Lang); err != nil {
-			return page, err
-		}
-		if q.Needle != "" && !strings.Contains(Fold(r.ad.Title), q.Needle) {
-			continue
-		}
-		page.Total++
-		if (q.Before != nil && r.id >= *q.Before) || len(picked) >= q.Limit {
-			continue
-		}
-		picked = append(picked, r)
-	}
-	if err := rows.Close(); err != nil {
-		return page, err
-	}
-	if err := rows.Err(); err != nil {
-		return page, err
-	}
-	if len(picked) > 0 {
+	if len(ids) > 0 {
 		// Compiled once for the page: the driver has no statement cache.
-		readBody, err := t.tx.PrepareContext(ctx, bodySQL)
+		readRow, err := t.tx.PrepareContext(ctx, listRowSQL)
 		if err != nil {
 			return page, err
 		}
-		defer readBody.Close()
-		for _, r := range picked {
+		defer readRow.Close()
+		for _, id := range ids {
+			var row ArticleData
 			var m []byte
-			if err := readBody.QueryRowContext(ctx, r.id).Scan(&m); err != nil {
+			if err := readRow.QueryRowContext(ctx, id).Scan(&row.FeedID, &row.FetchedAt, &row.Published, &row.Title, &row.Lang, &m); err != nil {
 				return page, err
 			}
 			ad, _, err := decodeMember(m)
 			if err != nil {
-				slog.Warn("article member unreadable; listed from its row", "article", r.id, "feed", r.ad.FeedID, "error", err)
-				ad = r.ad
+				slog.Warn("article member unreadable; listed from its row", "article", id, "feed", row.FeedID, "error", err)
+				ad = row
 			}
-			page.Articles = append(page.Articles, ListedArticle{ID: r.id, ArticleData: ad})
+			page.Articles = append(page.Articles, ListedArticle{ID: id, ArticleData: ad})
 		}
 	}
-	if n := len(picked); n > 0 && n == q.Limit && picked[n-1].id > 0 {
-		last := picked[n-1].id
+	if n := len(ids); n > 0 && n == q.Limit && ids[n-1] > 0 {
+		last := ids[n-1]
 		page.NextCursor = &last
 	}
 	return page, nil
 }
 
-func nullInt(p *int64) any {
-	if p == nil {
-		return nil
+// listIndexed is ListArticles without a needle: Total by one count, the page
+// ids by one LIMITed read (none when Limit ≤ 0), both on indexes alone.
+func (t *Tx) listIndexed(ctx context.Context, q ArticleQuery) (ids []int64, total int, err error) {
+	countSQL, args := listStatement(q, listCount)
+	if err := t.tx.QueryRowContext(ctx, countSQL, args...).Scan(&total); err != nil {
+		return nil, 0, err
 	}
-	return *p
+	if q.Limit <= 0 {
+		return nil, total, nil
+	}
+	idsSQL, args := listStatement(q, listIDs)
+	ids, err = queryAll(ctx, t.tx, func(rows *sql.Rows, id *int64) error { return rows.Scan(id) }, idsSQL, args...)
+	return ids, total, err
+}
+
+// listNeedle is ListArticles with a needle: one scan of the window's ids and
+// titles, newest first, counting every folded-title match and picking the
+// page's ids from them.
+func (t *Tx) listNeedle(ctx context.Context, q ArticleQuery) (ids []int64, total int, err error) {
+	scanSQL, args := listStatement(q, listScan)
+	rows, err := t.tx.QueryContext(ctx, scanSQL, args...)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id int64
+		var title string
+		if err := rows.Scan(&id, &title); err != nil {
+			return nil, 0, err
+		}
+		if !strings.Contains(Fold(title), q.Needle) {
+			continue
+		}
+		total++
+		if (q.Before == nil || id < *q.Before) && len(ids) < q.Limit {
+			ids = append(ids, id)
+		}
+	}
+	if err := rows.Close(); err != nil {
+		return nil, 0, err
+	}
+	return ids, total, rows.Err()
 }
 
 // Located is Body's answer for an id (spec §3.5).

@@ -644,3 +644,22 @@ func TestRepairKeepsItsListWhenTheRecheckFails(t *testing.T) {
 		t.Error("the repair or its sweep did not commit")
 	}
 }
+
+// The check's two id-set statements read articles through the index that
+// covers id, never the table (D76: a table scan reads every body page).
+func TestPlanCheckIDSets(t *testing.T) {
+	s := planStore(t)
+	for name, q := range map[string]string{"orphan FTS": orphanFTSSQL, "missing FTS": missingFTSSQL} {
+		lines := planLines(t, s, q)
+		var covered bool
+		for _, l := range lines {
+			if l == "SCAN articles" || strings.HasPrefix(l, "SCAN articles ") && !strings.Contains(l, "USING COVERING INDEX articles_feed") {
+				t.Errorf("%s: scans the table: %q", name, l)
+			}
+			covered = covered || strings.Contains(l, "COVERING INDEX articles_feed")
+		}
+		if !covered {
+			t.Errorf("%s: no COVERING INDEX articles_feed line in:\n  %s", name, strings.Join(lines, "\n  "))
+		}
+	}
+}

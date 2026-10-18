@@ -535,7 +535,7 @@ func applyFetched(ctx context.Context, db *DB, fetched []fetchedFeed, stat statF
 	for i := range fetched {
 		f := &fetched[i]
 		snap := f.feed
-		live, err := db.FeedByID(ctx, snap.id)
+		live, err := db.feedForWrite(ctx, snap.id)
 		if errors.Is(err, fs.ErrNotExist) {
 			slog.Warn("feed removed during the fan-out; discarding its fetch",
 				"feed_id", snap.id, "url", snap.URL)

@@ -165,8 +165,18 @@ func (t *Tx) EvictSeenCap(ctx context.Context, feedID int) error {
 }
 
 // capSeen deletes the feed's rows beyond its newest SeenFeedCap by day, ties
-// by hash ascending: the flood cap both evictions run.
+// by hash ascending: the flood cap both evictions run. Almost no feed is over
+// the cap, so a count (an index-only walk of the feed's rows) comes first and
+// the sorting delete runs only past it; a feed at exactly the cap keeps every
+// row.
 func (t *Tx) capSeen(ctx context.Context, feedID int) error {
+	var n int
+	if err := t.tx.QueryRowContext(ctx, `SELECT count(*) FROM seen WHERE feed_id = ?`, feedID).Scan(&n); err != nil {
+		return err
+	}
+	if n <= SeenFeedCap {
+		return nil
+	}
 	_, err := t.tx.ExecContext(ctx, `DELETE FROM seen WHERE feed_id = ? AND hash IN
   (SELECT hash FROM seen WHERE feed_id = ? ORDER BY day DESC, hash ASC LIMIT -1 OFFSET ?)`, feedID, feedID, SeenFeedCap)
 	return err

@@ -827,3 +827,39 @@ func TestFetchCycleEndInTheSameSecondMovesGen(t *testing.T) {
 		t.Fatalf("gen %d → %d, want it to move (D43)", before.Gen(), after.Gen())
 	}
 }
+
+// D76: the fetch session's guard read skips the saved-count join, so a feed
+// with saved articles commits as before: the fetch state lands, the counters
+// move by the batch, and the feed's Saved count is untouched.
+func TestCommitFeedOfAFeedWithSavedArticles(t *testing.T) {
+	db, _ := setupTestDB(t)
+	now := time.Now().UTC().Unix()
+	stamp := now + 3600
+	f := &Feed{Title: "Saved", URL: "http://x/saved"}
+	seedFeed(t, db, f)
+	putArticlesAt(t, now-100, &Item{Feed: f, Title: "keep", Content: "c"}, &Item{Feed: f, Title: "keep2", Content: "c"})
+	if err := withDB(true, func(ctx context.Context, db *DB) error {
+		page, err := db.Tx().ListArticles(ctx, engine.ArticleQuery{Limit: 10})
+		if err != nil {
+			return err
+		}
+		for _, a := range page.Articles {
+			if _, _, err := db.Tx().SetSaved(ctx, a.ID, true); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	snap, rec := snapFeed(f)
+	snap.ETag, snap.LastOK, snap.LastNew = "e9", now, now
+	snap.newItems = []*Item{{Feed: snap, Title: "fresh", Content: "n"}}
+	commitIn(t, newCycle(stamp), rec)
+
+	got := reopenDB(t)
+	if g := got.Feeds()[f.id]; g.ETag != "e9" || g.LastOK != now || g.Total != 3 || g.Saved != 2 {
+		t.Fatalf("feed = etag %q last_ok %d total %d saved %d; want e9, %d, 3, 2", g.ETag, g.LastOK, g.Total, g.Saved, now)
+	}
+}

@@ -190,8 +190,8 @@ func (t *Tx) assetRecounts(ctx context.Context) ([]assetRecount, error) {
 
 // The check's remaining statements: each reports drift by rows or by a count.
 const (
-	orphanFTSSQL  = `SELECT rowid FROM articles_fts EXCEPT SELECT id FROM articles ORDER BY 1`
-	missingFTSSQL = `SELECT id FROM articles EXCEPT SELECT rowid FROM articles_fts ORDER BY 1`
+	orphanFTSSQL  = `SELECT rowid FROM articles_fts EXCEPT SELECT id FROM articles INDEXED BY articles_feed ORDER BY 1`
+	missingFTSSQL = `SELECT id FROM articles INDEXED BY articles_feed EXCEPT SELECT rowid FROM articles_fts ORDER BY 1`
 	ghostHitsSQL  = `SELECT rule, count(*) FROM watch_hits
 WHERE rule NOT IN (SELECT name FROM watch_rules) GROUP BY rule ORDER BY rule`
 	orphanHitsSQL = `SELECT count(*) FROM watch_hits WHERE article_id NOT IN (SELECT id FROM articles)`

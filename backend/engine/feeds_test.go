@@ -324,3 +324,61 @@ func TestFeedsCarryTheSavedCount(t *testing.T) {
 		return nil
 	})
 }
+
+// D76: the write path's feed read skips the saved-count join.
+func TestPlanFeedRowSQL(t *testing.T) {
+	s := planStore(t)
+	runPlanRows(t, s, []planRow{
+		{"FeedRow() no saved join", feedRowSQL, []any{1}, wantPlan(`SEARCH f USING INTEGER PRIMARY KEY \(rowid=\?\)`)},
+	})
+}
+
+// FeedRow is Feed with the ★ Saved count left at 0: every other column is
+// equal, and UpdateFeed (which diffs through FeedRow) still writes only the
+// named, changed columns of a feed that has saved articles.
+func TestFeedRowOmitsTheSavedCount(t *testing.T) {
+	s := openT(t, Options{})
+	feed := addFeed(t, s, "https://a.example/f")
+	r := phase(t, s, 1000, feed, "one", "two", "three")
+	mustWrite(t, s, func(tx *Tx) error {
+		for _, id := range r.IDs[:2] {
+			if _, _, err := tx.SetSaved(ctx, id, true); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	var full, row FeedRow
+	mustRead(t, s, func(tx *Tx) (err error) {
+		if full, err = tx.Feed(ctx, feed); err != nil {
+			return err
+		}
+		row, err = tx.FeedRow(ctx, feed)
+		return err
+	})
+	if full.Saved != 2 {
+		t.Fatalf("Feed Saved = %d, want 2", full.Saved)
+	}
+	if row.Saved != 0 {
+		t.Fatalf("FeedRow Saved = %d, want 0", row.Saved)
+	}
+	row.Saved = full.Saved
+	if !reflect.DeepEqual(full, row) {
+		t.Fatalf("FeedRow differs from Feed beyond Saved:\n%+v\n%+v", row, full)
+	}
+	mustRead(t, s, func(tx *Tx) error {
+		if _, err := tx.FeedRow(ctx, feed+99); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("FeedRow of an unknown id: %v, want ErrNotExist", err)
+		}
+		return nil
+	})
+	title := "renamed"
+	mustWrite(t, s, func(tx *Tx) error { return tx.UpdateFeed(ctx, feed, FeedPatch{Title: &title}) })
+	mustRead(t, s, func(tx *Tx) error {
+		got, err := tx.Feed(ctx, feed)
+		if err != nil || got.Title != title || got.Saved != 2 {
+			t.Errorf("after UpdateFeed: %+v, %v; want title %q and Saved 2", got, err, title)
+		}
+		return nil
+	})
+}

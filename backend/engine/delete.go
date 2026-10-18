@@ -15,26 +15,33 @@ import (
 // short.
 const ExpireBudget = 5000
 
-// The expiry statements (spec §3.5), constants so plan_test.go checks the
-// production text. Both use articles_feed.
+// The expiry and deletion statements (spec §3.5), constants so plan_test.go
+// checks the production text. The probe reads articles_feed_fetched (covering,
+// D76); the article deletes use articles_feed; the three set statements take
+// the deleted ids as one JSON array (D76).
 const (
-	expireProbeSQL = `SELECT id FROM articles WHERE feed_id = ? AND fetched_at >= ? ORDER BY id LIMIT 1`
+	expireProbeSQL = `SELECT id FROM articles INDEXED BY articles_feed_fetched WHERE feed_id = ? AND fetched_at >= ? ORDER BY id LIMIT 1`
 	expireBelowSQL = `DELETE FROM articles WHERE id IN
   (SELECT id FROM articles WHERE feed_id = ? AND id < ? AND saved IS NULL ORDER BY id LIMIT ?)
   RETURNING id, feed_id, isize, read`
 	expireAllSQL = `DELETE FROM articles WHERE id IN
   (SELECT id FROM articles WHERE feed_id = ? AND saved IS NULL ORDER BY id LIMIT ?)
   RETURNING id, feed_id, isize, read`
-	deleteHitsSQL   = `DELETE FROM watch_hits WHERE article_id = ? RETURNING rule, read`
-	deleteAssetsSQL = `DELETE FROM article_assets WHERE article_id = ? RETURNING key`
+	deleteFeedArticlesSQL = `DELETE FROM articles INDEXED BY articles_feed WHERE feed_id = ?
+  RETURNING id, feed_id, isize, read, saved IS NOT NULL`
+	deleteFTSSQL    = `DELETE FROM articles_fts WHERE rowid IN (SELECT value FROM json_each(?))`
+	deleteHitsSQL   = `DELETE FROM watch_hits WHERE article_id IN (SELECT value FROM json_each(?)) RETURNING rule, read`
+	deleteAssetsSQL = `DELETE FROM article_assets WHERE article_id IN (SELECT value FROM json_each(?)) RETURNING key`
 )
 
-// deletedRow is one article row a DELETE … RETURNING removed.
+// deletedRow is one article row a DELETE … RETURNING removed. saved is
+// returned by DeleteFeed's delete only (expiry never deletes a saved row).
 type deletedRow struct {
 	id    int64
 	feed  int
 	isize int64
 	read  bool
+	saved bool
 }
 
 // deleteReturning runs a DELETE … RETURNING id, feed_id, isize, read and
@@ -50,8 +57,8 @@ func (t *Tx) deleteReturning(ctx context.Context, q string, args ...any) ([]dele
 // ones (spec §3.4(b): the exemption is the DELETE's own WHERE, so a save
 // committed after the fetch snapshot is honoured). It probes the feed's
 // lowest young id and deletes only below it: fetched_at is non-decreasing in
-// id, and if it ever is not, expiry is merely delayed. Every deleted row goes
-// through dropArticle; gen is bumped iff a row was deleted.
+// id, and if it ever is not, expiry is merely delayed. Each feed's deleted
+// rows go through one dropArticles; gen is bumped iff a row was deleted.
 func (t *Tx) Expire(ctx context.Context, now int64, budget int) (deleted int, err error) {
 	if err := t.mustWrite(); err != nil {
 		return 0, err
@@ -78,10 +85,8 @@ func (t *Tx) Expire(ctx context.Context, now int64, budget int) (deleted int, er
 		if err != nil {
 			return 0, err
 		}
-		for _, r := range drs {
-			if err := t.dropArticle(ctx, r, d); err != nil {
-				return 0, err
-			}
+		if err := t.dropArticles(ctx, drs, d); err != nil {
+			return 0, err
 		}
 		deleted += len(drs)
 	}
@@ -114,9 +119,10 @@ func (t *Tx) expiringFeeds(ctx context.Context) ([]expiringFeed, error) {
 type FeedDeleted struct{ Articles, Saved int }
 
 // DeleteFeed deletes a feed in one transaction (spec §3.5): every article,
-// saved ones included, through dropArticle; its seen rows; then the feed row.
-// Asset keys its articles referenced are released, whoever owns them. gen is
-// bumped. An unknown id wraps fs.ErrNotExist.
+// saved ones included, through one dropArticles; its seen rows; then the feed
+// row. The article and saved counts come from the DELETE's RETURNING, with no
+// count pass (D76). Asset keys its articles referenced are released, whoever
+// owns them. gen is bumped. An unknown id wraps fs.ErrNotExist.
 func (t *Tx) DeleteFeed(ctx context.Context, id int) (FeedDeleted, error) {
 	var res FeedDeleted
 	if err := t.mustWrite(); err != nil {
@@ -127,20 +133,21 @@ func (t *Tx) DeleteFeed(ctx context.Context, id int) (FeedDeleted, error) {
 	} else if !ok {
 		return res, fmt.Errorf("feed %d: %w", id, fs.ErrNotExist)
 	}
-	if err := t.tx.QueryRowContext(ctx,
-		`SELECT count(*), count(*) FILTER (WHERE saved IS NOT NULL) FROM articles WHERE feed_id = ?`, id).
-		Scan(&res.Articles, &res.Saved); err != nil {
-		return res, err
-	}
-	drs, err := t.deleteReturning(ctx, `DELETE FROM articles WHERE feed_id = ? RETURNING id, feed_id, isize, read`, id)
+	drs, err := queryAll(ctx, t.tx, func(rows *sql.Rows, r *deletedRow) error {
+		return rows.Scan(&r.id, &r.feed, &r.isize, &r.read, &r.saved)
+	}, deleteFeedArticlesSQL, id)
 	if err != nil {
 		return res, err
 	}
-	d := newDeltas()
+	res.Articles = len(drs)
 	for _, r := range drs {
-		if err := t.dropArticle(ctx, r, d); err != nil {
-			return res, err
+		if r.saved {
+			res.Saved++
 		}
+	}
+	d := newDeltas()
+	if err := t.dropArticles(ctx, drs, d); err != nil {
+		return res, err
 	}
 	if err := d.apply(ctx, t.tx); err != nil {
 		return res, err
@@ -166,17 +173,32 @@ func (t *Tx) feedExists(ctx context.Context, id int) (bool, error) {
 	return err == nil, err
 }
 
-// dropArticle finishes one deleted article row (shared by Expire and
-// DeleteFeed): its FTS entry and hits go, with the counter deltas taken from
-// RETURNING; its article_assets rows go and each key they held is released;
-// cb drops by the row's isize. No body is read or decoded under the write
-// lock (D74, the storage-collapse spec §2.2): everything a delete needs is in
-// the row and in article_assets.
-func (t *Tx) dropArticle(ctx context.Context, r deletedRow, d *deltas) error {
-	if _, err := t.tx.ExecContext(ctx, `DELETE FROM articles_fts WHERE rowid = ?`, r.id); err != nil {
+// dropArticles finishes the article rows one DELETE … RETURNING removed
+// (Expire, once per feed batch, and DeleteFeed) in three set statements over
+// their ids (D76): their FTS entries and hits go, with the counter deltas
+// taken from RETURNING; their article_assets rows go and each returned key is
+// released, once per article that held it; cb drops by each row's isize. No
+// body is read or decoded under the write lock (D74, the storage-collapse
+// spec §2.2): everything a delete needs is in the rows and in article_assets.
+func (t *Tx) dropArticles(ctx context.Context, rows []deletedRow, d *deltas) error {
+	if len(rows) == 0 {
+		return nil
+	}
+	ids := make([]int64, len(rows))
+	for i, r := range rows {
+		ids[i] = r.id
+		fd := d.feed(r.feed)
+		fd.total--
+		if !r.read {
+			fd.unread--
+		}
+		fd.cb -= r.isize
+	}
+	list := jsonInts(ids)
+	if _, err := t.tx.ExecContext(ctx, deleteFTSSQL, list); err != nil {
 		return err
 	}
-	hits, err := t.tx.QueryContext(ctx, deleteHitsSQL, r.id)
+	hits, err := t.tx.QueryContext(ctx, deleteHitsSQL, list)
 	if err != nil {
 		return err
 	}
@@ -201,13 +223,7 @@ func (t *Tx) dropArticle(ctx context.Context, r deletedRow, d *deltas) error {
 	if err := hits.Err(); err != nil {
 		return err
 	}
-	fd := d.feed(r.feed)
-	fd.total--
-	if !r.read {
-		fd.unread--
-	}
-	fd.cb -= r.isize
-	keys, err := queryAll(ctx, t.tx, func(rows *sql.Rows, k *string) error { return rows.Scan(k) }, deleteAssetsSQL, r.id)
+	keys, err := queryAll(ctx, t.tx, func(rows *sql.Rows, k *string) error { return rows.Scan(k) }, deleteAssetsSQL, list)
 	if err != nil {
 		return err
 	}

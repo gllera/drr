@@ -2,11 +2,13 @@ package perfdb
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
+	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -159,6 +161,118 @@ func TestBuildSmallStore(t *testing.T) {
 	}
 	if n, err := MatchCount(ctx, dir, `"con"*`); err != nil || n < int64(small.Articles/10) {
 		t.Errorf(`"con"* matches %d (%v), want about 19 %% of %d`, n, err, small.Articles)
+	}
+}
+
+// The size draw follows production's length(body) over 1M ids: its median,
+// p95 and share over 4,000 B, a mean of about 2.9 KB and a maximum of a few
+// hundred KB, never past production's 279,047 B.
+func TestBodyTargetsFollowProduction(t *testing.T) {
+	const n = 1_000_000
+	sizes := make([]int, n)
+	total := 0
+	for id := range int64(n) {
+		sizes[id] = bodyTarget(id, small.Seed)
+		total += sizes[id]
+	}
+	slices.Sort(sizes)
+	over := n - sort.SearchInts(sizes, 4001)
+	mean, share := float64(total)/n, float64(over)/n
+	median, p95, top := sizes[n/2], sizes[n*95/100], sizes[n-1]
+	t.Logf("targets: median %d B, p95 %d B, %.2f %% over 4,000 B, mean %.0f B, max %d B", median, p95, 100*share, mean, top)
+	if median < 2240 || median > 2330 || p95 < 7070 || p95 > 7370 || share < 0.225 || share > 0.245 ||
+		mean < 2800 || mean > 3050 || top < 200_000 || top > 279_047 || sizes[0] < 112 {
+		t.Errorf("the draw strays from production (median 2,282 B, p95 7,217 B, 23.5 %% over 4,000 B, mean 2,915 B, max 279,047 B)")
+	}
+}
+
+// The same spec builds the same bodies whatever the pool size: the model is
+// calibrated deterministically and each body is a function of (spec, id): the
+// calibration samples ids k*n/16, n being the spec's bulk count.
+func TestBodiesAreDeterministic(t *testing.T) {
+	spec := Spec{Articles: 800, Feeds: 30, Dist: CaughtUp, Seed: 7}
+	sum := func(procs int) string {
+		defer runtime.GOMAXPROCS(runtime.GOMAXPROCS(procs))
+		dir := t.TempDir()
+		if err := Build(ctx, dir, spec); err != nil {
+			t.Fatal(err)
+		}
+		db, err := sql.Open("sqlite", "file:"+filepath.Join(dir, engine.FileName)+"?mode=ro")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+		var h string
+		if err := db.QueryRowContext(ctx, `SELECT count(*) || ':' || sum(length(body)) || ':' || group_concat(hex(substr(body, -8)), '') FROM (SELECT body FROM articles ORDER BY id)`).Scan(&h); err != nil {
+			t.Fatal(err)
+		}
+		return h
+	}
+	if a, b := sum(1), sum(max(4, runtime.GOMAXPROCS(0))); a != b {
+		t.Errorf("two builds of one spec differ: %.80s… vs %.80s…", a, b)
+	}
+}
+
+// storedBodySizes is every live article's length(body), the stored gzip
+// member, in ascending order.
+func storedBodySizes(t *testing.T, dir string) []int64 {
+	t.Helper()
+	db, err := sql.Open("sqlite", "file:"+filepath.Join(dir, engine.FileName)+"?mode=ro")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	rows, err := db.QueryContext(ctx, `SELECT length(body) FROM articles ORDER BY 1`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var out []int64
+	for rows.Next() {
+		var n int64
+		if err := rows.Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, n)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+// The perf bodies have the production store's row density (D76): over a
+// 20,000-article build, the stored length(body) has production's median
+// (2,282 B), p95 (7,217 B) and share over 4,000 B (23.5 %), each within its
+// band. The tiny `<p>x</p>` body generator 3 gave 96.5 % of the rows fails
+// all three.
+func TestPerfBodiesMatchProductionShape(t *testing.T) {
+	spec := Spec{Articles: 20_000, Feeds: 600, Dist: CaughtUp, Seed: 2026}
+	dir := t.TempDir()
+	if err := Build(ctx, dir, spec); err != nil {
+		t.Fatal(err)
+	}
+	sizes := storedBodySizes(t, dir)
+	if len(sizes) != spec.Articles {
+		t.Fatalf("%d bodies, want %d", len(sizes), spec.Articles)
+	}
+	over := 0
+	for _, n := range sizes {
+		if n > 4000 {
+			over++
+		}
+	}
+	median, p95 := sizes[len(sizes)/2], sizes[len(sizes)*95/100]
+	share := float64(over) / float64(len(sizes))
+	t.Logf("length(body): median %d B, p95 %d B, %.1f %% over 4,000 B, max %d B", median, p95, 100*share, sizes[len(sizes)-1])
+	if median < 2000 || median > 2600 {
+		t.Errorf("median %d B, want 2,000–2,600", median)
+	}
+	if p95 < 6000 || p95 > 8500 {
+		t.Errorf("p95 %d B, want 6,000–8,500", p95)
+	}
+	if share < 0.18 || share > 0.28 {
+		t.Errorf("%.1f %% over 4,000 B, want 18–28 %%", 100*share)
 	}
 }
 

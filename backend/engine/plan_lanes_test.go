@@ -44,7 +44,7 @@ func lanePlanRows() []planRow {
 			above:  wantPlan(hits("watch_rule", ">"), rowidEq),
 			belowU: wantPlan(hits("watch_unread", "<"), rowidEq),
 			aboveU: wantPlan(hits("watch_unread", ">"), rowidEq),
-			newer:  wantPlan(hits("watch_unread", ">"), rowidEq),
+			newer:  wantPlan(hits("watch_unread", ">")), // no join: the index alone answers it
 		},
 	}
 	var rows []planRow

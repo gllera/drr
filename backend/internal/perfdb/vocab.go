@@ -223,26 +223,55 @@ func (v *vocab) Title(id int64, seed uint64, sparse bool) string {
 	return strings.Join(words, " ")
 }
 
-// Body is article id's content: a tiny `<p>x</p>`, or — for the realistic
-// rows expiry reads — about 1.8 KB compressed of Zipf prose with 0–3
-// references into the shared asset keys.
-func (v *vocab) Body(id int64, seed uint64, realistic bool, keys int) string {
-	if !realistic {
-		return "<p>x</p>"
-	}
+// bodyQuantiles is the production store's body sizes, length(body) (the
+// stored gzip member), at fixed quantiles: 110,530 rows measured 2026-10-18,
+// mean 2,915 B, 23.5 % over 4,000 B. As with the gated tokens, only the
+// sizes come from the real store; the prose is synthetic.
+var bodyQuantiles = []struct{ q, size float64 }{
+	{0, 112}, {0.001, 170}, {0.01, 211}, {0.05, 278}, {0.1, 355}, {0.15, 490}, {0.2, 751},
+	{0.25, 1179}, {0.3, 1408}, {0.4, 1791}, {0.5, 2282}, {0.6, 2865}, {0.7, 3488}, {0.8, 4338},
+	{0.85, 4936}, {0.9, 5741}, {0.95, 7217}, {0.975, 9128}, {0.99, 12709}, {0.995, 16010},
+	{0.999, 34409}, {0.9999, 96853}, {1, 279047},
+}
+
+// bodyTarget is article id's compressed body size in bytes: an inverse-CDF
+// draw from bodyQuantiles, log-linear between knots, so a store's
+// length(body) follows production's (a mean of about 2.9 KB; a maximum near
+// 279 KB at 1M rows).
+func bodyTarget(id int64, seed uint64) int {
+	u := unitDraw(seed, id, 25)
+	k := sort.Search(len(bodyQuantiles), func(i int) bool { return bodyQuantiles[i].q > u }) // 1 ≤ k < len: u is in [0, 1)
+	lo, hi := bodyQuantiles[k-1], bodyQuantiles[k]
+	return int(math.Round(lo.size * math.Pow(hi.size/lo.size, (u-lo.q)/(hi.q-lo.q))))
+}
+
+// paraWords is a Body paragraph's length in words.
+const paraWords = 45
+
+// Body is article id's content: words Zipf words of prose (at least one) in
+// paragraphs of paraWords, then, on the asset-referencing rows (refs), 0–3
+// references into the shared asset keys. The builder sizes words so the
+// stored member lands on bodyTarget.
+func (v *vocab) Body(id int64, seed uint64, words int, refs bool, keys int) string {
+	words = max(words, 1)
 	var b strings.Builder
-	for para := range 10 {
-		b.WriteString("<p>")
-		for i := range 45 {
-			if i > 0 {
-				b.WriteByte(' ')
-			}
-			b.WriteString(v.pick(unitDraw(seed, id, 1000+uint64(para*100+i)))) //nolint:gosec // G115: small
+	b.Grow(words*9 + 128)
+	b.WriteString("<p>")
+	for i := range words {
+		switch {
+		case i == 0:
+		case i%paraWords == 0:
+			b.WriteString("</p><p>")
+		default:
+			b.WriteByte(' ')
 		}
-		b.WriteString("</p>")
+		b.WriteString(v.pick(unitDraw(seed, id, 1000+uint64(i)))) //nolint:gosec // G115: i ≥ 0
 	}
-	for r := range draw(seed, id, 14) % 4 {
-		fmt.Fprintf(&b, `<img src="%s">`, AssetKey(int(draw(seed, id, 15+r)%uint64(keys)))) //nolint:gosec // G115: keys > 0
+	b.WriteString("</p>")
+	if refs {
+		for r := range draw(seed, id, 14) % 4 {
+			fmt.Fprintf(&b, `<img src="%s">`, AssetKey(int(draw(seed, id, 15+r)%uint64(keys)))) //nolint:gosec // G115: keys > 0
+		}
 	}
 	return b.String()
 }

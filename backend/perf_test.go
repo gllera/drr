@@ -533,8 +533,9 @@ func perfReads(c *perfClient, dist string, sh perfdb.Shapes, enforce bool) ([]pe
 	if err := add("list", "saved", 100, 200, getReq("/api/list?lane=saved&i={i}"), perfListBudget); err != nil {
 		return rows, err
 	}
-	// Articles: the largest feed's oldest live rows (the perf store's
-	// production-size members, D62) and random live ids.
+	// Articles: the largest feed's oldest live rows (every row is
+	// production-sized; what sets these apart is their asset references) and
+	// random live ids.
 	var oldest listAtWire
 	if err := c.getJSON(fmt.Sprintf("/api/list?lane=f:%d&at=oldest&limit=100&i={i}", sh.LargestFeed), &oldest); err != nil {
 		return rows, err

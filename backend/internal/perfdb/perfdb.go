@@ -23,6 +23,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"sync"
 
 	"modernc.org/sqlite"
@@ -65,8 +66,10 @@ func Production(d Dist) Spec { return Spec{Articles: 1_000_000, Feeds: 600, Dist
 
 // GeneratorVersion is bumped whenever the builder's output changes: it is
 // part of the cache key. 3: rule markers keep their lower case at a title's
-// start, the dense rate is 30.5 %, the whole-word alpha is √13−3.
-const GeneratorVersion = 3
+// start, the dense rate is 30.5 %, the whole-word alpha is √13−3. 4: every
+// body is Zipf prose sized so its member follows production's length(body)
+// (bodyQuantiles), not a tiny `<p>x</p>` (D76).
+const GeneratorVersion = 4
 
 // Times: fetched_at = base + 31·id, about a year of archive.
 const (
@@ -178,9 +181,9 @@ func buildCaughtUp(ctx context.Context, dir string, spec Spec) error {
 	}); err != nil {
 		return err
 	}
-	// The realistic bodies are feed 0's oldest l.realistic rows; their keys
-	// point at l.assetKeys shared 256-byte files, written as the fan-out's
-	// upload would.
+	// The asset-referencing ("realistic") rows are feed 0's oldest
+	// l.realistic rows: their bodies also carry 0–3 keys of l.assetKeys
+	// shared 256-byte files, written as the fan-out's upload would.
 	sizes := map[string]int64{}
 	for k := range l.assetKeys {
 		key := AssetKey(k)
@@ -213,10 +216,10 @@ func buildCaughtUp(ctx context.Context, dir string, spec Spec) error {
 			unreadOld = id
 		}
 	}
-	art := func(id int64, stamp int64, inPrefix bool) engine.ArticleData {
+	article := func(id int64, stamp int64, inPrefix bool, words int, refs bool) engine.ArticleData {
 		ad := engine.ArticleData{FeedID: spec.feedOf(z, id), FetchedAt: stamp,
 			Title:   v.Title(id, spec.Seed, inPrefix),
-			Content: v.Body(id, spec.Seed, realistic[id], l.assetKeys), Lang: "es"}
+			Content: v.Body(id, spec.Seed, words, refs, l.assetKeys), Lang: "es"}
 		if draw(spec.Seed, id, 22)%2 == 0 {
 			ad.Lang = "en"
 		}
@@ -225,16 +228,25 @@ func buildCaughtUp(ctx context.Context, dir string, spec Spec) error {
 		}
 		return ad
 	}
+	// Every body's word count comes from the model, calibrated on prose
+	// alone, so its member lands on the id's bodyTarget.
+	model, err := calibrateBodies(l.bulk, func(id int64, words int) engine.ArticleData {
+		return article(id, fetchedAt(id), true, words, false)
+	})
+	if err != nil {
+		return err
+	}
+	art := func(id int64, stamp int64, inPrefix bool, gz *gzip.Writer) (*engine.Prepared, error) {
+		return engine.Prepare(article(id, stamp, inPrefix, model.wordsFor(bodyTarget(id, spec.Seed)), realistic[id]), gz)
+	}
 	// 2. the bulk, through the importer's layer, in 5,000-row transactions.
 	const chunk = 5000
 	for lo := int64(0); lo < int64(l.bulk); lo += chunk {
 		hi := min(lo+chunk, int64(l.bulk))
-		ads := make([]engine.ArticleData, hi-lo)
-		for i := range ads {
+		preps, err := prepareAll(int(hi-lo), func(i int, gz *gzip.Writer) (*engine.Prepared, error) {
 			id := lo + int64(i)
-			ads[i] = art(id, fetchedAt(id), true)
-		}
-		preps, err := prepareAll(ads)
+			return art(id, fetchedAt(id), true, gz)
+		})
 		if err != nil {
 			return err
 		}
@@ -254,11 +266,9 @@ func buildCaughtUp(ctx context.Context, dir string, spec Spec) error {
 	for lo := int64(l.bulk); lo < int64(l.bulk+l.tail); lo += 100 {
 		hi := min(lo+100, int64(l.bulk+l.tail))
 		stamp := fetchedAt(lo)
-		ads := make([]engine.ArticleData, hi-lo)
-		for i := range ads {
-			ads[i] = art(lo+int64(i), stamp, false)
-		}
-		preps, err := prepareAll(ads)
+		preps, err := prepareAll(int(hi-lo), func(i int, gz *gzip.Writer) (*engine.Prepared, error) {
+			return art(lo+int64(i), stamp, false, gz)
+		})
 		if err != nil {
 			return err
 		}
@@ -334,22 +344,71 @@ func buildCaughtUp(ctx context.Context, dir string, spec Spec) error {
 	})
 }
 
-// prepareAll runs engine.Prepare over ads in a pool, one gzip writer each.
-func prepareAll(ads []engine.ArticleData) ([]*engine.Prepared, error) {
-	out := make([]*engine.Prepared, len(ads))
-	errs := make([]error, len(ads))
+// prepareAll runs job (generating article i's body, then engine.Prepare) for
+// i in [0, n) in a pool, one gzip writer each.
+func prepareAll(n int, job func(i int, gz *gzip.Writer) (*engine.Prepared, error)) ([]*engine.Prepared, error) {
+	out := make([]*engine.Prepared, n)
+	errs := make([]error, n)
 	var wg sync.WaitGroup
 	workers := runtime.GOMAXPROCS(0)
 	for w := range workers {
 		wg.Go(func() {
 			gz := gzip.NewWriter(nil)
-			for i := w; i < len(ads); i += workers {
-				out[i], errs[i] = engine.Prepare(ads[i], gz)
+			for i := w; i < n; i += workers {
+				out[i], errs[i] = job(i, gz)
 			}
 		})
 	}
 	wg.Wait()
 	return out, errors.Join(errs...)
+}
+
+// calibrationWords is the word-count grid calibrateBodies measures: past
+// its end the model extrapolates its last segment (by then about 3 bytes of
+// member per word).
+var calibrationWords = []int{1, 10, 30, 60, 100, 150, 200, 300, 450, 700, 1000, 1500, 2000, 3000, 5000, 10000, 30000}
+
+// calibrationSample is how many articles calibrateBodies averages per grid
+// point.
+const calibrationSample = 16
+
+// bodyModel maps a member size to a Body word count: the mean member size of
+// sample articles at each calibrationWords count.
+type bodyModel struct{ words, size []float64 }
+
+// calibrateBodies measures the model once per build, through engine.Prepare,
+// over calibrationSample articles spread across the bulk's n ids (mk builds
+// one with a given word count). It is deterministic, so the same spec still
+// builds the same store.
+func calibrateBodies(n int, mk func(id int64, words int) engine.ArticleData) (bodyModel, error) {
+	m := bodyModel{words: make([]float64, len(calibrationWords)), size: make([]float64, len(calibrationWords))}
+	gz := gzip.NewWriter(nil)
+	for i, w := range calibrationWords {
+		total := 0
+		for k := range calibrationSample {
+			p, err := engine.Prepare(mk(int64(k*n/calibrationSample), w), gz)
+			if err != nil {
+				return m, err
+			}
+			total += len(p.Member)
+		}
+		m.words[i], m.size[i] = float64(w), float64(total)/calibrationSample
+		if i > 0 && m.size[i] <= m.size[i-1] {
+			return m, fmt.Errorf("body calibration: %d words compress to %.0f B, no more than %d words' %.0f B",
+				w, m.size[i], calibrationWords[i-1], m.size[i-1])
+		}
+	}
+	return m, nil
+}
+
+// wordsFor is the word count whose member the model puts at size bytes:
+// linear between grid points, the last segment extended past the grid, and
+// one word below it.
+func (m bodyModel) wordsFor(size int) int {
+	t := float64(size)
+	k := min(max(sort.SearchFloat64s(m.size, t), 1), len(m.size)-1)
+	w := m.words[k-1] + (t-m.size[k-1])*(m.words[k]-m.words[k-1])/(m.size[k]-m.size[k-1])
+	return max(1, int(math.Round(w)))
 }
 
 // applyBacklog derives the backlog from a caught-up store in dir: batched
@@ -444,6 +503,10 @@ func Key(ctx context.Context, spec Spec) (string, error) {
 	for _, w := range append(v.words, "De", "LA", "Con", "des", denseMarker, sparseMarker) {
 		fmt.Fprintf(h, "%s\n", engine.Fold(w))
 	}
+	for _, q := range bodyQuantiles {
+		fmt.Fprintf(h, "quantile %g %g\n", q.q, q.size)
+	}
+	fmt.Fprintf(h, "calibration %v para %d\n", calibrationWords, paraWords)
 	fmt.Fprintf(h, "generator %d seed %d feeds %d\n", GeneratorVersion, spec.Seed, spec.Feeds)
 	fp := hex.EncodeToString(h.Sum(nil))[:12]
 	return fmt.Sprintf("s%d-g%d-%s-%s-%d", engine.SchemaVersion, GeneratorVersion, fp, spec.Dist, spec.Articles), nil
@@ -454,7 +517,7 @@ func Key(ctx context.Context, spec Spec) (string, error) {
 // complete one. A backlog entry is a Clone of the caught-up entry plus
 // applyBacklog. The caller holds root/.lock (make's flock), so no live build
 // owns a .tmp-* dir: each call first removes the ones a killed build left
-// (about 0.6 GB each at 1M rows).
+// (about 4 GB each at 1M rows).
 func Cached(ctx context.Context, root string, spec Spec) (string, error) {
 	stale, err := filepath.Glob(filepath.Join(root, ".tmp-*"))
 	if err != nil {

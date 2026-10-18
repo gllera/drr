@@ -27,7 +27,7 @@ type migration struct {
 
 // migrations is the ordered schema history: migrations[k-1].version == k. A
 // var so tests can append a version.
-var migrations = []migration{{1, false, migrateV1}, {2, false, migrateV2}}
+var migrations = []migration{{1, false, migrateV1}, {2, false, migrateV2}, {3, false, migrateV3}}
 
 func latestVersion() int { return migrations[len(migrations)-1].version }
 
@@ -113,6 +113,25 @@ ALTER TABLE articles ADD COLUMN body BLOB NOT NULL DEFAULT x'';
 CREATE TABLE article_assets(article_id INTEGER NOT NULL, key TEXT NOT NULL,
   PRIMARY KEY(article_id, key)) WITHOUT ROWID;
 `
+
+// schemaV3 is what version 3 adds (D76): two covering indexes, so a statement
+// that needs only (feed_id, fetched_at) or (id, feed_id) never reads an
+// articles row, whose body (D74) makes every row-read cost a page or more.
+// articles_feed_fetched serves the expiry probe; articles_id_feed serves the
+// statements that map article ids to feeds.
+const schemaV3 = `
+CREATE INDEX IF NOT EXISTS articles_feed_fetched ON articles(feed_id, fetched_at);
+CREATE INDEX IF NOT EXISTS articles_id_feed ON articles(id, feed_id);
+`
+
+// migrateV3 is D76: the two indexes of schemaV3, built in one transaction (a
+// scan of the table's rows, about a second at 110k articles). IF NOT EXISTS
+// lets a half-done manual rollback (version set back to 2, an index kept)
+// migrate forward; the version re-read in the transaction still gates the step.
+func migrateV3(ctx context.Context, tx *sql.Tx, _ string) error {
+	_, err := tx.ExecContext(ctx, schemaV3)
+	return err
+}
 
 // migrateProgressEvery is how many articles migrateV2 fills between two
 // progress lines. A var so a test can watch the lines on a small store.
