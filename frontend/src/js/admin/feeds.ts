@@ -5,8 +5,8 @@
 
 import { api, streamSSE } from "./api"
 import { banner } from "./banner"
-import { el, iconBtn, relTime, srcColorIndex } from "./dom"
-import { renderers, refresh, state } from "./store"
+import { el, icon, iconBtn, relTime, srcColorIndex } from "./dom"
+import { feedHooks, renderers, refresh, state } from "./store"
 import { renderPreviewInto } from "./preview"
 import {
    confirmDelete,
@@ -244,7 +244,7 @@ function feedRow(f: FeedListView): HTMLElement {
    }
    return el(
       "tr",
-      { "data-src": String(srcColorIndex(f.id)) },
+      { "data-src": String(srcColorIndex(f.id)), "data-id": String(f.id) },
       statusCell,
       titleCell,
       el("td", { class: "tagcell" }, f.tag ? el("span", { class: "chip" }, f.tag) : ""),
@@ -266,8 +266,28 @@ function feedRow(f: FeedListView): HTMLElement {
          iconBtn("fetch", "Fetch this feed", (e: Event) => fetchOneFeed(f, e.currentTarget as HTMLButtonElement)),
          iconBtn("preview", "Preview", () => openPreviewDialog(f)),
          iconBtn("edit", "Edit", () => openFeedModal(f)),
+         // The feed's list lane in the reader (`#!<id>`, a bare numeric token).
+         // Relative, so it resolves against the page like the reader's openAdmin.
+         el(
+            "a",
+            { class: "btn icon", title: "Open in reader", "aria-label": "Open in reader", href: "./#!" + f.id },
+            icon("reader"),
+         ),
       ),
    )
+}
+
+const ROW_FLASH_MS = 1200
+
+// flashRow scrolls a feed's row into view and highlights it for a beat — the
+// landing cue when admin is opened on `#feeds/<id>`. A row the current filter
+// hides is a no-op; a redraw before the beat ends simply drops the class.
+export function flashRow(id: number): void {
+   const row = document.querySelector<HTMLElement>(`#feedTableWrap tr[data-id="${id}"]`)
+   if (!row) return
+   row.scrollIntoView?.({ block: "center" })
+   row.classList.add("row-flash")
+   window.setTimeout(() => row.classList.remove("row-flash"), ROW_FLASH_MS)
 }
 
 // runFetchCycle is the shared skeleton of the two SSE fetch actions below:
@@ -465,7 +485,7 @@ const feedDialog = lazyDialog({ id: "feedModal" })
 // openFeedModal is both halves of feed CRUD. Add mode is URL-first: paste a site
 // or feed URL and checkURL reads the wire's own label (POST /api/resolve). Edit
 // mode keeps the familiar title-first order; the same probe runs on a repointed URL.
-function openFeedModal(f: FeedListView | null): void {
+export function openFeedModal(f: FeedListView | null): void {
    const dlg = feedDialog()
    const isEdit = !!f
    const v = f || {
@@ -804,3 +824,5 @@ function openPreviewDialog(f: FeedListView): void {
 }
 
 renderers.feeds = drawFeeds
+feedHooks.openFeedModal = openFeedModal
+feedHooks.flashRow = flashRow

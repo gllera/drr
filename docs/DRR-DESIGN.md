@@ -88,6 +88,19 @@ multi-store, Windows.
 `drr serve` is the whole runtime: the read API, the admin API, the reader and admin page, `/assets/*`
 and the fetch loop (`--interval`). CLI commands and `drr mcp` (stdio) open the same database directly.
 
+The admin page is hash-addressed (`#feeds`, `#recipes`, `#tools` pick a tab), and since Part A of the
+admin integration (D80) its hash reaches one feed:
+
+- `#feeds/<id>` opens the Feeds tab and, once the snapshot is loaded, that feed's edit modal, with its
+  row scrolled into view and flashed for a beat; `#feeds/new` opens the add modal; an id the snapshot
+  does not hold opens the tab with the banner "No feed with id N". The segment is consumed on arrival
+  (the hash is rewritten to `#feeds` with `replaceState`), so a reload or a closed modal does not
+  reopen it; `boot` and the `hashchange` listener both route it.
+- Links between the two documents are resolved against the page, never root-absolute. Admin's header
+  carries a "Reader" link to `./`, or to `./#!<id>` when admin was opened from that feed's card
+  (§5.3), which admin remembers; every feed row carries an "Open in reader" link to `./#!<id>`, the
+  feed's list-lane hash. The reader reaches admin's editor through `admin.html#feeds/<id>`.
+
 Embedding (the Go module root is `backend/`, and `go:embed` cannot reach outside it):
 
 - `build-fe` writes `dist/drrf/`. A make step copies `dist/drrf/*` except `*.map` into
@@ -741,7 +754,13 @@ As in srr, except:
 - changed: `GET /api/overview` and MCP `srr_overview` drop `out`, `cdn_url` and `m` (replaced by
   `gen`); feed rows drop `expired`, gain `saved` (how many of the feed's articles are in ★ Saved,
   which the delete confirmation states, §3.5), and `total_art` becomes the live count `total`; the
-  `/api/preview` and `/api/resolve` probes stay POST-only.
+  `/api/preview` and `/api/resolve` probes stay POST-only;
+- called from the reader too (D80): the feed card's "Fetch now" (§5.3) sends `POST /api/fetch?id=<id>`
+  and reads the same SSE stream admin's per-row fetch reads (`feed`, `error`, `done` frames, the
+  `FeedProgress` payload). The route does not change. The frame parser is one shared leaf,
+  `frontend/src/js/sse.ts`; the reader's own `api.ts` sends the request and classifies the answer the
+  way its other calls are classified (a redirect, a 401 or a 2xx that is not `text/event-stream` is an
+  expired session), and admin's client keeps its own fetch and errors.
 
 ## 5. The reader
 
@@ -849,6 +868,17 @@ As in srr, except:
   `[...word].length`, over the same `fold()` — it shows "Type at least 3 letters" and sends nothing. The truncation note becomes "Showing the 500 best matches — refine to narrow"; the
   short-word note is deleted. `matchSpans` highlights over the same `fold()`: non-last words and a
   short last word as whole words, a last word of 3+ letters as a prefix.
+- The picker's Info mode feed card (`buildFeedInfo`) ends in an actions row (D80). **Fetch now** sends
+  `POST /api/fetch?id=<id>` (§4.5), reads "Fetching…" while the stream runs, and rewrites the card's
+  own Health rows from the feed's frame: the healthy chip, "Last fetched" now and, with new articles,
+  "N new articles"; on a failure the error text and a bumped "Failed attempts". Only the card's DOM
+  moves: `state.feeds` is never written from the stream, the refresh the stream's end asks for
+  (`refresh.requestRefresh()`) is the truth, and the open card keeps its streamed rows until it is
+  closed and reopened. A transport failure takes the reader's usual error path (an expired session
+  raises the session prompt) and leaves the card usable; closing the card aborts the request.
+  **Manage in Admin…** links to `admin.html#feeds/<id>`, resolved against the page, and admin's
+  "Reader" link comes back to `#!<id>`, the feed's list-lane hash (§2.2). The store, tag, watch and
+  ★ Saved cards have no actions row.
 
 ### 5.4 Light offline
 

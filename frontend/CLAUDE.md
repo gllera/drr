@@ -31,7 +31,14 @@ From the repository root (`make`), or `npm run <script>` inside `frontend/`:
 ## Architecture
 
 Entry: `src/index.html` → `src/styles.css` + `src/js/app.ts`. The admin page is `src/admin.html` →
-`src/js/admin/main.ts`. The service worker is `src/sw.ts`. The build's version label is substituted
+`src/js/admin/main.ts`: hash-addressed tabs (`#feeds`, `#recipes`, `#tools`) plus a feed segment,
+`#feeds/<id>` (that feed's edit modal once the snapshot is loaded, its row flashed) and `#feeds/new`
+(the add modal), parsed by `parseAdminHash` in `admin/store.ts` and consumed on arrival (the hash is
+rewritten to `#feeds`, so a reload or a tab click does not reopen it). Its header's "Reader" link goes
+to `./`, or to `./#!<id>` when admin was opened from that feed's card (`state.arrivedFrom`), and every
+feed row links to its lane the same way; the reader's feed card links back with `admin.html#feeds/<id>`
+and fetches the feed in place (D80). Links are resolved against the page, never root-absolute. The
+service worker is `src/sw.ts`. The build's version label is substituted
 by `parcel/transformer-define.js`. `src/js/format.gen.ts` is **generated** (`make
 generate` from `backend/api_dto.go`): the API's wire interfaces and constants. Never edit it.
 
@@ -41,7 +48,8 @@ generate` from `backend/api_dto.go`): the API's wire interfaces and constants. N
 |---|---|
 | `timing.ts` | Every time bound the mutex depends on (`API_TIMEOUT_MS`, `DRAIN_WAIT_MS`, `LANDING_BUDGET_MS`, `BUSY_STUCK_MS`, `COMMIT_WAIT_MS`, `IDLE_FLUSH_MS`); `timing.test.ts` pins their inequalities (D35) |
 | `api-url.ts` | The one canonical spelling of a request URL (`canonicalUrl`, `articleUrl`), shared with the service worker |
-| `api.ts` | `apiGet`/`apiPost`: one timer per request over request and body, the caller's abort, and the error classes (`http`, `session`, `timeout`, `network`, `abort`, `json`); a redirected or non-JSON answer is an expired session |
+| `api.ts` | `apiGet`/`apiPost`: one timer per request over request and body, the caller's abort, and the error classes (`http`, `session`, `timeout`, `network`, `abort`, `json`); a redirected or non-JSON answer is an expired session. `apiStream`: a POST answered by an SSE body, the timer over the headers only, the caller's signal over the stream; a redirect, a 401 or a non-`text/event-stream` 2xx is an expired session |
+| `sse.ts` | The SSE frame parser leaf (`readSSE(body, onEvent)`, `SSEEvent`; no imports): frames split on blank lines, `event:` and `data:` lines, `data` JSON-parsed or `null`. Shared by admin's `streamSSE` (`admin/api.ts`, which keeps its own fetch and errors) and the reader's feed card (`picker.ts`, "Fetch now") |
 | `core-types.ts` | The request and window types (`PageReq`, `Page`, `LaneSpec`, `WindowDeps`), so the window builds without the modules wired into it |
 | `state.ts` | The resident `/api/state`, its adoption rules (a higher `gen` or a new `instance` replaces it; a lower `gen` is a restored database), `countsRgen`, boot, and the request wrappers |
 | `outbox.ts` | `drr-outbox`: marks and saves made locally, flushed on idle, on `pagehide` and on reconnect; which failures keep an entry is `api.ts`'s `keepsQueued` |

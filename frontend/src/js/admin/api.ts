@@ -2,21 +2,23 @@
 // calls /api/... on its own origin exactly as webui/app.js did, which is the
 // load-bearing same-origin invariant (see the S40 spec): the bundle is only
 // deployable somewhere /api/* resolves to `drr serve` on the same origin.
+// Its one import is the SSE leaf ../sse.ts (itself import-free, no DOM), so
+// the Node-side browser e2e can still import this module.
 
 // What the banner adds when the first snapshot read fails: the admin page is a
 // static file next to the reader, so the usual cause is that no `drr serve`
 // answers /api on this origin (a plain static host, or serve down behind the
 // proxy) — say so rather than showing a bare "not found". Lives in this leaf
-// (no imports, no DOM) so the Node-side browser e2e can import it too.
+// (no DOM, one import-free leaf) so the Node-side browser e2e can import it too.
 export const NO_API_HINT =
    "The admin page needs `drr serve` answering /api/* on this origin — or, behind a login proxy, your session expired: reload the page."
 
-// one SSE frame handed to streamSSE's caller. `data` is the parsed JSON body of
-// the frame (or null); callers narrow it to the event's payload type.
-export interface SSEEvent {
-   event: string
-   data: unknown
-}
+// The SSE frame parser is the shared leaf ../sse.ts (admin-integration design
+// §3.2), which the reader's feed card reads the same stream through; SSEEvent
+// is re-exported so streamSSE's callers keep importing it from here.
+import { readSSE, type SSEEvent } from "../sse"
+
+export type { SSEEvent }
 
 // ApiError carries the HTTP status of a failed api() or streamSSE() call, so
 // callers can tell "the API answered and said no" (401/403/409/…) from "nothing
@@ -108,28 +110,5 @@ export const apiGet = (p: string): Promise<unknown> => api("GET", p)
 export async function streamSSE(path: string, onEvent: (ev: SSEEvent) => void, signal?: AbortSignal): Promise<void> {
    const res = await fetch(path, { method: "POST", signal })
    if (!res.ok) throw new ApiError(errorMessage(res, await res.text()), res.status)
-   const reader = res.body!.getReader()
-   const dec = new TextDecoder()
-   let buf = ""
-   try {
-      for (;;) {
-         const { value, done } = await reader.read()
-         if (done) break
-         buf += dec.decode(value, { stream: true })
-         let i: number
-         while ((i = buf.indexOf("\n\n")) >= 0) {
-            const frame = buf.slice(0, i)
-            buf = buf.slice(i + 2)
-            let ev = "message"
-            let data = ""
-            for (const line of frame.split("\n")) {
-               if (line.startsWith("event:")) ev = line.slice(6).trim()
-               else if (line.startsWith("data:")) data += (data ? "\n" : "") + line.slice(5).trim()
-            }
-            onEvent({ event: ev, data: data ? JSON.parse(data) : null })
-         }
-      }
-   } finally {
-      reader.cancel()
-   }
+   await readSSE(res.body!, onEvent)
 }

@@ -66,6 +66,22 @@ describe("api()", () => {
 })
 
 describe("streamSSE()", () => {
+   // The frame parser itself is sse.ts's (sse.test.ts); streamSSE's own job is
+   // the fetch, the pre-stream error and handing the body to it.
+   it("delivers the parsed frames of a 2xx event stream, in order", async () => {
+      const text = 'event: feed\ndata: {"id":3,"title":"x","new":2}\n\nevent: done\ndata: {"status":"ok"}\n\n'
+      vi.stubGlobal(
+         "fetch",
+         vi.fn(async () => new Response(text, { status: 200, headers: { "Content-Type": "text/event-stream" } })),
+      )
+      const evs: unknown[] = []
+      await streamSSE("/api/fetch", (ev) => evs.push(ev))
+      expect(evs).toEqual([
+         { event: "feed", data: { id: 3, title: "x", new: 2 } },
+         { event: "done", data: { status: "ok" } },
+      ])
+   })
+
    it("rejects a pre-stream failure with the same ApiError api() raises", async () => {
       vi.stubGlobal(
          "fetch",

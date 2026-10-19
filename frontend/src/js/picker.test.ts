@@ -65,7 +65,7 @@ import { isStale } from "./fmt"
 // picker.ts reads refresh.lastRefreshError() in renderStatus; the live content
 // refresh itself is app.ts's wiring, so the status source is all picker needs.
 // A vi.fn so a test can surface a failure string (default empty = healthy).
-const refresh = vi.hoisted(() => ({ lastRefreshError: vi.fn(() => "") }))
+const refresh = vi.hoisted(() => ({ lastRefreshError: vi.fn(() => ""), requestRefresh: vi.fn() }))
 vi.mock("./refresh", () => refresh)
 
 type Picker = typeof import("./picker")
@@ -847,6 +847,323 @@ describe("info dialog", () => {
    })
 })
 
+// The feed card's actions row (admin-integration design §3.2): "Fetch now"
+// POSTs /api/fetch?id= through api.ts's apiStream and rewrites the card's
+// Health rows from the SSE stream; "Manage in Admin…" deep-links admin's feed
+// editor. Only the feed card has the row.
+describe("feed card actions", () => {
+   type Init = RequestInit & { signal: AbortSignal }
+   const calls: Array<{ url: string; init: Init }> = []
+   let answer: (url: string, init: Init) => Promise<Response>
+   const enc = new TextEncoder()
+
+   // An event stream whose frames arrive one per read; `hold` keeps the stream
+   // open until the test ends it, and `signal` (the fetch's) errors it on abort
+   // the way a real fetch's body does.
+   function sse(frames: string[], hold = false, signal?: AbortSignal): { res: Response; end: () => void } {
+      let ctl!: ReadableStreamDefaultController<Uint8Array>
+      const stream = new ReadableStream<Uint8Array>({
+         start(c) {
+            ctl = c
+            for (const f of frames) c.enqueue(enc.encode(f))
+            if (!hold) c.close()
+            signal?.addEventListener("abort", () => c.error(signal.reason))
+         },
+      })
+      return {
+         res: new Response(stream, { status: 200, headers: { "Content-Type": "text/event-stream" } }),
+         end: () => ctl.close(),
+      }
+   }
+   const frame = (event: string, data: unknown) => `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`
+   const tick = () => new Promise((r) => setTimeout(r, 0))
+   // Let the click's awaits (fetch, the reads, the finally) all settle.
+   const settle = async () => {
+      for (let i = 0; i < 10; i++) await tick()
+   }
+
+   // mount() resets the module registry, so the model the picker's api.ts
+   // writes is the instance imported AFTER it — not a static import here.
+   let model: typeof import("./model")
+
+   beforeEach(() => {
+      calls.length = 0
+      answer = async () => sse([frame("done", { status: "ok" })]).res
+      vi.stubGlobal("fetch", (url: string, init: Init) => {
+         calls.push({ url, init })
+         return answer(url, init)
+      })
+   })
+   afterEach(() => {
+      vi.unstubAllGlobals()
+   })
+
+   const openCard = async (over: Partial<Feed> = {}) => {
+      const f = feed({ id: 5, title: "Feed5", url: "http://example.com/rss", ...over })
+      data.db.feeds = { 5: f }
+      data.groupFeedsByTag.mockReturnValue({ tagged: new Map(), sortedTags: [], untagged: [f] })
+      const picker = await mount()
+      model = await import("./model")
+      model.sessionExpired.set(false)
+      picker.open()
+      $(".srr-picker-info").click()
+      $('.srr-picker-filter a[data-value="5"]').dispatchEvent(click())
+      return picker
+   }
+   const fetchBtn = () => $<HTMLButtonElement>(".srr-info-actions .srr-info-fetch")
+
+   it("a feed card has an actions row: Fetch now and Manage in Admin…", async () => {
+      await openCard()
+      const row = $(".srr-info-actions")
+      expect(row.parentElement).toBe($(".srr-info-body")) // at the card's bottom, after the sections
+      expect(row).toBe($(".srr-info-body").lastElementChild)
+      expect($(".srr-info-actions button").textContent).toBe("Fetch now")
+      const a = $<HTMLAnchorElement>(".srr-info-actions a")
+      expect(a.textContent).toBe("Manage in Admin…")
+      expect(a.href.endsWith("admin.html#feeds/5")).toBe(true)
+      expect(a.target).toBe("_self") // the shell's <base target="_blank"> is for article links
+      expect(a.href).toBe(new URL("admin.html#feeds/5", location.href).href) // page-relative, never root-absolute
+   })
+
+   it("feed id 0 links to #feeds/0 and fetches id=0", async () => {
+      const f = feed({ id: 0, title: "Zero" })
+      data.db.feeds = { 0: f }
+      data.groupFeedsByTag.mockReturnValue({ tagged: new Map(), sortedTags: [], untagged: [f] })
+      const picker = await mount()
+      picker.open()
+      $(".srr-picker-info").click()
+      $('.srr-picker-filter a[data-value="0"]').dispatchEvent(click())
+      expect($<HTMLAnchorElement>(".srr-info-actions a").href.endsWith("admin.html#feeds/0")).toBe(true)
+      fetchBtn().click()
+      await settle()
+      expect(calls[0].url).toMatch(/^\/api\/fetch\?id=0(&|$)/)
+   })
+
+   it("the store, tag and watch cards have no actions row", async () => {
+      const a = feed({ id: 1, title: "A", tag: "news" })
+      data.db.feeds = { 1: a }
+      data.groupFeedsByTag.mockReturnValue({ tagged: new Map([["news", [a]]]), sortedTags: ["news"], untagged: [] })
+      data.watchRules.mockReturnValue({ hot: rule() })
+      const picker = await mount()
+      picker.open()
+      $(".srr-picker-info").click()
+      $('.srr-picker-filter a[data-value=""]').dispatchEvent(click())
+      expect($(".srr-info-title").textContent).toBe("All feeds")
+      expect($$(".srr-info-actions")).toHaveLength(0)
+      $(".srr-info-close").click()
+      $(".srr-picker-filter .srr-tag-header").dispatchEvent(click())
+      expect($(".srr-info-title").textContent).toBe("news")
+      expect($$(".srr-info-actions")).toHaveLength(0)
+      $(".srr-info-close").click()
+      $('.srr-picker-filter a[data-value="w:hot"]').dispatchEvent(click())
+      expect($(".srr-info-title").textContent).toBe("hot")
+      expect($$(".srr-info-actions")).toHaveLength(0)
+   })
+
+   it("Fetch now streams the feed's result into the Health rows and asks for a refresh once", async () => {
+      const held = sse([frame("feed", { id: 5, title: "Feed5", new: 2 }), frame("done", { status: "ok" })], true)
+      answer = async () => held.res
+      await openCard({ last_ok: 0, last_new: 0 })
+      expect(infoRows().get("Last fetched")).toBe("Never")
+      const btn = fetchBtn()
+      btn.click()
+      expect(btn.disabled).toBe(true)
+      expect(btn.textContent).toBe("Fetching…")
+      await settle()
+      expect(calls).toHaveLength(1)
+      expect(calls[0].url).toMatch(/^\/api\/fetch\?id=5(&|$)/)
+      expect(calls[0].init.method).toBe("POST")
+      // The frames are in: the rows moved while the stream is still open.
+      const now = Math.floor(Date.now() / 1000)
+      const rows = infoRows()
+      const chip = $(".srr-info-health")
+      expect(chip.textContent).toBe("Healthy")
+      expect(chip.dataset.grade).toBeUndefined()
+      const lastFetched = rows.get("Last fetched")!
+      expect(lastFetched.startsWith("D")).toBe(true)
+      expect(Math.abs(Number(/^D(\d+)/.exec(lastFetched)![1]) - now)).toBeLessThanOrEqual(2)
+      expect(rows.get("Last new article")!.startsWith("D")).toBe(true)
+      expect($(".srr-info-new").textContent).toBe("2 new articles")
+      // The refresh waits for the stream's END, not the done frame: a body that
+      // dies after `done` would otherwise be refreshed twice, one before it
+      // never at all.
+      expect(refresh.requestRefresh).not.toHaveBeenCalled()
+      expect(btn.disabled).toBe(true)
+      held.end()
+      await settle()
+      expect(btn.disabled).toBe(false)
+      expect(btn.textContent).toBe("Fetch now")
+      expect(refresh.requestRefresh).toHaveBeenCalledTimes(1)
+      // The card's DOM moved; the resident state did not.
+      expect(data.db.feeds[5].last_ok).toBe(0)
+   })
+
+   it("one new article reads singular, and a quiet fetch adds no line", async () => {
+      answer = async () => sse([frame("feed", { id: 5, title: "Feed5", new: 1 }), frame("done", { status: "ok" })]).res
+      await openCard()
+      fetchBtn().click()
+      await settle()
+      expect($(".srr-info-new").textContent).toBe("1 new article")
+      expect(infoRows().get("Last new article")!.startsWith("D")).toBe(true)
+
+      answer = async () => sse([frame("feed", { id: 5, title: "Feed5", new: 0 }), frame("done", { status: "ok" })]).res
+      await openCard({ last_new: 0 })
+      fetchBtn().click()
+      await settle()
+      expect($$(".srr-info-new")).toHaveLength(0)
+      expect(infoRows().get("Last new article")).toBe("—") // untouched when nothing is new
+   })
+
+   it("a frame for another feed leaves the card alone", async () => {
+      answer = async () => sse([frame("feed", { id: 7, title: "Other", new: 9 }), frame("done", { status: "ok" })]).res
+      await openCard()
+      fetchBtn().click()
+      await settle()
+      expect(infoRows().get("Last fetched")).toBe("Never")
+      expect($$(".srr-info-new")).toHaveLength(0)
+      expect(refresh.requestRefresh).toHaveBeenCalledTimes(1)
+   })
+
+   it("an error frame lands in the card's error box with its text and bumps Failed attempts", async () => {
+      // A failed feed fetch: its feed frame carries the error, and the cycle
+      // ends with an in-band error frame naming it (serve_fetch.go).
+      answer = async () =>
+         sse([
+            frame("feed", { id: 5, title: "Feed5", error: "boom: 503", new: 0 }),
+            frame("error", { error: "boom: 503" }),
+         ]).res
+      await openCard({ fail_streak: 2 })
+      expect($$(".srr-info-error")).toHaveLength(0)
+      fetchBtn().click()
+      await settle()
+      expect($(".srr-info-error").textContent).toBe("boom: 503")
+      expect($$(".srr-info-error")).toHaveLength(1) // the error frame reuses the box
+      expect(infoRows().get("Failed attempts")).toBe("3")
+      const chip = $(".srr-info-health")
+      expect(chip.textContent).toBe("Error")
+      expect(chip.dataset.grade).toBe("crit")
+      expect(infoRows().get("Last fetched")).toBe("Never") // a failure is not a fetch
+      expect(refresh.requestRefresh).toHaveBeenCalledTimes(1) // on error, once
+      expect(fetchBtn().disabled).toBe(false)
+      expect(fetchBtn().textContent).toBe("Fetch now")
+   })
+
+   it("a first failure creates the Failed attempts row; a later success clears it and the box", async () => {
+      answer = async () =>
+         sse([frame("feed", { id: 5, title: "Feed5", error: "boom", new: 0 }), frame("error", { error: "boom" })]).res
+      await openCard()
+      expect(infoRows().has("Failed attempts")).toBe(false)
+      fetchBtn().click()
+      await settle()
+      expect(infoRows().get("Failed attempts")).toBe("1")
+      answer = async () => sse([frame("feed", { id: 5, title: "Feed5", new: 0 }), frame("done", { status: "ok" })]).res
+      fetchBtn().click()
+      await settle()
+      expect(infoRows().has("Failed attempts")).toBe(false)
+      expect($$(".srr-info-error")).toHaveLength(0)
+      expect($(".srr-info-health").textContent).toBe("Healthy")
+   })
+
+   it("a pre-stream 409 shows its message and re-enables the button", async () => {
+      answer = async () =>
+         new Response(JSON.stringify({ error: "store busy: the fetch loop holds the lock" }), {
+            status: 409,
+            headers: { "Content-Type": "application/json" },
+         })
+      await openCard()
+      const btn = fetchBtn()
+      btn.click()
+      expect(btn.textContent).toBe("Fetching…")
+      await settle()
+      expect($(".srr-info-error").textContent).toBe("store busy: the fetch loop holds the lock")
+      expect(btn.disabled).toBe(false)
+      expect(btn.textContent).toBe("Fetch now")
+      expect(refresh.requestRefresh).not.toHaveBeenCalled()
+      expect(model.sessionExpired()).toBe(false)
+      expect($(".srr-info-dialog").classList.contains("srr-open")).toBe(true) // the card stays usable
+   })
+
+   it("a login redirect before the stream raises the session prompt and re-enables the button", async () => {
+      answer = async () => {
+         const r = new Response("<html>login</html>", { status: 200, headers: { "Content-Type": "text/html" } })
+         Object.defineProperty(r, "redirected", { value: true })
+         return r
+      }
+      await openCard()
+      const btn = fetchBtn()
+      btn.click()
+      await settle()
+      expect(model.sessionExpired()).toBe(true) // api.ts set it, the one writer
+      expect(btn.disabled).toBe(false)
+      expect(btn.textContent).toBe("Fetch now")
+      expect($$(".srr-info-error")).toHaveLength(0) // the prompt is the model's, not the card's
+      expect(refresh.requestRefresh).not.toHaveBeenCalled()
+   })
+
+   it("closing the card mid-stream aborts the request", async () => {
+      answer = async (_u, init) => sse([frame("feed", { id: 5, title: "Feed5", new: 1 })], true, init.signal).res
+      await openCard()
+      fetchBtn().click()
+      await settle()
+      const signal = calls[0].init.signal
+      expect(signal.aborted).toBe(false)
+      expect($(".srr-info-new").textContent).toBe("1 new article")
+      $(".srr-info-close").click()
+      expect(signal.aborted).toBe(true)
+      await settle()
+      expect(refresh.requestRefresh).not.toHaveBeenCalled() // the stream never reached done
+      expect($(".srr-info-body").childElementCount).toBe(0) // nothing was painted into the closed card
+   })
+
+   it("a transport failure during the stream shows the error and re-enables the button", async () => {
+      let ctl!: ReadableStreamDefaultController<Uint8Array>
+      answer = async () =>
+         new Response(
+            new ReadableStream<Uint8Array>({
+               start(c) {
+                  ctl = c
+               },
+            }),
+            { status: 200, headers: { "Content-Type": "text/event-stream" } },
+         )
+      await openCard()
+      const btn = fetchBtn()
+      btn.click()
+      await settle()
+      ctl.error(new TypeError("network error"))
+      await settle()
+      expect($(".srr-info-error").textContent).toContain("network error")
+      expect(btn.disabled).toBe(false)
+      expect(btn.textContent).toBe("Fetch now")
+      // The stream had opened: feeds may have been committed before it died, so
+      // the refresh is still asked for, once.
+      expect(refresh.requestRefresh).toHaveBeenCalledTimes(1)
+   })
+
+   it("a stream that ends without a done frame still asks for one refresh", async () => {
+      answer = async () => sse([frame("feed", { id: 5, title: "Feed5", new: 1 })]).res
+      await openCard()
+      fetchBtn().click()
+      await settle()
+      expect($(".srr-info-new").textContent).toBe("1 new article")
+      expect(refresh.requestRefresh).toHaveBeenCalledTimes(1)
+   })
+
+   it("a second fetch on the same card clears the last run's new-articles line", async () => {
+      let n = 0
+      answer = async () =>
+         sse([frame("feed", { id: 5, title: "Feed5", new: n++ === 0 ? 2 : 0 }), frame("done", { status: "ok" })]).res
+      await openCard()
+      fetchBtn().click()
+      await settle()
+      expect($(".srr-info-new").textContent).toBe("2 new articles")
+      fetchBtn().click()
+      await settle()
+      expect($$(".srr-info-new")).toHaveLength(0) // a quiet run stands on its own
+      expect(refresh.requestRefresh).toHaveBeenCalledTimes(2)
+   })
+})
+
 // The info dialog on dropdown.ts's shared modal shell (openInfoDialog):
 // capture-phase Escape/Tab trap, backdrop-vs-card mousedown, focus restore, and
 // no-stacking on a second open.
@@ -883,9 +1200,10 @@ describe("info dialog modal shell", () => {
 
    it("info dialog traps Tab — last wraps to first, Shift+Tab first wraps to last", async () => {
       await openFeedInfo()
-      // Focusables in DOM order: the ✕ close button, then the Source URL link.
+      // Focusables in DOM order: the ✕ close button, the Source URL link, then
+      // the actions row's Fetch now button and its "Manage in Admin…" link, the last.
       const closeBtn = $(".srr-info-close")
-      const link = $(".srr-info-link")
+      const link = $(".srr-info-manage")
       link.focus()
       key(link, "Tab") // forward from the last → wraps to the first
       expect(document.activeElement).toBe(closeBtn)

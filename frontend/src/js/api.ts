@@ -83,6 +83,7 @@ export function isAbort(e: unknown): boolean {
 }
 
 const JSON_TYPE = /^application\/json\s*(;|$)/i
+const SSE_TYPE = /^text\/event-stream\s*(;|$)/i
 
 function isJson(res: Response): boolean {
    return JSON_TYPE.test(res.headers.get("Content-Type") ?? "")
@@ -177,5 +178,82 @@ async function send<T>(
    } finally {
       clearTimeout(timer)
       o.signal?.removeEventListener("abort", onAbort)
+   }
+}
+
+// apiStream: the feed card's POST /api/fetch?id= (admin-integration design
+// §3.2) — a POST with no body that answers an SSE stream, read by sse.ts's
+// readSSE. The timer covers the HEADERS only: the stream is unbounded (a slow
+// feed is the point), and the caller's signal is what ends it — the fetch's
+// controller stays linked to it for the life of the body. The answer is
+// classified like send()'s: a redirect, a 401 or a 2xx that is not an event
+// stream is the session expired (this module stays the one writer of
+// model.sessionExpired); any other non-2xx is an http ApiError whose message
+// is the unwrapped {error} (or the body's text), what the card shows.
+export async function apiStream(
+   path: string,
+   query: Query = [],
+   o: { signal?: AbortSignal } = {},
+): Promise<ReadableStream<Uint8Array>> {
+   const url = apiUrl(path, query)
+   const what = `POST ${url}`
+   if (o.signal?.aborted) throw new ApiError("abort", 0, `${what}: aborted`)
+
+   const ctrl = new AbortController()
+   let why: "timeout" | "abort" | null = null
+   const timer = setTimeout(() => {
+      why ??= "timeout"
+      ctrl.abort(new DOMException(`${what} timed out`, "TimeoutError"))
+   }, API_TIMEOUT_MS)
+   const onAbort = (): void => {
+      why ??= "abort"
+      ctrl.abort(o.signal?.reason)
+   }
+   o.signal?.addEventListener("abort", onAbort)
+   let streaming = false
+   try {
+      let res: Response
+      try {
+         res = await fetch(url, {
+            method: "POST",
+            headers: { Accept: "text/event-stream" },
+            credentials: "same-origin",
+            signal: ctrl.signal,
+         })
+      } catch (e) {
+         throw lost(why, what, e, "network")
+      }
+      if (res.redirected) throw expired(res.status, what)
+      if (res.status === 401) throw expired(401, what)
+      if (res.status >= 200 && res.status < 300) {
+         if (!SSE_TYPE.test(res.headers.get("Content-Type") ?? "")) throw expired(res.status, what)
+         streaming = true
+         return res.body ?? new ReadableStream<Uint8Array>({ start: (c) => c.close() })
+      }
+      // Any other status is an error whatever its body (spec §4.4); the body
+      // names it — the {error} field when it is JSON, its text otherwise.
+      let text: string
+      try {
+         text = await res.text()
+      } catch (e) {
+         throw lost(why, what, e, "http", res.status)
+      }
+      let error: string | undefined
+      if (isJson(res)) {
+         try {
+            const j: unknown = JSON.parse(text)
+            if (j !== null && typeof j === "object" && typeof (j as { error?: unknown }).error === "string")
+               error = (j as { error: string }).error
+         } catch {
+            // not JSON after all — the text stands
+         }
+      }
+      const message = error ?? text.trim()
+      throw new ApiError("http", res.status, message || `${what}: ${res.status}`, error)
+   } finally {
+      clearTimeout(timer)
+      // The stream keeps the caller's abort wired to the fetch; only a call that
+      // returned no stream unhooks it.
+      if (!streaming) o.signal?.removeEventListener("abort", onAbort)
    }
 }

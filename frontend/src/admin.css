@@ -78,18 +78,22 @@ body {
 }
 
 /* --- masthead: station ident + section nav ------------------------------- */
+/* Admin keeps its ident (the reader has no mark or wordmark to copy) and its
+   top nav, sized and coloured on the reader's tokens: the spacing scale, the
+   type scale, --faint for the in-flow rule (the reader's toolbar edge),
+   --hover/--radius on the controls. --signal stays admin's. */
 header {
    display: flex;
    align-items: center;
-   gap: 1.5em;
+   gap: var(--space-5);
    flex-wrap: wrap;
-   padding-bottom: 0.7em;
-   border-bottom: 1px solid var(--border);
+   padding-bottom: var(--space-3);
+   border-bottom: 1px solid var(--faint);
 }
 .ident {
    display: flex;
    align-items: baseline;
-   gap: 0.5em;
+   gap: var(--space-2);
    white-space: nowrap;
 }
 .signal {
@@ -98,18 +102,19 @@ header {
    color: var(--signal);
 }
 .signal svg {
-   width: 1.15em;
-   height: 1.15em;
+   width: var(--text-lg);
+   height: var(--text-lg);
    display: block;
 }
 .wordmark {
    font-family: var(--font-mono);
    font-weight: 700;
-   font-size: 1.15rem;
+   font-size: var(--text-lg);
    letter-spacing: 0.12em;
    color: var(--fg);
 }
-/* The running binary's version beside the wordmark — quiet wire-voice meta. */
+/* The running binary's version beside the wordmark — quiet wire-voice meta,
+   below the type scale's smallest step on purpose. */
 .ver {
    font-family: var(--font-mono);
    font-size: 0.7rem;
@@ -140,33 +145,51 @@ header {
 
 #tabs {
    display: flex;
-   gap: 0.15em;
+   align-items: stretch;
+   gap: var(--space-1);
    margin-left: auto;
    flex-wrap: wrap;
 }
-#tabs button {
+/* The tab buttons and the "Reader" link share one control: the reader's
+   toolbar vocabulary (--text-sm, --hover on hover, --radius) in admin's
+   uppercase mono voice. Only a tab can be .active. */
+#tabs button,
+#tabs .to-reader {
+   display: inline-flex;
+   align-items: center;
    background: none;
    border: 0;
    border-bottom: 2px solid transparent;
+   border-radius: var(--radius) var(--radius) 0 0;
    font-family: var(--font-mono);
-   font-size: 0.78rem;
+   font-size: var(--text-sm);
    letter-spacing: 0.1em;
    text-transform: uppercase;
-   padding: 0.5em 0.75em;
+   text-decoration: none;
+   padding: var(--space-2) var(--space-3);
    cursor: pointer;
    color: var(--muted);
 }
-#tabs button:hover {
+#tabs button:hover,
+#tabs .to-reader:hover {
    color: var(--fg);
+   background: var(--hover);
 }
 #tabs button.active {
    color: var(--fg);
    border-bottom-color: var(--signal);
 }
-#tabs button:focus-visible {
+#tabs button:focus-visible,
+#tabs .to-reader:focus-visible {
    outline: 2px solid var(--signal);
    outline-offset: 2px;
-   border-radius: 2px;
+   border-radius: var(--radius);
+}
+/* The way out: set off from the tabs by a hairline. */
+#tabs .to-reader {
+   margin-left: var(--space-3);
+   border-left: 1px solid var(--faint);
+   border-radius: 0 var(--radius) 0 0;
 }
 
 .tab {
@@ -340,7 +363,8 @@ textarea:focus-visible {
 }
 
 /* --- buttons ------------------------------------------------------------- */
-button.btn {
+button.btn,
+a.btn {
    font-family: var(--font-mono);
    font-size: 0.78rem;
    letter-spacing: 0.04em;
@@ -351,11 +375,13 @@ button.btn {
    padding: 0.45em 0.8em;
    cursor: pointer;
 }
-button.btn:hover {
+button.btn:hover,
+a.btn:hover {
    background: var(--hover);
    border-color: var(--muted);
 }
-button.btn:focus-visible {
+button.btn:focus-visible,
+a.btn:focus-visible {
    outline: 2px solid var(--signal);
    outline-offset: 2px;
 }
@@ -374,12 +400,22 @@ button.btn.primary:hover {
    background: color-mix(in srgb, var(--signal) 88%, #000);
    border-color: color-mix(in srgb, var(--signal) 88%, #000);
 }
-/* Icon-only row actions: square, SVG block-centered, inherits text color. */
-button.btn.icon {
+/* Icon-only row actions: square, SVG block-centered, inherits text color. The
+   "Open in reader" control is an <a> (a real link to the reader's lane) wearing
+   the same classes, so it sits in the row like its button neighbours. */
+button.btn.icon,
+a.btn.icon {
    padding: 0.35em 0.45em;
    color: var(--muted);
 }
-button.btn.icon:hover {
+a.btn.icon {
+   display: inline-block;
+   line-height: 0;
+   vertical-align: middle;
+   text-decoration: none;
+}
+button.btn.icon:hover,
+a.btn.icon:hover {
    color: var(--fg);
 }
 button.btn.icon svg {
@@ -558,6 +594,22 @@ a.feed-title:hover {
 td.actions {
    white-space: nowrap;
    text-align: right;
+}
+td.actions .btn {
+   vertical-align: middle;
+}
+/* The landing cue for `#feeds/<id>`: the row the operator arrived at fades in
+   from a 20 % signal wash (feeds.ts flashRow; ROW_FLASH_MS is the same 1.2 s). */
+tr.row-flash > td {
+   animation: row-flash 1.2s ease-out both;
+}
+@keyframes row-flash {
+   from {
+      background-color: color-mix(in srgb, var(--signal) 20%, transparent);
+   }
+   to {
+      background-color: transparent;
+   }
 }
 td.when {
    white-space: nowrap;

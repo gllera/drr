@@ -17,6 +17,7 @@
 // them local to this module: a type-to-filter row search in the header, a
 // remembered scroll offset across opens, and a "★ Favorites" lane above the tag
 // groups fed by a third header row-mode.
+import { apiStream, ApiError } from "./api"
 import { VERSION } from "./base"
 import * as data from "./data"
 import { openModal } from "./dropdown"
@@ -41,6 +42,7 @@ import * as refresh from "./refresh"
 // folding rule in the reader rather than a hand-synced second copy — the same
 // argument urlish.ts makes for its URL regexes.
 import { fold } from "./search"
+import { readSSE } from "./sse"
 import { readIdSet, writeIdSet } from "./storage"
 import { URL_DENY } from "./urlish"
 
@@ -723,13 +725,23 @@ function infoSection(title: string): { sec: HTMLElement; dl: HTMLDListElement } 
    return { sec, dl }
 }
 
-function addRow(dl: HTMLDListElement, label: string, value: string | Node): void {
+// Appends a label / value pair and returns the value cell, so a caller that
+// rewrites the row later (the feed card's fetch, below) keeps a reference to
+// the node rather than finding it again by label.
+function addRow(dl: HTMLDListElement, label: string, value: string | Node): HTMLElement {
    const dt = document.createElement("dt")
    dt.textContent = label
    const dd = document.createElement("dd")
    if (typeof value === "string") dd.textContent = value
    else dd.appendChild(value)
    dl.append(dt, dd)
+   return dd
+}
+
+// Removes a row addRow built: the value cell and the label before it.
+function removeRow(dd: HTMLElement): void {
+   dd.previousElementSibling?.remove()
+   dd.remove()
 }
 
 // A colored dot + word for a feed/tag health grade, reusing feedGrade()'s scale.
@@ -778,24 +790,176 @@ function buildFeedInfo(ch: Feed): DocumentFragment {
    addRow(content.dl, "Retention", days > 0 ? (days === 1 ? "1 day" : `${days} days`) : "Forever")
    frag.appendChild(content.sec)
 
+   // The Health rows keep their value cells: "Fetch now" (infoActions below)
+   // rewrites them in place from the fetch stream.
    const health = infoSection("Health")
-   addRow(health.dl, "Status", healthChip(grade))
-   addRow(health.dl, "Last fetched", fmtTime(ch.last_ok ?? 0, "Never"))
-   addRow(health.dl, "Last new article", fmtTime(ch.last_new ?? 0, "—"))
-   addRow(health.dl, "Latest published", fmtTime(ch.wm ?? 0, "—"))
-   if ((ch.fail_streak ?? 0) > 0) addRow(health.dl, "Failed attempts", String(ch.fail_streak))
-   if (ferr) {
-      const box = el("p", "srr-info-error")
-      box.textContent = ferr
-      health.sec.appendChild(box)
+   const streak = ch.fail_streak ?? 0
+   const rows: HealthRows = {
+      sec: health.sec,
+      dl: health.dl,
+      status: addRow(health.dl, "Status", healthChip(grade)),
+      lastFetched: addRow(health.dl, "Last fetched", fmtTime(ch.last_ok ?? 0, "Never")),
+      lastNew: addRow(health.dl, "Last new article", fmtTime(ch.last_new ?? 0, "—")),
+      failed: null,
+      streak,
+      error: null,
+      fresh: null,
    }
+   addRow(health.dl, "Latest published", fmtTime(ch.wm ?? 0, "—"))
+   if (streak > 0) rows.failed = addRow(health.dl, "Failed attempts", String(streak))
+   if (ferr) setInfoError(rows, ferr)
    frag.appendChild(health.sec)
+
+   // The actions row is the feed card's alone (admin-integration design §3.2):
+   // the group, watch and store cards fetch nothing in Part A.
+   frag.appendChild(infoActions(ch, rows))
 
    return frag
 }
 
 function openFeedInfo(ch: Feed): void {
    openInfoDialog(ch.title, buildFeedInfo(ch))
+}
+
+// The feed card's Health section as "Fetch now" rewrites it: the value cells
+// of the rows the stream moves, the optional "Failed attempts" row, the error
+// box and the "N new articles" line (both created on demand), and the failure
+// count the card currently shows.
+interface HealthRows {
+   sec: HTMLElement
+   dl: HTMLDListElement
+   status: HTMLElement
+   lastFetched: HTMLElement
+   lastNew: HTMLElement
+   failed: HTMLElement | null
+   streak: number
+   error: HTMLElement | null
+   fresh: HTMLElement | null
+}
+
+// One `feed` frame of POST /api/fetch (backend/serve_fetch.go's feedProgress):
+// the feed's id, its title, its error when the fetch failed, and how many
+// articles it added. Spelled here rather than imported from admin/types.ts —
+// the reader imports nothing of admin's.
+interface FeedProgress {
+   id: number
+   title: string
+   error?: string
+   new: number
+}
+
+// The one in-flight card fetch; the dialog's close aborts it (openInfoDialog).
+let fetching: AbortController | null = null
+
+function setInfoError(rows: HealthRows, text: string): void {
+   if (!rows.error) {
+      rows.error = el("p", "srr-info-error")
+      rows.sec.appendChild(rows.error)
+   }
+   rows.error.textContent = text
+}
+
+// The card's own frame of the stream. A success is a fetch: Status goes
+// healthy, "Last fetched" to now, and with new articles "Last new article" to
+// now plus the "N new articles" line; the server has cleared the feed's error
+// and its streak, so the card does too. A failure is not a fetch: Status goes
+// to Error, the streak bumps and the error box carries the message. Only the
+// card's DOM moves — state.feeds is the refresh's to rewrite (design §3.2).
+function applyFeedResult(rows: HealthRows, p: FeedProgress): void {
+   if (p.error) {
+      rows.status.replaceChildren(healthChip("crit"))
+      rows.streak += 1
+      if (rows.failed) rows.failed.textContent = String(rows.streak)
+      else rows.failed = addRow(rows.dl, "Failed attempts", String(rows.streak))
+      setInfoError(rows, p.error)
+      return
+   }
+   const now = Math.floor(Date.now() / 1000)
+   rows.status.replaceChildren(healthChip(""))
+   rows.lastFetched.textContent = fmtTime(now, "Never")
+   if (p.new > 0) {
+      rows.lastNew.textContent = fmtTime(now, "—")
+      if (!rows.fresh) {
+         rows.fresh = el("p", "srr-info-new")
+         rows.dl.after(rows.fresh)
+      }
+      rows.fresh.textContent = p.new === 1 ? "1 new article" : `${p.new} new articles`
+   }
+   if (rows.failed) {
+      removeRow(rows.failed)
+      rows.failed = null
+   }
+   rows.streak = 0
+   rows.error?.remove()
+   rows.error = null
+}
+
+// The actions row (design §3.1–3.2): "Fetch now" and the deep link into admin's
+// feed editor, resolved against the page like menus.ts's openAdmin — never
+// root-absolute, the reader may be served under a prefix.
+function infoActions(ch: Feed, rows: HealthRows): HTMLElement {
+   const row = el("div", "srr-info-actions")
+   const btn = el("button", "srr-dialog-btn srr-dialog-primary srr-info-fetch")
+   btn.type = "button"
+   btn.textContent = "Fetch now"
+   btn.addEventListener("click", () => void fetchNow(ch, rows, btn))
+   const a = el("a", "srr-info-link srr-info-manage")
+   a.href = new URL(`admin.html#feeds/${ch.id}`, location.href).href
+   // The shell's <base target="_blank"> is for article links; admin is this
+   // app's other page and its Reader link comes back to this tab.
+   a.target = "_self"
+   a.textContent = "Manage in Admin…"
+   row.append(btn, a)
+   return row
+}
+
+// POST /api/fetch?id=<id> and follow its stream into the card. A failure
+// before the stream (a 409 while the loop holds the lock, the API gone) is the
+// reader's ApiError: its message goes in the error box, except the "session"
+// kind, whose prompt is the model's (api.ts set it). Every stream that opened
+// ends in one refresh request — the truth the card's rows anticipate — whether
+// it closed with `done`, `error` or nothing. The dialog's close aborts the
+// controller; after an abort nothing here touches the card, which is no longer
+// the one open.
+async function fetchNow(ch: Feed, rows: HealthRows, btn: HTMLButtonElement): Promise<void> {
+   const ctl = new AbortController()
+   fetching?.abort()
+   fetching = ctl
+   btn.disabled = true
+   btn.textContent = "Fetching…"
+   // A second run on the same open card starts from a clean "new" line: the
+   // last run's count would otherwise stand beside a run that added none.
+   rows.fresh?.remove()
+   rows.fresh = null
+   // Once the stream has opened, feeds may have been committed whether or not a
+   // `done` or `error` frame arrives (a dropped connection ends the body without
+   // one), so the refresh is asked for at the end of every opened stream.
+   let opened = false
+   try {
+      const body = await apiStream("/api/fetch", [["id", String(ch.id)]], { signal: ctl.signal })
+      opened = true
+      await readSSE(body, (ev) => {
+         if (ctl.signal.aborted) return
+         if (ev.event === "feed") {
+            const p = ev.data as FeedProgress | null
+            if (p !== null && typeof p === "object" && p.id === ch.id) applyFeedResult(rows, p)
+         } else if (ev.event === "error") {
+            const d = ev.data as { error?: unknown } | null
+            setInfoError(rows, d !== null && typeof d?.error === "string" ? d.error : "The fetch failed")
+         }
+      })
+   } catch (e) {
+      if (ctl.signal.aborted) return
+      if (e instanceof ApiError && e.kind === "session") return
+      setInfoError(rows, e instanceof Error ? e.message : String(e))
+   } finally {
+      if (fetching === ctl) fetching = null
+      if (!ctl.signal.aborted) {
+         if (opened) refresh.requestRefresh()
+         btn.disabled = false
+         btn.textContent = "Fetch now"
+      }
+   }
 }
 
 // A feed-group rollup card body — the store ([ALL]) and a tag share the shape:
@@ -875,6 +1039,9 @@ function openInfoDialog(title: string, body: Node): void {
    closeInfo = openModal(infoDialog, infoBodyEl, () => body, {
       focusables: "a[href], button, [tabindex]",
       onClose: () => {
+         // A card closed mid-fetch takes its stream with it (design §3.2).
+         fetching?.abort()
+         fetching = null
          closeInfo = null
       },
    })

@@ -22,7 +22,8 @@
       <link rel="stylesheet" href="admin.css" />
    </head>
    <body>
-      <!-- Icon sprite: the four Feather row-action icons as <symbol>s, referenced
+      <!-- Icon sprite: the four Feather row-action icons, plus the reader's
+           filter funnel for the "Open in reader" row link, as <symbol>s referenced
            by <use href="#i-…"> elements the port builds (SEC3 replaced app.js's
            raw-innerHTML ICON_* strings). Inline SVG, no script/style. -->
       <svg class="sprite" aria-hidden="true" focusable="false">
@@ -46,6 +47,11 @@
                <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
                <circle cx="12" cy="12" r="3" />
             </symbol>
+            <!-- The reader's .srr-filter-icon path (index.html): a feed's row link
+                 opens the reader filtered to that feed. -->
+            <symbol id="i-reader" viewBox="0 0 24 24">
+               <path d="M3.5 5h17l-6.6 7.6v5.1l-3.8 2v-7.1z" />
+            </symbol>
          </defs>
       </svg>
 
@@ -66,6 +72,10 @@
             <button data-tab="feeds" class="active">Feeds</button>
             <button data-tab="recipes">Recipes</button>
             <button data-tab="tools">Tools</button>
+            <!-- Back to the reader: its last position, or — when admin was opened
+                 from a feed card (#feeds/<id>) — that feed's lane; store.ts's
+                 setReaderLink writes the href. Relative, never root-absolute. -->
+            <a class="to-reader" href="./">Reader</a>
          </nav>
       </header>
       <div id="banner" hidden></div>

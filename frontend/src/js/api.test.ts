@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { apiGet, apiPost, apiUrl, ApiError, isAbort, keepsQueued, setInstance } from "./api"
+import { apiGet, apiPost, apiStream, apiUrl, ApiError, isAbort, keepsQueued, setInstance } from "./api"
 import { articleUrl, canonicalUrl } from "./api-url"
 import * as model from "./model"
 import { API_TIMEOUT_MS } from "./timing"
@@ -271,5 +271,132 @@ describe("timers and aborts", () => {
       const p = apiGet("/api/list", [], { signal: ctrl.signal }).catch((x: unknown) => x)
       ctrl.abort()
       expect(isAbort(await p)).toBe(true)
+   })
+})
+
+// apiStream: the feed card's POST /api/fetch?id= (admin-integration design
+// §3.2). The timer covers the headers only — the stream is unbounded and the
+// caller's signal is what ends it — and the answer is classified like send()'s.
+describe("apiStream", () => {
+   const sse = (text: string, status = 200, headers: Record<string, string> = {}): Response =>
+      new Response(text, { status, headers: { "Content-Type": "text/event-stream", ...headers } })
+
+   it("POSTs with no body, asks for text/event-stream, and resolves with the body stream", async () => {
+      answer = async () => sse("event: done\ndata: {}\n\n")
+      const stream = await apiStream("/api/fetch", [["id", "5"]])
+      expect(calls[0].url).toBe("/api/fetch?id=5&i=inst")
+      expect(calls[0].init.method).toBe("POST")
+      expect(calls[0].init.body).toBeUndefined()
+      expect(calls[0].init.credentials).toBe("same-origin")
+      expect(calls[0].init.headers).toEqual({ Accept: "text/event-stream" })
+      expect(stream).toBeInstanceOf(ReadableStream)
+      expect(await new Response(stream).text()).toBe("event: done\ndata: {}\n\n")
+   })
+
+   it("a charset parameter on the event-stream type is still a stream", async () => {
+      answer = async () => sse("", 200, { "Content-Type": "text/event-stream; charset=utf-8" })
+      await expect(apiStream("/api/fetch")).resolves.toBeInstanceOf(ReadableStream)
+   })
+
+   it("a redirected answer is session-expired and raises the prompt", async () => {
+      answer = async () => {
+         const r = sse("")
+         Object.defineProperty(r, "redirected", { value: true })
+         return r
+      }
+      const e = await apiStream("/api/fetch", [["id", "5"]]).catch((x: unknown) => x)
+      expect(e).toMatchObject({ kind: "session" })
+      expect(model.sessionExpired()).toBe(true)
+   })
+
+   it("a 401 is session-expired", async () => {
+      answer = async () => json(401, { error: "unauthorized" })
+      const e = await apiStream("/api/fetch").catch((x: unknown) => x)
+      expect(e).toMatchObject({ kind: "session", status: 401 })
+      expect(model.sessionExpired()).toBe(true)
+   })
+
+   it("a 2xx that is not an event stream (the auth proxy's login page) is session-expired", async () => {
+      answer = async () => new Response("<html>login</html>", { status: 200, headers: { "Content-Type": "text/html" } })
+      const e = await apiStream("/api/fetch").catch((x: unknown) => x)
+      expect(e).toMatchObject({ kind: "session", status: 200 })
+      expect(model.sessionExpired()).toBe(true)
+   })
+
+   it("any other non-2xx is an http error whose message is the unwrapped {error}", async () => {
+      answer = async () => json(409, { error: "store locked" })
+      const e = await apiStream("/api/fetch", [["id", "5"]]).catch((x: unknown) => x)
+      expect(e).toBeInstanceOf(ApiError)
+      expect(e).toMatchObject({ kind: "http", status: 409, error: "store locked", message: "store locked" })
+      expect(model.sessionExpired()).toBe(false)
+   })
+
+   it("a non-JSON error body is the message as text", async () => {
+      answer = async () => new Response("forbidden\n", { status: 403, headers: { "Content-Type": "text/plain" } })
+      const e = await apiStream("/api/fetch").catch((x: unknown) => x)
+      expect(e).toMatchObject({ kind: "http", status: 403, message: "forbidden" })
+      expect((e as ApiError).error).toBeUndefined()
+   })
+
+   it("a rejected fetch is a network error", async () => {
+      answer = async () => {
+         throw new TypeError("Failed to fetch")
+      }
+      await expect(apiStream("/api/fetch")).rejects.toMatchObject({ kind: "network", status: 0 })
+   })
+
+   it("times out when the headers never arrive, but not while the stream runs", async () => {
+      vi.useFakeTimers()
+      answer = (_u, init) => hung(init)
+      const s = settled(apiStream("/api/fetch"))
+      await vi.advanceTimersByTimeAsync(API_TIMEOUT_MS)
+      expect(s.error()).toMatchObject({ kind: "timeout" })
+
+      // Headers at once, a body that stays open: no timer ends it.
+      let ctl!: ReadableStreamDefaultController<Uint8Array>
+      answer = async () =>
+         new Response(
+            new ReadableStream<Uint8Array>({
+               start(c) {
+                  ctl = c
+               },
+            }),
+            { status: 200, headers: { "Content-Type": "text/event-stream" } },
+         )
+      const stream = await apiStream("/api/fetch")
+      const reader = stream.getReader()
+      await vi.advanceTimersByTimeAsync(API_TIMEOUT_MS * 3)
+      ctl.enqueue(new TextEncoder().encode("x"))
+      const { value, done } = await reader.read()
+      expect(done).toBe(false)
+      expect(new TextDecoder().decode(value)).toBe("x")
+   })
+
+   it("the caller's signal aborts before the headers and, later, the stream itself", async () => {
+      const pre = new AbortController()
+      pre.abort()
+      const e1 = await apiStream("/api/fetch", [], { signal: pre.signal }).catch((x: unknown) => x)
+      expect(isAbort(e1)).toBe(true)
+      expect(calls).toHaveLength(0)
+
+      answer = (_u, init) => hung(init)
+      const ctrl = new AbortController()
+      const p = apiStream("/api/fetch", [], { signal: ctrl.signal }).catch((x: unknown) => x)
+      ctrl.abort()
+      expect(isAbort(await p)).toBe(true)
+
+      // After the headers: the fetch's own signal is what the caller's abort
+      // reaches, so the body read fails once the caller aborts.
+      answer = async (_u, init) => stalledBody(init.signal)
+      const live = new AbortController()
+      // stalledBody labels itself JSON; relabel for the stream check.
+      answer = async (_u, init) => {
+         const r = stalledBody(init.signal)
+         return new Response(r.body, { status: 200, headers: { "Content-Type": "text/event-stream" } })
+      }
+      const stream = await apiStream("/api/fetch", [], { signal: live.signal })
+      const reading = stream.getReader().read()
+      live.abort()
+      await expect(reading).rejects.toBeDefined()
    })
 })

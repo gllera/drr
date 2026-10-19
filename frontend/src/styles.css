@@ -3685,6 +3685,37 @@ html:has(body.srr-view-list) {
    border-radius: var(--radius);
    overflow-wrap: anywhere;
 }
+/* "N new articles" after a Fetch now on the feed card: one quiet line under
+   the Health grid, in the grid's size. */
+.srr-info-new {
+   margin: 0;
+   font-size: var(--text-sm);
+   color: var(--fg);
+   font-variant-numeric: tabular-nums;
+}
+/* The feed card's actions row (picker.ts infoActions): "Fetch now" on the
+   dialog button style, the admin deep link on the card's link style, one flex
+   line at the card's bottom with the link pushed to the far end. */
+.srr-info-actions {
+   display: flex;
+   align-items: center;
+   justify-content: space-between;
+   flex-wrap: wrap;
+   gap: 0.5rem 0.75rem;
+   padding-top: 0.2rem;
+}
+.srr-info-fetch:disabled {
+   opacity: 0.6;
+   cursor: default;
+   &:hover {
+      background: none;
+      border-color: var(--accent);
+   }
+}
+.srr-info-manage {
+   margin-left: auto;
+   font-size: var(--text-sm);
+}
 
 /* Anchored context menu (dropdown.ts showContextMenu) — a small card of action
    rows floated just above the bottom toolbar: the frontier menu (right-click /

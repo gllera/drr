@@ -250,4 +250,58 @@ describe("browser: filter picker & mark menu", () => {
          await close()
       }
    })
+
+   // Spec §3.2: the feed card's "Fetch now" POSTs /api/fetch?id= and follows
+   // the stream into the card; `done` asks for a refresh, and the open picker's
+   // badges repaint from the new state. The fixture grows BEFORE the click, so
+   // this fetch is the first to see the item. On Sport (feed 1): untagged, so
+   // its row is not folded under a collapsed tag group, and "sport title 2"
+   // misses the `ones` rule. Last in the file on purpose: the article it adds
+   // stays in the store, and every case above counts four.
+   it("Fetch now on a feed card streams and the counts follow", async () => {
+      expect((await api(d).state()).feeds["1"]).toMatchObject({ total: 2, unread: 2 })
+      const [page, close] = await open()
+      try {
+         await page.click(".srr-filter")
+         await waitPicker(page)
+         await page.click(".srr-picker-info")
+         await page.click('.srr-picker [data-value="1"]')
+         await page.waitForSelector(".srr-info-dialog.srr-open")
+         expect(await page.$eval(".srr-info-title", (e) => e.textContent)).toBe("Sport")
+         expect(await page.$eval(".srr-info-actions .srr-info-fetch", (e) => e.textContent)).toBe("Fetch now")
+         expect(await page.$eval(".srr-info-actions .srr-info-manage", (e) => (e as HTMLAnchorElement).href)).toBe(
+            `${d.baseUrl}admin.html#feeds/1`,
+         )
+         expect(await page.$(".srr-info-new")).toBeNull()
+
+         feeds.set("/sport.xml", rssFeed("Sport", nItems(3, "sport", 10)))
+         const at = mark(d)
+         await page.click(".srr-info-fetch")
+         await page.waitForFunction(() => document.querySelector(".srr-info-new")?.textContent === "1 new article", {
+            timeout: 60_000,
+         })
+         // The stream ended: the button is usable again.
+         await page.waitForFunction(() => {
+            const b = document.querySelector(".srr-info-fetch") as HTMLButtonElement | null
+            return !!b && b.textContent === "Fetch now" && !b.disabled
+         })
+         expect(since(d, at, /^POST \/api\/fetch\?id=1(&|$)/).length).toBe(1)
+         expect((await api(d).state()).feeds["1"]).toMatchObject({ total: 3, unread: 3 })
+
+         // The refresh the card asked for repaints the picker underneath.
+         await page.waitForFunction(
+            () =>
+               document.querySelector('.srr-picker-filter a[data-value="1"]')?.querySelector(".srr-unread")
+                  ?.textContent === "×3",
+            { timeout: 20_000 },
+         )
+         expect(await badge(page, '.srr-picker-filter a[data-value=""]')).toBe("×5")
+         expect(await badge(page, '.srr-picker-filter a[data-value="0"]')).toBe("×2")
+
+         await page.click(".srr-info-close")
+         await page.waitForFunction(() => !document.querySelector(".srr-info-dialog.srr-open"))
+      } finally {
+         await close()
+      }
+   })
 })

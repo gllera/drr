@@ -3,8 +3,8 @@
 // many articles go with the feed and how many of them are ★ Saved — deleting a
 // feed deletes its saved articles too (spec §3.5).
 
-import { beforeAll, beforeEach, describe, expect, it } from "vitest"
-import { applyFeedEvent, deleteConfirmQuestion } from "./feeds"
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
+import { applyFeedEvent, deleteConfirmQuestion, flashRow } from "./feeds"
 import { renderers, state } from "./store"
 import type { FeedListView, OverviewView } from "./types"
 
@@ -44,6 +44,10 @@ beforeEach(() => {
    state.currentTab = "feeds"
 })
 
+afterEach(() => {
+   vi.useRealTimers()
+})
+
 describe("deleteConfirmQuestion", () => {
    it("states the stored count and the ★ Saved count", () => {
       expect(deleteConfirmQuestion(feed({ total: 12, saved: 3 }))).toBe(
@@ -70,5 +74,29 @@ describe("feed rows", () => {
       applyFeedEvent({ id: 1, title: "News", new: 5 })
       expect(state.snapshot.feeds[0].total).toBe(17)
       expect(state.snapshot.total).toBe(17)
+   })
+
+   it("each row carries an Open in reader link to ./#!<id>", () => {
+      state.snapshot = snapshot([feed({ id: 0, title: "Zero" }), feed({ id: 3, title: "Three" })])
+      renderers.feeds()
+      const links = [...document.querySelectorAll<HTMLAnchorElement>('#feeds td.actions a[title="Open in reader"]')]
+      expect(links.map((a) => a.getAttribute("href"))).toEqual(["./#!3", "./#!0"]) // sorted by title
+      expect(links[0].href).toBe(new URL("./#!3", location.href).href)
+      expect(links.map((a) => a.closest("tr")?.dataset.id)).toEqual(["3", "0"])
+   })
+
+   it("flashRow highlights the feed's row for 1.2 s", () => {
+      vi.useFakeTimers()
+      state.snapshot = snapshot([feed({ id: 0 }), feed({ id: 3 })])
+      renderers.feeds()
+      flashRow(3)
+      const row = document.querySelector('#feeds tr[data-id="3"]')!
+      expect(row.classList.contains("row-flash")).toBe(true)
+      expect(document.querySelector('#feeds tr[data-id="0"]')?.classList.contains("row-flash")).toBe(false)
+      vi.advanceTimersByTime(1199)
+      expect(row.classList.contains("row-flash")).toBe(true)
+      vi.advanceTimersByTime(1)
+      expect(row.classList.contains("row-flash")).toBe(false)
+      flashRow(99) // no such row: a no-op
    })
 })
