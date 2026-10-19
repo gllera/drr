@@ -1,10 +1,10 @@
-// Serve-side view types the admin console renders from. These mirror the Go
-// structs in backend/serve_overview.go + backend/serve_feeds.go (overviewView /
-// feedListView / tagCount) and backend/engine (Recipe). They are the
-// server's admin-API projection — NOT the writer↔reader pack contract — so they
-// are deliberately hand-written here (not emitted by `srr gen-ts`, which only
-// covers the reader-facing wire types). Keep the whole mirror in this one file
-// so any drift against the Go shapes is one diff to review.
+// Serve-side view types the management dialogs render from (moved verbatim
+// from admin/types.ts). These mirror the Go structs in backend/serve_overview.go
+// + backend/serve_feeds.go (overviewView / feedListView / tagCount) and
+// backend/engine (Recipe). They are the server's admin-API projection — NOT the
+// reader's wire types (format.gen.ts) — so they are deliberately hand-written
+// here. Keep the whole mirror in this one file so any drift against the Go
+// shapes is one diff to review.
 
 // One feed row in GET /api/overview (backend feedListView). The omitempty Go
 // fields are optional here; the console mutates the health fields optimistically

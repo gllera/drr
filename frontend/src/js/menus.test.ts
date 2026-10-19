@@ -20,6 +20,10 @@ vi.mock("./nav", () => nav)
 // is stood in for here.
 vi.mock("./picker", () => ({ renderStatus: vi.fn() }))
 vi.mock("./els", () => ({ el: { feed: document.createElement("button") } }))
+// The two management dialogs are their own modules' (manage/*.test.ts); the
+// menu only names them.
+vi.mock("./manage/recipes", () => ({ showRecipesDialog: vi.fn(async () => {}) }))
+vi.mock("./manage/maintenance", () => ({ showMaintenanceDialog: vi.fn(async () => {}) }))
 
 import * as menus from "./menus"
 
@@ -113,7 +117,8 @@ describe("the settings menu's mark all read", () => {
          "Shortcuts and gestures…",
          "Image proxy…",
          "Backup / Restore…",
-         "Admin…",
+         "Recipes…",
+         "Maintenance…",
       ])
       expect(row("Search articles…").disabled).toBe(false)
    })

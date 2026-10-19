@@ -78,8 +78,8 @@ frontend/node_modules/.package-lock.json: frontend/package-lock.json
 typecheck-fe lint-fe format-check-fe format-fe test-fe smoke-fe: frontend/node_modules/.package-lock.json
 	cd frontend && npm run $(@:-fe=)
 
-# dev-fe: Parcel's dev server (:1234) for index.html, admin.html and
-# design.html. Its .proxyrc.js forwards /api/ and /assets/ to a drr serve at
+# dev-fe: Parcel's dev server (:1234) for index.html and design.html. Its
+# .proxyrc.js forwards /api/ and /assets/ to a drr serve at
 # DRR_SERVE_ADDR and answers /design.json from DRR_DESIGN_DIR. With
 # DRR_DATA=<data dir>, that serve runs beside Parcel (DEV_DRR_BIN, a path from
 # the repo root: build-be's dist/drr by default — not DRR_BIN, which the
@@ -105,9 +105,8 @@ dev-fe: frontend/node_modules/.package-lock.json
 # matters because the whole dir SHIPS: embed-fe copies it into the binary, so
 # the pile would be embedded too. The wipe lives in package.json (scoped to
 # dist/drrf, NEVER dist/ — dist/ also holds the linked dist/drr and the
-# cross-compiled dist/drr-* binaries) and runs once before both Parcel builds
-# (the reader, then the admin page — two builds so a multi-entry build doesn't
-# hoist shared chunks into the reader bundle).
+# cross-compiled dist/drr-* binaries) and runs once before the one Parcel
+# build (the reader; its management dialogs are part of the same bundle).
 build-fe: frontend/node_modules/.package-lock.json
 	cd frontend && npm run build
 

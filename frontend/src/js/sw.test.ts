@@ -524,7 +524,7 @@ describe("the shell", () => {
    })
 
    it("leaves every other navigation to the browser", async () => {
-      expect((await request(navigation("/admin.html"))).handled).toBe(false)
+      expect((await request(navigation("/other.html"))).handled).toBe(false)
       expect((await request(navigation("/api/export"))).handled).toBe(false)
    })
 

@@ -85,21 +85,43 @@ multi-store, Windows.
 
 ### 2.2 One process, embedded reader
 
-`drr serve` is the whole runtime: the read API, the admin API, the reader and admin page, `/assets/*`
-and the fetch loop (`--interval`). CLI commands and `drr mcp` (stdio) open the same database directly.
+`drr serve` is the whole runtime: the read API, the admin API, the reader, `/assets/*` and the fetch
+loop (`--interval`). CLI commands and `drr mcp` (stdio) open the same database directly.
 
-The admin page is hash-addressed (`#feeds`, `#recipes`, `#tools` pick a tab), and since Part A of the
-admin integration (D80) its hash reaches one feed:
+The reader is the one document (D81). srr's admin console (`admin.html`, three hash-addressed tabs:
+Feeds, Recipes, Tools) is retired; its surfaces live inside the reader, each opened from where its
+subject already is. Part A of the admin integration (D80) had kept the two documents and linked them
+(admin's `#feeds/<id>`, its "Reader" link, the feed card's "Manage in Admin…"); Part B folded the
+console in, and because its phases shipped as one change set nothing ever linked to `admin.html`,
+there is no redirect and the reader's hash grammar (§5.3) did not grow.
 
-- `#feeds/<id>` opens the Feeds tab and, once the snapshot is loaded, that feed's edit modal, with its
-  row scrolled into view and flashed for a beat; `#feeds/new` opens the add modal; an id the snapshot
-  does not hold opens the tab with the banner "No feed with id N". The segment is consumed on arrival
-  (the hash is rewritten to `#feeds` with `replaceState`), so a reload or a closed modal does not
-  reopen it; `boot` and the `hashchange` listener both route it.
-- Links between the two documents are resolved against the page, never root-absolute. Admin's header
-  carries a "Reader" link to `./`, or to `./#!<id>` when admin was opened from that feed's card
-  (§5.3), which admin remembers; every feed row carries an "Open in reader" link to `./#!<id>`, the
-  feed's list-lane hash. The reader reaches admin's editor through `admin.html#feeds/<id>`.
+- **Feeds** are the picker's Manage mode, a fourth row mode beside pick, Info and ★ Favorites: the header's
+  "Manage feeds" toggle enters it and shows "Add feed…"; a feed row tap opens the **feed editor**, a
+  dialog with admin's fields (title, URL + probe, tag, recipe, no-title, expiry, dedup days/title, the
+  Advanced fold: ingest, pipe steps, secret scopes), Save, Delete (confirmed; the question states how
+  many of the feed's articles are in ★ Saved) and Preview; `[ALL]`, ★ Saved and the tag headers are
+  inert in this mode. The feed card's "Edit feed…" opens the same editor (§5.3). Of admin's health
+  board only the store pulse survives, on the store card (§5.3); the grade-filter toggles are gone,
+  the picker's grade tints and type-to-filter covering them.
+- **Recipes…** and **Maintenance…** are two items of the settings menu, each a dialog. Recipes holds
+  the table, the recipe editor and the preview panel (the sandboxed `srcdoc` iframe admin used, inert
+  under the reader CSP too). Maintenance holds "Fetch all" with its per-feed log, OPML import (the
+  dry-run review sheet, then `/api/feeds/apply`) and export, the config export, the dedup pool, the
+  generation readout, the store check and the server and reader versions; the two exports are the
+  only navigations a management surface makes.
+- The surfaces read `GET /api/overview` **lazily**, when they open, through one snapshot module
+  (`frontend/src/js/manage/overview.ts`: one in-flight read shared by concurrent callers), and write
+  through the reader's own transport (`api.ts` grows `apiRequest`; it stays `model.sessionExpired`'s
+  one writer, so a redirect or a 401 during a save raises the session prompt). They never write
+  `model.*`: every mutation ends in `refresh.requestRefresh()` and a re-read of the snapshot, which is
+  how the picker learns of a renamed or added feed, with no reload.
+- The dialogs are native `<dialog>` elements opened with `showModal()`
+  (`frontend/src/js/manage/kit.ts`; built per open, removed on close), not the reader's `.srr-dialog`
+  overlay: they stack (a confirm over the editor, a preview over Recipes), the browser traps focus and
+  the rest of the page is inert. Their Escape is claimed, so the reader's keymap stands down and the
+  picker beneath stays open; every other key stops at the dialog. Their CSS is admin's, ported under
+  the scope `dialog.srr-mdlg` (`frontend/src/manage.css`) with its class names and its own tokens;
+  nothing in it matches outside a management dialog.
 
 Embedding (the Go module root is `backend/`, and `go:embed` cannot reach outside it):
 
@@ -247,8 +269,8 @@ Inherited from the srr fix and kept as invariants:
 1. **`/api/*` only** accepts `fetch()`-shaped requests: `Sec-Fetch-Dest` absent, or `empty` with
    `Sec-Fetch-Mode` `cors`/`same-origin` (or absent). The single exception is a `GET`/`HEAD`
    `document` navigation to exactly `/api/export`.
-2. **Non-API routes** — the shell (`/`, `/index.html`, `/admin.html`, hashed `*.js`/`*.css`,
-   `sw.<hash>.js`, `manifest.webmanifest`, icons) and `/assets/*` — are `GET`/`HEAD` only (405
+2. **Non-API routes** — the shell (`/`, `/index.html`, hashed `*.js`/`*.css`, `sw.<hash>.js`,
+   `manifest.webmanifest`, icons) and `/assets/*` — are `GET`/`HEAD` only (405
    otherwise) and side-effect-free; the fetch-only rule does not apply to them.
 3. No GET route has a side effect; writes are POST/PUT/DELETE. JSON request bodies must declare
    `application/json` (415 otherwise) and contain exactly one JSON value (400 on trailing content).
@@ -256,10 +278,16 @@ Inherited from the srr fix and kept as invariants:
    exactly `base + <asset key>` (`assets/<2hex>/<16hex><ext>`); `ping`/`background` are dropped and
    `track`/`input` removed.
 5. Response headers (rules that live in Caddy for srr move into tested Go code):
-   - API responses: the strict admin CSP, `nosniff`, `Referrer-Policy: no-referrer`,
+   - API responses: the strict CSP (`default-src 'self'`, …; the admin page's once, kept as defense
+     in depth after that page's retirement, D81), `nosniff`, `Referrer-Policy: no-referrer`,
      `X-Frame-Options: DENY`.
-   - `index.html`: the reader CSP; `admin.html`: the admin CSP; both, `/`, `manifest.webmanifest`
-     and `sw.<hash>.js`: `Cache-Control: no-cache, must-revalidate`.
+   - `index.html` and `/`: the reader CSP header — the page's meta policy plus `frame-ancestors
+     'none'`, a directive a meta cannot carry — and `X-Frame-Options: DENY`: the reader hosts the
+     management dialogs, so it refuses framing as admin did (D81). The dev server sends no header,
+     so the reader's own `refuseIfFramed` (`frontend/src/js/frame.ts`) replaces a framed document
+     with "drr refuses to run inside a frame. Open it directly." before anything else runs.
+     `index.html`, `/`, `manifest.webmanifest` and `sw.<hash>.js`: `Cache-Control: no-cache,
+     must-revalidate`.
    - Hashed bundle files: `Cache-Control: public, max-age=31536000, immutable`.
    - `manifest.webmanifest`: `Content-Type: application/manifest+json`.
    - `/assets/*`: `Content-Security-Policy: sandbox`, `nosniff`, `Content-Type` from a fixed in-code
@@ -755,12 +783,18 @@ As in srr, except:
   `gen`); feed rows drop `expired`, gain `saved` (how many of the feed's articles are in ★ Saved,
   which the delete confirmation states, §3.5), and `total_art` becomes the live count `total`; the
   `/api/preview` and `/api/resolve` probes stay POST-only;
-- called from the reader too (D80): the feed card's "Fetch now" (§5.3) sends `POST /api/fetch?id=<id>`
-  and reads the same SSE stream admin's per-row fetch reads (`feed`, `error`, `done` frames, the
-  `FeedProgress` payload). The route does not change. The frame parser is one shared leaf,
-  `frontend/src/js/sse.ts`; the reader's own `api.ts` sends the request and classifies the answer the
-  way its other calls are classified (a redirect, a 401 or a 2xx that is not `text/event-stream` is an
-  expired session), and admin's client keeps its own fetch and errors.
+- called from the reader's management surfaces (D80, D81): with `admin.html` retired these routes
+  have no page of their own; the picker's Manage mode and feed editor, the Recipes and Maintenance
+  dialogs and the store card (§2.2, §5.3) call them through the reader's own `api.ts`, which sends
+  the request (no `i`: the management routes are instance-free) and classifies the answer the way its
+  other calls are classified (a redirect, a 401 or a 2xx whose body is not what the route promised —
+  JSON, or `text/event-stream` for a fetch — is an expired session; any other non-2xx the reader's
+  error, a 409 shown as the loop holding the store lock). The routes do not change. The SSE stream of
+  `POST /api/fetch` (`feed`, `error`, `done` frames, the `FeedProgress` payload) has two readers: the
+  feed card's "Fetch now" (`?id=<id>`, §5.3) and the one fetch runner (`frontend/src/js/manage/fetch.ts`)
+  behind "Fetch all" on the store card and in Maintenance, one cycle at a time, a second request
+  refused in place. Every opened stream ends by asking for a refresh. The frame parser is one shared
+  leaf, `frontend/src/js/sse.ts`.
 
 ## 5. The reader
 
@@ -876,9 +910,16 @@ As in srr, except:
   (`refresh.requestRefresh()`) is the truth, and the open card keeps its streamed rows until it is
   closed and reopened. A transport failure takes the reader's usual error path (an expired session
   raises the session prompt) and leaves the card usable; closing the card aborts the request.
-  **Manage in Admin…** links to `admin.html#feeds/<id>`, resolved against the page, and admin's
-  "Reader" link comes back to `#!<id>`, the feed's list-lane hash (§2.2). The store, tag, watch and
-  ★ Saved cards have no actions row.
+  **Edit feed…** closes the card and opens the feed editor (§2.2) in place; a renamed feed re-titles
+  its picker row after the refresh the save asked for, with no reload (D81). The store card (`[ALL]`
+  in Info mode) opens with a **Store** section — "Last fetch" with a pulse chip (ok under 6 h, warn
+  past 6 h, crit past 24 h or never fetched while feeds exist) and, when the pulse is not ok, the line
+  "last fetch <when> — fetch loop may be down" — and ends in its own actions row: **Fetch all** (the
+  one fetch runner's button, reading "Cancel" while the cycle runs, with the readout "Fetching… N
+  feeds, K new" per frame and "Fetched N feeds, K new" at the end, ", F failed" when any; closing the
+  card aborts it; a second cycle is refused in place, never queued) and **Maintenance…** (the dialog,
+  which carries the same button with the per-feed log). The tag, watch and ★ Saved cards have no
+  actions row.
 
 ### 5.4 Light offline
 
@@ -921,7 +962,8 @@ preferences only), `mounts.ts`, filter pins in `pin-ui.ts` (saved-asset pinning 
 `pin.ts`), most of `sw.ts`, `parcel/resolve-store.js`, the `servep` dev script (`make dev-fe` and
 `make design` run Parcel beside `drr serve`, proxied by `.proxyrc.js`). Kept: the pager, split view,
 player (keyed by article id), lightbox, design harness (served by `drr serve` over a fixture
-database; `design.json` moves next to the fixture) and the admin console.
+database; `design.json` moves next to the fixture) and the admin console (folded into the reader on
+2026-10-19, D81; §2.2).
 
 ## 6. Importer
 
@@ -1104,7 +1146,8 @@ operator's go-ahead.
   mid-scroll), mark-all-read + undo, search (the 3-letter rule, a whole-word highlight for a short
   word and a prefix highlight for a 3+ last word), ★ Saved, offline (a cached
   article; outbox replay after reconnect; a 409 keeps the op queued), a re-import changing `instance`,
-  admin flows, the reader attack corpus.
+  the management dialogs (feed editor, Manage mode, Recipes, Maintenance), the framing refusal, the
+  reader attack corpus.
 - **Importer**: fixtures are generated from a worktree at tag `drr-fork-point`: (a) `TestChaosStore`
   seeds 12345, 7, 99 and 2026, plus one store ending on a live delta chain, each checked against its
   own `chaos-oracle.json`; (b) one small store scripted with srr's CLI over local feeds: two watch

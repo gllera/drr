@@ -1,5 +1,6 @@
 // sse.ts — the one SSE frame parser (admin-integration design §3.2), shared
-// by admin's streamSSE (admin/api.ts) and the reader's feed card (picker.ts).
+// by the reader's feed card (picker.ts, "Fetch now") and the management
+// runner (manage/fetch.ts, "Fetch all").
 // A leaf: no imports, no fetch, no error classification — each caller owns
 // its request and what a failed one means; this module only turns a body into
 // frames. The wire is backend/serve_fetch.go's writeSSE: `event: <name>` and

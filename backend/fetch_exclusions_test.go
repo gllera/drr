@@ -20,7 +20,7 @@ import (
 )
 
 // D13/D45: the process's fetch exclusions bind every fetch path of the
-// process, not only the loop: the admin page's fetch-all and per-feed fetch,
+// process, not only the loop: the reader's fetch-all and per-feed fetch,
 // MCP drr_fetch and `drr fetch`.
 
 // setExclusions installs a process's exclusions for one test.
@@ -59,7 +59,7 @@ func postFetch(t *testing.T, srv *httptest.Server, query string) string {
 	return string(body)
 }
 
-// The admin page's fetch-all skips an excluded feed (its server is never hit)
+// The reader's fetch-all skips an excluded feed (its server is never hit)
 // and fetches the rest; naming the excluded feed reports the refusal in-band.
 func TestFetchExclusionsBindTheAdminFetches(t *testing.T) {
 	db, _ := setupTestDB(t)

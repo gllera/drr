@@ -24,7 +24,7 @@ export function articlesCache(instance: string): string {
 
 export type Route =
    | { kind: "navigate-shell" } // a navigation to "/" or "/index.html"
-   | { kind: "navigate-other" } // any other navigation: passthrough (admin, /api/export)
+   | { kind: "navigate-other" } // any other navigation: passthrough (/api/export)
    | { kind: "shell" } // RE_SHELL_HASHED
    | { kind: "state"; conditional: boolean } // GET /api/state; conditional = has If-None-Match
    | { kind: "list" } // GET /api/list?…
@@ -52,8 +52,8 @@ export function classify(req: RouteRequest, origin: string): Route {
    if (req.method !== "GET" || url.origin !== origin) return { kind: "pass" }
    const path = url.pathname
    if (req.mode === "navigate") {
-      // Only the reader's own document is cached. /admin.html and the
-      // /api/export download (spec §2.6 item 1) are never stored.
+      // Only the reader's own document is cached; the /api/export download
+      // (spec §2.6 item 1) is never stored.
       return path === "/" || path === "/index.html" ? { kind: "navigate-shell" } : { kind: "navigate-other" }
    }
    if (path === "/api/state") return { kind: "state", conditional: req.headers.has("If-None-Match") }

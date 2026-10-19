@@ -96,7 +96,7 @@ func fireNotify(ctx context.Context, alerts []notifyAlert) {
 // nobody.
 //
 // In-process only. The turns order the writers of THIS process (serve's loop,
-// the admin page's fetch, drr_fetch); a separate `drr fetch` process writing
+// the reader's fetch, drr_fetch); a separate `drr fetch` process writing
 // the same store keeps its own, so alerts across processes stay unordered.
 var notifyTurns struct {
 	sync.Mutex

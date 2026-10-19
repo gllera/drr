@@ -10,7 +10,7 @@ import (
 
 var testShell = fstest.MapFS{
 	"index.html":            {Data: []byte("<!doctype html><title>reader</title>")},
-	"admin.html":            {Data: []byte("<!doctype html><title>admin</title>")},
+	"other.html":            {Data: []byte("<!doctype html><title>other</title>")},
 	"frontend.0123abcd.js":  {Data: []byte("console.log(1)")},
 	"frontend.0123abcd.css": {Data: []byte("body{}")},
 	"sw.89abcdef.js":        {Data: []byte("self.x=1")},
@@ -40,9 +40,8 @@ func TestShellHeaders(t *testing.T) {
 	for _, tc := range []struct {
 		path, ctype, cache, csp, body string
 	}{
-		{"/", "text/html; charset=utf-8", noCache, readerCSP, "reader"},
-		{"/index.html", "text/html; charset=utf-8", noCache, readerCSP, "reader"},
-		{"/admin.html", "text/html; charset=utf-8", noCache, webUICSP, "admin"},
+		{"/", "text/html; charset=utf-8", noCache, readerCSPHeader, "reader"},
+		{"/index.html", "text/html; charset=utf-8", noCache, readerCSPHeader, "reader"},
 		{"/manifest.webmanifest", "application/manifest+json", noCache, "", "{}"},
 		{"/sw.89abcdef.js", "text/javascript; charset=utf-8", noCache, "", "self.x"},
 		{"/frontend.0123abcd.js", "text/javascript; charset=utf-8", immutable, "", "console"},
@@ -72,8 +71,11 @@ func TestShellHeaders(t *testing.T) {
 			t.Errorf("%s body = %q, want it to contain %q", tc.path, rec.Body.String(), tc.body)
 		}
 	}
-	if got := shellReq(t, h, http.MethodGet, "/admin.html", nil).Header().Get("X-Frame-Options"); got != "DENY" {
-		t.Errorf("admin.html X-Frame-Options = %q, want DENY", got)
+	// The reader hosts the management dialogs (design §4.6), so it refuses
+	// framing: the header policy carries frame-ancestors, and the legacy header
+	// says the same for browsers that read only that one.
+	if got := shellReq(t, h, http.MethodGet, "/index.html", nil).Header().Get("X-Frame-Options"); got != "DENY" {
+		t.Errorf("index.html X-Frame-Options = %q, want DENY", got)
 	}
 	// "/" serves the index bytes in place: no redirect.
 	if rec := shellReq(t, h, http.MethodGet, "/index.html", nil); rec.Header().Get("Location") != "" {
@@ -86,7 +88,7 @@ func TestShellMethodNotAllowed(t *testing.T) {
 	setupTestDB(t)
 	h := newMuxFS(testShell)
 	for _, tc := range []struct{ method, path string }{
-		{http.MethodPost, "/"}, {http.MethodPut, "/index.html"}, {http.MethodDelete, "/admin.html"},
+		{http.MethodPost, "/"}, {http.MethodPut, "/index.html"}, {http.MethodDelete, "/other.html"},
 		{http.MethodPost, "/frontend.0123abcd.js"}, {http.MethodPatch, "/nope"}, {http.MethodPost, "/mcp"},
 	} {
 		rec := shellReq(t, h, tc.method, tc.path, nil)

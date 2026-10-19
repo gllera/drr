@@ -68,6 +68,29 @@ import { isStale } from "./fmt"
 const refresh = vi.hoisted(() => ({ lastRefreshError: vi.fn(() => ""), requestRefresh: vi.fn() }))
 vi.mock("./refresh", () => refresh)
 
+// The management surfaces the picker opens (admin-integration design §4.1):
+// the feed editor (manage mode's row tap, "Add feed…", the card's "Edit
+// feed…"), the one "Fetch all" runner and the Maintenance dialog. Mocked at
+// the boundary: what the picker asks for is the assertion, the dialogs
+// themselves are their own modules' tests.
+const feedEditor = vi.hoisted(() => ({
+   editFeed: vi.fn<(id: number) => Promise<void>>(async () => {}),
+   addFeed: vi.fn<() => Promise<void>>(async () => {}),
+}))
+vi.mock("./manage/feed-editor", () => feedEditor)
+const manageFetch = vi.hoisted(() => ({
+   fetchAll: vi.fn<typeof import("./manage/fetch").fetchAll>(async () => ({
+      feeds: 0,
+      failed: 0,
+      fresh: 0,
+      error: "",
+   })),
+   fetchAllRunning: vi.fn(() => false),
+}))
+vi.mock("./manage/fetch", () => manageFetch)
+const maintenance = vi.hoisted(() => ({ showMaintenanceDialog: vi.fn<() => Promise<void>>(async () => {}) }))
+vi.mock("./manage/maintenance", () => maintenance)
+
 type Picker = typeof import("./picker")
 
 const SKELETON =
@@ -75,6 +98,8 @@ const SKELETON =
    `<header class="srr-picker-head"><h2 class="srr-picker-title">Feeds</h2>` +
    `<button class="srr-picker-fav" aria-pressed="false"></button>` +
    `<button class="srr-picker-info" aria-pressed="false"></button>` +
+   `<button class="srr-picker-manage" aria-pressed="false"></button>` +
+   `<button class="srr-picker-add" hidden>Add feed…</button>` +
    `<button class="srr-picker-showread" aria-pressed="false"></button>` +
    `<button class="srr-picker-close"></button>` +
    `<div class="srr-picker-search">` +
@@ -847,10 +872,11 @@ describe("info dialog", () => {
    })
 })
 
-// The feed card's actions row (admin-integration design §3.2): "Fetch now"
-// POSTs /api/fetch?id= through api.ts's apiStream and rewrites the card's
-// Health rows from the SSE stream; "Manage in Admin…" deep-links admin's feed
-// editor. Only the feed card has the row.
+// The feed card's actions row (admin-integration design §3.2, §4.1): "Fetch
+// now" POSTs /api/fetch?id= through api.ts's apiStream and rewrites the card's
+// Health rows from the SSE stream; "Edit feed…" closes the card and opens the
+// feed's editor. The tag and watch cards have no row; the store card's own
+// row (Fetch all, Maintenance…) is the last describe's.
 describe("feed card actions", () => {
    type Init = RequestInit & { signal: AbortSignal }
    const calls: Array<{ url: string; init: Init }> = []
@@ -912,20 +938,25 @@ describe("feed card actions", () => {
    }
    const fetchBtn = () => $<HTMLButtonElement>(".srr-info-actions .srr-info-fetch")
 
-   it("a feed card has an actions row: Fetch now and Manage in Admin…", async () => {
+   it("the feed card's actions row carries Edit feed… and no admin link", async () => {
       await openCard()
       const row = $(".srr-info-actions")
       expect(row.parentElement).toBe($(".srr-info-body")) // at the card's bottom, after the sections
       expect(row).toBe($(".srr-info-body").lastElementChild)
-      expect($(".srr-info-actions button").textContent).toBe("Fetch now")
-      const a = $<HTMLAnchorElement>(".srr-info-actions a")
-      expect(a.textContent).toBe("Manage in Admin…")
-      expect(a.href.endsWith("admin.html#feeds/5")).toBe(true)
-      expect(a.target).toBe("_self") // the shell's <base target="_blank"> is for article links
-      expect(a.href).toBe(new URL("admin.html#feeds/5", location.href).href) // page-relative, never root-absolute
+      expect($$(".srr-info-actions button").map((b) => b.textContent)).toEqual(["Fetch now", "Edit feed…"])
+      expect($$(".srr-info-actions a")).toHaveLength(0) // admin.html is gone (design §4.4)
+      expect($(".srr-info-edit").textContent).toBe("Edit feed…")
    })
 
-   it("feed id 0 links to #feeds/0 and fetches id=0", async () => {
+   it("Edit feed… closes the card and calls editFeed(id)", async () => {
+      await openCard()
+      $(".srr-info-edit").click()
+      expect($(".srr-info-dialog").classList.contains("srr-open")).toBe(false) // closed first: the editor stacks above the picker, not the card
+      expect(feedEditor.editFeed).toHaveBeenCalledWith(5)
+      expect(hooks.onSelect).not.toHaveBeenCalled()
+   })
+
+   it("feed id 0 edits feed 0 and fetches id=0", async () => {
       const f = feed({ id: 0, title: "Zero" })
       data.db.feeds = { 0: f }
       data.groupFeedsByTag.mockReturnValue({ tagged: new Map(), sortedTags: [], untagged: [f] })
@@ -933,13 +964,14 @@ describe("feed card actions", () => {
       picker.open()
       $(".srr-picker-info").click()
       $('.srr-picker-filter a[data-value="0"]').dispatchEvent(click())
-      expect($<HTMLAnchorElement>(".srr-info-actions a").href.endsWith("admin.html#feeds/0")).toBe(true)
       fetchBtn().click()
       await settle()
       expect(calls[0].url).toMatch(/^\/api\/fetch\?id=0(&|$)/)
+      $(".srr-info-edit").click()
+      expect(feedEditor.editFeed).toHaveBeenCalledWith(0)
    })
 
-   it("the store, tag and watch cards have no actions row", async () => {
+   it("the store card acts (Fetch all, Maintenance…); the tag and watch cards have no actions row", async () => {
       const a = feed({ id: 1, title: "A", tag: "news" })
       data.db.feeds = { 1: a }
       data.groupFeedsByTag.mockReturnValue({ tagged: new Map([["news", [a]]]), sortedTags: ["news"], untagged: [] })
@@ -949,7 +981,9 @@ describe("feed card actions", () => {
       $(".srr-picker-info").click()
       $('.srr-picker-filter a[data-value=""]').dispatchEvent(click())
       expect($(".srr-info-title").textContent).toBe("All feeds")
-      expect($$(".srr-info-actions")).toHaveLength(0)
+      expect($$(".srr-info-actions button").map((b) => b.textContent)).toEqual(["Fetch all", "Maintenance…"])
+      expect($(".srr-info-actions")).toBe($(".srr-info-body").lastElementChild)
+      expect($$(".srr-info-fetch")).toHaveLength(0) // no per-feed Fetch now on the store card
       $(".srr-info-close").click()
       $(".srr-picker-filter .srr-tag-header").dispatchEvent(click())
       expect($(".srr-info-title").textContent).toBe("news")
@@ -1201,15 +1235,15 @@ describe("info dialog modal shell", () => {
    it("info dialog traps Tab — last wraps to first, Shift+Tab first wraps to last", async () => {
       await openFeedInfo()
       // Focusables in DOM order: the ✕ close button, the Source URL link, then
-      // the actions row's Fetch now button and its "Manage in Admin…" link, the last.
+      // the actions row's Fetch now button and its "Edit feed…" button, the last.
       const closeBtn = $(".srr-info-close")
-      const link = $(".srr-info-manage")
-      link.focus()
-      key(link, "Tab") // forward from the last → wraps to the first
+      const edit = $(".srr-info-edit")
+      edit.focus()
+      key(edit, "Tab") // forward from the last → wraps to the first
       expect(document.activeElement).toBe(closeBtn)
       closeBtn.focus()
       key(closeBtn, "Tab", true) // Shift+Tab from the first → wraps to the last
-      expect(document.activeElement).toBe(link)
+      expect(document.activeElement).toBe(edit)
    })
 
    it("info dialog closes on a backdrop mousedown but not a card mousedown", async () => {
@@ -1658,5 +1692,212 @@ describe("the Watch group (keyword-watchlist lanes)", () => {
       $(".srr-picker-info").click()
       $(".srr-watch-group [data-value='w:hot']").dispatchEvent(click())
       expect(infoRows().get("Coverage")).toBe("—")
+   })
+})
+
+describe("manage mode and the store card (admin-integration design §4.1)", () => {
+   const manageOn = () => $(".srr-picker-manage").click()
+   const tick = () => new Promise((r) => setTimeout(r, 0))
+   const settle = async () => {
+      for (let i = 0; i < 10; i++) await tick()
+   }
+
+   // One tagged feed, one untagged, something saved: every row kind on the panel.
+   const mountRows = async () => {
+      const a = feed({ id: 1, title: "A", tag: "news" })
+      const z = feed({ id: 0, title: "Zero" })
+      data.db.feeds = { 1: a, 0: z }
+      data.groupFeedsByTag.mockReturnValue({ tagged: new Map([["news", [a]]]), sortedTags: ["news"], untagged: [z] })
+      nav.savedCount.mockReturnValue(1)
+      const picker = await mount()
+      picker.open()
+      return picker
+   }
+
+   it("the Manage toggle tracks aria-pressed, reveals Add feed…, and open() resets it off", async () => {
+      const picker = await mountRows()
+      const add = $<HTMLButtonElement>(".srr-picker-add")
+      expect($(".srr-picker-manage").getAttribute("aria-pressed")).toBe("false")
+      expect(add.hidden).toBe(true)
+      manageOn()
+      expect($(".srr-picker-manage").getAttribute("aria-pressed")).toBe("true")
+      expect($(".srr-picker").classList.contains("srr-picker-managemode")).toBe(true)
+      expect(add.hidden).toBe(false)
+      manageOn() // second click toggles back off
+      expect($(".srr-picker-manage").getAttribute("aria-pressed")).toBe("false")
+      expect(add.hidden).toBe(true)
+      manageOn()
+      picker.close()
+      picker.open() // a fresh open always starts in picking mode
+      expect($(".srr-picker-manage").getAttribute("aria-pressed")).toBe("false")
+      expect($(".srr-picker").classList.contains("srr-picker-managemode")).toBe(false)
+      expect(add.hidden).toBe(true)
+   })
+
+   it("the row modes are mutually exclusive: Manage leaves Info and ★, and they leave it", async () => {
+      await mountRows()
+      $(".srr-picker-info").click()
+      manageOn()
+      expect($(".srr-picker-info").getAttribute("aria-pressed")).toBe("false")
+      expect($(".srr-picker-manage").getAttribute("aria-pressed")).toBe("true")
+      expect($(".srr-picker").classList.contains("srr-picker-statsmode")).toBe(false)
+      $(".srr-picker-fav").click()
+      expect($(".srr-picker-manage").getAttribute("aria-pressed")).toBe("false")
+      expect($(".srr-picker").classList.contains("srr-picker-managemode")).toBe(false)
+      expect($<HTMLButtonElement>(".srr-picker-add").hidden).toBe(true)
+   })
+
+   it("in manage mode a feed row tap calls editFeed, not onSelect — feed 0 included", async () => {
+      await mountRows()
+      manageOn()
+      $('.srr-picker-filter a[data-value="1"]').dispatchEvent(click())
+      expect(feedEditor.editFeed).toHaveBeenCalledWith(1)
+      $('.srr-picker-filter a[data-value="0"]').dispatchEvent(click())
+      expect(feedEditor.editFeed).toHaveBeenCalledWith(0)
+      expect(feedEditor.editFeed).toHaveBeenCalledTimes(2)
+      expect(hooks.onSelect).not.toHaveBeenCalled()
+      expect($(".srr-info-dialog").classList.contains("srr-open")).toBe(false) // no card either
+   })
+
+   it("in manage mode [ALL], ★ Saved and a tag header are inert", async () => {
+      await mountRows()
+      manageOn()
+      $('.srr-picker-filter a[data-value=""]').dispatchEvent(click())
+      $('.srr-picker-filter a[data-value="~saved"]').dispatchEvent(click())
+      $(".srr-picker-filter .srr-tag-header").dispatchEvent(click())
+      expect(feedEditor.editFeed).not.toHaveBeenCalled()
+      expect(hooks.onSelect).not.toHaveBeenCalled()
+      expect($(".srr-info-dialog").classList.contains("srr-open")).toBe(false)
+   })
+
+   it("Add feed… calls addFeed", async () => {
+      await mountRows()
+      manageOn()
+      $(".srr-picker-add").click()
+      expect(feedEditor.addFeed).toHaveBeenCalledTimes(1)
+   })
+
+   // The store card, opened from [ALL] in Info mode.
+   const openStore = async (fetchedAt: number) => {
+      data.lastFetchedAt.mockReturnValue(fetchedAt)
+      const picker = await mountRows()
+      $(".srr-picker-info").click()
+      $('.srr-picker-filter a[data-value=""]').dispatchEvent(click())
+      expect($(".srr-info-title").textContent).toBe("All feeds")
+      return picker
+   }
+   const fetchAllBtn = () => $<HTMLButtonElement>(".srr-info-fetchall")
+
+   it("the store card shows Last fetch and, past 6 h, the pulse alert with Fetch all", async () => {
+      const t = Math.floor(Date.now() / 1000) - 7 * 3600
+      await openStore(t)
+      // The Store section comes first, then the rollup.
+      expect($$(".srr-info-sec-title").map((h) => h.textContent)).toEqual(["Store", "Content", "Health"])
+      expect(infoRows().get("Last fetch")).toBe(`D${t} (ago${t}) Stale`)
+      expect($(".srr-info-health").dataset.grade).toBe("warn")
+      expect($(".srr-info-error").textContent).toMatch(/^last fetch 7h ago — fetch loop may be down$/)
+      expect(fetchAllBtn().textContent).toBe("Fetch all")
+   })
+
+   it("a fresh store card shows no alert; a never-fetched store with feeds is overdue", async () => {
+      const t = Math.floor(Date.now() / 1000) - 60
+      await openStore(t)
+      expect(infoRows().get("Last fetch")).toBe(`D${t} (ago${t}) Fresh`)
+      expect($(".srr-info-health").dataset.grade).toBeUndefined()
+      expect($$(".srr-info-error")).toHaveLength(0)
+      $(".srr-info-close").click()
+      await openStore(0)
+      expect(infoRows().get("Last fetch")).toBe("Never Overdue")
+      expect($(".srr-info-health").dataset.grade).toBe("crit")
+      expect($(".srr-info-error").textContent).toBe("store never fetched — fetch loop may be down")
+   })
+
+   it("Fetch all on the store card streams and the readout counts", async () => {
+      let finish!: () => void
+      const done = new Promise<void>((r) => (finish = r))
+      let signal: AbortSignal | undefined
+      manageFetch.fetchAll.mockImplementationOnce(async (hd, s) => {
+         signal = s
+         hd.onFeed?.({ id: 1, title: "A", new: 2 })
+         hd.onFeed?.({ id: 0, title: "Zero", error: "boom", new: 0 })
+         await done
+         return { feeds: 2, failed: 1, fresh: 2, error: "" }
+      })
+      await openStore(Math.floor(Date.now() / 1000))
+      const btn = fetchAllBtn()
+      btn.click()
+      await tick()
+      expect(btn.textContent).toBe("Cancel") // the running cycle's one control
+      expect($(".srr-info-new").textContent).toBe("Fetching… 2 feeds, 2 new")
+      expect($(".srr-info-new").nextElementSibling).toBe($(".srr-info-actions")) // the readout sits above the row
+      expect(signal?.aborted).toBe(false)
+      finish()
+      await settle()
+      expect($(".srr-info-new").textContent).toBe("Fetched 2 feeds, 2 new, 1 failed")
+      expect(btn.textContent).toBe("Fetch all")
+      expect($$(".srr-info-error")).toHaveLength(0)
+      expect(manageFetch.fetchAll).toHaveBeenCalledTimes(1)
+   })
+
+   it("Cancel while running aborts the cycle's signal and says so", async () => {
+      manageFetch.fetchAll.mockImplementationOnce(async (hd, s) => {
+         hd.onFeed?.({ id: 1, title: "A", new: 1 })
+         await new Promise<void>((r) => s?.addEventListener("abort", () => r()))
+         return { feeds: 1, failed: 0, fresh: 1, error: "cancelled" }
+      })
+      await openStore(Math.floor(Date.now() / 1000))
+      const btn = fetchAllBtn()
+      btn.click()
+      await tick()
+      expect(btn.textContent).toBe("Cancel")
+      btn.click() // cancels; no second cycle starts
+      await settle()
+      expect(manageFetch.fetchAll).toHaveBeenCalledTimes(1)
+      expect($(".srr-info-new").textContent).toBe("Cancelled after 1 feeds, 1 new")
+      expect(btn.textContent).toBe("Fetch all")
+   })
+
+   it("a refused Fetch all (a cycle already running) shows the error in place and stays usable", async () => {
+      manageFetch.fetchAll.mockRejectedValueOnce(new Error("a fetch is already running"))
+      await openStore(Math.floor(Date.now() / 1000))
+      fetchAllBtn().click()
+      await settle()
+      expect($(".srr-info-error").textContent).toBe("a fetch is already running")
+      expect($$(".srr-info-new")).toHaveLength(0)
+      expect(fetchAllBtn().textContent).toBe("Fetch all")
+      expect($(".srr-info-dialog").classList.contains("srr-open")).toBe(true)
+   })
+
+   it("a cycle-level error rides the readout's result and an error box", async () => {
+      manageFetch.fetchAll.mockResolvedValueOnce({ feeds: 3, failed: 0, fresh: 4, error: "the fetch failed" })
+      await openStore(Math.floor(Date.now() / 1000))
+      fetchAllBtn().click()
+      await settle()
+      expect($(".srr-info-new").textContent).toBe("Fetched 3 feeds, 4 new")
+      expect($(".srr-info-error").textContent).toBe("the fetch failed")
+   })
+
+   it("closing the store card mid-cycle aborts it and paints nothing after", async () => {
+      let signal: AbortSignal | undefined
+      manageFetch.fetchAll.mockImplementationOnce(async (_hd, s) => {
+         signal = s
+         await new Promise<void>((r) => s?.addEventListener("abort", () => r()))
+         return { feeds: 0, failed: 0, fresh: 0, error: "cancelled" }
+      })
+      await openStore(Math.floor(Date.now() / 1000))
+      fetchAllBtn().click()
+      await tick()
+      expect(signal?.aborted).toBe(false)
+      $(".srr-info-close").click()
+      expect(signal?.aborted).toBe(true)
+      await settle()
+      expect($(".srr-info-body").childElementCount).toBe(0)
+   })
+
+   it("Maintenance… closes the card and opens the dialog", async () => {
+      await openStore(Math.floor(Date.now() / 1000))
+      $(".srr-info-maint").click()
+      expect($(".srr-info-dialog").classList.contains("srr-open")).toBe(false)
+      expect(maintenance.showMaintenanceDialog).toHaveBeenCalledTimes(1)
    })
 })

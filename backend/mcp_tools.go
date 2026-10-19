@@ -154,7 +154,7 @@ func mcpListArticles(ctx context.Context, _ *mcp.CallToolRequest, in listArticle
 
 // --- drr_overview -----------------------------------------------------------
 
-// overviewOut carries the admin console's own whole-store projection verbatim.
+// overviewOut carries the management API's whole-store projection verbatim.
 // It is a one-field wrapper rather than a re-listing of overviewView's fields
 // on purpose: buildOverview stays the single definition of the projection, so
 // the tool can never drift from what the GUI shows.
@@ -264,7 +264,7 @@ func mcpResolveFeed(ctx context.Context, _ *mcp.CallToolRequest, in resolveFeedI
 
 // --- drr_add_feed / drr_update_feed ----------------------------------------
 
-// feedOut carries the stored feed exactly as the admin console lists it. Like
+// feedOut carries the stored feed exactly as the management API lists it. Like
 // overviewOut it is a one-field wrapper, so listViewOf stays the single
 // definition of the feed's read shape.
 type feedOut struct {

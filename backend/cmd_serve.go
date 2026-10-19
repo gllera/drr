@@ -31,13 +31,13 @@ type ServeCmd struct {
 
 	// feedFilter scopes the background fetch loop to a subset of feeds (same
 	// DRR_FETCH_* env/flags as `drr fetch`), copied into the FetchCmd below; its
-	// exclusions also bind the admin page's fetches (D13).
+	// exclusions also bind the reader's management dialogs' fetches (D13).
 	feedFilter
 }
 
 func (o *ServeCmd) Run() error {
 	// The exclusions bind every fetch this process runs (D13): the loop, the
-	// admin page's fetches and anything else that reaches runFetch.
+	// reader's management dialogs' fetches and anything else that reaches runFetch.
 	fetchExclusions = o.excludeFilter
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
@@ -61,7 +61,7 @@ func (o *ServeCmd) Run() error {
 	// to a non-loopback --addr, where the exposure becomes real; whatever value is
 	// chosen must bound HEADER reads only, since /api/fetch is a minutes-long SSE
 	// stream and OPML import bodies are operator-sized.
-	//nolint:gosec // G112: loopback admin server behind hostGuard; see above
+	//nolint:gosec // G112: loopback server behind hostGuard; see above
 	srv := &http.Server{Addr: o.Addr, Handler: newMux()}
 	// Bind before anything starts or is announced: a taken port fails here,
 	// before the fetch loop, and the banner names the address actually bound
@@ -93,9 +93,9 @@ func (o *ServeCmd) Run() error {
 			defer client.CloseIdleConnections()
 			(&FetchCmd{Interval: o.Interval, feedFilter: o.feedFilter}).fetchLoop(ctx, client) //nolint:errcheck // always nil when Interval > 0
 		})
-		fmt.Printf("drr at http://%s  (reader, admin page and API; store: %s, fetching every %s)\n", ln.Addr(), globals.Store, o.Interval)
+		fmt.Printf("drr at http://%s  (reader and API; store: %s, fetching every %s)\n", ln.Addr(), globals.Store, o.Interval)
 	} else {
-		fmt.Printf("drr at http://%s  (reader, admin page and API; store: %s)\n", ln.Addr(), globals.Store)
+		fmt.Printf("drr at http://%s  (reader and API; store: %s)\n", ln.Addr(), globals.Store)
 	}
 
 	if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
@@ -109,7 +109,7 @@ func (o *ServeCmd) Run() error {
 // newMux wires drr serve's route families behind the loopback-Host guard
 // (spec §2.6): /api/* (fetch()-only, the API header set), the data dir's
 // /assets/* (GET/HEAD only, the asset header set) and the embedded
-// reader/admin shell at "/" (GET/HEAD only, per-file headers). MCP is stdio
+// reader shell at "/" (GET/HEAD only, per-file headers). MCP is stdio
 // only (`drr mcp`).
 func newMux() http.Handler { return newMuxFS(webui.FS) }
 
@@ -129,15 +129,14 @@ func newMuxFS(shell fs.FS) http.Handler {
 	return hostGuard(root)
 }
 
-// webUICSP is the admin page's Content-Security-Policy, sent as a header on
-// admin.html and, as defense in depth, on every API response. Go is its source
-// of truth; the <meta> in frontend/src/admin.html must equal it minus
-// frame-ancestors, which a meta CSP cannot carry (TestAdminCSPCopiesAgree).
+// webUICSP is the strict policy sent on every API response as defense in
+// depth (admin.html, its first home, is gone: design §4). Go is its source of
+// truth.
 const webUICSP = "default-src 'self'; img-src * data: blob:; media-src * data: blob:; " +
 	"style-src 'self'; script-src 'self'; object-src 'none'; frame-src 'self'; " +
 	"base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 
-// setAPIHeaders stamps the static API header set (SEC3): the strict admin CSP
+// setAPIHeaders stamps the static API header set (SEC3): the strict webUICSP
 // as defense in depth (an API response is JSON/SSE/text, never a document
 // meant to run), nosniff, no-referrer, and X-Frame-Options as the legacy twin
 // of frame-ancestors 'none'.
@@ -171,7 +170,7 @@ func forbid(w http.ResponseWriter, msg string) {
 // only when the browser-set (unforgeable) fetch metadata asserts the request
 // initiator shares that outer origin. The Host check stays unconditional: a
 // DNS-rebinding page is same-origin to the browser but cannot present a
-// loopback Host. Neither check can tell the admin page's own calls from a
+// loopback Host. Neither check can tell the reader's own calls from a
 // request markup made the browser send on the same origin (an <img src>, a
 // form post); fetchOnly refuses those on /api/* by their fetch metadata.
 func hostGuard(next http.Handler) http.Handler {
@@ -205,7 +204,7 @@ func fetchOnly(next http.Handler) http.Handler {
 }
 
 // fetchDestAllowed reads the browser-set (unforgeable) Sec-Fetch-Dest. The
-// admin page and the reader reach the API only through fetch(), whose
+// reader and its management dialogs reach the API only through fetch(), whose
 // destination is "empty"; any other destination means the browser is loading
 // the response AS something — an image, a script, a frame, a document — on
 // behalf of markup, and a feed article's markup is exactly what shares this
@@ -213,8 +212,8 @@ func fetchOnly(next http.Handler) http.Handler {
 // a click) and <link rel=prefetch> carry it too, but in mode "no-cors", where
 // fetch() — the reader's keepalive PUT included — runs in "cors" (or
 // "same-origin" if asked), so Sec-Fetch-Mode must say one of those.
-// The one navigation the API serves is the admin page's Export download (a GET
-// of /api/export, query and all). A request with no fetch metadata at all —
+// The one navigation the API serves is the reader's Export download (a GET of
+// /api/export, query and all). A request with no fetch metadata at all —
 // curl, MCP, a browser predating it — is not a browser loading markup we can
 // identify, so it keeps meeting only the checks above.
 func fetchDestAllowed(r *http.Request) bool {
@@ -301,7 +300,7 @@ func writeErr(w http.ResponseWriter, err error) {
 	writeErrStatus(w, http.StatusBadRequest, err.Error())
 }
 
-// maxRequestBody caps every admin-API request body. The GUI is loopback/
+// maxRequestBody caps every management-API request body. The GUI is loopback/
 // forward-auth-gated, but an unbounded io.ReadAll / json.Decode still lets a single
 // large body balloon memory — 8 MiB is far above any real feed-config or OPML
 // payload.

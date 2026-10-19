@@ -2,8 +2,9 @@
 //
 // The SETTINGS menu is the now-viewing readout's card (.srr-feed, list-only):
 // search, mark all read, the contextual offline-pin row, the reading /
-// shortcuts / image-proxy / backup dialog openers, the admin page, and the
-// freshness status footer. The
+// shortcuts / image-proxy / backup dialog openers, the two management dialogs
+// (Recipes, Maintenance — admin-integration design §4; feed management is the
+// picker's Manage mode), and the freshness status footer. The
 // MARK menu is the reader's next pill: mark all read and mark unread,
 // deliberately off the visible chrome. Both are built fresh per open by
 // dropdown.showContextMenu, so nothing here re-renders in place.
@@ -23,6 +24,8 @@ import {
    type MenuItem,
 } from "./dropdown"
 import { el } from "./els"
+import { showMaintenanceDialog } from "./manage/maintenance"
+import { showRecipesDialog } from "./manage/recipes"
 import * as nav from "./nav"
 import * as picker from "./picker"
 import { enterSearch } from "./search-ui"
@@ -81,14 +84,12 @@ export function bindMarkMenu(anchor: HTMLElement): void {
    bindPressMenu(anchor, markMenuItems)
 }
 
-// ── Admin navigation ──────────────────────────────────────────────────────────
+// ── Management dialogs ────────────────────────────────────────────────────────
 
-// The admin page ships beside the reader (admin.html in the same bundle) and
-// talks to `drr serve` on this origin. Resolved against the page, not "/", so a
-// reader installed under a sub-path finds the admin installed with it.
-function openAdmin(): void {
-   location.assign(new URL("admin.html", location.href).href)
-}
+// Recipes and Maintenance are native <dialog>s (manage/kit.ts) opened from
+// this menu; there is no admin page. Each reads the overview snapshot when it
+// opens and notices a failed read itself, so the items fire and forget. The
+// third management surface, the feed editor, is the picker's (Manage mode).
 
 // ── Filter picker & settings menu ─────────────────────────────────────────────
 
@@ -117,7 +118,8 @@ function settingsMenuItems(): MenuItem[] {
       { label: "Shortcuts and gestures…", action: showShortcutsDialog },
       { label: "Image proxy…", action: showImgProxyDialog },
       { label: "Backup / Restore…", action: () => showBackupDialog() },
-      { label: "Admin…", action: openAdmin },
+      { label: "Recipes…", action: () => void showRecipesDialog() },
+      { label: "Maintenance…", action: () => void showMaintenanceDialog() },
    )
    return items
 }

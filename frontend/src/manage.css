@@ -1,0 +1,688 @@
+/* manage.css — the management dialogs (feed editor, Recipes, Maintenance,
+   confirm, preview), admin.css's component rules re-homed in the reader
+   (admin-integration design §4; Part B plan Task 2). Every rule nests under
+   the scope `dialog.srr-mdlg`, so nothing in this file matches outside a
+   manage dialog, and admin's bare class names (.btn, .row, .chip, .steps, …)
+   stay legal only inside it — which is what lets manage/*.ts keep admin's
+   class strings. The shared primitives (palette, fonts, radii, shadows, the
+   scrim) are the reader's tokens.css; the admin-only tokens (the signal
+   accent, the health grades, the wire-log well) are declared on the dialog
+   itself, never on :root. Imported by styles.css right after tokens.css. */
+
+dialog.srr-mdlg {
+   /* Signal accent — the RSS amber, the operator's "live" accent (the reader
+      reserves its rose --accent for the save gesture). */
+   --signal: #f26522;
+   --signal-ink: #ffffff;
+   /* Status grades — the wire's health (live / warn / fault / idle). */
+   --ok: #2e9e44;
+   --warn: #d98b00;
+   --err: #d33;
+   --idle: #9a968d;
+   /* The "wire log" well (the fetch / check output) — a recessed console
+      surface, darker than the page in both themes. */
+   --well: #1d2127;
+   --well-ink: #cdd3da;
+
+   /* --- the dialog box ---------------------------------------------------- */
+   border: 1px solid var(--border);
+   border-radius: var(--radius);
+   padding: 1.1em 1.2em;
+   min-width: min(22rem, 92vw);
+   max-width: 92vw;
+   color: var(--fg);
+   background: var(--surface-raised);
+   box-shadow: var(--shadow);
+
+   @media screen and (prefers-color-scheme: dark) {
+      & {
+         --signal: #ff7a3c;
+         --signal-ink: #1a1410;
+         --ok: #45b85f;
+         --warn: #e0a83a;
+         --err: #e5645f;
+         --idle: #6e6c66;
+         --well: #0c0e11;
+         --well-ink: #c4cad1;
+      }
+   }
+   &::backdrop {
+      background: var(--scrim);
+   }
+   /* Size modifiers: the feed editor (md), the import review (lg), the preview
+      and the Recipes / Maintenance dialogs (xl). */
+   &.srr-mdlg-md {
+      width: min(36em, 92vw);
+   }
+   &.srr-mdlg-lg {
+      width: min(56em, 94vw);
+   }
+   &.srr-mdlg-xl {
+      width: min(70em, 92vw);
+   }
+
+   & h3 {
+      margin: 0 0 0.4em;
+      font-family: var(--font-mono);
+      font-size: 0.78rem;
+      font-weight: 600;
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+      color: var(--fg);
+   }
+   & label {
+      display: block;
+      margin: 0.7em 0 0.2em;
+      font-family: var(--font-mono);
+      font-size: 0.68rem;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      color: var(--muted);
+   }
+   & label.check {
+      display: flex;
+      align-items: center;
+      gap: 0.5em;
+      cursor: pointer;
+   }
+   & label.check input[type="checkbox"] {
+      width: auto;
+      margin: 0;
+      accent-color: var(--signal);
+   }
+
+   /* --- form controls ----------------------------------------------------- */
+   & input,
+   & select,
+   & textarea {
+      font: inherit;
+      color: inherit;
+      background: var(--surface-raised);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 0.42em 0.55em;
+   }
+   & input,
+   & select {
+      width: 100%;
+   }
+   & .dedup-in {
+      width: 6em;
+   }
+   /* Every <select> wears the Feather chevron instead of the native widget
+      arrow. SVG data URIs can't reference CSS vars, so the stroke is the
+      literal --muted value per theme. */
+   & select {
+      appearance: none;
+      background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%238a8780' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E");
+      background-repeat: no-repeat;
+      background-position: right 0.5em center;
+      background-size: 1em;
+      padding-right: 2em;
+   }
+   @media screen and (prefers-color-scheme: dark) {
+      & select {
+         background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%236e6c66' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E");
+      }
+   }
+   & input:focus-visible,
+   & select:focus-visible,
+   & textarea:focus-visible {
+      outline: 2px solid var(--signal);
+      outline-offset: -1px;
+      border-color: var(--signal);
+   }
+
+   /* --- layout bits ------------------------------------------------------- */
+   & .row {
+      display: flex;
+      gap: 0.5em;
+      justify-content: flex-end;
+      margin-top: 1.2em;
+   }
+   & .toolbar {
+      display: flex;
+      gap: 0.5em;
+      align-items: center;
+      flex-wrap: wrap;
+      margin-bottom: 1em;
+   }
+   & .toolbar input[type="search"] {
+      min-width: 14em;
+   }
+   & .toolbar .preview-url {
+      min-width: 24em;
+   }
+   & p.hint {
+      margin: 0.3em 0 0;
+      color: var(--muted);
+      font-size: 0.8em;
+   }
+   & .inline-field {
+      display: flex;
+      align-items: center;
+      gap: 0.5em;
+   }
+   & .inline-field input {
+      width: 7em;
+   }
+   & .inline-field .unit {
+      color: var(--fg-2);
+      font-size: 0.9em;
+   }
+   & .field-duo {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      column-gap: 1.4em;
+      align-items: start;
+   }
+   & .field-duo > .field {
+      min-width: 0;
+   }
+   @media (max-width: 480px) {
+      & .field-duo {
+         grid-template-columns: 1fr;
+      }
+   }
+   & .muted {
+      color: var(--muted);
+      font-size: 0.85em;
+   }
+   & .count {
+      font-family: var(--font-mono);
+      font-size: 0.72rem;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      color: var(--muted);
+   }
+   /* The confirm dialog (never window.confirm). */
+   &.confirm-dialog .confirm-msg {
+      margin: 0.2em 0 0;
+      font-size: 0.95em;
+   }
+
+   /* --- buttons ----------------------------------------------------------- */
+   & button.btn,
+   & a.btn {
+      font-family: var(--font-mono);
+      font-size: 0.78rem;
+      letter-spacing: 0.04em;
+      background: var(--surface-raised);
+      color: var(--fg);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 0.45em 0.8em;
+      cursor: pointer;
+   }
+   & button.btn:hover,
+   & a.btn:hover {
+      background: var(--hover);
+      border-color: var(--muted);
+   }
+   & button.btn:focus-visible,
+   & a.btn:focus-visible {
+      outline: 2px solid var(--signal);
+      outline-offset: 2px;
+   }
+   & button.btn:disabled {
+      opacity: 0.5;
+      cursor: default;
+   }
+   /* Primary = the dialog's main create/run action. Filled signal amber. */
+   & button.btn.primary {
+      background: var(--signal);
+      border-color: var(--signal);
+      color: var(--signal-ink);
+      font-weight: 600;
+   }
+   & button.btn.primary:hover {
+      background: color-mix(in srgb, var(--signal) 88%, #000);
+      border-color: color-mix(in srgb, var(--signal) 88%, #000);
+   }
+   /* Icon-only row actions: square, SVG block-centered, inherits text color. */
+   & button.btn.icon,
+   & a.btn.icon {
+      padding: 0.35em 0.45em;
+      color: var(--muted);
+   }
+   & a.btn.icon {
+      display: inline-block;
+      line-height: 0;
+      vertical-align: middle;
+      text-decoration: none;
+   }
+   & button.btn.icon:hover,
+   & a.btn.icon:hover {
+      color: var(--fg);
+   }
+   & button.btn.icon svg {
+      display: block;
+   }
+   & button.btn.danger {
+      color: var(--err);
+      border-color: color-mix(in srgb, var(--err) 45%, var(--border));
+   }
+   & button.btn.danger:hover {
+      background: color-mix(in srgb, var(--err) 12%, var(--surface-raised));
+      border-color: var(--err);
+   }
+   /* The optional Delete button pinned to the footer's left edge. */
+   & button.btn.delete-left {
+      margin-right: auto;
+   }
+
+   /* --- tables ------------------------------------------------------------ */
+   & table {
+      width: 100%;
+      border-collapse: collapse;
+   }
+   & thead th {
+      font-family: var(--font-mono);
+      font-size: 0.66rem;
+      font-weight: 600;
+      letter-spacing: 0.13em;
+      text-transform: uppercase;
+      color: var(--muted);
+      text-align: left;
+      white-space: nowrap;
+      padding: 0 0.55em 0.5em;
+      border-bottom: 1px solid var(--border);
+   }
+   & thead .caret {
+      color: var(--signal);
+   }
+   & tbody td {
+      padding: 0.5em 0.55em;
+      border-bottom: 1px solid var(--faint);
+      vertical-align: middle;
+   }
+   & tbody tr:hover td {
+      background: var(--hover);
+   }
+
+   /* --- chips, pipes, dots ------------------------------------------------ */
+   /* A tag or recipe reference in the wire voice. Recipe chips wear a dashed
+      border so a recipe named like its tag still reads as a different kind. */
+   & .chip {
+      display: inline-block;
+      font-family: var(--font-mono);
+      font-size: 0.72rem;
+      letter-spacing: 0.02em;
+      text-transform: none;
+      padding: 0.12em 0.5em;
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      color: var(--fg-2);
+      background: var(--surface-raised);
+   }
+   & .chip.recipe {
+      border-style: dashed;
+   }
+   & .tag-chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.5em;
+      margin-top: 0.45em;
+   }
+   & .chip.choice {
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      min-height: 2.25rem;
+      padding: 0 0.9em;
+      font-size: 0.78rem;
+   }
+   @media (pointer: coarse) {
+      & .tag-chips {
+         gap: 0.6em;
+      }
+      & .chip.choice {
+         min-height: 2.75rem;
+         padding: 0 1.1em;
+      }
+   }
+   & .chip.choice:hover {
+      border-color: var(--muted);
+      color: var(--fg);
+   }
+   & .chip.choice.active {
+      border-color: var(--signal);
+      color: var(--signal);
+      font-weight: 600;
+   }
+   & .chip.choice:focus-visible {
+      outline: 2px solid var(--signal);
+      outline-offset: 2px;
+   }
+   /* Pipe steps as connected wire tokens — the processing pipeline made visible. */
+   & .pipe {
+      display: flex;
+      align-items: center;
+      gap: 0.4em;
+      flex-wrap: wrap;
+      font-family: var(--font-mono);
+      font-size: 0.78rem;
+   }
+   & .pipe .tok {
+      padding: 0.1em 0.45em;
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      background: var(--surface-raised);
+   }
+   & .pipe .tok.builtin {
+      color: var(--signal);
+      border-color: color-mix(in srgb, var(--signal) 40%, var(--border));
+   }
+   & .pipe .arrow {
+      color: var(--muted);
+   }
+   /* Status dots. */
+   & .dot {
+      display: inline-block;
+      width: 0.62em;
+      height: 0.62em;
+      border-radius: 50%;
+      vertical-align: middle;
+   }
+   & .dot.green {
+      background: var(--ok);
+   }
+   & .dot.amber {
+      background: var(--warn);
+   }
+   & .dot.red {
+      background: var(--err);
+   }
+   & .dot.gray {
+      background: transparent;
+      box-shadow: inset 0 0 0 1.5px var(--idle);
+   }
+   & .dot.dim {
+      background: var(--idle);
+   }
+
+   /* --- panels (Maintenance) and the wire log ----------------------------- */
+   & .panel {
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      background: var(--surface-raised);
+      padding: 0.9em 1em 1.1em;
+      margin-bottom: 1.1em;
+   }
+   & .panel > h3,
+   & .section-head {
+      margin: 0 0 0.7em;
+      font-family: var(--font-mono);
+      font-size: 0.7rem;
+      font-weight: 600;
+      letter-spacing: 0.13em;
+      text-transform: uppercase;
+      color: var(--muted);
+   }
+   & .panel .hint {
+      color: var(--muted);
+      font-size: 0.85em;
+      margin: 0.5em 0 0;
+   }
+   & .gen-readout {
+      font-family: var(--font-mono);
+      font-size: 0.9rem;
+   }
+   & .gen-readout b {
+      color: var(--signal);
+   }
+   & pre.log {
+      font-family: var(--font-mono);
+      font-size: 0.82rem;
+      line-height: 1.55;
+      background: var(--well);
+      color: var(--well-ink);
+      padding: 0.7em 0.85em;
+      border-radius: var(--radius);
+      max-height: 50vh;
+      overflow: auto;
+      white-space: pre-wrap;
+      margin: 0.7em 0 0;
+   }
+   & pre.log:empty::before {
+      content: attr(data-placeholder);
+      color: color-mix(in srgb, var(--well-ink) 45%, transparent);
+   }
+
+   /* --- the store-pulse alarm --------------------------------------------- */
+   & .pulse-alert {
+      display: flex;
+      align-items: center;
+      gap: 1em;
+      flex-wrap: wrap;
+      margin: 0 0 0.9em;
+      padding: 0.6em 0.8em;
+      font-family: var(--font-mono);
+      font-size: 0.74rem;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--fg);
+      border: 1px solid var(--warn);
+      border-radius: var(--radius);
+      background: color-mix(in srgb, var(--warn) 12%, var(--surface-raised));
+   }
+   & .pulse-alert[data-grade="red"] {
+      border-color: var(--err);
+      background: color-mix(in srgb, var(--err) 12%, var(--surface-raised));
+   }
+   & .pulse-alert .btn {
+      margin-left: auto;
+   }
+
+   /* --- the feed editor's Advanced fold ----------------------------------- */
+   & details.adv {
+      margin-top: 1.2em;
+      border-top: 1px solid var(--faint);
+      padding-top: 0.75em;
+   }
+   & details.adv > summary {
+      list-style: none;
+      display: flex;
+      align-items: center;
+      gap: 0.6em;
+      cursor: pointer;
+      user-select: none;
+      font-family: var(--font-mono);
+      font-size: 0.68rem;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      color: var(--muted);
+   }
+   & details.adv > summary::-webkit-details-marker {
+      display: none;
+   }
+   & details.adv > summary::before {
+      content: "";
+      flex: none;
+      width: 0.4em;
+      height: 0.4em;
+      margin-top: -0.15em;
+      border-right: 1.5px solid currentColor;
+      border-bottom: 1.5px solid currentColor;
+      transform: rotate(-45deg);
+      transition: transform 0.15s ease;
+   }
+   & details.adv[open] > summary::before {
+      transform: rotate(45deg);
+      margin-top: -0.3em;
+   }
+   @media (prefers-reduced-motion: reduce) {
+      & details.adv > summary::before {
+         transition: none;
+      }
+   }
+   & details.adv > summary:hover {
+      color: var(--fg);
+   }
+   & details.adv > summary:focus-visible {
+      outline: 2px solid var(--signal);
+      outline-offset: 2px;
+      border-radius: 2px;
+   }
+   & .adv-chips {
+      display: inline-flex;
+      flex-wrap: wrap;
+      gap: 0.4em;
+   }
+   & details.adv[open] .adv-chips {
+      display: none;
+   }
+
+   /* --- the pipeline-step editor ------------------------------------------ */
+   & .steps {
+      display: flex;
+      flex-direction: column;
+      gap: 0.4em;
+   }
+   & .steps .step {
+      display: flex;
+      align-items: center;
+      gap: 0.4em;
+   }
+   & .steps .step input {
+      flex: 1;
+      font-family: var(--font-mono);
+      font-size: 0.85rem;
+   }
+   & .steps .foot {
+      display: flex;
+      align-items: center;
+      gap: 0.6em;
+      margin-top: 0.1em;
+   }
+
+   /* --- form errors and the URL probe's status ---------------------------- */
+   & .formerr {
+      color: var(--err);
+      font-size: 0.85em;
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+   }
+   & .resolve-status {
+      display: flex;
+      align-items: center;
+      gap: 0.45em;
+      min-height: 1.4em;
+      margin-top: 0.35em;
+      font-family: var(--font-mono);
+      font-size: 0.72rem;
+      color: var(--fg-2);
+   }
+   & .resolve-status .bad {
+      color: var(--err);
+      overflow-wrap: anywhere;
+   }
+
+   /* --- the OPML import review ------------------------------------------- */
+   & .import-review {
+      max-height: 55vh;
+      overflow: auto;
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      background: var(--surface-raised);
+      padding: 0.2em 0.7em;
+   }
+   & .import-row {
+      display: grid;
+      grid-template-columns: auto minmax(12em, 1fr) 9em 9em;
+      gap: 0.3em 0.6em;
+      align-items: center;
+      padding: 0.55em 0;
+      border-top: 1px solid var(--faint);
+   }
+   & .import-row:first-child {
+      border-top: 0;
+   }
+   & .import-row input[type="checkbox"] {
+      width: auto;
+      margin: 0;
+      accent-color: var(--signal);
+   }
+   & .import-row input,
+   & .import-row select {
+      font-size: 0.85rem;
+   }
+   & .import-row .import-url {
+      grid-column: 2 / -1;
+      font-family: var(--font-mono);
+      font-size: 0.72rem;
+      overflow-wrap: anywhere;
+   }
+   & .import-url .dup,
+   & .import-url .unres {
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      margin-right: 0.6em;
+   }
+   & .import-url .dup {
+      color: var(--warn);
+   }
+   & .import-url .unres {
+      color: var(--err);
+   }
+   & .import-row.off input:not([type="checkbox"]),
+   & .import-row.off select,
+   & .import-row.off .import-url {
+      opacity: 0.45;
+   }
+   @media (max-width: 600px) {
+      & .import-row {
+         grid-template-columns: auto minmax(0, 1fr) minmax(0, 1fr);
+      }
+      & .import-row .imp-title {
+         grid-column: 2 / -1;
+      }
+      & .import-row .imp-tag {
+         grid-column: 2;
+      }
+      & .import-row .imp-recipe {
+         grid-column: 3;
+      }
+   }
+
+   /* --- the preview --------------------------------------------------------- */
+   & .preview-panel {
+      margin-top: 1.6em;
+   }
+   & .preview-out {
+      max-height: 65vh;
+      overflow: auto;
+   }
+   & .preview-frame {
+      width: 100%;
+      height: 16em;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      /* Feed HTML assumes a light page; keep the inert frame paper-white in both themes. */
+      background: #fff;
+   }
+   & article.preview {
+      border-top: 1px solid var(--faint);
+      padding: 0.9em 0;
+   }
+   & article.preview h4 {
+      margin: 0 0 0.4em;
+   }
+
+   /* --- the in-dialog notice ------------------------------------------------ */
+   /* The outcome notice while a dialog is open: the reader's snackbar sits
+      beneath a modal dialog (the top layer), so the kit renders the notice as
+      a strip at the open dialog's foot instead, in the wire voice. */
+   & .srr-mdlg-notice {
+      margin: 0.9em 0 0;
+      padding: 0.5em 0.7em;
+      font-family: var(--font-mono);
+      font-size: 0.74rem;
+      letter-spacing: 0.04em;
+      color: var(--fg);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      background: color-mix(in srgb, var(--signal) 10%, var(--surface-raised));
+      overflow-wrap: anywhere;
+   }
+}

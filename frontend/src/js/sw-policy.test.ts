@@ -67,7 +67,7 @@ describe("classify", () => {
       expect(route("/", { mode: "navigate" })).toEqual({ kind: "navigate-shell" })
       expect(route("/index.html", { mode: "navigate" })).toEqual({ kind: "navigate-shell" })
       expect(route("/?utm=x", { mode: "navigate" })).toEqual({ kind: "navigate-shell" })
-      expect(route("/admin.html", { mode: "navigate" })).toEqual({ kind: "navigate-other" })
+      expect(route("/other.html", { mode: "navigate" })).toEqual({ kind: "navigate-other" })
       expect(route("/api/export", { mode: "navigate" })).toEqual({ kind: "navigate-other" })
       expect(route("/api/state", { mode: "navigate" })).toEqual({ kind: "navigate-other" })
    })

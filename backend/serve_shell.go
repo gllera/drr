@@ -10,15 +10,21 @@ import (
 	"time"
 )
 
-// readerCSP is the reader page's Content-Security-Policy, sent as a header on
-// index.html (spec §2.6 item 5). Go is its source of truth; the <meta> in
-// frontend/src/index.html must stay byte-identical (TestReaderCSPMatchesIndexHTML).
+// readerCSP is the reader page's Content-Security-Policy (spec §2.6 item 5).
+// Go is its source of truth; the <meta> in frontend/src/index.html must stay
+// byte-identical (TestReaderCSPMatchesIndexHTML).
 const readerCSP = "script-src 'self'; object-src 'none'; base-uri 'none'"
+
+// readerCSPHeader is the policy sent as a header on index.html: readerCSP plus
+// frame-ancestors 'none', which a <meta> CSP cannot carry. The reader hosts the
+// management dialogs (design §4.6), which drive a mutating API with the
+// operator's session, so it refuses framing as admin.html did.
+const readerCSPHeader = readerCSP + "; frame-ancestors 'none'"
 
 // shellHashedRe is a content-hashed bundle file name (frontend.0123abcd.js).
 var shellHashedRe = regexp.MustCompile(`^[^/]+\.[0-9a-f]{8,}\.[a-z0-9]+$`)
 
-// shellHandler serves the embedded reader and admin shell (spec §2.2, §2.6
+// shellHandler serves the embedded reader shell (spec §2.2, §2.6
 // items 2 and 5): GET/HEAD only, a flat file set (no directories, no SPA
 // fallback — routing is in the URL hash), per-file Content-Type from a fixed
 // table, and per-file caching: content-hashed files are immutable; the pages,
@@ -56,11 +62,8 @@ func shellHandler(files fs.FS) http.Handler {
 		} else {
 			h.Set("Cache-Control", "no-cache, must-revalidate")
 		}
-		switch name {
-		case "index.html":
-			h.Set("Content-Security-Policy", readerCSP)
-		case "admin.html":
-			h.Set("Content-Security-Policy", webUICSP)
+		if name == "index.html" {
+			h.Set("Content-Security-Policy", readerCSPHeader)
 			h.Set("X-Frame-Options", "DENY")
 		}
 		http.ServeContent(w, r, name, time.Time{}, bytes.NewReader(b))

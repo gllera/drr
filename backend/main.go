@@ -102,7 +102,7 @@ type CLI struct {
 	Recipe   RecipeGroup `cmd:"" help:"Manage processing recipes (named {ingest, pipe} bundles)."`
 	Watch    WatchGroup  `cmd:"" help:"Manage keyword watchlists (named per-article match rules)."`
 	Preview  PreviewCmd  `cmd:"" aliases:"p" help:"Preview processed feed articles in a browser."`
-	Serve    ServeCmd    `cmd:"" help:"Serve the reader, its read API, the admin page and its API, and /assets/ (and optionally the fetch loop)."`
+	Serve    ServeCmd    `cmd:"" help:"Serve the reader, its read API, the admin API and /assets/ (and optionally the fetch loop)."`
 	Mcp      McpCmd      `cmd:"" help:"Serve the drr MCP tool interface over stdio."`
 	Config   ConfigCmd   `cmd:"" aliases:"c" help:"Print resolved configuration."`
 	GenTS    GenTSCmd    `cmd:"" name:"gen-ts" hidden:"" help:"Generate frontend/src/js/format.gen.ts from the Go data-contract declarations."`

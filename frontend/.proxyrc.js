@@ -69,7 +69,7 @@ function forward(req, res) {
       res.statusCode = 502
       res.end(`dev proxy: no drr serve at ${API} (${e.message})`)
    })
-   // A client disconnect (e.g. the admin page cancelling a streamed
+   // A client disconnect (the reader cancelling a streamed
    // /api/fetch) must cancel the upstream request too, or drr serve keeps
    // running the whole cycle it can no longer report on.
    res.on("close", () => up.destroy())

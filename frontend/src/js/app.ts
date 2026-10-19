@@ -14,10 +14,12 @@ import { showShortcutsDialog, wrapTabFocus } from "./dropdown"
 import { el } from "./els"
 import { registerEffects, type Effects } from "./effects"
 import { collapseBrokenMedia, countBadge, handleFragmentClick } from "./fmt"
+import { refuseIfFramed } from "./frame"
 import { setupGestures, type Gestures } from "./gestures"
 import { HASH_KEY, UNREAD_ONLY_KEY } from "./keys"
 import * as lightbox from "./lightbox"
 import * as list from "./list"
+import { setNotice } from "./manage/kit"
 import * as menus from "./menus"
 import * as model from "./model"
 import * as nav from "./nav"
@@ -825,6 +827,7 @@ const KEY_ACTIONS: Record<string, () => void> = {
 }
 
 async function init() {
+   if (refuseIfFramed(window, document.body)) return
    // The popup's own controls, before anything can fail: a boot the server
    // refuses and a session that expired before the boot both end in this
    // popup, and its button is the one way out (an installed app has no browser
@@ -974,6 +977,8 @@ async function init() {
       showSnackbar,
       hideSnackbar,
    })
+   // The management dialogs' outcome notice is the snackbar (no action).
+   setNotice((text) => showSnackbar(text))
 
    // The filter picker overlay: a pick closes it and routes per surface — from
    // the list, selectFilter re-filters the LIST in place (pushes the #!filter

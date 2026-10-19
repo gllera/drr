@@ -11,7 +11,7 @@ import "embed"
 //go:embed all:dist
 var dist embed.FS
 
-// FS is the shell drr serve answers at "/": the built reader and admin bundle.
+// FS is the shell drr serve answers at "/": the built reader bundle.
 var FS = mustSub(dist, "dist")
 
 // Stub reports that FS is the committed stub, not the built bundle.

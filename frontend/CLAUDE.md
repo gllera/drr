@@ -2,10 +2,11 @@
 
 ## Project
 
-**drr frontend** — the reader and the admin page. Zero runtime dependencies: TypeScript, Parcel,
-plain CSS. Both are built into `dist/drrf/` and embedded in the `drr` binary, which serves them with
-the API from one origin. The reader talks only to drr's read API (spec §4, §5 of
-[`docs/DRR-DESIGN.md`](../docs/DRR-DESIGN.md)); there is no static store to read.
+**drr frontend** — the reader and its management dialogs (the feed editor, Recipes, Maintenance);
+there is no admin page (D81). Zero runtime dependencies: TypeScript, Parcel, plain CSS. One Parcel
+build into `dist/drrf/`, embedded in the `drr` binary, which serves it with the API from one origin.
+The reader talks only to drr's read API (spec §4, §5 of [`docs/DRR-DESIGN.md`](../docs/DRR-DESIGN.md))
+and, from its dialogs, the admin API; there is no static store to read.
 
 ## Commands
 
@@ -15,14 +16,14 @@ From the repository root (`make`), or `npm run <script>` inside `frontend/`:
   gate that reads types (Parcel strips them, vitest transpiles, ESLint is not type-aware); it
   covers `src/js` and `src/sw.ts`, not the tests. `make lint-fe`, `make format-fe`,
   `make format-check-fe`.
-- `make build-fe` — `dist/drrf/` (the reader, then the admin page, as two Parcel builds).
-  `make smoke-fe` — `e2e/boot-smoke.mjs`, a Chrome-free check of the built bundle. Both run in
+- `make build-fe` — `dist/drrf/` (one Parcel build: the reader, its management dialogs in the same
+  bundle). `make smoke-fe` — `e2e/boot-smoke.mjs`, a Chrome-free check of the built bundle. Both run in
   `make verify-fe`.
 - `make test-browser` — the browser suite (`e2e/browser/`): headless Chrome against a real
   `drr serve` per test file. Part of the merge gate, outside `make verify`.
-- `make dev-fe [DRR_DATA=<data dir>]` — Parcel's dev server on `:1234`, proxying `/api/` and
-  `/assets/` to a `drr serve` (started on `DRR_DATA` when given, else expected at
-  `DRR_SERVE_ADDR`, default `127.0.0.1:8089`) through `.proxyrc.js`.
+- `make dev-fe [DRR_DATA=<data dir>]` — Parcel's dev server on `:1234`, serving `index.html` and
+  `design.html` and proxying `/api/` and `/assets/` to a `drr serve` (started on `DRR_DATA` when
+  given, else expected at `DRR_SERVE_ADDR`, default `127.0.0.1:8089`) through `.proxyrc.js`.
 - `make design-fixture` / `make design` / `make design-shots` — the design harness: build the
   curated fixture data dir, serve `/design.html` over it, screenshot every state. `design.html`
   is a dev-only page (never embedded); its states come from the generated, git-ignored
@@ -30,17 +31,29 @@ From the repository root (`make`), or `npm run <script>` inside `frontend/`:
 
 ## Architecture
 
-Entry: `src/index.html` → `src/styles.css` + `src/js/app.ts`. The admin page is `src/admin.html` →
-`src/js/admin/main.ts`: hash-addressed tabs (`#feeds`, `#recipes`, `#tools`) plus a feed segment,
-`#feeds/<id>` (that feed's edit modal once the snapshot is loaded, its row flashed) and `#feeds/new`
-(the add modal), parsed by `parseAdminHash` in `admin/store.ts` and consumed on arrival (the hash is
-rewritten to `#feeds`, so a reload or a tab click does not reopen it). Its header's "Reader" link goes
-to `./`, or to `./#!<id>` when admin was opened from that feed's card (`state.arrivedFrom`), and every
-feed row links to its lane the same way; the reader's feed card links back with `admin.html#feeds/<id>`
-and fetches the feed in place (D80). Links are resolved against the page, never root-absolute. The
-service worker is `src/sw.ts`. The build's version label is substituted
-by `parcel/transformer-define.js`. `src/js/format.gen.ts` is **generated** (`make
-generate` from `backend/api_dto.go`): the API's wire interfaces and constants. Never edit it.
+Entry: `src/index.html` → `src/styles.css` + `src/js/app.ts`. Management is in the same document
+(design §4, D81), as `src/js/manage/`: the picker's Manage mode lives in `picker.ts` as its other
+row modes do (a feed row tap opens the feed editor, the header's "Add feed…" the empty one; the feed
+card's "Edit feed…" opens it too, and the store card carries the pulse, "Fetch all" and
+"Maintenance…"); the feed editor is `manage/feed-editor.ts`; the Recipes and Maintenance dialogs
+(`manage/recipes.ts`, `manage/maintenance.ts`) open from the settings menu (`menus.ts`). They are
+native `<dialog>`s built per open by `manage/kit.ts`'s `openDialog` (shown with `showModal`, removed
+on close; Escape is claimed and every other key stops at the dialog, so the picker beneath and
+`app.ts`'s keymap never see them). They read `GET /api/overview` lazily through `manage/overview.ts`
+(one snapshot, one in-flight read) and every mutation ends in its `mutated()`:
+`refresh.requestRefresh()`, then a re-read; `manage/*` writes no `model.*` atom. Requests go through
+`manage/api.ts`'s `mapi` over `api.ts`'s `apiRequest`, so a dead session raises the reload prompt
+from the one writer, and `errText` turns a failure into the dialog's sentence (the 409 lock
+affordance included). `manage/fetch.ts` is the one "Fetch all" runner, shared by the store card and
+Maintenance (one cycle at a time); `manage/health.ts` grades the store pulse; `manage/preview.ts`
+renders previews into a sandboxed `srcdoc` iframe. `frame.ts`'s `refuseIfFramed` runs first in
+`init()`: production refuses framing by header, the Parcel dev server sends none. CSS: `src/manage.css`
+(imported by `styles.css` right after `tokens.css`) nests every rule under `dialog.srr-mdlg`, where
+admin's bare class names stay legal and nowhere else; the four icons are the sprite in `index.html`'s
+skeleton (`#srr-i-edit`, `-delete`, `-fetch`, `-preview`). The service worker is `src/sw.ts`. The
+build's version label is substituted by `parcel/transformer-define.js`. `src/js/format.gen.ts` is
+**generated** (`make generate` from `backend/api_dto.go`): the API's wire interfaces and constants.
+Never edit it.
 
 ### The client core (no DOM)
 
@@ -48,8 +61,8 @@ generate` from `backend/api_dto.go`): the API's wire interfaces and constants. N
 |---|---|
 | `timing.ts` | Every time bound the mutex depends on (`API_TIMEOUT_MS`, `DRAIN_WAIT_MS`, `LANDING_BUDGET_MS`, `BUSY_STUCK_MS`, `COMMIT_WAIT_MS`, `IDLE_FLUSH_MS`); `timing.test.ts` pins their inequalities (D35) |
 | `api-url.ts` | The one canonical spelling of a request URL (`canonicalUrl`, `articleUrl`), shared with the service worker |
-| `api.ts` | `apiGet`/`apiPost`: one timer per request over request and body, the caller's abort, and the error classes (`http`, `session`, `timeout`, `network`, `abort`, `json`); a redirected or non-JSON answer is an expired session. `apiStream`: a POST answered by an SSE body, the timer over the headers only, the caller's signal over the stream; a redirect, a 401 or a non-`text/event-stream` 2xx is an expired session |
-| `sse.ts` | The SSE frame parser leaf (`readSSE(body, onEvent)`, `SSEEvent`; no imports): frames split on blank lines, `event:` and `data:` lines, `data` JSON-parsed or `null`. Shared by admin's `streamSSE` (`admin/api.ts`, which keeps its own fetch and errors) and the reader's feed card (`picker.ts`, "Fetch now") |
+| `api.ts` | `apiGet`/`apiPost`: one timer per request over request and body, the caller's abort, and the error classes (`http`, `session`, `timeout`, `network`, `abort`, `json`); a redirected or non-JSON answer is an expired session. `apiRequest(method, path, body?, {contentType?})`: the management dialogs' any-method form — no `i` unless asked, a raw body under the given type or JSON, classified exactly as the two above (so `model.sessionExpired` keeps its one writer). `apiStream`: a POST answered by an SSE body, the timer over the headers only, the caller's signal over the stream; a redirect, a 401 or a non-`text/event-stream` 2xx is an expired session |
+| `sse.ts` | The SSE frame parser leaf (`readSSE(body, onEvent)`, `SSEEvent`; no imports): frames split on blank lines, `event:` and `data:` lines, `data` JSON-parsed or `null`. Its two readers are the reader's feed card (`picker.ts`, "Fetch now") and the management runner (`manage/fetch.ts`, "Fetch all"); each owns its request and what a failed one means |
 | `core-types.ts` | The request and window types (`PageReq`, `Page`, `LaneSpec`, `WindowDeps`), so the window builds without the modules wired into it |
 | `state.ts` | The resident `/api/state`, its adoption rules (a higher `gen` or a new `instance` replaces it; a lower `gen` is a restored database), `countsRgen`, boot, and the request wrappers |
 | `outbox.ts` | `drr-outbox`: marks and saves made locally, flushed on idle, on `pagehide` and on reconnect; which failures keep an entry is `api.ts`'s `keepsQueued` |
@@ -69,7 +82,10 @@ projects `model.ts` atoms), `list.ts` and `empty-state.ts`, `reader.ts` and `art
 `menus.ts` and `dropdown.ts`, `picker.ts`, `search-ui.ts`, `pager.ts`, `pin-ui.ts` and `pin.ts`
 (★ Saved articles' assets kept offline), `player.ts` and `player/` (the audio and video player),
 `lightbox.ts`, `profile.ts` (the preferences backup, downloaded as drr-profile.json), and the layout modules
-`layout.ts`, `pane.ts`, `split.ts`, `scroller.ts`, `gestures.ts`. Leaves: `model.ts` and
+`layout.ts`, `pane.ts`, `split.ts`, `scroller.ts`, `gestures.ts`; `frame.ts` (the framing refusal,
+first thing in `init()`). The management dialogs are `manage/`: `feed-editor.ts`, `recipes.ts`,
+`maintenance.ts` over the foundation `kit.ts`, `overview.ts`, `api.ts`, `fetch.ts`, `health.ts`,
+`preview.ts` and `types.ts`. Leaves: `model.ts` and
 `signals.ts` (the reactive store), `keys.ts` (every storage key), `storage.ts`, `cache.ts`,
 `fmt.ts` (sanitizing and routing article HTML), `urlish.ts`, `asset-key.ts`, `base.ts`,
 `schema.ts`, `els.ts`, `motion.ts`.
@@ -99,6 +115,11 @@ The deep-dives of the layout, gesture, formatting and reactive modules are in
   keyed by article id; media state is keyed `${instance}:${id}`.
 - **Search** needs a word of 3+ letters (`SEARCH_MIN_RUNES`), ranks on the server and shows a
   truncation note past `SEARCH_CAP` (`SEARCH_RANK_WINDOW` decides its wording).
+- **Management** never writes the reader's state. A save, a delete, an applied import or a fetch
+  cycle ends in `manage/overview.ts`'s `mutated()` — `refresh.requestRefresh()`, then a re-read of
+  the overview snapshot — and the picker learns of a renamed or added feed from that refresh, with
+  no reload. A 409 while the fetch loop holds the lock stays in the dialog; an expired session during
+  a save raises the reload prompt (from `api.ts`, as any request does) beside the dialog's message.
 - **Content URLs** (spec §2.6 item 4): a URL in an article that resolves to this origin is kept only
   when it is exactly `/assets/<key>`; `ping` and `background` are dropped. Third-party media loads
   directly.
@@ -118,13 +139,16 @@ successful state. `sw-grammar.ts` holds the asset and hashed-shell patterns.
   spec §4.2 over a plain slice, with fault injection. `fake-server.vectors.test.ts` replays
   `backend/testdata/api-vectors.json`, which the backend writes from its real handlers, so the fake
   cannot drift from the server; `search.vectors.test.ts` and `fold.vectors.test.ts` do the same for
-  search and folding.
+  search and folding. The `manage/` tests open real dialogs over `testkit/dialog.ts`'s
+  `shimDialog` (jsdom has `<dialog>` but neither `showModal` nor `close`).
 - **`model.test.ts`** scans the source: each atom has exactly one writer, spelled
   `model.<atom>.set(` / `.update(` through `import * as model`.
 - **Browser** (`e2e/browser/`, `make test-browser`): `e2e/drr-serve.ts` gives each test file its own
   data dir, its own `drr serve` (started before the first CLI write) and a fault-injecting proxy
   (`fail`, `hold`, `down`): Puppeteer's interception never sees what the service worker forwards,
-  so faults and offline live in the proxy (D38, RDR-16).
+  so faults and offline live in the proxy (D38, RDR-16). `manage.e2e.test.ts` drives the management
+  surfaces end to end: the editor renaming a feed and the picker following, Manage mode adding a feed
+  from its URL, the delete confirm, Recipes, Maintenance, and the reader refusing to be framed.
 - **Boot smoke** (`e2e/boot-smoke.mjs`): the built bundle boots, with no unreplaced define.
 
 ## Conventions

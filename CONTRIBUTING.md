@@ -1,7 +1,7 @@
 # Contributing
 
 drr is a monorepo: `backend/` (the Go binary: the fetch pipeline, the SQLite store, the APIs,
-the CLI) and `frontend/` (TypeScript: the reader and the admin page, embedded in the binary).
+the CLI) and `frontend/` (TypeScript: the reader, its management dialogs included, embedded in the binary).
 
 ## Before you open a change
 

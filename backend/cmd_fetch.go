@@ -48,7 +48,7 @@ type includeFilter struct {
 
 // excludeFilter names the feeds this process never fetches (D13): FetchCmd,
 // ServeCmd and McpCmd store theirs in fetchExclusions before anything runs, and
-// every fetch path of the process — the loop, `drr fetch`, the admin page's
+// every fetch path of the process — the loop, `drr fetch`, the reader's
 // fetch-all and per-feed fetch, MCP drr_fetch — skips them. It is the second
 // layer of the spec §7 guard that keeps a feed one box must fetch away from
 // every other box's fetches.
@@ -402,7 +402,7 @@ func runOnDemandCycle(ctx context.Context, only []int, onFeed func(feedProgress)
 // feed can never crash the whole fetch process. The fan-out goroutines below —
 // and the `drr serve` --interval loop and SSE fetch that drive runFetch — run
 // OUTSIDE net/http's per-request panic recovery, so an unrecovered panic there
-// would terminate the admin GUI and the fetch loop together. A recovered feed
+// would terminate the reader's server and the fetch loop together. A recovered feed
 // is marked failed (like any fetch error) and the cycle continues.
 func runFeedFetch(ch *Feed, fetch func()) {
 	defer func() {

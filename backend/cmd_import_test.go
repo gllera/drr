@@ -509,7 +509,7 @@ func TestImportSkipsEntriesThatResolveToOneFeed(t *testing.T) {
 	}
 }
 
-// The admin page's OPML review reads the same split from the dry run: the
+// The reader's OPML review reads the same split from the dry run: the
 // duplicate is a skipped row carrying its reason and `duplicate: true` (the
 // flag the review sheet labels it by), not a second feed row. The answer is
 // decoded as the page reads it, by JSON name.

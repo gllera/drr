@@ -25,7 +25,7 @@ func TestEmbeddedShell(t *testing.T) {
 	if !regexp.MustCompile(`frontend\.[0-9a-f]{8,}\.js`).Match(index) {
 		t.Fatal("embedded index.html references no hashed frontend.*.js")
 	}
-	for _, name := range []string{"admin.html", "manifest.webmanifest"} {
+	for _, name := range []string{"manifest.webmanifest"} {
 		if _, err := fs.Stat(FS, name); err != nil {
 			t.Errorf("embedded bundle lacks %s: %v", name, err)
 		}

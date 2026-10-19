@@ -1,6 +1,6 @@
 package main
 
-// shellMime maps the extensions the embedded reader/admin bundle ships to a
+// shellMime maps the extensions the embedded reader bundle ships to a
 // deterministic Content-Type, independent of the host's mime database (which
 // can otherwise serve .js as application/javascript or omit .webmanifest).
 var shellMime = map[string]string{

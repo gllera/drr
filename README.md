@@ -43,7 +43,7 @@ unit, the backups and the import from srr. The CLI is documented in
 
 `drr` exposes its store to MCP clients (Claude Code, Claude Desktop, …) as a small tool set, so an
 assistant can read the store and manage subscriptions without shelling out. The tools wrap the
-same functions the CLI and the admin page call, so the three surfaces cannot drift.
+same functions the CLI and the reader's management dialogs call, so the three surfaces cannot drift.
 
 | Tool | What it does | Network | Store |
 |---|---|---|---|
@@ -71,7 +71,7 @@ claude mcp add drr -- ssh <host> /opt/drr/bin/drr -o /srv/drr mcp
 - **`drr_fetch` can run for minutes** and replies once, at the end; raise the client's tool timeout
   for a whole-store fetch (`MCP_TOOL_TIMEOUT=600000`, in ms).
 - **Writes can meet a busy store.** A write that cannot get SQLite's lock in time returns
-  "store busy" — the same 409 the admin page reports. Retry; do not change the arguments.
+  "store busy" — the same 409 the reader reports. Retry; do not change the arguments.
   `drr_fetch` commits each feed on its own, so its error result still lists every feed (as JSON in a second text block, and as structured
   content): the ones reported without an error are stored.
 - **`drr_list_articles`' exact total with `query`** reads every title in the window: pair `query`
@@ -82,7 +82,7 @@ claude mcp add drr -- ssh <host> /opt/drr/bin/drr -o /srv/drr mcp
 | Component | Stack | Details |
 |---|---|---|
 | [`backend/`](backend/) | Go, SQLite (pure-Go driver), kong | The binary: pipeline, store, APIs, CLI, MCP |
-| [`frontend/`](frontend/) | TypeScript, Parcel, plain CSS | The reader and the admin page; zero runtime dependencies |
+| [`frontend/`](frontend/) | TypeScript, Parcel, plain CSS | The reader, its management dialogs included; zero runtime dependencies |
 | [`docs/`](docs/) | | The design record and the deployment guide |
 
 ## Development

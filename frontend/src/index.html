@@ -45,6 +45,32 @@
    </head>
    <body>
       <!-- srr:skeleton:start -->
+      <!-- The icon sprite: the four Feather glyphs the management dialogs'
+           buttons <use> (manage/kit.ts icon(): href="#srr-i-<name>"). Symbols
+           only, collapsed by .srr-sprite. -->
+      <svg class="srr-sprite" aria-hidden="true" focusable="false">
+         <defs>
+            <symbol id="srr-i-edit" viewBox="0 0 24 24">
+               <path d="M12 20h9" />
+               <path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4 12.5-12.5z" />
+            </symbol>
+            <symbol id="srr-i-delete" viewBox="0 0 24 24">
+               <polyline points="3 6 5 6 21 6" />
+               <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
+               <line x1="10" y1="11" x2="10" y2="17" />
+               <line x1="14" y1="11" x2="14" y2="17" />
+            </symbol>
+            <symbol id="srr-i-fetch" viewBox="0 0 24 24">
+               <polyline points="23 4 23 10 17 10" />
+               <polyline points="1 20 1 14 7 14" />
+               <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15" />
+            </symbol>
+            <symbol id="srr-i-preview" viewBox="0 0 24 24">
+               <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
+               <circle cx="12" cy="12" r="3" />
+            </symbol>
+         </defs>
+      </svg>
       <div class="srr-popup" role="dialog" aria-modal="true" aria-live="assertive">
          <span class="srr-popup-text"></span>
          <button class="srr-popup-retry srr-hidden">Retry</button>
@@ -157,6 +183,17 @@
                      <path d="M12 7.6h.01" />
                   </svg>
                </button>
+               <!-- The manage-mode toggle (admin-integration design §4.1): while
+                    pressed, tapping a FEED row opens its editor (a native <dialog>
+                    above the overlay) and "Add feed…" shows beside it; every other
+                    row is inert. The fourth row mode, same idiom as Info and ★. -->
+               <button class="srr-picker-manage" aria-pressed="false" aria-label="Manage feeds" title="Manage feeds">
+                  <svg class="srr-picker-manage-icon" viewBox="0 0 24 24" aria-hidden="true">
+                     <path d="M12 20h9" />
+                     <path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4 12.5-12.5z" />
+                  </svg>
+               </button>
+               <button class="srr-picker-add" hidden>Add feed…</button>
                <!-- The unread-only view toggle (was in the settings menu). aria-pressed
                     tracks the mode — pressed = read articles shown; picker.ts syncs it. -->
                <button class="srr-picker-showread" aria-pressed="false" title="Show read articles">Show read</button>

@@ -20,7 +20,7 @@ describe("the service worker's request grammar", () => {
 
    it("matches Parcel's content-hashed bundles", () => {
       expect(RE_SHELL_HASHED.test("/frontend.019034b2.js")).toBe(true)
-      expect(RE_SHELL_HASHED.test("/admin.019034b2.css")).toBe(true)
+      expect(RE_SHELL_HASHED.test("/extra.019034b2.css")).toBe(true)
       expect(RE_SHELL_HASHED.test("/frontend.css")).toBe(false)
       expect(RE_SHELL_HASHED.test("/manifest.webmanifest")).toBe(false)
    })

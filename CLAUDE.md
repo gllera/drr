@@ -5,17 +5,17 @@
 **drr** — a self-hosted RSS reader with a server-read API. One Go binary fetches feeds through a
 configurable processing pipeline into a local data dir (one SQLite database for config, metadata,
 read state and the article bodies, each body one gzip member in its own `bodies` row; the self-hosted media
-beside it) and serves the reader, its read API, the admin page and the media from that dir, behind
+beside it) and serves the reader, its read and admin APIs and the media from that dir, behind
 an authenticating reverse proxy. Read state lives on the server and is shared by every device.
 
 - **`backend/`** — the Go module `drr`: the fetch pipeline, the store, the HTTP routes, the CLI and
   the MCP tools. Guide: [`backend/CLAUDE.md`](backend/CLAUDE.md).
-- **`frontend/`** — the reader and the admin page (TypeScript, Parcel, plain CSS, zero runtime
-  dependencies), embedded in the binary. Guide: [`frontend/CLAUDE.md`](frontend/CLAUDE.md).
+- **`frontend/`** — the reader, its management dialogs included (TypeScript, Parcel, plain CSS,
+  zero runtime dependencies), embedded in the binary. Guide: [`frontend/CLAUDE.md`](frontend/CLAUDE.md).
 
 drr is a hard fork of srr, a static RSS reader, taken at the tag `drr-fork-point`; srr's static
 engine and its documents are in the history at that tag. The design is
-[`docs/DRR-DESIGN.md`](docs/DRR-DESIGN.md). The implementation decisions that refine it (D1–D80
+[`docs/DRR-DESIGN.md`](docs/DRR-DESIGN.md). The implementation decisions that refine it (D1–D81
 and the per-step ratifications) and the step plans are local, git-ignored working material under
 `docs/superpowers/`; where the decision log and the design disagree, the decision log is the later
 word.
@@ -48,9 +48,9 @@ pending (D65), `make perf`'s search rows warn instead of failing.
 
 ## The system in one page
 
-- **One process.** `drr serve` (default `127.0.0.1:8089`) is the whole runtime: the reader at `/`,
-  the admin page at `/admin.html`, the read and admin APIs under `/api/`, the media under
-  `/assets/`, and with `--interval` the fetch loop. The CLI and `drr mcp` open the same data dir;
+- **One process.** `drr serve` (default `127.0.0.1:8089`) is the whole runtime: the reader at `/`
+  (feed management is its own dialogs; there is no admin page), the read and admin APIs under
+  `/api/`, the media under `/assets/`, and with `--interval` the fetch loop. The CLI and `drr mcp` open the same data dir;
   SQLite's write lock is the only writer exclusion.
 - **The data dir** (`-o`, default `/srv/drr`): `drr.db` and `assets/<2hex>/<16hex><ext>`. An
   article is one `articles` row whose body is its gzip member, one row of `bodies` (schema 4, D77); its id is permanent and never reused,

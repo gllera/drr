@@ -284,8 +284,12 @@ describe("browser harness: drr serve behind the fault proxy", () => {
       const d = await fresh()
       await withPage(browser, async (p) => {
          await p.setBypassServiceWorker(true) // whatever a service worker caches, this asks the network
-         await p.goto(d.baseUrl + "admin.html", { waitUntil: "load" })
-         expect(d.proxy.log.find((e) => e.url === "/admin.html")).toMatchObject({ status: 200, forwarded: true })
+         // A shell file with no reader code (the icons are content-hashed; the manifest keeps its name).
+         await p.goto(d.baseUrl + "manifest.webmanifest", { waitUntil: "load" })
+         expect(d.proxy.log.find((e) => e.url === "/manifest.webmanifest")).toMatchObject({
+            status: 200,
+            forwarded: true,
+         })
          const probe = () =>
             p.evaluate(() =>
                fetch("/api/state").then(

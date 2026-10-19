@@ -17,6 +17,13 @@
 // them local to this module: a type-to-filter row search in the header, a
 // remembered scroll offset across opens, and a "★ Favorites" lane above the tag
 // groups fed by a third header row-mode.
+//
+// Manage mode (admin-integration design §4.1) is the fourth row mode: while
+// the header's pencil is pressed, tapping a FEED row opens its editor (a
+// native <dialog> above the overlay, manage/feed-editor.ts) and every other
+// row is inert; the header's "Add feed…" button opens the empty editor. The
+// feed card's actions row carries "Edit feed…" beside "Fetch now", and the
+// store card ([ALL]) carries the store's pulse, "Fetch all" and "Maintenance…".
 import { apiStream, ApiError } from "./api"
 import { VERSION } from "./base"
 import * as data from "./data"
@@ -33,6 +40,12 @@ import {
    timeAgoProse,
 } from "./fmt"
 import { FAVORITES_KEY } from "./keys"
+import { errText } from "./manage/api"
+import { addFeed, editFeed } from "./manage/feed-editor"
+import { fetchAll } from "./manage/fetch"
+import { pulseMessage, storePulse, type Pulse } from "./manage/health"
+import { showMaintenanceDialog } from "./manage/maintenance"
+import type { FeedProgress } from "./manage/types"
 import * as nav from "./nav"
 import * as refresh from "./refresh"
 // The row search folds through search.ts's `fold` — the SAME normalizer the
@@ -72,11 +85,15 @@ let statsBtn: HTMLElement
 // The header's "★" favorites toggle (RDR9) — while pressed, tapping a FEED row
 // marks/unmarks it instead of filtering.
 let favBtn: HTMLElement
-// What a row tap MEANS. One variable, not two booleans, because the modes are
-// mutually exclusive by construction: entering one leaves the other, and a tap
+// The header's Manage toggle — while pressed, tapping a FEED row opens its
+// editor — and the "Add feed…" button it reveals.
+let manageBtn: HTMLElement
+let addBtn: HTMLButtonElement
+// What a row tap MEANS. One variable, not booleans, because the modes are
+// mutually exclusive by construction: entering one leaves the others, and a tap
 // can never mean two things at once. Ephemeral — reset to "pick" on every
 // open(), so the overlay always comes up in its primary picking mode.
-type RowMode = "pick" | "info" | "fav"
+type RowMode = "pick" | "info" | "fav" | "manage"
 let rowMode: RowMode = "pick"
 let hooks: PickerHooks
 // The type-to-filter row search (RDR9).
@@ -126,6 +143,12 @@ export function setup(el: HTMLElement, h: PickerHooks): void {
    statsBtn.addEventListener("click", () => setRowMode(rowMode === "info" ? "pick" : "info"))
    favBtn = el.querySelector(".srr-picker-fav") as HTMLElement
    favBtn.addEventListener("click", () => setRowMode(rowMode === "fav" ? "pick" : "fav"))
+   manageBtn = el.querySelector(".srr-picker-manage") as HTMLElement
+   manageBtn.addEventListener("click", () => setRowMode(rowMode === "manage" ? "pick" : "manage"))
+   // "Add feed…" shows only in manage mode (setRowMode toggles its hidden
+   // property); the editor loads the overview snapshot itself.
+   addBtn = el.querySelector(".srr-picker-add") as HTMLButtonElement
+   addBtn.addEventListener("click", () => void addFeed())
    // The type-to-filter search (RDR9). No debounce: the work per keystroke is a
    // class toggle over rows already in the DOM, not a fetch or a rebuild.
    searchInput = el.querySelector(".srr-picker-search-input") as HTMLInputElement
@@ -147,8 +170,8 @@ export function setup(el: HTMLElement, h: PickerHooks): void {
    })
    // Delegated filter pick: every row carries data-value (feed id / tag / "" /
    // ~saved). The tag collapse toggle stops its own click, but guard anyway.
-   // In info mode the same tap routes to the row's detail card instead, and in
-   // favorites mode to its ★ mark.
+   // In info mode the same tap routes to the row's detail card instead, in
+   // favorites mode to its ★ mark, and in manage mode to its editor.
    filterBox.addEventListener("click", (e) => {
       const t = e.target as HTMLElement
       if (t.closest(".srr-tag-toggle")) return
@@ -157,6 +180,7 @@ export function setup(el: HTMLElement, h: PickerHooks): void {
       e.preventDefault()
       if (rowMode === "info") openRowInfo(a.dataset.value!)
       else if (rowMode === "fav") toggleFavorite(a.dataset.value!)
+      else if (rowMode === "manage") openRowManage(a.dataset.value!)
       else hooks.onSelect(a.dataset.value!)
    })
    infoDialog = document.querySelector(".srr-info-dialog")
@@ -213,15 +237,30 @@ export function render(): void {
 }
 
 // The header mode toggles: they flip what a row tap MEANS (pick the filter /
-// open the row's detail card / mark it a favorite). The rows themselves don't
-// change — the root classes are styling hooks for each mode's cursor and
-// affordance, and the pressed button is what announces the changed meaning.
+// open the row's detail card / mark it a favorite / edit the feed). The rows
+// themselves don't change — the root classes are styling hooks for each
+// mode's cursor and affordance, and the pressed button is what announces the
+// changed meaning. "Add feed…" is manage mode's one extra control, so it is
+// shown with the mode (the hidden PROPERTY, not a class: styles.css's
+// [hidden] rules would outrank a display override).
 function setRowMode(m: RowMode): void {
    rowMode = m
    statsBtn.setAttribute("aria-pressed", String(m === "info"))
    favBtn.setAttribute("aria-pressed", String(m === "fav"))
+   manageBtn.setAttribute("aria-pressed", String(m === "manage"))
    root.classList.toggle("srr-picker-statsmode", m === "info")
    root.classList.toggle("srr-picker-favmode", m === "fav")
+   root.classList.toggle("srr-picker-managemode", m === "manage")
+   addBtn.hidden = m !== "manage"
+}
+
+// A manage-mode row tap. Only FEEDS have an editor — a tag, a watch rule and
+// the scope chips are inert here, the same way ★ Saved is inert in stats
+// mode. The editor loads its snapshot and notices a failure itself.
+function openRowManage(value: string): void {
+   const id = nav.feedIdOf(value)
+   if (id === null || data.db.feeds[id] === undefined) return
+   void editFeed(id)
 }
 
 // ── Type-to-filter (RDR9) ────────────────────────────────────────────────────
@@ -697,8 +736,8 @@ export function renderStatus(box: HTMLElement): void {
 // grids, every value — the unread count included — read from the resident
 // state when the card opens.
 // Reader-facing on purpose: internal bookkeeping (feed ids, HTTP validators,
-// dedup/pack state, processing recipes) stays off the card — the admin GUI is
-// where operators look.
+// dedup/pack state, processing recipes) stays off the card — the feed editor
+// ("Edit feed…" below) is where operators look.
 
 // Stats-mode row routing: each row token opens its own card flavor — [ALL] the
 // store rollup, a feed its detail card, a tag its member rollup. ★ Saved has no
@@ -810,8 +849,8 @@ function buildFeedInfo(ch: Feed): DocumentFragment {
    if (ferr) setInfoError(rows, ferr)
    frag.appendChild(health.sec)
 
-   // The actions row is the feed card's alone (admin-integration design §3.2):
-   // the group, watch and store cards fetch nothing in Part A.
+   // The feed card's actions row (admin-integration design §3.2, §4.1); the
+   // tag and watch cards have none, the store card has its own (storeActions).
    frag.appendChild(infoActions(ch, rows))
 
    return frag
@@ -837,18 +876,8 @@ interface HealthRows {
    fresh: HTMLElement | null
 }
 
-// One `feed` frame of POST /api/fetch (backend/serve_fetch.go's feedProgress):
-// the feed's id, its title, its error when the fetch failed, and how many
-// articles it added. Spelled here rather than imported from admin/types.ts —
-// the reader imports nothing of admin's.
-interface FeedProgress {
-   id: number
-   title: string
-   error?: string
-   new: number
-}
-
-// The one in-flight card fetch; the dialog's close aborts it (openInfoDialog).
+// The one in-flight card fetch — the feed card's "Fetch now" or the store
+// card's "Fetch all"; the dialog's close aborts it (openInfoDialog).
 let fetching: AbortController | null = null
 
 function setInfoError(rows: HealthRows, text: string): void {
@@ -894,22 +923,23 @@ function applyFeedResult(rows: HealthRows, p: FeedProgress): void {
    rows.error = null
 }
 
-// The actions row (design §3.1–3.2): "Fetch now" and the deep link into admin's
-// feed editor, resolved against the page like menus.ts's openAdmin — never
-// root-absolute, the reader may be served under a prefix.
+// The actions row (design §3.1–3.2, §4.1): "Fetch now" and "Edit feed…", which
+// closes the card and opens the feed's editor in place (a native <dialog>; it
+// would otherwise sit under the card's focus trap).
 function infoActions(ch: Feed, rows: HealthRows): HTMLElement {
    const row = el("div", "srr-info-actions")
    const btn = el("button", "srr-dialog-btn srr-dialog-primary srr-info-fetch")
    btn.type = "button"
    btn.textContent = "Fetch now"
    btn.addEventListener("click", () => void fetchNow(ch, rows, btn))
-   const a = el("a", "srr-info-link srr-info-manage")
-   a.href = new URL(`admin.html#feeds/${ch.id}`, location.href).href
-   // The shell's <base target="_blank"> is for article links; admin is this
-   // app's other page and its Reader link comes back to this tab.
-   a.target = "_self"
-   a.textContent = "Manage in Admin…"
-   row.append(btn, a)
+   const edit = el("button", "srr-dialog-btn srr-info-edit")
+   edit.type = "button"
+   edit.textContent = "Edit feed…"
+   edit.addEventListener("click", () => {
+      closeInfo?.()
+      void editFeed(ch.id)
+   })
+   row.append(btn, edit)
    return row
 }
 
@@ -972,6 +1002,24 @@ async function fetchNow(ch: Feed, rows: HealthRows, btn: HTMLButtonElement): Pro
 function buildGroupInfo(feeds: Feed[], storeWide: boolean, unread: number): DocumentFragment {
    const frag = document.createDocumentFragment()
 
+   // The store's own heartbeat first (admin's pulse alarm, moved here: Part B
+   // plan, call 2): when the last committed fetch was, graded like a feed's
+   // health, and the alarm sentence once it is hours old.
+   if (storeWide) {
+      const store = infoSection("Store")
+      const fetchedAt = data.lastFetchedAt()
+      const pulse = storePulse(fetchedAt, feeds.length)
+      const last = el("span", "srr-info-pulse")
+      last.append(fmtTime(fetchedAt, "Never"), " ", pulseChip(pulse))
+      addRow(store.dl, "Last fetch", last)
+      if (pulse !== "ok") {
+         const alert = el("p", "srr-info-error")
+         alert.textContent = pulseMessage(fetchedAt)
+         store.sec.appendChild(alert)
+      }
+      frag.appendChild(store.sec)
+   }
+
    const content = infoSection("Content")
    addRow(content.dl, "Feeds", String(feeds.length))
    if (storeWide) addRow(content.dl, "Tags", String(new Set(feeds.map((ch) => ch.tag).filter(Boolean)).size))
@@ -997,7 +1045,103 @@ function buildGroupInfo(feeds: Feed[], storeWide: boolean, unread: number): Docu
    if (crit > 0) addRow(health.dl, "Error", String(crit))
    frag.appendChild(health.sec)
 
+   // The store card alone acts (design §4.1): "Fetch all" and "Maintenance…".
+   if (storeWide) frag.appendChild(storeActions())
+
    return frag
+}
+
+// The store pulse as a health chip (healthChip's vocabulary over the store's
+// clock): ok → untinted, amber → warn, red → crit.
+function pulseChip(p: Pulse): HTMLSpanElement {
+   const s = el("span", "srr-info-health")
+   const grade = p === "red" ? "crit" : p === "amber" ? "warn" : ""
+   if (grade) s.dataset.grade = grade
+   s.append(document.createTextNode(p === "red" ? "Overdue" : p === "amber" ? "Stale" : "Fresh"))
+   return s
+}
+
+// The store card's actions row: "Fetch all" through the one runner
+// (manage/fetch.ts, shared with the Maintenance dialog — a cycle already
+// running anywhere is refused in place, never queued) with a one-line
+// progress readout above the row, and "Maintenance…", which closes the card
+// and opens the dialog. While a cycle runs the button reads "Cancel" and
+// aborts it; the card's close aborts it too, like the feed card's fetch.
+function storeActions(): HTMLElement {
+   const row = el("div", "srr-info-actions")
+   const btn = el("button", "srr-dialog-btn srr-dialog-primary srr-info-fetchall")
+   btn.type = "button"
+   btn.textContent = "Fetch all"
+   let ctl: AbortController | null = null
+   btn.addEventListener("click", () => {
+      if (ctl) {
+         ctl.abort()
+         return
+      }
+      ctl = new AbortController()
+      void fetchAllInto(row, btn, ctl).finally(() => {
+         ctl = null
+      })
+   })
+   const maint = el("button", "srr-dialog-btn srr-info-maint")
+   maint.type = "button"
+   maint.textContent = "Maintenance…"
+   maint.addEventListener("click", () => {
+      closeInfo?.()
+      void showMaintenanceDialog()
+   })
+   row.append(btn, maint)
+   return row
+}
+
+// One "Fetch all" cycle painted into the store card: the readout counts the
+// frames as they stream ("Fetching… N feeds, K new"), then the result
+// ("Fetched N feeds, K new, F failed", or what cancelled it); a rejection —
+// the lock's 409, a cycle already running — goes in an error box. After the
+// card closed (fetching moved on) nothing here touches the DOM.
+async function fetchAllInto(row: HTMLElement, btn: HTMLButtonElement, ctl: AbortController): Promise<void> {
+   fetching?.abort()
+   fetching = ctl
+   btn.textContent = "Cancel"
+   // A fresh run starts from a clean readout and no stale error.
+   row.parentElement?.querySelectorAll(":scope > .srr-info-new, :scope > .srr-info-error").forEach((n) => n.remove())
+   const line = el("p", "srr-info-new")
+   line.textContent = "Fetching…"
+   row.before(line)
+   let feeds = 0
+   let fresh = 0
+   const live = () => fetching === ctl && !ctl.signal.aborted
+   try {
+      const r = await fetchAll(
+         {
+            onFeed: (p: FeedProgress) => {
+               feeds++
+               if (!p.error) fresh += p.new
+               if (live()) line.textContent = `Fetching… ${feeds} feeds, ${fresh} new`
+            },
+         },
+         ctl.signal,
+      )
+      if (fetching !== ctl) return
+      const counts = `${r.feeds} feeds, ${r.fresh} new${r.failed > 0 ? `, ${r.failed} failed` : ""}`
+      line.textContent = r.error === "cancelled" ? `Cancelled after ${counts}` : `Fetched ${counts}`
+      if (r.error && r.error !== "cancelled") {
+         const box = el("p", "srr-info-error")
+         box.textContent = r.error
+         row.before(box)
+      }
+   } catch (e) {
+      if (fetching !== ctl) return
+      line.remove()
+      const box = el("p", "srr-info-error")
+      box.textContent = errText(e)
+      row.before(box)
+   } finally {
+      if (fetching === ctl) {
+         fetching = null
+         btn.textContent = "Fetch all"
+      }
+   }
 }
 
 function openStoreInfo(): void {

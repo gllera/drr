@@ -14,7 +14,7 @@ func TestStubShell(t *testing.T) {
 	if !Stub {
 		t.Fatal("untagged build must embed the stub")
 	}
-	for _, name := range []string{"index.html", "admin.html"} {
+	for _, name := range []string{"index.html"} {
 		b, err := fs.ReadFile(FS, name)
 		if err != nil {
 			t.Fatalf("stub %s: %v", name, err)

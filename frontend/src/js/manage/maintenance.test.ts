@@ -1,0 +1,248 @@
+// manage/maintenance.ts: the Maintenance dialog (Part B plan, Task 5) —
+// admin's Tools tab as one settings-menu dialog over the kit. admin/tools.test.ts's
+// cases, rewritten over showMaintenanceDialog: the store check (D25) POSTs
+// /api/store/check with no body and prints the report; the generation readout
+// is the store's gen (D26); the OPML review sheet labels a duplicate entry as
+// a duplicate, not as unresolved. Plus the two export downloads, which go
+// through the `nav` wrapper so a test can spy on them, and the Fetch panel's
+// per-feed log over the one fetch runner. The fetch is stubbed: the routes'
+// own tests are Go's.
+
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
+import { shimDialog } from "../testkit/dialog"
+import type { OverviewView } from "./types"
+
+vi.mock("../refresh", () => ({ requestRefresh: vi.fn() }))
+vi.mock("../api", async (importOriginal) => ({
+   ...(await importOriginal<typeof import("../api")>()),
+   apiStream: vi.fn(),
+}))
+
+import { apiStream } from "../api"
+import { setNotice } from "./kit"
+import { invalidate } from "./overview"
+import { nav, showMaintenanceDialog } from "./maintenance"
+
+const SNAPSHOT: OverviewView = {
+   feeds: [],
+   tags: [],
+   recipes: { default: {} },
+   gen: 7,
+   last_id: -1,
+   fetched_at: 0,
+   total: 0,
+   dedup_days: 30,
+   version: "0.9-test",
+}
+
+const json = (status: number, body: unknown): Response =>
+   new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } })
+
+type FetchFn = (input: string, init?: RequestInit) => Promise<Response>
+
+// The stubbed fetch: /api/overview answers the snapshot, anything else the
+// given status and body.
+function stubFetch(status = 200, body: unknown = {}) {
+   const f = vi.fn<FetchFn>(async (url) =>
+      json(url === "/api/overview" ? 200 : status, url === "/api/overview" ? SNAPSHOT : body),
+   )
+   vi.stubGlobal("fetch", f)
+   return f
+}
+
+const dialog = (): HTMLDialogElement => document.querySelector<HTMLDialogElement>("dialog.maintenance")!
+const panels = (): HTMLElement[] => [...dialog().querySelectorAll<HTMLElement>("section.panel")]
+const panel = (heading: string): HTMLElement => panels().find((s) => s.querySelector("h3")?.textContent === heading)!
+const buttons = (): HTMLButtonElement[] => [...dialog().querySelectorAll<HTMLButtonElement>("button")]
+const button = (label: string): HTMLButtonElement => buttons().find((b) => b.textContent === label)!
+
+// The report <pre> is the store-check panel's only log.
+const report = (): string => panel("Store check").querySelector("pre")?.textContent ?? ""
+
+// Clicking runs an async handler; wait for its fetch → json → render chain.
+const settle = () => new Promise((r) => setTimeout(r, 0))
+
+const enc = new TextEncoder()
+const frame = (event: string, data: unknown): string => `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`
+const streamOf = (text: string): ReadableStream<Uint8Array> =>
+   new ReadableStream<Uint8Array>({
+      start(c) {
+         c.enqueue(enc.encode(text))
+         c.close()
+      },
+   })
+
+beforeAll(shimDialog)
+
+beforeEach(() => {
+   document.body.replaceChildren()
+   invalidate()
+   setNotice(() => {})
+   vi.mocked(apiStream).mockReset()
+})
+
+afterEach(() => {
+   vi.unstubAllGlobals()
+})
+
+describe("showMaintenanceDialog", () => {
+   it("reads the overview and opens the dialog with its six panels", async () => {
+      const f = stubFetch()
+      await showMaintenanceDialog()
+      expect(f.mock.calls.map((c) => c[0])).toEqual(["/api/overview"])
+      expect(dialog().className).toBe("srr-mdlg maintenance srr-mdlg-lg")
+      expect(dialog().open).toBe(true)
+      expect(dialog().querySelector("h3")?.textContent).toBe("Maintenance")
+      expect(panels().map((p) => p.querySelector("h3")?.textContent)).toEqual([
+         "Fetch",
+         "OPML",
+         "Dedup pool",
+         "Generation",
+         "Store check",
+         "About",
+      ])
+   })
+
+   it("has no from-hash lookup and no inspect panel", async () => {
+      stubFetch()
+      await showMaintenanceDialog()
+      expect(dialog().querySelector("input.hash-in")).toBeNull()
+      const labels = buttons().map((b) => b.textContent)
+      expect(labels).not.toContain("From hash")
+      expect(labels).not.toContain("Validate store")
+      expect(labels).toEqual(
+         expect.arrayContaining([
+            "Fetch all",
+            "Cancel",
+            "Import OPML",
+            "Export OPML",
+            "Export config (JSON)",
+            "Save",
+            "Check store",
+         ]),
+      )
+   })
+})
+
+describe("store check", () => {
+   it("POSTs /api/store/check with no body and prints the report", async () => {
+      const f = stubFetch(200, { ok: true, report: "store ok: 3 articles" })
+      await showMaintenanceDialog()
+      button("Check store").click()
+      await settle()
+
+      const call = f.mock.calls.find((c) => c[0] === "/api/store/check")!
+      expect(call).toBeDefined()
+      expect(call[1]?.method).toBe("POST")
+      expect(call[1]?.body).toBeUndefined()
+      expect(report()).toBe("store ok: 3 articles")
+   })
+
+   it("prefixes a failed check with FAILED and its error", async () => {
+      stubFetch(200, { ok: false, error: "2 errors", report: "feed 1: cb drift" })
+      await showMaintenanceDialog()
+      button("Check store").click()
+      await settle()
+      expect(report()).toBe("FAILED: 2 errors\n\nfeed 1: cb drift")
+   })
+
+   it("prints the server's error when the route is missing", async () => {
+      stubFetch(404, { error: "not found" })
+      await showMaintenanceDialog()
+      button("Check store").click()
+      await settle()
+      expect(report()).toBe("not found")
+   })
+})
+
+describe("generation readout and About", () => {
+   it("shows the store's gen (D26), not srr's manifest number", async () => {
+      stubFetch()
+      await showMaintenanceDialog()
+      expect(panel("Generation").querySelector(".gen-readout")?.textContent).toBe("gen 7")
+   })
+
+   it("names the server's version from the overview and the reader's from the build", async () => {
+      stubFetch()
+      await showMaintenanceDialog()
+      const lines = [...panel("About").querySelectorAll(".gen-readout")].map((e) => e.textContent)
+      expect(lines).toEqual(["server 0.9-test", "reader test"])
+   })
+})
+
+describe("exports", () => {
+   it("Export OPML navigates to /api/export", async () => {
+      stubFetch()
+      const assign = vi.spyOn(nav, "assign").mockImplementation(() => {})
+      await showMaintenanceDialog()
+      button("Export OPML").click()
+      expect(assign).toHaveBeenCalledWith("/api/export")
+      button("Export config (JSON)").click()
+      expect(assign).toHaveBeenCalledWith("/api/export?format=json")
+      assign.mockRestore()
+   })
+})
+
+describe("OPML review sheet", () => {
+   // The dry run marks an entry that resolves to the feed an earlier entry
+   // brings in (duplicate: true). It is an unchecked row like an unresolvable
+   // one, but labelled "duplicate" and counted apart.
+   it("labels a duplicate entry as a duplicate, not as unresolved", async () => {
+      const f = stubFetch(200, {
+         feeds: [{ title: "Blog feed", url: "https://blog.example.com/feed.xml" }],
+         skipped: [
+            {
+               title: "Blog home",
+               url: "https://blog.example.com/",
+               error: 'duplicate of an entry earlier in this file ("Blog feed"): both resolve to https://blog.example.com/feed.xml',
+               duplicate: true,
+            },
+            { title: "Gone", url: "https://gone.example.com/", error: "no feed found" },
+         ],
+      })
+      await showMaintenanceDialog()
+      const input = dialog().querySelector<HTMLInputElement>('input[type="file"]')!
+      Object.defineProperty(input, "files", { value: [new File(["<opml/>"], "feeds.opml")], configurable: true })
+      input.dispatchEvent(new Event("change"))
+      await vi.waitFor(() => expect(document.querySelectorAll("dialog.import-dialog .import-row")).toHaveLength(3))
+
+      const dry = f.mock.calls.find((c) => c[0] === "/api/import?dry_run=1")!
+      expect(dry[1]?.method).toBe("POST")
+      expect(dry[1]?.body).toBe("<opml/>")
+      expect((dry[1]?.headers as Record<string, string>)["Content-Type"]).toBe("application/xml")
+
+      const review = document.querySelector<HTMLDialogElement>("dialog.import-dialog")!
+      expect(review.className).toBe("srr-mdlg import-dialog srr-mdlg-lg")
+      expect(review.open).toBe(true)
+      const badges = [...review.querySelectorAll(".import-row")].map((row) =>
+         [...row.querySelectorAll(".import-url .dup, .import-url .unres")].map((b) => b.textContent).join(","),
+      )
+      expect(badges).toEqual(["", "duplicate", "unresolved"])
+      expect(review.querySelector(".count")?.textContent).toBe("1 of 3 selected · 1 unresolved · 1 duplicate")
+      // It stacks over the Maintenance dialog, which stays open beneath.
+      expect(dialog().open).toBe(true)
+   })
+})
+
+describe("Fetch all", () => {
+   it("streams the per-feed log over the one runner and ends with done.", async () => {
+      stubFetch()
+      vi.mocked(apiStream).mockResolvedValueOnce(
+         streamOf(
+            frame("feed", { id: 0, title: "Zero", new: 2 }) +
+               frame("feed", { id: 7, title: "Seven", error: "boom", new: 0 }) +
+               frame("done", {}),
+         ),
+      )
+      await showMaintenanceDialog()
+      const log = panel("Fetch").querySelector<HTMLPreElement>("pre.log")!
+      expect(log.textContent).toBe("")
+      button("Fetch all").click()
+      await vi.waitFor(() => expect(log.textContent).toContain("done."))
+      expect(apiStream).toHaveBeenCalledTimes(1)
+      expect(vi.mocked(apiStream).mock.calls[0][0]).toBe("/api/fetch")
+      expect(log.textContent).toBe("#0 Zero: 2 new\n#7 Seven: ERROR boom\ndone.\n")
+      expect(button("Fetch all").disabled).toBe(false)
+      expect(button("Cancel").hidden).toBe(true)
+   })
+})

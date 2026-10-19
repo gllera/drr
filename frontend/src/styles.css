@@ -1,10 +1,22 @@
 @import "./tokens.css";
+@import "./manage.css";
 
 /* Reset */
 *,
 *::before,
 *::after {
    box-sizing: border-box;
+}
+
+/* The icon sprite (index.html's skeleton): <symbol>s the management dialogs'
+   icons <use> (manage/kit.ts icon()). Never painted — but a bare <svg>
+   reserves a default box, so it is collapsed out of the flow (symbols stay
+   referenceable; display:none would not do on every engine). */
+.srr-sprite {
+   position: absolute;
+   width: 0;
+   height: 0;
+   overflow: hidden;
 }
 
 html {
@@ -2033,6 +2045,25 @@ body:not(.srr-view-list):not(.srr-split) .srr-toolbar {
    color: var(--faint);
 }
 
+/* Manage mode (the header pencil pressed, admin-integration design §4.1): a
+   FEED row tap opens its editor. The same ghost-glyph affordance as favorites
+   mode — a pencil at the row's far edge says what the tap will do — and the
+   rows that have no editor (tags, the scope chips, watch rules) read inert. */
+.srr-picker-managemode .srr-picker-filter a.srr-feed-row {
+   cursor: pointer;
+}
+.srr-picker-managemode .srr-picker-filter a.srr-feed-row::after {
+   content: "✎";
+   flex-shrink: 0;
+   margin-left: auto;
+   padding-left: 0.4rem;
+   font-size: 0.8rem;
+   color: var(--faint);
+}
+.srr-picker-managemode .srr-picker-filter a:not(.srr-feed-row) {
+   cursor: default;
+}
+
 /* Title search bar — pinned atop the list while a "q:<query>" filter is active
    (body.srr-view-list.srr-searching); sticky so it stays in view as the matching
    articles scroll under it. Magnifier + input + ✕ on one row; a hint line below.
@@ -2257,12 +2288,17 @@ body:not(.srr-split) .srr-pane-toggle {
    margin-right: auto;
    font-size: var(--text-md);
 }
-/* The picker header's toggle pills — the Info stats mode and the unread-only
-   view ("Show read", was the settings menu's checkbox). A compact wire-voice
-   pill: muted outline when off, accent-tinted when pressed — the same
-   vocabulary as a selected picker row. */
+/* The picker header's toggle pills — the Info stats mode, the ★ and Manage
+   row modes, the unread-only view ("Show read", was the settings menu's
+   checkbox) — and "Add feed…", the one action pill, shown by manage mode
+   alone (picker.ts toggles its hidden property; the UA's [hidden] rule hides
+   it, no display override here to fight). A compact wire-voice pill: muted
+   outline when off, accent-tinted when pressed — the same vocabulary as a
+   selected picker row. */
 .srr-picker-fav,
 .srr-picker-info,
+.srr-picker-manage,
+.srr-picker-add,
 .srr-picker-showread {
    flex-shrink: 0;
    padding: 0.35rem 0.7rem;
@@ -2293,10 +2329,12 @@ body:not(.srr-split) .srr-pane-toggle {
       color: var(--accent);
    }
 }
-/* The Info and ★ toggles are icon-only (an ⓘ glyph in the toolbar icons'
-   outline voice, a star; their labels live in aria-label/title), so their pills
-   round up to circles: equal padding, glyph centered. */
+/* The Info, ★ and Manage toggles are icon-only (an ⓘ glyph and a pencil in
+   the toolbar icons' outline voice, a star; their labels live in
+   aria-label/title), so their pills round up to circles: equal padding, glyph
+   centered. */
 .srr-picker-info,
+.srr-picker-manage,
 .srr-picker-fav {
    display: flex;
    align-items: center;
@@ -2321,7 +2359,8 @@ body:not(.srr-split) .srr-pane-toggle {
    padding-top: 0.4rem;
 }
 /* The field itself rides the shared search-bar body, above. */
-.srr-picker-info-icon {
+.srr-picker-info-icon,
+.srr-picker-manage-icon {
    display: block;
    width: 1.2rem;
    height: 1.2rem;
@@ -3674,6 +3713,8 @@ html:has(body.srr-view-list) {
       background: var(--accent);
    }
 }
+/* The feed card's fetch error, the store card's pulse alert ("fetch loop may
+   be down", manage/health.ts) and a refused "Fetch all": one box. */
 .srr-info-error {
    margin: 0.1rem 0 0;
    padding: 0.55rem 0.7rem;
@@ -3693,9 +3734,10 @@ html:has(body.srr-view-list) {
    color: var(--fg);
    font-variant-numeric: tabular-nums;
 }
-/* The feed card's actions row (picker.ts infoActions): "Fetch now" on the
-   dialog button style, the admin deep link on the card's link style, one flex
-   line at the card's bottom with the link pushed to the far end. */
+/* The cards' actions row (picker.ts infoActions / storeActions): the feed
+   card's "Fetch now" + "Edit feed…", the store card's "Fetch all" +
+   "Maintenance…", every one on the dialog button style, one flex line at
+   the card's bottom with the second button pushed to the far end. */
 .srr-info-actions {
    display: flex;
    align-items: center;
@@ -3704,7 +3746,9 @@ html:has(body.srr-view-list) {
    gap: 0.5rem 0.75rem;
    padding-top: 0.2rem;
 }
-.srr-info-fetch:disabled {
+.srr-info-fetch:disabled,
+.srr-info-fetchall:disabled,
+.srr-info-maint:disabled {
    opacity: 0.6;
    cursor: default;
    &:hover {
@@ -3712,9 +3756,17 @@ html:has(body.srr-view-list) {
       border-color: var(--accent);
    }
 }
-.srr-info-manage {
+.srr-info-edit,
+.srr-info-maint {
    margin-left: auto;
-   font-size: var(--text-sm);
+}
+/* The store card's "Last fetch" value: the time and its pulse chip
+   (.srr-info-health) on one wrapping line. */
+.srr-info-pulse {
+   display: inline-flex;
+   align-items: center;
+   flex-wrap: wrap;
+   gap: 0.4rem;
 }
 
 /* Anchored context menu (dropdown.ts showContextMenu) — a small card of action

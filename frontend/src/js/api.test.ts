@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { apiGet, apiPost, apiStream, apiUrl, ApiError, isAbort, keepsQueued, setInstance } from "./api"
+import { apiGet, apiPost, apiRequest, apiStream, apiUrl, ApiError, isAbort, keepsQueued, setInstance } from "./api"
 import { articleUrl, canonicalUrl } from "./api-url"
 import * as model from "./model"
 import { API_TIMEOUT_MS } from "./timing"
@@ -398,5 +398,71 @@ describe("apiStream", () => {
       const reading = stream.getReader().read()
       live.abort()
       await expect(reading).rejects.toBeDefined()
+   })
+})
+
+// apiRequest: the management dialogs' transport (admin-integration design
+// §4.2, Part B plan Task 2). Any method, an optional raw body under the
+// caller's content type, no `i` unless the caller names one (the management
+// routes are instance-free) — and send()'s classification, so a redirect or a
+// 401 during a save raises the session prompt from this module, nowhere else.
+describe("apiRequest", () => {
+   it("sends a raw body under its contentType and no `i`", async () => {
+      answer = async () => json(200, { feeds: [] })
+      const r = await apiRequest<{ feeds: unknown[] }>("POST", "/api/import?dry_run=1", "<opml/>", {
+         contentType: "text/xml",
+      })
+      expect(r).toEqual({ status: 200, etag: null, body: { feeds: [] } })
+      expect(calls[0].url).toBe("/api/import?dry_run=1")
+      expect(calls[0].init.method).toBe("POST")
+      expect(calls[0].init.headers).toEqual({ "Content-Type": "text/xml" })
+      expect(calls[0].init.body).toBe("<opml/>")
+      expect(calls[0].init.credentials).toBe("same-origin")
+   })
+
+   it("PUT sends JSON under application/json", async () => {
+      await apiRequest("PUT", "/api/feeds/0", { title: "Zero" })
+      expect(calls[0].url).toBe("/api/feeds/0")
+      expect(calls[0].init.method).toBe("PUT")
+      expect(calls[0].init.headers).toEqual({ "Content-Type": "application/json" })
+      expect(calls[0].init.body).toBe('{"title":"Zero"}')
+   })
+
+   it("DELETE and GET send no body and no Content-Type; `i` only when named", async () => {
+      await apiRequest("DELETE", "/api/feeds/0")
+      expect(calls[0].init.method).toBe("DELETE")
+      expect(calls[0].init.headers).toEqual({})
+      expect(calls[0].init.body).toBeUndefined()
+      await apiRequest("GET", "/api/overview", undefined, { i: "other" })
+      expect(calls[1].url).toBe("/api/overview?i=other")
+   })
+
+   it("classifies a 401 as session", async () => {
+      answer = async () => json(401, { error: "unauthorized" })
+      const e = await apiRequest("PUT", "/api/feeds/3", { title: "x" }).catch((x: unknown) => x)
+      expect(e).toMatchObject({ kind: "session", status: 401 })
+      expect(model.sessionExpired()).toBe(true)
+   })
+
+   it("classifies a redirect and a non-JSON 2xx as session, and any other non-2xx as http with its error", async () => {
+      answer = async () => {
+         const r = json(200, {})
+         Object.defineProperty(r, "redirected", { value: true })
+         return r
+      }
+      await expect(apiRequest("POST", "/api/feeds", {})).rejects.toMatchObject({ kind: "session" })
+      expect(model.sessionExpired()).toBe(true)
+      model.sessionExpired.set(false)
+      answer = async () => new Response("<html>login</html>", { status: 200, headers: { "Content-Type": "text/html" } })
+      await expect(apiRequest("GET", "/api/overview")).rejects.toMatchObject({ kind: "session", status: 200 })
+      expect(model.sessionExpired()).toBe(true)
+      model.sessionExpired.set(false)
+      answer = async () => json(409, { error: "store busy" })
+      await expect(apiRequest("DELETE", "/api/feeds/0")).rejects.toMatchObject({
+         kind: "http",
+         status: 409,
+         error: "store busy",
+      })
+      expect(model.sessionExpired()).toBe(false)
    })
 })

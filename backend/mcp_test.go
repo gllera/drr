@@ -60,7 +60,7 @@ func mcpTitles(out listArticlesOut) []string {
 	return titles
 }
 
-// drr_overview hands back the admin console's own projection verbatim: the
+// drr_overview hands back the management API's own projection verbatim: the
 // per-feed fetch-health vitals the GUI table renders, and the running binary's
 // version (which is how a client tells which drr it is talking to).
 func TestMCPOverviewCarriesVitalsAndVersion(t *testing.T) {

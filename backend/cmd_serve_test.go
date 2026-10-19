@@ -18,7 +18,7 @@ import (
 	"drr/engine"
 )
 
-// doReq sends body as JSON, labelled the way the admin console's api() labels
+// doReq sends body as JSON, labelled the way the reader's apiRequest labels
 // every body it sends.
 func doReq(t *testing.T, h http.Handler, method, target, body string) *httptest.ResponseRecorder {
 	t.Helper()
@@ -55,7 +55,7 @@ func seedFeed(t *testing.T, db *testDB, ch *Feed) {
 }
 
 // serve answers two route families behind the Host guard: the embedded
-// reader/admin shell at "/" (GET/HEAD only, so any other method is 405) and
+// reader shell at "/" (GET/HEAD only, so any other method is 405) and
 // the admin API under /api/. There is no HTTP MCP transport — MCP is stdio
 // (`drr mcp`) only — so /mcp is just a missing shell file.
 func TestServeRoutesShellAndAPI(t *testing.T) {
@@ -313,9 +313,9 @@ func TestServeHostGuardRebindingDespiteSameOrigin(t *testing.T) {
 // an <img>/<video>/<audio> src, a stylesheet, a frame, a form post. Through the
 // Host-rewriting proxy such a request presents a loopback Host and, being a
 // GET or same-origin, nothing the Origin check refuses — the same shape as the
-// admin page's own calls. Fetch metadata tells them apart: the admin page and
-// the reader reach the API only through fetch(), whose destination is "empty",
-// and the one navigation the API answers is the admin page's Export download.
+// reader's own calls. Fetch metadata tells them apart: the reader and its
+// management dialogs reach the API only through fetch(), whose destination is
+// "empty", and the one navigation the API answers is the Export download.
 // A request carrying no Sec-Fetch-Dest at all (curl, MCP, an older browser)
 // keeps passing. The rule guards /api/* alone: the shell is loaded as markup.
 func TestServeHostGuardFetchDestination(t *testing.T) {

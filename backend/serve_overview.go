@@ -8,8 +8,8 @@ import (
 	"strings"
 )
 
-// overviewView is the whole-store snapshot the admin console renders every tab
-// from in a single store read, with feeds projected to the UI list shape —
+// overviewView is the whole-store snapshot the reader's management dialogs
+// render from in a single store read, with feeds projected to the UI list shape —
 // exposing the id and the friendly `error`, and omitting the per-feed
 // dedup/cache internals (bg/etag/wm/last_modified) that the UI can't use and
 // that would bloat the payload — plus the derived tag buckets riding along so

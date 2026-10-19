@@ -254,6 +254,16 @@ const dropdown = vi.hoisted(() => {
 // below exercises it against app.ts's own popup markup.
 vi.mock("./dropdown", async (importOriginal) => ({ ...(await importOriginal<object>()), ...dropdown }))
 
+// The two management dialogs the settings menu opens (manage/recipes.test.ts
+// and manage/maintenance.test.ts own their contents); app.ts only wires the
+// kit's notice to the snackbar.
+const manage = vi.hoisted(() => ({
+   showRecipesDialog: vi.fn(async () => {}),
+   showMaintenanceDialog: vi.fn(async () => {}),
+}))
+vi.mock("./manage/recipes", () => ({ showRecipesDialog: manage.showRecipesDialog }))
+vi.mock("./manage/maintenance", () => ({ showMaintenanceDialog: manage.showMaintenanceDialog }))
+
 // Live content sync: app.ts only wires it (refresh.init with the background
 // guard and the instance re-route). The polls themselves are refresh.test.ts's
 // business.
@@ -3449,7 +3459,8 @@ describe("settings menu — the now-viewing readout", () => {
          "Shortcuts and gestures…",
          "Image proxy…",
          "Backup / Restore…",
-         "Admin…",
+         "Recipes…",
+         "Maintenance…",
       ])
    })
 
@@ -3521,24 +3532,17 @@ describe("settings menu — the now-viewing readout", () => {
       expect(dropdown.showBackupDialog).toHaveBeenCalledTimes(1)
    })
 
-   it("'Admin…' navigates to the admin page beside the reader", async () => {
+   // There is no admin page: the management surfaces are the reader's own
+   // dialogs (admin-integration design §4), opened in place, never navigated to.
+   it("'Recipes…' and 'Maintenance…' open the management dialogs in place", async () => {
       await boot()
       openMenu()
-      const realLoc = window.location
-      const assign = vi.fn()
-      Object.defineProperty(window, "location", {
-         value: { ...realLoc, href: realLoc.href, assign },
-         configurable: true,
-         writable: true,
-      })
-      try {
-         menuCall()
-            .items.find((i) => i.label === "Admin…")!
-            .action()
-         expect(assign).toHaveBeenCalledWith(new URL("admin.html", realLoc.href).href)
-      } finally {
-         Object.defineProperty(window, "location", { value: realLoc, configurable: true, writable: true })
-      }
+      const { items } = menuCall()
+      items.find((i) => i.label === "Recipes…")!.action()
+      items.find((i) => i.label === "Maintenance…")!.action()
+      expect(manage.showRecipesDialog).toHaveBeenCalledTimes(1)
+      expect(manage.showMaintenanceDialog).toHaveBeenCalledTimes(1)
+      expect(items.map((i) => i.label)).not.toContain("Admin…")
    })
 
    it("hands the menu a status footer built by picker.renderStatus", async () => {

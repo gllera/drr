@@ -1,9 +1,10 @@
 // api.ts — the reader's one transport (spec §5.1; step-5 design §3.2). Every
-// /api/* request goes through apiGet/apiPost, which own: the `i` parameter, the
-// 30 s abort armed over the request AND the body read (the bound app.ts's
-// stuck-mutex reclaim rests on, timing.ts), the JSON content-type check, and
-// the classification the outbox's keep/drop rule (spec §5.4) and the
-// session-expired prompt are built on.
+// /api/* request goes through apiGet/apiPost — or apiRequest, the management
+// dialogs' any-method form (admin-integration design §4.2) — which own: the
+// `i` parameter, the 30 s abort armed over the request AND the body read (the
+// bound app.ts's stuck-mutex reclaim rests on, timing.ts), the JSON
+// content-type check, and the classification the outbox's keep/drop rule
+// (spec §5.4) and the session-expired prompt are built on.
 //
 // It reads an {error} body structurally rather than through the generated
 // IErrorWire, so this module needs nothing from step 3's DTOs.
@@ -35,12 +36,22 @@ export class ApiError extends Error {
    }
 }
 
+export type ApiMethod = "GET" | "POST" | "PUT" | "DELETE"
+
 export interface ApiOptions {
    i?: string | null // undefined = the current instance (setInstance); null = no `i` (GET /api/state only)
    signal?: AbortSignal // the caller's abort; rejects with kind "abort"
    deadline?: number // absolute Date.now() ms; the timer is min(API_TIMEOUT_MS, deadline − now)
    ifNoneMatch?: string // GET /api/state's poll; a 304 resolves with body null
    keepalive?: boolean // the outbox's pagehide / hidden flush
+}
+
+export interface ApiRequestOptions extends ApiOptions {
+   contentType?: string // apiRequest: send the body raw under this type (the OPML import's XML) instead of as JSON
+   // apiRequest: the timer's bound instead of API_TIMEOUT_MS, for the management
+   // calls that run long by design (a store check over a large database, an
+   // OPML dry run resolving every feed). The read API's own calls never set it.
+   timeoutMs?: number
 }
 
 export interface ApiResponse<T> {
@@ -67,6 +78,25 @@ export function apiGet<T>(path: string, query: Query = [], o: ApiOptions = {}): 
 
 export function apiPost<T>(path: string, body: unknown, o: ApiOptions = {}): Promise<ApiResponse<T>> {
    return send<T>("POST", apiUrl(path, [], o.i), JSON.stringify(body), o)
+}
+
+// apiRequest: the management dialogs' request (admin-integration design
+// §4.2; manage/api.ts wraps it). Any method; `body` undefined sends none,
+// otherwise it is JSON under application/json — or, with o.contentType, sent
+// raw (String(body)) under that type. It sends NO `i` unless the caller names
+// one: the management routes are instance-free. Classified exactly as
+// apiGet/apiPost (send() below), so a redirect or a 401 during a save raises
+// the session prompt from this module — still the one writer of
+// model.sessionExpired.
+export function apiRequest<T>(
+   method: ApiMethod,
+   path: string,
+   body?: unknown,
+   o: ApiRequestOptions = {},
+): Promise<ApiResponse<T>> {
+   const url = apiUrl(path, [], o.i === undefined ? null : o.i)
+   const raw = body === undefined ? undefined : o.contentType === undefined ? JSON.stringify(body) : String(body)
+   return send<T>(method, url, raw, o)
 }
 
 // The outbox's keep rule (spec §5.4, RDR-11): timeout, network, session, json
@@ -106,14 +136,15 @@ function lost(why: "timeout" | "abort" | null, what: string, e: unknown, fallbac
 }
 
 async function send<T>(
-   method: "GET" | "POST",
+   method: ApiMethod,
    url: string,
    body: string | undefined,
-   o: ApiOptions,
+   o: ApiRequestOptions,
 ): Promise<ApiResponse<T>> {
    const what = `${method} ${url}`
    if (o.signal?.aborted) throw new ApiError("abort", 0, `${what}: aborted`)
-   const budget = o.deadline === undefined ? API_TIMEOUT_MS : Math.min(API_TIMEOUT_MS, o.deadline - Date.now())
+   const bound = o.timeoutMs ?? API_TIMEOUT_MS
+   const budget = o.deadline === undefined ? bound : Math.min(bound, o.deadline - Date.now())
    if (budget <= 0) throw new ApiError("timeout", 0, `${what}: the deadline had passed`)
 
    // One controller per call. The caller's signal is linked by a listener, not
@@ -133,9 +164,10 @@ async function send<T>(
    o.signal?.addEventListener("abort", onAbort)
    try {
       // A GET sends no Content-Type: the boot GET /api/state must match the
-      // shell's <link rel=preload as=fetch crossorigin> (spec §5.1).
+      // shell's <link rel=preload as=fetch crossorigin> (spec §5.1). A body is
+      // JSON unless apiRequest's caller labelled it otherwise.
       const headers: Record<string, string> = {}
-      if (body !== undefined) headers["Content-Type"] = "application/json"
+      if (body !== undefined) headers["Content-Type"] = o.contentType ?? "application/json"
       if (o.ifNoneMatch !== undefined) headers["If-None-Match"] = o.ifNoneMatch
       let res: Response
       try {
@@ -181,11 +213,12 @@ async function send<T>(
    }
 }
 
-// apiStream: the feed card's POST /api/fetch?id= (admin-integration design
-// §3.2) — a POST with no body that answers an SSE stream, read by sse.ts's
-// readSSE. The timer covers the HEADERS only: the stream is unbounded (a slow
-// feed is the point), and the caller's signal is what ends it — the fetch's
-// controller stays linked to it for the life of the body. The answer is
+// apiStream: the feed card's POST /api/fetch?id= and the management runner's
+// POST /api/fetch (manage/fetch.ts; admin-integration design §3.2, §4.3) — a
+// POST with no body that answers an SSE stream, read by sse.ts's readSSE. The
+// timer covers the HEADERS only: the stream is unbounded (a slow feed is the
+// point), and the caller's signal is what ends it — the fetch's controller
+// stays linked to it for the life of the body. The answer is
 // classified like send()'s: a redirect, a 401 or a 2xx that is not an event
 // stream is the session expired (this module stays the one writer of
 // model.sessionExpired); any other non-2xx is an http ApiError whose message

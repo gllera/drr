@@ -3,10 +3,11 @@
 // looks right would make all of them vacuous. These cases need no reader at
 // all — the API answers from the test process, and the page cases only read
 // localStorage — so they hold whatever the embedded reader does. The page
-// cases open the admin page, which runs no reader code: the reader's own
-// outbox flushes and drops a foreign queue, which would race drain()'s
-// timeout case. The last two open the reader, because what they pin is how
-// drain() leaves it: ready for the next key.
+// cases open a 404 text document on serve's origin (there is no admin page
+// any more, and the reader is the one document serve ships), which runs no
+// reader code: the reader's own outbox flushes and drops a foreign queue,
+// which would race drain()'s timeout case. The last two open the reader,
+// because what they pin is how drain() leaves it: ready for the next key.
 import type { Browser } from "puppeteer"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
@@ -144,7 +145,7 @@ describe("browser kit: the read API, the proxy log and the page helpers", () => 
    })
 
    it("openPage seeds localStorage before the app's first script, once", async () => {
-      const [p, close] = await openPage(browser, `${d.baseUrl}admin.html`, {
+      const [p, close] = await openPage(browser, `${d.baseUrl}nothing-here`, {
          storage: { "srr-unread-only": "0", "kit-probe": "a" },
       })
       try {
@@ -158,7 +159,7 @@ describe("browser kit: the read API, the proxy log and the page helpers", () => 
    })
 
    it("drain() resolves once the page's outbox key is gone, and times out while it stays", async () => {
-      const [p, close] = await openPage(browser, `${d.baseUrl}admin.html`)
+      const [p, close] = await openPage(browser, `${d.baseUrl}nothing-here`)
       try {
          await p.evaluate(() => {
             localStorage.setItem("drr-outbox", '{"i":"x","read":{},"saved":[],"lane":[]}')

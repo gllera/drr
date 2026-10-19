@@ -12,11 +12,6 @@ const tag = '<link rel="preload" href="/api/state" as="fetch" crossorigin>'
 module.exports = new Optimizer({
    async optimize({ contents, bundle }) {
       if (bundle.type !== "html") return { contents }
-      // The admin console (src/admin.html) boots from its own requests — skip
-      // the preload there. Keyed on the SOURCE entry, not the output name, so it
-      // is unaffected by how parcel names admin.html's build output.
-      const entry = bundle.getMainEntry && bundle.getMainEntry()
-      if (entry && entry.filePath && entry.filePath.endsWith("admin.html")) return { contents }
       let html = contents.toString().replace("</head>", tag + "</head>")
       html = html.replace(/\n\s*/g, "")
       return { contents: html }

@@ -1,6 +1,6 @@
 # drr frontend
 
-The reader and the admin page of drr: a single-page app with zero runtime dependencies (TypeScript,
+The reader of drr, its feed-management dialogs included: a single-page app with zero runtime dependencies (TypeScript,
 Parcel, plain CSS). Both are built into `dist/drrf/` and embedded in the `drr` binary, which serves
 them, the read API and the self-hosted media from one origin. The reader reads only through the API
 (`GET /api/state`, `/api/list`, `/api/article/{id}`; marks and saves through `POST /api/read`,

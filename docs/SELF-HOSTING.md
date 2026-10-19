@@ -8,13 +8,13 @@ uses `example.com` placeholders and example paths; substitute your own. The desi
 
 ## 1. Shape
 
-- **`drr serve` is the whole runtime.** It answers the reader (`/`), the admin page
-  (`/admin.html`), the read and admin APIs (`/api/*`), the self-hosted media (`/assets/*`) and,
-  with `--interval`, runs the fetch loop. It listens on `127.0.0.1:8089` by default and requires a
+- **`drr serve` is the whole runtime.** It answers the reader (`/`; feed management is the
+  reader's own dialogs, there is no admin page), the read and admin APIs (`/api/*`), the
+  self-hosted media (`/assets/*`) and, with `--interval`, runs the fetch loop. It listens on `127.0.0.1:8089` by default and requires a
   loopback `Host` on every request, so the proxy rewrites `Host` to `localhost:8089`.
-- **drr sets its own security headers**: the reader and admin CSPs, `nosniff`, `no-referrer`,
-  `X-Frame-Options: DENY` on the API, `sandbox` and a fixed Content-Type table on `/assets/*`, and
-  every Cache-Control. The proxy adds none of them and must not rewrite them.
+- **drr sets its own security headers**: the reader CSP (`frame-ancestors 'none'` included) and
+  the API's strict CSP, `nosniff`, `no-referrer`, `X-Frame-Options: DENY` on the reader and the API,
+  `sandbox` and a fixed Content-Type table on `/assets/*`, and every Cache-Control. The proxy adds none of them and must not rewrite them.
 - **One forward-auth gate on every path but two**: the login portal itself (`/auth`), and the
   service-worker script (`/sw.<hash>.js`), which browsers fetch without cookies — a gated one never
   registers. The script is public build output and carries no store data.
@@ -88,7 +88,7 @@ drr.example.com {
 		reverse_proxy @portal 127.0.0.1:9091
 
 		# /api/* is called with fetch() (Sec-Fetch-Dest: empty) and nothing else,
-		# bar the admin page's Export download. Any other browser destination is
+		# bar the Export downloads of the reader's Maintenance dialog. Any other browser destination is
 		# markup riding this origin, refused here as well as by drr itself. A
 		# request with no Sec-Fetch-Dest at all (curl, an older browser) is left
 		# to drr.

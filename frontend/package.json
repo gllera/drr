@@ -1,42 +1,42 @@
 {
-  "name": "frontend",
-  "version": "1.0.0",
-  "engines": {
-    "node": ">=22"
-  },
-  "source": "src/index.html",
-  "targets": {
-    "default": {
-      "publicUrl": "."
-    }
-  },
-  "scripts": {
-    "dev": "npm run serve",
-    "serve": "parcel serve src/index.html src/admin.html src/design.html --no-cache",
-    "build": "rm -rf ../dist/drrf && parcel build src/index.html --dist-dir ../dist/drrf --no-cache --no-source-maps && parcel build src/admin.html --dist-dir ../dist/drrf --no-cache --no-source-maps",
-    "smoke": "node e2e/boot-smoke.mjs",
-    "test": "vitest run",
-    "test-browser": "vitest run --config vitest.browser.config.ts",
-    "gen-design": "vitest run --config vitest.design.config.ts",
-    "shoot-design": "vitest run --config vitest.design-shots.config.ts",
-    "typecheck": "tsc -p tsconfig.check.json",
-    "lint": "eslint src/js src/sw.ts e2e",
-    "format": "prettier --write src \"e2e/**/*.{ts,mjs}\" parcel \"vitest*.ts\" eslint.config.mjs",
-    "format-check": "prettier --check src \"e2e/**/*.{ts,mjs}\" parcel \"vitest*.ts\" eslint.config.mjs"
-  },
-  "devDependencies": {
-    "@eslint/js": "^10.0.1",
-    "@parcel/packager-raw-url": "^2.16.4",
-    "@parcel/transformer-webmanifest": "^2.16.4",
-    "axe-core": "^4.12.1",
-    "concurrently": "^9.2.1",
-    "eslint": "^10.1.0",
-    "eslint-config-prettier": "^10.1.8",
-    "jsdom": "^29.0.1",
-    "parcel": "^2.16.4",
-    "prettier": "^3.8.1",
-    "puppeteer": "25.0.2",
-    "typescript-eslint": "^8.58.0",
-    "vitest": "^4.1.2"
-  }
+   "name": "frontend",
+   "version": "1.0.0",
+   "engines": {
+      "node": ">=22"
+   },
+   "source": "src/index.html",
+   "targets": {
+      "default": {
+         "publicUrl": "."
+      }
+   },
+   "scripts": {
+      "dev": "npm run serve",
+      "serve": "parcel serve src/index.html src/design.html --no-cache",
+      "build": "rm -rf ../dist/drrf && parcel build src/index.html --dist-dir ../dist/drrf --no-cache --no-source-maps",
+      "smoke": "node e2e/boot-smoke.mjs",
+      "test": "vitest run",
+      "test-browser": "vitest run --config vitest.browser.config.ts",
+      "gen-design": "vitest run --config vitest.design.config.ts",
+      "shoot-design": "vitest run --config vitest.design-shots.config.ts",
+      "typecheck": "tsc -p tsconfig.check.json",
+      "lint": "eslint src/js src/sw.ts e2e",
+      "format": "prettier --write src \"e2e/**/*.{ts,mjs}\" parcel \"vitest*.ts\" eslint.config.mjs",
+      "format-check": "prettier --check src \"e2e/**/*.{ts,mjs}\" parcel \"vitest*.ts\" eslint.config.mjs"
+   },
+   "devDependencies": {
+      "@eslint/js": "^10.0.1",
+      "@parcel/packager-raw-url": "^2.16.4",
+      "@parcel/transformer-webmanifest": "^2.16.4",
+      "axe-core": "^4.12.1",
+      "concurrently": "^9.2.1",
+      "eslint": "^10.1.0",
+      "eslint-config-prettier": "^10.1.8",
+      "jsdom": "^29.0.1",
+      "parcel": "^2.16.4",
+      "prettier": "^3.8.1",
+      "puppeteer": "25.0.2",
+      "typescript-eslint": "^8.58.0",
+      "vitest": "^4.1.2"
+   }
 }

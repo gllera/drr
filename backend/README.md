@@ -2,7 +2,7 @@
 
 The `drr` binary: it fetches RSS/Atom/RDF feeds through a configurable processing pipeline into a
 local data dir (one SQLite database, each article's body a gzip member in its own `bodies` row, and the
-self-hosted media beside it), and serves the reader, its read API, the admin page and the media
+self-hosted media beside it), and serves the reader, its read and admin APIs and the media
 from that same dir. One process, `drr serve`, is the whole runtime; the other commands open the
 same database directly. The design is [`docs/DRR-DESIGN.md`](../docs/DRR-DESIGN.md); deploying it
 behind a reverse proxy is [`docs/SELF-HOSTING.md`](../docs/SELF-HOSTING.md).
@@ -48,7 +48,7 @@ drr <command> [flags]
 
 | Command | Description |
 |---|---|
-| `serve` | The runtime: the reader, its read API, the admin page and API, `/assets/*`; `--interval` also runs the fetch loop |
+| `serve` | The runtime: the reader, its read and admin APIs, `/assets/*`; `--interval` also runs the fetch loop |
 | `fetch` | Run one fetch cycle (`--interval` loops it) |
 | `art` | List stored articles (feed, tag, title query, time window, cursor) |
 | `feed add` / `upd` / `rm` / `ls` / `show` / `edit` / `apply` | Manage feeds (one feed = one URL; `rm` refuses a feed with articles unless `--force`) |
@@ -145,7 +145,7 @@ on `preview` and `feed add`/`upd`/`import`.
 
 `fetch` and `serve` also take `-g/--tag` and `-i/--feed` (fetch only those feeds) and
 `--exclude-tag` / `--exclude-feed`; `mcp` takes the two exclusions. An exclusion binds every fetch
-the process runs — the loop, the admin page's fetch, MCP's `drr_fetch` — and naming an excluded
+the process runs — the loop, the reader's Fetch now and Fetch all, MCP's `drr_fetch` — and naming an excluded
 feed explicitly is an error (in an `--interval` loop, a warning each cycle).
 
 ## Configuration
@@ -249,7 +249,7 @@ The command receives a JSON **request** on `stdin` and must print a JSON **respo
 | `etag` | string | Opaque cursor echoed back on the next request (optional). |
 | `last_modified` | string | Opaque cursor echoed back on the next request (optional). |
 | `items` | array | The articles (each item below). |
-| `title` | string | The feed's own channel-level title (optional). Read by the admin GUI's add-feed check (`POST /api/resolve`) to pre-fill the title; the fetch loop ignores it — a stored feed's title is operator-owned. |
+| `title` | string | The feed's own channel-level title (optional). Read by the reader's feed editor probe (`POST /api/resolve`) to pre-fill the title; the fetch loop ignores it — a stored feed's title is operator-owned. |
 | `lang` | string | The feed's own declared language (optional), e.g. what `<language>`/`xml:lang` says. Applied to every item as the **lowest-priority** language source: an item's own `lang` and drr's auto-detection both win, so this only fills the short items detection abstains on. Region subtags and case are folded (`en-US` → `en`); a tag drr doesn't recognize stamps nothing. |
 
 **Item:**
@@ -488,10 +488,9 @@ For example, with `default` pipe `[#sanitize, #minify]` and a recipe `[#default,
 
 `drr serve` listens on `127.0.0.1:8089` (`-a/--addr`, `DRR_SERVE_ADDR`) and answers:
 
-- `/` and the hashed bundle files: the embedded reader (`index.html`) and admin page
-  (`admin.html`);
+- `/` and the hashed bundle files: the embedded reader (`index.html`);
 - `/api/*`: the read API (`GET /api/state`, `/api/list`, `/api/article/{id}`; `POST /api/read`,
-  `/api/read/lane`, `/api/saved`) and the admin API the admin page calls;
+  `/api/read/lane`, `/api/saved`) and the admin API the reader's management dialogs call;
 - `/assets/<key>`: the self-hosted media, with a Content-Type from a fixed extension table, a
   `sandbox` CSP and immutable caching.
 

@@ -269,9 +269,7 @@ describe("browser: filter picker & mark menu", () => {
          await page.waitForSelector(".srr-info-dialog.srr-open")
          expect(await page.$eval(".srr-info-title", (e) => e.textContent)).toBe("Sport")
          expect(await page.$eval(".srr-info-actions .srr-info-fetch", (e) => e.textContent)).toBe("Fetch now")
-         expect(await page.$eval(".srr-info-actions .srr-info-manage", (e) => (e as HTMLAnchorElement).href)).toBe(
-            `${d.baseUrl}admin.html#feeds/1`,
-         )
+         expect(await page.$eval(".srr-info-actions .srr-info-edit", (e) => e.textContent)).toBe("Edit feed…")
          expect(await page.$(".srr-info-new")).toBeNull()
 
          feeds.set("/sport.xml", rssFeed("Sport", nItems(3, "sport", 10)))
