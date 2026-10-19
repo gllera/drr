@@ -117,7 +117,9 @@ func (t *Tx) StampSeen(ctx context.Context, feedID int, hashes []uint32, day int
 // session stamps at its stamp's day, so a skipped pass would have deleted
 // only rows that became deletable after the day's pass — a horizon lowered, a
 // feed's pool disabled, a row written for a dead feed — and the next day's
-// first call deletes them. A fetch cycle calls it once, in its cycle-end
+// first call deletes them. On a day the age pass is skipped, a stamped feed
+// that is dead or pool-disabled is only capped; the next day's pass purges
+// it. A fetch cycle calls it once, in its cycle-end
 // session (D75, spec §3.3); a feed's write session runs EvictSeenCap instead,
 // the flood cap of the one feed it stamped.
 func (t *Tx) EvictSeen(ctx context.Context, today int64) error {

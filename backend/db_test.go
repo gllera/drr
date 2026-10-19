@@ -456,28 +456,198 @@ func TestSessionReadsRecipesOnce(t *testing.T) {
 	}
 }
 
-// RemoveFeed deletes the feed in the session: FeedByID answers
-// fs.ErrNotExist at once and in a fresh session; an unknown id is
-// fs.ErrNotExist.
+// withFeedBatches sets removeFeed's batch budget to n rows and between as the
+// seam between its sessions, for the test's duration.
+func withFeedBatches(t *testing.T, n int, between func()) {
+	t.Helper()
+	oldBudget, oldBetween := feedBatchBudget, betweenFeedBatches
+	feedBatchBudget, betweenFeedBatches = n, between
+	t.Cleanup(func() { feedBatchBudget, betweenFeedBatches = oldBudget, oldBetween })
+}
+
+// removeFeed runs its own sessions (D77): the feed is gone in a fresh
+// session, the confirmation states its article and ★ Saved counts, an unknown
+// id is fs.ErrNotExist with nothing changed, and a negative id is an error
+// but not a 404.
 func TestRemoveFeed(t *testing.T) {
 	db, _ := setupTestDB(t)
-	seedFeed(t, db, &Feed{Title: "A", URL: "http://x/a"})
-	if err := withDB(true, func(ctx context.Context, db *DB) error {
-		if err := db.RemoveFeed(ctx, 0); err != nil {
-			return err
-		}
-		if _, err := db.FeedByID(ctx, 0); !errors.Is(err, fs.ErrNotExist) {
-			t.Errorf("FeedByID(0) after RemoveFeed = %v, want fs.ErrNotExist", err)
-		}
-		if err := db.RemoveFeed(ctx, 99); !errors.Is(err, fs.ErrNotExist) {
-			t.Errorf("RemoveFeed(99) = %v, want fs.ErrNotExist", err)
-		}
-		return nil
-	}); err != nil {
-		t.Fatal(err)
+	a := &Feed{Title: "A", URL: "http://x/a"}
+	seedFeed(t, db, a)
+	putArticles(t, &Item{Feed: a, Title: "one", Content: "c"}, &Item{Feed: a, Title: "two", Content: "c"})
+	saveArticles(t, 1)
+	if res, err := removeFeed(ctx, a.id, nil); err != nil || res != (engine.FeedDeleted{Articles: 2, Saved: 1}) {
+		t.Fatalf("removeFeed = %+v, %v; want {2 1}", res, err)
 	}
-	if _, err := reopenDB(t).FeedByID(0); !errors.Is(err, fs.ErrNotExist) {
-		t.Fatalf("FeedByID(0) after reopen = %v, want fs.ErrNotExist", err)
+	if _, err := reopenDB(t).FeedByID(a.id); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("FeedByID(%d) after removeFeed = %v, want fs.ErrNotExist", a.id, err)
+	}
+	if res, err := removeFeed(ctx, 99, nil); !errors.Is(err, fs.ErrNotExist) || res != (engine.FeedDeleted{}) {
+		t.Errorf("removeFeed(99) = %+v, %v; want nothing and fs.ErrNotExist", res, err)
+	}
+	if _, err := removeFeed(ctx, -1, nil); err == nil || errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("removeFeed(-1) = %v, want an error that is not fs.ErrNotExist", err)
+	}
+}
+
+// D77: removeFeed deletes in budgeted write sessions, one engine batch each,
+// lowest ids first. With a budget of 2 a five-article feed goes in three
+// sessions; between them the feed is still there with fewer articles and the
+// store check is clean, every session moved gen, the other feed is
+// untouched, and the confirmation sums the batches, ★ Saved included.
+func TestRemoveFeedRunsBudgetedSessions(t *testing.T) {
+	db, _ := setupTestDB(t)
+	a := &Feed{Title: "A", URL: "http://x/a"}
+	b := &Feed{Title: "B", URL: "http://x/b"}
+	seedFeed(t, db, a)
+	seedFeed(t, db, b)
+	var items []*Item
+	for i := range 5 {
+		items = append(items, &Item{Feed: a, Title: fmt.Sprint("a", i), Content: "c"})
+	}
+	putArticles(t, append(items, &Item{Feed: b, Title: "b", Content: "c"})...)
+	saveArticles(t, 0, 4, 5)
+	var totals []int
+	withFeedBatches(t, 2, func() {
+		totals = append(totals, feedTotal(t, a.id))
+		assertStoreClean(t)
+	})
+	gen := storeGen(t)
+	res, err := removeFeed(ctx, a.id, nil)
+	if err != nil || res != (engine.FeedDeleted{Articles: 5, Saved: 2}) {
+		t.Fatalf("removeFeed = %+v, %v; want {5 2}", res, err)
+	}
+	if !slices.Equal(totals, []int{3, 1}) {
+		t.Errorf("the feed's total between sessions = %v, want [3 1]: three sessions of at most 2", totals)
+	}
+	if got := storeGen(t); got != gen+3 {
+		t.Errorf("gen %d → %d, want +3, one per session", gen, got)
+	}
+	if _, err := reopenDB(t).FeedByID(a.id); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("FeedByID(a) = %v, want fs.ErrNotExist", err)
+	}
+	if n := feedTotal(t, b.id); n != 1 {
+		t.Errorf("the other feed holds %d articles, want 1", n)
+	}
+	assertStoreClean(t)
+}
+
+// D77, Review Focus 2: a fetch's session that appends to the feed between two
+// of removeFeed's sessions does not end the loop early. Four articles at a
+// budget of 2 would take two sessions; the append after the first makes it
+// three, the confirmation counts the late article, and nothing of the feed is
+// left.
+func TestRemoveFeedAppendBetweenSessionsExtendsTheLoop(t *testing.T) {
+	db, _ := setupTestDB(t)
+	a := &Feed{Title: "A", URL: "http://x/a"}
+	seedFeed(t, db, a)
+	putArticles(t, &Item{Feed: a, Title: "1", Content: "c"}, &Item{Feed: a, Title: "2", Content: "c"},
+		&Item{Feed: a, Title: "3", Content: "c"}, &Item{Feed: a, Title: "4", Content: "c"})
+	calls := 0
+	withFeedBatches(t, 2, func() {
+		if calls++; calls == 1 {
+			putArticles(t, &Item{Feed: a, Title: "late", Content: "c"})
+		}
+	})
+	res, err := removeFeed(ctx, a.id, nil)
+	if err != nil || res != (engine.FeedDeleted{Articles: 5}) {
+		t.Fatalf("removeFeed = %+v, %v; want {5 0}", res, err)
+	}
+	if calls != 2 {
+		t.Errorf("%d seams between sessions, want 2 (three sessions)", calls)
+	}
+	if n := len(storedArticles(t)); n != 0 {
+		t.Errorf("%d articles left, want none", n)
+	}
+	if _, err := reopenDB(t).FeedByID(a.id); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("FeedByID(a) = %v, want fs.ErrNotExist", err)
+	}
+	assertStoreClean(t)
+}
+
+// D77, Review Focus 2: removeFeed interrupted between sessions (here its
+// context cancelled after the first, as a client that went away or a Ctrl-C)
+// returns the interruption and leaves the feed with fewer articles, exact
+// counters and a clean store check; the next removeFeed finishes it,
+// confirming what was left.
+func TestRemoveFeedInterruptedFinishesOnTheNextCall(t *testing.T) {
+	db, _ := setupTestDB(t)
+	a := &Feed{Title: "A", URL: "http://x/a"}
+	seedFeed(t, db, a)
+	putArticles(t, &Item{Feed: a, Title: "1", Content: "c"}, &Item{Feed: a, Title: "2", Content: "c"},
+		&Item{Feed: a, Title: "3", Content: "c"}, &Item{Feed: a, Title: "4", Content: "c"},
+		&Item{Feed: a, Title: "5", Content: "c"})
+	saveArticles(t, 1, 3)
+	cctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	withFeedBatches(t, 2, cancel)
+	res, err := removeFeed(cctx, a.id, nil)
+	if !errors.Is(err, context.Canceled) || res != (engine.FeedDeleted{Articles: 2, Saved: 1}) {
+		t.Fatalf("interrupted removeFeed = %+v, %v; want the first batch {2 1} and context.Canceled", res, err)
+	}
+	if n := feedTotal(t, a.id); n != 3 {
+		t.Errorf("the interrupted feed holds %d articles, want 3", n)
+	}
+	assertStoreClean(t)
+	withFeedBatches(t, 2, nil)
+	if res, err := removeFeed(ctx, a.id, nil); err != nil || res != (engine.FeedDeleted{Articles: 3, Saved: 1}) {
+		t.Fatalf("the next removeFeed = %+v, %v; want what was left, {3 1}", res, err)
+	}
+	if _, err := reopenDB(t).FeedByID(a.id); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("FeedByID(a) = %v, want fs.ErrNotExist", err)
+	}
+	assertStoreClean(t)
+}
+
+// D77: a feed another deletion finished between two of removeFeed's sessions
+// ends the loop as done, not as a 404: the confirmation is what this call's
+// own batches deleted.
+func TestRemoveFeedVanishedBetweenSessionsIsDone(t *testing.T) {
+	db, _ := setupTestDB(t)
+	a := &Feed{Title: "A", URL: "http://x/a"}
+	seedFeed(t, db, a)
+	putArticles(t, &Item{Feed: a, Title: "1", Content: "c"}, &Item{Feed: a, Title: "2", Content: "c"},
+		&Item{Feed: a, Title: "3", Content: "c"}, &Item{Feed: a, Title: "4", Content: "c"},
+		&Item{Feed: a, Title: "5", Content: "c"})
+	var other engine.FeedDeleted
+	calls := 0
+	withFeedBatches(t, 2, func() {
+		if calls++; calls > 1 {
+			return
+		}
+		feedBatchBudget = 100 // the concurrent deletion finishes in one session
+		var err error
+		if other, err = removeFeed(ctx, a.id, nil); err != nil {
+			t.Errorf("the concurrent removeFeed: %v", err)
+		}
+		feedBatchBudget = 2
+	})
+	res, err := removeFeed(ctx, a.id, nil)
+	if err != nil || res != (engine.FeedDeleted{Articles: 2}) {
+		t.Fatalf("removeFeed = %+v, %v; want its own first batch {2 0} and no error", res, err)
+	}
+	if other != (engine.FeedDeleted{Articles: 3}) {
+		t.Errorf("the concurrent removeFeed = %+v, want the rest, {3 0}", other)
+	}
+	assertStoreClean(t)
+}
+
+// removeFeed's guard runs in the first session, on the feed as that session
+// reads it, before anything is deleted: a refusal deletes nothing.
+func TestRemoveFeedGuardRefusalDeletesNothing(t *testing.T) {
+	db, _ := setupTestDB(t)
+	a := &Feed{Title: "A", URL: "http://x/a"}
+	seedFeed(t, db, a)
+	putArticles(t, &Item{Feed: a, Title: "1", Content: "c"}, &Item{Feed: a, Title: "2", Content: "c"},
+		&Item{Feed: a, Title: "3", Content: "c"})
+	withFeedBatches(t, 2, nil)
+	refused := errors.New("refused")
+	var seen int
+	_, err := removeFeed(ctx, a.id, func(f *Feed) error { seen = f.Total; return refused })
+	if !errors.Is(err, refused) || seen != 3 {
+		t.Fatalf("guarded removeFeed = %v (the guard saw total %d); want the refusal over total 3", err, seen)
+	}
+	if n := feedTotal(t, a.id); n != 3 {
+		t.Errorf("the refused feed holds %d articles, want 3", n)
 	}
 }
 
@@ -513,7 +683,7 @@ func TestSweepsOnceAfterAWriteThatZeroedARef(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := s.Write(ctx, func(tx *engine.Tx) error {
-		_, err := tx.DeleteFeed(ctx, a.id)
+		_, err := tx.DeleteFeedBatch(ctx, a.id, engine.ExpireBudget)
 		return err
 	}); err != nil {
 		t.Fatal(err)
@@ -540,7 +710,7 @@ func TestSweepsOnceAfterAWriteThatZeroedARef(t *testing.T) {
 	stillThere("after a write that zeroed nothing")
 
 	if err := withDB(true, func(ctx context.Context, db *DB) error {
-		if err := db.RemoveFeed(ctx, b.id); err != nil {
+		if _, err := db.Tx().DeleteFeedBatch(ctx, b.id, engine.ExpireBudget); err != nil {
 			return err
 		}
 		return errRollback
@@ -552,9 +722,7 @@ func TestSweepsOnceAfterAWriteThatZeroedARef(t *testing.T) {
 		t.Fatalf("a rolled-back delete unlinked its asset: %v", err)
 	}
 
-	if err := withDB(true, func(ctx context.Context, db *DB) error {
-		return db.RemoveFeed(ctx, b.id)
-	}); err != nil {
+	if _, err := removeFeed(ctx, b.id, nil); err != nil {
 		t.Fatal(err)
 	}
 	for _, p := range []string{pa, pb} {

@@ -12,13 +12,14 @@ import (
 // ExpireBudget caps the article rows one expiry pass deletes, feeds taken in
 // id order (spec §2.3): a feed the cap did not reach waits for the next pass
 // (the fetch cycle runs one, at its end), which keeps the write transaction
-// short.
+// short. A feed deletion's batch takes the same slice of the write lock (D77).
 const ExpireBudget = 5000
 
-// The expiry and deletion statements (spec §3.5), constants so plan_test.go
-// checks the production text. The probe reads articles_feed_fetched (covering,
-// D76); the article deletes use articles_feed; the three set statements take
-// the deleted ids as one JSON array (D76).
+// The expiry and deletion statements (spec §3.5), constants so the plan tests
+// check the production text. The probe reads articles_feed_fetched (covering,
+// D76); the article deletes and the feed deletion's emptiness probe use
+// articles_feed; the three set statements take the deleted ids as one JSON
+// array (D76).
 const (
 	expireProbeSQL = `SELECT id FROM articles INDEXED BY articles_feed_fetched WHERE feed_id = ? AND fetched_at >= ? ORDER BY id LIMIT 1`
 	expireBelowSQL = `DELETE FROM articles WHERE id IN
@@ -27,15 +28,18 @@ const (
 	expireAllSQL = `DELETE FROM articles WHERE id IN
   (SELECT id FROM articles WHERE feed_id = ? AND saved IS NULL ORDER BY id LIMIT ?)
   RETURNING id, feed_id, isize, read`
-	deleteFeedArticlesSQL = `DELETE FROM articles INDEXED BY articles_feed WHERE feed_id = ?
+	deleteFeedBatchSQL = `DELETE FROM articles WHERE id IN
+  (SELECT id FROM articles INDEXED BY articles_feed WHERE feed_id = ? ORDER BY id LIMIT ?)
   RETURNING id, feed_id, isize, read, saved IS NOT NULL`
-	deleteFTSSQL    = `DELETE FROM articles_fts WHERE rowid IN (SELECT value FROM json_each(?))`
-	deleteHitsSQL   = `DELETE FROM watch_hits WHERE article_id IN (SELECT value FROM json_each(?)) RETURNING rule, read`
-	deleteAssetsSQL = `DELETE FROM article_assets WHERE article_id IN (SELECT value FROM json_each(?)) RETURNING key`
+	feedHasArticlesSQL = `SELECT 1 FROM articles INDEXED BY articles_feed WHERE feed_id = ? LIMIT 1`
+	deleteFTSSQL       = `DELETE FROM articles_fts WHERE rowid IN (SELECT value FROM json_each(?))`
+	deleteHitsSQL      = `DELETE FROM watch_hits WHERE article_id IN (SELECT value FROM json_each(?)) RETURNING rule, read`
+	deleteAssetsSQL    = `DELETE FROM article_assets WHERE article_id IN (SELECT value FROM json_each(?)) RETURNING key`
 )
 
 // deletedRow is one article row a DELETE … RETURNING removed. saved is
-// returned by DeleteFeed's delete only (expiry never deletes a saved row).
+// returned by DeleteFeedBatch's delete only (expiry never deletes a saved
+// row).
 type deletedRow struct {
 	id    int64
 	feed  int
@@ -114,54 +118,81 @@ func (t *Tx) expiringFeeds(ctx context.Context) ([]expiringFeed, error) {
 		`SELECT id, exp FROM feeds WHERE exp > 0 ORDER BY id`)
 }
 
-// FeedDeleted is what DeleteFeed removed: the feed's article count and how
-// many of them were ★ Saved (the confirmation states both, D8).
+// FeedDeleted is what a feed deletion removed, summed over its batches: the
+// feed's article count and how many of them were ★ Saved (the confirmation
+// states both, D8).
 type FeedDeleted struct{ Articles, Saved int }
 
-// DeleteFeed deletes a feed in one transaction (spec §3.5): every article,
-// saved ones included, through one dropArticles; its seen rows; then the feed
-// row. The article and saved counts come from the DELETE's RETURNING, with no
-// count pass (D76). Asset keys its articles referenced are released, whoever
-// owns them. gen is bumped. An unknown id wraps fs.ErrNotExist.
-func (t *Tx) DeleteFeed(ctx context.Context, id int) (FeedDeleted, error) {
-	var res FeedDeleted
+// FeedBatch is what one DeleteFeedBatch removed: its article count, how many
+// of them were ★ Saved, and Done when the feed row went with them.
+type FeedBatch struct {
+	Articles, Saved int
+	Done            bool
+}
+
+// DeleteFeedBatch is one batch of a feed deletion (spec §3.5, D77): it deletes
+// up to budget of the feed's articles, lowest ids first and saved ones
+// included, through one dropArticles, so no one hold of the write lock deletes
+// more than a budget's rows. The article and saved counts come from the
+// DELETE's RETURNING, with no count pass (D76). Asset keys its articles
+// referenced are released, whoever owns them. When the feed then holds no
+// article, its seen rows and the feed row go in this same transaction and the
+// batch is Done; the probe runs after the delete, inside the transaction that
+// deletes the row, so an article a fetch appended between two batches is
+// taken by a later batch, never orphaned. gen is bumped once per batch. An
+// unknown id wraps fs.ErrNotExist; a budget below 1 is refused (LIMIT 0 would
+// never finish a feed, and SQLite reads a negative LIMIT as none).
+func (t *Tx) DeleteFeedBatch(ctx context.Context, id, budget int) (FeedBatch, error) {
+	var b FeedBatch
 	if err := t.mustWrite(); err != nil {
-		return res, err
+		return b, err
+	}
+	if budget < 1 {
+		return b, fmt.Errorf("feed deletion batch of %d rows: the budget must be at least 1", budget)
 	}
 	if ok, err := t.feedExists(ctx, id); err != nil {
-		return res, err
+		return b, err
 	} else if !ok {
-		return res, fmt.Errorf("feed %d: %w", id, fs.ErrNotExist)
+		return b, fmt.Errorf("feed %d: %w", id, fs.ErrNotExist)
 	}
 	drs, err := queryAll(ctx, t.tx, func(rows *sql.Rows, r *deletedRow) error {
 		return rows.Scan(&r.id, &r.feed, &r.isize, &r.read, &r.saved)
-	}, deleteFeedArticlesSQL, id)
+	}, deleteFeedBatchSQL, id, budget)
 	if err != nil {
-		return res, err
+		return b, err
 	}
-	res.Articles = len(drs)
+	b.Articles = len(drs)
 	for _, r := range drs {
 		if r.saved {
-			res.Saved++
+			b.Saved++
 		}
 	}
 	d := newDeltas()
 	if err := t.dropArticles(ctx, drs, d); err != nil {
-		return res, err
+		return b, err
 	}
 	if err := d.apply(ctx, t.tx); err != nil {
-		return res, err
+		return b, err
 	}
-	if _, err := t.tx.ExecContext(ctx, `DELETE FROM seen WHERE feed_id = ?`, id); err != nil {
-		return res, err
+	var one int
+	switch err := t.tx.QueryRowContext(ctx, feedHasArticlesSQL, id).Scan(&one); {
+	case errors.Is(err, sql.ErrNoRows):
+		b.Done = true
+	case err != nil:
+		return b, err
 	}
-	if _, err := t.tx.ExecContext(ctx, `DELETE FROM feeds WHERE id = ?`, id); err != nil {
-		return res, err
+	if b.Done {
+		if _, err := t.tx.ExecContext(ctx, `DELETE FROM seen WHERE feed_id = ?`, id); err != nil {
+			return b, err
+		}
+		if _, err := t.tx.ExecContext(ctx, `DELETE FROM feeds WHERE id = ?`, id); err != nil {
+			return b, err
+		}
 	}
 	if _, err := t.bump(ctx, "gen"); err != nil {
-		return res, err
+		return b, err
 	}
-	return res, nil
+	return b, nil
 }
 
 func (t *Tx) feedExists(ctx context.Context, id int) (bool, error) {
@@ -174,8 +205,8 @@ func (t *Tx) feedExists(ctx context.Context, id int) (bool, error) {
 }
 
 // dropArticles finishes the article rows one DELETE … RETURNING removed
-// (Expire, once per feed batch, and DeleteFeed) in three set statements over
-// their ids (D76): their FTS entries and hits go, with the counter deltas
+// (Expire, once per feed batch, and DeleteFeedBatch) in three set statements
+// over their ids (D76): their FTS entries and hits go, with the counter deltas
 // taken from RETURNING; their article_assets rows go and each returned key is
 // released, once per article that held it; cb drops by each row's isize. No
 // body is read or decoded under the write lock (D74, the storage-collapse

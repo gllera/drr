@@ -159,9 +159,7 @@ func TestMCPUpdateFeedKeepsRepointBetweenSavePhases(t *testing.T) {
 func TestSaveFeedDeletedBetweenPhasesIs404(t *testing.T) {
 	setupFeedsTestDB(t)
 	betweenSavePhases = func() {
-		if err := withDB(true, func(ctx context.Context, db *DB) error {
-			return db.RemoveFeed(ctx, 0)
-		}); err != nil {
+		if _, err := removeFeed(ctx, 0, nil); err != nil {
 			t.Errorf("delete between phases: %v", err)
 		}
 	}

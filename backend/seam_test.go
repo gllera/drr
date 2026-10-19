@@ -36,10 +36,11 @@ func resetStoreForTest(t *testing.T) {
 
 // testDB is a test's seeding and inspection handle on globals.Store: a
 // snapshot of the feeds, recipes and settings read in one withDB read
-// session, which its own AddFeed and RemoveFeed (each one withDB write
-// session, committed at once) keep current. It never writes an edit of a
-// feed it holds: a test that edits one does so through a session (editFeed),
-// and production code that takes a *DB runs inside withDB/withDBCtx.
+// session, which its own AddFeed (one withDB write session, committed at
+// once) and RemoveFeed (removeFeed's write sessions, D77) keep current. It
+// never writes an edit of a feed it holds: a test that edits one does so
+// through a session (editFeed), and production code that takes a *DB runs
+// inside withDB/withDBCtx.
 type testDB struct {
 	t       *testing.T
 	feeds   map[int]*Feed
@@ -104,10 +105,10 @@ func (d *testDB) AddFeed(f *Feed) error {
 	return nil
 }
 
-// RemoveFeed deletes feed id in a write session of its own (and its asset
-// sweep) and drops it from the snapshot.
+// RemoveFeed deletes feed id through removeFeed, in write sessions of its
+// own (D77, each with its asset sweep), and drops it from the snapshot.
 func (d *testDB) RemoveFeed(ctx context.Context, id int) error {
-	if err := withDBCtx(ctx, true, func(ctx context.Context, db *DB) error { return db.RemoveFeed(ctx, id) }); err != nil {
+	if _, err := removeFeed(ctx, id, nil); err != nil {
 		return err
 	}
 	delete(d.feeds, id)

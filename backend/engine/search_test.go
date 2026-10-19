@@ -226,7 +226,7 @@ func TestSearchCapsAtFiveHundred(t *testing.T) {
 		t.Errorf("%d matches: %d cards, truncated %v; want %d, true", SearchCap+1, len(p.Cards), p.Truncated, SearchCap)
 	}
 	mustWrite(t, s, func(tx *Tx) error {
-		_, err := tx.DeleteFeed(ctx, feed)
+		_, err := deleteFeedIn(tx, feed)
 		return err
 	})
 	feed = addFeed(t, s, "https://q.example/g")

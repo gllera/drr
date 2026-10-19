@@ -224,7 +224,7 @@ func TestExpireReleaseToADeletedOwnerIsANoop(t *testing.T) {
 	k := assetKey(5)
 	appendAt(t, s, 900, map[string]int64{k: 50}, ArticleData{FeedID: owner, Content: img(k)})
 	appendAt(t, s, 1000, nil, ArticleData{FeedID: a, Content: img(k)})
-	mustWrite(t, s, func(tx *Tx) error { _, err := tx.DeleteFeed(ctx, owner); return err })
+	mustWrite(t, s, func(tx *Tx) error { _, err := deleteFeedIn(tx, owner); return err })
 	if n, zeroed := expire(t, s, 1000+2*day, ExpireBudget); n != 1 || !zeroed {
 		t.Fatalf("expire = %d, %v", n, zeroed)
 	}
@@ -291,7 +291,8 @@ func TestExpireNeverReadsTheBody(t *testing.T) {
 
 // Spec §3.5: deleting a feed deletes all its articles (saved ones included),
 // their FTS entries, hits and asset references, its seen rows and the feed,
-// in one transaction, and reports the article and saved counts.
+// and reports the article and saved counts. A feed within one budget goes in
+// one batch, which is Done (D77).
 func TestDeleteFeed(t *testing.T) {
 	s := openT(t, Options{})
 	gone := addFeed(t, s, "https://a.example/gone")
@@ -310,15 +311,15 @@ func TestDeleteFeed(t *testing.T) {
 		return tx.StampSeen(ctx, gone, []uint32{1, 2}, 5)
 	})
 	gen := settingsOf(t, s).Gen
-	var res FeedDeleted
+	var res FeedBatch
 	var zeroed bool
 	mustWrite(t, s, func(tx *Tx) (err error) {
-		res, err = tx.DeleteFeed(ctx, gone)
+		res, err = tx.DeleteFeedBatch(ctx, gone, ExpireBudget)
 		zeroed = tx.ZeroedRefs()
 		return err
 	})
-	if res != (FeedDeleted{Articles: 2, Saved: 1}) || !zeroed {
-		t.Errorf("DeleteFeed = %+v, zeroed %v; want {2 1}, true", res, zeroed)
+	if res != (FeedBatch{Articles: 2, Saved: 1, Done: true}) || !zeroed {
+		t.Errorf("DeleteFeedBatch = %+v, zeroed %v; want {2 1 true}, true", res, zeroed)
 	}
 	for _, q := range []string{
 		`SELECT count(*) FROM articles WHERE feed_id = ?`,
@@ -345,7 +346,7 @@ func TestDeleteFeed(t *testing.T) {
 	if got := settingsOf(t, s).Gen; got != gen+1 {
 		t.Errorf("gen %d → %d, want +1", gen, got)
 	}
-	if err := s.Write(ctx, func(tx *Tx) error { _, err := tx.DeleteFeed(ctx, gone); return err }); !errors.Is(err, fs.ErrNotExist) {
+	if err := s.Write(ctx, func(tx *Tx) error { _, err := tx.DeleteFeedBatch(ctx, gone, ExpireBudget); return err }); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("deleting it again = %v, want fs.ErrNotExist", err)
 	}
 	if id := addFeed(t, s, "https://a.example/gone"); id != other+1 {
@@ -362,7 +363,7 @@ func TestDeleteFeedNeverReadsTheBody(t *testing.T) {
 	k := assetKey(1)
 	r := appendAt(t, s, 1000, map[string]int64{k: 9}, ArticleData{FeedID: feed, Title: "broken", Content: img(k)})
 	corruptBody(t, s, r[0])
-	mustWrite(t, s, func(tx *Tx) error { _, err := tx.DeleteFeed(ctx, feed); return err })
+	mustWrite(t, s, func(tx *Tx) error { _, err := deleteFeedIn(tx, feed); return err })
 	if n := len(articleRows(t, s)); n != 0 {
 		t.Errorf("%d rows left", n)
 	}
@@ -385,7 +386,7 @@ func TestDeleteFeedReleasesSharedKeyOnce(t *testing.T) {
 	p, _ := assetPath(s.Dir(), k)
 
 	var zeroed bool
-	mustWrite(t, s, func(tx *Tx) error { _, err := tx.DeleteFeed(ctx, a); zeroed = tx.ZeroedRefs(); return err })
+	mustWrite(t, s, func(tx *Tx) error { _, err := deleteFeedIn(tx, a); zeroed = tx.ZeroedRefs(); return err })
 	if r := assetRefs(t, s)[k]; r.N != 1 || zeroed {
 		t.Fatalf("after deleting a: %+v, zeroed %v; want n 1 and nothing zeroed", r, zeroed)
 	}
@@ -399,7 +400,7 @@ func TestDeleteFeedReleasesSharedKeyOnce(t *testing.T) {
 		t.Errorf("the shared file is gone while b references it: %v", err)
 	}
 
-	mustWrite(t, s, func(tx *Tx) error { _, err := tx.DeleteFeed(ctx, b); zeroed = tx.ZeroedRefs(); return err })
+	mustWrite(t, s, func(tx *Tx) error { _, err := deleteFeedIn(tx, b); zeroed = tx.ZeroedRefs(); return err })
 	if r := assetRefs(t, s)[k]; r.N != 0 || !zeroed {
 		t.Fatalf("after deleting b: %+v, zeroed %v; want n 0, zeroed", r, zeroed)
 	}
@@ -411,11 +412,12 @@ func TestDeleteFeedReleasesSharedKeyOnce(t *testing.T) {
 	}
 }
 
-// D76: DeleteFeed takes its confirmation counts from the article DELETE's
-// RETURNING, with no count pass: they equal the feed's rows and saves counted
-// before the delete — feed id 0, with saved and read rows, while another
-// feed's rows and saves stay out of them — and a feed with no articles
-// reports zero and is deleted.
+// D76, D77: each batch takes its confirmation counts from its article
+// DELETE's RETURNING, with no count pass: they equal the rows and saves of the
+// id range it deleted, counted before — feed id 0, budget 2, saved rows in
+// two batches and read rows across them, while another feed's rows and saves
+// stay out of them — and a feed with no articles reports zero in one Done
+// batch and is deleted.
 func TestDeleteFeedCountsFromReturning(t *testing.T) {
 	s := openT(t, Options{})
 	gone := addFeed(t, s, "https://a.example/gone")
@@ -441,21 +443,37 @@ func TestDeleteFeedCountsFromReturning(t *testing.T) {
 			Saved:    int(queryInt(t, s, `SELECT count(saved) FROM articles WHERE feed_id = ?`, feed)),
 		}
 	}
-	for _, c := range []struct {
-		feed int
-		want FeedDeleted
-	}{{gone, FeedDeleted{Articles: 5, Saved: 2}}, {empty, FeedDeleted{}}} {
-		before := count(c.feed)
-		if before != c.want {
-			t.Fatalf("feed %d holds %+v before the delete, want %+v", c.feed, before, c.want)
+	lowest := func(feed, n int) FeedDeleted {
+		q := `SELECT count(*), count(saved) FROM (SELECT saved FROM articles WHERE feed_id = ? ORDER BY id LIMIT ?)`
+		var c FeedDeleted
+		mustRead(t, s, func(tx *Tx) error { return tx.tx.QueryRowContext(ctx, q, feed, n).Scan(&c.Articles, &c.Saved) })
+		return c
+	}
+	if got := count(gone); got != (FeedDeleted{Articles: 5, Saved: 2}) {
+		t.Fatalf("feed %d holds %+v before the delete, want {5 2}", gone, got)
+	}
+	var sum FeedDeleted
+	for i, want := range []FeedBatch{{Articles: 2, Saved: 1}, {Articles: 2, Saved: 1}, {Articles: 1, Done: true}} {
+		before := lowest(gone, 2)
+		var res FeedBatch
+		mustWrite(t, s, func(tx *Tx) (err error) { res, err = tx.DeleteFeedBatch(ctx, gone, 2); return err })
+		if res != want || (FeedDeleted{Articles: res.Articles, Saved: res.Saved}) != before {
+			t.Errorf("batch %d = %+v, want %+v (the range held %+v before)", i, res, want, before)
 		}
-		var res FeedDeleted
-		mustWrite(t, s, func(tx *Tx) (err error) { res, err = tx.DeleteFeed(ctx, c.feed); return err })
-		if res != before {
-			t.Errorf("DeleteFeed(%d) = %+v, want the counts before the delete, %+v", c.feed, res, before)
-		}
-		if n := queryInt(t, s, `SELECT count(*) FROM feeds WHERE id = ?`, c.feed); n != 0 || count(c.feed) != (FeedDeleted{}) {
-			t.Errorf("feed %d: %d feed rows and %+v left, want none", c.feed, n, count(c.feed))
+		sum.Articles += res.Articles
+		sum.Saved += res.Saved
+	}
+	if sum != (FeedDeleted{Articles: 5, Saved: 2}) {
+		t.Errorf("the batches sum to %+v, want the feed's {5 2}", sum)
+	}
+	var res FeedBatch
+	mustWrite(t, s, func(tx *Tx) (err error) { res, err = tx.DeleteFeedBatch(ctx, empty, 2); return err })
+	if res != (FeedBatch{Done: true}) {
+		t.Errorf("DeleteFeedBatch(empty) = %+v, want {0 0 true}", res)
+	}
+	for _, feed := range []int{gone, empty} {
+		if n := queryInt(t, s, `SELECT count(*) FROM feeds WHERE id = ?`, feed); n != 0 || count(feed) != (FeedDeleted{}) {
+			t.Errorf("feed %d: %d feed rows and %+v left, want none", feed, n, count(feed))
 		}
 	}
 	if got := count(other); got != (FeedDeleted{Articles: 2, Saved: 1}) {
@@ -485,7 +503,7 @@ func TestDropArticlesReleasesSharedKeysOnce(t *testing.T) {
 	}
 
 	var zeroed bool
-	mustWrite(t, s, func(tx *Tx) error { _, err := tx.DeleteFeed(ctx, gone); zeroed = tx.ZeroedRefs(); return err })
+	mustWrite(t, s, func(tx *Tx) error { _, err := deleteFeedIn(tx, gone); zeroed = tx.ZeroedRefs(); return err })
 	if r := assetRefs(t, s)[k]; r.N != 1 || int(r.Owner.Int64) != owner || zeroed {
 		t.Fatalf("after deleting the feed: %+v, zeroed %v; want n 1, still owned by %d, nothing zeroed", r, zeroed, owner)
 	}
@@ -558,9 +576,308 @@ func TestDropArticlesDeletesExactlyTheDroppedIDs(t *testing.T) {
 	}
 	aLast := fmt.Sprint(aIDs[3], " ", assetKey(3))
 	exact("after expiry", append(slices.Clone(bAssets), aLast))
-	mustWrite(t, s, func(tx *Tx) error { _, err := tx.DeleteFeed(ctx, b); return err })
+	mustWrite(t, s, func(tx *Tx) error { _, err := deleteFeedIn(tx, b); return err })
 	exact("after deleting b", []string{aLast})
 	if n := queryInt(t, s, `SELECT count(*) FROM articles`); n != 5 {
 		t.Errorf("%d articles left, want a's last and c's four", n)
 	}
+}
+
+// deleteFeedIn deletes feed id inside tx, one DeleteFeedBatch of ExpireBudget
+// after another until Done, and sums them: the whole feed in one
+// transaction, as the tests over a handful of articles want it.
+func deleteFeedIn(tx *Tx, id int) (FeedDeleted, error) {
+	var sum FeedDeleted
+	for {
+		b, err := tx.DeleteFeedBatch(ctx, id, ExpireBudget)
+		if err != nil {
+			return sum, err
+		}
+		sum.Articles += b.Articles
+		sum.Saved += b.Saved
+		if b.Done {
+			return sum, nil
+		}
+	}
+}
+
+// deleteBatch runs one DeleteFeedBatch in its own Write.
+func deleteBatch(t *testing.T, s *Store, id, budget int) FeedBatch {
+	t.Helper()
+	var b FeedBatch
+	mustWrite(t, s, func(tx *Tx) (err error) { b, err = tx.DeleteFeedBatch(ctx, id, budget); return err })
+	return b
+}
+
+// requireRecount fails the test when a counter differs from its recount.
+func requireRecount(t *testing.T, s *Store, when string) {
+	t.Helper()
+	if bad := recountSQL(t, s); len(bad) > 0 {
+		t.Fatalf("%s: counters drifted:\n%s", when, strings.Join(bad, "\n"))
+	}
+}
+
+// requireFeedGone fails the test when anything of feed id survives: its row,
+// an article, a seen row, or an FTS entry, hit or article_assets row of an
+// article that no longer exists.
+func requireFeedGone(t *testing.T, s *Store, id int) {
+	t.Helper()
+	for _, q := range []string{
+		`SELECT count(*) FROM feeds WHERE id = ?`,
+		`SELECT count(*) FROM articles WHERE feed_id = ?`,
+		`SELECT count(*) FROM seen WHERE feed_id = ?`,
+	} {
+		if n := queryInt(t, s, q, id); n != 0 {
+			t.Errorf("feed %d: %s = %d, want 0", id, q, n)
+		}
+	}
+	for _, q := range []string{
+		`SELECT count(*) FROM (SELECT rowid FROM articles_fts EXCEPT SELECT id FROM articles)`,
+		`SELECT count(*) FROM watch_hits WHERE article_id NOT IN (SELECT id FROM articles)`,
+		`SELECT count(*) FROM article_assets WHERE article_id NOT IN (SELECT id FROM articles)`,
+	} {
+		if n := queryInt(t, s, q); n != 0 {
+			t.Errorf("%s = %d, want no orphan", q, n)
+		}
+	}
+}
+
+// D77: a feed deletion runs in budgeted batches, so no one hold of the write
+// lock deletes more than ExpireBudget rows. A 12,000-article feed goes in
+// three batches, lowest ids first, saved ones included: after each the
+// counters equal a recount (the shared asset key still charged to the feed
+// until its last referrer goes), the other feed is untouched, gen moved by
+// one, and only the last batch is Done, taking the seen rows and the feed row
+// with it.
+func TestDeleteFeedBatchesExactAfterEach(t *testing.T) {
+	s := openT(t, Options{})
+	gone := addFeed(t, s, "https://a.example/gone")
+	other := addFeed(t, s, "https://a.example/other")
+	setRule(t, s, "all", "title=/./", 1)
+	k := assetKey(1)
+	writeAsset(t, s, k, []byte("shared"))
+	const total, chunk = 12_000, 2_000
+	var all []int64
+	for c := range total / chunk {
+		arts := make([]ArticleData, chunk)
+		for i := range arts {
+			arts[i] = ArticleData{FeedID: gone, Title: fmt.Sprint("g", c*chunk+i), Content: "<p>g</p>"}
+		}
+		var sizes map[string]int64
+		switch c {
+		case 0:
+			arts[0].Content, sizes = img(k), map[string]int64{k: 6}
+		case total/chunk - 1:
+			arts[chunk-1].Content = img(k)
+		}
+		all = append(all, appendAt(t, s, int64(1000+c), sizes, arts...)...)
+	}
+	o := phase(t, s, 2000, other, "o1", "o2")
+	saved := []int64{all[0], all[ExpireBudget], all[total-1]}
+	mustWrite(t, s, func(tx *Tx) error {
+		for _, id := range append(slices.Clone(saved), o.IDs[0]) {
+			if _, _, err := tx.SetSaved(ctx, id, true); err != nil {
+				return err
+			}
+		}
+		if _, err := tx.MarkRead(ctx, all[ExpireBudget-10:ExpireBudget+10], true); err != nil {
+			return err
+		}
+		return tx.StampSeen(ctx, gone, []uint32{1, 2}, 5)
+	})
+	if f := feedRow(t, s, gone); f.Total != total || f.AssetBytes != 6 {
+		t.Fatalf("premise: feed holds total %d ab %d, want %d and 6", f.Total, f.AssetBytes, total)
+	}
+	counters := func(f FeedRow) [5]int64 {
+		return [5]int64{int64(f.Total), int64(f.Unread), int64(f.Saved), f.ContentBytes, f.AssetBytes}
+	}
+	otherBefore := counters(feedRow(t, s, other))
+	var sum FeedDeleted
+	for i, want := range []FeedBatch{
+		{Articles: ExpireBudget, Saved: 1},
+		{Articles: ExpireBudget, Saved: 1},
+		{Articles: total - 2*ExpireBudget, Saved: 1, Done: true},
+	} {
+		gen := settingsOf(t, s).Gen
+		var b FeedBatch
+		var zeroed bool
+		mustWrite(t, s, func(tx *Tx) (err error) {
+			b, err = tx.DeleteFeedBatch(ctx, gone, ExpireBudget)
+			zeroed = tx.ZeroedRefs()
+			return err
+		})
+		if b != want {
+			t.Fatalf("batch %d = %+v, want %+v", i, b, want)
+		}
+		if zeroed != b.Done {
+			t.Errorf("batch %d zeroed %v; the shared key's last referrer goes with the last batch only", i, zeroed)
+		}
+		if got := settingsOf(t, s).Gen; got != gen+1 {
+			t.Errorf("batch %d: gen %d → %d, want +1", i, gen, got)
+		}
+		requireRecount(t, s, fmt.Sprint("after batch ", i))
+		sum.Articles += b.Articles
+		sum.Saved += b.Saved
+		left := total - sum.Articles
+		if !b.Done {
+			f := feedRow(t, s, gone)
+			if f.Total != left || f.AssetBytes != 6 {
+				t.Errorf("after batch %d the feed holds total %d ab %d, want %d and 6", i, f.Total, f.AssetBytes, left)
+			}
+			if lo := queryInt(t, s, `SELECT min(id) FROM articles WHERE feed_id = ?`, gone); lo != all[sum.Articles] {
+				t.Errorf("after batch %d the lowest id left is %d, want %d (lowest ids first)", i, lo, all[sum.Articles])
+			}
+			if n := queryInt(t, s, `SELECT count(*) FROM seen WHERE feed_id = ?`, gone); n != 2 {
+				t.Errorf("after batch %d: %d seen rows, want both until the feed goes", i, n)
+			}
+		}
+		if got := counters(feedRow(t, s, other)); got != otherBefore {
+			t.Errorf("after batch %d the other feed's total/unread/saved/cb/ab moved: %v → %v", i, otherBefore, got)
+		}
+	}
+	if sum != (FeedDeleted{Articles: total, Saved: len(saved)}) {
+		t.Errorf("the batches sum to %+v, want {%d %d}", sum, total, len(saved))
+	}
+	requireFeedGone(t, s, gone)
+	if r := assetRefs(t, s)[k]; r.N != 0 {
+		t.Errorf("the shared key = %+v, want n 0", r)
+	}
+	requireClean(t, s)
+}
+
+// D77, Review Focus 2: an append to the feed between two batches (a fetch's
+// session committing while the deletion is between sessions) does not end
+// the loop early. The batch that would have been the last deletes the
+// original rows, finds the late one and is not Done; one more batch takes it
+// with its hit, FTS entry and asset reference, and nothing of the feed
+// survives its row. A control feed of the same six articles takes two
+// batches.
+func TestDeleteFeedBatchAppendBetweenBatchesExtendsTheLoop(t *testing.T) {
+	s := openT(t, Options{})
+	gone := addFeed(t, s, "https://a.example/gone")
+	control := addFeed(t, s, "https://a.example/control")
+	setRule(t, s, "all", "title=/./", 1)
+	titles := []string{"a", "b", "c", "d", "e", "f"}
+	phase(t, s, 1000, gone, titles...)
+	phase(t, s, 1000, control, titles...)
+
+	if b := deleteBatch(t, s, control, 3); b != (FeedBatch{Articles: 3}) {
+		t.Fatalf("control batch 1 = %+v, want {3 0 false}", b)
+	}
+	if b := deleteBatch(t, s, control, 3); b != (FeedBatch{Articles: 3, Done: true}) {
+		t.Fatalf("control batch 2 = %+v, want {3 0 true}: six rows, budget 3, two batches", b)
+	}
+
+	if b := deleteBatch(t, s, gone, 3); b != (FeedBatch{Articles: 3}) {
+		t.Fatalf("batch 1 = %+v, want {3 0 false}", b)
+	}
+	k := assetKey(9)
+	writeAsset(t, s, k, []byte("late"))
+	late := appendAt(t, s, 2000, map[string]int64{k: 4}, ArticleData{FeedID: gone, Title: "late", Content: img(k)})
+	if b := deleteBatch(t, s, gone, 3); b != (FeedBatch{Articles: 3}) {
+		t.Fatalf("batch 2 = %+v, want {3 0 false}: the late row is still there", b)
+	}
+	requireRecount(t, s, "after batch 2")
+	if got := queryStrings(t, s, `SELECT id FROM articles WHERE feed_id = ?`, gone); !slices.Equal(got, []string{fmt.Sprint(late[0])}) {
+		t.Fatalf("after batch 2 the feed holds %v, want only the late row %d", got, late[0])
+	}
+	if f := feedRow(t, s, gone); f.Total != 1 || f.AssetBytes != 4 {
+		t.Errorf("after batch 2 the feed holds total %d ab %d, want 1 and 4", f.Total, f.AssetBytes)
+	}
+	if b := deleteBatch(t, s, gone, 3); b != (FeedBatch{Articles: 1, Done: true}) {
+		t.Fatalf("batch 3 = %+v, want {1 0 true}", b)
+	}
+	requireFeedGone(t, s, gone)
+	requireFeedGone(t, s, control)
+	if r := assetRefs(t, s)[k]; r.N != 0 {
+		t.Errorf("the late row's key = %+v, want n 0", r)
+	}
+	requireClean(t, s)
+}
+
+// D77, Review Focus 2: a deletion interrupted between batches — the second
+// batch's transaction rolled back, as a crash, a cancelled request or a 409
+// leaves it — keeps the first batch's work and nothing of the second. The
+// feed is still there with its highest four rows, its counters exact and the
+// store check clean; the next deletion finishes it, its batches summing to
+// what was left.
+func TestDeleteFeedBatchInterruptedThenFinished(t *testing.T) {
+	s := openT(t, Options{})
+	feed := addFeed(t, s, "https://a.example/f")
+	setRule(t, s, "all", "title=/./", 1)
+	r := phase(t, s, 1000, feed, "a", "b", "c", "d", "e", "f", "g")
+	mustWrite(t, s, func(tx *Tx) error {
+		for _, id := range []int64{r.IDs[1], r.IDs[5]} {
+			if _, _, err := tx.SetSaved(ctx, id, true); err != nil {
+				return err
+			}
+		}
+		_, err := tx.MarkRead(ctx, r.IDs[2:4], true)
+		return err
+	})
+	if b := deleteBatch(t, s, feed, 3); b != (FeedBatch{Articles: 3, Saved: 1}) {
+		t.Fatalf("batch 1 = %+v, want {3 1 false}", b)
+	}
+	gen := settingsOf(t, s).Gen
+	crash := errors.New("interrupted")
+	err := s.Write(ctx, func(tx *Tx) error {
+		if b, err := tx.DeleteFeedBatch(ctx, feed, 3); err != nil || b.Articles != 3 {
+			return fmt.Errorf("the interrupted batch = %+v, %w", b, err)
+		}
+		return crash
+	})
+	if !errors.Is(err, crash) {
+		t.Fatalf("interrupted batch = %v, want the interruption", err)
+	}
+	if got := settingsOf(t, s).Gen; got != gen {
+		t.Errorf("the rolled-back batch moved gen %d → %d", gen, got)
+	}
+	if got := ids(t, s); !slices.Equal(got, r.IDs[3:]) {
+		t.Errorf("after the interruption ids = %v, want the highest four %v", got, r.IDs[3:])
+	}
+	if f := feedRow(t, s, feed); f.Total != 4 || f.Unread != 3 {
+		t.Errorf("after the interruption total %d unread %d, want 4 and 3", f.Total, f.Unread)
+	}
+	requireRecount(t, s, "after the interruption")
+	requireClean(t, s)
+
+	var rest FeedDeleted
+	mustWrite(t, s, func(tx *Tx) (err error) { rest, err = deleteFeedIn(tx, feed); return err })
+	if rest != (FeedDeleted{Articles: 4, Saved: 1}) {
+		t.Errorf("the next deletion = %+v, want what was left, {4 1}", rest)
+	}
+	requireFeedGone(t, s, feed)
+	requireClean(t, s)
+}
+
+// A batch needs a budget of at least one row: LIMIT 0 would never finish a
+// feed and SQLite reads a negative LIMIT as none. A read transaction refuses
+// the batch too.
+func TestDeleteFeedBatchRefusesABadBudget(t *testing.T) {
+	s := openT(t, Options{})
+	feed := addFeed(t, s, "https://a.example/f")
+	phase(t, s, 1000, feed, "a", "b")
+	for _, budget := range []int{0, -1} {
+		if err := s.Write(ctx, func(tx *Tx) error { _, err := tx.DeleteFeedBatch(ctx, feed, budget); return err }); err == nil {
+			t.Errorf("budget %d was accepted", budget)
+		}
+	}
+	if err := s.Read(ctx, func(tx *Tx) error { _, err := tx.DeleteFeedBatch(ctx, feed, 1); return err }); err == nil {
+		t.Error("DeleteFeedBatch on a read Tx succeeded")
+	}
+	if f := feedRow(t, s, feed); f.Total != 2 {
+		t.Errorf("a refused batch left total %d, want 2", f.Total)
+	}
+}
+
+// D77's two statements read articles_feed only: the batch's id subquery
+// walks the feed's index entries in id order (no sort, no row read) and the
+// emptiness probe is one index seek.
+func TestPlanFeedDeletionBatch(t *testing.T) {
+	runPlanRows(t, planStore(t), []planRow{
+		{"feed deletion batch", deleteFeedBatchSQL, []any{1, 7}, wantPlan(`SEARCH articles USING INTEGER PRIMARY KEY \(rowid=\?\)`,
+			`SEARCH articles USING COVERING INDEX articles_feed \(feed_id=\?\)`)},
+		{"feed deletion's emptiness probe", feedHasArticlesSQL, []any{1},
+			wantPlan(`SEARCH articles USING COVERING INDEX articles_feed \(feed_id=\?\)`)},
+	})
 }

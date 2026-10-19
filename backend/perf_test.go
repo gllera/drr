@@ -934,7 +934,7 @@ func TestPerfMeasureOnAPartialStore(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				if err := st.Write(ctx, func(tx *engine.Tx) error { _, err := tx.DeleteFeed(ctx, f.id); return err }); err != nil {
+				if err := st.Write(ctx, func(tx *engine.Tx) error { _, err := tx.DeleteFeedBatch(ctx, f.id, engine.ExpireBudget); return err }); err != nil {
 					t.Fatal(err)
 				}
 			}

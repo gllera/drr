@@ -271,6 +271,11 @@ migrate` in about a second at 110,000 articles with the file in cache, a few sec
 previous binary refuses a schema-3 file. To roll back, restore the backup or, with drr stopped, run
 `DROP INDEX articles_feed_fetched; DROP INDEX articles_id_feed; PRAGMA user_version = 2;` in `sqlite3`.
 
+Deleting a large feed frees pages inside `drr.db` that later fetches reuse; the file itself never
+shrinks. To give the space back after a big deletion, stop drr and run `VACUUM` on `drr.db` with
+`sqlite3` (it needs about twice the file in free disk and takes a few seconds per 100,000 articles), then start drr
+again. Nothing in drr runs it for you (D77).
+
 ## 10. The daily digest
 
 `drr-digest-gen`, from the toolbox, has `claude -p` write an editorial digest of the last day's

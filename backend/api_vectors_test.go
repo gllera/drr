@@ -346,7 +346,7 @@ func buildVectorStore(t *testing.T, st *engine.Store) vectorStore {
 		})
 		if k == 1 { // Delta goes: its ids become gaps that answer 410
 			write(func(tx *engine.Tx) error {
-				_, err := tx.DeleteFeed(ctx, 3)
+				_, err := tx.DeleteFeedBatch(ctx, 3, engine.ExpireBudget)
 				return err
 			})
 			arts = slices.DeleteFunc(arts, func(a vectorArticle) bool { return a.F == 3 })

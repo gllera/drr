@@ -128,9 +128,10 @@ Embedding (the Go module root is `backend/`, and `go:embed` cannot reach outside
   - Write transactions stay short against `busy_timeout`: a fetch cycle writes one transaction per
     feed, holding that feed's batch only (D75), and its expiry deletes at most 5,000 rows in total,
     in the cycle-end session, feeds taken in id order (a feed the cap did not reach waits for the
-    next cycle; until D75 the budget was per write phase). Feed deletion, `store check --repair` and
-    a `POST /api/read/lane` over a large backlog are the long write transactions. The first two are
-    operator actions; marks made meanwhile 409 and are retried by the outbox (§5.4).
+    next cycle; until D75 the budget was per write phase). A feed deletion runs in sessions of at
+    most 5,000 rows each, the feed row going with the last (§3.5, D77). `store check --repair` and a
+    `POST /api/read/lane` over a large backlog are the long write transactions. The first is an
+    operator action; marks made meanwhile 409 and are retried by the outbox (§5.4).
 - **Read-state writes** (`POST /api/read`, `/api/read/lane`, `/api/saved`) are ordinary write
   transactions touching only SQLite rows. Behind a fetch commit they wait for its transaction (about
   80 ms for a 5,000-article batch, measured when the bodies were still pack writes; since D75 a
@@ -318,8 +319,9 @@ changes), runs expiry (§3.5) and `COMMIT`s, and is followed by:
    fetch cycle sweeps once, after its cycle-end session (expiry is what can zero a reference), and
    never after a feed's transaction: that sweep could unlink a zero-reference file a slower feed's
    uploader found on disk and did not upload again, and fail that feed's step-2 stat. At the cycle
-   end no upload of the cycle is in flight. (An admin's feed deletion during a cycle sweeps after
-   its own commit, as it always has.)
+   end no upload of the cycle is in flight. (An admin's feed deletion during a cycle sweeps as it always has: after
+   a session that zeroed an asset reference (D47), not after every commit; since D77 a deletion is
+   one commit per session.)
 
 A feed whose members fail to compress, or whose transaction fails (a lock wait past the deadline,
 an I/O error, a failed `COMMIT`), writes nothing of itself — no rows, seen entries or fetch state;
@@ -430,7 +432,7 @@ Rules the schema encodes:
   the server, not the client, reports where a list ends.
 - **`fetched_at` is non-decreasing in id**: each commit stamps `max(now, settings.fetched_at)`; the
   importer sets `settings.fetched_at` to srr's root `t`.
-- **Feed ids** are never reused. Deleting a feed deletes its articles and their watch hits in the
+- **Feed ids** are never reused. Deleting a feed deletes each article with its watch hits in the
   same transaction (§3.5); there are no `add_idx`/`xp` orphan semantics.
 - **Two change counters.** `gen` increases in every transaction that adds or deletes articles, adds or
   removes a feed, edits a feed's `title`, `url`, `tag`, `nt` or `exp`, or changes a watch rule. `rgen`
@@ -498,8 +500,14 @@ and applies relative deltas from the RETURNING values: per row `total −1`; `un
 deletes the articles' `article_assets` rows (`DELETE FROM article_assets WHERE article_id IN (…)
 RETURNING key`) and releases each returned key, once per article that held it; no body is read or
 decoded under the write lock (D74). Deleting a feed deletes all its articles, saved ones included
-(the admin confirmation states how many are saved, counted from that DELETE's RETURNING), in one
-transaction.
+(the admin confirmation states how many are saved), in budgeted write sessions (D77): each runs
+`DELETE FROM articles WHERE id IN (SELECT id FROM articles WHERE feed_id=? ORDER BY id LIMIT
+5000) RETURNING …, saved IS NOT NULL`, which carries the batch's counts, and then
+`SELECT 1 FROM articles WHERE feed_id=? LIMIT 1`; when that finds nothing, the same transaction
+deletes the feed's `seen` rows and its row. `gen` moves per session, so the reader sees the feed
+shrink, lowest ids first, then vanish. An article a fetch appends between two sessions is taken by
+a later one, never orphaned; a deletion interrupted between sessions (a crash, a cancelled request,
+a 409) leaves the feed with fewer articles and exact counters, and the next deletion finishes it.
 
 Assets: a file is unlinked only by the asset sweep (§3.3 step 5), after the durable commit that left
 `n = 0`; a fetch cycle sweeps once, after its cycle-end session. Releasing a key with no row is a

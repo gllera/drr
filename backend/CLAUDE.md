@@ -68,7 +68,7 @@ are in [`backend/docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md). Read the section 
 - **Store sessions** — `db.go`: a `DB` is the process store plus one SQLite transaction, and each
   write names what it writes (D74): `SaveFeed` diffs a feed against the `clone` taken before the
   edit and writes exactly the changed columns (spec §3.4 rule (c)), beside `AddFeed`,
-  `RemoveFeed`, `PutRecipe`, `SetDedupDays`; reads query the transaction on every call (the write path's feed read, `feedForWrite` over `engine.Tx.FeedRow`, skips the saved-count join the display reads `Feed`/`FeedByID` make, D76), except
+  `PutRecipe`, `SetDedupDays`; reads query the transaction on every call (the write path's feed read, `feedForWrite` over `engine.Tx.FeedRow`, skips the saved-count join the display reads `Feed`/`FeedByID` make, D76), except
   `Recipes`, read once per session and re-read after the session's own `PutRecipe` or
   `DeleteRecipe`. `requireExistingStore` is the guard of the two commands that never create a store
   (`store check`, `asset heal`).
@@ -135,7 +135,10 @@ Spec §2.3, §3.3–§3.5 and §2.6 have the reasons; these are the rules an ord
   references and counter deltas are written in one transaction, so there is no file to order
   against it and no recovery step. `article_assets` carries the keys a delete releases: expiry and
   feed deletion release them by SQL, in set statements over the deleted ids (D76), and never decode
-  a body under the write lock.
+  a body under the write lock. Feed deletion runs in budgeted write sessions (`Tx.DeleteFeedBatch`,
+  `ExpireBudget` rows each; the feed row and its seen rows go with the last batch; `removeFeed`
+  runs its own sessions, callers hold none), counters exact after each, so an interrupted deletion
+  is finished by the next delete (D77).
 - **Counters move by relative SQL only**, and a read-dependent quantity is computed in the
   statement that changes rows (`DELETE … RETURNING`). No column is written from a value read
   before its own `BEGIN IMMEDIATE`.

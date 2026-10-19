@@ -102,8 +102,8 @@ func TestFeedByIDUnknownAndNegative(t *testing.T) {
 }
 
 // Removing an id the store does not hold changes nothing and answers
-// fs.ErrNotExist; both callers (feed rm, DELETE /api/feeds) check FeedByID
-// first.
+// fs.ErrNotExist: removeFeed's first session reads the feed before it
+// deletes anything (D77).
 func TestRemoveNonExistentFeed(t *testing.T) {
 	db, _ := setupTestDB(t)
 	if err := db.AddFeed(&Feed{Title: "Feed", URL: "http://example.com"}); err != nil {

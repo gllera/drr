@@ -12,9 +12,11 @@ import (
 // TestCountersEqualRecountsUnderRandomOperations is spec §8's "counters equal
 // recomputed counts after every operation": a seeded walk of 500 random
 // operations — appends with shared, own and feed-supplied assets, expiry with
-// small budgets, marks, saves and unsaves, feed additions and deletions,
-// watch rule set/change/rm, dd changes, sweeps and heals — with the SQL-only
-// recount after every operation and a full Check every 50 and at the end.
+// small budgets, marks, saves and unsaves, feed additions, feed deletions in
+// small budgeted batches with appends to the feed between them (D77), watch
+// rule set/change/rm, dd changes, sweeps and heals — with the SQL-only
+// recount after every operation and between batches, and a full Check every
+// 50 and at the end.
 func TestCountersEqualRecountsUnderRandomOperations(t *testing.T) {
 	rng := rand.New(rand.NewPCG(2026, 10)) //nolint:gosec // G404: a fixed seed is the point — the walk must replay
 	s := openT(t, Options{})
@@ -37,50 +39,52 @@ func TestCountersEqualRecountsUnderRandomOperations(t *testing.T) {
 	specs := []string{"title=/alpha/i", "title=/news|go/i", "any=/beta/", "lang=en"}
 	liveIDs := func() []int64 { return ids(t, s) }
 
+	// appendTo is one fetch session's append to feed.
+	appendTo := func(feed int) error {
+		now += int64(rng.IntN(3)) * day / 2 // sometimes the same second (D43)
+		var arts []*Prepared
+		sizes := map[string]int64{}
+		for range 1 + rng.IntN(3) {
+			var content strings.Builder
+			for range rng.IntN(3) {
+				k := keys[rng.IntN(len(keys))]
+				content.WriteString(`<img src="` + k + `">`)
+				if rng.IntN(2) == 0 { // this record's own upload: on disk, stat'd
+					writeAsset(t, s, k, make([]byte, 10+rng.IntN(90)))
+					sizes[k] = -1
+				}
+			}
+			ad := ArticleData{FeedID: feed, FetchedAt: now, Title: words[rng.IntN(len(words))] + " " + words[rng.IntN(len(words))],
+				Content: content.String()}
+			if rng.IntN(2) == 0 {
+				ad.Lang = "en"
+			}
+			p, err := Prepare(ad, nil)
+			if err != nil {
+				return err
+			}
+			arts = append(arts, p)
+		}
+		return s.Write(ctx, func(tx *Tx) error {
+			own := make([]string, 0, len(sizes))
+			for k := range sizes {
+				own = append(own, k)
+			}
+			got, _, err := tx.StatAssets(ctx, own)
+			if err != nil {
+				return err
+			}
+			_, err = tx.Append(ctx, now, arts, got)
+			return err
+		})
+	}
+
 	ops := []struct {
 		name   string
 		weight int
 		run    func() error
 	}{
-		{"append", 30, func() error {
-			now += int64(rng.IntN(3)) * day / 2 // sometimes the same second (D43)
-			feed := feeds[rng.IntN(len(feeds))]
-			var arts []*Prepared
-			sizes := map[string]int64{}
-			for range 1 + rng.IntN(3) {
-				var content strings.Builder
-				for range rng.IntN(3) {
-					k := keys[rng.IntN(len(keys))]
-					content.WriteString(`<img src="` + k + `">`)
-					if rng.IntN(2) == 0 { // this record's own upload: on disk, stat'd
-						writeAsset(t, s, k, make([]byte, 10+rng.IntN(90)))
-						sizes[k] = -1
-					}
-				}
-				ad := ArticleData{FeedID: feed, FetchedAt: now, Title: words[rng.IntN(len(words))] + " " + words[rng.IntN(len(words))],
-					Content: content.String()}
-				if rng.IntN(2) == 0 {
-					ad.Lang = "en"
-				}
-				p, err := Prepare(ad, nil)
-				if err != nil {
-					return err
-				}
-				arts = append(arts, p)
-			}
-			return s.Write(ctx, func(tx *Tx) error {
-				own := make([]string, 0, len(sizes))
-				for k := range sizes {
-					own = append(own, k)
-				}
-				got, _, err := tx.StatAssets(ctx, own)
-				if err != nil {
-					return err
-				}
-				_, err = tx.Append(ctx, now, arts, got)
-				return err
-			})
-		}},
+		{"append", 30, func() error { return appendTo(feeds[rng.IntN(len(feeds))]) }},
 		{"expire", 10, func() error {
 			now += day
 			return s.Write(ctx, func(tx *Tx) error { _, err := tx.Expire(ctx, now, 1+rng.IntN(5)); return err })
@@ -111,8 +115,26 @@ func TestCountersEqualRecountsUnderRandomOperations(t *testing.T) {
 			}
 			i := rng.IntN(len(feeds))
 			id := feeds[i]
+			budget := 2 + rng.IntN(4)
+			for {
+				var b FeedBatch
+				if err := s.Write(ctx, func(tx *Tx) (err error) { b, err = tx.DeleteFeedBatch(ctx, id, budget); return err }); err != nil {
+					return err
+				}
+				if b.Done {
+					break
+				}
+				if bad := recountSQL(t, s); len(bad) > 0 {
+					return fmt.Errorf("between batches: counters drifted:\n%s", strings.Join(bad, "\n"))
+				}
+				if rng.IntN(3) == 0 { // a fetch's session lands between two batches
+					if err := appendTo(id); err != nil {
+						return err
+					}
+				}
+			}
 			feeds = append(feeds[:i], feeds[i+1:]...)
-			return s.Write(ctx, func(tx *Tx) error { _, err := tx.DeleteFeed(ctx, id); return err })
+			return nil
 		}},
 		{"watch set", 4, func() error {
 			name := fmt.Sprintf("r%d", rng.IntN(3))

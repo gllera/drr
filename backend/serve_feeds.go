@@ -181,12 +181,14 @@ func deleteFeed(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	mutateStore(w, r, "deleted", func(ctx context.Context, db *DB) error {
-		if _, e := db.FeedByID(ctx, id); e != nil {
-			return e // 404 when absent
-		}
-		return db.RemoveFeed(ctx, id)
-	})
+	// removeFeed runs its own budgeted sessions (D77), so no session is
+	// open around it; an absent feed is its first session's 404. A started
+	// deletion finishes even if the client goes away (D50).
+	if _, err := removeFeed(context.WithoutCancel(r.Context()), id, nil); err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "deleted"})
 }
 
 func createFeed(w http.ResponseWriter, r *http.Request) {

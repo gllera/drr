@@ -1219,3 +1219,43 @@ func TestFeedRmEmptyFeedNeedsNoForce(t *testing.T) {
 		t.Fatalf("removing an article-less feed: %v", err)
 	}
 }
+
+// D8 across several ids, D77: every id is checked before any is removed, so
+// one refused feed leaves the others in place even though each removal runs
+// its own sessions; with --force both go, the one with articles in two
+// sessions at a budget of 2.
+func TestFeedRmRefusalRemovesNothing(t *testing.T) {
+	setupEmptyDB(t)
+	for _, f := range []*AddCmd{{Title: "Fresh", URL: "https://f.example.com/rss"}, {Title: "Full", URL: "https://g.example.com/rss"}} {
+		if err := f.Run(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	full := reopenDB(t).Feeds()[1]
+	putArticles(t, &Item{Feed: full, Title: "one", Content: "c"}, &Item{Feed: full, Title: "two", Content: "c"},
+		&Item{Feed: full, Title: "three", Content: "c"})
+	err := (&RmCmd{ID: []int{0, 1}}).Run()
+	if err == nil || !strings.Contains(err.Error(), "--force") {
+		t.Fatalf("rm 0 1 = %v, want feed 1's refusal", err)
+	}
+	if n := len(reopenDB(t).Feeds()); n != 2 {
+		t.Fatalf("the refusal left %d feeds, want both", n)
+	}
+	sessions := 1
+	withFeedBatches(t, 2, func() { sessions++ })
+	out := captureCmdStdout(t)
+	if err := (&RmCmd{ID: []int{0, 1}, Force: true}).Run(); err != nil {
+		t.Fatalf("forced rm 0 1: %v", err)
+	}
+	for _, want := range []string{"removed feed 0: 0 articles, 0 saved", "removed feed 1: 3 articles, 0 saved"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("rm output missing %q:\n%s", want, out)
+		}
+	}
+	if n := len(reopenDB(t).Feeds()); n != 0 || sessions != 2 {
+		t.Errorf("forced rm left %d feeds after %d sessions of feed 1, want none after 2", n, sessions)
+	}
+	if n := len(storedArticles(t)); n != 0 {
+		t.Errorf("%d articles survived, want none", n)
+	}
+}

@@ -162,8 +162,8 @@ func TestReadStateMutatorsOnAReadTxFail(t *testing.T) {
 		if _, err := tx.Expire(ctx, 0, 1); err == nil {
 			t.Error("Expire on a read Tx succeeded")
 		}
-		if _, err := tx.DeleteFeed(ctx, 0); err == nil {
-			t.Error("DeleteFeed on a read Tx succeeded")
+		if _, err := tx.DeleteFeedBatch(ctx, 0, ExpireBudget); err == nil {
+			t.Error("DeleteFeedBatch on a read Tx succeeded")
 		}
 		return nil
 	})

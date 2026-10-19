@@ -53,7 +53,7 @@ func newCheckStore(t *testing.T) checkStore {
 		if _, err := tx.Expire(ctx, 1000+2*day, ExpireBudget); err != nil {
 			return err
 		}
-		_, err := tx.DeleteFeed(ctx, gone)
+		_, err := deleteFeedIn(tx, gone)
 		return err
 	})
 	c.ids = []int64{c.ids[0], c.ids[1], c.ids[2], c.ids[4]}

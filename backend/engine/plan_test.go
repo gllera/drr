@@ -211,8 +211,6 @@ func TestPlanStepTwoStatements(t *testing.T) {
 			`SEARCH articles USING INDEX articles_feed \(feed_id=\? AND id<\?\)`)},
 		{"expiry whole-window delete", expireAllSQL, []any{1, 7}, wantPlan(`SEARCH articles USING INTEGER PRIMARY KEY \(rowid=\?\)`,
 			`SEARCH articles USING INDEX articles_feed \(feed_id=\?\)`)},
-		{"feed delete's article delete", deleteFeedArticlesSQL, []any{1},
-			wantPlan(`SEARCH articles USING COVERING INDEX articles_feed \(feed_id=\?\)`)},
 		{"set FTS delete", deleteFTSSQL, []any{"[1,2]"}, wantPlan(`SCAN articles_fts VIRTUAL TABLE INDEX 0:=`)},
 		{"set hit delete", deleteHitsSQL, []any{"[1,2]"}, wantPlan(`SEARCH watch_hits USING PRIMARY KEY \(article_id=\?\)`)},
 		{"set asset release", deleteAssetsSQL, []any{"[1,2]"}, wantPlan(`SEARCH article_assets USING PRIMARY KEY \(article_id=\?\)`)},

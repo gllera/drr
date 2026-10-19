@@ -400,25 +400,49 @@ func (o *RmCmd) Run() error {
 			return nil
 		})
 	}
-	return withDB(true, func(ctx context.Context, db *DB) error {
+	// Every id is checked before any is removed, so a guard refusal removes
+	// nothing (a busy store mid-way does not, which is why each removed id is
+	// reported); removeFeed runs its own budgeted sessions (D77) and checks its
+	// feed again in its first one, so the guard is exact against a fetch that
+	// commits in between.
+	if err := withDB(false, func(ctx context.Context, db *DB) error {
 		for _, id := range o.ID {
 			ch, err := db.FeedByID(ctx, id)
 			if err != nil {
 				return err
 			}
-			// A feed with stored articles is the irreversible case: its articles
-			// go with it, ★ Saved ones included (D8). Require this command's own
-			// --force so a mistyped id cannot remove it in one keystroke.
-			if ch.Total > 0 && !o.Force {
-				return fmt.Errorf("feed %d (%q) has %d stored article(s), %d of them ★ Saved; removing it deletes them and cannot be undone. Re-run with --force, or preview with --dry-run",
-					id, ch.Title, ch.Total, ch.Saved)
-			}
-			if err := db.RemoveFeed(ctx, id); err != nil {
+			if err := o.guard(ch); err != nil {
 				return err
 			}
 		}
 		return nil
-	})
+	}); err != nil {
+		return err
+	}
+	for _, id := range o.ID {
+		res, err := removeFeed(context.Background(), id, o.guard)
+		if err != nil {
+			// The sessions that committed before the error stand (D77): say
+			// so, since the next `feed rm` finishes the feed.
+			if res.Articles > 0 {
+				fmt.Fprintf(stdout, "removed feed %d: %d articles, %d saved (interrupted; run again to finish)\n", id, res.Articles, res.Saved)
+			}
+			return err
+		}
+		fmt.Fprintf(stdout, "removed feed %d: %d articles, %d saved\n", id, res.Articles, res.Saved)
+	}
+	return nil
+}
+
+// guard refuses to remove a feed with stored articles without --force: that
+// is the irreversible case, its articles go with it, ★ Saved ones included
+// (D8), and the flag means a mistyped id cannot remove it in one keystroke.
+func (o *RmCmd) guard(ch *Feed) error {
+	if ch.Total > 0 && !o.Force {
+		return fmt.Errorf("feed %d (%q) has %d stored article(s), %d of them ★ Saved; removing it deletes them and cannot be undone. Re-run with --force, or preview with --dry-run",
+			ch.id, ch.Title, ch.Total, ch.Saved)
+	}
+	return nil
 }
 
 // report prints what removing one feed would do. Read-only.

@@ -521,7 +521,7 @@ func (o *oracle) opDeleteFeed() {
 	id := o.feeds[i]
 	o.feeds = slices.Delete(o.feeds, i, i+1)
 	o.write(func(tx *Tx) error {
-		_, err := tx.DeleteFeed(ctx, id)
+		_, err := deleteFeedIn(tx, id)
 		o.m.deleteFeed(id)
 		return err
 	})

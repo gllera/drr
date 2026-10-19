@@ -139,6 +139,9 @@ func TestDeleteFeed(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d (%s)", rec.Code, rec.Body)
 	}
+	if got := strings.TrimSpace(rec.Body.String()); got != `{"status":"deleted"}` {
+		t.Errorf("body = %s, want {\"status\":\"deleted\"}", got)
+	}
 	// Verify deletion via direct DB read (GET /api/feeds/{id} was removed).
 	err := withDB(false, func(_ context.Context, d *DB) error {
 		_, e := d.FeedByID(ctx, 0)
@@ -149,6 +152,33 @@ func TestDeleteFeed(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatal(err)
+	}
+}
+
+// A busy store between two sessions of a deletion is a 409 and leaves the
+// feed with its remaining articles (the next delete finishes it).
+func TestDeleteFeedBusyMidLoop(t *testing.T) {
+	db, _ := setupTestDB(t)
+	f := &Feed{Title: "Doomed", URL: "https://d.example/feed"}
+	seedFeed(t, db, f)
+	putArticles(t, &Item{Feed: f, Title: "a", Content: "c"}, &Item{Feed: f, Title: "b", Content: "c"},
+		&Item{Feed: f, Title: "c", Content: "c"})
+	held := false
+	withFeedBatches(t, 1, func() {
+		if !held {
+			held = true
+			holdStoreLock(t)
+		}
+	})
+	rec := doReq(t, newMux(), "DELETE", "/api/feeds/0", "")
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("status = %d, want 409 (%s)", rec.Code, rec.Body)
+	}
+	if !held {
+		t.Fatal("the seam never ran: the deletion finished in one session")
+	}
+	if n := feedTotal(t, 0); n != 2 {
+		t.Errorf("feed 0 holds %d articles after the busy session, want 2", n)
 	}
 }
 

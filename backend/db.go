@@ -173,6 +173,71 @@ func sweepAfter(ctx context.Context, s *engine.Store) {
 	}
 }
 
+// feedBatchBudget is the article rows one of removeFeed's sessions deletes
+// (D77): engine.ExpireBudget, one slice of the write lock. A var so tests
+// reach several sessions with a handful of articles.
+var feedBatchBudget = engine.ExpireBudget
+
+// betweenFeedBatches is a test seam: nil in production. When set, removeFeed
+// calls it after each committed batch that left the feed in place, before the
+// next session — where a fetch's session, another deletion or an
+// interruption can land.
+var betweenFeedBatches func()
+
+// removeFeed deletes feed id with its articles, hits, seen rows and asset
+// references (spec §3.5) in budgeted write sessions (D77), so no one hold of
+// the write lock deletes more than feedBatchBudget rows: each session is one
+// engine DeleteFeedBatch, lowest ids first, saved ones included, with its own
+// post-COMMIT sweep (D47), and the session that leaves the feed no article
+// deletes its row. It runs its own sessions, so its caller holds none: a
+// session open around it would wait on itself for the one write connection.
+//
+// The first session reads the feed (an unknown id wraps fs.ErrNotExist, a
+// negative one is an error) and runs guard on it, when non-nil, before
+// deleting anything, so a guard's refusal is exact against a fetch that
+// commits in between. A feed another deletion finished between two sessions
+// ends the loop as done. It returns the summed counts of the batches that
+// committed (the confirmation, D8), with the error that stopped it, if any:
+// interrupted between sessions (a cancelled ctx, ErrBusy), the feed is left
+// with fewer articles and exact counters, and the next removeFeed finishes
+// it.
+func removeFeed(ctx context.Context, id int, guard func(*Feed) error) (engine.FeedDeleted, error) {
+	var sum engine.FeedDeleted
+	for first := true; ; first = false {
+		var b engine.FeedBatch
+		err := withDBCtx(ctx, true, func(ctx context.Context, db *DB) error {
+			if first {
+				f, err := db.FeedByID(ctx, id)
+				if err != nil {
+					return err
+				}
+				if guard != nil {
+					if err := guard(f); err != nil {
+						return err
+					}
+				}
+			}
+			var err error
+			b, err = db.tx.DeleteFeedBatch(ctx, id, feedBatchBudget)
+			return err
+		})
+		if !first && errors.Is(err, fs.ErrNotExist) {
+			return sum, nil
+		}
+		if err != nil {
+			return sum, err
+		}
+		sum.Articles += b.Articles
+		sum.Saved += b.Saved
+		if b.Done {
+			return sum, nil
+		}
+		if betweenFeedBatches != nil {
+			betweenFeedBatches()
+		}
+	}
+}
+
 // Tx is the session's engine transaction, for the calls DB does not wrap.
 func (db *DB) Tx() *engine.Tx { return db.tx }
 
@@ -264,13 +329,6 @@ func (db *DB) SaveFeed(ctx context.Context, base, cur *Feed) error {
 		return nil
 	}
 	return db.tx.UpdateFeed(ctx, cur.id, p)
-}
-
-// RemoveFeed deletes a feed with its articles, hits, seen rows and asset
-// references (spec §3.5). An unknown id wraps fs.ErrNotExist.
-func (db *DB) RemoveFeed(ctx context.Context, id int) error {
-	_, err := db.tx.DeleteFeed(ctx, id)
-	return err
 }
 
 // Recipes returns the stored recipes, with the reserved `default` recipe

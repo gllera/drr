@@ -311,6 +311,7 @@ func TestEvictSeenAgePassRunsOncePerUTCDay(t *testing.T) {
 	// Written after day 100's pass: every one of these is the pass's to drop.
 	stamp(t, s, live, 60, 2)
 	stamp(t, s, off, 100, 0xfeed)
+	// A never-existing id stands for a dead feed: DeleteFeed purges its own rows at once.
 	stamp(t, s, 77, 100, 0xdead) // no feed 77
 	mustWrite(t, s, func(tx *Tx) error {
 		hashes := make([]uint32, SeenFeedCap+2) // all on day 100

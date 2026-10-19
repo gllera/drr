@@ -364,7 +364,7 @@ func TestFetchCycleEndAlwaysSweeps(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := s.Write(ctx, func(tx *engine.Tx) error {
-		_, err := tx.DeleteFeed(ctx, gone.id)
+		_, err := tx.DeleteFeedBatch(ctx, gone.id, engine.ExpireBudget)
 		return err
 	}); err != nil {
 		t.Fatal(err)
