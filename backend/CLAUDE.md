@@ -94,8 +94,8 @@ are in [`backend/docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md). Read the section 
   `runFetch` waits for
   (`fetchResults.handOff`); `runCycleSafe` recovers a panic in the cycle, in a feed's session and
   in an alert's delivery, naming which. After the last worker, `closeCycle` runs the cycle-end
-  session (an empty `Append` that stamps `fetched_at`, the cycle's one full `EvictSeen` — age,
-  dead and disabled feeds — and one budgeted `Expire`), then the one asset sweep, the
+  session (an empty `Append` that stamps `fetched_at`, `EvictSeen` — age,
+  dead and disabled feeds — once per UTC day, the cap every session, D77 — and one budgeted `Expire`), then the one asset sweep, the
   ingest-cache sweep and the "fetch complete" line.
   `runFetch` returns once the alerts are out, with the first feed error joined with the cycle
   end's. `--interval` loops it with per-feed backoff. `notify.go` is the failure hook;

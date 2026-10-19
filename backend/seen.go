@@ -18,9 +18,9 @@ import (
 // the record survived (D75).
 //
 // The pool does NOT make bg redundant (FMT3): the pool is age-bounded (the
-// cycle end's eviction sweeps the whole pool every cycle, so a feed that 304s
-// past its horizon keeps nothing; a feed's session trims only its own flood
-// cap, EvictSeenCap, D75) and gated per feed (DedupDays == -1 turns it off),
+// cycle end's eviction sweeps the whole pool once per UTC day, D77, so a feed
+// that 304s past its horizon keeps nothing; a feed's session trims only its
+// own flood cap, EvictSeenCap, D75) and gated per feed (DedupDays == -1 turns it off),
 // while bg is an un-aged, ungated snapshot of the last window. They cover complementary failures —
 // see Feed.BoundaryGUIDs for the full case.
 

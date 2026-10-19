@@ -168,6 +168,149 @@ func TestFeedSessionLeavesOtherFeedsSeenRowsToTheCycleEnd(t *testing.T) {
 	}
 }
 
+// D77: the cycle end ages the seen pool on its first cycle of each UTC day
+// (the day of its stamp, max(now, the floor)) and on no later one that day,
+// across a restart too: a stale row written after the day's first cycle end
+// survives the day's later ones and goes at the next day's first.
+func TestCycleEndAgesTheSeenPoolOncePerUTCDay(t *testing.T) {
+	db, _ := setupTestDB(t)
+	b := &Feed{Title: "B", URL: "http://x/b"}
+	seedFeed(t, db, b)
+	// Noon two days ahead: every stamp is the floor, whatever the clock does
+	// while the test runs.
+	floor := (time.Now().UTC().Unix()/86400+2)*86400 + 43200
+	stale := floor/86400 - int64(b.dedupDays(reopenDB(t).DedupDays())) - 10
+	o := &FetchCmd{}
+	cycleEnd := func(floor int64) {
+		t.Helper()
+		if err := o.closeCycle(ctx, newCycle(floor)); err != nil {
+			t.Fatalf("closeCycle: %v", err)
+		}
+	}
+	storeSQL(t, `INSERT INTO seen(feed_id, hash, day) VALUES (?, 1, ?)`, b.id, stale)
+	cycleEnd(floor)
+	if got := seenRows(t, b.id)[b.id]; len(got) != 0 {
+		t.Fatalf("seen rows after the day's first cycle end = %v, want none", got)
+	}
+	storeSQL(t, `INSERT INTO seen(feed_id, hash, day) VALUES (?, 2, ?)`, b.id, stale)
+	cycleEnd(floor)
+	closeStore() // a restart
+	cycleEnd(floor + 3600)
+	if got := seenRows(t, b.id)[b.id]; len(got) != 1 || got[2] != stale {
+		t.Fatalf("seen rows after the day's later cycle ends = %v, want hash 2 at day %d: the age pass runs once a day", got, stale)
+	}
+	cycleEnd(floor + 86400)
+	if got := seenRows(t, b.id)[b.id]; len(got) != 0 {
+		t.Fatalf("seen rows after the next day's first cycle end = %v, want none", got)
+	}
+}
+
+// watchHitTitles lists every watch hit as "title:rule", by article id, then
+// rule.
+func watchHitTitles(t *testing.T) []string {
+	t.Helper()
+	other, conn := lockConn(t)
+	defer other.Close()
+	defer conn.Close()
+	rows, err := conn.QueryContext(ctx, `SELECT a.title || ':' || h.rule FROM watch_hits h JOIN articles a ON a.id = h.article_id
+ORDER BY h.article_id, h.rule`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var h string
+		if err := rows.Scan(&h); err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, h)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+// D77, Review Focus 3: a feed's articles are pre-matched, before its session,
+// against the watch rules the cycle's snapshot read (each verdict rides its
+// Prepared with the rule's name and spec); the session matches a rule edited
+// or added since live and a rule removed since not at all, so the hits are
+// those of the rules live in the session.
+func TestCommitFeedPreMatchesAgainstTheSnapshotsRules(t *testing.T) {
+	db, _ := setupTestDB(t)
+	f := &Feed{Title: "F", URL: "http://x/f"}
+	seedFeed(t, db, f)
+	watchSet(t, "edited", "title=/alpha/i")
+	watchSet(t, "kept", "title=/news/i")
+	watchSet(t, "removed", "title=/./")
+	o := &FetchCmd{}
+	snap, err := o.snapshot(ctx, time.Now().UTC().Unix())
+	if err != nil {
+		t.Fatal(err)
+	}
+	watchSet(t, "edited", "title=/beta/i")
+	watchSet(t, "added", "title=/weekly|alpha/i")
+	if err := withDB(true, func(ctx context.Context, db *DB) error { return removeWatchRule(ctx, db, "removed") }); err != nil {
+		t.Fatal(err)
+	}
+
+	res := newCycle(0)
+	res.watch = snap.watch
+	fsnap, rec := snapFeed(f)
+	fsnap.newItems = []*Item{
+		{Feed: fsnap, Title: "alpha news", Content: "a", Published: 1},
+		{Feed: fsnap, Title: "beta weekly", Content: "b", Published: 2},
+	}
+	if _, err := o.commitFeed(ctx, res, o.workerPools(), rec); err != nil {
+		t.Fatalf("commitFeed: %v", err)
+	}
+	for _, it := range fsnap.newItems {
+		var rules []string
+		for _, w := range it.prep.Watch {
+			rules = append(rules, w.Name+" "+w.Spec)
+		}
+		if want := []string{"edited title=/alpha/i", "kept title=/news/i", "removed title=/./"}; !slices.Equal(rules, want) {
+			t.Errorf("%q was pre-matched against %q, want the snapshot's rules %q", it.Title, rules, want)
+		}
+	}
+	want := []string{"alpha news:added", "alpha news:kept", "beta weekly:added", "beta weekly:edited"}
+	if got := watchHitTitles(t); !slices.Equal(got, want) {
+		t.Errorf("hits = %q\nwant %q (the rules live in the session)", got, want)
+	}
+}
+
+// D77 through a whole cycle: rules edited during the fan-out — after the
+// snapshot read them, before the feed's session — are matched with the rules
+// live in that session: the edited rule under its new spec, the removed one
+// not at all, the untouched one as before.
+func TestFetchCycleMatchesARuleEditedDuringTheFanOutLive(t *testing.T) {
+	db, _ := setupTestDB(t)
+	watchSet(t, "edited", "title=/nomatch/")
+	watchSet(t, "kept", "title=/hello/i")
+	watchSet(t, "removed", "title=/./")
+	var once sync.Once
+	url := hookedRSSServer(t, func() {
+		once.Do(func() {
+			if err := withDB(true, func(ctx context.Context, db *DB) error {
+				if err := setWatchRule(ctx, db, "edited", "title=/Hello/"); err != nil {
+					return err
+				}
+				return removeWatchRule(ctx, db, "removed")
+			}); err != nil {
+				t.Errorf("edit the rules during the fan-out: %v", err)
+			}
+		})
+	})
+	seedFeed(t, db, &Feed{Title: "F", URL: url})
+	if err := runOnDemandCycle(ctx, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := watchHitTitles(t), []string{"Hello:edited", "Hello:kept"}; !slices.Equal(got, want) {
+		t.Errorf("hits = %q, want %q (the rules live in the session)", got, want)
+	}
+}
+
 // D4 across feed sessions: "B u2→u3, A u1→u2" in one cycle commits in either
 // session order and never reaches UNIQUE. B always moves to u3; A takes u2
 // only when B's session gave it up first (D74, the storage-collapse spec

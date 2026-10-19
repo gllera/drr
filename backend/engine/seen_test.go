@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"database/sql"
 	"errors"
 	"fmt"
 	"maps"
@@ -261,6 +262,126 @@ func TestEvictSeenPurgesDeadAndDisabledFeeds(t *testing.T) {
 	}
 	if len(got[live]) != 1 {
 		t.Error("a live feed's row was purged")
+	}
+}
+
+// seenEvictedDay is settings.seen_evicted_day, the UTC day of EvictSeen's
+// last age pass; -1 when the row is absent.
+func seenEvictedDay(t *testing.T, s *Store) int64 {
+	t.Helper()
+	day := int64(-1)
+	mustRead(t, s, func(tx *Tx) error {
+		err := tx.tx.QueryRowContext(ctx, `SELECT value FROM settings WHERE key = 'seen_evicted_day'`).Scan(&day)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		return err
+	})
+	return day
+}
+
+// D77: EvictSeen's age, dead- and disabled-feed pass runs once per UTC day.
+// A fresh store's first call runs it; a later call on the day it last ran
+// (settings.seen_evicted_day) skips it, after a restart too, and still caps
+// the feeds its own transaction stamped; the first call of the next day runs
+// it again. So rows the day's pass would have dropped but that appeared after
+// it — a dead feed's, a pool-disabled feed's, one past its horizon — wait for
+// the next day's first call, and are gone after it.
+func TestEvictSeenAgePassRunsOncePerUTCDay(t *testing.T) {
+	dir := t.TempDir()
+	s, err := Open(ctx, dir, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	live := addFeed(t, s, "https://a.example/live") // H = 30 (built-in)
+	off := addFeed(t, s, "https://a.example/off", func(f *NewFeed) { f.DedupDays = DedupDisabled })
+	big := addFeed(t, s, "https://a.example/big", func(f *NewFeed) { f.DedupDays = 10000 })
+	stamp(t, s, live, 60, 1) // 40 days old on day 100
+	if d := seenEvictedDay(t, s); d != -1 {
+		t.Fatalf("a fresh store has seen_evicted_day %d, want no row", d)
+	}
+	evict(t, s, 100)
+	if got := seenRows(t, s, live)[live]; len(got) != 0 {
+		t.Fatalf("a fresh store's first eviction kept %v: its age pass did not run", got)
+	}
+	if d := seenEvictedDay(t, s); d != 100 {
+		t.Fatalf("seen_evicted_day = %d after the day's pass, want 100", d)
+	}
+
+	// Written after day 100's pass: every one of these is the pass's to drop.
+	stamp(t, s, live, 60, 2)
+	stamp(t, s, off, 100, 0xfeed)
+	stamp(t, s, 77, 100, 0xdead) // no feed 77
+	mustWrite(t, s, func(tx *Tx) error {
+		hashes := make([]uint32, SeenFeedCap+2) // all on day 100
+		for i := range hashes {
+			hashes[i] = uint32(i)
+		}
+		if err := tx.StampSeen(ctx, big, hashes, 100); err != nil {
+			return err
+		}
+		return tx.EvictSeen(ctx, 100)
+	})
+	got := seenRows(t, s, live, off, 77, big)
+	if len(got[live]) != 1 || len(got[off]) != 1 || len(got[77]) != 1 {
+		t.Fatalf("a second eviction on day 100 dropped rows: live %v, disabled %v, dead %v; want the age pass skipped",
+			got[live], got[off], got[77])
+	}
+	if len(got[big]) != SeenFeedCap {
+		t.Fatalf("the skipped day's eviction left the feed it stamped at %d rows, want the cap %d", len(got[big]), SeenFeedCap)
+	}
+
+	if err := s.Close(); err != nil { // a restart: the day is in drr.db
+		t.Fatal(err)
+	}
+	s = openAt(t, dir, Options{})
+	evict(t, s, 100)
+	if got := seenRows(t, s, live, off, 77); len(got[live]) != 1 || len(got[off]) != 1 || len(got[77]) != 1 {
+		t.Fatalf("after a restart, day 100's eviction ran the age pass again: %v", got)
+	}
+	evict(t, s, 101)
+	got = seenRows(t, s, live, off, 77, big)
+	if len(got[live]) != 0 || len(got[off]) != 0 || len(got[77]) != 0 {
+		t.Fatalf("day 101's first eviction kept live %v, disabled %v, dead %v; want all three purged", got[live], got[off], got[77])
+	}
+	if len(got[big]) != SeenFeedCap {
+		t.Errorf("day 101's pass left the in-horizon feed at %d rows, want %d", len(got[big]), SeenFeedCap)
+	}
+	if d := seenEvictedDay(t, s); d != 101 {
+		t.Errorf("seen_evicted_day = %d after day 101's pass, want 101", d)
+	}
+}
+
+// The pass's day is written in the pass's own transaction: a rolled-back
+// eviction leaves the day as it was, so the next call runs the pass; a day
+// other than the stored one runs it, an earlier one included.
+func TestEvictSeenDayCommitsWithThePass(t *testing.T) {
+	s := openT(t, Options{})
+	feed := addFeed(t, s, "https://a.example/f") // H = 30
+	errUndo := errors.New("undo")
+	if err := s.Write(ctx, func(tx *Tx) error {
+		if err := tx.EvictSeen(ctx, 100); err != nil {
+			return err
+		}
+		return errUndo
+	}); !errors.Is(err, errUndo) {
+		t.Fatalf("Write = %v, want the rollback's error", err)
+	}
+	if d := seenEvictedDay(t, s); d != -1 {
+		t.Fatalf("a rolled-back eviction left seen_evicted_day %d, want no row", d)
+	}
+	stamp(t, s, feed, 60, 1)
+	evict(t, s, 100)
+	if got := seenRows(t, s, feed)[feed]; len(got) != 0 {
+		t.Fatalf("the eviction after a rolled-back one kept %v: its pass did not run", got)
+	}
+	stamp(t, s, feed, 50, 2) // 49 days old on day 99
+	evict(t, s, 99)
+	if got := seenRows(t, s, feed)[feed]; len(got) != 0 {
+		t.Errorf("an eviction on an earlier day than the stored one kept %v: its pass did not run", got)
+	}
+	if d := seenEvictedDay(t, s); d != 99 {
+		t.Errorf("seen_evicted_day = %d, want 99", d)
 	}
 }
 

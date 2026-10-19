@@ -4,7 +4,10 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"maps"
+	"slices"
 )
 
 // Dedup pool constants (srr seen.go, unchanged semantics).
@@ -105,14 +108,46 @@ func (t *Tx) StampSeen(ctx context.Context, feedID int, hashes []uint32, day int
 // other feed's row count can have grown — rows beyond the newest SeenFeedCap
 // by day, ties by hash ascending, go.
 //
-// It is the full pass, and walks every feed in the pool: a fetch cycle runs
-// it once, in its cycle-end session (D75, spec §3.3). A feed's write session
-// runs EvictSeenCap instead, the flood cap of the one feed it stamped, so a
-// session's cost does not grow with the pool's feed count.
+// The first two are the age pass, which walks every feed in the pool, and it
+// runs once per UTC day (D77): today (unix/86400) is recorded in
+// settings.seen_evicted_day in the pass's own transaction, and a call whose
+// today equals the recorded day skips the pass and applies only the flood cap
+// of the feeds this transaction stamped. Any other today, or no recorded day
+// (a fresh store), runs it. A row ages only when the day changes, and a feed
+// session stamps at its stamp's day, so a skipped pass would have deleted
+// only rows that became deletable after the day's pass — a horizon lowered, a
+// feed's pool disabled, a row written for a dead feed — and the next day's
+// first call deletes them. A fetch cycle calls it once, in its cycle-end
+// session (D75, spec §3.3); a feed's write session runs EvictSeenCap instead,
+// the flood cap of the one feed it stamped.
 func (t *Tx) EvictSeen(ctx context.Context, today int64) error {
 	if err := t.mustWrite(); err != nil {
 		return err
 	}
+	var last int64
+	err := t.tx.QueryRowContext(ctx, `SELECT value FROM settings WHERE key = 'seen_evicted_day'`).Scan(&last)
+	switch {
+	case err == nil && last == today:
+		for _, id := range slices.Sorted(maps.Keys(t.stamped)) {
+			if err := t.capSeen(ctx, id); err != nil {
+				return err
+			}
+		}
+		return nil
+	case err != nil && !errors.Is(err, sql.ErrNoRows):
+		return err
+	}
+	if err := t.evictSeenPass(ctx, today); err != nil {
+		return err
+	}
+	_, err = t.tx.ExecContext(ctx, `INSERT INTO settings(key, value) VALUES ('seen_evicted_day', ?)
+  ON CONFLICT(key) DO UPDATE SET value = excluded.value`, today)
+	return err
+}
+
+// evictSeenPass is EvictSeen's full pass: the age pass over every feed in the
+// pool, and the flood cap of each live, pooled feed this transaction stamped.
+func (t *Tx) evictSeenPass(ctx context.Context, today int64) error {
 	st, err := t.Settings(ctx)
 	if err != nil {
 		return err

@@ -123,7 +123,7 @@ func (o *FetchCmd) commitFeed(ctx context.Context, res *fetchResults, pools *fet
 				// stamped in the evicting transaction, so it runs here, in the
 				// session that stamped, for this feed alone (D75): the age,
 				// dead- and disabled-feed passes walk the whole pool, and
-				// closeCycle runs them once per cycle.
+				// closeCycle runs them, once per UTC day (D77).
 				if err := tx.EvictSeenCap(ctx, a.feed.id); err != nil {
 					return err
 				}
@@ -185,7 +185,8 @@ func (o *FetchCmd) prepareFeed(items []*Item, stamp int64, pools *fetchPools) er
 // caller cannot cancel (D50), appends nothing at the stamp max(now, the
 // cycle's floor) — which sets settings.fetched_at, so a quiet cycle still moves
 // it, and bumps gen when that stamp equals the stored one (D43) — runs the seen
-// pool's full eviction once (EvictSeen: age, dead and disabled feeds; its cap
+// pool's full eviction (EvictSeen: age, dead and disabled feeds, a pass that
+// runs at the first cycle end of each UTC day of the stamp, D77; its cap
 // applies to no feed here, since this session stamps none), runs one budgeted
 // expiry pass and requests the one post-COMMIT asset sweep (D47): expiry is
 // what can zero a reference, and no feed of the cycle still has an upload in

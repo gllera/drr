@@ -308,8 +308,9 @@ A feed's transaction only adds asset references, so it never requests the sweep.
 **cycle-end session** then inserts nothing at the stamp `max(now, the floor)`, which sets
 `settings.fetched_at` — so a quiet cycle, every feed answering 304, still moves it, and a stamp
 equal to the stored one bumps `gen` (D43) — evicts the seen pool by age and purges a dead or
-pool-disabled feed's entries (`EvictSeen`, the one full pass of the cycle), runs expiry (§3.5) and
-`COMMIT`s, and is followed by:
+pool-disabled feed's entries (`EvictSeen`, the one full pass, run by the first cycle end of each UTC
+day of the stamp and recorded in `settings.seen_evicted_day`, D77: entries age only when the day
+changes), runs expiry (§3.5) and `COMMIT`s, and is followed by:
 
 5. **Asset sweep**, in a follow-up `BEGIN IMMEDIATE`: select `asset_refs` rows with `n = 0`, unlink
    each file (ignoring `ENOENT`), delete those rows, `COMMIT`. If a crash lands between the commit
@@ -392,7 +393,7 @@ article_assets(article_id INTEGER NOT NULL, key TEXT NOT NULL,   -- the asset ke
                PRIMARY KEY(article_id, key)) WITHOUT ROWID       -- article's content references
 settings(key TEXT PRIMARY KEY, value)
   -- instance (random 128-bit, set when the database is created), dd (store dedup default),
-  -- gen, rgen, fetched_at
+  -- gen, rgen, fetched_at, seen_evicted_day (the UTC day of the seen pool's last age pass)
 ```
 
 **Migrations.** The schema version is `PRAGMA user_version`. Migration k runs in one `BEGIN
