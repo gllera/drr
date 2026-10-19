@@ -105,7 +105,8 @@ See [`CONTRIBUTING.md`](CONTRIBUTING.md), [`backend/README.md`](backend/README.m
 | `release.yml` | a `v*.*.*` tag | `make verify` and the browser suite, then the release binaries |
 | `fuzz.yml` | nightly | `make fuzz-be` with a 5-minute budget per target |
 
-drr has no remote yet, so these run nowhere today; the merge gate is local (`CLAUDE.md`).
+drr's GitHub remote receives no pushes yet, so these run nowhere today; the merge gate is local
+(`CLAUDE.md`).
 
 ## License
 

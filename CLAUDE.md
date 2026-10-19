@@ -40,8 +40,9 @@ All from the repository root:
 | `make test-race-be`, `make cover-be`, `make fuzz-be`, `make bench-be`, `make perf-search`, `make srr-fixtures` | Outside every gate (`backend/CLAUDE.md`) |
 | `make release VERSION=…` / `make release-bins` | The cross-compile (linux, darwin; amd64, arm64) |
 
-**The merge gate** is `make verify && make release-bins && make perf && make test-browser`. drr has
-no remote yet, so it is local: the integrator runs it before every merge to `main`. A `make perf`
+**The merge gate** is `make verify && make release-bins && make perf && make test-browser`. It is
+local: the integrator runs it before every merge to `main` (sessions never push, so no CI runs
+it; see Conventions). A `make perf`
 breach goes to the operator, never worked around (D61). While the production search ranking is
 pending (D65), `make perf`'s search rows warn instead of failing.
 
@@ -75,7 +76,8 @@ pending (D65), `make perf`'s search rows warn instead of failing.
 - No production hostnames or domains in tracked content, commit messages or fixtures:
   `example.com` placeholders only (D40).
 - Commits: conventional subjects (`feat(backend): …`, `fix: …`, `test(frontend): …`), on local
-  `main` only. Never push: drr has no remote yet.
+  `main` only. Never push: drr's `origin` on GitHub is the operator's to push to, and sessions
+  never do (it lags local `main`).
 - Ids are never tested for truthiness, in Go or TypeScript (D5, D42).
 - `make check-docs` keeps the docs honest: a cited path must exist, and srr's static-engine terms
   appear only as srr's. `.claude/agents/update-claude-md.md` is the doc-maintenance procedure.
