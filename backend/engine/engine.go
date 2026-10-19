@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"sync/atomic"
 )
 
 // assetsDir is the data dir's one file tree beside drr.db (spec §3.1; D74,
@@ -27,6 +28,10 @@ type Store struct {
 	dir      string
 	instance string
 	matchers matcherCache
+	// ftsConfigured is set once a write of this Store committed
+	// ensureFTSConfig (D78): the step runs at most until then, once per
+	// process in practice, and never in a process that only reads.
+	ftsConfigured atomic.Bool
 }
 
 // Open opens (creating when missing) the data dir: openDB for drr.db,
@@ -70,8 +75,28 @@ func (s *Store) Read(ctx context.Context, fn func(*Tx) error) error {
 // that COMMIT is the whole crash argument (D74, the storage-collapse spec
 // §2.2). Counters are bumped eagerly inside fn (Tx.bump), so nothing happens
 // after it.
+//
+// Until one of them commits, the Store's writes first run ensureFTSConfig in
+// the same transaction (D78). The write is the seam because Open cannot tell
+// a reader from a writer: `drr art`, `store check` and MCP reads open in the
+// same Existing mode as every writer, and a read-only command must never
+// write (Review Focus 1). Riding the write's own transaction, the step rolls
+// back with a write that rolls back (a dry run, a refused repair), and the
+// next write retries it.
 func (s *Store) Write(ctx context.Context, fn func(*Tx) error) error {
-	return s.db.Write(ctx, func(tx *sql.Tx) error { return fn(&Tx{s: s, tx: tx, write: true}) })
+	configure := !s.ftsConfigured.Load()
+	err := s.db.Write(ctx, func(tx *sql.Tx) error {
+		if configure {
+			if err := ensureFTSConfig(ctx, tx); err != nil {
+				return err
+			}
+		}
+		return fn(&Tx{s: s, tx: tx, write: true})
+	})
+	if err == nil && configure {
+		s.ftsConfigured.Store(true)
+	}
+	return err
 }
 
 // errReadOnly is a mutator called on a read transaction.

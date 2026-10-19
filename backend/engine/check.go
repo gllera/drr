@@ -51,8 +51,24 @@ func (r *Report) WriteTo(w io.Writer) (int64, error) {
 	return int64(n), err
 }
 
-// integrity runs PRAGMA integrity_check, reporting any line but "ok".
+// ftsRefreshSQL opens a cursor on articles_fts and finds nothing (ids are
+// never negative). Opening it makes FTS5 compare PRAGMA data_version with the
+// one its cached index structure was read at, and drop the cache if another
+// connection wrote since. PRAGMA integrity_check's FTS5 check does not
+// (sqlite 3.53, fts5_main.c's fts5IntegrityMethod): on a long-lived read
+// connection it would walk a cached structure whose segments another
+// connection's merge has since removed — D78's merge rounds after every
+// cycle end, the mechanism behind D54's 'delete-all' symptom too — and
+// report "corruption found reading blob" on a sound index.
+const ftsRefreshSQL = `SELECT count(*) FROM articles_fts WHERE rowid = -1`
+
+// integrity runs PRAGMA integrity_check, reporting any line but "ok", after
+// refreshing FTS5's cached structure (ftsRefreshSQL).
 func (t *Tx) integrity(ctx context.Context, r *Report) (ok bool, err error) {
+	var n int
+	if err := t.tx.QueryRowContext(ctx, ftsRefreshSQL).Scan(&n); err != nil {
+		return false, fmt.Errorf("articles_fts: %w", err)
+	}
 	rows, err := t.tx.QueryContext(ctx, `PRAGMA integrity_check`)
 	if err != nil {
 		return false, err

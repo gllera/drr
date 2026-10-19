@@ -855,8 +855,8 @@ type fetchSnapshot struct {
 //     (notifyTurns);
 //  3. closeCycle — after the last commit, one write session stamps
 //     fetched_at, evicts the seen pool (its age pass once per UTC day, D77),
-//     expires and requests the sweep, then the ingest-cache sweep, the
-//     asset-health summary and the summary line.
+//     expires and requests the sweep, then the FTS5 merge rounds (D78), the
+//     ingest-cache sweep, the asset-health summary and the summary line.
 //
 // runFetch returns once the cycle's alerts are out. A feed whose session
 // fails costs only that feed's cycle: the others commit, the cycle end runs,

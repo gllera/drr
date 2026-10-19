@@ -88,6 +88,47 @@ func TestImportSrrCommandImportsTheSmallStore(t *testing.T) {
 	}
 }
 
+// D78: a successful import is followed by the FTS5 merge rounds over the
+// published store: a round starts once drr.db is in place and .import gone,
+// on a store the command opened on its own — the process's store memo stays
+// empty (IMP-l) and no -wal or -shm is left behind.
+func TestImportSrrMergesThePublishedStore(t *testing.T) {
+	resetStoreForTest(t)
+	src := copyStore(t, smallStore)
+	dir := t.TempDir()
+	captureCmdStdout(t)
+	var rounds []bool
+	tapFTSMerge(t, func() {
+		if _, err := os.Stat(filepath.Join(dir, engine.FileName)); err != nil {
+			t.Errorf("a merge round started before drr.db was published: %v", err)
+		}
+		if _, err := os.Lstat(filepath.Join(dir, ".import")); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("a merge round started with .import still there: %v", err)
+		}
+	}, &rounds)
+	_, kctx, err := parseCLI(t, "import", "srr", "--from", src, "-o", dir, "-w", "2")
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	if err := kctx.Run(); err != nil {
+		t.Fatalf("import srr: %v", err)
+	}
+	if len(rounds) == 0 || rounds[len(rounds)-1] {
+		t.Fatalf("merge rounds = %v, want at least one, the last reporting no more work", rounds)
+	}
+	storeMemo.Lock()
+	opened := storeMemo.s != nil
+	storeMemo.Unlock()
+	if opened {
+		t.Error("the merge after the import opened the data dir through openStore (IMP-l)")
+	}
+	for _, name := range []string{"drr.db-wal", "drr.db-shm"} {
+		if _, err := os.Lstat(filepath.Join(dir, name)); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("%s after the import's merge: err = %v, want it absent", name, err)
+		}
+	}
+}
+
 // runDrr runs drr's real main() with args in a child process (this test
 // binary, TestHelperDrrMain) under an empty inline config, and returns its
 // exit code, stdout and stderr. Only a real process sees main()'s own steps:

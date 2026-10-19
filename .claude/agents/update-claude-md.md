@@ -17,9 +17,9 @@ Update the project's documentation to reflect the current state of the codebase.
   layout, gesture, formatting and reactive modules.
 - **The READMEs** (`README.md`, `backend/README.md`, `frontend/README.md`, `frontend/e2e/README.md`)
   and **`docs/SELF-HOSTING.md`** — the user- and operator-facing docs.
-- **`docs/DRR-DESIGN.md`** is the design record. It was amended in place for D74 (§2.3, §3, §4.1, §6, §8)
-  and D75 (§2.3, §2.4, §3.3–§3.5, §8); later departures go to the local decision log
-  (`docs/superpowers/plans/00-decisions.md`) unless a ruling says to amend.
+- **`docs/DRR-DESIGN.md`** is the design record. It is amended in place only where a ruling says so
+  (its status paragraph names each amendment and the sections it touched); other departures go to
+  the local decision log (`docs/superpowers/plans/00-decisions.md`).
 
 ## Process
 

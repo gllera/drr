@@ -258,3 +258,40 @@ func TestStoreCheckRepairPrintsItsListWhenTheSweepFails(t *testing.T) {
 		t.Errorf("the file the sweep could not unlink: %v", err)
 	}
 }
+
+// D78: a committed `store check --repair` is followed by the FTS5 merge
+// rounds, after its COMMIT (the drift it fixed is visible to a fresh read and
+// no write session is open when a round starts): its rebuild left the old
+// segments fully tombstoned, so the first round has work. A refused repair
+// writes nothing and runs no round.
+func TestStoreCheckRepairMergesAfterItsCommit(t *testing.T) {
+	checkedStore(t)
+	putArticles(t, &Item{Feed: reopenDB(t).Feeds()[0], Title: "four", Content: "<p>4</p>"})
+	storeSQL(t, `UPDATE feeds SET total = 99 WHERE id = 0`) // a drift the repair fixes
+	var rounds []bool
+	tapFTSMerge(t, func() {
+		if got := reopenDB(t).Feeds()[0].Total; got != 4 {
+			t.Errorf("a merge round started with total %d visible, want the repaired 4: the repair had not committed", got)
+		}
+		if storeLockHeld(t) {
+			t.Errorf("a merge round started inside a write session")
+		}
+	}, &rounds)
+	rep, err := storeCheck(ctx, true)
+	if err != nil || !rep.OK() || len(rep.Repaired) == 0 {
+		t.Fatalf("store check --repair = %+v, %v; want a clean repair", rep, err)
+	}
+	if len(rounds) < 2 || !rounds[0] || rounds[len(rounds)-1] {
+		t.Fatalf("merge rounds = %v, want a first that merged the rebuilt index and a last with no more work", rounds)
+	}
+	assertStoreClean(t)
+
+	rounds = nil
+	breakStoreIndex(t)
+	if rep, err := storeCheck(ctx, true); err != nil || rep.OK() || len(rep.Repaired) != 0 {
+		t.Fatalf("store check --repair over a failing integrity_check = %+v, %v; want the refusal", rep, err)
+	}
+	if len(rounds) != 0 {
+		t.Errorf("merge rounds after a refused repair = %v, want none", rounds)
+	}
+}

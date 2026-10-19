@@ -958,6 +958,15 @@ func TestPerfMeasureOnAPartialStore(t *testing.T) {
 	}
 }
 
+// D78: the perf stores' build ends with FTS5 merge rounds of the cycle end's
+// own size, so its index is the one a cycle end leaves. A change to either
+// constant changes the stores and needs a perfdb.GeneratorVersion bump.
+func TestPerfStoreMergesInTheCycleEndsRounds(t *testing.T) {
+	if perfdb.MergePages != ftsMergePages {
+		t.Errorf("perfdb.MergePages = %d, the cycle end's ftsMergePages = %d", perfdb.MergePages, ftsMergePages)
+	}
+}
+
 // The report's FTS5 shape comes from the structure record; on a store whose
 // articles arrived in three commits it names at least one level and as many
 // segments as the index has segment ids.

@@ -43,7 +43,7 @@ untagged binary serves the stub page instead of the reader).
 | Package | What it owns |
 |---|---|
 | `.` (main) | The CLI (kong), `drr serve` and its routes, the MCP server, the fetch cycle, and the store session (`db.go`) the commands use over the engine |
-| `engine/` | The whole storage layer (D74): `drr.db` and every SQL statement, the article rows and their `bodies` rows (`member.go`: the member encoding), the write protocol, the read side (state, pages, search), read state, expiry, asset accounting, `store check`/`--repair` (SQL only, each body's gzip framing against its `isize` included, an article without a body row and a body row without an article, then a listing of `assets/` whose stranded atomic-write leftovers are warnings, D78; a repair deletes an orphan body and refuses over a failing `integrity_check`, a damaged body or a bodiless article) and `drr.db`'s whole-file operations (`backup.go`, D78: `BackupTo`, `VACUUM INTO` a temporary name, fsynced, then hard-linked or renamed into place; `Vacuum`, `VACUUM` on the write connection then a `TRUNCATE` checkpoint; `ReferencedAssetKeys` over a snapshot). It also holds `drr.db`'s connection layer (`sqldb.go`, `schema.go`: the mandatory pragmas, the read pool and the one-connection write pool, the migrations — schema 3 adds the covering indexes `articles_feed_fetched` and `articles_id_feed` (D76), schema 4 moves the bodies into `bodies(id, body)` by a sliced table rebuild (D77) — and the per-write preconditions) and the `assets/` tree's five `Asset*` methods on `*Store` plus `SweepTempLeftovers`, the store-wide sweep of stale `<key>.tmp.<pid>.<n>` leftovers (`assetstore.go`) |
+| `engine/` | The whole storage layer (D74): `drr.db` and every SQL statement, the article rows and their `bodies` rows (`member.go`: the member encoding), the write protocol, the read side (state, pages, search), read state, expiry, asset accounting, `store check`/`--repair` (SQL only, each body's gzip framing against its `isize` included, an article without a body row and a body row without an article, then a listing of `assets/` whose stranded atomic-write leftovers are warnings, D78; a repair deletes an orphan body and refuses over a failing `integrity_check`, a damaged body or a bodiless article), FTS5's merge policy (`ftsmerge.go`, D78: `ensureFTSConfig` and `MergeFTS`, one budgeted merge round per write transaction) and `drr.db`'s whole-file operations (`backup.go`, D78: `BackupTo`, `VACUUM INTO` a temporary name, fsynced, then hard-linked or renamed into place; `Vacuum`, `VACUUM` on the write connection then a `TRUNCATE` checkpoint; `ReferencedAssetKeys` over a snapshot). It also holds `drr.db`'s connection layer (`sqldb.go`, `schema.go`: the mandatory pragmas, the read pool and the one-connection write pool, the migrations — schema 3 adds the covering indexes `articles_feed_fetched` and `articles_id_feed` (D76), schema 4 moves the bodies into `bodies(id, body)` by a sliced table rebuild (D77) — and the per-write preconditions) and the `assets/` tree's five `Asset*` methods on `*Store` plus `SweepTempLeftovers`, the store-wide sweep of stale `<key>.tmp.<pid>.<n>` leftovers (`assetstore.go`) |
 | `mod/` | The content pipeline's modules (`#sanitize`, `#minify`, `#readability`, `#filter`, `#dedupmedia`, `#unlazy`, `#embed`, `#enclosure`, `#untrack`, `#selfhost`), external mods, the subprocess environment and secret scopes |
 | `ingest/` | Ingest strategies: the built-in `#feed` parser and discovery, and the external-command protocol |
 | `importer/`, `internal/srrimport/` | `drr import srr` (spec §6), over srr's v3 decoders frozen at `drr-fork-point` (no coverage floor; never edited except to follow a decoder bug) |
@@ -74,7 +74,12 @@ are in [`backend/docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md). Read the section 
   (`store check`, `store backup`, `store vacuum`, `asset heal`).
   `withDB`/`withDBCtx` run one session, which commits when its function returns nil;
   `errRollback` rolls it back and answers nil (the dry runs). A committed write that requested a
-  sweep or zeroed an asset reference runs one asset sweep after it (D47).
+  sweep or zeroed an asset reference runs one asset sweep after it (D47). `mergeFTSRounds` (D78)
+  runs FTS5 merge rounds of `ftsMergePages` (256) leaf pages, each its own write transaction, until
+  one does no work or `ftsMergeMaxRounds` (32) have run: after a committed cycle end, after the
+  session that finishes a feed deletion (`removeFeed`), after a committed `store check --repair`
+  and after `drr import srr` (`mergeImported`). A round in flight finishes, the caller's context is
+  checked before each, and a failed round is a warning the next call retries.
   `sweepStoreLeftovers` runs the store-wide leftover sweep at `drr serve` start and at each cycle
   end (D78). `art.go`, `watch.go`, `seen.go` and `recipes.go` are the listing, the watch rules, the
   dedup pool and the recipe resolution over it.
@@ -97,7 +102,7 @@ are in [`backend/docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md). Read the section 
   in an alert's delivery, naming which. After the last worker, `closeCycle` runs the cycle-end
   session (an empty `Append` that stamps `fetched_at`, `EvictSeen` — age, dead and disabled feeds —
   once per UTC day, the cap every session, D77 — and one budgeted `Expire`), then the one asset
-  sweep, the ingest-cache sweep, the
+  sweep, the FTS5 merge rounds (after a committed session only, D78), the ingest-cache sweep, the
   store-wide leftover sweep (D78) and the "fetch complete" line.
   `runFetch` returns once the alerts are out, with the first feed error joined with the cycle
   end's. `--interval` loops it with per-feed backoff. `notify.go` is the failure hook;
@@ -128,7 +133,8 @@ Spec §2.3, §3.3–§3.5 and §2.6 have the reasons; these are the rules an ord
   compressed and asset keys collected before `BEGIN`, per feed, by its worker; the fan-out's read
   transaction ends before any request. Write transactions stay short: a fetch cycle commits each
   feed in a session of its own (D75), and expiry deletes at most 5,000 rows per cycle, in the
-  cycle-end session. `store check --repair` and `drr store vacuum` are the
+  cycle-end session; FTS5 merges in rounds of their own (`mergeFTSRounds`, D78), never inside a
+  feed's or the cycle end's COMMIT. `store check --repair` and `drr store vacuum` are the
   operator's long writes.
 - **Every write transaction checks its preconditions** right after `BEGIN IMMEDIATE`: the schema
   version is the compiled one and `drr.db`'s `(dev, ino)` is the one opened; otherwise it rolls
@@ -142,6 +148,14 @@ Spec §2.3, §3.3–§3.5 and §2.6 have the reasons; these are the rules an ord
   `ExpireBudget` rows each; the feed row and its seen rows go with the last batch; `removeFeed`
   runs its own sessions, callers hold none), counters exact after each, so an interrupted deletion
   is finished by the next delete (D77).
+- **FTS5's automerge stays off** (D78): `ensureFTSConfig` sets `automerge=0` and
+  `crisismerge=32` inside a Store's writes until one commits, never at `Open`, since a read-only
+  command opens as a writer does and must write nothing (`TestReadOnlyCommandsNeverWriteFTSConfig`).
+  Merging is `MergeFTS`'s budgeted rounds, never `optimize`, which rewrites the whole index in one
+  transaction. Changing `ftsMergePages` or `ftsCrisismerge` changes the perf stores: bump
+  `perfdb.GeneratorVersion`. `store check` opens a cursor on `articles_fts` before
+  `integrity_check`, so FTS5 drops a structure cached before another connection's merge
+  (`TestCheckSeesAnotherConnectionsMerge`).
 - **Counters move by relative SQL only**, and a read-dependent quantity is computed in the
   statement that changes rows (`DELETE … RETURNING`). No column is written from a value read
   before its own `BEGIN IMMEDIATE`.
@@ -203,11 +217,17 @@ masked.
   `TestRemoveFeedRunsBudgetedSessions` (budgeted deletion), `TestInsertRematchesARuleChangedSinceThePreMatch`
   and `TestFetchCycleMatchesARuleEditedDuringTheFanOutLive` (the pre-match),
   `TestEvictSeenAgePassRunsOncePerUTCDay` and `TestCycleEndAgesTheSeenPoolOncePerUTCDay`. D78's:
+  `ftsmerge_test.go` (`TestEnsureFTSConfigWritesOnce`, `TestReadOnlyOpenNeverWritesFTSConfig`, the
+  round's no-more-work signal in `TestMergeFTSReportsNoMoreWorkOnOneSegment` and
+  `TestMergeFTSMergesALevelThenReportsNoMore`, `TestCheckSeesAnotherConnectionsMerge`,
+  `TestCheckReportsADamagedFTSStructure`);
   `backup_test.go` (`TestBackupTo*`: every body, a snapshot under concurrent writes and under
   another process's write lock, refused targets, the rename where hard links fail, no file after a
   failure; `TestReferencedAssetKeysListsLiveKeysOnly`); `TestSweepTempLeftovers*`
   (`assetstore_test.go`), and `TestCheckWarnsAboutLeftovers` and `TestRepairSweepsStaleLeftovers`
-  (`check_test.go`).
+  (`check_test.go`). `ftsmerge_probe_test.go`'s `TestFTSMergeProbe` is D78's measurement harness
+  over a copy of the data dir `DRR_FTS_PROBE` names, skipped without it; a measurement, never a
+  gate.
 - **API** — `serve_contract_test.go` is the read API's contract suite; `cmd_serve_test.go` is the
   guard and attack corpus; `api_vectors_test.go` writes `backend/testdata/api-vectors.json` from
   the real handlers (`-update-api-vectors`), and the frontend's fake server is checked against it.
@@ -217,7 +237,10 @@ masked.
   `scripts/srr-fixtures/` (`make srr-fixtures`); `serve_imported_linux_test.go` serves an imported
   store through the read API.
 - **Performance** — `make perf` builds or reuses two 1M-article stores (`~/.cache/drr-perf`,
-  flock-guarded; generator 4 draws every body from production's size quantiles, `TestPerfBodiesMatchProductionShape`, and the cache key moves with the schema and generator versions), calibrates each pinned CPU (a spread over 15 % refuses to measure), then gates
+  flock-guarded; generator 5 draws every body from production's size quantiles,
+  `TestPerfBodiesMatchProductionShape`, and ends the build with the cycle end's FTS5 merge rounds,
+  `TestPerfStoreMergesInTheCycleEndsRounds`; the cache key moves with the schema and generator
+  versions), calibrates each pinned CPU (a spread over 15 % refuses to measure), then gates
   spec §8's p95 budgets and D61's write ceilings through the real handlers on 4 pinned cores. The
   search rows WARN while the production ranking (D65) is pending. A breach goes to the operator; no
   implementer loosens a budget.
@@ -243,7 +266,11 @@ masked.
   request order and polls of the store, never on a fixed sleep; `fetch_commit_test.go` drives
   `commitFeed` and `closeCycle` directly (`commitIn`), and
   `TestFetchMarkDuringTheFanOutKeepsCountersExact` is the counter oracle across a cycle.
-- **Store operations (D78)** — `cmd_store_backup_test.go` and `cmd_store_vacuum_test.go`
+- **Store operations (D78)** — the merge rounds' placement: `db_test.go`
+  (`TestMergeRoundsConvergeWithinTheCap`, `TestMergeRoundsStopBetweenRoundsWhenCancelled`,
+  `TestRemoveFeedMergesAfterDone`, `TestReadOnlyCommandsNeverWriteFTSConfig`),
+  `TestCloseCycleMergesAfterTheSession`, `TestStoreCheckRepairMergesAfterItsCommit` and
+  `TestImportSrrMergesThePublishedStore`. `cmd_store_backup_test.go` and `cmd_store_vacuum_test.go`
   drive the two commands (`TestStoreCommandsRefuseAMissingStore`: neither creates a store);
   `leftover_sweep_test.go` (`TestCloseCycleSweepsStrandedLeftovers`) and
   `leftover_sweep_linux_test.go` (`TestServeStartupSweepsStrandedLeftovers`) the leftover sweep.

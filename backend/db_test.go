@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -11,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"drr/engine"
 )
@@ -730,4 +732,246 @@ func TestSweepsOnceAfterAWriteThatZeroedARef(t *testing.T) {
 			t.Fatalf("asset %s after the sweep: %v, want it unlinked", p, err)
 		}
 	}
+}
+
+// tapFTSMerge wraps every FTS5 merge round (ftsMergeRound) for the rest of
+// the test: before each round it calls before, after it records the round's
+// "more" in rounds.
+func tapFTSMerge(t *testing.T, before func(), rounds *[]bool) {
+	t.Helper()
+	old := ftsMergeRound
+	ftsMergeRound = func(s *engine.Store, ctx context.Context, pages int) (bool, error) {
+		if before != nil {
+			before()
+		}
+		more, err := old(s, ctx, pages)
+		*rounds = append(*rounds, more)
+		return more, err
+	}
+	t.Cleanup(func() { ftsMergeRound = old })
+}
+
+// ftsDataRows is the FTS5 index's %_data row count (its pages, the
+// structure and averages records among them), through a second connection.
+func ftsDataRows(t *testing.T) int {
+	t.Helper()
+	other, conn := lockConn(t)
+	defer other.Close()
+	defer conn.Close()
+	var n int
+	if err := conn.QueryRowContext(ctx, `SELECT count(*) FROM articles_fts_data`).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+// searchIDs is an unscoped search's result ids, in rank order.
+func searchIDs(t *testing.T, q string) []int64 {
+	t.Helper()
+	m, ok := engine.BuildMatch(q)
+	if !ok {
+		t.Fatalf("BuildMatch(%q) refused", q)
+	}
+	var ids []int64
+	if err := withDB(false, func(ctx context.Context, db *DB) error {
+		pg, err := db.Tx().Search(ctx, m, engine.Lane{Kind: engine.LaneAll})
+		for _, c := range pg.Cards {
+			ids = append(ids, c.ID)
+		}
+		return err
+	}); err != nil {
+		t.Fatalf("search %q: %v", q, err)
+	}
+	return ids
+}
+
+// D78, Review Focus 2: 200 titles indexed in 200 write sessions with no merge
+// round between them (automerge off: each session flushes its own segment,
+// and only crisismerge merges inside a COMMIT) are merged by one call's
+// rounds within the cap, the last round reporting no more work; the index
+// shrinks, and every search returns the same ids in the same order before
+// and after.
+func TestMergeRoundsConvergeWithinTheCap(t *testing.T) {
+	db, _ := setupTestDB(t)
+	f := &Feed{Title: "F", URL: "http://x/f"}
+	seedFeed(t, db, f)
+	words := []string{"alpha", "beta", "gamma", "delta", "epsilon", "zeta", "eta"}
+	for i := range 200 {
+		title := fmt.Sprintf("%s %s %s %d", words[i%7], words[(i/7)%7], words[(i*3)%7], i)
+		putArticles(t, &Item{Feed: f, Title: title, Content: "c"})
+	}
+	queries := []string{"alpha", "beta gamma", "delta eps", "alpha gamma delta"}
+	before := map[string][]int64{}
+	for _, q := range queries {
+		if before[q] = searchIDs(t, q); len(before[q]) < 2 {
+			t.Fatalf("search %q matches %d titles, want several to rank", q, len(before[q]))
+		}
+	}
+	rowsBefore := ftsDataRows(t)
+	var rounds []bool
+	tapFTSMerge(t, nil, &rounds)
+	s, err := openStore(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n, more := mergeFTSRounds(ctx, s)
+	if more || n >= ftsMergeMaxRounds || n != len(rounds) {
+		t.Fatalf("mergeFTSRounds = %d rounds, more %v (rounds %v); want no more work before the cap of %d", n, more, rounds, ftsMergeMaxRounds)
+	}
+	rowsAfter := ftsDataRows(t)
+	if rowsAfter >= rowsBefore {
+		t.Errorf("index rows %d → %d, want fewer: the rounds merged nothing", rowsBefore, rowsAfter)
+	}
+	t.Logf("%d rounds (%v), index rows %d → %d", n, rounds, rowsBefore, rowsAfter)
+	for _, q := range queries {
+		if got := searchIDs(t, q); !slices.Equal(got, before[q]) {
+			t.Errorf("search %q after merging = %v, want %v", q, got, before[q])
+		}
+	}
+	assertStoreClean(t)
+}
+
+// D78: mergeFTSRounds checks its caller's context before each round. A
+// caller that stops while a round runs waits for that round only, which
+// commits (it runs under a context nobody cancels); a call on a context
+// already done runs none; the next live call finishes the work.
+func TestMergeRoundsStopBetweenRoundsWhenCancelled(t *testing.T) {
+	db, _ := setupTestDB(t)
+	f := &Feed{Title: "F", URL: "http://x/f"}
+	seedFeed(t, db, f)
+	for i := range 5 { // five level-0 segments: work for a round
+		putArticles(t, &Item{Feed: f, Title: fmt.Sprint("title ", i), Content: "c"})
+	}
+	rowsBefore := ftsDataRows(t)
+	cctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	var rounds []bool
+	tapFTSMerge(t, cancel, &rounds) // the caller stops as each round starts
+	s, err := openStore(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, more := mergeFTSRounds(cctx, s); n != 1 || !more || !slices.Equal(rounds, []bool{true}) {
+		t.Fatalf("mergeFTSRounds cancelled during its first round = %d rounds, more %v (rounds %v); want that one round, done, and more", n, more, rounds)
+	}
+	if rowsAfter := ftsDataRows(t); rowsAfter >= rowsBefore {
+		t.Errorf("index rows %d → %d, want fewer: the round in flight committed", rowsBefore, rowsAfter)
+	}
+	if n, more := mergeFTSRounds(cctx, s); n != 0 || !more {
+		t.Errorf("mergeFTSRounds on a cancelled context = %d rounds, more %v; want none run, more", n, more)
+	}
+	if n, more := mergeFTSRounds(ctx, s); more || n == 0 {
+		t.Errorf("the next live call = %d rounds, more %v; want the work finished", n, more)
+	}
+	assertStoreClean(t)
+}
+
+// D78: removeFeed's merge rounds run once, after the session that finished
+// the deletion — never between its sessions — and outside any write session;
+// they merge the segments that held the feed's titles.
+func TestRemoveFeedMergesAfterDone(t *testing.T) {
+	db, _ := setupTestDB(t)
+	a := &Feed{Title: "A", URL: "http://x/a"}
+	b := &Feed{Title: "B", URL: "http://x/b"}
+	seedFeed(t, db, a)
+	seedFeed(t, db, b)
+	for i := range 5 {
+		putArticles(t, &Item{Feed: a, Title: fmt.Sprint("a title ", i), Content: "c"})
+	}
+	putArticles(t, &Item{Feed: b, Title: "b title", Content: "c"})
+	rowsBefore := ftsDataRows(t)
+	var rounds []bool
+	between := 0
+	withFeedBatches(t, 2, func() {
+		between++
+		if len(rounds) != 0 {
+			t.Errorf("a merge round ran between two of the deletion's sessions")
+		}
+	})
+	tapFTSMerge(t, func() {
+		if _, err := reopenDB(t).FeedByID(a.id); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("a merge round ran before the deletion was done: FeedByID = %v", err)
+		}
+		if storeLockHeld(t) {
+			t.Errorf("a merge round ran inside a write session")
+		}
+	}, &rounds)
+	res, err := removeFeed(ctx, a.id, nil)
+	if err != nil || res != (engine.FeedDeleted{Articles: 5}) {
+		t.Fatalf("removeFeed = %+v, %v; want {5 0}", res, err)
+	}
+	if between != 2 {
+		t.Errorf("%d seams between sessions, want 2 (three sessions)", between)
+	}
+	if len(rounds) == 0 || rounds[len(rounds)-1] {
+		t.Fatalf("merge rounds = %v, want at least one, the last reporting no more work", rounds)
+	}
+	if rowsAfter := ftsDataRows(t); rowsAfter >= rowsBefore {
+		t.Errorf("index rows %d → %d, want fewer after merging the deleted feed's segments", rowsBefore, rowsAfter)
+	}
+	if got := searchIDs(t, "title"); len(got) != 1 {
+		t.Errorf("search after the deletion = %v, want B's one article", got)
+	}
+	assertStoreClean(t)
+}
+
+// D78, Review Focus 1, through the commands: `drr art`, `store check`
+// without --repair and the MCP reads open the store and read it, and never
+// write the FTS5 config, even on a store whose config differs from drr's:
+// drr.db's bytes and mtime are unchanged, the WAL holds no frame while the
+// store is open, and the hand-set value stays.
+func TestReadOnlyCommandsNeverWriteFTSConfig(t *testing.T) {
+	db, dir := setupTestDB(t)
+	f := &Feed{Title: "F", URL: "http://x/f"}
+	seedFeed(t, db, f)
+	putArticles(t, &Item{Feed: f, Title: "alpha one", Content: "c"}, &Item{Feed: f, Title: "alpha two", Content: "c"})
+	closeStore()
+	storeSQL(t, `INSERT INTO articles_fts(articles_fts, rank) VALUES('automerge', 4)`)
+	path := filepath.Join(dir, engine.FileName)
+	sumBefore, mtimeBefore := fileDigest(t, path)
+	time.Sleep(10 * time.Millisecond) // a write in the same clock tick could keep the mtime
+
+	if out := artRun(t, &ArtCmd{Limit: 50, Query: "alpha"}); len(out.Articles) != 2 {
+		t.Fatalf("drr art = %d articles, want 2", len(out.Articles))
+	}
+	if rep, err := storeCheck(ctx, false); err != nil || !rep.OK() {
+		t.Fatalf("store check = %v, %v", rep, err)
+	}
+	if _, out, err := mcpListArticles(ctx, nil, listArticlesIn{}); err != nil || out.Total != 2 {
+		t.Fatalf("drr_list_articles = %+v, %v", out, err)
+	}
+	if _, _, err := mcpOverview(ctx, nil, struct{}{}); err != nil {
+		t.Fatalf("drr_overview: %v", err)
+	}
+	if fi, err := os.Stat(path + "-wal"); err == nil && fi.Size() != 0 {
+		t.Errorf("the WAL holds %d bytes while read-only commands have the store open, want none", fi.Size())
+	} else if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		t.Fatal(err)
+	}
+	closeStore()
+
+	if sumAfter, mtimeAfter := fileDigest(t, path); sumAfter != sumBefore || !mtimeAfter.Equal(mtimeBefore) {
+		t.Errorf("drr.db changed under read-only commands (sha256 %x → %x, mtime %v → %v)", sumBefore, sumAfter, mtimeBefore, mtimeAfter)
+	}
+	other, conn := lockConn(t)
+	defer other.Close()
+	defer conn.Close()
+	var v int
+	if err := conn.QueryRowContext(ctx, `SELECT v FROM articles_fts_config WHERE k = 'automerge'`).Scan(&v); err != nil || v != 4 {
+		t.Errorf("automerge after read-only commands = %d, %v; want the hand-set 4", v, err)
+	}
+}
+
+// fileDigest is a file's sha256 and mtime.
+func fileDigest(t *testing.T, path string) ([32]byte, time.Time) {
+	t.Helper()
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fi, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return sha256.Sum256(b), fi.ModTime()
 }

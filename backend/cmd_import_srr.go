@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"os/signal"
 	"syscall"
 
+	"drr/engine"
 	"drr/importer"
 )
 
@@ -50,7 +52,30 @@ func (o *ImportSrrCmd) Run() error {
 		Workers: globals.Workers,
 		Out:     stdout,
 	})
-	return importErr(err)
+	if err != nil {
+		return importErr(err)
+	}
+	mergeImported(ctx, globals.Store)
+	return nil
+}
+
+// mergeImported runs the FTS5 merge rounds (mergeFTSRounds, D78) on the store
+// an import has just published in dir: its batches flushed segment after
+// segment with automerge off, which the first cycle end would otherwise be
+// the first to merge. It opens the store on its own and closes it again,
+// never through openStore (IMP-l: the import leaves the process's store memo
+// empty). The import stands whatever happens here: a store that does not
+// open is a warning, and ^C stops the rounds after the one in flight.
+func mergeImported(ctx context.Context, dir string) {
+	s, err := engine.Open(ctx, dir, engine.Options{})
+	if err != nil {
+		slog.Warn("fts merge after the import skipped; the first cycle end merges", "error", err)
+		return
+	}
+	mergeFTSRounds(ctx, s)
+	if err := s.Close(); err != nil {
+		slog.Warn("close the imported store", "error", err)
+	}
 }
 
 // importContext is the import's context, cancelled by SIGINT or SIGTERM

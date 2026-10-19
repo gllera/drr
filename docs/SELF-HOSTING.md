@@ -331,6 +331,14 @@ terminal first, as for schema 2, is the recommended way. A
 `drr store vacuum` afterwards (below) is optional: on the development box it returned those pages to
 the filesystem in 2.0–2.3 s (457,322,496 to 416,960,512 bytes, 436 to 398 MiB).
 
+D78 changes no schema version, but its first write stores `automerge=0` and `crisismerge=32` in the
+search index's own FTS5 configuration inside `drr.db`, and from then on drr merges the index itself
+after each fetch cycle, a feed deletion, a repair and an import. A binary older than D78 running on
+that file keeps those values and never runs those merges, so deleted titles and small segments pile
+up in the index and searches slow down over the following weeks. To roll back, restore a backup of
+`drr.db` taken before the upgrade, or keep the D78 binary: the server has no `sqlite3` to put
+FTS5's defaults back by hand.
+
 Deleting a large feed frees pages inside `drr.db` that later fetches reuse; the file itself shrinks
 only when `drr store vacuum` rebuilds it, which drr never runs on its own (D78). To give the space
 back after a big deletion:

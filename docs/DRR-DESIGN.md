@@ -10,7 +10,10 @@ Amended again the same day for D75: a fetch cycle commits each feed in its own s
 transaction as soon as that feed is ready, and a cycle-end session stamps `fetched_at`, evicts,
 expires and sweeps (§2.3, §2.4, §3.3–§3.5, §8); the single write phase this replaces is kept as
 history. Amended for D77: schema version 4 keeps each body in its own `bodies` row, written and
-deleted in the transaction of its article row (§2.3, §2.4, §3.2–§3.5, §8).
+deleted in the transaction of its article row (§2.3, §2.4, §3.2–§3.5, §8). Amended for D78: FTS5
+merges its segments in budgeted rounds of their own after the cycle end, `drr store backup` and
+`drr store vacuum` are new, and stranded asset temp files are swept store-wide (§2.3, §2.4,
+§3.3, §3.5, §3.6, §11).
 **Repo:** `~/ws/drr` (new). This file lives in srr's git-ignored `docs/superpowers/specs/` until the
 drr repo exists, then becomes drr's first commit.
 
@@ -132,7 +135,8 @@ Embedding (the Go module root is `backend/`, and `go:embed` cannot reach outside
     feed, holding that feed's batch only (D75), and its expiry deletes at most 5,000 rows in total,
     in the cycle-end session, feeds taken in id order (a feed the cap did not reach waits for the
     next cycle; until D75 the budget was per write phase). A feed deletion runs in sessions of at
-    most 5,000 rows each, the feed row going with the last (§3.5, D77).
+    most 5,000 rows each, the feed row going with the last (§3.5, D77). FTS5 merges its segments in
+    rounds of their own, each one short transaction of about 256 leaf pages (§3.3 step 6, D78).
     `store check --repair`, `drr store vacuum` (D78) and a `POST /api/read/lane` over a large
     backlog are the long write transactions. The first two are operator actions; marks made
     meanwhile 409 and are retried by the outbox (§5.4).
@@ -343,6 +347,24 @@ changes), runs expiry (§3.5) and `COMMIT`s, and is followed by:
    end no upload of the cycle is in flight. (An admin's feed deletion during a cycle sweeps as it always has: after
    a session that zeroed an asset reference (D47), not after every commit; since D77 a deletion is
    one commit per session.)
+6. **FTS5 merge rounds** (D78), after a committed cycle end only. FTS5's `automerge` is off
+   (`automerge=0`, and `crisismerge=32`, stored in `articles_fts_config` by the first write of a
+   process that finds other values; a read-only command never writes them), so a feed transaction
+   or the cycle-end session merges index segments inside its `COMMIT` only at the `crisismerge`
+   bound (below): each transaction that indexes a title flushes one small segment, and deletions
+   leave tombstones. Instead up to 32 rounds of
+   `INSERT INTO articles_fts(articles_fts, rank) VALUES('merge', 256)`, each its own
+   `BEGIN IMMEDIATE` writing about 256 leaf pages, merge them until a round does no work (FTS5's
+   own signal: `total_changes()` moves by less than two). What the cap leaves, the next cycle end
+   continues; a failed round is logged and retried there. The same rounds follow the session that
+   finishes a feed deletion (§3.5), a committed `store check --repair` (its rebuild tombstones
+   every old segment) and `drr import srr`. A round in flight always commits, but a caller that
+   stops (a shutdown past its grace period, a client that left, ^C) stops the rounds after it.
+   `crisismerge` is the bound when no round runs: a level that reaches 32 segments is merged
+   inside the `COMMIT` that filled it. Never `optimize`, which rewrites the whole index in one
+   transaction. (Until D78, FTS5's default automerge ran inside every such `COMMIT`; deletions
+   count toward its work quanta, so a 5,000-row deletion or expiry paid 140–320 ms of merging in
+   its `COMMIT`.)
 
 A feed whose members fail to compress, or whose transaction fails (a lock wait past the deadline,
 an I/O error, a failed `COMMIT`), writes nothing of itself — no rows, seen entries or fetch state;
@@ -552,6 +574,8 @@ deletes the feed's `seen` rows and its row. `gen` moves per session, so the read
 shrink, lowest ids first, then vanish. An article a fetch appends between two sessions is taken by
 a later one, never orphaned; a deletion interrupted between sessions (a crash, a cancelled request,
 a 409) leaves the feed with fewer articles and exact counters, and the next deletion finishes it.
+The session that finishes a deletion is followed by the FTS5 merge rounds of §3.3 step 6 (D78):
+a deletion's tombstones are the index's largest merge source, and its sessions merge nothing.
 
 Assets: a file is unlinked only by the asset sweep (§3.3 step 5), after the durable commit that left
 `n = 0`; a fetch cycle sweeps once, after its cycle-end session. Releasing a key with no row is a

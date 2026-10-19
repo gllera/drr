@@ -54,6 +54,13 @@ func (o *StoreCheckCmd) Run() error {
 // error. It never creates a store (requireExistingStore), so a mistyped -o
 // or DRR_STORE fails as store I/O instead of checking the empty store an open
 // would create.
+//
+// A committed repair is followed by the FTS5 merge rounds (mergeFTSRounds,
+// D78), after its COMMIT and outside its transaction: its rebuild of
+// articles_fts leaves every old segment fully tombstoned and the new titles
+// in fresh segments, which the next cycle end would otherwise be the first
+// to merge. Only a committed repair has a Repaired list (Store.Repair), and
+// every one rebuilds the index.
 func storeCheck(ctx context.Context, repair bool) (*engine.Report, error) {
 	if err := requireExistingStore("store check"); err != nil {
 		return nil, err
@@ -62,10 +69,14 @@ func storeCheck(ctx context.Context, repair bool) (*engine.Report, error) {
 	if err != nil {
 		return nil, err
 	}
-	if repair {
-		return s.Repair(ctx)
+	if !repair {
+		return s.Check(ctx)
 	}
-	return s.Check(ctx)
+	rep, err := s.Repair(ctx)
+	if rep != nil && len(rep.Repaired) > 0 {
+		mergeFTSRounds(ctx, s)
+	}
+	return rep, err
 }
 
 // checkFailure is the verdict on a report: nil when it holds no errors

@@ -68,8 +68,21 @@ func Production(d Dist) Spec { return Spec{Articles: 1_000_000, Feeds: 600, Dist
 // part of the cache key. 3: rule markers keep their lower case at a title's
 // start, the dense rate is 30.5 %, the whole-word alpha is √13−3. 4: every
 // body is Zipf prose sized so its member follows production's length(body)
-// (bodyQuantiles), not a tiny `<p>x</p>` (D76).
-const GeneratorVersion = 4
+// (bodyQuantiles), not a tiny `<p>x</p>` (D76). 5: FTS5's automerge is off
+// and the build ends with the cycle end's merge rounds (D78).
+const GeneratorVersion = 5
+
+// MergePages is the leaf pages one of the build's FTS5 merge rounds writes:
+// the cycle end's own (the main package's ftsMergePages, pinned equal by
+// TestPerfStoreMergesInTheCycleEndsRounds), so the build ends with the index
+// a cycle end leaves. Changing it changes the stores: bump GeneratorVersion.
+const MergePages = 256
+
+// mergeRoundsCap bounds the build's merge loop. A 1M-title index is about
+// ten times production's 2,400 pages; 10,000 rounds of MergePages would
+// write about a hundred times that, so the cap only ever stops a merge that
+// does not converge, and it leaves every converging build's output as it was.
+const mergeRoundsCap = 10_000
 
 // Times: fetched_at = base + 31·id, about a year of archive.
 const (
@@ -262,7 +275,8 @@ func buildCaughtUp(ctx context.Context, dir string, spec Spec) error {
 		}
 	}
 	// 3. the fetch tail through Append, 100 articles a commit: each commit
-	// adds an FTS5 segment and automerge runs as in production.
+	// adds an FTS5 segment, as in production, where automerge is off (D78)
+	// and the cycle end merges; step 5 ends with those merge rounds.
 	for lo := int64(l.bulk); lo < int64(l.bulk+l.tail); lo += 100 {
 		hi := min(lo+100, int64(l.bulk+l.tail))
 		stamp := fetchedAt(lo)
@@ -333,6 +347,19 @@ func buildCaughtUp(ctx context.Context, dir string, spec Spec) error {
 		}
 		if n == 0 {
 			break
+		}
+	}
+	// The cycle end's FTS5 merge rounds (D78), run until one finds no work:
+	// the index production searches after a cycle end. A cycle end stops at
+	// 32 rounds and leaves the rest to the next one; the build has no next
+	// one, so it runs to the end, and mergeRoundsCap only turns an index
+	// that never converges into a failed build.
+	for rounds, more := 0, true; more; rounds++ {
+		if rounds == mergeRoundsCap {
+			return fmt.Errorf("fts merge: still merging after %d rounds", rounds)
+		}
+		if more, err = st.MergeFTS(ctx, MergePages); err != nil {
+			return fmt.Errorf("fts merge: %w", err)
 		}
 	}
 	// 6. exp back to 0, and fetched_at at the last stamp.

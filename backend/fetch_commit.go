@@ -190,13 +190,18 @@ func (o *FetchCmd) prepareFeed(items []*Item, stamp int64, pools *fetchPools) er
 // applies to no feed here, since this session stamps none), runs one budgeted
 // expiry pass and requests the one post-COMMIT asset sweep (D47): expiry is
 // what can zero a reference, and no feed of the cycle still has an upload in
-// flight. Then, outside the write scope, the ingest-cache sweep (after a
-// committed cycle end only), the store-wide sweep of stale atomic-write
-// leftovers in assets/ (D78), the asset-health summary and the cycle's summary
-// line, which is logged whether or not the session committed; its error is
-// returned after them.
+// flight. Then, outside the write scope and after a committed cycle end
+// only, the FTS5 merge rounds (mergeFTSRounds, D78: they merge the segments
+// the cycle's feed sessions flushed and the tombstones its expiry left, in
+// short write transactions of their own, so neither the feed sessions nor
+// this one pays FTS5's merging inside its COMMIT) and the ingest-cache sweep;
+// then the store-wide sweep of stale atomic-write leftovers in assets/ (D78),
+// the asset-health summary and the cycle's summary line, which is logged
+// whether or not the session committed; its error is returned after them.
 func (o *FetchCmd) closeCycle(ctx context.Context, res *fetchResults) error {
+	var s *engine.Store
 	err := withDBCtx(context.WithoutCancel(ctx), true, func(ctx context.Context, db *DB) error {
+		s = db.store
 		tx := db.Tx()
 		r, err := tx.Append(ctx, max(time.Now().UTC().Unix(), res.stampFloor.Load()), nil, nil)
 		if err != nil {
@@ -213,6 +218,15 @@ func (o *FetchCmd) closeCycle(ctx context.Context, res *fetchResults) error {
 	})
 	if res.progress != nil {
 		res.progress.finish()
+	}
+	// The rounds take the cycle's own context, not a detached one: the
+	// --interval loop cancels a cycle only once shutdown's grace period has
+	// run out (fetchLoop), `drr fetch` at its signal, and an on-demand cycle
+	// when its caller leaves. Each of those stops the rounds after the one in
+	// flight, and the next cycle end continues the work; the session above
+	// still commits whatever the context (D50).
+	if err == nil {
+		mergeFTSRounds(ctx, s)
 	}
 
 	// The ingest cache is self-maintaining: a download is consumed (uploaded

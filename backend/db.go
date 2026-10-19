@@ -173,6 +173,57 @@ func sweepAfter(ctx context.Context, s *engine.Store) {
 	}
 }
 
+// The cycle end's FTS5 merge rounds (D78): FTS5's automerge is off
+// (engine.ensureFTSConfig), so the segments each feed session flushes and
+// the tombstones each deletion leaves are merged here, after the write that
+// made them, in rounds of their own: each round is one write transaction
+// that writes about ftsMergePages leaf pages of index (engine.MergeFTS), and
+// at most ftsMergeMaxRounds of them run per call. What a call leaves undone
+// the next one continues. Measured on the production snapshot (D78's probe):
+// a 256-page round held the write lock about 20 ms at the median and at most
+// about 60 ms (128 pages: up to 34 ms over the cycles and once 76 ms in a
+// noisy run, for twice the rounds; 512: up to 95 ms), and the most rounds
+// one call needed was 12, the first merge after 200 cycles without one; 32
+// rounds of 256 pages cover the whole index (about 2,400 pages) three times
+// over. perfdb's build merges in rounds of ftsMergePages too
+// (perfdb.MergePages, pinned equal by TestPerfStoreMergesInTheCycleEndsRounds):
+// changing it changes the perf stores and needs a perfdb.GeneratorVersion
+// bump.
+const (
+	ftsMergePages     = 256
+	ftsMergeMaxRounds = 32
+)
+
+// ftsMergeRound is one merge round: engine.Store.MergeFTS, a var so tests
+// observe where the rounds run (after which COMMIT, outside which session).
+var ftsMergeRound = (*engine.Store).MergeFTS
+
+// mergeFTSRounds runs FTS5 merge rounds on s until one reports no more work,
+// ftsMergeMaxRounds have run, or ctx is done, each round its own short write
+// transaction. A round in flight always finishes — it runs under a context
+// the caller cannot cancel, D50's rule for a write that started — but ctx is
+// checked before each round, so a caller that stops (a shutdown past its
+// grace period, a client that left, ^C) waits for one round at most; the
+// work left is the next call's, as the index is sound after every round. It
+// is maintenance: an error is a warning, never returned, and the next cycle
+// end (or deletion) retries. It reports how many rounds ran and whether work
+// may remain.
+func mergeFTSRounds(ctx context.Context, s *engine.Store) (rounds int, more bool) {
+	round := context.WithoutCancel(ctx)
+	more = true
+	for more && rounds < ftsMergeMaxRounds && ctx.Err() == nil {
+		var err error
+		more, err = ftsMergeRound(s, round, ftsMergePages)
+		rounds++
+		if err != nil {
+			slog.Warn("fts merge failed; the next cycle end retries it", "rounds", rounds, "error", err)
+			return rounds, true
+		}
+	}
+	slog.Debug("fts merge", "rounds", rounds, "more", more)
+	return rounds, more
+}
+
 // feedBatchBudget is the article rows one of removeFeed's sessions deletes
 // (D77): engine.ExpireBudget, one slice of the write lock. A var so tests
 // reach several sessions with a handful of articles.
@@ -200,12 +251,16 @@ var betweenFeedBatches func()
 // committed (the confirmation, D8), with the error that stopped it, if any:
 // interrupted between sessions (a cancelled ctx, ErrBusy), the feed is left
 // with fewer articles and exact counters, and the next removeFeed finishes
-// it.
+// it. The session that finishes the deletion is followed by the FTS5 merge
+// rounds (mergeFTSRounds, D78): a deletion's tombstones are the index's
+// biggest merge source, and its sessions merge nothing themselves.
 func removeFeed(ctx context.Context, id int, guard func(*Feed) error) (engine.FeedDeleted, error) {
 	var sum engine.FeedDeleted
 	for first := true; ; first = false {
 		var b engine.FeedBatch
+		var s *engine.Store
 		err := withDBCtx(ctx, true, func(ctx context.Context, db *DB) error {
+			s = db.store
 			if first {
 				f, err := db.FeedByID(ctx, id)
 				if err != nil {
@@ -230,6 +285,7 @@ func removeFeed(ctx context.Context, id int, guard func(*Feed) error) (engine.Fe
 		sum.Articles += b.Articles
 		sum.Saved += b.Saved
 		if b.Done {
+			mergeFTSRounds(ctx, s)
 			return sum, nil
 		}
 		if betweenFeedBatches != nil {

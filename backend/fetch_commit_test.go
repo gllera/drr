@@ -1006,3 +1006,54 @@ func TestCommitFeedOfAFeedWithSavedArticles(t *testing.T) {
 		t.Fatalf("feed = etag %q last_ok %d total %d saved %d; want e9, %d, 3, 2", g.ETag, g.LastOK, g.Total, g.Saved, now)
 	}
 }
+
+// D78: the cycle end's FTS5 merge rounds run after its session committed —
+// the session's fetched_at is visible to a fresh read and no write session
+// is open when a round starts — and merge what the cycle's feed sessions
+// flushed; a cycle end whose session fails to commit runs none.
+func TestCloseCycleMergesAfterTheSession(t *testing.T) {
+	db, _ := setupTestDB(t)
+	f := &Feed{Title: "F", URL: "http://x/f"}
+	seedFeed(t, db, f)
+	for i := range 5 { // five sessions, five level-0 segments: automerge is off
+		putArticles(t, &Item{Feed: f, Title: fmt.Sprint("title ", i), Content: "c"})
+	}
+	rowsBefore := ftsDataRows(t)
+	floor := time.Now().UTC().Unix() + 86400 // the cycle end's stamp, exactly
+	var rounds []bool
+	tapFTSMerge(t, func() {
+		if got := reopenDB(t).FetchedAt(); got != floor {
+			t.Errorf("a merge round started with fetched_at %d visible, want the cycle end's %d: its session had not committed", got, floor)
+		}
+		if storeLockHeld(t) {
+			t.Errorf("a merge round started inside a write session")
+		}
+	}, &rounds)
+	o := &FetchCmd{}
+	if err := o.closeCycle(ctx, newCycle(floor)); err != nil {
+		t.Fatalf("closeCycle: %v", err)
+	}
+	if len(rounds) == 0 || rounds[len(rounds)-1] {
+		t.Fatalf("merge rounds = %v, want at least one, the last reporting no more work", rounds)
+	}
+	if rowsAfter := ftsDataRows(t); rowsAfter >= rowsBefore {
+		t.Errorf("index rows %d → %d, want fewer: the cycle end merged nothing", rowsBefore, rowsAfter)
+	}
+	assertStoreClean(t)
+
+	// The cycle end's session fails at COMMIT (a deferred foreign key a
+	// trigger on its settings update plants): no round runs.
+	for i := range 5 {
+		putArticles(t, &Item{Feed: f, Title: fmt.Sprint("later ", i), Content: "c"})
+	}
+	storeSQL(t, `CREATE TABLE commit_trap(feed INTEGER REFERENCES feeds(id) DEFERRABLE INITIALLY DEFERRED)`)
+	storeSQL(t, `CREATE TRIGGER commit_trap AFTER UPDATE ON settings BEGIN INSERT INTO commit_trap VALUES (-1); END`)
+	closeStore()
+	rounds = nil
+	if err := o.closeCycle(ctx, newCycle(floor+1)); err == nil || !strings.Contains(err.Error(), "FOREIGN KEY constraint failed") {
+		t.Fatalf("closeCycle over the trap = %v, want the failed COMMIT", err)
+	}
+	if len(rounds) != 0 {
+		t.Errorf("merge rounds after a failed cycle end = %v, want none", rounds)
+	}
+}
