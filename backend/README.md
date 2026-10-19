@@ -512,11 +512,13 @@ it decodes back and compares (0: all). Spec §6 is the full contract.
 - `drr store check` reads `drr.db`'s integrity, every article body's gzip framing against its
   recorded uncompressed length, the title index, every counter, every asset reference count against
   the articles that reference the key, `ab` and the watch hits, in one read transaction of SQL only
-  (no body is inflated), and exits 4 on an inconsistency. `--repair` rewrites, in one write
-  transaction, every counter, the watch hits' read flags, every existing asset reference count and
-  the title index, and deletes orphan watch hits and orphan article asset rows; then it sweeps
-  unreferenced assets and checks again. It refuses, writing nothing, when the integrity check fails
-  or a body is damaged.
+  (no body is inflated), and exits 4 on an inconsistency; it also lists `assets/` for the
+  atomic-write leftovers a killed process stranded (`<key>.tmp.<pid>.<n>`), each a warning.
+  `--repair` rewrites, in one write transaction, every counter, the watch hits' read flags, every
+  existing asset reference count and the title index, and deletes orphan watch hits and orphan
+  article asset rows; then it sweeps unreferenced assets and the leftovers older than 24 h, checks
+  again. It refuses, writing nothing, when the integrity check
+  fails or a body is damaged.
 - `drr asset heal <key> <file>` overwrites one `assets/` object in place (the one write that reuses
   an asset key) and books its new size; `--create` allows a key that does not exist,
   `-n/--dry-run` reports the old and new size and the type `/assets/` serves it as. Readers that

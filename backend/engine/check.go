@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"time"
 )
 
 // Report is `drr store check`'s result.
@@ -17,7 +18,7 @@ type Report struct {
 }
 
 // OK reports whether the check found no errors (warnings are
-// unreferenced-key notes, never failures).
+// unreferenced-key and stray atomic-write leftover notes, never failures).
 func (r *Report) OK() bool { return len(r.Errors) == 0 }
 
 func (r *Report) errorf(format string, args ...any) {
@@ -364,11 +365,23 @@ func (t *Tx) check(ctx context.Context, r *Report) error {
 }
 
 // Check runs `drr store check` (spec §2.4; D74): check's list in one read
-// transaction. It writes nothing and reads no file.
+// transaction. It writes nothing and reads no file but lists the assets/
+// directories, for the stranded atomic-write leftovers (warnings, D78).
 func (s *Store) Check(ctx context.Context) (*Report, error) {
 	r := &Report{}
 	if err := s.Read(ctx, func(tx *Tx) error { return tx.check(ctx, r) }); err != nil {
 		return nil, err
+	}
+	// The store-wide staging leftovers of any age: the listing only. Repair
+	// removes the stale ones; a young one may be a live writer's.
+	ls, err := s.tempLeftovers()
+	if err != nil {
+		r.warnf("atomic-write leftovers not listed: %v", err)
+	}
+	now := time.Now()
+	for _, l := range ls {
+		r.warnf("stray atomic-write leftover %s (%s, removed by --repair once older than %dh)",
+			l.rel, now.Sub(l.mod).Round(time.Minute), int(tempSweepMaxAge/time.Hour))
 	}
 	return r, nil
 }
@@ -425,6 +438,10 @@ func (s *Store) Repair(ctx context.Context) (*Report, error) {
 	}
 	post := context.WithoutCancel(ctx)
 	_, sweepErr := s.SweepAssets(post)
+	removed, _, leftErr := s.SweepTempLeftovers(time.Now())
+	for _, f := range removed {
+		repaired = append(repaired, "removed stale atomic-write leftover "+f)
+	}
 	r, err := s.Check(post)
 	if err != nil {
 		r = &Report{}
@@ -432,6 +449,9 @@ func (s *Store) Repair(ctx context.Context) (*Report, error) {
 	}
 	if sweepErr != nil {
 		r.warnf("asset sweep after the repair: %v", sweepErr)
+	}
+	if leftErr != nil {
+		r.warnf("atomic-write leftover sweep after the repair: %v", leftErr)
 	}
 	r.Repaired = repaired
 	return r, err

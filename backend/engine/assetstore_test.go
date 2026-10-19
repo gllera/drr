@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"testing/iotest"
@@ -343,5 +344,75 @@ func TestStatOptionalPassesOtherErrorsThrough(t *testing.T) {
 	size, exists, err := b.AssetStatOptional(ctx, keyA)
 	if err == nil || errors.Is(err, fs.ErrNotExist) || exists || size != 0 {
 		t.Errorf("StatOptional under a regular file = (%d, %v, %v), want (0, false, a non-absence error)", size, exists, err)
+	}
+}
+
+// leftoverAt plants a staging file named name in assets/<shard>/, aged.
+func leftoverAt(t *testing.T, dir, shard, name string, age time.Duration) string {
+	t.Helper()
+	p := filepath.Join(dir, "assets", shard, name)
+	if err := os.MkdirAll(filepath.Dir(p), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte("x"), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	at := time.Now().Add(-age)
+	if err := os.Chtimes(p, at, at); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+// The sweep is store-wide: a leftover in a shard that receives no upload goes
+// too, a young one (a live writer in another process) stays and is listed.
+func TestSweepTempLeftoversRemovesStaleAcrossShards(t *testing.T) {
+	s := openT(t, Options{})
+	a := leftoverAt(t, s.Dir(), "df", "df1fc9a9e3edc324.mp4.tmp.780692.247", 30*time.Hour)
+	b := leftoverAt(t, s.Dir(), "93", "93f7057b795e9c70.mp4.tmp.780692.248", 48*time.Hour)
+	y := leftoverAt(t, s.Dir(), "aa", "aa00000000000000.mp4.tmp.1.2", time.Hour)
+	removed, young, err := s.SweepTempLeftovers(time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	slices.Sort(removed)
+	if want := []string{"assets/93/93f7057b795e9c70.mp4.tmp.780692.248", "assets/df/df1fc9a9e3edc324.mp4.tmp.780692.247"}; !slices.Equal(removed, want) {
+		t.Errorf("removed = %q, want %q", removed, want)
+	}
+	if want := []string{"assets/aa/aa00000000000000.mp4.tmp.1.2"}; !slices.Equal(young, want) {
+		t.Errorf("young = %q, want %q", young, want)
+	}
+	for _, p := range []string{a, b} {
+		if _, err := os.Stat(p); !os.IsNotExist(err) {
+			t.Errorf("%s still present", p)
+		}
+	}
+	if _, err := os.Stat(y); err != nil {
+		t.Errorf("young leftover removed: %v", err)
+	}
+}
+
+func TestSweepTempLeftoversIgnoresLookalikes(t *testing.T) {
+	s := openT(t, Options{})
+	var keep []string
+	for _, n := range []string{"foo.tmp.bak", "x.tmp.12.y", "bb00000000000000.mp4"} {
+		keep = append(keep, leftoverAt(t, s.Dir(), "bb", n, 72*time.Hour))
+	}
+	removed, young, err := s.SweepTempLeftovers(time.Now())
+	if err != nil || len(removed) != 0 || len(young) != 0 {
+		t.Fatalf("Sweep = %q, %q, %v, want nothing", removed, young, err)
+	}
+	for _, p := range keep {
+		if _, err := os.Stat(p); err != nil {
+			t.Errorf("%s was touched: %v", p, err)
+		}
+	}
+}
+
+func TestSweepTempLeftoversWithoutAssetsDir(t *testing.T) {
+	s := openT(t, Options{})
+	removed, young, err := s.SweepTempLeftovers(time.Now())
+	if err != nil || removed != nil || young != nil {
+		t.Fatalf("Sweep = %q, %q, %v, want a quiet no-op", removed, young, err)
 	}
 }

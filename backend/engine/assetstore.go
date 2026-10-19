@@ -66,6 +66,13 @@ const tempSweepMaxAge = 24 * time.Hour
 // temps in one directory need no second writer at all. Do not reintroduce a
 // separately obtained now.
 //
+// SweepTempLeftovers is the one caller with no staging file of its own to read
+// the clock off: it passes the host's clock. That is acceptable there because
+// the 24 h tempSweepMaxAge margin dwarfs any plausible skew between the host
+// and a network filesystem's clock, and a skew that does misjudge a file
+// misjudges it by minutes against a leftover that is days old, or a live write
+// that is seconds old.
+//
 // The IsZero arm is belt and braces: unknown age never means "delete".
 func staleTemp(mod, now time.Time) bool {
 	return !mod.IsZero() && now.Sub(mod) >= tempSweepMaxAge
@@ -298,4 +305,79 @@ func sweepTempLeftovers(dir, ownTemp string) {
 			slog.Info("removed stale atomic-write leftover", "file", file)
 		}
 	}
+}
+
+// tempLeftover is one uniqueTempName staging file found by a store-wide walk:
+// rel is its key-style path under the data dir (assets/<shard>/<name>).
+type tempLeftover struct {
+	rel, path string
+	mod       time.Time
+}
+
+// tempLeftovers lists every uniqueTempName staging file under assets/, in
+// every shard, of any age. A missing assets/ is empty, and an unreadable
+// shard or entry is skipped: the walk is best-effort janitor work, like
+// sweepTempLeftovers. Only regular files whose names isTempLeftover accepts
+// are listed, so a name that merely contains ".tmp." is never one.
+func (s *Store) tempLeftovers() ([]tempLeftover, error) {
+	root := filepath.Join(s.dir, "assets")
+	shards, err := os.ReadDir(root)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("listing %s: %w", root, err)
+	}
+	var out []tempLeftover
+	for _, sh := range shards {
+		if !sh.IsDir() {
+			continue
+		}
+		entries, err := os.ReadDir(filepath.Join(root, sh.Name()))
+		if err != nil {
+			continue
+		}
+		for _, e := range entries {
+			if !e.Type().IsRegular() || !isTempLeftover(e.Name()) {
+				continue
+			}
+			fi, err := e.Info()
+			if err != nil {
+				continue
+			}
+			out = append(out, tempLeftover{
+				rel:  "assets/" + sh.Name() + "/" + e.Name(),
+				path: filepath.Join(root, sh.Name(), e.Name()),
+				mod:  fi.ModTime(),
+			})
+		}
+	}
+	return out, nil
+}
+
+// SweepTempLeftovers removes the uniqueTempName staging leftovers older than
+// tempSweepMaxAge from EVERY shard of assets/ (AssetPut's own sweep only
+// visits the shard it writes into, so a leftover in a shard that receives no
+// upload would stay forever) and returns the removed and the still-young
+// paths (relative, assets/<shard>/<name>). A young one may be a live writer's
+// in-flight file in another process and is never touched. now is the caller's
+// reference clock, as in staleTemp. Best-effort: a per-file or per-shard error
+// is skipped; only an assets/ that cannot be listed (other than missing) is
+// returned.
+func (s *Store) SweepTempLeftovers(now time.Time) (removed, young []string, err error) {
+	ls, err := s.tempLeftovers()
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, l := range ls {
+		if !staleTemp(l.mod, now) {
+			young = append(young, l.rel)
+			continue
+		}
+		if err := os.Remove(l.path); err == nil {
+			slog.Info("removed stale atomic-write leftover", "file", l.path)
+			removed = append(removed, l.rel)
+		}
+	}
+	return removed, young, nil
 }

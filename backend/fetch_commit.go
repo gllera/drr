@@ -191,7 +191,8 @@ func (o *FetchCmd) prepareFeed(items []*Item, stamp int64, pools *fetchPools) er
 // expiry pass and requests the one post-COMMIT asset sweep (D47): expiry is
 // what can zero a reference, and no feed of the cycle still has an upload in
 // flight. Then, outside the write scope, the ingest-cache sweep (after a
-// committed cycle end only), the asset-health summary and the cycle's summary
+// committed cycle end only), the store-wide sweep of stale atomic-write
+// leftovers in assets/ (D78), the asset-health summary and the cycle's summary
 // line, which is logged whether or not the session committed; its error is
 // returned after them.
 func (o *FetchCmd) closeCycle(ctx context.Context, res *fetchResults) error {
@@ -226,6 +227,10 @@ func (o *FetchCmd) closeCycle(ctx context.Context, res *fetchResults) error {
 			slog.Info("asset cache swept", "removed", n)
 		}
 	}
+
+	// Atomic-write leftovers a hard-killed process stranded in any shard of
+	// assets/ (D78); AssetPut only sweeps the shard it writes into.
+	sweepStoreLeftovers(ctx)
 
 	// Aggregate asset-pipeline health: each peek/process failure and each
 	// declined corrupt asset already warned per asset, but a systemic cause

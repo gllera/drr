@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"modernc.org/sqlite"
 )
@@ -750,4 +751,54 @@ func TestPlanCheckBodies(t *testing.T) {
 		{"repair's orphan body delete", repairOrphanBodiesSQL, nil, wantPlan(`SCAN b`,
 			`CORRELATED SCALAR SUBQUERY \d+`, `SEARCH a USING INTEGER PRIMARY KEY \(rowid=\?\)`)},
 	})
+}
+
+// store check lists every staging leftover of any age and removes none.
+func TestCheckWarnsAboutLeftovers(t *testing.T) {
+	s := openT(t, Options{})
+	old := leftoverAt(t, s.Dir(), "df", "df1fc9a9e3edc324.mp4.tmp.780692.247", 30*time.Hour)
+	young := leftoverAt(t, s.Dir(), "aa", "aa00000000000000.mp4.tmp.1.2", time.Hour)
+	r, err := s.Check(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !r.OK() || len(r.Warnings) != 2 {
+		t.Fatalf("report = %+v, want ok with two warnings", r)
+	}
+	w := strings.Join(r.Warnings, "\n")
+	for _, want := range []string{
+		"stray atomic-write leftover assets/df/df1fc9a9e3edc324.mp4.tmp.780692.247 (30h",
+		"stray atomic-write leftover assets/aa/aa00000000000000.mp4.tmp.1.2 (1h",
+	} {
+		if !strings.Contains(w, want) || !strings.Contains(w, "removed by --repair once older than 24h)") {
+			t.Errorf("warnings = %q, want %q", w, want)
+		}
+	}
+	for _, p := range []string{old, young} {
+		if _, err := os.Stat(p); err != nil {
+			t.Errorf("Check removed %s", p)
+		}
+	}
+}
+
+func TestRepairSweepsStaleLeftovers(t *testing.T) {
+	s := openT(t, Options{})
+	old := leftoverAt(t, s.Dir(), "df", "df1fc9a9e3edc324.mp4.tmp.780692.247", 30*time.Hour)
+	young := leftoverAt(t, s.Dir(), "aa", "aa00000000000000.mp4.tmp.1.2", time.Hour)
+	r, err := s.Repair(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(r.Repaired, "\n"); !strings.Contains(got, "removed stale atomic-write leftover assets/df/df1fc9a9e3edc324.mp4.tmp.780692.247") {
+		t.Errorf("repaired = %q, want the removal listed", r.Repaired)
+	}
+	if _, err := os.Stat(old); !os.IsNotExist(err) {
+		t.Errorf("stale leftover still present: %v", err)
+	}
+	if _, err := os.Stat(young); err != nil {
+		t.Errorf("young leftover removed: %v", err)
+	}
+	if len(r.Warnings) != 1 || !strings.Contains(r.Warnings[0], "assets/aa/aa00000000000000.mp4.tmp.1.2") {
+		t.Errorf("warnings = %q, want only the young leftover", r.Warnings)
+	}
 }

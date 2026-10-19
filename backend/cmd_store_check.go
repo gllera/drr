@@ -14,13 +14,15 @@ import (
 // StoreCheckCmd is `drr store check [--repair]` (spec §2.4; D74): drr.db's
 // integrity_check, every body's gzip framing against its isize, the FTS rowid
 // set, every feed and watch-rule counter, asset references and ab, and the
-// watch-hit read mirror, all SQL in one read transaction; no body is inflated.
+// watch-hit read mirror, all SQL in one read transaction (no body is inflated),
+// then a listing of assets/ for stranded atomic-write leftovers, which are
+// warnings only.
 // The report goes to stdout. A report with errors exits 4 (errValidation), so
 // a cron health check can tell "the store is inconsistent" from "the store is
 // busy" (3) and "the store could not be read" (5). A data dir with no drr.db
 // is the last of those: this command never creates a store (PROPOSED D72).
 type StoreCheckCmd struct {
-	Repair bool `help:"Also repair what a recount can fix, in one write transaction: every feed and watch-rule counter, every existing asset reference count, ab, the watch-hit read flags, orphan hits, orphan article asset rows, orphan body rows and the title index. Then sweep unreferenced assets and check again. Refuses, writing nothing, when drr.db fails its integrity check, an article's body is damaged or an article has no body row."`
+	Repair bool `help:"Also repair what a recount can fix, in one write transaction: every feed and watch-rule counter, every existing asset reference count, ab, the watch-hit read flags, orphan hits, orphan article asset rows, orphan body rows and the title index. Then sweep unreferenced assets and stale atomic-write leftovers (older than 24h) and check again. Refuses, writing nothing, when drr.db fails its integrity check, an article's body is damaged or an article has no body row."`
 }
 
 // Run prints the report and exits by it. It runs under signal.NotifyContext,

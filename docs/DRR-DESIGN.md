@@ -166,7 +166,8 @@ CLI and flag changes:
 
 - `frontend` and `syndicate` are gone; `store compact` is removed; `drr import srr` (§6) and
   `drr store migrate` (§3.4) are new; `gen-ts` emits API DTOs (§5.1).
-- `inspect` becomes **`drr store check`**, SQL only and all in **one read transaction** (D74):
+- `inspect` becomes **`drr store check`**, SQL only (plus a listing of `assets/` for stranded temp
+  files, §3.6) and all in **one read transaction** (D74):
   `PRAGMA integrity_check`; each article's body: an article without a `bodies` row has lost it,
   and its framing is read as `length(body)`, its first two bytes and its last four: a body under 18
   bytes or not starting `1f 8b` is not a gzip member, and a member whose little-endian ISIZE trailer
@@ -564,6 +565,11 @@ m4a, aac, ogg, oga, opus, wav, flac, pdf, html?, xml, txt, vtt), matched case-in
 else `application/octet-stream` — so neither the host's mime database nor content sniffing ever
 picks a type (the `x.es` → `text/javascript` trap). Tests serve `x.es`, `x.JS` and an extensionless
 HTML-looking file.
+
+A hard kill between a temp file's create and its rename strands a `<key>.tmp.<pid>.<n>` file that
+nothing overwrites. Every shard is swept for those older than 24 hours when `drr serve` starts and at
+every fetch cycle end; `store check` lists every one of any age as a warning, and `store check
+--repair` sweeps the stale ones too.
 
 ## 4. The API
 

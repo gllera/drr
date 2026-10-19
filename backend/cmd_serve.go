@@ -49,6 +49,7 @@ func (o *ServeCmd) Run() error {
 	if err := openStoreMigrate(ctx); err != nil {
 		return err
 	}
+	sweepStoreLeftovers(ctx)
 
 	// No ReadHeaderTimeout (G112, Slowloris). Left as-is rather than "fixed"
 	// because the value is not obvious and this server is not the usual shape:
