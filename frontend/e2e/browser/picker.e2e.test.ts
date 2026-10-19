@@ -213,7 +213,7 @@ describe("browser: filter picker & mark menu", () => {
          await page.waitForFunction(() => !document.querySelector(".srr-info-dialog.srr-open"))
 
          expect(await page.$(".srr-picker a.srr-manage-all")).toBeNull()
-         await page.click(".srr-picker .srr-picker-store")
+         await page.click(".srr-picker .srr-picker-title-manage") // the title is the store card's button
          await page.waitForSelector(".srr-info-dialog.srr-open")
          expect(await page.$eval(".srr-info-title", (e) => e.textContent)).toBe("All feeds")
          expect(await page.$(".srr-info-dialog .srr-info-actions .srr-info-fetchall")).not.toBeNull()

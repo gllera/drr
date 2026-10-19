@@ -221,7 +221,7 @@ describe("browser: a11y (axe-core)", () => {
          await page.waitForSelector(".srr-picker.srr-picker-managemode a.srr-manage-row")
          await audit(page, "picker (Manage face)")
 
-         // Focus order: the header's ⓘ → Add feed… → the search box → the
+         // Focus order: the header's "Manage feeds" title → Add feed… → the search box → the
          // "world" caption → News (feed 0) → Sport (feed 1). The inert
          // "Untagged" caption is no tab stop.
          const active = () =>
@@ -229,8 +229,8 @@ describe("browser: a11y (axe-core)", () => {
                const a = document.activeElement as HTMLElement | null
                return a ? `${a.className}|${a.dataset.value ?? "-"}` : null
             })
-         await page.evaluate(() => (document.querySelector(".srr-picker-store") as HTMLElement | null)?.focus())
-         expect(await active()).toBe("srr-picker-store|-")
+         await page.evaluate(() => (document.querySelector(".srr-picker-title-manage") as HTMLElement | null)?.focus())
+         expect(await active()).toBe("srr-picker-title-manage|-")
          await page.keyboard.press("Tab")
          expect(await active()).toBe("srr-picker-add|-")
          await page.keyboard.press("Tab")

@@ -2007,7 +2007,7 @@ body:not(.srr-view-list):not(.srr-split) .srr-toolbar {
 
 /* The Manage face (admin-integration design §4.6, D82; .srr-picker-managemode
    on the root): every feed once under plain tag captions (the store card is
-   the header's ⓘ). A feed row is the chip, the title and the host beside
+   the header's "Manage feeds" title). A feed row is the chip, the title and the host beside
    it, muted; an unhealthy feed's title wears the grade tint, as on the
    Filter face, and its sentence rides the tooltip. No glyph at the row's
    edge: the face's title says what a tap does. */
@@ -2268,8 +2268,11 @@ body:not(.srr-split) .srr-pane-toggle {
 /* The title's All control (D83): a button wearing the heading's own type — no
    chrome, the heading's size and weight — so it reads as the title, with the
    store-wide "×N" after it in the rows' badge voice, and the active tint
-   (the same accent the picked row wears) while the All lane is shown. */
-.srr-picker-all {
+   (the same accent the picked row wears) while the All lane is shown. The
+   Manage face's title wears the same dress: "Manage feeds", a tap opening
+   the store card ("All feeds"). */
+.srr-picker-all,
+.srr-picker-title-manage {
    display: inline-flex;
    align-items: baseline;
    padding: 0;
@@ -2285,7 +2288,7 @@ body:not(.srr-split) .srr-pane-toggle {
    &.srr-active {
       color: var(--accent);
    }
-   /* The Manage face hides it (the hidden property); the author display
+   /* Each face hides the other's title (the hidden property); the author display
       above would outrank the UA's [hidden], so the hidden state is restated —
       the same cascade trap .srr-picker-saved[hidden] notes. */
    &[hidden] {
@@ -2304,14 +2307,13 @@ body:not(.srr-split) .srr-pane-toggle {
 }
 /* The picker header's pills — the Filter face's ★ (the saved lane as a
    toggle, D83) and unread-only view toggle ("Show read", was the settings
-   menu's checkbox), and the Manage face's ⓘ (the store card) and "Add feed…"
-   pills. picker.ts shows each face's set through the hidden property; the
-   UA's [hidden] rule hides the two that carry no display override, and the
-   [hidden] rule below restates it for the two flex ones. A compact
+   menu's checkbox), and the Manage face's "Add feed…" pill. picker.ts shows
+   each face's set through the hidden property; the UA's [hidden] rule hides
+   the two that carry no display override, and the [hidden] rule below
+   restates it for the flex one. A compact
    wire-voice pill: muted outline when off, accent-tinted when pressed — the
    same vocabulary as a selected picker row. */
 .srr-picker-saved,
-.srr-picker-store,
 .srr-picker-add,
 .srr-picker-showread {
    flex-shrink: 0;
@@ -2343,35 +2345,24 @@ body:not(.srr-split) .srr-pane-toggle {
       color: var(--accent);
    }
 }
-/* The ⓘ is icon-only (its label lives in aria-label/title), so its pill
+/* The ★ is icon-only (its label lives in aria-label/title), so its pill
    rounds up to a circle: equal padding, glyph centered. The author
    display:flex would outrank the UA's [hidden]{display:none}, so the hidden
    state is restated (the same cascade trap .srr-player[hidden] notes). */
-.srr-picker-saved,
-.srr-picker-store {
+.srr-picker-saved {
    display: flex;
    align-items: center;
    justify-content: center;
    padding: 0.35rem;
    min-width: 2.2rem;
 }
-.srr-picker-saved[hidden],
-.srr-picker-store[hidden] {
+.srr-picker-saved[hidden] {
    display: none;
 }
 .srr-picker-saved-icon {
    display: block;
    font-size: var(--text-base);
    line-height: 1.2rem;
-}
-.srr-picker-store-icon {
-   display: block;
-   width: 1.2rem;
-   height: 1.2rem;
-   fill: none;
-   stroke: currentColor;
-   stroke-width: 1.6;
-   stroke-linecap: round;
 }
 /* The row search (RDR9) — its own full-width line inside the sticky header.
    Same magnifier + borderless input + ✕ vocabulary as the list's title-search

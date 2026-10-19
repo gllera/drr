@@ -103,9 +103,8 @@ const SKELETON =
    `<section class="srr-picker" hidden>` +
    `<header class="srr-picker-head"><h2 class="srr-picker-title">` +
    `<button class="srr-picker-all" type="button">Feeds<span class="srr-picker-all-count"></span></button>` +
-   `<span class="srr-picker-title-manage" hidden>Manage feeds</span></h2>` +
+   `<button class="srr-picker-title-manage" type="button" hidden>Manage feeds</button></h2>` +
    `<button class="srr-picker-saved" aria-pressed="false" hidden></button>` +
-   `<button class="srr-picker-store" hidden></button>` +
    `<button class="srr-picker-add" hidden>Add feed…</button>` +
    `<button class="srr-picker-showread" aria-pressed="false"></button>` +
    `<button class="srr-picker-close"></button>` +
@@ -760,12 +759,12 @@ describe("show-read toggle (picker header)", () => {
 // replaced are gone). Every value on a card is the resident state's, read when
 // the card opens.
 // The store and tag rollup cards (D82): read-only, on the reader's own
-// .srr-info-dialog overlay, opened from the Manage face — the header's ⓘ for the
-// store, a tag caption for its members. The feed card is the editor's
+// .srr-info-dialog overlay, opened from the Manage face — the header's "Manage
+// feeds" title for the store, a tag caption for its members. The feed card is the editor's
 // (manage/feed-editor.test.ts, manage/feed-health.test.ts), not a card here.
 describe("the store and tag cards (from the Manage face)", () => {
    const allBtn = () => $<HTMLButtonElement>(".srr-picker-all") // the Filter face's title = All
-   const storeBtn = () => $(".srr-picker-store")
+   const storeBtn = () => $(".srr-picker-title-manage") // the Manage face's title = the store card
    const caption = (tag: string) => $(`.srr-picker-filter a.srr-manage-caption[data-value="${tag}"]`)
 
    it("a tag spelled like a watch key opens its tag card when the store lists no such rule", async () => {
@@ -842,7 +841,7 @@ describe("the store and tag cards (from the Manage face)", () => {
       expect(infoRows().get("Feeds")).toBe("2")
    })
 
-   it("opens the store-wide card from the header's ⓘ — inventory, health census, live unread", async () => {
+   it("opens the store-wide card from the header's Manage-feeds title — inventory, health census, live unread", async () => {
       const a = feed({
          id: 1,
          title: "A",
@@ -915,7 +914,7 @@ describe("the store and tag cards (from the Manage face)", () => {
       expect($$(".srr-info-actions a")).toHaveLength(0) // admin.html is gone (design §4.4)
    })
 
-   it("the Filter face opens no card: ⓘ is hidden there, the title's All and a tag header pick", async () => {
+   it("the Filter face opens no card: the Manage title is hidden there, the title's All and a tag header pick", async () => {
       const a = feed({ id: 1, title: "A", tag: "news" })
       data.db.feeds = { 1: a }
       data.groupFeedsByTag.mockReturnValue({ tagged: new Map([["news", [a]]]), sortedTags: ["news"], untagged: [] })
@@ -932,7 +931,7 @@ describe("the store and tag cards (from the Manage face)", () => {
 })
 
 describe("info dialog modal shell", () => {
-   // The store card, from the Manage face's ⓘ.
+   // The store card, from the Manage face's title.
    const openStoreInfo = async () => {
       const f = feed({ id: 5, title: "Feed5", url: "http://example.com/rss" })
       data.db.feeds = { 5: f }
@@ -943,7 +942,7 @@ describe("info dialog modal shell", () => {
       })
       const picker = await mount()
       picker.openManage()
-      const btn = $<HTMLButtonElement>(".srr-picker-store")
+      const btn = $<HTMLButtonElement>(".srr-picker-title-manage")
       btn.focus() // so openInfoDialog captures it as the focus-restore target
       btn.click()
       return { picker, btn }
@@ -990,7 +989,7 @@ describe("info dialog modal shell", () => {
       })
       const picker = await mount()
       picker.openManage()
-      $(".srr-picker-store").click()
+      $(".srr-picker-title-manage").click()
       $('.srr-picker-filter a[data-value="news"]').dispatchEvent(click())
       expect($$(".srr-info-dialog.srr-open")).toHaveLength(1) // exactly one open
       expect($(".srr-info-title").textContent).toBe("news") // the second took over
@@ -1305,7 +1304,7 @@ describe("the Watch group (keyword-watchlist lanes)", () => {
 
 // The Manage face (admin-integration design §4.6, D82): entered only through
 // openManage(), left by closing the panel. Its own row set over the shared
-// list container — every feed once under plain captions, the store card behind the header's ⓘ —
+// list container — every feed once under plain captions, the store card behind the header's "Manage feeds" title —
 // with the header, the search box and the scroll memory swapped with it.
 describe("the Manage face", () => {
    const tick = () => new Promise((r) => setTimeout(r, 0))
@@ -1440,7 +1439,7 @@ describe("the Manage face", () => {
       for (const r of [b, s, d]) expect(r.querySelector(".srr-row-note")).toBeNull() // no line of its own
    })
 
-   it("a feed row tap calls editFeed(id), not onSelect — feed 0 included; the header's ⓘ opens the store card", async () => {
+   it("a feed row tap calls editFeed(id), not onSelect — feed 0 included; the header's title opens the store card", async () => {
       await mountRows()
       $('.srr-picker-filter a[data-value="1"]').dispatchEvent(click())
       expect(feedEditor.editFeed).toHaveBeenCalledWith(1)
@@ -1449,8 +1448,8 @@ describe("the Manage face", () => {
       expect(feedEditor.editFeed).toHaveBeenCalledTimes(2)
       expect(hooks.onSelect).not.toHaveBeenCalled()
       expect($(".srr-info-dialog").classList.contains("srr-open")).toBe(false) // no card for a feed
-      expect($<HTMLButtonElement>(".srr-picker-store").hidden).toBe(false)
-      $(".srr-picker-store").click()
+      expect($<HTMLButtonElement>(".srr-picker-title-manage").hidden).toBe(false)
+      $(".srr-picker-title-manage").click()
       expect($(".srr-info-dialog").classList.contains("srr-open")).toBe(true)
       expect($(".srr-info-title").textContent).toBe("All feeds")
       expect(feedEditor.editFeed).toHaveBeenCalledTimes(2)
@@ -1580,11 +1579,11 @@ describe("the Manage face", () => {
       expect(el.scrollTop).toBe(60)
    })
 
-   // The store card, opened from the Manage face's ⓘ.
+   // The store card, opened from the Manage face's title.
    const openStore = async (fetchedAt: number) => {
       data.lastFetchedAt.mockReturnValue(fetchedAt)
       const picker = await mountRows()
-      $(".srr-picker-store").click()
+      $(".srr-picker-title-manage").click()
       expect($(".srr-info-title").textContent).toBe("All feeds")
       return picker
    }

@@ -39,8 +39,8 @@ lane, back to the scope from a saved lane (D84) — and Show read; then the tag 
 and feeds with counts, a row tap picking the filter; no All or ★ Saved row, D83. While a saved lane
 is shown it is the **saved face**: only the feeds with saved articles under their tags, badged with
 saved counts, every group open, no watch group, Show read hidden, the scope's row tinted, a row tap
-opening that feed's or tag's saved set) and the Manage face (`Manage feeds`, ⓘ for the store card,
-"Add feed…", a "Find a feed…" box, every feed once under plain tag captions that open the tag
+opening that feed's or tag's saved set) and the Manage face (`Manage feeds`, the title, a tap opening the store
+card, "Add feed…", a "Find a feed…" box, every feed once under plain tag captions that open the tag
 card, each row with its host, an unhealthy one tinted). On the Manage face a feed row tap opens the feed
 card, the header's "Add feed…" the empty one, and the store card carries the pulse, "Fetch all" and
 "Maintenance…"; the store and tag cards stay on the reader's `.srr-info-dialog` overlay. The feed

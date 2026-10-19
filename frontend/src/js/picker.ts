@@ -24,9 +24,9 @@
 // token) and ★ stays pressed.
 //
 // The MANAGE face (operating) is entered only from that menu's "Manage
-// feeds…" row (openManage) and left by closing the panel: "Manage feeds" and
-// ⓘ (the store card) and "Add feed…" in the header, a "Find a feed…" box, then
-// opens the store card (pulse, "Fetch all", "Maintenance…"), then every feed
+// feeds…" row (openManage) and left by closing the panel: "Manage feeds" (the
+// title, a tap opening the store card: pulse, "Fetch all", "Maintenance…")
+// and "Add feed…" in the header, a "Find a feed…" box, then every feed
 // exactly once under plain tag captions — a caption opens the tag's rollup
 // card — each row with its host and its health note. No counts, no scope
 // chips, no WATCH, and independent of "Show read": the
@@ -85,10 +85,11 @@ let root: HTMLElement
 let filterBox: HTMLElement
 // The header's title. On the Filter face it is the All control (D83): the
 // "Feeds" button with the store-wide unread count, a tap picking the All
-// lane; the Manage face shows its plain "Manage feeds" span instead.
+// lane; the Manage face shows its own "Manage feeds" button instead, a tap
+// opening the store card ("All feeds").
 let allBtn: HTMLButtonElement
 let allCount: HTMLElement
-let manageTitle: HTMLElement
+let manageTitle: HTMLButtonElement
 // The header's ★ — the saved lane as a toggle (D83): pressed while the lane
 // is ★ Saved; absent while nothing is saved and on the Manage face.
 let savedBtn: HTMLButtonElement
@@ -98,8 +99,6 @@ let savedBtn: HTMLButtonElement
 let showReadBtn: HTMLElement
 // The header's "Add feed…" button — the Manage face's one extra control.
 let addBtn: HTMLButtonElement
-// The Manage face's ⓘ — the store card ("All feeds").
-let storeBtn: HTMLButtonElement
 // What a row tap MEANS. "pick" is the Filter face's row mode; "manage" IS the
 // Manage face (D82) — a different row set, not a different meaning for the same
 // rows — and nothing toggles into or out of it but openManage() and open().
@@ -146,8 +145,9 @@ export function setup(el: HTMLElement, h: PickerHooks): void {
    filterBox = el.querySelector(".srr-picker-filter") as HTMLElement
    allBtn = el.querySelector(".srr-picker-all") as HTMLButtonElement
    allCount = el.querySelector(".srr-picker-all-count") as HTMLElement
-   manageTitle = el.querySelector(".srr-picker-title-manage") as HTMLElement
+   manageTitle = el.querySelector(".srr-picker-title-manage") as HTMLButtonElement
    allBtn.addEventListener("click", () => hooks.onSelect(""))
+   manageTitle.addEventListener("click", () => openStoreInfo())
    savedBtn = el.querySelector(".srr-picker-saved") as HTMLButtonElement
    savedBtn.addEventListener("click", () => hooks.onToggleSaved())
    ;(el.querySelector(".srr-picker-close") as HTMLElement).addEventListener("click", () => hooks.onClose())
@@ -161,8 +161,6 @@ export function setup(el: HTMLElement, h: PickerHooks): void {
    // property); the editor loads the overview snapshot itself.
    addBtn = el.querySelector(".srr-picker-add") as HTMLButtonElement
    addBtn.addEventListener("click", () => void addFeed())
-   storeBtn = el.querySelector(".srr-picker-store") as HTMLButtonElement
-   storeBtn.addEventListener("click", () => openStoreInfo())
    // The type-to-filter search (RDR9). No debounce: the work per keystroke is a
    // class toggle over rows already in the DOM, not a fetch or a rebuild.
    searchInput = el.querySelector(".srr-picker-search-input") as HTMLInputElement
@@ -283,7 +281,7 @@ export function render(): void {
 }
 
 // The row mode, and with it the face. "manage" is the other face (D82): the
-// header reads "Manage feeds", "Show read" gives way to ⓘ and "Add feed…", the
+// header reads "Manage feeds" (the store card's button), "Show read" gives way to "Add feed…", the
 // box says "Find a feed…", and crossing into or out of it on an open panel
 // re-renders — a different row set, with its own scroll memory. ("Show read"
 // itself is render()'s: it also hides on the saved face, and every path that
@@ -298,7 +296,6 @@ function setRowMode(m: RowMode): void {
    allBtn.hidden = manage
    manageTitle.hidden = !manage
    addBtn.hidden = !manage
-   storeBtn.hidden = !manage
    searchInput.placeholder = manage ? "Find a feed…" : "Filter feeds…"
    if (wasManage !== manage && !root.hidden) {
       render()
@@ -309,7 +306,7 @@ function setRowMode(m: RowMode): void {
 // A Manage-face row tap: a feed row opens its card — the editor, which loads
 // its snapshot and notices a failure itself — and a tag caption the tag's
 // rollup card. The "Untagged" caption carries no data-value, so it never gets
-// here; the store card is the header's ⓘ (storeBtn), not a row.
+// here; the store card is the header's title (manageTitle), not a row.
 function openRowManage(value: string): void {
    const id = nav.feedIdOf(value)
    if (id !== null) {
@@ -735,7 +732,7 @@ function manageCaption(tag: string | null): HTMLElement {
 }
 
 // The Manage face's rows (D82): every feed exactly once under plain tag
-// captions (the store card is the header's ⓘ, not a row), the untagged ones
+// captions (the store card is the header's title, not a row), the untagged ones
 // last under an inert "Untagged" caption (only when there is a tag to tell
 // them from). Every feed, whatever "Show read" says: the never-fetched and the
 // fully-read feeds are exactly the ones one comes here to look at. No scope
@@ -814,7 +811,7 @@ export function renderStatus(box: HTMLElement): void {
 
 // The read-only rollup cards the Manage face opens on the reader's own
 // .srr-info-dialog overlay (nothing stacks above it): the store card from the
-// header's ⓘ, a tag's from its caption. Both lay the group's stored
+// header's title, a tag's from its caption. Both lay the group's stored
 // fields out in grouped definition grids — manage/feed-health.ts's primitives,
 // the same grids the feed card's Health and Content sections use — every
 // value read from the resident state when the card opens. The feed card

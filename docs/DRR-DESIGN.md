@@ -110,8 +110,8 @@ there is no redirect and the reader's hash grammar (§5.3) did not grow.
   its kept feeds, every group open), there is no WATCH group and Show read is hidden (the set
   ignores it), the scope's row wears the active tint (the title when there is none), and a row tap
   opens that feed's or tag's saved set, ★ staying pressed. The
-  **Manage face** is the operator's: `Manage feeds`, **ⓘ** (the store card) and "Add feed…" in the
-  header, a "Find a feed…" box, then every feed exactly once under plain tag
+  **Manage face** is the operator's: `Manage feeds` (the title, a tap opening the store card) and
+  "Add feed…" in the header, a "Find a feed…" box, then every feed exactly once under plain tag
   captions (a caption tap opens that tag's rollup card; "Untagged" is a caption with no card), each
   row with its source dot, title and host, an unhealthy feed's title tinted by grade (its sentence in
   the tooltip, the feed card's status line carrying the detail). No counts, no scope chips, no
@@ -952,7 +952,7 @@ As in srr, except:
   raises the session prompt) and leaves the card usable; closing the card aborts the request.
   A renamed feed re-titles
   its picker row after the refresh the save asked for, with no reload (D81). The store card (the
-  Manage face's header ⓘ, on the reader's overlay, where nothing stacks above it) opens with a
+  Manage face's "Manage feeds" title, on the reader's overlay, where nothing stacks above it) opens with a
   **Store** section — "Last fetch" with a pulse chip (ok under 6 h, warn
   past 6 h, crit past 24 h or never fetched while feeds exist) and, when the pulse is not ok, the line
   "last fetch <when> — fetch loop may be down" — and ends in its own actions row: **Fetch all** (the
