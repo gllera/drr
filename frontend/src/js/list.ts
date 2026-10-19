@@ -1235,7 +1235,7 @@ export async function render(anchorNow = false, onInteractive?: () => void): Pro
    // they reflow taller is exactly the visible "bump". A top seed is plain top.
    const landOnceMode = anchoredMid && !anchorNow
    // The cursor as land-once is ARMED. A normal boot never moves it again before
-   // the deferred landing (the claim above already ran; a lane-change resume
+   // the deferred landing (the claim above already ran; a lane entry's placeholder
    // stays put), so the landing commits exactly as armed. Any reader open or
    // cursor step meanwhile moves it — and in SPLIT view the list stays visible,
    // so the container.hidden bail below never trips — leaving a landing computed

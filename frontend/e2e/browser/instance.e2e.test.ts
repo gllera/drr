@@ -134,8 +134,20 @@ describe("browser: a re-import swapped in under the open page", () => {
          // The re-route shows id 2's NEW body; the instance is the new one.
          await waitBody(p, "second body 2")
          expect(await p.evaluate(() => localStorage.getItem("drr-instance"))).toBe(instB)
-         // The old queue is gone, not relabelled: it named the old instance.
-         await p.waitForFunction(() => localStorage.getItem("drr-outbox") === null, { timeout: 20_000 })
+         // The old queue is gone, not relabelled: it named the old instance. What
+         // the outbox may hold now is the re-route's OWN mark of 2 under the new
+         // instance (shown means read, D79), still queued while the 409 is armed:
+         // a queue naming the new instance with nothing of the old one's entries.
+         await p.waitForFunction(
+            (inst) => {
+               const raw = localStorage.getItem("drr-outbox")
+               if (raw === null) return true
+               const q = JSON.parse(raw) as { i: string; read: Record<string, unknown> }
+               return q.i === inst && !("1" in q.read)
+            },
+            { timeout: 20_000 },
+            instB,
+         )
          // The worker dropped the old instance's articles after the new state.
          await p.waitForFunction(
             (old) => caches.keys().then((names) => !names.includes(old)),
@@ -154,8 +166,9 @@ describe("browser: a re-import swapped in under the open page", () => {
          )
          d.proxy.reset()
          await drain(p)
-         // Nothing of the old queue reached the new store.
-         expect([...(await api(d).flags())].filter(([, r]) => r)).toEqual([])
+         // Nothing of the old queue reached the new store: 1 stays unread. 2 is
+         // the re-route's own mark under the new instance (shown means read).
+         expect([...(await api(d).flags())].filter(([, r]) => r).map(([id]) => id)).toEqual([2])
       } finally {
          await close()
       }

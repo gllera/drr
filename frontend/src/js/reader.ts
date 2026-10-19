@@ -493,7 +493,7 @@ export function mountedArticle(): { chron: number; feedId: number } | null {
 // beside either one has already seeded the shared cursor at the lane's anchor,
 // so nav.right() steps one PAST it. Distinguishing them just moved the skip from
 // one panel to the other. app.ts now asks the physical question instead
-// (`isSplit() && !hasArticle()`); see its el.next handler.
+// (`!hasArticle()`, on every layout); see its startOrStepRight.
 
 // The split view's RESTING pane. Both surfaces are on screen there, so "nothing
 // open yet" is not an absence to hide — it is two thirds of the window, and a

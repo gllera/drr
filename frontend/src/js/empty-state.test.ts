@@ -69,6 +69,86 @@ describe("emptyStateEl", () => {
       expect(empty.querySelector(".srr-caughtup-check")).toBeNull() // not the reward state
    })
 
+   // A lane entry lands on the placeholder (spec 2026-10-19 §5): the reader
+   // shows the lane's label and its unread backlog, armed to start, in place of
+   // the first article. The count is nav.startBacklog() — the Next pill's
+   // number — which needs the view open: listAnchor() after open().
+   describe("the not-started placeholder (spec 2026-10-19 §5)", () => {
+      it("a lane with unread articles reads its label and the backlog, armed to start", async () => {
+         server.feed(1)
+         server.commit([{ f: 1 }, { f: 1 }, { f: 1 }])
+         await open(["1"], { unread: true })
+         await nav.listAnchor()
+         const e = emptyStateEl()
+         expect(e.querySelector(".srr-empty-eyebrow")!.textContent).toBe("Feed 1")
+         expect(e.querySelector(".srr-empty-msg")!.textContent).toBe("3 unread. Tap Next to start reading.")
+         expect(e.classList.contains("srr-caughtup")).toBe(false)
+         expect(e.querySelector(".srr-caughtup-check")).toBeNull()
+      })
+
+      it("one unread is singular", async () => {
+         server.feed(1)
+         server.commit([{ f: 1 }])
+         await open(["1"], { unread: true })
+         await nav.listAnchor()
+         expect(emptyStateEl().querySelector(".srr-empty-msg")!.textContent).toBe(
+            "1 unread. Tap Next to start reading.",
+         )
+      })
+
+      it("the unscoped lane's eyebrow is All", async () => {
+         server.feed(1).feed(2)
+         server.commit([{ f: 1 }, { f: 2 }])
+         await open([], { unread: true })
+         await nav.listAnchor()
+         const e = emptyStateEl()
+         expect(e.querySelector(".srr-empty-eyebrow")!.textContent).toBe("All")
+         expect(e.querySelector(".srr-empty-msg")!.textContent).toBe("2 unread. Tap Next to start reading.")
+      })
+
+      it("with Show read on and nothing unread it offers the newest", async () => {
+         server.feed(1)
+         server.commit([{ f: 1, read: true }])
+         await open(["1"], { unread: false })
+         await nav.listAnchor()
+         const e = emptyStateEl()
+         expect(e.querySelector(".srr-empty-eyebrow")!.textContent).toBe("Feed 1")
+         expect(e.querySelector(".srr-empty-msg")!.textContent).toBe("Nothing unread. Tap Next for the newest.")
+         expect(e.classList.contains("srr-caughtup")).toBe(false)
+      })
+
+      // ★ Saved's empty state is checked before the caught-up reward, so the
+      // not-started branch must sit before BOTH: a non-empty Saved lane entered
+      // from the reader is a start, never "Nothing saved".
+      it("a non-empty Saved lane entered from the reader reads its backlog, not 'Nothing saved'", async () => {
+         server.feed(1)
+         server.commit([
+            { f: 1, saved: 1 },
+            { f: 1, saved: 2 },
+            { f: 1, saved: 3 },
+         ])
+         await open([nav.SAVED_TOKEN], { unread: true })
+         await nav.listAnchor()
+         const e = emptyStateEl()
+         expect(e.querySelector(".srr-empty-eyebrow")!.textContent).toBe(nav.filterLabel(nav.SAVED_TOKEN))
+         // "saved", not "unread": the Saved pill counts every remaining save.
+         expect(e.querySelector(".srr-empty-msg")!.textContent).toBe("3 saved. Tap Next to start reading.")
+         expect(e.querySelector(".srr-empty-star")).toBeNull()
+      })
+
+      // The caught-up and "nothing yet" states are unchanged for a lane with no
+      // landing: an unread-only lane with everything read, with the view open.
+      it("an unread-only lane with everything read still reads caught up with the view open", async () => {
+         server.feed(1)
+         server.commit([{ f: 1, read: true }])
+         await open(["1"], { unread: true })
+         await nav.listAnchor()
+         const e = emptyStateEl()
+         expect(e.querySelector(".srr-empty-eyebrow")!.textContent).toBe("All caught up")
+         expect(e.querySelector(".srr-empty-msg")!.textContent).toBe("Nothing unread in Feed 1.")
+      })
+   })
+
    // A search that never ran, or ran out of time, matched nothing only because
    // it was not asked: the station says why, as the search bar does (plan 5g,
    // 5g-f), instead of "No titles match … Try fewer or different words".

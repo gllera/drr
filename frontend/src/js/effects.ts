@@ -57,8 +57,9 @@ export interface EffectSurfaces {
    // feedLabel: the now-viewing readout + the back-button breadcrumb.
    paintFeedLabel(): void
 
-   // restingPane: the split view's resting panel for a pane that shows no
-   // article beside the list (nav.restingState → reader.renderResting).
+   // restingPane: the not-started placeholder's chrome for a mounted reader
+   // that shows no article — the split pane beside the list, and the reader
+   // surface after a lane entry (nav.restingState → reader.renderResting).
    restingState(): Promise<IShowFeed | null>
    renderResting(o: IShowFeed): void
 
@@ -235,17 +236,24 @@ export function registerEffects(s: EffectSurfaces): Effects {
       paint(s.paintFeedLabel)
    })
 
-   // ── restingPane (D4) ────────────────────────────────────────────────────────
-   // Under split, a list-focused pane with no live article shows the resting
-   // panel — derived, not remembered. It repaints when that condition turns true
-   // and when what the panel counts moved while it holds; never on the cursor,
-   // which the list moves on every row step and the panel does not follow. A
-   // probe that lands after the layout moved on — an article opened, a newer
-   // run — drops. One that lands while a command holds rendering is retried
-   // once the hold ends instead: the command may leave the pane resting with
-   // none of these inputs moved (a crossing's list rebuild outlasts the probe
-   // its own flush started), and a dropped paint nothing re-arms is a blank pane.
-   const resting = (l: Layout) => l.split && l.focus === "list" && !l.readerLive
+   // ── restingPane (D4, widened by D79) ────────────────────────────────────────
+   // Any surface that mounts the reader with no live article shows the
+   // not-started placeholder — derived, not remembered: the split pane beside
+   // the list (after a list-side pick, a list hash, a boot, a crossing into
+   // split) and the reader surface after a lane entry, the phone's normal
+   // lane-entry state. Its count and Next arming re-derive from the same inputs
+   // on every surface, through renderResting (no focus grab, no title, no
+   // scroll), so "12 unread" is true when read. It repaints when that condition
+   // turns true and when what the panel counts moved while it holds; never on
+   // the cursor, which the list moves on every row step and the panel does not
+   // follow. A probe that lands after the layout moved on — an article opened,
+   // a newer run — drops. One that lands while a command holds rendering is
+   // retried once the hold ends instead: the command may leave the pane resting
+   // with none of these inputs moved (a crossing's list rebuild outlasts the
+   // probe its own flush started), and a dropped paint nothing re-arms is a
+   // blank pane. (The gate was split && focus === "list" && !readerLive until
+   // 2026-10-19; D4's "never over a reader-surface placeholder" is inverted.)
+   const resting = (l: Layout) => l.readerMounted && !l.readerLive
    const restingRetry = signal(0)
    let restingGen = 0
    deferred(

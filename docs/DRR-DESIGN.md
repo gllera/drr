@@ -44,7 +44,7 @@ Decisions taken by the operator:
 | Titles | Stored in SQLite (the list's covering data; search needs them); ~80 B each, ~8 MB for the 98k-article archive |
 | Search | SQLite FTS5 over **titles only**, `unicode61` tokenizer (**words + prefix**), exact BM25 ranking; **a query needs a word of 3+ letters** |
 | Read state | **Per-article read flags** + a server-side ★ Saved set |
-| Resume landings | Never mark read on landing; the resume-landed article **is marked when the next reading landing in the same view lands on a later member** (§5.2) |
+| Landings | **Every landing marks read on landing; a lane entry shows the not-started placeholder** (2026-10-19, D79, §5.2). Until then a resume class — a lane switch's landing, a restored `#pos`, the player's jump-back, the split pane's follow-up — never marked on landing and was marked when the next reading landing in the same view landed on a later member |
 | Offline | **Light**: app shell, responses already viewed, the ★ Saved queue; marks made offline queue and replay |
 | Media | **Store reads only** go through the API; third-party feed media keeps loading directly |
 | Dropped | Multi-store mounts; S3/SFTP/HTTP backends + inbox producers; separate shell release (`srrf.tar.gz`, `srr frontend update`); syndication `out/` |
@@ -782,14 +782,20 @@ As in srr, except:
 
 ### 5.2 Read-state UX
 
-- **Reading landings mark read**: opening a list row, ←/→, the pager or carousel, `q`/`e`,
-  next-unread. **Resume landings** — a lane switch's landing (including split view's resting pane), a
-  `#pos` or saved hash restored at boot, the player's jump-back — show the article without marking
-  it on landing (srr's RESUME rule, `nav.ts` `goTo(…, RESUME)`); **the resume-landed article is marked
-  when the next reading landing in the same view lands on a later member** (→, pager or carousel
-  forward, next-unread, or opening a later-ordered list row; order is id order, save order in
-  ★ Saved, rank order in search). A landing on an earlier member, a lane switch or closing the reader
-  does not mark it; articles skipped in between stay unread.
+- **Shown means read** (2026-10-19, D79): showing an article's body in the reader marks it read at
+  once — opening a list row, ←/→, the pager or carousel, `q`/`e`, next-unread, a restored `#pos`,
+  the player's jump-back, Next from the placeholder. A target whose effective flag is already read
+  marks nothing (a re-read never queues; `u` on the current article sticks until a landing shows it
+  again), and a tombstone (410) is never marked. **Entering a lane shows no article**: a lane entry
+  from the reader (the picker, W/S, the two-finger cycle, `reenterLane`), a hash with no pos or one
+  the lane cannot hold, the `goTo`/`goToArticle` fallbacks and the split pane after a list-side pick
+  show the **not-started placeholder** — cursor −1, no body, the Next arrow armed with the lane's
+  unread backlog, the landing's body prefetched, the lane's list hash — and the first article is
+  marked when Next shows it. Moving the list's cursor without showing a body (the keyboard
+  selection, cursor seeding at the lane anchor, a split crossing) marks nothing. This replaced the
+  resume class of landings and its forward-read marking (RDR-08: a lane switch's landing, a restored
+  `#pos` and the player's jump-back showed the article unmarked until a later reading landing in the
+  same view landed on a later member) on 2026-10-19 (D79).
 - A mark is applied locally at once and sent through the outbox (§5.4). Online, an
   `at=first_unread` request is sent only after the outbox drains (at most the 30 s abort). Offline, on
   an SW-served page, the reader lands on the first card in lane order (id order; save order in
@@ -808,7 +814,8 @@ As in srr, except:
   media for the next article only. This is what keeps the unread-only view **frozen for its
   lifetime**. Explicit lane entry reloads it (picker, W/S, back/forward, a Show-read flip, a new
   instance); adopting a `gen`, pull-to-refresh and the arrivals reopen only page in newer cards.
-- A lane opens at `at=first_unread` (its oldest unread card), else its newest. ★ Saved opens at its
+- A lane opens at `at=first_unread` (its oldest unread card), else its newest: the view's entry page
+  and anchor; the reader shows the placeholder there, not the card (D79). ★ Saved opens at its
   earliest-saved unread card, else its earliest save (srr's queue front).
 - **Pills**: arrivals pill = the top range's `newer_unread`, less the client's own marks above it.
   Next pill = the resident unread cards after the cursor in its range, plus that range's top-edge
@@ -818,7 +825,8 @@ As in srr, except:
   Matches = `total` and Coverage = `since` → now. The empty/caught-up states use Σ `feeds[].total` and
   the lane's counts; list growth detection compares `last_id`.
 - **Removed with the frontier model**: "Mark unread from here", the landing-jump "Marked N read —
-  Undo" offer, the unread-only "not started" placeholder and `startFeed`, per-feed and per-tag resume
+  Undo" offer, srr's unread-only "not started" placeholder and `startFeed` (D79's not-started
+  placeholder above is lane entry's, with no frontier behind it), per-feed and per-tag resume
   positions, the "Search unavailable while the index rebuilds" and "Optimizing for faster loading…"
   status rows, and the Sync status rows.
 
@@ -1060,8 +1068,9 @@ operator's go-ahead.
   `nav.test.ts:3-40`), plus canned DTO-typed 409, 412, 5xx, a 30 s abort and a non-JSON 200. There is
   no separate TS contract layer.
 - **Browser e2e** (headless Chrome against the real `drr serve` with the embedded reader): boot
-  (concurrent requests, a persisted instance), paging, reading vs resume landings and the forward-read
-  mark, the frozen unread view, a commit landing between two page requests (gen adoption
+  (concurrent requests, a persisted instance), paging, shown-means-read landings and the lane-entry
+  placeholder (D79; reading vs resume landings and the forward-read mark until 2026-10-19), the
+  frozen unread view, a commit landing between two page requests (gen adoption
   mid-scroll), mark-all-read + undo, search (the 3-letter rule, a whole-word highlight for a short
   word and a prefix highlight for a 3+ last word), ★ Saved, offline (a cached
   article; outbox replay after reconnect; a 409 keeps the op queued), a re-import changing `instance`,
@@ -1129,9 +1138,9 @@ main, and §2.6 makes its rules permanent invariants.
 
 ## 11. Decisions taken while writing this spec
 
-Confirmed by the operator: the forward-read marking of a resume-landed article (§5.2) and the
-3-letter search rule with exact ranking (§4.3). The rest follow from the operator's answers and stand
-unless the operator objects:
+Confirmed by the operator: the forward-read marking of a resume-landed article (§5.2; replaced
+2026-10-19, D79) and the 3-letter search rule with exact ranking (§4.3). The rest follow from the
+operator's answers and stand unless the operator objects:
 
 1. **Windows builds are dropped** — pack rotation fsynced a directory (until D74) and ingest/pipe
    commands run through `/bin/sh -c` (§2.1).
@@ -1143,7 +1152,8 @@ unless the operator objects:
 6. **Mark-all-read is not offered for ★ Saved or search** (§4.2).
 7. **The search lane ignores the Show-read toggle**, as srr's does (§4.3).
 8. **Frontier-only conveniences are removed**: "mark unread from here", the landing-jump undo offer,
-   per-feed resume positions, the not-started placeholder (§5.2).
+   per-feed resume positions, srr's not-started placeholder (§5.2; D79 brought a lane-entry
+   placeholder of its own on 2026-10-19).
 9. **The importer copies assets** (~4.4 GB) instead of hardlinking them, so it never needs root and
    never shares an inode with srr (§6, §7).
 10. **No compaction in v1** (§3.5); since D74 a deleted body's pages are SQLite's to reuse, and

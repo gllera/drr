@@ -18,10 +18,14 @@ import { UNRUN_NOTES } from "./search"
 // a mono eyebrow (the wire voice) over one plain, specific line that says what's
 // true and what to do next, instead of a vague "Nothing here". The caught-up
 // state (an unread-only view that came back empty) is the reward for the app's
-// purpose. Returns the element so BOTH surfaces mount the same voice: the list
-// (home) drops it into the feed, and the reader (app.ts) shows it in place of
-// the bare "(no matching articles)" placeholder — keyed off the same nav state,
-// so the two can't drift.
+// purpose. The not-started state (spec 2026-10-19 §5) is the reader's NORMAL
+// lane-entry surface: a lane entry lands on the placeholder, not on its first
+// article, and this element — the lane's label over its unread backlog, armed
+// for Next — is what the reader shows there. Returns the element so BOTH
+// surfaces mount the same voice: the list (home) drops it into the feed, and
+// the reader (app.ts) shows it in place of the bare "(no matching articles)"
+// placeholder — keyed off the same nav state, so the two can't drift. The list
+// never shows the not-started variant: a lane with a landing has rows.
 export function emptyStateEl(): HTMLElement {
    const wrap = el("div", "srr-list-empty")
    const eyebrow = (text: string): void => {
@@ -35,6 +39,7 @@ export function emptyStateEl(): HTMLElement {
       s.textContent = text
       return s
    }
+   let backlog: number | null
 
    if (nav.isSearchFilter()) {
       const q = nav.searchQuery()
@@ -58,6 +63,22 @@ export function emptyStateEl(): HTMLElement {
             ? `Find an article in ${nav.filterLabel(scope)} by its title.`
             : "Find any article by its title."
       }
+   } else if ((backlog = nav.startBacklog()) !== null) {
+      // Not started (spec 2026-10-19 §5): the lane's view has a landing, so the
+      // reader is resting on the placeholder a lane entry lands on, with Next
+      // armed. The count is the Next pill's — the unread backlog, 0 with Show
+      // read on and nothing unread. Checked right after search (a search lane
+      // never reads this) and BEFORE ★ Saved and the caught-up reward: a
+      // non-empty Saved lane entered from the reader has a landing and must
+      // not read "Nothing saved", and a lane with a landing is never caught
+      // up. No checkmark, no srr-caughtup: this is a start, not a reward.
+      const key = nav.getCurrentFilterKey()
+      eyebrow(key ? nav.filterLabel(key) : "All")
+      // ★ Saved's pill counts the remaining saves, read or not (spec §5.2: the
+      // resident set), so its line says "saved", never a false "unread".
+      const noun = nav.isSavedFilter() ? "saved" : "unread"
+      msg.textContent =
+         backlog === 0 ? "Nothing unread. Tap Next for the newest." : `${backlog} ${noun}. Tap Next to start reading.`
    } else if (nav.isSavedFilter()) {
       // ★ Saved ignores the unread-only flag (which defaults ON), so its empty
       // state must be checked BEFORE the caught-up reward below — otherwise an

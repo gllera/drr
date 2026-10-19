@@ -1,11 +1,11 @@
-// Reading landings mark; resume landings do not (spec §5.2; step-5 design §7.3,
-// §13.4 "landings.e2e"; D33, RDR-08, RDR-09). A resume landing — a lane
-// switch's landing, a #pos restored at boot, the split view's resting pane —
-// shows the article without marking it, and the next READING landing in the
-// same view on a later member marks it too. An earlier member does not, a lane
-// switch drops it, and closing the reader keeps it pending: on a phone the
-// list is reachable only by closing the reader, so "open a later row" is the
-// one way that mark can happen there.
+// Shown means read (spec 2026-10-19 §2, §4; D79): every landing that shows an
+// article's body marks it read at once — a restored #pos, ←/→, e, a list row,
+// Next from the placeholder. There is no landing that shows without marking.
+// A lane entry from the reader shows no article: it lands on the not-started
+// placeholder (cursor −1, Next armed with the lane's backlog), and so does the
+// split view's resting pane, which never lands on its own; the first article
+// is one step away and is marked when it is shown. Moving the cursor without
+// showing a body (the list's highlight, a surface flip) marks nothing.
 //
 // Every assertion is the SERVER's flag (kit api(d).flags()), read after the
 // page's outbox has drained: a mark is a POST, never a localStorage write.
@@ -16,13 +16,25 @@ import { startDrr, type DrrServe } from "../drr-serve"
 import { nItems, rssFeed } from "../fixtures"
 import { feedServer, type FeedServer } from "../harness"
 import { clickRow, launchBrowser, waitList, waitReader, waitTitle } from "./helpers"
-import { api, drain, fetchInTurn, openPage, settled } from "./kit"
+import { api, drain, fetchInTurn, openPage, settled, waitPill } from "./kit"
 
 // Feeds seeded in turn (fetchInTurn, D75): ids 0-5 = alpha (feed 0), 6-9 = beta (feed 1).
 const alpha = nItems(6, "alpha", 0)
 const beta = nItems(4, "beta", 10)
 
-describe("browser: reading and resume landings", () => {
+// The reader is resting on the not-started placeholder: no body, no title.
+const waitPlaceholder = (p: Page) =>
+   p.waitForFunction(() => document.querySelector(".srr-reader")?.classList.contains("srr-reader-empty") === true, {
+      timeout: 20_000,
+   })
+const $empty = (p: Page) =>
+   p.evaluate(() => ({
+      eyebrow: document.querySelector(".srr-reader .srr-empty-eyebrow")?.textContent ?? null,
+      msg: document.querySelector(".srr-reader .srr-empty-msg")?.textContent ?? null,
+      next: (document.querySelector(".srr-next") as HTMLButtonElement).disabled,
+   }))
+
+describe("browser: shown means read", () => {
    let d: DrrServe
    let feeds: FeedServer
    let browser: Browser
@@ -65,35 +77,41 @@ describe("browser: reading and resume landings", () => {
 
    const ALL = [...Array(10).keys()]
 
-   it("a lane pick lands unmarked; → then marks the next article and the resume-landed one", async () => {
+   it("a pick from the reader shows the placeholder and marks nothing; Next shows beta's first and marks it", async () => {
       const [p, close] = await openPage(browser, `${d.baseUrl}#1`, { wait: waitReader })
       try {
-         await waitTitle(p, "alpha title 1") // a #pos restored at boot: resume
-         // Pick Beta from the READER surface: nav.switchFilter, a resume landing
-         // on the lane's first unread.
+         await waitTitle(p, "alpha title 1")
+         // A restored #pos shows the article: marked at once.
+         expect(await readOf(p, ALL)).toEqual([1])
+         // Pick Beta from the READER surface: nav.switchFilter, a lane entry —
+         // the not-started placeholder, armed with beta's whole backlog.
          await settled(p)
          await p.click(".srr-filter")
          await p.waitForSelector('.srr-picker [data-value="1"]', { timeout: 20_000 })
          await p.click('.srr-picker [data-value="1"]')
-         await waitTitle(p, "beta title 0")
-         expect(await readOf(p, ALL)).toEqual([])
+         await waitPlaceholder(p)
+         await waitPill(p, "4")
+         expect(await $empty(p)).toEqual({ eyebrow: "Beta", msg: "4 unread. Tap Next to start reading.", next: false })
+         expect(await readOf(p, ALL)).toEqual([1])
 
-         await step(p, "ArrowRight", "beta title 1")
-         // 7 is the reading landing; 6 was the resume landing it lands later
-         // than. 1 was pending in the previous view, which the pick dropped.
-         expect(await readOf(p, ALL)).toEqual([6, 7])
+         // → from the placeholder (cursor −1) resolves the lane's landing, beta's
+         // first unread: shown, so marked. 1 stays read from the #pos.
+         await step(p, "ArrowRight", "beta title 0")
+         expect(await readOf(p, ALL)).toEqual([1, 6])
       } finally {
          await close()
       }
    })
 
-   it("← then → does not mark the resume-landed article early", async () => {
+   it("← then → marks each article as it is shown", async () => {
       const [p, close] = await openPage(browser, `${d.baseUrl}#3`, { wait: waitReader })
       try {
          await waitTitle(p, "alpha title 3")
+         expect(await readOf(p, ALL)).toEqual([3])
          await step(p, "ArrowLeft", "alpha title 2")
-         // A reading landing on an EARLIER member: it marks itself only.
-         expect(await readOf(p, ALL)).toEqual([2])
+         expect(await readOf(p, ALL)).toEqual([2, 3])
+         // Back onto 3: read already, so nothing is queued again (a re-read
+         // never marks).
          await step(p, "ArrowRight", "alpha title 3")
          expect(await readOf(p, ALL)).toEqual([2, 3])
          expect(await readOf(p, [4, 5])).toEqual([])
@@ -102,11 +120,12 @@ describe("browser: reading and resume landings", () => {
       }
    })
 
-   it("skipping ahead marks where it lands and the resume-landed article, never the middle", async () => {
+   it("e marks the newest it shows and nothing in between", async () => {
       const [p, close] = await openPage(browser, `${d.baseUrl}#0`, { wait: waitReader })
       try {
          await waitTitle(p, "alpha title 0")
-         await step(p, "e", "beta title 3") // the lane's newest: a reading landing
+         expect(await readOf(p, ALL)).toEqual([0])
+         await step(p, "e", "beta title 3") // the lane's newest: shown, so marked
          expect(await readOf(p, ALL)).toEqual([0, 9])
       } finally {
          await close()
@@ -124,20 +143,20 @@ describe("browser: reading and resume landings", () => {
       }
    })
 
-   it("single surface: a #pos landing survives closing the reader, and a later row then marks it", async () => {
+   it("single surface: closing the reader keeps the article read; a later row marks itself only", async () => {
       const [p, close] = await openPage(browser, `${d.baseUrl}#2`, {
          viewport: { width: 420, height: 900 },
          wait: waitReader,
       })
       try {
          await waitTitle(p, "alpha title 2")
-         expect(await readOf(p, ALL)).toEqual([])
+         expect(await readOf(p, ALL)).toEqual([2])
          await settled(p)
          await p.click(".srr-back")
          await waitList(p)
-         // Closing the reader does not mark it…
-         expect(await readOf(p, ALL)).toEqual([])
-         // …and opening a LATER row is the next reading landing in this view.
+         // Closing the reader is a surface flip: the mark stands, nothing new.
+         expect(await readOf(p, ALL)).toEqual([2])
+         // A later row marks itself, and only itself: no forward-read marking.
          await clickRow(p, "alpha title 4")
          await waitTitle(p, "alpha title 4")
          expect(await readOf(p, ALL)).toEqual([2, 4])
@@ -146,22 +165,34 @@ describe("browser: reading and resume landings", () => {
       }
    })
 
-   it("under split the resting pane shows the landing article unmarked, and Escape into it marks nothing (D33)", async () => {
+   it("under split the pane rests on the placeholder, and the first open shows and marks the highlighted row", async () => {
       const [p, close] = await openPage(browser, `${d.baseUrl}#!`, {
          viewport: { width: 1280, height: 900 },
          wait: waitList,
       })
       try {
          await p.waitForFunction(() => document.body.classList.contains("srr-split"), { timeout: 20_000 })
-         // The lane's landing article (all's first unread), not a placeholder.
-         await waitTitle(p, "alpha title 0")
-         expect(await p.$eval(".srr-reader", (e) => e.classList.contains("srr-reader-empty"))).toBe(false)
+         // The resting pane IS the not-started placeholder (spec §6): no article,
+         // Next armed with all's backlog, nothing landed and nothing marked.
+         await waitPlaceholder(p)
+         await waitPill(p, "10")
+         expect(await $empty(p)).toEqual({ eyebrow: "All", msg: "10 unread. Tap Next to start reading.", next: false })
+         // The list's rebuild seats the cursor on the lane's anchor, its first unread.
+         await p.waitForFunction(
+            () => document.querySelector(".srr-row-current .srr-row-title")?.textContent === "alpha title 0",
+            { timeout: 20_000 },
+         )
          expect(await readOf(p, ALL)).toEqual([])
 
+         // Escape from the list is enterReader (spec §4: "shows and marks"): the
+         // pane holds no article, so the highlighted row is opened — a landing
+         // that shows its body, and so marks it. Not a focus-only re-entry: that
+         // path needs the pane to be mounted on the row already.
          await settled(p)
-         await p.keyboard.press("Escape") // into the pane already showing it: focus only
+         await p.keyboard.press("Escape")
          await p.waitForFunction(() => !document.body.classList.contains("srr-view-list"), { timeout: 20_000 })
-         expect(await readOf(p, ALL)).toEqual([])
+         await waitTitle(p, "alpha title 0")
+         expect(await readOf(p, ALL)).toEqual([0])
 
          await step(p, "ArrowRight", "alpha title 1")
          expect(await readOf(p, ALL)).toEqual([0, 1])

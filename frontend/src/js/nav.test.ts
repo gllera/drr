@@ -197,6 +197,7 @@ describe("views and epochs (§7.2)", () => {
    it("an instance change drops the view and the cursor and enters the lane afresh (§4.3)", async () => {
       await boot()
       await nav.switchFilter("news")
+      await nav.right() // the placeholder's Next: news's first unread
       expect(nav.currentChron()).toBe(3)
       const epoch = model.laneEpoch()
       s.reimport()
@@ -212,17 +213,19 @@ describe("views and epochs (§7.2)", () => {
 })
 
 describe("landings", () => {
-   it("a pick lands on the lane's landing: the first unread, a resume, with its chrome", async () => {
+   it("a pick lands on the placeholder with the lane's chrome", async () => {
       await boot()
       const r = await nav.switchFilter("1")
-      expect(nav.currentChron()).toBe(7)
-      expect(model.cursor()).toEqual({ chron: 7, feedId: 1 })
-      expect(r.article).toMatchObject({ f: 1, t: "Story 7" })
-      expect(r).toMatchObject({ has_left: true, has_right: true, right_count: 1 }) // 10 is unread above
-      expect(hashes.at(-1)).toBe("push #7!1")
+      // No article: the cursor is −1 and Next is armed with the backlog, 7 and 10.
+      expect(r).toMatchObject({ placeholder: true, has_left: false, has_right: true, right_count: 2 })
+      expect(r.article.t).toBe("")
+      expect(nav.currentChron()).toBe(-1)
+      expect(model.cursor()).toEqual({ chron: -1, feedId: -1 })
+      expect(hashes.at(-1)).toBe("push #!1") // the lane's list hash: a reload lands on the list
       expect(lists()).toEqual([LIST("lane=f%3A1&unread=0&at=first_unread")])
-      expect(urls()).toContain(ART(7))
-      expect(nav.view().newestShown()).toBe(7) // a landing is a card shown (spec §5.2)
+      expect(nav.view().landing()).toBe(7)
+      expect(urls()).toContain(ART(7)) // the landing's body, prefetched for the first step
+      expect(nav.view().newestShown()).toBe(-1) // nothing was shown (spec §5.2)
    })
 
    it("a caught-up unread view, and an empty lane, land on the placeholder", async () => {
@@ -238,6 +241,7 @@ describe("landings", () => {
    it("left and right step the view in id order, and stop at the lane's ends", async () => {
       await boot()
       await nav.switchFilter("1") // 1, 4, 7, 10
+      await expect(nav.right()).resolves.toMatchObject({ article: { t: "Story 7" } }) // from the placeholder: the landing
       await expect(nav.right()).resolves.toMatchObject({ article: { t: "Story 10" }, has_right: false })
       // The lane's end is a typed rejection app answers with the edge bell,
       // never an error popup (laneEndSide).
@@ -253,6 +257,7 @@ describe("landings", () => {
    it("a model.landed bump per landing, in the landing's one flush; select moves the cursor only", async () => {
       await boot()
       await nav.switchFilter("1")
+      await nav.right() // on 7
       const landed = model.landed()
       await nav.right()
       expect(model.landed()).toBe(landed + 1)
@@ -316,7 +321,7 @@ describe("landings", () => {
    it("a cursor the new view does not list steps on from its own id position (the at-card)", async () => {
       await boot()
       await nav.switchFilter("")
-      await nav.goTo(4, { record: false }) // read, so a member of the show-read view only; 3 stays unread
+      await nav.goTo(4) // read already, so a member of the show-read view only; 3 was never shown
       nav.setUnreadOnly(true) // an explicit entry: the unread view lists 3, 5, 6, …
       s.requests.length = 0
       await expect(nav.probeCurrent()).resolves.toMatchObject({ has_left: true, has_right: true })
@@ -332,7 +337,7 @@ describe("landings", () => {
    it("the chrome of a cursor the new view does not list arms only the arrows its id position has: the lane's top", async () => {
       await boot()
       await nav.switchFilter("")
-      await nav.goTo(13, { record: false }) // read, the newest article of all
+      await nav.goTo(13) // read, the newest article of all
       nav.setUnreadOnly(true)
       await expect(nav.probeCurrent()).resolves.toMatchObject({ has_left: true, has_right: false })
       await expect(nav.left()).resolves.toMatchObject({ article: { t: "Story 11" } }) // the unread member below 13
@@ -341,7 +346,7 @@ describe("landings", () => {
    it("…and a caught-up lane: neither arrow", async () => {
       await boot()
       await nav.switchFilter("4") // 12 and 13, both read
-      await nav.goTo(12, { record: false })
+      await nav.goTo(12)
       nav.setUnreadOnly(true) // an empty unread view
       await expect(nav.probeCurrent()).resolves.toMatchObject({ has_left: false, has_right: false })
    })
@@ -352,7 +357,7 @@ describe("landings", () => {
    it("…and an id no row has any more: no ←, → toward the landing", async () => {
       await boot()
       await nav.switchFilter("")
-      await nav.goTo(13, { record: false }) // its body stays in the article LRU
+      await nav.goTo(13) // its body stays in the article LRU
       s.delete([13])
       nav.setUnreadOnly(true)
       await expect(nav.probeCurrent()).resolves.toMatchObject({ has_left: false, has_right: true })
@@ -361,7 +366,7 @@ describe("landings", () => {
    it("…and in a caught-up lane, an id no row has any more: neither arrow", async () => {
       await boot()
       await nav.switchFilter("4")
-      await nav.goTo(13, { record: false })
+      await nav.goTo(13)
       s.delete([13])
       nav.setUnreadOnly(true) // an empty unread view: no landing either
       await expect(nav.probeCurrent()).resolves.toMatchObject({ has_left: false, has_right: false })
@@ -370,7 +375,7 @@ describe("landings", () => {
    it("…and a placing page that failed: the chrome still resolves, with the fallback arrows", async () => {
       await boot()
       await nav.switchFilter("")
-      await nav.goTo(13, { record: false })
+      await nav.goTo(13)
       nav.setUnreadOnly(true)
       s.failNext(/at=13/, { status: 500, body: '{"error":"internal"}' })
       await expect(nav.probeCurrent()).resolves.toMatchObject({ has_left: false, has_right: true })
@@ -381,7 +386,7 @@ describe("landings", () => {
    it("→ armed by a failed placing page, at the lane's top, rejects as the lane's end", async () => {
       await boot()
       await nav.switchFilter("")
-      await nav.goTo(13, { record: false })
+      await nav.goTo(13)
       nav.setUnreadOnly(true)
       s.failNext(/at=13/, { status: 500, body: '{"error":"internal"}' })
       await expect(nav.probeCurrent()).resolves.toMatchObject({ has_right: true })
@@ -392,22 +397,22 @@ describe("landings", () => {
    it("← from a cursor the new view does not list reaches the member below it", async () => {
       await boot()
       await nav.switchFilter("")
-      await nav.goTo(4, { record: false })
+      await nav.goTo(4)
       nav.setUnreadOnly(true)
       await expect(nav.left()).resolves.toMatchObject({ article: { t: "Story 3" } })
       expect(nav.currentChron()).toBe(3)
    })
 
-   it("goTo an id no row has lands on the lane's landing (§7.6)", async () => {
+   it("goTo an id no row has lands on the placeholder, one at=<id> question and none for the article (§7.6)", async () => {
       await boot()
       await nav.switchFilter("")
-      await nav.goTo(6, { record: false }) // a resume: 3 stays unread, the lane's landing
+      await nav.goTo(6)
       s.requests.length = 0
-      await nav.goTo(99)
+      await expect(nav.goTo(99)).resolves.toMatchObject({ placeholder: true, has_right: true })
       expect(lists()).toEqual([LIST("lane=all&unread=0&at=99")])
       expect(urls()).not.toContain(ART(99))
-      expect(nav.currentChron()).toBe(3)
-      expect(hashes.at(-1)).toBe("push #3")
+      expect(nav.currentChron()).toBe(-1)
+      expect(hashes.at(-1)).toBe("push #") // the lane's list hash
    })
 
    it("a landing a newer entry superseded commits nothing, and app's guard drops it (isStaleLanding)", async () => {
@@ -428,6 +433,7 @@ describe("landings", () => {
    it("a landing superseded while its article loads commits nothing either", async () => {
       await boot()
       await nav.switchFilter("1")
+      await nav.right() // on 7
       const held = s.hold(/^GET \/api\/article\/10/)
       const step = nav.right()
       await vi.waitFor(() => expect(urls().at(-1)).toBe(ART(10)))
@@ -454,7 +460,10 @@ describe("landings", () => {
 })
 
 describe("the landing budget (D35, §3.3)", () => {
-   it("a lane entry whose outbox never drains, whose list answers late and whose article hangs rejects at LANDING_BUDGET_MS", async () => {
+   // A lane entry itself lands on the placeholder once the list answers; the
+   // chain that reaches an article is a landing on a row of a lane whose view
+   // is not open yet.
+   it("a landing whose outbox never drains, whose list answers late and whose article hangs rejects at LANDING_BUDGET_MS", async () => {
       await boot()
       vi.useFakeTimers()
       const { DRAIN_WAIT_MS, LANDING_BUDGET_MS } = await import("./timing")
@@ -464,7 +473,8 @@ describe("the landing budget (D35, §3.3)", () => {
       const list = s.hold(/^GET \/api\/list/)
       s.failNext(/^GET \/api\/article/, { hang: true })
       let outcome: unknown = "pending"
-      void nav.switchFilter("1").then(
+      nav.applyFilter(["1"]) // the lane, with no view yet
+      void nav.goTo(7).then(
          () => (outcome = "landed"),
          (e: unknown) => (outcome = e),
       )
@@ -484,7 +494,7 @@ describe("the landing budget (D35, §3.3)", () => {
 })
 
 describe("fromHash", () => {
-   it("restores a #pos into a new lane opened at the pos itself, as a resume with replaceState", async () => {
+   it("restores a #pos into a new lane opened at the pos itself, with replaceState", async () => {
       await boot()
       const r = await nav.fromHash("6!news")
       expect(lists()).toEqual([LIST("lane=t%3Anews&unread=0&at=6")])
@@ -510,16 +520,16 @@ describe("fromHash", () => {
       expect(model.laneEpoch()).toBe(epoch + 1)
    })
 
-   it("a position D57 would refuse is no position: the lane's landing (§7.1)", async () => {
+   it("a position D57 would refuse is no position: the placeholder (§7.1)", async () => {
       await boot()
       for (const h of ["-5!1", "007!1", "1.5!1", "9007199254740992!1"]) {
-         await nav.fromHash(h)
-         expect(nav.currentChron()).toBe(7)
+         await expect(nav.fromHash(h)).resolves.toMatchObject({ placeholder: true, has_right: true, right_count: 2 })
+         expect(nav.currentChron()).toBe(-1)
       }
       expect(urls().filter((u) => u.startsWith("GET /api/list"))).toEqual([LIST("lane=f%3A1&unread=0&at=first_unread")])
    })
 
-   it("a pos the lane does not hold: its at-card in an ordered lane; the landing in a set lane", async () => {
+   it("a pos the lane does not hold: its at-card in an ordered lane; the placeholder in a set lane", async () => {
       nav.setUnreadOnly(true)
       await boot()
       await nav.fromHash("4!1") // read, so not an unread member
@@ -527,20 +537,22 @@ describe("fromHash", () => {
       s.setSaved(9, true)
       s.setSaved(6, true)
       await data.refresh()
-      await nav.fromHash("4!~saved")
-      expect(nav.currentChron()).toBe(9) // the earliest unread save
+      await expect(nav.fromHash("4!~saved")).resolves.toMatchObject({ placeholder: true, has_right: true })
+      expect(nav.currentChron()).toBe(-1)
+      expect(nav.view().landing()).toBe(9) // the earliest unread save: what Next opens
    })
 
-   it("a #pos to an article no row has lands on the lane's landing, like a 404, never asking for it (§7.6)", async () => {
+   it("a #pos to an article no row has lands on the placeholder, like a 404, never asking for it (§7.6)", async () => {
       await boot()
       s.delete([10])
       await data.refresh()
       s.requests.length = 0
-      await nav.fromHash("10!1")
+      await expect(nav.fromHash("10!1")).resolves.toMatchObject({ placeholder: true })
       // The at=10 page says no row has 10, once; the lane is then entered at its own landing.
       expect(lists()).toEqual([LIST("lane=f%3A1&unread=0&at=10"), LIST("lane=f%3A1&unread=0&at=first_unread")])
       expect(urls()).not.toContain(ART(10))
-      expect(nav.currentChron()).toBe(7)
+      expect(nav.currentChron()).toBe(-1)
+      expect(nav.view().landing()).toBe(7)
    })
 
    it("…the lane's landing, not the first unread around the pos: a long lane read far past it (RDR-10)", async () => {
@@ -548,9 +560,11 @@ describe("fromHash", () => {
       f.delete([20])
       await load(f)
       await boot()
-      await nav.fromHash("20")
+      await expect(nav.fromHash("20")).resolves.toMatchObject({ placeholder: true })
       expect(lists()).toEqual([LIST("lane=all&unread=0&at=20"), LIST("lane=all&unread=0&at=first_unread")])
-      expect(nav.currentChron()).toBe(200)
+      expect(nav.currentChron()).toBe(-1)
+      expect(nav.view().landing()).toBe(200)
+      expect(urls()).toContain(ART(200)) // the placeholder prefetches the lane's landing, not the page's
    })
 
    it("an empty store has no articles to restore", async () => {
@@ -563,7 +577,8 @@ describe("fromHash", () => {
 describe("the chrome (§7.7)", () => {
    it("is synchronous over the view: has-left/right from the neighbours, the pill from the view", async () => {
       await boot()
-      await nav.switchFilter("") // all: 3, then 5 6 7 8 9 10 11 unread above
+      await nav.switchFilter("")
+      await nav.right() // all: 3, then 5 6 7 8 9 10 11 unread above
       await expect(nav.probeCurrent()).resolves.toMatchObject({ has_left: true, has_right: true, right_count: 7 })
       await nav.goTo(13)
       s.requests.length = 0
@@ -595,13 +610,14 @@ describe("★ Saved", () => {
       s.requests.length = 0
    }
 
-   it("opens over the saved list and lands on the earliest unread save; steps in save order", async () => {
+   it("opens over the saved list on the placeholder; Next is the earliest unread save, then save order", async () => {
       await saved()
-      await nav.switchFilter(nav.SAVED_TOKEN)
+      await expect(nav.switchFilter(nav.SAVED_TOKEN)).resolves.toMatchObject({ placeholder: true, has_right: true })
       expect(lists()).toEqual([LIST("lane=saved")])
-      expect(urls()).toContain(ART(9))
+      expect(urls()).toContain(ART(9)) // the landing's body, prefetched
       expect(nav.isSavedFilter()).toBe(true)
       expect(nav.isOrderedLane()).toBe(false)
+      await expect(nav.right()).resolves.toMatchObject({ article: { t: "Story 9" }, right_count: 2 })
       await expect(nav.right()).resolves.toMatchObject({ article: { t: "Story 1" }, right_count: 1 })
       await expect(nav.right()).resolves.toMatchObject({ article: { t: "Story 6" }, has_right: false })
       await expect(nav.first()).resolves.toMatchObject({ article: { t: "Story 9" } })
@@ -611,6 +627,7 @@ describe("★ Saved", () => {
    it("unsaving the article on screen keeps its place: the ghost steps to its former neighbours", async () => {
       await saved()
       await nav.switchFilter(nav.SAVED_TOKEN)
+      await nav.right() // on 9
       await nav.right() // on 1
       expect(nav.toggleSaved(1)).toBe(false)
       expect(nav.isSaved(1)).toBe(false)
@@ -623,6 +640,7 @@ describe("★ Saved", () => {
    it("a landing on the placeholder clears the ghost too", async () => {
       await saved()
       await nav.switchFilter(nav.SAVED_TOKEN)
+      await nav.right() // on 9
       await nav.right() // on 1
       for (const id of [1, 9, 6]) nav.toggleSaved(id) // 1 is the ghost, and ★ Saved is empty
       await expect(nav.neighborOlder(1)).resolves.toBe(9)
@@ -633,6 +651,7 @@ describe("★ Saved", () => {
    it("an instance change clears the ghost", async () => {
       await saved()
       await nav.switchFilter(nav.SAVED_TOKEN)
+      await nav.right() // on 9
       await nav.right() // on 1
       nav.toggleSaved(1)
       await outbox.flush() // the server unsaves 1
@@ -651,11 +670,12 @@ describe("★ Saved", () => {
       expect(nav.currentChron()).toBe(1)
    })
 
-   it("a pos the saved lane lacks, from goTo, lands on its landing", async () => {
+   it("a pos the saved lane lacks, from goTo, lands on the placeholder", async () => {
       await saved()
       await nav.switchFilter(nav.SAVED_TOKEN)
-      await nav.goTo(3)
-      expect(nav.currentChron()).toBe(9)
+      await nav.right() // on 9
+      await expect(nav.goTo(3)).resolves.toMatchObject({ placeholder: true, has_right: true })
+      expect(nav.currentChron()).toBe(-1)
    })
 
    it("the player's jump-back to a save, from ★ Saved, stays in ★ Saved", async () => {
@@ -667,19 +687,19 @@ describe("★ Saved", () => {
       expect(lists()).toEqual([])
    })
 
-   it("the player's jump-back to an id no row has, from ★ Saved, lands on all's landing, never asking for it", async () => {
+   it("the player's jump-back to an id no row has, from ★ Saved, lands on all's placeholder, never asking for it", async () => {
       await saved()
       await nav.switchFilter(nav.SAVED_TOKEN)
       s.requests.length = 0
-      await nav.goToArticle(99)
+      await expect(nav.goToArticle(99)).resolves.toMatchObject({ placeholder: true, has_right: true })
       expect(lists()).toEqual([LIST("lane=all&unread=0&at=99"), LIST("lane=all&unread=0&at=first_unread")])
       expect(urls()).not.toContain(ART(99))
-      expect(nav.currentChron()).toBe(3)
+      expect([nav.laneToken(), nav.currentChron(), nav.view().landing()]).toEqual(["all", -1, 3])
       await nav.switchFilter(nav.SAVED_TOKEN)
       s.requests.length = 0
-      await nav.goToArticle(-1) // no position at all: nothing is asked about it
+      await expect(nav.goToArticle(-1)).resolves.toMatchObject({ placeholder: true }) // no position at all: nothing is asked about it
       expect(lists()).toEqual([LIST("lane=all&unread=0&at=first_unread")])
-      expect(nav.currentChron()).toBe(3)
+      expect([nav.laneToken(), nav.currentChron()]).toEqual(["all", -1])
    })
 
    it("…all's own landing, not the first unread around the id: a long lane read far past it (RDR-10)", async () => {
@@ -690,9 +710,10 @@ describe("★ Saved", () => {
       await boot()
       await nav.switchFilter(nav.SAVED_TOKEN)
       s.requests.length = 0
-      await nav.goToArticle(20)
+      await expect(nav.goToArticle(20)).resolves.toMatchObject({ placeholder: true })
       expect(lists()).toEqual([LIST("lane=all&unread=0&at=20"), LIST("lane=all&unread=0&at=first_unread")])
-      expect(nav.currentChron()).toBe(200)
+      expect(nav.currentChron()).toBe(-1)
+      expect(nav.view().landing()).toBe(200)
    })
 
    it("the player's jump-back to an id the saved lane lacks falls back to all, opened at it (§7.6)", async () => {
@@ -836,8 +857,9 @@ describe("keys, labels and cycling", () => {
       await expect(nav.cycleToken(-1)).resolves.toBe("")
       nav.setUnreadOnly(true)
       await expect(nav.cycleToken(1)).resolves.toBe("2") // 4 is caught up
-      await expect(nav.cycleFilter(1)).resolves.toMatchObject({ article: { f: 2 } })
+      await expect(nav.cycleFilter(1)).resolves.toMatchObject({ placeholder: true, has_right: true })
       expect(model.laneTokens()).toEqual(["2"])
+      expect(nav.view().landing()).toBe(5) // feed 2's first unread, what Next opens
    })
 })
 
@@ -905,21 +927,22 @@ describe("boot (§4.4)", () => {
       expect(l.listAfter).toBeInstanceOf(Promise)
    })
 
-   it("a boot article that answered 410 is not asked for again: the route lands on the lane's landing", async () => {
+   it("a boot article that answered 410 is not asked for again: the route lands on the placeholder", async () => {
       s.delete([10])
       localStorage.setItem("drr-instance", "inst-1")
       stop = outbox.init()
       await data.init(nav.bootLanding("10!1"))
-      await nav.fromHash("10!1")
+      await expect(nav.fromHash("10!1")).resolves.toMatchObject({ placeholder: true, has_right: true })
       data.bootDone()
       expect(urls()).toEqual([
          "GET /api/state",
          LIST("lane=f%3A1&unread=0&at=10"),
          ART(10),
          LIST("lane=f%3A1&unread=0&at=first_unread"),
-         ART(7),
+         ART(7), // the placeholder's prefetch of the landing
       ])
-      expect(nav.currentChron()).toBe(7)
+      expect(nav.currentChron()).toBe(-1)
+      expect(nav.view().landing()).toBe(7)
    })
 })
 
@@ -1012,185 +1035,190 @@ describe("★ Saved follows its set (spec §5.3)", () => {
    })
 })
 
-describe("reading and resume landings (§7.3, RDR-08)", () => {
+// One rule for the marks: an article is marked read the moment its body is
+// shown, whatever landing showed it; a lane entry shows the not-started
+// placeholder and marks nothing. The fixture: feed 1 holds 1, 4, 7, 10 with 1
+// and 4 read, so its backlog is 2 and its landing 7; the unscoped lane's
+// landing is 3.
+describe("shown means read (spec 2026-10-19)", () => {
    const queued = (): number[] => [...outbox.pendingRead().keys()].sort((a, b) => a - b)
 
-   it("a resume landing marks nothing; the next reading landing later in the view marks both", async () => {
+   it("every landing that shows a body marks it, and only it", async () => {
       await boot()
-      await nav.switchFilter("1") // a pick: resume on 7
+      await nav.fromHash("9") // a restored #pos
+      expect(queued()).toEqual([9])
+      await nav.goTo(11) // a list row
+      await nav.left() // → 10
+      await nav.goToArticle(6) // the player's jump-back
+      expect(queued()).toEqual([6, 9, 10, 11])
+      expect(nav.isRead(6)).toBe(true)
+      expect(nav.feedUnread(0)).toBe(1) // feed 0 held 3, 6 and 9 unread: the badge moved with the marks
+   })
+
+   it("a pick lands on the placeholder: cursor −1, Next armed with the backlog, nothing marked", async () => {
+      await boot()
+      const o = await nav.switchFilter("1")
+      expect(o.placeholder).toBe(true)
+      expect([o.has_left, o.has_right, o.right_count]).toEqual([false, true, 2])
+      expect(nav.currentChron()).toBe(-1)
+      expect(hashes.at(-1)).toBe("push #!1") // the lane's list hash: a reload lands on the list
       expect(queued()).toEqual([])
       expect(nav.isRead(7)).toBe(false)
-      await nav.right() // reading: 10, later than 7
-      expect(queued()).toEqual([7, 10])
-      expect([nav.isRead(7), nav.isRead(10)]).toEqual([true, true])
-      expect(nav.feedUnread(1)).toBe(0)
+      await nav.right() // the first unread, shown: marked
+      expect(nav.currentChron()).toBe(7)
+      expect(queued()).toEqual([7])
+      expect(nav.feedUnread(1)).toBe(1)
    })
 
-   it("a reading landing earlier than a resume-landed article leaves it pending for a later one", async () => {
+   it("the placeholder prefetches the landing's body once; the first step sends no article request", async () => {
       await boot()
-      await nav.fromHash("9") // resume on 9
-      await nav.left() // reading: 8, earlier
-      expect(queued()).toEqual([8])
-      await nav.goTo(11) // reading: later than 9
-      expect(queued()).toEqual([8, 9, 11])
+      await nav.switchFilter("1")
+      expect(urls().filter((u) => u === ART(7))).toHaveLength(1)
+      expect(pf.calls).not.toContain("schedule 7") // the body, not its media
+      await nav.right()
+      expect(urls().filter((u) => u === ART(7))).toHaveLength(1)
+      expect(nav.currentChron()).toBe(7)
    })
 
-   it("a second resume landing keeps the first: each is marked by the next reading landing later than it", async () => {
+   it("reenterLane and a hash with no pos land on the placeholder", async () => {
       await boot()
-      await nav.fromHash("5")
-      await nav.goToArticle(6) // the player's jump-back: a resume
-      await nav.goTo(3, { record: false }) // the split pane's follow-up: a resume
+      await expect(nav.fromHash("!1")).resolves.toMatchObject({ placeholder: true, has_right: true, right_count: 2 })
+      expect(nav.currentChron()).toBe(-1)
+      expect(hashes.at(-1)).toBe("replace #!1")
       expect(queued()).toEqual([])
+      await nav.right() // on 7, marked
+      await expect(nav.reenterLane()).resolves.toMatchObject({ placeholder: true, has_right: true, right_count: 1 })
+      expect(nav.currentChron()).toBe(-1)
+      expect(nav.view().landing()).toBe(10) // the re-entry drained the mark of 7 first
+   })
+
+   it("a hash the lane cannot hold, a goTo no row has, and goToArticle's fallback land on the placeholder", async () => {
+      await boot()
+      await expect(nav.fromHash("99")).resolves.toMatchObject({ placeholder: true, has_right: true, right_count: 8 })
+      expect(nav.currentChron()).toBe(-1)
+      await nav.switchFilter("")
+      await expect(nav.goTo(99)).resolves.toMatchObject({ placeholder: true, has_right: true, right_count: 8 })
+      expect(nav.currentChron()).toBe(-1)
+      await expect(nav.goToArticle(99)).resolves.toMatchObject({ placeholder: true, has_right: true, right_count: 8 })
+      expect(nav.currentChron()).toBe(-1)
+      expect(queued()).toEqual([])
+      expect(urls()).not.toContain(ART(99))
+   })
+
+   it("a caught-up lane's placeholder has nothing ahead", async () => {
+      nav.setUnreadOnly(true)
+      await boot()
+      nav.markRead(7, true)
+      nav.markRead(10, true)
+      const o = await nav.switchFilter("1") // the entry drains the two marks first (§5.3)
+      expect(o).toMatchObject({ placeholder: true, has_left: false, has_right: false, right_count: 0 })
+      expect(nav.view().landing()).toBe(-1)
+      expect(nav.startBacklog()).toBe(null)
+   })
+
+   it("startBacklog is the placeholder's count, synchronously over the view; isMember the view's membership", async () => {
+      await boot()
+      expect(nav.startBacklog()).toBe(null) // no view is open yet
+      expect(nav.isMember(7)).toBe(false)
+      await nav.switchFilter("1")
+      expect(nav.startBacklog()).toBe(2)
+      expect([nav.isMember(7), nav.isMember(5), nav.isMember(-1)]).toEqual([true, false, false])
+      await nav.switchFilter("4") // caught up, shown read: the landing is the newest card, read
+      expect(nav.startBacklog()).toBe(0)
+      nav.setUnreadOnly(true) // an explicit entry: no view until a command opens one
+      expect(nav.startBacklog()).toBe(null)
+      await nav.listAnchor() // an empty unread view: no landing
+      expect(nav.startBacklog()).toBe(null)
+   })
+
+   it("a read target and a tombstone mark nothing", async () => {
+      await boot()
+      await nav.goTo(1) // read already
+      expect(queued()).toEqual([])
+      nav.applyFilter(["1"])
+      await nav.listAnchor() // the view holds 1, 4, 7, 10
+      s.delete([10])
       await nav.goTo(7)
-      expect(queued()).toEqual([3, 5, 6, 7])
+      await nav.right() // onto a 410: its tombstone
+      expect(nav.currentChron()).toBe(10)
+      expect(queued()).toEqual([7])
    })
 
-   it("survives the list (no window change) and dies with the window: a new entry drops it", async () => {
+   it("`u` sticks until the article is shown again", async () => {
       await boot()
       await nav.fromHash("5")
-      nav.applyFilter([]) // back to the lane's own list: the same view
-      await nav.goTo(9)
-      expect(queued()).toEqual([5, 9])
-      await nav.fromHash("10") // the same lane: a resume in the same view
-      nav.applyFilter(["2"]) // another lane: a window change
-      await nav.goTo(11) // reading, later than 10 in id order; but 10 belonged to the dropped window
-      await outbox.flush()
-      expect(s.articles.filter((a) => a.read).map((a) => a.id)).toEqual([0, 1, 2, 4, 5, 9, 11, 12, 13])
+      expect(queued()).toEqual([5])
+      expect(nav.markCurrentUnread()).toBe(true)
+      expect(nav.isRead(5)).toBe(false)
+      await nav.left() // 4, read already
+      expect(nav.isRead(5)).toBe(false)
+      await nav.right() // back onto 5: shown again, read again, by design
+      expect(nav.isRead(5)).toBe(true)
+      expect(nav.markCurrentUnread()).toBe(true)
+      await nav.goTo(9) // a landing later in the view no longer marks it (RDR-08 is gone)
+      expect(nav.isRead(5)).toBe(false)
+      expect(queued()).toEqual([5, 9]) // 5's queued mark is the unread one
+      expect(outbox.pendingRead().get(5)?.read).toBe(false)
    })
 
-   it("a re-entry of the same lane is a window change too: its pending articles are dropped", async () => {
+   it("a superseded pick commits no placeholder for the lane it lost", async () => {
       await boot()
-      await nav.fromHash("5")
-      nav.applyFilter([], { enter: true }) // the same lane, entered again: a new view
-      await nav.goTo(9) // reading, later than 5, and the new view holds 5
-      expect(queued()).toEqual([9])
+      const a = nav.switchFilter("1")
+      const b = nav.switchFilter("2")
+      await expect(a).rejects.toThrow(/lane changed/)
+      await expect(b).resolves.toMatchObject({ placeholder: true })
+      expect(nav.laneToken()).toBe("f:2")
+      expect(nav.currentChron()).toBe(-1)
+      expect(hashes).toEqual(["push #!2"])
+      expect(urls()).not.toContain(ART(7)) // nothing of f:1 was prefetched either
    })
 
-   it("an instance change drops them with the window", async () => {
+   it("a failed landing prefetch leaves the placeholder intact", async () => {
       await boot()
-      await nav.fromHash("5")
-      s.reimport()
-      await data.refresh() // the lane is entered afresh under the new instance
-      await nav.goTo(9) // reading, later than 5
-      expect(queued()).toEqual([9])
-   })
-
-   it("a fallback landing is a resume: goTo an id no row has marks nothing (5f-g)", async () => {
-      await boot()
-      await nav.switchFilter("") // a resume on 3
-      await nav.goTo(99) // no row: the lane's landing, 3, again
-      expect(nav.currentChron()).toBe(3)
+      s.failNext(/^GET \/api\/article\/7/, { status: 500, body: '{"error":"internal"}' })
+      await expect(nav.switchFilter("1")).resolves.toMatchObject({ placeholder: true, has_right: true, right_count: 2 })
+      expect(nav.currentChron()).toBe(-1)
+      // A 410: the view holds 7, the server no longer does.
+      s.delete([7])
+      await expect(nav.fromHash("!1")).resolves.toMatchObject({ placeholder: true, has_right: true })
+      await outbox.flush() // a turn for the prefetch to fail in
+      expect(urls().filter((u) => u === ART(7))).toHaveLength(2)
+      expect(nav.currentChron()).toBe(-1)
+      await expect(nav.right()).resolves.toMatchObject({ article: { t: "Story 7", c: undefined } }) // its tombstone
       expect(queued()).toEqual([])
    })
 
-   it("a consumed article leaves the set: marked unread again, a later reading landing leaves it unread", async () => {
-      await boot()
-      await nav.fromHash("5")
-      await nav.goTo(9) // consumes 5
-      nav.markRead(5, false)
-      await nav.goTo(11)
-      expect(nav.isRead(5)).toBe(false)
-   })
-
-   it("a reading landing on a resume-landed article consumes it too: marked unread there, a later one leaves it unread", async () => {
-      await boot()
-      await nav.fromHash("5") // resume on 5
-      await nav.goTo(5) // reading: 5 itself
-      expect(queued()).toEqual([5])
-      nav.markRead(5, false)
-      await nav.goTo(9) // reading, later than 5
-      expect(nav.isRead(5)).toBe(false)
-      expect(queued()).toEqual([5, 9])
-   })
-
-   it("in ★ Saved the order is save order: a reading landing marks the saves it lands later than", async () => {
-      await boot()
-      for (const id of [9, 3, 6]) s.setSaved(id, true)
-      await data.refresh()
-      await nav.switchFilter(nav.SAVED_TOKEN) // resume on 9, the earliest unread save
-      await nav.goTo(6) // reading: the last save
-      expect(queued()).toEqual([6, 9])
-      await nav.left() // reading: 3, earlier in save order than 6 and later than 9
-      expect(queued()).toEqual([3, 6, 9])
-   })
-
-   it("in ★ Saved a save with no card is marked all the same, landed or consumed (feed −1: no badge moves)", async () => {
+   it("in ★ Saved a pick lands on the placeholder and opening a save marks it; a save with no card is marked with feed −1", async () => {
       await load(big(1005))
       await boot()
       for (let id = 0; id < 1005; id++) s.setSaved(id, true) // 1000..1004 lie past SAVED_CAP: no card
       await data.refresh()
-      await nav.switchFilter(nav.SAVED_TOKEN) // resume on 0, the earliest unread save
-      await nav.goTo(1003, { record: false }) // a resume on a save with no card
-      await nav.goTo(1004) // reading, later in save order than 0 and 1003
-      expect(queued()).toEqual([0, 1003, 1004])
-      await nav.goTo(1001) // reading, on a save with no card
-      expect(queued()).toEqual([0, 1001, 1003, 1004])
-      expect([1001, 1003].map((id) => outbox.pendingRead().get(id)?.feed)).toEqual([-1, -1])
+      await expect(nav.switchFilter(nav.SAVED_TOKEN)).resolves.toMatchObject({ placeholder: true, has_right: true })
+      expect(nav.currentChron()).toBe(-1)
+      expect(queued()).toEqual([])
+      await nav.goTo(1003) // a save with no card
+      expect(queued()).toEqual([1003])
+      expect(outbox.pendingRead().get(1003)?.feed).toBe(-1)
+      await nav.goTo(6)
+      expect(queued()).toEqual([6, 1003])
+      expect(outbox.pendingRead().get(6)?.feed).toBe(0)
    })
 
-   it("re-reading never queues, the RESUME option is a resume, and the marks share the landing's flush", async () => {
+   it("re-reading never queues and the mark shares the landing's flush", async () => {
       await boot()
       await nav.goTo(1) // read already
       expect(queued()).toEqual([])
-      await nav.goTo(5, { record: false })
-      expect(queued()).toEqual([])
+      await nav.goTo(5)
+      expect(queued()).toEqual([5])
       const { effect } = await import("./signals")
       const seen: Array<[number, number]> = []
       const halt = effect(() => void seen.push([model.cursor().chron, model.readRev()]))
       const flushes = seen.length
       const rev = model.readRev()
-      await nav.right() // reading: 6 is unread
+      await nav.right() // 6 is unread
       halt()
       expect(seen.length - flushes).toBe(1)
       expect(seen.at(-1)).toEqual([6, rev + 1])
-   })
-
-   it("a tombstone is never marked", async () => {
-      await boot()
-      nav.applyFilter(["1"])
-      await nav.listAnchor()
-      s.delete([10])
-      await nav.goTo(7, { record: false })
-      await nav.right() // reading, onto a 410
-      expect(queued()).toEqual([7])
-   })
-
-   it("a resume landing onto a tombstone never joins the pending set (5f-k)", async () => {
-      await boot()
-      nav.applyFilter(["1"])
-      await nav.listAnchor() // the view holds 1, 4, 7, 10
-      s.delete([7])
-      await nav.goTo(7, { record: false }) // a resume, onto a 410
-      await nav.goTo(10) // reading, later than 7
-      expect(queued()).toEqual([10])
-   })
-
-   it("an explicit mark settles a resume-landed article: read, then unread, a later reading landing leaves it unread", async () => {
-      await boot()
-      await nav.fromHash("5") // resume on 5
-      nav.markRead(5, true) // the list's double swipe: read…
-      nav.markRead(5, false) // …and unread again
-      await nav.goTo(9) // reading, later than 5
-      expect(nav.isRead(5)).toBe(false)
-      expect(queued()).toContain(9)
-   })
-
-   it("mark unread on a resume-landed article sticks: `u`, then a later reading landing", async () => {
-      await boot()
-      await nav.fromHash("5") // resume on 5
-      expect(nav.markCurrentUnread()).toBe(true)
-      await nav.right() // reading, later than 5
-      expect(nav.isRead(5)).toBe(false)
-   })
-
-   it("mark all read, then the lane's first unread kept unread: a later reading landing leaves it unread", async () => {
-      await boot()
-      await nav.switchFilter("") // resume on 3
-      nav.noteShown(9)
-      nav.markLaneRead()
-      nav.markRead(3, false)
-      await nav.goTo(9) // reading, later than 3
-      expect(nav.isRead(3)).toBe(false)
    })
 })
 
@@ -1204,6 +1232,7 @@ describe("the marks (§7.4)", () => {
       expect(nav.isRead(1)).toBe(false)
       nav.markRead(0, true) // read already: nothing is recorded
       expect([...outbox.pendingRead().keys()]).toEqual([5, 1])
+      nav.select(3, 0) // the list's selection: on screen without a landing
       expect(nav.markCurrentUnread()).toBe(true) // 3 is unread: nothing to record
       expect(nav.isRead(3)).toBe(false)
       nav.markRead(5, false)
@@ -1255,7 +1284,8 @@ describe("the marks (§7.4)", () => {
          [4, 1],
          [5, 2],
       ])
-      await nav.fromHash("10!1") // f:1, opened at the pos: no drain sends the queue
+      await nav.fromHash("1!1") // f:1, opened at a read pos: no drain sends the queue, and nothing is marked
+      nav.noteShown(10) // the list's top visible row
       const h = nav.markLaneRead()!
       expect([...outbox.pendingRead().keys()]).toEqual([5])
       expect(outbox.pendingLaneRecords().map((r) => [r.op, [...r.covered.keys()]])).toEqual([
@@ -1268,23 +1298,26 @@ describe("the marks (§7.4)", () => {
       await load(big(250))
       await boot()
       await nav.switchFilter("") // the range 0..99
-      await nav.goTo(200, { record: false }) // a jump: a second range around 200
+      await nav.goTo(200) // a jump: a second range around 200
       const h = nav.markLaneRead()!
       expect([10, 99, 160, 200].map(nav.isRead)).toEqual([true, true, true, true])
       expect(nav.isRead(201)).toBe(false)
-      expect(h.flipped).toBeGreaterThan(150)
+      expect(h.flipped).toBe(150) // the first range and the second's cards below 200; 200 was shown, so read already
    })
 })
 
 describe("prefetch after a landing (§6.7)", () => {
    it("warms the bodies about 3 ahead in the direction of travel, and the next one's media", async () => {
       await boot()
-      await nav.switchFilter("") // lands on 3
+      await nav.switchFilter("") // the placeholder: only the landing, 3, is prefetched
+      expect(urls().filter((u) => u.startsWith("GET /api/article/"))).toEqual([ART(3)])
+      expect(pf.calls).not.toContain("schedule 4") // no media for a placeholder
+      await nav.right() // on 3
       await vi.waitFor(() => expect(urls()).toEqual(expect.arrayContaining([ART(4), ART(5), ART(6)])))
       expect(urls()).not.toContain(ART(7))
       expect(pf.calls).toContain("schedule 4")
       s.requests.length = 0
-      await nav.goTo(11, { record: false })
+      await nav.goTo(11)
       await nav.left() // travelling back from 11: 10, then 9 8 7 ahead
       await vi.waitFor(() => expect(urls()).toEqual(expect.arrayContaining([ART(9), ART(8), ART(7)])))
       expect(pf.calls.at(-1)).toBe("schedule 9")

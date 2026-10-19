@@ -3,7 +3,8 @@
 // the landing list — and the article, for a #pos — BESIDE GET /api/state
 // rather than after it, and the first route consumes those answers without
 // asking again. Without one, the list follows the state. A #pos naming an
-// article that is gone, or a hash naming a lane that is gone, lands on a lane;
+// article that is gone lands on its lane's not-started placeholder, a hash
+// naming a lane that is gone lands on all;
 // a q: hash under the 3-letter rule asks the server nothing. A boot the server
 // refuses, or one whose session expired, offers a Reload that reloads.
 //
@@ -115,15 +116,29 @@ describe("browser: boot over the read API", () => {
       }
    })
 
-   it("a #pos naming an expired article lands on the lane, with the one article request boot sent", async () => {
+   it("a #pos naming an expired article lands on the lane's placeholder, with the one article request boot sent", async () => {
       const [p, close] = await openPage(browser, `${d.baseUrl}#!`, { wait: waitList })
       try {
          await p.goto("about:blank")
          const at = mark(d)
          await p.goto(`${d.baseUrl}#6`, { waitUntil: "load" })
-         await waitReader(p)
-         // The lane's landing: all's first unread, a resume landing (nothing read).
-         await waitTitle(p, "news title 0")
+         // A pos the lane cannot hold lands on the not-started placeholder (spec
+         // 2026-10-19 §4): the reader surface, no article, all's six unread
+         // armed behind Next. Nothing is shown, so nothing is marked.
+         await p.waitForFunction(
+            () => {
+               const r = document.querySelector<HTMLElement>(".srr-reader")
+               return !!r && !r.hidden && r.classList.contains("srr-reader-empty")
+            },
+            { timeout: 20_000 },
+         )
+         expect(await p.$eval(".srr-reader .srr-empty-eyebrow", (e) => e.textContent)).toBe("All")
+         expect(await p.$eval(".srr-reader .srr-empty-msg", (e) => e.textContent)).toBe(
+            "6 unread. Tap Next to start reading.",
+         )
+         // The placeholder's hash is the lane's LIST hash, never the dead pos: for
+         // the unscoped lane that is `#` alone, which location.hash reads as "".
+         expect(await p.evaluate(() => [location.hash, location.href.endsWith("#")])).toEqual(["", true])
          const asked = since(d, at, /^GET \/api\/article\/6\?/)
          expect(asked).toHaveLength(1) // boot's, beside the state; never asked again
          expect(asked[0].status).toBe(410)

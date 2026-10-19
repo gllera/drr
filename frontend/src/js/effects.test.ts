@@ -391,15 +391,36 @@ describe("restingPane (D4)", () => {
          model.focus.set("list")
       })
 
-   it("paints the panel for a split pane with no live article, and not otherwise", async () => {
+   it("paints the panel wherever the reader is mounted with no live article, never for the list alone", async () => {
       const s = fakes()
       s.restingState.mockResolvedValue(PANEL)
       effects.registerEffects(s)
       await tick()
-      expect(s.restingState).not.toHaveBeenCalled() // narrow: there is no pane
-      splitList()
+      expect(s.restingState).not.toHaveBeenCalled() // narrow, the list alone: no reader is mounted
+      model.focus.set("reader") // narrow, the reader surface on a placeholder (a lane entry on the phone)
       await tick()
       expect(s.renderResting).toHaveBeenCalledExactlyOnceWith(PANEL)
+      model.focus.set("list")
+      await tick()
+      expect(s.restingState).toHaveBeenCalledTimes(1) // the list alone again: nothing to paint
+      splitList()
+      await tick()
+      expect(s.renderResting).toHaveBeenCalledTimes(2) // the split pane beside the list
+   })
+
+   it("never paints over a live reader, on either surface", async () => {
+      const s = fakes()
+      s.restingState.mockResolvedValue(PANEL)
+      signals.batch(() => {
+         model.readerPainted.set(true)
+         model.cursor.set({ chron: 2, feedId: 1 })
+      })
+      effects.registerEffects(s)
+      model.focus.set("reader")
+      await tick()
+      splitList()
+      await tick()
+      expect(s.restingState).not.toHaveBeenCalled()
    })
 
    it("repaints when what the panel counts moves — not on a cursor step, a pane toggle or an idle command", async () => {

@@ -118,6 +118,12 @@ const nav = vi.hoisted(() => {
       // The boot publish of ★ Saved.
       publishSaved: vi.fn(),
       select: vi.fn((chron: number, feedId: number) => seedCursor(chron, feedId)),
+      // Whether the lane's view holds an id (restPaneOnLaneChange). The mock's
+      // lanes match every article, as listAnchor's do; a case that rests the
+      // pane answers false by hand.
+      isMember: vi.fn(() => true),
+      // The feed of a resident card (restPaneOnLaneChange's cursor seat).
+      cardFeed: vi.fn(() => 7),
       reapplyLane: vi.fn(),
       goTo: vi.fn(async () => sf()),
       goToArticle: vi.fn(async () => sf()),
@@ -776,6 +782,7 @@ describe("split view (body.srr-split)", () => {
       nav.isSearchFilter.mockReturnValue(false)
       nav.allUnread.mockReturnValue(0)
       nav.listAnchor.mockImplementation(async () => M?.cursor().chron ?? -1)
+      nav.isMember.mockReturnValue(true)
       data.db.feeds = {} as unknown as import("./data").State["feeds"]
    })
 
@@ -792,11 +799,16 @@ describe("split view (body.srr-split)", () => {
 
    it("returning to the list keeps the open article beside it, and hides it when none is open", async () => {
       await boot()
-      nav.fromHash.mockResolvedValue(showFeed({ has_left: true, has_right: true }))
+      // An article is on screen (per the mocked nav) — the reader pane stays.
+      // The landing seeds the cursor as nav does, INSIDE the landing: a flush
+      // that saw a painted reader with no cursor would be "mounted, not live",
+      // and the restingPane effect would paint the placeholder over it.
+      nav.fromHash.mockImplementation(async () => {
+         seedCursor(2)
+         return showFeed({ has_left: true, has_right: true })
+      })
       hashTo("#2")
       await flush()
-      // An article is on screen (per the mocked nav) — the reader pane stays.
-      seedCursor(2)
       hashTo("#!news")
       await flush()
       expect(document.body.classList.contains("srr-view-list")).toBe(true)
@@ -842,10 +854,12 @@ describe("split view (body.srr-split)", () => {
    // it always was. What must land is the DOM.
    it("writes the re-derived reader chrome while the LIST surface has focus", async () => {
       await boot()
-      nav.fromHash.mockResolvedValue(showFeed({ has_left: true, has_right: true, right_count: 13 }))
+      nav.fromHash.mockImplementation(async () => {
+         seedCursor(2) // as nav does, inside the landing
+         return showFeed({ has_left: true, has_right: true, right_count: 13 })
+      })
       hashTo("#2")
       await flush()
-      seedCursor(2)
       hashTo("#!news") // the LIST takes focus; the article stays in the pane
       await flush()
       expect(nextBtn().disabled).toBe(false)
@@ -868,10 +882,12 @@ describe("split view (body.srr-split)", () => {
    // window under 1000px and back, and it was replaced by "Not started".
    it("keeps the article when the list surface re-enters split from the narrow layout", async () => {
       await boot()
-      nav.fromHash.mockResolvedValue(showFeed({ has_left: true, has_right: true }))
+      nav.fromHash.mockImplementation(async () => {
+         seedCursor(2) // as nav does, inside the landing
+         return showFeed({ has_left: true, has_right: true })
+      })
       hashTo("#2")
       await flush()
-      seedCursor(2)
       const title = document.querySelector(".srr-title")!.textContent
 
       // Narrow: the single-surface list hides the article (and disables its nav).
@@ -1069,6 +1085,27 @@ describe("split view (body.srr-split)", () => {
       expect(nav.goTo).toHaveBeenCalledWith(4)
    })
 
+   // The keyboard's → (and `d`) is the same affordance. Under split a reader-side
+   // lane switch lands the placeholder with the reader focused, and the list's
+   // rebuild has seeded the shared cursor at the lane's anchor, so a nav.right()
+   // from stepRight would open the SECOND article: stepRight shares
+   // startOrStepRight with the Next click.
+   it("keyboard → from a split placeholder opens the highlighted article too", async () => {
+      await boot()
+      nav.fromHash.mockResolvedValue({ ...showFeed({ has_right: true }), placeholder: true })
+      hashTo("#0") // the reader surface on a lane entry's placeholder, Next armed
+      await flush()
+      expect(document.body.classList.contains("srr-view-list")).toBe(false)
+      expect(reader().classList.contains("srr-reader-empty")).toBe(true)
+      seedCursor(4) // the list's anchor seed
+      nav.right.mockClear()
+      nav.goTo.mockClear()
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }))
+      await flush()
+      expect(nav.right).not.toHaveBeenCalled() // would have opened chron 5
+      expect(nav.goTo).toHaveBeenCalledWith(4)
+   })
+
    // …and a placeholder in the READER surface is NOT the opposite case, though it
    // was routed as one on the premise that "pos is -1 (nav.switchFilter put it
    // there), so a →-step resolves the first match itself". Under split the list
@@ -1098,7 +1135,10 @@ describe("split view (body.srr-split)", () => {
    // Off split the premise HOLDS — there is no list on screen to seed the cursor,
    // so a placeholder's Next resolves the first match itself and must keep
    // stepping. The split gate is what keeps the two apart.
-   it("keeps Next stepping on a placeholder in the narrow layout", async () => {
+   // …and off split too, since a split-to-narrow crossing keeps the seed the
+   // list left beside the placeholder: nav.right() from it would open the
+   // SECOND article. The gate is "the surface holds no article" on every layout.
+   it("starts reading AT the seeded article from a narrow placeholder too", async () => {
       await boot()
       await setSplit(false)
       nav.fromHash.mockResolvedValue({ ...showFeed({ has_right: true }), placeholder: true })
@@ -1110,8 +1150,8 @@ describe("split view (body.srr-split)", () => {
       nav.goTo.mockClear()
       nextBtn().click()
       await flush()
-      expect(nav.right).toHaveBeenCalled()
-      expect(nav.goTo).not.toHaveBeenCalled()
+      expect(nav.right).not.toHaveBeenCalled()
+      expect(nav.goTo).toHaveBeenCalledWith(4)
    })
 
    // The pane keeps its article while a query changes under it (a query is a list
@@ -1121,14 +1161,16 @@ describe("split view (body.srr-split)", () => {
    // in the error dialog.
    it("re-derives the pane's chrome when the list switches to a search filter", async () => {
       await boot()
-      nav.fromHash.mockResolvedValue(showFeed({ has_left: true, has_right: true, right_count: 25 }))
+      nav.fromHash.mockImplementation(async () => {
+         seedCursor(2) // as nav does, inside the landing
+         return showFeed({ has_left: true, has_right: true, right_count: 25 })
+      })
       // A live pane's chrome effect may re-probe on the incidental setCursor/lane
       // moves below (a real navigation wouldn't leave the count stale either) —
       // arm the mock so any such probe agrees with the landing it just painted.
       nav.probeCurrent.mockResolvedValue(showFeed({ has_left: true, has_right: true, right_count: 25 }))
       hashTo("#2")
       await flush()
-      seedCursor(2)
       hashTo("#!news")
       await flush()
       expect(nextBtn().disabled).toBe(false)
@@ -1248,10 +1290,12 @@ describe("split view (body.srr-split)", () => {
    // naming different articles.
    it("steps the reader with ←/→ from the LIST surface when the pane is live", async () => {
       await boot()
-      nav.fromHash.mockResolvedValue(showFeed({ has_left: true, has_right: true }))
+      nav.fromHash.mockImplementation(async () => {
+         seedCursor(2) // as nav does, inside the landing
+         return showFeed({ has_left: true, has_right: true })
+      })
       hashTo("#2")
       await flush()
-      seedCursor(2)
       hashTo("#!news") // back to the list surface, article still in the pane
       await flush()
       list.moveSelection.mockClear()
@@ -1262,26 +1306,29 @@ describe("split view (body.srr-split)", () => {
       expect(list.moveSelection).not.toHaveBeenCalled()
    })
 
-   // A lane picked from the LIST surface re-filters the list, and the pane may
-   // be left showing an article that is not in the new lane — with the live
-   // toolbar arrows stepping from a position nothing on screen names. Land the
-   // pane on the same answer the list anchored at… and record NOTHING: a mere
-   // switch must not consume an unread article (nav.switchFilter's own rule, and
-   // the reader-surface path through this picker IS switchFilter).
-   describe("a lane pick brings the resting pane along without consuming an article", () => {
+   // A lane picked from the LIST surface re-filters the list. The pane beside it
+   // RESTS: nothing lands and nothing is marked (shown means read, D79; D33's
+   // follow-up landing is gone). A pane with nothing open is the restingPane
+   // effect's, which paints the new lane's placeholder. A pane still showing an
+   // article of the lane just left is rested by the command itself
+   // (restPaneOnLaneChange: the placeholder, cursor -1), so the pane never names
+   // an article the lane lacks; a pane whose article the new lane still holds
+   // keeps it (RDR-27).
+   describe("a lane pick rests the pane", () => {
       // The pane must really HOLD an article — the follow-up asks the reader,
       // not model.cursor (which the list moves too), so these open one for real.
       const withArticleOpen = async () => {
          await boot()
-         nav.fromHash.mockResolvedValue(showFeed({ has_left: true, has_right: true }))
+         nav.fromHash.mockImplementation(async () => {
+            seedCursor(20) // as nav does, inside the landing
+            return showFeed({ has_left: true, has_right: true })
+         })
          hashTo("#20")
          await flush()
-         seedCursor(20)
          // …then back to the LIST surface with the article still in the pane:
          // picker.onSelect routes a pick by `view`, and this describe drives the
-         // LIST half. (The reader half does NOT bring the pane along on its own —
-         // switchFilter answers a never-opened lane with a placeholder; see
-         // "a lane picked from the READER surface" below.)
+         // LIST half. (The reader half is switchFilter's own placeholder landing;
+         // see "a lane picked from the READER surface" below.)
          hashTo("#!news")
          await flush()
          // The follow-up asks the READER whether a real article is mounted.
@@ -1289,117 +1336,130 @@ describe("split view (body.srr-split)", () => {
          expect(reader().classList.contains("srr-reader-empty")).toBe(false)
       }
 
-      it("lands the pane on the lane's anchor, unrecorded", async () => {
-         await withArticleOpen()
-         nav.listAnchor.mockResolvedValue(40) // the new lane anchors elsewhere
-         nav.goTo.mockClear()
-         pickerHooks()!.onSelect("42")
-         await flush()
-         expect(nav.goTo).toHaveBeenCalledWith(40, { record: false, replace: true })
-      })
-
-      // The follow-up is the PANE catching up, not a trip to the reader. Two
-      // things mistook it for one: guard()'s render path calls showReader(), and
-      // the landing rewrote the `#!tokens` entry goToList had just pushed into a
-      // reader `#pos!tokens` — so a lane picked from the list moved focus into
-      // the article, and a reload opened it.
-      it("keeps the LIST surface and its list hash", async () => {
-         await withArticleOpen()
-         nav.listAnchor.mockResolvedValue(40)
-         nav.tokensSuffix.mockReturnValue("!42")
-         pickerHooks()!.onSelect("42")
-         await flush()
-         expect(document.body.classList.contains("srr-view-list")).toBe(true)
-         const replaced = (history.replaceState as unknown as { mock: { calls: unknown[][] } }).mock.calls
-         expect(replaced[replaced.length - 1][2]).toBe("#!42")
-         expect(localStorage.getItem("srr-hash")).toBe("#!42")
-         // …and the pane is still holding the article it was brought to.
-         expect(reader().hasAttribute("hidden")).toBe(false)
-         expect(reader().classList.contains("srr-reader-empty")).toBe(false)
-      })
-
-      it("does nothing when the open article is still a member of the new lane", async () => {
-         await withArticleOpen()
-         nav.listAnchor.mockResolvedValue(20) // listAnchor keeps the live article
+      it("rests a pane showing another lane's article: the placeholder, the cursor on the lane's anchor, nothing lands", async () => {
+         await withArticleOpen() // the pane shows chron 20
+         nav.isMember.mockReturnValue(false) // the new lane does not hold it
+         nav.listAnchor.mockResolvedValue(40) // the new lane's anchor
          nav.goTo.mockClear()
          nav.last.mockClear()
          pickerHooks()!.onSelect("42")
          await flush()
          expect(nav.goTo).not.toHaveBeenCalled()
          expect(nav.last).not.toHaveBeenCalled()
+         // The seat the list's rebuild declined while the pane was live: the
+         // highlight names what Next will open.
+         expect(nav.select).toHaveBeenLastCalledWith(40, 7)
+         expect(nav.select).not.toHaveBeenCalledWith(-1, -1)
+         expect(reader().classList.contains("srr-reader-empty")).toBe(true)
+         expect(document.body.classList.contains("srr-view-list")).toBe(true)
+      })
+
+      it("keeps a pane whose article the new lane still holds", async () => {
+         await withArticleOpen()
+         nav.isMember.mockReturnValue(true)
+         nav.goTo.mockClear()
+         nav.last.mockClear()
+         pickerHooks()!.onSelect("42")
+         await flush()
+         expect(nav.goTo).not.toHaveBeenCalled()
+         expect(nav.last).not.toHaveBeenCalled()
+         expect(reader().classList.contains("srr-reader-empty")).toBe(false)
+         expect(nav.select).not.toHaveBeenCalledWith(-1, -1)
+      })
+
+      // Resting the pane is the PANE catching up with a lane change made on the
+      // list, not a trip to the reader: the surface stays the list, and the hash
+      // stays the `#!tokens` entry goToList pushed (no landing rewrites it).
+      it("keeps the LIST surface and its list hash", async () => {
+         await withArticleOpen()
+         nav.isMember.mockReturnValue(false)
+         nav.tokensSuffix.mockReturnValue("!42")
+         pickerHooks()!.onSelect("42")
+         await flush()
+         expect(document.body.classList.contains("srr-view-list")).toBe(true)
+         const pushed = (history.pushState as unknown as { mock: { calls: unknown[][] } }).mock.calls
+         expect(pushed[pushed.length - 1][2]).toBe("#!42")
+         expect(localStorage.getItem("srr-hash")).toBe("#!42")
+         // …and the pane is resting, not hidden.
+         expect(reader().hasAttribute("hidden")).toBe(false)
+         expect(reader().classList.contains("srr-reader-empty")).toBe(true)
       })
 
       // Browser back/forward onto ANOTHER lane's list entry is the same pick made
-      // by history instead of the picker: the pane follows it the same way.
-      it("a list hash reached by history lands the pane like a pick, keeping the list surface", async () => {
+      // by history instead of the picker: the pane rests the same way.
+      it("a list hash reached by history rests the pane like a pick, keeping the list surface", async () => {
          await withArticleOpen()
-         nav.listAnchor.mockResolvedValue(40)
+         nav.isMember.mockReturnValue(false)
          nav.tokensSuffix.mockReturnValue("!sport")
+         nav.listAnchor.mockResolvedValue(40)
          nav.goTo.mockClear()
+         nav.last.mockClear()
          hashTo("#!sport")
          await flush()
-         expect(nav.goTo).toHaveBeenCalledWith(40, { record: false, replace: true })
+         expect(nav.goTo).not.toHaveBeenCalled()
+         expect(nav.last).not.toHaveBeenCalled()
+         expect(nav.select).toHaveBeenLastCalledWith(40, 7)
+         expect(reader().classList.contains("srr-reader-empty")).toBe(true)
          expect(document.body.classList.contains("srr-view-list")).toBe(true)
-         const replaced = (history.replaceState as unknown as { mock: { calls: unknown[][] } }).mock.calls
-         expect(replaced[replaced.length - 1][2]).toBe("#!sport")
       })
 
       // Back onto the SAME lane's list entry is Escape made by history: route()
       // re-applies that lane (under unread-only its bounds now sit past the
       // article just read), but the pane keeps its article, exactly as Escape does.
-      it("a list hash for the lane already applied never re-lands the pane", async () => {
+      it("a list hash for the lane already applied never rests the pane", async () => {
          await withArticleOpen() // on #!news
-         nav.listAnchor.mockResolvedValue(21) // the re-applied lane no longer holds 20
+         nav.isMember.mockReturnValue(false) // the re-applied lane no longer holds 20
          nav.goTo.mockClear()
          nav.last.mockClear()
          hashTo("#!news")
          await flush()
          expect(nav.goTo).not.toHaveBeenCalled()
          expect(nav.last).not.toHaveBeenCalled()
+         expect(nav.select).not.toHaveBeenCalledWith(-1, -1)
+         expect(reader().classList.contains("srr-reader-empty")).toBe(false)
       })
 
       it("a list hash reached by history whose lane still holds the article leaves the pane alone", async () => {
          await withArticleOpen()
-         nav.listAnchor.mockResolvedValue(20)
+         nav.isMember.mockReturnValue(true)
          nav.goTo.mockClear()
          nav.last.mockClear()
          hashTo("#!sport")
          await flush()
          expect(nav.goTo).not.toHaveBeenCalled()
          expect(nav.last).not.toHaveBeenCalled()
+         expect(nav.select).not.toHaveBeenCalledWith(-1, -1)
+         expect(reader().classList.contains("srr-reader-empty")).toBe(false)
       })
 
-      it("falls back to the newest when the new lane has no anchor — still unrecorded", async () => {
-         await withArticleOpen()
-         nav.listAnchor.mockResolvedValue(-1)
-         nav.goTo.mockClear()
-         nav.last.mockClear()
-         pickerHooks()!.onSelect("42")
-         await flush()
-         expect(nav.goTo).not.toHaveBeenCalled()
-         expect(nav.last).toHaveBeenCalledWith({ record: false, replace: true })
-      })
-
-      // D33 (design §7.5): a RESTING pane is landed too — the resting condition a
-      // list command creates shows the lane's landing article, unmarked.
-      it("lands a resting pane on the lane's landing too, unrecorded, keeping the list (D33)", async () => {
+      // A pane with nothing open is the restingPane effect's: a pick repaints its
+      // placeholder for the new lane, and nothing lands.
+      it("a lane pick leaves the resting pane resting: nothing lands", async () => {
          await boot()
          expect(reader().classList.contains("srr-reader-empty")).toBe(true) // resting: nothing open
          nav.listAnchor.mockResolvedValue(9)
          nav.goTo.mockClear()
+         nav.last.mockClear()
+         nav.restingState.mockClear()
          pickerHooks()!.onSelect("42")
          await flush()
-         expect(nav.goTo).toHaveBeenCalledWith(9, { record: false, replace: true })
+         expect(nav.goTo).not.toHaveBeenCalled()
+         expect(nav.last).not.toHaveBeenCalled()
+         expect(nav.restingState).toHaveBeenCalled()
+         expect(reader().classList.contains("srr-reader-empty")).toBe(true)
          expect(document.body.classList.contains("srr-view-list")).toBe(true)
       })
 
-      it("a list hash for the lane already applied lands a RESTING pane (D33)", async () => {
+      it("a list hash for the lane already applied leaves the pane resting", async () => {
          await boot()
          nav.listAnchor.mockResolvedValue(9)
          nav.goTo.mockClear()
+         nav.last.mockClear()
          hashTo("#!") // the lane already applied, beside a pane with nothing open
          await flush()
-         expect(nav.goTo).toHaveBeenCalledWith(9, { record: false, replace: true })
+         expect(nav.goTo).not.toHaveBeenCalled()
+         expect(nav.last).not.toHaveBeenCalled()
+         expect(reader().classList.contains("srr-reader-empty")).toBe(true)
       })
 
       it("an empty lane leaves a resting pane resting: the resting panel answers it", async () => {
@@ -1416,9 +1476,11 @@ describe("split view (body.srr-split)", () => {
          expect(reader().classList.contains("srr-reader-empty")).toBe(true)
       })
 
+      // A query is typed WHILE reading: a pane that followed it would jump on
+      // every keystroke, so it stays where it is, member of the result or not.
       it("a search lane is exempt: a query never moves the pane", async () => {
-         await boot()
-         nav.listAnchor.mockResolvedValue(9)
+         await withArticleOpen()
+         nav.isMember.mockReturnValue(false)
          nav.isSearchFilter.mockReturnValue(true)
          nav.goTo.mockClear()
          nav.last.mockClear()
@@ -1426,17 +1488,22 @@ describe("split view (body.srr-split)", () => {
          await flush()
          expect(nav.goTo).not.toHaveBeenCalled()
          expect(nav.last).not.toHaveBeenCalled()
+         expect(nav.select).not.toHaveBeenCalledWith(-1, -1)
+         expect(reader().classList.contains("srr-reader-empty")).toBe(false)
       })
 
-      // The anchor is a request now. Its failure is the list's to report (it
-      // asked the same question), and every caller of the landing is un-awaited.
-      it("an anchor request that fails leaves the pane alone, and nothing escapes", async () => {
+      // The placeholder is a request (the lane's first page). When it fails the
+      // pane is left as it is: the list asked the same question and reports its
+      // own failure with its Retry, which a second popup here would replace.
+      // Nothing escapes: every caller runs the rest un-awaited.
+      it("a placeholder request that fails leaves the pane alone, and nothing escapes", async () => {
          const escaped: unknown[] = []
          const onEscape = (e: unknown) => void escaped.push(e)
          process.on("unhandledRejection", onEscape)
          try {
-            await boot()
-            nav.listAnchor.mockRejectedValue(new Error("GET /api/list: 500"))
+            await withArticleOpen()
+            nav.isMember.mockReturnValue(false)
+            nav.restingState.mockRejectedValueOnce(new Error("GET /api/list: 500"))
             nav.goTo.mockClear()
             nav.last.mockClear()
             pickerHooks()!.onSelect("42")
@@ -1444,6 +1511,8 @@ describe("split view (body.srr-split)", () => {
             await flush()
             expect(nav.goTo).not.toHaveBeenCalled()
             expect(nav.last).not.toHaveBeenCalled()
+            expect(nav.select).not.toHaveBeenCalledWith(-1, -1)
+            expect(reader().classList.contains("srr-reader-empty")).toBe(false)
             expect(document.querySelector(".srr-popup")!.classList.contains("srr-open")).toBe(false)
             expect(escaped).toEqual([])
          } finally {
@@ -1454,19 +1523,21 @@ describe("split view (body.srr-split)", () => {
       it("leaves the pane alone in the narrow layout", async () => {
          await withArticleOpen()
          await setSplit(false)
-         nav.listAnchor.mockResolvedValue(40)
+         nav.isMember.mockReturnValue(false)
          nav.goTo.mockClear()
          nav.last.mockClear()
          pickerHooks()!.onSelect("42")
          await flush()
          expect(nav.goTo).not.toHaveBeenCalled()
          expect(nav.last).not.toHaveBeenCalled()
+         expect(nav.select).not.toHaveBeenCalledWith(-1, -1)
       })
    })
 
-   // A pick made while the READER holds focus goes through nav.switchFilter, a
-   // RESUME landing on the new lane's landing article (design §7.3): the pane
-   // shows what it answered, and app.ts adds no follow-up.
+   // A pick made while the READER holds focus goes through nav.switchFilter,
+   // which lands on the new lane's not-started placeholder (D79: a lane entry
+   // shows no article, Next opens its first). The pane shows what it answered,
+   // and app.ts adds no follow-up.
 
    describe("a lane picked from the READER surface", () => {
       const readingWhenPicked = async () => {
@@ -1478,16 +1549,19 @@ describe("split view (body.srr-split)", () => {
          expect(document.body.classList.contains("srr-view-list")).toBe(false)
       }
 
-      it("is switchFilter's own landing: no follow-up lands the pane", async () => {
+      it("is switchFilter's own placeholder landing: no follow-up lands the pane", async () => {
          await readingWhenPicked()
-         nav.switchFilter.mockResolvedValue(showFeed({ has_left: true, has_right: true }))
+         nav.switchFilter.mockResolvedValue({ ...showFeed({ has_right: true, right_count: 2 }), placeholder: true })
          nav.listAnchor.mockResolvedValue(9)
          nav.goTo.mockClear()
+         nav.last.mockClear()
          pickerHooks()!.onSelect("42")
          await flush()
          expect(nav.switchFilter).toHaveBeenCalledWith("42")
          expect(nav.goTo).not.toHaveBeenCalled()
-         expect(reader().classList.contains("srr-reader-empty")).toBe(false)
+         expect(nav.last).not.toHaveBeenCalled()
+         expect(reader().classList.contains("srr-reader-empty")).toBe(true)
+         expect(nextBtn().disabled).toBe(false) // armed with the lane's backlog
       })
 
       // Caught-up / empty lanes answer a placeholder, and "All caught up" is the
@@ -1544,10 +1618,12 @@ describe("split view (body.srr-split)", () => {
    // that no longer matched the lane.
    it("re-derives the live pane's chrome when the bounds shift from the list surface", async () => {
       await boot()
-      nav.fromHash.mockResolvedValue(showFeed({ has_left: true, has_right: true }))
+      nav.fromHash.mockImplementation(async () => {
+         seedCursor(2) // as nav does, inside the landing
+         return showFeed({ has_left: true, has_right: true })
+      })
       hashTo("#2")
       await flush()
-      seedCursor(2)
       hashTo("#!news") // list surface, article still in the pane
       await flush()
       nav.probeCurrent.mockClear()
@@ -1614,18 +1690,22 @@ describe("split view (body.srr-split)", () => {
       expect(nav.restingState).toHaveBeenCalledTimes(1)
    })
 
-   // A reader-surface placeholder ("Not started", "All caught up") is not the
-   // resting panel's to replace, under split or not (plan D4).
-   it("never paints the resting panel over a reader-surface placeholder", async () => {
+   // A reader-surface placeholder is the normal lane-entry state now (D79): its
+   // pill and Next arming re-derive from the same inputs the split pane's do,
+   // through the same resting paint (renderResting: no focus grab, no title, no
+   // scroll). Inverts plan D4's "never paints over a reader-surface placeholder".
+   it("repaints a reader-surface placeholder's chrome when the read state moves", async () => {
       await boot()
       nav.fromHash.mockResolvedValue({ ...showFeed({ has_right: true }), placeholder: true })
       hashTo("#0")
       await flush()
+      expect(document.body.classList.contains("srr-view-list")).toBe(false)
       nav.restingState.mockClear()
-      const model = await import("./model")
-      model.laneTokens.set(["news"])
+      bumpRead()
       await flush()
-      expect(nav.restingState).not.toHaveBeenCalled()
+      expect(nav.restingState).toHaveBeenCalled()
+      expect(reader().classList.contains("srr-reader-empty")).toBe(true)
+      expect(document.body.classList.contains("srr-view-list")).toBe(false) // focus stayed on the reader
    })
 
    // Before the layout record, showList/showReader both closed the picker, so
@@ -1715,23 +1795,30 @@ describe("split view (body.srr-split)", () => {
       }
    })
 
-   it("boots a list hash under split with the pane on the lane's landing, unrecorded (D33)", async () => {
+   it("boots a list hash under split with the pane resting", async () => {
       nav.listAnchor.mockResolvedValue(4)
       await boot("#!news")
-      expect(nav.goTo).toHaveBeenCalledWith(4, { record: false, replace: true })
+      expect(nav.goTo).not.toHaveBeenCalled()
+      expect(nav.last).not.toHaveBeenCalled()
+      expect(nav.restingState).toHaveBeenCalled()
+      expect(reader().classList.contains("srr-reader-empty")).toBe(true)
       expect(document.body.classList.contains("srr-view-list")).toBe(true)
    })
 
-   it("a crossing into split with the list focused lands the resting pane (D33)", async () => {
+   it("a crossing into split with the list focused leaves the pane resting", async () => {
       stubBreakpoint(false)
       try {
          await boot("#!news")
          nav.listAnchor.mockResolvedValue(4)
          nav.goTo.mockClear()
+         nav.restingState.mockClear()
          crossSplit(true)
          await flush()
          await flush()
-         expect(nav.goTo).toHaveBeenCalledWith(4, { record: false, replace: true })
+         expect(nav.goTo).not.toHaveBeenCalled()
+         expect(nav.last).not.toHaveBeenCalled()
+         expect(nav.restingState).toHaveBeenCalled()
+         expect(reader().classList.contains("srr-reader-empty")).toBe(true)
          expect(document.body.classList.contains("srr-view-list")).toBe(true)
       } finally {
          crossSplit(false)
@@ -1933,11 +2020,15 @@ describe("reader placeholder — directed empty state (no matching articles)", (
       // Prev/save stay dead — nothing behind, nothing to save.
       expect((document.querySelector(".srr-prev") as HTMLButtonElement).disabled).toBe(true)
       expect((document.querySelector(".srr-save") as HTMLButtonElement).disabled).toBe(true)
-      // The armed button really steps: a click routes to nav.right().
-      nav.right.mockResolvedValue(showFeed({ article: { f: 1, a: 0, p: 0, t: "First", l: "", c: "<p>hi</p>" } }))
+      // The armed button really starts reading: a click on a surface holding no
+      // article opens the lane's landing (enterReader → listAnchor → goTo), never
+      // a step from a cursor the list may have seeded.
+      nav.listAnchor.mockResolvedValue(9)
+      nav.goTo.mockResolvedValue(showFeed({ article: { f: 1, a: 9, p: 0, t: "First", l: "", c: "<p>hi</p>" } }))
       next.click()
       await flush()
-      expect(nav.right).toHaveBeenCalled()
+      expect(nav.goTo).toHaveBeenCalledWith(9)
+      expect(nav.right).not.toHaveBeenCalled()
    })
 
    it("clears the empty-state marker when a real article renders next", async () => {
@@ -3137,7 +3228,7 @@ describe("list → reader — open-article button", () => {
 // The list-vs-reader routing in the picker's onSelect callback lives in app.ts.
 // These tests pin that decision, per surface: picking from the LIST re-filters
 // the list in place (selectFilter → applyFilter + goToList); picking from the
-// READER stays in the reader on the picked lane's resume article (switchFilter,
+// READER stays in the reader on the picked lane's not-started placeholder (switchFilter,
 // the same semantics as the W/S / two-finger filter cycle).
 describe("filter picker — the toolbar's filter button (both surfaces)", () => {
    it("tapping the filter button on the LIST opens the picker overlay", async () => {

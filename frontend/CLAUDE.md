@@ -78,9 +78,9 @@ The deep-dives of the layout, gesture, formatting and reactive modules are in
   acknowledgement lowers an entry to the response's `rgen` unless its id was marked again since
   (that mark stays queued); a dropped entry restores the previous value. Marks made offline wait
   in the outbox; a 401 or an expired session keeps them and asks for a reload (RDR-11).
-- **Landings** are reading or resume. A resume landing (the lane's first unread, a deep link) is
-  not marked; it is marked when the next reading landing in the same view lands on a later member
-  (spec §5.2). The split view's resting pane is a resume landing.
+- **Landings** all mark: an article is marked read the moment its body is shown (D79, spec §5.2).
+  A lane entry from the reader lands on the not-started placeholder (cursor −1, Next armed with the
+  backlog); the split view's resting pane is that placeholder and never lands on its own.
 - **The lane window** answers ←/→, the next and arrivals pills, the prefetch targets and the
   pager preview synchronously. A page is requested only within 5 cards of an edge, and ranges merge
   only where the incoming page's own coverage reaches them. ★ Saved and search are the same

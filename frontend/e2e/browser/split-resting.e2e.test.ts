@@ -4,17 +4,18 @@
 // search deep link. Each case is one fresh browser context over the same data
 // dir.
 //
-// What changed from srr: the resting pane is the lane's landing article, shown
-// unmarked (D33), not srr's "Not started" panel; "caught up" is the server's
-// read state, not a device frontier; and the narrow-store-switch case went
-// with multi-store (spec §2.5).
+// What changed from srr: the resting pane is the not-started placeholder
+// (spec 2026-10-19 §5-§6, D79) — the lane's label over its unread backlog,
+// Next armed — painted by an effect, never landed, so nothing is marked until
+// a row is opened; "caught up" is the server's read state, not a device
+// frontier; and the narrow-store-switch case went with multi-store (spec §2.5).
 import type { Browser, Page } from "puppeteer"
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest"
 
 import { startDrr, type DrrServe } from "../drr-serve"
 import { nItems, rssFeed } from "../fixtures"
 import { feedServer, type FeedServer } from "../harness"
-import { launchBrowser, waitList, waitReader } from "./helpers"
+import { launchBrowser, waitList } from "./helpers"
 import { api, drain, openPage } from "./kit"
 
 const splitSettled = (p: Page) =>
@@ -44,7 +45,7 @@ describe("split view — panes built outside a list command", () => {
       await feeds?.close()
    })
 
-   it("widening the narrow list paints the resting pane beside it: the landing article, unmarked", async () => {
+   it("widening the narrow list paints the resting pane beside it: the placeholder, nothing marked", async () => {
       const [page, close] = await openPage(browser, `${d.baseUrl}#!`, {
          viewport: { width: 420, height: 900 },
          wait: waitList,
@@ -52,11 +53,16 @@ describe("split view — panes built outside a list command", () => {
       try {
          await page.setViewport({ width: 1280, height: 900 })
          await splitSettled(page)
-         // The lane's landing — all's first unread, the oldest — not a placeholder.
-         await page.waitForFunction(() => document.querySelector(".srr-title")?.textContent === "news title 0", {
-            timeout: 20_000,
-         })
-         expect(await page.$eval(".srr-reader", (e) => e.classList.contains("srr-reader-empty"))).toBe(false)
+         // The not-started placeholder for all: its 40 unread in the copy, Next
+         // armed, no article shown — so the lane's landing stays unread.
+         await page.waitForFunction(
+            () => document.querySelector(".srr-reader")?.classList.contains("srr-reader-empty") === true,
+            { timeout: 20_000 },
+         )
+         expect(await page.$eval(".srr-reader .srr-empty-eyebrow", (e) => e.textContent)).toBe("All")
+         expect(await page.$eval(".srr-reader .srr-empty-msg", (e) => e.textContent)).toBe(
+            "40 unread. Tap Next to start reading.",
+         )
          expect(await page.$eval(".srr-next", (b) => (b as HTMLButtonElement).disabled)).toBe(false)
          await drain(page)
          expect((await api(d).flags()).get(0)).toBe(false)
@@ -98,7 +104,16 @@ describe("split view — panes built outside a list command", () => {
          storage: { "srr-unread-only": "0" },
       })
       try {
-         await waitReader(page)
+         // "news title 31" is no match for "title 1", so the pos is one the search
+         // lane cannot hold: the reader rests on a placeholder (D79), not on an
+         // article — wait for the surface, not for a title.
+         await page.waitForFunction(
+            () => {
+               const r = document.querySelector<HTMLElement>(".srr-reader")
+               return !!r && !r.hidden && r.classList.contains("srr-reader-empty")
+            },
+            { timeout: 20_000 },
+         )
          await waitList(page)
          await page.waitForFunction(() => document.body.classList.contains("srr-searching"), { timeout: 10_000 })
       } finally {

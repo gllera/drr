@@ -280,22 +280,23 @@ function showFeed(article: IArticleWire, v: LaneView, id: number): IShowFeed {
 }
 
 // ── Landings ──────────────────────────────────────────────────────────────────
-// How a landing should be recorded. `record` is the reading/resume class
-// (§7.3): true for a reading landing (←/→, the pager, q/e, a list row), false
-// for a resume (a lane switch, a restored #pos, the player's jump-back, the
-// split pane's follow-up). `replace` writes the hash with replaceState.
+// One rule for the marks (spec 2026-10-19, D79): every landing that shows an
+// article's body marks it read at once — a list row, ←/→, the pager, q/e, a
+// restored #pos, the player's jump-back, Next from the placeholder. There is
+// no landing class that shows without marking. A lane entry shows no article:
+// it lands on the not-started placeholder (cursor −1, Next armed with the
+// backlog), and so does every fallback for a target the view cannot hold.
+// `replace` writes the hash with replaceState.
 export interface Landing {
-   record?: boolean
    replace?: boolean
 }
 
 // The internal half of a landing: its record, its view, its deadline, the
-// reading class and the direction of travel (prefetch and paging look ahead).
+// hash mode and the direction of travel (prefetch and paging look ahead).
 interface Committed {
    a: Active
    v: LaneView
    deadline: number
-   reading: boolean
    replace: boolean
    dir: Dir
 }
@@ -314,39 +315,15 @@ function isTombstone(article: IArticleWire): boolean {
    return (article.c as string | undefined) === undefined
 }
 
-// The resume-landed articles of the current view not yet marked (RDR-08):
-// a set, kept for one epoch. A window change (an explicit entry, an instance
-// change) drops it; closing the reader does not (spec §5.2).
-let pendingResume: { epoch: number; ids: Set<number> } = { epoch: -1, ids: new Set() }
-
-// A reading landing marks the article read, with every resume-landed article
-// of this view it lands LATER than in reading order (view.compare: id order,
-// save order in ★ Saved, rank order in search); an earlier one stays pending.
-// Only articles whose effective flag is unread are recorded: re-reading never
-// queues. A tombstone (410) is never marked. Landing on a resume-landed
-// article consumes it too: it is marked here, and a later mark unread of it
-// must not be undone by the next reading landing.
-function markReading(c: Committed, target: number, gone: boolean): void {
-   const ids = gone ? [] : [target]
-   if (pendingResume.epoch === c.a.epoch) {
-      pendingResume.ids.delete(target)
-      for (const p of [...pendingResume.ids])
-         if (c.v.compare(target, p) > 0) {
-            ids.push(p)
-            pendingResume.ids.delete(p)
-         }
-   }
-   // An id the view holds no card for (a ★ Saved row past SAVED_CAP, a save
-   // adopted with a state) is recorded as unread, as markRead records it (feed
-   // −1: no badge moves until the next state): effectiveRead is false there.
-   const cards = ids.map((id) => ({ id, f: c.v.card(id)?.f ?? -1, read: c.v.effectiveRead(id) }))
-   readstate.mark(cards, true)
-}
-
-// A resume landing marks nothing; the article waits in the view's set.
-function noteResume(epoch: number, target: number): void {
-   if (pendingResume.epoch !== epoch) pendingResume = { epoch, ids: new Set() }
-   pendingResume.ids.add(target)
+// The article a landing shows is marked read, now (§7.3). Only an article
+// whose effective flag is unread is recorded: re-reading never queues, so a
+// restored #pos of an article shown before costs nothing, and `u` on the
+// article on screen sticks until a landing shows it again. An id the view
+// holds no card for (a ★ Saved row past SAVED_CAP, a save adopted with a
+// state) is recorded as unread, as markRead records it (feed −1: no badge
+// moves until the next state): effectiveRead is false there.
+function markShown(v: LaneView, id: number): void {
+   readstate.mark([{ id, f: v.card(id)?.f ?? -1, read: v.effectiveRead(id) }], true)
 }
 
 // The article for a landing or a re-probe: its body, or its tombstone when it
@@ -379,11 +356,9 @@ async function resolve(target: number, c: Committed): Promise<IShowFeed> {
       if (prefetchTarget() === target) releasePrefetch()
       else abortPrefetch()
       updateHash(c.replace)
-      // The read marks (§7.3), in the landing's flush: the row and the badge
-      // move with the cursor.
-      const gone = isTombstone(article)
-      if (c.reading) markReading(c, target, gone)
-      else if (!gone) noteResume(c.a.epoch, target)
+      // The read mark (§7.3), in the landing's flush: the row and the badge
+      // move with the cursor. A tombstone (410) is never marked.
+      if (!isTombstone(article)) markShown(c.v, target)
    })
    // "The newest card shown" (spec §5.2), and the background page a step close
    // to the range's edge will need (§6.3).
@@ -397,9 +372,34 @@ async function resolve(target: number, c: Committed): Promise<IShowFeed> {
    return showFeed(article, c.v, target)
 }
 
-// The reader's no-article state: an empty lane, a caught-up unread view, an
-// empty store. It clears the cursor and writes the lane's hash.
-function resolveNoMatch(a: Active, replace: boolean): IShowFeed {
+// The one placeholder shape for every "no article on the surface" state: the
+// reader's no-article landing and the split view's resting pane (spec
+// 2026-10-19 §5). No body (the empty article; the surfaces hide the title
+// row), no ←. Next is armed when the lane has a landing, and the pill counts
+// what lies from it on: the landing itself unless it is read (an ordered lane
+// with Show read on and nothing unread lands on its newest card), plus what
+// is ahead of it — the lane's unread backlog. `v` is null while no view can
+// be opened (the resting pane before boot, a lane whose open failed).
+function placeholderOf(v: LaneView | null): IShowFeed {
+   const at = v?.landing() ?? -1
+   let count = 0
+   if (v !== null && at !== -1) count = (v.spec.kind === "ordered" && v.effectiveRead(at) ? 0 : 1) + v.ahead(at)
+   return {
+      article: { f: 0, a: 0, p: 0, t: "", l: "", c: "" },
+      has_left: false,
+      has_right: at !== -1,
+      right_count: count,
+      placeholder: true,
+   }
+}
+
+// Land on the placeholder: a lane entry, a target the view cannot hold, an
+// empty lane, a caught-up unread view, an empty store. It clears the cursor
+// and writes the lane's list hash (`#!tokens`), so a reload lands on the
+// list. The landing article's body is prefetched (not its media) so the first
+// step is as fast as the entry landing was; a prefetch that fails (offline, a
+// 410) is nobody's error, the step itself answers it.
+function resolveNoMatch(a: Active, v: LaneView, replace: boolean): IShowFeed {
    if (a !== active) throw new SupersededLanding()
    batch(() => {
       model.cursor.set({ chron: -1, feedId: -1 })
@@ -408,18 +408,14 @@ function resolveNoMatch(a: Active, replace: boolean): IShowFeed {
       abortPrefetch()
       updateHash(replace)
    })
-   return {
-      article: { f: 0, a: 0, p: 0, t: "(no matching articles)", l: "", c: "" },
-      has_left: false,
-      has_right: false,
-      right_count: 0,
-      placeholder: true,
-   }
+   const at = v.landing()
+   if (at !== -1) state.prefetchArticles([at])
+   return placeholderOf(v)
 }
 
 // Land on `target`, or on the placeholder when it is −1.
 function land(target: number, c: Committed): Promise<IShowFeed> {
-   return target === -1 ? Promise.resolve(resolveNoMatch(c.a, c.replace)) : resolve(target, c)
+   return target === -1 ? Promise.resolve(resolveNoMatch(c.a, c.v, c.replace)) : resolve(target, c)
 }
 
 // One reading step in reading order (design §6.1): ← back, → forward.
@@ -431,7 +427,7 @@ async function step(dir: "left" | "right"): Promise<IShowFeed> {
    const target = await stepFrom(v, cursorChron(), d, deadline)
    if (a !== active) throw new SupersededLanding()
    if (target === -1) throw new LaneEnd(dir === "left" ? "prev" : "next")
-   return resolve(target, { a, v, deadline, reading: true, replace: false, dir: d })
+   return resolve(target, { a, v, deadline, replace: false, dir: d })
 }
 
 export function left(): Promise<IShowFeed> {
@@ -468,7 +464,7 @@ async function edgeLanding(end: "first" | "last", o: Landing): Promise<IShowFeed
    const target = await laneEnd(v, end, deadline)
    if (a !== active) throw new SupersededLanding()
    const dir: Dir = end === "first" ? "forward" : "back"
-   return land(target, { a, v, deadline, reading: o.record ?? true, replace: o.replace ?? false, dir })
+   return land(target, { a, v, deadline, replace: o.replace ?? false, dir })
 }
 
 export function first(o: Landing = {}): Promise<IShowFeed> {
@@ -488,17 +484,19 @@ async function admit(v: LaneView, id: number, deadline?: number): Promise<boolea
    return v.jump(id, { deadline })
 }
 
-// Land on an exact article: opening a list row (reading by default), the
-// split pane's follow-up (RESUME). An id the view cannot hold lands on the
-// lane's landing instead (§7.6: a set lane's non-member, an id no row has).
+// Land on an exact article, shown and marked: opening a list row, Escape and
+// the open-reader button from the list, the split view's first step from the
+// placeholder. An id the view cannot hold (§7.6: a set lane's non-member, an
+// id no row has) lands on the placeholder: showing an article nobody asked
+// for is exactly what a landing must not do.
 export async function goTo(idx: number, o: Landing = {}): Promise<IShowFeed> {
    const deadline = budget()
    const a = active
    const v = await viewOf(a, { deadline })
    const ok = await admit(v, idx, deadline)
    if (a !== active) throw new SupersededLanding()
-   const c: Committed = { a, v, deadline, reading: o.record ?? true, replace: o.replace ?? false, dir: "forward" }
-   return ok ? resolve(idx, c) : land(v.landing(), { ...c, reading: false })
+   const c: Committed = { a, v, deadline, replace: o.replace ?? false, dir: "forward" }
+   return ok ? resolve(idx, c) : land(-1, c)
 }
 
 // A landing's record and view, and whether the view holds its target.
@@ -535,14 +533,14 @@ async function playerView(id: number, deadline: number): Promise<Opened> {
    return enterAt(makeLane([]), id, deadline)
 }
 
-// The mini-player's "go to the episode" (a resume, §7.3): the exact article
-// that owns the media, else the landing of the lane it fell back to.
+// The mini-player's "go to the episode": the exact article that owns the
+// media, shown and marked; else the placeholder of the lane it fell back to.
 export async function goToArticle(id: number): Promise<IShowFeed> {
    const deadline = budget()
    const { a, v, ok } = await playerView(id, deadline)
    if (a !== active) throw new SupersededLanding()
-   const c: Committed = { a, v, deadline, reading: false, replace: false, dir: "forward" }
-   return ok ? resolve(id, c) : land(v.landing(), c)
+   const c: Committed = { a, v, deadline, replace: false, dir: "forward" }
+   return ok ? resolve(id, c) : land(-1, c)
 }
 
 // The view a restored hash lands in. A back/forward step onto the lane already
@@ -557,9 +555,10 @@ async function hashView(lane: Lane, pos: number, deadline: number): Promise<Open
    return { a, v, ok: pos >= 0 && (await admit(v, pos, deadline)) }
 }
 
-// Restore a `#pos!tokens` hash: boot, a reload, back/forward into the reader
-// (a resume, §7.3). A hash with no canonical pos, or a pos its lane cannot
-// hold, lands on the lane's landing.
+// Restore a `#pos!tokens` hash: boot, a reload, back/forward into the reader.
+// A pos names an article that was on screen, so it is shown again — and
+// marked, a no-op in the common case (it was read when shown). A hash with no
+// canonical pos, or a pos its lane cannot hold, lands on the placeholder.
 export async function fromHash(hash: string): Promise<IShowFeed> {
    const deadline = budget()
    if (data.totalArticles() === 0) throw new Error("no articles")
@@ -567,12 +566,13 @@ export async function fromHash(hash: string): Promise<IShowFeed> {
    const pos = isPosInt(posStr) ? Number(posStr) : -1
    const { a, v, ok } = await hashView(makeLane(parseHashTokens(hash)), pos, deadline)
    if (a !== active) throw new SupersededLanding()
-   const c: Committed = { a, v, deadline, reading: false, replace: true, dir: "forward" }
-   return ok ? resolve(pos, c) : land(v.landing(), c)
+   const c: Committed = { a, v, deadline, replace: true, dir: "forward" }
+   return ok ? resolve(pos, c) : land(-1, c)
 }
 
-// A lane switch: an explicit entry landing on the lane's landing (§6.4), a
-// resume. Through the picker and W/S cycling from the reader.
+// A lane switch: an explicit entry, through the picker and W/S cycling from
+// the reader. It shows no article: the view opens at the lane's landing
+// (§6.4), the reader shows the placeholder there, and Next opens the landing.
 export function switchFilter(token: string): Promise<IShowFeed> {
    return enterLane(token === "" ? [] : [token])
 }
@@ -587,7 +587,7 @@ async function enterLane(tokens: readonly string[]): Promise<IShowFeed> {
    const deadline = budget()
    const a = enter(makeLane(tokens))
    const v = await viewOf(a, { deadline })
-   return land(v.landing(), { a, v, deadline, reading: false, replace: false, dir: "forward" })
+   return land(-1, { a, v, deadline, replace: false, dir: "forward" })
 }
 
 // Move the cursor to a list row without landing (the list's keyboard
@@ -631,21 +631,22 @@ export async function probeCurrent(): Promise<IShowFeed | null> {
    return placed ? f : { ...f, has_left: false, has_right: v.landing() !== -1 }
 }
 
-// The split view's resting pane, now only for the placeholders (§7.5): an
-// empty store, a caught-up unread view, an empty lane. Next is armed when the
-// lane has a landing, and the pill counts what lies from it on.
+// The split view's resting pane (§7.5): exactly what the reader's placeholder
+// landing shows for the current lane, without landing — no cursor move, no
+// hash, no prefetch. It opens the view when none is open; a lane whose open
+// fails rests on the bare placeholder (nothing ahead).
 export async function restingState(): Promise<IShowFeed> {
-   const v = await currentView().catch(() => null)
-   const at = v?.landing() ?? -1
-   let count = 0
-   if (v !== null && at !== -1) count = (v.spec.kind === "ordered" && v.effectiveRead(at) ? 0 : 1) + v.ahead(at)
-   return {
-      article: { f: 0, a: 0, p: 0, t: "", l: "", c: "" },
-      has_left: false,
-      has_right: at !== -1,
-      right_count: count,
-      placeholder: true,
-   }
+   return placeholderOf(await currentView().catch(() => null))
+}
+
+// The placeholder's count, synchronously over the active view, for the
+// not-started copy (empty-state.ts): null while the lane has no landing (no
+// view open yet, an empty lane, a caught-up unread view), else the Next
+// pill's number — the lane's unread backlog, 0 with Show read on and nothing
+// unread.
+export function startBacklog(): number | null {
+   const v = view()
+   return v.landing() === -1 ? null : placeholderOf(v).right_count
 }
 
 // The list reports the top visible row: "the newest card shown" (spec §5.2).
@@ -658,13 +659,24 @@ export function isRead(id: number): boolean {
    return view().effectiveRead(id)
 }
 
+// Whether the active view holds `id` (an inserted at-card counts): the split
+// pane asks it of the article it shows when the list's lane changes.
+export function isMember(id: number): boolean {
+   return view().isMember(id)
+}
+
+// The feed of a card the active view holds, −1 when it holds none: what a
+// cursor seat needs beside the id (nav.select takes the pair).
+export function cardFeed(id: number): number {
+   return view().card(id)?.f ?? -1
+}
+
 // ── The marks (§7.4) ─────────────────────────────────────────────────────────
 // One article read or unread: the list's ← swipe in every lane, the reader's
-// mark unread. Applied locally at once and sent through the outbox. An
-// explicit mark settles a resume-landed article: it leaves the pending set, so
-// the next reading landing cannot undo a mark unread of it (§7.3).
+// mark unread. Applied locally at once and sent through the outbox. A mark
+// unread of the article on screen sticks until a landing shows it again
+// (§7.3): no later landing elsewhere touches it.
 export function markRead(id: number, read: boolean): void {
-   if (pendingResume.epoch === active.epoch) pendingResume.ids.delete(id)
    const v = view()
    const card = v.card(id)
    // An article the view holds no card for is recorded whatever its flag (feed

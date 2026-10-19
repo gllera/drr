@@ -148,12 +148,6 @@ function showReader() {
    picker.close()
 }
 
-// A RESUME landing (design §7.3): the pane following a lane change made on the
-// list (D33). It marks nothing — a lane change must not consume an unread
-// article — and leaves no history entry: the user's own act was the pick, not
-// this follow-up.
-const RESUME: nav.Landing = { record: false, replace: true }
-
 function showList() {
    model.focus.set("list")
    picker.close()
@@ -190,9 +184,12 @@ function openArticle(chron: number): Promise<void> {
 }
 
 // The shared "go to the article surface" resolver, reused by every → reader
-// transition (Escape from the list, the open-article toolbar button). Opens the
-// reader at the current reader/selected article when there is one, else the
-// filter's oldest-unseen article (start of the backlog), else its newest.
+// transition (Escape from the list, the open-article toolbar button, and under
+// split the Next click and → from a pane holding no article — startOrStepRight).
+// Opens the reader at the current reader/selected article when there is one,
+// else the lane's landing (its first unread, the row the list highlights on a
+// lane entry), else its newest. Every one of these shows a body and so marks it
+// read (D79: shown means read).
 async function enterReader() {
    const chron = nav.currentChron()
    if (chron >= 0) return openArticle(chron)
@@ -412,7 +409,7 @@ async function renderListSurface() {
    if (token === null) return
    const hold = beginRendering()
    // The list centers + highlights its anchor (the article you were reading /
-   // the lane's resume position) on every arrival. Returning FROM THE READER
+   // the lane's landing) on every arrival. Returning FROM THE READER
    // (back button, browser-back) commits that scroll immediately — the seed's
    // pack is warm from the article on screen; a filter change / boot arrival
    // (focus was already on the list) takes the settle-then-land-once path
@@ -479,10 +476,12 @@ function relayoutPane(): void {
       // pane to rebuild and the reader owns the whole window.
       if (isSplit()) followListCursor()
    } else {
-      // A crossing INTO split with the list focused creates the resting
-      // condition, which D33 lands once the list is built (design §7.5).
+      // A crossing INTO split with the list focused: the pane beside the list
+      // rests (the restingPane effect paints the placeholder for an empty pane;
+      // a pane holding an article of another lane is rested once the list is
+      // built — restPaneOnLaneChange). Nothing lands, nothing is marked.
       const built = renderListSurface()
-      if (crossedIn) void built.then(() => landPaneOnListLane(nav.currentChron()))
+      if (crossedIn) void built.then(restPaneOnLaneChange)
    }
 }
 
@@ -552,8 +551,6 @@ async function route(hash: string) {
       return
    }
    const tokens = nav.parseHashTokens(hash)
-   // Read before the lane write, exactly as selectTokens reads it.
-   const beforeChron = nav.currentChron()
    const beforeLane = model.laneTokens()
    // Held across the lane write until renderListSurface takes its own hold — S16.
    await holdRendering(() => {
@@ -564,11 +561,11 @@ async function route(hash: string) {
       return renderListSurface()
    })
    // A history step onto ANOTHER lane's list entry is that lane's pick made by
-   // the browser: under split the pane follows it the same way. Back onto the
-   // lane already applied is Escape made by the browser, and keeps the pane's
-   // article like Escape does (RDR-27) — unless the pane shows none: then this
-   // list hash (a boot, a reload) created the resting condition D33 lands.
-   if (!arrayEqual(beforeLane, model.laneTokens()) || !reader.hasArticle()) await landPaneOnListLane(beforeChron)
+   // the browser: under split the pane rests the same way a pick rests it. Back
+   // onto the lane already applied is Escape made by the browser, and keeps the
+   // pane's article like Escape does (RDR-27). A pane showing nothing (a boot, a
+   // reload) is the restingPane effect's: it paints the placeholder, nothing lands.
+   if (!arrayEqual(beforeLane, model.laneTokens())) await restPaneOnLaneChange()
 }
 
 // Return to the list from the reader (back button / two-finger cycle / filter
@@ -601,70 +598,68 @@ async function selectTokens(tokens: string[], enter = false) {
    // the debounce window lets the stale applySearchQuery fire ~200ms later and
    // bounce the list back into search. Typing itself never routes through here.
    searchUI.clearSearchDebounce()
-   const beforeChron = nav.currentChron()
    await holdRendering(() => {
       if (enter) nav.applyFilter(tokens, { enter: true })
       else nav.applyFilter(tokens)
       return goToList(true)
    })
-   await landPaneOnListLane(beforeChron)
+   await restPaneOnLaneChange()
 }
 
-// D33 (design §7.5): under split, the pane beside the list shows the lane's
-// landing article as a RESUME landing — whenever a list command leaves it
-// resting (no article) or showing an article of another lane. Its callers are
-// the commands that create that condition: a pick (selectTokens), a list hash
-// (route(): another lane, or a pane with no article — the boot included), and
-// a crossing into split (relayoutPane). An effect may not navigate (S17), so
-// it is these commands, never the restingPane effect, that land.
+// Under split, the pane beside the list RESTS after a lane change made on the
+// list (D79: a lane entry shows no article; the split pane's follow-up landing
+// of D33 is gone). A pane showing nothing is the restingPane effect's: it paints
+// the new lane's not-started placeholder (nav.restingState → reader.renderResting)
+// and nothing lands. That effect never fires for a pane still showing an article
+// of the lane just left — readerLive stays true, the list does not re-seed the
+// cursor, and ←/→ would step from a non-member in id order — so the commands
+// that create that condition rest it here: a pick (selectTokens), a list hash
+// onto another lane (route) and a crossing into split (relayoutPane). An effect
+// may not navigate or paint over a live reader (S17); this is a command, and it
+// never navigates, never writes a hash and never moves focus.
 //
-// It asks the SAME question the list just asked (nav.listAnchor: the cursor
-// while it is a member of the view, else the view's landing; -1 = an empty or
-// caught-up lane) and lands there, so both panes name one article. The pane's
-// article answered again (`beforeChron`, the cursor the command started from)
-// is still a member: no re-render, no scroll back to its top. An empty lane
-// beside a pane that shows nothing either is left to the restingPane effect's
-// placeholder; beside an article of another lane it lands the placeholder
-// (nav.last answers one), so the pane never names an article the lane lacks.
-//
-// record: FALSE (RESUME): a lane change must not consume an unread article —
-// nav.switchFilter, the READER-surface path through the same picker, is a
-// resume landing too. On the phone none of this runs: the reader is hidden.
+// A pane whose article the new lane still holds keeps it (RDR-27's "back onto
+// the lane keeps the pane's article"): membership is asked of the lane's view
+// once the placeholder's request has opened it. Otherwise the pane is painted
+// with the placeholder and the cursor seated on the lane's anchor — the seat
+// the list's own rebuild declined while the live pane held the cursor
+// (list.mayClaimCursor), so the rebuilt rows carry the highlight Next will open
+// (enterReader → that cursor) — after which the effect owns the pane. A lane
+// with no anchor clears it (nav.select(-1, -1)). On the phone none of this
+// runs: the reader is hidden.
 //
 // SEARCH is exempt: a query is typed WHILE reading, and a pane that followed it
 // would jump on every keystroke (§7.5 keeps the exemption). The pane stays
 // where it is, member of the result or not (design §6.1 defines the steps from
 // there).
 //
-// The anchor is a request (the view's first page). When it fails the pane is
-// left as it is: the list asked the same question and reports its own failure
-// with its Retry, which a second popup here would replace — and a landing that
-// lost its premise (an instance change) is nobody's error. Nothing escapes:
-// every caller runs this un-awaited.
-async function landPaneOnListLane(beforeChron: number): Promise<void> {
-   if (!isSplit() || nav.isSearchFilter()) return
+// The placeholder is a request (the view's first page). When it fails the pane
+// is left as it is: the list asked the same question and reports its own
+// failure with its Retry, which a second popup here would replace — and a
+// request that lost its premise (an instance change) is nobody's error. Nothing
+// escapes: every caller runs this un-awaited or awaits it last.
+async function restPaneOnLaneChange(): Promise<void> {
+   if (!isSplit() || nav.isSearchFilter() || !reader.hasArticle()) return
+   let o: IShowFeed
+   try {
+      o = await nav.restingState()
+   } catch {
+      return
+   }
+   const mounted = reader.mountedArticle()
+   if (mounted && nav.isMember(mounted.chron)) return
+   // The view is open (restingState opened it): listAnchor answers from it. A
+   // lane replaced meanwhile whose open fails rejects here too; same answer.
    let anchor: number
    try {
       anchor = await nav.listAnchor()
    } catch {
       return
    }
-   const hasArticle = reader.hasArticle()
-   if (hasArticle && anchor >= 0 && anchor === beforeChron) return
-   if (!hasArticle && anchor < 0) return
-   // replace, not push: the list command already wrote this filter's entry, and
-   // a second would make the first browser-back a visual no-op.
-   await guard(() => (anchor < 0 ? nav.last(RESUME) : nav.goTo(anchor, RESUME)))
-   // The follow-up is the PANE catching up with a lane change made on the list —
-   // it must not be mistaken for going to the reader. Two things do mistake it:
-   // guard()'s render path calls showReader(), and the landing rewrites the
-   // `#!tokens` entry into a reader `#pos!tokens`. Left alone, picking a lane
-   // from the list moved focus into the article and made a reload open it,
-   // against this surface's contract ("you land back on the headlines under the
-   // new lane"). Put both back — showList() is idempotent and keeps the pane's
-   // article on screen.
-   showList()
-   commitListHash(false)
+   const feed = anchor >= 0 ? nav.cardFeed(anchor) : -1
+   reader.renderResting(o)
+   if (feed >= 0) nav.select(anchor, feed)
+   else nav.select(-1, -1)
 }
 
 // `pick`: a picker row, an explicit entry (design §7.2) — the lane already
@@ -690,7 +685,8 @@ function toggleUnseenOnly() {
 const overlayUp = () => picker.isOpen() || lightbox.isOpen() || player.isViewOpen()
 
 // Two-finger vertical swipe = step the filter. In the reader, cycle to the next
-// filter's article; on the list, re-filter the list to the next entry.
+// lane's not-started placeholder (nav.cycleFilter, the same landing a picker
+// pick makes from the reader); on the list, re-filter the list to the next entry.
 function onCycle(dir: number) {
    // The two-finger cycle gesture must not re-filter the list that sits under
    // an open overlay (same input-leak class as the keyboard and
@@ -740,7 +736,29 @@ const stepLeft = () => {
 }
 const stepRight = () => {
    if (!layout().readerSteppable || overlayUp()) return
-   return el.next.disabled ? reader.bumpReaderEdge("next") : guard(() => nav.right())
+   return el.next.disabled ? reader.bumpReaderEdge("next") : startOrStepRight()
+}
+// Next / → / `d` STEP the cursor everywhere except a split-view pane holding NO
+// article, where the same affordance is "start reading" — the placeholder's own
+// copy ("Tap Next to start reading"). A placeholder is built for a cursor of -1,
+// from which a →-step resolves the FIRST match itself — but under split it sits
+// beside a list that has already seeded that shared cursor at the lane's anchor
+// (a reader-side lane switch lands the placeholder with the reader focused and
+// the list rebuilds beside it; the resting pane sits beside a list from the
+// start), so nav.right() would land one PAST it: the panel offers the backlog,
+// opens its SECOND article, and marks the first read behind you. enterReader
+// resolves the same answer Escape and a row tap give: the row the list is
+// highlighting as the panel says this. Off split the cursor is usually -1 and
+// nav.right() would resolve the landing itself — but a split-to-narrow crossing
+// keeps the seed the list left (relayoutPane resets nothing for a placeholder),
+// so the gate is the physical one on EVERY layout: "the surface holds no
+// article", and enterReader answers it (the seeded row, else the landing).
+//
+// Not which panel painted it: a lane entry's placeholder and the resting pane
+// are the same panel, and routing on which of the two it was only moves the
+// skip from one to the other.
+function startOrStepRight(): Promise<unknown> | undefined {
+   return reader.hasArticle() ? guard(() => nav.right()) : enterReader()
 }
 // The pager's committed drag: the SAME guarded step the keyboard uses. Success
 // is "the cursor moved" — resolve() commits pos only on success, guard() owns
@@ -759,13 +777,17 @@ const stepRight = () => {
 async function pagerCommit(side: "prev" | "next"): Promise<boolean> {
    if (layout().focus !== "reader" || overlayUp()) return false
    const before = nav.currentChron()
+   // A forward drag from a placeholder is a start, not a step (startOrStepRight):
+   // it may open the very article the cursor is seeded on, so "the cursor moved"
+   // is not its success signal — "an article is now on screen" is.
+   const hadArticle = reader.hasArticle()
    reader.setEntryTransition("slide")
    try {
-      await guard(() => (side === "prev" ? nav.left() : nav.right()))
+      await (side === "prev" ? guard(() => nav.left()) : startOrStepRight())
    } finally {
       reader.setEntryTransition(null)
    }
-   return nav.currentChron() !== before
+   return nav.currentChron() !== before || (!hadArticle && reader.hasArticle())
 }
 
 const KEY_ACTIONS: Record<string, () => void> = {
@@ -955,13 +977,13 @@ async function init() {
 
    // The filter picker overlay: a pick closes it and routes per surface — from
    // the list, selectFilter re-filters the LIST in place (pushes the #!filter
-   // history entry; you land back on the headlines under the new lane); from
-   // the reader, switchFilter stays IN the reader on the picked lane's resume
-   // article (the same semantics as the W/S / two-finger filter cycle — see
-   // onCycle). That is a RESUME landing on the new lane's landing article
-   // (design §7.3), so the pane beside the list already shows what D33 asks for,
-   // with no follow-up to make. ✕ / Escape just close it — the surface
-   // underneath never moved.
+   // history entry; you land back on the headlines under the new lane, and
+   // under split the pane rests — restPaneOnLaneChange); from the reader,
+   // switchFilter stays IN the reader on the picked lane's not-started
+   // placeholder (cursor -1, Next armed with the backlog, nothing marked — D79;
+   // the same landing as the W/S / two-finger filter cycle, see onCycle), with
+   // no follow-up to make. ✕ / Escape just close it — the surface underneath
+   // never moved.
    // The settings that used to share this surface live in menus.openSettingsMenu.
    picker.setup(el.picker, {
       onSelect: (token) => {
@@ -990,24 +1012,10 @@ async function init() {
    )
 
    el.prev.addEventListener("click", () => guard(() => nav.left()))
-   // Next STEPS the cursor everywhere except a split-view pane holding NO
-   // article, where the same button is the "start reading" affordance its own
-   // copy advertises ("Tap Next to start reading"). Such a panel is built for a
-   // cursor of -1, from which a →-step resolves the FIRST match itself — but
-   // under split it sits beside a list that has already seeded that shared cursor
-   // at the lane's anchor, so the step lands one PAST it: the panel offers the
-   // backlog, opens its SECOND article, and marks the first read behind you.
-   //
-   // The test is the physical one — "the pane holds no article" — not "it is the
-   // RESTING panel": a reader-surface placeholder and the resting panel are the
-   // same panel, and routing on which of the two it was only moves the skip from
-   // one to the other.
-   //
-   // enterReader resolves the same answer Escape and a row tap give, which is
-   // also the row the list is highlighting as it says this.
-   el.next.addEventListener("click", () =>
-      isSplit() && !reader.hasArticle() ? void enterReader() : guard(() => nav.right()),
-   )
+   // Next shares startOrStepRight with the keyboard's → / `d` (stepRight): a
+   // step, or from a split pane holding no article the "start reading" act that
+   // opens the highlighted row.
+   el.next.addEventListener("click", () => void startOrStepRight())
    // The mark menu rides the reader's next pill as a secondary gesture — its
    // only anchor; see menus.markMenuItems.
    menus.bindMarkMenu(el.next)

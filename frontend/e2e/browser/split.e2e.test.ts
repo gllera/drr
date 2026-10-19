@@ -8,9 +8,9 @@ import { clickRow as clickRowOnly, launchBrowser, waitFilled, waitList, waitRead
 import { api, drain, fetchInTurn, settled, sleep } from "./kit"
 
 // The two-pane split view (body.srr-split, ≥1000px), driven through the real
-// SPA in real Chrome: the breakpoint stamp, the resting pane (D33: the lane's
-// landing article, shown unmarked) on a list-only boot, both panes staying
-// visible after the first open, the reader
+// SPA in real Chrome: the breakpoint stamp, the resting pane (the not-started
+// placeholder, D79: no article, Next armed with the lane's backlog) on a
+// list-only boot, both panes staying visible after the first open, the reader
 // arrows pulling the list's cursor row along (list.followCursor), the pane's
 // OWN scroll staying independent of the window (reader) scroll, browser-back to
 // a list hash, and the narrow-viewport regression (single surface, exactly as
@@ -59,9 +59,10 @@ async function withPage(browser: Browser, fn: (p: Page) => Promise<void>): Promi
 }
 
 // The row titled `title` has been opened: the reader shows its own article, has
-// the focus, and nothing is loading. Under split the reader shows an article
-// before any row is opened (D33), so helpers.waitReader already holds while the
-// row's open is still landing.
+// the focus, and nothing is loading. Under split the pane rests on the
+// placeholder before any row is opened (D79), whose title is empty, so
+// helpers.waitReader would hold only once SOME article is shown; this waits for
+// the row's own.
 const waitOpened = (p: Page, title: string) =>
    p.waitForFunction(
       (t) =>
@@ -72,14 +73,12 @@ const waitOpened = (p: Page, title: string) =>
       title,
    )
 
-// helpers.clickRow between the two waits the resting pane makes necessary.
-// Before the click, settled(): D33's resting landing is a guard() landing of
-// its own, made after the list's, and waitList covers only the list's.
-// Whenever the pane's article answers slower than the list's few-frame settle
-// (under load), that landing still holds the navigation mutex when waitList
-// returns, and a click that meets the mutex is dropped: the open never
-// happened, and waitOpened ran out its 20 s. The loading veil is up for
-// exactly that span (kit.settled). After the click, waitOpened.
+// helpers.clickRow between two waits. Before the click, settled(): a landing
+// still in flight (a boot's, a step's) holds the navigation mutex, and a click
+// that meets the mutex is dropped: the open never happened, and waitOpened ran
+// out its 20 s. The loading veil is up for exactly that span (kit.settled).
+// The resting pane itself is an effect's paint (D79), not a landing, and takes
+// no mutex. After the click, waitOpened.
 async function clickRow(p: Page, title: string): Promise<void> {
    await settled(p)
    await clickRowOnly(p, title)
@@ -162,20 +161,22 @@ describe("browser: split view (two-pane desktop)", () => {
 
       expect(await page.evaluate(() => document.body.classList.contains("srr-split"))).toBe(true)
       // The pane RESTS before the session's first open — it does not blank:
-      // it shows the lane's landing article, all's first unread, as a resume
-      // landing (D33), with Next armed to read on from it.
-      await page.waitForFunction(() => document.querySelector(".srr-title")?.textContent === "news title 0", {
-         timeout: 20_000,
-      })
-      expect(await page.$eval("article.srr-reader", (e) => e.classList.contains("srr-reader-empty"))).toBe(false)
+      // it shows the not-started placeholder (D79), no article, with Next
+      // armed to open the lane's first unread.
+      await page.waitForFunction(
+         () => document.querySelector("article.srr-reader")?.classList.contains("srr-reader-empty"),
+         {
+            timeout: 20_000,
+         },
+      )
       expect(await visible(page, "article.srr-reader")).toBe(true)
       expect(await page.$eval(".srr-next", (b) => (b as HTMLButtonElement).disabled)).toBe(false)
       // A resting paint is not a navigation: the LIST keeps the keyboard.
       expect(await page.evaluate(() => document.activeElement?.closest(".srr-content") !== null)).toBe(false)
 
-      // Open the OLDEST article — the one the pane already rests on, so this is
-      // a focus change — not the first (newest) row: the next case steps →
-      // (newer) from here, which the newest article could not.
+      // Open the OLDEST article — the row the list highlights — not the first
+      // (newest) row: the next case steps → (newer) from here, which the newest
+      // article could not.
       await clickRow(page, "news title 0")
       await waitReader(page)
       expect(await visible(page, ".srr-list")).toBe(true) // the list never left
@@ -275,11 +276,11 @@ describe("browser: split view (two-pane desktop)", () => {
       //   document.fonts.ready (the first thing the landing waits on) stays
       //   pending until the open has landed. Released, the landing commits as
       //   it always would.
-      // - D33's resting landing holds the navigation mutex while its article
-      //   loads, and a click that meets it is dropped. A dropped open moves no
+      // - The boot's own landing holds the navigation mutex until it has let
+      //   go, and a click that meets it is dropped. A dropped open moves no
       //   cursor, so the case passed without running the guard (2 runs in 10
-      //   unloaded). Wait the resting landing out, and require the open's own
-      //   article.
+      //   unloaded, back when the resting pane was a landing of its own).
+      //   Wait the landing out, and require the open's own article.
       await withPage(browser, async (p) => {
          const font = d.proxy.hold(HELD_FONT_ROUTE)
          try {
@@ -297,7 +298,7 @@ describe("browser: split view (two-pane desktop)", () => {
             // landing, and an open made after it moves no cursor under an armed
             // landing — the guard would never run, and the case would still pass.
             await waitFilled(p)
-            await settled(p) // the resting landing has let go of the mutex
+            await settled(p) // the boot's landing has let go of the mutex
             // Check and open in ONE task: the anchoring mark is the premise, and
             // it is read where the click is made.
             const armed = await p.evaluate((t) => {
@@ -515,10 +516,12 @@ describe("browser: split view (two-pane desktop)", () => {
       // The LIST-surface lane change specifically: picker.onSelect routes a pick
       // to nav.switchFilter when view is "reader" (the reader has always followed
       // there) but to selectFilter when it is "list" — and in split the reader
-      // pane is still on screen with its arrows live. selectTokens asks the same
-      // question the list just anchored on (nav.listAnchor) and lands the pane on
-      // that answer, unrecorded; without it the pane would keep showing a news
-      // article while Next stepped from an invisible sport position.
+      // pane is still on screen with its arrows live. selectTokens calls
+      // restPaneOnLaneChange (spec 2026-10-19 §6): a pane holding an article the
+      // new lane does not list is repainted as the lane's placeholder and the
+      // cursor is seated on the lane's anchor; without it the pane would keep
+      // showing a news article while Next stepped from an invisible sport
+      // position. Nothing lands, so nothing is marked.
       await withPage(browser, async (p) => {
          await p.setViewport({ width: 1280, height: 900 })
          await p.goto(`${baseUrl}#!`, { waitUntil: "load" })
@@ -548,17 +551,28 @@ describe("browser: split view (two-pane desktop)", () => {
             )
             row?.click()
          })
-         // The reader must land on a Sport article, not stay on news title 0.
-         await p.waitForFunction(() => /^sport title/.test(document.querySelector(".srr-title")?.textContent ?? ""), {
-            timeout: 20_000,
-         })
-         // …and the list pane highlights that same article.
+         // The pane must rest on SPORT's placeholder, not stay on news title 0:
+         // its copy names the lane and its pill counts sport's 15 unread.
          await p.waitForFunction(
             () =>
-               document.querySelector(".srr-list .srr-row-current .srr-row-title")?.textContent ===
-               document.querySelector(".srr-title")?.textContent,
+               !!document.querySelector(".srr-reader.srr-reader-empty") &&
+               document.querySelector(".srr-reader .srr-empty-eyebrow")?.textContent === "Sport",
             { timeout: 20_000 },
          )
+         expect(await p.evaluate(() => document.querySelector(".srr-reader .srr-empty-msg")?.textContent)).toBe(
+            "15 unread. Tap Next to start reading.",
+         )
+         expect(await p.evaluate(() => document.querySelector(".srr-next-count")?.textContent)).toBe("15")
+         // …the list pane highlights the lane's first unread, the row Next opens…
+         await p.waitForFunction(
+            () => document.querySelector(".srr-list .srr-row-current .srr-row-title")?.textContent === "sport title 0",
+            { timeout: 20_000 },
+         )
+         // …and the lane change marked nothing: news title 0 was opened (read),
+         // sport title 0 was never shown.
+         await drain(p)
+         const f = await api(d).flags()
+         expect([f.get(0), f.get(15)]).toEqual([true, false])
       })
    })
 
@@ -882,23 +896,29 @@ describe("browser: split view (two-pane desktop)", () => {
       })
    })
 
-   // The resting pane shows the very article the list highlights (D33: the
-   // pane and the list name one article), and its Next reads on from it —
-   // never skipping it, the bug srr's "start reading" panel once had.
-   it("rests on the article the list highlights, and Next reads on from it", async () => {
+   // The resting pane is the placeholder beside the row the list highlights
+   // (D79), and its Next OPENS that row (app.ts startOrStepRight → enterReader)
+   // — never the one after it, the bug srr's "start reading" panel once had
+   // and a nav.right() from the seeded cursor would bring back.
+   it("rests on the placeholder beside the highlighted row, and Next opens that row", async () => {
       await withPage(browser, async (p) => {
          await p.setViewport({ width: 1280, height: 900 })
          await p.goto(`${baseUrl}#!`, { waitUntil: "load" })
          await waitList(p)
-         // A list-only boot rests the pane on the article the list highlights.
+         // A list-only boot seats the cursor on the lane's anchor and rests the
+         // pane on the placeholder.
          await p.waitForFunction(() => !!document.querySelector(".srr-row-current"), { timeout: 10_000 })
          const highlighted = await p.evaluate(
             () => document.querySelector(".srr-row-current .srr-row-title")?.textContent,
          )
          expect(highlighted).toBe("news title 0")
-         await p.waitForFunction((t) => document.querySelector(".srr-title")?.textContent === t, {}, highlighted)
-         expect(await p.evaluate(() => !!document.querySelector(".srr-reader.srr-reader-empty"))).toBe(false)
+         await p.waitForFunction(() => !!document.querySelector(".srr-reader.srr-reader-empty"), { timeout: 20_000 })
 
+         await settled(p)
+         await p.evaluate(() => (document.querySelector(".srr-next") as HTMLButtonElement).click())
+         await waitOpened(p, "news title 0")
+         // And from the article, Next steps on as it always did.
+         await settled(p)
          await p.evaluate(() => (document.querySelector(".srr-next") as HTMLButtonElement).click())
          await p.waitForFunction(() => document.querySelector(".srr-title")?.textContent === "news title 1", {
             timeout: 20_000,
@@ -920,8 +940,8 @@ describe("browser: split view (two-pane desktop)", () => {
          const all = await p.evaluate(() => document.querySelectorAll(".srr-list a.srr-row").length)
          expect(all).toBeGreaterThan(15)
 
-         // Pick a lane from the READER (view stays "reader": switchFilter keeps
-         // you on the picked lane's resume position).
+         // Pick a lane from the READER (view stays "reader": switchFilter lands
+         // the pane on the picked lane's not-started placeholder).
          await p.evaluate(() => (document.querySelector(".srr-filter") as HTMLElement).click())
          await p.waitForFunction(() => !document.querySelector<HTMLElement>(".srr-picker")!.hidden, { timeout: 10_000 })
          await p.evaluate(() => {
@@ -1059,45 +1079,51 @@ describe("browser: split view (two-pane desktop)", () => {
       })
    })
    // A lane change made from the READER surface goes through nav.switchFilter,
-   // a RESUME landing on the lane's first unread (design §7.3): the pane shows
-   // it and the list highlights it, and it is NOT marked — the server still
-   // has it unread — until the next reading landing (Next) lands later than
-   // it, which then marks both. srr once blanked the pane here and skipped the
-   // first article on Next.
-   it("lands the pane on the new lane's first unread instead of blanking, without consuming it", async () => {
+   // a landing on the lane's not-started placeholder (spec 2026-10-19 §4, D79):
+   // the pane shows no article, the list's rebuild seeds the highlight on the
+   // lane's first unread, and nothing is marked. Next from that placeholder
+   // opens the HIGHLIGHTED row (startOrStepRight → enterReader), not the one
+   // after it — srr once blanked the pane here and skipped the first article
+   // on Next, and a nav.right() from the seeded cursor would do the same.
+   it("rests the pane on the new lane's placeholder; Next opens its FIRST article", async () => {
       await withPage(browser, async (p) => {
          await p.setViewport({ width: 1280, height: 900 })
          await p.goto(`${baseUrl}#!`, { waitUntil: "load" })
          await waitList(p)
          await clickRow(p, "news title 5")
          await waitReader(p)
-         // Sport has never been opened, so switchFilter has no resume position.
          await p.evaluate(() => (document.querySelector(".srr-filter") as HTMLElement).click())
          await p.waitForFunction(() => !document.querySelector<HTMLElement>(".srr-picker")!.hidden, { timeout: 10_000 })
          await p.evaluate(() => {
             const row = [...document.querySelectorAll(".srr-picker a")].find((e) => e.textContent?.includes("Sport"))
             ;(row as HTMLElement | undefined)?.click()
          })
-         await p.waitForFunction(() => document.querySelector(".srr-title")?.textContent === "sport title 0", {
-            timeout: 20_000,
-         })
-         // Not a placeholder, and the row it names is the one the list highlights.
-         expect(await p.evaluate(() => !!document.querySelector(".srr-reader.srr-reader-empty"))).toBe(false)
-         expect(await p.evaluate(() => document.querySelector(".srr-row-current .srr-row-title")?.textContent)).toBe(
-            "sport title 0",
+         // The placeholder, and the row the list highlights is the lane's first unread.
+         await p.waitForFunction(() => !!document.querySelector(".srr-reader.srr-reader-empty"), { timeout: 20_000 })
+         await p.waitForFunction(
+            () => document.querySelector(".srr-row-current .srr-row-title")?.textContent === "sport title 0",
+            { timeout: 20_000 },
          )
-         // A lane change marks NOTHING: the article on screen is still unread.
+         // A lane change marks NOTHING: only the news row opened before is read.
          await drain(p)
-         expect((await api(d).flags()).get(15)).toBe(false) // sport title 0
+         let f = await api(d).flags()
+         expect([f.get(5), f.get(15), f.get(16)]).toEqual([true, false, false])
 
-         // …and stepping on from it reaches the SECOND article, not the third.
+         // Next opens the FIRST article (shown, so marked)…
+         await settled(p)
+         await p.evaluate(() => (document.querySelector(".srr-next") as HTMLButtonElement).click())
+         await waitOpened(p, "sport title 0")
+         await drain(p)
+         expect((await api(d).flags()).get(15)).toBe(true)
+         // …and stepping on from it reaches the SECOND, not the third.
+         await settled(p)
          await p.evaluate(() => (document.querySelector(".srr-next") as HTMLButtonElement).click())
          await p.waitForFunction(() => document.querySelector(".srr-title")?.textContent === "sport title 1", {
             timeout: 20_000,
          })
          await drain(p)
-         const f = await api(d).flags()
-         expect([f.get(15), f.get(16)]).toEqual([true, true])
+         f = await api(d).flags()
+         expect([f.get(15), f.get(16), f.get(17)]).toEqual([true, true, false])
       })
    })
 
