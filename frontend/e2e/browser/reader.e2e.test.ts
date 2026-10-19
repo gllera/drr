@@ -61,11 +61,20 @@ const waitBoot = (p: Page) =>
       { timeout: 20000 },
    )
 
-// Open the filter picker and pick ★ Saved.
+// Open the filter picker and press its ★ (the saved lane as a toggle, D83):
+// the panel stays open, so close it before reading the list underneath.
 async function pickSaved(page: Page): Promise<void> {
    await page.click(".srr-filter")
-   await page.waitForSelector('.srr-picker-filter a[data-value="~saved"]', { timeout: 20000 })
-   await page.click('.srr-picker-filter a[data-value="~saved"]')
+   await page.waitForSelector(".srr-picker .srr-picker-saved:not([hidden])", { timeout: 20000 })
+   await page.click(".srr-picker .srr-picker-saved")
+   await page.waitForFunction(
+      () => document.querySelector(".srr-picker-saved")?.getAttribute("aria-pressed") === "true",
+      {
+         timeout: 20000,
+      },
+   )
+   await page.keyboard.press("Escape")
+   await page.waitForFunction(() => (document.querySelector(".srr-picker") as HTMLElement).hidden)
    await waitList(page)
 }
 

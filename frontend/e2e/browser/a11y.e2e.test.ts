@@ -58,7 +58,7 @@ const DEFERRED: Record<string, string> = {
    //     carries the datelines, ages, day dividers, unread counts and status
    //     footer.
    //  2. The per-source OKLCH ramp and --accent render on 13%-tint backgrounds
-   //     mixed from the SAME hue (.srr-row-current, .srr-scope-chip), landing at
+   //     mixed from the SAME hue (.srr-row-current, .srr-picker-all), landing at
    //     3.8-4.2:1. The ramp is deliberately uniform ("every slot shares one
    //     lightness + chroma", tokens.css), so clearing it means re-tuning all 8
    //     hues darker — a design-system change, not a test fix.

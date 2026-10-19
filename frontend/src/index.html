@@ -152,7 +152,7 @@
               full-viewport panel with its own scroll, so the list keeps its scroll
               position untouched underneath. Two faces (D82) share this skeleton:
               the FILTER face, opened by the toolbar's filter button (.srr-filter,
-              both surfaces) — picker.ts renders the [ALL] / ★ Saved scope-chip
+              both surfaces) — picker.ts renders the tag groups, the watch rules and the feed
               pair and the feed / tag rows (tag groups, feeds — chips, health
               tints, inline ×N unread counts) into .srr-picker-filter, and
               picking one closes the overlay and re-filters the list — and the
@@ -168,7 +168,21 @@
                <button class="srr-picker-close" aria-label="Close" title="Close">
                   <svg class="srr-dismiss-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9.5l6 6 6-6" /></svg>
                </button>
-               <h2 class="srr-picker-title">Feeds</h2>
+               <!-- The title is the All control on the Filter face (D83): "Feeds"
+                    with the store-wide unread count, a tap picking the All lane;
+                    the Manage face shows its own plain title. picker.ts swaps them
+                    with the face (the hidden property). -->
+               <h2 class="srr-picker-title">
+                  <button class="srr-picker-all" type="button" title="Show all feeds">Feeds<span class="srr-picker-all-count"></span></button>
+                  <span class="srr-picker-title-manage" hidden>Manage feeds</span>
+               </h2>
+               <!-- ★ — the saved lane as a toggle (D83): pressed while the lane is
+                    ★ Saved, a press flips between it and All with the panel staying
+                    open (like Show read). Absent while nothing is saved and on the
+                    Manage face; picker.ts syncs it on every render(). -->
+               <button class="srr-picker-saved" aria-pressed="false" aria-label="Saved articles" title="Saved articles" hidden>
+                  <span class="srr-picker-saved-icon" aria-hidden="true">&#9733;</span>
+               </button>
                <!-- The Manage face's two controls (admin-integration design §4.6,
                     D82): ⓘ opens the store card ("All feeds" — the pulse, Fetch all,
                     Maintenance…), "Add feed…" the empty feed editor. picker.ts shows

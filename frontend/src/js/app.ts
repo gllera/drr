@@ -150,9 +150,14 @@ function showReader() {
    picker.close()
 }
 
+// The picker's ★ toggle (D83) moves the lane with the overlay staying open —
+// the one lane change that is not a pick. showList closes the picker on every
+// other path; this flag, set only around that toggle's navigation, keeps it.
+let pickerStays = false
+
 function showList() {
    model.focus.set("list")
-   picker.close()
+   if (!pickerStays) picker.close()
 }
 
 // The ONE door to "put this article on the reader surface", shared by the row
@@ -1001,6 +1006,18 @@ async function init() {
       // under the overlay (the picker re-renders its own rows). The overlay stays
       // open so you keep browsing feeds in the new mode.
       onToggleShowRead: toggleUnseenOnly,
+      // The header's ★ (D83): flip the lane between ★ Saved and All, the overlay
+      // staying open — the same routing as a pick, minus the close.
+      onToggleSaved: async () => {
+         const token = nav.getCurrentFilterKey() === nav.SAVED_TOKEN ? "" : nav.SAVED_TOKEN
+         pickerStays = true
+         try {
+            if (layout().focus === "reader") await guard(() => nav.switchFilter(token))
+            else await selectFilter(token)
+         } finally {
+            pickerStays = false
+         }
+      },
    })
 
    // The list opens an article in the reader through the same guard mutex as

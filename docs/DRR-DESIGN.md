@@ -96,8 +96,11 @@ console in, and because its phases shipped as one change set nothing ever linked
 there is no redirect and the reader's hash grammar (§5.3) did not grow.
 
 - **Feeds** are the picker's **Manage face** (D82). The picker has two faces that share only the list
-  container and the close chevron. The **Filter face** is the reader's: `Feeds` and Show read in
-  the header, the "Filter feeds…" box, the lanes and the feeds with their unread counts, a row tap
+  container and the close chevron. The **Filter face** is the reader's: the title `Feeds ×N` (the
+  store-wide unread count; a tap picks the All lane), ★ (the saved lane as a toggle, pressed while
+  the lane is ★ Saved, flipping to All and back with the panel open; absent while nothing is
+  saved) and Show read in the header, the "Filter feeds…" box, then the tag groups, the watch
+  rules and the feeds with their unread counts — no All or ★ Saved row (D83) — a row tap
   picking the filter (the Info row mode, its ⓘ toggle, the feed info card, the watch-rule card and
   the ★ Favorites row mode with its lane are gone). The
   **Manage face** is the operator's: `Manage feeds`, **ⓘ** (the store card) and "Add feed…" in the

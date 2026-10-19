@@ -88,11 +88,11 @@ describe("browser: the frozen unread view", () => {
          await drain(p)
          expect((await api(d).flags()).get(3)).toBe(true)
 
-         // An explicit entry — the picker's [ALL], the lane already shown —
-         // opens a fresh unread view, which no longer holds it.
+         // An explicit entry — the picker's title (All, D83), the lane already
+         // shown — opens a fresh unread view, which no longer holds it.
          await p.click(".srr-filter")
-         await p.waitForSelector('.srr-picker [data-value=""]', { timeout: 20_000 })
-         await p.click('.srr-picker [data-value=""]')
+         await p.waitForSelector(".srr-picker .srr-picker-all", { timeout: 20_000 })
+         await p.click(".srr-picker .srr-picker-all")
          await p.waitForFunction(() => !document.querySelector('.srr-list a.srr-row[data-chron="3"]'), {
             timeout: 20_000,
          })

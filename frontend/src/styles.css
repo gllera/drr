@@ -1819,7 +1819,7 @@ body:not(.srr-view-list):not(.srr-split) .srr-toolbar {
    }
 }
 
-/* Picker filter list — the feed / tag / [ALL] / ★Saved rows inside the picker
+/* Picker filter list — the feed / tag / watch rows inside the picker
    overlay. Reuses the row-content styles the retired toolbar dropdown used (rows,
    tag groups, source chips, health-tinted labels, unread badges); it's a static
    in-flow panel inside the overlay's own scroll, so it carries no absolute
@@ -1861,24 +1861,6 @@ body:not(.srr-view-list):not(.srr-split) .srr-toolbar {
       &.srr-active:hover {
          background: color-mix(in srgb, var(--accent) 22%, transparent);
       }
-   }
-   /* Scope chips — the [ALL] / ★ Saved meta filters side by side above the
-      feed rows. They aren't feeds (no source chip to align with), so they
-      read as a borderless segmented pair split by one hairline separator;
-      the active one wears the same srr-active tint as any picked row. */
-   & .srr-picker-scope {
-      display: flex;
-      margin-bottom: 0.4rem;
-   }
-   & a.srr-scope-chip {
-      flex: 1 1 0;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      border-radius: var(--radius);
-   }
-   & a.srr-scope-chip + a.srr-scope-chip {
-      border-left: 1px solid var(--faint);
    }
    /* Source-color chip on feed rows — the same per-feed color (data-src →
       --src) as the row's list rail and the reader spine, so a source is picked
@@ -1995,8 +1977,7 @@ body:not(.srr-view-list):not(.srr-split) .srr-toolbar {
    display: none;
 }
 
-/* Feed rows + tag headers lay out as flex (the scope chips above carry their
-   own flex) so the title shrinks and ellipsizes while the source chip /
+/* Feed rows + tag headers lay out as flex so the title shrinks and ellipsizes while the source chip /
    unread count hold their size. The title is shrink-only (no grow), so the
    count sits right after the name instead of at the row's far edge. */
 .srr-picker-filter a.srr-feed-row {
@@ -2304,13 +2285,52 @@ body:not(.srr-split) .srr-pane-toggle {
    margin-right: auto;
    font-size: var(--text-md);
 }
-/* The picker header's pills — the Filter face's unread-only view toggle
-   ("Show read", was the settings menu's checkbox), and the Manage face's ⓘ
-   (the store card) and "Add feed…" pills. picker.ts shows each face's set
-   through the hidden property; the UA's [hidden] rule hides the two that
-   carry no display override, and .srr-picker-store[hidden] below restates it
-   for the flex one. A compact wire-voice pill: muted outline when off,
-   accent-tinted when pressed — the same vocabulary as a selected picker row. */
+/* The title's All control (D83): a button wearing the heading's own type — no
+   chrome, the heading's size and weight — so it reads as the title, with the
+   store-wide "×N" after it in the rows' badge voice, and the active tint
+   (the same accent the picked row wears) while the All lane is shown. */
+.srr-picker-all {
+   display: inline-flex;
+   align-items: baseline;
+   padding: 0;
+   border: none;
+   background: none;
+   color: inherit;
+   font: inherit;
+   cursor: pointer;
+   &:hover,
+   &:focus-visible {
+      color: var(--accent);
+   }
+   &.srr-active {
+      color: var(--accent);
+   }
+   /* The Manage face hides it (the hidden property); the author display
+      above would outrank the UA's [hidden], so the hidden state is restated —
+      the same cascade trap .srr-picker-saved[hidden] notes. */
+   &[hidden] {
+      display: none;
+   }
+}
+.srr-picker-all-count {
+   margin-left: 0.4rem;
+   font-size: 0.75rem;
+   font-style: italic;
+   font-weight: normal;
+   color: var(--muted);
+   &:empty {
+      display: none;
+   }
+}
+/* The picker header's pills — the Filter face's ★ (the saved lane as a
+   toggle, D83) and unread-only view toggle ("Show read", was the settings
+   menu's checkbox), and the Manage face's ⓘ (the store card) and "Add feed…"
+   pills. picker.ts shows each face's set through the hidden property; the
+   UA's [hidden] rule hides the two that carry no display override, and the
+   [hidden] rule below restates it for the two flex ones. A compact
+   wire-voice pill: muted outline when off, accent-tinted when pressed — the
+   same vocabulary as a selected picker row. */
+.srr-picker-saved,
 .srr-picker-store,
 .srr-picker-add,
 .srr-picker-showread {
@@ -2347,6 +2367,7 @@ body:not(.srr-split) .srr-pane-toggle {
    rounds up to a circle: equal padding, glyph centered. The author
    display:flex would outrank the UA's [hidden]{display:none}, so the hidden
    state is restated (the same cascade trap .srr-player[hidden] notes). */
+.srr-picker-saved,
 .srr-picker-store {
    display: flex;
    align-items: center;
@@ -2354,8 +2375,14 @@ body:not(.srr-split) .srr-pane-toggle {
    padding: 0.35rem;
    min-width: 2.2rem;
 }
+.srr-picker-saved[hidden],
 .srr-picker-store[hidden] {
    display: none;
+}
+.srr-picker-saved-icon {
+   display: block;
+   font-size: var(--text-base);
+   line-height: 1.2rem;
 }
 .srr-picker-store-icon {
    display: block;
@@ -2940,14 +2967,6 @@ body:not(.srr-split) .srr-pane-toggle {
    & svg {
       fill: currentColor;
    }
-}
-/* "★ Saved" scope chip count — the same inline italic "×N" phrase as the
-   unread counts. */
-.srr-picker-filter .srr-saved-num {
-   margin-left: 0.4rem;
-   font-size: 0.75rem;
-   font-style: italic;
-   color: var(--muted);
 }
 /* In-between states (empty / caught-up / no-match / cold) — a quiet centered
    station, not a top-floating void: mono eyebrow (the wire voice) over one plain

@@ -227,7 +227,7 @@ describe("browser: the management dialogs", () => {
       try {
          await page.click(".srr-filter")
          await waitPicker(page)
-         expect(await page.$eval(".srr-picker-title", (e) => e.textContent)).toBe("Feeds")
+         expect(await page.$eval(".srr-picker-all", (e) => e.firstChild!.textContent)).toBe("Feeds")
          expect(await page.$eval(".srr-picker", (e) => e.classList.contains("srr-picker-managemode"))).toBe(false)
          expect(await page.$eval(".srr-picker-add", (e) => (e as HTMLElement).hidden)).toBe(true)
          expect(await page.$(".srr-picker-manage")).toBeNull()
@@ -235,7 +235,10 @@ describe("browser: the management dialogs", () => {
          await page.waitForFunction(() => (document.querySelector(".srr-picker") as HTMLElement | null)?.hidden)
 
          await openManage(page)
-         expect(await page.$eval(".srr-picker-title", (e) => e.textContent)).toBe("Manage feeds")
+         expect(await page.$eval(".srr-picker-title-manage", (e) => e.textContent)).toBe("Manage feeds")
+         // The VISIBLE title: the All button is hidden by property, which its own
+         // display rule once outranked ("FeedsManage feeds").
+         expect(await page.$eval(".srr-picker-title", (e) => (e as HTMLElement).innerText.trim())).toBe("Manage feeds")
          expect(await page.$eval(".srr-picker", (e) => e.classList.contains("srr-picker-managemode"))).toBe(true)
          expect(await page.$eval(".srr-picker-add", (e) => (e as HTMLElement).hidden)).toBe(false)
          expect(await page.$eval(".srr-picker-add", (e) => e.textContent)).toBe("Add feed…")

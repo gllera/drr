@@ -1,6 +1,6 @@
 // The filter picker overlay and the mark menu, driven through the real UI
 // (ported from srr's picker.e2e at drr-fork-point; plan 5k; design §8.3,
-// plan 5i's 5i-c and 5i-d). Pick a feed row / a tag header / the [ALL] chip
+// plan 5i's 5i-c and 5i-d). Pick a feed row / a tag header / the title's All
 // and watch the list re-filter; enter the picker's Manage face from the
 // settings menu and open the feed card (the editor with its Health and
 // Content sections, D82), the tag card and the store card from its rows; open
@@ -39,12 +39,14 @@ const waitPicker = (p: Page) =>
       return !!el && !el.hidden
    })
 
-// Open the picker and pick a row by its data-value (feed id / tag / "" = [ALL]).
+// Open the picker and pick a row by its data-value (feed id / tag), or "" for
+// All — the header's title button (D83), not a row.
 const pickFilter = async (p: Page, value: string) => {
    await p.click(".srr-filter")
    await waitPicker(p)
-   await p.waitForSelector(`.srr-picker [data-value="${value}"]`)
-   await p.click(`.srr-picker [data-value="${value}"]`)
+   const sel = value === "" ? ".srr-picker .srr-picker-all" : `.srr-picker [data-value="${value}"]`
+   await p.waitForSelector(sel)
+   await p.click(sel)
 }
 
 // The Manage face has one way in (D82): the settings menu's "Manage feeds…"
@@ -118,7 +120,7 @@ describe("browser: filter picker & mark menu", () => {
 
    const open = () => openPage(browser, d.baseUrl, { wait: waitList })
 
-   it("picks a feed from the picker, then returns via the [ALL] scope chip", async () => {
+   it("picks a feed from the picker, then returns via the title's All", async () => {
       const [page, close] = await open()
       try {
          expect((await $rowTitles(page)).length).toBe(4)
@@ -128,7 +130,7 @@ describe("browser: filter picker & mark menu", () => {
          await waitRowTitles(page, ["sport title 1", "sport title 0"])
          expect(await page.$eval(".srr-feed-name", (e) => e.textContent)).toBe("Sport")
 
-         await pickFilter(page, "") // the [ALL] scope chip
+         await pickFilter(page, "") // the title's All
          await waitRowTitles(page, ["sport title 1", "sport title 0", "news title 1", "news title 0"])
       } finally {
          await close()
@@ -154,7 +156,7 @@ describe("browser: filter picker & mark menu", () => {
       const [page, close] = await open()
       try {
          await openManage(page)
-         expect(await page.$eval(".srr-picker-title", (e) => e.textContent)).toBe("Manage feeds")
+         expect(await page.$eval(".srr-picker-title-manage", (e) => e.textContent)).toBe("Manage feeds")
          expect(await page.$eval(".srr-picker-add", (e) => (e as HTMLElement).hidden)).toBe(false)
          expect(await page.$eval(".srr-picker-showread", (e) => (e as HTMLElement).hidden)).toBe(true)
          expect(await page.$(".srr-picker-info")).toBeNull()
@@ -236,7 +238,7 @@ describe("browser: filter picker & mark menu", () => {
    })
 
    // Every badge is read from the resident state (design §5.1, 5i-c): feeds
-   // from their unread counts, the tag header from its feeds, [ALL] from all
+   // from their unread counts, the tag header from its feeds, the title from all
    // of them, and a watch rule from its UNREAD hits — not srr's total hits. A
    // mark moves them through the mark response.
    it("badges every row from the state, a watch rule with its unread hits, and follows a mark", async () => {
@@ -244,7 +246,7 @@ describe("browser: filter picker & mark menu", () => {
       try {
          await page.click(".srr-filter")
          await waitPicker(page)
-         expect(await badge(page, '.srr-picker-filter a[data-value=""]')).toBe("×4")
+         expect(await page.$eval(".srr-picker-all-count", (e) => e.textContent)).toBe("×4")
          expect(await badge(page, '.srr-picker-filter a[data-value="0"]')).toBe("×2")
          expect(await badge(page, '.srr-picker-filter a[data-value="1"]')).toBe("×2")
          expect(await badge(page, ".srr-watch-group [data-value='w:ones']")).toBe("×2")
@@ -262,7 +264,7 @@ describe("browser: filter picker & mark menu", () => {
                   ?.textContent === "×1",
             { timeout: 20_000 },
          )
-         expect(await badge(page, '.srr-picker-filter a[data-value=""]')).toBe("×3")
+         expect(await page.$eval(".srr-picker-all-count", (e) => e.textContent)).toBe("×3")
          expect(await badge(page, '.srr-picker-filter a[data-value="1"]')).toBe("×1")
       } finally {
          await close()
@@ -356,14 +358,14 @@ describe("browser: filter picker & mark menu", () => {
          await page.waitForFunction(() => (document.querySelector(".srr-picker") as HTMLElement | null)?.hidden)
          await page.click(".srr-filter")
          await waitPicker(page)
-         expect(await page.$eval(".srr-picker-title", (e) => e.textContent)).toBe("Feeds")
+         expect(await page.$eval(".srr-picker-all", (e) => e.firstChild!.textContent)).toBe("Feeds")
          await page.waitForFunction(
             () =>
                document.querySelector('.srr-picker-filter a[data-value="1"]')?.querySelector(".srr-unread")
                   ?.textContent === "×3",
             { timeout: 20_000 },
          )
-         expect(await badge(page, '.srr-picker-filter a[data-value=""]')).toBe("×5")
+         expect(await page.$eval(".srr-picker-all-count", (e) => e.textContent)).toBe("×5")
          expect(await badge(page, '.srr-picker-filter a[data-value="0"]')).toBe("×2")
       } finally {
          await close()

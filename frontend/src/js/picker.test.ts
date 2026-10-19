@@ -96,7 +96,10 @@ type Picker = typeof import("./picker")
 
 const SKELETON =
    `<section class="srr-picker" hidden>` +
-   `<header class="srr-picker-head"><h2 class="srr-picker-title">Feeds</h2>` +
+   `<header class="srr-picker-head"><h2 class="srr-picker-title">` +
+   `<button class="srr-picker-all" type="button">Feeds<span class="srr-picker-all-count"></span></button>` +
+   `<span class="srr-picker-title-manage" hidden>Manage feeds</span></h2>` +
+   `<button class="srr-picker-saved" aria-pressed="false" hidden></button>` +
    `<button class="srr-picker-store" hidden></button>` +
    `<button class="srr-picker-add" hidden>Add feed…</button>` +
    `<button class="srr-picker-showread" aria-pressed="false"></button>` +
@@ -169,6 +172,7 @@ const hooks = {
    onSelect: vi.fn(),
    onClose: vi.fn(),
    onToggleShowRead: vi.fn(),
+   onToggleSaved: vi.fn(),
 }
 
 async function mount(): Promise<Picker> {
@@ -242,7 +246,7 @@ describe("open / close", () => {
 })
 
 describe("filter list", () => {
-   it("renders [ALL] and feed rows; picking one fires onSelect with its token", async () => {
+   it("renders feed rows and no All row; a row pick and the title's All each fire onSelect", async () => {
       data.groupFeedsByTag.mockReturnValue({
          tagged: new Map(),
          sortedTags: [],
@@ -250,13 +254,15 @@ describe("filter list", () => {
       })
       const picker = await mount()
       picker.open()
-      const all = $<HTMLAnchorElement>('.srr-picker-filter a[data-value=""]')
-      expect(all.textContent).toContain("[ALL]")
+      expect($$('.srr-picker-filter a[data-value=""]')).toHaveLength(0)
+      expect($$(".srr-picker-filter .srr-picker-scope")).toHaveLength(0)
       $<HTMLAnchorElement>('.srr-picker-filter a[data-value="5"]').dispatchEvent(
          new MouseEvent("click", { bubbles: true, cancelable: true }),
       )
       expect(hooks.onSelect).toHaveBeenCalledWith("5")
-      all.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }))
+      const all = $<HTMLButtonElement>(".srr-picker-all")
+      expect(all.textContent).toBe("Feeds")
+      all.click()
       expect(hooks.onSelect).toHaveBeenCalledWith("")
    })
 
@@ -272,16 +278,27 @@ describe("filter list", () => {
       expect(data.groupFeedsByTag).toHaveBeenCalledWith(false)
    })
 
-   it("shows a ★ Saved row only when something is saved", async () => {
+   it("shows the header's ★ only when something is saved; it toggles the lane, with no count and no row", async () => {
       const picker = await mount()
       picker.open()
-      expect($(".srr-picker-filter").querySelector('a[data-value="~saved"]')).toBeNull()
+      const star = $<HTMLButtonElement>(".srr-picker-saved")
+      expect(star.hidden).toBe(true)
+      expect($$('.srr-picker-filter a[data-value="~saved"]')).toHaveLength(0)
       nav.savedCount.mockReturnValue(4)
       picker.render()
-      const saved = $<HTMLAnchorElement>('.srr-picker-filter a[data-value="~saved"]')
-      expect(saved.textContent).toContain("★ Saved")
-      // The saved count reads as the same inline "×N" phrase as the unread counts.
-      expect(saved.querySelector(".srr-saved-num")!.textContent).toBe("×4")
+      expect(star.hidden).toBe(false)
+      expect(star.textContent).not.toContain("4")
+      expect(star.getAttribute("aria-pressed")).toBe("false")
+      expect($$('.srr-picker-filter a[data-value="~saved"]')).toHaveLength(0)
+      star.click()
+      expect(hooks.onToggleSaved).toHaveBeenCalledTimes(1)
+      expect(hooks.onSelect).not.toHaveBeenCalled()
+      // Pressed while the lane is ★ Saved (the lane moves through app.ts; the
+      // pickerRows effect re-renders).
+      nav.getCurrentFilterKey.mockReturnValue(nav.SAVED_TOKEN)
+      picker.render()
+      expect(star.getAttribute("aria-pressed")).toBe("true")
+      expect(picker.isOpen()).toBe(true)
    })
 
    it("groups tagged feeds and a tag-toggle click expands/collapses without selecting", async () => {
@@ -329,7 +346,7 @@ describe("filter list", () => {
       const picker = await mount()
       picker.open() // no await, no flush: the counts are the resident state's
       const badge = (sel: string) => $(sel).querySelector(".srr-unread")?.textContent
-      expect(badge('.srr-picker-filter a[data-value=""]')).toBe("×7")
+      expect($(".srr-picker-all-count").textContent).toBe("×7") // the title carries the store-wide total
       expect(badge(".srr-picker-filter .srr-tag-header")).toBe("×3")
       expect(badge('.srr-picker-filter a[data-value="1"]')).toBe("×3")
       expect(badge('.srr-picker-filter a[data-value="2"]')).toBe("×4")
@@ -351,7 +368,7 @@ describe("filter list", () => {
       expect($$('.srr-picker-filter a[data-value="1"] .srr-unread').map((e) => e.textContent)).toEqual(["×2"])
    })
 
-   it("badges [ALL] with nav's store-wide total, not a sum over the rows", async () => {
+   it("badges the title with nav's store-wide total, not a sum over the rows", async () => {
       data.groupFeedsByTag.mockReturnValue({
          tagged: new Map([["news", [feed({ id: 1, title: "A", tag: "news" })]]]),
          sortedTags: ["news"],
@@ -361,11 +378,10 @@ describe("filter list", () => {
       nav.allUnread.mockReturnValue(11) // e.g. a feed this mode does not list
       const picker = await mount()
       picker.open()
-      const all = $<HTMLAnchorElement>('.srr-picker-filter a[data-value=""]')
-      expect(all.querySelector(".srr-unread")!.textContent).toBe("×11")
+      expect($(".srr-picker-all-count").textContent).toBe("×11")
    })
 
-   it("leaves [ALL] unnumbered when everything is read (badge only above zero)", async () => {
+   it("leaves the title unnumbered when everything is read (badge only above zero)", async () => {
       data.groupFeedsByTag.mockReturnValue({
          tagged: new Map(),
          sortedTags: [],
@@ -374,7 +390,7 @@ describe("filter list", () => {
       seedUnread({ 1: 0 })
       const picker = await mount()
       picker.open()
-      expect($<HTMLAnchorElement>('.srr-picker-filter a[data-value=""]').querySelector(".srr-unread")).toBeNull()
+      expect($(".srr-picker-all-count").textContent).toBe("")
    })
 
    it("a feed with id 0 is a row like any other: listed, badged and picked (D5)", async () => {
@@ -527,8 +543,8 @@ describe("filter list", () => {
       expect($(".srr-picker-filter .srr-tag-group").classList.contains("srr-tag-collapsed")).toBe(false)
    })
 
-   it("tints exactly the active filter row with srr-active, following the current key", async () => {
-      nav.savedCount.mockReturnValue(3) // so the ★ Saved scope chip renders alongside [ALL]
+   it("tints exactly the active filter with srr-active, following the current key — the title for All", async () => {
+      nav.savedCount.mockReturnValue(3)
       data.groupFeedsByTag.mockReturnValue({
          tagged: new Map(),
          sortedTags: [],
@@ -537,16 +553,21 @@ describe("filter list", () => {
       const picker = await mount()
       picker.open()
       const active = () => $$(".srr-picker-filter .srr-active").map((e) => e.getAttribute("data-value"))
-      // Default current key "" → [ALL] wears the tint alone.
-      expect(active()).toEqual([""])
-      // Feed 5 active → the tint moves to its row (and off [ALL]).
+      const title = () => $(".srr-picker-all").classList.contains("srr-active")
+      // Default current key "" → the title wears the tint, no row does.
+      expect(active()).toEqual([])
+      expect(title()).toBe(true)
+      // Feed 5 active → the tint moves to its row (and off the title).
       nav.getCurrentFilterKey.mockReturnValue("5")
       picker.render()
       expect(active()).toEqual(["5"])
-      // ★ Saved active → the scope chip wears it.
+      expect(title()).toBe(false)
+      // ★ Saved active → the header's ★ is pressed; no row, no title tint.
       nav.getCurrentFilterKey.mockReturnValue(nav.SAVED_TOKEN)
       picker.render()
-      expect(active()).toEqual([nav.SAVED_TOKEN])
+      expect(active()).toEqual([])
+      expect(title()).toBe(false)
+      expect($(".srr-picker-saved").getAttribute("aria-pressed")).toBe("true")
    })
 })
 
@@ -591,7 +612,7 @@ describe("show-read toggle (picker header)", () => {
 // store, a tag caption for its members. The feed card is the editor's
 // (manage/feed-editor.test.ts, manage/feed-health.test.ts), not a card here.
 describe("the store and tag cards (from the Manage face)", () => {
-   const allRow = () => $('.srr-picker-filter a[data-value=""]') // the Filter face's [ALL] chip
+   const allBtn = () => $<HTMLButtonElement>(".srr-picker-all") // the Filter face's title = All
    const storeBtn = () => $(".srr-picker-store")
    const caption = (tag: string) => $(`.srr-picker-filter a.srr-manage-caption[data-value="${tag}"]`)
 
@@ -742,7 +763,7 @@ describe("the store and tag cards (from the Manage face)", () => {
       expect($$(".srr-info-actions a")).toHaveLength(0) // admin.html is gone (design §4.4)
    })
 
-   it("the Filter face opens no card: ⓘ is hidden there, [ALL] and a tag header pick", async () => {
+   it("the Filter face opens no card: ⓘ is hidden there, the title's All and a tag header pick", async () => {
       const a = feed({ id: 1, title: "A", tag: "news" })
       data.db.feeds = { 1: a }
       data.groupFeedsByTag.mockReturnValue({ tagged: new Map([["news", [a]]]), sortedTags: ["news"], untagged: [] })
@@ -750,7 +771,7 @@ describe("the store and tag cards (from the Manage face)", () => {
       picker.open()
       expect($$(".srr-manage-caption")).toHaveLength(0)
       expect(storeBtn().hidden).toBe(true)
-      allRow().dispatchEvent(click())
+      allBtn().click()
       expect(hooks.onSelect).toHaveBeenCalledWith("")
       $(".srr-picker-filter .srr-tag-header").dispatchEvent(click())
       expect(hooks.onSelect).toHaveBeenCalledWith("news")
@@ -905,23 +926,23 @@ describe("type-to-filter (RDR9)", () => {
       threeFeeds()
       const picker = await mount()
       picker.open()
-      expect(visible()).toEqual(["", "news", "1", "2", "3"])
+      expect(visible()).toEqual(["news", "1", "2", "3"])
       // Diacritic-insensitive, case-insensitive — the search fold, not a
       // hand-rolled toLowerCase.
       type("ambito")
       expect(visible()).toEqual(["2"])
       type("")
-      expect(visible()).toEqual(["", "news", "1", "2", "3"])
+      expect(visible()).toEqual(["news", "1", "2", "3"])
    })
 
-   it("filters the scope chips too, and a tag header match shows (and expands) its whole group", async () => {
+   it("a query matching no row shows the empty note; a tag header match shows (and expands) its whole group", async () => {
       threeFeeds()
-      nav.savedCount.mockReturnValue(2) // so ★ Saved renders beside [ALL]
+      nav.savedCount.mockReturnValue(2) // the header's ★ is not a row, so "saved" matches nothing
       const picker = await mount()
       picker.open()
-      // "saved" hits the ★ Saved chip alone — [ALL] and every feed drop out.
       type("saved")
-      expect(visible()).toEqual(["~saved"])
+      expect(visible()).toEqual([])
+      expect($<HTMLElement>(".srr-picker-empty").hidden).toBe(false)
       // A tag header match carries its members, and the group is force-expanded
       // so the query doesn't answer with a collapsed (empty-looking) group.
       type("news")
@@ -988,7 +1009,7 @@ describe("type-to-filter (RDR9)", () => {
          type("ambito")
          key($(".srr-picker-search-input"), "Escape")
          expect($<HTMLInputElement>(".srr-picker-search-input").value).toBe("")
-         expect(visible()).toEqual(["", "news", "1", "2", "3"])
+         expect(visible()).toEqual(["news", "1", "2", "3"])
          expect(claimed).toEqual([true]) // the overlay stays open
          expect(picker.isOpen()).toBe(true)
          // Query already empty → not ours; app.ts sees it and closes the overlay.
@@ -1007,7 +1028,7 @@ describe("type-to-filter (RDR9)", () => {
       picker.close()
       picker.open()
       expect($<HTMLInputElement>(".srr-picker-search-input").value).toBe("")
-      expect(visible()).toEqual(["", "news", "1", "2", "3"])
+      expect(visible()).toEqual(["news", "1", "2", "3"])
    })
 
    it("re-applies the live query to rows a re-render rebuilt", async () => {
@@ -1139,7 +1160,11 @@ describe("the Manage face", () => {
    const settle = async () => {
       for (let i = 0; i < 10; i++) await tick()
    }
-   const title = () => $(".srr-picker-title").textContent
+   // The visible title: the All button on the Filter face, the plain span on Manage.
+   const title = () => {
+      const all = $<HTMLButtonElement>(".srr-picker-all")
+      return all.hidden ? $(".srr-picker-title-manage").textContent : all.firstChild!.textContent
+   }
    const input = () => $<HTMLInputElement>(".srr-picker-search-input")
    const rows = () => $$<HTMLAnchorElement>(".srr-picker-filter a.srr-manage-row")
    const captions = () => $$(".srr-picker-filter .srr-manage-caption")
@@ -1164,6 +1189,9 @@ describe("the Manage face", () => {
       expect($(".srr-picker").classList.contains("srr-picker-managemode")).toBe(true)
       expect($<HTMLButtonElement>(".srr-picker-add").hidden).toBe(false)
       expect($<HTMLButtonElement>(".srr-picker-showread").hidden).toBe(true)
+      expect($<HTMLButtonElement>(".srr-picker-saved").hidden).toBe(true) // something is saved, still hidden here
+      expect($<HTMLButtonElement>(".srr-picker-all").hidden).toBe(true)
+      expect($(".srr-picker-all-count").textContent).toBe("")
       expect(input().placeholder).toBe("Find a feed…")
    })
 
@@ -1175,10 +1203,12 @@ describe("the Manage face", () => {
       expect($(".srr-picker").classList.contains("srr-picker-managemode")).toBe(false)
       expect($<HTMLButtonElement>(".srr-picker-add").hidden).toBe(true)
       expect($<HTMLButtonElement>(".srr-picker-showread").hidden).toBe(false)
+      expect($<HTMLButtonElement>(".srr-picker-saved").hidden).toBe(false)
+      expect($<HTMLButtonElement>(".srr-picker-all").hidden).toBe(false)
       expect(input().placeholder).toBe("Filter feeds…")
-      // The Filter face's rows are back: [ALL] + ★ Saved, the tag group with its
-      // toggle, no captions or manage rows.
-      expect($$(".srr-picker-filter .srr-scope-chip").map((c) => c.textContent)).toEqual(["[ALL]", "★ Saved×1"])
+      // The Filter face's rows are back: the tag group with its toggle, no
+      // captions or manage rows (All and ★ Saved live in the header).
+      expect($$(".srr-picker-filter .srr-scope-chip")).toHaveLength(0)
       expect($$(".srr-picker-filter .srr-tag-toggle")).toHaveLength(1)
       expect(rows()).toHaveLength(0)
       expect(captions()).toHaveLength(0)

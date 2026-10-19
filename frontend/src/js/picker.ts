@@ -64,12 +64,23 @@ export type PickerHooks = {
    // surface reconciliation (list rebuild / reader re-probe); the picker only
    // re-renders its own rows afterward (their visibility tracks the mode).
    onToggleShowRead: () => void
+   // Flip the lane between ★ Saved and All (the header's ★ toggle, D83). Like
+   // onToggleShowRead, the overlay stays open; the picker re-renders through
+   // the pickerRows effect when the lane moves.
+   onToggleSaved: () => void
 }
 
 let root: HTMLElement
 let filterBox: HTMLElement
-// The header's title: "Feeds" on the Filter face, "Manage feeds" on the Manage face.
-let titleEl: HTMLElement
+// The header's title. On the Filter face it is the All control (D83): the
+// "Feeds" button with the store-wide unread count, a tap picking the All
+// lane; the Manage face shows its plain "Manage feeds" span instead.
+let allBtn: HTMLButtonElement
+let allCount: HTMLElement
+let manageTitle: HTMLElement
+// The header's ★ — the saved lane as a toggle (D83): pressed while the lane
+// is ★ Saved; absent while nothing is saved and on the Manage face.
+let savedBtn: HTMLButtonElement
 // The header's "Show read" toggle button — aria-pressed tracks the mode (pressed
 // = read articles shown = unread-only OFF), synced on every render(). Filter
 // face only: the Manage face lists every feed whatever the mode.
@@ -122,7 +133,12 @@ export function setup(el: HTMLElement, h: PickerHooks): void {
    root = el
    hooks = h
    filterBox = el.querySelector(".srr-picker-filter") as HTMLElement
-   titleEl = el.querySelector(".srr-picker-title") as HTMLElement
+   allBtn = el.querySelector(".srr-picker-all") as HTMLButtonElement
+   allCount = el.querySelector(".srr-picker-all-count") as HTMLElement
+   manageTitle = el.querySelector(".srr-picker-title-manage") as HTMLElement
+   allBtn.addEventListener("click", () => hooks.onSelect(""))
+   savedBtn = el.querySelector(".srr-picker-saved") as HTMLButtonElement
+   savedBtn.addEventListener("click", () => hooks.onToggleSaved())
    ;(el.querySelector(".srr-picker-close") as HTMLElement).addEventListener("click", () => hooks.onClose())
    // The "Show read" toggle: flip the mode via app.ts. The rows re-render for
    // the new mode through the pickerRows effect (model.unreadOnly moved); a
@@ -234,7 +250,17 @@ export function render(): void {
    // Pressed = read articles are shown (unread-only OFF) — the button reads as
    // "this option is active", the standard toggle-button semantic.
    showReadBtn.setAttribute("aria-pressed", String(!nav.isUnreadOnly()))
-   if (rowMode === "manage") renderManageList()
+   const manage = rowMode === "manage"
+   // The title's count is the whole backlog, nav's store-wide sum — absent at
+   // zero, like every row's — and the title wears the active tint while the
+   // All lane is the one shown. The ★ toggle reads the lane too.
+   const total = manage ? 0 : nav.allUnread()
+   allCount.textContent = total > 0 ? `×${countBadge(total)}` : ""
+   const key = nav.getCurrentFilterKey()
+   allBtn.classList.toggle("srr-active", !manage && key === "")
+   savedBtn.setAttribute("aria-pressed", String(key === nav.SAVED_TOKEN))
+   savedBtn.hidden = manage || nav.savedCount() === 0
+   if (manage) renderManageList()
    else renderFilterList()
 }
 
@@ -249,7 +275,8 @@ function setRowMode(m: RowMode): void {
    const manage = m === "manage"
    rowMode = m
    root.classList.toggle("srr-picker-managemode", manage)
-   titleEl.textContent = manage ? "Manage feeds" : "Feeds"
+   allBtn.hidden = manage
+   manageTitle.hidden = !manage
    showReadBtn.hidden = manage
    addBtn.hidden = !manage
    storeBtn.hidden = !manage
@@ -484,24 +511,9 @@ function renderFilterList(): void {
    const unreadRows: [HTMLAnchorElement, Feed][] = []
    const headerRows: [HTMLElement, Feed[], number][] = []
 
-   // The two meta filters ride side by side as a scope-chip pair above the
-   // feed rows — they aren't feeds (no source chip, no health), so they read
-   // as scope pills rather than list members. [ALL]'s unread count is the
-   // whole-store total; ★ Saved only shows when something is saved, and [ALL]
-   // goes full-width alone until then.
-   const scope = el("div", "srr-picker-scope")
-   const allRow = link("", "[ALL]", cls("srr-scope-chip", ""))
-   scope.appendChild(allRow)
-   const savedN = nav.savedCount()
-   if (savedN > 0) {
-      const savedRow = link(nav.SAVED_TOKEN, "★ Saved", cls("srr-scope-chip", nav.SAVED_TOKEN))
-      const num = el("span", "srr-saved-num")
-      // Same inline "×N" phrase as the unread counts, so the two chips read alike.
-      num.textContent = `×${savedN}`
-      savedRow.appendChild(num)
-      scope.appendChild(savedRow)
-   }
-   frag.appendChild(scope)
+   // No All or ★ Saved row (D83): All is the header's title and ★ Saved the
+   // header's ★ toggle, so the list is the things to narrow to — the tag
+   // groups, the watch rules and the feeds.
 
    // One group builder for the tag groups. The append ORDER is load-bearing and
    // easy to get subtly wrong: fillUnread inserts each badge BEFORE the
@@ -579,7 +591,7 @@ function renderFilterList(): void {
    filterBox.replaceChildren(frag)
    // The badges come from the resident state, synchronously, so the panel is
    // numbered the moment it shows and the query below sees what the mode hides.
-   fillUnread(unreadRows, headerRows, allRow)
+   fillUnread(unreadRows, headerRows)
    fillWatch(watchRows)
    // The signature the scroll memory is compared against — every row token in
    // render order plus the view mode.
@@ -593,15 +605,7 @@ function renderFilterList(): void {
 // applied counts, adjusted by the outbox's queued marks (step-5 design §5.1).
 // When unread-only is on, fully-read rows and groups hide, except the active
 // lane's own.
-function fillUnread(
-   rows: [HTMLAnchorElement, Feed][],
-   headers: [HTMLElement, Feed[], number][],
-   allRow: HTMLAnchorElement,
-): void {
-   // [ALL]'s number is the whole backlog, nav's store-wide sum. Absent at zero,
-   // like every row's.
-   const total = nav.allUnread()
-   if (total > 0) allRow.appendChild(unreadBadge(total))
+function fillUnread(rows: [HTMLAnchorElement, Feed][], headers: [HTMLElement, Feed[], number][]): void {
    const hideRead = nav.isUnreadOnly()
    const activeKey = nav.getCurrentFilterKey()
    for (const [a, ch] of rows) {
