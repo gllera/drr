@@ -129,7 +129,7 @@ func queryStrings(t *testing.T, s *Store, q string, args ...any) []string {
 // D74, the storage-collapse spec §2.3: migration 2 copies every member out of
 // the packs into its row, byte for byte, with its ISIZE and its asset keys,
 // drops the pack columns and settings; migrations run to the latest, so the
-// store ends at version 3 (D76).
+// store ends at version 4, each body in its bodies row (D76, D77).
 func TestMigrateV2CarriesEveryMember(t *testing.T) {
 	dir := t.TempDir()
 	placed := buildV1Store(t, dir, 3, v1Fixture(), 6)
@@ -153,24 +153,21 @@ func TestMigrateV2CarriesEveryMember(t *testing.T) {
 		t.Errorf("the migration changed packs/: %d files before, %d after, or their bytes", len(packsBefore), len(packsAfter))
 	}
 
-	if v := queryInt(t, s, `PRAGMA user_version`); v != 3 {
-		t.Errorf("user_version = %d, want 3", v)
+	if v := queryInt(t, s, `PRAGMA user_version`); v != 4 {
+		t.Errorf("user_version = %d, want 4", v)
 	}
 	if n := queryInt(t, s, `SELECT count(*) FROM sqlite_schema WHERE type = 'index' AND name IN ('articles_feed_fetched', 'articles_id_feed')`); n != 2 {
 		t.Errorf("%d of the 2 migration-3 indexes exist, want 2", n)
 	}
 	cols := queryStrings(t, s, `SELECT name FROM pragma_table_info('articles')`)
-	for _, c := range []string{"body", "isize"} {
-		if !slices.Contains(cols, c) {
-			t.Errorf("articles has no %s column: %v", c, cols)
-		}
+	if !slices.Contains(cols, "isize") {
+		t.Errorf("articles has no isize column: %v", cols)
 	}
-	for _, c := range []string{"pack", "off", "len"} {
+	for _, c := range []string{"pack", "off", "len", "body"} {
 		if slices.Contains(cols, c) {
 			t.Errorf("articles still has the %s column: %v", c, cols)
 		}
 	}
-	requireIsizeBeforeBody(t, s)
 	type bodyRow struct {
 		id    int64
 		body  []byte
@@ -179,7 +176,7 @@ func TestMigrateV2CarriesEveryMember(t *testing.T) {
 	var rows []bodyRow
 	mustRead(t, s, func(tx *Tx) (err error) {
 		rows, err = queryAll(ctx, tx.tx, func(r *sql.Rows, b *bodyRow) error { return r.Scan(&b.id, &b.body, &b.isize) },
-			`SELECT id, body, isize FROM articles ORDER BY id`)
+			`SELECT a.id, b.body, a.isize FROM articles a JOIN bodies b ON b.id = a.id ORDER BY a.id`)
 		return err
 	})
 	byID := map[int64]v1Placed{}
@@ -378,38 +375,31 @@ func v1Fixture3Off(t *testing.T) int64 {
 	return int64(len(prepT(t, v1Fixture()[0].ad).Member))
 }
 
-// A fresh store runs migrations 1 to 3 on empty tables: version 3, the
-// article_assets table, isize before body, and no packs/ directory. It logs
-// no "migrating drr.db" line, which is for existing data (D74), and no
-// progress: there is no article to migrate.
-func TestFreshStoreIsSchemaThree(t *testing.T) {
+// A fresh store runs migrations 1 to 4 on empty tables: version 4, the
+// article_assets and bodies tables, no body column on articles, and no
+// packs/ directory. It logs no "migrating drr.db" line, which is for
+// existing data (D74), and no progress: there is no article to migrate.
+func TestFreshStoreIsSchemaFour(t *testing.T) {
 	logs := captureSlog(t)
 	s := openT(t, Options{})
-	for _, unwanted := range []string{"migrating drr.db", "migrating articles"} {
+	for _, unwanted := range []string{"migrating drr.db", "migrating articles", "migrating bodies"} {
 		if strings.Contains(logs.String(), unwanted) {
 			t.Errorf("opening a fresh store logged %q:\n%s", unwanted, logs.String())
 		}
 	}
-	if v := queryInt(t, s, `PRAGMA user_version`); v != 3 {
-		t.Errorf("user_version = %d, want 3", v)
+	if v := queryInt(t, s, `PRAGMA user_version`); v != 4 {
+		t.Errorf("user_version = %d, want 4", v)
 	}
-	requireIsizeBeforeBody(t, s)
-	if n := queryInt(t, s, `SELECT count(*) FROM sqlite_schema WHERE type = 'table' AND name = 'article_assets'`); n != 1 {
-		t.Error("a fresh store has no article_assets table")
+	if n := queryInt(t, s, `SELECT count(*) FROM pragma_table_info('articles') WHERE name = 'body'`); n != 0 {
+		t.Error("a fresh store's articles table has a body column")
+	}
+	for _, table := range []string{"article_assets", "bodies"} {
+		if n := queryInt(t, s, `SELECT count(*) FROM sqlite_schema WHERE type = 'table' AND name = ?`, table); n != 1 {
+			t.Errorf("a fresh store has no %s table", table)
+		}
 	}
 	if _, err := os.Stat(filepath.Join(s.Dir(), "packs")); !os.IsNotExist(err) {
 		t.Errorf("a fresh store has a packs/ directory: %v", err)
-	}
-}
-
-// requireIsizeBeforeBody fails unless articles stores isize before body
-// (D74): SQLite reads a row's columns in order, so an isize after the blob
-// would walk the body's overflow chain in every statement that reads it.
-func requireIsizeBeforeBody(t *testing.T, s *Store) {
-	t.Helper()
-	const q = `SELECT cid FROM pragma_table_info('articles') WHERE name = ?`
-	if isize, body := queryInt(t, s, q, "isize"), queryInt(t, s, q, "body"); isize >= body {
-		t.Errorf("articles has isize at column %d and body at %d, want isize first", isize, body)
 	}
 }
 

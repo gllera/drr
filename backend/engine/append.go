@@ -93,9 +93,10 @@ func (d *deltas) apply(ctx context.Context, tx *sql.Tx) error {
 }
 
 // InsertArticles is the low insert layer shared by Append and the importer
-// (design §1.7): per article the row with its body and isize (D74, the
-// storage-collapse spec §2.2), its FTS entry (the folded title, empty
-// included), its watch hits (for each rule live in this transaction: the
+// (design §1.7): per article the row with its isize, then its bodies row (the
+// member; D74, D77: the next statement of the same transaction, so no failure
+// or crash can keep one without the other), its FTS entry (the folded title,
+// empty included), its watch hits (for each rule live in this transaction: the
 // Prep's pre-match verdict when it holds one for that rule's name and spec,
 // else a match now, D77), and per Prep.Keys entry its article_assets row and
 // asset reference; then the relative counter updates and the gen bump.
@@ -130,12 +131,17 @@ func (t *Tx) InsertArticles(ctx context.Context, arts []NewArticle, sizes map[st
 	// One statement per row shape, compiled once for the whole batch: the
 	// driver has no statement cache, so ExecContext would compile each one
 	// per article.
-	insArticle, err := t.tx.PrepareContext(ctx, `INSERT INTO articles(id, feed_id, fetched_at, published, title, lang, body, isize, read)
-VALUES (?, ?, ?, nullif(?, 0), ?, nullif(?, ''), ?, ?, ?)`)
+	insArticle, err := t.tx.PrepareContext(ctx, `INSERT INTO articles(id, feed_id, fetched_at, published, title, lang, isize, read)
+VALUES (?, ?, ?, nullif(?, 0), ?, nullif(?, ''), ?, ?)`)
 	if err != nil {
 		return err
 	}
 	defer insArticle.Close()
+	insBody, err := t.tx.PrepareContext(ctx, `INSERT INTO bodies(id, body) VALUES (?, ?)`)
+	if err != nil {
+		return err
+	}
+	defer insBody.Close()
 	insAsset, err := t.tx.PrepareContext(ctx, `INSERT INTO article_assets(article_id, key) VALUES (?, ?)`)
 	if err != nil {
 		return err
@@ -155,8 +161,11 @@ VALUES (?, ?, ?, nullif(?, 0), ?, nullif(?, ''), ?, ?, ?)`)
 	for _, a := range arts {
 		ad := a.Prep.Article
 		if _, err := insArticle.ExecContext(ctx, a.ID, ad.FeedID, ad.FetchedAt, ad.Published, ad.Title, ad.Lang,
-			a.Prep.Member, a.Prep.ISize, boolInt(a.Read)); err != nil {
+			a.Prep.ISize, boolInt(a.Read)); err != nil {
 			return fmt.Errorf("article %d (feed %d): %w", a.ID, ad.FeedID, err)
+		}
+		if _, err := insBody.ExecContext(ctx, a.ID, a.Prep.Member); err != nil {
+			return fmt.Errorf("article %d (feed %d): body: %w", a.ID, ad.FeedID, err)
 		}
 		if _, err := insFTS.ExecContext(ctx, a.ID, Fold(ad.Title)); err != nil {
 			return err

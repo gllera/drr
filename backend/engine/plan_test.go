@@ -61,9 +61,10 @@ func (w planWant) withTemp() planWant {
 }
 
 // gatedNames are the tables and aliases whose every access line a row must
-// name: articles (a, s), watch_hits (h) and articles_fts (f).
+// name: articles (a, s), watch_hits (h), articles_fts (f) and bodies (b).
 var gatedNames = map[string]bool{
 	"a": true, "s": true, "articles": true, "h": true, "watch_hits": true, "f": true, "articles_fts": true,
+	"b": true, "bodies": true,
 }
 
 // allowedPlanLines are always acceptable: the tag subquery's feeds scan
@@ -221,11 +222,12 @@ func TestPlanStepTwoStatements(t *testing.T) {
 	})
 }
 
-// Body (and Article) is one rowid lookup; ListArticles' page reads have their
-// own one-row statement (listRowSQL), pinned in articles_test.go.
+// Body (and Article) is one rowid lookup in bodies (D77); ListArticles' page
+// reads have their own one-row statement (listRowSQL), pinned in
+// articles_test.go.
 func TestPlanBody(t *testing.T) {
 	runPlanRows(t, planStore(t), []planRow{
-		{"Body", bodySQL, []any{5}, wantPlan(`SEARCH articles USING INTEGER PRIMARY KEY \(rowid=\?\)`)},
+		{"Body", bodySQL, []any{5}, wantPlan(`SEARCH bodies USING INTEGER PRIMARY KEY \(rowid=\?\)`)},
 	})
 }
 

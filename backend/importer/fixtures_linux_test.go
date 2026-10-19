@@ -167,8 +167,8 @@ func TestImportChaosStores(t *testing.T) {
 // (design §7.4), read through SQLite with immutable=1 — a plain mode=ro open
 // of a cleanly closed WAL database would create drr.db-wal and -shm. It
 // leaves out what is random (instance), transaction-shaped (gen, rgen) or
-// compressed bytes (body); members are inflated from each row's body and
-// listed with their length, which must be the row's isize.
+// compressed bytes (body); members are inflated from each article's bodies
+// row and listed with their length, which must be the row's isize.
 func dumpStore(t *testing.T, dir string) string {
 	t.Helper()
 	db, err := sql.Open("sqlite", "file:"+filepath.Join(dir, dbName)+"?mode=ro&immutable=1")
@@ -217,10 +217,10 @@ func dumpStore(t *testing.T, dir string) string {
 	section("watch_hits", `SELECT * FROM watch_hits ORDER BY article_id, rule`)
 	section("seen", `SELECT * FROM seen ORDER BY feed_id, hash`)
 	section("asset_refs", `SELECT * FROM asset_refs ORDER BY key`)
-	section("articles", `SELECT * FROM articles ORDER BY id`, "body")
+	section("articles", `SELECT * FROM articles ORDER BY id`)
 	section("article_assets", `SELECT * FROM article_assets ORDER BY article_id, key`)
 	b.WriteString("[members]\n")
-	rows, err := db.Query(`SELECT id, body, isize FROM articles ORDER BY id`)
+	rows, err := db.Query(`SELECT a.id, b.body, a.isize FROM articles a JOIN bodies b ON b.id = a.id ORDER BY a.id`)
 	if err != nil {
 		t.Fatal(err)
 	}

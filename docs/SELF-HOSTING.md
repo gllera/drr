@@ -271,6 +271,25 @@ migrate` in about a second at 110,000 articles with the file in cache, a few sec
 previous binary refuses a schema-3 file. To roll back, restore the backup or, with drr stopped, run
 `DROP INDEX articles_feed_fetched; DROP INDEX articles_id_feed; PRAGMA user_version = 2;` in `sqlite3`.
 
+Schema version 4 moves each article's body out of its `articles` row into a `bodies` table of its
+own, so a mark or a scan no longer reads a page per article. It is a table rebuild inside one
+transaction, applied by `drr serve` at startup or by `drr store migrate`, with a `migrating bodies`
+line every 10,000 articles and one at the end; the port stays closed until the COMMIT. It took
+2.4–2.6 s at 110,000 articles with the file in cache on the development box above, so expect
+several seconds on a 4-core aarch64 host. Budget disk for the WAL, which grows to about the size of
+the bodies, close to the size of `drr.db` itself: on a 400 MiB `drr.db` it peaked at 392 MiB, and
+the two files together at 828 MiB, so keep a little more than the size of `drr.db` (about 1.1×) free. `drr.db` ends
+slightly larger (436 MiB there), by about one 10,000-article slice of free pages, which SQLite
+reuses for later articles. Like migrations 2 and 3 it is one-way for the binary: the previous
+binary refuses a schema-4 file, and the way back is the backup, so **back up `drr.db` first**. A
+refused migration (disk full, a foreign-key violation found by the final check) rolls back whole:
+the store stays at version 3 and the previous binary still works, but under `Restart=always` the
+service would retry the whole rebuild every restart, which is why running `drr store migrate` in a
+terminal first, as for schema 2, is the recommended way. A
+`VACUUM` afterwards is optional: with drr stopped, `sudo -u <user> sqlite3 drr.db 'VACUUM'` returned
+those pages to the filesystem in about 2 s (436 to 398 MiB), but it writes a second copy of the
+database while it runs, so it needs about twice the size of `drr.db` free.
+
 Deleting a large feed frees pages inside `drr.db` that later fetches reuse; the file itself never
 shrinks. To give the space back after a big deletion, stop drr and run `VACUUM` on `drr.db` with
 `sqlite3` (it needs about twice the file in free disk and takes a few seconds per 100,000 articles), then start drr

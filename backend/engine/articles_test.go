@@ -330,6 +330,7 @@ func TestListArticlesPlans(t *testing.T) {
 			}
 		}
 	}
-	rows = append(rows, planRow{"page row read", listRowSQL, []any{5}, wantPlan(`SEARCH articles USING INTEGER PRIMARY KEY \(rowid=\?\)`)})
+	rows = append(rows, planRow{"page row read", listRowSQL, []any{5}, wantPlan(`SEARCH a USING INTEGER PRIMARY KEY \(rowid=\?\)`,
+		`SEARCH b USING INTEGER PRIMARY KEY \(rowid=\?\) LEFT-JOIN`)})
 	runPlanRows(t, s, rows)
 }

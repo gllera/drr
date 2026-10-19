@@ -140,6 +140,12 @@ func TestCheckFindsEachCorruption(t *testing.T) {
 		{"orphan article_assets row", func(t *testing.T, c checkStore) {
 			exec(t, c.s, `INSERT INTO article_assets(article_id, key) VALUES (999, ?)`, c.own)
 		}, func(checkStore) string { return "1 article_assets rows name an article that does not exist" }},
+		{"article without a body row", func(t *testing.T, c checkStore) {
+			exec(t, c.s, `DELETE FROM bodies WHERE id = ?`, c.ids[1])
+		}, func(c checkStore) string { return fmt.Sprintf("article %d (feed %d): no body row", c.ids[1], c.b) }},
+		{"body row without an article", func(t *testing.T, c checkStore) {
+			exec(t, c.s, `INSERT INTO bodies(id, body) SELECT 999, body FROM bodies WHERE id = ?`, c.ids[1])
+		}, func(checkStore) string { return "body row 999 has no article" }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			c := newCheckStore(t)
@@ -163,11 +169,11 @@ func TestCheckReportsADamagedBody(t *testing.T) {
 		damage []string
 		want   func(id, feed, isize int64) string
 	}{
-		{"empty body", []string{`UPDATE articles SET body = x'' WHERE id = ?`},
+		{"empty body", []string{`UPDATE bodies SET body = x'' WHERE id = ?`},
 			func(id, feed, _ int64) string {
 				return fmt.Sprintf("article %d (feed %d): body is not a gzip member (0 bytes)", id, feed)
 			}},
-		{"20 zero bytes", []string{`UPDATE articles SET body = x'` + strings.Repeat("00", 20) + `' WHERE id = ?`},
+		{"20 zero bytes", []string{`UPDATE bodies SET body = x'` + strings.Repeat("00", 20) + `' WHERE id = ?`},
 			func(id, feed, _ int64) string {
 				return fmt.Sprintf("article %d (feed %d): body is not a gzip member (20 bytes)", id, feed)
 			}},
@@ -201,14 +207,14 @@ func TestRepairRefusesWithADamagedBody(t *testing.T) {
 	id := c.ids[1]
 	feed := queryInt(t, c.s, `SELECT feed_id FROM articles WHERE id = ?`, id)
 	exec(t, c.s, `UPDATE feeds SET total = total + 1 WHERE id = ?`, c.b) // a drift it would otherwise fix
-	exec(t, c.s, `UPDATE articles SET body = x'' WHERE id = ?`, id)
+	exec(t, c.s, `UPDATE bodies SET body = x'' WHERE id = ?`, id)
 	before, totalBefore := settingsOf(t, c.s), feedRow(t, c.s, c.b).Total
 	rr, err := c.s.Repair(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
 	want := []string{
-		"repair refused: integrity_check failed or a body is damaged; nothing was written",
+		refusedLine,
 		fmt.Sprintf("article %d (feed %d): body is not a gzip member (0 bytes)", id, feed),
 	}
 	if !slices.Equal(rr.Errors, want) || len(rr.Repaired) != 0 {
@@ -220,6 +226,72 @@ func TestRepairRefusesWithADamagedBody(t *testing.T) {
 	if total := feedRow(t, c.s, c.b).Total; total != totalBefore {
 		t.Errorf("the refused repair rewrote total %d → %d", totalBefore, total)
 	}
+}
+
+// refusedLine heads the report of a repair its precondition refused.
+const refusedLine = "repair refused: integrity_check failed, a body is damaged or an article has no body; nothing was written"
+
+// An article without its body row refuses the repair as a damaged body does
+// (D77, Review Focus 1): the body is the article's source of truth (spec
+// §3.2) and nothing can recreate it, and the cb a repair recounts sums an
+// isize no member vouches for any more. Nothing is written, not the drift it
+// would otherwise fix, not gen or rgen; the report is the refusal and the
+// article's line.
+func TestRepairRefusesOverABodilessArticle(t *testing.T) {
+	c := newCheckStore(t)
+	id := c.ids[1]
+	exec(t, c.s, `UPDATE feeds SET total = total + 1 WHERE id = ?`, c.b) // a drift it would otherwise fix
+	exec(t, c.s, `DELETE FROM bodies WHERE id = ?`, id)
+	before, totalBefore := settingsOf(t, c.s), feedRow(t, c.s, c.b).Total
+	rr, err := c.s.Repair(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{refusedLine, fmt.Sprintf("article %d (feed %d): no body row", id, c.b)}
+	if !slices.Equal(rr.Errors, want) || len(rr.Repaired) != 0 {
+		t.Fatalf("Repair = %+v, want errors %q and nothing repaired", rr, want)
+	}
+	if after := settingsOf(t, c.s); after != before {
+		t.Errorf("settings changed %+v → %+v", before, after)
+	}
+	if total := feedRow(t, c.s, c.b).Total; total != totalBefore {
+		t.Errorf("the refused repair rewrote total %d → %d", totalBefore, total)
+	}
+	if n := queryInt(t, c.s, `SELECT count(*) FROM articles WHERE id = ?`, id); n != 1 {
+		t.Error("the refused repair deleted the bodiless article")
+	}
+}
+
+// A body row whose article does not exist is an error, and the repair deletes
+// it (D77, Review Focus 1): a delete removes an article's body in its own
+// transaction, so an orphan body is drift, never a pending state, and no
+// counter sums it. The re-check is clean and the live bodies are untouched.
+func TestRepairDeletesAnOrphanBody(t *testing.T) {
+	c := newCheckStore(t)
+	exec(t, c.s, `INSERT INTO bodies(id, body) SELECT 999, body FROM bodies WHERE id = ?`, c.ids[1])
+	exec(t, c.s, `INSERT INTO bodies(id, body) VALUES (998, x'00')`) // its framing is nobody's: not a refusal
+	r := checkOf(t, c.s)
+	if want := []string{"body row 998 has no article", "body row 999 has no article"}; !slices.Equal(r.Errors, want) {
+		t.Fatalf("errors = %q, want exactly %q", r.Errors, want)
+	}
+	live := queryStrings(t, c.s, `SELECT id || ' ' || hex(body) FROM bodies WHERE id < 998 ORDER BY id`)
+	rr, err := c.s.Repair(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(strings.Join(rr.Repaired, "\n"), "deleted 2 body rows whose article does not exist") {
+		t.Errorf("repaired = %q, want the orphan bodies' line", rr.Repaired)
+	}
+	if !rr.OK() || len(rr.Warnings) != 0 {
+		t.Errorf("re-check after the repair = %+v, want clean", rr)
+	}
+	if n := queryInt(t, c.s, `SELECT count(*) FROM bodies WHERE id IN (998, 999)`); n != 0 {
+		t.Errorf("%d orphan bodies survived the repair", n)
+	}
+	if got := queryStrings(t, c.s, `SELECT id || ' ' || hex(body) FROM bodies ORDER BY id`); !slices.Equal(got, live) {
+		t.Error("the repair changed a live article's body")
+	}
+	requireClean(t, c.s)
 }
 
 // A key referenced by live articles with no row is a warning, never an
@@ -425,7 +497,7 @@ func TestRepairRefusesWhenIntegrityCheckFails(t *testing.T) {
 		t.Fatal(err)
 	}
 	if rr.OK() || len(rr.Repaired) != 0 || len(rr.Errors) < 2 ||
-		rr.Errors[0] != "repair refused: integrity_check failed or a body is damaged; nothing was written" ||
+		rr.Errors[0] != refusedLine ||
 		!strings.HasPrefix(rr.Errors[1], "integrity_check: ") {
 		t.Fatalf("Repair = %+v, want the refusal followed by integrity_check's lines", rr)
 	}
@@ -646,7 +718,7 @@ func TestRepairKeepsItsListWhenTheRecheckFails(t *testing.T) {
 }
 
 // The check's two id-set statements read articles through the index that
-// covers id, never the table (D76: a table scan reads every body page).
+// covers id, never the table (D76, when a table scan read every body page).
 func TestPlanCheckIDSets(t *testing.T) {
 	s := planStore(t)
 	for name, q := range map[string]string{"orphan FTS": orphanFTSSQL, "missing FTS": missingFTSSQL} {
@@ -662,4 +734,20 @@ func TestPlanCheckIDSets(t *testing.T) {
 			t.Errorf("%s: no COVERING INDEX articles_feed line in:\n  %s", name, strings.Join(lines, "\n  "))
 		}
 	}
+}
+
+// The check's body statements (D77) walk bodies by rowid and find the other
+// table's row by rowid (articles) or through the covering articles_id_feed,
+// never a temp b-tree: the framing join, the bodiless articles, the orphan
+// bodies and the repair's delete of them.
+func TestPlanCheckBodies(t *testing.T) {
+	runPlanRows(t, planStore(t), []planRow{
+		{"framing", framingSQL, nil, wantPlan(`SCAN b`, `SEARCH a USING INTEGER PRIMARY KEY \(rowid=\?\)`)},
+		{"bodiless articles", bodilessSQL, nil, wantPlan(`SCAN a USING COVERING INDEX articles_id_feed`,
+			`CORRELATED SCALAR SUBQUERY \d+`, `SEARCH b USING INTEGER PRIMARY KEY \(rowid=\?\)`)},
+		{"orphan bodies", orphanBodiesSQL, nil, wantPlan(`SCAN b`,
+			`CORRELATED SCALAR SUBQUERY \d+`, `SEARCH a USING INTEGER PRIMARY KEY \(rowid=\?\)`)},
+		{"repair's orphan body delete", repairOrphanBodiesSQL, nil, wantPlan(`SCAN b`,
+			`CORRELATED SCALAR SUBQUERY \d+`, `SEARCH a USING INTEGER PRIMARY KEY \(rowid=\?\)`)},
+	})
 }

@@ -9,7 +9,8 @@ the pack-era decisions and measurements it replaces are kept as history where th
 Amended again the same day for D75: a fetch cycle commits each feed in its own short write
 transaction as soon as that feed is ready, and a cycle-end session stamps `fetched_at`, evicts,
 expires and sweeps (§2.3, §2.4, §3.3–§3.5, §8); the single write phase this replaces is kept as
-history.
+history. Amended for D77: schema version 4 keeps each body in its own `bodies` row, written and
+deleted in the transaction of its article row (§2.3, §2.4, §3.2–§3.5, §8).
 **Repo:** `~/ws/drr` (new). This file lives in srr's git-ignored `docs/superpowers/specs/` until the
 drr repo exists, then becomes drr's first commit.
 
@@ -36,7 +37,7 @@ Decisions taken by the operator:
 | Data | One-shot importer from an srr store; drr runs **beside** srr; srr untouched |
 | State import | **None**: no read positions, ★ Saved or preferences are imported |
 | Users / auth | Single user; auth at the reverse proxy (Caddy + Authelia); drr binds loopback |
-| Storage | **SQLite** for config + metadata + read state; article bodies as **one gzip member per article**, in **packs of concatenated gzip members** until D74 moved each member into its SQLite row |
+| Storage | **SQLite** for config + metadata + read state; article bodies as **one gzip member per article**, in **packs of concatenated gzip members** until D74 moved each member into its SQLite row (D77: into its own `bodies` row) |
 | Titles | Stored in SQLite (the list's covering data; search needs them); ~80 B each, ~8 MB for the 98k-article archive |
 | Search | SQLite FTS5 over **titles only**, `unicode61` tokenizer (**words + prefix**), exact BM25 ranking; **a query needs a word of 3+ letters** |
 | Read state | **Per-article read flags** + a server-side ★ Saved set |
@@ -105,8 +106,10 @@ Embedding (the Go module root is `backend/`, and `go:embed` cannot reach outside
   `busy_timeout=15000`, `synchronous=FULL`, `foreign_keys=ON`, `journal_size_limit=16777216`. The WAL
   may grow to the size of the largest single transaction while it runs; the limit trims it at the
   next WAL reset, and closing the last connection deletes it. Measured and rejected under D76, each
-  against the 1M store with no gain worth its cost: a bodies side table, another page size,
-  `cache_size`, `mmap_size`, `synchronous=NORMAL`, `ANALYZE`/`optimize` and a statement cache.
+  against the 1M store with no gain worth its cost: another page size, `cache_size`, `mmap_size`,
+  `synchronous=NORMAL`, `ANALYZE`/`optimize` and a statement cache. (A bodies side table, rejected
+  then too, became schema version 4 under D77, §3.4: the lane mark it speeds up had to come back
+  under its ceiling.)
 - **Reads** use a pool of `GOMAXPROCS` connections, each request in its own read transaction.
 - **Writes** use a pool of exactly one connection (`SetMaxOpenConns(1)`, which is the in-process
   queue) and always `BEGIN IMMEDIATE` (a deferred read→write upgrade fails with
@@ -164,23 +167,26 @@ CLI and flag changes:
 - `frontend` and `syndicate` are gone; `store compact` is removed; `drr import srr` (§6) and
   `drr store migrate` (§3.4) are new; `gen-ts` emits API DTOs (§5.1).
 - `inspect` becomes **`drr store check`**, SQL only and all in **one read transaction** (D74):
-  `PRAGMA integrity_check`; each article's body framing, read as `length(body)`, its first two bytes
-  and its last four: a body under 18 bytes or not starting `1f 8b` is not a gzip member, and a
-  member whose little-endian ISIZE trailer differs from the row's `isize` is damaged; the FTS rowid
-  set against `articles.id`, both ways; per feed `total`, `unread` and `cb` against `count(*)`,
+  `PRAGMA integrity_check`; each article's body: an article without a `bodies` row has lost it,
+  and its framing is read as `length(body)`, its first two bytes and its last four: a body under 18
+  bytes or not starting `1f 8b` is not a gzip member, and a member whose little-endian ISIZE trailer
+  differs from the row's `isize` is damaged; a `bodies` row whose article does not exist; the FTS
+  rowid set against `articles.id`, both ways; per feed `total`, `unread` and `cb` against `count(*)`,
   `sum(read = 0)` and `sum(isize)` over its rows, and `ab` against
   `SELECT owner_feed, SUM(size) FROM asset_refs WHERE n > 0 GROUP BY owner_feed`; per watch rule
   `total`/`unread` against its hits; hits naming a rule or an article that does not exist, and hits
   whose `read` disagrees with `articles.read`; an `asset_refs` row whose key is not an asset key, or
   whose `n` differs from the count of live articles' `article_assets` rows for the key; an
   `article_assets` row whose article does not exist. A referenced key with no `asset_refs` row is
-  reported, not an error (§3.5). No body is inflated: a body is written in the same statement as the
-  row it describes, so its framing and `isize` are what can disagree, and page-level damage is
-  `integrity_check`'s. **`--repair`** refuses, writing nothing, when `integrity_check` fails or a
-  body is damaged (the `cb` it recounts sums `isize`, which a damaged body leaves unverified);
+  reported, not an error (§3.5). No body is inflated: a body is written in the same transaction as
+  the row it describes, so the pairing, its framing and `isize` are what can disagree, and
+  page-level damage is `integrity_check`'s. **`--repair`** refuses, writing nothing, when
+  `integrity_check` fails, a body is damaged or an article has no body (nothing can recreate a
+  body, and the `cb` it recounts sums `isize`, which a damaged or missing body leaves unverified);
   otherwise it is one write transaction that rewrites every counter and every hit's `read`, deletes
-  orphan hits and orphan `article_assets` rows, sets every existing `asset_refs.n` to its live count
-  (it creates no `asset_refs` row) and rebuilds `articles_fts` (DELETE, then reinsert
+  orphan hits, orphan `article_assets` rows and orphan `bodies` rows, sets every existing
+  `asset_refs.n` to its live count (it creates no `asset_refs` row) and rebuilds `articles_fts`
+  (DELETE, then reinsert
   `foldSearchText(title)`; D54), then sweeps and checks again; it is an operator action
   (`POST /api/store/check` runs the check only). (Before D74 the check also compared every row with
   its member in the packs and reported an in-flight append's bytes as crash residue.)
@@ -251,13 +257,16 @@ An article's body is one gzip member holding **the article's full record**: the 
 `{f,a,p,t,l,c,g}` (srr's `ArticleData` keys: feed id, fetched_at, published, title, link, content,
 lang; `p`/`t`/`l`/`g` omitted when empty), encoded with srr's `jsonEncode` (`SetEscapeHTML(false)`,
 trailing newline trimmed) and compressed at the stdlib default level, with a zero header, for its
-whole life. The member is stored byte for byte in its row's `body` column, beside `isize`, the
-length of the JSON it inflates to (§3.4). Holding the full record — title included, duplicated from
-the row's columns — makes the body the source of truth for the article: every other article column
-is derivable from it. v1 ships only the check (§2.4); a rebuild tool is out of scope.
+whole life. The member is stored byte for byte in the article's `bodies` row, keyed by the article
+id, and the article's row keeps `isize`, the length of the JSON it inflates to (§3.4). Holding the
+full record — title included, duplicated from the row's columns — makes the body the source of truth
+for the article: every other article column is derivable from it. v1 ships only the check (§2.4); a
+rebuild tool is out of scope.
 
 Until D74 the members were concatenated into packs (valid multi-member gzip files), written beside
-the SQLite transaction; schema version 2 moved each member into its row unchanged.
+the SQLite transaction; schema version 2 moved each member into its row unchanged, and schema
+version 4 (D77) moved it on, unchanged again, into a `bodies` row of its own, so the rows a mark,
+count or scan reads hold no body.
 
 Measured basis (82,435 real articles, 420.5 MB raw → 151.8 MB of members): level 9 saves 0.17 %,
 zopfli 2.65 % at ~260 ms CPU per article, level 1 costs +10.3 %; dropping `f/a/p/t/g` from members
@@ -266,10 +275,10 @@ srr's batch-compressed packs (130.2 MB for the same articles); a trained zstd di
 22.8 % but cannot be served as a plain `Content-Encoding`. Nothing checks or relies on member bytes
 being identical to srr's data lines.
 
-`GET /api/article/{id}` reads the row's `body` inside its read transaction and writes the member
-bytes **unchanged** with `Content-Encoding: gzip` and `Content-Type: application/json`; the browser
-decodes it. A client that does not accept gzip gets it decompressed server-side. Both forms carry
-`Vary: Accept-Encoding`.
+`GET /api/article/{id}` reads the article's `bodies` row inside its read transaction and writes the
+member bytes **unchanged** with `Content-Encoding: gzip` and `Content-Type: application/json`; the
+browser decodes it. A client that does not accept gzip gets it decompressed server-side. Both forms
+carry `Vary: Accept-Encoding`.
 
 ### 3.3 Write protocol and crash safety
 
@@ -292,18 +301,19 @@ transaction:
    `etag`/`last_modified` not advanced — and log the key. The next cycle's fan-out re-uploads it
    lock-free.
 3. *(No file write: until D74 this step `pwrite`d the members into the current pack, rotated it at
-   64 MiB and `fsync`ed it, all before the rows. The members now go into the rows in step 4.)*
+   64 MiB and `fsync`ed it, all before the rows. The members now go into their `bodies` rows in
+   step 4.)*
 4. Fold the fetch state. **Only when the feed has new items**, insert the article rows with their
-   `body` (the member) and `isize`, their FTS entries, watch hits (for each rule live in the
-   transaction, the step-1 verdict when one has the rule's name and spec, else a match now),
-   `article_assets` rows (one per asset key the article's content references) and asset-ref changes;
-   that insert also sets `settings.fetched_at` to the stamp (D1: raised to the stored value if a
-   peer process committed later, re-encoding the members it changes, CPU only). Stamp the feed's
-   seen entries and apply its own flood cap, `EvictSeenCap` (the cap applies only to the feeds
-   stamped in the evicting transaction; the age, dead-feed and disabled-feed passes walk the whole
-   pool and are the cycle end's). Apply relative counter deltas; bump `gen` if any article was
-   inserted or a reader-facing feed field changed; take the feed's notify turn if it owes an alert
-   (D12); `COMMIT` (durable, since `synchronous=FULL`).
+   `isize`, each followed by its `bodies` row (the member), their FTS entries, watch hits (for each
+   rule live in the transaction, the step-1 verdict when one has the rule's name and spec, else a
+   match now), `article_assets` rows (one per asset key the article's content references) and
+   asset-ref changes; that insert also sets `settings.fetched_at` to the stamp (D1: raised to the
+   stored value if a peer process committed later, re-encoding the members it changes, CPU only).
+   Stamp the feed's seen entries and apply its own flood cap, `EvictSeenCap` (the cap applies only
+   to the feeds stamped in the evicting transaction; the age, dead-feed and disabled-feed passes
+   walk the whole pool and are the cycle end's). Apply relative counter deltas; bump `gen` if any
+   article was inserted or a reader-facing feed field changed; take the feed's notify turn if it
+   owes an alert (D12); `COMMIT` (durable, since `synchronous=FULL`).
 
 A feed's transaction only adds asset references, so it never requests the sweep. The
 **cycle-end session** then inserts nothing at the stamp `max(now, the floor)`, which sets
@@ -342,7 +352,7 @@ the bodies included, and readers read only committed rows. There is no recovery 
 transaction's one `COMMIT` is the whole crash argument. (Before D74, a crash could leave bytes past
 `pack_size` or an orphan next pack, which the next append trimmed or emptied.)
 
-### 3.4 Schema (version 3)
+### 3.4 Schema (version 4)
 
 ```sql
 feeds(
@@ -364,9 +374,7 @@ articles(
   fetched_at INTEGER NOT NULL, published INTEGER, title TEXT, lang TEXT,
   read INTEGER NOT NULL DEFAULT 0,
   saved INTEGER,                                 -- ★ Saved sequence; NULL = not saved
-  isize INTEGER NOT NULL,                        -- the JSON length body inflates to
-  body BLOB NOT NULL)                            -- the gzip member (§3.2), byte for byte; last,
-                                                 -- so no column is read through its overflow
+  isize INTEGER NOT NULL DEFAULT 0)              -- the JSON length its body inflates to
 CREATE INDEX articles_feed      ON articles(feed_id, id);
 CREATE INDEX articles_unread    ON articles(feed_id, id) WHERE read = 0;
 CREATE INDEX articles_unread_id ON articles(id) WHERE read = 0;
@@ -374,6 +382,11 @@ CREATE INDEX articles_saved     ON articles(saved) WHERE saved IS NOT NULL;
 -- Version 3 (D76): two covering indexes, so a statement needing only these columns reads no row.
 CREATE INDEX articles_feed_fetched ON articles(feed_id, fetched_at);  -- the expiry probe, `drr art`'s window
 CREATE INDEX articles_id_feed      ON articles(id, feed_id);
+
+-- Version 4 (D77): each article's body, 1:1 with its row and written and deleted in its
+-- transaction; no foreign key (the engine keeps the two in step, `drr store check` audits it).
+bodies(id INTEGER PRIMARY KEY,                   -- the article's id
+       body BLOB NOT NULL)                       -- the gzip member (§3.2), byte for byte
 
 -- Title search: the FOLDED title (foldSearchText), contentless, written by Go code inside the
 -- commit transaction (no triggers); rowid = article id.
@@ -422,6 +435,22 @@ that `packs/` is no longer used and may be removed once a backup exists; it neve
 fresh database runs migration 1, then 2, on empty tables, without the `migrating drr.db` line that
 starts each step on an existing store. On a 110,000-article store it takes about 13 s and leaves
 next to no free space: a `VACUUM` after it reclaims under 1 MB.
+
+**Migration 4** (D77) is a table rebuild, so it runs under `foreign_keys=OFF` and checks
+`foreign_key_check` before its `COMMIT`, in that one `BEGIN IMMEDIATE`: it reads the `articles`
+sequence and the ids; drops the six `articles` indexes; copies every column but `body` into
+`articles_new`; creates `bodies` and moves the bodies into it in id slices of 10,000, each slice one
+`INSERT … SELECT` over its rowid range followed by the `DELETE` of that range from the old table, so
+the next slice reuses the pages it freed (progress logged per slice, as migration 2 does); drops the
+old table, renames `articles_new` to `articles`, recreates the six indexes exactly, and writes the
+`articles` sequence back to its old value (the drop deletes its row and the copy's row holds
+`max(id)`, below the old value when the newest articles were deleted; ids are never reused). A
+failure rolls it all back, and the store stays at version 3. Measured on a 110,530-article copy of
+production (400 MiB) with the file in cache: 2.4–2.6 s, the WAL peaking at 392 MiB (it holds every
+page the transaction writes, so its peak is the bodies' size whatever the order), and `drr.db`
+growing to 436 MiB, about one slice of free pages (copying every body before dropping the old table
+would have left it at 782 MiB); drr.db and its WAL together peaked at 828 MiB. A fresh database
+runs it on empty tables.
 
 Rules the schema encodes:
 
@@ -473,6 +502,10 @@ Rules the schema encodes:
   − at deletion — the feed's *live* content bytes, not srr's never-decreasing count.
 - **`article_assets`** holds, per live article, the asset keys its content references, written with
   the row; a delete releases its keys from it (§3.5), so no body is decoded under the write lock.
+- **`bodies`** holds each live article's body, inserted right after its row and deleted with it, in
+  the same transaction, so one `COMMIT` still covers both (§3.3). It has no foreign key: the engine
+  keeps the two in step, and `drr store check` reports an article without its body or a body
+  without its article (§2.4).
 - **`ab`**: when a commit creates an `asset_refs` row or raises it from `n = 0`, it sets `size` (from
   §3.3 step 2's stat) and `owner_feed` (the committing article's feed) and adds `size` to that feed's
   `ab`. When `n` reaches 0 it subtracts `size` from `owner_feed`'s `ab` (a no-op if the feed is gone).
@@ -492,8 +525,8 @@ when the probe finds nothing). Every deleted row precedes a young row, so a viol
 only delays expiry. **A saved article is never expired**; it becomes eligible the cycle after it is
 unsaved.
 
-Deleting article rows (one feed's expiry batch, or a feed deletion) deletes their FTS entries and
-their hits by set statements over the deleted ids (D76:
+Deleting article rows (one feed's expiry batch, or a feed deletion) deletes their `bodies` rows
+(D77), FTS entries and hits by set statements over the deleted ids (D76:
 `DELETE FROM watch_hits WHERE article_id IN (SELECT value FROM json_each(?)) RETURNING rule, read`)
 and applies relative deltas from the RETURNING values: per row `total −1`; `unread −1` if unread;
 `cb −` its `isize`; for each hit, its rule's `total −1`, and `unread −1` if the hit was unread. It
@@ -514,11 +547,11 @@ Assets: a file is unlinked only by the asset sweep (§3.3 step 5), after the dur
 logged no-op; a referenced key with no row is kept, never unlinked.
 
 `GET /api/article/{id}` answers **410 Gone** for any id at or below the highest allocated id
-(`sqlite_sequence`) that has no row; ids above it answer 404. A deleted article's body goes with
-its row: SQLite reuses the freed pages for later inserts, and a `VACUUM` returns them to the
-filesystem. (Before D74, dead member bytes stayed in their packs and v1 had no compaction: the real
-store produces ~3.3 MB of members a day, so even total expiry left at most ~1.2 GB a year
-unreclaimed, against a 193 G disk.)
+(`sqlite_sequence`) that has no row; ids above it answer 404. A deleted article's body goes with its
+row, its `bodies` row deleted in the same transaction: SQLite reuses the freed pages for later
+inserts, and a `VACUUM` returns them to the filesystem. (Before D74, dead member bytes stayed in
+their packs and v1 had no compaction: the real store produces ~3.3 MB of members a day, so even
+total expiry left at most ~1.2 GB a year unreclaimed, against a 193 G disk.)
 
 ### 3.6 Assets
 
@@ -545,7 +578,7 @@ and 2 only. Every reader route except `/api/state` requires the query parameter 
 | `GET /api/list` (`all`, `f:`, `t:`, `w:`) | `i`, `lane`, `unread=0\|1`, exactly one of `at` / `before` / `after`, `limit≤100` | `{gen, rgen, cards: [{id, f, w, t, read}], at?: {id, f, w, t, read} \| null, more_older, more_newer, newer_unread?}` |
 | `GET /api/list?lane=saved` | `i` | `{gen, rgen, cards, truncated}` |
 | `GET /api/list?lane=search` | `i`, `q`, optional `scope` | `{gen, rgen, cards, truncated}` (§4.3) |
-| `GET /api/article/{id}` | `i` | the row's body, its gzip member (§3.2); `Cache-Control: private, max-age=31536000, immutable`; 410 / 404 per §3.5 |
+| `GET /api/article/{id}` | `i` | the article's body, its gzip member (§3.2); `Cache-Control: private, max-age=31536000, immutable`; 410 / 404 per §3.5 |
 | `POST /api/read` | `i`; `{ids, read}` | `{rgen, changed, unread: {feed_id: n}, watch: {rule: n}}` |
 | `POST /api/read/lane` | `i`; `{lane, upto}` | same as `POST /api/read` |
 | `POST /api/saved` | `i`; `{id, saved}` | `{rgen}`; 404 when `saved: true` names an id with no row |
@@ -917,15 +950,19 @@ operator's go-ahead.
   member lands in its row byte for byte with its `isize` and `article_assets` rows, `packs/` is left
   byte-identical, and the note is logged once; a truncated pack, a range past its pack's end, a
   member that does not inflate or a missing pack fails the whole migration and leaves version 1. A
-  body reads back byte for byte, and an id without one is gone or missing per §3.5. The SQL check
-  finds each drift §2.4 lists, a damaged body's framing included; `--repair` fixes the repairable
-  ones, refuses on a failing `integrity_check` or a damaged body, and finishes its sweep and
-  re-check after the caller goes away (D50). A failure a test needs is a real condition, not an I/O
-  seam (D74): a shard dir without search permission, a deferred foreign key that fails the COMMIT, a
-  read-only shard under the sweep. (Until D74 an in-process stop-after-k seam refused every pack
-  mutation and COMMIT past k, and pack rotation had its own tests.) One subprocess test: a second
-  process's `BEGIN IMMEDIATE` waits, then answers 409, and a holder killed with `kill -9` releases
-  the lock. Expiry skips saved rows, and expiry and feed deletion release keys through
+  body reads back byte for byte, and an id without one is gone or missing per §3.5. Migration 4 over
+  hand-built schema-2 and schema-3 stores moves every body into `bodies` byte for byte, keeps the
+  `articles` sequence and recreates the six indexes exactly, and a foreign-key violation rolls it
+  back whole; a failed body insert leaves no article row, and a delete leaves no body row. The SQL
+  check finds each drift §2.4 lists, a damaged body's framing, an article without its body and a
+  body without its article included; `--repair` fixes the repairable ones (an orphan body is
+  deleted), refuses on a failing `integrity_check` or a damaged or missing body, and finishes its
+  sweep and re-check after the caller goes away (D50). A failure a test needs is a real condition,
+  not an I/O seam (D74): a shard dir without search permission, a deferred foreign key that fails
+  the COMMIT, a read-only shard under the sweep. (Until D74 an in-process stop-after-k seam refused
+  every pack mutation and COMMIT past k, and pack rotation had its own tests.) One subprocess test:
+  a second process's `BEGIN IMMEDIATE` waits, then answers 409, and a holder killed with `kill -9`
+  releases the lock. Expiry skips saved rows, and expiry and feed deletion release keys through
   `article_assets` without reading a body; the asset-vanished discard; a mark committed between the
   snapshot and a feed's write transaction leaves counters equal to a recount; a stale `user_version`
   or a swapped `drr.db` aborts a write; a table-rebuild migration runs under `foreign_keys=OFF`; the

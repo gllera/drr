@@ -295,8 +295,8 @@ func exec(t *testing.T, s *Store, q string, args ...any) {
 // recountSQL is the property test's per-operation check, SQL only (no body
 // is decoded): feed counters (cb as Σ isize) and rule counters against GROUP
 // BY recounts, the hit mirror, orphan hits, ab against the owner sums, the
-// FTS rowid set, and asset_refs.n against article_assets. It returns one line
-// per violation.
+// FTS rowid set, asset_refs.n against article_assets, and the bodies id set
+// against articles both ways (D77). It returns one line per violation.
 func recountSQL(t *testing.T, s *Store) []string {
 	t.Helper()
 	var bad []string
@@ -326,6 +326,8 @@ func recountSQL(t *testing.T, s *Store) []string {
 			 WHERE key NOT IN (SELECT key FROM asset_refs)`,
 			`SELECT 'article_assets row ' || article_id || ' ' || key || ' has no article' FROM article_assets
 			 WHERE article_id NOT IN (SELECT id FROM articles)`,
+			`SELECT 'article ' || id || ' has no body row' FROM (SELECT id FROM articles EXCEPT SELECT id FROM bodies)`,
+			`SELECT 'body row ' || id || ' has no article' FROM (SELECT id FROM bodies EXCEPT SELECT id FROM articles)`,
 		} {
 			rows, err := tx.tx.QueryContext(ctx, q)
 			if err != nil {

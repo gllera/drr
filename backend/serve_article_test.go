@@ -28,15 +28,15 @@ func articleReq(t *testing.T, h http.Handler, id, encoding string) *httptest.Res
 	return rec
 }
 
-// storedMember is article id's raw member: its row's body, read by SQL on a
-// second connection (D74, the storage-collapse spec §2.2).
+// storedMember is article id's raw member: its bodies row, read by SQL on a
+// second connection (D74, D77).
 func storedMember(t *testing.T, id int64) []byte {
 	t.Helper()
 	other, conn := lockConn(t)
 	defer other.Close()
 	defer conn.Close()
 	var m []byte
-	if err := conn.QueryRowContext(ctx, `SELECT body FROM articles WHERE id = ?`, id).Scan(&m); err != nil {
+	if err := conn.QueryRowContext(ctx, `SELECT body FROM bodies WHERE id = ?`, id).Scan(&m); err != nil {
 		t.Fatalf("article %d: %v", id, err)
 	}
 	return m
@@ -152,7 +152,7 @@ func TestArticleGzipPassthroughAndIdentity(t *testing.T) {
 // the stored bytes as they are, since the server never inflates for it (D58).
 func TestArticleCorruptBody(t *testing.T) {
 	seedReaderFixture(t)
-	storeSQL(t, `UPDATE articles SET body = x'00' WHERE id = 0`)
+	storeSQL(t, `UPDATE bodies SET body = x'00' WHERE id = 0`)
 	logs := captureLogs(t)
 	rec := articleReq(t, newMux(), "0", "-")
 	if rec.Code != http.StatusInternalServerError || !strings.Contains(errMsg(t, rec), "article 0: ") {

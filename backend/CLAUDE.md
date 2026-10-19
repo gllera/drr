@@ -3,11 +3,11 @@
 ## Project
 
 **drr backend** — one Go binary, `drr`: the fetch pipeline, the store (one SQLite database, each
-article's body a gzip member in its row, plus the `assets/` tree), the read and admin APIs, the
+article's body a gzip member in its `bodies` row, plus the `assets/` tree), the read and admin APIs, the
 embedded reader, the CLI and the MCP tools. The Go module is `drr`, rooted at `backend/`. The
 contract is the published design, [`docs/DRR-DESIGN.md`](../docs/DRR-DESIGN.md): §2 (shape,
 SQLite and writer exclusion, the security baseline), §3 (storage engine), §4 (the API), §6
-(importer), §8 (tests and gates). Implementation decisions that refine it (D1–D76 and the
+(importer), §8 (tests and gates). Implementation decisions that refine it (D1–D77 and the
 per-step ratifications) are in the local, git-ignored decision log
 `docs/superpowers/plans/00-decisions.md`; where the two disagree, the decision log is the later
 word.
@@ -43,7 +43,7 @@ untagged binary serves the stub page instead of the reader).
 | Package | What it owns |
 |---|---|
 | `.` (main) | The CLI (kong), `drr serve` and its routes, the MCP server, the fetch cycle, and the store session (`db.go`) the commands use over the engine |
-| `engine/` | The whole storage layer (D74): `drr.db` and every SQL statement, the article rows with their bodies (`member.go`: the member encoding), the write protocol, the read side (state, pages, search), read state, expiry, asset accounting, `store check`/`--repair` (SQL only, each body's gzip framing against its `isize` included; a repair refuses over a failing `integrity_check` or a damaged body). It also holds `drr.db`'s connection layer (`sqldb.go`, `schema.go`: the mandatory pragmas, the read pool and the one-connection write pool, the migrations — schema 3 adds the covering indexes `articles_feed_fetched` and `articles_id_feed` (D76) — and the per-write preconditions) and the `assets/` tree's five `Asset*` methods on `*Store` (`assetstore.go`) |
+| `engine/` | The whole storage layer (D74): `drr.db` and every SQL statement, the article rows and their `bodies` rows (`member.go`: the member encoding), the write protocol, the read side (state, pages, search), read state, expiry, asset accounting, `store check`/`--repair` (SQL only, each body's gzip framing against its `isize` included, an article without a body row and a body row without an article; a repair deletes an orphan body and refuses over a failing `integrity_check`, a damaged body or a bodiless article). It also holds `drr.db`'s connection layer (`sqldb.go`, `schema.go`: the mandatory pragmas, the read pool and the one-connection write pool, the migrations — schema 3 adds the covering indexes `articles_feed_fetched` and `articles_id_feed` (D76), schema 4 moves the bodies into `bodies(id, body)` by a sliced table rebuild (D77) — and the per-write preconditions) and the `assets/` tree's five `Asset*` methods on `*Store` (`assetstore.go`) |
 | `mod/` | The content pipeline's modules (`#sanitize`, `#minify`, `#readability`, `#filter`, `#dedupmedia`, `#unlazy`, `#embed`, `#enclosure`, `#untrack`, `#selfhost`), external mods, the subprocess environment and secret scopes |
 | `ingest/` | Ingest strategies: the built-in `#feed` parser and discovery, and the external-command protocol |
 | `importer/`, `internal/srrimport/` | `drr import srr` (spec §6), over srr's v3 decoders frozen at `drr-fork-point` (no coverage floor; never edited except to follow a decoder bug) |
@@ -130,8 +130,8 @@ Spec §2.3, §3.3–§3.5 and §2.6 have the reasons; these are the rules an ord
 - **Every write transaction checks its preconditions** right after `BEGIN IMMEDIATE`: the schema
   version is the compiled one and `drr.db`'s `(dev, ino)` is the one opened; otherwise it rolls
   back and the process exits. Nothing opens `drr.db`, `-wal` or `-shm` except through SQLite.
-- **The body is in the row; one COMMIT is the crash argument** (D74): an article's row, its body
-  (the gzip member, with its `isize`), FTS entry, watch hits, `article_assets` rows, asset
+- **The body row is written and deleted with the article row; one COMMIT is the crash argument**
+  (D74, D77): an article's row (with its `isize`), its `bodies` row (the gzip member), FTS entry, watch hits, `article_assets` rows, asset
   references and counter deltas are written in one transaction, so there is no file to order
   against it and no recovery step. `article_assets` carries the keys a delete releases: expiry and
   feed deletion release them by SQL, in set statements over the deleted ids (D76), and never decode
@@ -186,13 +186,18 @@ masked.
   beside each statement family assert the index each statement uses (`EXPLAIN QUERY PLAN`, spec
   §8's table); `property_test.go` checks the counters against a recount after random operations.
   Under `-race` the oracles walk shorter (D71). `migrate_v2_test.go` writes a schema-1 data dir by
-  hand, `packs/` included, and migrates it (every body carried, `isize` stored before `body`, an
+  hand, `packs/` included, and migrates it (every body carried, an
   unreadable member refusing the whole migration, the progress lines, the `packs/` note once);
   `body_test.go` reads bodies back; `check_test.go` drifts each item of the SQL check by SQL, a
   damaged body included, and repairs it. D76's pins: `TestExpireExactUnderAFetchedAtDip`,
   `TestListArticlesExactUnderAFetchedAtDip`, `TestScopedSearchMatchesTheOldShape` (the scoped
   ranking against the pre-D76 statement), `TestDropArticlesReleasesSharedKeysOnce`,
-  `TestSeenCapBoundaryIsExact`.
+  `TestSeenCapBoundaryIsExact`. D77's pins: `TestMigrateV4CarriesEveryBody` and
+  `TestMigrateV4KeepsTheArticlesSequence` (the rebuild), `TestBodyRowIsDeletedWithItsArticle`,
+  `TestRepairRefusesOverABodilessArticle`, `TestDeleteFeedBatchInterruptedThenFinished` and
+  `TestRemoveFeedRunsBudgetedSessions` (budgeted deletion), `TestInsertRematchesARuleChangedSinceThePreMatch`
+  and `TestFetchCycleMatchesARuleEditedDuringTheFanOutLive` (the pre-match),
+  `TestEvictSeenAgePassRunsOncePerUTCDay` and `TestCycleEndAgesTheSeenPoolOncePerUTCDay`.
 - **API** — `serve_contract_test.go` is the read API's contract suite; `cmd_serve_test.go` is the
   guard and attack corpus; `api_vectors_test.go` writes `backend/testdata/api-vectors.json` from
   the real handlers (`-update-api-vectors`), and the frontend's fake server is checked against it.

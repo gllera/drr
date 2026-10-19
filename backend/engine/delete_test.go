@@ -236,8 +236,8 @@ func TestExpireReleaseToADeletedOwnerIsANoop(t *testing.T) {
 	}
 }
 
-// corruptBody overwrites the middle of article id's body, in its row, with
-// garbage: the body no longer inflates.
+// corruptBody overwrites the middle of article id's body, in its bodies row,
+// with garbage: the body no longer inflates.
 func corruptBody(t *testing.T, s *Store, id int64) {
 	t.Helper()
 	b, l := body(t, s, id)
@@ -246,7 +246,7 @@ func corruptBody(t *testing.T, s *Store, id int64) {
 	}
 	b = slices.Clone(b)
 	copy(b[10:], "garbage!")
-	exec(t, s, `UPDATE articles SET body = ? WHERE id = ?`, b, id)
+	exec(t, s, `UPDATE bodies SET body = ? WHERE id = ?`, b, id)
 }
 
 // articleAssets returns the article_assets rows as "id key", in key order.

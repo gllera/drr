@@ -27,7 +27,7 @@ type migration struct {
 
 // migrations is the ordered schema history: migrations[k-1].version == k. A
 // var so tests can append a version.
-var migrations = []migration{{1, false, migrateV1}, {2, false, migrateV2}, {3, false, migrateV3}}
+var migrations = []migration{{1, false, migrateV1}, {2, false, migrateV2}, {3, false, migrateV3}, {4, true, migrateV4}}
 
 func latestVersion() int { return migrations[len(migrations)-1].version }
 
@@ -116,7 +116,8 @@ CREATE TABLE article_assets(article_id INTEGER NOT NULL, key TEXT NOT NULL,
 
 // schemaV3 is what version 3 adds (D76): two covering indexes, so a statement
 // that needs only (feed_id, fetched_at) or (id, feed_id) never reads an
-// articles row, whose body (D74) makes every row-read cost a page or more.
+// articles row, whose body (D74) made every row-read cost a page or more
+// until schema 4 moved it out (D77).
 // articles_feed_fetched serves the expiry probe; articles_id_feed serves the
 // statements that map article ids to feeds.
 const schemaV3 = `
@@ -133,8 +134,167 @@ func migrateV3(ctx context.Context, tx *sql.Tx, _ string) error {
 	return err
 }
 
-// migrateProgressEvery is how many articles migrateV2 fills between two
-// progress lines. A var so a test can watch the lines on a small store.
+// Schema 4 (D77) moves each body out of its articles row into a 1:1 side
+// table, so the rows every mark, count and scan reads are a few dozen bytes
+// instead of a page or more each. bodies has no foreign key: the engine
+// writes and deletes a body in the transaction that writes or deletes its
+// article (InsertArticles, dropArticles), and store check audits the pairing
+// both ways. isize stays on the article row (cb and the delete's RETURNING
+// read it without the body). The articles table is rebuilt without body,
+// column for column otherwise; articlesV4Indexes recreates its six indexes
+// exactly as schemas 1 and 3 wrote them.
+const (
+	bodiesTable = `CREATE TABLE bodies(id INTEGER PRIMARY KEY, body BLOB NOT NULL)`
+	articlesV4  = `CREATE TABLE articles_new(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  feed_id INTEGER NOT NULL REFERENCES feeds(id),
+  fetched_at INTEGER NOT NULL, published INTEGER, title TEXT, lang TEXT,
+  read INTEGER NOT NULL DEFAULT 0,
+  saved INTEGER,
+  isize INTEGER NOT NULL DEFAULT 0)`
+	// dropV3Indexes drops the old table's six indexes; IF EXISTS is
+	// defensive: the indexes may already be gone.
+	dropV3Indexes = `
+DROP INDEX IF EXISTS articles_feed;
+DROP INDEX IF EXISTS articles_unread;
+DROP INDEX IF EXISTS articles_unread_id;
+DROP INDEX IF EXISTS articles_saved;
+DROP INDEX IF EXISTS articles_feed_fetched;
+DROP INDEX IF EXISTS articles_id_feed;
+`
+	articlesV4Indexes = `
+CREATE INDEX articles_feed      ON articles(feed_id, id);
+CREATE INDEX articles_unread    ON articles(feed_id, id) WHERE read = 0;
+CREATE INDEX articles_unread_id ON articles(id) WHERE read = 0;
+CREATE INDEX articles_saved     ON articles(saved) WHERE saved IS NOT NULL;
+CREATE INDEX articles_feed_fetched ON articles(feed_id, fetched_at);
+CREATE INDEX articles_id_feed ON articles(id, feed_id);
+`
+	// migrateV4IDsSQL lists the old table's ids, ascending, from the covering
+	// index migration 3 built (TestPlanMigrateV4 pins the four statements on
+	// the old table).
+	migrateV4IDsSQL = `SELECT id FROM articles INDEXED BY articles_id_feed ORDER BY id`
+	// migrateV4RowsSQL is every row but its body, in one walk of the table;
+	// migrateV4 inserts it into articles_new.
+	migrateV4RowsSQL = `SELECT id, feed_id, fetched_at, published, title, lang, read, saved, isize FROM articles`
+	// migrateV4BodiesSQL is one slice of bodies, a rowid range; moveBodies
+	// inserts it into bodies, then deletes the slice with migrateV4FreeSQL.
+	migrateV4BodiesSQL = `SELECT id, body FROM articles NOT INDEXED WHERE id BETWEEN ? AND ?`
+	migrateV4FreeSQL   = `DELETE FROM articles NOT INDEXED WHERE id BETWEEN ? AND ?`
+)
+
+// migrateV4 is D77, a table rebuild in the migration's one transaction (spec
+// §3.4: rebuild, so it runs under foreign_keys=OFF and applyMigration checks
+// foreign_key_check before the COMMIT). It reads the articles sequence and
+// the ids; drops the old table's indexes; copies every column but body into
+// articles_new; moves the bodies into bodies (moveBodies); drops the old
+// table, empty by then, with its sqlite_sequence row; renames articles_new;
+// recreates the indexes; and puts the sequence back (restoreArticlesSequence).
+// A failure anywhere rolls the whole migration back: the store stays at
+// version 3, bodies in the rows.
+//
+// The order keeps the file near its old size, at no cost in WAL or time: the
+// WAL holds every page the transaction writes, so its peak is the bodies'
+// size whatever the order (measured at 110,530 articles: 392 MiB, the whole
+// migration 2.4 s with the file in cache), but the pages each moved slice
+// frees in the old table are reused by the next slice, and the dropped
+// indexes' by the copy, so drr.db grew by 36 MiB (one slice's free pages)
+// instead of the 382 MiB of copying every body before dropping the old table.
+func migrateV4(ctx context.Context, tx *sql.Tx, _ string) error {
+	var seq sql.NullInt64
+	err := tx.QueryRowContext(ctx, `SELECT seq FROM sqlite_sequence WHERE name = 'articles'`).Scan(&seq)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	ids, err := queryAll(ctx, tx, func(r *sql.Rows, id *int64) error { return r.Scan(id) }, migrateV4IDsSQL)
+	if err != nil {
+		return err
+	}
+	for _, q := range []string{
+		dropV3Indexes,
+		articlesV4,
+		`INSERT INTO articles_new(id, feed_id, fetched_at, published, title, lang, read, saved, isize) ` + migrateV4RowsSQL,
+		bodiesTable,
+	} {
+		if _, err := tx.ExecContext(ctx, q); err != nil {
+			return err
+		}
+	}
+	if err := moveBodies(ctx, tx, ids); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `DROP TABLE articles; ALTER TABLE articles_new RENAME TO articles;`+articlesV4Indexes); err != nil {
+		return err
+	}
+	return restoreArticlesSequence(ctx, tx, seq)
+}
+
+// moveBodies is migrateV4's fill of bodies: the old rows' bodies, in id
+// slices of migrateProgressEvery, each slice inserted into bodies by one
+// INSERT … SELECT over its rowid range (no body passes through Go: SQLite
+// copies each record itself), then deleted from the old table, whose freed
+// pages the next slice reuses; one progress line per slice. Its statements
+// are closed before migrateV4 drops the table they read.
+func moveBodies(ctx context.Context, tx *sql.Tx, ids []int64) error {
+	move, err := tx.PrepareContext(ctx, `INSERT INTO bodies(id, body) `+migrateV4BodiesSQL)
+	if err != nil {
+		return err
+	}
+	defer move.Close()
+	free, err := tx.PrepareContext(ctx, migrateV4FreeSQL)
+	if err != nil {
+		return err
+	}
+	defer free.Close()
+	for start := 0; start < len(ids); start += migrateProgressEvery {
+		end := min(start+migrateProgressEvery, len(ids))
+		lo, hi, want := ids[start], ids[end-1], int64(end-start)
+		for _, st := range []*sql.Stmt{move, free} {
+			res, err := st.ExecContext(ctx, lo, hi)
+			if err != nil {
+				return err
+			}
+			n, err := res.RowsAffected()
+			if err != nil {
+				return err
+			}
+			if n != want {
+				return fmt.Errorf("moving the bodies of articles %d to %d: %d rows, want %d", lo, hi, n, want)
+			}
+		}
+		slog.Info("migrating bodies", "done", end, "of", len(ids))
+	}
+	return nil
+}
+
+// restoreArticlesSequence leaves the rebuilt articles table exactly one
+// sqlite_sequence row holding max(old, max(id)), or none when both are absent.
+// The rename carried the copy's row, which is wrong both ways: max(id) is
+// below the old value when the newest articles were deleted, and an id is
+// never reused (D42); and SQLite writes an AUTOINCREMENT table's row at the
+// end of every INSERT, so a copy of no row left seq 0 where a store that
+// never had an article has none (its first article is id 0).
+func restoreArticlesSequence(ctx context.Context, tx *sql.Tx, old sql.NullInt64) error {
+	var top sql.NullInt64
+	if err := tx.QueryRowContext(ctx, `SELECT max(id) FROM articles`).Scan(&top); err != nil {
+		return err
+	}
+	if top.Valid && (!old.Valid || top.Int64 > old.Int64) {
+		old = top
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM sqlite_sequence WHERE name = 'articles'`); err != nil {
+		return err
+	}
+	if !old.Valid {
+		return nil
+	}
+	_, err := tx.ExecContext(ctx, `INSERT INTO sqlite_sequence(name, seq) VALUES ('articles', ?)`, old.Int64)
+	return err
+}
+
+// migrateProgressEvery is how many articles migrateV2 fills, and migrateV4
+// moves the bodies of, between two progress lines. A var so a test can watch
+// the lines on a small store.
 var migrateProgressEvery = 10_000
 
 // migrateV2 is D74: schema 1 kept each article's member in packs/<pack>.gz at

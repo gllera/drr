@@ -17,9 +17,9 @@ func TestSchemaVersionIsLatestMigration(t *testing.T) {
 	}
 }
 
-// Spec §3.4 and D74, the storage-collapse spec §2.3: a fresh database runs
-// migrations 1 to 3 and is schema version 3, with exactly these objects.
-func TestFreshDatabaseIsSchemaV3(t *testing.T) {
+// Spec §3.4, D74 and D77: a fresh database runs migrations 1 to 4 and is
+// schema version 4, with exactly these objects.
+func TestFreshDatabaseIsSchemaV4(t *testing.T) {
 	d := openDBT(t, t.TempDir(), Existing)
 	ctx := context.Background()
 	var names []string
@@ -47,13 +47,13 @@ func TestFreshDatabaseIsSchemaV3(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if uv != 3 {
-		t.Errorf("user_version = %d, want 3", uv)
+	if uv != 4 {
+		t.Errorf("user_version = %d, want 4", uv)
 	}
 	want := []string{
 		"index articles_feed", "index articles_feed_fetched", "index articles_id_feed", "index articles_saved", "index articles_unread", "index articles_unread_id",
 		"index watch_rule", "index watch_unread",
-		"table article_assets", "table articles", "table articles_fts", "table asset_refs", "table feeds", "table recipes",
+		"table article_assets", "table articles", "table articles_fts", "table asset_refs", "table bodies", "table feeds", "table recipes",
 		"table seen", "table settings", "table watch_hits", "table watch_rules",
 	}
 	sort.Strings(names)
@@ -63,21 +63,12 @@ func TestFreshDatabaseIsSchemaV3(t *testing.T) {
 }
 
 // D76: migration 3 adds the two covering indexes to a schema-2 store, which
-// Existing mode refuses and Migrate mode brings to version 3.
+// Existing mode refuses and Migrate mode brings to the latest version (4,
+// whose rebuild keeps them).
 func TestMigrateV3AddsTheIndexes(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()
-	openDBT(t, dir, Existing).Close()
-	raw, err := sql.Open("sqlite", "file:"+dir+"/"+FileName)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, q := range []string{`DROP INDEX articles_feed_fetched`, `DROP INDEX articles_id_feed`, `PRAGMA user_version = 2`} {
-		if _, err := raw.ExecContext(ctx, q); err != nil {
-			t.Fatal(err)
-		}
-	}
-	_ = raw.Close()
+	buildOldStore(t, dir, 2, false, 2, oldFixture(), 7)
 	if _, err := openDB(ctx, dir, Existing); !errors.Is(err, ErrSchemaVersion) {
 		t.Fatalf("Open(Existing) on schema 2 = %v, want ErrSchemaVersion", err)
 	}
@@ -94,27 +85,18 @@ func TestMigrateV3AddsTheIndexes(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if uv != 3 || n != 2 {
-		t.Errorf("after Migrate: user_version %d, %d of the 2 indexes; want 3 and 2", uv, n)
+	if uv != SchemaVersion || n != 2 {
+		t.Errorf("after Migrate: user_version %d, %d of the 2 indexes; want %d and 2", uv, n, SchemaVersion)
 	}
 }
 
 // A half-done manual rollback leaves one index behind with user_version 2; the
-// migration must still reach 3 with both.
+// migration must still go on, with both.
 func TestMigrateV3ToleratesAnExistingIndex(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()
-	openDBT(t, dir, Existing).Close()
-	raw, err := sql.Open("sqlite", "file:"+dir+"/"+FileName)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, q := range []string{`DROP INDEX articles_feed_fetched`, `PRAGMA user_version = 2`} {
-		if _, err := raw.ExecContext(ctx, q); err != nil {
-			t.Fatal(err)
-		}
-	}
-	_ = raw.Close()
+	buildOldStore(t, dir, 2, false, 2, oldFixture(), 7)
+	rawExec(t, dir, `CREATE INDEX articles_id_feed ON articles(id, feed_id)`)
 	d := openDBT(t, dir, Migrate)
 	var uv, n int
 	if err := d.Read(ctx, func(tx *sql.Tx) error {
@@ -126,8 +108,8 @@ func TestMigrateV3ToleratesAnExistingIndex(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if uv != 3 || n != 2 {
-		t.Errorf("after Migrate: user_version %d, %d of the 2 indexes; want 3 and 2", uv, n)
+	if uv != SchemaVersion || n != 2 {
+		t.Errorf("after Migrate: user_version %d, %d of the 2 indexes; want %d and 2", uv, n, SchemaVersion)
 	}
 }
 

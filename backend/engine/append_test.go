@@ -284,7 +284,7 @@ func TestInsertWritesBodyISizeAndAssetRows(t *testing.T) {
 			isize int64
 		)
 		mustRead(t, s, func(tx *Tx) error {
-			return tx.tx.QueryRowContext(ctx, `SELECT body, isize FROM articles WHERE id = ?`, id).Scan(&b, &isize)
+			return tx.tx.QueryRowContext(ctx, `SELECT b.body, a.isize FROM articles a JOIN bodies b ON b.id = a.id WHERE a.id = ?`, id).Scan(&b, &isize)
 		})
 		if !bytes.Equal(b, arts[i].Member) || isize != arts[i].ISize {
 			t.Errorf("article %d: body %d bytes, isize %d; want the Prepared's %d bytes and %d", id, len(b), isize,

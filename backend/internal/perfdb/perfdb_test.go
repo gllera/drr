@@ -203,7 +203,7 @@ func TestBodiesAreDeterministic(t *testing.T) {
 		}
 		defer db.Close()
 		var h string
-		if err := db.QueryRowContext(ctx, `SELECT count(*) || ':' || sum(length(body)) || ':' || group_concat(hex(substr(body, -8)), '') FROM (SELECT body FROM articles ORDER BY id)`).Scan(&h); err != nil {
+		if err := db.QueryRowContext(ctx, `SELECT count(*) || ':' || sum(length(body)) || ':' || group_concat(hex(substr(body, -8)), '') FROM (SELECT body FROM bodies ORDER BY id)`).Scan(&h); err != nil {
 			t.Fatal(err)
 		}
 		return h
@@ -222,7 +222,7 @@ func storedBodySizes(t *testing.T, dir string) []int64 {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	rows, err := db.QueryContext(ctx, `SELECT length(body) FROM articles ORDER BY 1`)
+	rows, err := db.QueryContext(ctx, `SELECT length(body) FROM bodies ORDER BY 1`)
 	if err != nil {
 		t.Fatal(err)
 	}

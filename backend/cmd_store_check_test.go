@@ -133,7 +133,7 @@ func TestStoreCheckRepairRefusesWhenIntegrityCheckFails(t *testing.T) {
 	if !errors.Is(err, errValidation) {
 		t.Fatalf("store check --repair on a store failing integrity_check = %v, want errValidation", err)
 	}
-	for _, want := range []string{"error: repair refused: integrity_check failed or a body is damaged; nothing was written\n", "error: integrity_check: "} {
+	for _, want := range []string{"error: repair refused: integrity_check failed, a body is damaged or an article has no body; nothing was written\n", "error: integrity_check: "} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("report:\n%s\nwant %q: the refusal and the integrity lines that caused it", out, want)
 		}

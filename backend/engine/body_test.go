@@ -3,8 +3,11 @@ package engine
 import (
 	"bytes"
 	"compress/gzip"
+	"errors"
+	"fmt"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -39,12 +42,130 @@ func TestBodyFoundGoneMissing(t *testing.T) {
 			t.Errorf("Body(%d) = %d bytes, %d; want Found with Prepare's %d-byte member", id, len(b), l, len(want.Member))
 		}
 	}
-	exec(t, s, `DELETE FROM articles WHERE id IN (0, 2)`) // last_id stays 2
+	exec(t, s, `DELETE FROM articles WHERE id IN (0, 2); DELETE FROM bodies WHERE id IN (0, 2)`) // last_id stays 2
 	for id, want := range map[int64]Located{0: Gone, 1: Found, 2: Gone, 3: Missing, MaxCursorID: Missing, -1: Missing} {
 		if b, l := body(t, s, id); l != want || (l != Found && b != nil) {
 			t.Errorf("after deleting 0 and 2: Body(%d) = %d bytes, %d; want %d", id, len(b), l, want)
 		}
 	}
+}
+
+// D77, Review Focus 1: an article's body row is written in the statement
+// right after its articles row, inside the same transaction, so no crash or
+// failure can leave one without the other. A real failure of the body insert
+// — a stray body row already holding the next id, the corruption store check
+// reports as an orphan body — fails the whole Append: no article row, no FTS
+// row, no counter or sequence moved. Once repair deletes the orphan body, the
+// same append commits both rows.
+func TestBodyRowIsWrittenWithItsArticle(t *testing.T) {
+	s := openT(t, Options{})
+	feed := addFeed(t, s, "https://a.example/f")
+	phase(t, s, 1000, feed, "zero") // id 0
+	exec(t, s, `INSERT INTO bodies(id, body) VALUES (1, x'00')`)
+	before := feedRow(t, s, feed)
+	arts := []*Prepared{prepT(t, ArticleData{FeedID: feed, FetchedAt: 2000, Title: "one"})}
+	err := s.Write(ctx, func(tx *Tx) error { _, err := tx.Append(ctx, 2000, arts, nil); return err })
+	if err == nil || !strings.Contains(err.Error(), "article 1 (feed 0): body: ") {
+		t.Fatalf("Append over a stray body row = %v, want the body insert's error naming article 1", err)
+	}
+	if got := ids(t, s); !slices.Equal(got, []int64{0}) {
+		t.Errorf("articles after the failed Append = %v, want [0]", got)
+	}
+	if n := queryInt(t, s, `SELECT count(*) FROM articles_fts WHERE rowid = 1`); n != 0 {
+		t.Error("the failed Append left an FTS row")
+	}
+	if after := feedRow(t, s, feed); after.Total != before.Total || after.Unread != before.Unread || after.ContentBytes != before.ContentBytes {
+		t.Errorf("the failed Append moved the feed's counters %+v → %+v", before, after)
+	}
+	var last int64
+	mustRead(t, s, func(tx *Tx) (err error) { last, err = tx.LastID(ctx); return err })
+	if last != 0 {
+		t.Errorf("LastID after the failed Append = %d, want 0", last)
+	}
+	if r := checkOf(t, s); !slices.Equal(r.Errors, []string{"body row 1 has no article"}) {
+		t.Errorf("check errors = %q, want the orphan body alone", r.Errors)
+	}
+	if r, err := s.Repair(ctx); err != nil || !r.OK() {
+		t.Fatalf("Repair = %+v, %v", r, err)
+	}
+	if r := phase(t, s, 2000, feed, "one"); !slices.Equal(r.IDs, []int64{1}) {
+		t.Fatalf("Append after the repair allocated %v, want [1]", r.IDs)
+	}
+	want := prepT(t, ArticleData{FeedID: feed, FetchedAt: 2000, Title: "one", Content: "<p>one</p>"})
+	if b, l := body(t, s, 1); l != Found || !bytes.Equal(b, want.Member) {
+		t.Errorf("Body(1) = %d bytes, %d; want Found with its member", len(b), l)
+	}
+	requireClean(t, s)
+}
+
+// D77, Review Focus 1: a delete removes the deleted articles' body rows in
+// its own transaction (dropArticles), for expiry and a feed deletion's batch
+// alike. A deletion that rolls back keeps both the rows and their bodies; one
+// that commits leaves no body row behind, and the survivors' bodies are
+// intact.
+func TestBodyRowIsDeletedWithItsArticle(t *testing.T) {
+	s := openT(t, Options{})
+	a := addFeed(t, s, "https://a.example/a", func(f *NewFeed) { f.ExpireDays = 1 })
+	b := addFeed(t, s, "https://a.example/b")
+	c := addFeed(t, s, "https://a.example/c")
+	old := phase(t, s, 1000, a, "old one", "old two").IDs
+	young := phase(t, s, 1000+2*day, a, "young").IDs
+	bs := phase(t, s, 1000+2*day, b, "b one", "b two").IDs
+	cs := phase(t, s, 1000+2*day, c, "c one").IDs
+	bodies := func() []string {
+		return queryStrings(t, s, `SELECT id || ' ' || hex(body) FROM bodies ORDER BY id`)
+	}
+	all := bodies()
+	errAbort := errors.New("abort")
+	if err := s.Write(ctx, func(tx *Tx) error {
+		if _, err := tx.DeleteFeedBatch(ctx, b, ExpireBudget); err != nil {
+			return err
+		}
+		if _, err := tx.Expire(ctx, 1000+2*day, ExpireBudget); err != nil {
+			return err
+		}
+		return errAbort
+	}); !errors.Is(err, errAbort) {
+		t.Fatalf("the aborted deletion = %v", err)
+	}
+	if got := bodies(); !slices.Equal(got, all) {
+		t.Errorf("a rolled-back deletion changed the bodies:\n got %q\nwant %q", got, all)
+	}
+	if n, _ := expire(t, s, 1000+2*day, ExpireBudget); n != len(old) {
+		t.Fatalf("Expire deleted %d rows, want %d", n, len(old))
+	}
+	mustWrite(t, s, func(tx *Tx) error {
+		fb, err := tx.DeleteFeedBatch(ctx, b, ExpireBudget)
+		if err == nil && !fb.Done {
+			t.Errorf("deleting feed %d took more than one batch: %+v", b, fb)
+		}
+		return err
+	})
+	for _, id := range append(old, bs...) {
+		if n := queryInt(t, s, `SELECT count(*) FROM bodies WHERE id = ?`, id); n != 0 {
+			t.Errorf("deleted article %d kept its body row", id)
+		}
+	}
+	var kept []string
+	for _, row := range all {
+		for _, id := range append(young, cs...) {
+			if strings.HasPrefix(row, fmt.Sprint(id)+" ") {
+				kept = append(kept, row)
+			}
+		}
+	}
+	if got := bodies(); !slices.Equal(got, kept) {
+		t.Errorf("bodies after the deletions:\n got %q\nwant %q", got, kept)
+	}
+	requireClean(t, s)
+}
+
+// Every statement on bodies outside store check: the body read (Body and
+// Article) and the set delete of dropArticles, each a rowid lookup.
+func TestPlanBodies(t *testing.T) {
+	runPlanRows(t, planStore(t), []planRow{
+		{"set body delete", deleteBodiesSQL, []any{"[1,2]"}, wantPlan(`SEARCH bodies USING INTEGER PRIMARY KEY \(rowid=\?\)`)},
+	})
 }
 
 // The body is the member /api/article serves: it inflates to the record's

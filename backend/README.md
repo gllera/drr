@@ -1,7 +1,7 @@
 # drr backend
 
 The `drr` binary: it fetches RSS/Atom/RDF feeds through a configurable processing pipeline into a
-local data dir (one SQLite database, each article's body a gzip member in its row, and the
+local data dir (one SQLite database, each article's body a gzip member in its own `bodies` row, and the
 self-hosted media beside it), and serves the reader, its read API, the admin page and the media
 from that same dir. One process, `drr serve`, is the whole runtime; the other commands open the
 same database directly. The design is [`docs/DRR-DESIGN.md`](../docs/DRR-DESIGN.md); deploying it
@@ -31,7 +31,7 @@ assets/<2hex>/<16hex><ext>        self-hosted media, content-addressed
 Opening a data dir creates it, with a fresh `drr.db`, when it is missing; `drr store check` never
 creates one, and `drr import srr` needs an existing directory that holds no store. A `drr.db` from
 an older drr is migrated by `drr serve` at startup or by `drr store migrate`; every other command
-refuses it until then. A data dir from before schema version 2 also holds `packs/`, which that
+refuses it until then. Schema 4 (D77) keeps each body in its own `bodies` row, moved there by a table rebuild at the first start; the previous binary then refuses the file, so back up first. A data dir from before schema version 2 also holds `packs/`, which that
 migration reads once into `drr.db` and never touches again: remove it once a backup of the migrated
 store exists. SQLite's write lock is the only writer exclusion: `drr serve`, a CLI command and
 `drr mcp` can share one data dir, and a write that cannot get the lock in time fails with "store

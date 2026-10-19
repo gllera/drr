@@ -4,7 +4,7 @@
 
 **drr** — a self-hosted RSS reader with a server-read API. One Go binary fetches feeds through a
 configurable processing pipeline into a local data dir (one SQLite database for config, metadata,
-read state and the article bodies, each body one gzip member in its row; the self-hosted media
+read state and the article bodies, each body one gzip member in its own `bodies` row; the self-hosted media
 beside it) and serves the reader, its read API, the admin page and the media from that dir, behind
 an authenticating reverse proxy. Read state lives on the server and is shared by every device.
 
@@ -15,7 +15,7 @@ an authenticating reverse proxy. Read state lives on the server and is shared by
 
 drr is a hard fork of srr, a static RSS reader, taken at the tag `drr-fork-point`; srr's static
 engine and its documents are in the history at that tag. The design is
-[`docs/DRR-DESIGN.md`](docs/DRR-DESIGN.md). The implementation decisions that refine it (D1–D76
+[`docs/DRR-DESIGN.md`](docs/DRR-DESIGN.md). The implementation decisions that refine it (D1–D77
 and the per-step ratifications) and the step plans are local, git-ignored working material under
 `docs/superpowers/`; where the decision log and the design disagree, the decision log is the later
 word.
@@ -52,7 +52,7 @@ pending (D65), `make perf`'s search rows warn instead of failing.
   `/assets/`, and with `--interval` the fetch loop. The CLI and `drr mcp` open the same data dir;
   SQLite's write lock is the only writer exclusion.
 - **The data dir** (`-o`, default `/srv/drr`): `drr.db` and `assets/<2hex>/<16hex><ext>`. An
-  article is one SQLite row whose body is its gzip member; its id is permanent and never reused,
+  article is one `articles` row whose body is its gzip member, one row of `bodies` (schema 4, D77); its id is permanent and never reused,
   and id 0 is valid. Spec §3 is the storage engine.
 - **The read API** (spec §4): `GET /api/state` (feeds, counts, watch rules, `instance`, `gen`,
   `rgen`), `GET /api/list` (a lane's page, by `before=`/`after=`/`at=`, or the saved and search

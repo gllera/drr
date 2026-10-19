@@ -10,7 +10,8 @@ import (
 )
 
 // Article returns one article's full record, decoded from its body; ok is
-// false when no row has that id.
+// false when no body row has that id (no article, or the bodiless article
+// store check reports).
 func (t *Tx) Article(ctx context.Context, id int64) (ArticleData, bool, error) {
 	var m []byte
 	err := t.tx.QueryRowContext(ctx, bodySQL, id).Scan(&m)
@@ -153,9 +154,10 @@ func listStatement(q ArticleQuery, kind listKind) (string, []any) {
 }
 
 // listRowSQL reads one page row by rowid: the fields an unreadable body is
-// listed from, and the body.
-const listRowSQL = `SELECT feed_id, fetched_at, coalesce(published, 0), coalesce(title, ''), coalesce(lang, ''), body
-FROM articles NOT INDEXED WHERE id = ?`
+// listed from, and the body from its bodies row (D77), NULL when the row has
+// none, which lists it from its row like any unreadable body.
+const listRowSQL = `SELECT a.feed_id, a.fetched_at, coalesce(a.published, 0), coalesce(a.title, ''), coalesce(a.lang, ''), b.body
+FROM articles a NOT INDEXED LEFT JOIN bodies b ON b.id = a.id WHERE a.id = ?`
 
 // ListArticles lists articles newest first: Total over the whole window, the
 // page below Before up to Limit (listStatement's statements; the
@@ -261,14 +263,16 @@ const (
 	Gone
 )
 
-// bodySQL reads a row's body by rowid (plan_test.go pins the rowid lookup).
-const bodySQL = `SELECT body FROM articles WHERE id = ?`
+// bodySQL reads an article's body by rowid from its bodies row (D77;
+// plan_test.go pins the rowid lookup).
+const bodySQL = `SELECT body FROM bodies WHERE id = ?`
 
 // Body returns id's body — its gzip member, the bytes /api/article serves —
-// read inside the caller's read transaction (D74, the storage-collapse spec
-// §2.2). A missing row is Gone when id ≤ LastID (it existed: 410) and Missing
-// above it (404), which is also every id on an empty store (LastID −1) and
-// any negative id (spec §3.5).
+// read inside the caller's read transaction (D74, D77). A missing body row is
+// Gone when id ≤ LastID (it existed: 410) and Missing above it (404), which
+// is also every id on an empty store (LastID −1) and any negative id (spec
+// §3.5); an article whose body row is missing, the corruption store check
+// reports, answers Gone like a deleted one.
 func (t *Tx) Body(ctx context.Context, id int64) ([]byte, Located, error) {
 	var m []byte
 	err := t.tx.QueryRowContext(ctx, bodySQL, id).Scan(&m)

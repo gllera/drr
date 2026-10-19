@@ -71,11 +71,22 @@ func (t *Tx) integrity(ctx context.Context, r *Report) (ok bool, err error) {
 	return ok, rows.Err()
 }
 
-// framingSQL reads each article's body framing and not its body: the length,
-// the first two bytes (gzip's magic) and the last four (the member's ISIZE
-// trailer), beside the row's isize.
-const framingSQL = `SELECT id, feed_id, isize, length(body), substr(body, 1, 2), substr(body, -4)
-FROM articles ORDER BY id`
+// The body statements (D77). framingSQL reads each article's body framing and
+// not its body: the length, the first two bytes (gzip's magic) and the last
+// four (the member's ISIZE trailer), beside the row's isize, walking bodies in
+// rowid order and finding each article by rowid. bodilessSQL lists the
+// articles without a body row, orphanBodiesSQL the body rows without an
+// article, and repairOrphanBodiesSQL deletes those.
+const (
+	framingSQL = `SELECT a.id, a.feed_id, a.isize, length(b.body), substr(b.body, 1, 2), substr(b.body, -4)
+FROM bodies b CROSS JOIN articles a ON a.id = b.id ORDER BY b.id`
+	bodilessSQL = `SELECT a.id, a.feed_id FROM articles a INDEXED BY articles_id_feed
+WHERE NOT EXISTS (SELECT 1 FROM bodies b WHERE b.id = a.id) ORDER BY a.id`
+	orphanBodiesSQL = `SELECT b.id FROM bodies b
+WHERE NOT EXISTS (SELECT 1 FROM articles a WHERE a.id = b.id) ORDER BY b.id`
+	repairOrphanBodiesSQL = `DELETE FROM bodies AS b
+WHERE NOT EXISTS (SELECT 1 FROM articles a WHERE a.id = b.id)`
+)
 
 // minMember is a gzip member's fixed framing, a 10-byte header and an 8-byte
 // trailer (CRC-32, ISIZE): a shorter body cannot be a member.
@@ -83,11 +94,31 @@ const minMember = 18
 
 var gzipMagic = []byte{0x1f, 0x8b}
 
-// bodies checks every article's body framing into r (D74), inflating
-// nothing: a body shorter than minMember or without gzip's magic is not a
-// gzip member, and a member whose ISIZE trailer differs from the row's isize
-// contradicts the cb it sums into. It reports whether every body passed.
+// bodies checks that every article has a sound body into r (D74, D77),
+// inflating nothing: an article with no body row has lost its source of
+// truth (spec §3.2); a body shorter than minMember or without gzip's magic is
+// not a gzip member; and a member whose ISIZE trailer differs from the row's
+// isize contradicts the cb it sums into. It reports whether every article
+// passed. A body row with no article is not its concern: that is
+// orphanBodiesSQL's, and a repair deletes it.
 func (t *Tx) bodies(ctx context.Context, r *Report) (ok bool, err error) {
+	ok, err = t.framing(ctx, r)
+	if err != nil {
+		return false, err
+	}
+	type bodiless struct{ id, feed int64 }
+	missing, err := queryAll(ctx, t.tx, func(rows *sql.Rows, b *bodiless) error { return rows.Scan(&b.id, &b.feed) }, bodilessSQL)
+	if err != nil {
+		return false, err
+	}
+	for _, b := range missing {
+		r.errorf("article %d (feed %d): no body row", b.id, b.feed)
+	}
+	return ok && len(missing) == 0, nil
+}
+
+// framing is bodies' read of every article's body framing.
+func (t *Tx) framing(ctx context.Context, r *Report) (ok bool, err error) {
 	rows, err := t.tx.QueryContext(ctx, framingSQL)
 	if err != nil {
 		return false, err
@@ -213,17 +244,17 @@ func (t *Tx) keyCounts(ctx context.Context, q string) ([]keyCount, error) {
 	return queryAll(ctx, t.tx, func(r *sql.Rows, k *keyCount) error { return r.Scan(&k.key, &k.n) }, q)
 }
 
-// check is `drr store check`'s list (spec §2.4; D74), in its order, into r:
-// integrity_check; each article's body framing (bodies: a gzip member whose
-// ISIZE trailer is its isize); the FTS rowid set against articles.id both
-// ways; each feed's total/unread/cb against its rows and ab against its owner
+// check is `drr store check`'s list (spec §2.4; D74, D77), in its order,
+// into r: integrity_check; each article's body (bodies: a body row, a gzip
+// member whose ISIZE trailer is its isize); body rows that name no article;
+// the FTS rowid set against articles.id both ways; each feed's total/unread/cb against its rows and ab against its owner
 // sum; each watch rule's counters against its hits; ghost, orphan and
 // mismatched hits; asset_refs rows that name no asset key or whose n differs
 // from the key's live article_assets rows; a referenced key with no
 // asset_refs row (a warning, §3.5); article_assets rows naming no article.
 // Each is one SQL statement over the rows and no body is inflated: a body is
-// written in the statement that writes the row it describes, so its framing
-// and isize are what can disagree, and page-level damage is
+// written in the transaction that writes the row it describes, so the pairing,
+// its framing and isize are what can disagree, and page-level damage is
 // integrity_check's.
 func (t *Tx) check(ctx context.Context, r *Report) error {
 	if _, err := t.integrity(ctx, r); err != nil {
@@ -231,6 +262,13 @@ func (t *Tx) check(ctx context.Context, r *Report) error {
 	}
 	if _, err := t.bodies(ctx, r); err != nil {
 		return err
+	}
+	orphanBodies, err := t.queryIDs(ctx, orphanBodiesSQL)
+	if err != nil {
+		return err
+	}
+	for _, id := range orphanBodies {
+		r.errorf("body row %d has no article", id)
 	}
 	orphanFTS, err := t.queryIDs(ctx, orphanFTSSQL)
 	if err != nil {
@@ -338,13 +376,15 @@ func (s *Store) Check(ctx context.Context) (*Report, error) {
 // errRefused rolls back a repair whose precondition failed.
 var errRefused = errors.New("repair refused")
 
-// Repair runs `drr store check --repair` (spec §2.4, decision D44; D74). In one
-// write transaction it first requires `integrity_check` = ok and then every
-// body's framing sound (bodies) — otherwise it rolls back, writing nothing, and
-// returns the failures under a refusal line, because absolute rewrites from a
-// recount over damaged pages could zero a live key's n, and the sweep would
-// unlink media a live article references; and the cb that rewrite recounts sums
-// isize, which a damaged body leaves unverified. Then rewrite applies every
+// Repair runs `drr store check --repair` (spec §2.4, decision D44; D74, D77).
+// In one write transaction it first requires `integrity_check` = ok and then
+// every article's body present and its framing sound (bodies) — otherwise it
+// rolls back, writing nothing, and returns the failures under a refusal line,
+// because absolute rewrites from a recount over damaged pages could zero a
+// live key's n, and the sweep would unlink media a live article references;
+// and the cb that rewrite recounts sums isize, which a damaged or missing body
+// leaves unverified (nothing can recreate a body: it is the article's source
+// of truth, spec §3.2). Then rewrite applies every
 // repair a recount can make. Repair then sweeps and re-checks: the returned
 // report is the re-check plus the Repaired list. (The precondition runs inside
 // the repair's own write transaction rather than a separate read: the recount
@@ -377,7 +417,7 @@ func (s *Store) Repair(ctx context.Context) (*Report, error) {
 		return err
 	})
 	if errors.Is(err, errRefused) {
-		pre.Errors = append([]string{"repair refused: integrity_check failed or a body is damaged; nothing was written"}, pre.Errors...)
+		pre.Errors = append([]string{"repair refused: integrity_check failed, a body is damaged or an article has no body; nothing was written"}, pre.Errors...)
 		return pre, nil
 	}
 	if err != nil {
@@ -401,12 +441,12 @@ func (s *Store) Repair(ctx context.Context) (*Report, error) {
 // only by relative SQL": from the recounts it rewrites each feed's
 // total/unread/cb; deletes the hits whose rule or article is gone and
 // re-mirrors every hit's read from its article; rewrites each watch rule's
-// counters; deletes the article_assets rows whose article is gone; sets every
-// EXISTING asset_refs.n to its live references (it creates no row, §3.5; an
-// unreferenced key gets 0, for the sweep); rewrites each feed's ab from its
-// owner sum, after n, which decides which rows count; and rebuilds
-// articles_fts from articles.title. It bumps gen and rgen and returns one
-// line per change.
+// counters; deletes the article_assets rows and the body rows whose article
+// is gone (D77); sets every EXISTING asset_refs.n to its live references (it
+// creates no row, §3.5; an unreferenced key gets 0, for the sweep); rewrites
+// each feed's ab from its owner sum, after n, which decides which rows count;
+// and rebuilds articles_fts from articles.title. It bumps gen and rgen and
+// returns one line per change.
 func (t *Tx) rewrite(ctx context.Context) ([]string, error) {
 	var out []string
 	note := func(format string, args ...any) { out = append(out, fmt.Sprintf(format, args...)) }
@@ -461,6 +501,9 @@ WHERE read <> (SELECT a.read FROM articles a WHERE a.id = article_id)`,
 	}
 	if err := affected(`DELETE FROM article_assets WHERE article_id NOT IN (SELECT id FROM articles)`,
 		"deleted %d article_assets rows whose article does not exist"); err != nil {
+		return nil, err
+	}
+	if err := affected(repairOrphanBodiesSQL, "deleted %d body rows whose article does not exist"); err != nil {
 		return nil, err
 	}
 	assets, err := t.assetRecounts(ctx)

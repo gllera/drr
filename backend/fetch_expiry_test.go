@@ -22,7 +22,7 @@ func TestCloseCycleExpiresTheDueArticles(t *testing.T) {
 	path := writeAssetFile(t, dir, key)
 	now := time.Now().UTC().Unix()
 	putArticlesAt(t, now-3*86400, &Item{Feed: f, Title: "stale", Content: `<img src="` + key + `">`})
-	storeSQL(t, `UPDATE articles SET body = x'00' WHERE id = 0`)
+	storeSQL(t, `UPDATE bodies SET body = x'00' WHERE id = 0`)
 	logs := captureLogs(t)
 	commitIn(t, newCycle(now))
 	if n := articleTotal(t); n != 0 {

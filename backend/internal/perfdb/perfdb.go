@@ -670,7 +670,7 @@ func ReadStats(ctx context.Context, dir string) (Stats, error) {
 		`SELECT count(DISTINCT segid) FROM articles_fts_idx`:                         &s.FTSSegments,
 		`SELECT coalesce(sum(unread), 0) FROM feeds`:                                 &s.Unread,
 		`SELECT page_count * page_size FROM pragma_page_count(), pragma_page_size()`: &s.DBBytes,
-		`SELECT coalesce(sum(length(body)), 0) FROM articles`:                        &s.BodyBytes,
+		`SELECT coalesce(sum(length(body)), 0) FROM bodies`:                          &s.BodyBytes,
 	} {
 		if err := db.QueryRowContext(ctx, q).Scan(dst); err != nil {
 			return s, fmt.Errorf("%s: %w", q, err)

@@ -20,7 +20,7 @@ import (
 // busy" (3) and "the store could not be read" (5). A data dir with no drr.db
 // is the last of those: this command never creates a store (PROPOSED D72).
 type StoreCheckCmd struct {
-	Repair bool `help:"Also repair what a recount can fix, in one write transaction: every feed and watch-rule counter, every existing asset reference count, ab, the watch-hit read flags, orphan hits, orphan article asset rows and the title index. Then sweep unreferenced assets and check again. Refuses, writing nothing, when drr.db fails its integrity check or an article's body is damaged."`
+	Repair bool `help:"Also repair what a recount can fix, in one write transaction: every feed and watch-rule counter, every existing asset reference count, ab, the watch-hit read flags, orphan hits, orphan article asset rows, orphan body rows and the title index. Then sweep unreferenced assets and check again. Refuses, writing nothing, when drr.db fails its integrity check, an article's body is damaged or an article has no body row."`
 }
 
 // Run prints the report and exits by it. It runs under signal.NotifyContext,

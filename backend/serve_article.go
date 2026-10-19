@@ -11,7 +11,7 @@ import (
 )
 
 // getArticle is GET /api/article/{id} (spec §3.5, §4.1): the article's gzip
-// member, its row's body (D74, the storage-collapse spec §2.2). A malformed id
+// member, its bodies row (D74, D77). A malformed id
 // is 400 (D57); an id at or below last_id with no row is 410 and any other
 // missing id 404, both no-store (D59). The body is read inside the read
 // transaction and served unchanged as Content-Encoding: gzip to a client that

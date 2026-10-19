@@ -70,10 +70,11 @@ func BuildMatch(q string) (match string, ok bool) {
 type searchSQL struct{ exact, bounded string }
 
 // searchScope is a scope's test on an FTS5 row f, its one argument bound as
-// ?2. None reads an articles row, whose body (D74) makes each a page or more
-// (D76): f: is one probe of articles_feed; t: one probe of articles_id_feed,
-// the tag's feeds a filter on the feed_id it carries (the + keeps the IN from
-// becoming one probe per tagged feed); w: one probe of watch_hits' key.
+// ?2. None reads an articles row (D76, when a row held its body; since D77 a
+// row is small, and the index probe is still the narrower read): f: is one
+// probe of articles_feed; t: one probe of articles_id_feed, the tag's feeds a
+// filter on the feed_id it carries (the + keeps the IN from becoming one
+// probe per tagged feed); w: one probe of watch_hits' key.
 var searchScope = map[LaneKind]string{
 	LaneFeed:  `EXISTS (SELECT 1 FROM articles s INDEXED BY articles_feed WHERE s.feed_id = ?2 AND s.id = f.rowid)`,
 	LaneTag:   `EXISTS (SELECT 1 FROM articles s INDEXED BY articles_id_feed WHERE s.id = f.rowid AND +s.feed_id IN (SELECT id FROM feeds WHERE tag = ?2))`,
