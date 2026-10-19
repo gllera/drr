@@ -29,6 +29,11 @@ vi.mock("./data", () => data)
 const nav = vi.hoisted(() => ({
    getCurrentFilterKey: vi.fn(() => ""),
    savedCount: vi.fn(() => 0),
+   // The saved face's sources (D84): the saved lane's scope token ("" for the
+   // plain queue) and a feed's saved count, this session's toggles included.
+   savedScope: vi.fn(() => ""),
+   savedCountOf: vi.fn<(feed: number) => number>(() => 0),
+   switchTokens: vi.fn(),
    SAVED_TOKEN: "~saved",
    WATCH_PREFIX: "w:",
    // The real rule (nav/lane.ts): a `w:` key names a lane only while the store
@@ -189,6 +194,8 @@ beforeEach(() => {
    data.db.feeds = {} // plain shared state, not a mock — reset by hand
    nav.getCurrentFilterKey.mockReturnValue("")
    nav.savedCount.mockReturnValue(0)
+   nav.savedScope.mockReturnValue("")
+   nav.savedCountOf.mockImplementation(() => 0)
    nav.isUnreadOnly.mockReturnValue(false)
    seedUnread({})
    nav.watchUnread.mockReturnValue(0)
@@ -562,12 +569,157 @@ describe("filter list", () => {
       picker.render()
       expect(active()).toEqual(["5"])
       expect(title()).toBe(false)
-      // ★ Saved active → the header's ★ is pressed; no row, no title tint.
+      // ★ Saved active, the plain queue → the header's ★ is pressed and the
+      // title (the queue's control on the saved face, D84) wears the tint; no row.
       nav.getCurrentFilterKey.mockReturnValue(nav.SAVED_TOKEN)
       picker.render()
       expect(active()).toEqual([])
-      expect(title()).toBe(false)
+      expect(title()).toBe(true)
       expect($(".srr-picker-saved").getAttribute("aria-pressed")).toBe("true")
+   })
+})
+
+// The Filter face while a saved lane is shown (D84): the feeds with saved
+// articles and their saved counts, nothing else.
+describe("the saved face (D84)", () => {
+   // Feed 0 (tagged "news", 2 saves), feed 1 ("news", none), feed 2 ("sport",
+   // none — so the whole tag drops), feed 3 (untagged, 1 save), feed 4
+   // (untagged, none). Saved total 3.
+   const seedSaved = () => {
+      const a = feed({ id: 0, title: "Zero", tag: "news", total: 0 }) // never fetched, still listed
+      const b = feed({ id: 1, title: "One", tag: "news" })
+      const c = feed({ id: 2, title: "Two", tag: "sport" })
+      const d = feed({ id: 3, title: "Three" })
+      const e = feed({ id: 4, title: "Four" })
+      data.db.feeds = { 0: a, 1: b, 2: c, 3: d, 4: e }
+      data.groupFeedsByTag.mockReturnValue({
+         tagged: new Map([
+            ["news", [a, b]],
+            ["sport", [c]],
+         ]),
+         sortedTags: ["news", "sport"],
+         untagged: [d, e],
+      })
+      data.watchRules.mockReturnValue({ hot: rule({ total: 5, unread: 3 }) })
+      seedUnread({ 1: 7, 2: 2, 4: 1 }, { news: [0, 1], sport: [2] })
+      const saved: Record<number, number> = { 0: 2, 3: 1 }
+      nav.savedCountOf.mockImplementation((id: number) => saved[id] ?? 0)
+      nav.savedCount.mockReturnValue(3)
+      nav.getCurrentFilterKey.mockReturnValue(nav.SAVED_TOKEN)
+   }
+   const rows = () => $$<HTMLAnchorElement>(".srr-picker-filter a[data-value]").map((a) => a.dataset.value)
+   // A row's badge text; "" for no badge or no such row.
+   const badge = (sel: string) => document.querySelector(sel)?.querySelector(":scope > .srr-unread")?.textContent ?? ""
+
+   it("lists only the feeds with saved articles, feed 0 included, with saved counts; empty tags drop", async () => {
+      seedSaved()
+      const picker = await mount()
+      picker.open()
+      // "sport" kept no feed, so it is gone; "news" keeps feed 0 alone; feed 4 is gone.
+      expect(rows()).toEqual(["news", "0", "3"])
+      expect(badge('.srr-picker-filter a[data-value="0"]')).toBe("×2") // the saved count, not the unread (0)
+      expect(badge('.srr-picker-filter a[data-value="1"]')).toBe("") // not rendered
+      expect(badge('.srr-picker-filter a[data-value="3"]')).toBe("×1")
+      expect(badge('.srr-picker-filter a[data-value="news"]')).toBe("×2") // the tag's sum over its kept feeds
+      expect(nav.feedUnread).not.toHaveBeenCalled()
+      expect(nav.tagUnread).not.toHaveBeenCalled()
+      // The whole roster is asked for (never-fetched feed 0 may hold a save), whatever the mode.
+      expect(data.groupFeedsByTag).toHaveBeenCalledWith(true)
+      // The separator still divides the tag groups from the untagged rows that remain.
+      expect($$(".srr-picker-filter .srr-tag-sep")).toHaveLength(1)
+   })
+
+   it("shows no WATCH group, every tag group open, and hides nothing for the view mode", async () => {
+      seedSaved()
+      nav.isUnreadOnly.mockReturnValue(true)
+      const picker = await mount()
+      picker.open()
+      expect($$(".srr-picker-filter .srr-watch-group")).toHaveLength(0)
+      expect(rows()).not.toContain("w:hot")
+      const group = $(".srr-picker-filter .srr-tag-group")
+      expect(group.classList.contains("srr-tag-collapsed")).toBe(false)
+      expect($$(".srr-picker-filter .srr-hidden")).toHaveLength(0)
+      expect(data.groupFeedsByTag).toHaveBeenCalledWith(true)
+   })
+
+   it("the header: the saved total in the title, ★ pressed, Show read hidden — and back off the face", async () => {
+      seedSaved()
+      const picker = await mount()
+      picker.open()
+      expect($(".srr-picker-all-count").textContent).toBe("×3")
+      expect($(".srr-picker-saved").getAttribute("aria-pressed")).toBe("true")
+      expect($<HTMLButtonElement>(".srr-picker-showread").hidden).toBe(true)
+      // Off the saved face everything is as before: unread counts, Show read back.
+      nav.getCurrentFilterKey.mockReturnValue("")
+      picker.render()
+      expect($(".srr-picker-all-count").textContent).toBe("×10")
+      expect($<HTMLButtonElement>(".srr-picker-showread").hidden).toBe(false)
+      expect(rows()).toEqual(["news", "0", "1", "sport", "2", "w:hot", "3", "4"])
+      expect(badge('.srr-picker-filter a[data-value="1"]')).toBe("×7")
+   })
+
+   it("tints the scope's row, or the title for the plain queue", async () => {
+      seedSaved()
+      const picker = await mount()
+      picker.open()
+      const active = () => $$(".srr-picker-filter .srr-active").map((e) => e.dataset.value)
+      const title = () => $(".srr-picker-all").classList.contains("srr-active")
+      expect(active()).toEqual([])
+      expect(title()).toBe(true)
+      nav.savedScope.mockReturnValue("0")
+      picker.render()
+      expect(active()).toEqual(["0"])
+      expect(title()).toBe(false)
+      nav.savedScope.mockReturnValue("news")
+      picker.render()
+      expect(active()).toEqual(["news"])
+      expect(title()).toBe(false)
+   })
+
+   it("a row tap fires onSelect with the row's token, the title tap with ''", async () => {
+      seedSaved()
+      const picker = await mount()
+      picker.open()
+      $('.srr-picker-filter a[data-value="3"]').dispatchEvent(click())
+      expect(hooks.onSelect).toHaveBeenLastCalledWith("3")
+      $('.srr-picker-filter a[data-value="news"]').dispatchEvent(click())
+      expect(hooks.onSelect).toHaveBeenLastCalledWith("news")
+      $(".srr-picker-all").dispatchEvent(click())
+      expect(hooks.onSelect).toHaveBeenLastCalledWith("")
+      expect(hooks.onSelect).toHaveBeenCalledTimes(3)
+   })
+
+   it("a session save counts at once: the face follows savedCountOf, not the state's own number", async () => {
+      seedSaved()
+      const picker = await mount()
+      picker.open()
+      expect(rows()).toEqual(["news", "0", "3"])
+      // saved.ts counts this session's toggle in savedCountOf; the pickerRows
+      // effect re-renders. Feed 1 appears with its count, "news" sums both.
+      nav.savedCountOf.mockImplementation((id: number) => ({ 0: 2, 1: 1, 3: 1 })[id] ?? 0)
+      nav.savedCount.mockReturnValue(4)
+      picker.render()
+      expect(rows()).toEqual(["news", "0", "1", "3"])
+      expect(badge('.srr-picker-filter a[data-value="1"]')).toBe("×1")
+      expect(badge('.srr-picker-filter a[data-value="news"]')).toBe("×3")
+      expect($(".srr-picker-all-count").textContent).toBe("×4")
+   })
+
+   it("the scroll memory tells the saved face from the Filter face", async () => {
+      seedSaved()
+      // One feed with saves only, so the two faces list the same single token.
+      nav.savedCountOf.mockImplementation((id: number) => (id === 3 ? 1 : 0))
+      data.groupFeedsByTag.mockReturnValue({ tagged: new Map(), sortedTags: [], untagged: [data.db.feeds[3]] })
+      data.watchRules.mockReturnValue({})
+      const picker = await mount()
+      picker.open()
+      expect(rows()).toEqual(["3"])
+      $(".srr-picker").scrollTop = 40
+      picker.close()
+      nav.getCurrentFilterKey.mockReturnValue("") // the Filter face lists the same row …
+      picker.open()
+      expect(rows()).toEqual(["3"])
+      expect($(".srr-picker").scrollTop).toBe(0) // … but it is another face, so the offset is dropped
    })
 })
 

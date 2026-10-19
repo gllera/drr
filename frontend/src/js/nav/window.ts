@@ -696,16 +696,38 @@ abstract class SetWindow implements LaneView {
 // ★ Saved: its order is model.saved (state.saved with the outbox's pending
 // saved ops replayed, saved.ts), read live, so the view follows the set; only
 // its cards are frozen. The window reads the atom rather than saved.ts, which
-// it does not import (§2.2).
+// it does not import (§2.2). A scoped saved lane (D84, spec.scope = f:<id> |
+// t:<tag>) reads the same set filtered to the ids whose feed is in scope: the
+// feed comes through deps.savedFeed (−1 = unknown until the next state, never
+// in scope), a tag's test through deps.feedTag. Its cards come from the
+// unscoped saved list and the per-id lookups exactly as the plain queue's.
 class SavedWindow extends SetWindow {
    readonly note: SearchNote = ""
    protected readonly lastOnTop = true
    private listing: Promise<number> | null = null
    private readonly lookups = new Map<number, Promise<void>>()
    private readonly noRow = new Set<number>() // a lookup answered at: null; not asked again in this view
+   // One filter per published set AND per adopted state: model.saved dedupes
+   // by content, so a state that teaches a save's feed (its `sf`, after an ack
+   // carried −1) leaves the array as it was, and only stateRev says it moved.
+   private scoped: { of: readonly number[]; rev: number; ids: readonly number[] } | null = null
 
    protected order(): readonly number[] {
-      return model.saved()
+      const all = model.saved()
+      const scope = this.spec.scope
+      if (scope === null || scope === undefined) return all
+      const rev = model.stateRev()
+      if (this.scoped?.of !== all || this.scoped.rev !== rev)
+         this.scoped = { of: all, rev, ids: all.filter((id) => this.inScope(id, scope)) }
+      return this.scoped.ids
+   }
+
+   private inScope(id: number, scope: string): boolean {
+      const feed = this.deps.savedFeed(id)
+      if (feed < 0) return false
+      if (scope.startsWith("f:")) return scope === `f:${feed}`
+      const tag = this.deps.feedTag(feed)
+      return tag !== undefined && scope === `t:${tag}`
    }
 
    // The view's own card, else its card cache's, copied into the view with no
@@ -733,10 +755,12 @@ class SavedWindow extends SetWindow {
    // The refetch rule (spec §5.3): the saved list again only when one of the
    // first SAVED_CAP saves has no card in the view (a save from another device,
    // adopted with a state). nav starts it in the background, like pageNewer.
+   // The list answers the SET's first SAVED_CAP saves, so a scoped view asks
+   // only for its members among those: a scoped save further down the queue is
+   // the per-id lookup's (fillCards), and no list could bring it.
    override pageNewer(): Promise<number> {
-      const missing = this.order()
-         .slice(0, SAVED_CAP)
-         .some((id) => this.card(id) === undefined)
+      const listed = new Set(model.saved().slice(0, SAVED_CAP))
+      const missing = this.order().some((id) => listed.has(id) && this.card(id) === undefined)
       return missing ? this.list() : Promise.resolve(0)
    }
 
@@ -814,9 +838,12 @@ class SearchWindow extends SetWindow {
    }
 }
 
-// Opens ★ Saved: the saved list (its first SAVED_CAP cards), in save order.
-export async function openSaved(deps: WindowDeps, o?: { deadline?: number }): Promise<LaneView> {
-   const w = new SavedWindow(deps, { kind: "saved", token: "saved" })
+// Opens ★ Saved: the saved list (its first SAVED_CAP cards), in save order —
+// the plain queue, or the set scoped to spec.scope's feed or tag (D84); the
+// request is the unscoped list either way.
+export async function openSaved(deps: WindowDeps, spec: LaneSpec, o?: { deadline?: number }): Promise<LaneView> {
+   if (spec.kind !== "saved") throw new TypeError(`openSaved: ${spec.kind} is not the saved lane`)
+   const w = new SavedWindow(deps, spec)
    await w.list(o)
    return w
 }

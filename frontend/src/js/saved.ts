@@ -4,9 +4,10 @@
 // pending ops are outbox.pendingSaved(); their replay is published as
 // model.saved, the one value every reader of the set reads. nav owns the MODE
 // (★ Saved is a lane); this module owns the SET, its order, the
-// unsave-of-current ghost and every count derived from them. Nothing here reads
-// nav state: the two facts it needs (is ★ Saved the active mode, which article
-// is on screen) arrive as arguments, so the module graph stays acyclic.
+// unsave-of-current ghost, each save's feed (D84) and every count derived from
+// them. Nothing here reads nav state: the facts it needs (is ★ Saved the
+// active mode, which article is on screen, the toggled card's feed) arrive as
+// arguments, so the module graph stays acyclic.
 import * as model from "./model"
 import * as outbox from "./outbox"
 import { SAVED_TOKEN } from "./route"
@@ -68,6 +69,45 @@ export function savedCount(): number {
    return savedOrder().length
 }
 
+// ── A save's feed (D84) ───────────────────────────────────────────────────────
+// This session's toggles, id → the card's feed as toggleSaved saw it: a save
+// made here is in its feed's scoped lane and count at once, before any state
+// carries its `sf`. An entry outlives an unsave (a re-save keeps the feed) and
+// goes with the instance (ids name other articles then).
+const sessionFeeds = new Map<number, number>()
+onChange(
+   () => model.instance(),
+   () => sessionFeeds.clear(),
+)
+
+// The feed of a saved article: this session's toggle, else the state's
+// saved/sf pair; −1 when neither knows (a save adopted with a state older
+// than `sf`, or an ack not yet followed by a state).
+export function savedFeed(id: number): number {
+   return sessionFeeds.get(id) ?? state.savedFeedOf(id)
+}
+
+// The saves in `feed`, over model.saved(). Counted once per published array
+// and adopted state (the picker asks per row): a toggle republishes a new
+// array, and a state can teach a save's feed without changing the ids
+// (model.saved dedupes by content), which only stateRev says. Read untracked,
+// as savedOrder is.
+let countsOf: { order: readonly number[]; rev: number } | null = null
+let counts = new Map<number, number>()
+export function savedCountOf(feed: number): number {
+   const order = savedOrder()
+   const rev = untracked(() => model.stateRev())
+   if (countsOf?.order !== order || countsOf.rev !== rev) {
+      counts = new Map()
+      for (const id of order) {
+         const f = savedFeed(id)
+         counts.set(f, (counts.get(f) ?? 0) + 1)
+      }
+      countsOf = { order, rev }
+   }
+   return counts.get(feed) ?? 0
+}
+
 // The slot a member holds in save order: its save-index neighbours ("older" =
 // the earlier save, "newer" = the later one, −1 at the ends) and the saves
 // still ahead of it. null when `id` is not in `order`; the ghost below is a
@@ -114,12 +154,14 @@ export function savedAhead(id: number): number {
 // Toggle one article's saved state; returns the new state. The op goes to the
 // outbox (applied locally at once, sent with the next flush), and the set is
 // republished beside model.savedToggle in one flush: pin-ui answers a toggle,
-// never a wholesale republish.
-export function toggleSaved(id: number, ctx: { savedMode: boolean; pos: number }): boolean {
+// never a wholesale republish. `ctx.feed` is the card's feed (−1 unknown): it
+// is remembered for savedFeed, so the save counts for its feed at once (D84).
+export function toggleSaved(id: number, ctx: { savedMode: boolean; pos: number; feed: number }): boolean {
    const order = savedOrder()
    const nowSaved = !order.includes(id)
    if (!nowSaved && ctx.savedMode && id === ctx.pos) ghost = { id, ...queueSlot(order, id)! }
    else if (ghost?.id === id) ghost = null
+   if (ctx.feed >= 0) sessionFeeds.set(id, ctx.feed)
    batch(() => {
       outbox.recordSaved(id, nowSaved)
       publishSaved()

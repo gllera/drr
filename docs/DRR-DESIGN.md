@@ -97,12 +97,19 @@ there is no redirect and the reader's hash grammar (§5.3) did not grow.
 
 - **Feeds** are the picker's **Manage face** (D82). The picker has two faces that share only the list
   container and the close chevron. The **Filter face** is the reader's: the title `Feeds ×N` (the
-  store-wide unread count; a tap picks the All lane), ★ (the saved lane as a toggle, pressed while
-  the lane is ★ Saved, flipping to All and back with the panel open; absent while nothing is
-  saved) and Show read in the header, the "Filter feeds…" box, then the tag groups, the watch
+  store-wide unread count; a tap picks the All lane), ★ (a modifier on the lane, pressed while
+  the lane is a saved lane, the panel staying open: from All the plain ★ Saved queue, from a feed
+  or tag lane that lane's saved set, from a saved lane back to its scope — the plain queue to
+  All — and from a watch lane or a search the plain queue; absent while nothing is saved, D83,
+  D84) and Show read in the header, the "Filter feeds…" box, then the tag groups, the watch
   rules and the feeds with their unread counts — no All or ★ Saved row (D83) — a row tap
   picking the filter (the Info row mode, its ⓘ toggle, the feed info card, the watch-rule card and
-  the ★ Favorites row mode with its lane are gone). The
+  the ★ Favorites row mode with its lane are gone). While the lane is a saved lane the Filter face
+  is its **saved face** (D84): the title's count is the saved total (its tap the plain queue), the
+  rows are only the feeds with a saved article, badged with their saved counts (a tag's the sum of
+  its kept feeds, every group open), there is no WATCH group and Show read is hidden (the set
+  ignores it), the scope's row wears the active tint (the title when there is none), and a row tap
+  opens that feed's or tag's saved set, ★ staying pressed. The
   **Manage face** is the operator's: `Manage feeds`, **ⓘ** (the store card) and "Add feed…" in the
   header, a "Find a feed…" box, then every feed exactly once under plain tag
   captions (a caption tap opens that tag's rollup card; "Untagged" is a caption with no card), each
@@ -671,7 +678,7 @@ and 2 only. Every reader route except `/api/state` requires the query parameter 
 
 | Route | Request | Response |
 |---|---|---|
-| `GET /api/state` | `If-None-Match` | `{v, instance, gen, rgen, fetched_at, last_id, feeds: {id: {title, url, tag, nt, exp, wm, ferr, last_ok, fail_streak, last_new, cb, ab, total, unread}}, saved: [id, …], watch: {rule: {total, unread, since}}}`; `ETag: "<instance>.<gen>.<rgen>.<fetched_at>"`; `Cache-Control: no-cache`; 304 when unchanged |
+| `GET /api/state` | `If-None-Match` | `{v, instance, gen, rgen, fetched_at, last_id, feeds: {id: {title, url, tag, nt, exp, wm, ferr, last_ok, fail_streak, last_new, cb, ab, total, unread}}, saved: [id, …], sf: [feed, …], watch: {rule: {total, unread, since}}}`; `sf` is `saved`'s parallel array: each saved article's feed id (D84); `ETag: "<instance>.<gen>.<rgen>.<fetched_at>"`; `Cache-Control: no-cache`; 304 when unchanged |
 | `GET /api/list` (`all`, `f:`, `t:`, `w:`) | `i`, `lane`, `unread=0\|1`, exactly one of `at` / `before` / `after`, `limit≤100` | `{gen, rgen, cards: [{id, f, w, t, read}], at?: {id, f, w, t, read} \| null, more_older, more_newer, newer_unread?}` |
 | `GET /api/list?lane=saved` | `i` | `{gen, rgen, cards, truncated}` |
 | `GET /api/list?lane=search` | `i`, `q`, optional `scope` | `{gen, rgen, cards, truncated}` (§4.3) |
@@ -706,7 +713,10 @@ strictly below the oldest / above the newest card returned, and both are false o
   the newest card returned, capped at 1000.
 - **Set lanes** return their whole set and ignore `at`/`before`/`after`, `unread` and `limit`.
   `saved` returns the first 1,000 saves in save order (the queue front), with `truncated` when there
-  are more. `search` is described in §4.3.
+  are more. `search` is described in §4.3. **A scoped saved set** (★ Saved narrowed to one feed or
+  tag, D84) is not a lane of the API: the reader filters `state.saved` by `state.sf` (§4.1, each
+  saved article's feed) and reads its cards from the one `lane=saved` page and the per-id lookups,
+  so there is no `lane=saved&scope=` and no request a scope adds.
 - A lane token naming no feed, tag or rule is an empty lane (200, no cards, `at: null`), never an
   error.
 - **Marks**: `changed` lists the ids whose flag actually flipped; undo is `POST /api/read` with those
@@ -909,10 +919,15 @@ As in srr, except:
   with `model.saved` = `state.saved` with the outbox's pending saved ops replayed over it in record
   order, re-applied after every state adoption; the client refetches the saved lane only on lane
   entry or when one of the first 1,000 ids of `state.saved` has no resident card.
-- The URL hash grammar (`route.ts`) is unchanged and `pos` is the article id. The reader maps a bare
-  id → `f:<id>`, a bare tag → `t:<tag>`, `~saved` → `saved`, `w:<rule>` → `w:<rule>`, and `q:<query>`
-  plus at most one scope token → `lane=search&q=&scope=`. A multi-token union hash falls back to
-  `all`.
+- The URL hash grammar (`route.ts`) is srr's with one more form (D84) and `pos` is the article id.
+  The reader maps a bare id → `f:<id>`, a bare tag → `t:<tag>`, `~saved` → `saved`, `w:<rule>` →
+  `w:<rule>`, and `q:<query>` plus at most one scope token → `lane=search&q=&scope=`. `~saved` plus
+  one bare id or tag (`#!~saved+<id>`, `#!~saved+<tag>`) is the saved set scoped to that feed or
+  tag — the `saved` lane with a client-side scope (§4.2); `~saved` with a watch token or a token
+  naming nothing is the plain queue (a rule's hits are not told apart among the saves). Any
+  saved lane keys as `~saved`, so what holds for ★ Saved (no mark-all-read, the unsave ghost, ★
+  pressed) holds for its scoped forms; the readout reads `★ <scope>` ("★ Sport"), the plain queue
+  "★ Saved". A multi-token union hash falls back to `all`.
 - `search-ui.ts` stays and drives `lane=search`, sending the raw query. In a search lane ←/→ and the
   next pill follow rank order. Below the 3-letter rule (§4.3) — counted in code points,
   `[...word].length`, over the same `fold()` — it shows "Type at least 3 letters" and sends nothing. The truncation note becomes "Showing the 500 best matches — refine to narrow"; the

@@ -64,6 +64,7 @@ export interface IStateWire {
    last_id: number // LastID
    feeds: Record<number, IStateFeedWire> // Feeds
    saved: number[] // Saved
+   sf: number[] // SavedFeeds
    watch: Record<string, IWatchStateWire> // Watch
 }
 

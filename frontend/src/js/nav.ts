@@ -38,7 +38,15 @@ import {
    tokensSuffix as encodeTokens,
    updateHash as writeHash,
 } from "./route"
-import { clearSavedGhost, isSaved, SAVED_TOKEN, savedCount, toggleSaved as toggleSavedSet } from "./saved"
+import {
+   clearSavedGhost,
+   isSaved,
+   SAVED_TOKEN,
+   savedCount,
+   savedCountOf,
+   savedFeed,
+   toggleSaved as toggleSavedSet,
+} from "./saved"
 import { batch, onChange, untracked } from "./signals"
 import * as state from "./state"
 import { lsGet, lsSet } from "./storage"
@@ -46,7 +54,7 @@ import { DRAIN_WAIT_MS, LANDING_BUDGET_MS } from "./timing"
 
 export { isWatchKey, SEARCH_PREFIX, WATCH_PREFIX } from "./nav/lane"
 export { publishSaved } from "./saved"
-export { feedIdOf, hashPos, isPosInt, isSaved, parseHashTokens, SAVED_TOKEN, savedCount }
+export { feedIdOf, hashPos, isPosInt, isSaved, parseHashTokens, SAVED_TOKEN, savedCount, savedCountOf }
 // The badges (spec §4.4): the applied counts ± the queued read entries;
 // watch badges are applied counts only.
 export { allUnread, feedUnread, tagUnread, watchUnread } from "./readstate"
@@ -97,6 +105,7 @@ const deps: WindowDeps = {
    ownMarksAbove: (id, since, inLane) => readstate.ownMarksAbove(id, since, inLane),
    clock: () => outbox.clock(),
    feedTag: (f) => data.db.feeds[f]?.tag,
+   savedFeed: (id) => savedFeed(id),
 }
 
 // The boot lane is an EMPTY all until a route resolves the real one: the state
@@ -168,7 +177,7 @@ function openView(a: Active, o: { deadline: number; anchor?: Anchor }): Promise<
       const spec = a.lane.spec
       const anchor = o.anchor ?? "first_unread"
       const p = (async (): Promise<LaneView> => {
-         if (spec.kind === "saved") return openSaved(deps, { deadline: o.deadline })
+         if (spec.kind === "saved") return openSaved(deps, spec, { deadline: o.deadline })
          if (spec.kind === "search") return openSearchLane(deps, spec)
          if (anchor === "first_unread") await outbox.drained(Math.min(DRAIN_WAIT_MS, o.deadline - Date.now()))
          return openOrdered(deps, spec, a.unread, anchor, { deadline: o.deadline })
@@ -577,6 +586,12 @@ export function switchFilter(token: string): Promise<IShowFeed> {
    return enterLane(token === "" ? [] : [token])
 }
 
+// The same entry from a token list: the scoped saved lane (`[~saved, <feed |
+// tag>]`, D84) and every other spelling app.ts composes for the reader.
+export function switchTokens(tokens: readonly string[]): Promise<IShowFeed> {
+   return enterLane(tokens)
+}
+
 // Re-enter the ACTIVE lane through its own entry: a reader placeholder
 // re-derived after the mode moved (app.ts rerunPlaceholder).
 export function reenterLane(): Promise<IShowFeed> {
@@ -774,9 +789,17 @@ export function reapplyLane(): void {
 }
 
 // Toggle one article's saved state; returns the new state (saved.ts owns the
-// set). The mode and the article on screen are the ghost's two inputs.
+// set). The mode and the article on screen are the ghost's two inputs; the
+// card's feed (the view's card, else the cursor's own feed when it is the
+// article on screen, else −1) is what the save counts under until the next
+// state (D84).
 export function toggleSaved(chron: number): boolean {
-   return toggleSavedSet(chron, { savedMode: active.lane.spec.kind === "saved", pos: cursorChron() })
+   let feed = cardFeed(chron)
+   if (feed < 0) {
+      const cur = untracked(() => model.cursor())
+      if (cur.chron === chron) feed = cur.feedId
+   }
+   return toggleSavedSet(chron, { savedMode: active.lane.spec.kind === "saved", pos: cursorChron(), feed })
 }
 
 export function currentChron(): number {
@@ -808,12 +831,26 @@ export function getCurrentFilterKey(): string {
    return active.lane.key
 }
 
+// A key's label; SAVED_TOKEN reads as the ACTIVE saved lane's: `★ <scope>`
+// ("★ Sport") while it is scoped, "★ Saved" for the plain queue (D84).
 export function filterLabel(key: string): string {
+   if (key === SAVED_TOKEN) {
+      const scope = savedScope()
+      if (scope !== "") return `★ ${labelFor(scope)}`
+   }
    return labelFor(key)
 }
 
 export function isSavedFilter(): boolean {
    return active.lane.spec.kind === "saved"
+}
+
+// The hash token the saved lane is scoped to — a feed id or a tag — "" for the
+// plain queue, or any other lane (D84; searchScope's twin).
+export function savedScope(): string {
+   const spec = active.lane.spec
+   if (spec.kind !== "saved" || spec.scope === null || spec.scope === undefined) return ""
+   return active.lane.tokens.find((t) => t !== SAVED_TOKEN) ?? ""
 }
 // True when a lane other than [ALL] is active.
 export function isFilterActive(): boolean {

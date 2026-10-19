@@ -28,6 +28,15 @@ describe("keyOf", () => {
       expect(lane.keyOf(["news"])).toBe("news")
       expect(lane.keyOf(["q:x", "news"])).toBe("")
    })
+
+   it("is ~saved for a scoped saved lane, whatever its companion (D84); never beside a query", () => {
+      expect(lane.keyOf(["~saved"])).toBe("~saved")
+      expect(lane.keyOf(["~saved", "7"])).toBe("~saved")
+      expect(lane.keyOf(["news", "~saved"])).toBe("~saved")
+      expect(lane.keyOf(["~saved", "w:apple"])).toBe("~saved") // the plain queue, keyed as it
+      expect(lane.keyOf(["q:x", "~saved"])).toBe("") // a search (route.laneOf): no ★ pressed over it
+      expect(lane.keyOf(["~saved", "7", "news"])).toBe("")
+   })
 })
 
 describe("isWatchKey and labelFor", () => {

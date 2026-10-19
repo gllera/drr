@@ -506,7 +506,7 @@ func jsonKeys(typ reflect.Type) []string {
 // D56's always-present fields are seen at their zero values.
 func TestAPIResponsesMatchTheirDTOs(t *testing.T) {
 	for typ, want := range map[reflect.Type]string{
-		reflect.TypeFor[stateWire]():      "v instance gen rgen fetched_at last_id feeds saved watch",
+		reflect.TypeFor[stateWire]():      "v instance gen rgen fetched_at last_id feeds saved sf watch",
 		reflect.TypeFor[stateFeedWire]():  "title url tag nt exp wm ferr last_ok fail_streak last_new cb ab total unread",
 		reflect.TypeFor[watchStateWire](): "total unread since",
 		reflect.TypeFor[cardWire]():       "id f w t read",

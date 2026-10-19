@@ -16,6 +16,7 @@ function deps(signals: AbortSignal[]): WindowDeps {
       ownMarksAbove: () => 0,
       clock: () => 0,
       feedTag: () => undefined,
+      savedFeed: () => -1,
    }
 }
 

@@ -510,6 +510,58 @@ describe("browser: the reader over the read API", () => {
       }
    })
 
+   // ★ is a modifier on the lane (D84): pressed on a feed lane it opens THAT
+   // lane's saved set — the hash `#!~saved+<feed id>`, the readout "★ <feed>",
+   // the list only that feed's saves, the other feeds' left out — and pressed
+   // again it returns to the lane it scoped. The panel stays open across both
+   // presses (D83), so the list is read with it closed.
+   it("★ on a feed lane scopes the saved set to that feed, and again returns to the lane", async () => {
+      await api(d).save(5, true) // sport title 1 (feed 2)
+      await api(d).save(0, true) // news title 0 (feed 0)
+      const [page, close] = await open("#!2") // the Sport lane
+      try {
+         await waitList(page)
+         expect(await page.$eval(".srr-feed-name", (e) => e.textContent)).toBe("Sport")
+         await page.click(".srr-filter")
+         await page.waitForSelector(".srr-picker .srr-picker-saved:not([hidden])", { timeout: 20000 })
+         await page.click(".srr-picker .srr-picker-saved")
+         await page.waitForFunction(
+            () => document.querySelector(".srr-picker-saved")?.getAttribute("aria-pressed") === "true",
+            { timeout: 20000 },
+         )
+         expect(await page.evaluate(() => location.hash)).toBe("#!~saved+2")
+         expect(await page.$eval(".srr-picker", (e) => (e as HTMLElement).hidden)).toBe(false)
+         expect(await page.$eval(".srr-feed-name", (e) => e.textContent)).toBe("★ Sport")
+         await page.keyboard.press("Escape")
+         await page.waitForFunction(() => (document.querySelector(".srr-picker") as HTMLElement).hidden)
+         await waitList(page)
+         await page.waitForFunction(() => document.querySelectorAll(".srr-list a.srr-row").length === 1, {
+            timeout: 20000,
+         })
+         expect(await $rowTitles(page)).toEqual(["sport title 1"]) // news title 0 is saved, but not Sport's
+
+         // ★ again: back on the scope, the plain Sport lane.
+         await page.click(".srr-filter")
+         await page.waitForSelector(".srr-picker .srr-picker-saved:not([hidden])", { timeout: 20000 })
+         await page.click(".srr-picker .srr-picker-saved")
+         await page.waitForFunction(
+            () => document.querySelector(".srr-picker-saved")?.getAttribute("aria-pressed") === "false",
+            { timeout: 20000 },
+         )
+         expect(await page.evaluate(() => location.hash)).toBe("#!2")
+         expect(await page.$eval(".srr-feed-name", (e) => e.textContent)).toBe("Sport")
+         await page.keyboard.press("Escape")
+         await page.waitForFunction(() => (document.querySelector(".srr-picker") as HTMLElement).hidden)
+         await waitList(page)
+         await page.waitForFunction(() => document.querySelectorAll(".srr-list a.srr-row").length === 2, {
+            timeout: 20000,
+         })
+         expect(await $rowTitles(page)).toEqual(["sport title 1", "sport title 0"])
+      } finally {
+         await close()
+      }
+   })
+
    // Installability: a linked, valid web app manifest plus the SW's fetch handler
    // are what make the reader an installable PWA. This checks the manifest contract
    // (name, deployment-relative start_url, standalone, 192+512+maskable icons) and

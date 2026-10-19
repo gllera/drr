@@ -126,9 +126,31 @@ describe("laneOf — hash tokens to a lane (§7.1, RDR-24)", () => {
    const known = (api: string): boolean => KNOWN.has(api)
    const all: LaneSpec = { kind: "ordered", token: "all" }
 
-   it("maps no tokens to all and ~saved to the saved lane", () => {
+   it("maps no tokens to all and ~saved to the saved lane (its scope present, null)", () => {
       expect(laneOf([], known)).toEqual(all)
-      expect(laneOf(["~saved"], known)).toEqual({ kind: "saved", token: "saved" })
+      expect(laneOf(["~saved"], known)).toEqual({ kind: "saved", token: "saved", scope: null })
+   })
+
+   it("scopes ~saved to its one companion when that is a feed or a tag the state lists (D84)", () => {
+      const saved = { kind: "saved", token: "saved" }
+      expect(laneOf(["~saved", "7"], known)).toEqual({ ...saved, scope: "f:7" })
+      expect(laneOf(["~saved", "0"], known)).toEqual({ ...saved, scope: "f:0" })
+      expect(laneOf(["~saved", "news"], known)).toEqual({ ...saved, scope: "t:news" })
+      expect(laneOf(["~saved", "quiet"], known)).toEqual({ ...saved, scope: "t:quiet" }) // known, empty: still a scope
+      expect(laneOf(["news", "~saved"], known)).toEqual({ ...saved, scope: "t:news" }) // either order
+   })
+
+   it("reads ~saved with a watch rule, a dead lane or a second ~saved as the plain saved queue", () => {
+      const plain = { kind: "saved", token: "saved", scope: null }
+      expect(laneOf(["~saved", "w:apple"], known)).toEqual(plain) // a rule is no scope: which saves it hit is unknown
+      expect(laneOf(["~saved", "9"], known)).toEqual(plain)
+      expect(laneOf(["~saved", "gone"], known)).toEqual(plain)
+      expect(laneOf(["~saved", "w:pear"], known)).toEqual(plain)
+      expect(laneOf(["~saved", "~saved"], known)).toEqual(plain)
+   })
+
+   it("maps ~saved with two companions to all, as any union (D37)", () => {
+      expect(laneOf(["~saved", "7", "news"], known)).toEqual(all)
    })
 
    it("maps a digit run to its canonical f: token, id 0 included", () => {
@@ -178,6 +200,7 @@ describe("laneOf — hash tokens to a lane (§7.1, RDR-24)", () => {
 
    it("searches everything when the companion is a set lane, a dead lane or another query", () => {
       expect(laneOf(["q:x", "~saved"], known)).toMatchObject({ kind: "search", scope: null })
+      expect(laneOf(["~saved", "q:x"], known)).toMatchObject({ kind: "search", scope: null }) // a query wins the pair
       expect(laneOf(["q:x", "gone"], known)).toMatchObject({ kind: "search", scope: null })
       expect(laneOf(["q:x", "q:y"], known)).toMatchObject({ kind: "search", q: "x", scope: null })
    })

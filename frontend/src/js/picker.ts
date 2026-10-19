@@ -4,15 +4,24 @@
 // list underneath keeps its scroll position untouched while it's open.
 //
 // The FILTER face (reading) is what the toolbar's filter button (.srr-filter,
-// both surfaces) opens: the [ALL] / ★ Saved scope chips, the tag groups, WATCH
-// and the feed rows — source-color chips, health-tinted labels, unread badges.
+// both surfaces) opens: the title (All, with the store-wide unread, D83), the
+// header's ★ (the saved lane as a toggle), the tag groups, WATCH and the feed
+// rows — source-color chips, health-tinted labels, unread badges.
 // Picking a row closes the overlay and re-filters the LIST (app.ts onSelect →
-// selectFilter). It also owns the header "Show read" toggle
+// selectTokens). It also owns the header "Show read" toggle
 // (the unread-only view mode — onToggleShowRead flips it via app.ts, which
 // reconciles the surface underneath, then the picker re-renders its own
 // rows). The remaining settings live on the now-viewing readout's anchored
 // menu (menus.ts openSettingsMenu), which borrows renderStatus() below for
 // its status footer.
+//
+// While a SAVED lane is shown the Filter face is its SAVED face (D84): the
+// title counts the saved total and stands for the plain queue, the rows are
+// only the feeds with a saved article (and the tags that keep one), badged
+// with saved counts, every group open, no WATCH, "Show read" hidden; the
+// active tint is on the row the saved set is scoped to (the title when it is
+// not). A row tap picks that row's saved set (app.ts composes `~saved` + the
+// token) and ★ stays pressed.
 //
 // The MANAGE face (operating) is entered only from that menu's "Manage
 // feeds…" row (openManage) and left by closing the panel: "Manage feeds" and
@@ -55,8 +64,9 @@ import { fold } from "./search"
 type Feed = data.Feed
 
 export type PickerHooks = {
-   // Pick a filter (feed id / tag / "" for [ALL] / ~saved). The caller closes the
-   // overlay and shows the LIST under that filter.
+   // Pick a filter (feed id / tag / a watch key / "" for the title). The caller
+   // closes the overlay and shows that lane — on the saved face, that row's
+   // saved set (`~saved` + the token; "" the plain queue), D84.
    onSelect: (token: string) => void
    // Escape / ✕ → close the overlay back to the list.
    onClose: () => void
@@ -64,9 +74,10 @@ export type PickerHooks = {
    // surface reconciliation (list rebuild / reader re-probe); the picker only
    // re-renders its own rows afterward (their visibility tracks the mode).
    onToggleShowRead: () => void
-   // Flip the lane between ★ Saved and All (the header's ★ toggle, D83). Like
-   // onToggleShowRead, the overlay stays open; the picker re-renders through
-   // the pickerRows effect when the lane moves.
+   // The header's ★ toggle (D83, D84): ★ is a modifier on the lane shown —
+   // All ⇄ the plain queue, a feed or tag lane ⇄ its saved set — app.ts
+   // composes the target. Like onToggleShowRead, the overlay stays open; the
+   // picker re-renders through the pickerRows effect when the lane moves.
    onToggleSaved: () => void
 }
 
@@ -171,8 +182,8 @@ export function setup(el: HTMLElement, h: PickerHooks): void {
       e.preventDefault()
       setQuery("")
    })
-   // Delegated row tap: every row carries data-value (feed id / tag / "" /
-   // ~saved). The tag collapse toggle stops its own click, but guard anyway.
+   // Delegated row tap: every row carries data-value (feed id / tag / watch
+   // key). The tag collapse toggle stops its own click, but guard anyway.
    // On the Filter face a tap picks the filter; on the Manage face it opens the
    // row's card (openRowManage).
    filterBox.addEventListener("click", (e) => {
@@ -251,15 +262,22 @@ export function render(): void {
    // "this option is active", the standard toggle-button semantic.
    showReadBtn.setAttribute("aria-pressed", String(!nav.isUnreadOnly()))
    const manage = rowMode === "manage"
+   const key = nav.getCurrentFilterKey()
+   // The saved face (D84): the Filter face while a saved lane is shown.
+   const savedFace = !manage && key === nav.SAVED_TOKEN
    // The title's count is the whole backlog, nav's store-wide sum — absent at
    // zero, like every row's — and the title wears the active tint while the
-   // All lane is the one shown. The ★ toggle reads the lane too.
-   const total = manage ? 0 : nav.allUnread()
+   // All lane is the one shown. On the saved face the count is the saved total
+   // and the title stands for the plain queue: tinted while the lane is that
+   // queue, not while it is scoped to a row. The ★ toggle reads the lane too.
+   const total = manage ? 0 : savedFace ? nav.savedCount() : nav.allUnread()
    allCount.textContent = total > 0 ? `×${countBadge(total)}` : ""
-   const key = nav.getCurrentFilterKey()
-   allBtn.classList.toggle("srr-active", !manage && key === "")
+   allBtn.classList.toggle("srr-active", !manage && (key === "" || (savedFace && nav.savedScope() === "")))
    savedBtn.setAttribute("aria-pressed", String(key === nav.SAVED_TOKEN))
    savedBtn.hidden = manage || nav.savedCount() === 0
+   // "Show read" is the Filter face's alone, and the saved set ignores it: the
+   // Manage face and the saved face hide it (the hidden PROPERTY — see setRowMode).
+   showReadBtn.hidden = manage || savedFace
    if (manage) renderManageList()
    else renderFilterList()
 }
@@ -267,7 +285,9 @@ export function render(): void {
 // The row mode, and with it the face. "manage" is the other face (D82): the
 // header reads "Manage feeds", "Show read" gives way to ⓘ and "Add feed…", the
 // box says "Find a feed…", and crossing into or out of it on an open panel
-// re-renders — a different row set, with its own scroll memory.
+// re-renders — a different row set, with its own scroll memory. ("Show read"
+// itself is render()'s: it also hides on the saved face, and every path that
+// shows the panel renders.)
 // The controls hide through the hidden PROPERTY, not a class: styles.css's
 // [hidden] rules would outrank a display override.
 function setRowMode(m: RowMode): void {
@@ -277,7 +297,6 @@ function setRowMode(m: RowMode): void {
    root.classList.toggle("srr-picker-managemode", manage)
    allBtn.hidden = manage
    manageTitle.hidden = !manage
-   showReadBtn.hidden = manage
    addBtn.hidden = !manage
    storeBtn.hidden = !manage
    searchInput.placeholder = manage ? "Find a feed…" : "Filter feeds…"
@@ -483,11 +502,12 @@ function collapseToggle(groupDiv: HTMLElement): HTMLElement {
    return toggle
 }
 
-// The rendered row set, as a string: the face, the view mode that decides
-// which rows are visible, and the ordered row tokens. Two opens with the same
+// The rendered row set, as a string: the face (the saved face counts as its
+// own, "s"), the view mode that decides which rows are visible, and the
+// ordered row tokens. Two opens with the same
 // signature are looking at the same panel, which is exactly when a remembered
-// scroll offset still points at the row it was measured against; the two
-// faces list different rows at different heights, so an offset never carries
+// scroll offset still points at the row it was measured against; the faces
+// list different rows at different heights, so an offset never carries
 // across them even when their tokens happen to agree. (Deliberately coarse:
 // the unread counts can hide fully-read rows WITHIN one mode without changing
 // the signature. A count change re-renders the panel anyway, and an offset
@@ -495,16 +515,39 @@ function collapseToggle(groupDiv: HTMLElement): HTMLElement {
 function rowSignature(): string {
    const rows = filterBox.querySelectorAll<HTMLElement>("[data-value]")
    const tokens = [...rows].map((e) => e.dataset.value!)
-   return `${rowMode === "manage" ? "m" : "f"}${nav.isUnreadOnly() ? "u" : "a"}|${tokens.join(",")}`
+   const face = rowMode === "manage" ? "m" : nav.getCurrentFilterKey() === nav.SAVED_TOKEN ? "s" : "f"
+   return `${face}${nav.isUnreadOnly() ? "u" : "a"}|${tokens.join(",")}`
+}
+
+// The saved face's row set (D84): only the feeds with a saved article, under
+// only the tags that keep one. New structures — groupFeedsByTag's answer is
+// memoized on the state, so it is never filtered in place.
+type Groups = ReturnType<typeof data.groupFeedsByTag>
+function savedGroups(all: Groups): Groups {
+   const kept = (feeds: Feed[]): Feed[] => feeds.filter((ch) => nav.savedCountOf(ch.id) > 0)
+   const tagged = new Map<string, Feed[]>()
+   for (const tag of all.sortedTags) {
+      const members = kept(all.tagged.get(tag)!)
+      if (members.length > 0) tagged.set(tag, members)
+   }
+   return { tagged, sortedTags: [...tagged.keys()], untagged: kept(all.untagged) }
 }
 
 function renderFilterList(): void {
+   // The saved face (D84): the Filter face while a saved lane is shown. Its
+   // rows are the feeds and tags with saved articles, badged with saved counts
+   // (savedCountOf, this session's toggles included), every group expanded, no
+   // WATCH group (the reader cannot tell which saved ids a rule hit), and the
+   // active tint on the row the saved set is scoped to. A row tap composes that
+   // row's saved set in app.ts.
+   const savedFace = nav.getCurrentFilterKey() === nav.SAVED_TOKEN
    // When read items are shown (unread-only off) the picker also lists feeds with
    // no articles yet (never-fetched / empty), so they can be inspected or picked;
    // unread-only mode lists only feeds that have articles (and fillUnread further
-   // hides the fully-read ones below).
-   const { tagged, sortedTags, untagged } = data.groupFeedsByTag(!nav.isUnreadOnly())
-   const current = nav.getCurrentFilterKey()
+   // hides the fully-read ones below). The saved set ignores the mode.
+   const groups = data.groupFeedsByTag(savedFace || !nav.isUnreadOnly())
+   const { tagged, sortedTags, untagged } = savedFace ? savedGroups(groups) : groups
+   const current = savedFace ? nav.savedScope() : nav.getCurrentFilterKey()
    const currentTag = activeTag()
    const cls = (base: string, v: string) => (v === current ? `${base} srr-active`.trim() : base)
    const frag = document.createDocumentFragment()
@@ -541,7 +584,9 @@ function renderFilterList(): void {
 
    for (const tag of sortedTags) {
       const group = tagged.get(tag)!
-      const expanded = tag === currentTag && tag !== current
+      // The saved face shows every group open: its rows are few, and what they
+      // say (where the saves are) is the point of the face.
+      const expanded = savedFace || (tag === currentTag && tag !== current)
       const header = link(tag, tag, cls("srr-tag-header", tag))
       const worst = group.reduce<Grade>((g, ch) => {
          const fg = feedGrade(ch)
@@ -551,14 +596,18 @@ function renderFilterList(): void {
          header.dataset.grade = worst
          header.title = worst === "crit" ? "a feed in this tag may be unavailable" : "a feed in this tag may be stale"
       }
-      addGroup(header, group, expanded ? "srr-tag-group" : "srr-tag-group srr-tag-collapsed", nav.tagUnread(tag))
+      // The header's badge: the tag's unread, or on the saved face the sum of
+      // its (kept) members' saved counts.
+      const count = savedFace ? group.reduce((sum, ch) => sum + nav.savedCountOf(ch.id), 0) : nav.tagUnread(tag)
+      addGroup(header, group, expanded ? "srr-tag-group" : "srr-tag-group srr-tag-collapsed", count)
    }
 
    // The keyword-watchlist lanes: one row per rule the state lists, in a group
    // after the tags. A rule is an ordered lane (RDR-22) badged with its unread
-   // hits (fillWatch); unlike a feed row, Show read never hides it.
+   // hits (fillWatch); unlike a feed row, Show read never hides it. Not on the
+   // saved face: a rule has no saved count to show (D84).
    const watchRows: [HTMLAnchorElement, string][] = []
-   const rules = Object.keys(data.watchRules()).sort()
+   const rules = savedFace ? [] : Object.keys(data.watchRules()).sort()
    if (rules.length > 0) {
       const groupDiv = el("div", "srr-tag-group srr-watch-group")
       // A plain div, not a link: the group is a VIEW over the rules, not a lane
@@ -591,7 +640,7 @@ function renderFilterList(): void {
    filterBox.replaceChildren(frag)
    // The badges come from the resident state, synchronously, so the panel is
    // numbered the moment it shows and the query below sees what the mode hides.
-   fillUnread(unreadRows, headerRows)
+   fillUnread(unreadRows, headerRows, savedFace)
    fillWatch(watchRows)
    // The signature the scroll memory is compared against — every row token in
    // render order plus the view mode.
@@ -604,12 +653,15 @@ function renderFilterList(): void {
 // The unread badges, read synchronously from nav: the resident state's
 // applied counts, adjusted by the outbox's queued marks (step-5 design §5.1).
 // When unread-only is on, fully-read rows and groups hide, except the active
-// lane's own.
-function fillUnread(rows: [HTMLAnchorElement, Feed][], headers: [HTMLElement, Feed[], number][]): void {
-   const hideRead = nav.isUnreadOnly()
+// lane's own. On the saved face (D84) the badges are saved counts (the same
+// "×N" badge — nav.savedCountOf, this session's toggles included; a header's
+// sum arrived with it) and the mode hides nothing: the rows are already the
+// feeds with a save.
+function fillUnread(rows: [HTMLAnchorElement, Feed][], headers: [HTMLElement, Feed[], number][], saved = false): void {
+   const hideRead = !saved && nav.isUnreadOnly()
    const activeKey = nav.getCurrentFilterKey()
    for (const [a, ch] of rows) {
-      const n = nav.feedUnread(ch.id)
+      const n = saved ? nav.savedCountOf(ch.id) : nav.feedUnread(ch.id)
       // Flex rows: the count sits inline right after the (shrink-to-fit)
       // title — "Source ×12" — so the title ellipsizes ahead of it.
       if (n > 0) a.appendChild(unreadBadge(n))

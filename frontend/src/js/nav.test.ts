@@ -728,6 +728,110 @@ describe("★ Saved", () => {
    })
 })
 
+describe("the scoped saved lane (D84)", () => {
+   // Saves 9 (feed 0 "Zeta"), 1 (feed 1 "Alpha"), 6 (feed 0), in that order; both feeds are tagged "news".
+   async function saved(): Promise<void> {
+      await boot()
+      for (const id of [9, 1, 6]) s.setSaved(id, true)
+      await data.refresh()
+      s.requests.length = 0
+   }
+
+   it("switchTokens enters [~saved, <feed>]: the ~saved key, the scope, the label, and only that feed's saves", async () => {
+      await saved()
+      await expect(nav.switchTokens([nav.SAVED_TOKEN, "1"])).resolves.toMatchObject({
+         placeholder: true,
+         has_right: true,
+         right_count: 1,
+      })
+      expect(lists()).toEqual([LIST("lane=saved")]) // the request is the unscoped list
+      expect([nav.getCurrentFilterKey(), nav.savedScope(), nav.isSavedFilter(), nav.laneToken()]).toEqual([
+         nav.SAVED_TOKEN,
+         "1",
+         true,
+         "saved",
+      ])
+      expect([nav.filterLabel(nav.SAVED_TOKEN), nav.filterLabel("1"), nav.tokensSuffix()]).toEqual([
+         "★ Alpha",
+         "Alpha",
+         "!~saved+1",
+      ])
+      expect(model.laneTokens()).toEqual([nav.SAVED_TOKEN, "1"])
+      expect([nav.savedCountOf(0), nav.savedCountOf(1), nav.savedCountOf(2)]).toEqual([2, 1, 0])
+      await expect(nav.right()).resolves.toMatchObject({ article: { t: "Story 1" }, has_right: false, has_left: false })
+      expect(hashes.at(-1)).toBe("push #1!~saved+1")
+   })
+
+   it("by tag: ★ news walks both feeds' saves in save order", async () => {
+      await saved()
+      await nav.switchTokens([nav.SAVED_TOKEN, "news"])
+      expect([nav.savedScope(), nav.filterLabel(nav.SAVED_TOKEN)]).toEqual(["news", "★ news"])
+      await expect(nav.right()).resolves.toMatchObject({ article: { t: "Story 9" }, right_count: 2 })
+      await expect(nav.right()).resolves.toMatchObject({ article: { t: "Story 1" } })
+      await expect(nav.right()).resolves.toMatchObject({ article: { t: "Story 6" }, has_right: false })
+   })
+
+   it("the plain queue has no scope; a watch or dead companion is the plain queue too, keyed ~saved", async () => {
+      await saved()
+      await nav.switchTokens([nav.SAVED_TOKEN])
+      expect([nav.savedScope(), nav.filterLabel(nav.SAVED_TOKEN)]).toEqual(["", "★ Saved"])
+      await nav.switchTokens([nav.SAVED_TOKEN, "w:apple"])
+      expect([nav.getCurrentFilterKey(), nav.savedScope(), nav.filterLabel(nav.SAVED_TOKEN)]).toEqual([
+         nav.SAVED_TOKEN,
+         "",
+         "★ Saved",
+      ])
+      expect(nav.view().ahead(-1)).toBe(3) // the whole set
+      await nav.switchTokens([nav.SAVED_TOKEN, "9"])
+      expect([nav.savedScope(), nav.view().ahead(-1)]).toEqual(["", 3])
+      await nav.switchFilter("1")
+      expect([nav.savedScope(), nav.filterLabel(nav.SAVED_TOKEN)]).toEqual(["", "★ Saved"]) // not a saved lane
+   })
+
+   it("a save made from the feed's lane is in its scoped saved set and count at once (Review Focus 1)", async () => {
+      await saved()
+      await nav.switchFilter("2") // feed 2 "Mid": 2, 5, 8, 11; no saves yet
+      expect(nav.savedCountOf(2)).toBe(0)
+      expect(nav.toggleSaved(5)).toBe(true) // the view holds 5's card: its feed is known
+      expect([nav.savedCountOf(2), nav.savedCount()]).toEqual([1, 4])
+      s.requests.length = 0
+      await expect(nav.switchTokens([nav.SAVED_TOKEN, "2"])).resolves.toMatchObject({
+         placeholder: true,
+         has_right: true,
+         right_count: 1,
+      })
+      await expect(nav.right()).resolves.toMatchObject({ article: { t: "Story 5" }, has_right: false })
+      expect(nav.toggleSaved(5)).toBe(false) // unsaved on screen in a saved lane: the ghost holds its slot
+      expect(nav.savedCountOf(2)).toBe(0)
+      expect(nav.toggleSaved(5)).toBe(true) // re-saved: the feed is remembered
+      expect(nav.savedCountOf(2)).toBe(1)
+   })
+
+   it("a toggle on the article under the cursor that the view holds no card for takes the cursor's feed", async () => {
+      await saved()
+      await nav.switchFilter("1")
+      expect(nav.cardFeed(13)).toBe(-1) // feed 4's article: not in feed 1's view
+      nav.select(13, 4) // the cursor seat carries the feed (nav.select takes the pair)
+      expect(nav.toggleSaved(13)).toBe(true)
+      expect([nav.savedCountOf(4), nav.savedCountOf(1)]).toEqual([1, 1])
+      nav.select(-1, -1)
+      expect(nav.toggleSaved(12)).toBe(true) // neither a card nor the cursor: unknown until the next state
+      expect([nav.savedCountOf(4), nav.savedCountOf(-1)]).toEqual([1, 1])
+      await outbox.flush()
+      await data.refresh()
+      expect([nav.savedCountOf(4), nav.savedCountOf(-1)]).toEqual([2, 0])
+   })
+
+   it("a hash restores the scoped lane, on the placeholder or on its pos", async () => {
+      await saved()
+      await expect(nav.fromHash("!~saved+1")).resolves.toMatchObject({ placeholder: true, has_right: true })
+      expect([nav.savedScope(), nav.currentChron()]).toEqual(["1", -1])
+      await nav.fromHash("6!news+~saved")
+      expect([nav.savedScope(), nav.currentChron(), model.laneTokens()]).toEqual(["news", 6, ["news", "~saved"]])
+      await expect(nav.fromHash("1!~saved+0")).resolves.toMatchObject({ placeholder: true }) // 1 is not in feed 0's set
+   })
+})
+
 describe("search", () => {
    it("a query is its own lane: one request, rank order, the best match first", async () => {
       await boot()

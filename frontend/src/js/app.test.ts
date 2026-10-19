@@ -138,6 +138,11 @@ const nav = vi.hoisted(() => {
       // not a navigation, so the mock is a plain placeholder IShowFeed.
       restingState: vi.fn(async () => ({ ...sf(), placeholder: true, has_right: true })),
       switchFilter: vi.fn(async () => sf()),
+      // The same entry from a token list — every picker pick and ★ toggle made
+      // from the reader (D84).
+      switchTokens: vi.fn(async () => sf()),
+      // The saved lane's scope token ("" for the plain queue), D84.
+      savedScope: vi.fn(() => ""),
       // The active lane re-entered through its own entry decision (rerunPlaceholder).
       reenterLane: vi.fn(async () => sf()),
       seek: vi.fn(async () => 0),
@@ -1559,15 +1564,15 @@ describe("split view (body.srr-split)", () => {
          expect(document.body.classList.contains("srr-view-list")).toBe(false)
       }
 
-      it("is switchFilter's own placeholder landing: no follow-up lands the pane", async () => {
+      it("is switchTokens's own placeholder landing: no follow-up lands the pane", async () => {
          await readingWhenPicked()
-         nav.switchFilter.mockResolvedValue({ ...showFeed({ has_right: true, right_count: 2 }), placeholder: true })
+         nav.switchTokens.mockResolvedValue({ ...showFeed({ has_right: true, right_count: 2 }), placeholder: true })
          nav.listAnchor.mockResolvedValue(9)
          nav.goTo.mockClear()
          nav.last.mockClear()
          pickerHooks()!.onSelect("42")
          await flush()
-         expect(nav.switchFilter).toHaveBeenCalledWith("42")
+         expect(nav.switchTokens).toHaveBeenCalledWith(["42"])
          expect(nav.goTo).not.toHaveBeenCalled()
          expect(nav.last).not.toHaveBeenCalled()
          expect(reader().classList.contains("srr-reader-empty")).toBe(true)
@@ -1578,7 +1583,7 @@ describe("split view (body.srr-split)", () => {
       // RIGHT panel there: nav.last would open something already read.
       it("leaves a caught-up lane on its placeholder", async () => {
          await readingWhenPicked()
-         nav.switchFilter.mockResolvedValue({ ...showFeed({ has_right: false }), placeholder: true })
+         nav.switchTokens.mockResolvedValue({ ...showFeed({ has_right: false }), placeholder: true })
          nav.listAnchor.mockResolvedValue(9)
          nav.goTo.mockClear()
          nav.last.mockClear()
@@ -3259,7 +3264,8 @@ describe("filter picker — the toolbar's filter button (both surfaces)", () => 
       await flush()
       expect(picker.close).toHaveBeenCalled()
       expect(nav.applyFilter).toHaveBeenCalledWith(["42"])
-      // List path only — a pick must NOT take the reader path (switchFilter).
+      // List path only — a pick must NOT take the reader path (switchTokens).
+      expect(nav.switchTokens).not.toHaveBeenCalled()
       expect(nav.switchFilter).not.toHaveBeenCalled()
       expect(document.body.classList.contains("srr-view-list")).toBe(true)
       expect(list.show).toHaveBeenCalled()
@@ -3296,17 +3302,17 @@ describe("filter picker — the toolbar's filter button (both surfaces)", () => 
       expect(document.body.classList.contains("srr-view-list")).toBe(false)
    })
 
-   it("onSelect from the reader stays in the reader — switchFilter, not the list path", async () => {
+   it("onSelect from the reader stays in the reader — switchTokens, not the list path", async () => {
       await boot()
       hashTo("#2")
       await flush()
-      nav.switchFilter.mockClear()
+      nav.switchTokens.mockClear()
       nav.applyFilter.mockClear()
       picker.close.mockClear()
       pickerHooks()!.onSelect("42")
       await flush()
       expect(picker.close).toHaveBeenCalled()
-      expect(nav.switchFilter).toHaveBeenCalledWith("42")
+      expect(nav.switchTokens).toHaveBeenCalledWith(["42"])
       expect(nav.applyFilter).not.toHaveBeenCalled() // no list re-filter …
       expect(document.body.classList.contains("srr-view-list")).toBe(false) // … and no surface switch
       expect(document.querySelector(".srr-reader")!.hasAttribute("hidden")).toBe(false)
@@ -3428,6 +3434,147 @@ describe("filter picker — the toolbar's filter button (both surfaces)", () => 
       } finally {
          document.body.classList.remove("srr-split")
       }
+   })
+})
+
+// D84: ★ is a modifier on the lane shown, and on a saved lane the picker's
+// pick narrows the saved set. app.ts composes the token lists; the mock's key
+// and scope follow model.laneTokens the way nav's grammar does for the hash
+// tokens used here (keyOf: one token → it, a `~saved` lane → `~saved`).
+describe("the picker's ★ toggle and the saved face's picks (D84)", () => {
+   const SAVED = "~saved"
+   const tokensNow = () => M!.laneTokens()
+   beforeEach(() => {
+      nav.getCurrentFilterKey.mockImplementation(() => {
+         const t = tokensNow()
+         return t.includes(SAVED) ? SAVED : t.length === 1 ? t[0] : ""
+      })
+      nav.savedScope.mockImplementation(() => {
+         const t = tokensNow()
+         return t.includes(SAVED) ? (t.find((x) => x !== SAVED) ?? "") : ""
+      })
+   })
+   afterEach(() => {
+      nav.getCurrentFilterKey.mockReset()
+      nav.getCurrentFilterKey.mockReturnValue("")
+      nav.savedScope.mockReset()
+      nav.savedScope.mockReturnValue("")
+   })
+   const toggle = async () => {
+      nav.applyFilter.mockClear()
+      picker.close.mockClear()
+      await pickerHooks()!.onToggleSaved()
+      await flush()
+   }
+
+   it("★ from All opens the plain queue, the panel staying open", async () => {
+      await boot()
+      await toggle()
+      expect(nav.applyFilter).toHaveBeenCalledWith([SAVED])
+      expect(picker.close).not.toHaveBeenCalled() // pickerStays
+      expect(tokensNow()).toEqual([SAVED])
+   })
+
+   it("★ from a feed lane opens that feed's saved set; from a tag lane the tag's", async () => {
+      await boot("#!42")
+      await toggle()
+      expect(nav.applyFilter).toHaveBeenCalledWith([SAVED, "42"])
+      expect(picker.close).not.toHaveBeenCalled()
+      await boot("#!news")
+      await toggle()
+      expect(nav.applyFilter).toHaveBeenCalledWith([SAVED, "news"])
+   })
+
+   it("★ from a saved lane goes back to its scope — the plain queue to All", async () => {
+      await boot("#!~saved+42")
+      expect(tokensNow()).toEqual([SAVED, "42"])
+      await toggle()
+      expect(nav.applyFilter).toHaveBeenCalledWith(["42"])
+      await boot("#!~saved")
+      await toggle()
+      expect(nav.applyFilter).toHaveBeenCalledWith([])
+      expect(picker.close).not.toHaveBeenCalled()
+   })
+
+   it("★ from a watch lane, a search or a multi-token lane opens the plain queue", async () => {
+      data.watchRules.mockReturnValue({ hot: 1 })
+      await boot("#!w:hot")
+      await toggle()
+      expect(nav.applyFilter).toHaveBeenCalledWith([SAVED])
+      data.watchRules.mockReturnValue({})
+      nav.isSearchFilter.mockReturnValue(true)
+      try {
+         await boot("#!q:cats")
+         await toggle()
+         expect(nav.applyFilter).toHaveBeenCalledWith([SAVED])
+      } finally {
+         nav.isSearchFilter.mockReturnValue(false)
+      }
+      await boot("#!5+9")
+      await toggle()
+      expect(nav.applyFilter).toHaveBeenCalledWith([SAVED])
+   })
+
+   // Review Focus 5: ★ on a feed lane, then a row tap on ANOTHER feed in the
+   // saved face lands on that feed's saved set with ★ still pressed; the title
+   // tap lands on the plain queue.
+   it("a pick on the saved face composes [~saved, token]; the title [~saved]; ★ stays pressed", async () => {
+      await boot("#!42")
+      await toggle()
+      expect(tokensNow()).toEqual([SAVED, "42"])
+      nav.applyFilter.mockClear()
+      picker.close.mockClear()
+      pickerHooks()!.onSelect("7")
+      await flush()
+      expect(nav.applyFilter).toHaveBeenCalledWith([SAVED, "7"])
+      expect(picker.close).toHaveBeenCalled() // a pick closes the panel
+      expect(nav.getCurrentFilterKey()).toBe(SAVED) // ★ still pressed
+      nav.applyFilter.mockClear()
+      pickerHooks()!.onSelect("")
+      await flush()
+      expect(nav.applyFilter).toHaveBeenCalledWith([SAVED])
+      expect(tokensNow()).toEqual([SAVED])
+      // The pick of the scope already shown re-enters it (5f-a), as any pick does.
+      pickerHooks()!.onSelect("7")
+      await flush()
+      nav.applyFilter.mockClear()
+      pickerHooks()!.onSelect("7")
+      await flush()
+      expect(nav.applyFilter).toHaveBeenCalledWith([SAVED, "7"], { enter: true })
+   })
+
+   it("off a saved lane a pick is the lane itself, as before", async () => {
+      await boot("#!42")
+      nav.applyFilter.mockClear()
+      pickerHooks()!.onSelect("7")
+      await flush()
+      expect(nav.applyFilter).toHaveBeenCalledWith(["7"])
+      pickerHooks()!.onSelect("")
+      await flush()
+      expect(nav.applyFilter).toHaveBeenCalledWith([])
+   })
+
+   it("from the reader both go through switchTokens, the reader keeping focus", async () => {
+      await boot()
+      hashTo("#2")
+      await flush()
+      nav.switchTokens.mockClear()
+      nav.applyFilter.mockClear()
+      picker.close.mockClear()
+      await pickerHooks()!.onToggleSaved()
+      await flush()
+      expect(nav.switchTokens).toHaveBeenCalledWith([SAVED])
+      expect(picker.close).not.toHaveBeenCalled()
+      expect(nav.applyFilter).not.toHaveBeenCalled()
+      // The lane moved (the real switchTokens applies it); the picker's next
+      // pick is a saved-face pick.
+      M!.laneTokens.set([SAVED])
+      nav.switchTokens.mockClear()
+      pickerHooks()!.onSelect("7")
+      await flush()
+      expect(nav.switchTokens).toHaveBeenCalledWith([SAVED, "7"])
+      expect(picker.close).toHaveBeenCalled()
+      expect(document.body.classList.contains("srr-view-list")).toBe(false)
    })
 })
 
@@ -4407,7 +4554,8 @@ describe("saved-article asset pinning", () => {
          Object.defineProperty(navigator, "serviceWorker", { value: undefined, configurable: true })
       }
    }
-   const toggle = async (chron: number) => (await import("./saved")).toggleSaved(chron, { savedMode: false, pos: -1 })
+   const toggle = async (chron: number) =>
+      (await import("./saved")).toggleSaved(chron, { savedMode: false, pos: -1, feed: -1 })
 
    const KEYS = ["assets/ab/0123456789abcdef.jpg", "assets/cd/fedcba9876543210.mp4"]
 

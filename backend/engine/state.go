@@ -29,6 +29,10 @@ type State struct {
 	LastID int64
 	Feeds  []StateFeed // id order; never nil
 	Saved  []int64     // the complete ★ Saved set, save order; never nil
+	// SavedFeeds is Saved's parallel array: the feed id of each saved article,
+	// same length, same order (D84: the reader scopes the saved set to a feed
+	// or tag itself, and counts it per feed, with no second request). Never nil.
+	SavedFeeds []int64
 	// Watch is every rule by name; never nil. Spec is never put on the wire
 	// (the patterns are operator config, spec §4.1).
 	Watch []WatchRule
@@ -50,7 +54,7 @@ const (
        coalesce(ferr,''), coalesce(last_ok,0), coalesce(fail_streak,0), coalesce(last_new,0),
        cb, ab, total, unread
 FROM feeds ORDER BY id`
-	stateSavedSQL = `SELECT id FROM articles INDEXED BY articles_saved WHERE saved IS NOT NULL ORDER BY saved`
+	stateSavedSQL = `SELECT id, feed_id FROM articles INDEXED BY articles_saved WHERE saved IS NOT NULL ORDER BY saved`
 	savedLaneSQL  = `SELECT ` + cardCols + ` FROM articles a INDEXED BY articles_saved WHERE a.saved IS NOT NULL
 ORDER BY a.saved LIMIT ?`
 )
@@ -58,7 +62,7 @@ ORDER BY a.saved LIMIT ?`
 // State reads the settings, last_id, every feed, the saved set and every
 // watch rule, in t's one transaction.
 func (t *Tx) State(ctx context.Context) (State, error) {
-	out := State{Feeds: []StateFeed{}, Saved: []int64{}, Watch: []WatchRule{}}
+	out := State{Feeds: []StateFeed{}, Saved: []int64{}, SavedFeeds: []int64{}, Watch: []WatchRule{}}
 	var err error
 	if out.Settings, err = t.Settings(ctx); err != nil {
 		return out, err
@@ -75,11 +79,13 @@ func (t *Tx) State(ctx context.Context) (State, error) {
 		return out, err
 	}
 	out.Feeds = append(out.Feeds, feeds...)
-	if out.Saved, err = t.queryIDs(ctx, stateSavedSQL); err != nil {
+	saved, err := queryAll(ctx, t.tx, func(r *sql.Rows, v *[2]int64) error { return r.Scan(&v[0], &v[1]) }, stateSavedSQL)
+	if err != nil {
 		return out, err
 	}
-	if out.Saved == nil {
-		out.Saved = []int64{}
+	for _, s := range saved {
+		out.Saved = append(out.Saved, s[0])
+		out.SavedFeeds = append(out.SavedFeeds, s[1])
 	}
 	rules, err := t.WatchRules(ctx)
 	if err != nil {

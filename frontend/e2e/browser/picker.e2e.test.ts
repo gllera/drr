@@ -302,6 +302,81 @@ describe("browser: filter picker & mark menu", () => {
       }
    })
 
+   // The saved face (D84): while the lane is a saved lane the Filter face lists
+   // only the feeds with a saved article, badged with saved counts (a tag's the
+   // sum, every group open), no WATCH group and no "Show read"; the title's
+   // count is the saved total and the title wears the tint on the plain queue.
+   // A row tap opens that feed's saved set with ★ still pressed and the row
+   // tinted; the title tap returns to the plain queue.
+   it("the saved face lists the feeds with saves, and a row tap scopes the saved set", async () => {
+      await api(d).save(0, true) // news title 0 (feed 0, tag world)
+      await api(d).save(2, true) // sport title 0 (feed 1)
+      await api(d).save(3, true) // sport title 1 (feed 1)
+      const [page, close] = await open()
+      try {
+         await page.click(".srr-filter")
+         await waitPicker(page)
+         expect(await page.$eval(".srr-picker-showread", (e) => (e as HTMLElement).hidden)).toBe(false)
+         expect(await page.$(".srr-picker .srr-watch-group")).not.toBeNull()
+         await page.click(".srr-picker .srr-picker-saved")
+         await page.waitForFunction(
+            () => document.querySelector(".srr-picker-saved")?.getAttribute("aria-pressed") === "true",
+            { timeout: 20_000 },
+         )
+         expect(await page.evaluate(() => location.hash)).toBe("#!~saved")
+         expect(await page.$eval(".srr-picker", (e) => (e as HTMLElement).hidden)).toBe(false)
+         expect(await page.$eval(".srr-feed-name", (e) => e.textContent)).toBe("★ Saved")
+         // The header: the saved total on the title, tinted (no scope), Show read gone.
+         expect(await page.$eval(".srr-picker-all-count", (e) => e.textContent)).toBe("×3")
+         expect(await page.$eval(".srr-picker-all", (e) => e.classList.contains("srr-active"))).toBe(true)
+         expect(await page.$eval(".srr-picker-showread", (e) => (e as HTMLElement).hidden)).toBe(true)
+         // The rows: the world tag (News's) and both feeds, saved counts, no WATCH.
+         expect(
+            await page.$$eval(".srr-picker-filter [data-value]", (els) =>
+               els.map((e) => [(e as HTMLElement).dataset.value, e.querySelector(".srr-unread")?.textContent ?? null]),
+            ),
+         ).toEqual([
+            ["world", "×1"],
+            ["0", "×1"],
+            ["1", "×2"],
+         ])
+         expect(await page.$(".srr-picker .srr-watch-group")).toBeNull()
+         expect(await page.$(".srr-picker .srr-tag-group.srr-tag-collapsed")).toBeNull()
+         expect(await page.$$eval(".srr-picker-filter .srr-active", (els) => els.length)).toBe(0)
+
+         // A row tap: Sport's saved set, the panel closed, ★ still pressed.
+         await page.click('.srr-picker a.srr-feed-row[data-value="1"]')
+         await page.waitForFunction(() => (document.querySelector(".srr-picker") as HTMLElement).hidden)
+         expect(await page.evaluate(() => location.hash)).toBe("#!~saved+1")
+         await waitRowTitles(page, ["sport title 1", "sport title 0"])
+         expect(await page.$eval(".srr-feed-name", (e) => e.textContent)).toBe("★ Sport")
+         await page.click(".srr-filter")
+         await waitPicker(page)
+         expect(await page.$eval(".srr-picker-saved", (e) => e.getAttribute("aria-pressed"))).toBe("true")
+         expect(await page.$eval(".srr-picker-all", (e) => e.classList.contains("srr-active"))).toBe(false)
+         expect(
+            await page.$$eval(".srr-picker-filter .srr-active", (els) =>
+               els.map((e) => (e as HTMLElement).dataset.value),
+            ),
+         ).toEqual(["1"])
+         expect(await page.$eval(".srr-picker-showread", (e) => (e as HTMLElement).hidden)).toBe(true)
+
+         // The title tap: the plain queue again.
+         await page.click(".srr-picker .srr-picker-all")
+         await page.waitForFunction(() => (document.querySelector(".srr-picker") as HTMLElement).hidden)
+         expect(await page.evaluate(() => location.hash)).toBe("#!~saved")
+         await waitRowTitles(page, ["sport title 1", "sport title 0", "news title 0"])
+         expect(await page.$eval(".srr-feed-name", (e) => e.textContent)).toBe("★ Saved")
+         await page.click(".srr-filter")
+         await waitPicker(page)
+         expect(await page.$eval(".srr-picker-saved", (e) => e.getAttribute("aria-pressed"))).toBe("true")
+         expect(await page.$eval(".srr-picker-all", (e) => e.classList.contains("srr-active"))).toBe(true)
+         expect(await page.$$eval(".srr-picker-filter .srr-active", (els) => els.length)).toBe(0)
+      } finally {
+         await close()
+      }
+   })
+
    // Spec §3.2: the feed card's "Fetch now" POSTs /api/fetch?id= and follows
    // the stream into the card's Health section; `done` asks for a refresh, and
    // the Filter face's badges repaint from the new state. The fixture grows

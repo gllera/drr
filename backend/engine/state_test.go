@@ -164,7 +164,37 @@ func TestSavedLaneTruncatesAtTheCap(t *testing.T) {
 func TestPlanStateAndSaved(t *testing.T) {
 	runPlanRows(t, planStore(t), []planRow{
 		{"state feeds (counters, no article index)", stateFeedsSQL, nil, wantPlan(`SCAN feeds`)},
-		{"state saved list", stateSavedSQL, nil, wantPlan(`SEARCH articles USING COVERING INDEX articles_saved \(saved>\?\)`)},
+		// The state's saved list reads each save's feed_id beside its id (D84), so
+		// like the saved lane it walks articles_saved and reads one row per save —
+		// bounded by the saved count, never by the store.
+		{"state saved list", stateSavedSQL, nil, wantPlan(`SEARCH articles USING (COVERING )?INDEX articles_saved \(saved>\?\)`)},
 		{"saved lane", savedLaneSQL, []any{SavedCap + 1}, wantPlan(`SEARCH a USING (COVERING )?INDEX articles_saved \(saved>\?\)`)},
 	})
+}
+
+// D84: SavedFeeds is Saved's parallel array — each saved article's feed id in
+// save order, feed 0 included — and an empty non-nil slice on an empty store.
+func TestStateSavedFeedsParallelsSaved(t *testing.T) {
+	s := openT(t, Options{})
+	if st := stateOf(t, s); st.SavedFeeds == nil || len(st.SavedFeeds) != 0 {
+		t.Errorf("empty store's SavedFeeds = %#v, want an empty non-nil slice", st.SavedFeeds)
+	}
+	a := addFeed(t, s, "https://s.example/a") // feed 0
+	b := addFeed(t, s, "https://s.example/b")
+	ra := phase(t, s, 1000, a, "a0", "a1")
+	rb := phase(t, s, 1001, b, "b0")
+	save(t, s, rb.IDs[0], true)
+	save(t, s, ra.IDs[1], true)
+	save(t, s, ra.IDs[0], true)
+	st := stateOf(t, s)
+	if want := []int64{rb.IDs[0], ra.IDs[1], ra.IDs[0]}; !slices.Equal(st.Saved, want) {
+		t.Fatalf("saved = %v, want %v", st.Saved, want)
+	}
+	if want := []int64{int64(b), int64(a), int64(a)}; !slices.Equal(st.SavedFeeds, want) {
+		t.Errorf("saved feeds = %v, want %v (parallel to saved %v)", st.SavedFeeds, want, st.Saved)
+	}
+	save(t, s, ra.IDs[1], false)
+	if st := stateOf(t, s); len(st.SavedFeeds) != len(st.Saved) || !slices.Equal(st.SavedFeeds, []int64{int64(b), int64(a)}) {
+		t.Errorf("after an unsave: saved %v, saved feeds %v, want the pair to stay parallel", st.Saved, st.SavedFeeds)
+	}
 }

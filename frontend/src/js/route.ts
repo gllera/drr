@@ -5,9 +5,10 @@
 // so srr's `@mid` half of the grammar is gone (D37); `pos` is the article id.
 import type { LaneSpec } from "./core-types"
 
-// The reserved hash tokens: ★ Saved alone, a title query (`q:<query>`, with at
-// most one companion, its scope), a keyword-watch lane (`w:<rule>`). Anything
-// else is a feed id (a digit run) or a tag.
+// The reserved hash tokens: ★ Saved (alone, or with one companion, the feed or
+// tag it is scoped to, D84), a title query (`q:<query>`, with at most one
+// companion, its scope), a keyword-watch lane (`w:<rule>`). Anything else is a
+// feed id (a digit run) or a tag.
 export const SAVED_TOKEN = "~saved"
 export const SEARCH_PREFIX = "q:"
 export const WATCH_PREFIX = "w:"
@@ -75,7 +76,10 @@ const ALL: LaneSpec = { kind: "ordered", token: "all" }
 // known feed or tag with no articles stays scoped to itself (its empty state).
 // A multi-token union (srr's URL-only filters) maps to all (D37). A query keeps
 // at most one companion, its scope, which must be an ordered lane other than
-// all; a set lane or an unknown scope searches everything.
+// all; a set lane or an unknown scope searches everything. ★ Saved keeps at
+// most one companion too, its scope (D84): a feed or a tag the state lists. A
+// watch rule is no scope (the reader cannot tell which saved ids a rule hit),
+// nor is a dead lane or a second `~saved`: those read as the plain saved queue.
 export function laneOf(tokens: readonly string[], known: (apiToken: string) => boolean): LaneSpec {
    const q = tokens.findIndex((t) => t.startsWith(SEARCH_PREFIX))
    if (q >= 0 && tokens.length <= 2) {
@@ -84,9 +88,15 @@ export function laneOf(tokens: readonly string[], known: (apiToken: string) => b
       const scope = s.kind === "ordered" && s.token !== "all" ? s.token : null
       return { kind: "search", token: "search", q: tokens[q].slice(SEARCH_PREFIX.length), scope }
    }
+   const sv = tokens.indexOf(SAVED_TOKEN)
+   if (sv >= 0 && tokens.length <= 2) {
+      const rest = tokens.filter((_, i) => i !== sv)
+      const s = rest.length === 1 ? laneOf(rest, known) : ALL
+      const scoped = s.kind === "ordered" && s.token !== "all" && !s.token.startsWith(WATCH_PREFIX)
+      return { kind: "saved", token: "saved", scope: scoped ? s.token : null }
+   }
    if (tokens.length !== 1) return ALL
    const t = tokens[0]
-   if (t === SAVED_TOKEN) return { kind: "saved", token: "saved" }
    const id = feedIdOf(t)
    const api = id !== null ? `f:${id}` : t.startsWith(WATCH_PREFIX) ? t : `t:${t}`
    return known(api) ? { kind: "ordered", token: api } : ALL

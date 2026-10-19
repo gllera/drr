@@ -50,7 +50,7 @@ async function boot(): Promise<void> {
    s.requests.length = 0
 }
 
-const off = { savedMode: false, pos: -1 }
+const off = { savedMode: false, pos: -1, feed: -1 }
 
 describe("replaySaved (spec §5.3)", () => {
    it("appends a save the list lacks, keeps a save already there in place, removes an unsave", () => {
@@ -150,7 +150,7 @@ describe("the queue arithmetic and the unsave-of-current ghost", () => {
 
    it("keeps answering for the article just unsaved on screen in ★ Saved, until a landing clears it", async () => {
       await boot()
-      saved.toggleSaved(1, { savedMode: true, pos: 1 })
+      saved.toggleSaved(1, { savedMode: true, pos: 1, feed: 0 })
       expect(saved.isSaved(1)).toBe(false)
       expect([saved.savedNeighbor(1, "older"), saved.savedNeighbor(1, "newer"), saved.savedAhead(1)]).toEqual([4, 3, 1])
       saved.clearSavedGhost()
@@ -161,18 +161,62 @@ describe("the queue arithmetic and the unsave-of-current ghost", () => {
 
    it("leaves no ghost outside ★ Saved, for another article, or once the article is saved again", async () => {
       await boot()
-      saved.toggleSaved(1, { savedMode: false, pos: 1 })
+      saved.toggleSaved(1, { savedMode: false, pos: 1, feed: 0 })
       expect(saved.savedNeighbor(1, "older")).toBe(-1)
       saved.toggleSaved(1, off)
-      saved.toggleSaved(3, { savedMode: true, pos: 4 })
+      saved.toggleSaved(3, { savedMode: true, pos: 4, feed: 0 })
       expect(saved.savedNeighbor(3, "older")).toBe(-1)
-      saved.toggleSaved(4, { savedMode: true, pos: 4 })
+      saved.toggleSaved(4, { savedMode: true, pos: 4, feed: 0 })
       expect(saved.savedNeighbor(4, "newer")).toBe(1)
-      saved.toggleSaved(4, { savedMode: true, pos: 4 })
+      saved.toggleSaved(4, { savedMode: true, pos: 4, feed: 0 })
       // Saved again before the unsave was sent: a member at its old place, no ghost.
       expect(saved.isSaved(4)).toBe(true)
       expect(saved.savedOrder()).toEqual([4, 1])
       saved.toggleSaved(4, off) // unsaved again, not on screen: no slot survives from the first time
       expect(saved.savedNeighbor(4, "newer")).toBe(-1)
+   })
+})
+
+describe("a save's feed (D84)", () => {
+   // Feed 1, ids 6 and 7, beside the fixture's feed 0.
+   async function twoFeeds(): Promise<void> {
+      s.feed(1).commit([{ f: 1 }, { f: 1 }])
+      await boot()
+   }
+
+   it("reads the state's saved/sf pair; a save made here counts for its feed at once, before any state", async () => {
+      await twoFeeds()
+      expect([saved.savedFeed(4), saved.savedFeed(1), saved.savedFeed(6), saved.savedFeed(99)]).toEqual([0, 0, -1, -1])
+      expect([saved.savedCountOf(0), saved.savedCountOf(1), saved.savedCountOf(-1)]).toEqual([3, 0, 0])
+      expect(saved.toggleSaved(6, { savedMode: false, pos: -1, feed: 1 })).toBe(true)
+      expect([saved.savedFeed(6), saved.savedCountOf(1), saved.savedCountOf(0)]).toEqual([1, 1, 3])
+      expect(s.requests).toEqual([]) // nothing asked: the toggle carried the feed
+   })
+
+   it("an unsave then a re-save keeps the feed, even when the re-save cannot name it", async () => {
+      await twoFeeds()
+      saved.toggleSaved(6, { savedMode: false, pos: -1, feed: 1 })
+      expect(saved.toggleSaved(6, { savedMode: false, pos: -1, feed: -1 })).toBe(false)
+      expect([saved.savedCountOf(1), saved.savedFeed(6)]).toEqual([0, 1])
+      expect(saved.toggleSaved(6, { savedMode: false, pos: -1, feed: -1 })).toBe(true)
+      expect([saved.savedCountOf(1), saved.savedFeed(6)]).toEqual([1, 1])
+   })
+
+   it("a save whose feed was unknown is counted under −1 until a state carries its sf", async () => {
+      await twoFeeds()
+      saved.toggleSaved(7, { savedMode: false, pos: -1, feed: -1 })
+      expect([saved.savedFeed(7), saved.savedCountOf(1), saved.savedCountOf(-1)]).toEqual([-1, 0, 1])
+      await outbox.flush() // the ack lands on the pair with −1 (state.applySavedOp)
+      expect([saved.savedFeed(7), state.db.sf]).toEqual([-1, [0, 0, 0, -1]])
+      await state.refresh()
+      expect([saved.savedFeed(7), saved.savedCountOf(1), saved.savedCountOf(-1)]).toEqual([1, 1, 0])
+   })
+
+   it("an instance change forgets this session's feeds: the new instance's ids are other articles", async () => {
+      await twoFeeds()
+      saved.toggleSaved(6, { savedMode: false, pos: -1, feed: 1 })
+      s.reimport()
+      await state.refresh()
+      expect([model.saved(), saved.savedFeed(6), saved.savedCountOf(1)]).toEqual([[4, 1, 3], -1, 0])
    })
 })

@@ -280,6 +280,7 @@ export class FakeServer {
          last_id: this.lastId,
          feeds,
          saved: this.savedRows().map((a) => a.id),
+         sf: this.savedRows().map((a) => a.f),
          watch,
       }
    }

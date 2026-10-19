@@ -145,15 +145,17 @@ let listCycleGen = 0
 let retryFn: (() => void) | null = null
 let previousFocus: HTMLElement | null = null
 
+// The picker's ★ toggle (D83, D84) moves the lane with the overlay staying
+// open — the one lane change that is not a pick. showList and showReader
+// close the picker on every other path (a reader landing renders through
+// showReader too); this flag, set only around that toggle's navigation, keeps
+// it on both surfaces.
+let pickerStays = false
+
 function showReader() {
    model.focus.set("reader")
-   picker.close()
+   if (!pickerStays) picker.close()
 }
-
-// The picker's ★ toggle (D83) moves the lane with the overlay staying open —
-// the one lane change that is not a pick. showList closes the picker on every
-// other path; this flag, set only around that toggle's navigation, keeps it.
-let pickerStays = false
 
 function showList() {
    model.focus.set("list")
@@ -678,6 +680,29 @@ async function selectFilter(token: string, pick = false) {
    await selectTokens(tokens, pick && arrayEqual(tokens, model.laneTokens()))
 }
 
+// A picker pick's token list (D84). On a saved lane the picker is its saved
+// face and a pick narrows the saved set: the title ("") picks the plain queue,
+// a row that row's saved set — `[~saved, <token>]`. On every other lane a
+// pick is the lane itself, as selectFilter spells it.
+function pickTokens(token: string): string[] {
+   if (nav.getCurrentFilterKey() === nav.SAVED_TOKEN) return token === "" ? [nav.SAVED_TOKEN] : [nav.SAVED_TOKEN, token]
+   return token === "" ? [] : [token]
+}
+
+// The header ★'s target (D84, "★ is a modifier on the lane"): a saved lane
+// goes back to its scope — the plain queue to All; a single feed or tag lane
+// to its own saved set; All, a watch lane (no saved count a rule could show),
+// a search and every other spelling to the plain queue.
+function savedToggleTokens(): string[] {
+   if (nav.getCurrentFilterKey() === nav.SAVED_TOKEN) {
+      const scope = nav.savedScope()
+      return scope === "" ? [] : [scope]
+   }
+   const lane = model.laneTokens()
+   if (lane.length === 1 && !nav.isWatchKey(lane[0]) && !nav.isSearchFilter()) return [nav.SAVED_TOKEN, lane[0]]
+   return [nav.SAVED_TOKEN]
+}
+
 // The unread (catch-up) toggle — the picker header's "Show read" button. The
 // flip is a write (model.unreadOnly, nav's); the list, the reader's chrome, the
 // badge and the open picker follow it. A reader PLACEHOLDER is the one thing an
@@ -986,34 +1011,38 @@ async function init() {
    setNotice((text) => showSnackbar(text))
 
    // The filter picker overlay: a pick closes it and routes per surface — from
-   // the list, selectFilter re-filters the LIST in place (pushes the #!filter
+   // the list, selectTokens re-filters the LIST in place (pushes the #!filter
    // history entry; you land back on the headlines under the new lane, and
    // under split the pane rests — restPaneOnLaneChange); from the reader,
-   // switchFilter stays IN the reader on the picked lane's not-started
+   // switchTokens stays IN the reader on the picked lane's not-started
    // placeholder (cursor -1, Next armed with the backlog, nothing marked — D79;
    // the same landing as the W/S / two-finger filter cycle, see onCycle), with
-   // no follow-up to make. ✕ / Escape just close it — the surface underneath
-   // never moved.
+   // no follow-up to make. The token list is pickTokens's: the lane itself, or
+   // on the saved face that row's saved set (D84). ✕ / Escape just close it —
+   // the surface underneath never moved.
    // The settings that used to share this surface live in menus.openSettingsMenu.
    picker.setup(el.picker, {
       onSelect: (token) => {
          picker.close()
-         if (layout().focus === "reader") void guard(() => nav.switchFilter(token))
-         else void selectFilter(token, true)
+         const tokens = pickTokens(token)
+         if (layout().focus === "reader") void guard(() => nav.switchTokens(tokens))
+         // A pick is an explicit entry (design §7.2): the lane already shown is
+         // re-entered (5f-a), as selectFilter's `pick` spells it.
+         else void selectTokens(tokens, arrayEqual(tokens, model.laneTokens()))
       },
       onClose: () => picker.close(),
       // The header "Show read" toggle: flip unread-only and reconcile the surface
       // under the overlay (the picker re-renders its own rows). The overlay stays
       // open so you keep browsing feeds in the new mode.
       onToggleShowRead: toggleUnseenOnly,
-      // The header's ★ (D83): flip the lane between ★ Saved and All, the overlay
-      // staying open — the same routing as a pick, minus the close.
+      // The header's ★ (D83, D84): move the lane to savedToggleTokens's target,
+      // the overlay staying open — the same routing as a pick, minus the close.
       onToggleSaved: async () => {
-         const token = nav.getCurrentFilterKey() === nav.SAVED_TOKEN ? "" : nav.SAVED_TOKEN
+         const tokens = savedToggleTokens()
          pickerStays = true
          try {
-            if (layout().focus === "reader") await guard(() => nav.switchFilter(token))
-            else await selectFilter(token)
+            if (layout().focus === "reader") await guard(() => nav.switchTokens(tokens))
+            else await selectTokens(tokens)
          } finally {
             pickerStays = false
          }

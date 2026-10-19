@@ -42,6 +42,7 @@ function wire(fake: FakeServer, over: Partial<WindowDeps> = {}) {
       ownMarksAbove: () => 0,
       clock: () => 0,
       feedTag: (f) => fake.feeds.get(f)?.tag,
+      savedFeed: (id) => fake.articles.find((a) => a.id === id)?.f ?? -1,
       ...over,
    }
    return { deps, calls, lists }
@@ -58,6 +59,8 @@ function savedStore(): FakeServer {
 }
 
 const ALL = { kind: "ordered", token: "all" } as const
+const SAVED = { kind: "saved", token: "saved", scope: null } as const
+const savedIn = (scope: string) => ({ kind: "saved" as const, token: "saved", scope })
 const search = (q: string, scope: string | null = null) => ({ kind: "search" as const, token: "search", q, scope })
 // A saved list the server answers with no card: the view's cards can then
 // come only from the card cache.
@@ -71,7 +74,7 @@ describe("★ Saved (§6.6)", () => {
    it("walks the saves in save order and follows model.saved live", async () => {
       const fake = savedStore()
       const { deps, calls } = wire(fake)
-      const v = await openSaved(deps)
+      const v = await openSaved(deps, SAVED)
       expect(calls).toEqual(["saved"])
       expect([v.back(4), v.forward(4), v.back(3), v.forward(3)]).toEqual([-1, 1, 1, -1])
       expect([v.compare(3, 4) > 0, v.compare(4, 1) < 0, v.ahead(4), v.ahead(3)]).toEqual([true, true, 2, 0])
@@ -100,7 +103,7 @@ describe("★ Saved (§6.6)", () => {
    it("lands on the earliest unread save, else the earliest save", async () => {
       const fake = savedStore()
       const read = new Set([4])
-      const v = await openSaved(wire(fake, { effectiveRead: (c) => read.has(c.id) || c.read }).deps)
+      const v = await openSaved(wire(fake, { effectiveRead: (c) => read.has(c.id) || c.read }).deps, SAVED)
       expect(v.landing()).toBe(1)
       read.add(1).add(3)
       expect(v.landing()).toBe(4)
@@ -109,7 +112,7 @@ describe("★ Saved (§6.6)", () => {
    })
 
    it("from a non-member: forward is the landing, back the end, and the whole set lies ahead (§6.1)", async () => {
-      const v = await openSaved(wire(savedStore()).deps)
+      const v = await openSaved(wire(savedStore()).deps, SAVED)
       expect([v.forward(2), v.back(2), v.ahead(2), v.seed(2), v.seed(1), v.compare(2, 4)]).toEqual([4, -1, 3, 4, 1, 0])
       expect([v.rows(2, "down", 5), v.edge(2, "up"), v.lookahead(2, "forward", 2)]).toEqual([[], "end", [4, 1]])
    })
@@ -119,7 +122,7 @@ describe("★ Saved (§6.6)", () => {
       const { deps, calls } = wire(fake)
       await openOrdered(deps, ALL, false, "newest") // the cache holds 0..5
       model.saved.set([4, 1, 3, 5]) // 5 saved here and not on the server yet: the cache is its only source
-      const v = await openSaved(deps)
+      const v = await openSaved(deps, SAVED)
       expect(v.card(5)?.id).toBe(5) // copied into the view
       // An ordered window absorbs more than CARD_CACHE_SIZE other cards.
       fake.feed(1).commit(Array.from({ length: CARD_CACHE_SIZE + 100 }, () => ({ f: 1 })))
@@ -128,7 +131,7 @@ describe("★ Saved (§6.6)", () => {
       expect(calls.length).toBeGreaterThan(CARD_CACHE_SIZE / 100)
       expect([v.card(4)?.id, v.card(5)?.id]).toEqual([4, 5]) // the view's own copies
       // A second view, which the server answers with nothing, finds neither in the cache any more.
-      const empty = await openSaved(wire(fake, { listSaved: noSaves }).deps)
+      const empty = await openSaved(wire(fake, { listSaved: noSaves }).deps, SAVED)
       expect([empty.card(4), empty.card(5)]).toEqual([undefined, undefined])
    })
 
@@ -137,7 +140,7 @@ describe("★ Saved (§6.6)", () => {
       const { deps, calls } = wire(fake)
       await openOrdered(deps, ALL, false, "newest") // the cache holds 0..5
       model.saved.set([4, 1, 3, 5]) // 5 saved here; the server has not seen it yet
-      const v = await openSaved(deps)
+      const v = await openSaved(deps, SAVED)
       expect(v.card(5)).toMatchObject({ id: 5 })
       expect(await v.pageNewer()).toBe(0)
       expect(calls).toEqual(["list", "saved"])
@@ -153,7 +156,7 @@ describe("★ Saved (§6.6)", () => {
       const fake = savedStore()
       model.saved.set([4, 1, 3, 0, 99]) // 0: saved from a window since closed; 99: no row
       const { deps, lists } = wire(fake)
-      const v = await openSaved(deps)
+      const v = await openSaved(deps, SAVED)
       const [a, b] = [v.fillCards([0, 4, 99]), v.fillCards([0])]
       expect([await a, await b]).toEqual([1, 1]) // one lookup for 0, shared
       expect(lists).toEqual([
@@ -170,7 +173,7 @@ describe("★ Saved (§6.6)", () => {
       fake.commit(Array.from({ length: 10 }, () => ({ f: 0 })))
       model.saved.set([0, 1, 2, 3, 4, 5, 6, 7]) // none on the server's list
       const { deps, lists } = wire(fake)
-      const v = await openSaved(deps)
+      const v = await openSaved(deps, SAVED)
       v.ensureMargin(1, "forward")
       expect(lists.map((r) => r.cursor)).toEqual([2, 3, 4, 5, 6].map((at) => ({ at })))
       await new Promise((r) => setTimeout(r, 0))
@@ -183,7 +186,7 @@ describe("★ Saved (§6.6)", () => {
       await openOrdered(deps, ALL, false, "newest") // the cache holds 0..5
       model.instance.set("another")
       model.saved.set([5])
-      const v = await openSaved(wire(fake, { listSaved: noSaves }).deps)
+      const v = await openSaved(wire(fake, { listSaved: noSaves }).deps, SAVED)
       expect(v.card(5)).toBeUndefined()
       expect(calls).toEqual(["list"])
    })
@@ -199,14 +202,14 @@ describe("★ Saved (§6.6)", () => {
          },
       })
       model.saved.set([5, 8])
-      const old = await openSaved(wire(fake, { listSaved: noSaves }).deps) // holds no card yet
+      const old = await openSaved(wire(fake, { listSaved: noSaves }).deps, SAVED) // holds no card yet
       const v = await openOrdered(deps, ALL, false, "first_unread") // 0..3
       v.ensureMargin(1, "forward") // after=3 (4..7) in flight
       model.instance.set("another")
       release()
       await new Promise((r) => setTimeout(r, 0))
       expect(v.card(5)?.id).toBe(5) // the old view absorbed its page …
-      const fresh = await openSaved(wire(fake, { listSaved: noSaves }).deps)
+      const fresh = await openSaved(wire(fake, { listSaved: noSaves }).deps, SAVED)
       expect(fresh.card(5)).toBeUndefined() // … into its own cache, not the new instance's
       await openOrdered(wire(fake).deps, ALL, false, "newest") // the new instance's cache gains 8
       expect([fresh.card(8)?.id, old.card(8), old.card(5)?.id]).toEqual([8, undefined, 5])
@@ -216,10 +219,105 @@ describe("★ Saved (§6.6)", () => {
       const fake = savedStore()
       await openOrdered(wire(fake).deps, ALL, false, "newest") // the cache holds 0..5
       model.saved.set([5])
-      const before = await openSaved(wire(fake, { listSaved: noSaves }).deps)
+      const before = await openSaved(wire(fake, { listSaved: noSaves }).deps, SAVED)
       resetCardCache()
-      const after = await openSaved(wire(fake, { listSaved: noSaves }).deps)
+      const after = await openSaved(wire(fake, { listSaved: noSaves }).deps, SAVED)
       expect([before.card(5)?.id, after.card(5)]).toEqual([5, undefined])
+   })
+
+   it("refuses a spec of the wrong kind", async () => {
+      await expect(openSaved(wire(savedStore()).deps, ALL)).rejects.toThrow(TypeError)
+   })
+})
+
+// Feeds 0 and 1 (tag "news") and 2 (no tag); ids 0..5 on feed id % 3; the
+// saved set is 4, 1, 3, 2, 0 in save order — feeds 1, 1, 0, 2, 0.
+function scopedStore(): FakeServer {
+   const fake = new FakeServer().feed(0, { tag: "news" }).feed(1, { tag: "news" }).feed(2)
+   fake.commit(Array.from({ length: 6 }, (_, i) => ({ f: i % 3 })))
+   for (const id of [4, 1, 3, 2, 0]) fake.setSaved(id, true)
+   model.saved.set([4, 1, 3, 2, 0])
+   return fake
+}
+
+describe("the scoped saved lane (D84)", () => {
+   it("by feed: the set's saves in that feed, in save order, over the UNSCOPED saved list", async () => {
+      const fake = scopedStore()
+      const { deps, calls } = wire(fake)
+      const v = await openSaved(deps, savedIn("f:0"))
+      expect(calls).toEqual(["saved"]) // the request has no scope
+      expect(v.key.endsWith("\0f:0")).toBe(true)
+      expect([v.landing(), v.forward(3), v.back(0), v.back(3), v.forward(0)]).toEqual([3, 0, 3, -1, -1])
+      expect([v.isMember(4), v.isMember(1), v.isMember(2), v.isMember(0)]).toEqual([false, false, false, true])
+      expect([v.ahead(3), v.ahead(0), v.ahead(4), v.compare(0, 3) > 0, v.compare(4, 3)]).toEqual([1, 0, 2, true, 0])
+      // The list shows the last save on top; the neighbours and the lookahead follow the filtered order.
+      expect([v.rows(3, "up", 5), v.rows(0, "down", 5), v.lookahead(3, "forward", 3)]).toEqual([[0], [3], [0]])
+      expect([v.card(4)?.id, v.card(3)?.id]).toEqual([4, 3]) // every card of the list is resident, in scope or not
+      expect(await v.step(3, "forward")).toBe(0)
+   })
+
+   it("by tag: every feed under the tag, none outside it", async () => {
+      const v = await openSaved(wire(scopedStore()).deps, savedIn("t:news"))
+      expect([v.landing(), v.forward(4), v.forward(1), v.forward(3), v.forward(0)]).toEqual([4, 1, 3, 0, -1])
+      expect([v.isMember(2), v.ahead(4), v.rows(0, "down", 5)]).toEqual([false, 3, [3, 1, 4]])
+   })
+
+   it("lands on the earliest unread save IN SCOPE, else the earliest save in scope", async () => {
+      const read = new Set([3])
+      const v = await openSaved(wire(scopedStore(), { effectiveRead: (c) => read.has(c.id) }).deps, savedIn("f:0"))
+      expect(v.landing()).toBe(0)
+      read.add(0)
+      expect(v.landing()).toBe(3)
+   })
+
+   it("excludes an id whose feed is unknown (−1) until a published set it is known for", async () => {
+      const fake = scopedStore()
+      let known = false
+      const asked: number[] = []
+      const { deps } = wire(fake, {
+         savedFeed: (id) => {
+            asked.push(id)
+            return id === 0 && !known ? -1 : (fake.articles.find((a) => a.id === id)?.f ?? -1)
+         },
+      })
+      const v = await openSaved(deps, savedIn("f:0"))
+      expect([v.landing(), v.isMember(0), v.ahead(3)]).toEqual([3, false, 0])
+      // One filter per published array: a second read of the same set asks nothing again.
+      const n = asked.length
+      expect([v.forward(3), v.rows(3, "up", 5)]).toEqual([-1, []])
+      expect(asked.length).toBe(n)
+      known = true
+      expect(v.isMember(0)).toBe(false) // the memo holds until a state is adopted …
+      model.stateRev.update((r) => r + 1) // … which republishes the same ids (model.saved dedupes) and bumps this
+      expect([v.isMember(0), v.forward(3)]).toEqual([true, 0])
+   })
+
+   it("follows the set live: a save in scope joins, one out of scope does not; the refetch rule asks only for a member", async () => {
+      const fake = scopedStore()
+      const { deps, calls } = wire(fake)
+      const v = await openSaved(deps, savedIn("f:0"))
+      expect(await v.pageNewer()).toBe(0)
+      fake.commit([{ f: 2 }]) // 6, out of scope, saved on another device
+      fake.setSaved(6, true)
+      model.saved.set([4, 1, 3, 2, 0, 6])
+      expect([v.isMember(6), await v.pageNewer()]).toEqual([false, 0])
+      expect(calls).toEqual(["saved"]) // its missing card is nobody's business here
+      fake.commit([{ f: 0 }]) // 7, in scope
+      fake.setSaved(7, true)
+      model.saved.set([4, 1, 3, 2, 0, 6, 7])
+      expect([v.isMember(7), v.forward(0), v.card(7)]).toEqual([true, 7, undefined])
+      expect(await v.pageNewer()).toBe(2) // the unscoped list again: 6 and 7 both arrive
+      expect(calls).toEqual(["saved", "saved"])
+      expect(v.card(7)?.id).toBe(7)
+      model.saved.set([4, 1, 2, 6, 7]) // 3 and 0 unsaved elsewhere
+      expect([v.landing(), v.isMember(3), v.card(3)?.id]).toEqual([7, false, 3])
+   })
+
+   it("the plain queue is the whole set, scope null or absent alike", async () => {
+      const fake = scopedStore()
+      const a = await openSaved(wire(fake).deps, SAVED)
+      const b = await openSaved(wire(fake).deps, { kind: "saved", token: "saved" })
+      expect([a.ahead(4), b.ahead(4), a.isMember(2), b.isMember(2)]).toEqual([4, 4, true, true])
    })
 })
 

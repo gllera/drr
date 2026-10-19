@@ -28,8 +28,19 @@ describe("makeLane", () => {
       expect(ml.makeLane(["~saved"])).toEqual({
          tokens: ["~saved"],
          key: "~saved",
-         spec: { kind: "saved", token: "saved" },
+         spec: { kind: "saved", token: "saved", scope: null },
       })
+   })
+
+   it("keeps a scoped saved lane's tokens verbatim under the ~saved key; a dead or watch companion is no scope (D84)", () => {
+      expect(ml.makeLane(["~saved", "0"])).toEqual({
+         tokens: ["~saved", "0"],
+         key: "~saved",
+         spec: { kind: "saved", token: "saved", scope: "f:0" },
+      })
+      expect(ml.makeLane(["~saved", "quiet"]).spec).toEqual({ kind: "saved", token: "saved", scope: "t:quiet" })
+      expect(ml.makeLane(["~saved", "gone"])).toMatchObject({ tokens: ["~saved", "gone"], key: "~saved" })
+      expect(ml.makeLane(["~saved", "w:apple"]).spec).toEqual({ kind: "saved", token: "saved", scope: null })
    })
 
    it("keeps a known feed or tag with no articles scoped to itself (its empty state)", () => {

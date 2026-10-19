@@ -33,9 +33,13 @@ From the repository root (`make`), or `npm run <script>` inside `frontend/`:
 
 Entry: `src/index.html` → `src/styles.css` + `src/js/app.ts`. Management is in the same document
 (design §4, D81), as `src/js/manage/`: the picker (`picker.ts`) has two faces (D82) that share only
-the list container — the Filter face (the title `Feeds ×N` picks All, ★ toggles the saved lane with
-the panel open, Show read; then the tag groups, watch rules and feeds with counts, a row tap picking
-the filter; no All or ★ Saved row, D83) and the Manage face (`Manage feeds`, ⓘ for the store card,
+the list container — the Filter face (the title `Feeds ×N` picks All, ★ is a modifier on the lane
+with the panel open — the plain saved queue from All, a feed or tag lane's own saved set from that
+lane, back to the scope from a saved lane (D84) — and Show read; then the tag groups, watch rules
+and feeds with counts, a row tap picking the filter; no All or ★ Saved row, D83. While a saved lane
+is shown it is the **saved face**: only the feeds with saved articles under their tags, badged with
+saved counts, every group open, no watch group, Show read hidden, the scope's row tinted, a row tap
+opening that feed's or tag's saved set) and the Manage face (`Manage feeds`, ⓘ for the store card,
 "Add feed…", a "Find a feed…" box, every feed once under plain tag captions that open the tag
 card, each row with its host and health note). On the Manage face a feed row tap opens the feed
 card, the header's "Add feed…" the empty one, and the store card carries the pulse, "Fetch all" and
@@ -74,13 +78,13 @@ Never edit it.
 | `api.ts` | `apiGet`/`apiPost`: one timer per request over request and body, the caller's abort, and the error classes (`http`, `session`, `timeout`, `network`, `abort`, `json`); a redirected or non-JSON answer is an expired session. `apiRequest(method, path, body?, {contentType?})`: the management dialogs' any-method form — no `i` unless asked, a raw body under the given type or JSON, classified exactly as the two above (so `model.sessionExpired` keeps its one writer). `apiStream`: a POST answered by an SSE body, the timer over the headers only, the caller's signal over the stream; a redirect, a 401 or a non-`text/event-stream` 2xx is an expired session |
 | `sse.ts` | The SSE frame parser leaf (`readSSE(body, onEvent)`, `SSEEvent`; no imports): frames split on blank lines, `event:` and `data:` lines, `data` JSON-parsed or `null`. Its two readers are the feed card's Health section (`manage/feed-health.ts`, "Fetch now") and the management runner (`manage/fetch.ts`, "Fetch all"); each owns its request and what a failed one means |
 | `core-types.ts` | The request and window types (`PageReq`, `Page`, `LaneSpec`, `WindowDeps`), so the window builds without the modules wired into it |
-| `state.ts` | The resident `/api/state`, its adoption rules (a higher `gen` or a new `instance` replaces it; a lower `gen` is a restored database), `countsRgen`, boot, and the request wrappers |
+| `state.ts` | The resident `/api/state`, its adoption rules (a higher `gen` or a new `instance` replaces it; a lower `gen` is a restored database), `countsRgen`, boot, and the request wrappers; it keeps the wire's `saved`/`sf` pair parallel through the outbox's saved ops, and `savedFeedOf(id)` zips them (−1 when unknown, D84) |
 | `outbox.ts` | `drr-outbox`: marks and saves made locally, flushed on idle, on `pagehide` and on reconnect; which failures keep an entry is `api.ts`'s `keepsQueued` |
 | `readstate.ts` | The read-flag overlay (an id's flag with the `rgen` it is valid for) and the badges: the server's counts plus the queued marks |
-| `saved.ts` | ★ Saved: the server's set plus the outbox's queued saves |
+| `saved.ts` | ★ Saved: the server's set plus the outbox's queued saves; `savedFeed(id)` (this session's toggles first, then the state's `sf`) and `savedCountOf(feed)`, which the picker's saved face and the scoped saved window read (D84) |
 | `data.ts` | The facade every surface imports: projections of the resident state (`Feed`, the totals, `lastId`) |
-| `nav.ts`, `nav/` | Lanes and landings. `nav/window.ts` is the lane window (resident cards, disjoint id ranges with their own edge flags, the pills, the lookahead); `lane.ts` and `make-lane.ts` turn hash tokens into a lane, `lane-search.ts` holds the search lane's request discipline and `lane-saved.ts` ★ Saved's unsave-of-current ghost |
-| `route.ts` | The URL hash grammar (`laneOf`, the lane tokens, `#pos`) |
+| `nav.ts`, `nav/` | Lanes and landings. `nav/window.ts` is the lane window (resident cards, disjoint id ranges with their own edge flags, the pills, the lookahead); `lane.ts` and `make-lane.ts` turn hash tokens into a lane (`keyOf` answers `~saved` for any saved lane), `lane-search.ts` holds the search lane's request discipline and `lane-saved.ts` ★ Saved's unsave-of-current ghost; a scoped saved window filters `model.saved()` by `WindowDeps.savedFeed` (a feed, or a tag through `feedTag`), its cards from the unscoped saved page; `savedScope()` is the scope's hash token ("" when none), `switchTokens` enters a multi-token lane, `filterLabel` reads `★ <scope>` for a scoped saved lane |
+| `route.ts` | The URL hash grammar (`laneOf`, the lane tokens, `#pos`); `~saved` plus one feed id or tag is the saved lane with `scope` `f:<id>` / `t:<tag>` (D84), `~saved` with a watch token or an unknown one the plain queue (`scope: null`) |
 | `refresh.ts` | The state poll and what a new `gen` starts |
 | `prefetch.ts` | Neighbour article and media prefetch |
 | `search.ts` | The search leaf: `fold`, `queryWords`, `shortQuery`, `matchSpans`, `truncationNote`. The fold matches the backend's byte for byte (`fold.vectors.test.ts`) |

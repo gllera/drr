@@ -22,7 +22,7 @@ func TestWireConverters(t *testing.T) {
 		return string(b)
 	}
 	empty := enc(stateWireOf(engine.State{LastID: -1}))
-	if want := `{"v":1,"instance":"","gen":0,"rgen":0,"fetched_at":0,"last_id":-1,"feeds":{},"saved":[],"watch":{}}`; empty != want {
+	if want := `{"v":1,"instance":"","gen":0,"rgen":0,"fetched_at":0,"last_id":-1,"feeds":{},"saved":[],"sf":[],"watch":{}}`; empty != want {
 		t.Errorf("empty state = %s, want %s", empty, want)
 	}
 	full := enc(stateWireOf(engine.State{

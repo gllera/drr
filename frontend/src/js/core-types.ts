@@ -24,7 +24,7 @@ export interface LaneSpec {
    kind: "ordered" | "saved" | "search"
    token: string // ordered: all | f:<id> | t:<tag> | w:<rule>; "saved"; "search"
    q?: string // search
-   scope?: string | null // search: an ordered token, or null
+   scope?: string | null // search: an ordered token, or null; saved: f:<id> | t:<tag>, or null (D84)
 }
 
 // What the client knows about one article's read flag beyond the card it holds
@@ -49,4 +49,5 @@ export interface WindowDeps {
    ownMarksAbove(id: number, since: number, inLane: (id: number, feed: number) => boolean): number // readstate
    clock(): number // outbox.clock
    feedTag(feed: number): string | undefined // data.db.feeds[feed]?.tag: the t: lane's feed test (PROPOSED 5b-c)
+   savedFeed(id: number): number // saved.savedFeed: a saved article's feed id, −1 unknown — the scoped saved lane's filter (D84)
 }

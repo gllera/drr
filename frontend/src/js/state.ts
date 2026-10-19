@@ -70,6 +70,7 @@ const empty = (): Mutable => ({
    last_id: -1,
    feeds: {},
    saved: [],
+   sf: [],
    watch: {},
 })
 
@@ -260,19 +261,39 @@ export function applyCounts(
 
 // A 2xx POST /api/saved: the op lands on db.saved at once and raises
 // countsRgen, so a state older than the write cannot drop the star (RDR-05).
+// `sf` stays `saved`'s parallel (D84): a save appends −1 (the feed is unknown
+// until the next state; saved.ts knows it from the toggle), an unsave removes
+// the matching slot.
 export function applySavedOp(id: number, saved: boolean, rgen: number): void {
-   const has = cur.saved.includes(id)
-   if (saved && !has) cur.saved = [...cur.saved, id]
-   else if (!saved && has) cur.saved = cur.saved.filter((x) => x !== id)
+   const i = cur.saved.indexOf(id)
+   if (saved && i < 0) {
+      cur.saved = [...cur.saved, id]
+      cur.sf = [...cur.sf, -1]
+   } else if (!saved && i >= 0) {
+      cur.saved = cur.saved.filter((_, k) => k !== i)
+      cur.sf = cur.sf.filter((_, k) => k !== i)
+   }
    high = Math.max(high, rgen)
    model.stateRev.update((n) => n + 1)
 }
 
+// The feed of a saved article, from the wire's saved/sf pair (D84): −1 when
+// `id` is not saved, or past the shorter array (a server whose sf does not
+// pair up with saved must not break the reader), or the slot is no feed id.
+export function savedFeedOf(id: number): number {
+   const i = cur.saved.indexOf(id)
+   if (i < 0 || i >= cur.sf.length) return -1
+   const f = cur.sf[i]
+   return Number.isSafeInteger(f) && f >= 0 ? f : -1
+}
+
 // ── Adoption (§4.2) ───────────────────────────────────────────────────────────
+// `sf` is `saved`'s parallel array (D84); a server without it (older than
+// this reader's API minor) gives an empty one, so every feed reads as unknown.
 function stamp(s: IStateWire): Mutable {
    const feeds: Record<number, Feed> = {}
    for (const [id, f] of Object.entries(s.feeds)) feeds[Number(id)] = { ...f, id: Number(id) }
-   return { ...s, feeds }
+   return { ...s, feeds, sf: s.sf ?? [] }
 }
 
 function replace(next: Mutable): void {
@@ -317,6 +338,7 @@ function adopt(s: IStateWire, tag: string | null): RefreshResult {
          takeUnread(next.feeds, prev.feeds)
          takeUnread(next.watch, prev.watch)
          next.saved = [...prev.saved]
+         next.sf = [...prev.sf]
       }
       replace(next)
       model.stateRev.update((n) => n + 1)
@@ -327,6 +349,7 @@ function adopt(s: IStateWire, tag: string | null): RefreshResult {
       takeUnread(prev.feeds, s.feeds)
       takeUnread(prev.watch, s.watch)
       prev.saved = [...s.saved]
+      prev.sf = [...(s.sf ?? [])]
       high = s.rgen
    }
    prev.rgen = s.rgen

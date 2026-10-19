@@ -394,3 +394,58 @@ describe("the request wrappers", () => {
       expect(s.requests).toHaveLength(1) // both joined the prefetch's request
    })
 })
+
+describe("the saved/sf pair (D84)", () => {
+   it("keeps sf beside saved from boot on, and savedFeedOf zips them", async () => {
+      await boot()
+      expect([state.db.saved, state.db.sf]).toEqual([[3], [1]]) // 3 is on feed 1
+      expect([state.savedFeedOf(3), state.savedFeedOf(0), state.savedFeedOf(99)]).toEqual([1, -1, -1])
+   })
+
+   it("a saved ack appends −1 (the feed is unknown until the next state); an unsave removes the matching slot", async () => {
+      await boot()
+      state.applySavedOp(4, true, 50)
+      expect([state.db.saved, state.db.sf, state.savedFeedOf(4)]).toEqual([[3, 4], [1, -1], -1])
+      state.applySavedOp(4, true, 50) // a repeat changes nothing
+      expect(state.db.sf).toEqual([1, -1])
+      state.applySavedOp(3, false, 51)
+      expect([state.db.saved, state.db.sf, state.savedFeedOf(3), state.savedFeedOf(4)]).toEqual([[4], [-1], -1, -1])
+   })
+
+   it("an in-place state carries the pair, and a replacement older than counts keeps the resident pair", async () => {
+      await boot()
+      s.setSaved(2, true) // feed 0
+      await expect(state.refresh()).resolves.toBe("inplace")
+      expect([state.db.saved, state.db.sf, state.savedFeedOf(2)]).toEqual([[3, 2], [1, 0], 0])
+      state.applyCounts("mark", 99, {}, {})
+      s.commit([{ f: 1 }]) // a new gen, below the counts we hold
+      s.setSaved(0, true)
+      await expect(state.refresh()).resolves.toBe("replaced")
+      expect([state.db.saved, state.db.sf]).toEqual([
+         [3, 2],
+         [1, 0],
+      ])
+   })
+
+   it("a state whose sf is shorter than saved, or absent, adopts without throwing: −1 past the shorter array", async () => {
+      await boot()
+      s.setSaved(2, true)
+      s.setSaved(0, true)
+      const body = s.state()
+      s.failNext(/state/, { status: 200, body: JSON.stringify({ ...body, sf: body.sf.slice(0, 1) }) })
+      await expect(state.refresh()).resolves.toBe("inplace")
+      expect(state.db.saved).toEqual([3, 2, 0])
+      expect([state.savedFeedOf(3), state.savedFeedOf(2), state.savedFeedOf(0)]).toEqual([1, -1, -1])
+      const noSf: Partial<ReturnType<typeof s.state>> = { ...s.state(), rgen: body.rgen + 1 }
+      delete noSf.sf
+      s.failNext(/state/, { status: 200, body: JSON.stringify(noSf) })
+      await expect(state.refresh()).resolves.toBe("inplace")
+      expect([state.db.sf, state.savedFeedOf(3)]).toEqual([[], -1])
+      s.reimport()
+      s.setSaved(5, true)
+      const next = s.state()
+      s.failNext(/state/, { status: 200, body: JSON.stringify({ ...next, sf: undefined }) })
+      await expect(state.refresh()).resolves.toBe("instance")
+      expect([state.db.saved, state.db.sf, state.savedFeedOf(5)]).toEqual([[3, 2, 0, 5], [], -1])
+   })
+})

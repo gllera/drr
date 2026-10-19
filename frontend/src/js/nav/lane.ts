@@ -10,18 +10,24 @@ import type { Edge, LaneView, SearchNote, WindowCard } from "./window"
 export { SEARCH_PREFIX, WATCH_PREFIX }
 
 // A lane: its hash tokens (as the hash spells them; [] for all, a dead lane or
-// a union, which all map to all), the filter key (the one token, else ""), and
-// the spec route.laneOf gave them.
+// a union, which all map to all), the filter key (keyOf below), and the spec
+// route.laneOf gave them.
 export interface Lane {
    readonly tokens: readonly string[]
    readonly key: string
    readonly spec: LaneSpec
 }
 
-// getCurrentFilterKey()'s answer: the single token, else "" ([ALL], and the
-// two-token scoped query).
+// getCurrentFilterKey()'s answer: the single token; SAVED_TOKEN for a scoped
+// saved lane too (D84: every `key === SAVED_TOKEN` gate — the ★ pressed, the
+// save ghost, mark-all-read absent — holds over the scoped set); else ""
+// ([ALL], and the two-token scoped query — a `~saved` beside a query is a
+// search's dead companion, route.laneOf, never this key).
 export function keyOf(tokens: readonly string[]): string {
-   return tokens.length === 1 ? tokens[0] : ""
+   if (tokens.length === 1) return tokens[0]
+   if (tokens.length === 2 && tokens.includes(SAVED_TOKEN) && !tokens.some((t) => t.startsWith(SEARCH_PREFIX)))
+      return SAVED_TOKEN
+   return ""
 }
 
 // A `w:<rule>` key names a watch lane only while the state lists that rule (a

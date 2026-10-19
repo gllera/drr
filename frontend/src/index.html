@@ -176,13 +176,6 @@
                   <button class="srr-picker-all" type="button" title="Show all feeds">Feeds<span class="srr-picker-all-count"></span></button>
                   <span class="srr-picker-title-manage" hidden>Manage feeds</span>
                </h2>
-               <!-- ★ — the saved lane as a toggle (D83): pressed while the lane is
-                    ★ Saved, a press flips between it and All with the panel staying
-                    open (like Show read). Absent while nothing is saved and on the
-                    Manage face; picker.ts syncs it on every render(). -->
-               <button class="srr-picker-saved" aria-pressed="false" aria-label="Saved articles" title="Saved articles" hidden>
-                  <span class="srr-picker-saved-icon" aria-hidden="true">&#9733;</span>
-               </button>
                <!-- The Manage face's two controls (admin-integration design §4.6,
                     D82): ⓘ opens the store card ("All feeds" — the pulse, Fetch all,
                     Maintenance…), "Add feed…" the empty feed editor. picker.ts shows
@@ -199,6 +192,16 @@
                     tracks the mode — pressed = read articles shown; picker.ts syncs it,
                     and hides it on the Manage face, which lists every feed. -->
                <button class="srr-picker-showread" aria-pressed="false" title="Show read articles">Show read</button>
+               <!-- ★ — the saved lane as a toggle (D83, D84): pressed while the lane
+                    is a saved lane; a press is a modifier on the lane shown (All ⇄ the
+                    plain queue, a feed or tag lane ⇄ its saved set, app.ts composes
+                    it) with the panel staying open (like Show read). While pressed the
+                    Filter face is its saved face: the feeds with saved articles and
+                    their saved counts, Show read hidden. Absent while nothing is saved
+                    and on the Manage face; picker.ts syncs it on every render(). -->
+               <button class="srr-picker-saved" aria-pressed="false" aria-label="Saved articles" title="Saved articles" hidden>
+                  <span class="srr-picker-saved-icon" aria-hidden="true">&#9733;</span>
+               </button>
                <!-- Type-to-filter (RDR9). Wraps onto its own header line, so it sticks
                     with the header inside the overlay's scroll. picker.ts narrows the
                     ALREADY-RENDERED rows by folded substring (a visibility pass, never

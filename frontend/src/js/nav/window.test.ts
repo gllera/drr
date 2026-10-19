@@ -26,6 +26,7 @@ function wire(fake: FakeServer, limit: number, over: Partial<WindowDeps> = {}) {
       ownMarksAbove: () => 0,
       clock: () => 0,
       feedTag: (f) => fake.feeds.get(f)?.tag,
+      savedFeed: (id) => fake.articles.find((a) => a.id === id)?.f ?? -1,
       ...over,
    }
    return { deps, requests }
@@ -633,6 +634,7 @@ async function modelCheck(seed: number): Promise<void> {
       ownMarksAbove: () => 0,
       clock: () => 0,
       feedTag: (f) => fake.feeds.get(f)?.tag,
+      savedFeed: (id) => fake.articles.find((a) => a.id === id)?.f ?? -1,
    }
    const settle = async (): Promise<void> => {
       do {

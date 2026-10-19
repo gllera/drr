@@ -47,15 +47,17 @@ type watchStateWire struct {
 
 // stateWire is GET /api/state's body.
 type stateWire struct {
-	V         int                       `json:"v"`
-	Instance  string                    `json:"instance"`
-	Gen       int64                     `json:"gen"`
-	RGen      int64                     `json:"rgen"`
-	FetchedAt int64                     `json:"fetched_at"`
-	LastID    int64                     `json:"last_id"` // −1 on a store that never had an article (D42)
-	Feeds     map[int]stateFeedWire     `json:"feeds" ts:"nonnull"`
-	Saved     []int64                   `json:"saved" ts:"nonnull"` // the complete ★ Saved set, save order
-	Watch     map[string]watchStateWire `json:"watch" ts:"nonnull"`
+	V         int                   `json:"v"`
+	Instance  string                `json:"instance"`
+	Gen       int64                 `json:"gen"`
+	RGen      int64                 `json:"rgen"`
+	FetchedAt int64                 `json:"fetched_at"`
+	LastID    int64                 `json:"last_id"` // −1 on a store that never had an article (D42)
+	Feeds     map[int]stateFeedWire `json:"feeds" ts:"nonnull"`
+	Saved     []int64               `json:"saved" ts:"nonnull"` // the complete ★ Saved set, save order
+	// SavedFeeds is saved's parallel array: each saved article's feed id (D84).
+	SavedFeeds []int64                   `json:"sf" ts:"nonnull"`
+	Watch      map[string]watchStateWire `json:"watch" ts:"nonnull"`
 }
 
 // cardWire is one list row (spec §4.1's {id, f, w, t, read}).
@@ -147,11 +149,14 @@ func stateWireOf(s engine.State) stateWire {
 	out := stateWire{
 		V: apiVersion, Instance: s.Instance, Gen: s.Gen, RGen: s.RGen, FetchedAt: s.FetchedAt, LastID: s.LastID,
 		Feeds: make(map[int]stateFeedWire, len(s.Feeds)),
-		Saved: s.Saved,
+		Saved: s.Saved, SavedFeeds: s.SavedFeeds,
 		Watch: make(map[string]watchStateWire, len(s.Watch)),
 	}
 	if out.Saved == nil {
 		out.Saved = []int64{}
+	}
+	if out.SavedFeeds == nil {
+		out.SavedFeeds = []int64{}
 	}
 	for _, f := range s.Feeds {
 		out.Feeds[f.ID] = stateFeedWire{
