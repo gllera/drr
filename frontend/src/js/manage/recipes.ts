@@ -124,8 +124,13 @@ async function deleteRecipe(name: string, from: HTMLDialogElement): Promise<bool
 // the open Recipes dialog, if any, redraws from the re-read snapshot.
 export function openRecipeEditor(name: string | null, rcp: Recipe | null): void {
    const isEdit = name !== null
-   const nameIn = h("input", { name: "name", value: name ?? "", disabled: isEdit })
-   const ingestIn = h("input", { name: "ingest", value: rcp?.ingest ?? "", placeholder: "#feed (default)" })
+   const nameIn = h("input", { id: "r_name", name: "name", value: name ?? "", disabled: isEdit })
+   const ingestIn = h("input", {
+      id: "r_ingest",
+      name: "ingest",
+      value: rcp?.ingest ?? "",
+      placeholder: "#feed (default)",
+   })
    const steps = rcp?.pipe ? [...rcp.pipe] : []
    const stepsBox = stepsEditor(steps, {
       placeholder: "#sanitize or a shell command",
@@ -136,6 +141,7 @@ export function openRecipeEditor(name: string | null, rcp: Recipe | null): void 
    // drr.yaml's secrets section, comma-separated. Must round-trip — the PUT
    // body is full-replace, so omitting it would wipe the grant on every save.
    const secretsIn = h("input", {
+      id: "r_secrets",
       name: "secrets",
       value: (rcp?.secrets ?? []).join(", "),
       placeholder: "no secrets (scope names, comma-separated)",
@@ -173,13 +179,13 @@ export function openRecipeEditor(name: string | null, rcp: Recipe | null): void 
    const dlg = openDialog(
       "recipe-editor",
       h("h3", {}, isEdit ? "Edit recipe" : "New recipe"),
-      h("label", {}, "Name"),
+      h("label", { for: "r_name" }, "Name"),
       nameIn,
-      h("label", {}, "Ingest (blank = inherit default)"),
+      h("label", { for: "r_ingest" }, "Ingest (blank = inherit default)"),
       ingestIn,
       h("label", {}, "Pipe steps"),
       stepsBox,
-      h("label", {}, "Secret scopes"),
+      h("label", { for: "r_secrets" }, "Secret scopes"),
       secretsIn,
       h(
          "p",

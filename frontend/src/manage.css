@@ -533,6 +533,80 @@ dialog.srr-mdlg {
       display: none;
    }
 
+   /* --- the feed card's Health and Content sections (D82) ------------------ */
+   /* feed-health.ts builds them with the reader's .srr-info-* classes, whose
+      rules are styles.css's top-level ones and so reach into this dialog.
+      Only what reads wrong here is restated: the dialog's own `h3` rule
+      outranks .srr-info-sec-title, so the section title is re-set in the
+      panel-heading voice; the health dot, the error box and "Fetch now" take
+      the admin tokens (--ok / --warn / --err / --signal) in place of the
+      reader's rose accent; and the sections space out like the Advanced fold
+      above them, the actions row flush left so it never reads as a footer. */
+   & .srr-info-sec {
+      margin-top: 1.2em;
+      gap: 0.6em;
+   }
+   & h3.srr-info-sec-title {
+      margin: 0;
+      padding-bottom: 0.3em;
+      font-size: 0.7rem;
+      font-weight: 600;
+      letter-spacing: 0.13em;
+      color: var(--muted);
+      border-bottom: 1px solid var(--faint);
+   }
+   & .srr-info-grid {
+      font-size: 0.85em;
+   }
+   & .srr-info-health::before {
+      background: var(--ok);
+   }
+   & .srr-info-health[data-grade="warn"]::before {
+      background: var(--warn);
+   }
+   & .srr-info-health[data-grade="crit"]::before {
+      background: var(--err);
+   }
+   & .srr-info-error {
+      margin: 0;
+      font-size: 0.78rem;
+      background: color-mix(in srgb, var(--err) 10%, var(--surface-raised));
+      border-color: color-mix(in srgb, var(--err) 40%, var(--border));
+   }
+   & .srr-info-new {
+      font-size: 0.85em;
+      color: var(--fg-2);
+   }
+   & .srr-info-actions {
+      justify-content: flex-start;
+      padding-top: 0.1em;
+   }
+   & .srr-info-fetch {
+      font-family: var(--font-mono);
+      font-size: 0.78rem;
+      letter-spacing: 0.04em;
+      padding: 0.45em 0.8em;
+      color: var(--signal);
+      background: var(--surface-raised);
+      border: 1px solid color-mix(in srgb, var(--signal) 45%, var(--border));
+      border-radius: var(--radius);
+   }
+   & .srr-info-fetch:hover {
+      background: color-mix(in srgb, var(--signal) 12%, var(--surface-raised));
+      border-color: var(--signal);
+   }
+   & .srr-info-fetch:focus-visible {
+      outline: 2px solid var(--signal);
+      outline-offset: 2px;
+   }
+   & .srr-info-fetch:disabled,
+   & .srr-info-fetch:disabled:hover {
+      opacity: 0.5;
+      cursor: default;
+      background: var(--surface-raised);
+      border-color: color-mix(in srgb, var(--signal) 45%, var(--border));
+   }
+
    /* --- the pipeline-step editor ------------------------------------------ */
    & .steps {
       display: flex;

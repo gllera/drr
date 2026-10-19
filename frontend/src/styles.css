@@ -1849,8 +1849,6 @@ body:not(.srr-view-list):not(.srr-split) .srr-toolbar {
          text-transform: uppercase;
          letter-spacing: 0.05em;
          padding-top: 0.4rem;
-         border-top: 1px solid var(--faint);
-         margin-top: 0.2rem;
       }
       &.srr-tag-item {
          padding-left: 1.25rem;
@@ -1958,6 +1956,16 @@ body:not(.srr-view-list):not(.srr-split) .srr-toolbar {
       color: var(--muted);
       text-transform: uppercase;
       letter-spacing: 0.05em;
+   }
+   /* A group header's rule separates it from the group ABOVE it, so the first
+      group shown wears none: the sticky header's own hairline already closes
+      the search box over the list, and a second line right under it read as a
+      doubled divider. "Shown" discounts the unread-only mode's .srr-hidden and
+      the row-search's .srr-qhidden, so a hidden first group lends no rule to
+      the next. The Manage face's inert "Untagged" caption sits outside any
+      group, hence the second selector. */
+   & > .srr-tag-group:not(.srr-hidden):not(.srr-qhidden) ~ .srr-tag-group > .srr-tag-header,
+   & > .srr-tag-group:not(.srr-hidden):not(.srr-qhidden) ~ .srr-tag-header {
       border-top: 1px solid var(--faint);
       margin-top: 0.2rem;
    }
@@ -2026,12 +2034,6 @@ body:not(.srr-view-list):not(.srr-split) .srr-toolbar {
    color: var(--accent);
 }
 
-/* Stats mode (the header Info toggle pressed): a row tap opens its detail card
-   instead of filtering — hint the changed meaning on pointer devices. */
-.srr-picker-statsmode .srr-picker-filter a {
-   cursor: help;
-}
-
 /* Favorites mode (the header ★ toggle pressed, RDR9): a FEED row tap marks it
    instead of filtering. The unmarked rows show a ghost ★ in the slot the mark
    would take, so the gesture's target is visible before you commit to it; the
@@ -2045,23 +2047,59 @@ body:not(.srr-view-list):not(.srr-split) .srr-toolbar {
    color: var(--faint);
 }
 
-/* Manage mode (the header pencil pressed, admin-integration design §4.1): a
-   FEED row tap opens its editor. The same ghost-glyph affordance as favorites
-   mode — a pencil at the row's far edge says what the tap will do — and the
-   rows that have no editor (tags, the scope chips, watch rules) read inert. */
-.srr-picker-managemode .srr-picker-filter a.srr-feed-row {
+/* The Manage face (admin-integration design §4.6, D82; .srr-picker-managemode
+   on the root): every feed once under plain tag captions (the store card is
+   the header's ⓘ). A feed row is two lines — the chip, the title and the
+   host beside it, muted; then, on a graded feed, its health note in the
+   grade's colour, wrapped under the title line (`order`). No glyph at the
+   row's edge: the face's title says what a tap does. */
+.srr-picker-managemode .srr-picker-filter a {
    cursor: pointer;
 }
-.srr-picker-managemode .srr-picker-filter a.srr-feed-row::after {
-   content: "✎";
-   flex-shrink: 0;
-   margin-left: auto;
-   padding-left: 0.4rem;
-   font-size: 0.8rem;
-   color: var(--faint);
+.srr-picker-filter a.srr-manage-row {
+   flex-wrap: wrap;
+   row-gap: 0.1rem;
 }
-.srr-picker-managemode .srr-picker-filter a:not(.srr-feed-row) {
-   cursor: default;
+.srr-picker-filter .srr-row-host {
+   flex: 0 1 auto;
+   min-width: 0;
+   margin-left: 0.5rem;
+   overflow: hidden;
+   text-overflow: ellipsis;
+   white-space: nowrap;
+   font-size: 0.75rem;
+   color: var(--muted);
+}
+.srr-picker-filter .srr-row-note {
+   order: 1;
+   flex: 1 0 100%;
+   min-width: 0;
+   overflow: hidden;
+   text-overflow: ellipsis;
+   white-space: nowrap;
+   font-size: 0.75rem;
+   color: var(--muted);
+}
+.srr-picker-filter a[data-grade="warn"] .srr-row-note {
+   color: #c98000;
+}
+.srr-picker-filter a[data-grade="crit"] .srr-row-note {
+   color: var(--accent);
+}
+/* A Manage-face caption: the tag header's muted uppercase line without its
+   chevron or badge. A tag's is a link (a tap opens the tag card, hence the
+   pointer); "Untagged" is an inert div that borrows the link's padding. */
+.srr-picker-filter .srr-manage-caption {
+   display: flex;
+   align-items: center;
+   padding: 0.4rem 0.75rem 0.45rem;
+   font-size: var(--text-sm);
+   color: var(--muted);
+   text-transform: uppercase;
+   letter-spacing: 0.05em;
+}
+.srr-picker-filter a.srr-manage-caption {
+   cursor: pointer;
 }
 
 /* Title search bar — pinned atop the list while a "q:<query>" filter is active
@@ -2270,8 +2308,9 @@ body:not(.srr-split) .srr-pane-toggle {
    display: flex;
    align-items: center;
    /* ⌄ close first at the left edge (the full-screen views' shared dismiss),
-      then the title, whose auto right-margin pushes the ★ + Info + Show-read
-      toggles to the right edge, sitting together (the gap spaces them). Wrapping
+      then the title, whose auto right-margin pushes the ★ + Show-read toggles
+      (the Filter face) or "Add feed…" (the Manage face) to the right edge,
+      sitting together (the gap spaces them). Wrapping
       is what puts the row-search on its own full-width line below them (and
       lets the pills drop a line before they crush on a narrow phone) — the
       search rides INSIDE the header so it sticks with it as the rows scroll. */
@@ -2288,16 +2327,15 @@ body:not(.srr-split) .srr-pane-toggle {
    margin-right: auto;
    font-size: var(--text-md);
 }
-/* The picker header's toggle pills — the Info stats mode, the ★ and Manage
-   row modes, the unread-only view ("Show read", was the settings menu's
-   checkbox) — and "Add feed…", the one action pill, shown by manage mode
-   alone (picker.ts toggles its hidden property; the UA's [hidden] rule hides
-   it, no display override here to fight). A compact wire-voice pill: muted
-   outline when off, accent-tinted when pressed — the same vocabulary as a
-   selected picker row. */
+/* The picker header's pills — the Filter face's ★ row mode and unread-only
+   view toggle ("Show read", was the settings menu's checkbox), and the Manage
+   face's ⓘ (the store card) and "Add feed…" pills. picker.ts shows each face's set
+   through the hidden property; the UA's [hidden] rule hides the two that
+   carry no display override, and .srr-picker-fav[hidden] below restates it
+   for the flex one. A compact wire-voice pill: muted outline when off,
+   accent-tinted when pressed — the same vocabulary as a selected picker row. */
 .srr-picker-fav,
-.srr-picker-info,
-.srr-picker-manage,
+.srr-picker-store,
 .srr-picker-add,
 .srr-picker-showread {
    flex-shrink: 0;
@@ -2329,18 +2367,30 @@ body:not(.srr-split) .srr-pane-toggle {
       color: var(--accent);
    }
 }
-/* The Info, ★ and Manage toggles are icon-only (an ⓘ glyph and a pencil in
-   the toolbar icons' outline voice, a star; their labels live in
-   aria-label/title), so their pills round up to circles: equal padding, glyph
-   centered. */
-.srr-picker-info,
-.srr-picker-manage,
-.srr-picker-fav {
+/* The ★ toggle is icon-only (its label lives in aria-label/title), so its
+   pill rounds up to a circle: equal padding, glyph centered. The author
+   display:flex would outrank the UA's [hidden]{display:none}, so the hidden
+   state is restated (the same cascade trap .srr-player[hidden] notes). */
+.srr-picker-fav,
+.srr-picker-store {
    display: flex;
    align-items: center;
    justify-content: center;
    padding: 0.35rem;
    min-width: 2.2rem;
+}
+.srr-picker-fav[hidden],
+.srr-picker-store[hidden] {
+   display: none;
+}
+.srr-picker-store-icon {
+   display: block;
+   width: 1.2rem;
+   height: 1.2rem;
+   fill: none;
+   stroke: currentColor;
+   stroke-width: 1.6;
+   stroke-linecap: round;
 }
 .srr-picker-fav-icon {
    display: block;
@@ -2359,17 +2409,6 @@ body:not(.srr-split) .srr-pane-toggle {
    padding-top: 0.4rem;
 }
 /* The field itself rides the shared search-bar body, above. */
-.srr-picker-info-icon,
-.srr-picker-manage-icon {
-   display: block;
-   width: 1.2rem;
-   height: 1.2rem;
-   fill: none;
-   stroke: currentColor;
-   stroke-width: 1.6;
-   stroke-linecap: round;
-   stroke-linejoin: round;
-}
 /* List surface — a scannable feed of headline rows. The list is a bidirectional
    infinite window anchored at the reader's position: newer ("next") rows page in
    above, older below. overflow-anchor:none disables the browser's own scroll
@@ -3611,9 +3650,13 @@ html:has(body.srr-view-list) {
    color: var(--accent);
 }
 
-/* Feed / tag info dialog — a read-only detail card on the shared modal shell
-   (above); the body is grouped definition grids built per feed / tag. The
-   .srr-info-head row owns the title↔body spacing, hence the tighter
+/* The store / tag info dialog — a read-only rollup card on the shared modal
+   shell (above), opened from the Manage face; the body is grouped definition
+   grids (manage/feed-health.ts's primitives). The .srr-info-sec / -grid /
+   -health / -error / -new / -actions rules below are top-level on purpose:
+   the feed card (the editor, a dialog.srr-mdlg) builds its Health and Content
+   sections from the same primitives (D82) and reads them through these rules.
+   The .srr-info-head row owns the title↔body spacing, hence the tighter
    padding-top and the title's dropped bottom margin. */
 .srr-info-card {
    width: min(30rem, 100%);
@@ -3713,8 +3756,9 @@ html:has(body.srr-view-list) {
       background: var(--accent);
    }
 }
-/* The feed card's fetch error, the store card's pulse alert ("fetch loop may
-   be down", manage/health.ts) and a refused "Fetch all": one box. */
+/* The feed card's fetch error (its Health section), the store card's pulse
+   alert ("fetch loop may be down", manage/health.ts) and a refused "Fetch
+   all": one box. */
 .srr-info-error {
    margin: 0.1rem 0 0;
    padding: 0.55rem 0.7rem;
@@ -3726,18 +3770,19 @@ html:has(body.srr-view-list) {
    border-radius: var(--radius);
    overflow-wrap: anywhere;
 }
-/* "N new articles" after a Fetch now on the feed card: one quiet line under
-   the Health grid, in the grid's size. */
+/* "N new articles" after a Fetch now in the feed card's Health section, and
+   the store card's "Fetching…" readout: one quiet line under the grid, in
+   the grid's size. */
 .srr-info-new {
    margin: 0;
    font-size: var(--text-sm);
    color: var(--fg);
    font-variant-numeric: tabular-nums;
 }
-/* The cards' actions row (picker.ts infoActions / storeActions): the feed
-   card's "Fetch now" + "Edit feed…", the store card's "Fetch all" +
-   "Maintenance…", every one on the dialog button style, one flex line at
-   the card's bottom with the second button pushed to the far end. */
+/* The actions rows: the store card's "Fetch all" + "Maintenance…"
+   (picker.ts storeActions) at the card's bottom, the feed card's "Fetch now"
+   (manage/feed-health.ts) under its Health grid; every button on the dialog
+   button style, one flex line with the second button pushed to the far end. */
 .srr-info-actions {
    display: flex;
    align-items: center;
@@ -3756,7 +3801,6 @@ html:has(body.srr-view-list) {
       border-color: var(--accent);
    }
 }
-.srr-info-edit,
 .srr-info-maint {
    margin-left: auto;
 }

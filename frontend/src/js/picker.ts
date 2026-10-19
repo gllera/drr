@@ -1,47 +1,44 @@
-// picker.ts — the feed / tag filter picker: a full-viewport overlay opened by
-// the toolbar's filter button (.srr-filter, both surfaces). Ephemeral (not
-// hash-routed) and fixed-position, so the list underneath keeps its scroll
-// position untouched while it's open. It owns the filter rows ([ALL], ★ Saved,
-// tag groups, feeds and watch rules — source-color chips, health-tinted labels,
-// unread badges) and the feed/tag/rule/store info dialogs, opened via the header "Info"
-// stats toggle: while it's pressed, tapping a row shows that row's detail card
-// instead of filtering (the per-row ⓘ buttons this replaces are gone). Picking
-// a row normally closes the overlay and re-filters the LIST (app.ts onSelect →
-// selectFilter). It also owns the header "Show read" toggle (the unread-only
-// view mode — onToggleShowRead flips it via app.ts, which reconciles the
-// surface underneath, then the picker re-renders its own rows). The remaining
-// settings live on the now-viewing readout's anchored menu (app.ts
-// openSettingsMenu), which borrows renderStatus() below for its status footer.
+// picker.ts — the feed / tag picker: a full-viewport overlay with TWO FACES
+// (admin-integration design §4.6, D82) that share only the list container and
+// the close chevron. Ephemeral (not hash-routed) and fixed-position, so the
+// list underneath keeps its scroll position untouched while it's open.
 //
-// RDR9 ("picker ergonomics at scale") adds three things to that panel, all of
+// The FILTER face (reading) is what the toolbar's filter button (.srr-filter,
+// both surfaces) opens: the [ALL] / ★ Saved scope chips, the ★ Favorites lane,
+// the tag groups, WATCH and the feed rows — source-color chips, health-tinted
+// labels, unread badges. Picking a row closes the overlay and re-filters the
+// LIST (app.ts onSelect → selectFilter); the header's ★ toggle makes a feed
+// row tap mark a favorite instead. It also owns the header "Show read" toggle
+// (the unread-only view mode — onToggleShowRead flips it via app.ts, which
+// reconciles the surface underneath, then the picker re-renders its own
+// rows). The remaining settings live on the now-viewing readout's anchored
+// menu (menus.ts openSettingsMenu), which borrows renderStatus() below for
+// its status footer.
+//
+// The MANAGE face (operating) is entered only from that menu's "Manage
+// feeds…" row (openManage) and left by closing the panel: "Manage feeds" and
+// ⓘ (the store card) and "Add feed…" in the header, a "Find a feed…" box, then
+// opens the store card (pulse, "Fetch all", "Maintenance…"), then every feed
+// exactly once under plain tag captions — a caption opens the tag's rollup
+// card — each row with its host and its health note. No counts, no scope
+// chips, no Favorites lane, no WATCH, and independent of "Show read": the
+// never-fetched and fully-read feeds one manages are listed. A feed row tap
+// opens the feed card, which is the editor (manage/feed-editor.ts, a native
+// <dialog> above the overlay; its Health and Content sections are
+// manage/feed-health.ts's). The store and tag cards stay on the reader's own
+// .srr-info-dialog overlay, built from the same info-grid primitives.
+//
+// RDR9 ("picker ergonomics at scale") adds three things to the panel, all of
 // them local to this module: a type-to-filter row search in the header, a
-// remembered scroll offset across opens, and a "★ Favorites" lane above the tag
-// groups fed by a third header row-mode.
-//
-// Manage mode (admin-integration design §4.1) is the fourth row mode: while
-// the header's pencil is pressed, tapping a FEED row opens its editor (a
-// native <dialog> above the overlay, manage/feed-editor.ts) and every other
-// row is inert; the header's "Add feed…" button opens the empty editor. The
-// feed card's actions row carries "Edit feed…" beside "Fetch now", and the
-// store card ([ALL]) carries the store's pulse, "Fetch all" and "Maintenance…".
-import { apiStream, ApiError } from "./api"
+// remembered scroll offset across opens (per face), and the ★ Favorites lane.
 import { VERSION } from "./base"
 import * as data from "./data"
 import { openModal } from "./dropdown"
-import {
-   ageSince,
-   countBadge,
-   el,
-   formatBytes,
-   formatDate,
-   isStale,
-   STALE_AFTER_SEC,
-   stampSrc,
-   timeAgoProse,
-} from "./fmt"
+import { countBadge, el, formatBytes, isStale, stampSrc, timeAgoProse } from "./fmt"
 import { FAVORITES_KEY } from "./keys"
 import { errText } from "./manage/api"
 import { addFeed, editFeed } from "./manage/feed-editor"
+import { addRow, feedGrade, fmtTime, infoSection, type Grade } from "./manage/feed-health"
 import { fetchAll } from "./manage/fetch"
 import { pulseMessage, storePulse, type Pulse } from "./manage/health"
 import { showMaintenanceDialog } from "./manage/maintenance"
@@ -55,9 +52,7 @@ import * as refresh from "./refresh"
 // folding rule in the reader rather than a hand-synced second copy — the same
 // argument urlish.ts makes for its URL regexes.
 import { fold } from "./search"
-import { readSSE } from "./sse"
 import { readIdSet, writeIdSet } from "./storage"
-import { URL_DENY } from "./urlish"
 
 // A feed as the resident /api/state lists it (data.ts, step-5 design §4.5).
 type Feed = data.Feed
@@ -76,24 +71,27 @@ export type PickerHooks = {
 
 let root: HTMLElement
 let filterBox: HTMLElement
+// The header's title: "Feeds" on the Filter face, "Manage feeds" on the Manage face.
+let titleEl: HTMLElement
 // The header's "Show read" toggle button — aria-pressed tracks the mode (pressed
-// = read articles shown = unread-only OFF), synced on every render().
+// = read articles shown = unread-only OFF), synced on every render(). Filter
+// face only: the Manage face lists every feed whatever the mode.
 let showReadBtn: HTMLElement
-// The header's "Info" stats toggle — while pressed, tapping a filter row opens
-// its detail card instead of filtering.
-let statsBtn: HTMLElement
 // The header's "★" favorites toggle (RDR9) — while pressed, tapping a FEED row
-// marks/unmarks it instead of filtering.
+// marks/unmarks it instead of filtering. Filter face only.
 let favBtn: HTMLElement
-// The header's Manage toggle — while pressed, tapping a FEED row opens its
-// editor — and the "Add feed…" button it reveals.
-let manageBtn: HTMLElement
+// The header's "Add feed…" button — the Manage face's one extra control.
 let addBtn: HTMLButtonElement
+// The Manage face's ⓘ — the store card ("All feeds").
+let storeBtn: HTMLButtonElement
 // What a row tap MEANS. One variable, not booleans, because the modes are
 // mutually exclusive by construction: entering one leaves the others, and a tap
-// can never mean two things at once. Ephemeral — reset to "pick" on every
-// open(), so the overlay always comes up in its primary picking mode.
-type RowMode = "pick" | "info" | "fav" | "manage"
+// can never mean two things at once. "pick" and "fav" are the Filter face's
+// two row modes; "manage" IS the Manage face (D82) — a different row set, not
+// a different meaning for the same rows — and nothing toggles into or out of it
+// but openManage() and open(). Ephemeral — reset to "pick" on every open(), so
+// the overlay always comes up as the Filter face in its primary picking mode.
+type RowMode = "pick" | "fav" | "manage"
 let rowMode: RowMode = "pick"
 let hooks: PickerHooks
 // The type-to-filter row search (RDR9).
@@ -132,6 +130,7 @@ export function setup(el: HTMLElement, h: PickerHooks): void {
    root = el
    hooks = h
    filterBox = el.querySelector(".srr-picker-filter") as HTMLElement
+   titleEl = el.querySelector(".srr-picker-title") as HTMLElement
    ;(el.querySelector(".srr-picker-close") as HTMLElement).addEventListener("click", () => hooks.onClose())
    // The "Show read" toggle: flip the mode via app.ts. The rows re-render for
    // the new mode through the pickerRows effect (model.unreadOnly moved); a
@@ -139,16 +138,14 @@ export function setup(el: HTMLElement, h: PickerHooks): void {
    // open — you keep browsing feeds after flipping.
    showReadBtn = el.querySelector(".srr-picker-showread") as HTMLElement
    showReadBtn.addEventListener("click", () => hooks.onToggleShowRead())
-   statsBtn = el.querySelector(".srr-picker-info") as HTMLElement
-   statsBtn.addEventListener("click", () => setRowMode(rowMode === "info" ? "pick" : "info"))
    favBtn = el.querySelector(".srr-picker-fav") as HTMLElement
    favBtn.addEventListener("click", () => setRowMode(rowMode === "fav" ? "pick" : "fav"))
-   manageBtn = el.querySelector(".srr-picker-manage") as HTMLElement
-   manageBtn.addEventListener("click", () => setRowMode(rowMode === "manage" ? "pick" : "manage"))
-   // "Add feed…" shows only in manage mode (setRowMode toggles its hidden
+   // "Add feed…" shows on the Manage face alone (setRowMode toggles its hidden
    // property); the editor loads the overview snapshot itself.
    addBtn = el.querySelector(".srr-picker-add") as HTMLButtonElement
    addBtn.addEventListener("click", () => void addFeed())
+   storeBtn = el.querySelector(".srr-picker-store") as HTMLButtonElement
+   storeBtn.addEventListener("click", () => openStoreInfo())
    // The type-to-filter search (RDR9). No debounce: the work per keystroke is a
    // class toggle over rows already in the DOM, not a fetch or a rebuild.
    searchInput = el.querySelector(".srr-picker-search-input") as HTMLInputElement
@@ -168,19 +165,18 @@ export function setup(el: HTMLElement, h: PickerHooks): void {
       e.preventDefault()
       setQuery("")
    })
-   // Delegated filter pick: every row carries data-value (feed id / tag / "" /
+   // Delegated row tap: every row carries data-value (feed id / tag / "" /
    // ~saved). The tag collapse toggle stops its own click, but guard anyway.
-   // In info mode the same tap routes to the row's detail card instead, in
-   // favorites mode to its ★ mark, and in manage mode to its editor.
+   // On the Filter face a tap picks the filter, or in favorites mode marks the
+   // feed; on the Manage face it opens the row's card (openRowManage).
    filterBox.addEventListener("click", (e) => {
       const t = e.target as HTMLElement
       if (t.closest(".srr-tag-toggle")) return
       const a = t.closest("[data-value]") as HTMLElement | null
       if (!a) return
       e.preventDefault()
-      if (rowMode === "info") openRowInfo(a.dataset.value!)
+      if (rowMode === "manage") openRowManage(a.dataset.value!)
       else if (rowMode === "fav") toggleFavorite(a.dataset.value!)
-      else if (rowMode === "manage") openRowManage(a.dataset.value!)
       else hooks.onSelect(a.dataset.value!)
    })
    infoDialog = document.querySelector(".srr-info-dialog")
@@ -197,20 +193,17 @@ export function isOpen(): boolean {
 
 export function open(): void {
    if (root.hidden) restoreFocus = document.activeElement as HTMLElement | null
+   // The Filter face, picking (the panel is still hidden here, so the mode
+   // reset does not paint — the render below is the one paint).
    setRowMode("pick")
    // A query does not survive a close: a panel that comes up already narrowed
-   // reads as "my feeds are missing", the same trap statsMode avoids by
-   // resetting. The remembered SCROLL offset below is the opposite case — it
-   // hides nothing, it only picks where the same full list starts.
+   // reads as "my feeds are missing", the same trap the mode reset avoids. The
+   // remembered SCROLL offset below is the opposite case — it hides nothing, it
+   // only picks where the same full list starts.
    setQuery("")
    render()
    root.hidden = false
-   // The overlay owns its own scroll (the list's window scroll is untouched
-   // underneath). Come back where you left off — but only when the panel still
-   // describes the same rows: a store refresh that added or dropped feeds, or a
-   // Show-read flip, makes a remembered offset point at a different lane, so
-   // those land at the top ([ALL] / ★ Saved first) exactly as before.
-   root.scrollTop = scrollMemo && scrollMemo.sig === rowSig ? scrollMemo.top : 0
+   restoreScroll()
    // Focus the overlay container so Escape/arrows land here without painting a
    // row pre-selected (:focus-visible fires on programmatic focus — the same
    // reasoning as the context menu's container focus).
@@ -218,13 +211,21 @@ export function open(): void {
    root.focus()
 }
 
-// Open the picker already in Manage mode — the settings menu's "Manage
-// feeds…" row (admin-integration design §4.1), the pointer home of the header
-// pencil toggle, which is otherwise the only way in. Same panel, same rows:
-// only what a row tap means differs, and the toggle reads as pressed.
+// Open the picker on its Manage face — the settings menu's "Manage feeds…"
+// row (admin-integration design §4.6, D82), the only way in; the close chevron
+// is the way out, and the toolbar's filter button always opens the Filter face.
 export function openManage(): void {
    open()
    setRowMode("manage")
+}
+
+// The overlay owns its own scroll (the list's window scroll is untouched
+// underneath). Come back where you left off — but only when the panel still
+// describes the same rows: a store refresh that added or dropped feeds, a
+// Show-read flip or the other face makes a remembered offset point at a
+// different row, so those land at the top exactly as before.
+function restoreScroll(): void {
+   root.scrollTop = scrollMemo && scrollMemo.sig === rowSig ? scrollMemo.top : 0
 }
 
 export function close(): void {
@@ -238,38 +239,55 @@ export function close(): void {
    restoreFocus = null
 }
 
+// The one render entry point (the pickerRows effect repaints an open panel
+// through it): whichever face is up is rebuilt from the resident state.
 export function render(): void {
    // Pressed = read articles are shown (unread-only OFF) — the button reads as
    // "this option is active", the standard toggle-button semantic.
    showReadBtn.setAttribute("aria-pressed", String(!nav.isUnreadOnly()))
-   renderFilterList()
+   if (rowMode === "manage") renderManageList()
+   else renderFilterList()
 }
 
-// The header mode toggles: they flip what a row tap MEANS (pick the filter /
-// open the row's detail card / mark it a favorite / edit the feed). The rows
-// themselves don't change — the root classes are styling hooks for each
-// mode's cursor and affordance, and the pressed button is what announces the
-// changed meaning. "Add feed…" is manage mode's one extra control, so it is
-// shown with the mode (the hidden PROPERTY, not a class: styles.css's
-// [hidden] rules would outrank a display override).
+// The row mode, and with it the face. "pick" ↔ "fav" flips what a Filter-face
+// row tap MEANS (pick the filter / mark a favorite): the rows themselves don't
+// change — the root class is a styling hook for the mode's affordance, and the
+// pressed ★ is what announces the changed meaning. "manage" is the other face
+// (D82): the header reads "Manage feeds", ★ and "Show read" give way to "Add
+// feed…", the box says "Find a feed…", and crossing into or out of it on an
+// open panel re-renders — a different row set, with its own scroll memory.
+// The controls hide through the hidden PROPERTY, not a class: styles.css's
+// [hidden] rules would outrank a display override.
 function setRowMode(m: RowMode): void {
+   const wasManage = rowMode === "manage"
+   const manage = m === "manage"
    rowMode = m
-   statsBtn.setAttribute("aria-pressed", String(m === "info"))
    favBtn.setAttribute("aria-pressed", String(m === "fav"))
-   manageBtn.setAttribute("aria-pressed", String(m === "manage"))
-   root.classList.toggle("srr-picker-statsmode", m === "info")
    root.classList.toggle("srr-picker-favmode", m === "fav")
-   root.classList.toggle("srr-picker-managemode", m === "manage")
-   addBtn.hidden = m !== "manage"
+   root.classList.toggle("srr-picker-managemode", manage)
+   titleEl.textContent = manage ? "Manage feeds" : "Feeds"
+   favBtn.hidden = manage
+   showReadBtn.hidden = manage
+   addBtn.hidden = !manage
+   storeBtn.hidden = !manage
+   searchInput.placeholder = manage ? "Find a feed…" : "Filter feeds…"
+   if (wasManage !== manage && !root.hidden) {
+      render()
+      restoreScroll()
+   }
 }
 
-// A manage-mode row tap. Only FEEDS have an editor — a tag, a watch rule and
-// the scope chips are inert here, the same way ★ Saved is inert in stats
-// mode. The editor loads its snapshot and notices a failure itself.
+// A Manage-face row tap: a feed row opens its card — the editor, which loads
+// its snapshot and notices a failure itself — and a tag caption the tag's
+// rollup card. The "Untagged" caption carries no data-value, so it never gets
+// here; the store card is the header's ⓘ (storeBtn), not a row.
 function openRowManage(value: string): void {
    const id = nav.feedIdOf(value)
-   if (id === null || data.db.feeds[id] === undefined) return
-   void editFeed(id)
+   if (id !== null) {
+      void editFeed(id)
+      return
+   }
+   openTagInfo(value)
 }
 
 // ── Type-to-filter (RDR9) ────────────────────────────────────────────────────
@@ -337,10 +355,18 @@ function applyQuery(): void {
       group.classList.toggle("srr-qexpand", on && vis)
       if (vis) hits += Math.max(shown, 1)
    }
-   // Untagged feeds and the two scope chips, each on its own.
+   // Untagged feeds and the scope chips, each on its own.
+   let untaggedShown = 0
    for (const row of filterBox.querySelectorAll<HTMLElement>(":scope > a[data-value], .srr-scope-chip")) {
-      if (show(row, !on || rowMatches(row, q))) hits++
+      if (show(row, !on || rowMatches(row, q))) {
+         hits++
+         if (row.classList.contains("srr-feed-row")) untaggedShown++
+      }
    }
+   // The Manage face's inert "Untagged" caption has no row of its own to match
+   // by: it stands while any untagged row shows and goes with the last of them.
+   for (const cap of filterBox.querySelectorAll<HTMLElement>(".srr-manage-caption:not([data-value])"))
+      cap.classList.toggle("srr-qhidden", on && untaggedShown === 0)
    // The tag separator is a rule between two groups of rows; with either side
    // filtered away it would be a stray line.
    for (const sep of filterBox.querySelectorAll<HTMLElement>(".srr-tag-sep")) sep.classList.toggle("srr-qhidden", on)
@@ -365,8 +391,7 @@ function writeFavorites(ids: Set<number>): void {
 }
 
 // A favorites-mode row tap. Only FEEDS have favorites — a tag is already a lane
-// and the scope chips are meta filters, so both are inert here, the same way
-// ★ Saved is inert in stats mode.
+// and the scope chips are meta filters, so both are inert here.
 function toggleFavorite(value: string): void {
    const id = nav.feedIdOf(value)
    if (id === null) return
@@ -407,26 +432,12 @@ function link(value: string, text: string, className: string, ...match: string[]
    return a
 }
 
-// Feed-health grade for the row's health tint (ported from dropdown.ts). "" healthy,
-// "warn" amber, "crit" red. Degrades gracefully when the new vitals are absent.
-// The warn threshold IS fmt's — one definition of "3 days without a successful
-// fetch", so retuning it moves the status footer's flag and this per-feed row
-// tint together. The CONSTANT rather than isStale() itself: the subjects differ
-// (the store's fetched_at there, a feed's last_ok here), and sharing the
-// predicate would make one spy govern both in the tests. CRIT is picker's own.
-const STALE_CRIT_SEC = 14 * 86400
-const FAIL_STREAK_CRIT = 3
-function feedGrade(ch: Feed): "" | "warn" | "crit" {
-   const ferr = ch.ferr ?? ""
-   const streak = ch.fail_streak ?? 0
-   const lastOK = ch.last_ok ?? 0
-   if (ferr || streak >= FAIL_STREAK_CRIT) return "crit"
-   if (lastOK > 0) {
-      const ageSec = ageSince(lastOK)
-      if (ageSec >= STALE_CRIT_SEC) return "crit"
-      if (ageSec >= STALE_AFTER_SEC) return "warn"
-   }
-   return ""
+// The stale-by-age sentence for a feed graded without a ferr (feedGrade is
+// manage/feed-health.ts's, shared with the feed card's Status chip): a
+// non-color text cue, so the health state reaches screen-reader / hover users
+// on the Filter face and reads as the row's note on the Manage face.
+function staleNote(grade: Grade): string {
+   return grade === "crit" ? "feed may be unavailable" : "feed may be stale"
 }
 
 function srcChip(feedId: number): HTMLSpanElement {
@@ -459,7 +470,7 @@ function feedLink(ch: Feed, className: string, fav: boolean): HTMLAnchorElement 
       } else {
          // Stale-by-age (no ferr): give the row a non-color text cue too, so the
          // health state reaches screen-reader / hover users, not just sighted ones.
-         const note = grade === "crit" ? "feed may be unavailable" : "feed may be stale"
+         const note = staleNote(grade)
          a.title = note
          a.setAttribute("aria-label", `${ch.title} — ${note}`)
       }
@@ -503,17 +514,19 @@ function collapseToggle(groupDiv: HTMLElement): HTMLElement {
    return toggle
 }
 
-// The rendered row set, as a string: the ordered row tokens plus the view mode
-// that decides which of them are visible. Two opens with the same signature are
-// looking at the same panel, which is exactly when a remembered scroll offset
-// still points at the row it was measured against. (Deliberately coarse: the
-// unread counts can hide fully-read rows WITHIN one mode without changing
+// The rendered row set, as a string: the face, the view mode that decides
+// which rows are visible, and the ordered row tokens. Two opens with the same
+// signature are looking at the same panel, which is exactly when a remembered
+// scroll offset still points at the row it was measured against; the two
+// faces list different rows at different heights, so an offset never carries
+// across them even when their tokens happen to agree. (Deliberately coarse:
+// the unread counts can hide fully-read rows WITHIN one mode without changing
 // the signature. A count change re-renders the panel anyway, and an offset
 // measured against the same rows still points at the row it was taken on.)
 function rowSignature(): string {
    const rows = filterBox.querySelectorAll<HTMLElement>("[data-value], .srr-fav-header")
    const tokens = [...rows].map((e) => e.dataset.value ?? "★")
-   return `${nav.isUnreadOnly() ? "u" : "a"}|${tokens.join(",")}`
+   return `${rowMode === "manage" ? "m" : "f"}${nav.isUnreadOnly() ? "u" : "a"}|${tokens.join(",")}`
 }
 
 function renderFilterList(): void {
@@ -599,7 +612,7 @@ function renderFilterList(): void {
       const group = tagged.get(tag)!
       const expanded = tag === currentTag && tag !== current
       const header = link(tag, tag, cls("srr-tag-header", tag))
-      const worst = group.reduce<"" | "warn" | "crit">((g, ch) => {
+      const worst = group.reduce<Grade>((g, ch) => {
          const fg = feedGrade(ch)
          return g === "crit" || fg === "crit" ? "crit" : fg || g
       }, "")
@@ -698,6 +711,88 @@ function fillWatch(rows: [HTMLAnchorElement, string][]): void {
    }
 }
 
+// ── Manage face ──────────────────────────────────────────────────────────────
+
+// The URL's host for a Manage-face row — what tells two feeds with the same
+// title apart; the raw URL when it does not parse (or names no host at all).
+function hostOf(url: string): string {
+   try {
+      return new URL(url).host || url
+   } catch {
+      return url
+   }
+}
+
+// A Manage-face feed row: the source chip, the title, the host beside it, and
+// — when the feed is graded — its health note on a second line: the fetch
+// error itself, or the staleness sentence. No unread count (this face does not
+// read), no ★ (favorites are the Filter face's). data-grade tints the title
+// as on the Filter face; the note is the row's own text, so no title/aria
+// cue is needed. The row is findable by its title, host and tag.
+function manageRow(ch: Feed, underTag: boolean): HTMLAnchorElement {
+   const host = hostOf(ch.url)
+   const cls = `${underTag ? "srr-tag-item " : ""}srr-feed-row srr-manage-row`
+   const a = link(String(ch.id), ch.title, cls, ch.title, host, ch.tag ?? "")
+   const hostEl = el("span", "srr-row-host")
+   hostEl.textContent = host
+   a.appendChild(hostEl)
+   const grade = feedGrade(ch)
+   if (grade !== "") {
+      a.dataset.grade = grade
+      const note = el("div", "srr-row-note")
+      note.textContent = ch.ferr || staleNote(grade)
+      a.appendChild(note)
+   }
+   a.prepend(srcChip(ch.id))
+   return a
+}
+
+// A Manage-face caption: a tag's (a link, so a tap opens the tag card) or the
+// inert "Untagged" one. Plain — no collapse toggle, no badge.
+function manageCaption(tag: string | null): HTMLElement {
+   if (tag !== null) return link(tag, tag, "srr-tag-header srr-manage-caption")
+   const cap = el("div", "srr-tag-header srr-manage-caption")
+   cap.appendChild(rowTitle("Untagged"))
+   stampMatch(cap, "Untagged")
+   return cap
+}
+
+// The Manage face's rows (D82): every feed exactly once under plain tag
+// captions (the store card is the header's ⓘ, not a row), the untagged ones
+// last under an inert "Untagged" caption (only when there is a tag to tell
+// them from). Every feed, whatever "Show read" says: the never-fetched and the
+// fully-read feeds are exactly the ones one comes here to look at. No scope
+// chips, no ★ Favorites lane, no WATCH, no counts. A tag's caption and rows
+// ride in a .srr-tag-group so the type-to-filter treats them as the Filter
+// face's groups: a caption that matches shows its whole tag, a row that
+// matches keeps its caption.
+function renderManageList(): void {
+   const { tagged, sortedTags, untagged } = data.groupFeedsByTag(true)
+   const frag = document.createDocumentFragment()
+
+   // A caption stands for the rows under it: a tag the grouping lists with no
+   // member (it never does today, but the caption's contract is the rows')
+   // renders nothing, and "Untagged" tells the untagged from a tag that is there.
+   const tags = sortedTags.filter((tag) => (tagged.get(tag)?.length ?? 0) > 0)
+   for (const tag of tags) {
+      const groupDiv = el("div", "srr-tag-group srr-manage-group")
+      groupDiv.appendChild(manageCaption(tag))
+      for (const ch of tagged.get(tag)!) groupDiv.appendChild(manageRow(ch, true))
+      frag.appendChild(groupDiv)
+   }
+   if (tags.length > 0 && untagged.length > 0) frag.appendChild(manageCaption(null))
+   for (const ch of untagged) frag.appendChild(manageRow(ch, false))
+
+   emptyNote = el("div", "srr-picker-empty")
+   emptyNote.setAttribute("role", "status")
+   emptyNote.hidden = true
+   frag.appendChild(emptyNote)
+
+   filterBox.replaceChildren(frag)
+   rowSig = rowSignature()
+   applyQuery()
+}
+
 // ── Status ───────────────────────────────────────────────────────────────────
 
 // A flagged status — an amber caution row with a leading dot, matching the
@@ -738,268 +833,19 @@ export function renderStatus(box: HTMLElement): void {
    box.append(ver)
 }
 
-// ── Feed / tag info dialog ─────────────────────────────────────────────────────
+// ── Store / tag info dialog ──────────────────────────────────────────────────
 
-// A read-only detail card opened by tapping a row in stats mode (the header
-// Info toggle). Lays the feed/tag's stored fields out in grouped definition
-// grids, every value — the unread count included — read from the resident
-// state when the card opens.
-// Reader-facing on purpose: internal bookkeeping (feed ids, HTTP validators,
-// dedup/pack state, processing recipes) stays off the card — the feed editor
-// ("Edit feed…" below) is where operators look.
+// The read-only rollup cards the Manage face opens on the reader's own
+// .srr-info-dialog overlay (nothing stacks above it): the store card from the
+// header's ⓘ, a tag's from its caption. Both lay the group's stored
+// fields out in grouped definition grids — manage/feed-health.ts's primitives,
+// the same grids the feed card's Health and Content sections use — every
+// value read from the resident state when the card opens. The feed card
+// itself is the editor (manage/feed-editor.ts, D82), not a card here.
 
-// Stats-mode row routing: each row token opens its own card flavor — [ALL] the
-// store rollup, a feed its detail card, a tag its member rollup. ★ Saved has no
-// stored stats of its own (its count is already on the row), so it's inert.
-function openRowInfo(value: string): void {
-   if (value === "") return openStoreInfo()
-   if (value === nav.SAVED_TOKEN) return
-   if (nav.isWatchKey(value)) return openWatchInfo(value.slice(nav.WATCH_PREFIX.length))
-   const id = nav.feedIdOf(value)
-   if (id !== null) {
-      const ch = data.db.feeds[id]
-      if (ch) openFeedInfo(ch)
-      return
-   }
-   openTagInfo(value)
-}
-
-function infoSection(title: string): { sec: HTMLElement; dl: HTMLDListElement } {
-   const sec = el("section", "srr-info-sec")
-   const h = el("h3", "srr-info-sec-title")
-   h.textContent = title
-   const dl = el("dl", "srr-info-grid")
-   sec.append(h, dl)
-   return { sec, dl }
-}
-
-// Appends a label / value pair and returns the value cell, so a caller that
-// rewrites the row later (the feed card's fetch, below) keeps a reference to
-// the node rather than finding it again by label.
-function addRow(dl: HTMLDListElement, label: string, value: string | Node): HTMLElement {
-   const dt = document.createElement("dt")
-   dt.textContent = label
-   const dd = document.createElement("dd")
-   if (typeof value === "string") dd.textContent = value
-   else dd.appendChild(value)
-   dl.append(dt, dd)
-   return dd
-}
-
-// Removes a row addRow built: the value cell and the label before it.
-function removeRow(dd: HTMLElement): void {
-   dd.previousElementSibling?.remove()
-   dd.remove()
-}
-
-// A colored dot + word for a feed/tag health grade, reusing feedGrade()'s scale.
-function healthChip(grade: "" | "warn" | "crit"): HTMLSpanElement {
-   const s = el("span", "srr-info-health")
-   if (grade) s.dataset.grade = grade
-   s.append(document.createTextNode(grade === "crit" ? "Error" : grade === "warn" ? "Stale" : "Healthy"))
-   return s
-}
-
-// Absolute date + relative age for a unix timestamp; `fallback` when it's 0.
-function fmtTime(t: number, fallback: string): string {
-   return t > 0 ? `${formatDate(t)} (${timeAgoProse(t)})` : fallback
-}
-
-function buildFeedInfo(ch: Feed): DocumentFragment {
-   const frag = document.createDocumentFragment()
-   const grade = feedGrade(ch)
-   const ferr = ch.ferr ?? ""
-
-   const src = infoSection("Source")
-   const a = document.createElement("a")
-   // Defense-in-depth: only link out when the URL's scheme is allowed (mirrors the
-   // reader's article-link guard in app.ts); a denied scheme renders as plain text.
-   if (!URL_DENY.test(ch.url)) a.href = ch.url
-   a.textContent = ch.url
-   a.className = "srr-info-link"
-   a.rel = "noreferrer"
-   addRow(src.dl, "URL", a)
-   addRow(src.dl, "Tag", ch.tag || "Untagged")
-   frag.appendChild(src.sec)
-
-   const content = infoSection("Content")
-   // `total` is the live count the server keeps (D36): expired articles are gone.
-   addRow(content.dl, "Articles", String(ch.total))
-   addRow(content.dl, "Unread", String(nav.feedUnread(ch.id)))
-   // The feed's store footprint, in plain units: cb = the uncompressed text of
-   // the articles it stores now (an expiry subtracts it, spec §3.4), ab = its
-   // live self-hosted assets. Assets only show when there are any.
-   addRow(content.dl, "Stored content", formatBytes(ch.cb ?? 0))
-   const media = ch.ab ?? 0
-   if (media > 0) addRow(content.dl, "Stored assets", formatBytes(media))
-   // The retention policy (exp = ExpireDays), in plain words: how long this
-   // feed's articles are kept before they expire; 0/absent = kept forever.
-   const days = ch.exp ?? 0
-   addRow(content.dl, "Retention", days > 0 ? (days === 1 ? "1 day" : `${days} days`) : "Forever")
-   frag.appendChild(content.sec)
-
-   // The Health rows keep their value cells: "Fetch now" (infoActions below)
-   // rewrites them in place from the fetch stream.
-   const health = infoSection("Health")
-   const streak = ch.fail_streak ?? 0
-   const rows: HealthRows = {
-      sec: health.sec,
-      dl: health.dl,
-      status: addRow(health.dl, "Status", healthChip(grade)),
-      lastFetched: addRow(health.dl, "Last fetched", fmtTime(ch.last_ok ?? 0, "Never")),
-      lastNew: addRow(health.dl, "Last new article", fmtTime(ch.last_new ?? 0, "—")),
-      failed: null,
-      streak,
-      error: null,
-      fresh: null,
-   }
-   addRow(health.dl, "Latest published", fmtTime(ch.wm ?? 0, "—"))
-   if (streak > 0) rows.failed = addRow(health.dl, "Failed attempts", String(streak))
-   if (ferr) setInfoError(rows, ferr)
-   frag.appendChild(health.sec)
-
-   // The feed card's actions row (admin-integration design §3.2, §4.1); the
-   // tag and watch cards have none, the store card has its own (storeActions).
-   frag.appendChild(infoActions(ch, rows))
-
-   return frag
-}
-
-function openFeedInfo(ch: Feed): void {
-   openInfoDialog(ch.title, buildFeedInfo(ch))
-}
-
-// The feed card's Health section as "Fetch now" rewrites it: the value cells
-// of the rows the stream moves, the optional "Failed attempts" row, the error
-// box and the "N new articles" line (both created on demand), and the failure
-// count the card currently shows.
-interface HealthRows {
-   sec: HTMLElement
-   dl: HTMLDListElement
-   status: HTMLElement
-   lastFetched: HTMLElement
-   lastNew: HTMLElement
-   failed: HTMLElement | null
-   streak: number
-   error: HTMLElement | null
-   fresh: HTMLElement | null
-}
-
-// The one in-flight card fetch — the feed card's "Fetch now" or the store
-// card's "Fetch all"; the dialog's close aborts it (openInfoDialog).
+// The one in-flight card fetch — the store card's "Fetch all"; the dialog's
+// close aborts it (openInfoDialog).
 let fetching: AbortController | null = null
-
-function setInfoError(rows: HealthRows, text: string): void {
-   if (!rows.error) {
-      rows.error = el("p", "srr-info-error")
-      rows.sec.appendChild(rows.error)
-   }
-   rows.error.textContent = text
-}
-
-// The card's own frame of the stream. A success is a fetch: Status goes
-// healthy, "Last fetched" to now, and with new articles "Last new article" to
-// now plus the "N new articles" line; the server has cleared the feed's error
-// and its streak, so the card does too. A failure is not a fetch: Status goes
-// to Error, the streak bumps and the error box carries the message. Only the
-// card's DOM moves — state.feeds is the refresh's to rewrite (design §3.2).
-function applyFeedResult(rows: HealthRows, p: FeedProgress): void {
-   if (p.error) {
-      rows.status.replaceChildren(healthChip("crit"))
-      rows.streak += 1
-      if (rows.failed) rows.failed.textContent = String(rows.streak)
-      else rows.failed = addRow(rows.dl, "Failed attempts", String(rows.streak))
-      setInfoError(rows, p.error)
-      return
-   }
-   const now = Math.floor(Date.now() / 1000)
-   rows.status.replaceChildren(healthChip(""))
-   rows.lastFetched.textContent = fmtTime(now, "Never")
-   if (p.new > 0) {
-      rows.lastNew.textContent = fmtTime(now, "—")
-      if (!rows.fresh) {
-         rows.fresh = el("p", "srr-info-new")
-         rows.dl.after(rows.fresh)
-      }
-      rows.fresh.textContent = p.new === 1 ? "1 new article" : `${p.new} new articles`
-   }
-   if (rows.failed) {
-      removeRow(rows.failed)
-      rows.failed = null
-   }
-   rows.streak = 0
-   rows.error?.remove()
-   rows.error = null
-}
-
-// The actions row (design §3.1–3.2, §4.1): "Fetch now" and "Edit feed…", which
-// closes the card and opens the feed's editor in place (a native <dialog>; it
-// would otherwise sit under the card's focus trap).
-function infoActions(ch: Feed, rows: HealthRows): HTMLElement {
-   const row = el("div", "srr-info-actions")
-   const btn = el("button", "srr-dialog-btn srr-dialog-primary srr-info-fetch")
-   btn.type = "button"
-   btn.textContent = "Fetch now"
-   btn.addEventListener("click", () => void fetchNow(ch, rows, btn))
-   const edit = el("button", "srr-dialog-btn srr-info-edit")
-   edit.type = "button"
-   edit.textContent = "Edit feed…"
-   edit.addEventListener("click", () => {
-      closeInfo?.()
-      void editFeed(ch.id)
-   })
-   row.append(btn, edit)
-   return row
-}
-
-// POST /api/fetch?id=<id> and follow its stream into the card. A failure
-// before the stream (a 409 while the loop holds the lock, the API gone) is the
-// reader's ApiError: its message goes in the error box, except the "session"
-// kind, whose prompt is the model's (api.ts set it). Every stream that opened
-// ends in one refresh request — the truth the card's rows anticipate — whether
-// it closed with `done`, `error` or nothing. The dialog's close aborts the
-// controller; after an abort nothing here touches the card, which is no longer
-// the one open.
-async function fetchNow(ch: Feed, rows: HealthRows, btn: HTMLButtonElement): Promise<void> {
-   const ctl = new AbortController()
-   fetching?.abort()
-   fetching = ctl
-   btn.disabled = true
-   btn.textContent = "Fetching…"
-   // A second run on the same open card starts from a clean "new" line: the
-   // last run's count would otherwise stand beside a run that added none.
-   rows.fresh?.remove()
-   rows.fresh = null
-   // Once the stream has opened, feeds may have been committed whether or not a
-   // `done` or `error` frame arrives (a dropped connection ends the body without
-   // one), so the refresh is asked for at the end of every opened stream.
-   let opened = false
-   try {
-      const body = await apiStream("/api/fetch", [["id", String(ch.id)]], { signal: ctl.signal })
-      opened = true
-      await readSSE(body, (ev) => {
-         if (ctl.signal.aborted) return
-         if (ev.event === "feed") {
-            const p = ev.data as FeedProgress | null
-            if (p !== null && typeof p === "object" && p.id === ch.id) applyFeedResult(rows, p)
-         } else if (ev.event === "error") {
-            const d = ev.data as { error?: unknown } | null
-            setInfoError(rows, d !== null && typeof d?.error === "string" ? d.error : "The fetch failed")
-         }
-      })
-   } catch (e) {
-      if (ctl.signal.aborted) return
-      if (e instanceof ApiError && e.kind === "session") return
-      setInfoError(rows, e instanceof Error ? e.message : String(e))
-   } finally {
-      if (fetching === ctl) fetching = null
-      if (!ctl.signal.aborted) {
-         if (opened) refresh.requestRefresh()
-         btn.disabled = false
-         btn.textContent = "Fetch now"
-      }
-   }
-}
 
 // A feed-group rollup card body — the store ([ALL]) and a tag share the shape:
 // inventory, storage footprint, and a health census of every member's grade.
@@ -1054,7 +900,8 @@ function buildGroupInfo(feeds: Feed[], storeWide: boolean, unread: number): Docu
    if (crit > 0) addRow(health.dl, "Error", String(crit))
    frag.appendChild(health.sec)
 
-   // The store card alone acts (design §4.1): "Fetch all" and "Maintenance…".
+   // The store card alone acts (design §4.1): "Fetch all" and "Maintenance…";
+   // the tag card has no actions row.
    if (storeWide) frag.appendChild(storeActions())
 
    return frag
@@ -1075,7 +922,7 @@ function pulseChip(p: Pulse): HTMLSpanElement {
 // running anywhere is refused in place, never queued) with a one-line
 // progress readout above the row, and "Maintenance…", which closes the card
 // and opens the dialog. While a cycle runs the button reads "Cancel" and
-// aborts it; the card's close aborts it too, like the feed card's fetch.
+// aborts it; the card's close aborts it too, like the feed card's "Fetch now".
 function storeActions(): HTMLElement {
    const row = el("div", "srr-info-actions")
    const btn = el("button", "srr-dialog-btn srr-dialog-primary srr-info-fetchall")
@@ -1158,33 +1005,19 @@ function openStoreInfo(): void {
    openInfoDialog("All feeds", buildGroupInfo(feeds, true, nav.allUnread()))
 }
 
-// A tag row's card: the store rollup scoped to the tag's member feeds. The
-// members come from the same grouping the rendered rows do, so the card always
-// describes exactly the feeds listed under the header it was opened from.
+// A tag caption's card: the store rollup scoped to the tag's member feeds. The
+// members come from the same grouping the Manage face rendered (every feed,
+// empty ones included), so the card always describes exactly the feeds listed
+// under the caption it was opened from.
 function openTagInfo(tag: string): void {
-   const group = data.groupFeedsByTag(!nav.isUnreadOnly()).tagged.get(tag)
+   const group = data.groupFeedsByTag(true).tagged.get(tag)
    if (!group?.length) return
    openInfoDialog(tag, buildGroupInfo(group, false, nav.tagUnread(tag)))
 }
 
-// A watch rule's card (spec §5.2): its name, its coverage — from the moment its
-// spec was set (`since`: rules apply forward only and nothing backfills) to now
-// — and its match count, all straight from the resident state.
-function openWatchInfo(rule: string): void {
-   const w = data.watchRules()[rule]
-   if (w === undefined) return
-   const sec = infoSection("Watch")
-   addRow(sec.dl, "Rule", rule)
-   addRow(sec.dl, "Coverage", w.since > 0 ? `${formatDate(w.since)} – now` : "—")
-   addRow(sec.dl, "Matches", String(w.total))
-   const frag = document.createDocumentFragment()
-   frag.appendChild(sec.sec)
-   openInfoDialog(rule, frag)
-}
-
 // Opens through dropdown.ts's modal shell (dimmed backdrop, capture-phase Escape
 // + Tab focus trap, backdrop-click close, focus restored to the opener — the
-// filter row tapped in stats mode), whose shared slot also keeps a re-open from
+// Manage-face row tapped), whose shared slot also keeps a re-open from
 // stacking. Every close drops the stale closer.
 function openInfoDialog(title: string, body: Node): void {
    if (!infoDialog) return

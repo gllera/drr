@@ -32,13 +32,20 @@ From the repository root (`make`), or `npm run <script>` inside `frontend/`:
 ## Architecture
 
 Entry: `src/index.html` → `src/styles.css` + `src/js/app.ts`. Management is in the same document
-(design §4, D81), as `src/js/manage/`: the picker's Manage mode lives in `picker.ts` as its other
-row modes do (a feed row tap opens the feed editor, the header's "Add feed…" the empty one; the feed
-card's "Edit feed…" opens it too, and the store card carries the pulse, "Fetch all" and
-"Maintenance…"); the feed editor is `manage/feed-editor.ts`; the Recipes and Maintenance dialogs
-(`manage/recipes.ts`, `manage/maintenance.ts`) open from the settings menu (`menus.ts`), whose
-"Manage feeds…" row opens the picker in Manage mode; the menu is four rule-separated groups (this lane,
-this device, the server, help). They are
+(design §4, D81), as `src/js/manage/`: the picker (`picker.ts`) has two faces (D82) that share only
+the list container — the Filter face (`Feeds`, ★, Show read; the lanes and feeds with counts; row
+modes pick and ★) and the Manage face (`Manage feeds`, "Add feed…", a "Find a feed…" box, an "All
+feeds" row that opens the store card, every feed once under plain tag captions that open the tag
+card, each row with its host and health note). On the Manage face a feed row tap opens the feed
+card, the header's "Add feed…" the empty one, and the store card carries the pulse, "Fetch all" and
+"Maintenance…"; the store and tag cards stay on the reader's `.srr-info-dialog` overlay. The feed
+card is the feed editor, `manage/feed-editor.ts`, which in edit mode appends the Health ("Fetch now"
+streaming into its rows) and Content sections built by `manage/feed-health.ts` — also home to
+`feedGrade` and the info-grid primitives the store and tag cards import; the Recipes and Maintenance
+dialogs (`manage/recipes.ts`, `manage/maintenance.ts`) open from the settings menu (`menus.ts`),
+whose "Manage feeds…" row is the Manage face's only entry (`picker.openManage()`; closing the panel
+leaves it, and the toolbar's filter button always opens the Filter face); the menu is four
+rule-separated groups (this lane, this device, the server, help). They are
 native `<dialog>`s built per open by `manage/kit.ts`'s `openDialog` (shown with `showModal`, removed
 on close; Escape is claimed and every other key stops at the dialog, so the picker beneath and
 `app.ts`'s keymap never see them). They read `GET /api/overview` lazily through `manage/overview.ts`
@@ -64,7 +71,7 @@ Never edit it.
 | `timing.ts` | Every time bound the mutex depends on (`API_TIMEOUT_MS`, `DRAIN_WAIT_MS`, `LANDING_BUDGET_MS`, `BUSY_STUCK_MS`, `COMMIT_WAIT_MS`, `IDLE_FLUSH_MS`); `timing.test.ts` pins their inequalities (D35) |
 | `api-url.ts` | The one canonical spelling of a request URL (`canonicalUrl`, `articleUrl`), shared with the service worker |
 | `api.ts` | `apiGet`/`apiPost`: one timer per request over request and body, the caller's abort, and the error classes (`http`, `session`, `timeout`, `network`, `abort`, `json`); a redirected or non-JSON answer is an expired session. `apiRequest(method, path, body?, {contentType?})`: the management dialogs' any-method form — no `i` unless asked, a raw body under the given type or JSON, classified exactly as the two above (so `model.sessionExpired` keeps its one writer). `apiStream`: a POST answered by an SSE body, the timer over the headers only, the caller's signal over the stream; a redirect, a 401 or a non-`text/event-stream` 2xx is an expired session |
-| `sse.ts` | The SSE frame parser leaf (`readSSE(body, onEvent)`, `SSEEvent`; no imports): frames split on blank lines, `event:` and `data:` lines, `data` JSON-parsed or `null`. Its two readers are the reader's feed card (`picker.ts`, "Fetch now") and the management runner (`manage/fetch.ts`, "Fetch all"); each owns its request and what a failed one means |
+| `sse.ts` | The SSE frame parser leaf (`readSSE(body, onEvent)`, `SSEEvent`; no imports): frames split on blank lines, `event:` and `data:` lines, `data` JSON-parsed or `null`. Its two readers are the feed card's Health section (`manage/feed-health.ts`, "Fetch now") and the management runner (`manage/fetch.ts`, "Fetch all"); each owns its request and what a failed one means |
 | `core-types.ts` | The request and window types (`PageReq`, `Page`, `LaneSpec`, `WindowDeps`), so the window builds without the modules wired into it |
 | `state.ts` | The resident `/api/state`, its adoption rules (a higher `gen` or a new `instance` replaces it; a lower `gen` is a restored database), `countsRgen`, boot, and the request wrappers |
 | `outbox.ts` | `drr-outbox`: marks and saves made locally, flushed on idle, on `pagehide` and on reconnect; which failures keep an entry is `api.ts`'s `keepsQueued` |
@@ -85,7 +92,8 @@ projects `model.ts` atoms), `list.ts` and `empty-state.ts`, `reader.ts` and `art
 (★ Saved articles' assets kept offline), `player.ts` and `player/` (the audio and video player),
 `lightbox.ts`, `profile.ts` (the preferences backup, downloaded as drr-profile.json), and the layout modules
 `layout.ts`, `pane.ts`, `split.ts`, `scroller.ts`, `gestures.ts`; `frame.ts` (the framing refusal,
-first thing in `init()`). The management dialogs are `manage/`: `feed-editor.ts`, `recipes.ts`,
+first thing in `init()`). The management dialogs are `manage/`: `feed-editor.ts` (with `feed-health.ts`,
+the feed card's Health and Content sections, `feedGrade` and the info-grid primitives), `recipes.ts`,
 `maintenance.ts` over the foundation `kit.ts`, `overview.ts`, `api.ts`, `fetch.ts`, `health.ts`,
 `preview.ts` and `types.ts`. Leaves: `model.ts` and
 `signals.ts` (the reactive store), `keys.ts` (every storage key), `storage.ts`, `cache.ts`,
@@ -149,8 +157,9 @@ successful state. `sw-grammar.ts` holds the asset and hashed-shell patterns.
   data dir, its own `drr serve` (started before the first CLI write) and a fault-injecting proxy
   (`fail`, `hold`, `down`): Puppeteer's interception never sees what the service worker forwards,
   so faults and offline live in the proxy (D38, RDR-16). `manage.e2e.test.ts` drives the management
-  surfaces end to end: the editor renaming a feed and the picker following, Manage mode adding a feed
-  from its URL, the delete confirm, Recipes, Maintenance, and the reader refusing to be framed.
+  surfaces end to end: the editor renaming a feed and the picker following, the Manage face (entered
+  from the settings menu) adding a feed from its URL, the feed card carrying its Health and Content
+  sections, the delete confirm, Recipes, Maintenance, and the reader refusing to be framed.
 - **Boot smoke** (`e2e/boot-smoke.mjs`): the built bundle boots, with no unreplaced define.
 
 ## Conventions

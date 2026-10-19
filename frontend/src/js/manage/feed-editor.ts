@@ -1,16 +1,21 @@
-// manage/feed-editor.ts — the feed editor: admin's add / edit feed modal
-// (admin/feeds.ts's openFeedModal) over the kit, as a native <dialog> above
-// the picker (admin-integration design §4.1). Opened from the picker's Manage
-// mode (a feed row tap → editFeed, the header's "Add feed…" → addFeed) and
-// from the feed card's "Edit feed…". The tag chips and the recipe chips come
-// from the overview snapshot, read lazily by the two entry points; the save
-// is a full-replace PUT / POST through saveDialog, so every override rides
-// the body; Delete confirms first; Preview opens the sandboxed preview above
-// the editor. Nothing here writes a model atom: a saved mutation ends in
-// overview.mutated(), which asks the reader for a refresh — how the picker
-// learns of a renamed or added feed.
+// manage/feed-editor.ts — the feed editor, which is the one feed card (D82):
+// admin's add / edit feed modal (admin/feeds.ts's openFeedModal) over the
+// kit, as a native <dialog> above the picker (admin-integration design §4.1,
+// §4.6). Opened from the picker's Manage face (a feed row tap → editFeed,
+// the header's "Add feed…" → addFeed). The tag chips and the recipe chips
+// come from the overview snapshot, read lazily by the two entry points; the
+// save is a full-replace PUT / POST through saveDialog, so every override
+// rides the body; Delete confirms first; Preview opens the sandboxed preview
+// above the editor. In edit mode the Health section ("Fetch now" streaming
+// into it) and the Content section follow the Advanced fold, built by
+// feed-health.ts from the resident state's feed; the dialog's close aborts a
+// fetch in flight. Nothing here writes a model atom: a saved mutation ends
+// in overview.mutated(), which asks the reader for a refresh — how the
+// picker learns of a renamed or added feed.
 
+import * as data from "../data"
 import { errText, mapi, PROBE_TIMEOUT_MS } from "./api"
+import { buildFeedContent, buildFeedHealth } from "./feed-health"
 import { confirmDelete, dialogRow, h, notice, openDialog, saveDialog, splitScopes, stepsEditor } from "./kit"
 import { feedView, loadOverview, overview } from "./overview"
 import { openPreviewDialog } from "./preview"
@@ -290,12 +295,12 @@ export function openFeedEditor(f: FeedListView | null): HTMLDialogElement {
       "details",
       { class: "adv", ontoggle: drawAdvChips },
       h("summary", {}, "Advanced", advChips),
-      h("label", {}, "Ingest"),
+      h("label", { for: "f_ingest" }, "Ingest"),
       ingestIn,
       h("p", { class: "hint" }, "Only this feed. #feed or a shell command."),
       h("label", {}, "Pipe"),
       pipeBox,
-      h("label", {}, "Secret scopes"),
+      h("label", { for: "f_secrets" }, "Secret scopes"),
       secretsIn,
       h("p", { class: "hint" }, "Only this feed. drr.yaml scopes its external commands may see."),
       h(
@@ -304,14 +309,14 @@ export function openFeedEditor(f: FeedListView | null): HTMLDialogElement {
          h(
             "div",
             { class: "field" },
-            h("label", {}, "Expire after"),
+            h("label", { for: "f_expire" }, "Expire after"),
             h("div", { class: "inline-field" }, expire, h("span", { class: "unit" }, "days")),
             h("p", { class: "hint" }, "0 keeps articles forever."),
          ),
          h(
             "div",
             { class: "field" },
-            h("label", {}, "Dedup pool"),
+            h("label", { for: "f_dedup" }, "Dedup pool"),
             h("div", { class: "inline-field" }, dedupDays, h("span", { class: "unit" }, "days")),
             h("p", { class: "hint" }, "0 = store default; -1 disables it here."),
          ),
@@ -335,20 +340,31 @@ export function openFeedEditor(f: FeedListView | null): HTMLDialogElement {
    )
    if (advValues().length) adv.open = true
 
-   const urlField = [h("label", {}, "URL"), url, status]
-   const titleField = [h("label", {}, "Title"), title]
+   // The feed card's other half (D82): the Health and Content sections, read
+   // from the resident state's feed — the vitals the reader already holds.
+   // Only in edit mode, and only while the state lists the feed (a feed added
+   // since the last refresh has no row there yet: the editor still opens).
+   const ch: data.Feed | undefined = f ? data.db.feeds[f.id] : undefined
+   const health = ch ? buildFeedHealth(ch) : null
+   const readouts: Node[] = health && ch ? [health.sec, buildFeedContent(ch)] : []
+
+   const urlField = [h("label", { for: "f_url" }, "URL"), url, status]
+   const titleField = [h("label", { for: "f_title" }, "Title"), title]
    const dlg = openDialog(
       "feed-editor srr-mdlg-md",
       h("h3", {}, f ? `Edit feed #${f.id}` : "Add feed"),
       ...(isEdit ? [...titleField, ...urlField] : [...urlField, ...titleField]),
-      h("label", {}, "Tag"),
+      h("label", { for: "f_tag" }, "Tag"),
       tag,
       tagChips,
       h("label", {}, "Recipe"),
       recipeChips,
       adv,
+      ...readouts,
       err,
    )
+   // A "Fetch now" stream dies with the dialog, however it closes.
+   if (health) dlg.addEventListener("close", health.abort)
    // The footer: Delete on the left and Preview beside it in edit mode (the
    // preview runs the SAVED feed, as admin's row action did), Cancel + Save on
    // the right. dialogRow needs the dialog it closes, so the row is appended

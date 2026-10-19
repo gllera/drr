@@ -173,24 +173,45 @@ describe("design-state screenshots", () => {
                await waitReady(page)
                await page.click(".srr-filter")
                await shoot(page, `picker.${sfx}`)
+               await page.keyboard.press("Escape")
+               await page.waitForFunction(() => (document.querySelector(".srr-picker") as HTMLElement | null)?.hidden)
+               // The Manage face (D82) — the picker's other face, entered the one
+               // way the UI offers: the settings menu's "Manage feeds…" row. The
+               // header's ⓘ, plain tag captions, one row per feed with its
+               // host and health note.
+               await page.click(".srr-feed")
+               await page.waitForSelector(".srr-ctxmenu")
+               await page.evaluate(() =>
+                  [...document.querySelectorAll<HTMLElement>(".srr-ctxmenu-item")]
+                     .find((b) => b.textContent === "Manage feeds…")
+                     ?.click(),
+               )
+               await page.waitForSelector(".srr-picker.srr-picker-managemode a.srr-manage-row")
+               await shoot(page, `picker-manage.${sfx}`)
 
                if (!vp.full) {
+                  await page.keyboard.press("Escape")
                   await page.close()
                   continue
                }
 
-               // Feed info dialog — press the header Info (stats) toggle, then tap a
-               // (visible, untagged) feed row: in stats mode the tap opens the row's
-               // detail card instead of filtering. Let the async unread count fill,
-               // capture, then close the dialog and the picker underneath (the
-               // second Escape also drops the picker's stats mode with it).
-               await page.click(".srr-picker-info")
-               await page.click(".srr-feed-row:not(.srr-tag-item)")
-               await page.waitForSelector(".srr-info-dialog.srr-open")
+               // The feed card (D82) — on the Manage face, tap the first feed row:
+               // the editor opens as a native modal <dialog> with its Health and
+               // Content sections after the fields. Let the grid settle, capture
+               // (the whole document when the card runs past the viewport), then
+               // Escape twice: the card, then the picker underneath.
+               await page.click("a.srr-manage-row")
+               await page.waitForSelector("dialog.srr-mdlg.feed-editor[open]")
                await sleep(250)
-               await shoot(page, `picker-info-feed.${sfx}`)
-               await page.evaluate(() => (document.querySelector(".srr-info-close") as HTMLElement | null)?.click())
+               const tall = await page.evaluate(() => {
+                  const dlg = document.querySelector("dialog.srr-mdlg.feed-editor[open]")
+                  return !!dlg && dlg.getBoundingClientRect().height > window.innerHeight
+               })
+               await shoot(page, `feed-card.${sfx}`, tall)
                await page.keyboard.press("Escape")
+               await page.waitForFunction(() => !document.querySelector("dialog.srr-mdlg.feed-editor"))
+               await page.keyboard.press("Escape")
+               await page.waitForFunction(() => (document.querySelector(".srr-picker") as HTMLElement | null)?.hidden)
 
                // Settings menu — the now-viewing readout's anchored card (search ·
                // the dialogs) with the status footer under the action rows.
@@ -241,9 +262,9 @@ describe("design-state screenshots", () => {
             for (const s of surfaceShots(targets)) {
                if (vp.full || DESKTOP_SURFACES.has(s.name)) expected.push(`${s.name}.${sfx}`)
             }
-            expected.push(`picker.${sfx}`)
+            expected.push(`picker.${sfx}`, `picker-manage.${sfx}`)
             if (!vp.full) continue
-            expected.push(`picker-info-feed.${sfx}`, `settings-menu.${sfx}`)
+            expected.push(`feed-card.${sfx}`, `settings-menu.${sfx}`)
             for (const t of TRANSIENTS) expected.push(`transient-${t.id}.${sfx}`)
          }
       }

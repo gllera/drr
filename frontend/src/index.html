@@ -148,59 +148,56 @@
               toolbar's top edge, so the rail below reads as continuous and the
               two never contend for a layer. -->
          <div class="srr-pane-grip"></div>
-         <!-- Filter picker overlay (ephemeral; not hash-routed). Opened by the
-              toolbar's filter button (.srr-filter, both surfaces); a fixed
+         <!-- The feed picker overlay (ephemeral; not hash-routed): a fixed
               full-viewport panel with its own scroll, so the list keeps its scroll
-              position untouched underneath. picker.ts renders the [ALL] / ★ Saved
-              scope-chip pair and the feed / tag rows (tag groups, feeds — chips,
-              health tints, inline ×N unread counts) into .srr-picker-filter;
-              picking one closes the overlay and
-              re-filters the list — unless the header Info (stats) toggle is
-              pressed, in which case a tap opens the row's detail card instead.
-              The settings that used to share this surface live on the
-              now-viewing readout's anchored menu (app.ts openSettingsMenu). -->
+              position untouched underneath. Two faces (D82) share this skeleton:
+              the FILTER face, opened by the toolbar's filter button (.srr-filter,
+              both surfaces) — picker.ts renders the [ALL] / ★ Saved scope-chip
+              pair and the feed / tag rows (tag groups, feeds — chips, health
+              tints, inline ×N unread counts) into .srr-picker-filter, and
+              picking one closes the overlay and re-filters the list — and the
+              MANAGE face, opened only by the settings menu's "Manage feeds…"
+              (picker.openManage): ⓘ (the store card) and "Add feed…" in the
+              header, then every feed once under plain tag captions, a feed row
+              opening the feed card (the editor). picker.ts swaps the title, the header controls and
+              the search placeholder with the face. The settings that used to
+              share this surface live on the now-viewing readout's anchored menu
+              (menus.ts openSettingsMenu). -->
          <section class="srr-picker" aria-label="Feeds" hidden>
             <header class="srr-picker-head">
                <button class="srr-picker-close" aria-label="Close" title="Close">
                   <svg class="srr-dismiss-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9.5l6 6 6-6" /></svg>
                </button>
                <h2 class="srr-picker-title">Feeds</h2>
-               <!-- The favorites-mode toggle (RDR9): while pressed, tapping a FEED row
-                    marks/unmarks it instead of filtering, and the marked feeds ride a
-                    "★ Favorites" lane above the tag groups. A third row mode rather
-                    than a per-row star: it costs one control instead of one per row,
-                    and it is the same idiom that replaced the per-row ⓘ buttons. -->
+               <!-- The favorites-mode toggle (RDR9, Filter face): while pressed,
+                    tapping a FEED row marks/unmarks it instead of filtering, and the
+                    marked feeds ride a "★ Favorites" lane above the tag groups. A
+                    row mode rather than a per-row star: it costs one control
+                    instead of one per row. picker.ts hides it on the Manage face. -->
                <button class="srr-picker-fav" aria-pressed="false" aria-label="Mark favorites" title="Mark favorites">
                   <span class="srr-picker-fav-icon" aria-hidden="true">&#9733;</span>
                </button>
-               <!-- The stats-mode toggle: while pressed, tapping a filter row opens
-                    its detail card (the info dialog) instead of filtering.
-                    picker.ts owns the state and resets it on every open. -->
-               <button class="srr-picker-info" aria-pressed="false" aria-label="Show feed details" title="Show feed details">
-                  <svg class="srr-picker-info-icon" viewBox="0 0 24 24" aria-hidden="true">
+               <!-- The Manage face's two controls (admin-integration design §4.6,
+                    D82): ⓘ opens the store card ("All feeds" — the pulse, Fetch all,
+                    Maintenance…), "Add feed…" the empty feed editor. picker.ts shows
+                    both with that face alone (the hidden property). -->
+               <button class="srr-picker-store" hidden aria-label="All feeds" title="All feeds">
+                  <svg class="srr-picker-store-icon" viewBox="0 0 24 24" aria-hidden="true">
                      <circle cx="12" cy="12" r="8.6" />
                      <path d="M12 11v5" />
                      <path d="M12 7.6h.01" />
                   </svg>
                </button>
-               <!-- The manage-mode toggle (admin-integration design §4.1): while
-                    pressed, tapping a FEED row opens its editor (a native <dialog>
-                    above the overlay) and "Add feed…" shows beside it; every other
-                    row is inert. The fourth row mode, same idiom as Info and ★. -->
-               <button class="srr-picker-manage" aria-pressed="false" aria-label="Manage feeds" title="Manage feeds">
-                  <svg class="srr-picker-manage-icon" viewBox="0 0 24 24" aria-hidden="true">
-                     <path d="M12 20h9" />
-                     <path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4 12.5-12.5z" />
-                  </svg>
-               </button>
                <button class="srr-picker-add" hidden>Add feed…</button>
                <!-- The unread-only view toggle (was in the settings menu). aria-pressed
-                    tracks the mode — pressed = read articles shown; picker.ts syncs it. -->
+                    tracks the mode — pressed = read articles shown; picker.ts syncs it,
+                    and hides it on the Manage face, which lists every feed. -->
                <button class="srr-picker-showread" aria-pressed="false" title="Show read articles">Show read</button>
                <!-- Type-to-filter (RDR9). Wraps onto its own header line, so it sticks
                     with the header inside the overlay's scroll. picker.ts narrows the
                     ALREADY-RENDERED rows by folded substring (a visibility pass, never
-                    a rebuild — the async unread badges filling in behind it survive). -->
+                    a rebuild — the unread badges on them survive); on the Manage face
+                    it reads "Find a feed…". -->
                <div class="srr-picker-search">
                   <span class="srr-search-icon" aria-hidden="true"></span>
                   <input type="search" class="srr-picker-search-input" aria-label="Filter feeds and tags" placeholder="Filter feeds…" autocomplete="off" enterkeyhint="done" />

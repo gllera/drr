@@ -95,16 +95,24 @@ subject already is. Part A of the admin integration (D80) had kept the two docum
 console in, and because its phases shipped as one change set nothing ever linked to `admin.html`,
 there is no redirect and the reader's hash grammar (§5.3) did not grow.
 
-- **Feeds** are the picker's Manage mode, a fourth row mode beside pick, Info and ★ Favorites: the header's
-  "Manage feeds" toggle enters it and shows "Add feed…"; a feed row tap opens the **feed editor**, a
-  dialog with admin's fields (title, URL + probe, tag, recipe, no-title, expiry, dedup days/title, the
-  Advanced fold: ingest, pipe steps, secret scopes), Save, Delete (confirmed; the question states how
-  many of the feed's articles are in ★ Saved) and Preview; `[ALL]`, ★ Saved and the tag headers are
-  inert in this mode. The feed card's "Edit feed…" opens the same editor (§5.3). Of admin's health
-  board only the store pulse survives, on the store card (§5.3); the grade-filter toggles are gone,
-  the picker's grade tints and type-to-filter covering them.
+- **Feeds** are the picker's **Manage face** (D82). The picker has two faces that share only the list
+  container and the close chevron. The **Filter face** is the reader's: `Feeds`, ★ and Show read in
+  the header, the "Filter feeds…" box, the lanes and the feeds with their unread counts, row modes pick
+  and ★ (the Info row mode, its ⓘ toggle, the feed info card and the watch-rule card are gone). The
+  **Manage face** is the operator's: `Manage feeds`, **ⓘ** (the store card) and "Add feed…" in the
+  header, a "Find a feed…" box, then every feed exactly once under plain tag
+  captions (a caption tap opens that tag's rollup card; "Untagged" is a caption with no card), each
+  row with its source dot, title, host and health note (error / stale). No counts, no scope chips, no
+  Favorites lane, no WATCH, and independent of "Show read" (never-fetched and fully read feeds are
+  listed). Its only entry is the settings menu's **Manage feeds…**; closing the panel leaves it, and
+  the toolbar's filter button always opens the Filter face. A feed row tap opens the **feed card**,
+  the one feed dialog: admin's fields (title, URL + probe, tag, recipe, no-title, expiry, dedup
+  days/title, the Advanced fold: ingest, pipe steps, secret scopes), then the Health and Content
+  sections (§5.3), Save, Delete (confirmed; the question states how many of the feed's articles are
+  in ★ Saved) and Preview. Of admin's health board only the store pulse survives, on the store card
+  (§5.3); the grade-filter toggles are gone, the picker's grade tints and type-to-filter covering them.
 - **Recipes…** and **Maintenance…** are two items of the settings menu, each a dialog; **Manage feeds…**
-  beside them opens the picker with Manage mode already pressed (the pencil toggle's pointer home). The
+  beside them opens the picker on its Manage face (`picker.openManage()`, the face's only door). The
   menu reads in four groups by scope — this lane, this device, the server, help — separated by rules.
   Recipes holds
   the table, the recipe editor and the preview panel (the sandboxed `srcdoc` iframe admin used, inert
@@ -787,7 +795,7 @@ As in srr, except:
   which the delete confirmation states, §3.5), and `total_art` becomes the live count `total`; the
   `/api/preview` and `/api/resolve` probes stay POST-only;
 - called from the reader's management surfaces (D80, D81): with `admin.html` retired these routes
-  have no page of their own; the picker's Manage mode and feed editor, the Recipes and Maintenance
+  have no page of their own; the picker's Manage face and the feed card, the Recipes and Maintenance
   dialogs and the store card (§2.2, §5.3) call them through the reader's own `api.ts`, which sends
   the request (no `i`: the management routes are instance-free) and classifies the answer the way its
   other calls are classified (a redirect, a 401 or a 2xx whose body is not what the route promised —
@@ -877,8 +885,9 @@ As in srr, except:
   Next pill = the resident unread cards after the cursor in its range, plus that range's top-edge
   `newer_unread`. In ★ Saved and search, the remaining resident set; no request.
 - **Badges** come from `state.feeds[].unread` and `state.watch[].unread` with §4.4's ordering rule. A
-  watch lane's badge is its unread hits (a change from srr's total hit count); its info card shows
-  Matches = `total` and Coverage = `since` → now. The empty/caught-up states use Σ `feeds[].total` and
+  watch lane's badge is its unread hits (a change from srr's total hit count); the watch-rule card
+  that showed Matches = `total` and Coverage = `since` → now went with the picker's Info mode (D82),
+  so a rule has no card. The empty/caught-up states use Σ `feeds[].total` and
   the lane's counts; list growth detection compares `last_id`.
 - **Removed with the frontier model**: "Mark unread from here", the landing-jump "Marked N read —
   Undo" offer, srr's unread-only "not started" placeholder and `startFeed` (D79's not-started
@@ -905,24 +914,30 @@ As in srr, except:
   `[...word].length`, over the same `fold()` — it shows "Type at least 3 letters" and sends nothing. The truncation note becomes "Showing the 500 best matches — refine to narrow"; the
   short-word note is deleted. `matchSpans` highlights over the same `fold()`: non-last words and a
   short last word as whole words, a last word of 3+ letters as a prefix.
-- The picker's Info mode feed card (`buildFeedInfo`) ends in an actions row (D80). **Fetch now** sends
-  `POST /api/fetch?id=<id>` (§4.5), reads "Fetching…" while the stream runs, and rewrites the card's
-  own Health rows from the feed's frame: the healthy chip, "Last fetched" now and, with new articles,
+- The **feed card** is the feed editor (§2.2), a native `<dialog>` opened from a Manage-face row
+  (D82). In edit mode it appends, after the Advanced fold, a **Health** section — Status, Last
+  fetched, Last new article, Latest published, Failed attempts (when any), the error box — and a
+  **Content** section — Articles, Unread, Stored content and its assets — both built by
+  `frontend/src/js/manage/feed-health.ts` from the resident `state.feeds` row; add mode has neither.
+  Health ends in an actions row (D80). **Fetch now** sends
+  `POST /api/fetch?id=<id>` (§4.5), reads "Fetching…" while the stream runs, and rewrites the section's
+  own rows from the feed's frame: the healthy chip, "Last fetched" now and, with new articles,
   "N new articles"; on a failure the error text and a bumped "Failed attempts". Only the card's DOM
   moves: `state.feeds` is never written from the stream, the refresh the stream's end asks for
   (`refresh.requestRefresh()`) is the truth, and the open card keeps its streamed rows until it is
   closed and reopened. A transport failure takes the reader's usual error path (an expired session
   raises the session prompt) and leaves the card usable; closing the card aborts the request.
-  **Edit feed…** closes the card and opens the feed editor (§2.2) in place; a renamed feed re-titles
-  its picker row after the refresh the save asked for, with no reload (D81). The store card (`[ALL]`
-  in Info mode) opens with a **Store** section — "Last fetch" with a pulse chip (ok under 6 h, warn
+  A renamed feed re-titles
+  its picker row after the refresh the save asked for, with no reload (D81). The store card (the
+  Manage face's header ⓘ, on the reader's overlay, where nothing stacks above it) opens with a
+  **Store** section — "Last fetch" with a pulse chip (ok under 6 h, warn
   past 6 h, crit past 24 h or never fetched while feeds exist) and, when the pulse is not ok, the line
   "last fetch <when> — fetch loop may be down" — and ends in its own actions row: **Fetch all** (the
   one fetch runner's button, reading "Cancel" while the cycle runs, with the readout "Fetching… N
   feeds, K new" per frame and "Fetched N feeds, K new" at the end, ", F failed" when any; closing the
   card aborts it; a second cycle is refused in place, never queued) and **Maintenance…** (the dialog,
-  which carries the same button with the per-feed log). The tag, watch and ★ Saved cards have no
-  actions row.
+  which carries the same button with the per-feed log). The tag card (a Manage-face caption, on the
+  same overlay) has no actions row.
 
 ### 5.4 Light offline
 
@@ -1149,7 +1164,8 @@ operator's go-ahead.
   mid-scroll), mark-all-read + undo, search (the 3-letter rule, a whole-word highlight for a short
   word and a prefix highlight for a 3+ last word), ★ Saved, offline (a cached
   article; outbox replay after reconnect; a 409 keeps the op queued), a re-import changing `instance`,
-  the management dialogs (feed editor, Manage mode, Recipes, Maintenance), the framing refusal, the
+  the management surfaces (the picker's Manage face, the feed card with its Health and Content
+  sections, Recipes, Maintenance), the framing refusal, the
   reader attack corpus.
 - **Importer**: fixtures are generated from a worktree at tag `drr-fork-point`: (a) `TestChaosStore`
   seeds 12345, 7, 99 and 2026, plus one store ending on a live delta chain, each checked against its

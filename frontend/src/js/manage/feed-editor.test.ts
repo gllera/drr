@@ -1,15 +1,24 @@
 // manage/feed-editor.ts: the feed editor dialog (admin's openFeedModal over
-// the kit). The delete question states what goes with the feed (D26); the
-// /api/resolve probe carries the feed's secret grant and re-probes when the
-// grant is edited (admin/preview.test.ts's cases, over mapi); a 409 on Save
-// stays in the dialog (Review Focus 2); editFeed(0) edits feed 0 like any
-// other (D5, D42).
+// the kit), the one feed card since D82. The delete question states what
+// goes with the feed (D26); the /api/resolve probe carries the feed's secret
+// grant and re-probes when the grant is edited (admin/preview.test.ts's
+// cases, over mapi); a 409 on Save stays in the dialog (Review Focus 2);
+// editFeed(0) edits feed 0 like any other (D5, D42). In edit mode the Health
+// and Content sections follow the Advanced fold, read from the resident
+// state's feed, and the dialog's close aborts a "Fetch now" in flight.
 
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
+import type { Feed } from "../data"
 import { shimDialog } from "../testkit/dialog"
 import type { FeedListView, OverviewView } from "./types"
 
 vi.mock("../refresh", () => ({ requestRefresh: vi.fn() }))
+// The resident state the Health and Content sections read (feed-health.ts),
+// and the read-state accessor behind the Content section's Unread row.
+const data = vi.hoisted(() => ({ db: { feeds: {} as Record<number, Feed> } }))
+vi.mock("../data", () => data)
+const nav = vi.hoisted(() => ({ feedUnread: vi.fn<(feed: number) => number>(() => 0) }))
+vi.mock("../nav", () => nav)
 
 import { notice, setNotice } from "./kit"
 import { addFeed, deleteConfirmQuestion, editFeed, openFeedEditor } from "./feed-editor"
@@ -37,6 +46,26 @@ const FEED: FeedListView = feed({
    ingest: "srr-telegram",
    pipe: ["#default"],
    secrets: ["tg", "alerts"],
+})
+
+// The same feed as /api/state lists it (the resident state's row): healthy,
+// nothing fetched, nothing stored.
+const stateFeed = (over: Partial<Feed> & { id: number }): Feed => ({
+   title: "News",
+   url: "https://news.example/feed",
+   tag: "",
+   nt: false,
+   exp: 0,
+   wm: 0,
+   ferr: "",
+   last_ok: 0,
+   fail_streak: 0,
+   last_new: 0,
+   cb: 0,
+   ab: 0,
+   total: 0,
+   unread: 0,
+   ...over,
 })
 
 const snapshot = (feeds: FeedListView[]): OverviewView => ({
@@ -111,8 +140,11 @@ const buttonByText = (text: string): HTMLButtonElement =>
 beforeAll(shimDialog)
 
 beforeEach(() => {
+   vi.clearAllMocks()
    document.body.replaceChildren()
    setNotice(() => {})
+   data.db.feeds = {}
+   nav.feedUnread.mockReset().mockReturnValue(0)
 })
 
 afterEach(() => {
@@ -284,5 +316,146 @@ describe("editFeed", () => {
       expect(input("f_tag").value).toBe("news")
       // The chips are redrawn on every change, so the pressed one is re-queried.
       expect($(".tag-chips .chip.choice")?.getAttribute("aria-pressed")).toBe("true")
+   })
+})
+
+// The feed card's other half (D82, spec §4.6): in edit mode the Health and
+// Content sections follow the Advanced fold and precede the error box, built
+// from the resident state's feed; add mode and a feed the state does not list
+// have neither; the dialog's close aborts a "Fetch now" in flight (Review
+// Focus 2).
+describe("the Health and Content sections", () => {
+   const sections = (): HTMLElement[] => [...editor()!.querySelectorAll<HTMLElement>(":scope > section.srr-info-sec")]
+   const titles = (): string[] => sections().map((s) => s.querySelector(".srr-info-sec-title")!.textContent!)
+   const rowsOf = (sec: HTMLElement) =>
+      new Map(
+         [...sec.querySelectorAll(".srr-info-grid dt")].map((dt) => [
+            dt.textContent,
+            dt.nextElementSibling!.textContent,
+         ]),
+      )
+   const enc = new TextEncoder()
+   const frame = (event: string, payload: unknown) => `event: ${event}\ndata: ${JSON.stringify(payload)}\n\n`
+   // An SSE answer that stays open until the request's signal aborts it, the
+   // way a real fetch's body does.
+   const heldSSE = (frames: string[], signal?: AbortSignal | null): Response =>
+      new Response(
+         new ReadableStream<Uint8Array>({
+            start(c) {
+               for (const f of frames) c.enqueue(enc.encode(f))
+               signal?.addEventListener("abort", () =>
+                  c.error(signal.reason ?? new DOMException("aborted", "AbortError")),
+               )
+            },
+         }),
+         { status: 200, headers: { "Content-Type": "text/event-stream" } },
+      )
+   const tick = () => new Promise((r) => setTimeout(r, 0))
+   const settle = async () => {
+      for (let i = 0; i < 10; i++) await tick()
+   }
+
+   it("edit mode appends Health then Content after Advanced and before the error box (feed 0 included, D5)", async () => {
+      const zero = feed({ id: 0, title: "Zero", url: "https://zero.example/rss", fail_streak: 2, total: 12 })
+      data.db.feeds = { 0: stateFeed({ id: 0, title: "Zero", ferr: "boom", fail_streak: 2, total: 12, cb: 2048 }) }
+      nav.feedUnread.mockImplementation((id) => (id === 0 ? 3 : 99))
+      stubFetch(snapshot([zero]))
+      await editFeed(0)
+      expect($("dialog h3")?.textContent).toBe("Edit feed #0")
+      expect(titles()).toEqual(["Health", "Content"])
+      const [health, content] = sections()
+      // Placement: Advanced, Health, Content, the error box, the footer row.
+      expect(health.previousElementSibling).toBe($("dialog details.adv"))
+      expect(content.previousElementSibling).toBe(health)
+      expect(content.nextElementSibling).toBe($("dialog .formerr"))
+      expect(editor()!.lastElementChild!.classList.contains("row")).toBe(true)
+      // Health reads the state's vitals and carries Fetch now.
+      const hr = rowsOf(health)
+      expect(hr.get("Status")).toBe("Error")
+      expect(hr.get("Failed attempts")).toBe("2")
+      expect(health.querySelector(".srr-info-error")?.textContent).toBe("boom")
+      expect(health.querySelector<HTMLButtonElement>(".srr-info-actions .srr-info-fetch")?.textContent).toBe(
+         "Fetch now",
+      )
+      // Content: the live counts; Retention is the editor's own field.
+      const cr = rowsOf(content)
+      expect(cr.get("Articles")).toBe("12")
+      expect(cr.get("Unread")).toBe("3")
+      expect(cr.has("Stored content")).toBe(true)
+      expect(cr.has("Retention")).toBe(false)
+      expect(content.querySelectorAll(".srr-info-actions")).toHaveLength(0)
+      // The editor's own fields are untouched by the sections.
+      expect(input("f_url").value).toBe("https://zero.example/rss")
+      expect(buttonByText("Save")).toBeDefined()
+      expect(buttonByText("Delete")).toBeDefined()
+   })
+
+   it("add mode has neither section", async () => {
+      data.db.feeds = { 7: stateFeed({ id: 7 }) }
+      stubFetch(snapshot([]))
+      await addFeed()
+      expect($("dialog h3")?.textContent).toBe("Add feed")
+      expect(sections()).toHaveLength(0)
+      expect(document.querySelectorAll("dialog .srr-info-fetch")).toHaveLength(0)
+   })
+
+   it("a feed the resident state does not list opens with neither section", async () => {
+      data.db.feeds = { 1: stateFeed({ id: 1 }) } // another feed; 7 is not there yet
+      stubFetch(snapshot([FEED]))
+      await loadOverview()
+      openFeedEditor(FEED)
+      expect(editor()?.open).toBe(true)
+      expect($("dialog h3")?.textContent).toBe("Edit feed #7")
+      expect(sections()).toHaveLength(0)
+      expect(input("f_title").value).toBe("Telegram wire")
+   })
+
+   it("closing the dialog aborts a Fetch now in flight and nothing is painted after", async () => {
+      data.db.feeds = { 7: stateFeed({ id: 7, title: "Telegram wire" }) }
+      let signal: AbortSignal | null | undefined
+      stubFetch(snapshot([FEED]), {
+         "/api/fetch": (_p, init) => {
+            signal = init?.signal
+            return heldSSE([frame("feed", { id: 7, title: "Telegram wire", new: 1 })], signal)
+         },
+      })
+      await loadOverview()
+      openFeedEditor(FEED)
+      const btn = $<HTMLButtonElement>("dialog .srr-info-fetch")!
+      btn.click()
+      await settle()
+      expect(signal).toBeDefined()
+      expect(signal!.aborted).toBe(false)
+      expect($("dialog .srr-info-new")?.textContent).toBe("1 new article")
+      expect(btn.disabled).toBe(true)
+      const dlg = editor()!
+      const before = dlg.innerHTML
+      dlg.close()
+      expect(signal!.aborted).toBe(true)
+      expect(editor()).toBeNull() // the kit removed it
+      await settle()
+      expect(dlg.innerHTML).toBe(before) // the detached dialog was not written to
+      expect(btn.disabled).toBe(true)
+      const refresh = await import("../refresh")
+      expect(refresh.requestRefresh).not.toHaveBeenCalled() // the stream never reached its end
+   })
+
+   it("Escape closes the editor and aborts the fetch the same way", async () => {
+      data.db.feeds = { 7: stateFeed({ id: 7 }) }
+      let signal: AbortSignal | null | undefined
+      stubFetch(snapshot([FEED]), {
+         "/api/fetch": (_p, init) => {
+            signal = init?.signal
+            return heldSSE([], signal)
+         },
+      })
+      await loadOverview()
+      openFeedEditor(FEED)
+      $<HTMLButtonElement>("dialog .srr-info-fetch")!.click()
+      await settle()
+      expect(signal!.aborted).toBe(false)
+      editor()!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }))
+      expect(editor()).toBeNull()
+      expect(signal!.aborted).toBe(true)
    })
 })

@@ -1,11 +1,12 @@
 // The management surfaces, driven through the real reader (admin-integration
-// design §4, plan Part B Task 8): the picker's Manage mode and the feed
-// editor, the feed card's "Edit feed…", the Recipes and Maintenance dialogs
-// off the settings menu, and the reader's refusal to be framed. There is no
-// admin page any more: every management action is a native <dialog> over the
-// reader, writing through the reader's own transport, and every mutation ends
-// in a refresh — which is how the open picker learns of a renamed, added or
-// deleted feed, with no reload (Review Focus 5).
+// design §4, plan Part B Task 8; D82): the picker's Manage face, entered from
+// the settings menu, and the one feed card — the editor with its Health and
+// Content sections — the Recipes and Maintenance dialogs off the same menu,
+// and the reader's refusal to be framed. There is no admin page any more:
+// every management action is a native <dialog> over the reader, writing
+// through the reader's own transport, and every mutation ends in a refresh —
+// which is how the open picker learns of a renamed, added or deleted feed,
+// with no reload (Review Focus 5).
 //
 // One data dir for the file (D38), so the cases build on each other in order:
 // feed 0 ("Alpha") is renamed, feed 1 ("Beta") is added then deleted, a
@@ -117,6 +118,18 @@ const openFromSettings = async (p: Page, label: string) => {
    await p.waitForSelector(".srr-ctxmenu")
    expect(await clickMenuItem(p, label)).toBe(true)
 }
+// The picker's Manage face has one way in (D82): the menu's "Manage feeds…".
+// Resolves once the face is up with its rows.
+const openManage = async (p: Page) => {
+   await openFromSettings(p, "Manage feeds…")
+   await waitPicker(p)
+   await p.waitForSelector(".srr-picker.srr-picker-managemode a.srr-manage-row")
+}
+// The feed card's section titles in document order ("Health", "Content").
+const cardSections = (p: Page) =>
+   p.$$eval("dialog.srr-mdlg.feed-editor[open] section.srr-info-sec h3.srr-info-sec-title", (els) =>
+      els.map((e) => e.textContent),
+   )
 
 describe("browser: the management dialogs", () => {
    let d: DrrServe
@@ -148,30 +161,43 @@ describe("browser: the management dialogs", () => {
    })
 
    const open = () => openPage(browser, d.baseUrl, { wait: waitList })
-   // With "Show read" on (unread-only off) the picker also lists feeds with no
-   // articles yet (picker.ts renderFilterList): a feed just added, and not yet
-   // fetched, has a row to find and to tap. Unread-only mode, the default,
-   // lists only feeds that have articles.
-   const openShowingRead = () => openPage(browser, d.baseUrl, { wait: waitList, storage: { "srr-unread-only": "0" } })
 
-   // Review Focus 5: the save asks for a refresh, and the picker underneath
-   // re-titles its row from the new state — no reload, no admin page.
-   it("Edit feed… renames the feed and the picker follows", async () => {
+   // D82: the feed card is the editor, with the Health and Content sections
+   // appended after the fields and "Fetch now" inside it. Review Focus 5: the
+   // save asks for a refresh, and the picker underneath re-titles its row from
+   // the new state — no reload, no admin page.
+   it("the feed card carries Health and Content, and its save renames the feed with the picker following", async () => {
       const [page, close] = await open()
       try {
-         await page.click(".srr-filter")
-         await waitPicker(page)
-         await page.click(".srr-picker-info")
-         await page.click('.srr-picker [data-value="0"]')
-         await page.waitForSelector(".srr-info-dialog.srr-open")
-         expect(await page.$eval(".srr-info-actions .srr-info-edit", (e) => e.textContent)).toBe("Edit feed…")
-
-         await page.click(".srr-info-actions .srr-info-edit")
+         await openManage(page)
+         await page.click('.srr-picker-filter a.srr-manage-row[data-value="0"]')
          await waitDialog(page, "feed-editor", "Edit feed #0")
-         // The card closed under the editor (it would otherwise hold the focus trap).
-         expect(await page.$(".srr-info-dialog.srr-open")).toBeNull()
          expect(await $value(page, "#f_url")).toBe(`${feeds.url}/a.xml`)
          expect(await $value(page, "#f_title")).toBe("Alpha")
+         expect(await cardSections(page)).toEqual(["Health", "Content"])
+         expect(
+            await page.$eval(
+               "dialog.srr-mdlg.feed-editor[open] .srr-info-actions .srr-info-fetch",
+               (e) => e.textContent,
+            ),
+         ).toBe("Fetch now")
+         // The fields come first, then the sections, then the footer row.
+         expect(
+            await page.$eval("dialog.srr-mdlg.feed-editor[open]", (dlg) => {
+               const order = [...dlg.children].map((c) =>
+                  c.matches("details.adv")
+                     ? "adv"
+                     : c.matches("section.srr-info-sec")
+                       ? "sec"
+                       : c.matches("div.row")
+                         ? "row"
+                         : "",
+               )
+               return order.filter(Boolean).join(" ")
+            }),
+         ).toBe("adv sec sec row")
+         // The old card's "Edit feed…" button is gone with the card (D82).
+         expect(await page.$("dialog.srr-mdlg.feed-editor .srr-info-edit")).toBeNull()
 
          await page.$eval("#f_title", (e) => ((e as HTMLInputElement).value = ""))
          await page.type("#f_title", "Alpha Prime")
@@ -188,20 +214,33 @@ describe("browser: the management dialogs", () => {
       }
    })
 
-   // Manage mode: the header's "Add feed…" opens the empty, URL-first editor;
-   // Enter in the URL field probes it (POST /api/resolve) and the wire's own
-   // title fills in. Then a row tap in manage mode opens that feed's editor,
-   // and Escape closes the editor alone — the picker stays (Review Focus 1).
-   it("Manage mode adds a feed from its URL", async () => {
-      const [page, close] = await openShowingRead()
+   // The two faces (D82): the toolbar's filter button opens the Filter face
+   // ("Feeds", no "Add feed…"), the settings menu the Manage face ("Manage
+   // feeds", "Add feed…" shown). On the Manage face the header's "Add feed…"
+   // opens the empty, URL-first editor; Enter in the URL field probes it (POST
+   // /api/resolve) and the wire's own title fills in. The Manage face lists
+   // every feed, "Show read" or not, so the never-fetched new row is there to
+   // tap: its tap opens that feed's card, and Escape closes the card alone —
+   // the picker stays (Review Focus 1).
+   it("the Manage face adds a feed from its URL", async () => {
+      const [page, close] = await open()
       try {
          await page.click(".srr-filter")
          await waitPicker(page)
+         expect(await page.$eval(".srr-picker-title", (e) => e.textContent)).toBe("Feeds")
+         expect(await page.$eval(".srr-picker", (e) => e.classList.contains("srr-picker-managemode"))).toBe(false)
          expect(await page.$eval(".srr-picker-add", (e) => (e as HTMLElement).hidden)).toBe(true)
-         await page.click(".srr-picker-manage")
-         expect(await page.$eval(".srr-picker-manage", (e) => e.getAttribute("aria-pressed"))).toBe("true")
+         expect(await page.$(".srr-picker-manage")).toBeNull()
+         await page.keyboard.press("Escape")
+         await page.waitForFunction(() => (document.querySelector(".srr-picker") as HTMLElement | null)?.hidden)
+
+         await openManage(page)
+         expect(await page.$eval(".srr-picker-title", (e) => e.textContent)).toBe("Manage feeds")
          expect(await page.$eval(".srr-picker", (e) => e.classList.contains("srr-picker-managemode"))).toBe(true)
+         expect(await page.$eval(".srr-picker-add", (e) => (e as HTMLElement).hidden)).toBe(false)
          expect(await page.$eval(".srr-picker-add", (e) => e.textContent)).toBe("Add feed…")
+         expect(await page.$eval(".srr-picker-fav", (e) => (e as HTMLElement).hidden)).toBe(true)
+         expect(await page.$eval(".srr-picker-showread", (e) => (e as HTMLElement).hidden)).toBe(true)
 
          await page.click(".srr-picker-add")
          await waitDialog(page, "feed-editor", "Add feed")
@@ -220,10 +259,12 @@ describe("browser: the management dialogs", () => {
          expect(since(d, at, /^POST \/api\/feeds$/)).toHaveLength(1)
          expect((await api(d).state()).feeds["1"]).toMatchObject({ title: "Beta" })
 
-         // Still in manage mode: the new row's tap opens its editor.
-         await page.click('.srr-picker-filter a[data-value="1"]')
+         // Still on the Manage face: the new row's tap opens its card. Never
+         // fetched, it still carries both sections (built from the state's feed).
+         await page.click('.srr-picker-filter a.srr-manage-row[data-value="1"]')
          await waitDialog(page, "feed-editor", "Edit feed #1")
          expect(await $value(page, "#f_url")).toBe(`${feeds.url}/b.xml`)
+         expect(await cardSections(page)).toEqual(["Health", "Content"])
          await page.keyboard.press("Escape")
          await waitGone(page, "feed-editor")
          expect(await page.$eval(".srr-picker", (e) => (e as HTMLElement).hidden)).toBe(false)
@@ -237,12 +278,10 @@ describe("browser: the management dialogs", () => {
    // feed and the editor; the confirm's Delete removes the feed, the editor
    // closes, and the refresh drops the row.
    it("Delete through the editor asks first", async () => {
-      const [page, close] = await openShowingRead()
+      const [page, close] = await open()
       try {
-         await page.click(".srr-filter")
-         await waitPicker(page)
-         await page.click(".srr-picker-manage")
-         await page.click('.srr-picker-filter a[data-value="1"]')
+         await openManage(page)
+         await page.click('.srr-picker-filter a.srr-manage-row[data-value="1"]')
          await waitDialog(page, "feed-editor", "Edit feed #1")
          expect(await page.$("dialog.srr-mdlg.feed-editor button.btn.danger.delete-left")).not.toBeNull()
 

@@ -14,11 +14,11 @@ import { api, fetchInTurn, openPage } from "./kit"
 // picker.ts / dropdown.ts / list.ts, and nothing failed when one of them
 // regressed.
 //
-// Covers the four surfaces frontend/CLAUDE.md describes — the two views (list,
-// reader) and the two popups over the list (filter picker, settings menu).
-// The popups matter most: they own the focus traps and nearly every
-// `aria-pressed` in the app, so they are where a hand-edited ARIA attribute
-// breaks first.
+// Covers the surfaces frontend/CLAUDE.md describes — the two views (list,
+// reader), the two popups over the list (the picker on both its faces, the
+// settings menu) and the feed card over the picker. The popups matter most:
+// they own the focus traps and nearly every `aria-pressed` in the app, so they
+// are where a hand-edited ARIA attribute breaks first.
 //
 // axe runs against the whole document rather than the surface's own subtree,
 // deliberately: with a popup up, what a screen reader meets is the popup AND
@@ -192,14 +192,74 @@ describe("browser: a11y (axe-core)", () => {
       try {
          await page.click(".srr-filter")
          await waitPicker(page)
-         // Info mode swaps every row's role/handler, so audit it too — same
-         // overlay, different a11y surface.
          await audit(page, "filter picker")
-         await page.click(".srr-picker-info")
+      } finally {
+         await close()
+      }
+   })
+
+   // The picker's other face (D82): a different row set in the same overlay —
+   // the header's ⓘ, plain tag captions, one row per feed with its host —
+   // entered from the settings menu, the only way in. Its rows are links, so
+   // the keyboard reaches them in order; Enter on a feed row opens the feed
+   // card, a native modal <dialog> (the editor with Health and Content), which
+   // must hold the focus.
+   it("the picker's Manage face and the feed card have no serious/critical violations", async () => {
+      const [page, close] = await open()
+      try {
+         await page.click(".srr-feed")
+         await page.waitForSelector(".srr-ctxmenu")
+         const clicked = await page.evaluate(() => {
+            const row = [...document.querySelectorAll<HTMLElement>(".srr-ctxmenu [role=menuitem]")].find(
+               (e) => e.textContent === "Manage feeds…",
+            )
+            row?.click()
+            return !!row
+         })
+         expect(clicked).toBe(true)
+         await waitPicker(page)
+         await page.waitForSelector(".srr-picker.srr-picker-managemode a.srr-manage-row")
+         await audit(page, "picker (Manage face)")
+
+         // Focus order: the header's ⓘ → Add feed… → the search box → the
+         // "world" caption → News (feed 0) → Sport (feed 1). The inert
+         // "Untagged" caption is no tab stop.
+         const active = () =>
+            page.evaluate(() => {
+               const a = document.activeElement as HTMLElement | null
+               return a ? `${a.className}|${a.dataset.value ?? "-"}` : null
+            })
+         await page.evaluate(() => (document.querySelector(".srr-picker-store") as HTMLElement | null)?.focus())
+         expect(await active()).toBe("srr-picker-store|-")
+         await page.keyboard.press("Tab")
+         expect(await active()).toBe("srr-picker-add|-")
+         await page.keyboard.press("Tab")
+         expect(await active()).toBe("srr-picker-search-input|-")
+         await page.keyboard.press("Tab")
+         expect(await active()).toBe("srr-tag-header srr-manage-caption|world")
+         await page.keyboard.press("Tab")
+         expect(await active()).toBe("srr-tag-item srr-feed-row srr-manage-row|0")
+         await page.keyboard.press("Tab")
+         expect(await active()).toBe("srr-feed-row srr-manage-row|1")
+
+         await page.keyboard.press("Enter")
          await page.waitForFunction(
-            () => document.querySelector(".srr-picker-info")?.getAttribute("aria-pressed") === "true",
+            () =>
+               document.querySelector("dialog.srr-mdlg.feed-editor[open]")?.querySelector("h3")?.textContent ===
+               "Edit feed #1",
+            { timeout: 20_000 },
          )
-         await audit(page, "filter picker (info mode)")
+         // Modal, and holding the focus: the picker beneath is inert to it.
+         expect(
+            await page.evaluate(() => {
+               const dlg = document.querySelector<HTMLDialogElement>("dialog.srr-mdlg.feed-editor[open]")!
+               return { modal: dlg.matches(":modal"), focusInside: dlg.contains(document.activeElement) }
+            }),
+         ).toEqual({ modal: true, focusInside: true })
+         await audit(page, "feed card")
+         await page.keyboard.press("Escape")
+         await page.waitForFunction(() => !document.querySelector("dialog.srr-mdlg.feed-editor"))
+         expect(await page.$eval(".srr-picker", (e) => (e as HTMLElement).hidden)).toBe(false)
       } finally {
          await close()
       }
