@@ -41,7 +41,7 @@ is shown it is the **saved face**: only the feeds with saved articles under thei
 saved counts, every group open, no watch group, Show read hidden, the scope's row tinted, a row tap
 opening that feed's or tag's saved set) and the Manage face (`Manage feeds`, ⓘ for the store card,
 "Add feed…", a "Find a feed…" box, every feed once under plain tag captions that open the tag
-card, each row with its host and health note). On the Manage face a feed row tap opens the feed
+card, each row with its host, an unhealthy one tinted). On the Manage face a feed row tap opens the feed
 card, the header's "Add feed…" the empty one, and the store card carries the pulse, "Fetch all" and
 "Maintenance…"; the store and tag cards stay on the reader's `.srr-info-dialog` overlay. The feed
 card is the feed editor, `manage/feed-editor.ts`, which in edit mode appends the Health ("Fetch now"

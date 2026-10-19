@@ -709,12 +709,16 @@ function manageRow(ch: Feed, underTag: boolean): HTMLAnchorElement {
    const hostEl = el("span", "srr-row-host")
    hostEl.textContent = host
    a.appendChild(hostEl)
+   // Health is the title's tint alone (data-grade → CSS), as on the Filter
+   // face; the error or staleness sentence rides the tooltip and the
+   // accessible name, never a line of its own (the feed card has the full
+   // Health section).
    const grade = feedGrade(ch)
    if (grade !== "") {
       a.dataset.grade = grade
-      const note = el("div", "srr-row-note")
-      note.textContent = ch.ferr || staleNote(grade)
-      a.appendChild(note)
+      const note = ch.ferr || staleNote(grade)
+      a.title = note
+      a.setAttribute("aria-label", `${ch.title} — ${ch.ferr ? `feed error: ${ch.ferr}` : note}`)
    }
    a.prepend(srcChip(ch.id))
    return a

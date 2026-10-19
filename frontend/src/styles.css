@@ -2007,16 +2007,12 @@ body:not(.srr-view-list):not(.srr-split) .srr-toolbar {
 
 /* The Manage face (admin-integration design §4.6, D82; .srr-picker-managemode
    on the root): every feed once under plain tag captions (the store card is
-   the header's ⓘ). A feed row is two lines — the chip, the title and the
-   host beside it, muted; then, on a graded feed, its health note in the
-   grade's colour, wrapped under the title line (`order`). No glyph at the
-   row's edge: the face's title says what a tap does. */
+   the header's ⓘ). A feed row is the chip, the title and the host beside
+   it, muted; an unhealthy feed's title wears the grade tint, as on the
+   Filter face, and its sentence rides the tooltip. No glyph at the row's
+   edge: the face's title says what a tap does. */
 .srr-picker-managemode .srr-picker-filter a {
    cursor: pointer;
-}
-.srr-picker-filter a.srr-manage-row {
-   flex-wrap: wrap;
-   row-gap: 0.1rem;
 }
 .srr-picker-filter .srr-row-host {
    flex: 0 1 auto;
@@ -2027,22 +2023,6 @@ body:not(.srr-view-list):not(.srr-split) .srr-toolbar {
    white-space: nowrap;
    font-size: 0.75rem;
    color: var(--muted);
-}
-.srr-picker-filter .srr-row-note {
-   order: 1;
-   flex: 1 0 100%;
-   min-width: 0;
-   overflow: hidden;
-   text-overflow: ellipsis;
-   white-space: nowrap;
-   font-size: 0.75rem;
-   color: var(--muted);
-}
-.srr-picker-filter a[data-grade="warn"] .srr-row-note {
-   color: #c98000;
-}
-.srr-picker-filter a[data-grade="crit"] .srr-row-note {
-   color: var(--accent);
 }
 /* A Manage-face caption: the tag header's muted uppercase line without its
    chevron or badge. A tag's is a link (a tap opens the tag card, hence the

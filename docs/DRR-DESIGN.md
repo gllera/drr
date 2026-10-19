@@ -113,7 +113,8 @@ there is no redirect and the reader's hash grammar (§5.3) did not grow.
   **Manage face** is the operator's: `Manage feeds`, **ⓘ** (the store card) and "Add feed…" in the
   header, a "Find a feed…" box, then every feed exactly once under plain tag
   captions (a caption tap opens that tag's rollup card; "Untagged" is a caption with no card), each
-  row with its source dot, title, host and health note (error / stale). No counts, no scope chips, no
+  row with its source dot, title and host, an unhealthy feed's title tinted by grade (its sentence in
+  the tooltip, the feed card carrying the full Health section). No counts, no scope chips, no
   WATCH, and independent of "Show read" (never-fetched and fully read feeds are
   listed). Its only entry is the settings menu's **Manage feeds…**; closing the panel leaves it, and
   the toolbar's filter button always opens the Filter face. A feed row tap opens the **feed card**,

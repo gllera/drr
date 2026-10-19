@@ -1408,7 +1408,7 @@ describe("the Manage face", () => {
       expect(z.querySelector(".srr-row-host")!.textContent).toBe("zero.example.org")
       expect(a.classList.contains("srr-feed-row")).toBe(true)
       expect(a.dataset.grade).toBeUndefined()
-      expect(a.querySelector(".srr-row-note")).toBeNull() // healthy: no note line
+      expect(a.title).toBe("") // healthy: no tooltip, no aria cue
       // A URL that is not one: the host falls back to the raw string.
       const odd = feed({ id: 7, title: "Odd", url: "not a url" })
       data.db.feeds = { 7: odd }
@@ -1418,7 +1418,7 @@ describe("the Manage face", () => {
       expect($(".srr-row-host").textContent).toBe("not a url")
    })
 
-   it("a graded feed row shows its note: the fetch error, or the staleness sentence, and the grade tint", async () => {
+   it("a graded feed row wears the grade tint; its sentence rides the tooltip and the accessible name, not a line", async () => {
       const now = Math.floor(Date.now() / 1000)
       const broken = feed({ id: 1, title: "Broken", ferr: "boom 503" })
       const stale = feed({ id: 2, title: "Weekly", last_ok: now - 7 * 86400 })
@@ -1429,13 +1429,15 @@ describe("the Manage face", () => {
       picker.openManage()
       const [b, s, d] = rows()
       expect(b.dataset.grade).toBe("crit")
-      expect(b.querySelector(".srr-row-note")!.textContent).toBe("boom 503")
+      expect(b.title).toBe("boom 503")
+      expect(b.getAttribute("aria-label")).toBe("Broken — feed error: boom 503")
       expect(s.dataset.grade).toBe("warn")
-      expect(s.querySelector(".srr-row-note")!.textContent).toBe("feed may be stale")
+      expect(s.title).toBe("feed may be stale")
+      expect(s.getAttribute("aria-label")).toBe("Weekly — feed may be stale")
       expect(d.dataset.grade).toBe("crit")
-      expect(d.querySelector(".srr-row-note")!.textContent).toBe("feed may be unavailable")
-      // The note is the row's text; no Filter-face title/aria cue doubles it.
-      expect(b.getAttribute("aria-label")).toBeNull()
+      expect(d.title).toBe("feed may be unavailable")
+      expect(d.getAttribute("aria-label")).toBe("Gone — feed may be unavailable")
+      for (const r of [b, s, d]) expect(r.querySelector(".srr-row-note")).toBeNull() // no line of its own
    })
 
    it("a feed row tap calls editFeed(id), not onSelect — feed 0 included; the header's ⓘ opens the store card", async () => {
