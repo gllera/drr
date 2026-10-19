@@ -41,14 +41,24 @@ type oracle struct {
 	// and the model's mirror of it, before COMMIT: the concurrent driver
 	// records its snapshots there (oracle_concurrent_test.go).
 	onCommit func(*Tx) error
+	// watch is the Watchlist appendBatch pre-matches with (D77), read at
+	// some earlier append and kept across rule edits on purpose, so the
+	// model — which matches with the rules live at insert — checks that a
+	// stale verdict never decides. watchRng picks when to re-read it (or to
+	// pre-match nothing), apart from rng so the walk replays as before.
+	watch    *Watchlist
+	watchRng *rand.Rand
 	// seen counts what the walk exercised, so a vocabulary or weight change
 	// that makes it vacuous fails instead of passing quietly.
-	seen struct{ pages, ats, newerUnread, moreOlder, searches, truncated, lanes, sessions, emptyPhases int }
+	seen struct {
+		pages, ats, newerUnread, moreOlder, searches, truncated, lanes, sessions, emptyPhases, staleWatch int
+	}
 }
 
 func newOracle(t *testing.T, seed uint64) *oracle {
 	o := &oracle{t: t, s: openT(t, Options{}), m: newModel(),
 		rng: rand.New(rand.NewPCG(seed, 2026)), now: 20_000 * day} //nolint:gosec // G404: a fixed seed is the point — the walk must replay
+	o.watchRng = rand.New(rand.NewPCG(seed, 77)) //nolint:gosec // G404: as rng
 	for range 3 {
 		o.addFeed()
 	}
@@ -382,6 +392,11 @@ func (o *oracle) appendBatch(n int, lead string) {
 		}
 		preps[i] = prepT(o.t, ads[i])
 	}
+	if w := o.watchlist(); w != nil {
+		for i, ad := range ads {
+			preps[i].Watch = w.Match(ad.Title, ad.Content, ad.Lang)
+		}
+	}
 	o.write(func(tx *Tx) error {
 		r, err := tx.Append(ctx, o.now, preps, nil)
 		if err == nil {
@@ -389,6 +404,28 @@ func (o *oracle) appendBatch(n int, lead string) {
 		}
 		return err
 	})
+}
+
+// watchlist is the Watchlist the next append pre-matches with: nil a quarter
+// of the time (the insert matches every rule), a fresh read another quarter,
+// else the last one read, however stale (counted when its rules are not the
+// model's).
+func (o *oracle) watchlist() *Watchlist {
+	switch o.watchRng.IntN(4) {
+	case 0:
+		return nil
+	case 1:
+		o.read(func(tx *Tx) (err error) { o.watch, err = tx.Watchlist(ctx); return err })
+	}
+	if o.watch == nil {
+		return nil
+	}
+	stale := len(o.watch.rules) != len(o.m.specs)
+	for _, r := range o.watch.rules {
+		stale = stale || o.m.specs[r.name] != r.spec
+	}
+	o.seen.staleWatch += boolInt(stale)
+	return o.watch
 }
 
 // opEmptyPhase is a fetch phase that found nothing: Append with no articles
@@ -588,7 +625,8 @@ func (o *oracle) run(n int) {
 		o.t.Errorf("the walk ended with %d articles: it no longer exercises much", len(o.m.arts))
 	}
 	if sv := o.seen; sv.pages < n/4 || sv.ats < n/20 || sv.newerUnread < n/20 || sv.moreOlder < n/20 ||
-		sv.searches < n/4 || sv.lanes == 0 || sv.sessions == 0 || sv.emptyPhases == 0 || (searchWindow.Load() == 0 && sv.truncated == 0) {
+		sv.searches < n/4 || sv.lanes == 0 || sv.sessions == 0 || sv.emptyPhases == 0 || sv.staleWatch == 0 ||
+		(searchWindow.Load() == 0 && sv.truncated == 0) {
 		o.t.Errorf("the walk exercised too little: %+v over %d steps", sv, n)
 	}
 }

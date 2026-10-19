@@ -82,7 +82,7 @@ are in [`backend/docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md). Read the section 
   fetches its feed with **no transaction open** (`feed.go`: ingest, `processing.go`'s pipeline,
   `assets.go`'s uploads) and then commits it at once in its own short write session
   (`fetch_commit.go`'s `commitFeed`): the feed's items sorted by published, their members
-  prepared at `max(now, floor)` before `BEGIN`; inside it, `applyFetched` re-reads the feed's row
+  prepared at `max(now, floor)` and the watch rules pre-matched (verdicts on `engine.Prepared.Watch`, carrying the rule's name and spec; the insert reuses one only when the live rule matches both, else matches live, D77) before `BEGIN`; inside it, `applyFetched` re-reads the feed's row
   and discards the record when the feed was deleted, its URL changed, another fetch advanced its
   fetch state, or an own asset file is missing; a surviving record saves its fetch state, `Append`s
   its articles only when it has any, and runs `StampSeen` plus `EvictSeenCap` (that feed's own

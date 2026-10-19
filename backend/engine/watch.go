@@ -129,7 +129,8 @@ func (t *Tx) DeleteWatchRule(ctx context.Context, name string) error {
 
 // matcherCache holds compiled rule specs, keyed by spec text, for the life of
 // the Store. A spec that will not compile is not cached: it is warned about
-// at every insert that skips it.
+// at every read of the rules that skips it (each insert, and each fetch
+// cycle's snapshot, D77).
 type matcherCache struct {
 	mu sync.Mutex
 	m  map[string]*mod.Match
@@ -143,7 +144,7 @@ func (c *matcherCache) get(name, spec string) *mod.Match {
 	}
 	m, err := mod.ParseMatch(spec)
 	if err != nil {
-		slog.Warn("watch rule will not compile; it gets no hits from this insert",
+		slog.Warn("watch rule will not compile; it gets no hits",
 			"rule", name, "spec", spec, "error", err)
 		return nil
 	}
@@ -154,10 +155,64 @@ func (c *matcherCache) get(name, spec string) *mod.Match {
 	return m
 }
 
-// ruleMatcher is one compiled rule.
+// ruleMatcher is one compiled rule, with the name and spec it was read with.
 type ruleMatcher struct {
-	name string
-	m    *mod.Match
+	name, spec string
+	m          *mod.Match
+}
+
+// matches reports whether the rule hits p's article: by p's pre-match when it
+// holds a verdict of this rule under this same spec (D77), else by matching
+// now. A rule added or edited since the pre-match is so matched live, and a
+// verdict of a rule removed since is never asked for.
+func (r ruleMatcher) matches(p *Prepared) bool {
+	for _, w := range p.Watch {
+		if w.Name == r.name && w.Spec == r.spec {
+			return w.Hit
+		}
+	}
+	return r.m.Match(p.Article.Title, p.Article.Content, p.Article.Lang)
+}
+
+// WatchMatch is one rule's verdict on one article, reached before the
+// article's write session (D77): the rule's name and spec as the pre-match
+// read them, and whether the article matched.
+type WatchMatch struct {
+	Name, Spec string
+	Hit        bool
+}
+
+// Watchlist is the store's compilable watch rules as one transaction read
+// them: what a fetch pre-matches each article against before its write
+// session begins (D77), so the rules' regexps run with no lock held. Safe for
+// concurrent use: its matchers are immutable.
+type Watchlist struct {
+	rules []ruleMatcher
+}
+
+// Watchlist reads and compiles the store's rules (watchMatchers), on a read
+// or a write transaction.
+func (t *Tx) Watchlist(ctx context.Context) (*Watchlist, error) {
+	rules, err := t.watchMatchers(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return &Watchlist{rules: rules}, nil
+}
+
+// Match evaluates every rule against one article's title, content and lang —
+// the fields InsertArticles matches — and returns one verdict per rule, by
+// name: a Prepared's Watch. A nil Watchlist, or one with no rules, returns
+// nil: no pre-match, so the insert matches every live rule itself.
+func (w *Watchlist) Match(title, content, lang string) []WatchMatch {
+	if w == nil || len(w.rules) == 0 {
+		return nil
+	}
+	out := make([]WatchMatch, len(w.rules))
+	for i, r := range w.rules {
+		out[i] = WatchMatch{Name: r.name, Spec: r.spec, Hit: r.m.Match(title, content, lang)}
+	}
+	return out
 }
 
 // watchMatchers compiles the store's rules, by name, skipping (and warning
@@ -176,7 +231,7 @@ func (t *Tx) watchMatchers(ctx context.Context) ([]ruleMatcher, error) {
 			return nil, err
 		}
 		if m := t.s.matchers.get(name, spec); m != nil {
-			out = append(out, ruleMatcher{name: name, m: m})
+			out = append(out, ruleMatcher{name: name, spec: spec, m: m})
 		}
 	}
 	return out, rows.Err()

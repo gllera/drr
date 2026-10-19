@@ -278,11 +278,13 @@ error and streak). Once every worker is done, one **cycle-end session** closes t
 transaction:
 
 1. Before `BEGIN`, in the feed's worker: stable-sort the feed's new items by `published` (dateless
-   items first; there is no sort across feeds), pick the stamp `max(now, the cycle's floor)` — the
-   floor starts at the snapshot's `fetched_at`, and every feed commit raises it to its own stamp —
-   compress each candidate member with it (one pooled `gzip.Writer` per worker, `Reset`) and
-   collect its asset keys. If another feed's commit raised the floor past the stamp meanwhile, the
-   worker re-stamps and re-compresses once, still before `BEGIN`.
+   items first; there is no sort across feeds), match each against the watch rules the cycle's
+   snapshot read (D77: the verdicts ride the item, each with its rule's name and spec), pick the
+   stamp `max(now, the cycle's floor)` — the floor starts at the snapshot's `fetched_at`, and every
+   feed commit raises it to its own stamp — compress each candidate member with it (one pooled
+   `gzip.Writer` per worker, `Reset`) and collect its asset keys. If another feed's commit raised
+   the floor past the stamp meanwhile, the worker re-stamps and re-compresses once, still before
+   `BEGIN`.
 2. `BEGIN IMMEDIATE`. Re-read the feed's row and apply `applyFetched`'s guards. If the record
    survives, stat every asset key its own uploads produced (D3). If any file is missing, discard
    the record exactly like the guards — no members, rows, seen entries or fetch state;
@@ -291,15 +293,16 @@ transaction:
 3. *(No file write: until D74 this step `pwrite`d the members into the current pack, rotated it at
    64 MiB and `fsync`ed it, all before the rows. The members now go into the rows in step 4.)*
 4. Fold the fetch state. **Only when the feed has new items**, insert the article rows with their
-   `body` (the member) and `isize`, their FTS entries, watch hits, `article_assets` rows (one per
-   asset key the article's content references) and asset-ref changes; that insert also sets
-   `settings.fetched_at` to the stamp (D1: raised to the stored value if a peer process committed
-   later, re-encoding the members it changes, CPU only). Stamp the feed's seen entries and apply
-   its own flood cap, `EvictSeenCap` (the cap applies only to the feeds stamped in the evicting
-   transaction; the age, dead-feed and disabled-feed passes walk the whole pool and are the cycle
-   end's). Apply relative counter deltas; bump `gen` if any article was inserted or a
-   reader-facing feed field changed; take the feed's notify turn if it owes an alert (D12);
-   `COMMIT` (durable, since `synchronous=FULL`).
+   `body` (the member) and `isize`, their FTS entries, watch hits (for each rule live in the
+   transaction, the step-1 verdict when one has the rule's name and spec, else a match now),
+   `article_assets` rows (one per asset key the article's content references) and asset-ref changes;
+   that insert also sets `settings.fetched_at` to the stamp (D1: raised to the stored value if a
+   peer process committed later, re-encoding the members it changes, CPU only). Stamp the feed's
+   seen entries and apply its own flood cap, `EvictSeenCap` (the cap applies only to the feeds
+   stamped in the evicting transaction; the age, dead-feed and disabled-feed passes walk the whole
+   pool and are the cycle end's). Apply relative counter deltas; bump `gen` if any article was
+   inserted or a reader-facing feed field changed; take the feed's notify turn if it owes an alert
+   (D12); `COMMIT` (durable, since `synchronous=FULL`).
 
 A feed's transaction only adds asset references, so it never requests the sweep. The
 **cycle-end session** then inserts nothing at the stamp `max(now, the floor)`, which sets
@@ -452,11 +455,13 @@ Rules the schema encodes:
   article keeps its place.
 - **`watch_hits.read` mirrors `articles.read`**: copied at insert and updated by every mark in the
   same transaction, through the `article_id` key.
-- **Watch rules** are apply-forward-only, as in srr. Hits are computed at ingest inside the commit by
-  `mod.ParseMatch` over title, content and lang. `watch set` with an unchanged spec is a no-op (no
-  hit deletion, no `since` change, no `gen` bump); a changed spec deletes the rule's hits, subtracts
-  their count from `total` and their unread count from `unread` (leaving both 0), sets `since` = now
-  and bumps `gen`, in one transaction; `watch rm` deletes the hits and the row. Nothing backfills.
+- **Watch rules** are apply-forward-only, as in srr. Hits are computed at ingest by `mod.ParseMatch`
+  over title, content and lang, as the rules stand inside the commit: matched before `BEGIN` against
+  the cycle's snapshot of the rules, and again inside the commit only for a rule added or changed
+  since (D77). `watch set` with an unchanged spec is a no-op (no hit deletion, no `since` change, no
+  `gen` bump); a changed spec deletes the rule's hits, subtracts their count from `total` and their
+  unread count from `unread` (leaving both 0), sets `since` = now and bumps `gen`, in one
+  transaction; `watch rm` deletes the hits and the row. Nothing backfills.
 - **Dedup**: `seen` keeps srr's semantics (per-feed horizon `dd`, store default in `settings`,
   `dd = -1` off, `dt` title axis, the 4096 flood cap, dead-feed purge); `bg` keeps the
   boundary-GUID snapshot.

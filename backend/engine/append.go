@@ -95,8 +95,10 @@ func (d *deltas) apply(ctx context.Context, tx *sql.Tx) error {
 // InsertArticles is the low insert layer shared by Append and the importer
 // (design §1.7): per article the row with its body and isize (D74, the
 // storage-collapse spec §2.2), its FTS entry (the folded title, empty
-// included), its watch hits, and per Prep.Keys entry its article_assets row
-// and asset reference; then the relative counter updates and the gen bump.
+// included), its watch hits (for each rule live in this transaction: the
+// Prep's pre-match verdict when it holds one for that rule's name and spec,
+// else a match now, D77), and per Prep.Keys entry its article_assets row and
+// asset reference; then the relative counter updates and the gen bump.
 // sizes holds the stat'd size of each key the caller's stat gate saw
 // (StatAssets); a key absent from it was not stat'd. A decrease of
 // fetched_at along ids is tolerated (the importer's srr walk may have one);
@@ -163,7 +165,7 @@ VALUES (?, ?, ?, nullif(?, 0), ?, nullif(?, ''), ?, ?, ?)`)
 			if floor, ok := opt.RuleFloor[r.name]; ok && a.ID < floor {
 				continue
 			}
-			if !r.m.Match(ad.Title, ad.Content, ad.Lang) {
+			if !r.matches(a.Prep) {
 				continue
 			}
 			if _, err := insHit.ExecContext(ctx, a.ID, r.name, boolInt(a.Read)); err != nil {
@@ -256,11 +258,12 @@ type AppendResult struct {
 // Append is the fetch layer over InsertArticles. Inside BEGIN IMMEDIATE it
 // re-reads settings.fetched_at (D1): when a peer committed a later stamp, it
 // takes that stamp, and any article whose member carries another one is
-// re-encoded (CPU only, allowed by §2.3), so fetched_at is non-decreasing in
-// id with no exception. A stamp equal to the stored one bumps gen (D43: two
-// commits in one second must still move the state ETag). It sets fetched_at
-// even when arts is empty, then allocates ids from nextID in input order (the
-// caller has stable-sorted arts by published) and inserts them unread.
+// re-encoded (CPU only, allowed by §2.3; its watch pre-match is kept, since no
+// rule reads fetched_at), so fetched_at is non-decreasing in id with no
+// exception. A stamp equal to the stored one bumps gen (D43: two commits in
+// one second must still move the state ETag). It sets fetched_at even when
+// arts is empty, then allocates ids from nextID in input order (the caller
+// has stable-sorted arts by published) and inserts them unread.
 func (t *Tx) Append(ctx context.Context, stamp int64, arts []*Prepared, sizes map[string]int64) (AppendResult, error) {
 	if err := t.mustWrite(); err != nil {
 		return AppendResult{}, err
@@ -298,9 +301,11 @@ func (t *Tx) Append(ctx context.Context, stamp int64, arts []*Prepared, sizes ma
 			if gz == nil {
 				gz = gzip.NewWriter(io.Discard)
 			}
+			watch := p.Watch // no rule reads fetched_at: the pre-match stands
 			if p, err = prepare(ad, gz, p.Keys); err != nil {
 				return AppendResult{}, err
 			}
+			p.Watch = watch
 		}
 		ids[i] = next + int64(i)
 		news[i] = NewArticle{ID: ids[i], Prep: p}

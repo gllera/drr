@@ -58,6 +58,12 @@ type Prepared struct {
 	ISize int64
 	// Keys is AssetKeys(Article.Content): sorted, unique, AssetKeyRe-valid.
 	Keys []string
+	// Watch is the watch rules' pre-match (D77): the verdicts a fetch reached
+	// against a Watchlist before the write session, set by the caller.
+	// InsertArticles takes a verdict for a live rule with the same name and
+	// spec, and matches every other live rule itself; nil (the importer)
+	// matches every rule there.
+	Watch []WatchMatch
 }
 
 // Prepare encodes and compresses one article. It is pure (CPU only), so the

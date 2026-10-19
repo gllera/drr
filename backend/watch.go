@@ -16,6 +16,13 @@ func (db *DB) WatchRules(ctx context.Context) ([]engine.WatchRule, error) {
 	return db.Tx().WatchRules(ctx)
 }
 
+// Watchlist reads the store's rules compiled, as the fetch cycle's snapshot
+// copies them: what each feed's articles are pre-matched against before its
+// write session (D77).
+func (db *DB) Watchlist(ctx context.Context) (*engine.Watchlist, error) {
+	return db.Tx().Watchlist(ctx)
+}
+
 // SetWatchRule sets one validated rule, stamping since = now when it is new
 // or its spec changed, and reports whether anything changed (an identical
 // spec is a no-op). The session commits when its function returns nil.

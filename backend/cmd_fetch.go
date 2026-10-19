@@ -21,6 +21,7 @@ import (
 	"syscall"
 	"time"
 
+	"drr/engine"
 	"drr/mod"
 )
 
@@ -746,6 +747,10 @@ type fetchResults struct {
 	// committed, so each later session stamps at or above every earlier one
 	// and Append rarely has a member to re-encode under the write lock.
 	stampFloor atomic.Int64
+	// watch is the watch rules as the snapshot read them: each feed's
+	// articles are pre-matched against it before the feed's session, which
+	// re-matches only a rule changed since (D77). Nil pre-matches nothing.
+	watch *engine.Watchlist
 	// The fetch outcomes (feeds fetched cleanly, feeds whose fetch failed,
 	// feeds whose fetch the cancellation cut before it recorded anything,
 	// which have no session) and the session outcomes (records committed,
@@ -822,14 +827,16 @@ func (r *fetchResults) err() error {
 // fetchSnapshot is everything the fan-out reads from the store, copied inside
 // one read scope that ends before any network I/O (spec §2.3): the selected
 // feeds (objects the fan-out mutates), the recipes, the store dedup default,
-// the seen-pool view of those feeds, and the store's fetched_at — the first
-// value of the cycle's stamp floor (D1, D75).
+// the seen-pool view of those feeds, the store's fetched_at — the first value
+// of the cycle's stamp floor (D1, D75) — and the compiled watch rules the
+// feeds' articles are pre-matched against (D77).
 type fetchSnapshot struct {
 	feeds     []*Feed
 	recipes   map[string]Recipe
 	dedupDays int
 	seen      *seenPool
 	fetchedAt int64
+	watch     *engine.Watchlist
 }
 
 // runFetch runs one fetch cycle over every feed, invoking onFeed (if non-nil)
@@ -875,6 +882,7 @@ func (o *FetchCmd) runFetch(ctx context.Context, client *http.Client, onFeed fun
 	// D1/D75: no feed session stamps below the fetched_at the snapshot saw
 	// (fetched_at is non-decreasing), and each raises the floor for the next.
 	res.stampFloor.Store(snap.fetchedAt)
+	res.watch = snap.watch
 	if err := o.fanOut(ctx, client, now, snap, onFeed, res); err != nil {
 		return err
 	}
@@ -914,12 +922,17 @@ func (o *FetchCmd) snapshot(ctx context.Context, now int64) (*fetchSnapshot, err
 		if err != nil {
 			return err
 		}
+		watch, err := db.Watchlist(ctx)
+		if err != nil {
+			return err
+		}
 		snap = &fetchSnapshot{
 			feeds:     feeds,
 			recipes:   recipes,
 			dedupDays: set.DedupDays,
 			seen:      seen,
 			fetchedAt: set.FetchedAt,
+			watch:     watch,
 		}
 		return nil
 	})

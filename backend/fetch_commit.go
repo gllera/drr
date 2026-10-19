@@ -26,8 +26,9 @@ type feedCommit struct {
 // worker as soon as its fetch returns, success or failure: a failed feed still
 // saves its error and streak, and may owe a notify alert. It sorts the feed's
 // new items by published (stable, so dateless items keep the lowest ids of the
-// feed's batch; there is no sort across feeds), prepares their members at the
-// stamp max(now, the cycle's floor) with no lock held, then, inside one BEGIN
+// feed's batch; there is no sort across feeds), matches them against the
+// watch rules the cycle's snapshot read (D77) and prepares their members at the
+// stamp max(now, the cycle's floor), with no lock held, then, inside one BEGIN
 // IMMEDIATE under a context the caller cannot cancel (D50), folds the record
 // onto the live row (applyFetched's guards, the D3 own-key stat included, so no
 // sweep can unlink a key between its stat and the COMMIT that references it),
@@ -64,6 +65,13 @@ func (o *FetchCmd) commitFeed(ctx context.Context, res *fetchResults, pools *fet
 
 	items := rec.feed.newItems
 	slices.SortStableFunc(items, func(a, b *Item) int { return cmp.Compare(a.Published, b.Published) })
+	// D77: the watch rules' regexps run here, with no lock held, against the
+	// rules the snapshot read; the session re-matches only a rule changed
+	// since. Before the stamp is picked: no rule reads it, so a re-stamp keeps
+	// the verdicts, and the floor check below covers the time they took.
+	for _, it := range items {
+		it.watch = res.watch.Match(it.Title, it.Content, it.Lang)
+	}
 	stamp := max(time.Now().UTC().Unix(), res.stampFloor.Load())
 	if err := o.prepareFeed(items, stamp, pools); err != nil {
 		return feedCommit{}, err
@@ -151,10 +159,10 @@ func (o *FetchCmd) commitFeed(ctx context.Context, res *fetchResults, pools *fet
 
 // prepareFeed encodes and compresses one feed's new members before its write
 // session begins (spec §3.3 step 1, D51, D75): every one carries the feed's
-// stamp, through one pooled gzip writer. Sequential: the fan-out already runs
-// one worker per feed. It takes no context on purpose: a fetched feed is never
-// thrown away for a cancelled caller (D50); members are pure CPU work over
-// memory.
+// stamp, through one pooled gzip writer, and its item's watch-rule verdicts
+// (D77). Sequential: the fan-out already runs one worker per feed. It takes
+// no context on purpose: a fetched feed is never thrown away for a cancelled
+// caller (D50); members are pure CPU work over memory.
 func (o *FetchCmd) prepareFeed(items []*Item, stamp int64, pools *fetchPools) error {
 	if len(items) == 0 {
 		return nil
@@ -166,6 +174,7 @@ func (o *FetchCmd) prepareFeed(items []*Item, stamp int64, pools *fetchPools) er
 		if err != nil {
 			return fmt.Errorf("encode article %q of feed %d: %w", it.Title, it.Feed.id, err)
 		}
+		p.Watch = it.watch
 		it.prep = p
 	}
 	return nil

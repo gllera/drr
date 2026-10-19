@@ -248,6 +248,10 @@ type Item struct {
 	// feed's worker (prepareFeed) before the feed's write session (spec §3.3
 	// step 1, D75), which appends it.
 	prep *engine.Prepared
+	// watch is the article's watch-rule verdicts against the cycle's
+	// snapshot rules (D77), reached by its feed's worker before the stamp is
+	// picked; every prepare carries them onto prep.
+	watch []engine.WatchMatch
 }
 
 // articleData is the one Item→ArticleData mapping: the record an article is
