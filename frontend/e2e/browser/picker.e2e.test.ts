@@ -156,7 +156,6 @@ describe("browser: filter picker & mark menu", () => {
          await openManage(page)
          expect(await page.$eval(".srr-picker-title", (e) => e.textContent)).toBe("Manage feeds")
          expect(await page.$eval(".srr-picker-add", (e) => (e as HTMLElement).hidden)).toBe(false)
-         expect(await page.$eval(".srr-picker-fav", (e) => (e as HTMLElement).hidden)).toBe(true)
          expect(await page.$eval(".srr-picker-showread", (e) => (e as HTMLElement).hidden)).toBe(true)
          expect(await page.$(".srr-picker-info")).toBeNull()
          expect(await page.$(".srr-picker-manage")).toBeNull()

@@ -1942,13 +1942,12 @@ body:not(.srr-view-list):not(.srr-split) .srr-toolbar {
    & .srr-tag-collapsed .srr-tag-toggle::after {
       transform: rotate(-45deg);
    }
-   /* The ★ Favorites lane header (RDR9) and the keyword-watchlist lane header
-      are plain divs, not links — each is a VIEW (a set of feeds you marked /
-      a peek over a watch rule's bitmap plane), not a filter token nav can
-      resolve, so a tap on either has nothing to select. Both borrow the tag
+   /* The keyword-watchlist lane header is a plain div, not a link — it is a
+      VIEW (a peek over a watch rule's bitmap plane), not a filter token nav
+      can resolve, so a tap on it has nothing to select. It borrows the tag
       header's layout plus the row padding the `& a` rule above gives its
       link siblings. */
-   & :is(.srr-fav-header, .srr-watch-header) {
+   & .srr-watch-header {
       display: flex;
       align-items: center;
       padding: 0.4rem 0.75rem 0.45rem;
@@ -1968,15 +1967,6 @@ body:not(.srr-view-list):not(.srr-split) .srr-toolbar {
    & > .srr-tag-group:not(.srr-hidden):not(.srr-qhidden) ~ .srr-tag-header {
       border-top: 1px solid var(--faint);
       margin-top: 0.2rem;
-   }
-   /* The favorite mark on a feed row: pinned to the row's far edge by its auto
-      margin, so the inline "name ×12" phrase in the middle stays unbroken. */
-   & .srr-fav-star {
-      flex-shrink: 0;
-      margin-left: auto;
-      padding-left: 0.4rem;
-      font-size: 0.8rem;
-      color: var(--accent);
    }
    /* Type-to-filter's empty state (RDR9) — the one case where the panel has
       rows but shows none, so it has to say so rather than look broken. */
@@ -2032,19 +2022,6 @@ body:not(.srr-view-list):not(.srr-split) .srr-toolbar {
 .srr-picker-filter a[data-grade="crit"] .srr-row-title,
 .srr-picker-filter a.srr-active .srr-row-title {
    color: var(--accent);
-}
-
-/* Favorites mode (the header ★ toggle pressed, RDR9): a FEED row tap marks it
-   instead of filtering. The unmarked rows show a ghost ★ in the slot the mark
-   would take, so the gesture's target is visible before you commit to it; the
-   rows that can't be marked (tags, scope chips) get none. */
-.srr-picker-favmode .srr-picker-filter a.srr-feed-row:not([data-fav])::after {
-   content: "★";
-   flex-shrink: 0;
-   margin-left: auto;
-   padding-left: 0.4rem;
-   font-size: 0.8rem;
-   color: var(--faint);
 }
 
 /* The Manage face (admin-integration design §4.6, D82; .srr-picker-managemode
@@ -2327,14 +2304,13 @@ body:not(.srr-split) .srr-pane-toggle {
    margin-right: auto;
    font-size: var(--text-md);
 }
-/* The picker header's pills — the Filter face's ★ row mode and unread-only
-   view toggle ("Show read", was the settings menu's checkbox), and the Manage
-   face's ⓘ (the store card) and "Add feed…" pills. picker.ts shows each face's set
+/* The picker header's pills — the Filter face's unread-only view toggle
+   ("Show read", was the settings menu's checkbox), and the Manage face's ⓘ
+   (the store card) and "Add feed…" pills. picker.ts shows each face's set
    through the hidden property; the UA's [hidden] rule hides the two that
-   carry no display override, and .srr-picker-fav[hidden] below restates it
+   carry no display override, and .srr-picker-store[hidden] below restates it
    for the flex one. A compact wire-voice pill: muted outline when off,
    accent-tinted when pressed — the same vocabulary as a selected picker row. */
-.srr-picker-fav,
 .srr-picker-store,
 .srr-picker-add,
 .srr-picker-showread {
@@ -2367,11 +2343,10 @@ body:not(.srr-split) .srr-pane-toggle {
       color: var(--accent);
    }
 }
-/* The ★ toggle is icon-only (its label lives in aria-label/title), so its
-   pill rounds up to a circle: equal padding, glyph centered. The author
+/* The ⓘ is icon-only (its label lives in aria-label/title), so its pill
+   rounds up to a circle: equal padding, glyph centered. The author
    display:flex would outrank the UA's [hidden]{display:none}, so the hidden
    state is restated (the same cascade trap .srr-player[hidden] notes). */
-.srr-picker-fav,
 .srr-picker-store {
    display: flex;
    align-items: center;
@@ -2379,7 +2354,6 @@ body:not(.srr-split) .srr-pane-toggle {
    padding: 0.35rem;
    min-width: 2.2rem;
 }
-.srr-picker-fav[hidden],
 .srr-picker-store[hidden] {
    display: none;
 }
@@ -2391,11 +2365,6 @@ body:not(.srr-split) .srr-pane-toggle {
    stroke: currentColor;
    stroke-width: 1.6;
    stroke-linecap: round;
-}
-.srr-picker-fav-icon {
-   display: block;
-   font-size: var(--text-base);
-   line-height: 1.2rem;
 }
 /* The row search (RDR9) — its own full-width line inside the sticky header.
    Same magnifier + borderless input + ✕ vocabulary as the list's title-search

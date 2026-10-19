@@ -1,6 +1,6 @@
 // storage.ts — the shared localStorage shapes: the tolerant JSON read and the
-// JSON integer-set (the picker's ★ Favorites). A LEAF module (imports nothing),
-// like keys.ts — which stays names-only on purpose.
+// raw string get/set. A LEAF module (imports nothing), like keys.ts — which
+// stays names-only on purpose.
 
 // The JSON value under `key`, or undefined when it is absent, corrupt, or the
 // storage throws (private mode, disabled by policy). Each caller checks the
@@ -13,21 +13,6 @@ export function lsJson(key: string): unknown {
       return JSON.parse(raw)
    } catch {
       return undefined
-   }
-}
-
-// A JSON integer array under `key`, as a Set; anything else reads as empty.
-export function readIdSet(key: string): Set<number> {
-   const arr = lsJson(key)
-   return new Set(Array.isArray(arr) ? arr.filter((n): n is number => Number.isInteger(n)) : [])
-}
-
-export function writeIdSet(key: string, ids: Set<number>): void {
-   try {
-      localStorage.setItem(key, JSON.stringify([...ids]))
-   } catch {
-      // Full or blocked storage: the change applies to this session and is lost
-      // on reload, which is strictly better than throwing out of a user gesture.
    }
 }
 

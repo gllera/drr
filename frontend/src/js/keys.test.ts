@@ -1,15 +1,16 @@
 // @vitest-environment node
 //
 // keys.ts after the multi-store builders went (step-5 design §8.5): one plain
-// constant per persisted key. The three per-store keys collapse onto the home
+// constant per persisted key. The two per-store keys collapse onto the home
 // store's spelling, which is what every single-store device already holds, so
-// pins, the player's episode and the favorites survive the cleanup (RDR-17).
+// pins and the player's episode survive the cleanup (RDR-17). (A third,
+// `srr-favorites`, went with the picker's Favorites lane.)
 import { describe, expect, it } from "vitest"
 import * as keys from "./keys"
 
 describe("keys", () => {
    it("collapses the per-store builders onto the home store's spelling", () => {
-      expect([keys.PINS_KEY, keys.PLAYER_KEY, keys.FAVORITES_KEY]).toEqual(["srr-pins", "srr-player", "srr-favorites"])
+      expect([keys.PINS_KEY, keys.PLAYER_KEY]).toEqual(["srr-pins", "srr-player"])
    })
 
    it("exports constants only: no per-store builder, no multi-store or sync key", () => {
@@ -24,6 +25,7 @@ describe("keys", () => {
          "profileTsKey",
          "playerStateKey",
          "favoritesKey",
+         "FAVORITES_KEY",
          "PER_STORE_KEYS",
          "SYNC_URL_KEY",
          "MOUNTS_KEY",

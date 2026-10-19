@@ -96,14 +96,15 @@ console in, and because its phases shipped as one change set nothing ever linked
 there is no redirect and the reader's hash grammar (§5.3) did not grow.
 
 - **Feeds** are the picker's **Manage face** (D82). The picker has two faces that share only the list
-  container and the close chevron. The **Filter face** is the reader's: `Feeds`, ★ and Show read in
-  the header, the "Filter feeds…" box, the lanes and the feeds with their unread counts, row modes pick
-  and ★ (the Info row mode, its ⓘ toggle, the feed info card and the watch-rule card are gone). The
+  container and the close chevron. The **Filter face** is the reader's: `Feeds` and Show read in
+  the header, the "Filter feeds…" box, the lanes and the feeds with their unread counts, a row tap
+  picking the filter (the Info row mode, its ⓘ toggle, the feed info card, the watch-rule card and
+  the ★ Favorites row mode with its lane are gone). The
   **Manage face** is the operator's: `Manage feeds`, **ⓘ** (the store card) and "Add feed…" in the
   header, a "Find a feed…" box, then every feed exactly once under plain tag
   captions (a caption tap opens that tag's rollup card; "Untagged" is a caption with no card), each
   row with its source dot, title, host and health note (error / stale). No counts, no scope chips, no
-  Favorites lane, no WATCH, and independent of "Show read" (never-fetched and fully read feeds are
+  WATCH, and independent of "Show read" (never-fetched and fully read feeds are
   listed). Its only entry is the settings menu's **Manage feeds…**; closing the panel leaves it, and
   the toolbar's filter button always opens the Filter face. A feed row tap opens the **feed card**,
   the one feed dialog: admin's fields (title, URL + probe, tag, recipe, no-title, expiry, dedup

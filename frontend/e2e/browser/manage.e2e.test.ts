@@ -239,7 +239,6 @@ describe("browser: the management dialogs", () => {
          expect(await page.$eval(".srr-picker", (e) => e.classList.contains("srr-picker-managemode"))).toBe(true)
          expect(await page.$eval(".srr-picker-add", (e) => (e as HTMLElement).hidden)).toBe(false)
          expect(await page.$eval(".srr-picker-add", (e) => e.textContent)).toBe("Add feed…")
-         expect(await page.$eval(".srr-picker-fav", (e) => (e as HTMLElement).hidden)).toBe(true)
          expect(await page.$eval(".srr-picker-showread", (e) => (e as HTMLElement).hidden)).toBe(true)
 
          await page.click(".srr-picker-add")

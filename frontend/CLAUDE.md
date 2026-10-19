@@ -33,8 +33,8 @@ From the repository root (`make`), or `npm run <script>` inside `frontend/`:
 
 Entry: `src/index.html` → `src/styles.css` + `src/js/app.ts`. Management is in the same document
 (design §4, D81), as `src/js/manage/`: the picker (`picker.ts`) has two faces (D82) that share only
-the list container — the Filter face (`Feeds`, ★, Show read; the lanes and feeds with counts; row
-modes pick and ★) and the Manage face (`Manage feeds`, "Add feed…", a "Find a feed…" box, an "All
+the list container — the Filter face (`Feeds`, Show read; the lanes and feeds with counts; a row
+tap picks the filter) and the Manage face (`Manage feeds`, "Add feed…", a "Find a feed…" box, an "All
 feeds" row that opens the store card, every feed once under plain tag captions that open the tag
 card, each row with its host and health note). On the Manage face a feed row tap opens the feed
 card, the header's "Add feed…" the empty one, and the store card carries the pulse, "Fetch all" and

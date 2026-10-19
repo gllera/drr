@@ -4,11 +4,10 @@
 // list underneath keeps its scroll position untouched while it's open.
 //
 // The FILTER face (reading) is what the toolbar's filter button (.srr-filter,
-// both surfaces) opens: the [ALL] / ★ Saved scope chips, the ★ Favorites lane,
-// the tag groups, WATCH and the feed rows — source-color chips, health-tinted
-// labels, unread badges. Picking a row closes the overlay and re-filters the
-// LIST (app.ts onSelect → selectFilter); the header's ★ toggle makes a feed
-// row tap mark a favorite instead. It also owns the header "Show read" toggle
+// both surfaces) opens: the [ALL] / ★ Saved scope chips, the tag groups, WATCH
+// and the feed rows — source-color chips, health-tinted labels, unread badges.
+// Picking a row closes the overlay and re-filters the LIST (app.ts onSelect →
+// selectFilter). It also owns the header "Show read" toggle
 // (the unread-only view mode — onToggleShowRead flips it via app.ts, which
 // reconciles the surface underneath, then the picker re-renders its own
 // rows). The remaining settings live on the now-viewing readout's anchored
@@ -21,21 +20,20 @@
 // opens the store card (pulse, "Fetch all", "Maintenance…"), then every feed
 // exactly once under plain tag captions — a caption opens the tag's rollup
 // card — each row with its host and its health note. No counts, no scope
-// chips, no Favorites lane, no WATCH, and independent of "Show read": the
+// chips, no WATCH, and independent of "Show read": the
 // never-fetched and fully-read feeds one manages are listed. A feed row tap
 // opens the feed card, which is the editor (manage/feed-editor.ts, a native
 // <dialog> above the overlay; its Health and Content sections are
 // manage/feed-health.ts's). The store and tag cards stay on the reader's own
 // .srr-info-dialog overlay, built from the same info-grid primitives.
 //
-// RDR9 ("picker ergonomics at scale") adds three things to the panel, all of
-// them local to this module: a type-to-filter row search in the header, a
-// remembered scroll offset across opens (per face), and the ★ Favorites lane.
+// RDR9 ("picker ergonomics at scale") adds two things to the panel, both of
+// them local to this module: a type-to-filter row search in the header and a
+// remembered scroll offset across opens (per face).
 import { VERSION } from "./base"
 import * as data from "./data"
 import { openModal } from "./dropdown"
 import { countBadge, el, formatBytes, isStale, stampSrc, timeAgoProse } from "./fmt"
-import { FAVORITES_KEY } from "./keys"
 import { errText } from "./manage/api"
 import { addFeed, editFeed } from "./manage/feed-editor"
 import { addRow, feedGrade, fmtTime, infoSection, type Grade } from "./manage/feed-health"
@@ -52,7 +50,6 @@ import * as refresh from "./refresh"
 // folding rule in the reader rather than a hand-synced second copy — the same
 // argument urlish.ts makes for its URL regexes.
 import { fold } from "./search"
-import { readIdSet, writeIdSet } from "./storage"
 
 // A feed as the resident /api/state lists it (data.ts, step-5 design §4.5).
 type Feed = data.Feed
@@ -77,21 +74,16 @@ let titleEl: HTMLElement
 // = read articles shown = unread-only OFF), synced on every render(). Filter
 // face only: the Manage face lists every feed whatever the mode.
 let showReadBtn: HTMLElement
-// The header's "★" favorites toggle (RDR9) — while pressed, tapping a FEED row
-// marks/unmarks it instead of filtering. Filter face only.
-let favBtn: HTMLElement
 // The header's "Add feed…" button — the Manage face's one extra control.
 let addBtn: HTMLButtonElement
 // The Manage face's ⓘ — the store card ("All feeds").
 let storeBtn: HTMLButtonElement
-// What a row tap MEANS. One variable, not booleans, because the modes are
-// mutually exclusive by construction: entering one leaves the others, and a tap
-// can never mean two things at once. "pick" and "fav" are the Filter face's
-// two row modes; "manage" IS the Manage face (D82) — a different row set, not
-// a different meaning for the same rows — and nothing toggles into or out of it
-// but openManage() and open(). Ephemeral — reset to "pick" on every open(), so
-// the overlay always comes up as the Filter face in its primary picking mode.
-type RowMode = "pick" | "fav" | "manage"
+// What a row tap MEANS. "pick" is the Filter face's row mode; "manage" IS the
+// Manage face (D82) — a different row set, not a different meaning for the same
+// rows — and nothing toggles into or out of it but openManage() and open().
+// Ephemeral — reset to "pick" on every open(), so the overlay always comes up
+// as the Filter face.
+type RowMode = "pick" | "manage"
 let rowMode: RowMode = "pick"
 let hooks: PickerHooks
 // The type-to-filter row search (RDR9).
@@ -138,8 +130,6 @@ export function setup(el: HTMLElement, h: PickerHooks): void {
    // open — you keep browsing feeds after flipping.
    showReadBtn = el.querySelector(".srr-picker-showread") as HTMLElement
    showReadBtn.addEventListener("click", () => hooks.onToggleShowRead())
-   favBtn = el.querySelector(".srr-picker-fav") as HTMLElement
-   favBtn.addEventListener("click", () => setRowMode(rowMode === "fav" ? "pick" : "fav"))
    // "Add feed…" shows on the Manage face alone (setRowMode toggles its hidden
    // property); the editor loads the overview snapshot itself.
    addBtn = el.querySelector(".srr-picker-add") as HTMLButtonElement
@@ -167,8 +157,8 @@ export function setup(el: HTMLElement, h: PickerHooks): void {
    })
    // Delegated row tap: every row carries data-value (feed id / tag / "" /
    // ~saved). The tag collapse toggle stops its own click, but guard anyway.
-   // On the Filter face a tap picks the filter, or in favorites mode marks the
-   // feed; on the Manage face it opens the row's card (openRowManage).
+   // On the Filter face a tap picks the filter; on the Manage face it opens the
+   // row's card (openRowManage).
    filterBox.addEventListener("click", (e) => {
       const t = e.target as HTMLElement
       if (t.closest(".srr-tag-toggle")) return
@@ -176,7 +166,6 @@ export function setup(el: HTMLElement, h: PickerHooks): void {
       if (!a) return
       e.preventDefault()
       if (rowMode === "manage") openRowManage(a.dataset.value!)
-      else if (rowMode === "fav") toggleFavorite(a.dataset.value!)
       else hooks.onSelect(a.dataset.value!)
    })
    infoDialog = document.querySelector(".srr-info-dialog")
@@ -249,24 +238,18 @@ export function render(): void {
    else renderFilterList()
 }
 
-// The row mode, and with it the face. "pick" ↔ "fav" flips what a Filter-face
-// row tap MEANS (pick the filter / mark a favorite): the rows themselves don't
-// change — the root class is a styling hook for the mode's affordance, and the
-// pressed ★ is what announces the changed meaning. "manage" is the other face
-// (D82): the header reads "Manage feeds", ★ and "Show read" give way to "Add
-// feed…", the box says "Find a feed…", and crossing into or out of it on an
-// open panel re-renders — a different row set, with its own scroll memory.
+// The row mode, and with it the face. "manage" is the other face (D82): the
+// header reads "Manage feeds", "Show read" gives way to ⓘ and "Add feed…", the
+// box says "Find a feed…", and crossing into or out of it on an open panel
+// re-renders — a different row set, with its own scroll memory.
 // The controls hide through the hidden PROPERTY, not a class: styles.css's
 // [hidden] rules would outrank a display override.
 function setRowMode(m: RowMode): void {
    const wasManage = rowMode === "manage"
    const manage = m === "manage"
    rowMode = m
-   favBtn.setAttribute("aria-pressed", String(m === "fav"))
-   root.classList.toggle("srr-picker-favmode", m === "fav")
    root.classList.toggle("srr-picker-managemode", manage)
    titleEl.textContent = manage ? "Manage feeds" : "Feeds"
-   favBtn.hidden = manage
    showReadBtn.hidden = manage
    addBtn.hidden = !manage
    storeBtn.hidden = !manage
@@ -376,37 +359,6 @@ function applyQuery(): void {
    }
 }
 
-// ── Favorites (RDR9) ─────────────────────────────────────────────────────────
-
-// The favorite feed ids, device-local, under the one store's key (keys.ts
-// FAVORITES_KEY, the home spelling `srr-favorites`). Storage that throws
-// (private mode, disabled by policy) degrades to "no favorites"; the lane is a
-// convenience and must never be able to break the panel.
-function readFavorites(): Set<number> {
-   return readIdSet(FAVORITES_KEY)
-}
-
-function writeFavorites(ids: Set<number>): void {
-   writeIdSet(FAVORITES_KEY, ids)
-}
-
-// A favorites-mode row tap. Only FEEDS have favorites — a tag is already a lane
-// and the scope chips are meta filters, so both are inert here.
-function toggleFavorite(value: string): void {
-   const id = nav.feedIdOf(value)
-   if (id === null) return
-   const favs = readFavorites()
-   if (!favs.delete(id)) favs.add(id)
-   writeFavorites(favs)
-   // The lane is part of the rendered rows, so the mark rebuilds them. Hold the
-   // offset across the rebuild so the row you just tapped stays under your
-   // thumb (the lane appearing or vanishing above it still shifts the rows by
-   // its own height — that motion IS the feedback for the mark).
-   const top = root.scrollTop
-   render()
-   root.scrollTop = top
-}
-
 // ── Filter list ──────────────────────────────────────────────────────────────
 
 // The row's label. It rides in its own span so a flex row (scope chip / feed /
@@ -447,20 +399,10 @@ function srcChip(feedId: number): HTMLSpanElement {
    return s
 }
 
-function feedLink(ch: Feed, className: string, fav: boolean): HTMLAnchorElement {
+function feedLink(ch: Feed, className: string): HTMLAnchorElement {
    // A feed is findable by its tag as well as its name: typing a desk shows the
    // feeds filed under it even when the collapsed group header is off screen.
    const a = link(String(ch.id), ch.title, `${className} srr-feed-row`.trim(), ch.title, ch.tag ?? "")
-   if (fav) {
-      a.dataset.fav = "1"
-      const star = el("span", "srr-fav-star")
-      // aria-hidden: the ★ Favorites lane, with a real text header, is what
-      // carries this membership non-visually — the glyph would otherwise read
-      // out on every row of that lane AND its twin in the tag group.
-      star.setAttribute("aria-hidden", "true")
-      star.textContent = "★"
-      a.appendChild(star)
-   }
    const grade = feedGrade(ch)
    if (grade !== "") {
       const ferr = ch.ferr ?? ""
@@ -501,7 +443,7 @@ function activeTag(): string {
    return key
 }
 
-// A tag group's collapse chevron — one builder for the ★ Favorites lane and the
+// A tag group's collapse chevron — one builder for the Watch lane and the
 // regular tag groups, so the collapse behavior cannot drift between them. It
 // stops its own click so the header's delegated filter-pick never fires.
 function collapseToggle(groupDiv: HTMLElement): HTMLElement {
@@ -524,8 +466,8 @@ function collapseToggle(groupDiv: HTMLElement): HTMLElement {
 // the signature. A count change re-renders the panel anyway, and an offset
 // measured against the same rows still points at the row it was taken on.)
 function rowSignature(): string {
-   const rows = filterBox.querySelectorAll<HTMLElement>("[data-value], .srr-fav-header")
-   const tokens = [...rows].map((e) => e.dataset.value ?? "★")
+   const rows = filterBox.querySelectorAll<HTMLElement>("[data-value]")
+   const tokens = [...rows].map((e) => e.dataset.value!)
    return `${rowMode === "manage" ? "m" : "f"}${nav.isUnreadOnly() ? "u" : "a"}|${tokens.join(",")}`
 }
 
@@ -541,7 +483,6 @@ function renderFilterList(): void {
    const frag = document.createDocumentFragment()
    const unreadRows: [HTMLAnchorElement, Feed][] = []
    const headerRows: [HTMLElement, Feed[], number][] = []
-   const favs = readFavorites()
 
    // The two meta filters ride side by side as a scope-chip pair above the
    // feed rows — they aren't feeds (no source chip, no health), so they read
@@ -562,30 +503,21 @@ function renderFilterList(): void {
    }
    frag.appendChild(scope)
 
-   // ★ Favorites — the pinned lane above the tag groups (RDR9). A favorite is
-   // rendered here IN ADDITION to its normal row, not moved out of it: the tag
-   // groups mirror how the feeds are FILED (the wire's own `tag`), and a header
-   // whose health tint and unread rollup describe members it no longer lists
-   // would simply be lying; the active-filter auto-expand ("show me where I
-   // am") also has to find the feed inside its tag. A favorite is a shortcut,
-   // not a re-filing — so it appears twice, and the one place that would
-   // double-count it (the [ALL] total) is nav's store-wide sum instead.
-   // One group builder for both lanes below. The append ORDER is load-bearing and
-   // easy to get subtly wrong twice: fillUnread inserts each badge BEFORE the
+   // One group builder for the tag groups. The append ORDER is load-bearing and
+   // easy to get subtly wrong: fillUnread inserts each badge BEFORE the
    // header's .srr-tag-toggle, so the toggle must already be attached when the
    // header is pushed onto headerRows.
    // Build one feed row AND enrol it for its unread badge. The push is the row's
-   // ONLY enrolment — fillUnread walks unreadRows and nothing else — so a third
+   // ONLY enrolment — fillUnread walks unreadRows and nothing else — so a second
    // build site written without it would produce rows that silently never get a
    // count. One builder means it cannot be forgotten.
    const feedRow = (ch: Feed, base: string): HTMLElement => {
-      const item = feedLink(ch, cls(base, String(ch.id)), favs.has(ch.id))
+      const item = feedLink(ch, cls(base, String(ch.id)))
       unreadRows.push([item, ch])
       return item
    }
 
-   // `unread` is the header's badge: the tag's own count (nav.tagUnread), or for
-   // the ★ Favorites lane — which is not a tag — the sum over its members.
+   // `unread` is the header's badge: the tag's own count (nav.tagUnread).
    const addGroup = (header: HTMLElement, members: Feed[], groupCls: string, unread: number): void => {
       const groupDiv = el("div", groupCls)
       headerRows.push([header, members, unread])
@@ -593,19 +525,6 @@ function renderFilterList(): void {
       groupDiv.appendChild(header)
       for (const ch of members) groupDiv.appendChild(feedRow(ch, "srr-tag-item"))
       frag.appendChild(groupDiv)
-   }
-
-   const favFeeds = [...sortedTags.flatMap((t) => tagged.get(t)!), ...untagged].filter((ch) => favs.has(ch.id))
-   if (favFeeds.length > 0) {
-      // A plain div, not a link: the lane is a VIEW of feeds you marked, not a
-      // filter token nav can resolve, so a tap on it has nothing to select.
-      const header = el("div", "srr-tag-header srr-fav-header")
-      header.appendChild(rowTitle("★ Favorites"))
-      stampMatch(header, "★ Favorites")
-      // Every member is a favourite by construction, so feedLink's own
-      // favs.has(ch.id) is the `true` this lane used to pass explicitly.
-      const unread = favFeeds.reduce((sum, ch) => sum + nav.feedUnread(ch.id), 0)
-      addGroup(header, favFeeds, "srr-tag-group srr-fav-group", unread)
    }
 
    for (const tag of sortedTags) {
@@ -630,7 +549,9 @@ function renderFilterList(): void {
    const rules = Object.keys(data.watchRules()).sort()
    if (rules.length > 0) {
       const groupDiv = el("div", "srr-tag-group srr-watch-group")
-      // A plain div, like the ★ Favorites header: the group is not a lane itself.
+      // A plain div, not a link: the group is a VIEW over the rules, not a lane
+      // itself (no filter token nav could resolve), so a tap on it has nothing
+      // to select.
       const header = el("div", "srr-tag-header srr-watch-header")
       header.appendChild(rowTitle("Watch"))
       stampMatch(header, "Watch")
@@ -661,11 +582,10 @@ function renderFilterList(): void {
    fillUnread(unreadRows, headerRows, allRow)
    fillWatch(watchRows)
    // The signature the scroll memory is compared against — every row token in
-   // render order (favorites duplicate deliberately: gaining or losing the lane
-   // IS a different panel) plus the view mode.
+   // render order plus the view mode.
    rowSig = rowSignature()
    // Re-apply the live query: render() is also called with one up (the Show-read
-   // flip, a favorite mark, a count change), and the fresh rows come out unfiltered.
+   // flip, a count change), and the fresh rows come out unfiltered.
    applyQuery()
 }
 
@@ -678,9 +598,8 @@ function fillUnread(
    headers: [HTMLElement, Feed[], number][],
    allRow: HTMLAnchorElement,
 ): void {
-   // [ALL]'s number is the whole backlog, nav's store-wide sum — never a sum
-   // over the rows, which would count every ★ Favorites feed twice and put the
-   // headline number above the app badge. Absent at zero, like every row's.
+   // [ALL]'s number is the whole backlog, nav's store-wide sum. Absent at zero,
+   // like every row's.
    const total = nav.allUnread()
    if (total > 0) allRow.appendChild(unreadBadge(total))
    const hideRead = nav.isUnreadOnly()
@@ -688,10 +607,8 @@ function fillUnread(
    for (const [a, ch] of rows) {
       const n = nav.feedUnread(ch.id)
       // Flex rows: the count sits inline right after the (shrink-to-fit)
-      // title — "Source ×12" — so the title ellipsizes ahead of it. On a
-      // favorite the trailing ★ is pinned to the row's far edge, so the badge
-      // goes BEFORE it and the "name ×N" phrase stays unbroken.
-      if (n > 0) a.insertBefore(unreadBadge(n), a.querySelector(".srr-fav-star"))
+      // title — "Source ×12" — so the title ellipsizes ahead of it.
+      if (n > 0) a.appendChild(unreadBadge(n))
       if (hideRead && n === 0 && String(ch.id) !== activeKey) a.classList.add("srr-hidden")
    }
    for (const [h, group, n] of headers) {
@@ -726,9 +643,9 @@ function hostOf(url: string): string {
 // A Manage-face feed row: the source chip, the title, the host beside it, and
 // — when the feed is graded — its health note on a second line: the fetch
 // error itself, or the staleness sentence. No unread count (this face does not
-// read), no ★ (favorites are the Filter face's). data-grade tints the title
-// as on the Filter face; the note is the row's own text, so no title/aria
-// cue is needed. The row is findable by its title, host and tag.
+// read). data-grade tints the title as on the Filter face; the note is the
+// row's own text, so no title/aria cue is needed. The row is findable by its
+// title, host and tag.
 function manageRow(ch: Feed, underTag: boolean): HTMLAnchorElement {
    const host = hostOf(ch.url)
    const cls = `${underTag ? "srr-tag-item " : ""}srr-feed-row srr-manage-row`
@@ -762,7 +679,7 @@ function manageCaption(tag: string | null): HTMLElement {
 // last under an inert "Untagged" caption (only when there is a tag to tell
 // them from). Every feed, whatever "Show read" says: the never-fetched and the
 // fully-read feeds are exactly the ones one comes here to look at. No scope
-// chips, no ★ Favorites lane, no WATCH, no counts. A tag's caption and rows
+// chips, no WATCH, no counts. A tag's caption and rows
 // ride in a .srr-tag-group so the type-to-filter treats them as the Filter
 // face's groups: a caption that matches shows its whole tag, a row that
 // matches keeps its caption.

@@ -97,7 +97,6 @@ type Picker = typeof import("./picker")
 const SKELETON =
    `<section class="srr-picker" hidden>` +
    `<header class="srr-picker-head"><h2 class="srr-picker-title">Feeds</h2>` +
-   `<button class="srr-picker-fav" aria-pressed="false"></button>` +
    `<button class="srr-picker-store" hidden></button>` +
    `<button class="srr-picker-add" hidden>Add feed…</button>` +
    `<button class="srr-picker-showread" aria-pressed="false"></button>` +
@@ -182,7 +181,7 @@ async function mount(): Promise<Picker> {
 
 beforeEach(() => {
    vi.clearAllMocks()
-   localStorage.clear() // the favorites lane (RDR9) persists through keys.ts
+   localStorage.clear()
    data.db.feeds = {} // plain shared state, not a mock — reset by hand
    nav.getCurrentFilterKey.mockReturnValue("")
    nav.savedCount.mockReturnValue(0)
@@ -1016,7 +1015,7 @@ describe("type-to-filter (RDR9)", () => {
       const picker = await mount()
       picker.open()
       type("ambito")
-      picker.render() // e.g. the Show-read flip, a favorite mark or a count change
+      picker.render() // e.g. the Show-read flip or a count change
       expect(visible()).toEqual(["2"])
    })
 })
@@ -1077,105 +1076,6 @@ describe("scroll memory (RDR9)", () => {
       picker.close()
       picker.open()
       expect(el().scrollTop).toBe(0)
-   })
-})
-
-// RDR9 — the ★ Favorites lane above the tag groups, marked through a third
-// header row-mode (the same idiom the per-row ⓘ buttons were replaced by).
-describe("favorites lane (RDR9)", () => {
-   const FAV_KEY = "srr-favorites" // keys.ts FAVORITES_KEY: the home store's spelling (RDR-17)
-   const twoFeeds = () =>
-      data.groupFeedsByTag.mockReturnValue({
-         tagged: new Map([["news", [feed({ id: 1, title: "A", tag: "news" })]]]),
-         sortedTags: ["news"],
-         untagged: [feed({ id: 2, title: "B" })],
-      })
-   const favMode = () => $(".srr-picker-fav").click()
-   const laneValues = () =>
-      $$(".srr-picker-filter .srr-fav-group a[data-value]").map((a) => (a as HTMLElement).dataset.value)
-
-   it("marks a feed in favorites mode, persists it, and renders the lane above the tags", async () => {
-      twoFeeds()
-      const picker = await mount()
-      picker.open()
-      expect($(".srr-picker-filter").querySelector(".srr-fav-group")).toBeNull()
-      favMode()
-      $('.srr-picker-filter a[data-value="2"]').dispatchEvent(click())
-      expect(hooks.onSelect).not.toHaveBeenCalled() // marking is not picking
-      expect($(".srr-info-dialog").classList.contains("srr-open")).toBe(false)
-      expect(JSON.parse(localStorage.getItem(FAV_KEY)!)).toEqual([2])
-      expect(laneValues()).toEqual(["2"])
-      // The lane is the FIRST group in the panel, above the tag groups …
-      const groups = $$(".srr-picker-filter .srr-tag-group")
-      expect(groups[0].classList.contains("srr-fav-group")).toBe(true)
-      // … and the feed keeps its normal row too (a favorite is a shortcut, not
-      // a re-filing), so it renders twice.
-      expect($$('.srr-picker-filter a[data-value="2"]')).toHaveLength(2)
-      // Tapping it again in favorites mode un-marks it.
-      $('.srr-picker-filter .srr-fav-group a[data-value="2"]').dispatchEvent(click())
-      expect(JSON.parse(localStorage.getItem(FAV_KEY)!)).toEqual([])
-      expect($(".srr-picker-filter").querySelector(".srr-fav-group")).toBeNull()
-   })
-
-   it("round-trips a stored lane on a fresh mount, dropping ids the store no longer has", async () => {
-      localStorage.setItem(FAV_KEY, JSON.stringify([2, 99]))
-      twoFeeds()
-      const picker = await mount()
-      picker.open()
-      expect(laneValues()).toEqual(["2"]) // 99 is gone from the store — not rendered
-      expect($$('.srr-picker-filter a[data-fav="1"]')).toHaveLength(2) // both copies wear the mark
-   })
-
-   it("survives a corrupt stored value instead of breaking the panel", async () => {
-      localStorage.setItem(FAV_KEY, "{not json")
-      twoFeeds()
-      const picker = await mount()
-      picker.open()
-      expect($(".srr-picker-filter").querySelector(".srr-fav-group")).toBeNull()
-      expect($$(".srr-picker-filter a[data-value]").length).toBeGreaterThan(0)
-   })
-
-   it("counts a favorite ONCE in [ALL] though its row renders twice; the lane header sums its members", async () => {
-      localStorage.setItem(FAV_KEY, JSON.stringify([1]))
-      twoFeeds()
-      seedUnread({ 1: 3, 2: 4 }, { news: [1] })
-      const picker = await mount()
-      picker.open()
-      expect($('.srr-picker-filter a[data-value=""]').querySelector(".srr-unread")!.textContent).toBe("×7")
-      // Both copies of the favorite still carry their own badge.
-      expect($$('.srr-picker-filter a[data-value="1"] .srr-unread').map((e) => e.textContent)).toEqual(["×3", "×3"])
-      // The ★ Favorites header is not a tag: its badge is the sum over the lane.
-      expect($(".srr-picker-filter .srr-fav-header").querySelector(".srr-unread")!.textContent).toBe("×3")
-   })
-
-   it("is inert on rows that have no favorite — tags and the scope chips", async () => {
-      twoFeeds()
-      nav.savedCount.mockReturnValue(1)
-      const picker = await mount()
-      picker.open()
-      favMode()
-      $(".srr-picker-filter .srr-tag-header").dispatchEvent(click())
-      $('.srr-picker-filter a[data-value=""]').dispatchEvent(click())
-      $('.srr-picker-filter a[data-value="~saved"]').dispatchEvent(click())
-      expect(localStorage.getItem(FAV_KEY)).toBeNull()
-      expect(hooks.onSelect).not.toHaveBeenCalled()
-   })
-
-   it("the ★ toggle tracks aria-pressed, a second tap leaves the mode, and open() resets it", async () => {
-      twoFeeds()
-      const picker = await mount()
-      picker.open()
-      favMode()
-      expect($(".srr-picker-fav").getAttribute("aria-pressed")).toBe("true")
-      expect($(".srr-picker").classList.contains("srr-picker-favmode")).toBe(true)
-      favMode() // second tap: back to picking
-      expect($(".srr-picker-fav").getAttribute("aria-pressed")).toBe("false")
-      expect($(".srr-picker").classList.contains("srr-picker-favmode")).toBe(false)
-      favMode()
-      picker.close()
-      picker.open()
-      expect($(".srr-picker-fav").getAttribute("aria-pressed")).toBe("false")
-      expect($(".srr-picker").classList.contains("srr-picker-favmode")).toBe(false)
    })
 })
 
@@ -1257,13 +1157,12 @@ describe("the Manage face", () => {
       return picker
    }
 
-   it("openManage() shows the Manage header: title, Add feed…, no ★ or Show read, Find a feed…", async () => {
+   it("openManage() shows the Manage header: title, Add feed…, no Show read, Find a feed…", async () => {
       const picker = await mountRows()
       expect(picker.isOpen()).toBe(true)
       expect(title()).toBe("Manage feeds")
       expect($(".srr-picker").classList.contains("srr-picker-managemode")).toBe(true)
       expect($<HTMLButtonElement>(".srr-picker-add").hidden).toBe(false)
-      expect($<HTMLButtonElement>(".srr-picker-fav").hidden).toBe(true)
       expect($<HTMLButtonElement>(".srr-picker-showread").hidden).toBe(true)
       expect(input().placeholder).toBe("Find a feed…")
    })
@@ -1275,7 +1174,6 @@ describe("the Manage face", () => {
       expect(title()).toBe("Feeds")
       expect($(".srr-picker").classList.contains("srr-picker-managemode")).toBe(false)
       expect($<HTMLButtonElement>(".srr-picker-add").hidden).toBe(true)
-      expect($<HTMLButtonElement>(".srr-picker-fav").hidden).toBe(false)
       expect($<HTMLButtonElement>(".srr-picker-showread").hidden).toBe(false)
       expect(input().placeholder).toBe("Filter feeds…")
       // The Filter face's rows are back: [ALL] + ★ Saved, the tag group with its
@@ -1291,7 +1189,6 @@ describe("the Manage face", () => {
    })
 
    it("lists captions and every feed once — no All-feeds row, scope chips, lanes, WATCH or counts", async () => {
-      localStorage.setItem("srr-favorites", JSON.stringify([1])) // a favourite is not duplicated here
       data.watchRules.mockReturnValue({ hot: rule({ total: 5, unread: 3 }) })
       seedUnread({ 1: 4, 0: 2 }, { news: [1] })
       await mountRows()
@@ -1299,8 +1196,8 @@ describe("the Manage face", () => {
       expect($$(".srr-picker-filter .srr-picker-scope")).toHaveLength(0)
       expect($(".srr-picker-filter").firstElementChild!.classList.contains("srr-tag-group")).toBe(true)
       expect($$('.srr-picker-filter a[data-value="~saved"]')).toHaveLength(0)
-      expect($$(".srr-picker-filter .srr-fav-group, .srr-picker-filter .srr-watch-group")).toHaveLength(0)
-      expect($$(".srr-picker-filter .srr-unread, .srr-picker-filter .srr-fav-star")).toHaveLength(0)
+      expect($$(".srr-picker-filter .srr-watch-group")).toHaveLength(0)
+      expect($$(".srr-picker-filter .srr-unread")).toHaveLength(0)
       expect($$(".srr-picker-filter .srr-tag-toggle")).toHaveLength(0)
       // Every feed exactly once, in render order: the tagged under its caption,
       // the untagged under "Untagged".

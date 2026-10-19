@@ -4,7 +4,7 @@
 //
 // drr has one store per origin (spec §2.5), so every key is a plain constant.
 // srr namespaced its device state per mounted store (`srr-seen@<mid>`); the
-// three per-store keys that survive are the home store's spelling, which is
+// two per-store keys that survive are the home store's spelling, which is
 // what a single-store srr device always used (step-5 design §8.5). The surviving
 // srr-* names keep their prefix (RDR-17); new keys take drr-.
 
@@ -14,9 +14,6 @@ export const PINS_KEY = "srr-pins"
 // RDR16 podcast mini-player: the persisted episode and playlist
 // (player/persist.ts), stamped with the instance its ids belong to (RDR-30).
 export const PLAYER_KEY = "srr-player"
-// RDR9 picker favorites: the feed ids pinned into the filter picker's
-// "★ Favorites" lane.
-export const FAVORITES_KEY = "srr-favorites"
 
 export const UNREAD_ONLY_KEY = "srr-unread-only"
 export const IMG_PROXY_KEY = "srr-img-proxy"
