@@ -43,7 +43,7 @@ untagged binary serves the stub page instead of the reader).
 | Package | What it owns |
 |---|---|
 | `.` (main) | The CLI (kong), `drr serve` and its routes, the MCP server, the fetch cycle, and the store session (`db.go`) the commands use over the engine |
-| `engine/` | The whole storage layer (D74): `drr.db` and every SQL statement, the article rows and their `bodies` rows (`member.go`: the member encoding), the write protocol, the read side (state, pages, search), read state, expiry, asset accounting, `store check`/`--repair` (SQL only, each body's gzip framing against its `isize` included, an article without a body row and a body row without an article, then a listing of `assets/` whose stranded atomic-write leftovers are warnings, D78; a repair deletes an orphan body and refuses over a failing `integrity_check`, a damaged body or a bodiless article). It also holds `drr.db`'s connection layer (`sqldb.go`, `schema.go`: the mandatory pragmas, the read pool and the one-connection write pool, the migrations — schema 3 adds the covering indexes `articles_feed_fetched` and `articles_id_feed` (D76), schema 4 moves the bodies into `bodies(id, body)` by a sliced table rebuild (D77) — and the per-write preconditions) and the `assets/` tree's five `Asset*` methods on `*Store` plus `SweepTempLeftovers`, the store-wide sweep of stale `<key>.tmp.<pid>.<n>` leftovers (`assetstore.go`) |
+| `engine/` | The whole storage layer (D74): `drr.db` and every SQL statement, the article rows and their `bodies` rows (`member.go`: the member encoding), the write protocol, the read side (state, pages, search), read state, expiry, asset accounting, `store check`/`--repair` (SQL only, each body's gzip framing against its `isize` included, an article without a body row and a body row without an article, then a listing of `assets/` whose stranded atomic-write leftovers are warnings, D78; a repair deletes an orphan body and refuses over a failing `integrity_check`, a damaged body or a bodiless article) and `drr.db`'s whole-file operations (`backup.go`, D78: `BackupTo`, `VACUUM INTO` a temporary name, fsynced, then hard-linked or renamed into place; `Vacuum`, `VACUUM` on the write connection then a `TRUNCATE` checkpoint; `ReferencedAssetKeys` over a snapshot). It also holds `drr.db`'s connection layer (`sqldb.go`, `schema.go`: the mandatory pragmas, the read pool and the one-connection write pool, the migrations — schema 3 adds the covering indexes `articles_feed_fetched` and `articles_id_feed` (D76), schema 4 moves the bodies into `bodies(id, body)` by a sliced table rebuild (D77) — and the per-write preconditions) and the `assets/` tree's five `Asset*` methods on `*Store` plus `SweepTempLeftovers`, the store-wide sweep of stale `<key>.tmp.<pid>.<n>` leftovers (`assetstore.go`) |
 | `mod/` | The content pipeline's modules (`#sanitize`, `#minify`, `#readability`, `#filter`, `#dedupmedia`, `#unlazy`, `#embed`, `#enclosure`, `#untrack`, `#selfhost`), external mods, the subprocess environment and secret scopes |
 | `ingest/` | Ingest strategies: the built-in `#feed` parser and discovery, and the external-command protocol |
 | `importer/`, `internal/srrimport/` | `drr import srr` (spec §6), over srr's v3 decoders frozen at `drr-fork-point` (no coverage floor; never edited except to follow a decoder bug) |
@@ -70,8 +70,8 @@ are in [`backend/docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md). Read the section 
   edit and writes exactly the changed columns (spec §3.4 rule (c)), beside `AddFeed`,
   `PutRecipe`, `SetDedupDays`; reads query the transaction on every call (the write path's feed read, `feedForWrite` over `engine.Tx.FeedRow`, skips the saved-count join the display reads `Feed`/`FeedByID` make, D76), except
   `Recipes`, read once per session and re-read after the session's own `PutRecipe` or
-  `DeleteRecipe`. `requireExistingStore` is the guard of the two commands that never create a store
-  (`store check`, `asset heal`).
+  `DeleteRecipe`. `requireExistingStore` is the guard of the commands that never create a store
+  (`store check`, `store backup`, `store vacuum`, `asset heal`).
   `withDB`/`withDBCtx` run one session, which commits when its function returns nil;
   `errRollback` rolls it back and answers nil (the dry runs). A committed write that requested a
   sweep or zeroed an asset reference runs one asset sweep after it (D47).
@@ -128,7 +128,8 @@ Spec §2.3, §3.3–§3.5 and §2.6 have the reasons; these are the rules an ord
   compressed and asset keys collected before `BEGIN`, per feed, by its worker; the fan-out's read
   transaction ends before any request. Write transactions stay short: a fetch cycle commits each
   feed in a session of its own (D75), and expiry deletes at most 5,000 rows per cycle, in the
-  cycle-end session.
+  cycle-end session. `store check --repair` and `drr store vacuum` are the
+  operator's long writes.
 - **Every write transaction checks its preconditions** right after `BEGIN IMMEDIATE`: the schema
   version is the compiled one and `drr.db`'s `(dev, ino)` is the one opened; otherwise it rolls
   back and the process exits. Nothing opens `drr.db`, `-wal` or `-shm` except through SQLite.
@@ -202,7 +203,9 @@ masked.
   `TestRemoveFeedRunsBudgetedSessions` (budgeted deletion), `TestInsertRematchesARuleChangedSinceThePreMatch`
   and `TestFetchCycleMatchesARuleEditedDuringTheFanOutLive` (the pre-match),
   `TestEvictSeenAgePassRunsOncePerUTCDay` and `TestCycleEndAgesTheSeenPoolOncePerUTCDay`. D78's:
-  `TestSweepTempLeftovers*`
+  `backup_test.go` (`TestBackupTo*`: every body, a snapshot under concurrent writes and under
+  another process's write lock, refused targets, the rename where hard links fail, no file after a
+  failure; `TestReferencedAssetKeysListsLiveKeysOnly`); `TestSweepTempLeftovers*`
   (`assetstore_test.go`), and `TestCheckWarnsAboutLeftovers` and `TestRepairSweepsStaleLeftovers`
   (`check_test.go`).
 - **API** — `serve_contract_test.go` is the read API's contract suite; `cmd_serve_test.go` is the
@@ -224,7 +227,10 @@ masked.
   one feed's row); a planted `n = 0` row witnesses that a write sweeps only after it zeroed a
   reference (D47, `TestSweepsOnceAfterAWriteThatZeroedARef`); a commit hook, a read-only shard and
   a closed read pool keep repair's sweep, re-check and list honest (D50,
-  `TestRepairFinishesAfterTheCallerGoesAway` and its two siblings in `check_test.go`).
+  `TestRepairFinishesAfterTheCallerGoesAway` and its two siblings in `check_test.go`). The hard
+  link is the exception: no portable real condition refuses one, so `hardLink` (main) and
+  `linkFile` (engine) are vars a test swaps (`TestLinkOrCopyFallsBack`,
+  `TestBackupToRenamesWhereHardLinksFail`).
 - **The fetch cycle** — `fetch_perfeed_test.go` pins the per-feed commits of spec §3.3 end to end
   (D75): `TestFetchCommitsEachFeedAsItFinishes`,
   `TestFetchWithinFeedOrderDatelessFirstNoCrossFeedSort`, `TestFetchFailedFeedCommitIsIsolated`,
@@ -237,8 +243,10 @@ masked.
   request order and polls of the store, never on a fixed sleep; `fetch_commit_test.go` drives
   `commitFeed` and `closeCycle` directly (`commitIn`), and
   `TestFetchMarkDuringTheFanOutKeepsCountersExact` is the counter oracle across a cycle.
-- **Store operations (D78)** — `leftover_sweep_test.go` (`TestCloseCycleSweepsStrandedLeftovers`) and
-  `leftover_sweep_linux_test.go` (`TestServeStartupSweepsStrandedLeftovers`) drive the leftover sweep.
+- **Store operations (D78)** — `cmd_store_backup_test.go` and `cmd_store_vacuum_test.go`
+  drive the two commands (`TestStoreCommandsRefuseAMissingStore`: neither creates a store);
+  `leftover_sweep_test.go` (`TestCloseCycleSweepsStrandedLeftovers`) and
+  `leftover_sweep_linux_test.go` (`TestServeStartupSweepsStrandedLeftovers`) the leftover sweep.
 - **Helpers** — `testhelpers_test.go` (`testGlobals`, `setupTestDB`, `captureCmdStdout`,
   `getOptional`), `seam_test.go` (the store-touching helpers: `openDB`/`reopenDB`'s snapshot,
   `editFeed`/`editIn`, `putArticles`, `holdStoreLock`); `session_test.go` holds the session-level

@@ -87,6 +87,8 @@ type StoreGroup struct {
 	Dedup   DedupCmd        `cmd:"" help:"Print or set the store-wide default dedup horizon (in days)."`
 	Migrate StoreMigrateCmd `cmd:"" help:"Create or migrate drr.db in the data dir to this binary's schema version."`
 	Check   StoreCheckCmd   `cmd:"" help:"Check the store's consistency: drr.db's integrity, the title index, every counter and asset reference (exit 4 on an inconsistency). --repair rewrites what a recount can fix."`
+	Backup  StoreBackupCmd  `cmd:"" help:"Write a consistent copy of drr.db into DIR while drr runs (SQLite's VACUUM INTO); --assets also links the assets it references. Restore DIR/drr.db and DIR/assets/ together."`
+	Vacuum  StoreVacuumCmd  `cmd:"" help:"Rebuild drr.db without its free pages and print its size before and after. It holds the write lock for the whole run (seconds per 100,000 articles) and needs about twice the file free: run it with drr stopped or at a quiet moment."`
 }
 
 type CLI struct {
@@ -94,7 +96,7 @@ type CLI struct {
 	Fetch    FetchCmd    `cmd:"" help:"Fetch feed articles (one cycle, or a loop with --interval)."`
 	Art      ArtCmd      `cmd:"" aliases:"a" help:"List stored articles."`
 	Feed     FeedGroup   `cmd:"" aliases:"f" help:"Feed management."`
-	StoreCmd StoreGroup  `cmd:"" name:"store" help:"Store-level operations: config export/import, dedup default, migrate, check."`
+	StoreCmd StoreGroup  `cmd:"" name:"store" help:"Store-level operations: config export/import, dedup default, migrate, check, backup, vacuum."`
 	Import   ImportGroup `cmd:"" help:"One-shot import from another store format (drr import srr)."`
 	Asset    AssetGroup  `cmd:"" help:"Self-hosted asset tooling (repair a stored object)."`
 	Recipe   RecipeGroup `cmd:"" help:"Manage processing recipes (named {ingest, pipe} bundles)."`

@@ -132,9 +132,10 @@ Embedding (the Go module root is `backend/`, and `go:embed` cannot reach outside
     feed, holding that feed's batch only (D75), and its expiry deletes at most 5,000 rows in total,
     in the cycle-end session, feeds taken in id order (a feed the cap did not reach waits for the
     next cycle; until D75 the budget was per write phase). A feed deletion runs in sessions of at
-    most 5,000 rows each, the feed row going with the last (§3.5, D77). `store check --repair` and a
-    `POST /api/read/lane` over a large backlog are the long write transactions. The first is an
-    operator action; marks made meanwhile 409 and are retried by the outbox (§5.4).
+    most 5,000 rows each, the feed row going with the last (§3.5, D77).
+    `store check --repair`, `drr store vacuum` (D78) and a `POST /api/read/lane` over a large
+    backlog are the long write transactions. The first two are operator actions; marks made
+    meanwhile 409 and are retried by the outbox (§5.4).
 - **Read-state writes** (`POST /api/read`, `/api/read/lane`, `/api/saved`) are ordinary write
   transactions touching only SQLite rows. Behind a fetch commit they wait for its transaction (about
   80 ms for a 5,000-article batch, measured when the bodies were still pack writes; since D75 a
@@ -165,7 +166,16 @@ Embedding (the Go module root is `backend/`, and `go:embed` cannot reach outside
 CLI and flag changes:
 
 - `frontend` and `syndicate` are gone; `store compact` is removed; `drr import srr` (§6) and
-  `drr store migrate` (§3.4) are new; `gen-ts` emits API DTOs (§5.1).
+  `drr store migrate` (§3.4) are new; `gen-ts` emits API DTOs (§5.1). `drr store backup DIR
+  [--assets]` and `drr store vacuum` are new too (D78): the backup is an online snapshot of
+  `drr.db` by `VACUUM INTO`, which reads one snapshot and takes no write lock, written under a
+  temporary name in `DIR`, fsynced and only then hard-linked to `DIR/drr.db`, or renamed to it after
+  a second check where hard links fail (no crash leaves a partial one; neither replaces an existing
+  file, but for the rename's window of two system calls), and with `--assets` every asset key the
+  snapshot's `asset_refs` references (`n > 0`) is hard-linked, or copied, into `DIR/assets/`; a
+  referenced file already swept is a warning, the only report of it (`store check` stats no asset
+  file). The vacuum is SQLite's `VACUUM` on the write connection, then a WAL checkpoint, and prints
+  the file's size before and after (§3.5).
 - `inspect` becomes **`drr store check`**, SQL only (plus a listing of `assets/` for stranded temp
   files, §3.6) and all in **one read transaction** (D74):
   `PRAGMA integrity_check`; each article's body: an article without a `bodies` row has lost it,
@@ -550,9 +560,10 @@ logged no-op; a referenced key with no row is kept, never unlinked.
 `GET /api/article/{id}` answers **410 Gone** for any id at or below the highest allocated id
 (`sqlite_sequence`) that has no row; ids above it answer 404. A deleted article's body goes with its
 row, its `bodies` row deleted in the same transaction: SQLite reuses the freed pages for later
-inserts, and a `VACUUM` returns them to the filesystem. (Before D74, dead member bytes stayed in
-their packs and v1 had no compaction: the real store produces ~3.3 MB of members a day, so even
-total expiry left at most ~1.2 GB a year unreclaimed, against a 193 G disk.)
+inserts, and `drr store vacuum` (SQLite's `VACUUM`, an operator action drr never runs on its own,
+D78) returns them to the filesystem. (Before D74, dead member bytes stayed in their packs and v1
+had no compaction: the real store produces ~3.3 MB of members a day, so even total expiry left at
+most ~1.2 GB a year unreclaimed, against a 193 G disk.)
 
 ### 3.6 Assets
 
@@ -1111,4 +1122,5 @@ unless the operator objects:
    per-feed resume positions, the not-started placeholder (§5.2).
 9. **The importer copies assets** (~4.4 GB) instead of hardlinking them, so it never needs root and
    never shares an inode with srr (§6, §7).
-10. **No compaction in v1** (§3.5); since D74 a deleted body's pages are SQLite's to reuse.
+10. **No compaction in v1** (§3.5); since D74 a deleted body's pages are SQLite's to reuse, and
+    since D78 `drr store vacuum`, an operator action, returns them to the filesystem.

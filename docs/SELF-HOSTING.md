@@ -209,9 +209,49 @@ claude mcp add drr -- ssh drr.example.com sudo -u drr env DRR_CONFIG=/etc/drr/dr
 
 ## 8. Backups
 
-Stop the service (and any CLI or MCP session) and copy the whole data dir: `drr.db` (the articles'
-bodies included) and `assets/` belong together. A copy taken while drr writes can pair a database
-with an asset tree from a different moment.
+`drr store backup` takes a backup while drr serves and fetches; nothing needs to stop. Run it as the
+service user:
+
+```bash
+sudo -u drr env DRR_CONFIG=/etc/drr/drr.yaml /opt/drr/bin/drr -o /srv/drr store backup --assets /srv/drr-backup/2026-10-19
+```
+
+It writes `DIR/drr.db`, one consistent snapshot of the database (SQLite's `VACUUM INTO`): every
+transaction committed before it began, none committed after, never part of one, while fetches keep
+committing. The copy leaves the free pages out. It is written under a temporary name in `DIR`
+(`.drr.db.partial-<random>`), fsynced, and only then hard-linked to `DIR/drr.db` (renamed to it on a
+filesystem without hard links, such as FAT or some network shares), so a crash leaves at most that
+temporary file (and its `-journal`), never a partial `drr.db`; delete such leftovers. With
+`--assets` the command then hard-links every asset that snapshot references into `DIR/assets/`, or
+copies it when `DIR` is on another filesystem than the data dir: a link costs no space and stays
+the snapshot's file, because drr never changes an asset file in place. `DIR` is created when
+missing, and one that already holds a `drr.db` is refused. It prints one line,
+`backup DIR: drr.db <N> bytes, assets <K> files (<M> missing)`, or without `--assets`, which
+writes `drr.db` alone, `backup DIR: drr.db <N> bytes, assets not linked (no --assets)`.
+
+The two belong together: restore `drr.db` and `assets/` from the same `DIR`, never a database with
+an asset tree from another moment. An asset swept between the snapshot and its link (or missing
+from the store) is reported on stderr as `backup: asset <key> is referenced but missing`, and the
+command still exits 0. That warning is the only report of an absent file: `store check` judges the
+database alone and never stats an asset file, so keep the command's stderr. Hard links share the
+files with the live data dir, so a backup on the same disk covers a damaged or lost `drr.db` and a
+deleted asset, not a failing disk: copy the backups off the host for that (`rsync -aH` keeps the
+files they share as one).
+
+Measured on the development box, a copy of the production store (110,530 articles, `drr.db` 436 MiB
+at schema 4) backed up in 0.8–1.1 s to a 398 MiB `drr.db`, and linking its 453 assets added
+nothing measurable. A daily backup at 04:30 that keeps about a week, in `/etc/cron.d/drr-backup`
+(create `/srv/drr-backup` first, owned by the service user, on the data dir's filesystem):
+
+```
+30 4 * * * drr /opt/drr/bin/drr -o /srv/drr store backup --assets /srv/drr-backup/$(date +\%F) && find /srv/drr-backup -mindepth 1 -maxdepth 1 -mtime +7 -exec rm -rf {} +
+```
+
+To restore, first check the copy as the service user, `/opt/drr/bin/drr -o DIR store check`, and
+restore only a copy that checks ok (the check writes no data, but it opens the copy in WAL mode, so
+`DIR` must be writable; the backup's own stderr said which assets, if any, were missing). Then stop
+drr, move the data dir aside, put the backup's `drr.db` and `assets/` in its place, owned by the
+service user, and start drr.
 
 ## 9. Toolchain and updates
 
@@ -238,10 +278,11 @@ Re-run `sudo /opt/drr/bin/drr-update` (sudo's `secure_path` omits `/opt/drr/bin`
 update only those (`sudo /opt/drr/bin/drr-update webify`). The `drr` binary itself is not part of this: it is
 still copied over with `scp` and `install` as in section 2, then the service is restarted.
 
-**After an upgrade that changes the schema**, `drr serve` migrates `drr.db` when it starts, before it
-listens, and every other command refuses the old schema until then. Schema version 2 moves the
-article bodies out of `packs/` into `drr.db`. It is one-way for the binary: the previous binary
-refuses a schema-2 file. So **back up `drr.db` and `packs/` first**.
+**After an upgrade that changes the schema**, `drr serve` migrates `drr.db` when it starts, before
+it listens, and every other command refuses the old schema until then, `drr store backup`
+included: take the backup (section 8) with the binary that is running, before you install the new
+one. Schema version 2 moves the article bodies out of `packs/` into `drr.db`. It is one-way for the
+binary: the previous binary refuses a schema-2 file. So **back up `drr.db` and `packs/` first**.
 
 Budget disk before you start. Measured on a 308 MB `packs/`, the WAL peaked at 403 MB and `drr.db`
 grew by 388 MB, so keep roughly 2.6 times the size of `packs/` free, on top of `packs/` itself.
@@ -254,8 +295,8 @@ The recommended procedure is to stop the service, run the migration in a termina
 (a `migrating articles` line every 10,000 articles and one at the end) and errors are visible, and
 then start the service:
 
-```
-sudo -u <user> env DRR_CONFIG=/etc/drr/drr.yaml drr store migrate
+```bash
+sudo -u drr env DRR_CONFIG=/etc/drr/drr.yaml /opt/drr/bin/drr -o /srv/drr store migrate
 ```
 
 If the migration refuses (a member that cannot be read), the store is unchanged, the error names the
@@ -266,10 +307,11 @@ The migration leaves next to no free space in `drr.db` (under 1 MB on the store 
 `VACUUM` is needed after it. It only reads `packs/` and logs that it is no longer used; remove it
 once a backup exists.
 
-Schema version 3 is only two indexes on `articles`, applied by `drr serve` at startup or by `drr store
-migrate` in about a second at 110,000 articles with the file in cache, a few seconds from a cold disk; it needs no backup procedure beyond the one above. Like migration 2 it is one-way for the binary: the
-previous binary refuses a schema-3 file. To roll back, restore the backup or, with drr stopped, run
-`DROP INDEX articles_feed_fetched; DROP INDEX articles_id_feed; PRAGMA user_version = 2;` in `sqlite3`.
+Schema version 3 is only two indexes on `articles`, applied by `drr serve` at startup or by
+`drr store migrate` in about a second at 110,000 articles with the file in cache, a few seconds
+from a cold disk; it needs no backup procedure beyond the one above. Like migration 2 it is one-way
+for the binary: the previous binary refuses a schema-3 file. To roll back, restore the backup: no
+`drr` command resets a store to schema 2.
 
 Schema version 4 moves each article's body out of its `articles` row into a `bodies` table of its
 own, so a mark or a scan no longer reads a page per article. It is a table rebuild inside one
@@ -286,14 +328,27 @@ refused migration (disk full, a foreign-key violation found by the final check) 
 the store stays at version 3 and the previous binary still works, but under `Restart=always` the
 service would retry the whole rebuild every restart, which is why running `drr store migrate` in a
 terminal first, as for schema 2, is the recommended way. A
-`VACUUM` afterwards is optional: with drr stopped, `sudo -u <user> sqlite3 drr.db 'VACUUM'` returned
-those pages to the filesystem in about 2 s (436 to 398 MiB), but it writes a second copy of the
-database while it runs, so it needs about twice the size of `drr.db` free.
+`drr store vacuum` afterwards (below) is optional: on the development box it returned those pages to
+the filesystem in 2.0–2.3 s (457,322,496 to 416,960,512 bytes, 436 to 398 MiB).
 
-Deleting a large feed frees pages inside `drr.db` that later fetches reuse; the file itself never
-shrinks. To give the space back after a big deletion, stop drr and run `VACUUM` on `drr.db` with
-`sqlite3` (it needs about twice the file in free disk and takes a few seconds per 100,000 articles), then start drr
-again. Nothing in drr runs it for you (D77).
+Deleting a large feed frees pages inside `drr.db` that later fetches reuse; the file itself shrinks
+only when `drr store vacuum` rebuilds it, which drr never runs on its own (D78). To give the space
+back after a big deletion:
+
+```bash
+sudo -u drr env DRR_CONFIG=/etc/drr/drr.yaml /opt/drr/bin/drr -o /srv/drr store vacuum
+```
+
+It prints the file's size before and after (`drr.db: <before> → <after> bytes`). The shrink happens
+in the WAL checkpoint after the rebuild, which waits up to the 15 s busy timeout for readers still on
+an older snapshot; a reader that outlasts it leaves a warning and an unchanged size (`X → X bytes`),
+and the file shrinks at a later checkpoint, or when you run the command again. It holds the
+store's write lock for the whole run, a few seconds per 100,000 articles (2.0–2.3 s at 110,530 on
+the development box), so a fetch or a mark that commits meanwhile waits for it, and fails as busy
+past the 15 s busy timeout; readers keep reading. Run it with drr stopped or at a quiet moment, with
+about twice the size of `drr.db` free: SQLite builds the new copy in a temporary file (in
+`SQLITE_TMPDIR` or `TMPDIR`, else `/var/tmp`) and then writes it back through the WAL, and the two
+peaked at 798 MiB beside the 436 MiB file above.
 
 ## 10. The daily digest
 

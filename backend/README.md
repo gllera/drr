@@ -28,14 +28,17 @@ drr.db, drr.db-wal, drr.db-shm   SQLite in WAL mode: feeds, recipes, watch rules
 assets/<2hex>/<16hex><ext>        self-hosted media, content-addressed
 ```
 
-Opening a data dir creates it, with a fresh `drr.db`, when it is missing; `drr store check` never
-creates one, and `drr import srr` needs an existing directory that holds no store. A `drr.db` from
-an older drr is migrated by `drr serve` at startup or by `drr store migrate`; every other command
-refuses it until then. Schema 4 (D77) keeps each body in its own `bodies` row, moved there by a table rebuild at the first start; the previous binary then refuses the file, so back up first. A data dir from before schema version 2 also holds `packs/`, which that
-migration reads once into `drr.db` and never touches again: remove it once a backup of the migrated
-store exists. SQLite's write lock is the only writer exclusion: `drr serve`, a CLI command and
-`drr mcp` can share one data dir, and a write that cannot get the lock in time fails with "store
-busy" (exit 3, HTTP 409).
+Opening a data dir creates it, with a fresh `drr.db`, when it is missing; `drr store check`,
+`store backup` and `store vacuum` never create one, and `drr import srr` needs an existing
+directory that holds no store. A `drr.db` from an older drr is migrated by `drr serve` at startup
+or by `drr store migrate`; every other command refuses it until then. Schema 4 (D77) keeps each
+body in its own `bodies` row, moved there by a table rebuild at the first start; the previous
+binary then refuses the file, so back up first (`drr store backup`, with the binary that is
+running). A data dir from before schema version 2 also holds `packs/`, which that migration reads
+once into `drr.db` and never touches again: remove it once a backup of the migrated store exists.
+SQLite's write lock is the only writer exclusion: `drr serve`, a CLI command and `drr mcp` can
+share one data dir, and a write that cannot get the lock in time fails with "store busy" (exit 3,
+HTTP 409).
 
 ## Usage
 
@@ -56,6 +59,8 @@ drr <command> [flags]
 | `store dedup` | Print or set the store-wide dedup horizon |
 | `store migrate` | Create or migrate `drr.db` to this binary's schema |
 | `store check` | Check `drr.db`'s integrity, the title index, every counter and asset reference; `--repair` rewrites what a recount can fix |
+| `store backup DIR` | Write a consistent copy of `drr.db` into `DIR` while drr runs; `--assets` also links the assets it references |
+| `store vacuum` | Rebuild `drr.db` without its free pages and print its size before and after |
 | `import srr` | One-shot import of an srr store into a new data dir (Linux) |
 | `asset heal` | Overwrite one `assets/` object in place |
 | `preview` | Run a URL through the pipeline and show the result in a browser |
@@ -519,12 +524,25 @@ it decodes back and compares (0: all). Spec §6 is the full contract.
   article asset rows; then it sweeps unreferenced assets and the leftovers older than 24 h, checks
   again. It refuses, writing nothing, when the integrity check
   fails or a body is damaged.
+- `drr store backup DIR [--assets]` writes `DIR/drr.db`, one consistent snapshot of the database
+  (SQLite's `VACUUM INTO`, without its free pages), while drr serves and fetches. The file appears
+  only complete (written under a temporary name, fsynced, then hard-linked or renamed into place),
+  and a `DIR` that already holds a `drr.db` is refused. `--assets` hard-links (or, across filesystems, copies)
+  every asset the snapshot references into `DIR/assets/`; a referenced file already gone is a
+  warning on stderr, and the command still exits 0. Restore `drr.db` and `assets/` from the same
+  `DIR`; [`docs/SELF-HOSTING.md`](../docs/SELF-HOSTING.md) §8 has a daily cron line and the restore.
+- `drr store vacuum` rebuilds `drr.db` without its free pages (SQLite's `VACUUM`, then a WAL
+  checkpoint) and prints `drr.db: <before> → <after> bytes`: the one way the file shrinks after a
+  large deletion, and drr never runs it on its own. It holds the write lock for the whole run
+  (seconds per 100,000 articles) and needs about twice the file free: run it with drr stopped or at
+  a quiet moment.
 - `drr asset heal <key> <file>` overwrites one `assets/` object in place (the one write that reuses
   an asset key) and books its new size; `--create` allows a key that does not exist,
   `-n/--dry-run` reports the old and new size and the type `/assets/` serves it as. Readers that
   already cached the old bytes keep them until their cache drops the entry.
 - `drr store export` / `drr store import` are the configuration backup: feeds (matched by URL on
-  import), recipes, watch rules and the dedup default — no articles, fetch state or read state. An
-  srr export imports too; its syndication slots are ignored with a warning.
+  import), recipes, watch rules and the dedup default — no articles, fetch state or read state
+  (`drr store backup` copies those). An srr export imports too; its syndication slots are ignored
+  with a warning.
 - `drr feed rm` refuses a feed that still has articles unless `--force`, because its articles,
   ★ Saved ones included, go with it; `-n/--dry-run` reports both counts.

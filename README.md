@@ -36,7 +36,8 @@ dist/drr -o /tmp/drr serve --interval 30m       # http://127.0.0.1:8089/
 `drr serve` accepts only loopback `Host` headers and has no login of its own. To use it from
 anywhere but the machine itself, put it behind a reverse proxy that authenticates:
 [`docs/SELF-HOSTING.md`](docs/SELF-HOSTING.md) is a worked Caddy + Authelia setup, with the systemd
-unit and the import from srr. The CLI is documented in [`backend/README.md`](backend/README.md).
+unit, the backups and the import from srr. The CLI is documented in
+[`backend/README.md`](backend/README.md).
 
 ## MCP
 
