@@ -70,9 +70,16 @@ const waitFeedCard = (p: Page, title: string) =>
    )
 const waitFeedCardGone = (p: Page) =>
    p.waitForFunction(() => !document.querySelector("dialog.srr-mdlg.feed-editor"), { timeout: 20_000 })
-// The card's section titles, in document order ("Health", "Content" in edit mode).
-const cardSections = (p: Page) =>
-   p.$$eval(`${FEED_CARD} section.srr-info-sec h3.srr-info-sec-title`, (els) => els.map((e) => e.textContent))
+// The card's readouts in document order (D85), in edit mode: the status block
+// in the head beside the title, the content line, then the notes block.
+const cardReadouts = (p: Page) =>
+   p.$$eval(
+      `${FEED_CARD} > .card-head > h3 + div.srr-feed-status, ${FEED_CARD} > p.srr-info-content, ${FEED_CARD} > div.srr-status-notes`,
+      (els) =>
+         els.map((e) =>
+            e.matches(".srr-feed-status") ? "status" : e.matches(".srr-info-content") ? "content" : "notes",
+         ),
+   )
 
 const waitRowTitles = (p: Page, want: string[]) =>
    p.waitForFunction(
@@ -149,7 +156,7 @@ describe("browser: filter picker & mark menu", () => {
    })
 
    // D82: the Manage face is the picker with the row tap re-meant — a feed row
-   // opens the one feed card (the editor, with Health and Content appended)
+   // opens the one feed card (the editor, with the status block, Content line and notes)
    // instead of picking the filter. Escape closes the card alone; the picker
    // stays on the Manage face beneath it, and a second Escape closes that.
    it("the Manage face routes a row tap to the feed card instead of filtering", async () => {
@@ -165,10 +172,16 @@ describe("browser: filter picker & mark menu", () => {
          await page.click('.srr-picker a.srr-manage-row[data-value="1"]')
          await waitFeedCard(page, "Edit feed #1")
          expect(await page.$eval(`${FEED_CARD} #f_title`, (e) => (e as HTMLInputElement).value)).toBe("Sport")
-         expect(await cardSections(page)).toEqual(["Health", "Content"])
-         expect(await page.$eval(`${FEED_CARD} .srr-info-actions .srr-info-fetch`, (e) => e.textContent)).toBe(
+         expect(await cardReadouts(page)).toEqual(["status", "content", "notes"])
+         // "Fetch now" is a footer button, right after Preview.
+         expect(await page.$eval(`${FEED_CARD} .row .srr-info-fetch`, (e) => e.textContent)).toBe("Fetch now")
+         expect(await page.$$eval(`${FEED_CARD} > .row > button`, (bs) => bs.map((b) => b.textContent))).toEqual([
+            "Delete",
+            "Preview",
             "Fetch now",
-         )
+            "Cancel",
+            "Save",
+         ])
          expect(await page.$(`${FEED_CARD} .srr-info-edit`)).toBeNull()
          // A Manage-face tap must NOT have picked the filter.
          expect((await $rowTitles(page)).length).toBe(4)
@@ -377,8 +390,9 @@ describe("browser: filter picker & mark menu", () => {
       }
    })
 
-   // Spec §3.2: the feed card's "Fetch now" POSTs /api/fetch?id= and follows
-   // the stream into the card's Health section; `done` asks for a refresh, and
+   // Spec §3.2: the feed card's "Fetch now" (a footer button) POSTs
+   // /api/fetch?id= and follows the stream into the card's status block and
+   // notes; `done` asks for a refresh, and
    // the Filter face's badges repaint from the new state. The fixture grows
    // BEFORE the click, so this fetch is the first to see the item. On Sport
    // (feed 1): "sport title 2" misses the `ones` rule. Last in the file on
@@ -391,9 +405,7 @@ describe("browser: filter picker & mark menu", () => {
          await openManage(page)
          await page.click('.srr-picker a.srr-manage-row[data-value="1"]')
          await waitFeedCard(page, "Edit feed #1")
-         expect(await page.$eval(`${FEED_CARD} .srr-info-actions .srr-info-fetch`, (e) => e.textContent)).toBe(
-            "Fetch now",
-         )
+         expect(await page.$eval(`${FEED_CARD} .row .srr-info-fetch`, (e) => e.textContent)).toBe("Fetch now")
          expect(await page.$(`${FEED_CARD} .srr-info-new`)).toBeNull()
 
          feeds.set("/sport.xml", rssFeed("Sport", nItems(3, "sport", 10)))

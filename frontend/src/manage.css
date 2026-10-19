@@ -134,8 +134,12 @@ dialog.srr-mdlg {
    }
 
    /* --- layout bits ------------------------------------------------------- */
+   /* The footer wraps rather than squeezing its buttons (the feed card's
+      five — Delete, Preview, Fetch now, Cancel, Save — do not fit a phone's
+      width on one line); a button's label never breaks. */
    & .row {
       display: flex;
+      flex-wrap: wrap;
       gap: 0.5em;
       justify-content: flex-end;
       margin-top: 1.2em;
@@ -179,9 +183,16 @@ dialog.srr-mdlg {
    & .field-duo > .field {
       min-width: 0;
    }
+   /* Chips right under a bare label (the Recipe column of the Tag/Recipe duo,
+      D85) take the gap an input would have left, so the two columns' chips
+      sit level; stacked to one column the pairs keep a row's breathing room. */
+   & .field-duo > .field > label + .tag-chips {
+      margin-top: 0.6em;
+   }
    @media (max-width: 480px) {
       & .field-duo {
          grid-template-columns: 1fr;
+         row-gap: 0.8em;
       }
    }
    & .muted {
@@ -212,6 +223,7 @@ dialog.srr-mdlg {
       border: 1px solid var(--border);
       border-radius: var(--radius);
       padding: 0.45em 0.8em;
+      white-space: nowrap;
       cursor: pointer;
    }
    & button.btn:hover,
@@ -269,6 +281,18 @@ dialog.srr-mdlg {
    /* The optional Delete button pinned to the footer's left edge. */
    & button.btn.delete-left {
       margin-right: auto;
+   }
+   /* The feed card's five footer buttons fit a phone's width on one line
+      with a little less air each; the row's wrap stays as the fallback. */
+   @media (max-width: 480px) {
+      &.feed-editor .row {
+         gap: 0.35em;
+      }
+      &.feed-editor .row button.btn {
+         font-size: 0.72rem;
+         padding-inline: 0.5em;
+         letter-spacing: 0.01em;
+      }
    }
 
    /* --- tables ------------------------------------------------------------ */
@@ -353,6 +377,24 @@ dialog.srr-mdlg {
    & .chip.choice:focus-visible {
       outline: 2px solid var(--signal);
       outline-offset: 2px;
+   }
+   /* The tag chips' two ends: "untagged" (the empty choice) and the bare "+" (named
+      "New tag"; opens the name box under the chips) read quieter than the vocabulary
+      between them until picked — a lighter word, not a dashed border, which
+      is the recipe chips' mark. */
+   & .chip.choice.none,
+   & .chip.choice.new {
+      color: var(--muted);
+   }
+   & .chip.choice.new.active,
+   & .chip.choice.none.active {
+      color: var(--signal);
+   }
+   & .tag-chips + input#f_tag {
+      margin-top: 0.6em;
+   }
+   & .tag-chips + input#f_tag[hidden] {
+      display: none;
    }
    /* Pipe steps as connected wire tokens — the processing pipeline made visible. */
    & .pipe {
@@ -533,30 +575,105 @@ dialog.srr-mdlg {
       display: none;
    }
 
-   /* --- the feed card's Health and Content sections (D82) ------------------ */
-   /* feed-health.ts builds them with the reader's .srr-info-* classes, whose
-      rules are styles.css's top-level ones and so reach into this dialog.
-      Only what reads wrong here is restated: the dialog's own `h3` rule
-      outranks .srr-info-sec-title, so the section title is re-set in the
-      panel-heading voice; the health dot, the error box and "Fetch now" take
-      the admin tokens (--ok / --warn / --err / --signal) in place of the
-      reader's rose accent; and the sections space out like the Advanced fold
-      above them, the actions row flush left so it never reads as a footer. */
-   & .srr-info-sec {
-      margin-top: 1.2em;
-      gap: 0.6em;
+   /* --- the feed card's head: title + status, the content line (D85) ------ */
+   /* feed-health.ts builds the status block with the reader's .srr-info-*
+      classes, whose rules are styles.css's top-level ones and so reach into
+      this dialog (the store and tag cards keep the titled grids those rules
+      describe; the feed card has none). The status block sits right-aligned
+      on the title's row; the status word is a button with its chrome reset (a
+      hit area, a hover tint, a focus ring) that opens the detail panel, a
+      small raised card floated under the block, right edge flush, over the
+      fields, so opening it moves nothing. The content line follows the head
+      row; the fetch notes (the error box, "N new articles") follow it and
+      take no room while empty. The health dot, the error box and the panel
+      take the admin tokens (--ok / --warn / --err / --signal) in place of the
+      reader's rose accent. "Fetch now" is a footer .btn. */
+   & .card-head {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 0.2em 1em;
+      margin-bottom: 0.4em;
    }
-   & h3.srr-info-sec-title {
+   & .card-head h3 {
       margin: 0;
-      padding-bottom: 0.3em;
-      font-size: 0.7rem;
-      font-weight: 600;
-      letter-spacing: 0.13em;
+   }
+   & .srr-feed-status {
+      position: relative;
+      margin-left: auto;
+   }
+   & .srr-status-line {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      justify-content: flex-end;
+      gap: 0.3em 0.6em;
+   }
+   & button.srr-info-health {
+      appearance: none;
+      margin: 0 -0.35em 0 0;
+      padding: 0.25em 0.35em;
+      border: 0;
+      border-radius: var(--radius);
+      background: none;
+      font: inherit;
+      font-size: 0.85em;
+      color: var(--fg);
+      cursor: pointer;
+   }
+   & button.srr-info-health:hover,
+   & button.srr-info-health[aria-expanded="true"] {
+      background: color-mix(in srgb, var(--fg) 7%, transparent);
+   }
+   & button.srr-info-health:focus-visible {
+      outline: 2px solid var(--signal);
+      outline-offset: 2px;
+   }
+   & .srr-status-streak {
+      font-family: var(--font-mono);
+      font-size: 0.85em;
       color: var(--muted);
-      border-bottom: 1px solid var(--faint);
+   }
+   & .srr-status-age {
+      order: -1;
+      font-size: 0.85em;
+      color: var(--muted);
+   }
+   & .srr-status-detail {
+      position: absolute;
+      top: 100%;
+      right: 0;
+      z-index: 3;
+      margin-top: 0.3em;
+      width: max-content;
+      max-width: min(24rem, calc(100vw - 2rem));
+      padding: 0.6em 0.8em;
+      background: var(--surface-raised);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      box-shadow: 0 6px 18px color-mix(in srgb, var(--fg) 12%, transparent);
+   }
+   & .srr-status-detail[hidden] {
+      display: none;
    }
    & .srr-info-grid {
       font-size: 0.85em;
+   }
+   & .srr-info-content {
+      margin: 0 0 1em;
+      font-size: 0.85em;
+      color: var(--muted);
+      font-variant-numeric: tabular-nums;
+   }
+   & .srr-status-notes {
+      display: flex;
+      flex-direction: column;
+      gap: 0.5em;
+      margin: -0.4em 0 1em;
+   }
+   & .srr-status-notes:empty {
+      display: none;
    }
    & .srr-info-health::before {
       background: var(--ok);
@@ -576,35 +693,6 @@ dialog.srr-mdlg {
    & .srr-info-new {
       font-size: 0.85em;
       color: var(--fg-2);
-   }
-   & .srr-info-actions {
-      justify-content: flex-start;
-      padding-top: 0.1em;
-   }
-   & .srr-info-fetch {
-      font-family: var(--font-mono);
-      font-size: 0.78rem;
-      letter-spacing: 0.04em;
-      padding: 0.45em 0.8em;
-      color: var(--signal);
-      background: var(--surface-raised);
-      border: 1px solid color-mix(in srgb, var(--signal) 45%, var(--border));
-      border-radius: var(--radius);
-   }
-   & .srr-info-fetch:hover {
-      background: color-mix(in srgb, var(--signal) 12%, var(--surface-raised));
-      border-color: var(--signal);
-   }
-   & .srr-info-fetch:focus-visible {
-      outline: 2px solid var(--signal);
-      outline-offset: 2px;
-   }
-   & .srr-info-fetch:disabled,
-   & .srr-info-fetch:disabled:hover {
-      opacity: 0.5;
-      cursor: default;
-      background: var(--surface-raised);
-      border-color: color-mix(in srgb, var(--signal) 45%, var(--border));
    }
 
    /* --- the pipeline-step editor ------------------------------------------ */

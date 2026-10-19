@@ -44,9 +44,16 @@ opening that feed's or tag's saved set) and the Manage face (`Manage feeds`, ⓘ
 card, each row with its host, an unhealthy one tinted). On the Manage face a feed row tap opens the feed
 card, the header's "Add feed…" the empty one, and the store card carries the pulse, "Fetch all" and
 "Maintenance…"; the store and tag cards stay on the reader's `.srr-info-dialog` overlay. The feed
-card is the feed editor, `manage/feed-editor.ts`, which in edit mode appends the Health ("Fetch now"
-streaming into its rows) and Content sections built by `manage/feed-health.ts` — also home to
-`feedGrade` and the info-grid primitives the store and tag cards import; the Recipes and Maintenance
+card is the feed editor, `manage/feed-editor.ts` (Tag and Recipe side by side; the tag is picked from
+chips — "untagged", the store's tags, a bare "+" chip named "New tag" opening the name box), whose head in edit
+mode carries the readouts built by `manage/feed-health.ts` (D85): the **status block** right-aligned
+on the title's row — the "fetched 4 hours ago" age and the health chip as a button (`● Healthy`,
+`● Stale`, `● Error ×N` with the failure streak) whose tooltip and tap-open detail panel hold Last
+fetched, Last new article, Latest published and Failed attempts — then the **content line** under
+that row (`1 article · 1 unread · 99 B stored`, `· … assets` when any) and the fetch notes (the
+error box, "N new articles"); "Fetch now" is a footer button beside Preview, streaming into those
+nodes. `feed-health.ts` is also home to `feedGrade` and the info-grid primitives the store and tag
+cards import; the Recipes and Maintenance
 dialogs (`manage/recipes.ts`, `manage/maintenance.ts`) open from the settings menu (`menus.ts`),
 whose "Manage feeds…" row is the Manage face's only entry (`picker.openManage()`; closing the panel
 leaves it, and the toolbar's filter button always opens the Filter face); the menu is four
@@ -163,8 +170,8 @@ successful state. `sw-grammar.ts` holds the asset and hashed-shell patterns.
   (`fail`, `hold`, `down`): Puppeteer's interception never sees what the service worker forwards,
   so faults and offline live in the proxy (D38, RDR-16). `manage.e2e.test.ts` drives the management
   surfaces end to end: the editor renaming a feed and the picker following, the Manage face (entered
-  from the settings menu) adding a feed from its URL, the feed card carrying its Health and Content
-  sections, the delete confirm, Recipes, Maintenance, and the reader refusing to be framed.
+  from the settings menu) adding a feed from its URL, the feed card carrying its status and content
+  lines, the delete confirm, Recipes, Maintenance, and the reader refusing to be framed.
 - **Boot smoke** (`e2e/boot-smoke.mjs`): the built bundle boots, with no unreplaced define.
 
 ## Conventions

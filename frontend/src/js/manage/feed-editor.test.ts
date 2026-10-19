@@ -3,9 +3,12 @@
 // goes with the feed (D26); the /api/resolve probe carries the feed's secret
 // grant and re-probes when the grant is edited (admin/preview.test.ts's
 // cases, over mapi); a 409 on Save stays in the dialog (Review Focus 2);
-// editFeed(0) edits feed 0 like any other (D5, D42). In edit mode the Health
-// and Content sections follow the Advanced fold, read from the resident
-// state's feed, and the dialog's close aborts a "Fetch now" in flight.
+// editFeed(0) edits feed 0 like any other (D5, D42). Tag and Recipe share one
+// .field-duo row. In edit mode the card's head carries the title and the
+// status block, the content line and the fetch notes follow it before the
+// fields, "Fetch now" sits in the footer after Preview — all read from the
+// resident state's feed — and the dialog's close aborts a "Fetch now" in
+// flight.
 
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 import type { Feed } from "../data"
@@ -306,30 +309,124 @@ describe("editFeed", () => {
       expect(buttonByText("Preview")).toBeUndefined()
    })
 
-   it("the tag chips come from the overview and fill the tag field", async () => {
+   it("the tag is picked from chips: untagged, the overview's tags, then + (New tag) which opens the box", async () => {
       stubFetch(snapshot([FEED]))
       await loadOverview()
       openFeedEditor(null)
-      const chip = $<HTMLButtonElement>(".tag-chips .chip.choice")!
-      expect(chip.textContent).toBe("news")
-      chip.click()
-      expect(input("f_tag").value).toBe("news")
-      // The chips are redrawn on every change, so the pressed one is re-queried.
-      expect($(".tag-chips .chip.choice")?.getAttribute("aria-pressed")).toBe("true")
+      const chips = () => [...document.querySelectorAll<HTMLButtonElement>(".tag-chips[aria-label=Tag] .chip.choice")]
+      expect(chips().map((c) => c.textContent)).toEqual(["untagged", "news", "+"])
+      expect(chips()[2].getAttribute("aria-label")).toBe("New tag")
+      expect(chips()[2].title).toBe("New tag")
+      // Add mode starts untagged; the box is hidden.
+      expect(chips().map((c) => c.getAttribute("aria-pressed"))).toEqual(["true", "false", "false"])
+      expect(input("f_tag").hidden).toBe(true)
+      chips()[1].click()
+      expect(chips().map((c) => c.getAttribute("aria-pressed"))).toEqual(["false", "true", "false"])
+      expect(input("f_tag").hidden).toBe(true)
+      // The + chip shows the (empty) box, focused, and takes the pressed state.
+      chips()[2].click()
+      expect(input("f_tag").hidden).toBe(false)
+      expect(input("f_tag").value).toBe("")
+      expect(document.activeElement).toBe(input("f_tag"))
+      expect(chips().map((c) => c.getAttribute("aria-pressed"))).toEqual(["false", "false", "true"])
+      input("f_tag").value = " fresh "
+      input("f_tag").dispatchEvent(new Event("input"))
+      // A chip pick hides and clears the box again.
+      chips()[0].click()
+      expect(input("f_tag").hidden).toBe(true)
+      expect(input("f_tag").value).toBe("")
+      expect(chips()[0].getAttribute("aria-pressed")).toBe("true")
+   })
+
+   it("the save reads the chip's tag, or the box's trimmed name while minting", async () => {
+      const f = stubFetch(snapshot([FEED]), { "/api/feeds/7": () => json(200, { ok: true }) })
+      await loadOverview()
+      openFeedEditor(FEED)
+      const chips = () => [...document.querySelectorAll<HTMLButtonElement>(".tag-chips[aria-label=Tag] .chip.choice")]
+      // The save's close re-reads the overview, so the PUTs are found by
+      // method, not by call index.
+      const puts = () => f.mock.calls.map((_, i) => sent(f, i)).filter((c) => c.method === "PUT")
+      chips()[1].click()
+      buttonByText("Save").click()
+      await vi.waitFor(() => expect(puts()).toHaveLength(1))
+      expect(puts()[0].body).toMatchObject({ tag: "news" })
+      await vi.waitFor(() => expect(editor()).toBeNull())
+      openFeedEditor(FEED)
+      chips()[2].click()
+      input("f_tag").value = " fresh "
+      input("f_tag").dispatchEvent(new Event("input"))
+      buttonByText("Save").click()
+      await vi.waitFor(() => expect(puts()).toHaveLength(2))
+      expect(puts()[1].body).toMatchObject({ tag: "fresh" })
+   })
+
+   it("a feed whose tag the snapshot does not list opens minting, the name in the box", async () => {
+      stubFetch(snapshot([FEED]))
+      await loadOverview()
+      openFeedEditor({ ...FEED, tag: "orphan" })
+      expect(input("f_tag").hidden).toBe(false)
+      expect(input("f_tag").value).toBe("orphan")
+      const chips = [...document.querySelectorAll<HTMLButtonElement>(".tag-chips[aria-label=Tag] .chip.choice")]
+      expect(chips.map((c) => c.getAttribute("aria-pressed"))).toEqual(["false", "false", "true"])
+   })
+
+   it("Tag and Recipe sit side by side in one field-duo, the label/for pairing kept", async () => {
+      stubFetch(snapshot([FEED]))
+      await loadOverview()
+      openFeedEditor(FEED)
+      const duo = editor()!.querySelector<HTMLElement>(":scope > .field-duo")!
+      expect(duo).not.toBeNull()
+      const fields = [...duo.querySelectorAll<HTMLElement>(":scope > .field")]
+      expect(fields).toHaveLength(2)
+      const [left, right] = fields
+      // Left: the Tag label, the tag chips and the (hidden) name box, in that order.
+      const tagLabel = left.querySelector<HTMLLabelElement>("label[for=f_tag]")!
+      expect(tagLabel.textContent).toBe("Tag")
+      expect(tagLabel.nextElementSibling).toBe(left.querySelector(".tag-chips"))
+      expect(left.querySelector(".tag-chips")!.nextElementSibling).toBe(input("f_tag"))
+      expect(left.querySelector(".tag-chips .chip.choice:not(.none):not(.new)")?.textContent).toBe("news")
+      // Right: the Recipe label and the recipe chips (default first, the feed's active).
+      expect(right.querySelector("label")?.textContent).toBe("Recipe")
+      const recipes = [...right.querySelectorAll<HTMLButtonElement>(".tag-chips .chip.recipe")]
+      expect(recipes.map((b) => b.textContent)).toEqual(["default", "tg"])
+      expect(recipes.map((b) => b.getAttribute("aria-pressed"))).toEqual(["false", "true"])
+      expect(right.querySelector("input")).toBeNull()
+      // The duo precedes the Advanced fold.
+      expect(duo.nextElementSibling).toBe($("dialog details.adv"))
    })
 })
 
-// The feed card's other half (D82, spec §4.6): in edit mode the Health and
-// Content sections follow the Advanced fold and precede the error box, built
-// from the resident state's feed; add mode and a feed the state does not list
-// have neither; the dialog's close aborts a "Fetch now" in flight (Review
-// Focus 2).
-describe("the Health and Content sections", () => {
-   const sections = (): HTMLElement[] => [...editor()!.querySelectorAll<HTMLElement>(":scope > section.srr-info-sec")]
-   const titles = (): string[] => sections().map((s) => s.querySelector(".srr-info-sec-title")!.textContent!)
+// The feed card's other half (D82, spec §4.6): in edit mode the head
+// (`.card-head`) holds the title and the status block (`.srr-feed-status`: one
+// line — the grade button that folds the detail grid open, the fetch age),
+// then the content one-liner (`.srr-info-content`) and the notes block
+// (`.srr-status-notes`: the error box, "N new articles") precede the fields,
+// and "Fetch now" is a footer button right after Preview — all built from the
+// resident state's feed; add mode and a feed the state does not list have
+// none of it; the dialog's close aborts a "Fetch now" in flight (Review Focus
+// 2).
+describe("the status block, the content line and the notes", () => {
+   const head = () => editor()!.querySelector<HTMLElement>(":scope > div.card-head")
+   const statusSec = () => head()!.querySelector<HTMLElement>(":scope > div.srr-feed-status")
+   const contentLine = () => editor()!.querySelector<HTMLElement>(":scope > p.srr-info-content")
+   const notes = () => editor()!.querySelector<HTMLElement>(":scope > div.srr-status-notes")
+   const readouts = () =>
+      editor()!.querySelectorAll(
+         ":scope > .card-head > .srr-feed-status, :scope > .srr-info-content, :scope > .srr-status-notes",
+      )
+   const footer = () => editor()!.querySelector<HTMLElement>(":scope > .row")!
+   const fetchBtn = () => footer().querySelector<HTMLButtonElement>(":scope > .srr-info-fetch")
+   const gradeBtn = () => statusSec()!.querySelector<HTMLButtonElement>(".srr-status-line button.srr-info-health")!
+   // The grade button's own word, without the "×N" streak badge it may carry.
+   const gradeText = (btn: HTMLElement): string =>
+      [...btn.childNodes]
+         .filter((n) => n.nodeType === Node.TEXT_NODE)
+         .map((n) => n.textContent)
+         .join("")
+         .trim()
    const rowsOf = (sec: HTMLElement) =>
       new Map(
-         [...sec.querySelectorAll(".srr-info-grid dt")].map((dt) => [
+         [...sec.querySelectorAll(".srr-status-detail .srr-info-grid dt")].map((dt) => [
             dt.textContent,
             dt.nextElementSibling!.textContent,
          ]),
@@ -355,58 +452,127 @@ describe("the Health and Content sections", () => {
       for (let i = 0; i < 10; i++) await tick()
    }
 
-   it("edit mode appends Health then Content after Advanced and before the error box (feed 0 included, D5)", async () => {
+   it("edit mode heads the card with the title and the status block, then the content line and the notes before the fields (feed 0 included, D5)", async () => {
       const zero = feed({ id: 0, title: "Zero", url: "https://zero.example/rss", fail_streak: 2, total: 12 })
-      data.db.feeds = { 0: stateFeed({ id: 0, title: "Zero", ferr: "boom", fail_streak: 2, total: 12, cb: 2048 }) }
+      data.db.feeds = {
+         0: stateFeed({ id: 0, title: "Zero", ferr: "boom", fail_streak: 2, total: 12, unread: 3, cb: 2048 }),
+      }
       nav.feedUnread.mockImplementation((id) => (id === 0 ? 3 : 99))
       stubFetch(snapshot([zero]))
       await editFeed(0)
       expect($("dialog h3")?.textContent).toBe("Edit feed #0")
-      expect(titles()).toEqual(["Health", "Content"])
-      const [health, content] = sections()
-      // Placement: Advanced, Health, Content, the error box, the footer row.
-      expect(health.previousElementSibling).toBe($("dialog details.adv"))
-      expect(content.previousElementSibling).toBe(health)
-      expect(content.nextElementSibling).toBe($("dialog .formerr"))
-      expect(editor()!.lastElementChild!.classList.contains("row")).toBe(true)
-      // Health reads the state's vitals and carries Fetch now.
-      const hr = rowsOf(health)
-      expect(hr.get("Status")).toBe("Error")
-      expect(hr.get("Failed attempts")).toBe("2")
-      expect(health.querySelector(".srr-info-error")?.textContent).toBe("boom")
-      expect(health.querySelector<HTMLButtonElement>(".srr-info-actions .srr-info-fetch")?.textContent).toBe(
+      const status = statusSec()!
+      const content = contentLine()!
+      const fetchNotes = notes()!
+      expect(status).not.toBeNull()
+      expect(content).not.toBeNull()
+      expect(fetchNotes).not.toBeNull()
+      expect(readouts()).toHaveLength(3)
+      // No section title any more: the status line shares the heading's row.
+      expect(status.querySelector(".srr-info-sec-title")).toBeNull()
+      // Placement: the head (the title, then the status block) is the dialog's
+      // first child; the content line and the notes follow it; the Title field
+      // comes next; the error box and the footer row close the dialog.
+      const dlg = editor()!
+      expect(dlg.firstElementChild).toBe(head())
+      expect(head()!.childElementCount).toBe(2)
+      expect(head()!.children[0]).toBe($("dialog h3"))
+      expect(head()!.children[1]).toBe(status)
+      expect(content.previousElementSibling).toBe(head())
+      expect(fetchNotes.previousElementSibling).toBe(content)
+      expect(fetchNotes.nextElementSibling).toBe($("dialog label[for=f_title]"))
+      expect($("dialog .formerr")?.nextElementSibling).toBe(footer())
+      expect(dlg.lastElementChild).toBe(footer())
+      // The status line: the grade button (its word, its streak badge, the
+      // three-line title) and the fetch age — no action of its own.
+      const btn = gradeBtn()
+      expect(gradeText(btn)).toBe("Error")
+      expect(btn.getAttribute("data-grade")).toBe("crit")
+      expect(btn.querySelector(".srr-status-streak")?.textContent).toBe("×2")
+      expect(btn.getAttribute("aria-expanded")).toBe("false")
+      expect(btn.getAttribute("aria-controls")).toBe("f_health_detail")
+      const titleLines = (btn.getAttribute("title") ?? "").split("\n")
+      expect(titleLines).toHaveLength(3)
+      expect(titleLines[0]).toMatch(/^Last fetched: /)
+      expect(titleLines[1]).toMatch(/^Last new article: /)
+      expect(titleLines[2]).toMatch(/^Latest published: /)
+      expect(status.querySelector(".srr-status-line .srr-status-age")?.textContent).toBe("never fetched")
+      expect(status.querySelectorAll(".srr-info-actions, .srr-info-fetch")).toHaveLength(0)
+      // Fetch now is a footer button, right after Preview: Delete, Preview,
+      // Fetch now, Cancel, Save.
+      expect([...footer().children].map((b) => b.textContent)).toEqual([
+         "Delete",
+         "Preview",
          "Fetch now",
-      )
-      // Content: the live counts; Retention is the editor's own field.
-      const cr = rowsOf(content)
-      expect(cr.get("Articles")).toBe("12")
-      expect(cr.get("Unread")).toBe("3")
-      expect(cr.has("Stored content")).toBe(true)
-      expect(cr.has("Retention")).toBe(false)
+         "Cancel",
+         "Save",
+      ])
+      expect(fetchBtn()).toBe(buttonByText("Fetch now"))
+      expect(fetchBtn()!.previousElementSibling).toBe(buttonByText("Preview"))
+      // The detail grid is folded away, reachable from the button.
+      const detail = status.querySelector<HTMLElement>(".srr-status-detail")!
+      expect(detail.id).toBe("f_health_detail")
+      expect(detail.hidden).toBe(true)
+      expect(detail.querySelector("dl.srr-info-grid")).not.toBeNull()
+      const hr = rowsOf(status)
+      expect([...hr.keys()]).toEqual(["Last fetched", "Last new article", "Latest published", "Failed attempts"])
+      expect(hr.get("Failed attempts")).toBe("2")
+      // The feed's error is the notes block's one line, not the status block's.
+      expect(fetchNotes.querySelector(".srr-info-error")?.textContent).toBe("boom")
+      expect(fetchNotes.childElementCount).toBe(1)
+      expect(status.querySelector(".srr-info-error")).toBeNull()
+      // Content: the live counts in one line; Retention is the editor's own field.
+      expect(content.textContent).toMatch(/^\d+ articles? · \d+ unread · .* stored/)
+      expect(content.textContent).toContain("12 articles · 3 unread · ")
+      expect(content.textContent).not.toContain("assets") // ab is 0
+      expect(content.textContent).not.toContain("Retention")
       expect(content.querySelectorAll(".srr-info-actions")).toHaveLength(0)
-      // The editor's own fields are untouched by the sections.
+      // The editor's own fields are untouched by the readouts.
       expect(input("f_url").value).toBe("https://zero.example/rss")
       expect(buttonByText("Save")).toBeDefined()
       expect(buttonByText("Delete")).toBeDefined()
    })
 
-   it("add mode has neither section", async () => {
+   it("a healthy feed reads Healthy with no streak badge and no Failed attempts row; assets join the content line", async () => {
+      data.db.feeds = { 7: stateFeed({ id: 7, title: "Telegram wire", total: 1, unread: 1, cb: 512, ab: 4096 }) }
+      nav.feedUnread.mockReturnValue(1)
+      stubFetch(snapshot([FEED]))
+      await loadOverview()
+      openFeedEditor(FEED)
+      const btn = gradeBtn()
+      expect(gradeText(btn)).toBe("Healthy")
+      expect(btn.getAttribute("data-grade") ?? "").toBe("")
+      expect(btn.querySelector(".srr-status-streak")).toBeNull()
+      expect(rowsOf(statusSec()!).has("Failed attempts")).toBe(false)
+      expect(notes()!.querySelector(".srr-info-error")).toBeNull()
+      expect(notes()!.childElementCount).toBe(0) // nothing to note yet
+      expect(contentLine()!.textContent).toMatch(/^1 article · 1 unread · .* stored · .* assets$/)
+   })
+
+   it("add mode has neither readout", async () => {
       data.db.feeds = { 7: stateFeed({ id: 7 }) }
       stubFetch(snapshot([]))
       await addFeed()
       expect($("dialog h3")?.textContent).toBe("Add feed")
-      expect(sections()).toHaveLength(0)
+      expect(readouts()).toHaveLength(0)
+      // The head is the title alone, and the footer has no Fetch now.
+      expect(head()!.childElementCount).toBe(1)
+      expect(head()!.firstElementChild).toBe($("dialog h3"))
       expect(document.querySelectorAll("dialog .srr-info-fetch")).toHaveLength(0)
+      expect([...footer().children].map((b) => b.textContent)).toEqual(["Cancel", "Add feed"])
    })
 
-   it("a feed the resident state does not list opens with neither section", async () => {
+   it("a feed the resident state does not list opens with neither readout", async () => {
       data.db.feeds = { 1: stateFeed({ id: 1 }) } // another feed; 7 is not there yet
       stubFetch(snapshot([FEED]))
       await loadOverview()
       openFeedEditor(FEED)
       expect(editor()?.open).toBe(true)
       expect($("dialog h3")?.textContent).toBe("Edit feed #7")
-      expect(sections()).toHaveLength(0)
+      expect(readouts()).toHaveLength(0)
+      expect(head()!.childElementCount).toBe(1)
+      expect(fetchBtn()).toBeNull()
+      expect([...footer().children].map((b) => b.textContent)).toEqual(["Delete", "Preview", "Cancel", "Save"])
       expect(input("f_title").value).toBe("Telegram wire")
    })
 
@@ -421,12 +587,12 @@ describe("the Health and Content sections", () => {
       })
       await loadOverview()
       openFeedEditor(FEED)
-      const btn = $<HTMLButtonElement>("dialog .srr-info-fetch")!
+      const btn = fetchBtn()!
       btn.click()
       await settle()
       expect(signal).toBeDefined()
       expect(signal!.aborted).toBe(false)
-      expect($("dialog .srr-info-new")?.textContent).toBe("1 new article")
+      expect(notes()!.querySelector(".srr-info-new")?.textContent).toBe("1 new article")
       expect(btn.disabled).toBe(true)
       const dlg = editor()!
       const before = dlg.innerHTML
@@ -451,7 +617,7 @@ describe("the Health and Content sections", () => {
       })
       await loadOverview()
       openFeedEditor(FEED)
-      $<HTMLButtonElement>("dialog .srr-info-fetch")!.click()
+      fetchBtn()!.click()
       await settle()
       expect(signal!.aborted).toBe(false)
       editor()!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }))

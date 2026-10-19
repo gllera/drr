@@ -1,10 +1,12 @@
 // manage/feed-health.ts — a feed's health and content readouts, as the feed
 // card shows them (admin-integration design §4.1, D82): the grade a feed's
 // vitals earn (feedGrade, which the picker's row tint and the tag cards'
-// census share), the Health section whose rows "Fetch now" rewrites live from
-// the fetch stream, and the Content section (articles, unread, footprint).
-// The info-grid primitives (infoSection, addRow, healthChip, fmtTime) are
-// exported too: the store and tag cards in picker.ts build the same grids.
+// census share), the status line — the graded word as a button that opens a
+// detail panel of timestamps, the age of the last fetch, "Fetch now" — whose
+// rows the fetch stream rewrites live, and the Content line (articles,
+// unread, footprint) in one muted sentence. The info-grid primitives
+// (infoSection, addRow, healthChip, fmtTime) are exported too: the store and
+// tag cards in picker.ts build the titled grids the feed card no longer has.
 //
 // Everything here reads the resident /api/state's feed (data.Feed): the
 // vitals the reader already holds. Nothing writes a model atom — a fetch that
@@ -87,74 +89,115 @@ export function fmtTime(t: number, fallback: string): string {
    return t > 0 ? `${formatDate(t)} (${timeAgoProse(t)})` : fallback
 }
 
-// ── The Content section ──────────────────────────────────────────────────────
+// ── The Content line ─────────────────────────────────────────────────────────
 
-// Articles, unread, and the feed's store footprint in plain units: cb = the
-// uncompressed text of the articles it stores now (an expiry subtracts it,
-// spec §3.4), ab = its live self-hosted assets, shown only when there are any.
-// `total` is the live count the server keeps (D36): expired articles are gone.
-// Retention is NOT a row here: it is the editor's own "Expire after" field.
+// Articles, unread, and the feed's store footprint in plain units, one muted
+// line: cb = the uncompressed text of the articles it stores now (an expiry
+// subtracts it, spec §3.4), ab = its live self-hosted assets, shown only when
+// there are any. `total` is the live count the server keeps (D36): expired
+// articles are gone. Retention is NOT here: it is the editor's own "Expire
+// after" field.
 export function buildFeedContent(ch: Feed): HTMLElement {
-   const content = infoSection("Content")
-   addRow(content.dl, "Articles", String(ch.total))
-   addRow(content.dl, "Unread", String(nav.feedUnread(ch.id)))
-   addRow(content.dl, "Stored content", formatBytes(ch.cb ?? 0))
+   const parts = [
+      ch.total === 1 ? "1 article" : `${ch.total} articles`,
+      `${nav.feedUnread(ch.id)} unread`,
+      `${formatBytes(ch.cb ?? 0)} stored`,
+   ]
    const media = ch.ab ?? 0
-   if (media > 0) addRow(content.dl, "Stored assets", formatBytes(media))
-   return content.sec
+   if (media > 0) parts.push(`${formatBytes(media)} assets`)
+   const line = el("p", "srr-info-content")
+   line.textContent = parts.join(" · ")
+   return line
 }
 
-// ── The Health section and "Fetch now" ───────────────────────────────────────
+// ── The status line and "Fetch now" ──────────────────────────────────────────
 
-// The Health section as "Fetch now" rewrites it: the value cells of the rows
-// the stream moves, the optional "Failed attempts" row, the error box and the
-// "N new articles" line (both created on demand), and the failure count the
-// section currently shows.
+// The status section as "Fetch now" rewrites it: the status button (the
+// graded word, the "×N" streak beside it, the timestamps in its title), the
+// age span, the detail panel and the value cells of the rows the stream moves
+// inside it, the optional "Failed attempts" row, the error box and the "N new
+// articles" line (both created on demand), and the failure count the section
+// currently shows.
 export interface HealthRows {
    sec: HTMLElement
+   notes: HTMLElement
    dl: HTMLDListElement
-   status: HTMLElement
+   status: HTMLButtonElement
+   age: HTMLElement
+   detail: HTMLElement
    lastFetched: HTMLElement
    lastNew: HTMLElement
+   latest: HTMLElement
    failed: HTMLElement | null
    streak: number
    error: HTMLElement | null
    fresh: HTMLElement | null
 }
 
-// The error box sits under the grid (after the "N new" line when one stands),
-// never after the actions row the section ends with: the button stays last.
+const DETAIL_ID = "f_health_detail"
+
+// The status button's face: the grade's word and dot (healthChip's vocabulary
+// over the same class), then the streak as "×N" when there is one. Its title
+// repeats the detail panel's three timestamps, one per line, for a hover.
+function setStatus(rows: HealthRows, grade: Grade, streak: number): void {
+   const btn = rows.status
+   if (grade) btn.dataset.grade = grade
+   else delete btn.dataset.grade
+   const kids: Node[] = [document.createTextNode(grade === "crit" ? "Error" : grade === "warn" ? "Stale" : "Healthy")]
+   if (streak > 0) {
+      const s = el("span", "srr-status-streak")
+      s.textContent = `×${streak}`
+      kids.push(s)
+   }
+   btn.replaceChildren(...kids)
+   btn.title = [
+      `Last fetched: ${rows.lastFetched.textContent ?? ""}`,
+      `Last new article: ${rows.lastNew.textContent ?? ""}`,
+      `Latest published: ${rows.latest.textContent ?? ""}`,
+   ].join("\n")
+}
+
+// The age span: how long ago the last successful fetch was, or that there
+// was none.
+function setAge(rows: HealthRows, lastOK: number): void {
+   rows.age.textContent = lastOK > 0 ? `fetched ${timeAgoProse(lastOK)}` : "never fetched"
+}
+
+// The error box is the section's last child: after the "N new" line when one
+// stands, else after the detail panel (the status line, "Fetch now" included,
+// comes first and stays put).
 export function setInfoError(rows: HealthRows, text: string): void {
    if (!rows.error) {
       rows.error = el("p", "srr-info-error")
-      ;(rows.fresh ?? rows.dl).after(rows.error)
+      rows.notes.append(rows.error)
    }
    rows.error.textContent = text
 }
 
-// The section's own frame of the stream. A success is a fetch: Status goes
-// healthy, "Last fetched" to now, and with new articles "Last new article" to
-// now plus the "N new articles" line; the server has cleared the feed's error
-// and its streak, so the section does too. A failure is not a fetch: Status
-// goes to Error, the streak bumps and the error box carries the message. Only
-// this DOM moves — state.feeds is the refresh's to rewrite (design §3.2).
+// The section's own frame of the stream. A success is a fetch: the status
+// goes healthy, the age to now, "Last fetched" to now, and with new articles
+// "Last new article" to now plus the "N new articles" line; the server has
+// cleared the feed's error and its streak, so the section does too. A failure
+// is not a fetch: the status goes to Error with the streak bumped, and the
+// error box carries the message. Only this DOM moves — state.feeds is the
+// refresh's to rewrite (design §3.2).
 export function applyFeedResult(rows: HealthRows, p: FeedProgress): void {
    if (p.error) {
-      rows.status.replaceChildren(healthChip("crit"))
       rows.streak += 1
       if (rows.failed) rows.failed.textContent = String(rows.streak)
       else rows.failed = addRow(rows.dl, "Failed attempts", String(rows.streak))
+      setStatus(rows, "crit", rows.streak)
       setInfoError(rows, p.error)
       return
    }
    const now = Math.floor(Date.now() / 1000)
-   rows.status.replaceChildren(healthChip(""))
    rows.lastFetched.textContent = fmtTime(now, "Never")
+   setAge(rows, now)
    if (p.new > 0) {
       rows.lastNew.textContent = fmtTime(now, "—")
       if (!rows.fresh) {
          rows.fresh = el("p", "srr-info-new")
-         rows.dl.after(rows.fresh)
+         rows.notes.prepend(rows.fresh)
       }
       rows.fresh.textContent = p.new === 1 ? "1 new article" : `${p.new} new articles`
    }
@@ -163,47 +206,96 @@ export function applyFeedResult(rows: HealthRows, p: FeedProgress): void {
       rows.failed = null
    }
    rows.streak = 0
+   setStatus(rows, "", 0)
    rows.error?.remove()
    rows.error = null
 }
 
-// A built Health section: the element, its live rows, and `abort`, which the
+// A built status section: the element, its live rows, and `abort`, which the
 // host dialog calls on close so a stream in flight dies with the card
 // (design §3.2) and nothing here touches a DOM that is no longer shown.
 export interface FeedHealth {
    sec: HTMLElement
+   notes: HTMLElement
+   fetchBtn: HTMLButtonElement
    rows: HealthRows
    abort: () => void
 }
 
-// buildFeedHealth builds the Health section for a feed as the resident state
-// lists it: Status (healthChip of feedGrade), Last fetched, Last new article,
-// Latest published, Failed attempts (when the streak is nonzero), the error
-// box (when the feed carries an error), and the actions row with "Fetch now"
-// (`.srr-info-actions > .srr-info-fetch`), which streams POST /api/fetch?id=
-// into the rows above it.
+// buildFeedHealth builds the status section for a feed as the resident state
+// lists it. One line: the status button (feedGrade's word, the streak as
+// "×N"), the age of the last fetch, and the actions row with "Fetch now"
+// (`.srr-info-actions > .srr-info-fetch`, pushed to the far end), which
+// streams POST /api/fetch?id= into the rows. Under it, hidden until the
+// button is tapped, the detail panel: Last fetched, Last new article, Latest
+// published, Failed attempts (when the streak is nonzero). Then the error box
+// (when the feed carries an error). The panel toggles on the button, which
+// says so (aria-expanded, aria-controls), and closes on a pointerdown
+// anywhere else in the owning dialog — not the native popover (jsdom lacks
+// it, and anchoring it is more work than the one listener); Escape is the
+// dialog's (kit.ts), not the panel's.
 export function buildFeedHealth(ch: Feed): FeedHealth {
-   const health = infoSection("Health")
+   const sec = el("div", "srr-feed-status")
+   const notes = el("div", "srr-status-notes")
+   const line = el("div", "srr-status-line")
+   const status = el("button", "srr-info-health")
+   status.type = "button"
+   status.setAttribute("aria-expanded", "false")
+   status.setAttribute("aria-controls", DETAIL_ID)
+   const age = el("span", "srr-status-age")
+   const detail = el("div", "srr-status-detail")
+   detail.id = DETAIL_ID
+   detail.hidden = true
+   const dl = el("dl", "srr-info-grid")
+   detail.appendChild(dl)
+
    const streak = ch.fail_streak ?? 0
    const rows: HealthRows = {
-      sec: health.sec,
-      dl: health.dl,
-      status: addRow(health.dl, "Status", healthChip(feedGrade(ch))),
-      lastFetched: addRow(health.dl, "Last fetched", fmtTime(ch.last_ok ?? 0, "Never")),
-      lastNew: addRow(health.dl, "Last new article", fmtTime(ch.last_new ?? 0, "—")),
+      sec,
+      notes,
+      dl,
+      status,
+      age,
+      detail,
+      lastFetched: addRow(dl, "Last fetched", fmtTime(ch.last_ok ?? 0, "Never")),
+      lastNew: addRow(dl, "Last new article", fmtTime(ch.last_new ?? 0, "—")),
+      latest: addRow(dl, "Latest published", fmtTime(ch.wm ?? 0, "—")),
       failed: null,
       streak,
       error: null,
       fresh: null,
    }
-   addRow(health.dl, "Latest published", fmtTime(ch.wm ?? 0, "—"))
-   if (streak > 0) rows.failed = addRow(health.dl, "Failed attempts", String(streak))
-   const ferr = ch.ferr ?? ""
-   if (ferr) setInfoError(rows, ferr)
+   if (streak > 0) rows.failed = addRow(dl, "Failed attempts", String(streak))
+   setStatus(rows, feedGrade(ch), streak)
+   setAge(rows, ch.last_ok ?? 0)
+
+   // The detail panel: open on the button, closed by a pointerdown outside
+   // the panel and the button. The outside listener lives on the owning
+   // dialog (the document when the section stands alone) only while the
+   // panel is open.
+   let outside: EventTarget | null = null
+   const onOutside = (e: Event) => {
+      const t = e.target
+      if (t instanceof Node && (detail.contains(t) || status.contains(t))) return
+      closeDetail()
+   }
+   const closeDetail = () => {
+      if (detail.hidden) return
+      detail.hidden = true
+      status.setAttribute("aria-expanded", "false")
+      outside?.removeEventListener("pointerdown", onOutside)
+      outside = null
+   }
+   const openDetail = () => {
+      detail.hidden = false
+      status.setAttribute("aria-expanded", "true")
+      outside = sec.closest("dialog") ?? document
+      outside.addEventListener("pointerdown", onOutside)
+   }
+   status.addEventListener("click", () => (detail.hidden ? openDetail() : closeDetail()))
 
    let fetching: AbortController | null = null
-   const row = el("div", "srr-info-actions")
-   const btn = el("button", "srr-dialog-btn srr-dialog-primary srr-info-fetch")
+   const btn = el("button", "btn srr-info-fetch")
    btn.type = "button"
    btn.textContent = "Fetch now"
    btn.addEventListener("click", () => {
@@ -211,15 +303,20 @@ export function buildFeedHealth(ch: Feed): FeedHealth {
       fetching = new AbortController()
       void fetchNow(ch, rows, btn, fetching)
    })
-   row.append(btn)
-   health.sec.appendChild(row)
+   line.append(status, age)
+   sec.append(line, detail)
+   const ferr = ch.ferr ?? ""
+   if (ferr) setInfoError(rows, ferr)
 
    return {
-      sec: health.sec,
+      sec,
+      notes,
+      fetchBtn: btn,
       rows,
       abort: () => {
          fetching?.abort()
          fetching = null
+         closeDetail()
       },
    }
 }

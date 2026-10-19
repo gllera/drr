@@ -2,13 +2,14 @@
 // admin's add / edit feed modal (admin/feeds.ts's openFeedModal) over the
 // kit, as a native <dialog> above the picker (admin-integration design §4.1,
 // §4.6). Opened from the picker's Manage face (a feed row tap → editFeed,
-// the header's "Add feed…" → addFeed). The tag chips and the recipe chips
-// come from the overview snapshot, read lazily by the two entry points; the
+// the header's "Add feed…" → addFeed). The tag chips ("untagged", the
+// vocabulary, a bare "+" chip named "New tag" opening the name box) and the recipe chips come
+// from the overview snapshot, read lazily by the two entry points; the
 // save is a full-replace PUT / POST through saveDialog, so every override
 // rides the body; Delete confirms first; Preview opens the sandboxed preview
-// above the editor. In edit mode the Health section ("Fetch now" streaming
-// into it) and the Content section follow the Advanced fold, built by
-// feed-health.ts from the resident state's feed; the dialog's close aborts a
+// above the editor. In edit mode the card's head carries the status block
+// and the content line built by feed-health.ts from the resident state's
+// feed, and "Fetch now" sits in the footer; the dialog's close aborts a
 // fetch in flight. Nothing here writes a model atom: a saved mutation ends
 // in overview.mutated(), which asks the reader for a refresh — how the
 // picker learns of a renamed or added feed.
@@ -66,34 +67,60 @@ export function openFeedEditor(f: FeedListView | null): HTMLDialogElement {
    const v: FeedFields = f ?? { title: "", url: "" }
    const title = h("input", { id: "f_title", value: v.title, placeholder: isEdit ? null : "auto-filled from the feed" })
    const url = h("input", { id: "f_url", value: v.url, placeholder: "https://example.com/ — site or feed URL" })
-   // The existing tag vocabulary rides as one-click toggle chips: a click fills
-   // it (clicking the active chip clears it), typing keeps the highlight in sync,
-   // and free text still mints a new tag.
-   const tag = h("input", { id: "f_tag", value: v.tag || "", placeholder: "new or existing tag" })
-   const tagChips = h("div", { class: "tag-chips" })
+   // The tag is picked from chips: "untagged" first, then the existing
+   // vocabulary, then a bare "+" (accessible name "New tag"), which opens the box for a name that
+   // is not a chip yet (the box is hidden otherwise, so a chip tap never
+   // writes into a field). `tagVal` is the truth the save reads; a feed whose
+   // tag the snapshot does not list opens with the box up and that name in it.
+   let tagVal = v.tag || ""
+   let minting = tagVal !== "" && !tagNames.includes(tagVal)
+   const tag = h("input", { id: "f_tag", value: minting ? tagVal : "", placeholder: "new tag name", hidden: !minting })
+   const tagChips = h("div", { class: "tag-chips", role: "group", "aria-label": "Tag" })
    function drawTagChips(): void {
       tagChips.replaceChildren()
-      for (const t of tagNames) {
-         const active = tag.value.trim() === t
-         tagChips.append(
-            h(
-               "button",
-               {
-                  type: "button",
-                  class: "chip choice" + (active ? " active" : ""),
-                  "aria-pressed": active ? "true" : "false",
-                  onclick: () => {
-                     tag.value = active ? "" : t
-                     drawTagChips()
-                  },
-               },
-               t,
-            ),
+      const chip = (label: string, active: boolean, cls: string, onclick: () => void, name?: string) =>
+         h(
+            "button",
+            {
+               type: "button",
+               class: `chip choice${cls}${active ? " active" : ""}`,
+               "aria-pressed": String(active),
+               "aria-label": name ?? null,
+               title: name ?? null,
+               onclick,
+            },
+            label,
          )
+      const pick = (t: string) => () => {
+         tagVal = t
+         minting = false
+         tag.hidden = true
+         tag.value = ""
+         drawTagChips()
       }
+      tagChips.append(chip("untagged", !minting && tagVal === "", " none", pick("")))
+      for (const t of tagNames) tagChips.append(chip(t, !minting && tagVal === t, "", pick(t)))
+      tagChips.append(
+         chip(
+            "+",
+            minting,
+            " new",
+            () => {
+               if (minting) return
+               minting = true
+               tagVal = tag.value.trim()
+               tag.hidden = false
+               drawTagChips()
+               tag.focus()
+            },
+            "New tag",
+         ),
+      )
    }
    drawTagChips()
-   tag.addEventListener("input", drawTagChips)
+   tag.addEventListener("input", () => {
+      tagVal = tag.value.trim()
+   })
    // Recipes are a closed set, so the picker is chips alone — one chip per
    // recipe, `default` first, exactly one always active. Picking one re-probes.
    let recipeVal = v.recipe || ""
@@ -246,7 +273,7 @@ export function openFeedEditor(f: FeedListView | null): HTMLDialogElement {
             const body = {
                title: title.value.trim(),
                url: url.value.trim(),
-               tag: tag.value.trim(),
+               tag: tagVal,
                recipe: recipeVal,
                ingest: ingestIn.value.trim(),
                pipe: pipeSteps.map((s) => s.trim()).filter(Boolean),
@@ -346,31 +373,48 @@ export function openFeedEditor(f: FeedListView | null): HTMLDialogElement {
    // since the last refresh has no row there yet: the editor still opens).
    const ch: data.Feed | undefined = f ? data.db.feeds[f.id] : undefined
    const health = ch ? buildFeedHealth(ch) : null
-   const readouts: Node[] = health && ch ? [health.sec, buildFeedContent(ch)] : []
+   // The card's head: the title with the status block right-aligned on the
+   // same row, the content line under them, then the fetch notes (the error
+   // box, "N new articles") — so the feed's state reads before its fields.
+   const head = h("div", { class: "card-head" }, h("h3", {}, f ? `Edit feed #${f.id}` : "Add feed"))
+   const readouts: Node[] = []
+   if (health && ch) {
+      head.append(health.sec)
+      readouts.push(buildFeedContent(ch), health.notes)
+   }
 
    const urlField = [h("label", { for: "f_url" }, "URL"), url, status]
    const titleField = [h("label", { for: "f_title" }, "Title"), title]
+   // Tag and Recipe share one row (two columns, one under 480px, like the
+   // Advanced fold's pairs): the tag field with its chips on the left, the
+   // recipe chips on the right.
+   const tagRecipe = h(
+      "div",
+      { class: "field-duo" },
+      h("div", { class: "field" }, h("label", { for: "f_tag" }, "Tag"), tagChips, tag),
+      h("div", { class: "field" }, h("label", {}, "Recipe"), recipeChips),
+   )
    const dlg = openDialog(
       "feed-editor srr-mdlg-md",
-      h("h3", {}, f ? `Edit feed #${f.id}` : "Add feed"),
-      ...(isEdit ? [...titleField, ...urlField] : [...urlField, ...titleField]),
-      h("label", { for: "f_tag" }, "Tag"),
-      tag,
-      tagChips,
-      h("label", {}, "Recipe"),
-      recipeChips,
-      adv,
+      head,
       ...readouts,
+      ...(isEdit ? [...titleField, ...urlField] : [...urlField, ...titleField]),
+      tagRecipe,
+      adv,
       err,
    )
    // A "Fetch now" stream dies with the dialog, however it closes.
    if (health) dlg.addEventListener("close", health.abort)
-   // The footer: Delete on the left and Preview beside it in edit mode (the
-   // preview runs the SAVED feed, as admin's row action did), Cancel + Save on
-   // the right. dialogRow needs the dialog it closes, so the row is appended
-   // once the dialog exists.
+   // The footer: Delete on the left, then Preview (the preview runs the SAVED
+   // feed, as admin's row action did) and Fetch now beside it in edit mode,
+   // Cancel + Save on the right. dialogRow needs the dialog it closes, so the
+   // row is appended once the dialog exists.
    const row = dialogRow(dlg, save, f ? () => deleteFeed(f, dlg) : null)
-   if (f) row.children[0].after(h("button", { class: "btn", onclick: () => openPreviewDialog(f) }, "Preview"))
+   if (f) {
+      const preview = h("button", { class: "btn", onclick: () => openPreviewDialog(f) }, "Preview")
+      row.children[0].after(preview)
+      if (health) preview.after(health.fetchBtn)
+   }
    dlg.append(row)
    ;(isEdit ? title : url).focus()
    return dlg

@@ -1,7 +1,7 @@
 // The management surfaces, driven through the real reader (admin-integration
 // design §4, plan Part B Task 8; D82): the picker's Manage face, entered from
-// the settings menu, and the one feed card — the editor with its Health and
-// Content sections — the Recipes and Maintenance dialogs off the same menu,
+// the settings menu, and the one feed card — the editor with its status and
+// Content lines — the Recipes and Maintenance dialogs off the same menu,
 // and the reader's refusal to be framed. There is no admin page any more:
 // every management action is a native <dialog> over the reader, writing
 // through the reader's own transport, and every mutation ends in a refresh —
@@ -125,10 +125,18 @@ const openManage = async (p: Page) => {
    await waitPicker(p)
    await p.waitForSelector(".srr-picker.srr-picker-managemode a.srr-manage-row")
 }
-// The feed card's section titles in document order ("Health", "Content").
-const cardSections = (p: Page) =>
-   p.$$eval("dialog.srr-mdlg.feed-editor[open] section.srr-info-sec h3.srr-info-sec-title", (els) =>
-      els.map((e) => e.textContent),
+// The feed card's readouts in document order, as feed-health.ts builds them
+// and the editor seats them: the status block in the head beside the title
+// (one line, its timestamps in a detail panel), then the Content line, then
+// the notes block (the error box, "N new articles") — "status", "content",
+// "notes" when all three stand.
+const cardReadouts = (p: Page) =>
+   p.$$eval(
+      "dialog.srr-mdlg.feed-editor[open] > .card-head > h3 + div.srr-feed-status, dialog.srr-mdlg.feed-editor[open] > p.srr-info-content, dialog.srr-mdlg.feed-editor[open] > div.srr-status-notes",
+      (els) =>
+         els.map((e) =>
+            e.matches(".srr-feed-status") ? "status" : e.matches(".srr-info-content") ? "content" : "notes",
+         ),
    )
 
 describe("browser: the management dialogs", () => {
@@ -162,11 +170,12 @@ describe("browser: the management dialogs", () => {
 
    const open = () => openPage(browser, d.baseUrl, { wait: waitList })
 
-   // D82: the feed card is the editor, with the Health and Content sections
-   // appended after the fields and "Fetch now" inside it. Review Focus 5: the
+   // D82: the feed card is the editor, headed by the title with the status
+   // block beside it, the Content line and the notes under them before the
+   // fields, and "Fetch now" in the footer after Preview. Review Focus 5: the
    // save asks for a refresh, and the picker underneath re-titles its row from
    // the new state — no reload, no admin page.
-   it("the feed card carries Health and Content, and its save renames the feed with the picker following", async () => {
+   it("the feed card carries the status and Content lines, and its save renames the feed with the picker following", async () => {
       const [page, close] = await open()
       try {
          await openManage(page)
@@ -174,28 +183,64 @@ describe("browser: the management dialogs", () => {
          await waitDialog(page, "feed-editor", "Edit feed #0")
          expect(await $value(page, "#f_url")).toBe(`${feeds.url}/a.xml`)
          expect(await $value(page, "#f_title")).toBe("Alpha")
-         expect(await cardSections(page)).toEqual(["Health", "Content"])
+         expect(await cardReadouts(page)).toEqual(["status", "content", "notes"])
+         // "Fetch now" is a footer button, right after Preview: Delete,
+         // Preview, Fetch now, Cancel, Save.
+         expect(await page.$eval("dialog.srr-mdlg.feed-editor[open] .row .srr-info-fetch", (e) => e.textContent)).toBe(
+            "Fetch now",
+         )
          expect(
-            await page.$eval(
-               "dialog.srr-mdlg.feed-editor[open] .srr-info-actions .srr-info-fetch",
-               (e) => e.textContent,
+            await page.$$eval("dialog.srr-mdlg.feed-editor[open] > .row > button", (bs) =>
+               bs.map((b) => b.textContent),
             ),
-         ).toBe("Fetch now")
-         // The fields come first, then the sections, then the footer row.
+         ).toEqual(["Delete", "Preview", "Fetch now", "Cancel", "Save"])
+         // The head (the title with the status block beside it) comes first,
+         // then the Content line and the notes, then the fields and the
+         // Advanced fold, then the footer row.
          expect(
             await page.$eval("dialog.srr-mdlg.feed-editor[open]", (dlg) => {
                const order = [...dlg.children].map((c) =>
-                  c.matches("details.adv")
-                     ? "adv"
-                     : c.matches("section.srr-info-sec")
-                       ? "sec"
-                       : c.matches("div.row")
-                         ? "row"
-                         : "",
+                  c.matches("div.card-head")
+                     ? c.children.length === 2 &&
+                       c.children[0].matches("h3") &&
+                       c.children[1].matches("div.srr-feed-status")
+                        ? "head"
+                        : "head?"
+                     : c.matches("p.srr-info-content")
+                       ? "content"
+                       : c.matches("div.srr-status-notes")
+                         ? "notes"
+                         : c.matches("details.adv")
+                           ? "adv"
+                           : c.matches("div.row")
+                             ? "row"
+                             : "",
                )
                return order.filter(Boolean).join(" ")
             }),
-         ).toBe("adv sec sec row")
+         ).toBe("head content notes adv row")
+         // The status word is a button: a tap opens the timestamps' detail
+         // panel, a tap elsewhere in the dialog closes it.
+         const detail = () =>
+            page.$eval("dialog.srr-mdlg.feed-editor[open]", (dlg) => {
+               const b = dlg.querySelector<HTMLButtonElement>("button.srr-info-health")!
+               const d = dlg.querySelector<HTMLElement>("#f_health_detail")!
+               return {
+                  word: b.firstChild?.textContent,
+                  expanded: b.getAttribute("aria-expanded"),
+                  hidden: d.hidden,
+                  rows: [...d.querySelectorAll("dt")].map((e) => e.textContent),
+               }
+            })
+         expect(await detail()).toMatchObject({ expanded: "false", hidden: true })
+         await page.click("dialog.srr-mdlg.feed-editor[open] button.srr-info-health")
+         expect(await detail()).toMatchObject({
+            expanded: "true",
+            hidden: false,
+            rows: ["Last fetched", "Last new article", "Latest published"],
+         })
+         await page.click("dialog.srr-mdlg.feed-editor[open] > .card-head > h3")
+         expect(await detail()).toMatchObject({ expanded: "false", hidden: true })
          // The old card's "Edit feed…" button is gone with the card (D82).
          expect(await page.$("dialog.srr-mdlg.feed-editor .srr-info-edit")).toBeNull()
 
@@ -262,11 +307,12 @@ describe("browser: the management dialogs", () => {
          expect((await api(d).state()).feeds["1"]).toMatchObject({ title: "Beta" })
 
          // Still on the Manage face: the new row's tap opens its card. Never
-         // fetched, it still carries both sections (built from the state's feed).
+         // fetched, it still carries all three readouts (built from the state's
+         // feed).
          await page.click('.srr-picker-filter a.srr-manage-row[data-value="1"]')
          await waitDialog(page, "feed-editor", "Edit feed #1")
          expect(await $value(page, "#f_url")).toBe(`${feeds.url}/b.xml`)
-         expect(await cardSections(page)).toEqual(["Health", "Content"])
+         expect(await cardReadouts(page)).toEqual(["status", "content", "notes"])
          await page.keyboard.press("Escape")
          await waitGone(page, "feed-editor")
          expect(await page.$eval(".srr-picker", (e) => (e as HTMLElement).hidden)).toBe(false)
