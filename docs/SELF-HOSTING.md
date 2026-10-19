@@ -247,6 +247,14 @@ nothing measurable. A daily backup at 04:30 that keeps about a week, in `/etc/cr
 30 4 * * * drr /opt/drr/bin/drr -o /srv/drr store backup --assets /srv/drr-backup/$(date +\%F) && find /srv/drr-backup -mindepth 1 -maxdepth 1 -mtime +7 -exec rm -rf {} +
 ```
 
+Where cron is not running (Ubuntu's cloud images ship it inactive), the same line is a systemd
+timer: a `oneshot` `drr-backup.service` with `User=drr`, `WorkingDirectory=/srv/drr-backup`
+(`find` must be able to return to where it started) and that command as its `ExecStart=/bin/sh -c
+"…"` (`$$(date +%%F)` inside a unit), plus a `drr-backup.timer` with `OnCalendar=*-*-* 04:30:00 UTC`
+and `Persistent=true`; `systemctl enable --now drr-backup.timer`. Under `ProtectSystem=strict` the
+service needs `ReadWritePaths=/srv/drr /srv/drr-backup`: the snapshot is taken on a write
+connection to the live database.
+
 To restore, first check the copy as the service user, `/opt/drr/bin/drr -o DIR store check`, and
 restore only a copy that checks ok (the check writes no data, but it opens the copy in WAL mode, so
 `DIR` must be writable; the backup's own stderr said which assets, if any, were missing). Then stop
