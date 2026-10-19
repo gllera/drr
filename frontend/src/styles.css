@@ -2475,7 +2475,7 @@ body:not(.srr-split) .srr-pane-toggle {
    stacking context. The source rail (the row's border) stays put: it is the
    row's edge, not its content. */
 .srr-row[data-swipe] .srr-row-body,
-.srr-row[data-swipe] .srr-row-star {
+.srr-row[data-swipe] .srr-row-tools {
    position: relative;
    z-index: 2;
    transform: translateX(var(--swipe, 0));
@@ -2534,7 +2534,7 @@ body:not(.srr-split) .srr-pane-toggle {
    has no transition, or the content would lag the thumb. */
 .srr-row-settle[data-swipe]::before,
 .srr-row-settle[data-swipe] .srr-row-body,
-.srr-row-settle[data-swipe] .srr-row-star {
+.srr-row-settle[data-swipe] .srr-row-tools {
    transition: transform 0.2s ease;
 }
 @media (prefers-reduced-motion: reduce) {
@@ -2543,7 +2543,7 @@ body:not(.srr-split) .srr-pane-toggle {
       honest about it should a phase ever run. */
    .srr-row-settle[data-swipe]::before,
    .srr-row-settle[data-swipe] .srr-row-body,
-   .srr-row-settle[data-swipe] .srr-row-star,
+   .srr-row-settle[data-swipe] .srr-row-tools,
    .srr-row[data-swipe]::after {
       transition: none;
    }
@@ -2574,6 +2574,10 @@ body:not(.srr-split) .srr-pane-toggle {
 }
 .srr-row-skeleton .srr-row-star {
    opacity: 0.25;
+}
+/* A skeleton has no flag to flip: its read toggle keeps its place, unseen. */
+.srr-row-skeleton .srr-row-read {
+   visibility: hidden;
 }
 @keyframes srr-skeleton-shimmer {
    from {
@@ -2913,11 +2917,20 @@ body:not(.srr-split) .srr-pane-toggle {
 }
 /* Per-row save star — outline by default, filled + accent on a saved row.
    A generous padding keeps the tap target ≈ the row height without widening it. */
-.srr-row-star {
+/* The row's edge: a column of the two row controls, the ★ at the top and the
+   read toggle at the bottom, the row's whole middle between them so a click
+   for one cannot land on the other. Each keeps a generous hit area. */
+.srr-row-tools {
    flex-shrink: 0;
-   align-self: center;
-   padding: 0.45rem 0.25rem;
-   margin: -0.45rem -0.1rem -0.45rem 0;
+   align-self: stretch;
+   display: flex;
+   flex-direction: column;
+   align-items: center;
+   justify-content: space-between;
+   margin: -0.25rem -0.1rem -0.25rem 0;
+}
+.srr-row-star {
+   padding: 0.25rem;
    color: var(--faint);
    cursor: pointer;
    & svg {
@@ -2937,6 +2950,53 @@ body:not(.srr-split) .srr-pane-toggle {
    color: var(--accent);
    & svg {
       fill: currentColor;
+   }
+}
+/* The per-row read toggle (list.ts toggleRowRead), under the ★: the mouse's
+   path to "mark unread" on desktop. A ring, with a check inside it on an unread
+   row (the act on offer is "mark read") and bare on a read one ("mark unread").
+   It is a hover tool: rows at rest stay as quiet as before, and it appears
+   under the pointer on the row. Where the primary pointer is a finger (the
+   player's ✕ takes the same query) it is not there at all — the ← swipe is
+   that path, and `u` the keyboard's. (pointer: coarse), not (hover: none):
+   headless Chrome reports no pointer at all, and the browser suite hovers.) */
+.srr-row-read {
+   padding: 0.25rem;
+   color: var(--faint);
+   cursor: pointer;
+   opacity: 0;
+   transition: opacity 0.12s ease;
+   & svg {
+      display: block;
+      width: 1.05rem;
+      height: 1.05rem;
+      fill: none;
+      stroke: currentColor;
+      stroke-width: 1.6;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+   }
+   & .srr-row-read-check {
+      display: none;
+   }
+   &:hover {
+      color: var(--fg);
+   }
+}
+.srr-row:hover .srr-row-read {
+   opacity: 1;
+}
+.srr-row-unread .srr-row-read .srr-row-read-check {
+   display: block;
+}
+@media (pointer: coarse) {
+   .srr-row-read {
+      display: none;
+   }
+}
+@media (prefers-reduced-motion: reduce) {
+   .srr-row-read {
+      transition: none;
    }
 }
 /* In-between states (empty / caught-up / no-match / cold) — a quiet centered

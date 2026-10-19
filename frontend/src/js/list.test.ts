@@ -1398,6 +1398,67 @@ describe("list", () => {
       expect($star(2).getAttribute("aria-pressed")).toBe("true")
    })
 
+   // The per-row read toggle (beside the ★): the mouse's path to "mark unread"
+   // on desktop, where the ← swipe is touch-only and `u` needs the keyboard.
+   const $readToggle = (id: number) => $row(id).querySelector<HTMLElement>(".srr-row-read")!
+   const tapReadToggle = (id: number) =>
+      $readToggle(id).dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }))
+   const sentRowReads = () =>
+      server.requests
+         .filter((r) => r.method === "POST" && r.url === `/api/read?i=${server.instance}`)
+         .map((r) => r.body)
+
+   it("renders a read toggle per row, labelled by the act it offers", async () => {
+      seed(3, { read: (id) => id === 1 })
+      await open()
+      await list.render()
+      expect($rows().every((a) => a.querySelector(".srr-row-read") !== null)).toBe(true)
+      expect($readToggle(1).getAttribute("aria-label")).toBe("Mark unread")
+      expect($readToggle(0).getAttribute("aria-label")).toBe("Mark read")
+      expect($readToggle(1).getAttribute("role")).toBe("button")
+      // The row's edge is a column: the ★ on top, the toggle under it (refresh()
+      // and fillRow() read the shape by position).
+      const tools = $row(1).lastElementChild!
+      expect(tools.classList.contains("srr-row-tools")).toBe(true)
+      expect(tools.firstElementChild!.classList.contains("srr-row-star")).toBe(true)
+      expect(tools.lastElementChild!.classList.contains("srr-row-read")).toBe(true)
+   })
+
+   it("tapping a read row's toggle marks it unread without opening the reader", async () => {
+      seed(3, { read: () => true })
+      await open()
+      await list.render()
+      expect($unread()).toEqual([])
+      tapReadToggle(1)
+      expect(nav.isRead(1)).toBe(false)
+      expect(opened).toEqual([])
+      expect($unread()).toEqual([1]) // painted at once
+      expect($readToggle(1).getAttribute("aria-label")).toBe("Mark read")
+      await (await import("./outbox")).flush()
+      expect(sentRowReads()).toEqual([{ ids: [1], read: false }])
+      expect(server.articles.find((a) => a.id === 1)!.read).toBe(false)
+   })
+
+   it("tapping an unread row's toggle marks it read — that article alone", async () => {
+      seed(3)
+      await open()
+      await list.render()
+      tapReadToggle(1)
+      expect(nav.isRead(1)).toBe(true)
+      expect($unread()).toEqual([2, 0])
+      expect(opened).toEqual([])
+      expect($readToggle(1).getAttribute("aria-label")).toBe("Mark unread")
+   })
+
+   it("a mark from elsewhere relabels the row's toggle on refresh", async () => {
+      seed(3)
+      await open()
+      await list.render()
+      nav.markRead(2, true) // e.g. read in the reader
+      list.refresh()
+      expect($readToggle(2).getAttribute("aria-label")).toBe("Mark unread")
+   })
+
    it("the saved view renders only saved articles, in save order (last save on top)", async () => {
       seed(6, { saved: (id) => (id % 2 === 0 ? id + 1 : null) }) // saved 0, then 2, then 4
       await open(["~saved"])

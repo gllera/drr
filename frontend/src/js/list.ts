@@ -78,6 +78,16 @@ const STAR_SVG = (() => {
       '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.4l2.6 5.3 5.8.8-4.2 4.1 1 5.8-5.2-2.7-5.2 2.7 1-5.8-4.2-4.1 5.8-.8z"/></svg>'
    return t.content.firstElementChild as SVGElement
 })()
+// The per-row read toggle's icon: a ring, with a check inside it on an unread
+// row (the act on offer is "mark read": check it off) and bare on a read one
+// ("mark unread": the ring to fill back). styles.css shows the check by the
+// row's srr-row-unread class.
+const READ_SVG = (() => {
+   const t = document.createElement("template")
+   t.innerHTML =
+      '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path class="srr-row-read-check" d="M8.5 12.2l2.4 2.4 4.6-4.8"/></svg>'
+   return t.content.firstElementChild as SVGElement
+})()
 
 let container: HTMLElement
 let rowsEl: HTMLElement | null = null
@@ -190,6 +200,12 @@ export function setup(
       // Saved view, un-saving drops the row from the feed straight away.
       if (target.closest(".srr-row-star")) {
          toggleRowSave(a)
+         return
+      }
+      // The read toggle, likewise in place: the mouse's "mark unread" on desktop
+      // (the ← swipe is touch-only and `u` needs the keyboard).
+      if (target.closest(".srr-row-read")) {
+         toggleRowRead(a)
          return
       }
       onOpen(id)
@@ -530,6 +546,17 @@ function endRowSwipe(row: HTMLElement, dir: -1 | 0 | 1): void {
    // (model.readRev / model.saved) — nothing to announce from here.
 }
 
+// The read toggle's tap: this one article, through nav (design §7.4), the same
+// act as the ← swipe. A skeleton row (a ★ Saved card still being looked up) has
+// no card, so no flag to flip yet. Painted here, not left to the deferred
+// listRows effect: a tap owes its feedback now.
+function toggleRowRead(a: HTMLElement): void {
+   if (a.dataset.feed === undefined) return
+   const id = Number(a.dataset.chron)
+   nav.markRead(id, !nav.isRead(id))
+   paintRead(a, nav.isRead(id))
+}
+
 // The ★ Saved toggle, shared by the star tap and the → swipe so the two cannot
 // drift — the swipe is the same action with the whole row as its target.
 function toggleRowSave(a: HTMLElement): void {
@@ -599,12 +626,21 @@ export function rowEl(
    // inheriting the page's LTR (the reader's <h1> carries the same attribute).
    title.dir = "auto"
    body.append(head, title)
+   const toggle = el("span", "srr-row-read")
+   toggle.setAttribute("role", "button")
+   toggle.appendChild(READ_SVG.cloneNode(true))
    const star = el("span", "srr-row-star")
    star.setAttribute("role", "button")
    star.setAttribute("aria-label", "Save article")
    star.setAttribute("aria-pressed", String(saved))
    star.appendChild(STAR_SVG.cloneNode(true))
-   a.append(body, star)
+   // The row's edge is a column of the two controls, the ★ on top and the read
+   // toggle under it. refresh() and fillRow() read the row's shape by position:
+   // the column is the row's LAST child, the star its first, the toggle its last.
+   const tools = el("span", "srr-row-tools")
+   tools.append(star, toggle)
+   a.append(body, tools)
+   paintRead(a, read)
    if (card !== undefined) fillRow(a, card, read)
    else a.classList.add("srr-row-skeleton")
    return a
@@ -656,8 +692,8 @@ export function fillRow(a: HTMLElement, card: ICardWire, read: boolean): void {
    // The article's own timestamp (published, else fetched) — relabelDividers
    // buckets rows into day strata by comparing the day label of consecutive rows.
    a.dataset.ts = String(card.w)
-   a.classList.toggle("srr-row-unread", !read)
-   // rowEl builds every row as a.append(body, star) / body.append(head, title) /
+   paintRead(a, read)
+   // rowEl builds every row as a.append(body, tools) / body.append(head, title) /
    // head.append(source, age), and fillRow is only ever handed a row rowEl made
    // — so these are O(1) sibling reads rather than three descendant queries per
    // row, ~90 per scroll page-in. Same trade the star lookup in refresh() takes:
@@ -668,6 +704,14 @@ export function fillRow(a: HTMLElement, card: ICardWire, read: boolean): void {
    head.lastElementChild!.textContent = timeAgo(card.w) // .srr-row-age
    paintTitle(body.lastElementChild as HTMLElement, card.t || "(untitled)")
    a.classList.remove("srr-row-skeleton")
+}
+
+// A row's read flag as painted: the unread class (title weight, the rail) and
+// the read toggle's label, which names the act it offers. The toggle is the
+// tools column's last child (rowEl's shape, read by position as refresh() does).
+function paintRead(a: HTMLElement, read: boolean): void {
+   a.classList.toggle("srr-row-unread", !read)
+   a.lastElementChild?.lastElementChild?.setAttribute("aria-label", read ? "Mark unread" : "Mark read")
 }
 
 // The list's DOM window: how many screens' worth of rows stay materialized,
@@ -1458,14 +1502,14 @@ export function refresh(): void {
    rowsEl.querySelectorAll<HTMLElement>("a.srr-row").forEach((a) => {
       const id = Number(a.dataset.chron)
       // A skeleton has no card, hence no flag, to show yet.
-      if (v !== null && a.dataset.feed !== undefined) a.classList.toggle("srr-row-unread", !v.effectiveRead(id))
+      if (v !== null && a.dataset.feed !== undefined) paintRead(a, v.effectiveRead(id))
       a.classList.toggle("srr-row-current", id === current)
       const saved = savedSet.has(id)
       a.classList.toggle("srr-row-saved", saved)
-      // rowEl builds every row as `a.append(body, star)`, so the star IS the last
-      // element child — an O(1) read where the descendant query ran ~90 times per
-      // refresh(), and refresh() runs on every reader-pane step under split.
-      a.lastElementChild?.setAttribute("aria-pressed", String(saved))
+      // rowEl builds every row as `a.append(body, tools)` with the star the
+      // column's first child — an O(1) read where the descendant query ran ~90
+      // times per refresh(), and refresh() runs on every reader-pane step under split.
+      a.lastElementChild?.firstElementChild?.setAttribute("aria-pressed", String(saved))
    })
    if (savedView()) dropUnsavedRows(savedSet)
    syncRovingTab() // the live current highlight (or a saved-view removal) may have moved the cursor

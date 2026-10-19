@@ -880,8 +880,11 @@ As in srr, except:
   an SW-served page, the reader lands on the first card in lane order (id order; save order in
   ★ Saved) that is still unread once the outbox's queued marks are applied, else on the page's newest
   card.
-- Read flags are global. The ← swipe toggles read in every lane. Each article has **mark unread**
-  (the `u` key and the menu item act on the current article only). **Mark all read** exists for
+- Read flags are global. The ← swipe toggles read in every lane, and so does **the row's read
+  toggle** (2026-10-19, D86): a hover control under the ★ on every list row, the mouse's path on
+  a desktop, where the swipe is touch input — a ring with a check on an unread row ("Mark read"),
+  bare on a read one ("Mark unread"); absent where the primary pointer is a finger. Each article
+  has **mark unread** (the `u` key and the menu item act on the current article only). **Mark all read** exists for
   `all`, `f:`, `t:` and `w:` lanes, up to the newest card shown, with an undo snackbar (`changed`
   ids); it is the only mark that offers undo.
 - **The lane window.** Each view keeps one client-side window, shared by the list and the reader.

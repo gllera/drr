@@ -119,6 +119,10 @@ The deep-dives of the layout, gesture, formatting and reactive modules are in
 - **Boot** sends `GET /api/state`, the landing list and the landing article concurrently when an
   instance is remembered; `index.html` preloads `/api/state`. The first `route()` consumes those
   requests unchanged (they are memoized by canonical URL).
+- **One article's mark** has three paths to the same `nav.markRead`: the list row's ← swipe
+  (touch), the row's read toggle under the ★ (`list.ts`'s `toggleRowRead`, a hover control on a
+  pointer device, `display: none` under `(pointer: coarse)`, D86) and the `u` key / mark menu on the
+  article open in the reader.
 - **Read state** is the server's flags, plus the overlay, plus the outbox. Cards are immutable: a
   card's effective flag is the overlay's when the card is older than the overlay entry. An
   acknowledgement lowers an entry to the response's `rgen` unless its id was marked again since
