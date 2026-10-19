@@ -36,7 +36,9 @@ Entry: `src/index.html` → `src/styles.css` + `src/js/app.ts`. Management is in
 row modes do (a feed row tap opens the feed editor, the header's "Add feed…" the empty one; the feed
 card's "Edit feed…" opens it too, and the store card carries the pulse, "Fetch all" and
 "Maintenance…"); the feed editor is `manage/feed-editor.ts`; the Recipes and Maintenance dialogs
-(`manage/recipes.ts`, `manage/maintenance.ts`) open from the settings menu (`menus.ts`). They are
+(`manage/recipes.ts`, `manage/maintenance.ts`) open from the settings menu (`menus.ts`), whose
+"Manage feeds…" row opens the picker in Manage mode; the menu is four rule-separated groups (this lane,
+this device, the server, help). They are
 native `<dialog>`s built per open by `manage/kit.ts`'s `openDialog` (shown with `showModal`, removed
 on close; Escape is claimed and every other key stops at the dialog, so the picker beneath and
 `app.ts`'s keymap never see them). They read `GET /api/overview` lazily through `manage/overview.ts`

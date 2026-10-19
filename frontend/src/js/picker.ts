@@ -218,6 +218,15 @@ export function open(): void {
    root.focus()
 }
 
+// Open the picker already in Manage mode — the settings menu's "Manage
+// feeds…" row (admin-integration design §4.1), the pointer home of the header
+// pencil toggle, which is otherwise the only way in. Same panel, same rows:
+// only what a row tap means differs, and the toggle reads as pressed.
+export function openManage(): void {
+   open()
+   setRowMode("manage")
+}
+
 export function close(): void {
    if (root.hidden) return
    // Remember where the panel was, against the row set that offset describes.

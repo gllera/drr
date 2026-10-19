@@ -472,7 +472,14 @@ export function showReadingDialog(): void {
 // the index rebuilds), kept visible so the capability isn't hidden.
 // `opts.footer` appends a non-interactive block under the items (the settings
 // menu's status readout), set off by a rule (CSS .srr-ctxmenu-footer).
-export type MenuItem = { label: string; action: () => void; checked?: boolean; disabled?: boolean }
+// A menu row, or a separator between two groups of rows (a thin rule, not
+// focusable, skipped by the arrow keys — the item buttons are the only
+// focusables). Groups let a long menu read by scope (the settings menu: this
+// lane / this device / the server / help) without captions, which cost a line
+// each on a phone.
+export type MenuItem =
+   | { label: string; action: () => void; checked?: boolean; disabled?: boolean; separator?: never }
+   | { separator: true }
 
 // Wire an anchor's SECONDARY gesture, cross-platform. The wiring encodes three
 // platform facts that must not be re-discovered per anchor: desktop right-click,
@@ -529,6 +536,12 @@ export function showContextMenu(anchor: HTMLElement, items: MenuItem[], opts?: {
    const menu = el("div", "srr-ctxmenu")
    menu.setAttribute("role", "menu")
    for (const item of items) {
+      if ("separator" in item) {
+         const sep = el("div", "srr-ctxmenu-sep")
+         sep.setAttribute("role", "separator")
+         menu.appendChild(sep)
+         continue
+      }
       const b = document.createElement("button")
       b.type = "button"
       b.className = "srr-ctxmenu-item"

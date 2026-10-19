@@ -17,8 +17,9 @@ vi.mock("./nav", () => nav)
 
 // The settings menu's status footer is picker.renderStatus's (picker.test.ts),
 // and its anchor the toolbar readout — els.ts resolves it at module load, so it
-// is stood in for here.
-vi.mock("./picker", () => ({ renderStatus: vi.fn() }))
+// is stood in for here. "Manage feeds…" opens the picker; what Manage mode does
+// is the picker's own (picker.test.ts).
+vi.mock("./picker", () => ({ renderStatus: vi.fn(), openManage: vi.fn() }))
 vi.mock("./els", () => ({ el: { feed: document.createElement("button") } }))
 // The two management dialogs are their own modules' (manage/*.test.ts); the
 // menu only names them.
@@ -26,6 +27,7 @@ vi.mock("./manage/recipes", () => ({ showRecipesDialog: vi.fn(async () => {}) })
 vi.mock("./manage/maintenance", () => ({ showMaintenanceDialog: vi.fn(async () => {}) }))
 
 import * as menus from "./menus"
+import * as picker from "./picker"
 
 const showSnackbar = vi.fn<(text: string, action?: { label: string; run: () => void }) => void>()
 const hideSnackbar = vi.fn()
@@ -114,13 +116,45 @@ describe("the settings menu's mark all read", () => {
          "Search articles…",
          "Mark all as read",
          "Reading…",
-         "Shortcuts and gestures…",
          "Image proxy…",
          "Backup / Restore…",
+         "Manage feeds…",
          "Recipes…",
          "Maintenance…",
+         "Shortcuts and gestures…",
       ])
       expect(row("Search articles…").disabled).toBe(false)
+   })
+
+   // Four groups by scope — this lane / this device / the server / help — read
+   // as three rules between them, each after the group's last row.
+   it("draws a rule between the lane, device, server and help groups", () => {
+      openSettings()
+      const menu = document.querySelector(".srr-ctxmenu")!
+      const seq = [...menu.children]
+         .filter((n) => n.classList.contains("srr-ctxmenu-item") || n.classList.contains("srr-ctxmenu-sep"))
+         .map((n) => (n.classList.contains("srr-ctxmenu-sep") ? "—" : n.textContent))
+      expect(seq).toEqual([
+         "Search articles…",
+         "Mark all as read",
+         "—",
+         "Reading…",
+         "Image proxy…",
+         "Backup / Restore…",
+         "—",
+         "Manage feeds…",
+         "Recipes…",
+         "Maintenance…",
+         "—",
+         "Shortcuts and gestures…",
+      ])
+      expect(menu.querySelectorAll('[role="separator"]')).toHaveLength(3)
+   })
+
+   it("'Manage feeds…' opens the picker in Manage mode", () => {
+      openSettings()
+      row("Manage feeds…").click()
+      expect(picker.openManage).toHaveBeenCalledTimes(1)
    })
 
    it("is the same act behind the same gate", () => {

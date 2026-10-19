@@ -3433,7 +3433,9 @@ describe("filter picker — the toolbar's filter button (both surfaces)", () => 
 
 describe("settings menu — the now-viewing readout", () => {
    // The items + opts app.ts handed to the (mocked) showContextMenu on its last open.
-   type Item = { label: string; action: () => void; checked?: boolean; disabled?: boolean }
+   type Item =
+      | { label: string; action: () => void; checked?: boolean; disabled?: boolean; separator?: never }
+      | { separator: true }
    const menuCall = () => {
       const call = dropdown.showContextMenu.mock.calls.at(-1)
       return { items: call?.[1] as Item[], opts: call?.[2] as { footer?: HTMLElement } | undefined }
@@ -3453,14 +3455,18 @@ describe("settings menu — the now-viewing readout", () => {
       // No SW controller in jsdom → the contextual pin row is absent. "Show read"
       // moved to the filter picker's header (see the picker toggle tests).
       // drr has one store and no sync endpoint (spec §2.5): no Stores…, no Sync….
-      expect(items.map((i) => i.label)).toEqual([
+      expect(items.map((i) => ("separator" in i ? "—" : i.label))).toEqual([
          "Search articles…",
+         "—",
          "Reading…",
-         "Shortcuts and gestures…",
          "Image proxy…",
          "Backup / Restore…",
+         "—",
+         "Manage feeds…",
          "Recipes…",
          "Maintenance…",
+         "—",
+         "Shortcuts and gestures…",
       ])
    })
 

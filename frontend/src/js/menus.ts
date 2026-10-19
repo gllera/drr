@@ -1,10 +1,10 @@
 // menus.ts — the two anchored menus and the marks behind one of them.
 //
-// The SETTINGS menu is the now-viewing readout's card (.srr-feed, list-only):
-// search, mark all read, the contextual offline-pin row, the reading /
-// shortcuts / image-proxy / backup dialog openers, the two management dialogs
-// (Recipes, Maintenance — admin-integration design §4; feed management is the
-// picker's Manage mode), and the freshness status footer. The
+// The SETTINGS menu is the now-viewing readout's card (.srr-feed, list-only),
+// in four groups by scope: this lane (search, mark all read), this device (the
+// reading / image-proxy / backup dialogs), the server (the three management
+// surfaces — the picker's Manage mode, Recipes, Maintenance; admin-integration
+// design §4) and help (the shortcuts card), over the freshness status footer. The
 // MARK menu is the reader's next pill: mark all read and mark unread,
 // deliberately off the visible chrome. Both are built fresh per open by
 // dropdown.showContextMenu, so nothing here re-renders in place.
@@ -89,16 +89,26 @@ export function bindMarkMenu(anchor: HTMLElement): void {
 // Recipes and Maintenance are native <dialog>s (manage/kit.ts) opened from
 // this menu; there is no admin page. Each reads the overview snapshot when it
 // opens and notices a failed read itself, so the items fire and forget. The
-// third management surface, the feed editor, is the picker's (Manage mode).
+// third management surface, the feed editor, is the picker's (Manage mode):
+// "Manage feeds…" opens the picker with that mode already pressed.
 
 // ── Filter picker & settings menu ─────────────────────────────────────────────
 
 // The now-viewing readout's anchored settings menu — everything the retired
 // config surface owned minus the filter picker (its own overlay now, opened
-// from the filter button) and the Show-read toggle (moved to the picker's header):
-// search, mark all read, the contextual offline-pin row and the dialog openers,
-// with the freshness / status readout as a quiet footer. Items derive fresh on
-// every open (the mark gate), so nothing needs re-rendering in place.
+// from the filter button) and the Show-read toggle (moved to the picker's header).
+// Four groups, separated by rules and ordered by how often each is reached for:
+//
+//   this lane     Search articles… · [Mark all as read]
+//   this device   Reading… · Image proxy… · Backup / Restore…  (device preferences,
+//                 Backup last so it reads as "backup of the above")
+//   the server    Manage feeds… · Recipes… · Maintenance…  (operator surfaces,
+//                 writes shared config — set apart from the device rows above)
+//   help          Shortcuts and gestures…, next to the status footer (freshness,
+//                 version), so the tail reads as "about"
+//
+// Items derive fresh on every open (the mark gate), so nothing needs
+// re-rendering in place.
 function settingsMenuItems(): MenuItem[] {
    const items: MenuItem[] = [
       // Search leaves the menu for the list with the search bar open. Always
@@ -111,15 +121,19 @@ function settingsMenuItems(): MenuItem[] {
    // lane the list is showing); absent where it would do nothing.
    if (nav.canMarkLaneRead()) items.push({ label: "Mark all as read", action: markAllRead })
    items.push(
+      { separator: true },
       { label: "Reading…", action: showReadingDialog },
+      { label: "Image proxy…", action: showImgProxyDialog },
+      { label: "Backup / Restore…", action: () => showBackupDialog() },
+      { separator: true },
+      { label: "Manage feeds…", action: () => picker.openManage() },
+      { label: "Recipes…", action: () => void showRecipesDialog() },
+      { label: "Maintenance…", action: () => void showMaintenanceDialog() },
+      { separator: true },
       // The shortcuts card's pointer home (RDR10). `?` opens the same card, but a
       // shortcut is the one place a keymap must not be the ONLY way in. It also
       // lists the touch gestures, each of which is otherwise invisible.
       { label: "Shortcuts and gestures…", action: showShortcutsDialog },
-      { label: "Image proxy…", action: showImgProxyDialog },
-      { label: "Backup / Restore…", action: () => showBackupDialog() },
-      { label: "Recipes…", action: () => void showRecipesDialog() },
-      { label: "Maintenance…", action: () => void showMaintenanceDialog() },
    )
    return items
 }

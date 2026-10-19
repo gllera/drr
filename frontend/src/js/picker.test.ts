@@ -1734,6 +1734,19 @@ describe("manage mode and the store card (admin-integration design §4.1)", () =
       expect(add.hidden).toBe(true)
    })
 
+   it("openManage() opens the panel with Manage already pressed; the next open() is picking again", async () => {
+      const picker = await mountRows()
+      picker.close()
+      picker.openManage()
+      expect(picker.isOpen()).toBe(true)
+      expect($(".srr-picker-manage").getAttribute("aria-pressed")).toBe("true")
+      expect($(".srr-picker").classList.contains("srr-picker-managemode")).toBe(true)
+      expect($<HTMLButtonElement>(".srr-picker-add").hidden).toBe(false)
+      picker.close()
+      picker.open()
+      expect($(".srr-picker-manage").getAttribute("aria-pressed")).toBe("false")
+   })
+
    it("the row modes are mutually exclusive: Manage leaves Info and ★, and they leave it", async () => {
       await mountRows()
       $(".srr-picker-info").click()

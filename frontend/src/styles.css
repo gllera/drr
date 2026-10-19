@@ -3827,6 +3827,13 @@ html:has(body.srr-view-list) {
 /* The settings menu's status footer — the freshness / degradation readout
    (picker.ts renderStatus): a quiet block under the action rows, set off by a
    hairline. Non-interactive; the arrows skip it. */
+/* A group boundary inside a menu (MenuItem's separator variant): the same
+   faint rule the footer draws, inset to the rows' text edge. */
+.srr-ctxmenu-sep {
+   height: 0;
+   margin: 0.3rem 0.5rem;
+   border-top: 1px solid var(--faint);
+}
 .srr-ctxmenu-footer {
    display: flex;
    flex-direction: column;

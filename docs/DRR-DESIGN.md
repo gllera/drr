@@ -103,7 +103,10 @@ there is no redirect and the reader's hash grammar (§5.3) did not grow.
   inert in this mode. The feed card's "Edit feed…" opens the same editor (§5.3). Of admin's health
   board only the store pulse survives, on the store card (§5.3); the grade-filter toggles are gone,
   the picker's grade tints and type-to-filter covering them.
-- **Recipes…** and **Maintenance…** are two items of the settings menu, each a dialog. Recipes holds
+- **Recipes…** and **Maintenance…** are two items of the settings menu, each a dialog; **Manage feeds…**
+  beside them opens the picker with Manage mode already pressed (the pencil toggle's pointer home). The
+  menu reads in four groups by scope — this lane, this device, the server, help — separated by rules.
+  Recipes holds
   the table, the recipe editor and the preview panel (the sandboxed `srcdoc` iframe admin used, inert
   under the reader CSP too). Maintenance holds "Fetch all" with its per-feed log, OPML import (the
   dry-run review sheet, then `/api/feeds/apply`) and export, the config export, the dedup pool, the

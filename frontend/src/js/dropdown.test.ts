@@ -416,6 +416,24 @@ describe("anchored context menu (showContextMenu)", () => {
       expect($items().every((b) => b.getAttribute("role") === "menuitem")).toBe(true)
    })
 
+   // A separator is a group boundary: a role="separator" rule, not a button —
+   // so the arrows (which step the item buttons) pass over it.
+   it("a separator renders as a rule the arrows step over", () => {
+      dropdown.showContextMenu(anchor(), [
+         { label: "A", action: vi.fn() },
+         { separator: true },
+         { label: "B", action: vi.fn() },
+      ])
+      const seps = $menu()!.querySelectorAll(".srr-ctxmenu-sep")
+      expect(seps).toHaveLength(1)
+      expect(seps[0].getAttribute("role")).toBe("separator")
+      expect(seps[0].previousElementSibling).toBe($items()[0])
+      expect(seps[0].nextElementSibling).toBe($items()[1])
+      key($menu()!, "ArrowDown")
+      key($items()[0], "ArrowDown")
+      expect(document.activeElement).toBe($items()[1])
+   })
+
    it("an item click closes first, then runs its action", () => {
       const order: string[] = []
       dropdown.showContextMenu(anchor(), [{ label: "A", action: () => order.push($menu() ? "open" : "closed") }])
