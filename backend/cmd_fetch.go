@@ -111,6 +111,12 @@ type FetchCmd struct {
 	// pools holds the fan-out's per-worker resources, built on first use and
 	// then reused by every cycle this command runs. See fetchPools.
 	pools *fetchPools
+
+	// sweptDay is the UTC day (unix seconds / 86400) whose cycle-end sweeps
+	// (ingest cache, store-wide leftovers) have run; 0 means never. In memory
+	// and per FetchCmd: the loop's one command sweeps once a day, an on-demand
+	// or one-shot command is fresh and sweeps at its first cycle end (D89).
+	sweptDay int64
 }
 
 // fetchPools is the fan-out's reusable worker state, scoped to the COMMAND

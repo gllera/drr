@@ -1240,6 +1240,60 @@ func commitTrapWhen(t *testing.T, cond string) func() {
 	}
 }
 
+// cycleEndCommitTrap is commitTrap for the cycle end: its session appends
+// nothing and writes only settings (fetched_at), never a feed row, so the trap
+// fires on a settings update. The returned func removes it.
+func cycleEndCommitTrap(t *testing.T) func() {
+	t.Helper()
+	for _, q := range []string{
+		`CREATE TABLE commit_trap(feed INTEGER REFERENCES feeds(id) DEFERRABLE INITIALLY DEFERRED)`,
+		`CREATE TRIGGER commit_trap AFTER UPDATE ON settings BEGIN INSERT INTO commit_trap VALUES (-1); END`,
+	} {
+		storeSQL(t, q)
+	}
+	closeStore() // the next open prepares its statements over the new schema
+	return func() {
+		storeSQL(t, `DROP TRIGGER commit_trap`)
+		storeSQL(t, `DROP TABLE commit_trap`)
+		closeStore()
+	}
+}
+
+// A cycle end whose session fails still sweeps the leftovers (as before D89)
+// and does not consume the day: the day's first COMMITTED cycle end runs
+// both sweeps.
+func TestCloseCycleFailedSessionDoesNotConsumeTheSweepDay(t *testing.T) {
+	dir := testGlobals(t, Globals{CacheMaxAge: 24 * time.Hour})
+	openDB(t)
+	o := &FetchCmd{}
+	day1 := time.Now().UTC().Unix() + 86400 // a floor ahead of the clock pins the stamp
+	leftover := plantLeftover(t, dir, "df", "df1fc9a9e3edc324.mp4.tmp.780692.247", 30*time.Hour)
+	cache1 := filepath.Join(globals.CacheDir, "tg", "one.mp4")
+	writeAged(t, cache1, 48*time.Hour)
+
+	disarm := cycleEndCommitTrap(t)
+	err := o.closeCycle(ctx, newCycle(day1))
+	if err == nil || !strings.Contains(err.Error(), "FOREIGN KEY constraint failed") {
+		t.Fatalf("closeCycle over the trap = %v, want the failed COMMIT", err)
+	}
+	if !gone(leftover) {
+		t.Errorf("stale leftover %s survived a failed cycle end", leftover)
+	}
+	if gone(cache1) {
+		t.Errorf("cache file %s swept after a failed cycle end", cache1)
+	}
+
+	disarm()
+	cache2 := filepath.Join(globals.CacheDir, "tg", "two.mp4")
+	writeAged(t, cache2, 48*time.Hour)
+	if err := o.closeCycle(ctx, newCycle(day1)); err != nil {
+		t.Fatalf("closeCycle: %v", err)
+	}
+	if !gone(cache1) || !gone(cache2) {
+		t.Errorf("the day's first committed cycle end left cache files behind (one gone=%v, two gone=%v)", gone(cache1), gone(cache2))
+	}
+}
+
 // D12: a feed session whose COMMIT fails fires none of its alerts and passes
 // its notify turn on, so a later cycle's alert is delivered rather than
 // waiting forever. Its report keeps the failed fetch's error beside the
@@ -1506,9 +1560,7 @@ func TestCloseCycleMergesAfterTheSession(t *testing.T) {
 	for i := range 5 {
 		putArticles(t, &Item{Feed: f, Title: fmt.Sprint("later ", i), Content: "c"})
 	}
-	storeSQL(t, `CREATE TABLE commit_trap(feed INTEGER REFERENCES feeds(id) DEFERRABLE INITIALLY DEFERRED)`)
-	storeSQL(t, `CREATE TRIGGER commit_trap AFTER UPDATE ON settings BEGIN INSERT INTO commit_trap VALUES (-1); END`)
-	closeStore()
+	cycleEndCommitTrap(t)
 	rounds = nil
 	if err := o.closeCycle(ctx, newCycle(floor+1)); err == nil || !strings.Contains(err.Error(), "FOREIGN KEY constraint failed") {
 		t.Fatalf("closeCycle over the trap = %v, want the failed COMMIT", err)

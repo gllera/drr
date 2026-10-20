@@ -212,12 +212,19 @@ func (o *FetchCmd) prepareFeed(items []*Item, stamp int64, pools *fetchPools) er
 // then the store-wide sweep of stale atomic-write leftovers in assets/ (D78),
 // the asset-health summary and the cycle's summary line, which is logged
 // whether or not the session committed; its error is returned after them.
+// The two sweeps run at the first committed cycle end of each UTC day of the
+// stamp (D89), the leftover sweep also at a failed one, since their removal
+// ages are 72 h (the cache's default window) and 24 h: more often buys
+// nothing. The merge rounds, the summaries and the session are not gated.
 func (o *FetchCmd) closeCycle(ctx context.Context, res *fetchResults) error {
+	stamp := max(time.Now().UTC().Unix(), res.stampFloor.Load())
+	day := stamp / 86400
+	sweep := day != o.sweptDay
 	var s *engine.Store
 	err := withDBCtx(context.WithoutCancel(ctx), true, func(ctx context.Context, db *DB) error {
 		s = db.store
 		tx := db.Tx()
-		r, err := tx.Append(ctx, max(time.Now().UTC().Unix(), res.stampFloor.Load()), nil, nil)
+		r, err := tx.Append(ctx, stamp, nil, nil)
 		if err != nil {
 			return err
 		}
@@ -250,7 +257,7 @@ func (o *FetchCmd) closeCycle(ctx context.Context, res *fetchResults) error {
 	// Both cache consumers refresh a file's mtime on reuse, so a failed feed
 	// retrying next cycle never loses its cache. Outside the write scope: the
 	// walk lstat()s the whole cache and touches no store.
-	if err == nil {
+	if err == nil && sweep {
 		if n := sweepAssetCache(globals.CacheDir, globals.CacheMaxAge); n > 0 {
 			slog.Info("asset cache swept", "removed", n)
 		}
@@ -258,7 +265,18 @@ func (o *FetchCmd) closeCycle(ctx context.Context, res *fetchResults) error {
 
 	// Atomic-write leftovers a hard-killed process stranded in any shard of
 	// assets/ (D78); AssetPut only sweeps the shard it writes into.
-	sweepStoreLeftovers(ctx)
+	if sweep {
+		sweepStoreLeftovers(ctx)
+	}
+
+	// Both sweeps run once per UTC day of the stamp (D89): a file or leftover
+	// goes only once older than the cache window or 24 h, so a sweep per
+	// cycle (every few minutes under --interval) walks the tree for nothing.
+	// A failed session leaves the day unspent, so the next committed cycle
+	// end runs the cache sweep.
+	if err == nil && sweep {
+		o.sweptDay = day
+	}
 
 	// Aggregate asset-pipeline health: each peek/process failure and each
 	// declined corrupt asset already warned per asset, but a systemic cause

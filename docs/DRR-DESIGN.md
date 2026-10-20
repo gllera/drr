@@ -703,8 +703,8 @@ HTML-looking file.
 
 A hard kill between a temp file's create and its rename strands a `<key>.tmp.<pid>.<n>` file that
 nothing overwrites. Every shard is swept for those older than 24 hours when `drr serve` starts and at
-every fetch cycle end; `store check` lists every one of any age as a warning, and `store check
---repair` sweeps the stale ones too.
+the first fetch cycle end of each UTC day (every run outside the `--interval` loop); `store check` lists every one of any age as a warning,
+and `store check --repair` sweeps the stale ones too.
 
 ## 4. The API
 

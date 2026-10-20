@@ -136,7 +136,7 @@ on `preview` and `feed add`/`upd`/`import`.
 | `--asset-workers` | CPU count | Assets peeked, processed and uploaded concurrently, across all feeds. |
 | `--asset-process-timeout` | 0 (unlimited) | Bound on one `--asset-process` or `--asset-peek` run (Go duration); `0` means only run cancellation stops it. |
 | `--cache-dir` | `$XDG_CACHE_HOME/drr` | The download cache for self-hosted media (`asset_dir` of the ingest protocol). |
-| `--cache-max-age` | 72h | Cache files unused for longer are swept after each cycle; 0 disables the sweep. |
+| `--cache-max-age` | 72h | Cache files unused for longer are swept once a day in the `--interval` loop (at the first cycle end of each UTC day), at every run otherwise; 0 disables the sweep. |
 | `--fetch-backoff-max` | 1h | Loop only: the cap on a dormant feed's adaptive poll interval; 0 polls every feed every cycle. |
 | `--notify` | (none) | Command run when a feed crosses `--notify-after` consecutive failures, and when it recovers. It gets `SRR_NOTIFY_EVENT` (`fail`/`recover`), `SRR_NOTIFY_FEED`, `_FEED_ID`, `_URL`, `_ERROR` and `_STREAK`, plus every secret scope. |
 | `--notify-after` | 5 | Consecutive failures before `--notify` fires. |
@@ -313,7 +313,7 @@ After the pipe pipeline runs, drr's automatic final step scans each item's `cont
 
 > **Asset processing.** If the operator configured `--asset-process` / `DRR_ASSET_PROCESS` (e.g. `webify -m 720`), every asset is piped through that command to transcode/shrink its bytes just before upload — so a file you self-host may be re-encoded (and the size cap applies to the processed output). It runs only on the first upload of a given source file (re-used assets are never re-processed) and is fail-soft (a command error keeps the original bytes). By default the stored key keeps the *source* extension even if the format changes, and `/assets/` serves an asset as the type its key's extension names — so when processing changes the format, configure `--asset-peek`: its `extension` becomes the key's extension (and its `supported:false` skips processing). The dedup key always hashes the *source* bytes, so peek runs on every asset but processing still only runs on the first upload.
 
-Two dedup layers result: the **cache** (yours) avoids re-downloading; the **content hash** (drr's) avoids re-uploading. The cache root defaults to `$XDG_CACHE_HOME/drr` — override with `--cache-dir` / `DRR_CACHE_DIR`. It is disposable (the store is the source of truth): files unused for longer than `--cache-max-age` (default 72h) are swept after each fetch cycle.
+Two dedup layers result: the **cache** (yours) avoids re-downloading; the **content hash** (drr's) avoids re-uploading. The cache root defaults to `$XDG_CACHE_HOME/drr` — override with `--cache-dir` / `DRR_CACHE_DIR`. It is disposable (the store is the source of truth): files unused for longer than `--cache-max-age` (default 72h) are swept once a day in the `--interval` loop (at the first cycle end of each UTC day), at every run otherwise.
 
 ### Reference implementation
 

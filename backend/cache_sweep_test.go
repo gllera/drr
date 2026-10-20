@@ -22,7 +22,7 @@ func writeAged(t *testing.T, path string, age time.Duration) {
 	}
 }
 
-// The cache sweep runs after each fetch cycle: files unused for longer than
+// The cache sweep (once a day, at a cycle end, D89): files unused for longer than
 // max-age are deleted (a consumed download's mtime never refreshes once its
 // asset is in the store), fresh ones — possibly mid-warming for a retrying
 // feed — are kept.
@@ -45,6 +45,40 @@ func TestSweepAssetCacheRemovesOnlyOldFiles(t *testing.T) {
 	}
 	if _, err := os.Stat(fresh); err != nil {
 		t.Errorf("fresh file removed: %v", err)
+	}
+}
+
+// The cycle end's cache sweep runs once per UTC day of the cycle's stamp,
+// like the leftover sweep (D89).
+func TestCloseCycleSweepsTheCacheOncePerUTCDay(t *testing.T) {
+	testGlobals(t, Globals{CacheMaxAge: 24 * time.Hour})
+	openDB(t)
+	day1 := time.Now().UTC().Unix() + 86400 // a floor ahead of the clock pins the stamp
+	o := &FetchCmd{}
+
+	first := filepath.Join(globals.CacheDir, "tg", "first.mp4")
+	writeAged(t, first, 48*time.Hour)
+	if err := o.closeCycle(ctx, newCycle(day1)); err != nil {
+		t.Fatalf("closeCycle: %v", err)
+	}
+	if !gone(first) {
+		t.Errorf("%s survived the day's first cycle end", first)
+	}
+
+	second := filepath.Join(globals.CacheDir, "tg", "second.mp4")
+	writeAged(t, second, 48*time.Hour)
+	if err := o.closeCycle(ctx, newCycle(day1)); err != nil {
+		t.Fatalf("closeCycle: %v", err)
+	}
+	if gone(second) {
+		t.Errorf("a second cycle end of the same day swept %s again", second)
+	}
+
+	if err := o.closeCycle(ctx, newCycle(day1+86400)); err != nil {
+		t.Fatalf("closeCycle: %v", err)
+	}
+	if !gone(second) {
+		t.Errorf("%s survived the next day's first cycle end", second)
 	}
 }
 

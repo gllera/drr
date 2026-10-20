@@ -607,8 +607,8 @@ func diffSlice[T comparable](dst **[]T, old, cur []T) bool {
 }
 
 // sweepStoreLeftovers removes the stale atomic-write leftovers from every
-// shard of the process store's assets/ (D78): at `drr serve` start and at each
-// cycle end. Best-effort maintenance: it logs removals (the engine does) and
+// shard of the process store's assets/ (D78): at `drr serve` start and at the first
+// cycle end of each UTC day (D78, D89). Best-effort maintenance: it logs removals (the engine does) and
 // never fails its caller.
 func sweepStoreLeftovers(ctx context.Context) {
 	s, err := openStore(ctx)

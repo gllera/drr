@@ -80,9 +80,10 @@ are in [`backend/docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md). Read the section 
   session that finishes a feed deletion (`removeFeed`), after a committed `store check --repair`
   and after `drr import srr` (`mergeImported`). A round in flight finishes, the caller's context is
   checked before each, and a failed round is a warning the next call retries.
-  `sweepStoreLeftovers` runs the store-wide leftover sweep at `drr serve` start and at each cycle
-  end (D78). `art.go`, `watch.go`, `seen.go` and `recipes.go` are the listing, the watch rules, the
-  dedup pool (its `window` bit is the per-feed boundary snapshot, D92) and the recipe resolution over it.
+  `sweepStoreLeftovers` runs the store-wide leftover sweep at `drr serve` start and at the first
+  cycle end of each UTC day in the loop (D78, D89). `art.go`, `watch.go`, `seen.go` and `recipes.go` are the
+  listing, the watch rules, the dedup pool (its `window` bit is the per-feed boundary snapshot,
+  D92) and the recipe resolution over it.
 - **The fetch cycle** — `cmd_fetch.go` (`runFetch`, D75): a snapshot read, whose `fetched_at`
   seeds the cycle's stamp floor; then the fan-out, one worker per feed behind the host gate, which
   fetches its feed with **no transaction open** (`feed.go`: ingest, `processing.go`'s pipeline,
@@ -103,8 +104,8 @@ are in [`backend/docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md). Read the section 
   in an alert's delivery, naming which. After the last worker, `closeCycle` runs the cycle-end
   session (an empty `Append` that stamps `fetched_at`, `EvictSeen` — age, dead and disabled feeds; the age and disabled-feed passes leave
   `window = 1` rows alone, only a dead feed loses every row (D92) — once per UTC day, the cap every session, D77 — and one budgeted `Expire`), then the one asset
-  sweep, the FTS5 merge rounds (after a committed session only, D78), the ingest-cache sweep, the
-  store-wide leftover sweep (D78) and the "fetch complete" line.
+  sweep, the FTS5 merge rounds (after a committed session only, D78), the ingest-cache sweep and the
+  store-wide leftover sweep (both once per UTC day in the `--interval` loop, every run otherwise, D89; D78) and the "fetch complete" line.
   `runFetch` returns once the alerts are out, with the first feed error joined with the cycle
   end's. `--interval` loops it with per-feed backoff. `notify.go` is the failure hook;
   `progress.go` the status line.
@@ -225,7 +226,11 @@ masked.
   `ftsmerge_test.go` (`TestEnsureFTSConfigWritesOnce`, `TestReadOnlyOpenNeverWritesFTSConfig`, the
   round's no-more-work signal in `TestMergeFTSReportsNoMoreWorkOnOneSegment` and
   `TestMergeFTSMergesALevelThenReportsNoMore`, `TestCheckSeesAnotherConnectionsMerge`,
-  `TestCheckReportsADamagedFTSStructure`);
+  `TestCheckReportsADamagedFTSStructure`); D89's: `fetch_loop_test.go`
+  (`TestFetchLoopCadenceCountsFromCycleStart`,
+  `TestFetchLoopCycleLongerThanIntervalRunsNextAtOnce`),
+  `TestCloseCycleSweepsLeftoversOncePerUTCDay`, `TestCloseCycleSweepsTheCacheOncePerUTCDay` and
+  `TestCloseCycleFailedSessionDoesNotConsumeTheSweepDay`;
   `backup_test.go` (`TestBackupTo*`: every body, a snapshot under concurrent writes and under
   another process's write lock, refused targets, the rename where hard links fail, no file after a
   failure; `TestReferencedAssetKeysListsLiveKeysOnly`); `TestSweepTempLeftovers*`
@@ -254,7 +259,7 @@ masked.
 - **Real conditions, no I/O seam** — a failure a test needs is a real one: a shard dir without
   search permission fails the D3 stat gate (D11, `TestFetchStatErrorAbortsThatFeedsSession`); a
   deferred foreign key fails a feed session's COMMIT (D12, `commitTrap`, or `commitTrapWhen` for
-  one feed's row); a planted `n = 0` row witnesses that a write sweeps only after it zeroed a
+  one feed's row; `cycleEndCommitTrap` for a deferred key on the `settings` update that fails the cycle end's COMMIT, D89); a planted `n = 0` row witnesses that a write sweeps only after it zeroed a
   reference (D47, `TestSweepsOnceAfterAWriteThatZeroedARef`); a commit hook, a read-only shard and
   a closed read pool keep repair's sweep, re-check and list honest (D50,
   `TestRepairFinishesAfterTheCallerGoesAway` and its two siblings in `check_test.go`). The hard
@@ -285,7 +290,7 @@ masked.
   `getOptional`), `seam_test.go` (the store-touching helpers: `openDB`/`reopenDB`'s snapshot,
   `editFeed`/`editIn`, `putArticles`, `holdStoreLock`); `session_test.go` holds the session-level
   store tests. The fetch cycle's: `holdWriterUntil` (takes the write connection so an action lands
-  between a feed's fetch and its session), `commitTrap`/`commitTrapWhen`, `startCycle` (a cycle on
+  between a feed's fetch and its session), `commitTrap`/`commitTrapWhen`/`cycleEndCommitTrap`, `startCycle` (a cycle on
   a goroutine that never outlives the test), `feedGates`, `requestOrder` and `tapNotify`. No
   mocking frameworks: real SQLite, real files, real subprocesses.
 
