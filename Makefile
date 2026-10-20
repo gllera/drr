@@ -153,11 +153,16 @@ fuzz-be:
 
 # Go format gate + linter, mirroring lint-fe/format-fe/format-check-fe. Both
 # gate verify-be (format-check-be + lint-be; config in backend/.golangci.yml).
+# gofmt from the toolchain go.mod selects, not the first on PATH: GOTOOLCHAIN
+# switches go but not gofmt, and an older gofmt cannot parse newer syntax (Go
+# 1.27's generic methods fail it on a clean tree).
+GOFMT = $(shell cd backend && go env GOROOT)/bin/gofmt
+
 format-be:
-	cd backend && gofmt -w .
+	cd backend && $(GOFMT) -w .
 
 format-check-be:
-	@cd backend && out=$$(gofmt -l .); if [ -n "$$out" ]; then \
+	@cd backend && out=$$($(GOFMT) -l .); if [ -n "$$out" ]; then \
 	  echo "gofmt needed (run 'make format-be'):"; echo "$$out"; exit 1; fi
 
 lint-be:

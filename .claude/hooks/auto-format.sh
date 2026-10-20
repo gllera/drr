@@ -5,7 +5,8 @@ FILE_PATH=$(jq -r '.tool_input.file_path // empty')
 case "$FILE_PATH" in
   *.ts|*.css|*.html) cd "$CLAUDE_PROJECT_DIR/frontend" && npx prettier --write "$FILE_PATH" >/dev/null 2>&1 ;;
   *.go)
-    gofmt -w "$FILE_PATH" || exit 0
+    # The gofmt of go.mod's toolchain: the one on PATH may predate its syntax.
+    "$(cd "$CLAUDE_PROJECT_DIR/backend" && go env GOROOT)/bin/gofmt" -w "$FILE_PATH" || exit 0
     # Run go vet on the whole backend module so cross-file issues are caught.
     # Surface failures to Claude via stderr+exit 2; gofmt already succeeded so
     # the file is saved either way.
