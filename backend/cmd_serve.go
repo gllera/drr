@@ -2,8 +2,7 @@ package main
 
 import (
 	"context"
-	"encoding/json"
-	jsonv2 "encoding/json/v2"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
@@ -20,6 +19,7 @@ import (
 	"syscall"
 	"time"
 
+	"drr/internal/jsonx"
 	"drr/webui"
 )
 
@@ -274,9 +274,7 @@ func loopbackHost(host string) bool {
 func writeJSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
-	enc := json.NewEncoder(w)
-	enc.SetEscapeHTML(false)
-	_ = enc.Encode(v)
+	_ = jsonx.Encode(w, v)
 }
 
 // writeErrStatus is the JSON error envelope, stated once. writeErr classifies
@@ -348,16 +346,17 @@ func decodeJSON(w http.ResponseWriter, r *http.Request, v any) bool {
 		writeErrStatus(w, http.StatusUnsupportedMediaType, "request body must be Content-Type: application/json")
 		return false
 	}
-	// Unmarshal, not a json.Decoder: Decode stops at the end of the first
+	// Unmarshal, not a streaming decoder, which stops at the end of the first
 	// value, so a second value or garbage after it would be dropped and the
 	// first acted on, where Unmarshal refuses it — as `drr feed apply` does.
-	// v2's, not v1's (D95): it refuses a member named twice, where v1 keeps
-	// the last, and invalid UTF-8, which v1 turns into U+FFFD, anywhere in
-	// the body; and it matches a member's name to its field exactly.
-	// Responses stay on v1, whose output the read API's vectors pin.
+	// encoding/json/v2's own, not jsonx's lenient read (D95): it refuses a
+	// member named twice, where v1 kept the last, and invalid UTF-8, which v1
+	// turned into U+FFFD, anywhere in the body; and it matches a member's
+	// name to its field exactly. Responses keep v1's bytes through jsonx
+	// (D96), which the read API's vectors pin.
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxRequestBody))
 	if err == nil {
-		err = jsonv2.Unmarshal(body, v)
+		err = json.Unmarshal(body, v)
 	}
 	if err != nil {
 		// The cap answers 413, naming the cause (D55); every other failure is

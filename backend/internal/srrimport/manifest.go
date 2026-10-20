@@ -1,8 +1,9 @@
 package srrimport
 
 import (
-	"encoding/json"
 	"fmt"
+
+	"drr/internal/jsonx"
 )
 
 // manifestSeries is the series the generation manifests live in.
@@ -32,12 +33,12 @@ type ManifestState struct {
 	FetchedAt     int64 `json:"fetched_at"`
 	TotalArticles int   `json:"total_art"`
 	// DeltaArticles is the total article count across the live deltas.
-	DeltaArticles int `json:"na,omitempty"`
+	DeltaArticles int `json:"na,omitzero"`
 	// WatchFrom is the watch-rule roster: rule name → the first chron its
 	// bitmap plane describes.
 	WatchFrom map[string]int `json:"wf,omitempty"`
 	// WatchCovered is the exclusive upper end of that coverage.
-	WatchCovered int `json:"wc,omitempty"`
+	WatchCovered int `json:"wc,omitzero"`
 }
 
 // DecodeManifest decodes a gunzipped manifest/<m>.gz, the one a root's m
@@ -47,7 +48,7 @@ type ManifestState struct {
 func DecodeManifest(data []byte, m int) (*Manifest, error) {
 	key := ManifestKey(m)
 	var man Manifest
-	if err := json.Unmarshal(data, &man); err != nil {
+	if err := jsonx.Unmarshal(data, &man); err != nil {
 		return nil, fmt.Errorf("decode %s: %w", key, err)
 	}
 	if man.Num != m {

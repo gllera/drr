@@ -2,15 +2,17 @@ package srrimport
 
 import (
 	"bytes"
-	"encoding/json"
+	"encoding/json/jsontext"
 	"fmt"
+
+	"drr/internal/jsonx"
 )
 
 // ArticleData is one line of a data pack or delta segment. tag:db_pack.go:30-43
 type ArticleData struct {
 	FeedID    int    `json:"f"`
 	FetchedAt int64  `json:"a"`
-	Published int64  `json:"p,omitempty"`
+	Published int64  `json:"p,omitzero"`
 	Title     string `json:"t,omitempty"`
 	Link      string `json:"l,omitempty"`
 	Content   string `json:"c"`
@@ -34,7 +36,7 @@ type Line struct {
 // splitDataPack shape: the raw lines, each with its trailing newline as srr
 // kept it, and the decoded ones, index for index. The raw lines alias data.
 // tag:db_pack.go:124-134 (splitDataPack), with edit 6: a second decode of
-// each line into a json.RawMessage `c`, whose nil value means the key is
+// each line into a jsontext.Value `c`, whose nil value means the key is
 // absent, and a decode error that names the line's 1-based number. Never
 // embed ArticleData beside an outer `c` field in the struct a line is
 // decoded into: the shallower field takes the key, and every line would
@@ -44,13 +46,13 @@ func Lines(data []byte) ([][]byte, []Line, error) {
 	var entries []Line
 	for line := range bytes.Lines(data) {
 		var a ArticleData
-		if err := json.Unmarshal(bytes.TrimRight(line, "\n"), &a); err != nil {
+		if err := jsonx.Unmarshal(bytes.TrimRight(line, "\n"), &a); err != nil {
 			return nil, nil, fmt.Errorf("line %d: %w", len(entries)+1, err)
 		}
 		var probe struct {
-			C json.RawMessage `json:"c"`
+			C jsontext.Value `json:"c"`
 		}
-		if err := json.Unmarshal(bytes.TrimRight(line, "\n"), &probe); err != nil {
+		if err := jsonx.Unmarshal(bytes.TrimRight(line, "\n"), &probe); err != nil {
 			return nil, nil, fmt.Errorf("line %d: %w", len(entries)+1, err)
 		}
 		lines = append(lines, line)

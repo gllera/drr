@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"io/fs"
 	"net/http"
@@ -10,6 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"drr/internal/jsonx"
 )
 
 // storeSQL runs one statement on drr.db through a second connection: how a
@@ -161,7 +162,7 @@ func TestStoreCheckRoute(t *testing.T) {
 			t.Fatalf("POST /api/store/check = %d, want 200 (%s)", rec.Code, rec.Body)
 		}
 		var res storeCheckResult
-		if err := json.Unmarshal(rec.Body.Bytes(), &res); err != nil {
+		if err := jsonx.Unmarshal(rec.Body.Bytes(), &res); err != nil {
 			t.Fatalf("decode %s: %v", rec.Body, err)
 		}
 		return res

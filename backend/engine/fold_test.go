@@ -1,9 +1,10 @@
 package engine
 
 import (
-	"encoding/json"
 	"os"
 	"testing"
+
+	"drr/internal/jsonx"
 )
 
 // Fold is a contract shared with the reader's fold() (search.ts); these are
@@ -48,7 +49,7 @@ func TestFoldVectors(t *testing.T) {
 		t.Fatal(err)
 	}
 	var vs []foldVector
-	if err := json.Unmarshal(raw, &vs); err != nil {
+	if err := jsonx.Unmarshal(raw, &vs); err != nil {
 		t.Fatal(err)
 	}
 	if len(vs) < 16 {

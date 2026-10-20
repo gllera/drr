@@ -1,8 +1,10 @@
 package srrimport
 
 import (
-	"encoding/json"
+	"encoding/json/jsontext"
 	"fmt"
+
+	"drr/internal/jsonx"
 )
 
 // ConfigKey is the backend-only configuration sidecar. tag:config_sidecar.go:33
@@ -30,10 +32,10 @@ type Config struct {
 type StoreConfig struct {
 	Recipes map[string]Recipe `json:"recipes,omitempty"`
 	// DedupDays is the store-wide default seen horizon in days (0 = unset).
-	DedupDays int `json:"dd,omitempty"`
+	DedupDays int `json:"dd,omitzero"`
 	// Out holds srr's syndication slots, decoded raw: drr has no syndication,
 	// and the importer only reports that slots were present (edit 2).
-	Out []json.RawMessage `json:"out,omitempty"`
+	Out []jsontext.Value `json:"out,omitempty"`
 	// Watch is the watch-rule set: rule name → its #filter-syntax spec.
 	Watch map[string]string `json:"watch,omitempty"`
 }
@@ -47,7 +49,7 @@ func DecodeConfig(data []byte) (*Config, error) {
 		return &Config{}, nil
 	}
 	var c Config
-	if err := json.Unmarshal(data, &c); err != nil {
+	if err := jsonx.Unmarshal(data, &c); err != nil {
 		return nil, fmt.Errorf("decode %s: %w", ConfigKey, err)
 	}
 	if c.Version > FormatVersion {

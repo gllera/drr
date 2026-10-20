@@ -4,12 +4,14 @@ import (
 	"bytes"
 	"cmp"
 	"context"
-	"encoding/json"
+	"encoding/json/jsontext"
 	"fmt"
 	"io"
 	"log/slog"
 	"maps"
 	"slices"
+
+	"drr/internal/jsonx"
 )
 
 // Whole-configuration export/import. OPML (`drr feed export`) stays the
@@ -32,13 +34,13 @@ const configExportVersion = 1
 type configDoc struct {
 	Version int `json:"version"`
 	// DedupDays is the store-wide default dedup horizon (settings "dd").
-	DedupDays int `json:"dedup_days,omitempty"`
+	DedupDays int `json:"dedup_days,omitzero"`
 	// Recipes is the named {ingest, pipe} map, "default" included.
 	Recipes map[string]Recipe `json:"recipes,omitempty"`
 	// Out is srr's syndication configuration. drr has no syndication (spec
 	// §2.5): an export never writes it, and importing an srr document that
 	// carries it ignores it with one warning (outIgnored).
-	Out json.RawMessage `json:"out,omitempty"`
+	Out jsontext.Value `json:"out,omitzero"`
 	// Watch is the keyword-watchlist rule set: name → match specification. The
 	// PATTERNS are config and travel; a rule's since is derived state that
 	// belongs to the store the rules land in, so an import stamps it
@@ -59,10 +61,10 @@ type configFeed struct {
 	Ingest     string   `json:"ingest,omitempty"`
 	Pipe       []string `json:"pipe,omitempty"`
 	Secrets    []string `json:"secrets,omitempty"`
-	NoTitle    bool     `json:"no_title,omitempty"`
-	ExpireDays int      `json:"expire_days,omitempty"`
-	DedupDays  int      `json:"dedup_days,omitempty"`
-	DedupTitle bool     `json:"dedup_title,omitempty"`
+	NoTitle    bool     `json:"no_title,omitzero"`
+	ExpireDays int      `json:"expire_days,omitzero"`
+	DedupDays  int      `json:"dedup_days,omitzero"`
+	DedupTitle bool     `json:"dedup_title,omitzero"`
 }
 
 // configFeedOf and view are the document's two edges, and the ONLY places this
@@ -127,7 +129,7 @@ func configDocBytes(ctx context.Context, db *DB) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	out, err := json.MarshalIndent(doc, "", "  ")
+	out, err := jsonx.MarshalIndent(doc, "", "  ")
 	if err != nil {
 		return nil, fmt.Errorf("encoding config: %w", err)
 	}
@@ -191,7 +193,7 @@ func (o *ImportAllCmd) Run() error {
 		return err
 	}
 	var doc configDoc
-	if err := json.Unmarshal(data, &doc); err != nil {
+	if err := jsonx.Unmarshal(data, &doc); err != nil {
 		return fmt.Errorf("decode config: %w", err)
 	}
 	if doc.Version > configExportVersion {
@@ -317,7 +319,7 @@ func applyConfigDoc(ctx context.Context, db *DB, doc *configDoc) error {
 // outIgnored reports whether an imported document carries srr syndication
 // slots: an "out" member that is present and is neither null nor an empty
 // array. drr imports everything else in such a document and drops these.
-func outIgnored(raw json.RawMessage) bool {
+func outIgnored(raw jsontext.Value) bool {
 	s := bytes.TrimSpace(raw)
 	return len(s) > 0 && !bytes.Equal(s, []byte("null")) && !bytes.Equal(s, []byte("[]"))
 }

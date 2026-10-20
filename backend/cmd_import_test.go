@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -10,6 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"drr/internal/jsonx"
 )
 
 // newImportWalker builds a walker with the seen-set initialized, mirroring
@@ -528,7 +529,7 @@ func TestHandleImportDryRunListsADuplicateAsSkipped(t *testing.T) {
 			Duplicate bool   `json:"duplicate"`
 		} `json:"skipped"`
 	}
-	if err := json.Unmarshal(rec.Body.Bytes(), &res); err != nil {
+	if err := jsonx.Unmarshal(rec.Body.Bytes(), &res); err != nil {
 		t.Fatal(err)
 	}
 	if len(res.Feeds) != 2 || len(res.Skipped) != 1 || res.Skipped[0].Title != "Blog home" ||

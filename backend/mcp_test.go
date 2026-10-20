@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -14,6 +13,7 @@ import (
 	"time"
 
 	"drr/engine"
+	"drr/internal/jsonx"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -455,7 +455,7 @@ func TestMCPResolveFeedSecretScopeGrant(t *testing.T) {
 
 func rawJSON(t *testing.T, v any) string {
 	t.Helper()
-	b, err := json.Marshal(v)
+	b, err := jsonx.Marshal(v)
 	if err != nil {
 		t.Fatalf("marshal: %v", err)
 	}
@@ -503,7 +503,7 @@ func TestMCPInMemorySession(t *testing.T) {
 		t.Fatalf("drr_overview reported an error: %s", rawJSON(t, res.Content))
 	}
 	var got overviewOut
-	if err := json.Unmarshal([]byte(rawJSON(t, res.StructuredContent)), &got); err != nil {
+	if err := jsonx.Unmarshal([]byte(rawJSON(t, res.StructuredContent)), &got); err != nil {
 		t.Fatalf("decode structured content: %v", err)
 	}
 	if got.Store.Version != version || len(got.Store.Feeds) != 1 {
@@ -598,13 +598,13 @@ func TestMCPFetchFailedSessionKeepsTheReport(t *testing.T) {
 		t.Fatalf("result text = %s; want feed %d's failed COMMIT and the cycle's summary", rawJSON(t, res.Content), a.id)
 	}
 	var out fetchOut
-	if err := json.Unmarshal([]byte(rawJSON(t, res.StructuredContent)), &out); err != nil {
+	if err := jsonx.Unmarshal([]byte(rawJSON(t, res.StructuredContent)), &out); err != nil {
 		t.Fatalf("decode structured content: %v", err)
 	}
 	// A client reading only content gets the same report in block 2.
 	t2, ok := res.Content[1].(*mcp.TextContent)
 	var viaText fetchOut
-	if !ok || json.Unmarshal([]byte(t2.Text), &viaText) != nil || len(viaText.Feeds) != 2 || viaText.NewArticles != 1 {
+	if !ok || jsonx.Unmarshal([]byte(t2.Text), &viaText) != nil || len(viaText.Feeds) != 2 || viaText.NewArticles != 1 {
 		t.Fatalf("second block = %s; want the report as JSON with both feeds", rawJSON(t, res.Content[1]))
 	}
 	if out.NewArticles != 1 || out.Fetched != 1 || out.Failed != 1 || len(out.Feeds) != 2 {
@@ -700,11 +700,11 @@ func TestMCPFetchBusySessionKeepsTheReport(t *testing.T) {
 		}
 	}
 	var out, viaText fetchOut
-	if err := json.Unmarshal([]byte(structured), &out); err != nil {
+	if err := jsonx.Unmarshal([]byte(structured), &out); err != nil {
 		t.Fatalf("decode structured content: %v", err)
 	}
 	// A client reading only content gets the same report in block 2.
-	if err := json.Unmarshal([]byte(t2.Text), &viaText); err != nil || !reflect.DeepEqual(viaText, out) {
+	if err := jsonx.Unmarshal([]byte(t2.Text), &viaText); err != nil || !reflect.DeepEqual(viaText, out) {
 		t.Fatalf("second block = %s (%v); want the structured report %s", t2.Text, err, structured)
 	}
 	if out.NewArticles != 1 || out.Fetched != 1 || out.Failed != 1 || len(out.Feeds) != 2 {
@@ -852,7 +852,7 @@ func TestMCPMarkReadThenListUnreadRoundTrip(t *testing.T) {
 			t.Fatalf("%s: %v %s", name, err, rawJSON(t, res.Content))
 		}
 		var out listArticlesOut
-		if err := json.Unmarshal([]byte(rawJSON(t, res.StructuredContent)), &out); err != nil {
+		if err := jsonx.Unmarshal([]byte(rawJSON(t, res.StructuredContent)), &out); err != nil {
 			t.Fatalf("decode: %v", err)
 		}
 		return out

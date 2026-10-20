@@ -3,11 +3,12 @@ package engine
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
 	"slices"
+
+	"drr/internal/jsonx"
 )
 
 // Dedup pool constants (srr seen.go, unchanged semantics).
@@ -51,7 +52,7 @@ func jsonInts[T int | int64 | uint32](ids []T) string {
 	if len(ids) == 0 {
 		return "[]"
 	}
-	b, _ := json.Marshal(ids) // ints always marshal
+	b, _ := jsonx.Marshal(ids) // ints always marshal
 	return string(b)
 }
 

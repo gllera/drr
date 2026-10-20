@@ -30,7 +30,7 @@ type markReadOut struct {
 
 type markLaneIn struct {
 	Lane string `json:"lane" jsonschema:"The lane to mark: all, f:<feed id>, t:<tag> or w:<watch rule name>. Tags and rule names match exactly. The set lanes saved and search are refused."`
-	Upto *int64 `json:"upto,omitempty" jsonschema:"Mark every member of the lane with an article id at or below this. Omit it to mark everything up to the newest article now."`
+	Upto *int64 `json:"upto,omitzero" jsonschema:"Mark every member of the lane with an article id at or below this. Omit it to mark everything up to the newest article now."`
 }
 
 type markLaneOut struct {

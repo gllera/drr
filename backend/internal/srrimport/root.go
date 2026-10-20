@@ -1,9 +1,10 @@
 package srrimport
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
+
+	"drr/internal/jsonx"
 )
 
 const (
@@ -24,7 +25,7 @@ type Root struct {
 	// ManifestNum names manifest/<m>.gz, the current generation.
 	ManifestNum int `json:"m"`
 	// FetchedAt is the last cycle's fetch timestamp (omitempty: it may be absent).
-	FetchedAt int64 `json:"t,omitempty"`
+	FetchedAt int64 `json:"t,omitzero"`
 }
 
 var (
@@ -88,7 +89,7 @@ func checkVersion(key string, v int) error {
 // the root half)
 func DecodeRoot(data []byte) (Root, error) {
 	var root Root
-	if err := json.Unmarshal(data, &root); err != nil {
+	if err := jsonx.Unmarshal(data, &root); err != nil {
 		return Root{}, fmt.Errorf("decode %s: %w", RootKey, err)
 	}
 	if err := checkVersion(RootKey, root.Version); err != nil {

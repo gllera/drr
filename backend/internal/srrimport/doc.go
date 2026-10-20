@@ -30,7 +30,7 @@
 //     no legacy-root decoder. config.gz keeps srr's own gate (only a newer v
 //     is refused).
 //  6. Lines' tombstone probe: each line is decoded a second time into a
-//     json.RawMessage `c`, and a line whose c key is absent is a compaction
+//     jsontext.Value `c`, and a line whose c key is absent is a compaction
 //     tombstone ("c":null is not one). A decode error names the line's
 //     1-based number in the object.
 //

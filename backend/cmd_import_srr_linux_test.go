@@ -3,7 +3,7 @@ package main
 import (
 	"bytes"
 	"compress/gzip"
-	"encoding/json"
+	"encoding/json/jsontext"
 	"errors"
 	"fmt"
 	"io"
@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -20,6 +21,7 @@ import (
 	"drr/engine"
 	"drr/importer"
 	"drr/ingest"
+	"drr/internal/jsonx"
 	"drr/internal/srrimport"
 )
 
@@ -136,7 +138,7 @@ func TestImportSrrMergesThePublishedStore(t *testing.T) {
 // one day do to -o before dispatch (design §6.1's constraint on D10).
 func runDrr(t *testing.T, args ...string) (code int, stdout, stderr string) {
 	t.Helper()
-	enc, err := json.Marshal(args)
+	enc, err := jsonx.Marshal(args)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -164,7 +166,7 @@ func TestHelperDrrMain(t *testing.T) {
 		t.Skip("helper process only")
 	}
 	var args []string
-	if err := json.Unmarshal([]byte(enc), &args); err != nil {
+	if err := jsonx.Unmarshal([]byte(enc), &args); err != nil {
 		t.Fatal(err)
 	}
 	os.Args = append([]string{"drr"}, args...)
@@ -184,22 +186,17 @@ func bumpTotalArt(t *testing.T, store string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var man map[string]any
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.UseNumber()
-	if err := dec.Decode(&man); err != nil {
+	// Raw members, so every other value goes back byte for byte.
+	var man map[string]jsontext.Value
+	if err := jsonx.Unmarshal(raw, &man); err != nil {
 		t.Fatal(err)
 	}
-	n, ok := man["total_art"].(json.Number)
-	if !ok {
-		t.Fatalf("%s: total_art = %v", key, man["total_art"])
-	}
-	total, err := n.Int64()
+	total, err := strconv.ParseInt(string(man["total_art"]), 10, 64)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("%s: total_art = %s: %v", key, man["total_art"], err)
 	}
-	man["total_art"] = total + 1
-	body, err := json.Marshal(man)
+	man["total_art"] = jsontext.Value(strconv.FormatInt(total+1, 10))
+	body, err := jsonx.Marshal(man)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -427,7 +424,7 @@ func TestFetchAfterImportIsIncremental(t *testing.T) {
 	if err != nil {
 		t.Fatalf("feed A's recorded request: %v", err)
 	}
-	if err := json.Unmarshal(body, &req); err != nil {
+	if err := jsonx.Unmarshal(body, &req); err != nil {
 		t.Fatal(err)
 	}
 	if req.ETag != `"a-3"` || req.LastModified != "Mon, 05 Oct 2026 12:00:00 GMT" {

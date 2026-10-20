@@ -4,17 +4,18 @@ import (
 	"bytes"
 	"compress/gzip"
 	"encoding/binary"
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
+
+	"drr/internal/jsonx"
 )
 
 // srcStore writes a hand-made srr store at format v3 for the refusal, restart
-// and build tests: gzip JSON through encoding/json, the `names` object spelled
+// and build tests: gzip JSON through jsonx, the `names` object spelled
 // by hand, the seen sidecar in srr's binary layout (tag:seen.go marshal). It
 // writes only what the importer reads.
 type srcStore struct {
@@ -39,7 +40,7 @@ func (s *srcStore) put(key string, body any) {
 		raw = []byte(b)
 	default:
 		var err error
-		if raw, err = json.Marshal(b); err != nil {
+		if raw, err = jsonx.Marshal(b); err != nil {
 			s.t.Fatal(err)
 		}
 	}
@@ -74,15 +75,15 @@ func (s *srcStore) root(m int, t int64) {
 type srcFeed struct {
 	Title      string `json:"title"`
 	URL        string `json:"url"`
-	Watermark  int64  `json:"wm,omitempty"`
+	Watermark  int64  `json:"wm,omitzero"`
 	FetchError string `json:"ferr,omitempty"`
-	LastOK     int64  `json:"last_ok,omitempty"`
-	FailStreak int    `json:"fail_streak,omitempty"`
-	LastNew    int64  `json:"last_new,omitempty"`
+	LastOK     int64  `json:"last_ok,omitzero"`
+	FailStreak int    `json:"fail_streak,omitzero"`
+	LastNew    int64  `json:"last_new,omitzero"`
 	Tag        string `json:"tag,omitempty"`
-	NoTitle    bool   `json:"nt,omitempty"`
-	ExpireDays int    `json:"exp,omitempty"`
-	Expired    int    `json:"xp,omitempty"`
+	NoTitle    bool   `json:"nt,omitzero"`
+	ExpireDays int    `json:"exp,omitzero"`
+	Expired    int    `json:"xp,omitzero"`
 	TotalArt   int    `json:"total_art"`
 	AddIdx     int    `json:"add_idx"`
 }
@@ -94,7 +95,7 @@ type srcManifest struct {
 	M         int             `json:"m"`
 	FetchedAt int64           `json:"fetched_at"`
 	TotalArt  int             `json:"total_art"`
-	NA        int             `json:"na,omitempty"`
+	NA        int             `json:"na,omitzero"`
 	WF        map[string]int  `json:"wf,omitempty"`
 	Names     map[string]any  `json:"names"`
 	Feeds     map[int]srcFeed `json:"feeds"`
@@ -112,7 +113,7 @@ func (s *srcStore) manifest(m srcManifest) {
 type srcLine struct {
 	F int    `json:"f"`
 	A int64  `json:"a"`
-	P int64  `json:"p,omitempty"`
+	P int64  `json:"p,omitzero"`
 	T string `json:"t,omitempty"`
 	L string `json:"l,omitempty"`
 	C string `json:"c"`
@@ -124,7 +125,7 @@ func (s *srcStore) data(key string, lines ...srcLine) {
 	s.t.Helper()
 	var b strings.Builder
 	for _, l := range lines {
-		raw, err := json.Marshal(l)
+		raw, err := jsonx.Marshal(l)
 		if err != nil {
 			s.t.Fatal(err)
 		}

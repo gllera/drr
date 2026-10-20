@@ -91,7 +91,7 @@ type listPageWire struct {
 	Cards       []cardWire `json:"cards" ts:"nonnull"`
 	MoreOlder   bool       `json:"more_older"`
 	MoreNewer   bool       `json:"more_newer"`
-	NewerUnread *int       `json:"newer_unread,omitempty"` // after= only
+	NewerUnread *int       `json:"newer_unread,omitzero"` // after= only
 }
 
 // setLaneWire is the saved lane's response (a search answers list pages, D88).

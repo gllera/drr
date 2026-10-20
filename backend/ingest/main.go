@@ -10,7 +10,6 @@ package ingest
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -20,6 +19,7 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"drr/internal/jsonx"
 	"drr/mod"
 )
 
@@ -37,7 +37,7 @@ type Request struct {
 	// it at download — skip an over-cap file and leave its remote URL — because the
 	// caller's upload step trusts whatever the marker points at and no longer
 	// re-checks size. Zero means unset (no asset cap).
-	MaxAssetSize int `json:"max_asset_size,omitempty"`
+	MaxAssetSize int `json:"max_asset_size,omitzero"`
 	// AssetDir is the fetcher's persistent download cache, one directory shared by
 	// every feed this run: the caller creates it (and never deletes the directory;
 	// a file an article's marker consumed is removed once the cycle that
@@ -61,7 +61,7 @@ type Request struct {
 // LastModified, when non-empty, persist on the Source for the next call.
 // JSON tags double as the external-fetcher stdout wire schema.
 type Result struct {
-	NotModified  bool           `json:"not_modified,omitempty"`
+	NotModified  bool           `json:"not_modified,omitzero"`
 	ETag         string         `json:"etag,omitempty"`
 	LastModified string         `json:"last_modified,omitempty"`
 	Items        []*mod.RawItem `json:"items,omitempty"`
@@ -94,7 +94,7 @@ type Result struct {
 	// otherwise everything after the malformed element is silently skipped until
 	// the publisher's bytes change. An external strategy MAY set it with the
 	// same meaning; omitempty keeps the wire protocol backward-compatible.
-	Partial bool `json:"partial,omitempty"`
+	Partial bool `json:"partial,omitzero"`
 }
 
 // userAgent is the User-Agent header value sent by built-in HTTP-based
@@ -274,7 +274,7 @@ func fetch(ctx context.Context, args string, client *http.Client, buf []byte, re
 	}
 
 	var resp Result
-	if err := json.Unmarshal(raw, &resp); err != nil {
+	if err := jsonx.Unmarshal(raw, &resp); err != nil {
 		return Result{}, fmt.Errorf("decode fetcher response: %w", err)
 	}
 	return resp, nil

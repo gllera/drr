@@ -2,7 +2,6 @@ package main
 
 import (
 	"crypto/sha256"
-	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -12,6 +11,8 @@ import (
 
 	"github.com/alecthomas/kong"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"drr/internal/jsonx"
 )
 
 // D91: the /mcp route, its bearer gate and its guards.
@@ -198,7 +199,7 @@ func TestServeMCPToolsOverHTTP(t *testing.T) {
 		t.Fatalf("drr_overview reported an error: %s", rawJSON(t, res.Content))
 	}
 	var got overviewOut
-	if err := json.Unmarshal([]byte(rawJSON(t, res.StructuredContent)), &got); err != nil {
+	if err := jsonx.Unmarshal([]byte(rawJSON(t, res.StructuredContent)), &got); err != nil {
 		t.Fatalf("decode structured content: %v", err)
 	}
 	if len(got.Store.Feeds) != 1 || got.Store.Feeds[0].Title != "Over HTTP" {
@@ -224,7 +225,7 @@ func TestFetchExclusionsBindMCPFetchOverHTTP(t *testing.T) {
 		t.Fatalf("drr_fetch error: %s", rawJSON(t, res.Content))
 	}
 	var out fetchOut
-	if err := json.Unmarshal([]byte(rawJSON(t, res.StructuredContent)), &out); err != nil {
+	if err := jsonx.Unmarshal([]byte(rawJSON(t, res.StructuredContent)), &out); err != nil {
 		t.Fatal(err)
 	}
 	var ids []int

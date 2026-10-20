@@ -2,12 +2,12 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"slices"
 	"testing"
 	"time"
 
 	"drr/engine"
+	"drr/internal/jsonx"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -149,7 +149,7 @@ func TestMCPFeedHealth(t *testing.T) {
 		t.Fatalf("CallTool: %v %+v", err, res)
 	}
 	var out feedHealthOut
-	if err := json.Unmarshal([]byte(rawJSON(t, res.StructuredContent)), &out); err != nil {
+	if err := jsonx.Unmarshal([]byte(rawJSON(t, res.StructuredContent)), &out); err != nil {
 		t.Fatal(err)
 	}
 	if got, want := ids(out.Feeds), []int{1, 3, 5, 2, 4}; !slices.Equal(got, want) {

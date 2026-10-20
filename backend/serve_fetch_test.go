@@ -1,7 +1,6 @@
 package main
 
 import (
-	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -12,6 +11,7 @@ import (
 	"time"
 
 	"drr/engine"
+	"drr/internal/jsonx"
 	"drr/mod"
 )
 
@@ -255,7 +255,7 @@ func fetchEvents(t *testing.T, srv *httptest.Server) []sseEvent {
 	for block := range strings.SplitSeq(strings.TrimSpace(body), "\n\n") {
 		name, data, ok := strings.Cut(block, "\ndata: ")
 		ev := sseEvent{name: strings.TrimPrefix(name, "event: ")}
-		if !ok || json.Unmarshal([]byte(data), &ev.data) != nil {
+		if !ok || jsonx.Unmarshal([]byte(data), &ev.data) != nil {
 			t.Fatalf("malformed event %q in the stream:\n%s", block, body)
 		}
 		evs = append(evs, ev)

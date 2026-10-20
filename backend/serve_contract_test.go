@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -14,6 +13,7 @@ import (
 	"time"
 
 	"drr/engine"
+	"drr/internal/jsonx"
 )
 
 // The read API's contract suite (spec §8 "API contract", step-3 design
@@ -419,7 +419,7 @@ func TestStateETagMovesOnEveryVisibleChange(t *testing.T) {
 }
 
 // shapeErrs checks a decoded JSON value against a DTO's Go type: every key
-// without omitempty present, no undeclared key, null only where the type is
+// without omitempty or omitzero present, no undeclared key, null only where the type is
 // a map, slice or pointer without ts:"nonnull", recursively into structs,
 // pointers, slices and map values.
 func shapeErrs(path string, v any, typ reflect.Type) []string {
@@ -441,7 +441,7 @@ func shapeErrs(path string, v any, typ reflect.Type) []string {
 			declared[name] = true
 			val, present := m[name]
 			switch {
-			case !present && !strings.Contains(opts, "omitempty"):
+			case !present && !strings.Contains(opts, "omitempty") && !strings.Contains(opts, "omitzero"):
 				errs = append(errs, fmt.Sprintf("%s.%s: missing", path, name))
 			case present && val == nil:
 				k := fld.Type.Kind()
@@ -533,7 +533,7 @@ func TestAPIResponsesMatchTheirDTOs(t *testing.T) {
 			t.Fatalf("%s %s = %d (%s), want %d", c.method, c.target, rec.Code, rec.Body, status)
 		}
 		var v map[string]any
-		if err := json.Unmarshal(rec.Body.Bytes(), &v); err != nil {
+		if err := jsonx.Unmarshal(rec.Body.Bytes(), &v); err != nil {
 			t.Fatalf("%s %s: %v", c.method, c.target, err)
 		}
 		for _, e := range shapeErrs(typ.Name(), v, typ) {
@@ -605,7 +605,7 @@ func TestStateCarriesNoConfig(t *testing.T) {
 		t.Errorf("state carries operator config:\n%s", body)
 	}
 	var v map[string]any
-	if err := json.Unmarshal([]byte(body), &v); err != nil {
+	if err := jsonx.Unmarshal([]byte(body), &v); err != nil {
 		t.Fatal(err)
 	}
 	var keys []string

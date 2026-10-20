@@ -1,8 +1,10 @@
 package srrimport
 
 import (
-	"encoding/json"
+	"encoding/json/jsontext"
 	"fmt"
+
+	"drr/internal/jsonx"
 )
 
 // PackKey formats the write-once key of one series object. tag:store/main.go:133-135
@@ -29,15 +31,15 @@ type SeriesNames struct {
 
 // seriesNamesWire is the on-the-wire shape: {b, r, l}. tag:names.go:62-66
 type seriesNamesWire struct {
-	Base int      `json:"b,omitempty"`
+	Base int      `json:"b,omitzero"`
 	Runs [][2]int `json:"r,omitempty"`
-	Tail *int     `json:"l,omitempty"`
+	Tail *int     `json:"l,omitzero"`
 }
 
 // UnmarshalJSON expands the run-length encoded stems. tag:names.go:77-98
 func (s *SeriesNames) UnmarshalJSON(data []byte) error {
 	var w seriesNamesWire
-	if err := json.Unmarshal(data, &w); err != nil {
+	if err := jsonx.Unmarshal(data, &w); err != nil {
 		return err
 	}
 	*s = SeriesNames{Base: w.Base, Tail: -1}
@@ -125,8 +127,8 @@ func newNames() *Names {
 // UnmarshalJSON decodes the table: the singleton keys by name, anything else
 // as a series. tag:names.go:230-267
 func (n *Names) UnmarshalJSON(data []byte) error {
-	var raw map[string]json.RawMessage
-	if err := json.Unmarshal(data, &raw); err != nil {
+	var raw map[string]jsontext.Value
+	if err := jsonx.Unmarshal(data, &raw); err != nil {
 		return err
 	}
 	*n = *newNames()
@@ -134,22 +136,22 @@ func (n *Names) UnmarshalJSON(data []byte) error {
 		var err error
 		switch key {
 		case "deltas":
-			err = json.Unmarshal(val, &n.Deltas)
+			err = jsonx.Unmarshal(val, &n.Deltas)
 		case "seen":
-			err = json.Unmarshal(val, &n.Seen)
+			err = jsonx.Unmarshal(val, &n.Seen)
 		case "aref":
-			err = json.Unmarshal(val, &n.ARef)
+			err = jsonx.Unmarshal(val, &n.ARef)
 		case "hsum":
-			err = json.Unmarshal(val, &n.HSum)
+			err = jsonx.Unmarshal(val, &n.HSum)
 		case "ssum":
-			err = json.Unmarshal(val, &n.SSum)
+			err = jsonx.Unmarshal(val, &n.SSum)
 		case "next":
-			err = json.Unmarshal(val, &n.Next)
+			err = jsonx.Unmarshal(val, &n.Next)
 		default:
 			// Anything else is a series. Deliberately open: a future merged
 			// idx+meta series (ARC6) parses here with no code change.
 			var s SeriesNames
-			if err = json.Unmarshal(val, &s); err == nil {
+			if err = jsonx.Unmarshal(val, &s); err == nil {
 				n.Series[key] = &s
 			}
 		}

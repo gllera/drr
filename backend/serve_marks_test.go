@@ -1,12 +1,13 @@
 package main
 
 import (
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"reflect"
 	"strings"
 	"testing"
+
+	"drr/internal/jsonx"
 )
 
 // markResp decodes a mark response.
@@ -20,7 +21,7 @@ func markResp(t *testing.T, method, target, body string) markWire {
 		t.Errorf("%s %s: Cache-Control %q, want no-store", method, target, cc)
 	}
 	var m markWire
-	if err := json.Unmarshal(rec.Body.Bytes(), &m); err != nil {
+	if err := jsonx.Unmarshal(rec.Body.Bytes(), &m); err != nil {
 		t.Fatal(err)
 	}
 	return m

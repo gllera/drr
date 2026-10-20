@@ -15,7 +15,7 @@ an authenticating reverse proxy. Read state lives on the server and is shared by
 
 drr is a hard fork of srr, a static RSS reader, taken at the tag `drr-fork-point`; srr's static
 engine and its documents are in the history at that tag. The design is
-[`docs/DRR-DESIGN.md`](docs/DRR-DESIGN.md). The implementation decisions that refine it (D1–D95
+[`docs/DRR-DESIGN.md`](docs/DRR-DESIGN.md). The implementation decisions that refine it (D1–D96
 and the per-step ratifications) and the step plans are local, git-ignored working material under
 `docs/superpowers/`; where the decision log and the design disagree, the decision log is the later
 word.

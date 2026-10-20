@@ -3,12 +3,13 @@ package importer
 import (
 	"bytes"
 	"context"
-	"encoding/json"
+	"encoding/json/jsontext"
 	"fmt"
 	"reflect"
 	"strings"
 
 	"drr/engine"
+	"drr/internal/jsonx"
 	"drr/internal/srrimport"
 )
 
@@ -163,10 +164,10 @@ func verify(ctx context.Context, st *engine.Store, from string, s *snapshot, b *
 
 // sameMember is V4 for one article: drr's member (EncodeMember of the built
 // row's decoded body, tx.Article) and srr's raw line, both decoded
-// generically (UseNumber), must be equal. srr's side never goes through
-// srrimport.Lines, so a decoder bug cannot hide on both sides; the comparison
-// is not byte equality, because older srr packs may escape HTML differently
-// from D2's encoding.
+// generically (numbers kept as their literals), must be equal. srr's side
+// never goes through srrimport.Lines, so a decoder bug cannot hide on both
+// sides; the comparison is not byte equality, because older srr packs may
+// escape HTML differently from D2's encoding.
 func sameMember(ctx context.Context, tx *engine.Tx, id int64, raw []byte, fails *failures) error {
 	ad, ok, err := tx.Article(ctx, id)
 	if err != nil {
@@ -196,13 +197,61 @@ func sameMember(ctx context.Context, tx *engine.Tx, id int64, raw []byte, fails 
 }
 
 func genericJSON(b []byte) (map[string]any, error) {
-	d := json.NewDecoder(bytes.NewReader(b))
-	d.UseNumber()
-	var m map[string]any
-	if err := d.Decode(&m); err != nil {
+	v, err := genericValue(jsonx.NewDecoder(bytes.NewReader(b)))
+	if err != nil || v == nil {
 		return nil, err
 	}
+	m, ok := v.(map[string]any)
+	if !ok {
+		return nil, fmt.Errorf("not a JSON object")
+	}
 	return m, nil
+}
+
+// literal is a JSON number as written, so two numbers compare exactly even
+// past float64's 53 bits (what v1's UseNumber kept, D96).
+type literal string
+
+// genericValue reads one value from d as maps, slices, strings, literals,
+// bools and nil.
+func genericValue(d *jsontext.Decoder) (any, error) {
+	tok, err := d.ReadToken()
+	if err != nil {
+		return nil, err
+	}
+	switch tok.Kind() {
+	case '{':
+		m := map[string]any{}
+		for d.PeekKind() != '}' {
+			name, err := d.ReadToken()
+			if err != nil {
+				return nil, err
+			}
+			if m[name.String()], err = genericValue(d); err != nil {
+				return nil, err
+			}
+		}
+		_, err := d.ReadToken()
+		return m, err
+	case '[':
+		s := []any{}
+		for d.PeekKind() != ']' {
+			v, err := genericValue(d)
+			if err != nil {
+				return nil, err
+			}
+			s = append(s, v)
+		}
+		_, err := d.ReadToken()
+		return s, err
+	case '"':
+		return tok.String(), nil
+	case '0':
+		return literal(tok.String()), nil
+	case 't', 'f':
+		return tok.Bool(), nil
+	}
+	return nil, nil // null
 }
 
 // clip shortens a JSON line for a failure message.

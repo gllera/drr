@@ -34,7 +34,7 @@ func articleTextBudget(maxChars int) int { return 4*maxChars + 4096 }
 type getArticleIn struct {
 	ID       int64  `json:"id" jsonschema:"Article id, as returned by drr_list_articles (its chron_idx). Id 0 is valid."`
 	Format   string `json:"format,omitempty" jsonschema:"\"text\" (default) renders the article as plain text: paragraphs, \"- \" list items, links as \"text (url)\" and images as [image: alt]. \"html\" returns the HTML as the feed's pipeline stored it (the default recipe sanitises it)."`
-	MaxChars int    `json:"max_chars,omitempty" jsonschema:"Cut the content to at most this many characters, never mid-character; truncated reports a cut. Default 20000; values above 200000 are refused."`
+	MaxChars int    `json:"max_chars,omitzero" jsonschema:"Cut the content to at most this many characters, never mid-character; truncated reports a cut. Default 20000; values above 200000 are refused."`
 }
 
 type getArticleOut struct {
@@ -43,7 +43,7 @@ type getArticleOut struct {
 	FeedTitle string `json:"feed_title,omitempty" jsonschema:"Title of that feed. Absent if the feed has since been removed."`
 	Title     string `json:"title,omitempty" jsonschema:"Article title."`
 	Link      string `json:"link,omitempty" jsonschema:"Canonical URL of the article."`
-	Published int64  `json:"published,omitempty" jsonschema:"Publisher's date, Unix seconds. Absent for a dateless article."`
+	Published int64  `json:"published,omitzero" jsonschema:"Publisher's date, Unix seconds. Absent for a dateless article."`
 	FetchedAt int64  `json:"fetched_at" jsonschema:"When drr ingested the article, Unix seconds."`
 	Lang      string `json:"lang,omitempty" jsonschema:"ISO 639-1 language code detected at fetch. Absent means unknown."`
 	Content   string `json:"content" jsonschema:"The article body in the requested format, cut at max_chars."`

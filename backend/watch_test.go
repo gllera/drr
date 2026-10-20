@@ -2,9 +2,10 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"strings"
 	"testing"
+
+	"drr/internal/jsonx"
 )
 
 // Keyword watch rules through the facade contract (spec §3.4): what the verbs
@@ -19,7 +20,7 @@ func watchLs(t *testing.T) []watchView {
 		t.Fatalf("watch ls: %v", err)
 	}
 	var v []watchView
-	if err := json.Unmarshal(out.Bytes(), &v); err != nil {
+	if err := jsonx.Unmarshal(out.Bytes(), &v); err != nil {
 		t.Fatalf("decode watch ls %q: %v", out, err)
 	}
 	return v
@@ -52,7 +53,7 @@ func TestWatchRuleCRUD(t *testing.T) {
 		t.Fatalf("watch show: %v", err)
 	}
 	var raw map[string]any
-	if err := json.Unmarshal(out.Bytes(), &raw); err != nil {
+	if err := jsonx.Unmarshal(out.Bytes(), &raw); err != nil {
 		t.Fatalf("decode watch show %q: %v", out, err)
 	}
 	if _, ok := raw["since"]; !ok {

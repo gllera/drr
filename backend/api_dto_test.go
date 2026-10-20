@@ -1,11 +1,11 @@
 package main
 
 import (
-	"encoding/json"
 	"strings"
 	"testing"
 
 	"drr/engine"
+	"drr/internal/jsonx"
 )
 
 // The converters keep D56's presence rules at their zero values: every array
@@ -15,7 +15,7 @@ import (
 func TestWireConverters(t *testing.T) {
 	enc := func(v any) string {
 		t.Helper()
-		b, err := json.Marshal(v)
+		b, err := jsonx.Marshal(v)
 		if err != nil {
 			t.Fatal(err)
 		}

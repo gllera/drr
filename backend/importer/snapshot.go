@@ -2,7 +2,6 @@ package importer
 
 import (
 	"bytes"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -11,6 +10,7 @@ import (
 	"strings"
 
 	"drr/engine"
+	"drr/internal/jsonx"
 	"drr/internal/srrimport"
 	"drr/mod"
 )
@@ -168,7 +168,7 @@ func legacyDedupDays(from string) int {
 	var l struct {
 		DD int `json:"dd"`
 	}
-	if json.Unmarshal(data, &l) != nil || l.DD <= 0 {
+	if jsonx.Unmarshal(data, &l) != nil || l.DD <= 0 {
 		return engine.DefaultDedupDays
 	}
 	return l.DD

@@ -2,10 +2,11 @@ package main
 
 import (
 	"bytes"
-	"encoding/json"
 	"fmt"
 	"reflect"
 	"strings"
+
+	"drr/internal/jsonx"
 )
 
 func toKebab(s string) string {
@@ -89,9 +90,7 @@ func toSet(keys []string) map[string]bool {
 
 func jsonEncode(v any) ([]byte, error) {
 	var buf bytes.Buffer
-	enc := json.NewEncoder(&buf)
-	enc.SetEscapeHTML(false)
-	if err := enc.Encode(v); err != nil {
+	if err := jsonx.Encode(&buf, v); err != nil {
 		return nil, err
 	}
 	return buf.Bytes(), nil

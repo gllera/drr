@@ -1,11 +1,12 @@
 package main
 
 import (
-	"encoding/json"
 	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"drr/internal/jsonx"
 )
 
 // TestParseTimeBound covers the --since/--until value grammar: relative
@@ -118,7 +119,7 @@ func artRun(t *testing.T, cmd *ArtCmd) articlesOutput {
 			t.Fatalf("ArtCmd.Run: %v", err)
 		}
 	})
-	if err := json.Unmarshal([]byte(raw), &out); err != nil {
+	if err := jsonx.Unmarshal([]byte(raw), &out); err != nil {
 		t.Fatalf("decode art output: %v (raw: %q)", err, raw)
 	}
 	return out

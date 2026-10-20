@@ -3,7 +3,6 @@ package main
 import (
 	"cmp"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -11,6 +10,8 @@ import (
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"drr/internal/jsonx"
 )
 
 // This file holds the drr MCP tool set: one named top-level handler per tool
@@ -65,17 +66,17 @@ type listArticlesIn struct {
 	FeedIDs        []int    `json:"feed_ids,omitempty" jsonschema:"Only articles from these feed ids. Combined with tags as a union (an article matches if it is in ANY selected feed). Omit for every feed. Feed ids come from drr_overview."`
 	Tags           []string `json:"tags,omitempty" jsonschema:"Only articles from feeds carrying one of these tags. Exact tag match, not hierarchical; combined with feed_ids as a union. Omit for every feed."`
 	Query          string   `json:"query,omitempty" jsonschema:"Only articles whose TITLE contains this text, matched accent- and case-insensitively. Title-only: article bodies are not searched. Costly on a large store — an exact match count reads every article title inside the window, so pair query with since (e.g. since=\"7d\") to bound the work."`
-	Limit          int      `json:"limit,omitempty" jsonschema:"Maximum articles to return. Default 50, hard-capped at 200 — article content is large and this result lands in a context window."`
-	Before         *int     `json:"before,omitempty" jsonschema:"Pagination cursor: return only articles whose id is strictly below this one (exclusive). Pass back the next_cursor of the previous call; omit for the newest page (a checkpoint run passes last_id+1, see drr_get_checkpoint). Articles are always returned newest-first."`
+	Limit          int      `json:"limit,omitzero" jsonschema:"Maximum articles to return. Default 50, hard-capped at 200 — article content is large and this result lands in a context window."`
+	Before         *int     `json:"before,omitzero" jsonschema:"Pagination cursor: return only articles whose id is strictly below this one (exclusive). Pass back the next_cursor of the previous call; omit for the newest page (a checkpoint run passes last_id+1, see drr_get_checkpoint). Articles are always returned newest-first."`
 	Since          string   `json:"since,omitempty" jsonschema:"Window start, INCLUSIVE. Forms: a duration before now (\"24h\", \"7d\", \"2w\", \"1d12h\"), a local date (\"2026-07-15\"), or an RFC3339 instant (\"2026-07-15T09:00:00Z\"). The clock is fetched_at (when drr ingested the article), not the publisher's date — a backfill of old posts rides its recent ingest time."`
 	Until          string   `json:"until,omitempty" jsonschema:"Window end, EXCLUSIVE — same forms as since. Consecutive windows compose without overlapping. The clock is fetched_at, not published."`
-	UnreadOnly     bool     `json:"unread_only,omitempty" jsonschema:"Only articles not yet marked read (the reader's unread state, shared by every device). Combined with every other filter; total then counts the unread articles inside the window. Default false."`
-	SavedOnly      bool     `json:"saved_only,omitempty" jsonschema:"Only articles in ★ Saved. Combined with every other filter, and with unread_only (saved AND unread); total then counts the saved articles inside the window. Default false."`
-	After          *int     `json:"after,omitempty" jsonschema:"Only articles whose id is strictly above this one (exclusive lower bound; ids grow with ingest order, so this means ingested later). Unlike before, which is a page cursor, after bounds total too. -1 lists everything; the store's newest id lists nothing. To list what came after a summary checkpoint, pass after = the checkpoint's id and before = last_id+1, both from drr_get_checkpoint, and page with before = next_cursor until next_cursor is absent."`
+	UnreadOnly     bool     `json:"unread_only,omitzero" jsonschema:"Only articles not yet marked read (the reader's unread state, shared by every device). Combined with every other filter; total then counts the unread articles inside the window. Default false."`
+	SavedOnly      bool     `json:"saved_only,omitzero" jsonschema:"Only articles in ★ Saved. Combined with every other filter, and with unread_only (saved AND unread); total then counts the saved articles inside the window. Default false."`
+	After          *int     `json:"after,omitzero" jsonschema:"Only articles whose id is strictly above this one (exclusive lower bound; ids grow with ingest order, so this means ingested later). Unlike before, which is a page cursor, after bounds total too. -1 lists everything; the store's newest id lists nothing. To list what came after a summary checkpoint, pass after = the checkpoint's id and before = last_id+1, both from drr_get_checkpoint, and page with before = next_cursor until next_cursor is absent."`
 	ExcludeFeedIDs []int    `json:"exclude_feed_ids,omitempty" jsonschema:"Remove these feed ids from the selection. The selection is (feed_ids plus feeds carrying a tags tag, or every feed when both are omitted) minus these and the exclude_tags feeds; exclusion wins. An id no feed has is refused. Excluding every feed gives an empty page with total 0."`
 	ExcludeTags    []string `json:"exclude_tags,omitempty" jsonschema:"Remove every feed carrying one of these tags (exact match) from the selection; exclusion wins over feed_ids and tags. A tag no feed carries is refused. Use it to drop noise such as a chatty tag when summarising."`
-	ExcerptChars   int      `json:"excerpt_chars,omitempty" jsonschema:"Add to each article an excerpt: the first 1-1000 characters of its content as one line of plain text (links keep their text, images vanish), with excerpt_truncated set when text was cut. 0 or omitted: no excerpts. Titleless posts get their text this way. With excerpts, the page is also limited to about 48 KiB of articles: it can end early with fewer than limit articles, and next_cursor then continues right after the last one returned (total is unchanged)."`
-	IncludeContent bool     `json:"include_content,omitempty" jsonschema:"Include each article's full HTML content. Off by default: content dominates the payload, so leave it off to browse or count and turn it on only when the text is actually going to be read."`
+	ExcerptChars   int      `json:"excerpt_chars,omitzero" jsonschema:"Add to each article an excerpt: the first 1-1000 characters of its content as one line of plain text (links keep their text, images vanish), with excerpt_truncated set when text was cut. 0 or omitted: no excerpts. Titleless posts get their text this way. With excerpts, the page is also limited to about 48 KiB of articles: it can end early with fewer than limit articles, and next_cursor then continues right after the last one returned (total is unchanged)."`
+	IncludeContent bool     `json:"include_content,omitzero" jsonschema:"Include each article's full HTML content. Off by default: content dominates the payload, so leave it off to browse or count and turn it on only when the text is actually going to be read."`
 }
 
 type mcpArticle struct {
@@ -84,20 +85,20 @@ type mcpArticle struct {
 	FeedTitle        string `json:"feed_title,omitempty" jsonschema:"Title of that feed, resolved from the same store read. Absent if the feed has since been removed."`
 	Title            string `json:"title,omitempty" jsonschema:"Article title. Absent on titleless microblog-style feeds (the feed's no_title flag)."`
 	Link             string `json:"link,omitempty" jsonschema:"Canonical URL of the article at its origin."`
-	Published        int64  `json:"published,omitempty" jsonschema:"Publisher's date, unix seconds. Absent when the source item carried no date."`
+	Published        int64  `json:"published,omitzero" jsonschema:"Publisher's date, unix seconds. Absent when the source item carried no date."`
 	FetchedAt        int64  `json:"fetched_at" jsonschema:"When drr ingested the article, unix seconds. This is the clock the since/until window filters on."`
 	Lang             string `json:"lang,omitempty" jsonschema:"ISO 639-1 language code detected at ingest. Absent means unknown — detection is fail-open and short texts are left unstamped."`
 	Read             bool   `json:"read" jsonschema:"Whether the article is marked read."`
 	Saved            bool   `json:"saved" jsonschema:"Whether the article is in ★ Saved."`
 	Excerpt          string `json:"excerpt,omitempty" jsonschema:"Plain-text opening of the article on one line, at most excerpt_chars characters. Present only when excerpt_chars was set and the article has text."`
-	ExcerptTruncated bool   `json:"excerpt_truncated,omitempty" jsonschema:"True when the excerpt left text out of the article."`
+	ExcerptTruncated bool   `json:"excerpt_truncated,omitzero" jsonschema:"True when the excerpt left text out of the article."`
 	Content          string `json:"content,omitempty" jsonschema:"Article HTML as the feed's pipeline stored it (the default recipe sanitises it). Present only when include_content was set."`
 }
 
 type listArticlesOut struct {
 	Articles   []mcpArticle `json:"articles" jsonschema:"The matching articles, newest first."`
 	Total      int          `json:"total" jsonschema:"How many articles match the filters (unread_only and saved_only included) INSIDE the time window — not the store total, and not capped by limit."`
-	NextCursor *int         `json:"next_cursor,omitempty" jsonschema:"Pass as before on the next call to get the following page. Absent when this page is the last one."`
+	NextCursor *int         `json:"next_cursor,omitzero" jsonschema:"Pass as before on the next call to get the following page. Absent when this page is the last one."`
 }
 
 const (
@@ -191,7 +192,7 @@ func mcpListPage(ctx context.Context, res *articlesOutput, feeds map[int]*Feed, 
 		}
 		if in.ExcerptChars > 0 {
 			m.Excerpt, m.ExcerptTruncated = htmlExcerpt(a.Content, in.ExcerptChars)
-			b, err := json.Marshal(m)
+			b, err := jsonx.Marshal(m)
 			if err != nil {
 				return listArticlesOut{}, fmt.Errorf("measure article %d: %w", a.Idx, err)
 			}
@@ -243,16 +244,16 @@ type previewFeedIn struct {
 	Ingest          string   `json:"ingest,omitempty" jsonschema:"Ad-hoc ingest override with feed-level semantics (wins over the recipe's): the built-in \"#feed\" or an external shell command."`
 	Pipe            []string `json:"pipe,omitempty" jsonschema:"Ad-hoc processing pipeline override with feed-level semantics (replaces the recipe's pipe), one step per entry. Built-ins start with # (#sanitize, #minify, #readability, #filter, #dedupmedia, #unlazy, #embed, #enclosure, #untrack, #selfhost); #default expands inline to the recipe's effective pipe; anything else is a shell command."`
 	Secrets         []string `json:"secrets,omitempty" jsonschema:"Ad-hoc secret-scope grant override with feed-level semantics (wins over the recipe's): drr.yaml secret scopes whose vars the external commands may see. Values are scope NAMES, never secret values."`
-	Limit           int      `json:"limit,omitempty" jsonschema:"Maximum articles to return from the preview. Default 5. The whole feed is still fetched and processed; this bounds the reply only."`
-	MaxContentChars int      `json:"max_content_chars,omitempty" jsonschema:"Truncate each article's content to this many characters (never mid-character). Default 5000; a negative value disables truncation."`
+	Limit           int      `json:"limit,omitzero" jsonschema:"Maximum articles to return from the preview. Default 5. The whole feed is still fetched and processed; this bounds the reply only."`
+	MaxContentChars int      `json:"max_content_chars,omitzero" jsonschema:"Truncate each article's content to this many characters (never mid-character). Default 5000; a negative value disables truncation."`
 }
 
 type previewArticleOut struct {
 	Title     string `json:"title,omitempty" jsonschema:"Processed article title."`
 	Link      string `json:"link,omitempty" jsonschema:"Article URL at its origin."`
-	Published int64  `json:"published,omitempty" jsonschema:"Publisher's date, unix seconds; 0 when the source item carried no date."`
+	Published int64  `json:"published,omitzero" jsonschema:"Publisher's date, unix seconds; 0 when the source item carried no date."`
 	Content   string `json:"content,omitempty" jsonschema:"Article HTML exactly as the pipeline would store it, possibly truncated (see truncated)."`
-	Truncated bool   `json:"truncated,omitempty" jsonschema:"True when content was cut at max_content_chars."`
+	Truncated bool   `json:"truncated,omitzero" jsonschema:"True when content was cut at max_content_chars."`
 }
 
 type previewFeedOut struct {
@@ -337,10 +338,10 @@ type addFeedIn struct {
 	Ingest     string   `json:"ingest,omitempty" jsonschema:"Feed-level ingest override on top of the recipe: the built-in \"#feed\" or an external shell command."`
 	Pipe       []string `json:"pipe,omitempty" jsonschema:"Feed-level processing pipeline override on top of the recipe, one step per entry. #default expands inline to the recipe's effective pipe."`
 	Secrets    []string `json:"secrets,omitempty" jsonschema:"Feed-level secret-scope grant override on top of the recipe: drr.yaml secret scopes whose vars this feed's external commands may see. Scope NAMES, never values. No grant anywhere means no secrets."`
-	NoTitle    bool     `json:"no_title,omitempty" jsonschema:"Mark as a titleless microblog-style feed; the reader then hides the per-article heading."`
-	ExpireDays int      `json:"expire_days,omitempty" jsonschema:"Retention window in days: articles ingested longer ago than this are expired each cycle. 0 (default) keeps forever; maximum 36500."`
-	DedupDays  int      `json:"dedup_days,omitempty" jsonschema:"Per-feed dedup horizon in days. 0 (default) inherits the store-wide default; -1 disables the persistent dedup pool for this feed."`
-	DedupTitle bool     `json:"dedup_title,omitempty" jsonschema:"Also dedup by folded title, catching a re-publish that carries a fresh guid but the same headline."`
+	NoTitle    bool     `json:"no_title,omitzero" jsonschema:"Mark as a titleless microblog-style feed; the reader then hides the per-article heading."`
+	ExpireDays int      `json:"expire_days,omitzero" jsonschema:"Retention window in days: articles ingested longer ago than this are expired each cycle. 0 (default) keeps forever; maximum 36500."`
+	DedupDays  int      `json:"dedup_days,omitzero" jsonschema:"Per-feed dedup horizon in days. 0 (default) inherits the store-wide default; -1 disables the persistent dedup pool for this feed."`
+	DedupTitle bool     `json:"dedup_title,omitzero" jsonschema:"Also dedup by folded title, catching a re-publish that carries a fresh guid but the same headline."`
 }
 
 // mcpAddFeed creates one feed through the shared two-phase upsert below, which
@@ -368,17 +369,17 @@ type updateFeedIn struct {
 	ID int `json:"id" jsonschema:"Id of the feed to update. Required. Ids come from drr_overview."`
 	// MERGE-ON-ABSENT: every other field is a pointer, and only the ones
 	// actually present in the call are applied — see overlayUpdateFeed.
-	Title      *string   `json:"title,omitempty" jsonschema:"New title. Omit to keep the current one; it cannot be set to empty."`
-	URL        *string   `json:"url,omitempty" jsonschema:"New feed URL. Omit to keep the current one. CHANGING IT PERFORMS AN OUTBOUND REQUEST (subscribe-time discovery) and RESETS the feed's fetch state (etag, watermark), which belongs to the URL. The dedup memory is kept, so a repoint to the same source re-ingests nothing."`
-	Tag        *string   `json:"tag,omitempty" jsonschema:"New tag; pass \"\" to clear it. Omit to keep the current one."`
-	Recipe     *string   `json:"recipe,omitempty" jsonschema:"Name of an existing recipe; pass \"\" to fall back to the reserved default. Omit to keep the current one."`
-	Ingest     *string   `json:"ingest,omitempty" jsonschema:"Feed-level ingest override; pass \"\" to clear it (inheriting the recipe's). Omit to keep the current one."`
-	Pipe       *[]string `json:"pipe,omitempty" jsonschema:"Feed-level pipeline override, one step per entry; pass an empty array to clear it (inheriting the recipe's). Omit to keep the current one."`
-	Secrets    *[]string `json:"secrets,omitempty" jsonschema:"Feed-level secret-scope grant override (scope NAMES from drr.yaml); pass an empty array to clear it (inheriting the recipe's). Omit to keep the current one."`
-	NoTitle    *bool     `json:"no_title,omitempty" jsonschema:"Titleless microblog-style flag. Omit to keep the current value."`
-	ExpireDays *int      `json:"expire_days,omitempty" jsonschema:"Retention window in days; 0 keeps forever, maximum 36500. Omit to keep the current value."`
-	DedupDays  *int      `json:"dedup_days,omitempty" jsonschema:"Per-feed dedup horizon in days; 0 inherits the store default, -1 disables the pool. Omit to keep the current value."`
-	DedupTitle *bool     `json:"dedup_title,omitempty" jsonschema:"Also dedup by folded title. Omit to keep the current value."`
+	Title      *string   `json:"title,omitzero" jsonschema:"New title. Omit to keep the current one; it cannot be set to empty."`
+	URL        *string   `json:"url,omitzero" jsonschema:"New feed URL. Omit to keep the current one. CHANGING IT PERFORMS AN OUTBOUND REQUEST (subscribe-time discovery) and RESETS the feed's fetch state (etag, watermark), which belongs to the URL. The dedup memory is kept, so a repoint to the same source re-ingests nothing."`
+	Tag        *string   `json:"tag,omitzero" jsonschema:"New tag; pass \"\" to clear it. Omit to keep the current one."`
+	Recipe     *string   `json:"recipe,omitzero" jsonschema:"Name of an existing recipe; pass \"\" to fall back to the reserved default. Omit to keep the current one."`
+	Ingest     *string   `json:"ingest,omitzero" jsonschema:"Feed-level ingest override; pass \"\" to clear it (inheriting the recipe's). Omit to keep the current one."`
+	Pipe       *[]string `json:"pipe,omitzero" jsonschema:"Feed-level pipeline override, one step per entry; pass an empty array to clear it (inheriting the recipe's). Omit to keep the current one."`
+	Secrets    *[]string `json:"secrets,omitzero" jsonschema:"Feed-level secret-scope grant override (scope NAMES from drr.yaml); pass an empty array to clear it (inheriting the recipe's). Omit to keep the current one."`
+	NoTitle    *bool     `json:"no_title,omitzero" jsonschema:"Titleless microblog-style flag. Omit to keep the current value."`
+	ExpireDays *int      `json:"expire_days,omitzero" jsonschema:"Retention window in days; 0 keeps forever, maximum 36500. Omit to keep the current value."`
+	DedupDays  *int      `json:"dedup_days,omitzero" jsonschema:"Per-feed dedup horizon in days; 0 inherits the store default, -1 disables the pool. Omit to keep the current value."`
+	DedupTitle *bool     `json:"dedup_title,omitzero" jsonschema:"Also dedup by folded title. Omit to keep the current value."`
 }
 
 // mcpUpdateFeed runs the very same two-phase save as mcpAddFeed over the
@@ -550,7 +551,7 @@ func mcpFetch(ctx context.Context, _ *mcp.CallToolRequest, in fetchIn) (*mcp.Cal
 		// the structured output: carry the report as a second block, for the
 		// client that reads only content.
 		blocks := []mcp.Content{&mcp.TextContent{Text: text}}
-		if b, jerr := json.Marshal(out); jerr == nil {
+		if b, jerr := jsonx.Marshal(out); jerr == nil {
 			blocks = append(blocks, &mcp.TextContent{Text: string(b)})
 		}
 		return &mcp.CallToolResult{IsError: true, Content: blocks}, out, nil

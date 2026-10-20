@@ -3,9 +3,10 @@ package engine
 import (
 	"bytes"
 	"compress/gzip"
-	"encoding/json"
 	"fmt"
 	"io"
+
+	"drr/internal/jsonx"
 )
 
 // ArticleData is one article's full record: the JSON object an article's
@@ -14,7 +15,7 @@ import (
 type ArticleData struct {
 	FeedID    int    `json:"f"`
 	FetchedAt int64  `json:"a"`
-	Published int64  `json:"p,omitempty"`
+	Published int64  `json:"p,omitzero"`
 	Title     string `json:"t,omitempty"`
 	Link      string `json:"l,omitempty"`
 	Content   string `json:"c"`
@@ -37,9 +38,7 @@ func (ad ArticleData) DisplayTime() int64 {
 // member's gzip ISIZE — the feed's cb unit — is exactly the JSON's length.
 func EncodeMember(ad ArticleData) ([]byte, error) {
 	var buf bytes.Buffer
-	enc := json.NewEncoder(&buf)
-	enc.SetEscapeHTML(false)
-	if err := enc.Encode(ad); err != nil {
+	if err := jsonx.Encode(&buf, ad); err != nil {
 		return nil, err
 	}
 	return bytes.TrimSuffix(buf.Bytes(), []byte{'\n'}), nil
@@ -130,7 +129,7 @@ func decodeMember(m []byte) (ArticleData, int64, error) {
 		return ArticleData{}, 0, err
 	}
 	var ad ArticleData
-	if err := json.Unmarshal(raw, &ad); err != nil {
+	if err := jsonx.Unmarshal(raw, &ad); err != nil {
 		return ArticleData{}, 0, err
 	}
 	return ad, int64(len(raw)), nil

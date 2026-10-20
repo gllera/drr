@@ -96,7 +96,7 @@ func parseWindow(sinceStr, untilStr string, now time.Time, sinceLabel, untilLabe
 type articlesOutput struct {
 	Articles   []articleResult `json:"articles"`
 	Total      int             `json:"total"`
-	NextCursor *int            `json:"next_cursor,omitempty"`
+	NextCursor *int            `json:"next_cursor,omitzero"`
 }
 
 // artQuery is one resolved article listing — the filters `listArticles`

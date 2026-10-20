@@ -2,9 +2,10 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"net/http"
 	"testing"
+
+	"drr/internal/jsonx"
 )
 
 // TestOverview asserts the one snapshot endpoint hands the webui the whole store
@@ -25,7 +26,7 @@ func TestOverview(t *testing.T) {
 		t.Fatalf("status = %d, want 200 (%s)", rec.Code, rec.Body)
 	}
 	var got overviewView
-	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+	if err := jsonx.Unmarshal(rec.Body.Bytes(), &got); err != nil {
 		t.Fatalf("decode: %v", err)
 	}
 
@@ -61,7 +62,7 @@ func TestOverview(t *testing.T) {
 		t.Fatalf("Beta row total=%d saved=%d, want 3/0", got.Feeds[1].Total, got.Feeds[1].Saved)
 	}
 	var raw map[string]any
-	if err := json.Unmarshal(rec.Body.Bytes(), &raw); err != nil {
+	if err := jsonx.Unmarshal(rec.Body.Bytes(), &raw); err != nil {
 		t.Fatalf("decode raw: %v", err)
 	}
 	for _, gone := range []string{"out", "cdn_url", "m", "total_art"} {
@@ -83,7 +84,7 @@ func TestOverview(t *testing.T) {
 	// gen moves on a commit that changes what it counts: renaming a feed.
 	editFeed(t, beta.id, func(ch *Feed) { ch.Title = "Beta renamed" })
 	var after overviewView
-	if err := json.Unmarshal(doReq(t, newMux(), "GET", "/api/overview", "").Body.Bytes(), &after); err != nil {
+	if err := jsonx.Unmarshal(doReq(t, newMux(), "GET", "/api/overview", "").Body.Bytes(), &after); err != nil {
 		t.Fatalf("decode: %v", err)
 	}
 	if after.Gen <= got.Gen {
@@ -114,7 +115,7 @@ func TestOverviewTagCountsAreLive(t *testing.T) {
 		t.Fatalf("status = %d (%s)", rec.Code, rec.Body)
 	}
 	var ov overviewView
-	if err := json.Unmarshal(rec.Body.Bytes(), &ov); err != nil {
+	if err := jsonx.Unmarshal(rec.Body.Bytes(), &ov); err != nil {
 		t.Fatalf("decode: %v", err)
 	}
 	if len(ov.Tags) != 1 || ov.Tags[0].Feeds != 2 || ov.Tags[0].Articles != 6 {
@@ -130,7 +131,7 @@ func TestOverviewCarriesStoreDedupDefault(t *testing.T) {
 
 	rec := doReq(t, newMux(), "GET", "/api/overview", "")
 	var got overviewView
-	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+	if err := jsonx.Unmarshal(rec.Body.Bytes(), &got); err != nil {
 		t.Fatalf("decode: %v", err)
 	}
 	if got.DedupDays != defaultDedupDays {
@@ -142,7 +143,7 @@ func TestOverviewCarriesStoreDedupDefault(t *testing.T) {
 	}
 	rec = doReq(t, newMux(), "GET", "/api/overview", "")
 	got = overviewView{}
-	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+	if err := jsonx.Unmarshal(rec.Body.Bytes(), &got); err != nil {
 		t.Fatalf("decode: %v", err)
 	}
 	if got.DedupDays != 7 {

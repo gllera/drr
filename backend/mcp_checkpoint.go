@@ -45,7 +45,7 @@ type setCheckpointOut struct {
 	Name       string `json:"name" jsonschema:"The checkpoint's name."`
 	ID         int64  `json:"id" jsonschema:"The id now stored."`
 	SetAt      int64  `json:"set_at" jsonschema:"When it was set, in unix seconds."`
-	PreviousID *int64 `json:"previous_id,omitempty" jsonschema:"The id it held before; absent when the name was new."`
+	PreviousID *int64 `json:"previous_id,omitzero" jsonschema:"The id it held before; absent when the name was new."`
 }
 
 func mcpGetCheckpoint(ctx context.Context, _ *mcp.CallToolRequest, in getCheckpointIn) (*mcp.CallToolResult, getCheckpointOut, error) {

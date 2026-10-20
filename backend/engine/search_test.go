@@ -2,7 +2,6 @@ package engine
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -11,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"drr/internal/jsonx"
 )
 
 // TestBuildMatchVectors pins BuildMatch over testdata/search-vectors.json,
@@ -26,7 +27,7 @@ func TestBuildMatchVectors(t *testing.T) {
 			Match *string `json:"match"`
 		} `json:"vectors"`
 	}
-	if err := json.Unmarshal(b, &doc); err != nil {
+	if err := jsonx.Unmarshal(b, &doc); err != nil {
 		t.Fatal(err)
 	}
 	if len(doc.Vectors) < 20 {
@@ -768,8 +769,8 @@ func TestScopedSearchMatchesTheOldShape(t *testing.T) {
 						MoreOlder bool
 					}
 					cards, more := rows[:min(len(rows), MaxPageLimit)], len(rows) > MaxPageLimit
-					gb, _ := json.Marshal(answer{got.Cards, got.MoreOlder})
-					wb, _ := json.Marshal(answer{cards, more})
+					gb, _ := jsonx.Marshal(answer{got.Cards, got.MoreOlder})
+					wb, _ := jsonx.Marshal(answer{cards, more})
 					if string(gb) != string(wb) {
 						t.Errorf("%s %s before=%d: %d cards %v… older %v; the old shape %d %v… older %v", match, scope, x,
 							len(got.Cards), cardIDs(got.Cards)[:min(5, len(got.Cards))], got.MoreOlder,

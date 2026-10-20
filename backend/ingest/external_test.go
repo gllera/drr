@@ -2,13 +2,13 @@ package ingest
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"drr/internal/jsonx"
 	"drr/mod"
 )
 
@@ -95,7 +95,7 @@ func TestExternalFetcherRequestOnStdin(t *testing.T) {
 		t.Fatalf("read captured request: %v", err)
 	}
 	var got Request
-	if err := json.Unmarshal(data, &got); err != nil {
+	if err := jsonx.Unmarshal(data, &got); err != nil {
 		t.Fatalf("decode captured request: %v", err)
 	}
 	if got != want {
@@ -273,7 +273,7 @@ func TestExternalFetcherRunsInProvidedDir(t *testing.T) {
 		t.Fatalf("read captured request: %v", err)
 	}
 	var got Request
-	if err := json.Unmarshal(data, &got); err != nil {
+	if err := jsonx.Unmarshal(data, &got); err != nil {
 		t.Fatalf("decode request: %v", err)
 	}
 	if got.AssetDir != dir {
@@ -298,7 +298,7 @@ func TestExternalFetcherNoAssetDir(t *testing.T) {
 		t.Fatalf("read captured request: %v", err)
 	}
 	var got Request
-	if err := json.Unmarshal(data, &got); err != nil {
+	if err := jsonx.Unmarshal(data, &got); err != nil {
 		t.Fatalf("decode request: %v", err)
 	}
 	if got.AssetDir != "" {

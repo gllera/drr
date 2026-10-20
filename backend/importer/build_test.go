@@ -2,7 +2,6 @@ package importer
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -13,6 +12,7 @@ import (
 	"time"
 
 	"drr/engine"
+	"drr/internal/jsonx"
 	"drr/internal/srrimport"
 )
 
@@ -430,7 +430,7 @@ func readOracle(t *testing.T, dir string) oracle {
 		t.Fatal(err)
 	}
 	var o oracle
-	if err := json.Unmarshal(raw, &o); err != nil {
+	if err := jsonx.Unmarshal(raw, &o); err != nil {
 		t.Fatal(err)
 	}
 	return o

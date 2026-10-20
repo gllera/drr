@@ -12,10 +12,15 @@ import (
 )
 
 // stdlib reports whether import path p is in the standard library, as go/build
-// decides it (the package is found under GOROOT). Every drr path is rejected
-// by name first: drr's module path has no dot, so a "first element has no dot"
-// heuristic would pass drr/engine as stdlib.
+// decides it (the package is found under GOROOT), or is drr/internal/jsonx,
+// encoding/json/v2 set to encoding/json's reading and pinned to it by its own
+// tests: the stand-in for the stdlib package it replaced (D96). Every other
+// drr path is rejected by name first: drr's module path has no dot, so a
+// "first element has no dot" heuristic would pass drr/engine as stdlib.
 func stdlib(p string) bool {
+	if p == "drr/internal/jsonx" {
+		return true
+	}
 	if p == "drr" || strings.HasPrefix(p, "drr/") {
 		return false
 	}
@@ -57,7 +62,7 @@ func TestImportsOnlyTheStandardLibrary(t *testing.T) {
 		}
 	}
 	// Not vacuous: the package's own imports were found and classified.
-	for _, p := range []string{"encoding/json", "encoding/binary", "compress/gzip"} {
+	for _, p := range []string{"drr/internal/jsonx", "encoding/binary", "compress/gzip"} {
 		if !seen[p] {
 			t.Errorf("no file imports %q; the scan read nothing", p)
 		}

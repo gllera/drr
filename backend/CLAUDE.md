@@ -7,7 +7,7 @@ article's body a gzip member in its `bodies` row, plus the `assets/` tree), the 
 embedded reader, the CLI and the MCP tools. The Go module is `drr`, rooted at `backend/`. The
 contract is the published design, [`docs/DRR-DESIGN.md`](../docs/DRR-DESIGN.md): §2 (shape,
 SQLite and writer exclusion, the security baseline), §3 (storage engine), §4 (the API), §6
-(importer), §8 (tests and gates). Implementation decisions that refine it (D1–D95 and the
+(importer), §8 (tests and gates). Implementation decisions that refine it (D1–D96 and the
 per-step ratifications) are in the local, git-ignored decision log
 `docs/superpowers/plans/00-decisions.md`; where the two disagree, the decision log is the later
 word.
@@ -46,7 +46,8 @@ untagged binary serves the stub page instead of the reader).
 | `engine/` | The whole storage layer (D74): `drr.db` and every SQL statement, the article rows and their `bodies` rows (`member.go`: the member encoding), the write protocol, the read side (state, pages, search), read state, expiry, asset accounting, `store check`/`--repair` (SQL only, each body's gzip framing against its `isize` included, an article without a body row and a body row without an article, then a listing of `assets/` whose stranded atomic-write leftovers are warnings, D78; a repair deletes an orphan body and refuses over a failing `integrity_check`, a damaged body or a bodiless article), FTS5's merge policy (`ftsmerge.go`, D78: `ensureFTSConfig` and `MergeFTS`, one budgeted merge round per write transaction) and `drr.db`'s whole-file operations (`backup.go`, D78: `BackupTo`, `VACUUM INTO` a temporary name, fsynced, then hard-linked or renamed into place; `Vacuum`, `VACUUM` on the write connection then a `TRUNCATE` checkpoint; `ReferencedAssetKeys` over a snapshot). It also holds `drr.db`'s connection layer (`sqldb.go`, `schema.go`: the mandatory pragmas, the read pool and the one-connection write pool, the migrations — schema 3 adds the covering indexes `articles_feed_fetched` and `articles_id_feed` (D76), schema 4 moves the bodies into `bodies(id, body)` by a sliced table rebuild (D77), schema 5 adds `seen.window` and moves each feed's `bg` into window rows (a malformed `bg` is a warning, its feed skipped), then drops `feeds.bg` (D92) — and the per-write preconditions) and the `assets/` tree's five `Asset*` methods on `*Store` plus `SweepTempLeftovers`, the store-wide sweep of stale `<key>.tmp.<pid>.<n>` leftovers (`assetstore.go`) |
 | `mod/` | The content pipeline's modules (`#sanitize`, `#minify`, `#readability`, `#filter`, `#dedupmedia`, `#unlazy`, `#embed`, `#enclosure`, `#untrack`, `#selfhost`), external mods, the subprocess environment and secret scopes |
 | `ingest/` | Ingest strategies: the built-in `#feed` parser and discovery, and the external-command protocol |
-| `importer/`, `internal/srrimport/` | `drr import srr` (spec §6), over srr's v3 decoders frozen at `drr-fork-point` (no coverage floor; never edited except to follow a decoder bug) |
+| `importer/`, `internal/srrimport/` | `drr import srr` (spec §6), over srr's v3 decoders frozen at `drr-fork-point` (no coverage floor; never edited except to follow a decoder bug, and once for D96's move to `jsonx`) |
+| `internal/jsonx/` | encoding/json/v2 set to behave as encoding/json did (D96): `Marshal`, `MarshalIndent` and `Encode` write v1's bytes, `Unmarshal` and `NewDecoder` read with v1's leniency; `jsonx_test.go` pins both against v1's captured output |
 | `internal/perfdb/` | The 1M-article perf stores and the per-CPU calibration behind `make perf`; never imported by the binary |
 | `webui/` | The embedded shell: `embed_real.go` (`-tags webui`, `backend/webui/dist/` copied from `dist/drrf/`) or the committed stub |
 
@@ -239,9 +240,10 @@ Spec §2.3, §3.3–§3.5 and §2.6 have the reasons; these are the rules an ord
   /api/export`); no GET has a side effect; JSON bodies must be `application/json` and exactly one
   value. `decodeJSON` reads them with `encoding/json/v2` (D95): a member named twice or invalid
   UTF-8 is a 400, and names match their fields exactly; `drr feed apply` and `feed edit` decode
-  their documents the same way. Responses stay on v1, whose output the API vectors pin. The srr
-  fix's attack corpus in `cmd_serve_test.go` stays byte-identical (3b-d); new reader-route cases
-  go in `serve_contract_test.go`.
+  their documents the same way. Every other read and write goes through `drr/internal/jsonx`
+  (D96), which keeps encoding/json's bytes (the API vectors pin them). The srr fix's attack
+  corpus in `cmd_serve_test.go` stays byte-identical (3b-d); new reader-route cases go in
+  `serve_contract_test.go`.
 - **Exported names keep srr's spelling** (D24): `SRR_ASSET_DIR` for external pipe steps,
   `SRR_NOTIFY_*` for the notify hook, and secret names inside `secrets:` scopes.
   `TestExportedEnvNamesKeepSRRPrefix` pins all three. Every configuration *input* is `DRR_*`.
@@ -369,6 +371,10 @@ masked.
 ## Conventions
 
 - Imports: stdlib, external, internal, blank-line separated.
+- JSON: nothing imports encoding/json (D96). Request bodies and feed documents decode with plain
+  encoding/json/v2, strictly (D95); everything else goes through `drr/internal/jsonx`. A number,
+  bool, pointer or raw-value field tags `omitzero`, never `omitempty`: v2's `omitempty` keeps `0`
+  and `false`. `omitempty` stays on strings, slices and maps, where the two agree.
 - Errors: wrap with `fmt.Errorf("context: %w", err)`; classify with `errors.Is`. The sentinels are
   few on purpose (`engine.ErrBusy`, `ErrSchemaVersion`, `ErrReplaced`, `ErrNotDrr`,
   `errNotFeed`, `errNotAsset`, `errCorruptAsset`, `errValidation`, `errRollback`); do not add one

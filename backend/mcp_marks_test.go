@@ -2,12 +2,12 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"slices"
 	"strings"
 	"testing"
 
 	"drr/engine"
+	"drr/internal/jsonx"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -201,7 +201,7 @@ func savedCount(t *testing.T) int {
 	return n
 }
 
-func itoa(i int) string { b, _ := json.Marshal(i); return string(b) }
+func itoa(i int) string { b, _ := jsonx.Marshal(i); return string(b) }
 
 func TestMCPMarkToolsOverTheWire(t *testing.T) {
 	a, _, _ := seedMarkStore(t)
@@ -227,7 +227,7 @@ func TestMCPMarkToolsOverTheWire(t *testing.T) {
 			t.Fatalf("%s: %v %s", name, err, rawJSON(t, res))
 		}
 		var m map[string]any
-		if err := json.Unmarshal([]byte(rawJSON(t, res.StructuredContent)), &m); err != nil {
+		if err := jsonx.Unmarshal([]byte(rawJSON(t, res.StructuredContent)), &m); err != nil {
 			t.Fatal(err)
 		}
 		return m

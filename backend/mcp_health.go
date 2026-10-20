@@ -50,7 +50,7 @@ func feedStatus(errText string, failStreak int, lastOK, now int64) (status, seve
 }
 
 type feedHealthIn struct {
-	IncludeHealthy bool  `json:"include_healthy,omitempty" jsonschema:"Also list the healthy feeds. Off by default: only feeds that are failing, stale or never fetched are listed. The counts always cover every selected feed."`
+	IncludeHealthy bool  `json:"include_healthy,omitzero" jsonschema:"Also list the healthy feeds. Off by default: only feeds that are failing, stale or never fetched are listed. The counts always cover every selected feed."`
 	FeedIDs        []int `json:"feed_ids,omitempty" jsonschema:"Only these feed ids (counts included). Omit for every feed. Ids come from drr_overview."`
 }
 

@@ -1,10 +1,11 @@
 package main
 
 import (
-	"encoding/json"
 	"reflect"
 	"strings"
 	"testing"
+
+	"drr/internal/jsonx"
 )
 
 // jsonTags collects a struct's json field names (first tag segment; "-" and
@@ -155,7 +156,7 @@ func TestFeedViewsCarryNoExpired(t *testing.T) {
 	if err != nil {
 		t.Fatalf("loadFeedView: %v", err)
 	}
-	edit, err := json.Marshal(fv)
+	edit, err := jsonx.Marshal(fv)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -163,7 +164,7 @@ func TestFeedViewsCarryNoExpired(t *testing.T) {
 	if err != nil {
 		t.Fatalf("mcpOverview: %v", err)
 	}
-	mcpJSON, err := json.Marshal(ov)
+	mcpJSON, err := jsonx.Marshal(ov)
 	if err != nil {
 		t.Fatal(err)
 	}

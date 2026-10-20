@@ -2,12 +2,13 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"strings"
 	"testing"
 	"unicode/utf8"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"drr/internal/jsonx"
 )
 
 // articleTestStore seeds one feed and the given articles (ids 0..n-1).
@@ -203,7 +204,7 @@ func TestMCPGetArticleOverTheWire(t *testing.T) {
 		t.Fatalf("CallTool: %v, %s", err, rawJSON(t, res.Content))
 	}
 	var out getArticleOut
-	if err := json.Unmarshal([]byte(rawJSON(t, res.StructuredContent)), &out); err != nil {
+	if err := jsonx.Unmarshal([]byte(rawJSON(t, res.StructuredContent)), &out); err != nil {
 		t.Fatalf("decode: %v", err)
 	}
 	if out.Title != "Wire" || out.Content != "hi" || out.ID != 0 {

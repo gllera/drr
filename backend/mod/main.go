@@ -3,7 +3,6 @@ package mod
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
 	"io"
 	"maps"
@@ -13,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"drr/internal/jsonx"
 )
 
 // maxSubprocessOutput caps the bytes buffered from an external command's stdout
@@ -148,9 +149,7 @@ func RunSubprocess(ctx context.Context, args string, env []string, dir string, s
 // output, error wrapping and decoding stay with each caller.
 func RunSubprocessJSON(ctx context.Context, args string, env []string, dir string, in any) ([]byte, error) {
 	var buf bytes.Buffer
-	enc := json.NewEncoder(&buf)
-	enc.SetEscapeHTML(false)
-	if err := enc.Encode(in); err != nil {
+	if err := jsonx.Encode(&buf, in); err != nil {
 		return nil, fmt.Errorf("encode stdin: %w", err)
 	}
 	return RunSubprocess(ctx, args, env, dir, &buf)
@@ -229,7 +228,7 @@ type RawItem struct {
 	// {"drop":true}. Dropped items are never written to the store but their
 	// GUID is retained in the feed's dedup boundary so they are not
 	// re-evaluated on subsequent fetches. Drop is NOT a pipeline error.
-	Drop bool `json:"drop,omitempty"`
+	Drop bool `json:"drop,omitzero"`
 	// Lang is the article's ISO 639-1 language code, persisted in the
 	// article's member as engine.ArticleData's "g" (empty = unknown,
 	// field omitted).
@@ -370,7 +369,7 @@ func (o *Module) runExternal(ctx context.Context, args string, i *RawItem) error
 	// would otherwise decode it into map[string]any, breaking type-asserts
 	// in built-ins that run after a shell module.
 	saved := i.Raw
-	if err := json.Unmarshal(out, i); err != nil {
+	if err := jsonx.Unmarshal(out, i); err != nil {
 		return err
 	}
 	i.Raw = saved

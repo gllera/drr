@@ -3,7 +3,6 @@ package engine
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -12,6 +11,8 @@ import (
 
 	"modernc.org/sqlite"
 	sqlite3 "modernc.org/sqlite/lib"
+
+	"drr/internal/jsonx"
 )
 
 // FeedConfig is a feed's operator-set half.
@@ -354,7 +355,7 @@ func encodeList(l []string) (any, error) {
 	if len(l) == 0 {
 		return nil, nil
 	}
-	b, err := json.Marshal(l)
+	b, err := jsonx.Marshal(l)
 	if err != nil {
 		return nil, err
 	}
@@ -366,7 +367,7 @@ func decodeList(s sql.NullString) ([]string, error) {
 		return nil, nil
 	}
 	var l []string
-	if err := json.Unmarshal([]byte(s.String), &l); err != nil {
+	if err := jsonx.Unmarshal([]byte(s.String), &l); err != nil {
 		return nil, err
 	}
 	if len(l) == 0 {

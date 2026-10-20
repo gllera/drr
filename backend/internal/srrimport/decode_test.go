@@ -56,10 +56,14 @@ func TestDecodeManifestChecks(t *testing.T) {
 		{`{"v":3,"m":5,"feeds":{"65536":{"url":"u"}}}`, "feed id 65536 out of range [0, 65535]"},
 		{`{"v":3,"m":5,"feeds":{"-1":{"url":"u"}}}`, "feed id -1 out of range"},
 		{`{"v":3,"m":5,"feeds":{"x":{}}}`, "decode manifest/5.gz: "},
-		{`{"v":3,"m":5,"names":{"data":{"r":[[1,-1]]}}}`, `manifest names "data": negative run length -1`},
+		// encoding/json/v2 frames a method's error with its own clause (D96).
+		{`{"v":3,"m":5,"names":{"data":{"r":[[1,-1]]}}}`, `manifest names "data": …negative run length -1`},
 	} {
-		if _, err := DecodeManifest([]byte(c.body), 5); err == nil || !strings.Contains(err.Error(), c.text) {
-			t.Errorf("DecodeManifest(%s) = %v, want %q", c.body, err, c.text)
+		_, err := DecodeManifest([]byte(c.body), 5)
+		for _, frag := range strings.Split(c.text, "…") {
+			if err == nil || !strings.Contains(err.Error(), frag) {
+				t.Errorf("DecodeManifest(%s) = %v, want %q", c.body, err, c.text)
+			}
 		}
 	}
 	// Every manifest v but 3 is unsupported and never legacy: srr wrote no

@@ -1,13 +1,13 @@
 package main
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
 	"strings"
 
 	"drr/engine"
+	"drr/internal/jsonx"
 )
 
 // handleFetch runs one fetch cycle over every feed in parallel and streams
@@ -112,7 +112,7 @@ func presentFetchErr(err error) (busy bool, rest string) {
 }
 
 func writeSSE(w http.ResponseWriter, f http.Flusher, event string, v any) {
-	data, _ := json.Marshal(v)
+	data, _ := jsonx.Marshal(v)
 	fmt.Fprintf(w, "event: %s\ndata: %s\n\n", event, data)
 	f.Flush()
 }

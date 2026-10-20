@@ -3,7 +3,6 @@ package main
 import (
 	"bytes"
 	"crypto/sha256"
-	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -16,6 +15,7 @@ import (
 	"testing"
 
 	"drr/importer"
+	"drr/internal/jsonx"
 	"drr/internal/srrimport"
 )
 
@@ -97,7 +97,7 @@ func TestServeImportedStore(t *testing.T) {
 			Unread int64 `json:"unread"`
 		} `json:"watch"`
 	}
-	if err := json.Unmarshal(rec.Body.Bytes(), &st); err != nil {
+	if err := jsonx.Unmarshal(rec.Body.Bytes(), &st); err != nil {
 		t.Fatalf("state: %v", err)
 	}
 	if st.Instance == "" || st.FetchedAt != rep.FetchedAt || st.LastID != int64(man.TotalArticles)-1 {
@@ -141,7 +141,7 @@ func TestServeImportedStore(t *testing.T) {
 		MoreNewer   bool `json:"more_newer"`
 		NewerUnread int  `json:"newer_unread"`
 	}
-	if err := json.Unmarshal(rec.Body.Bytes(), &list); err != nil {
+	if err := jsonx.Unmarshal(rec.Body.Bytes(), &list); err != nil {
 		t.Fatalf("list: %v", err)
 	}
 	var want, got []int64
@@ -165,7 +165,7 @@ func TestServeImportedStore(t *testing.T) {
 	for id, l := range lines {
 		rec := get(fmt.Sprintf("/api/article/%d?i=%s", id, i))
 		var a srrimport.ArticleData
-		if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &a) != nil || a != l.ArticleData {
+		if rec.Code != http.StatusOK || jsonx.Unmarshal(rec.Body.Bytes(), &a) != nil || a != l.ArticleData {
 			t.Errorf("GET /api/article/%d = %d %s; want 200 with srr's line %+v", id, rec.Code, rec.Body, l.ArticleData)
 		}
 	}

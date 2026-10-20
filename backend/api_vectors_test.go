@@ -3,7 +3,7 @@ package main
 import (
 	"bytes"
 	"compress/gzip"
-	"encoding/json"
+	"encoding/json/jsontext"
 	"flag"
 	"fmt"
 	"io"
@@ -17,6 +17,7 @@ import (
 	"testing"
 
 	"drr/engine"
+	"drr/internal/jsonx"
 )
 
 // The API vectors (step-5 design §13.1, RDR-15): a fixed store built through
@@ -91,7 +92,7 @@ type vectorRequest struct {
 	Body     string            `json:"body,omitempty"`
 	Status   int               `json:"status"`
 	ETag     string            `json:"etag,omitempty"`
-	Response json.RawMessage   `json:"response,omitempty"`
+	Response jsontext.Value    `json:"response,omitzero"`
 }
 
 type vecArticle struct {
@@ -249,12 +250,12 @@ func TestAPIVectors(t *testing.T) {
 		}
 		mt, _, _ := mime.ParseMediaType(rec.Header().Get("Content-Type"))
 		if raw := strings.TrimSpace(rec.Body.String()); mt == "application/json" && raw != "" {
-			got.Response = json.RawMessage(strings.ReplaceAll(raw, inst, vecInstance))
+			got.Response = jsontext.Value(strings.ReplaceAll(raw, inst, vecInstance))
 		}
 		script = append(script, got)
 	}
 
-	b, err := json.MarshalIndent(apiVectors{
+	b, err := jsonx.MarshalIndent(apiVectors{
 		Comment: "The API vectors (step-5 design 13.1, RDR-15): written by backend/api_vectors_test.go " +
 			"(go test -run TestAPIVectors -update-api-vectors) from the real handlers, replayed by " +
 			"frontend/src/js/testkit/fake-server.vectors.test.ts against the fake server. A search pages newest first (D88), so it is compared exactly like an ordered lane.",

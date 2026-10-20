@@ -4,10 +4,10 @@
 // shapes listed here. Regenerate with `make generate`; `make verify` fails when
 // this file is stale.
 //
-// Wire-type conventions: `?` = json omitempty (key absent at the Go zero
-// value); `| null` = a Go nil map/slice/pointer serialized while the key is
-// present. A map, slice or pointer tagged ts:"nonnull" in Go is one the server
-// never sends as null, so it carries no `| null`.
+// Wire-type conventions: `?` = json omitempty or omitzero (key absent at the
+// Go zero value); `| null` = a Go nil map/slice/pointer serialized while the
+// key is present. A map, slice or pointer tagged ts:"nonnull" in Go is one the
+// server never sends as null, so it carries no `| null`.
 
 // The read API's bounds (backend apiVersion and drr/engine's constants).
 export const API_VERSION = 2 // GET /api/state's v: the read API's version (spec §4.4)

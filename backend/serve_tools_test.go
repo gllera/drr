@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"net/http"
 	neturl "net/url"
@@ -11,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"drr/internal/jsonx"
 	"drr/mod"
 )
 
@@ -22,7 +22,7 @@ const sampleRSS = `<?xml version="1.0"?><rss version="2.0"><channel>
 // probeBody is the JSON body the two probe routes take.
 func probeBody(t *testing.T, fields map[string]any) string {
 	t.Helper()
-	b, err := json.Marshal(fields)
+	b, err := jsonx.Marshal(fields)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -39,7 +39,7 @@ func TestPreview(t *testing.T) {
 		t.Fatalf("status = %d (%s)", rec.Code, rec.Body)
 	}
 	var got []previewArticle
-	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+	if err := jsonx.Unmarshal(rec.Body.Bytes(), &got); err != nil {
 		t.Fatalf("decode: %v", err)
 	}
 	if len(got) != 1 || got[0].Title != "Hello" {
@@ -119,7 +119,7 @@ func previewTitles(t *testing.T, body string) []string {
 		t.Fatalf("preview status = %d (%s)", rec.Code, rec.Body)
 	}
 	var arts []previewArticle
-	if err := json.Unmarshal(rec.Body.Bytes(), &arts); err != nil {
+	if err := jsonx.Unmarshal(rec.Body.Bytes(), &arts); err != nil {
 		t.Fatalf("decode: %v", err)
 	}
 	titles := make([]string, 0, len(arts))
@@ -162,7 +162,7 @@ func TestProbeBodyOverrides(t *testing.T) {
 	var got struct {
 		Title string `json:"title"`
 	}
-	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+	if err := jsonx.Unmarshal(rec.Body.Bytes(), &got); err != nil {
 		t.Fatalf("decode: %v", err)
 	}
 	if got.Title != "wire" {
@@ -205,7 +205,7 @@ func TestResolve(t *testing.T) {
 		Title string `json:"title"`
 		Items int    `json:"items"`
 	}
-	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+	if err := jsonx.Unmarshal(rec.Body.Bytes(), &got); err != nil {
 		t.Fatalf("decode: %v", err)
 	}
 	if got.URL != url || got.Title != "S" || got.Items != 1 {
@@ -265,7 +265,7 @@ func TestHandleImportTagOverrideSkipsGroupResolution(t *testing.T) {
 			Tag string `json:"tag"`
 		} `json:"feeds"`
 	}
-	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+	if err := jsonx.Unmarshal(rec.Body.Bytes(), &got); err != nil {
 		t.Fatalf("decode: %v", err)
 	}
 	if len(got.Feeds) != 1 || got.Feeds[0].Tag != "mytag" {
@@ -305,7 +305,7 @@ func TestSetStoreDedupDefault(t *testing.T) {
 		t.Fatalf("status = %d (%s)", rec.Code, rec.Body)
 	}
 	var got map[string]int
-	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+	if err := jsonx.Unmarshal(rec.Body.Bytes(), &got); err != nil {
 		t.Fatalf("decode: %v", err)
 	}
 	if got["dedup_days"] != 14 {
@@ -321,7 +321,7 @@ func TestSetStoreDedupDefault(t *testing.T) {
 		t.Fatalf("reset status = %d (%s)", rec.Code, rec.Body)
 	}
 	got = map[string]int{}
-	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+	if err := jsonx.Unmarshal(rec.Body.Bytes(), &got); err != nil {
 		t.Fatalf("decode: %v", err)
 	}
 	if got["dedup_days"] != defaultDedupDays {
@@ -354,7 +354,7 @@ func TestServeExportJSONFormat(t *testing.T) {
 		t.Errorf("Content-Type = %q, want application/json", ct)
 	}
 	var doc configDoc
-	if err := json.Unmarshal(res.Body.Bytes(), &doc); err != nil {
+	if err := jsonx.Unmarshal(res.Body.Bytes(), &doc); err != nil {
 		t.Fatalf("body is not a config document: %v\n%s", err, res.Body)
 	}
 	if doc.Version != configExportVersion {
@@ -517,7 +517,7 @@ func TestResolveSecretScopeGrant(t *testing.T) {
 		var got struct {
 			Title string `json:"title"`
 		}
-		if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		if err := jsonx.Unmarshal(rec.Body.Bytes(), &got); err != nil {
 			t.Fatalf("decode: %v", err)
 		}
 		return got.Title

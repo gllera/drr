@@ -5,7 +5,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -22,6 +21,7 @@ import (
 	"golang.org/x/sync/singleflight"
 
 	"drr/engine"
+	"drr/internal/jsonx"
 	"drr/mod"
 )
 
@@ -649,7 +649,7 @@ func (a *assetFetcher) runProcess(ctx context.Context, full, localname string) (
 		return assetPayload{}, assetMeta{}, false
 	}
 	var m assetMeta
-	if err := json.Unmarshal(out, &m); err != nil {
+	if err := jsonx.Unmarshal(out, &m); err != nil {
 		slog.Warn("asset-process metadata JSON invalid; uploading original", "asset", localname, "cmd", a.proc[0], "err", err)
 		return assetPayload{}, assetMeta{}, false
 	}
@@ -713,7 +713,7 @@ func (a *assetFetcher) runPeek(ctx context.Context, full, localname string) (pee
 		return peekResult{}, false
 	}
 	var pr peekResult
-	if err := json.Unmarshal(out, &pr); err != nil {
+	if err := jsonx.Unmarshal(out, &pr); err != nil {
 		slog.Warn("asset-peek JSON invalid; using source extension", "asset", localname, "cmd", a.peek[0], "err", err)
 		return peekResult{}, false
 	}

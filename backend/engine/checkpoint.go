@@ -3,11 +3,12 @@ package engine
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"regexp"
 	"strings"
+
+	"drr/internal/jsonx"
 )
 
 // Checkpoint is a named article id a recurring summary records as "covered up
@@ -48,7 +49,7 @@ func decodeCheckpoint(key string, v any) (Checkpoint, error) {
 		return Checkpoint{}, fmt.Errorf("settings %s: unexpected %T value", key, v)
 	}
 	var cv checkpointValue
-	if err := json.Unmarshal([]byte(raw), &cv); err != nil {
+	if err := jsonx.Unmarshal([]byte(raw), &cv); err != nil {
 		return Checkpoint{}, fmt.Errorf("settings %s: %w", key, err)
 	}
 	if cv.ID == nil {
@@ -114,7 +115,7 @@ func (t *Tx) SetCheckpoint(ctx context.Context, name string, id, at int64) (prev
 			prev, hadPrev = p, true
 		}
 	}
-	val, err := json.Marshal(checkpointValue{ID: &id, At: at})
+	val, err := jsonx.Marshal(checkpointValue{ID: &id, At: at})
 	if err != nil {
 		return Checkpoint{}, false, err
 	}

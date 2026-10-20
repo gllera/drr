@@ -13,11 +13,12 @@ import (
 // importAllowed is the importer's import rule (design §1.3): the standard
 // library — decided by go/build's Goroot, since drr's module path has no dot
 // and a "first element has no dot" heuristic would wave drr/engine through —
-// plus exactly four non-stdlib packages. Notably never drr/ingest: the
+// plus exactly five non-stdlib packages, drr/internal/jsonx among them as
+// the stand-in for encoding/json (D96). Notably never drr/ingest: the
 // importer runs no ingest, pipe or asset command.
 func importAllowed(p string) bool {
 	switch p {
-	case "drr/engine", "drr/internal/srrimport", "drr/mod", "golang.org/x/sys/unix":
+	case "drr/engine", "drr/internal/jsonx", "drr/internal/srrimport", "drr/mod", "golang.org/x/sys/unix":
 		return true
 	}
 	if p == "drr" || strings.HasPrefix(p, "drr/") {
@@ -29,7 +30,7 @@ func importAllowed(p string) bool {
 
 func TestImporterImportAllowlist(t *testing.T) {
 	for p, want := range map[string]bool{
-		"fmt": true, "golang.org/x/sys/unix": true, "drr/engine": true,
+		"fmt": true, "golang.org/x/sys/unix": true, "drr/engine": true, "drr/internal/jsonx": true,
 		"drr/ingest": false, "drr": false, "github.com/alecthomas/kong": false, "golang.org/x/net/html": false,
 	} {
 		if got := importAllowed(p); got != want {
@@ -56,7 +57,7 @@ func TestImporterImportAllowlist(t *testing.T) {
 				t.Fatal(err)
 			}
 			if !importAllowed(p) {
-				t.Errorf("%s imports %s: the importer imports only the standard library, drr/engine, drr/internal/srrimport, drr/mod and golang.org/x/sys/unix", f, p)
+				t.Errorf("%s imports %s: the importer imports only the standard library, drr/engine, drr/internal/jsonx, drr/internal/srrimport, drr/mod and golang.org/x/sys/unix", f, p)
 			}
 			checked++
 		}

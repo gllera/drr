@@ -2,13 +2,14 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"maps"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"drr/internal/jsonx"
 )
 
 type cpCaller struct {
@@ -28,7 +29,7 @@ func (c cpCaller) ok(name string, args map[string]any) map[string]any {
 		c.t.Fatalf("%s %v: %v %s", name, args, err, rawJSON(c.t, res))
 	}
 	var m map[string]any
-	if err := json.Unmarshal([]byte(rawJSON(c.t, res.StructuredContent)), &m); err != nil {
+	if err := jsonx.Unmarshal([]byte(rawJSON(c.t, res.StructuredContent)), &m); err != nil {
 		c.t.Fatal(err)
 	}
 	return m
@@ -45,7 +46,7 @@ func (c cpCaller) refused(name string, args map[string]any) string {
 		c.t.Fatalf("%s %v: want a tool error, got %s", name, args, rawJSON(c.t, res))
 	}
 	var parts []struct{ Text string }
-	if err := json.Unmarshal([]byte(rawJSON(c.t, res.Content)), &parts); err != nil || len(parts) == 0 {
+	if err := jsonx.Unmarshal([]byte(rawJSON(c.t, res.Content)), &parts); err != nil || len(parts) == 0 {
 		c.t.Fatalf("content: %v", err)
 	}
 	return parts[0].Text
@@ -218,7 +219,7 @@ func callAs[T any](t *testing.T, cs *mcp.ClientSession, name string, args map[st
 		t.Fatalf("%s %v: %v %s", name, args, err, rawJSON(t, res))
 	}
 	var out T
-	if err := json.Unmarshal([]byte(rawJSON(t, res.StructuredContent)), &out); err != nil {
+	if err := jsonx.Unmarshal([]byte(rawJSON(t, res.StructuredContent)), &out); err != nil {
 		t.Fatalf("%s: decode: %v", name, err)
 	}
 	return out

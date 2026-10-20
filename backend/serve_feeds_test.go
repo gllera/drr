@@ -2,11 +2,12 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"net/http"
 	"slices"
 	"strings"
 	"testing"
+
+	"drr/internal/jsonx"
 )
 
 func TestCreateFeed(t *testing.T) {
@@ -18,7 +19,7 @@ func TestCreateFeed(t *testing.T) {
 		t.Fatalf("status = %d, want 200 (%s)", rec.Code, rec.Body)
 	}
 	var got feedListView
-	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+	if err := jsonx.Unmarshal(rec.Body.Bytes(), &got); err != nil {
 		t.Fatalf("decode: %v", err)
 	}
 	if got.ID != 0 || got.Title != "New" || got.Tag != "news" {
@@ -264,7 +265,7 @@ func TestApplyFeedsArray(t *testing.T) {
 	}
 	ov := doReq(t, newMux(), "GET", "/api/overview", "")
 	var got overviewView
-	json.Unmarshal(ov.Body.Bytes(), &got)
+	jsonx.Unmarshal(ov.Body.Bytes(), &got)
 	if len(got.Feeds) != 2 {
 		t.Fatalf("len = %d, want 2", len(got.Feeds))
 	}
@@ -280,7 +281,7 @@ func TestApplyFeedsAtomicOnBadElement(t *testing.T) {
 	}
 	ov := doReq(t, newMux(), "GET", "/api/overview", "")
 	var got overviewView
-	json.Unmarshal(ov.Body.Bytes(), &got)
+	jsonx.Unmarshal(ov.Body.Bytes(), &got)
 	if len(got.Feeds) != 0 {
 		t.Fatalf("batch should be atomic; got %d feeds", len(got.Feeds))
 	}
@@ -344,7 +345,7 @@ func TestServeFeedSaveRoundTripsIngestPipe(t *testing.T) {
 		t.Fatalf("PUT status = %d, body %s", rec.Code, rec.Body.String())
 	}
 	var got feedListView
-	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+	if err := jsonx.Unmarshal(rec.Body.Bytes(), &got); err != nil {
 		t.Fatalf("decode: %v", err)
 	}
 	if got.Ingest != "my-fetcher" || len(got.Pipe) != 2 {
@@ -410,7 +411,7 @@ func TestServeFeedExpireDaysRoundTrip(t *testing.T) {
 		t.Fatalf("status = %d (%s)", rec.Code, rec.Body)
 	}
 	var got feedListView
-	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+	if err := jsonx.Unmarshal(rec.Body.Bytes(), &got); err != nil {
 		t.Fatalf("decode: %v", err)
 	}
 	if got.ExpireDays != 30 || got.ContentBytes != 0 {
@@ -483,7 +484,7 @@ func TestServeFeedSaveRoundTripsDedup(t *testing.T) {
 		t.Fatalf("PUT status = %d, body %s", rec.Code, rec.Body.String())
 	}
 	var got feedListView
-	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+	if err := jsonx.Unmarshal(rec.Body.Bytes(), &got); err != nil {
 		t.Fatalf("decode: %v", err)
 	}
 	if got.DedupDays != -1 || !got.DedupTitle {
@@ -548,7 +549,7 @@ func TestServeFeedSaveRoundTripsSecrets(t *testing.T) {
 		t.Fatalf("PUT status = %d, body %s", rec.Code, rec.Body.String())
 	}
 	var got feedListView
-	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+	if err := jsonx.Unmarshal(rec.Body.Bytes(), &got); err != nil {
 		t.Fatalf("decode: %v", err)
 	}
 	if !slices.Equal(got.Secrets, []string{"telegram", "github"}) {

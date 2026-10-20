@@ -2,7 +2,7 @@ package main
 
 import (
 	"context"
-	"encoding/json"
+	"encoding/json/jsontext"
 	"fmt"
 	"net/http"
 )
@@ -16,7 +16,7 @@ import (
 // overrides, and the ingest/pipe override values).
 type feedListView struct {
 	feedView
-	// ID shadows feedView's *int (for encoding/json and jsonschema-go alike):
+	// ID shadows feedView's *int (for jsonx and jsonschema-go alike):
 	// a listed feed always has one, so "id" stays a required plain int.
 	ID         int   `json:"id"`
 	FailStreak int   `json:"fail_streak"`
@@ -198,7 +198,7 @@ func createFeed(w http.ResponseWriter, r *http.Request) {
 func applyFeedsHandler(w http.ResponseWriter, r *http.Request) {
 	// Raw, because parseApplyInput (shared with `drr feed apply`) decides
 	// between one object and an array itself.
-	var data json.RawMessage
+	var data jsontext.Value
 	if !decodeJSON(w, r, &data) {
 		return
 	}

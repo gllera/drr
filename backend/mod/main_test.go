@@ -2,7 +2,6 @@ package mod
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"io"
 	"os"
@@ -10,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"drr/internal/jsonx"
 )
 
 // TestCappedBufferLimit pins the stdout cap that defends against a runaway
@@ -330,7 +331,7 @@ func TestModuleEmptyShellOutputIsNoop(t *testing.T) {
 	now := time.Now()
 	item := &RawItem{GUID: 7, Title: "Keep", Content: "<p>keep me</p>", Link: "http://e.com", Published: &now}
 	// `true` exits 0 with empty stdout: must leave the item unchanged rather than
-	// erroring on json.Unmarshal("") and (per feed.go) dropping the item.
+	// erroring on jsonx.Unmarshal("") and (per feed.go) dropping the item.
 	if err := m.Process(context.Background(), "true", item); err != nil {
 		t.Fatalf("empty stdout should be a no-op, got: %v", err)
 	}
@@ -639,14 +640,14 @@ func TestModuleExternalRelativePathRuns(t *testing.T) {
 // readable and settable by shell mods/ingest strategies — and is omitted
 // when empty. The stored article keeps it as engine.ArticleData's "g".
 func TestRawItemLangWire(t *testing.T) {
-	b, err := json.Marshal(&RawItem{GUID: 1, Lang: "en"})
+	b, err := jsonx.Marshal(&RawItem{GUID: 1, Lang: "en"})
 	if err != nil {
 		t.Fatalf("Marshal: %v", err)
 	}
 	if !strings.Contains(string(b), `"lang":"en"`) {
 		t.Errorf("marshal = %s, want a \"lang\":\"en\" field", b)
 	}
-	empty, err := json.Marshal(&RawItem{GUID: 1})
+	empty, err := jsonx.Marshal(&RawItem{GUID: 1})
 	if err != nil {
 		t.Fatalf("Marshal: %v", err)
 	}
@@ -654,7 +655,7 @@ func TestRawItemLangWire(t *testing.T) {
 		t.Errorf("marshal of empty Lang = %s, want lang omitted", empty)
 	}
 	var i RawItem
-	if err := json.Unmarshal([]byte(`{"lang":"de"}`), &i); err != nil {
+	if err := jsonx.Unmarshal([]byte(`{"lang":"de"}`), &i); err != nil {
 		t.Fatalf("Unmarshal: %v", err)
 	}
 	if i.Lang != "de" {

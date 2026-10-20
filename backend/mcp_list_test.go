@@ -2,12 +2,13 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
 	"strings"
 	"testing"
+
+	"drr/internal/jsonx"
 )
 
 func mcpIDs(out listArticlesOut) []int {
@@ -158,7 +159,7 @@ func TestMCPListArticlesExcerptPageBudget(t *testing.T) {
 		}
 		sum := 0
 		for _, a := range out.Articles {
-			b, _ := json.Marshal(a)
+			b, _ := jsonx.Marshal(a)
 			sum += len(b)
 		}
 		if sum > mcpExcerptPageBytes {

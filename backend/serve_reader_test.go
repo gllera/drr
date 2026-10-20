@@ -3,7 +3,6 @@ package main
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -14,6 +13,7 @@ import (
 	"testing"
 
 	"drr/engine"
+	"drr/internal/jsonx"
 )
 
 // The reader routes' shared helpers (step-3 design §6.3) and the tests of
@@ -69,7 +69,7 @@ func readerSettings(t *testing.T) engine.Settings {
 func decodeBody(t *testing.T, rec *httptest.ResponseRecorder) map[string]any {
 	t.Helper()
 	var m map[string]any
-	if err := json.Unmarshal(rec.Body.Bytes(), &m); err != nil {
+	if err := jsonx.Unmarshal(rec.Body.Bytes(), &m); err != nil {
 		t.Fatalf("decode %q: %v", rec.Body, err)
 	}
 	return m
@@ -79,7 +79,7 @@ func decodeBody(t *testing.T, rec *httptest.ResponseRecorder) map[string]any {
 func errMsg(t *testing.T, rec *httptest.ResponseRecorder) string {
 	t.Helper()
 	var e errorWire
-	if err := json.Unmarshal(rec.Body.Bytes(), &e); err != nil {
+	if err := jsonx.Unmarshal(rec.Body.Bytes(), &e); err != nil {
 		t.Fatalf("error body %q: %v", rec.Body, err)
 	}
 	return e.Error
@@ -354,7 +354,7 @@ func TestDecodeJSONAnswers413OverTheCap(t *testing.T) {
 		t.Fatalf("an over-cap body = %d %q, want 413 naming the cap", rec.Code, rec.Body)
 	}
 	var ov overviewView
-	if err := json.Unmarshal(doReq(t, newMux(), "GET", "/api/overview", "").Body.Bytes(), &ov); err != nil {
+	if err := jsonx.Unmarshal(doReq(t, newMux(), "GET", "/api/overview", "").Body.Bytes(), &ov); err != nil {
 		t.Fatal(err)
 	}
 	if _, ok := ov.Recipes["big"]; ok {

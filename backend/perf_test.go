@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -26,6 +25,7 @@ import (
 	"time"
 
 	"drr/engine"
+	"drr/internal/jsonx"
 	"drr/internal/perfdb"
 )
 
@@ -112,9 +112,9 @@ type perfRow struct {
 	P50MS      float64 `json:"p50_ms"`
 	P95MS      float64 `json:"p95_ms"`
 	MaxMS      float64 `json:"max_ms"`
-	LimitMS    float64 `json:"limit_ms,omitempty"`
-	Matches    int64   `json:"matches,omitempty"`
-	USPerMatch float64 `json:"us_per_match,omitempty"`
+	LimitMS    float64 `json:"limit_ms,omitzero"`
+	Matches    int64   `json:"matches,omitzero"`
+	USPerMatch float64 `json:"us_per_match,omitzero"`
 	Verdict    string  `json:"verdict"`
 	failed     bool
 }
@@ -268,7 +268,7 @@ func (c *perfClient) getJSON(path string, v any) error {
 		err = fmt.Errorf("GET %s = %d: %.200s", path, code, body)
 	}
 	if err == nil {
-		err = json.Unmarshal(body, v)
+		err = jsonx.Unmarshal(body, v)
 	}
 	return err
 }
@@ -350,7 +350,7 @@ func TestPerf(t *testing.T) {
 	median := pctile(times, 0.5)
 	if prev, err := os.ReadFile(os.Getenv("DRR_PERF_REPORT")); err == nil {
 		var p perfReport
-		if json.Unmarshal(prev, &p) == nil && len(p.Calibration) > 0 {
+		if jsonx.Unmarshal(prev, &p) == nil && len(p.Calibration) > 0 {
 			env("calibration median %.3fms (previous run %.3fms; information only — a VM resize moves it)",
 				ms(median), slices.Sorted(slices.Values(p.Calibration))[len(p.Calibration)/2])
 		}
@@ -390,7 +390,7 @@ func TestPerf(t *testing.T) {
 	}
 	fmt.Print(out.String())
 	if p := os.Getenv("DRR_PERF_REPORT"); p != "" {
-		b, err := json.MarshalIndent(rep, "", "  ")
+		b, err := jsonx.MarshalIndent(rep, "", "  ")
 		if err == nil {
 			err = os.WriteFile(p, append(b, '\n'), 0o644)
 		}
@@ -781,11 +781,11 @@ func perfWrites(c *perfClient, st *engine.Store, dir, dist string, sh perfdb.Sha
 		return rows, err
 	}
 	var lane markWire
-	if err := json.Unmarshal(body, &lane); err != nil {
+	if err := jsonx.Unmarshal(body, &lane); err != nil {
 		return rows, err
 	}
 	rows = append(rows, newPerfRow("mark", dist, fmt.Sprintf("lane mark all ≤ last_id (%d rows)", len(lane.Changed)), []time.Duration{d}, perfLaneCeiling, gateBudget, 0, false, enforce))
-	undo, err := json.Marshal(readReq{IDs: lane.Changed, Read: new(bool)})
+	undo, err := jsonx.Marshal(readReq{IDs: lane.Changed, Read: new(bool)})
 	if err != nil {
 		return rows, err
 	}

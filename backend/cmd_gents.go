@@ -88,10 +88,10 @@ func generateTS() ([]byte, error) {
 // shapes listed here. Regenerate with ` + "`make generate`; `make verify` fails when" + `
 // this file is stale.
 //
-// Wire-type conventions: ` + "`?`" + ` = json omitempty (key absent at the Go zero
-// value); ` + "`| null`" + ` = a Go nil map/slice/pointer serialized while the key is
-// present. A map, slice or pointer tagged ts:"nonnull" in Go is one the server
-// never sends as null, so it carries no ` + "`| null`" + `.
+// Wire-type conventions: ` + "`?`" + ` = json omitempty or omitzero (key absent at the
+// Go zero value); ` + "`| null`" + ` = a Go nil map/slice/pointer serialized while the
+// key is present. A map, slice or pointer tagged ts:"nonnull" in Go is one the
+// server never sends as null, so it carries no ` + "`| null`" + `.
 `)
 
 	b.WriteString("\n// The read API's bounds (backend apiVersion and drr/engine's constants).\n")
@@ -115,7 +115,7 @@ func generateTS() ([]byte, error) {
 }
 
 // emitFields writes one struct's TS members, recursing through EMBEDDED
-// (anonymous, untagged) struct fields the way encoding/json does — their
+// (anonymous, untagged) struct fields the way encoding/json/v2 does — their
 // exported fields are promoted into the outer object, so the wire shape is flat
 // even when a Go declaration groups its fields, and the grouping never leaks
 // into the contract the reader parses. `owner` is only used for error framing
@@ -128,7 +128,7 @@ func emitFields(b *strings.Builder, owner, typ reflect.Type, wireNames map[refle
 		name, opts, _ := strings.Cut(f.Tag.Get("json"), ",")
 		if f.Anonymous {
 			if name != "" {
-				// A tagged embedded field is a NAMED object to encoding/json,
+				// A tagged embedded field is a NAMED object to encoding/json/v2,
 				// not a promotion. Nothing in the contract does that today, and
 				// silently flattening one would emit a wrong shape.
 				return fmt.Errorf("%s.%s: a json-tagged embedded field is not supported", owner.Name(), f.Name)
@@ -149,7 +149,7 @@ func emitFields(b *strings.Builder, owner, typ reflect.Type, wireNames map[refle
 			continue
 		}
 		if name == "" {
-			name = f.Name // encoding/json falls back to the Go field name
+			name = f.Name // encoding/json/v2 falls back to the Go field name
 		}
 		tsT, nilable, err := tsType(f.Type, wireNames)
 		if err != nil {
@@ -168,7 +168,7 @@ func emitFields(b *strings.Builder, owner, typ reflect.Type, wireNames map[refle
 			return fmt.Errorf("%s.%s: unknown ts tag %q", owner.Name(), f.Name, tag)
 		}
 		switch {
-		case strings.Contains(","+opts+",", ",omitempty,"):
+		case strings.Contains(","+opts+",", ",omitempty,"), strings.Contains(","+opts+",", ",omitzero,"):
 			fmt.Fprintf(b, "   %s?: %s // %s\n", name, tsT, f.Name)
 		case nilable:
 			fmt.Fprintf(b, "   %s: %s | null // %s\n", name, tsT, f.Name)

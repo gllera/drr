@@ -1,13 +1,14 @@
 package srrimport
 
 import (
-	"encoding/json"
 	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"testing"
+
+	"drr/internal/jsonx"
 )
 
 // assetRefRe matches the self-hosted asset keys srr writes into content:
@@ -197,7 +198,7 @@ func TestFixturesDecode(t *testing.T) {
 					P int64  `json:"p"`
 				} `json:"live"`
 			}
-			if err := json.Unmarshal(body, &oracle); err != nil {
+			if err := jsonx.Unmarshal(body, &oracle); err != nil {
 				t.Fatal(err)
 			}
 			if oracle.TotalArt != w.totalArt || len(oracle.Live) != w.oracleLive {

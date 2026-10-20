@@ -2,13 +2,14 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"drr/internal/jsonx"
 )
 
 // callConfig calls one tool over the wire and decodes its structured result
@@ -29,7 +30,7 @@ func callConfig(t *testing.T, cs *mcp.ClientSession, name string, args map[strin
 		return sb.String()
 	}
 	if out != nil {
-		if err := json.Unmarshal([]byte(rawJSON(t, res.StructuredContent)), out); err != nil {
+		if err := jsonx.Unmarshal([]byte(rawJSON(t, res.StructuredContent)), out); err != nil {
 			t.Fatalf("decode %s: %v", name, err)
 		}
 	}

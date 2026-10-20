@@ -194,7 +194,7 @@ type importFailure struct {
 	// Duplicate marks an entry skipped because it resolves to the feed an
 	// earlier entry of the file brings in, so the admin's review sheet can
 	// label it without parsing Error.
-	Duplicate bool `json:"duplicate,omitempty"`
+	Duplicate bool `json:"duplicate,omitzero"`
 }
 
 // resolveImportFeeds runs subscribe-time discovery over the import set: feeds

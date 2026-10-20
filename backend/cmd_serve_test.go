@@ -1,7 +1,6 @@
 package main
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -16,6 +15,7 @@ import (
 	"time"
 
 	"drr/engine"
+	"drr/internal/jsonx"
 )
 
 // doReq sends body as JSON, labelled the way the reader's apiRequest labels
@@ -144,7 +144,7 @@ func TestServeJSONBodyRequiresJSONContentType(t *testing.T) {
 		t.Error("a probe ran its ingest command on a non-JSON body")
 	}
 	var ov overviewView
-	if err := json.Unmarshal(doReq(t, newMux(), "GET", "/api/overview", "").Body.Bytes(), &ov); err != nil {
+	if err := jsonx.Unmarshal(doReq(t, newMux(), "GET", "/api/overview", "").Body.Bytes(), &ov); err != nil {
 		t.Fatal(err)
 	}
 	if _, ok := ov.Recipes["x"]; len(ov.Feeds) != 0 || ok || ov.DedupDays != defaultDedupDays {
@@ -284,7 +284,7 @@ func TestServeJSONBodyRejectsDuplicateNamesAndInvalidUTF8(t *testing.T) {
 		t.Error("a probe ran its ingest command on a body with a duplicate member")
 	}
 	var ov overviewView
-	if err := json.Unmarshal(doReq(t, newMux(), "GET", "/api/overview", "").Body.Bytes(), &ov); err != nil {
+	if err := jsonx.Unmarshal(doReq(t, newMux(), "GET", "/api/overview", "").Body.Bytes(), &ov); err != nil {
 		t.Fatal(err)
 	}
 	if len(ov.Feeds) != 1 || ov.Feeds[0].Title != "Keep" || ov.Feeds[0].URL != "https://keep.example/feed" {

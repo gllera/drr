@@ -4,8 +4,7 @@ import (
 	"bytes"
 	"cmp"
 	"context"
-	"encoding/json"
-	jsonv2 "encoding/json/v2"
+	"encoding/json/v2"
 	"fmt"
 	"io"
 	"maps"
@@ -19,6 +18,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"drr/ingest"
+	"drr/internal/jsonx"
 )
 
 // stdout is the destination for printFormatted. Tests substitute this to
@@ -247,7 +247,7 @@ func (o *AddCmd) Run() error {
 // feed = one URL: the URL is a flat field; the last fetch error (if any)
 // rides alongside it as a read-only `error` for visibility.
 type feedView struct {
-	ID     *int     `json:"id,omitempty" yaml:"id,omitempty"`
+	ID     *int     `json:"id,omitzero" yaml:"id,omitempty"`
 	Title  string   `json:"title"        yaml:"title"`
 	URL    string   `json:"url"          yaml:"url"`
 	Error  string   `json:"error,omitempty" yaml:"error,omitempty"`
@@ -258,18 +258,18 @@ type feedView struct {
 	// Secrets is the feed-level secret-scope grant override (drr.yaml scopes
 	// whose vars reach the feed's external commands); empty inherits the recipe's.
 	Secrets    []string `json:"secrets,omitempty" yaml:"secrets,omitempty"`
-	NoTitle    bool     `json:"no_title,omitempty" yaml:"no_title,omitempty"`
-	ExpireDays int      `json:"expire_days,omitempty" yaml:"expire_days,omitempty"`
+	NoTitle    bool     `json:"no_title,omitzero" yaml:"no_title,omitempty"`
+	ExpireDays int      `json:"expire_days,omitzero" yaml:"expire_days,omitempty"`
 	// DedupDays / DedupTitle are the per-feed seen-pool overrides (0 inherits
 	// the store default; -1 disables; DedupTitle adds the folded-title axis).
-	DedupDays  int  `json:"dedup_days,omitempty" yaml:"dedup_days,omitempty"`
-	DedupTitle bool `json:"dedup_title,omitempty" yaml:"dedup_title,omitempty"`
+	DedupDays  int  `json:"dedup_days,omitzero" yaml:"dedup_days,omitempty"`
+	DedupTitle bool `json:"dedup_title,omitzero" yaml:"dedup_title,omitempty"`
 	// ContentBytes/AssetBytes are read-only (server-owned, like Error):
 	// reported by ls/show/edit, never applied back by writeFeedView. They are
 	// the stored size of the feed's articles and of the self-hosted assets/
 	// files it owns.
-	ContentBytes int64 `json:"content_bytes,omitempty" yaml:"content_bytes,omitempty"`
-	AssetBytes   int64 `json:"asset_bytes,omitempty" yaml:"asset_bytes,omitempty"`
+	ContentBytes int64 `json:"content_bytes,omitzero" yaml:"content_bytes,omitempty"`
+	AssetBytes   int64 `json:"asset_bytes,omitzero" yaml:"asset_bytes,omitempty"`
 }
 
 // viewOf builds an output feedView for a stored Feed.
@@ -657,14 +657,14 @@ func parseApplyInput(data []byte) ([]*feedView, error) {
 	// UTF-8 are refused, and names match their fields exactly.
 	if trim[0] == '[' {
 		var views []*feedView
-		if err := jsonv2.Unmarshal(data, &views); err != nil {
+		if err := json.Unmarshal(data, &views); err != nil {
 			return nil, fmt.Errorf("decode array: %w", err)
 		}
 		return views, nil
 	}
 	if trim[0] == '{' {
 		var view feedView
-		if err := jsonv2.Unmarshal(data, &view); err != nil {
+		if err := json.Unmarshal(data, &view); err != nil {
 			return nil, fmt.Errorf("decode object: %w", err)
 		}
 		return []*feedView{&view}, nil
@@ -687,7 +687,7 @@ func (o *EditCmd) Run() error {
 	if err != nil {
 		return err
 	}
-	original, err := json.MarshalIndent(view, "", "  ")
+	original, err := jsonx.MarshalIndent(view, "", "  ")
 	if err != nil {
 		return fmt.Errorf("marshal feed: %w", err)
 	}
@@ -735,7 +735,7 @@ func (o *EditCmd) Run() error {
 
 	// 4. Parse + validate id. Strictly, as feed apply parses (D95).
 	var newView feedView
-	if err := jsonv2.Unmarshal(edited, &newView); err != nil {
+	if err := json.Unmarshal(edited, &newView); err != nil {
 		return fmt.Errorf("invalid JSON in %s: %w", tmpPath, err)
 	}
 	if newView.ID == nil || *newView.ID != o.ID {

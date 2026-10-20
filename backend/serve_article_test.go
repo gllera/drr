@@ -3,7 +3,6 @@ package main
 import (
 	"bytes"
 	"compress/gzip"
-	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -12,6 +11,7 @@ import (
 	"testing"
 
 	"drr/engine"
+	"drr/internal/jsonx"
 )
 
 // articleReq is GET /api/article/<id> with the test store's i and, when
@@ -142,7 +142,7 @@ func TestArticleGzipPassthroughAndIdentity(t *testing.T) {
 		}
 	}
 	var ad engine.ArticleData
-	if err := json.Unmarshal(plain, &ad); err != nil || ad.Title != "Apple pie" || ad.Content != "<p>news</p>" {
+	if err := jsonx.Unmarshal(plain, &ad); err != nil || ad.Title != "Apple pie" || ad.Content != "<p>news</p>" {
 		t.Errorf("article 0 decodes to %+v (%v), want the stored Apple pie", ad, err)
 	}
 }
