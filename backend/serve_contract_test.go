@@ -590,9 +590,13 @@ func TestStateCarriesNoConfig(t *testing.T) {
 	seedFeed(t, db, &Feed{
 		Title: "F", URL: "https://f.example/feed", Recipe: "zzrecipe", Ingest: "echo zzingest",
 		Pipe: []string{"#sanitize", "zzpipe-command"}, Secrets: []string{"zzscope"}, DedupDays: 7, DedupTitle: true,
-		ETag: `"zzetag"`, LastModified: "zzlastmodified", BoundaryGUIDs: []uint32{1, 2},
+		ETag: `"zzetag"`, LastModified: "zzlastmodified",
 	})
 	if err := withDB(true, func(ctx context.Context, db *DB) error {
+		// The feed's window (D92: seen rows, once feeds.bg).
+		if err := db.Tx().SetSeenWindow(ctx, 0, []uint32{1, 2}, 0); err != nil {
+			return err
+		}
 		return setWatchRule(ctx, db, "r", "title=/zzpattern/")
 	}); err != nil {
 		t.Fatal(err)
@@ -622,7 +626,7 @@ func TestStateCarriesNoConfig(t *testing.T) {
 	}
 	walk(v)
 	for _, k := range keys {
-		if slices.Contains([]string{"recipe", "recipes", "pipe", "ingest", "secrets", "dd", "dt", "etag", "last_modified", "bg", "spec", "match"}, k) {
+		if slices.Contains([]string{"recipe", "recipes", "pipe", "ingest", "secrets", "dd", "dt", "etag", "last_modified", "spec", "match"}, k) {
 			t.Errorf("state carries the config key %q", k)
 		}
 	}

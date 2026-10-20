@@ -22,19 +22,30 @@ func TestEffectiveDedupDays(t *testing.T) {
 	}
 }
 
-// seenRows returns feed → hash → day for the given feeds.
-func seenRows(t *testing.T, s *Store, feeds ...int) map[int]map[uint32]int64 {
+// seenRow is one seen row's day and window bit.
+type seenRow struct {
+	day    int64
+	window bool
+}
+
+// seenRows returns feed → hash → row for the given feeds.
+func seenRows(t *testing.T, s *Store, feeds ...int) map[int]map[uint32]seenRow {
 	t.Helper()
-	out := map[int]map[uint32]int64{}
+	out := map[int]map[uint32]seenRow{}
 	mustRead(t, s, func(tx *Tx) error {
-		return tx.LoadSeen(ctx, feeds, func(f int, h uint32, day int64) {
+		return tx.LoadSeen(ctx, feeds, func(f int, h uint32, day int64, window bool) {
 			if out[f] == nil {
-				out[f] = map[uint32]int64{}
+				out[f] = map[uint32]seenRow{}
 			}
-			out[f][h] = day
+			out[f][h] = seenRow{day, window}
 		})
 	})
 	return out
+}
+
+func setWindow(t *testing.T, s *Store, feed int, day int64, hashes ...uint32) {
+	t.Helper()
+	mustWrite(t, s, func(tx *Tx) error { return tx.SetSeenWindow(ctx, feed, hashes, day) })
 }
 
 func stamp(t *testing.T, s *Store, feed int, day int64, hashes ...uint32) {
@@ -192,7 +203,7 @@ func TestEvictSeenCapTrimsOnlyTheStampedFeed(t *testing.T) {
 			t.Errorf("the cap dropped hash %d, which it should keep", h)
 		}
 	}
-	if want := map[uint32]int64{0xa1: 1, 0xa2: 1, 0xa3: 100}; !maps.Equal(got[other], want) {
+	if want := map[uint32]seenRow{0xa1: {1, false}, 0xa2: {1, false}, 0xa3: {100, false}}; !maps.Equal(got[other], want) {
 		t.Errorf("another feed's rows = %v, want %v untouched (its age pass is the cycle end's)", got[other], want)
 	}
 	if len(got[off]) != 1 {
@@ -392,7 +403,7 @@ func TestStampSeenUpsertsTheDay(t *testing.T) {
 	feed := addFeed(t, s, "https://a.example/f")
 	stamp(t, s, feed, 10, 7)
 	stamp(t, s, feed, 12, 7)
-	if got := seenRows(t, s, feed)[feed][7]; got != 12 {
+	if got := seenRows(t, s, feed)[feed][7].day; got != 12 {
 		t.Errorf("day = %d, want 12", got)
 	}
 	mustWrite(t, s, func(tx *Tx) error {
@@ -422,7 +433,7 @@ func TestLoadSeenSelectedFeedsOnly(t *testing.T) {
 		stamp(t, s, f, 5, uint32(100+f))
 	}
 	got := seenRows(t, s, a, c)
-	if len(got) != 2 || got[a][uint32(100+a)] != 5 || got[c][uint32(100+c)] != 5 || got[b] != nil {
+	if len(got) != 2 || got[a][uint32(100+a)].day != 5 || got[c][uint32(100+c)].day != 5 || got[b] != nil {
 		t.Errorf("LoadSeen(a, c) = %v", got)
 	}
 	if got := seenRows(t, s); len(got) != 0 {
@@ -480,6 +491,17 @@ func TestSeenMutatorsOnAReadTxFail(t *testing.T) {
 	})
 }
 
+// SetSeenWindow is a write (D92).
+func TestSetSeenWindowOnAReadTxFails(t *testing.T) {
+	s := openT(t, Options{})
+	mustRead(t, s, func(tx *Tx) error {
+		if err := tx.SetSeenWindow(ctx, 0, []uint32{1}, 1); !errors.Is(err, errReadOnly) {
+			t.Errorf("SetSeenWindow on a read Tx = %v, want errReadOnly", err)
+		}
+		return nil
+	})
+}
+
 // The count guard keeps the cap exact: a feed at SeenFeedCap loses nothing,
 // one row over loses exactly the oldest by day (ties: the highest hash), for
 // both evictions.
@@ -525,5 +547,121 @@ func TestSeenCapBoundaryIsExact(t *testing.T) {
 				t.Error("hash 6 was trimmed, but 7 was the one to go")
 			}
 		})
+	}
+}
+
+// SetSeenWindow replaces the feed's window: the bit leaves rows outside the new
+// set, a new row takes the day, an existing row keeps its own (D92).
+func TestSetSeenWindowReplacesTheFeedsWindow(t *testing.T) {
+	s := openT(t, Options{})
+	f := addFeed(t, s, "https://a.example/f")
+	stamp(t, s, f, 100, 1, 2)     // pooled, day 100
+	setWindow(t, s, f, 100, 1, 3) // window {1, 3}: 1 keeps day 100, 3 is new at day 100
+	setWindow(t, s, f, 105, 3, 4) // window {3, 4}: 1 cleared, 3 keeps 100, 4 new at 105
+	got := seenRows(t, s, f)[f]
+	want := map[uint32]seenRow{1: {100, false}, 2: {100, false}, 3: {100, true}, 4: {105, true}}
+	if !maps.Equal(got, want) {
+		t.Errorf("rows = %v, want %v", got, want)
+	}
+}
+
+// SeenWindowSum counts and sums the feed's flagged rows alone: not its
+// unflagged rows, not another feed's window (D92: the stale-fetch guard's
+// fingerprint of the window), with the product sum of each hash's halves.
+func TestSeenWindowSumFingerprintsTheFeedsWindow(t *testing.T) {
+	s := openT(t, Options{})
+	f := addFeed(t, s, "https://a.example/f")
+	g := addFeed(t, s, "https://a.example/g")
+	sum := func(feed int) [3]int64 {
+		t.Helper()
+		var (
+			n          int
+			total, mix int64
+		)
+		mustRead(t, s, func(tx *Tx) error {
+			var err error
+			n, total, mix, err = tx.SeenWindowSum(ctx, feed)
+			return err
+		})
+		return [3]int64{int64(n), total, mix}
+	}
+	if got := sum(f); got != [3]int64{0, 0, 0} {
+		t.Errorf("a feed without rows: %v, want [0 0 0]", got)
+	}
+	stamp(t, s, f, 100, 1, 2)
+	setWindow(t, s, f, 100, 2, 0xffffffff)
+	setWindow(t, s, g, 100, 7)
+	if got, want := sum(f), [3]int64{2, 2 + 0xffffffff, 0xffff * 0xffff}; got != want {
+		t.Errorf("feed f: %v, want %v (its window {2, 0xffffffff}; 1 is unflagged)", got, want)
+	}
+	setWindow(t, s, f, 101, 0x0003_0004)
+	if got := sum(f); got != [3]int64{1, 0x0003_0004, 12} {
+		t.Errorf("feed f after its next window: %v, want [1 196612 12]", got)
+	}
+}
+
+// Window rows outlive the age pass and the disabled-feed purge; a dead feed
+// loses everything (D92).
+func TestEvictSeenKeepsWindowRows(t *testing.T) {
+	s := openT(t, Options{})
+	live := addFeed(t, s, "https://a.example/live")
+	off := addFeed(t, s, "https://a.example/off", func(f *NewFeed) { f.DedupDays = DedupDisabled })
+	stamp(t, s, live, 100, 0xa)
+	setWindow(t, s, live, 100, 0xb)
+	stamp(t, s, off, 100, 0xc)
+	setWindow(t, s, off, 100, 0xd)
+	stamp(t, s, 77, 100, 0xe)
+	setWindow(t, s, 77, 100, 0xf) // dead feed
+	evict(t, s, 100+DefaultDedupDays+1)
+	got := seenRows(t, s, live, off, 77)
+	// live: 0xa aged out, 0xb kept; off: 0xc purged, 0xd kept; dead: nothing.
+	if _, ok := got[live][0xa]; ok {
+		t.Error("live feed's aged pool row survived")
+	}
+	if !got[live][0xb].window {
+		t.Error("live feed's window row was aged out")
+	}
+	if len(got[off]) != 1 || !got[off][0xd].window {
+		t.Errorf("off feed rows = %v, want its window row only", got[off])
+	}
+	if len(got[77]) != 0 {
+		t.Error("a dead feed kept rows")
+	}
+}
+
+// The flood cap neither counts nor trims window rows (D92).
+func TestEvictSeenCapExemptsWindowRows(t *testing.T) {
+	s := openT(t, Options{})
+	f := addFeed(t, s, "https://a.example/f")
+	pooled := make([]uint32, SeenFeedCap+10)
+	for i := range pooled {
+		pooled[i] = uint32(i)
+	}
+	window := []uint32{1 << 31, 1<<31 + 1}
+	mustWrite(t, s, func(tx *Tx) error { // one transaction: EvictSeen caps the feeds it stamped
+		if err := tx.StampSeen(ctx, f, pooled, 100); err != nil {
+			return err
+		}
+		if err := tx.SetSeenWindow(ctx, f, window, 100); err != nil {
+			return err
+		}
+		return tx.EvictSeen(ctx, 100)
+	})
+	got := seenRows(t, s, f)[f]
+	n := 0
+	for h, r := range got {
+		if r.window {
+			if h != window[0] && h != window[1] {
+				t.Errorf("stray window row %d", h)
+			}
+		} else {
+			n++
+		}
+	}
+	if n != SeenFeedCap {
+		t.Errorf("%d pooled rows kept, want %d", n, SeenFeedCap)
+	}
+	if len(got) != SeenFeedCap+2 {
+		t.Errorf("%d rows, want %d (cap + the two window rows)", len(got), SeenFeedCap+2)
 	}
 }

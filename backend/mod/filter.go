@@ -11,8 +11,9 @@ import (
 //
 // A pipeline step that deliberately DROPs items that match (or fail to match)
 // user-configurable predicates. Dropped items are never written to the store,
-// but their GUID is retained in the feed's dedup boundary so they are not
-// re-evaluated on subsequent fetches. A dropped item is NOT a pipeline error;
+// but their GUID keeps the window bit on its seen row (D92; the row is also
+// stamped when the feed's pool is on) so they are not re-evaluated on
+// subsequent fetches. A dropped item is NOT a pipeline error;
 // processItem returns nil and sets i.Drop=true.
 //
 // Params (all optional; an item is dropped if it matches ANY active condition):

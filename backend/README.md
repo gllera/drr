@@ -94,7 +94,7 @@ drr feed add -t "Blog" -u https://example.com/rss -r readability
 drr feed upd 1 -p "#default" -p "#selfhost"
 drr feed upd 1 -i "myfetch --token=\$TOK"
 
-# Repoint a feed at a new URL (resets its fetch and dedup state)
+# Repoint a feed at a new URL (resets its fetch state, keeps its dedup memory)
 drr feed upd 1 -u https://example.com/new-feed.xml
 
 # List feeds under a tag, as JSON
@@ -401,7 +401,7 @@ On the fetch path, an external mod gets `SRR_ASSET_DIR` pointing at the run's sh
 
 **stdout** is either the same JSON object back (with `title`/`content`/`link` optionally changed) **or** empty/whitespace — an empty result is a **no-op** that leaves the item unchanged (the opposite of an external ingest command, where empty stdout is an error). `guid` and `published` must be returned unchanged, and `raw` is restored by drr regardless of what the mod emits.
 
-To **drop** an item (prevent it from being stored), emit `{"drop":true}` — or include it alongside other fields, e.g. `{"drop":true,"guid":…}`. A dropped item is silently discarded and its GUID is retained in the feed's dedup boundary so it is not re-evaluated on the next fetch. Dropping is not an error; subsequent pipeline steps are skipped for a dropped item.
+To **drop** an item (prevent it from being stored), emit `{"drop":true}` — or include it alongside other fields, e.g. `{"drop":true,"guid":…}`. A dropped item is silently discarded and its GUID is retained in the feed's seen window (D92) so it is not re-evaluated on the next fetch. Dropping is not an error; subsequent pipeline steps are skipped for a dropped item.
 
 A mod (or ingest strategy) may also override the article's language by emitting `lang` with an ISO 639-1 code, e.g. `{"lang":"es"}`. The field rides the pipeline (readable by later mods — `#filter keep_lang` decides from it) and is stored with the article (`g` in its member). drr detects it automatically **before** the pipeline runs (unless the ingest strategy declared one — a declared value is never overwritten), with one re-attempt after the pipeline for items whose content a step like `#readability` grew past the detection gate. Where detection abstains — its gate is deliberately conservative, so short microblog-style posts routinely go unstamped — the **feed's own declared language** fills in as a last resort (RSS `<language>`, Atom `xml:lang`, or `lang` from an external ingest strategy), region subtags folded and unrecognized tags ignored. Precedence, strictly: an item's declared `lang` > a confident detection > the feed's declaration; a stored article's `lang` is therefore empty only when all three stayed silent.
 
@@ -448,7 +448,7 @@ drr feed add -t "Feed" -u https://example.com/rss -r lower
 
 ### #filter
 
-`#filter` drops items that match (or fail to match) configurable predicates. A dropped item is never stored, but its GUID is retained in the feed's dedup boundary so it is not re-evaluated on subsequent fetches.
+`#filter` drops items that match (or fail to match) configurable predicates. A dropped item is never stored, but its GUID is retained in the feed's seen window (D92) so it is not re-evaluated on subsequent fetches.
 
 **Parameters** (all optional; an item is dropped if it satisfies **any** active condition):
 

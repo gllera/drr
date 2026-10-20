@@ -216,8 +216,8 @@ func TestMigrateV4CarriesEveryBody(t *testing.T) {
 					t.Errorf("the migration did not log %q:\n%s", want, logs.String())
 				}
 			}
-			if v := queryInt(t, s, `PRAGMA user_version`); v != 4 {
-				t.Errorf("user_version = %d, want 4", v)
+			if v := queryInt(t, s, `PRAGMA user_version`); v != 5 {
+				t.Errorf("user_version = %d, want 5", v)
 			}
 			if cols := queryStrings(t, s, `SELECT name FROM pragma_table_info('articles') ORDER BY cid`); !slices.Equal(cols,
 				[]string{"id", "feed_id", "fetched_at", "published", "title", "lang", "read", "saved", "isize"}) {

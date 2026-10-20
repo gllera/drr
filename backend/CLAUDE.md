@@ -7,7 +7,7 @@ article's body a gzip member in its `bodies` row, plus the `assets/` tree), the 
 embedded reader, the CLI and the MCP tools. The Go module is `drr`, rooted at `backend/`. The
 contract is the published design, [`docs/DRR-DESIGN.md`](../docs/DRR-DESIGN.md): §2 (shape,
 SQLite and writer exclusion, the security baseline), §3 (storage engine), §4 (the API), §6
-(importer), §8 (tests and gates). Implementation decisions that refine it (D1–D91 and the
+(importer), §8 (tests and gates). Implementation decisions that refine it (D1–D92 and the
 per-step ratifications) are in the local, git-ignored decision log
 `docs/superpowers/plans/00-decisions.md`; where the two disagree, the decision log is the later
 word.
@@ -43,7 +43,7 @@ untagged binary serves the stub page instead of the reader).
 | Package | What it owns |
 |---|---|
 | `.` (main) | The CLI (kong), `drr serve` and its routes, the MCP server, the fetch cycle, and the store session (`db.go`) the commands use over the engine |
-| `engine/` | The whole storage layer (D74): `drr.db` and every SQL statement, the article rows and their `bodies` rows (`member.go`: the member encoding), the write protocol, the read side (state, pages, search), read state, expiry, asset accounting, `store check`/`--repair` (SQL only, each body's gzip framing against its `isize` included, an article without a body row and a body row without an article, then a listing of `assets/` whose stranded atomic-write leftovers are warnings, D78; a repair deletes an orphan body and refuses over a failing `integrity_check`, a damaged body or a bodiless article), FTS5's merge policy (`ftsmerge.go`, D78: `ensureFTSConfig` and `MergeFTS`, one budgeted merge round per write transaction) and `drr.db`'s whole-file operations (`backup.go`, D78: `BackupTo`, `VACUUM INTO` a temporary name, fsynced, then hard-linked or renamed into place; `Vacuum`, `VACUUM` on the write connection then a `TRUNCATE` checkpoint; `ReferencedAssetKeys` over a snapshot). It also holds `drr.db`'s connection layer (`sqldb.go`, `schema.go`: the mandatory pragmas, the read pool and the one-connection write pool, the migrations — schema 3 adds the covering indexes `articles_feed_fetched` and `articles_id_feed` (D76), schema 4 moves the bodies into `bodies(id, body)` by a sliced table rebuild (D77) — and the per-write preconditions) and the `assets/` tree's five `Asset*` methods on `*Store` plus `SweepTempLeftovers`, the store-wide sweep of stale `<key>.tmp.<pid>.<n>` leftovers (`assetstore.go`) |
+| `engine/` | The whole storage layer (D74): `drr.db` and every SQL statement, the article rows and their `bodies` rows (`member.go`: the member encoding), the write protocol, the read side (state, pages, search), read state, expiry, asset accounting, `store check`/`--repair` (SQL only, each body's gzip framing against its `isize` included, an article without a body row and a body row without an article, then a listing of `assets/` whose stranded atomic-write leftovers are warnings, D78; a repair deletes an orphan body and refuses over a failing `integrity_check`, a damaged body or a bodiless article), FTS5's merge policy (`ftsmerge.go`, D78: `ensureFTSConfig` and `MergeFTS`, one budgeted merge round per write transaction) and `drr.db`'s whole-file operations (`backup.go`, D78: `BackupTo`, `VACUUM INTO` a temporary name, fsynced, then hard-linked or renamed into place; `Vacuum`, `VACUUM` on the write connection then a `TRUNCATE` checkpoint; `ReferencedAssetKeys` over a snapshot). It also holds `drr.db`'s connection layer (`sqldb.go`, `schema.go`: the mandatory pragmas, the read pool and the one-connection write pool, the migrations — schema 3 adds the covering indexes `articles_feed_fetched` and `articles_id_feed` (D76), schema 4 moves the bodies into `bodies(id, body)` by a sliced table rebuild (D77), schema 5 adds `seen.window` and moves each feed's `bg` into window rows (a malformed `bg` is a warning, its feed skipped), then drops `feeds.bg` (D92) — and the per-write preconditions) and the `assets/` tree's five `Asset*` methods on `*Store` plus `SweepTempLeftovers`, the store-wide sweep of stale `<key>.tmp.<pid>.<n>` leftovers (`assetstore.go`) |
 | `mod/` | The content pipeline's modules (`#sanitize`, `#minify`, `#readability`, `#filter`, `#dedupmedia`, `#unlazy`, `#embed`, `#enclosure`, `#untrack`, `#selfhost`), external mods, the subprocess environment and secret scopes |
 | `ingest/` | Ingest strategies: the built-in `#feed` parser and discovery, and the external-command protocol |
 | `importer/`, `internal/srrimport/` | `drr import srr` (spec §6), over srr's v3 decoders frozen at `drr-fork-point` (no coverage floor; never edited except to follow a decoder bug) |
@@ -67,7 +67,7 @@ are in [`backend/docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md). Read the section 
   many feeds did (`committed=`, `errored=`).
 - **Store sessions** — `db.go`: a `DB` is the process store plus one SQLite transaction, and each
   write names what it writes (D74): `SaveFeed` diffs a feed against the `clone` taken before the
-  edit and writes exactly the changed columns (spec §3.4 rule (c)), beside `AddFeed`,
+  edit and writes exactly the changed columns (spec §3.4 rule (c)), for an operator's edit and a fetch session alike; a URL change keeps the feed's seen rows, window and pool, and `setFeedURL` resets only the fetch state (D92, decision C: a same-source repoint re-ingests nothing; a new source whose GUIDs collide with the old one's skips those items); beside `AddFeed`,
   `PutRecipe`, `SetDedupDays`; reads query the transaction on every call (the write path's feed read, `feedForWrite` over `engine.Tx.FeedRow`, skips the saved-count join the display reads `Feed`/`FeedByID` make, D76), except
   `Recipes`, read once per session and re-read after the session's own `PutRecipe` or
   `DeleteRecipe`. `requireExistingStore` is the guard of the commands that never create a store
@@ -82,7 +82,7 @@ are in [`backend/docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md). Read the section 
   checked before each, and a failed round is a warning the next call retries.
   `sweepStoreLeftovers` runs the store-wide leftover sweep at `drr serve` start and at each cycle
   end (D78). `art.go`, `watch.go`, `seen.go` and `recipes.go` are the listing, the watch rules, the
-  dedup pool and the recipe resolution over it.
+  dedup pool (its `window` bit is the per-feed boundary snapshot, D92) and the recipe resolution over it.
 - **The fetch cycle** — `cmd_fetch.go` (`runFetch`, D75): a snapshot read, whose `fetched_at`
   seeds the cycle's stamp floor; then the fan-out, one worker per feed behind the host gate, which
   fetches its feed with **no transaction open** (`feed.go`: ingest, `processing.go`'s pipeline,
@@ -90,9 +90,10 @@ are in [`backend/docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md). Read the section 
   (`fetch_commit.go`'s `commitFeed`): the feed's items sorted by published, their members
   prepared at `max(now, floor)` and the watch rules pre-matched (verdicts on `engine.Prepared.Watch`, carrying the rule's name and spec; the insert reuses one only when the live rule matches both, else matches live, D77) before `BEGIN`; inside it, `applyFetched` re-reads the feed's row
   and discards the record when the feed was deleted, its URL changed, another fetch advanced its
-  fetch state, or an own asset file is missing; a surviving record saves its fetch state, `Append`s
-  its articles only when it has any, and runs `StampSeen` plus `EvictSeenCap` (that feed's own
-  flood cap, nothing else) when it stamped hashes; a kept record owing an alert takes its notify
+  fetch state or moved its window (D92: by the window's fingerprint, the count, the sum and the sum of
+  hi16·lo16 products of its `window = 1` hashes, `SeenWindowSum` against the snapshot pool's), or an own asset file is missing; a surviving record saves its fetch state, `Append`s
+  its articles only when it has any, and runs `StampSeen`, `SetSeenWindow` (the response's GUID hashes become the feed's `window = 1` rows, D92; skipped when they are exactly the snapshot's window, `Feed.seenWindowSame`) and
+  `EvictSeenCap` (that feed's own flood cap over its `window = 0` rows, nothing else) when it stamped or set a window; a kept record owing an alert takes its notify
   turn before COMMIT (a discarded one owes none). A fetch the cycle's cancellation cut before it
   recorded anything runs no session and is counted `cancelled=` (`fetchedFeed.untouched`). The
   worker reports the feed (progress line, `onFeed`) with what its session left, both errors when
@@ -100,8 +101,8 @@ are in [`backend/docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md). Read the section 
   `runFetch` waits for
   (`fetchResults.handOff`); `runCycleSafe` recovers a panic in the cycle, in a feed's session and
   in an alert's delivery, naming which. After the last worker, `closeCycle` runs the cycle-end
-  session (an empty `Append` that stamps `fetched_at`, `EvictSeen` — age, dead and disabled feeds —
-  once per UTC day, the cap every session, D77 — and one budgeted `Expire`), then the one asset
+  session (an empty `Append` that stamps `fetched_at`, `EvictSeen` — age, dead and disabled feeds; the age and disabled-feed passes leave
+  `window = 1` rows alone, only a dead feed loses every row (D92) — once per UTC day, the cap every session, D77 — and one budgeted `Expire`), then the one asset
   sweep, the FTS5 merge rounds (after a committed session only, D78), the ingest-cache sweep, the
   store-wide leftover sweep (D78) and the "fetch complete" line.
   `runFetch` returns once the alerts are out, with the first feed error joined with the cycle
@@ -215,7 +216,7 @@ masked.
   `TestListArticlesExactUnderAFetchedAtDip`, `TestScopedSearchMatchesTheOldShape` (the scoped
   search pages against the pre-D76 statement's shape, under D88's keyset order),
   `TestDropArticlesReleasesSharedKeysOnce`,
-  `TestSeenCapBoundaryIsExact`. D77's pins: `TestMigrateV4CarriesEveryBody` and
+  `TestSeenCapBoundaryIsExact`. D92's pins: `TestEvictSeenCapExemptsWindowRows`, `TestEvictSeenKeepsWindowRows`, `TestSetSeenWindowReplacesTheFeedsWindow`, `TestPlanSeenWindow`, `TestSeenWindowSumFingerprintsTheFeedsWindow`, `TestMigrateV5MovesBgIntoWindowRows`, `TestMigrateV5SkipsAMalformedBg`, and in the main package `TestFetchWindowHoldsGUIDsOnly`, `TestFetchDisabledPoolKeepsItsWindow`, `TestFetchLargeWindowDedupesWholly`, `TestFetchWindowFollowsTheResponse`, `TestSaveFeedURLChangeKeepsSeen`, `TestFeedUpdURLChangeKeepsSeen`, `TestFetchOperatorRepointToTheSameSourceIngestsNothing`, `TestFetchFeedApplyRevertOfADiscoveredURLIngestsNothing`, `TestFetchDiscoveryRepointKeepsTheSeenRows`, `TestCommitFeedSetsTheWindow`, `TestCommitFeedDiscardsARecordWhoseWindowAPeerMoved`, `TestFetchWritesTheWindowOnlyWhenItChanged`, `TestFetchUnchangedWindowIsNotUntouched`, `TestSeenPoolWindow`. D77's pins: `TestMigrateV4CarriesEveryBody` and
   `TestMigrateV4KeepsTheArticlesSequence` (the rebuild), `TestBodyRowIsDeletedWithItsArticle`,
   `TestRepairRefusesOverABodilessArticle`, `TestDeleteFeedBatchInterruptedThenFinished` and
   `TestRemoveFeedRunsBudgetedSessions` (budgeted deletion), `TestInsertRematchesARuleChangedSinceThePreMatch`

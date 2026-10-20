@@ -33,7 +33,8 @@ type feedCommit struct {
 // onto the live row (applyFetched's guards, the D3 own-key stat included, so no
 // sweep can unlink a key between its stat and the COMMIT that references it),
 // appends the articles when there are any (D1 re-checks the stamp), stamps
-// the feed's seen hashes and applies the feed's own flood cap (EvictSeenCap).
+// the feed's seen hashes, sets its window when it changed (D92) and applies
+// the feed's own flood cap (EvictSeenCap) when either wrote.
 // A guard discard is not an error: the session commits having written
 // nothing. Any error rolls the whole session back (D11), so nothing of the
 // feed is written and the next cycle retries it.
@@ -114,16 +115,29 @@ func (o *FetchCmd) commitFeed(ctx context.Context, res *fetchResults, pools *fet
 				}
 				effective, out.appended = r.Stamp, len(r.IDs)
 			}
+			day := effective / 86400
 			if len(a.stamps) > 0 {
-				day := effective / 86400
 				if err := tx.StampSeen(ctx, a.feed.id, a.stamps, day); err != nil {
 					return err
 				}
-				// The flood cap (engine.SeenFeedCap) applies only to the feeds
-				// stamped in the evicting transaction, so it runs here, in the
-				// session that stamped, for this feed alone (D75): the age,
-				// dead- and disabled-feed passes walk the whole pool, and
-				// closeCycle runs them, once per UTC day (D77).
+			}
+			// The window after the stamps (D92): it flags this response's GUID
+			// hashes, a row the stamps just wrote keeping their day, and clears
+			// the bit on the feed's last window's other rows. Pool on or off;
+			// an empty window (304, empty, stale, or the snapshot's own window,
+			// which needs no write) keeps the last one.
+			if len(a.window) > 0 {
+				if err := tx.SetSeenWindow(ctx, a.feed.id, a.window, day); err != nil {
+					return err
+				}
+			}
+			if len(a.stamps) > 0 || len(a.window) > 0 {
+				// The flood cap (engine.SeenFeedCap, which counts and trims
+				// unflagged rows only, D92) applies only to the feeds stamped in
+				// the evicting transaction, so it runs here, in the session that
+				// stamped, for this feed alone (D75): the age, dead- and
+				// disabled-feed passes walk the whole pool, and closeCycle runs
+				// them, once per UTC day (D77).
 				if err := tx.EvictSeenCap(ctx, a.feed.id); err != nil {
 					return err
 				}

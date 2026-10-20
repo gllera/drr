@@ -311,7 +311,7 @@ type updateFeedIn struct {
 	// MERGE-ON-ABSENT: every other field is a pointer, and only the ones
 	// actually present in the call are applied — see overlayUpdateFeed.
 	Title      *string   `json:"title,omitempty" jsonschema:"New title. Omit to keep the current one; it cannot be set to empty."`
-	URL        *string   `json:"url,omitempty" jsonschema:"New feed URL. Omit to keep the current one. CHANGING IT PERFORMS AN OUTBOUND REQUEST (subscribe-time discovery) and RESETS the feed's fetch state — etag, watermark and dedup memory — because a new source shares no history."`
+	URL        *string   `json:"url,omitempty" jsonschema:"New feed URL. Omit to keep the current one. CHANGING IT PERFORMS AN OUTBOUND REQUEST (subscribe-time discovery) and RESETS the feed's fetch state (etag, watermark), which belongs to the URL. The dedup memory is kept, so a repoint to the same source re-ingests nothing."`
 	Tag        *string   `json:"tag,omitempty" jsonschema:"New tag; pass \"\" to clear it. Omit to keep the current one."`
 	Recipe     *string   `json:"recipe,omitempty" jsonschema:"Name of an existing recipe; pass \"\" to fall back to the reserved default. Omit to keep the current one."`
 	Ingest     *string   `json:"ingest,omitempty" jsonschema:"Feed-level ingest override; pass \"\" to clear it (inheriting the recipe's). Omit to keep the current one."`
@@ -580,7 +580,7 @@ func addMCPTools(s *mcp.Server) {
 	mcp.AddTool(s, &mcp.Tool{
 		Name:        "drr_update_feed",
 		Title:       "Update a feed",
-		Description: "Change an existing feed's settings. MERGE SEMANTICS: only the fields you supply are changed, everything omitted is kept as-is. Destructive in that supplied fields overwrite stored values — and changing `url` additionally resets the feed's etag/watermark/dedup state. Changing `url` PERFORMS AN OUTBOUND REQUEST (subscribe-time discovery). Briefly takes the store lock, so it can report that the store is busy mid-fetch-cycle; retry then.",
+		Description: "Change an existing feed's settings. MERGE SEMANTICS: only the fields you supply are changed, everything omitted is kept as-is. Destructive in that supplied fields overwrite stored values — and changing `url` additionally resets the feed's etag/watermark state (its dedup memory is kept). Changing `url` PERFORMS AN OUTBOUND REQUEST (subscribe-time discovery). Briefly takes the store lock, so it can report that the store is busy mid-fetch-cycle; retry then.",
 		Annotations: &mcp.ToolAnnotations{
 			// Overwrites stored settings, so destructive; but re-applying the
 			// same arguments lands on the same state, so idempotent. Open-world

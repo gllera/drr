@@ -55,7 +55,7 @@ func TestRunImportsTheBasicStore(t *testing.T) {
 		"  sequences  articles 4, feeds 2; fetched_at 1000000",
 		"  recipes    2; store dedup default 45 days",
 		"  watch      2 rules (3 hits); dropped: none",
-		"  seen       3 rows (1 of absent feeds dropped); 1 feeds with etag/last_modified/bg",
+		"  seen       5 rows (1 of absent feeds dropped); 1 feeds with etag/last_modified/bg",
 		"  assets     1 keys copied (9 bytes); 1 missing",
 		"             missing: article 2 (feed 0) references " + basicKeyGone,
 		"  verify     counts OK; 3 of 3 members equal their srr lines (seed 0x7); store check OK (0 warnings)",

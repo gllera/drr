@@ -54,14 +54,26 @@ func TestFetchFanOutHoldsNoStoreLock(t *testing.T) {
 }
 
 // snapFeed builds the detached snapshot double of live that the fan-out would
-// have mutated, plus the fetchedFeed guard record captured before the fan-out.
-func snapFeed(live *Feed) (*Feed, fetchedFeed) {
+// have mutated, plus the fetchedFeed guard record captured before the fan-out:
+// its window fingerprint is the store's now, read through the snapshot's own
+// pool (DB.seenSnapshot, D92).
+func snapFeed(t *testing.T, live *Feed) (*Feed, fetchedFeed) {
+	t.Helper()
 	snap := &Feed{Title: live.Title, URL: live.URL}
 	snap.id = live.id
+	var pool *seenPool
+	if err := withDB(false, func(ctx context.Context, db *DB) error {
+		var err error
+		pool, err = db.seenSnapshot(ctx, []int{live.id})
+		return err
+	}); err != nil {
+		t.Fatalf("snapshot of feed %d's seen rows: %v", live.id, err)
+	}
 	return snap, fetchedFeed{
-		feed:       snap,
-		priorURL:   live.URL,
-		priorState: fetchState(live),
+		feed:        snap,
+		priorURL:    live.URL,
+		priorState:  fetchState(live),
+		priorWindow: pool.window(live.id),
 	}
 }
 
@@ -95,7 +107,7 @@ func TestApplyFetchedFoldsResultsOntoFreshFeeds(t *testing.T) {
 	live := &Feed{Title: "A", URL: "http://x/feed"}
 	seedFeed(t, db, live)
 
-	snap, rec := snapFeed(live)
+	snap, rec := snapFeed(t, live)
 	snap.Watermark = 99
 	snap.ETag = "e2"
 	snap.LastOK = 111
@@ -130,7 +142,7 @@ func TestApplyFetchedPersistsDiscoveryRepoint(t *testing.T) {
 	live := &Feed{Title: "A", URL: "http://x/page"}
 	seedFeed(t, db, live)
 
-	snap, rec := snapFeed(live)
+	snap, rec := snapFeed(t, live)
 	snap.URL = "http://x/feed" // discovery repoint during the fan-out
 	snap.newItems = []*Item{{Feed: snap, Title: "n1"}}
 
@@ -150,7 +162,7 @@ func TestApplyFetchedDiscardsURLRepoint(t *testing.T) {
 	live := &Feed{Title: "A", URL: "http://x/feed"}
 	seedFeed(t, db, live)
 
-	snap, rec := snapFeed(live)
+	snap, rec := snapFeed(t, live)
 	snap.LastOK = 111
 	snap.newItems = []*Item{{Feed: snap, Title: "n1"}}
 	snap.seenStamps = []uint32{7}
@@ -174,7 +186,7 @@ func TestApplyFetchedDiscardsUnknownFeed(t *testing.T) {
 	live := &Feed{Title: "A", URL: "http://x/feed"}
 	seedFeed(t, db, live)
 
-	snap, rec := snapFeed(live)
+	snap, rec := snapFeed(t, live)
 	snap.id = 99
 	snap.newItems = []*Item{{Feed: snap, Title: "n1"}}
 
@@ -193,7 +205,7 @@ func TestApplyFetchedDiscardsConcurrentAdvance(t *testing.T) {
 	live := &Feed{Title: "A", URL: "http://x/feed"}
 	seedFeed(t, db, live)
 
-	snap, rec := snapFeed(live)
+	snap, rec := snapFeed(t, live)
 	snap.LastOK = 111
 	snap.newItems = []*Item{{Feed: snap, Title: "n1"}}
 
@@ -219,7 +231,7 @@ func TestApplyFetchedSkipsRepointOntoTakenURL(t *testing.T) {
 	seedFeed(t, db, b)
 	logs := captureLogs(t)
 
-	snap, rec := snapFeed(a)
+	snap, rec := snapFeed(t, a)
 	snap.URL = b.URL // discovery found the feed B already subscribes to
 	snap.LastOK = 111
 	snap.newItems = []*Item{{Feed: snap, Title: "n1"}}
@@ -259,9 +271,9 @@ func TestApplyFetchedRepointBatchNeverCollides(t *testing.T) {
 			seedFeed(t, db, a)
 			seedFeed(t, db, b)
 
-			snapA, recA := snapFeed(a)
+			snapA, recA := snapFeed(t, a)
 			snapA.URL = "http://x/u2"
-			snapB, recB := snapFeed(b)
+			snapB, recB := snapFeed(t, b)
 			snapB.URL = "http://x/u3"
 			recs := []fetchedFeed{recB, recA}
 			if order == "A then B" {
@@ -393,10 +405,10 @@ func TestApplyFetchedGatesOnOwnKeys(t *testing.T) {
 	seedFeed(t, db, a)
 	seedFeed(t, db, b)
 	const gone, kept = "assets/aa/0000000000000001.jpg", "assets/bb/0000000000000002.jpg"
-	snapA, recA := snapFeed(a)
+	snapA, recA := snapFeed(t, a)
 	snapA.ownKeys, snapA.LastOK = []string{gone}, 9
 	snapA.newItems = []*Item{{Feed: snapA, Title: "a1"}}
-	snapB, recB := snapFeed(b)
+	snapB, recB := snapFeed(t, b)
 	snapB.ownKeys, snapB.LastOK = []string{kept}, 9
 	snapB.newItems = []*Item{{Feed: snapB, Title: "b1"}}
 	stat := func(keys []string) (map[string]int64, []string, error) {

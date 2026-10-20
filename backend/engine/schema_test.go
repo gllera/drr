@@ -17,9 +17,9 @@ func TestSchemaVersionIsLatestMigration(t *testing.T) {
 	}
 }
 
-// Spec §3.4, D74 and D77: a fresh database runs migrations 1 to 4 and is
-// schema version 4, with exactly these objects.
-func TestFreshDatabaseIsSchemaV4(t *testing.T) {
+// Spec §3.4, D74, D77 and D92: a fresh database runs migrations 1 to 5 and is
+// schema version 5, with exactly these objects.
+func TestFreshDatabaseIsSchemaV5(t *testing.T) {
 	d := openDBT(t, t.TempDir(), Existing)
 	ctx := context.Background()
 	var names []string
@@ -47,8 +47,8 @@ func TestFreshDatabaseIsSchemaV4(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if uv != 4 {
-		t.Errorf("user_version = %d, want 4", uv)
+	if uv != 5 {
+		t.Errorf("user_version = %d, want 5", uv)
 	}
 	want := []string{
 		"index articles_feed", "index articles_feed_fetched", "index articles_id_feed", "index articles_saved", "index articles_unread", "index articles_unread_id",

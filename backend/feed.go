@@ -1,7 +1,6 @@
 package main
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -16,13 +15,6 @@ import (
 
 	"golang.org/x/sync/errgroup"
 )
-
-// maxBoundaryGUIDs caps the persisted per-feed BoundaryGUIDs array. Real
-// publishers expose at most a few hundred items per response; without a cap,
-// one misbehaving feed (thousands of dateless or same-second items) bloats its
-// feeds row (the bg column) permanently. See the cap logic in fetchURL for the
-// over-cap semantics.
-const maxBoundaryGUIDs = 1024
 
 // pipeDefault is the token expanded inline to the next pipe down the fallback
 // chain at the position where it appears in a Pipe slice: in a recipe's pipe
@@ -106,30 +98,12 @@ type Feed struct {
 	ETag         string
 	LastModified string
 	// Watermark is the max published unix-second ever seen across fetches.
-	Watermark int64
-	// BoundaryGUIDs is the dedup window: the GUIDs from the most recent
-	// non-empty fetch whose pub >= Watermark or == 0 (dateless). Backend-only,
-	// like ETag/LastModified: the engine keeps it in the feeds row's bg column
-	// with the feed's other fetch state.
-	//
-	// NOT subsumed by the seen pool (FMT3, verified
-	// 2026-07-26 — do not delete it as "redundant"). The two have different
-	// shapes and cover different failures:
-	//   - bg is a SNAPSHOT, persisted verbatim and NEVER aged. A 304 or a
-	//     backoff-thinned cycle collects no pool stamp but re-persists bg
-	//     unchanged, so bg survives arbitrarily long dormancy.
-	//   - the pool is AGE-BOUNDED: the cycle end's eviction sweeps the whole
-	//     pool every cycle (D75), so a feed that 304s longer than its horizon
-	//     has no pool entries left. That is deliberate, and it is exactly the
-	//     window bg covers.
-	//   - the pool is also GATED PER FEED: DedupDays == -1 turns it off entirely
-	//     (poolOn below), leaving bg as the only GUID memory that feed has.
-	// On a dateless feed (no pubDate ⇒ Watermark stays 0 ⇒ no watermark floor)
-	// either gap means re-ingesting the whole window. Pinned by
-	// TestFetchDatelessWindowDedupedByBgAfterPoolHorizon and
-	// TestFetchDisabledPoolDedupsDatelessWindowViaBgOnly.
-	BoundaryGUIDs []uint32
-	FetchError    string
+	// The feed's window, the GUID hashes of its most recent non-empty
+	// response, is not here: it is the window bit of its seen rows (D92, the
+	// seen.go header), which a fetch reads from the cycle's pool and its
+	// write session sets from seenWindow.
+	Watermark  int64
+	FetchError string
 	// LastOK is the unix-second of the last successful fetch (including 304
 	// Not-Modified). Zero when the feed has never been fetched successfully.
 	LastOK int64
@@ -172,8 +146,8 @@ type Feed struct {
 	// remembers this feed's item GUIDs (and folded titles, when DedupTitle) after
 	// they leave the feed window, suppressing re-promotion duplicates. 0 inherits
 	// the store default (settings dd, else defaultDedupDays); >0 overrides
-	// it; -1 disables the pool for this feed (exact bg-only dedup). Resolved by
-	// (*Feed).dedupDays. Backend-only, like recipe/ingest/pipe.
+	// it; -1 disables the pool for this feed (window-only dedup, D92). Resolved
+	// by (*Feed).dedupDays. Backend-only, like recipe/ingest/pipe.
 	DedupDays int
 	// DedupTitle opts this feed into the title dedup axis: the pool also
 	// remembers each item's folded-title hash, catching a re-promotion that mints
@@ -201,11 +175,23 @@ type Feed struct {
 	newItems     []*Item
 	// seenStamps is the per-run scratch of pool stamps this feed collected in its
 	// first pass — the GUID hash of every current-window item, plus each item's
-	// folded-title hash when the title axis is on. Assigned only at fetchURL's
-	// successful tail (past the stale/empty guards) and stamped into the pool
-	// by the feed's write session (StampSeen). Lowercase, like newItems:
-	// per-run scratch.
+	// folded-title hash when the title axis is on; empty when the pool is off.
+	// Assigned only at fetchURL's successful tail (past the stale/empty guards)
+	// and stamped into the pool by the feed's write session (StampSeen).
+	// Lowercase, like newItems: per-run scratch.
 	seenStamps []uint32
+	// seenWindow is the per-run scratch of the feed's next window (D92): the
+	// GUID hash of every first occurrence in the response, in response order,
+	// pool on or off, never a title hash. Assigned only at fetchURL's
+	// successful tail, like seenStamps, so a 304, empty, stale or failed fetch
+	// leaves it empty and the feed keeps its last window; the feed's write
+	// session flags it (SetSeenWindow).
+	seenWindow []uint32
+	// seenWindowSame reports that seenWindow is exactly the window the
+	// cycle's snapshot held for the feed (D92), so its session skips
+	// SetSeenWindow. seenWindow stays set: the fetch completed and recorded
+	// its window, which is not fetchedFeed.untouched.
+	seenWindowSame bool
 	// ownKeys is the per-run scratch of the assets/ keys this feed's own upload
 	// step produced (uploaded, or claimed through the run memo or an existing
 	// object): sorted and unique, set only when every upload succeeded. The
@@ -216,15 +202,13 @@ type Feed struct {
 	ownKeys []string
 }
 
-// clone copies f with its writable slices (Pipe, Secrets, BoundaryGUIDs)
-// deep-copied and its id kept: the base a caller reads before an edit and
-// hands to DB.SaveFeed with the edited feed. The per-run scratch is shared,
-// which no base reads.
+// clone copies f with its writable slices (Pipe, Secrets) deep-copied and its
+// id kept: the base a caller reads before an edit and hands to DB.SaveFeed
+// with the edited feed. The per-run scratch is shared, which no base reads.
 func (f *Feed) clone() *Feed {
 	c := *f
 	c.Pipe = slices.Clone(f.Pipe)
 	c.Secrets = slices.Clone(f.Secrets)
-	c.BoundaryGUIDs = slices.Clone(f.BoundaryGUIDs)
 	return &c
 }
 
@@ -301,11 +285,12 @@ type fetchRun struct {
 	// recipes is the store's recipes map, read-only during a fetch run;
 	// each feed resolves its recipe (and the default) from it.
 	recipes map[string]Recipe
-	// seen is the persistent dedup pool, read-only during the concurrent
-	// fan-out (the cycle-start snapshot, like each feed's priorBoundary). May be
-	// nil (pool never loaded / disabled) — seenPool's methods are nil-safe.
-	// Each feed's stamps ride its record (Feed.seenStamps) to its write
-	// session, which writes them (StampSeen); the pool itself is never written.
+	// seen is the persistent dedup pool, window bits included (D92), read-only
+	// during the concurrent fan-out (the cycle-start snapshot). May be nil
+	// (pool never loaded) — seenPool's methods are nil-safe. Each feed's
+	// stamps and window ride its record (Feed.seenStamps, Feed.seenWindow) to
+	// its write session, which writes them (StampSeen, SetSeenWindow); the pool
+	// itself is never written.
 	seen *seenPool
 	// dedupDays is the store-default horizon (settings dd), threaded onto
 	// the run so each feed's fetchURL can resolve its effective horizon (and the
@@ -377,11 +362,13 @@ func (c *Feed) fail(msg string) {
 func (c *Feed) fetchURL(ctx context.Context, run *fetchRun, buf []byte, processor *mod.Module, pipeline []string, ingestName string) ([]*Item, error) {
 	slog.Debug("downloading feed", "url", c.URL, "feed", c)
 
-	// Reset the per-fetch stamp scratch up front, so every early return below
-	// (ingest error, 304, empty/all-nil, stale) leaves it empty and stamps
-	// nothing into the pool. It is populated only at the successful tail, past
-	// the stale/empty guards.
+	// Reset the per-fetch stamp and window scratch up front, so every early
+	// return below (ingest error, 304, empty/all-nil, stale) leaves them empty:
+	// the session stamps nothing and the feed keeps its last window. They are
+	// populated only at the successful tail, past the stale/empty guards.
 	c.seenStamps = nil
+	c.seenWindow = nil
+	c.seenWindowSame = false
 	c.ownKeys = nil
 
 	// Every fetcher gets the run's shared cache dir as its working directory
@@ -409,8 +396,11 @@ func (c *Feed) fetchURL(ctx context.Context, run *fetchRun, buf []byte, processo
 	// Auto-discovery repoint: the #feed fetcher found a feed URL embedded in an
 	// HTML page and fetched from that URL instead. Persist the repoint so the
 	// next fetch goes directly to the feed without rediscovering. We do NOT call
-	// setFeedURL here — that would reset dedup/etag/vitals. This is the same
-	// logical feed, just with the canonical URL now known.
+	// setFeedURL here — that would reset etag/watermark/vitals. This is the same
+	// logical feed, just with the canonical URL now known, so its session keeps
+	// every seen row too, the window included, as any URL change does (D92,
+	// DB.SaveFeed). The URL is taken before the 304, empty and stale returns
+	// below, which leave the window as it is.
 	if result.ResolvedURL != "" && result.ResolvedURL != c.URL {
 		slog.Info("feed URL repointed via auto-discovery", "feed", c, "old_url", c.URL, "new_url", result.ResolvedURL)
 		c.URL = result.ResolvedURL
@@ -421,8 +411,9 @@ func (c *Feed) fetchURL(ctx context.Context, run *fetchRun, buf []byte, processo
 	}
 
 	// A 200 OK with zero items (e.g. transient empty feed) advances
-	// the HTTP cache headers but leaves Watermark/BoundaryGUIDs untouched,
-	// so prior items still dedup when the feed recovers.
+	// the HTTP cache headers but leaves Watermark and the window untouched
+	// (no seenWindow: the session keeps the last one, D92), so prior items
+	// still dedup when the feed recovers.
 	if len(result.Items) == 0 {
 		c.ETag = result.ETag
 		c.LastModified = result.LastModified
@@ -437,13 +428,12 @@ func (c *Feed) fetchURL(ctx context.Context, run *fetchRun, buf []byte, processo
 	// response that keeps one watermark sibling while dropping another still
 	// re-ingests the dropped one.
 	priorWatermark := c.Watermark
-	priorBoundary := uint32Set(c.BoundaryGUIDs)
 
 	maxPub := priorWatermark
-	// Sized to the response: every one of these ends up with at most one entry
-	// per item, and the count is known before the pass. A 300-item feed rehashed
-	// the boundary map ~8 times per feed per cycle for nothing.
-	boundary := make(map[uint32]int64, len(result.Items))
+	// boundary holds the response's first occurrences, for the within-response
+	// duplicate skip alone. Sized to the response: it ends up with at most one
+	// entry per item, and the count is known before the pass.
+	boundary := make(map[uint32]struct{}, len(result.Items))
 
 	// Stale-response detection inputs, gathered over first occurrences of
 	// every GUID (seen or not — a response containing the watermark item at
@@ -454,36 +444,27 @@ func (c *Feed) fetchURL(ctx context.Context, run *fetchRun, buf []byte, processo
 	// Persistent-dedup gate for this feed: a positive effective horizon means
 	// the seen pool is active (the store default rides run.dedupDays so this
 	// resolves during the lock-free fan-out); the title axis additionally needs
-	// DedupTitle and a titled feed. seenBefore is the pool half of the
-	// already-seen test — the other half is priorBoundary (bg) below — and, like
-	// it, it never raises the watermark. window buffers this feed's pool updates.
+	// DedupTitle and a titled feed.
 	poolOn := c.dedupDays(run.dedupDays) > 0
 	dtOn := poolOn && c.DedupTitle && !c.NoTitle
-	seenBefore := func(i *mod.RawItem) bool {
-		if !poolOn {
-			return false // disabled feed: exact bg-only behavior
-		}
-		if run.seen.has(c.id, i.GUID) {
-			return true
-		}
-		// Empty titles are excluded from the title axis: engine.Fold("") is ""
-		// and titleHash("") is one fixed value, so every titleless item would
-		// collide on it and all but one would be silently dropped forever. A
-		// titled feed (not NoTitle) can still carry occasional titleless posts.
-		return dtOn && i.Title != "" && run.seen.has(c.id, titleHash(i.Title))
+	// The record's window and stamps, built as the pass meets each first
+	// occurrence and handed to the feed only at the successful tail: guids is
+	// every first-occurrence GUID (the next window, seenWindow, for every
+	// feed), stamps the same GUIDs and, title axis on, their folded titles'
+	// hashes (seenStamps, pool on only).
+	guids := make([]uint32, 0, len(result.Items))
+	var stamps []uint32
+	if poolOn {
+		stamps = make([]uint32, 0, len(result.Items))
 	}
-	// stampSrc buffers the (guid, title) of every current-window item; the flat
-	// stamps are built at the successful tail, AFTER the over-cap `dropped` set is
-	// known, so a dropped item is never remembered (see the tail).
-	type stampSrc struct {
-		guid  uint32
-		title string
-	}
-	window := make([]stampSrc, 0, len(result.Items))
+	// sameWindow stays true while every first occurrence is in the
+	// snapshot's window (D92); with the count equal at the tail, the response
+	// is that window exactly and its session skips the write.
+	sameWindow := true
 
 	// First pass: cheap dedup/watermark classification over the whole
-	// response, no pipeline work yet. The boundary cap below must see the
-	// complete fetch before any item is committed to ingestion.
+	// response, no pipeline work yet; the stale-response guard below must see
+	// the complete fetch before any item is committed to ingestion.
 	type candidate struct {
 		item *mod.RawItem
 		pub  int64
@@ -491,9 +472,34 @@ func (c *Feed) fetchURL(ctx context.Context, run *fetchRun, buf []byte, processo
 	candidates := make([]candidate, 0, len(result.Items))
 	for _, i := range result.Items {
 		// Skip subsequent occurrences of the same GUID first so a within-fetch
-		// duplicate cannot pollute boundary or maxPub with a stale pub.
+		// duplicate cannot pollute the window or maxPub with a stale pub.
 		if _, dup := boundary[i.GUID]; dup {
 			continue
+		}
+		boundary[i.GUID] = struct{}{}
+		// Every current-window item (ingested or already-seen), not only new
+		// ones: the whole response is the next window (D92: no cap), and a
+		// long-lived window item's clock stays fresh in the pool until it
+		// disappears.
+		guids = append(guids, i.GUID)
+		// One pool read answers both questions about the GUID: is it pooled,
+		// and is it in the feed's window (D92).
+		pooled, flagged := run.seen.lookup(c.id, i.GUID)
+		sameWindow = sameWindow && flagged
+		// Empty titles are excluded from the title axis: engine.Fold("") is ""
+		// and titleHash("") is one fixed value, so every titleless item would
+		// collide on it and all but one would be silently dropped forever. A
+		// titled feed (not NoTitle) can still carry occasional titleless posts.
+		titled := dtOn && i.Title != ""
+		var th uint32
+		if titled {
+			th = titleHash(i.Title)
+		}
+		if poolOn {
+			stamps = append(stamps, i.GUID)
+			if titled {
+				stamps = append(stamps, th) // a pool stamp, never a window hash
+			}
 		}
 
 		var pubUnix int64
@@ -506,31 +512,28 @@ func (c *Feed) fetchURL(ctx context.Context, run *fetchRun, buf []byte, processo
 			}
 		}
 
-		boundary[i.GUID] = pubUnix
-
-		// Buffer every current-window item (ingested or already-seen), not only
-		// new ones, so a long-lived window item's clock stays fresh in the pool
-		// until it disappears. Which of these are actually stamped is decided at
-		// the successful tail, once the over-cap `dropped` set is known. A
-		// disabled feed (poolOn == false) buffers nothing.
-		if poolOn {
-			window = append(window, stampSrc{i.GUID, i.Title})
-		}
-
 		if pubUnix == 0 {
 			hasDateless = true
 		} else if pubUnix > maxSeen {
 			maxSeen = pubUnix
 		}
 
-		if _, prev := priorBoundary[i.GUID]; prev || seenBefore(i) {
-			// A GUID we have already seen — in the current bg snapshot
-			// (priorBoundary) or the persistent pool (seenBefore): keep deduping
-			// it, but do NOT let a publisher re-dating an existing post raise
-			// Watermark. Otherwise a genuinely-new article later dated between the
-			// old and the bumped value is permanently and silently dropped by the
-			// watermark check. This is exactly what fixes re-promotion: the pool
-			// remembers the GUID long after it fell out of the small bg snapshot.
+		// Already seen (D92): with the pool off, the feed's window alone — the
+		// last response's GUIDs, kept with the pool off and never aged; with
+		// it on, any row of the GUID (a window row is always a pool row) or of
+		// its folded title.
+		seen := flagged
+		if poolOn {
+			seen = pooled || (titled && run.seen.has(c.id, th))
+		}
+		if seen {
+			// A GUID we have already seen — in the feed's window or the
+			// persistent pool: keep deduping it, but do NOT let a publisher
+			// re-dating an existing post raise Watermark. Otherwise a
+			// genuinely-new article later dated between the old and the bumped
+			// value is permanently and silently dropped by the watermark check.
+			// This is exactly what fixes re-promotion: the pool remembers the
+			// GUID long after it left the window.
 			continue
 		}
 		// Only newly-seen items advance the watermark.
@@ -546,108 +549,25 @@ func (c *Feed) fetchURL(ctx context.Context, run *fetchRun, buf []byte, processo
 	// Stale-response guard: a 200 whose newest dated item sits strictly below
 	// the watermark is a stale copy of the feed (a flappy CDN cache serving an
 	// older generation), not new content. Every dated item in it would be
-	// skipped by the watermark check anyway, but rebuilding the boundary
-	// snapshot from it evicts the watermark items' GUIDs — so the fresh copy
-	// one cycle later re-ingests them as duplicates. Ignore it wholesale,
-	// preserving Watermark/BoundaryGUIDs and the HTTP validators. Dateless
+	// skipped by the watermark check anyway, but making it the window takes
+	// the bit off the watermark items' GUIDs (D92) — so the fresh copy one
+	// cycle later re-ingests them wherever the pool no longer holds them (a
+	// pool-disabled feed, or rows past the horizon). Ignore it wholesale,
+	// preserving Watermark, the window and the HTTP validators. Dateless
 	// items bypass the watermark by design, so any dateless presence means
 	// the response may carry new content and disables the guard.
 	//
 	// Its INPUTS are Watermark and the response's own dates alone — maxSeen and
 	// hasDateless are gathered above over first occurrences of every GUID,
-	// before the priorBoundary/pool test, so bg reaches the condition nowhere.
-	// bg is the guard's PURPOSE, not its input (FMT3; pinned by
-	// TestStaleResponseGuardDoesNotConsultBg).
+	// before the already-seen test, so the window reaches the condition
+	// nowhere. The window is the guard's PURPOSE, not its input (D92; pinned
+	// by TestStaleResponseGuardDoesNotConsultTheWindow). applyFetched's
+	// stale-fetch guard is another matter: it compares the window's
+	// fingerprint, to see a peer fetch that superseded this one.
 	if maxSeen > 0 && maxSeen < priorWatermark && !hasDateless {
 		slog.Warn("ignoring stale feed response", "url", c.URL, "newest", maxSeen, "watermark", priorWatermark)
 		return nil, nil
 	}
-
-	// BoundaryGUIDs must remember as much of the current feed window as the cap
-	// allows so a feed that re-dates its whole window to ~now on every rebuild
-	// (fresh pubDates, stable GUIDs) still dedups — the watermark can't skip
-	// re-dated items because they always sit above it. Two dedup classes:
-	//
-	//   must — dateless (p==0) or p >= maxPub: the watermark will NOT skip these
-	//     next fetch, so each must either live in bg or be skipped from
-	//     ingestion, else it re-ingests forever.
-	//   opt  — p < maxPub: the watermark skips these next fetch WHEN the feed
-	//     keeps their date stable. We still remember them (most-recent first, up
-	//     to the remaining cap) so a re-dating feed's whole window dedups; but
-	//     evicting one is safe — it stays watermark-protected in the stable
-	//     case — so an opt GUID is never dropped from ingestion.
-	type datedGUID struct {
-		g uint32
-		p int64
-	}
-	must := make([]uint32, 0, len(boundary))
-	opt := make([]datedGUID, 0, len(boundary))
-	for g, p := range boundary {
-		if p == 0 || p >= maxPub {
-			must = append(must, g)
-		} else {
-			opt = append(opt, datedGUID{g, p})
-		}
-	}
-	slices.Sort(must)
-
-	// Cap the must class at maxBoundaryGUIDs. When over cap, prefer retaining
-	// GUIDs already in priorBoundary (already stored) before filling remaining
-	// slots with the smallest hashes of the rest: under a pure smallest-hash
-	// rule a batch of new items with smaller hashes would evict high-hash stored
-	// items even though those were already ingested — they would then look new,
-	// and duplicate forever, on the very next fetch. Over-cap must GUIDs are
-	// dropped and skipped from ingestion (the gate in the second pass below);
-	// ingesting one without remembering it duplicates it every subsequent fetch.
-	var dropped map[uint32]struct{}
-	if len(must) > maxBoundaryGUIDs {
-		slog.Warn("boundary GUIDs over cap, skipping over-cap items", "url", c.URL, "total", len(must), "cap", maxBoundaryGUIDs)
-		prior := must[:0:0] // already-stored GUIDs from must (sorted)
-		rest := must[:0:0]  // new GUIDs from must (sorted)
-		for _, g := range must {
-			if _, ok := priorBoundary[g]; ok {
-				prior = append(prior, g)
-			} else {
-				rest = append(rest, g)
-			}
-		}
-		// Keep all prior up to cap, then fill with smallest-hash rest. prior and
-		// rest partition must (a GUID either was stored or wasn't) and both are
-		// sorted, so the kept and dropped sets are just the two halves of each:
-		// the dropped set is built from the tails directly rather than by adding
-		// every over-cap GUID and deleting the kept ones back out.
-		keptPrior := min(len(prior), maxBoundaryGUIDs)
-		remaining := min(maxBoundaryGUIDs-keptPrior, len(rest))
-		dropped = make(map[uint32]struct{}, (len(prior)-keptPrior)+(len(rest)-remaining))
-		for _, g := range prior[keptPrior:] {
-			dropped[g] = struct{}{}
-		}
-		for _, g := range rest[remaining:] {
-			dropped[g] = struct{}{}
-		}
-		kept := make([]uint32, 0, keptPrior+remaining)
-		kept = append(kept, prior[:keptPrior]...)
-		kept = append(kept, rest[:remaining]...)
-		must = kept
-	}
-
-	// Fill any cap slots the must class left free with the most-recent protected
-	// (opt) GUIDs — a higher pub is likelier to still be in the window next
-	// fetch; ties broken by hash for determinism. Evicting an opt GUID here
-	// never skips ingestion, so opt never contributes to dropped.
-	bg := must
-	if remaining := maxBoundaryGUIDs - len(bg); remaining > 0 && len(opt) > 0 {
-		slices.SortFunc(opt, func(x, y datedGUID) int {
-			if c := cmp.Compare(y.p, x.p); c != 0 {
-				return c
-			}
-			return cmp.Compare(x.g, y.g)
-		})
-		for _, d := range opt[:min(remaining, len(opt))] {
-			bg = append(bg, d.g)
-		}
-	}
-	slices.Sort(bg)
 
 	// Second pass: run the module pipeline for the items committed to ingestion.
 	// Asset self-hosting (the "#"-marker upload) is deferred to uploadAssets below
@@ -655,28 +575,21 @@ func (c *Feed) fetchURL(ctx context.Context, run *fetchRun, buf []byte, processo
 	var items []*Item
 	for _, cand := range candidates {
 		i := cand.item
-		// Only bg-class items (dateless or at/above the new watermark) can be
-		// in dropped — anything below maxPub is protected by Watermark itself
-		// next fetch and needs no bg slot.
-		if _, skip := dropped[i.GUID]; skip {
-			continue
-		}
-
 		if err := processItem(ctx, processor, pipeline, i, result.Lang); err != nil {
 			// One bad item must not discard the whole feed's batch. Config
 			// errors (unknown pipe token / bad params) are caught up front by
 			// Module.Validate in Feed.Fetch, so an error here is a per-item
-			// runtime failure: skip just this item. It stays recorded in
-			// boundary, so it is not retried next fetch.
+			// runtime failure: skip just this item. It stays in the window, so
+			// it is not retried next fetch.
 			slog.Warn("dropping item: pipeline error", "url", c.URL, "link", i.Link, "err", err)
 			continue
 		}
 		// A pipeline step may deliberately drop an item by setting i.Drop=true
 		// (e.g. #filter or an external mod emitting {"drop":true}). The item
 		// is NOT appended to items and NOT asset-uploaded, but its GUID was
-		// already recorded in boundary above, so it stays in BoundaryGUIDs and
-		// is not re-evaluated on subsequent fetches — identical to the existing
-		// per-item skip behaviour above.
+		// already buffered into the window above, so it is not re-evaluated on
+		// subsequent fetches — identical to the existing per-item skip
+		// behaviour above.
 		if i.Drop {
 			continue
 		}
@@ -705,37 +618,27 @@ func (c *Feed) fetchURL(ctx context.Context, run *fetchRun, buf []byte, processo
 	// truncation raise wm past the never-ingested older backlog, so the refetch
 	// (forced by the withheld validators — result.ETag/LastModified are empty
 	// here, clearing the stored ones below) would watermark-skip it anyway. The
-	// prefix items ingested above sit in bg/the seen pool, so the refetch dedups
-	// them and ingests only the remainder.
+	// prefix items ingested above are the window (and, pool on, pooled), so the
+	// refetch dedups them and ingests only the remainder.
 	if !result.Partial {
 		c.Watermark = maxPub
 	}
-	c.BoundaryGUIDs = bg
-	// Commit the pool stamps only here — past the all-nil and stale-response
-	// guards' early returns — so a transient stale/empty copy never refreshes
-	// the pool (its clock must not tick on a response that carried no fresh
-	// window). An over-cap `dropped` item is skipped from ingestion AND left out
-	// of bg; stamping a NEVER-stored one would let seenBefore suppress it forever
-	// instead of letting it retry once the window shrinks below the cap. But a
-	// dropped item the pool ALREADY knows (has) is genuinely stored — a
-	// re-promotion whose GUID aged out of bg but not the pool — so un-stamping it
-	// would age it out and re-ingest it as a duplicate; keep refreshing it. Hence
-	// skip only when dropped AND unknown. (The pool holds only stored GUIDs, so a
-	// hit is safe to keep; has is nil-safe, so a pool-less run drops all dropped.)
-	// The single-threaded merge into run.seen runs after g.Wait().
-	if poolOn {
-		stamps := make([]uint32, 0, len(window))
-		for _, s := range window {
-			if _, dropped := dropped[s.guid]; dropped && !run.seen.has(c.id, s.guid) {
-				continue
-			}
-			stamps = append(stamps, s.guid)
-			if dtOn && s.title != "" { // empty titles never enter the title axis (see seenBefore)
-				stamps = append(stamps, titleHash(s.title))
-			}
-		}
-		c.seenStamps = stamps
-	}
+	// Commit the window and the pool stamps only here — past the all-nil and
+	// stale-response guards' early returns — so a transient stale/empty copy
+	// neither replaces the window nor refreshes the pool (its clock must not
+	// tick on a response that carried no fresh window). The window is every
+	// first-occurrence GUID of the response (D92: no cap, so nothing the
+	// response carries is skipped from ingestion or left unremembered), pool
+	// on or off; the stamps exist only with the pool on, and only they carry
+	// title hashes: a flagged title hash would outlive the horizon.
+	c.seenWindow = guids
+	// The response's GUIDs are distinct and each is flagged, so the same count
+	// makes them the snapshot's window exactly, not a subset: the session
+	// skips SetSeenWindow, which would upsert every hash and clear none. When
+	// the record applies, the live window equals the snapshot's up to its
+	// fingerprint, which the stale-fetch guard compares (applyFetched).
+	c.seenWindowSame = sameWindow && len(guids) == run.seen.window(c.id).n
+	c.seenStamps = stamps // nil with the pool off
 	c.ETag = result.ETag
 	c.LastModified = result.LastModified
 	return items, nil
@@ -815,12 +718,4 @@ func (run *fetchRun) rewriteItemAssets(ctx context.Context, i *Item, own func(ke
 		}
 	})
 	return err
-}
-
-func uint32Set(s []uint32) map[uint32]struct{} {
-	m := make(map[uint32]struct{}, len(s))
-	for _, v := range s {
-		m[v] = struct{}{}
-	}
-	return m
 }

@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"drr/engine"
+	"drr/ingest"
 	"drr/mod"
 )
 
@@ -31,7 +32,7 @@ func seenRows(t *testing.T, ids ...int) map[int]map[uint32]int64 {
 	t.Helper()
 	out := map[int]map[uint32]int64{}
 	if err := withDB(false, func(ctx context.Context, db *DB) error {
-		return db.Tx().LoadSeen(ctx, ids, func(f int, h uint32, day int64) {
+		return db.Tx().LoadSeen(ctx, ids, func(f int, h uint32, day int64, _ bool) {
 			if out[f] == nil {
 				out[f] = map[uint32]int64{}
 			}
@@ -92,7 +93,7 @@ func TestCommitFeedAndCycleEndEndToEnd(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	snap, rec := snapFeed(fresh)
+	snap, rec := snapFeed(t, fresh)
 	snap.ETag, snap.LastOK, snap.LastNew = "e2", now, now
 	snap.newItems = []*Item{
 		{Feed: snap, Title: "late", Content: "b", Published: 20},
@@ -132,6 +133,465 @@ func TestCommitFeedAndCycleEndEndToEnd(t *testing.T) {
 	}
 }
 
+// D92: a feed's session sets its record's window after its stamps, pool on
+// or off: the response's GUID hashes carry the bit, the last window's other
+// rows lose it and stay, and a record with no window (a 304, an empty or a
+// stale response) keeps the last one.
+func TestCommitFeedSetsTheWindow(t *testing.T) {
+	db, _ := setupTestDB(t)
+	stamp := time.Now().UTC().Unix() + 3600 // the cycle's floor: every session stamps it
+	on := &Feed{Title: "On", URL: "http://x/on"}
+	off := &Feed{Title: "Off", URL: "http://x/off", DedupDays: dedupDisabled}
+	seedFeed(t, db, on)
+	seedFeed(t, db, off)
+	commit := func(live *Feed, stamps, window []uint32) {
+		t.Helper()
+		snap, rec := snapFeed(t, live)
+		snap.seenStamps, snap.seenWindow = stamps, window
+		o := &FetchCmd{}
+		if _, err := o.commitFeed(ctx, newCycle(stamp), o.workerPools(), rec); err != nil {
+			t.Fatalf("commitFeed of feed %d: %v", live.id, err)
+		}
+	}
+	rows := func(id int) map[uint32]bool {
+		t.Helper()
+		out := map[uint32]bool{}
+		if err := withDB(false, func(ctx context.Context, db *DB) error {
+			return db.Tx().LoadSeen(ctx, []int{id}, func(_ int, h uint32, day int64, window bool) {
+				if day != stamp/86400 {
+					t.Errorf("feed %d row %d at day %d, want %d", id, h, day, stamp/86400)
+				}
+				out[h] = window
+			})
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	check := func(when string, id int, want map[uint32]bool) {
+		t.Helper()
+		if got := rows(id); !maps.Equal(got, want) {
+			t.Errorf("%s: feed %d rows (hash → window) = %v, want %v", when, id, got, want)
+		}
+	}
+
+	commit(on, []uint32{11, 12}, []uint32{11, 13})
+	commit(off, nil, []uint32{21, 22})
+	check("first sessions", on.id, map[uint32]bool{11: true, 12: false, 13: true})
+	check("first sessions", off.id, map[uint32]bool{21: true, 22: true})
+
+	commit(on, []uint32{12}, []uint32{12})
+	commit(off, nil, nil)
+	check("second sessions", on.id, map[uint32]bool{11: false, 12: true, 13: false})
+	check("a record with no window", off.id, map[uint32]bool{21: true, 22: true})
+
+	commit(off, nil, []uint32{22, 23})
+	check("third session", off.id, map[uint32]bool{21: false, 22: true, 23: true})
+}
+
+// D92: the stale-fetch guard sees a peer's commit that moved only the feed's
+// window. Two fetches of one feed take their snapshot before either commits
+// and fetch in the same second, so their fetch states come out equal: LastOK
+// is that second, the validators did not move, and the new items are
+// dateless, so the watermark did not either. The peer commits first, its
+// window replacing the snapshot's. Ours was deduped against the snapshot's
+// window, so applying it would re-ingest the peer's items and lay its own
+// window over the peer's: the guard compares the window too, by its
+// fingerprint, and discards it. The fingerprint is the count, the sum and the
+// sum of hi16·lo16 products of the flagged hashes, so a peer window of the
+// same count and sum as the snapshot's (two hashes swapped for two others of
+// the same total) is still caught.
+func TestCommitFeedDiscardsARecordWhoseWindowAPeerMoved(t *testing.T) {
+	// a+b == c+d, while a's and b's hi16·lo16 products (2, 12) differ from
+	// c's and d's (4, 6).
+	const a, b, c, d uint32 = 0x0001_0002, 0x0003_0004, 0x0001_0004, 0x0003_0002
+	for _, tc := range []struct {
+		name                   string
+		snapshot, peer, ours   []uint32
+		peerTitles, oursTitles []string
+		wantRows               map[uint32]bool
+	}{
+		{"the count moved", []uint32{1, 2}, []uint32{1, 2, 3}, []uint32{1, 2, 3, 4},
+			[]string{"three"}, []string{"three", "four"}, // 3 is new against the snapshot's window
+			map[uint32]bool{1: true, 2: true, 3: true}},
+		{"the same count and sum", []uint32{a, b}, []uint32{c, d}, []uint32{c, d},
+			[]string{"c", "d"}, []string{"c", "d"}, // the same response, deduped against {a, b}
+			map[uint32]bool{a: false, b: false, c: true, d: true}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			db, _ := setupTestDB(t)
+			stamp := time.Now().UTC().Unix() + 3600 // the cycle's floor: every session stamps it
+			f := &Feed{Title: "F", URL: "http://x/f"}
+			seedFeed(t, db, f)
+			editFeed(t, f.id, func(f *Feed) { f.ETag, f.LastOK, f.LastNew = `"e"`, 111, 111 })
+			if err := withDB(true, func(ctx context.Context, db *DB) error {
+				return db.Tx().SetSeenWindow(ctx, f.id, tc.snapshot, 0)
+			}); err != nil {
+				t.Fatal(err)
+			}
+			live := reopenDB(t).Feeds()[f.id]
+
+			// record is a fetch of the snapshot that answered in the same
+			// second with the same validators: its state is the snapshot's,
+			// its news dateless.
+			record := func(window []uint32, titles []string) fetchedFeed {
+				snap, rec := snapFeed(t, live)
+				fetchState(live).applyTo(snap)
+				for _, title := range titles {
+					snap.newItems = append(snap.newItems, &Item{Feed: snap, Title: title, Content: "c"})
+				}
+				snap.seenWindow = window
+				return rec
+			}
+			peer := record(tc.peer, tc.peerTitles)
+			ours := record(tc.ours, tc.oursTitles)
+
+			o := &FetchCmd{}
+			res := newCycle(stamp)
+			if c, err := o.commitFeed(ctx, res, o.workerPools(), peer); err != nil || c.discarded != "" {
+				t.Fatalf("the peer's session: %+v, %v; want it applied", c, err)
+			}
+			if got := reopenDB(t).Feeds()[f.id]; !fetchState(got).equal(fetchState(live)) {
+				t.Fatalf("premise: the peer moved the fetch state %+v → %+v; want only its window moved", fetchState(live), fetchState(got))
+			}
+			c, err := o.commitFeed(ctx, res, o.workerPools(), ours)
+			if err != nil {
+				t.Fatalf("our session: %v", err)
+			}
+			if c.discarded == "" {
+				t.Errorf("our record applied over a peer's window-only advance (appended %d); want it discarded", c.appended)
+			}
+			var titles []string
+			for _, art := range storedArticles(t) {
+				titles = append(titles, art.Title)
+			}
+			if !slices.Equal(titles, tc.peerTitles) {
+				t.Errorf("stored titles = %v, want the peer's %v alone", titles, tc.peerTitles)
+			}
+			got := map[uint32]bool{}
+			if err := withDB(false, func(ctx context.Context, db *DB) error {
+				return db.Tx().LoadSeen(ctx, []int{f.id}, func(_ int, h uint32, _ int64, window bool) { got[h] = window })
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if !maps.Equal(got, tc.wantRows) {
+				t.Errorf("seen rows (hash → window) = %v, want the peer's window %v", got, tc.wantRows)
+			}
+		})
+	}
+}
+
+// windowWriteTrap fails every later seen insert that carries the window bit,
+// which is SetSeenWindow's upsert, a real failure (D92): the trigger fires
+// before the upsert's conflict check, so it catches an upsert that would
+// change nothing. StampSeen's inserts leave the bit at its default, 0, and
+// pass. The returned func removes the trap.
+func windowWriteTrap(t *testing.T) func() {
+	t.Helper()
+	storeSQL(t, `CREATE TRIGGER window_trap BEFORE INSERT ON seen WHEN NEW.window = 1
+BEGIN SELECT RAISE(ABORT, 'window write trapped'); END`)
+	closeStore() // the next open prepares its statements over the new schema
+	return func() {
+		storeSQL(t, `DROP TRIGGER window_trap`)
+		closeStore()
+	}
+}
+
+// D92: a feed's session writes its window only when the response's window
+// differs from the snapshot's. The same set of first-occurrence GUIDs, in any
+// order and with any repeats, is no write: SetSeenWindow would upsert every
+// hash and clear none, and the session skips it. Any other set is a write.
+// Pool on and off; through the real cycle, with windowWriteTrap failing the
+// session that writes. A no-write session must still apply its record (its
+// report is no discard, and it saves the response's ETag): a record the
+// guard discarded writes no window either, and must not pass for a skip.
+func TestFetchWritesTheWindowOnlyWhenItChanged(t *testing.T) {
+	body := func(guids []string) string {
+		var b strings.Builder
+		for _, g := range guids { // dateless: no watermark floor
+			fmt.Fprintf(&b, `<item><title>%s</title><guid>%s</guid><link>https://e.example/%s</link></item>`, g, g, g)
+		}
+		return `<?xml version="1.0"?><rss version="2.0"><channel><title>S</title>` + b.String() + `</channel></rss>`
+	}
+	for _, tc := range []struct {
+		name          string
+		first, second []string
+		write         bool
+	}{
+		{"same", []string{"a", "b", "c"}, []string{"a", "b", "c"}, false},
+		{"reordered", []string{"a", "b", "c"}, []string{"c", "a", "b"}, false},
+		{"repeated", []string{"a", "b"}, []string{"a", "b", "a"}, false},
+		{"fewer", []string{"a", "b", "c"}, []string{"a", "b"}, true},
+		{"more", []string{"a", "b"}, []string{"a", "b", "c"}, true},
+		{"other", []string{"a", "b"}, []string{"a", "c"}, true},
+	} {
+		for _, dd := range []int{0, dedupDisabled} {
+			t.Run(fmt.Sprintf("%s/dd=%d", tc.name, dd), func(t *testing.T) {
+				db, _ := setupTestDB(t)
+				allowLoopback(t)
+				var (
+					mu            sync.Mutex
+					current, etag string
+				)
+				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+					mu.Lock()
+					defer mu.Unlock()
+					w.Header().Set("ETag", etag)
+					fmt.Fprint(w, current)
+				}))
+				t.Cleanup(srv.Close)
+				serve := func(guids []string, tag string) {
+					mu.Lock()
+					defer mu.Unlock()
+					current, etag = body(guids), tag
+				}
+				f := &Feed{Title: "F", URL: srv.URL, DedupDays: dd}
+				seedFeed(t, db, f)
+
+				serve(tc.first, `"v1"`)
+				if err := runOnDemandCycle(ctx, []int{f.id}, nil); err != nil {
+					t.Fatalf("cycle 1: %v", err)
+				}
+				defer windowWriteTrap(t)()
+				serve(tc.second, `"v2"`)
+				reports := feedReports()
+				err := runOnDemandCycle(ctx, []int{f.id}, reports.onFeed)
+				switch {
+				case tc.write && (err == nil || !strings.Contains(err.Error(), "window write trapped")):
+					t.Fatalf("cycle 2 = %v, want its session to write the new window (the trap)", err)
+				case !tc.write && err != nil:
+					t.Fatalf("cycle 2 = %v, want no window write for the same window", err)
+				}
+				if tc.write {
+					return
+				}
+				if p := reports.of(f.id); p.discarded || p.errored || p.Error != "" {
+					t.Fatalf("cycle 2's report = %+v, want its record applied (a discard writes no window either)", p)
+				}
+				if got := reopenDB(t).Feeds()[f.id].ETag; got != `"v2"` {
+					t.Fatalf("ETag after cycle 2 = %q, want the response's \"v2\": the record applied", got)
+				}
+				want := map[uint32]bool{}
+				for _, g := range tc.first {
+					want[ingest.Hash(g)] = true
+				}
+				got := map[uint32]bool{}
+				if err := withDB(false, func(ctx context.Context, db *DB) error {
+					return db.Tx().LoadSeen(ctx, []int{f.id}, func(_ int, h uint32, _ int64, window bool) { got[h] = window })
+				}); err != nil {
+					t.Fatal(err)
+				}
+				if !maps.Equal(got, want) {
+					t.Errorf("seen rows (hash → window) = %v, want the window %v kept", got, want)
+				}
+			})
+		}
+	}
+}
+
+// D92 (5): a fetch adopting its own discovery repoint is the same logical
+// feed, so its session keeps every seen row. fetchURL takes the URL from
+// Result.ResolvedURL before its 304, empty and stale returns, so an empty or
+// stale response repoints with no window to write: the old one stays. A fresh
+// response keeps the unflagged rows and sets its window. An operator's URL
+// change keeps them too (D92, decision C: TestSaveFeedURLChangeKeepsSeen,
+// TestFetchOperatorRepointToTheSameSourceIngestsNothing). Through the
+// real cycle: the publisher moves its feed, the old URL now serving a page
+// that links to the new one, and the third cycle re-serves what the rows
+// remember.
+func TestFetchDiscoveryRepointKeepsTheSeenRows(t *testing.T) {
+	item := func(guid, pub string) string {
+		date := ""
+		if pub != "" {
+			date = "<pubDate>" + pub + " 00:00:00 GMT</pubDate>"
+		}
+		return fmt.Sprintf(`<item><title>%s</title><guid>%s</guid><link>https://e.example/%s</link>%s</item>`, guid, guid, guid, date)
+	}
+	const jan1, jan2 = "Mon, 01 Jan 2024", "Tue, 02 Jan 2024"
+	for _, tc := range []struct {
+		name               string
+		first, moved, then string // the old URL's feed; the new URL's at the repoint, then after it
+		ingestedAtRepoint  int
+		rows               map[string]bool // GUID → window bit, after the repoint
+	}{
+		{"empty", item("a", "") + item("b", ""), "", item("a", "") + item("b", ""),
+			0, map[string]bool{"a": true, "b": true}},
+		{"stale", item("n", jan2) + item("o", jan1), item("o", jan1), item("n", jan2) + item("o", jan1),
+			0, map[string]bool{"n": true, "o": true}},
+		{"fresh", item("a", "") + item("b", ""), item("b", "") + item("c", ""), item("a", ""),
+			1, map[string]bool{"a": false, "b": true, "c": true}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			db, _ := setupTestDB(t)
+			allowLoopback(t)
+			var (
+				mu         sync.Mutex
+				moved      bool   // the old URL serves the page that links to the new one
+				oldF, newF string // the two URLs' feed bodies
+			)
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				mu.Lock()
+				defer mu.Unlock()
+				body := newF
+				switch {
+				case r.URL.Path == "/old.xml" && moved:
+					w.Header().Set("Content-Type", "text/html")
+					fmt.Fprint(w, `<!doctype html><html><head><link rel="alternate" type="application/rss+xml" href="/new.xml"></head><body></body></html>`)
+					return
+				case r.URL.Path == "/old.xml":
+					body = oldF
+				}
+				fmt.Fprintf(w, `<?xml version="1.0"?><rss version="2.0"><channel><title>S</title>%s</channel></rss>`, body)
+			}))
+			t.Cleanup(srv.Close)
+			set := func(isMoved bool, oldBody, newBody string) {
+				mu.Lock()
+				defer mu.Unlock()
+				moved, oldF, newF = isMoved, oldBody, newBody
+			}
+			ch := &Feed{Title: "F", URL: srv.URL + "/old.xml"}
+			seedFeed(t, db, ch)
+			cycle := func(n, want int) {
+				t.Helper()
+				before := articleTotal(t)
+				if err := (&FetchCmd{}).fetchLoop(ctx, newFetchClient(1)); err != nil {
+					t.Fatalf("cycle %d: %v", n, err)
+				}
+				if got := articleTotal(t) - before; got != want {
+					t.Errorf("cycle %d ingested %d, want %d", n, got, want)
+				}
+			}
+
+			set(false, tc.first, "")
+			cycle(1, 2)
+			set(true, "", tc.moved)
+			cycle(2, tc.ingestedAtRepoint)
+			if got := reopenDB(t).Feeds()[ch.id].URL; got != srv.URL+"/new.xml" {
+				t.Fatalf("URL after the repoint = %q, want the discovered %q — the premise of this test", got, srv.URL+"/new.xml")
+			}
+			want := map[uint32]bool{}
+			for guid, window := range tc.rows {
+				want[ingest.Hash(guid)] = window
+			}
+			got := map[uint32]bool{}
+			if err := withDB(false, func(ctx context.Context, db *DB) error {
+				return db.Tx().LoadSeen(ctx, []int{ch.id}, func(_ int, h uint32, _ int64, window bool) { got[h] = window })
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if !maps.Equal(got, want) {
+				t.Errorf("seen rows (hash → window) after the repoint = %v, want %v", got, want)
+			}
+			set(true, "", tc.then)
+			cycle(3, 0) // what the rows remember dedups
+		})
+	}
+}
+
+// sameItemsRSS is a feed of three items, two dated and one dateless, whose
+// links are their GUIDs: what a source serves at any of its URLs.
+const sameItemsRSS = `<?xml version="1.0"?><rss version="2.0"><channel><title>S</title>` +
+	`<item><title>a</title><guid>a</guid><link>https://e.example/a</link><pubDate>Mon, 01 Jan 2024 00:00:00 GMT</pubDate></item>` +
+	`<item><title>b</title><guid>b</guid><link>https://e.example/b</link><pubDate>Tue, 02 Jan 2024 00:00:00 GMT</pubDate></item>` +
+	`<item><title>c</title><guid>c</guid><link>https://e.example/c</link></item>` +
+	`</channel></rss>`
+
+// fetchCycleIngests runs one real fetch cycle and fails the test unless it
+// stored want articles.
+func fetchCycleIngests(t *testing.T, n, want int) {
+	t.Helper()
+	before := articleTotal(t)
+	if err := (&FetchCmd{}).fetchLoop(ctx, newFetchClient(1)); err != nil {
+		t.Fatalf("cycle %d: %v", n, err)
+	}
+	if got := articleTotal(t) - before; got != want {
+		t.Errorf("cycle %d ingested %d, want %d", n, got, want)
+	}
+}
+
+// D92 (I, decision C), scenario 1: an operator repoints a feed at another URL
+// of the same source (http to https, a feed moved, feedburner to the origin).
+// `feed upd -u` resets the fetch state — the watermark too, so the dated
+// items are no longer below it — and keeps the seen rows, so the fetch after
+// the change ingests none of the items the old URL served, pool on (its rows)
+// or off (its window).
+func TestFetchOperatorRepointToTheSameSourceIngestsNothing(t *testing.T) {
+	for _, dd := range []int{0, dedupDisabled} {
+		t.Run(fmt.Sprintf("dd=%d", dd), func(t *testing.T) {
+			db, _ := setupTestDB(t)
+			allowLoopback(t)
+			stubResolve(t, func(_ context.Context, u string) (string, error) { return u, nil })
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				fmt.Fprint(w, sameItemsRSS)
+			}))
+			t.Cleanup(srv.Close)
+			f := &Feed{Title: "F", URL: srv.URL + "/old.xml", DedupDays: dd}
+			seedFeed(t, db, f)
+
+			fetchCycleIngests(t, 1, 3)
+			if err := (&UpdCmd{ID: f.id, URL: strPtr(srv.URL + "/new.xml")}).Run(); err != nil {
+				t.Fatalf("feed upd -u: %v", err)
+			}
+			if got := reopenDB(t).Feeds()[f.id]; got.URL != srv.URL+"/new.xml" || got.Watermark != 0 || got.LastOK != 0 {
+				t.Fatalf("premise: after feed upd -u the feed is at %q, watermark %d, last_ok %d; want the new URL and the fetch state reset",
+					got.URL, got.Watermark, got.LastOK)
+			}
+			fetchCycleIngests(t, 2, 0)
+		})
+	}
+}
+
+// D92 (I, decision C): the `feed apply` revert loop. A feed applied at a
+// page's URL is repointed by its first fetch to the feed the page links to
+// (a discovery repoint). Re-applying the same document puts the page's URL
+// back: an operator URL change, which resets the fetch state. The next fetch
+// rediscovers the same feed and ingests nothing, pool on or off, every cycle
+// the loop repeats.
+func TestFetchFeedApplyRevertOfADiscoveredURLIngestsNothing(t *testing.T) {
+	for _, dd := range []int{0, dedupDisabled} {
+		t.Run(fmt.Sprintf("dd=%d", dd), func(t *testing.T) {
+			setupTestDB(t)
+			allowLoopback(t)
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/page" {
+					w.Header().Set("Content-Type", "text/html")
+					fmt.Fprint(w, `<!doctype html><html><head><link rel="alternate" type="application/rss+xml" href="/feed.xml"></head><body></body></html>`)
+					return
+				}
+				fmt.Fprint(w, sameItemsRSS)
+			}))
+			t.Cleanup(srv.Close)
+			page, feed := srv.URL+"/page", srv.URL+"/feed.xml"
+			doc := fmt.Sprintf(`{"id":0,"title":"F","url":%q,"dedup_days":%d}`, page, dd)
+			if err := applyFromString(t, fmt.Sprintf(`{"title":"F","url":%q,"dedup_days":%d}`, page, dd)); err != nil {
+				t.Fatalf("feed apply (create): %v", err)
+			}
+			url := func() string {
+				t.Helper()
+				fs := reopenDB(t).Feeds()
+				if len(fs) != 1 || fs[0] == nil {
+					t.Fatalf("feeds = %v, want feed 0 alone", fs)
+				}
+				return fs[0].URL
+			}
+
+			fetchCycleIngests(t, 1, 3)
+			for n := 2; n <= 3; n++ {
+				if got := url(); got != feed {
+					t.Fatalf("before apply %d: URL = %q, want the discovered %q — the premise of this test", n, got, feed)
+				}
+				if err := applyFromString(t, doc); err != nil {
+					t.Fatalf("feed apply %d: %v", n, err)
+				}
+				if got := url(); got != page {
+					t.Fatalf("after apply %d: URL = %q, want the page %q back", n, got, page)
+				}
+				fetchCycleIngests(t, n, 0)
+			}
+		})
+	}
+}
+
 // A feed session evicts only its own flood cap (D75, EvictSeenCap): feed B's
 // seen row past its horizon survives feed A's session, which stamped, and
 // goes at the cycle end, whose full pass (EvictSeen) ages out every feed.
@@ -146,7 +606,7 @@ func TestFeedSessionLeavesOtherFeedsSeenRowsToTheCycleEnd(t *testing.T) {
 	storeSQL(t, `INSERT INTO seen(feed_id, hash, day) VALUES (?, 1, ?)`, b.id, stale)
 
 	res := newCycle(now)
-	snap, rec := snapFeed(a)
+	snap, rec := snapFeed(t, a)
 	snap.ETag, snap.LastOK = "e1", now
 	snap.seenStamps = []uint32{7}
 	o := &FetchCmd{}
@@ -257,7 +717,7 @@ func TestCommitFeedPreMatchesAgainstTheSnapshotsRules(t *testing.T) {
 
 	res := newCycle(0)
 	res.watch = snap.watch
-	fsnap, rec := snapFeed(f)
+	fsnap, rec := snapFeed(t, f)
 	fsnap.newItems = []*Item{
 		{Feed: fsnap, Title: "alpha news", Content: "a", Published: 1},
 		{Feed: fsnap, Title: "beta weekly", Content: "b", Published: 2},
@@ -328,9 +788,9 @@ func TestCommitFeedRepointsNeverHitUnique(t *testing.T) {
 			b := &Feed{Title: "B", URL: "http://x/u2"}
 			seedFeed(t, db, a)
 			seedFeed(t, db, b)
-			snapA, recA := snapFeed(a)
+			snapA, recA := snapFeed(t, a)
 			snapA.URL = "http://x/u2"
-			snapB, recB := snapFeed(b)
+			snapB, recB := snapFeed(t, b)
 			snapB.URL = "http://x/u3"
 			recs := []fetchedFeed{recB, recA}
 			if order == "A then B" {
@@ -918,7 +1378,7 @@ func TestFetchCommitsAfterTheCallerGoesAway(t *testing.T) {
 	// The sessions themselves, on a context already cancelled.
 	gone, cancel := context.WithCancel(ctx)
 	cancel()
-	snap, rec := snapFeed(f)
+	snap, rec := snapFeed(t, f)
 	snap.LastOK = 7
 	snap.newItems = []*Item{{Feed: snap, Title: "fetched", Content: "c"}}
 	res := newCycle(0)
@@ -996,7 +1456,7 @@ func TestCommitFeedOfAFeedWithSavedArticles(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	snap, rec := snapFeed(f)
+	snap, rec := snapFeed(t, f)
 	snap.ETag, snap.LastOK, snap.LastNew = "e9", now, now
 	snap.newItems = []*Item{{Feed: snap, Title: "fresh", Content: "n"}}
 	commitIn(t, newCycle(stamp), rec)

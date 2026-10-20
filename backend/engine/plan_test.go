@@ -222,6 +222,16 @@ func TestPlanStepTwoStatements(t *testing.T) {
 	})
 }
 
+// SetSeenWindow's clear, capSeen's count and SeenWindowSum walk only the
+// feed's rows by the seen primary key (D92).
+func TestPlanSeenWindow(t *testing.T) {
+	runPlanRows(t, planStore(t), []planRow{
+		{"window clear", seenWindowClearSQL, []any{1, "[1]"}, wantPlan(`SEARCH seen USING PRIMARY KEY \(feed_id=\?\)`)},
+		{"cap count", seenCapCountSQL, []any{1}, wantPlan(`SEARCH seen USING PRIMARY KEY \(feed_id=\?\)`)},
+		{"window sum", seenWindowSumSQL, []any{1}, wantPlan(`SEARCH seen USING PRIMARY KEY \(feed_id=\?\)`)},
+	})
+}
+
 // Body (and Article) is one rowid lookup in bodies (D77); ListArticles' page
 // reads have their own one-row statement (listRowSQL), pinned in
 // articles_test.go.

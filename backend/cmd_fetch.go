@@ -461,35 +461,42 @@ func (g *hostGate) acquire(u string) func() {
 
 // fetchedFeed pairs a fan-out feed (the snapshot object its worker mutated)
 // with the pre-fetch values its write session guards on: the URL the live
-// store should still hold and the fetch state that must not have advanced
-// underneath (whose FailStreak is also the notify hook's pre-cycle streak).
-// applyFetched records why it discarded the record, for the worker's report.
+// store should still hold, and the fetch state (whose FailStreak is also the
+// notify hook's pre-cycle streak) and window fingerprint (D92) that must not
+// have moved underneath. applyFetched records why it discarded the record,
+// for the worker's report.
 type fetchedFeed struct {
-	feed       *Feed
-	priorURL   string
-	priorState feedFetchState
-	discarded  string
+	feed        *Feed
+	priorURL    string
+	priorState  feedFetchState
+	priorWindow windowSum
+	discarded   string
 }
 
 // untouched reports whether the fetch left the snapshot feed as the record
-// captured it: no new items, no seen stamps, and the URL and fetch state from
-// before the fetch. Feed.Fetch leaves a feed so when a cancellation cuts its
-// fetch (a shutdown is not a feed fault), and a session would write nothing of
-// it and owe no alert; under a cancelled cycle it is what tells a cut fetch
-// from one that finished, whatever error an earlier cycle left on the feed.
+// captured it: no new items, no seen stamps, no window (D92; a fetch whose
+// window is the snapshot's still carries it, seenWindowSame), and the URL and
+// fetch state from before the fetch. Feed.Fetch leaves a feed so when a
+// cancellation cuts its fetch (a shutdown is not a feed fault), and a session
+// would write nothing of it and owe no alert; under a cancelled cycle it is
+// what tells a cut fetch from one that finished, whatever error an earlier
+// cycle left on the feed.
 func (r fetchedFeed) untouched() bool {
 	ch := r.feed
-	return len(ch.newItems) == 0 && len(ch.seenStamps) == 0 &&
+	return len(ch.newItems) == 0 && len(ch.seenStamps) == 0 && len(ch.seenWindow) == 0 &&
 		ch.URL == r.priorURL && fetchState(ch).equal(r.priorState)
 }
 
 // appliedFeed is one fan-out record that survived applyFetched's guards: the
-// live feed it folded onto, its new items (already repointed at that feed) and
-// the seen-pool hashes its write session stamps for it.
+// live feed it folded onto, its new items (already repointed at that feed),
+// the seen-pool hashes its write session stamps for it and the window it
+// sets (D92; empty keeps the feed's last: a 304, empty or stale response, or
+// one whose window is the snapshot's, Feed.seenWindowSame).
 type appliedFeed struct {
 	feed   *Feed
 	items  []*Item
 	stamps []uint32
+	window []uint32
 }
 
 // statFunc stats asset keys inside the write transaction: the sizes of the
@@ -503,14 +510,19 @@ type statFunc func(keys []string) (sizes map[string]int64, missing []string, err
 // feed rows this write session reads (each by id, D75: a feed's own session
 // passes its one record), and saves each surviving feed's changed fields. The
 // guards are srr's, in srr's order, and every one discards the WHOLE record —
-// no items, no seen stamps, no fetch state:
+// no items, no seen stamps, no window, no fetch state:
 //
 //  1. the feed was removed during the fan-out;
 //  2. its URL changed during the fan-out (an operator repoint): the results
 //     describe a different source;
-//  3. another fetch of the same feed advanced its fetch state (a GUI
-//     single-feed fetch racing the loop): our items were deduped against a
-//     superseded window and would re-ingest the winner's articles;
+//  3. another fetch of the same feed advanced its fetch state or moved its
+//     window (a GUI single-feed fetch racing the loop): our items were
+//     deduped against a superseded window and would re-ingest the winner's
+//     articles. The window is compared up to its fingerprint (D92: the
+//     count, the sum and the hi16·lo16 product sum of its hashes,
+//     windowSum), since a peer that fetched in the same second (LastOK is a
+//     unix second) with unmoved validators and only dateless news leaves the
+//     fetch state as it found it;
 //  4. an asset its own upload step produced (Feed.ownKeys) is gone from
 //     assets/ (D3): its articles would reference a missing file. Nothing of
 //     the record is kept, so its validators do not advance and the next cycle
@@ -552,7 +564,15 @@ func applyFetched(ctx context.Context, db *DB, fetched []fetchedFeed, stat statF
 			f.discarded = "the feed's URL changed during its fetch"
 			continue
 		}
-		if !fetchState(live).equal(f.priorState) {
+		advanced := !fetchState(live).equal(f.priorState)
+		if !advanced {
+			w, err := db.seenWindowSum(ctx, live.id)
+			if err != nil {
+				return nil, nil, err
+			}
+			advanced = w != f.priorWindow
+		}
+		if advanced {
 			slog.Warn("another fetch advanced this feed during the fan-out; discarding this cycle's result",
 				"feed", live)
 			f.discarded = "another fetch of the feed committed first"
@@ -585,13 +605,20 @@ func applyFetched(ctx context.Context, db *DB, fetched []fetchedFeed, stat statF
 			}
 		}
 		fetchState(snap).applyTo(live)
+		// A discovery repoint adopted above keeps every seen row, as any URL
+		// change does (D92, SaveFeed): the window too when this response is
+		// 304, empty or stale and brings none to replace it.
 		if err := db.SaveFeed(ctx, base, live); err != nil {
 			return nil, nil, err
 		}
 		for _, it := range snap.newItems {
 			it.Feed = live
 		}
-		applied = append(applied, appliedFeed{feed: live, items: snap.newItems, stamps: snap.seenStamps})
+		window := snap.seenWindow
+		if snap.seenWindowSame {
+			window = nil // the live window is the snapshot's: guard 3 compared them
+		}
+		applied = append(applied, appliedFeed{feed: live, items: snap.newItems, stamps: snap.seenStamps, window: window})
 	}
 	return applied, sizes, nil
 }
@@ -1037,9 +1064,9 @@ func (o *FetchCmd) fanOut(ctx context.Context, client *http.Client, now int64, s
 			return nil // cancelled before this feed started: it is not fetched
 		}
 		// The session's guard record, captured BEFORE the fetch mutates the
-		// snapshot feed: the URL and fetch state the live row should still
-		// hold when the result folds back.
-		rec := fetchedFeed{feed: ch, priorURL: ch.URL, priorState: fetchState(ch)}
+		// snapshot feed: the URL, fetch state and window fingerprint (D92)
+		// the live store should still hold when the result folds back.
+		rec := fetchedFeed{feed: ch, priorURL: ch.URL, priorState: fetchState(ch), priorWindow: run.seen.window(ch.id)}
 
 		buf := pools.buf.Get().(*[]byte)
 		defer pools.buf.Put(buf)
@@ -1105,18 +1132,20 @@ func (o *FetchCmd) fanOut(ctx context.Context, client *http.Client, now int64, s
 }
 
 // feedFetchState is the per-feed fetch state a cycle produces: exactly the set
-// Feed.Fetch mutates and the feed's write session persists. The worker's
-// guard record captures it before the network I/O (fetchedFeed.priorState)
-// and the session compares and adopts it.
+// Feed.Fetch mutates and the feed's write session persists in the feeds row.
+// The worker's guard record captures it before the network I/O
+// (fetchedFeed.priorState) and the session compares and adopts it. The window
+// is not in it (D92: seen rows): the guard compares it beside this state, by
+// its fingerprint (fetchedFeed.priorWindow), because two fetches in one
+// second can leave LastOK, the validators and the watermark equal.
 type feedFetchState struct {
-	Watermark     int64
-	BoundaryGUIDs []uint32
-	ETag          string
-	LastModified  string
-	FetchError    string
-	LastOK        int64
-	FailStreak    int
-	LastNew       int64
+	Watermark    int64
+	ETag         string
+	LastModified string
+	FetchError   string
+	LastOK       int64
+	FailStreak   int
+	LastNew      int64
 }
 
 // fetchState projects the per-feed fetch state Feed.Fetch mutates — the
@@ -1124,14 +1153,13 @@ type feedFetchState struct {
 // field list.
 func fetchState(ch *Feed) feedFetchState {
 	return feedFetchState{
-		Watermark:     ch.Watermark,
-		BoundaryGUIDs: ch.BoundaryGUIDs,
-		ETag:          ch.ETag,
-		LastModified:  ch.LastModified,
-		FetchError:    ch.FetchError,
-		LastOK:        ch.LastOK,
-		FailStreak:    ch.FailStreak,
-		LastNew:       ch.LastNew,
+		Watermark:    ch.Watermark,
+		ETag:         ch.ETag,
+		LastModified: ch.LastModified,
+		FetchError:   ch.FetchError,
+		LastOK:       ch.LastOK,
+		FailStreak:   ch.FailStreak,
+		LastNew:      ch.LastNew,
 	}
 }
 
@@ -1140,7 +1168,6 @@ func fetchState(ch *Feed) feedFetchState {
 // feedFetchState IS the fresh-source state), so the field set can't drift.
 func (s feedFetchState) applyTo(f *Feed) {
 	f.Watermark = s.Watermark
-	f.BoundaryGUIDs = s.BoundaryGUIDs
 	f.ETag = s.ETag
 	f.LastModified = s.LastModified
 	f.FetchError = s.FetchError
@@ -1153,7 +1180,6 @@ func (s feedFetchState) applyTo(f *Feed) {
 // advance this feed underneath the fan-out" guard of applyFetched.
 func (s feedFetchState) equal(o feedFetchState) bool {
 	return s.Watermark == o.Watermark &&
-		slices.Equal(s.BoundaryGUIDs, o.BoundaryGUIDs) &&
 		s.ETag == o.ETag &&
 		s.LastModified == o.LastModified &&
 		s.FetchError == o.FetchError &&

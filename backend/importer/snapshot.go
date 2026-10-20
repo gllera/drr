@@ -176,7 +176,7 @@ func legacyDedupDays(from string) int {
 
 // readSeen reads the seen sidecar the manifest names. Absent is legal (an
 // empty pool); corrupt refuses (D66-imp-g): srr would degrade to an empty
-// pool, which would silently drop every feed's etag/last_modified/bg.
+// pool, which would silently drop every feed's etag/last_modified/window.
 func readSeen(from string, man *srrimport.Manifest) (*srrimport.Seen, error) {
 	key := ""
 	if man.Names != nil {
@@ -191,7 +191,7 @@ func readSeen(from string, man *srrimport.Manifest) (*srrimport.Seen, error) {
 	}
 	s, err := srrimport.ParseSeen(data)
 	if err != nil {
-		return nil, fmt.Errorf("srr store %s: the seen sidecar %s is corrupt (%s): importing without it would drop every feed's etag, last_modified and bg, so the first fetch would re-ingest; refusing",
+		return nil, fmt.Errorf("srr store %s: the seen sidecar %s is corrupt (%s): importing without it would drop every feed's etag, last_modified and window rows, so the first fetch would re-ingest; refusing",
 			from, key, err.Error())
 	}
 	return s, nil

@@ -112,7 +112,7 @@ func TestBuildTheBasicStore(t *testing.T) {
 		}
 		a, c := feeds[0], feeds[1]
 		if a.ID != 0 || a.URL != urlA || a.Tag != "news" || a.Recipe != "clip" || a.DedupDays != 7 || !a.DedupTitle ||
-			a.ETag != `"a-1"` || a.LastModified != "Mon, 05 Oct 2026 10:00:00 GMT" || !slices.Equal(a.BG, []uint32{7, 8}) ||
+			a.ETag != `"a-1"` || a.LastModified != "Mon, 05 Oct 2026 10:00:00 GMT" ||
 			a.Watermark != 500 || a.LastOK != 900 || a.Total != 2 || a.Unread != 0 || a.CreatedAt != 0 {
 			t.Errorf("feed 0 %+v", a)
 		}
@@ -126,9 +126,20 @@ func TestBuildTheBasicStore(t *testing.T) {
 		if err != nil || len(recipes) != 2 || !slices.Equal(recipes["clip"].Secrets, []string{"demo"}) {
 			t.Errorf("recipes %+v, %v", recipes, err)
 		}
-		rows := 0
-		if err := tx.LoadSeen(ctx, []int{0, 1, 2}, func(int, uint32, int64) { rows++ }); err != nil || rows != 3 {
-			t.Errorf("seen rows %d, %v; want 3 (the removed feed's row dropped)", rows, err)
+		// D92: srr's bg {7, 8} becomes window rows at day 0 beside the
+		// sidecar's entries (feed 0: two pooled hashes, feed 2: one).
+		type row struct {
+			feed int
+			hash uint32
+		}
+		got := map[row]bool{}
+		if err := tx.LoadSeen(ctx, []int{0, 1, 2}, func(f int, h uint32, day int64, w bool) {
+			if w != (h == 7 || h == 8) || (w && day != 0) {
+				t.Errorf("seen row feed %d hash %d day %d window %v", f, h, day, w)
+			}
+			got[row{f, h}] = true
+		}); err != nil || len(got) != 5 || !got[row{0, 7}] || !got[row{0, 8}] || got[row{1, 20000}] {
+			t.Errorf("seen rows %v, %v; want 5 (the removed feed's row dropped, bg 7 and 8 as window rows)", got, err)
 		}
 		rules, err := tx.WatchRules(ctx)
 		if err != nil {
@@ -143,7 +154,7 @@ func TestBuildTheBasicStore(t *testing.T) {
 		}
 		return nil
 	})
-	if b.seenRows != 3 || b.seenDropped != 1 || b.feedStates != 1 {
+	if b.seenRows != 5 || b.seenDropped != 1 || b.feedStates != 1 {
 		t.Errorf("seen %d kept, %d dropped, %d feed states", b.seenRows, b.seenDropped, b.feedStates)
 	}
 	if b.keysCopied != 1 || b.bytesCopied != int64(len("png bytes")) {

@@ -6,7 +6,7 @@ import (
 )
 
 // StateFeed is the reader-facing feed (spec §4.1's feeds entry): no config,
-// no fetch validators, no boundary GUIDs.
+// no fetch validators.
 type StateFeed struct {
 	ID                       int
 	Title, URL, Tag          string

@@ -13,7 +13,8 @@ history. Amended for D77: schema version 4 keeps each body in its own `bodies` r
 deleted in the transaction of its article row (§2.3, §2.4, §3.2–§3.5, §8). Amended for D78: FTS5
 merges its segments in budgeted rounds of their own after the cycle end, `drr store backup` and
 `drr store vacuum` are new, and stranded asset temp files are swept store-wide (§2.3, §2.4,
-§3.3, §3.5, §3.6, §11).
+§3.3, §3.5, §3.6, §11). Amended for D92: schema version 5 moves each feed's boundary-GUID snapshot
+(`feeds.bg`) into the `seen` table as a `window` bit (§2.4, §3.3, §3.4, §6, §8).
 **Repo:** `~/ws/drr` (new). This file lives in srr's git-ignored `docs/superpowers/specs/` until the
 drr repo exists, then becomes drr's first commit.
 
@@ -213,12 +214,15 @@ Embedding (the Go module root is `backend/`, and `go:embed` cannot reach outside
   network fan-out runs lock-free against copied rows, then **each feed's own short write
   transaction** re-reads its row and folds its results back, as soon as that feed is ready (D75,
   §3.3; until D75 one write transaction after the whole fan-out did this for every feed).
-  `applyFetched`'s guards are kept exactly: discard when the feed was deleted, its URL changed, or
-  another fetch advanced its fetch state (`wm`, `bg`, `etag`, `last_modified` and the health
-  fields) since the snapshot. Their helpers (`inboxState`, `fetchState`, `applyTo`, `equal`) move
+  `applyFetched`'s guards are kept: discard when the feed was deleted, its URL changed, or
+  another fetch advanced its fetch state (`wm`, `etag`, `last_modified` and the health
+  fields) or moved its dedup window since the snapshot. The window is no longer fetch state (D92):
+  the guard compares it up to its fingerprint (the count, the sum and the sum of hi16·lo16 products
+  of the feed's `window = 1` hashes), since two fetches in one second (`last_ok` is a unix second)
+  can leave the fetch state as they found it. Their helpers (`inboxState`, `fetchState`, `applyTo`, `equal`) move
   from `inbox.go` into `cmd_fetch.go` before `inbox.go` goes.
   srr's relative `ab` charge (`priorAssetBytes`) is replaced by §3.4's `asset_refs.size` rule.
-- Recipes and scoped secrets (SEC5), the dedup seen pool (`dd`/`dt`/`bg`, flood cap, eviction),
+- Recipes and scoped secrets (SEC5), the dedup seen pool (`dd`/`dt`, the `window` bit, flood cap, eviction),
   per-feed expiry, watch rules, OPML import/export and `feed apply`, the notify hook, the admin
   console, the MCP tools (stdio, and `/mcp` in `serve`), `store export/import` (minus the syndication member).
 - **`drr art`** keeps srr's flags (`-i -g -l -b -q -s -u`) and JSON shape
@@ -397,7 +401,11 @@ transaction:
    match now), `article_assets` rows (one per asset key the article's content references) and
    asset-ref changes; that insert also sets `settings.fetched_at` to the stamp (D1: raised to the
    stored value if a peer process committed later, re-encoding the members it changes, CPU only).
-   Stamp the feed's seen entries and apply its own flood cap, `EvictSeenCap` (the cap applies only
+   Stamp the feed's seen entries (`StampSeen`), set its window when it is not the snapshot's
+   (`SetSeenWindow`: the response's GUID hashes get `window = 1`, the feed's other flagged rows lose
+   the bit, D92; a response whose GUIDs are exactly the snapshot's window writes nothing, and the
+   guard keeps the live window equal to the snapshot's up to its fingerprint), and apply its own flood cap, `EvictSeenCap`
+   when either wrote (the cap trims `window = 0` rows only, and applies only
    to the feeds stamped in the evicting transaction; the age, dead-feed and disabled-feed passes
    walk the whole pool and are the cycle end's). Apply relative counter deltas; bump `gen` if any
    article was inserted or a reader-facing feed field changed; take the feed's notify turn if it
@@ -406,8 +414,8 @@ transaction:
 A feed's transaction only adds asset references, so it never requests the sweep. The
 **cycle-end session** then inserts nothing at the stamp `max(now, the floor)`, which sets
 `settings.fetched_at` — so a quiet cycle, every feed answering 304, still moves it, and a stamp
-equal to the stored one bumps `gen` (D43) — evicts the seen pool by age and purges a dead or
-pool-disabled feed's entries (`EvictSeen`, the one full pass, run by the first cycle end of each UTC
+equal to the stored one bumps `gen` (D43) — evicts the seen pool by age and purges a pool-disabled feed's entries, both over `window = 0` rows
+only, and purges a dead feed's every row (D92; `EvictSeen`, the one full pass, run by the first cycle end of each UTC
 day of the stamp and recorded in `settings.seen_evicted_day`, D77: entries age only when the day
 changes), runs expiry (§3.5) and `COMMIT`s, and is followed by:
 
@@ -458,7 +466,7 @@ the bodies included, and readers read only committed rows. There is no recovery 
 transaction's one `COMMIT` is the whole crash argument. (Before D74, a crash could leave bytes past
 `pack_size` or an orphan next pack, which the next append trimmed or emptied.)
 
-### 3.4 Schema (version 4)
+### 3.4 Schema (version 5)
 
 ```sql
 feeds(
@@ -466,7 +474,7 @@ feeds(
   url TEXT NOT NULL UNIQUE,
   title, tag, nt INTEGER, exp INTEGER,           -- reader-facing
   recipe, ingest, pipe JSON, secrets JSON, dd INTEGER, dt INTEGER,   -- config
-  etag, last_modified, bg BLOB,                  -- fetch state
+  etag, last_modified,                           -- fetch state
   wm, ferr, last_ok, fail_streak, last_new,      -- health
   cb INTEGER NOT NULL DEFAULT 0,                 -- Σ isize of live articles
   ab INTEGER NOT NULL DEFAULT 0,                 -- Σ asset_refs.size owned, n > 0
@@ -507,7 +515,9 @@ watch_hits(article_id INTEGER, rule TEXT, read INTEGER NOT NULL DEFAULT 0,
            PRIMARY KEY(article_id, rule)) WITHOUT ROWID
 CREATE INDEX watch_rule   ON watch_hits(rule, article_id);
 CREATE INDEX watch_unread ON watch_hits(rule, article_id) WHERE read = 0;
-seen(feed_id INTEGER, hash INTEGER, day INTEGER, PRIMARY KEY(feed_id, hash)) WITHOUT ROWID
+seen(feed_id INTEGER, hash INTEGER, day INTEGER,
+     window INTEGER NOT NULL DEFAULT 0,        -- 1: in the feed's last non-empty response (D92)
+     PRIMARY KEY(feed_id, hash)) WITHOUT ROWID
 asset_refs(key TEXT PRIMARY KEY, n INTEGER NOT NULL, owner_feed INTEGER,
            size INTEGER NOT NULL) WITHOUT ROWID
 article_assets(article_id INTEGER NOT NULL, key TEXT NOT NULL,   -- the asset keys each live
@@ -558,6 +568,13 @@ growing to 436 MiB, about one slice of free pages (copying every body before dro
 would have left it at 782 MiB); drr.db and its WAL together peaked at 828 MiB. A fresh database
 runs it on empty tables.
 
+**Migration 5** (D92) is not a rebuild, in one `BEGIN IMMEDIATE`: it adds `seen.window INTEGER NOT
+NULL DEFAULT 0`, upserts each feed's `bg` hashes into `seen` with `window = 1` (a hash without a row
+gets a new one at `day = 0`, an existing row keeps its day), then runs `ALTER TABLE feeds DROP COLUMN
+bg`. A `bg` whose length is not a multiple of 4 is a warning naming the feed and its length, and that
+feed gets no window rows: refusing the migration would leave the new binary unable to open the store.
+A fresh database runs it on empty tables.
+
 Rules the schema encodes:
 
 - **Article ids** are allocated at commit, one global monotone sequence across feeds, never reused
@@ -601,8 +618,18 @@ Rules the schema encodes:
   unread count from `unread` (leaving both 0), sets `since` = now and bumps `gen`, in one
   transaction; `watch rm` deletes the hits and the row. Nothing backfills.
 - **Dedup**: `seen` keeps srr's semantics (per-feed horizon `dd`, store default in `settings`,
-  `dd = -1` off, `dt` title axis, the 4096 flood cap, dead-feed purge); `bg` keeps the
-  boundary-GUID snapshot.
+  `dd = -1` off, `dt` title axis, the 4096 flood cap on unflagged rows, dead-feed purge); its
+  `window` bit keeps the last response's GUID hashes un-aged (D92, formerly the `bg` snapshot).
+  Eviction touches `window = 0` rows only, so a window is never aged, never trimmed by the cap and
+  survives a 304 or a disabled pool; title-axis hashes never carry the bit. A URL change keeps every
+  `seen` row of the feed, window and pool, whoever makes it: an operator (`feed upd`, `feed apply`,
+  the admin API, MCP, the reader's feed dialog) or a fetch adopting its own auto-discovered URL;
+  an operator's change resets only the fetch state (`etag`, `last_modified`, `wm` and the health
+  fields), which belongs to the URL (D92, decision C). Most repoints are the same source (http to
+  https, feedburner to the origin, a moved feed, a `feed apply` putting a homepage URL back over the
+  discovered feed URL) and re-ingest nothing; a new source's first non-empty response replaces the
+  window and the old pool rows age out by the feed's horizon. Accepted consequence: a new source
+  whose GUIDs collide with the old one's skips those items.
 - **`cb`** = Σ of the live articles' `isize`, the uncompressed JSON length of each member (taken
   when the member is encoded; schema 1 read it from the member's gzip ISIZE trailer): + at insert,
   − at deletion — the feed's *live* content bytes, not srr's never-decreasing count.
@@ -1092,8 +1119,9 @@ linux` file, and on darwin the command fails with "drr import srr requires Linux
   drr fetches later start unread. Each imported row gets its `articles_fts` entry
   (`foldSearchText(title)`) and its `article_assets` rows; `total`/`unread`/`cb` (Σ `isize`) are
   computed from the imported rows, and each rule's `total` from its imported hits (`unread` 0).
-- **Everything else**: feeds keep their ids, config, health and `etag`/`last_modified`/`bg` (so the
-  first drr fetch is incremental, not a re-ingest); recipes; the seen pool; the `dd` default.
+- **Everything else**: feeds keep their ids, config, health and `etag`/`last_modified` (so the
+  first drr fetch is incremental, not a re-ingest); recipes; the seen pool, srr's per-feed `bg`
+  becoming `window = 1` rows (`SetSeenWindow(feed, bg, 0)`, D92); the `dd` default.
 - **Watch rules**: each rule's hits are computed by evaluating its spec (`mod.ParseMatch`) over every
   imported article with id ≥ `wf[r]` — a one-time import pass, not a backfill, which also fills srr's
   `[wc, total_art)` sync gap. `since` = the `fetched_at` of the first imported article with
@@ -1249,8 +1277,8 @@ operator's go-ahead.
   seeds 12345, 7, 99 and 2026, plus one store ending on a live delta chain, each checked against its
   own `chaos-oracle.json`; (b) one small store scripted with srr's CLI over local feeds: two watch
   rules (one created mid-history), assets shared by two feeds plus one referenced key deleted from
-  disk, a non-default recipe with feed overrides and a secrets grant, `etag`/`last_modified`/`bg` on a
-  feed, and seen entries with `dd`/`dt`; its expectation is a recorded dump of the imported rows.
+  disk, a non-default recipe with feed overrides and a secrets grant, `etag`/`last_modified` on a
+  feed, a `bg` snapshot (read back as window rows), and seen entries with `dd`/`dt`; its expectation is a recorded dump of the imported rows.
 - **Performance gate** (`make perf`): a 1M-row drr database built by bulk SQL with bodies whose
   stored gzip members follow the production store's sizes (median ≈ 2.3 KB, p95 ≈ 7.2 KB, ≈ 23 %
   over 4 KB, max ≈ 280 KB), so its rows have production's density, and cached per schema version,

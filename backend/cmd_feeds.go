@@ -298,7 +298,7 @@ type UpdCmd struct {
 
 	ID      int      `arg:""                help:"Feed id to update."`
 	Title   *string  `short:"t" optional:"" help:"Feed title (empty rejected)."`
-	URL     *string  `short:"u" optional:"" help:"Feed RSS url. Changing it resets the feed's fetch state (etag/watermark/dedup)."`
+	URL     *string  `short:"u" optional:"" help:"Feed RSS url. Changing it resets the feed's fetch state (etag/watermark) and keeps its dedup memory."`
 	Tag     *string  `short:"g" optional:"" help:"Feed tag. Empty (\"\") to clear."`
 	Recipe  *string  `short:"r" optional:"" help:"Recipe name (must exist). Empty (\"\") to clear (⇒ default)."`
 	Ingest  *string  `short:"i" optional:"" help:"Feed-level ingest override. Empty (\"\") to clear (⇒ recipe's)."`
@@ -369,9 +369,11 @@ func claimURL(ctx context.Context, db *DB, ch *Feed, self int, url string) error
 }
 
 // setFeedURL points the feed at url, preserving the per-feed fetch
-// state (ETag/Watermark/BoundaryGUIDs/LastModified/FetchError) when the URL is
-// unchanged and resetting it when the URL changes — a new source shares no
-// dedup/cache history with the old one.
+// state (ETag/Watermark/LastModified/FetchError) when the URL is
+// unchanged and resetting it when the URL changes: the validators and the
+// health belong to the URL. The dedup memory does not: the feed's seen rows,
+// window and pool, stay when DB.SaveFeed writes the new URL (D92, decision
+// C; SaveFeed says why).
 func setFeedURL(ch *Feed, url string) {
 	if ch.URL == url {
 		return

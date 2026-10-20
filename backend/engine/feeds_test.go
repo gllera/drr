@@ -59,7 +59,7 @@ func TestInsertFeedRoundTripsEveryColumn(t *testing.T) {
 			DedupDays: 14, DedupTitle: true,
 		},
 		FetchState: FetchState{
-			ETag: `"e1"`, LastModified: "Mon, 02 Jan 2006 15:04:05 GMT", BG: []uint32{1, 0xdeadbeef, 0xffffffff},
+			ETag: `"e1"`, LastModified: "Mon, 02 Jan 2006 15:04:05 GMT",
 			Watermark: 1_690_000_000, FetchError: "boom", LastOK: 1_690_000_100, FailStreak: 3, LastNew: 1_690_000_050,
 		},
 		CreatedAt: 1_700_000_000,
@@ -80,35 +80,35 @@ func TestInsertFeedRoundTripsEveryColumn(t *testing.T) {
 	}
 }
 
-// Empty lists and an empty bg are stored as NULL and read back as nil.
-func TestEmptyListsAndBGAreNull(t *testing.T) {
+// Empty lists are stored as NULL and read back as nil.
+func TestEmptyListsAreNull(t *testing.T) {
 	s := openT(t, Options{})
 	id := addFeed(t, s, "https://a.example/f", func(f *NewFeed) {
-		f.Pipe, f.Secrets, f.BG = []string{}, nil, []uint32{}
+		f.Pipe, f.Secrets = []string{}, nil
 	})
 	mustRead(t, s, func(tx *Tx) error {
 		var nulls int
 		if err := tx.tx.QueryRowContext(ctx,
-			`SELECT (pipe IS NULL) + (secrets IS NULL) + (bg IS NULL) FROM feeds WHERE id = ?`, id).Scan(&nulls); err != nil {
+			`SELECT (pipe IS NULL) + (secrets IS NULL) FROM feeds WHERE id = ?`, id).Scan(&nulls); err != nil {
 			return err
 		}
-		if nulls != 3 {
-			t.Errorf("%d of pipe/secrets/bg are NULL, want 3", nulls)
+		if nulls != 2 {
+			t.Errorf("%d of pipe/secrets are NULL, want 2", nulls)
 		}
 		return nil
 	})
-	if f := feedRow(t, s, id); f.Pipe != nil || f.Secrets != nil || f.BG != nil {
-		t.Errorf("read back pipe %v secrets %v bg %v, want nil", f.Pipe, f.Secrets, f.BG)
+	if f := feedRow(t, s, id); f.Pipe != nil || f.Secrets != nil {
+		t.Errorf("read back pipe %v secrets %v, want nil", f.Pipe, f.Secrets)
 	}
 	// And a patch back to empty clears a stored value.
 	mustWrite(t, s, func(tx *Tx) error {
-		return tx.UpdateFeed(ctx, id, FeedPatch{BG: ptr([]uint32{7}), Pipe: ptr([]string{"#x"})})
+		return tx.UpdateFeed(ctx, id, FeedPatch{Pipe: ptr([]string{"#x"})})
 	})
 	mustWrite(t, s, func(tx *Tx) error {
-		return tx.UpdateFeed(ctx, id, FeedPatch{BG: ptr([]uint32(nil)), Pipe: ptr([]string{})})
+		return tx.UpdateFeed(ctx, id, FeedPatch{Pipe: ptr([]string{})})
 	})
-	if f := feedRow(t, s, id); f.Pipe != nil || f.BG != nil {
-		t.Errorf("after clearing: pipe %v bg %v, want nil", f.Pipe, f.BG)
+	if f := feedRow(t, s, id); f.Pipe != nil {
+		t.Errorf("after clearing: pipe %v, want nil", f.Pipe)
 	}
 }
 
@@ -198,7 +198,7 @@ func TestUpdateFeedWritesOnlyThePatchedColumns(t *testing.T) {
 func TestUpdateFeedEqualValuesWriteNothing(t *testing.T) {
 	s := openT(t, Options{})
 	id := addFeed(t, s, "https://a.example/f", func(f *NewFeed) {
-		f.Tag, f.ExpireDays, f.Pipe, f.BG = "t", 3, []string{"#x"}, []uint32{9}
+		f.Tag, f.ExpireDays, f.Pipe = "t", 3, []string{"#x"}
 	})
 	gen := settingsOf(t, s).Gen
 	mustWrite(t, s, func(tx *Tx) error {
@@ -208,7 +208,7 @@ func TestUpdateFeedEqualValuesWriteNothing(t *testing.T) {
 		}
 		if err := tx.UpdateFeed(ctx, id, FeedPatch{
 			URL: ptr("https://a.example/f"), Title: ptr("https://a.example/f"), Tag: ptr("t"),
-			ExpireDays: ptr(3), Pipe: ptr([]string{"#x"}), BG: ptr([]uint32{9}), ETag: ptr(""),
+			ExpireDays: ptr(3), Pipe: ptr([]string{"#x"}), ETag: ptr(""),
 		}); err != nil {
 			return err
 		}
@@ -248,7 +248,6 @@ func TestUpdateFeedGenRule(t *testing.T) {
 		{"dt", FeedPatch{DedupTitle: ptr(true)}, false},
 		{"etag", FeedPatch{ETag: ptr("e")}, false},
 		{"last_modified", FeedPatch{LastModified: ptr("lm")}, false},
-		{"bg", FeedPatch{BG: ptr([]uint32{1})}, false},
 		{"wm", FeedPatch{Watermark: ptr(int64(5))}, false},
 		{"ferr", FeedPatch{FetchError: ptr("x")}, false},
 		{"last_ok", FeedPatch{LastOK: ptr(int64(5))}, false},

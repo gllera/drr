@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"database/sql"
+	"encoding/binary"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -25,15 +26,16 @@ type migration struct {
 	up func(ctx context.Context, tx *sql.Tx, dir string) error
 }
 
-// migrations is the ordered schema history: migrations[k-1].version == k. A
-// var so tests can append a version.
-var migrations = []migration{{1, false, migrateV1}, {2, false, migrateV2}, {3, false, migrateV3}, {4, true, migrateV4}}
+// migrations is the ordered schema history: migrations[k-1].version == k (version 5
+// adds seen.window, D92). A var so tests can append a version.
+var migrations = []migration{{1, false, migrateV1}, {2, false, migrateV2}, {3, false, migrateV3}, {4, true, migrateV4}, {5, false, migrateV5}}
 
 func latestVersion() int { return migrations[len(migrations)-1].version }
 
 // schemaV1 is spec §3.4's schema, as version 1 created it; migrateV2 turns
-// it into version 2. Columns the spec types as JSON are TEXT
-// holding JSON (a declared type of "JSON" would get NUMERIC affinity).
+// it into version 2 (its seen table gains window in version 5, D92). Columns the
+// spec types as JSON are TEXT holding JSON (a declared type of "JSON" would get
+// NUMERIC affinity).
 const schemaV1 = `
 CREATE TABLE feeds(
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -132,6 +134,74 @@ CREATE INDEX IF NOT EXISTS articles_id_feed ON articles(id, feed_id);
 func migrateV3(ctx context.Context, tx *sql.Tx, _ string) error {
 	_, err := tx.ExecContext(ctx, schemaV3)
 	return err
+}
+
+// Schema 5 (D92) adds seen.window: 1 marks a GUID hash of the feed's most
+// recent non-empty response, the boundary snapshot feeds.bg held until it
+// moves here. Eviction never touches a flagged row. The migration adds the
+// column, upserts every feed's bg hashes as flagged rows (a new row at day 0,
+// an existing row keeps its day and gains the bit) and drops feeds.bg.
+// Not a rebuild: DROP COLUMN rewrites only the feeds rows. A bg that is no
+// u32 array (its length not a multiple of 4) is warned about and skipped:
+// its feed starts with no window, a one-time re-ingest of its current
+// response at worst, where refusing the migration would leave the new binary
+// unable to open the store at all.
+const schemaV5 = "ALTER TABLE seen ADD COLUMN window INTEGER NOT NULL DEFAULT 0"
+
+func migrateV5(ctx context.Context, tx *sql.Tx, _ string) error {
+	if _, err := tx.ExecContext(ctx, schemaV5); err != nil {
+		return err
+	}
+	type bgRow struct {
+		feed int
+		bg   []byte
+	}
+	rows, err := queryAll(ctx, tx, func(r *sql.Rows, b *bgRow) error { return r.Scan(&b.feed, &b.bg) },
+		`SELECT id, bg FROM feeds WHERE bg IS NOT NULL ORDER BY id`)
+	if err != nil {
+		return err
+	}
+	up, err := tx.PrepareContext(ctx, `INSERT INTO seen(feed_id, hash, day, window) VALUES (?, ?, 0, 1)
+ON CONFLICT(feed_id, hash) DO UPDATE SET window = 1`)
+	if err != nil {
+		return err
+	}
+	defer up.Close()
+	var feeds, n int
+	for _, r := range rows {
+		hs, err := decodeBGV4(r.bg)
+		if err != nil {
+			slog.Warn("migrating seen: a malformed bg, its feed gets no window rows", "feed", r.feed, "bytes", len(r.bg))
+			continue
+		}
+		for _, h := range hs {
+			if _, err := up.ExecContext(ctx, r.feed, int64(h)); err != nil {
+				return err
+			}
+			n++
+		}
+		if len(hs) > 0 {
+			feeds++
+		}
+	}
+	if feeds > 0 {
+		slog.Info("migrating seen: the boundary snapshot becomes window rows", "feeds", feeds, "rows", n)
+	}
+	_, err = tx.ExecContext(ctx, `ALTER TABLE feeds DROP COLUMN bg`)
+	return err
+}
+
+// decodeBGV4 reads schema 4's feeds.bg, a little-endian u32 array; it exists
+// for migrateV5 only.
+func decodeBGV4(b []byte) ([]uint32, error) {
+	if len(b)%4 != 0 {
+		return nil, fmt.Errorf("%d bytes is not a u32 array", len(b))
+	}
+	bg := make([]uint32, len(b)/4)
+	for i := range bg {
+		bg[i] = binary.LittleEndian.Uint32(b[4*i:])
+	}
+	return bg, nil
 }
 
 // Schema 4 (D77) moves each body out of its articles row into a 1:1 side

@@ -153,8 +153,8 @@ func TestMigrateV2CarriesEveryMember(t *testing.T) {
 		t.Errorf("the migration changed packs/: %d files before, %d after, or their bytes", len(packsBefore), len(packsAfter))
 	}
 
-	if v := queryInt(t, s, `PRAGMA user_version`); v != 4 {
-		t.Errorf("user_version = %d, want 4", v)
+	if v := queryInt(t, s, `PRAGMA user_version`); v != 5 {
+		t.Errorf("user_version = %d, want 5", v)
 	}
 	if n := queryInt(t, s, `SELECT count(*) FROM sqlite_schema WHERE type = 'index' AND name IN ('articles_feed_fetched', 'articles_id_feed')`); n != 2 {
 		t.Errorf("%d of the 2 migration-3 indexes exist, want 2", n)
@@ -375,11 +375,11 @@ func v1Fixture3Off(t *testing.T) int64 {
 	return int64(len(prepT(t, v1Fixture()[0].ad).Member))
 }
 
-// A fresh store runs migrations 1 to 4 on empty tables: version 4, the
+// A fresh store runs migrations 1 to 5 on empty tables: version 5, the
 // article_assets and bodies tables, no body column on articles, and no
 // packs/ directory. It logs no "migrating drr.db" line, which is for
 // existing data (D74), and no progress: there is no article to migrate.
-func TestFreshStoreIsSchemaFour(t *testing.T) {
+func TestFreshStoreIsSchemaFive(t *testing.T) {
 	logs := captureSlog(t)
 	s := openT(t, Options{})
 	for _, unwanted := range []string{"migrating drr.db", "migrating articles", "migrating bodies"} {
@@ -387,8 +387,8 @@ func TestFreshStoreIsSchemaFour(t *testing.T) {
 			t.Errorf("opening a fresh store logged %q:\n%s", unwanted, logs.String())
 		}
 	}
-	if v := queryInt(t, s, `PRAGMA user_version`); v != 4 {
-		t.Errorf("user_version = %d, want 4", v)
+	if v := queryInt(t, s, `PRAGMA user_version`); v != 5 {
+		t.Errorf("user_version = %d, want 5", v)
 	}
 	if n := queryInt(t, s, `SELECT count(*) FROM pragma_table_info('articles') WHERE name = 'body'`); n != 0 {
 		t.Error("a fresh store's articles table has a body column")

@@ -240,7 +240,7 @@ func writeSetup(ctx context.Context, st *engine.Store, s *snapshot, now int64, b
 					DedupDays: c.DedupDays, DedupTitle: c.DedupTitle,
 				},
 				FetchState: engine.FetchState{
-					ETag: fst.ETag, LastModified: fst.LastModified, BG: fst.BG,
+					ETag: fst.ETag, LastModified: fst.LastModified,
 					Watermark: p.Watermark, FetchError: p.FetchError, LastOK: p.LastOK,
 					FailStreak: p.FailStreak, LastNew: p.LastNew,
 				},
@@ -256,6 +256,14 @@ func writeSetup(ctx context.Context, st *engine.Store, s *snapshot, now int64, b
 			day  int64
 		}
 		groups := map[day][]uint32{}
+		// The window rows (D92) are srr's bg; one that is also a sidecar entry
+		// is the same row, so V5's count is the union per feed.
+		pooled := map[int]map[uint32]bool{}
+		for _, id := range s.ids {
+			if len(s.seen.Feeds[id].BG) > 0 {
+				pooled[id] = map[uint32]bool{}
+			}
+		}
 		for _, e := range s.seen.Entries {
 			if _, ok := s.man.Feeds[e.Feed]; !ok {
 				b.seenDropped++
@@ -264,6 +272,9 @@ func writeSetup(ctx context.Context, st *engine.Store, s *snapshot, now int64, b
 			k := day{e.Feed, int64(e.Day)}
 			groups[k] = append(groups[k], e.Hash)
 			b.seenRows++
+			if m := pooled[e.Feed]; m != nil {
+				m[e.Hash] = true
+			}
 		}
 		keys := slices.SortedFunc(maps.Keys(groups), func(x, y day) int {
 			if x.feed != y.feed {
@@ -274,6 +285,21 @@ func writeSetup(ctx context.Context, st *engine.Store, s *snapshot, now int64, b
 		for _, k := range keys {
 			if err := tx.StampSeen(ctx, k.feed, groups[k], k.day); err != nil {
 				return fmt.Errorf("seen pool of feed %d: %w", k.feed, err)
+			}
+		}
+		for _, id := range s.ids {
+			bg := s.seen.Feeds[id].BG
+			if len(bg) == 0 {
+				continue
+			}
+			if err := tx.SetSeenWindow(ctx, id, bg, 0); err != nil {
+				return fmt.Errorf("window of feed %d: %w", id, err)
+			}
+			for _, h := range bg {
+				if !pooled[id][h] {
+					pooled[id][h] = true
+					b.seenRows++
+				}
 			}
 		}
 		for _, r := range s.rules {

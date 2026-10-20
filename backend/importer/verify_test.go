@@ -95,12 +95,13 @@ func TestVerifyFailsOnLostSeenRows(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
-	// Unix-day 40000 is past every row's horizon: the store loses the pool.
+	// Unix-day 40000 is past every row's horizon: the store loses the pool's
+	// unflagged rows; bg's two window rows survive eviction (D92).
 	if err := st.Write(ctx, func(tx *engine.Tx) error { return tx.EvictSeen(ctx, 40000) }); err != nil {
 		t.Fatal(err)
 	}
 	_, err = verify(ctx, st, src.dir, s, b, verifyOptions{sample: 1000})
-	wantVerifyErr(t, err, "V5: 0 seen rows imported, the sidecar has 3")
+	wantVerifyErr(t, err, "V5: 2 seen rows imported, the sidecar has 5")
 }
 
 func TestVerifyComparesMembersWithTheRawSrrLines(t *testing.T) {

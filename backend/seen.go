@@ -5,24 +5,32 @@ import (
 	"drr/ingest"
 )
 
-// The seen pool is drr's persistent, age-bounded dedup memory: the `seen`
-// table, remembering per feed the last day each item GUID (and, optionally,
-// folded title) was present in the feed window. It catches re-promotion
-// duplicates — a feed re-publishing an old item with a fresh pubDate but a
-// stable GUID that has fallen out of the small per-feed BoundaryGUIDs
-// snapshot — which neither the watermark (the re-dated pub sits above it) nor
-// bg (the GUID aged out) can. The engine owns the rows (stamp, age, flood cap,
+// The seen pool is drr's dedup memory: the `seen` table, remembering per feed
+// the last day each item GUID (and, optionally, folded title) was present in
+// the feed's response. It catches re-promotion duplicates — a feed
+// re-publishing an old item with a fresh pubDate but a stable GUID after it
+// left the feed's window — which the watermark cannot (the re-dated pub sits
+// above it). The engine owns the rows (stamp, window, age, flood cap,
 // dead-feed purge: engine/seen.go); a fetch cycle copies the selected feeds'
 // rows into a seenPool in its snapshot (DB.seenSnapshot), the fan-out reads
-// it lock-free, and each feed's write session stamps what its record saw, if
+// it lock-free, and each feed's write session writes what its record saw, if
 // the record survived (D75).
 //
-// The pool does NOT make bg redundant (FMT3): the pool is age-bounded (the
-// cycle end's eviction sweeps the whole pool once per UTC day, D77, so a feed
-// that 304s past its horizon keeps nothing; a feed's session trims only its
-// own flood cap, EvictSeenCap, D75) and gated per feed (DedupDays == -1 turns it off),
-// while bg is an un-aged, ungated snapshot of the last window. They cover complementary failures —
-// see Feed.BoundaryGUIDs for the full case.
+// A row's window bit (D92) marks the GUID hashes of the feed's most recent
+// non-empty response: an un-aged snapshot of the last window, which was the
+// feeds row's bg blob before D92. FMT3's argument — the snapshot is not
+// redundant with the pool — now holds between the flagged and unflagged rows
+// of one table. Unflagged rows are AGE-BOUNDED (the cycle end's eviction
+// sweeps the whole pool once per UTC day, D77, so a feed that 304s past its
+// horizon keeps none of them; a feed's session trims only its own flood cap,
+// EvictSeenCap, D75) and GATED PER FEED (DedupDays == -1 turns them off and
+// purges them). Flagged rows are neither: no age pass, purge or flood cap
+// touches them while the feed lives, and the classification consults them
+// with the pool on or off. On a dateless feed (no pubDate ⇒ Watermark stays 0
+// ⇒ no watermark floor) either gap in the unflagged rows would re-ingest the
+// whole window; the flagged ones cover both. Pinned by
+// TestFetchDatelessWindowDedupedAfterPoolHorizon and
+// TestFetchDisabledPoolKeepsItsWindow.
 
 const (
 	// The dedup horizon and its off switch live in the engine
@@ -32,18 +40,46 @@ const (
 	dedupDisabled    = engine.DedupDisabled
 )
 
+// seenEntry is one seen row as the pool holds it: the day it was last seen
+// (unix days) and its window bit (D92).
+type seenEntry struct {
+	day    uint16
+	window bool
+}
+
+// windowSum fingerprints a feed's window (D92): how many hashes carry the
+// bit, their sum, and the sum of each one's high 16 bits times its low 16
+// bits (which tells apart two windows of one count and sum). The stale-fetch
+// guard compares the one a fetch's snapshot held with the live one
+// (applyFetched, engine.Tx.SeenWindowSum, which computes it the same way).
+type windowSum struct {
+	n         int
+	sum, prod int64
+}
+
+// add counts hash h into the fingerprint.
+func (w *windowSum) add(h uint32) {
+	w.n++
+	w.sum += int64(h)
+	w.prod += int64(h>>16) * int64(h&0xffff)
+}
+
 // seenPool is the fan-out's read-only view of the pool: one flat map keyed
-// feed_id<<32 | hash → the day it was last seen (unix days). Reads (has) are
-// lock-free — the pool is the cycle's snapshot, immutable during the
-// concurrent feed fan-out; each feed's new stamps ride its record to its write
-// session instead. Every method is nil-receiver-safe so the fetch tests'
-// pool-less fetchRun literals (and a feed with the pool disabled) don't panic.
+// feed_id<<32 | hash → the row, and each feed's window fingerprint. Reads
+// (has, lookup, window) are lock-free — the pool is the cycle's snapshot,
+// immutable during the concurrent feed fan-out; each feed's new stamps and
+// window ride its record to its write session instead. Every method is
+// nil-receiver-safe so the fetch tests' pool-less fetchRun literals (and a
+// feed with the pool disabled) don't panic.
 type seenPool struct {
-	m map[uint64]uint16
+	m map[uint64]seenEntry
+	// win is each feed's window fingerprint, kept as load fills m: a guard
+	// record reads its feed's in O(1), never a scan of m.
+	win map[int]windowSum
 }
 
 func newSeenPool() *seenPool {
-	return &seenPool{m: map[uint64]uint16{}}
+	return &seenPool{m: map[uint64]seenEntry{}, win: map[int]windowSum{}}
 }
 
 // seenKey packs a feed id and a u32 hash into the pool's map key. drr's feed
@@ -62,8 +98,8 @@ func fnv32(s string) uint32 { return ingest.Hash(s) }
 // same tokens collide — the intended title-dedup behavior.
 func titleHash(title string) uint32 { return fnv32(engine.Fold(title)) }
 
-// has reports whether (feedID, hash) is remembered. Pure read: no lazy init, no
-// memoization, so concurrent fan-out readers need no lock.
+// has reports whether (feedID, hash) has a row, flagged or not. Pure read: no
+// lazy init, no memoization, so concurrent fan-out readers need no lock.
 func (p *seenPool) has(feedID int, h uint32) bool {
 	if p == nil {
 		return false
@@ -72,11 +108,39 @@ func (p *seenPool) has(feedID int, h uint32) bool {
 	return ok
 }
 
-// stamp records that (feedID, hash) was present on day: how seenSnapshot
-// fills the pool from the seen rows.
-func (p *seenPool) stamp(feedID int, h uint32, day uint16) {
+// lookup reports, in one map read, whether (feedID, hash) has a row (pooled)
+// and whether that row carries the window bit (flagged, D92): the
+// classification asks both of every GUID (Feed.fetchURL). A pure read, like
+// has.
+func (p *seenPool) lookup(feedID int, h uint32) (pooled, flagged bool) {
+	if p == nil {
+		return false, false
+	}
+	e, ok := p.m[seenKey(feedID, h)]
+	return ok, e.window
+}
+
+// window is the feed's window fingerprint as the snapshot read it (D92): the
+// guard record's priorWindow.
+func (p *seenPool) window(feedID int) windowSum {
+	if p == nil {
+		return windowSum{}
+	}
+	return p.win[feedID]
+}
+
+// load copies one seen row into the pool as it is, and counts a flagged one
+// into its feed's window fingerprint: how seenSnapshot fills the pool from
+// the seen rows, each row once (LoadSeen's rows are distinct by the primary
+// key).
+func (p *seenPool) load(feedID int, h uint32, day uint16, window bool) {
 	if p == nil {
 		return
 	}
-	p.m[seenKey(feedID, h)] = day
+	p.m[seenKey(feedID, h)] = seenEntry{day: day, window: window}
+	if window {
+		w := p.win[feedID]
+		w.add(h)
+		p.win[feedID] = w
+	}
 }

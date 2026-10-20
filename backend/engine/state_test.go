@@ -89,7 +89,7 @@ func TestStateCarriesTheFeedRows(t *testing.T) {
 // commands, secret scopes, dedup tuning and fetch validators stay private
 // (the leak-shrinker survives the move to a private API).
 func TestStateReadsNoConfigColumns(t *testing.T) {
-	for _, col := range []string{"recipe", "ingest", "pipe", "secrets", "dd", "dt", "etag", "last_modified", "bg", "created_at"} {
+	for _, col := range []string{"recipe", "ingest", "pipe", "secrets", "dd", "dt", "etag", "last_modified", "created_at"} {
 		for _, field := range strings.FieldsFunc(stateFeedsSQL, func(r rune) bool { return r == ',' || r == ' ' || r == '\n' || r == '(' || r == ')' }) {
 			if field == col {
 				t.Errorf("stateFeedsSQL reads %s", col)

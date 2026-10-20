@@ -403,6 +403,15 @@ terminal first, as for schema 2, is the recommended way. A
 `drr store vacuum` afterwards (below) is optional: on the development box it returned those pages to
 the filesystem in 2.0–2.3 s (457,322,496 to 416,960,512 bytes, 436 to 398 MiB).
 
+Schema version 5 (D92) moves each feed's boundary-GUID snapshot out of `feeds.bg` into the `seen`
+table as a `window` bit. It is fast and not a rebuild: one transaction adds `seen.window`, writes each
+feed's `bg` hashes as window rows and drops `feeds.bg`, so it needs no disk budget and runs in a
+moment, applied by `drr serve` at startup or by `drr store migrate`. A `bg` that is not a whole
+array of 4-byte hashes is logged as a warning naming the feed and skipped: that feed starts with no
+window, so it may ingest its current response again once. Like migrations 2 to 4 it is
+one-way for the binary: the previous binary refuses a schema-5 file, and the way back is the backup,
+so take `drr store backup` (section 8) with the running binary before you deploy the new one.
+
 D78 changes no schema version, but its first write stores `automerge=0` and `crisismerge=32` in the
 search index's own FTS5 configuration inside `drr.db`, and from then on drr merges the index itself
 after each fetch cycle, a feed deletion, a repair and an import. A binary older than D78 running on

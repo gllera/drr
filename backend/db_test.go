@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -116,6 +117,61 @@ func TestSaveFeedWritesOnlyTheChangedColumns(t *testing.T) {
 	}
 	if g := storeGen(t); g != gen0+1 {
 		t.Fatalf("gen moved to %d on an unchanged save, want %d", g, gen0+1)
+	}
+}
+
+// D92 (I, decision C): SaveFeed is a plain diff-and-write. A URL change keeps
+// every seen row of the feed, window and pool, as any other edit does: a
+// same-source repoint must re-ingest nothing (setFeedURL resets the fetch
+// state, never the dedup memory).
+func TestSaveFeedURLChangeKeepsSeen(t *testing.T) {
+	db, _ := setupTestDB(t)
+	seedFeed(t, db, &Feed{Title: "A", URL: "https://a.example/f"})
+	if err := withDB(true, func(ctx context.Context, db *DB) error {
+		if err := db.Tx().StampSeen(ctx, 0, []uint32{1}, 100); err != nil {
+			return err
+		}
+		return db.Tx().SetSeenWindow(ctx, 0, []uint32{2}, 100)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	rows := func() map[uint32]bool {
+		t.Helper()
+		out := map[uint32]bool{}
+		if err := withDB(false, func(ctx context.Context, db *DB) error {
+			return db.Tx().LoadSeen(ctx, []int{0}, func(_ int, h uint32, _ int64, window bool) { out[h] = window })
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	save := func(edit func(cur *Feed)) {
+		t.Helper()
+		if err := withDB(true, func(ctx context.Context, db *DB) error {
+			base, err := db.FeedByID(ctx, 0)
+			if err != nil {
+				return err
+			}
+			cur := base.clone()
+			edit(cur)
+			return db.SaveFeed(ctx, base, cur)
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := map[uint32]bool{1: false, 2: true}
+	if got := rows(); !maps.Equal(got, want) {
+		t.Fatalf("seeded rows = %v, want %v", got, want)
+	}
+
+	save(func(cur *Feed) { cur.Title = "B" })
+	if got := rows(); !maps.Equal(got, want) {
+		t.Errorf("rows after a title edit = %v, want %v untouched", got, want)
+	}
+
+	save(func(cur *Feed) { cur.URL = "https://b.example/f" })
+	if got := rows(); !maps.Equal(got, want) {
+		t.Errorf("rows after a URL change = %v, want %v kept: a repoint keeps the window and the pool", got, want)
 	}
 }
 
@@ -292,12 +348,12 @@ func TestAddFeedRefusesEngineOwnedValues(t *testing.T) {
 }
 
 // AddFeed writes config and fetch state in one INSERT: a seeded ETag,
-// watermark, error, streak, health stamps and boundary GUIDs persist, and
-// created_at is set.
+// watermark, error, streak and health stamps persist, and created_at is set.
+// (The window is no feed field since D92: it is seen rows.)
 func TestAddFeedPersistsSeededFetchState(t *testing.T) {
 	db, _ := setupTestDB(t)
 	f := &Feed{Title: "A", URL: "http://x/a", ETag: "e", LastModified: "lm", Watermark: 5, FetchError: "x",
-		FailStreak: 2, LastOK: 7, LastNew: 9, BoundaryGUIDs: []uint32{1, 2}}
+		FailStreak: 2, LastOK: 7, LastNew: 9}
 	if err := db.AddFeed(f); err != nil {
 		t.Fatal(err)
 	}

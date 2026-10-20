@@ -5,8 +5,8 @@ key="fetched_at" value=1791284410
 name="articles" seq=7
 name="feeds" seq=1
 [feeds]
-id=0 url="https://feeds.example.com/a" title="Feed A" tag="news" nt=0 exp=0 recipe="" ingest="sh \"$FIXTURE_DIR/ingest.sh\"" pipe=NULL secrets=NULL dd=7 dt=1 etag="\"a-3\"" last_modified="Mon, 05 Oct 2026 12:00:00 GMT" bg=x'68000000' wm=1791199800 ferr="" last_ok=1791284410 fail_streak=0 last_new=1791284410 cb=540 ab=0 total=4 unread=0 created_at=0
-id=1 url="https://feeds.example.com/b" title="Feed B" tag="news" nt=0 exp=365 recipe="clip" ingest="sh \"$FIXTURE_DIR/ingest.sh\"" pipe="[\"#default\",\"#minify\"]" secrets="[\"other\"]" dd=0 dt=0 etag="" last_modified="" bg=x'cb000000' wm=1791194400 ferr="" last_ok=1791284410 fail_streak=0 last_new=1791284410 cb=484 ab=138 total=3 unread=0 created_at=0
+id=0 url="https://feeds.example.com/a" title="Feed A" tag="news" nt=0 exp=0 recipe="" ingest="sh \"$FIXTURE_DIR/ingest.sh\"" pipe=NULL secrets=NULL dd=7 dt=1 etag="\"a-3\"" last_modified="Mon, 05 Oct 2026 12:00:00 GMT" wm=1791199800 ferr="" last_ok=1791284410 fail_streak=0 last_new=1791284410 cb=540 ab=0 total=4 unread=0 created_at=0
+id=1 url="https://feeds.example.com/b" title="Feed B" tag="news" nt=0 exp=365 recipe="clip" ingest="sh \"$FIXTURE_DIR/ingest.sh\"" pipe="[\"#default\",\"#minify\"]" secrets="[\"other\"]" dd=0 dt=0 etag="" last_modified="" wm=1791194400 ferr="" last_ok=1791284410 fail_streak=0 last_new=1791284410 cb=484 ab=138 total=3 unread=0 created_at=0
 [recipes]
 name="clip" ingest="" pipe="[\"#sanitize\"]" secrets="[\"demo\"]"
 name="default" ingest="" pipe="[\"#sanitize\",\"#minify\"]" secrets=NULL
@@ -21,17 +21,17 @@ article_id=6 rule="early" read=1
 article_id=6 rule="late" read=1
 article_id=7 rule="early" read=1
 [seen]
-feed_id=0 hash=101 day=20732
-feed_id=0 hash=102 day=20732
-feed_id=0 hash=103 day=20732
-feed_id=0 hash=104 day=20732
-feed_id=0 hash=1692155177 day=20732
-feed_id=0 hash=1909964841 day=20732
-feed_id=0 hash=3063672991 day=20732
-feed_id=0 hash=3638282235 day=20732
-feed_id=1 hash=201 day=20732
-feed_id=1 hash=202 day=20732
-feed_id=1 hash=203 day=20732
+feed_id=0 hash=101 day=20732 window=0
+feed_id=0 hash=102 day=20732 window=0
+feed_id=0 hash=103 day=20732 window=0
+feed_id=0 hash=104 day=20732 window=1
+feed_id=0 hash=1692155177 day=20732 window=0
+feed_id=0 hash=1909964841 day=20732 window=0
+feed_id=0 hash=3063672991 day=20732 window=0
+feed_id=0 hash=3638282235 day=20732 window=0
+feed_id=1 hash=201 day=20732 window=0
+feed_id=1 hash=202 day=20732 window=0
+feed_id=1 hash=203 day=20732 window=1
 [asset_refs]
 key="assets/26/26b94dda26090741.png" n=1 owner_feed=0 size=0
 key="assets/dc/dcd56398f05949d4.png" n=1 owner_feed=1 size=69

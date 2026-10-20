@@ -6,6 +6,7 @@ import (
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -14,10 +15,12 @@ import (
 )
 
 // fetchWithPool runs one fetchURL cycle threading a shared seenPool and a store
-// dedup-days default, then merges the feed's collected stamps into the pool at
-// `day` — exactly what cmd_fetch does after g.Wait(). It deliberately does NOT
-// evict (age/cap eviction is exercised directly on the pool in seen_test.go), so
-// a stamp survives regardless of `day` and the cross-fetch dedup is unambiguous.
+// dedup-days default, then applies the feed's record to the pool at `day` as
+// its write session applies it to the seen rows (D75, D92): each stamp
+// (StampSeen), then the window (SetSeenWindow; a fetch that produced none keeps
+// the last). It deliberately does NOT evict (age and cap eviction are the
+// engine's, pinned by its own tests), so a row survives regardless of `day`
+// and the cross-fetch dedup is unambiguous.
 func fetchWithPool(t *testing.T, ch *Feed, srv *httptest.Server, pool *seenPool, storeDedupDays int, day uint16) []*Item {
 	t.Helper()
 	buf := make([]byte, 1<<20)
@@ -37,13 +40,15 @@ func fetchWithPool(t *testing.T, ch *Feed, srv *httptest.Server, pool *seenPool,
 	for _, h := range ch.seenStamps {
 		pool.stamp(ch.id, h, day)
 	}
+	if len(ch.seenWindow) > 0 {
+		pool.setWindow(ch.id, ch.seenWindow, day)
+	}
 	return items
 }
 
 // T1 — the reported re-promotion bug. A feed re-publishes an old item with a
-// fresh pubDate but a stable GUID after that GUID has fallen out of the small bg
-// snapshot: today it re-ingests as a duplicate; the pool must remember it and
-// suppress it. Three fetches on one feed:
+// fresh pubDate but a stable GUID after that GUID has left the feed's window
+// (D92): only the pool's unflagged row remembers it, and it must suppress it. Three fetches on one feed:
 //
 //	X{guid=x,pub=Jan01} → 1 ; Y{guid=y,pub=Jan02} (X gone) → 1 ;
 //	X{guid=x,pub=Jan03} (re-promoted, fresh date, X back) → 0.
@@ -113,7 +118,7 @@ func TestFetchCycleSeenPoolSuppressesRepromotionEndToEnd(t *testing.T) {
 	if got := total(); got != 2 {
 		t.Fatalf("after cycle 2: articleTotal = %d, want 2 (Y new)", got)
 	}
-	current = itemX("Wed, 03 Jan 2024") // X re-promoted: fresh date, stable guid, out of bg
+	current = itemX("Wed, 03 Jan 2024") // X re-promoted: fresh date, stable guid, out of the window
 	runCycle()
 	if got := total(); got != 2 {
 		t.Errorf("after cycle 3: articleTotal = %d, want 2 (re-promotion suppressed by the seen pool)", got)
@@ -228,10 +233,11 @@ func TestFetchSeenPoolRecurringTitleNotSuppressedByDefault(t *testing.T) {
 	}
 }
 
-// T8 — a per-feed disabled pool (DedupDays == -1) falls back to exact bg-only
-// behavior: the T1 re-promotion is NOT suppressed (it re-ingests, today's
-// behavior), and the feed stamps nothing into the pool.
-func TestFetchSeenPoolDisabledFallsBackToBg(t *testing.T) {
+// T8 — a per-feed disabled pool (DedupDays == -1) falls back to the window
+// alone (D92): the T1 re-promotion is NOT suppressed (x left the window at
+// fetch2, so it re-ingests), and the feed stamps nothing — the pool holds
+// window entries only: the rows its windows wrote, the latest one flagged.
+func TestFetchSeenPoolDisabledFallsBackToTheWindow(t *testing.T) {
 	itemX := func(day string) string {
 		return fmt.Sprintf(`<rss version="2.0"><feed><item><title>Offer</title><guid>x</guid><pubDate>%s 00:00:00 GMT</pubDate></item></feed></rss>`, day)
 	}
@@ -243,21 +249,37 @@ func TestFetchSeenPoolDisabledFallsBackToBg(t *testing.T) {
 	defer srv.Close()
 	pool := newSeenPool()
 	ch := &Feed{Title: "T", DedupDays: -1} // pool disabled for this feed
+	fetch := func(n int) int {
+		t.Helper()
+		got := len(fetchWithPool(t, ch, srv, pool, 30, 100))
+		if len(ch.seenStamps) != 0 {
+			t.Errorf("disabled feed: fetch%d collected %d stamps, want 0", n, len(ch.seenStamps))
+		}
+		return got
+	}
 
 	current = itemX("Mon, 01 Jan 2024")
-	if got := fetchWithPool(t, ch, srv, pool, 30, 100); len(got) != 1 {
-		t.Fatalf("fetch1: got %d, want 1", len(got))
+	if got := fetch(1); got != 1 {
+		t.Fatalf("fetch1: got %d, want 1", got)
 	}
 	current = itemY
-	if got := fetchWithPool(t, ch, srv, pool, 30, 100); len(got) != 1 {
-		t.Fatalf("fetch2: got %d, want 1", len(got))
+	if got := fetch(2); got != 1 {
+		t.Fatalf("fetch2: got %d, want 1", got)
 	}
 	current = itemX("Wed, 03 Jan 2024")
-	if got := fetchWithPool(t, ch, srv, pool, 30, 100); len(got) != 1 {
-		t.Errorf("disabled feed: fetch3 ingested %d, want 1 (bg-only; no pool suppression)", len(got))
+	if got := fetch(3); got != 1 {
+		t.Errorf("disabled feed: fetch3 ingested %d, want 1 (window only; no pool suppression)", got)
 	}
-	if len(pool.m) != 0 {
-		t.Errorf("disabled feed stamped %d pool entries, want 0", len(pool.m))
+	// x is fetch3's window; y is fetch2's, unflagged now (the cycle end's
+	// disabled-feed purge deletes it). Nothing else: no stamp of either axis.
+	want := map[uint64]bool{seenKey(ch.id, ingest.Hash("x")): true, seenKey(ch.id, ingest.Hash("y")): false}
+	if len(pool.m) != len(want) {
+		t.Errorf("disabled feed has %d pool entries, want %d: its windows' rows only", len(pool.m), len(want))
+	}
+	for k, w := range want {
+		if e, ok := pool.m[k]; !ok || e.window != w {
+			t.Errorf("pool entry %#x = %+v (present %v), want window %v", k, e, ok, w)
+		}
 	}
 }
 
@@ -311,128 +333,20 @@ func TestFetchSeenPoolStaleAndEmptyDoNotStamp(t *testing.T) {
 	}
 }
 
-// An over-cap `must` item skipped from ingestion must NOT be stamped into the
-// pool. The boundary cap deliberately drops over-cap `must` items from ingestion
-// so they retry once the feed window shrinks below the cap (feed.go's over-cap
-// comment). If the pool stamped them, seenBefore would suppress them forever —
-// turning skip-and-retry into skip-forever, a silent article loss. The
-// construction pins the dropped item deterministically: maxBoundaryGUIDs already
-// stored A-items fill the cap as `prior`, so a single new B-item is the sole
-// `dropped` one. The behavioral proof is the third fetch: with B never stamped,
-// it ingests once its window has room; a stamped B would stay suppressed.
-func TestFetchSeenPoolOverCapDroppedItemNotSuppressed(t *testing.T) {
-	item := func(guid string) string { // dateless ⇒ always `must`
-		return fmt.Sprintf(`<item><title>%s</title><guid>%s</guid><link>https://e/%s</link></item>`, guid, guid, guid)
-	}
-	var a strings.Builder
-	for i := range maxBoundaryGUIDs {
-		a.WriteString(item(fmt.Sprintf("a%d", i)))
-	}
-	itemsA := a.String()
-	bItem := item("b-new")
-
-	var current string
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		fmt.Fprintf(w, `<rss version="2.0"><feed>%s</feed></rss>`, current)
-	}))
-	defer srv.Close()
-
-	pool := newSeenPool()
-	ch := &Feed{Title: "T"}
-
-	current = itemsA
-	if got := fetchWithPool(t, ch, srv, pool, 30, 100); len(got) != maxBoundaryGUIDs {
-		t.Fatalf("fetch1: got %d, want %d (all A-items new)", len(got), maxBoundaryGUIDs)
-	}
-	current = itemsA + bItem // over cap by one: the A-items are `prior`, B is the sole dropped item
-	if got := fetchWithPool(t, ch, srv, pool, 30, 100); len(got) != 0 {
-		t.Fatalf("fetch2: got %d, want 0 (A-items dedup; B is over-cap, skipped from ingestion)", len(got))
-	}
-	current = bItem // window shrinks to just B; the A-items aged out, so B now has room
-	if got := fetchWithPool(t, ch, srv, pool, 30, 100); len(got) != 1 {
-		t.Errorf("fetch3: got %d, want 1 (B was never ingested nor stamped, so it must ingest now)", len(got))
-	}
-}
-
-// The dual of the case above: an over-cap `dropped` item that the pool ALREADY
-// remembers (a re-promotion whose GUID aged out of bg but not the pool) must
-// keep its clock refreshed. The pool only ever holds stored GUIDs, so a dropped
-// pool-hit is genuinely stored — un-stamping it would let its entry age out and
-// re-ingest as a duplicate later. So the rule is "skip a dropped item ONLY when
-// the pool doesn't already know it". Construction: R is stored+pooled, falls out
-// of bg while staying pooled, then re-promotes into a >cap `must` window where
-// the bg-resident W items are `prior` and R is the sole dropped one — yet a
-// pool-hit, so its stamp day must advance to the latest fetch.
-func TestFetchSeenPoolOverCapPoolHitStaysRemembered(t *testing.T) {
-	item := func(guid string) string { // dateless ⇒ always `must`
-		return fmt.Sprintf(`<item><title>%s</title><guid>%s</guid><link>https://e/%s</link></item>`, guid, guid, guid)
-	}
-	var sb strings.Builder
-	for i := range maxBoundaryGUIDs {
-		sb.WriteString(item(fmt.Sprintf("w%d", i)))
-	}
-	itemsW := sb.String()
-	rItem := item("r")
-
-	var current string
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		fmt.Fprintf(w, `<rss version="2.0"><feed>%s</feed></rss>`, current)
-	}))
-	defer srv.Close()
-
-	pool := newSeenPool()
-	ch := &Feed{Title: "T"}
-
-	current = rItem // R alone: stored + pooled at day 100
-	if got := fetchWithPool(t, ch, srv, pool, 30, 100); len(got) != 1 {
-		t.Fatalf("fetch1: got %d, want 1 (R new)", len(got))
-	}
-	if len(pool.m) != 1 {
-		t.Fatalf("after fetch1: pool has %d entries, want 1 (R only)", len(pool.m))
-	}
-	var rKey uint64
-	for k := range pool.m {
-		rKey = k // R's pool key, captured while it's the only entry
-	}
-
-	current = itemsW // R falls out of the window; bg rebuilds to the W items only
-	if got := fetchWithPool(t, ch, srv, pool, 30, 110); len(got) != maxBoundaryGUIDs {
-		t.Fatalf("fetch2: got %d, want %d (all W new; R absent)", len(got), maxBoundaryGUIDs)
-	}
-
-	current = itemsW + rItem // R re-promoted into a >cap must window: W are `prior`, R the sole dropped
-	if got := fetchWithPool(t, ch, srv, pool, 30, 130); len(got) != 0 {
-		t.Fatalf("fetch3: got %d, want 0 (W dedup; R is a pool-hit, suppressed)", len(got))
-	}
-	if got := pool.m[rKey]; got != 130 {
-		t.Errorf("R's pool clock = %d, want 130 (a pooled over-cap item must stay remembered, not age out)", got)
-	}
-}
-
-// FMT3 — the dateless-guid window bg covers and the seen pool does NOT.
-//
-// The finding "bg is likely subsumed by the seen pool" asked for this window to
-// be verified before deleting bg. It is not subsumed: the two memories have
-// different SHAPES, and this is the case that separates them.
-//
-//   - bg is a SNAPSHOT of the last non-empty response's window, persisted
-//     verbatim and never aged. A 304 (or a backoff-thinned skip) returns from
-//     fetchURL before any stamp is collected — `c.seenStamps = nil` then the
-//     NotModified return — while applyFetched's `live.BoundaryGUIDs =
-//     snap.BoundaryGUIDs` + the feed's write session re-persist bg unchanged.
-//     So bg survives arbitrarily long dormancy.
-//   - the pool is an AGE-BOUNDED memory. cmd_fetch's evict runs every cycle over
-//     the WHOLE pool, deliberately: "an unfetched feed's entries are retained
-//     (they age out over the horizon), while stamps come only from feeds fetched
-//     this cycle". A feed that 304s for longer than its horizon therefore has NO
-//     pool entries left — by design, not by accident.
+// D92 — the window outlives the pool's horizon. The window bit marks the last
+// non-empty response's GUID hashes, and the age pass deletes unflagged rows
+// only, so a feed that 304s past its horizon keeps its window: a 304 returns
+// from fetchURL before any record is collected (no stamps, no window), and the
+// session leaves the rows as they are.
 //
 // A DATELESS feed (no pubDate ⇒ Watermark stays 0 ⇒ the watermark floor can
 // never fire, feed.go's `pubUnix != 0 && pubUnix < priorWatermark` gate) that
 // goes quiet past its horizon and then serves the same window again has exactly
-// one thing between it and re-ingesting that whole window: bg. Pinned both ways
-// — bg suppresses, and the counterfactual with bg deleted duplicates.
-func TestFetchDatelessWindowDedupedByBgAfterPoolHorizon(t *testing.T) {
+// one thing between it and re-ingesting that whole window: the flagged rows.
+// Pinned both ways: the window suppresses, and the counterfactual without it
+// duplicates. (The successor of FMT3's TestFetchDatelessWindowDedupedByBgAfterPoolHorizon,
+// from when the snapshot was feeds.bg.)
+func TestFetchDatelessWindowDedupedAfterPoolHorizon(t *testing.T) {
 	const window = `<item><title>A</title><guid>a</guid><link>https://e/a</link></item>` +
 		`<item><title>B</title><guid>b</guid><link>https://e/b</link></item>`
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -443,43 +357,52 @@ func TestFetchDatelessWindowDedupedByBgAfterPoolHorizon(t *testing.T) {
 	const horizon, day1 = 30, uint16(100)
 	const day2 = day1 + horizon + 1 // one day past the horizon
 
-	// run does fetch1 → the pool ages past the horizon → fetch2, reporting how
-	// many items fetch2 ingested. Ageing past the horizon leaves the pool with
-	// nothing for this feed (the eviction itself is the engine's, pinned by its
-	// own tests), modelled here as the empty pool fetch2 sees. dropBg models
-	// bg's deletion (the finding's proposal).
-	run := func(dropBg bool) int {
+	// run does fetch1 → the age pass past the horizon → fetch2, reporting how
+	// many items fetch2 ingested. The age pass (the engine's, pinned by its own
+	// tests) deletes every unflagged row older than the horizon, which here is
+	// every unflagged row: modelled as the copy of the pool that keeps the
+	// window entries alone. dropWindow models a pool without the window.
+	run := func(dropWindow bool) int {
 		ch := &Feed{Title: "T"}
-		if got := fetchWithPool(t, ch, srv, newSeenPool(), horizon, day1); len(got) != 2 {
+		pool := newSeenPool()
+		if got := fetchWithPool(t, ch, srv, pool, horizon, day1); len(got) != 2 {
 			t.Fatalf("fetch1: got %d, want 2 (both dateless items new)", len(got))
 		}
 		if ch.Watermark != 0 {
 			t.Fatalf("Watermark = %d, want 0 — a dateless feed has no watermark floor, which is the premise here", ch.Watermark)
 		}
-		if dropBg {
-			ch.BoundaryGUIDs = nil
+		aged := newSeenPool()
+		for k, e := range pool.m {
+			if e.window && !dropWindow {
+				aged.load(int(k>>32), uint32(k), e.day, e.window)
+			}
 		}
-		return len(fetchWithPool(t, ch, srv, newSeenPool(), horizon, day2))
+		if !dropWindow && len(aged.m) != 2 {
+			t.Fatalf("aged pool holds %d window entries, want 2 — the premise of this test", len(aged.m))
+		}
+		return len(fetchWithPool(t, ch, srv, aged, horizon, day2))
 	}
 
 	if got := run(false); got != 0 {
-		t.Errorf("fetch2 ingested %d, want 0 (bg still holds the window the pool aged out)", got)
+		t.Errorf("fetch2 ingested %d, want 0 (the window outlives the horizon that aged the pool)", got)
 	}
 	if got := run(true); got != 2 {
-		t.Errorf("fetch2 without bg ingested %d, want 2 — deleting bg re-ingests a dormant dateless feed's whole window as duplicates", got)
+		t.Errorf("fetch2 without the window ingested %d, want 2 — a dormant dateless feed re-ingests its whole window as duplicates", got)
 	}
 }
 
-// FMT3 — the seen pool is GATED PER FEED and bg is the ungated fallback, so bg
-// is not redundant for a feed that opted out. `Feed.DedupDays == -1`
-// (dedupDisabled) makes `poolOn` false, seenBefore short-circuits to "not seen"
-// and evict actively drops the feed's residual entries — the documented off
-// switch. For such a feed bg is the ONLY GUID memory there is, and on a dateless
-// feed (no watermark floor) it is the only dedup of any kind.
+// D92 — the seen pool is GATED PER FEED and the window is not, so a feed that
+// opted out keeps its window. `Feed.DedupDays == -1` (dedupDisabled) makes
+// `poolOn` false: the feed collects no stamps, the already-seen test asks the
+// window alone, and the cycle end's disabled-feed purge deletes the feed's
+// unflagged rows only. For such a feed the window is the ONLY GUID memory there
+// is, and on a dateless feed (no watermark floor) it is the only dedup of any
+// kind: zero re-ingests with no bg slice to fall back on.
 //
-// TestFetchSeenPoolDisabledFallsBackToBg pins that the pool does not suppress
-// here; this pins the other half — that bg does, and that nothing else would.
-func TestFetchDisabledPoolDedupsDatelessWindowViaBgOnly(t *testing.T) {
+// TestFetchSeenPoolDisabledFallsBackToTheWindow pins that the pool does not
+// suppress here; this pins the other half — that the window does, and that
+// nothing else would. (The successor of TestFetchDisabledPoolDedupsDatelessWindowViaBgOnly.)
+func TestFetchDisabledPoolKeepsItsWindow(t *testing.T) {
 	const window = `<item><title>A</title><guid>a</guid><link>https://e/a</link></item>` +
 		`<item><title>B</title><guid>b</guid><link>https://e/b</link></item>`
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -487,43 +410,203 @@ func TestFetchDisabledPoolDedupsDatelessWindowViaBgOnly(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	run := func(dropBg bool) (ingested, pooled int) {
+	run := func(dropWindow bool) int {
 		pool := newSeenPool()
 		ch := &Feed{Title: "T", DedupDays: dedupDisabled} // the operator's off switch
 		if got := fetchWithPool(t, ch, srv, pool, 30, 100); len(got) != 2 {
 			t.Fatalf("fetch1: got %d, want 2", len(got))
 		}
-		if dropBg {
-			ch.BoundaryGUIDs = nil
+		if len(ch.seenStamps) != 0 {
+			t.Fatalf("disabled feed collected %d stamps, want 0 — the premise of this test", len(ch.seenStamps))
 		}
-		return len(fetchWithPool(t, ch, srv, pool, 30, 100)), len(pool.m)
+		if len(pool.m) != 2 {
+			t.Fatalf("pool holds %d entries, want 2: the window's", len(pool.m))
+		}
+		for k, e := range pool.m {
+			if !e.window {
+				t.Fatalf("pool entry %#x is unflagged, want every entry a window entry", k)
+			}
+		}
+		if dropWindow {
+			pool = newSeenPool() // every entry was the window's
+		}
+		return len(fetchWithPool(t, ch, srv, pool, 30, 100))
 	}
 
-	got, pooled := run(false)
-	if pooled != 0 {
-		t.Fatalf("disabled feed stamped %d pool entries, want 0 — the premise of this test", pooled)
+	if got := run(false); got != 0 {
+		t.Errorf("fetch2 ingested %d, want 0 (the window is the disabled feed's only dedup)", got)
 	}
-	if got != 0 {
-		t.Errorf("fetch2 ingested %d, want 0 (bg is the disabled feed's only dedup)", got)
-	}
-	if got, _ := run(true); got != 2 {
-		t.Errorf("fetch2 without bg ingested %d, want 2 — deleting bg leaves a `--dedup-days -1` dateless feed with NO dedup at all", got)
+	if got := run(true); got != 2 {
+		t.Errorf("fetch2 without the window ingested %d, want 2 — a `--dedup-days -1` dateless feed would have NO dedup at all", got)
 	}
 }
 
-// FMT3 — the stale-response guard does NOT consult bg, so bg's deletion would
-// not break the guard's decision (the finding's second suspected obstacle,
-// narrowed). Its inputs are Watermark and the response's own dates: `maxSeen`
-// and `hasDateless` are gathered over first occurrences of every GUID BEFORE the
-// `priorBoundary`/pool test, so nothing bg holds reaches the condition.
+// D92 — the window has no cap: every first-occurrence GUID of the response is
+// the next window, so a response of thousands of dateless items ingests whole
+// and dedups whole. (The old 1024 cap ingested 1024 of these 2000 and skipped
+// the other 976 from ingestion until the window shrank.)
+func TestFetchLargeWindowDedupesWholly(t *testing.T) {
+	const n = 2000
+	var b strings.Builder
+	b.WriteString(`<rss version="2.0"><feed>`)
+	for i := range n {
+		fmt.Fprintf(&b, `<item><title>T%d</title><guid>g%d</guid></item>`, i, i)
+	}
+	b.WriteString(`</feed></rss>`)
+	feed := b.String()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		fmt.Fprint(w, feed)
+	}))
+	defer srv.Close()
+
+	pool := newSeenPool()
+	ch := &Feed{Title: "T"}
+	if got := fetchWithPool(t, ch, srv, pool, 30, 100); len(got) != n {
+		t.Fatalf("fetch1: got %d items, want %d (no cap)", len(got), n)
+	}
+	if len(ch.seenWindow) != n {
+		t.Fatalf("seenWindow = %d entries, want %d", len(ch.seenWindow), n)
+	}
+	if got := fetchWithPool(t, ch, srv, pool, 30, 100); len(got) != 0 {
+		t.Errorf("fetch2: got %d, want 0 (the whole window dedups)", len(got))
+	}
+}
+
+// D92 — the window holds GUID hashes only. A title-axis hash (dt) is a pool
+// stamp, never flagged: a flagged title hash would outlive the horizon and,
+// with title dedup toggled off later, keep suppressing a headline the feed no
+// longer dedups by.
+func TestFetchWindowHoldsGUIDsOnly(t *testing.T) {
+	// GUIDs unlike the folded titles: titleHash("A") is Hash("a").
+	const feed = `<rss version="2.0"><feed>
+		<item><title>A</title><guid>g1</guid><pubDate>Mon, 01 Jan 2024 00:00:00 GMT</pubDate></item>
+		<item><title>B</title><guid>g2</guid><pubDate>Mon, 01 Jan 2024 00:00:00 GMT</pubDate></item>
+	</feed></rss>`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		fmt.Fprint(w, feed)
+	}))
+	defer srv.Close()
+
+	pool := newSeenPool()
+	ch := &Feed{Title: "T", DedupTitle: true}
+	if got := fetchWithPool(t, ch, srv, pool, 30, 100); len(got) != 2 {
+		t.Fatalf("fetch1: got %d, want 2", len(got))
+	}
+	if len(ch.seenWindow) != 2 {
+		t.Errorf("seenWindow = %v, want the 2 GUID hashes", ch.seenWindow)
+	}
+	if len(ch.seenStamps) != 4 {
+		t.Errorf("seenStamps = %v, want 4 (2 GUIDs, 2 titles)", ch.seenStamps)
+	}
+	for _, title := range []string{"A", "B"} {
+		h := titleHash(title)
+		if slices.Contains(ch.seenWindow, h) {
+			t.Errorf("seenWindow holds titleHash(%q) = %#x, want GUID hashes only", title, h)
+		}
+		if !pool.has(ch.id, h) || pool.inWindow(ch.id, h) {
+			t.Errorf("titleHash(%q): pooled %v, in window %v; want a pooled, unflagged row", title, pool.has(ch.id, h), pool.inWindow(ch.id, h))
+		}
+	}
+}
+
+// D92 — the window is the latest non-empty response, nothing more: a GUID that
+// leaves the response loses the bit and keeps its row (and its day), so it
+// still dedups while the pool holds it, and the next response that carries it
+// flags it again.
+func TestFetchWindowFollowsTheResponse(t *testing.T) {
+	item := func(guid string) string { // dateless: no watermark floor
+		return fmt.Sprintf(`<item><title>%s</title><guid>%s</guid></item>`, guid, guid)
+	}
+	var current string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		fmt.Fprintf(w, `<rss version="2.0"><feed>%s</feed></rss>`, current)
+	}))
+	defer srv.Close()
+
+	pool := newSeenPool()
+	ch := &Feed{Title: "T"}
+	key := func(guid string) uint64 { return seenKey(ch.id, ingest.Hash(guid)) }
+
+	current = item("a") + item("b")
+	if got := fetchWithPool(t, ch, srv, pool, 30, 100); len(got) != 2 {
+		t.Fatalf("fetch1: got %d, want 2", len(got))
+	}
+	current = item("b") + item("c")
+	if got := fetchWithPool(t, ch, srv, pool, 30, 110); len(got) != 1 {
+		t.Fatalf("fetch2: got %d, want 1 (c)", len(got))
+	}
+	for guid, want := range map[string]bool{"a": false, "b": true, "c": true} {
+		e, ok := pool.m[key(guid)]
+		if !ok || e.window != want {
+			t.Errorf("pool entry %s = %+v (present %v), want window %v", guid, e, ok, want)
+		}
+	}
+	if e := pool.m[key("a")]; e.day != 100 {
+		t.Errorf("a's day = %d, want 100: leaving the window keeps the row's day", e.day)
+	}
+
+	current = item("a")
+	if got := fetchWithPool(t, ch, srv, pool, 30, 120); len(got) != 0 {
+		t.Errorf("fetch3: got %d, want 0 (a is still pooled)", len(got))
+	}
+	if want := []uint32{ingest.Hash("a")}; !slices.Equal(ch.seenWindow, want) {
+		t.Errorf("seenWindow = %v, want %v", ch.seenWindow, want)
+	}
+}
+
+// D92 — a completed fetch whose window is the snapshot's is not untouched.
+// Its session skips the window write, but fetchedFeed.untouched means "the
+// cycle's cancellation cut this fetch before it recorded anything", and this
+// one recorded its fetch: under a cancelled cycle it is still reported and
+// committed, not counted cancelled. The premise is the narrow case where
+// nothing else tells them apart: a pool-disabled feed (no stamps) refetched in
+// the same second (LastOK) with no validators and no news.
+func TestFetchUnchangedWindowIsNotUntouched(t *testing.T) {
+	const window = `<item><title>A</title><guid>a</guid></item><item><title>B</title><guid>b</guid></item>`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		fmt.Fprintf(w, `<rss version="2.0"><feed>%s</feed></rss>`, window)
+	}))
+	defer srv.Close()
+
+	pool := newSeenPool()
+	ch := &Feed{Title: "T", DedupDays: dedupDisabled}
+	if got := fetchWithPool(t, ch, srv, pool, 30, 100); len(got) != 2 {
+		t.Fatalf("fetch1: got %d, want 2", len(got))
+	}
+	if ch.seenWindowSame {
+		t.Error("fetch1 over an empty pool: seenWindowSame, want a window to write")
+	}
+	rec := fetchedFeed{feed: ch, priorURL: ch.URL, priorState: fetchState(ch), priorWindow: pool.window(ch.id)}
+	if got := fetchWithPool(t, ch, srv, pool, 30, 100); len(got) != 0 {
+		t.Fatalf("fetch2: got %d, want 0", len(got))
+	}
+	if !ch.seenWindowSame || len(ch.seenWindow) != 2 {
+		t.Errorf("fetch2: seenWindowSame %v, seenWindow %v; want the same window, still carried", ch.seenWindowSame, ch.seenWindow)
+	}
+	if len(ch.seenStamps) != 0 || !fetchState(ch).equal(rec.priorState) {
+		t.Fatalf("premise: stamps %v, state %+v → %+v; want none and the state unmoved", ch.seenStamps, rec.priorState, fetchState(ch))
+	}
+	if rec.untouched() {
+		t.Error("a completed fetch with an unchanged window reads as untouched, want it recorded")
+	}
+}
+
+// D92 — the stale-response guard does NOT consult the window. Its inputs are
+// Watermark and the response's own dates: `maxSeen` and `hasDateless` are
+// gathered over first occurrences of every GUID BEFORE the already-seen test,
+// so nothing the window holds reaches the condition. (This is fetchURL's
+// guard against a stale cache copy. applyFetched's stale-FETCH guard, which
+// discards a record a peer fetch superseded, does compare the window, by its
+// fingerprint: TestCommitFeedDiscardsARecordWhoseWindowAPeerMoved.)
 //
-// What bg is to the guard is its PURPOSE, not its input: the guard exists
-// because rebuilding the bg snapshot from a stale cache copy evicts the
-// watermark items' GUIDs, so the fresh copy one cycle later re-ingests them.
-// Pinned by firing the guard with an EMPTY bg — the response's own item is not
-// remembered anywhere, yet the response is still ignored wholesale (bg is not
-// rebuilt from it and its ETag is not adopted).
-func TestStaleResponseGuardDoesNotConsultBg(t *testing.T) {
+// What the window is to the guard is its PURPOSE, not its input: the guard
+// exists because making a stale cache copy the window takes the bit off the
+// watermark items' GUIDs, so the fresh copy one cycle later re-ingests them
+// wherever the pool no longer holds them. Pinned by firing the guard with an
+// EMPTY window — the response's own item is not remembered anywhere, yet the
+// response is still ignored wholesale (it does not become the window and its
+// ETag is not adopted).
+func TestStaleResponseGuardDoesNotConsultTheWindow(t *testing.T) {
 	// Newest dated item is Jan 01; the watermark sits a day above it.
 	const stale = `<rss version="2.0"><feed><item><title>OLD</title><guid>old</guid>` +
 		`<pubDate>Mon, 01 Jan 2024 00:00:00 GMT</pubDate></item></feed></rss>`
@@ -536,15 +619,15 @@ func TestStaleResponseGuardDoesNotConsultBg(t *testing.T) {
 	defer srv.Close()
 
 	pool := newSeenPool()
-	ch := &Feed{Title: "T", Watermark: watermark} // bg deliberately empty
+	ch := &Feed{Title: "T", Watermark: watermark} // the window deliberately empty
 
 	if got := fetchWithPool(t, ch, srv, pool, 30, 100); len(got) != 0 {
 		t.Fatalf("stale fetch ingested %d, want 0", len(got))
 	}
-	// The guard returns before the tail, so bg is never rebuilt from the stale
-	// window. Without it, bg would come back as the single opt-class GUID.
-	if len(ch.BoundaryGUIDs) != 0 {
-		t.Errorf("BoundaryGUIDs = %v, want empty — the guard must fire on a watermark/date comparison alone, with no bg to consult", ch.BoundaryGUIDs)
+	// The guard returns before the tail, so the stale response never becomes
+	// the window. Without it, the window would come back as its single GUID.
+	if len(ch.seenWindow) != 0 {
+		t.Errorf("seenWindow = %v, want empty — the guard must fire on a watermark/date comparison alone, with no window to consult", ch.seenWindow)
 	}
 	// Same reason the ETag is withheld: the response is ignored wholesale, so the
 	// next cycle refetches instead of being answered 304 from a stale generation.
@@ -555,6 +638,6 @@ func TestStaleResponseGuardDoesNotConsultBg(t *testing.T) {
 		t.Errorf("Watermark = %d, want %d (preserved)", ch.Watermark, watermark)
 	}
 	if len(pool.m) != 0 {
-		t.Errorf("stale response stamped %d pool entries, want 0", len(pool.m))
+		t.Errorf("stale response wrote %d pool entries, want 0", len(pool.m))
 	}
 }

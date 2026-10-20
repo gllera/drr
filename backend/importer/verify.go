@@ -97,7 +97,7 @@ func verify(ctx context.Context, st *engine.Store, from string, s *snapshot, b *
 		}
 		// V5: the seen rows.
 		rows := 0
-		if err := tx.LoadSeen(ctx, s.ids, func(int, uint32, int64) { rows++ }); err != nil {
+		if err := tx.LoadSeen(ctx, s.ids, func(int, uint32, int64, bool) { rows++ }); err != nil {
 			return err
 		}
 		if rows != b.seenRows {

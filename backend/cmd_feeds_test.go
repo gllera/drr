@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"maps"
 	"os"
 	"slices"
 	"strings"
@@ -130,6 +131,41 @@ func TestFeedUpdResolvesNewURL(t *testing.T) {
 	}
 	if got := reopenDB(t).Feeds()[0].URL; got != "https://a.example.com/discovered.xml" {
 		t.Errorf("URL = %q, want resolved feed URL", got)
+	}
+}
+
+// D92 (I, decision C) at an operator's entry point: `feed upd -u`
+// (saveFeedTwoPhase → upsertView → SaveFeed, the funnel the admin API and the
+// MCP tools share) resets the feed's fetch state and keeps its seen rows,
+// window and pool.
+func TestFeedUpdURLChangeKeepsSeen(t *testing.T) {
+	setupFeedsTestDB(t)
+	stubResolve(t, func(_ context.Context, u string) (string, error) { return u, nil })
+	if err := withDB(true, func(ctx context.Context, db *DB) error {
+		if err := db.Tx().StampSeen(ctx, 0, []uint32{1}, 100); err != nil {
+			return err
+		}
+		return db.Tx().SetSeenWindow(ctx, 0, []uint32{2}, 100)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := (&UpdCmd{ID: 0, URL: strPtr("https://b.example.com/feed")}).Run(); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if got, want := seenRows(t, 0)[0], map[uint32]int64{1: 100, 2: 100}; !maps.Equal(got, want) {
+		t.Errorf("seen rows (hash → day) after feed upd -u = %v, want %v kept", got, want)
+	}
+	window := map[uint32]bool{}
+	if err := withDB(false, func(ctx context.Context, db *DB) error {
+		return db.Tx().LoadSeen(ctx, []int{0}, func(_ int, h uint32, _ int64, w bool) { window[h] = w })
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if want := map[uint32]bool{1: false, 2: true}; !maps.Equal(window, want) {
+		t.Errorf("window bits after feed upd -u = %v, want %v", window, want)
+	}
+	if ch := reopenDB(t).Feeds()[0]; ch.ETag != "" || ch.Watermark != 0 {
+		t.Errorf("fetch state after feed upd -u: etag %q, watermark %#x; want it reset", ch.ETag, ch.Watermark)
 	}
 }
 

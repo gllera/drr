@@ -452,8 +452,8 @@ func TestImportSmallStore(t *testing.T) {
 			byID[f.ID] = f
 		}
 		a, ok := byID[0]
-		if st0 := seen.Feeds[0]; !ok || a.ETag != st0.ETag || a.ETag != `"a-3"` || a.LastModified != st0.LastModified || !slices.Equal(a.BG, st0.BG) || len(a.BG) == 0 {
-			t.Errorf("feed 0's fetch state %q %q %v, the sidecar's %+v", a.ETag, a.LastModified, a.BG, st0)
+		if st0 := seen.Feeds[0]; !ok || a.ETag != st0.ETag || a.ETag != `"a-3"` || a.LastModified != st0.LastModified || len(st0.BG) == 0 {
+			t.Errorf("feed 0's fetch state %q %q, the sidecar's %+v", a.ETag, a.LastModified, st0)
 		}
 		b, c1 := byID[1], cfg.Feeds[1]
 		if b.Recipe != "clip" || b.Recipe != c1.Recipe || !slices.Equal(b.Pipe, c1.Pipe) || !slices.Equal(b.Secrets, c1.Secrets) || !slices.Equal(b.Secrets, []string{"other"}) {
@@ -479,12 +479,25 @@ func TestImportSmallStore(t *testing.T) {
 	if rep.SkippedRemoved < 1 {
 		t.Errorf("no removed feed's line was skipped (%d)", rep.SkippedRemoved)
 	}
-	kept := 0
+	// Window rows (D92): the union of the kept entries and each kept feed's bg.
+	type key struct {
+		feed int
+		hash uint32
+	}
+	union := map[key]bool{}
 	for _, e := range seen.Entries {
 		if _, ok := man.Feeds[e.Feed]; ok {
-			kept++
+			union[key{e.Feed, e.Hash}] = true
 		}
 	}
+	for id, st := range seen.Feeds {
+		if _, ok := man.Feeds[id]; ok {
+			for _, h := range st.BG {
+				union[key{id, h}] = true
+			}
+		}
+	}
+	kept := len(union)
 	if kept == 0 || rep.SeenRows != kept {
 		t.Errorf("seen: %d rows imported, the sidecar has %d for the manifest's feeds", rep.SeenRows, kept)
 	}

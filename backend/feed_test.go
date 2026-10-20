@@ -46,9 +46,52 @@ func init() {
 	})
 }
 
-// fetchOnce points ch at the test server and runs one fetchURL cycle. ETag /
-// LastModified are cleared each call so a re-fetch from the same server is not
-// answered with a 304 — the dedup tests rely on every fetch seeing the body.
+// testWindows is the dedup memory the fetchURL tests in this file carry
+// across one feed's fetches: the feed's window (D92), as its seen rows keep it
+// from one cycle to the next. Their pool holds the window and nothing else, as
+// before D92 they ran with no pool and the feed's bg slice, so the window is
+// all they remember. Keyed by the feed object: their feeds all carry id 0.
+var testWindows sync.Map // *Feed → []uint32
+
+// windowPool is the pool a feed's next fetch reads: its window's rows, filled
+// as DB.seenSnapshot fills the cycle's pool.
+func windowPool(ch *Feed) *seenPool {
+	p := newSeenPool()
+	for _, h := range storedWindow(ch) {
+		p.load(ch.id, h, 0, true)
+	}
+	return p
+}
+
+// keepWindow applies a fetch's record to the feed's window as the feed's write
+// session applies it to the seen rows (SetSeenWindow): a fetch that produced a
+// window replaces it, one that produced none (304, empty, stale) keeps it. The
+// stamps are not kept: the pool these tests read holds the window alone.
+func keepWindow(t *testing.T, ch *Feed) {
+	t.Helper()
+	if len(ch.seenWindow) > 0 {
+		seedWindow(t, ch, slices.Clone(ch.seenWindow)...)
+	}
+}
+
+// seedWindow sets the feed's window, as a past session would have.
+func seedWindow(t *testing.T, ch *Feed, hashes ...uint32) {
+	testWindows.Store(ch, hashes)
+	t.Cleanup(func() { testWindows.Delete(ch) })
+}
+
+// storedWindow is the feed's window as its last session left it.
+func storedWindow(ch *Feed) []uint32 {
+	w, _ := testWindows.Load(ch)
+	hashes, _ := w.([]uint32)
+	return hashes
+}
+
+// fetchOnce points ch at the test server and runs one fetchURL cycle against
+// the feed's window (windowPool), keeping the window its record carries
+// (keepWindow). ETag / LastModified are cleared each call so a re-fetch from
+// the same server is not answered with a 304 — the dedup tests rely on every
+// fetch seeing the body.
 func fetchOnce(t *testing.T, ch *Feed, srv *httptest.Server, pipe ...string) []*Item {
 	t.Helper()
 	buf := make([]byte, 1<<20)
@@ -57,27 +100,45 @@ func fetchOnce(t *testing.T, ch *Feed, srv *httptest.Server, pipe ...string) []*
 	// Far enough in the future that test-fixture pubDates of 2024 always pass
 	// the future-clamp without affecting the dedup expectations the tests check.
 	const fetchedAt int64 = 4_102_444_800 // 2100-01-01
-	run := &fetchRun{client: srv.Client(), fetchedAt: fetchedAt}
+	run := &fetchRun{client: srv.Client(), fetchedAt: fetchedAt, seen: windowPool(ch)}
 	items, err := ch.fetchURL(context.Background(), run, buf, mod.New(), pipe, ingest.Select("", ""))
 	if err != nil {
 		t.Fatalf("fetch: %v", err)
 	}
+	keepWindow(t, ch)
 	return items
 }
 
 // dispatchStub runs one fetchURL cycle against the engine's registry (no HTTP
 // server) with an explicit ingest name — the URL is irrelevant since test-stub
-// ignores it.
+// ignores it — and the feed's window, as fetchOnce does.
 func dispatchStub(t *testing.T, ch *Feed, ingestName string) []*Item {
 	t.Helper()
 	buf := make([]byte, 1<<20)
 	const fetchedAt int64 = 4_102_444_800
-	run := &fetchRun{fetchedAt: fetchedAt}
+	run := &fetchRun{fetchedAt: fetchedAt, seen: windowPool(ch)}
 	items, err := ch.fetchURL(context.Background(), run, buf, mod.New(), nil, ingestName)
 	if err != nil {
 		t.Fatalf("fetch: %v", err)
 	}
+	keepWindow(t, ch)
 	return items
+}
+
+// assertWindowKept checks that a fetch produced no window, so the feed's
+// session keeps the one it had (D92: SetSeenWindow is never called with an
+// empty window), and that the feed's window is still want.
+func assertWindowKept(t *testing.T, ch *Feed, want []uint32) {
+	t.Helper()
+	if len(ch.seenWindow) != 0 {
+		t.Errorf("seenWindow = %v, want empty: the fetch must leave the window as it is", ch.seenWindow)
+	}
+	p := windowPool(ch)
+	for _, h := range want {
+		if !p.inWindow(ch.id, h) {
+			t.Errorf("window lost %d; it is %v, want preserved %v", h, storedWindow(ch), want)
+		}
+	}
 }
 
 // TestFeedFetchCancelledByShutdownDoesNotRecordError guards that a fetch failing
@@ -107,15 +168,16 @@ func TestFeedFetchCancelledByShutdownDoesNotRecordError(t *testing.T) {
 }
 
 // TestFetchAllNilItemsPreservesDedupState guards that an external ingest
-// returning only null items ({"items":[null,null]}) preserves Watermark/
-// BoundaryGUIDs: ingest.Fetch drops the nulls, so the empty-response guard
-// covers it — wiping bg would re-ingest the whole remembered window as
-// duplicates on the next real fetch.
+// returning only null items ({"items":[null,null]}) preserves Watermark and
+// the window (D92): ingest.Fetch drops the nulls, so the empty-response guard
+// covers it — replacing the window would re-ingest the whole remembered window
+// as duplicates on the next real fetch.
 func TestFetchAllNilItemsPreservesDedupState(t *testing.T) {
 	ingest.Register("test-allnil", func(_ context.Context, _ *http.Client, _ []byte, _ ingest.Request) (ingest.Result, error) {
 		return ingest.Result{Items: []*mod.RawItem{nil, nil}}, nil
 	})
-	ch := &Feed{Title: "T", URL: "irrelevant://value", Watermark: 1700000000, BoundaryGUIDs: []uint32{11, 22, 33}}
+	ch := &Feed{Title: "T", URL: "irrelevant://value", Watermark: 1700000000}
+	seedWindow(t, ch, 11, 22, 33)
 	items := dispatchStub(t, ch, "#test-allnil")
 	if len(items) != 0 {
 		t.Fatalf("got %d items, want 0", len(items))
@@ -123,9 +185,7 @@ func TestFetchAllNilItemsPreservesDedupState(t *testing.T) {
 	if ch.Watermark != 1700000000 {
 		t.Errorf("Watermark = %d, want preserved 1700000000", ch.Watermark)
 	}
-	if !slices.Equal(ch.BoundaryGUIDs, []uint32{11, 22, 33}) {
-		t.Errorf("BoundaryGUIDs = %v, want preserved [11 22 33]", ch.BoundaryGUIDs)
-	}
+	assertWindowKept(t, ch, []uint32{11, 22, 33})
 }
 
 // fetchURL dispatches through the engine's registry by the passed ingest name.
@@ -286,13 +346,14 @@ func TestFeedFetchInvalidPipelineRecordsError(t *testing.T) {
 // fetchURL persists c.URL = ResolvedURL but must NOT reset the dedup/watermark
 // state — it is the same logical feed with a now-canonical URL (contrast
 // setFeedURL, which resets). The stubbed result carries no items so the
-// preserved Watermark/bg are unambiguous.
+// preserved Watermark and window are unambiguous.
 func TestFetchURLAutoDiscoveryRepointPreservesDedupState(t *testing.T) {
 	const discovered = "https://blog.example/feed.xml"
 	ingest.Register("test-repoint", func(_ context.Context, _ *http.Client, _ []byte, _ ingest.Request) (ingest.Result, error) {
 		return ingest.Result{ResolvedURL: discovered}, nil
 	})
-	ch := &Feed{Title: "T", URL: "https://blog.example/", Watermark: 1700000000, BoundaryGUIDs: []uint32{7, 8, 9}}
+	ch := &Feed{Title: "T", URL: "https://blog.example/", Watermark: 1700000000}
+	seedWindow(t, ch, 7, 8, 9)
 	items := dispatchStub(t, ch, "#test-repoint")
 	if len(items) != 0 {
 		t.Fatalf("got %d items, want 0", len(items))
@@ -303,9 +364,7 @@ func TestFetchURLAutoDiscoveryRepointPreservesDedupState(t *testing.T) {
 	if ch.Watermark != 1700000000 {
 		t.Errorf("Watermark = %d, want preserved 1700000000 (repoint must not reset dedup state)", ch.Watermark)
 	}
-	if !slices.Equal(ch.BoundaryGUIDs, []uint32{7, 8, 9}) {
-		t.Errorf("BoundaryGUIDs = %v, want preserved [7 8 9]", ch.BoundaryGUIDs)
-	}
+	assertWindowKept(t, ch, []uint32{7, 8, 9})
 }
 
 // The pipe fallback chain composes per level: recipe over default, feed over
@@ -403,7 +462,7 @@ func TestFetchSameSecondDifferentGUIDIsIngested(t *testing.T) {
 	}
 }
 
-// Once a dateless GUID lands in BoundaryGUIDs, future occurrences must stay
+// Once a dateless GUID lands in the window, future occurrences must stay
 // deduped even if the publisher later adds a date — there's no other dedup
 // path for items the publisher initially ships dateless.
 func TestFetchDatelessRemainsSkippedWhenLaterDated(t *testing.T) {
@@ -431,8 +490,8 @@ func TestFetchDatelessRemainsSkippedWhenLaterDated(t *testing.T) {
 	}
 }
 
-// Items at the prior watermark second that were already in BoundaryGUIDs must
-// be skipped on subsequent fetches.
+// Items at the prior watermark second that were already in the window must be
+// skipped on subsequent fetches.
 func TestFetchPriorBoundaryStillDedupes(t *testing.T) {
 	feed := `<rss version="2.0"><feed>
 		<item><title>A</title><guid>a</guid><pubDate>Mon, 01 Jan 2024 00:00:00 GMT</pubDate></item>
@@ -448,8 +507,8 @@ func TestFetchPriorBoundaryStillDedupes(t *testing.T) {
 	if got := fetchOnce(t, ch, srv); len(got) != 2 {
 		t.Fatalf("fetch1: got %d, want 2", len(got))
 	}
-	if len(ch.BoundaryGUIDs) != 2 {
-		t.Errorf("BoundaryGUIDs = %v, want 2", ch.BoundaryGUIDs)
+	if len(ch.seenWindow) != 2 {
+		t.Errorf("seenWindow = %v, want 2", ch.seenWindow)
 	}
 	if got := fetchOnce(t, ch, srv); len(got) != 0 {
 		t.Errorf("fetch2: got %d, want 0", len(got))
@@ -457,7 +516,7 @@ func TestFetchPriorBoundaryStillDedupes(t *testing.T) {
 }
 
 // When the new fetch contains both the prior boundary item and a new sibling
-// at the same watermark second, both must end up in the snapshot boundary.
+// at the same watermark second, both must end up in the window.
 func TestFetchSiblingsAtBoundarySecondBothInBoundary(t *testing.T) {
 	feed1 := `<rss version="2.0"><feed>
 		<item><title>A</title><guid>a</guid><pubDate>Mon, 01 Jan 2024 00:00:00 GMT</pubDate></item>
@@ -483,17 +542,17 @@ func TestFetchSiblingsAtBoundarySecondBothInBoundary(t *testing.T) {
 	if got := fetchOnce(t, ch, srv); len(got) != 1 {
 		t.Errorf("fetch2: got %d, want 1 (B is new at the same second)", len(got))
 	}
-	if len(ch.BoundaryGUIDs) != 2 {
-		t.Errorf("BoundaryGUIDs = %v, want 2", ch.BoundaryGUIDs)
+	if len(ch.seenWindow) != 2 {
+		t.Errorf("seenWindow = %v, want 2", ch.seenWindow)
 	}
 }
 
 // A "deals" feed that re-dates its whole window to ~now on every rebuild
 // (stable GUIDs, fresh pubDates) must not re-ingest the same articles. The
-// watermark can't help — re-dated items always sit above it — so
-// BoundaryGUIDs must remember the whole recent window, not only the newest
-// item(s) at the watermark second. Real case: blog.ofertitas.es bumps every
-// post's pubDate to the fetch minute, so ~half its stored feed was duplicates.
+// watermark can't help — re-dated items always sit above it — so the window
+// must remember the whole response, not only the newest item(s) at the
+// watermark second. Real case: a deals blog bumps every post's pubDate to
+// the fetch minute, so ~half its stored feed was duplicates.
 func TestFetchRedatedWholeWindowDedupes(t *testing.T) {
 	build := func(day string) string {
 		return fmt.Sprintf(`<rss version="2.0"><feed>
@@ -517,7 +576,7 @@ func TestFetchRedatedWholeWindowDedupes(t *testing.T) {
 	// unchanged. Nothing is actually new.
 	current = build("Tue, 02 Jan 2024")
 	if got := fetchOnce(t, ch, srv); len(got) != 0 {
-		t.Errorf("fetch2: got %d, want 0 (re-dated window re-ingested — bg forgot every item below the newest)", len(got))
+		t.Errorf("fetch2: got %d, want 0 (re-dated window re-ingested — the window forgot every item below the newest)", len(got))
 	}
 	// Again, further ahead — dedup must hold across repeated rebuilds.
 	current = build("Wed, 03 Jan 2024")
@@ -526,9 +585,9 @@ func TestFetchRedatedWholeWindowDedupes(t *testing.T) {
 	}
 }
 
-// A transient empty fetch must preserve prior dedup state — Watermark and
-// BoundaryGUIDs — otherwise items at the watermark second get re-ingested
-// when the feed recovers.
+// A transient empty fetch must preserve prior dedup state — Watermark and the
+// window — otherwise items at the watermark second get re-ingested when the
+// feed recovers.
 func TestFetchEmptyResponsePreservesDedupState(t *testing.T) {
 	feedWithItem := `<rss version="2.0"><feed>
 		<item><title>A</title><guid>a</guid><pubDate>Mon, 01 Jan 2024 00:00:00 GMT</pubDate></item>
@@ -547,7 +606,7 @@ func TestFetchEmptyResponsePreservesDedupState(t *testing.T) {
 		t.Fatalf("fetch1: got %d, want 1", len(got))
 	}
 	priorWatermark := ch.Watermark
-	priorBoundary := append([]uint32(nil), ch.BoundaryGUIDs...)
+	priorWindow := slices.Clone(storedWindow(ch))
 
 	current = feedEmpty
 	if got := fetchOnce(t, ch, srv); len(got) != 0 {
@@ -556,9 +615,7 @@ func TestFetchEmptyResponsePreservesDedupState(t *testing.T) {
 	if ch.Watermark != priorWatermark {
 		t.Errorf("Watermark = %d, want %d (preserved across empty fetch)", ch.Watermark, priorWatermark)
 	}
-	if !slices.Equal(ch.BoundaryGUIDs, priorBoundary) {
-		t.Errorf("BoundaryGUIDs = %v, want %v (preserved across empty fetch)", ch.BoundaryGUIDs, priorBoundary)
-	}
+	assertWindowKept(t, ch, priorWindow) // preserved across the empty fetch
 
 	current = feedWithItem
 	if got := fetchOnce(t, ch, srv); len(got) != 0 {
@@ -567,8 +624,8 @@ func TestFetchEmptyResponsePreservesDedupState(t *testing.T) {
 }
 
 // A stale cache copy of the feed — every dated item strictly below the
-// watermark — must be ignored wholesale, preserving dedup state. Rebuilding
-// the boundary snapshot from it evicts the watermark item's GUID, so the
+// watermark — must be ignored wholesale, preserving dedup state. Making it
+// the window takes the bit off the watermark item's GUID (D92), so the
 // fresh copy one cycle later re-ingests that item as a duplicate (observed
 // with YouTube's flappy feed CDN: a new video flickers out of one response
 // and comes back the next).
@@ -593,7 +650,7 @@ func TestFetchStaleResponsePreservesDedupState(t *testing.T) {
 		t.Fatalf("fetch1: got %d, want 2", len(got))
 	}
 	priorWatermark := ch.Watermark
-	priorBoundary := append([]uint32(nil), ch.BoundaryGUIDs...)
+	priorWindow := slices.Clone(storedWindow(ch))
 
 	current = feedStale
 	if got := fetchOnce(t, ch, srv); len(got) != 0 {
@@ -602,9 +659,7 @@ func TestFetchStaleResponsePreservesDedupState(t *testing.T) {
 	if ch.Watermark != priorWatermark {
 		t.Errorf("Watermark = %d, want %d (preserved across stale fetch)", ch.Watermark, priorWatermark)
 	}
-	if !slices.Equal(ch.BoundaryGUIDs, priorBoundary) {
-		t.Errorf("BoundaryGUIDs = %v, want %v (preserved across stale fetch)", ch.BoundaryGUIDs, priorBoundary)
-	}
+	assertWindowKept(t, ch, priorWindow) // preserved across the stale fetch
 
 	current = feedFresh
 	if got := fetchOnce(t, ch, srv); len(got) != 0 {
@@ -644,8 +699,8 @@ func TestFetchStaleGuardStandsDownForDatelessItems(t *testing.T) {
 }
 
 // A within-fetch duplicate GUID with a lower pub on the later occurrence must
-// not corrupt BoundaryGUIDs. The first occurrence wins for boundary state, so
-// the GUID stays in the snapshot and subsequent fetches still dedup it.
+// not corrupt the window. The first occurrence wins, so the GUID is in the
+// window once and subsequent fetches still dedup it.
 func TestFetchWithinFetchDuplicateLowerPubKeepsBoundary(t *testing.T) {
 	feed := `<rss version="2.0"><feed>
 		<item><title>A1</title><guid>x</guid><pubDate>Mon, 01 Jan 2024 00:05:00 GMT</pubDate></item>
@@ -661,11 +716,11 @@ func TestFetchWithinFetchDuplicateLowerPubKeepsBoundary(t *testing.T) {
 	if got := fetchOnce(t, ch, srv); len(got) != 1 {
 		t.Fatalf("fetch1: got %d, want 1", len(got))
 	}
-	if len(ch.BoundaryGUIDs) != 1 {
-		t.Errorf("BoundaryGUIDs = %v, want 1 entry (GUID dropped → re-ingestion next fetch)", ch.BoundaryGUIDs)
+	if len(ch.seenWindow) != 1 {
+		t.Errorf("seenWindow = %v, want 1 entry (GUID dropped → re-ingestion next fetch)", ch.seenWindow)
 	}
 	if got := fetchOnce(t, ch, srv); len(got) != 0 {
-		t.Errorf("fetch2: got %d, want 0 (dup ingested because boundary lost the GUID)", len(got))
+		t.Errorf("fetch2: got %d, want 0 (dup ingested because the window lost the GUID)", len(got))
 	}
 }
 
@@ -813,111 +868,6 @@ func TestStripControlKeepWS(t *testing.T) {
 	}
 }
 
-// A response with more boundary-class items than maxBoundaryGUIDs (here: all
-// dateless) must cap the persisted bg array AND skip the over-cap items
-// entirely. Ingesting an item whose GUID isn't remembered would make it look
-// new again on every subsequent fetch — fetch2 returning 0 is the guard
-// against that duplicate-forever failure mode.
-func TestFetchBoundaryGUIDsCapped(t *testing.T) {
-	var b strings.Builder
-	b.WriteString(`<rss version="2.0"><feed>`)
-	for i := range maxBoundaryGUIDs + 100 {
-		fmt.Fprintf(&b, `<item><title>T%d</title><guid>g%d</guid></item>`, i, i)
-	}
-	b.WriteString(`</feed></rss>`)
-	feed := b.String()
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.Write([]byte(feed))
-	}))
-	defer srv.Close()
-
-	ch := &Feed{Title: "T"}
-
-	if got := fetchOnce(t, ch, srv); len(got) != maxBoundaryGUIDs {
-		t.Fatalf("fetch1: got %d items, want %d (only kept items ingested)", len(got), maxBoundaryGUIDs)
-	}
-	if len(ch.BoundaryGUIDs) != maxBoundaryGUIDs {
-		t.Errorf("BoundaryGUIDs = %d entries, want %d (capped)", len(ch.BoundaryGUIDs), maxBoundaryGUIDs)
-	}
-	if got := fetchOnce(t, ch, srv); len(got) != 0 {
-		t.Errorf("fetch2: got %d, want 0 (over-cap items re-ingested as duplicates)", len(got))
-	}
-}
-
-// When a second fetch adds new items whose hashes are smaller than some of the
-// already-stored items, the cap must prefer retaining stored GUIDs over the
-// pure smallest-hash rule. Without this, already-stored high-hash items are
-// evicted from bg and look new again on the next fetch, causing duplicates.
-//
-// Scenario (all items are dateless so all are boundary-class):
-//
-//   - fetch1: 924 items (g0..g923) → all ingested, bg has 924 entries
-//
-//   - fetch2: 1124 items (g0..g1123) — 924 original + 200 new.
-//     Under the old pure-smallest-hash cap: 1024 kept = 825 originals + 199
-//     new; 99 high-hash originals are evicted and 199 new items are ingested.
-//     Under the fix: all 924 originals are kept (they fit within cap), then
-//     the 100 smallest-hash new items fill the remaining 100 slots; the other
-//     100 new items are over-cap and skipped → 100 new items ingested.
-//
-//   - fetch3: 924 items (g0..g923) → must ingest 0.
-//     Without the fix the 99 evicted originals look new and are re-ingested.
-//     The fix keeps all originals in bg so fetch3 sees 0 new items.
-func TestFetchBoundaryGUIDsCapPreservesStoredGUIDs(t *testing.T) {
-	const nOrig = maxBoundaryGUIDs - 100        // 924 — fits under cap even after fix
-	const nNew = 200                            // g924..g1123; 100 fit under cap, 100 dropped
-	const wantFetch2 = maxBoundaryGUIDs - nOrig // 100 new items ingested under fix
-
-	buildFeed := func(lo, hi int) string {
-		var b strings.Builder
-		b.WriteString(`<rss version="2.0"><feed>`)
-		for i := lo; i < hi; i++ {
-			fmt.Fprintf(&b, `<item><title>T%d</title><guid>g%d</guid></item>`, i, i)
-		}
-		b.WriteString(`</feed></rss>`)
-		return b.String()
-	}
-
-	feed1 := buildFeed(0, nOrig)      // g0..g923
-	feed2 := buildFeed(0, nOrig+nNew) // g0..g1123
-	feed3 := buildFeed(0, nOrig)      // g0..g923 again
-	current := feed1
-
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.Write([]byte(current))
-	}))
-	defer srv.Close()
-
-	ch := &Feed{Title: "T"}
-
-	// fetch1: all 924 items ingested, bg below cap
-	if got := fetchOnce(t, ch, srv); len(got) != nOrig {
-		t.Fatalf("fetch1: got %d items, want %d", len(got), nOrig)
-	}
-	if len(ch.BoundaryGUIDs) != nOrig {
-		t.Fatalf("fetch1 BoundaryGUIDs = %d, want %d", len(ch.BoundaryGUIDs), nOrig)
-	}
-
-	// fetch2: 200 new items, total 1124 > cap. Under the fix all 924 stored
-	// originals keep their bg slots; the remaining 100 cap slots go to the 100
-	// smallest-hash new items. The other 100 new items are over-cap and dropped.
-	current = feed2
-	if got := fetchOnce(t, ch, srv); len(got) != wantFetch2 {
-		t.Fatalf("fetch2: got %d items, want %d (100 new items ingested)", len(got), wantFetch2)
-	}
-	if len(ch.BoundaryGUIDs) != maxBoundaryGUIDs {
-		t.Fatalf("fetch2 BoundaryGUIDs = %d, want %d (at cap)", len(ch.BoundaryGUIDs), maxBoundaryGUIDs)
-	}
-
-	// fetch3: original 924 items return — none should be re-ingested.
-	// Without the fix the 99 high-hash originals that were evicted from bg by
-	// the old smallest-hash rule would look new and be re-ingested as dupes.
-	current = feed3
-	if got := fetchOnce(t, ch, srv); len(got) != 0 {
-		t.Errorf("fetch3: got %d items, want 0 (stored GUIDs re-ingested after cap eviction)", len(got))
-	}
-}
-
 // Vitals (LastOK, FailStreak, LastNew) bump rules:
 //   - A fetch that ingests ≥1 new articles sets LastOK, resets FailStreak, and
 //     sets LastNew.
@@ -970,15 +920,16 @@ func TestFetchVitals(t *testing.T) {
 		ch := &Feed{Title: "T", URL: srv.URL}
 		buf := make([]byte, 1<<20)
 		const firstAt int64 = 1_000_000
-		run1 := &fetchRun{client: srv.Client(), fetchedAt: firstAt}
+		run1 := &fetchRun{client: srv.Client(), fetchedAt: firstAt, seen: windowPool(ch)}
 		ch.Fetch(context.Background(), run1, buf, mod.New())
 		if ch.FetchError != "" {
 			t.Fatalf("fetch1 error: %s", ch.FetchError)
 		}
+		keepWindow(t, ch) // the feed's session keeps fetch1's window (D92)
 
 		// Second fetch: same body, no new items.
 		const secondAt int64 = 2_000_000
-		run2 := &fetchRun{client: srv.Client(), fetchedAt: secondAt}
+		run2 := &fetchRun{client: srv.Client(), fetchedAt: secondAt, seen: windowPool(ch)}
 		ch.Fetch(context.Background(), run2, buf, mod.New())
 		if ch.FetchError != "" {
 			t.Fatalf("fetch2 error: %s", ch.FetchError)
@@ -1089,7 +1040,7 @@ func TestFetchVitals(t *testing.T) {
 
 // TestFetchDroppedItemNotInStore verifies that when a pipeline step drops an
 // item, the item is NOT added to the returned slice (i.e. never stored), but
-// its GUID IS recorded in BoundaryGUIDs so a second identical fetch ingests
+// its GUID IS recorded in the window so a second identical fetch ingests
 // nothing new (no re-drop churn).
 func TestFetchDroppedItemNotInStore(t *testing.T) {
 	// Feed with two items: one that matches the drop_title filter and one that
@@ -1115,14 +1066,14 @@ func TestFetchDroppedItemNotInStore(t *testing.T) {
 		t.Error("fetch1: dropped item appeared in stored items")
 	}
 
-	// The dropped item's GUID must be in BoundaryGUIDs so it won't be re-evaluated.
+	// The dropped item's GUID must be in the window so it won't be re-evaluated.
 	// We use the FNV-32a hash that the ingest/feed.go `hash` function uses.
 	// Rather than recomputing the hash here, check that a second fetch sees 0 new items
-	// (which proves the GUID was retained in the boundary set).
+	// (which proves the GUID was retained in the window).
 	ch.ETag, ch.LastModified = "", ""
 	items2 := fetchOnce(t, ch, srv, dropPipe)
 	if len(items2) != 0 {
-		t.Errorf("fetch2: got %d items, want 0 (dropped item re-evaluated — GUID not in boundary)", len(items2))
+		t.Errorf("fetch2: got %d items, want 0 (dropped item re-evaluated — GUID not in the window)", len(items2))
 	}
 }
 
@@ -1484,7 +1435,7 @@ func init() {
 // TestFetchDoesNotReconvertAlreadySeenArticleAsset reproduces the user's report
 // — "article assets are processed even when already seen / converted every fetch."
 // It drives two full fetchURL cycles over the SAME feed (dedup state carried on
-// ch), each with a fresh assetFetcher against ONE persistent store, exactly as
+// ch and its window, D92), each with a fresh assetFetcher against ONE persistent store, exactly as
 // production does (a new fetcher per run, one durable backend). The marker-bearing
 // item is new in cycle 1 (asset converted once) and an already-seen duplicate in
 // cycle 2 (deduped before the pipeline, so never re-converted). asset-process must
@@ -1510,11 +1461,13 @@ func TestFetchDoesNotReconvertAlreadySeenArticleAsset(t *testing.T) {
 			fetchedAt: fetchedAt,
 			assets:    testAssetFetcher(be, 1<<20, proc, 4), // fresh fetcher per run
 			cacheDir:  cacheDir,
+			seen:      windowPool(ch),
 		}
 		items, err := ch.fetchURL(context.Background(), run, buf, mod.New(), nil, "#asset-stub")
 		if err != nil {
 			t.Fatalf("fetch: %v", err)
 		}
+		keepWindow(t, ch)
 		return items
 	}
 
@@ -1726,7 +1679,7 @@ func TestUploadAssetsFailureRecordsNoOwnKeys(t *testing.T) {
 // A partial parse (malformed mid-feed element) must not advance the watermark
 // or store validators: a first-subscribe truncation would otherwise raise wm
 // past the never-ingested older backlog and 304/watermark-skip it forever. The
-// prefix items still ingest and enter bg, so the forced refetch dedups them
+// prefix items still ingest and enter the window, so the forced refetch dedups them
 // and ingests exactly the remainder once.
 func TestPartialFetchPreservesWatermarkAndRefetchesRemainder(t *testing.T) {
 	const malformed = `<rss version="2.0"><channel>

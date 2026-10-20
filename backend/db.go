@@ -375,7 +375,19 @@ func (db *DB) AddFeed(ctx context.Context, c *Feed) error {
 // all when nothing changed. The engine bumps gen for a reader-facing column
 // and refuses a URL another feed holds (D4). Within one session a URL freed
 // by an earlier write may be taken again (D74, the storage-collapse spec
-// §2.5, which retires D53's "held at load").
+// §2.5, which retires D53's "held at load"). Every save funnels here: an
+// operator's (upsertView: `feed upd`, `feed apply`, the admin API, the MCP
+// tools, `store import`) and a fetch session's (applyFetched).
+//
+// A URL change writes the url column and nothing else: the feed's seen rows,
+// window and pool, stay (D92, decision C). Most repoints are the same source
+// at a new address — http to https, feedburner to the origin, a moved feed,
+// a `feed apply` putting a homepage URL back over the feed URL discovery
+// found — and must re-ingest nothing. A new source's first non-empty
+// response replaces the window, and the old source's pool rows age out by
+// the feed's horizon. The accepted cost: a new source whose GUIDs collide
+// with the old one's skips those items. setFeedURL still resets the fetch
+// state (validators, watermark, health), which belongs to the URL.
 func (db *DB) SaveFeed(ctx context.Context, base, cur *Feed) error {
 	if base.id != cur.id {
 		return fmt.Errorf("save of feed %d against the base of feed %d", cur.id, base.id)
@@ -467,16 +479,24 @@ func (db *DB) LastID(ctx context.Context) (int64, error) {
 }
 
 // seenSnapshot is the dedup-pool view of the given feeds the fan-out reads:
-// their seen rows, copied into a fresh pool inside this read transaction.
+// their seen rows, window bits included (D92), copied into a fresh pool
+// inside this read transaction.
 func (db *DB) seenSnapshot(ctx context.Context, ids []int) (*seenPool, error) {
 	pool := newSeenPool()
-	err := db.tx.LoadSeen(ctx, ids, func(feedID int, h uint32, day int64) {
-		pool.stamp(feedID, h, uint16(day))
+	err := db.tx.LoadSeen(ctx, ids, func(feedID int, h uint32, day int64, window bool) {
+		pool.load(feedID, h, uint16(day), window)
 	})
 	if err != nil {
 		return nil, err
 	}
 	return pool, nil
+}
+
+// seenWindowSum is the feed's live window fingerprint (D92), read inside the
+// feed's write session for applyFetched's guard.
+func (db *DB) seenWindowSum(ctx context.Context, feedID int) (windowSum, error) {
+	n, sum, prod, err := db.tx.SeenWindowSum(ctx, feedID)
+	return windowSum{n: n, sum: sum, prod: prod}, err
 }
 
 func recipeEqual(a, b Recipe) bool {
@@ -491,7 +511,8 @@ type feedValues struct {
 }
 
 // valuesOf copies f's writable fields, slices included, so a later in-place
-// edit of f cannot reach the copy.
+// edit of f cannot reach the copy. The window is the seen rows' bit since
+// D92, and no Feed field writes it.
 func valuesOf(f *Feed) feedValues {
 	return feedValues{
 		FeedConfig: engine.FeedConfig{
@@ -500,7 +521,7 @@ func valuesOf(f *Feed) feedValues {
 			DedupDays: f.DedupDays, DedupTitle: f.DedupTitle,
 		},
 		FetchState: engine.FetchState{
-			ETag: f.ETag, LastModified: f.LastModified, BG: slices.Clone(f.BoundaryGUIDs),
+			ETag: f.ETag, LastModified: f.LastModified,
 			Watermark: f.Watermark, FetchError: f.FetchError, LastOK: f.LastOK,
 			FailStreak: f.FailStreak, LastNew: f.LastNew,
 		},
@@ -510,31 +531,30 @@ func valuesOf(f *Feed) feedValues {
 // rowToFeed is the one engine row → Feed conversion.
 func rowToFeed(r engine.FeedRow) *Feed {
 	f := &Feed{
-		id:            r.ID,
-		Title:         r.Title,
-		URL:           r.URL,
-		ETag:          r.ETag,
-		LastModified:  r.LastModified,
-		Watermark:     r.Watermark,
-		BoundaryGUIDs: r.BG,
-		FetchError:    r.FetchError,
-		LastOK:        r.LastOK,
-		FailStreak:    r.FailStreak,
-		LastNew:       r.LastNew,
-		Tag:           r.Tag,
-		Recipe:        r.Recipe,
-		Ingest:        r.Ingest,
-		Pipe:          r.Pipe,
-		Secrets:       r.Secrets,
-		NoTitle:       r.NoTitle,
-		ExpireDays:    r.ExpireDays,
-		DedupDays:     r.DedupDays,
-		DedupTitle:    r.DedupTitle,
-		Total:         r.Total,
-		Unread:        r.Unread,
-		Saved:         r.Saved,
-		ContentBytes:  r.ContentBytes,
-		AssetBytes:    r.AssetBytes,
+		id:           r.ID,
+		Title:        r.Title,
+		URL:          r.URL,
+		ETag:         r.ETag,
+		LastModified: r.LastModified,
+		Watermark:    r.Watermark,
+		FetchError:   r.FetchError,
+		LastOK:       r.LastOK,
+		FailStreak:   r.FailStreak,
+		LastNew:      r.LastNew,
+		Tag:          r.Tag,
+		Recipe:       r.Recipe,
+		Ingest:       r.Ingest,
+		Pipe:         r.Pipe,
+		Secrets:      r.Secrets,
+		NoTitle:      r.NoTitle,
+		ExpireDays:   r.ExpireDays,
+		DedupDays:    r.DedupDays,
+		DedupTitle:   r.DedupTitle,
+		Total:        r.Total,
+		Unread:       r.Unread,
+		Saved:        r.Saved,
+		ContentBytes: r.ContentBytes,
+		AssetBytes:   r.AssetBytes,
 	}
 	f.CreatedAt = r.CreatedAt
 	return f
@@ -562,7 +582,6 @@ func patchOf(old, cur feedValues) (p engine.FeedPatch, changed bool) {
 	set(diff(&p.DedupTitle, old.DedupTitle, cur.DedupTitle))
 	set(diff(&p.ETag, old.ETag, cur.ETag))
 	set(diff(&p.LastModified, old.LastModified, cur.LastModified))
-	set(diffSlice(&p.BG, old.BG, cur.BG))
 	set(diff(&p.Watermark, old.Watermark, cur.Watermark))
 	set(diff(&p.FetchError, old.FetchError, cur.FetchError))
 	set(diff(&p.LastOK, old.LastOK, cur.LastOK))

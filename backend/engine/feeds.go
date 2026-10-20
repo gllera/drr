@@ -3,7 +3,6 @@ package engine
 import (
 	"context"
 	"database/sql"
-	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -27,10 +26,10 @@ type FeedConfig struct {
 }
 
 // FetchState is the fetch pipeline's per-feed state: the HTTP validators, the
-// boundary GUIDs and the health vitals (srr inbox.go's eight guard fields).
+// health vitals (srr inbox.go's guard fields, less the boundary GUIDs: the
+// dedup window is a bit on the seen rows since D92, not fetch state).
 type FetchState struct {
 	ETag, LastModified string
-	BG                 []uint32
 	Watermark          int64
 	FetchError         string
 	LastOK             int64
@@ -54,7 +53,7 @@ type NewFeed struct {
 	// the feeds sequence, so an id is never reused.
 	ID *int
 	FeedConfig
-	// FetchState is written by the same INSERT (a seeded ETag, a migrated bg).
+	// FetchState is written by the same INSERT (a seeded ETag).
 	FetchState
 	CreatedAt int64
 }
@@ -67,7 +66,6 @@ type FeedPatch struct {
 	NoTitle, DedupTitle                                             *bool
 	ExpireDays, DedupDays, FailStreak                               *int
 	Pipe, Secrets                                                   *[]string
-	BG                                                              *[]uint32
 	Watermark, LastOK, LastNew                                      *int64
 }
 
@@ -75,7 +73,7 @@ type FeedPatch struct {
 // scanFeed's order, up to the saved count (the last scanned column).
 const feedColumns = `SELECT f.id, f.url, coalesce(f.title,''), coalesce(f.tag,''), coalesce(f.nt,0), coalesce(f.exp,0),
        coalesce(f.recipe,''), coalesce(f.ingest,''), f.pipe, f.secrets, coalesce(f.dd,0), coalesce(f.dt,0),
-       coalesce(f.etag,''), coalesce(f.last_modified,''), f.bg, coalesce(f.wm,0), coalesce(f.ferr,''),
+       coalesce(f.etag,''), coalesce(f.last_modified,''), coalesce(f.wm,0), coalesce(f.ferr,''),
        coalesce(f.last_ok,0), coalesce(f.fail_streak,0), coalesce(f.last_new,0),
        f.cb, f.ab, f.total, f.unread, coalesce(f.created_at,0), `
 
@@ -110,14 +108,13 @@ func scanFeed(sc rowScanner) (FeedRow, error) {
 		f              FeedRow
 		nt, dt         int
 		pipe, secrets  sql.NullString
-		bg             []byte
 		total, unread  int
 		saved          int
 		cb, ab, create int64
 	)
 	if err := sc.Scan(&f.ID, &f.URL, &f.Title, &f.Tag, &nt, &f.ExpireDays,
 		&f.Recipe, &f.Ingest, &pipe, &secrets, &f.DedupDays, &dt,
-		&f.ETag, &f.LastModified, &bg, &f.Watermark, &f.FetchError,
+		&f.ETag, &f.LastModified, &f.Watermark, &f.FetchError,
 		&f.LastOK, &f.FailStreak, &f.LastNew,
 		&cb, &ab, &total, &unread, &create, &saved); err != nil {
 		return f, err
@@ -129,9 +126,6 @@ func scanFeed(sc rowScanner) (FeedRow, error) {
 	}
 	if f.Secrets, err = decodeList(secrets); err != nil {
 		return f, fmt.Errorf("feed %d secrets: %w", f.ID, err)
-	}
-	if f.BG, err = decodeBG(bg); err != nil {
-		return f, fmt.Errorf("feed %d bg: %w", f.ID, err)
 	}
 	f.ContentBytes, f.AssetBytes, f.CreatedAt = cb, ab, create
 	f.Total, f.Unread, f.Saved = total, unread, saved
@@ -232,10 +226,10 @@ func (t *Tx) InsertFeed(ctx context.Context, f NewFeed) (int, error) {
 		return 0, err
 	}
 	if _, err := t.tx.ExecContext(ctx, `INSERT INTO feeds(id, url, title, tag, nt, exp, recipe, ingest, pipe, secrets, dd, dt,
-                  etag, last_modified, bg, wm, ferr, last_ok, fail_streak, last_new, created_at)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                  etag, last_modified, wm, ferr, last_ok, fail_streak, last_new, created_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		id, f.URL, f.Title, f.Tag, boolInt(f.NoTitle), f.ExpireDays, f.Recipe, f.Ingest, pipe, secrets,
-		f.DedupDays, boolInt(f.DedupTitle), f.ETag, f.LastModified, encodeBG(f.BG), f.Watermark,
+		f.DedupDays, boolInt(f.DedupTitle), f.ETag, f.LastModified, f.Watermark,
 		f.FetchError, f.LastOK, f.FailStreak, f.LastNew, f.CreatedAt); err != nil {
 		return 0, t.mapURLConflict(ctx, err, f.URL)
 	}
@@ -314,9 +308,6 @@ func (t *Tx) UpdateFeed(ctx context.Context, id int, p FeedPatch) error {
 	patchBool(&ps, "dt", p.DedupTitle, row.DedupTitle, false)
 	patchStr(&ps, "etag", p.ETag, row.ETag, false)
 	patchStr(&ps, "last_modified", p.LastModified, row.LastModified, false)
-	if p.BG != nil && !slices.Equal(*p.BG, row.BG) {
-		ps.add("bg", encodeBG(*p.BG), false)
-	}
 	patchInt(&ps, "wm", p.Watermark, row.Watermark, false)
 	patchStr(&ps, "ferr", p.FetchError, row.FetchError, false)
 	patchInt(&ps, "last_ok", p.LastOK, row.LastOK, false)
@@ -385,31 +376,4 @@ func decodeList(s sql.NullString) ([]string, error) {
 		return nil, nil
 	}
 	return l, nil
-}
-
-// encodeBG stores the boundary GUIDs as a little-endian u32 array, NULL when
-// empty.
-func encodeBG(bg []uint32) any {
-	if len(bg) == 0 {
-		return nil
-	}
-	b := make([]byte, 4*len(bg))
-	for i, h := range bg {
-		binary.LittleEndian.PutUint32(b[4*i:], h)
-	}
-	return b
-}
-
-func decodeBG(b []byte) ([]uint32, error) {
-	if len(b) == 0 {
-		return nil, nil
-	}
-	if len(b)%4 != 0 {
-		return nil, fmt.Errorf("%d bytes is not a u32 array", len(b))
-	}
-	bg := make([]uint32, len(b)/4)
-	for i := range bg {
-		bg[i] = binary.LittleEndian.Uint32(b[4*i:])
-	}
-	return bg, nil
 }
