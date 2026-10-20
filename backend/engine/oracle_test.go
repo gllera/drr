@@ -95,7 +95,7 @@ func (o *oracle) addFeed() {
 	o.urls++
 	url, exp := fmt.Sprintf("https://o.example/%d", o.urls), []int{0, 0, 0, 1, 3}[o.pick(5)]
 	o.write(func(tx *Tx) error {
-		id, err := tx.InsertFeed(ctx, NewFeed{FeedConfig: FeedConfig{URL: url, Title: url, ExpireDays: exp}})
+		id, err := tx.InsertFeed(ctx, NewFeed{URL: url, Title: url, ExpireDays: exp})
 		if err != nil {
 			return err
 		}

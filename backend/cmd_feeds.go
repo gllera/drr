@@ -181,7 +181,7 @@ func validateTag(tag string) error {
 	if tag == "" {
 		return nil
 	}
-	for _, seg := range strings.Split(tag, "/") {
+	for seg := range strings.SplitSeq(tag, "/") {
 		norm, err := normalizeGroupName(seg)
 		if err != nil {
 			return fmt.Errorf("tag %q: segment %q: %w", tag, seg, err)

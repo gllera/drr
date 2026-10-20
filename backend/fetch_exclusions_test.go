@@ -120,10 +120,9 @@ func TestFetchCLIRefusesAnExcludedFeedID(t *testing.T) {
 	allowLoopback(t)
 	f, hits := countingFeed(t, db, "F", "")
 	setExclusions(t, excludeFilter{})
-	cmd := &FetchCmd{feedFilter: feedFilter{
-		includeFilter: includeFilter{Feed: []int{f.id}},
-		excludeFilter: excludeFilter{ExcludeFeed: []int{f.id}},
-	}}
+	cmd := &FetchCmd{
+		Feed:        []int{f.id},
+		ExcludeFeed: []int{f.id}}
 	err := cmd.Run()
 	if err == nil || !strings.Contains(err.Error(), "excluded from fetching in this process") {
 		t.Fatalf("Run = %v, want the exclusion refusal", err)
@@ -144,7 +143,7 @@ func TestServeInstallsItsFetchExclusions(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := excludeFilter{ExcludeTag: []string{"tg"}, ExcludeFeed: []int{4}}
-	cmd := &ServeCmd{Addr: "127.0.0.1:0", feedFilter: feedFilter{excludeFilter: want}}
+	cmd := &ServeCmd{Addr: "127.0.0.1:0", excludeFilter: want}
 	if err := cmd.Run(); err == nil {
 		t.Fatal("Run on an unopenable data dir = nil")
 	}
@@ -214,10 +213,9 @@ func TestFetchLoopSkipsAnExcludedIncludeID(t *testing.T) {
 	seedFeed(t, db, b)
 	setExclusions(t, excludeFilter{ExcludeFeed: []int{a.id}})
 	logs := captureLogs(t)
-	loop := &FetchCmd{Interval: time.Minute, feedFilter: feedFilter{
-		includeFilter: includeFilter{Feed: []int{a.id, b.id}},
-		excludeFilter: excludeFilter{ExcludeFeed: []int{a.id}},
-	}}
+	loop := &FetchCmd{Interval: time.Minute,
+		Feed:        []int{a.id, b.id},
+		ExcludeFeed: []int{a.id}}
 	if err := withDB(false, func(ctx context.Context, db *DB) error {
 		feeds, err := loop.selectFeeds(ctx, db, time.Now().Unix())
 		if err != nil {

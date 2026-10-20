@@ -26,7 +26,7 @@ func noisy(r *rand.Rand, n int) string {
 		if r.IntN(7) == 0 {
 			b[i] = ' '
 		} else {
-			b[i] = byte('a' + r.IntN(26))
+			b[i] = 'a' + r.N(byte(26))
 		}
 	}
 	return string(b)

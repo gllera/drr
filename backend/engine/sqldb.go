@@ -324,8 +324,7 @@ func mapBusy(err error) error {
 	if err == nil || errors.Is(err, ErrBusy) {
 		return err
 	}
-	var se *sqlite.Error
-	if errors.As(err, &se) {
+	if se, ok := errors.AsType[*sqlite.Error](err); ok {
 		switch se.Code() & 0xff {
 		case sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED:
 			return fmt.Errorf("%w: %w", ErrBusy, err)

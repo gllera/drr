@@ -46,10 +46,10 @@ func TestListArticlesPagesNewestFirst(t *testing.T) {
 		next   int64
 	}{
 		{nil, 2, []int64{4, 3}, 3},
-		{ptr(int64(3)), 2, []int64{2, 1}, 1},
-		{ptr(int64(1)), 2, []int64{0}, -1}, // a short page has no cursor
-		{ptr(int64(1)), 1, []int64{0}, -1}, // a full page ending at id 0 has none either
-		{ptr(int64(0)), 5, []int64{}, -1},
+		{new(int64(3)), 2, []int64{2, 1}, 1},
+		{new(int64(1)), 2, []int64{0}, -1}, // a short page has no cursor
+		{new(int64(1)), 1, []int64{0}, -1}, // a full page ending at id 0 has none either
+		{new(int64(0)), 5, []int64{}, -1},
 		{nil, 0, []int64{}, -1},
 	} {
 		p := list(t, s, ArticleQuery{Before: c.before, Limit: c.limit})
@@ -97,14 +97,14 @@ func TestListArticlesWindow(t *testing.T) {
 	for _, at := range []int64{100, 200, 300} {
 		appendAt(t, s, at, nil, ArticleData{FeedID: feed, Title: "t"})
 	}
-	p := list(t, s, ArticleQuery{Since: ptr(int64(200)), Until: ptr(int64(300)), Limit: 10})
+	p := list(t, s, ArticleQuery{Since: new(int64(200)), Until: new(int64(300)), Limit: 10})
 	if !slices.Equal(pageIDs(p), []int64{1}) || p.Total != 1 {
 		t.Errorf("[200, 300): %v total %d, want [1]", pageIDs(p), p.Total)
 	}
-	if p := list(t, s, ArticleQuery{Since: ptr(int64(200)), Limit: 10}); !slices.Equal(pageIDs(p), []int64{2, 1}) {
+	if p := list(t, s, ArticleQuery{Since: new(int64(200)), Limit: 10}); !slices.Equal(pageIDs(p), []int64{2, 1}) {
 		t.Errorf("since 200: %v", pageIDs(p))
 	}
-	if p := list(t, s, ArticleQuery{Until: ptr(int64(200)), Limit: 10}); !slices.Equal(pageIDs(p), []int64{0}) {
+	if p := list(t, s, ArticleQuery{Until: new(int64(200)), Limit: 10}); !slices.Equal(pageIDs(p), []int64{0}) {
 		t.Errorf("until 200: %v", pageIDs(p))
 	}
 }
@@ -231,16 +231,16 @@ func TestListArticlesUnreadFilter(t *testing.T) {
 		{"feed a", ArticleQuery{Unread: true, FeedIDs: []int{a}, Limit: 10}, []int64{4, 0}, 2, -1},
 		{"feed b", ArticleQuery{Unread: true, FeedIDs: []int{b}, Limit: 10}, []int64{7, 3}, 2, -1},
 		{"an empty feed set", ArticleQuery{Unread: true, FeedIDs: []int{}, Limit: 10}, []int64{}, 0, -1},
-		{"since 200", ArticleQuery{Unread: true, Since: ptr(int64(200)), Limit: 10}, []int64{7, 4}, 2, -1},
-		{"feed b until 200", ArticleQuery{Unread: true, FeedIDs: []int{b}, Until: ptr(int64(200)), Limit: 10}, []int64{3}, 1, -1},
+		{"since 200", ArticleQuery{Unread: true, Since: new(int64(200)), Limit: 10}, []int64{7, 4}, 2, -1},
+		{"feed b until 200", ArticleQuery{Unread: true, FeedIDs: []int{b}, Until: new(int64(200)), Limit: 10}, []int64{3}, 1, -1},
 		{"needle", ArticleQuery{Unread: true, Needle: Fold("x"), Limit: 10}, []int64{3, 0}, 2, -1},
-		{"needle, feed a, until 200", ArticleQuery{Unread: true, Needle: Fold("x"), FeedIDs: []int{a}, Until: ptr(int64(200)), Limit: 10}, []int64{0}, 1, -1},
-		{"needle below 7", ArticleQuery{Unread: true, Needle: Fold("x"), Before: ptr(int64(7)), Limit: 1}, []int64{3}, 2, 3},
+		{"needle, feed a, until 200", ArticleQuery{Unread: true, Needle: Fold("x"), FeedIDs: []int{a}, Until: new(int64(200)), Limit: 10}, []int64{0}, 1, -1},
+		{"needle below 7", ArticleQuery{Unread: true, Needle: Fold("x"), Before: new(int64(7)), Limit: 1}, []int64{3}, 2, 3},
 		{"limit 2", ArticleQuery{Unread: true, Limit: 2}, []int64{7, 4}, 4, 4},
-		{"below 4, limit 1", ArticleQuery{Unread: true, Before: ptr(int64(4)), Limit: 1}, []int64{3}, 4, 3},
-		{"below 3, limit 1: a full page ending at id 0", ArticleQuery{Unread: true, Before: ptr(int64(3)), Limit: 1}, []int64{0}, 4, -1},
-		{"feed a below 4", ArticleQuery{Unread: true, FeedIDs: []int{a}, Before: ptr(int64(4)), Limit: 10}, []int64{0}, 2, -1},
-		{"since 100 below 7", ArticleQuery{Unread: true, Since: ptr(int64(100)), Before: ptr(int64(7)), Limit: 10}, []int64{4, 3, 0}, 4, -1},
+		{"below 4, limit 1", ArticleQuery{Unread: true, Before: new(int64(4)), Limit: 1}, []int64{3}, 4, 3},
+		{"below 3, limit 1: a full page ending at id 0", ArticleQuery{Unread: true, Before: new(int64(3)), Limit: 1}, []int64{0}, 4, -1},
+		{"feed a below 4", ArticleQuery{Unread: true, FeedIDs: []int{a}, Before: new(int64(4)), Limit: 10}, []int64{0}, 2, -1},
+		{"since 100 below 7", ArticleQuery{Unread: true, Since: new(int64(100)), Before: new(int64(7)), Limit: 10}, []int64{4, 3, 0}, 4, -1},
 	}, func(a ListedArticle) bool { return !a.Read })
 }
 
@@ -254,20 +254,20 @@ func TestListArticlesSavedFilter(t *testing.T) {
 		{"feed a", ArticleQuery{Saved: true, FeedIDs: []int{a}, Limit: 10}, []int64{5, 0}, 2, -1},
 		{"feed b", ArticleQuery{Saved: true, FeedIDs: []int{b}, Limit: 10}, []int64{7, 2}, 2, -1},
 		{"an empty feed set", ArticleQuery{Saved: true, FeedIDs: []int{}, Limit: 10}, []int64{}, 0, -1},
-		{"since 200", ArticleQuery{Saved: true, Since: ptr(int64(200)), Limit: 10}, []int64{7, 5}, 2, -1},
-		{"feed a until 200", ArticleQuery{Saved: true, FeedIDs: []int{a}, Until: ptr(int64(200)), Limit: 10}, []int64{0}, 1, -1},
+		{"since 200", ArticleQuery{Saved: true, Since: new(int64(200)), Limit: 10}, []int64{7, 5}, 2, -1},
+		{"feed a until 200", ArticleQuery{Saved: true, FeedIDs: []int{a}, Until: new(int64(200)), Limit: 10}, []int64{0}, 1, -1},
 		{"needle", ArticleQuery{Saved: true, Needle: Fold("x"), Limit: 10}, []int64{5, 0}, 2, -1},
-		{"needle since 200", ArticleQuery{Saved: true, Needle: Fold("x"), Since: ptr(int64(200)), Limit: 10}, []int64{5}, 1, -1},
-		{"needle below 5", ArticleQuery{Saved: true, Needle: Fold("x"), Before: ptr(int64(5)), Limit: 10}, []int64{0}, 2, -1},
+		{"needle since 200", ArticleQuery{Saved: true, Needle: Fold("x"), Since: new(int64(200)), Limit: 10}, []int64{5}, 1, -1},
+		{"needle below 5", ArticleQuery{Saved: true, Needle: Fold("x"), Before: new(int64(5)), Limit: 10}, []int64{0}, 2, -1},
 		{"limit 2", ArticleQuery{Saved: true, Limit: 2}, []int64{7, 5}, 4, 5},
-		{"below 5, limit 1", ArticleQuery{Saved: true, Before: ptr(int64(5)), Limit: 1}, []int64{2}, 4, 2},
-		{"below 2, limit 1: a full page ending at id 0", ArticleQuery{Saved: true, Before: ptr(int64(2)), Limit: 1}, []int64{0}, 4, -1},
-		{"feed b below 7, window", ArticleQuery{Saved: true, FeedIDs: []int{b}, Since: ptr(int64(100)), Until: ptr(int64(300)), Before: ptr(int64(7)), Limit: 10}, []int64{2}, 2, -1},
+		{"below 5, limit 1", ArticleQuery{Saved: true, Before: new(int64(5)), Limit: 1}, []int64{2}, 4, 2},
+		{"below 2, limit 1: a full page ending at id 0", ArticleQuery{Saved: true, Before: new(int64(2)), Limit: 1}, []int64{0}, 4, -1},
+		{"feed b below 7, window", ArticleQuery{Saved: true, FeedIDs: []int{b}, Since: new(int64(100)), Until: new(int64(300)), Before: new(int64(7)), Limit: 10}, []int64{2}, 2, -1},
 		{"unread", ArticleQuery{Saved: true, Unread: true, Limit: 10}, []int64{7, 0}, 2, -1},
 		{"unread, feed a", ArticleQuery{Saved: true, Unread: true, FeedIDs: []int{a}, Limit: 10}, []int64{0}, 1, -1},
-		{"unread since 200", ArticleQuery{Saved: true, Unread: true, Since: ptr(int64(200)), Limit: 10}, []int64{7}, 1, -1},
+		{"unread since 200", ArticleQuery{Saved: true, Unread: true, Since: new(int64(200)), Limit: 10}, []int64{7}, 1, -1},
 		{"unread, needle", ArticleQuery{Saved: true, Unread: true, Needle: Fold("x"), Limit: 10}, []int64{0}, 1, -1},
-		{"unread below 7, limit 1", ArticleQuery{Saved: true, Unread: true, Before: ptr(int64(7)), Limit: 1}, []int64{0}, 2, -1},
+		{"unread below 7, limit 1", ArticleQuery{Saved: true, Unread: true, Before: new(int64(7)), Limit: 1}, []int64{0}, 2, -1},
 	}, func(a ListedArticle) bool { return a.Saved })
 }
 
@@ -291,7 +291,7 @@ func TestListArticlesCarriesReadAndSaved(t *testing.T) {
 		t.Errorf("flags %q, want %q", all, want)
 	}
 	for _, q := range []ArticleQuery{
-		{Limit: 10}, {FeedIDs: []int{a}, Limit: 10}, {Since: ptr(int64(100)), Limit: 10}, {Needle: Fold("x"), Limit: 10},
+		{Limit: 10}, {FeedIDs: []int{a}, Limit: 10}, {Since: new(int64(100)), Limit: 10}, {Needle: Fold("x"), Limit: 10},
 		{Unread: true, Limit: 10}, {Saved: true, Limit: 10}, {Unread: true, Saved: true, Limit: 10},
 	} {
 		p := list(t, s, q)
@@ -313,8 +313,7 @@ func TestListArticlesCarriesReadAndSaved(t *testing.T) {
 // below Before newest first up to Limit, and the NextCursor rule.
 func bruteList(rows []articleRow, q ArticleQuery) (ids []int64, total int, next int64) {
 	ids, next = []int64{}, -1
-	for i := len(rows) - 1; i >= 0; i-- {
-		r := rows[i]
+	for _, r := range slices.Backward(rows) {
 		if q.FeedIDs != nil && !slices.Contains(q.FeedIDs, r.Feed) ||
 			q.Since != nil && r.FetchedAt < *q.Since || q.Until != nil && r.FetchedAt >= *q.Until ||
 			q.Needle != "" && !strings.Contains(Fold(r.Title.String), q.Needle) ||
@@ -346,7 +345,7 @@ func checkAgainstBrute(t *testing.T, s *Store, feedSets [][]int, bounds, befores
 	for _, r := range rows {
 		byID[r.ID] = r
 	}
-	afters := []*int64{nil, ptr(int64(-1)), ptr(rows[len(rows)/2].ID), ptr(rows[len(rows)-1].ID)}
+	afters := []*int64{nil, new(int64(-1)), new(rows[len(rows)/2].ID), new(rows[len(rows)-1].ID)}
 	draw := rand.New(rand.NewPCG(93, 0)) //nolint:gosec // G404: a fixed seed is the point — the walk must replay
 	for _, feeds := range feedSets {
 		for _, since := range bounds {
@@ -395,10 +394,10 @@ func TestListArticlesAfter(t *testing.T) {
 		want          []int64
 		total         int
 	}{
-		{"middle", ptr(int64(4)), nil, []int64{9, 8, 7, 6, 5}, 5},
-		{"minus one lists all", ptr(int64(-1)), nil, []int64{9, 8, 7, 6, 5, 4, 3, 2, 1, 0}, 10},
-		{"the last id", ptr(int64(9)), nil, []int64{}, 0},
-		{"with before", ptr(int64(4)), ptr(int64(8)), []int64{7, 6, 5}, 5},
+		{"middle", new(int64(4)), nil, []int64{9, 8, 7, 6, 5}, 5},
+		{"minus one lists all", new(int64(-1)), nil, []int64{9, 8, 7, 6, 5, 4, 3, 2, 1, 0}, 10},
+		{"the last id", new(int64(9)), nil, []int64{}, 0},
+		{"with before", new(int64(4)), new(int64(8)), []int64{7, 6, 5}, 5},
 	} {
 		p := list(t, s, ArticleQuery{After: c.after, Before: c.before, Limit: 100})
 		if !slices.Equal(pageIDs(p), c.want) || p.Total != c.total {
@@ -439,12 +438,12 @@ func TestListArticlesWindowWithCursorAndFeeds(t *testing.T) {
 		}
 	}
 	markFlags(t, s, read, saved)
-	if p := list(t, s, ArticleQuery{FeedIDs: []int{a, c}, Since: ptr(int64(200)), Until: ptr(int64(500)), Before: ptr(int64(17)), Limit: 3}); !slices.Equal(pageIDs(p), []int64{16, 15, 14}) || p.Total != 10 || cursor(p) != 14 {
+	if p := list(t, s, ArticleQuery{FeedIDs: []int{a, c}, Since: new(int64(200)), Until: new(int64(500)), Before: new(int64(17)), Limit: 3}); !slices.Equal(pageIDs(p), []int64{16, 15, 14}) || p.Total != 10 || cursor(p) != 14 {
 		t.Errorf("feeds a, c over [200, 500) below 17: ids %v total %d next %d; want [16 15 14], 10, 14", pageIDs(p), p.Total, cursor(p))
 	}
 	checkAgainstBrute(t, s, [][]int{nil, {}, {b}, {a, c}, {c, a, c}, {a, b, c, 99}},
-		[]*int64{nil, ptr(int64(0)), ptr(int64(200)), ptr(int64(350)), ptr(int64(500)), ptr(int64(600))},
-		[]*int64{nil, ptr(int64(0)), ptr(int64(1)), ptr(int64(13)), ptr(int64(1000))})
+		[]*int64{nil, new(int64(0)), new(int64(200)), new(int64(350)), new(int64(500)), new(int64(600))},
+		[]*int64{nil, new(int64(0)), new(int64(1)), new(int64(13)), new(int64(1000))})
 }
 
 // Review focus 1: fetched_at is non-decreasing in id (D1), but an imported
@@ -481,8 +480,8 @@ func TestListArticlesExactUnderAFetchedAtDip(t *testing.T) {
 		}
 	}
 	checkAgainstBrute(t, s, [][]int{nil, {a}, {b}},
-		[]*int64{nil, ptr(int64(50)), ptr(int64(150)), ptr(int64(300)), ptr(int64(450)), ptr(int64(451))},
-		[]*int64{nil, ptr(int64(2)), ptr(int64(6)), ptr(int64(7))})
+		[]*int64{nil, new(int64(50)), new(int64(150)), new(int64(300)), new(int64(450)), new(int64(451))},
+		[]*int64{nil, new(int64(2)), new(int64(6)), new(int64(7))})
 }
 
 // idRange is the plan's key text for the id bounds a page-ids statement tests.
@@ -520,17 +519,17 @@ func TestListArticlesPlans(t *testing.T) {
 		key          string // the articles_feed_fetched range
 	}{
 		{"no window", nil, nil, ""},
-		{"since", ptr(int64(1003)), nil, `\(feed_id=\? AND fetched_at>\?\)`},
-		{"until", nil, ptr(int64(1007)), `\(feed_id=\? AND fetched_at<\?\)`},
-		{"since and until", ptr(int64(1003)), ptr(int64(1007)), `\(feed_id=\? AND fetched_at>\? AND fetched_at<\?\)`},
+		{"since", new(int64(1003)), nil, `\(feed_id=\? AND fetched_at>\?\)`},
+		{"until", nil, new(int64(1007)), `\(feed_id=\? AND fetched_at<\?\)`},
+		{"since and until", new(int64(1003)), new(int64(1007)), `\(feed_id=\? AND fetched_at>\? AND fetched_at<\?\)`},
 	}
 	var rows []planRow
 	for flags := range 4 {
 		unread, saved := flags&1 != 0, flags&2 != 0
 		for _, w := range windows {
 			for _, feeds := range [][]int{nil, {1, 2}} {
-				for _, before := range []*int64{nil, ptr(int64(150))} {
-					for _, after := range []*int64{nil, ptr(int64(100))} {
+				for _, before := range []*int64{nil, new(int64(150))} {
+					for _, after := range []*int64{nil, new(int64(100))} {
 						q := ArticleQuery{FeedIDs: feeds, Since: w.since, Until: w.until, Before: before, After: after, Limit: 7, Needle: "x",
 							Unread: unread, Saved: saved}
 						name := fmt.Sprintf("%s, feeds %v, before %s, after %s, unread %v, saved %v", w.name, feeds, deref(before), deref(after), unread, saved)

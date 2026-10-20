@@ -116,11 +116,11 @@ func staleTempLeftovers(entries []fs.DirEntry, ownTemp string) []string {
 // staging file (<base>.tmp.<pid>.<n>). The strict digits-suffix match keeps
 // the sweep from ever touching a file that merely contains ".tmp.".
 func isTempLeftover(name string) bool {
-	i := strings.LastIndex(name, ".tmp.")
-	if i < 0 {
+	_, suffix, ok := strings.CutLast(name, ".tmp.")
+	if !ok {
 		return false
 	}
-	pid, n, ok := strings.Cut(name[i+len(".tmp."):], ".")
+	pid, n, ok := strings.Cut(suffix, ".")
 	return ok && isDigits(pid) && isDigits(n)
 }
 

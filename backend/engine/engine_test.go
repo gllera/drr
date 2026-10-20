@@ -101,8 +101,8 @@ func TestSetSequence(t *testing.T) {
 		t.Fatalf("LastID after the refused lowerings = %d, want 9", got)
 	}
 
-	addFeed(t, s, "https://a.example/0", func(f *NewFeed) { f.ID = ptr(0) })
-	addFeed(t, s, "https://a.example/5", func(f *NewFeed) { f.ID = ptr(5) })
+	addFeed(t, s, "https://a.example/0", func(f *NewFeed) { f.ID = new(0) })
+	addFeed(t, s, "https://a.example/5", func(f *NewFeed) { f.ID = new(5) })
 	for _, c := range []struct {
 		table string
 		seq   int64
@@ -128,13 +128,13 @@ func TestMutatorsOnAReadTxFail(t *testing.T) {
 			"SetDedupDays": tx.SetDedupDays(ctx, 5),
 			"PutRecipe":    tx.PutRecipe(ctx, "r", Recipe{Ingest: "x"}),
 			"DeleteRecipe": tx.DeleteRecipe(ctx, "r"),
-			"UpdateFeed":   tx.UpdateFeed(ctx, id, FeedPatch{Title: ptr("t")}),
+			"UpdateFeed":   tx.UpdateFeed(ctx, id, FeedPatch{Title: new("t")}),
 		} {
 			if !errors.Is(err, errReadOnly) {
 				t.Errorf("%s on a read Tx = %v, want errReadOnly", name, err)
 			}
 		}
-		if _, err := tx.InsertFeed(ctx, NewFeed{FeedConfig: FeedConfig{URL: "https://b.example/"}}); !errors.Is(err, errReadOnly) {
+		if _, err := tx.InsertFeed(ctx, NewFeed{URL: "https://b.example/"}); !errors.Is(err, errReadOnly) {
 			t.Errorf("InsertFeed on a read Tx = %v, want errReadOnly", err)
 		}
 		return nil
@@ -147,7 +147,7 @@ func TestWriteErrorRollsBack(t *testing.T) {
 	s := openT(t, Options{})
 	boom := errors.New("refused")
 	err := s.Write(ctx, func(tx *Tx) error {
-		if _, err := tx.InsertFeed(ctx, NewFeed{FeedConfig: FeedConfig{URL: "https://a.example/f"}}); err != nil {
+		if _, err := tx.InsertFeed(ctx, NewFeed{URL: "https://a.example/f"}); err != nil {
 			return err
 		}
 		return boom

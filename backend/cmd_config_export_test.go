@@ -25,7 +25,7 @@ func TestConfigExportImportRoundTrip(t *testing.T) {
 	// revokes every credential and the next fetch cycle quietly stops
 	// authenticating. That is the one loss this round trip must not tolerate.
 	mustRun(&RecipeSetCmd{Name: "read", Pipe: []string{"#readability", "#default"}, Secrets: []string{"telegram"}})
-	mustRun(&DedupCmd{Days: intPtr(45)})
+	mustRun(&DedupCmd{Days: new(45)})
 	mustRun(&AddCmd{
 		Title: "Alpha", URL: "https://a.example.com/feed",
 		Tag: "news", Recipe: "read",

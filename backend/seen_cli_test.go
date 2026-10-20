@@ -2,9 +2,6 @@ package main
 
 import "testing"
 
-func intPtr(i int) *int    { return &i }
-func boolPtr(b bool) *bool { return &b }
-
 // `feed add --dedup-days N --dedup-title` persists the per-feed pool overrides.
 func TestFeedAddStoresDedupOverrides(t *testing.T) {
 	setupEmptyDB(t)
@@ -30,7 +27,7 @@ func TestFeedAddStoresDedupOverrides(t *testing.T) {
 // turns on the title axis; both round-trip through the store.
 func TestFeedUpdChangesDedup(t *testing.T) {
 	setupFeedsTestDB(t)
-	if err := (&UpdCmd{ID: 0, DedupDays: intPtr(-1), DedupTitle: boolPtr(true)}).Run(); err != nil {
+	if err := (&UpdCmd{ID: 0, DedupDays: new(-1), DedupTitle: new(true)}).Run(); err != nil {
 		t.Fatalf("Run: %v", err)
 	}
 	ch := reopenDB(t).Feeds()[0]
@@ -46,18 +43,18 @@ func TestFeedUpdChangesDedup(t *testing.T) {
 // sentinel); the offline field check rejects it before any store write.
 func TestFeedUpdRejectsInvalidDedupDays(t *testing.T) {
 	setupFeedsTestDB(t)
-	wantErr(t, (&UpdCmd{ID: 0, DedupDays: intPtr(-2)}).Run(), "dedup days")
+	wantErr(t, (&UpdCmd{ID: 0, DedupDays: new(-2)}).Run(), "dedup days")
 }
 
 // `drr store dedup --days N` sets the store-wide default horizon; a negative
 // value is rejected (only a per-feed -1 disables, never the store default).
 func TestDedupCmdSetsStoreDefault(t *testing.T) {
 	setupEmptyDB(t)
-	if err := (&DedupCmd{Days: intPtr(45)}).Run(); err != nil {
+	if err := (&DedupCmd{Days: new(45)}).Run(); err != nil {
 		t.Fatalf("set: %v", err)
 	}
 	if got := reopenDB(t).DedupDays(); got != 45 {
 		t.Errorf("store DedupDays = %d, want 45", got)
 	}
-	wantErr(t, (&DedupCmd{Days: intPtr(-1)}).Run(), "store default")
+	wantErr(t, (&DedupCmd{Days: new(-1)}).Run(), "store default")
 }

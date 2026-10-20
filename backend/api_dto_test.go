@@ -26,11 +26,11 @@ func TestWireConverters(t *testing.T) {
 		t.Errorf("empty state = %s, want %s", empty, want)
 	}
 	full := enc(stateWireOf(engine.State{
-		Settings: engine.Settings{Instance: "abc", Gen: 3, RGen: 4, FetchedAt: 5},
-		LastID:   9,
-		Feeds:    []engine.StateFeed{{ID: 7, Title: "T", URL: "https://x.example/f", Total: 2, Unread: 1}},
-		Saved:    []int64{9, 2},
-		Watch:    []engine.WatchRule{{Name: "r", Spec: "title=/zzsecret/", Since: 6, Total: 2, Unread: 1}},
+		Instance: "abc", Gen: 3, RGen: 4, FetchedAt: 5,
+		LastID: 9,
+		Feeds:  []engine.StateFeed{{ID: 7, Title: "T", URL: "https://x.example/f", Total: 2, Unread: 1}},
+		Saved:  []int64{9, 2},
+		Watch:  []engine.WatchRule{{Name: "r", Spec: "title=/zzsecret/", Since: 6, Total: 2, Unread: 1}},
 	}))
 	for _, frag := range []string{
 		`"feeds":{"7":{"title":"T","url":"https://x.example/f","tag":"","nt":false,"exp":0,"wm":0,"ferr":"","last_ok":0,"fail_streak":0,"last_new":0,"cb":0,"ab":0,"total":2,"unread":1}}`,

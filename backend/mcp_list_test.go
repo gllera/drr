@@ -8,8 +8,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-
-	"drr/engine"
 )
 
 func mcpIDs(out listArticlesOut) []int {
@@ -19,8 +17,6 @@ func mcpIDs(out listArticlesOut) []int {
 	}
 	return ids
 }
-
-func intp(n int) *int { return &n }
 
 // The mcpTestStore ids: 0..5 newest last; feed f0 (tag news) holds the even
 // ids, f1 (tag tech) the odd ones.
@@ -33,11 +29,11 @@ func TestMCPListArticlesAfter(t *testing.T) {
 		ids  []int
 		tot  int
 	}{
-		{"after 2 bounds the total", listArticlesIn{After: intp(2)}, []int{5, 4, 3}, 3},
-		{"after with before", listArticlesIn{After: intp(0), Before: intp(4)}, []int{3, 2, 1}, 5},
-		{"after 0 alone", listArticlesIn{After: intp(0)}, []int{5, 4, 3, 2, 1}, 5},
-		{"after -1 lists everything", listArticlesIn{After: intp(-1)}, []int{5, 4, 3, 2, 1, 0}, 6},
-		{"after the newest id lists nothing", listArticlesIn{After: intp(5)}, []int{}, 0},
+		{"after 2 bounds the total", listArticlesIn{After: new(2)}, []int{5, 4, 3}, 3},
+		{"after with before", listArticlesIn{After: new(0), Before: new(4)}, []int{3, 2, 1}, 5},
+		{"after 0 alone", listArticlesIn{After: new(0)}, []int{5, 4, 3, 2, 1}, 5},
+		{"after -1 lists everything", listArticlesIn{After: new(-1)}, []int{5, 4, 3, 2, 1, 0}, 6},
+		{"after the newest id lists nothing", listArticlesIn{After: new(5)}, []int{}, 0},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -253,7 +249,7 @@ func (c *cancelAfter) Err() error {
 func TestMCPListPageStopsWhenTheClientGoesAway(t *testing.T) {
 	res := &articlesOutput{Total: 3}
 	for id := range 3 {
-		res.Articles = append(res.Articles, articleResult{Idx: id, ArticleData: engine.ArticleData{Content: "<p>x</p>"}})
+		res.Articles = append(res.Articles, articleResult{Idx: id, Content: "<p>x</p>"})
 	}
 	in := listArticlesIn{ExcerptChars: 100}
 	if out, err := mcpListPage(ctx, res, nil, in); err != nil || len(out.Articles) != 3 {

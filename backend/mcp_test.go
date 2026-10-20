@@ -265,7 +265,7 @@ func TestMCPUpdateFeedMergesOnAbsent(t *testing.T) {
 	id := added.Feed.ID
 
 	// Only `tag` is present: everything else keeps its stored value.
-	_, upd, err := mcpUpdateFeed(ctx, nil, updateFeedIn{ID: id, Tag: strPtr("news/tech")})
+	_, upd, err := mcpUpdateFeed(ctx, nil, updateFeedIn{ID: id, Tag: new("news/tech")})
 	if err != nil {
 		t.Fatalf("mcpUpdateFeed: %v", err)
 	}
@@ -288,7 +288,7 @@ func TestMCPUpdateFeedMergesOnAbsent(t *testing.T) {
 
 	// An EXPLICIT empty value still clears — that difference between "not
 	// mentioned" and "set to empty" is exactly what the pointers buy.
-	_, cleared, err := mcpUpdateFeed(ctx, nil, updateFeedIn{ID: id, Ingest: strPtr("")})
+	_, cleared, err := mcpUpdateFeed(ctx, nil, updateFeedIn{ID: id, Ingest: new("")})
 	if err != nil {
 		t.Fatalf("mcpUpdateFeed clear: %v", err)
 	}
@@ -330,7 +330,7 @@ func TestMCPUpdateFeedSecretsMergeAndClear(t *testing.T) {
 	id := added.Feed.ID
 
 	// Absent ⇒ keep.
-	_, upd, err := mcpUpdateFeed(ctx, nil, updateFeedIn{ID: id, Tag: strPtr("news")})
+	_, upd, err := mcpUpdateFeed(ctx, nil, updateFeedIn{ID: id, Tag: new("news")})
 	if err != nil {
 		t.Fatalf("mcpUpdateFeed: %v", err)
 	}
@@ -365,7 +365,7 @@ func TestMCPFeedToolsTitleRule(t *testing.T) {
 		t.Errorf("feeds = %d, want 1 (the add should not have committed)", n)
 	}
 
-	_, out, err := mcpUpdateFeed(ctx, nil, updateFeedIn{ID: 0, Tag: strPtr("news")})
+	_, out, err := mcpUpdateFeed(ctx, nil, updateFeedIn{ID: 0, Tag: new("news")})
 	if err != nil {
 		t.Fatalf("update with title omitted: %v", err)
 	}
@@ -373,7 +373,7 @@ func TestMCPFeedToolsTitleRule(t *testing.T) {
 		t.Errorf("echoed feed = {title %q, tag %q}, want the tag applied and the title left empty", out.Feed.Title, out.Feed.Tag)
 	}
 
-	_, _, err = mcpUpdateFeed(ctx, nil, updateFeedIn{ID: 0, Title: strPtr(""), Tag: strPtr("other")})
+	_, _, err = mcpUpdateFeed(ctx, nil, updateFeedIn{ID: 0, Title: new(""), Tag: new("other")})
 	wantErr(t, err, "title cannot be empty")
 	ch, _ := reopenDB(t).FeedByID(0)
 	if ch.Tag != "news" || ch.Title != "" {
@@ -388,7 +388,7 @@ func TestMCPUnknownFeedID(t *testing.T) {
 	setupTestDB(t)
 	stubPassthroughResolve()
 
-	_, _, err := mcpUpdateFeed(ctx, nil, updateFeedIn{ID: 4242, Title: strPtr("x")})
+	_, _, err := mcpUpdateFeed(ctx, nil, updateFeedIn{ID: 4242, Title: new("x")})
 	wantErr(t, err, "feed id 4242 not found")
 
 	// drr_fetch resolves ids before any outbound request, so an unknown id

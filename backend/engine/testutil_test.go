@@ -71,7 +71,7 @@ func settingsOf(t *testing.T, s *Store) Settings {
 // id.
 func addFeed(t *testing.T, s *Store, url string, tweak ...func(*NewFeed)) int {
 	t.Helper()
-	nf := NewFeed{FeedConfig: FeedConfig{URL: url, Title: url}}
+	nf := NewFeed{URL: url, Title: url}
 	for _, f := range tweak {
 		f(&nf)
 	}
@@ -110,8 +110,6 @@ func planLines(t *testing.T, s *Store, query string, args ...any) []string {
 	})
 	return lines
 }
-
-func ptr[T any](v T) *T { return &v }
 
 // prepT prepares one article with a fresh gzip writer.
 func prepT(t *testing.T, ad ArticleData) *Prepared {

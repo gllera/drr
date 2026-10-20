@@ -3,6 +3,7 @@ package mod
 import (
 	"fmt"
 	"regexp"
+	"strings"
 )
 
 // The article MATCHER — one compiled content predicate, shared syntax with
@@ -137,12 +138,13 @@ func (m *Match) Match(title, content, lang string) bool {
 // error, as `key=` hints rather than bare names so the message doubles as the
 // syntax reminder.
 func joinKeys(keys []string) string {
-	out := ""
+	var out strings.Builder
 	for i, k := range keys {
 		if i > 0 {
-			out += ", "
+			out.WriteString(", ")
 		}
-		out += k + "="
+		out.WriteString(k)
+		out.WriteByte('=')
 	}
-	return out
+	return out.String()
 }

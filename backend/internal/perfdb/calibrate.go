@@ -18,7 +18,7 @@ const MaxSpread = 1.15
 // ParseCPUList parses a taskset-style list: "0-3", "0,2,4-5".
 func ParseCPUList(s string) ([]int, error) {
 	var out []int
-	for _, part := range strings.Split(s, ",") {
+	for part := range strings.SplitSeq(s, ",") {
 		part = strings.TrimSpace(part)
 		if part == "" {
 			continue

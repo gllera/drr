@@ -252,21 +252,18 @@ func (p *patchSet) add(col string, v any, gen bool) {
 	p.gen = p.gen || gen
 }
 
-func patchStr(p *patchSet, col string, v *string, cur string, gen bool) {
+// set adds col when the patch names it (v non-nil) with a value that differs
+// from the row's cur.
+func (p *patchSet) set[T string | int | int64](col string, v *T, cur T, gen bool) {
 	if v != nil && *v != cur {
 		p.add(col, *v, gen)
 	}
 }
 
-func patchBool(p *patchSet, col string, v *bool, cur, gen bool) {
+// setBool is set for a bool column, stored as 0/1.
+func (p *patchSet) setBool(col string, v *bool, cur, gen bool) {
 	if v != nil && *v != cur {
 		p.add(col, boolInt(*v), gen)
-	}
-}
-
-func patchInt[T int | int64](p *patchSet, col string, v *T, cur T, gen bool) {
-	if v != nil && *v != cur {
-		p.add(col, *v, gen)
 	}
 }
 
@@ -284,13 +281,13 @@ func (t *Tx) UpdateFeed(ctx context.Context, id int, p FeedPatch) error {
 		return err
 	}
 	var ps patchSet
-	patchStr(&ps, "url", p.URL, row.URL, true)
-	patchStr(&ps, "title", p.Title, row.Title, true)
-	patchStr(&ps, "tag", p.Tag, row.Tag, true)
-	patchBool(&ps, "nt", p.NoTitle, row.NoTitle, true)
-	patchInt(&ps, "exp", p.ExpireDays, row.ExpireDays, true)
-	patchStr(&ps, "recipe", p.Recipe, row.Recipe, false)
-	patchStr(&ps, "ingest", p.Ingest, row.Ingest, false)
+	ps.set("url", p.URL, row.URL, true)
+	ps.set("title", p.Title, row.Title, true)
+	ps.set("tag", p.Tag, row.Tag, true)
+	ps.setBool("nt", p.NoTitle, row.NoTitle, true)
+	ps.set("exp", p.ExpireDays, row.ExpireDays, true)
+	ps.set("recipe", p.Recipe, row.Recipe, false)
+	ps.set("ingest", p.Ingest, row.Ingest, false)
 	for _, l := range []struct {
 		col string
 		v   *[]string
@@ -304,15 +301,15 @@ func (t *Tx) UpdateFeed(ctx context.Context, id int, p FeedPatch) error {
 			ps.add(l.col, enc, false)
 		}
 	}
-	patchInt(&ps, "dd", p.DedupDays, row.DedupDays, false)
-	patchBool(&ps, "dt", p.DedupTitle, row.DedupTitle, false)
-	patchStr(&ps, "etag", p.ETag, row.ETag, false)
-	patchStr(&ps, "last_modified", p.LastModified, row.LastModified, false)
-	patchInt(&ps, "wm", p.Watermark, row.Watermark, false)
-	patchStr(&ps, "ferr", p.FetchError, row.FetchError, false)
-	patchInt(&ps, "last_ok", p.LastOK, row.LastOK, false)
-	patchInt(&ps, "fail_streak", p.FailStreak, row.FailStreak, false)
-	patchInt(&ps, "last_new", p.LastNew, row.LastNew, false)
+	ps.set("dd", p.DedupDays, row.DedupDays, false)
+	ps.setBool("dt", p.DedupTitle, row.DedupTitle, false)
+	ps.set("etag", p.ETag, row.ETag, false)
+	ps.set("last_modified", p.LastModified, row.LastModified, false)
+	ps.set("wm", p.Watermark, row.Watermark, false)
+	ps.set("ferr", p.FetchError, row.FetchError, false)
+	ps.set("last_ok", p.LastOK, row.LastOK, false)
+	ps.set("fail_streak", p.FailStreak, row.FailStreak, false)
+	ps.set("last_new", p.LastNew, row.LastNew, false)
 	if len(ps.cols) == 0 {
 		return nil
 	}

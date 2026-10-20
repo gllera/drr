@@ -135,9 +135,9 @@ func (m *model) pageOver(q PageQuery, in func(mArt) bool) Page {
 			break
 		}
 		var below, above []mArt // below: ≤ anchor, newest first; above: > anchor, oldest first
-		for i := len(mem) - 1; i >= 0; i-- {
-			if mem[i].id <= anchor {
-				below = append(below, mem[i])
+		for _, m := range slices.Backward(mem) {
+			if m.id <= anchor {
+				below = append(below, m)
 			}
 		}
 		for _, a := range mem {

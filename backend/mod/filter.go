@@ -136,18 +136,14 @@ func parseRegexParam(key, val string) (*regexp.Regexp, error) {
 	if !strings.HasPrefix(val, "/") {
 		return nil, fmt.Errorf("parameter %s=%q: must have the form /pattern/ or /pattern/i", key, val)
 	}
-	// Find the closing slash.
-	// The pattern may itself contain slashes, so look from the end.
-	last := strings.LastIndex(val[1:], "/")
-	if last < 0 {
+	// The pattern may itself contain slashes, so the closing one is the last.
+	pattern, flags, ok := strings.CutLast(val[1:], "/")
+	if !ok {
 		return nil, fmt.Errorf("parameter %s=%q: missing closing '/'", key, val)
 	}
-	// last is relative to val[1:], so absolute index is last+1.
-	pattern := val[1 : last+1]
 	if pattern == "" {
 		return nil, fmt.Errorf("parameter %s=%q: empty pattern matches everything; use a non-empty regex", key, val)
 	}
-	flags := val[last+2:]
 	for _, f := range flags {
 		if f != 'i' {
 			return nil, fmt.Errorf("parameter %s=%q: unsupported regex flag %q (only 'i' is supported)", key, val, f)
@@ -194,7 +190,7 @@ func hasMinWords(s string, n int) bool {
 // produce.
 func parseKeepLangs(val string) (map[string]bool, error) {
 	set := map[string]bool{}
-	for _, code := range strings.Split(val, ",") {
+	for code := range strings.SplitSeq(val, ",") {
 		code = normalizeLang(code)
 		if code == "" {
 			return nil, fmt.Errorf("parameter keep_lang=%q: empty language code", val)

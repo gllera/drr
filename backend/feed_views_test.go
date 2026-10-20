@@ -11,8 +11,8 @@ import (
 // untagged fields skipped).
 func jsonTags(t reflect.Type) map[string]bool {
 	out := map[string]bool{}
-	for i := range t.NumField() {
-		tag, _, _ := strings.Cut(t.Field(i).Tag.Get("json"), ",")
+	for field := range t.Fields() {
+		tag, _, _ := strings.Cut(field.Tag.Get("json"), ",")
 		if tag != "" && tag != "-" {
 			out[tag] = true
 		}
@@ -29,7 +29,7 @@ func jsonTags(t reflect.Type) map[string]bool {
 // at a time. (feedListView, the admin GUI's full-replace shape, embeds feedView,
 // so it carries them by construction.)
 func TestWritableFeedFieldsRouteEverywhere(t *testing.T) {
-	writable := jsonTags(reflect.TypeOf(feedView{}))
+	writable := jsonTags(reflect.TypeFor[feedView]())
 	// The server-owned read-only fields (reported, never applied back) and the
 	// identity field. A new read-only field must be added here — everything
 	// else in feedView is writable by definition.
@@ -56,9 +56,9 @@ func TestWritableFeedFieldsRouteEverywhere(t *testing.T) {
 			}
 		}
 	}
-	exact("configFeed", jsonTags(reflect.TypeOf(configFeed{})))
-	exact("addFeedIn", jsonTags(reflect.TypeOf(addFeedIn{})))
-	exact("updateFeedIn", jsonTags(reflect.TypeOf(updateFeedIn{})), "id")
+	exact("configFeed", jsonTags(reflect.TypeFor[configFeed]()))
+	exact("addFeedIn", jsonTags(reflect.TypeFor[addFeedIn]()))
+	exact("updateFeedIn", jsonTags(reflect.TypeFor[updateFeedIn]()), "id")
 }
 
 // TestFeedViewCopiesRoundTrip nets the ASSIGNMENTS, which the test above does
@@ -145,10 +145,10 @@ func TestFeedViewsCarryNoExpired(t *testing.T) {
 	setupFeedsTestDB(t)
 
 	out := captureCmdStdout(t)
-	if err := (&ShowCmd{ID: 0, formatFlag: formatFlag{Format: "json"}}).Run(); err != nil {
+	if err := (&ShowCmd{ID: 0, Format: "json"}).Run(); err != nil {
 		t.Fatalf("feed show: %v", err)
 	}
-	if err := (&LsCmd{formatFlag: formatFlag{Format: "json"}}).Run(); err != nil {
+	if err := (&LsCmd{Format: "json"}).Run(); err != nil {
 		t.Fatalf("feed ls: %v", err)
 	}
 	fv, err := loadFeedView(0) // what `feed edit` writes to its tempfile

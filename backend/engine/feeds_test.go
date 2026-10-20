@@ -32,14 +32,14 @@ func TestInsertFeedAllocatesFromZeroAndNeverReuses(t *testing.T) {
 // sequence, and one at or below it is refused.
 func TestInsertFeedExplicitIDs(t *testing.T) {
 	s := openT(t, Options{})
-	addFeed(t, s, "https://a.example/0", func(f *NewFeed) { f.ID = ptr(0) })
-	addFeed(t, s, "https://a.example/5", func(f *NewFeed) { f.ID = ptr(5) })
+	addFeed(t, s, "https://a.example/0", func(f *NewFeed) { f.ID = new(0) })
+	addFeed(t, s, "https://a.example/5", func(f *NewFeed) { f.ID = new(5) })
 	if id := addFeed(t, s, "https://a.example/next"); id != 6 {
 		t.Fatalf("allocation after explicit ids 0 and 5 = %d, want 6", id)
 	}
 	for _, id := range []int{3, 6} {
 		err := s.Write(ctx, func(tx *Tx) error {
-			_, err := tx.InsertFeed(ctx, NewFeed{ID: ptr(id), FeedConfig: FeedConfig{URL: "https://b.example/"}})
+			_, err := tx.InsertFeed(ctx, NewFeed{ID: new(id), URL: "https://b.example/"})
 			return err
 		})
 		if err == nil || !strings.Contains(err.Error(), "never reused") {
@@ -53,15 +53,11 @@ func TestInsertFeedExplicitIDs(t *testing.T) {
 func TestInsertFeedRoundTripsEveryColumn(t *testing.T) {
 	s := openT(t, Options{})
 	want := NewFeed{
-		FeedConfig: FeedConfig{
-			URL: "https://a.example/f", Title: "A", Tag: "news", NoTitle: true, ExpireDays: 7,
-			Recipe: "r", Ingest: "#feed", Pipe: []string{"#sanitize", "#minify"}, Secrets: []string{"tg"},
-			DedupDays: 14, DedupTitle: true,
-		},
-		FetchState: FetchState{
-			ETag: `"e1"`, LastModified: "Mon, 02 Jan 2006 15:04:05 GMT",
-			Watermark: 1_690_000_000, FetchError: "boom", LastOK: 1_690_000_100, FailStreak: 3, LastNew: 1_690_000_050,
-		},
+		URL: "https://a.example/f", Title: "A", Tag: "news", NoTitle: true, ExpireDays: 7,
+		Recipe: "r", Ingest: "#feed", Pipe: []string{"#sanitize", "#minify"}, Secrets: []string{"tg"},
+		DedupDays: 14, DedupTitle: true,
+		ETag: `"e1"`, LastModified: "Mon, 02 Jan 2006 15:04:05 GMT",
+		Watermark: 1_690_000_000, FetchError: "boom", LastOK: 1_690_000_100, FailStreak: 3, LastNew: 1_690_000_050,
 		CreatedAt: 1_700_000_000,
 	}
 	id := addFeed(t, s, want.URL, func(f *NewFeed) { *f = want })
@@ -102,10 +98,10 @@ func TestEmptyListsAreNull(t *testing.T) {
 	}
 	// And a patch back to empty clears a stored value.
 	mustWrite(t, s, func(tx *Tx) error {
-		return tx.UpdateFeed(ctx, id, FeedPatch{Pipe: ptr([]string{"#x"})})
+		return tx.UpdateFeed(ctx, id, FeedPatch{Pipe: new([]string{"#x"})})
 	})
 	mustWrite(t, s, func(tx *Tx) error {
-		return tx.UpdateFeed(ctx, id, FeedPatch{Pipe: ptr([]string{})})
+		return tx.UpdateFeed(ctx, id, FeedPatch{Pipe: new([]string{})})
 	})
 	if f := feedRow(t, s, id); f.Pipe != nil {
 		t.Errorf("after clearing: pipe %v, want nil", f.Pipe)
@@ -128,14 +124,14 @@ func TestInsertAndUpdateRefuseATakenURL(t *testing.T) {
 		}
 	}
 	check("InsertFeed", s.Write(ctx, func(tx *Tx) error {
-		_, err := tx.InsertFeed(ctx, NewFeed{FeedConfig: FeedConfig{URL: "https://a.example/f"}})
+		_, err := tx.InsertFeed(ctx, NewFeed{URL: "https://a.example/f"})
 		return err
 	}))
 	check("UpdateFeed url", s.Write(ctx, func(tx *Tx) error {
-		return tx.UpdateFeed(ctx, b, FeedPatch{URL: ptr("https://a.example/f")})
+		return tx.UpdateFeed(ctx, b, FeedPatch{URL: new("https://a.example/f")})
 	}))
 	// A feed keeping its own URL is no conflict.
-	mustWrite(t, s, func(tx *Tx) error { return tx.UpdateFeed(ctx, a, FeedPatch{URL: ptr("https://a.example/f")}) })
+	mustWrite(t, s, func(tx *Tx) error { return tx.UpdateFeed(ctx, a, FeedPatch{URL: new("https://a.example/f")}) })
 	// An empty URL is refused on both paths.
 	if err := s.Write(ctx, func(tx *Tx) error {
 		_, err := tx.InsertFeed(ctx, NewFeed{})
@@ -143,7 +139,7 @@ func TestInsertAndUpdateRefuseATakenURL(t *testing.T) {
 	}); err == nil {
 		t.Error("InsertFeed with no URL succeeded")
 	}
-	if err := s.Write(ctx, func(tx *Tx) error { return tx.UpdateFeed(ctx, a, FeedPatch{URL: ptr("")}) }); err == nil {
+	if err := s.Write(ctx, func(tx *Tx) error { return tx.UpdateFeed(ctx, a, FeedPatch{URL: new("")}) }); err == nil {
 		t.Error("UpdateFeed to an empty URL succeeded")
 	}
 }
@@ -177,7 +173,7 @@ func TestUpdateFeedWritesOnlyThePatchedColumns(t *testing.T) {
 	snapshot := feedRow(t, s, id)
 	// A concurrent fetch commit advances the ETag and a counter.
 	mustWrite(t, s, func(tx *Tx) error {
-		if err := tx.UpdateFeed(ctx, id, FeedPatch{ETag: ptr(`"new"`)}); err != nil {
+		if err := tx.UpdateFeed(ctx, id, FeedPatch{ETag: new(`"new"`)}); err != nil {
 			return err
 		}
 		_, err := tx.tx.ExecContext(ctx, `UPDATE feeds SET total = total + 4 WHERE id = ?`, id)
@@ -187,7 +183,7 @@ func TestUpdateFeedWritesOnlyThePatchedColumns(t *testing.T) {
 	if snapshot.ETag != `"old"` || snapshot.Total != 0 {
 		t.Fatalf("snapshot = %+v", snapshot)
 	}
-	mustWrite(t, s, func(tx *Tx) error { return tx.UpdateFeed(ctx, id, FeedPatch{Title: ptr("Renamed")}) })
+	mustWrite(t, s, func(tx *Tx) error { return tx.UpdateFeed(ctx, id, FeedPatch{Title: new("Renamed")}) })
 	got := feedRow(t, s, id)
 	if got.Title != "Renamed" || got.ETag != `"new"` || got.Total != 4 {
 		t.Errorf("after the title edit: title %q etag %s total %d; want Renamed, \"new\", 4", got.Title, got.ETag, got.Total)
@@ -207,8 +203,8 @@ func TestUpdateFeedEqualValuesWriteNothing(t *testing.T) {
 			return err
 		}
 		if err := tx.UpdateFeed(ctx, id, FeedPatch{
-			URL: ptr("https://a.example/f"), Title: ptr("https://a.example/f"), Tag: ptr("t"),
-			ExpireDays: ptr(3), Pipe: ptr([]string{"#x"}), ETag: ptr(""),
+			URL: new("https://a.example/f"), Title: new("https://a.example/f"), Tag: new("t"),
+			ExpireDays: new(3), Pipe: new([]string{"#x"}), ETag: new(""),
 		}); err != nil {
 			return err
 		}
@@ -235,24 +231,24 @@ func TestUpdateFeedGenRule(t *testing.T) {
 		p    FeedPatch
 		bump bool
 	}{
-		{"url", FeedPatch{URL: ptr("https://a.example/g")}, true},
-		{"title", FeedPatch{Title: ptr("T2")}, true},
-		{"tag", FeedPatch{Tag: ptr("tag")}, true},
-		{"nt", FeedPatch{NoTitle: ptr(true)}, true},
-		{"exp", FeedPatch{ExpireDays: ptr(9)}, true},
-		{"recipe", FeedPatch{Recipe: ptr("r")}, false},
-		{"ingest", FeedPatch{Ingest: ptr("cmd")}, false},
-		{"pipe", FeedPatch{Pipe: ptr([]string{"#a"})}, false},
-		{"secrets", FeedPatch{Secrets: ptr([]string{"s"})}, false},
-		{"dd", FeedPatch{DedupDays: ptr(5)}, false},
-		{"dt", FeedPatch{DedupTitle: ptr(true)}, false},
-		{"etag", FeedPatch{ETag: ptr("e")}, false},
-		{"last_modified", FeedPatch{LastModified: ptr("lm")}, false},
-		{"wm", FeedPatch{Watermark: ptr(int64(5))}, false},
-		{"ferr", FeedPatch{FetchError: ptr("x")}, false},
-		{"last_ok", FeedPatch{LastOK: ptr(int64(5))}, false},
-		{"fail_streak", FeedPatch{FailStreak: ptr(2)}, false},
-		{"last_new", FeedPatch{LastNew: ptr(int64(5))}, false},
+		{"url", FeedPatch{URL: new("https://a.example/g")}, true},
+		{"title", FeedPatch{Title: new("T2")}, true},
+		{"tag", FeedPatch{Tag: new("tag")}, true},
+		{"nt", FeedPatch{NoTitle: new(true)}, true},
+		{"exp", FeedPatch{ExpireDays: new(9)}, true},
+		{"recipe", FeedPatch{Recipe: new("r")}, false},
+		{"ingest", FeedPatch{Ingest: new("cmd")}, false},
+		{"pipe", FeedPatch{Pipe: new([]string{"#a"})}, false},
+		{"secrets", FeedPatch{Secrets: new([]string{"s"})}, false},
+		{"dd", FeedPatch{DedupDays: new(5)}, false},
+		{"dt", FeedPatch{DedupTitle: new(true)}, false},
+		{"etag", FeedPatch{ETag: new("e")}, false},
+		{"last_modified", FeedPatch{LastModified: new("lm")}, false},
+		{"wm", FeedPatch{Watermark: new(int64(5))}, false},
+		{"ferr", FeedPatch{FetchError: new("x")}, false},
+		{"last_ok", FeedPatch{LastOK: new(int64(5))}, false},
+		{"fail_streak", FeedPatch{FailStreak: new(2)}, false},
+		{"last_new", FeedPatch{LastNew: new(int64(5))}, false},
 	} {
 		before := settingsOf(t, s).Gen
 		mustWrite(t, s, func(tx *Tx) error { return tx.UpdateFeed(ctx, id, c.p) })
@@ -266,10 +262,10 @@ func TestUpdateFeedGenRule(t *testing.T) {
 	}
 	before := settingsOf(t, s).Gen
 	mustWrite(t, s, func(tx *Tx) error {
-		if err := tx.UpdateFeed(ctx, id, FeedPatch{Title: ptr("T3")}); err != nil {
+		if err := tx.UpdateFeed(ctx, id, FeedPatch{Title: new("T3")}); err != nil {
 			return err
 		}
-		return tx.UpdateFeed(ctx, id, FeedPatch{Tag: ptr("t3")})
+		return tx.UpdateFeed(ctx, id, FeedPatch{Tag: new("t3")})
 	})
 	if after := settingsOf(t, s).Gen; after != before+1 {
 		t.Errorf("two gen edits in one transaction: gen %d → %d, want +1", before, after)
@@ -287,7 +283,7 @@ func TestUnknownFeedIsNotExist(t *testing.T) {
 		}
 		return nil
 	})
-	if err := s.Write(ctx, func(tx *Tx) error { return tx.UpdateFeed(ctx, 42, FeedPatch{Title: ptr("x")}) }); !errors.Is(err, fs.ErrNotExist) {
+	if err := s.Write(ctx, func(tx *Tx) error { return tx.UpdateFeed(ctx, 42, FeedPatch{Title: new("x")}) }); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("UpdateFeed(42) = %v, want fs.ErrNotExist", err)
 	}
 	id := addFeed(t, s, "https://a.example/f")

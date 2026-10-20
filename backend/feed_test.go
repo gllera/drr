@@ -1336,7 +1336,7 @@ func assetItems(t *testing.T, n int) (string, []*Item) {
 	t.Helper()
 	cacheDir := t.TempDir()
 	items := make([]*Item, n)
-	for k := 0; k < n; k++ {
+	for k := range n {
 		name := fmt.Sprintf("a%d.jpg", k)
 		writeCacheFile(t, cacheDir, name, fmt.Sprintf("BYTES-%d", k))
 		items[k] = &Item{Content: fmt.Sprintf(`<p><img src="#/%s"></p>`, name)}
@@ -1361,7 +1361,7 @@ func TestUploadAssetsConcurrencyBound(t *testing.T) {
 	go func() { done <- run.uploadAssets(context.Background(), &Feed{}, items) }()
 
 	// Exactly `limit` jobs reach AssetPut and block.
-	for k := 0; k < limit; k++ {
+	for range limit {
 		<-gate.arrived
 	}
 	// Release one → frees a slot → the (limit+1)-th job now arrives. Proves the
@@ -1369,7 +1369,7 @@ func TestUploadAssetsConcurrencyBound(t *testing.T) {
 	gate.release <- struct{}{}
 	<-gate.arrived
 	// Release the rest.
-	for k := 0; k < n-1; k++ {
+	for range n - 1 {
 		gate.release <- struct{}{}
 	}
 	if err := <-done; err != nil {
@@ -1401,7 +1401,7 @@ func TestUploadAssetsRewritesAndSkipsMarkerless(t *testing.T) {
 	if err := run.uploadAssets(context.Background(), &Feed{}, items); err != nil {
 		t.Fatalf("uploadAssets: %v", err)
 	}
-	for k := 0; k < 2; k++ {
+	for k := range 2 {
 		if !strings.Contains(items[k].Content, "assets/") {
 			t.Errorf("marked item %d not rewritten: %q", k, items[k].Content)
 		}
@@ -1622,12 +1622,10 @@ func TestUploadAssetsSharedAcrossFeedsIsOwnedByEach(t *testing.T) {
 	var wg sync.WaitGroup
 	for k := range chs {
 		chs[k] = &Feed{}
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			items := []*Item{{Content: `<p><img src="#/shared.jpg"></p>`}}
 			errs[k] = run.uploadAssets(context.Background(), chs[k], items)
-		}()
+		})
 	}
 	wg.Wait()
 

@@ -127,7 +127,7 @@ func TestExportTagFilter(t *testing.T) {
 		feedOf("Go Blog", "tech", "https://go.example.com/rss"),
 		feedOf("News", "news", "https://news.example.com/rss"),
 	)
-	nodes := parseExport(t, runExport(t, &ExportCmd{Tag: strPtr("tech")}))
+	nodes := parseExport(t, runExport(t, &ExportCmd{Tag: new("tech")}))
 	if len(nodes) != 1 || nodes[0].Name != "tech" {
 		t.Fatalf("top level = %+v, want only the tech group", nodes)
 	}

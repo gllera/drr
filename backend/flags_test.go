@@ -193,8 +193,7 @@ func TestScopedFlagStructsAreListed(t *testing.T) {
 	declared := map[string]bool{}
 	for _, st := range []any{cycleFlags{}, netFlags{}} {
 		rt := reflect.TypeOf(st)
-		for i := range rt.NumField() {
-			f := rt.Field(i)
+		for f := range rt.Fields() {
 			name := f.Tag.Get("name")
 			if name == "" {
 				name = toKebab(f.Name)
@@ -229,8 +228,7 @@ func TestScopedFlagEnvNamesAreSeeded(t *testing.T) {
 	var g Globals
 	for _, st := range []any{cycleFlags{}, netFlags{}} {
 		rt := reflect.TypeOf(st)
-		for i := range rt.NumField() {
-			f := rt.Field(i)
+		for f := range rt.Fields() {
 			env := f.Tag.Get("env")
 			if env == "" {
 				t.Errorf("%s.%s declares no env var; every scoped flag has one", rt.Name(), f.Name)
@@ -243,7 +241,7 @@ func TestScopedFlagEnvNamesAreSeeded(t *testing.T) {
 			}
 			var probe string
 			switch {
-			case f.Type == reflect.TypeOf(time.Duration(0)):
+			case f.Type == reflect.TypeFor[time.Duration]():
 				probe = probeDur
 			case f.Type.Kind() == reflect.Bool:
 				probe = probeStr

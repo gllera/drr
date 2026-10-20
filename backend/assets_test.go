@@ -746,7 +746,7 @@ func TestUploadCacheRefCorruptMediaMemoized(t *testing.T) {
 	cacheDir := t.TempDir()
 	writeCacheFile(t, cacheDir, "clip.mp4", "NOT-A-REAL-MP4")
 
-	for i := 0; i < 2; i++ {
+	for i := range 2 {
 		if _, err := af.UploadCacheRef(context.Background(), cacheDir, "clip.mp4"); !errors.Is(err, errCorruptAsset) {
 			t.Fatalf("call %d: err = %v, want errCorruptAsset", i, err)
 		}

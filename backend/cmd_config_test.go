@@ -138,7 +138,7 @@ func TestGlobalEnvName(t *testing.T) {
 		Custom  string `env:"DRR_OTHER_NAME"` // deviates from DRR_CUSTOM → shown
 		NoEnv   string ``
 	}
-	tt := reflect.TypeOf(g{})
+	tt := reflect.TypeFor[g]()
 	if got := globalEnvName(tt.Field(0)); got != "" {
 		t.Errorf("globalEnvName(Workers) = %q, want \"\" (conventional, suppressed)", got)
 	}

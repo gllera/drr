@@ -111,7 +111,7 @@ func TestImportRejectsUnknownRecipeBeforeProbe(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	err := (&ImportCmd{Path: path, All: true, Recipe: strPtr("nope")}).Run()
+	err := (&ImportCmd{Path: path, All: true, Recipe: new("nope")}).Run()
 	wantErr(t, err, `recipe "nope" does not exist`)
 	if n := len(reopenDB(t).Feeds()); n != 0 {
 		t.Errorf("Feeds = %d, want 0 (import rejected before any commit)", n)

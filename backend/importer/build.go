@@ -233,17 +233,13 @@ func writeSetup(ctx context.Context, st *engine.Store, s *snapshot, now int64, b
 			p, c, fst := s.man.Feeds[id], s.cfg.Feeds[id], s.seen.Feeds[id]
 			fid := id
 			if _, err := tx.InsertFeed(ctx, engine.NewFeed{
-				ID: &fid,
-				FeedConfig: engine.FeedConfig{
-					URL: p.URL, Title: p.Title, Tag: p.Tag, NoTitle: p.NoTitle, ExpireDays: p.ExpireDays,
-					Recipe: c.Recipe, Ingest: c.Ingest, Pipe: c.Pipe, Secrets: c.Secrets,
-					DedupDays: c.DedupDays, DedupTitle: c.DedupTitle,
-				},
-				FetchState: engine.FetchState{
-					ETag: fst.ETag, LastModified: fst.LastModified,
-					Watermark: p.Watermark, FetchError: p.FetchError, LastOK: p.LastOK,
-					FailStreak: p.FailStreak, LastNew: p.LastNew,
-				},
+				ID:  &fid,
+				URL: p.URL, Title: p.Title, Tag: p.Tag, NoTitle: p.NoTitle, ExpireDays: p.ExpireDays,
+				Recipe: c.Recipe, Ingest: c.Ingest, Pipe: c.Pipe, Secrets: c.Secrets,
+				DedupDays: c.DedupDays, DedupTitle: c.DedupTitle,
+				ETag: fst.ETag, LastModified: fst.LastModified,
+				Watermark: p.Watermark, FetchError: p.FetchError, LastOK: p.LastOK,
+				FailStreak: p.FailStreak, LastNew: p.LastNew,
 			}); err != nil {
 				return fmt.Errorf("feed %d: %w", id, err)
 			}

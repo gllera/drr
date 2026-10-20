@@ -211,9 +211,9 @@ func TestSaveFeedCoversEveryWritableField(t *testing.T) {
 		hit[named[0]] = sf.Name
 	}
 	pt := reflect.TypeFor[engine.FeedPatch]()
-	for j := range pt.NumField() {
-		if _, ok := hit[pt.Field(j).Name]; !ok {
-			t.Errorf("FeedPatch.%s is reached by no Feed field", pt.Field(j).Name)
+	for field := range pt.Fields() {
+		if _, ok := hit[field.Name]; !ok {
+			t.Errorf("FeedPatch.%s is reached by no Feed field", field.Name)
 		}
 	}
 

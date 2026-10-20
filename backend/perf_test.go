@@ -1011,7 +1011,7 @@ func TestFTSStructure(t *testing.T) {
 	}
 	defer st.Close()
 	if err := st.Write(ctx, func(tx *engine.Tx) error {
-		_, err := tx.InsertFeed(ctx, engine.NewFeed{FeedConfig: engine.FeedConfig{URL: "https://x.example/f"}})
+		_, err := tx.InsertFeed(ctx, engine.NewFeed{URL: "https://x.example/f"})
 		return err
 	}); err != nil {
 		t.Fatal(err)

@@ -383,7 +383,7 @@ func probeSearchStates(t *testing.T, p probeConfig) {
 			fmt.Printf("  search %q (median/p95): %s\n", q, strings.Join(parts, ", "))
 		}
 	}
-	for _, f := range strings.Split(envOr("DRR_FTS_PROBE_SEARCH_N", "10,20,30,40"), ",") {
+	for f := range strings.SplitSeq(envOr("DRR_FTS_PROBE_SEARCH_N", "10,20,30,40"), ",") {
 		if f == "-" {
 			continue
 		}

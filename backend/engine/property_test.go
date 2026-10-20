@@ -41,7 +41,7 @@ func TestCountersEqualRecountsUnderRandomOperations(t *testing.T) {
 
 	// appendTo is one fetch session's append to feed.
 	appendTo := func(feed int) error {
-		now += int64(rng.IntN(3)) * day / 2 // sometimes the same second (D43)
+		now += rng.N(int64(3)) * day / 2 // sometimes the same second (D43)
 		var arts []*Prepared
 		sizes := map[string]int64{}
 		for range 1 + rng.IntN(3) {
@@ -165,7 +165,7 @@ func TestCountersEqualRecountsUnderRandomOperations(t *testing.T) {
 		{"sweep", 5, func() error { _, err := s.SweepAssets(ctx); return err }},
 		{"heal", 3, func() error {
 			k := keys[rng.IntN(len(keys))]
-			return s.Write(ctx, func(tx *Tx) error { _, err := tx.SetAssetSize(ctx, k, int64(rng.IntN(500))); return err })
+			return s.Write(ctx, func(tx *Tx) error { _, err := tx.SetAssetSize(ctx, k, rng.N(int64(500))); return err })
 		}},
 	}
 	weightSum := 0

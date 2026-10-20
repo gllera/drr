@@ -376,7 +376,7 @@ func TestMigrateV4LogsItsProgress(t *testing.T) {
 			logs := captureSlog(t)
 			openAt(t, dir, Options{Mode: Migrate})
 			var got []string
-			for _, line := range strings.Split(logs.String(), "\n") {
+			for line := range strings.SplitSeq(logs.String(), "\n") {
 				if _, rest, ok := strings.Cut(line, `msg="migrating bodies" `); ok {
 					got = append(got, rest)
 				}

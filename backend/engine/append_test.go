@@ -566,8 +566,8 @@ func TestStatAssets(t *testing.T) {
 // total_art − 1.
 func TestImportShapedInsert(t *testing.T) {
 	s := openT(t, Options{})
-	x := addFeed(t, s, "https://x.example/f", func(f *NewFeed) { f.ID = ptr(3) })
-	y := addFeed(t, s, "https://y.example/f", func(f *NewFeed) { f.ID = ptr(7) })
+	x := addFeed(t, s, "https://x.example/f", func(f *NewFeed) { f.ID = new(3) })
+	y := addFeed(t, s, "https://y.example/f", func(f *NewFeed) { f.ID = new(7) })
 	shared, missing := assetKey(1), assetKey(2)
 	writeAsset(t, s, shared, make([]byte, 30))
 	mustWrite(t, s, func(tx *Tx) error {

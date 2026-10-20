@@ -447,7 +447,7 @@ func TestLoadSeenSelectedFeedsOnly(t *testing.T) {
 func TestSeenHighBitHashesAndWideFeedIDs(t *testing.T) {
 	s := openT(t, Options{})
 	feed := addFeed(t, s, "https://a.example/wide", func(f *NewFeed) {
-		f.ID, f.DedupDays = ptr(70_000), 10000
+		f.ID, f.DedupDays = new(70_000), 10000
 	})
 	hashes := make([]uint32, 0, SeenFeedCap+1)
 	for i := uint32(1); i < SeenFeedCap; i++ {

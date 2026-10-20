@@ -529,7 +529,7 @@ func TestFetchOperatorRepointToTheSameSourceIngestsNothing(t *testing.T) {
 			seedFeed(t, db, f)
 
 			fetchCycleIngests(t, 1, 3)
-			if err := (&UpdCmd{ID: f.id, URL: strPtr(srv.URL + "/new.xml")}).Run(); err != nil {
+			if err := (&UpdCmd{ID: f.id, URL: new(srv.URL + "/new.xml")}).Run(); err != nil {
 				t.Fatalf("feed upd -u: %v", err)
 			}
 			if got := reopenDB(t).Feeds()[f.id]; got.URL != srv.URL+"/new.xml" || got.Watermark != 0 || got.LastOK != 0 {

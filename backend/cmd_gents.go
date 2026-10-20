@@ -33,20 +33,20 @@ var tsTypes = []struct {
 	doc  string
 	typ  reflect.Type
 }{
-	{"IArticleWire", "one article member: the body's gzip member and an article listing record (backend ArticleData)", reflect.TypeOf(engine.ArticleData{})},
-	{"IStateFeedWire", "one feed in GET /api/state (backend stateFeedWire)", reflect.TypeOf(stateFeedWire{})},
-	{"IWatchStateWire", "one watch rule in GET /api/state (backend watchStateWire)", reflect.TypeOf(watchStateWire{})},
-	{"IStateWire", "GET /api/state's body (backend stateWire)", reflect.TypeOf(stateWire{})},
-	{"ICardWire", "one list row (backend cardWire)", reflect.TypeOf(cardWire{})},
-	{"IListAtWire", "an ordered lane's at= page (backend listAtWire)", reflect.TypeOf(listAtWire{})},
-	{"IListPageWire", "an ordered lane's before= or after= page (backend listPageWire)", reflect.TypeOf(listPageWire{})},
-	{"ISetLaneWire", "the saved and search lanes' answer (backend setLaneWire)", reflect.TypeOf(setLaneWire{})},
-	{"IMarkWire", "POST /api/read's and /api/read/lane's answer (backend markWire)", reflect.TypeOf(markWire{})},
-	{"ISavedWire", "POST /api/saved's answer (backend savedWire)", reflect.TypeOf(savedWire{})},
-	{"IErrorWire", "every JSON error body (backend errorWire)", reflect.TypeOf(errorWire{})},
-	{"IReadReq", "POST /api/read's body (backend readReq)", reflect.TypeOf(readReq{})},
-	{"ILaneReadReq", "POST /api/read/lane's body (backend laneReadReq)", reflect.TypeOf(laneReadReq{})},
-	{"ISavedReq", "POST /api/saved's body (backend savedReq)", reflect.TypeOf(savedReq{})},
+	{"IArticleWire", "one article member: the body's gzip member and an article listing record (backend ArticleData)", reflect.TypeFor[engine.ArticleData]()},
+	{"IStateFeedWire", "one feed in GET /api/state (backend stateFeedWire)", reflect.TypeFor[stateFeedWire]()},
+	{"IWatchStateWire", "one watch rule in GET /api/state (backend watchStateWire)", reflect.TypeFor[watchStateWire]()},
+	{"IStateWire", "GET /api/state's body (backend stateWire)", reflect.TypeFor[stateWire]()},
+	{"ICardWire", "one list row (backend cardWire)", reflect.TypeFor[cardWire]()},
+	{"IListAtWire", "an ordered lane's at= page (backend listAtWire)", reflect.TypeFor[listAtWire]()},
+	{"IListPageWire", "an ordered lane's before= or after= page (backend listPageWire)", reflect.TypeFor[listPageWire]()},
+	{"ISetLaneWire", "the saved and search lanes' answer (backend setLaneWire)", reflect.TypeFor[setLaneWire]()},
+	{"IMarkWire", "POST /api/read's and /api/read/lane's answer (backend markWire)", reflect.TypeFor[markWire]()},
+	{"ISavedWire", "POST /api/saved's answer (backend savedWire)", reflect.TypeFor[savedWire]()},
+	{"IErrorWire", "every JSON error body (backend errorWire)", reflect.TypeFor[errorWire]()},
+	{"IReadReq", "POST /api/read's body (backend readReq)", reflect.TypeFor[readReq]()},
+	{"ILaneReadReq", "POST /api/read/lane's body (backend laneReadReq)", reflect.TypeFor[laneReadReq]()},
+	{"ISavedReq", "POST /api/saved's body (backend savedReq)", reflect.TypeFor[savedReq]()},
 }
 
 // tsConsts are the read API's bounds the reader compiles against, emitted in
@@ -121,8 +121,7 @@ func generateTS() ([]byte, error) {
 // into the contract the reader parses. `owner` is only used for error framing
 // so a bad field names the type it was declared on.
 func emitFields(b *strings.Builder, owner, typ reflect.Type, wireNames map[reflect.Type]string) error {
-	for i := range typ.NumField() {
-		f := typ.Field(i)
+	for f := range typ.Fields() {
 		if f.PkgPath != "" { // unexported: never serialized
 			continue
 		}

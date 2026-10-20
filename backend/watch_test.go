@@ -15,7 +15,7 @@ import (
 func watchLs(t *testing.T) []watchView {
 	t.Helper()
 	out := captureCmdStdout(t)
-	if err := (&WatchLsCmd{formatFlag: formatFlag{Format: "json"}}).Run(); err != nil {
+	if err := (&WatchLsCmd{Format: "json"}).Run(); err != nil {
 		t.Fatalf("watch ls: %v", err)
 	}
 	var v []watchView
@@ -48,7 +48,7 @@ func TestWatchRuleCRUD(t *testing.T) {
 		t.Fatalf("watch ls = %+v, want the one cve rule", views)
 	}
 	out := captureCmdStdout(t)
-	if err := (&WatchShowCmd{Name: "cve", formatFlag: formatFlag{Format: "json"}}).Run(); err != nil {
+	if err := (&WatchShowCmd{Name: "cve", Format: "json"}).Run(); err != nil {
 		t.Fatalf("watch show: %v", err)
 	}
 	var raw map[string]any

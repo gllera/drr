@@ -357,8 +357,7 @@ func decodeJSON(w http.ResponseWriter, r *http.Request, v any) bool {
 	if err != nil {
 		// The cap answers 413, naming the cause (D55); every other failure is
 		// a malformed body: 400 through writeErr.
-		var tooBig *http.MaxBytesError
-		if errors.As(err, &tooBig) {
+		if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
 			writeErrStatus(w, http.StatusRequestEntityTooLarge, fmt.Sprintf("request body over %d MiB", maxRequestBody>>20))
 			return false
 		}

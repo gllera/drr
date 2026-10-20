@@ -82,9 +82,7 @@ func TestAssetContentTypes(t *testing.T) {
 		".PDF": "application/pdf",
 		"":     "application/octet-stream",
 	}
-	for ext, ct := range specMime {
-		cases[ext] = ct
-	}
+	maps.Copy(cases, specMime)
 	n := 0
 	for ext, want := range cases {
 		n++

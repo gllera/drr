@@ -182,7 +182,7 @@ func buildCaughtUp(ctx context.Context, dir string, spec Spec) error {
 	if err := st.Write(ctx, func(tx *engine.Tx) error {
 		for f := range spec.Feeds {
 			url := fmt.Sprintf("https://perf.example/%d", f)
-			if _, err := tx.InsertFeed(ctx, engine.NewFeed{FeedConfig: engine.FeedConfig{URL: url, Title: fmt.Sprint("feed ", f), Tag: spec.tagOf(f)}}); err != nil {
+			if _, err := tx.InsertFeed(ctx, engine.NewFeed{URL: url, Title: fmt.Sprint("feed ", f), Tag: spec.tagOf(f)}); err != nil {
 				return err
 			}
 		}

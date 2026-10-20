@@ -134,7 +134,7 @@ func TestListPageBeforeAndAfter(t *testing.T) {
 func TestListPageUnreadFirstUnreadAndNewerUnread(t *testing.T) {
 	s, a, _ := pagingStore(t)
 	var readIDs []int64
-	for id := int64(0); id < 20; id++ {
+	for id := range int64(20) {
 		if id != 6 && id != 12 && id != 13 {
 			readIDs = append(readIDs, id)
 		}

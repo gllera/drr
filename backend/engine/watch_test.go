@@ -401,7 +401,7 @@ func BenchmarkInsertWatchRules(b *testing.B) {
 		b.Cleanup(func() { _ = s.Close() })
 		var feed int
 		if err := s.Write(ctx, func(tx *Tx) (err error) {
-			if feed, err = tx.InsertFeed(ctx, NewFeed{FeedConfig: FeedConfig{URL: "https://a.example/f"}}); err != nil {
+			if feed, err = tx.InsertFeed(ctx, NewFeed{URL: "https://a.example/f"}); err != nil {
 				return err
 			}
 			for name, spec := range specs {

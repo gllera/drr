@@ -134,7 +134,7 @@ func TestFeedUpdKeepsRepointBetweenSavePhases(t *testing.T) {
 	}
 	t.Cleanup(func() { betweenSavePhases = nil })
 
-	if err := (&UpdCmd{ID: 0, Title: strPtr("New")}).Run(); err != nil {
+	if err := (&UpdCmd{ID: 0, Title: new("New")}).Run(); err != nil {
 		t.Fatalf("feed upd -t: %v", err)
 	}
 	assertRepointKept(t)
@@ -148,7 +148,7 @@ func TestMCPUpdateFeedKeepsRepointBetweenSavePhases(t *testing.T) {
 	}
 	t.Cleanup(func() { betweenSavePhases = nil })
 
-	if _, _, err := mcpUpdateFeed(ctx, nil, updateFeedIn{ID: 0, Title: strPtr("New")}); err != nil {
+	if _, _, err := mcpUpdateFeed(ctx, nil, updateFeedIn{ID: 0, Title: new("New")}); err != nil {
 		t.Fatalf("drr_update_feed: %v", err)
 	}
 	assertRepointKept(t)

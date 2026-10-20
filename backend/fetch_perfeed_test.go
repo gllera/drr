@@ -332,7 +332,7 @@ func alertLines(t *testing.T, path string) []string {
 // feed session: the worker's ERROR, naming the feed, for each one.
 func commitFailures(logs string) []string {
 	var out []string
-	for _, l := range strings.Split(logs, "\n") {
+	for l := range strings.SplitSeq(logs, "\n") {
 		if strings.Contains(l, `msg="feed commit failed; the feed retries next cycle"`) {
 			out = append(out, l)
 		}

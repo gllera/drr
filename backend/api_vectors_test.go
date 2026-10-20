@@ -105,16 +105,16 @@ type vecArticle struct {
 // 2 Gamma (untagged, 30-day expiry), 3 Delta (deleted after the second batch,
 // leaving gaps at 1, 5 and 10). Rules: apple (title=/apple/i), zebra (no hit).
 var vecFeeds = []engine.NewFeed{
-	{FeedConfig: engine.FeedConfig{URL: "https://alpha.example/feed", Title: "Alpha", Tag: "news"}},
+	{URL: "https://alpha.example/feed", Title: "Alpha", Tag: "news"},
 	{
-		FeedConfig: engine.FeedConfig{URL: "https://beta.example/feed", Title: "Beta", Tag: "news", NoTitle: true},
-		FetchState: engine.FetchState{FetchError: "timeout", FailStreak: 2, LastOK: vecS0 - 1_000},
+		URL: "https://beta.example/feed", Title: "Beta", Tag: "news", NoTitle: true,
+		FetchError: "timeout", FailStreak: 2, LastOK: vecS0 - 1_000,
 	},
 	{
-		FeedConfig: engine.FeedConfig{URL: "https://gamma.example/feed", Title: "Gamma", ExpireDays: 30},
-		FetchState: engine.FetchState{Watermark: vecS0 - 10_000, LastNew: vecS0 - 50},
+		URL: "https://gamma.example/feed", Title: "Gamma", ExpireDays: 30,
+		Watermark: vecS0 - 10_000, LastNew: vecS0 - 50,
 	},
-	{FeedConfig: engine.FeedConfig{URL: "https://delta.example/feed", Title: "Delta", Tag: "gone"}},
+	{URL: "https://delta.example/feed", Title: "Delta", Tag: "gone"},
 }
 
 var vecBatches = []struct {

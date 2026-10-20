@@ -375,7 +375,7 @@ func (w *textWriter) text(s string) {
 			if i > 0 {
 				w.preNewline()
 			}
-			put(w, line)
+			w.put(line)
 			if !more {
 				return
 			}
@@ -400,7 +400,7 @@ func (w *textWriter) text(s string) {
 		b = append(b, ' ')
 	}
 	w.scratch = b
-	put(w, b)
+	w.put(b)
 }
 
 func (w *textWriter) endsInSpace(b []byte) bool {
@@ -413,7 +413,7 @@ func (w *textWriter) endsInSpace(b []byte) bool {
 // put appends already-collapsed text to the line and to every open link
 // capture. Under a budget it writes what still fits, cut at a character
 // boundary, and stops the render when that is not all of s.
-func put[T string | []byte](w *textWriter, s T) {
+func (w *textWriter) put[T string | []byte](s T) {
 	if len(s) == 0 || w.stop {
 		return
 	}
@@ -562,9 +562,9 @@ func (w *textWriter) img(alt string) {
 		return
 	}
 	if alt = strings.Join(strings.Fields(alt), " "); alt != "" {
-		put(w, "[image: "+alt+"]")
+		w.put("[image: " + alt + "]")
 	} else {
-		put(w, "[image]")
+		w.put("[image]")
 	}
 }
 
@@ -599,9 +599,9 @@ func (w *textWriter) putLinkHref(label []byte, href string) {
 	switch {
 	case string(label) == href:
 	case len(label) == 0:
-		put(w, href)
+		w.put(href)
 	default:
-		put(w, " ("+href+")")
+		w.put(" (" + href + ")")
 	}
 }
 

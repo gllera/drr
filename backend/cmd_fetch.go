@@ -268,7 +268,7 @@ func (o *FetchCmd) selectFeeds(ctx context.Context, db *DB, now int64) ([]*Feed,
 		return nil, err
 	}
 	if len(o.only) > 0 {
-		feeds, _ := feedFilter{includeFilter: includeFilter{Feed: o.only}}.apply(all)
+		feeds, _ := feedFilter{Feed: o.only}.apply(all)
 		return feeds, nil
 	}
 	for _, id := range o.Feed {

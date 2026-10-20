@@ -33,7 +33,7 @@ func notifyProbe(t *testing.T, after int) func() []string {
 			return nil
 		}
 		var out []string
-		for _, l := range strings.Split(strings.TrimSpace(string(data)), "\n") {
+		for l := range strings.SplitSeq(strings.TrimSpace(string(data)), "\n") {
 			if l != "" {
 				out = append(out, l)
 			}

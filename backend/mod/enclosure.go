@@ -214,8 +214,8 @@ func enclosureKind(typ, medium, u string) string {
 		return kind
 	}
 	if uu, err := url.Parse(u); err == nil {
-		if i := strings.LastIndex(uu.Path, "."); i >= 0 {
-			return enclosureExtKinds[strings.ToLower(uu.Path[i+1:])]
+		if _, ext, ok := strings.CutLast(uu.Path, "."); ok {
+			return enclosureExtKinds[strings.ToLower(ext)]
 		}
 	}
 	return ""

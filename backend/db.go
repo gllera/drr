@@ -515,16 +515,12 @@ type feedValues struct {
 // D92, and no Feed field writes it.
 func valuesOf(f *Feed) feedValues {
 	return feedValues{
-		FeedConfig: engine.FeedConfig{
-			URL: f.URL, Title: f.Title, Tag: f.Tag, NoTitle: f.NoTitle, ExpireDays: f.ExpireDays,
-			Recipe: f.Recipe, Ingest: f.Ingest, Pipe: slices.Clone(f.Pipe), Secrets: slices.Clone(f.Secrets),
-			DedupDays: f.DedupDays, DedupTitle: f.DedupTitle,
-		},
-		FetchState: engine.FetchState{
-			ETag: f.ETag, LastModified: f.LastModified,
-			Watermark: f.Watermark, FetchError: f.FetchError, LastOK: f.LastOK,
-			FailStreak: f.FailStreak, LastNew: f.LastNew,
-		},
+		URL: f.URL, Title: f.Title, Tag: f.Tag, NoTitle: f.NoTitle, ExpireDays: f.ExpireDays,
+		Recipe: f.Recipe, Ingest: f.Ingest, Pipe: slices.Clone(f.Pipe), Secrets: slices.Clone(f.Secrets),
+		DedupDays: f.DedupDays, DedupTitle: f.DedupTitle,
+		ETag: f.ETag, LastModified: f.LastModified,
+		Watermark: f.Watermark, FetchError: f.FetchError, LastOK: f.LastOK,
+		FailStreak: f.FailStreak, LastNew: f.LastNew,
 	}
 }
 

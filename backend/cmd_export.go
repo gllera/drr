@@ -74,7 +74,7 @@ func buildOPML(feeds []*Feed) OPML {
 	for _, ch := range feeds {
 		node := root
 		if ch.Tag != "" {
-			for _, seg := range strings.Split(ch.Tag, "/") {
+			for seg := range strings.SplitSeq(ch.Tag, "/") {
 				child := node.children[seg]
 				if child == nil {
 					child = newExportNode()

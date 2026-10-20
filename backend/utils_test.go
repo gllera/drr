@@ -97,7 +97,7 @@ func TestFieldNameUsesYAMLTagWhenPresent(t *testing.T) {
 	type S struct {
 		Foo string `yaml:"custom-name,inline"`
 	}
-	f := reflect.TypeOf(S{}).Field(0)
+	f := reflect.TypeFor[S]().Field(0)
 	if got := fieldName(f); got != "custom-name" {
 		t.Errorf("fieldName = %q, want %q", got, "custom-name")
 	}
@@ -107,7 +107,7 @@ func TestFieldNameFallsBackToKebab(t *testing.T) {
 	type S struct {
 		PackSize int
 	}
-	f := reflect.TypeOf(S{}).Field(0)
+	f := reflect.TypeFor[S]().Field(0)
 	if got := fieldName(f); got != "pack-size" {
 		t.Errorf("fieldName = %q, want %q", got, "pack-size")
 	}
@@ -117,7 +117,7 @@ func TestFieldNameIgnoresEmptyYAMLTag(t *testing.T) {
 	type S struct {
 		Foo string `yaml:",inline"`
 	}
-	f := reflect.TypeOf(S{}).Field(0)
+	f := reflect.TypeFor[S]().Field(0)
 	if got := fieldName(f); got != "foo" {
 		t.Errorf("fieldName = %q, want %q", got, "foo")
 	}

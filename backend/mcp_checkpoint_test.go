@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -286,12 +287,8 @@ func TestMCPCheckpointWorkflowSkipsNothing(t *testing.T) {
 		}
 		bound := func(extra map[string]any) map[string]any {
 			args := map[string]any{"before": got.LastID + 1}
-			for k, v := range window {
-				args[k] = v
-			}
-			for k, v := range extra {
-				args[k] = v
-			}
+			maps.Copy(args, window)
+			maps.Copy(args, extra)
 			return args
 		}
 		var cut int

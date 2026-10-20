@@ -30,9 +30,6 @@ func wantErr(t *testing.T, err error, substr string) {
 	}
 }
 
-// strPtr returns a pointer to its argument; useful for CLI flag-pointer fields.
-func strPtr(s string) *string { return &s }
-
 // stubResolve installs a subscribe-time discovery stub for one test and
 // restores the previous one afterwards. Restoring matters: resolveFeedURL is a
 // PRODUCTION var, so a test that leaves its own stub behind hands it to
@@ -126,7 +123,7 @@ func TestFeedUpdResolvesNewURL(t *testing.T) {
 	stubResolve(t, func(_ context.Context, _ string) (string, error) {
 		return "https://a.example.com/discovered.xml", nil
 	})
-	if err := (&UpdCmd{ID: 0, URL: strPtr("https://a.example.com/homepage")}).Run(); err != nil {
+	if err := (&UpdCmd{ID: 0, URL: new("https://a.example.com/homepage")}).Run(); err != nil {
 		t.Fatalf("Run: %v", err)
 	}
 	if got := reopenDB(t).Feeds()[0].URL; got != "https://a.example.com/discovered.xml" {
@@ -149,7 +146,7 @@ func TestFeedUpdURLChangeKeepsSeen(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := (&UpdCmd{ID: 0, URL: strPtr("https://b.example.com/feed")}).Run(); err != nil {
+	if err := (&UpdCmd{ID: 0, URL: new("https://b.example.com/feed")}).Run(); err != nil {
 		t.Fatalf("Run: %v", err)
 	}
 	if got, want := seenRows(t, 0)[0], map[uint32]int64{1: 100, 2: 100}; !maps.Equal(got, want) {
@@ -176,7 +173,7 @@ func TestFeedUpdHardFailsWhenUnresolvable(t *testing.T) {
 	stubResolve(t, func(_ context.Context, _ string) (string, error) {
 		return "", fmt.Errorf("no feed found")
 	})
-	wantErr(t, (&UpdCmd{ID: 0, URL: strPtr("https://a.example.com/homepage")}).Run(), "no feed found")
+	wantErr(t, (&UpdCmd{ID: 0, URL: new("https://a.example.com/homepage")}).Run(), "no feed found")
 	if got := reopenDB(t).Feeds()[0].URL; got != "https://a.example.com/feed" {
 		t.Errorf("URL = %q, want unchanged after failed resolve", got)
 	}
@@ -190,7 +187,7 @@ func TestFeedUpdSkipsResolveWhenURLUnchanged(t *testing.T) {
 		called = true
 		return u, nil
 	})
-	if err := (&UpdCmd{ID: 0, URL: strPtr("https://a.example.com/feed")}).Run(); err != nil {
+	if err := (&UpdCmd{ID: 0, URL: new("https://a.example.com/feed")}).Run(); err != nil {
 		t.Fatalf("Run: %v", err)
 	}
 	if called {
@@ -291,7 +288,7 @@ func TestLsCmdEmitsRecipe(t *testing.T) {
 
 	out := captureCmdStdout(t)
 
-	if err := (&LsCmd{formatFlag: formatFlag{Format: "json"}}).Run(); err != nil {
+	if err := (&LsCmd{Format: "json"}).Run(); err != nil {
 		t.Fatalf("LsCmd: %v", err)
 	}
 	if !strings.Contains(out.String(), `"recipe":"read"`) {
@@ -312,7 +309,7 @@ func TestLsCmdFiltersByTag(t *testing.T) {
 
 	out := captureCmdStdout(t)
 
-	if err := (&LsCmd{Tag: strPtr("tech"), formatFlag: formatFlag{Format: "json"}}).Run(); err != nil {
+	if err := (&LsCmd{Tag: new("tech"), Format: "json"}).Run(); err != nil {
 		t.Fatalf("LsCmd: %v", err)
 	}
 	body := out.String()
@@ -346,7 +343,7 @@ func TestValidFeedURL(t *testing.T) {
 
 func TestFeedUpdReplacesURLResetsState(t *testing.T) {
 	setupFeedsTestDB(t)
-	cmd := &UpdCmd{ID: 0, URL: strPtr("https://c.example.com/feed")}
+	cmd := &UpdCmd{ID: 0, URL: new("https://c.example.com/feed")}
 	if err := cmd.Run(); err != nil {
 		t.Fatalf("Run: %v", err)
 	}
@@ -362,7 +359,7 @@ func TestFeedUpdReplacesURLResetsState(t *testing.T) {
 func TestFeedUpdSameURLPreservesState(t *testing.T) {
 	setupFeedsTestDB(t)
 	// Re-setting the same URL must not clear the per-feed fetch state.
-	cmd := &UpdCmd{ID: 0, URL: strPtr("https://a.example.com/feed")}
+	cmd := &UpdCmd{ID: 0, URL: new("https://a.example.com/feed")}
 	if err := cmd.Run(); err != nil {
 		t.Fatalf("Run: %v", err)
 	}
@@ -374,7 +371,7 @@ func TestFeedUpdSameURLPreservesState(t *testing.T) {
 
 func TestFeedUpdRejectsInvalidURL(t *testing.T) {
 	setupFeedsTestDB(t)
-	cmd := &UpdCmd{ID: 0, URL: strPtr("not-a-url")}
+	cmd := &UpdCmd{ID: 0, URL: new("not-a-url")}
 	wantErr(t, cmd.Run(), "invalid url")
 }
 
@@ -386,13 +383,13 @@ func TestFeedUpdRequiresFieldFlag(t *testing.T) {
 
 func TestFeedUpdFeedNotFound(t *testing.T) {
 	setupFeedsTestDB(t)
-	cmd := &UpdCmd{ID: 99, Title: strPtr("X")}
+	cmd := &UpdCmd{ID: 99, Title: new("X")}
 	wantErr(t, cmd.Run(), "not found")
 }
 
 func TestFeedUpdChangesTitle(t *testing.T) {
 	setupFeedsTestDB(t)
-	cmd := &UpdCmd{ID: 0, Title: strPtr("New Title")}
+	cmd := &UpdCmd{ID: 0, Title: new("New Title")}
 	if err := cmd.Run(); err != nil {
 		t.Fatalf("Run: %v", err)
 	}
@@ -407,7 +404,7 @@ func TestFeedUpdChangesTitle(t *testing.T) {
 
 func TestFeedUpdEmptyTitleRejected(t *testing.T) {
 	setupFeedsTestDB(t)
-	wantErr(t, (&UpdCmd{ID: 0, Title: strPtr("")}).Run(), "title cannot be empty")
+	wantErr(t, (&UpdCmd{ID: 0, Title: new("")}).Run(), "title cannot be empty")
 	if got := reopenDB(t).Feeds()[0].Title; got != "Test" {
 		t.Errorf("Title = %q, want %q (should not have committed)", got, "Test")
 	}
@@ -431,10 +428,10 @@ func TestFeedUpdTitlelessImportedFeed(t *testing.T) {
 		t.Fatalf("setup: imported Title = %q, want \"\"", got)
 	}
 
-	if err := (&UpdCmd{ID: 0, Tag: strPtr("news")}).Run(); err != nil {
+	if err := (&UpdCmd{ID: 0, Tag: new("news")}).Run(); err != nil {
 		t.Fatalf("upd -g: %v", err)
 	}
-	if err := (&UpdCmd{ID: 0, URL: strPtr("https://b.example.com/feed")}).Run(); err != nil {
+	if err := (&UpdCmd{ID: 0, URL: new("https://b.example.com/feed")}).Run(); err != nil {
 		t.Fatalf("upd -u: %v", err)
 	}
 	ch := reopenDB(t).Feeds()[0]
@@ -442,7 +439,7 @@ func TestFeedUpdTitlelessImportedFeed(t *testing.T) {
 		t.Errorf("feed = {title %q, url %q, tag %q}, want the edits applied and the title left empty", ch.Title, ch.URL, ch.Tag)
 	}
 
-	wantErr(t, (&UpdCmd{ID: 0, Title: strPtr(""), Tag: strPtr("other")}).Run(), "title cannot be empty")
+	wantErr(t, (&UpdCmd{ID: 0, Title: new(""), Tag: new("other")}).Run(), "title cannot be empty")
 	if got := reopenDB(t).Feeds()[0].Tag; got != "news" {
 		t.Errorf("Tag = %q, want %q (an explicit -t \"\" should not have committed)", got, "news")
 	}
@@ -450,13 +447,13 @@ func TestFeedUpdTitlelessImportedFeed(t *testing.T) {
 
 func TestFeedUpdClearsTag(t *testing.T) {
 	setupFeedsTestDB(t)
-	if err := (&UpdCmd{ID: 0, Tag: strPtr("tech")}).Run(); err != nil {
+	if err := (&UpdCmd{ID: 0, Tag: new("tech")}).Run(); err != nil {
 		t.Fatalf("set tag: %v", err)
 	}
 	if reopenDB(t).Feeds()[0].Tag != "tech" {
 		t.Fatal("setup: tag not set")
 	}
-	if err := (&UpdCmd{ID: 0, Tag: strPtr("")}).Run(); err != nil {
+	if err := (&UpdCmd{ID: 0, Tag: new("")}).Run(); err != nil {
 		t.Fatalf("clear tag: %v", err)
 	}
 	if got := reopenDB(t).Feeds()[0].Tag; got != "" {
@@ -469,7 +466,7 @@ func TestFeedUpdSetsRecipe(t *testing.T) {
 	if err := recipeSet(t, "read", "", "#readability", "#default"); err != nil {
 		t.Fatalf("recipe set: %v", err)
 	}
-	cmd := &UpdCmd{ID: 0, Recipe: strPtr("read")}
+	cmd := &UpdCmd{ID: 0, Recipe: new("read")}
 	if err := cmd.Run(); err != nil {
 		t.Fatalf("Run: %v", err)
 	}
@@ -483,10 +480,10 @@ func TestFeedUpdClearsRecipe(t *testing.T) {
 	if err := recipeSet(t, "read", "", "#sanitize"); err != nil {
 		t.Fatalf("recipe set: %v", err)
 	}
-	if err := (&UpdCmd{ID: 0, Recipe: strPtr("read")}).Run(); err != nil {
+	if err := (&UpdCmd{ID: 0, Recipe: new("read")}).Run(); err != nil {
 		t.Fatalf("set recipe: %v", err)
 	}
-	if err := (&UpdCmd{ID: 0, Recipe: strPtr("")}).Run(); err != nil {
+	if err := (&UpdCmd{ID: 0, Recipe: new("")}).Run(); err != nil {
 		t.Fatalf("clear recipe: %v", err)
 	}
 	if got := reopenDB(t).Feeds()[0].Recipe; got != "" {
@@ -496,7 +493,7 @@ func TestFeedUpdClearsRecipe(t *testing.T) {
 
 func TestFeedUpdRejectsUnknownRecipe(t *testing.T) {
 	setupFeedsTestDB(t)
-	wantErr(t, (&UpdCmd{ID: 0, Recipe: strPtr("nope")}).Run(), `recipe "nope" does not exist`)
+	wantErr(t, (&UpdCmd{ID: 0, Recipe: new("nope")}).Run(), `recipe "nope" does not exist`)
 	if got := reopenDB(t).Feeds()[0].Recipe; got != "" {
 		t.Errorf("Recipe = %q, want unchanged (commit rejected)", got)
 	}
@@ -504,7 +501,7 @@ func TestFeedUpdRejectsUnknownRecipe(t *testing.T) {
 
 func TestFeedUpdSetsIngestAndPipe(t *testing.T) {
 	setupFeedsTestDB(t)
-	cmd := &UpdCmd{ID: 0, Ingest: strPtr("my-fetcher"), Pipe: []string{"#readability", "#default"}}
+	cmd := &UpdCmd{ID: 0, Ingest: new("my-fetcher"), Pipe: []string{"#readability", "#default"}}
 	if err := cmd.Run(); err != nil {
 		t.Fatalf("Run: %v", err)
 	}
@@ -521,10 +518,10 @@ func TestFeedUpdSetsIngestAndPipe(t *testing.T) {
 // inherit the recipe's), and -i "" clears the ingest override.
 func TestFeedUpdClearsIngestAndPipe(t *testing.T) {
 	setupFeedsTestDB(t)
-	if err := (&UpdCmd{ID: 0, Ingest: strPtr("my-fetcher"), Pipe: []string{"#minify"}}).Run(); err != nil {
+	if err := (&UpdCmd{ID: 0, Ingest: new("my-fetcher"), Pipe: []string{"#minify"}}).Run(); err != nil {
 		t.Fatalf("set overrides: %v", err)
 	}
-	if err := (&UpdCmd{ID: 0, Ingest: strPtr(""), Pipe: []string{""}}).Run(); err != nil {
+	if err := (&UpdCmd{ID: 0, Ingest: new(""), Pipe: []string{""}}).Run(); err != nil {
 		t.Fatalf("clear overrides: %v", err)
 	}
 	ch := reopenDB(t).Feeds()[0]
@@ -570,7 +567,7 @@ func TestFeedAddValidatesBeforeProbe(t *testing.T) {
 // a shell command at fetch time.
 func TestFeedUpdRejectsUnknownIngestBuiltin(t *testing.T) {
 	setupFeedsTestDB(t)
-	wantErr(t, (&UpdCmd{ID: 0, Ingest: strPtr("#feeds")}).Run(), `unknown built-in ingest "#feeds"`)
+	wantErr(t, (&UpdCmd{ID: 0, Ingest: new("#feeds")}).Run(), `unknown built-in ingest "#feeds"`)
 	if got := reopenDB(t).Feeds()[0].Ingest; got != "" {
 		t.Errorf("Ingest = %q, want unchanged (commit rejected)", got)
 	}
@@ -602,7 +599,7 @@ func TestFeedShowFound(t *testing.T) {
 	setupFeedsTestDB(t)
 	out := captureCmdStdout(t)
 
-	if err := (&ShowCmd{ID: 0, formatFlag: formatFlag{Format: "json"}}).Run(); err != nil {
+	if err := (&ShowCmd{ID: 0, Format: "json"}).Run(); err != nil {
 		t.Fatalf("Run: %v", err)
 	}
 	body := out.String()
@@ -619,14 +616,14 @@ func TestFeedShowFound(t *testing.T) {
 
 func TestFeedShowMissing(t *testing.T) {
 	setupFeedsTestDB(t)
-	wantErr(t, (&ShowCmd{ID: 99, formatFlag: formatFlag{Format: "json"}}).Run(), "not found")
+	wantErr(t, (&ShowCmd{ID: 99, Format: "json"}).Run(), "not found")
 }
 
 func TestFeedShowYAML(t *testing.T) {
 	setupFeedsTestDB(t)
 	out := captureCmdStdout(t)
 
-	if err := (&ShowCmd{ID: 0, formatFlag: formatFlag{Format: "yaml"}}).Run(); err != nil {
+	if err := (&ShowCmd{ID: 0, Format: "yaml"}).Run(); err != nil {
 		t.Fatalf("Run: %v", err)
 	}
 	body := out.String()
@@ -651,7 +648,7 @@ func TestFeedShowEmitsRecipe(t *testing.T) {
 
 	out := captureCmdStdout(t)
 
-	if err := (&ShowCmd{ID: ch.id, formatFlag: formatFlag{Format: "json"}}).Run(); err != nil {
+	if err := (&ShowCmd{ID: ch.id, Format: "json"}).Run(); err != nil {
 		t.Fatalf("ShowCmd: %v", err)
 	}
 	if !strings.Contains(out.String(), `"recipe":"read"`) {

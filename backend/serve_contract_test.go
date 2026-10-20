@@ -436,8 +436,7 @@ func shapeErrs(path string, v any, typ reflect.Type) []string {
 		}
 		var errs []string
 		declared := map[string]bool{}
-		for i := range typ.NumField() {
-			fld := typ.Field(i)
+		for fld := range typ.Fields() {
 			name, opts, _ := strings.Cut(fld.Tag.Get("json"), ",")
 			declared[name] = true
 			val, present := m[name]
@@ -498,8 +497,8 @@ func shapeErrs(path string, v any, typ reflect.Type) []string {
 // jsonKeys is a DTO's json key set, in declaration order.
 func jsonKeys(typ reflect.Type) []string {
 	var out []string
-	for i := range typ.NumField() {
-		name, _, _ := strings.Cut(typ.Field(i).Tag.Get("json"), ",")
+	for field := range typ.Fields() {
+		name, _, _ := strings.Cut(field.Tag.Get("json"), ",")
 		out = append(out, name)
 	}
 	return out

@@ -252,7 +252,7 @@ func fetchEvents(t *testing.T, srv *httptest.Server) []sseEvent {
 	t.Helper()
 	body := postFetch(t, srv, "")
 	var evs []sseEvent
-	for _, block := range strings.Split(strings.TrimSpace(body), "\n\n") {
+	for block := range strings.SplitSeq(strings.TrimSpace(body), "\n\n") {
 		name, data, ok := strings.Cut(block, "\ndata: ")
 		ev := sseEvent{name: strings.TrimPrefix(name, "event: ")}
 		if !ok || json.Unmarshal([]byte(data), &ev.data) != nil {
