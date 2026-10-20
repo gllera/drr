@@ -43,11 +43,18 @@ type ArticleQuery struct {
 	// Needle is an already-Fold()ed substring the folded title must contain;
 	// "" filters nothing.
 	Needle string
+	// Unread keeps only the unread articles (read = 0); Saved only the saved
+	// ones (saved IS NOT NULL). Both together keep the saved unread ones;
+	// neither filters nothing (D93).
+	Unread, Saved bool
 }
 
-// ListedArticle is one listed article: its id and full record.
+// ListedArticle is one listed article: its id, its read and saved flags
+// (D93), and its full record.
 type ListedArticle struct {
 	ID int64
+	// Read and Saved are the row's flags: read = 1, saved IS NOT NULL.
+	Read, Saved bool
 	ArticleData
 }
 
@@ -90,49 +97,77 @@ func (k listKind) String() string { return listKinds[k].name }
 
 // listStatement builds q's statement of kind and its arguments from the
 // predicates q gives (D76): no `?1 OR ...` or `? IS NULL OR ...` form, which
-// would block every index. The first case that applies wins, so the switch
-// order matters:
+// would block every index. The flags are the literals `read = 0` and `saved IS
+// NOT NULL` (D93): a bound `read = ?` hides the partial indexes at prepare
+// time (TestPlanGateRejectsInvertedJoins). The first case that applies wins,
+// so the switch order matters:
+//   - saved: FROM articles INDEXED BY articles_saved, saved IS NOT NULL, and
+//     every other filter (the feed set, read = 0, the window) tested on the
+//     row. The saved set is a read-later queue filled by hand (the reader's
+//     saved lane shows its first SavedCap), so it is the smallest start
+//     whatever else is set; it wins even over a window, whose range would
+//     read every row fetched in it (the whole table for a window from 0) to
+//     find a few saved ones;
 //   - a window: FROM articles INDEXED BY articles_feed_fetched, feed_id IN
 //     the feed set (every feed when FeedIDs is nil), fetched_at tested
 //     itself, never as an id range (an imported store's fetched_at may dip);
-//   - a feed set without a window: FROM articles INDEXED BY articles_feed,
-//     feed_id IN the feed set;
-//   - the count without either: FROM articles INDEXED BY articles_id_feed,
-//     no predicate (SQLite's whole-table count ignores the hint and takes
-//     the narrowest index);
-//   - the page ids without either: FROM articles INDEXED BY articles_id_feed,
-//     no predicate (the covering index walk stops at the LIMIT); the needle
-//     scan without either: FROM articles NOT INDEXED (it reads title).
+//     read = 0, when given, tested on the row;
+//   - unread with a feed set: FROM articles INDEXED BY articles_unread,
+//     feed_id IN the feed set, the partial index proving read = 0;
+//   - a feed set: FROM articles INDEXED BY articles_feed, feed_id IN the feed
+//     set;
+//   - unread without either: FROM articles INDEXED BY articles_unread_id,
+//     read = 0 (the partial index holds the unread rows alone, in id order,
+//     so the page ids stop at the LIMIT and the needle scan reads the unread
+//     rows' titles only);
+//   - the count without any: FROM articles INDEXED BY articles_id_feed, no
+//     predicate (SQLite's whole-table count ignores the hint and takes the
+//     narrowest index);
+//   - the page ids without any: FROM articles INDEXED BY articles_id_feed, no
+//     predicate (the covering index walk stops at the LIMIT); the needle scan
+//     without any: FROM articles NOT INDEXED (it reads title), the one shape
+//     that walks the whole table.
 //
 // listIDs adds Before as id < ?. TestListArticlesPlans pins every shape.
 func listStatement(q ArticleQuery, kind listKind) (string, []any) {
-	const feedSet = `feed_id IN (SELECT value FROM json_each(?))`
+	window := q.Since != nil || q.Until != nil
 	var from string
-	var where []string
-	var args []any
 	switch {
-	case q.Since != nil || q.Until != nil:
+	case q.Saved:
+		from = `articles INDEXED BY articles_saved`
+	case window:
 		from = `articles INDEXED BY articles_feed_fetched`
-		if q.FeedIDs == nil {
-			where = append(where, `feed_id IN (SELECT id FROM feeds)`)
-		} else {
-			where, args = append(where, feedSet), append(args, jsonInts(q.FeedIDs))
-		}
-		if q.Since != nil {
-			where, args = append(where, `fetched_at >= ?`), append(args, *q.Since)
-		}
-		if q.Until != nil {
-			where, args = append(where, `fetched_at < ?`), append(args, *q.Until)
-		}
+	case q.FeedIDs != nil && q.Unread:
+		from = `articles INDEXED BY articles_unread`
 	case q.FeedIDs != nil:
 		from = `articles INDEXED BY articles_feed`
-		where, args = append(where, feedSet), append(args, jsonInts(q.FeedIDs))
-	case kind == listCount:
-		from = `articles INDEXED BY articles_id_feed`
-	case kind == listIDs:
+	case q.Unread:
+		from = `articles INDEXED BY articles_unread_id`
+	case kind == listCount, kind == listIDs:
 		from = `articles INDEXED BY articles_id_feed`
 	default:
 		from = `articles NOT INDEXED`
+	}
+	var where []string
+	var args []any
+	if q.Saved {
+		where = append(where, `saved IS NOT NULL`)
+	}
+	switch {
+	case q.FeedIDs != nil:
+		where, args = append(where, `feed_id IN (SELECT value FROM json_each(?))`), append(args, jsonInts(q.FeedIDs))
+	case window && !q.Saved:
+		// articles_feed_fetched leads with feed_id: every feed is ranged.
+		where = append(where, `feed_id IN (SELECT id FROM feeds)`)
+	}
+	if q.Unread {
+		where = append(where, `read = 0`)
+	}
+	if q.Since != nil {
+		where, args = append(where, `fetched_at >= ?`), append(args, *q.Since)
+	}
+	if q.Until != nil {
+		where, args = append(where, `fetched_at < ?`), append(args, *q.Until)
 	}
 	if kind == listIDs && q.Before != nil {
 		where, args = append(where, `id < ?`), append(args, *q.Before)
@@ -154,17 +189,19 @@ func listStatement(q ArticleQuery, kind listKind) (string, []any) {
 }
 
 // listRowSQL reads one page row by rowid: the fields an unreadable body is
-// listed from, and the body from its bodies row (D77), NULL when the row has
-// none, which lists it from its row like any unreadable body.
-const listRowSQL = `SELECT a.feed_id, a.fetched_at, coalesce(a.published, 0), coalesce(a.title, ''), coalesce(a.lang, ''), b.body
+// listed from, the read and saved flags (D93), and the body from its bodies
+// row (D77), NULL when the row has none, which lists it from its row like any
+// unreadable body.
+const listRowSQL = `SELECT a.feed_id, a.fetched_at, coalesce(a.published, 0), coalesce(a.title, ''), coalesce(a.lang, ''),
+a.read, a.saved IS NOT NULL, b.body
 FROM articles a NOT INDEXED LEFT JOIN bodies b ON b.id = a.id WHERE a.id = ?`
 
 // ListArticles lists articles newest first: Total over the whole window, the
 // page below Before up to Limit (listStatement's statements; the
 // folded-title substring is matched in Go over a scan of the window's
-// titles), then each page row read by rowid and its body decoded for the
-// full record. A page row whose body will not decode is listed from its row
-// (no link or content) with a warning.
+// titles), then each page row read by rowid, with its read and saved flags,
+// and its body decoded for the full record. A page row whose body will not
+// decode is listed from its row (no link or content) with a warning.
 func (t *Tx) ListArticles(ctx context.Context, q ArticleQuery) (ArticlePage, error) {
 	page := ArticlePage{Articles: []ListedArticle{}}
 	var ids []int64
@@ -186,8 +223,10 @@ func (t *Tx) ListArticles(ctx context.Context, q ArticleQuery) (ArticlePage, err
 		defer readRow.Close()
 		for _, id := range ids {
 			var row ArticleData
+			var read, saved bool
 			var m []byte
-			if err := readRow.QueryRowContext(ctx, id).Scan(&row.FeedID, &row.FetchedAt, &row.Published, &row.Title, &row.Lang, &m); err != nil {
+			if err := readRow.QueryRowContext(ctx, id).Scan(&row.FeedID, &row.FetchedAt, &row.Published, &row.Title, &row.Lang,
+				&read, &saved, &m); err != nil {
 				return page, err
 			}
 			ad, _, err := decodeMember(m)
@@ -195,7 +234,7 @@ func (t *Tx) ListArticles(ctx context.Context, q ArticleQuery) (ArticlePage, err
 				slog.Warn("article member unreadable; listed from its row", "article", id, "feed", row.FeedID, "error", err)
 				ad = row
 			}
-			page.Articles = append(page.Articles, ListedArticle{ID: id, ArticleData: ad})
+			page.Articles = append(page.Articles, ListedArticle{ID: id, Read: read, Saved: saved, ArticleData: ad})
 		}
 	}
 	if n := len(ids); n > 0 && n == q.Limit && ids[n-1] > 0 {
@@ -206,7 +245,8 @@ func (t *Tx) ListArticles(ctx context.Context, q ArticleQuery) (ArticlePage, err
 }
 
 // listIndexed is ListArticles without a needle: Total by one count, the page
-// ids by one LIMITed read (none when Limit ≤ 0), both on indexes alone.
+// ids by one LIMITed read (none when Limit ≤ 0), both on an index, reading the
+// row only for a flag or feed the index does not carry.
 func (t *Tx) listIndexed(ctx context.Context, q ArticleQuery) (ids []int64, total int, err error) {
 	countSQL, args := listStatement(q, listCount)
 	if err := t.tx.QueryRowContext(ctx, countSQL, args...).Scan(&total); err != nil {

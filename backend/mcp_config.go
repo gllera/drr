@@ -1,0 +1,217 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"slices"
+
+	"drr/engine"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+)
+
+// The watch-rule and recipe tools (D93). Each wraps the CLI's validated
+// helper (validateWatchRule, removeWatchRule, setRecipe, removeRecipe), so a
+// rule or recipe set here passes exactly the checks `drr watch set` and
+// `drr recipe set` apply. Each write is one withDBCtx write session.
+
+type watchRuleOut struct {
+	Name  string `json:"name" jsonschema:"The watch rule's name, also the reader's lane label."`
+	Match string `json:"match" jsonschema:"The match specification, #filter syntax."`
+	Since int64  `json:"since" jsonschema:"Unix time at which the rule's lane starts. Nothing before it is counted or backfilled."`
+}
+
+type listWatchRulesIn struct{}
+
+type listWatchRulesOut struct {
+	Rules []watchRuleOut `json:"rules" jsonschema:"Every watch rule, sorted by name."`
+}
+
+func mcpListWatchRules(ctx context.Context, _ *mcp.CallToolRequest, _ listWatchRulesIn) (*mcp.CallToolResult, listWatchRulesOut, error) {
+	out := listWatchRulesOut{Rules: []watchRuleOut{}}
+	err := withDBCtx(ctx, false, func(ctx context.Context, db *DB) error {
+		rules, err := db.WatchRules(ctx)
+		if err != nil {
+			return err
+		}
+		for _, r := range rules {
+			v := viewOfWatch(r)
+			out.Rules = append(out.Rules, watchRuleOut(v))
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, listWatchRulesOut{}, mcpToolErr(err)
+	}
+	slices.SortFunc(out.Rules, func(a, b watchRuleOut) int {
+		switch {
+		case a.Name < b.Name:
+			return -1
+		case a.Name > b.Name:
+			return 1
+		}
+		return 0
+	})
+	return nil, out, nil
+}
+
+type setWatchRuleIn struct {
+	Name  string `json:"name" jsonschema:"Rule name: at most 64 bytes, no whitespace, quotes or control characters. Setting an existing name replaces that rule."`
+	Match string `json:"match" jsonschema:"Match conditions in #filter syntax, all of which must hold: title=/re/[i] content=/re/[i] any=/re/[i] lang=en,es min_words=N."`
+}
+
+type setWatchRuleOut struct {
+	watchRuleOut
+	Changed bool `json:"changed" jsonschema:"False when the identical rule already existed: nothing was written and its lane was not restarted."`
+}
+
+func mcpSetWatchRule(ctx context.Context, _ *mcp.CallToolRequest, in setWatchRuleIn) (*mcp.CallToolResult, setWatchRuleOut, error) {
+	// Validated before the session, so bad input never takes the write lock.
+	if err := validateWatchRule(in.Name, in.Match); err != nil {
+		return nil, setWatchRuleOut{}, mcpToolErr(err)
+	}
+	var out setWatchRuleOut
+	err := withDBCtx(ctx, true, func(ctx context.Context, db *DB) error {
+		changed, err := db.SetWatchRule(ctx, in.Name, in.Match)
+		if err != nil {
+			return err
+		}
+		// Read back in the same session: a removal racing the write can
+		// neither hide the rule nor turn a committed write into an error.
+		rules, err := db.WatchRules(ctx)
+		if err != nil {
+			return err
+		}
+		i := slices.IndexFunc(rules, func(r engine.WatchRule) bool { return r.Name == in.Name })
+		if i < 0 {
+			return fmt.Errorf("watch rule %q not found after setting it", in.Name)
+		}
+		out = setWatchRuleOut{watchRuleOut: watchRuleOut(viewOfWatch(rules[i])), Changed: changed}
+		if !changed {
+			return errRollback // an unchanged rule is a no-op, as in the CLI
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, setWatchRuleOut{}, mcpToolErr(err)
+	}
+	return nil, out, nil
+}
+
+type removeByNameIn struct {
+	Name string `json:"name" jsonschema:"The name to remove."`
+}
+
+type removedOut struct {
+	Name string `json:"name" jsonschema:"The name that was removed."`
+}
+
+func mcpRemoveWatchRule(ctx context.Context, _ *mcp.CallToolRequest, in removeByNameIn) (*mcp.CallToolResult, removedOut, error) {
+	err := withDBCtx(ctx, true, func(ctx context.Context, db *DB) error {
+		return removeWatchRule(ctx, db, in.Name)
+	})
+	if err != nil {
+		return nil, removedOut{}, mcpToolErr(err)
+	}
+	return nil, removedOut(in), nil
+}
+
+type setRecipeIn struct {
+	Name    string   `json:"name" jsonschema:"Recipe name. Setting an existing name replaces it entirely; the name default is the recipe every feed without its own uses."`
+	Ingest  string   `json:"ingest,omitempty" jsonschema:"Ingest step: a #builtin name (e.g. #feed), or a shell command. Omit to keep the default ingest."`
+	Pipe    []string `json:"pipe,omitempty" jsonschema:"Pipeline steps in order: #builtin steps with optional params, or shell commands. Blank entries are dropped."`
+	Secrets []string `json:"secrets,omitempty" jsonschema:"drr.yaml secret scopes whose vars this recipe's external commands may see: the grant exposes those secret values to its shell steps on every fetch of every feed using the recipe, unless a feed sets its own grant. Scope NAMES, never values. No grant anywhere means no secrets."`
+}
+
+type recipeOut struct {
+	Name    string   `json:"name" jsonschema:"The recipe's name."`
+	Ingest  string   `json:"ingest" jsonschema:"The stored ingest step; empty means the default."`
+	Pipe    []string `json:"pipe" jsonschema:"The stored pipeline steps, after normalisation."`
+	Secrets []string `json:"secrets" jsonschema:"The stored secret scopes."`
+}
+
+func mcpSetRecipe(ctx context.Context, _ *mcp.CallToolRequest, in setRecipeIn) (*mcp.CallToolResult, recipeOut, error) {
+	out := recipeOut{Name: in.Name, Pipe: []string{}, Secrets: []string{}}
+	err := withDBCtx(ctx, true, func(ctx context.Context, db *DB) error {
+		if err := setRecipe(ctx, db, in.Name, in.Ingest, in.Pipe, in.Secrets); err != nil {
+			return err
+		}
+		recipes, err := db.Recipes(ctx)
+		if err != nil {
+			return err
+		}
+		r := recipes[in.Name]
+		out.Ingest = r.Ingest
+		out.Pipe = append(out.Pipe, r.Pipe...)
+		out.Secrets = append(out.Secrets, r.Secrets...)
+		return nil
+	})
+	if err != nil {
+		return nil, recipeOut{}, mcpToolErr(err)
+	}
+	return nil, out, nil
+}
+
+func mcpRemoveRecipe(ctx context.Context, _ *mcp.CallToolRequest, in removeByNameIn) (*mcp.CallToolResult, removedOut, error) {
+	err := withDBCtx(ctx, true, func(ctx context.Context, db *DB) error {
+		return removeRecipe(ctx, db, in.Name)
+	})
+	if err != nil {
+		return nil, removedOut{}, mcpToolErr(err)
+	}
+	return nil, removedOut(in), nil
+}
+
+// addConfigTools registers the watch-rule and recipe tools (D93 decisions 7-9).
+func addConfigTools(s *mcp.Server) {
+	mcp.AddTool(s, &mcp.Tool{
+		Name:        "drr_list_watch_rules",
+		Title:       "List watch rules",
+		Description: "List the keyword watch rules (name, match specification, and the time each rule's lane starts), sorted by name. Reads the store only — no outbound requests, nothing is modified.",
+		Annotations: readOnlyTool(false),
+	}, mcpListWatchRules)
+
+	mcp.AddTool(s, &mcp.Tool{
+		Name:        "drr_set_watch_rule",
+		Title:       "Set a watch rule",
+		Description: "Add or replace a keyword watch rule. WRITES the store: a new or changed rule replaces the stored one and its lane starts now (nothing is backfilled); an identical rule is a no-op reported as changed=false. The match is validated like `drr watch set`. Briefly takes the store lock, so it can report that the store is busy mid-fetch-cycle; retry then.",
+		Annotations: &mcp.ToolAnnotations{
+			DestructiveHint: new(true), // overwrites a rule of the same name
+			IdempotentHint:  true,
+			OpenWorldHint:   new(false),
+		},
+	}, mcpSetWatchRule)
+
+	mcp.AddTool(s, &mcp.Tool{
+		Name:        "drr_remove_watch_rule",
+		Title:       "Remove a watch rule",
+		Description: "Remove a watch rule and its lane. WRITES the store; an unknown name is an error. Briefly takes the store lock, so it can report that the store is busy mid-fetch-cycle; retry then.",
+		Annotations: &mcp.ToolAnnotations{
+			DestructiveHint: new(true),
+			IdempotentHint:  false, // the second removal is an error
+			OpenWorldHint:   new(false),
+		},
+	}, mcpRemoveWatchRule)
+
+	mcp.AddTool(s, &mcp.Tool{
+		Name:        "drr_set_recipe",
+		Title:       "Set a recipe",
+		Description: "Add or fully replace a named processing recipe (ingest step, pipeline, secret scopes), validated like `drr recipe set`. WRITES the store. A step or ingest that does not start with # is a SHELL COMMAND that will run on every fetch of every feed using the recipe, and the recipe named `default` applies to every feed without a recipe of its own. Returns the recipe as stored. Briefly takes the store lock, so it can report that the store is busy mid-fetch-cycle; retry then.",
+		Annotations: &mcp.ToolAnnotations{
+			DestructiveHint: new(true), // overwrites a recipe of the same name
+			IdempotentHint:  true,
+			OpenWorldHint:   new(false),
+		},
+	}, mcpSetRecipe)
+
+	mcp.AddTool(s, &mcp.Tool{
+		Name:        "drr_remove_recipe",
+		Title:       "Remove a recipe",
+		Description: "Remove a named recipe. WRITES the store. Refuses the reserved `default` recipe and any recipe a feed still uses (re-point those feeds first); an unknown name is an error. Briefly takes the store lock, so it can report that the store is busy mid-fetch-cycle; retry then.",
+		Annotations: &mcp.ToolAnnotations{
+			DestructiveHint: new(true),
+			IdempotentHint:  false,
+			OpenWorldHint:   new(false),
+		},
+	}, mcpRemoveRecipe)
+}

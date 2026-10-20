@@ -47,15 +47,27 @@ same functions the CLI and the reader's management dialogs call, so the three su
 
 | Tool | What it does | Network | Store |
 |---|---|---|---|
+| `drr_list_articles` | Stored articles, newest first, with feed/tag, title-query, `since`/`until`, `unread_only` and `saved_only` filters and cursor pagination; each article carries its `read` and `saved` flags; content only with `include_content`. | no | read |
+| `drr_get_article` | One article by id, as plain text (default) or the stored HTML, cut at `max_chars`. Never marks it read. | no | read |
+| `drr_mark_read` | Mark 1 to 1000 articles read or unread, as the reader does; every reader sees it on its next poll. | no | write |
+| `drr_mark_lane_read` | Mark a lane read (`all`, `f:<id>`, `t:<tag>`, `w:<rule>`) up to an article id, as the reader's mark-all does. | no | write |
+| `drr_save` | Save or unsave an article, as the reader's save button does. | no | write |
 | `drr_overview` | Whole-store snapshot: every feed with its config and health, the tags, the recipes, the store counters. Start here. | no | read |
-| `drr_list_articles` | Stored articles, newest first, with feed/tag, title-query and `since`/`until` filters and cursor pagination; content only with `include_content`. | no | read |
+| `drr_feed_health` | The feeds that are failing or stale, graded like the reader's feed manager (`include_healthy` lists all), with counts per status. | no | read |
 | `drr_preview_feed` | Dry-run a URL through the ingest and processing pipeline; nothing is stored. | yes | read |
 | `drr_resolve_feed` | Probe a URL for its canonical feed URL, title and item count. | yes | none |
 | `drr_add_feed` | Subscribe to a new feed (a homepage folds to the feed it advertises). | yes | write |
 | `drr_update_feed` | Change a feed's settings. **Merge semantics**: only the fields you supply change. | on `url` change | write |
 | `drr_fetch` | Run one fetch cycle now, optionally for some feed ids. | yes | write |
+| `drr_list_watch_rules` | The keyword watch rules: name, match, and when each lane starts. | no | read |
+| `drr_set_watch_rule` | Add or replace a watch rule; a new rule's lane starts now, nothing is backfilled. | no | write |
+| `drr_remove_watch_rule` | Remove a watch rule and its lane. | no | write |
+| `drr_set_recipe` | Add or replace a processing recipe. A step or ingest not starting with `#` is a shell command that runs on every fetch of every feed using it. | no | write |
+| `drr_remove_recipe` | Remove a recipe; refuses `default` and one a feed still uses. | no | write |
 
-MCP is stdio only; the client spawns the process:
+MCP has two transports. **stdio:** the client spawns the process (`drr mcp`). **HTTPS:** `drr serve`
+answers the same tools at `/mcp` when started with `--mcp-token-file`, behind a bearer token drr
+checks itself ([`docs/SELF-HOSTING.md`](docs/SELF-HOSTING.md) §6).
 
 ```bash
 claude mcp add drr -- drr -o /srv/drr mcp

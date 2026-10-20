@@ -484,8 +484,11 @@ func TestMCPInMemorySession(t *testing.T) {
 	}
 	slices.Sort(names)
 	want := []string{
-		"drr_add_feed", "drr_fetch", "drr_list_articles", "drr_overview",
-		"drr_preview_feed", "drr_resolve_feed", "drr_update_feed",
+		"drr_add_feed", "drr_feed_health", "drr_fetch", "drr_get_article",
+		"drr_list_articles", "drr_list_watch_rules", "drr_mark_lane_read",
+		"drr_mark_read", "drr_overview", "drr_preview_feed",
+		"drr_remove_recipe", "drr_remove_watch_rule", "drr_resolve_feed",
+		"drr_save", "drr_set_recipe", "drr_set_watch_rule", "drr_update_feed",
 	}
 	if !slices.Equal(names, want) {
 		t.Errorf("tools = %v, want %v", names, want)
@@ -512,9 +515,24 @@ func TestMCPInMemorySession(t *testing.T) {
 // the server's Run ended cleanly.
 func mcpSession(t *testing.T) *mcp.ClientSession {
 	t.Helper()
+	return mcpSessionWith(t, addMCPTools)
+}
+
+// mcpSessionWith is mcpSession over a server named like newMCPServer's with
+// only the given tool groups registered, so a group is tested on its own.
+func mcpSessionWith(t *testing.T, add ...func(*mcp.Server)) *mcp.ClientSession {
+	t.Helper()
+	s := mcp.NewServer(&mcp.Implementation{
+		Name:    "drr",
+		Title:   "drr — RSS reader",
+		Version: version,
+	}, nil)
+	for _, f := range add {
+		f(s)
+	}
 	clientT, serverT := mcp.NewInMemoryTransports()
 	srvErr := make(chan error, 1)
-	go func() { srvErr <- newMCPServer().Run(ctx, serverT) }()
+	go func() { srvErr <- s.Run(ctx, serverT) }()
 	cs, err := mcp.NewClient(&mcp.Implementation{Name: "drr-test", Version: "0"}, nil).
 		Connect(ctx, clientT, nil)
 	if err != nil {
@@ -529,6 +547,25 @@ func mcpSession(t *testing.T) *mcp.ClientSession {
 		}
 	})
 	return cs
+}
+
+func TestMCPSessionWithRegistersOnlyTheGivenGroups(t *testing.T) {
+	type in struct{}
+	type out struct{}
+	group := func(s *mcp.Server) {
+		mcp.AddTool(s, &mcp.Tool{Name: "dummy_tool", Description: "a dummy"},
+			func(context.Context, *mcp.CallToolRequest, in) (*mcp.CallToolResult, out, error) {
+				return nil, out{}, nil
+			})
+	}
+	cs := mcpSessionWith(t, group)
+	res, err := cs.ListTools(ctx, nil)
+	if err != nil {
+		t.Fatalf("ListTools: %v", err)
+	}
+	if len(res.Tools) != 1 || res.Tools[0].Name != "dummy_tool" {
+		t.Fatalf("tools = %+v, want exactly dummy_tool", res.Tools)
+	}
 }
 
 // A failed feed session fails drr_fetch without hiding what committed (D75):
@@ -725,5 +762,111 @@ func TestPresentFetchErr(t *testing.T) {
 	}
 	if busy, rest = presentFetchErr(errors.New("plain")); busy || rest != "plain" {
 		t.Errorf("plain = %v, %q", busy, rest)
+	}
+}
+
+// Every registered tool states DestructiveHint and OpenWorldHint outright:
+// both are pointers that default to true when nil, so a forgotten one would
+// silently advertise a destructive, open-world tool (D93).
+func TestEveryMCPToolStatesItsHints(t *testing.T) {
+	setupTestDB(t)
+	cs := mcpSession(t)
+	tools, err := cs.ListTools(ctx, nil)
+	if err != nil {
+		t.Fatalf("ListTools: %v", err)
+	}
+	if len(tools.Tools) != 17 {
+		t.Errorf("registry holds %d tools, want 17", len(tools.Tools))
+	}
+	for _, tl := range tools.Tools {
+		a := tl.Annotations
+		if a == nil || a.DestructiveHint == nil || a.OpenWorldHint == nil {
+			t.Errorf("%s: DestructiveHint/OpenWorldHint not stated: %+v", tl.Name, a)
+		}
+	}
+}
+
+// unread_only and saved_only filter in the engine, combine with each other,
+// and every article carries read and saved; total counts the filtered window.
+func TestMCPListArticlesUnreadAndSaved(t *testing.T) {
+	mcpTestStore(t)
+	markRead(t, []int64{0, 1, 4}, true)
+	for _, id := range []int64{1, 2} {
+		if _, _, err := mcpSave(ctx, nil, saveIn{ID: id, Saved: true}); err != nil {
+			t.Fatalf("mcpSave: %v", err)
+		}
+	}
+	ids := func(out listArticlesOut) []int {
+		var r []int
+		for _, a := range out.Articles {
+			r = append(r, a.ChronIdx)
+		}
+		return r
+	}
+	list := func(in listArticlesIn) listArticlesOut {
+		t.Helper()
+		_, out, err := mcpListArticles(ctx, nil, in)
+		if err != nil {
+			t.Fatalf("mcpListArticles(%+v): %v", in, err)
+		}
+		return out
+	}
+
+	all := list(listArticlesIn{})
+	for _, a := range all.Articles {
+		wantRead := a.ChronIdx == 0 || a.ChronIdx == 1 || a.ChronIdx == 4
+		wantSaved := a.ChronIdx == 1 || a.ChronIdx == 2
+		if a.Read != wantRead || a.Saved != wantSaved {
+			t.Errorf("article %d: read=%v saved=%v, want %v %v", a.ChronIdx, a.Read, a.Saved, wantRead, wantSaved)
+		}
+	}
+
+	u := list(listArticlesIn{UnreadOnly: true})
+	if got := ids(u); !slices.Equal(got, []int{5, 3, 2}) || u.Total != 3 {
+		t.Errorf("unread_only = %v total %d, want [5 3 2] total 3", got, u.Total)
+	}
+	s := list(listArticlesIn{SavedOnly: true})
+	if got := ids(s); !slices.Equal(got, []int{2, 1}) || s.Total != 2 {
+		t.Errorf("saved_only = %v total %d, want [2 1] total 2", got, s.Total)
+	}
+	b := list(listArticlesIn{UnreadOnly: true, SavedOnly: true})
+	if got := ids(b); !slices.Equal(got, []int{2}) || b.Total != 1 || b.Articles[0].Read || !b.Articles[0].Saved {
+		t.Errorf("both = %v total %d, want [2] total 1", got, b.Total)
+	}
+	w := list(listArticlesIn{UnreadOnly: true, Since: artStamp(1), Limit: 1})
+	if got := ids(w); !slices.Equal(got, []int{5}) || w.Total != 3 || w.NextCursor == nil {
+		t.Errorf("unread in window = %v total %d, want [5] total 3 with a cursor", got, w.Total)
+	}
+}
+
+// A drr_mark_read through the registry drops the article from the next
+// unread_only listing: the tools share one store.
+func TestMCPMarkReadThenListUnreadRoundTrip(t *testing.T) {
+	mcpTestStore(t)
+	cs := mcpSession(t)
+	call := func(name string, args map[string]any) listArticlesOut {
+		t.Helper()
+		res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: name, Arguments: args})
+		if err != nil || res.IsError {
+			t.Fatalf("%s: %v %s", name, err, rawJSON(t, res.Content))
+		}
+		var out listArticlesOut
+		if err := json.Unmarshal([]byte(rawJSON(t, res.StructuredContent)), &out); err != nil {
+			t.Fatalf("decode: %v", err)
+		}
+		return out
+	}
+	if n := call("drr_list_articles", map[string]any{"unread_only": true}).Total; n != 6 {
+		t.Fatalf("unread before = %d, want 6", n)
+	}
+	call("drr_mark_read", map[string]any{"ids": []int{3}, "read": true})
+	after := call("drr_list_articles", map[string]any{"unread_only": true})
+	if after.Total != 5 {
+		t.Fatalf("unread after = %d, want 5", after.Total)
+	}
+	for _, a := range after.Articles {
+		if a.ChronIdx == 3 {
+			t.Errorf("article 3 still listed unread")
+		}
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"log/slog"
+	"math/rand/v2"
 	"slices"
 	"strconv"
 	"strings"
@@ -147,17 +148,177 @@ func TestListArticlesListsAnUnreadableMemberFromItsRow(t *testing.T) {
 	}
 }
 
+// markFlags marks the ids in read read and saves the ids in saved, in one
+// Write.
+func markFlags(t *testing.T, s *Store, read, saved []int64) {
+	t.Helper()
+	mustWrite(t, s, func(tx *Tx) error {
+		if _, err := tx.MarkRead(ctx, read, true); err != nil {
+			return err
+		}
+		for _, id := range saved {
+			found, _, err := tx.SetSaved(ctx, id, true)
+			if err != nil {
+				return err
+			}
+			if !found {
+				return fmt.Errorf("save %d: no such article", id)
+			}
+		}
+		return nil
+	})
+}
+
+// flagStore is two feeds' eight articles holding every combination of the
+// read and saved flags (D93):
+//
+//	id  feed  fetched_at  title   read  saved
+//	0   a     100         x a0          yes
+//	1   a     100         a1      yes
+//	2   b     100         b2      yes   yes
+//	3   b     100         b3 x
+//	4   a     200         a4
+//	5   a     200         x a5    yes   yes
+//	6   b     200         x b6    yes
+//	7   b     200         b7            yes
+func flagStore(t *testing.T) (s *Store, a, b int) {
+	t.Helper()
+	s = openT(t, Options{})
+	a = addFeed(t, s, "https://a.example/a")
+	b = addFeed(t, s, "https://a.example/b")
+	phase(t, s, 100, a, "x a0", "a1")
+	phase(t, s, 100, b, "b2", "b3 x")
+	phase(t, s, 200, a, "a4", "x a5")
+	phase(t, s, 200, b, "x b6", "b7")
+	markFlags(t, s, []int64{1, 2, 5, 6}, []int64{0, 2, 5, 7})
+	return s, a, b
+}
+
+// flagCase is one filtered listing and the page, Total and cursor it must
+// give.
+type flagCase struct {
+	name  string
+	q     ArticleQuery
+	ids   []int64
+	total int
+	next  int64
+}
+
+// checkFlagCases lists each case and compares it, and checks every listed
+// article with ok, which names a flag the filter promises.
+func checkFlagCases(t *testing.T, s *Store, cases []flagCase, ok func(ListedArticle) bool) {
+	t.Helper()
+	for _, c := range cases {
+		p := list(t, s, c.q)
+		if !slices.Equal(pageIDs(p), c.ids) || p.Total != c.total || cursor(p) != c.next {
+			t.Errorf("%s: ids %v total %d next %d; want %v, %d, %d", c.name, pageIDs(p), p.Total, cursor(p), c.ids, c.total, c.next)
+		}
+		for _, a := range p.Articles {
+			if !ok(a) {
+				t.Errorf("%s: article %d listed with read %v saved %v", c.name, a.ID, a.Read, a.Saved)
+			}
+		}
+	}
+}
+
+// Unread lists only the rows with read = 0, alone and with every other
+// filter; Total counts the unread matches and the cursor follows the
+// filtered page (D93).
+func TestListArticlesUnreadFilter(t *testing.T) {
+	s, a, b := flagStore(t) // unread: 0, 3, 4, 7
+	checkFlagCases(t, s, []flagCase{
+		{"alone", ArticleQuery{Unread: true, Limit: 10}, []int64{7, 4, 3, 0}, 4, -1},
+		{"feed a", ArticleQuery{Unread: true, FeedIDs: []int{a}, Limit: 10}, []int64{4, 0}, 2, -1},
+		{"feed b", ArticleQuery{Unread: true, FeedIDs: []int{b}, Limit: 10}, []int64{7, 3}, 2, -1},
+		{"an empty feed set", ArticleQuery{Unread: true, FeedIDs: []int{}, Limit: 10}, []int64{}, 0, -1},
+		{"since 200", ArticleQuery{Unread: true, Since: ptr(int64(200)), Limit: 10}, []int64{7, 4}, 2, -1},
+		{"feed b until 200", ArticleQuery{Unread: true, FeedIDs: []int{b}, Until: ptr(int64(200)), Limit: 10}, []int64{3}, 1, -1},
+		{"needle", ArticleQuery{Unread: true, Needle: Fold("x"), Limit: 10}, []int64{3, 0}, 2, -1},
+		{"needle, feed a, until 200", ArticleQuery{Unread: true, Needle: Fold("x"), FeedIDs: []int{a}, Until: ptr(int64(200)), Limit: 10}, []int64{0}, 1, -1},
+		{"needle below 7", ArticleQuery{Unread: true, Needle: Fold("x"), Before: ptr(int64(7)), Limit: 1}, []int64{3}, 2, 3},
+		{"limit 2", ArticleQuery{Unread: true, Limit: 2}, []int64{7, 4}, 4, 4},
+		{"below 4, limit 1", ArticleQuery{Unread: true, Before: ptr(int64(4)), Limit: 1}, []int64{3}, 4, 3},
+		{"below 3, limit 1: a full page ending at id 0", ArticleQuery{Unread: true, Before: ptr(int64(3)), Limit: 1}, []int64{0}, 4, -1},
+		{"feed a below 4", ArticleQuery{Unread: true, FeedIDs: []int{a}, Before: ptr(int64(4)), Limit: 10}, []int64{0}, 2, -1},
+		{"since 100 below 7", ArticleQuery{Unread: true, Since: ptr(int64(100)), Before: ptr(int64(7)), Limit: 10}, []int64{4, 3, 0}, 4, -1},
+	}, func(a ListedArticle) bool { return !a.Read })
+}
+
+// Saved lists only the rows with saved IS NOT NULL, alone, with every other
+// filter and with Unread; Total counts the saved matches and the cursor
+// follows the filtered page (D93).
+func TestListArticlesSavedFilter(t *testing.T) {
+	s, a, b := flagStore(t) // saved: 0, 2, 5, 7; saved and unread: 0, 7
+	checkFlagCases(t, s, []flagCase{
+		{"alone", ArticleQuery{Saved: true, Limit: 10}, []int64{7, 5, 2, 0}, 4, -1},
+		{"feed a", ArticleQuery{Saved: true, FeedIDs: []int{a}, Limit: 10}, []int64{5, 0}, 2, -1},
+		{"feed b", ArticleQuery{Saved: true, FeedIDs: []int{b}, Limit: 10}, []int64{7, 2}, 2, -1},
+		{"an empty feed set", ArticleQuery{Saved: true, FeedIDs: []int{}, Limit: 10}, []int64{}, 0, -1},
+		{"since 200", ArticleQuery{Saved: true, Since: ptr(int64(200)), Limit: 10}, []int64{7, 5}, 2, -1},
+		{"feed a until 200", ArticleQuery{Saved: true, FeedIDs: []int{a}, Until: ptr(int64(200)), Limit: 10}, []int64{0}, 1, -1},
+		{"needle", ArticleQuery{Saved: true, Needle: Fold("x"), Limit: 10}, []int64{5, 0}, 2, -1},
+		{"needle since 200", ArticleQuery{Saved: true, Needle: Fold("x"), Since: ptr(int64(200)), Limit: 10}, []int64{5}, 1, -1},
+		{"needle below 5", ArticleQuery{Saved: true, Needle: Fold("x"), Before: ptr(int64(5)), Limit: 10}, []int64{0}, 2, -1},
+		{"limit 2", ArticleQuery{Saved: true, Limit: 2}, []int64{7, 5}, 4, 5},
+		{"below 5, limit 1", ArticleQuery{Saved: true, Before: ptr(int64(5)), Limit: 1}, []int64{2}, 4, 2},
+		{"below 2, limit 1: a full page ending at id 0", ArticleQuery{Saved: true, Before: ptr(int64(2)), Limit: 1}, []int64{0}, 4, -1},
+		{"feed b below 7, window", ArticleQuery{Saved: true, FeedIDs: []int{b}, Since: ptr(int64(100)), Until: ptr(int64(300)), Before: ptr(int64(7)), Limit: 10}, []int64{2}, 2, -1},
+		{"unread", ArticleQuery{Saved: true, Unread: true, Limit: 10}, []int64{7, 0}, 2, -1},
+		{"unread, feed a", ArticleQuery{Saved: true, Unread: true, FeedIDs: []int{a}, Limit: 10}, []int64{0}, 1, -1},
+		{"unread since 200", ArticleQuery{Saved: true, Unread: true, Since: ptr(int64(200)), Limit: 10}, []int64{7}, 1, -1},
+		{"unread, needle", ArticleQuery{Saved: true, Unread: true, Needle: Fold("x"), Limit: 10}, []int64{0}, 1, -1},
+		{"unread below 7, limit 1", ArticleQuery{Saved: true, Unread: true, Before: ptr(int64(7)), Limit: 1}, []int64{0}, 2, -1},
+	}, func(a ListedArticle) bool { return a.Saved })
+}
+
+// Every listed article carries its row's read and saved flags, under every
+// filter, including a row listed from its row because its body will not
+// decode (D93).
+func TestListArticlesCarriesReadAndSaved(t *testing.T) {
+	s, a, _ := flagStore(t)
+	corruptBody(t, s, 5) // read and saved
+	captureSlog(t)
+	byID := map[int64]articleRow{}
+	for _, r := range articleRows(t, s) {
+		byID[r.ID] = r
+	}
+	var all []string
+	for _, art := range list(t, s, ArticleQuery{Limit: 10}).Articles {
+		all = append(all, fmt.Sprintf("%d read=%v saved=%v", art.ID, art.Read, art.Saved))
+	}
+	if want := []string{"7 read=false saved=true", "6 read=true saved=false", "5 read=true saved=true", "4 read=false saved=false",
+		"3 read=false saved=false", "2 read=true saved=true", "1 read=true saved=false", "0 read=false saved=true"}; !slices.Equal(all, want) {
+		t.Errorf("flags %q, want %q", all, want)
+	}
+	for _, q := range []ArticleQuery{
+		{Limit: 10}, {FeedIDs: []int{a}, Limit: 10}, {Since: ptr(int64(100)), Limit: 10}, {Needle: Fold("x"), Limit: 10},
+		{Unread: true, Limit: 10}, {Saved: true, Limit: 10}, {Unread: true, Saved: true, Limit: 10},
+	} {
+		p := list(t, s, q)
+		if len(p.Articles) == 0 {
+			t.Fatalf("%+v: an empty page proves nothing", q)
+		}
+		for _, art := range p.Articles {
+			if r := byID[art.ID]; art.Read != r.Read || art.Saved != r.Saved.Valid {
+				t.Errorf("%+v: article %d read %v saved %v; the row has read %v saved %v", q, art.ID, art.Read, art.Saved, r.Read, r.Saved.Valid)
+			}
+		}
+	}
+}
+
 // bruteList is ListArticles' contract evaluated over every row (articleRows):
 // the feed set and the [Since, Until) window on the row's fetched_at, the
-// folded-title needle, Total over the whole window, the page below Before
-// newest first up to Limit, and the NextCursor rule.
+// folded-title needle, the unread and saved flags, Total over the whole
+// window, the page below Before newest first up to Limit, and the NextCursor
+// rule.
 func bruteList(rows []articleRow, q ArticleQuery) (ids []int64, total int, next int64) {
 	ids, next = []int64{}, -1
 	for i := len(rows) - 1; i >= 0; i-- {
 		r := rows[i]
 		if q.FeedIDs != nil && !slices.Contains(q.FeedIDs, r.Feed) ||
 			q.Since != nil && r.FetchedAt < *q.Since || q.Until != nil && r.FetchedAt >= *q.Until ||
-			q.Needle != "" && !strings.Contains(Fold(r.Title.String), q.Needle) {
+			q.Needle != "" && !strings.Contains(Fold(r.Title.String), q.Needle) ||
+			q.Unread && r.Read || q.Saved && !r.Saved.Valid {
 			continue
 		}
 		total++
@@ -171,24 +332,45 @@ func bruteList(rows []articleRow, q ArticleQuery) (ids []int64, total int, next 
 	return ids, total, next
 }
 
-// checkAgainstBrute runs every combination of the given filters through
-// ListArticles and compares each page with bruteList over the same rows.
+// checkAgainstBrute runs every combination of the given filters, each with
+// every combination of the unread and saved flags, through ListArticles and
+// compares each page with bruteList over the same rows, and each listed
+// article's flags with its row's. Under -race the walk is shorter (D71):
+// each combination of filters draws one flag combination from a fixed seed
+// (a draw in turn would line up with the inner loops' periods).
 func checkAgainstBrute(t *testing.T, s *Store, feedSets [][]int, bounds, befores []*int64) {
 	t.Helper()
 	rows := articleRows(t, s)
+	byID := map[int64]articleRow{}
+	for _, r := range rows {
+		byID[r.ID] = r
+	}
+	draw := rand.New(rand.NewPCG(93, 0)) //nolint:gosec // G404: a fixed seed is the point — the walk must replay
 	for _, feeds := range feedSets {
 		for _, since := range bounds {
 			for _, until := range bounds {
 				for _, before := range befores {
 					for _, limit := range []int{0, 1, 3, 1000} {
 						for _, needle := range []string{"", Fold("x")} {
-							q := ArticleQuery{FeedIDs: feeds, Since: since, Until: until, Before: before, Limit: limit, Needle: needle}
-							wantIDs, wantTotal, wantNext := bruteList(rows, q)
-							p := list(t, s, q)
-							if !slices.Equal(pageIDs(p), wantIDs) || p.Total != wantTotal || cursor(p) != wantNext {
-								t.Errorf("feeds %v since %v until %v before %v limit %d needle %q: ids %v total %d next %d; want %v, %d, %d",
-									feeds, deref(since), deref(until), deref(before), limit, needle,
-									pageIDs(p), p.Total, cursor(p), wantIDs, wantTotal, wantNext)
+							drawn := draw.IntN(4)
+							for flags := range 4 {
+								if raceEnabled && flags != drawn {
+									continue
+								}
+								q := ArticleQuery{FeedIDs: feeds, Since: since, Until: until, Before: before, Limit: limit, Needle: needle,
+									Unread: flags&1 != 0, Saved: flags&2 != 0}
+								wantIDs, wantTotal, wantNext := bruteList(rows, q)
+								p := list(t, s, q)
+								if !slices.Equal(pageIDs(p), wantIDs) || p.Total != wantTotal || cursor(p) != wantNext {
+									t.Errorf("feeds %v since %v until %v before %v limit %d needle %q unread %v saved %v: ids %v total %d next %d; want %v, %d, %d",
+										feeds, deref(since), deref(until), deref(before), limit, needle, q.Unread, q.Saved,
+										pageIDs(p), p.Total, cursor(p), wantIDs, wantTotal, wantNext)
+								}
+								for _, a := range p.Articles {
+									if r := byID[a.ID]; a.Read != r.Read || a.Saved != r.Saved.Valid {
+										t.Errorf("article %d listed with read %v saved %v; its row has %v, %v", a.ID, a.Read, a.Saved, r.Read, r.Saved.Valid)
+									}
+								}
 							}
 						}
 					}
@@ -206,10 +388,10 @@ func deref(p *int64) string {
 	return strconv.FormatInt(*p, 10)
 }
 
-// The window, the feed set and the cursor together, every shape the
-// statements are built from: Total and the page equal a brute-force filter
-// over the rows (D76). A feed listed twice (-i 3 -g with 3's tag) counts its
-// articles once.
+// The window, the feed set, the cursor and the two flags together, every
+// shape the statements are built from: Total and the page equal a
+// brute-force filter over the rows (D76, D93). A feed listed twice (-i 3 -g
+// with 3's tag) counts its articles once.
 func TestListArticlesWindowWithCursorAndFeeds(t *testing.T) {
 	s := openT(t, Options{})
 	a := addFeed(t, s, "https://a.example/a")
@@ -219,6 +401,17 @@ func TestListArticlesWindowWithCursorAndFeeds(t *testing.T) {
 		phase(t, s, at, []int{a, b, c}[i%3], "x one", "two")
 		phase(t, s, at, []int{b, c, a}[i%3], "three x", "four", "X five")
 	}
+	// Every flag combination, id 0 read and saved.
+	var read, saved []int64
+	for id := range int64(25) {
+		if id%3 == 0 {
+			read = append(read, id)
+		}
+		if id%4 == 1 || id == 0 || id == 12 {
+			saved = append(saved, id)
+		}
+	}
+	markFlags(t, s, read, saved)
 	if p := list(t, s, ArticleQuery{FeedIDs: []int{a, c}, Since: ptr(int64(200)), Until: ptr(int64(500)), Before: ptr(int64(17)), Limit: 3}); !slices.Equal(pageIDs(p), []int64{16, 15, 14}) || p.Total != 10 || cursor(p) != 14 {
 		t.Errorf("feeds a, c over [200, 500) below 17: ids %v total %d next %d; want [16 15 14], 10, 14", pageIDs(p), p.Total, cursor(p))
 	}
@@ -243,6 +436,7 @@ func TestListArticlesExactUnderAFetchedAtDip(t *testing.T) {
 	exec(t, s, `UPDATE articles SET fetched_at = 50 WHERE id = 5`)
 	exec(t, s, `UPDATE articles SET fetched_at = 450 WHERE id = 1`)
 	exec(t, s, `UPDATE articles SET fetched_at = 150 WHERE id = 6`)
+	markFlags(t, s, []int64{1, 2, 5}, []int64{0, 5, 6})
 	for _, c := range []struct {
 		since, until int64
 		feeds        []int
@@ -265,18 +459,22 @@ func TestListArticlesExactUnderAFetchedAtDip(t *testing.T) {
 }
 
 // Every statement ListArticles can build names its access path and plans on
-// it (D76): the count and the page ids read an index alone; a window ranges
-// articles_feed_fetched, a feed set without a window articles_feed; only the
-// unfiltered page (bounded by its LIMIT) and the unfiltered needle scan (every
-// title must be read) walk the rowid tree. The page rows are one rowid read
-// each. The loops cover every input that shapes a statement's text — Since,
-// Until, FeedIDs nil or not, Before nil or not — so no statement goes
-// unplanned.
+// it (D76, D93): the count and the page ids read an index alone unless a flag
+// must be read from the row; a window ranges articles_feed_fetched, a feed
+// set without a window articles_feed, or articles_unread when only unread
+// rows are wanted, and the unread rows without either walk articles_unread_id;
+// the saved rows start from articles_saved whatever else is set. Only the
+// unfiltered page (bounded by its LIMIT) and the unfiltered needle scan
+// (every title must be read) walk the rowid tree. The page rows are one rowid
+// read each. The loops cover every input that shapes a statement's text —
+// Since, Until, FeedIDs nil or not, Before nil or not, Unread, Saved — so no
+// statement goes unplanned.
 func TestListArticlesPlans(t *testing.T) {
 	s := planStore(t)
 	const (
 		jsonFeeds = `LIST SUBQUERY \d+`
 		allFeeds  = `USING ROWID SEARCH ON TABLE feeds FOR IN-OPERATOR`
+		savedKey  = `articles_saved \(saved>\?\)`
 	)
 	windows := []struct {
 		name         string
@@ -289,43 +487,77 @@ func TestListArticlesPlans(t *testing.T) {
 		{"since and until", ptr(int64(1003)), ptr(int64(1007)), `\(feed_id=\? AND fetched_at>\? AND fetched_at<\?\)`},
 	}
 	var rows []planRow
-	for _, w := range windows {
-		for _, feeds := range [][]int{nil, {1, 2}} {
-			for _, before := range []*int64{nil, ptr(int64(150))} {
-				q := ArticleQuery{FeedIDs: feeds, Since: w.since, Until: w.until, Before: before, Limit: 7, Needle: "x"}
-				name := fmt.Sprintf("%s, feeds %v, before %s", w.name, feeds, deref(before))
-				feedLine := allFeeds
-				if feeds != nil {
-					feedLine = jsonFeeds
-				}
-				var count, ids, scan planWant
-				switch {
-				case w.key != "":
-					count = wantPlan(`SEARCH articles USING COVERING INDEX articles_feed_fetched `+w.key, feedLine)
-					ids = wantPlan(`SEARCH articles USING COVERING INDEX articles_feed_fetched `+w.key, feedLine).withTemp()
-					scan = wantPlan(`SEARCH articles USING INDEX articles_feed_fetched `+w.key, feedLine).withTemp()
-				case feeds != nil:
-					idsKey := `\(feed_id=\?\)`
-					if before != nil {
-						idsKey = `\(feed_id=\? AND id<\?\)`
+	for flags := range 4 {
+		unread, saved := flags&1 != 0, flags&2 != 0
+		for _, w := range windows {
+			for _, feeds := range [][]int{nil, {1, 2}} {
+				for _, before := range []*int64{nil, ptr(int64(150))} {
+					q := ArticleQuery{FeedIDs: feeds, Since: w.since, Until: w.until, Before: before, Limit: 7, Needle: "x",
+						Unread: unread, Saved: saved}
+					name := fmt.Sprintf("%s, feeds %v, before %s, unread %v, saved %v", w.name, feeds, deref(before), unread, saved)
+					feedLine := allFeeds
+					if feeds != nil {
+						feedLine = jsonFeeds
 					}
-					count = wantPlan(`SEARCH articles USING COVERING INDEX articles_feed \(feed_id=\?\)`, jsonFeeds)
-					ids = wantPlan(`SEARCH articles USING COVERING INDEX articles_feed `+idsKey, jsonFeeds).withTemp()
-					scan = wantPlan(`SEARCH articles USING INDEX articles_feed \(feed_id=\?\)`, jsonFeeds).withTemp()
-				default:
-					count = wantPlan(`SCAN articles USING COVERING INDEX articles_id_feed`)
-					ids = wantPlan(`SCAN articles USING COVERING INDEX articles_id_feed`)
-					if before != nil {
-						ids = wantPlan(`SEARCH articles USING COVERING INDEX articles_id_feed \(id<\?\)`)
+					var count, ids, scan planWant
+					switch {
+					case saved:
+						// The saved set first; the index covers only when no
+						// other filter reads the row (Before tests the rowid it
+						// carries).
+						var also []string
+						if feeds != nil {
+							also = append(also, jsonFeeds)
+						}
+						index := `INDEX`
+						if !unread && feeds == nil && w.key == "" {
+							index = `COVERING INDEX`
+						}
+						count = wantPlan(`SEARCH articles USING `+index+` `+savedKey, also...)
+						ids = wantPlan(`SEARCH articles USING `+index+` `+savedKey, also...).withTemp()
+						scan = wantPlan(`SEARCH articles USING INDEX `+savedKey, also...).withTemp()
+					case w.key != "":
+						index := `COVERING INDEX`
+						if unread {
+							index = `INDEX`
+						}
+						count = wantPlan(`SEARCH articles USING `+index+` articles_feed_fetched `+w.key, feedLine)
+						ids = wantPlan(`SEARCH articles USING `+index+` articles_feed_fetched `+w.key, feedLine).withTemp()
+						scan = wantPlan(`SEARCH articles USING INDEX articles_feed_fetched `+w.key, feedLine).withTemp()
+					case feeds != nil:
+						index := `articles_feed`
+						if unread {
+							index = `articles_unread`
+						}
+						idsKey := `\(feed_id=\?\)`
+						if before != nil {
+							idsKey = `\(feed_id=\? AND id<\?\)`
+						}
+						count = wantPlan(`SEARCH articles USING COVERING INDEX `+index+` \(feed_id=\?\)`, jsonFeeds)
+						ids = wantPlan(`SEARCH articles USING COVERING INDEX `+index+` `+idsKey, jsonFeeds).withTemp()
+						scan = wantPlan(`SEARCH articles USING INDEX `+index+` \(feed_id=\?\)`, jsonFeeds).withTemp()
+					case unread:
+						count = wantPlan(`SCAN articles USING COVERING INDEX articles_unread_id`)
+						ids = wantPlan(`SCAN articles USING COVERING INDEX articles_unread_id`)
+						if before != nil {
+							ids = wantPlan(`SEARCH articles USING COVERING INDEX articles_unread_id \(id<\?\)`)
+						}
+						scan = wantPlan(`SCAN articles USING INDEX articles_unread_id`)
+					default:
+						count = wantPlan(`SCAN articles USING COVERING INDEX articles_id_feed`)
+						ids = wantPlan(`SCAN articles USING COVERING INDEX articles_id_feed`)
+						if before != nil {
+							ids = wantPlan(`SEARCH articles USING COVERING INDEX articles_id_feed \(id<\?\)`)
+						}
+						scan = wantPlan(`SCAN articles`)
 					}
-					scan = wantPlan(`SCAN articles`)
-				}
-				for _, st := range []struct {
-					kind listKind
-					want planWant
-				}{{listCount, count}, {listIDs, ids}, {listScan, scan}} {
-					sql, args := listStatement(q, st.kind)
-					rows = append(rows, planRow{fmt.Sprintf("%s: %s", name, st.kind), sql, args, st.want})
+					for _, st := range []struct {
+						kind listKind
+						want planWant
+					}{{listCount, count}, {listIDs, ids}, {listScan, scan}} {
+						sql, args := listStatement(q, st.kind)
+						rows = append(rows, planRow{fmt.Sprintf("%s: %s", name, st.kind), sql, args, st.want})
+					}
 				}
 			}
 		}

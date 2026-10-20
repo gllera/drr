@@ -113,6 +113,9 @@ type artQuery struct {
 	since  *int64
 	until  *int64
 	query  string
+	// unread and saved keep only unread / saved rows (the MCP listing; `drr art`
+	// sets neither).
+	unread, saved bool
 }
 
 func (o *ArtCmd) Run() error {
@@ -141,6 +144,9 @@ func (o *ArtCmd) Run() error {
 type articleResult struct {
 	engine.ArticleData
 	Idx int `json:"x"`
+	// Read and Saved are the row's flags for the MCP listing; json:"-" keeps
+	// `drr art`'s output unchanged.
+	Read, Saved bool `json:"-"`
 }
 
 // listArticles is the whole `drr art` collection body, factored out so other

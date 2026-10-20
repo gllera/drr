@@ -224,7 +224,7 @@ Embedding (the Go module root is `backend/`, and `go:embed` cannot reach outside
   srr's relative `ab` charge (`priorAssetBytes`) is replaced by §3.4's `asset_refs.size` rule.
 - Recipes and scoped secrets (SEC5), the dedup seen pool (`dd`/`dt`, the `window` bit, flood cap, eviction),
   per-feed expiry, watch rules, OPML import/export and `feed apply`, the notify hook, the admin
-  console, the MCP tools (stdio, and `/mcp` in `serve`), `store export/import` (minus the syndication member).
+  console, the MCP tools (17, stdio and `/mcp` in `serve`, D93), `store export/import` (minus the syndication member).
 - **`drr art`** keeps srr's flags (`-i -g -l -b -q -s -u`) and JSON shape
   (`{articles:[{x,f,a,p,t,l,c,g}], total, next_cursor}`), reimplemented on SQLite; it and MCP
   `srr_list_articles` keep **substring** title matching via `foldSearchText` (the reader's search

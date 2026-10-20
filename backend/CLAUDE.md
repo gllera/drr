@@ -7,7 +7,7 @@ article's body a gzip member in its `bodies` row, plus the `assets/` tree), the 
 embedded reader, the CLI and the MCP tools. The Go module is `drr`, rooted at `backend/`. The
 contract is the published design, [`docs/DRR-DESIGN.md`](../docs/DRR-DESIGN.md): §2 (shape,
 SQLite and writer exclusion, the security baseline), §3 (storage engine), §4 (the API), §6
-(importer), §8 (tests and gates). Implementation decisions that refine it (D1–D92 and the
+(importer), §8 (tests and gates). Implementation decisions that refine it (D1–D93 and the
 per-step ratifications) are in the local, git-ignored decision log
 `docs/superpowers/plans/00-decisions.md`; where the two disagree, the decision log is the later
 word.
@@ -118,13 +118,24 @@ are in [`backend/docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md). Read the section 
   (D91). `serve_feeds.go`, `serve_recipes.go`,
   `serve_tools.go`, `serve_overview.go` and `serve_fetch.go` are the admin API. `api_dto.go` is
   the read API's wire contract, and `cmd_gents.go` emits it into `format.gen.ts`.
-- **MCP** — `mcp.go`, `mcp_tools.go`, `cmd_mcp.go`: seven tools (`drr_overview`,
-  `drr_list_articles`, `drr_preview_feed`, `drr_resolve_feed`, `drr_add_feed`, `drr_update_feed`,
-  `drr_fetch`) over stdio (`drr mcp`) and HTTP (`/mcp` in serve, D91), each wrapping the function the CLI and the reader's management
-  dialogs call.
-  `drr_update_feed` alone merges on absent fields. A `drr_fetch` cycle that fails after feeds
-  reported returns an error result that still carries the per-feed report (D75), as the fetch
-  stream the reader reads keeps its feed events before its in-band error.
+- **MCP** — `mcp.go`, `mcp_tools.go`, `mcp_marks.go`, `mcp_article.go` (with `htmltext.go`),
+  `mcp_health.go`, `mcp_config.go`, `cmd_mcp.go`: 17 tools over stdio (`drr mcp`) and HTTP (`/mcp` in
+  serve, D91), each wrapping the function the CLI and the reader's management dialogs call. Reading:
+  `drr_list_articles` (with `unread_only`/`saved_only`, and `read`/`saved` on each article),
+  `drr_get_article` (plain text by default, never marks read), `drr_mark_read`, `drr_mark_lane_read`
+  (the reader's lane tokens), `drr_save`. Feeds: `drr_overview`, `drr_feed_health` (the reader's
+  grading, D85), `drr_preview_feed`, `drr_resolve_feed`, `drr_add_feed`, `drr_update_feed`,
+  `drr_fetch` (`drr_update_feed` alone merges on absent fields; a `drr_fetch` cycle that fails after feeds reported returns an error result that still carries the per-feed report (D75), as the fetch stream the reader reads keeps its feed events before its in-band error). Rules and recipes: `drr_list_watch_rules`, `drr_set_watch_rule`,
+  `drr_remove_watch_rule`, `drr_set_recipe`, `drr_remove_recipe` (D93). Every tool states all its
+  annotations; the marks are `Tx.MarkRead`/`MarkLane`/`SetSaved` in one write session each, so `rgen`
+  moves. Pinned by `TestMCPMarkReadFlipsAndLeavesOthers`, `TestMCPMarkLaneRead`,
+  `TestMCPMarkLaneReadRefusesBadLanes`, `TestMCPSaveFlipsAndRefusesMissing`, `TestMCPGetArticle`,
+  `TestMCPGetArticleMissingAndExpired`, `TestHTMLText`, `TestFeedStatus`, `TestFeedHealthReport`,
+  `TestFeedHealthUnreadCount`, `TestMCPFeedHealth`, `TestMCPWatchRules`, `TestMCPRecipes` and
+  `TestMCPConfigToolAnnotations`; the registry and the listing by `TestEveryMCPToolStatesItsHints`,
+  `TestMCPListArticlesUnreadAndSaved` and `TestMCPMarkReadThenListUnreadRoundTrip`, and in the
+  engine `TestListArticlesUnreadFilter`, `TestListArticlesSavedFilter`,
+  `TestListArticlesCarriesReadAndSaved` and the plan shapes in `TestListArticlesPlans`.
 
 ## Invariants (preserve when editing)
 

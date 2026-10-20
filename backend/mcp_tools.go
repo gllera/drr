@@ -69,6 +69,8 @@ type listArticlesIn struct {
 	Before         *int     `json:"before,omitempty" jsonschema:"Pagination cursor: return only articles whose id is strictly below this one (exclusive). Pass back the next_cursor of the previous call; omit for the newest page. Articles are always returned newest-first."`
 	Since          string   `json:"since,omitempty" jsonschema:"Window start, INCLUSIVE. Forms: a duration before now (\"24h\", \"7d\", \"2w\", \"1d12h\"), a local date (\"2026-07-15\"), or an RFC3339 instant (\"2026-07-15T09:00:00Z\"). The clock is fetched_at (when drr ingested the article), not the publisher's date — a backfill of old posts rides its recent ingest time."`
 	Until          string   `json:"until,omitempty" jsonschema:"Window end, EXCLUSIVE — same forms as since. Consecutive windows compose without overlapping. The clock is fetched_at, not published."`
+	UnreadOnly     bool     `json:"unread_only,omitempty" jsonschema:"Only articles not yet marked read (the reader's unread state, shared by every device). Combined with every other filter; total then counts the unread articles inside the window. Default false."`
+	SavedOnly      bool     `json:"saved_only,omitempty" jsonschema:"Only articles in ★ Saved. Combined with every other filter, and with unread_only (saved AND unread); total then counts the saved articles inside the window. Default false."`
 	IncludeContent bool     `json:"include_content,omitempty" jsonschema:"Include each article's full HTML content. Off by default: content dominates the payload, so leave it off to browse or count and turn it on only when the text is actually going to be read."`
 }
 
@@ -81,12 +83,14 @@ type mcpArticle struct {
 	Published int64  `json:"published,omitempty" jsonschema:"Publisher's date, unix seconds. Absent when the source item carried no date."`
 	FetchedAt int64  `json:"fetched_at" jsonschema:"When drr ingested the article, unix seconds. This is the clock the since/until window filters on."`
 	Lang      string `json:"lang,omitempty" jsonschema:"ISO 639-1 language code detected at ingest. Absent means unknown — detection is fail-open and short texts are left unstamped."`
-	Content   string `json:"content,omitempty" jsonschema:"Article HTML, already sanitized and processed by the feed's pipeline. Present only when include_content was set."`
+	Read      bool   `json:"read" jsonschema:"Whether the article is marked read."`
+	Saved     bool   `json:"saved" jsonschema:"Whether the article is in ★ Saved."`
+	Content   string `json:"content,omitempty" jsonschema:"Article HTML as the feed's pipeline stored it (the default recipe sanitises it). Present only when include_content was set."`
 }
 
 type listArticlesOut struct {
 	Articles   []mcpArticle `json:"articles" jsonschema:"The matching articles, newest first."`
-	Total      int          `json:"total" jsonschema:"How many articles match the filters INSIDE the time window — not the store total, and not capped by limit."`
+	Total      int          `json:"total" jsonschema:"How many articles match the filters (unread_only and saved_only included) INSIDE the time window — not the store total, and not capped by limit."`
 	NextCursor *int         `json:"next_cursor,omitempty" jsonschema:"Pass as before on the next call to get the following page. Absent when this page is the last one."`
 }
 
@@ -116,6 +120,8 @@ func mcpListArticles(ctx context.Context, _ *mcp.CallToolRequest, in listArticle
 			since:  since,
 			until:  until,
 			query:  in.Query,
+			unread: in.UnreadOnly,
+			saved:  in.SavedOnly,
 		})
 		if e != nil {
 			return e
@@ -133,6 +139,8 @@ func mcpListArticles(ctx context.Context, _ *mcp.CallToolRequest, in listArticle
 				Published: a.Published,
 				FetchedAt: a.FetchedAt,
 				Lang:      a.Lang,
+				Read:      a.Read,
+				Saved:     a.Saved,
 			}
 			if ch := feeds[a.FeedID]; ch != nil {
 				m.FeedTitle = ch.Title
@@ -523,14 +531,17 @@ func readOnlyTool(openWorld bool) *mcp.ToolAnnotations {
 // preview` allows — may be arbitrary SHELL commands supplied in the tool's
 // `ingest`/`pipe` params (no #-builtin gate on this path). A client must not
 // treat them as side-effect-free and auto-approve them; ReadOnlyHint:true
-// (which readOnlyTool sets) is what invites that. DestructiveHint is left at the
-// SDK's pointer default (true) because a pipe step can have host side effects,
-// and OpenWorldHint is true (outbound).
+// (which readOnlyTool sets) is what invites that. DestructiveHint is stated
+// true (the protocol's default when nil) because a pipe step can have host side
+// effects, and OpenWorldHint is true (outbound).
 func previewTool() *mcp.ToolAnnotations {
 	return &mcp.ToolAnnotations{
 		ReadOnlyHint:   false,
 		IdempotentHint: false,
-		OpenWorldHint:  new(true),
+		// Stated outright (it is the protocol's default when nil): a pipe step
+		// may be any shell command, so a preview is not known to be harmless.
+		DestructiveHint: new(true),
+		OpenWorldHint:   new(true),
 	}
 }
 
@@ -540,7 +551,7 @@ func addMCPTools(s *mcp.Server) {
 	mcp.AddTool(s, &mcp.Tool{
 		Name:        "drr_list_articles",
 		Title:       "List stored articles",
-		Description: "List articles already stored in the drr feed store, newest first, with optional feed/tag, title-query and time-window filters and cursor pagination. Reads the store only — no outbound requests, nothing is fetched or modified. Content is omitted unless include_content is set. Note: an exact match count with `query` reads every article title in the window, so pair `query` with `since` on a large store.",
+		Description: "List articles already stored in the drr feed store, newest first, with optional feed/tag, title-query, unread/saved and time-window filters and cursor pagination; each article carries its read and saved flags. Reads the store only — no outbound requests, nothing is fetched or modified. Content is omitted unless include_content is set. Note: an exact match count with `query` reads every article title in the window, so pair `query` with `since` on a large store.",
 		Annotations: readOnlyTool(false),
 	}, mcpListArticles)
 
@@ -603,4 +614,9 @@ func addMCPTools(s *mcp.Server) {
 			OpenWorldHint:   new(true),
 		},
 	}, mcpFetch)
+
+	addMarkTools(s)
+	addArticleTools(s)
+	addHealthTools(s)
+	addConfigTools(s)
 }

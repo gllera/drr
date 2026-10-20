@@ -10,7 +10,8 @@ import (
 )
 
 // This file owns the MCP server registry; the tool handlers themselves live in
-// mcp_tools.go. MCP is served over stdio (`drr mcp`, cmd_mcp.go) and, when
+// mcp_tools.go, mcp_marks.go, mcp_article.go, mcp_health.go and mcp_config.go
+// (17 tools, D93). MCP is served over stdio (`drr mcp`, cmd_mcp.go) and, when
 // serve has a token file, over HTTP at /mcp (serve_mcp.go, D91).
 //
 // STDOUT DISCIPLINE: nothing under the MCP surface may write to os.Stdout.
