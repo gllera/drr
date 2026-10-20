@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -165,5 +166,85 @@ func TestFetchLoopShutdownGraceBoundsWedgedCycle(t *testing.T) {
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("fetchLoop did not honor shutdownGrace: still running 2s after shutdown")
+	}
+}
+
+// loopArrivalGap runs fetchLoop against a feed whose server sleeps for fetch
+// before answering, waits for two requests, cancels, requires a prompt return,
+// and reports the gap between the two arrivals — the cycle cadence, since the
+// per-feed backoff is off in tests and every cycle fetches the feed.
+func loopArrivalGap(t *testing.T, fetch, interval time.Duration) time.Duration {
+	t.Helper()
+	allowLoopback(t)
+	var (
+		mu       sync.Mutex
+		arrivals []time.Time
+	)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		mu.Lock()
+		arrivals = append(arrivals, time.Now())
+		mu.Unlock()
+		time.Sleep(fetch)
+		w.Header().Set("Content-Type", "application/rss+xml")
+		w.Write([]byte(sampleRSS))
+	}))
+	t.Cleanup(srv.Close)
+
+	db, _ := setupTestDB(t)
+	seedFeed(t, db, &Feed{Title: "Cadence", URL: srv.URL})
+
+	cctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- (&FetchCmd{Interval: interval}).fetchLoop(cctx, newFetchClient(1)) }()
+
+	count := func() int { mu.Lock(); defer mu.Unlock(); return len(arrivals) }
+	deadline := time.After(3 * time.Second)
+	for count() < 2 {
+		select {
+		case <-deadline:
+			t.Fatalf("feed fetched %d times in 3s, want >= 2", count())
+		case <-time.After(5 * time.Millisecond):
+		}
+	}
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("fetchLoop returned %v, want nil on cancel", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("fetchLoop did not return within 2s of cancel")
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	// A cancelled loop starts no further cycle (D89): after an overrun the wait
+	// timer is already expired, so only the ctx check keeps select from picking
+	// it at random.
+	if len(arrivals) != 2 {
+		t.Fatalf("server saw %d requests, want exactly 2 (a cycle started after cancel)", len(arrivals))
+	}
+	return arrivals[1].Sub(arrivals[0])
+}
+
+// The next cycle starts one interval after the previous one STARTED (D89):
+// a 200 ms fetch against a 300 ms interval puts the second request ~300 ms
+// after the first. The old loop slept the interval after each cycle and
+// needed ~500 ms. The lower bound catches a busy loop.
+func TestFetchLoopCadenceCountsFromCycleStart(t *testing.T) {
+	gap := loopArrivalGap(t, 200*time.Millisecond, 300*time.Millisecond)
+	if gap < 280*time.Millisecond || gap >= 450*time.Millisecond {
+		t.Fatalf("gap between cycle starts = %v, want [280ms, 450ms)", gap)
+	}
+}
+
+// A cycle longer than the interval runs the next cycle at once (D89): a
+// 300 ms fetch against a 250 ms interval puts the second request ~300-345 ms
+// after the first (the old loop: >= ~550 ms), and cancel during the
+// back-to-back run still returns the loop promptly.
+func TestFetchLoopCycleLongerThanIntervalRunsNextAtOnce(t *testing.T) {
+	gap := loopArrivalGap(t, 300*time.Millisecond, 250*time.Millisecond)
+	if gap >= 450*time.Millisecond {
+		t.Fatalf("gap between cycle starts = %v, want < 450ms", gap)
 	}
 }

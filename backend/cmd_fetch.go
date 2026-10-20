@@ -653,17 +653,25 @@ func (o *FetchCmd) Run() error {
 }
 
 // fetchLoop runs the all-feeds fetch cycle, honoring o.Interval. With a
-// positive interval it loops — one cycle, then sleep, repeat — until ctx is
-// cancelled, returning nil on clean shutdown and logging (not propagating) a
-// failed cycle so a transient error never tears the loop down. With a
-// non-positive interval it runs a single cycle and returns its result. Shared
-// by `drr fetch --interval` and `drr serve --interval`; the supplied client
-// is reused across every cycle so its idle-conn pool isn't orphaned per cycle.
+// positive interval it loops until ctx is cancelled, returning nil on clean
+// shutdown and logging (not propagating) a failed cycle so a transient error
+// never tears the loop down. The cadence is fixed (D89): the next cycle starts
+// one interval after the previous one STARTED, or at once when that cycle
+// outran the interval, so a cycle's own duration never stretches the period.
+// With a non-positive interval it runs a single cycle and returns its result.
+// Shared by `drr fetch --interval` and `drr serve --interval`; the supplied
+// client is reused across every cycle so its idle-conn pool isn't orphaned per
+// cycle.
 func (o *FetchCmd) fetchLoop(ctx context.Context, client *http.Client) error {
 	if o.Interval <= 0 {
 		return runCycleSafe("fetch cycle", func() error { return o.runFetch(ctx, client, nil) })
 	}
 	for {
+		// Taken before runFetch reads its own now (D89): the per-feed backoff's
+		// `now - LastOK >= base` test (filterDue) has only timer lateness as margin
+		// under the fixed cadence; reversed, a feed at the base interval would skip
+		// every other cycle.
+		next := time.Now().Add(o.Interval)
 		// The cycle runs under a DETACHED context: on SIGTERM the loop must stop
 		// starting new cycles immediately (the ctx.Done() check below) but must
 		// not cancel the cycle already in flight — that discards a batch already
@@ -689,10 +697,16 @@ func (o *FetchCmd) fetchLoop(ctx context.Context, client *http.Client) error {
 		if err != nil {
 			slog.Error("fetch iteration failed", "err", err)
 		}
+		// After an overrun the timer below is already expired, so with a cancelled
+		// ctx both cases are ready and select picks at random: without this check a
+		// SIGTERM during an overrunning cycle would start another one (D89).
+		if ctx.Err() != nil {
+			return nil
+		}
 		select {
 		case <-ctx.Done():
 			return nil
-		case <-time.After(o.Interval):
+		case <-time.After(time.Until(next)):
 		}
 	}
 }
