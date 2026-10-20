@@ -717,16 +717,105 @@ func (o *FetchCmd) fetchLoop(ctx context.Context, client *http.Client) error {
 	}
 }
 
+// sourceRegistry is the process's registry of consumed cache sources (D90).
+// The fetch cycles of one process overlap by design (the reader's fetch
+// button and drr_fetch beside the --interval loop, a retry beside the cycle
+// it retries) and share one cache dir, so a cycle's end cannot remove what
+// its committed records consumed: another cycle may still have a feed that
+// found the same file and has not uploaded it. Each cycle enters before its
+// fan-out and leaves exactly once, handing over its consumed and kept lists;
+// the leave that brings the active count to zero removes the window's
+// consumed sources minus the kept ones (a source any discarded or failed
+// record of the window kept stays for its retry, whoever else consumed it).
+// The removal runs under the lock enter takes, so a cycle starting meanwhile
+// finds the files already gone and its strategy downloads them again. A
+// `drr fetch`, or the stdio `drr mcp`'s drr_fetch, in another process sharing
+// the cache dir is not covered: its cycles count in its own registry, and the
+// age sweep is the backstop.
+type sourceRegistry struct {
+	mu       sync.Mutex
+	active   int
+	consumed map[string]struct{}
+	kept     map[string]struct{}
+}
+
+// cacheSources is the one registry every cycle of the process enters.
+var cacheSources sourceRegistry
+
+// enter counts one more active cycle.
+func (g *sourceRegistry) enter() {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.active++
+}
+
+// leave adds a cycle's consumed and kept sources to the window and counts the
+// cycle out. The last cycle of the window removes every consumed source no
+// record of the window kept, logs how many went, and starts a new window;
+// it returns that count (0 for any other leave).
+func (g *sourceRegistry) leave(consumed, kept []string) int {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.consumed == nil {
+		g.consumed, g.kept = map[string]struct{}{}, map[string]struct{}{}
+	}
+	for _, p := range consumed {
+		g.consumed[p] = struct{}{}
+	}
+	for _, p := range kept {
+		g.kept[p] = struct{}{}
+	}
+	g.active--
+	if g.active > 0 {
+		return 0
+	}
+	var drain []string
+	for p := range g.consumed {
+		if _, ok := g.kept[p]; !ok {
+			drain = append(drain, p)
+		}
+	}
+	g.consumed, g.kept = nil, nil
+	slices.Sort(drain)
+	n := removeConsumedSources(drain)
+	if n > 0 {
+		slog.Info("consumed cache sources removed", "removed", n)
+	}
+	return n
+}
+
+// removeConsumedSources unlinks the given consumed cache sources (D90),
+// returning how many it removed. Best-effort: a file already gone (the age
+// sweep, an operator) is silent, any other failure warns and the age sweep is
+// the backstop.
+func removeConsumedSources(paths []string) int {
+	removed := 0
+	for _, p := range paths {
+		err := os.Remove(p)
+		switch {
+		case err == nil:
+			removed++
+		case errors.Is(err, fs.ErrNotExist):
+		default:
+			slog.Warn("remove consumed cache source", "file", p, "err", err)
+		}
+	}
+	return removed
+}
+
 // sweepAssetCache deletes ingest-cache files unused for longer than maxAge,
 // returning how many were removed. A download is consumed — uploaded to the
 // store under its content-hash key — within the cycle that fetched it, and
-// both cache consumers (an external ingest's own reuse check, #selfhost's URL
-// cache) refresh a file's mtime when they reuse it, so anything older than the
-// window is garbage: a dropped item's media, debris from an interrupted run,
-// or a consumed download nothing re-references. A feed warming a big backlog
-// across failing cycles keeps its files fresh through those reuse touches.
-// maxAge <= 0 disables. Best-effort: unreadable entries and remove failures
-// are skipped (warn), a missing dir is a quiet no-op.
+// the registry removes what committed records consumed (D90), so the age
+// sweep is left with what no committed record consumed: a dropped item's
+// media, debris from an interrupted run, a declined corrupt asset, the files
+// a discarded or failed record kept. Both cache consumers (an external
+// ingest's own reuse check, #selfhost's URL cache) refresh a file's mtime
+// when they reuse it, so a feed retrying after a failed or discarded cycle
+// keeps its files for the window, and a feed warming a big backlog across
+// failing cycles keeps them fresh through those reuse touches. maxAge <= 0
+// disables. Best-effort: unreadable entries and remove failures are skipped
+// (warn), a missing dir is a quiet no-op.
 func sweepAssetCache(dir string, maxAge time.Duration) int {
 	if maxAge <= 0 {
 		return 0
@@ -807,6 +896,18 @@ type fetchResults struct {
 	// alerts tracks the committed sessions' alert deliveries, which run after
 	// their workers gave back their slots; runFetch waits for them last.
 	alerts sync.WaitGroup
+	// consumedSrc is the cache sources of the records the feed sessions
+	// committed and kept, keptSrc those of every other record (a guard
+	// discard, a failed session): the cycle hands both to the process's
+	// registry when it leaves it (D90), never at a feed's commit, since
+	// another feed, of this cycle or another, may still reference the file.
+	consumedMu  sync.Mutex
+	consumedSrc []string
+	keptSrc     []string
+	// registered is set once runFetch entered the registry (cacheSources);
+	// left makes the leave happen once, at closeCycle or on an early return.
+	registered bool
+	left       sync.Once
 
 	errMu    sync.Mutex
 	firstErr error
@@ -821,6 +922,52 @@ func (r *fetchResults) raiseFloor(stamp int64) {
 			return
 		}
 	}
+}
+
+// consume hands over the cache sources of a committed, kept record (D90).
+func (r *fetchResults) consume(paths []string) {
+	if len(paths) == 0 {
+		return
+	}
+	r.consumedMu.Lock()
+	defer r.consumedMu.Unlock()
+	r.consumedSrc = append(r.consumedSrc, paths...)
+}
+
+// keep hands over the cache sources of a record no session committed and
+// kept (D90): they stay for its retry, out of the window's removal.
+func (r *fetchResults) keep(paths []string) {
+	if len(paths) == 0 {
+		return
+	}
+	r.consumedMu.Lock()
+	defer r.consumedMu.Unlock()
+	r.keptSrc = append(r.keptSrc, paths...)
+}
+
+// enterCycle registers the cycle with the process's registry of consumed
+// cache sources (D90). runFetch calls it first, so before any ingest strategy
+// or pipe step of the cycle can find a file in the cache.
+func (r *fetchResults) enterCycle() {
+	cacheSources.enter()
+	r.registered = true
+}
+
+// leaveCycle hands the cycle's consumed and kept sources to the registry and
+// leaves it, once: from closeCycle, or from runFetch's defer when the cycle
+// ended early (an error before the fan-out, a panic). Only a registered cycle
+// leaves: closeCycle also runs over results runFetch never registered (the
+// tests that drive it directly).
+func (r *fetchResults) leaveCycle() {
+	if !r.registered {
+		return
+	}
+	r.left.Do(func() {
+		r.consumedMu.Lock()
+		consumed, kept := r.consumedSrc, r.keptSrc
+		r.consumedMu.Unlock()
+		cacheSources.leave(consumed, kept)
+	})
 }
 
 // handOff delivers d behind every earlier notify turn on a goroutine runFetch
@@ -902,14 +1049,27 @@ type fetchSnapshot struct {
 //     (notifyTurns);
 //  3. closeCycle — after the last commit, one write session stamps
 //     fetched_at, evicts the seen pool (its age pass once per UTC day, D77),
-//     expires and requests the sweep, then the FTS5 merge rounds (D78), the
-//     ingest-cache sweep, the asset-health summary and the summary line.
+//     expires and requests the asset sweep, which runs after its COMMIT;
+//     then the cycle leaves the registry of consumed cache sources, the last
+//     active cycle of the process removing the window's (D90); then the FTS5
+//     merge rounds (D78), the ingest-cache sweep, the store-wide leftover
+//     sweep (D78; both sweeps once per UTC day, D89), the asset-health
+//     summary and the summary line.
 //
-// runFetch returns once the cycle's alerts are out. A feed whose session
-// fails costs only that feed's cycle: the others commit, the cycle end runs,
-// and runFetch returns the first such error joined with the cycle end's own.
+// Before step 1 the cycle enters the process's registry of consumed cache
+// sources (D90), and it leaves it exactly once: in step 3, or on any earlier
+// return or panic. runFetch returns once the cycle's alerts are out. A feed
+// whose session fails costs only that feed's cycle: the others commit, the
+// cycle end runs, and runFetch returns the first such error joined with the
+// cycle end's own.
 func (o *FetchCmd) runFetch(ctx context.Context, client *http.Client, onFeed func(feedProgress)) error {
 	res := &fetchResults{}
+	// D90: registered before the snapshot, so before any feed of the cycle can
+	// find a file in the cache; the deferred leave covers an early return and
+	// a panic (runCycleSafe recovers it above this frame), and is a no-op
+	// after closeCycle's.
+	res.enterCycle()
+	defer res.leaveCycle()
 	// Deliveries never outlive the cycle, even one whose end panics: the wait
 	// below is the normal path, this one the panic's (a no-op after it).
 	defer res.alerts.Wait()

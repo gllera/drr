@@ -63,6 +63,18 @@ func (o *FetchCmd) commitFeed(ctx context.Context, res *fetchResults, pools *fet
 			res.handOff(ctx, &alertDelivery{turn: turn})
 		}
 	}()
+	// D90: the record's cache sources reach the cycle's results on every
+	// path: consumed when the session committed and kept the record (below),
+	// kept otherwise — a guard discard, a session that failed or panicked, a
+	// member that would not encode — so they stay for the retry, which
+	// re-collects the same items, and out of the removal even when another
+	// feed consumed the same file (kept wins).
+	consumed := false
+	defer func() {
+		if !consumed {
+			res.keep(rec.feed.ownSources)
+		}
+	}()
 
 	items := rec.feed.newItems
 	slices.SortStableFunc(items, func(a, b *Item) int { return cmp.Compare(a.Published, b.Published) })
@@ -159,6 +171,8 @@ func (o *FetchCmd) commitFeed(ctx context.Context, res *fetchResults, pools *fet
 	res.raiseFloor(effective)
 	if applied {
 		res.committed.Add(1)
+		res.consume(rec.feed.ownSources)
+		consumed = true
 		res.newArticles.Add(int64(out.appended))
 	} else {
 		res.discarded.Add(1)
@@ -204,18 +218,23 @@ func (o *FetchCmd) prepareFeed(items []*Item, stamp int64, pools *fetchPools) er
 // applies to no feed here, since this session stamps none), runs one budgeted
 // expiry pass and requests the one post-COMMIT asset sweep (D47): expiry is
 // what can zero a reference, and no feed of the cycle still has an upload in
-// flight. Then, outside the write scope and after a committed cycle end
-// only, the FTS5 merge rounds (mergeFTSRounds, D78: they merge the segments
-// the cycle's feed sessions flushed and the tombstones its expiry left, in
-// short write transactions of their own, so neither the feed sessions nor
-// this one pays FTS5's merging inside its COMMIT) and the ingest-cache sweep;
-// then the store-wide sweep of stale atomic-write leftovers in assets/ (D78),
-// the asset-health summary and the cycle's summary line, which is logged
-// whether or not the session committed; its error is returned after them.
+// flight. Then, outside the write scope and whatever the session's outcome,
+// the cycle leaves the process's registry of consumed cache sources (D90):
+// when it is the last active cycle, the cache sources the window's committed
+// records consumed are removed, minus those a discarded or failed record
+// kept. Then, after a committed cycle end only, the FTS5 merge rounds
+// (mergeFTSRounds, D78: they merge the segments the cycle's feed sessions
+// flushed and the tombstones its expiry left, in short write transactions of
+// their own, so neither the feed sessions nor this one pays FTS5's merging
+// inside its COMMIT) and the ingest-cache sweep; then the store-wide sweep of
+// stale atomic-write leftovers in assets/ (D78), the asset-health summary and
+// the cycle's summary line, which is logged whether or not the session
+// committed; its error is returned after them.
 // The two sweeps run at the first committed cycle end of each UTC day of the
 // stamp (D89), the leftover sweep also at a failed one, since their removal
 // ages are 72 h (the cache's default window) and 24 h: more often buys
-// nothing. The merge rounds, the summaries and the session are not gated.
+// nothing. The merge rounds, the summaries, the session and the registry
+// leave (D90) are not gated.
 func (o *FetchCmd) closeCycle(ctx context.Context, res *fetchResults) error {
 	stamp := max(time.Now().UTC().Unix(), res.stampFloor.Load())
 	day := stamp / 86400
@@ -240,6 +259,14 @@ func (o *FetchCmd) closeCycle(ctx context.Context, res *fetchResults) error {
 	if res.progress != nil {
 		res.progress.finish()
 	}
+	// D90: the cycle hands its consumed and kept sources to the process's
+	// registry and leaves it here, after the last worker and whatever the
+	// cycle-end session's outcome: the consumed ones belong to feed sessions
+	// that already committed. The last active cycle's leave removes them;
+	// while another cycle is active they wait for its end, since one of its
+	// feeds may have found the same file and not uploaded it yet. Every cycle
+	// end, never behind a once-per-day gate.
+	res.leaveCycle()
 	// The rounds take the cycle's own context, not a detached one: the
 	// --interval loop cancels a cycle only once shutdown's grace period has
 	// run out (fetchLoop), `drr fetch` at its signal, and an on-demand cycle
@@ -250,13 +277,13 @@ func (o *FetchCmd) closeCycle(ctx context.Context, res *fetchResults) error {
 		mergeFTSRounds(ctx, s)
 	}
 
-	// The ingest cache is self-maintaining: a download is consumed (uploaded
-	// to the store under its content-hash key) within the cycle that fetched
-	// it, so files unused past the age window are garbage — dropped items'
-	// media, interrupted-run debris, consumed downloads nothing re-references.
-	// Both cache consumers refresh a file's mtime on reuse, so a failed feed
-	// retrying next cycle never loses its cache. Outside the write scope: the
-	// walk lstat()s the whole cache and touches no store.
+	// The age sweep reclaims what no committed record consumed (the registry
+	// removes those, D90) once it is unused past the window: dropped items'
+	// media, interrupted-run debris, a declined corrupt asset, the files a
+	// discarded or failed record kept and no retry used again. Both cache
+	// consumers refresh a file's mtime on reuse, so a failed feed retrying
+	// next cycle never loses its cache. Outside the write scope: the walk
+	// lstat()s the whole cache and touches no store.
 	if err == nil && sweep {
 		if n := sweepAssetCache(globals.CacheDir, globals.CacheMaxAge); n > 0 {
 			slog.Info("asset cache swept", "removed", n)

@@ -271,6 +271,14 @@ func (a *assetFetcher) cacheRoot(dir string) (string, error) {
 	return root, nil
 }
 
+// cachePath is the cache file a "#"-marker names: localname joined under the
+// cache dir, before any symlink resolution (the containment check resolves
+// both sides; a removal targets this path, the entry itself). Shared with the
+// upload step, which records it per consumed marker (D90).
+func cachePath(cacheDir, localname string) string {
+	return filepath.Join(cacheDir, filepath.FromSlash(localname))
+}
+
 // UploadCacheRef resolves localname inside cacheDir and uploads the file to the
 // store under a key derived from the ORIGINAL file's content hash, returning
 // that key. It backs the end-of-pipeline upload step (inlined in feed.fetch):
@@ -301,7 +309,7 @@ func (a *assetFetcher) UploadCacheRef(ctx context.Context, cacheDir, localname s
 		return "", fmt.Errorf("empty asset reference: %w", errNotAsset)
 	}
 
-	full := filepath.Join(cacheDir, filepath.FromSlash(localname))
+	full := cachePath(cacheDir, localname)
 
 	// Reject symlinks and non-regular files outright (Lstat does not follow the
 	// final component).

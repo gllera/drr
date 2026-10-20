@@ -200,6 +200,13 @@ type Feed struct {
 	// file.
 	// Keys that only appear in feed-supplied content are counted, never gated.
 	ownKeys []string
+	// ownSources is the per-run scratch of the cache files this feed's own
+	// upload step consumed: cachePath of every marker rewritten to a key,
+	// sorted and unique, set only when every upload succeeded, like ownKeys. A
+	// kept, committed record hands them over as consumed, removed once the
+	// process's last active fetch cycle ends (D90); a discarded or failed
+	// record hands them over as kept, so they stay for its retry.
+	ownSources []string
 }
 
 // clone copies f with its writable slices (Pipe, Secrets) deep-copied and its
@@ -370,6 +377,7 @@ func (c *Feed) fetchURL(ctx context.Context, run *fetchRun, buf []byte, processo
 	c.seenWindow = nil
 	c.seenWindowSame = false
 	c.ownKeys = nil
+	c.ownSources = nil
 
 	// Every fetcher gets the run's shared cache dir as its working directory
 	// (Request.AssetDir, always non-empty here — created in FetchCmd.fetch) and
@@ -661,17 +669,21 @@ func (c *Feed) fetchURL(ctx context.Context, run *fetchRun, buf []byte, processo
 //
 // On success it records the feed's own keys (c.ownKeys, sorted and unique):
 // every key UploadCacheRef returned, whether this call uploaded it or found
-// it already stored. A failed batch records none — its feed carries no items
-// — and charges nobody: the feed's write session charges ab when it commits
-// the articles that reference a key (D3).
+// it already stored; and beside them the cache files those keys came from
+// (c.ownSources, sorted and unique), which the feed's session hands to the
+// cycle as consumed or kept (D90). A failed batch records neither — its feed
+// carries no items — and charges nobody: the feed's write session charges ab
+// when it commits the articles that reference a key (D3).
 func (run *fetchRun) uploadAssets(ctx context.Context, c *Feed, items []*Item) error {
 	var (
-		mu   sync.Mutex
-		keys []string
+		mu      sync.Mutex
+		keys    []string
+		sources []string
 	)
-	own := func(key string) {
+	own := func(key, src string) {
 		mu.Lock()
 		keys = append(keys, key)
+		sources = append(sources, src)
 		mu.Unlock()
 	}
 	g, gctx := errgroup.WithContext(ctx)
@@ -687,15 +699,18 @@ func (run *fetchRun) uploadAssets(ctx context.Context, c *Feed, items []*Item) e
 		return err
 	}
 	slices.Sort(keys)
+	slices.Sort(sources)
 	c.ownKeys = slices.Compact(keys)
+	c.ownSources = slices.Compact(sources)
 	return nil
 }
 
 // rewriteItemAssets rewrites one item's "#"-upload markers to assets/ keys via
-// UploadCacheRef, passing each key it rewrote to own. errNotAsset references
+// UploadCacheRef, passing each key it rewrote, with the cache file it came
+// from (D90), to own. errNotAsset references
 // (bare #fragments, paths escaping the cache dir) are declined and left
 // untouched; any other upload failure is returned (failing the feed).
-func (run *fetchRun) rewriteItemAssets(ctx context.Context, i *Item, own func(key string)) (err error) {
+func (run *fetchRun) rewriteItemAssets(ctx context.Context, i *Item, own func(key, src string)) (err error) {
 	// On a hard upload error RewriteAttrs's returned content is unused: the error
 	// fails the feed (uploadAssets → fetchURL returns no items), so the item — and
 	// this i.Content write — is discarded and never observed.
@@ -703,7 +718,7 @@ func (run *fetchRun) rewriteItemAssets(ctx context.Context, i *Item, own func(ke
 		key, err := run.assets.UploadCacheRef(ctx, run.cacheDir, local)
 		switch {
 		case err == nil:
-			own(key)
+			own(key, cachePath(run.cacheDir, local))
 			return key, true, nil
 		case errors.Is(err, errNotAsset):
 			return "", false, nil

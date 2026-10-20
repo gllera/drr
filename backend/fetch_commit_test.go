@@ -957,6 +957,10 @@ func TestFetchDiscardsARecordWhoseOwnAssetVanished(t *testing.T) {
 	if err != nil {
 		t.Fatalf("cycle 1: %v", err)
 	}
+	// D90: a discarded record keeps its cache sources for the retry below.
+	if _, err := os.Stat(filepath.Join(globals.CacheDir, "pic.jpg")); err != nil {
+		t.Fatalf("discarded record's source: %v, want kept", err)
+	}
 	// The report is the session's outcome: nothing stored, and why.
 	if p := reports.of(media.id); p.New != 0 || !strings.HasPrefix(p.Error, "discarded: ") {
 		t.Fatalf("media feed reported %+v; want new 0 and the discard as its error", p)
@@ -984,6 +988,257 @@ func TestFetchDiscardsARecordWhoseOwnAssetVanished(t *testing.T) {
 		t.Fatalf("media feed after the retry: total %d, ab %d; want 1 and %d", f.Total, f.AssetBytes, len(jpegBytes))
 	}
 	assertStoreClean(t)
+}
+
+// D90: a committed record's cache sources are removed at the cycle end; the
+// article keeps its key, which the store holds.
+func TestFetchRemovesConsumedSourcesAtCycleEnd(t *testing.T) {
+	media, _, key, dir := mediaFixture(t)
+	src := filepath.Join(globals.CacheDir, "pic.jpg")
+	if err := runOnDemandCycle(ctx, nil, nil); err != nil {
+		t.Fatalf("cycle: %v", err)
+	}
+	if _, err := os.Stat(src); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("consumed source after the cycle: %v, want removed", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, filepath.FromSlash(key))); err != nil {
+		t.Fatalf("asset %s in the store: %v, want present", key, err)
+	}
+	if f := reopenDB(t).Feeds()[media.id]; f.Total != 1 || f.AssetBytes != int64(len(jpegBytes)) {
+		t.Fatalf("media feed: total %d, ab %d; want 1 and %d", f.Total, f.AssetBytes, len(jpegBytes))
+	}
+	assertStoreClean(t)
+}
+
+// D90: a feed whose session fails keeps its sources: the next cycle re-collects
+// the same items and reuses the cache instead of downloading again.
+func TestFetchFailedCommitKeepsConsumedSources(t *testing.T) {
+	media, _, _, _ := mediaFixture(t)
+	src := filepath.Join(globals.CacheDir, "pic.jpg")
+	untrap := commitTrapWhen(t, fmt.Sprintf("NEW.id = %d", media.id))
+	if err := runOnDemandCycle(ctx, nil, nil); err == nil || !strings.Contains(err.Error(), "FOREIGN KEY constraint failed") {
+		t.Fatalf("cycle = %v, want the failed COMMIT", err)
+	}
+	if _, err := os.Stat(src); err != nil {
+		t.Fatalf("source after the failed session: %v, want kept", err)
+	}
+	untrap()
+	if err := runOnDemandCycle(ctx, nil, nil); err != nil {
+		t.Fatalf("retry cycle: %v", err)
+	}
+	if _, err := os.Stat(src); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("source after the retry's commit: %v, want removed", err)
+	}
+	if f := reopenDB(t).Feeds()[media.id]; f.Total != 1 {
+		t.Fatalf("media feed total = %d, want 1", f.Total)
+	}
+}
+
+// assertServedKey fails unless feed id stored exactly one article and that
+// article references key. An upload that found its source gone declines the
+// marker (it names no file), so the article would keep "#/pic.jpg" instead.
+func assertServedKey(t *testing.T, id int, key string) {
+	t.Helper()
+	var got []string
+	for _, a := range storedArticles(t) {
+		if a.FeedID == id {
+			got = append(got, a.Content)
+		}
+	}
+	if len(got) != 1 || !strings.Contains(got[0], key) {
+		t.Fatalf("feed %d's articles = %q, want one referencing %s: its cache source was gone before its upload", id, got, key)
+	}
+}
+
+// D90: the removal waits for the cycle end, not the feed's commit, so a second
+// feed of the same cycle referencing the same cache file still uploads (or
+// claims) it. Both feeds use the asset-stub strategy, which hands each caller
+// its own copy of the same item. One worker runs the two feeds one after the
+// other, so the second fetches only once the first has committed: a source
+// removed at the first commit would leave the second's marker naming no file.
+func TestFetchSharedSourceServesEveryFeedBeforeRemoval(t *testing.T) {
+	media, _, key, dir := mediaFixture(t)
+	globals.Workers = 1
+	second := &Feed{Title: "Media 2", URL: "stub://media2", Ingest: "#asset-stub"}
+	seedFeed(t, reopenDB(t), second)
+	src := filepath.Join(globals.CacheDir, "pic.jpg")
+	logs := captureLogs(t)
+	if err := runOnDemandCycle(ctx, []int{media.id, second.id}, nil); err != nil {
+		t.Fatalf("cycle: %v", err)
+	}
+	for _, id := range []int{media.id, second.id} {
+		assertServedKey(t, id, key)
+	}
+	got := reopenDB(t).Feeds()
+	// A key is charged to ONE owner (spec §3.4: the first feed to reference
+	// it), so the two feeds' asset bytes sum to the file's size.
+	if ab := got[media.id].AssetBytes + got[second.id].AssetBytes; ab != int64(len(jpegBytes)) {
+		t.Fatalf("asset bytes charged across both feeds = %d, want %d", ab, len(jpegBytes))
+	}
+	if _, err := os.Stat(src); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("shared source after the cycle: %v, want removed", err)
+	}
+	if strings.Contains(logs.String(), "remove consumed cache source") {
+		t.Fatalf("the shared source's second removal warned:\n%s", logs)
+	}
+	if _, err := os.Stat(filepath.Join(dir, filepath.FromSlash(key))); err != nil {
+		t.Fatalf("asset %s in the store: %v, want present", key, err)
+	}
+	assertStoreClean(t)
+}
+
+// D90: kept wins. Two feeds of one cycle share a cache file; one commits, the
+// other's record is not committed — its session fails (a real failed COMMIT
+// on its row) or a guard discards it (a peer advanced its fetch state before
+// its session). That record keeps the file for its retry, so the committed
+// one's consumption does not remove it; the retry commits the second feed
+// with the key, and the file goes at that cycle's end.
+func TestFetchSourceSharedWithAnUncommittedRecordIsKept(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		// arrange sets the second feed's record up to fail or be discarded
+		// in the first cycle, and returns what undoes it after that cycle.
+		arrange func(t *testing.T, second *Feed, dir, key string) (after func())
+		wantErr bool
+	}{
+		{"a failed session", func(t *testing.T, second *Feed, _, _ string) func() {
+			return commitTrapWhen(t, fmt.Sprintf("NEW.id = %d", second.id))
+		}, true},
+		{"a guard discard", func(t *testing.T, second *Feed, dir, key string) func() {
+			// Every session waits for the held write connection, so the
+			// edit lands before the second feed's session, whichever feed
+			// uploaded first.
+			return holdWriterUntil(t, uploaded(dir, key), func(ctx context.Context, db *DB) error {
+				return editIn(ctx, db, second.id, func(f *Feed) { f.ETag = `"peer"` })
+			})
+		}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			media, _, key, dir := mediaFixture(t)
+			second := &Feed{Title: "Media 2", URL: "stub://media2", Ingest: "#asset-stub"}
+			seedFeed(t, reopenDB(t), second)
+			src := filepath.Join(globals.CacheDir, "pic.jpg")
+			only := []int{media.id, second.id}
+			after := tc.arrange(t, second, dir, key)
+			err := runOnDemandCycle(ctx, only, nil)
+			after()
+			if tc.wantErr != (err != nil) || err != nil && !strings.Contains(err.Error(), fmt.Sprintf("commit feed %d: ", second.id)) {
+				t.Fatalf("cycle = %v, want an error %v, from feed %d's session", err, tc.wantErr, second.id)
+			}
+			assertServedKey(t, media.id, key)
+			if n := feedTotal(t, second.id); n != 0 {
+				t.Fatalf("second feed total = %d, want its record not committed", n)
+			}
+			if _, err := os.Stat(src); err != nil {
+				t.Fatalf("shared source after the cycle: %v, want kept for the uncommitted record's retry", err)
+			}
+			if err := runOnDemandCycle(ctx, only, nil); err != nil {
+				t.Fatalf("retry cycle: %v", err)
+			}
+			assertServedKey(t, second.id, key)
+			if _, err := os.Stat(src); !errors.Is(err, fs.ErrNotExist) {
+				t.Fatalf("shared source after the retry committed: %v, want removed", err)
+			}
+			assertStoreClean(t)
+		})
+	}
+}
+
+// D90: the fetch cycles of one process overlap (the reader's fetch button and
+// drr_fetch beside the --interval loop) and share the cache dir, so a cycle's
+// end leaves what its records consumed to the end of the last cycle active.
+// Cycle Y's feed has the shared file's marker and is held in an external pipe
+// step, before its upload; cycle X, over a feed sharing the file, runs to its
+// end meanwhile. The file survives X's end, Y's article stores the key (a
+// source removed under it would leave the "#/pic.jpg" marker), and the file
+// goes once Y, the last cycle, ends: one removal, logged once.
+func TestFetchOverlappingCyclesRemoveASharedSourceAtTheLastEnd(t *testing.T) {
+	media, _, key, _ := mediaFixture(t)
+	gates := t.TempDir()
+	inPipe, gate := filepath.Join(gates, "in-pipe"), filepath.Join(gates, "gate")
+	held := &Feed{Title: "Held", URL: "stub://held", Ingest: "#asset-stub",
+		Pipe: []string{fmt.Sprintf(`touch '%s'; while [ ! -e '%s' ]; do sleep 0.01; done; cat`, inPipe, gate)}}
+	seedFeed(t, reopenDB(t), held)
+	src := filepath.Join(globals.CacheDir, "pic.jpg")
+	openGate := sync.OnceFunc(func() {
+		if err := os.WriteFile(gate, nil, 0o600); err != nil {
+			t.Errorf("open the gate: %v", err)
+		}
+	})
+	logs := captureLogs(t)
+
+	wait := startCycle(t, []int{held.id}, nil, openGate)
+	eventually(t, "the held feed in its pipe step", func() bool {
+		_, err := os.Stat(inPipe)
+		return err == nil
+	})
+	if err := runOnDemandCycle(ctx, []int{media.id}, nil); err != nil {
+		t.Fatalf("cycle X: %v", err)
+	}
+	assertServedKey(t, media.id, key)
+	if _, err := os.Stat(src); err != nil {
+		t.Fatalf("shared source after cycle X ended beside the held cycle: %v, want kept for the held feed", err)
+	}
+	openGate()
+	if err := wait(); err != nil {
+		t.Fatalf("cycle Y: %v", err)
+	}
+	assertServedKey(t, held.id, key)
+	if _, err := os.Stat(src); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("shared source after the last cycle ended: %v, want removed", err)
+	}
+	if n := strings.Count(logs.String(), `msg="consumed cache sources removed" removed=1`); n != 1 {
+		t.Errorf("removal lines = %d, want one, from the last cycle's end:\n%s", n, logs)
+	}
+	assertStoreClean(t)
+}
+
+// D90: a cycle that fails before its fan-out still leaves the process's
+// registry of consumed sources (the deferred leave a panic takes too), or no
+// later cycle would ever be the last one and nothing would be removed again.
+func TestFetchCycleFailedBeforeItsFanOutLeavesTheRegistry(t *testing.T) {
+	mediaFixture(t)
+	cacheDir := globals.CacheDir
+	blocker := filepath.Join(t.TempDir(), "blocker")
+	if err := os.WriteFile(blocker, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	globals.CacheDir = filepath.Join(blocker, "cache") // a file stands where its parent should be
+	if err := runOnDemandCycle(ctx, nil, nil); err == nil || !strings.Contains(err.Error(), "create asset cache dir") {
+		t.Fatalf("cycle = %v, want the cache dir's creation to fail", err)
+	}
+	globals.CacheDir = cacheDir
+	if err := runOnDemandCycle(ctx, nil, nil); err != nil {
+		t.Fatalf("cycle: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(cacheDir, "pic.jpg")); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("consumed source after the next cycle: %v, want removed: the failed cycle never left", err)
+	}
+}
+
+// D90: the sources a cycle's feed sessions committed are removed whatever its
+// cycle-end session does: their articles are durable already. The trap is a
+// real condition only the cycle end meets: it alone deletes articles (its
+// expiry pass), and a trigger on that delete fails its COMMIT.
+func TestFetchFailedCycleEndStillRemovesConsumedSources(t *testing.T) {
+	media, _, key, _ := mediaFixture(t)
+	old := &Feed{Title: "Old", URL: "http://x/old", ExpireDays: 1}
+	seedFeed(t, reopenDB(t), old)
+	putArticlesAt(t, time.Now().UTC().Unix()-3*86400, &Item{Feed: old, Title: "stale", Content: "c"})
+	storeSQL(t, `CREATE TABLE commit_trap(feed INTEGER REFERENCES feeds(id) DEFERRABLE INITIALLY DEFERRED)`)
+	storeSQL(t, `CREATE TRIGGER commit_trap AFTER DELETE ON articles BEGIN INSERT INTO commit_trap VALUES (-1); END`)
+	closeStore() // the next open prepares its statements over the new schema
+	err := runOnDemandCycle(ctx, []int{media.id}, nil)
+	if err == nil || !strings.Contains(err.Error(), "FOREIGN KEY constraint failed") || strings.Contains(err.Error(), "commit feed") {
+		t.Fatalf("cycle = %v, want the cycle end's failed COMMIT alone", err)
+	}
+	assertServedKey(t, media.id, key)
+	if n := feedTotal(t, old.id); n != 1 {
+		t.Fatalf("old feed total = %d, want its stale article kept: the cycle end rolled back", n)
+	}
+	if _, err := os.Stat(filepath.Join(globals.CacheDir, "pic.jpg")); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("consumed source after a failed cycle end: %v, want removed: the session that consumed it committed", err)
+	}
 }
 
 // D3: keys that only appear in feed-supplied content never gate. A feed whose

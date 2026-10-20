@@ -39,7 +39,10 @@ type Request struct {
 	// re-checks size. Zero means unset (no asset cap).
 	MaxAssetSize int `json:"max_asset_size,omitempty"`
 	// AssetDir is the fetcher's persistent download cache, one directory shared by
-	// every feed this run: the caller creates it (and never deletes it) and, for
+	// every feed this run: the caller creates it (and never deletes the directory;
+	// a file an article's marker consumed is removed once the cycle that
+	// committed the article, and every cycle of the process running beside it,
+	// has ended, so a file referenced in a previous run may be gone, D90) and, for
 	// an external strategy, the command runs in it (its working directory, set as
 	// cmd.Dir below) — a built-in fetcher may read this path and download into it
 	// just the same. The fetcher stashes files under a layout it chooses

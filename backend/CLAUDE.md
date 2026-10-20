@@ -103,9 +103,18 @@ are in [`backend/docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md). Read the section 
   (`fetchResults.handOff`); `runCycleSafe` recovers a panic in the cycle, in a feed's session and
   in an alert's delivery, naming which. After the last worker, `closeCycle` runs the cycle-end
   session (an empty `Append` that stamps `fetched_at`, `EvictSeen` — age, dead and disabled feeds; the age and disabled-feed passes leave
-  `window = 1` rows alone, only a dead feed loses every row (D92) — once per UTC day, the cap every session, D77 — and one budgeted `Expire`), then the one asset
-  sweep, the FTS5 merge rounds (after a committed session only, D78), the ingest-cache sweep and the
-  store-wide leftover sweep (both once per UTC day in the `--interval` loop, every run otherwise, D89; D78) and the "fetch complete" line.
+  `window = 1` rows alone, only a dead feed loses every row (D92) — once per UTC day, the cap every session, D77 — and one budgeted `Expire`) and the one asset
+  sweep after its COMMIT; then, whatever that session's outcome and at every cycle end (never
+  behind D89's daily gate), the cycle leaves the process's registry of consumed cache sources
+  (`cacheSources`, D90), which `runFetch` entered before the snapshot and also leaves on an early
+  return or a panic: `commitFeed` handed each record's `Feed.ownSources` to the cycle as consumed
+  (committed and kept) or kept (discarded, failed), and the leave that ends the process's last
+  active cycle removes the consumed ones no record kept (`removeConsumedSources`) — never at a
+  feed's commit, nor while another cycle of the process may have a feed that found the file and
+  has not uploaded it. Then the FTS5 merge rounds (after a committed session only, D78), the
+  ingest-cache age sweep (what no committed record consumed) and the store-wide leftover sweep
+  (both once per UTC day in the `--interval` loop, every run otherwise, D89; D78), then the "fetch
+  complete" line.
   `runFetch` returns once the alerts are out, with the first feed error joined with the cycle
   end's. `--interval` loops it with per-feed backoff. `notify.go` is the failure hook;
   `progress.go` the status line.
@@ -188,6 +197,10 @@ Spec §2.3, §3.3–§3.5 and §2.6 have the reasons; these are the rules an ord
   §3.3, D75). A `<key>.tmp.<pid>.<n>` leftover is removed only once older than 24 h: a young one
   may be another process's write in flight (D78). `/assets/` serves the type its key's extension
   names and nothing else (spec §3.6).
+- **A consumed ingest-cache file goes only at the registry's last leave** (D90): never at a feed's
+  commit, never while another fetch cycle of the process is active, and never one a discarded or
+  failed record of the window kept; every other cache file is the age sweep's. A cycle enters the
+  registry before its snapshot and leaves it exactly once, on every path.
 - **The fetch pipeline's guards stay exact** (spec §2.4): a record is discarded, never partially
   applied. A feed's failed session writes nothing of that feed and costs no other (D11, D75).
 - **Alerts go out in commit order** (D12): a feed session owing an alert takes its notify turn
@@ -273,7 +286,9 @@ masked.
   one feed's row; `cycleEndCommitTrap` for a deferred key on the `settings` update that fails the cycle end's COMMIT, D89); a planted `n = 0` row witnesses that a write sweeps only after it zeroed a
   reference (D47, `TestSweepsOnceAfterAWriteThatZeroedARef`); a commit hook, a read-only shard and
   a closed read pool keep repair's sweep, re-check and list honest (D50,
-  `TestRepairFinishesAfterTheCallerGoesAway` and its two siblings in `check_test.go`). The hard
+  `TestRepairFinishesAfterTheCallerGoesAway` and its two siblings in `check_test.go`); a trigger on
+  an article delete fails only the cycle end's COMMIT, its expiry being the one write that deletes
+  articles (D90, `TestFetchFailedCycleEndStillRemovesConsumedSources`). The hard
   link is the exception: no portable real condition refuses one, so `hardLink` (main) and
   `linkFile` (engine) are vars a test swaps (`TestLinkOrCopyFallsBack`,
   `TestBackupToRenamesWhereHardLinksFail`).
@@ -288,7 +303,22 @@ masked.
   `TestFetchAlertHandOffRecoversAPanic`. They synchronise on channels, gate files, the server's
   request order and polls of the store, never on a fixed sleep; `fetch_commit_test.go` drives
   `commitFeed` and `closeCycle` directly (`commitIn`), and
-  `TestFetchMarkDuringTheFanOutKeepsCountersExact` is the counter oracle across a cycle.
+  `TestFetchMarkDuringTheFanOutKeepsCountersExact` is the counter oracle across a cycle. D90's
+  pins: `TestUploadAssetsRecordsOwnSourcesOnce` and
+  `TestUploadAssetsDeclinedMarkersAreNotOwnSources` (what the upload step records),
+  `TestSourceRegistryDrainsAtTheLastLeaveAndKeptWins` and
+  `TestRemoveConsumedSourcesToleratesMissing` (the registry), and through whole cycles
+  `TestFetchRemovesConsumedSourcesAtCycleEnd`,
+  `TestFetchFailedCommitKeepsConsumedSources`, `TestFetchSharedSourceServesEveryFeedBeforeRemoval`
+  (one worker: the second feed fetches after the first commits),
+  `TestFetchSourceSharedWithAnUncommittedRecordIsKept` (kept wins),
+  `TestFetchOverlappingCyclesRemoveASharedSourceAtTheLastEnd` (a feed held in an external pipe
+  step on a gate file while another cycle ends),
+  `TestFetchCycleFailedBeforeItsFanOutLeavesTheRegistry`,
+  `TestFetchFailedCycleEndStillRemovesConsumedSources`, and, driving `closeCycle` directly (a
+  whole cycle's deferred leave would mask it),
+  `TestCloseCycleRemovesConsumedSourcesAtEveryCycleEnd` (a second cycle end of the same UTC day,
+  past D89's spent sweep day, still removes its consumed sources).
 - **Store operations (D78)** — the merge rounds' placement: `db_test.go`
   (`TestMergeRoundsConvergeWithinTheCap`, `TestMergeRoundsStopBetweenRoundsWhenCancelled`,
   `TestRemoveFeedMergesAfterDone`, `TestReadOnlyCommandsNeverWriteFTSConfig`),
@@ -297,9 +327,10 @@ masked.
   drive the two commands (`TestStoreCommandsRefuseAMissingStore`: neither creates a store);
   `leftover_sweep_test.go` (`TestCloseCycleSweepsStrandedLeftovers`) and
   `leftover_sweep_linux_test.go` (`TestServeStartupSweepsStrandedLeftovers`) the leftover sweep.
-- **Helpers** — `testhelpers_test.go` (`testGlobals`, `setupTestDB`, `captureCmdStdout`,
-  `getOptional`), `seam_test.go` (the store-touching helpers: `openDB`/`reopenDB`'s snapshot,
-  `editFeed`/`editIn`, `putArticles`, `holdStoreLock`); `session_test.go` holds the session-level
+- **Helpers** — `testhelpers_test.go` (`testGlobals`, which also fails a test that leaves a fetch
+  cycle in the cache-source registry, D90; `setupTestDB`, `captureCmdStdout`, `getOptional`),
+  `seam_test.go` (the store-touching helpers: `openDB`/`reopenDB`'s snapshot, `editFeed`/`editIn`,
+  `putArticles`, `holdStoreLock`); `session_test.go` holds the session-level
   store tests. The fetch cycle's: `holdWriterUntil` (takes the write connection so an action lands
   between a feed's fetch and its session), `commitTrap`/`commitTrapWhen`/`cycleEndCommitTrap`, `startCycle` (a cycle on
   a goroutine that never outlives the test), `feedGates`, `requestOrder` and `tapNotify`. No

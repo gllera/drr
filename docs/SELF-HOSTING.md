@@ -212,6 +212,12 @@ service:
 sudo -u drr env DRR_CONFIG=/etc/drr/drr.yaml /opt/drr/bin/drr -o /srv/drr feed ls
 ```
 
+A `drr fetch` run this way, or a `drr_fetch` through the stdio `drr mcp` registered below, keeps
+its own ingest cache unless it is given the service's (the unit sets `DRR_CACHE_DIR`). Keep it that
+way: two processes sharing a cache dir do not see each other's fetch cycles, so one may remove a
+downloaded file the other's feed has not stored yet, and that article keeps its `#` marker instead
+of the file (D90).
+
 Register the MCP tools over SSH. A non-interactive `ssh` command has no login PATH, so spell the
 binary's full path and the data dir:
 

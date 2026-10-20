@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -1428,7 +1429,15 @@ var assetStubItems []*mod.RawItem
 
 func init() {
 	ingest.Register("asset-stub", func(_ context.Context, _ *http.Client, _ []byte, _ ingest.Request) (ingest.Result, error) {
-		return ingest.Result{Items: assetStubItems}, nil
+		// A real ingest strategy hands each fetch its own items, and the pipeline
+		// rewrites an item's content in place: a shared pointer let one feed's
+		// upload step strip another feed's markers (and raced under -race).
+		items := make([]*mod.RawItem, len(assetStubItems))
+		for i, it := range assetStubItems {
+			c := *it
+			items[i] = &c
+		}
+		return ingest.Result{Items: items}, nil
 	})
 }
 
@@ -1547,7 +1556,7 @@ func TestRewriteItemAssetsDeclinesCorrupt(t *testing.T) {
 
 	item := &Item{Content: `<p><video src="#/clip.mp4"></video></p>`}
 	var owned []string
-	if err := run.rewriteItemAssets(context.Background(), item, func(k string) { owned = append(owned, k) }); err != nil {
+	if err := run.rewriteItemAssets(context.Background(), item, func(k, _ string) { owned = append(owned, k) }); err != nil {
 		t.Fatalf("rewriteItemAssets: %v (corrupt must decline, not fail the feed)", err)
 	}
 	if !strings.Contains(item.Content, `src="#/clip.mp4"`) {
@@ -1654,6 +1663,52 @@ func (f *failAfterNPutsBackend) put(ctx context.Context, key string, r io.Reader
 	return f.AssetPut(ctx, key, r)
 }
 
+// D90: the upload step records the cache files its keys came from, under the
+// same rule as ownKeys (every upload succeeded), so the cycle end can remove
+// them once the record is committed.
+func TestUploadAssetsRecordsOwnSourcesOnce(t *testing.T) {
+	be := tempStore(t)
+	cacheDir := t.TempDir()
+	writeCacheFile(t, cacheDir, "a.jpg", "AAAA")
+	writeCacheFile(t, cacheDir, "b.jpg", "BBBBBBBB")
+	items := []*Item{
+		{Content: `<p><img src="#/a.jpg"></p>`},
+		{Content: `<p><img src="#/b.jpg"><img src="#/a.jpg"></p>`}, // a.jpg repeated
+	}
+	ch := &Feed{}
+	run := &fetchRun{assets: testAssetFetcher(be, 1<<20, "", 4), cacheDir: cacheDir}
+	if err := run.uploadAssets(context.Background(), ch, items); err != nil {
+		t.Fatalf("uploadAssets: %v", err)
+	}
+	want := []string{filepath.Join(cacheDir, "a.jpg"), filepath.Join(cacheDir, "b.jpg")}
+	if !slices.Equal(ch.ownSources, want) {
+		t.Fatalf("ownSources = %v, want %v", ch.ownSources, want)
+	}
+	// Recording is not removing: the fan-out may still need the file.
+	for _, p := range want {
+		if _, err := os.Stat(p); err != nil {
+			t.Errorf("source %s gone after upload: %v", p, err)
+		}
+	}
+}
+
+// A declined marker (an ordinary in-page anchor; a corrupt-media decline takes
+// the same path) rewrote nothing and consumed nothing.
+func TestUploadAssetsDeclinedMarkersAreNotOwnSources(t *testing.T) {
+	be := tempStore(t)
+	cacheDir := t.TempDir()
+	writeCacheFile(t, cacheDir, "a.jpg", "AAAA")
+	items := []*Item{{Content: `<p><a href="#top">top</a><img src="#/a.jpg"></p>`}}
+	ch := &Feed{}
+	run := &fetchRun{assets: testAssetFetcher(be, 1<<20, "", 4), cacheDir: cacheDir}
+	if err := run.uploadAssets(context.Background(), ch, items); err != nil {
+		t.Fatalf("uploadAssets: %v", err)
+	}
+	if want := []string{filepath.Join(cacheDir, "a.jpg")}; !slices.Equal(ch.ownSources, want) {
+		t.Fatalf("ownSources = %v, want %v", ch.ownSources, want)
+	}
+}
+
 // A batch that fails mid-way fails the feed and records no own keys: its
 // record carries no items, so nothing is gated and nothing is charged. The
 // Puts that did complete are content-addressed: the retry next fetch claims
@@ -1671,8 +1726,8 @@ func TestUploadAssetsFailureRecordsNoOwnKeys(t *testing.T) {
 	if err := run.uploadAssets(context.Background(), ch, items); err == nil {
 		t.Fatal("expected uploadAssets to fail on the second Put")
 	}
-	if ch.ownKeys != nil || ch.AssetBytes != 0 {
-		t.Fatalf("ownKeys = %v, AssetBytes = %d; want none and no charge", ch.ownKeys, ch.AssetBytes)
+	if ch.ownKeys != nil || ch.ownSources != nil || ch.AssetBytes != 0 {
+		t.Fatalf("ownKeys = %v, ownSources = %v, AssetBytes = %d; want none and no charge", ch.ownKeys, ch.ownSources, ch.AssetBytes)
 	}
 }
 
