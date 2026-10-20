@@ -86,7 +86,8 @@ multi-store, Windows.
 ### 2.2 One process, embedded reader
 
 `drr serve` is the whole runtime: the read API, the admin API, the reader, `/assets/*` and the fetch
-loop (`--interval`). CLI commands and `drr mcp` (stdio) open the same database directly.
+loop (`--interval`). CLI commands and `drr mcp` (stdio) open the same database directly; with
+`--mcp-token-file`, `drr serve` also answers the MCP tools at `/mcp` (D91).
 
 The reader is the one document (D81). srr's admin console (`admin.html`, three hash-addressed tabs:
 Feeds, Recipes, Tools) is retired; its surfaces live inside the reader, each opened from where its
@@ -219,7 +220,7 @@ Embedding (the Go module root is `backend/`, and `go:embed` cannot reach outside
   srr's relative `ab` charge (`priorAssetBytes`) is replaced by §3.4's `asset_refs.size` rule.
 - Recipes and scoped secrets (SEC5), the dedup seen pool (`dd`/`dt`/`bg`, flood cap, eviction),
   per-feed expiry, watch rules, OPML import/export and `feed apply`, the notify hook, the admin
-  console, the MCP tools (stdio only), `store export/import` (minus the syndication member).
+  console, the MCP tools (stdio, and `/mcp` in `serve`), `store export/import` (minus the syndication member).
 - **`drr art`** keeps srr's flags (`-i -g -l -b -q -s -u`) and JSON shape
   (`{articles:[{x,f,a,p,t,l,c,g}], total, next_cursor}`), reimplemented on SQLite; it and MCP
   `srr_list_articles` keep **substring** title matching via `foldSearchText` (the reader's search
@@ -315,6 +316,14 @@ Inherited from the srr fix and kept as invariants:
    - `manifest.webmanifest`: `Content-Type: application/manifest+json`.
    - `/assets/*`: `Content-Security-Policy: sandbox`, `nosniff`, `Content-Type` from a fixed in-code
      extension table (§3.6), immutable caching.
+6. **`/mcp`** (D91) exists only when `serve` has a token file (`--mcp-token-file`). It requires
+   `Authorization: Bearer` with that token (`401 unauthorized`, `WWW-Authenticate: Bearer`
+   otherwise), sits inside item 0's guard, carries item 5's API header set, and is exempt from item
+   1: that rule exists because the reader's API is authenticated by an ambient cookie, and a bearer
+   token is never ambient. The token is a capability to run shell commands (`drr_preview_feed`'s
+   `ingest` and `pipe`), so drr checks it itself and does not rest on the proxy alone. The file is
+   read once at startup, before the store opens: trimmed, at least 32 characters, no whitespace
+   inside, and refused when others can read or write it; only its SHA-256 stays in memory.
 
 ## 3. Storage engine
 

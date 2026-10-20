@@ -424,8 +424,12 @@ type fetchOut struct {
 //
 // It can run for minutes with no intermediate output — the stateless+JSON
 // transport forgoes progress notifications, which stay an additive future
-// change. Cancellation is honest for the fan-out (ctx threads into runFetch);
-// a feed already fetched still commits, and so does the cycle end (D50, D75).
+// change. Over stdio cancellation is honest for the fan-out (ctx threads into
+// runFetch): the client can cancel or close the pipe. Over /mcp it is not: the
+// SDK's stateless path detaches the handler's context from the request, so a
+// client that gives up does not stop the cycle, which runs to its end, and a
+// retry starts a second, overlapping one (D91). A feed already fetched still
+// commits, and so does the cycle end (D50, D75).
 // The process's exclusions apply (D13): an excluded feed is skipped, and
 // naming one in feed_ids is a tool error (D45).
 //

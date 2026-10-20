@@ -15,7 +15,7 @@ an authenticating reverse proxy. Read state lives on the server and is shared by
 
 drr is a hard fork of srr, a static RSS reader, taken at the tag `drr-fork-point`; srr's static
 engine and its documents are in the history at that tag. The design is
-[`docs/DRR-DESIGN.md`](docs/DRR-DESIGN.md). The implementation decisions that refine it (D1–D88
+[`docs/DRR-DESIGN.md`](docs/DRR-DESIGN.md). The implementation decisions that refine it (D1–D91
 and the per-step ratifications) and the step plans are local, git-ignored working material under
 `docs/superpowers/`; where the decision log and the design disagree, the decision log is the later
 word.
@@ -50,8 +50,9 @@ failing: informational by the operator's decision (D77 (4)) until the store pass
 
 - **One process.** `drr serve` (default `127.0.0.1:8089`) is the whole runtime: the reader at `/`
   (feed management is its own dialogs; there is no admin page), the read and admin APIs under
-  `/api/`, the media under `/assets/`, and with `--interval` the fetch loop. The CLI and `drr mcp` open the same data dir;
-  SQLite's write lock is the only writer exclusion.
+  `/api/`, the media under `/assets/`, and with `--interval` the fetch loop. The CLI and `drr mcp` (stdio) open the same data dir;
+  SQLite's write lock is the only writer exclusion. With `--mcp-token-file`, `serve` also answers the MCP
+  tools at `/mcp`, behind a bearer token drr checks itself (D91).
 - **The data dir** (`-o`, default `/srv/drr`): `drr.db` and `assets/<2hex>/<16hex><ext>`. An
   article is one `articles` row whose body is its gzip member, one row of `bodies` (schema 4, D77); its id is permanent and never reused,
   and id 0 is valid. Spec §3 is the storage engine.

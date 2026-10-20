@@ -48,7 +48,7 @@ drr <command> [flags]
 
 | Command | Description |
 |---|---|
-| `serve` | The runtime: the reader, its read and admin APIs, `/assets/*`; `--interval` also runs the fetch loop |
+| `serve` | The runtime: the reader, its read and admin APIs, `/assets/*`; `--interval` also runs the fetch loop; `--mcp-token-file` also serves the MCP tools at `/mcp` behind that bearer token |
 | `fetch` | Run one fetch cycle (`--interval` loops it) |
 | `art` | List stored articles (feed, tag, title query, time window, cursor) |
 | `feed add` / `upd` / `rm` / `ls` / `show` / `edit` / `apply` | Manage feeds (one feed = one URL; `rm` refuses a feed with articles unless `--force`) |
@@ -164,6 +164,7 @@ fetch:
 serve:
   addr: 127.0.0.1:8089     # serve --addr       (DRR_SERVE_ADDR)
   interval: 30m            # serve --interval   (DRR_SERVE_INTERVAL)
+  mcp-token-file: /etc/drr/mcp-token  # serve --mcp-token-file (DRR_SERVE_MCP_TOKEN_FILE)
 preview:
   addr: localhost:8080     # preview --addr     (DRR_PREVIEW_ADDR)
 ```

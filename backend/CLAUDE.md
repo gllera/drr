@@ -7,7 +7,7 @@ article's body a gzip member in its `bodies` row, plus the `assets/` tree), the 
 embedded reader, the CLI and the MCP tools. The Go module is `drr`, rooted at `backend/`. The
 contract is the published design, [`docs/DRR-DESIGN.md`](../docs/DRR-DESIGN.md): §2 (shape,
 SQLite and writer exclusion, the security baseline), §3 (storage engine), §4 (the API), §6
-(importer), §8 (tests and gates). Implementation decisions that refine it (D1–D88 and the
+(importer), §8 (tests and gates). Implementation decisions that refine it (D1–D91 and the
 per-step ratifications) are in the local, git-ignored decision log
 `docs/superpowers/plans/00-decisions.md`; where the two disagree, the decision log is the later
 word.
@@ -111,12 +111,14 @@ are in [`backend/docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md). Read the section 
   guard; `/assets/`; `/` → the shell; `hostGuard` around everything) and the admin routes.
   `serve_reader.go`, `serve_list.go`, `serve_article.go` and `serve_marks.go` are the read API;
   `serve_assets.go` is `/assets/*` (the fixed type table); `serve_shell.go` and `shell_mime.go`
-  serve the embedded reader. `serve_feeds.go`, `serve_recipes.go`,
+  serve the embedded reader. `serve_mcp.go` is the `/mcp` route (bearer check, stateless JSON
+  Streamable HTTP) and `serve_mcp_token.go` loads its token file, both only with `--mcp-token-file`
+  (D91). `serve_feeds.go`, `serve_recipes.go`,
   `serve_tools.go`, `serve_overview.go` and `serve_fetch.go` are the admin API. `api_dto.go` is
   the read API's wire contract, and `cmd_gents.go` emits it into `format.gen.ts`.
 - **MCP** — `mcp.go`, `mcp_tools.go`, `cmd_mcp.go`: seven tools (`drr_overview`,
   `drr_list_articles`, `drr_preview_feed`, `drr_resolve_feed`, `drr_add_feed`, `drr_update_feed`,
-  `drr_fetch`) over stdio only, each wrapping the function the CLI and the reader's management
+  `drr_fetch`) over stdio (`drr mcp`) and HTTP (`/mcp` in serve, D91), each wrapping the function the CLI and the reader's management
   dialogs call.
   `drr_update_feed` alone merges on absent fields. A `drr_fetch` cycle that fails after feeds
   reported returns an error result that still carries the per-feed report (D75), as the fetch

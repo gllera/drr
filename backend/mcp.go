@@ -10,13 +10,15 @@ import (
 )
 
 // This file owns the MCP server registry; the tool handlers themselves live in
-// mcp_tools.go. MCP is served over stdio only (`drr mcp`, cmd_mcp.go) — there
-// is no HTTP transport.
+// mcp_tools.go. MCP is served over stdio (`drr mcp`, cmd_mcp.go) and, when
+// serve has a token file, over HTTP at /mcp (serve_mcp.go, D91).
 //
 // STDOUT DISCIPLINE: nothing under the MCP surface may write to os.Stdout.
 // The stdio transport (`drr mcp`, cmd_mcp.go) speaks JSON-RPC on stdout, so a
 // stray printJSON / fmt.Print* from a tool handler would corrupt the protocol
-// stream mid-session.
+// stream mid-session. The HTTP transport (serve_mcp.go) does not relax this:
+// the same handlers serve both, and in `serve` a stray print would land in
+// the service's output instead.
 // Enforced by construction: every handler returns a typed value the SDK
 // marshals, and every wrapped helper (listArticles, buildOverview,
 // previewURL, resolveProbe, saveFeed, runOnDemandCycle) is a value-returning

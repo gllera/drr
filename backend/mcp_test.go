@@ -22,8 +22,8 @@ import (
 //  1. HANDLER — the tool semantics themselves (mcp_tools.go), called directly
 //     with no transport in the way.
 //  2. STDIO-EQUIVALENT — newMCPServer().Run over an in-memory transport pair,
-//     which is the `drr mcp` code path minus the OS pipes (no subprocess). MCP
-//     is stdio-only — serve mounts no HTTP transport.
+//     which is the `drr mcp` code path minus the OS pipes (no subprocess). The
+//     HTTP transport (`/mcp` in serve) is tested in serve_mcp_test.go.
 
 // --- layer 1: handlers ------------------------------------------------------
 

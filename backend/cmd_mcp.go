@@ -10,8 +10,8 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-// McpCmd serves the MCP tool set over stdio, the only MCP transport: a
-// locally-spawned client (`claude mcp add drr -- drr mcp`, or remotely
+// McpCmd serves the MCP tool set over stdio (`drr serve` serves it over HTTP
+// with a token file, serve_mcp.go, D91): a locally-spawned client (`claude mcp add drr -- drr mcp`, or remotely
 // `ssh host drr mcp`) owns the process lifetime and speaks JSON-RPC on the pipe.
 //
 // STDOUT DISCIPLINE (the invariant this command depends on): stdout IS the
@@ -29,7 +29,8 @@ import (
 //     passed through;
 //   - the MCP SDK's own logger defaults to slog.DiscardHandler.
 //
-// A tool handler must therefore never call printJSON or fmt.Print*.
+// A tool handler must therefore never call printJSON or fmt.Print*; the same
+// handlers serve /mcp, so the rule holds for both transports.
 type McpCmd struct {
 	Cycle cycleFlags `embed:"" group:"Fetch-cycle flags:"`
 	Net   netFlags   `embed:"" group:"Network flags:"`

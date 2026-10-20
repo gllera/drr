@@ -15,13 +15,17 @@ uses `example.com` placeholders and example paths; substitute your own. The desi
 - **drr sets its own security headers**: the reader CSP (`frame-ancestors 'none'` included) and
   the API's strict CSP, `nosniff`, `no-referrer`, `X-Frame-Options: DENY` on the reader and the API,
   `sandbox` and a fixed Content-Type table on `/assets/*`, and every Cache-Control. The proxy adds none of them and must not rewrite them.
-- **One forward-auth gate on every path but two**: the login portal itself (`/auth`), and the
+- **One forward-auth gate on every path but three**: the login portal itself (`/auth`), the
   service-worker script (`/sw.<hash>.js`), which browsers fetch without cookies — a gated one never
-  registers. The script is public build output and carries no store data.
+  registers; it is public build output and carries no store data — and `/mcp`, past the gate only
+  when drr runs with `--mcp-token-file`, because an MCP client cannot pass the login and drr checks
+  the bearer token itself (D91).
 - **The API answers `fetch()` only.** drr refuses any `/api/*` request a browser made for an
   `<img>`, a frame or a form (spec §2.6 item 1); the proxy repeats that check before the gate, so
   the rule does not rest on the binary alone.
-- **MCP is stdio only.** Reach a remote store's tools over SSH (section 6); nothing new is exposed.
+- **MCP is over SSH (stdio) as before, or over HTTPS at `/mcp` with a bearer token** (D91).
+  Without `--mcp-token-file` there is no `/mcp` and nothing new is exposed. The token runs
+  shell commands through `drr_preview_feed`, so treat it as a root-grade secret of the `drr` user.
 
 ## 2. Install
 
@@ -71,6 +75,23 @@ MemoryDenyWriteExecute=yes
 WantedBy=multi-user.target
 ```
 
+To serve MCP over HTTPS (section 6), make a token and have systemd hand it to the unit as a
+credential, which only the service reads and which stays out of the environment its external
+ingest and pipe commands inherit:
+
+```bash
+head -c 32 /dev/urandom | xxd -p -c 64 | sudo install -m 0600 /dev/stdin /etc/drr/mcp-token
+```
+
+```ini
+LoadCredential=mcp-token:/etc/drr/mcp-token
+Environment=DRR_SERVE_MCP_TOKEN_FILE=%d/mcp-token
+```
+
+drr refuses to start when the file is unreadable, shorter than 32 characters (after trimming),
+holds whitespace inside, or can be read or written by others. Leave both lines out and `/mcp` does
+not exist.
+
 `MemoryDenyWriteExecute=yes` suits drr itself (pure Go, no cgo); relax it only if an external
 ingest, pipe or asset command you configure needs to map executable memory. `drr serve` migrates an
 older `drr.db` at startup and does nothing else before it listens, so a restart is short; there is
@@ -117,7 +138,14 @@ drr.example.com {
 		# Browsers fetch the service-worker script WITHOUT cookies, so gating it
 		# would redirect the registration to the login page and the worker would
 		# never install. It is public build output, so it alone skips the gate.
-		@gated not path_regexp swscript ^/sw\.[0-9a-f]{8,}\.js$
+		#
+		# /mcp skips the gate as well: an MCP client cannot pass the forward-auth
+		# login, and drr checks the bearer token itself (401 without it). Drop the
+		# "not path /mcp" line if drr runs without --mcp-token-file.
+		@gated {
+			not path_regexp swscript ^/sw\.[0-9a-f]{8,}\.js$
+			not path /mcp
+		}
 		forward_auth @gated 127.0.0.1:9091 {
 			uri /auth/api/authz/forward-auth
 			copy_headers Remote-User Remote-Groups
@@ -191,6 +219,26 @@ binary's full path and the data dir:
 claude mcp add drr -- ssh drr.example.com sudo -u drr env DRR_CONFIG=/etc/drr/drr.yaml /opt/drr/bin/drr -o /srv/drr mcp
 ```
 
+Or, with the token of section 2, over HTTPS (D91). Keep the token out of shell history and
+argv: read it into a variable (type or paste it; nothing is echoed), register, unset:
+
+```bash
+read -rs DRR_MCP_TOKEN
+claude mcp add --transport http drr https://drr.example.com/mcp --header "Authorization: Bearer $DRR_MCP_TOKEN"
+unset DRR_MCP_TOKEN
+```
+
+The token now lives in the client's own MCP config file, so that file must stay private.
+
+Over HTTP a client that gives up on `drr_fetch` does not stop the cycle: it runs to its end, and a
+retry starts a second one beside it. Give the client a generous tool timeout for `drr_fetch`, prefer
+`feed_ids` to a whole-store cycle, and never let it overlap the fetch loop on feeds whose external
+command must not run twice at once (a single-session login): one serve process has no guard
+against two fetch cycles at once.
+
+Rotating the token is replacing `/etc/drr/mcp-token` and restarting `drr`: drr reads the file once
+at startup and keeps only its hash, so the old token works until the restart.
+
 ## 7. Monitoring
 
 - The front door: an unauthenticated `GET https://drr.example.com/` answers with the portal's
@@ -200,6 +248,22 @@ claude mcp add drr -- ssh drr.example.com sudo -u drr env DRR_CONFIG=/etc/drr/dr
   older than three fetch intervals means the loop has stalled: it advances with each feed that
   commits new articles and at the end of every cycle, quiet ones included, so a stale value means
   no feed has committed new articles and no cycle has ended since.
+- MCP, when `--mcp-token-file` is set: over loopback, with the header read from a private file, not
+  argv (curl 7.55 or later):
+
+  ```bash
+  hdr=$(umask 077; mktemp)
+  sudo sh -c 'printf "Authorization: Bearer %s\n" "$(cat /etc/drr/mcp-token)"' > "$hdr"
+  curl -s -H 'Host: localhost:8089' -H @"$hdr" -H 'Content-Type: application/json' \
+    -H 'Accept: application/json, text/event-stream' -d \
+    '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"probe","version":"0"}}}' \
+    http://127.0.0.1:8089/mcp
+  rm -f "$hdr"
+  ```
+
+  It answers with `result.serverInfo.name` `"drr"`. An unauthenticated
+  `POST https://drr.example.com/mcp` answering `401` is the healthy state; a redirect to the portal
+  means the Caddyfile still gates `/mcp`.
 - `drr store check` (as the service user) checks the store's consistency; it reads only, and exits
   4 on an inconsistency.
 - A one-shot `drr fetch` exits 3 ("store busy") when a write met the store's lock past the busy

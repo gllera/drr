@@ -29,6 +29,10 @@ type ServeCmd struct {
 	Addr     string        `short:"a" default:"127.0.0.1:8089" env:"DRR_SERVE_ADDR" help:"Address to listen on (loopback only by default)."`
 	Interval time.Duration `help:"Also run a background fetch loop at this interval (e.g. 30m); 0 disables." default:"0" env:"DRR_SERVE_INTERVAL"`
 
+	// MCPTokenFile turns on /mcp (D91): the MCP tools over HTTP, gated by the
+	// bearer token in this file.
+	MCPTokenFile string `name:"mcp-token-file" env:"DRR_SERVE_MCP_TOKEN_FILE" type:"path" help:"Serve the MCP tools at /mcp, gated by the bearer token in this file (at least 32 characters, not readable or writable by others). Unset: no /mcp."`
+
 	// feedFilter scopes the background fetch loop to a subset of feeds (same
 	// DRR_FETCH_* env/flags as `drr fetch`), copied into the FetchCmd below; its
 	// exclusions also bind the reader's management dialogs' fetches (D13).
@@ -41,6 +45,17 @@ func (o *ServeCmd) Run() error {
 	fetchExclusions = o.excludeFilter
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
+
+	// The MCP token loads before the store opens (D91): a bad file fails the
+	// start before anything is opened or listening.
+	var mcpH http.Handler
+	if o.MCPTokenFile != "" {
+		hash, err := loadMCPToken(o.MCPTokenFile)
+		if err != nil {
+			return err
+		}
+		mcpH = mcpHTTPHandler(hash)
+	}
 
 	// drr.db opens before anything listens, with migrate rights: serve startup
 	// is one of the three moments migrations run (spec §3.4), and a data dir
@@ -62,7 +77,7 @@ func (o *ServeCmd) Run() error {
 	// chosen must bound HEADER reads only, since /api/fetch is a minutes-long SSE
 	// stream and OPML import bodies are operator-sized.
 	//nolint:gosec // G112: loopback server behind hostGuard; see above
-	srv := &http.Server{Addr: o.Addr, Handler: newMux()}
+	srv := &http.Server{Addr: o.Addr, Handler: newMuxMCP(webui.FS, mcpH)}
 	// Bind before anything starts or is announced: a taken port fails here,
 	// before the fetch loop, and the banner names the address actually bound
 	// (the kernel's port for :0).
@@ -86,6 +101,10 @@ func (o *ServeCmd) Run() error {
 	// and one at its end (D75); a GUI mutation that cannot take it within the
 	// busy timeout gets a 409 (msgLockContention) — the same contract as a
 	// separate fetch process.
+	what := "reader and API"
+	if mcpH != nil {
+		what = "reader, API and MCP at /mcp"
+	}
 	var loop sync.WaitGroup
 	if o.Interval > 0 {
 		client := newFetchClient(globals.Workers)
@@ -93,9 +112,9 @@ func (o *ServeCmd) Run() error {
 			defer client.CloseIdleConnections()
 			(&FetchCmd{Interval: o.Interval, feedFilter: o.feedFilter}).fetchLoop(ctx, client) //nolint:errcheck // always nil when Interval > 0
 		})
-		fmt.Printf("drr at http://%s  (reader and API; store: %s, fetching every %s)\n", ln.Addr(), globals.Store, o.Interval)
+		fmt.Printf("drr at http://%s  (%s; store: %s, fetching every %s)\n", ln.Addr(), what, globals.Store, o.Interval)
 	} else {
-		fmt.Printf("drr at http://%s  (reader and API; store: %s)\n", ln.Addr(), globals.Store)
+		fmt.Printf("drr at http://%s  (%s; store: %s)\n", ln.Addr(), what, globals.Store)
 	}
 
 	if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
@@ -110,12 +129,17 @@ func (o *ServeCmd) Run() error {
 // (spec §2.6): /api/* (fetch()-only, the API header set), the data dir's
 // /assets/* (GET/HEAD only, the asset header set) and the embedded
 // reader shell at "/" (GET/HEAD only, per-file headers). MCP is stdio
-// only (`drr mcp`).
+// (`drr mcp`) and, when serve has a token file, /mcp (D91).
 func newMux() http.Handler { return newMuxFS(webui.FS) }
 
 // newMuxFS is newMux over an explicit shell file system; tests pass a
 // fstest.MapFS so the per-file header rules are checked without a bundle.
-func newMuxFS(shell fs.FS) http.Handler {
+func newMuxFS(shell fs.FS) http.Handler { return newMuxMCP(shell, nil) }
+
+// newMuxMCP is newMuxFS plus /mcp served by mcpH (D91); a nil mcpH leaves no
+// /mcp route. /mcp sits inside hostGuard but not fetchOnly: an MCP client is
+// no reader page, and Node's fetch sends browser fetch metadata.
+func newMuxMCP(shell fs.FS, mcpH http.Handler) http.Handler {
 	api := http.NewServeMux()
 	registerAPI(api)
 	root := http.NewServeMux()
@@ -124,6 +148,9 @@ func newMuxFS(shell fs.FS) http.Handler {
 	// which answers 405 itself. A "GET /" catch-all would instead win GET
 	// /api/preview and answer it 200 (decision D15).
 	root.Handle("/api/", apiHeaders(fetchOnly(api)))
+	if mcpH != nil {
+		root.Handle("/mcp", mcpH)
+	}
 	root.Handle("/assets/", assetHandler())
 	root.Handle("/", shellHandler(shell))
 	return hostGuard(root)
