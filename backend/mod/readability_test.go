@@ -151,7 +151,7 @@ func TestReadabilityMaxBodyParamTruncates(t *testing.T) {
 }
 
 func TestReadabilityUAParam(t *testing.T) {
-	// Some WAFs 406 on UA keywords (blogdechollos.com blocks "extractor"), so
+	// Some WAFs 406 on UA keywords (a production deals site blocks "extractor"), so
 	// ua= overrides the request User-Agent per pipeline position. The value is
 	// quoted because real UAs contain spaces — this also exercises the
 	// quote-aware param tokenizer end-to-end through Module.Process.
@@ -234,8 +234,8 @@ func TestReadabilitySelectorParam(t *testing.T) {
 
 func TestReadabilitySelectorUnionConcatenatesMatches(t *testing.T) {
 	// selector= concatenates EVERY match in document order — how disjoint
-	// blocks (hero image + article body) become one article. blogdechollos
-	// keeps its product image outside the articleBody block, which is the
+	// blocks (hero image + article body) become one article. A production deals
+	// site keeps its product image outside the articleBody block, which is the
 	// real-world case behind this.
 	allowPrivateForTest(t) // test server is on loopback; opt out of the SSRF guard
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -329,7 +329,7 @@ func TestReadabilitySelectorNoMatchKeepsOriginal(t *testing.T) {
 
 func TestReadabilityDefaultUAAvoidsScraperKeywords(t *testing.T) {
 	// Keyword-scanning WAFs block scraper-sounding UA tokens with a 406
-	// (blogdechollos.com rejects any UA containing "extractor"), so the
+	// (a production deals site rejects any UA containing "extractor"), so the
 	// default identity must stay keyword-free while still honestly naming
 	// drr. TestReadabilityUAParam pins that this constant is what actually
 	// rides the wire when ua= is absent.

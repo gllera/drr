@@ -52,7 +52,7 @@ const (
 	readabilityMaxBody = 8 << 20
 	// readabilityUserAgent identifies the fetcher; some origins 403 the default
 	// Go user agent, and keyword-scanning WAFs 406 scraper-sounding tokens
-	// (blogdechollos.com blocks any UA containing "extractor" — the previous
+	// (a production deals site blocks any UA containing "extractor" — the previous
 	// "+full-text-extractor" suffix), so the identity stays honest but
 	// keyword-free. Override per pipe with ua= for origins that block this too.
 	readabilityUserAgent = "Mozilla/5.0 (compatible; drr/1.0)"
