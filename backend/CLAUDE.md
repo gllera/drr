@@ -7,7 +7,7 @@ article's body a gzip member in its `bodies` row, plus the `assets/` tree), the 
 embedded reader, the CLI and the MCP tools. The Go module is `drr`, rooted at `backend/`. The
 contract is the published design, [`docs/DRR-DESIGN.md`](../docs/DRR-DESIGN.md): §2 (shape,
 SQLite and writer exclusion, the security baseline), §3 (storage engine), §4 (the API), §6
-(importer), §8 (tests and gates). Implementation decisions that refine it (D1–D94 and the
+(importer), §8 (tests and gates). Implementation decisions that refine it (D1–D95 and the
 per-step ratifications) are in the local, git-ignored decision log
 `docs/superpowers/plans/00-decisions.md`; where the two disagree, the decision log is the later
 word.
@@ -237,8 +237,11 @@ Spec §2.3, §3.3–§3.5 and §2.6 have the reasons; these are the rules an ord
 - **The security baseline** (spec §2.6): every route requires a loopback `Host`; `/api/*` accepts
   only `fetch()`-shaped requests (the one exception is a `document` navigation to `GET
   /api/export`); no GET has a side effect; JSON bodies must be `application/json` and exactly one
-  value. The srr fix's attack corpus in `cmd_serve_test.go` stays byte-identical (3b-d); new
-  reader-route cases go in `serve_contract_test.go`.
+  value. `decodeJSON` reads them with `encoding/json/v2` (D95): a member named twice or invalid
+  UTF-8 is a 400, and names match their fields exactly; `drr feed apply` and `feed edit` decode
+  their documents the same way. Responses stay on v1, whose output the API vectors pin. The srr
+  fix's attack corpus in `cmd_serve_test.go` stays byte-identical (3b-d); new reader-route cases
+  go in `serve_contract_test.go`.
 - **Exported names keep srr's spelling** (D24): `SRR_ASSET_DIR` for external pipe steps,
   `SRR_NOTIFY_*` for the notify hook, and secret names inside `secrets:` scopes.
   `TestExportedEnvNamesKeepSRRPrefix` pins all three. Every configuration *input* is `DRR_*`.

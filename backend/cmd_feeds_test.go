@@ -816,6 +816,25 @@ func TestFeedApplyInvalidJSON(t *testing.T) {
 	wantErr(t, applyFromString(t, `{not json`), "decode object")
 }
 
+// feed apply reads its document as the API reads a body (D95): a member named
+// twice, or invalid UTF-8, is refused rather than resolved to the last member
+// or to U+FFFD, and a member's name matches its field exactly, so "URL" is
+// not url.
+func TestFeedApplyDecodesStrictly(t *testing.T) {
+	setupEmptyDB(t)
+	for _, in := range []string{
+		`{"title":"T","url":"https://x.example.com/feed","url":"https://y.example.com/feed"}`,
+		`[{"title":"T","title":"U","url":"https://x.example.com/feed"}]`,
+		"{\"title\":\"T\xff\",\"url\":\"https://x.example.com/feed\"}",
+	} {
+		wantErr(t, applyFromString(t, in), "decode")
+	}
+	wantErr(t, applyFromString(t, `{"title":"T","URL":"https://x.example.com/feed"}`), "url required")
+	if n := len(reopenDB(t).Feeds()); n != 0 {
+		t.Errorf("a refused document created %d feeds", n)
+	}
+}
+
 // parseApplyInput rejects a body that is neither a JSON object nor an array:
 // empty/whitespace-only input and a bare scalar both fail with the same guidance.
 func TestParseApplyInputRejectsNonObjectOrArray(t *testing.T) {
@@ -927,6 +946,22 @@ func TestFeedEditInvalidJsonErrors(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "JSON") && !strings.Contains(err.Error(), "json") {
 		t.Errorf("error should mention JSON: %v", err)
+	}
+}
+
+// feed edit reads the edited document as apply does (D95): a member named
+// twice is refused, not resolved to the last one, and nothing is applied.
+func TestFeedEditRejectsDuplicateNames(t *testing.T) {
+	setupFeedsTestDB(t)
+	script := writeEditorScript(t, `cat > "$1" <<'EOF'
+{"id":0,"title":"Renamed","url":"https://a.example.com/feed","title":"Again"}
+EOF`)
+	t.Setenv("EDITOR", script)
+	t.Setenv("VISUAL", "")
+
+	wantErr(t, (&EditCmd{ID: 0}).Run(), "duplicate object member name")
+	if got := reopenDB(t).Feeds()[0].Title; got == "Renamed" || got == "Again" {
+		t.Errorf("a refused edit was applied: title %q", got)
 	}
 }
 

@@ -239,6 +239,62 @@ func TestServeJSONBodyAllowsTrailingWhitespace(t *testing.T) {
 	}
 }
 
+// A JSON body names each member once and is valid UTF-8 (D95). A lenient
+// decoder takes the last of two "url"s and turns bad bytes into U+FFFD, so a
+// body can mean one thing to whatever reads its first member and another to
+// drr. Every JSON-body route answers 400 from the decode instead, nested
+// members of an apply array included, before touching the store or running
+// a probe.
+func TestServeJSONBodyRejectsDuplicateNamesAndInvalidUTF8(t *testing.T) {
+	setupTestDB(t)
+	stubPassthroughResolve()
+	if rec := doReq(t, newMux(), "POST", "/api/feeds", `{"title":"Keep","url":"https://keep.example/feed"}`); rec.Code != http.StatusOK {
+		t.Fatalf("seed = %d (%s)", rec.Code, rec.Body)
+	}
+	marker := filepath.Join(t.TempDir(), "ran")
+	probe := probeBody(t, map[string]any{"url": "https://x.example/f", "ingest": "touch " + marker})
+	// The duplicate comes first, so a decoder that keeps the last one runs
+	// the probe's real ingest command.
+	dupProbe := `{"ingest":"true",` + probe[1:]
+	badProbe := strings.Replace(probe, "x.example", "x\xff.example", 1)
+	for _, rt := range []struct{ method, path, body string }{
+		{"POST", "/api/feeds", `{"title":"T","url":"https://x.example/feed","url":"https://y.example/feed"}`},
+		{"POST", "/api/feeds", "{\"title\":\"T\xff\",\"url\":\"https://x.example/feed\"}"},
+		{"PUT", "/api/feeds/0", `{"title":"T","title":"U","url":"https://keep.example/feed"}`},
+		{"PUT", "/api/feeds/0", "{\"title\":\"\xc3\",\"url\":\"https://keep.example/feed\"}"},
+		{"POST", "/api/feeds/apply", `{"title":"T","url":"https://x.example/feed","title":"U"}`},
+		{"POST", "/api/feeds/apply", `[{"title":"T","url":"https://x.example/feed","url":"https://y.example/feed"}]`},
+		{"POST", "/api/feeds/apply", "[{\"title\":\"T\",\"url\":\"https://x.example/feed\xff\"}]"},
+		{"PUT", "/api/recipes/x", `{"pipe":["#sanitize"],"pipe":["#minify"]}`},
+		{"PUT", "/api/recipes/x", "{\"pipe\":[\"#sanitize\xff\"]}"},
+		{"PUT", "/api/dedup", `{"days":14,"days":15}`},
+		// Bad bytes in a member no field reads are still bad bytes.
+		{"PUT", "/api/dedup", "{\"days\":14,\"note\":\"\xff\"}"},
+		{"POST", "/api/preview", dupProbe},
+		{"POST", "/api/preview", badProbe},
+		{"POST", "/api/resolve", dupProbe},
+		{"POST", "/api/resolve", badProbe},
+	} {
+		rec := doReq(t, newMux(), rt.method, rt.path, rt.body)
+		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "decode request body") {
+			t.Errorf("%s %s %q = %d (%s), want 400 from the decode", rt.method, rt.path, rt.body, rec.Code, rec.Body)
+		}
+	}
+	if _, err := os.Stat(marker); err == nil {
+		t.Error("a probe ran its ingest command on a body with a duplicate member")
+	}
+	var ov overviewView
+	if err := json.Unmarshal(doReq(t, newMux(), "GET", "/api/overview", "").Body.Bytes(), &ov); err != nil {
+		t.Fatal(err)
+	}
+	if len(ov.Feeds) != 1 || ov.Feeds[0].Title != "Keep" || ov.Feeds[0].URL != "https://keep.example/feed" {
+		t.Errorf("a refused body changed the feeds: %+v", ov.Feeds)
+	}
+	if _, ok := ov.Recipes["x"]; ok {
+		t.Error("a refused body created its recipe")
+	}
+}
+
 func TestServeHostGuardRejectsNonLoopback(t *testing.T) {
 	h := newMux()
 	req := httptest.NewRequest("GET", "/api/overview", nil)

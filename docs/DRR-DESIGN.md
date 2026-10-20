@@ -301,7 +301,9 @@ Inherited from the srr fix and kept as invariants:
    `manifest.webmanifest`, icons) and `/assets/*` — are `GET`/`HEAD` only (405
    otherwise) and side-effect-free; the fetch-only rule does not apply to them.
 3. No GET route has a side effect; writes are POST/PUT/DELETE. JSON request bodies must declare
-   `application/json` (415 otherwise) and contain exactly one JSON value (400 on trailing content).
+   `application/json` (415 otherwise) and contain exactly one JSON value (400 on trailing content),
+   in valid UTF-8 and with no object member named twice (400 otherwise); a member's name matches
+   its field exactly (D95).
 4. The reader keeps a content URL that resolves to the page's or its store's server **only** if it is
    exactly `base + <asset key>` (`assets/<2hex>/<16hex><ext>`); `ping`/`background` are dropped and
    `track`/`input` removed.

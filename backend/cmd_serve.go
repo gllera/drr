@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
@@ -350,9 +351,13 @@ func decodeJSON(w http.ResponseWriter, r *http.Request, v any) bool {
 	// Unmarshal, not a json.Decoder: Decode stops at the end of the first
 	// value, so a second value or garbage after it would be dropped and the
 	// first acted on, where Unmarshal refuses it — as `drr feed apply` does.
+	// v2's, not v1's (D95): it refuses a member named twice, where v1 keeps
+	// the last, and invalid UTF-8, which v1 turns into U+FFFD, anywhere in
+	// the body; and it matches a member's name to its field exactly.
+	// Responses stay on v1, whose output the read API's vectors pin.
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxRequestBody))
 	if err == nil {
-		err = json.Unmarshal(body, v)
+		err = jsonv2.Unmarshal(body, v)
 	}
 	if err != nil {
 		// The cap answers 413, naming the cause (D55); every other failure is

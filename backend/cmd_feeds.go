@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	jsonv2 "encoding/json/v2"
 	"fmt"
 	"io"
 	"maps"
@@ -652,16 +653,18 @@ func parseApplyInput(data []byte) ([]*feedView, error) {
 	if len(trim) == 0 {
 		return nil, fmt.Errorf("input must be a feed object or array of feed objects")
 	}
+	// v2's Unmarshal, as decodeJSON's (D95): a member named twice and invalid
+	// UTF-8 are refused, and names match their fields exactly.
 	if trim[0] == '[' {
 		var views []*feedView
-		if err := json.Unmarshal(data, &views); err != nil {
+		if err := jsonv2.Unmarshal(data, &views); err != nil {
 			return nil, fmt.Errorf("decode array: %w", err)
 		}
 		return views, nil
 	}
 	if trim[0] == '{' {
 		var view feedView
-		if err := json.Unmarshal(data, &view); err != nil {
+		if err := jsonv2.Unmarshal(data, &view); err != nil {
 			return nil, fmt.Errorf("decode object: %w", err)
 		}
 		return []*feedView{&view}, nil
@@ -730,9 +733,9 @@ func (o *EditCmd) Run() error {
 		return nil
 	}
 
-	// 4. Parse + validate id.
+	// 4. Parse + validate id. Strictly, as feed apply parses (D95).
 	var newView feedView
-	if err := json.Unmarshal(edited, &newView); err != nil {
+	if err := jsonv2.Unmarshal(edited, &newView); err != nil {
 		return fmt.Errorf("invalid JSON in %s: %w", tmpPath, err)
 	}
 	if newView.ID == nil || *newView.ID != o.ID {

@@ -823,6 +823,34 @@ func TestReaderJSONBodyRejectsTrailingData(t *testing.T) {
 	}
 }
 
+// TestServeJSONBodyRejectsDuplicateNamesAndInvalidUTF8's rows for the reader:
+// 400 from the decode and nothing written. A member's name matches its field
+// exactly, so a wrong-case name sets nothing and the body is missing its
+// required members (D95).
+func TestReaderJSONBodyRejectsDuplicateNamesAndInvalidUTF8(t *testing.T) {
+	seedReaderFixture(t)
+	rgen := readerSettings(t).RGen
+	for _, rt := range []struct{ path, body, want string }{
+		{"/api/read", `{"ids":[],"read":true,"ids":[0]}`, "decode request body"},
+		{"/api/read", "{\"ids\":[0],\"read\":true,\"note\":\"\xff\"}", "decode request body"},
+		{"/api/read/lane", `{"lane":"f:99","upto":3,"lane":"all"}`, "decode request body"},
+		{"/api/read/lane", "{\"lane\":\"all\xff\",\"upto\":3}", "decode request body"},
+		{"/api/saved", `{"id":0,"saved":false,"saved":true}`, "decode request body"},
+		{"/api/saved", "{\"id\":0,\"saved\":true,\"note\":\"\xc3(\"}", "decode request body"},
+		{"/api/read", `{"IDS":[0],"Read":true}`, "needs ids"},
+		{"/api/read/lane", `{"Lane":"all","UPTO":3}`, "needs lane and upto"},
+		{"/api/saved", `{"ID":0,"Saved":true}`, "needs id and saved"},
+	} {
+		rec := readerReq(t, newMux(), "POST", rt.path, rt.body)
+		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), rt.want) {
+			t.Errorf("POST %s %q = %d (%s), want 400 naming %q", rt.path, rt.body, rec.Code, rec.Body, rt.want)
+		}
+	}
+	if readerSettings(t).RGen != rgen {
+		t.Error("a refused body wrote")
+	}
+}
+
 // TestServeJSONBodyAllowsTrailingWhitespace's rows for the reader.
 func TestReaderJSONBodyAllowsTrailingWhitespace(t *testing.T) {
 	seedReaderFixture(t)
