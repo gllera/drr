@@ -74,3 +74,6 @@ export const sessionExpired = signal(false)
 
 // ── Status the settings footer reads ──────────────────────────────────────────
 export const refreshError = signal("")
+// The message of a newer API version a poll met ("" = none); app.ts shows the boot's Reload
+// prompt on it (D88, operator decision 2026-10-20).
+export const readerOutdated = signal("")

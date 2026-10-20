@@ -171,6 +171,39 @@ describe("refreshNow — one conditional GET /api/state", () => {
       expect(data.instance()).toBe("inst-1")
    })
 
+   // Operator decision 2026-10-20 (D88): a poll that meets a newer API version
+   // raises the boot's Reload prompt, once; app.ts shows it from model.readerOutdated.
+   it("a poll that meets a newer API version raises the reload signal once", async () => {
+      refresh.init(exclusive)
+      const seen: string[] = []
+      const { onChange } = await import("./signals") // the same module instance as model's, after resetModules
+      const stop = onChange(
+         () => model.readerOutdated(),
+         (m) => seen.push(m),
+      )
+      const newer = { status: 200, body: JSON.stringify({ ...s.state(), v: API_VERSION + 1 }) }
+      s.failNext(/^GET \/api\/state/, newer)
+      await refresh.refreshNow()
+      expect(seen).toHaveLength(1)
+      expect(seen[0]).toContain("older than the server")
+      // A second deploy mid-session answers a different version, hence a different
+      // message: only the once-per-page-load guard in refresh.ts keeps it quiet.
+      s.failNext(/^GET \/api\/state/, { status: 200, body: JSON.stringify({ ...s.state(), v: API_VERSION + 2 }) })
+      await refresh.refreshNow()
+      expect(seen).toHaveLength(1)
+      stop()
+   })
+
+   it("other poll failures never raise the reload signal", async () => {
+      refresh.init(exclusive)
+      s.failNext(/^GET \/api\/state/, { status: 500, body: '{"error":"boom"}' })
+      await refresh.refreshNow()
+      vi.spyOn(navigator, "onLine", "get").mockReturnValue(false)
+      s.failNext(/^GET \/api\/state/, { network: true })
+      await refresh.refreshNow()
+      expect(model.readerOutdated()).toBe("")
+   })
+
    it("offline failures stay silent", async () => {
       vi.spyOn(navigator, "onLine", "get").mockReturnValue(false)
       refresh.init(exclusive)

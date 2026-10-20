@@ -19,6 +19,7 @@ const OWNERS: Record<string, string> = {
    snapshot: "refresh.ts",
    storeGrown: "refresh.ts",
    refreshError: "refresh.ts",
+   readerOutdated: "refresh.ts",
    rendering: "app.ts",
    focus: "app.ts",
    split: "split.ts",

@@ -790,7 +790,11 @@ first but increase it while looking for more?") removed the 500 cap and its note
 now pages by keyset like a lane. The search rows stay informational per D77 (4) and measure
 `at=newest` pages, plus, as information, `newer_unread`'s walk on an `at=oldest` and an `at=<id>`
 page. D88 also raised `state.v` to 2 (§4.4): a shell from before it sends a cursor-less
-search, now a 400, so it meets `TooNewError` and its reload instead.
+search, now a 400. A tab opened before the deploy runs that shell: its next poll meets `TooNewError`
+(a line in the settings footer, no prompt) and it stops adopting state, while its searches keep
+answering 400 until it reloads; a reload or a new tab gets the new reader (the shell is
+network-first). From that reader on, a poll that meets a newer version shows the Reload prompt as
+the boot does (operator decision 2026-10-20: `v` stays 2).
 
 ### 4.4 Consistency, instance, live updates, versioning, errors
 
@@ -815,8 +819,11 @@ search, now a 400, so it meets `TooNewError` and its reload instead.
   awaits an in-flight outbox flush before sending. No SSE.
 - **Versioning**: `state.v` is the API version. The only skew left is a service-worker-cached old
   shell; a `v` above what the shell supports raises the existing `TooNewError` (`data.ts`) with its
-  reload-to-update message, reworded for the API version. A change an older shell cannot speak (a
-  route's grammar or its response) raises `v`: it is 2 since D88 (§4.3). The "Reader updated"
+  reload-to-update message, reworded for the API version: at boot it opens the Reload prompt, and
+  from D88's reader on a poll that meets a newer `v` shows the same prompt once per page load (a
+  dismissed one is not raised again; the settings footer's refresh error stays). A change an older
+  shell cannot speak (a route's grammar or its response) raises `v`: it is 2 since D88 (§4.3); a
+  shell that predates the rule only gets the footer line on a poll. The "Reader updated"
   snackbar remains the SW `controllerchange` notice.
 - **Compression**: JSON through the reverse proxy's `encode`; article bodies are already gzip.
 - **Errors**: handlers answer `{error}` JSON (400 / 404 / 409 / 410 / 412 / 415 / 5xx); `hostGuard`'s

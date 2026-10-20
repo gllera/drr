@@ -689,6 +689,23 @@ describe("boot on the read API", () => {
    })
 })
 
+// Operator decision 2026-10-20 (D88): a poll that meets a newer API version
+// (refresh.ts sets model.readerOutdated) shows the boot's Reload popup.
+describe("reader outdated (poll)", () => {
+   const popup = () => document.querySelector(".srr-popup") as HTMLElement
+   const text = () => document.querySelector(".srr-popup-text")!.textContent
+   const retry = () => document.querySelector(".srr-popup-retry") as HTMLButtonElement
+
+   it("shows the Reload popup, whose button reloads the page", async () => {
+      await boot()
+      M!.readerOutdated.set("This reader is older than the server (API v9, supported v2) — reload to update.")
+      expect(popup().classList.contains("srr-open")).toBe(true)
+      expect(text()).toContain("older than the server")
+      expect(retry().textContent).toBe("Reload")
+      expect(clickRetryReloads()).toBe(1)
+   })
+})
+
 // RDR-11: a redirected or non-JSON answer, or a 401, sets model.sessionExpired
 // (api.ts); the outbox keeps its queue and the one useful act is a reload.
 describe("session expired", () => {

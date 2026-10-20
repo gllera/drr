@@ -955,6 +955,14 @@ async function init() {
          if (expired) showSessionExpired()
       },
    )
+   // A later poll that meets a newer API version shows the boot's Reload prompt
+   // (D88, operator decision 2026-10-20); refresh.ts raises it once.
+   onChange(
+      () => model.readerOutdated(),
+      (msg) => {
+         if (msg !== "") showError(new Error(msg), () => location.reload(), "Reload")
+      },
+   )
    // The boot (design §4.4): GET /api/state — the request the shell's preload
    // warmed — and, when this device knows the instance, the landing list and
    // article beside it, memoized for the first route() below.
