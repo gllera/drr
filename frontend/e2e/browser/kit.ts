@@ -368,10 +368,6 @@ export const waitSnackbar = (p: Page, text: string) =>
 export const clickSnackbarAction = (p: Page) =>
    p.evaluate(() => (document.querySelector(".srr-snackbar .srr-snackbar-action") as HTMLElement | null)?.click())
 
-// A committed horizontal touch drag across the list row titled `title`, in
-// steps because Chrome coalesces touchmove. dx < 0 swipes left (read toggle),
-// dx > 0 right (★ Saved); 110px clears the 64px trigger. The row is centred
-// first: a swipe needs the row under the finger.
 // A horizontal swipe on the row titled `title`, in four steps. The row trigger
 // is 35% of the list's width (floored at 64px), so on the suites' 500px
 // viewport a committing `dx` is past 175px; the steps land fast enough that a

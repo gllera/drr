@@ -271,7 +271,7 @@ describe("browser: reader swipe pager", () => {
          expect(await $hash(p)).toBe(startHash)
          expect(await $title(p)).toBe(startTitle)
 
-         // ── committed rightward (prev) drag: 300px, well past the ~119px bar ──
+         // ── committed rightward (prev) drag: 300px, well past the ~95px bar ───
          // `slow`, so it commits on the distance bar alone: a fast drag lifts as a
          // flick, which commits at any distance and would hide a moved bar.
          const paged = await dragReader(p, 300, { slow: true })

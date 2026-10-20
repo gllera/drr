@@ -1165,12 +1165,26 @@ describe("browser: split view (two-pane desktop)", () => {
             )!
             row.scrollIntoView({ block: "center" })
             const r = row.getBoundingClientRect()
-            return { x: r.x + r.width / 2, y: r.y + r.height / 2 }
+            return { x: r.x + r.width / 2, y: r.y + r.height / 2, dx: r.width / 2 - 8 }
          })
          // Stepped, because Chrome coalesces touchmove — the same drag the row
-         // swipe suite uses; 110px clears the 64px trigger.
+         // swipe suite uses — from the row's centre to 8px inside its left edge.
+         // The row arms past 35% of the pane's width (gestures.ts
+         // ROW_SWIPE_FRACTION), ~133px in the 380px pane, so the release must
+         // commit on DISTANCE: a shorter drag commits only as a flick, whose
+         // last-segment speed is Puppeteer's round trip per move, not the test's,
+         // and under load it fell below the flick threshold and the swipe
+         // retracted (a 110px drag here failed 4 runs in 12 that way).
          const touch = await p.touchscreen.touchStart(at.x, at.y)
-         for (const step of [0.2, 0.5, 0.8, 1]) await touch.move(at.x - 110 * step, at.y)
+         for (const step of [0.2, 0.5, 0.8, 1]) await touch.move(at.x - at.dx * step, at.y)
+         // Armed before the lift: the commit is the distance's, never a flick's.
+         await p.waitForFunction(
+            () =>
+               [...document.querySelectorAll(".srr-list a.srr-row.srr-row-armed")].some(
+                  (e) => e.querySelector(".srr-row-title")?.textContent === "news title 6",
+               ),
+            { timeout: 5_000 },
+         )
          await touch.end()
 
          await p.waitForFunction(
