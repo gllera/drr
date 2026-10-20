@@ -926,28 +926,110 @@ describe("search", () => {
    it("a #pos past the first page opens the search at that id, and → walks on from there (spec §4.2, D88)", async () => {
       await load(big(150))
       await boot()
-      await nav.fromHash("10!q:item")
-      expect(nav.currentChron()).toBe(10)
+      // A match: resident with its neighbours, so a reload keeps the reader's place.
+      await expect(nav.fromHash("10!q:item")).resolves.toMatchObject({ has_left: true, has_right: true })
+      expect([nav.currentChron(), nav.isMember(10), nav.view().rows(11, "down", 1)]).toEqual([10, true, [10]])
       expect(lists()).toEqual([LIST("lane=search&q=item&unread=0&at=10")])
       await nav.right()
       await nav.right()
       expect(nav.currentChron()).toBe(8)
+      expect(lists()).toHaveLength(1)
    })
 
-   it("the pane a query left in place: Next steps from its id position, never an error (§7.5, D88)", async () => {
+   // Operator decision 2026-10-20, amending D88: a search lists only its
+   // matches. An article that is not one is shown in the reader but never
+   // listed, never counted, never a step target: from it ← has nothing and →
+   // is the newest match (D87's Next).
+   it("the pane a query left in place is no row: nothing asked about it, ← the end, → the newest match", async () => {
       s.commit([{ f: 2, t: "Other" }]) // 14, which no story query matches
       await boot()
       await nav.goTo(14)
       nav.applyFilter(["q:story"])
       s.requests.length = 0
-      // One at=14 page places it (its at-card) among the matches around it.
+      // The chrome sends no at=14: the pill counts the matches only.
       await expect(nav.probeCurrent()).resolves.toMatchObject({ has_left: false, has_right: true, right_count: 14 })
+      expect(lists()).toEqual([LIST("lane=search&q=story&unread=0&at=newest")])
+      expect([nav.isMember(14), nav.view().rows(13, "up", 1)]).toEqual([false, []])
+      expect(nav.laneEndSide(await nav.left().catch((e: unknown) => e))).toBe("prev")
       await nav.right()
       expect(nav.currentChron()).toBe(13)
+      expect(lists()).toEqual([LIST("lane=search&q=story&unread=0&at=newest")])
+   })
+
+   it("from an article older than every match, → is the newest match, never a dead Next", async () => {
+      s.commit([
+         { f: 2, t: "Fresh one" },
+         { f: 2, t: "Fresh two" },
+      ]) // 14, 15
+      await boot()
+      await nav.goTo(3) // Story 3, older than both
+      nav.applyFilter(["q:fresh"])
+      s.requests.length = 0
+      await expect(nav.probeCurrent()).resolves.toMatchObject({ has_left: false, has_right: true, right_count: 2 })
+      await nav.right()
+      expect(nav.currentChron()).toBe(15)
+      await nav.right()
+      expect(nav.currentChron()).toBe(14)
+      expect(lists()).toEqual([LIST("lane=search&q=fresh&unread=0&at=newest")])
+   })
+
+   it("a query with no match arms neither arrow from the pane's article", async () => {
+      await boot()
+      await nav.goTo(3)
+      nav.applyFilter(["q:cherry"])
+      await expect(nav.probeCurrent()).resolves.toMatchObject({ has_left: false, has_right: false, right_count: 0 })
+      expect(nav.laneEndSide(await nav.right().catch((e: unknown) => e))).toBe("next")
+      expect(nav.currentChron()).toBe(3)
+   })
+
+   it("a #<pos>!q: boot to a non-match shows it, lists no row for it, → the newest match past the page", async () => {
+      const f = new FakeServer().feed(0, { title: "Long" })
+      f.commit(Array.from({ length: 250 }, (_, i): NewArticle => ({ f: 0, t: i === 40 ? "Other" : `Item ${i}` })))
+      f.requests.length = 0
+      await load(f)
+      localStorage.setItem("drr-instance", "inst-1")
+      stop = outbox.init()
+      await data.init(nav.bootLanding("40!q:item"))
+      // The at=40 page holds 0..39 and 41..100: the newest match, 249, is not resident.
+      await expect(nav.fromHash("40!q:item")).resolves.toMatchObject({
+         article: { t: "Other" },
+         has_left: false,
+         has_right: true,
+         right_count: 100,
+      })
+      data.bootDone()
+      expect(lists()).toEqual([LIST("lane=search&q=item&unread=0&at=40")]) // the boot's, consumed
+      expect([nav.currentChron(), nav.isMember(40), nav.view().rows(41, "down", 1)]).toEqual([40, false, [39]])
+      expect(nav.laneEndSide(await nav.left().catch((e: unknown) => e))).toBe("prev")
+      s.requests.length = 0
+      // → fetches the newest match exactly as q does (laneEnd "first").
+      await nav.right()
+      expect(nav.currentChron()).toBe(249)
       expect(lists()).toEqual([
-         LIST("lane=search&q=story&unread=0&at=newest"),
-         LIST("lane=search&q=story&unread=0&at=14"),
+         LIST("lane=search&q=item&unread=0&at=newest"),
+         LIST("lane=search&q=item&unread=0&at=249"),
       ])
+   })
+
+   it("the player's jump-back and goTo show a non-match without listing it; → is the newest match", async () => {
+      s.commit([{ f: 2, t: "Other" }]) // 14
+      await boot()
+      nav.applyFilter(["q:story"])
+      await nav.listAnchor()
+      s.requests.length = 0
+      await expect(nav.goToArticle(14)).resolves.toMatchObject({
+         article: { t: "Other" },
+         has_left: false,
+         has_right: true,
+         right_count: 14,
+      })
+      expect(lists()).toEqual([LIST("lane=search&q=story&unread=0&at=14")])
+      expect([nav.currentChron(), nav.isMember(14), nav.isSearchFilter()]).toEqual([14, false, true])
+      await nav.right()
+      expect(nav.currentChron()).toBe(13)
+      // Its card is known now: showing it again asks nothing.
+      await nav.goTo(14)
+      expect([nav.currentChron(), lists()]).toEqual([14, [LIST("lane=search&q=story&unread=0&at=14")]])
    })
 
    it("q and e reach a search's newest and oldest match past the resident page (D88)", async () => {
@@ -1533,5 +1615,18 @@ describe("prefetch after a landing (§6.7)", () => {
       await nav.left() // travelling back from 11: 10, then 9 8 7 ahead
       await vi.waitFor(() => expect(urls()).toEqual(expect.arrayContaining([ART(9), ART(8), ART(7)])))
       expect(pf.calls.at(-1)).toBe("schedule 9")
+   })
+
+   it("a landing on a search's non-match warms Next's target: the newest match and on (operator decision 2026-10-20)", async () => {
+      s.commit([{ f: 2, t: "Other" }]) // 14, which no story query matches
+      await boot()
+      nav.applyFilter(["q:story"])
+      await nav.listAnchor()
+      s.requests.length = 0
+      pf.calls.length = 0
+      await nav.goToArticle(14)
+      await vi.waitFor(() => expect(urls()).toEqual(expect.arrayContaining([ART(13), ART(12), ART(11)])))
+      expect(urls()).not.toContain(ART(10))
+      expect(pf.calls.at(-1)).toBe("schedule 13")
    })
 })

@@ -63,6 +63,7 @@ export function emptyView(spec: LaneSpec): LaneView {
       note: "" as SearchNote,
       card: (): WindowCard | undefined => undefined,
       isMember: () => false,
+      highestMember: none,
       effectiveRead: () => false,
       back: none,
       forward: none,

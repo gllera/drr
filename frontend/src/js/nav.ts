@@ -254,23 +254,47 @@ export function laneToken(): string {
    return active.lane.spec.token
 }
 
-// Whether every article has an id position in the lane's view: the ordered
-// lanes and a search, both ordered windows (D88). One at=<id> page places an id
-// such a view does not hold, member or not (spec §4.2: `at` carries the
-// article's own card, which the window inserts at its id position). ★ Saved
-// answers its own non-members (§6.1).
+// Whether one at=<id> page places an id the view does not hold: the ordered
+// lanes and a search, both ordered windows (D88; spec §4.2: `at` carries the
+// article's own card, member or not). An ordered lane inserts that card at its
+// id position, so any id it is asked about gets a row there. A search lists
+// only its matches (operator decision 2026-10-20, amending D88): only a match
+// becomes a row, and an id is asked about only when a navigation names it — a
+// #pos, goTo, the player's jump-back, the q/e ends — never for the cursor's
+// step or chrome (outsideSearch). ★ Saved answers its own non-members (§6.1).
 function byId(spec: LaneSpec): boolean {
    return spec.kind !== "saved"
+}
+
+// A cursor a search does not list: a non-match (the pane a query left in
+// place, §7.5; a #pos's; the player's), or a match deeper than the resident
+// pages, which the reader does not ask about. It is shown, never stepped
+// from: ← has nothing and → is the newest match, as D87's Next went to the top
+// result (operator decision 2026-10-20, amending D88).
+function outsideSearch(v: LaneView, id: number): boolean {
+   return v.spec.kind === "search" && !v.isMember(id)
+}
+
+// A search's newest match when the view holds it: the top resident match with
+// nothing newer beyond it. −1 when the view holds no match (the search has
+// none); null when a newer one may lie past the resident top (a view entered at
+// a #pos's id), which laneEnd's at=newest finds.
+function newestMatch(v: LaneView): number | null {
+   const top = v.highestMember()
+   if (top === -1) return -1
+   return v.back(top) === -1 ? top : null
 }
 
 // ── Reading order over a view ────────────────────────────────────────────────
 // `id`'s neighbour: the ★ Saved ghost first (lane-saved.ts), then the view.
 // null = a page is needed — which is also an ordered view's answer for an id it
 // does not hold (§7.7: a null counts as a neighbour), since one at=<id> page
-// places it (stepFrom). A set view answers its own non-members (§6.1).
+// places it (stepFrom). A set view answers its own non-members (§6.1), and nav
+// a search's: no ←, → the newest match (outsideSearch).
 function neighbour(v: LaneView, id: number, dir: Dir): number | null {
    const g = ghostNeighbour(v, id, dir)
    if (g !== null) return g
+   if (outsideSearch(v, id)) return dir === "back" ? -1 : newestMatch(v)
    return dir === "back" ? v.back(id) : v.forward(id)
 }
 
@@ -278,16 +302,21 @@ function neighbour(v: LaneView, id: number, dir: Dir): number | null {
 //
 // An ordered view's non-member is still an article with an id position in the
 // lane: one read since this unread view opened (a Show-read flip under split
-// keeps the pane's article), a #pos's, a pane left by another lane — or by a
-// query (§7.5), whose article need not match (D88). Its at-card places it there
-// (spec §4.2, §6.2), and the step goes on in reading order (§6.1) — never to
-// the lane's landing, which sent → from a read article back to the first
-// unread. Only an id no row has falls back: forward is the landing, back the
-// end, as a set view answers its own non-members.
+// keeps the pane's article), a #pos's, a pane left by another lane. Its at-card
+// places it there (spec §4.2, §6.2), and the step goes on in reading order
+// (§6.1) — never to the lane's landing, which sent → from a read article back
+// to the first unread. Only an id no row has falls back: forward is the
+// landing, back the end, as a set view answers its own non-members.
+//
+// A search's non-member is no step target and asks nothing about itself
+// (operator decision 2026-10-20, amending D88): → is the newest match, fetched
+// as q fetches it (laneEnd "first") when the view does not hold it — a view
+// entered at a #pos's id — and ← the end (neighbour).
 async function stepFrom(v: LaneView, id: number, dir: Dir, deadline?: number): Promise<number> {
    const n = neighbour(v, id, dir)
    if (n !== null) return n
-   if (byId(v.spec) && !v.isMember(id)) {
+   if (outsideSearch(v, id)) return laneEnd(v, "first", deadline)
+   if (v.spec.kind === "ordered" && !v.isMember(id)) {
       if (!(await admit(v, id, deadline))) return dir === "back" ? -1 : v.landing()
       const m = neighbour(v, id, dir)
       if (m !== null) return m
@@ -295,9 +324,26 @@ async function stepFrom(v: LaneView, id: number, dir: Dir, deadline?: number): P
    return v.step(id, dir, { deadline })
 }
 
-// The next pill's count: the ghost's countdown, else the view's (§6.5).
+// The next pill's count: the ghost's countdown, else the view's (§6.5). From
+// outside a search, → is its newest resident match, so the pill counts it and
+// every match below it — every resident match, as a set view counts its whole
+// set from a non-member (operator decision 2026-10-20, amending D88).
 function aheadOf(v: LaneView, id: number): number {
+   if (outsideSearch(v, id)) {
+      const top = v.highestMember()
+      return top === -1 ? 0 : 1 + v.ahead(top)
+   }
    return ghostAhead(v, id) ?? v.ahead(id)
+}
+
+// The bodies a landing on `id` warms, nearest first: the view's lookahead in
+// the direction of travel (§6.7). From outside a search the view holds no
+// neighbour of `id`, so it warms Next's target — the newest match — and on from
+// there, as D87's set view warmed its landing (operator decision 2026-10-20).
+function lookaheadOf(v: LaneView, id: number, dir: Dir, n: number): number[] {
+   if (!outsideSearch(v, id)) return v.lookahead(id, dir, n)
+   const first = neighbour(v, id, dir)
+   return first === null || first < 0 ? [] : [first, ...v.lookahead(first, dir, n - 1)]
 }
 
 // The reader chrome, synchronously over the view (§7.7): has-left/right from
@@ -398,7 +444,7 @@ async function resolve(target: number, c: Committed): Promise<IShowFeed> {
    c.v.ensureMargin(target, c.dir)
    // Bodies about 3 ahead in the direction of travel, and the next one's media
    // (§6.7; spec §5.2).
-   const ahead = c.v.lookahead(target, c.dir, 3)
+   const ahead = lookaheadOf(c.v, target, c.dir, 3)
    state.prefetchArticles(ahead)
    if (ahead.length > 0) schedulePrefetch(ahead[0])
    return showFeed(article, c.v, target)
@@ -478,8 +524,9 @@ export function right(): Promise<IShowFeed> {
 // and absorbs it with an at=<id> page. A search reads down its newest-first
 // list (spec §5.3, D88), so its first member is at=newest and its last
 // at=oldest, past the pages resident; the request rides on the query's signal,
-// as the view's own pages do.
-async function laneEnd(v: LaneView, end: "first" | "last", deadline: number): Promise<number> {
+// as the view's own pages do. → from outside a search reaches its first member
+// the same way (stepFrom).
+async function laneEnd(v: LaneView, end: "first" | "last", deadline?: number): Promise<number> {
    if (!byId(v.spec) || v.note !== "") {
       const dir: Dir = end === "first" ? "back" : "forward"
       let id = v.landing()
@@ -516,24 +563,43 @@ export function last(o: Landing = {}): Promise<IShowFeed> {
 }
 
 // Make `id` resident in `v` when it can be: a member already, or — in an
-// ordered lane or a search (D88) — the at-card of an at=<id> page (spec §4.2:
-// a #pos to an article this view does not list still shows at its id position).
+// ordered lane — the at-card of an at=<id> page (spec §4.2: a #pos to an
+// article this view does not list still shows at its id position). A search
+// sends the same page (D88) and answers true only when the id became a
+// resident match: a non-match is shown but never listed (operator decision
+// 2026-10-20), its card kept outside the rows (holds).
 async function admit(v: LaneView, id: number, deadline?: number): Promise<boolean> {
    if (v.isMember(id)) return true
    if (!byId(v.spec) || !Number.isSafeInteger(id) || id < 0) return false
    return v.jump(id, { deadline })
 }
 
+// Whether a landing may show `id` with what `v` holds: a member, or a search's
+// non-match whose own card an at=<id> page carried — shown in the reader, never
+// listed (operator decision 2026-10-20, amending D88). An id no row has is
+// neither.
+function holds(v: LaneView, id: number): boolean {
+   return v.isMember(id) || (v.spec.kind === "search" && v.card(id) !== undefined)
+}
+
+// An explicit navigation's test (goTo, a #pos, the player's jump-back): admit
+// `id` unless `v` holds it already, then whether it does.
+async function shows(v: LaneView, id: number, deadline?: number): Promise<boolean> {
+   if (!holds(v, id)) await admit(v, id, deadline)
+   return holds(v, id)
+}
+
 // Land on an exact article, shown and marked: opening a list row, Escape and
 // the open-reader button from the list, the split view's first step from the
 // placeholder. An id the view cannot hold (§7.6: a set lane's non-member, an
 // id no row has) lands on the placeholder: showing an article nobody asked
-// for is exactly what a landing must not do.
+// for is exactly what a landing must not do. A search's non-match whose row
+// exists is shown, never listed (shows).
 export async function goTo(idx: number, o: Landing = {}): Promise<IShowFeed> {
    const deadline = budget()
    const a = active
    const v = await viewOf(a, { deadline })
-   const ok = await ofLanding(a, admit(v, idx, deadline))
+   const ok = await ofLanding(a, shows(v, idx, deadline))
    if (a !== active) throw new SupersededLanding()
    const c: Committed = { a, v, deadline, replace: o.replace ?? false, dir: "forward" }
    return ok ? resolve(idx, c) : land(-1, c)
@@ -548,28 +614,32 @@ interface Opened {
 
 // Enter `lane` with its view opened AT `id` (§6.4: a #pos into another lane,
 // the player's fallback to all), so one page both places `id` and says whether
-// it has a row; a view opened there is never jumped to it again (5f-f). When no
+// it has a row; a view opened there is never jumped to it again (5f-f). A
+// search's non-match is shown from that view, which lists the matches around
+// it and no row for it (operator decision 2026-10-20, amending D88). When no
 // row has it (an expired id, one above last_id: §7.6) that page's landing is
-// not the lane's — it is the first unread among the cards around `id` — so the
-// lane is entered again at first_unread: one more list request, and none for
-// the article (RDR-10). An id that is no position at all asks nothing about it.
+// not the lane's — it is the first unread among the cards around `id`, a
+// search's newest card among them — so the lane is entered again at its own
+// landing: one more list request, and none for the article (RDR-10). An id
+// that is no position at all asks nothing about it.
 async function enterAt(lane: Lane, id: number, deadline: number): Promise<Opened> {
    if (Number.isSafeInteger(id) && id >= 0) {
       const a = enter(lane)
       const v = await viewOf(a, { deadline, anchor: id })
-      if (v.isMember(id)) return { a, v, ok: true }
+      if (holds(v, id)) return { a, v, ok: true }
    }
    const a = enter(lane)
    return { a, v: await viewOf(a, { deadline }), ok: false }
 }
 
-// The view the player's jump-back lands in: an ordered lane or a search keeps
-// the article (its at-card, D88); ★ Saved, when it lacks it, falls back to all,
-// the lane a bare #pos resolves under (§7.6).
+// The view the player's jump-back lands in: an ordered lane keeps the article
+// (its at-card), and so does a search (D88) — a match as a row, a non-match
+// shown only (operator decision 2026-10-20); ★ Saved, when it lacks it, falls
+// back to all, the lane a bare #pos resolves under (§7.6).
 async function playerView(id: number, deadline: number): Promise<Opened> {
    const a = active
    const v = await viewOf(a, { deadline })
-   if (byId(v.spec) || v.isMember(id)) return { a, v, ok: await ofLanding(a, admit(v, id, deadline)) }
+   if (byId(v.spec) || v.isMember(id)) return { a, v, ok: await ofLanding(a, shows(v, id, deadline)) }
    return enterAt(makeLane([]), id, deadline)
 }
 
@@ -587,13 +657,15 @@ export async function goToArticle(id: number): Promise<IShowFeed> {
 // shown keeps its view (RDR-27); nav re-enters on every Show-read flip (the
 // onChange below), so a view still open was opened under the filter shown. Any
 // other lane is an explicit entry, an ordered one or a search (D88) opened at
-// the pos itself.
+// the pos itself. A search's pos that is a match is a row with its neighbours,
+// so a reload keeps the reader's place; a non-match is shown, never listed
+// (operator decision 2026-10-20, amending D88).
 async function hashView(lane: Lane, pos: number, deadline: number): Promise<Opened> {
    const kept = sameLane(lane, active.lane) && active.view !== null
    if (!kept && pos >= 0 && byId(lane.spec)) return enterAt(lane, pos, deadline)
    const a = kept ? active : enter(lane)
    const v = await viewOf(a, { deadline })
-   return { a, v, ok: pos >= 0 && (await ofLanding(a, admit(v, pos, deadline))) }
+   return { a, v, ok: pos >= 0 && (await ofLanding(a, shows(v, pos, deadline))) }
 }
 
 // Restore a `#pos!tokens` hash: boot, a reload, back/forward into the reader.
@@ -669,12 +741,14 @@ export async function probeCurrent(): Promise<IShowFeed | null> {
    if (id < 0) return null
    const v = await currentView()
    // A cursor the ordered view does not list (the pane's article after a
-   // Show-read flip, or the one a query left in place, D88) is placed first, by
-   // the same at=<id> page its step would send: a null neighbour would arm both
-   // arrows, and a step off the lane's end would reject into the error popup.
-   // One no row has, or a page that failed, gets stepFrom's fallback: no ←, and
-   // → only toward the landing.
-   const placed = !byId(v.spec) || v.isMember(id) || (await admit(v, id, budget()).catch(() => false))
+   // Show-read flip) is placed first, by the same at=<id> page its step would
+   // send: a null neighbour would arm both arrows, and a step off the lane's end
+   // would reject into the error popup. One no row has, or a page that failed,
+   // gets stepFrom's fallback: no ←, and → only toward the landing. A search
+   // asks nothing about a cursor it does not list — the pane a query left in
+   // place (§7.5) is no row of it — and its chrome is neighbour's: no ←, → while
+   // the search has a match (operator decision 2026-10-20, amending D88).
+   const placed = v.spec.kind !== "ordered" || v.isMember(id) || (await admit(v, id, budget()).catch(() => false))
    const f = showFeed(await articleOf(v, id), v, id)
    return placed ? f : { ...f, has_left: false, has_right: v.landing() !== -1 }
 }
@@ -707,8 +781,9 @@ export function isRead(id: number): boolean {
    return view().effectiveRead(id)
 }
 
-// Whether the active view holds `id` (an inserted at-card counts): the split
-// pane asks it of the article it shows when the list's lane changes.
+// Whether the active view holds `id` (an ordered lane's inserted at-card
+// counts; a search's non-match never does, operator decision 2026-10-20): the
+// split pane asks it of the article it shows when the list's lane changes.
 export function isMember(id: number): boolean {
    return view().isMember(id)
 }

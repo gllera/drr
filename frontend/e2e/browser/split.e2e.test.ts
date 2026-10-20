@@ -617,30 +617,42 @@ describe("browser: split view (two-pane desktop)", () => {
    // Typing a query is the same rebuild from the other direction — and it used to
    // leave the toolbar arrows DEAD as well as desynced, because nav's cursor had
    // moved to a hit while the reader still showed the article behind it. The
-   // article is no match, newer than every hit: → steps to the next OLDER match
-   // (spec §5.3, D88), the first hit.
+   // article is no match, older than every hit: a search lists only its matches
+   // and the article is no row of it, so Next lands on the NEWEST match, the top
+   // of the list (D87's behaviour, restored by the operator decision of
+   // 2026-10-20 that amends D88).
    it("keeps the reader steppable while a search query rebuilds the pane", async () => {
       await withPage(browser, async (p) => {
          await p.setViewport({ width: 1280, height: 900 })
          await p.goto(`${baseUrl}#!`, { waitUntil: "load" })
          await waitList(p)
-         await clickRow(p, "sport title 2")
+         await clickRow(p, "news title 2")
          await waitReader(p)
          const shown = await p.evaluate(() => document.querySelector(".srr-title")?.textContent)
 
          await p.keyboard.press("/")
          await p.waitForFunction(() => document.body.classList.contains("srr-searching"), { timeout: 20_000 })
-         await p.keyboard.type("news")
+         await p.keyboard.type("sport")
          await p.waitForFunction(
-            () => [...document.querySelectorAll(".srr-list a.srr-row")].some((r) => /news/i.test(r.textContent || "")),
+            () => [...document.querySelectorAll(".srr-list a.srr-row")].some((r) => /sport/i.test(r.textContent || "")),
             { timeout: 20_000 },
          )
-         // The pane rebuilt into the results, the reader kept its article…
+         // The pane rebuilt into the results, the reader kept its article, which
+         // is no row of them…
          expect(await p.evaluate(() => document.querySelector(".srr-title")?.textContent)).toBe(shown)
-         // …and Next still steps it rather than sitting inert.
+         const titles = await p.$$eval(".srr-list a.srr-row .srr-row-title", (els) => els.map((e) => e.textContent))
+         expect(titles).not.toContain(shown)
+         expect(titles[0]).toBe("sport title 14")
+         // …and Next still steps it rather than sitting inert: to the newest match.
+         await p.waitForFunction(() => document.querySelector<HTMLButtonElement>(".srr-next")?.disabled === false, {
+            timeout: 20_000,
+         })
          const before = await p.evaluate(() => location.hash)
          await p.evaluate(() => document.querySelector<HTMLButtonElement>(".srr-next")?.click())
          await p.waitForFunction((h) => location.hash !== h, { timeout: 20_000 }, before)
+         await p.waitForFunction(() => document.querySelector(".srr-title")?.textContent === "sport title 14", {
+            timeout: 20_000,
+         })
 
          // The bar reserves its OWN height in the pane: a short query adds the
          // note line, and a fixed reserve then left the bar sitting on the

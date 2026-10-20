@@ -716,8 +716,8 @@ alone. `search` is an ordered lane whose members are the matches of `(q, scope)`
     rest above it; when one side has fewer, the other side fills the shortfall, so a page holds
     `min(limit, lane size)` cards; a member anchor is included. `first_unread` is the lowest unread member, else
     `newest`. The `at` field always carries the anchor article's own card (`null` if no row exists),
-    member or not, and the client inserts it at its id position (a `#pos` deep link, an article that
-    left the unread view).
+    member or not, and an ordered lane's client inserts it at its id position (a `#pos` deep link, an
+    article that left the unread view); a search's client shows a non-member without listing it (§5.3).
   - `before=<id>` / `after=<id>`: the `limit` members strictly below / above `id`.
 
   Cards are newest-first. `unread=1` restricts to `read = 0` at request time.
@@ -767,7 +767,11 @@ The **server** builds the FTS5 expression from `foldSearchText(q)` split on spac
   `newer_unread` (§4.2, on `at=` and `after=` pages; `at=newest` has nothing above it, `before=`
   never counts) needs each match's `read` flag, so it reads one article row per match above the
   page's newest card until 1,000 unread are counted — on a mostly-read store a long walk of the
-  matches above the page. `make perf` measures it in two information rows, `"con"* at=oldest
+  matches above the page. A search page keeps it, exactly as a lane page (operator decision
+  2026-10-20, D88): the walk measured 58–82 ms p95 on the 1M store for `"con"*`, and a keystroke
+  sends `at=newest` (nothing above it), so it is paid only by a navigation that names an id (a `#pos`
+  deep link, the player's jump-back), the `e` key (`at=oldest`) and an `after=` page after a store
+  refresh. `make perf` measures it in two information rows, `"con"* at=oldest
   (newer_unread walk)` and `"con"* at=<id> (newer_unread walk)` (D88). An orphan FTS row (corruption only)
   still takes a slot of the cut's inner `LIMIT` (the page's `limit` plus one row, which answers
   `more_older` / `more_newer`) and is never listed, so a page can come one card short and
@@ -937,7 +941,7 @@ As in srr, except:
   Next pill = the resident unread cards after the cursor in its range, plus that range's top-edge
   `newer_unread`. In ★ Saved, the remaining resident set; no request. In a search, the resident matches after
   the cursor in reading order, read or not (D87's countdown; no total is known, so it grows as older
-  pages load).
+  pages load); from an article that is not a match, every resident match.
 - **Badges** come from `state.feeds[].unread` and `state.watch[].unread` with §4.4's ordering rule. A
   watch lane's badge is its unread hits (a change from srr's total hit count); the watch-rule card
   that showed Matches = `total` and Coverage = `since` → now went with the picker's Info mode (D82),
@@ -973,8 +977,12 @@ As in srr, except:
   it pages `before=<lowest resident>` as the list scrolls older and `after=<highest>` on a refresh,
   its top terminus reads LATEST and its bottom OLDEST, and the list draws its day dividers as in an
   ordered lane. ←/→ and the next pill follow the response's order, newest first (D87): → is the
-  next older match, ← the next newer (D31 kept), and an article that is not resident is admitted by
-  `at=<id>` and stepped from there. A superseded request is aborted on each debounced keystroke, and
+  next older match, ← the next newer (D31 kept). A search lists only its matches (operator decision
+  2026-10-20, D88): the article on screen when a query is typed stays in the pane but is never a
+  row, no request is sent for it on a keystroke, and from it ← has nothing and → is the newest match
+  (`at=newest`, as the `q` key). Only a navigation that names an id (a `#pos` hash, the player's
+  jump-back, `goTo`) sends `at=<id>`: a match becomes a resident row with its neighbours and keeps
+  its place, a non-match is shown without a row, and an id with no row lands on the placeholder. A superseded request is aborted on each debounced keystroke, and
   a page that resolves after its abort is dropped. Below the 3-letter rule (§4.3) — counted in code
   points, `[...word].length`, over the same `fold()` — it shows "Type at least 3 letters" and sends
   nothing. There is no truncation note (the 500 cap and its note went with D88); only the entry

@@ -104,14 +104,26 @@ describe("split view — panes built outside a list command", () => {
          storage: { "srr-unread-only": "0" },
       })
       try {
-         // "news title 31" is no match for "title 1", but a search is an ordered
-         // window (D88): at=31 admits the id at its position, so the reader shows
-         // the article rather than resting on a placeholder.
+         // "news title 31" is no match for "title 1". A search lists only its
+         // matches (operator decision 2026-10-20, amending D88): the at=31 page
+         // places the matches around it, and the reader shows the article the
+         // link names without a row for it.
          await page.waitForFunction(() => document.querySelector(".srr-title")?.textContent === "news title 31", {
             timeout: 20_000,
          })
          await waitList(page)
          await page.waitForFunction(() => document.body.classList.contains("srr-searching"), { timeout: 10_000 })
+         const titles = await page.$$eval(".srr-list a.srr-row .srr-row-title", (els) => els.map((e) => e.textContent))
+         expect(titles).toEqual(["news title 1"]) // no row for 31; "1" is a short last word, a whole word (spec §4.3)
+         // Next is the newest match, the top of the list.
+         await page.waitForFunction(() => document.querySelector<HTMLButtonElement>(".srr-next")?.disabled === false, {
+            timeout: 20_000,
+         })
+         expect(await page.$eval(".srr-prev", (b) => (b as HTMLButtonElement).disabled)).toBe(true)
+         await page.evaluate(() => document.querySelector<HTMLButtonElement>(".srr-next")?.click())
+         await page.waitForFunction(() => document.querySelector(".srr-title")?.textContent === "news title 1", {
+            timeout: 20_000,
+         })
       } finally {
          await close()
       }

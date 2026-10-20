@@ -237,10 +237,32 @@ describe("search over the ordered window (D88)", () => {
       expect([v.landing(), v.back(158), v.back(160), v.back(162)]).toEqual([158, 160, 162, -1])
    })
 
+   // Operator decision 2026-10-20, amending D88: a search lists only its
+   // matches. The at=<id> page of a non-match places the matches around it and
+   // carries its own card (spec §4.2), which the view keeps for the reader's
+   // pane — never a row, never counted, never a neighbour.
+   it("an at=<id> page whose anchor is a non-match lists the matches around it and no row for it", async () => {
+      const v = await win.openSearch(wire(), search("banana"), signal(), 100) // apple 100: no banana
+      expect(lists()).toEqual([LIST("lane=search&q=banana&unread=0&at=100")])
+      expect(column(v)).toEqual(BANANAS) // every banana fits the page; 100 is not among them
+      expect(v.resident().map((c) => c.id)).toEqual(expect.arrayContaining(BANANAS))
+      expect(v.resident()).toHaveLength(BANANAS.length)
+      expect([v.isMember(100), v.seed(100), v.landing(), v.highestMember()]).toEqual([false, 159, 159, 159])
+      // 111 and 95 are neighbours: nothing lies between them in the list.
+      expect([v.forward(111), v.back(95), v.rows(111, "down", 1), v.rows(95, "up", 1)]).toEqual([95, 111, [95], [111]])
+      expect([v.ahead(111), v.ahead(159)]).toEqual([6, 9]) // matches only
+      // The card stays known, outside the rows: the pane's feed, flag and tombstone.
+      expect([v.card(100)?.t, v.effectiveRead(100)]).toEqual(["apple 100", false])
+      // A later jump to another non-match adds no row either.
+      expect(await v.jump(50)).toBe(false)
+      expect(lists()[1]).toBe(LIST("lane=search&q=banana&unread=0&at=50"))
+      expect([column(v), v.isMember(50), v.card(50)?.t]).toEqual([BANANAS, false, "apple 50"])
+   })
+
    it("a sent query with no match is an empty view: landing −1, both edges the end; a refresh sends at=oldest", async () => {
       const v = await win.openSearch(wire(), search("cherry"), signal())
       expect(lists()).toEqual([LIST("lane=search&q=cherry&unread=0&at=newest")])
-      expect([v.note, v.landing(), v.seed(-1), v.resident().length]).toEqual(["", -1, -1, 0])
+      expect([v.note, v.landing(), v.seed(-1), v.resident().length, v.highestMember()]).toEqual(["", -1, -1, 0, -1])
       expect([v.edge(-1, "up"), v.edge(-1, "down"), v.forward(-1), v.back(-1), v.ahead(-1)]).toEqual([
          "end",
          "end",

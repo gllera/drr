@@ -135,7 +135,9 @@ The deep-dives of the layout, gesture, formatting and reactive modules are in
   pager preview synchronously. A page is requested only within 5 cards of an edge, and ranges merge
   only where the incoming page's own coverage reaches them. A search is an ordered window over its
   matches (`OrderedWindow`, D88): it lands on its newest match, reads down its list (→ the next
-  older match) and pages `before=` as the list scrolls; ★ Saved alone is the set window over its
+  older match) and pages `before=` as the list scrolls. It lists only its matches: an `at=<id>` card
+  that is not one is kept in a side map, never a row, and from it ← has nothing and → is the newest
+  match (operator decision 2026-10-20). ★ Saved alone is the set window over its
   save-ordered set.
 - **Time budget** (D35): every nav landing carries one 45 s deadline; each request's timer is
   `min(30 s, deadline − now)`. The poll awaits only the outbox flush and one state request.

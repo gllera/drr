@@ -69,14 +69,21 @@ export interface LaneView {
    readonly dividers: boolean // day dividers: ordered lanes, w: included (RDR-22), and search (D87); not ★ Saved
    readonly note: SearchNote
 
+   // The card the view knows for `id`: a member's, or a search's non-match
+   // at-card, which no row holds (operator decision 2026-10-20, amending D88).
    card(id: number): WindowCard | undefined
-   isMember(id: number): boolean // resident in this view's order (an inserted at-card counts)
+   isMember(id: number): boolean // resident in this view's order (an ordered lane's inserted at-card counts)
    effectiveRead(id: number): boolean // deps.effectiveRead over the card and its page's rgen
 
+   // The highest id the view holds as a member, −1 when none: a search's newest
+   // resident match, which nav steps to from outside it (operator decision
+   // 2026-10-20, amending D88).
+   highestMember(): number
    // The resident neighbour in reading order; −1 = the lane's end; null = a page
    // is needed first (an open edge, or another range beyond whose distance is
    // unknown). An ordered view, a search's included (D88), answers null for an
-   // id it does not hold: one at=<id> page places it (nav's admit).
+   // id it does not hold: one at=<id> page places an ordered lane's (nav's
+   // admit); nav answers a search's non-member itself (stepFrom).
    back(id: number): number | null
    forward(id: number): number | null
    // The neighbour, paging as needed (one request per edge, shared); −1 at the
@@ -86,7 +93,8 @@ export interface LaneView {
    compare(a: number, b: number): number // > 0 when a is LATER than b in reading order (§7.3)
    // Makes `id` resident: an at=<id> page absorbed into this view (a #pos,
    // goTo or the player's jump-back on an id the window does not hold). True
-   // when `id` is resident afterwards; false when no row has it.
+   // when `id` is resident afterwards; false when no row has it — or, in a
+   // search, when it is no match (its card is known then, never a row).
    jump(id: number, o?: { deadline?: number }): Promise<boolean>
    landing(): number // where an entry lands (§6.4); −1 = empty
    // The next pill (§6.5); from a non-member of a set lane, the whole set. A
@@ -247,8 +255,9 @@ type Way = "older" | "newer"
 // forward is the next OLDER match, paging before=<lowest> past the resident
 // bottom; back the next newer one, paging after=<highest> past the top (rows
 // there only after a refresh). Its landing is the entry page's newest card and
-// its next pill counts down the list. An ordered lane reads up its list:
-// forward is the next newer id.
+// its next pill counts down the list. It lists only its matches: an at=<id>
+// page's non-match is no row (operator decision 2026-10-20, amending D88). An
+// ordered lane reads up its list: forward is the next newer id.
 class OrderedWindow implements LaneView {
    readonly spec: LaneSpec
    readonly unread: boolean
@@ -257,7 +266,11 @@ class OrderedWindow implements LaneView {
    readonly note: SearchNote
    private readonly deps: WindowDeps
    private readonly down: boolean // a search: reading order runs down the list (D88)
-   private readonly cards = new Map<number, WindowCard>() // every card received (spec §5.2)
+   private readonly cards = new Map<number, WindowCard>() // every member's card received (spec §5.2)
+   // A search's non-match at-cards: known for the reader's pane — its feed, its
+   // flag, its tombstone — never a row, a count or a neighbour (operator
+   // decision 2026-10-20, amending D88).
+   private readonly outside = new Map<number, WindowCard>()
    private ranges: Range[] = [] // by highest id, descending; spans pairwise disjoint
    private readonly rangeOf = new Map<number, Range>()
    private readonly inflight = new Map<string, Promise<number>>() // one request per cursor
@@ -276,15 +289,20 @@ class OrderedWindow implements LaneView {
    }
 
    card(id: number): WindowCard | undefined {
-      return this.cards.get(id)
+      return this.cards.get(id) ?? this.outside.get(id)
    }
 
    isMember(id: number): boolean {
       return this.rangeOf.has(id)
    }
 
+   highestMember(): number {
+      const top = this.ranges[0]
+      return top === undefined ? -1 : highest(top)
+   }
+
    effectiveRead(id: number): boolean {
-      const c = this.cards.get(id)
+      const c = this.card(id)
       return c !== undefined && this.deps.effectiveRead(c, c.rgen)
    }
 
@@ -440,7 +458,8 @@ class OrderedWindow implements LaneView {
       return Promise.resolve(0)
    }
 
-   // Every card received joins a range (absorb), so the cards are the members.
+   // Every member's card received joins a range (absorb), so the cards are the
+   // members; a search's non-match at-cards are not among them.
    resident(): readonly WindowCard[] {
       return [...this.cards.values()]
    }
@@ -574,15 +593,22 @@ class OrderedWindow implements LaneView {
          olderGen: page.gen,
          newerGen: page.gen,
       }
-      // The at-card: the anchor article's own card, member or not, inserted at
-      // its id position (spec §4.2). Outside the coverage (possible only with a
-      // limit of 1) it proves nothing but itself.
+      // The at-card: the anchor article's own card, member or not (spec §4.2).
+      // An ordered lane inserts a non-member's at its id position; outside the
+      // coverage (possible only with a limit of 1) it proves nothing but itself.
+      // A search lists only its matches (operator decision 2026-10-20, amending
+      // D88): a member anchor is among the page's cards, so an at-card that is
+      // not is a non-match, kept outside the rows — never listed, never counted
+      // by ahead, never a neighbour — and never replaced, as a card never is.
       const at = "at" in page ? page.at : null
       let alone: Range | null = null
       if (at !== null && !run.ids.includes(at.id)) {
-         take(at)
-         if (at.id >= cov.lo && at.id <= cov.hi) run.ids = unionDesc([run.ids, [at.id]])
-         else alone = { ...run, ids: [at.id], moreOlder: true, moreNewer: true, newerUnread: 0 }
+         if (this.down) takeCard(at, page.rgen, this.outside, this.cardCache)
+         else {
+            take(at)
+            if (at.id >= cov.lo && at.id <= cov.hi) run.ids = unionDesc([run.ids, [at.id]])
+            else alone = { ...run, ids: [at.id], moreOlder: true, moreNewer: true, newerUnread: 0 }
+         }
       }
       this.insert(run, cov)
       if (alone !== null) this.insert(alone, { lo: alone.ids[0], hi: alone.ids[0] })
@@ -686,6 +712,10 @@ abstract class SetWindow implements LaneView {
 
    isMember(id: number): boolean {
       return this.index(id) >= 0
+   }
+
+   highestMember(): number {
+      return this.order().reduce((m, id) => Math.max(m, id), -1)
    }
 
    effectiveRead(id: number): boolean {
