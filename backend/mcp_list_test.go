@@ -1,0 +1,266 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"testing"
+
+	"drr/engine"
+)
+
+func mcpIDs(out listArticlesOut) []int {
+	ids := make([]int, len(out.Articles))
+	for i, a := range out.Articles {
+		ids[i] = a.ChronIdx
+	}
+	return ids
+}
+
+func intp(n int) *int { return &n }
+
+// The mcpTestStore ids: 0..5 newest last; feed f0 (tag news) holds the even
+// ids, f1 (tag tech) the odd ones.
+
+func TestMCPListArticlesAfter(t *testing.T) {
+	mcpTestStore(t)
+	cases := []struct {
+		name string
+		in   listArticlesIn
+		ids  []int
+		tot  int
+	}{
+		{"after 2 bounds the total", listArticlesIn{After: intp(2)}, []int{5, 4, 3}, 3},
+		{"after with before", listArticlesIn{After: intp(0), Before: intp(4)}, []int{3, 2, 1}, 5},
+		{"after 0 alone", listArticlesIn{After: intp(0)}, []int{5, 4, 3, 2, 1}, 5},
+		{"after -1 lists everything", listArticlesIn{After: intp(-1)}, []int{5, 4, 3, 2, 1, 0}, 6},
+		{"after the newest id lists nothing", listArticlesIn{After: intp(5)}, []int{}, 0},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			_, out, err := mcpListArticles(ctx, nil, c.in)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := mcpIDs(out); !slices.Equal(got, c.ids) {
+				t.Errorf("ids = %v, want %v", got, c.ids)
+			}
+			if out.Total != c.tot {
+				t.Errorf("Total = %d, want %d", out.Total, c.tot)
+			}
+		})
+	}
+}
+
+func TestMCPListArticlesExclude(t *testing.T) {
+	_, f0, f1 := mcpTestStore(t)
+	cases := []struct {
+		name string
+		in   listArticlesIn
+		ids  []int
+	}{
+		{"by id", listArticlesIn{ExcludeFeedIDs: []int{f0.id}}, []int{5, 3, 1}},
+		{"by tag", listArticlesIn{ExcludeTags: []string{"tech"}}, []int{4, 2, 0}},
+		{"both together", listArticlesIn{ExcludeFeedIDs: []int{f0.id}, ExcludeTags: []string{"tech"}}, []int{}},
+		{"feed_ids naming an excluded feed", listArticlesIn{FeedIDs: []int{f0.id}, ExcludeFeedIDs: []int{f0.id}}, []int{}},
+		{"tags minus an id", listArticlesIn{Tags: []string{"news", "tech"}, ExcludeFeedIDs: []int{f1.id}}, []int{4, 2, 0}},
+		{"everything excluded", listArticlesIn{ExcludeTags: []string{"news", "tech"}}, []int{}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			_, out, err := mcpListArticles(ctx, nil, c.in)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := mcpIDs(out); !slices.Equal(got, c.ids) {
+				t.Errorf("ids = %v, want %v", got, c.ids)
+			}
+			if out.Total != len(c.ids) {
+				t.Errorf("Total = %d, want %d", out.Total, len(c.ids))
+			}
+		})
+	}
+}
+
+func TestMCPListArticlesExcludeRefusesUnknown(t *testing.T) {
+	mcpTestStore(t)
+	_, _, err := mcpListArticles(ctx, nil, listArticlesIn{ExcludeFeedIDs: []int{7}})
+	if err == nil || err.Error() != "exclude_feed_ids: no feed has id 7" {
+		t.Errorf("err = %v", err)
+	}
+	_, _, err = mcpListArticles(ctx, nil, listArticlesIn{ExcludeTags: []string{"x"}})
+	if err == nil || err.Error() != `exclude_tags: no feed carries tag "x"` {
+		t.Errorf("err = %v", err)
+	}
+}
+
+func TestMCPListArticlesExcerpt(t *testing.T) {
+	db, _ := setupTestDB(t)
+	stubPassthroughResolve()
+	f := &Feed{Title: "Chat", URL: "https://c.example/f", Tag: "chat"}
+	seedFeed(t, db, f)
+	putArticles(t, &Item{Feed: f, Title: "", Content: `<p>Hello <a href="https://x.example/">brave</a>   new</p><p>world</p>`, Link: "l"})
+
+	_, out, err := mcpListArticles(ctx, nil, listArticlesIn{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a := out.Articles[0]; a.Excerpt != "" || a.ExcerptTruncated {
+		t.Errorf("excerpt without excerpt_chars: %+v", a)
+	}
+
+	_, out, err = mcpListArticles(ctx, nil, listArticlesIn{ExcerptChars: 1000})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a := out.Articles[0]; a.Excerpt != "Hello brave new world" || a.ExcerptTruncated || a.Content != "" {
+		t.Errorf("titleless excerpt: %+v", a)
+	}
+
+	_, out, err = mcpListArticles(ctx, nil, listArticlesIn{ExcerptChars: 5, IncludeContent: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a := out.Articles[0]; a.Excerpt != "Hello" || !a.ExcerptTruncated || !strings.Contains(a.Content, "<p>") {
+		t.Errorf("excerpt with content: %+v", a)
+	}
+
+	for _, n := range []int{-1, 1001} {
+		_, _, err = mcpListArticles(ctx, nil, listArticlesIn{ExcerptChars: n})
+		if err == nil || err.Error() != "excerpt_chars must be between 0 and 1000" {
+			t.Errorf("excerpt_chars %d: err = %v", n, err)
+		}
+	}
+}
+
+func bigArticles(t *testing.T, n, textBytes int) {
+	t.Helper()
+	db, _ := setupTestDB(t)
+	stubPassthroughResolve()
+	f := &Feed{Title: "Big", URL: "https://b.example/f", Tag: "big"}
+	seedFeed(t, db, f)
+	body := "<p>" + strings.Repeat("word ", textBytes/5) + "</p>"
+	items := make([]*Item, n)
+	for i := range items {
+		items[i] = &Item{Feed: f, Title: fmt.Sprintf("a%d", i), Content: body, Link: "l"}
+	}
+	putArticles(t, items...)
+}
+
+func TestMCPListArticlesExcerptPageBudget(t *testing.T) {
+	t.Run("short page continues after the last returned id", func(t *testing.T) {
+		bigArticles(t, 6, 20<<10)
+		_, out, err := mcpListArticles(ctx, nil, listArticlesIn{ExcerptChars: 1000, IncludeContent: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(out.Articles) != 2 || out.Total != 6 {
+			t.Fatalf("got %d articles, total %d; want a 2-article page of total 6", len(out.Articles), out.Total)
+		}
+		sum := 0
+		for _, a := range out.Articles {
+			b, _ := json.Marshal(a)
+			sum += len(b)
+		}
+		if sum > mcpExcerptPageBytes {
+			t.Errorf("page bytes %d over the budget", sum)
+		}
+		if got := mcpIDs(out); !slices.Equal(got, []int{5, 4}) {
+			t.Errorf("ids = %v", got)
+		}
+		if out.NextCursor == nil || *out.NextCursor != 4 {
+			t.Fatalf("NextCursor = %v, want 4", out.NextCursor)
+		}
+		_, out, err = mcpListArticles(ctx, nil, listArticlesIn{ExcerptChars: 1000, IncludeContent: true, Before: out.NextCursor})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := mcpIDs(out); !slices.Equal(got, []int{3, 2}) {
+			t.Errorf("second page ids = %v", got)
+		}
+	})
+
+	t.Run("one over-budget article comes back alone", func(t *testing.T) {
+		bigArticles(t, 3, 60<<10)
+		in := listArticlesIn{ExcerptChars: 1000, IncludeContent: true}
+		// Each page is one article and continues right after it, down to
+		// id 0, whose page has no cursor.
+		for _, want := range []int{2, 1, 0} {
+			_, out, err := mcpListArticles(ctx, nil, in)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := mcpIDs(out); !slices.Equal(got, []int{want}) || out.Total != 3 {
+				t.Fatalf("page after %v: ids %v, total %d; want [%d] of 3", in.Before, got, out.Total, want)
+			}
+			if want == 0 {
+				if out.NextCursor != nil {
+					t.Errorf("last page: NextCursor = %d, want none", *out.NextCursor)
+				}
+				break
+			}
+			if out.NextCursor == nil || *out.NextCursor != want {
+				t.Fatalf("NextCursor = %v, want %d", out.NextCursor, want)
+			}
+			in.Before = out.NextCursor
+		}
+	})
+
+	t.Run("a page that fits keeps the engine's cursor", func(t *testing.T) {
+		bigArticles(t, 3, 100)
+		_, out, err := mcpListArticles(ctx, nil, listArticlesIn{ExcerptChars: 50, Limit: 2})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(out.Articles) != 2 || out.NextCursor == nil || *out.NextCursor != 1 {
+			t.Errorf("articles %d, NextCursor %v", len(out.Articles), out.NextCursor)
+		}
+	})
+}
+
+func TestMCPListArticlesWithoutExcerptUnchanged(t *testing.T) {
+	bigArticles(t, 200, 2<<10)
+	_, out, err := mcpListArticles(ctx, nil, listArticlesIn{IncludeContent: true, Limit: 200})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(out.Articles) != 200 {
+		t.Errorf("got %d articles, want 200 (no budget without excerpts)", len(out.Articles))
+	}
+}
+
+// cancelAfter is a context whose Err reports Canceled once it has answered
+// nil n times: a client that goes away while its page is being built.
+type cancelAfter struct {
+	context.Context
+	n int
+}
+
+func (c *cancelAfter) Err() error {
+	if c.n == 0 {
+		return context.Canceled
+	}
+	c.n--
+	return nil
+}
+
+// The page loop checks the context before each article (final review I1), so
+// a client that went away stops the excerpt work instead of waiting for the
+// whole page.
+func TestMCPListPageStopsWhenTheClientGoesAway(t *testing.T) {
+	res := &articlesOutput{Total: 3}
+	for id := range 3 {
+		res.Articles = append(res.Articles, articleResult{Idx: id, ArticleData: engine.ArticleData{Content: "<p>x</p>"}})
+	}
+	in := listArticlesIn{ExcerptChars: 100}
+	if out, err := mcpListPage(ctx, res, nil, in); err != nil || len(out.Articles) != 3 {
+		t.Fatalf("live client: %d articles, %v; want 3", len(out.Articles), err)
+	}
+	out, err := mcpListPage(&cancelAfter{Context: ctx, n: 1}, res, nil, in)
+	if !errors.Is(err, context.Canceled) || len(out.Articles) != 0 {
+		t.Fatalf("client gone after one article: %d articles, %v; want context.Canceled", len(out.Articles), err)
+	}
+}

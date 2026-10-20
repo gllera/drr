@@ -38,6 +38,9 @@ type ArticleQuery struct {
 	Limit int
 	// Before is an exclusive id cursor: the page holds ids below it.
 	Before *int64
+	// After is an exclusive lower id bound: only ids above it, counted in
+	// Total (unlike Before).
+	After *int64
 	// Since and Until bound fetched_at to [Since, Until).
 	Since, Until *int64
 	// Needle is an already-Fold()ed substring the folded title must contain;
@@ -62,8 +65,8 @@ type ListedArticle struct {
 type ArticlePage struct {
 	// Articles is the page, newest first, each decoded from its body.
 	Articles []ListedArticle
-	// Total counts the matches in the whole window, ignoring Before and
-	// Limit.
+	// Total counts the matches in the whole window (After included), ignoring
+	// Before and Limit.
 	Total int
 	// NextCursor is the page's last id iff it is above 0 and the page is
 	// full (srr's rule, cmd_art.go): id 0 is the lowest id, so a cursor at it
@@ -128,7 +131,8 @@ func (k listKind) String() string { return listKinds[k].name }
 //     without any: FROM articles NOT INDEXED (it reads title), the one shape
 //     that walks the whole table.
 //
-// listIDs adds Before as id < ?. TestListArticlesPlans pins every shape.
+// Every kind adds After as id > ?, so Total and the needle scan count it;
+// listIDs also adds Before as id < ?. TestListArticlesPlans pins every shape.
 func listStatement(q ArticleQuery, kind listKind) (string, []any) {
 	window := q.Since != nil || q.Until != nil
 	var from string
@@ -168,6 +172,9 @@ func listStatement(q ArticleQuery, kind listKind) (string, []any) {
 	}
 	if q.Until != nil {
 		where, args = append(where, `fetched_at < ?`), append(args, *q.Until)
+	}
+	if q.After != nil {
+		where, args = append(where, `id > ?`), append(args, *q.After)
 	}
 	if kind == listIDs && q.Before != nil {
 		where, args = append(where, `id < ?`), append(args, *q.Before)

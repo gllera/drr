@@ -224,7 +224,7 @@ Embedding (the Go module root is `backend/`, and `go:embed` cannot reach outside
   srr's relative `ab` charge (`priorAssetBytes`) is replaced by §3.4's `asset_refs.size` rule.
 - Recipes and scoped secrets (SEC5), the dedup seen pool (`dd`/`dt`, the `window` bit, flood cap, eviction),
   per-feed expiry, watch rules, OPML import/export and `feed apply`, the notify hook, the admin
-  console, the MCP tools (17, stdio and `/mcp` in `serve`, D93), `store export/import` (minus the syndication member).
+  console, the MCP tools (19, stdio and `/mcp` in `serve`, D93, D94), `store export/import` (minus the syndication member).
 - **`drr art`** keeps srr's flags (`-i -g -l -b -q -s -u`) and JSON shape
   (`{articles:[{x,f,a,p,t,l,c,g}], total, next_cursor}`), reimplemented on SQLite; it and MCP
   `srr_list_articles` keep **substring** title matching via `foldSearchText` (the reader's search
@@ -524,7 +524,10 @@ article_assets(article_id INTEGER NOT NULL, key TEXT NOT NULL,   -- the asset ke
                PRIMARY KEY(article_id, key)) WITHOUT ROWID       -- article's content references
 settings(key TEXT PRIMARY KEY, value)
   -- instance (random 128-bit, set when the database is created), dd (store dedup default),
-  -- gen, rgen, fetched_at, seen_evicted_day (the UTC day of the seen pool's last age pass)
+  -- gen, rgen, fetched_at, seen_evicted_day (the UTC day of the seen pool's last age pass),
+  -- checkpoint:<name> (D94: JSON {"id":N,"at":unix}, N from -1 to the newest article id;
+  -- name 1-32 of a-z, 0-9, _ and -, starting with a letter or digit; written by MCP alone,
+  -- bumps neither gen nor rgen)
 ```
 
 **Migrations.** The schema version is `PRAGMA user_version`. Migration k runs in one `BEGIN

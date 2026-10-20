@@ -64,7 +64,7 @@ drr <command> [flags]
 | `import srr` | One-shot import of an srr store into a new data dir (Linux) |
 | `asset heal` | Overwrite one `assets/` object in place |
 | `preview` | Run a URL through the pipeline and show the result in a browser |
-| `mcp` | The 17 MCP tools (read, mark and save articles; feed health; feeds, watch rules and recipes) over stdio |
+| `mcp` | The 19 MCP tools (read, mark and save articles; feed health; feeds, watch rules and recipes; checkpoints) over stdio |
 | `config` | Print the resolved configuration (secrets masked) |
 | `version` | Print the version |
 

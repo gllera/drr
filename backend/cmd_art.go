@@ -110,9 +110,15 @@ type artQuery struct {
 	tags   []string
 	limit  int
 	before *int
-	since  *int64
-	until  *int64
-	query  string
+	// after is an exclusive lower id bound that also bounds the total (D94).
+	after *int
+	// excludeIDs and excludeTags remove feeds from the selection (D94 §2); the
+	// MCP listing sets them, `drr art` leaves them zero.
+	excludeIDs  []int
+	excludeTags []string
+	since       *int64
+	until       *int64
+	query       string
 	// unread and saved keep only unread / saved rows (the MCP listing; `drr art`
 	// sets neither).
 	unread, saved bool

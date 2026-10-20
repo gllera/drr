@@ -47,7 +47,7 @@ same functions the CLI and the reader's management dialogs call, so the three su
 
 | Tool | What it does | Network | Store |
 |---|---|---|---|
-| `drr_list_articles` | Stored articles, newest first, with feed/tag, title-query, `since`/`until`, `unread_only` and `saved_only` filters and cursor pagination; each article carries its `read` and `saved` flags; content only with `include_content`. | no | read |
+| `drr_list_articles` | Stored articles, newest first, with feed/tag, title-query, `since`/`until`, `unread_only` and `saved_only` filters, `after` an article id, `exclude_feed_ids` and `exclude_tags`, and cursor pagination; each article carries its `read` and `saved` flags; content only with `include_content`, or a short plain-text `excerpt` with `excerpt_chars` (the page then stays near 48 KiB). | no | read |
 | `drr_get_article` | One article by id, as plain text (default) or the stored HTML, cut at `max_chars`. Never marks it read. | no | read |
 | `drr_mark_read` | Mark 1 to 1000 articles read or unread, as the reader does; every reader sees it on its next poll. | no | write |
 | `drr_mark_lane_read` | Mark a lane read (`all`, `f:<id>`, `t:<tag>`, `w:<rule>`) up to an article id, as the reader's mark-all does. | no | write |
@@ -64,6 +64,8 @@ same functions the CLI and the reader's management dialogs call, so the three su
 | `drr_remove_watch_rule` | Remove a watch rule and its lane. | no | write |
 | `drr_set_recipe` | Add or replace a processing recipe. A step or ingest not starting with `#` is a shell command that runs on every fetch of every feed using it. | no | write |
 | `drr_remove_recipe` | Remove a recipe; refuses `default` and one a feed still uses. | no | write |
+| `drr_get_checkpoint` | The named checkpoints (an article id each, where a summary left off) and the newest article id. | no | read |
+| `drr_set_checkpoint` | Set or move a named checkpoint to an article id, or -1 for nothing covered yet: a summary sets it last, to the `last_id` it read first. The reader does not show it. | no | write |
 
 MCP has two transports. **stdio:** the client spawns the process (`drr mcp`). **HTTPS:** `drr serve`
 answers the same tools at `/mcp` when started with `--mcp-token-file`, behind a bearer token drr

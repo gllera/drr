@@ -7,7 +7,7 @@ article's body a gzip member in its `bodies` row, plus the `assets/` tree), the 
 embedded reader, the CLI and the MCP tools. The Go module is `drr`, rooted at `backend/`. The
 contract is the published design, [`docs/DRR-DESIGN.md`](../docs/DRR-DESIGN.md): §2 (shape,
 SQLite and writer exclusion, the security baseline), §3 (storage engine), §4 (the API), §6
-(importer), §8 (tests and gates). Implementation decisions that refine it (D1–D93 and the
+(importer), §8 (tests and gates). Implementation decisions that refine it (D1–D94 and the
 per-step ratifications) are in the local, git-ignored decision log
 `docs/superpowers/plans/00-decisions.md`; where the two disagree, the decision log is the later
 word.
@@ -128,23 +128,50 @@ are in [`backend/docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md). Read the section 
   `serve_tools.go`, `serve_overview.go` and `serve_fetch.go` are the admin API. `api_dto.go` is
   the read API's wire contract, and `cmd_gents.go` emits it into `format.gen.ts`.
 - **MCP** — `mcp.go`, `mcp_tools.go`, `mcp_marks.go`, `mcp_article.go` (with `htmltext.go`),
-  `mcp_health.go`, `mcp_config.go`, `cmd_mcp.go`: 17 tools over stdio (`drr mcp`) and HTTP (`/mcp` in
+  `mcp_health.go`, `mcp_config.go`, `mcp_checkpoint.go`, `cmd_mcp.go`: 19 tools over stdio (`drr mcp`) and HTTP (`/mcp` in
   serve, D91), each wrapping the function the CLI and the reader's management dialogs call. Reading:
-  `drr_list_articles` (with `unread_only`/`saved_only`, and `read`/`saved` on each article),
-  `drr_get_article` (plain text by default, never marks read), `drr_mark_read`, `drr_mark_lane_read`
+  `drr_list_articles` (with `unread_only`/`saved_only`, and `read`/`saved` on each article; `after`
+  an article id, strictly above it and bounding `total` too; `exclude_feed_ids`/`exclude_tags`,
+  refused when no feed has the id or carries the tag; `excerpt_chars` 1–1000, an `excerpt` and
+  `excerpt_truncated` per article from `htmlExcerpt`, the first 32 KiB of the body rendered by
+  `htmlText`'s token renderer in bare mode, never `html.Parse`, with the page held to about 48 KiB
+  and the context checked before each article, D94),
+  `drr_get_article` (plain text by default, never marks read; `htmlText` walks `html.Parse`'s tree
+  of `treeInput`'s copy, which drops the formatting tags but `a`, every attribute but an `a`'s
+  first `href` and those of `html` and `body`, and escapes text's `<`, so a body cannot grow the
+  parser's tree; it takes the linear token renderer past 64 KiB or 8 formatting elements open at
+  once. The tree path is not linear: `x/net/html`'s text merging is quadratic below the cap, which
+  is what bounds it, D94 R6, R8, R9), `drr_mark_read`, `drr_mark_lane_read`
   (the reader's lane tokens), `drr_save`. Feeds: `drr_overview`, `drr_feed_health` (the reader's
   grading, D85), `drr_preview_feed`, `drr_resolve_feed`, `drr_add_feed`, `drr_update_feed`,
   `drr_fetch` (`drr_update_feed` alone merges on absent fields; a `drr_fetch` cycle that fails after feeds reported returns an error result that still carries the per-feed report (D75), as the fetch stream the reader reads keeps its feed events before its in-band error). Rules and recipes: `drr_list_watch_rules`, `drr_set_watch_rule`,
-  `drr_remove_watch_rule`, `drr_set_recipe`, `drr_remove_recipe` (D93). Every tool states all its
+  `drr_remove_watch_rule`, `drr_set_recipe`, `drr_remove_recipe` (D93). Checkpoints (D94), where a summary left off: `drr_get_checkpoint`,
+  `drr_set_checkpoint`, named article ids (−1 to the newest id) in `settings` under
+  `checkpoint:<name>`, which bump neither `gen` nor `rgen`; their descriptions state the one
+  workflow that skips nothing (R7): read `last_id` L first, list with `after` = the checkpoint and
+  `before` = L+1 to each listing's end, then set the checkpoint to L. Every tool states all its
   annotations; the marks are `Tx.MarkRead`/`MarkLane`/`SetSaved` in one write session each, so `rgen`
   moves. Pinned by `TestMCPMarkReadFlipsAndLeavesOthers`, `TestMCPMarkLaneRead`,
   `TestMCPMarkLaneReadRefusesBadLanes`, `TestMCPSaveFlipsAndRefusesMissing`, `TestMCPGetArticle`,
   `TestMCPGetArticleMissingAndExpired`, `TestHTMLText`, `TestFeedStatus`, `TestFeedHealthReport`,
   `TestFeedHealthUnreadCount`, `TestMCPFeedHealth`, `TestMCPWatchRules`, `TestMCPRecipes` and
-  `TestMCPConfigToolAnnotations`; the registry and the listing by `TestEveryMCPToolStatesItsHints`,
+  `TestMCPConfigToolAnnotations`, `TestHTMLExcerpt`, `TestHTMLExcerptTokenFallback`,
+  `TestHTMLTextUnchangedByBareMode`, `TestMCPListArticlesAfter`, `TestMCPListArticlesExclude`,
+  `TestMCPListArticlesExcludeRefusesUnknown`, `TestMCPListArticlesExcerpt`,
+  `TestMCPListArticlesExcerptPageBudget`, `TestMCPListArticlesWithoutExcerptUnchanged`,
+  `TestMCPListPageStopsWhenTheClientGoesAway`, the `TestMCPCheckpoint*` tests (the R7 workflow end
+  to end in `TestMCPCheckpointWorkflowSkipsNothing`), `TestMCPSetCheckpointRefusals` and
+  `TestMCPSetCheckpointRefusesABadNameWhileBusy`; `html.Parse`'s amplification by
+  `TestHTMLExcerptLinearOnHostileInput`, `TestHTMLTextLinearOnHostileInput`,
+  `TestHTMLTextTreeInputDefusesFormatting`, `TestHTMLTextTreeInputDropsAttributes`,
+  `TestHTMLTextTreeCapBoundsTextMerging`, `TestParseTreeChoosesTheTokens`,
+  `TestHTMLTextTakesTheTreeForOrdinaryHTML` and `TestTreeInputRendersLikeTheBody`; the registry and the listing by `TestEveryMCPToolStatesItsHints`,
   `TestMCPListArticlesUnreadAndSaved` and `TestMCPMarkReadThenListUnreadRoundTrip`, and in the
   engine `TestListArticlesUnreadFilter`, `TestListArticlesSavedFilter`,
-  `TestListArticlesCarriesReadAndSaved` and the plan shapes in `TestListArticlesPlans`.
+  `TestListArticlesCarriesReadAndSaved`, `TestListArticlesAfter`, the plan shapes in
+  `TestListArticlesPlans` and, for checkpoints, `TestCheckpointNames`, `TestSetCheckpoint`,
+  `TestCheckpointsListsSortedAndIgnoresOtherSettings`, `TestSetCheckpointNeedsAWriteTx`,
+  `TestSetCheckpointBumpsNothing` and `TestCheckpointMalformedValue`.
 
 ## Invariants (preserve when editing)
 

@@ -66,26 +66,32 @@ type listArticlesIn struct {
 	Tags           []string `json:"tags,omitempty" jsonschema:"Only articles from feeds carrying one of these tags. Exact tag match, not hierarchical; combined with feed_ids as a union. Omit for every feed."`
 	Query          string   `json:"query,omitempty" jsonschema:"Only articles whose TITLE contains this text, matched accent- and case-insensitively. Title-only: article bodies are not searched. Costly on a large store — an exact match count reads every article title inside the window, so pair query with since (e.g. since=\"7d\") to bound the work."`
 	Limit          int      `json:"limit,omitempty" jsonschema:"Maximum articles to return. Default 50, hard-capped at 200 — article content is large and this result lands in a context window."`
-	Before         *int     `json:"before,omitempty" jsonschema:"Pagination cursor: return only articles whose id is strictly below this one (exclusive). Pass back the next_cursor of the previous call; omit for the newest page. Articles are always returned newest-first."`
+	Before         *int     `json:"before,omitempty" jsonschema:"Pagination cursor: return only articles whose id is strictly below this one (exclusive). Pass back the next_cursor of the previous call; omit for the newest page (a checkpoint run passes last_id+1, see drr_get_checkpoint). Articles are always returned newest-first."`
 	Since          string   `json:"since,omitempty" jsonschema:"Window start, INCLUSIVE. Forms: a duration before now (\"24h\", \"7d\", \"2w\", \"1d12h\"), a local date (\"2026-07-15\"), or an RFC3339 instant (\"2026-07-15T09:00:00Z\"). The clock is fetched_at (when drr ingested the article), not the publisher's date — a backfill of old posts rides its recent ingest time."`
 	Until          string   `json:"until,omitempty" jsonschema:"Window end, EXCLUSIVE — same forms as since. Consecutive windows compose without overlapping. The clock is fetched_at, not published."`
 	UnreadOnly     bool     `json:"unread_only,omitempty" jsonschema:"Only articles not yet marked read (the reader's unread state, shared by every device). Combined with every other filter; total then counts the unread articles inside the window. Default false."`
 	SavedOnly      bool     `json:"saved_only,omitempty" jsonschema:"Only articles in ★ Saved. Combined with every other filter, and with unread_only (saved AND unread); total then counts the saved articles inside the window. Default false."`
+	After          *int     `json:"after,omitempty" jsonschema:"Only articles whose id is strictly above this one (exclusive lower bound; ids grow with ingest order, so this means ingested later). Unlike before, which is a page cursor, after bounds total too. -1 lists everything; the store's newest id lists nothing. To list what came after a summary checkpoint, pass after = the checkpoint's id and before = last_id+1, both from drr_get_checkpoint, and page with before = next_cursor until next_cursor is absent."`
+	ExcludeFeedIDs []int    `json:"exclude_feed_ids,omitempty" jsonschema:"Remove these feed ids from the selection. The selection is (feed_ids plus feeds carrying a tags tag, or every feed when both are omitted) minus these and the exclude_tags feeds; exclusion wins. An id no feed has is refused. Excluding every feed gives an empty page with total 0."`
+	ExcludeTags    []string `json:"exclude_tags,omitempty" jsonschema:"Remove every feed carrying one of these tags (exact match) from the selection; exclusion wins over feed_ids and tags. A tag no feed carries is refused. Use it to drop noise such as a chatty tag when summarising."`
+	ExcerptChars   int      `json:"excerpt_chars,omitempty" jsonschema:"Add to each article an excerpt: the first 1-1000 characters of its content as one line of plain text (links keep their text, images vanish), with excerpt_truncated set when text was cut. 0 or omitted: no excerpts. Titleless posts get their text this way. With excerpts, the page is also limited to about 48 KiB of articles: it can end early with fewer than limit articles, and next_cursor then continues right after the last one returned (total is unchanged)."`
 	IncludeContent bool     `json:"include_content,omitempty" jsonschema:"Include each article's full HTML content. Off by default: content dominates the payload, so leave it off to browse or count and turn it on only when the text is actually going to be read."`
 }
 
 type mcpArticle struct {
-	ChronIdx  int    `json:"chron_idx" jsonschema:"The article's id: permanent, never reused, and increasing with ingest order across the whole store. Feed it back as the before cursor to page."`
-	FeedID    int    `json:"feed_id" jsonschema:"Id of the feed this article came from."`
-	FeedTitle string `json:"feed_title,omitempty" jsonschema:"Title of that feed, resolved from the same store read. Absent if the feed has since been removed."`
-	Title     string `json:"title,omitempty" jsonschema:"Article title. Absent on titleless microblog-style feeds (the feed's no_title flag)."`
-	Link      string `json:"link,omitempty" jsonschema:"Canonical URL of the article at its origin."`
-	Published int64  `json:"published,omitempty" jsonschema:"Publisher's date, unix seconds. Absent when the source item carried no date."`
-	FetchedAt int64  `json:"fetched_at" jsonschema:"When drr ingested the article, unix seconds. This is the clock the since/until window filters on."`
-	Lang      string `json:"lang,omitempty" jsonschema:"ISO 639-1 language code detected at ingest. Absent means unknown — detection is fail-open and short texts are left unstamped."`
-	Read      bool   `json:"read" jsonschema:"Whether the article is marked read."`
-	Saved     bool   `json:"saved" jsonschema:"Whether the article is in ★ Saved."`
-	Content   string `json:"content,omitempty" jsonschema:"Article HTML as the feed's pipeline stored it (the default recipe sanitises it). Present only when include_content was set."`
+	ChronIdx         int    `json:"chron_idx" jsonschema:"The article's id: permanent, never reused, and increasing with ingest order across the whole store. Feed it back as the before cursor to page."`
+	FeedID           int    `json:"feed_id" jsonschema:"Id of the feed this article came from."`
+	FeedTitle        string `json:"feed_title,omitempty" jsonschema:"Title of that feed, resolved from the same store read. Absent if the feed has since been removed."`
+	Title            string `json:"title,omitempty" jsonschema:"Article title. Absent on titleless microblog-style feeds (the feed's no_title flag)."`
+	Link             string `json:"link,omitempty" jsonschema:"Canonical URL of the article at its origin."`
+	Published        int64  `json:"published,omitempty" jsonschema:"Publisher's date, unix seconds. Absent when the source item carried no date."`
+	FetchedAt        int64  `json:"fetched_at" jsonschema:"When drr ingested the article, unix seconds. This is the clock the since/until window filters on."`
+	Lang             string `json:"lang,omitempty" jsonschema:"ISO 639-1 language code detected at ingest. Absent means unknown — detection is fail-open and short texts are left unstamped."`
+	Read             bool   `json:"read" jsonschema:"Whether the article is marked read."`
+	Saved            bool   `json:"saved" jsonschema:"Whether the article is in ★ Saved."`
+	Excerpt          string `json:"excerpt,omitempty" jsonschema:"Plain-text opening of the article on one line, at most excerpt_chars characters. Present only when excerpt_chars was set and the article has text."`
+	ExcerptTruncated bool   `json:"excerpt_truncated,omitempty" jsonschema:"True when the excerpt left text out of the article."`
+	Content          string `json:"content,omitempty" jsonschema:"Article HTML as the feed's pipeline stored it (the default recipe sanitises it). Present only when include_content was set."`
 }
 
 type listArticlesOut struct {
@@ -93,6 +99,14 @@ type listArticlesOut struct {
 	Total      int          `json:"total" jsonschema:"How many articles match the filters (unread_only and saved_only included) INSIDE the time window — not the store total, and not capped by limit."`
 	NextCursor *int         `json:"next_cursor,omitempty" jsonschema:"Pass as before on the next call to get the following page. Absent when this page is the last one."`
 }
+
+const (
+	// mcpMaxExcerptChars is the largest excerpt_chars accepted.
+	mcpMaxExcerptChars = 1000
+	// mcpExcerptPageBytes caps a page's articles (each measured as its JSON
+	// encoding) when excerpts are requested (D94 §4).
+	mcpExcerptPageBytes = 48 << 10
+)
 
 // mcpListArticles wraps listArticles (cmd_art.go) in a read-only, unlocked DB
 // scope. Feed titles are resolved inside that same scope, so the ids and the
@@ -109,19 +123,26 @@ func mcpListArticles(ctx context.Context, _ *mcp.CallToolRequest, in listArticle
 		limit = mcpDefaultArticleLimit
 	}
 	limit = min(limit, mcpMaxArticleLimit)
+	if in.ExcerptChars < 0 || in.ExcerptChars > mcpMaxExcerptChars {
+		return nil, listArticlesOut{}, fmt.Errorf("excerpt_chars must be between 0 and %d", mcpMaxExcerptChars)
+	}
 
-	out := listArticlesOut{Articles: []mcpArticle{}}
+	var out listArticlesOut
 	err = withDBCtx(ctx, false, func(ctx context.Context, db *DB) error {
 		res, e := listArticles(ctx, db, artQuery{
 			ids:    in.FeedIDs,
 			tags:   in.Tags,
 			limit:  limit,
 			before: in.Before,
+			after:  in.After,
 			since:  since,
 			until:  until,
 			query:  in.Query,
 			unread: in.UnreadOnly,
 			saved:  in.SavedOnly,
+
+			excludeIDs:  in.ExcludeFeedIDs,
+			excludeTags: in.ExcludeTags,
 		})
 		if e != nil {
 			return e
@@ -130,34 +151,63 @@ func mcpListArticles(ctx context.Context, _ *mcp.CallToolRequest, in listArticle
 		if e != nil {
 			return e
 		}
-		for _, a := range res.Articles {
-			m := mcpArticle{
-				ChronIdx:  a.Idx,
-				FeedID:    a.FeedID,
-				Title:     a.Title,
-				Link:      a.Link,
-				Published: a.Published,
-				FetchedAt: a.FetchedAt,
-				Lang:      a.Lang,
-				Read:      a.Read,
-				Saved:     a.Saved,
-			}
-			if ch := feeds[a.FeedID]; ch != nil {
-				m.FeedTitle = ch.Title
-			}
-			if in.IncludeContent {
-				m.Content = a.Content
-			}
-			out.Articles = append(out.Articles, m)
-		}
-		out.Total = res.Total
-		out.NextCursor = res.NextCursor
-		return nil
+		out, e = mcpListPage(ctx, res, feeds, in)
+		return e
 	})
 	if err != nil {
 		return nil, listArticlesOut{}, mcpToolErr(err)
 	}
 	return nil, out, nil
+}
+
+// mcpListPage builds the tool's page from one listing: each article labelled
+// with its feed's title (feeds is the same read's), its content and excerpt
+// when asked, and with excerpts the page cut at mcpExcerptPageBytes (D94 §4).
+// It checks ctx before each article, so a client that went away stops the
+// excerpt work rather than wait for the page.
+func mcpListPage(ctx context.Context, res *articlesOutput, feeds map[int]*Feed, in listArticlesIn) (listArticlesOut, error) {
+	out := listArticlesOut{Articles: []mcpArticle{}, Total: res.Total}
+	used := 0
+	for _, a := range res.Articles {
+		if err := ctx.Err(); err != nil {
+			return listArticlesOut{}, err
+		}
+		m := mcpArticle{
+			ChronIdx:  a.Idx,
+			FeedID:    a.FeedID,
+			Title:     a.Title,
+			Link:      a.Link,
+			Published: a.Published,
+			FetchedAt: a.FetchedAt,
+			Lang:      a.Lang,
+			Read:      a.Read,
+			Saved:     a.Saved,
+		}
+		if ch := feeds[a.FeedID]; ch != nil {
+			m.FeedTitle = ch.Title
+		}
+		if in.IncludeContent {
+			m.Content = a.Content
+		}
+		if in.ExcerptChars > 0 {
+			m.Excerpt, m.ExcerptTruncated = htmlExcerpt(a.Content, in.ExcerptChars)
+			b, err := json.Marshal(m)
+			if err != nil {
+				return listArticlesOut{}, fmt.Errorf("measure article %d: %w", a.Idx, err)
+			}
+			if len(out.Articles) > 0 && used+len(b) > mcpExcerptPageBytes {
+				// The budget ends the page: continue after the last returned id.
+				if last := out.Articles[len(out.Articles)-1].ChronIdx; last != 0 {
+					out.NextCursor = &last
+				}
+				return out, nil
+			}
+			used += len(b)
+		}
+		out.Articles = append(out.Articles, m)
+	}
+	out.NextCursor = res.NextCursor
+	return out, nil
 }
 
 // --- drr_overview -----------------------------------------------------------
@@ -551,7 +601,7 @@ func addMCPTools(s *mcp.Server) {
 	mcp.AddTool(s, &mcp.Tool{
 		Name:        "drr_list_articles",
 		Title:       "List stored articles",
-		Description: "List articles already stored in the drr feed store, newest first, with optional feed/tag, title-query, unread/saved and time-window filters and cursor pagination; each article carries its read and saved flags. Reads the store only — no outbound requests, nothing is fetched or modified. Content is omitted unless include_content is set. Note: an exact match count with `query` reads every article title in the window, so pair `query` with `since` on a large store.",
+		Description: "List articles already stored in the drr feed store, newest first, with optional feed/tag, title-query, unread/saved and time-window filters and cursor pagination; each article carries its read and saved flags. Reads the store only — no outbound requests, nothing is fetched or modified. Content is omitted unless include_content is set. Besides feed/tag selection it can start after an article id (after), exclude feeds and tags (exclude_feed_ids, exclude_tags), and add a plain-text excerpt per article (excerpt_chars, which also limits the page to about 48 KiB). Note: an exact match count with `query` reads every article title in the window, so pair `query` with `since` on a large store.",
 		Annotations: readOnlyTool(false),
 	}, mcpListArticles)
 
@@ -619,4 +669,5 @@ func addMCPTools(s *mcp.Server) {
 	addArticleTools(s)
 	addHealthTools(s)
 	addConfigTools(s)
+	addCheckpointTools(s)
 }

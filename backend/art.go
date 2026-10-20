@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"fmt"
+	"slices"
 
 	"drr/engine"
 )
@@ -15,7 +17,17 @@ import (
 // (srr's) rule. needle is the folded title query, "" for none.
 func (db *DB) queryArticles(ctx context.Context, q artQuery, needle string) (*articlesOutput, error) {
 	eq := engine.ArticleQuery{Limit: q.limit, Since: q.since, Until: q.until, Needle: needle, Unread: q.unread, Saved: q.saved}
-	if len(q.ids) > 0 || len(q.tags) > 0 {
+	if len(q.excludeIDs) > 0 || len(q.excludeTags) > 0 {
+		feeds, err := db.Feeds(ctx)
+		if err != nil {
+			return nil, err
+		}
+		ids, err := excludeFeeds(feeds, q)
+		if err != nil {
+			return nil, err
+		}
+		eq.FeedIDs = ids
+	} else if len(q.ids) > 0 || len(q.tags) > 0 {
 		eq.FeedIDs = append([]int{}, q.ids...)
 		var feeds map[int]*Feed
 		if len(q.tags) > 0 {
@@ -31,6 +43,10 @@ func (db *DB) queryArticles(ctx context.Context, q artQuery, needle string) (*ar
 				}
 			}
 		}
+	}
+	if q.after != nil {
+		a := int64(*q.after)
+		eq.After = &a
 	}
 	if q.before != nil {
 		b := int64(*q.before)
@@ -49,4 +65,55 @@ func (db *DB) queryArticles(ctx context.Context, q artQuery, needle string) (*ar
 		out.NextCursor = &c
 	}
 	return out, nil
+}
+
+// excludeFeeds resolves a query carrying exclusions into its feed-id set,
+// sorted ascending and never nil (D94 §2): the selected feeds (ids plus the
+// feeds carrying a tag, or every feed when neither is given) minus the
+// excluded ones. Exclusion wins; an exclusion naming no feed is refused, since
+// a silent no-op would inflate a summary unseen. An empty result is a valid
+// empty selection.
+func excludeFeeds(feeds map[int]*Feed, q artQuery) ([]int, error) {
+	drop := make(map[int]bool, len(q.excludeIDs))
+	for _, id := range q.excludeIDs {
+		if feeds[id] == nil {
+			return nil, fmt.Errorf("exclude_feed_ids: no feed has id %d", id)
+		}
+		drop[id] = true
+	}
+	for _, tag := range q.excludeTags {
+		found := false
+		for id, ch := range feeds {
+			if ch.Tag == tag {
+				drop[id], found = true, true
+			}
+		}
+		if !found {
+			return nil, fmt.Errorf("exclude_tags: no feed carries tag %q", tag)
+		}
+	}
+	pick := make(map[int]bool)
+	if len(q.ids) == 0 && len(q.tags) == 0 {
+		for id := range feeds {
+			pick[id] = true
+		}
+	}
+	for _, id := range q.ids {
+		pick[id] = true
+	}
+	for _, tag := range q.tags {
+		for id, ch := range feeds {
+			if ch.Tag == tag {
+				pick[id] = true
+			}
+		}
+	}
+	ids := []int{}
+	for id := range pick {
+		if !drop[id] {
+			ids = append(ids, id)
+		}
+	}
+	slices.Sort(ids)
+	return ids, nil
 }
