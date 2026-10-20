@@ -312,6 +312,56 @@ describe("browser: reader swipe pager", () => {
       }
    })
 
+   // A fast reader swipes again before the previous turn has rested. For the
+   // ~300ms a commit runs, el.article is parked a full width off-screen under
+   // the preview cover, which is inert and pointer-events: none — so a touch
+   // that starts then lands on the reader's HOST (`main`), not the article, and
+   // gestures.ts's start-inside-the-surface gate dropped the whole gesture at
+   // touchstart. The skip → fast-forward → retry path only ever ran for a touch
+   // that had begun on the article before it slid away; for every other
+   // follow-up swipe the reader simply did not move, and the reader had to
+   // lift and try again once the surface was back. Only real Chrome hit-testing
+   // can vouch for where that second touch lands (jsdom has no layout), which
+   // is why this case lives here: pager.ts's standsIn names the host for the
+   // commit's window, and the second drag below must page like the first.
+   it("a drag that starts while the previous commit is still in flight pages too", async () => {
+      const [p, close] = await openTouchPage(browser)
+      try {
+         // The OLDEST article: three newer ones lie ahead, so two leftward
+         // (next) turns in a row both have a live neighbour to land on.
+         await clickRow(p, "pager title 1")
+         await waitReader(p)
+         await p.waitForFunction(() => !(document.querySelector(".srr-next") as HTMLButtonElement).disabled, {
+            timeout: 20_000,
+         })
+         const h0 = await $hash(p)
+         // A flick: lifts at once, commits on velocity, and leaves a full
+         // settle (up to 260ms) plus the step between the lift and rest().
+         await (await holdDrag(p, -200)).end()
+         // The second touch starts NOW — inside that window — and what is under
+         // the finger is the host, not the parked article. `slow` spreads the
+         // moves over ~600ms so the retry has a commit's worth of moves to
+         // claim the surface with; the pin below is that it did.
+         const second = await holdDrag(p, -200, { slow: true })
+         const peek = await peekDrag(p)
+         await second.end()
+         expect(peek.tx).toBeLessThan(0) // the second drag engaged and tracked the finger
+         // Two turns landed: the hash moved twice from where it started.
+         await p.waitForFunction(
+            (h) => {
+               const n = Number(location.hash.slice(1))
+               return location.hash !== h && Number.isFinite(n) && n === Number(h.slice(1)) + 2
+            },
+            { timeout: 20_000 },
+            h0,
+         )
+         await waitSettled(p)
+         expect(await p.$(".srr-pager-page")).toBeNull()
+      } finally {
+         await close()
+      }
+   })
+
    // The FEB2 regression guard (spec §7) — see the file header for why it can
    // only live at this layer. One ordered flow, like the case above and like
    // player.e2e.test.ts: "a playing element survived" is a sequence (play → step

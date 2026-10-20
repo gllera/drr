@@ -51,6 +51,7 @@ let pagerEngage: ReturnType<typeof vi.fn>
 let pagerMoveFn: ReturnType<typeof vi.fn>
 let pagerEndFn: ReturnType<typeof vi.fn>
 let pagerCancelFn: ReturnType<typeof vi.fn>
+let pagerStandsIn: ReturnType<typeof vi.fn>
 
 async function mount(): Promise<void> {
    vi.resetModules()
@@ -97,9 +98,16 @@ async function mount(): Promise<void> {
    pagerMoveFn = vi.fn()
    pagerEndFn = vi.fn()
    pagerCancelFn = vi.fn()
+   pagerStandsIn = vi.fn(() => false)
    // What pager.setup does at boot: hand gestures the reader surface + the
    // pane/commit spec. Re-registering also resets the module-level pager state.
-   setPager(readerEl, { engage: pagerEngage, move: pagerMoveFn, end: pagerEndFn, cancel: pagerCancelFn })
+   setPager(readerEl, {
+      engage: pagerEngage,
+      move: pagerMoveFn,
+      end: pagerEndFn,
+      cancel: pagerCancelFn,
+      standsIn: pagerStandsIn,
+   })
    g = setupGestures({ toolbar, onCycle })
 }
 
@@ -1065,6 +1073,42 @@ describe("reader pager (geometry)", () => {
       dispatchTouch("touchstart", [{ clientX: 500, clientY: 300 }], undefined, overlay)
       pMove(100, 300)
       pEnd(100, 300)
+      expect(pagerEngage).not.toHaveBeenCalled()
+   })
+
+   // While a commit is in flight the surface is parked off-screen under the
+   // preview cover, which is inert and pointer-events: none — so a touch that
+   // starts then targets what lies BENEATH the cover (the surface's parent),
+   // never the surface. The surface names that stand-in, and the touch stays
+   // eligible so the skip → retry path above can serve it; without this the
+   // whole gesture died at touchstart and the fast-forward was unreachable
+   // exactly when a fast follow-up swipe needed it.
+   it("a touch on the surface's stand-in stays eligible while a commit is in flight", () => {
+      pagerStandsIn.mockReturnValue(true)
+      pagerEngage.mockReturnValueOnce("skip")
+      dispatchTouch("touchstart", [{ clientX: 500, clientY: 300 }], undefined, document.body)
+      expect(pagerStandsIn).toHaveBeenCalledWith(document.body)
+      pMove(400, 300) // asked, declined — the gesture stays alive
+      expect(pagerMoveFn).not.toHaveBeenCalled()
+      pMove(300, 300) // the commit rested in between; asked again, claimed
+      expect(pagerEngage).toHaveBeenCalledTimes(2)
+      expect(pagerMoveFn).toHaveBeenCalledWith(-200)
+   })
+
+   it("the stand-in is asked, and declines, for an ordinary touch outside the surface", () => {
+      const overlay = document.createElement("div")
+      document.body.appendChild(overlay)
+      dispatchTouch("touchstart", [{ clientX: 500, clientY: 300 }], undefined, overlay)
+      pMove(100, 300)
+      expect(pagerStandsIn).toHaveBeenCalledWith(overlay)
+      expect(pagerEngage).not.toHaveBeenCalled()
+   })
+
+   it("a stand-in touch still obeys the vertical veto", () => {
+      pagerStandsIn.mockReturnValue(true)
+      dispatchTouch("touchstart", [{ clientX: 200, clientY: 300 }], undefined, document.body)
+      pMove(205, 400) // dy dominant
+      pMove(80, 400)
       expect(pagerEngage).not.toHaveBeenCalled()
    })
 

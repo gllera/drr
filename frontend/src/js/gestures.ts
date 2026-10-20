@@ -507,6 +507,15 @@ export interface Pager {
    // settle duration so a flick lands faster than a considered release.
    end(dx: number, commit: boolean, vx: number): void
    cancel(): void
+   // Is `target` where a touch lands while the surface stands in for itself?
+   // While a commit is in flight the surface is parked a full width off-screen
+   // under the preview cover, and the cover is inert and pointer-events: none —
+   // so a touch that starts then targets what lies BENEATH it (the surface's
+   // host), never the surface. Answering true keeps that touch eligible, so the
+   // skip → fast-forward → retry path in pagerMove can serve it; the surface
+   // answers false at every other time and for every other target, so nothing
+   // outside a commit's window changes.
+   standsIn(target: EventTarget | null): boolean
 }
 
 let pagerSpec: Pager | null = null
@@ -562,8 +571,13 @@ function pagerStart(target: EventTarget | null, x: number, y: number): void {
       !document.body.classList.contains("srr-split") &&
       !!pagerSpec &&
       !!pagerSurface &&
-      inSurface(pagerSurface, target) &&
-      !inHScrollable(target, pagerSurface)
+      // ...inside the surface, or where the surface stands in for itself while
+      // a commit holds it off-screen (Pager.standsIn). The stand-in path takes
+      // no scrollable veto: its target is the surface's host, with nothing of
+      // the article's between the finger and it — and a prev commit parks the
+      // article a full width to the RIGHT, which is real horizontal overflow
+      // on that host for exactly this window.
+      ((inSurface(pagerSurface, target) && !inHScrollable(target, pagerSurface)) || pagerSpec.standsIn(target))
    pagerActive = false
    pagerStartX = x
    pagerStartY = y

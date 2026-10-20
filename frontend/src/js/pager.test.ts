@@ -416,6 +416,35 @@ describe("commit", () => {
    })
 })
 
+// A touch that starts while a commit is in flight lands on what is BENEATH the
+// cover (inert, pointer-events: none): the surface's parent, since the article
+// itself is parked a full width off-screen. The surface stands in for itself
+// there for exactly as long as the commit runs, so gestures.ts keeps such a
+// touch eligible and the skip → fast-forward → retry path can serve it.
+describe("standsIn", () => {
+   it("names the surface's parent while a commit is in flight, and nothing else or at any other time", () => {
+      const host = article().parentElement!
+      expect(spec.standsIn(host)).toBe(false) // at rest: the surface is where it is
+      let release!: (v: boolean) => void
+      commit.mockReturnValueOnce(new Promise((r) => (release = r)))
+      spec.engage("next")
+      spec.end(-300, true, -0.4)
+      expect(spec.standsIn(host)).toBe(true)
+      expect(spec.standsIn(nextBtn())).toBe(false) // the toolbar is its own target
+      expect(spec.standsIn(null)).toBe(false)
+      release(true)
+   })
+
+   it("stops standing in once the commit has rested", async () => {
+      const host = article().parentElement!
+      spec.engage("next")
+      spec.end(-300, true, -0.4)
+      expect(spec.standsIn(host)).toBe(true)
+      await settle()
+      expect(spec.standsIn(host)).toBe(false)
+   })
+})
+
 // The handoff is the whole point of the carousel: the preview is opaque and
 // covers the viewport, so the guarded step may render and scroll underneath it
 // with nothing visible happening — and the cover comes off only once there is

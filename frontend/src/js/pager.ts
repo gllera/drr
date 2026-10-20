@@ -108,7 +108,21 @@ export function setup(deps: PagerDeps): void {
    teardownPage()
    // `cancel` is settleBack unguarded, unlike engage/move: it leans on gestures
    // calling it only for an ENGAGED drag, never a skipped one.
-   setPager(el.article, { engage, move, end, cancel: settleBack })
+   setPager(el.article, { engage, move, end, cancel: settleBack, standsIn })
+}
+
+// Where a touch lands while a commit holds the surface off-screen: el.article
+// is parked a full width out under the cover, and the cover (`.srr-pager-page`,
+// inert and pointer-events: none) is not hit-testable — so the finger reaches
+// the article's HOST, the one node left in the reader's place. Only that node,
+// only while committing: the toolbar and the player bar are their own targets
+// (above the cover, in z), and at rest the article is where a touch finds it.
+// Without this, a swipe begun during the previous one's slide or step died at
+// touchstart — the whole gesture, not one move — and the skip → hurry retry in
+// gestures.ts was unreachable for the one case it exists for: a fast reader
+// swiping through articles faster than the ~300ms a commit holds the surface.
+function standsIn(target: EventTarget | null): boolean {
+   return committing && target !== null && target === el.article.parentElement
 }
 
 // Remaining travel ÷ release speed, clamped: "carry on at the pace the finger
