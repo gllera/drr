@@ -40,7 +40,8 @@ import (
 //
 // Verdicts. The four spec budgets gate per shape (D61 a) and the four write
 // ceilings gate (D61 b): a breach FAILs `make perf`. The search rows WARN
-// instead: D65, the production ranking, is the operator's pending decision.
+// instead: informational by the operator's decision (D77 (4)) until the
+// production store passes about 500,000 articles.
 // The interrupt rows are correctness and FAIL. Everything else is info,
 // including D67's search right after a cancelled one. Under DRR_PERF_STORE
 // (a clone of an existing store, e.g. step 4's first import) nothing gates,
@@ -66,7 +67,7 @@ type perfGate uint8
 
 const (
 	gateBudget  perfGate = iota // a spec §8 budget or a D61 ceiling: FAIL over the limit
-	gateSearch                  // a search row under the production ranking: WARN over it (D65: exact ranking stays; informational)
+	gateSearch                  // a search row: WARN over it (informational, D77 (4))
 	gateCorrect                 // a correctness row: FAIL when its check failed
 	gateInfo                    // reported only
 )
@@ -89,9 +90,9 @@ func perfVerdict(g perfGate, p95, limit time.Duration, checkFailed, enforce bool
 	case g == gateCorrect:
 		return "PASS", false
 	case g == gateSearch && over:
-		return "WARN (over budget; D65: exact ranking stays, reported, not gated)", false
+		return "WARN (over budget; search rows are reported, not gated: D77 (4))", false
 	case g == gateSearch:
-		return "PASS (D65: not gated)", false
+		return "PASS (not gated)", false
 	case !enforce && over:
 		return "info (over the limit; DRR_PERF_STORE gates nothing)", false
 	case !enforce:
@@ -356,8 +357,8 @@ func TestPerf(t *testing.T) {
 	}
 	env("go %s, GOMAXPROCS %d, cpus %v; %s", runtime.Version(), runtime.GOMAXPROCS(0), cpus, cpuModel())
 	env("cores of the pinned cpus (lscpu -e): %s", pinnedCores(cpus))
-	env("production search ranking: SearchRankWindow = %d (D65: exact ranking stays; search rows WARN, never FAIL)", engine.SearchRankWindow)
-	env("sequential searches are search's best case: modernc serializes FTS5 ranking across connections (see the concurrent row)")
+	env("search lists the newest %d matches (D87); its rows WARN, never FAIL (D77 (4))", engine.SearchCap)
+	env("sequential searches are search's best case: modernc serializes FTS5 scans across connections (see the concurrent row)")
 	var dists []perfDist
 	if store := os.Getenv("DRR_PERF_STORE"); store != "" {
 		dists = []perfDist{{name: "store", src: store, search: true, writes: true}}
@@ -580,10 +581,10 @@ func perfReads(c *perfClient, dist string, sh perfdb.Shapes, enforce bool) ([]pe
 	return rows, nil
 }
 
-// perfSearches is the search group: the production ranking's four shapes
-// (WARN, D65: informational), the other ranking and two more scopes (info), two
-// concurrent searches (info), the interrupt (correctness) and D67's search
-// right after a cancelled one (info).
+// perfSearches is the search group: spec §8's four shapes (WARN,
+// informational), two more scopes (info), two concurrent searches (info),
+// the interrupt (correctness) and D67's search right after a cancelled one
+// (info).
 func perfSearches(t *testing.T, c *perfClient, dist, dir string, sh perfdb.Shapes, enforce bool) ([]perfRow, error) {
 	var rows []perfRow
 	search := func(q, scope string) string {
@@ -597,10 +598,6 @@ func perfSearches(t *testing.T, c *perfClient, dist, dir string, sh perfdb.Shape
 	gated := []shape{{`"con"*`, "con", ""}, {`"des"*`, "des", ""}, {`"de" "la" "con"*`, "de la con", ""}}
 	if sh.SmallTag != "" {
 		gated = append(gated, shape{"t:" + sh.SmallTag + ` "con"*`, "con", "t:" + sh.SmallTag})
-	}
-	other := 20_000
-	if engine.SearchRankWindow != 0 {
-		other = 0
 	}
 	matches := map[string]int64{}
 	for _, q := range []string{"con", "des", "de la con"} {
@@ -616,18 +613,8 @@ func perfSearches(t *testing.T, c *perfClient, dist, dir string, sh perfdb.Shape
 		if err != nil {
 			return rows, err
 		}
-		rows = append(rows, newPerfRow("search", dist, s.name+" (production ranking)", ds, perfSearchBudget, gateSearch, matches[s.q], false, enforce))
+		rows = append(rows, newPerfRow("search", dist, s.name, ds, perfSearchBudget, gateSearch, matches[s.q], false, enforce))
 	}
-	restore := engine.SetSearchRankWindowForTest(other)
-	for _, s := range gated {
-		ds, err := c.sample(40, 200, getReq(search(s.q, s.scope)))
-		if err != nil {
-			restore()
-			return rows, err
-		}
-		rows = append(rows, newPerfRow("search", dist, fmt.Sprintf("%s (window %d)", s.name, other), ds, perfSearchBudget, gateInfo, matches[s.q], false, enforce))
-	}
-	restore()
 	scopes := []string{fmt.Sprintf("f:%d", sh.LargestFeed)}
 	if sh.DenseRule != "" {
 		scopes = append([]string{"w:" + sh.DenseRule}, scopes...)
@@ -665,31 +652,35 @@ func perfSearches(t *testing.T, c *perfClient, dist, dir string, sh perfdb.Shape
 		return rows, perr
 	}
 	rows = append(rows, newPerfRow("search", dist, `two concurrent "con"*`, pairs, perfSearchBudget, gateInfo, matches["con"], false, enforce))
-	// The interrupt (correctness): under a 20 ms deadline an exact "con"* —
-	// ranked inside its first step — answers 503 within 50 ms, and the pool
-	// then serves a full search.
-	restoreWindow := engine.SetSearchRankWindowForTest(0)
+	// The interrupt (correctness): under a 20 ms deadline the slow shape —
+	// t:small "con"*, which walks the global matches newest first until 501
+	// fall in the small tag (an unscoped "con"* stops at its 501st match in
+	// about a millisecond since D87, before any deadline could cut it) —
+	// answers 503 within 50 ms, and the pool then serves a full search.
+	slow := "" // a store without a small tag (DRR_PERF_STORE, which gates nothing) runs the unscoped shape
+	if sh.SmallTag != "" {
+		slow = "t:" + sh.SmallTag
+	}
 	restoreDeadline := setSearchDeadlineForTest(20 * time.Millisecond)
 	var (
 		interrupted []time.Duration
 		ifail       []string
 	)
 	for i := range 5 {
-		code, _, d, err := c.do(ctx, "GET", search("con", ""), "", nil)
+		code, _, d, err := c.do(ctx, "GET", search("con", slow), "", nil)
 		interrupted = append(interrupted, d)
 		if err != nil || code != http.StatusServiceUnavailable || d > 50*time.Millisecond {
 			ifail = append(ifail, fmt.Sprintf("run %d: %d after %s (%v), want 503 within 50ms", i, code, d.Round(time.Millisecond), err))
 		}
 	}
 	restoreDeadline()
-	restoreWindow()
-	if code, _, _, err := c.do(ctx, "GET", search("con", ""), "", nil); err != nil || code != http.StatusOK {
+	if code, _, _, err := c.do(ctx, "GET", search("con", slow), "", nil); err != nil || code != http.StatusOK {
 		ifail = append(ifail, fmt.Sprintf("the search after the interrupts = %d (%v), want 200", code, err))
 	}
 	for _, f := range ifail {
 		t.Log("interrupt: " + f)
 	}
-	rows = append(rows, newPerfRow("search", dist, `interrupt: exact "con"* past a 20ms deadline → 503`, interrupted, 50*time.Millisecond, gateCorrect, 0, len(ifail) > 0, enforce))
+	rows = append(rows, newPerfRow("search", dist, `interrupt: t:small "con"* past a 20ms deadline → 503`, interrupted, 50*time.Millisecond, gateCorrect, 0, len(ifail) > 0, enforce))
 	// D67 (info): a search started right after the client abandoned one —
 	// the reader aborts a superseded search on every keystroke. The
 	// abandoned request must leave no error in the log (D55).
@@ -861,8 +852,8 @@ func pinnedCores(cpus []int) string {
 	return strings.Join(parts, ", ")
 }
 
-// The verdicts (D61, D65's interim rule): a budget or a ceiling FAILs over its
-// limit; a search row under the production ranking WARNs and never FAILs; a
+// The verdicts (D61, D77 (4)): a budget or a ceiling FAILs over its
+// limit; a search row WARNs and never FAILs; a
 // correctness row FAILs on its check; info never FAILs; DRR_PERF_STORE gates
 // nothing.
 func TestPerfVerdicts(t *testing.T) {
@@ -877,8 +868,8 @@ func TestPerfVerdicts(t *testing.T) {
 		{gateBudget, 30 * ms, 30 * ms, false, true, "PASS", false},
 		{gateBudget, 31 * ms, 30 * ms, false, true, "FAIL", true},
 		{gateBudget, 31 * ms, 30 * ms, false, false, "info (over the limit; DRR_PERF_STORE gates nothing)", false},
-		{gateSearch, 151 * ms, 150 * ms, false, true, "WARN (over budget; D65: exact ranking stays, reported, not gated)", false},
-		{gateSearch, 149 * ms, 150 * ms, false, true, "PASS (D65: not gated)", false},
+		{gateSearch, 151 * ms, 150 * ms, false, true, "WARN (over budget; search rows are reported, not gated: D77 (4))", false},
+		{gateSearch, 149 * ms, 150 * ms, false, true, "PASS (not gated)", false},
 		{gateCorrect, 60 * ms, 50 * ms, true, true, "FAIL", true},
 		{gateCorrect, 60 * ms, 50 * ms, false, true, "PASS", false},
 		{gateCorrect, 0, 0, true, false, "info (check failed; DRR_PERF_STORE gates nothing)", false},

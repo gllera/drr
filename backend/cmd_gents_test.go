@@ -26,7 +26,6 @@ func TestGenerateTSEmitsTheAPIContract(t *testing.T) {
 	want := []string{
 		"export const API_VERSION", "export const MAX_PAGE_LIMIT", "export const NEWER_UNREAD_CAP",
 		"export const SAVED_CAP", "export const SEARCH_CAP", "export const SEARCH_MIN_RUNES",
-		"export const SEARCH_RANK_WINDOW",
 		"export interface IArticleWire", "export interface IStateFeedWire", "export interface IWatchStateWire",
 		"export interface IStateWire", "export interface ICardWire", "export interface IListAtWire",
 		"export interface IListPageWire", "export interface ISetLaneWire", "export interface IMarkWire",

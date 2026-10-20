@@ -1,6 +1,6 @@
 // @vitest-environment node
 // The set windows (step-5 design §6.6): ★ Saved over model.saved, search over
-// the response's rank order, and the module card cache between them. The deps
+// the response's order (newest first), and the module card cache between them. The deps
 // are the fake server's typed entry points (5a's handoff). model.saved stands
 // for what saved.ts publishes from 5f.3 on. Every test runs under an instance of
 // its own: the card cache is module state, and an instance change is what
@@ -333,10 +333,10 @@ describe("search (§6.6, §9)", () => {
       return fake
    }
 
-   it("holds the response in rank order; forward is the next lower-ranked match (D31)", async () => {
+   it("holds the response in its order; forward is the next match down the list (D31)", async () => {
       const { deps, calls } = wire(titled())
       const v = await openSearch(deps, search("apple"), new AbortController().signal)
-      // The fake ranks newest first; the window keeps the server's order whatever it is.
+      // The fake orders newest first, as the server (D87); the window keeps the server's order whatever it is.
       expect([v.landing(), v.forward(3), v.back(1), v.back(3), v.forward(0)]).toEqual([3, 1, 3, -1, -1])
       expect([v.compare(0, 3) > 0, v.ahead(3), v.ahead(0), v.rows(3, "down", 5), v.rows(0, "up", 5)]).toEqual([
          true,
@@ -347,7 +347,7 @@ describe("search (§6.6, §9)", () => {
       ])
       expect([v.note, v.dividers, v.card(1)?.t, await v.pageNewer(), await v.fillCards([2])]).toEqual([
          "",
-         false,
+         true, // newest first: day strata, as a lane's (D87)
          "apple tart",
          0,
          0,
@@ -356,7 +356,7 @@ describe("search (§6.6, §9)", () => {
       expect(calls).toEqual(["search"])
    })
 
-   it("from a non-member (the pane a search left in place): → the best match, ← the end (§7.5)", async () => {
+   it("from a non-member (the pane a search left in place): → the newest match, ← the end (§7.5)", async () => {
       const v = await openSearch(wire(titled()).deps, search("apple"), new AbortController().signal)
       expect([v.forward(2), v.back(2), v.ahead(2), v.seed(2), await v.step(2, "forward")]).toEqual([3, -1, 3, 3, 3])
    })

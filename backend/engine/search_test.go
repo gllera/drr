@@ -80,55 +80,34 @@ func sqlMembers(t *testing.T, tx *Tx, scope Lane) map[int64]bool {
 	return out
 }
 
-// referenceSearch is the exact-selection check (design §6.1 (a)). In tx it
-// reads SQLite's own rank of every match — BM25 uses table-wide statistics,
-// so a row's rank is the same in a scoped query, and one snapshot gives the
-// same doubles — keeps the members, keeps only the newest window ids when
-// window > 0, orders by (rank, id descending) and cuts at SearchCap. It
-// catches a search that ranks only the newest matches, applies the scope or
-// the LIMIT before the sort, or breaks ties the wrong way. It returns errors
-// rather than failing the test, so the concurrent oracle's readers can call
-// it from their own goroutines.
-func referenceSearch(tx *Tx, match string, member func(int64) bool, window int64) (ids []int64, truncated bool, err error) {
-	type hit struct {
-		id   int64
-		rank float64
-	}
-	rows, err := tx.tx.QueryContext(ctx, `SELECT rowid, rank FROM articles_fts WHERE articles_fts MATCH ?`, match)
+// referenceSearch is the selection check (design §6.1 (a)). In tx it reads
+// every match's rowid from FTS5, keeps the members, orders them newest first
+// — id descending, which is fetch order under D1's invariant (fetched_at is
+// non-decreasing in id) — and cuts at SearchCap. It catches a search that
+// applies the scope or the LIMIT before the order, or orders the wrong way.
+// It returns errors rather than failing the test, so the concurrent oracle's
+// readers can call it from their own goroutines.
+func referenceSearch(tx *Tx, match string, member func(int64) bool) (ids []int64, truncated bool, err error) {
+	rows, err := tx.tx.QueryContext(ctx, `SELECT rowid FROM articles_fts WHERE articles_fts MATCH ?`, match)
 	if err != nil {
 		return nil, false, err
 	}
 	defer rows.Close()
-	var hits []hit
+	var hits []int64
 	for rows.Next() {
-		var h hit
-		if err := rows.Scan(&h.id, &h.rank); err != nil {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
 			return nil, false, err
 		}
-		if member(h.id) {
-			hits = append(hits, h)
+		if member(id) {
+			hits = append(hits, id)
 		}
 	}
 	if err := rows.Err(); err != nil {
 		return nil, false, err
 	}
-	if window > 0 {
-		slices.SortFunc(hits, func(a, b hit) int { return int(b.id - a.id) })
-		hits = hits[:min(len(hits), int(window))]
-	}
-	slices.SortFunc(hits, func(a, b hit) int {
-		switch {
-		case a.rank < b.rank:
-			return -1
-		case a.rank > b.rank:
-			return 1
-		}
-		return int(b.id - a.id)
-	})
-	ids = []int64{}
-	for _, h := range hits[:min(len(hits), SearchCap)] {
-		ids = append(ids, h.id)
-	}
+	slices.SortFunc(hits, func(a, b int64) int { return int(b - a) })
+	ids = append([]int64{}, hits[:min(len(hits), SearchCap)]...)
 	return ids, len(hits) > SearchCap, nil
 }
 
@@ -142,7 +121,7 @@ func checkSearch(t *testing.T, s *Store, match string, scope Lane) SetPage {
 			return err
 		}
 		members := sqlMembers(t, tx, scope)
-		want, trunc, err := referenceSearch(tx, match, func(id int64) bool { return members[id] }, searchWindow.Load())
+		want, trunc, err := referenceSearch(tx, match, func(id int64) bool { return members[id] })
 		if err != nil {
 			return err
 		}
@@ -190,9 +169,10 @@ func TestSearchWholeWordsAndLastWordPrefix(t *testing.T) {
 	}
 }
 
-// Design §6.1 (c): repetition beats a single mention, a shorter title beats
-// a longer one, identical titles come newest first; cards carry the rows.
-func TestSearchRanksObviousOrders(t *testing.T) {
+// Spec §4.3 (D87): matches come newest first — fetch order, id descending —
+// whatever BM25 would make of them: a one-word title, a repeated word and a
+// shorter title all sit where their fetch put them; cards carry the rows.
+func TestSearchListsNewestFirst(t *testing.T) {
 	s := openT(t, Options{})
 	feed := addFeed(t, s, "https://q.example/f")
 	once := phase(t, s, 1000, feed, "kiwi one two three four").IDs[0]
@@ -201,11 +181,11 @@ func TestSearchRanksObviousOrders(t *testing.T) {
 	same := phase(t, s, 1003, feed, "kiwi pie", "kiwi pie", "kiwi pie").IDs
 	mark(t, s, true, same[1])
 	p := checkSearch(t, s, `"kiwi"*`, Lane{Kind: LaneAll})
-	want := []int64{short, same[2], same[1], same[0], twice, once}
+	want := []int64{same[2], same[1], same[0], short, twice, once}
 	if got := cardIDs(p.Cards); !slices.Equal(got, want) {
-		t.Errorf("rank order = %v, want %v (short, identical newest first, twice, once)", got, want)
+		t.Errorf("order = %v, want %v (newest first: the three identical, then short, twice, once)", got, want)
 	}
-	if c := p.Cards[2]; c.ID != same[1] || !c.Read || c.Title != "kiwi pie" || c.W != 1003 || c.Feed != feed {
+	if c := p.Cards[1]; c.ID != same[1] || !c.Read || c.Title != "kiwi pie" || c.W != 1003 || c.Feed != feed {
 		t.Errorf("card = %+v", c)
 	}
 	if st := settingsOf(t, s); p.Gen != st.Gen || p.RGen != st.RGen || p.Truncated {
@@ -236,27 +216,26 @@ func TestSearchCapsAtFiveHundred(t *testing.T) {
 	}
 }
 
-// rankStore is design §6.1 (b)'s "best matches are the oldest" fixture, once
-// unscoped and once per scope kind:
-//   - feed "plain": quux in three groups, oldest best — A (100) "quux quux
-//     quux quux", B (450) "quux quux plain", C (100) "quux plain tail";
-//   - feed "in" (tag "in", rule inrule): zorb in the same three groups, every
-//     title carrying "inmark";
-//   - feed "out": 600 newer noise titles "zorb ×8" that outrank every zorb
-//     in "in", so a scope applied after the cap — or outside the bound —
-//     would return none of "in".
-func rankStore(t *testing.T) (s *Store, in int) {
+// ageStore is design §6.1 (b)'s "the scoped matches are the oldest"
+// fixture, once unscoped and once per scope kind:
+//   - feed "plain": 650 quux titles in three stamps;
+//   - feed "in" (tag "in", rule inrule): 650 zorb titles in three stamps,
+//     every one carrying "inmark";
+//   - feed "out": 600 NEWER zorb titles, which fill an unscoped search's 500
+//     newest before any of "in"'s, so a scope applied after the cap would
+//     return none of "in".
+func ageStore(t *testing.T) (s *Store, in, out int) {
 	t.Helper()
 	s = openT(t, Options{})
 	plain := addFeed(t, s, "https://q.example/plain")
 	in = addFeed(t, s, "https://q.example/in", func(f *NewFeed) { f.Tag = "in" })
-	out := addFeed(t, s, "https://q.example/out")
+	out = addFeed(t, s, "https://q.example/out")
 	setRule(t, s, "inrule", "title=/inmark/", 1)
-	groups := func(feed int, stamp int64, best, mid, worst string) {
+	groups := func(feed int, stamp int64, a, b, c string) {
 		for _, g := range []struct {
 			n     int
 			title string
-		}{{100, best}, {450, mid}, {100, worst}} {
+		}{{100, a}, {450, b}, {100, c}} {
 			titles := make([]string, g.n)
 			for i := range titles {
 				titles[i] = g.title
@@ -272,41 +251,49 @@ func rankStore(t *testing.T) (s *Store, in int) {
 		noise[i] = strings.Repeat("zorb ", 8)
 	}
 	phase(t, s, 3000, out, noise...)
-	return s, in
+	return s, in, out
 }
 
-func TestSearchSelectsTheExactTopUnderBothRankings(t *testing.T) {
-	s, in := rankStore(t)
+// A truncated search keeps the NEWEST SearchCap matches (spec §4.3, D87):
+// unscoped, "zorb"* is the 500 newest of feed out's 600, id descending, and
+// none of feed in's older ones; inside each scope kind it is in's newest 500.
+func TestSearchTruncatesToTheNewest(t *testing.T) {
+	s, in, out := ageStore(t)
 	cases := []struct {
 		match string
 		scope Lane
+		feed  int
 	}{
-		{`"quux"*`, Lane{Kind: LaneAll}},
-		{`"zorb"*`, Lane{Kind: LaneFeed, Feed: in}},
-		{`"zorb"*`, Lane{Kind: LaneTag, Name: "in"}},
-		{`"zorb"*`, Lane{Kind: LaneWatch, Name: "inrule"}},
+		{`"quux"*`, Lane{Kind: LaneAll}, -1},
+		{`"zorb"*`, Lane{Kind: LaneAll}, out},
+		{`"zorb"*`, Lane{Kind: LaneFeed, Feed: in}, in},
+		{`"zorb"*`, Lane{Kind: LaneTag, Name: "in"}, in},
+		{`"zorb"*`, Lane{Kind: LaneWatch, Name: "inrule"}, in},
 	}
 	for _, c := range cases {
-		exact := checkSearch(t, s, c.match, c.scope)
-		if len(exact.Cards) != SearchCap || !exact.Truncated {
-			t.Errorf("%s %s exact: %d cards, truncated %v; want a truncated %d", c.match, c.scope, len(exact.Cards), exact.Truncated, SearchCap)
+		p := checkSearch(t, s, c.match, c.scope)
+		if len(p.Cards) != SearchCap || !p.Truncated {
+			t.Errorf("%s %s: %d cards, truncated %v; want a truncated %d", c.match, c.scope, len(p.Cards), p.Truncated, SearchCap)
+			continue
 		}
-		restore := SetSearchRankWindowForTest(600)
-		bounded := checkSearch(t, s, c.match, c.scope)
-		restore()
-		if slices.Equal(cardIDs(exact.Cards), cardIDs(bounded.Cards)) {
-			t.Errorf("%s %s: the bounded ranking returned the exact list; the fixture no longer tells them apart", c.match, c.scope)
+		ids := cardIDs(p.Cards)
+		if !slices.IsSortedFunc(ids, func(a, b int64) int { return int(b - a) }) {
+			t.Errorf("%s %s: not newest first: %v…", c.match, c.scope, ids[:5])
 		}
-		if len(bounded.Cards) != SearchCap {
-			t.Errorf("%s %s bounded: %d cards, want %d (the scope sits inside the bound)", c.match, c.scope, len(bounded.Cards), SearchCap)
+		for _, card := range p.Cards {
+			if c.feed >= 0 && card.Feed != c.feed {
+				t.Errorf("%s %s: card %d is feed %d's, want every card feed %d's", c.match, c.scope, card.ID, card.Feed, c.feed)
+				break
+			}
 		}
 	}
 }
 
-// Review Focus 5: a narrow scope whose hits rank below the global top 500
-// still returns them all — the scope is inside the statement, before the cap.
+// Review Focus 5: a narrow scope whose hits are all older than the global
+// newest 500 still returns them all — the scope is inside the statement,
+// before the cap.
 func TestSearchScopeIsInsideTheStatement(t *testing.T) {
-	s, in := rankStore(t)
+	s, in, _ := ageStore(t)
 	for _, c := range []struct {
 		scope Lane
 		want  int
@@ -346,7 +333,7 @@ func TestSearchIgnoresAWordTheTokenizerDrops(t *testing.T) {
 // A done context fails Search with ctx's own error, unwrapped (D55
 // classifies it), and leaves the pool usable. Search reads settings first, so
 // here the error comes before the MATCH statement starts; an interrupt
-// INSIDE a ranking step is proved on the 1M store (perfdb's
+// INSIDE the FTS5 scan is proved on the 1M store (perfdb's
 // TestPerfSearchInterrupt, DRR_PERF=1).
 func TestSearchHonoursTheContext(t *testing.T) {
 	s := openT(t, Options{})
@@ -370,28 +357,6 @@ func TestSearchHonoursTheContext(t *testing.T) {
 	}
 }
 
-// Results are identical whenever the matches fit the window (spec §4.3).
-func TestSearchBoundedEqualsExactWhenItFits(t *testing.T) {
-	s, in := rankStore(t)
-	for _, c := range []struct {
-		match string
-		scope Lane
-	}{
-		{`"quux" "tail"`, Lane{Kind: LaneAll}},
-		{`"zorb" "tail"`, Lane{Kind: LaneTag, Name: "in"}},
-		{`"plain"*`, Lane{Kind: LaneAll}},
-		{`"zorb"*`, Lane{Kind: LaneFeed, Feed: in}},
-	} {
-		exact := searchOf(t, s, c.match, c.scope)
-		restore := SetSearchRankWindowForTest(20_000)
-		bounded := searchOf(t, s, c.match, c.scope)
-		restore()
-		if !slices.Equal(cardIDs(exact.Cards), cardIDs(bounded.Cards)) || exact.Truncated != bounded.Truncated {
-			t.Errorf("%s %s: bounded %v… ≠ exact %v…", c.match, c.scope, cardIDs(bounded.Cards)[:3], cardIDs(exact.Cards)[:3])
-		}
-	}
-}
-
 // An orphan FTS row (corruption only) is never a card but still counts
 // toward the cap (the unscoped LEFT JOIN keeps it, design §3.5); a set lane is
 // not a scope.
@@ -404,9 +369,9 @@ func TestSearchOrphanRowsAndBadScopes(t *testing.T) {
 		t.Errorf("with an orphan FTS row: %d cards, truncated %v; want the 3 articles", len(p.Cards), p.Truncated)
 	}
 	// 497 more: 500 articles and the orphan are 501 matches. The orphan's
-	// one-word row ranks first and takes one of the 501 slots: 499 cards and
-	// truncated (one real match is left out). An orphan that did not count
-	// would answer all 500, not truncated.
+	// rowid 9999 is the newest, so it takes one of the 501 slots: 499 cards
+	// and truncated (one real match is left out). An orphan that did not
+	// count would answer all 500, not truncated.
 	more := make([]string, 497)
 	for i := range more {
 		more[i] = fmt.Sprint("fig tart ", i)
@@ -423,32 +388,23 @@ func TestSearchOrphanRowsAndBadScopes(t *testing.T) {
 	}
 }
 
-// oldSearchScope and oldSearchStmts are the scoped statements before D76,
-// kept as TestScopedSearchMatchesTheOldShape's oracle: the scope read each
-// match's articles row (a CROSS JOIN, FTS5 outer) before ranking.
+// oldSearchScope and oldSearchStmts are the scoped statements' shape before
+// D76, under D87's order, kept as TestScopedSearchMatchesTheOldShape's
+// oracle: the scope read each match's articles row (a CROSS JOIN, FTS5
+// outer) before the cut.
 var oldSearchScope = map[LaneKind]string{
-	LaneFeed:  `%[1]s.feed_id = ?2`,
-	LaneTag:   `%[1]s.feed_id IN (SELECT id FROM feeds WHERE tag = ?2)`,
-	LaneWatch: `EXISTS (SELECT 1 FROM watch_hits h WHERE h.article_id = %[1]s.id AND h.rule = ?2)`,
+	LaneFeed:  `a.feed_id = ?2`,
+	LaneTag:   `a.feed_id IN (SELECT id FROM feeds WHERE tag = ?2)`,
+	LaneWatch: `EXISTS (SELECT 1 FROM watch_hits h WHERE h.article_id = a.id AND h.rule = ?2)`,
 }
 
-func oldSearchStmts() map[LaneKind]searchSQL {
+func oldSearchStmts() map[LaneKind]string {
 	limit := fmt.Sprint(SearchCap + 1)
-	const leftCols = `t.id, a.feed_id, coalesce(a.published, a.fetched_at), coalesce(a.title, ''), a.read`
-	out := map[LaneKind]searchSQL{}
+	out := map[LaneKind]string{}
 	for k, pred := range oldSearchScope {
-		out[k] = searchSQL{
-			exact: `SELECT ` + cardCols + ` FROM articles_fts f CROSS JOIN articles a ON a.id = f.rowid
-WHERE f.articles_fts MATCH ?1 AND ` + fmt.Sprintf(pred, "a") + `
-ORDER BY f.rank, f.rowid DESC LIMIT ` + limit,
-			bounded: `SELECT ` + leftCols + `
-FROM (SELECT id, r FROM (SELECT f.rowid AS id, f.rank AS r FROM articles_fts f CROSS JOIN articles s ON s.id = f.rowid
-      WHERE f.articles_fts MATCH ?1 AND ` + fmt.Sprintf(pred, "s") + `
-      ORDER BY f.rowid DESC LIMIT ?3)
-      ORDER BY r, id DESC LIMIT ` + limit + `) t
-LEFT JOIN articles a ON a.id = t.id
-ORDER BY t.r, t.id DESC`,
-		}
+		out[k] = `SELECT ` + cardCols + ` FROM articles_fts f CROSS JOIN articles a ON a.id = f.rowid
+WHERE f.articles_fts MATCH ?1 AND ` + pred + `
+ORDER BY f.rowid DESC LIMIT ` + limit
 	}
 	return out
 }
@@ -488,8 +444,7 @@ func scanSearch(tx *Tx, q string, args ...any) (cards []Card, truncated bool, er
 // scopeStore is TestScopedSearchMatchesTheOldShape's fixture: five feeds —
 // two tagged "news" (the first is feed 0), two "tech", one untagged — rules
 // kiwi and lime, and about 1,900 articles over several fetches whose titles
-// draw repeated words from a small vocabulary, so ranks spread and tie,
-// every fourth article is read, every other one has a published time, and
+// draw repeated words from a small vocabulary, every fourth article is read, every other one has a published time, and
 // "plum" matches past 501 in feed 0, in tag news and under rule kiwi.
 func scopeStore(t *testing.T) (s *Store, feeds []int) {
 	t.Helper()
@@ -534,12 +489,12 @@ func scopeStore(t *testing.T) (s *Store, feeds []int) {
 	return s, feeds
 }
 
-// D76: the scoped statements rank inside FTS5 and test the scope from
-// indexes alone, yet on a consistent store they answer exactly what the
-// pre-D76 statements answered — the same cards, field for field, in the same
-// order, with the same Truncated — for every scope kind, exact and bounded,
-// over scopes that pass 501 matches, scopes that do not, and scopes that are
-// empty or name nothing. Both run in one read transaction.
+// D76: the scoped statements cut inside FTS5 and test the scope from indexes
+// alone, yet on a consistent store they answer exactly what the pre-D76 shape
+// answers — the same cards, field for field, in the same order, with the
+// same Truncated — for every scope kind, over scopes that pass 501 matches,
+// scopes that do not, and scopes that are empty or name nothing. Both run in
+// one read transaction.
 func TestScopedSearchMatchesTheOldShape(t *testing.T) {
 	s, feeds := scopeStore(t)
 	if feeds[0] != 0 {
@@ -558,44 +513,36 @@ func TestScopedSearchMatchesTheOldShape(t *testing.T) {
 	}
 	truncated := map[string]bool{}
 	cases := 0
-	for _, window := range []int{0, 50, 600, 100_000} {
-		restore := SetSearchRankWindowForTest(window)
-		mustRead(t, s, func(tx *Tx) error {
-			for _, match := range []string{`"plum"*`, `"kiwi"*`, `"lime" "plum"`, `"pea"*`, `"con"*`, `"the" "tail"`, `"zzz"*`} {
-				for _, scope := range scopes {
-					got, err := tx.Search(ctx, match, scope)
-					if err != nil {
-						return err
-					}
-					q, args := old[scope.Kind].exact, append([]any{match}, laneArgs(scope)...)
-					if window > 0 {
-						q, args = old[scope.Kind].bounded, append(args, window)
-					}
-					cards, trunc, err := scanSearch(tx, q, args...)
-					if err != nil {
-						return err
-					}
-					type answer struct {
-						Cards     []Card
-						Truncated bool
-					}
-					gb, _ := json.Marshal(answer{got.Cards, got.Truncated})
-					wb, _ := json.Marshal(answer{cards, trunc})
-					if string(gb) != string(wb) {
-						t.Errorf("window %d, %s %s: %d cards %v… truncated %v; the old shape %d %v… truncated %v", window, match, scope,
-							len(got.Cards), cardIDs(got.Cards)[:min(5, len(got.Cards))], got.Truncated,
-							len(cards), cardIDs(cards)[:min(5, len(cards))], trunc)
-					}
-					if trunc {
-						truncated[scope.String()] = true
-					}
-					cases++
+	mustRead(t, s, func(tx *Tx) error {
+		for _, match := range []string{`"plum"*`, `"kiwi"*`, `"lime" "plum"`, `"pea"*`, `"con"*`, `"the" "tail"`, `"zzz"*`} {
+			for _, scope := range scopes {
+				got, err := tx.Search(ctx, match, scope)
+				if err != nil {
+					return err
 				}
+				cards, trunc, err := scanSearch(tx, old[scope.Kind], append([]any{match}, laneArgs(scope)...)...)
+				if err != nil {
+					return err
+				}
+				type answer struct {
+					Cards     []Card
+					Truncated bool
+				}
+				gb, _ := json.Marshal(answer{got.Cards, got.Truncated})
+				wb, _ := json.Marshal(answer{cards, trunc})
+				if string(gb) != string(wb) {
+					t.Errorf("%s %s: %d cards %v… truncated %v; the old shape %d %v… truncated %v", match, scope,
+						len(got.Cards), cardIDs(got.Cards)[:min(5, len(got.Cards))], got.Truncated,
+						len(cards), cardIDs(cards)[:min(5, len(cards))], trunc)
+				}
+				if trunc {
+					truncated[scope.String()] = true
+				}
+				cases++
 			}
-			return nil
-		})
-		restore()
-	}
+		}
+		return nil
+	})
 	for _, scope := range []Lane{{Kind: LaneFeed, Feed: feeds[0]}, {Kind: LaneTag, Name: "news"}, {Kind: LaneWatch, Name: "kiwi"}} {
 		if !truncated[scope.String()] {
 			t.Errorf("premise: %s never passed %d matches; the fixture no longer exercises the cap", scope, SearchCap+1)
@@ -609,7 +556,7 @@ func TestScopedSearchMatchesTheOldShape(t *testing.T) {
 // never listed, as in the unscoped search. Only a w: scope can hold one: its
 // test reads watch_hits, while f: and t: test the article's own feed, which
 // an orphan has none of, so there it is outside the scope and counts for
-// nothing. Both rankings.
+// nothing.
 func TestScopedSearchOrphanRowsCountTowardTheCap(t *testing.T) {
 	s := openT(t, Options{})
 	feed := addFeed(t, s, "https://q.example/f", func(f *NewFeed) { f.Tag = "food" })
@@ -620,20 +567,16 @@ func TestScopedSearchOrphanRowsCountTowardTheCap(t *testing.T) {
 	watch, byFeed, byTag := Lane{Kind: LaneWatch, Name: "fig"}, Lane{Kind: LaneFeed, Feed: feed}, Lane{Kind: LaneTag, Name: "food"}
 	check := func(stage string, want map[Lane]int, trunc map[Lane]bool) {
 		t.Helper()
-		for _, window := range []int{0, 20_000} {
-			restore := SetSearchRankWindowForTest(window)
-			for _, scope := range []Lane{watch, byFeed, byTag} {
-				p := searchOf(t, s, `"fig"*`, scope)
-				if len(p.Cards) != want[scope] || p.Truncated != trunc[scope] || slices.Contains(cardIDs(p.Cards), 9999) {
-					t.Errorf("%s, window %d, %s: %d cards, truncated %v, orphan listed %v; want %d, %v, false", stage, window, scope,
-						len(p.Cards), p.Truncated, slices.Contains(cardIDs(p.Cards), 9999), want[scope], trunc[scope])
-				}
+		for _, scope := range []Lane{watch, byFeed, byTag} {
+			p := searchOf(t, s, `"fig"*`, scope)
+			if len(p.Cards) != want[scope] || p.Truncated != trunc[scope] || slices.Contains(cardIDs(p.Cards), 9999) {
+				t.Errorf("%s, %s: %d cards, truncated %v, orphan listed %v; want %d, %v, false", stage, scope,
+					len(p.Cards), p.Truncated, slices.Contains(cardIDs(p.Cards), 9999), want[scope], trunc[scope])
 			}
-			restore()
 		}
 	}
 	check("3 articles and the orphan", map[Lane]int{watch: 3, byFeed: 3, byTag: 3}, nil)
-	// 497 more: 500 articles. Under w: the orphan's one-word row ranks first
+	// 497 more: 500 articles. Under w: the orphan's rowid 9999 is the newest
 	// and takes one of the 501 slots: 499 cards and truncated (one real match
 	// is left out); an orphan that did not count would answer all 500, not
 	// truncated. Under f: and t: it is outside the scope: all 500.
@@ -648,11 +591,10 @@ func TestScopedSearchOrphanRowsCountTowardTheCap(t *testing.T) {
 
 func searchPlanRows() []planRow {
 	const (
-		ftsExact = `SCAN f VIRTUAL TABLE INDEX 0:M\d+`
 		// 192 is FTS5's ORDER BY rowid DESC (0x40 | 0x80): FTS5 itself yields
-		// the newest matches first and the window's LIMIT stops it.
-		ftsBounded = `SCAN f VIRTUAL TABLE INDEX 192:M\d+`
-		aLeft      = `SEARCH a USING INTEGER PRIMARY KEY \(rowid=\?\) LEFT-JOIN`
+		// the newest matches first and the LIMIT stops it (D87).
+		fts   = `SCAN f VIRTUAL TABLE INDEX 192:M\d+`
+		aLeft = `SEARCH a USING INTEGER PRIMARY KEY \(rowid=\?\) LEFT-JOIN`
 		// The scope tests read an index and never an articles row (D76): f: is
 		// one probe of articles_feed, t: one probe of articles_id_feed with the
 		// tag's feeds a filter on its feed_id (never an IN-list of probes), w:
@@ -663,35 +605,30 @@ func searchPlanRows() []planRow {
 	)
 	m := `"con"*`
 	return []planRow{
-		{"search all, exact", searchStmts[LaneAll].exact, []any{m}, wantPlan(ftsExact, aLeft).withTemp()},
-		{"search all, bounded", searchStmts[LaneAll].bounded, []any{m, 600}, wantPlan(ftsBounded, aLeft).withTemp()},
-		{"search f:, exact", searchStmts[LaneFeed].exact, []any{m, 0}, wantPlan(ftsExact, sFeed, aLeft).withTemp()},
-		{"search t:, exact", searchStmts[LaneTag].exact, []any{m, "big"}, wantPlan(ftsExact, sTag, aLeft).withTemp()},
-		{"search w:, exact", searchStmts[LaneWatch].exact, []any{m, "x"}, wantPlan(ftsExact, hExists, aLeft).withTemp()},
-		{"search f:, bounded", searchStmts[LaneFeed].bounded, []any{m, 0, 600}, wantPlan(ftsBounded, sFeed, aLeft).withTemp()},
-		{"search t:, bounded", searchStmts[LaneTag].bounded, []any{m, "big", 600}, wantPlan(ftsBounded, sTag, aLeft).withTemp()},
-		{"search w:, bounded", searchStmts[LaneWatch].bounded, []any{m, "x", 600}, wantPlan(ftsBounded, hExists, aLeft).withTemp()},
+		{"search all", searchStmts[LaneAll], []any{m}, wantPlan(fts, aLeft).withTemp()},
+		{"search f:", searchStmts[LaneFeed], []any{m, 0}, wantPlan(fts, sFeed, aLeft).withTemp()},
+		{"search t:", searchStmts[LaneTag], []any{m, "big"}, wantPlan(fts, sTag, aLeft).withTemp()},
+		{"search w:", searchStmts[LaneWatch], []any{m, "x"}, wantPlan(fts, hExists, aLeft).withTemp()},
 	}
 }
 
 func TestPlanSearch(t *testing.T) {
 	s := planStore(t)
 	runPlanRows(t, s, searchPlanRows())
-	// The bounded rows bite: a window whose rowid order FTS5 cannot consume
-	// plans 0:M1 and a second temp b-tree — every match sorted, exact
-	// ranking's cost under the bounded name — and is rejected.
-	bounded := searchPlanRows()[1]
-	for _, spelling := range []string{"ORDER BY f.rowid+0 DESC LIMIT ?2", "ORDER BY +f.rowid DESC LIMIT ?2"} {
-		q := strings.Replace(bounded.sql, "ORDER BY f.rowid DESC LIMIT ?2", spelling, 1)
-		if q == bounded.sql {
-			t.Fatalf("%s: the window's ORDER BY was not found", bounded.name)
+	// The rows bite: an ORDER BY FTS5 cannot consume plans 0:M1 and a second
+	// temp b-tree — every match sorted before the cut — and is rejected.
+	all := searchPlanRows()[0]
+	for _, spelling := range []string{"ORDER BY f.rowid+0 DESC LIMIT 501", "ORDER BY +f.rowid DESC LIMIT 501"} {
+		q := strings.Replace(all.sql, "ORDER BY f.rowid DESC LIMIT 501", spelling, 1)
+		if q == all.sql {
+			t.Fatalf("%s: the ORDER BY was not found", all.name)
 		}
-		if bad := planProblems(planLines(t, s, q, bounded.args...), bounded.want); len(bad) == 0 {
-			t.Errorf("a bounded search spelled %q was accepted", spelling)
+		if bad := planProblems(planLines(t, s, q, all.args...), all.want); len(bad) == 0 {
+			t.Errorf("a search spelled %q was accepted", spelling)
 		}
 	}
 	// The scoped rows bite: the pre-D76 shape (each match's row read by the
-	// CROSS JOIN before ranking), a scope test that reads the row (its index
+	// CROSS JOIN before the cut), a scope test that reads the row (its index
 	// unnamed), and a t: test that probes the index once per tagged feed are
 	// each rejected.
 	rows := map[string]planRow{}
@@ -700,15 +637,12 @@ func TestPlanSearch(t *testing.T) {
 	}
 	old := oldSearchStmts()
 	for _, c := range []struct{ row, sql string }{
-		{"search f:, exact", old[LaneFeed].exact},
-		{"search t:, exact", old[LaneTag].exact},
-		{"search w:, exact", old[LaneWatch].exact},
-		{"search f:, bounded", old[LaneFeed].bounded},
-		{"search t:, bounded", old[LaneTag].bounded},
-		{"search w:, bounded", old[LaneWatch].bounded},
-		{"search f:, exact", strings.Replace(rows["search f:, exact"].sql, "INDEXED BY articles_feed", "NOT INDEXED", 1)},
-		{"search t:, exact", strings.Replace(rows["search t:, exact"].sql, "INDEXED BY articles_id_feed", "NOT INDEXED", 1)},
-		{"search t:, bounded", strings.Replace(rows["search t:, bounded"].sql, "+s.feed_id IN", "s.feed_id IN", 1)},
+		{"search f:", old[LaneFeed]},
+		{"search t:", old[LaneTag]},
+		{"search w:", old[LaneWatch]},
+		{"search f:", strings.Replace(rows["search f:"].sql, "INDEXED BY articles_feed", "NOT INDEXED", 1)},
+		{"search t:", strings.Replace(rows["search t:"].sql, "INDEXED BY articles_id_feed", "NOT INDEXED", 1)},
+		{"search t:", strings.Replace(rows["search t:"].sql, "+s.feed_id IN", "s.feed_id IN", 1)},
 	} {
 		r := rows[c.row]
 		if c.sql == r.sql {
@@ -725,11 +659,9 @@ func TestPlanGateCoversEverySearchStatement(t *testing.T) {
 	for _, r := range searchPlanRows() {
 		planned[r.sql] = true
 	}
-	for k, ss := range searchStmts {
-		for _, q := range []string{ss.exact, ss.bounded} {
-			if !planned[q] {
-				t.Errorf("no plan row asserts scope %d's statement:\n%s", k, q)
-			}
+	for k, q := range searchStmts {
+		if !planned[q] {
+			t.Errorf("no plan row asserts scope %d's statement:\n%s", k, q)
 		}
 	}
 	if len(searchStmts) != 4 {

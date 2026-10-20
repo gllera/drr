@@ -59,7 +59,7 @@ export function emptyView(spec: LaneSpec): LaneView {
       spec,
       unread: false,
       key: "",
-      dividers: spec.kind === "ordered",
+      dividers: spec.kind !== "saved",
       note: "" as SearchNote,
       card: (): WindowCard | undefined => undefined,
       isMember: () => false,

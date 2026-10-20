@@ -2,7 +2,7 @@
 
 A self-hosted RSS reader with a server-read API. One binary fetches RSS/Atom/RDF feeds through a
 configurable processing pipeline, stores them in a local data dir, and serves the reader from the
-same process: read state lives on the server and is shared by every device, title search is ranked
+same process: read state lives on the server and is shared by every device, title search runs
 on the server, and every read goes through one API behind your reverse proxy's login.
 
 ## How it works

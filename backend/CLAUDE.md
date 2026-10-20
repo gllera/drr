@@ -7,7 +7,7 @@ article's body a gzip member in its `bodies` row, plus the `assets/` tree), the 
 embedded reader, the CLI and the MCP tools. The Go module is `drr`, rooted at `backend/`. The
 contract is the published design, [`docs/DRR-DESIGN.md`](../docs/DRR-DESIGN.md): §2 (shape,
 SQLite and writer exclusion, the security baseline), §3 (storage engine), §4 (the API), §6
-(importer), §8 (tests and gates). Implementation decisions that refine it (D1–D81 and the
+(importer), §8 (tests and gates). Implementation decisions that refine it (D1–D87 and the
 per-step ratifications) are in the local, git-ignored decision log
 `docs/superpowers/plans/00-decisions.md`; where the two disagree, the decision log is the later
 word.
@@ -211,7 +211,7 @@ masked.
   `body_test.go` reads bodies back; `check_test.go` drifts each item of the SQL check by SQL, a
   damaged body included, and repairs it. D76's pins: `TestExpireExactUnderAFetchedAtDip`,
   `TestListArticlesExactUnderAFetchedAtDip`, `TestScopedSearchMatchesTheOldShape` (the scoped
-  ranking against the pre-D76 statement), `TestDropArticlesReleasesSharedKeysOnce`,
+  search against the pre-D76 statement's shape), `TestDropArticlesReleasesSharedKeysOnce`,
   `TestSeenCapBoundaryIsExact`. D77's pins: `TestMigrateV4CarriesEveryBody` and
   `TestMigrateV4KeepsTheArticlesSequence` (the rebuild), `TestBodyRowIsDeletedWithItsArticle`,
   `TestRepairRefusesOverABodilessArticle`, `TestDeleteFeedBatchInterruptedThenFinished` and
@@ -243,8 +243,9 @@ masked.
   `TestPerfStoreMergesInTheCycleEndsRounds`; the cache key moves with the schema and generator
   versions), calibrates each pinned CPU (a spread over 15 % refuses to measure), then gates
   spec §8's p95 budgets and D61's write ceilings through the real handlers on 4 pinned cores. The
-  search rows WARN while the production ranking (D65) is pending. A breach goes to the operator; no
-  implementer loosens a budget.
+  search rows WARN, never FAIL: informational by the operator's decision (D77 (4)) until the
+  production store passes about 500,000 articles. A breach goes to the operator; no implementer
+  loosens a budget.
 - **Real conditions, no I/O seam** — a failure a test needs is a real one: a shard dir without
   search permission fails the D3 stat gate (D11, `TestFetchStatErrorAbortsThatFeedsSession`); a
   deferred foreign key fails a feed session's COMMIT (D12, `commitTrap`, or `commitTrapWhen` for

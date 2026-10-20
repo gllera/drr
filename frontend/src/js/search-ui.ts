@@ -26,7 +26,6 @@
 // change) calls clearSearchDebounce() — one owner, so the timer can't be cleared
 // from two places that disagree about who holds it.
 import { el } from "./els"
-import { SEARCH_RANK_WINDOW } from "./format.gen"
 import { layout } from "./layout"
 import * as nav from "./nav"
 import { MAX_QUERY_BYTES } from "./nav/window"
@@ -168,10 +167,9 @@ function applySearchQuery(q: string): void {
 }
 
 // Why a search view is empty or partial (nav.searchNote, the view's note:
-// design §6.6, §9), as the bar says it. The truncation copy is the search leaf's,
-// over the generated ranking window, so it is right under either D65 ranking.
+// design §6.6, §9), as the bar says it. The truncation copy is the search leaf's.
 function noteText(note: ReturnType<typeof nav.searchNote>): string {
-   return note === "truncated" ? truncationNote(SEARCH_RANK_WINDOW) : (UNRUN_NOTES[note] ?? "")
+   return note === "truncated" ? truncationNote() : (UNRUN_NOTES[note] ?? "")
 }
 
 // Reflect the active search state into the bar: show/hide it (CSS gates display

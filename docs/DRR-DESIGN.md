@@ -25,7 +25,7 @@ The operator wants all four of:
 
 - **Simplicity**: delete the static engine (binary idx mirror, meta blooms, delta tail, manifests,
   GC, service-worker cache reconciliation, the static e2e contract layers).
-- **New capabilities**: ranked title search, read state held on the server and shared by every
+- **New capabilities**: server-side title search, read state held on the server and shared by every
   device, server-side filtering.
 - **A faster reader**: one request per view, not per pack.
 - **Privacy / a single gate**: no publicly addressable store objects; every read goes through one
@@ -42,7 +42,7 @@ Decisions taken by the operator:
 | Users / auth | Single user; auth at the reverse proxy (Caddy + Authelia); drr binds loopback |
 | Storage | **SQLite** for config + metadata + read state; article bodies as **one gzip member per article**, in **packs of concatenated gzip members** until D74 moved each member into its SQLite row (D77: into its own `bodies` row) |
 | Titles | Stored in SQLite (the list's covering data; search needs them); ~80 B each, ~8 MB for the 98k-article archive |
-| Search | SQLite FTS5 over **titles only**, `unicode61` tokenizer (**words + prefix**), exact BM25 ranking; **a query needs a word of 3+ letters** |
+| Search | SQLite FTS5 over **titles only**, `unicode61` tokenizer (**words + prefix**), matches listed newest first (fetch order, D87); **a query needs a word of 3+ letters** |
 | Read state | **Per-article read flags** + a server-side ★ Saved set |
 | Landings | **Every landing marks read on landing; a lane entry shows the not-started placeholder** (2026-10-19, D79, §5.2). Until then a resume class — a lane switch's landing, a restored `#pos`, the player's jump-back, the split pane's follow-up — never marked on landing and was marked when the next reading landing in the same view landed on a later member |
 | Offline | **Light**: app shell, responses already viewed, the ★ Saved queue; marks made offline queue and replay |
@@ -222,8 +222,8 @@ Embedding (the Go module root is `backend/`, and `go:embed` cannot reach outside
   console, the MCP tools (stdio only), `store export/import` (minus the syndication member).
 - **`drr art`** keeps srr's flags (`-i -g -l -b -q -s -u`) and JSON shape
   (`{articles:[{x,f,a,p,t,l,c,g}], total, next_cursor}`), reimplemented on SQLite; it and MCP
-  `srr_list_articles` keep **substring** title matching via `foldSearchText` (the reader's ranked
-  search is separate, §4.3).
+  `srr_list_articles` keep **substring** title matching via `foldSearchText` (the reader's search
+  is separate, §4.3).
 
 CLI and flag changes:
 
@@ -728,9 +728,11 @@ strictly below the oldest / above the newest card returned, and both are false o
 
 ### 4.3 Search
 
-`GET /api/list?lane=search&q=…[&scope=<token>]` returns at most **500** hits in one response, ordered
-by exact BM25 rank, ties newest first, with `truncated` when more matched; there is no paging.
-`unread` is ignored (srr's search ignores Show-read; the reader sends none).
+`GET /api/list?lane=search&q=…[&scope=<token>]` returns at most **500** hits in one response, the
+**newest matches first** — fetch order, id descending, which is `fetched_at` order under §3.4's
+invariant (D87; BM25 rank order until 2026-10-20) — with `truncated` when more matched; there is
+no paging, and a truncated answer holds the 500 newest. `unread` is ignored (srr's search ignores
+Show-read; the reader sends none).
 
 The **server** builds the FTS5 expression from `foldSearchText(q)` split on spaces:
 
@@ -741,31 +743,27 @@ The **server** builds the FTS5 expression from `foldSearchText(q)` split on spac
 - Every word becomes a double-quoted FTS5 string, joined with spaces (implicit AND). The **last**
   word gets `*` (prefix match) only when it has 3 or more characters, counted the same way; shorter
   words always match as whole words.
-- `scope` (an ordered-lane token) is applied inside the same statement as the MATCH, before ranking.
-  Its test reads indexes only (`articles_feed` for a feed, `articles_id_feed` for a tag, the
-  `watch_hits` key for a rule), so FTS5 ranks the in-scope matches without reading an article row
-  and only the ≤ 501 rows kept are read for the cards (D76); an orphan FTS row in scope counts
-  toward the cap and is never listed, as in an unscoped search.
+- `scope` (an ordered-lane token) is applied inside the same statement as the MATCH, before the
+  cut. Its test reads indexes only (`articles_feed` for a feed, `articles_id_feed` for a tag, the
+  `watch_hits` key for a rule), so FTS5 walks the in-scope matches newest first (`ORDER BY rowid
+  DESC`, the order FTS5 itself consumes, so the scan stops at the 501st match) without reading an
+  article row, and only the ≤ 501 rows kept are read for the cards (D76); an orphan FTS row in
+  scope counts toward the cap and is never listed, as in an unscoped search.
 
 Execution runs under the request context's 2 s deadline; past it the server answers
 `503 {"error":"timeout"}`, and search-ui aborts the superseded request on each debounced keystroke.
 `prefix='3'` and `detail=full` are load-bearing. Because the index stores the same fold, the index,
 the query and the reader's highlighting share one folding by construction.
 
-If the performance gate (§8) fails for search on dmz, the documented remedy is to rank only the
-newest 20,000 matches, with the scope predicate **inside** that bound. Its shape as measured before
-D76, which scopes through `articles` (the shipped scoped query now ranks in FTS5 first and tests
-the scope through indexes, above):
-`SELECT id FROM (SELECT a.id, f.rank AS r FROM articles_fts f JOIN articles a ON a.id = f.rowid
-WHERE articles_fts MATCH ?1 [AND a.feed_id IN (<scope feeds>) | AND EXISTS (<w: hit>)] ORDER BY
-f.rowid DESC LIMIT 20000) ORDER BY r, id DESC LIMIT 501` (applied outside the bound, a narrow scope
-loses most of its hits). Measured in C SQLite on x86: 13.4 ms bounded, against 77.0 ms for `"con"*`
-with exact ranking (151.8 ms for the now-disallowed `"de"*`); results are identical whenever 20,000
-or fewer titles match. Adopting it is an operator decision at that point; the truncation note would
-then read "Showing the 500 best matches among the newest 20,000 — refine to narrow". Decided on
-2026-10-18 (D77): exact ranking stays in production, where the store is a tenth of the perf store's
-and every search sits well inside the budget; the perf gate's search rows stay informational, and
-the window is revisited once the production store passes about 500,000 articles.
+History: until 2026-10-20 the hits were ordered by exact BM25 rank, ties newest first, and this
+section carried a documented remedy for a §8 breach — rank only the newest 20,000 matches, the
+scope inside that bound (13.4 ms against 77.0 ms for `"con"*` in C SQLite on x86), with the
+truncation note then naming the window; decided on 2026-10-18 (D77 (4)): exact ranking stays, the
+perf gate's search rows informational until the production store passes about 500,000 articles.
+D87 (2026-10-20, the operator: "article search results should be sorted by fetch date") replaced
+the ranking with the newest-first order above, which needs no window: the FTS5 scan stops at the
+501st match. The search rows stay informational per D77 (4); the truncation note reads "Showing
+the newest 500 matches — refine to narrow".
 
 ### 4.4 Consistency, instance, live updates, versioning, errors
 
@@ -933,9 +931,10 @@ As in srr, except:
   pressed) holds for its scoped forms; the readout reads `★ <scope>` ("★ Sport"), the plain queue
   "★ Saved". A multi-token union hash falls back to `all`.
 - `search-ui.ts` stays and drives `lane=search`, sending the raw query. In a search lane ←/→ and the
-  next pill follow rank order. Below the 3-letter rule (§4.3) — counted in code points,
-  `[...word].length`, over the same `fold()` — it shows "Type at least 3 letters" and sends nothing. The truncation note becomes "Showing the 500 best matches — refine to narrow"; the
-  short-word note is deleted. `matchSpans` highlights over the same `fold()`: non-last words and a
+  next pill follow the response's order (newest first, D87), and the list draws its day dividers
+  as in an ordered lane. Below the 3-letter rule (§4.3) — counted in code points,
+  `[...word].length`, over the same `fold()` — it shows "Type at least 3 letters" and sends nothing. The truncation note becomes "Showing the newest 500 matches — refine to narrow" (D87; "the 500
+  best matches" until 2026-10-20); the short-word note is deleted. `matchSpans` highlights over the same `fold()`: non-last words and a
   short last word as whole words, a last word of 3+ letters as a prefix.
 - The **feed card** is the feed editor (§2.2), a native `<dialog>` opened from a Manage-face row
   (D82). In edit mode its head carries two compact readouts (D85): the **status block**,
@@ -1175,7 +1174,7 @@ operator's go-ahead.
   A temp b-tree is allowed only where a plan row says `.withTemp()`: the `t:` IN-list
   (`feed_id IN (SELECT id FROM feeds WHERE tag=?) [AND read=0] AND id<? ORDER BY id DESC LIMIT n`),
   the expiry probe (which sorts the feed's young `(feed_id, fetched_at)` index entries by id, index-only),
-  the listing's ranged page ids and needle scan, and the search ranking.
+  the listing's ranged page ids and needle scan, and the search's card join.
 - **API contract**: Go `httptest` over every route — statuses, 304s, 400 (missing `i`), 405, 410,
   412, 415, trailing-JSON 400, the guard tables (API fetch-only; shell and assets allowed per
   destination; loopback Host), the per-route headers, the asset Content-Type table, `Vary`, and the
@@ -1257,7 +1256,8 @@ main, and §2.6 makes its rules permanent invariants.
 ## 11. Decisions taken while writing this spec
 
 Confirmed by the operator: the forward-read marking of a resume-landed article (§5.2; replaced
-2026-10-19, D79) and the 3-letter search rule with exact ranking (§4.3). The rest follow from the
+2026-10-19, D79) and the 3-letter search rule with exact ranking (§4.3; the ranking replaced by
+newest-first order on 2026-10-20, D87). The rest follow from the
 operator's answers and stand unless the operator objects:
 
 1. **Windows builds are dropped** — pack rotation fsynced a directory (until D74) and ingest/pipe

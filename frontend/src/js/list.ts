@@ -40,14 +40,14 @@ import { isSplit } from "./split"
 // anchors at nav.listAnchor() — the article the reader sits on when the view
 // holds it, else the view's landing: an ordered lane's oldest unread card, else
 // its newest; ★ Saved's earliest unread save, else its earliest save; a search's
-// best match (spec §5.2; design §6.4). The anchored article is CENTERED in the
+// newest match (spec §5.2; design §6.4; D87). The anchored article is CENTERED in the
 // viewport and highlighted (.srr-row-current) on every arrival — reader return,
 // lane switch, boot — so you land back on it with context above and below;
 // returning from the reader commits that scroll immediately, a cold build lands
 // it once after layout settles. A seed at the very top of its lane has nothing
 // above it to center against and opens at the top instead. Display order is the
-// window's, top → bottom: an ordered lane and ★ Saved put the newest card / the
-// last save on top, a search its best match. Both directions page lazily off
+// window's, top → bottom: an ordered lane and a search put the newest card on
+// top, ★ Saved the last save. Both directions page lazily off
 // IntersectionObserver sentinels.
 //
 // The rendered rows ARE a persisted, expandable navigation list: returning from
@@ -953,20 +953,23 @@ function relabelDividers(): void {
    if (!rowsEl) return
    rowsEl.querySelectorAll(".srr-day-divider").forEach((d) => d.remove())
    // The view decides (LaneView.dividers): an ordered lane, w: included
-   // (RDR-22), walks down through the days. ★ Saved (save order) and search
-   // (rank order) are cross-time sets whose rows aren't in date order, so day
-   // strata would repeat chaotically instead of marking a walk. A rows
-   // container laid by hand (the test seam, no view) relabels as an ordered
-   // lane would.
+   // (RDR-22), and a search (newest first, D87) walk down through the days.
+   // ★ Saved (save order) is a cross-time set whose rows aren't in date
+   // order, so day strata would repeat chaotically instead of marking a walk.
+   // A rows container laid by hand (the test seam, no view) relabels as an
+   // ordered lane would. Under the pinned search bar a stuck divider parks
+   // below the bar, not under it (both are sticky; the bar's z-index wins).
    if (lv !== null && !lv.dividers) return
    let prev: string | null = null
    const ctx = dayLabelCtx() // hoisted: the pass walks every loaded row
+   const top = stickyOffset()
    for (const row of rowsEl.querySelectorAll<HTMLElement>("a.srr-row")) {
       if (row.dataset.ts === undefined) continue // skeleton: no timestamp yet
       const label = dayLabel(Number(row.dataset.ts), ctx)
       if (label !== prev) {
          const d = el("div", "srr-day-divider")
          d.textContent = label
+         if (top > 0) d.style.top = `${top}px`
          rowsEl.insertBefore(d, row)
          prev = label
       }
@@ -974,10 +977,11 @@ function relabelDividers(): void {
 }
 
 // The termini's copy. An ordered lane and ★ Saved are newest-first (the last
-// save on top), so their ends are LATEST and OLDEST. A search is in rank order,
-// best match first (D31), and neither of those words is true of it.
+// save on top), so their ends are LATEST and OLDEST. A search is newest first
+// too (D87), but its bottom may be the server's cap rather than the oldest
+// match, so it ends as END OF RESULTS.
 function terminusLabel(end: "top" | "bottom"): string {
-   if (lv !== null && lv.spec.kind === "search") return end === "top" ? "BEST MATCH" : "END OF RESULTS"
+   if (lv !== null && lv.spec.kind === "search") return end === "top" ? "LATEST" : "END OF RESULTS"
    return end === "top" ? "LATEST" : "OLDEST"
 }
 
@@ -1653,7 +1657,7 @@ function stickyOffset(): number {
 // The day-strata dividers are sticky at the top of the list viewport
 // (position:sticky; top:0), so a row aligned to just the sticky search bar would
 // land hidden beneath the divider parked there. Any top-alignment must reserve a
-// divider's height on top of stickyOffset. 0 in search mode (dividers suppressed,
+// divider's height on top of stickyOffset. 0 in ★ Saved (dividers suppressed,
 // none in the DOM) and before the first render — uniform height, so the first one
 // stands in for whichever is currently stuck.
 function dividerInset(): number {

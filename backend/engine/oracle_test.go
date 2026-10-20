@@ -21,7 +21,7 @@ import (
 
 // oracleWords tokenize identically under Fold and unicode61 (ASCII, accented
 // Latin, Greek), with prefix collisions (co/con/contra, de/des/desde) and one
-// common word, so searches rank and truncate.
+// common word, so searches truncate.
 var oracleWords = []string{
 	"co", "con", "contra", "contrato", "de", "des", "desde", "la", "las", "news", "news", "news", "news", "news", "news",
 	"café", "más", "année", "über", "naïve", "λόγος", "λογική", "go", "rust", "release", "2026", "x",
@@ -253,9 +253,9 @@ func ftsMatches(tx *Tx, match string) (map[int64]bool, error) {
 // searchDiff runs Search in tx and compares it with the model: BuildMatch
 // agrees with the 3-letter rule; FTS5's match set equals the model's (whole
 // words, the last-word prefix, AND); and the response is EXACTLY the
-// reference selection over SQLite's own per-row rank (design §6.1 (a)),
-// truncated or not, under whichever window is in force. It returns the
-// difference ("" when none) and the page.
+// reference selection, the newest SearchCap members first (design §6.1 (a),
+// D87), truncated or not. It returns the difference ("" when none) and the
+// page.
 func searchDiff(tx *Tx, m *model, q string, scope Lane) (string, SetPage, error) {
 	match, ok := BuildMatch(q)
 	all, mok := m.searchSet(q, Lane{Kind: LaneAll})
@@ -277,7 +277,7 @@ func searchDiff(tx *Tx, m *model, q string, scope Lane) (string, SetPage, error)
 	if !maps.Equal(fts, all) {
 		return fmt.Sprintf("FTS5 matches %s (%q): %d ids, the model %d", match, q, len(fts), len(all)), got, nil
 	}
-	want, trunc, err := referenceSearch(tx, match, func(id int64) bool { return scoped[id] }, searchWindow.Load())
+	want, trunc, err := referenceSearch(tx, match, func(id int64) bool { return scoped[id] })
 	if err != nil {
 		return "", got, err
 	}
@@ -626,7 +626,7 @@ func (o *oracle) run(n int) {
 	}
 	if sv := o.seen; sv.pages < n/4 || sv.ats < n/20 || sv.newerUnread < n/20 || sv.moreOlder < n/20 ||
 		sv.searches < n/4 || sv.lanes == 0 || sv.sessions == 0 || sv.emptyPhases == 0 || sv.staleWatch == 0 ||
-		(searchWindow.Load() == 0 && sv.truncated == 0) {
+		sv.truncated == 0 {
 		o.t.Errorf("the walk exercised too little: %+v over %d steps", sv, n)
 	}
 }
@@ -642,11 +642,8 @@ func oracleSteps() int {
 }
 
 func TestQueriesMatchTheOracle(t *testing.T) {
-	for i, seed := range []uint64{1, 2, 3} {
+	for _, seed := range []uint64{1, 2, 3} {
 		t.Run(fmt.Sprint("seed ", seed), func(t *testing.T) {
-			if i == 2 { // a third of the seeds rank within a small window
-				defer SetSearchRankWindowForTest(50)()
-			}
 			newOracle(t, seed).run(oracleSteps())
 		})
 	}

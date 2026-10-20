@@ -134,13 +134,14 @@ The deep-dives of the layout, gesture, formatting and reactive modules are in
 - **The lane window** answers ←/→, the next and arrivals pills, the prefetch targets and the
   pager preview synchronously. A page is requested only within 5 cards of an edge, and ranges merge
   only where the incoming page's own coverage reaches them. ★ Saved and search are the same
-  interface over a save-ordered and a rank-ordered set.
+  interface over a save-ordered set and a newest-first search set (D87).
 - **Time budget** (D35): every nav landing carries one 45 s deadline; each request's timer is
   `min(30 s, deadline − now)`. The poll awaits only the outbox flush and one state request.
 - **An instance change** (a new database behind the same origin) clears or re-keys everything
   keyed by article id; media state is keyed `${instance}:${id}`.
-- **Search** needs a word of 3+ letters (`SEARCH_MIN_RUNES`), ranks on the server and shows a
-  truncation note past `SEARCH_CAP` (`SEARCH_RANK_WINDOW` decides its wording).
+- **Search** needs a word of 3+ letters (`SEARCH_MIN_RUNES`), runs on the server, lists its
+  matches newest first like a lane (day dividers included, D87) and shows a truncation note past
+  `SEARCH_CAP` ("the newest 500").
 - **Management** never writes the reader's state. A save, a delete, an applied import or a fetch
   cycle ends in `manage/overview.ts`'s `mutated()` — `refresh.requestRefresh()`, then a re-read of
   the overview snapshot — and the picker learns of a renamed or added feed from that refresh, with

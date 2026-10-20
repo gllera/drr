@@ -196,11 +196,23 @@ describe("list", () => {
       expect((divs[1].nextElementSibling as HTMLElement).dataset.chron).toBe("3")
    })
 
-   it("omits day dividers in a search (rank order is cross-time)", async () => {
+   it("draws day strata in a search — newest first, a walk down the days like a lane (D87)", async () => {
       seed(6)
       await open(["q:title"])
       await list.render()
       expect($rows().length).toBe(6)
+      expect(Array.from(container.querySelectorAll(".srr-day-divider")).map((d) => d.textContent)).toEqual([
+         "D2",
+         "D1",
+         "D0",
+      ])
+   })
+
+   it("omits day dividers in ★ Saved (save order is cross-time)", async () => {
+      seed(6, { saved: (id) => (id === 4 || id === 1 ? 6 - id : null) })
+      await open(["~saved"])
+      await list.render()
+      expect($rows().length).toBe(2)
       expect(container.querySelectorAll(".srr-day-divider").length).toBe(0)
    })
 
@@ -385,7 +397,7 @@ describe("list", () => {
       seed(31, { title: (id) => "t" + id + " match" })
       await open(["q:match"])
       await list.render()
-      expect($rows().length).toBe(30) // the first BATCH, best match first
+      expect($rows().length).toBe(30) // the first BATCH, newest match first
       const before = apiCalls().length
       await list.loadMore()
       expect($rows().length).toBe(31)
@@ -707,9 +719,9 @@ describe("list", () => {
       })
    })
 
-   it("a search renders the response's matches in rank order, selects the best one, and caps both ends", async () => {
-      // The fake orders matches newest first (it cannot rank by BM25), so the
-      // display order asserted here is simply the server's order (D31).
+   it("a search renders the response's matches newest first, selects the newest, and caps both ends", async () => {
+      // The fake orders matches newest first, as the server does (D87); the
+      // display order is the server's order (D31).
       server.feed(1)
       server.commit([
          { f: 1, w: 1, t: "alpha one" },
@@ -724,10 +736,11 @@ describe("list", () => {
          "alpha five",
          "alpha one",
       ])
-      expect($current()).toEqual([3]) // the best match is the cursor (its id is 3)
+      expect($current()).toEqual([3]) // the newest match is the cursor (its id is 3)
       expect(nav.currentChron()).toBe(3)
-      // Rank order is not time order: the termini say so (plan 5g, 5g-e).
-      expect($top()!.textContent).toBe("BEST MATCH")
+      // The top is the newest match; the bottom may be the cap, not the oldest
+      // match, so it reads as an end of results (plan 5g, 5g-e; D87).
+      expect($top()!.textContent).toBe("LATEST")
       expect($end()!.textContent).toBe("END OF RESULTS")
    })
 
@@ -2795,7 +2808,7 @@ describe("list", () => {
          const held = server.hold(/lane=search/)
          const p = list.render()
          await tick()
-         point(6) // not a match: the seed stays the best match, 3
+         point(6) // not a match: the seed stays the newest match, 3
          held.release()
          await p
          expect(nav.currentChron()).toBe(6)

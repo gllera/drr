@@ -5,36 +5,8 @@ import (
 	"database/sql"
 	"fmt"
 	"strings"
-	"sync/atomic"
 	"unicode/utf8"
 )
-
-// SearchRankWindow is the production ranking (D65): 0 ranks every match
-// exactly (BM25 over the whole match set); N > 0 ranks only the newest N
-// matches, the scope applied inside that bound (spec §4.3's documented
-// remedy). D65 is the operator's open decision; until it is taken the
-// default is exact, as the spec confirmed. gen-ts exports it as
-// SEARCH_RANK_WINDOW (step 3b), so the reader's truncation note follows the
-// server.
-const SearchRankWindow = 0
-
-// searchWindow is the window Search uses: SearchRankWindow, unless a test
-// overrides it.
-var searchWindow = func() *atomic.Int64 {
-	var w atomic.Int64
-	w.Store(SearchRankWindow)
-	return &w
-}()
-
-// SetSearchRankWindowForTest makes Search rank within the newest n matches
-// (0: exactly) until restore is called. Test-only (D63, D49's precedent): the
-// perf probe and `make perf` measure the ranking production does not run, and
-// the oracle drives the bounded branch with a small window. drr never calls
-// it.
-func SetSearchRankWindowForTest(n int) (restore func()) {
-	old := searchWindow.Swap(int64(n))
-	return func() { searchWindow.Store(old) }
-}
 
 // BuildMatch turns a raw query into spec §4.3's FTS5 expression: Fold(q)
 // split on its single spaces; every word a double-quoted FTS5 string (quotes
@@ -64,11 +36,6 @@ func BuildMatch(q string) (match string, ok bool) {
 	return strings.Join(parts, " "), true
 }
 
-// searchSQL is one scope kind's two statements (design §3.5): exact ranks
-// the whole match set; bounded ranks the newest window. ORDER BY rank, rowid
-// DESC is BM25 ascending (FTS5's rank: lower is better), ties newest first.
-type searchSQL struct{ exact, bounded string }
-
 // searchScope is a scope's test on an FTS5 row f, its one argument bound as
 // ?2. None reads an articles row (D76, when a row held its body; since D77 a
 // row is small, and the index probe is still the narrower read): f: is one
@@ -83,51 +50,42 @@ var searchScope = map[LaneKind]string{
 
 var searchStmts = buildSearchStmts()
 
-// buildSearchStmts builds every scope kind's statements in one shape (design
-// §3.5, D76): FTS5 ranks in a subquery — the scope test, if any, inside the
-// MATCH statement, before ranking (spec §4.3) — cut to 501, then the ≤ 501
-// cards come by rowid (NOT INDEXED: never through articles_id_feed). LEFT
-// JOIN keeps an orphan FTS row (corruption only; store check reports it) as
-// a row with NULL article columns, which Search skips but still counts
-// toward 501, so Truncated stays right; in a scope only w: can hold one, as
-// f: and t: test the article's own feed.
-func buildSearchStmts() map[LaneKind]searchSQL {
+// buildSearchStmts builds every scope kind's statement in one shape (design
+// §3.5, D76, D87): FTS5 yields the matches newest first in a subquery — ORDER
+// BY rowid DESC is the order FTS5 itself consumes, so the scan stops at the
+// LIMIT and never ranks or sorts the whole match set — the scope test, if
+// any, inside the MATCH statement, before the cut (spec §4.3) — cut to 501,
+// then the ≤ 501 cards come by rowid (NOT INDEXED: never through
+// articles_id_feed). Id descending is fetch order: fetched_at is
+// non-decreasing in id (D1). LEFT JOIN keeps an orphan FTS row (corruption
+// only; store check reports it) as a row with NULL article columns, which
+// Search skips but still counts toward 501, so Truncated stays right; in a
+// scope only w: can hold one, as f: and t: test the article's own feed.
+func buildSearchStmts() map[LaneKind]string {
 	limit := fmt.Sprint(SearchCap + 1)
 	const cols = `t.id, a.feed_id, coalesce(a.published, a.fetched_at), coalesce(a.title, ''), a.read`
-	shape := func(scope, window string) searchSQL {
-		return searchSQL{
-			exact: `SELECT ` + cols + `
-FROM (SELECT f.rowid AS id, f.rank AS r FROM articles_fts f WHERE f.articles_fts MATCH ?1` + scope + `
-      ORDER BY f.rank, f.rowid DESC LIMIT ` + limit + `) t
+	shape := func(scope string) string {
+		return `SELECT ` + cols + `
+FROM (SELECT f.rowid AS id FROM articles_fts f WHERE f.articles_fts MATCH ?1` + scope + `
+      ORDER BY f.rowid DESC LIMIT ` + limit + `) t
 LEFT JOIN articles a NOT INDEXED ON a.id = t.id
-ORDER BY t.r, t.id DESC`,
-			// Bounded: spec §4.3's shape, the scope inside the bound (D66): FTS5
-			// yields the newest matches in scope, the window stops it, and they
-			// are ranked and cut to 501 before the card join.
-			bounded: `SELECT ` + cols + `
-FROM (SELECT id, r FROM (SELECT f.rowid AS id, f.rank AS r FROM articles_fts f WHERE f.articles_fts MATCH ?1` + scope + `
-      ORDER BY f.rowid DESC LIMIT ` + window + `)
-      ORDER BY r, id DESC LIMIT ` + limit + `) t
-LEFT JOIN articles a NOT INDEXED ON a.id = t.id
-ORDER BY t.r, t.id DESC`,
-		}
+ORDER BY t.id DESC`
 	}
-	out := map[LaneKind]searchSQL{LaneAll: shape("", "?2")}
+	out := map[LaneKind]string{LaneAll: shape("")}
 	for k, pred := range searchScope {
-		out[k] = shape(" AND "+pred, "?3")
+		out[k] = shape(" AND " + pred)
 	}
 	return out
 }
 
 // Search runs match (from BuildMatch) inside scope — LaneAll, or an ordered
-// lane applied inside the MATCH statement — ranked by BM25, ties newest
-// first: at most SearchCap cards, Truncated when more matched. The window is
-// SearchRankWindow (D65). It honours ctx: modernc interrupts the running
-// statement when ctx ends (the whole match set is ranked inside the first
-// step) and Search returns ctx's error.
+// lane applied inside the MATCH statement — newest first, in fetch order (id
+// descending, D87): at most SearchCap cards, Truncated when more matched. It
+// honours ctx: modernc interrupts the running statement when ctx ends and
+// Search returns ctx's error.
 func (t *Tx) Search(ctx context.Context, match string, scope Lane) (SetPage, error) {
 	out := SetPage{Cards: []Card{}}
-	ss, ok := searchStmts[scope.Kind]
+	q, ok := searchStmts[scope.Kind]
 	if !ok {
 		return out, fmt.Errorf("Search: %s is not a search scope", scope)
 	}
@@ -136,11 +94,7 @@ func (t *Tx) Search(ctx context.Context, match string, scope Lane) (SetPage, err
 		return out, err
 	}
 	out.Gen, out.RGen = st.Gen, st.RGen
-	q, args := ss.exact, append([]any{match}, laneArgs(scope)...)
-	if w := searchWindow.Load(); w > 0 {
-		q, args = ss.bounded, append(args, w)
-	}
-	rows, err := t.tx.QueryContext(ctx, q, args...)
+	rows, err := t.tx.QueryContext(ctx, q, append([]any{match}, laneArgs(scope)...)...)
 	if err != nil {
 		return SetPage{Cards: []Card{}}, err
 	}

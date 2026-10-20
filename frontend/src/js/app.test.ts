@@ -4141,7 +4141,7 @@ describe("search-bar hints (syncSearchBar)", () => {
 
    it("shows the truncation note", async () => {
       await searchWith("climate", "truncated")
-      expect(note().textContent).toContain("Showing the 500 best matches")
+      expect(note().textContent).toContain("Showing the newest 500 matches")
       expect(note().hidden).toBe(false)
    })
 

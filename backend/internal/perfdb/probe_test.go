@@ -18,13 +18,14 @@ import (
 )
 
 // The early search probe (design §7.4): before any HTTP code, the engine's
-// Search timed on the 1M-article caught-up store under BOTH rankings, pinned
-// like `make perf`, after the per-CPU calibration. Run by `make
-// perf-search`; every test here skips unless DRR_PERF=1.
+// Search timed on the 1M-article caught-up store, pinned like `make perf`,
+// after the per-CPU calibration. Run by `make perf-search`; every test here
+// skips unless DRR_PERF=1.
 //
-// D65 is pending: the search rows REPORT a breach of spec §8's 150 ms as
-// WARN and never fail. Everything else is enforced: the calibration spread
-// (environment unfit), the deep-anchor list rows' 30 ms, and the interrupt.
+// The search rows REPORT a breach of spec §8's 150 ms as WARN and never fail
+// (informational by the operator's decision, D77 (4)). Everything else is
+// enforced: the calibration spread (environment unfit), the deep-anchor list
+// rows' 30 ms, and the interrupt.
 
 const (
 	searchBudget = 150 * time.Millisecond // spec §8, p95
@@ -140,16 +141,15 @@ func row(group, shape string, ds []time.Duration, limit time.Duration, matches i
 		slices.Max(ds).Round(10*time.Microsecond), limit, matches, perMatch, verdict)
 }
 
-// searchVerdict is a search row's verdict under D65's interim rule. Role ""
-// is the production ranking's row: reported, never gated — WARN over the
-// budget. Any other role ("the other ranking", "concurrent") is
-// information. Under every role, a p95 over the budget or within 20 % of it
-// is marked and flagged: the operator rules on D65 from both rankings.
+// searchVerdict is a search row's verdict. Role "" is a spec §8 shape's
+// row: reported, never gated — WARN over the budget (D77 (4)). Any other
+// role ("concurrent") is information. Under every role, a p95 over the
+// budget or within 20 % of it is marked and flagged for the operator.
 func searchVerdict(role string, p95 time.Duration) (verdict string, flagged bool) {
 	over, near := p95 > searchBudget, p95*5 >= searchBudget*4
 	switch {
 	case role == "" && over:
-		return "WARN (over budget; D65 pending: reported, not gated)", true
+		return "WARN (over budget; reported, not gated: D77 (4))", true
 	case role == "" && near:
 		return "PASS (NEAR: within 20 % of the budget)", true
 	case role == "":
@@ -162,9 +162,9 @@ func searchVerdict(role string, p95 time.Duration) (verdict string, flagged bool
 	return "info (" + role + ")", false
 }
 
-// D65's interim verdicts on the probe's search rows (it needs no DRR_PERF):
-// the production ranking's row WARNs over the budget and never fails; under
-// every role, a p95 over the budget or within 20 % of it is flagged.
+// The verdicts on the probe's search rows (it needs no DRR_PERF): a shape's
+// row WARNs over the budget and never fails; under every role, a p95 over
+// the budget or within 20 % of it is flagged.
 func TestSearchVerdict(t *testing.T) {
 	ms := time.Millisecond
 	for _, c := range []struct {
@@ -178,9 +178,8 @@ func TestSearchVerdict(t *testing.T) {
 		{"", 120 * ms, "PASS (NEAR", true},
 		{"", 150 * ms, "PASS (NEAR", true},
 		{"", 151 * ms, "WARN (over budget", true},
-		{"the other ranking", 39 * ms, "info (the other ranking)", false},
-		{"the other ranking", 127 * ms, "info (the other ranking; NEAR", true},
-		{"the other ranking", 153 * ms, "info (the other ranking; OVER", true},
+		{"concurrent", 39 * ms, "info (concurrent)", false},
+		{"concurrent", 127 * ms, "info (concurrent; NEAR", true},
 		{"concurrent", 313 * ms, "info (concurrent; OVER", true},
 	} {
 		v, f := searchVerdict(c.role, c.p95)
@@ -209,7 +208,7 @@ func TestPerfSearchProbe(t *testing.T) {
 	t.Logf("go %s GOMAXPROCS %d cpus %v; SQLite %s; cache %s", runtime.Version(), runtime.GOMAXPROCS(0), cpus, stats.SQLiteVersion, key)
 	t.Logf("%d articles, %d feeds, drr.db %d MB (bodies %d MB), %d FTS5 segments", stats.Articles, stats.Feeds,
 		stats.DBBytes>>20, stats.BodyBytes>>20, stats.FTSSegments)
-	t.Logf("production ranking: SearchRankWindow = %d (D65 pending); sequential timing is search's best case", engine.SearchRankWindow)
+	t.Logf("search lists the newest %d matches (D87); sequential timing is search's best case", engine.SearchCap)
 	type shape struct {
 		name, q string
 		scope   engine.Lane
@@ -227,35 +226,26 @@ func TestPerfSearchProbe(t *testing.T) {
 			flagged = append(flagged, r)
 		}
 	}
-	for _, window := range []int{0, 20_000} {
-		restore := engine.SetSearchRankWindowForTest(window)
-		for _, s := range shapes {
-			match, ok := engine.BuildMatch(s.q)
-			if !ok {
-				t.Fatalf("%q builds no query", s.q)
-			}
-			matches, err := MatchCount(ctx, dir, match)
-			if err != nil {
-				t.Fatal(err)
-			}
-			ds, err := timed(40, func() error {
-				return st.Read(ctx, func(tx *engine.Tx) error { _, err := tx.Search(ctx, match, s.scope); return err })
-			})
-			if err != nil {
-				t.Fatal(err)
-			}
-			role := ""
-			if window != engine.SearchRankWindow {
-				role = "the other ranking"
-			}
-			verdict, flag := searchVerdict(role, pct(ds, 0.95))
-			add(row("search", fmt.Sprintf("%s window=%d", s.name, window), ds, searchBudget, matches, verdict), flag)
+	for _, s := range shapes {
+		match, ok := engine.BuildMatch(s.q)
+		if !ok {
+			t.Fatalf("%q builds no query", s.q)
 		}
-		restore()
+		matches, err := MatchCount(ctx, dir, match)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ds, err := timed(40, func() error {
+			return st.Read(ctx, func(tx *engine.Tx) error { _, err := tx.Search(ctx, match, s.scope); return err })
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		verdict, flag := searchVerdict("", pct(ds, 0.95))
+		add(row("search", s.name, ds, searchBudget, matches, verdict), flag)
 	}
-	// Two concurrent exact "con"* (each request's wall time): modernc
-	// serializes FTS5 ranking across connections (design §11.3).
-	restore := engine.SetSearchRankWindowForTest(0)
+	// Two concurrent "con"* (each request's wall time): modernc serializes
+	// FTS5 scans across connections (design §11.3).
 	var (
 		mu    sync.Mutex
 		pairs []time.Duration
@@ -279,9 +269,8 @@ func TestPerfSearchProbe(t *testing.T) {
 		}
 		wg.Wait()
 	}
-	restore()
 	verdict, flag := searchVerdict("concurrent", pct(pairs, 0.95))
-	add(row("search", `two concurrent "con"* (exact)`, pairs, searchBudget, 0, verdict), flag)
+	add(row("search", `two concurrent "con"*`, pairs, searchBudget, 0, verdict), flag)
 	// The deep-anchor pages (spec §8's list budget; gated).
 	for _, l := range []engine.Lane{{Kind: engine.LaneTag, Name: sh.BigTag}, {Kind: engine.LaneAll}} {
 		q := engine.PageQuery{Lane: l, Cursor: engine.Cursor{Kind: engine.CursorAt, Anchor: engine.AtID, ID: sh.DeepID}, Limit: engine.MaxPageLimit}
@@ -299,20 +288,21 @@ func TestPerfSearchProbe(t *testing.T) {
 		add(row("list", fmt.Sprintf("%s at=%d", l, sh.DeepID), ds, listBudget, 0, verdict), false)
 	}
 	t.Log("\n" + strings.Join(report, "\n"))
-	// D65's evidence, every shape under both rankings. A scoped row gains
-	// nothing from the window when its scope is narrow: the bounded statement
-	// walks the global matches newest first until the window fills IN scope,
-	// i.e. all of them for t:small ("matches" is the global count).
+	// The flagged rows. A narrow scope walks the global matches newest first
+	// until 501 are found IN scope, i.e. all of them for t:small ("matches"
+	// is the global count).
 	if len(flagged) > 0 {
-		t.Logf("D65 evidence: search rows over the %s budget or within 20 %% of it, under either ranking"+
-			" (a narrow scope gains nothing from the window, which walks every global match to fill it):\n%s",
+		t.Logf("search rows over the %s budget or within 20 %% of it"+
+			" (a narrow scope walks every global match to fill its 501):\n%s",
 			searchBudget, strings.Join(flagged, "\n"))
 	}
 }
 
-// TestPerfSearchInterrupt proves modernc interrupts a ranking IN its first
-// step (design §6.1): an exact "con"* under a deadline of a quarter of its
-// median returns DeadlineExceeded within the deadline + 25 ms, and the pool
+// TestPerfSearchInterrupt proves modernc interrupts a search's FTS5 scan
+// (design §6.1): the slow shape, t:small "con"* (it walks the global
+// matches newest first until 501 fall in the tag; an unscoped "con"* stops
+// at its 501st match in about a millisecond since D87), under a deadline of
+// a quarter of its median returns DeadlineExceeded within the deadline + 25 ms, and the pool
 // then answers a full search and a cheap query. The full search right after
 // each interrupt is timed: D67's row (a search started right after a
 // cancelled one; the reader cancels on every keystroke), info until 3b.8's
@@ -321,10 +311,16 @@ func TestPerfSearchInterrupt(t *testing.T) {
 	root, cpus := perfEnv(t)
 	calibrate(t, cpus)
 	st, _ := probeStore(t, root)
-	defer engine.SetSearchRankWindowForTest(0)()
-	all := engine.Lane{Kind: engine.LaneAll}
+	sh, err := DeriveShapes(ctx, st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sh.SmallTag == "" {
+		t.Fatal("the perf store lacks a small tag")
+	}
+	all, small := engine.Lane{Kind: engine.LaneAll}, engine.Lane{Kind: engine.LaneTag, Name: sh.SmallTag}
 	search := func(c context.Context) error {
-		return st.Read(c, func(tx *engine.Tx) error { _, err := tx.Search(c, `"con"*`, all); return err })
+		return st.Read(c, func(tx *engine.Tx) error { _, err := tx.Search(c, `"con"*`, small); return err })
 	}
 	ds, err := timed(5, func() error { return search(ctx) })
 	if err != nil {
@@ -352,7 +348,7 @@ func TestPerfSearchInterrupt(t *testing.T) {
 		after = append(after, time.Since(start))
 	}
 	verdict, _ := searchVerdict("D67", pct(after, 0.95))
-	t.Log("\n" + row("search", `"con"* right after a cancelled one`, after, searchBudget, 0, verdict) +
+	t.Log("\n" + row("search", `t:small "con"* right after a cancelled one`, after, searchBudget, 0, verdict) +
 		fmt.Sprintf("\n        (the same search uncancelled: p50 %s)", pct(ds, 0.5).Round(10*time.Microsecond)))
 	if err := st.Read(ctx, func(tx *engine.Tx) error {
 		_, err := tx.ListPage(ctx, engine.PageQuery{Lane: all, Cursor: engine.Cursor{Kind: engine.CursorAt, Anchor: engine.AtNewest}, Limit: 10})

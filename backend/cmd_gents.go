@@ -61,7 +61,6 @@ var tsConsts = []struct {
 	{"SAVED_CAP", "how many saves the saved lane returns (spec §4.2)", engine.SavedCap},
 	{"SEARCH_CAP", "how many hits a search returns (spec §4.3)", engine.SearchCap},
 	{"SEARCH_MIN_RUNES", "the 3-letter rule, in code points of a folded word (spec §4.3)", engine.SearchMinRunes},
-	{"SEARCH_RANK_WINDOW", "the production search ranking: 0 ranks every match, N the newest N (D65)", engine.SearchRankWindow},
 }
 
 func (o *GenTSCmd) Run() error {

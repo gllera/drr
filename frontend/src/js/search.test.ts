@@ -152,17 +152,10 @@ describe("shortQuery", () => {
    })
 })
 
-// The search bar's note for a truncated result (RDR-21). It must be true under
-// either ranking while D65 is pending: a bounded ranking's 500 are the best of
-// the newest N matches only, and the note has to say so.
+// The search bar's note for a truncated result (RDR-21): the 500 shown are
+// the newest matches (D87), and the note says so.
 describe("truncationNote", () => {
-   it("under exact ranking (window 0) claims the best matches overall", () => {
-      expect(search.truncationNote(0)).toBe("Showing the 500 best matches — refine to narrow")
-   })
-
-   it("under a bounded ranking names the window it ranked", () => {
-      expect(search.truncationNote(20_000)).toBe(
-         "Showing the 500 best matches among the newest 20,000 — refine to narrow",
-      )
+   it("says the 500 are the newest matches", () => {
+      expect(search.truncationNote()).toBe("Showing the newest 500 matches — refine to narrow")
    })
 })

@@ -45,7 +45,7 @@ export function unsentNote(q: string): "long" | "short" | null {
 export type WindowCard = ICardWire & { rgen: number }
 
 // Reading order. Ordered: back = lower id. ★ Saved: back = the earlier save.
-// Search: back = the better rank (D31). Forward is the opposite.
+// Search: back = the newer match (D31, D87). Forward is the opposite.
 export type Dir = "back" | "forward"
 
 // Display order, top → bottom: "up" is toward the top of the list. Ordered and
@@ -64,7 +64,7 @@ export interface LaneView {
    readonly spec: LaneSpec
    readonly unread: boolean // the filter this view was opened with, frozen for its lifetime
    readonly key: string // instance, token, unread, epoch, q, scope — joined by NUL
-   readonly dividers: boolean // day dividers: ordered lanes, w: included (RDR-22)
+   readonly dividers: boolean // day dividers: ordered lanes, w: included (RDR-22), and search (D87); not ★ Saved
    readonly note: SearchNote
 
    card(id: number): WindowCard | undefined
@@ -557,19 +557,19 @@ export async function openOrdered(
 // ── The set windows: ★ Saved and search (§6.6) ────────────────────────────────
 
 // Reading order over a list: a live one (★ Saved, model.saved) or a fixed one
-// (search, the response's rank order). Nothing pages; the cards a view holds
+// (search, the response's order: newest first, D87). Nothing pages; the cards a view holds
 // stay resident for its lifetime. From a non-member — the pane a search under
 // split left in place (§7.5) — forward is the landing and back the end.
 abstract class SetWindow implements LaneView {
    readonly unread = false
-   readonly dividers = false
+   abstract readonly dividers: boolean
    abstract readonly note: SearchNote
    readonly spec: LaneSpec
    readonly key: string
    protected readonly deps: WindowDeps
    protected readonly cards = new Map<number, WindowCard>()
    protected readonly cardCache = cache // the module card cache when this view opened
-   protected abstract readonly lastOnTop: boolean // the list's top: the last save (★ Saved), or the best match
+   protected abstract readonly lastOnTop: boolean // the list's top: the last save (★ Saved), or the newest match (search)
    private memo: { order: readonly number[]; at: Map<number, number> } | null = null
 
    constructor(deps: WindowDeps, spec: LaneSpec) {
@@ -616,7 +616,7 @@ abstract class SetWindow implements LaneView {
       return Promise.resolve(dir === "back" ? this.back(id) : this.forward(id))
    }
 
-   // Save order, or rank order (D31: a later member is further down the list).
+   // Save order, or the search's newest-first order (D31: a later member is further down the list).
    // 0 when either id is not a member: neither is later.
    compare(a: number, b: number): number {
       const [i, j] = [this.index(a), this.index(b)]
@@ -702,6 +702,7 @@ abstract class SetWindow implements LaneView {
 // in scope), a tag's test through deps.feedTag. Its cards come from the
 // unscoped saved list and the per-id lookups exactly as the plain queue's.
 class SavedWindow extends SetWindow {
+   readonly dividers = false // save order is cross-time
    readonly note: SearchNote = ""
    protected readonly lastOnTop = true
    private listing: Promise<number> | null = null
@@ -808,10 +809,11 @@ class SavedWindow extends SetWindow {
    }
 }
 
-// Search: the response's cards in rank order and its truncated flag, immutable
-// for the view's lifetime and never refetched on a gen adoption: a ranked list
-// must not reorder under the reader (§16 Q11).
+// Search: the response's cards in its order (newest first, D87) and its
+// truncated flag, immutable for the view's lifetime and never refetched on a
+// gen adoption: a result list must not change under the reader (§16 Q11).
 class SearchWindow extends SetWindow {
+   readonly dividers = true // newest first (D87): a walk down the days, as a lane's
    readonly note: SearchNote
    protected readonly lastOnTop = false
    private readonly ids: number[]
@@ -828,7 +830,7 @@ class SearchWindow extends SetWindow {
    }
 
    landing(): number {
-      return this.ids[0] ?? -1 // the best match (D31)
+      return this.ids[0] ?? -1 // the newest match (D31, D87)
    }
 
    ensureMargin(): void {} // every card arrived with the response

@@ -96,7 +96,7 @@ type listPageWire struct {
 type setLaneWire struct {
 	Gen       int64      `json:"gen"`
 	RGen      int64      `json:"rgen"`
-	Cards     []cardWire `json:"cards" ts:"nonnull"` // saved: save order; search: rank order, best first
+	Cards     []cardWire `json:"cards" ts:"nonnull"` // saved: save order; search: newest first (D87)
 	Truncated bool       `json:"truncated"`
 }
 

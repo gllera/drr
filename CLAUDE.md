@@ -15,7 +15,7 @@ an authenticating reverse proxy. Read state lives on the server and is shared by
 
 drr is a hard fork of srr, a static RSS reader, taken at the tag `drr-fork-point`; srr's static
 engine and its documents are in the history at that tag. The design is
-[`docs/DRR-DESIGN.md`](docs/DRR-DESIGN.md). The implementation decisions that refine it (D1–D85
+[`docs/DRR-DESIGN.md`](docs/DRR-DESIGN.md). The implementation decisions that refine it (D1–D87
 and the per-step ratifications) and the step plans are local, git-ignored working material under
 `docs/superpowers/`; where the decision log and the design disagree, the decision log is the later
 word.
@@ -43,8 +43,8 @@ All from the repository root:
 **The merge gate** is `make verify && make release-bins && make perf && make test-browser`. It is
 local: the integrator runs it before every merge to `main` (sessions never push, so no CI runs
 it; see Conventions). A `make perf`
-breach goes to the operator, never worked around (D61). While the production search ranking is
-pending (D65), `make perf`'s search rows warn instead of failing.
+breach goes to the operator, never worked around (D61). `make perf`'s search rows warn instead of
+failing: informational by the operator's decision (D77 (4)) until the store passes ~500k articles.
 
 ## The system in one page
 

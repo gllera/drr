@@ -765,7 +765,7 @@ func ftsDataRows(t *testing.T) int {
 	return n
 }
 
-// searchIDs is an unscoped search's result ids, in rank order.
+// searchIDs is an unscoped search's result ids, newest first.
 func searchIDs(t *testing.T, q string) []int64 {
 	t.Helper()
 	m, ok := engine.BuildMatch(q)
@@ -804,7 +804,7 @@ func TestMergeRoundsConvergeWithinTheCap(t *testing.T) {
 	before := map[string][]int64{}
 	for _, q := range queries {
 		if before[q] = searchIDs(t, q); len(before[q]) < 2 {
-			t.Fatalf("search %q matches %d titles, want several to rank", q, len(before[q]))
+			t.Fatalf("search %q matches %d titles, want several", q, len(before[q]))
 		}
 	}
 	rowsBefore := ftsDataRows(t)

@@ -833,7 +833,7 @@ describe("the scoped saved lane (D84)", () => {
 })
 
 describe("search", () => {
-   it("a query is its own lane: one request, rank order, the best match first", async () => {
+   it("a query is its own lane: one request, the server's order, the newest match first", async () => {
       await boot()
       nav.applyFilter(["q:story", "news"])
       expect([nav.isSearchFilter(), nav.searchQuery(), nav.searchScope()]).toEqual([true, "story", "news"])
@@ -904,7 +904,7 @@ describe("onStoreRefreshed (§3.3)", () => {
       await vi.waitFor(() => expect(nav.view().isMember(14)).toBe(true))
    })
 
-   it("never refetches a search: a ranked list must not reorder under the reader (§16 Q11)", async () => {
+   it("never refetches a search: a result list must not change under the reader (§16 Q11)", async () => {
       await boot()
       nav.applyFilter(["q:story"])
       await nav.listAnchor()

@@ -38,8 +38,8 @@ type State struct {
 	Watch []WatchRule
 }
 
-// SetPage is a set lane's response: saved (save order) or search (rank
-// order, best first).
+// SetPage is a set lane's response: saved (save order) or search (newest
+// first, D87).
 type SetPage struct {
 	Gen, RGen int64
 	Cards     []Card // never nil

@@ -1,19 +1,16 @@
 // Search on the read API (spec §4.3, §5.3; step-5 design §6.6, §9, §13.4
 // "search.e2e"; RDR-21, RDR-31, plan 5i's 5i-g). The 3-letter rule asks the
 // server nothing; the highlight marks non-last and short words whole and a last
-// word of 3+ letters as a word prefix; a truncated answer shows the note for
-// the generated SEARCH_RANK_WINDOW; a superseded keystroke's request is
-// aborted; the server's 503 timeout is a note in the bar, never the error
-// popup; and the input caps a query at 1,024 UTF-8 bytes.
+// word of 3+ letters as a word prefix; a truncated answer shows the note; a
+// superseded keystroke's request is aborted; the server's 503 timeout is a
+// note in the bar, never the error popup; and the input caps a query at 1,024
+// UTF-8 bytes.
 //
-// D65 (the production ranking) is pending: nothing here asserts a rank. The
-// rows are compared with the server's own answer, in its order, and the
-// truncation note is computed from the constant the build carries — so every
-// case holds under the exact ranking and under the bounded one.
+// The rows are compared with the server's own answer, in its order (newest
+// first, D87).
 import type { Browser, Page } from "puppeteer"
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest"
 
-import { SEARCH_RANK_WINDOW } from "../../src/js/format.gen"
 import { truncationNote } from "../../src/js/search"
 import { startDrr, type DrrServe } from "../drr-serve"
 import { nItems, pubDate, rssFeed, type FeedItem } from "../fixtures"
@@ -134,8 +131,9 @@ describe("browser: search on the read API", () => {
          ])
          await p.waitForFunction((n) => document.querySelectorAll(".srr-list a.srr-row").length === n, {}, hits.length)
          expect(await $rowTitles(p)).toEqual(hits)
-         // A search is rank-ordered (D31): its termini say so (5g-e).
-         expect(await p.$eval(".srr-list .srr-wire-top", (e) => e.textContent)).toBe("BEST MATCH")
+         // A search is newest first (D31, D87), its bottom the cap or the last
+         // match: its termini say so (5g-e).
+         expect(await p.$eval(".srr-list .srr-wire-top", (e) => e.textContent)).toBe("LATEST")
          expect(await p.$eval(".srr-list .srr-wire-end", (e) => e.textContent)).toBe("END OF RESULTS")
          const marks = Object.fromEntries((await $marks(p)).map((r) => [r.t, r.m]))
          expect(marks).toEqual({
@@ -151,11 +149,11 @@ describe("browser: search on the read API", () => {
       }
    })
 
-   it("a truncated answer shows the note for the build's SEARCH_RANK_WINDOW", async () => {
+   it("a truncated answer shows the truncation note", async () => {
       const [p, close] = await openSearch()
       try {
          await query(p, "zeta")
-         await waitNote(p, truncationNote(SEARCH_RANK_WINDOW))
+         await waitNote(p, truncationNote())
          const answer = await api(d).list([
             ["lane", "search"],
             ["q", "zeta"],

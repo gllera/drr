@@ -1,7 +1,7 @@
 // nav/lane-search.ts — the search lane's request discipline (step-5 design
 // §9, RDR-21). A query is a lane of its own, and each keystroke is a new one,
 // so opening the next query aborts the request still out for the last: one
-// AbortController per search view. The view itself (rank order, the notes,
+// AbortController per search view. The view itself (the server's order, the notes,
 // immutable once answered) is nav/window.ts's SearchWindow.
 import type { LaneSpec, WindowDeps } from "../core-types"
 import { openSearch, type LaneView } from "./window"

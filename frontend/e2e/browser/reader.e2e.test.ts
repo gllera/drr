@@ -7,8 +7,8 @@
 // What changed from srr: a lane opens at the SERVER's first unread (at=
 // first_unread), not at a device frontier; the boot asks for the state and one
 // list page and nothing else (srr's "db.gz head, no data/ pack" case); a search
-// walks its hits in rank order (D31: → is the next lower-ranked match), in the
-// order the server answered; ★ Saved and the read flags live on the server.
+// walks its hits in the order the server answered (D31; newest first, D87: →
+// is the next older match); ★ Saved and the read flags live on the server.
 // srr's service-worker cases are offline.e2e's and instance.e2e's now (plan
 // 5k.5); the pin cases went with the filter pins (D34).
 import type { Browser, Page } from "puppeteer"
@@ -374,11 +374,10 @@ describe("browser: the reader over the read API", () => {
 
    // Search drives the MAIN list (no dropdown): `/` opens the pinned bar, the
    // query rides in the #!q:… hash, and the hits render as ordinary rows in the
-   // SERVER's order — best match first (D31). The rank itself is the server's
-   // (D65 is pending, so this asserts "the server's order is the display
-   // order", never a particular ranking). The reader then walks the hits in
-   // that order: → is the next lower-ranked match.
-   it("search renders the server's hits in its order, and the reader walks them in rank order", async () => {
+   // SERVER's order — newest first (D31, D87). This asserts "the server's
+   // order is the display order". The reader then walks the hits in that
+   // order: → is the next older match.
+   it("search renders the server's hits in its order, and the reader walks them in that order", async () => {
       const [page, close] = await open()
       try {
          await waitList(page)
@@ -393,20 +392,20 @@ describe("browser: the reader over the read API", () => {
             },
             { timeout: 20000 },
          )
-         const ranked = (
+         const hits = (
             await api(d).list([
                ["lane", "search"],
                ["q", "tech"],
             ])
          ).cards.map((c) => c.t)
-         expect(await $rowTitles(page)).toEqual(ranked)
+         expect(await $rowTitles(page)).toEqual(hits)
          expect(await page.evaluate(() => location.hash)).toContain("q")
-         // Tapping the best match opens the reader; → steps to the next one.
+         // Tapping the newest match opens the reader; → steps to the next one.
          await page.click(".srr-list a.srr-row")
          await waitReader(page)
-         expect(await $title(page)).toBe(ranked[0])
+         expect(await $title(page)).toBe(hits[0])
          await page.keyboard.press("ArrowRight")
-         await waitTitle(page, ranked[1])
+         await waitTitle(page, hits[1])
       } finally {
          await close()
       }

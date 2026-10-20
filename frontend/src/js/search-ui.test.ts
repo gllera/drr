@@ -1,5 +1,4 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { SEARCH_RANK_WINDOW } from "./format.gen"
 import { truncationNote } from "./search"
 
 // search-ui.ts owns the pinned search bar: its notes, its 1,024-byte cap, the
@@ -74,10 +73,10 @@ describe("the bar's note is the view's note, as copy (RDR-31)", () => {
       expect(note().hidden).toBe(false)
    })
 
-   it("a truncated result: the search leaf's note over the generated ranking window", () => {
+   it("a truncated result: the search leaf's note", () => {
       show("climate", "truncated")
-      expect(note().textContent).toBe(truncationNote(SEARCH_RANK_WINDOW))
-      expect(note().textContent).toContain("Showing the 500 best matches")
+      expect(note().textContent).toBe(truncationNote())
+      expect(note().textContent).toContain("Showing the newest 500 matches")
       expect(note().hidden).toBe(false)
    })
 

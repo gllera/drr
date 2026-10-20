@@ -171,10 +171,9 @@ export const UNRUN_NOTES: Readonly<Record<string, string>> = {
    timeout: "Search took too long — try a longer word",
 }
 
-// The search bar's note for a truncated result (spec §5.3, RDR-21), passed the
-// generated SEARCH_RANK_WINDOW. 0 ranks every match exactly; N > 0 ranks only
-// the newest N matches (D65, pending), and then the note must say so.
-export function truncationNote(rankWindow: number): string {
-   const among = rankWindow > 0 ? ` among the newest ${rankWindow.toLocaleString("en")}` : ""
-   return `Showing the ${SEARCH_CAP} best matches${among} — refine to narrow`
+// The search bar's note for a truncated result (spec §5.3, RDR-21): the
+// server keeps the newest SEARCH_CAP matches (D87), so the note says which
+// 500 these are.
+export function truncationNote(): string {
+   return `Showing the newest ${SEARCH_CAP} matches — refine to narrow`
 }

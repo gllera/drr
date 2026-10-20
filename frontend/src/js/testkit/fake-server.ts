@@ -306,8 +306,8 @@ export class FakeServer {
       }
    }
 
-   // Matches newest first: BM25 cannot be faked, so no test may assert a rank
-   // order beyond "the server's order is the display order".
+   // Matches newest first, as the server (D87); the tests assert "the server's
+   // order is the display order".
    search(q: string, scope: string | null): ISetLaneWire {
       const m = buildMatch(q)
       if (m === null) throw new Error("a search needs a word of 3 or more letters")
