@@ -21,7 +21,7 @@ import (
 
 // oracleWords tokenize identically under Fold and unicode61 (ASCII, accented
 // Latin, Greek), with prefix collisions (co/con/contra, de/des/desde) and one
-// common word, so searches truncate.
+// common word, so searches span several pages.
 var oracleWords = []string{
 	"co", "con", "contra", "contrato", "de", "des", "desde", "la", "las", "news", "news", "news", "news", "news", "news",
 	"café", "más", "année", "über", "naïve", "λόγος", "λογική", "go", "rust", "release", "2026", "x",
@@ -48,17 +48,21 @@ type oracle struct {
 	// pre-match nothing), apart from rng so the walk replays as before.
 	watch    *Watchlist
 	watchRng *rand.Rand
+	// searchRng draws each search's page request (D88), apart from rng so
+	// the walk replays as it did when a search was one request.
+	searchRng *rand.Rand
 	// seen counts what the walk exercised, so a vocabulary or weight change
 	// that makes it vacuous fails instead of passing quietly.
 	seen struct {
-		pages, ats, newerUnread, moreOlder, searches, truncated, lanes, sessions, emptyPhases, staleWatch int
+		pages, ats, newerUnread, moreOlder, searches, searchMore, lanes, sessions, emptyPhases, staleWatch int
 	}
 }
 
 func newOracle(t *testing.T, seed uint64) *oracle {
 	o := &oracle{t: t, s: openT(t, Options{}), m: newModel(),
 		rng: rand.New(rand.NewPCG(seed, 2026)), now: 20_000 * day} //nolint:gosec // G404: a fixed seed is the point — the walk must replay
-	o.watchRng = rand.New(rand.NewPCG(seed, 77)) //nolint:gosec // G404: as rng
+	o.watchRng = rand.New(rand.NewPCG(seed, 77))  //nolint:gosec // G404: as rng
+	o.searchRng = rand.New(rand.NewPCG(seed, 88)) //nolint:gosec // G404: as rng
 	for range 3 {
 		o.addFeed()
 	}
@@ -182,8 +186,26 @@ func (g queryGen) pageQuery() PageQuery {
 	return q
 }
 
-func (g queryGen) search() (string, Lane) {
-	if g.pick(5) == 0 { // the common word: hundreds of matches, truncated
+// search is a query and its page request (D88).
+func (g queryGen) search() (string, PageQuery) {
+	q, scope := g.searchText()
+	return q, g.searchPage(scope)
+}
+
+// searchPage is pageQuery's cursor and limit over scope, with no unread
+// filter and no first_unread anchor, which a search refuses.
+func (g queryGen) searchPage(scope Lane) PageQuery {
+	pq := g.pageQuery()
+	pq.Lane, pq.Unread = scope, false
+	if pq.Cursor.Kind == CursorAt && pq.Cursor.Anchor == AtFirstUnread {
+		pq.Cursor.Anchor = AtNewest
+	}
+	return pq
+}
+
+// searchText is a query and its scope: all, or an ordered lane.
+func (g queryGen) searchText() (string, Lane) {
+	if g.pick(5) == 0 { // the common word: hundreds of matches, several pages
 		return []string{"news", "NEW", "new"}[g.pick(3)], Lane{Kind: LaneAll}
 	}
 	var w []string
@@ -214,13 +236,18 @@ func pageString(p Page) string {
 // pageDiff compares a page with the model's (gen and rgen aside); "" when
 // they agree.
 func pageDiff(m *model, q PageQuery, got Page) string {
-	want := m.page(q)
+	return diffPages(fmt.Sprintf("ListPage(%s unread=%v cursor=%+v limit=%d)", q.Lane, q.Unread, q.Cursor, q.Limit), got, m.page(q))
+}
+
+// diffPages compares got (gen and rgen aside) with want, exactly: every card
+// field for field and in order, at, both flags and newer_unread; "" when
+// they agree, else call's difference.
+func diffPages(call string, got, want Page) string {
 	got.Gen, got.RGen = 0, 0
 	if reflect.DeepEqual(got, want) {
 		return ""
 	}
-	return fmt.Sprintf("ListPage(%s unread=%v cursor=%+v limit=%d):\n got %s\nwant %s", q.Lane, q.Unread, q.Cursor, q.Limit,
-		pageString(got), pageString(want))
+	return fmt.Sprintf("%s:\n got %s\nwant %s", call, pageString(got), pageString(want))
 }
 
 // savedDiff compares the saved lane with the model's.
@@ -250,23 +277,22 @@ func ftsMatches(tx *Tx, match string) (map[int64]bool, error) {
 	return out, rows.Err()
 }
 
-// searchDiff runs Search in tx and compares it with the model: BuildMatch
-// agrees with the 3-letter rule; FTS5's match set equals the model's (whole
-// words, the last-word prefix, AND); and the response is EXACTLY the
-// reference selection, the newest SearchCap members first (design §6.1 (a),
-// D87), truncated or not. It returns the difference ("" when none) and the
-// page.
-func searchDiff(tx *Tx, m *model, q string, scope Lane) (string, SetPage, error) {
+// searchDiff runs SearchPage in tx and compares it with the model:
+// BuildMatch agrees with the 3-letter rule; FTS5's match set equals the
+// model's (whole words, the last-word prefix, AND); and the page is EXACTLY
+// the model's page over the scope's matches (design §6.1 (a), D88): spec
+// §4.2's cards, at, flags and newer_unread, newest first. It returns the
+// difference ("" when none) and the page.
+func searchDiff(tx *Tx, m *model, q string, pq PageQuery) (string, Page, error) {
 	match, ok := BuildMatch(q)
 	all, mok := m.searchSet(q, Lane{Kind: LaneAll})
 	if ok != mok {
-		return fmt.Sprintf("BuildMatch(%q) ok = %v, the model's 3-letter rule says %v", q, ok, mok), SetPage{}, nil
+		return fmt.Sprintf("BuildMatch(%q) ok = %v, the model's 3-letter rule says %v", q, ok, mok), Page{}, nil
 	}
 	if !ok {
-		return "", SetPage{}, nil
+		return "", Page{}, nil
 	}
-	scoped, _ := m.searchSet(q, scope)
-	got, err := tx.Search(ctx, match, scope)
+	got, err := tx.SearchPage(ctx, match, pq)
 	if err != nil {
 		return "", got, err
 	}
@@ -277,20 +303,8 @@ func searchDiff(tx *Tx, m *model, q string, scope Lane) (string, SetPage, error)
 	if !maps.Equal(fts, all) {
 		return fmt.Sprintf("FTS5 matches %s (%q): %d ids, the model %d", match, q, len(fts), len(all)), got, nil
 	}
-	want, trunc, err := referenceSearch(tx, match, func(id int64) bool { return scoped[id] })
-	if err != nil {
-		return "", got, err
-	}
-	if g := cardIDs(got.Cards); !slices.Equal(g, want) || got.Truncated != trunc {
-		return fmt.Sprintf("Search(%s, %s) = %d cards %v… truncated %v; want %d %v… truncated %v", match, scope,
-			len(g), g[:min(10, len(g))], got.Truncated, len(want), want[:min(10, len(want))], trunc), got, nil
-	}
-	for _, c := range got.Cards {
-		if i, _ := m.row(c.ID); c != mCard(m.arts[i]) {
-			return fmt.Sprintf("search card %+v, the model's %+v", c, mCard(m.arts[i])), got, nil
-		}
-	}
-	return "", got, nil
+	want, _ := m.searchPage(q, pq)
+	return diffPages(fmt.Sprintf("SearchPage(%s %q, %s cursor=%+v limit=%d)", match, q, pq.Lane, pq.Cursor, pq.Limit), got, want), got, nil
 }
 
 // checkPage compares one ListPage with the model's page.
@@ -317,10 +331,10 @@ func (o *oracle) checkSaved() {
 	}
 }
 
-func (o *oracle) checkSearch(q string, scope Lane) {
+func (o *oracle) checkSearch(q string, pq PageQuery) {
 	o.t.Helper()
 	o.read(func(tx *Tx) error {
-		d, got, err := searchDiff(tx, o.m, q, scope)
+		d, got, err := searchDiff(tx, o.m, q, pq)
 		if err != nil {
 			return err
 		}
@@ -328,7 +342,7 @@ func (o *oracle) checkSearch(q string, scope Lane) {
 			o.t.Fatal(d)
 		}
 		o.seen.searches += min(len(got.Cards), 1)
-		o.seen.truncated += boolInt(got.Truncated)
+		o.seen.searchMore += boolInt(got.MoreOlder)
 		return nil
 	})
 }
@@ -597,7 +611,7 @@ func (o *oracle) session() {
 }
 
 // warmUp appends 900 articles whose titles all carry "news", so searches
-// truncate from the first step.
+// span several pages from the first step.
 func (o *oracle) warmUp() {
 	for range 45 {
 		o.appendBatch(20, "news")
@@ -619,14 +633,15 @@ func (o *oracle) run(n int) {
 		o.checkCounters(fmt.Sprintf("step %d (%s)", i, name))
 		o.checkPage(o.gen().pageQuery())
 		o.checkSaved()
-		o.checkSearch(o.gen().search())
+		q, scope := o.gen().searchText()
+		o.checkSearch(q, queryGen{m: o.m, rng: o.searchRng}.searchPage(scope))
 	}
 	if len(o.m.arts) < n/2 {
 		o.t.Errorf("the walk ended with %d articles: it no longer exercises much", len(o.m.arts))
 	}
 	if sv := o.seen; sv.pages < n/4 || sv.ats < n/20 || sv.newerUnread < n/20 || sv.moreOlder < n/20 ||
 		sv.searches < n/4 || sv.lanes == 0 || sv.sessions == 0 || sv.emptyPhases == 0 || sv.staleWatch == 0 ||
-		sv.truncated == 0 {
+		sv.searchMore == 0 {
 		o.t.Errorf("the walk exercised too little: %+v over %d steps", sv, n)
 	}
 }

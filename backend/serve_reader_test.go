@@ -231,7 +231,7 @@ func TestStateETagAnd304(t *testing.T) {
 		t.Fatalf("GET /api/state = %d ETag %q Cache-Control %q, want 200 %s no-cache", rec.Code,
 			rec.Result().Header.Get("ETag"), rec.Result().Header.Get("Cache-Control"), etag)
 	}
-	want := `{"v":1,"instance":"` + inst + `","gen":0,"rgen":0,"fetched_at":0,"last_id":-1,"feeds":{},"saved":[],"sf":[],"watch":{}}` + "\n"
+	want := `{"v":2,"instance":"` + inst + `","gen":0,"rgen":0,"fetched_at":0,"last_id":-1,"feeds":{},"saved":[],"sf":[],"watch":{}}` + "\n"
 	if rec.Body.String() != want || rec.Result().Header.Get("Content-Type") != "application/json" {
 		t.Errorf("empty store's state = %q (%s), want %q", rec.Body, rec.Result().Header.Get("Content-Type"), want)
 	}

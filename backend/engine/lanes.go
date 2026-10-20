@@ -14,8 +14,6 @@ const (
 	NewerUnreadCap = 1000
 	// SavedCap is how many saves the saved lane returns (spec §4.2).
 	SavedCap = 1000
-	// SearchCap is how many hits a search returns (spec §4.3).
-	SearchCap = 500
 	// SearchMinRunes is the 3-letter rule, in code points of a folded word
 	// (spec §4.3).
 	SearchMinRunes = 3
@@ -76,8 +74,9 @@ func ParseLane(tok string) (Lane, error) {
 	return Lane{}, fmt.Errorf("invalid lane token %q", tok)
 }
 
-// Ordered reports whether l pages by id (all, f:, t:, w:) rather than being a
-// set lane (saved, search).
+// Ordered reports whether l is an ordered-lane token (all, f:, t:, w:), which
+// ListPage pages by id and a search may take as its scope, rather than the
+// set lane saved or search, which pages its matches through SearchPage (D88).
 func (l Lane) Ordered() bool {
 	switch l.Kind {
 	case LaneAll, LaneFeed, LaneTag, LaneWatch:

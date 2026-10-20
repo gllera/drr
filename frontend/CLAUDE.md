@@ -94,7 +94,7 @@ Never edit it.
 | `route.ts` | The URL hash grammar (`laneOf`, the lane tokens, `#pos`); `~saved` plus one feed id or tag is the saved lane with `scope` `f:<id>` / `t:<tag>` (D84), `~saved` with a watch token or an unknown one the plain queue (`scope: null`) |
 | `refresh.ts` | The state poll and what a new `gen` starts |
 | `prefetch.ts` | Neighbour article and media prefetch |
-| `search.ts` | The search leaf: `fold`, `queryWords`, `shortQuery`, `matchSpans`, `truncationNote`. The fold matches the backend's byte for byte (`fold.vectors.test.ts`) |
+| `search.ts` | The search leaf: `fold`, `queryWords`, `shortQuery`, `matchSpans`. The fold matches the backend's byte for byte (`fold.vectors.test.ts`) |
 
 ### The surfaces
 
@@ -133,15 +133,17 @@ The deep-dives of the layout, gesture, formatting and reactive modules are in
   backlog); the split view's resting pane is that placeholder and never lands on its own.
 - **The lane window** answers ←/→, the next and arrivals pills, the prefetch targets and the
   pager preview synchronously. A page is requested only within 5 cards of an edge, and ranges merge
-  only where the incoming page's own coverage reaches them. ★ Saved and search are the same
-  interface over a save-ordered set and a newest-first search set (D87).
+  only where the incoming page's own coverage reaches them. A search is an ordered window over its
+  matches (`OrderedWindow`, D88): it lands on its newest match, reads down its list (→ the next
+  older match) and pages `before=` as the list scrolls; ★ Saved alone is the set window over its
+  save-ordered set.
 - **Time budget** (D35): every nav landing carries one 45 s deadline; each request's timer is
   `min(30 s, deadline − now)`. The poll awaits only the outbox flush and one state request.
 - **An instance change** (a new database behind the same origin) clears or re-keys everything
   keyed by article id; media state is keyed `${instance}:${id}`.
 - **Search** needs a word of 3+ letters (`SEARCH_MIN_RUNES`), runs on the server, lists its
-  matches newest first like a lane (day dividers included, D87) and shows a truncation note past
-  `SEARCH_CAP` ("the newest 500").
+  matches newest first like a lane (day dividers included, D87), pages like a lane (no cap, no
+  truncation note; the list ends OLDEST, D88) and says only why it is empty or unrun (the bar's note).
 - **Management** never writes the reader's state. A save, a delete, an applied import or a fetch
   cycle ends in `manage/overview.ts`'s `mutated()` — `refresh.requestRefresh()`, then a re-read of
   the overview snapshot — and the picker learns of a renamed or added feed from that refresh, with

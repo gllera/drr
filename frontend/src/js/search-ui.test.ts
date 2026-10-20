@@ -1,5 +1,4 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { truncationNote } from "./search"
 
 // search-ui.ts owns the pinned search bar: its notes, its 1,024-byte cap, the
 // scope a query takes and the keys that enter and leave it (step-5 design §8.3,
@@ -11,7 +10,7 @@ const nav = vi.hoisted(() => ({
    isSearchFilter: vi.fn(() => false),
    searchQuery: vi.fn(() => ""),
    searchScope: vi.fn(() => ""),
-   searchNote: vi.fn((): "" | "short" | "long" | "timeout" | "truncated" => ""),
+   searchNote: vi.fn((): "" | "short" | "long" | "timeout" => ""),
    getCurrentFilterKey: vi.fn(() => ""),
    isOrderedLane: vi.fn(() => true),
    filterLabel: vi.fn((key: string) => (key === "" ? "All" : `Lane ${key}`)),
@@ -60,7 +59,7 @@ afterEach(() => {
 })
 
 describe("the bar's note is the view's note, as copy (RDR-31)", () => {
-   const show = (q: string, n: "" | "short" | "long" | "timeout" | "truncated") => {
+   const show = (q: string, n: "" | "short" | "long" | "timeout") => {
       nav.isSearchFilter.mockReturnValue(true)
       nav.searchQuery.mockReturnValue(q)
       nav.searchNote.mockReturnValue(n)
@@ -70,13 +69,6 @@ describe("the bar's note is the view's note, as copy (RDR-31)", () => {
    it("under the 3-letter rule: 'Type at least 3 letters'", () => {
       show("de la", "short")
       expect(note().textContent).toBe("Type at least 3 letters")
-      expect(note().hidden).toBe(false)
-   })
-
-   it("a truncated result: the search leaf's note", () => {
-      show("climate", "truncated")
-      expect(note().textContent).toBe(truncationNote())
-      expect(note().textContent).toContain("Showing the newest 500 matches")
       expect(note().hidden).toBe(false)
    })
 
@@ -99,14 +91,14 @@ describe("the bar's note is the view's note, as copy (RDR-31)", () => {
    })
 
    it("never shows srr's static-engine copy", () => {
-      for (const n of ["short", "truncated"] as const) {
+      for (const n of ["short", "long", "timeout"] as const) {
          show("ab", n)
          expect(note().textContent).not.toContain("recent")
       }
    })
 
    it("hides the note when the lane is not a search", () => {
-      show("climate", "truncated")
+      show("climate", "timeout")
       nav.isSearchFilter.mockReturnValue(false)
       ui.syncSearchBar()
       expect(note().hidden).toBe(true)

@@ -104,16 +104,12 @@ describe("split view — panes built outside a list command", () => {
          storage: { "srr-unread-only": "0" },
       })
       try {
-         // "news title 31" is no match for "title 1", so the pos is one the search
-         // lane cannot hold: the reader rests on a placeholder (D79), not on an
-         // article — wait for the surface, not for a title.
-         await page.waitForFunction(
-            () => {
-               const r = document.querySelector<HTMLElement>(".srr-reader")
-               return !!r && !r.hidden && r.classList.contains("srr-reader-empty")
-            },
-            { timeout: 20_000 },
-         )
+         // "news title 31" is no match for "title 1", but a search is an ordered
+         // window (D88): at=31 admits the id at its position, so the reader shows
+         // the article rather than resting on a placeholder.
+         await page.waitForFunction(() => document.querySelector(".srr-title")?.textContent === "news title 31", {
+            timeout: 20_000,
+         })
          await waitList(page)
          await page.waitForFunction(() => document.body.classList.contains("srr-searching"), { timeout: 10_000 })
       } finally {

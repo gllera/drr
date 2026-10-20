@@ -12,8 +12,8 @@
 // outbox or saved (design §2.2). nav passes them in as WindowDeps, so this
 // module builds and tests over the fake server before they exist.
 import { makeLRU, POOL_LIMIT, runPool, type LRU } from "../cache"
-import type { Anchor, Cursor, LaneSpec, Page, WindowDeps } from "../core-types"
-import { SAVED_CAP, type ICardWire, type ISetLaneWire } from "../format.gen"
+import type { Anchor, Cursor, LaneSpec, Page, PageReq, WindowDeps } from "../core-types"
+import { SAVED_CAP, type ICardWire } from "../format.gen"
 import * as model from "../model"
 import { shortQuery } from "../search"
 import { onChange } from "../signals"
@@ -45,20 +45,22 @@ export function unsentNote(q: string): "long" | "short" | null {
 export type WindowCard = ICardWire & { rgen: number }
 
 // Reading order. Ordered: back = lower id. ★ Saved: back = the earlier save.
-// Search: back = the newer match (D31, D87). Forward is the opposite.
+// Search: back = the newer match — a search reads down its newest-first list
+// (spec §5.3; D31, D87), over id-ordered pages since D88. Forward is the
+// opposite.
 export type Dir = "back" | "forward"
 
 // Display order, top → bottom: "up" is toward the top of the list. Ordered and
-// ★ Saved lists show the newest card / the last save on top; search, the best
-// match.
+// search lists show the newest card on top (D87); ★ Saved, the last save.
 export type Side = "up" | "down"
 
 // What lies past a row in one display direction: more resident rows, a page to
 // fetch first, or the lane's end.
 export type Edge = "resident" | "more" | "end"
 
-// Why a search view is empty or partial (§6.6, §9); "" for every other view.
-export type SearchNote = "" | "short" | "long" | "timeout" | "truncated"
+// Why a search view is empty (§6.6, §9); "" for every other view. A search
+// pages like a lane (D88), so no answer is ever partial: no "truncated".
+export type SearchNote = "" | "short" | "long" | "timeout"
 
 export interface LaneView {
    readonly spec: LaneSpec
@@ -73,7 +75,8 @@ export interface LaneView {
 
    // The resident neighbour in reading order; −1 = the lane's end; null = a page
    // is needed first (an open edge, or another range beyond whose distance is
-   // unknown). An ordered view answers null for an id it does not hold.
+   // unknown). An ordered view, a search's included (D88), answers null for an
+   // id it does not hold: one at=<id> page places it (nav's admit).
    back(id: number): number | null
    forward(id: number): number | null
    // The neighbour, paging as needed (one request per edge, shared); −1 at the
@@ -86,11 +89,14 @@ export interface LaneView {
    // when `id` is resident afterwards; false when no row has it.
    jump(id: number, o?: { deadline?: number }): Promise<boolean>
    landing(): number // where an entry lands (§6.4); −1 = empty
-   ahead(id: number): number // the next pill (§6.5); from a non-member of a set lane, the whole set
+   // The next pill (§6.5); from a non-member of a set lane, the whole set. A
+   // search's counts down its list, as ★ Saved's does (D88).
+   ahead(id: number): number
    lookahead(id: number, dir: Dir, n: number): number[] // resident prefetch targets, nearest first (§6.7)
    // The lane test the pills' subtraction and mark-all-read's `covers` share:
-   // by feed for all, f: and t:; by window membership for w: (a feed cannot say
-   // whether an article is a watch hit); membership for the set lanes.
+   // by feed for all, f: and t:; by window membership for w: and search (a feed
+   // cannot say whether an article is a watch hit or a match); membership for
+   // ★ Saved.
    inLane(id: number, feed: number): boolean
 
    // "The newest card shown" (spec §5.2), mark-all-read's upto (D66-rdr-32): the
@@ -108,7 +114,7 @@ export interface LaneView {
    rows(from: number, side: Side, max: number): number[]
    edge(from: number, side: Side): Edge
    page(side: Side, from: number): Promise<number>
-   arrivals(firstVisible: number): number // the list's arrivals pill (§6.5, RDR-07); 0 for set lanes
+   arrivals(firstVisible: number): number // the list's arrivals pill (§6.5, RDR-07); 0 for ★ Saved and search
    pageNewer(): Promise<number>
 
    // Edge-triggered background paging (§6.3): nav calls it after every landing.
@@ -195,6 +201,27 @@ function viewKey(spec: LaneSpec, unread: boolean): string {
    return [model.instance(), spec.token, unread ? 1 : 0, model.laneEpoch(), spec.q ?? "", spec.scope ?? ""].join("\0")
 }
 
+// An ordered view's page request (spec §4.2): its lane token, and for a search
+// lane=search with the query and its scope (D88). The one spelling the window's
+// pages and nav's lane-end request share.
+export function pageReq(spec: LaneSpec, unread: boolean, cursor: Cursor): PageReq {
+   const r: PageReq = { lane: spec.token, unread, cursor }
+   if (spec.kind === "search") r.search = { q: spec.q ?? "", scope: spec.scope ?? null }
+   return r
+}
+
+// The number of ids in a DESCENDING array strictly below `id`.
+function belowDesc(ids: readonly number[], id: number): number {
+   let a = 0
+   let b = ids.length
+   while (a < b) {
+      const m = (a + b) >> 1
+      if (ids[m] < id) b = m
+      else a = m + 1
+   }
+   return ids.length - a
+}
+
 // Up to n resident ids beyond `id` in reading order, nearest first: it stops at
 // the lane's end and at an edge a page would have to cross.
 function lookahead(v: LaneView, id: number, dir: Dir, n: number): number[] {
@@ -208,15 +235,28 @@ function lookahead(v: LaneView, id: number, dir: Dir, n: number): number[] {
    return out
 }
 
-// ── The ordered window (all, f:, t:, w:) ──────────────────────────────────────
+// ── The ordered window (all, f:, t:, w:, and search) ──────────────────────────
 
+// Which way a step runs in id order.
+type Way = "older" | "newer"
+
+// A search is an ordered window over its matches (D88): the server pages them
+// by keyset on id like a lane's members, so the ranges, coverage and edges
+// below hold for it unchanged. It READS as its list shows it, newest first
+// (spec §5.3: ←/→ and the next pill follow the newest-first order; D31, D87):
+// forward is the next OLDER match, paging before=<lowest> past the resident
+// bottom; back the next newer one, paging after=<highest> past the top (rows
+// there only after a refresh). Its landing is the entry page's newest card and
+// its next pill counts down the list. An ordered lane reads up its list:
+// forward is the next newer id.
 class OrderedWindow implements LaneView {
    readonly spec: LaneSpec
    readonly unread: boolean
    readonly key: string
    readonly dividers = true
-   readonly note: SearchNote = ""
+   readonly note: SearchNote
    private readonly deps: WindowDeps
+   private readonly down: boolean // a search: reading order runs down the list (D88)
    private readonly cards = new Map<number, WindowCard>() // every card received (spec §5.2)
    private ranges: Range[] = [] // by highest id, descending; spans pairwise disjoint
    private readonly rangeOf = new Map<number, Range>()
@@ -224,11 +264,14 @@ class OrderedWindow implements LaneView {
    private readonly cardCache = cache // the module card cache when this view opened
    private entry = -1 // the entry page's newest card, else its at-card; −1 = nothing (§6.4)
    private shown = -1
+   private signal: AbortSignal | undefined // a search's (lane-search.ts): every page carries it
 
-   constructor(deps: WindowDeps, spec: LaneSpec, unread: boolean) {
+   constructor(deps: WindowDeps, spec: LaneSpec, unread: boolean, note: SearchNote = "") {
       this.deps = deps
       this.spec = spec
       this.unread = unread
+      this.note = note
+      this.down = spec.kind === "search"
       this.key = viewKey(spec, unread)
    }
 
@@ -246,19 +289,11 @@ class OrderedWindow implements LaneView {
    }
 
    back(id: number): number | null {
-      const r = this.rangeOf.get(id)
-      if (r === undefined) return null
-      const i = indexDesc(r.ids, id)
-      if (i < r.ids.length - 1) return r.ids[i + 1]
-      return this.open(r, "back") ? null : -1
+      return this.neighbour(id, "back")
    }
 
    forward(id: number): number | null {
-      const r = this.rangeOf.get(id)
-      if (r === undefined) return null
-      const i = indexDesc(r.ids, id)
-      if (i > 0) return r.ids[i - 1]
-      return this.open(r, "forward") ? null : -1
+      return this.neighbour(id, "forward")
    }
 
    // Each round either adds members, merges two ranges or closes the edge, so
@@ -268,22 +303,25 @@ class OrderedWindow implements LaneView {
    // may have been answered before a newer page was absorbed, and so prove
    // nothing new (PROPOSED 5b-b): the next round sends its own.
    async step(id: number, dir: Dir, o?: { deadline?: number }): Promise<number> {
+      const way = this.way(dir)
       for (;;) {
-         const n = dir === "back" ? this.back(id) : this.forward(id)
+         const n = this.neighbour(id, dir)
          if (n !== null) return n
          const r = this.rangeOf.get(id)
          if (r === undefined) throw new RangeError(`lane window: ${id} is not resident in ${this.spec.token}`)
-         const cursor: Cursor = dir === "back" ? { before: lowest(r) } : { after: highest(r) }
+         const cursor: Cursor = way === "older" ? { before: lowest(r) } : { after: highest(r) }
          const own = !this.inflight.has(JSON.stringify(cursor))
-         const before = this.progress(id, dir)
+         const before = this.progress(id, way)
          await this.fetch(cursor, o)
-         if (own && this.progress(id, dir) === before)
+         if (own && this.progress(id, way) === before)
             throw new Error(`lane window: a page past ${id} in ${this.spec.token} changed nothing`)
       }
    }
 
+   // Id order; reversed in a search, where a later match lies further down its
+   // list (D31, D88).
    compare(a: number, b: number): number {
-      return a - b
+      return this.down ? b - a : a - b
    }
 
    async jump(id: number, o?: { deadline?: number }): Promise<boolean> {
@@ -297,8 +335,12 @@ class OrderedWindow implements LaneView {
    // with a drained outbox that is the server's first_unread; with queued marks
    // or a stale page it applies the client's knowledge on top (§6.4). A lane
    // that was empty at entry lands in the lowest range a later page brought.
+   // A search lands on its entry page's newest card, read or not — the top of
+   // its list (D31, D87, D88); one empty at entry, on the newest match a later
+   // page brought.
    landing(): number {
       const own = this.rangeOf.get(this.entry)
+      if (this.down) return own !== undefined ? this.entry : this.ranges.length > 0 ? highest(this.ranges[0]) : -1
       const r = own ?? this.ranges[this.ranges.length - 1]
       if (r === undefined) return -1
       for (let i = r.ids.length - 1; i >= 0; i--) if (!this.effectiveRead(r.ids[i])) return r.ids[i]
@@ -308,7 +350,12 @@ class OrderedWindow implements LaneView {
    // The unread cards resident above `id` in its range, plus that range's
    // newer_unread less this reader's own marks above it since it was fetched
    // (§6.5). A range above, if any, is part of newer_unread, never added twice.
+   // A search counts down its list instead (D87's countdown, read or not): the
+   // resident matches below `id`. That is a count of RESIDENT rows, which grows
+   // as older pages load: no total is known (D88 removed the cap, and nothing
+   // counts the matches).
    ahead(id: number): number {
+      if (this.down) return this.ranges.reduce((n, r) => n + belowDesc(r.ids, id), 0)
       const r = this.rangeOf.get(id)
       if (r === undefined) return 0
       let n = 0
@@ -321,6 +368,7 @@ class OrderedWindow implements LaneView {
    }
 
    readonly inLane = (id: number, feed: number): boolean => {
+      if (this.down) return this.isMember(id) // a feed cannot say whether an article matches (D88)
       const t = this.spec.token
       if (t === "all") return true
       if (t.startsWith("f:")) return feed === Number(t.slice(2))
@@ -352,7 +400,7 @@ class OrderedWindow implements LaneView {
       if (r === undefined) return "end"
       const i = indexDesc(r.ids, from)
       if (side === "down" ? i < r.ids.length - 1 : i > 0) return "resident"
-      return this.open(r, side === "down" ? "back" : "forward") ? "more" : "end"
+      return this.open(r, side === "down" ? "older" : "newer") ? "more" : "end"
    }
 
    page(side: Side, from: number): Promise<number> {
@@ -364,13 +412,14 @@ class OrderedWindow implements LaneView {
    // Unread lane members above the viewport (RDR-07): the next pill's count,
    // from the top visible row. That keeps both halves of srr's signal: the
    // arrivals paged in silently above the fold, and the unloaded rest that
-   // newer_unread adds.
+   // newer_unread adds. A search has none (§6.5): its pill counts down its list.
    arrivals(firstVisible: number): number {
-      return this.ahead(firstVisible)
+      return this.down ? 0 : this.ahead(firstVisible)
    }
 
    // An empty window (the lane was empty at entry) asks for the lane's oldest
-   // page: at=oldest is the after=−1 that the grammar cannot spell (D57).
+   // page: at=oldest is the after=−1 that the grammar cannot spell (D57). A
+   // search pages newer like any ordered lane (D88).
    pageNewer(): Promise<number> {
       const top = this.ranges[0]
       return this.fetch(top === undefined ? { at: "oldest" } : { after: highest(top) })
@@ -379,11 +428,12 @@ class OrderedWindow implements LaneView {
    ensureMargin(id: number, dir: Dir): void {
       const r = this.rangeOf.get(id)
       if (r === undefined) return
+      const way = this.way(dir)
       const i = indexDesc(r.ids, id)
-      const left = dir === "back" ? r.ids.length - 1 - i : i
-      if (left >= EDGE_MARGIN || !this.open(r, dir)) return
+      const left = way === "older" ? r.ids.length - 1 - i : i
+      if (left >= EDGE_MARGIN || !this.open(r, way)) return
       // Background: a failure here is retried by the step that reaches the edge.
-      this.fetch(dir === "back" ? { before: lowest(r) } : { after: highest(r) }).catch(() => {})
+      this.fetch(way === "older" ? { before: lowest(r) } : { after: highest(r) }).catch(() => {})
    }
 
    fillCards(): Promise<number> {
@@ -395,42 +445,82 @@ class OrderedWindow implements LaneView {
       return [...this.cards.values()]
    }
 
-   // The entry page (openOrdered).
-   async enter(anchor: Anchor, o?: { deadline?: number }): Promise<void> {
+   // The entry page (openOrdered). A search's signal stays with the view, so
+   // that the next keystroke's abort reaches every page it still has out
+   // (lane-search.ts, D88).
+   async enter(anchor: Anchor, o?: { deadline?: number; signal?: AbortSignal }): Promise<void> {
+      this.signal = o?.signal
       const cursor: Cursor = { at: anchor }
       const since = this.deps.clock()
-      const page = await this.deps.listPage({ lane: this.spec.token, unread: this.unread, cursor }, o)
+      const page = await this.deps.listPage(pageReq(this.spec, this.unread, cursor), o)
+      this.unlessAborted()
       this.absorb(page, cursor, since)
       this.entry = page.cards[0]?.id ?? ("at" in page && page.at !== null ? page.at.id : -1)
    }
 
    // ── internals ──────────────────────────────────────────────────────────────
 
+   // A reading direction as a direction in id order: back is older in an
+   // ordered lane, newer in a search (spec §5.3, D88).
+   private way(dir: Dir): Way {
+      return (dir === "back") !== this.down ? "older" : "newer"
+   }
+
+   private neighbour(id: number, dir: Dir): number | null {
+      const r = this.rangeOf.get(id)
+      if (r === undefined) return null
+      const way = this.way(dir)
+      const j = indexDesc(r.ids, id) + (way === "older" ? 1 : -1)
+      if (j >= 0 && j < r.ids.length) return r.ids[j]
+      return this.open(r, way) ? null : -1
+   }
+
    // An edge is open when its flag says a member lies beyond it, or when another
    // range lies beyond it: that range's distance is unknown, never proof of an
    // end (§6.2).
-   private open(r: Range, dir: Dir): boolean {
+   private open(r: Range, way: Way): boolean {
       const k = this.ranges.indexOf(r)
-      return dir === "back" ? r.moreOlder || k < this.ranges.length - 1 : r.moreNewer || k > 0
+      return way === "older" ? r.moreOlder || k < this.ranges.length - 1 : r.moreNewer || k > 0
    }
 
-   private progress(id: number, dir: Dir): string {
+   private progress(id: number, way: Way): string {
       const r = this.rangeOf.get(id)
-      const flag = r === undefined ? "-" : dir === "back" ? r.moreOlder : r.moreNewer
+      const flag = r === undefined ? "-" : way === "older" ? r.moreOlder : r.moreNewer
       return `${this.cards.size}:${this.ranges.length}:${flag}`
+   }
+
+   // A page answered after the view's signal aborted is never absorbed: its
+   // query was superseded, and an answer can outrun the abort — the boot's
+   // memoized request carries no signal (Review Focus 3, D88). It rejects with
+   // the abort's reason. nav turns a rejection of a landing whose lane a newer
+   // entry replaced into SupersededLanding (nav.ts ofLanding), which app's
+   // guard drops; a background page's (ensureMargin, pageNewer) is caught.
+   private unlessAborted(): void {
+      if (this.signal?.aborted) throw this.signal.reason
    }
 
    // One request per cursor at a time: a step that reaches an edge awaits the
    // background page ensureMargin started there. That page carries no deadline,
-   // and its own API_TIMEOUT_MS fits inside the landing budget (§3.3).
+   // and its own API_TIMEOUT_MS fits inside the landing budget (§3.3). A view
+   // with a note sends nothing: an unsent query, or a search whose entry page
+   // timed out, holds no card, and its note is its answer until the query is
+   // entered again (D88). A later page's 503 is a page error like any lane's,
+   // and the next step or scroll retries it.
    private fetch(cursor: Cursor, o?: { deadline?: number }): Promise<number> {
+      if (this.note !== "") return Promise.resolve(0)
       const k = JSON.stringify(cursor)
       let p = this.inflight.get(k)
       if (p === undefined) {
          const since = this.deps.clock()
          const q = this.deps
-            .listPage({ lane: this.spec.token, unread: this.unread, cursor }, o)
-            .then((page) => this.absorb(page, cursor, since))
+            .listPage(
+               pageReq(this.spec, this.unread, cursor),
+               this.signal === undefined ? o : { ...o, signal: this.signal },
+            )
+            .then((page) => {
+               this.unlessAborted()
+               return this.absorb(page, cursor, since)
+            })
          const drop = (): void => {
             if (this.inflight.get(k) === q) this.inflight.delete(k)
          }
@@ -539,37 +629,40 @@ class OrderedWindow implements LaneView {
    }
 }
 
-// Opens an ordered view (all, f:, t:, w:) at `anchor`: first_unread for a lane
-// entry, an id for a #pos (§6.4). The anchor page is its first range.
+// Opens an ordered view (all, f:, t:, w:, or a search: D88) at `anchor`:
+// first_unread for a lane entry, newest for a search's (which never filters by
+// unread), an id for a #pos (§6.4). The anchor page is its first range; a
+// search's signal goes with it to every later page.
 export async function openOrdered(
    deps: WindowDeps,
    spec: LaneSpec,
    unread: boolean,
    anchor: Anchor,
-   o?: { deadline?: number },
+   o?: { deadline?: number; signal?: AbortSignal },
 ): Promise<LaneView> {
-   if (spec.kind !== "ordered") throw new TypeError(`openOrdered: ${spec.kind} is not an ordered lane`)
+   if (spec.kind !== "ordered" && spec.kind !== "search")
+      throw new TypeError(`openOrdered: ${spec.kind} is not an ordered lane`)
    const w = new OrderedWindow(deps, spec, unread)
    await w.enter(anchor, o)
    return w
 }
 
-// ── The set windows: ★ Saved and search (§6.6) ────────────────────────────────
+// ── The set window: ★ Saved (§6.6) ────────────────────────────────────────────
 
-// Reading order over a list: a live one (★ Saved, model.saved) or a fixed one
-// (search, the response's order: newest first, D87). Nothing pages; the cards a view holds
-// stay resident for its lifetime. From a non-member — the pane a search under
-// split left in place (§7.5) — forward is the landing and back the end.
+// Reading order over a live list (★ Saved, model.saved): ★ Saved's alone since a
+// search became an ordered window (D88). Nothing pages; the cards a view holds
+// stay resident for its lifetime. From a non-member — an article the set does
+// not hold, which has no place in save order — forward is the landing and back
+// the end.
 abstract class SetWindow implements LaneView {
    readonly unread = false
-   abstract readonly dividers: boolean
-   abstract readonly note: SearchNote
+   readonly dividers = false // save order is cross-time
+   readonly note: SearchNote = ""
    readonly spec: LaneSpec
    readonly key: string
    protected readonly deps: WindowDeps
    protected readonly cards = new Map<number, WindowCard>()
    protected readonly cardCache = cache // the module card cache when this view opened
-   protected abstract readonly lastOnTop: boolean // the list's top: the last save (★ Saved), or the newest match (search)
    private memo: { order: readonly number[]; at: Map<number, number> } | null = null
 
    constructor(deps: WindowDeps, spec: LaneSpec) {
@@ -616,8 +709,8 @@ abstract class SetWindow implements LaneView {
       return Promise.resolve(dir === "back" ? this.back(id) : this.forward(id))
    }
 
-   // Save order, or the search's newest-first order (D31: a later member is further down the list).
-   // 0 when either id is not a member: neither is later.
+   // Save order: a later save is a later member. 0 when either id is not a
+   // member: neither is later.
    compare(a: number, b: number): number {
       const [i, j] = [this.index(a), this.index(b)]
       return i < 0 || j < 0 ? 0 : i - j
@@ -656,9 +749,8 @@ abstract class SetWindow implements LaneView {
       const i = this.index(from)
       if (i < 0 || max <= 0) return []
       const o = this.order()
-      return (side === "up") === this.lastOnTop
-         ? o.slice(i + 1, i + 1 + max)
-         : o.slice(Math.max(0, i - max), i).reverse()
+      // The list's top is the last save.
+      return side === "up" ? o.slice(i + 1, i + 1 + max) : o.slice(Math.max(0, i - max), i).reverse()
    }
 
    edge(from: number, side: Side): Edge {
@@ -702,9 +794,6 @@ abstract class SetWindow implements LaneView {
 // in scope), a tag's test through deps.feedTag. Its cards come from the
 // unscoped saved list and the per-id lookups exactly as the plain queue's.
 class SavedWindow extends SetWindow {
-   readonly dividers = false // save order is cross-time
-   readonly note: SearchNote = ""
-   protected readonly lastOnTop = true
    private listing: Promise<number> | null = null
    private readonly lookups = new Map<number, Promise<void>>()
    private readonly noRow = new Set<number>() // a lookup answered at: null; not asked again in this view
@@ -809,37 +898,6 @@ class SavedWindow extends SetWindow {
    }
 }
 
-// Search: the response's cards in its order (newest first, D87) and its
-// truncated flag, immutable for the view's lifetime and never refetched on a
-// gen adoption: a result list must not change under the reader (§16 Q11).
-class SearchWindow extends SetWindow {
-   readonly dividers = true // newest first (D87): a walk down the days, as a lane's
-   readonly note: SearchNote
-   protected readonly lastOnTop = false
-   private readonly ids: number[]
-
-   constructor(deps: WindowDeps, spec: LaneSpec, res: ISetLaneWire | null, note: SearchNote) {
-      super(deps, spec)
-      this.note = note
-      this.ids = res === null ? [] : res.cards.map((c) => c.id)
-      if (res !== null) this.absorb(res.cards, res.rgen)
-   }
-
-   protected order(): readonly number[] {
-      return this.ids
-   }
-
-   landing(): number {
-      return this.ids[0] ?? -1 // the newest match (D31, D87)
-   }
-
-   ensureMargin(): void {} // every card arrived with the response
-
-   fillCards(): Promise<number> {
-      return Promise.resolve(0)
-   }
-}
-
 // Opens ★ Saved: the saved list (its first SAVED_CAP cards), in save order —
 // the plain queue, or the set scoped to spec.scope's feed or tag (D84); the
 // request is the unscoped list either way.
@@ -850,21 +908,27 @@ export async function openSaved(deps: WindowDeps, spec: LaneSpec, o?: { deadline
    return w
 }
 
-// Opens a search view. Below the 3-letter rule or over MAX_QUERY_BYTES nothing
-// is sent, and the view is empty with its note. The search deadline's 503
+// Opens a search view (D88): the ordered window over its matches, at its newest
+// match or at a #pos's id, every page carrying the query's signal
+// (lane-search.ts). Below the 3-letter rule or over MAX_QUERY_BYTES nothing is
+// sent, and the view is empty with its note. The entry page's 503 timeout
 // becomes an empty view with the "timeout" note, never a rejection, so it never
-// reaches the error popup. An abort rejects with the transport's own error,
-// which nav swallows (isAbort).
-export async function openSearch(deps: WindowDeps, spec: LaneSpec, signal: AbortSignal): Promise<LaneView> {
+// reaches the error popup; a later page's is a page error like any lane's. An
+// abort rejects with the transport's own error (or the signal's reason, for an
+// answer that outran it), which nav swallows as a superseded landing.
+export async function openSearch(
+   deps: WindowDeps,
+   spec: LaneSpec,
+   signal: AbortSignal,
+   anchor: Anchor = "newest",
+): Promise<LaneView> {
    if (spec.kind !== "search") throw new TypeError(`openSearch: ${spec.kind} is not a search`)
-   const q = spec.q ?? ""
-   const unsent = unsentNote(q)
-   if (unsent !== null) return new SearchWindow(deps, spec, null, unsent)
+   const unsent = unsentNote(spec.q ?? "")
+   if (unsent !== null) return new OrderedWindow(deps, spec, false, unsent)
    try {
-      const res = await deps.search(q, spec.scope ?? null, { signal })
-      return new SearchWindow(deps, spec, res, res.truncated ? "truncated" : "")
+      return await openOrdered(deps, spec, false, anchor, { signal })
    } catch (e) {
-      if (isSearchTimeout(e)) return new SearchWindow(deps, spec, null, "timeout")
+      if (!signal.aborted && isSearchTimeout(e)) return new OrderedWindow(deps, spec, false, "timeout")
       throw e
    }
 }

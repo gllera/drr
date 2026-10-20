@@ -1,8 +1,8 @@
 // Search on the read API (spec §4.3, §5.3; step-5 design §6.6, §9, §13.4
 // "search.e2e"; RDR-21, RDR-31, plan 5i's 5i-g). The 3-letter rule asks the
 // server nothing; the highlight marks non-last and short words whole and a last
-// word of 3+ letters as a word prefix; a truncated answer shows the note; a
-// superseded keystroke's request is aborted; the server's 503 timeout is a
+// word of 3+ letters as a word prefix; a query with more matches than one page pages
+// older ones as the list scrolls (D88); a superseded keystroke's request is aborted; the server's 503 timeout is a
 // note in the bar, never the error popup; and the input caps a query at 1,024
 // UTF-8 bytes.
 //
@@ -11,7 +11,6 @@
 import type { Browser, Page } from "puppeteer"
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest"
 
-import { truncationNote } from "../../src/js/search"
 import { startDrr, type DrrServe } from "../drr-serve"
 import { nItems, pubDate, rssFeed, type FeedItem } from "../fixtures"
 import { feedServer, type FeedServer } from "../harness"
@@ -82,6 +81,8 @@ describe("browser: search on the read API", () => {
          await api(d).list([
             ["lane", "search"],
             ["q", q],
+            ["unread", "0"],
+            ["at", "newest"],
          ])
       ).cards.map((c) => c.t)
 
@@ -131,10 +132,10 @@ describe("browser: search on the read API", () => {
          ])
          await p.waitForFunction((n) => document.querySelectorAll(".srr-list a.srr-row").length === n, {}, hits.length)
          expect(await $rowTitles(p)).toEqual(hits)
-         // A search is newest first (D31, D87), its bottom the cap or the last
+         // A search is newest first (D31, D87), its bottom the last
          // match: its termini say so (5g-e).
          expect(await p.$eval(".srr-list .srr-wire-top", (e) => e.textContent)).toBe("LATEST")
-         expect(await p.$eval(".srr-list .srr-wire-end", (e) => e.textContent)).toBe("END OF RESULTS")
+         expect(await p.$eval(".srr-list .srr-wire-end", (e) => e.textContent)).toBe("OLDEST")
          const marks = Object.fromEntries((await $marks(p)).map((r) => [r.t, r.m]))
          expect(marks).toEqual({
             "Cartas de la constitución": ["de", "la", "con"],
@@ -149,17 +150,56 @@ describe("browser: search on the read API", () => {
       }
    })
 
-   it("a truncated answer shows the truncation note", async () => {
+   it("a query with more than 100 matches pages older ones as the list scrolls", async () => {
       const [p, close] = await openSearch()
       try {
          await query(p, "zeta")
-         await waitNote(p, truncationNote())
-         const answer = await api(d).list([
+         await p.waitForFunction(() => document.querySelectorAll(".srr-list a.srr-row").length >= 30, {
+            timeout: 20_000,
+         })
+         const first = await api(d).list([
             ["lane", "search"],
             ["q", "zeta"],
+            ["unread", "0"],
+            ["at", "newest"],
          ])
-         expect([answer.truncated, answer.cards.length]).toEqual([true, 500])
-         expect(await $rowTitles(p)).toEqual(answer.cards.slice(0, (await $rowTitles(p)).length).map((c) => c.t))
+         expect(first.cards).toHaveLength(100)
+         expect(first.more_older).toBe(true)
+         const lowest = Math.min(...first.cards.map((c) => c.id))
+         const second = await api(d).list([
+            ["lane", "search"],
+            ["q", "zeta"],
+            ["unread", "0"],
+            ["before", lowest],
+         ])
+         const expected = [...first.cards, ...second.cards].map((c) => c.t)
+         // The window trims rows far above the viewport (list.ts), so "past 100"
+         // is the page-2 article painted, not 100+ rows at once.
+         const beyond = expected[100]
+         const deadline = Date.now() + 30_000
+         let titles = await $rowTitles(p)
+         while (!titles.includes(beyond)) {
+            if (Date.now() > deadline)
+               throw new Error(`page 2 never painted; ${titles.length} rows, last ${titles.at(-1)}`)
+            const last = titles.at(-1)
+            await p.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight))
+            await p
+               .waitForFunction(
+                  (t) => {
+                     const r = [...document.querySelectorAll(".srr-list a.srr-row .srr-row-title")]
+                     return r.at(-1)?.textContent !== t
+                  },
+                  { timeout: 5_000 },
+                  last,
+               )
+               .catch(() => undefined)
+            titles = await $rowTitles(p)
+         }
+         // The painted rows are one contiguous run of page 1 then page 2.
+         const from = expected.indexOf(titles[0])
+         expect(from).toBeGreaterThanOrEqual(0)
+         expect(titles).toEqual(expected.slice(from, from + titles.length))
+         expect(await $note(p)).toBeNull()
       } finally {
          await close()
       }

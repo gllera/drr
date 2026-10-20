@@ -774,7 +774,10 @@ func searchIDs(t *testing.T, q string) []int64 {
 	}
 	var ids []int64
 	if err := withDB(false, func(ctx context.Context, db *DB) error {
-		pg, err := db.Tx().Search(ctx, m, engine.Lane{Kind: engine.LaneAll})
+		pg, err := db.Tx().SearchPage(ctx, m, engine.PageQuery{
+			Lane: engine.Lane{Kind: engine.LaneAll}, Limit: engine.MaxPageLimit,
+			Cursor: engine.Cursor{Kind: engine.CursorAt, Anchor: engine.AtNewest},
+		})
 		for _, c := range pg.Cards {
 			ids = append(ids, c.ID)
 		}

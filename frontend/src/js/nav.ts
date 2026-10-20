@@ -8,18 +8,20 @@
 //
 // Every export is design §7.8's, window-backed. The static reader's compat
 // shims, which kept every surface compiling until its own rewrite, are gone.
-import type { Anchor, WindowDeps } from "./core-types"
+import { isAbort } from "./api"
+import type { Anchor, LaneSpec, WindowDeps } from "./core-types"
 import * as data from "./data"
 import type { IArticleWire } from "./format.gen"
 import { UNREAD_ONLY_KEY } from "./keys"
 import * as model from "./model"
 import { emptyView, labelFor, SEARCH_PREFIX, type Lane } from "./nav/lane"
 import { ghostAhead, ghostNeighbour } from "./nav/lane-saved"
-import { abortSearch, openSearchLane } from "./nav/lane-search"
+import { abortSearch, openSearchLane, searchSignal } from "./nav/lane-search"
 import { makeLane, sameLane } from "./nav/make-lane"
 import {
    openOrdered,
    openSaved,
+   pageReq,
    resetCardCache,
    unsentNote,
    type Dir,
@@ -100,7 +102,6 @@ interface Active {
 const deps: WindowDeps = {
    listPage: (r, o) => state.listPage(r, o),
    listSaved: (o) => state.listSaved(o),
-   search: (q, scope, o) => state.search(q, scope, o),
    effectiveRead: (card, rgen) => readstate.effectiveRead(card, rgen),
    ownMarksAbove: (id, since, inLane) => readstate.ownMarksAbove(id, since, inLane),
    clock: () => outbox.clock(),
@@ -138,10 +139,14 @@ class SupersededLanding extends Error {
    }
 }
 
-// What app.ts's guard drops silently: a landing a newer entry superseded, and
-// a request that named a replaced instance (the instance hook re-routes, §8.2).
+// What app.ts's guard drops silently: a landing a newer entry superseded, a
+// request that named a replaced instance (the instance hook re-routes, §8.2),
+// and an abort (api.isAbort): the next keystroke or a lane change aborts every
+// page a search has out (D88), and a list page that rejects so while the list's
+// token is still current (the list unmounted behind the reader) reaches the
+// same popup path. An abort is the reader's own decision, never an error.
 export function isStaleLanding(e: unknown): boolean {
-   return e instanceof SupersededLanding || e instanceof data.InstanceChangedError
+   return e instanceof SupersededLanding || e instanceof data.InstanceChangedError || isAbort(e)
 }
 
 // A reading step with no member beyond the cursor in its direction: the
@@ -170,7 +175,8 @@ function budget(): number {
 
 // Open `a`'s view, or share the open already under way. An ordered lane opens
 // at first_unread after the outbox drained (§5.3), or at the anchor a #pos asks
-// for; ★ Saved with its saved list; search with its query.
+// for; ★ Saved with its saved list; search with its query, at its newest match
+// or the #pos's anchor (D88).
 function openView(a: Active, o: { deadline: number; anchor?: Anchor }): Promise<LaneView> {
    if (a.view !== null) return Promise.resolve(a.view)
    if (a.opening === null) {
@@ -178,7 +184,7 @@ function openView(a: Active, o: { deadline: number; anchor?: Anchor }): Promise<
       const anchor = o.anchor ?? "first_unread"
       const p = (async (): Promise<LaneView> => {
          if (spec.kind === "saved") return openSaved(deps, spec, { deadline: o.deadline })
-         if (spec.kind === "search") return openSearchLane(deps, spec)
+         if (spec.kind === "search") return openSearchLane(deps, spec, o.anchor ?? "newest")
          if (anchor === "first_unread") await outbox.drained(Math.min(DRAIN_WAIT_MS, o.deadline - Date.now()))
          return openOrdered(deps, spec, a.unread, anchor, { deadline: o.deadline })
       })()
@@ -195,18 +201,25 @@ function openView(a: Active, o: { deadline: number; anchor?: Anchor }): Promise<
    return a.opening
 }
 
-// A landing's view: `a`'s, or SupersededLanding when a newer entry replaced
-// `a` while it opened, whether the open resolved or rejected meanwhile: the
-// next keystroke aborts a query's request, and that rejection is the newer
-// entry's doing, not an error of this landing's (§6.6).
-async function viewOf(a: Active, o: { deadline: number; anchor?: Anchor }): Promise<LaneView> {
-   let v: LaneView
+// One await of `a`'s landing: a rejection after a newer entry replaced `a` is
+// SupersededLanding. The next keystroke aborts every page a query's view has
+// out — its entry page, a step's, an admit's, an e's (D88) — and a page that
+// answered after the abort rejects too (window.ts unlessAborted): that is the
+// newer entry's doing, not an error of this landing's (§6.6), and app's guard
+// drops it silently.
+async function ofLanding<T>(a: Active, p: Promise<T>): Promise<T> {
    try {
-      v = await openView(a, o)
+      return await p
    } catch (e) {
       if (a !== active) throw new SupersededLanding()
       throw e
    }
+}
+
+// A landing's view: `a`'s, or SupersededLanding when a newer entry replaced
+// `a` while it opened, whether the open resolved or rejected meanwhile.
+async function viewOf(a: Active, o: { deadline: number; anchor?: Anchor }): Promise<LaneView> {
+   const v = await ofLanding(a, openView(a, o))
    if (a !== active) throw new SupersededLanding()
    return v
 }
@@ -241,6 +254,15 @@ export function laneToken(): string {
    return active.lane.spec.token
 }
 
+// Whether every article has an id position in the lane's view: the ordered
+// lanes and a search, both ordered windows (D88). One at=<id> page places an id
+// such a view does not hold, member or not (spec §4.2: `at` carries the
+// article's own card, which the window inserts at its id position). ★ Saved
+// answers its own non-members (§6.1).
+function byId(spec: LaneSpec): boolean {
+   return spec.kind !== "saved"
+}
+
 // ── Reading order over a view ────────────────────────────────────────────────
 // `id`'s neighbour: the ★ Saved ghost first (lane-saved.ts), then the view.
 // null = a page is needed — which is also an ordered view's answer for an id it
@@ -256,15 +278,16 @@ function neighbour(v: LaneView, id: number, dir: Dir): number | null {
 //
 // An ordered view's non-member is still an article with an id position in the
 // lane: one read since this unread view opened (a Show-read flip under split
-// keeps the pane's article), a #pos's, a pane left by another lane. Its at-card
-// places it there (spec §4.2, §6.2), and the step goes on in id order (§6.1) —
-// never to the lane's landing, which sent → from a read article back to the
-// first unread. Only an id no row has falls back: forward is the landing, back
-// the end, as a set view answers its own non-members.
+// keeps the pane's article), a #pos's, a pane left by another lane — or by a
+// query (§7.5), whose article need not match (D88). Its at-card places it there
+// (spec §4.2, §6.2), and the step goes on in reading order (§6.1) — never to
+// the lane's landing, which sent → from a read article back to the first
+// unread. Only an id no row has falls back: forward is the landing, back the
+// end, as a set view answers its own non-members.
 async function stepFrom(v: LaneView, id: number, dir: Dir, deadline?: number): Promise<number> {
    const n = neighbour(v, id, dir)
    if (n !== null) return n
-   if (v.spec.kind === "ordered" && !v.isMember(id)) {
+   if (byId(v.spec) && !v.isMember(id)) {
       if (!(await admit(v, id, deadline))) return dir === "back" ? -1 : v.landing()
       const m = neighbour(v, id, dir)
       if (m !== null) return m
@@ -387,8 +410,10 @@ async function resolve(target: number, c: Committed): Promise<IShowFeed> {
 // row), no ←. Next is armed when the lane has a landing, and the pill counts
 // what lies from it on: the landing itself unless it is read (an ordered lane
 // with Show read on and nothing unread lands on its newest card), plus what
-// is ahead of it — the lane's unread backlog. `v` is null while no view can
-// be opened (the resting pane before boot, a lane whose open failed).
+// is ahead of it — the lane's unread backlog. ★ Saved and a search count the
+// landing whatever its flag: their pills are countdowns, read or not (D87,
+// D88). `v` is null while no view can be opened (the resting pane before boot,
+// a lane whose open failed).
 function placeholderOf(v: LaneView | null): IShowFeed {
    const at = v?.landing() ?? -1
    let count = 0
@@ -433,7 +458,7 @@ async function step(dir: "left" | "right"): Promise<IShowFeed> {
    const a = active
    const v = await viewOf(a, { deadline })
    const d: Dir = dir === "left" ? "back" : "forward"
-   const target = await stepFrom(v, cursorChron(), d, deadline)
+   const target = await ofLanding(a, stepFrom(v, cursorChron(), d, deadline))
    if (a !== active) throw new SupersededLanding()
    if (target === -1) throw new LaneEnd(dir === "left" ? "prev" : "next")
    return resolve(target, { a, v, deadline, replace: false, dir: d })
@@ -447,20 +472,26 @@ export function right(): Promise<IShowFeed> {
    return step("right")
 }
 
-// The lane's first or last member in reading order (q / e). A set view walks
-// its order; an ordered one asks the server for the lane's end (at=oldest /
-// at=newest) and absorbs it with an at=<id> page.
+// The lane's first or last member in reading order (q / e). ★ Saved walks its
+// order, and so does a search with a note (it holds nothing and sends nothing);
+// an ordered view asks the server for the lane's end (at=oldest / at=newest)
+// and absorbs it with an at=<id> page. A search reads down its newest-first
+// list (spec §5.3, D88), so its first member is at=newest and its last
+// at=oldest, past the pages resident; the request rides on the query's signal,
+// as the view's own pages do.
 async function laneEnd(v: LaneView, end: "first" | "last", deadline: number): Promise<number> {
-   if (v.spec.kind !== "ordered") {
+   if (!byId(v.spec) || v.note !== "") {
       const dir: Dir = end === "first" ? "back" : "forward"
       let id = v.landing()
       for (let n = id === -1 ? -1 : v[dir](id); n !== null && n !== -1; n = v[dir](n)) id = n
       return id
    }
-   const page = await state.listPage(
-      { lane: v.spec.token, unread: v.unread, cursor: { at: end === "first" ? "oldest" : "newest" } },
-      { deadline },
-   )
+   const oldest = (end === "first") !== (v.spec.kind === "search")
+   const signal = v.spec.kind === "search" ? searchSignal() : undefined
+   const page = await state.listPage(pageReq(v.spec, v.unread, { at: oldest ? "oldest" : "newest" }), {
+      deadline,
+      signal,
+   })
    const at = "at" in page ? page.at : null
    if (at === null) return -1
    return (await v.jump(at.id, { deadline })) ? at.id : -1
@@ -470,7 +501,7 @@ async function edgeLanding(end: "first" | "last", o: Landing): Promise<IShowFeed
    const deadline = budget()
    const a = active
    const v = await viewOf(a, { deadline })
-   const target = await laneEnd(v, end, deadline)
+   const target = await ofLanding(a, laneEnd(v, end, deadline))
    if (a !== active) throw new SupersededLanding()
    const dir: Dir = end === "first" ? "forward" : "back"
    return land(target, { a, v, deadline, replace: o.replace ?? false, dir })
@@ -485,11 +516,11 @@ export function last(o: Landing = {}): Promise<IShowFeed> {
 }
 
 // Make `id` resident in `v` when it can be: a member already, or — in an
-// ordered lane — the at-card of an at=<id> page (spec §4.2: a #pos to an
-// article this unread view does not list still shows at its id position).
+// ordered lane or a search (D88) — the at-card of an at=<id> page (spec §4.2:
+// a #pos to an article this view does not list still shows at its id position).
 async function admit(v: LaneView, id: number, deadline?: number): Promise<boolean> {
    if (v.isMember(id)) return true
-   if (v.spec.kind !== "ordered" || !Number.isSafeInteger(id) || id < 0) return false
+   if (!byId(v.spec) || !Number.isSafeInteger(id) || id < 0) return false
    return v.jump(id, { deadline })
 }
 
@@ -502,7 +533,7 @@ export async function goTo(idx: number, o: Landing = {}): Promise<IShowFeed> {
    const deadline = budget()
    const a = active
    const v = await viewOf(a, { deadline })
-   const ok = await admit(v, idx, deadline)
+   const ok = await ofLanding(a, admit(v, idx, deadline))
    if (a !== active) throw new SupersededLanding()
    const c: Committed = { a, v, deadline, replace: o.replace ?? false, dir: "forward" }
    return ok ? resolve(idx, c) : land(-1, c)
@@ -532,13 +563,13 @@ async function enterAt(lane: Lane, id: number, deadline: number): Promise<Opened
    return { a, v: await viewOf(a, { deadline }), ok: false }
 }
 
-// The view the player's jump-back lands in: an ordered lane keeps the article
-// (its at-card); a set lane that lacks it falls back to all, the lane a bare
-// #pos resolves under (§7.6).
+// The view the player's jump-back lands in: an ordered lane or a search keeps
+// the article (its at-card, D88); ★ Saved, when it lacks it, falls back to all,
+// the lane a bare #pos resolves under (§7.6).
 async function playerView(id: number, deadline: number): Promise<Opened> {
    const a = active
    const v = await viewOf(a, { deadline })
-   if (v.spec.kind === "ordered" || v.isMember(id)) return { a, v, ok: await admit(v, id, deadline) }
+   if (byId(v.spec) || v.isMember(id)) return { a, v, ok: await ofLanding(a, admit(v, id, deadline)) }
    return enterAt(makeLane([]), id, deadline)
 }
 
@@ -555,13 +586,14 @@ export async function goToArticle(id: number): Promise<IShowFeed> {
 // The view a restored hash lands in. A back/forward step onto the lane already
 // shown keeps its view (RDR-27); nav re-enters on every Show-read flip (the
 // onChange below), so a view still open was opened under the filter shown. Any
-// other lane is an explicit entry, an ordered one opened at the pos itself.
+// other lane is an explicit entry, an ordered one or a search (D88) opened at
+// the pos itself.
 async function hashView(lane: Lane, pos: number, deadline: number): Promise<Opened> {
    const kept = sameLane(lane, active.lane) && active.view !== null
-   if (!kept && pos >= 0 && lane.spec.kind === "ordered") return enterAt(lane, pos, deadline)
+   if (!kept && pos >= 0 && byId(lane.spec)) return enterAt(lane, pos, deadline)
    const a = kept ? active : enter(lane)
    const v = await viewOf(a, { deadline })
-   return { a, v, ok: pos >= 0 && (await admit(v, pos, deadline)) }
+   return { a, v, ok: pos >= 0 && (await ofLanding(a, admit(v, pos, deadline))) }
 }
 
 // Restore a `#pos!tokens` hash: boot, a reload, back/forward into the reader.
@@ -637,11 +669,12 @@ export async function probeCurrent(): Promise<IShowFeed | null> {
    if (id < 0) return null
    const v = await currentView()
    // A cursor the ordered view does not list (the pane's article after a
-   // Show-read flip) is placed first, by the same at=<id> page its step would
-   // send: a null neighbour would arm both arrows, and a step off the lane's
-   // end would reject into the error popup. One no row has, or a page that
-   // failed, gets stepFrom's fallback: no ←, and → only toward the landing.
-   const placed = v.spec.kind !== "ordered" || v.isMember(id) || (await admit(v, id, budget()).catch(() => false))
+   // Show-read flip, or the one a query left in place, D88) is placed first, by
+   // the same at=<id> page its step would send: a null neighbour would arm both
+   // arrows, and a step off the lane's end would reject into the error popup.
+   // One no row has, or a page that failed, gets stepFrom's fallback: no ←, and
+   // → only toward the landing.
+   const placed = !byId(v.spec) || v.isMember(id) || (await admit(v, id, budget()).catch(() => false))
    const f = showFeed(await articleOf(v, id), v, id)
    return placed ? f : { ...f, has_left: false, has_right: v.landing() !== -1 }
 }
@@ -736,8 +769,9 @@ let reconciledGen = 0
 
 // After a refresh adopted a new gen (refresh.ts, outside the mutex): starts the
 // view's paging and returns at once (D35, §3.3). An ordered view pages newer
-// from its top range; ★ Saved refetches by the refetch rule; a search is never
-// refetched (§16 Q11). A dead lane keeps its view: its cards stay resident. A
+// from its top range, a search's like any ordered lane's (D88: an after= page
+// adds the newer matches above and moves no resident row); ★ Saved refetches by
+// the refetch rule. A dead lane keeps its view: its cards stay resident. A
 // rollback starts a new card cache and enters the lane afresh.
 export function onStoreRefreshed(): Promise<void> {
    abortPrefetch()
@@ -754,7 +788,8 @@ export function onStoreRefreshed(): Promise<void> {
 // an instance is persisted, and the first route consumes it unchanged. Every
 // lane counts as known here (the state is not installed yet): a dead lane's
 // request simply goes unused. A query the window would not send (below the
-// 3-letter rule, or over D57's byte cap) asks for nothing.
+// 3-letter rule, or over D57's byte cap) asks for nothing; one it would is a
+// page of lane=search, at=newest or at the pos hashView opens it at (D88).
 export function bootLanding(hash: string): data.BootLanding {
    const spec = laneOf(parseHashTokens(hash), () => true)
    const posStr = hashPos(hash)
@@ -764,7 +799,13 @@ export function bootLanding(hash: string): data.BootLanding {
    if (spec.kind === "saved") out.list = { saved: true }
    else if (spec.kind === "search") {
       const q = spec.q ?? ""
-      if (unsentNote(q) === null) out.list = { search: q, scope: spec.scope ?? null }
+      if (unsentNote(q) === null)
+         out.list = {
+            lane: "search",
+            search: { q, scope: spec.scope ?? null },
+            unread: false,
+            cursor: { at: pos >= 0 ? pos : "newest" },
+         }
    } else {
       out.list = { lane: spec.token, unread: isUnreadOnly(), cursor: { at: pos >= 0 ? pos : "first_unread" } }
       if (pos < 0) out.listAfter = outbox.drained(DRAIN_WAIT_MS)
@@ -916,17 +957,14 @@ export function searchScope(): string {
    if (spec.kind !== "search" || spec.scope === null || spec.scope === undefined) return ""
    return active.lane.tokens.find((t) => !t.startsWith(SEARCH_PREFIX)) ?? ""
 }
-// Why the search view is empty or partial (§6.6): "short", "long", "timeout",
-// "truncated", or "".
+// Why the search view is empty (§6.6): "short", "long", "timeout", or "". A
+// search pages (D88): no answer is partial.
 export function searchNote(): string {
    return view().note
 }
 // The view's note decides (§6.6): the server's 3-letter rule, not the query's length here.
 export function searchShort(): boolean {
    return searchNote() === "short"
-}
-export function searchTruncated(): boolean {
-   return searchNote() === "truncated"
 }
 
 // ── Preferences and resets ───────────────────────────────────────────────────

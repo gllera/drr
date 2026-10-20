@@ -17,7 +17,6 @@ interface VectorRequest {
    headers?: Record<string, string>
    body?: string
    status: number
-   compare?: "set" // a search answer: BM25 cannot be faked, so membership and truncated only
    etag?: string
    response?: unknown
 }
@@ -33,11 +32,6 @@ const vectors = JSON.parse(readFileSync(join(here, "../../../../backend/testdata
 // error is compared by status alone — its message is the handler's prose and
 // the reader never branches on it.
 const FIXED_ERRORS = new Set([412, 503])
-
-function asSet(v: unknown): unknown {
-   const p = v as { gen: number; rgen: number; truncated: boolean; cards: Array<{ id: number }> }
-   return { gen: p.gen, rgen: p.rgen, truncated: p.truncated, cards: [...p.cards].sort((a, b) => a.id - b.id) }
-}
 
 describe("the fake server against the real handlers' vectors", () => {
    it("has the script", () => {
@@ -55,8 +49,7 @@ describe("the fake server against the real handlers' vectors", () => {
          if (r.etag !== undefined) expect({ at, etag: res.headers.get("ETag") }).toEqual({ at, etag: r.etag })
          if (r.response === undefined || (r.status >= 300 && !FIXED_ERRORS.has(r.status))) continue
          const got: unknown = JSON.parse(text)
-         if (r.compare === "set") expect({ at, got: asSet(got) }).toEqual({ at, got: asSet(r.response) })
-         else expect({ at, got }).toEqual({ at, got: r.response })
+         expect({ at, got }).toEqual({ at, got: r.response })
       }
    })
 })

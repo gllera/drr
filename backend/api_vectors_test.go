@@ -90,7 +90,6 @@ type vectorRequest struct {
 	Headers  map[string]string `json:"headers,omitempty"`
 	Body     string            `json:"body,omitempty"`
 	Status   int               `json:"status"`
-	Compare  string            `json:"compare,omitempty"` // "set": ids and truncated only (the fake does not rank)
 	ETag     string            `json:"etag,omitempty"`
 	Response json.RawMessage   `json:"response,omitempty"`
 }
@@ -169,11 +168,16 @@ var vecScript = []vectorRequest{
 	{Method: "GET", URL: "/api/list?lane=f%3A1&unread=1&at=oldest&i=INSTANCE", Status: 200},
 	{Method: "GET", URL: "/api/list?lane=f%3A3&unread=0&at=newest&i=INSTANCE", Status: 200},
 	{Method: "GET", URL: "/api/list?lane=saved&at=3&unread=1&i=INSTANCE", Status: 200},
-	{Method: "GET", URL: "/api/list?lane=search&q=apple&i=INSTANCE", Status: 200, Compare: "set"},
-	{Method: "GET", URL: "/api/list?lane=search&q=app&scope=t%3Anews&i=INSTANCE", Status: 200, Compare: "set"},
-	{Method: "GET", URL: "/api/list?lane=search&q=de%20la%20con&i=INSTANCE", Status: 200, Compare: "set"},
-	{Method: "GET", URL: "/api/list?lane=search&q=de%20la&i=INSTANCE", Status: 400},
-	{Method: "GET", URL: "/api/list?lane=search&q=apple&scope=saved&i=INSTANCE", Status: 400},
+	{Method: "GET", URL: "/api/list?lane=search&q=apple&unread=0&at=newest&i=INSTANCE", Status: 200},
+	{Method: "GET", URL: "/api/list?lane=search&q=app&scope=t%3Anews&unread=0&at=newest&limit=2&i=INSTANCE", Status: 200},
+	{Method: "GET", URL: "/api/list?lane=search&q=apple&unread=0&before=6&limit=2&i=INSTANCE", Status: 200},
+	{Method: "GET", URL: "/api/list?lane=search&q=apple&unread=0&after=0&limit=2&i=INSTANCE", Status: 200},
+	{Method: "GET", URL: "/api/list?lane=search&q=de%20la%20con&unread=0&at=newest&i=INSTANCE", Status: 200},
+	{Method: "GET", URL: "/api/list?lane=search&q=apple&unread=0&at=3&limit=3&i=INSTANCE", Status: 200},
+	{Method: "GET", URL: "/api/list?lane=search&q=de%20la&at=newest&i=INSTANCE", Status: 400},
+	{Method: "GET", URL: "/api/list?lane=search&q=apple&scope=saved&at=newest&i=INSTANCE", Status: 400},
+	{Method: "GET", URL: "/api/list?lane=search&q=apple&unread=1&at=newest&i=INSTANCE", Status: 400},
+	{Method: "GET", URL: "/api/list?lane=search&q=apple&i=INSTANCE", Status: 400},
 	{Method: "GET", URL: "/api/article/0?i=INSTANCE", Status: 200},
 	{Method: "GET", URL: "/api/article/2?i=INSTANCE", Status: 200},
 	{Method: "GET", URL: "/api/article/5?i=INSTANCE", Status: 410},
@@ -253,7 +257,7 @@ func TestAPIVectors(t *testing.T) {
 	b, err := json.MarshalIndent(apiVectors{
 		Comment: "The API vectors (step-5 design 13.1, RDR-15): written by backend/api_vectors_test.go " +
 			"(go test -run TestAPIVectors -update-api-vectors) from the real handlers, replayed by " +
-			"frontend/src/js/testkit/fake-server.vectors.test.ts against the fake server. Search is compared as sets.",
+			"frontend/src/js/testkit/fake-server.vectors.test.ts against the fake server. A search pages newest first (D88), so it is compared exactly like an ordered lane.",
 		Store:  store,
 		Script: script,
 	}, "", "  ")

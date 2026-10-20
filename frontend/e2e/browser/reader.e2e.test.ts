@@ -396,6 +396,8 @@ describe("browser: the reader over the read API", () => {
             await api(d).list([
                ["lane", "search"],
                ["q", "tech"],
+               ["unread", "0"],
+               ["at", "newest"],
             ])
          ).cards.map((c) => c.t)
          expect(await $rowTitles(page)).toEqual(hits)

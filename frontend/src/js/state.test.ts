@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { PageReq } from "./core-types"
+import { API_VERSION } from "./format.gen"
 import { FakeServer, type NewArticle } from "./testkit/fake-server"
 
 // Every test gets fresh modules (state.ts holds module state) and a fake
@@ -81,20 +82,27 @@ describe("boot (§4.4)", () => {
       expect(s.requests).toHaveLength(4)
    })
 
-   it("memoizes a saved or search landing by its canonical URL", async () => {
+   it("memoizes a saved landing by its canonical URL", async () => {
       localStorage.setItem("drr-instance", "inst-1")
       await state.init({ list: { saved: true } })
       expect(urls()).toEqual(["/api/state", "/api/list?lane=saved&i=inst-1"])
       await state.listSaved()
       expect(s.requests).toHaveLength(2)
+   })
 
-      vi.resetModules()
-      state = await import("./state")
-      s.requests.length = 0
-      await state.init({ list: { search: "story", scope: "t:news" } })
-      expect(urls()).toEqual(["/api/state", "/api/list?lane=search&q=story&scope=t%3Anews&i=inst-1"])
-      await state.search("story", "t:news", { signal: new AbortController().signal })
+   it("boots a search lane with one at=newest page (D88)", async () => {
+      localStorage.setItem("drr-instance", "inst-1")
+      const req: PageReq = {
+         lane: "search",
+         search: { q: "story", scope: null },
+         unread: false,
+         cursor: { at: "newest" },
+      }
+      await state.init({ list: req })
+      expect(urls()).toEqual(["/api/state", "/api/list?lane=search&q=story&unread=0&at=newest&i=inst-1"])
+      const p = (await state.listPage(req)) as { cards: Array<{ id: number }> }
       expect(s.requests).toHaveLength(2)
+      expect(p.cards.length).toBeGreaterThan(0)
    })
 
    it("sends an at=first_unread landing only once listAfter (the outbox drain) settles", async () => {
@@ -167,11 +175,11 @@ describe("boot (§4.4)", () => {
    })
 
    it("raises TooNewError on a state whose v is above API_VERSION, installing nothing", async () => {
-      s.failNext(/state/, { status: 200, body: JSON.stringify({ ...s.state(), v: 2 }) })
+      s.failNext(/state/, { status: 200, body: JSON.stringify({ ...s.state(), v: API_VERSION + 1 }) })
       const e = await state.init({}).catch((x: unknown) => x)
       expect(e).toBeInstanceOf(state.TooNewError)
       expect((e as Error).message).toBe(
-         "This reader is older than the server (API v2, supported v1) — reload to update.",
+         `This reader is older than the server (API v${API_VERSION + 1}, supported v${API_VERSION}) — reload to update.`,
       )
       expect(state.db.instance).toBe("")
    })
@@ -191,7 +199,7 @@ describe("adoption (§4.2)", () => {
       await boot()
       const before = state.db
       s.commit([{ f: 0 }])
-      s.failNext(/state/, { status: 200, body: JSON.stringify({ ...s.state(), v: 2 }) })
+      s.failNext(/state/, { status: 200, body: JSON.stringify({ ...s.state(), v: API_VERSION + 1 }) })
       await expect(state.refresh()).rejects.toBeInstanceOf(state.TooNewError)
       expect(state.db).toBe(before)
       expect(state.db.last_id).toBe(7)
@@ -310,13 +318,19 @@ describe("the request wrappers", () => {
       await state.listPage({ lane: "all", unread: false, cursor: { at: 3 }, limit: 1 })
       await state.listPage({ lane: "w:apple", unread: false, cursor: { after: 0 } })
       await state.listSaved()
-      await state.search("story 2", null, { signal: new AbortController().signal })
+      await state.listPage({
+         lane: "search",
+         search: { q: "story 2", scope: "t:news" },
+         unread: false,
+         cursor: { before: 7 },
+         limit: 1,
+      })
       expect(urls()).toEqual([
          "/api/list?lane=t%3Anews&unread=1&before=5&i=inst-1",
          "/api/list?lane=all&unread=0&at=3&limit=1&i=inst-1",
          "/api/list?lane=w%3Aapple&unread=0&after=0&i=inst-1",
          "/api/list?lane=saved&i=inst-1",
-         "/api/list?lane=search&q=story%202&i=inst-1",
+         "/api/list?lane=search&q=story%202&scope=t%3Anews&unread=0&before=7&limit=1&i=inst-1",
       ])
    })
 
@@ -348,7 +362,12 @@ describe("the request wrappers", () => {
       s.commit([{ f: 0 }])
       await state.listPage(FIRST_UNREAD)
       await state.listSaved()
-      await state.search("story", null, { signal: new AbortController().signal })
+      await state.listPage({
+         lane: "search",
+         search: { q: "story", scope: null },
+         unread: false,
+         cursor: { at: "newest" },
+      })
       expect(want).toHaveBeenCalledTimes(3)
    })
 

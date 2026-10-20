@@ -428,6 +428,12 @@ describe("landings", () => {
       expect(urls()).toEqual([LIST("lane=t%3Anews&unread=0&at=first_unread")]) // its article was never asked for
       expect(nav.isStaleLanding(new Error("pack 404"))).toBe(false)
       expect(nav.isStaleLanding(new data.InstanceChangedError("GET /api/list"))).toBe(true)
+      // An abort is the caller's own (a superseded query's pages, D88): the
+      // transport's kind and a signal's reason rethrown alike; a timeout is not.
+      const { ApiError } = await import("./api") // nav's own module graph
+      expect(nav.isStaleLanding(new ApiError("abort", 0, "GET /api/list: aborted"))).toBe(true)
+      expect(nav.isStaleLanding(new DOMException("aborted", "AbortError"))).toBe(true)
+      expect(nav.isStaleLanding(new ApiError("timeout", 0, "GET /api/list: timed out"))).toBe(false)
    })
 
    it("a landing superseded while its article loads commits nothing either", async () => {
@@ -833,14 +839,18 @@ describe("the scoped saved lane (D84)", () => {
 })
 
 describe("search", () => {
+   // A search's first page as the server answers it: the newest matches (D88).
+   const newest = (q: string, scope: string | null): number =>
+      s.list({ lane: "search", search: { q, scope }, unread: false, cursor: { at: "newest" } }).cards[0].id
+
    it("a query is its own lane: one request, the server's order, the newest match first", async () => {
       await boot()
       nav.applyFilter(["q:story", "news"])
       expect([nav.isSearchFilter(), nav.searchQuery(), nav.searchScope()]).toEqual([true, "story", "news"])
       expect(nav.laneToken()).toBe("search")
       const best = await nav.listAnchor()
-      expect(urls()).toEqual([LIST("lane=search&q=story&scope=t%3Anews")])
-      expect(best).toBe(s.search("story", "t:news").cards[0].id)
+      expect(urls()).toEqual([LIST("lane=search&q=story&scope=t%3Anews&unread=0&at=newest")])
+      expect(best).toBe(newest("story", "t:news"))
       expect(nav.searchNote()).toBe("")
       nav.applyFilter(["q:story"])
       expect(nav.searchScope()).toBe("")
@@ -851,7 +861,7 @@ describe("search", () => {
       nav.applyFilter(["q:st"])
       await expect(nav.listAnchor()).resolves.toBe(-1)
       expect(urls()).toEqual([])
-      expect([nav.searchNote(), nav.searchShort(), nav.searchTruncated()]).toEqual(["short", true, false])
+      expect([nav.searchNote(), nav.searchShort()]).toEqual(["short", true])
    })
 
    it("the next keystroke aborts the request still out, and the anchor follows the newest query", async () => {
@@ -861,7 +871,7 @@ describe("search", () => {
       const first = nav.listAnchor()
       await vi.waitFor(() => expect(urls()).toHaveLength(1))
       nav.applyFilter(["q:story"])
-      await expect(first).resolves.toBe(s.search("story", null).cards[0].id)
+      await expect(first).resolves.toBe(newest("story", null))
       expect(nav.searchQuery()).toBe("story")
       held.release()
    })
@@ -879,12 +889,78 @@ describe("search", () => {
       held.release()
    })
 
+   it("a step, a goTo or an e whose page the next keystroke aborted is stale, not an error (D88)", async () => {
+      await load(big(150))
+      await boot()
+      const held = s.hold(/before=|at=10&|at=oldest/)
+      nav.applyFilter(["q:item"])
+      await nav.goTo(50) // the at=newest page's lowest: its background before=50 is held
+      const landings = [nav.right(), nav.goTo(10), nav.last()]
+      await vi.waitFor(() => expect(lists().filter((u) => /before=50|at=10&|at=oldest/.test(u))).toHaveLength(3))
+      nav.applyFilter(["q:items"]) // the next keystroke aborts every page the old query has out, e's own included
+      const errs = await Promise.all(landings.map((p) => p.catch((e: unknown) => e)))
+      expect(errs.map((e) => nav.isStaleLanding(e))).toEqual([true, true, true])
+      held.release()
+   })
+
    it("a search the server timed out is an empty view with its note, not an error", async () => {
       await boot()
       s.failNext(/lane=search/, { status: 503, body: JSON.stringify({ error: "timeout" }) })
       nav.applyFilter(["q:story"])
       await expect(nav.listAnchor()).resolves.toBe(-1)
-      expect([nav.searchNote(), nav.searchShort(), nav.searchTruncated()]).toEqual(["timeout", false, false])
+      expect([nav.searchNote(), nav.searchShort()]).toEqual(["timeout", false])
+   })
+
+   it("the reader walks a search down its list: → the next older match, ← from the newest the end (spec §5.3, D88)", async () => {
+      await boot()
+      nav.applyFilter(["q:story"])
+      // The next pill counts the resident matches below, read or not.
+      await expect(nav.goTo(13)).resolves.toMatchObject({ has_left: false, has_right: true, right_count: 13 })
+      await expect(nav.right()).resolves.toMatchObject({ article: { t: "Story 12" } })
+      await nav.left()
+      expect(nav.currentChron()).toBe(13)
+      expect(nav.laneEndSide(await nav.left().catch((e: unknown) => e))).toBe("prev")
+      await expect(nav.neighborNewer(12)).resolves.toBe(11) // the pager's → is the same step
+   })
+
+   it("a #pos past the first page opens the search at that id, and → walks on from there (spec §4.2, D88)", async () => {
+      await load(big(150))
+      await boot()
+      await nav.fromHash("10!q:item")
+      expect(nav.currentChron()).toBe(10)
+      expect(lists()).toEqual([LIST("lane=search&q=item&unread=0&at=10")])
+      await nav.right()
+      await nav.right()
+      expect(nav.currentChron()).toBe(8)
+   })
+
+   it("the pane a query left in place: Next steps from its id position, never an error (§7.5, D88)", async () => {
+      s.commit([{ f: 2, t: "Other" }]) // 14, which no story query matches
+      await boot()
+      await nav.goTo(14)
+      nav.applyFilter(["q:story"])
+      s.requests.length = 0
+      // One at=14 page places it (its at-card) among the matches around it.
+      await expect(nav.probeCurrent()).resolves.toMatchObject({ has_left: false, has_right: true, right_count: 14 })
+      await nav.right()
+      expect(nav.currentChron()).toBe(13)
+      expect(lists()).toEqual([
+         LIST("lane=search&q=story&unread=0&at=newest"),
+         LIST("lane=search&q=story&unread=0&at=14"),
+      ])
+   })
+
+   it("q and e reach a search's newest and oldest match past the resident page (D88)", async () => {
+      await load(big(150))
+      await boot()
+      nav.applyFilter(["q:item"])
+      await nav.listAnchor()
+      s.requests.length = 0
+      await nav.last()
+      expect(nav.currentChron()).toBe(0)
+      expect(lists()).toEqual([LIST("lane=search&q=item&unread=0&at=oldest"), LIST("lane=search&q=item&unread=0&at=0")])
+      await nav.first()
+      expect(nav.currentChron()).toBe(149)
    })
 })
 
@@ -904,13 +980,19 @@ describe("onStoreRefreshed (§3.3)", () => {
       await vi.waitFor(() => expect(nav.view().isMember(14)).toBe(true))
    })
 
-   it("never refetches a search: a result list must not change under the reader (§16 Q11)", async () => {
+   it("a refresh pages a search newer from its top; the resident rows keep their order (D88)", async () => {
       await boot()
       nav.applyFilter(["q:story"])
       await nav.listAnchor()
+      s.commit([{ f: 1, t: "Story 14" }])
+      await data.refresh()
       s.requests.length = 0
+      const held = s.hold(/after=/)
       await nav.onStoreRefreshed()
-      expect(urls()).toEqual([])
+      expect(urls()).toEqual([LIST("lane=search&q=story&unread=0&after=13")])
+      held.release()
+      await vi.waitFor(() => expect(nav.view().isMember(14)).toBe(true))
+      expect([nav.view().rows(14, "down", 3), nav.view().landing()]).toEqual([[13, 12, 11], 13])
    })
 })
 
@@ -1020,7 +1102,14 @@ describe("boot (§4.4)", () => {
 
    it("spells each hash's request: ★ Saved, a query with its scope, unread-only; a short query and a foreign pos ask nothing", () => {
       expect(nav.bootLanding("!~saved")).toEqual({ list: { saved: true } })
-      expect(nav.bootLanding("3!q:story+news")).toEqual({ article: 3, list: { search: "story", scope: "t:news" } })
+      const q = (at: "newest" | number) => ({
+         lane: "search",
+         search: { q: "story", scope: "t:news" },
+         unread: false,
+         cursor: { at },
+      })
+      expect(nav.bootLanding("!q:story+news")).toEqual({ list: q("newest") })
+      expect(nav.bootLanding("3!q:story+news")).toEqual({ article: 3, list: q(3) }) // hashView opens it at its pos
       expect(nav.bootLanding("!q:st")).toEqual({})
       expect(nav.bootLanding("!q:" + "é".repeat(513))).toEqual({}) // 1,026 UTF-8 bytes: D57 would answer 400
       expect(nav.bootLanding("0!7")).toEqual({ article: 0, list: { lane: "f:7", unread: false, cursor: { at: 0 } } })
@@ -1029,6 +1118,25 @@ describe("boot (§4.4)", () => {
       expect(l.article).toBe(undefined)
       expect(l.list).toEqual({ lane: "t:gone", unread: true, cursor: { at: "first_unread" } }) // known() is true at boot
       expect(l.listAfter).toBeInstanceOf(Promise)
+   })
+
+   it("a search hash: the route consumes the page boot sent, at=newest or at its pos (D88)", async () => {
+      localStorage.setItem("drr-instance", "inst-1")
+      stop = outbox.init()
+      await data.init(nav.bootLanding("!q:story"))
+      nav.applyFilter(["q:story"]) // app's route() list path
+      await expect(nav.listAnchor()).resolves.toBe(13)
+      data.bootDone()
+      expect(lists()).toEqual([LIST("lane=search&q=story&unread=0&at=newest")])
+      stop()
+      await load()
+      localStorage.setItem("drr-instance", "inst-1")
+      stop = outbox.init()
+      await data.init(nav.bootLanding("5!q:story"))
+      await nav.fromHash("5!q:story")
+      data.bootDone()
+      expect(lists()).toEqual([LIST("lane=search&q=story&unread=0&at=5")])
+      expect(nav.currentChron()).toBe(5)
    })
 
    it("a boot article that answered 410 is not asked for again: the route lands on the placeholder", async () => {

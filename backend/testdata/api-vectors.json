@@ -1,5 +1,5 @@
 {
-  "comment": "The API vectors (step-5 design 13.1, RDR-15): written by backend/api_vectors_test.go (go test -run TestAPIVectors -update-api-vectors) from the real handlers, replayed by frontend/src/js/testkit/fake-server.vectors.test.ts against the fake server. Search is compared as sets.",
+  "comment": "The API vectors (step-5 design 13.1, RDR-15): written by backend/api_vectors_test.go (go test -run TestAPIVectors -update-api-vectors) from the real handlers, replayed by frontend/src/js/testkit/fake-server.vectors.test.ts against the fake server. A search pages newest first (D88), so it is compared exactly like an ordered lane.",
   "store": {
     "instance": "INSTANCE",
     "gen": 5,
@@ -240,7 +240,7 @@
       "status": 200,
       "etag": "\"INSTANCE.5.5.1700000300\"",
       "response": {
-        "v": 1,
+        "v": 2,
         "instance": "INSTANCE",
         "gen": 5,
         "rgen": 5,
@@ -1059,9 +1059,8 @@
     },
     {
       "method": "GET",
-      "url": "/api/list?lane=search\u0026q=apple\u0026i=INSTANCE",
+      "url": "/api/list?lane=search\u0026q=apple\u0026unread=0\u0026at=newest\u0026i=INSTANCE",
       "status": 200,
-      "compare": "set",
       "response": {
         "gen": 5,
         "rgen": 5,
@@ -1095,14 +1094,22 @@
             "read": false
           }
         ],
-        "truncated": false
+        "at": {
+          "id": 13,
+          "f": 2,
+          "w": 1700000300,
+          "t": "Apple late",
+          "read": false
+        },
+        "more_older": false,
+        "more_newer": false,
+        "newer_unread": 0
       }
     },
     {
       "method": "GET",
-      "url": "/api/list?lane=search\u0026q=app\u0026scope=t%3Anews\u0026i=INSTANCE",
+      "url": "/api/list?lane=search\u0026q=app\u0026scope=t%3Anews\u0026unread=0\u0026at=newest\u0026limit=2\u0026i=INSTANCE",
       "status": 200,
-      "compare": "set",
       "response": {
         "gen": 5,
         "rgen": 5,
@@ -1122,14 +1129,77 @@
             "read": false
           }
         ],
-        "truncated": false
+        "at": {
+          "id": 9,
+          "f": 0,
+          "w": 1700000200,
+          "t": "Green apple tart",
+          "read": false
+        },
+        "more_older": false,
+        "more_newer": false,
+        "newer_unread": 0
       }
     },
     {
       "method": "GET",
-      "url": "/api/list?lane=search\u0026q=de%20la%20con\u0026i=INSTANCE",
+      "url": "/api/list?lane=search\u0026q=apple\u0026unread=0\u0026before=6\u0026limit=2\u0026i=INSTANCE",
       "status": 200,
-      "compare": "set",
+      "response": {
+        "gen": 5,
+        "rgen": 5,
+        "cards": [
+          {
+            "id": 4,
+            "f": 2,
+            "w": 1700000100,
+            "t": "Apple orchard news",
+            "read": false
+          },
+          {
+            "id": 0,
+            "f": 0,
+            "w": 1699000000,
+            "t": "Apple pie recipe",
+            "read": false
+          }
+        ],
+        "more_older": false,
+        "more_newer": true
+      }
+    },
+    {
+      "method": "GET",
+      "url": "/api/list?lane=search\u0026q=apple\u0026unread=0\u0026after=0\u0026limit=2\u0026i=INSTANCE",
+      "status": 200,
+      "response": {
+        "gen": 5,
+        "rgen": 5,
+        "cards": [
+          {
+            "id": 9,
+            "f": 0,
+            "w": 1700000200,
+            "t": "Green apple tart",
+            "read": false
+          },
+          {
+            "id": 4,
+            "f": 2,
+            "w": 1700000100,
+            "t": "Apple orchard news",
+            "read": false
+          }
+        ],
+        "more_older": true,
+        "more_newer": true,
+        "newer_unread": 1
+      }
+    },
+    {
+      "method": "GET",
+      "url": "/api/list?lane=search\u0026q=de%20la%20con\u0026unread=0\u0026at=newest\u0026i=INSTANCE",
+      "status": 200,
       "response": {
         "gen": 5,
         "rgen": 5,
@@ -1142,12 +1212,63 @@
             "read": false
           }
         ],
-        "truncated": false
+        "at": {
+          "id": 8,
+          "f": 2,
+          "w": 1700000200,
+          "t": "De la concertación",
+          "read": false
+        },
+        "more_older": false,
+        "more_newer": false,
+        "newer_unread": 0
       }
     },
     {
       "method": "GET",
-      "url": "/api/list?lane=search\u0026q=de%20la\u0026i=INSTANCE",
+      "url": "/api/list?lane=search\u0026q=apple\u0026unread=0\u0026at=3\u0026limit=3\u0026i=INSTANCE",
+      "status": 200,
+      "response": {
+        "gen": 5,
+        "rgen": 5,
+        "cards": [
+          {
+            "id": 9,
+            "f": 0,
+            "w": 1700000200,
+            "t": "Green apple tart",
+            "read": false
+          },
+          {
+            "id": 4,
+            "f": 2,
+            "w": 1700000100,
+            "t": "Apple orchard news",
+            "read": false
+          },
+          {
+            "id": 0,
+            "f": 0,
+            "w": 1699000000,
+            "t": "Apple pie recipe",
+            "read": false
+          }
+        ],
+        "at": {
+          "id": 3,
+          "f": 0,
+          "w": 1700000100,
+          "t": "Banana bread",
+          "read": true
+        },
+        "more_older": false,
+        "more_newer": true,
+        "newer_unread": 1
+      }
+    },
+    {
+      "method": "GET",
+      "url": "/api/list?lane=search\u0026q=de%20la\u0026at=newest\u0026i=INSTANCE",
       "status": 400,
       "response": {
         "error": "a search needs a word of 3 or more letters"
@@ -1155,10 +1276,26 @@
     },
     {
       "method": "GET",
-      "url": "/api/list?lane=search\u0026q=apple\u0026scope=saved\u0026i=INSTANCE",
+      "url": "/api/list?lane=search\u0026q=apple\u0026scope=saved\u0026at=newest\u0026i=INSTANCE",
       "status": 400,
       "response": {
         "error": "scope must be an ordered lane (all, f:, t:, w:), not \"saved\""
+      }
+    },
+    {
+      "method": "GET",
+      "url": "/api/list?lane=search\u0026q=apple\u0026unread=1\u0026at=newest\u0026i=INSTANCE",
+      "status": 400,
+      "response": {
+        "error": "a search ignores unread; send unread=0 or none"
+      }
+    },
+    {
+      "method": "GET",
+      "url": "/api/list?lane=search\u0026q=apple\u0026i=INSTANCE",
+      "status": 400,
+      "response": {
+        "error": "an ordered lane takes exactly one of at, before and after, not 0"
       }
     },
     {
@@ -1475,7 +1612,7 @@
       "status": 200,
       "etag": "\"INSTANCE.5.13.1700000300\"",
       "response": {
-        "v": 1,
+        "v": 2,
         "instance": "INSTANCE",
         "gen": 5,
         "rgen": 13,

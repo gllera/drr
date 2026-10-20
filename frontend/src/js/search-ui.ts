@@ -18,7 +18,7 @@
 //
 // The bar is also where a search explains itself (RDR-31): the view's note —
 // under the 3-letter rule, over the 1,024-byte cap, the server's search
-// deadline, a truncated result — is a line under the input, never the error
+// deadline — is a line under the input, never the error
 // popup.
 //
 // The debounce timer lives here, and every other surface that must supersede a
@@ -30,7 +30,7 @@ import { layout } from "./layout"
 import * as nav from "./nav"
 import { MAX_QUERY_BYTES } from "./nav/window"
 import { togglePane } from "./pane"
-import { truncationNote, UNRUN_NOTES } from "./search"
+import { UNRUN_NOTES } from "./search"
 import { isSplit } from "./split"
 
 export interface SearchDeps {
@@ -166,10 +166,11 @@ function applySearchQuery(q: string): void {
    d.commitListHash(false)
 }
 
-// Why a search view is empty or partial (nav.searchNote, the view's note:
-// design §6.6, §9), as the bar says it. The truncation copy is the search leaf's.
+// Why a search view is empty or unrun (nav.searchNote, the view's note:
+// design §6.6, §9), as the bar says it. A search pages like a lane (D88), so no result is partial and
+// there is no truncation note: the note is one of UNRUN_NOTES or empty.
 function noteText(note: ReturnType<typeof nav.searchNote>): string {
-   return note === "truncated" ? truncationNote() : (UNRUN_NOTES[note] ?? "")
+   return UNRUN_NOTES[note] ?? ""
 }
 
 // Reflect the active search state into the bar: show/hide it (CSS gates display
@@ -206,7 +207,7 @@ export function syncSearchBar(): void {
 
 // Under split the bar is FIXED over the pane's top, so the pane reserves its
 // height (styles.css). That height is not a constant: the note line above
-// appears for a short or truncated query and wraps to two or three lines in a
+// appears for a short or over-long query and wraps to two or three lines in a
 // 380px pane, and a hard-coded reserve then leaves the bar sitting on the first
 // rows. Publish the measured height instead; the stylesheet keeps the one-line
 // value as its fallback for the paint before this runs.

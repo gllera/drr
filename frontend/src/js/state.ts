@@ -50,7 +50,7 @@ export class InstanceChangedError extends Error {
 
 // What the boot hash asks for (§4.4); nav.bootLanding(hash) builds it.
 export interface BootLanding {
-   list?: PageReq | { saved: true } | { search: string; scope: string | null }
+   list?: PageReq | { saved: true }
    listAfter?: Promise<unknown> // an at=first_unread list waits on outbox.drained(DRAIN_WAIT_MS)
    article?: number
 }
@@ -97,12 +97,14 @@ export function countsRgen(): number {
 }
 
 // ── Requests ──────────────────────────────────────────────────────────────────
-// The canonical pair order (D57): lane, unread, at|before|after, limit, q, scope.
+// The canonical pair order (D57, D88): lane, q, scope (a search only), unread, at|before|after, limit.
 function pageQuery(r: PageReq): Query {
-   const q: Array<readonly [string, string | number]> = [
-      ["lane", r.lane],
-      ["unread", r.unread ? 1 : 0],
-   ]
+   const q: Array<readonly [string, string | number]> = [["lane", r.lane]]
+   if (r.search !== undefined) {
+      q.push(["q", r.search.q])
+      if (r.search.scope !== null) q.push(["scope", r.search.scope])
+   }
+   q.push(["unread", r.unread ? 1 : 0])
    const c = r.cursor
    if ("at" in c) q.push(["at", c.at])
    else if ("before" in c) q.push(["before", c.before])
@@ -112,19 +114,6 @@ function pageQuery(r: PageReq): Query {
 }
 
 const SAVED: Query = [["lane", "saved"]]
-
-function searchQuery(q: string, scope: string | null): Query {
-   return scope === null
-      ? [
-           ["lane", "search"],
-           ["q", q],
-        ]
-      : [
-           ["lane", "search"],
-           ["q", q],
-           ["scope", scope],
-        ]
-}
 
 // One GET, with a 412 normalized: a refresh is requested and the caller gets
 // InstanceChangedError. `i` undefined = the current instance.
@@ -176,16 +165,12 @@ async function list<T extends { gen: number }>(q: Query, o: { deadline?: number;
    return p
 }
 
-export async function listPage(r: PageReq, o: { deadline?: number } = {}): Promise<Page> {
+export async function listPage(r: PageReq, o: { deadline?: number; signal?: AbortSignal } = {}): Promise<Page> {
    return list<Page>(pageQuery(r), o)
 }
 
 export async function listSaved(o: { deadline?: number } = {}): Promise<ISetLaneWire> {
    return list<ISetLaneWire>(SAVED, o)
-}
-
-export async function search(q: string, scope: string | null, o: { signal: AbortSignal }): Promise<ISetLaneWire> {
-   return list<ISetLaneWire>(searchQuery(q, scope), o)
 }
 
 // One caller's wait on a shared promise, bounded by its own deadline (D35): a
@@ -397,10 +382,7 @@ export async function init(landing: BootLanding): Promise<void> {
       const l = landing.list
       if (l !== undefined) {
          if ("saved" in l) remember("/api/list", SAVED, persisted, get("/api/list", SAVED, persisted, {}))
-         else if ("search" in l) {
-            const q = searchQuery(l.search, l.scope)
-            remember("/api/list", q, persisted, get("/api/list", q, persisted, {}))
-         } else {
+         else {
             const q = pageQuery(l)
             const send = (): Promise<Page> => get<Page>("/api/list", q, persisted, {})
             const after = landing.listAfter

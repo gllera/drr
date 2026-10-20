@@ -1,25 +1,17 @@
 // @vitest-environment node
-// The set windows (step-5 design §6.6): ★ Saved over model.saved, search over
-// the response's order (newest first), and the module card cache between them. The deps
-// are the fake server's typed entry points (5a's handoff). model.saved stands
+// The set window (step-5 design §6.6): ★ Saved over model.saved, and the
+// module card cache between it and the ordered windows. A search is an ordered
+// window since D88 (window-search.test.ts). The deps are the fake server's
+// typed entry points (5a's handoff). model.saved stands
 // for what saved.ts publishes from 5f.3 on. Every test runs under an instance of
 // its own: the card cache is module state, and an instance change is what
 // clears it (§4.3), so no test sees another's cards.
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
-import { ApiError } from "../api"
 import type { Page, PageReq, WindowDeps } from "../core-types"
-import { SEARCH_CAP, type ISetLaneWire } from "../format.gen"
+import type { ISetLaneWire } from "../format.gen"
 import * as model from "../model"
 import { FakeServer } from "../testkit/fake-server"
-import {
-   CARD_CACHE_SIZE,
-   EDGE_MARGIN,
-   MAX_QUERY_BYTES,
-   openOrdered,
-   openSaved,
-   openSearch,
-   resetCardCache,
-} from "./window"
+import { CARD_CACHE_SIZE, EDGE_MARGIN, openOrdered, openSaved, resetCardCache } from "./window"
 
 function wire(fake: FakeServer, over: Partial<WindowDeps> = {}) {
    const calls: string[] = []
@@ -33,10 +25,6 @@ function wire(fake: FakeServer, over: Partial<WindowDeps> = {}) {
       listSaved: async () => {
          calls.push("saved")
          return fake.saved()
-      },
-      search: async (q, s) => {
-         calls.push("search")
-         return fake.search(q, s)
       },
       effectiveRead: (c) => c.read,
       ownMarksAbove: () => 0,
@@ -61,7 +49,6 @@ function savedStore(): FakeServer {
 const ALL = { kind: "ordered", token: "all" } as const
 const SAVED = { kind: "saved", token: "saved", scope: null } as const
 const savedIn = (scope: string) => ({ kind: "saved" as const, token: "saved", scope })
-const search = (q: string, scope: string | null = null) => ({ kind: "search" as const, token: "search", q, scope })
 // A saved list the server answers with no card: the view's cards can then
 // come only from the card cache.
 const noSaves = async (): Promise<ISetLaneWire> => ({ gen: 1, rgen: 1, cards: [], truncated: false })
@@ -318,107 +305,5 @@ describe("the scoped saved lane (D84)", () => {
       const a = await openSaved(wire(fake).deps, SAVED)
       const b = await openSaved(wire(fake).deps, { kind: "saved", token: "saved" })
       expect([a.ahead(4), b.ahead(4), a.isMember(2), b.isMember(2)]).toEqual([4, 4, true, true])
-   })
-})
-
-describe("search (§6.6, §9)", () => {
-   function titled(): FakeServer {
-      const fake = new FakeServer().feed(0)
-      fake.commit([
-         { f: 0, t: "apple pie" },
-         { f: 0, t: "apple tart" },
-         { f: 0, t: "banana" },
-         { f: 0, t: "apple jam" },
-      ])
-      return fake
-   }
-
-   it("holds the response in its order; forward is the next match down the list (D31)", async () => {
-      const { deps, calls } = wire(titled())
-      const v = await openSearch(deps, search("apple"), new AbortController().signal)
-      // The fake orders newest first, as the server (D87); the window keeps the server's order whatever it is.
-      expect([v.landing(), v.forward(3), v.back(1), v.back(3), v.forward(0)]).toEqual([3, 1, 3, -1, -1])
-      expect([v.compare(0, 3) > 0, v.ahead(3), v.ahead(0), v.rows(3, "down", 5), v.rows(0, "up", 5)]).toEqual([
-         true,
-         2,
-         0,
-         [1, 0],
-         [1, 3],
-      ])
-      expect([v.note, v.dividers, v.card(1)?.t, await v.pageNewer(), await v.fillCards([2])]).toEqual([
-         "",
-         true, // newest first: day strata, as a lane's (D87)
-         "apple tart",
-         0,
-         0,
-      ])
-      expect(v.key).toBe([model.instance(), "search", "0", "0", "apple", ""].join("\0"))
-      expect(calls).toEqual(["search"])
-   })
-
-   it("from a non-member (the pane a search left in place): → the newest match, ← the end (§7.5)", async () => {
-      const v = await openSearch(wire(titled()).deps, search("apple"), new AbortController().signal)
-      expect([v.forward(2), v.back(2), v.ahead(2), v.seed(2), await v.step(2, "forward")]).toEqual([3, -1, 3, 3, 3])
-   })
-
-   it("sends nothing below the 3-letter rule or over MAX_QUERY_BYTES: an empty view with its note", async () => {
-      const { deps, calls } = wire(titled())
-      const sig = new AbortController().signal
-      const short = await openSearch(deps, search("ap pl"), sig)
-      const long = await openSearch(deps, search("é".repeat(MAX_QUERY_BYTES / 2 + 1)), sig) // 513 letters, 1,026 bytes
-      expect([short.note, long.note, short.landing(), long.forward(0)]).toEqual(["short", "long", -1, -1])
-      expect(calls).toEqual([])
-      await openSearch(deps, search("é".repeat(MAX_QUERY_BYTES / 2)), sig) // exactly 1,024 bytes is sent
-      expect(calls).toEqual(["search"])
-   })
-
-   it("a 503 timeout is an empty view with its note; any other failure, and an abort, reject", async () => {
-      const failing = (e: unknown): WindowDeps =>
-         wire(titled(), {
-            search: async () => {
-               throw e
-            },
-         }).deps
-      const sig = new AbortController().signal
-      const timeout = await openSearch(
-         failing(new ApiError("http", 503, "GET: 503 timeout", "timeout")),
-         search("apple"),
-         sig,
-      )
-      expect([timeout.note, timeout.landing()]).toEqual(["timeout", -1])
-      await expect(
-         openSearch(failing(new ApiError("http", 503, "GET: 503", "busy")), search("apple"), sig),
-      ).rejects.toThrow(ApiError)
-      const ctrl = new AbortController()
-      const { deps } = wire(titled(), {
-         search: (_q, _s, o) =>
-            new Promise((_, reject) =>
-               o.signal.addEventListener("abort", () => reject(new ApiError("abort", 0, "aborted"))),
-            ),
-      })
-      const p = openSearch(deps, search("apple"), ctrl.signal)
-      ctrl.abort()
-      await expect(p).rejects.toMatchObject({ kind: "abort" })
-   })
-
-   it("passes the scope; notes a truncated answer", async () => {
-      const fake = new FakeServer().feed(0).feed(1)
-      fake.commit(Array.from({ length: SEARCH_CAP + 1 }, () => ({ f: 1, t: "apple" })))
-      const seen: Array<string | null> = []
-      const { deps } = wire(fake, {
-         search: async (q, s) => {
-            seen.push(s)
-            return fake.search(q, s)
-         },
-      })
-      const v = await openSearch(deps, search("apple", "f:1"), new AbortController().signal)
-      expect([seen, v.note, v.ahead(-5)]).toEqual([["f:1"], "truncated", SEARCH_CAP])
-   })
-
-   it("refuses a spec of the wrong kind", async () => {
-      const { deps } = wire(titled())
-      await expect(openSearch(deps, { kind: "saved", token: "saved" }, new AbortController().signal)).rejects.toThrow(
-         TypeError,
-      )
    })
 })

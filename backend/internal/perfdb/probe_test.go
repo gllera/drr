@@ -208,16 +208,16 @@ func TestPerfSearchProbe(t *testing.T) {
 	t.Logf("go %s GOMAXPROCS %d cpus %v; SQLite %s; cache %s", runtime.Version(), runtime.GOMAXPROCS(0), cpus, stats.SQLiteVersion, key)
 	t.Logf("%d articles, %d feeds, drr.db %d MB (bodies %d MB), %d FTS5 segments", stats.Articles, stats.Feeds,
 		stats.DBBytes>>20, stats.BodyBytes>>20, stats.FTSSegments)
-	t.Logf("search lists the newest %d matches (D87); sequential timing is search's best case", engine.SearchCap)
+	t.Logf("search pages its matches newest first (D88); sequential timing is search's best case")
 	type shape struct {
 		name, q string
 		scope   engine.Lane
 	}
 	shapes := []shape{
-		{`"con"*`, "con", engine.Lane{Kind: engine.LaneAll}},
-		{`"des"*`, "des", engine.Lane{Kind: engine.LaneAll}},
-		{`"de" "la" "con"*`, "de la con", engine.Lane{Kind: engine.LaneAll}},
-		{`t:` + sh.SmallTag + ` "con"*`, "con", engine.Lane{Kind: engine.LaneTag, Name: sh.SmallTag}},
+		{`"con"* at=newest`, "con", engine.Lane{Kind: engine.LaneAll}},
+		{`"des"* at=newest`, "des", engine.Lane{Kind: engine.LaneAll}},
+		{`"de" "la" "con"* at=newest`, "de la con", engine.Lane{Kind: engine.LaneAll}},
+		{`t:` + sh.SmallTag + ` "con"* at=newest`, "con", engine.Lane{Kind: engine.LaneTag, Name: sh.SmallTag}},
 	}
 	var report, flagged []string
 	add := func(r string, flag bool) {
@@ -236,7 +236,7 @@ func TestPerfSearchProbe(t *testing.T) {
 			t.Fatal(err)
 		}
 		ds, err := timed(40, func() error {
-			return st.Read(ctx, func(tx *engine.Tx) error { _, err := tx.Search(ctx, match, s.scope); return err })
+			return st.Read(ctx, func(tx *engine.Tx) error { _, err := tx.SearchPage(ctx, match, newestPage(s.scope)); return err })
 		})
 		if err != nil {
 			t.Fatal(err)
@@ -256,7 +256,7 @@ func TestPerfSearchProbe(t *testing.T) {
 			wg.Go(func() {
 				start := time.Now()
 				err := st.Read(ctx, func(tx *engine.Tx) error {
-					_, err := tx.Search(ctx, `"con"*`, engine.Lane{Kind: engine.LaneAll})
+					_, err := tx.SearchPage(ctx, `"con"*`, newestPage(engine.Lane{Kind: engine.LaneAll}))
 					return err
 				})
 				mu.Lock()
@@ -270,7 +270,33 @@ func TestPerfSearchProbe(t *testing.T) {
 		wg.Wait()
 	}
 	verdict, flag := searchVerdict("concurrent", pct(pairs, 0.95))
-	add(row("search", `two concurrent "con"*`, pairs, searchBudget, 0, verdict), flag)
+	add(row("search", `two concurrent "con"* at=newest`, pairs, searchBudget, 0, verdict), flag)
+	// A search's newer_unread (information, D88; make perf's two rows): an at=
+	// page counts the unread matches above its newest card, one articles row
+	// read per match until NewerUnreadCap are counted. at=newest has nothing
+	// above it, so the shapes above never count.
+	conMatches, err := MatchCount(ctx, dir, `"con"*`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []engine.Cursor{
+		{Kind: engine.CursorAt, Anchor: engine.AtOldest},
+		{Kind: engine.CursorAt, Anchor: engine.AtID, ID: sh.DeepID},
+	} {
+		name := `"con"* at=oldest (newer_unread walk)`
+		if c.Anchor == engine.AtID {
+			name = fmt.Sprintf(`"con"* at=%d (newer_unread walk)`, sh.DeepID)
+		}
+		q := engine.PageQuery{Lane: engine.Lane{Kind: engine.LaneAll}, Cursor: c, Limit: engine.MaxPageLimit}
+		ds, err := timed(40, func() error {
+			return st.Read(ctx, func(tx *engine.Tx) error { _, err := tx.SearchPage(ctx, `"con"*`, q); return err })
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		verdict, flag := searchVerdict("newer_unread walk", pct(ds, 0.95))
+		add(row("search", name, ds, searchBudget, conMatches, verdict), flag)
+	}
 	// The deep-anchor pages (spec §8's list budget; gated).
 	for _, l := range []engine.Lane{{Kind: engine.LaneTag, Name: sh.BigTag}, {Kind: engine.LaneAll}} {
 		q := engine.PageQuery{Lane: l, Cursor: engine.Cursor{Kind: engine.CursorAt, Anchor: engine.AtID, ID: sh.DeepID}, Limit: engine.MaxPageLimit}
@@ -299,10 +325,10 @@ func TestPerfSearchProbe(t *testing.T) {
 }
 
 // TestPerfSearchInterrupt proves modernc interrupts a search's FTS5 scan
-// (design §6.1): the slow shape, t:small "con"* (it walks the global
-// matches newest first until 501 fall in the tag; an unscoped "con"* stops
-// at its 501st match in about a millisecond since D87), under a deadline of
-// a quarter of its median returns DeadlineExceeded within the deadline + 25 ms, and the pool
+// (design §6.1): the slow shape, t:small "con"* at=newest (SearchPage
+// walks the global matches newest first until the page fills inside the tag,
+// D88; an unscoped page stops at its first full page in about a millisecond),
+// under a deadline of a quarter of its median returns DeadlineExceeded within the deadline + 25 ms, and the pool
 // then answers a full search and a cheap query. The full search right after
 // each interrupt is timed: D67's row (a search started right after a
 // cancelled one; the reader cancels on every keystroke), info until 3b.8's
@@ -320,7 +346,7 @@ func TestPerfSearchInterrupt(t *testing.T) {
 	}
 	all, small := engine.Lane{Kind: engine.LaneAll}, engine.Lane{Kind: engine.LaneTag, Name: sh.SmallTag}
 	search := func(c context.Context) error {
-		return st.Read(c, func(tx *engine.Tx) error { _, err := tx.Search(c, `"con"*`, small); return err })
+		return st.Read(c, func(tx *engine.Tx) error { _, err := tx.SearchPage(c, `"con"*`, newestPage(small)); return err })
 	}
 	ds, err := timed(5, func() error { return search(ctx) })
 	if err != nil {
@@ -348,7 +374,7 @@ func TestPerfSearchInterrupt(t *testing.T) {
 		after = append(after, time.Since(start))
 	}
 	verdict, _ := searchVerdict("D67", pct(after, 0.95))
-	t.Log("\n" + row("search", `t:small "con"* right after a cancelled one`, after, searchBudget, 0, verdict) +
+	t.Log("\n" + row("search", `t:small "con"* at=newest right after a cancelled one`, after, searchBudget, 0, verdict) +
 		fmt.Sprintf("\n        (the same search uncancelled: p50 %s)", pct(ds, 0.5).Round(10*time.Microsecond)))
 	if err := st.Read(ctx, func(tx *engine.Tx) error {
 		_, err := tx.ListPage(ctx, engine.PageQuery{Lane: all, Cursor: engine.Cursor{Kind: engine.CursorAt, Anchor: engine.AtNewest}, Limit: 10})
@@ -356,4 +382,10 @@ func TestPerfSearchInterrupt(t *testing.T) {
 	}); err != nil {
 		t.Errorf("a cheap query after the interrupts: %v", err)
 	}
+}
+
+// newestPage is a search's first page: the newest MaxPageLimit matches of the
+// scope (D88).
+func newestPage(scope engine.Lane) engine.PageQuery {
+	return engine.PageQuery{Lane: scope, Cursor: engine.Cursor{Kind: engine.CursorAt, Anchor: engine.AtNewest}, Limit: engine.MaxPageLimit}
 }

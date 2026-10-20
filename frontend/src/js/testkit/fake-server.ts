@@ -5,7 +5,7 @@
 // included. It imports no vitest, so tsconfig.check.json typechecks every DTO
 // it builds against format.gen.ts; no bundle entry reaches it.
 //
-// Two ways in: the typed entry points (list, saved, search, markRead,
+// Two ways in: the typed entry points (list, saved, markRead,
 // markLane, setSaved) answer without HTTP, and `fetch` is a fetch the tests
 // install with vi.stubGlobal, so api.ts is real in every test that uses it.
 import type { Cursor, Page, PageReq } from "../core-types"
@@ -14,7 +14,6 @@ import {
    MAX_PAGE_LIMIT,
    NEWER_UNREAD_CAP,
    SAVED_CAP,
-   SEARCH_CAP,
    type IArticleWire,
    type ICardWire,
    type IListAtWire,
@@ -290,10 +289,22 @@ export class FakeServer {
    }
 
    // A PageReq, or any limit 1..MAX_PAGE_LIMIT (the client only ever sends 1).
+   // A search is a page request of lane=search (D88): the page algorithm over
+   // the scope's members that match, newest first like any lane.
    list(r: Omit<PageReq, "limit"> & { limit?: number }): Page {
+      const limit = r.limit ?? MAX_PAGE_LIMIT
+      if (r.lane === "search") {
+         if (r.search === undefined) throw new Error("a search page request carries its search")
+         const m = new TextEncoder().encode(r.search.q).length > MAX_Q_BYTES ? null : buildMatch(r.search.q)
+         if (m === null) throw new Error("a search needs a word of 3 or more letters, in at most 1,024 bytes")
+         if ("at" in r.cursor && r.cursor.at === "first_unread") throw new Error("a search has no first_unread anchor")
+         const scope = parseLane(r.search.scope ?? "all")
+         if (!ordered(scope)) throw new Error(`not an ordered scope: ${r.search.scope}`)
+         return this.page(scope, false, r.cursor, limit, this.matcher(m))
+      }
       const lane = parseLane(r.lane)
       if (!ordered(lane)) throw new Error(`not an ordered lane token: ${r.lane}`)
-      return this.page(lane, r.unread, r.cursor, r.limit ?? MAX_PAGE_LIMIT)
+      return this.page(lane, r.unread, r.cursor, limit)
    }
 
    saved(): ISetLaneWire {
@@ -303,29 +314,6 @@ export class FakeServer {
          rgen: this.rgen,
          cards: rows.slice(0, SAVED_CAP).map(card),
          truncated: rows.length > SAVED_CAP,
-      }
-   }
-
-   // Matches newest first, as the server (D87); the tests assert "the server's
-   // order is the display order".
-   search(q: string, scope: string | null): ISetLaneWire {
-      const m = buildMatch(q)
-      if (m === null) throw new Error("a search needs a word of 3 or more letters")
-      const lane = scope === null ? ({ kind: "all" } as const) : parseLane(scope)
-      if (!ordered(lane)) throw new Error(`not an ordered scope: ${scope}`)
-      const last = m.words.length - 1
-      const hits = this.articles
-         .filter((a) => {
-            if (!this.member(lane, a)) return false
-            const tokens = fold(a.t).split(" ")
-            return m.words.every((w, k) => tokens.some((t) => t === w || (k === last && m.prefix && t.startsWith(w))))
-         })
-         .reverse()
-      return {
-         gen: this.gen,
-         rgen: this.rgen,
-         cards: hits.slice(0, SEARCH_CAP).map(card),
-         truncated: hits.length > SEARCH_CAP,
       }
    }
 
@@ -536,9 +524,26 @@ export class FakeServer {
       return out
    }
 
-   // The page algorithm (step-3 design §3.3), over the lane's members in id order.
-   private page(lane: Ordered, unread: boolean, cursor: Cursor, L: number): Page {
-      const m = this.articles.filter((a) => this.member(lane, a) && (!unread || !a.read))
+   // engine.BuildMatch's title test: every word a whole token, the last a prefix
+   // when it is long itself (spec §4.3).
+   private matcher(m: { words: string[]; prefix: boolean }): (a: FakeArticle) => boolean {
+      const last = m.words.length - 1
+      return (a) => {
+         const tokens = fold(a.t).split(" ")
+         return m.words.every((w, k) => tokens.some((t) => t === w || (k === last && m.prefix && t.startsWith(w))))
+      }
+   }
+
+   // The page algorithm (step-3 design §3.3), over the lane's members in id
+   // order; `inSet` narrows them to a search's matches (D88).
+   private page(
+      lane: Ordered,
+      unread: boolean,
+      cursor: Cursor,
+      L: number,
+      inSet: (a: FakeArticle) => boolean = () => true,
+   ): Page {
+      const m = this.articles.filter((a) => this.member(lane, a) && inSet(a) && (!unread || !a.read))
       const below = (x: number, n: number): FakeArticle[] =>
          m
             .filter((a) => a.id < x)
@@ -547,7 +552,10 @@ export class FakeServer {
       const above = (x: number, n: number): FakeArticle[] => m.filter((a) => a.id > x).slice(0, n)
       // Unread members above `id` whatever the request's filter, capped.
       const newerUnread = (id: number): number =>
-         Math.min(NEWER_UNREAD_CAP, this.articles.filter((a) => a.id > id && !a.read && this.member(lane, a)).length)
+         Math.min(
+            NEWER_UNREAD_CAP,
+            this.articles.filter((a) => a.id > id && !a.read && this.member(lane, a) && inSet(a)).length,
+         )
       const { gen, rgen } = this
       const before = (x: number): IListPageWire => {
          const B = below(x, L + 1)
@@ -585,7 +593,7 @@ export class FakeServer {
          return { ...p, at: p.cards[p.cards.length - 1] ?? null }
       }
       if (cursor.at === "first_unread") {
-         const first = this.articles.find((x) => !x.read && this.member(lane, x))
+         const first = this.articles.find((x) => !x.read && this.member(lane, x) && inSet(x))
          if (first === undefined) return newest()
          a = first.id
       } else a = cursor.at
@@ -618,16 +626,20 @@ export class FakeServer {
       const lane = parseLane(q.get("lane") ?? "")
       if (lane === null) return fail(400, "invalid lane")
       if (lane.kind === "saved") return json(200, this.saved(), "no-store")
+      let inSet: ((a: FakeArticle) => boolean) | undefined
+      let scoped: Ordered | undefined
       if (lane.kind === "search") {
          const query = q.get("q")
-         if (query === null || new TextEncoder().encode(query).length > MAX_Q_BYTES || buildMatch(query) === null)
-            return fail(400, "a search needs a word of 3 or more letters")
-         const scope = q.get("scope") || null
-         if (scope !== null && !ordered(parseLane(scope))) return fail(400, "invalid scope")
-         return json(200, this.search(query, scope), "no-store")
+         const m = query === null || new TextEncoder().encode(query).length > MAX_Q_BYTES ? null : buildMatch(query)
+         if (m === null) return fail(400, "a search needs a word of 3 or more letters")
+         const scope = parseLane(q.get("scope") || "all")
+         if (!ordered(scope)) return fail(400, "invalid scope")
+         inSet = this.matcher(m)
+         scoped = scope
       }
       const u = q.get("unread")
       if (u !== null && u !== "0" && u !== "1") return fail(400, "unread must be 0 or 1")
+      if (inSet !== undefined && u === "1") return fail(400, "a search ignores unread")
       const named = (["at", "before", "after"] as const).filter((k) => q.has(k))
       if (named.length !== 1) return fail(400, "exactly one of at, before, after")
       const v = q.get(named[0]) ?? ""
@@ -641,6 +653,11 @@ export class FakeServer {
       const l = q.get("limit")
       const limit = l === null ? MAX_PAGE_LIMIT : /^[0-9]+$/.test(l) ? Number(l) : 0
       if (limit < 1 || limit > MAX_PAGE_LIMIT) return fail(400, "limit outside 1..100")
+      if (inSet !== undefined && scoped !== undefined) {
+         if ("at" in cursor && cursor.at === "first_unread") return fail(400, "a search has no first_unread anchor")
+         return json(200, this.page(scoped, false, cursor, limit, inSet), "no-store")
+      }
+      if (!ordered(lane)) return fail(400, "invalid lane")
       return json(200, this.page(lane, u === "1", cursor, limit), "no-store")
    }
 

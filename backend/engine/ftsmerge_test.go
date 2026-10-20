@@ -189,7 +189,7 @@ func TestReadOnlyOpenNeverWritesFTSConfig(t *testing.T) {
 	}
 	var cards []Card
 	mustRead(t, s, func(tx *Tx) error {
-		pg, err := tx.Search(ctx, m, Lane{Kind: LaneAll})
+		pg, err := tx.SearchPage(ctx, m, searchAt(unscoped, AtNewest, 0, MaxPageLimit))
 		cards = pg.Cards
 		return err
 	})

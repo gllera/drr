@@ -59,7 +59,6 @@ var tsConsts = []struct {
 	{"MAX_PAGE_LIMIT", "an ordered-lane page's largest limit (spec §4.1)", engine.MaxPageLimit},
 	{"NEWER_UNREAD_CAP", "newer_unread's cap (spec §4.2)", engine.NewerUnreadCap},
 	{"SAVED_CAP", "how many saves the saved lane returns (spec §4.2)", engine.SavedCap},
-	{"SEARCH_CAP", "how many hits a search returns (spec §4.3)", engine.SearchCap},
 	{"SEARCH_MIN_RUNES", "the 3-letter rule, in code points of a folded word (spec §4.3)", engine.SearchMinRunes},
 }
 

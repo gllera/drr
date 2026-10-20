@@ -391,18 +391,25 @@ describe("list", () => {
       expect(list.reconcile(true)).toBeNull()
    })
 
-   it("a search paints one batch (BATCH=30) and pages the rest of the response on loadMore", async () => {
-      // 31 matches, all in the one response (≤ SEARCH_CAP): the first 30 are
-      // painted, the 31st comes from the view's resident cards with no request.
-      seed(31, { title: (id) => "t" + id + " match" })
+   it("a search paints one batch (BATCH=30) from its first page and pages the server past 100 on loadMore", async () => {
+      // 131 matches: the first page holds fewer than all of them (D88), so the
+      // list paints 30 of it and asks the server for the older ones with
+      // before= once the resident cards run out.
+      seed(131, { title: (id) => "t" + id + " match" })
       await open(["q:match"])
       await list.render()
       expect($rows().length).toBe(30) // the first BATCH, newest match first
-      const before = apiCalls().length
-      await list.loadMore()
-      expect($rows().length).toBe(31)
-      expect($rows()[30].querySelector(".srr-row-title")!.textContent).toBe("t0 match")
-      expect(apiCalls().length).toBe(before) // painted from the response, no request
+      expect(apiCalls().filter((u) => u.includes("/api/list")).length).toBe(1)
+      // The window recycles the far end, so progress is the lowest id painted:
+      // ids run 0..130 newest first, so 101 matches deep is id 30.
+      const lowest = () => Math.min(...$rows().map((r) => Number(r.dataset.chron)))
+      for (let i = 0; i < 40 && lowest() > 30; i++) await list.loadMore()
+      expect(lowest()).toBeLessThanOrEqual(30)
+      const lists = apiCalls().filter((u) => u.includes("/api/list"))
+      expect(lists.length).toBeGreaterThanOrEqual(2)
+      expect(lists.some((u) => u.includes("before="))).toBe(true)
+      const ids = $rows().map((r) => Number(r.dataset.chron))
+      expect(ids).toEqual([...ids].sort((x, y) => y - x)) // descending id order
    })
 
    it("fillRow falls back to '(untitled)' for an empty title", () => {
@@ -717,9 +724,37 @@ describe("list", () => {
          // reportPageError's my===tok guard drops the superseded failure — no popup.
          expect(onErr).not.toHaveBeenCalled()
       })
+
+      // A search's list pages carry the query's signal (D88). A lane change that
+      // rebuilds no list (it is unmounted behind the reader, say) aborts the page
+      // in flight while the list's token is still current, so the abort reaches
+      // onError; app's showError opens the popup for anything nav.isStaleLanding
+      // does not drop, and an abort is the caller's own decision, never an error.
+      it("a search page the lane change aborted reaches no popup (D88)", async () => {
+         const shown: unknown[] = []
+         const onErr = vi.fn((e: unknown) => {
+            if (!nav.isStaleLanding(e)) shown.push(e) // app.ts showError's one filter
+         })
+         list.setup(container, (id) => opened.push(id), undefined, onErr)
+         seed(150, { title: (id) => "match " + id })
+         await open(["q:match"])
+         await list.render() // the newest match on top: observe() runs at once
+         const bottom = container.querySelectorAll<HTMLElement>(".srr-list-sentinel")[1]
+         bottom.getClientRects = () => [rect(10, 20)] as unknown as DOMRectList // on screen: pump pages
+         bottom.getBoundingClientRect = () => rect(10, 20)
+         const held = server.hold(/lane=search.*before=/)
+         ioCb!([{ isIntersecting: true, target: bottom }])
+         await vi.waitFor(() =>
+            expect(apiCalls().filter((c) => c.includes("lane=search") && c.includes("before=50"))).toHaveLength(1),
+         )
+         nav.applyFilter([]) // leaving search aborts the query's pages; the list is not rebuilt
+         held.release()
+         await vi.waitFor(() => expect(onErr).toHaveBeenCalledTimes(1))
+         expect(shown).toEqual([])
+      })
    })
 
-   it("a search renders the response's matches newest first, selects the newest, and caps both ends", async () => {
+   it("a search renders the response's matches newest first, selects the newest, and ends LATEST and OLDEST", async () => {
       // The fake orders matches newest first, as the server does (D87); the
       // display order is the server's order (D31).
       server.feed(1)
@@ -738,10 +773,10 @@ describe("list", () => {
       ])
       expect($current()).toEqual([3]) // the newest match is the cursor (its id is 3)
       expect(nav.currentChron()).toBe(3)
-      // The top is the newest match; the bottom may be the cap, not the oldest
-      // match, so it reads as an end of results (plan 5g, 5g-e; D87).
+      // A search pages like a lane (D88): the top is the newest match, the
+      // bottom the oldest.
       expect($top()!.textContent).toBe("LATEST")
-      expect($end()!.textContent).toBe("END OF RESULTS")
+      expect($end()!.textContent).toBe("OLDEST")
    })
 
    it("steps the keyboard cursor across a day boundary, skipping the divider", async () => {

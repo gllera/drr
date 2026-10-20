@@ -45,11 +45,16 @@ const nav = vi.hoisted(() => {
       // The boot's landing request (design §4.4): what data.init sends beside
       // the state for this hash. The mock's is empty; boot cases set their own.
       bootLanding: vi.fn((): object => ({})),
-      // The landings nav drops (5f-b): one a newer entry superseded, or one whose
-      // request named a replaced instance. app.ts reports neither.
+      // The landings nav drops (5f-b): one a newer entry superseded, one whose
+      // request named a replaced instance, and an abort (api.isAbort: the
+      // transport's kind or a signal's AbortError, D88). app.ts reports none.
       isStaleLanding: vi.fn(
          (e: unknown) =>
-            e instanceof data.InstanceChangedError || (e instanceof Error && e.name === "SupersededLanding"),
+            e instanceof data.InstanceChangedError ||
+            (e instanceof Error &&
+               (e.name === "SupersededLanding" ||
+                  e.name === "AbortError" ||
+                  (e as Error & { kind?: unknown }).kind === "abort")),
       ),
       // A step with no member beyond the cursor (nav.LaneEnd): its side, else null.
       laneEndSide: vi.fn((e: unknown) =>
@@ -93,7 +98,7 @@ const nav = vi.hoisted(() => {
       searchScope: vi.fn(() => ""),
       // The open search view's note (nav.searchNote, design §6.6) — search-ui's bar
       // renders it (5i.2). "" = no note.
-      searchNote: vi.fn((): "" | "short" | "long" | "timeout" | "truncated" => ""),
+      searchNote: vi.fn((): "" | "short" | "long" | "timeout" => ""),
       // An ordered lane (all, f:, t:, w:) — what search-ui scopes a query to.
       isOrderedLane: vi.fn(() => true),
       isUnreadOnly: vi.fn(() => M?.unreadOnly() ?? false),
@@ -4119,7 +4124,7 @@ describe("search-bar hints (syncSearchBar)", () => {
    const note = () => document.querySelector(".srr-search-note") as HTMLElement
    // Route into the list under a search whose open view carries `n`. The
    // return values are reset after each case (vi.clearAllMocks keeps them).
-   const searchWith = async (q: string, n: "short" | "truncated" | "timeout") => {
+   const searchWith = async (q: string, n: "short" | "timeout") => {
       await boot()
       nav.isSearchFilter.mockReturnValue(true)
       nav.searchQuery.mockReturnValue(q)
@@ -4136,12 +4141,6 @@ describe("search-bar hints (syncSearchBar)", () => {
    it("shows the 3-letter rule's note", async () => {
       await searchWith("ab", "short")
       expect(note().textContent).toBe("Type at least 3 letters")
-      expect(note().hidden).toBe(false)
-   })
-
-   it("shows the truncation note", async () => {
-      await searchWith("climate", "truncated")
-      expect(note().textContent).toContain("Showing the newest 500 matches")
       expect(note().hidden).toBe(false)
    })
 

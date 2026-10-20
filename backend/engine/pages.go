@@ -181,11 +181,12 @@ func (q PageQuery) validate() error {
 	return nil
 }
 
-// pager runs one request's statements.
+// pager runs one request's statements: an ordered lane's, or a search's
+// (D88), whose args lead with its match before the lane's own.
 type pager struct {
 	t    *Tx
 	ls   laneSQL
-	args []any
+	args []any // every statement's leading arguments; the pager appends x, n
 	q    PageQuery
 }
 
@@ -242,13 +243,15 @@ func (p *pager) card(ctx context.Context, id int64) (*Card, error) {
 	return &c, nil
 }
 
-// laneExists reports whether the lane token names a feed, tag or rule.
+// laneExists reports whether the lane token names a feed, tag or rule. It
+// takes the lane's own argument, not p.args, which for a search lead with
+// the match.
 func (p *pager) laneExists(ctx context.Context) (bool, error) {
 	if p.ls.exists == "" {
 		return true, nil
 	}
 	var one int
-	err := p.t.tx.QueryRowContext(ctx, p.ls.exists, p.args...).Scan(&one)
+	err := p.t.tx.QueryRowContext(ctx, p.ls.exists, laneArgs(p.q.Lane)...).Scan(&one)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
@@ -265,17 +268,24 @@ func reversed(c []Card) []Card {
 // Every statement runs in t's one read transaction. An invalid query is a
 // programming error (main validates first) and returns an error.
 func (t *Tx) ListPage(ctx context.Context, q PageQuery) (Page, error) {
-	page := Page{Cards: []Card{}}
 	if err := q.validate(); err != nil {
-		return page, err
+		return Page{Cards: []Card{}}, err
 	}
-	st, err := t.Settings(ctx)
+	p := &pager{t: t, ls: laneStmts[q.Lane.Kind], args: laneArgs(q.Lane), q: q}
+	return p.run(ctx)
+}
+
+// run answers p's validated query: gen and rgen, then the cursor's page
+// (design §3.3). ListPage and SearchPage share it (D88); a search never
+// reaches the first_unread arm, which SearchPage refuses.
+func (p *pager) run(ctx context.Context) (Page, error) {
+	page := Page{Cards: []Card{}}
+	st, err := p.t.Settings(ctx)
 	if err != nil {
 		return page, err
 	}
 	page.Gen, page.RGen = st.Gen, st.RGen
-	p := &pager{t: t, ls: laneStmts[q.Lane.Kind], args: laneArgs(q.Lane), q: q}
-	limit := q.Limit
+	q, limit := p.q, p.q.Limit
 	switch {
 	case q.Cursor.Kind == CursorBefore:
 		err = p.before(ctx, &page, q.Cursor.ID, limit)

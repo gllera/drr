@@ -682,7 +682,7 @@ and 2 only. Every reader route except `/api/state` requires the query parameter 
 | `GET /api/state` | `If-None-Match` | `{v, instance, gen, rgen, fetched_at, last_id, feeds: {id: {title, url, tag, nt, exp, wm, ferr, last_ok, fail_streak, last_new, cb, ab, total, unread}}, saved: [id, …], sf: [feed, …], watch: {rule: {total, unread, since}}}`; `sf` is `saved`'s parallel array: each saved article's feed id (D84); `ETag: "<instance>.<gen>.<rgen>.<fetched_at>"`; `Cache-Control: no-cache`; 304 when unchanged |
 | `GET /api/list` (`all`, `f:`, `t:`, `w:`) | `i`, `lane`, `unread=0\|1`, exactly one of `at` / `before` / `after`, `limit≤100` | `{gen, rgen, cards: [{id, f, w, t, read}], at?: {id, f, w, t, read} \| null, more_older, more_newer, newer_unread?}` |
 | `GET /api/list?lane=saved` | `i` | `{gen, rgen, cards, truncated}` |
-| `GET /api/list?lane=search` | `i`, `q`, optional `scope` | `{gen, rgen, cards, truncated}` (§4.3) |
+| `GET /api/list?lane=search` | `i`, `q`, optional `scope`, `unread=0`, exactly one of `at=newest\|oldest\|<id>` / `before` / `after`, `limit≤100` | the ordered page shape above (§4.3) |
 | `GET /api/article/{id}` | `i` | the article's body, its gzip member (§3.2); `Cache-Control: private, max-age=31536000, immutable`; 410 / 404 per §3.5 |
 | `POST /api/read` | `i`; `{ids, read}` | `{rgen, changed, unread: {feed_id: n}, watch: {rule: n}}` |
 | `POST /api/read/lane` | `i`; `{lane, upto}` | same as `POST /api/read` |
@@ -697,8 +697,10 @@ strictly below the oldest / above the newest card returned, and both are false o
 
 ### 4.2 Lanes and paging
 
-- **Lane tokens**: *ordered lanes* `all`, `f:<id>`, `t:<tag>`, `w:<rule>`; *set lanes* `saved`,
-  `search`. Every lane lists existing article rows only.
+- **Lane tokens**: *ordered lanes* `all`, `f:<id>`, `t:<tag>`, `w:<rule>`; the *set lane* `saved`
+alone. `search` is an ordered lane whose members are the matches of `(q, scope)` (§4.3), paged
+  like the others except that `unread` is 0 or absent and `at=first_unread` does not exist. Every lane
+  lists existing article rows only.
 - **Ordered lanes** page by keyset on article id, with no snapshot pinning (ids only grow and are
   never reused). Each request carries one cursor:
   - `at=newest|oldest|first_unread|<id>`: up to `ceil(limit/2)` members at or below the anchor and the
@@ -712,9 +714,9 @@ strictly below the oldest / above the newest card returned, and both are false o
   Cards are newest-first. `unread=1` restricts to `read = 0` at request time.
 - **`newer_unread`** (on `at` and `after` responses) is the count of unread members strictly above
   the newest card returned, capped at 1000.
-- **Set lanes** return their whole set and ignore `at`/`before`/`after`, `unread` and `limit`.
-  `saved` returns the first 1,000 saves in save order (the queue front), with `truncated` when there
-  are more. `search` is described in §4.3. **A scoped saved set** (★ Saved narrowed to one feed or
+- **The set lane** `saved` returns its whole set and ignores `at`/`before`/`after`, `unread` and
+  `limit`: the first 1,000 saves in save order (the queue front), with `truncated` when there
+  are more. **A scoped saved set** (★ Saved narrowed to one feed or
   tag, D84) is not a lane of the API: the reader filters `state.saved` by `state.sf` (§4.1, each
   saved article's feed) and reads its cards from the one `lane=saved` page and the per-id lookups,
   so there is no `lane=saved&scope=` and no request a scope adds.
@@ -723,16 +725,20 @@ strictly below the oldest / above the newest card returned, and both are false o
 - **Marks**: `changed` lists the ids whose flag actually flipped; undo is `POST /api/read` with those
   ids and the opposite flag. `POST /api/read` ignores ids with no row (they never appear in `changed`)
   and never answers 410. `POST /api/read/lane {lane, upto}` marks read every member ≤ `upto`, for
-  ordered lanes only (400 for `saved`/`search`). `POST /api/saved` with `saved: true` on an
-  already-saved id is a no-op that keeps its place; `saved: false` on an unsaved id is a no-op.
+  ordered lanes only (400 for `saved` and `search`: a search has no lane mark). `POST /api/saved`
+  with `saved: true` on an already-saved id is a no-op that keeps its place; `saved: false` on an
+  unsaved id is a no-op.
 
 ### 4.3 Search
 
-`GET /api/list?lane=search&q=…[&scope=<token>]` returns at most **500** hits in one response, the
-**newest matches first** — fetch order, id descending, which is `fetched_at` order under §3.4's
-invariant (D87; BM25 rank order until 2026-10-20) — with `truncated` when more matched; there is
-no paging, and a truncated answer holds the 500 newest. `unread` is ignored (srr's search ignores
-Show-read; the reader sends none).
+`GET /api/list?lane=search&q=…[&scope=<token>]&unread=0` plus one cursor (`at`, `before` or `after`)
+and `limit≤100` pages like §4.2's ordered lanes, by keyset on article id: the matches are the lane's
+members, listed **newest first** — fetch order, id descending, which is `fetched_at` order under
+§3.4's invariant (D87) — and a page has a lane's shape (`more_older`, `more_newer`, the `at` card,
+`newer_unread`). There is no cap and no `truncated`: the reader asks for the newest page
+(`at=newest`) and pages older as the list scrolls (D88). `unread` must be 0 or absent (a search
+ignores Show-read) and `at` takes no `first_unread`; `unread=1` and `at=first_unread` are 400, as is
+a request with no cursor or with two, and a `scope` that is not an ordered-lane token (`saved`).
 
 The **server** builds the FTS5 expression from `foldSearchText(q)` split on spaces:
 
@@ -746,9 +752,17 @@ The **server** builds the FTS5 expression from `foldSearchText(q)` split on spac
 - `scope` (an ordered-lane token) is applied inside the same statement as the MATCH, before the
   cut. Its test reads indexes only (`articles_feed` for a feed, `articles_id_feed` for a tag, the
   `watch_hits` key for a rule), so FTS5 walks the in-scope matches newest first (`ORDER BY rowid
-  DESC`, the order FTS5 itself consumes, so the scan stops at the 501st match) without reading an
-  article row, and only the ≤ 501 rows kept are read for the cards (D76); an orphan FTS row in
-  scope counts toward the cap and is never listed, as in an unscoped search.
+  DESC`, the order FTS5 itself consumes, so the scan stops at the page's last match) without reading
+  an article row, and only the page's kept rows are read for the cards (D76; the cut is a
+  co-routine joined `CROSS JOIN articles NOT INDEXED`, D88). That is the cut's cost alone:
+  `newer_unread` (§4.2, on `at=` and `after=` pages; `at=newest` has nothing above it, `before=`
+  never counts) needs each match's `read` flag, so it reads one article row per match above the
+  page's newest card until 1,000 unread are counted — on a mostly-read store a long walk of the
+  matches above the page. `make perf` measures it in two information rows, `"con"* at=oldest
+  (newer_unread walk)` and `"con"* at=<id> (newer_unread walk)` (D88). An orphan FTS row (corruption only)
+  still takes a slot of the cut's inner `LIMIT` (the page's `limit` plus one row, which answers
+  `more_older` / `more_newer`) and is never listed, so a page can come one card short and
+  `more_older` be false early.
 
 Execution runs under the request context's 2 s deadline; past it the server answers
 `503 {"error":"timeout"}`, and search-ui aborts the superseded request on each debounced keystroke.
@@ -762,8 +776,12 @@ truncation note then naming the window; decided on 2026-10-18 (D77 (4)): exact r
 perf gate's search rows informational until the production store passes about 500,000 articles.
 D87 (2026-10-20, the operator: "article search results should be sorted by fetch date") replaced
 the ranking with the newest-first order above, which needs no window: the FTS5 scan stops at the
-501st match. The search rows stay informational per D77 (4); the truncation note reads "Showing
-the newest 500 matches — refine to narrow".
+501st match. D88 (2026-10-20, the operator: "why not making that max dynamically to fetch less at
+first but increase it while looking for more?") removed the 500 cap and its note: the same statement
+now pages by keyset like a lane. The search rows stay informational per D77 (4) and measure
+`at=newest` pages, plus, as information, `newer_unread`'s walk on an `at=oldest` and an `at=<id>`
+page. D88 also raised `state.v` to 2 (§4.4): a shell from before it sends a cursor-less
+search, now a 400, so it meets `TooNewError` and its reload instead.
 
 ### 4.4 Consistency, instance, live updates, versioning, errors
 
@@ -788,8 +806,9 @@ the newest 500 matches — refine to narrow".
   awaits an in-flight outbox flush before sending. No SSE.
 - **Versioning**: `state.v` is the API version. The only skew left is a service-worker-cached old
   shell; a `v` above what the shell supports raises the existing `TooNewError` (`data.ts`) with its
-  reload-to-update message, reworded for the API version. The "Reader updated" snackbar remains the
-  SW `controllerchange` notice.
+  reload-to-update message, reworded for the API version. A change an older shell cannot speak (a
+  route's grammar or its response) raises `v`: it is 2 since D88 (§4.3). The "Reader updated"
+  snackbar remains the SW `controllerchange` notice.
 - **Compression**: JSON through the reverse proxy's `encode`; article bodies are already gzip.
 - **Errors**: handlers answer `{error}` JSON (400 / 404 / 409 / 410 / 412 / 415 / 5xx); `hostGuard`'s
   403 and the mux's 405 are `text/plain`; the reader treats any non-2xx as an error whatever the body.
@@ -847,8 +866,9 @@ As in srr, except:
   `make generate-check` keeps them fresh.
 - **Boot.** When a last-seen instance is persisted in `localStorage`, `GET /api/state` and the landing
   `GET /api/list` (lane from the hash; for an ordered lane, `unread` from the Show-read preference
-  and `at=first_unread` or `at=<pos>`; a `q:` hash below §4.3's 3-letter rule sends no list and opens
-  the search UI with its note; `i` = the persisted instance) are sent concurrently, plus `GET /api/article/<pos>?i=…`
+  and `at=first_unread` or `at=<pos>`; for a `q:` hash, `lane=search&q=…[&scope=…]&unread=0&at=newest`,
+  or `at=<pos>` for a `#<pos>!q:` hash (D88), while one below §4.3's 3-letter rule sends no list and
+  opens the search UI with its note; `i` = the persisted instance) are sent concurrently, plus `GET /api/article/<pos>?i=…`
   when the hash carries a `pos`. Without a persisted instance the list follows state; an
   `at=first_unread` list waits for a pending outbox to drain (§5.4). Render once both settle: check
   `state.v` (`TooNewError`), then require the `i` sent to equal `state.instance` (else refetch; a 412
@@ -899,7 +919,9 @@ As in srr, except:
   earliest-saved unread card, else its earliest save (srr's queue front).
 - **Pills**: arrivals pill = the top range's `newer_unread`, less the client's own marks above it.
   Next pill = the resident unread cards after the cursor in its range, plus that range's top-edge
-  `newer_unread`. In ★ Saved and search, the remaining resident set; no request.
+  `newer_unread`. In ★ Saved, the remaining resident set; no request. In a search, the resident matches after
+  the cursor in reading order, read or not (D87's countdown; no total is known, so it grows as older
+  pages load).
 - **Badges** come from `state.feeds[].unread` and `state.watch[].unread` with §4.4's ordering rule. A
   watch lane's badge is its unread hits (a change from srr's total hit count); the watch-rule card
   that showed Matches = `total` and Coverage = `since` → now went with the picker's Info mode (D82),
@@ -916,7 +938,7 @@ As in srr, except:
 - `list.ts` keeps windowing, day dividers, swipes and pull-to-refresh; its cards come from the lane
   window, filled by pages of 100 and painted 30 at a time. Ordered `nav/lane-*.ts` shrink to a lane
   token plus window cursor; the synchronous `matches`, the watch-plane walks and every
-  `total_art − 1` clamp are removed. `lane-saved.ts`, `lane-search.ts` and `saved.ts`
+  `total_art − 1` clamp are removed. `lane-saved.ts` and `saved.ts`
   (`savedNeighbor`, `savedAhead`, `savedGhost`, `isSaved`) keep walking their resident sets locally,
   with `model.saved` = `state.saved` with the outbox's pending saved ops replayed over it in record
   order, re-applied after every state adoption; the client refetches the saved lane only on lane
@@ -930,11 +952,18 @@ As in srr, except:
   saved lane keys as `~saved`, so what holds for ★ Saved (no mark-all-read, the unsave ghost, ★
   pressed) holds for its scoped forms; the readout reads `★ <scope>` ("★ Sport"), the plain queue
   "★ Saved". A multi-token union hash falls back to `all`.
-- `search-ui.ts` stays and drives `lane=search`, sending the raw query. In a search lane ←/→ and the
-  next pill follow the response's order (newest first, D87), and the list draws its day dividers
-  as in an ordered lane. Below the 3-letter rule (§4.3) — counted in code points,
-  `[...word].length`, over the same `fold()` — it shows "Type at least 3 letters" and sends nothing. The truncation note becomes "Showing the newest 500 matches — refine to narrow" (D87; "the 500
-  best matches" until 2026-10-20); the short-word note is deleted. `matchSpans` highlights over the same `fold()`: non-last words and a
+- `search-ui.ts` stays and drives `lane=search`, sending the raw query. A search is an ordered
+  window like a lane's (D88): it opens with `at=newest` and its landing is that page's newest card,
+  it pages `before=<lowest resident>` as the list scrolls older and `after=<highest>` on a refresh,
+  its top terminus reads LATEST and its bottom OLDEST, and the list draws its day dividers as in an
+  ordered lane. ←/→ and the next pill follow the response's order, newest first (D87): → is the
+  next older match, ← the next newer (D31 kept), and an article that is not resident is admitted by
+  `at=<id>` and stepped from there. A superseded request is aborted on each debounced keystroke, and
+  a page that resolves after its abort is dropped. Below the 3-letter rule (§4.3) — counted in code
+  points, `[...word].length`, over the same `fold()` — it shows "Type at least 3 letters" and sends
+  nothing. There is no truncation note (the 500 cap and its note went with D88); only the entry
+  page's 503 shows the "timeout" note, and a later page's 503 is a retryable page error as in any
+  lane; the short-word note is deleted. `matchSpans` highlights over the same `fold()`: non-last words and a
   short last word as whole words, a last word of 3+ letters as a prefix.
 - The **feed card** is the feed editor (§2.2), a native `<dialog>` opened from a Manage-face row
   (D82). In edit mode its head carries two compact readouts (D85): the **status block**,
@@ -1153,7 +1182,7 @@ operator's go-ahead.
 - **Query semantics (Go)**: `list` (every cursor, the `at` card and its fill rule, `more_*`, members
   and non-members, unknown lane tokens), `first_unread`, `newer_unread`, `search` (fold, quoting, the
   3-letter rule counted in code points, whole-word matching of words under 3 characters including a
-  short last word, the `*` only on a last word of 3+, scope, the 500 cap, the 503 timeout), saved
+  short last word, the `*` only on a last word of 3+, scope, the keyset pages and their cursors, the 503 timeout), saved
   operations, `watch_hits.read` and the mark operations against a **brute-force oracle
   over a plain slice** (the shape `nav.test.ts:3-58` already uses for `findLeft`/`countLeft`); keyset
   paging under concurrent commits; counters equal recomputed counts after every operation. The plan
@@ -1204,8 +1233,9 @@ operator's go-ahead.
   with two read distributions — *caught up* (a ~96 % read prefix, an unread
   tail, one old unread article) and *backlog* (~20 % unread) — anchors `newest`, `oldest`,
   `first_unread` and a deep id, a tag containing the largest feed, a caught-up watch rule and a dense
-  rule (≥ 30 % of rows), and a search mix including `"con"*`, `"des"*`, a short-word query
-  `"de" "la" "con"*` and a scoped `t:<small tag> "con"*`. Each run also measures one mark, one lane
+  rule (≥ 30 % of rows), and a search mix of `at=newest` pages including `"con"*`, `"des"*`, a short-word query
+  `"de" "la" "con"*` and a scoped `t:<small tag> "con"*`, plus, as information, `"con"*`'s
+  `newer_unread` walk at `oldest` and at the deep id (§4.3). Each run also measures one mark, one lane
   mark of the *backlog* distribution's `all` lane, and one expiry cycle. Measured on gateway
   pinned to 4 cores (`taskset -c 0-3`, `GOMAXPROCS=4`) with p95 budgets: `state` ≤ 50 ms, `list` ≤
   30 ms, `article` ≤ 10 ms, `search` ≤ 150 ms; re-measured once on dmz before §7. It replaces the

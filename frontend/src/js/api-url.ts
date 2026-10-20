@@ -4,7 +4,7 @@
 // nothing.
 //
 // Canonical = the caller's pairs IN THE GIVEN ORDER, then `i` last. The callers
-// pass the order D57 fixes — lane, unread, at|before|after, limit, q, scope —
+// pass the order D57 fixes — lane, [q, scope for a search,] unread, at|before|after, limit —
 // and nothing else. The boot memo (state.ts), the service worker's /api/list
 // cache and its article pre-cache all key on the URL, so a reordered pair is a
 // split cache and a request sent twice.

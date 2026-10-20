@@ -55,7 +55,6 @@ describe("the strangler's compat surface is gone (design §7.8, §11)", () => {
          "markLaneRead",
          "searchNote",
          "searchShort",
-         "searchTruncated",
       ])
          expect([name, typeof (nav as Record<string, unknown>)[name]]).toEqual([name, "function"])
    })

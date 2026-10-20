@@ -10,7 +10,8 @@ export type Anchor = "newest" | "oldest" | "first_unread" | number
 export type Cursor = { at: Anchor } | { before: number } | { after: number }
 
 export interface PageReq {
-   lane: string // an ORDERED API token: all | f:<id> | t:<tag> | w:<rule>
+   lane: string // an ORDERED API token: all | f:<id> | t:<tag> | w:<rule>; or "search" (D88)
+   search?: { q: string; scope: string | null } // present iff lane === "search"; unread is false then
    unread: boolean
    cursor: Cursor
    limit?: 1 // only a ★ Saved row's card lookup sets it (RDR-14); pages use the server default (100)
@@ -42,9 +43,8 @@ export interface Flag {
 // fake server's typed entry points and a stub overlay, so 5b needs only 5a.1
 // and 5a.2a.
 export interface WindowDeps {
-   listPage(r: PageReq, o?: { deadline?: number }): Promise<Page> // state.listPage
+   listPage(r: PageReq, o?: { deadline?: number; signal?: AbortSignal }): Promise<Page> // state.listPage
    listSaved(o?: { deadline?: number }): Promise<ISetLaneWire> // state.listSaved
-   search(q: string, scope: string | null, o: { signal: AbortSignal }): Promise<ISetLaneWire> // state.search
    effectiveRead(card: { id: number; read: boolean }, pageRgen: number): boolean // readstate.effectiveRead
    ownMarksAbove(id: number, since: number, inLane: (id: number, feed: number) => boolean): number // readstate
    clock(): number // outbox.clock

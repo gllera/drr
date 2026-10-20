@@ -15,7 +15,7 @@ an authenticating reverse proxy. Read state lives on the server and is shared by
 
 drr is a hard fork of srr, a static RSS reader, taken at the tag `drr-fork-point`; srr's static
 engine and its documents are in the history at that tag. The design is
-[`docs/DRR-DESIGN.md`](docs/DRR-DESIGN.md). The implementation decisions that refine it (D1–D87
+[`docs/DRR-DESIGN.md`](docs/DRR-DESIGN.md). The implementation decisions that refine it (D1–D88
 and the per-step ratifications) and the step plans are local, git-ignored working material under
 `docs/superpowers/`; where the decision log and the design disagree, the decision log is the later
 word.
@@ -56,8 +56,8 @@ failing: informational by the operator's decision (D77 (4)) until the store pass
   article is one `articles` row whose body is its gzip member, one row of `bodies` (schema 4, D77); its id is permanent and never reused,
   and id 0 is valid. Spec §3 is the storage engine.
 - **The read API** (spec §4): `GET /api/state` (feeds, counts, watch rules, `instance`, `gen`,
-  `rgen`), `GET /api/list` (a lane's page, by `before=`/`after=`/`at=`, or the saved and search
-  sets), `GET /api/article/{id}` (the row's member, gzip passed through; 410 once gone),
+  `rgen`), `GET /api/list` (a lane's page, by `before=`/`after=`/`at=`, or the saved set;
+  a search is an ordered lane of the same pages, D88), `GET /api/article/{id}` (the row's member, gzip passed through; 410 once gone),
   `POST /api/read`, `/api/read/lane`, `/api/saved`. Its wire types are `backend/api_dto.go`,
   generated into `frontend/src/js/format.gen.ts`; the frontend's fake server is pinned to the real
   handlers by `backend/testdata/api-vectors.json`.

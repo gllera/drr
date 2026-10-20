@@ -112,12 +112,19 @@ func TestListGrammar(t *testing.T) {
 		{"lane=search&q=apple&scope=saved", http.StatusBadRequest, "scope must be an ordered lane"},
 		{"lane=search&q=apple&scope=search", http.StatusBadRequest, "scope must be an ordered lane"},
 		{"lane=search&q=apple&scope=f:007", http.StatusBadRequest, "invalid lane token"},
+		// D88: a search takes the ordered grammar, so the junk that the saved lane
+		// ignores is a 400 here, validated like an ordered lane's.
+		{"lane=search&q=apple&at=x&unread=2&limit=0", http.StatusBadRequest, "unread must be 0 or 1"},
+		{"lane=search&q=apple&at=newest&unread=2", http.StatusBadRequest, "unread must be 0 or 1"},
+		{"lane=search&q=apple&at=newest&unread=1", http.StatusBadRequest, "a search ignores unread"},
+		{"lane=search&q=apple&at=first_unread", http.StatusBadRequest, "a search has no first_unread anchor"},
+		{"lane=search&q=apple&at=newest&limit=0", http.StatusBadRequest, "limit must be 1 to 100"},
+		{"lane=search&q=apple", http.StatusBadRequest, "exactly one of at, before and after"},
 
 		{"lane=all&at=9007199254740991", http.StatusOK, `"at":null`},
 		{"lane=all&at=0&limit=1&unread=0", http.StatusOK, `"cards":[{"id":0,`},
 		{"lane=all&before=0", http.StatusOK, `"cards":[]`},
 		{"lane=saved&at=007&before=x&unread=2&limit=0", http.StatusOK, `"truncated":false`},
-		{"lane=search&q=apple&at=x&unread=2&limit=0", http.StatusOK, `"truncated":false`},
 		{"lane=all&at=newest&q=x&scope=junk", http.StatusOK, `"newer_unread":0`},
 	} {
 		rec := readerReq(t, h, "GET", "/api/list?"+c.query, "")
@@ -247,27 +254,32 @@ func TestListMatchesTheEngine(t *testing.T) {
 			}
 		}
 	}
-	var saved, all, scoped engine.SetPage
+	var saved engine.SetPage
+	var all, scoped engine.Page
+	newest := engine.Cursor{Kind: engine.CursorAt, Anchor: engine.AtNewest}
 	match, _ := engine.BuildMatch("apple")
 	if err := st.Read(ctx, func(tx *engine.Tx) (err error) {
 		if saved, err = tx.ListSaved(ctx); err != nil {
 			return err
 		}
-		if all, err = tx.Search(ctx, match, engine.Lane{Kind: engine.LaneAll}); err != nil {
+		if all, err = tx.SearchPage(ctx, match, engine.PageQuery{Lane: engine.Lane{Kind: engine.LaneAll}, Cursor: newest, Limit: engine.MaxPageLimit}); err != nil {
 			return err
 		}
-		scoped, err = tx.Search(ctx, match, engine.Lane{Kind: engine.LaneTag, Name: "news"})
+		scoped, err = tx.SearchPage(ctx, match, engine.PageQuery{Lane: engine.Lane{Kind: engine.LaneTag, Name: "news"}, Cursor: newest, Limit: engine.MaxPageLimit})
 		return err
 	}); err != nil {
 		t.Fatal(err)
 	}
-	for q, page := range map[string]engine.SetPage{
-		"lane=saved":                         saved,
-		"lane=search&q=Apple":                all,
-		"lane=search&q=apple&scope=t%3Anews": scoped,
+	if got, w := readerReq(t, h, "GET", "/api/list?lane=saved", "").Body.String(), want(setLaneWireOf(saved)); got != w {
+		t.Errorf("lane=saved =\n%s\nwant (the engine's answer)\n%s", got, w)
+	}
+	// A search answers an ordered lane's at= page (D88).
+	for q, page := range map[string]engine.Page{
+		"q=Apple":                all,
+		"q=apple&scope=t%3Anews": scoped,
 	} {
-		if got, w := readerReq(t, h, "GET", "/api/list?"+q, "").Body.String(), want(setLaneWireOf(page)); got != w {
-			t.Errorf("%s =\n%s\nwant (the engine's answer)\n%s", q, got, w)
+		if got, w := readerReq(t, h, "GET", "/api/list?lane=search&unread=0&at=newest&"+q, "").Body.String(), want(listAtWireOf(page)); got != w {
+			t.Errorf("search %s =\n%s\nwant (the engine's answer)\n%s", q, got, w)
 		}
 	}
 	if len(saved.Cards) != 2 || saved.Cards[0].ID != 4 || len(all.Cards) != 3 {
@@ -282,7 +294,7 @@ func TestListSearchDeadlineIs503(t *testing.T) {
 	seedReaderFixture(t)
 	h := newMux()
 	restore := setSearchDeadlineForTest(time.Nanosecond)
-	rec := readerReq(t, h, "GET", "/api/list?lane=search&q=apple", "")
+	rec := readerReq(t, h, "GET", "/api/list?lane=search&q=apple&at=newest", "")
 	restore()
 	if rec.Code != http.StatusServiceUnavailable || rec.Body.String() != `{"error":"timeout"}`+"\n" {
 		t.Fatalf("a search past its deadline = %d %q, want 503 timeout", rec.Code, rec.Body)
@@ -290,7 +302,7 @@ func TestListSearchDeadlineIs503(t *testing.T) {
 	if rec.Result().Header.Get("Cache-Control") != "no-store" {
 		t.Errorf("503 Cache-Control %q, want no-store", rec.Result().Header.Get("Cache-Control"))
 	}
-	if rec := readerReq(t, h, "GET", "/api/list?lane=search&q=apple", ""); rec.Code != http.StatusOK {
+	if rec := readerReq(t, h, "GET", "/api/list?lane=search&q=apple&at=newest", ""); rec.Code != http.StatusOK {
 		t.Errorf("the next search = %d, want 200", rec.Code)
 	}
 }
@@ -301,7 +313,7 @@ func TestListSearchDeadlineIs503(t *testing.T) {
 func TestListClientGoneWritesNothing(t *testing.T) {
 	seedReaderFixture(t)
 	logs := captureLogs(t)
-	for _, q := range []string{"lane=all&at=newest", "lane=saved", "lane=search&q=apple", "lane=search&q=apple&scope=w%3Aapple"} {
+	for _, q := range []string{"lane=all&at=newest", "lane=saved", "lane=search&q=apple&at=newest", "lane=search&q=apple&scope=w%3Aapple&at=newest"} {
 		spy := &spyWriter{}
 		newMux().ServeHTTP(spy, goneRequest(t, "GET", withI(t, "/api/list?"+q), ""))
 		if spy.status != 0 || spy.body.Len() != 0 {

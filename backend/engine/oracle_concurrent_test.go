@@ -218,8 +218,8 @@ func readOnce(s *Store, sn *snapshots, rng *rand.Rand) (kind string, err error) 
 			d = savedDiff(m, p)
 		case 2:
 			kind = "search"
-			q, scope := g.search()
-			if d, _, err = searchDiff(tx, m, q, scope); err != nil {
+			q, pq := g.search()
+			if d, _, err = searchDiff(tx, m, q, pq); err != nil {
 				return err
 			}
 		default:

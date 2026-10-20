@@ -211,6 +211,10 @@ describe("classification and the outbox's keep rule (spec §5.4)", () => {
    it("anything that is not an ApiError keeps: losing a mark to a bug is the worse failure", () => {
       expect(keepsQueued(new Error("bug"))).toBe(true)
       expect(isAbort(new Error("x"))).toBe(false)
+      // A signal's own reason rethrown is an abort too (D88); a timeout is not.
+      expect(isAbort(new DOMException("aborted", "AbortError"))).toBe(true)
+      expect(isAbort(new DOMException("late", "TimeoutError"))).toBe(false)
+      expect(isAbort(new ApiError("timeout", 0, "GET /api/list: timed out"))).toBe(false)
    })
 })
 

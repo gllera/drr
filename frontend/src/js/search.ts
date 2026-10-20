@@ -3,7 +3,7 @@
 // but the generated format constants, so the fake server, the vectors tests, the
 // list and the picker import it without the data layer. Search itself is the
 // server's (GET /api/list?lane=search, spec §4.3).
-import { SEARCH_CAP, SEARCH_MIN_RUNES } from "./format.gen"
+import { SEARCH_MIN_RUNES } from "./format.gen"
 
 // fold mirrors the engine's Fold (backend/engine/fold.go) byte for byte:
 // fold.vectors.test.ts checks it against the table the Go side checks too. The
@@ -169,11 +169,4 @@ export const UNRUN_NOTES: Readonly<Record<string, string>> = {
    short: `Type at least ${SEARCH_MIN_RUNES} letters`,
    long: "That query is too long — shorten it",
    timeout: "Search took too long — try a longer word",
-}
-
-// The search bar's note for a truncated result (spec §5.3, RDR-21): the
-// server keeps the newest SEARCH_CAP matches (D87), so the note says which
-// 500 these are.
-export function truncationNote(): string {
-   return `Showing the newest ${SEARCH_CAP} matches — refine to narrow`
 }

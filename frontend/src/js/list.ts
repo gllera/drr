@@ -40,7 +40,7 @@ import { isSplit } from "./split"
 // anchors at nav.listAnchor() — the article the reader sits on when the view
 // holds it, else the view's landing: an ordered lane's oldest unread card, else
 // its newest; ★ Saved's earliest unread save, else its earliest save; a search's
-// newest match (spec §5.2; design §6.4; D87). The anchored article is CENTERED in the
+// newest match (spec §5.2; design §6.4; D87, D88). The anchored article is CENTERED in the
 // viewport and highlighted (.srr-row-current) on every arrival — reader return,
 // lane switch, boot — so you land back on it with context above and below;
 // returning from the reader commits that scroll immediately, a cold build lands
@@ -152,7 +152,7 @@ let userScrolled = false
 // cards resident above the first visible row, in that row's range, plus that
 // range's newer_unread — the unread members past the top of what the window
 // holds — less this reader's own marks above it since that count was fetched.
-// The window computes it (LaneView.arrivals, 0 for a set lane); the list only
+// The window computes it (LaneView.arrivals, 0 for ★ Saved and a search, D88); the list only
 // asks, from the row at the top of the viewport. So it keeps both halves of the
 // signal: arrivals a gen adoption paged in silently above the fold (fetchNewer's
 // compensation keeps them out of sight), and the unloaded rest newer_unread
@@ -953,7 +953,7 @@ function relabelDividers(): void {
    if (!rowsEl) return
    rowsEl.querySelectorAll(".srr-day-divider").forEach((d) => d.remove())
    // The view decides (LaneView.dividers): an ordered lane, w: included
-   // (RDR-22), and a search (newest first, D87) walk down through the days.
+   // (RDR-22), and a search (newest first, paged like a lane, D88) walk down through the days.
    // ★ Saved (save order) is a cross-time set whose rows aren't in date
    // order, so day strata would repeat chaotically instead of marking a walk.
    // A rows container laid by hand (the test seam, no view) relabels as an
@@ -976,12 +976,10 @@ function relabelDividers(): void {
    }
 }
 
-// The termini's copy. An ordered lane and ★ Saved are newest-first (the last
-// save on top), so their ends are LATEST and OLDEST. A search is newest first
-// too (D87), but its bottom may be the server's cap rather than the oldest
-// match, so it ends as END OF RESULTS.
+// The termini's copy. Every list ends the same way: LATEST on top, OLDEST at
+// the bottom. A search pages like a lane (D88), so it has no cap and its last
+// row is the oldest match, not a server limit.
 function terminusLabel(end: "top" | "bottom"): string {
-   if (lv !== null && lv.spec.kind === "search") return end === "top" ? "LATEST" : "END OF RESULTS"
    return end === "top" ? "LATEST" : "OLDEST"
 }
 

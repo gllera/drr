@@ -108,8 +108,13 @@ export function keepsQueued(e: unknown): boolean {
    return e.status === 408 || e.status === 409 || e.status === 429 || e.status >= 500
 }
 
+// An abort the caller asked for: the transport's own kind, or a signal's
+// reason rethrown as it is (a DOMException AbortError: a search page answered
+// after its query's signal aborted, window.ts unlessAborted, D88). Never a
+// failure: nav.isStaleLanding drops it, so no popup reports one.
 export function isAbort(e: unknown): boolean {
-   return e instanceof ApiError && e.kind === "abort"
+   if (e instanceof ApiError) return e.kind === "abort"
+   return typeof e === "object" && e !== null && (e as { name?: unknown }).name === "AbortError"
 }
 
 const JSON_TYPE = /^application\/json\s*(;|$)/i

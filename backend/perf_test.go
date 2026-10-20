@@ -357,7 +357,7 @@ func TestPerf(t *testing.T) {
 	}
 	env("go %s, GOMAXPROCS %d, cpus %v; %s", runtime.Version(), runtime.GOMAXPROCS(0), cpus, cpuModel())
 	env("cores of the pinned cpus (lscpu -e): %s", pinnedCores(cpus))
-	env("search lists the newest %d matches (D87); its rows WARN, never FAIL (D77 (4))", engine.SearchCap)
+	env("search pages its matches newest first (D88); its rows WARN, never FAIL (D77 (4))")
 	env("sequential searches are search's best case: modernc serializes FTS5 scans across connections (see the concurrent row)")
 	var dists []perfDist
 	if store := os.Getenv("DRR_PERF_STORE"); store != "" {
@@ -581,14 +581,18 @@ func perfReads(c *perfClient, dist string, sh perfdb.Shapes, enforce bool) ([]pe
 	return rows, nil
 }
 
-// perfSearches is the search group: spec §8's four shapes (WARN,
-// informational), two more scopes (info), two concurrent searches (info),
-// the interrupt (correctness) and D67's search right after a cancelled one
-// (info).
+// perfSearches is the search group (D88: a search is a page request, so every
+// row is a paged URL): spec §8's four shapes at=newest (WARN, informational,
+// D77 (4)), "con"* before=<DeepID> (info), the two newer_unread walks,
+// "con"* at=oldest and at=<DeepID> (info), two more scopes at=newest (info),
+// two concurrent searches (info), the interrupt (correctness; its deadline is
+// a quarter of the slow shape's own p50, so it holds on any store) and D67's
+// search right after a cancelled one (info).
 func perfSearches(t *testing.T, c *perfClient, dist, dir string, sh perfdb.Shapes, enforce bool) ([]perfRow, error) {
 	var rows []perfRow
-	search := func(q, scope string) string {
-		p := "/api/list?lane=search&q=" + url.QueryEscape(q) + "&i={i}"
+	const newest = "at=newest"
+	search := func(q, scope, cursor string) string {
+		p := "/api/list?lane=search&q=" + url.QueryEscape(q) + "&unread=0&" + cursor + "&i={i}"
 		if scope != "" {
 			p += "&scope=" + url.QueryEscape(scope)
 		}
@@ -609,22 +613,50 @@ func perfSearches(t *testing.T, c *perfClient, dist, dir string, sh perfdb.Shape
 		matches[q] = n
 	}
 	for _, s := range gated {
-		ds, err := c.sample(40, 200, getReq(search(s.q, s.scope)))
+		ds, err := c.sample(40, 200, getReq(search(s.q, s.scope, newest)))
 		if err != nil {
 			return rows, err
 		}
-		rows = append(rows, newPerfRow("search", dist, s.name, ds, perfSearchBudget, gateSearch, matches[s.q], false, enforce))
+		rows = append(rows, newPerfRow("search", dist, s.name+" at=newest", ds, perfSearchBudget, gateSearch, matches[s.q], false, enforce))
+	}
+	if sh.DeepID > 0 {
+		// A deep page (info): the keyset walk starts below the anchor, so
+		// the reader's "load more" costs what this row says.
+		deep := fmt.Sprintf("before=%d", sh.DeepID)
+		ds, err := c.sample(40, 200, getReq(search("con", "", deep)))
+		if err != nil {
+			return rows, err
+		}
+		rows = append(rows, newPerfRow("search", dist, `"con"* `+deep, ds, perfSearchBudget, gateInfo, matches["con"], false, enforce))
+	}
+	// A search's newer_unread (info, D88): an at= or after= page counts the
+	// unread matches above its newest card, reading one articles row per match
+	// (read = 0 is the row's) until NewerUnreadCap are counted — on a caught-up
+	// store, where few are unread, a long walk of the matches above the page.
+	// No row above measures it: at=newest has nothing above, before= never
+	// counts. at=oldest walks from the bottom of the match set, at=<DeepID>
+	// from the deep anchor.
+	walks := []string{"at=oldest"}
+	if sh.DeepID > 0 {
+		walks = append(walks, fmt.Sprintf("at=%d", sh.DeepID))
+	}
+	for _, cur := range walks {
+		ds, err := c.sample(40, 200, getReq(search("con", "", cur)))
+		if err != nil {
+			return rows, err
+		}
+		rows = append(rows, newPerfRow("search", dist, `"con"* `+cur+" (newer_unread walk)", ds, perfSearchBudget, gateInfo, matches["con"], false, enforce))
 	}
 	scopes := []string{fmt.Sprintf("f:%d", sh.LargestFeed)}
 	if sh.DenseRule != "" {
 		scopes = append([]string{"w:" + sh.DenseRule}, scopes...)
 	}
 	for _, scope := range scopes {
-		ds, err := c.sample(40, 200, getReq(search("con", scope)))
+		ds, err := c.sample(40, 200, getReq(search("con", scope, newest)))
 		if err != nil {
 			return rows, err
 		}
-		rows = append(rows, newPerfRow("search", dist, scope+` "con"*`, ds, perfSearchBudget, gateInfo, matches["con"], false, enforce))
+		rows = append(rows, newPerfRow("search", dist, scope+` "con"* at=newest`, ds, perfSearchBudget, gateInfo, matches["con"], false, enforce))
 	}
 	// Two concurrent "con"* (each request's own wall time).
 	var (
@@ -636,7 +668,7 @@ func perfSearches(t *testing.T, c *perfClient, dist, dir string, sh perfdb.Shape
 		var wg sync.WaitGroup
 		for range 2 {
 			wg.Go(func() {
-				code, body, d, err := c.do(ctx, "GET", search("con", ""), "", nil)
+				code, body, d, err := c.do(ctx, "GET", search("con", "", newest), "", nil)
 				mu.Lock()
 				defer mu.Unlock()
 				if err == nil && code != http.StatusOK {
@@ -651,36 +683,45 @@ func perfSearches(t *testing.T, c *perfClient, dist, dir string, sh perfdb.Shape
 	if perr != nil {
 		return rows, perr
 	}
-	rows = append(rows, newPerfRow("search", dist, `two concurrent "con"*`, pairs, perfSearchBudget, gateInfo, matches["con"], false, enforce))
-	// The interrupt (correctness): under a 20 ms deadline the slow shape —
-	// t:small "con"*, which walks the global matches newest first until 501
-	// fall in the small tag (an unscoped "con"* stops at its 501st match in
-	// about a millisecond since D87, before any deadline could cut it) —
-	// answers 503 within 50 ms, and the pool then serves a full search.
+	rows = append(rows, newPerfRow("search", dist, `two concurrent "con"* at=newest`, pairs, perfSearchBudget, gateInfo, matches["con"], false, enforce))
+	// The interrupt (correctness): the slow shape — t:small "con"* at=newest,
+	// which walks the global matches newest first until the page fills inside
+	// the small tag (an unscoped page stops at its first full page in about a
+	// millisecond, before any deadline could cut it) — runs under a deadline of
+	// a quarter of its own p50 (the page's cost moved with D88 and differs per
+	// store, so a fixed 20 ms could miss it): 503 within deadline + 25 ms, five
+	// times, and the pool then serves a full page.
 	slow := "" // a store without a small tag (DRR_PERF_STORE, which gates nothing) runs the unscoped shape
+	slowName := `"con"*`
 	if sh.SmallTag != "" {
 		slow = "t:" + sh.SmallTag
+		slowName = slow + ` "con"*`
 	}
-	restoreDeadline := setSearchDeadlineForTest(20 * time.Millisecond)
+	p50s, err := c.sample(10, 200, getReq(search("con", slow, newest)))
+	if err != nil {
+		return rows, err
+	}
+	deadline := max(time.Millisecond, pctile(p50s, 0.5)/4)
+	restoreDeadline := setSearchDeadlineForTest(deadline)
 	var (
 		interrupted []time.Duration
 		ifail       []string
 	)
 	for i := range 5 {
-		code, _, d, err := c.do(ctx, "GET", search("con", slow), "", nil)
+		code, _, d, err := c.do(ctx, "GET", search("con", slow, newest), "", nil)
 		interrupted = append(interrupted, d)
-		if err != nil || code != http.StatusServiceUnavailable || d > 50*time.Millisecond {
-			ifail = append(ifail, fmt.Sprintf("run %d: %d after %s (%v), want 503 within 50ms", i, code, d.Round(time.Millisecond), err))
+		if err != nil || code != http.StatusServiceUnavailable || d > deadline+25*time.Millisecond {
+			ifail = append(ifail, fmt.Sprintf("run %d: %d after %s (%v), want 503 within %s + 25ms", i, code, d.Round(time.Millisecond), err, deadline.Round(time.Millisecond)))
 		}
 	}
 	restoreDeadline()
-	if code, _, _, err := c.do(ctx, "GET", search("con", slow), "", nil); err != nil || code != http.StatusOK {
+	if code, _, _, err := c.do(ctx, "GET", search("con", slow, newest), "", nil); err != nil || code != http.StatusOK {
 		ifail = append(ifail, fmt.Sprintf("the search after the interrupts = %d (%v), want 200", code, err))
 	}
 	for _, f := range ifail {
 		t.Log("interrupt: " + f)
 	}
-	rows = append(rows, newPerfRow("search", dist, `interrupt: t:small "con"* past a 20ms deadline → 503`, interrupted, 50*time.Millisecond, gateCorrect, 0, len(ifail) > 0, enforce))
+	rows = append(rows, newPerfRow("search", dist, "interrupt: "+slowName+" at=newest past p50/4 → 503", interrupted, deadline+25*time.Millisecond, gateCorrect, 0, len(ifail) > 0, enforce))
 	// D67 (info): a search started right after the client abandoned one —
 	// the reader aborts a superseded search on every keystroke. The
 	// abandoned request must leave no error in the log (D55).
@@ -690,9 +731,9 @@ func perfSearches(t *testing.T, c *perfClient, dist, dir string, sh perfdb.Shape
 	var after []time.Duration
 	for range 5 {
 		actx, cancel := context.WithTimeout(ctx, 20*time.Millisecond)
-		_, _, _, _ = c.do(actx, "GET", search("con", ""), "", nil)
+		_, _, _, _ = c.do(actx, "GET", search("con", "", newest), "", nil)
 		cancel()
-		code, body, d, err := c.do(ctx, "GET", search("con", ""), "", nil)
+		code, body, d, err := c.do(ctx, "GET", search("con", "", newest), "", nil)
 		if err == nil && code != http.StatusOK {
 			err = fmt.Errorf("the search after a cancelled one = %d: %.200s", code, body)
 		}
@@ -704,7 +745,7 @@ func perfSearches(t *testing.T, c *perfClient, dist, dir string, sh perfdb.Shape
 	}
 	time.Sleep(100 * time.Millisecond) // the abandoned handlers' last log lines
 	slog.SetDefault(prev)
-	rows = append(rows, newPerfRow("search", dist, `D67: "con"* right after a cancelled one`, after, perfSearchBudget, gateInfo, matches["con"], false, enforce))
+	rows = append(rows, newPerfRow("search", dist, `D67: "con"* at=newest right after a cancelled one`, after, perfSearchBudget, gateInfo, matches["con"], false, enforce))
 	gone := strings.Contains(logs.String(), "level=ERROR")
 	if gone {
 		t.Logf("abandoned searches logged errors:\n%s", logs.String())
@@ -908,6 +949,7 @@ func TestPerfMeasureOnAPartialStore(t *testing.T) {
 		{"one untagged feed, 30 articles, no rules", false, []string{
 			"skipped: the store has no big tag", "skipped: the store has no dense rule",
 			"skipped: the store has no small tag", "skipped: the store has no sparse rule", "one phase (29 rows)",
+			`"con"* at=oldest (newer_unread walk)`, // D88: a search's newer_unread is measured
 		}},
 		{"no live article", true, []string{
 			"skipped: the store has no live article", "skipped: the largest feed has 0 rows (fewer than 2)",

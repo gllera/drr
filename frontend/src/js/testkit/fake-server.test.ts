@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { apiGet } from "../api"
+import { API_VERSION } from "../format.gen"
 import { MAX_ID, FakeServer, buildMatch, type NewArticle } from "./fake-server"
+import type { Cursor } from "../core-types"
 
 // Twelve articles, ids 0..11: feed 0 (tag "news") owns the even ids, feed 1
 // (tag "news", titleless) the odd ones, feed 2 (no tag) none. Ids 2, 5, 8 and
@@ -55,7 +57,7 @@ describe("GET /api/state", () => {
       expect(r.headers.get("ETag")).toBe(`"inst-1.2.1.1700000001"`)
       expect(r.headers.get("Cache-Control")).toBe("no-cache")
       expect(r.json).toMatchObject({
-         v: 1,
+         v: API_VERSION,
          instance: "inst-1",
          gen: 2,
          rgen: 1,
@@ -223,25 +225,60 @@ describe("set lanes", () => {
       expect(p.truncated).toBe(true)
    })
 
-   it("search: whole words, the last word of 3+ letters a prefix, scope inside, newest first", () => {
+   it("search: whole words, the last word of 3+ letters a prefix, scope inside, newest first (D88)", () => {
       const s = fixture()
+      const q = (text: string, scope: string | null, cursor: Cursor = { at: "newest" }): number[] =>
+         ids(s.list({ lane: "search", search: { q: text, scope }, unread: false, cursor }))
       expect(buildMatch("de la")).toBeNull()
       expect(buildMatch("de la con")).toEqual({ words: ["de", "la", "con"], prefix: true })
       expect(buildMatch("concerts de")).toEqual({ words: ["concerts", "de"], prefix: false })
-      expect(ids(s.search("conc", null))).toEqual([10, 8, 6, 4, 2, 0])
-      expect(ids(s.search("about conc", null))).toEqual([10, 8, 6, 4, 2, 0])
-      expect(ids(s.search("conc about", null))).toEqual([])
-      expect(ids(s.search("STORY 4", "t:news"))).toEqual([4])
-      expect(ids(s.search("story", "f:1"))).toEqual([])
+      expect(q("conc", null)).toEqual([10, 8, 6, 4, 2, 0])
+      expect(q("about conc", null)).toEqual([10, 8, 6, 4, 2, 0])
+      expect(q("conc about", null)).toEqual([])
+      expect(q("STORY 4", "t:news")).toEqual([4])
+      expect(q("story", "f:1")).toEqual([])
    })
 
-   it("search caps at SEARCH_CAP with truncated", () => {
+   it("search pages by before= and after= keysets over the matches only", () => {
       const s = new FakeServer().feed(0)
-      s.commit(Array.from({ length: 501 }, () => ({ f: 0, t: "concert" })))
-      const p = s.search("concert", null)
-      expect(p.cards).toHaveLength(500)
-      expect(p.cards[0].id).toBe(500)
-      expect(p.truncated).toBe(true)
+      s.commit(Array.from({ length: 6 }, (_, k) => ({ f: 0, t: k % 2 === 0 ? "concert" : "other" })))
+      const req = (cursor: Cursor, limit: number) =>
+         s.list({ lane: "search", search: { q: "concert", scope: null }, unread: false, cursor, limit })
+      const first = req({ at: "newest" }, 2) as { cards: Array<{ id: number }>; more_older: boolean }
+      expect(first.cards.map((c) => c.id)).toEqual([4, 2])
+      expect(first.more_older).toBe(true)
+      const older = req({ before: 2 }, 2) as { cards: Array<{ id: number }>; more_older: boolean }
+      expect(older.cards.map((c) => c.id)).toEqual([0])
+      expect(older.more_older).toBe(false)
+      const newer = req({ after: 0 }, 1) as { cards: Array<{ id: number }>; more_newer: boolean }
+      expect(newer.cards.map((c) => c.id)).toEqual([2])
+      expect(newer.more_newer).toBe(true)
+   })
+
+   it("the typed search path rejects what getList rejects: a long query, a first_unread anchor", () => {
+      const s = fixture()
+      const req = (q: string, cursor: Cursor) => () =>
+         s.list({ lane: "search", search: { q, scope: null }, unread: false, cursor })
+      expect(req("a".repeat(1_025), { at: "newest" })).toThrow()
+      expect(req("conc", { at: "first_unread" })).toThrow()
+      expect(req("conc", { at: "newest" })).not.toThrow()
+   })
+
+   it("search answers a lane page over HTTP and refuses what the server refuses (D88)", async () => {
+      const s = fixture()
+      const ok = await get(s, "/api/list?lane=search&q=conc&unread=0&at=newest&limit=2&i=inst-1")
+      expect(ok.status).toBe(200)
+      expect(ids(ok.json as { cards: Array<{ id: number }> })).toEqual([10, 8])
+      for (const q of [
+         "lane=search&q=conc",
+         "lane=search&q=conc&unread=1&at=newest",
+         "lane=search&q=conc&at=first_unread",
+         "lane=search&q=conc&at=newest&before=3",
+         "lane=search&q=conc&at=newest&limit=0",
+         "lane=search&q=de&at=newest",
+         "lane=search&q=conc&scope=saved&at=newest",
+      ])
+         expect([q, (await get(s, `/api/list?${q}&i=inst-1`)).status]).toEqual([q, 400])
    })
 })
 
@@ -326,12 +363,12 @@ describe("the HTTP layer", () => {
          "lane=all&at=newest&limit=0",
          "lane=all&at=newest&limit=101",
          `lane=all&before=${MAX_ID + 1}`,
-         "lane=search&q=de%20la",
-         `lane=search&q=${"a".repeat(1_025)}`,
-         "lane=search&q=concert&scope=saved",
+         "lane=search&q=de%20la&at=newest",
+         `lane=search&q=${"a".repeat(1_025)}&at=newest`,
+         "lane=search&q=concert&scope=saved&at=newest",
       ])
          expect([q, (await get(s, `/api/list?${q}&${I}`)).status]).toEqual([q, 400])
-      expect((await get(s, `/api/list?lane=search&q=${"a".repeat(1_024)}&${I}`)).status).toBe(200)
+      expect((await get(s, `/api/list?lane=search&q=${"a".repeat(1_024)}&at=newest&${I}`)).status).toBe(200)
    })
 
    it("POST bodies: 415 unless labelled JSON, 400 when malformed, trailing or missing a field, 413 over 8 MiB", async () => {

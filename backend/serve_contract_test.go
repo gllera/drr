@@ -105,8 +105,14 @@ func TestReaderRouteStatuses(t *testing.T) {
 		{"list an empty known lane", get(f("/api/list?lane=f:%d&at=newest&i={i}", misc.id)), 200},
 		{"list an unknown lane, an existing anchor", get("/api/list?lane=f:99&at=5&i={i}"), 200},
 		{"list saved", get("/api/list?lane=saved&i={i}"), 200},
-		{"list search", get("/api/list?lane=search&q=apple&i={i}"), 200},
-		{"list search scoped", get("/api/list?lane=search&q=apple&scope=w:apple&i={i}"), 200},
+		{"list search", get("/api/list?lane=search&q=apple&unread=0&at=newest&i={i}"), 200},
+		{"list search scoped", get("/api/list?lane=search&q=apple&scope=w:apple&unread=0&at=newest&i={i}"), 200},
+		{"list search before", get("/api/list?lane=search&q=apple&before=5&limit=2&i={i}"), 200},
+		{"list search after", get("/api/list?lane=search&q=apple&after=0&i={i}"), 200},
+		{"list search unread=1", get("/api/list?lane=search&q=apple&unread=1&at=newest&i={i}"), 400},
+		{"list search first_unread", get("/api/list?lane=search&q=apple&at=first_unread&i={i}"), 400},
+		{"list search no cursor", get("/api/list?lane=search&q=apple&i={i}"), 400},
+		{"list search two cursors", get("/api/list?lane=search&q=apple&at=newest&before=3&i={i}"), 400},
 		{"list no i", get("/api/list?lane=all&at=newest"), 400},
 		{"list bad lane", get("/api/list?lane=x:1&at=newest&i={i}"), 400},
 		{"list f:007", get("/api/list?lane=f:007&at=newest&i={i}"), 400},
@@ -117,8 +123,8 @@ func TestReaderRouteStatuses(t *testing.T) {
 		{"list limit 101", get("/api/list?lane=all&at=newest&limit=101&i={i}"), 400},
 		{"list unread=2", get("/api/list?lane=all&at=newest&unread=2&i={i}"), 400},
 		{"list id 2^53", get("/api/list?lane=all&before=9007199254740992&i={i}"), 400},
-		{"list short query", get("/api/list?lane=search&q=de&i={i}"), 400},
-		{"list scope=saved", get("/api/list?lane=search&q=apple&scope=saved&i={i}"), 400},
+		{"list short query", get("/api/list?lane=search&q=de&at=newest&i={i}"), 400},
+		{"list scope=saved", get("/api/list?lane=search&q=apple&scope=saved&at=newest&i={i}"), 400},
 		{"list POST", post("/api/list?lane=all&at=newest&i={i}", `{}`), 405},
 		{"list wrong i", get("/api/list?lane=all&at=newest&i=wrong"), 412},
 
@@ -215,7 +221,7 @@ func TestReaderRouteStatusesSpecialStores(t *testing.T) {
 
 	seedReaderFixture(t)
 	restore := setSearchDeadlineForTest(time.Nanosecond)
-	rec := readerReq(t, newMux(), "GET", "/api/list?lane=search&q=apple", "")
+	rec := readerReq(t, newMux(), "GET", "/api/list?lane=search&q=apple&at=newest", "")
 	restore()
 	if rec.Code != http.StatusServiceUnavailable {
 		t.Errorf("search past its deadline = %d, want 503", rec.Code)
@@ -244,7 +250,7 @@ func TestReaderClientGoneWritesNothing(t *testing.T) {
 		"/api/state",
 		withI(t, "/api/list?lane=all&at=newest"),
 		withI(t, "/api/list?lane=saved"),
-		withI(t, "/api/list?lane=search&q=apple"),
+		withI(t, "/api/list?lane=search&q=apple&at=newest"),
 		withI(t, "/api/article/0"),
 	} {
 		spy := &spyWriter{}
@@ -305,7 +311,7 @@ func TestReaderHeaders(t *testing.T) {
 		{getWith("/api/state", map[string]string{"If-None-Match": tag}), "no-cache"},
 		{get("/api/list?lane=all&at=newest&i={i}"), "no-store"},
 		{get("/api/list?lane=all&at=007&i={i}"), "no-store"},
-		{get("/api/list?lane=search&q=apple&i={i}"), "no-store"},
+		{get("/api/list?lane=search&q=apple&at=newest&i={i}"), "no-store"},
 		{get("/api/list?lane=all&at=newest&i=wrong"), "no-store"},
 		{get("/api/article/0?i={i}"), "private, max-age=31536000, immutable"},
 		{get("/api/article/12?i={i}"), "no-store"},
@@ -556,7 +562,8 @@ func TestAPIResponsesMatchTheirDTOs(t *testing.T) {
 	check(get("/api/list?lane=all&before=5&i={i}"), reflect.TypeFor[listPageWire](), 200)
 	check(get("/api/list?lane=all&after=5&i={i}"), reflect.TypeFor[listPageWire](), 200)
 	check(get("/api/list?lane=saved&i={i}"), reflect.TypeFor[setLaneWire](), 200)
-	check(get("/api/list?lane=search&q=apple&i={i}"), reflect.TypeFor[setLaneWire](), 200)
+	check(get("/api/list?lane=search&q=apple&at=newest&i={i}"), reflect.TypeFor[listAtWire](), 200)
+	check(get("/api/list?lane=search&q=apple&before=5&i={i}"), reflect.TypeFor[listPageWire](), 200)
 	check(post("/api/read?i={i}", `{"ids":[0,1],"read":true}`), reflect.TypeFor[markWire](), 200)
 	check(post("/api/read/lane?i={i}", `{"lane":"w:apple","upto":11}`), reflect.TypeFor[markWire](), 200)
 	check(post("/api/saved?i={i}", `{"id":0,"saved":true}`), reflect.TypeFor[savedWire](), 200)

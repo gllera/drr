@@ -87,10 +87,26 @@ func (m *model) member(a mArt, l Lane) bool {
 // definitions; newer_unread over the unfiltered unread members; at null for
 // a token naming nothing (D56).
 func (m *model) page(q PageQuery) Page {
+	return m.pageOver(q, func(mArt) bool { return true })
+}
+
+// searchPage is a search's page (D88): page's arithmetic over the members of
+// pq.Lane, the scope, that also match q (searchSet). ok is false when no word
+// of q is long enough (the 3-letter rule).
+func (m *model) searchPage(q string, pq PageQuery) (Page, bool) {
+	set, ok := m.searchSet(q, pq.Lane)
+	if !ok {
+		return Page{}, false
+	}
+	return m.pageOver(pq, func(a mArt) bool { return set[a.id] }), true
+}
+
+// pageOver is page over the members of q.Lane that in also keeps.
+func (m *model) pageOver(q PageQuery, in func(mArt) bool) Page {
 	p := Page{Cards: []Card{}}
 	var all, mem []mArt // ascending
 	for _, a := range m.arts {
-		if m.member(a, q.Lane) {
+		if m.member(a, q.Lane) && in(a) {
 			all = append(all, a)
 			if !q.Unread || !a.read {
 				mem = append(mem, a)

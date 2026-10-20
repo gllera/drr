@@ -360,7 +360,10 @@ func probeSearchStates(t *testing.T, p probeConfig) {
 			for i := range 305 {
 				for k, st := range states {
 					t0 := time.Now()
-					mustRead(t, st.ps.s, func(tx *Tx) error { _, err := tx.Search(ctx, m, Lane{Kind: LaneAll}); return err })
+					mustRead(t, st.ps.s, func(tx *Tx) error {
+						_, err := tx.SearchPage(ctx, m, searchAt(unscoped, AtNewest, 0, MaxPageLimit))
+						return err
+					})
 					if i >= 5 {
 						ds[k] = append(ds[k], time.Since(t0))
 					}
@@ -439,17 +442,27 @@ func probeRounds(t *testing.T, s *Store, p probeConfig) (rounds int, more bool, 
 	return rounds, more, time.Since(t0), holds
 }
 
-// probeSearchIDs is a search's ids in rank order.
+// probeSearchIDs is every match of a search, newest first, paged from
+// at=newest by before= as the reader pages it (D88).
 func probeSearchIDs(t *testing.T, s *Store, q string) []int64 {
 	t.Helper()
 	m, _ := BuildMatch(q)
 	var ids []int64
 	mustRead(t, s, func(tx *Tx) error {
-		pg, err := tx.Search(ctx, m, Lane{Kind: LaneAll})
-		for _, c := range pg.Cards {
-			ids = append(ids, c.ID)
+		pq := searchAt(unscoped, AtNewest, 0, MaxPageLimit)
+		for {
+			pg, err := tx.SearchPage(ctx, m, pq)
+			if err != nil {
+				return err
+			}
+			for _, c := range pg.Cards {
+				ids = append(ids, c.ID)
+			}
+			if !pg.MoreOlder {
+				return nil
+			}
+			pq = searchBefore(unscoped, pg.Cards[len(pg.Cards)-1].ID, MaxPageLimit)
 		}
-		return err
 	})
 	return ids
 }
@@ -500,8 +513,8 @@ func probeIndex(t *testing.T, s *Store) string {
 	return fmt.Sprintf("pages %d segments %d [%s]", pages, segs, strings.Join(parts, " "))
 }
 
-// searchProbe times each probe query (exact ranking, LaneAll): 100 runs
-// after 5 warm-ups, median and p95.
+// searchProbe times each probe query's first page (at=newest, LaneAll, D88):
+// 100 runs after 5 warm-ups, median and p95.
 func searchProbe(t *testing.T, s *Store, label string) {
 	t.Helper()
 	for _, q := range probeQueries {
@@ -514,7 +527,7 @@ func searchProbe(t *testing.T, s *Store, label string) {
 		for i := range 105 {
 			t0 := time.Now()
 			mustRead(t, s, func(tx *Tx) error {
-				pg, err := tx.Search(ctx, m, Lane{Kind: LaneAll})
+				pg, err := tx.SearchPage(ctx, m, searchAt(unscoped, AtNewest, 0, MaxPageLimit))
 				n = len(pg.Cards)
 				return err
 			})

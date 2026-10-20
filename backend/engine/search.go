@@ -2,7 +2,7 @@ package engine
 
 import (
 	"context"
-	"database/sql"
+	"errors"
 	"fmt"
 	"strings"
 	"unicode/utf8"
@@ -36,91 +36,88 @@ func BuildMatch(q string) (match string, ok bool) {
 	return strings.Join(parts, " "), true
 }
 
-// searchScope is a scope's test on an FTS5 row f, its one argument bound as
-// ?2. None reads an articles row (D76, when a row held its body; since D77 a
-// row is small, and the index probe is still the narrower read): f: is one
-// probe of articles_feed; t: one probe of articles_id_feed, the tag's feeds a
-// filter on the feed_id it carries (the + keeps the IN from becoming one
-// probe per tagged feed); w: one probe of watch_hits' key.
+// searchScope is a scope's test on an FTS5 row f, its one argument the
+// statement's second (after the MATCH's, before the keyset's). None reads an
+// articles row (D76, when a row held its body; since D77 a row is small, and
+// the index probe is still the narrower read): f: is one probe of
+// articles_feed; t: one probe of articles_id_feed, the tag's feeds a filter
+// on the feed_id it carries (the + keeps the IN from becoming one probe per
+// tagged feed); w: one probe of watch_hits' key.
 var searchScope = map[LaneKind]string{
-	LaneFeed:  `EXISTS (SELECT 1 FROM articles s INDEXED BY articles_feed WHERE s.feed_id = ?2 AND s.id = f.rowid)`,
-	LaneTag:   `EXISTS (SELECT 1 FROM articles s INDEXED BY articles_id_feed WHERE s.id = f.rowid AND +s.feed_id IN (SELECT id FROM feeds WHERE tag = ?2))`,
-	LaneWatch: `EXISTS (SELECT 1 FROM watch_hits h WHERE h.article_id = f.rowid AND h.rule = ?2)`,
+	LaneFeed:  `EXISTS (SELECT 1 FROM articles s INDEXED BY articles_feed WHERE s.feed_id = ? AND s.id = f.rowid)`,
+	LaneTag:   `EXISTS (SELECT 1 FROM articles s INDEXED BY articles_id_feed WHERE s.id = f.rowid AND +s.feed_id IN (SELECT id FROM feeds WHERE tag = ?))`,
+	LaneWatch: `EXISTS (SELECT 1 FROM watch_hits h WHERE h.article_id = f.rowid AND h.rule = ?)`,
 }
 
-var searchStmts = buildSearchStmts()
+// searchPageStmts are a search's statements, one laneSQL per scope kind
+// (D88), so the ordered-lane pager runs a search as it runs a lane: its
+// members are the scope's articles whose FTS row matches, and its arguments
+// the match, the scope's, then the pager's own (x, then n).
+var searchPageStmts = buildSearchPageStmts()
 
-// buildSearchStmts builds every scope kind's statement in one shape (design
-// §3.5, D76, D87): FTS5 yields the matches newest first in a subquery — ORDER
-// BY rowid DESC is the order FTS5 itself consumes, so the scan stops at the
-// LIMIT and never ranks or sorts the whole match set — the scope test, if
-// any, inside the MATCH statement, before the cut (spec §4.3) — cut to 501,
-// then the ≤ 501 cards come by rowid (NOT INDEXED: never through
-// articles_id_feed). Id descending is fetch order: fetched_at is
-// non-decreasing in id (D1). LEFT JOIN keeps an orphan FTS row (corruption
-// only; store check reports it) as a row with NULL article columns, which
-// Search skips but still counts toward 501, so Truncated stays right; in a
-// scope only w: can hold one, as f: and t: test the article's own feed.
-func buildSearchStmts() map[LaneKind]string {
-	limit := fmt.Sprint(SearchCap + 1)
-	const cols = `t.id, a.feed_id, coalesce(a.published, a.fetched_at), coalesce(a.title, ''), a.read`
-	shape := func(scope string) string {
-		return `SELECT ` + cols + `
-FROM (SELECT f.rowid AS id FROM articles_fts f WHERE f.articles_fts MATCH ?1` + scope + `
-      ORDER BY f.rowid DESC LIMIT ` + limit + `) t
-LEFT JOIN articles a NOT INDEXED ON a.id = t.id
-ORDER BY t.id DESC`
-	}
-	out := map[LaneKind]string{LaneAll: shape("")}
-	for k, pred := range searchScope {
-		out[k] = shape(" AND " + pred)
+// buildSearchPageStmts builds every scope kind's statements in one shape
+// (design §3.5, D76, D87, D88). FTS5 walks the matches from the cursor in a
+// subquery — rowid < x under ORDER BY rowid DESC, rowid > x under ASC: a
+// bound and an order FTS5 itself consumes, so the scan starts at the cursor,
+// stops at the LIMIT and never sorts the match set — the scope test, if any,
+// inside the MATCH statement, before the cut (spec §4.3); then the ≤ n cards
+// come by rowid (CROSS JOIN pins FTS5 outer, as the lanes' watch statements
+// pin watch_hits; NOT INDEXED: never through articles_id_feed). Id order is
+// fetch order: fetched_at is non-decreasing in id (D1). newer_unread counts
+// the same members above x whose row is unread.
+//
+// The CROSS JOIN is an inner join, so it drops an orphan FTS row (corruption
+// only; store check reports it): never a card, never an error. But the row
+// still counts against the cut's LIMIT before the join drops it, so a page
+// whose cut holds one can come a card short, with MoreOlder or MoreNewer
+// false while a member remains past it (D88); in a scope only w: can hold
+// one, as f: and t: test the article's own feed. A search has no unread
+// filter (SearchPage refuses one), so the unread variants are the plain ones
+// (laneSQL is the pager's one type), and the scope's exists is its lane's.
+func buildSearchPageStmts() map[LaneKind]laneSQL {
+	out := map[LaneKind]laneSQL{}
+	for _, k := range []LaneKind{LaneAll, LaneFeed, LaneTag, LaneWatch} {
+		scope := ""
+		if pred, ok := searchScope[k]; ok {
+			scope = ` AND ` + pred
+		}
+		page := func(op, dir string) string {
+			return `SELECT ` + cardCols + `
+FROM (SELECT f.rowid AS id FROM articles_fts f WHERE f.articles_fts MATCH ?` + scope + ` AND f.rowid ` + op + ` ?
+      ORDER BY f.rowid ` + dir + ` LIMIT ?) t
+CROSS JOIN articles a NOT INDEXED ON a.id = t.id
+ORDER BY a.id ` + dir
+		}
+		below, above := page("<", "DESC"), page(">", "ASC")
+		out[k] = laneSQL{
+			below: below, above: above, belowU: below, aboveU: above,
+			newerUnread: `SELECT count(*) FROM (SELECT 1 FROM articles_fts f CROSS JOIN articles a NOT INDEXED ON a.id = f.rowid
+WHERE f.articles_fts MATCH ?` + scope + ` AND f.rowid > ? AND a.read = 0 LIMIT ` + fmt.Sprint(NewerUnreadCap) + `)`,
+			exists: laneStmts[k].exists,
+		}
 	}
 	return out
 }
 
-// Search runs match (from BuildMatch) inside scope — LaneAll, or an ordered
-// lane applied inside the MATCH statement — newest first, in fetch order (id
-// descending, D87): at most SearchCap cards, Truncated when more matched. It
-// honours ctx: modernc interrupts the running statement when ctx ends and
-// Search returns ctx's error.
-func (t *Tx) Search(ctx context.Context, match string, scope Lane) (SetPage, error) {
-	out := SetPage{Cards: []Card{}}
-	q, ok := searchStmts[scope.Kind]
-	if !ok {
-		return out, fmt.Errorf("Search: %s is not a search scope", scope)
+// SearchPage answers one page of a search (spec §4.3, D88): match (from
+// BuildMatch) inside q.Lane, the scope — LaneAll, or an ordered lane applied
+// inside the MATCH statement — paged as ListPage pages an ordered lane (spec
+// §4.2): by keyset on id, newest first, under at=, before= or after=, with
+// at, both flags and newer_unread defined as there, over the scope's
+// articles whose FTS row matches. A search has no unread filter and no
+// first_unread anchor (main answers both with a 400), so either is an error
+// here, as is any query ListPage refuses. It honours ctx: modernc interrupts
+// the running statement when ctx ends and SearchPage returns ctx's error.
+func (t *Tx) SearchPage(ctx context.Context, match string, q PageQuery) (Page, error) {
+	if err := q.validate(); err != nil {
+		return Page{Cards: []Card{}}, err
 	}
-	st, err := t.Settings(ctx)
-	if err != nil {
-		return out, err
+	switch {
+	case q.Unread:
+		return Page{Cards: []Card{}}, errors.New("SearchPage: a search has no unread filter")
+	case q.Cursor.Kind == CursorAt && q.Cursor.Anchor == AtFirstUnread:
+		return Page{Cards: []Card{}}, errors.New("SearchPage: a search has no first_unread anchor")
 	}
-	out.Gen, out.RGen = st.Gen, st.RGen
-	rows, err := t.tx.QueryContext(ctx, q, append([]any{match}, laneArgs(scope)...)...)
-	if err != nil {
-		return SetPage{Cards: []Card{}}, err
-	}
-	defer rows.Close()
-	n := 0
-	for rows.Next() {
-		if n++; n > SearchCap {
-			out.Truncated = true
-			break
-		}
-		var (
-			id      int64
-			feed, w sql.NullInt64
-			title   sql.NullString
-			read    sql.NullBool
-		)
-		if err := rows.Scan(&id, &feed, &w, &title, &read); err != nil {
-			return SetPage{Cards: []Card{}}, err
-		}
-		if !feed.Valid {
-			continue // an orphan FTS row: counted toward the cap, never listed
-		}
-		out.Cards = append(out.Cards, Card{ID: id, Feed: int(feed.Int64), W: w.Int64, Title: title.String, Read: read.Bool})
-	}
-	if err := rows.Err(); err != nil {
-		return SetPage{Cards: []Card{}}, err
-	}
-	return out, nil
+	p := &pager{t: t, ls: searchPageStmts[q.Lane.Kind], args: append([]any{match}, laneArgs(q.Lane)...), q: q}
+	return p.run(ctx)
 }

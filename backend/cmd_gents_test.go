@@ -25,7 +25,7 @@ func TestGenerateTSEmitsTheAPIContract(t *testing.T) {
 	}
 	want := []string{
 		"export const API_VERSION", "export const MAX_PAGE_LIMIT", "export const NEWER_UNREAD_CAP",
-		"export const SAVED_CAP", "export const SEARCH_CAP", "export const SEARCH_MIN_RUNES",
+		"export const SAVED_CAP", "export const SEARCH_MIN_RUNES",
 		"export interface IArticleWire", "export interface IStateFeedWire", "export interface IWatchStateWire",
 		"export interface IStateWire", "export interface ICardWire", "export interface IListAtWire",
 		"export interface IListPageWire", "export interface ISetLaneWire", "export interface IMarkWire",
@@ -46,7 +46,7 @@ func TestGenerateTSEmitsTheAPIContract(t *testing.T) {
 		"   unread: Record<number, number> // Unread", "   ids: number[] // IDs", "   upto: number // Upto",
 		// at= always carries at, an object or null; after= alone carries newer_unread.
 		"   at: ICardWire | null // At", "   newer_unread: number // NewerUnread", "   newer_unread?: number // NewerUnread",
-		"export const API_VERSION = 1 // ", "export const SEARCH_CAP = 500 // ", "export const SEARCH_MIN_RUNES = 3 // ",
+		"export const API_VERSION = 2 // ", "export const SEARCH_MIN_RUNES = 3 // ",
 	} {
 		if !strings.Contains(src, "\n"+line) {
 			t.Errorf("the generated contract lacks the line %q", line)

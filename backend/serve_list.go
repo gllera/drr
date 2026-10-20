@@ -149,9 +149,12 @@ func listSaved(w http.ResponseWriter, r *http.Request, st *engine.Store) {
 	writeJSON(w, http.StatusOK, setLaneWireOf(page))
 }
 
-// listSearch answers lane=search (spec §4.3): q builds the FTS5 expression
-// (400 without a word of SearchMinRunes or more); scope, an ordered lane, is
-// applied inside the statement. The search runs under searchDeadline: past
+// listSearch answers lane=search (spec §4.3, D88): q builds the FTS5
+// expression (400 without a word of SearchMinRunes or more); scope, an
+// ordered lane, is applied inside the statement. The cursor grammar is an
+// ordered lane's (exactly one of at, before, after) minus what a search has
+// no use for: unread=1 and at=first_unread are 400. The answer is a
+// listAtWire for at= and a listPageWire for before=/after=. The search runs under searchDeadline: past
 // it, 503 {"error":"timeout"} — decided after D55's client-gone rule and
 // before busy, since the engine reports a deadline at BEGIN as busy.
 func listSearch(w http.ResponseWriter, r *http.Request, st *engine.Store, q url.Values) {
@@ -184,11 +187,23 @@ func listSearch(w http.ResponseWriter, r *http.Request, st *engine.Store, q url.
 		writeErrStatus(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	pq, err := parsePageQuery(q, scope)
+	switch {
+	case err != nil:
+	case pq.Unread:
+		err = errors.New("a search ignores unread; send unread=0 or none")
+	case pq.Cursor.Kind == engine.CursorAt && pq.Cursor.Anchor == engine.AtFirstUnread:
+		err = errors.New("a search has no first_unread anchor")
+	}
+	if err != nil {
+		writeErrStatus(w, http.StatusBadRequest, err.Error())
+		return
+	}
 	deadline := time.Duration(searchDeadline.Load())
 	sctx, cancel := context.WithTimeout(r.Context(), deadline)
 	defer cancel()
-	var page engine.SetPage
-	err = st.Read(sctx, func(tx *engine.Tx) (err error) { page, err = tx.Search(sctx, match, scope); return err })
+	var page engine.Page
+	err = st.Read(sctx, func(tx *engine.Tx) (err error) { page, err = tx.SearchPage(sctx, match, pq); return err })
 	if err != nil {
 		if r.Context().Err() == nil && errors.Is(sctx.Err(), context.DeadlineExceeded) {
 			slog.Warn("search ran past its deadline", "deadline", deadline, "scope", scope.String())
@@ -198,5 +213,9 @@ func listSearch(w http.ResponseWriter, r *http.Request, st *engine.Store, q url.
 		readerErr(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, setLaneWireOf(page))
+	if pq.Cursor.Kind == engine.CursorAt {
+		writeJSON(w, http.StatusOK, listAtWireOf(page))
+		return
+	}
+	writeJSON(w, http.StatusOK, listPageWireOf(page, pq.Cursor.Kind == engine.CursorAfter))
 }

@@ -21,7 +21,6 @@ function wire(fake: FakeServer, limit: number, over: Partial<WindowDeps> = {}) {
          return fake.list({ ...r, limit: r.limit ?? limit })
       },
       listSaved: async () => fake.saved(),
-      search: async (q, s) => fake.search(q, s),
       effectiveRead: (c) => c.read,
       ownMarksAbove: () => 0,
       clock: () => 0,
@@ -629,7 +628,6 @@ async function modelCheck(seed: number): Promise<void> {
          return p
       },
       listSaved: async () => fake.saved(),
-      search: async (q, s) => fake.search(q, s),
       effectiveRead: (c) => c.read,
       ownMarksAbove: () => 0,
       clock: () => 0,

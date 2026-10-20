@@ -616,21 +616,23 @@ describe("browser: split view (two-pane desktop)", () => {
 
    // Typing a query is the same rebuild from the other direction — and it used to
    // leave the toolbar arrows DEAD as well as desynced, because nav's cursor had
-   // moved to a hit while the reader still showed the article behind it.
+   // moved to a hit while the reader still showed the article behind it. The
+   // article is no match, newer than every hit: → steps to the next OLDER match
+   // (spec §5.3, D88), the first hit.
    it("keeps the reader steppable while a search query rebuilds the pane", async () => {
       await withPage(browser, async (p) => {
          await p.setViewport({ width: 1280, height: 900 })
          await p.goto(`${baseUrl}#!`, { waitUntil: "load" })
          await waitList(p)
-         await clickRow(p, "news title 2")
+         await clickRow(p, "sport title 2")
          await waitReader(p)
          const shown = await p.evaluate(() => document.querySelector(".srr-title")?.textContent)
 
          await p.keyboard.press("/")
          await p.waitForFunction(() => document.body.classList.contains("srr-searching"), { timeout: 20_000 })
-         await p.keyboard.type("sport")
+         await p.keyboard.type("news")
          await p.waitForFunction(
-            () => [...document.querySelectorAll(".srr-list a.srr-row")].some((r) => /sport/i.test(r.textContent || "")),
+            () => [...document.querySelectorAll(".srr-list a.srr-row")].some((r) => /news/i.test(r.textContent || "")),
             { timeout: 20_000 },
          )
          // The pane rebuilt into the results, the reader kept its article…

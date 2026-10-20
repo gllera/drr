@@ -214,8 +214,9 @@ function showError(e: unknown, retry?: () => void, label = "Retry") {
    // The session prompt owns the popup until the page reloads: nothing behind
    // an expired session can succeed, so no later failure may replace it.
    if (sessionLocked) return
-   // A landing that lost its premise — a newer entry superseded it, or its
-   // request named a replaced instance (a 412, design §4.1) — committed nothing
+   // A landing that lost its premise — a newer entry superseded it, its
+   // request named a replaced instance (a 412, design §4.1), or the reader
+   // aborted its page itself (a superseded search's, D88) — committed nothing
    // a retry could fix: the refresh the 412 asked for installs the new instance,
    // and the instance hook (refresh.init, below) re-routes. Every path that
    // reports comes through here: guard(), the list build, a scroll page.

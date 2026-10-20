@@ -151,11 +151,3 @@ describe("shortQuery", () => {
       expect(search.shortQuery("  ")).toBe(true)
    })
 })
-
-// The search bar's note for a truncated result (RDR-21): the 500 shown are
-// the newest matches (D87), and the note says so.
-describe("truncationNote", () => {
-   it("says the 500 are the newest matches", () => {
-      expect(search.truncationNote()).toBe("Showing the newest 500 matches — refine to narrow")
-   })
-})

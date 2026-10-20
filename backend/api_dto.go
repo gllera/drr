@@ -15,8 +15,10 @@ import "drr/engine"
 // null: gen-ts drops the `| null` it otherwise emits for those.
 
 // apiVersion is GET /api/state's v (spec §4.4): a shell that supports a lower
-// version raises its TooNewError.
-const apiVersion = 1
+// version raises its TooNewError. A change an older shell cannot speak — a
+// route's grammar or its response — raises it: 2 since D88, whose search is a
+// paged list that a cursor-less pre-D88 request meets with a 400.
+const apiVersion = 2
 
 // stateFeedWire is one feed in GET /api/state: srr's reader-facing feed names
 // (FeedPublic) minus total_art/add_idx/xp, plus the live total and unread.
@@ -92,11 +94,11 @@ type listPageWire struct {
 	NewerUnread *int       `json:"newer_unread,omitempty"` // after= only
 }
 
-// setLaneWire is the saved and search lanes' response.
+// setLaneWire is the saved lane's response (a search answers list pages, D88).
 type setLaneWire struct {
 	Gen       int64      `json:"gen"`
 	RGen      int64      `json:"rgen"`
-	Cards     []cardWire `json:"cards" ts:"nonnull"` // saved: save order; search: newest first (D87)
+	Cards     []cardWire `json:"cards" ts:"nonnull"` // save order
 	Truncated bool       `json:"truncated"`
 }
 
