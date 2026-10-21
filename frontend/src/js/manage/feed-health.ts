@@ -15,7 +15,8 @@
 
 import { apiStream, ApiError } from "../api"
 import * as data from "../data"
-import { ageSince, el, formatBytes, formatDate, STALE_AFTER_SEC, timeAgoProse } from "../fmt"
+import { ageSince, el, formatBytes, formatDate, timeAgoProse } from "../fmt"
+import { FAIL_STREAK_CRIT, STALE_AFTER_SEC, STALE_CRIT_SEC } from "../format.gen"
 import * as nav from "../nav"
 import * as refresh from "../refresh"
 import { readSSE } from "../sse"
@@ -26,13 +27,13 @@ export type Grade = "" | "warn" | "crit"
 
 // Feed-health grade for a row's health tint and the card's Status chip: ""
 // healthy, "warn" amber, "crit" red. Degrades gracefully when the vitals are
-// absent. The warn threshold IS fmt's — one definition of "3 days without a
-// successful fetch", so retuning it moves the status footer's flag and the
-// per-feed tint together. The CONSTANT rather than isStale() itself: the
-// subjects differ (the store's fetched_at there, a feed's last_ok here), and
-// sharing the predicate would make one spy govern both in the tests.
-const STALE_CRIT_SEC = 14 * 86400
-const FAIL_STREAK_CRIT = 3
+// absent. The thresholds are drr_feed_health's, which gen-ts emits from
+// mcp_health.go (D115), and the warn one is also fmt's isStale's — one
+// definition of "3 days without a successful fetch", so retuning it moves the
+// MCP tool's grade, the status footer's flag and the per-feed tint together.
+// The CONSTANT rather than isStale() itself: the subjects differ (the store's
+// fetched_at there, a feed's last_ok here), and sharing the predicate would
+// make one spy govern both in the tests.
 export function feedGrade(ch: Feed): Grade {
    const ferr = ch.ferr ?? ""
    const streak = ch.fail_streak ?? 0

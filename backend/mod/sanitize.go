@@ -3,6 +3,7 @@ package mod
 import (
 	"context"
 	"regexp"
+	"slices"
 	"sync"
 
 	"github.com/microcosm-cc/bluemonday"
@@ -51,6 +52,17 @@ var (
 	reAreaShape    = regexp.MustCompile(`(?i)^(default|circle|rect|poly)$`)
 	reUsemap       = regexp.MustCompile(`(?i)^#[\p{L}\p{N}_-]+$`)
 )
+
+// urlSchemes are the URL schemes #sanitize keeps on a URL-bearing attribute
+// (a relative URL needs none). tel/geo/magnet are user-actionable navigation
+// schemes (click-to-call, map, torrent). gen-ts emits the list into
+// format.gen.ts as URL_SCHEMES, and the reader builds its own anchor allowlist
+// (ANCHOR_ABS_OK, frontend/src/js/sanitize.ts) from that, so the two sides
+// cannot drift (D115).
+var urlSchemes = []string{"mailto", "http", "https", "tel", "geo", "magnet"}
+
+// URLSchemes returns a copy of the URL schemes #sanitize keeps, for gen-ts.
+func URLSchemes() []string { return slices.Clone(urlSchemes) }
 
 // sanitizePolicy is the #sanitize allowlist, built once for the process. It
 // never changes, and a built *bluemonday.Policy is safe for concurrent use
@@ -129,11 +141,7 @@ var sanitizePolicy = sync.OnceValue(func() *bluemonday.Policy {
 
 	policy.RequireParseableURLs(true)
 	policy.AllowRelativeURLs(true)
-	// Kept in lockstep with the frontend's ANCHOR_ABS_OK allowlist
-	// (sanitize.ts) — the reader mirrors this set as defense-in-depth, so any
-	// scheme added/removed here must move there too. tel/geo/magnet are
-	// user-actionable navigation schemes (click-to-call, map, torrent).
-	policy.AllowURLSchemes("mailto", "http", "https", "tel", "geo", "magnet")
+	policy.AllowURLSchemes(urlSchemes...)
 
 	policy.AllowElements("article", "aside", "figure", "section", "summary", "hgroup")
 	policy.AllowElements("h1", "h2", "h3", "h4", "h5", "h6")

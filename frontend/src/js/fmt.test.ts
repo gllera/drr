@@ -11,6 +11,7 @@ import {
    dayLabelCtx,
    dayLabelWith,
 } from "./fmt"
+import { STALE_AFTER_SEC } from "./format.gen"
 
 describe("timeAgo", () => {
    beforeEach(() => {
@@ -294,6 +295,13 @@ describe("isStale", () => {
 
    it("returns true for 4 days ago (above threshold)", () => {
       expect(isStale(now - 4 * 86400)).toBe(true)
+   })
+
+   // D115: the threshold is drr_feed_health's warn line, which gen-ts emits
+   // from mcp_health.go, so the status footer and the MCP tool flag alike.
+   it("flips at the backend's STALE_AFTER_SEC, to the second", () => {
+      expect(isStale(now - STALE_AFTER_SEC + 1)).toBe(false)
+      expect(isStale(now - STALE_AFTER_SEC)).toBe(true)
    })
 })
 

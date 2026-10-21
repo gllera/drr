@@ -11,6 +11,7 @@ import {
    isValidProxy,
    normalizeProxy,
 } from "./sanitize"
+import { URL_SCHEMES } from "./format.gen"
 
 beforeEach(() => {
    localStorage.clear()
@@ -1056,6 +1057,14 @@ describe("sanitizeHtml audit fixes", () => {
       expect(attr('<a href="tel:+15551234">call</a>', "a", "href")).toBe("tel:+15551234")
       expect(attr('<a href="geo:37.78,-122.39">map</a>', "a", "href")).toBe("geo:37.78,-122.39")
       expect(attr('<a href="magnet:?xt=urn:btih:abc">t</a>', "a", "href")).toBe("magnet:?xt=urn:btih:abc")
+   })
+
+   // D115: the allowlist is the writer's own list, which gen-ts emits from
+   // mod.URLSchemes, so the reader keeps every scheme the writer keeps — the
+   // http(s) pair only with its "//" authority (routeContentUrl's rule).
+   it.each(URL_SCHEMES.split(" "))("keeps an anchor href in the writer's %s: scheme", (scheme) => {
+      const href = scheme === "http" || scheme === "https" ? `${scheme}://example.com/x` : `${scheme}:x`
+      expect(attr(`<a href="${href}">x</a>`, "a", "href")).toBe(href)
    })
 })
 

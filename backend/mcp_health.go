@@ -9,10 +9,11 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-// The thresholds mirror the reader's own grading, feedGrade in
-// frontend/src/js/manage/feed-health.ts (FAIL_STREAK_CRIT), with
-// STALE_AFTER_SEC in frontend/src/js/fmt.ts and STALE_CRIT_SEC beside the
-// grade: keep the two sides equal (D85, D93).
+// The thresholds are the reader's grading too: gen-ts emits them into
+// format.gen.ts as FAIL_STREAK_CRIT, STALE_AFTER_SEC and STALE_CRIT_SEC, which
+// feedGrade (frontend/src/js/manage/feed-health.ts) and isStale
+// (frontend/src/js/fmt.ts) read, so the two sides grade alike (D85, D93,
+// D115).
 const (
 	healthFailStreak = 3
 	healthStaleAfter = 3 * 86400

@@ -36,6 +36,7 @@ vi.mock("../fmt", async (importOriginal) => ({
 }))
 
 import { apiStream, ApiError } from "../api"
+import { FAIL_STREAK_CRIT, STALE_AFTER_SEC, STALE_CRIT_SEC } from "../format.gen"
 import * as refresh from "../refresh"
 import {
    applyFeedResult,
@@ -170,6 +171,23 @@ describe("feedGrade", () => {
       expect(feedGrade(feed({ last_ok: now() - 3 * DAY - 5 }))).toBe("warn")
       expect(feedGrade(feed({ last_ok: now() - 13 * DAY }))).toBe("warn")
       expect(feedGrade(feed({ last_ok: now() - 14 * DAY - 5 }))).toBe("crit")
+   })
+
+   // D115: the thresholds are drr_feed_health's own, which gen-ts emits from
+   // mcp_health.go, so the reader and the MCP tool grade a feed alike.
+   it("grades at the backend's generated thresholds, to the second", () => {
+      vi.useFakeTimers({ now: new Date("2026-01-15T12:00:00Z") })
+      try {
+         const t = now()
+         expect(feedGrade(feed({ fail_streak: FAIL_STREAK_CRIT }))).toBe("crit")
+         expect(feedGrade(feed({ fail_streak: FAIL_STREAK_CRIT - 1 }))).toBe("")
+         expect(feedGrade(feed({ last_ok: t - STALE_AFTER_SEC + 1 }))).toBe("")
+         expect(feedGrade(feed({ last_ok: t - STALE_AFTER_SEC }))).toBe("warn")
+         expect(feedGrade(feed({ last_ok: t - STALE_CRIT_SEC + 1 }))).toBe("warn")
+         expect(feedGrade(feed({ last_ok: t - STALE_CRIT_SEC }))).toBe("crit")
+      } finally {
+         vi.useRealTimers()
+      }
    })
 
    it("absent vitals (an older state) degrade to healthy", () => {

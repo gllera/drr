@@ -138,7 +138,9 @@ are in [`backend/docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md). Read the section 
   Streamable HTTP) and `serve_mcp_token.go` loads its token file, both only with `--mcp-token-file`
   (D91). `serve_feeds.go`, `serve_recipes.go`,
   `serve_tools.go`, `serve_overview.go` and `serve_fetch.go` are the admin API. `api_dto.go` is
-  the read API's wire contract, and `cmd_gents.go` emits it into `format.gen.ts`.
+  the read API's wire contract, and `cmd_gents.go` emits it into `format.gen.ts` with the
+  constants the reader shares: the API's bounds, `mod.URLSchemes` and `mcp_health.go`'s thresholds
+  (D115).
 - **MCP** — `mcp.go`, `mcp_tools.go`, `mcp_marks.go`, `mcp_article.go` (with `htmltext.go`),
   `mcp_health.go`, `mcp_config.go`, `mcp_checkpoint.go`, `cmd_mcp.go`: 19 tools over stdio (`drr mcp`) and HTTP (`/mcp` in
   serve, D91), each wrapping the function the CLI and the reader's management dialogs call. Reading:

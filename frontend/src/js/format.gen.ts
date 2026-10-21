@@ -9,12 +9,17 @@
 // key is present. A map, slice or pointer tagged ts:"nonnull" in Go is one the
 // server never sends as null, so it carries no `| null`.
 
-// The read API's bounds (backend apiVersion and drr/engine's constants).
+// The read API's bounds (backend apiVersion and drr/engine's constants), #sanitize's
+// URL schemes and drr_feed_health's thresholds.
 export const API_VERSION = 2 // GET /api/state's v: the read API's version (spec §4.4)
 export const MAX_PAGE_LIMIT = 100 // an ordered-lane page's largest limit (spec §4.1)
 export const NEWER_UNREAD_CAP = 1000 // newer_unread's cap (spec §4.2)
 export const SAVED_CAP = 1000 // how many saves the saved lane returns (spec §4.2)
 export const SEARCH_MIN_RUNES = 3 // the 3-letter rule, in code points of a folded word (spec §4.3)
+export const URL_SCHEMES = "mailto http https tel geo magnet" // the URL schemes #sanitize keeps, space-separated (backend mod.URLSchemes)
+export const FAIL_STREAK_CRIT = 3 // failed fetches in a row that grade a feed crit (backend healthFailStreak)
+export const STALE_AFTER_SEC = 259200 // seconds without a successful fetch that grade a feed stale, warn (backend healthStaleAfter)
+export const STALE_CRIT_SEC = 1209600 // seconds without a successful fetch that grade a feed stale, crit (backend healthStaleCrit)
 
 // Wire shape of one article member: the body's gzip member and an article listing record (backend ArticleData).
 export interface IArticleWire {

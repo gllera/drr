@@ -73,8 +73,9 @@ renders previews into a sandboxed `srcdoc` iframe. `frame.ts`'s `refuseIfFramed`
 admin's bare class names stay legal and nowhere else; the four icons are the sprite in `index.html`'s
 skeleton (`#srr-i-edit`, `-delete`, `-fetch`, `-preview`). The service worker is `src/sw.ts`. The
 build's version label is substituted by `parcel/transformer-define.js`. `src/js/format.gen.ts` is
-**generated** (`make generate` from `backend/api_dto.go`): the API's wire interfaces and constants.
-Never edit it.
+**generated** (`make generate` from `backend/api_dto.go` and the backend's constants): the API's wire
+interfaces and bounds, `#sanitize`'s URL schemes (`sanitize.ts` builds its anchor allowlist from them)
+and `drr_feed_health`'s thresholds (`feedGrade`, `isStale`). Never edit it.
 
 ### The client core (no DOM)
 

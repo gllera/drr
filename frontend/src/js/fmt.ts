@@ -1,3 +1,5 @@
+import { STALE_AFTER_SEC } from "./format.gen"
+
 // Seconds since `unix`, never negative. The ONE clock basis every age readout
 // shares (timeAgo, timeAgoProse, readerDateline) — the comment on timeAgoProse
 // already asked for that ("the same clock basis as timeAgo so tests can control
@@ -29,11 +31,10 @@ export function timeAgoProse(unix: number): string {
    return n(Math.floor(sec / 31536000), "year")
 }
 
-// Crude global freshness threshold: 3 days without a successful backend fetch
-// is long enough to suggest the backend may be down.
-export const STALE_AFTER_SEC = 3 * 86400
-
-// Returns true when the last fetch is old enough to suggest something is wrong.
+// Returns true when the last fetch is old enough to suggest something is wrong:
+// a crude global freshness threshold, STALE_AFTER_SEC (3 days without a
+// successful backend fetch, drr_feed_health's warn line, which gen-ts emits from
+// mcp_health.go, D115), long enough to suggest the backend may be down.
 // A fetched_at of 0 (never fetched / absent) is treated as not-stale: there is
 // nothing honest to report yet.
 export function isStale(unix: number): boolean {

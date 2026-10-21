@@ -5,14 +5,19 @@ import (
 	"fmt"
 	"os"
 	"reflect"
+	"strconv"
 	"strings"
 
 	"drr/engine"
+	"drr/internal/jsonx"
+	"drr/mod"
 )
 
 // GenTSCmd emits frontend/src/js/format.gen.ts from live Go declarations, so a
 // wire shape the frontend reads has exactly one source (D19): the article
-// member, the read API's DTOs (api_dto.go) and the API's bounds. The static
+// member, the read API's DTOs (api_dto.go) and the API's bounds — and so has a
+// rule the reader keeps equal to the backend's: #sanitize's URL schemes and
+// drr_feed_health's thresholds (D115). The static
 // engine's constants, pack-name grammar, manifest types and binary layouts
 // lived in a hand-kept frontend/src/js/format.legacy.ts until the static reader
 // was deleted.
@@ -49,17 +54,40 @@ var tsTypes = []struct {
 	{"ISavedReq", "POST /api/saved's body (backend savedReq)", reflect.TypeFor[savedReq]()},
 }
 
-// tsConsts are the read API's bounds the reader compiles against, emitted in
-// this order as `export const NAME = <value> // doc`.
+// tsConsts are the backend's constants the reader compiles against, emitted in
+// this order as `export const NAME = <value> // doc`: the read API's bounds,
+// then the rules the reader shares with the writer (D115). A value is an
+// integer constant or a string (tsLiteral).
 var tsConsts = []struct {
 	name, doc string
-	value     int64
+	value     any
 }{
 	{"API_VERSION", "GET /api/state's v: the read API's version (spec §4.4)", apiVersion},
 	{"MAX_PAGE_LIMIT", "an ordered-lane page's largest limit (spec §4.1)", engine.MaxPageLimit},
 	{"NEWER_UNREAD_CAP", "newer_unread's cap (spec §4.2)", engine.NewerUnreadCap},
 	{"SAVED_CAP", "how many saves the saved lane returns (spec §4.2)", engine.SavedCap},
 	{"SEARCH_MIN_RUNES", "the 3-letter rule, in code points of a folded word (spec §4.3)", engine.SearchMinRunes},
+	{"URL_SCHEMES", "the URL schemes #sanitize keeps, space-separated (backend mod.URLSchemes)", strings.Join(mod.URLSchemes(), " ")},
+	{"FAIL_STREAK_CRIT", "failed fetches in a row that grade a feed crit (backend healthFailStreak)", healthFailStreak},
+	{"STALE_AFTER_SEC", "seconds without a successful fetch that grade a feed stale, warn (backend healthStaleAfter)", healthStaleAfter},
+	{"STALE_CRIT_SEC", "seconds without a successful fetch that grade a feed stale, crit (backend healthStaleCrit)", healthStaleCrit},
+}
+
+// tsLiteral renders one tsConsts value as TypeScript: an integer as its digits,
+// a string as a JSON string literal (valid TypeScript). Anything else is
+// refused rather than printed as Go would print it.
+func tsLiteral(v any) (string, error) {
+	switch v := v.(type) {
+	case int:
+		return strconv.Itoa(v), nil
+	case int64:
+		return strconv.FormatInt(v, 10), nil
+	case string:
+		b, err := jsonx.Marshal(v)
+		return string(b), err
+	default:
+		return "", fmt.Errorf("unsupported constant type %T", v)
+	}
 }
 
 func (o *GenTSCmd) Run() error {
@@ -94,9 +122,14 @@ func generateTS() ([]byte, error) {
 // server never sends as null, so it carries no ` + "`| null`" + `.
 `)
 
-	b.WriteString("\n// The read API's bounds (backend apiVersion and drr/engine's constants).\n")
+	b.WriteString("\n// The read API's bounds (backend apiVersion and drr/engine's constants), #sanitize's\n" +
+		"// URL schemes and drr_feed_health's thresholds.\n")
 	for _, c := range tsConsts {
-		fmt.Fprintf(&b, "export const %s = %d // %s\n", c.name, c.value, c.doc)
+		lit, err := tsLiteral(c.value)
+		if err != nil {
+			return nil, fmt.Errorf("tsConsts %s: %w", c.name, err)
+		}
+		fmt.Fprintf(&b, "export const %s = %s // %s\n", c.name, lit, c.doc)
 	}
 
 	wireNames := map[reflect.Type]string{}

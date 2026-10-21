@@ -1,6 +1,7 @@
 package mod
 
 import (
+	"slices"
 	"strings"
 	"testing"
 )
@@ -49,7 +50,8 @@ func TestSanitizeURLSchemes(t *testing.T) {
 		`<a href="magnet:?xt=urn:btih:abc">t</a><a href="mailto:a@b.com">e</a>`+
 		`<a href="https://example.com/x">h</a><a href="ftp://host/f">f</a>`+
 		`<a href="javascript:alert(1)">j</a>`)
-	// Kept in lockstep with sanitize.ts ANCHOR_ABS_OK: allowlisted schemes survive.
+	// The allowlisted schemes survive. The reader's ANCHOR_ABS_OK (sanitize.ts)
+	// is built from the same list, which gen-ts emits as URL_SCHEMES (D115).
 	for _, want := range []string{`href="tel:+15551234"`, `href="geo:37.78,-122.39"`, `href="magnet:?xt=urn:btih:abc"`, `href="mailto:a@b.com"`, `href="https://example.com/x"`} {
 		if !strings.Contains(got, want) {
 			t.Errorf("allowlisted scheme dropped: missing %q in %q", want, got)
@@ -74,6 +76,28 @@ func TestSanitizeStripsAudioBadAttrsAndSource(t *testing.T) {
 	}
 	if strings.Contains(got, "<source") {
 		t.Errorf("<source> survived (not allowlisted): %q", got)
+	}
+}
+
+// URLSchemes is the policy's AllowURLSchemes list and gen-ts's URL_SCHEMES
+// (D115): a link in each scheme it names survives #sanitize, and the
+// caller gets a copy, so editing it cannot move the policy.
+func TestSanitizeKeepsEveryURLScheme(t *testing.T) {
+	if want := []string{"mailto", "http", "https", "tel", "geo", "magnet"}; !slices.Equal(URLSchemes(), want) {
+		t.Fatalf("URLSchemes() = %q, want %q", URLSchemes(), want)
+	}
+	URLSchemes()[0] = "ftp"
+	if got := URLSchemes()[0]; got != "mailto" {
+		t.Fatalf("URLSchemes() hands out the policy's own slice: an edit made its first scheme %q", got)
+	}
+	for _, scheme := range URLSchemes() {
+		href := scheme + ":x"
+		if scheme == "http" || scheme == "https" {
+			href = scheme + "://example.com/x"
+		}
+		if got := runMod(t, "#sanitize", `<a href="`+href+`">x</a>`); !strings.Contains(got, `href="`+href+`"`) {
+			t.Errorf("the %s: link lost its href: %q", scheme, got)
+		}
 	}
 }
 

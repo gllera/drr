@@ -1,6 +1,7 @@
 import { PACK_BASE } from "./base"
 import { IMG_PROXY_KEY } from "./keys"
 import { ASSET_KEY_SRC } from "./asset-key"
+import { URL_SCHEMES } from "./format.gen"
 import { lsGet, lsSet } from "./storage"
 import { HTTP_RE, isValidHttpish, normalizeHttpish, URL_DENY } from "./urlish"
 
@@ -28,17 +29,19 @@ const URL_ATTRS = new Set([
 // (nothing here resolves them the way routeContentUrl routes media), and
 // the writer's allowlist keeps neither, so content carrying one skipped #sanitize.
 const DROP_ATTRS = new Set(["ping", "background"])
-// Absolute <a>/<area> href schemes the backend bluemonday allowlist keeps
-// (mailto/http/https + the user-actionable tel/geo/magnet — click-to-call, map,
-// torrent); any other absolute scheme (blob:, ftp:, intent:, …) is dropped to
-// mirror the writer. Kept in lockstep with sanitize.go's AllowURLSchemes — a
-// scheme added/removed here must move there too. javascript:/data:/… are already
-// caught by URL_DENY in the attribute loop. An href that resolves to http(s) —
-// relative or not — is routeContentUrl's to decide, never this list's: it is
-// consulted only for the other schemes, and its http(s) arm demands the "//"
-// authority so "https:api/x", a RELATIVE ref on an https page, can never pass
-// for an absolute link.
-const ANCHOR_ABS_OK = /^(?:https?:\/\/|(?:mailto|tel|geo|magnet):)/i
+// Absolute <a>/<area> href schemes the backend bluemonday allowlist keeps:
+// URL_SCHEMES, which gen-ts emits from the writer's own list (mod.URLSchemes,
+// D115), so a scheme the writer adds or drops moves here with it; any other
+// absolute scheme (blob:, ftp:, intent:, …) is dropped to mirror the writer.
+// javascript:/data:/… are already caught by URL_DENY in the attribute loop. An
+// href that resolves to http(s) — relative or not — is routeContentUrl's to
+// decide, never this list's: it is consulted only for the other schemes, and its
+// http(s) arm demands the "//" authority so "https:api/x", a RELATIVE ref on an
+// https page, can never pass for an absolute link.
+const OTHER_SCHEMES = URL_SCHEMES.split(" ")
+   .filter((s) => s !== "http" && s !== "https")
+   .map((s) => s.replace(/[.+]/g, "\\$&"))
+const ANCHOR_ABS_OK = new RegExp(`^(?:https?://|(?:${OTHER_SCHEMES.join("|")}):)`, "i")
 // A bare-"#" href is an IN-PAGE fragment — a footnote marker, a "back to text"
 // return link, a table-of-contents entry. It is the one relative href kept that
 // is not an asset key, and it must NOT resolve against the pack base: doing so

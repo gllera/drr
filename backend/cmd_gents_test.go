@@ -1,9 +1,12 @@
 package main
 
 import (
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
+
+	"drr/mod"
 )
 
 // gen-ts emits what Go owns (D19): the article member, the read API's DTOs
@@ -26,6 +29,8 @@ func TestGenerateTSEmitsTheAPIContract(t *testing.T) {
 	want := []string{
 		"export const API_VERSION", "export const MAX_PAGE_LIMIT", "export const NEWER_UNREAD_CAP",
 		"export const SAVED_CAP", "export const SEARCH_MIN_RUNES",
+		"export const URL_SCHEMES", "export const FAIL_STREAK_CRIT", "export const STALE_AFTER_SEC",
+		"export const STALE_CRIT_SEC",
 		"export interface IArticleWire", "export interface IStateFeedWire", "export interface IWatchStateWire",
 		"export interface IStateWire", "export interface ICardWire", "export interface IListAtWire",
 		"export interface IListPageWire", "export interface ISetLaneWire", "export interface IMarkWire",
@@ -50,6 +55,19 @@ func TestGenerateTSEmitsTheAPIContract(t *testing.T) {
 	} {
 		if !strings.Contains(src, "\n"+line) {
 			t.Errorf("the generated contract lacks the line %q", line)
+		}
+	}
+	// D115: the rules the reader keeps equal to the writer's are emitted from
+	// the writer's own declarations — #sanitize's URL schemes and drr_feed_health's
+	// thresholds — not kept equal by a comment on each side.
+	for _, line := range []string{
+		`export const URL_SCHEMES = "` + strings.Join(mod.URLSchemes(), " ") + `" // `,
+		fmt.Sprintf("export const FAIL_STREAK_CRIT = %d // ", healthFailStreak),
+		fmt.Sprintf("export const STALE_AFTER_SEC = %d // ", healthStaleAfter),
+		fmt.Sprintf("export const STALE_CRIT_SEC = %d // ", healthStaleCrit),
+	} {
+		if !strings.Contains(src, "\n"+line) {
+			t.Errorf("the generated constants lack the line %q", line)
 		}
 	}
 	if strings.Contains(src, "| null // Cards") || strings.Contains(src, "?: string // FetchError") {
@@ -94,5 +112,28 @@ func TestGenTSNonnullRejectsNonNilable(t *testing.T) {
 	}
 	if want := "   m: Record<string, number> // M\n   p: number // P\n   q: number | null // Q\n"; b.String() != want {
 		t.Errorf("emitFields = %q, want %q", b.String(), want)
+	}
+}
+
+// tsLiteral is tsConsts' value arms: an integer constant prints as a number, a
+// string as a quoted literal (the URL schemes, D115), and anything else is
+// refused rather than printed as Go would.
+func TestGenTSLiteral(t *testing.T) {
+	for _, c := range []struct {
+		in   any
+		want string
+	}{
+		{3, "3"},
+		{int64(1209600), "1209600"},
+		{"mailto http", `"mailto http"`},
+		{`a"b\c`, `"a\"b\\c"`},
+	} {
+		got, err := tsLiteral(c.in)
+		if err != nil || got != c.want {
+			t.Errorf("tsLiteral(%#v) = %q, %v; want %q", c.in, got, err, c.want)
+		}
+	}
+	if got, err := tsLiteral(1.5); err == nil {
+		t.Errorf("tsLiteral(1.5) = %q, want an error", got)
 	}
 }
