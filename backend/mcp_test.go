@@ -702,9 +702,9 @@ func TestMCPFetchBusySessionKeepsTheReport(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 	order.seed(t, db, srv.URL, "/x", "/y")
-	before := map[int]feedFetchState{}
+	before := map[int]engine.FetchState{}
 	for id, f := range reopenDB(t).Feeds() {
-		before[id] = fetchState(f)
+		before[id] = f.FetchState
 	}
 	closeStore() // the cycle's open takes the short timeouts below
 	t.Cleanup(engine.SetTimeoutsForTest(50*time.Millisecond, 50*time.Millisecond))
@@ -779,10 +779,10 @@ func TestMCPFetchBusySessionKeepsTheReport(t *testing.T) {
 	if got[busy.id].Total != 0 || got[done.id].Total != 1 {
 		t.Fatalf("totals: busy feed %d, other feed %d; want 0 and 1", got[busy.id].Total, got[done.id].Total)
 	}
-	if st := fetchState(got[busy.id]); !reflect.DeepEqual(st, before[busy.id]) {
+	if st := got[busy.id].FetchState; st != before[busy.id] {
 		t.Errorf("busy feed's fetch state = %+v, want it unchanged: %+v", st, before[busy.id])
 	}
-	if st := fetchState(got[done.id]); st.LastOK == 0 {
+	if st := got[done.id].FetchState; st.LastOK == 0 {
 		t.Errorf("other feed's fetch state = %+v, want its fetch saved", st)
 	}
 }

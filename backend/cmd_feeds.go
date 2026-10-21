@@ -17,6 +17,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"drr/engine"
 	"drr/ingest"
 	"drr/internal/jsonx"
 )
@@ -241,54 +242,81 @@ func (o *AddCmd) Run() error {
 	return err
 }
 
+// feedConfig is a feed's writable configuration as the CLI, the admin API and
+// MCP carry it: engine.FeedConfig, whose tagged declaration is the one
+// declaration of the set (D107), so engine.FeedConfig(c) converts it to the
+// engine's half of a feeds row and back. It is the export document's per-feed
+// member as it stands; its member order is the export document's, which keeps
+// successive backups diffable.
+//
+// feedView embeds its two parts with its read-only `error` between them, so a
+// field added to the set reaches feedView too, and feedView.config's literal
+// stops the build if a third part appears (TestFeedShapesKeepTheirMemberOrder
+// pins both orders).
+type feedConfig engine.FeedConfig
+
+// config is f's writable configuration. Its slices are f's own: valuesOf
+// clones them for SaveFeed's diff.
+func (f *Feed) config() feedConfig {
+	return feedConfig{
+		Title: f.Title, URL: f.URL, Tag: f.Tag, Recipe: f.Recipe, Ingest: f.Ingest,
+		Pipe: f.Pipe, Secrets: f.Secrets, NoTitle: f.NoTitle, ExpireDays: f.ExpireDays,
+		DedupDays: f.DedupDays, DedupTitle: f.DedupTitle,
+	}
+}
+
+// setConfig copies c onto f as it stands, the URL included, with no reset of
+// the fetch state: it fills a feed read from its row (rowToFeed). An edit goes
+// through writeConfig.
+func (f *Feed) setConfig(c feedConfig) {
+	f.Title, f.URL, f.Tag, f.Recipe, f.Ingest = c.Title, c.URL, c.Tag, c.Recipe, c.Ingest
+	f.Pipe, f.Secrets, f.NoTitle, f.ExpireDays = c.Pipe, c.Secrets, c.NoTitle, c.ExpireDays
+	f.DedupDays, f.DedupTitle = c.DedupDays, c.DedupTitle
+}
+
+// writeConfig applies an edit's configuration onto ch. The URL goes through
+// setFeedURL, so the feed's fetch state is kept when the URL is unchanged (an
+// update keeping the same source) and zeroed when it changes (D92); the rest
+// is copied as it stands.
+func writeConfig(ch *Feed, c feedConfig) {
+	setFeedURL(ch, c.URL)
+	ch.setConfig(c)
+}
+
 // feedView is the canonical JSON/YAML shape for feed records. Used
 // by `feed ls`, `feed show`, `feed apply`, and `feed edit`. ID is a pointer
 // so `apply` can distinguish "absent => create" from "id 0 => update". One
-// feed = one URL: the URL is a flat field; the last fetch error (if any)
-// rides alongside it as a read-only `error` for visibility.
+// feed = one URL: the URL is a flat field. The writable members come from
+// feedConfig's two embedded parts, which are all a save applies (config, then
+// writeConfig); the last fetch error (if any) sits between them, right after
+// the source it is about, as a read-only `error` for visibility.
 type feedView struct {
-	ID     *int     `json:"id,omitzero" yaml:"id,omitempty"`
-	Title  string   `json:"title"        yaml:"title"`
-	URL    string   `json:"url"          yaml:"url"`
-	Error  string   `json:"error,omitempty" yaml:"error,omitempty"`
-	Tag    string   `json:"tag,omitempty" yaml:"tag,omitempty"`
-	Recipe string   `json:"recipe,omitempty" yaml:"recipe,omitempty"`
-	Ingest string   `json:"ingest,omitempty" yaml:"ingest,omitempty"`
-	Pipe   []string `json:"pipe,omitempty" yaml:"pipe,omitempty"`
-	// Secrets is the feed-level secret-scope grant override (drr.yaml scopes
-	// whose vars reach the feed's external commands); empty inherits the recipe's.
-	Secrets    []string `json:"secrets,omitempty" yaml:"secrets,omitempty"`
-	NoTitle    bool     `json:"no_title,omitzero" yaml:"no_title,omitempty"`
-	ExpireDays int      `json:"expire_days,omitzero" yaml:"expire_days,omitempty"`
-	// DedupDays / DedupTitle are the per-feed seen-pool overrides (0 inherits
-	// the store default; -1 disables; DedupTitle adds the folded-title axis).
-	DedupDays  int  `json:"dedup_days,omitzero" yaml:"dedup_days,omitempty"`
-	DedupTitle bool `json:"dedup_title,omitzero" yaml:"dedup_title,omitempty"`
+	ID                 *int `json:"id,omitzero" yaml:"id,omitempty"`
+	engine.FeedSource  `yaml:",inline"`
+	Error              string `json:"error,omitempty" yaml:"error,omitempty"`
+	engine.FeedOptions `yaml:",inline"`
 	// ContentBytes/AssetBytes are read-only (server-owned, like Error):
-	// reported by ls/show/edit, never applied back by writeFeedView. They are
-	// the stored size of the feed's articles and of the self-hosted assets/
-	// files it owns.
+	// reported by ls/show/edit, never applied back (only config() is).
+	// They are the stored size of the feed's articles and of the self-hosted
+	// assets/ files it owns.
 	ContentBytes int64 `json:"content_bytes,omitzero" yaml:"content_bytes,omitempty"`
 	AssetBytes   int64 `json:"asset_bytes,omitzero" yaml:"asset_bytes,omitempty"`
 }
 
+// config is v's writable configuration. The literal is positional so a part
+// added to feedConfig and not embedded here stops the build.
+func (v *feedView) config() feedConfig {
+	return feedConfig{v.FeedSource, v.FeedOptions}
+}
+
 // viewOf builds an output feedView for a stored Feed.
 func viewOf(ch *Feed) *feedView {
-	id := ch.id
+	id, c := ch.id, ch.config()
 	return &feedView{
 		ID:           &id,
-		Title:        ch.Title,
-		URL:          ch.URL,
+		FeedSource:   c.FeedSource,
 		Error:        ch.FetchError,
-		Tag:          ch.Tag,
-		Recipe:       ch.Recipe,
-		Ingest:       ch.Ingest,
-		Pipe:         ch.Pipe,
-		Secrets:      ch.Secrets,
-		NoTitle:      ch.NoTitle,
-		ExpireDays:   ch.ExpireDays,
-		DedupDays:    ch.DedupDays,
-		DedupTitle:   ch.DedupTitle,
+		FeedOptions:  c.FeedOptions,
 		ContentBytes: ch.ContentBytes,
 		AssetBytes:   ch.AssetBytes,
 	}
@@ -370,9 +398,9 @@ func claimURL(ctx context.Context, db *DB, ch *Feed, self int, url string) error
 }
 
 // setFeedURL points the feed at url, preserving the per-feed fetch
-// state (ETag/Watermark/LastModified/FetchError) when the URL is
-// unchanged and resetting it when the URL changes: the validators and the
-// health belong to the URL. The dedup memory does not: the feed's seen rows,
+// state (Feed.FetchState: the validators, the watermark and the health) when
+// the URL is unchanged and zeroing it when the URL changes: the validators and
+// the health belong to the URL. The dedup memory does not: the feed's seen rows,
 // window and pool, stay when DB.SaveFeed writes the new URL (D92, decision
 // C; SaveFeed says why).
 func setFeedURL(ch *Feed, url string) {
@@ -380,7 +408,7 @@ func setFeedURL(ch *Feed, url string) {
 		return
 	}
 	ch.URL = url
-	feedFetchState{}.applyTo(ch)
+	ch.FetchState = engine.FetchState{}
 }
 
 type RmCmd struct {
@@ -610,7 +638,7 @@ func upsertView(ctx context.Context, db *DB, ch *Feed, v *feedView) (*Feed, erro
 	if err := claimURL(ctx, db, ch, self, v.URL); err != nil {
 		return nil, err
 	}
-	writeFeedView(ch, v)
+	writeConfig(ch, v.config())
 	recipes, err := db.Recipes(ctx)
 	if err != nil {
 		return nil, err
@@ -627,23 +655,6 @@ func upsertView(ctx context.Context, db *DB, ch *Feed, v *feedView) (*Feed, erro
 		return nil, err
 	}
 	return ch, nil
-}
-
-// writeFeedView applies a feedView onto ch. The URL goes through
-// setFeedURL so per-feed fetch state is preserved when the URL is
-// unchanged (an update keeping the same source) and reset when it changes.
-func writeFeedView(ch *Feed, v *feedView) {
-	ch.Title = v.Title
-	setFeedURL(ch, v.URL)
-	ch.Tag = v.Tag
-	ch.Recipe = v.Recipe
-	ch.Ingest = v.Ingest
-	ch.Pipe = v.Pipe
-	ch.Secrets = v.Secrets
-	ch.NoTitle = v.NoTitle
-	ch.ExpireDays = v.ExpireDays
-	ch.DedupDays = v.DedupDays
-	ch.DedupTitle = v.DedupTitle
 }
 
 // parseApplyInput accepts either a single feedView or an array.

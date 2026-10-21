@@ -72,7 +72,7 @@ func snapFeed(t *testing.T, live *Feed) (*Feed, fetchedFeed) {
 	return snap, fetchedFeed{
 		feed:        snap,
 		priorURL:    live.URL,
-		priorState:  fetchState(live),
+		priorState:  live.FetchState,
 		priorWindow: pool.window(live.id),
 	}
 }

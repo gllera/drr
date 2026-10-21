@@ -236,7 +236,7 @@ func TestCommitFeedDiscardsARecordWhoseWindowAPeerMoved(t *testing.T) {
 			// its news dateless.
 			record := func(window []uint32, titles []string) fetchedFeed {
 				snap, rec := snapFeed(t, live)
-				fetchState(live).applyTo(snap)
+				snap.FetchState = live.FetchState
 				for _, title := range titles {
 					snap.newItems = append(snap.newItems, &Item{Feed: snap, Title: title, Content: "c"})
 				}
@@ -251,8 +251,8 @@ func TestCommitFeedDiscardsARecordWhoseWindowAPeerMoved(t *testing.T) {
 			if c, err := o.commitFeed(ctx, res, o.workerPools(), peer); err != nil || c.discarded != "" {
 				t.Fatalf("the peer's session: %+v, %v; want it applied", c, err)
 			}
-			if got := reopenDB(t).Feeds()[f.id]; !fetchState(got).equal(fetchState(live)) {
-				t.Fatalf("premise: the peer moved the fetch state %+v → %+v; want only its window moved", fetchState(live), fetchState(got))
+			if got := reopenDB(t).Feeds()[f.id]; got.FetchState != live.FetchState {
+				t.Fatalf("premise: the peer moved the fetch state %+v → %+v; want only its window moved", live.FetchState, got.FetchState)
 			}
 			c, err := o.commitFeed(ctx, res, o.workerPools(), ours)
 			if err != nil {

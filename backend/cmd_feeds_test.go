@@ -1051,7 +1051,7 @@ func TestTagCannotSpellAWatchToken(t *testing.T) {
 		t.Error("commitImportedFeeds accepted a watch-token tag")
 	}
 	// Config import.
-	doc := &configDoc{Version: configExportVersion, Feeds: []configFeed{{Title: "A", URL: "https://example.com/i.xml", Tag: "w:hot"}}}
+	doc := &configDoc{Version: configExportVersion, Feeds: []feedConfig{{Title: "A", URL: "https://example.com/i.xml", Tag: "w:hot"}}}
 	if err := withDB(true, func(ctx context.Context, db *DB) error { return applyConfigDoc(ctx, db, doc) }); err == nil {
 		t.Error("applyConfigDoc accepted a watch-token tag")
 	}
@@ -1123,11 +1123,12 @@ func TestFeedExpireDaysApplyRoundTrip(t *testing.T) {
 	}
 }
 
-func TestWriteFeedViewIgnoresReadOnlyCounters(t *testing.T) {
+func TestFeedViewConfigIgnoresReadOnlyCounters(t *testing.T) {
 	// ContentBytes is server-owned read-only state (like Error): an apply/edit
 	// round-trip must never zero or overwrite the counter.
 	ch := &Feed{ContentBytes: 7}
-	writeFeedView(ch, &feedView{Title: "A", URL: "https://example.com/f.xml", ExpireDays: 3, ContentBytes: 99})
+	v := &feedView{Title: "A", URL: "https://example.com/f.xml", ExpireDays: 3, ContentBytes: 99}
+	writeConfig(ch, v.config())
 	if ch.ContentBytes != 7 {
 		t.Fatalf("ContentBytes = %d, want 7 (read-only)", ch.ContentBytes)
 	}

@@ -1,49 +1,56 @@
 package main
 
 import (
+	"bytes"
+	"encoding/json/jsontext"
+	"maps"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
+	"gopkg.in/yaml.v3"
+
+	"drr/engine"
 	"drr/internal/jsonx"
 )
 
-// jsonTags collects a struct's json field names (first tag segment; "-" and
-// untagged fields skipped).
+// jsonTags collects the json member names a struct marshals: its tagged
+// fields' (first tag segment; "-" and untagged fields skipped) and, inlined,
+// those of each struct it embeds without a json name.
 func jsonTags(t reflect.Type) map[string]bool {
 	out := map[string]bool{}
 	for field := range t.Fields() {
 		tag, _, _ := strings.Cut(field.Tag.Get("json"), ",")
-		if tag != "" && tag != "-" {
+		switch {
+		case field.Anonymous && tag == "" && field.Type.Kind() == reflect.Struct:
+			maps.Copy(out, jsonTags(field.Type))
+		case tag != "" && tag != "-":
 			out[tag] = true
 		}
 	}
 	return out
 }
 
-// TestWritableFeedFieldsRouteEverywhere pins the ONE writable-feed projection
-// against its hand-written copies. feedView (feed ls/show/apply/edit) is the
-// canonical shape; configFeed (drr store export/import) and addFeedIn /
-// updateFeedIn (the MCP tools) must each carry every writable field — a knob
-// missing from any of them is silently WIPED by a save through that surface, the
-// bug class the TestServeFeedSave…RoundTrips* pins each caught once, one field
-// at a time. (feedListView, the admin GUI's full-replace shape, embeds feedView,
-// so it carries them by construction.)
+// TestWritableFeedFieldsRouteEverywhere pins the hand-declared feed shapes
+// against feedConfig, the one declaration of the writable set (D107).
+// engine.FeedConfig and the export document's feed are feedConfig, and
+// feedView (feed ls/show/apply/edit) embeds its two parts, so the compiler
+// checks them; these it cannot: the MCP tools' addFeedIn / updateFeedIn, and
+// the members feedView declares beside those parts. A knob missing from an
+// MCP input is silently WIPED by a save through that surface, the bug class
+// the TestServeFeedSave…RoundTrips* pins each caught once, one field at a
+// time; a knob declared on feedView itself is decoded and then dropped, since
+// a save applies only feedView.config. (feedListView, the admin GUI's
+// full-replace shape, embeds feedView, so it carries them by construction.)
 func TestWritableFeedFieldsRouteEverywhere(t *testing.T) {
-	writable := jsonTags(reflect.TypeFor[feedView]())
-	// The server-owned read-only fields (reported, never applied back) and the
-	// identity field. A new read-only field must be added here — everything
-	// else in feedView is writable by definition.
-	for _, ro := range []string{"id", "error", "content_bytes", "asset_bytes"} {
-		if !writable[ro] {
-			t.Fatalf("feedView lost its %q field; update this test's read-only list if that was deliberate", ro)
-		}
-		delete(writable, ro)
-	}
-
+	writable := jsonTags(reflect.TypeFor[feedConfig]())
 	exact := func(name string, tags map[string]bool, extras ...string) {
 		t.Helper()
 		for _, e := range extras {
+			if !tags[e] {
+				t.Fatalf("%s lost its %q field; update this test if that was deliberate", name, e)
+			}
 			delete(tags, e)
 		}
 		for f := range writable {
@@ -53,70 +60,159 @@ func TestWritableFeedFieldsRouteEverywhere(t *testing.T) {
 		}
 		for f := range tags {
 			if !writable[f] {
-				t.Errorf("%s carries field %q that feedView does not know — it cannot round-trip through feed apply/edit", name, f)
+				t.Errorf("%s carries field %q that feedConfig does not know — it cannot be saved or exported", name, f)
 			}
 		}
 	}
-	exact("configFeed", jsonTags(reflect.TypeFor[configFeed]()))
 	exact("addFeedIn", jsonTags(reflect.TypeFor[addFeedIn]()))
 	exact("updateFeedIn", jsonTags(reflect.TypeFor[updateFeedIn]()), "id")
+	// Beside the writable set, feedView's members are its identity and the
+	// server-owned read-only ones, reported and never applied back. A new
+	// read-only member must be added here.
+	exact("feedView", jsonTags(reflect.TypeFor[feedView]()), "id", "error", "content_bytes", "asset_bytes")
 }
 
-// TestFeedViewCopiesRoundTrip nets the ASSIGNMENTS, which the test above does
-// not: a field can be present in every struct and still be dropped by one of
-// the hand-written copy functions between them, and the result is a silent
-// zero-write rather than a compile error. Both round trips must be identity
-// over the writable set:
+// TestFeedConfigEdgesRoundTrip nets the ASSIGNMENTS between feedConfig and
+// Feed, the one type that does not share it, which the test above does not: a
+// field can be present in both structs and still be dropped by one of the
+// hand-written copies, and the result is a silent zero-write rather than a
+// compile error. Each round trip must be identity:
 //
-//	feedView -> Feed -> feedView          (writeFeedView / viewOf)
-//	feedView -> configFeed -> feedView    (configFeedOf / configFeed.view)
+//	feedConfig -> Feed -> feedConfig              (setConfig / config)
+//	feedConfig -> Feed -> feedView -> feedConfig  (viewOf / feedView.config)
 //
-// The source view is filled by REFLECTION, so a newly added writable field is
-// exercised without anyone remembering to extend a literal here.
-func TestFeedViewCopiesRoundTrip(t *testing.T) {
-	readOnly := map[string]bool{"id": true, "error": true, "content_bytes": true, "asset_bytes": true}
-	src := &feedView{}
-	rv := reflect.ValueOf(src).Elem()
-	rt := rv.Type()
-	for i := range rt.NumField() {
-		tag, _, _ := strings.Cut(rt.Field(i).Tag.Get("json"), ",")
-		if tag == "" || tag == "-" || readOnly[tag] {
-			continue
+// The config is filled by REFLECTION, so a newly added field is exercised
+// without anyone remembering to extend a literal here. writeConfig, the edit
+// path, keeps D92's reset: a changed URL zeroes the fetch state, an unchanged
+// one keeps it.
+func TestFeedConfigEdgesRoundTrip(t *testing.T) {
+	var want feedConfig
+	rv := reflect.ValueOf(&want).Elem()
+	for i, sf := range reflect.VisibleFields(rv.Type()) {
+		if sf.Anonymous {
+			continue // a part: its fields follow it
 		}
-		f := rv.Field(i)
-		switch f.Kind() {
-		case reflect.String:
-			f.SetString("v-" + tag)
-		case reflect.Bool:
-			f.SetBool(true)
-		case reflect.Int, reflect.Int64:
-			f.SetInt(7)
-		case reflect.Slice:
-			f.Set(reflect.ValueOf([]string{"s-" + tag}))
-		default:
-			t.Fatalf("feedView.%s has kind %s this test cannot fill — extend it", rt.Field(i).Name, f.Kind())
+		if !setDistinct(rv.FieldByIndex(sf.Index), i) {
+			t.Fatalf("feedConfig.%s has kind %s this test cannot fill — extend setDistinct", sf.Name, sf.Type.Kind())
 		}
 	}
 
-	// Only the writable fields survive a round trip by design (viewOf fills the
-	// read-only ones from the stored feed), so compare on those.
-	writableOnly := func(v *feedView) feedView {
-		out := *v
-		out.ID, out.Error, out.ContentBytes, out.AssetBytes = nil, "", 0, 0
-		return out
+	var ch Feed
+	ch.setConfig(want)
+	if got := ch.config(); !reflect.DeepEqual(got, want) {
+		t.Errorf("feedConfig -> Feed -> feedConfig lost a field:\n got %+v\nwant %+v", got, want)
 	}
-	want := writableOnly(src)
-
-	ch := &Feed{}
-	writeFeedView(ch, src)
-	if got := writableOnly(viewOf(ch)); !reflect.DeepEqual(got, want) {
-		t.Errorf("feedView -> Feed -> feedView lost a field:\n got %+v\nwant %+v", got, want)
+	if got := viewOf(&ch).config(); !reflect.DeepEqual(got, want) {
+		t.Errorf("feedConfig -> Feed -> feedView -> feedConfig lost a field:\n got %+v\nwant %+v", got, want)
 	}
 
-	cf := configFeedOf(src)
-	if got := writableOnly(cf.view()); !reflect.DeepEqual(got, want) {
-		t.Errorf("feedView -> configFeed -> feedView lost a field:\n got %+v\nwant %+v", got, want)
+	state := engine.FetchState{ETag: "e", LastModified: "m", Watermark: 1, FetchError: "x", LastOK: 2, FailStreak: 3, LastNew: 4}
+	kept := &Feed{URL: want.URL, FetchState: state}
+	writeConfig(kept, want)
+	if kept.FetchState != state || !reflect.DeepEqual(kept.config(), want) {
+		t.Errorf("writeConfig on the same URL = %+v, want the fetch state kept and the config applied", kept)
 	}
+	moved := &Feed{URL: "https://example.com/old", FetchState: state}
+	writeConfig(moved, want)
+	if moved.FetchState != (engine.FetchState{}) || moved.URL != want.URL {
+		t.Errorf("writeConfig onto a new URL = %+v, want the fetch state zeroed (D92)", moved)
+	}
+}
+
+// TestFeedShapesKeepTheirMemberOrder pins the member order of every feed shape
+// drr prints: feedView as `feed ls/show/edit` writes it (JSON and YAML), the
+// admin rows and MCP's feed (feedListView), and a feed of the export document,
+// whose byte-stable order is what makes successive backups diffable. The
+// order follows the Go declarations: feedView embeds feedConfig's two parts
+// (D107) with its read-only `error` between them, right after `url`, where
+// it has always printed. Moving a field moves a member, and this test says so.
+func TestFeedShapesKeepTheirMemberOrder(t *testing.T) {
+	ch := &Feed{
+		id: 4, Title: "T", URL: "https://example.com/f", Tag: "g", Recipe: "r", Ingest: "#feed",
+		Pipe: []string{"#minify"}, Secrets: []string{"s"}, NoTitle: true, ExpireDays: 3,
+		DedupDays: 5, DedupTitle: true, ContentBytes: 7, AssetBytes: 8,
+		FetchError: "e", FailStreak: 1, LastOK: 2, LastNew: 3, Total: 4, Saved: 5,
+	}
+	view := []string{"id", "title", "url", "error", "tag", "recipe", "ingest", "pipe", "secrets",
+		"no_title", "expire_days", "dedup_days", "dedup_title", "content_bytes", "asset_bytes"}
+
+	js, err := jsonEncode(viewOf(ch))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := jsonMembers(t, js); !slices.Equal(got, view) {
+		t.Errorf("feedView JSON members = %v\nwant %v", got, view)
+	}
+	ys, err := yaml.Marshal(viewOf(ch))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc yaml.Node
+	if err := yaml.Unmarshal(ys, &doc); err != nil {
+		t.Fatal(err)
+	}
+	var keys []string
+	for i, n := range doc.Content[0].Content {
+		if i%2 == 0 {
+			keys = append(keys, n.Value)
+		}
+	}
+	if !slices.Equal(keys, view) {
+		t.Errorf("feedView YAML keys = %v\nwant %v", keys, view)
+	}
+
+	lv, err := jsonx.Marshal(listViewOf(ch))
+	if err != nil {
+		t.Fatal(err)
+	}
+	list := append(slices.Clone(view[1:]), "id", "fail_streak", "last_ok", "last_new", "total", "saved")
+	if got := jsonMembers(t, lv); !slices.Equal(got, list) {
+		t.Errorf("feedListView JSON members = %v\nwant %v", got, list)
+	}
+
+	// The export document's feed, through the real verbs: every knob set by an
+	// import, then exported.
+	setupEmptyDB(t)
+	in := `{"version":1,"recipes":{"r":{"pipe":["#minify"]}},"feeds":[{"dedup_title":true,"dedup_days":5,
+		"expire_days":3,"no_title":true,"secrets":["s"],"pipe":["#minify"],"ingest":"#feed","recipe":"r",
+		"tag":"g","url":"https://example.com/f","title":"T"}]}`
+	if err := (&ImportAllCmd{in: strings.NewReader(in)}).Run(); err != nil {
+		t.Fatalf("store import: %v", err)
+	}
+	out := captureCmdStdout(t)
+	if err := (&ExportAllCmd{}).Run(); err != nil {
+		t.Fatalf("store export: %v", err)
+	}
+	var exported struct{ Feeds []jsontext.Value }
+	if err := jsonx.Unmarshal(out.Bytes(), &exported); err != nil || len(exported.Feeds) != 1 {
+		t.Fatalf("export = %v, %s", err, out)
+	}
+	feed := []string{"title", "url", "tag", "recipe", "ingest", "pipe", "secrets",
+		"no_title", "expire_days", "dedup_days", "dedup_title"}
+	if got := jsonMembers(t, exported.Feeds[0]); !slices.Equal(got, feed) {
+		t.Errorf("export feed members = %v\nwant %v", got, feed)
+	}
+}
+
+// jsonMembers lists a JSON object's member names in document order.
+func jsonMembers(t *testing.T, data []byte) []string {
+	t.Helper()
+	dec := jsontext.NewDecoder(bytes.NewReader(data))
+	if tok, err := dec.ReadToken(); err != nil || tok.Kind() != '{' {
+		t.Fatalf("not an object: %v %s", err, data)
+	}
+	var names []string
+	for dec.PeekKind() != '}' {
+		name, err := dec.ReadToken()
+		if err != nil {
+			t.Fatal(err)
+		}
+		names = append(names, name.String())
+		if err := dec.SkipValue(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return names
 }
 
 // D26: `expired` is gone from every feed view — feed ls/show/edit, the admin

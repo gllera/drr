@@ -325,7 +325,7 @@ func (o *FetchCmd) closeCycle(ctx context.Context, res *fetchResults) error {
 type fetchedFeed struct {
 	feed        *Feed
 	priorURL    string
-	priorState  feedFetchState
+	priorState  engine.FetchState
 	priorWindow windowSum
 	discarded   string
 }
@@ -404,7 +404,7 @@ func applyFetched(ctx context.Context, db *DB, f *fetchedFeed, stat statFunc) (*
 		f.discarded = "the feed's URL changed during its fetch"
 		return nil, nil, nil
 	}
-	advanced := !fetchState(live).equal(f.priorState)
+	advanced := live.FetchState != f.priorState
 	if !advanced {
 		w, err := db.seenWindowSum(ctx, live.id)
 		if err != nil {
@@ -444,7 +444,7 @@ func applyFetched(ctx context.Context, db *DB, f *fetchedFeed, stat statFunc) (*
 			live.URL = snap.URL
 		}
 	}
-	fetchState(snap).applyTo(live)
+	live.FetchState = snap.FetchState
 	// A discovery repoint adopted above keeps every seen row, as any URL
 	// change does (D92, SaveFeed): the window too when this response is
 	// 304, empty or stale and brings none to replace it.
@@ -459,61 +459,4 @@ func applyFetched(ctx context.Context, db *DB, f *fetchedFeed, stat statFunc) (*
 		window = nil // the live window is the snapshot's: guard 3 compared them
 	}
 	return &appliedFeed{feed: live, items: snap.newItems, stamps: snap.seenStamps, window: window}, sizes, nil
-}
-
-// feedFetchState is the per-feed fetch state a cycle produces: exactly the set
-// Feed.Fetch mutates and the feed's write session persists in the feeds row.
-// The worker's guard record captures it before the network I/O
-// (fetchedFeed.priorState) and the session compares and adopts it. The window
-// is not in it (D92: seen rows): the guard compares it beside this state, by
-// its fingerprint (fetchedFeed.priorWindow), because two fetches in one
-// second can leave LastOK, the validators and the watermark equal.
-type feedFetchState struct {
-	Watermark    int64
-	ETag         string
-	LastModified string
-	FetchError   string
-	LastOK       int64
-	FailStreak   int
-	LastNew      int64
-}
-
-// fetchState projects the per-feed fetch state Feed.Fetch mutates — the
-// feedFetchState set — so the guard, the fold and setFeedURL's reset share one
-// field list.
-func fetchState(ch *Feed) feedFetchState {
-	return feedFetchState{
-		Watermark:    ch.Watermark,
-		ETag:         ch.ETag,
-		LastModified: ch.LastModified,
-		FetchError:   ch.FetchError,
-		LastOK:       ch.LastOK,
-		FailStreak:   ch.FailStreak,
-		LastNew:      ch.LastNew,
-	}
-}
-
-// applyTo adopts the state wholesale onto f — the single write-side fold of
-// the projection above, shared by applyFetched and setFeedURL's reset (a zero
-// feedFetchState IS the fresh-source state), so the field set can't drift.
-func (s feedFetchState) applyTo(f *Feed) {
-	f.Watermark = s.Watermark
-	f.ETag = s.ETag
-	f.LastModified = s.LastModified
-	f.FetchError = s.FetchError
-	f.LastOK = s.LastOK
-	f.FailStreak = s.FailStreak
-	f.LastNew = s.LastNew
-}
-
-// equal reports whether two fetch states are identical — the "did anything
-// advance this feed underneath the fan-out" guard of applyFetched.
-func (s feedFetchState) equal(o feedFetchState) bool {
-	return s.Watermark == o.Watermark &&
-		s.ETag == o.ETag &&
-		s.LastModified == o.LastModified &&
-		s.FetchError == o.FetchError &&
-		s.LastOK == o.LastOK &&
-		s.FailStreak == o.FailStreak &&
-		s.LastNew == o.LastNew
 }

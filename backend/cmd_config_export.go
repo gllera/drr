@@ -46,65 +46,13 @@ type configDoc struct {
 	// belongs to the store the rules land in, so an import stamps it
 	// apply-forward there, exactly as `drr watch set` does.
 	Watch map[string]string `json:"watch,omitempty"`
-	// Feeds carries every writable per-feed field, keyed by URL on import.
-	Feeds []configFeed `json:"feeds"`
-}
-
-// configFeed is the per-feed half: exactly the writable fields, no ids and no
-// server-owned counters (an id is store-local — a restore into a fresh store
-// assigns its own, and matching on URL is what makes import idempotent).
-type configFeed struct {
-	Title      string   `json:"title"`
-	URL        string   `json:"url"`
-	Tag        string   `json:"tag,omitempty"`
-	Recipe     string   `json:"recipe,omitempty"`
-	Ingest     string   `json:"ingest,omitempty"`
-	Pipe       []string `json:"pipe,omitempty"`
-	Secrets    []string `json:"secrets,omitempty"`
-	NoTitle    bool     `json:"no_title,omitzero"`
-	ExpireDays int      `json:"expire_days,omitzero"`
-	DedupDays  int      `json:"dedup_days,omitzero"`
-	DedupTitle bool     `json:"dedup_title,omitzero"`
-}
-
-// configFeedOf and view are the document's two edges, and the ONLY places this
-// file spells the writable field set. Everything past them rides feedView, so
-// the Feed side of both directions is writeFeedView/viewOf — the pair
-// TestWritableFeedFieldsRouteEverywhere and TestFeedViewCopiesRoundTrip pin.
-// That matters most on import, whose whole reason for existing (see the file
-// header) is that OPML restores the wrong config silently: a knob missing from
-// a hand-listed literal here restores as its zero value, which looks like a
-// successful restore.
-func configFeedOf(v *feedView) configFeed {
-	return configFeed{
-		Title:      v.Title,
-		URL:        v.URL,
-		Tag:        v.Tag,
-		Recipe:     v.Recipe,
-		Ingest:     v.Ingest,
-		Pipe:       v.Pipe,
-		Secrets:    v.Secrets,
-		NoTitle:    v.NoTitle,
-		ExpireDays: v.ExpireDays,
-		DedupDays:  v.DedupDays,
-		DedupTitle: v.DedupTitle,
-	}
-}
-
-func (f *configFeed) view() *feedView {
-	return &feedView{
-		Title:      f.Title,
-		URL:        f.URL,
-		Tag:        f.Tag,
-		Recipe:     f.Recipe,
-		Ingest:     f.Ingest,
-		Pipe:       f.Pipe,
-		Secrets:    f.Secrets,
-		NoTitle:    f.NoTitle,
-		ExpireDays: f.ExpireDays,
-		DedupDays:  f.DedupDays,
-		DedupTitle: f.DedupTitle,
-	}
+	// Feeds carries every writable per-feed field, keyed by URL on import:
+	// feedConfig, the one declaration of the set (D107), so a knob cannot
+	// be left out of the document and restore as its zero value, which would
+	// look like a successful restore. No ids and no server-owned counters: an
+	// id is store-local (a restore into a fresh store assigns its own, and
+	// matching on URL is what makes import idempotent).
+	Feeds []feedConfig `json:"feeds"`
 }
 
 // ExportAllCmd writes the whole store configuration as one JSON document.
@@ -164,11 +112,11 @@ func buildConfigDoc(ctx context.Context, db *DB) (configDoc, error) {
 	if err != nil {
 		return configDoc{}, err
 	}
-	feeds := make([]configFeed, 0, len(all))
+	feeds := make([]feedConfig, 0, len(all))
 	for _, ch := range all {
-		feeds = append(feeds, configFeedOf(viewOf(ch)))
+		feeds = append(feeds, ch.config())
 	}
-	slices.SortFunc(feeds, func(a, b configFeed) int {
+	slices.SortFunc(feeds, func(a, b feedConfig) int {
 		return cmp.Or(cmp.Compare(a.URL, b.URL), cmp.Compare(a.Title, b.Title))
 	})
 	return configDoc{
@@ -244,7 +192,7 @@ func applyConfigDoc(ctx context.Context, db *DB, doc *configDoc) error {
 		}
 		seen[f.URL] = true
 		ch := &Feed{}
-		writeFeedView(ch, f.view())
+		writeConfig(ch, *f)
 		if err := normalizeFeed(ch, recipes); err != nil {
 			return fmt.Errorf("feed %q: %w", f.Title, err)
 		}
@@ -287,12 +235,11 @@ func applyConfigDoc(ctx context.Context, db *DB, doc *configDoc) error {
 		}
 		if ch != nil {
 			// Same source ⇒ same feed: keep its id and all fetch state
-			// (setFeedURL no-ops on an unchanged URL).
-			// viewOf carries the writable field set (plus read-only fields
-			// writeFeedView ignores by construction), so this cannot fall
-			// behind a newly added knob the way a hand-listed literal did.
+			// (setFeedURL no-ops on an unchanged URL). feedConfig is the
+			// writable field set, so this cannot fall behind a newly added
+			// knob the way a hand-listed literal did.
 			base := ch.clone()
-			writeFeedView(ch, viewOf(want))
+			writeConfig(ch, want.config())
 			if err := db.SaveFeed(ctx, base, ch); err != nil {
 				return err
 			}

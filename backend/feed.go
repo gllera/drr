@@ -91,29 +91,19 @@ type Feed struct {
 	id    int
 	Title string
 	URL   string
-	// ETag / LastModified are the HTTP conditional-fetch validators:
-	// backend-only fetch state, persisted by the engine with the feed's other
-	// fetch state. A lagging validator only costs a redundant full fetch (dedup
-	// then suppresses).
-	ETag         string
-	LastModified string
-	// Watermark is the max published unix-second ever seen across fetches.
-	// The feed's window, the GUID hashes of its most recent non-empty
-	// response, is not here: it is the window bit of its seen rows (D92, the
-	// seen.go header), which a fetch reads from the cycle's pool and its
-	// write session sets from seenWindow.
-	Watermark  int64
-	FetchError string
-	// LastOK is the unix-second of the last successful fetch (including 304
-	// Not-Modified). Zero when the feed has never been fetched successfully.
-	LastOK int64
-	// FailStreak is the number of consecutive fetch failures. Reset to 0 on any
-	// success (including 304 Not-Modified). Incremented on each failure.
-	FailStreak int
-	// LastNew is the unix-second of the last fetch that ingested ≥1 new article.
-	// Not updated on 304 or on a 200 with zero new items.
-	LastNew int64
-	Tag     string
+	// FetchState is the per-feed fetch state a cycle produces (the engine's
+	// type documents each field): exactly the set Fetch mutates and the feed's
+	// write session persists in the feeds row. The worker's guard record
+	// captures it before the network I/O (fetchedFeed.priorState), the session
+	// compares it with == and adopts it whole, and setFeedURL's reset zeroes
+	// it (D107). The feed's window, the GUID hashes of its most recent
+	// non-empty response, is not in it: it is the window bit of its seen rows
+	// (D92, the seen.go header), which a fetch reads from the cycle's pool and
+	// its write session sets from seenWindow, and which the guard compares
+	// beside this state by its fingerprint (fetchedFeed.priorWindow), because
+	// two fetches in one second can leave this state equal.
+	engine.FetchState
+	Tag string
 	// Recipe is the name of the {ingest, pipe} recipe this feed uses. Empty
 	// resolves to the "default" recipe (recipeFor). A dangling name is tolerated
 	// at read time (⇒ default) but the CLI refuses to create one.

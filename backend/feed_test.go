@@ -185,7 +185,7 @@ func TestFeedFetchCutAfterItsPipelineRecordsNothing(t *testing.T) {
 		recipes:   map[string]Recipe{defaultRecipeName: {Ingest: "#test-stub"}},
 		seen:      windowPool(ch),
 	}
-	before := fetchState(ch)
+	before := ch.FetchState
 	ch.Fetch(ctx, run, make([]byte, 1<<20), mod.New())
 	if !ch.cut {
 		t.Error("cut = false, want the fetch marked cut")
@@ -194,7 +194,7 @@ func TestFeedFetchCutAfterItsPipelineRecordsNothing(t *testing.T) {
 		t.Errorf("items %d, window %v, stamps %v; want nothing recorded by a cut fetch",
 			len(ch.newItems), ch.seenWindow, ch.seenStamps)
 	}
-	if got := fetchState(ch); !got.equal(before) {
+	if got := ch.FetchState; got != before {
 		t.Errorf("fetch state = %+v, want %+v unmoved", got, before)
 	}
 }

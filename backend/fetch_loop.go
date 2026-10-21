@@ -683,7 +683,7 @@ func (o *FetchCmd) fanOut(ctx context.Context, client *http.Client, now int64, s
 		// The session's guard record, captured BEFORE the fetch mutates the
 		// snapshot feed: the URL, fetch state and window fingerprint (D92)
 		// the live store should still hold when the result folds back.
-		rec := fetchedFeed{feed: ch, priorURL: ch.URL, priorState: fetchState(ch), priorWindow: run.seen.window(ch.id)}
+		rec := fetchedFeed{feed: ch, priorURL: ch.URL, priorState: ch.FetchState, priorWindow: run.seen.window(ch.id)}
 
 		buf := pools.buf.Get().(*[]byte)
 		defer pools.buf.Put(buf)

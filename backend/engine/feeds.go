@@ -15,27 +15,61 @@ import (
 	"drr/internal/jsonx"
 )
 
-// FeedConfig is a feed's operator-set half.
+// FeedConfig is a feed's operator-set half, the one declaration of the
+// writable set (D107). It carries its JSON and YAML tags, as Recipe does,
+// because the main package's feed shapes marshal it: the export document's
+// feed is it, in this member order. It is two parts so the main package's
+// feedView can embed both, every writable field with them, and print its
+// read-only `error` between them, right after the source that error is about.
 type FeedConfig struct {
-	URL, Title, Tag string
-	NoTitle         bool
-	ExpireDays      int
-	Recipe, Ingest  string
-	Pipe, Secrets   []string
-	DedupDays       int
-	DedupTitle      bool
+	FeedSource  `yaml:",inline"`
+	FeedOptions `yaml:",inline"`
+}
+
+// FeedSource is a feed's name and the URL it is fetched from.
+type FeedSource struct {
+	Title string `json:"title" yaml:"title"`
+	URL   string `json:"url" yaml:"url"`
+}
+
+// FeedOptions is a feed's tag, its recipe and the per-feed overrides of it,
+// and its retention and dedup knobs.
+type FeedOptions struct {
+	Tag    string   `json:"tag,omitempty" yaml:"tag,omitempty"`
+	Recipe string   `json:"recipe,omitempty" yaml:"recipe,omitempty"`
+	Ingest string   `json:"ingest,omitempty" yaml:"ingest,omitempty"`
+	Pipe   []string `json:"pipe,omitempty" yaml:"pipe,omitempty"`
+	// Secrets is the feed-level secret-scope grant override (drr.yaml scopes
+	// whose vars reach the feed's external commands); empty inherits the recipe's.
+	Secrets    []string `json:"secrets,omitempty" yaml:"secrets,omitempty"`
+	NoTitle    bool     `json:"no_title,omitzero" yaml:"no_title,omitempty"`
+	ExpireDays int      `json:"expire_days,omitzero" yaml:"expire_days,omitempty"`
+	// DedupDays / DedupTitle are the per-feed seen-pool overrides (0 inherits
+	// the store default; -1 disables; DedupTitle adds the folded-title axis).
+	DedupDays  int  `json:"dedup_days,omitzero" yaml:"dedup_days,omitempty"`
+	DedupTitle bool `json:"dedup_title,omitzero" yaml:"dedup_title,omitempty"`
 }
 
 // FetchState is the fetch pipeline's per-feed state: the HTTP validators, the
 // health vitals (srr inbox.go's guard fields, less the boundary GUIDs: the
-// dedup window is a bit on the seen rows since D92, not fetch state).
+// dedup window is a bit on the seen rows since D92, not fetch state). It is
+// comparable: the main package's stale-fetch guard compares two with ==.
 type FetchState struct {
+	// ETag / LastModified are the HTTP conditional-fetch validators. A lagging
+	// validator only costs a redundant full fetch (dedup then suppresses).
 	ETag, LastModified string
-	Watermark          int64
-	FetchError         string
-	LastOK             int64
-	FailStreak         int
-	LastNew            int64
+	// Watermark is the max published unix-second ever seen across fetches.
+	Watermark  int64
+	FetchError string
+	// LastOK is the unix-second of the last successful fetch (including 304
+	// Not-Modified). Zero when the feed has never been fetched successfully.
+	LastOK int64
+	// FailStreak is the number of consecutive fetch failures. Reset to 0 on any
+	// success (including 304 Not-Modified). Incremented on each failure.
+	FailStreak int
+	// LastNew is the unix-second of the last fetch that ingested ≥1 new article.
+	// Not updated on 304 or on a 200 with zero new items.
+	LastNew int64
 }
 
 // FeedRow is one feeds row plus its ★ Saved count.

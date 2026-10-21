@@ -497,45 +497,24 @@ type feedValues struct {
 // edit of f cannot reach the copy. The window is the seen rows' bit since
 // D92, and no Feed field writes it.
 func valuesOf(f *Feed) feedValues {
-	return feedValues{
-		URL: f.URL, Title: f.Title, Tag: f.Tag, NoTitle: f.NoTitle, ExpireDays: f.ExpireDays,
-		Recipe: f.Recipe, Ingest: f.Ingest, Pipe: slices.Clone(f.Pipe), Secrets: slices.Clone(f.Secrets),
-		DedupDays: f.DedupDays, DedupTitle: f.DedupTitle,
-		ETag: f.ETag, LastModified: f.LastModified,
-		Watermark: f.Watermark, FetchError: f.FetchError, LastOK: f.LastOK,
-		FailStreak: f.FailStreak, LastNew: f.LastNew,
-	}
+	c := engine.FeedConfig(f.config())
+	c.Pipe, c.Secrets = slices.Clone(c.Pipe), slices.Clone(c.Secrets)
+	return feedValues{FeedConfig: c, FetchState: f.FetchState}
 }
 
 // rowToFeed is the one engine row → Feed conversion.
 func rowToFeed(r engine.FeedRow) *Feed {
 	f := &Feed{
 		id:           r.ID,
-		Title:        r.Title,
-		URL:          r.URL,
-		ETag:         r.ETag,
-		LastModified: r.LastModified,
-		Watermark:    r.Watermark,
-		FetchError:   r.FetchError,
-		LastOK:       r.LastOK,
-		FailStreak:   r.FailStreak,
-		LastNew:      r.LastNew,
-		Tag:          r.Tag,
-		Recipe:       r.Recipe,
-		Ingest:       r.Ingest,
-		Pipe:         r.Pipe,
-		Secrets:      r.Secrets,
-		NoTitle:      r.NoTitle,
-		ExpireDays:   r.ExpireDays,
-		DedupDays:    r.DedupDays,
-		DedupTitle:   r.DedupTitle,
+		FetchState:   r.FetchState,
 		Total:        r.Total,
 		Unread:       r.Unread,
 		Saved:        r.Saved,
 		ContentBytes: r.ContentBytes,
 		AssetBytes:   r.AssetBytes,
+		CreatedAt:    r.CreatedAt,
 	}
-	f.CreatedAt = r.CreatedAt
+	f.setConfig(feedConfig(r.FeedConfig))
 	return f
 }
 

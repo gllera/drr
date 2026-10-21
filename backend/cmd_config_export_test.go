@@ -96,7 +96,7 @@ func TestConfigExportImportRoundTrip(t *testing.T) {
 
 	// Idempotent: importing the same document again updates in place (matched
 	// by url) instead of duplicating the feeds. Revoking Alpha's grant first
-	// aims that same re-import at the UPDATE branch (writeFeedView, the
+	// aims that same re-import at the UPDATE branch (writeConfig, the
 	// full-replace path a restore onto a LIVE store takes) with a field whose
 	// stored value differs from the document's — without that difference,
 	// "carries the grant across" and "leaves the field untouched" look

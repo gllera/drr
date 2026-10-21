@@ -525,9 +525,9 @@ func TestFetchFailedFeedCommitIsIsolated(t *testing.T) {
 	}
 	assertOneCommitFailure(t, logs.String(), a.id)
 	after := reopenDB(t)
-	if got, was := after.Feeds()[a.id], before.Feeds()[a.id]; got.Total != 0 || !fetchState(got).equal(fetchState(was)) {
+	if got, was := after.Feeds()[a.id], before.Feeds()[a.id]; got.Total != 0 || got.FetchState != was.FetchState {
 		t.Fatalf("feed A after its failed session: total %d, fetch state %+v; want no rows and the state it had, %+v",
-			got.Total, fetchState(got), fetchState(was))
+			got.Total, got.FetchState, was.FetchState)
 	}
 	for _, art := range storedArticles(t) {
 		if art.FeedID == a.id {
@@ -698,9 +698,9 @@ func TestFetchShutdownCommitsReadyFeeds(t *testing.T) {
 			part = "cut in flight"
 		}
 		got, was := after.Feeds()[f.id], before.Feeds()[f.id]
-		if got.Total != 0 || !fetchState(got).equal(fetchState(was)) {
+		if got.Total != 0 || got.FetchState != was.FetchState {
 			t.Errorf("feed %s (%s) after the shutdown: total %d, fetch state %+v; want nothing of it written (it had %+v)",
-				f.Title, part, got.Total, fetchState(got), fetchState(was))
+				f.Title, part, got.Total, got.FetchState, was.FetchState)
 		}
 	}
 	// Since the ready feed's commit nothing else wrote but the cycle end: its
@@ -775,9 +775,9 @@ func TestFetchCutInItsPipelineCommitsNothing(t *testing.T) {
 		t.Errorf("cycle summary does not read %q:\n%s", want, logs)
 	}
 	got := reopenDB(t).Feeds()[f.id]
-	if got.Total != 0 || !fetchState(got).equal(fetchState(before)) {
+	if got.Total != 0 || got.FetchState != before.FetchState {
 		t.Errorf("feed after the cut: total %d, fetch state %+v; want nothing written (it had %+v)",
-			got.Total, fetchState(got), fetchState(before))
+			got.Total, got.FetchState, before.FetchState)
 	}
 	if rows := seenRows(t, f.id)[f.id]; len(rows) != 0 {
 		t.Errorf("seen rows after the cut = %v, want none: the window must not advance", rows)

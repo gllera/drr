@@ -52,7 +52,7 @@ func TestNotifyFiresOnCrossingAndRecovery(t *testing.T) {
 
 	step := func(streak int, ferr string) {
 		t.Helper()
-		rec := fetchedFeed{feed: ch, priorState: fetchState(ch)}
+		rec := fetchedFeed{feed: ch, priorState: ch.FetchState}
 		ch.FailStreak, ch.FetchError = streak, ferr
 		fireNotify(ctx, notifyAlertsFor(&rec))
 	}
@@ -102,7 +102,7 @@ func TestNotifyDisabledByDefault(t *testing.T) {
 	logs, _ := tapNotify(t)
 
 	ch := &Feed{Title: "X"}
-	rec := fetchedFeed{feed: ch, priorState: fetchState(ch)}
+	rec := fetchedFeed{feed: ch, priorState: ch.FetchState}
 	ch.FailStreak = 1
 	alerts := notifyAlertsFor(&rec)
 	if alerts != nil {
@@ -125,7 +125,7 @@ func TestNotifyDoesNotInterpolateFeedText(t *testing.T) {
 		URL:        "https://evil.example/f",
 		FetchError: "$(id)",
 	}
-	rec := fetchedFeed{feed: ch, priorState: fetchState(ch)}
+	rec := fetchedFeed{feed: ch, priorState: ch.FetchState}
 	ch.FailStreak = 1
 	fireNotify(ctx, notifyAlertsFor(&rec))
 

@@ -89,9 +89,9 @@ func TestServeShutdownWaitsForAnOnDemandCycle(t *testing.T) {
 	if after.FetchedAt() == before.FetchedAt() && after.Gen() == before.Gen() {
 		t.Fatal("Run returned before its on-demand cycle's end committed: fetched_at and gen unchanged")
 	}
-	if got, was := after.Feeds()[f.id], before.Feeds()[f.id]; got.Total != 0 || !fetchState(got).equal(fetchState(was)) {
+	if got, was := after.Feeds()[f.id], before.Feeds()[f.id]; got.Total != 0 || got.FetchState != was.FetchState {
 		t.Fatalf("the cut feed: total %d, fetch state %+v; want nothing of it written (it had %+v)",
-			got.Total, fetchState(got), fetchState(was))
+			got.Total, got.FetchState, was.FetchState)
 	}
 	body, _ := io.ReadAll(res.Body)
 	if !strings.HasSuffix(string(body), "event: done\n"+`data: {"status":"ok"}`+"\n\n") {

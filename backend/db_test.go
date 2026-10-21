@@ -27,14 +27,14 @@ var engineOwned = map[string]bool{
 	"Total": true, "Unread": true, "Saved": true, "ContentBytes": true, "AssetBytes": true, "CreatedAt": true,
 }
 
-// writableFeedFields are the indexes of the Feed fields a session writes:
-// exported, not embedded, not engine-owned.
-func writableFeedFields() []int {
-	ft := reflect.TypeFor[Feed]()
-	var out []int
-	for i := range ft.NumField() {
-		if sf := ft.Field(i); sf.IsExported() && !sf.Anonymous && !engineOwned[sf.Name] {
-			out = append(out, i)
+// writableFeedFields are the Feed fields a session writes, the ones promoted
+// from the embedded engine.FetchState included: exported, not engine-owned.
+// Each carries its index path for FieldByIndex.
+func writableFeedFields() []reflect.StructField {
+	var out []reflect.StructField
+	for _, sf := range reflect.VisibleFields(reflect.TypeFor[Feed]()) {
+		if sf.IsExported() && !sf.Anonymous && !engineOwned[sf.Name] {
+			out = append(out, sf)
 		}
 	}
 	return out
@@ -181,12 +181,10 @@ func TestSaveFeedURLChangeKeepsSeen(t *testing.T) {
 // untouched: a field valuesOf, patchOf or rowToFeed forgot would never be
 // written or read, and nothing else would notice.
 func TestSaveFeedCoversEveryWritableField(t *testing.T) {
-	ft := reflect.TypeFor[Feed]()
 	hit := map[string]string{}
-	for _, i := range writableFeedFields() {
-		sf := ft.Field(i)
+	for i, sf := range writableFeedFields() {
 		var f Feed
-		if !setDistinct(reflect.ValueOf(&f).Elem().Field(i), i) {
+		if !setDistinct(reflect.ValueOf(&f).Elem().FieldByIndex(sf.Index), i) {
 			t.Fatalf("Feed.%s: unhandled kind %s", sf.Name, sf.Type)
 		}
 		p, changed := patchOf(valuesOf(&Feed{}), valuesOf(&f))
@@ -235,37 +233,37 @@ func TestSaveFeedCoversEveryWritableField(t *testing.T) {
 		}
 		return before, reopenDB(t).Feeds()[0]
 	}
-	for _, i := range writableFeedFields() {
-		name := ft.Field(i).Name
+	for i, sf := range writableFeedFields() {
 		var want reflect.Value
 		before, after := save(func(cur reflect.Value) {
-			setDistinct(cur.Field(i), i)
-			want = cur.Field(i)
+			setDistinct(cur.FieldByIndex(sf.Index), i)
+			want = cur.FieldByIndex(sf.Index)
 		})
 		av, bv := reflect.ValueOf(after).Elem(), reflect.ValueOf(before).Elem()
-		if !reflect.DeepEqual(av.Field(i).Interface(), want.Interface()) {
-			t.Errorf("Feed.%s read back %v, want %v", name, av.Field(i).Interface(), want.Interface())
+		if got := av.FieldByIndex(sf.Index).Interface(); !reflect.DeepEqual(got, want.Interface()) {
+			t.Errorf("Feed.%s read back %v, want %v", sf.Name, got, want.Interface())
 		}
-		for _, j := range writableFeedFields() {
-			if j != i && !reflect.DeepEqual(av.Field(j).Interface(), bv.Field(j).Interface()) {
-				t.Errorf("saving Feed.%s alone changed Feed.%s: %v → %v", name, ft.Field(j).Name, bv.Field(j).Interface(), av.Field(j).Interface())
+		for _, other := range writableFeedFields() {
+			a, b := av.FieldByIndex(other.Index).Interface(), bv.FieldByIndex(other.Index).Interface()
+			if other.Name != sf.Name && !reflect.DeepEqual(a, b) {
+				t.Errorf("saving Feed.%s alone changed Feed.%s: %v → %v", sf.Name, other.Name, b, a)
 			}
 		}
 	}
 	var want Feed
 	wv := reflect.ValueOf(&want).Elem()
-	for _, i := range writableFeedFields() {
-		setDistinct(wv.Field(i), i+1000)
+	for i, sf := range writableFeedFields() {
+		setDistinct(wv.FieldByIndex(sf.Index), i+1000)
 	}
 	_, after := save(func(cur reflect.Value) {
-		for _, i := range writableFeedFields() {
-			cur.Field(i).Set(wv.Field(i))
+		for _, sf := range writableFeedFields() {
+			cur.FieldByIndex(sf.Index).Set(wv.FieldByIndex(sf.Index))
 		}
 	})
 	av := reflect.ValueOf(after).Elem()
-	for _, i := range writableFeedFields() {
-		if g, w := av.Field(i).Interface(), wv.Field(i).Interface(); !reflect.DeepEqual(g, w) {
-			t.Errorf("all at once: Feed.%s read back %v, want %v", ft.Field(i).Name, g, w)
+	for _, sf := range writableFeedFields() {
+		if g, w := av.FieldByIndex(sf.Index).Interface(), wv.FieldByIndex(sf.Index).Interface(); !reflect.DeepEqual(g, w) {
+			t.Errorf("all at once: Feed.%s read back %v, want %v", sf.Name, g, w)
 		}
 	}
 }
