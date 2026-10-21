@@ -261,17 +261,6 @@ describe("adoption (§4.2)", () => {
       expect(state.countsRgen()).toBe(99)
    })
 
-   it("a lower gen on the same instance is a rollback: adopted whole, countsRgen reset (RDR-05)", async () => {
-      s.gen = 9
-      s.rgen = 9
-      await boot()
-      state.applyCounts("mark", 20, { 0: 0 }, {})
-      s.gen = 3
-      s.rgen = 2
-      await expect(state.refresh()).resolves.toBe("replaced")
-      expect([state.db.gen, state.countsRgen(), state.db.feeds[0].unread]).toEqual([3, 2, 3])
-   })
-
    it("an rgen or fetched_at move at the same gen updates in place: counts, saved and health", async () => {
       await boot()
       const old = state.db

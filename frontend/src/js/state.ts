@@ -75,8 +75,10 @@ const empty = (): Mutable => ({
 })
 
 let cur: Mutable = empty()
-// The resident state: EMPTY until init resolves. Replaced (a new object) on a
-// higher gen, a new instance or a rollback; updated in place otherwise (§4.2).
+// The resident state: EMPTY until init resolves. Replaced (a new object) on
+// another gen or a new instance; updated in place otherwise (§4.2). A restore
+// is a new instance (D99), so no drr operation lowers gen under one: there is
+// no rollback rule (D130).
 export let db: State = cur
 // countsRgen: the rgen of the counts and `saved` held now. One high-water mark
 // orders states, mark responses and saved responses (RDR-05).
@@ -316,7 +318,7 @@ function adopt(s: IStateWire, tag: string | null): RefreshResult {
    }
    if (s.gen !== prev.gen) {
       const next = stamp(s)
-      if (s.gen < prev.gen || applies("state", s.rgen)) high = s.rgen
+      if (applies("state", s.rgen)) high = s.rgen
       else {
          // A replacement older than counts we hold keeps the resident read
          // state of every feed and rule both objects hold (spec §5.1).

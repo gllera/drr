@@ -30,7 +30,9 @@ projects the model is an effect in `effects.ts`; nothing has to be told.
 through `import * as model`. The owner table is `model.test.ts`'s `OWNERS`: the test scans the
 source and fails on any other writer, so the table cannot drift and this file does not copy it.
 Modules that hold per-instance state subscribe to `model.instance` with `onChange` at module
-load.
+load. It is the only event after which an article id can name another article: a restore is a
+new instance (D99), so under one instance `gen` only grows and an id is never reused, and no
+module handles a lower `gen` (D130).
 
 **The effects.** All registered once by `app.ts`'s `init()`, after every controller's `setup` and
 before the first `route()`, under a boot rendering hold that `route()`'s own hold replaces, so

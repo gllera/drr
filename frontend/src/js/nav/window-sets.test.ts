@@ -11,7 +11,7 @@ import type { Page, PageReq, WindowDeps } from "../core-types"
 import type { ISetLaneWire } from "../format.gen"
 import * as model from "../model"
 import { FakeServer } from "../testkit/fake-server"
-import { CARD_CACHE_SIZE, EDGE_MARGIN, openOrdered, openSaved, resetCardCache } from "./window"
+import { CARD_CACHE_SIZE, EDGE_MARGIN, openOrdered, openSaved } from "./window"
 
 function wire(fake: FakeServer, over: Partial<WindowDeps> = {}) {
    const calls: string[] = []
@@ -200,16 +200,6 @@ describe("★ Saved (§6.6)", () => {
       expect(fresh.card(5)).toBeUndefined() // … into its own cache, not the new instance's
       await openOrdered(wire(fake).deps, ALL, false, "newest") // the new instance's cache gains 8
       expect([fresh.card(8)?.id, old.card(8), old.card(5)?.id]).toEqual([8, undefined, 5])
-   })
-
-   it("resetCardCache: the views opened after it start from an empty cache (a rollback, PROPOSED 5b-r)", async () => {
-      const fake = savedStore()
-      await openOrdered(wire(fake).deps, ALL, false, "newest") // the cache holds 0..5
-      model.saved.set([5])
-      const before = await openSaved(wire(fake, { listSaved: noSaves }).deps, SAVED)
-      resetCardCache()
-      const after = await openSaved(wire(fake, { listSaved: noSaves }).deps, SAVED)
-      expect([before.card(5)?.id, after.card(5)]).toEqual([5, undefined])
    })
 
    it("refuses a spec of the wrong kind", async () => {

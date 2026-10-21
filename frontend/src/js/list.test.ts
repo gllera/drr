@@ -355,7 +355,7 @@ describe("list", () => {
 
    // nav answers listAnchor() for the view it holds when the entry page lands,
    // and the build reads nav.view() a few microtasks later. An entry made in
-   // between (an instance or a rollback adoption) leaves the build a seed from
+   // between (an instance change, a Show-read flip) leaves the build a seed from
    // the replaced view. The entry is made here from inside nav's answer — the
    // real view's seed(), overridden once — which is exactly that gap.
    function enterDuringAnswer(tokens: string[]): void {

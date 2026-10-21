@@ -18,16 +18,7 @@ import { emptyView, isWatchKey, labelFor, SEARCH_PREFIX, WATCH_PREFIX, type Lane
 import { ghostAhead, ghostNeighbour } from "./nav/lane-saved"
 import { abortSearch, openSearchLane, searchSignal } from "./nav/lane-search"
 import { makeLane, sameLane } from "./nav/make-lane"
-import {
-   openOrdered,
-   openSaved,
-   pageReq,
-   resetCardCache,
-   unsentNote,
-   type Dir,
-   type LaneView,
-   type WindowCard,
-} from "./nav/window"
+import { openOrdered, openSaved, pageReq, unsentNote, type Dir, type LaneView, type WindowCard } from "./nav/window"
 import * as outbox from "./outbox"
 import { abortPrefetch, prefetchTarget, releasePrefetch, schedulePrefetch } from "./prefetch"
 import * as readstate from "./readstate"
@@ -836,26 +827,16 @@ export function markLaneRead(): readstate.MarkLaneHandle | null {
    return readstate.markLane(v.spec.token, v.newestShown(), resident, (id, feed) => v.inLane(id, feed))
 }
 
-// The gen the views were last reconciled to. A same-instance state with a
-// lower gen is a rollback (a restored drr.db, §4.2, RDR-05): it hands out the
-// ids above its last_id again, so no card cached or held for them may be
-// trusted, and a view's merge bound assumes gen only grows (5b-b, 5b-r).
-let reconciledGen = 0
-
 // After a refresh adopted a new gen (refresh.ts, outside the mutex): starts the
 // view's paging and returns at once (D35, §3.3). An ordered view pages newer
 // from its top range, a search's like any ordered lane's (D88: an after= page
 // adds the newer matches above and moves no resident row); ★ Saved refetches by
-// the refetch rule. A dead lane keeps its view: its cards stay resident. A
-// rollback starts a new card cache and enters the lane afresh.
+// the refetch rule. A dead lane keeps its view: its cards stay resident. The
+// gen only grows under one instance: a restore is a new instance (D99), so the
+// views never see a lower one (D130).
 export function onStoreRefreshed(): Promise<void> {
    abortPrefetch()
-   const gen = data.db.gen
-   if (gen < reconciledGen) {
-      resetCardCache()
-      reapplyLane()
-   } else if (active.view !== null) void active.view.pageNewer().catch(() => {})
-   reconciledGen = gen
+   if (active.view !== null) void active.view.pageNewer().catch(() => {})
    return Promise.resolve()
 }
 
@@ -1093,7 +1074,6 @@ onChange(
 onChange(
    () => model.instance(),
    () => {
-      reconciledGen = data.db.gen
       reapplyLane()
       model.cursor.set({ chron: -1, feedId: -1 })
       clearSavedGhost()

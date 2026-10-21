@@ -1076,6 +1076,18 @@ describe("onStoreRefreshed (§3.3)", () => {
       await vi.waitFor(() => expect(nav.view().isMember(14)).toBe(true))
       expect([nav.view().rows(14, "down", 3), nav.view().landing()]).toEqual([[13, 12, 11], 13])
    })
+
+   it("a newer gen keeps the view and pages it newer, however often it is reported", async () => {
+      await boot()
+      await nav.listAnchor()
+      const v = nav.view()
+      s.commit([{ f: 2 }])
+      await data.refresh()
+      await nav.onStoreRefreshed()
+      await nav.onStoreRefreshed() // the same gen again
+      expect(nav.view()).toBe(v)
+      await vi.waitFor(() => expect(v.isMember(14)).toBe(true))
+   })
 })
 
 describe("keys, labels and cycling", () => {
@@ -1290,59 +1302,6 @@ describe("gone articles (§7.6)", () => {
       expect(r.article).toEqual({ f: 1, a: w, t: "Story 10", c: undefined })
       expect(nav.currentChron()).toBe(10)
       await expect(nav.probeCurrent()).resolves.toMatchObject({ article: { t: "Story 10", c: undefined } })
-   })
-})
-
-describe("a rollback adoption (§4.2, RDR-05)", () => {
-   it("enters the lane afresh with a new card cache: a reused id is never served from an old card", async () => {
-      await boot()
-      s.commit([{ f: 2, t: "Later" }])
-      await data.refresh()
-      await nav.onStoreRefreshed() // reconciled to the new gen
-      await nav.listAnchor() // all: cards 0..14 enter the card cache
-      const epoch = model.laneEpoch()
-      s.gen-- // a restored drr.db: same instance, a gen below the one adopted (not below boot's)
-      await expect(data.refresh()).resolves.toBe("replaced")
-      await nav.onStoreRefreshed()
-      expect(model.laneEpoch()).toBe(epoch + 1)
-      expect(nav.view().landing()).toBe(-1)
-      nav.toggleSaved(5) // queued, so the server's saved list lacks it
-      await nav.switchFilter(nav.SAVED_TOKEN)
-      expect(nav.view().card(5)).toBe(undefined)
-   })
-
-   it("a rollback right after boot is one too: the instance's first state is the gen reconciled", async () => {
-      await boot()
-      await nav.listAnchor()
-      const epoch = model.laneEpoch()
-      s.gen-- // below boot's gen, with no refresh in between
-      await expect(data.refresh()).resolves.toBe("replaced")
-      await nav.onStoreRefreshed()
-      expect(model.laneEpoch()).toBe(epoch + 1)
-   })
-
-   it("a newer gen is no rollback: the view stays and pages newer, however often it is reported", async () => {
-      await boot()
-      await nav.listAnchor()
-      const v = nav.view()
-      s.commit([{ f: 2 }])
-      await data.refresh()
-      await nav.onStoreRefreshed()
-      await nav.onStoreRefreshed() // the same gen again
-      expect(nav.view()).toBe(v)
-      await vi.waitFor(() => expect(v.isMember(14)).toBe(true))
-   })
-
-   it("a re-import starts its own gens: the new instance's state is no rollback", async () => {
-      await boot()
-      s.commit([{ f: 2 }])
-      await data.refresh()
-      await nav.onStoreRefreshed() // reconciled to gen 3
-      s.reimport() // gen 1, under a new instance
-      await data.refresh() // the instance change enters the lane afresh
-      const epoch = model.laneEpoch()
-      await nav.onStoreRefreshed()
-      expect(model.laneEpoch()).toBe(epoch)
    })
 })
 

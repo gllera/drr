@@ -25,7 +25,7 @@ export const EDGE_MARGIN = 5
 // The module card cache (§6.6): the last cards any window absorbed, for this
 // instance. A source a ★ Saved view copies from, never the store a view reads.
 // Each view keeps the cache that was current when it opened, so a page an old
-// view absorbs after a reset never reaches the next one (§15 #21).
+// view absorbs after an instance change never reaches the next one (§15 #21).
 export const CARD_CACHE_SIZE = 5_000
 
 // D57: a q of more UTF-8 bytes than this answers 400, so it is never sent.
@@ -138,14 +138,16 @@ export interface LaneView {
 
 let cache: LRU<WindowCard> = makeLRU<WindowCard>(CARD_CACHE_SIZE)
 
-// Starts an empty card cache for the views opened from now on (PROPOSED
-// 5b-r). Ids are per instance, so an instance change calls it (a re-import
-// reuses them for other articles, §4.3); nav calls it on a rollback adoption,
-// which hands out ids above the restored last_id again (5f.4).
-export function resetCardCache(): void {
-   cache = makeLRU<WindowCard>(CARD_CACHE_SIZE)
-}
-onChange(() => model.instance(), resetCardCache)
+// An instance change starts an empty card cache for the views opened from now
+// on (5b-r): ids are per instance, and a re-import or a restore reuses them for
+// other articles (§4.3, D99). Nothing else does: under one instance an id is
+// never reused (D130).
+onChange(
+   () => model.instance(),
+   () => {
+      cache = makeLRU<WindowCard>(CARD_CACHE_SIZE)
+   },
+)
 
 // One card a view received, stamped with its page's rgen: it goes to the view's
 // card cache, and becomes resident unless the view holds it already — a card is

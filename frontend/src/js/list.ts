@@ -1215,7 +1215,7 @@ export async function render(anchorNow = false, onInteractive?: () => void): Pro
    const v = (lv = nav.view())
    // nav answered for the view it held when the entry page landed, and this
    // continuation runs some microtasks later. An entry made in between (an
-   // instance or a rollback adoption) has replaced that view: its seed is no
+   // instance change, a Show-read flip) has replaced that view: its seed is no
    // member of the view in hand — and an empty lane's −1 meets nav's view over
    // nothing (lane.ts emptyView, key ""), since a view nav just answered for is
    // open. Painted, either would sit under a key that already reads as current,
