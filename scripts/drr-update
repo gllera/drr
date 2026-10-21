@@ -28,10 +28,11 @@
 #              `drr version` prints the running binary's Schema: line: a schema
 #              change is scripts/drr-deploy's migration path (backup, stop,
 #              migrate, start). The replaced binary is kept as drr.prev and
-#              under versions/ with FILE, which keeps the newest three; then the
-#              unit is restarted and polled on its loopback until /api/overview
-#              names FILE's version and /api/state answers. A failed poll puts
-#              drr.prev back, restarts it and exits 1 (D123).
+#              under versions/ with FILE; then the unit is restarted and polled
+#              on its loopback until /api/overview names FILE's version and
+#              /api/state answers, and versions/ is pruned to the newest three.
+#              A failed poll puts drr.prev back, restarts it and exits 1,
+#              pruning nothing (D123).
 #
 # Without `drr --from`, the drr binary is not touched; a first install is
 # docs/SELF-HOSTING.md, section 2.
@@ -160,20 +161,29 @@ deploy_drr() {  # deploy_drr <file>
       echo "==> drr: $live is already $nv"
       return 0
    fi
+   # A kept build this run did not create stays kept on a rollback: it may be
+   # the very file a by-hand rollback pointed --from at.
+   local had_nv=
+   [ ! -e "$VERSIONS/$nv" ] || had_nv=1
    keep_copy "$live" "$BIN/drr.prev"
    keep_copy "$live" "$VERSIONS/$ov"
    install_bin "$tmp/drr" "$VERSIONS/$nv"
    install_bin "$tmp/drr" "$live"
-   prune_versions "$nv" "$ov"
    echo "==> drr: installed $nv (was $ov, kept as drr.prev); restarting $UNIT"
    systemctl restart "$UNIT" || true   # a unit that fails to start is the poll's to judge
    if healthy "$nv"; then
       echo "==> drr: $UNIT answers as $nv"
+      # Pruned only now: a failed deploy keeps every build it found.
+      prune_versions "$nv" "$ov"
       return 0
    fi
    echo "drr-update: drr: $UNIT does not answer as $nv after ${TIMEOUT}s: rolling back to $ov" >&2
    install_bin "$BIN/drr.prev" "$live"
-   if [ "$nv" = "$ov" ]; then keep_copy "$BIN/drr.prev" "$VERSIONS/$ov"; else rm -f "$VERSIONS/$nv"; fi
+   if [ "$nv" = "$ov" ]; then
+      keep_copy "$BIN/drr.prev" "$VERSIONS/$ov"
+   elif [ -z "$had_nv" ]; then
+      rm -f "$VERSIONS/$nv"
+   fi
    systemctl restart "$UNIT" || true
    healthy "$ov" || die "drr: the rollback to $ov does not answer either: see journalctl -u $UNIT"
    die "drr: rolled back to $ov ($nv did not come up: see journalctl -u $UNIT)"

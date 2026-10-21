@@ -447,10 +447,11 @@ the new version and `/api/state` answers, then checks the installed binary's sha
 
 On the host, `sudo /opt/drr/bin/drr-update drr --from FILE` installs a build with the running
 binary's schema and refuses any other. It keeps the replaced binary as `/opt/drr/bin/drr.prev`
-and the newest three builds as `/opt/drr/versions/<version>`, restarts the service, polls it as
-above for up to a minute (`DRR_HEALTH_TIMEOUT`), and when the new build does not answer puts
-`drr.prev` back, restarts it and exits 1. Going back a build by hand is the same command with a
-file from `/opt/drr/versions/`.
+and each build as `/opt/drr/versions/<version>`, restarts the service and polls it as above for up
+to a minute (`DRR_HEALTH_TIMEOUT`). When the new build answers, it prunes the kept builds to the
+newest three; when it does not, it puts `drr.prev` back, restarts it and exits 1, keeping every
+build it found. Going back a build by hand is the same command with a file from
+`/opt/drr/versions/`.
 
 **After an upgrade that changes the schema**, `drr serve` migrates `drr.db` when it starts, before
 it listens, and every other command refuses the old schema until then, `drr store backup`

@@ -202,6 +202,13 @@ check "update failed health: previous binary back" same "$dp/bin/drr" "$work/bui
 check "update failed health: the unit runs it" running vD
 check "update failed health: the failed build is not kept" test ! -e "$dp/versions/vE"
 check "update failed health: restarted twice" test "$(grep -c 'systemctl restart' "$DRR_FAKE/log")" -eq 2
+check "update failed health: the three kept builds stay" test "$(find "$dp/versions" -type f | wc -l)" -eq 3 -a -f "$dp/versions/vB"
+# A by-hand rollback (docs/SELF-HOSTING.md, section 9) points --from at a kept
+# build; when that build does not come up either, it stays kept.
+echo vC > "$DRR_FAKE/broken"
+up drr --from "$dp/versions/vC"
+check "update kept build failed health: rolled back" grep -q "rolled back to vD" "$err"
+check "update kept build failed health: the build it was pointed at stays" test -f "$dp/versions/vC"
 rm -f "$DRR_FAKE/broken"
 
 up drr --from "$work/builds/junk"
