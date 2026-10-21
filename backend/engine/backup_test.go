@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"math/rand/v2"
 	"os"
@@ -108,9 +110,9 @@ func integrityOf(t *testing.T, s *Store) []string {
 }
 
 // D78: BackupTo's copy is the whole database. Opened as a store of its own,
-// it holds the same ids, byte-identical bodies, the same settings and
-// sequence, passes integrity_check and checks clean; the size it returns is
-// the file's.
+// it holds the same ids, byte-identical bodies, the same settings but a new
+// instance (D99) and the same sequence, passes integrity_check and checks
+// clean; the size it returns is the file's.
 func TestBackupToCopiesEveryBody(t *testing.T) {
 	s := openT(t, Options{})
 	feed := addFeed(t, s, "https://a.example/f")
@@ -139,13 +141,65 @@ func TestBackupToCopiesEveryBody(t *testing.T) {
 	if got, want := articleRows(t, c), articleRows(t, s); !slices.Equal(got, want) {
 		t.Errorf("copy rows differ from the store's")
 	}
-	if got, want := settingsOf(t, c), settingsOf(t, s); got != want {
-		t.Errorf("copy settings %+v, want %+v", got, want)
+	cs, ss := settingsOf(t, c), settingsOf(t, s)
+	if cs.Instance == ss.Instance {
+		t.Errorf("copy instance %s is the store's; want a new one (D99)", cs.Instance)
+	}
+	if cs.Instance = ss.Instance; cs != ss {
+		t.Errorf("copy settings %+v, want %+v but the instance", cs, ss)
 	}
 	if got := integrityOf(t, c); !slices.Equal(got, []string{"ok"}) {
 		t.Errorf("copy integrity_check = %v", got)
 	}
 	requireClean(t, c)
+}
+
+// D99: a backup is a new instance. Each copy's settings.instance is a
+// fresh random 128-bit value (32 hex digits), unlike the store's and every
+// other copy's, so a restored copy is never taken for the store it came from:
+// the reader adopts it as a replacement (spec §4.4), and an id the restore
+// hands out again is never served from a cache keyed on the old instance. The
+// rotation leaves the copy in rollback-journal mode (header bytes 18 and 19
+// both 1) with nothing beside it, and is made through a path SQLite's URIs
+// would misread ('?', '#', a '%' escape) as through a plain one.
+func TestBackupToRotatesTheInstance(t *testing.T) {
+	s := openT(t, Options{})
+	phase(t, s, 1000, addFeed(t, s, "https://a.example/f"), "one")
+	seen := map[string]bool{s.Instance(): true}
+	for _, name := range []string{"plain", "plain-again", "a?b#c%41d"} {
+		dir := filepath.Join(t.TempDir(), name)
+		if err := os.Mkdir(dir, 0o750); err != nil {
+			t.Fatal(err)
+		}
+		dst := filepath.Join(dir, FileName)
+		if _, err := s.BackupTo(ctx, dst); err != nil {
+			t.Fatalf("BackupTo into %q: %v", name, err)
+		}
+		requireEntries(t, dir, FileName)
+		hdr := make([]byte, 20)
+		f, err := os.Open(dst)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = io.ReadFull(f, hdr)
+		_ = f.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if hdr[18] != 1 || hdr[19] != 1 {
+			t.Errorf("%q: header bytes 18-19 = %d %d, want 1 1 (rollback journal, not WAL)", name, hdr[18], hdr[19])
+		}
+		// Open refuses '?', '#' and '%' in a data dir: open the copy from a plain one.
+		plain := t.TempDir()
+		if err := os.Rename(dst, filepath.Join(plain, FileName)); err != nil {
+			t.Fatal(err)
+		}
+		inst := openAt(t, plain, Options{}).Instance()
+		if b, err := hex.DecodeString(inst); err != nil || len(b) != 16 || seen[inst] {
+			t.Errorf("%q: copy instance %q; want 32 hex digits, new (seen: %v)", name, inst, seen)
+		}
+		seen[inst] = true
+	}
 }
 
 // Review Focus 3: a backup taken while another process commits is one

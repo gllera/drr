@@ -84,14 +84,25 @@ func migrateV1(ctx context.Context, tx *sql.Tx, _ string) error {
 	if _, err := tx.ExecContext(ctx, fmt.Sprintf("PRAGMA application_id = %d", ApplicationID)); err != nil {
 		return err
 	}
-	var b [16]byte
-	if _, err := rand.Read(b[:]); err != nil {
+	instance, err := newInstance()
+	if err != nil {
 		return err
 	}
-	_, err := tx.ExecContext(ctx, `INSERT INTO settings(key, value) VALUES
+	_, err = tx.ExecContext(ctx, `INSERT INTO settings(key, value) VALUES
 		('instance', ?), ('gen', 0), ('rgen', 0), ('fetched_at', 0), ('pack', 0), ('pack_size', 0)`,
-		hex.EncodeToString(b[:]))
+		instance)
 	return err
+}
+
+// newInstance is a fresh settings.instance: 128 random bits in hex, drawn
+// when a database is created and again for every backup's copy (BackupTo,
+// D99).
+func newInstance() (string, error) {
+	var b [16]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(b[:]), nil
 }
 
 // dropV1Refs drops schema 1's member references (D74). migrateV2 runs it

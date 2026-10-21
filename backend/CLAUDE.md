@@ -43,7 +43,7 @@ untagged binary serves the stub page instead of the reader).
 | Package | What it owns |
 |---|---|
 | `.` (main) | The CLI (kong), `drr serve` and its routes, the MCP server, the fetch cycle, and the store session (`db.go`) the commands use over the engine |
-| `engine/` | The whole storage layer (D74): `drr.db` and every SQL statement, the article rows and their `bodies` rows (`member.go`: the member encoding), the write protocol, the read side (state, pages, search), read state, expiry, asset accounting, `store check`/`--repair` (SQL only, each body's gzip framing against its `isize` included, an article without a body row and a body row without an article, then a listing of `assets/` whose stranded atomic-write leftovers are warnings, D78; a repair deletes an orphan body and refuses over a failing `integrity_check`, a damaged body or a bodiless article), FTS5's merge policy (`ftsmerge.go`, D78: `ensureFTSConfig` and `MergeFTS`, one budgeted merge round per write transaction) and `drr.db`'s whole-file operations (`backup.go`, D78: `BackupTo`, `VACUUM INTO` a temporary name, fsynced, then hard-linked or renamed into place; `Vacuum`, `VACUUM` on the write connection then a `TRUNCATE` checkpoint; `ReferencedAssetKeys` over a snapshot). It also holds `drr.db`'s connection layer (`sqldb.go`, `schema.go`: the mandatory pragmas, the read pool and the one-connection write pool, the migrations — schema 3 adds the covering indexes `articles_feed_fetched` and `articles_id_feed` (D76), schema 4 moves the bodies into `bodies(id, body)` by a sliced table rebuild (D77), schema 5 adds `seen.window` and moves each feed's `bg` into window rows (a malformed `bg` is a warning, its feed skipped), then drops `feeds.bg` (D92) — and the per-write preconditions) and the `assets/` tree's five `Asset*` methods on `*Store` plus `SweepTempLeftovers`, the store-wide sweep of stale `<key>.tmp.<pid>.<n>` leftovers (`assetstore.go`) |
+| `engine/` | The whole storage layer (D74): `drr.db` and every SQL statement, the article rows and their `bodies` rows (`member.go`: the member encoding), the write protocol, the read side (state, pages, search), read state, expiry, asset accounting, `store check`/`--repair` (SQL only, each body's gzip framing against its `isize` included, an article without a body row and a body row without an article, then a listing of `assets/` whose stranded atomic-write leftovers are warnings, D78; a repair deletes an orphan body and refuses over a failing `integrity_check`, a damaged body or a bodiless article), FTS5's merge policy (`ftsmerge.go`, D78: `ensureFTSConfig` and `MergeFTS`, one budgeted merge round per write transaction) and `drr.db`'s whole-file operations (`backup.go`, D78: `BackupTo`, `VACUUM INTO` a temporary name, a new `instance` written into it (D99), fsynced, then hard-linked or renamed into place; `Vacuum`, `VACUUM` on the write connection then a `TRUNCATE` checkpoint; `ReferencedAssetKeys` over a snapshot). It also holds `drr.db`'s connection layer (`sqldb.go`, `schema.go`: the mandatory pragmas, the read pool and the one-connection write pool, the migrations — schema 3 adds the covering indexes `articles_feed_fetched` and `articles_id_feed` (D76), schema 4 moves the bodies into `bodies(id, body)` by a sliced table rebuild (D77), schema 5 adds `seen.window` and moves each feed's `bg` into window rows (a malformed `bg` is a warning, its feed skipped), then drops `feeds.bg` (D92) — and the per-write preconditions) and the `assets/` tree's five `Asset*` methods on `*Store` plus `SweepTempLeftovers`, the store-wide sweep of stale `<key>.tmp.<pid>.<n>` leftovers (`assetstore.go`) |
 | `mod/` | The content pipeline's modules (`#sanitize`, `#minify`, `#readability`, `#filter`, `#dedupmedia`, `#unlazy`, `#embed`, `#enclosure`, `#untrack`, `#selfhost`), external mods, the subprocess environment and secret scopes |
 | `ingest/` | Ingest strategies: the built-in `#feed` parser and discovery, and the external-command protocol |
 | `importer/`, `internal/srrimport/` | `drr import srr` (spec §6), over srr's v3 decoders frozen at `drr-fork-point` (no coverage floor; never edited except to follow a decoder bug, and once for D96's move to `jsonx`) |
@@ -287,9 +287,9 @@ masked.
   `TestFetchLoopCycleLongerThanIntervalRunsNextAtOnce`),
   `TestCloseCycleSweepsLeftoversOncePerUTCDay`, `TestCloseCycleSweepsTheCacheOncePerUTCDay` and
   `TestCloseCycleFailedSessionDoesNotConsumeTheSweepDay`;
-  `backup_test.go` (`TestBackupTo*`: every body, a snapshot under concurrent writes and under
-  another process's write lock, refused targets, the rename where hard links fail, no file after a
-  failure; `TestReferencedAssetKeysListsLiveKeysOnly`); `TestSweepTempLeftovers*`
+  `backup_test.go` (`TestBackupTo*`: every body, a new instance per copy, a snapshot under
+  concurrent writes and under another process's write lock, refused targets, the rename where hard
+  links fail, no file after a failure; `TestReferencedAssetKeysListsLiveKeysOnly`); `TestSweepTempLeftovers*`
   (`assetstore_test.go`), and `TestCheckWarnsAboutLeftovers` and `TestRepairSweepsStaleLeftovers`
   (`check_test.go`). `ftsmerge_probe_test.go`'s `TestFTSMergeProbe` is D78's measurement harness
   over a copy of the data dir `DRR_FTS_PROBE` names, skipped without it; a measurement, never a
@@ -356,7 +356,10 @@ masked.
   `TestRemoveFeedMergesAfterDone`, `TestReadOnlyCommandsNeverWriteFTSConfig`),
   `TestCloseCycleMergesAfterTheSession`, `TestStoreCheckRepairMergesAfterItsCommit` and
   `TestImportSrrMergesThePublishedStore`. `cmd_store_backup_test.go` and `cmd_store_vacuum_test.go`
-  drive the two commands (`TestStoreCommandsRefuseAMissingStore`: neither creates a store);
+  drive the two commands (`TestStoreCommandsRefuseAMissingStore`: neither creates a store), and
+  `serve_backup_test.go` serves a `store backup --assets` DIR through the read API as a restore
+  would (`TestStoreBackupServesAsANewInstance`: the source's state, members and asset bytes under a
+  new instance, the old one 412, D99);
   `leftover_sweep_test.go` (`TestCloseCycleSweepsStrandedLeftovers`) and
   `leftover_sweep_linux_test.go` (`TestServeStartupSweepsStrandedLeftovers`) the leftover sweep.
 - **Helpers** — `testhelpers_test.go` (`testGlobals`, which also fails a test that leaves a fetch

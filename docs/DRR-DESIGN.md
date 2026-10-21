@@ -238,7 +238,9 @@ CLI and flag changes:
   `drr.db` by `VACUUM INTO`, which reads one snapshot and takes no write lock, written under a
   temporary name in `DIR`, fsynced and only then hard-linked to `DIR/drr.db`, or renamed to it after
   a second check where hard links fail (no crash leaves a partial one; neither replaces an existing
-  file, but for the rename's window of two system calls), and with `--assets` every asset key the
+  file, but for the rename's window of two system calls); the copy gets a new `instance` before it
+  is published (D99), so a restore is adopted as a replacement (§4.4) and an id it hands out
+  again is never served from a reader's cache of the old instance; and with `--assets` every asset key the
   snapshot's `asset_refs` references (`n > 0`) is hard-linked into `DIR/assets/` (copied only across filesystems; a link failing on one is an
   error, D98); a
   referenced file already swept is a warning, the only report of it (`store check` stats no asset
@@ -526,7 +528,8 @@ asset_refs(key TEXT PRIMARY KEY, n INTEGER NOT NULL, owner_feed INTEGER,
 article_assets(article_id INTEGER NOT NULL, key TEXT NOT NULL,   -- the asset keys each live
                PRIMARY KEY(article_id, key)) WITHOUT ROWID       -- article's content references
 settings(key TEXT PRIMARY KEY, value)
-  -- instance (random 128-bit, set when the database is created), dd (store dedup default),
+  -- instance (random 128-bit, set when the database is created and drawn again in every
+  -- `store backup` copy, D99), dd (store dedup default),
   -- gen, rgen, fetched_at, seen_evicted_day (the UTC day of the seen pool's last age pass),
   -- checkpoint:<name> (D94: JSON {"id":N,"at":unix}, N from -1 to the newest article id;
   -- name 1-32 of a-z, 0-9, _ and -, starting with a letter or digit; written by MCP alone,

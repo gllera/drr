@@ -531,8 +531,10 @@ it decodes back and compares (0: all). Spec §6 is the full contract.
   only complete (written under a temporary name, fsynced, then hard-linked or renamed into place),
   and a `DIR` that already holds a `drr.db` is refused. `--assets` hard-links (or, across filesystems, copies)
   every asset the snapshot references into `DIR/assets/`; a referenced file already gone is a
-  warning on stderr, and the command still exits 0. Restore `drr.db` and `assets/` from the same
-  `DIR`; [`docs/SELF-HOSTING.md`](../docs/SELF-HOSTING.md) §8 has a daily cron line and the restore.
+  warning on stderr, and the command still exits 0. The copy is a new instance (D99): readers
+  adopt a restore of it as a replacement, dropping their caches and queued marks. Restore `drr.db`
+  and `assets/` from the same `DIR`; [`docs/SELF-HOSTING.md`](../docs/SELF-HOSTING.md) §8 has a
+  daily cron line and the restore.
 - `drr store vacuum` rebuilds `drr.db` without its free pages (SQLite's `VACUUM`, then a WAL
   checkpoint) and prints `drr.db: <before> → <after> bytes`: the one way the file shrinks after a
   large deletion, and drr never runs it on its own. It holds the write lock for the whole run

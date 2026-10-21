@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -22,6 +23,13 @@ import (
 // serves and fetches: every transaction committed before it began, none
 // after, and never part of one. It is written without free pages, in
 // rollback-journal mode (drr switches it back to WAL when it opens it).
+//
+// The copy is a new instance (D99): its settings.instance is drawn
+// afresh before it is published. A restore hands out again the ids the store
+// allocated after the snapshot, and the reader drops its cached articles and
+// cards and its queued marks only when the instance changes (spec §4.4):
+// under the old instance a reused id would be answered from those caches
+// with another article, and a queued mark would land on that article.
 //
 // dbPath appears only complete, so no crash leaves a file there that looks
 // like a backup: VACUUM INTO writes a temporary file in the same directory
@@ -69,6 +77,9 @@ func (s *Store) BackupTo(ctx context.Context, dbPath string) (bytes int64, err e
 		backupClaimed(tmp)
 	}
 	if err = s.db.vacuumInto(ctx, tmp); err != nil {
+		return 0, fmt.Errorf("backup to %s: %w", path, err)
+	}
+	if err = rotateInstance(ctx, tmp); err != nil {
 		return 0, fmt.Errorf("backup to %s: %w", path, err)
 	}
 	if bytes, err = syncFile(tmp); err != nil {
@@ -155,6 +166,38 @@ func (d *sqlDB) vacuumInto(ctx context.Context, path string) error {
 	defer func() { _ = conn.Close() }()
 	_, err = conn.ExecContext(ctx, `VACUUM INTO ?`, path)
 	return mapBusy(err)
+}
+
+// rotateInstance writes a new settings.instance into the finished copy at
+// path, BackupTo's private temporary file, on one connection of its own
+// opened mode=rw (never creating a file) and closed before it returns. The
+// connection keeps SQLite's default rollback journal, so the copy stays out
+// of WAL mode and the commit deletes its -journal; BackupTo fsyncs the file
+// after. The path is percent-encoded into the file: URI, so a '?', '#' or
+// '%' in it names this file and no other.
+func rotateInstance(ctx context.Context, path string) error {
+	instance, err := newInstance()
+	if err != nil {
+		return err
+	}
+	uri := (&url.URL{Scheme: "file", Path: filepath.ToSlash(path), RawQuery: "mode=rw"}).String()
+	db, err := sql.Open("sqlite", uri)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = db.Close() }()
+	db.SetMaxOpenConns(1)
+	res, err := db.ExecContext(ctx, `UPDATE settings SET value = ? WHERE key = 'instance'`, instance)
+	if err != nil {
+		return fmt.Errorf("new instance: %w", err)
+	}
+	switch n, err := res.RowsAffected(); {
+	case err != nil:
+		return fmt.Errorf("new instance: %w", err)
+	case n != 1:
+		return fmt.Errorf("new instance: %d settings.instance rows updated, want 1", n)
+	}
+	return db.Close()
 }
 
 // syncFile fsyncs path and returns its size.
