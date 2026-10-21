@@ -1007,10 +1007,12 @@ As in srr, except:
   past 6 h, crit past 24 h or never fetched while feeds exist) and, when the pulse is not ok, the line
   "last fetch <when> — fetch loop may be down" — and ends in its own actions row: **Fetch all** (the
   one fetch runner's button, reading "Cancel" while the cycle runs, with the readout "Fetching… N
-  feeds, K new" per frame and "Fetched N feeds, K new" at the end, ", F failed" when any; closing the
-  card aborts it; a second cycle is refused in place, never queued) and **Maintenance…** (the dialog,
-  which carries the same button with the per-feed log). The tag card (a Manage-face caption, on the
-  same overlay) has no actions row.
+  feeds, K new" per frame and "Fetched N feeds, K new" at the end, ", F failed" when any; Cancel and
+  closing the card stop only the stream, and the cycle runs on to its end on the server (D104), which
+  Cancel's readout says; a second Fetch all while this page streams one is refused in place, never
+  queued, and one started after a Cancel waits on the server for the cycle still running) and
+  **Maintenance…** (the dialog, which carries the same button with the per-feed log). The tag card (a
+  Manage-face caption, on the same overlay) has no actions row.
 
 ### 5.4 Light offline
 

@@ -1124,9 +1124,11 @@ function storeActions(): HTMLElement {
 
 // One "Fetch all" cycle painted into the store card: the readout counts the
 // frames as they stream ("Fetching… N feeds, K new"), then the result
-// ("Fetched N feeds, K new, F failed", or what cancelled it); a rejection —
-// the lock's 409, a cycle already running — goes in an error box. After the
-// card closed (fetching moved on) nothing here touches the DOM.
+// ("Fetched N feeds, K new, F failed"). The cycle runs under the server's
+// fetch loop, not the request (D104): Cancel only stops watching, and the
+// readout says the cycle runs on to its end. A rejection — the lock's 409, a
+// cycle already running — goes in an error box. After the card closed
+// (fetching moved on) nothing here touches the DOM.
 async function fetchAllInto(row: HTMLElement, btn: HTMLButtonElement, ctl: AbortController): Promise<void> {
    fetching?.abort()
    fetching = ctl
@@ -1152,7 +1154,10 @@ async function fetchAllInto(row: HTMLElement, btn: HTMLButtonElement, ctl: Abort
       )
       if (fetching !== ctl) return
       const counts = `${r.feeds} feeds, ${r.fresh} new${r.failed > 0 ? `, ${r.failed} failed` : ""}`
-      line.textContent = r.error === "cancelled" ? `Cancelled after ${counts}` : `Fetched ${counts}`
+      line.textContent =
+         r.error === "cancelled"
+            ? `Stopped watching after ${counts}: the cycle runs on to its end on the server`
+            : `Fetched ${counts}`
       if (r.error && r.error !== "cancelled") {
          const box = el("p", "srr-info-error")
          box.textContent = r.error
@@ -1197,7 +1202,8 @@ function openInfoDialog(title: string, body: Node): void {
    closeInfo = openModal(infoDialog, infoBodyEl, () => body, {
       focusables: "a[href], button, [tabindex]",
       onClose: () => {
-         // A card closed mid-fetch takes its stream with it (design §3.2).
+         // A card closed mid-fetch takes its stream with it (design §3.2); the
+         // cycle itself runs on to its end on the server (D104).
          fetching?.abort()
          fetching = null
          closeInfo = null

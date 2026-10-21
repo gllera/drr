@@ -2138,7 +2138,9 @@ describe("the Manage face", () => {
       expect(manageFetch.fetchAll).toHaveBeenCalledTimes(1)
    })
 
-   it("Cancel while running aborts the cycle's signal and says so", async () => {
+   // The cycle runs under the server's fetch loop, not the request (D104):
+   // Cancel only stops this stream, and the readout says the cycle runs on.
+   it("Cancel while running aborts the stream's signal and says the cycle runs on", async () => {
       manageFetch.fetchAll.mockImplementationOnce(async (hd, s) => {
          hd.onFeed?.({ id: 1, title: "A", new: 1 })
          await new Promise<void>((r) => s?.addEventListener("abort", () => r()))
@@ -2152,7 +2154,9 @@ describe("the Manage face", () => {
       btn.click() // cancels; no second cycle starts
       await settle()
       expect(manageFetch.fetchAll).toHaveBeenCalledTimes(1)
-      expect($(".srr-info-new").textContent).toBe("Cancelled after 1 feeds, 1 new")
+      expect($(".srr-info-new").textContent).toBe(
+         "Stopped watching after 1 feeds, 1 new: the cycle runs on to its end on the server",
+      )
       expect(btn.textContent).toBe("Fetch all")
    })
 
