@@ -4,7 +4,8 @@ The deployment shape for drr: one box, one process (`drr serve`) on a loopback p
 proxy in front doing TLS and forward authentication. drr has no authentication of its own, so the
 proxy is the single gate: every read of the store goes through drr's API behind it. Everything here
 uses `example.com` placeholders and example paths; substitute your own. The design record is
-[`DRR-DESIGN.md`](DRR-DESIGN.md) (§2.6 is the security baseline, §7 the first deployment beside srr).
+[`DRR-DESIGN.md`](DRR-DESIGN.md) (§2.6 is the security baseline, §6 its history, the first deployment
+beside srr included).
 
 ## 1. Shape
 

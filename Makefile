@@ -335,7 +335,7 @@ drr-deploy-test:
 
 .PHONY: check-docs
 
-# check-docs: the docs gate (spec §8's docs reset): the markdown cites only
+# check-docs: the docs gate (spec §8): the markdown cites only
 # paths that exist (scripts/check-docs.sh says what counts as one). Its test
 # runs first, like check-coverage-test's, because a gate that cannot fail is
 # worse than none. Pure bash + git, a few seconds, so it runs inside

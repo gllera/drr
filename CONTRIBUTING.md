@@ -16,8 +16,8 @@ make gate            # verify, the browser and race suites in parallel, then per
 - The read API's wire types are generated, never hand-mirrored: change the Go declarations in
   `backend/api_dto.go` and run `make generate`; `make verify` fails if
   `frontend/src/js/format.gen.ts` is stale.
-- [`docs/DRR-DESIGN.md`](docs/DRR-DESIGN.md) is the design: read its storage engine (§3) and API
-  (§4) sections before touching the write path, a query or a route.
+- [`docs/DRR-DESIGN.md`](docs/DRR-DESIGN.md) is the design record, frozen in October 2026: read its
+  storage engine (§3) and API (§4) sections before touching the write path, a query or a route.
 - Commit messages follow the conventional-prefix style in `git log`.
 
 ## Scope

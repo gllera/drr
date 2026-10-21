@@ -1,24 +1,12 @@
 # drr — a server-read fork of SRR
 
-**Status:** design approved section by section on 2026-10-05; this document is the written spec. Revised
-the same day twice: after a three-lens adversarial review (code facts, gaps, feasibility), then after a
-six-lens simplification/optimization review whose 28 accepted changes and three operator answers are
-folded in. Amended 2026-10-18 for D74: the article bodies moved from packs into their SQLite rows
-(schema version 2), and the storage text of §2.3, §2.4, §3, §4.1, §6 and §8 describes drr as built;
-the pack-era decisions and measurements it replaces are kept as history where they explain a choice.
-Amended again the same day for D75: a fetch cycle commits each feed in its own short write
-transaction as soon as that feed is ready, and a cycle-end session stamps `fetched_at`, evicts,
-expires and sweeps (§2.3, §2.4, §3.3–§3.5, §8); the single write phase this replaces is kept as
-history. Amended for D77: schema version 4 keeps each body in its own `bodies` row, written and
-deleted in the transaction of its article row (§2.3, §2.4, §3.2–§3.5, §8). Amended for D78: FTS5
-merges its segments in budgeted rounds of their own after the cycle end, `drr store backup` and
-`drr store vacuum` are new, and stranded asset temp files are swept store-wide (§2.3, §2.4,
-§3.3, §3.5, §3.6, §11). Amended for D92: schema version 5 moves each feed's boundary-GUID snapshot
-(`feeds.bg`) into the `seen` table as a `window` bit (§2.4, §3.3, §3.4, §6, §8). Amended for
-D118: `drr import srr` is retired, and §6 and §7 are one history paragraph each (§2.4, §3.3,
-§3.4, §8).
-**Repo:** `~/ws/drr` (new). This file lives in srr's git-ignored `docs/superpowers/specs/` until the
-drr repo exists, then becomes drr's first commit.
+**Status: frozen, the October 2026 record** (D131). Approved section by section on 2026-10-05
+and amended in place while drr was built (D74, D75, D77, D78, D92, D100, D118 and the 2026-10-21
+review), this document describes drr as of October 2026 and is not amended any more. Later
+decisions are only in the local decision log (the repository's root `CLAUDE.md` says where), which
+wins where the two disagree; the code and its tests are the current truth. Section numbers are kept,
+since the code and the guides cite them: §6 is the history in one paragraph, and §7, §9 and §10,
+history too, are folded into it.
 
 ## 1. Purpose and decisions
 
@@ -67,7 +55,7 @@ multi-store, Windows.
 
 ### 2.1 Repository and names
 
-- Created by `git clone ~/ws/srr ~/ws/drr` **after** the 2026-10-05 srr security fix (§9) is on srr's
+- Created by `git clone ~/ws/srr ~/ws/drr` **after** the 2026-10-05 srr security fix (§6) is on srr's
   local main, so drr inherits it; the fork commit is tagged `drr-fork-point`. Full history is kept. No
   GitHub repo is created and nothing is pushed until the operator decides (visibility included).
 - Renamed so nothing collides with srr on the same box: Go module `srr` → `drr` (69 import sites;
@@ -121,7 +109,7 @@ there is no redirect and the reader's hash grammar (§5.3) did not grow.
   the tooltip, the feed card's status line carrying the detail). No counts, no scope chips, no
   WATCH, and independent of "Show read" (never-fetched and fully read feeds are
   listed). Its only entry is the settings menu's **Manage feeds…**; closing the panel leaves it, and
-  the toolbar's filter button always opens the Filter face. A feed row tap opens the **feed card**,
+  a tap on the lane capsule always opens the Filter face (D97). A feed row tap opens the **feed card**,
   the one feed dialog: admin's fields (title, URL + probe, tag, recipe, no-title, expiry, dedup
   days/title, the Advanced fold: ingest, pipe steps, secret scopes; Tag and Recipe side by side),
   then the status and content lines (§5.3), Save, Delete (confirmed; the question states how many of the feed's articles are
@@ -294,9 +282,9 @@ CLI and flag changes:
   `db_out.go`'s syndication, `cmd_frontend.go`, multi-store (`mounts.ts`, peer refresh, SW
   multi-root), `/sync` (`serve_sync.go`, `sync.ts`).
 - Tests that exist only for the static contract: `e2e/contract`, the static parts of `e2e/browser`,
-  `e2e/stress`, the pack chaos/crash harnesses, idx fuzzers. Each is deleted in the §10 step that
-  makes it unrunnable, and its §8 counterpart lands no later than the step that builds what it tests
-  (§10 names both).
+  `e2e/stress`, the pack chaos/crash harnesses, idx fuzzers. Each was deleted in the build step
+  that made it unrunnable (§6), and its §8 counterpart landed no later than the step that built what
+  it tests.
 
 ### 2.6 Security baseline
 
@@ -359,8 +347,8 @@ Inherited from the srr fix and kept as invariants:
   assets/<2hex>/<16hex><ext>        content-addressed self-hosted media (unchanged grammar)
 ```
 
-Until D74 the bodies lived in `packs/<n>.gz` (append-only, rotated at 64 MiB). A data dir migrated
-from schema version 1 may still hold that directory; nothing in this drr reads or writes it (§3.4).
+A data dir migrated from schema version 1 may still hold a `packs/` directory, where the bodies
+lived until D74 (§6); nothing in this drr reads or writes it.
 
 ### 3.2 Bodies
 
@@ -373,11 +361,6 @@ id, and the article's row keeps `isize`, the length of the JSON it inflates to (
 full record — title included, duplicated from the row's columns — makes the body the source of truth
 for the article: every other article column is derivable from it. v1 ships only the check (§2.4); a
 rebuild tool is out of scope.
-
-Until D74 the members were concatenated into packs (valid multi-member gzip files), written beside
-the SQLite transaction; schema version 2 moved each member into its row unchanged, and schema
-version 4 (D77) moved it on, unchanged again, into a `bodies` row of its own, so the rows a mark,
-count or scan reads hold no body.
 
 Measured basis (82,435 real articles, 420.5 MB raw → 151.8 MB of members): level 9 saves 0.17 %,
 zopfli 2.65 % at ~260 ms CPU per article, level 1 costs +10.3 %; dropping `f/a/p/t/g` from members
@@ -480,11 +463,6 @@ grace period runs out) a feed already fetched commits, a fetch the cancellation 
 nothing, a feed not yet started is not fetched, and the cycle end runs; every transaction runs
 under a context the caller cannot cancel (D50).
 
-Until D75 the fan-out was followed by one **write phase**: a single transaction ran steps 2–4 for
-every fetched feed, with expiry in it, and every write phase swept. A write phase with nothing to
-append ran the same transaction without step 1; the cycle-end session's empty insert keeps that
-rule.
-
 A crash before `COMMIT` leaves nothing a reader can see: SQLite rolls the whole transaction back,
 the bodies included, and readers read only committed rows. There is no recovery step; each
 transaction's one `COMMIT` is the whole crash argument. (Before D74, a crash could leave bytes past
@@ -492,40 +470,19 @@ transaction's one `COMMIT` is the whole crash argument. (Before D74, a crash cou
 
 ### 3.4 Schema (version 5)
 
-The schema is [`backend/engine/testdata/schema.sql`](../backend/engine/testdata/schema.sql): every
-object as `sqlite_schema` stores its text, with each table's and index's columns as `PRAGMA
-table_xinfo` and `index_xinfo` report them. `TestSchemaGolden` pins a fresh store to it, and the
-baseline (below) executes that text verbatim. Columns this spec calls JSON are TEXT holding JSON. In
-short:
+The schema is the golden [`backend/engine/testdata/schema.sql`](../backend/engine/testdata/schema.sql)
+(D100): every object as `sqlite_schema` stores its text, with each table's and index's columns as
+`PRAGMA table_xinfo` and `index_xinfo` report them. `TestSchemaGolden` pins a fresh store to it, and
+the baseline (below) executes that text verbatim, so the golden, not this section, lists the tables,
+columns and indexes. Columns this spec calls JSON are TEXT holding JSON. What the golden cannot show
+follows: the settings rows, the migrations and the rules the schema encodes.
 
-- `feeds`: `id` (`AUTOINCREMENT`, never reused) and `url` (unique); the reader-facing `title`,
-  `tag`, `nt`, `exp`; the config `recipe`, `ingest`, `pipe`, `secrets`, `dd`, `dt`; the fetch state
-  `etag`, `last_modified`; the health `wm`, `ferr`, `last_ok`, `fail_streak`, `last_new`; the
-  counters `cb` (Σ `isize` of live articles), `ab` (Σ `asset_refs.size` owned, `n > 0`), `total`
-  and `unread` (live rows); `created_at`.
-- `articles`: `id` (`AUTOINCREMENT`, the article's permanent id, "chron"), `feed_id` (references
-  `feeds`), `fetched_at`, `published`, `title`, `lang`, `read`, `saved` (the ★ Saved sequence; NULL
-  is not saved) and `isize` (the JSON length its body inflates to). Indexes: `(feed_id, id)`, the
-  unread rows' `(feed_id, id)` and `(id)`, the saved rows' `saved`, and the covering
-  `(feed_id, fetched_at)` (the expiry probe, `drr art`'s window) and `(id, feed_id)` (D76), so a
-  statement needing only those columns reads no row.
-- `bodies(id, body)`: each article's gzip member (§3.2), byte for byte, 1:1 with its row and
-  written and deleted in its transaction (D77). It has no foreign key: the engine keeps the two in
-  step, and `drr store check` audits it.
-- `articles_fts`: FTS5 over the FOLDED title (foldSearchText), contentless with
-  `contentless_delete=1`, `detail=full`, `tokenize='unicode61 remove_diacritics 0'` and
-  `prefix='3'`, written by Go code inside the commit transaction (no triggers); rowid = article id.
-- `recipes`; `watch_rules` with its `total` and `unread` counters; `watch_hits(article_id, rule,
-  read)`, indexed by rule over every hit and over the unread ones.
-- `seen(feed_id, hash)` with `day` and `window` (1: in the feed's last non-empty response, D92).
-- `asset_refs(key)` with `n`, `owner_feed` and `size`; `article_assets(article_id, key)`, the asset
-  keys each live article's content references.
-- `settings(key, value)`: `instance` (random 128-bit, set when the database is created and drawn
-  again in every `store backup` copy, D99), `dd` (store dedup default), `gen`, `rgen`,
-  `fetched_at`, `seen_evicted_day` (the UTC day of the seen pool's last age pass),
-  `checkpoint:<name>` (D94: JSON `{"id":N,"at":unix}`, N from -1 to the newest article id; name 1-32
-  of a-z, 0-9, _ and -, starting with a letter or digit; written by MCP alone, bumps neither `gen`
-  nor `rgen`).
+**Settings rows.** `settings(key, value)` holds `instance` (random 128-bit, set when the database is
+created and drawn again in every `store backup` copy, D99), `dd` (the store's dedup default), `gen`,
+`rgen`, `fetched_at`, `seen_evicted_day` (the UTC day of the seen pool's last age pass) and
+`checkpoint:<name>` (D94: JSON `{"id":N,"at":unix}`, N from -1 to the newest article id; name 1-32
+of a-z, 0-9, _ and -, starting with a letter or digit; written by MCP alone, bumps neither `gen` nor
+`rgen`).
 
 **Migrations.** The schema version is `PRAGMA user_version`. A migration runs in one `BEGIN
 IMMEDIATE`: re-read `user_version`, apply its DDL/DML, set `PRAGMA user_version` to its version,
@@ -604,6 +561,9 @@ Rules the schema encodes:
   − at deletion — the feed's *live* content bytes, not srr's never-decreasing count.
 - **`article_assets`** holds, per live article, the asset keys its content references, written with
   the row; a delete releases its keys from it (§3.5), so no body is decoded under the write lock.
+- **`articles_fts`** indexes the folded title (`foldSearchText`), contentless with
+  `contentless_delete=1`; Go code writes it inside the commit transaction (no triggers), and its
+  rowid is the article id (§4.3).
 - **`bodies`** holds each live article's body, inserted right after its row and deleted with it, in
   the same transaction, so one `COMMIT` still covers both (§3.3). It has no foreign key: the engine
   keeps the two in step, and `drr store check` reports an article without its body or a body
@@ -778,23 +738,11 @@ Execution runs under the request context's 2 s deadline; past it the server answ
 `prefix='3'` and `detail=full` are load-bearing. Because the index stores the same fold, the index,
 the query and the reader's highlighting share one folding by construction.
 
-History: until 2026-10-20 the hits were ordered by exact BM25 rank, ties newest first, and this
-section carried a documented remedy for a §8 breach — rank only the newest 20,000 matches, the
-scope inside that bound (13.4 ms against 77.0 ms for `"con"*` in C SQLite on x86), with the
-truncation note then naming the window; decided on 2026-10-18 (D77 (4)): exact ranking stays, the
-perf gate's search rows informational until the production store passes about 500,000 articles.
-D87 (2026-10-20, the operator: "article search results should be sorted by fetch date") replaced
-the ranking with the newest-first order above, which needs no window: the FTS5 scan stops at the
-501st match. D88 (2026-10-20, the operator: "why not making that max dynamically to fetch less at
-first but increase it while looking for more?") removed the 500 cap and its note: the same statement
-now pages by keyset like a lane. The search rows stay informational per D77 (4) and measure
-`at=newest` pages, plus, as information, `newer_unread`'s walk on an `at=oldest` and an `at=<id>`
-page. D88 also raised `state.v` to 2 (§4.4): a shell from before it sends a cursor-less
-search, now a 400. A tab opened before the deploy runs that shell: its next poll meets `TooNewError`
-(a line in the settings footer, no prompt) and it stops adopting state, while its searches keep
-answering 400 until it reloads; a reload or a new tab gets the new reader (the shell is
-network-first). From that reader on, a poll that meets a newer version shows the Reload prompt as
-the boot does (operator decision 2026-10-20: `v` stays 2).
+The perf gate's search rows are informational (D77 (4)) until the production store passes about
+500,000 articles, and measure `at=newest` pages, plus, as information, `newer_unread`'s walk on an
+`at=oldest` and an `at=<id>` page (§8). D88 raised `state.v` to 2 (§4.4); a reader that meets a
+newer version on a poll shows the Reload prompt as the boot does (operator decision 2026-10-20:
+`v` stays 2). How search got here is §6.
 
 ### 4.4 Consistency, instance, live updates, versioning, errors
 
@@ -1004,7 +952,7 @@ As in srr, except:
   raises the session prompt) and leaves the card usable; closing the card aborts the request.
   A renamed feed re-titles
   its picker row after the refresh the save asked for, with no reload (D81). The store card (the
-  Manage face's "Manage feeds" title, on the reader's overlay, where nothing stacks above it) opens with a
+  Manage face's "Manage feeds" title, a `<dialog>` above the sheet like the feed card, D127) opens with a
   **Store** section — "Last fetch" with a pulse chip (ok under 6 h, warn
   past 6 h, crit past 24 h or never fetched while feeds exist) and, when the pulse is not ok, the line
   "last fetch <when> — fetch loop may be down" — and ends in its own actions row: **Fetch all** (the
@@ -1014,7 +962,8 @@ As in srr, except:
   Cancel's readout says; a second Fetch all while this page streams one is refused in place, never
   queued, and one started after a Cancel waits on the server for the cycle still running) and
   **Maintenance…** (the dialog, which carries the same button with the per-feed log). The tag card (a
-  Manage-face caption, on the same overlay) has no actions row.
+  Manage-face caption, the same kind of dialog) has no actions row. The error popup and the session
+  prompt stack above either card, as above any dialog (§2.2).
 
 ### 5.4 Light offline
 
@@ -1061,178 +1010,147 @@ player (keyed by article id), lightbox, design harness (served by `drr serve` ov
 database; `design.json` moves next to the fixture) and the admin console (folded into the reader on
 2026-10-19, D81; §2.2).
 
-## 6. Importer
+## 6. History
 
-**Retired (D118).** `drr import srr --from <srr dir> -o <dir>` built drr's first data dir from
-an srr store (format v3), read-only on the source, while srr kept running, and verified it against
-the source before publishing it by rename, `drr.db` last. It kept srr's feed and article ids, so
-both start at 0 and have gaps (removed feeds, expired rows, compaction tombstones); set the articles
-sequence to srr's `total_art − 1` and `settings.fetched_at` to srr's root `t`; imported every
-article and watch hit read, feeds with their config, health and `etag`/`last_modified` and a
-`created_at` of 0 (D48), the recipes, the seen pool and the `dd` default; and recomputed the asset
-references from the bodies, copying the files, a key missing at copy time keeping its row at `size`
-0. The production store still has that shape, and `serve_imported_shape_test.go` builds it through
-the engine and serves it end to end. srr was retired on 2026-10-18 with no re-import, so the
-importer, its frozen decoders (`internal/srrimport`) and its fixtures were deleted; the tag
-`drr-import-srr-final` is the last commit that has them.
-
-## 7. Running beside srr (operator-run)
-
-**History.** drr's first deployment ran beside srr on srr's 4-core box until srr was retired on
-2026-10-18: `/opt/drr/bin/drr` as the system user `drr` under a hardened `drr.service` copied from
-srr's, `/srv/drr` built by `drr import srr` (§6) and swapped in by rename, `127.0.0.1:8089`, fewer
-resources than srr (`DRR_ASSET_WORKERS=1`, `CPUWeight=50`, its own cache dir), and the
-srr-telegram feeds kept off drr, by an omitted `telegram` secret scope and a loop exclusion, because
-Telegram may invalidate an auth key two processes share; both guards were lifted when srr was
-retired. Caddy and Authelia in front, the CLI and MCP as the service user, and the watchdog's
-read-API probe were set up as [`SELF-HOSTING.md`](SELF-HOSTING.md) describes, each step an operator
-action.
+The design was approved section by section on 2026-10-05 and revised twice that day (a three-lens
+adversarial review, then a six-lens simplification review whose 28 accepted changes and three
+operator answers were folded in), and it moved from srr's git-ignored specs into drr's first commit.
+drr was cloned from srr's local main after the 2026-10-05 srr security fix (a zero-click shell
+execution, feed content → a reader `<img>` → a same-origin `GET /api/preview?ingest=<cmd>` →
+`/bin/sh -c`, closed by the fetch-only `hostGuard`, POST-only probes, JSON content-type and
+single-value bodies, the reader's resolved-origin asset-key rule and content judged against the
+store it came from), whose rules §2.6 makes permanent, and it was built in seven steps: the clone,
+the rename and the embedded reader on SQLite; the writer and its engine tests; the read API with its
+contract tests, the oracle, the plan gate and `make perf`; the importer; the reader on the API, with
+its unit and browser suites; the deletion of the static machinery and the docs reset; and the
+deployment beside srr. Until D74 (2026-10-18, schema 2) the bodies were gzip members concatenated
+into append-only `packs/<n>.gz` files rotated at 64 MiB and written beside the SQLite transaction,
+with a crash-residue trim, an in-process stop-after-k test seam and no compaction; D77 (schema 4)
+moved each member on, unchanged, into a `bodies` row of its own, so the rows a mark, count or scan
+reads hold no body. Until D75 a cycle's fan-out was followed by one write phase, a single
+transaction for every fetched feed with expiry in it, swept after every phase; until D78 FTS5's
+automerge ran inside every `COMMIT`; D92 (schema 5) turned `feeds.bg`, the boundary-GUID snapshot,
+into `seen.window`. Search ranked its hits by exact BM25 until 2026-10-20, with a documented remedy
+for a perf breach (rank only the newest 20,000 matches) that D77 (4) declined, making the search
+rows informational instead; D87 listed the matches newest first and D88 removed the 500-match cap,
+paging a search by keyset like a lane. The first data dir was built by
+`drr import srr --from <srr dir> -o <dir>` from an srr store (format v3), read-only on the source
+while srr kept running and verified against it before it was published by rename, `drr.db` last:
+srr's feed and article ids were kept (both from 0, with gaps), the articles sequence set to srr's
+`total_art − 1` and `settings.fetched_at` to srr's root `t`, every article and watch hit imported
+read, the feeds with their config, health and validators and a `created_at` of 0 (D48), the recipes,
+the seen pool and the `dd` default, and the asset references recomputed from the bodies, the files
+copied (a key missing at copy time kept its row at `size` 0). The production store still has that
+shape (§8). drr then ran beside srr on srr's 4-core box as the system user `drr` under a hardened
+`drr.service`, with fewer resources than srr (`DRR_ASSET_WORKERS=1`, `CPUWeight=50`, its own cache
+dir) and with the srr-telegram feeds kept off it, by an omitted `telegram` secret scope and a loop
+exclusion, because Telegram may invalidate an auth key two processes share, until srr was retired on
+2026-10-18 and both guards were lifted; Caddy and Authelia in front, the CLI and MCP as the service
+user and the watchdog's read-API probe were set up as [`SELF-HOSTING.md`](SELF-HOSTING.md)
+describes. The importer, its frozen decoders (`internal/srrimport`) and its fixtures were retired
+with srr (D118; the tag `drr-import-srr-final` is the last commit that has them), and D100 replaced
+the migrations 1–5 with a schema-5 baseline (the tag `drr-schema-chain-final`). This document was
+frozen as the October 2026 record by D131.
 
 ## 8. Testing and gates
 
-- **Engine (Go)**: a fresh store's schema equals `backend/engine/testdata/schema.sql`
-  (`TestSchemaGolden`, rewritten by `-update`), and a store below version 5 is refused in every
-  mode, untouched, by an error naming the tag (D100). A body reads back byte for byte, and an id
-  without one is gone or missing per §3.5; a failed body insert leaves no article row, and a delete
-  leaves no body row. The SQL
-  check finds each drift §2.4 lists, a damaged body's framing, an article without its body and a
-  body without its article included; `--repair` fixes the repairable ones (an orphan body is
-  deleted), refuses on a failing `integrity_check` or a damaged or missing body, and finishes its
-  sweep and re-check after the caller goes away (D50). A failure a test needs is a real condition,
-  not an I/O seam (D74): a shard dir without search permission, a deferred foreign key that fails
-  the COMMIT, a read-only shard under the sweep. (Until D74 an in-process stop-after-k seam refused
-  every pack mutation and COMMIT past k, and pack rotation had its own tests.) One subprocess test:
-  a second process's `BEGIN IMMEDIATE` waits, then answers 409, and a holder killed with `kill -9`
-  releases the lock. Expiry skips saved rows, and expiry and feed deletion release keys through
-  `article_assets` without reading a body; the asset-vanished discard; a mark committed between the
-  snapshot and a feed's write transaction leaves counters equal to a recount; a stale `user_version`
-  or a swapped `drr.db` aborts a write; a table-rebuild migration runs under `foreign_keys=OFF`; the
-  FTS5 availability check.
-- **The fetch cycle (Go, D75)**, end to end through `runFetch` against local servers: a feed held at
-  its server does not keep another feed's articles or `gen` from the reader, and `fetched_at` stays
-  non-decreasing in id across their commits (`TestFetchCommitsEachFeedAsItFinishes`); a feed's batch
-  takes ids in publication order, dateless items first, and the feeds take theirs in commit order
-  whatever their dates (`TestFetchWithinFeedOrderDatelessFirstNoCrossFeedSort`); a feed whose
-  `COMMIT` fails writes nothing of itself, fetch state included, while the others commit and the
-  cycle end still stamps and expires (`TestFetchFailedFeedCommitIsIsolated`), and the cycle returns
-  that error joined with a failed cycle end's (`TestFetchReturnsTheFeedErrorAndTheCycleEndError`); a
-  guard discard costs its feed alone (`TestFetchGuardDiscardLeavesTheOthersCommitted`); a graceful
-  stop commits the feed already fetched, never starts the next and runs the cycle end
-  (`TestFetchShutdownCommitsReadyFeeds`); a zero-reference asset a slower feed finds on disk
-  survives a faster feed's commit and is referenced by the slower one's, because only the cycle end
-  sweeps (`TestFetchSweepsOnlyAtTheCycleEnd`); a cycle where every feed answers 304 still moves
-  `fetched_at`, or `gen` within the same second (`TestFetchQuietCycleStillStamps`); a feed's
-  alerts follow its commits across cycles (`TestNotifyAlertsFollowEachFeedsCommits`); a blocked
-  notify hook holds no fetch slot and no other feed's alert, and the cycle returns only once its
-  alerts are out (`TestFetchBlockedNotifyHookHoldsNoSlot`); a panic in an alert's delivery is
-  recovered (`TestFetchAlertHandOffRecoversAPanic`); an on-demand cycle asked for while the loop's
-  runs waits for it and is told so (`TestOnDemandCycleWaitsForTheLoopsCycle`), outlives its caller
-  (`TestOnDemandCycleOutlivesItsCaller`) and is waited for at shutdown
-  (`TestServeShutdownWaitsForAnOnDemandCycle`).
-- **Query semantics (Go)**: `list` (every cursor, the `at` card and its fill rule, `more_*`, members
-  and non-members, unknown lane tokens), `first_unread`, `newer_unread`, `search` (fold, quoting, the
-  3-letter rule counted in code points, whole-word matching of words under 3 characters including a
-  short last word, the `*` only on a last word of 3+, scope, the keyset pages and their cursors, the 503 timeout), saved
-  operations, `watch_hits.read` and the mark operations against a **brute-force oracle
-  over a plain slice** (the shape `nav.test.ts:3-58` already uses for `findLeft`/`countLeft`); keyset
-  paging under concurrent commits; counters equal recomputed counts after every operation. The plan
-  gate asserts the named index for each query shape:
+The merge gate is `make gate` (D120): `make verify-fe`, `make verify-be`, `make test-browser` and
+`make test-race-be` in one parallel make, then `make perf` alone, when the landing's commits touch
+`backend/`, `scripts/`, the `Makefile` or a root `go.*` file (D121). It is local: the integrator
+runs it before every merge to drr's main (`ci.yml` runs the same lanes but perf, on a push only the
+operator makes). The gates, and what each holds:
 
-  | Query shape | Index the plan must use |
-  |---|---|
-  | `all` with `unread=1`, `first_unread`, `newer_unread`; `POST /api/read/lane` on `all` | `articles_unread_id` |
-  | `f:`/`t:` with `unread=1`, `first_unread`, `newer_unread`; `POST /api/read/lane` on `f:`/`t:` | `articles_unread` |
-  | `f:`/`t:` | `articles_feed` |
-  | `w:` | `watch_rule` |
-  | `w:` with `unread=1`, `first_unread`, `newer_unread`; `POST /api/read/lane` on `w:` | `watch_unread` |
-  | Per-article hit delete and update | the `watch_hits` primary key |
-  | Expiry probe | `articles_feed_fetched` |
-  | Expiry ranged delete | `articles_feed` |
-  | Saved lane | `articles_saved` |
+- **`make verify-be`**: vet, gofmt, golangci-lint at zero issues, the build, `go test ./...` under
+  the coverage ratchet (`scripts/coverage-floors.tsv`, D119), `generate-check`, the script gates
+  (`check-coverage-test`, `drr-update-test`, `drr-deploy-test`), the docs gate (`check-docs`: every
+  path a guide cites exists) and `release-bins`, so a platform break fails the gate rather than the
+  deploy. Its tests hold:
+  - **The engine.** A fresh store's schema equals the golden (§3.4), and a store below version 5 is
+    refused in every mode, untouched, by an error naming the tag (D100). A body reads back byte for
+    byte, and an id without one is gone or missing per §3.5; a failed body insert leaves no article
+    row, and a delete leaves no body row. The SQL check finds each drift §2.4 lists, and `--repair`
+    fixes the repairable ones, refuses the rest and finishes its sweep and re-check after the
+    caller goes away (D50). One subprocess test: a second process's `BEGIN IMMEDIATE` waits, then
+    answers 409, and a holder killed with `kill -9` releases the lock. Expiry skips saved rows, and
+    expiry and feed deletion release keys through `article_assets` without reading a body; the
+    asset-vanished discard; a stale `user_version` or a swapped `drr.db` aborts a write; a
+    table-rebuild migration runs under `foreign_keys=OFF`; the FTS5 availability check. A failure a
+    test needs is a real condition, not an I/O seam (D74): a shard dir without search permission, a
+    deferred foreign key that fails the COMMIT, a read-only shard under the sweep.
+  - **Query semantics**, against a **brute-force oracle over a plain slice**: `list` (every cursor,
+    the `at` card and its fill rule, `more_*`, members and non-members, unknown lane tokens),
+    `first_unread`, `newer_unread`, `search` (fold, quoting, the 3-letter rule counted in code
+    points, whole-word matching of words under 3 characters including a short last word, the `*`
+    only on a last word of 3+, scope, the keyset pages and their cursors, the 503 timeout), saved
+    operations, `watch_hits.read` and the mark operations; keyset paging under concurrent commits;
+    counters equal recomputed counts after every operation, and a mark committed between the
+    snapshot and a feed's write transaction leaves them equal to a recount.
+  - **The plan gate** asserts the named index for each query shape:
 
-  A temp b-tree is allowed only where a plan row says `.withTemp()`: the `t:` IN-list
-  (`feed_id IN (SELECT id FROM feeds WHERE tag=?) [AND read=0] AND id<? ORDER BY id DESC LIMIT n`),
-  the expiry probe (which sorts the feed's young `(feed_id, fetched_at)` index entries by id, index-only),
-  the listing's ranged page ids and needle scan, and the search's card join.
-- **API contract**: Go `httptest` over every route — statuses, 304s, 400 (missing `i`), 405, 410,
-  412, 415, trailing-JSON 400, the guard tables (API fetch-only; shell and assets allowed per
-  destination; loopback Host), the per-route headers, the asset Content-Type table, `Vary`, and the
-  srr fix's attack corpus unchanged. `data.ts`, `nav` and `list` get TS unit tests over a fake
-  `apiGet`: a slice-backed fake server implementing §4.2 for list, mark and saved flows (the shape of
-  `nav.test.ts:3-40`), plus canned DTO-typed 409, 412, 5xx, a 30 s abort and a non-JSON 200. There is
-  no separate TS contract layer.
-- **Browser e2e** (headless Chrome against the real `drr serve` with the embedded reader): boot
-  (concurrent requests, a persisted instance), paging, shown-means-read landings and the lane-entry
-  placeholder (D79; reading vs resume landings and the forward-read mark until 2026-10-19), the
-  frozen unread view, a commit landing between two page requests (gen adoption
-  mid-scroll), mark-all-read + undo, search (the 3-letter rule, a whole-word highlight for a short
-  word and a prefix highlight for a 3+ last word), ★ Saved, offline (a cached
+    | Query shape | Index the plan must use |
+    |---|---|
+    | `all` with `unread=1`, `first_unread`, `newer_unread`; `POST /api/read/lane` on `all` | `articles_unread_id` |
+    | `f:`/`t:` with `unread=1`, `first_unread`, `newer_unread`; `POST /api/read/lane` on `f:`/`t:` | `articles_unread` |
+    | `f:`/`t:` | `articles_feed` |
+    | `w:` | `watch_rule` |
+    | `w:` with `unread=1`, `first_unread`, `newer_unread`; `POST /api/read/lane` on `w:` | `watch_unread` |
+    | Per-article hit delete and update | the `watch_hits` primary key |
+    | Expiry probe | `articles_feed_fetched` |
+    | Expiry ranged delete | `articles_feed` |
+    | Saved lane | `articles_saved` |
+
+    A temp b-tree is allowed only where a plan row says `.withTemp()`: the `t:` IN-list
+    (`feed_id IN (SELECT id FROM feeds WHERE tag=?) [AND read=0] AND id<? ORDER BY id DESC LIMIT n`),
+    the expiry probe (which sorts the feed's young `(feed_id, fetched_at)` index entries by id,
+    index-only), the listing's ranged page ids and needle scan, and the search's card join.
+  - **The fetch cycle** (D75), end to end through `runFetch` against local servers: a feed held at
+    its server keeps no other feed's articles or `gen` from the reader, and `fetched_at` stays
+    non-decreasing in id across their commits; a feed's batch takes ids in publication order,
+    dateless items first, and the feeds take theirs in commit order; a feed whose `COMMIT` fails
+    writes nothing of itself while the others commit and the cycle end runs, and the cycle returns
+    that error joined with the cycle end's; a guard discard costs its feed alone; a graceful stop
+    commits the feeds already fetched and runs the cycle end; only the cycle end sweeps; a quiet
+    cycle still stamps; a feed's alerts follow its commits, a blocked hook holds no slot and a
+    panic in a delivery is recovered; one cycle runs at a time per process, an on-demand cycle
+    waiting for the loop's, told so, outliving its caller and waited for at shutdown (D104).
+  - **The API contract**: Go `httptest` over every route — statuses, 304s, 400 (missing `i`), 405,
+    410, 412, 415, trailing-JSON 400, the guard tables (API fetch-only; shell and assets allowed per
+    destination; loopback Host), the per-route headers, the asset Content-Type table, `Vary`, and
+    the srr fix's attack corpus unchanged — and the API vectors the real handlers write, which the
+    frontend's fake server replays.
+  - **The imported shape** (§6): `serve_imported_shape_test.go` builds it through the engine
+    (gapped feed and article ids from 0, `created_at` 0, every article and hit read, a `fetched_at`
+    dip, a `size`-0 asset row, the sequence above the highest live id) and serves it end to end.
+- **`make verify-fe`**: typecheck, ESLint, Prettier, the vitest suites, the build and the boot
+  smoke. `data.ts`, `nav` and `list` run over a slice-backed fake server implementing §4.2 for
+  list, mark and saved flows, plus canned DTO-typed 409, 412, 5xx, a 30 s abort and a non-JSON 200,
+  pinned to the real handlers by the API vectors; there is no separate TS contract layer.
+- **`make test-browser`**, headless Chrome against the real `drr serve` with the embedded reader:
+  boot (concurrent requests, a persisted instance), paging, shown-means-read landings and the
+  lane-entry placeholder (D79), the frozen unread view, a commit landing between two page requests
+  (gen adoption mid-scroll), mark-all-read + undo, search (the 3-letter rule, a whole-word
+  highlight for a short word and a prefix highlight for a 3+ last word), ★ Saved, offline (a cached
   article; outbox replay after reconnect; a 409 keeps the op queued), a new `instance` (a restore),
   the management surfaces (the picker's Manage face, the feed card with its status and content
-  lines, Recipes, Maintenance), the framing refusal, the
-  reader attack corpus.
-- **The imported shape** (§6): `serve_imported_shape_test.go` builds it through the engine (gapped
-  feed and article ids from 0, `created_at` 0, every article and hit read, a `fetched_at` dip, a
-  `size`-0 asset row, the sequence above the highest live id) and serves it end to end. Until
-  D118 the importer had its own fixtures, srr stores generated from a worktree at
-  `drr-fork-point`.
-- **Performance gate** (`make perf`): a 1M-row drr database built by bulk SQL with bodies whose
+  lines, Recipes, Maintenance), the framing refusal, the reader attack corpus.
+- **`make test-race-be`**: `-race -shuffle=on` over every backend package but `internal/perfdb`
+  (D112).
+- **`make perf`**, the performance gate: a 1M-row drr database built by bulk SQL with bodies whose
   stored gzip members follow the production store's sizes (median ≈ 2.3 KB, p95 ≈ 7.2 KB, ≈ 23 %
   over 4 KB, max ≈ 280 KB), so its rows have production's density, and cached per schema version,
-  with two read distributions — *caught up* (a ~96 % read prefix, an unread
-  tail, one old unread article) and *backlog* (~20 % unread) — anchors `newest`, `oldest`,
-  `first_unread` and a deep id, a tag containing the largest feed, a caught-up watch rule and a dense
-  rule (≥ 30 % of rows), and a search mix of `at=newest` pages including `"con"*`, `"des"*`, a short-word query
+  with two read distributions — *caught up* (a ~96 % read prefix, an unread tail, one old unread
+  article) and *backlog* (~20 % unread) — anchors `newest`, `oldest`, `first_unread` and a deep id,
+  a tag containing the largest feed, a caught-up watch rule and a dense rule (≥ 30 % of rows), and a
+  search mix of `at=newest` pages including `"con"*`, `"des"*`, a short-word query
   `"de" "la" "con"*` and a scoped `t:<small tag> "con"*`, plus, as information, `"con"*`'s
-  `newer_unread` walk at `oldest` and at the deep id (§4.3). Each run also measures one mark, one lane
-  mark of the *backlog* distribution's `all` lane, and one expiry cycle. Measured on gateway
-  pinned to 4 cores (`taskset -c 0-3`, `GOMAXPROCS=4`) with p95 budgets: `state` ≤ 50 ms, `list` ≤
-  30 ms, `article` ≤ 10 ms, `search` ≤ 150 ms; re-measured once on dmz before §7. It replaces the
-  static stress layer.
-- **Docs and tooling reset**: drr gets a new concise `CLAUDE.md` describing its own architecture.
-  srr's static-contract text — the Data Contract, the `MANIFEST`/`DELTA-TAIL`/`MULTI-STORE`/
-  `STATIC-ENGINE`/`INBOX`/`STORE-VISIBILITY` docs, `.claude/agents/idx-format-reviewer.md` and
-  `pack-inspector.md`, the pre-edit hook's `packs/` guard — is deleted from drr.
-- **Gates**: `make verify` = lint + format + typecheck + Go and TS unit tests + build +
-  `generate-check` + the Go httptest API layer; `release-bins` joins `verify-be`, so a platform break
-  fails the gate rather than the deploy. **Until drr has a remote, the merge gate is local** and grows
-  with §10: `make verify && make release-bins` from step 1, plus `make perf` from step 3, plus
-  `make test-browser` from step 5. The static browser suite is not run in steps 2–4, because the
-  reader it drives no longer has a store. Since D120 the gate is one `make gate`: `make verify`,
-  `make test-browser` and `make test-race-be` in one parallel make, then `make perf` alone, and
-  only for a landing that touches the backend (D121). The integrator runs the gate before every merge to drr's
-  main; once a remote exists, `ci.yml` runs the full gate and the browser job is required. Coverage
-  floors are re-targeted to drr's packages.
+  `newer_unread` walk at `oldest` and at the deep id (§4.3). Each run also measures one mark, one
+  lane mark of the *backlog* distribution's `all` lane, and one expiry cycle. Measured pinned to 4
+  cores (`taskset -c 0-3`, `GOMAXPROCS=4`) against p95 budgets — `state` ≤ 50 ms, `list` ≤ 30 ms,
+  `article` ≤ 10 ms, `search` ≤ 150 ms — and D61's write ceilings; the search rows are
+  informational (§4.3). A breach goes to the operator.
 
-## 9. Prerequisite: the srr security fix
-
-The coupling map behind this design surfaced a zero-click shell execution in srr (feed content →
-reader `<img>` → same-origin `GET /api/preview?ingest=<cmd>` → `/bin/sh -c`), verified locally on
-2026-10-05. A Caddy stopgap is live on dmz; the code fix (fetch-only `hostGuard`, POST-only probes,
-JSON content-type and single-value bodies, the reader's resolved-origin asset-key rule, content
-judged against the store it came from) is integrated on srr's local main (`0176f24..99d5150`, 18
-commits; `make verify` and `make test-browser` green), not yet released. drr is cloned from that
-main, and §2.6 makes its rules permanent invariants.
-
-## 10. Suggested build order (input to the implementation plan)
-
-1. Clone; tag the fork commit `drr-fork-point`; rename (§2.1); embed the reader (§2.2); SQLite open,
-   pragmas, schema v1 and migrations.
-2. Writer: the commit protocol (§3.3), then feeds/recipes/watch/dedup/expiry/assets onto SQLite; the
-   fetch pipeline's write transaction; CLI and MCP re-plumbed; `store check`; the engine tests (§8).
-   This step deletes `e2e/contract`, `e2e/stress`, the pack chaos/crash harnesses and the idx
-   fuzzers, which the SQLite writer makes unrunnable.
-3. Read API (§4) with its Go httptest contract tests, the brute-force oracle, the plan gate and
-   `make perf`.
-4. Importer (§6): copy `internal/srrimport` from the tag; generate the fixtures from a worktree at the
-   tag; a first real import of a scratch copy of `~/public/srr.tmp/packs` migrated to v3 by the tagged
-   binary (`srr -o <copy> store dedup --days 30`), with its `assets/`.
-5. Reader: the `data.ts` facade and boot, the lane window and read-state UX, lanes/list, search, then
-   the light-offline service worker and the outbox; the TS unit tests over a fake `apiGet` and the
-   drr browser suite, replacing the static parts of `e2e/browser`.
-6. Delete the static machinery and the docs reset (§2.5, §8), each deletion paired with its
-   replacement gate.
-7. Deployment beside srr (§7), operator-run.
+Outside every gate: `make fuzz-be` (nightly, `fuzz.yml`), `make bench-be` and the measurement
+probes.
 
 ## 11. Decisions taken while writing this spec
 
@@ -1254,6 +1172,6 @@ operator's answers and stand unless the operator objects:
    per-feed resume positions, srr's not-started placeholder (§5.2; D79 brought a lane-entry
    placeholder of its own on 2026-10-19).
 9. **The importer copies assets** (~4.4 GB) instead of hardlinking them, so it never needs root and
-   never shares an inode with srr (§6, §7).
+   never shares an inode with srr (§6).
 10. **No compaction in v1** (§3.5); since D74 a deleted body's pages are SQLite's to reuse, and
     since D78 `drr store vacuum`, an operator action, returns them to the filesystem.

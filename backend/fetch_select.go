@@ -35,7 +35,7 @@ type includeFilter struct {
 // ServeCmd and McpCmd store theirs in fetchExclusions before anything runs, and
 // every fetch path of the process — the loop, `drr fetch`, the reader's
 // fetch-all and per-feed fetch, MCP drr_fetch — skips them. It is the second
-// layer of the spec §7 guard that keeps a feed one box must fetch away from
+// layer of the spec §6 guard that keeps a feed one box must fetch away from
 // every other box's fetches.
 type excludeFilter struct {
 	ExcludeTag  []string `sep:"," env:"DRR_FETCH_EXCLUDE_TAG" help:"Skip feeds whose tag is (or is under) one of these; comma-separated or repeated. Hierarchical, like --tag. Binds every fetch this process runs."`

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# check-docs.sh — the docs gate (spec §8's docs and tooling reset).
+# check-docs.sh — the docs gate (spec §8).
 #
 # drr inherited srr's documentation, most of which described srr's static
 # engine. Step 6 deleted that and rewrote the rest; this gate keeps what is
