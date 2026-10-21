@@ -646,22 +646,18 @@ func (o *oracle) run(n int) {
 	}
 }
 
-// oracleSteps is the walk's length: shorter under -race, where modernc runs
-// about ten times slower and this single-goroutine walk gives the detector
-// nothing to find (oracle_concurrent_test.go is its target).
-func oracleSteps() int {
-	if raceEnabled {
-		return 150
-	}
-	return 600
-}
-
+// Skipped under -race, not shortened (D112): the walk is one goroutine, so
+// the detector has nothing to find in it and modernc makes it ~10x slower;
+// oracle_concurrent_test.go is the race target.
 func TestQueriesMatchTheOracle(t *testing.T) {
+	if raceEnabled {
+		t.Skip("sequential walk: nothing for -race to find")
+	}
 	t.Parallel()
 	for _, seed := range []uint64{1, 2, 3} {
 		t.Run(fmt.Sprint("seed ", seed), func(t *testing.T) {
 			t.Parallel()
-			newOracle(t, seed).run(oracleSteps())
+			newOracle(t, seed).run(600)
 		})
 	}
 }

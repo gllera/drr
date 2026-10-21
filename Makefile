@@ -147,8 +147,11 @@ test-be:
 # asset pool and serve handlers are all concurrent, while the suite swaps
 # package-level globals wholesale — so -race catches the data races and -shuffle
 # catches tests that only pass in declaration order. CI runs it as its own job.
+# internal/perfdb is left out (D112, amending D71): its prepareAll pool is
+# test-only code (D70), and its tests alone took 272 s under -race. The
+# sequential engine walks skip themselves under -race (engine/race_test.go).
 test-race-be:
-	cd backend && $(TEST_ENV) go test -race -shuffle=on ./...
+	cd backend && $(TEST_ENV) go test -race -shuffle=on $$(go list ./... | grep -v /internal/perfdb)
 
 # The fuzz gate, also kept OUT of verify: a SMOKE pass over every target (the
 # feed parser, the sanitizer, #minify's idempotence and the parse guard's

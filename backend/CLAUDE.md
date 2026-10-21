@@ -29,7 +29,7 @@ The root `Makefile` is the entry point; prefer it over raw `go` commands.
   `go run` with `DRR_CONFIG_INLINE='{}'`).
 - `make verify-be` — vet, gofmt, lint, build, tests, generate-check, the script gates
   (`check-coverage-test`, `drr-update-test`, `drr-deploy-test`, `check-docs`) and `release-bins`.
-- Outside `verify`: `make test-race-be` (`-race -shuffle=on`), `make cover-be` (the coverage
+- Outside `verify`: `make test-race-be` (`-race -shuffle=on`, without `internal/perfdb`, D112), `make cover-be` (the coverage
   ratchet, `scripts/coverage-floors.tsv`), `make fuzz-be` (`FUZZTIME` per target; the nightly
   `fuzz.yml` runs it at 5m), `make bench-be`, `make perf` (the read API's performance gate, below)
   and `make perf-search`, `make srr-fixtures` (regenerates the importer's srr stores at the
@@ -283,7 +283,7 @@ masked.
   a brute-force model over a slice; `plan_test.go`, `plan_lanes_test.go` and the `TestPlan*` case
   beside each statement family assert the index each statement uses (`EXPLAIN QUERY PLAN`, spec
   §8's table); `property_test.go` checks the counters against a recount after random operations.
-  Under `-race` the oracles walk shorter (D71). A seam-free engine test of about 0.1 s or more
+  Under `-race` the sequential oracle and brute walks skip themselves (D112, amending D71); the concurrent oracle stays. A seam-free engine test of about 0.1 s or more
   calls `t.Parallel`, as do the oracle's seeds; one that swaps a seam stays serial
   (`testutil_test.go` names them, D116). `TestSchemaGolden` pins a fresh store's schema to
   `backend/engine/testdata/schema.sql` (`go test ./engine -run TestSchemaGolden -update` rewrites it) and

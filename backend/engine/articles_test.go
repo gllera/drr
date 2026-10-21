@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"fmt"
 	"log/slog"
-	"math/rand/v2"
 	"slices"
 	"strconv"
 	"strings"
@@ -335,18 +334,20 @@ func bruteList(rows []articleRow, q ArticleQuery) (ids []int64, total int, next 
 // checkAgainstBrute runs every combination of the given filters, each with
 // every combination of the unread and saved flags, through ListArticles and
 // compares each page with bruteList over the same rows, and each listed
-// article's flags with its row's. Under -race the walk is shorter (D71):
-// each combination of filters draws one flag combination from a fixed seed
-// (a draw in turn would line up with the inner loops' periods).
+// article's flags with its row's. Under -race it returns at once (D112): the
+// walk is sequential, so the detector has nothing to find, and it costs tens of
+// seconds there; the callers' other assertions still run.
 func checkAgainstBrute(t *testing.T, s *Store, feedSets [][]int, bounds, befores []*int64) {
 	t.Helper()
+	if raceEnabled {
+		return
+	}
 	rows := articleRows(t, s)
 	byID := map[int64]articleRow{}
 	for _, r := range rows {
 		byID[r.ID] = r
 	}
 	afters := []*int64{nil, new(int64(-1)), new(rows[len(rows)/2].ID), new(rows[len(rows)-1].ID)}
-	draw := rand.New(rand.NewPCG(93, 0)) //nolint:gosec // G404: a fixed seed is the point — the walk must replay
 	for _, feeds := range feedSets {
 		for _, since := range bounds {
 			for _, until := range bounds {
@@ -354,11 +355,7 @@ func checkAgainstBrute(t *testing.T, s *Store, feedSets [][]int, bounds, befores
 					for _, after := range afters {
 						for _, limit := range []int{0, 1, 3, 1000} {
 							for _, needle := range []string{"", Fold("x")} {
-								drawn := draw.IntN(4)
 								for flags := range 4 {
-									if raceEnabled && flags != drawn {
-										continue
-									}
 									q := ArticleQuery{FeedIDs: feeds, Since: since, Until: until, Before: before, After: after, Limit: limit, Needle: needle,
 										Unread: flags&1 != 0, Saved: flags&2 != 0}
 									wantIDs, wantTotal, wantNext := bruteList(rows, q)
