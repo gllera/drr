@@ -9,17 +9,20 @@ Update the project's documentation to reflect the current state of the codebase.
 
 - **Root `CLAUDE.md`** — the whole system: the commands, the merge gate, the data dir, the API's
   shape, the conventions, and where everything else is documented.
-- **`backend/CLAUDE.md`** — the Go side: packages, the main package by concern, the invariants an
-  edit must preserve, configuration, tests. Its companion `backend/docs/ARCHITECTURE.md` holds the
-  `mod/` and `ingest/` catalogs and the asset uploader.
-- **`frontend/CLAUDE.md`** — the reader: the client core, the surfaces, how reading works, the
-  service worker, tests. Its companion `frontend/docs/ARCHITECTURE.md` holds the deep-dives of the
-  layout, gesture, formatting and reactive modules.
+- **`backend/CLAUDE.md`** — the Go side: the commands, the packages and the main package by file,
+  the invariants an edit must preserve, configuration, where the tests are and their rules. The
+  packages' tours are their doc comments (`backend/doc.go`, `backend/engine/doc.go`,
+  `backend/mod/doc.go`); the companion `backend/docs/ARCHITECTURE.md` holds the `mod/` and
+  `ingest/` catalogs and the asset uploader.
+- **`frontend/CLAUDE.md`** — the reader: the commands, the file map, the rules, the tests. Each
+  module's header comment is its deep-dive; the companion `frontend/docs/ARCHITECTURE.md` holds the
+  layout, gesture, sanitizer, reactive, dialog and management sections.
 - **The READMEs** (`README.md`, `backend/README.md`, `frontend/README.md`, `frontend/e2e/README.md`)
   and **`docs/SELF-HOSTING.md`** — the user- and operator-facing docs.
-- **`docs/DRR-DESIGN.md`** is the design record. It is amended in place only where a ruling says so
-  (its status paragraph names each amendment and the sections it touched); other departures go to
-  the local decision log (`docs/superpowers/plans/00-decisions.md`).
+- **`docs/DRR-DESIGN.md`** is the design record, frozen as the October 2026 record (D131): it
+  is never amended. A departure goes to the decision log, which lives only in the main checkout
+  (`docs/superpowers/plans/00-decisions.md` there; the root `CLAUDE.md` says how a worktree reads
+  it), and only the integrator writes it, numbering each decision at landing.
 
 ## Process
 
@@ -30,7 +33,11 @@ Update the project's documentation to reflect the current state of the codebase.
 4. Sweep `.claude/agents/*.md` for the same drift: agent definitions embed facts (file names,
    symbols, test patterns) that rot like the docs do. Prefer symbolic references over pinned line
    numbers and inventories.
-5. Run `make check-docs`: it fails on a cited path that does not exist.
+5. Move what a guide should not hold: a test inventory or a module's deep-dive goes into the
+   module's header comment or its package's `doc.go`, and a pinning test cites its decision where
+   it is defined (`git grep -nw D<n>` finds it), so a decision touches the code and at most one
+   guide.
+6. Run `make check-docs`: it fails on a cited path that does not exist.
 
 ## Rules
 
@@ -39,4 +46,6 @@ Update the project's documentation to reflect the current state of the codebase.
 - Do not copy a table the code owns (the model atoms' owners are `model.test.ts`'s `OWNERS`, the
   wire types are `backend/api_dto.go`): point at it.
 - Do not add speculative content — only document what you can verify in code.
+- A decision made in the change is cited `DNEW-<ID>` until the integrator numbers it at landing;
+  never pick a `D<n>` yourself.
 - No production hostnames or domains in any tracked file: `example.com` placeholders only.

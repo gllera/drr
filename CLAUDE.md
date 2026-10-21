@@ -15,11 +15,15 @@ an authenticating reverse proxy. Read state lives on the server and is shared by
 
 drr is a hard fork of srr, a static RSS reader, taken at the tag `drr-fork-point`; srr's static
 engine and its documents are in the history at that tag, and `drr import srr`, which built drr's
-first store from srr's, at the tag `drr-import-srr-final` (retired, D118). The design is
-[`docs/DRR-DESIGN.md`](docs/DRR-DESIGN.md). The implementation decisions that refine it (D1–D96
-and the per-step ratifications) and the step plans are local, git-ignored working material under
-`docs/superpowers/`; where the decision log and the design disagree, the decision log is the later
-word.
+first store from srr's, at the tag `drr-import-srr-final` (retired, D118). The design record is
+[`docs/DRR-DESIGN.md`](docs/DRR-DESIGN.md), frozen as the October 2026 record and not amended
+(D131). The implementation decisions that refine it (D1 onward, with the per-step
+ratifications) are in the decision log: local, git-ignored working material that exists only in the
+main checkout, as `docs/superpowers/plans/00-decisions.md` there, which a worktree reads at
+`$(git rev-parse --path-format=absolute --git-common-dir)/../docs/superpowers/plans/00-decisions.md`.
+The step plans and specs sit beside it under `docs/superpowers/`. A `D<n>` in tracked text names an
+entry of that log (there is no tracked copy); where the log and the design disagree, the log is the
+later word.
 
 ## Commands
 
@@ -86,5 +90,14 @@ failing: informational by the operator's decision (D77 (4)) until the store pass
   `main` only. Never push: drr's `origin` on GitHub is the operator's to push to, and sessions
   never do (it lags local `main`).
 - Ids are never tested for truthiness, in Go or TypeScript (D5, D42).
+- **Decisions are numbered at landing** (D131). A change that makes a decision cites it as
+  `DNEW-<ID>` (its task's or proposal's id) in code, tests, commits and docs, and writes the
+  proposed entry in its report. The integrator assigns the next `D<n>` when the change lands on
+  `main`, appends the entry to the log and rewrites the `DNEW-<ID>` citations in tracked text;
+  nobody else numbers a decision or edits the log, since two parallel sessions would take the same
+  number (D92 was first written as a second D88).
+- The CLAUDE.md files keep the commands, the file map, the invariants and the conventions; a
+  module's deep-dive is its header comment or its package's `doc.go`, and a test that pins a
+  decision cites it there, never in a list in a guide (D131).
 - `make check-docs` keeps the docs honest: a cited path must exist.
   `.claude/agents/update-claude-md.md` is the doc-maintenance procedure.
