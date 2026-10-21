@@ -1077,17 +1077,6 @@ export function searchShort(): boolean {
 }
 
 // ── Preferences and resets ───────────────────────────────────────────────────
-// A backup restore may carry the unread-only preference, which profile.ts
-// wrote to localStorage itself (S14): adopt it when it differs. An ABSENT key
-// carries no preference.
-onChange(
-   () => model.profileRev(),
-   () => {
-      const stored = lsGet(UNREAD_ONLY_KEY)
-      if (stored !== "" && (stored === "1") !== isUnreadOnly()) setUnreadOnly(stored === "1")
-   },
-)
-
 // A Show-read flip is an explicit entry (§7.2): the view was opened under the
 // other filter.
 onChange(

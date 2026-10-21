@@ -1048,10 +1048,11 @@ then shows as read until the next state. drr runs on its own hostname, so there 
 
 `data.ts`'s pack internals (~1,000 lines), `idx.ts` (its `lowerBound` moves first;
 `nav/lane-search.ts` imports it), `names.ts`, the binary decoders, `search.ts`'s bloom/shard engine,
-`watch-plane.ts`, the frontier model in `seen.ts`, `sync.ts`, most of `profile.ts` (backup keeps UI
-preferences only), `mounts.ts`, filter pins in `pin-ui.ts` (saved-asset pinning stays, with
-`pin.ts`), most of `sw.ts`, `parcel/resolve-store.js`, the `servep` dev script (`make dev-fe` and
-`make design` run Parcel beside `drr serve`, proxied by `.proxyrc.js`). Kept: the pager, split view,
+`watch-plane.ts`, the frontier model in `seen.ts`, `sync.ts`, most of `profile.ts` (the backup kept
+the UI preferences only; the rest went with the Backup / Restore dialog, D129), `mounts.ts`,
+filter pins in `pin-ui.ts` (saved-asset pinning stays, with `pin.ts`), most of `sw.ts`,
+`parcel/resolve-store.js`, the `servep` dev script (`make dev-fe` and `make design` run Parcel
+beside `drr serve`, proxied by `.proxyrc.js`). Kept: the pager, split view,
 player (keyed by article id), lightbox, design harness (served by `drr serve` over a fixture
 database; `design.json` moves next to the fixture) and the admin console (folded into the reader on
 2026-10-19, D81; §2.2).

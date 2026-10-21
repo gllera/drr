@@ -104,7 +104,7 @@ and `drr_feed_health`'s thresholds (`feedGrade`, `isStale`). Never edit it.
 projects `model.ts` atoms), `list.ts` and `empty-state.ts`, `reader.ts` and `article-view.ts`,
 `menus.ts` and `dropdown.ts`, `picker.ts`, `lane-swipe.ts` (the lane capsule's swipe), `search-ui.ts`, `pager.ts`, `pin-ui.ts` and `pin.ts`
 (★ Saved articles' assets kept offline), `player.ts` and `player/` (the audio and video player),
-`lightbox.ts`, `profile.ts` (the preferences backup, downloaded as drr-profile.json), and the layout modules
+`lightbox.ts`, and the layout modules
 `layout.ts`, `pane.ts`, `split.ts`, `scroller.ts`, `gestures.ts`; `frame.ts` (the framing refusal,
 first thing in `init()`). The management dialogs are `manage/`: `feed-editor.ts` (with `feed-health.ts`,
 the feed card's Health and Content sections, `feedGrade` and the info-grid primitives), `recipes.ts`,

@@ -6,7 +6,7 @@ import * as model from "./model"
 import { effect } from "./signals"
 
 // The ownership table (docs/superpowers/plans/2026-09-15-frontend-architecture-trio-index.md
-// §3, plus S14 and the print override): the ONLY module allowed to write each atom. A write from
+// §3, plus the print override): the ONLY module allowed to write each atom. A write from
 // anywhere else is a review finding, and this test is that review. Owners are paths under
 // src/js, so admin/api.ts is not api.ts and player/state.ts is not state.ts.
 const OWNERS: Record<string, string> = {
@@ -25,7 +25,6 @@ const OWNERS: Record<string, string> = {
    printSplit: "split.ts",
    paneHidden: "pane.ts",
    readerPainted: "reader.ts",
-   profileRev: "profile.ts",
    // The read API's client core (step-5 design §8.4), all added in 5a.1.
    instance: "state.ts",
    stateRev: "state.ts",
@@ -64,7 +63,7 @@ describe("model", () => {
       expect(model.saved()).toEqual([])
       expect(model.refreshError()).toBe("")
       expect(model.focus()).toBe("list")
-      for (const n of [model.snapshot, model.storeGrown, model.profileRev]) expect(n()).toBe(0)
+      for (const n of [model.snapshot, model.storeGrown]) expect(n()).toBe(0)
       for (const b of [model.rendering, model.split, model.paneHidden, model.readerPainted]) expect(b()).toBe(false)
       expect(model.printSplit()).toBe(null)
       expect(model.instance()).toBe("")

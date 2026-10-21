@@ -13,9 +13,7 @@
 // tokens.css stays the one place the defaults are spelled.
 //
 // Persisted globally in `srr-reading` — a property of this SCREEN and of the
-// person holding it, like the pane width, and deliberately outside the portable
-// profile: a phone's large text synced onto a 27" monitor is a worse default
-// than the monitor's own.
+// person holding it, like the pane width.
 import { READING_KEY } from "./keys"
 import { lsJson, lsSet } from "./storage"
 

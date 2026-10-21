@@ -1,9 +1,7 @@
 // Shared http(s)-URL validate/normalize helpers, side-effect-free (like
-// keys.ts — no imports): sanitize.ts and profile.ts both consume them, and
-// profile.ts deliberately does not import sanitize.ts (which pulls base.ts's
-// module-load `new URL("/", window.location.href)` side effect and would break
-// its unit-testability), so this is the one home the copies used to be
-// hand-synced around.
+// keys.ts — no imports): sanitize.ts's proxy wrappers consume them. A leaf, so
+// a module can use them without importing sanitize.ts, which pulls base.ts's
+// module-load `new URL("/", window.location.href)` side effect.
 
 // Mirror the backend bluemonday allowlist (mailto, http, https) for defense-in-depth.
 // data:/vbscript:/javascript:/file: in href or src are XSS or info-leak vectors
@@ -12,7 +10,7 @@ export const URL_DENY = /^\s*(?:javascript|data|vbscript|file)\s*:/i
 
 export const HTTP_RE = /^https?:\/\//i
 
-// A user-entered http(s) URL (the image-proxy prefix, the sync endpoint) with
+// A user-entered http(s) URL (the image-proxy prefix) with
 // an OPTIONAL scheme: normalizeHttpish supplies https:// when none is typed.
 // isValidHttpish therefore accepts the empty string (disables the feature), an
 // explicit http(s):// value, or a schemeless host/path — and rejects only an
@@ -31,8 +29,8 @@ export function isValidHttpish(v: string): boolean {
 // and — with `trailingSlash` (a PREFIX value, like the image proxy's) — append
 // "/" when it ends in an alphanumeric char: a bare host or path segment needs
 // that boundary before the caller appends more, while a value already ending in
-// "=", "?", "/", … is a ready join point. A full-endpoint value (the sync URL)
-// passes false — "/profile" vs "/profile/" can be two different routes. Empty →
+// "=", "?", "/", … is a ready join point. A full-endpoint value would pass
+// false — "/feed" vs "/feed/" can be two different routes. Empty →
 // empty (disabled). Idempotent at either flag.
 export function normalizeHttpish(v: string, trailingSlash: boolean): string {
    let s = v.trim()

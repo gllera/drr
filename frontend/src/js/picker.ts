@@ -168,8 +168,8 @@ let rowSig = ""
 // (the lane capsule, the settings button) — mirroring the modals' restore
 // discipline.
 let restoreFocus: HTMLElement | null = null
-// The feed / tag info modal (a top-level sibling of the picker sheet, like the
-// image-proxy / backup dialogs). Refs grabbed in setup(); closeInfo holds the
+// The store / tag info modal (a top-level sibling of the picker sheet, like the
+// image-proxy dialog). Refs grabbed in setup(); closeInfo holds the
 // open dialog's teardown for its ✕ button.
 let infoDialog: HTMLElement | null = null
 let infoTitleEl: HTMLElement

@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest"
 
-// dropdown.ts now owns the centered modals — the image-proxy editor and the
-// backup/restore dialog — plus the anchored context menu
+// dropdown.ts owns the centered modals — the image-proxy editor, the
+// shortcuts and reading cards — plus the anchored context menu
 // (showContextMenu, the card behind both the frontier menu and the gear's
 // settings menu: checked toggle rows, disabled rows, and an optional status
 // footer). The filter-picker rendering lives in picker.ts (covered in
@@ -20,19 +20,12 @@ const IMG_DIALOG =
    `<p class="srr-imgproxy-desc"></p>` +
    `<div class="srr-imgproxy-body"></div>` +
    `</div></div>`
-// Backup dialog scaffold — mirrors the imgproxy dialog shape.
-const BACKUP_DIALOG =
-   `<div class="srr-backup-dialog" role="dialog">` +
-   `<div class="srr-backup-card">` +
-   `<h2 class="srr-backup-title" id="srr-backup-title">Backup / Restore</h2>` +
-   `<div class="srr-backup-body"></div>` +
-   `</div></div>`
 // A stand-in opener (a config quick-action / the frontier menu's toolbar anchor,
 // in production) so the focus-restore tests have something to return focus to.
 // dropdown.ts binds its dialog lookups at module load, so the scaffold must
 // exist before import.
 const OPENER = `<button class="srr-opener"></button>`
-const SKELETON = OPENER + IMG_DIALOG + BACKUP_DIALOG
+const SKELETON = OPENER + IMG_DIALOG
 
 function key(el: HTMLElement, k: string, shiftKey = false): void {
    el.dispatchEvent(new KeyboardEvent("keydown", { key: k, shiftKey, bubbles: true, cancelable: true }))
@@ -202,188 +195,6 @@ describe("image-proxy dialog", () => {
       first.focus()
       $dialog().dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", shiftKey: true, bubbles: true }))
       expect(document.activeElement).toBe(last) // backward wrap
-   })
-})
-
-describe("backup/restore dialog", () => {
-   // The backup is the device preferences and nothing else (profile.ts
-   // exportPrefs / importPrefs; step-5 design §8.2): read state and ★ Saved
-   // live on the server.
-   let dropdown: Dropdown
-   const $dialog = () => document.querySelector<HTMLElement>(".srr-backup-dialog")!
-   const $exportArea = () => $dialog().querySelector<HTMLTextAreaElement>(".srr-backup-export")
-   const $importArea = () => $dialog().querySelector<HTMLTextAreaElement>(".srr-backup-import")
-   const $btn = (cls: string) => $dialog().querySelector<HTMLButtonElement>(cls)
-   const isOpen = () => $dialog().classList.contains("srr-open")
-
-   beforeEach(async () => {
-      document.body.innerHTML = SKELETON
-      localStorage.clear()
-      vi.resetModules()
-      dropdown = await import("./dropdown")
-   })
-   afterEach(() => {
-      if ($dialog()?.classList.contains("srr-open")) {
-         $dialog().dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }))
-      }
-   })
-
-   it("opens with the export textarea pre-seeded with the preferences — no read state, no saved set", () => {
-      localStorage.setItem("srr-unread-only", "1")
-      localStorage.setItem("srr-img-proxy", "https://p.example/?url=")
-      localStorage.setItem("srr-seen", JSON.stringify({ "feed:1": 5 }))
-      localStorage.setItem("srr-saved", JSON.stringify([3, 7]))
-      dropdown.showBackupDialog()
-      expect(JSON.parse($exportArea()!.value)).toEqual({ v: 3, unreadOnly: true, imgProxy: "https://p.example/?url=" })
-   })
-
-   it("a valid paste restores the preferences, announces it through the model, and closes", async () => {
-      const model = await import("./model")
-      dropdown.showBackupDialog()
-      $importArea()!.value = JSON.stringify({ v: 3, unreadOnly: true, imgProxy: "https://p.example/?url=" })
-      $btn(".srr-backup-import-btn")!.click()
-      expect(isOpen()).toBe(false)
-      expect(localStorage.getItem("srr-unread-only")).toBe("1")
-      expect(localStorage.getItem("srr-img-proxy")).toBe("https://p.example/?url=")
-      expect(model.profileRev()).toBe(1)
-   })
-
-   it("restores an srr backup's preferences and ignores its read state and saved set", () => {
-      const blob = JSON.stringify({
-         v: 2,
-         ts: 9,
-         seen: { "feed:2": 10 },
-         saved: [1, 2],
-         unreadOnly: false,
-         imgProxy: "",
-      })
-      dropdown.showBackupDialog()
-      $importArea()!.value = blob
-      $btn(".srr-backup-import-btn")!.click()
-      expect(isOpen()).toBe(false)
-      expect(localStorage.getItem("srr-unread-only")).toBe("0")
-      expect(localStorage.getItem("srr-seen")).toBeNull()
-      expect(localStorage.getItem("srr-saved")).toBeNull()
-   })
-
-   it("has no 'also import preferences' checkbox: a restore IS the preferences", () => {
-      dropdown.showBackupDialog()
-      expect($dialog().querySelector(".srr-backup-prefs")).toBeNull()
-      expect($dialog().querySelector('input[type="checkbox"]')).toBeNull()
-   })
-
-   it("invalid JSON in the import area shows an error message and keeps the dialog open", () => {
-      dropdown.showBackupDialog()
-      $importArea()!.value = "not valid json"
-      $btn(".srr-backup-import-btn")!.click()
-      expect(isOpen()).toBe(true)
-      const errEl = $dialog().querySelector(".srr-backup-import-error")
-      expect(errEl).not.toBeNull()
-      expect(errEl!.textContent).toBe("Invalid JSON")
-   })
-
-   it("Escape closes the dialog without importing", () => {
-      dropdown.showBackupDialog()
-      $dialog().dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }))
-      expect(isOpen()).toBe(false)
-   })
-
-   it("a backdrop click closes the dialog; a click on the card does not", () => {
-      dropdown.showBackupDialog()
-      $dialog()
-         .querySelector(".srr-backup-card")!
-         .dispatchEvent(new MouseEvent("mousedown", { bubbles: true }))
-      expect(isOpen()).toBe(true)
-      $dialog().dispatchEvent(new MouseEvent("mousedown", { bubbles: true }))
-      expect(isOpen()).toBe(false)
-   })
-
-   it("re-opening keeps exactly one editor body (no stacking)", () => {
-      dropdown.showBackupDialog()
-      $dialog().dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }))
-      dropdown.showBackupDialog()
-      expect($dialog().querySelectorAll(".srr-backup-body").length).toBe(1)
-      expect($dialog().querySelectorAll(".srr-backup-export").length).toBe(1)
-   })
-
-   it("restores focus to the opener on close", () => {
-      const opener = document.querySelector<HTMLButtonElement>(".srr-opener")!
-      opener.focus()
-      dropdown.showBackupDialog()
-      $dialog().dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }))
-      expect(document.activeElement).toBe(opener)
-   })
-
-   it("backup Copy writes the preferences to the clipboard", () => {
-      const writeText = vi.fn().mockResolvedValue(undefined)
-      Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true })
-      try {
-         dropdown.showBackupDialog()
-         const text = $exportArea()!.value
-         $btn(".srr-backup-copy")!.click()
-         expect(writeText).toHaveBeenCalledWith(text)
-      } finally {
-         delete (navigator as { clipboard?: unknown }).clipboard
-      }
-   })
-
-   it("backup Copy falls back to execCommand when clipboard is unavailable", () => {
-      // No Clipboard API → the handler takes the select() + execCommand("copy") path.
-      Object.defineProperty(navigator, "clipboard", { value: undefined, configurable: true })
-      const execCommand = vi.fn()
-      Object.defineProperty(document, "execCommand", { value: execCommand, configurable: true, writable: true })
-      const selectSpy = vi.spyOn(HTMLTextAreaElement.prototype, "select").mockImplementation(() => {})
-      try {
-         dropdown.showBackupDialog()
-         $btn(".srr-backup-copy")!.click()
-         expect(selectSpy).toHaveBeenCalled()
-         expect(execCommand).toHaveBeenCalledWith("copy")
-      } finally {
-         selectSpy.mockRestore()
-         delete (navigator as { clipboard?: unknown }).clipboard
-         delete (document as { execCommand?: unknown }).execCommand
-      }
-   })
-
-   it("backup Download saves drr-profile.json", () => {
-      vi.useFakeTimers()
-      const createObjectURL = vi.fn(() => "blob:fake-url")
-      const revokeObjectURL = vi.fn()
-      const origCreate = Object.getOwnPropertyDescriptor(URL, "createObjectURL")
-      const origRevoke = Object.getOwnPropertyDescriptor(URL, "revokeObjectURL")
-      Object.defineProperty(URL, "createObjectURL", { value: createObjectURL, configurable: true, writable: true })
-      Object.defineProperty(URL, "revokeObjectURL", { value: revokeObjectURL, configurable: true, writable: true })
-      const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {})
-      try {
-         dropdown.showBackupDialog()
-         $btn(".srr-backup-download")!.click()
-         expect(createObjectURL).toHaveBeenCalledTimes(1)
-         // vitest records each call's `this` (the clicked anchor) in mock.instances.
-         const clicked = clickSpy.mock.instances[0] as HTMLAnchorElement
-         expect(clicked).toBeDefined()
-         expect(clicked.download).toBe("drr-profile.json")
-         // revokeObjectURL is deferred (setTimeout 10s) so the download can start.
-         expect(revokeObjectURL).not.toHaveBeenCalled()
-         vi.advanceTimersByTime(10000)
-         expect(revokeObjectURL).toHaveBeenCalledWith("blob:fake-url")
-      } finally {
-         clickSpy.mockRestore()
-         if (origCreate) Object.defineProperty(URL, "createObjectURL", origCreate)
-         else delete (URL as unknown as { createObjectURL?: unknown }).createObjectURL
-         if (origRevoke) Object.defineProperty(URL, "revokeObjectURL", origRevoke)
-         else delete (URL as unknown as { revokeObjectURL?: unknown }).revokeObjectURL
-         vi.useRealTimers()
-      }
-   })
-
-   it("editing the import box clears the error", () => {
-      dropdown.showBackupDialog()
-      $importArea()!.value = "not valid json"
-      $btn(".srr-backup-import-btn")!.click()
-      const errEl = $dialog().querySelector<HTMLElement>(".srr-backup-import-error")!
-      expect(errEl.hidden).toBe(false)
-      $importArea()!.dispatchEvent(new Event("input", { bubbles: true }))
-      expect(errEl.hidden).toBe(true)
    })
 })
 

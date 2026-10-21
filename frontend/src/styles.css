@@ -3871,8 +3871,7 @@ html:has(body.srr-view-list) {
    justify-content: space-between;
    margin-top: 1.1rem;
 }
-.srr-imgproxy-desc,
-.srr-backup-desc {
+.srr-imgproxy-desc {
    margin: 0 0 1rem;
    font-size: var(--text-sm);
    line-height: 1.5;
@@ -3935,52 +3934,6 @@ html:has(body.srr-view-list) {
       background: color-mix(in srgb, var(--accent) 12%, transparent);
       border-color: var(--accent);
    }
-}
-
-/* Backup / Restore dialog — the shared modal shell (above), a wider card. */
-.srr-backup-card {
-   width: min(32rem, 100%);
-}
-.srr-backup-body {
-   display: flex;
-   flex-direction: column;
-   gap: 0.75rem;
-}
-.srr-backup-label {
-   display: flex;
-   flex-direction: column;
-   gap: 0.35rem;
-   font-size: var(--text-sm);
-   color: var(--muted);
-}
-.srr-backup-textarea {
-   width: 100%;
-   font: inherit;
-   font-size: var(--text-sm);
-   font-family: var(--font-mono);
-   color: var(--fg);
-   background: var(--bg);
-   border: 1px solid var(--faint);
-   border-radius: var(--radius);
-   padding: 0.5rem 0.6rem;
-   resize: vertical;
-   &:focus {
-      outline: none;
-      border-color: var(--accent);
-   }
-}
-.srr-backup-export-actions {
-   display: flex;
-   gap: 0.5rem;
-}
-.srr-backup-sep {
-   border: none;
-   border-top: 1px solid var(--faint);
-   margin: 0.25rem 0;
-}
-.srr-backup-import-error {
-   font-size: var(--text-sm);
-   color: var(--accent);
 }
 
 /* The store / tag info dialog — a read-only rollup card on the shared modal

@@ -342,7 +342,7 @@ export function diffed<K>(dep: () => K, body: (now: K, prev: K | null) => void, 
 // Fires body on every dependency change AFTER the first — the initial
 // subscribe establishes a baseline rather than being a "change" itself.
 // Several modules hand-rolled this "prime, then diff and act" shape over
-// profileRev/activeMid-style merge counters; this is the one copy.
+// merge counters; this is the one copy.
 export function onChange<K>(dep: () => K, body: (now: K, prev: K) => void, equals: Equals<K> = Object.is): () => void {
    return diffed(dep, (now, prev) => body(now, prev as K), { equals })
 }

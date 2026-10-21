@@ -2,7 +2,7 @@
 //
 // The SETTINGS menu is the ··· button's card (.srr-settings, the phone list's
 // left edge and the split list pane's controls), in four groups by scope: this
-// lane (search, mark all read), this device (the reading / image-proxy / backup
+// lane (search, mark all read), this device (the reading and image-proxy
 // dialogs), the server (the three management surfaces — the picker's Manage
 // mode, Recipes, Maintenance; admin-integration design §4) and help (the
 // shortcuts card), over the freshness status footer. The
@@ -17,7 +17,6 @@
 // everything app-level arrives through MenuDeps.
 import {
    bindPressMenu,
-   showBackupDialog,
    showContextMenu,
    showImgProxyDialog,
    showReadingDialog,
@@ -102,8 +101,7 @@ export function bindMarkMenu(anchor: HTMLElement): void {
 // Four groups, separated by rules and ordered by how often each is reached for:
 //
 //   this lane     Search articles… · [Mark all as read]
-//   this device   Reading… · Image proxy… · Backup / Restore…  (device preferences,
-//                 Backup last so it reads as "backup of the above")
+//   this device   Reading… · Image proxy…  (device preferences)
 //   the server    Manage feeds… · Recipes… · Maintenance…  (operator surfaces,
 //                 writes shared config — set apart from the device rows above)
 //   help          Shortcuts and gestures…, next to the status footer (freshness,
@@ -126,7 +124,6 @@ function settingsMenuItems(): MenuItem[] {
       { separator: true },
       { label: "Reading…", action: showReadingDialog },
       { label: "Image proxy…", action: showImgProxyDialog },
-      { label: "Backup / Restore…", action: () => showBackupDialog() },
       { separator: true },
       { label: "Manage feeds…", action: () => picker.openManage() },
       { label: "Recipes…", action: () => void showRecipesDialog() },

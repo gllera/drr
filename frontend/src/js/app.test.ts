@@ -280,7 +280,6 @@ vi.mock("./empty-state", () => emptyState)
 const dropdown = vi.hoisted(() => {
    const mock = {
       showImgProxyDialog: vi.fn(),
-      showBackupDialog: vi.fn(),
       showContextMenu: vi.fn(),
       showShortcutsDialog: vi.fn(),
       showReadingDialog: vi.fn(),
@@ -3846,7 +3845,6 @@ describe("settings menu — the ··· button", () => {
          "—",
          "Reading…",
          "Image proxy…",
-         "Backup / Restore…",
          "—",
          "Manage feeds…",
          "Recipes…",
@@ -3914,14 +3912,13 @@ describe("settings menu — the ··· button", () => {
       expect(menuCall().items.find((i) => i.label === "Search articles…")!.disabled).toBeUndefined()
    })
 
-   it("the dialog rows open the image-proxy and backup modals", async () => {
+   it("the Image proxy row opens the image-proxy modal", async () => {
       await boot()
       openMenu()
-      const { items } = menuCall()
-      items.find((i) => i.label === "Image proxy…")!.action()
-      items.find((i) => i.label === "Backup / Restore…")!.action()
+      menuCall()
+         .items.find((i) => i.label === "Image proxy…")!
+         .action()
       expect(dropdown.showImgProxyDialog).toHaveBeenCalledTimes(1)
-      expect(dropdown.showBackupDialog).toHaveBeenCalledTimes(1)
    })
 
    // There is no admin page: the management surfaces are the reader's own

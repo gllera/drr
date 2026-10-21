@@ -22,14 +22,11 @@ export const HASH_KEY = "srr-hash"
 // RDR16 podcast mini-player: the device's preferred playback rate.
 export const PLAYER_RATE_KEY = "srr-player-rate"
 // Split-view (desktop) layout preferences: a pane width is a property of THIS
-// SCREEN, so they are deliberately absent from the backup (profile.ts) —
-// carrying a 27" monitor's 560px pane onto a laptop is a worse default than the
-// clamp pane.ts applies on every read.
+// SCREEN, and pane.ts clamps it to the screen on every read.
 export const PANE_WIDTH_KEY = "srr-pane-w"
 export const PANE_HIDDEN_KEY = "srr-pane-hidden"
-// The reader's typography preferences (reading.ts). Outside the backup for the
-// same reason as the pane width: text size and column width belong to this
-// screen.
+// The reader's typography preferences (reading.ts): like the pane width, text
+// size and column width belong to this screen.
 export const READING_KEY = "srr-reading"
 // The read API's client core (step 5). The outbox's queue (outbox.ts), exactly
 // spec §5.4's shape, and the last /api/state instance this device saw

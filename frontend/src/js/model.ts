@@ -28,9 +28,6 @@ export const saved = signal<readonly number[]>([], arrayEqual)
 // saved-set write pin-ui pins. A publish that replaces the set wholesale (boot,
 // an adopted state, another tab's write) never writes it.
 export const savedToggle = signal<{ chron: number; on: boolean } | null>(null)
-// Bumped by a backup restore (profile.ts importPrefs), which nav follows for
-// the unread-only preference (S14).
-export const profileRev = signal(0)
 
 // ── The store ─────────────────────────────────────────────────────────────────
 // Bumped after nav and search reconciled to an adopted snapshot (D2).

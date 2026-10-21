@@ -1141,8 +1141,8 @@ async function init() {
          return
       }
       if (e.key === "Escape") {
-         // Overlays close first (the popup and the picker here; the image-proxy /
-         // backup modals and the anchored menus self-handle Escape via capture +
+         // Overlays close first (the popup and the picker here; dropdown.ts's
+         // modals and the anchored menus self-handle Escape via capture +
          // stopPropagation, so this never fires while one is open). Then Escape
          // toggles the surfaces: reader → list, list → reader (enterReader
          // resolves the article).

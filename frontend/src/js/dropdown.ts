@@ -1,10 +1,8 @@
 import { el } from "./fmt"
-import { exportPrefs, importPrefs } from "./profile"
 import { DEFAULTS, SIZES, readPrefs, setPrefs, type ReadingPrefs } from "./reading"
 import { getImgProxy, isValidProxy, normalizeProxy, setImgProxy } from "./sanitize"
 
 const imgProxyDialog = document.querySelector<HTMLElement>(".srr-imgproxy-dialog")
-const backupDialog = document.querySelector<HTMLElement>(".srr-backup-dialog")
 
 // editorInput builds an editor's <input> — typing clears any invalid marker,
 // and the initial focus is scheduled for after the row is attached.
@@ -105,13 +103,13 @@ function imgProxyBody(close: () => void): DocumentFragment {
 }
 
 // ── Modal shell ──────────────────────────────────────────────────────────────
-// One shared shell for the centered modals (image proxy / backup, and
-// picker.ts's info dialog). They are real modals — dimmed backdrop, focus
-// trapped inside, Escape and a backdrop click both cancel — distinct from the
-// toast-style .srr-popup. The keydown handler is capture-phase +
-// stopPropagation so Escape closes only the dialog (not app.ts's document-level
-// Escape) and Tab wraps within it; on close, focus returns to whatever opened
-// it. Body content is (re)built per open into the dialog's stable host node, so
+// One shared shell for the centered modals (image proxy, the shortcuts and
+// reading cards, and picker.ts's store / tag card). They are real modals —
+// dimmed backdrop, focus trapped inside, Escape and a backdrop click both
+// cancel — distinct from the toast-style .srr-popup. The keydown handler is
+// capture-phase + stopPropagation so Escape closes only the dialog (not
+// app.ts's document-level Escape) and Tab wraps within it; on close, focus
+// returns to whatever opened it. Body content is (re)built per open into the dialog's stable host node, so
 // re-opens never stack a second editor; the single module-level closer also
 // means opening any modal closes whichever was open.
 let activeClose: (() => void) | null = null
@@ -647,95 +645,4 @@ export function showContextMenu(anchor: HTMLElement, items: MenuItem[], opts?: {
    // the arrows (above) enter the items, so Shift+F10 keyboard flows still work.
    menu.tabIndex = -1
    menu.focus()
-}
-
-// showBackupDialog opens the backup/restore modal: the device preferences
-// (profile.ts exportPrefs / importPrefs). A successful restore is followed
-// through the model: profile.ts bumps profileRev, and nav adopts a restored
-// unread-only from it.
-export function showBackupDialog(): void {
-   if (!backupDialog) return
-   openModal(backupDialog, backupDialog.querySelector<HTMLElement>(".srr-backup-body")!, (close) => backupBody(close))
-}
-
-// backupBody builds the backup/restore modal's content: the export textarea
-// (+ copy / download), a divider, and the import textarea + Import button. A
-// backup is the preferences and nothing else, so restoring one restores them:
-// there is no opt-in checkbox any more.
-function backupBody(close: () => void): DocumentFragment {
-   const frag = document.createDocumentFragment()
-
-   // Export section: read-only textarea pre-filled with the preferences.
-   const exportLabel = el("label", "srr-backup-label")
-   exportLabel.textContent = "Your preferences (copy or download to back up)"
-   const exportArea = el("textarea", "srr-backup-export srr-backup-textarea")
-   exportArea.readOnly = true
-   exportArea.setAttribute("aria-label", "Export preferences")
-   exportArea.rows = 4
-   exportArea.value = exportPrefs()
-
-   const exportActions = el("div", "srr-backup-export-actions")
-
-   // Copy button: tries Clipboard API, falls back to select+execCommand.
-   const copyBtn = btn("srr-dialog-btn srr-backup-copy", "copy to clipboard", "Copy", () => {
-      const text = exportArea.value
-      if (navigator.clipboard?.writeText) {
-         void navigator.clipboard.writeText(text)
-      } else {
-         exportArea.select()
-         document.execCommand("copy")
-      }
-   })
-
-   // Download button: creates a temporary Blob + anchor.
-   const dlBtn = btn("srr-dialog-btn srr-backup-download", "download as JSON file", "Download .json", () => {
-      const blob = new Blob([exportArea.value], { type: "application/json" })
-      const url = URL.createObjectURL(blob)
-      const a = document.createElement("a")
-      a.href = url
-      a.download = "drr-profile.json"
-      a.click()
-      setTimeout(() => URL.revokeObjectURL(url), 10000)
-   })
-
-   exportActions.append(copyBtn, dlBtn)
-   exportLabel.appendChild(exportArea)
-   frag.append(exportLabel, exportActions)
-
-   // Divider
-   const hr = el("hr", "srr-backup-sep")
-   frag.append(hr)
-
-   // Import section: paste textarea + Import button.
-   const importLabel = el("label", "srr-backup-label")
-   importLabel.textContent = "Paste a backup here to restore its preferences"
-   const importArea = el("textarea", "srr-backup-import srr-backup-textarea")
-   importArea.setAttribute("aria-label", "Paste backup data")
-   importArea.placeholder = '{"v":3,...}'
-   importArea.rows = 4
-   importArea.addEventListener("input", () => {
-      errEl.textContent = ""
-      errEl.hidden = true
-   })
-   importLabel.appendChild(importArea)
-
-   // Inline error message (hidden until an import fails). role=alert makes it an
-   // assertive live region: the node is hidden+empty until a failure, so setting
-   // its text and unhiding announces the message to screen readers.
-   const errEl = el("span", "srr-backup-import-error")
-   errEl.setAttribute("role", "alert")
-   errEl.hidden = true
-
-   const importBtn = btn("srr-dialog-btn srr-dialog-primary srr-backup-import-btn", "import backup", "Import", () => {
-      const result = importPrefs(importArea.value)
-      if (!result.ok) {
-         errEl.textContent = result.error ?? "Import failed"
-         errEl.hidden = false
-         return
-      }
-      close()
-   })
-
-   frag.append(importLabel, errEl, importBtn)
-   return frag
 }

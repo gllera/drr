@@ -87,22 +87,12 @@
             <div class="srr-imgproxy-body"></div>
          </div>
       </div>
-      <!-- Backup / Restore dialog — export the device preferences (unread-only,
-           the image proxy) as JSON, or restore them from another device's file.
-           dropdown.ts populates .srr-backup-body on open. -->
-      <div class="srr-dialog srr-backup-dialog" role="dialog" aria-modal="true" aria-labelledby="srr-backup-title">
-         <div class="srr-dialog-card srr-backup-card">
-            <h2 class="srr-dialog-title srr-backup-title" id="srr-backup-title">Backup / Restore</h2>
-            <p class="srr-backup-desc">Copy or download your preferences — the unread-only filter and the image proxy — then paste them on another device to restore them. Reading progress and saved articles live on the server.</p>
-            <div class="srr-backup-body"></div>
-         </div>
-      </div>
       <!-- Feed / tag info dialog — opened by tapping a picker filter row while
            the header Info (stats) toggle is pressed. A read-only detail card;
            picker.ts builds the per-feed / per-tag / store body into
            .srr-info-body on open. Same centered-modal pattern as the
-           image-proxy / backup dialogs (dimmed backdrop, focus trap, Escape /
-           backdrop close). -->
+           image-proxy dialog (dimmed backdrop, focus trap, Escape / backdrop
+           close). -->
       <div class="srr-dialog srr-info-dialog" role="dialog" aria-modal="true" aria-labelledby="srr-info-title">
          <div class="srr-dialog-card srr-info-card">
             <header class="srr-info-head">
