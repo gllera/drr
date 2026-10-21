@@ -8,7 +8,7 @@ import type { IWatchStateWire } from "./format.gen"
 import * as state from "./state"
 import type { Feed, State } from "./state"
 
-export { db, init, bootDone, refresh, onRefreshWanted, instance, loadArticle } from "./state"
+export { db, init, bootDone, refresh, fetchState, adoptState, onRefreshWanted, instance, loadArticle } from "./state"
 export { TooNewError, GoneError, InstanceChangedError } from "./state"
 export type { Feed, State, PageReq, Cursor, Anchor, Page, BootLanding } from "./state"
 

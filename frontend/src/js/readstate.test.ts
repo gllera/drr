@@ -361,6 +361,118 @@ describe("another tab's write (spec §5.4)", () => {
    })
 })
 
+// D122: every client-core transition is one flush. The probe is one
+// effect over what effects.ts's listRows paints from; each run records what
+// moved since the last: S = model.stateRev, R = model.readRev, V = model.saved.
+describe("one flush per transition (D122)", () => {
+   let saved: typeof import("./saved")
+   let signals: typeof import("./signals")
+   beforeEach(async () => {
+      saved = await import("./saved") // its set follows the queue too
+      signals = await import("./signals")
+   })
+
+   function probe(): string[] {
+      const runs: string[] = []
+      let last: readonly [number, number, readonly number[]] | null = null
+      const halt = signals.effect(() => {
+         const now = [model.stateRev(), model.readRev(), model.saved()] as const
+         if (last !== null)
+            runs.push(
+               (now[0] !== last[0] ? "S" : "") + (now[1] !== last[1] ? "R" : "") + (now[2] !== last[2] ? "V" : ""),
+            )
+         last = now
+      })
+      const prev = stop
+      stop = () => {
+         halt()
+         prev()
+      }
+      return runs
+   }
+
+   const otherTab = (v: unknown): void => {
+      localStorage.setItem("drr-outbox", JSON.stringify(v))
+      window.dispatchEvent(new StorageEvent("storage", { key: "drr-outbox" }))
+   }
+
+   it("a mark is one run", async () => {
+      await boot()
+      const runs = probe()
+      rs.mark([card(0)], true)
+      expect(runs).toEqual(["R"])
+   })
+
+   it("a read ack is one run, not three (counts, the overlay, the queue)", async () => {
+      await boot()
+      rs.mark([card(0)], true)
+      const runs = probe()
+      await outbox.flush()
+      expect(runs).toEqual(["SR"])
+   })
+
+   it("a lane ack is one run", async () => {
+      await boot()
+      rs.markLane("all", 4, [card(4), card(2)], () => true)
+      const runs = probe()
+      await outbox.flush()
+      expect(runs).toEqual(["SR"])
+   })
+
+   it("a saved ack is one run", async () => {
+      await boot()
+      saved.toggleSaved(0, { savedMode: false, pos: -1, feed: 0 })
+      const runs = probe()
+      await outbox.flush()
+      expect(runs).toEqual(["SR"])
+   })
+
+   it("a drop is one run, not two", async () => {
+      await boot()
+      rs.mark([card(0)], true)
+      const runs = probe()
+      s.failNext(/^POST \/api\/read\?/, { status: 400 })
+      await outbox.flush()
+      expect(runs).toEqual(["R"])
+   })
+
+   it("a dropped lane op is one run", async () => {
+      await boot()
+      rs.markLane("all", 4, [card(4)], () => true)
+      const runs = probe()
+      s.failNext(/^POST \/api\/read\/lane/, { status: 404 })
+      await outbox.flush()
+      expect(runs).toEqual(["R"])
+   })
+
+   it("another tab's write is one run, not two (the overlay and the saved set)", async () => {
+      await boot()
+      const runs = probe()
+      otherTab({ i: "inst-1", read: { "2": [true, 0, false] }, saved: [[4, true]], lane: [] })
+      expect(runs).toEqual(["RV"])
+      expect(model.saved()).toEqual([4])
+   })
+
+   it("an undo before the op was sent is one run", async () => {
+      await boot()
+      const h = rs.markLane("all", 4, [card(4)], () => true)
+      const runs = probe()
+      h.undo()
+      expect(runs).toEqual(["R"])
+   })
+
+   it("an instance change is one run, whatever the queue held", async () => {
+      await boot()
+      rs.mark([card(0)], true)
+      saved.toggleSaved(1, { savedMode: false, pos: -1, feed: 1 })
+      const runs = probe()
+      s.reimport()
+      await state.refresh()
+      expect(runs).toEqual(["SRV"])
+      expect(outbox.pendingRead().size + outbox.pendingSaved().length).toBe(0)
+   })
+})
+
 describe("the pills' own-mark subtraction (§6.5)", () => {
    it("counts read marks above an id recorded after `since`, filtered by the lane", async () => {
       await boot()

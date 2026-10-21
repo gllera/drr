@@ -86,14 +86,13 @@ const fresh = (i: string): Queue => ({ i, read: new Map(), saved: [], lane: [] }
 
 let q: Queue = fresh("")
 let tick = 0 // clock(): bumped on every record
-let rev = 0 // revision(): bumped on every queue change
+const rev = signals.signal(0) // revision(): bumped on every queue change
 let unpersisted = false // the last write did not land: memory is ahead of storage
 let running: Promise<Outcome> | null = null
 let sending: { batch: Batch; i: string } | null = null // the request in flight and the instance it names
 let idle: ReturnType<typeof setTimeout> | undefined
 const settledCbs = new Set<(sent: Sent, resp: IMarkWire | ISavedWire, cleared: readonly number[]) => void>()
 const droppedCbs = new Set<(sent: Sent, status: number, removed: readonly number[]) => void>()
-const changeCbs = new Set<() => void>()
 
 const empty = (): boolean => q.read.size === 0 && q.saved.length === 0 && q.lane.length === 0
 const same = (a: ReadEntry, b: ReadEntry): boolean => a.read === b.read && a.feed === b.feed && a.wasRead === b.wasRead
@@ -115,11 +114,12 @@ function persist(): void {
    unpersisted = !ok
 }
 
-// Every queue change: revision() moves, then onChange's listeners run, after
-// the outcome's own listeners (onSettled, onDropped), so they see it settled.
+// Every queue change moves revision(). A transition is one signals.batch with
+// its outcome's own listeners (onSettled, onDropped) and the counts it applies,
+// so revision()'s subscribers run once, when it closes, and see it settled
+// (D122).
 function changed(): void {
-   rev++
-   emit(changeCbs)
+   rev.update((n) => n + 1)
 }
 
 // A stored queue, or null when it is absent or not the spec's shape. Entries
@@ -227,11 +227,13 @@ export function cancelLane(r: LaneRecord): boolean {
    const k = q.lane.indexOf(r as Lane)
    const flying = sending?.batch
    if (k < 0 || (flying?.kind === "lane" && flying.lane === r)) return false
-   q.lane.splice(k, 1)
-   restoreCovered(r as Lane)
-   persist()
-   changed()
-   ;(r as Lane).settle(null)
+   signals.batch(() => {
+      q.lane.splice(k, 1)
+      restoreCovered(r as Lane)
+      persist()
+      changed()
+      ;(r as Lane).settle(null)
+   })
    return true
 }
 
@@ -258,8 +260,13 @@ export function clock(): number {
    return tick
 }
 
+// A signal read: an effect that reads it runs again on every queue change (a
+// record, an ack, a drop, a cancel, an instance adopted, another tab's write
+// taken). It is the one signal that covers what the per-outcome listeners
+// cannot see: another tab's marks. readstate's overlay and saved.ts's set
+// follow it.
 export function revision(): number {
-   return rev
+   return rev()
 }
 
 export function onSettled(
@@ -277,16 +284,6 @@ export function onDropped(cb: (sent: Sent, status: number, removed: readonly num
    droppedCbs.add(cb)
    return () => {
       droppedCbs.delete(cb)
-   }
-}
-
-// Every queue change: a record, an ack, a drop, a cancel, an instance adopted,
-// or another tab's write taken. It is the one signal that covers what the
-// per-outcome listeners cannot see: another tab's marks.
-export function onChange(cb: () => void): () => void {
-   changeCbs.add(cb)
-   return () => {
-      changeCbs.delete(cb)
    }
 }
 
@@ -373,39 +370,44 @@ function clearSent(b: Batch): number[] {
    return out
 }
 
-// A 2xx: clear, apply the response in the same step, persist, notify.
+// A 2xx: clear, apply the response in the same step, persist, notify; one
+// batch, so the counts, the listeners and the queue flush once.
 function ack(b: Batch, resp: IMarkWire | ISavedWire): void {
-   if (b.kind === "lane") {
-      const k = q.lane.indexOf(b.lane)
-      if (k >= 0) q.lane.splice(k, 1)
-   }
-   const cleared = clearSent(b)
-   if (b.kind === "saved") state.applySavedOp(b.id, b.saved, resp.rgen)
-   else {
-      const m = resp as IMarkWire
-      state.applyCounts("mark", m.rgen, m.unread, m.watch)
-   }
-   persist()
-   emit(settledCbs, sentOf(b), resp, cleared)
-   if (b.kind === "lane") b.lane.settle(resp as IMarkWire)
-   changed()
+   signals.batch(() => {
+      if (b.kind === "lane") {
+         const k = q.lane.indexOf(b.lane)
+         if (k >= 0) q.lane.splice(k, 1)
+      }
+      const cleared = clearSent(b)
+      if (b.kind === "saved") state.applySavedOp(b.id, b.saved, resp.rgen)
+      else {
+         const m = resp as IMarkWire
+         state.applyCounts("mark", m.rgen, m.unread, m.watch)
+      }
+      persist()
+      emit(settledCbs, sentOf(b), resp, cleared)
+      if (b.kind === "lane") b.lane.settle(resp as IMarkWire)
+      changed()
+   })
 }
 
 // Any other 4xx: the sent entries go. A dropped lane op re-inserts what it
 // covered — their intent is still valid — unless the instance changed (412).
 function drop(b: Batch, status: number): void {
-   let removed: number[] = []
-   if (b.kind === "lane") {
-      const k = q.lane.indexOf(b.lane)
-      if (k >= 0) {
-         q.lane.splice(k, 1)
-         if (status !== 412) restoreCovered(b.lane)
-      }
-   } else removed = clearSent(b)
-   persist()
-   emit(droppedCbs, sentOf(b), status, removed)
-   if (b.kind === "lane") b.lane.settle(null)
-   changed()
+   signals.batch(() => {
+      let removed: number[] = []
+      if (b.kind === "lane") {
+         const k = q.lane.indexOf(b.lane)
+         if (k >= 0) {
+            q.lane.splice(k, 1)
+            if (status !== 412) restoreCovered(b.lane)
+         }
+      } else removed = clearSent(b)
+      persist()
+      emit(droppedCbs, sentOf(b), status, removed)
+      if (b.kind === "lane") b.lane.settle(null)
+      changed()
+   })
    if (status === 412) state.wantRefresh()
 }
 
@@ -486,10 +488,12 @@ export function drained(timeoutMs: number): Promise<boolean> {
 // another tab already wrote under it, which it must not erase. Idempotent.
 export function adoptInstance(i: string): void {
    if (q.i === i) return
-   if (!empty()) dropAll()
-   q.i = i
-   if (!reload(i)) persist()
-   changed()
+   signals.batch(() => {
+      if (!empty()) dropAll()
+      q.i = i
+      if (!reload(i)) persist()
+      changed()
+   })
 }
 
 // Load drr-outbox and wire the triggers: pagehide and hidden (keepalive),
@@ -507,7 +511,10 @@ export function init(): () => void {
    const onPageHide = (): void => void flush({ keepalive: true })
    const onOnline = (): void => void flush()
    const onStorage = (e: StorageEvent): void => {
-      if (e.key === OUTBOX_KEY && reload()) changed()
+      if (e.key === OUTBOX_KEY)
+         signals.batch(() => {
+            if (reload()) changed()
+         })
    }
    document.addEventListener("visibilitychange", onHidden)
    window.addEventListener("pagehide", onPageHide)

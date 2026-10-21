@@ -1,8 +1,8 @@
 // refresh.ts — live content sync: an open tab adopts the server's newer state
 // (spec §5.1, §5.4; step-5 design §8.2). It owns the TRIGGERS and the poll's
-// shape only: the swap and its adoption rules are data.refresh() (state.ts),
-// the reconciliation is nav.onStoreRefreshed(), and the re-route after an
-// instance change is app.ts's (the hook init() takes).
+// shape only: the fetch, the swap and its adoption rules are data.fetchState()
+// and data.adoptState() (state.ts), the reconciliation is nav.onStoreRefreshed(),
+// and the re-route after an instance change is app.ts's (the hook init() takes).
 //
 // Every poll is one conditional GET /api/state (a 304 when nothing moved), so
 // the cadence is cheap by design. It runs under app's mutex (`exclusive`), so
@@ -12,9 +12,10 @@
 // The mutex budget (D35, design §3.3). Under the mutex the poll awaits at most
 // DRAIN_WAIT_MS for an outbox flush already in flight, then ONE state request
 // (≤ API_TIMEOUT_MS): 40 s, under BUSY_STUCK_MS. What a new gen starts — the
-// open view's newer page, a saved refetch — nav.onStoreRefreshed() starts and
-// does not return, so nothing under the mutex waits for it. Do not add an
-// await after data.refresh() here: refresh.test.ts's hung-poll cases are what
+// open view's newer page, a saved refetch — starts in the adoption's batch
+// (nav.onStoreRefreshed(), or nav's ★ Saved set follower as the batch closes)
+// and is not returned, so nothing under the mutex waits for it. Do not add an
+// await after data.fetchState() here: refresh.test.ts's hung-poll cases are what
 // pin this, not a comment.
 import * as data from "./data"
 import * as model from "./model"
@@ -47,10 +48,10 @@ export function lastRefreshError(): string {
 }
 
 // Announce an adopted state to the model (D2). Only ever called AFTER
-// nav.onStoreRefreshed() reconciled to it: effects flush synchronously, so an
-// earlier write would run them against the old window. `grown` = last_id rose
-// (D36): the reader's arrivals pulse keys on storeGrown, the list's growth on
-// snapshot (S21).
+// nav.onStoreRefreshed() reconciled to it, in the adoption's batch (cycle()):
+// effects flush once that batch closes, so none runs against the old window.
+// `grown` = last_id rose (D36): the reader's arrivals pulse keys on
+// storeGrown, the list's growth on snapshot (S21).
 export function publishSnapshot(grown: boolean): void {
    batch(() => {
       model.snapshot.update((n) => n + 1)
@@ -82,20 +83,25 @@ async function cycle(): Promise<{ ran: boolean; error: string }> {
       if (flushing !== null) await within(flushing, DRAIN_WAIT_MS)
       try {
          const before = data.lastId()
-         const r = await data.refresh()
-         if (r === "replaced") {
+         const polled = await data.fetchState()
+         // The adoption, the reconciliation and the publish are one batch: the
+         // effects flush once, after all three (D2, D122).
+         batch(() => {
+            const r = data.adoptState(polled)
+            if (r === "instance") instanceChanged = true
+            if (r !== "replaced") return // "inplace" bumped stateRev; "unchanged" moved nothing
             try {
                // Synchronous: reconciles the lane and STARTS the view's newer
                // page; that page is nobody's await under this mutex (D35).
                nav.onStoreRefreshed()
             } finally {
                // The swap already happened: publish even when the reconciliation
-               // threw (its error still reaches the catch below), or the next
-               // cycle answers "unchanged" and the surfaces never catch up.
+               // threw (its error still reaches the catch below, once the batch
+               // flushed), or the next cycle answers "unchanged" and the
+               // surfaces never catch up.
                publishSnapshot(data.lastId() > before)
             }
-         } else if (r === "instance") instanceChanged = true
-         // "inplace": state.ts already bumped stateRev; "unchanged": nothing moved.
+         })
          model.refreshError.set("")
       } catch (e) {
          // Offline failures stay silent: the service worker makes offline

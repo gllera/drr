@@ -6,7 +6,7 @@ import type { Flag } from "./core-types"
 import type { IMarkWire } from "./format.gen"
 import * as model from "./model"
 import * as outbox from "./outbox"
-import { onChange } from "./signals"
+import { batch, onChange, untracked } from "./signals"
 import * as state from "./state"
 
 // An overlay entry: a Flag plus what the pills and the badges need — the
@@ -29,20 +29,19 @@ const laneAcks: Array<{ ids: ReadonlySet<number>; rgen: number }> = []
 const handles = new Map<outbox.LaneRecord, LaneHandle>()
 let deltaMemo: { rev: number; byFeed: Map<number, number> } | null = null
 let seeded = "" // the instance the overlay belongs to; "" until the first install
-let quiet = 0 // > 0 while readstate's own outbox call runs (see quietly)
 
 const bump = (): void => model.readRev.update((n) => n + 1)
 
-// readstate's own calls into the outbox update the overlay themselves, so the
-// change they raise is not followed mid-call; each caller follows afterwards,
-// which also takes whatever the call's reload of storage picked up.
-function quietly<T>(f: () => T): T {
-   quiet++
-   try {
-      return f()
-   } finally {
-      quiet--
-   }
+// One step: readstate's own call into the outbox and the overlay entries it
+// writes. The queue change the call raises is followed (below) once the step
+// closes, never mid-call, and the follow also takes whatever the call's reload
+// of storage picked up (D122).
+function step<T>(f: () => T): T {
+   let out!: T
+   batch(() => {
+      out = f()
+   })
+   return out
 }
 
 // Record a queued flag for id. Its prev is the entry it replaces when that was
@@ -104,16 +103,14 @@ function follow(): void {
 export function mark(cards: ReadonlyArray<{ id: number; f: number; read: boolean }>, read: boolean): number {
    const flips = cards.filter((c) => c.read !== read)
    if (flips.length === 0) return 0
-   quietly(() =>
+   step(() => {
       outbox.recordRead(
          flips.map((c) => ({ id: c.id, feed: c.f, wasRead: c.read })),
          read,
-      ),
-   )
-   const at = outbox.clock()
-   for (const c of flips) queue(c.id, read, c.f, at)
-   follow()
-   bump()
+      )
+      const at = outbox.clock()
+      for (const c of flips) queue(c.id, read, c.f, at)
+   })
    return flips.length
 }
 
@@ -174,14 +171,16 @@ class LaneHandle implements MarkLaneHandle {
    undo(): void {
       if (this.undone) return
       this.undone = true
-      if (quietly(() => outbox.cancelLane(this.rec))) {
+      const cancelled = step(() => {
          // 1. Not yet sent: the op goes, its covered entries come back.
+         if (!outbox.cancelLane(this.rec)) return false
          handles.delete(this.rec)
          this.resp = null
          this.restore(false)
-         follow()
-         bump()
-      } else if (this.resp !== undefined) {
+         return true
+      })
+      if (cancelled) return
+      if (this.resp !== undefined) {
          // 2. Settled. A drop (null) already restored everything.
          if (this.resp !== null) this.undoAcked(this.resp)
       } else {
@@ -207,11 +206,11 @@ class LaneHandle implements MarkLaneHandle {
       const entries = [...ids]
          .sort((a, b) => a - b)
          .map((id) => ({ id, feed: covered.get(id)?.feed ?? this.feedOf.get(id) ?? -1, wasRead: true }))
-      quietly(() => outbox.recordRead(entries, false))
-      const at = outbox.clock()
-      for (const e of entries) queue(e.id, false, e.feed, at)
-      follow()
-      bump()
+      step(() => {
+         outbox.recordRead(entries, false)
+         const at = outbox.clock()
+         for (const e of entries) queue(e.id, false, e.feed, at)
+      })
    }
 }
 
@@ -225,22 +224,22 @@ export function markLane(
    covers: (id: number, feed: number) => boolean,
 ): MarkLaneHandle {
    const flipped = resident.filter((c) => c.id <= upto && !c.read)
-   const rec = quietly(() => outbox.recordLane({ lane, upto }, (id, feed) => id <= upto && covers(id, feed)))
-   const at = outbox.clock()
-   const before = new Map<number, Entry | undefined>()
-   const ours = new Map<number, Entry>()
-   const touch = (id: number, feed: number): void => {
-      if (ours.has(id)) return
-      before.set(id, overlay.get(id))
-      ours.set(id, queue(id, true, feed, at))
-   }
-   for (const c of flipped) touch(c.id, c.f)
-   for (const [id, e] of rec.covered) touch(id, e.feed)
-   const h = new LaneHandle(rec, flipped.length, before, ours, new Map(resident.map((c) => [c.id, c.f])))
-   handles.set(rec, h)
-   follow()
-   bump()
-   return h
+   return step(() => {
+      const rec = outbox.recordLane({ lane, upto }, (id, feed) => id <= upto && covers(id, feed))
+      const at = outbox.clock()
+      const before = new Map<number, Entry | undefined>()
+      const ours = new Map<number, Entry>()
+      const touch = (id: number, feed: number): void => {
+         if (ours.has(id)) return
+         before.set(id, overlay.get(id))
+         ours.set(id, queue(id, true, feed, at))
+      }
+      for (const c of flipped) touch(c.id, c.f)
+      for (const [id, e] of rec.covered) touch(id, e.feed)
+      const h = new LaneHandle(rec, flipped.length, before, ours, new Map(resident.map((c) => [c.id, c.f])))
+      handles.set(rec, h) // before the follow: the op's entries are held, not lost
+      return h
+   })
 }
 
 // The client's own read marks on ids above `id` recorded after `since` (the
@@ -256,9 +255,10 @@ export function ownMarksAbove(id: number, since: number, inLane: (id: number, fe
 // unsettled lane op covered (so the badge never jumps up when mark-all-read
 // supersedes individual marks). The op itself is not counted (§16 Q3). Keyed
 // on the outbox's revision, which moves on every queue change; its clock moves
-// on records only, and an ack must recompute.
+// on records only, and an ack must recompute. Read untracked: a memo key,
+// not a dependency (readRev is the badges' signal).
 function deltas(): Map<number, number> {
-   const rev = outbox.revision()
+   const rev = untracked(() => outbox.revision())
    if (deltaMemo?.rev === rev) return deltaMemo.byFeed
    const byFeed = new Map<number, number>()
    const add = (e: outbox.ReadEntry): void => {
@@ -295,6 +295,8 @@ export function allUnread(): number {
 }
 
 // ── The outbox's outcomes ─────────────────────────────────────────────────────
+// Each runs inside its transition's batch; the queue's follow below bumps
+// readRev once the batch closes.
 outbox.onSettled((sent, resp, cleared) => {
    if (sent.kind === "saved") return
    const m = resp as IMarkWire
@@ -311,7 +313,6 @@ outbox.onSettled((sent, resp, cleared) => {
       handles.get(sent.record)?.acked(m)
       handles.delete(sent.record)
    }
-   bump()
 })
 
 outbox.onDropped((sent, status, removed) => {
@@ -327,27 +328,24 @@ outbox.onDropped((sent, status, removed) => {
       handles.get(sent.record)?.dropped(status)
       handles.delete(sent.record)
    }
-   bump()
 })
 
-// Any other queue change (another tab's write above all) moves the badges and
-// may move the overlay.
-outbox.onChange(() => {
-   if (quiet > 0) return
-   follow()
-   bump()
-})
-
-// §4.3: on every install, the outbox drops a queue persisted under another
-// instance FIRST; only then does the overlay seed from what it kept. follow()
-// seeds it, and lets every lane op of the old instance go.
+// Every install and every queue change (another tab's write above all) moves
+// the badges and may move the overlay: followed once per change, when its
+// step or transition closes. §4.3: on every install, the outbox drops a queue
+// persisted under another instance FIRST; only then does the overlay seed from
+// what it kept. follow() seeds it, and lets every lane op of the old instance
+// go. One effect for both, so an install that also empties the queue bumps
+// readRev in one pass (D122).
 onChange(
-   () => model.instance(),
-   (now) => {
-      quietly(() => outbox.adoptInstance(now))
-      seeded = now
-      overlay.clear()
-      laneAcks.length = 0
+   () => [model.instance(), outbox.revision()] as const,
+   ([now]) => {
+      if (now !== seeded) {
+         outbox.adoptInstance(now)
+         seeded = now
+         overlay.clear()
+         laneAcks.length = 0
+      }
       follow()
       bump()
    },

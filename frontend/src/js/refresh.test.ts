@@ -111,6 +111,40 @@ describe("refreshNow — one conditional GET /api/state", () => {
       expect(data.lastId()).toBe(6)
    })
 
+   // D122: the adoption, nav's reconciliation and the publish are one batch,
+   // so a paint over the adopted state runs once, after the window reconciled.
+   it("a replacement's paints run once, after nav reconciled and the snapshot published", async () => {
+      const { effect } = await import("./signals") // the same module instance as model's, after resetModules
+      const order: string[] = []
+      let primed = false
+      const halt = effect(() => {
+         const at = `paint@${model.stateRev()}/${model.snapshot()}/${model.storeGrown()}`
+         if (primed) order.push(at)
+         primed = true
+      })
+      const rev = model.stateRev()
+      nav.onStoreRefreshed.mockImplementation(() => void order.push(`reconcile@${model.stateRev()}`))
+      refresh.init(exclusive)
+      s.commit([{ f: 0, t: "Story 6" }])
+      expect(await refresh.refreshNow()).toBe("")
+      halt()
+      expect(order).toEqual([`reconcile@${rev + 1}`, `paint@${rev + 1}/1/1`])
+   })
+
+   it("a replacement whose reconciliation throws still paints once, after the publish", async () => {
+      const { effect } = await import("./signals")
+      let runs = 0
+      const halt = effect(() => void (model.stateRev(), model.snapshot(), runs++))
+      nav.onStoreRefreshed.mockImplementation(() => {
+         throw new Error("reconcile failed")
+      })
+      refresh.init(exclusive)
+      s.commit([{ f: 0 }])
+      expect(await refresh.refreshNow()).toBe("reconcile failed")
+      halt()
+      expect([runs, model.snapshot()]).toEqual([2, 1]) // the priming run, then one
+   })
+
    it("a replacement that grew nothing (an expiry) publishes without the growth bump", async () => {
       refresh.init(exclusive)
       s.delete([0])

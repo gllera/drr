@@ -1319,6 +1319,25 @@ describe("★ Saved follows its set (spec §5.3)", () => {
       await vi.waitFor(() => expect(urls()).toEqual([LIST("lane=saved")]))
    })
 
+   // refresh.ts adopts a new gen and reconciles in one batch (D122), so
+   // onStoreRefreshed reads the set before saved.ts republishes it; the set's
+   // own follower runs the refetch rule once the batch closes.
+   it("a new gen carrying another device's save, adopted in refresh's batch, refetches the saved list", async () => {
+      await boot()
+      await nav.switchFilter(nav.SAVED_TOKEN)
+      s.requests.length = 0
+      s.setSaved(9, true)
+      s.commit([{ f: 2 }])
+      const polled = await data.fetchState()
+      const { batch } = await import("./signals") // the same module instance as nav's, after resetModules
+      batch(() => {
+         expect(data.adoptState(polled)).toBe("replaced")
+         void nav.onStoreRefreshed()
+      })
+      expect(model.saved()).toEqual([9])
+      await vi.waitFor(() => expect(lists()).toEqual([LIST("lane=saved")]))
+   })
+
    it("a star toggle in an ordered lane pages nothing", async () => {
       await boot()
       await nav.switchFilter("1")

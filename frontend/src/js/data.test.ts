@@ -50,6 +50,8 @@ describe("the facade re-exports state.ts (§4.5)", () => {
       expect(data.init).toBe(state.init)
       expect(data.bootDone).toBe(state.bootDone)
       expect(data.refresh).toBe(state.refresh)
+      expect(data.fetchState).toBe(state.fetchState)
+      expect(data.adoptState).toBe(state.adoptState)
       expect(data.onRefreshWanted).toBe(state.onRefreshWanted)
       expect(data.instance).toBe(state.instance)
       expect(data.loadArticle).toBe(state.loadArticle)

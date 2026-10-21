@@ -32,13 +32,14 @@ export function replaySaved(base: readonly number[], ops: ReadonlyArray<readonly
 
 // Republish the set: on every adoption or count application (model.stateRev:
 // a saved ack lands on state.db.saved there, §4.2), on an instance change, and
-// on every outbox change (a toggle, an ack, a drop, another tab's write).
+// on every outbox change (outbox.revision(): a toggle, an ack, a drop, another
+// tab's write). One effect over all three, so an ack, which moves two, is one
+// republish (D122).
 export function publishSaved(): void {
    model.saved.set(replaySaved(state.db.saved, outbox.pendingSaved()))
 }
 
-onChange(() => [model.stateRev(), model.instance()] as const, publishSaved)
-outbox.onChange(publishSaved)
+onChange(() => [model.stateRev(), model.instance(), outbox.revision()] as const, publishSaved)
 
 // Save order: the ★ Saved queue read front to back. Read untracked, as srr's
 // storage read was: a caller inside an effect declares model.saved itself.

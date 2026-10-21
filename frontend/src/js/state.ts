@@ -349,16 +349,34 @@ function adopt(s: IStateWire, tag: string | null): RefreshResult {
    return "inplace"
 }
 
-// One conditional poll (spec §4.4). A 304 is "unchanged".
-export async function refresh(o: { deadline?: number } = {}): Promise<RefreshResult> {
+// A polled state and its ETag, not adopted yet.
+export interface Polled {
+   readonly body: IStateWire
+   readonly etag: string | null
+}
+
+// One conditional poll (spec §4.4), adopting nothing: null for a 304.
+export async function fetchState(o: { deadline?: number } = {}): Promise<Polled | null> {
    const r = await apiGet<IStateWire>("/api/state", [], {
       i: null,
       ifNoneMatch: etag ?? undefined,
       deadline: o.deadline,
    })
-   if (r.body === null) return "unchanged"
+   if (r.body === null) return null
    if (r.body.v > API_VERSION) throw new TooNewError(r.body.v)
-   return adopt(r.body, r.etag)
+   return { body: r.body, etag: r.etag }
+}
+
+// Adopts what fetchState answered, synchronously; null is "unchanged". A caller
+// with a view to reconcile runs it in one signals.batch with the reconciliation
+// (refresh.ts), so no effect sees the state before the view does (D122).
+export function adoptState(p: Polled | null): RefreshResult {
+   return p === null ? "unchanged" : adopt(p.body, p.etag)
+}
+
+// The poll, adopted at once: for a caller with no view to reconcile.
+export async function refresh(o: { deadline?: number } = {}): Promise<RefreshResult> {
+   return adoptState(await fetchState(o))
 }
 
 // ── Boot (§4.4) ───────────────────────────────────────────────────────────────

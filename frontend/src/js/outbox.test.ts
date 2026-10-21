@@ -466,13 +466,48 @@ describe("storage and other tabs", () => {
    it("a storage event from another tab reloads the queue and is announced", async () => {
       await boot()
       outbox.recordRead([e(1)], true)
+      const { onChange } = await import("./signals") // the same module instance as outbox's, after resetModules
       const changed = vi.fn()
-      outbox.onChange(changed)
+      const halt = onChange(() => outbox.revision(), changed)
       const rev = outbox.revision()
       otherTab({ i: "inst-1", read: { "1": [true, 1, false], "9": [true, 1, false] }, saved: [], lane: [] })
+      halt()
       expect([...outbox.pendingRead().keys()]).toEqual([1, 9])
       expect(changed).toHaveBeenCalledTimes(1)
       expect(outbox.revision()).toBe(rev + 1)
+   })
+
+   // D122: revision() is the queue's one change signal, and each transition
+   // moves it once, its own listeners (onSettled, onDropped) included in the step.
+   it("revision() is a signal that moves once per record, ack, drop, cancel and instance taken", async () => {
+      await boot()
+      const { onChange } = await import("./signals")
+      const seen: Array<[number, number]> = [] // [revision, pending read entries] as each change is heard
+      const halt = onChange(
+         () => outbox.revision(),
+         (rev) => void seen.push([rev, outbox.pendingRead().size]),
+      )
+      const settled: number[] = []
+      outbox.onSettled(() => void settled.push(outbox.revision()))
+      const r0 = outbox.revision()
+      outbox.recordRead([e(1)], true)
+      await outbox.flush()
+      outbox.recordRead([e(3)], true)
+      s.failNext(/^POST \/api\/read\?/, { status: 400 })
+      await outbox.flush()
+      outbox.cancelLane(outbox.recordLane({ lane: "all", upto: 0 }, () => true))
+      outbox.adoptInstance("inst-9")
+      halt()
+      expect(settled).toEqual([r0 + 1]) // the ack's listener runs inside its step, before the move
+      expect(seen).toEqual([
+         [r0 + 1, 1], // record
+         [r0 + 2, 0], // ack
+         [r0 + 3, 1], // record
+         [r0 + 4, 0], // drop
+         [r0 + 5, 0], // record (lane)
+         [r0 + 6, 0], // cancel
+         [r0 + 7, 0], // instance
+      ])
    })
 
    const records: Array<[string, () => unknown]> = [

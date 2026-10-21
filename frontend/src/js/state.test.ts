@@ -195,6 +195,22 @@ describe("adoption (§4.2)", () => {
       expect(model.stateRev()).toBe(rev)
    })
 
+   // D122: the poll is a fetch that adopts nothing, then a synchronous adopt
+   // (refresh.ts batches the adopt with nav's reconciliation).
+   it("fetchState adopts nothing and answers null for a 304; adoptState installs what it fetched", async () => {
+      await boot()
+      const before = state.db
+      const rev = model.stateRev()
+      s.commit([{ f: 0 }])
+      const polled = await state.fetchState()
+      expect([state.db, model.stateRev(), state.db.last_id]).toEqual([before, rev, 7])
+      expect(state.adoptState(polled)).toBe("replaced")
+      expect([state.db === before, model.stateRev(), state.db.last_id]).toEqual([false, rev + 1, 8])
+      await expect(state.fetchState()).resolves.toBeNull()
+      expect(state.adoptState(null)).toBe("unchanged")
+      expect(model.stateRev()).toBe(rev + 1)
+   })
+
    it("a polled state whose v is above API_VERSION raises TooNewError and adopts nothing", async () => {
       await boot()
       const before = state.db
