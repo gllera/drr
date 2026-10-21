@@ -196,6 +196,33 @@ describe("★-Saved asset pinning", () => {
       expect(post).not.toHaveBeenCalled()
    })
 
+   // An un-save made on another device is the same kind of publish
+   // (an adopted state), and must still release this device's pins.
+   it("unpins a saved article that left the set without a toggle made here (another device's un-save)", async () => {
+      await load()
+      model.instance.set("A")
+      pin.pinFilter("~saved:A:77", KEYS)
+      pin.pinFilter("~saved:A:88", [KEYS[0]])
+      model.saved.set([77, 88])
+      post.mockReset()
+      model.saved.set([88]) // adopted: no savedToggle
+      await tick()
+      expect(sent()).toEqual([{ type: "unpin", names: [KEYS[1]], base: PACK_BASE.href }])
+      expect(pin.listPins().has("~saved:A:77")).toBe(false)
+      expect(pin.listPins().get("~saved:A:88")?.names).toEqual([KEYS[0]])
+   })
+
+   it("keeps the pins of article 0 and of a save made elsewhere (D5)", async () => {
+      await load()
+      model.instance.set("A")
+      pin.pinFilter("~saved:A:0", KEYS)
+      model.saved.set([0])
+      model.saved.set([0, 9])
+      await tick()
+      expect(post).not.toHaveBeenCalled()
+      expect(pin.listPins().get("~saved:A:0")?.names).toEqual(KEYS)
+   })
+
    it("still pins a local save after such a publish", async () => {
       await load()
       model.saved.set([1, 2])
