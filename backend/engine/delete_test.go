@@ -650,6 +650,7 @@ func requireFeedGone(t *testing.T, s *Store, id int) {
 // one, and only the last batch is Done, taking the seen rows and the feed row
 // with it.
 func TestDeleteFeedBatchesExactAfterEach(t *testing.T) {
+	t.Parallel()
 	s := openT(t, Options{})
 	gone := addFeed(t, s, "https://a.example/gone")
 	other := addFeed(t, s, "https://a.example/other")
@@ -874,6 +875,7 @@ func TestDeleteFeedBatchRefusesABadBudget(t *testing.T) {
 // walks the feed's index entries in id order (no sort, no row read) and the
 // emptiness probe is one index seek.
 func TestPlanFeedDeletionBatch(t *testing.T) {
+	t.Parallel()
 	runPlanRows(t, planStore(t), []planRow{
 		{"feed deletion batch", deleteFeedBatchSQL, []any{1, 7}, wantPlan(`SEARCH articles USING INTEGER PRIMARY KEY \(rowid=\?\)`,
 			`SEARCH articles USING COVERING INDEX articles_feed \(feed_id=\?\)`)},

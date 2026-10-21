@@ -322,6 +322,7 @@ func TestFeedsCarryTheSavedCount(t *testing.T) {
 
 // D76: the write path's feed read skips the saved-count join.
 func TestPlanFeedRowSQL(t *testing.T) {
+	t.Parallel()
 	s := planStore(t)
 	runPlanRows(t, s, []planRow{
 		{"FeedRow() no saved join", feedRowSQL, []any{1}, wantPlan(`SEARCH f USING INTEGER PRIMARY KEY \(rowid=\?\)`)},

@@ -70,6 +70,7 @@ func lanePlanRows() []planRow {
 }
 
 func TestPlanOrderedLanes(t *testing.T) {
+	t.Parallel()
 	runPlanRows(t, planStore(t), lanePlanRows())
 }
 

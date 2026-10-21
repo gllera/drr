@@ -130,6 +130,7 @@ func TestSavedOrder(t *testing.T) {
 // The saved lane returns the queue front, SavedCap cards, and says when the
 // queue is longer; the state list is always complete.
 func TestSavedLaneTruncatesAtTheCap(t *testing.T) {
+	t.Parallel()
 	s := openT(t, Options{})
 	feed := addFeed(t, s, "https://s.example/f")
 	titles := make([]string, SavedCap+1)
@@ -162,6 +163,7 @@ func TestSavedLaneTruncatesAtTheCap(t *testing.T) {
 }
 
 func TestPlanStateAndSaved(t *testing.T) {
+	t.Parallel()
 	runPlanRows(t, planStore(t), []planRow{
 		{"state feeds (counters, no article index)", stateFeedsSQL, nil, wantPlan(`SCAN feeds`)},
 		// The state's saved list reads each save's feed_id beside its id (D84), so

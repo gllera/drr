@@ -229,6 +229,7 @@ func TestListPageUnknownAndEmptyLanes(t *testing.T) {
 }
 
 func TestListPageNewerUnreadIsCapped(t *testing.T) {
+	t.Parallel()
 	s := openT(t, Options{})
 	feed := addFeed(t, s, "https://a.example/f")
 	titles := make([]string, NewerUnreadCap+100)

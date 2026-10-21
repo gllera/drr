@@ -38,7 +38,9 @@ rely on a memorized inventory of test files — the suite grows constantly. Disc
 
 ## Backend conventions
 
-- `make test-be`, or inside `backend/`: `go test ./...`, `go test -run TestName ./engine`.
+- `make test-be` (on tmpfs, D116), or inside `backend/`: `go test ./...`,
+  `go test -run TestName ./engine`. An engine test of about 0.1 s or more calls `t.Parallel`
+  unless it swaps a seam (`engine/testutil_test.go` lists them).
 - Table-driven tests with `t.Run`; helpers call `t.Helper()`; `t.TempDir()` and `t.Cleanup()` for
   temp state; `t.Errorf` for soft failures, `t.Fatalf` for hard stops; messages read
   `"got X, want Y"`.

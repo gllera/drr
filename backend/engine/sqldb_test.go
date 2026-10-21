@@ -257,6 +257,7 @@ func TestWriteAcquireTimeoutIsBusy(t *testing.T) {
 // the write connection is contention (409 / exit 3), like acquireTimeout; a
 // cancelled context is not, and passes through.
 func TestWriteParentDeadlineIsBusyCancelIsNot(t *testing.T) {
+	t.Parallel()
 	d := openDBT(t, t.TempDir(), Existing)
 	held, release := make(chan struct{}), make(chan struct{})
 	done := make(chan struct{})

@@ -501,6 +501,7 @@ func ageStore(t *testing.T) (s *Store, in, out int) {
 // is inside the statement, before the cut — for every scope kind; unscoped,
 // the first page is feed out's newest.
 func TestSearchScopeIsInsideTheStatement(t *testing.T) {
+	t.Parallel()
 	s, in, out := ageStore(t)
 	for _, c := range []struct {
 		scope Lane
@@ -725,6 +726,7 @@ func scopeStore(t *testing.T) (s *Store, feeds []int) {
 // that span several pages, scopes that do not, and scopes that are empty or
 // name nothing. Both run in one read transaction.
 func TestScopedSearchMatchesTheOldShape(t *testing.T) {
+	t.Parallel()
 	s, feeds := scopeStore(t)
 	if feeds[0] != 0 {
 		t.Fatalf("premise: the first feed is id 0, got %d", feeds[0])
@@ -848,6 +850,7 @@ func searchPlanRows() []planRow {
 }
 
 func TestPlanSearch(t *testing.T) {
+	t.Parallel()
 	s := planStore(t)
 	runPlanRows(t, s, searchPlanRows())
 	rows := map[string]planRow{}

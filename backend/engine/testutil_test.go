@@ -12,6 +12,17 @@ import (
 	"testing"
 )
 
+// Parallel tests (D116). A test that takes about 0.1 s or more calls
+// t.Parallel when it touches no package seam (the migration tests aside), as
+// do the oracle's seed subtests and the two checkAgainstBrute tests. A test
+// that swaps a seam stays serial: the timeouts (SetTimeoutsForTest,
+// busyTimeoutMS, acquireTimeout), onFatal, backup.go's linkFile and
+// backupClaimed (failLinks, onClaim), slog's default logger (captureSlog), and
+// the schema history `migrations` (withMigration) with migrateProgressEvery.
+// Go starts a package's parallel tests only once every serial one has
+// returned, its Cleanups included, so a serial test's swap never overlaps
+// them; a parallel test that swapped one would race every other.
+
 var ctx = context.Background()
 
 // openT opens a store in a fresh temp dir, closed at cleanup.

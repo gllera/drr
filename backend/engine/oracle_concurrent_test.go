@@ -247,6 +247,7 @@ func concurrentSteps() int {
 }
 
 func TestQueriesAreSnapshotConsistentUnderConcurrentCommits(t *testing.T) {
+	t.Parallel()
 	o := newOracle(t, 7)
 	sn := newSnapshots()
 	if st := settingsOf(t, o.s); sn.record(snapKey{st.Gen, st.RGen, st.FetchedAt}, o.m.clone()) != nil {
@@ -344,6 +345,7 @@ func TestSnapshotRecordCatchesAMissingBump(t *testing.T) {
 // or two landed in the whole walk). Every id that was a member throughout and
 // lay below the start appears exactly once, and no id repeats.
 func TestKeysetWalkUnderCommits(t *testing.T) {
+	t.Parallel()
 	s := openT(t, Options{})
 	a := addFeed(t, s, "https://w.example/a", func(f *NewFeed) { f.ExpireDays = 1 })
 	b := addFeed(t, s, "https://w.example/b")

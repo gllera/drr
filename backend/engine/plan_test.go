@@ -202,6 +202,7 @@ func planStore(t *testing.T) *Store {
 
 // Step 2's statements, migrated from substring checks to the parsed gate.
 func TestPlanStepTwoStatements(t *testing.T) {
+	t.Parallel()
 	s := planStore(t)
 	runPlanRows(t, s, []planRow{
 		{"Feeds() saved join", feedsSQL, nil, wantPlan(`SEARCH articles USING INDEX articles_saved \(saved>\?\)`,
@@ -225,6 +226,7 @@ func TestPlanStepTwoStatements(t *testing.T) {
 // SetSeenWindow's clear, capSeen's count and SeenWindowSum walk only the
 // feed's rows by the seen primary key (D92).
 func TestPlanSeenWindow(t *testing.T) {
+	t.Parallel()
 	runPlanRows(t, planStore(t), []planRow{
 		{"window clear", seenWindowClearSQL, []any{1, "[1]"}, wantPlan(`SEARCH seen USING PRIMARY KEY \(feed_id=\?\)`)},
 		{"cap count", seenCapCountSQL, []any{1}, wantPlan(`SEARCH seen USING PRIMARY KEY \(feed_id=\?\)`)},
@@ -236,6 +238,7 @@ func TestPlanSeenWindow(t *testing.T) {
 // reads have their own one-row statement (listRowSQL), pinned in
 // articles_test.go.
 func TestPlanBody(t *testing.T) {
+	t.Parallel()
 	runPlanRows(t, planStore(t), []planRow{
 		{"Body", bodySQL, []any{5}, wantPlan(`SEARCH bodies USING INTEGER PRIMARY KEY \(rowid=\?\)`)},
 	})
@@ -250,6 +253,7 @@ func TestPlanBody(t *testing.T) {
 // statement fails to prepare, "no query solution". The literal `read = 0`
 // keeps the index provable at prepare time.)
 func TestPlanGateRejectsInvertedJoins(t *testing.T) {
+	t.Parallel()
 	s := planStore(t)
 	const cols = `a.id, a.feed_id, coalesce(a.published, a.fetched_at), coalesce(a.title, ''), a.read`
 	scoped := wantPlan(`SCAN f VIRTUAL TABLE INDEX 0:M\d+`, `SEARCH a USING INTEGER PRIMARY KEY \(rowid=\?\)`).withTemp()

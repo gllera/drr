@@ -209,6 +209,7 @@ func TestBackupToRotatesTheInstance(t *testing.T) {
 // some k — never part of one — and checks clean. VACUUM INTO reads one
 // snapshot and takes no write lock, so the writer is never refused.
 func TestBackupToDuringWritesIsConsistent(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	s := openAt(t, dir, Options{})
 	w := openAt(t, dir, Options{})

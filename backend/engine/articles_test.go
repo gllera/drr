@@ -419,6 +419,7 @@ func deref(p *int64) string {
 // brute-force filter over the rows (D76, D93). A feed listed twice (-i 3 -g
 // with 3's tag) counts its articles once.
 func TestListArticlesWindowWithCursorAndFeeds(t *testing.T) {
+	t.Parallel()
 	s := openT(t, Options{})
 	a := addFeed(t, s, "https://a.example/a")
 	b := addFeed(t, s, "https://a.example/b")
@@ -450,6 +451,7 @@ func TestListArticlesWindowWithCursorAndFeeds(t *testing.T) {
 // store may dip. A window is evaluated on fetched_at itself, never as an id
 // range, so it returns exactly the rows whose fetched_at lies in it.
 func TestListArticlesExactUnderAFetchedAtDip(t *testing.T) {
+	t.Parallel()
 	s := openT(t, Options{})
 	a := addFeed(t, s, "https://a.example/a")
 	b := addFeed(t, s, "https://a.example/b")
@@ -507,6 +509,7 @@ func idRange(before, after *int64) string {
 // Since, Until, FeedIDs nil or not, Before and After nil or not, Unread,
 // Saved — so no statement goes unplanned.
 func TestListArticlesPlans(t *testing.T) {
+	t.Parallel()
 	s := planStore(t)
 	const (
 		jsonFeeds = `LIST SUBQUERY \d+`

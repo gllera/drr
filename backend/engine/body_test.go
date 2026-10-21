@@ -163,6 +163,7 @@ func TestBodyRowIsDeletedWithItsArticle(t *testing.T) {
 // Every statement on bodies outside store check: the body read (Body and
 // Article) and the set delete of dropArticles, each a rowid lookup.
 func TestPlanBodies(t *testing.T) {
+	t.Parallel()
 	runPlanRows(t, planStore(t), []planRow{
 		{"set body delete", deleteBodiesSQL, []any{"[1,2]"}, wantPlan(`SEARCH bodies USING INTEGER PRIMARY KEY \(rowid=\?\)`)},
 	})

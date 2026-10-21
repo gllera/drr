@@ -657,8 +657,10 @@ func oracleSteps() int {
 }
 
 func TestQueriesMatchTheOracle(t *testing.T) {
+	t.Parallel()
 	for _, seed := range []uint64{1, 2, 3} {
 		t.Run(fmt.Sprint("seed ", seed), func(t *testing.T) {
+			t.Parallel()
 			newOracle(t, seed).run(oracleSteps())
 		})
 	}

@@ -83,6 +83,7 @@ func markStore(t *testing.T) (s *Store, a, b, c int) {
 // kind flips, its hits are mirrored for every rule, the counters follow, and
 // the result carries every feed's and rule's count (D64).
 func TestMarkLaneEachKind(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		name string
 		lane func(a, b, c int) Lane
@@ -234,6 +235,7 @@ func markPlanRows() []planRow {
 }
 
 func TestPlanMarks(t *testing.T) {
+	t.Parallel()
 	runPlanRows(t, planStore(t), markPlanRows())
 }
 

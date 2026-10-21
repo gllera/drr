@@ -88,6 +88,7 @@ func TestCheckIsCleanOnSparseArticles(t *testing.T) {
 // (TestCheckReportsADamagedBody) and the warning
 // (TestCheckWarnsOnAReferencedKeyWithNoRow).
 func TestCheckFindsEachCorruption(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name   string
 		inject func(t *testing.T, c checkStore)
@@ -165,6 +166,7 @@ func TestCheckFindsEachCorruption(t *testing.T) {
 // article and its feed. The isize case moves the feed's cb with it, so the
 // body's line is the only error.
 func TestCheckReportsADamagedBody(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name   string
 		damage []string
@@ -721,6 +723,7 @@ func TestRepairKeepsItsListWhenTheRecheckFails(t *testing.T) {
 // The check's two id-set statements read articles through the index that
 // covers id, never the table (D76, when a table scan read every body page).
 func TestPlanCheckIDSets(t *testing.T) {
+	t.Parallel()
 	s := planStore(t)
 	for name, q := range map[string]string{"orphan FTS": orphanFTSSQL, "missing FTS": missingFTSSQL} {
 		lines := planLines(t, s, q)
@@ -742,6 +745,7 @@ func TestPlanCheckIDSets(t *testing.T) {
 // never a temp b-tree: the framing join, the bodiless articles, the orphan
 // bodies and the repair's delete of them.
 func TestPlanCheckBodies(t *testing.T) {
+	t.Parallel()
 	runPlanRows(t, planStore(t), []planRow{
 		{"framing", framingSQL, nil, wantPlan(`SCAN b`, `SEARCH a USING INTEGER PRIMARY KEY \(rowid=\?\)`)},
 		{"bodiless articles", bodilessSQL, nil, wantPlan(`SCAN a USING COVERING INDEX articles_id_feed`,

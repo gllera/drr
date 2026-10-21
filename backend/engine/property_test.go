@@ -18,6 +18,7 @@ import (
 // recount after every operation and between batches, and a full Check every
 // 50 and at the end.
 func TestCountersEqualRecountsUnderRandomOperations(t *testing.T) {
+	t.Parallel()
 	rng := rand.New(rand.NewPCG(2026, 10)) //nolint:gosec // G404: a fixed seed is the point — the walk must replay
 	s := openT(t, Options{})
 	now := int64(20_000) * day

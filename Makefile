@@ -124,15 +124,31 @@ embed-fe: build-fe
 # order-only prereq holds even under parallel make).
 smoke-fe: build-fe
 
-vet-be test-be:
-	cd backend && go $(@:-be=) ./...
+# The backend suites' TMPDIR (D116). Every test store lives under
+# t.TempDir() at production durability (synchronous=FULL), so on a disk /tmp the
+# suite waits on fsyncs, and on whatever else is writing to that disk. test-be,
+# cover-be and test-race-be run it on tmpfs instead: a FIXED per-user dir,
+# created when missing and never removed, because TMPDIR is part of go test's
+# cache key (a fresh mktemp dir would rerun every package on every run). Without
+# /dev/shm (macOS) the default TMPDIR stays; `TEST_TMPDIR=` turns it off, as a
+# noexec /dev/shm needs: go test runs its binaries, and the suite its scripts,
+# from TMPDIR. Never for perf or perf-search, which measure a store on the disk
+# it lives on.
+TEST_TMPDIR ?= $(if $(wildcard /dev/shm),/dev/shm/drr-test-$(shell id -u))
+TEST_ENV = $(if $(TEST_TMPDIR),mkdir -p $(TEST_TMPDIR) && TMPDIR=$(TEST_TMPDIR))
+
+vet-be:
+	cd backend && go vet ./...
+
+test-be:
+	cd backend && $(TEST_ENV) go test ./...
 
 # The concurrency gate, kept OUT of verify (it is ~2-5x slower): the fetch loop,
 # asset pool and serve handlers are all concurrent, while the suite swaps
 # package-level globals wholesale — so -race catches the data races and -shuffle
 # catches tests that only pass in declaration order. CI runs it as its own job.
 test-race-be:
-	cd backend && go test -race -shuffle=on ./...
+	cd backend && $(TEST_ENV) go test -race -shuffle=on ./...
 
 # The fuzz gate, also kept OUT of verify: a SMOKE pass over every target (the
 # feed parser, the sanitizer, #minify's idempotence and the parse guard's
@@ -201,7 +217,7 @@ COVER_PROFILE ?= dist/coverage-be.out
 COVER_FLOORS ?= scripts/coverage-floors.tsv
 
 cover-be: | dist
-	cd backend && go test -coverprofile=../$(COVER_PROFILE) -covermode=set ./...
+	cd backend && $(TEST_ENV) go test -coverprofile=../$(COVER_PROFILE) -covermode=set ./...
 	grep -v '^drr/internal/srrimport/' $(COVER_PROFILE) > $(COVER_PROFILE).filtered
 	scripts/check-coverage.sh $(COVER_PROFILE).filtered $(COVER_FLOORS)
 
