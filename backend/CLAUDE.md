@@ -74,7 +74,7 @@ are in [`backend/docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md). Read the section 
   `PutRecipe`, `SetDedupDays`; reads query the transaction on every call (the write path's feed read, `feedForWrite` over `engine.Tx.FeedRow`, skips the saved-count join the display reads `Feed`/`FeedByID` make, D76), except
   `Recipes`, read once per session and re-read after the session's own `PutRecipe` or
   `DeleteRecipe`. Only `openStoreMigrate` (serve startup) and `store migrate` create a store: `openStore` opens Mode
-  Existing, which refuses a missing `drr.db` (exit 5, naming `store migrate`; D101). Tests
+  Existing, which refuses a missing or empty `drr.db` (exit 5, naming `store migrate`; D101). Tests
   open with Mode Migrate (`resetStoreForTest`); `refuseMissingStores` restores production's zero options.
   `withDB`/`withDBCtx` run one session, which commits when its function returns nil;
   `errRollback` rolls it back and answers nil (the dry runs). A committed write that requested a

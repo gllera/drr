@@ -476,3 +476,23 @@ func TestOpenExistingRefusesAMissingStore(t *testing.T) {
 	}
 	openDBT(t, missing, Migrate).Close()
 }
+
+// An empty drr.db (0 bytes, or a SQLite file with no schema at all) is no
+// store either: Mode Existing refuses it as it refuses a missing one, and
+// leaves it as it was; Mode Migrate creates the store in it.
+func TestOpenExistingRefusesAnEmptyStore(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, FileName)
+	if err := os.WriteFile(path, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, err := openDB(context.Background(), dir, Existing)
+	if !errors.Is(err, fs.ErrNotExist) || !strings.Contains(err.Error(), "drr store migrate") {
+		t.Errorf("Open(Existing) on an empty drr.db = %v, want fs.ErrNotExist naming `drr store migrate`", err)
+	}
+	if fi, serr := os.Stat(path); serr != nil || fi.Size() != 0 {
+		t.Errorf("Open(Existing) changed the empty drr.db (stat: %v, %v)", fi, serr)
+	}
+	openDBT(t, dir, Migrate).Close()
+	openDBT(t, dir, Existing).Close()
+}

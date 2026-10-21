@@ -56,8 +56,9 @@ type Mode int
 
 const (
 	// Existing requires drr.db to exist and be at SchemaVersion: a missing
-	// drr.db is refused (fs.ErrNotExist, naming `drr store migrate`), never
-	// created, so a mistyped -o cannot conjure an empty store (D101).
+	// or empty drr.db is refused (fs.ErrNotExist, naming `drr store
+	// migrate`), never created, so a mistyped -o cannot conjure an empty
+	// store (D101).
 	Existing Mode = iota
 	// Migrate also applies pending migrations and brings articles_fts's
 	// merge config to drr's values (D78, D100): `drr serve` startup and
@@ -206,15 +207,18 @@ func (d *sqlDB) inspectError(err error) error {
 
 // admit decides what the database inspect described allows in mode: an error
 // refuses it, pending says migrations must run. A fresh file (no schema at
-// all) is drr's to create unless another application already claimed it. A
-// version below the baseline is refused in every mode, naming the tag whose
-// binary migrates it (D100).
+// all) is drr's to create unless another application already claimed it, and
+// only Mode Migrate creates one: in Mode Existing an empty drr.db is no store,
+// refused as a missing one is (D101). A version below the baseline is
+// refused in every mode, naming the tag whose binary migrates it (D100).
 func (d *sqlDB) admit(st dbState, mode Mode) (pending bool, err error) {
 	latest := latestVersion()
 	v, fresh := st.version, st.fresh
 	switch {
 	case st.appID != ApplicationID && (st.appID != 0 || !fresh):
 		return false, fmt.Errorf("%w: %s has application_id %#x, drr's is %#x", ErrNotDrr, d.path, st.appID, ApplicationID)
+	case fresh && mode != Migrate:
+		return false, fmt.Errorf("no drr store in %s, an empty file (check -o or DRR_STORE; `drr store migrate` creates one): %w", d.path, fs.ErrNotExist)
 	case v > latest:
 		return false, fmt.Errorf("%w: %s is at version %d, newer than this drr (%d)", ErrSchemaVersion, d.path, v, latest)
 	case v == 0 && !fresh:

@@ -29,10 +29,10 @@ type Store struct {
 	matchers matcherCache
 }
 
-// Open opens (creating when missing) the data dir: openDB for drr.db, in
-// Migrate mode then ensureFTSConfig in a write of its own, then
-// settings.instance (read once: a swapped drr.db is fatal at the next write,
-// spec §2.3), then assets/ (0750).
+// Open opens the data dir (Mode Migrate alone creates a missing or empty
+// drr.db, D101): openDB for drr.db, in Migrate mode then ensureFTSConfig
+// in a write of its own, then settings.instance (read once: a swapped drr.db
+// is fatal at the next write, spec §2.3), then assets/ (0750).
 //
 // The FTS5 config step (D78) belongs to Migrate mode alone (D100): a
 // fresh store gets drr's values from the baseline, and serve startup and
