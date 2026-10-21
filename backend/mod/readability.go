@@ -106,10 +106,16 @@ func init() {
 				return err
 			}
 
-			ctx, cancel := context.WithTimeout(ctx, timeout)
+			tctx, cancel := context.WithTimeout(ctx, timeout)
 			defer cancel()
-			content, err := fetchReadable(ctx, client, i.Link, maxBody, ua, sel)
+			content, err := fetchReadable(tctx, client, i.Link, maxBody, ua, sel)
 			if err != nil {
+				// A done fetch context (shutdown, abort) is not a failed
+				// extraction: stop, so the cycle records nothing (D102). The
+				// step's own timeout is not that and still warns and keeps.
+				if cerr := ctx.Err(); cerr != nil {
+					return cerr
+				}
 				slog.Warn("readability extraction failed; keeping original content",
 					"link", i.Link, "err", err)
 				return nil

@@ -2,6 +2,7 @@ package mod
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -273,5 +274,18 @@ func TestSelfhostReuseRefreshesMtime(t *testing.T) {
 	}
 	if time.Since(fi.ModTime()) > time.Minute {
 		t.Errorf("cache reuse did not refresh mtime: %v", fi.ModTime())
+	}
+}
+
+// A done context is not a failed download: the step returns ctx.Err() so the
+// cycle records nothing instead of storing hotlinks (D102).
+func TestSelfhostCancelledContextReturnsErr(t *testing.T) {
+	allowPrivateForTest(t)
+	srv, _ := mediaServer(t, "bytes")
+	ctx, cancel := context.WithCancel(WithCacheDir(context.Background(), t.TempDir()))
+	cancel()
+	item := &RawItem{Content: `<img src="` + srv.URL + `/x.jpg">`}
+	if err := New().Process(ctx, "#selfhost", item); !errors.Is(err, context.Canceled) {
+		t.Fatalf("Process err = %v, want context.Canceled", err)
 	}
 }

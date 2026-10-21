@@ -26,7 +26,8 @@ import (
 // only sanitizer-approved media, and its markers (incl. <video poster>) never
 // round-trip through #sanitize. Network-bound, so it honours the fetch context.
 //
-// Fail-open per asset: a bad URL, non-2xx, oversize, SSRF-blocked dial, or write
+// Fail-open per asset (unless the fetch context is done, which returns its
+// error, D102): a bad URL, non-2xx, oversize, SSRF-blocked dial, or write
 // error leaves the original remote URL in place (WARN). It is a no-op when the
 // fetch context carries no cache dir (drr preview / the Validate sentinel).
 //
@@ -82,8 +83,18 @@ func init() {
 
 			changed, err := walkNode(body, mediaAttrs, func(val string) (string, bool, error) {
 				marker, ok := downloadToCache(ctx, client, cacheDir, val, timeout, maxBody)
-				return marker, ok, nil // fail-open: ok=false leaves the URL; never errors
+				if !ok {
+					// A done fetch context (shutdown, abort) is not a failed
+					// asset: stop, so the cycle records nothing (D102).
+					if cerr := ctx.Err(); cerr != nil {
+						return "", false, cerr
+					}
+				}
+				return marker, ok, nil // fail-open: ok=false leaves the URL
 			})
+			if cerr := ctx.Err(); cerr != nil {
+				return false, cerr
+			}
 			if err != nil {
 				// Unreachable while fn is fail-open (it never errors), but kept so
 				// a future fatal condition degrades to "keep the remote URLs"

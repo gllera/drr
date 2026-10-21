@@ -2,6 +2,7 @@ package mod
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -558,5 +559,22 @@ func TestFetchReadableWithoutResponseRequestUsesTheLink(t *testing.T) {
 	}
 	if want := `<a href="https://example.com/salir/1">deal</a>`; got != want {
 		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+// A done context is not a failed extraction: the step returns ctx.Err() so the
+// cycle records nothing instead of storing the teaser (D102).
+func TestReadabilityCancelledContextReturnsErr(t *testing.T) {
+	allowPrivateForTest(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(readabilityArticleHTML))
+	}))
+	defer srv.Close()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	item := &RawItem{GUID: 4, Content: "<p>teaser</p>", Link: srv.URL}
+	if err := New().Process(ctx, "#readability", item); !errors.Is(err, context.Canceled) {
+		t.Fatalf("Process err = %v, want context.Canceled", err)
 	}
 }
