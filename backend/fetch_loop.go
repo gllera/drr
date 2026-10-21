@@ -1,0 +1,652 @@
+package main
+
+import (
+	"context"
+	"drr/engine"
+	"drr/mod"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"runtime/debug"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+)
+
+// runCycleSafe runs one fetch cycle, converting a panic anywhere in it (outside
+// the per-feed fan-out, which recovers itself via runFeedFetch) into an error so
+// the long-running `drr serve` --interval loop and the SSE fetch goroutine
+// survive a bad cycle instead of crashing the whole process. A normal cycle
+// error passes through unchanged. A fan-out worker runs its feed's write
+// session under it too, and an alert hand-off its delivery (D75): both run on
+// goroutines of their own, out of reach of the cycle's recovery. what names
+// the work in the error and the log line: "fetch cycle", "feed commit" or
+// "alert delivery".
+func runCycleSafe(what string, cycle func() error) (err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			err = fmt.Errorf("%s panicked: %v", what, r)
+			slog.Error(what+" panicked; recovered", "panic", r, "stack", string(debug.Stack()))
+		}
+	}()
+	return cycle()
+}
+
+// runOnDemandCycle runs the one-shot cycle the GUI's fetch button (SSE) and
+// drr_fetch trigger: runFetch restricted to only (empty = every feed; an
+// unknown id fails the cycle), under runCycleSafe, reporting each finished
+// feed to onFeed. It owns a per-call transport and drops its idle keep-alive
+// sockets on return rather than letting them linger ~90s (IdleConnTimeout),
+// so rapid re-triggers don't pile up orphaned connections.
+func runOnDemandCycle(ctx context.Context, only []int, onFeed func(feedProgress)) error {
+	client := newFetchClient(globals.Workers)
+	defer client.CloseIdleConnections()
+	fc := &FetchCmd{only: only}
+	return runCycleSafe("fetch cycle", func() error { return fc.runFetch(ctx, client, onFeed) })
+}
+
+// runFeedFetch runs one feed's fetch and converts a panic in the (third-party,
+// attacker-influenced) content pipeline into a recorded feed error, so a single
+// feed can never crash the whole fetch process. The fan-out goroutines below —
+// and the `drr serve` --interval loop and SSE fetch that drive runFetch — run
+// OUTSIDE net/http's per-request panic recovery, so an unrecovered panic there
+// would terminate the reader's server and the fetch loop together. A recovered feed
+// is marked failed (like any fetch error) and the cycle continues.
+func runFeedFetch(ch *Feed, fetch func()) {
+	defer func() {
+		if r := recover(); r != nil {
+			ch.fail(fmt.Sprintf("panic: %v", r))
+			slog.Error("feed fetch panicked; recovered", "feed", ch, "panic", r, "stack", string(debug.Stack()))
+		}
+	}()
+	fetch()
+}
+
+// perHostConns caps how many feeds of one hostname are fetched at the same
+// time. Feed sets cluster hard on a few hosts (16 nitter feeds here, every
+// YouTube feed on one host), so an unbounded fan-out opens `--workers`
+// simultaneous connections to a single origin at a fixed 5-minute phase —
+// exactly the burst shape a datacenter-IP WAF scores as a bot. 2 keeps a
+// single-host cluster politely serialized; against a 5-minute interval the
+// extra wall-time is irrelevant.
+const perHostConns = 2
+
+// hostGate hands out per-hostname concurrency slots for the feed fan-out.
+// Scope is the feed-level fetch only: the per-item second pass (#readability,
+// #selfhost) targets article hosts and is deliberately left ungated.
+//
+// This bounds request *initiation*; the transport's MaxConnsPerHost only pools
+// the resulting connections, which is why both exist.
+type hostGate struct {
+	mu    sync.Mutex
+	slots map[string]chan struct{}
+}
+
+// acquire blocks until a slot for u's host is free and returns its release
+// func. A URL that does not parse (or carries no host) is not gated — the
+// fetch will fail on its own terms rather than be silently held up here.
+func (g *hostGate) acquire(u string) func() {
+	p, err := url.Parse(u)
+	if err != nil || p.Hostname() == "" {
+		return func() {}
+	}
+	host := p.Hostname()
+
+	g.mu.Lock()
+	if g.slots == nil {
+		g.slots = map[string]chan struct{}{}
+	}
+	ch, ok := g.slots[host]
+	if !ok {
+		ch = make(chan struct{}, perHostConns)
+		g.slots[host] = ch
+	}
+	g.mu.Unlock()
+
+	ch <- struct{}{}
+	return func() { <-ch }
+}
+
+// feedProgress reports one feed's outcome to a runFetch caller (the SSE
+// handler, drr_fetch) once the feed's write session has ended: New is the
+// articles it stored, Error the fetch's error, the session's ("fetch: …;
+// commit: …" when both failed), or why a guard discarded the record
+// ("discarded: …"); D75.
+type feedProgress struct {
+	ID    int    `json:"id"`
+	Title string `json:"title"`
+	Error string `json:"error,omitempty"`
+	New   int    `json:"new"`
+
+	// The outcome's kind, for the summaries (never on the wire): the fetch
+	// failed, the commit session failed, the fetched result was discarded.
+	fetchFailed, errored, discarded bool
+}
+
+// fetchLoop runs the all-feeds fetch cycle, honoring o.Interval. With a
+// positive interval it loops until ctx is cancelled, returning nil on clean
+// shutdown and logging (not propagating) a failed cycle so a transient error
+// never tears the loop down. The cadence is fixed (D89): the next cycle starts
+// one interval after the previous one STARTED, or at once when that cycle
+// outran the interval, so a cycle's own duration never stretches the period.
+// With a non-positive interval it runs a single cycle and returns its result.
+// Shared by `drr fetch --interval` and `drr serve --interval`; the supplied
+// client is reused across every cycle so its idle-conn pool isn't orphaned per
+// cycle.
+func (o *FetchCmd) fetchLoop(ctx context.Context, client *http.Client) error {
+	if o.Interval <= 0 {
+		return runCycleSafe("fetch cycle", func() error { return o.runFetch(ctx, client, nil) })
+	}
+	for {
+		// Taken before runFetch reads its own now (D89): the per-feed backoff's
+		// `now - LastOK >= base` test (filterDue) has only timer lateness as margin
+		// under the fixed cadence; reversed, a feed at the base interval would skip
+		// every other cycle.
+		next := time.Now().Add(o.Interval)
+		// The cycle runs under a DETACHED context: on SIGTERM the loop must stop
+		// starting new cycles immediately (the ctx.Done() check below) but must
+		// not cancel the cycle already in flight — that discards a batch already
+		// fetched but not yet committed, on every graceful restart. In normal
+		// operation the cycle is UNCAPPED: a legitimately long cycle (a big
+		// consolidation, slow asset transcodes) must run to its commit, not be
+		// guillotined at a fixed deadline and rolled back. The shutdownGrace bound
+		// arms ONLY once ctx is cancelled (shutdown), so a wedged cycle can't block
+		// shutdown forever; a second signal still hard-kills (NotifyContext restores
+		// default handling after the first).
+		cycleCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+		// Read the grace HERE, not inside the callback: context.AfterFunc runs its
+		// func on its own goroutine at cancellation, and stopGrace() cannot unrun
+		// one already started — so reading the package var in there races anything
+		// that writes it (the tests, which shrink it and restore it in Cleanup).
+		// Sampling it per cycle is also the honest semantics: the bound in force is
+		// the one that was configured when the cycle began.
+		grace := shutdownGrace
+		stopGrace := context.AfterFunc(ctx, func() { time.AfterFunc(grace, cancel) })
+		err := runCycleSafe("fetch cycle", func() error { return o.runFetch(cycleCtx, client, nil) })
+		stopGrace()
+		cancel()
+		if err != nil {
+			slog.Error("fetch iteration failed", "err", err)
+		}
+		// After an overrun the timer below is already expired, so with a cancelled
+		// ctx both cases are ready and select picks at random: without this check a
+		// SIGTERM during an overrunning cycle would start another one (D89).
+		if ctx.Err() != nil {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-time.After(time.Until(next)):
+		}
+	}
+}
+
+// newFetchClient builds the shared HTTP client for a fetch run.  It is called
+// once per Run() invocation so the same client (and its transport's idle-conn
+// pool) is reused across --interval cycles, preventing the per-cycle Transport
+// leak where readLoop goroutines keep idle sockets/FDs alive until the remote
+// server closes them.
+//
+// It is built on mod.SafeTransport so the dial-time SSRF guard screens the
+// feed-fetch path: the #feed fetcher drives this client for BOTH the configured
+// feed URL and the auto-discovered <link rel=alternate> target — a URL pulled
+// out of fetched HTML, i.e. attacker-influenced — and the guard re-checks every
+// redirect hop. It honors DRR_ALLOW_PRIVATE_FETCH (via mod.AllowPrivateFetch),
+// so the flag's documented scope actually covers feed fetches. Pooling limits
+// are sized to the worker count; SafeTransport's IdleConnTimeout is 90 s.
+func newFetchClient(workers int) *http.Client {
+	t := mod.SafeTransport()
+	t.MaxIdleConnsPerHost = workers
+	t.MaxConnsPerHost = workers
+	return &http.Client{
+		Timeout:   10 * time.Second,
+		Transport: t,
+	}
+}
+
+// fetchResults is a cycle's state shared by its fan-out workers, each of which
+// commits its own feed (D75), and its cycle end: the run-scoped objects the
+// cycle reports on (asset counters, the progress line), the stamp floor every
+// feed session reads and raises, the totals of the "fetch complete" line, and
+// the first feed error, which runFetch returns once the cycle end has run.
+type fetchResults struct {
+	assets   *assetFetcher
+	progress *fetchProgress
+	// stampFloor is the cycle's monotone fetched_at floor (D1, D75): the
+	// snapshot's fetched_at, raised by every feed session to the stamp it
+	// committed, so each later session stamps at or above every earlier one
+	// and Append rarely has a member to re-encode under the write lock.
+	stampFloor atomic.Int64
+	// watch is the watch rules as the snapshot read them: each feed's
+	// articles are pre-matched against it before the feed's session, which
+	// re-matches only a rule changed since (D77). Nil pre-matches nothing.
+	watch *engine.Watchlist
+	// The fetch outcomes (feeds fetched cleanly, feeds whose fetch failed,
+	// feeds whose fetch the cancellation cut before it recorded anything,
+	// which have no session) and the session outcomes (records committed,
+	// records a guard discarded, sessions that failed) of the feeds the
+	// fan-out started, and the articles their sessions appended.
+	fetched, failed, cancelled, committed, discarded, errored, newArticles atomic.Int64
+	// alerts tracks the committed sessions' alert deliveries, which run after
+	// their workers gave back their slots; runFetch waits for them last.
+	alerts sync.WaitGroup
+	// consumedSrc is the cache sources of the records the feed sessions
+	// committed and kept, keptSrc those of every other record (a guard
+	// discard, a failed session): the cycle hands both to the process's
+	// registry when it leaves it (D90), never at a feed's commit, since
+	// another feed, of this cycle or another, may still reference the file.
+	consumedMu  sync.Mutex
+	consumedSrc []string
+	keptSrc     []string
+	// registered is set once runFetch entered the registry (cacheSources);
+	// left makes the leave happen once, at closeCycle or on an early return.
+	registered bool
+	left       sync.Once
+
+	errMu    sync.Mutex
+	firstErr error
+}
+
+// raiseFloor lifts the stamp floor to stamp, never lowering it: sessions
+// commit concurrently, in any order.
+func (r *fetchResults) raiseFloor(stamp int64) {
+	for {
+		cur := r.stampFloor.Load()
+		if stamp <= cur || r.stampFloor.CompareAndSwap(cur, stamp) {
+			return
+		}
+	}
+}
+
+// consume hands over the cache sources of a committed, kept record (D90).
+func (r *fetchResults) consume(paths []string) {
+	if len(paths) == 0 {
+		return
+	}
+	r.consumedMu.Lock()
+	defer r.consumedMu.Unlock()
+	r.consumedSrc = append(r.consumedSrc, paths...)
+}
+
+// keep hands over the cache sources of a record no session committed and
+// kept (D90): they stay for its retry, out of the window's removal.
+func (r *fetchResults) keep(paths []string) {
+	if len(paths) == 0 {
+		return
+	}
+	r.consumedMu.Lock()
+	defer r.consumedMu.Unlock()
+	r.keptSrc = append(r.keptSrc, paths...)
+}
+
+// enterCycle registers the cycle with the process's registry of consumed
+// cache sources (D90). runFetch calls it first, so before any ingest strategy
+// or pipe step of the cycle can find a file in the cache.
+func (r *fetchResults) enterCycle() {
+	cacheSources.enter()
+	r.registered = true
+}
+
+// leaveCycle hands the cycle's consumed and kept sources to the registry and
+// leaves it, once: from closeCycle, or from runFetch's defer when the cycle
+// ended early (an error before the fan-out, a panic). Only a registered cycle
+// leaves: closeCycle also runs over results runFetch never registered (the
+// tests that drive it directly).
+func (r *fetchResults) leaveCycle() {
+	if !r.registered {
+		return
+	}
+	r.left.Do(func() {
+		r.consumedMu.Lock()
+		consumed, kept := r.consumedSrc, r.keptSrc
+		r.consumedMu.Unlock()
+		cacheSources.leave(consumed, kept)
+	})
+}
+
+// handOff delivers d behind every earlier notify turn on a goroutine runFetch
+// waits for (alerts), so the caller holds nothing while an earlier hook runs:
+// a committed session's alerts, or a failed session's bare turn (no alerts),
+// which only passes the turn on in its place (D12, D75). A panic in the hook
+// is recovered and logged, like a cycle's, so it cannot end `drr serve`;
+// deliver's deferred done still passes the turn on. A nil d hands off nothing.
+func (r *fetchResults) handOff(ctx context.Context, d *alertDelivery) {
+	if d == nil {
+		return
+	}
+	r.alerts.Go(func() {
+		_ = runCycleSafe("alert delivery", func() error {
+			d.deliver(ctx)
+			return nil
+		})
+	})
+}
+
+// commitErrText is a failed session's error as a feed's report carries it: a
+// busy store reads "store busy" (plus any non-busy parts), never the raw
+// os.ErrExist text.
+func commitErrText(err error) string {
+	busy, rest := presentFetchErr(err)
+	switch {
+	case !busy:
+		return rest
+	case rest == "":
+		return "store busy"
+	}
+	return "store busy: " + rest
+}
+
+// recordErr keeps the cycle's first feed error.
+func (r *fetchResults) recordErr(err error) {
+	r.errMu.Lock()
+	defer r.errMu.Unlock()
+	if r.firstErr == nil {
+		r.firstErr = err
+	}
+}
+
+// err is the cycle's first feed error, nil when every feed session succeeded.
+func (r *fetchResults) err() error {
+	r.errMu.Lock()
+	defer r.errMu.Unlock()
+	return r.firstErr
+}
+
+// fetchSnapshot is everything the fan-out reads from the store, copied inside
+// one read scope that ends before any network I/O (spec §2.3): the selected
+// feeds (objects the fan-out mutates), the recipes, the store dedup default,
+// the seen-pool view of those feeds, the store's fetched_at — the first value
+// of the cycle's stamp floor (D1, D75) — and the compiled watch rules the
+// feeds' articles are pre-matched against (D77).
+type fetchSnapshot struct {
+	feeds     []*Feed
+	recipes   map[string]Recipe
+	dedupDays int
+	seen      *seenPool
+	fetchedAt int64
+	watch     *engine.Watchlist
+}
+
+// runFetch runs one fetch cycle over every feed, invoking onFeed (if non-nil)
+// once per feed as it finishes; onFeed may run from worker goroutines, so
+// callers must guard it.
+//
+// The cycle is three steps (D75):
+//
+//  1. snapshot — one read scope copies the feed selection and everything the
+//     fan-out reads, then ENDS (no read transaction spans network I/O);
+//  2. fanOut — one worker per feed, with no store scope open across its
+//     network half (the feed GET, the pipeline, #readability fetches, asset
+//     uploads); each worker then prepares its feed's members and commits the
+//     feed in its own short write session (commitFeed), and once it has given
+//     back its slots delivers the feed's notify alert, in commit order
+//     (notifyTurns);
+//  3. closeCycle — after the last commit, one write session stamps
+//     fetched_at, evicts the seen pool (its age pass once per UTC day, D77),
+//     expires and requests the asset sweep, which runs after its COMMIT;
+//     then the cycle leaves the registry of consumed cache sources, the last
+//     active cycle of the process removing the window's (D90); then the FTS5
+//     merge rounds (D78), the ingest-cache sweep, the store-wide leftover
+//     sweep (D78; both sweeps once per UTC day, D89), the asset-health
+//     summary and the summary line.
+//
+// Before step 1 the cycle enters the process's registry of consumed cache
+// sources (D90), and it leaves it exactly once: in step 3, or on any earlier
+// return or panic. runFetch returns once the cycle's alerts are out. A feed
+// whose session fails costs only that feed's cycle: the others commit, the
+// cycle end runs, and runFetch returns the first such error joined with the
+// cycle end's own.
+func (o *FetchCmd) runFetch(ctx context.Context, client *http.Client, onFeed func(feedProgress)) error {
+	res := &fetchResults{}
+	// D90: registered before the snapshot, so before any feed of the cycle can
+	// find a file in the cache; the deferred leave covers an early return and
+	// a panic (runCycleSafe recovers it above this frame), and is a no-op
+	// after closeCycle's.
+	res.enterCycle()
+	defer res.leaveCycle()
+	// Deliveries never outlive the cycle, even one whose end panics: the wait
+	// below is the normal path, this one the panic's (a no-op after it).
+	defer res.alerts.Wait()
+	// The progress line spans the fan-out and the cycle end. finish() is
+	// idempotent, so this one defer covers every error return alongside
+	// closeCycle's own pre-summary call; nil when the cycle failed before the
+	// fan-out started the line.
+	defer func() {
+		if res.progress != nil {
+			res.progress.finish()
+		}
+	}()
+	now := time.Now().UTC().Unix()
+	snap, err := o.snapshot(ctx, now)
+	if err != nil {
+		return err
+	}
+	// D1/D75: no feed session stamps below the fetched_at the snapshot saw
+	// (fetched_at is non-decreasing), and each raises the floor for the next.
+	res.stampFloor.Store(snap.fetchedAt)
+	res.watch = snap.watch
+	if err := o.fanOut(ctx, client, now, snap, onFeed, res); err != nil {
+		return err
+	}
+	res.progress.setSaving()
+	closeErr := o.closeCycle(ctx, res)
+	// Alerts still being delivered hold no slot, no lock and not the cycle
+	// end; the cycle still returns only once they are out.
+	res.alerts.Wait()
+	return errors.Join(res.err(), closeErr)
+}
+
+// snapshot is the cycle's read scope: the feed selection (the GUI single-feed
+// fetch o.only, the include/exclude filter, or every feed — with the backoff
+// clock at now) and copies of everything the fan-out reads. The scope ends
+// when this returns; the fan-out then runs over the copied feeds with no store
+// scope open.
+func (o *FetchCmd) snapshot(ctx context.Context, now int64) (*fetchSnapshot, error) {
+	var snap *fetchSnapshot
+	err := withDBCtx(ctx, false, func(ctx context.Context, db *DB) error {
+		feeds, err := o.selectFeeds(ctx, db, now)
+		if err != nil {
+			return err
+		}
+		ids := make([]int, len(feeds))
+		for i, ch := range feeds {
+			ids[i] = ch.id
+		}
+		seen, err := db.seenSnapshot(ctx, ids)
+		if err != nil {
+			return err
+		}
+		recipes, err := db.Recipes(ctx)
+		if err != nil {
+			return err
+		}
+		set, err := db.Settings(ctx)
+		if err != nil {
+			return err
+		}
+		watch, err := db.Watchlist(ctx)
+		if err != nil {
+			return err
+		}
+		snap = &fetchSnapshot{
+			feeds:     feeds,
+			recipes:   recipes,
+			dedupDays: set.DedupDays,
+			seen:      seen,
+			fetchedAt: set.FetchedAt,
+			watch:     watch,
+		}
+		return nil
+	})
+	return snap, err
+}
+
+// fanOut runs one worker per snapshot feed, globals.Workers at a time behind
+// the per-host gate. A worker fetches its feed with no store scope open — the
+// only store writes of that half are content-hash assets/ files — so every
+// result (new items, fetch state, seen stamps) lands on the snapshot Feed,
+// whose guard record the worker captures first; then it commits the feed in
+// its own write session (commitFeed, D75), holding its slots, and only then
+// reports the feed to the progress line and onFeed, with what the session
+// left: the articles it stored, and as the error the fetch's, the session's
+// (both, when both failed), or why a guard discarded the record. A session
+// that fails is logged and kept as the cycle's first error; the other workers
+// carry on. A fetch the cycle's cancellation cut before it recorded anything
+// runs no session and is not reported (fetchedFeed.untouched). The feed's
+// notify alert goes out after the worker has given back both slots, tracked
+// by res.alerts: a slow or hung hook must not keep any feed from its fetch.
+func (o *FetchCmd) fanOut(ctx context.Context, client *http.Client, now int64, snap *fetchSnapshot, onFeed func(feedProgress), res *fetchResults) error {
+	st, err := openStore(ctx)
+	if err != nil {
+		return err
+	}
+	// Asset uploader for the end-of-pipeline self-hosting step, shared across
+	// workers (the process store is concurrent-safe). It reads files an ingest
+	// strategy left in the run's cache dir and uploads them under a
+	// content-hash key — no outbound HTTP of its own.
+	assets := newAssetFetcher(st, globals.MaxAssetSize, globals.AssetProcess)
+	assets.peek = strings.Fields(globals.AssetPeek)
+	assets.procTimeout = globals.AssetProcessTimeout
+	// Run-global asset worker pool + run/shutdown ctx for the singleflight body:
+	// the slot is held by the leader job only (see assetFetcher), and the body
+	// is decoupled from any single feed's errgroup so one feed's cancellation
+	// can't poison a follower feed sharing an asset. ctx here is the fetch ctx
+	// (the errgroup parent below), so run shutdown still aborts a long transcode.
+	assets.baseCtx = ctx
+	assets.sem = make(chan struct{}, max(1, globals.AssetWorkers))
+	// Per-worker buffers/processors, built once per command and reused by
+	// every cycle it runs (see fetchPools).
+	pools := o.workerPools()
+
+	// One asset cache dir shared by every external-ingest feed this run,
+	// created once. Each external command runs with this as its working
+	// directory and chooses its own file layout inside it. Creation is
+	// mandatory: handing a command an empty working dir would run it in drr's
+	// own cwd (littering it, and its self-hosted files would never upload), so
+	// a dir we can't create is a hard error, not a silent disable. Override
+	// the location with --cache-dir/DRR_CACHE_DIR if the default is unwritable.
+	// globals.CacheDir is always set (kong ${cacheDir} default + the
+	// post-parse floor in main; tests set it in testGlobals), so the shared
+	// cache dir needs no fallback resolution here.
+	cacheDir := globals.CacheDir
+	if err := os.MkdirAll(cacheDir, 0o700); err != nil {
+		return fmt.Errorf("create asset cache dir %q: %w", cacheDir, err)
+	}
+	// Stage asset-process {output} files inside the cache tree (not the OS
+	// temp dir): big transcodes can't fill a tmpfs /tmp, and a crash-leaked
+	// output is reclaimed by the post-cycle age sweep (closeCycle).
+	assets.procDir = filepath.Join(cacheDir, "_processed")
+	res.assets = assets
+
+	// Run-scoped deps shared across all workers (all concurrent-safe). The
+	// per-worker buf/processor are pulled from their pools inside each worker.
+	run := &fetchRun{
+		client:       client,
+		assets:       assets,
+		cacheDir:     cacheDir,
+		fetchedAt:    now,
+		recipes:      snap.recipes,
+		maxAssetSize: int(assets.maxBytes),
+		// The dedup pool view + its store-default horizon, read-only during
+		// the fan-out; the stamps each feed collects ride its record to its
+		// write session.
+		seen:      snap.seen,
+		dedupDays: snap.dedupDays,
+	}
+
+	// Live stats on the terminal status line while the cycle runs (feeds
+	// done/total, new articles, failures, asset jobs). No-op when stderr
+	// isn't a tty (service/cron runs), so logs stay clean. Assigned to res
+	// up front so runFetch's deferred finish covers the error returns.
+	res.progress = startFetchProgress(len(snap.feeds), assets)
+
+	// Politeness: at most perHostConns feeds of one hostname in flight,
+	// whatever --workers allows overall. A feed takes its host slot BEFORE a
+	// worker slot, so a run of same-host feeds (an OPML batch, consecutive ids)
+	// waits on its host without holding workers the other hosts could use.
+	gate := &hostGate{}
+	workers := make(chan struct{}, globals.Workers)
+
+	// work is one feed's slot-holding part: fetch, commit, report. It returns
+	// the alert the commit owes, for delivery once its slots are back.
+	work := func(ch *Feed) *alertDelivery {
+		release := gate.acquire(ch.URL)
+		defer release()
+		workers <- struct{}{}
+		defer func() { <-workers }()
+		if ctx.Err() != nil {
+			return nil // cancelled before this feed started: it is not fetched
+		}
+		// The session's guard record, captured BEFORE the fetch mutates the
+		// snapshot feed: the URL, fetch state and window fingerprint (D92)
+		// the live store should still hold when the result folds back.
+		rec := fetchedFeed{feed: ch, priorURL: ch.URL, priorState: fetchState(ch), priorWindow: run.seen.window(ch.id)}
+
+		buf := pools.buf.Get().(*[]byte)
+		defer pools.buf.Put(buf)
+		processor := pools.proc.Get().(*mod.Module)
+		defer pools.proc.Put(processor)
+		runFeedFetch(ch, func() { ch.Fetch(ctx, run, *buf, processor) })
+		if ctx.Err() != nil && rec.untouched() {
+			// The cancellation cut this fetch and it recorded nothing: like a
+			// feed not started it is neither fetched nor failed, its state
+			// stays as it is and it is not reported (spec §3.3), and it runs
+			// no session, which would write nothing. The summary counts it.
+			res.cancelled.Add(1)
+			return nil
+		}
+		if ch.FetchError != "" {
+			res.failed.Add(1)
+		} else {
+			res.fetched.Add(1)
+		}
+
+		var c feedCommit
+		err := runCycleSafe("feed commit", func() (err error) {
+			c, err = o.commitFeed(ctx, res, pools, rec)
+			return err
+		})
+		p := feedProgress{ID: ch.id, Title: ch.Title, Error: ch.FetchError, fetchFailed: ch.FetchError != ""}
+		switch {
+		case err != nil:
+			p.errored = true
+			slog.Error("feed commit failed; the feed retries next cycle", "feed", ch, "err", err)
+			res.errored.Add(1)
+			res.recordErr(fmt.Errorf("commit feed %d: %w", ch.id, err))
+			if p.Error != "" {
+				// Nothing of the failed fetch was saved either: report both.
+				p.Error = "fetch: " + p.Error + "; commit: " + commitErrText(err)
+			} else {
+				p.Error = commitErrText(err)
+			}
+		case c.discarded != "":
+			p.discarded = true
+			if p.Error == "" {
+				p.Error = "discarded: " + c.discarded
+			}
+		default:
+			p.New = c.appended
+		}
+		res.progress.feedDone(p.Error != "", p.New)
+		if onFeed != nil {
+			onFeed(p)
+		}
+		return c.alert
+	}
+	var wg sync.WaitGroup
+	for _, ch := range snap.feeds {
+		wg.Go(func() {
+			// Handed off before this worker's wg.Done, so before runFetch
+			// waits on res.alerts.
+			res.handOff(ctx, work(ch))
+		})
+	}
+	wg.Wait() // per-feed failures ride ch.FetchError and res's first error
+	return nil
+}

@@ -220,7 +220,7 @@ Embedding (the Go module root is `backend/`, and `go:embed` cannot reach outside
   the guard compares it up to its fingerprint (the count, the sum and the sum of hi16·lo16 products
   of the feed's `window = 1` hashes), since two fetches in one second (`last_ok` is a unix second)
   can leave the fetch state as they found it. Their helpers (`inboxState`, `fetchState`, `applyTo`, `equal`) move
-  from `inbox.go` into `cmd_fetch.go` before `inbox.go` goes.
+  from `inbox.go` into `fetch_commit.go` before `inbox.go` goes.
   srr's relative `ab` charge (`priorAssetBytes`) is replaced by §3.4's `asset_refs.size` rule.
 - Recipes and scoped secrets (SEC5), the dedup seen pool (`dd`/`dt`, the `window` bit, flood cap, eviction),
   per-feed expiry, watch rules, OPML import/export and `feed apply`, the notify hook, the admin

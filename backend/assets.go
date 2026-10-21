@@ -65,12 +65,12 @@ type assetFetcher struct {
 	// separate from the shared mod.CmdTimeout (--cmd-timeout) — which governs
 	// ingest/mod commands, never asset work — because media transcoding can run far
 	// longer than a feed/ingest command. Set from --asset-process-timeout in
-	// cmd_fetch.go; a zero value (the default) means UNLIMITED — no deadline,
+	// fetch_loop.go; a zero value (the default) means UNLIMITED — no deadline,
 	// bounded only by run cancellation.
 	procTimeout time.Duration
 
 	// procDir is the staging dir for asset-process {output} files —
-	// <cache-dir>/_processed, set by cmd_fetch.go alongside baseCtx/sem. Big
+	// <cache-dir>/_processed, set by fetch_loop.go alongside baseCtx/sem. Big
 	// transcodes must not land in a (often tmpfs, RAM-backed) OS temp dir, and
 	// a crash-leaked output inside the cache tree is reclaimed by the
 	// post-cycle age sweep (sweepAssetCache). Empty falls back to the OS temp
@@ -114,11 +114,11 @@ type assetFetcher struct {
 	// sem is the run-global asset worker pool: only the singleflight LEADER (the
 	// goroutine that actually peeks/transcodes/uploads a unique asset) holds a
 	// slot, so followers coalescing on the same bytes never pin one. Sized by
-	// DRR_ASSET_WORKERS in cmd_fetch.go (cap >= 1).
+	// DRR_ASSET_WORKERS in fetch_loop.go (cap >= 1).
 	sem chan struct{}
 
 	// baseCtx is the run/shutdown context the singleflight body runs under (set in
-	// cmd_fetch.go). It is deliberately decoupled from any single feed's errgroup
+	// fetch_loop.go). It is deliberately decoupled from any single feed's errgroup
 	// context: the fetcher is shared across feeds, so a follower feed must not be
 	// poisoned by the leader feed's cancellation — only run shutdown aborts the
 	// shared peek/transcode/upload. (containedctx: a run-scoped helper, by design.)
@@ -149,7 +149,7 @@ const assetPrefix = "assets/"
 // object's size. procCmd (asset-process) is the optional command run per asset
 // to process its bytes — split on whitespace, empty disabling it. The optional
 // asset-peek command is assigned to the returned fetcher's peek field by the
-// caller (cmd_fetch), before workers run. See runProcess / runPeek for the
+// caller (fetch_loop.go), before workers run. See runProcess / runPeek for the
 // {input}/{output} token contract.
 func newAssetFetcher(st *engine.Store, maxKB int, procCmd string) *assetFetcher {
 	return &assetFetcher{

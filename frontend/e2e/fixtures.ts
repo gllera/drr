@@ -1,7 +1,7 @@
 // Canned RSS feed builders for e2e scenarios. Published dates are deterministic
 // and all in early 2026 (before the system clock), so the backend's
 // published-clamp (pub > fetchedAt → clamped) never rewrites them and chronIdx
-// ordering (published-ascending, see cmd_fetch.go) is fully predictable.
+// ordering (published-ascending, see fetch_commit.go) is fully predictable.
 
 const PUB_BASE = Date.UTC(2026, 0, 1, 0, 0, 0) // 2026-01-01T00:00:00Z
 const PUB_STEP_MS = 3600 * 1000 // 1h between items

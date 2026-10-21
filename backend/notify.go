@@ -38,29 +38,26 @@ type notifyAlert struct {
 	event notifyEvent
 }
 
-// notifyAlerts lists the alerts the records owe — a feed's write session
-// passes its one record (D75): every feed that crossed the threshold or
-// recovered, comparing each one's streak with the one its guard record
-// captured before the fetch (priorState). Nil when no notify command is
-// configured, so the whole feature costs one check on the default path.
-func notifyAlerts(fetched []fetchedFeed) []notifyAlert {
+// notifyAlertsFor lists the alerts a record owes — none or one, since a feed's
+// write session passes its one record (D75): the feed crossed the threshold or
+// recovered, comparing its streak with the one its guard record captured
+// before the fetch (priorState). Nil when no notify command is configured, so
+// the whole feature costs one check on the default path.
+func notifyAlertsFor(rec *fetchedFeed) []notifyAlert {
 	if globals.Notify == "" {
 		return nil
 	}
 	threshold := max(globals.NotifyAfter, 1)
-	var alerts []notifyAlert
-	for _, rec := range fetched {
-		ch, was := rec.feed, rec.priorState.FailStreak
-		switch {
-		case ch.FailStreak == threshold && was < threshold:
-			// The crossing itself, exactly once per outage.
-			alerts = append(alerts, notifyAlert{ch, notifyFail})
-		case ch.FailStreak == 0 && was >= threshold:
-			// Recovered from an outage we alerted about.
-			alerts = append(alerts, notifyAlert{ch, notifyRecover})
-		}
+	ch, was := rec.feed, rec.priorState.FailStreak
+	switch {
+	case ch.FailStreak == threshold && was < threshold:
+		// The crossing itself, exactly once per outage.
+		return []notifyAlert{{ch, notifyFail}}
+	case ch.FailStreak == 0 && was >= threshold:
+		// Recovered from an outage we alerted about.
+		return []notifyAlert{{ch, notifyRecover}}
 	}
-	return alerts
+	return nil
 }
 
 // fireNotify runs the notify command for each alert, in order. Warn-only: a

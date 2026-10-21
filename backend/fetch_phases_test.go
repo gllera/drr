@@ -79,10 +79,10 @@ func snapFeed(t *testing.T, live *Feed) (*Feed, fetchedFeed) {
 
 // applyIn runs applyFetched in a write scope, lets mutate move the live feeds
 // first (the concurrent writer a guard exists for), and commits what it
-// applied. It returns the applied records.
-func applyIn(t *testing.T, mutate func(ctx context.Context, db *DB) error, recs ...fetchedFeed) []appliedFeed {
+// applied. It returns the applied record, nil when a guard discarded it.
+func applyIn(t *testing.T, mutate func(ctx context.Context, db *DB) error, rec fetchedFeed) *appliedFeed {
 	t.Helper()
-	var applied []appliedFeed
+	var applied *appliedFeed
 	if err := withDB(true, func(ctx context.Context, db *DB) error {
 		if mutate != nil {
 			if err := mutate(ctx, db); err != nil {
@@ -90,7 +90,7 @@ func applyIn(t *testing.T, mutate func(ctx context.Context, db *DB) error, recs 
 			}
 		}
 		var err error
-		applied, _, err = applyFetched(ctx, db, recs, nil)
+		applied, _, err = applyFetched(ctx, db, &rec, nil)
 		return err
 	}); err != nil {
 		t.Fatalf("applyFetched: %v", err)
@@ -117,10 +117,10 @@ func TestApplyFetchedFoldsResultsOntoFreshFeeds(t *testing.T) {
 
 	applied := applyIn(t, nil, rec)
 
-	if len(applied) != 1 || applied[0].feed.id != live.id {
-		t.Fatalf("applied = %+v, want the one record on feed %d", applied, live.id)
+	if applied == nil || applied.feed.id != live.id {
+		t.Fatalf("applied = %+v, want the record on feed %d", applied, live.id)
 	}
-	a := applied[0]
+	a := applied
 	if len(a.items) != 1 || a.items[0].Feed != a.feed {
 		t.Fatalf("items = %v, want the snapshot's item repointed at the live feed", a.items)
 	}
@@ -146,7 +146,7 @@ func TestApplyFetchedPersistsDiscoveryRepoint(t *testing.T) {
 	snap.URL = "http://x/feed" // discovery repoint during the fan-out
 	snap.newItems = []*Item{{Feed: snap, Title: "n1"}}
 
-	if applied := applyIn(t, nil, rec); len(applied) != 1 || len(applied[0].items) != 1 {
+	if applied := applyIn(t, nil, rec); applied == nil || len(applied.items) != 1 {
 		t.Fatalf("applied = %+v, want the repointed feed's item applied", applied)
 	}
 	if got := reopenDB(t).Feeds()[live.id].URL; got != "http://x/feed" {
@@ -171,7 +171,7 @@ func TestApplyFetchedDiscardsURLRepoint(t *testing.T) {
 		return editIn(ctx, db, live.id, func(f *Feed) { f.URL = "http://y/other" }) // concurrent operator repoint
 	}, rec)
 
-	if len(applied) != 0 {
+	if applied != nil {
 		t.Fatalf("applied = %+v, want nothing from a repointed feed", applied)
 	}
 	if got := reopenDB(t).Feeds()[live.id]; got.LastOK != 0 || got.URL != "http://y/other" {
@@ -190,7 +190,7 @@ func TestApplyFetchedDiscardsUnknownFeed(t *testing.T) {
 	snap.id = 99
 	snap.newItems = []*Item{{Feed: snap, Title: "n1"}}
 
-	if applied := applyIn(t, nil, rec); len(applied) != 0 {
+	if applied := applyIn(t, nil, rec); applied != nil {
 		t.Fatalf("applied = %+v, want nothing for an unknown feed", applied)
 	}
 }
@@ -213,7 +213,7 @@ func TestApplyFetchedDiscardsConcurrentAdvance(t *testing.T) {
 		return editIn(ctx, db, live.id, func(f *Feed) { f.LastOK = 555 }) // the other fetch's fold advanced the live state
 	}, rec)
 
-	if len(applied) != 0 {
+	if applied != nil {
 		t.Fatalf("applied = %+v, want nothing once another fetch advanced the feed", applied)
 	}
 	if got := reopenDB(t).Feeds()[live.id].LastOK; got != 555 {
@@ -237,7 +237,7 @@ func TestApplyFetchedSkipsRepointOntoTakenURL(t *testing.T) {
 	snap.newItems = []*Item{{Feed: snap, Title: "n1"}}
 
 	applied := applyIn(t, nil, rec)
-	if len(applied) != 1 || len(applied[0].items) != 1 {
+	if applied == nil || len(applied.items) != 1 {
 		t.Fatalf("applied = %+v, want the record applied without its repoint", applied)
 	}
 	got := reopenDB(t).Feeds()
@@ -281,7 +281,7 @@ func TestApplyFetchedRepointBatchNeverCollides(t *testing.T) {
 			}
 
 			for _, rec := range recs {
-				if applied := applyIn(t, nil, rec); len(applied) != 1 {
+				if applied := applyIn(t, nil, rec); applied == nil {
 					t.Fatalf("applied = %+v, want feed %d's record applied", applied, rec.feed.id)
 				}
 			}
@@ -417,22 +417,22 @@ func TestApplyFetchedGatesOnOwnKeys(t *testing.T) {
 		}
 		return map[string]int64{kept: 42}, nil, nil
 	}
-	session := func(rec fetchedFeed) (applied []appliedFeed, sizes map[string]int64) {
+	session := func(rec fetchedFeed) (applied *appliedFeed, sizes map[string]int64) {
 		t.Helper()
 		if err := withDB(true, func(ctx context.Context, db *DB) error {
 			var err error
-			applied, sizes, err = applyFetched(ctx, db, []fetchedFeed{rec}, stat)
+			applied, sizes, err = applyFetched(ctx, db, &rec, stat)
 			return err
 		}); err != nil {
 			t.Fatal(err)
 		}
 		return applied, sizes
 	}
-	if applied, sizes := session(recA); len(applied) != 0 || len(sizes) != 0 {
+	if applied, sizes := session(recA); applied != nil || len(sizes) != 0 {
 		t.Fatalf("feed A: applied %+v, sizes %v; want its record discarded", applied, sizes)
 	}
 	applied, sizes := session(recB)
-	if len(applied) != 1 || applied[0].feed.id != b.id {
+	if applied == nil || applied.feed.id != b.id {
 		t.Fatalf("applied = %+v, want feed B's record", applied)
 	}
 	if !maps.Equal(sizes, map[string]int64{kept: 42}) {

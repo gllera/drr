@@ -139,7 +139,7 @@ func SafeTransport() *http.Transport {
 // instead of reusing keep-alives, and never shared a connection across the
 // parallel feeds. An *http.Transport is safe for concurrent use and neither
 // caller sets Client.Timeout (both bound every request by ctx), so one warm
-// client is behaviour-identical. The fetch fan-out keeps its own (cmd_fetch),
+// client is behaviour-identical. The fetch fan-out keeps its own (fetch_loop.go),
 // which sizes the pools to --workers.
 var safeClient = sync.OnceValue(func() *http.Client {
 	return &http.Client{Transport: SafeTransport()}
