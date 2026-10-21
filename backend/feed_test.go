@@ -102,7 +102,7 @@ func fetchOnce(t *testing.T, ch *Feed, srv *httptest.Server, pipe ...string) []*
 	// the future-clamp without affecting the dedup expectations the tests check.
 	const fetchedAt int64 = 4_102_444_800 // 2100-01-01
 	run := &fetchRun{client: srv.Client(), fetchedAt: fetchedAt, seen: windowPool(ch)}
-	items, err := ch.fetchURL(context.Background(), run, buf, mod.New(), pipe, ingest.Select("", ""))
+	items, err := ch.fetchURL(context.Background(), run, buf, compiled(t, pipe), ingest.Select("", ""))
 	if err != nil {
 		t.Fatalf("fetch: %v", err)
 	}
@@ -118,7 +118,7 @@ func dispatchStub(t *testing.T, ch *Feed, ingestName string) []*Item {
 	buf := make([]byte, 1<<20)
 	const fetchedAt int64 = 4_102_444_800
 	run := &fetchRun{fetchedAt: fetchedAt, seen: windowPool(ch)}
-	items, err := ch.fetchURL(context.Background(), run, buf, mod.New(), nil, ingestName)
+	items, err := ch.fetchURL(context.Background(), run, buf, nil, ingestName)
 	if err != nil {
 		t.Fatalf("fetch: %v", err)
 	}
@@ -158,7 +158,7 @@ func TestFeedFetchCancelledByShutdownDoesNotRecordError(t *testing.T) {
 		fetchedAt: 4_102_444_800,
 		recipes:   map[string]Recipe{defaultRecipeName: {Ingest: "#test-fetcherr"}},
 	}
-	ch.Fetch(ctx, run, make([]byte, 1<<20), mod.New())
+	ch.Fetch(ctx, run, make([]byte, 1<<20))
 	if ch.FetchError != "" {
 		t.Errorf("FetchError = %q, want empty (shutdown is not a feed fault)", ch.FetchError)
 	}
@@ -186,7 +186,7 @@ func TestFeedFetchCutAfterItsPipelineRecordsNothing(t *testing.T) {
 		seen:      windowPool(ch),
 	}
 	before := ch.FetchState
-	ch.Fetch(ctx, run, make([]byte, 1<<20), mod.New())
+	ch.Fetch(ctx, run, make([]byte, 1<<20))
 	if !ch.cut {
 		t.Error("cut = false, want the fetch marked cut")
 	}
@@ -243,7 +243,7 @@ func TestFeedFetchSelectsRecipeIngest(t *testing.T) {
 		},
 	}
 	ch := &Feed{Title: "T", URL: "irrelevant://value", Recipe: "stub"}
-	ch.Fetch(context.Background(), run, buf, mod.New())
+	ch.Fetch(context.Background(), run, buf)
 	if ch.FetchError != "" {
 		t.Fatalf("FetchError = %q, want empty", ch.FetchError)
 	}
@@ -265,7 +265,7 @@ func TestFeedFetchFallsBackToDefaultIngest(t *testing.T) {
 		},
 	}
 	ch := &Feed{Title: "T", URL: "irrelevant://value", Recipe: "onlypipe"}
-	ch.Fetch(context.Background(), run, buf, mod.New())
+	ch.Fetch(context.Background(), run, buf)
 	if ch.FetchError != "" {
 		t.Fatalf("FetchError = %q, want empty", ch.FetchError)
 	}
@@ -288,7 +288,7 @@ func TestFeedFetchFeedIngestOverridesRecipe(t *testing.T) {
 		},
 	}
 	ch := &Feed{Title: "T", URL: "irrelevant://value", Recipe: "bad", Ingest: "#test-stub"}
-	ch.Fetch(context.Background(), run, buf, mod.New())
+	ch.Fetch(context.Background(), run, buf)
 	if ch.FetchError != "" {
 		t.Fatalf("FetchError = %q, want empty", ch.FetchError)
 	}
@@ -312,7 +312,7 @@ func TestFeedFetchFeedPipeReplacesRecipePipe(t *testing.T) {
 	}
 	ch := &Feed{Title: "T", URL: "irrelevant://value", Recipe: "r",
 		Pipe: []string{"#filter drop_title=/stub-1/"}}
-	ch.Fetch(context.Background(), run, buf, mod.New())
+	ch.Fetch(context.Background(), run, buf)
 	if ch.FetchError != "" {
 		t.Fatalf("FetchError = %q, want empty", ch.FetchError)
 	}
@@ -336,7 +336,7 @@ func TestFeedFetchFeedPipeDefaultExpandsToRecipePipe(t *testing.T) {
 	}
 	ch := &Feed{Title: "T", URL: "irrelevant://value", Recipe: "r",
 		Pipe: []string{"#default", "#filter drop_title=/stub-1/"}}
-	ch.Fetch(context.Background(), run, buf, mod.New())
+	ch.Fetch(context.Background(), run, buf)
 	if ch.FetchError != "" {
 		t.Fatalf("FetchError = %q, want empty", ch.FetchError)
 	}
@@ -345,8 +345,36 @@ func TestFeedFetchFeedPipeDefaultExpandsToRecipePipe(t *testing.T) {
 	}
 }
 
+// A step's panic costs its item, not the feed (D125): the fetch succeeds
+// with the other items, and the panicked item's GUID is in the window like
+// any dropped item's, so the next fetch does not run it again.
+func TestFeedFetchContainsAStepPanicToItsItem(t *testing.T) {
+	logs := captureLogs(t)
+	run := &fetchRun{
+		fetchedAt: 4_102_444_800,
+		recipes: map[string]Recipe{
+			defaultRecipeName: {Ingest: "#test-stub", Pipe: []string{"#test-panic"}},
+		},
+	}
+	ch := &Feed{Title: "T", URL: "irrelevant://value"}
+	ch.Fetch(context.Background(), run, make([]byte, 1<<20))
+
+	if ch.FetchError != "" || ch.FailStreak != 0 {
+		t.Fatalf("FetchError = %q, FailStreak = %d; want a successful fetch", ch.FetchError, ch.FailStreak)
+	}
+	if len(ch.newItems) != 1 || ch.newItems[0].Title != "stub-2" {
+		t.Fatalf("items = %v, want stub-2 alone", ch.newItems)
+	}
+	if !slices.Contains(ch.seenWindow, 1) {
+		t.Errorf("window = %v, want the panicked item's GUID 1 in it", ch.seenWindow)
+	}
+	if !strings.Contains(logs.String(), "dropping item: pipeline error") {
+		t.Errorf("the dropped item is not logged: %s", logs)
+	}
+}
+
 // Feed.Fetch's invalid-pipeline guard: a resolved pipe carrying an unknown
-// built-in fails Module.Validate up front, so the fetch is skipped — FetchError
+// built-in fails mod.Compile up front, so the fetch is skipped — FetchError
 // is set, FailStreak bumps to 1, and no items are ingested (the item loop never
 // runs). Regression for the "config error would fail identically for every item"
 // branch in Feed.Fetch.
@@ -360,7 +388,7 @@ func TestFeedFetchInvalidPipelineRecordsError(t *testing.T) {
 		},
 	}
 	ch := &Feed{Title: "T", URL: "irrelevant://value"}
-	ch.Fetch(context.Background(), run, make([]byte, 1<<20), mod.New())
+	ch.Fetch(context.Background(), run, make([]byte, 1<<20))
 
 	if ch.FetchError == "" {
 		t.Error("FetchError = empty, want non-empty (invalid pipeline)")
@@ -804,7 +832,7 @@ func TestFetchFutureDatedItemClampedToFetchedAt(t *testing.T) {
 	const fetchedAt int64 = 1_700_000_000
 	buf := make([]byte, 1<<20)
 	run := &fetchRun{client: srv.Client(), fetchedAt: fetchedAt}
-	items, err := ch.fetchURL(context.Background(), run, buf, mod.New(), nil, ingest.Select("", ""))
+	items, err := ch.fetchURL(context.Background(), run, buf, nil, ingest.Select("", ""))
 	if err != nil {
 		t.Fatalf("fetch: %v", err)
 	}
@@ -924,9 +952,8 @@ func TestFetchVitals(t *testing.T) {
 		ch := &Feed{Title: "T", URL: srv.URL}
 		buf := make([]byte, 1<<20)
 		run := &fetchRun{client: srv.Client(), fetchedAt: fetchedAt}
-		processor := mod.New()
 
-		ch.Fetch(context.Background(), run, buf, processor)
+		ch.Fetch(context.Background(), run, buf)
 		if ch.FetchError != "" {
 			t.Fatalf("unexpected error: %s", ch.FetchError)
 		}
@@ -953,7 +980,7 @@ func TestFetchVitals(t *testing.T) {
 		buf := make([]byte, 1<<20)
 		const firstAt int64 = 1_000_000
 		run1 := &fetchRun{client: srv.Client(), fetchedAt: firstAt, seen: windowPool(ch)}
-		ch.Fetch(context.Background(), run1, buf, mod.New())
+		ch.Fetch(context.Background(), run1, buf)
 		if ch.FetchError != "" {
 			t.Fatalf("fetch1 error: %s", ch.FetchError)
 		}
@@ -962,7 +989,7 @@ func TestFetchVitals(t *testing.T) {
 		// Second fetch: same body, no new items.
 		const secondAt int64 = 2_000_000
 		run2 := &fetchRun{client: srv.Client(), fetchedAt: secondAt, seen: windowPool(ch)}
-		ch.Fetch(context.Background(), run2, buf, mod.New())
+		ch.Fetch(context.Background(), run2, buf)
 		if ch.FetchError != "" {
 			t.Fatalf("fetch2 error: %s", ch.FetchError)
 		}
@@ -988,7 +1015,7 @@ func TestFetchVitals(t *testing.T) {
 		ch := &Feed{Title: "T", URL: srv.URL}
 		buf := make([]byte, 1<<20)
 		run := &fetchRun{client: srv.Client(), fetchedAt: fetchedAt}
-		ch.Fetch(context.Background(), run, buf, mod.New())
+		ch.Fetch(context.Background(), run, buf)
 
 		if ch.LastOK != fetchedAt {
 			t.Errorf("LastOK = %d, want %d (set on empty-feed success)", ch.LastOK, fetchedAt)
@@ -1012,7 +1039,7 @@ func TestFetchVitals(t *testing.T) {
 		ch := &Feed{Title: "T", URL: srv.URL, LastOK: 999, LastNew: 888, FailStreak: 2}
 		buf := make([]byte, 1<<20)
 		run := &fetchRun{client: srv.Client(), fetchedAt: fetchedAt}
-		ch.Fetch(context.Background(), run, buf, mod.New())
+		ch.Fetch(context.Background(), run, buf)
 
 		if ch.FetchError == "" {
 			t.Fatal("expected a FetchError after server error")
@@ -1053,7 +1080,7 @@ func TestFetchVitals(t *testing.T) {
 		}
 		buf := make([]byte, 1<<20)
 		run := &fetchRun{client: srv.Client(), fetchedAt: fetchedAt}
-		ch.Fetch(context.Background(), run, buf, mod.New())
+		ch.Fetch(context.Background(), run, buf)
 
 		if ch.FetchError != "" {
 			t.Fatalf("unexpected FetchError on 304: %s", ch.FetchError)
@@ -1126,8 +1153,7 @@ func TestSelfhostMarkerRoundTripsToAssetsKey(t *testing.T) {
 
 	// 1) #selfhost downloads the remote image and rewrites src to a "#"-marker.
 	item := &mod.RawItem{Content: `<p><img src="` + srv.URL + `/x.jpg"></p>`}
-	m := mod.New()
-	if err := m.Process(ctx, "#selfhost", item); err != nil {
+	if err := mod.Process(ctx, "#selfhost", item); err != nil {
 		t.Fatalf("selfhost: %v", err)
 	}
 	if !strings.Contains(item.Content, `src="#`) {
@@ -1171,7 +1197,7 @@ func TestIngestPosterMarkerSurvivesSanitizeToAssetsKey(t *testing.T) {
 	ctx := mod.WithCacheDir(context.Background(), cacheDir)
 
 	item := &mod.RawItem{Content: `<video src="https://cdn.example.com/v.mp4" poster="#frame.jpg" controls></video>`}
-	if err := mod.New().Process(ctx, "#sanitize", item); err != nil {
+	if err := mod.Process(ctx, "#sanitize", item); err != nil {
 		t.Fatalf("sanitize: %v", err)
 	}
 	out, err := mod.RewriteAttrs(item.Content, func(local string) (string, bool, error) {
@@ -1541,7 +1567,7 @@ func TestFetchDoesNotReconvertAlreadySeenArticleAsset(t *testing.T) {
 			cacheDir:  cacheDir,
 			seen:      windowPool(ch),
 		}
-		items, err := ch.fetchURL(context.Background(), run, buf, mod.New(), nil, "#asset-stub")
+		items, err := ch.fetchURL(context.Background(), run, buf, nil, "#asset-stub")
 		if err != nil {
 			t.Fatalf("fetch: %v", err)
 		}
@@ -1893,7 +1919,7 @@ func TestFeedFetchSecretScopeGrant(t *testing.T) {
 			},
 		}
 		ch := &Feed{Title: "T", URL: "irrelevant://value", Recipe: "r", Secrets: feedSecrets}
-		ch.Fetch(context.Background(), r, make([]byte, 1<<20), mod.New())
+		ch.Fetch(context.Background(), r, make([]byte, 1<<20))
 		if ch.FetchError != "" {
 			t.Fatalf("FetchError = %q, want empty", ch.FetchError)
 		}

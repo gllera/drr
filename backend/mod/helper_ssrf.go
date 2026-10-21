@@ -134,8 +134,8 @@ func SafeTransport() *http.Transport {
 }
 
 // safeClient is the ONE guarded client the content-fetching built-ins share.
-// Each used to build its own transport per mod.New() — i.e. per pooled Module,
-// dropped at every GC — so #readability and #selfhost re-handshook TCP+TLS
+// Each used to build its own transport per pooled module instance, dropped at
+// every GC — so #readability and #selfhost re-handshook TCP+TLS
 // instead of reusing keep-alives, and never shared a connection across the
 // parallel feeds. An *http.Transport is safe for concurrent use and neither
 // caller sets Client.Timeout (both bound every request by ctx), so one warm

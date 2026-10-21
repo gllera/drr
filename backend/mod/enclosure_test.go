@@ -21,10 +21,9 @@ func runMod(t *testing.T, token, content string) string {
 // is the only one).
 func runModRaw(t *testing.T, token string, raw RawFeedItem, content string) string {
 	t.Helper()
-	m := New()
 	now := time.Now()
 	item := &RawItem{GUID: 7, Title: "T", Content: content, Link: "http://e.com", Published: &now, Raw: raw}
-	if err := m.Process(context.Background(), token, item); err != nil {
+	if err := Process(context.Background(), token, item); err != nil {
 		t.Fatalf("Process: %v", err)
 	}
 	if item.GUID != 7 || item.Published == nil || !item.Published.Equal(now) {
@@ -152,9 +151,8 @@ func TestEnclosureUnusableCandidatesVerbatim(t *testing.T) {
 
 // Items without a parsed feed entry (external ingest) pass through.
 func TestEnclosureNilRawVerbatim(t *testing.T) {
-	m := New()
 	item := &RawItem{Content: "<p>t</p>"}
-	if err := m.Process(context.Background(), "#enclosure", item); err != nil {
+	if err := Process(context.Background(), "#enclosure", item); err != nil {
 		t.Fatalf("Process: %v", err)
 	}
 	if item.Content != "<p>t</p>" {

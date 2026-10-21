@@ -43,7 +43,6 @@ func TestReadabilityReplacesTruncatedContent(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	m := New()
 	now := time.Now()
 	item := &RawItem{
 		GUID:      1,
@@ -52,7 +51,7 @@ func TestReadabilityReplacesTruncatedContent(t *testing.T) {
 		Link:      srv.URL + "/post/1",
 		Published: &now,
 	}
-	if err := m.Process(context.Background(), "#readability", item); err != nil {
+	if err := Process(context.Background(), "#readability", item); err != nil {
 		t.Fatalf("Process: %v", err)
 	}
 	if !strings.Contains(item.Content, "substantial paragraph") {
@@ -88,10 +87,9 @@ func TestFetchReadableNonHTTPLinkFailOpen(t *testing.T) {
 }
 
 func TestReadabilityEmptyLinkIsNoop(t *testing.T) {
-	m := New()
 	now := time.Now()
 	item := &RawItem{GUID: 2, Title: "T", Content: "<p>original</p>", Link: "", Published: &now}
-	if err := m.Process(context.Background(), "#readability", item); err != nil {
+	if err := Process(context.Background(), "#readability", item); err != nil {
 		t.Fatalf("Process: %v", err)
 	}
 	if item.Content != "<p>original</p>" {
@@ -106,10 +104,9 @@ func TestReadabilityFailsOpenOnHTTPError(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	m := New()
 	now := time.Now()
 	item := &RawItem{GUID: 3, Title: "T", Content: "<p>keep me</p>", Link: srv.URL, Published: &now}
-	if err := m.Process(context.Background(), "#readability", item); err != nil {
+	if err := Process(context.Background(), "#readability", item); err != nil {
 		t.Fatalf("Process should fail open, got err: %v", err)
 	}
 	if item.Content != "<p>keep me</p>" {
@@ -127,10 +124,9 @@ func TestReadabilityTimeoutParamFailsOpen(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	m := New()
 	now := time.Now()
 	item := &RawItem{GUID: 1, Title: "T", Content: "<p>keep me</p>", Link: srv.URL, Published: &now}
-	if err := m.Process(context.Background(), "#readability timeout=1ms", item); err != nil {
+	if err := Process(context.Background(), "#readability timeout=1ms", item); err != nil {
 		t.Fatalf("Process should fail open on timeout, got err: %v", err)
 	}
 	if item.Content != "<p>keep me</p>" {
@@ -145,13 +141,12 @@ func TestReadabilityMaxBodyParamTruncates(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	m := New()
 	now := time.Now()
 	item := &RawItem{GUID: 1, Title: "T", Content: "<p>teaser</p>", Link: srv.URL, Published: &now}
 	// A 10-byte cap truncates the document before the <article> body, so there
 	// is nothing to extract and the original content survives — proving maxbody
 	// is wired (the default cap replaces it, see TestReadabilityReplaces...).
-	if err := m.Process(context.Background(), "#readability maxbody=10", item); err != nil {
+	if err := Process(context.Background(), "#readability maxbody=10", item); err != nil {
 		t.Fatalf("Process: %v", err)
 	}
 	if strings.Contains(item.Content, "substantial paragraph") {
@@ -163,7 +158,7 @@ func TestReadabilityUAParam(t *testing.T) {
 	// Some WAFs 406 on UA keywords (a production deals site blocks "extractor"), so
 	// ua= overrides the request User-Agent per pipeline position. The value is
 	// quoted because real UAs contain spaces — this also exercises the
-	// quote-aware param tokenizer end-to-end through Module.Process.
+	// quote-aware param tokenizer end-to-end through Process.
 	allowPrivateForTest(t) // test server is on loopback; opt out of the SSRF guard
 	var mu sync.Mutex
 	var agents []string
@@ -176,11 +171,10 @@ func TestReadabilityUAParam(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	m := New()
 	now := time.Now()
 
 	item := &RawItem{GUID: 1, Title: "T", Content: "<p>teaser</p>", Link: srv.URL, Published: &now}
-	if err := m.Process(context.Background(), `#readability ua="Custom Agent/2.0 (Test)"`, item); err != nil {
+	if err := Process(context.Background(), `#readability ua="Custom Agent/2.0 (Test)"`, item); err != nil {
 		t.Fatalf("Process with ua=: %v", err)
 	}
 	if !strings.Contains(item.Content, "substantial paragraph") {
@@ -188,7 +182,7 @@ func TestReadabilityUAParam(t *testing.T) {
 	}
 
 	item2 := &RawItem{GUID: 2, Title: "T", Content: "<p>teaser</p>", Link: srv.URL, Published: &now}
-	if err := m.Process(context.Background(), "#readability", item2); err != nil {
+	if err := Process(context.Background(), "#readability", item2); err != nil {
 		t.Fatalf("Process without ua=: %v", err)
 	}
 
@@ -227,10 +221,9 @@ func TestReadabilitySelectorParam(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	m := New()
 	now := time.Now()
 	item := &RawItem{GUID: 1, Title: "T", Content: "<p>teaser</p>", Link: srv.URL, Published: &now}
-	if err := m.Process(context.Background(), "#readability selector=div.entry-content", item); err != nil {
+	if err := Process(context.Background(), "#readability selector=div.entry-content", item); err != nil {
 		t.Fatalf("Process: %v", err)
 	}
 	if !strings.Contains(item.Content, "drops to 1,89") || !strings.Contains(item.Content, "second sentence") {
@@ -253,10 +246,9 @@ func TestReadabilitySelectorUnionConcatenatesMatches(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	m := New()
 	now := time.Now()
 	item := &RawItem{GUID: 1, Title: "T", Content: "<p>teaser</p>", Link: srv.URL, Published: &now}
-	if err := m.Process(context.Background(), "#readability selector=div.pic,div.entry-content", item); err != nil {
+	if err := Process(context.Background(), "#readability selector=div.pic,div.entry-content", item); err != nil {
 		t.Fatalf("Process: %v", err)
 	}
 	img := strings.Index(item.Content, `img src="`+srv.URL+`/x.jpg"`)
@@ -282,10 +274,9 @@ func TestReadabilitySelectorNestedMatchFoldsIntoAncestor(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	m := New()
 	now := time.Now()
 	item := &RawItem{GUID: 1, Title: "T", Content: "<p>teaser</p>", Link: srv.URL, Published: &now}
-	if err := m.Process(context.Background(), "#readability selector=div.entry-content,div.inner", item); err != nil {
+	if err := Process(context.Background(), "#readability selector=div.entry-content,div.inner", item); err != nil {
 		t.Fatalf("Process: %v", err)
 	}
 	if got := strings.Count(item.Content, "second sentence"); got != 1 {
@@ -303,10 +294,9 @@ func TestReadabilitySelectorChildlessMatchRendersElement(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	m := New()
 	now := time.Now()
 	item := &RawItem{GUID: 1, Title: "T", Content: "<p>teaser</p>", Link: srv.URL, Published: &now}
-	if err := m.Process(context.Background(), "#readability selector=img", item); err != nil {
+	if err := Process(context.Background(), "#readability selector=img", item); err != nil {
 		t.Fatalf("Process: %v", err)
 	}
 	if !strings.Contains(item.Content, `img src="`+srv.URL+`/x.jpg"`) {
@@ -322,13 +312,12 @@ func TestReadabilitySelectorNoMatchKeepsOriginal(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	m := New()
 	now := time.Now()
 	item := &RawItem{GUID: 1, Title: "T", Content: "<p>keep me</p>", Link: srv.URL, Published: &now}
 	// No fallback to the heuristic on a selector miss: a typo'd selector must
 	// surface as "content never changes" (plus a WARN), not as silently
 	// different extraction behavior.
-	if err := m.Process(context.Background(), "#readability selector=div.nope", item); err != nil {
+	if err := Process(context.Background(), "#readability selector=div.nope", item); err != nil {
 		t.Fatalf("Process should fail open on selector miss, got err: %v", err)
 	}
 	if item.Content != "<p>keep me</p>" {
@@ -353,7 +342,6 @@ func TestReadabilityDefaultUAAvoidsScraperKeywords(t *testing.T) {
 }
 
 func TestReadabilityRejectsBadParams(t *testing.T) {
-	m := New()
 	now := time.Now()
 	for _, token := range []string{
 		"#readability foo=bar",      // unknown key
@@ -365,7 +353,7 @@ func TestReadabilityRejectsBadParams(t *testing.T) {
 		"#readability selector=[",   // unparseable CSS selector
 	} {
 		item := &RawItem{GUID: 1, Title: "T", Content: "<p>x</p>", Link: "http://example.com", Published: &now}
-		if err := m.Process(context.Background(), token, item); err == nil {
+		if err := Process(context.Background(), token, item); err == nil {
 			t.Errorf("token %q: expected a configuration error", token)
 		}
 	}
@@ -378,10 +366,9 @@ func TestReadabilityPreservesGUIDAndPublished(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	m := New()
 	now := time.Now()
 	item := &RawItem{GUID: 42, Title: "T", Content: "<p>teaser</p>", Link: srv.URL, Published: &now}
-	if err := m.Process(context.Background(), "#readability", item); err != nil {
+	if err := Process(context.Background(), "#readability", item); err != nil {
 		t.Fatalf("Process: %v", err)
 	}
 	if item.GUID != 42 {
@@ -430,7 +417,7 @@ func TestReadabilitySelectorAbsolutizesAgainstFinalURL(t *testing.T) {
 	link, final := redirectedPage(t, []byte(page), "text/html; charset=utf-8")
 
 	item := &RawItem{GUID: 1, Title: "T", Content: "<p>teaser</p>", Link: link}
-	if err := New().Process(context.Background(), "#readability selector=div.entry-content", item); err != nil {
+	if err := Process(context.Background(), "#readability selector=div.entry-content", item); err != nil {
 		t.Fatalf("Process: %v", err)
 	}
 	for _, want := range []string{
@@ -467,12 +454,8 @@ func TestReadabilitySelectorResolvesNoscriptFallbacks(t *testing.T) {
 	link, final := redirectedPage(t, []byte(page), "text/html; charset=utf-8")
 
 	item := &RawItem{GUID: 1, Title: "T", Content: "<p>teaser</p>", Link: link}
-	s := New().NewSession(item)
-	for _, step := range []string{"#readability selector=div.c", "#unlazy"} {
-		if err := s.Process(context.Background(), step); err != nil {
-			t.Fatalf("%s: %v", step, err)
-		}
-	}
+	s := NewSession(item)
+	runAll(t, s, "#readability selector=div.c", "#unlazy")
 	s.Close()
 	if n := strings.Count(item.Content, "/img/x.jpg"); n != 2 { // the promoted src and the data-src it came from
 		t.Errorf("want one <img> naming x.jpg (src + data-src), got %d mentions in %q", n, item.Content)
@@ -500,7 +483,7 @@ func TestReadabilityHeuristicAbsolutizesAgainstFinalURL(t *testing.T) {
 	link, final := redirectedPage(t, []byte(page), "text/html; charset=utf-8")
 
 	item := &RawItem{GUID: 1, Title: "T", Content: "<p>teaser</p>", Link: link}
-	if err := New().Process(context.Background(), "#readability", item); err != nil {
+	if err := Process(context.Background(), "#readability", item); err != nil {
 		t.Fatalf("Process: %v", err)
 	}
 	if !strings.Contains(item.Content, "substantial paragraph") {
@@ -534,7 +517,7 @@ func TestReadabilitySelectorDetectsCharset(t *testing.T) {
 	link, _ := redirectedPage(t, []byte(latin1), "text/html")
 
 	item := &RawItem{GUID: 1, Title: "T", Content: "<p>teaser</p>", Link: link}
-	if err := New().Process(context.Background(), "#readability selector=div.entry-content", item); err != nil {
+	if err := Process(context.Background(), "#readability selector=div.entry-content", item); err != nil {
 		t.Fatalf("Process: %v", err)
 	}
 	if !utf8.ValidString(item.Content) || !strings.Contains(item.Content, "El teléfono baja de precio") {
@@ -577,7 +560,7 @@ func TestReadabilityCancelledContextReturnsErr(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	item := &RawItem{GUID: 4, Content: "<p>teaser</p>", Link: srv.URL}
-	if err := New().Process(ctx, "#readability", item); !errors.Is(err, context.Canceled) {
+	if err := Process(ctx, "#readability", item); !errors.Is(err, context.Canceled) {
 		t.Fatalf("Process err = %v, want context.Canceled", err)
 	}
 }
@@ -630,7 +613,7 @@ func TestReadabilityRefusesAnAmplifyingPage(t *testing.T) {
 			link, _ := redirectedPage(t, page, "text/html")
 			item := &RawItem{GUID: 1, Title: "T", Content: "<p>teaser</p>", Link: link}
 			var err error
-			got := allocated(func() { err = New().Process(context.Background(), "#readability", item) })
+			got := allocated(func() { err = Process(context.Background(), "#readability", item) })
 			if err != nil {
 				t.Fatalf("Process: %v", err)
 			}

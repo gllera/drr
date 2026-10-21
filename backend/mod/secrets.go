@@ -73,7 +73,7 @@ func secretScopesFromContext(ctx context.Context) []string {
 // env, and whether a later duplicate wins is up to the child runtime —
 // shell/Python keep the last, but glibc/Go getenv return the first, so an
 // ambient var could beat a secret.) With no granted secrets it returns
-// os.Environ() unchanged. Shared by Module.Process and ingest's external path
+// os.Environ() unchanged. Shared by the external pipe step and ingest's external path
 // so both subprocess paths see the same merged environment.
 func SubprocessEnv(ctx context.Context) []string {
 	base := os.Environ()

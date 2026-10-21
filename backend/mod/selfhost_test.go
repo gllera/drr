@@ -48,9 +48,8 @@ func TestSelfhostDownloadsImgVideoAudioPoster(t *testing.T) {
 	item := &RawItem{Content: `<p><img src="` + srv.URL + `/a.jpg"></p>` +
 		`<video src="` + srv.URL + `/b.mp4" poster="` + srv.URL + `/c.jpg"></video>` +
 		`<audio src="` + srv.URL + `/d.mp3"></audio>`}
-	m := New()
 	ctx := WithCacheDir(context.Background(), dir)
-	if err := m.Process(ctx, "#selfhost", item); err != nil {
+	if err := Process(ctx, "#selfhost", item); err != nil {
 		t.Fatalf("Process: %v", err)
 	}
 	if strings.Contains(item.Content, srv.URL) {
@@ -68,12 +67,11 @@ func TestSelfhostDedupsByURL(t *testing.T) {
 	allowPrivateForTest(t)
 	srv, hits := mediaServer(t, "BYTES")
 	dir := t.TempDir()
-	m := New()
 	ctx := WithCacheDir(context.Background(), dir)
 
 	for _, guid := range []uint32{1, 2} {
 		item := &RawItem{GUID: guid, Content: `<img src="` + srv.URL + `/same.jpg">`}
-		if err := m.Process(ctx, "#selfhost", item); err != nil {
+		if err := Process(ctx, "#selfhost", item); err != nil {
 			t.Fatalf("Process: %v", err)
 		}
 	}
@@ -89,7 +87,6 @@ func TestSelfhostFailsOpen(t *testing.T) {
 	}))
 	t.Cleanup(notFound.Close)
 	dir := t.TempDir()
-	m := New()
 	ctx := WithCacheDir(context.Background(), dir)
 
 	cases := map[string]string{
@@ -99,7 +96,7 @@ func TestSelfhostFailsOpen(t *testing.T) {
 	}
 	for name, content := range cases {
 		item := &RawItem{Content: content}
-		if err := m.Process(ctx, "#selfhost", item); err != nil {
+		if err := Process(ctx, "#selfhost", item); err != nil {
 			t.Fatalf("%s: Process should fail open, got %v", name, err)
 		}
 		if item.Content != content {
@@ -115,11 +112,10 @@ func TestSelfhostMaxBodyFailsOpen(t *testing.T) {
 	allowPrivateForTest(t)
 	srv, _ := mediaServer(t, "THIS-BODY-IS-LONGER-THAN-THE-CAP")
 	dir := t.TempDir()
-	m := New()
 	ctx := WithCacheDir(context.Background(), dir)
 	content := `<img src="` + srv.URL + `/big.jpg">`
 	item := &RawItem{Content: content}
-	if err := m.Process(ctx, "#selfhost maxbody=4", item); err != nil {
+	if err := Process(ctx, "#selfhost maxbody=4", item); err != nil {
 		t.Fatalf("Process should fail open, got %v", err)
 	}
 	if item.Content != content {
@@ -140,11 +136,10 @@ func TestSelfhostAssetSizeCapFailsOpen(t *testing.T) {
 
 	srv, _ := mediaServer(t, "THIS-BODY-IS-LONGER-THAN-THE-CAP")
 	dir := t.TempDir()
-	m := New()
 	ctx := WithCacheDir(context.Background(), dir)
 	content := `<img src="` + srv.URL + `/big.jpg">`
 	item := &RawItem{Content: content}
-	if err := m.Process(ctx, "#selfhost", item); err != nil { // no maxbody param
+	if err := Process(ctx, "#selfhost", item); err != nil { // no maxbody param
 		t.Fatalf("Process should fail open, got %v", err)
 	}
 	if item.Content != content {
@@ -160,11 +155,10 @@ func TestSelfhostBlocksSSRF(t *testing.T) {
 	// SSRF guard, and #selfhost must fail open (leave the URL).
 	srv, _ := mediaServer(t, "BYTES")
 	dir := t.TempDir()
-	m := New()
 	ctx := WithCacheDir(context.Background(), dir)
 	content := `<img src="` + srv.URL + `/x.jpg">`
 	item := &RawItem{Content: content}
-	if err := m.Process(ctx, "#selfhost", item); err != nil {
+	if err := Process(ctx, "#selfhost", item); err != nil {
 		t.Fatalf("Process should fail open under SSRF guard, got %v", err)
 	}
 	if item.Content != content {
@@ -177,9 +171,8 @@ func TestSelfhostNoCacheDirIsNoop(t *testing.T) {
 	srv, hits := mediaServer(t, "BYTES")
 	content := `<img src="` + srv.URL + `/x.jpg">`
 	item := &RawItem{Content: content}
-	m := New()
 	// No WithCacheDir on the context (mirrors drr preview).
-	if err := m.Process(context.Background(), "#selfhost", item); err != nil {
+	if err := Process(context.Background(), "#selfhost", item); err != nil {
 		t.Fatalf("Process: %v", err)
 	}
 	if item.Content != content {
@@ -191,7 +184,6 @@ func TestSelfhostNoCacheDirIsNoop(t *testing.T) {
 }
 
 func TestSelfhostRejectsBadParams(t *testing.T) {
-	m := New()
 	// A bad/unknown param errors during param parsing, before the cache dir is
 	// read — so no WithCacheDir context is needed.
 	ctx := context.Background()
@@ -202,7 +194,7 @@ func TestSelfhostRejectsBadParams(t *testing.T) {
 		"#selfhost timeout",
 	} {
 		item := &RawItem{Content: `<img src="http://example.com/x.jpg">`}
-		if err := m.Process(ctx, token, item); err == nil {
+		if err := Process(ctx, token, item); err == nil {
 			t.Errorf("token %q: expected a configuration error", token)
 		}
 	}
@@ -231,9 +223,8 @@ func TestSelfhostLeavesAnchorHref(t *testing.T) {
 	dir := t.TempDir()
 	content := `<a href="` + srv.URL + `/doc.pdf">file</a>`
 	item := &RawItem{Content: content}
-	m := New()
 	ctx := WithCacheDir(context.Background(), dir)
-	if err := m.Process(ctx, "#selfhost", item); err != nil {
+	if err := Process(ctx, "#selfhost", item); err != nil {
 		t.Fatalf("Process: %v", err)
 	}
 	if item.Content != content || *hits != 0 {
@@ -247,11 +238,10 @@ func TestSelfhostReuseRefreshesMtime(t *testing.T) {
 	allowPrivateForTest(t)
 	srv, _ := mediaServer(t, "BYTES")
 	dir := t.TempDir()
-	m := New()
 	ctx := WithCacheDir(context.Background(), dir)
 
 	item := &RawItem{GUID: 1, Content: `<img src="` + srv.URL + `/same.jpg">`}
-	if err := m.Process(ctx, "#selfhost", item); err != nil {
+	if err := Process(ctx, "#selfhost", item); err != nil {
 		t.Fatalf("Process: %v", err)
 	}
 	ents, err := os.ReadDir(dir)
@@ -265,7 +255,7 @@ func TestSelfhostReuseRefreshesMtime(t *testing.T) {
 	}
 
 	item2 := &RawItem{GUID: 2, Content: `<img src="` + srv.URL + `/same.jpg">`}
-	if err := m.Process(ctx, "#selfhost", item2); err != nil {
+	if err := Process(ctx, "#selfhost", item2); err != nil {
 		t.Fatalf("Process: %v", err)
 	}
 	fi, err := os.Stat(full)
@@ -285,7 +275,7 @@ func TestSelfhostCancelledContextReturnsErr(t *testing.T) {
 	ctx, cancel := context.WithCancel(WithCacheDir(context.Background(), t.TempDir()))
 	cancel()
 	item := &RawItem{Content: `<img src="` + srv.URL + `/x.jpg">`}
-	if err := New().Process(ctx, "#selfhost", item); !errors.Is(err, context.Canceled) {
+	if err := Process(ctx, "#selfhost", item); !errors.Is(err, context.Canceled) {
 		t.Fatalf("Process err = %v, want context.Canceled", err)
 	}
 }

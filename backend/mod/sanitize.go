@@ -66,10 +66,9 @@ func URLSchemes() []string { return slices.Clone(urlSchemes) }
 
 // sanitizePolicy is the #sanitize allowlist, built once for the process. It
 // never changes, and a built *bluemonday.Policy is safe for concurrent use
-// (processing.go's titlePolicy shares one the same way), so every Module
-// shares this one. Building it per mod.New() redid ~70 builder calls for each
-// pooled Module — and the pool is emptied at every GC — plus once per preview
-// and per validatePipe.
+// (processing.go's titlePolicy shares one the same way), so every compiled
+// #sanitize step shares this one instead of redoing ~70 builder calls per
+// Compile, which runs once per fetch, preview and validatePipe.
 var sanitizePolicy = sync.OnceValue(func() *bluemonday.Policy {
 	policy := bluemonday.StrictPolicy()
 
@@ -192,14 +191,14 @@ var sanitizePolicy = sync.OnceValue(func() *bluemonday.Policy {
 })
 
 func init() {
-	Register("sanitize", func() Processor {
+	Register("sanitize", func(p Params) (Processor, error) {
+		if err := p.only(); err != nil {
+			return nil, err
+		}
 		policy := sanitizePolicy()
-		return func(_ context.Context, p Params, i *RawItem) error {
-			if err := p.only(); err != nil {
-				return err
-			}
+		return func(_ context.Context, i *RawItem) error {
 			i.Content = policy.Sanitize(i.Content)
 			return nil
-		}
+		}, nil
 	})
 }

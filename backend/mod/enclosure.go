@@ -35,17 +35,17 @@ import (
 // clamped and cross-checked like body media.
 
 func init() {
-	RegisterDOM("enclosure", func() DOMProcessor {
-		return func(_ context.Context, p Params, i *RawItem, body *html.Node) (bool, error) {
-			if err := p.only(); err != nil {
-				return false, err
-			}
+	RegisterDOM("enclosure", func(p Params) (DOMProcessor, error) {
+		if err := p.only(); err != nil {
+			return nil, err
+		}
+		return func(_ context.Context, i *RawItem, body *html.Node) (bool, error) {
 			raw, ok := i.Raw.(RawFeedItem)
 			if !ok {
 				return false, nil
 			}
 			return prependEnclosures(raw, body), nil
-		}
+		}, nil
 	})
 }
 

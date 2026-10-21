@@ -51,7 +51,10 @@ func benchContent() string {
 func benchProcessItem(b *testing.B, pipe []string) {
 	b.Helper()
 	content := benchContent()
-	m := mod.New()
+	compiled, err := mod.Compile(pipe)
+	if err != nil {
+		b.Fatal(err)
+	}
 	raw := mod.RawFeedItem{"enclosure": {{Attr: map[string]string{
 		"url": "https://ex.com/ep.mp3", "type": "audio/mpeg"}}}}
 	b.SetBytes(int64(len(content)))
@@ -59,7 +62,7 @@ func benchProcessItem(b *testing.B, pipe []string) {
 	for b.Loop() {
 		item := &mod.RawItem{GUID: 1, Title: "A realistic article title",
 			Content: content, Link: "https://ex.com/post/1", Raw: raw}
-		if err := processItem(ctx, m, pipe, item, ""); err != nil {
+		if err := processItem(ctx, compiled, item, ""); err != nil {
 			b.Fatal(err)
 		}
 	}

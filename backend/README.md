@@ -364,6 +364,8 @@ Nothing requires `#sanitize`, and a pipe without one stores the feed's markup as
 
 Before the first step, an item whose HTML could make the parser's tree explode (many distinct formatting elements left open, as a broken CMS can write them) is defused with a WARN: its formatting tags go, its text and links stay (D110). `#readability` likewise refuses such a page and keeps the item's content.
 
+A pipe is compiled before any item runs through it (D125): an unknown built-in or a bad built-in parameter is refused by the write that stores it, and fails a fetch or preview that meets it, never an item. A built-in step that fails on an item, a crash (Go panic) included, drops that item with a WARN, as an external mod's failure does.
+
 **Built-in mods:**
 
 - `#sanitize` — HTML sanitization (bluemonday)

@@ -24,8 +24,7 @@ func makeFilterItem(title, content string) *RawItem {
 // It uses a fresh Module so registrations from init() are present.
 func runFilter(t *testing.T, token string, item *RawItem) error {
 	t.Helper()
-	m := New()
-	return m.Process(context.Background(), token, item)
+	return Process(context.Background(), token, item)
 }
 
 // TestFilterDropTitle verifies case-insensitive drop_title=/regex/i matching.
@@ -244,17 +243,15 @@ func TestFilterIsBuiltin(t *testing.T) {
 	}
 }
 
-// TestFilterValidateRejectsUnknownParam checks Validate surfaces param errors.
-func TestFilterValidateRejectsUnknownParam(t *testing.T) {
-	m := New()
-	if err := m.Validate(context.Background(), []string{"#filter unknown=x"}); err == nil {
-		t.Error("Validate should reject #filter with unknown param")
+// TestFilterCompileRejectsUnknownParam checks Compile surfaces param errors.
+func TestFilterCompileRejectsUnknownParam(t *testing.T) {
+	if _, err := Compile([]string{"#filter unknown=x"}); err == nil {
+		t.Error("Compile should reject #filter with unknown param")
 	}
 }
 
-// TestFilterValidateAcceptsKnownParams checks that all valid param keys pass Validate.
-func TestFilterValidateAcceptsKnownParams(t *testing.T) {
-	m := New()
+// TestFilterCompileAcceptsKnownParams checks that all valid param keys compile.
+func TestFilterCompileAcceptsKnownParams(t *testing.T) {
 	valid := []string{
 		"#filter drop_title=/x/",
 		"#filter keep_title=/x/",
@@ -265,8 +262,8 @@ func TestFilterValidateAcceptsKnownParams(t *testing.T) {
 		"#filter keep_lang=en,es",
 		"#filter keep_lang=en,es min_words=5",
 		// The codes whatlanggo's table maps to "" — iso6391Extra corrects them.
-		// This is the exact config that once failed Validate and, since
-		// Feed.Fetch sets ferr and skips the feed, took a whole feed down.
+		// This is the exact config that once failed validation and, since
+		// Feed.Fetch fails the feed on it, took a whole feed down.
 		"#filter keep_lang=fa",
 		"#filter keep_lang=yi",
 		// The macrolanguage alias: valid config even though detection only ever
@@ -274,8 +271,8 @@ func TestFilterValidateAcceptsKnownParams(t *testing.T) {
 		"#filter keep_lang=no",
 	}
 	for _, tok := range valid {
-		if err := m.Validate(context.Background(), []string{tok}); err != nil {
-			t.Errorf("Validate rejected valid token %q: %v", tok, err)
+		if _, err := Compile([]string{tok}); err != nil {
+			t.Errorf("Compile rejected valid token %q: %v", tok, err)
 		}
 	}
 }
@@ -402,15 +399,15 @@ func TestFilterKeepLang(t *testing.T) {
 	}
 }
 
-// TestFilterValidateParsesEveryParam is the regression guard for the
-// validate-by-execution gap: Validate runs the filter against an EMPTY
+// TestFilterCompileParsesEveryParam is the regression guard for the
+// validate-by-execution gap: validation once ran the filter against an EMPTY
 // sentinel item, so a condition that fires (keep_title against an empty
-// title, min_words against empty content) used to return before later params
-// were ever parsed. A typo'd code or malformed regex then passed config
-// validation and only surfaced per-item at fetch, where a pipeline error just
-// drops the article with a warning — the feed silently ingested nothing.
-func TestFilterValidateParsesEveryParam(t *testing.T) {
-	m := New()
+// title, min_words against empty content) returned before later params were
+// ever parsed. A typo'd code or malformed regex then passed config validation
+// and only surfaced per-item at fetch, where a pipeline error just drops the
+// article with a warning — the feed silently ingested nothing. Compile parses
+// every param before any item exists (D125).
+func TestFilterCompileParsesEveryParam(t *testing.T) {
 	for _, tok := range []string{
 		"#filter keep_lang=xx",
 		"#filter keep_title=/x/ keep_lang=xx",
@@ -421,8 +418,8 @@ func TestFilterValidateParsesEveryParam(t *testing.T) {
 		"#filter min_words=1 keep_content=/[unclosed/",
 		"#filter keep_title=/x/ min_words=notanumber",
 	} {
-		if err := m.Validate(context.Background(), []string{tok}); err == nil {
-			t.Errorf("Validate(%q) = nil, want a hard config error", tok)
+		if _, err := Compile([]string{tok}); err == nil {
+			t.Errorf("Compile(%q) = nil, want a hard config error", tok)
 		}
 	}
 }

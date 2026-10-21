@@ -12,26 +12,39 @@ import (
 )
 
 func init() {
-	mod.Register("test-mutate-guid", func() mod.Processor {
-		return func(_ context.Context, _ mod.Params, i *mod.RawItem) error {
-			i.GUID++
-			return nil
-		}
-	})
-	mod.Register("test-mutate-published", func() mod.Processor {
-		return func(_ context.Context, _ mod.Params, i *mod.RawItem) error {
-			t := time.Unix(1, 0)
-			i.Published = &t
-			return nil
-		}
-	})
+	mod.Register("test-mutate-guid", testStep(func(i *mod.RawItem) { i.GUID++ }))
+	mod.Register("test-mutate-published", testStep(func(i *mod.RawItem) {
+		t := time.Unix(1, 0)
+		i.Published = &t
+	}))
 	// sentinel-later: sets a recognisable string so we can assert it was/wasn't run.
-	mod.Register("test-sentinel-later", func() mod.Processor {
-		return func(_ context.Context, _ mod.Params, i *mod.RawItem) error {
-			i.Title = "RAN_SENTINEL"
-			return nil
+	mod.Register("test-sentinel-later", testStep(func(i *mod.RawItem) { i.Title = "RAN_SENTINEL" }))
+	// panic: a built-in with a bug, panicking on the item with GUID 1 only.
+	mod.Register("test-panic", testStep(func(i *mod.RawItem) {
+		if i.GUID == 1 {
+			panic("test-panic on guid 1")
 		}
-	})
+	}))
+}
+
+// testStep is a parameterless string-form test built-in running fn per item.
+func testStep(fn func(*mod.RawItem)) func(mod.Params) (mod.Processor, error) {
+	return func(mod.Params) (mod.Processor, error) {
+		return func(_ context.Context, i *mod.RawItem) error {
+			fn(i)
+			return nil
+		}, nil
+	}
+}
+
+// compiled compiles pipe for a test, failing it on a compile error.
+func compiled(t testing.TB, pipe []string) *mod.Pipeline {
+	t.Helper()
+	p, err := mod.Compile(pipe)
+	if err != nil {
+		t.Fatalf("mod.Compile(%q): %v", pipe, err)
+	}
+	return p
 }
 
 // processItem must reject any module that mutates GUID or Published —
@@ -53,9 +66,22 @@ func TestProcessItemRejectsImmutableFieldChange(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			item := &mod.RawItem{GUID: 42, Title: "t", Content: "c", Link: "http://example.com", Published: &now}
-			err := processItem(context.Background(), mod.New(), []string{tt.module}, item, "")
+			err := processItem(context.Background(), compiled(t, []string{tt.module}), item, "")
 			wantErr(t, err, tt.want)
 		})
+	}
+}
+
+// A panicking built-in is contained to its step (D125): processItem returns
+// the step's error, attributed like any other, instead of the panic unwinding
+// through the feed's fetch.
+func TestProcessItemContainsAStepPanic(t *testing.T) {
+	captureLogs(t)
+	item := &mod.RawItem{GUID: 1, Title: "t", Content: "<p>c</p>", Link: "http://example.com"}
+	err := processItem(context.Background(), compiled(t, []string{"#sanitize", "#test-panic", "#test-sentinel-later"}), item, "")
+	wantErr(t, err, `module "#test-panic" failed: panicked: test-panic on guid 1`)
+	if item.Title == "RAN_SENTINEL" {
+		t.Error("a step after the panic ran")
 	}
 }
 
@@ -65,7 +91,7 @@ func TestProcessItemRejectsImmutableFieldChange(t *testing.T) {
 // fire on a step that returns nil but mutates a frozen field.
 func TestProcessItemWrapsModuleError(t *testing.T) {
 	item := &mod.RawItem{GUID: 1, Title: "t", Content: "c", Link: "http://example.com"}
-	err := processItem(context.Background(), mod.New(), []string{"exit 1"}, item, "")
+	err := processItem(context.Background(), compiled(t, []string{"exit 1"}), item, "")
 	if err == nil {
 		t.Fatal("expected an error from a failing module step, got nil")
 	}
@@ -87,7 +113,7 @@ func TestProcessItemSanitizeIsExplicit(t *testing.T) {
 	// No #sanitize → hostile nodes survive verbatim.
 	for _, pipe := range [][]string{nil, {"#minify"}} {
 		item := &mod.RawItem{Content: hostileHTML, Link: "http://example.com"}
-		if err := processItem(ctx, mod.New(), pipe, item, ""); err != nil {
+		if err := processItem(ctx, compiled(t, pipe), item, ""); err != nil {
 			t.Fatalf("processItem(pipe=%v): %v", pipe, err)
 		}
 		if !strings.Contains(item.Content, "<script") || !strings.Contains(item.Content, "onerror") {
@@ -97,7 +123,7 @@ func TestProcessItemSanitizeIsExplicit(t *testing.T) {
 
 	// With #sanitize → script element and event handler are gone, safe text stays.
 	item := &mod.RawItem{Content: hostileHTML, Link: "http://example.com"}
-	if err := processItem(ctx, mod.New(), []string{"#sanitize"}, item, ""); err != nil {
+	if err := processItem(ctx, compiled(t, []string{"#sanitize"}), item, ""); err != nil {
 		t.Fatalf("processItem(#sanitize): %v", err)
 	}
 	if strings.Contains(item.Content, "<script") || strings.Contains(item.Content, "onerror") {
@@ -123,7 +149,7 @@ func TestProcessItemDropShortCircuit(t *testing.T) {
 	}
 	// Pipeline: #filter drops on title match → sentinel step must NOT run.
 	pipe := []string{"#filter drop_title=/amp/", "#test-sentinel-later"}
-	err := processItem(context.Background(), mod.New(), pipe, item, "")
+	err := processItem(context.Background(), compiled(t, pipe), item, "")
 	if err != nil {
 		t.Fatalf("processItem returned error on drop: %v", err)
 	}
@@ -156,7 +182,7 @@ func TestProcessItemDropByExternalMod(t *testing.T) {
 		Published: &now,
 	}
 	pipe := []string{`echo '{"drop":true}'`, "#test-sentinel-later"}
-	err := processItem(context.Background(), mod.New(), pipe, item, "")
+	err := processItem(context.Background(), compiled(t, pipe), item, "")
 	if err != nil {
 		t.Fatalf("processItem returned error on drop: %v", err)
 	}
@@ -180,7 +206,7 @@ func TestProcessItemStampsLang(t *testing.T) {
 
 	// Confident detection, no pipe at all → stamped.
 	item := &mod.RawItem{Content: spanish, Link: "http://example.com"}
-	if err := processItem(ctx, mod.New(), nil, item, ""); err != nil {
+	if err := processItem(ctx, compiled(t, nil), item, ""); err != nil {
 		t.Fatalf("processItem: %v", err)
 	}
 	if item.Lang != "es" {
@@ -189,7 +215,7 @@ func TestProcessItemStampsLang(t *testing.T) {
 
 	// A declared value survives — the stamp never clobbers.
 	item = &mod.RawItem{Content: spanish, Link: "http://example.com", Lang: "fr"}
-	if err := processItem(ctx, mod.New(), []string{"#minify"}, item, ""); err != nil {
+	if err := processItem(ctx, compiled(t, []string{"#minify"}), item, ""); err != nil {
 		t.Fatalf("processItem: %v", err)
 	}
 	if item.Lang != "fr" {
@@ -198,7 +224,7 @@ func TestProcessItemStampsLang(t *testing.T) {
 
 	// Below the detection gate → Lang stays empty (fail-open).
 	item = &mod.RawItem{Title: "Hi", Content: "Too short", Link: "http://example.com"}
-	if err := processItem(ctx, mod.New(), nil, item, ""); err != nil {
+	if err := processItem(ctx, compiled(t, nil), item, ""); err != nil {
 		t.Fatalf("processItem: %v", err)
 	}
 	if item.Lang != "" {
@@ -208,7 +234,7 @@ func TestProcessItemStampsLang(t *testing.T) {
 	// The stamp precedes the pipeline, so even an item a later step drops
 	// carries its detection — the order keep_lang depends on.
 	item = &mod.RawItem{Title: "drop me", Content: spanish, Link: "http://example.com"}
-	if err := processItem(ctx, mod.New(), []string{"#filter drop_title=/drop/"}, item, ""); err != nil {
+	if err := processItem(ctx, compiled(t, []string{"#filter drop_title=/drop/"}), item, ""); err != nil {
 		t.Fatalf("processItem: %v", err)
 	}
 	if !item.Drop {
@@ -230,7 +256,7 @@ func TestProcessItemPostPipeDetection(t *testing.T) {
 
 	// Too short to detect up front; a step replaces it past the gate → stamped.
 	item := &mod.RawItem{Content: "corto", Link: "http://example.com"}
-	if err := processItem(ctx, mod.New(), []string{grow}, item, ""); err != nil {
+	if err := processItem(ctx, compiled(t, []string{grow}), item, ""); err != nil {
 		t.Fatalf("processItem: %v", err)
 	}
 	if item.Lang != "es" {
@@ -243,7 +269,7 @@ func TestProcessItemPostPipeDetection(t *testing.T) {
 	// skipped it — silently disabling the retry for the case it exists for.
 	teaser := `<a href="x"><img src="data:image/png;base64,` + strings.Repeat("A", 3000) + `"></a><p>Leer</p>`
 	item = &mod.RawItem{Content: teaser, Link: "http://example.com"}
-	if err := processItem(ctx, mod.New(), []string{grow}, item, ""); err != nil {
+	if err := processItem(ctx, compiled(t, []string{grow}), item, ""); err != nil {
 		t.Fatalf("processItem: %v", err)
 	}
 	if len(item.Content) >= len(teaser) {
@@ -256,7 +282,7 @@ func TestProcessItemPostPipeDetection(t *testing.T) {
 	// Unchanged inputs skip the retry: DetectLangNode is pure, so the answer cannot
 	// differ. Observable only as the same fail-open empty.
 	item = &mod.RawItem{Content: "corto pero no detectable", Link: "http://example.com"}
-	if err := processItem(ctx, mod.New(), nil, item, ""); err != nil {
+	if err := processItem(ctx, compiled(t, nil), item, ""); err != nil {
 		t.Fatalf("processItem: %v", err)
 	}
 	if item.Lang != "" {
@@ -274,7 +300,7 @@ func TestProcessItemKeepLangUsesStampedLang(t *testing.T) {
 
 	// Auto-detected es ∉ {en} → dropped.
 	item := &mod.RawItem{Content: spanish, Link: "http://example.com"}
-	if err := processItem(ctx, mod.New(), []string{"#filter keep_lang=en"}, item, ""); err != nil {
+	if err := processItem(ctx, compiled(t, []string{"#filter keep_lang=en"}), item, ""); err != nil {
 		t.Fatalf("processItem: %v", err)
 	}
 	if !item.Drop {
@@ -283,7 +309,7 @@ func TestProcessItemKeepLangUsesStampedLang(t *testing.T) {
 
 	// Auto-detected es ∈ {en,es} → kept, stamp intact.
 	item = &mod.RawItem{Content: spanish, Link: "http://example.com"}
-	if err := processItem(ctx, mod.New(), []string{"#filter keep_lang=en,es"}, item, ""); err != nil {
+	if err := processItem(ctx, compiled(t, []string{"#filter keep_lang=en,es"}), item, ""); err != nil {
 		t.Fatalf("processItem: %v", err)
 	}
 	if item.Drop || item.Lang != "es" {
@@ -292,7 +318,7 @@ func TestProcessItemKeepLangUsesStampedLang(t *testing.T) {
 
 	// Below the detection gate → Lang empty → fail-open keep.
 	item = &mod.RawItem{Title: "Hi", Content: "Too short", Link: "http://example.com"}
-	if err := processItem(ctx, mod.New(), []string{"#filter keep_lang=en"}, item, ""); err != nil {
+	if err := processItem(ctx, compiled(t, []string{"#filter keep_lang=en"}), item, ""); err != nil {
 		t.Fatalf("processItem: %v", err)
 	}
 	if item.Drop {
@@ -302,7 +328,7 @@ func TestProcessItemKeepLangUsesStampedLang(t *testing.T) {
 	// A declared value drives the decision — Spanish text declared fr is
 	// dropped by keep_lang=es (the declaration is authoritative, not the text).
 	item = &mod.RawItem{Content: spanish, Link: "http://example.com", Lang: "fr"}
-	if err := processItem(ctx, mod.New(), []string{"#filter keep_lang=es"}, item, ""); err != nil {
+	if err := processItem(ctx, compiled(t, []string{"#filter keep_lang=es"}), item, ""); err != nil {
 		t.Fatalf("processItem: %v", err)
 	}
 	if !item.Drop || item.Lang != "fr" {
@@ -322,7 +348,7 @@ func TestProcessItemFeedLangFallback(t *testing.T) {
 	// (a) Below the detection gate, so detection abstains → the feed's tag fills
 	// it, folded to the bare subtag drr stores.
 	item := &mod.RawItem{Title: "Hi", Content: "Too short", Link: "http://example.com"}
-	if err := processItem(ctx, mod.New(), nil, item, "en-US"); err != nil {
+	if err := processItem(ctx, compiled(t, nil), item, "en-US"); err != nil {
 		t.Fatalf("processItem: %v", err)
 	}
 	if item.Lang != "en" {
@@ -332,7 +358,7 @@ func TestProcessItemFeedLangFallback(t *testing.T) {
 	// (b) A confident detection outranks the feed's declaration: the feed says
 	// what it usually publishes, the article says what it IS.
 	item = &mod.RawItem{Content: spanish, Link: "http://example.com"}
-	if err := processItem(ctx, mod.New(), nil, item, "en"); err != nil {
+	if err := processItem(ctx, compiled(t, nil), item, "en"); err != nil {
 		t.Fatalf("processItem: %v", err)
 	}
 	if item.Lang != "es" {
@@ -341,7 +367,7 @@ func TestProcessItemFeedLangFallback(t *testing.T) {
 
 	// (c) A per-item declared value outranks both.
 	item = &mod.RawItem{Content: spanish, Link: "http://example.com", Lang: "fr"}
-	if err := processItem(ctx, mod.New(), nil, item, "en"); err != nil {
+	if err := processItem(ctx, compiled(t, nil), item, "en"); err != nil {
 		t.Fatalf("processItem: %v", err)
 	}
 	if item.Lang != "fr" {
@@ -352,7 +378,7 @@ func TestProcessItemFeedLangFallback(t *testing.T) {
 	// property. An unstamped article fails open everywhere downstream; a
 	// wrongly stamped one rides into an immutable article body.
 	item = &mod.RawItem{Title: "Hi", Content: "Too short", Link: "http://example.com"}
-	if err := processItem(ctx, mod.New(), nil, item, "zz"); err != nil {
+	if err := processItem(ctx, compiled(t, nil), item, "zz"); err != nil {
 		t.Fatalf("processItem: %v", err)
 	}
 	if item.Lang != "" {
@@ -369,7 +395,7 @@ func TestProcessItemKeepLangUsesFeedLang(t *testing.T) {
 	ctx := context.Background()
 
 	item := &mod.RawItem{Title: "Hi", Content: "Too short", Link: "http://example.com"}
-	if err := processItem(ctx, mod.New(), []string{"#filter keep_lang=en"}, item, "en-US"); err != nil {
+	if err := processItem(ctx, compiled(t, []string{"#filter keep_lang=en"}), item, "en-US"); err != nil {
 		t.Fatalf("processItem: %v", err)
 	}
 	if item.Drop || item.Lang != "en" {
@@ -379,7 +405,7 @@ func TestProcessItemKeepLangUsesFeedLang(t *testing.T) {
 	// The other side of the same coin: the fallback now makes such an item
 	// judgeable, so a feed declaring a language outside the allowlist drops it.
 	item = &mod.RawItem{Title: "Hi", Content: "Too short", Link: "http://example.com"}
-	if err := processItem(ctx, mod.New(), []string{"#filter keep_lang=en"}, item, "de"); err != nil {
+	if err := processItem(ctx, compiled(t, []string{"#filter keep_lang=en"}), item, "de"); err != nil {
 		t.Fatalf("processItem: %v", err)
 	}
 	if !item.Drop {
@@ -400,7 +426,7 @@ func TestProcessItemPostPipeDetectionOverridesFeedLang(t *testing.T) {
 	// Too short to detect up front → stamped "en" by the feed; the step grows it
 	// past the gate → the detected "es" wins.
 	item := &mod.RawItem{Content: "corto", Link: "http://example.com"}
-	if err := processItem(ctx, mod.New(), []string{grow}, item, "en"); err != nil {
+	if err := processItem(ctx, compiled(t, []string{grow}), item, "en"); err != nil {
 		t.Fatalf("processItem: %v", err)
 	}
 	if item.Lang != "es" {
@@ -411,7 +437,7 @@ func TestProcessItemPostPipeDetectionOverridesFeedLang(t *testing.T) {
 	// alone even though the content grew and detection would disagree.
 	setLang := fmt.Sprintf("jq -c '.lang = \"de\" | .content = %q'", spanish)
 	item = &mod.RawItem{Content: "corto", Link: "http://example.com"}
-	if err := processItem(ctx, mod.New(), []string{setLang}, item, "en"); err != nil {
+	if err := processItem(ctx, compiled(t, []string{setLang}), item, "en"); err != nil {
 		t.Fatalf("processItem: %v", err)
 	}
 	if item.Lang != "de" {
@@ -421,7 +447,7 @@ func TestProcessItemPostPipeDetectionOverridesFeedLang(t *testing.T) {
 	// And the fallback survives a retry that abstains: the re-detection returns
 	// "" on a still-short body, which must not clear a good declaration.
 	item = &mod.RawItem{Content: "corto", Link: "http://example.com"}
-	if err := processItem(ctx, mod.New(), []string{`jq -c '.content = "aun corto"'`}, item, "en"); err != nil {
+	if err := processItem(ctx, compiled(t, []string{`jq -c '.content = "aun corto"'`}), item, "en"); err != nil {
 		t.Fatalf("processItem: %v", err)
 	}
 	if item.Lang != "en" {
@@ -437,7 +463,7 @@ func TestProcessItemPostPipeDetectionOverridesFeedLang(t *testing.T) {
 func TestProcessItemSanitizeOrderingHazard(t *testing.T) {
 	item := &mod.RawItem{Content: "<p>safe</p>", Link: "http://example.com"}
 	pipe := []string{"#sanitize", `jq -c '.content="<script>evil</script>"'`}
-	if err := processItem(context.Background(), mod.New(), pipe, item, ""); err != nil {
+	if err := processItem(context.Background(), compiled(t, pipe), item, ""); err != nil {
 		t.Fatalf("processItem: %v", err)
 	}
 	if !strings.Contains(item.Content, "<script>evil</script>") {
@@ -457,7 +483,7 @@ func parseFeedTitle(t *testing.T, rssTitle string) string {
 		`</channel></rss>`)
 	var got string
 	_, _, _, err := ingest.ParseFeed(feed, func(i *mod.RawItem) error {
-		if err := processItem(context.Background(), mod.New(), nil, i, ""); err != nil {
+		if err := processItem(context.Background(), compiled(t, nil), i, ""); err != nil {
 			return err
 		}
 		got = i.Title
@@ -539,7 +565,7 @@ func TestProcessItemAbsolutizesRelativeURLs(t *testing.T) {
 			`<video src="https://other.org/v.mp4" poster="../p.jpg"></video>` +
 			`<img data-src="/lazy.jpg" srcset="/s.jpg 1x">`,
 	}
-	if err := processItem(context.Background(), mod.New(), nil, i, ""); err != nil {
+	if err := processItem(context.Background(), compiled(t, nil), i, ""); err != nil {
 		t.Fatalf("processItem: %v", err)
 	}
 	for _, want := range []string{
@@ -609,7 +635,7 @@ func TestProcessItemNormalizesFlushedContent(t *testing.T) {
 				Link:    "https://ex.com/post/1",
 				Content: "<p>" + controls + "</p>" + tt.body,
 			}
-			if err := processItem(context.Background(), mod.New(), tt.pipe, i, ""); err != nil {
+			if err := processItem(context.Background(), compiled(t, tt.pipe), i, ""); err != nil {
 				t.Fatalf("processItem: %v", err)
 			}
 			for _, r := range []rune{0x01, 0x9b} {
@@ -635,7 +661,7 @@ func TestProcessItemAbsolutizeNoOp(t *testing.T) {
 	const content = `<p ><img src='/i.jpg'>text &amp; more</p >`
 	for _, link := range []string{"", "not a url", "mailto:x@ex.com", "/relative/only"} {
 		i := &mod.RawItem{Link: link, Content: content}
-		if err := processItem(context.Background(), mod.New(), nil, i, ""); err != nil {
+		if err := processItem(context.Background(), compiled(t, nil), i, ""); err != nil {
 			t.Fatalf("processItem: %v", err)
 		}
 		if i.Content != content {
@@ -643,7 +669,7 @@ func TestProcessItemAbsolutizeNoOp(t *testing.T) {
 		}
 	}
 	i := &mod.RawItem{Link: "https://ex.com/p/1", Content: `<p ><img src='https://x.org/a.jpg'></p >`}
-	if err := processItem(context.Background(), mod.New(), nil, i, ""); err != nil {
+	if err := processItem(context.Background(), compiled(t, nil), i, ""); err != nil {
 		t.Fatalf("processItem: %v", err)
 	}
 	if i.Content != `<p ><img src='https://x.org/a.jpg'></p >` {
@@ -667,7 +693,7 @@ func TestProcessItemDefusesAmplifyingContent(t *testing.T) {
 		b.WriteString(`<p>x <img src="/i.jpg">`)
 	}
 	i := &mod.RawItem{GUID: 1, Title: "t", Content: b.String(), Link: "https://example.com/post/1"}
-	if err := processItem(context.Background(), mod.New(), []string{"#untrack"}, i, ""); err != nil {
+	if err := processItem(context.Background(), compiled(t, []string{"#untrack"}), i, ""); err != nil {
 		t.Fatalf("processItem: %v", err)
 	}
 	if mod.Amplifies(i.Content) || strings.Contains(i.Content, "<b") {

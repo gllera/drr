@@ -150,7 +150,7 @@ func TestExternalModSecretEnv(t *testing.T) {
 		// Stash the secret to a file; pass the item JSON through unchanged via cat.
 		cmd := fmt.Sprintf(`printf '%%s' "$SRR_TEST_SECRET" > %s; cat`, out)
 		item := &RawItem{GUID: 1, Title: "T", Content: "C", Link: "https://x/1"}
-		if err := New().Process(ctx, cmd, item); err != nil {
+		if err := Process(ctx, cmd, item); err != nil {
 			t.Fatalf("process: %v", err)
 		}
 		data, err := os.ReadFile(out)

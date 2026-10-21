@@ -66,8 +66,8 @@ func TestDetectLang(t *testing.T) {
 // TestISO6391CodesAcceptsRealCodes: whatlanggo's own Lang→639-1 table maps
 // Western Persian and Eastern Yiddish to "" ("No iso639-1"), but those
 // languages DO carry fa/yi. Uncorrected, `#filter keep_lang=fa` was rejected
-// as an unknown code — which fails Module.Validate and takes the whole feed
-// down (Feed.Fetch sets ferr and skips it), and a Persian article could never
+// as an unknown code — which fails the pipe's Compile and takes the whole feed
+// down (Feed.Fetch fails the feed), and a Persian article could never
 // be stamped in the first place. Norwegian is the alias case: whatlanggo only
 // ever classifies the nb/nn varieties, never the "no" macrolanguage.
 func TestISO6391CodesAcceptsRealCodes(t *testing.T) {

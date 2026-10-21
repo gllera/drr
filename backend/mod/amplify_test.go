@@ -214,11 +214,11 @@ func TestSessionBoundsAmplifyingContent(t *testing.T) {
 	for _, name := range []string{"500 distinct b over p blocks, 64 KiB", "500 font colors, 32 KiB"} {
 		src := bodies[name]
 		item := &RawItem{Content: src}
-		m := New()
+		untrack := compiled(t, "#untrack")[0]
 		var err error
 		got := allocated(func() {
-			sess := m.NewSession(item)
-			err = sess.Process(context.Background(), "#untrack")
+			sess := NewSession(item)
+			err = sess.Process(context.Background(), untrack)
 			sess.Close()
 		})
 		if err != nil {

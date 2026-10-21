@@ -3,6 +3,7 @@ package mod
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -12,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"drr/internal/jsonx"
@@ -314,70 +316,148 @@ func (r RawFeedItem) Text(names ...string) string {
 	return ""
 }
 
-// Processor is a built-in pipeline step. Params carries the key=value options
-// parsed from the step's pipeline token (e.g. "timeout=30s" in
-// "#readability timeout=30s"); steps that take no options ignore it.
-type Processor func(context.Context, Params, *RawItem) error
+// Processor is a compiled built-in pipeline step, the string form: it reads and
+// rewrites the item. Its parameters were parsed and checked when the pipe was
+// compiled (Compile), so it keeps no state between items and is safe for
+// concurrent use (D125).
+type Processor func(context.Context, *RawItem) error
 
-var registry = map[string]func() Processor{}
+// registry holds each string-form built-in's compile function by "#name";
+// domRegistry (session.go) holds the DOM form's. The two are one namespace.
+var registry = map[string]func(Params) (Processor, error){}
 
-// Register registers a built-in processor available as "#name". The init
-// factory runs once per New() so a built-in can capture per-instance state.
-func Register(name string, init func() Processor) {
+// Register registers a built-in processor available as "#name". compile turns
+// one pipeline token's parameters into the step, once per Compile, and rejects
+// a bad one there: a configuration error, never a per-item one (D125).
+func Register(name string, compile func(Params) (Processor, error)) {
+	registry[register(name)] = compile
+}
+
+// register is the "#name" both registries key by, refusing a name either
+// already holds: Compile looks the DOM form up first, so a name in both would
+// silently shadow the string step. That is a programming error at init time;
+// say so loudly.
+func register(name string) string {
 	if !strings.HasPrefix(name, "#") {
 		name = "#" + name
 	}
-	registry[name] = init
+	_, str := registry[name]
+	_, dom := domRegistry[name]
+	if str || dom {
+		panic("mod: built-in " + name + " registered twice")
+	}
+	return name
 }
 
-type Module struct {
-	processors    map[string]Processor
-	domProcessors map[string]DOMProcessor
-	// steps memoizes resolveStep by raw pipeline token (see resolveStep).
-	steps map[string]resolvedStep
+// Pipeline is a compiled pipe (Compile): each step resolved once, a built-in's
+// parameters parsed and checked once. It holds only immutable values, so one
+// Pipeline runs any number of items, on any number of goroutines. A nil
+// *Pipeline has no steps.
+type Pipeline struct {
+	steps []*Step
 }
 
-// New builds a Module with every registered built-in instantiated once.
-func New() *Module {
-	m := &Module{
-		processors:    make(map[string]Processor, len(registry)),
-		domProcessors: make(map[string]DOMProcessor, len(domRegistry)),
+// Step is one compiled pipeline step: a built-in in one of its two forms, or,
+// with neither set, an external shell command (runExternal).
+type Step struct {
+	token string
+	str   Processor
+	dom   DOMProcessor
+}
+
+// Token is the step as the pipe spells it, for the caller's error messages.
+func (st *Step) Token() string { return st.token }
+
+// Steps returns the pipeline's steps in order.
+func (p *Pipeline) Steps() []*Step {
+	if p == nil {
+		return nil
 	}
-	for name, init := range registry {
-		m.processors[name] = init()
-	}
-	for name, init := range domRegistry {
-		// The two forms share one namespace, and the dispatcher picks the DOM
-		// one — so a name registered in both would silently shadow the string
-		// step. That is a programming error at init time; say so loudly.
-		if _, dup := m.processors[name]; dup {
-			panic("mod: built-in " + name + " registered in both the string and DOM forms")
+	return p.steps
+}
+
+// Compile resolves an already-expanded pipe (#default is the caller's) into a
+// Pipeline, once per fetch, so a misconfigured pipe fails loudly as a
+// feed-level error instead of silently dropping every item. An empty step and
+// an unknown "#"-prefixed token (incl. a stray "#default" or "#default
+// key=val") are rejected, and a built-in's parameter errors (bad value,
+// unknown key) are its compile function's, attributed to the step by name.
+// Nothing runs: an external shell step is neither executed nor checked here.
+func Compile(pipe []string) (*Pipeline, error) {
+	p := &Pipeline{steps: make([]*Step, 0, len(pipe))}
+	for _, token := range pipe {
+		st, err := compileStep(token)
+		if err != nil {
+			return nil, err
 		}
-		m.domProcessors[name] = init()
+		p.steps = append(p.steps, st)
 	}
-	return m
+	return p, nil
 }
 
-// Process runs one pipeline token against an item, standalone. A built-in
-// token is "#name [key=value ...]": the first whitespace field names the step,
-// the rest are its parameters (quote-aware split, so a value may carry spaces
-// — see splitParamFields); anything else (incl. shell commands whose first
-// word merely contains spaces or "=") falls through to /bin/sh -c with the
-// original args (runExternal).
-//
-// It is a one-token content session (see session.go), so a DOM-capable
-// built-in parses and re-renders exactly as it did when it owned the
-// round-trip itself. A PIPELINE should run through NewSession instead, which
-// is what shares one parse across the whole run of DOM steps.
-func (o *Module) Process(ctx context.Context, args string, i *RawItem) error {
-	s := o.NewSession(i)
+// compileStep compiles one token. A built-in token is "#name [key=value ...]":
+// the first whitespace field names the step, the rest are its parameters
+// (quote-aware split, so a value may carry spaces; see splitParamFields).
+// Anything else, incl. a shell command whose first word merely contains spaces
+// or "=", is an external step with the original token as its command, which is
+// why the parameters are parsed only once a built-in name matched.
+func compileStep(token string) (*Step, error) {
+	trimmed := strings.TrimSpace(token)
+	name := trimmed
+	if end := strings.IndexFunc(trimmed, unicode.IsSpace); end >= 0 {
+		name = trimmed[:end]
+	}
+	if name == "" {
+		return nil, errors.New("empty pipeline step")
+	}
+	st := &Step{token: token}
+	dom, isDOM := domRegistry[name]
+	str, isStr := registry[name]
+	if !isDOM && !isStr {
+		if strings.HasPrefix(name, "#") {
+			return nil, fmt.Errorf("unknown built-in module %q", name)
+		}
+		return st, nil
+	}
+	fields, err := splitParamFields(trimmed[len(name):])
+	var params Params
+	if err == nil {
+		params, err = parseParams(fields)
+	}
+	if err == nil {
+		if isDOM {
+			st.dom, err = dom(params)
+		} else {
+			st.str, err = str(params)
+		}
+	}
+	if err == nil && st.dom == nil && st.str == nil {
+		err = errors.New("compiled to no step") // would run as a shell command
+	}
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", name, err)
+	}
+	return st, nil
+}
+
+// Process runs one pipeline token against an item, standalone: the token is
+// compiled and run as a one-token content session (see session.go), so a
+// DOM-capable built-in parses and re-renders exactly as it did when it owned
+// the round-trip itself. A PIPELINE runs through Compile and NewSession
+// instead, which is what shares one parse across a run of DOM steps.
+func Process(ctx context.Context, token string, i *RawItem) error {
+	p, err := Compile([]string{token})
+	if err != nil {
+		return err
+	}
+	s := NewSession(i)
 	defer s.Close()
-	return s.Process(ctx, args)
+	return s.Process(ctx, p.steps[0])
 }
 
 // runExternal runs a pipeline step that is not a built-in as a shell command,
 // piping the item through it as JSON.
-func (o *Module) runExternal(ctx context.Context, args string, i *RawItem) error {
+func runExternal(ctx context.Context, args string, i *RawItem) error {
 	// External pipe steps get SRR_ASSET_DIR pointing at the run's shared cache
 	// dir, so a step can place self-hosted files there and reference them with
 	// "#"-markers — the same asset contract external ingest strategies have.
@@ -393,7 +473,7 @@ func (o *Module) runExternal(ctx context.Context, args string, i *RawItem) error
 	// break any existing mod invoked by a relative path ("./mods/x.sh" → exit
 	// 127 → processItem error → feed.go drops the item with a WARN, and its
 	// GUID is already in the dedup boundary, so the article is lost for good).
-	// Validate never executes external steps and preview would keep the old
+	// Compile never executes external steps and preview would keep the old
 	// cwd, so that breakage would be invisible until articles went missing.
 	env := SubprocessEnv(ctx)
 	if dir := cacheDirFromContext(ctx); dir != "" {
@@ -432,39 +512,4 @@ func Builtins() []string {
 	names := slices.Concat(slices.Collect(maps.Keys(registry)), slices.Collect(maps.Keys(domRegistry)))
 	slices.Sort(names)
 	return names
-}
-
-// Validate checks an already-resolved pipeline before the per-item fetch loop,
-// so a misconfigured pipe fails loudly (a feed-level error) instead of
-// silently dropping every item. For each step: an empty step or an unknown
-// "#"-prefixed token (incl. a stray "#default" or "#default key=val") is rejected; a
-// known built-in is run once against a throwaway item to surface parameter
-// errors (bad value, unknown key); external shell steps are not executed here.
-func (o *Module) Validate(ctx context.Context, pipeline []string) error {
-	sentinel := &RawItem{}
-	for _, step := range pipeline {
-		st, ok, err := o.resolveStep(step)
-		if st.name == "" { // no first word at all
-			return fmt.Errorf("empty pipeline step")
-		}
-		if !ok {
-			if strings.HasPrefix(st.name, "#") {
-				return fmt.Errorf("unknown built-in module %q", st.name)
-			}
-			continue // external shell command: not validated here
-		}
-		if err == nil {
-			if st.dom != nil {
-				// A DOM step is validated against its own empty body, the same
-				// throwaway the sentinel item is for a string step.
-				_, err = st.dom(ctx, st.params, sentinel, parseBodyHTML(""))
-			} else {
-				err = st.str(ctx, st.params, sentinel)
-			}
-		}
-		if err != nil {
-			return fmt.Errorf("%s: %w", st.name, err)
-		}
-	}
-	return nil
 }

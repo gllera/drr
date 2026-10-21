@@ -45,7 +45,7 @@ untagged binary serves the stub page instead of the reader).
 |---|---|
 | `.` (main) | The CLI (kong), `drr serve` and its routes, the MCP server, the fetch cycle, and the store session (`db.go`) the commands use over the engine |
 | `engine/` | The whole storage layer (D74): `drr.db` and every SQL statement, the article rows and their `bodies` rows (`member.go`: the member encoding), the write protocol, the read side (state, pages, search), read state, expiry, asset accounting, `store check`/`--repair` (SQL only, each body's gzip framing against its `isize` included, an article without a body row and a body row without an article, then a listing of `assets/` whose stranded atomic-write leftovers are warnings, D78; a repair deletes an orphan body and refuses over a failing `integrity_check`, a damaged body or a bodiless article), FTS5's merge policy (`ftsmerge.go`, D78: `ensureFTSConfig` and `MergeFTS`, one budgeted merge round per write transaction) and `drr.db`'s whole-file operations (`backup.go`, D78: `BackupTo`, `VACUUM INTO` a temporary name, a new `instance` written into it (D99), fsynced, then hard-linked or renamed into place; `Vacuum`, `VACUUM` on the write connection then a `TRUNCATE` checkpoint; `ReferencedAssetKeys` over a snapshot). It also holds `drr.db`'s connection layer (`sqldb.go`, `schema.go`: the mandatory pragmas, the read pool and the one-connection write pool, the migrations — one baseline creates schema 5, its DDL verbatim the text the retired 1–5 chain left and pinned by `backend/engine/testdata/schema.sql`, and a store below 5 is refused with the tag `drr-schema-chain-final` named (D100) — and the per-write preconditions) and the `assets/` tree's five `Asset*` methods on `*Store` plus `SweepTempLeftovers`, the store-wide sweep of stale `<key>.tmp.<pid>.<n>` leftovers (`assetstore.go`) |
-| `mod/` | The content pipeline's modules (`#sanitize`, `#minify`, `#readability`, `#filter`, `#dedupmedia`, `#unlazy`, `#embed`, `#enclosure`, `#untrack`, `#selfhost`), external mods, the subprocess environment and secret scopes, and the HTML parser's amplification guard (`amplify.go`, D110: `ParseBodyFragment`, the write path's one parse, refuses content whose tree could amplify; `processItem` defuses such an item before the pipeline; `#readability` refuses such a page) |
+| `mod/` | The content pipeline's modules (`#sanitize`, `#minify`, `#readability`, `#filter`, `#dedupmedia`, `#unlazy`, `#embed`, `#enclosure`, `#untrack`, `#selfhost`), compiled once per fetch into stateless steps (`Compile`, D125: a bad parameter fails the pipe there, a step's panic costs its item), external mods, the subprocess environment and secret scopes, and the HTML parser's amplification guard (`amplify.go`, D110: `ParseBodyFragment`, the write path's one parse, refuses content whose tree could amplify; `processItem` defuses such an item before the pipeline; `#readability` refuses such a page) |
 | `ingest/` | Ingest strategies: the built-in `#feed` parser and discovery, and the external-command protocol |
 | `internal/jsonx/` | encoding/json/v2 set to behave as encoding/json did (D96): `Marshal`, `MarshalIndent` and `Encode` write v1's bytes, `Unmarshal` and `NewDecoder` read with v1's leniency; `jsonx_test.go` pins both against v1's captured output |
 | `internal/perfdb/` | The 1M-article perf stores and the per-CPU calibration behind `make perf`; never imported by the binary; its cache drops entries unused for 14 days (D117) |
@@ -106,7 +106,9 @@ are in [`backend/docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md). Read the section 
   session failed, then gives back its slots and hands the alert to a goroutine
   `runFetch` waits for
   (`fetchResults.handOff`); `runCycleSafe` recovers a panic in the cycle, in a feed's session and
-  in an alert's delivery, naming which. After the last worker, `closeCycle` runs the cycle-end
+  in an alert's delivery, naming which, `runFeedFetch` one in a feed's fetch, and
+  `mod.Session.Process` one in a pipeline step (D125: the item is dropped, not the feed).
+  After the last worker, `closeCycle` runs the cycle-end
   session (an empty `Append` that stamps `fetched_at`, `EvictSeen` — age, dead and disabled feeds; the age and disabled-feed passes leave
   `window = 1` rows alone, only a dead feed loses every row (D92) — once per UTC day, the cap every session, D77 — and one budgeted `Expire`) and the one asset
   sweep after its COMMIT; then, whatever that session's outcome and at every cycle end (never
@@ -391,6 +393,14 @@ masked.
   The allocation bounds skip under `-race` (`mod/race_test.go`). `amplify_probe_test.go`'s
   `TestHTMLAmplifyProbe` measured the limits over a data dir copy and `.body`/`.html` files
   `DRR_HTML_PROBE` names, skipped without it; a measurement, never a gate.
+- **The compiled pipeline (D125)** — `mod/main_test.go`: `TestCompile` (the error texts its
+  callers wrap), `TestCompileRejectsBadParamsPerBuiltin` (its table must name every built-in),
+  `TestCompileParsesOnceAndRunsNothing`, `TestRegisterRefusesATakenName` and
+  `TestCompiledPipelineIsSafeForConcurrentUse` (the race build checks it); a step's panic:
+  `TestSessionContainsADOMStepPanic` and `TestSessionContainsAStringStepPanic`
+  (`mod/session_test.go`), `TestProcessItemContainsAStepPanic` and
+  `TestFeedFetchContainsAStepPanicToItsItem`. A `mod` test registers its own steps with
+  `registerStep`/`registerDOMStep`, which remove them on cleanup.
 - **Helpers** — `testhelpers_test.go` (`testGlobals`, which also uninstalls the on-demand cycles'
   shutdown context and fails a test that leaves a fetch cycle holding the cycle slot, D104;
   `setupTestDB`, `captureCmdStdout`, `getOptional`),

@@ -30,8 +30,11 @@ func FuzzPipelineBoundsTheTree(f *testing.F) {
 		f.Add(pile(1, 2<<10, func(int) string { return linkPastForeignA(manyAttrs("a", 40), root) }))
 	}
 
-	m := New()
 	ctx := context.Background()
+	pipe, err := Compile([]string{"#unlazy", "#untrack", "#dedupmedia", "#embed", "#sanitize", "#minify"})
+	if err != nil {
+		f.Fatal(err)
+	}
 	f.Fuzz(func(t *testing.T, content string) {
 		if len(content) > 64<<10 {
 			t.Skip()
@@ -50,10 +53,10 @@ func FuzzPipelineBoundsTheTree(f *testing.F) {
 		checkBlockCharged(t, content)
 
 		item := &RawItem{Content: content, Link: "https://example.com/a/"}
-		sess := m.NewSession(item)
-		for _, step := range []string{"#unlazy", "#untrack", "#dedupmedia", "#embed", "#sanitize", "#minify"} {
-			if err := sess.Process(ctx, step); err != nil {
-				t.Fatalf("%s on %q: %v", step, content, err)
+		sess := NewSession(item)
+		for _, st := range pipe.Steps() {
+			if err := sess.Process(ctx, st); err != nil {
+				t.Fatalf("%s on %q: %v", st.Token(), content, err)
 			}
 		}
 		sess.Close()

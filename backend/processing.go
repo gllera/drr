@@ -18,10 +18,12 @@ import (
 
 var titlePolicy = bluemonday.StrictPolicy()
 
-// processItem runs a RawItem through the module pipeline and normalises
+// processItem runs a RawItem through the compiled pipeline and normalises
 // Title/Link/Content, leaving the item store-ready. It is a pure, store-free
 // transform: GUID and Published are immutable for every step in the pipeline,
-// and a change is reported as an error attributing the offending module.
+// and a change is reported as an error attributing the offending module. A
+// step's error, a panic contained to its step included (mod.Session.Process),
+// is the item's: the caller drops it.
 // The store-side asset-upload step (feed.fetch's inline upload step) is
 // deliberately NOT here — it performs I/O and applies only on the fetch path,
 // so feed.fetch runs it after this returns. Callers without a store (preview,
@@ -30,7 +32,7 @@ var titlePolicy = bluemonday.StrictPolicy()
 // feedLang is the language the SOURCE declares for the whole feed
 // (ingest.Result.Lang), the last resort of the language stamp below; "" when
 // the source declares none, which is the common case.
-func processItem(ctx context.Context, processor *mod.Module, pipeline []string, i *mod.RawItem, feedLang string) error {
+func processItem(ctx context.Context, pipe *mod.Pipeline, i *mod.RawItem, feedLang string) error {
 	// Every parse below refuses content whose tree could amplify (D110),
 	// so the absolutizer, the language stamp and every DOM step would pass
 	// such an item through untouched: defuse it first, so the pipeline runs
@@ -44,7 +46,7 @@ func processItem(ctx context.Context, processor *mod.Module, pipeline []string, 
 	// every DOM-capable pipeline step share ONE parse of the content, and the
 	// string is materialized only at a boundary (a string-form step, or the
 	// normalization after the loop). See mod/session.go.
-	sess := processor.NewSession(i)
+	sess := mod.NewSession(i)
 	defer sess.Close()
 
 	// Always-on URL normalization, BEFORE the pipeline: relative refs in the
@@ -75,15 +77,16 @@ func processItem(ctx context.Context, processor *mod.Module, pipeline []string, 
 		declaredLang = mod.NormalizeLangCode(feedLang)
 		i.Lang = declaredLang
 	}
-	if len(pipeline) > 0 {
+	if steps := pipe.Steps(); len(steps) > 0 {
 		GUID := i.GUID
 		hadPub := i.Published != nil
 		var pub time.Time
 		if hadPub {
 			pub = *i.Published
 		}
-		for _, m := range pipeline {
-			if err := sess.Process(ctx, m); err != nil {
+		for _, st := range steps {
+			m := st.Token()
+			if err := sess.Process(ctx, st); err != nil {
 				return fmt.Errorf("module %q failed: %w", m, err)
 			}
 			if GUID != i.GUID {

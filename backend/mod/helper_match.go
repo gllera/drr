@@ -28,14 +28,13 @@ import (
 //
 // Both inversions are deliberate; each is the safe direction for its verb.
 //
-// PARSE EVERYTHING BEFORE EVALUATING ANYTHING. #filter's processor carries that
-// rule as a comment and a hand-rolled ordering, because it is a per-item
-// callback and a firing condition used to return before a malformed LATER param
-// was ever looked at — which let a broken pipe validate clean and then silently
-// ingest nothing forever. A Match cannot have that bug by construction: parsing
-// is a CONSTRUCTOR that happens once, when the operator declares the rule
-// (`drr watch set` rejects it there), and evaluation touches no strings it has
-// not already compiled.
+// PARSE EVERYTHING BEFORE EVALUATING ANYTHING. #filter once parsed per item,
+// and a firing condition returned before a malformed LATER param was ever
+// looked at — which let a broken pipe validate clean and then silently ingest
+// nothing forever. Neither can have that bug now: parsing is a CONSTRUCTOR that
+// happens once, when the operator declares the rule (`drr watch set` rejects it
+// there) or when the pipe is compiled (D125), and evaluation touches no
+// strings it has not already compiled.
 //
 // Parameters (all optional individually, at least one required):
 //
@@ -84,7 +83,7 @@ func ParseMatch(spec string) (*Match, error) {
 	}
 
 	m := &Match{minWords: -1}
-	if err = assignRegexParams(p, parseRegexParam,
+	if err = assignRegexParams(p,
 		regexSpec{"title", &m.title},
 		regexSpec{"content", &m.content},
 		regexSpec{"any", &m.any},

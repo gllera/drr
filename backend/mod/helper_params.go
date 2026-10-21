@@ -127,17 +127,15 @@ type regexSpec struct {
 }
 
 // assignRegexParams compiles each PRESENT regex parameter into its target,
-// leaving absent ones nil. The compile function is the caller's so #filter can
-// pass its per-Module memo while ParseMatch parses afresh; what is shared is
-// the dispatch table shape, so a new regex axis is one entry, not one entry in
-// each of two loops.
-func assignRegexParams(p Params, compile func(key, val string) (*regexp.Regexp, error), specs ...regexSpec) error {
+// leaving absent ones nil. #filter and ParseMatch share the dispatch table
+// shape, so a new regex axis is one entry, not one entry in each of two loops.
+func assignRegexParams(p Params, specs ...regexSpec) error {
 	for _, s := range specs {
 		v, ok := p[s.key]
 		if !ok {
 			continue
 		}
-		re, err := compile(s.key, v)
+		re, err := parseRegexParam(s.key, v)
 		if err != nil {
 			return err
 		}

@@ -18,14 +18,13 @@ func FuzzMinifyIdempotent(f *testing.F) {
 	f.Add(`<p unclosed`)
 	f.Add("")
 
-	m := New()
 	ctx := context.Background()
 
 	run := func(t *testing.T, content string) string {
 		t.Helper()
 		item := &RawItem{Content: content}
 		for _, step := range []string{"#sanitize", "#minify"} {
-			if err := m.Process(ctx, step, item); err != nil {
+			if err := Process(ctx, step, item); err != nil {
 				t.Fatalf("%s returned an error on feed content: %v", step, err)
 			}
 		}

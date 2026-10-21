@@ -8,8 +8,6 @@ import (
 	"sync"
 	"syscall"
 	"time"
-
-	"drr/mod"
 )
 
 // shutdownGrace bounds how long an in-flight --interval or on-demand cycle
@@ -61,9 +59,15 @@ type FetchCmd struct {
 // rather than the cycle: an --interval loop runs thousands of cycles through
 // one FetchCmd, and rebuilding these every five minutes re-seeded pools whose
 // payloads are expensive to make — a feed buffer is --max-feed-size (5 MB by
-// default) per worker, and each mod.Module builds a minifier plus every
-// built-in's per-instance state (FET14). The #sanitize policy is not part of
-// that cost: it is one process-wide value (mod/sanitize.go).
+// default) per worker (FET14).
+//
+// A feed's pipeline is not pooled: Feed.Fetch compiles it once per fetch, and
+// its compiled steps keep no state between items (D125). The per-worker
+// module pool this replaced was forced by per-instance state — #filter's and
+// #readability's parse caches and the step-resolution memo, plain maps — not
+// by the minifier, whose M.String is safe for concurrent use; the minifier and
+// the #sanitize policy are each one process-wide value now (mod/minify.go,
+// mod/sanitize.go).
 //
 // The pools stay sync.Pools, so an idle loop still returns that memory to the
 // runtime at the next GC; what the hoist removes is the guaranteed rebuild.
@@ -72,10 +76,6 @@ type fetchPools struct {
 	// bare slice header would be boxed into a fresh interface allocation on
 	// every Put.
 	buf sync.Pool
-	// proc: one module processor per worker. Built-in processors hold mutable
-	// state (minify reuses internal buffers and is not goroutine-safe), so a
-	// single shared *mod.Module across workers is unsafe.
-	proc sync.Pool
 	// gz: one gzip writer per prepare worker (prepare Resets it onto each
 	// member's buffer), so a batch reuses compressor state instead of
 	// allocating one per article.
@@ -92,8 +92,7 @@ func (o *FetchCmd) workerPools() *fetchPools {
 				buf := make([]byte, globals.MaxFeedSize*(1<<10)+1)
 				return &buf
 			}},
-			proc: sync.Pool{New: func() any { return mod.New() }},
-			gz:   sync.Pool{New: func() any { return gzip.NewWriter(nil) }},
+			gz: sync.Pool{New: func() any { return gzip.NewWriter(nil) }},
 		}
 	}
 	return o.pools

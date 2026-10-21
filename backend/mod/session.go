@@ -2,7 +2,9 @@ package mod
 
 import (
 	"context"
-	"strings"
+	"fmt"
+	"log/slog"
+	"runtime/debug"
 
 	"golang.org/x/net/html"
 )
@@ -28,119 +30,49 @@ import (
 // DOMProcessor is the step type that opts in; a plain Processor still works
 // and simply forces the materialization it always implied.
 
-// DOMProcessor is a built-in pipeline step that reads and mutates the item's
-// content as a parsed DOM instead of a string. body is the synthetic <body>
-// whose children are the content fragment (the shape parseBodyHTML builds).
-// Returning changed=true marks the session dirty, so the DOM is rendered back
-// into RawItem.Content at the next string boundary; returning false leaves the
-// content string untouched, byte for byte.
+// DOMProcessor is a compiled built-in pipeline step that reads and mutates the
+// item's content as a parsed DOM instead of a string. body is the synthetic
+// <body> whose children are the content fragment (the shape parseBodyHTML
+// builds). Returning changed=true marks the session dirty, so the DOM is
+// rendered back into RawItem.Content at the next string boundary; returning
+// false leaves the content string untouched, byte for byte.
 //
 // A step still receives the item — for the fields that are NOT content (Raw,
 // Link, Lang) — but must neither read nor write i.Content: the session owns
 // it, so the string is STALE for as long as an earlier DOM step's changes are
 // unrendered, and a write would be discarded by the next flush. The body is
 // the content.
-type DOMProcessor func(ctx context.Context, p Params, i *RawItem, body *html.Node) (changed bool, err error)
+type DOMProcessor func(ctx context.Context, i *RawItem, body *html.Node) (changed bool, err error)
 
-var domRegistry = map[string]func() DOMProcessor{}
+var domRegistry = map[string]func(Params) (DOMProcessor, error){}
 
 // RegisterDOM registers a DOM-capable built-in available as "#name", the
-// Session-aware sibling of Register. The init factory runs once per New(), so
-// a built-in can capture per-instance state exactly as a string step can.
-func RegisterDOM(name string, init func() DOMProcessor) {
-	if !strings.HasPrefix(name, "#") {
-		name = "#" + name
-	}
-	domRegistry[name] = init
+// Session-aware sibling of Register: compile turns a token's parameters into
+// the step once per Compile, and rejects a bad one there.
+func RegisterDOM(name string, compile func(Params) (DOMProcessor, error)) {
+	domRegistry[register(name)] = compile
 }
 
 // RegisterDOMBody registers the common shape: a parameterless built-in that
 // walks the body and reports whether it changed anything. The "takes no
 // parameters" contract (p.only) is then the engine's, stated once, instead of
-// being restated by each such module's identical six-line wrapper. Built-ins
-// that DO take parameters, or that need the item, use RegisterDOM directly.
+// being restated by each such module's identical wrapper. Built-ins that DO
+// take parameters, or that need the item, use RegisterDOM directly.
 func RegisterDOMBody(name string, fn func(body *html.Node) bool) {
-	RegisterDOM(name, func() DOMProcessor {
-		return func(_ context.Context, p Params, _ *RawItem, body *html.Node) (bool, error) {
-			if err := p.only(); err != nil {
-				return false, err
-			}
-			return fn(body), nil
+	RegisterDOM(name, func(p Params) (DOMProcessor, error) {
+		if err := p.only(); err != nil {
+			return nil, err
 		}
+		return func(_ context.Context, _ *RawItem, body *html.Node) (bool, error) {
+			return fn(body), nil
+		}, nil
 	})
-}
-
-// builtinStep is a resolved built-in pipeline token: exactly one of str/dom is
-// non-nil, plus the parameters parsed off the token.
-type builtinStep struct {
-	name   string
-	str    Processor
-	dom    DOMProcessor
-	params Params
-}
-
-// resolvedStep is one memoized resolveStep answer.
-type resolvedStep struct {
-	st  builtinStep
-	ok  bool
-	err error
-}
-
-// resolveStep resolves a pipeline token to its built-in step, memoized by the
-// raw token: a feed's pipe is a per-feed constant, so Session.Process would
-// otherwise re-tokenize the same token and re-parse its params once per item
-// per step. Per-Module like everything else on it (one goroutine at a time),
-// and Params are read-only by contract, so one parsed map is safely shared
-// across items. The size cap only matters to a long-lived pooled Module fed
-// ad-hoc preview tokens; config pipes never approach it.
-func (o *Module) resolveStep(args string) (builtinStep, bool, error) {
-	if r, hit := o.steps[args]; hit {
-		return r.st, r.ok, r.err
-	}
-	st, ok, err := o.resolveStepUncached(args)
-	if o.steps == nil || len(o.steps) >= 256 {
-		o.steps = map[string]resolvedStep{}
-	}
-	o.steps[args] = resolvedStep{st, ok, err}
-	return st, ok, err
-}
-
-// resolveStepUncached is the actual resolution. ok=false means the token names
-// no built-in and belongs to the shell path — that includes a shell command
-// whose first word merely contains spaces or "=", which is why the params are
-// only parsed once a built-in name matched. An error is a parameter error (bad
-// value, unknown key) and is always a hard one; ok is true then, so the caller
-// can attribute it to the step by name.
-func (o *Module) resolveStepUncached(args string) (builtinStep, bool, error) {
-	trimmed := strings.TrimSpace(args)
-	fields := strings.Fields(trimmed)
-	if len(fields) == 0 {
-		return builtinStep{}, false, nil
-	}
-	// The NAME rides along even when the token is not a built-in: it is the one
-	// thing every caller needs on that path (Validate asks whether it starts
-	// with "#"), and returning a zeroed step made Validate re-tokenize the step
-	// twice more to recover what this function had already computed.
-	st := builtinStep{name: fields[0], str: o.processors[fields[0]], dom: o.domProcessors[fields[0]]}
-	if st.str == nil && st.dom == nil {
-		return builtinStep{name: fields[0]}, false, nil
-	}
-	pfields, err := splitParamFields(trimmed[len(st.name):])
-	if err != nil {
-		return st, true, err
-	}
-	if st.params, err = parseParams(pfields); err != nil {
-		return st, true, err
-	}
-	return st, true, nil
 }
 
 // Session is one item's content session: the parsed form of RawItem.Content,
 // shared across a run of DOM steps and materialized back into the string only
-// at a boundary. Not safe for concurrent use — one item, one goroutine, like
-// the *Module it comes from.
+// at a boundary. Not safe for concurrent use: one item, one goroutine.
 type Session struct {
-	m *Module
 	i *RawItem
 
 	// body is the parse of src; parsed records that the attempt was made (body
@@ -161,8 +93,8 @@ type Session struct {
 // NewSession starts a content session for one item. The item's content is not
 // parsed until a DOM step (or DOM()) asks for it, so a string-only pipeline
 // costs nothing.
-func (o *Module) NewSession(i *RawItem) *Session {
-	return &Session{m: o, i: i}
+func NewSession(i *RawItem) *Session {
+	return &Session{i: i}
 }
 
 // DOM returns the item's content as a parsed body node, parsing on first use
@@ -211,7 +143,7 @@ func (s *Session) Flush() {
 	}
 	out, ok := renderBodyHTML(s.body)
 	if !ok {
-		s.body, s.parsed = nil, false
+		s.drop()
 		return
 	}
 	s.i.Content = out
@@ -223,22 +155,40 @@ func (s *Session) Flush() {
 // string is the normal way to end a pipeline.
 func (s *Session) Close() { s.Flush() }
 
-// Process runs one pipeline token against the session's item. A DOM-capable
+// drop discards the parse and any unrendered change in it, so the next DOM()
+// re-parses the content string, which keeps its last materialized form.
+func (s *Session) drop() {
+	s.body, s.parsed, s.dirty = nil, false, false
+}
+
+// Process runs one compiled step against the session's item. A DOM-capable
 // built-in runs on the shared parse; anything else (a string built-in, a shell
 // command) first materializes the DOM, since it reads RawItem.Content.
-func (s *Session) Process(ctx context.Context, args string) error {
-	st, ok, err := s.m.resolveStep(args)
-	if err != nil {
-		return err
-	}
-	if ok && st.dom != nil {
+//
+// A panic in the step is contained to it (D125): logged with its stack, it
+// becomes the step's error, so the caller drops the item as for any step
+// error, rather than the panic failing the whole feed. It also drops the
+// session's parse: a DOM step may have left the shared tree half-mutated, and
+// nothing may render it, so the content string keeps its last materialized
+// form and the unrendered changes of the run go with the tree, as with a
+// failed render (Flush). No snapshot is restored: under one parse there is no
+// per-step before-image to restore.
+func (s *Session) Process(ctx context.Context, st *Step) (err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			s.drop()
+			slog.Error("pipeline step panicked; recovered", "step", st.token, "panic", r, "stack", string(debug.Stack()))
+			err = fmt.Errorf("panicked: %v", r)
+		}
+	}()
+	if st.dom != nil {
 		body := s.DOM()
 		if body == nil {
 			// Unparseable content: the DOM steps' shared fail-open — leave the
 			// item exactly as it is rather than failing it.
 			return nil
 		}
-		changed, err := st.dom(ctx, st.params, s.i, body)
+		changed, err := st.dom(ctx, s.i, body)
 		if changed {
 			s.Changed()
 		}
@@ -247,10 +197,10 @@ func (s *Session) Process(ctx context.Context, args string) error {
 
 	s.Flush()
 	before := s.i.Content
-	if ok {
-		err = st.str(ctx, st.params, s.i)
+	if st.str != nil {
+		err = st.str(ctx, s.i)
 	} else {
-		err = s.m.runExternal(ctx, args, s.i)
+		err = runExternal(ctx, st.token, s.i)
 	}
 	if s.i.Content != before {
 		s.rev++

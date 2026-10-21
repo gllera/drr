@@ -82,7 +82,6 @@ func FuzzSanitize(f *testing.F) {
 	f.Add(`<p unclosed`)
 	f.Add("")
 
-	m := New()
 	ctx := context.Background()
 
 	f.Fuzz(func(t *testing.T, content string) {
@@ -92,7 +91,7 @@ func FuzzSanitize(f *testing.F) {
 			t.Skip()
 		}
 		item := &RawItem{Content: content}
-		if err := m.Process(ctx, "#sanitize", item); err != nil {
+		if err := Process(ctx, "#sanitize", item); err != nil {
 			t.Fatalf("#sanitize returned an error on feed content: %v", err)
 		}
 		out := item.Content
@@ -118,7 +117,7 @@ func FuzzSanitize(f *testing.F) {
 		}
 
 		twice := &RawItem{Content: out}
-		if err := m.Process(ctx, "#sanitize", twice); err != nil {
+		if err := Process(ctx, "#sanitize", twice); err != nil {
 			t.Fatalf("#sanitize on its own output: %v", err)
 		}
 		if twice.Content != out {

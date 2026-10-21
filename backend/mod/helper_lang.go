@@ -40,9 +40,8 @@ func DetectLangNode(title string, body *html.Node) string {
 // iso6391Extra fills gaps in whatlanggo's own Lang→ISO 639-1 table: it maps
 // these two to "" ("No iso639-1"), but the languages they name DO carry a
 // 639-1 code. Without the override a Persian article is never stampable and
-// `#filter keep_lang=fa` is rejected as an unknown code — which fails
-// Module.Validate and takes the whole feed down (Feed.Fetch sets ferr and
-// skips it).
+// `#filter keep_lang=fa` is rejected as an unknown code — which fails the
+// pipe's Compile and takes the whole feed down (Feed.Fetch fails the feed).
 var iso6391Extra = map[whatlanggo.Lang]string{
 	whatlanggo.Pes: "fa", // Western Persian → Persian
 	whatlanggo.Ydd: "yi", // Eastern Yiddish → Yiddish

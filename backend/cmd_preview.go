@@ -164,11 +164,11 @@ func probeRecipes(ctx context.Context, cli, ingestOverride string, pipeOverride 
 // wins over the recipe's secret-scope grant (stamped onto ctx up front, so
 // both the ingest probe and the pipe see it — exactly what a real fetch does).
 func renderPreview(ctx context.Context, recipes map[string]Recipe, recipeName string, pipeOverride []string, ingestOverride string, secretsOverride []string, rawURL string) ([]*Item, error) {
-	processor := mod.New()
 	ctx = grantSecrets(ctx, recipes, recipeName, secretsOverride)
 
 	pipe := effectiveRecipe(recipes, recipeName, Recipe{Pipe: pipeOverride}).Pipe
-	if err := processor.Validate(ctx, pipe); err != nil {
+	compiled, err := mod.Compile(pipe)
+	if err != nil {
 		return nil, fmt.Errorf("invalid pipeline %v: %w", pipe, err)
 	}
 
@@ -179,7 +179,7 @@ func renderPreview(ctx context.Context, recipes map[string]Recipe, recipeName st
 
 	articles := make([]*Item, 0, len(result.Items))
 	for _, i := range result.Items {
-		if err := processItem(ctx, processor, pipe, i, result.Lang); err != nil {
+		if err := processItem(ctx, compiled, i, result.Lang); err != nil {
 			return nil, err
 		}
 		if i.Drop {

@@ -11,7 +11,6 @@ import (
 	"testing"
 
 	"drr/ingest"
-	"drr/mod"
 )
 
 // fetchWithPool runs one fetchURL cycle threading a shared seenPool and a store
@@ -33,7 +32,7 @@ func fetchWithPool(t *testing.T, ch *Feed, srv *httptest.Server, pool *seenPool,
 		seen:      pool,
 		dedupDays: storeDedupDays,
 	}
-	items, err := ch.fetchURL(context.Background(), run, buf, mod.New(), nil, ingest.Select("", ""))
+	items, err := ch.fetchURL(context.Background(), run, buf, nil, ingest.Select("", ""))
 	if err != nil {
 		t.Fatalf("fetch: %v", err)
 	}

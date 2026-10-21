@@ -29,7 +29,7 @@ import (
 // Fail-open per asset (unless the fetch context is done, which returns its
 // error, D102): a bad URL, non-2xx, oversize, SSRF-blocked dial, or write
 // error leaves the original remote URL in place (WARN). It is a no-op when the
-// fetch context carries no cache dir (drr preview / the Validate sentinel).
+// fetch context carries no cache dir (drr preview).
 //
 // Parameters tune the per-asset fetch (defaults below): "timeout" (Go duration)
 // and "maxbody" (byte size). A malformed/unknown parameter is a hard error.
@@ -50,33 +50,34 @@ const (
 var MaxAssetSize int64
 
 func init() {
-	RegisterDOM("selfhost", func() DOMProcessor {
-		// One SSRF-guarded client per Module (per fetch worker via procPool):
-		// media URLs come from attacker-controlled feed content, so dials to
+	RegisterDOM("selfhost", func(p Params) (DOMProcessor, error) {
+		timeout, err := p.Duration("timeout", selfhostTimeout)
+		if err != nil {
+			return nil, err
+		}
+		pipeMax, err := p.Bytes("maxbody", selfhostMaxBody)
+		if err != nil {
+			return nil, err
+		}
+		if err := p.only("timeout", "maxbody"); err != nil {
+			return nil, err
+		}
+		// The process's one SSRF-guarded client (safeClient): media URLs come
+		// from attacker-controlled feed content, so dials to
 		// private/loopback/link-local addresses are refused.
 		client := safeClient()
-		return func(ctx context.Context, p Params, i *RawItem, body *html.Node) (bool, error) {
-			timeout, err := p.Duration("timeout", selfhostTimeout)
-			if err != nil {
-				return false, err
-			}
-			maxBody, err := p.Bytes("maxbody", selfhostMaxBody)
-			if err != nil {
-				return false, err
-			}
-			if err := p.only("timeout", "maxbody"); err != nil {
-				return false, err
-			}
+		return func(ctx context.Context, i *RawItem, body *html.Node) (bool, error) {
 			// The self-host object cap is enforced at download: clamp the download
 			// limit to it so an over-cap asset is never written to the cache (the
 			// upload step trusts whatever lands there).
+			maxBody := pipeMax
 			if MaxAssetSize > 0 {
 				maxBody = min(maxBody, MaxAssetSize)
 			}
 
 			cacheDir := cacheDirFromContext(ctx)
 			if cacheDir == "" {
-				// No run cache dir (preview / Validate): nothing to download into
+				// No run cache dir (preview): nothing to download into
 				// and no uploader downstream. Leave content as-is.
 				return false, nil
 			}
@@ -102,7 +103,7 @@ func init() {
 				slog.Warn("selfhost: content rewrite failed; keeping original", "link", i.Link, "err", err)
 			}
 			return changed, nil
-		}
+		}, nil
 	})
 }
 

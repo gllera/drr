@@ -4,9 +4,11 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -29,7 +31,6 @@ func TestCappedBufferLimit(t *testing.T) {
 }
 
 func TestModuleBuiltinSanitize(t *testing.T) {
-	m := New()
 
 	now := time.Now()
 	item := &RawItem{
@@ -40,7 +41,7 @@ func TestModuleBuiltinSanitize(t *testing.T) {
 		Published: &now,
 	}
 
-	if err := m.Process(context.Background(), "#sanitize", item); err != nil {
+	if err := Process(context.Background(), "#sanitize", item); err != nil {
 		t.Fatalf("Process: %v", err)
 	}
 
@@ -54,7 +55,6 @@ func TestModuleBuiltinSanitize(t *testing.T) {
 }
 
 func TestModuleBuiltinSanitizePreservesVideo(t *testing.T) {
-	m := New()
 	now := time.Now()
 	item := &RawItem{
 		GUID:  1,
@@ -64,7 +64,7 @@ func TestModuleBuiltinSanitizePreservesVideo(t *testing.T) {
 		Link:      "http://example.com",
 		Published: &now,
 	}
-	if err := m.Process(context.Background(), "#sanitize", item); err != nil {
+	if err := Process(context.Background(), "#sanitize", item); err != nil {
 		t.Fatalf("Process: %v", err)
 	}
 	for _, want := range []string{
@@ -92,7 +92,6 @@ func TestModuleBuiltinSanitizePreservesVideo(t *testing.T) {
 }
 
 func TestModuleBuiltinSanitizeStripsClass(t *testing.T) {
-	m := New()
 
 	now := time.Now()
 	item := &RawItem{
@@ -102,7 +101,7 @@ func TestModuleBuiltinSanitizeStripsClass(t *testing.T) {
 		Link:      "http://example.com",
 		Published: &now,
 	}
-	if err := m.Process(context.Background(), "#sanitize", item); err != nil {
+	if err := Process(context.Background(), "#sanitize", item); err != nil {
 		t.Fatalf("Process: %v", err)
 	}
 	if want := `<p>a</p><div>b</div><span>c</span>`; item.Content != want {
@@ -111,7 +110,6 @@ func TestModuleBuiltinSanitizeStripsClass(t *testing.T) {
 }
 
 func TestModuleBuiltinMinify(t *testing.T) {
-	m := New()
 
 	now := time.Now()
 	item := &RawItem{
@@ -122,7 +120,7 @@ func TestModuleBuiltinMinify(t *testing.T) {
 		Published: &now,
 	}
 
-	if err := m.Process(context.Background(), "#minify", item); err != nil {
+	if err := Process(context.Background(), "#minify", item); err != nil {
 		t.Fatalf("Process: %v", err)
 	}
 
@@ -134,7 +132,6 @@ func TestModuleBuiltinMinify(t *testing.T) {
 }
 
 func TestModuleExternalProcessor(t *testing.T) {
-	m := New()
 
 	now := time.Now()
 	item := &RawItem{
@@ -146,7 +143,7 @@ func TestModuleExternalProcessor(t *testing.T) {
 	}
 
 	// Use jq to modify the title field while keeping GUID intact
-	err := m.Process(context.Background(), `jq -c '.title = "Modified"'`, item)
+	err := Process(context.Background(), `jq -c '.title = "Modified"'`, item)
 	if err != nil {
 		t.Fatalf("Process: %v", err)
 	}
@@ -160,7 +157,6 @@ func TestModuleExternalProcessor(t *testing.T) {
 }
 
 func TestModuleExternalProcessorFailure(t *testing.T) {
-	m := New()
 
 	now := time.Now()
 	item := &RawItem{
@@ -171,14 +167,13 @@ func TestModuleExternalProcessorFailure(t *testing.T) {
 		Published: &now,
 	}
 
-	err := m.Process(context.Background(), "false", item)
+	err := Process(context.Background(), "false", item)
 	if err == nil {
 		t.Error("expected error from failing command")
 	}
 }
 
 func TestModuleExternalInvalidJSON(t *testing.T) {
-	m := New()
 
 	now := time.Now()
 	item := &RawItem{
@@ -189,23 +184,26 @@ func TestModuleExternalInvalidJSON(t *testing.T) {
 		Published: &now,
 	}
 
-	err := m.Process(context.Background(), "echo not-json", item)
+	err := Process(context.Background(), "echo not-json", item)
 	if err == nil {
 		t.Error("expected error for invalid JSON output")
 	}
 }
 
 func TestRegisterBuiltins(t *testing.T) {
-	m := New()
-
 	// Verify built-in processors are registered. String and DOM steps are one
 	// namespace to every caller (Builtins, the pipeline, validation), so the
-	// check is "resolvable as a step", not "in a particular map".
+	// check is "compiles as a built-in step", not "in a particular map".
 	builtins := []string{"#filter", "#sanitize", "#minify", "#readability", "#dedupmedia",
 		"#unlazy", "#embed", "#enclosure", "#untrack", "#selfhost"}
 	for _, name := range builtins {
-		if _, ok, err := m.resolveStep(name); !ok || err != nil {
-			t.Errorf("built-in %q not registered (ok=%v err=%v)", name, ok, err)
+		p, err := Compile([]string{name})
+		if err != nil {
+			t.Errorf("built-in %q does not compile: %v", name, err)
+			continue
+		}
+		if st := p.Steps()[0]; st.str == nil && st.dom == nil {
+			t.Errorf("built-in %q compiled to an external step", name)
 		}
 	}
 	if got := Builtins(); len(got) != len(registry)+len(domRegistry) {
@@ -216,11 +214,10 @@ func TestRegisterBuiltins(t *testing.T) {
 // A DOM-form built-in exposes exactly the same step contract as a string one:
 // it resolves by name, rejects unknown parameters, and rewrites the content.
 func TestDOMBuiltinDispatch(t *testing.T) {
-	m := New()
 	now := time.Now()
 	item := &RawItem{GUID: 1, Title: "T", Content: `<p><img src="a.jpg"/><img src="a.jpg"/></p>`,
 		Link: "http://example.com", Published: &now}
-	if err := m.Process(context.Background(), "#dedupmedia", item); err != nil {
+	if err := Process(context.Background(), "#dedupmedia", item); err != nil {
 		t.Fatalf("Process: %v", err)
 	}
 	if strings.Count(item.Content, "<img") != 1 {
@@ -231,12 +228,11 @@ func TestDOMBuiltinDispatch(t *testing.T) {
 // Built-ins that take no parameters reject any, so a stray option surfaces as
 // a config error instead of being silently ignored.
 func TestModuleBuiltinRejectsUnexpectedParam(t *testing.T) {
-	m := New()
 	now := time.Now()
 	for _, token := range []string{"#sanitize x=1", "#minify foo=bar", "#dedupmedia foo=bar",
 		"#unlazy x=1", "#embed x=1", "#enclosure x=1", "#untrack x=1"} {
 		item := &RawItem{GUID: 1, Title: "T", Content: "<p>a</p>", Link: "http://example.com", Published: &now}
-		if err := m.Process(context.Background(), token, item); err == nil {
+		if err := Process(context.Background(), token, item); err == nil {
 			t.Errorf("token %q: expected unknown-parameter error", token)
 		}
 	}
@@ -245,11 +241,10 @@ func TestModuleBuiltinRejectsUnexpectedParam(t *testing.T) {
 // A shell command containing '=' must run verbatim through /bin/sh, not be
 // mistaken for a built-in "#name key=value" token and fed to the param parser.
 func TestModuleProcessSplitsNameFromParams(t *testing.T) {
-	m := New()
 	now := time.Now()
 
 	item := &RawItem{GUID: 2, Title: "Orig", Content: "c", Link: "http://e.com", Published: &now}
-	if err := m.Process(context.Background(), `jq -c '.title = "Shell"'`, item); err != nil {
+	if err := Process(context.Background(), `jq -c '.title = "Shell"'`, item); err != nil {
 		t.Fatalf("shell Process: %v", err)
 	}
 	if item.Title != "Shell" {
@@ -291,12 +286,11 @@ func TestRawFeedItemText(t *testing.T) {
 // in Process, json.Unmarshal would decode Raw into map[string]any and break the
 // type-assert in built-ins (#enclosure/#embed) that run after a shell module.
 func TestModuleProcessPreservesTypedRaw(t *testing.T) {
-	m := New()
 	now := time.Now()
 	raw := RawFeedItem{"enclosure": {{Attr: map[string]string{"url": "https://x/a.jpg"}}}}
 	item := &RawItem{GUID: 1, Title: "T", Content: "c", Link: "http://e.com", Published: &now, Raw: raw}
 	// A `jq -c .` passthrough is a genuine JSON round-trip through /bin/sh.
-	if err := m.Process(context.Background(), "jq -c .", item); err != nil {
+	if err := Process(context.Background(), "jq -c .", item); err != nil {
 		t.Fatalf("Process: %v", err)
 	}
 	if _, ok := item.Raw.(RawFeedItem); !ok {
@@ -305,14 +299,13 @@ func TestModuleProcessPreservesTypedRaw(t *testing.T) {
 }
 
 func TestModuleSanitizeStripsDangerousPoster(t *testing.T) {
-	m := New()
 	now := time.Now()
 	item := &RawItem{GUID: 1, Title: "T",
 		Content: `<video poster="javascript:alert(1)" src="https://x/v.mp4"></video>` +
 			`<video poster="https://x/ok.jpg"></video>` +
 			`<video poster="assets/ab/cd.jpg"></video>`,
 		Link: "http://e.com", Published: &now}
-	if err := m.Process(context.Background(), "#sanitize", item); err != nil {
+	if err := Process(context.Background(), "#sanitize", item); err != nil {
 		t.Fatalf("Process: %v", err)
 	}
 	if strings.Contains(item.Content, "javascript:") {
@@ -327,12 +320,11 @@ func TestModuleSanitizeStripsDangerousPoster(t *testing.T) {
 }
 
 func TestModuleEmptyShellOutputIsNoop(t *testing.T) {
-	m := New()
 	now := time.Now()
 	item := &RawItem{GUID: 7, Title: "Keep", Content: "<p>keep me</p>", Link: "http://e.com", Published: &now}
 	// `true` exits 0 with empty stdout: must leave the item unchanged rather than
 	// erroring on jsonx.Unmarshal("") and (per feed.go) dropping the item.
-	if err := m.Process(context.Background(), "true", item); err != nil {
+	if err := Process(context.Background(), "true", item); err != nil {
 		t.Fatalf("empty stdout should be a no-op, got: %v", err)
 	}
 	if item.Content != "<p>keep me</p>" || item.Title != "Keep" {
@@ -345,12 +337,11 @@ func TestModuleEmptyShellOutputIsNoop(t *testing.T) {
 // a normal transform (no "drop" field) keeps Drop=false; empty stdout (no-op)
 // also keeps Drop=false.
 func TestModuleExternalDropSignal(t *testing.T) {
-	m := New()
 	now := time.Now()
 
 	// {"drop":true} sets Drop and leaves other fields intact.
 	item := &RawItem{GUID: 1, Title: "Original", Content: "original content", Link: "http://e.com", Published: &now}
-	if err := m.Process(context.Background(), `echo '{"drop":true}'`, item); err != nil {
+	if err := Process(context.Background(), `echo '{"drop":true}'`, item); err != nil {
 		t.Fatalf("drop signal: Process error: %v", err)
 	}
 	if !item.Drop {
@@ -365,7 +356,7 @@ func TestModuleExternalDropSignal(t *testing.T) {
 
 	// A normal transform sets title but NOT Drop.
 	item2 := &RawItem{GUID: 2, Title: "Orig2", Content: "c2", Link: "http://e.com", Published: &now}
-	if err := m.Process(context.Background(), `jq -c '.title = "Modified"'`, item2); err != nil {
+	if err := Process(context.Background(), `jq -c '.title = "Modified"'`, item2); err != nil {
 		t.Fatalf("normal transform: Process error: %v", err)
 	}
 	if item2.Drop {
@@ -377,7 +368,7 @@ func TestModuleExternalDropSignal(t *testing.T) {
 
 	// Empty stdout (no-op) must not set Drop.
 	item3 := &RawItem{GUID: 3, Title: "Untouched", Content: "c3", Link: "http://e.com", Published: &now}
-	if err := m.Process(context.Background(), "true", item3); err != nil {
+	if err := Process(context.Background(), "true", item3); err != nil {
 		t.Fatalf("no-op: Process error: %v", err)
 	}
 	if item3.Drop {
@@ -418,23 +409,178 @@ func TestRunSubprocessWaitDelayBound(t *testing.T) {
 	assertGroupGone(t, pidFile)
 }
 
-func TestModuleValidate(t *testing.T) {
-	m := New()
-	ctx := context.Background()
-	if err := m.Validate(ctx, []string{"#sanitize", "#readability timeout=5s", "jq ."}); err != nil {
-		t.Errorf("valid pipeline rejected: %v", err)
+func TestCompile(t *testing.T) {
+	p, err := Compile([]string{"#sanitize", "#readability timeout=5s", "jq ."})
+	if err != nil {
+		t.Fatalf("valid pipeline rejected: %v", err)
 	}
-	for _, bad := range [][]string{
-		{"#sanitise"},                 // typo'd built-in
-		{"#readability timeout=nope"}, // bad param value
-		{"#sanitize x=1"},             // unknown param
-		{"#default"},                  // resolvePipe expands #default earlier; a leftover is invalid
-		{""},                          // empty step
+	if got := len(p.Steps()); got != 3 {
+		t.Errorf("compiled %d steps, want 3", got)
+	}
+	if st := p.Steps()[2]; st.Token() != "jq ." || st.str != nil || st.dom != nil {
+		t.Errorf("the shell step compiled to %+v, want an external step running its token", st)
+	}
+	// The error texts the callers wrap (Feed.Fetch's "invalid pipeline %v: %w").
+	for _, tc := range []struct {
+		pipe []string
+		want string
+	}{
+		{[]string{"#sanitise"}, `unknown built-in module "#sanitise"`},                                   // typo'd built-in
+		{[]string{"#readability timeout=nope"}, `#readability: parameter timeout="nope": time: invalid`}, // bad param value
+		{[]string{"#sanitize x=1"}, `#sanitize: unknown parameter "x"`},                                  // unknown param
+		{[]string{"#default"}, `unknown built-in module "#default"`},                                     // a leftover #default is invalid
+		{[]string{"#default key=val"}, `unknown built-in module "#default"`},
+		{[]string{"jq .", ""}, "empty pipeline step"}, // empty step
+		{[]string{"#minify	x"}, `#minify: malformed parameter "x", want key=value`},
+		{[]string{`#readability ua="open`}, `#readability: unterminated quote in parameters`},
 	} {
-		if err := m.Validate(ctx, bad); err == nil {
-			t.Errorf("Validate accepted invalid pipeline %v", bad)
+		_, err := Compile(tc.pipe)
+		if err == nil || !strings.HasPrefix(err.Error(), tc.want) {
+			t.Errorf("Compile(%q) = %v, want %q", tc.pipe, err, tc.want)
 		}
 	}
+	if p, err := Compile(nil); err != nil || len(p.Steps()) != 0 {
+		t.Errorf("Compile(nil) = %v, %v; want an empty pipeline", p, err)
+	}
+	if steps := (*Pipeline)(nil).Steps(); steps != nil {
+		t.Errorf("a nil Pipeline has steps: %v", steps)
+	}
+}
+
+// Every built-in rejects a bad parameter when the pipe is compiled, before any
+// item exists (D125): a config error is loud and up front, attributed to its
+// step, never a per-item drop. The table must name every built-in.
+func TestCompileRejectsBadParamsPerBuiltin(t *testing.T) {
+	bad := map[string][]string{
+		"#dedupmedia": {"x=1"},
+		"#embed":      {"x=1"},
+		"#enclosure":  {"x=1"},
+		"#filter": {"unknown=x", "drop_title=x", "keep_title=/x/z", "drop_content=/[/", "keep_content=//",
+			"min_words=-1", "keep_lang=xx", "keep_title=/x/ keep_lang=xx"},
+		"#minify":      {"foo=bar"},
+		"#readability": {"timeout=nope", "timeout=0s", "maxbody=-1", "maxbody=8XB", "ua=", "selector=[", "timout=30s"},
+		"#sanitize":    {"x=1"},
+		"#selfhost":    {"timeout=-1s", "maxbody=lots", "maxbody=0", "x=1"},
+		"#unlazy":      {"x=1"},
+		"#untrack":     {"x=1"},
+	}
+	for _, name := range Builtins() {
+		params, ok := bad[name]
+		if !ok {
+			t.Errorf("no bad-parameter case for %s", name)
+			continue
+		}
+		for _, param := range params {
+			token := name + " " + param
+			_, err := Compile([]string{"#sanitize", token})
+			if err == nil {
+				t.Errorf("Compile accepted %q", token)
+				continue
+			}
+			if !strings.HasPrefix(err.Error(), name+": ") {
+				t.Errorf("Compile(%q) = %v, want the error attributed to %s", token, err, name)
+			}
+		}
+	}
+}
+
+// Compile parses a step's parameters once and runs no step body; the compiled
+// step then runs per item without parsing anything again (D125). Config
+// validation used to run each built-in on a sentinel item, and each step
+// re-parsed its params per item.
+func TestCompileParsesOnceAndRunsNothing(t *testing.T) {
+	var compiles, runs int
+	var got Params
+	registerStep(t, "#count", func(p Params) (Processor, error) {
+		compiles++
+		got = p
+		return func(context.Context, *RawItem) error {
+			runs++
+			return nil
+		}, nil
+	})
+	p, err := Compile([]string{`#count a=1 b="two words"`})
+	if err != nil {
+		t.Fatalf("Compile: %v", err)
+	}
+	if compiles != 1 || runs != 0 {
+		t.Fatalf("after Compile: compiles=%d runs=%d, want 1 and 0", compiles, runs)
+	}
+	if want := (Params{"a": "1", "b": "two words"}); !maps.Equal(got, want) {
+		t.Errorf("params = %v, want %v", got, want)
+	}
+	for range 3 {
+		s := NewSession(&RawItem{Content: "<p>x</p>"})
+		if err := s.Process(context.Background(), p.Steps()[0]); err != nil {
+			t.Fatalf("Process: %v", err)
+		}
+		s.Close()
+	}
+	if compiles != 1 || runs != 3 {
+		t.Errorf("after 3 items: compiles=%d runs=%d, want 1 and 3", compiles, runs)
+	}
+}
+
+// A built-in's name is taken once, across both forms: a second registration
+// would shadow the first, which is a programming error at init time.
+func TestRegisterRefusesATakenName(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		reg  func()
+	}{
+		{"string over string", func() {
+			Register("sanitize", func(Params) (Processor, error) { return nil, nil })
+		}},
+		{"DOM over string", func() {
+			RegisterDOM("#minify", func(Params) (DOMProcessor, error) { return nil, nil })
+		}},
+		{"string over DOM", func() {
+			Register("#unlazy", func(Params) (Processor, error) { return nil, nil })
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			defer func() {
+				if r := recover(); r == nil {
+					t.Error("registration did not panic")
+				}
+			}()
+			tc.reg()
+		})
+	}
+}
+
+// One compiled pipeline runs on many goroutines at once: its steps keep no
+// state between items, so there is no per-worker copy to pool (D125). The
+// race build is what checks it.
+func TestCompiledPipelineIsSafeForConcurrentUse(t *testing.T) {
+	p, err := Compile([]string{"#enclosure", "#unlazy", "#untrack", "#dedupmedia", "#embed",
+		"#filter drop_title=/zzz/ keep_lang=en,es min_words=1", "#sanitize", "#minify"})
+	if err != nil {
+		t.Fatalf("Compile: %v", err)
+	}
+	const content = `<p>Some words here <img src="https://example.com/a.jpg?utm_source=x">` +
+		`<img data-src="https://example.com/a.jpg"></p>`
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Go(func() {
+			for range 20 {
+				i := &RawItem{Title: "T", Content: content, Lang: "en"}
+				s := NewSession(i)
+				for _, st := range p.Steps() {
+					if err := s.Process(context.Background(), st); err != nil {
+						t.Errorf("%s: %v", st.Token(), err)
+						return
+					}
+				}
+				s.Close()
+				if i.Drop || strings.Count(i.Content, "<img") != 1 {
+					t.Errorf("drop=%v content=%q", i.Drop, i.Content)
+					return
+				}
+			}
+		})
+	}
+	wg.Wait()
 }
 
 // TestTailBufferKeepsRecentBytes pins the never-failing stderr capture: writes
@@ -570,7 +716,6 @@ func TestRunCommandTimeoutUnlimited(t *testing.T) {
 // failure only drops the item with a warning (feed.go) whose GUID is already
 // in the dedup boundary, that break would silently lose articles for good.
 func TestModuleExternalAssetDir(t *testing.T) {
-	m := New()
 	dir := t.TempDir()
 	cwd, err := os.Getwd()
 	if err != nil {
@@ -590,7 +735,7 @@ func TestModuleExternalAssetDir(t *testing.T) {
 	}
 
 	item := &RawItem{GUID: 7, Title: "x"}
-	if err := m.Process(WithCacheDir(context.Background(), dir), step, item); err != nil {
+	if err := Process(WithCacheDir(context.Background(), dir), step, item); err != nil {
 		t.Fatalf("Process with cache dir: %v", err)
 	}
 	gotDir, gotPwd, ok := strings.Cut(item.Title, "|")
@@ -603,7 +748,7 @@ func TestModuleExternalAssetDir(t *testing.T) {
 	assertPwdInherited(t, gotPwd)
 
 	item = &RawItem{GUID: 7, Title: "x"}
-	if err := m.Process(context.Background(), step, item); err != nil {
+	if err := Process(context.Background(), step, item); err != nil {
 		t.Fatalf("Process without cache dir: %v", err)
 	}
 	gotDir, gotPwd, ok = strings.Cut(item.Title, "|")
@@ -630,7 +775,7 @@ func TestModuleExternalRelativePathRuns(t *testing.T) {
 	t.Chdir(dir)
 
 	item := &RawItem{GUID: 1, Title: "x"}
-	if err := New().Process(WithCacheDir(context.Background(), t.TempDir()), "./mod.sh", item); err != nil {
+	if err := Process(WithCacheDir(context.Background(), t.TempDir()), "./mod.sh", item); err != nil {
 		t.Fatalf("relative-path mod failed on the fetch path: %v", err)
 	}
 	if item.Title != "ran" {

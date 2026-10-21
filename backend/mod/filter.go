@@ -35,7 +35,7 @@ import (
 // A malformed regex or unrecognised param is a hard configuration error.
 //
 // NOTE: a pipeline token is split on whitespace before its parameters are parsed
-// (see mod.Module.Process), so a regex param value cannot contain a LITERAL space.
+// (see compileStep), so a regex param value cannot contain a LITERAL space.
 // Use a whitespace metacharacter instead — drop_title=/breaking\s+news/ or
 // drop_title=/breaking[ ]news/ — NOT drop_title=/breaking news/, which is rejected
 // as a malformed parameter.
@@ -43,74 +43,38 @@ import (
 // #filter does not touch GUID, Published, Title, Content, or Link.
 
 func init() {
-	Register("filter", func() Processor {
-		// Compile each distinct regex param value once per Module instance (the
-		// factory runs once per New()), not once per article. *mod.Module is pooled
-		// per-worker (procPool, never shared concurrently), so this map needs no
-		// locking. Keyed by the param VALUE (a value compiles to the same regex
-		// regardless of which param named it).
-		cache := map[string]*regexp.Regexp{}
-		compiled := func(key, val string) (*regexp.Regexp, error) {
-			if re, ok := cache[val]; ok {
-				return re, nil
-			}
-			re, err := parseRegexParam(key, val)
-			if err != nil {
+	Register("filter", func(p Params) (Processor, error) {
+		if err := p.only("drop_title", "keep_title", "drop_content", "keep_content", "min_words", "keep_lang"); err != nil {
+			return nil, err
+		}
+		// Every present parameter is parsed here, once per Compile, before any
+		// item exists (D125). It used to be parsed in the per-item step,
+		// where a firing condition returned before a malformed LATER param was
+		// looked at — `#filter keep_title=/x/ keep_lang=xx` validated clean
+		// against an empty sentinel item, then the feed silently ingested
+		// nothing, forever, each item dropped with a warning. A compiled step
+		// cannot have that bug: it touches no string it has not compiled.
+		var dropTitle, keepTitle, dropContent, keepContent *regexp.Regexp
+		if err := assignRegexParams(p,
+			regexSpec{"drop_title", &dropTitle},
+			regexSpec{"keep_title", &keepTitle},
+			regexSpec{"drop_content", &dropContent},
+			regexSpec{"keep_content", &keepContent},
+		); err != nil {
+			return nil, err
+		}
+		minWords, err := p.NonNegInt("min_words", -1) // -1 = param absent
+		if err != nil {
+			return nil, err
+		}
+		var langs map[string]bool
+		if v, ok := p["keep_lang"]; ok {
+			if langs, err = parseKeepLangs(v); err != nil {
 				return nil, err
 			}
-			cache[val] = re
-			return re, nil
 		}
-		// Same idea for keep_lang: parse each distinct code-list value once
-		// per Module instance.
-		langSets := map[string]map[string]bool{}
-		keepSet := func(val string) (map[string]bool, error) {
-			if s, ok := langSets[val]; ok {
-				return s, nil
-			}
-			s, err := parseKeepLangs(val)
-			if err != nil {
-				return nil, err
-			}
-			langSets[val] = s
-			return s, nil
-		}
-		return func(ctx context.Context, p Params, i *RawItem) error {
-			if err := p.only("drop_title", "keep_title", "drop_content", "keep_content", "min_words", "keep_lang"); err != nil {
-				return err
-			}
 
-			// Parse EVERY present parameter before evaluating ANY condition.
-			// Module.Validate validates by running this processor against an
-			// empty sentinel item, and a firing condition returns immediately —
-			// so parsing lazily inside each condition let a malformed LATER
-			// param slip past config validation entirely (`#filter
-			// keep_title=/x/ keep_lang=xx` validated clean, because the empty
-			// sentinel fails keep_title and returns first). It then surfaced
-			// per-item at fetch time, where a pipeline error only drops the
-			// article with a warning — so the feed silently ingested nothing,
-			// forever. Config errors have to be loud and up front.
-			var dropTitle, keepTitle, dropContent, keepContent *regexp.Regexp
-			var err error
-			if err = assignRegexParams(p, compiled,
-				regexSpec{"drop_title", &dropTitle},
-				regexSpec{"keep_title", &keepTitle},
-				regexSpec{"drop_content", &dropContent},
-				regexSpec{"keep_content", &keepContent},
-			); err != nil {
-				return err
-			}
-			minWords, err := p.NonNegInt("min_words", -1) // -1 = param absent
-			if err != nil {
-				return err
-			}
-			var langs map[string]bool
-			if v, ok := p["keep_lang"]; ok {
-				if langs, err = keepSet(v); err != nil {
-					return err
-				}
-			}
-
+		return func(_ context.Context, i *RawItem) error {
 			// Any condition firing drops the item. keep_lang is fail-open on an
 			// empty Lang; see langAllowed.
 			switch {
@@ -125,7 +89,7 @@ func init() {
 			}
 			i.Drop = true
 			return nil
-		}
+		}, nil
 	})
 }
 

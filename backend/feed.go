@@ -265,8 +265,8 @@ func (c *Feed) dedupDays(store int) int {
 
 // fetchRun bundles the run-scoped dependencies shared by every feed in a
 // single fetch: built once in FetchCmd.fetch and concurrent-safe, so one
-// *fetchRun is shared across all workers. The genuinely per-worker values (the
-// pooled read buffer and module processor) stay separate call parameters.
+// *fetchRun is shared across all workers. The genuinely per-worker value (the
+// pooled read buffer) stays a separate call parameter.
 type fetchRun struct {
 	client *http.Client
 	// assets is the content-addressed uploader for files a fetcher self-hosts
@@ -299,13 +299,12 @@ type fetchRun struct {
 	dedupDays int
 }
 
-func (c *Feed) Fetch(ctx context.Context, run *fetchRun, buf []byte, processor *mod.Module) {
+func (c *Feed) Fetch(ctx context.Context, run *fetchRun, buf []byte) {
 	c.newItems = c.newItems[:0]
 	c.cut = false
 	// Expose the run's shared asset cache dir to pipeline mods (e.g. #selfhost)
 	// via context, so a built-in can download media into it and emit upload
-	// markers. Set before Validate so every downstream step (and the throwaway
-	// Validate run) sees it; drr preview never sets it, so #selfhost no-ops there.
+	// markers. drr preview never sets it, so #selfhost no-ops there.
 	ctx = mod.WithCacheDir(ctx, run.cacheDir)
 	eff := effectiveRecipe(run.recipes, c.Recipe, Recipe{Ingest: c.Ingest, Pipe: c.Pipe, Secrets: c.Secrets})
 	pipe := eff.Pipe
@@ -319,17 +318,19 @@ func (c *Feed) Fetch(ctx context.Context, run *fetchRun, buf []byte, processor *
 		slog.Warn("feed grants secret scopes drr.yaml does not define", "feed", c, "scopes", missing)
 	}
 	ctx = mod.WithSecretScopes(ctx, eff.Secrets)
-	// Validate the resolved pipeline once, before the item loop. A bad token
-	// (unknown built-in, stray #default, malformed params) is a config error that
-	// would fail identically for every item; surface it loudly here instead of
-	// letting fetchURL skip every item one by one.
-	if err := processor.Validate(ctx, pipe); err != nil {
+	// Compile the resolved pipeline once per fetch, before the item loop
+	// (D125). A bad token (unknown built-in, stray #default, malformed
+	// params) is a config error that would fail identically for every item;
+	// surface it loudly here instead of letting fetchURL skip every item one
+	// by one.
+	compiled, err := mod.Compile(pipe)
+	if err != nil {
 		err = fmt.Errorf("invalid pipeline %v: %w", pipe, err)
 		slog.Error("feed pipeline invalid; skipping fetch", "feed", c, "err", err)
 		c.fail(err.Error())
 		return
 	}
-	items, err := c.fetchURL(ctx, run, buf, processor, pipe, eff.Ingest)
+	items, err := c.fetchURL(ctx, run, buf, compiled, eff.Ingest)
 	if err != nil {
 		if ctx.Err() != nil {
 			// The cycle's cancellation (a shutdown past its grace, a reader's
@@ -377,7 +378,7 @@ func (c *Feed) fail(msg string) {
 // the dedup / watermark / pipeline path stays uniform across the built-in
 // (#feed) and external ingest strategies. ingestName is resolved once by
 // Feed.Fetch before this is called.
-func (c *Feed) fetchURL(ctx context.Context, run *fetchRun, buf []byte, processor *mod.Module, pipeline []string, ingestName string) ([]*Item, error) {
+func (c *Feed) fetchURL(ctx context.Context, run *fetchRun, buf []byte, pipe *mod.Pipeline, ingestName string) ([]*Item, error) {
 	slog.Debug("downloading feed", "url", c.URL, "feed", c)
 
 	// Reset the per-fetch stamp and window scratch up front, so every early
@@ -594,12 +595,13 @@ func (c *Feed) fetchURL(ctx context.Context, run *fetchRun, buf []byte, processo
 	var items []*Item
 	for _, cand := range candidates {
 		i := cand.item
-		if err := processItem(ctx, processor, pipeline, i, result.Lang); err != nil {
+		if err := processItem(ctx, pipe, i, result.Lang); err != nil {
 			// One bad item must not discard the whole feed's batch. Config
 			// errors (unknown pipe token / bad params) are caught up front by
-			// Module.Validate in Feed.Fetch, so an error here is a per-item
-			// runtime failure: skip just this item. It stays in the window, so
-			// it is not retried next fetch.
+			// mod.Compile in Feed.Fetch, so an error here is a per-item
+			// runtime failure (a step's panic included, D125): skip just
+			// this item. It stays in the window, so it is not retried next
+			// fetch.
 			slog.Warn("dropping item: pipeline error", "url", c.URL, "link", i.Link, "err", err)
 			continue
 		}

@@ -75,45 +75,35 @@ const (
 )
 
 func init() {
-	Register("readability", func() Processor {
-		// One client per Module (i.e. per fetch worker, via the procPool):
-		// reused across the items a worker processes. The per-call timeout is
-		// enforced via the request context rather than client.Timeout so it can
-		// vary per pipeline position while sharing this client. The transport is
-		// SSRF-guarded: the Link comes from attacker-controlled feed content, so
-		// dials to private/loopback/link-local addresses are refused.
+	Register("readability", func(p Params) (Processor, error) {
+		timeout, err := p.Duration("timeout", readabilityTimeout)
+		if err != nil {
+			return nil, err
+		}
+		maxBody, err := p.Bytes("maxbody", readabilityMaxBody)
+		if err != nil {
+			return nil, err
+		}
+		ua, err := p.String("ua", readabilityUserAgent)
+		if err != nil {
+			return nil, err
+		}
+		var sel cascadia.SelectorGroup
+		if s, ok := p["selector"]; ok {
+			if sel, err = cascadia.ParseGroup(s); err != nil {
+				return nil, fmt.Errorf("parameter selector=%q: %w", s, err)
+			}
+		}
+		if err := p.only("timeout", "maxbody", "ua", "selector"); err != nil {
+			return nil, err
+		}
+		// The process's one SSRF-guarded client (safeClient): the Link comes
+		// from attacker-controlled feed content, so dials to
+		// private/loopback/link-local addresses are refused. The per-call
+		// timeout is enforced via the request context rather than
+		// client.Timeout, so it can vary per pipeline position.
 		client := safeClient()
-		// Compiled selector= values, keyed by their source string. Instances
-		// are per fetch worker (procPool), so no locking; a pipe reuses one
-		// selector across all its items, making this a one-entry cache in
-		// practice.
-		selCache := map[string]cascadia.SelectorGroup{}
-		return func(ctx context.Context, p Params, i *RawItem) error {
-			timeout, err := p.Duration("timeout", readabilityTimeout)
-			if err != nil {
-				return err
-			}
-			maxBody, err := p.Bytes("maxbody", readabilityMaxBody)
-			if err != nil {
-				return err
-			}
-			ua, err := p.String("ua", readabilityUserAgent)
-			if err != nil {
-				return err
-			}
-			var sel cascadia.SelectorGroup
-			if s, ok := p["selector"]; ok {
-				if sel = selCache[s]; sel == nil {
-					if sel, err = cascadia.ParseGroup(s); err != nil {
-						return fmt.Errorf("parameter selector=%q: %w", s, err)
-					}
-					selCache[s] = sel
-				}
-			}
-			if err := p.only("timeout", "maxbody", "ua", "selector"); err != nil {
-				return err
-			}
-
+		return func(ctx context.Context, i *RawItem) error {
 			tctx, cancel := context.WithTimeout(ctx, timeout)
 			defer cancel()
 			content, err := fetchReadable(tctx, client, i.Link, maxBody, ua, sel)
@@ -132,7 +122,7 @@ func init() {
 				i.Content = content
 			}
 			return nil
-		}
+		}, nil
 	})
 }
 

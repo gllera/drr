@@ -620,8 +620,8 @@ func (o *FetchCmd) fanOut(ctx context.Context, client *http.Client, now int64, s
 	// (the errgroup parent below), so run shutdown still aborts a long transcode.
 	assets.baseCtx = ctx
 	assets.sem = make(chan struct{}, max(1, globals.AssetWorkers))
-	// Per-worker buffers/processors, built once per command and reused by
-	// every cycle it runs (see fetchPools).
+	// Per-worker buffers, built once per command and reused by every cycle it
+	// runs (see fetchPools).
 	pools := o.workerPools()
 
 	// One asset cache dir shared by every external-ingest feed this run,
@@ -645,7 +645,7 @@ func (o *FetchCmd) fanOut(ctx context.Context, client *http.Client, now int64, s
 	res.assets = assets
 
 	// Run-scoped deps shared across all workers (all concurrent-safe). The
-	// per-worker buf/processor are pulled from their pools inside each worker.
+	// per-worker buf is pulled from its pool inside each worker.
 	run := &fetchRun{
 		client:       client,
 		assets:       assets,
@@ -690,11 +690,9 @@ func (o *FetchCmd) fanOut(ctx context.Context, client *http.Client, now int64, s
 
 		buf := pools.buf.Get().(*[]byte)
 		defer pools.buf.Put(buf)
-		processor := pools.proc.Get().(*mod.Module)
-		defer pools.proc.Put(processor)
 		fctx, cpu := mod.WithCPUMeter(ctx)
 		began := time.Now()
-		runFeedFetch(ch, func() { ch.Fetch(fctx, run, *buf, processor) })
+		runFeedFetch(ch, func() { ch.Fetch(fctx, run, *buf) })
 		logSlowFeed(ch, time.Since(began), cpu.Total())
 		if ch.cut {
 			// The cancellation cut this fetch (Feed.Fetch, D102): like a

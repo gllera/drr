@@ -208,8 +208,7 @@ func validateSecretScopes(scopes []string) error {
 // which normalizeRecipe and normalizeFeed log once per write (D115,
 // sanitize_boundary.go), not here, which the two-phase feed save runs twice.
 func validatePipe(steps []string, allowDefault bool) error {
-	// The common case — a feed with no pipe override — has nothing to check,
-	// and mod.New() below instantiates every built-in.
+	// The common case — a feed with no pipe override — has nothing to check.
 	if len(steps) == 0 {
 		return nil
 	}
@@ -232,19 +231,16 @@ func validatePipe(steps []string, allowDefault bool) error {
 		}
 		builtin = append(builtin, s)
 	}
-	// PARAMETERS too, not just the module name. A built-in's parameters are
-	// parsed inside its per-item closure, so the only way to learn that
-	// `#readability timout=30s` is misspelled is to run the step — which is
-	// exactly what mod.Validate does, against a throwaway item. Without this the
-	// typo was stored happily by `drr recipe set`, `drr feed add -p`, `drr store
-	// import`, the GUI's steps editor and drr_update_feed, and then failed the
-	// FETCH of every feed on that recipe, every cycle, with no signal at the
-	// command that introduced it.
+	// PARAMETERS too, not just the module name: mod.Compile parses and checks
+	// every built-in's parameters, the same compile a fetch runs (D125), and
+	// runs nothing. Without this `#readability timout=30s` was stored happily
+	// by `drr recipe set`, `drr feed add -p`, `drr store import`, the GUI's
+	// steps editor and drr_update_feed, and then failed the FETCH of every
+	// feed on that recipe, every cycle, with no signal at the command that
+	// introduced it.
 	//
 	// #default is dropped first: it is a composition token this package expands,
 	// not a module, and mod has never heard of it.
-	if err := mod.New().Validate(context.Background(), builtin); err != nil {
-		return err
-	}
-	return nil
+	_, err := mod.Compile(builtin)
+	return err
 }
