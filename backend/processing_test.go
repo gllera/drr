@@ -529,13 +529,15 @@ func TestProcessItemTitleStripsC1Controls(t *testing.T) {
 // #feed content carrying site-relative URLs must be absolutized against the
 // item's own link before it is stored. Ingest "#"-markers,
 // in-page fragment anchors, self-hosted assets/ keys, and anything already
-// absolute must survive untouched.
+// absolute must survive untouched, and so must the lazy-load attributes and
+// srcset: the pass over feed content resolves the asset attributes only.
 func TestProcessItemAbsolutizesRelativeURLs(t *testing.T) {
 	i := &mod.RawItem{
 		Link: "https://ex.com/post/1",
 		Content: `<img src="/i.jpg"><img src="i.jpg"><a href="//cdn.ex.com/f">f</a>` +
 			`<a href="#fn1">fn</a><img src="#/photo.jpg"><img src="assets/ab/cdef.webp">` +
-			`<video src="https://other.org/v.mp4" poster="../p.jpg"></video>`,
+			`<video src="https://other.org/v.mp4" poster="../p.jpg"></video>` +
+			`<img data-src="/lazy.jpg" srcset="/s.jpg 1x">`,
 	}
 	if err := processItem(context.Background(), mod.New(), nil, i, ""); err != nil {
 		t.Fatalf("processItem: %v", err)
@@ -549,6 +551,8 @@ func TestProcessItemAbsolutizesRelativeURLs(t *testing.T) {
 		`src="#/photo.jpg"`,               // ingest upload marker
 		`src="assets/ab/cdef.webp"`,       // self-hosted key (data-dir relative)
 		`src="https://other.org/v.mp4"`,   // already absolute
+		`data-src="/lazy.jpg"`,            // lazy attributes: #readability's page only
+		`srcset="/s.jpg 1x"`,              // srcset: likewise
 	} {
 		if !strings.Contains(i.Content, want) {
 			t.Errorf("missing %s in %q", want, i.Content)

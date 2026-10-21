@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/andybalholm/cascadia"
+	"github.com/go-shiori/dom"
 	readability "github.com/go-shiori/go-readability"
 	"golang.org/x/net/html"
 )
@@ -40,6 +41,13 @@ import (
 // malformed or unknown parameter is a hard error — unlike the fail-open
 // network path, a misconfigured pipe should surface immediately.
 //   #readability timeout=30s ua="Mozilla/5.0 (compatible; drr/1.0)" selector=div.entry-content
+//
+// Both paths parse the page with dom.Parse, which detects its charset, and
+// resolve its relative references against the page's FINAL URL, after any
+// redirect, before extracting (AbsolutizeNodes with page=true, D109): the
+// always-on absolutizer ran on the feed's markup before this step replaced it,
+// and the reader drops a reference left same-origin — a deal page's outbound
+// link and its images are typically root-relative.
 
 const (
 	// readabilityTimeout is the default per-article fetch budget (override with
@@ -145,20 +153,32 @@ func fetchReadable(ctx context.Context, client *http.Client, link string, maxBod
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return "", fmt.Errorf("unexpected status %d", resp.StatusCode)
 	}
-	body := io.LimitReader(resp.Body, maxBody)
+	doc, err := dom.Parse(io.LimitReader(resp.Body, maxBody))
+	if err != nil {
+		return "", err
+	}
+	// The page's references are relative to where its bytes came from: the
+	// last hop of the redirect chain, which the transport records as
+	// resp.Request. Only a RoundTripper that leaves it unset falls back to
+	// the link.
+	base := u
+	if resp.Request != nil && resp.Request.URL != nil {
+		base = resp.Request.URL
+	}
+	AbsolutizeNodes([]*html.Node{doc}, base, true)
 
 	if sel != nil {
-		return extractSelector(body, sel)
+		return extractSelector(doc, sel)
 	}
-	article, err := readability.FromReader(body, u)
+	article, err := readability.FromDocument(doc, base)
 	if err != nil {
 		return "", err
 	}
 	return strings.TrimSpace(article.Content), nil
 }
 
-// extractSelector parses the document and returns the concatenated HTML of
-// every node matching sel, in document order — so a comma group can pull
+// extractSelector returns the concatenated HTML of every node of doc
+// matching sel, in document order — so a comma group can pull
 // disjoint blocks (hero image + article body) into one article. Each match
 // contributes its inner HTML; a childless match (a void element like <img>)
 // contributes the element itself, since its inner HTML is empty. A match
@@ -168,11 +188,7 @@ func fetchReadable(ctx context.Context, client *http.Client, link string, maxBod
 // it usually means a typo'd selector or a site redesign), never a fallback to
 // the heuristic: selector= pins extraction precisely because the heuristic
 // picks the wrong block on that site.
-func extractSelector(r io.Reader, sel cascadia.SelectorGroup) (string, error) {
-	doc, err := html.Parse(r)
-	if err != nil {
-		return "", err
-	}
+func extractSelector(doc *html.Node, sel cascadia.SelectorGroup) (string, error) {
 	matches := cascadia.QueryAll(doc, sel) // pre-order walk: document order
 	if len(matches) == 0 {
 		return "", fmt.Errorf("selector matched nothing")

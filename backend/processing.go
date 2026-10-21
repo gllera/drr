@@ -138,15 +138,18 @@ func processItem(ctx context.Context, processor *mod.Module, pipeline []string, 
 }
 
 // absolutizeContent resolves relative URL references in the session's content
-// against the item's own link. The reader resolves a relative reference
-// against its own origin, so a feed shipping src="/images/x.jpg" would
-// otherwise store a URL that 404s against drr forever: a stored article is
-// never rewritten, so there is no repair. Runs pre-pipeline (beside the lang stamp) so
-// every step, #selfhost included, sees resolvable URLs; #readability replacing
-// the content afterwards is fine, it absolutizes its own output. An unusable
-// link, unparseable content, and a no-op pass all leave the content verbatim —
-// it rewrites the session's DOM in place and reports the change, so nothing is
-// re-rendered until a boundary needs the string.
+// against the item's own link (mod.AbsolutizeNodes says which attributes and
+// values). The reader resolves a relative reference against its own origin,
+// so a feed shipping src="/images/x.jpg" would otherwise store a URL that
+// 404s against drr forever: a stored article is never rewritten, so there is
+// no repair. Runs pre-pipeline (beside the lang stamp) so every step,
+// #selfhost included, sees resolvable URLs. It sees only the feed's own
+// markup: a step that replaces the content afterwards owns the URLs of what it
+// brings — #readability resolves its page's against the page's final URL
+// (D109), and an external mod's output stays as the mod wrote it. An
+// unusable link, unparseable content, and a no-op pass all leave the content
+// verbatim — it rewrites the session's DOM in place and reports the change, so
+// nothing is re-rendered until a boundary needs the string.
 func absolutizeContent(sess *mod.Session, link string) {
 	base, ok := mod.ParseHTTPURL(strings.TrimSpace(link))
 	if !ok {
@@ -156,23 +159,9 @@ func absolutizeContent(sess *mod.Session, link string) {
 	if body == nil {
 		return
 	}
-	changed := false
-	mod.VisitAssetAttrs([]*xhtml.Node{body}, func(a *xhtml.Attribute) {
-		v := strings.TrimSpace(a.Val)
-		// "#" is both the ingest upload marker and an in-page fragment anchor;
-		// "assets/" is a self-hosted key the reader resolves against its own
-		// origin. Neither is a reference into the publisher's site.
-		if v == "" || strings.HasPrefix(v, "#") || strings.HasPrefix(v, assetPrefix) {
-			return
-		}
-		ref, err := url.Parse(v)
-		if err != nil || ref.Scheme != "" {
-			return // absolute (or unparseable) — leave it exactly as published
-		}
-		a.Val = base.ResolveReference(ref).String()
-		changed = true
-	})
-	if changed {
+	// page=false: the asset attributes only, with "assets/" keys kept — the
+	// set this pass has always resolved, so what a feed stores is unchanged.
+	if mod.AbsolutizeNodes([]*xhtml.Node{body}, base, false) {
 		sess.Changed()
 	}
 }

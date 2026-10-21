@@ -2,12 +2,17 @@ package mod
 
 import (
 	"context"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
+
+	"github.com/andybalholm/cascadia"
+	"golang.org/x/text/encoding/charmap"
 )
 
 // A page with real article structure wrapped in nav/footer chrome so the
@@ -250,7 +255,7 @@ func TestReadabilitySelectorUnionConcatenatesMatches(t *testing.T) {
 	if err := m.Process(context.Background(), "#readability selector=div.pic,div.entry-content", item); err != nil {
 		t.Fatalf("Process: %v", err)
 	}
-	img := strings.Index(item.Content, `img src="x.jpg"`)
+	img := strings.Index(item.Content, `img src="`+srv.URL+`/x.jpg"`)
 	body := strings.Index(item.Content, "drops to 1,89")
 	if img < 0 || body < 0 {
 		t.Fatalf("expected image and body, got %q", item.Content)
@@ -300,7 +305,7 @@ func TestReadabilitySelectorChildlessMatchRendersElement(t *testing.T) {
 	if err := m.Process(context.Background(), "#readability selector=img", item); err != nil {
 		t.Fatalf("Process: %v", err)
 	}
-	if !strings.Contains(item.Content, `img src="x.jpg"`) {
+	if !strings.Contains(item.Content, `img src="`+srv.URL+`/x.jpg"`) {
 		t.Errorf("childless match should render the element itself, got %q", item.Content)
 	}
 }
@@ -380,5 +385,178 @@ func TestReadabilityPreservesGUIDAndPublished(t *testing.T) {
 	}
 	if item.Published == nil || !item.Published.Equal(now) {
 		t.Errorf("Published changed: got %v", item.Published)
+	}
+}
+
+// redirectedPage serves page at /articles/2026/deal on one server and returns
+// a link on ANOTHER server that redirects there, so a reference resolved
+// against the link instead of the page names the wrong host.
+func redirectedPage(t *testing.T, page []byte, contentType string) (link, final string) {
+	t.Helper()
+	allowPrivateForTest(t) // test servers are on loopback; opt out of the SSRF guard
+	dst := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/articles/2026/deal" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", contentType)
+		_, _ = w.Write(page)
+	}))
+	t.Cleanup(dst.Close)
+	src := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, dst.URL+"/articles/2026/deal", http.StatusMovedPermanently)
+	}))
+	t.Cleanup(src.Close)
+	return src.URL + "/post/1", dst.URL
+}
+
+// The selected region of a deals page publishes its most useful references
+// root-relative: the outbound deal link, the store logo, a lazy image and a
+// srcset. The reader drops a same-origin URL and the always-on absolutizer ran
+// before #readability replaced the content, so selector= must resolve them
+// itself — against the page it fetched, after redirects, not the feed's link.
+func TestReadabilitySelectorAbsolutizesAgainstFinalURL(t *testing.T) {
+	page := `<!DOCTYPE html><html><head><title>Deal</title></head><body>
+<div class="entry-content"><p>Deal body.</p>
+<a href="/salir/123">Go to the deal</a> <a href="more/details">details</a> <a href="#comments">comments</a>
+<img src="/logos/store.png">
+<img src="data:image/gif;base64,R0lGOD" data-src="/img/lazy.jpg">
+<img srcset="/img/a-320.jpg 320w, /img/a-640.jpg 640w">
+</div></body></html>`
+	link, final := redirectedPage(t, []byte(page), "text/html; charset=utf-8")
+
+	item := &RawItem{GUID: 1, Title: "T", Content: "<p>teaser</p>", Link: link}
+	if err := New().Process(context.Background(), "#readability selector=div.entry-content", item); err != nil {
+		t.Fatalf("Process: %v", err)
+	}
+	for _, want := range []string{
+		`href="` + final + `/salir/123"`,
+		`href="` + final + `/articles/2026/more/details"`, // path-relative: the final URL's directory
+		`href="#comments"`,
+		`src="` + final + `/logos/store.png"`,
+		`data-src="` + final + `/img/lazy.jpg"`,
+		`srcset="` + final + `/img/a-320.jpg 320w, ` + final + `/img/a-640.jpg 640w"`,
+	} {
+		if !strings.Contains(item.Content, want) {
+			t.Errorf("missing %s in %q", want, item.Content)
+		}
+	}
+	if strings.Contains(item.Content, strings.TrimSuffix(link, "/post/1")) {
+		t.Errorf("a reference resolved against the pre-redirect link: %q", item.Content)
+	}
+}
+
+// A lazy image's <noscript> fallback (the usual WordPress lazy-load markup)
+// names its file root-relative too. The parser keeps a noscript payload as raw
+// text, so a walk over elements never reaches it: unless page mode resolves
+// inside it, #unlazy compares the promoted absolute data-src with a relative
+// fallback, sees two files and unwraps a duplicate the reader cannot load —
+// captioned with its alt, forever, in an article that is never rewritten. A
+// fallback that is the only source of its image is unwrapped resolved.
+func TestReadabilitySelectorResolvesNoscriptFallbacks(t *testing.T) {
+	page := `<!DOCTYPE html><html><head><title>Deal</title></head><body><div class="c">` +
+		`<img src="data:image/gif;base64,R0lGOD" data-src="/img/x.jpg" alt="Store logo">` +
+		`<noscript><img src="/img/x.jpg" alt="Store logo"></noscript>` +
+		`<p><img src="data:image/gif;base64,R0lGOD" class="lazyload"></p>` +
+		`<noscript><img src="/img/only.jpg" alt="Only here"></noscript>` +
+		`</div></body></html>`
+	link, final := redirectedPage(t, []byte(page), "text/html; charset=utf-8")
+
+	item := &RawItem{GUID: 1, Title: "T", Content: "<p>teaser</p>", Link: link}
+	s := New().NewSession(item)
+	for _, step := range []string{"#readability selector=div.c", "#unlazy"} {
+		if err := s.Process(context.Background(), step); err != nil {
+			t.Fatalf("%s: %v", step, err)
+		}
+	}
+	s.Close()
+	if n := strings.Count(item.Content, "/img/x.jpg"); n != 2 { // the promoted src and the data-src it came from
+		t.Errorf("want one <img> naming x.jpg (src + data-src), got %d mentions in %q", n, item.Content)
+	}
+	for _, want := range []string{
+		`src="` + final + `/img/x.jpg"`,
+		`<img src="` + final + `/img/only.jpg" alt="Only here"/>`,
+	} {
+		if !strings.Contains(item.Content, want) {
+			t.Errorf("missing %s in %q", want, item.Content)
+		}
+	}
+	if strings.Contains(item.Content, `src="/`) || strings.Contains(item.Content, "<noscript") {
+		t.Errorf("a relative fallback survived: %q", item.Content)
+	}
+}
+
+// The heuristic path resolves against the final URL too, lazy-load attributes
+// included (go-readability resolves src/href/srcset itself, but against the
+// URL it is handed and never a data-src #unlazy later promotes).
+func TestReadabilityHeuristicAbsolutizesAgainstFinalURL(t *testing.T) {
+	page := strings.Replace(readabilityArticleHTML, "<h1>The Real Headline</h1>",
+		`<h1>The Real Headline</h1><p><a href="/salir/9">deal</a> <img src="/img/hero.jpg"> `+
+			`<img src="/img/spacer.gif" data-src="/img/lazy.jpg"></p>`, 1)
+	link, final := redirectedPage(t, []byte(page), "text/html; charset=utf-8")
+
+	item := &RawItem{GUID: 1, Title: "T", Content: "<p>teaser</p>", Link: link}
+	if err := New().Process(context.Background(), "#readability", item); err != nil {
+		t.Fatalf("Process: %v", err)
+	}
+	if !strings.Contains(item.Content, "substantial paragraph") {
+		t.Fatalf("expected the extracted body, got %q", item.Content)
+	}
+	for _, want := range []string{
+		`href="` + final + `/salir/9"`,
+		`src="` + final + `/img/hero.jpg"`,
+		`data-src="` + final + `/img/lazy.jpg"`,
+	} {
+		if !strings.Contains(item.Content, want) {
+			t.Errorf("missing %s in %q", want, item.Content)
+		}
+	}
+	if strings.Contains(item.Content, strings.TrimSuffix(link, "/post/1")) {
+		t.Errorf("a reference resolved against the pre-redirect link: %q", item.Content)
+	}
+}
+
+// selector= parses with the heuristic path's charset detection: a Latin-1
+// page's accented text arrives as UTF-8, not as invalid bytes.
+func TestReadabilitySelectorDetectsCharset(t *testing.T) {
+	page := `<!DOCTYPE html><html><head><meta charset="iso-8859-1"><title>Oferta</title></head><body>` +
+		`<div class="entry-content"><p>` +
+		strings.Repeat("El teléfono baja de precio: está rebajado, además el envío es gratis en España. ", 8) +
+		`</p></div></body></html>`
+	latin1, err := charmap.ISO8859_1.NewEncoder().String(page)
+	if err != nil {
+		t.Fatalf("encode: %v", err)
+	}
+	link, _ := redirectedPage(t, []byte(latin1), "text/html")
+
+	item := &RawItem{GUID: 1, Title: "T", Content: "<p>teaser</p>", Link: link}
+	if err := New().Process(context.Background(), "#readability selector=div.entry-content", item); err != nil {
+		t.Fatalf("Process: %v", err)
+	}
+	if !utf8.ValidString(item.Content) || !strings.Contains(item.Content, "El teléfono baja de precio") {
+		t.Errorf("Latin-1 text not decoded: %q", item.Content)
+	}
+}
+
+// A RoundTripper that leaves Response.Request unset (http.Transport always
+// sets it) gives no final URL: the page then resolves against the link.
+func TestFetchReadableWithoutResponseRequestUsesTheLink(t *testing.T) {
+	client := &http.Client{Transport: modRoundTripFunc(func(*http.Request) (*http.Response, error) {
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{"Content-Type": {"text/html; charset=utf-8"}},
+			Body:       io.NopCloser(strings.NewReader(`<div class="c"><a href="/salir/1">deal</a></div>`)),
+		}, nil
+	})}
+	sel, err := cascadia.ParseGroup("div.c")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := fetchReadable(context.Background(), client, "https://example.com/post/1", 1<<20, "ua", sel)
+	if err != nil {
+		t.Fatalf("fetchReadable: %v", err)
+	}
+	if want := `<a href="https://example.com/salir/1">deal</a>`; got != want {
+		t.Errorf("got %q, want %q", got, want)
 	}
 }

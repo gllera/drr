@@ -142,9 +142,9 @@ type assetFetcher struct {
 
 // assetPrefix is the data dir's tree for self-hosted media, served at
 // /assets/<key> (spec §3.6). The reader resolves keys under it against its
-// own origin. Also shared by rewriteAssetURLs and absolutizeContent; the
-// engine's key harvesting (engine.AssetKeys) keeps its own copy beside
-// engine.AssetKeyRe.
+// own origin. The engine's key harvesting (engine.AssetKeys) keeps its own
+// copy beside engine.AssetKeyRe, and the pre-pipeline absolutizer
+// (mod.AbsolutizeNodes) its own as mod.assetKeyPrefix.
 const assetPrefix = "assets/"
 
 // newAssetFetcher builds the run's asset uploader. maxKB caps a single stored
