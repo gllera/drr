@@ -563,6 +563,9 @@ func (o *FetchCmd) snapshot(ctx context.Context, now int64) (*fetchSnapshot, err
 		if err != nil {
 			return err
 		}
+		// The pipes this cycle runs, each warned once per process when it
+		// leaves the sanitizer boundary open (D115).
+		warnStoredSanitizeGaps(recipes, feeds)
 		set, err := db.Settings(ctx)
 		if err != nil {
 			return err

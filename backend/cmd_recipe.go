@@ -116,6 +116,7 @@ func normalizeRecipe(name string, r Recipe) (Recipe, error) {
 	if err != nil {
 		return Recipe{}, err
 	}
+	warnRecipeSanitizeGap(name, pipe) // accepted, but said (D115)
 	return Recipe{Ingest: ingest, Pipe: pipe, Secrets: secrets}, nil
 }
 
@@ -203,6 +204,9 @@ func validateSecretScopes(scopes []string) error {
 // unknown "#"-prefixed token (a typo'd built-in like "#sanitise"). "#default"
 // is valid only in a non-default recipe (allowDefault); the default recipe is
 // what it expands to, so it forbids self-reference. Run after filterPipe.
+// A pipe that leaves the sanitizer boundary open passes: that is a warning,
+// which normalizeRecipe and normalizeFeed log once per write (D115,
+// sanitize_boundary.go), not here, which the two-phase feed save runs twice.
 func validatePipe(steps []string, allowDefault bool) error {
 	// The common case — a feed with no pipe override — has nothing to check,
 	// and mod.New() below instantiates every built-in.

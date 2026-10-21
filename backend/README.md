@@ -362,6 +362,8 @@ json.dump({"items": items}, sys.stdout)
 
 Articles pass through a chain of mods during fetch. The pipe is defined per recipe and feeds reference a recipe by name (`-r/--recipe`); a feed may also carry its own feed-level pipe (`-p` on `feed add`/`upd`, repeatable; a lone `-p ""` clears it) which replaces its recipe's. The reserved `default` recipe seeds `["#sanitize","#minify"]`. The `#default` token expands inline to the next pipe down the chain: in a recipe's pipe, the `default` recipe's pipe (forbidden inside `default` itself); in a feed's pipe, the feed's effective recipe pipe.
 
+Nothing requires `#sanitize`, and a pipe without one stores the feed's markup as fetched (the reader still sanitizes it on render). So does an external step placed after `#sanitize` (or after `#default`, which carries the inherited pipe's `#sanitize`): its output replaces the item, content included. Both are accepted with a WARN, `pipe stores content #sanitize has not passed`, at the write that stores the pipe and once per process when a fetch cycle loads it (D115).
+
 Before the first step, an item whose HTML could make the parser's tree explode (many distinct formatting elements left open, as a broken CMS can write them) is defused with a WARN: its formatting tags go, its text and links stay (D110). `#readability` likewise refuses such a page and keeps the item's content.
 
 **Built-in mods:**

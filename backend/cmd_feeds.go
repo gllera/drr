@@ -167,7 +167,11 @@ func normalizeFeed(ch *Feed, recipes map[string]Recipe) error {
 	ch.Ingest = strings.TrimSpace(ch.Ingest)
 	ch.Pipe = filterPipe(ch.Pipe)
 	ch.Secrets = filterPipe(ch.Secrets)
-	return validateSecretScopes(ch.Secrets)
+	if err := validateSecretScopes(ch.Secrets); err != nil {
+		return err
+	}
+	warnFeedSanitizeGap(ch) // accepted, but said (D115)
+	return nil
 }
 
 // validateRecipeRef accepts an empty name (⇒ default) or any existing recipe;
