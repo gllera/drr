@@ -662,3 +662,52 @@ func TestRawItemLangWire(t *testing.T) {
 		t.Errorf("unmarshal Lang = %q, want \"de\"", i.Lang)
 	}
 }
+
+// TestRunSubprocessErrorCarriesLastStderrLine: a failing command's error names
+// the LAST non-empty stderr line (one line only: a traceback could echo a
+// secret), while the journal copy of stderr stays byte-identical (D106).
+func TestRunSubprocessErrorCarriesLastStderrLine(t *testing.T) {
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved := os.Stderr
+	os.Stderr = w
+	_, runErr := RunSubprocess(context.Background(), "echo first >&2; echo 'HTTP 410 Gone' >&2; echo >&2; exit 1", nil, "", nil)
+	os.Stderr = saved
+	w.Close()
+	got, _ := io.ReadAll(r)
+	r.Close()
+
+	if runErr == nil {
+		t.Fatal("want an error")
+	}
+	if want := "exit status 1; stderr: HTTP 410 Gone"; runErr.Error() != want {
+		t.Errorf("error = %q, want %q", runErr, want)
+	}
+	if want := "first\nHTTP 410 Gone\n\n"; string(got) != want {
+		t.Errorf("journal stderr = %q, want %q", got, want)
+	}
+}
+
+func TestRunSubprocessStderrReasonCapped(t *testing.T) {
+	null, _ := os.OpenFile(os.DevNull, os.O_WRONLY, 0)
+	defer null.Close()
+	saved := os.Stderr
+	os.Stderr = null
+	_, err := RunSubprocess(context.Background(), "head -c 2000 /dev/zero | tr '\\0' x >&2; exit 1", nil, "", nil)
+	os.Stderr = saved
+	if err == nil {
+		t.Fatal("want an error")
+	}
+	if n := len(err.Error()); n > len("exit status 1; stderr: ")+stderrReasonBytes+len("…") {
+		t.Errorf("error is %d bytes, not capped", n)
+	}
+}
+
+func TestRunSubprocessNoStderrNoSuffix(t *testing.T) {
+	_, err := RunSubprocess(context.Background(), "exit 3", nil, "", nil)
+	if err == nil || err.Error() != "exit status 3" {
+		t.Errorf("error = %v, want plain exit status 3", err)
+	}
+}

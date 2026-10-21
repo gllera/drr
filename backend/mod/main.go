@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"drr/internal/jsonx"
 )
@@ -44,6 +45,9 @@ func (c *cappedBuffer) Write(p []byte) (int, error) {
 const (
 	stderrTailBytes = 4 << 10
 	stderrTailLines = 8
+	// stderrReasonBytes caps the one stderr line RunSubprocess folds into a
+	// failure (D106).
+	stderrReasonBytes = 300
 )
 
 // tailBuffer keeps the most recent limit bytes written and never fails a
@@ -82,6 +86,30 @@ func (t *tailBuffer) Tail() string {
 		lines = lines[len(lines)-stderrTailLines:]
 	}
 	return strings.Join(lines, "; ")
+}
+
+// LastLine is the last non-empty stderr line, capped at stderrReasonBytes on a
+// rune boundary: the failure reason RunSubprocess appends. One line only, since
+// a traceback could echo a secret.
+func (t *tailBuffer) LastLine() string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	lines := strings.FieldsFunc(string(t.buf), func(r rune) bool { return r == '\n' || r == '\r' })
+	for i := len(lines) - 1; i >= 0; i-- {
+		l := strings.TrimSpace(lines[i])
+		if l == "" {
+			continue
+		}
+		if len(l) > stderrReasonBytes {
+			cut := stderrReasonBytes
+			for cut > 0 && !utf8.RuneStart(l[cut]) {
+				cut--
+			}
+			l = l[:cut] + "…"
+		}
+		return l
+	}
+	return ""
 }
 
 // CmdTimeout bounds a single external (shell) command invocation when > 0.
@@ -197,8 +225,9 @@ func RunCommandTimeout(ctx context.Context, timeout time.Duration, name string, 
 }
 
 // runBounded is the shared hardened exec core: stdout captured into a
-// maxSubprocessOutput-capped buffer, stderr passed through unless the caller
-// already set one (RunCommandTimeout captures it), WaitDelay set so a
+// maxSubprocessOutput-capped buffer, stderr passed through (its last line tailed into a
+// failure's error) unless the caller already set one (RunCommandTimeout
+// captures it), WaitDelay set so a
 // backgrounded grandchild can't hold the pipe open past the deadline, and the
 // command's whole process GROUP killed on cancellation (setProcessGroup) so no
 // child outlives it. The caller MUST build cmd via exec.CommandContext —
@@ -207,12 +236,21 @@ func RunCommandTimeout(ctx context.Context, timeout time.Duration, name string, 
 func runBounded(cmd *exec.Cmd) ([]byte, error) {
 	out := &cappedBuffer{limit: maxSubprocessOutput}
 	cmd.Stdout = out
+	var tail *tailBuffer
 	if cmd.Stderr == nil {
-		cmd.Stderr = os.Stderr
+		// The journal copy stays byte-identical; the tail only feeds the
+		// failure reason (D106).
+		tail = &tailBuffer{limit: stderrTailBytes}
+		cmd.Stderr = io.MultiWriter(os.Stderr, tail)
 	}
 	cmd.WaitDelay = subprocessWaitDelay
 	setProcessGroup(cmd)
 	if err := cmd.Run(); err != nil {
+		if tail != nil {
+			if l := tail.LastLine(); l != "" {
+				return nil, fmt.Errorf("%w; stderr: %s", err, l)
+			}
+		}
 		return nil, err
 	}
 	return out.buf.Bytes(), nil

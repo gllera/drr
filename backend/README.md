@@ -230,7 +230,7 @@ drr preview "https://example.com/x" -i "myfetch --token=$TOK"
 
 ### External command protocol
 
-The command receives a JSON **request** on `stdin` and must print a JSON **response** on `stdout`. `stderr` is passed through to the terminal — use it for logging. The process environment is inherited, so `DRR_*` and any credentials already in the environment are available to the command; the `drr.yaml` [`secrets:`](#secrets) scopes the feed's recipe/override **grants** are merged in too (overriding any ambient value of the same name).
+The command receives a JSON **request** on `stdin` and must print a JSON **response** on `stdout`. `stderr` is passed through to the terminal — use it for logging; when the command fails, its last non-empty stderr line (about 300 bytes at most) is appended to the fetch error as `; stderr: <line>` (D106). The process environment is inherited, so `DRR_*` and any credentials already in the environment are available to the command; the `drr.yaml` [`secrets:`](#secrets) scopes the feed's recipe/override **grants** are merged in too (overriding any ambient value of the same name).
 
 **Request** (stdin):
 
@@ -386,7 +386,7 @@ drr feed add -t "Feed" -u https://example.com/rss -r lower
 
 ### External mod protocol
 
-A pipeline step whose first word is not a built-in `#`-token is run as an external mod: `/bin/sh -c <step>` is invoked **once per item**, with the process environment inherited (plus the `drr.yaml` [`secrets:`](#secrets) scopes the feed's recipe/override grants, which override any ambient value of the same name) and `stderr` passed through to the terminal (use it for logging).
+A pipeline step whose first word is not a built-in `#`-token is run as an external mod: `/bin/sh -c <step>` is invoked **once per item**, with the process environment inherited (plus the `drr.yaml` [`secrets:`](#secrets) scopes the feed's recipe/override grants, which override any ambient value of the same name) and `stderr` passed through to the terminal (use it for logging; on failure its last non-empty line, about 300 bytes at most, is appended to the error as `; stderr: <line>`, D106).
 
 On the fetch path, an external mod gets `SRR_ASSET_DIR` pointing at the run's shared asset cache dir — so a mod may download or place a file there and reference it in `content` with a `#`-prefixed relative path, exactly like an external ingest command ([above](#self-hosting-files)); the automatic end-of-pipeline upload step then ships it to the store. Markers are resolved by name against that directory, so the environment variable is the whole contract: unlike external *ingest*, a mod's **working directory is always inherited** from drr's own process, on every path — a mod invoked by a relative path (`./mods/<name>.sh`) keeps working. `drr preview` leaves `SRR_ASSET_DIR` unset — a mod that places assets must detect that and pass items through untouched rather than writing markers nothing will ever upload.
 
