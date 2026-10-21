@@ -76,10 +76,13 @@
            whatever is open, a management dialog included, and kept here between
            shows. A transparent shell around its card, so a press on the shell is
            a press outside the card (it closes, except while it is the session
-           prompt); undimmed, a toast-sized notice rather than a card. -->
+           prompt); undimmed, a toast-sized notice rather than a card. Its text
+           is a live region: a message rewritten while it is up (a second
+           failure, the session prompt over a Retry popup) moves no focus, so
+           nothing else would announce it. -->
       <dialog class="srr-dialog srr-popup" aria-labelledby="srr-popup-text">
          <div class="srr-popup-card">
-            <span class="srr-popup-text" id="srr-popup-text"></span>
+            <span class="srr-popup-text" id="srr-popup-text" aria-live="assertive" aria-atomic="true"></span>
             <button class="srr-popup-retry srr-hidden">Retry</button>
             <button class="srr-popup-close" aria-label="Close">&times;</button>
          </div>

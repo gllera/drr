@@ -1,3 +1,6 @@
+import { readFileSync } from "node:fs"
+import { dirname, join } from "node:path"
+import { fileURLToPath } from "node:url"
 import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from "vitest"
 import { PACK_BASE } from "./base"
 import { srcColorIndex } from "./fmt"
@@ -3468,6 +3471,18 @@ describe("error popup", () => {
       await fail("second")
       expect(modal).toHaveBeenCalledTimes(1)
       expect(document.querySelector(".srr-popup-text")!.textContent).toBe("second")
+   })
+
+   // A message rewritten in place (a second failure, or the session prompt
+   // over an open Retry popup, where focus lands on the button that already
+   // has it) moves no focus, so only a live region says it: the real markup's
+   // text is one, and it names the dialog for the first show's focus move.
+   it("the popup's text is an assertive live region in the real markup", () => {
+      const html = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "..", "index.html"), "utf8")
+      const doc = new DOMParser().parseFromString(html, "text/html")
+      const text = doc.querySelector("dialog.srr-popup .srr-popup-text")!
+      expect([text.getAttribute("aria-live"), text.getAttribute("aria-atomic")]).toEqual(["assertive", "true"])
+      expect(doc.querySelector("dialog.srr-popup")!.getAttribute("aria-labelledby")).toBe(text.id)
    })
 
    it("Escape closes the popup, and focus goes back where it was", async () => {
