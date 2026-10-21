@@ -93,7 +93,10 @@ holds whitespace inside, or can be read or written by others. Leave both lines o
 not exist.
 
 `MemoryDenyWriteExecute=yes` suits drr itself (pure Go, no cgo); relax it only if an external
-ingest, pipe or asset command you configure needs to map executable memory. `drr serve` migrates an
+ingest, pipe or asset command you configure needs to map executable memory. A `MemoryMax=` above
+the service's own peak (`systemctl status drr` reports it) keeps one runaway from taking memory
+the box's other services need; drr refuses the feed content it knows can amplify the HTML
+parser's tree, so the cap is a backstop, not a limit drr works under. `drr serve` migrates an
 older `drr.db` at startup and does nothing else before it listens, so a restart is short; there is
 no recovery step after a crash (spec §3.3).
 

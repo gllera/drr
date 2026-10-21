@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"html"
+	"log/slog"
 	"net/url"
 	"strings"
 	"time"
@@ -30,6 +31,15 @@ var titlePolicy = bluemonday.StrictPolicy()
 // (ingest.Result.Lang), the last resort of the language stamp below; "" when
 // the source declares none, which is the common case.
 func processItem(ctx context.Context, processor *mod.Module, pipeline []string, i *mod.RawItem, feedLang string) error {
+	// Every parse below refuses content whose tree could amplify (D110),
+	// so the absolutizer, the language stamp and every DOM step would pass
+	// such an item through untouched: defuse it first, so the pipeline runs
+	// on a copy it can parse, and say so.
+	if mod.Amplifies(i.Content) {
+		slog.Warn("defusing item content that could amplify the HTML parser's tree",
+			"link", i.Link, "bytes", len(i.Content))
+		i.Content = mod.Defuse(i.Content)
+	}
 	// One content session for the whole item: the always-on steps below and
 	// every DOM-capable pipeline step share ONE parse of the content, and the
 	// string is materialized only at a boundary (a string-form step, or the

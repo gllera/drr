@@ -1,6 +1,7 @@
 package mod
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"io"
@@ -8,11 +9,16 @@ import (
 	"net/http"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/andybalholm/cascadia"
 	"github.com/go-shiori/dom"
 	readability "github.com/go-shiori/go-readability"
 	"golang.org/x/net/html"
+	"golang.org/x/net/html/charset"
+	"golang.org/x/text/runes"
+	"golang.org/x/text/transform"
+	"golang.org/x/text/unicode/norm"
 )
 
 // #readability fetches an item's Link and replaces Content with the article's
@@ -47,7 +53,9 @@ import (
 // redirect, before extracting (AbsolutizeNodes with page=true, D109): the
 // always-on absolutizer ran on the feed's markup before this step replaced it,
 // and the reader drops a reference left same-origin — a deal page's outbound
-// link and its images are typically root-relative.
+// link and its images are typically root-relative. A page whose tree could
+// amplify (pageAmplifies, D110) is refused before dom.Parse builds it, and
+// the item keeps its content.
 
 const (
 	// readabilityTimeout is the default per-article fetch budget (override with
@@ -159,7 +167,14 @@ func fetchReadable(ctx context.Context, client *http.Client, link string, maxBod
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return "", fmt.Errorf("unexpected status %d", resp.StatusCode)
 	}
-	doc, err := dom.Parse(io.LimitReader(resp.Body, maxBody))
+	page, err := io.ReadAll(io.LimitReader(resp.Body, maxBody))
+	if err != nil {
+		return "", err
+	}
+	if pageAmplifies(page) {
+		return "", fmt.Errorf("page refused: %w", ErrAmplifies)
+	}
+	doc, err := dom.Parse(bytes.NewReader(page))
 	if err != nil {
 		return "", err
 	}
@@ -226,4 +241,62 @@ func extractSelector(doc *html.Node, sel cascadia.SelectorGroup) (string, error)
 		}
 	}
 	return strings.TrimSpace(b.String()), nil
+}
+
+// pageAmplifies is Amplifies over a fetched page as dom.Parse reads it
+// (D110). dom.Parse does not parse the page's bytes: it guesses their
+// charset (chardet), decodes them, removes soft hyphens and NFC-normalizes the
+// text, and each step can make markup the bytes do not show: '<', U+00AD, 'b'
+// is a tag once the soft hyphen goes, U+0338 after '<', '>' or '=' composes
+// it away, U+212A (KELVIN SIGN) becomes 'K', and a UTF-16 or ISO-2022-JP page
+// shows no tag to a scan of its bytes. The guess cannot be had without
+// chardet, so the page is scanned as its bytes and as each reading the guess
+// could give it that moves its markup; any flag refuses the page.
+//
+// The other decodings chardet can pick are ASCII-compatible and stateless: a
+// byte below 0x80 decodes as itself, and a multibyte character can swallow
+// only a letter or '@[\]^_`{|}~' after its lead byte, never a delimiter. Their
+// markup is the bytes' or less, save for those three runes, and the only one
+// any of them yields is the soft hyphen: byte 0xAD in the single-byte ones,
+// which one view without those bytes covers, and A1 A9 in EUC-KR.
+func pageAmplifies(page []byte) bool {
+	views := [][]byte{page}
+	if bytes.IndexByte(page, 0xad) >= 0 {
+		views = append(views, bytes.ReplaceAll(page, []byte{0xad}, nil))
+	}
+	for _, d := range pageDecodings {
+		if !d.applies(page) {
+			continue
+		}
+		e, _ := charset.Lookup(d.label)
+		// A decoding error ends what the parser reads: scan the text before it.
+		view, _, _ := transform.Bytes(transform.Chain(e.NewDecoder(), norm.NFD, runes.Remove(runes.In(softHyphen)), norm.NFC), page)
+		views = append(views, view)
+	}
+	for _, v := range views {
+		if scanTree(bytes.NewReader(v), len(v)).reason != "" {
+			return true
+		}
+	}
+	return false
+}
+
+// softHyphen is U+00AD alone, the character dom.Parse removes.
+var softHyphen = &unicode.RangeTable{R16: []unicode.Range16{{Lo: 0xad, Hi: 0xad, Stride: 1}}}
+
+// pageDecodings are the readings pageAmplifies decodes in full, each where
+// its trigger shows in the bytes: UTF-8 behind the soft hyphen, U+0338 or
+// U+212A, UTF-16 behind its byte order mark (the only way chardet picks it),
+// ISO-2022-JP behind an escape, EUC-KR behind its soft hyphen.
+var pageDecodings = []struct {
+	label   string
+	applies func(page []byte) bool
+}{
+	{"UTF-8", func(p []byte) bool {
+		return bytes.Contains(p, []byte("\u00ad")) || bytes.Contains(p, []byte("\u0338")) || bytes.Contains(p, []byte("\u212a"))
+	}},
+	{"UTF-16BE", func(p []byte) bool { return bytes.HasPrefix(p, []byte{0xfe, 0xff}) }},
+	{"UTF-16LE", func(p []byte) bool { return bytes.HasPrefix(p, []byte{0xff, 0xfe}) }},
+	{"ISO-2022-JP", func(p []byte) bool { return bytes.IndexByte(p, 0x1b) >= 0 }},
+	{"EUC-KR", func(p []byte) bool { return bytes.Contains(p, []byte{0xa1, 0xa9}) }},
 }

@@ -223,6 +223,9 @@ Embedding (the Go module root is `backend/`, and `go:embed` cannot reach outside
   from `inbox.go` into `fetch_commit.go` before `inbox.go` went, and are gone since D107: the feed embeds
   `engine.FetchState`, so the guard is `==` and the fold an assignment.
   srr's relative `ab` charge (`priorAssetBytes`) is replaced by §3.4's `asset_refs.size` rule.
+  Content whose HTML tree could amplify (formatting elements the parser clones block after
+  block) is never parsed on the write path: the pipeline defuses such an item first and every
+  parse of content refuses it (D110).
 - Recipes and scoped secrets (SEC5), the dedup seen pool (`dd`/`dt`, the `window` bit, flood cap, eviction),
   per-feed expiry, watch rules, OPML import/export and `feed apply`, the notify hook, the admin
   console, the MCP tools (19, stdio and `/mcp` in `serve`, D93, D94), `store export/import` (minus the syndication member).

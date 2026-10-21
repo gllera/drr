@@ -1,8 +1,10 @@
 package mod
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -14,6 +16,7 @@ import (
 
 	"github.com/andybalholm/cascadia"
 	"golang.org/x/text/encoding/charmap"
+	"golang.org/x/text/encoding/unicode"
 )
 
 // A page with real article structure wrapped in nav/footer chrome so the
@@ -576,5 +579,97 @@ func TestReadabilityCancelledContextReturnsErr(t *testing.T) {
 	item := &RawItem{GUID: 4, Content: "<p>teaser</p>", Link: srv.URL}
 	if err := New().Process(ctx, "#readability", item); !errors.Is(err, context.Canceled) {
 		t.Fatalf("Process err = %v, want context.Canceled", err)
+	}
+}
+
+// amplifyingPages are pages whose tree could amplify (D110): as their bytes
+// show, and only once dom.Parse has decoded them, removed their soft hyphens
+// and normalized them, which turns a '<', U+00AD, 'b' into a tag. All but the
+// first are viewsOnly: a scan of their bytes passes them.
+func amplifyingPages(t *testing.T) map[string][]byte {
+	t.Helper()
+	page := func(body string) string {
+		return "<!DOCTYPE html><html><head><title>T</title></head><body><article>" + body + "</article></body></html>"
+	}
+	utf16, err := unicode.UTF16(unicode.LittleEndian, unicode.UseBOM).NewEncoder().String(page(pile(500, 32<<10, boldID)))
+	if err != nil {
+		t.Fatalf("encode: %v", err)
+	}
+	return map[string][]byte{
+		"500 distinct b": []byte(page(pile(500, 64<<10, boldID))),
+		"500 distinct b behind soft hyphens": []byte(page(pile(500, 64<<10, func(i int) string {
+			return fmt.Sprintf("<\u00adb id=\"%d\">", i)
+		}))),
+		"500 distinct b in UTF-16": []byte(utf16),
+		// Two JIS X 0208 characters read as "<!--" by a scan of the bytes,
+		// whose comment would swallow the tags after them.
+		"500 distinct b behind ISO-2022-JP": []byte(page("\x1b$B<!--\x1b(B" + pile(500, 32<<10, boldID))),
+		// The single-byte charsets' soft hyphen, and EUC-KR's.
+		"500 distinct b behind Latin-1 soft hyphens": []byte(page(pile(500, 64<<10, func(i int) string {
+			return fmt.Sprintf("<\xadb id=\"%d\">", i)
+		}))),
+		"500 distinct b behind EUC-KR soft hyphens": []byte(page(pile(500, 64<<10, func(i int) string {
+			return fmt.Sprintf("<\xa1\xa9b id=\"%d\">", i)
+		}))),
+	}
+}
+
+// viewsOnly are the amplifyingPages a scan of their bytes passes.
+var viewsOnly = []string{
+	"500 distinct b behind soft hyphens", "500 distinct b in UTF-16",
+	"500 distinct b behind ISO-2022-JP", "500 distinct b behind Latin-1 soft hyphens",
+	"500 distinct b behind EUC-KR soft hyphens",
+}
+
+// TestReadabilityRefusesAnAmplifyingPage: #readability refuses such a page
+// before dom.Parse builds its tree, keeping the item's content, at a cost
+// linear in the page.
+func TestReadabilityRefusesAnAmplifyingPage(t *testing.T) {
+	for name, page := range amplifyingPages(t) {
+		t.Run(name, func(t *testing.T) {
+			link, _ := redirectedPage(t, page, "text/html")
+			item := &RawItem{GUID: 1, Title: "T", Content: "<p>teaser</p>", Link: link}
+			var err error
+			got := allocated(func() { err = New().Process(context.Background(), "#readability", item) })
+			if err != nil {
+				t.Fatalf("Process: %v", err)
+			}
+			if item.Content != "<p>teaser</p>" {
+				t.Errorf("content replaced: %.200q", item.Content)
+			}
+			if bound := 2 * linearAlloc * uint64(len(page)); !raceEnabled && got > bound {
+				t.Errorf("allocated %d bytes from a %d-byte page, want at most %d", got, len(page), bound)
+			}
+		})
+	}
+}
+
+// TestPageAmplifiesReadsThePageAsDomParseDoes: the viewsOnly pages pass a
+// scan of their bytes, so only the decoded views flag them; ordinary pages in
+// other encodings pass every view.
+func TestPageAmplifiesReadsThePageAsDomParseDoes(t *testing.T) {
+	pages := amplifyingPages(t)
+	for name, page := range pages {
+		if !pageAmplifies(page) {
+			t.Errorf("%s: pageAmplifies = false, want true", name)
+		}
+	}
+	for _, name := range viewsOnly {
+		if page := pages[name]; scanTree(bytes.NewReader(page), len(page)).reason != "" {
+			t.Errorf("%s: its bytes alone flag it, so it no longer tests a decoded view", name)
+		}
+	}
+	latin1, err := charmap.ISO8859_1.NewEncoder().String(readabilityArticleHTML + "<p>Teléfono rebajado, envío gratis.\u00ad</p>")
+	if err != nil {
+		t.Fatalf("encode: %v", err)
+	}
+	for name, page := range map[string]string{
+		"utf-8":  readabilityArticleHTML + "<p>日本語のテキスト、Teléfono\u00ad.</p>",
+		"latin1": latin1,
+		"ascii":  readabilityArticleHTML,
+	} {
+		if pageAmplifies([]byte(page)) {
+			t.Errorf("%s: an ordinary page flagged", name)
+		}
 	}
 }

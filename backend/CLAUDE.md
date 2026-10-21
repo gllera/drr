@@ -44,7 +44,7 @@ untagged binary serves the stub page instead of the reader).
 |---|---|
 | `.` (main) | The CLI (kong), `drr serve` and its routes, the MCP server, the fetch cycle, and the store session (`db.go`) the commands use over the engine |
 | `engine/` | The whole storage layer (D74): `drr.db` and every SQL statement, the article rows and their `bodies` rows (`member.go`: the member encoding), the write protocol, the read side (state, pages, search), read state, expiry, asset accounting, `store check`/`--repair` (SQL only, each body's gzip framing against its `isize` included, an article without a body row and a body row without an article, then a listing of `assets/` whose stranded atomic-write leftovers are warnings, D78; a repair deletes an orphan body and refuses over a failing `integrity_check`, a damaged body or a bodiless article), FTS5's merge policy (`ftsmerge.go`, D78: `ensureFTSConfig` and `MergeFTS`, one budgeted merge round per write transaction) and `drr.db`'s whole-file operations (`backup.go`, D78: `BackupTo`, `VACUUM INTO` a temporary name, a new `instance` written into it (D99), fsynced, then hard-linked or renamed into place; `Vacuum`, `VACUUM` on the write connection then a `TRUNCATE` checkpoint; `ReferencedAssetKeys` over a snapshot). It also holds `drr.db`'s connection layer (`sqldb.go`, `schema.go`: the mandatory pragmas, the read pool and the one-connection write pool, the migrations — one baseline creates schema 5, its DDL verbatim the text the retired 1–5 chain left and pinned by `backend/engine/testdata/schema.sql`, and a store below 5 is refused with the tag `drr-schema-chain-final` named (D100) — and the per-write preconditions) and the `assets/` tree's five `Asset*` methods on `*Store` plus `SweepTempLeftovers`, the store-wide sweep of stale `<key>.tmp.<pid>.<n>` leftovers (`assetstore.go`) |
-| `mod/` | The content pipeline's modules (`#sanitize`, `#minify`, `#readability`, `#filter`, `#dedupmedia`, `#unlazy`, `#embed`, `#enclosure`, `#untrack`, `#selfhost`), external mods, the subprocess environment and secret scopes |
+| `mod/` | The content pipeline's modules (`#sanitize`, `#minify`, `#readability`, `#filter`, `#dedupmedia`, `#unlazy`, `#embed`, `#enclosure`, `#untrack`, `#selfhost`), external mods, the subprocess environment and secret scopes, and the HTML parser's amplification guard (`amplify.go`, D110: `ParseBodyFragment`, the write path's one parse, refuses content whose tree could amplify; `processItem` defuses such an item before the pipeline; `#readability` refuses such a page) |
 | `ingest/` | Ingest strategies: the built-in `#feed` parser and discovery, and the external-command protocol |
 | `importer/`, `internal/srrimport/` | `drr import srr` (spec §6), over srr's v3 decoders frozen at `drr-fork-point` (no coverage floor; never edited except to follow a decoder bug, and once for D96's move to `jsonx`) |
 | `internal/jsonx/` | encoding/json/v2 set to behave as encoding/json did (D96): `Marshal`, `MarshalIndent` and `Encode` write v1's bytes, `Unmarshal` and `NewDecoder` read with v1's leniency; `jsonx_test.go` pins both against v1's captured output |
@@ -376,6 +376,16 @@ masked.
   new instance, the old one 412, D99);
   `leftover_sweep_test.go` (`TestCloseCycleSweepsStrandedLeftovers`) and
   `leftover_sweep_linux_test.go` (`TestServeStartupSweepsStrandedLeftovers`) the leftover sweep.
+- **The write path's parse (D110)** — `mod/amplify_test.go`: `TestAmplifiesFlagsTheRepros`
+  (the measured shapes and the ways around a plain count), `TestAmplifiesPassesOrdinaryHTML`, the
+  allocation bounds (`TestParseBodyFragmentRefusesAmplifyingContent`,
+  `TestSessionBoundsAmplifyingContent`, and `TestReadabilityRefusesAnAmplifyingPage` with
+  `TestPageAmplifiesReadsThePageAsDomParseDoes` beside it), `Defuse` (`TestDefuse*`) and the model
+  against the parser (`TestScanTreeChargesEveryClone`, and the fuzz target
+  `FuzzPipelineBoundsTheTree`); `TestProcessItemDefusesAmplifyingContent` the pre-pipeline defuse.
+  The allocation bounds skip under `-race` (`mod/race_test.go`). `amplify_probe_test.go`'s
+  `TestHTMLAmplifyProbe` measured the limits over a data dir copy and `.body`/`.html` files
+  `DRR_HTML_PROBE` names, skipped without it; a measurement, never a gate.
 - **Helpers** — `testhelpers_test.go` (`testGlobals`, which also uninstalls the on-demand cycles'
   shutdown context and fails a test that leaves a fetch cycle holding the cycle slot, D104;
   `setupTestDB`, `captureCmdStdout`, `getOptional`),

@@ -650,3 +650,34 @@ func TestProcessItemAbsolutizeNoOp(t *testing.T) {
 		t.Errorf("absolute-only content re-rendered: %q", i.Content)
 	}
 }
+
+// TestProcessItemDefusesAmplifyingContent: content whose parse could amplify
+// (D110; 500 distinct <b id> elements over <p> blocks, a 1.2 GB tree from
+// 64 KiB) is defused before the first step, with a WARN naming the item, so
+// the always-on passes and the DOM steps run on a copy they can parse instead
+// of passing the item through untouched.
+func TestProcessItemDefusesAmplifyingContent(t *testing.T) {
+	logs := captureLogs(t)
+	var b strings.Builder
+	b.WriteString("<p>")
+	for i := range 500 {
+		fmt.Fprintf(&b, `<b id="%d">`, i)
+	}
+	for b.Len() < 64<<10 {
+		b.WriteString(`<p>x <img src="/i.jpg">`)
+	}
+	i := &mod.RawItem{GUID: 1, Title: "t", Content: b.String(), Link: "https://example.com/post/1"}
+	if err := processItem(context.Background(), mod.New(), []string{"#untrack"}, i, ""); err != nil {
+		t.Fatalf("processItem: %v", err)
+	}
+	if mod.Amplifies(i.Content) || strings.Contains(i.Content, "<b") {
+		t.Errorf("content not defused: %.200q", i.Content)
+	}
+	if !strings.Contains(i.Content, `<p>x <img src="https://example.com/i.jpg"/>`) {
+		t.Errorf("the absolutizer did not reach the defused copy: %.200q", i.Content)
+	}
+	if out := logs.String(); !strings.Contains(out, "level=WARN") || !strings.Contains(out, "could amplify") ||
+		!strings.Contains(out, "https://example.com/post/1") {
+		t.Errorf("no WARN naming the item: %q", out)
+	}
+}
