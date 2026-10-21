@@ -129,25 +129,6 @@ function sweepForeignScopes(inst: string): void {
    if (names.size) controller.postMessage({ type: "unpin", names: [...names], base: PACK_BASE.href })
 }
 
-// Release the live scopes whose article left the saved set without a
-// toggle made here: an un-save made on another device arrives as an adopted
-// state (or a queued op replayed over it), which never writes savedToggle, so
-// its pins would otherwise live as long as the instance. Only a LEAVER is
-// released: a save made elsewhere pins nothing (no registry entry, no loop).
-// Before boot has installed an instance ("") there is nothing to compare.
-function releaseUnsaved(inst: string, saved: readonly number[]): void {
-   const controller = navigator.serviceWorker?.controller
-   if (!controller || inst === "") return
-   const prefix = `${SAVED_TOKEN}:${inst}:`
-   const live = new Set(saved)
-   const names = new Set<string>()
-   for (const key of listPins().keys()) {
-      if (!key.startsWith(prefix)) continue
-      if (!live.has(Number(key.slice(prefix.length)))) for (const n of dropPinScope(key)) names.add(n)
-   }
-   if (names.size) controller.postMessage({ type: "unpin", names: [...names], base: PACK_BASE.href })
-}
-
 // FMT2a as a response to the ★ toggle (model.savedToggle, written only by
 // saved.toggleSaved): the article that joined the set gets its assets pinned,
 // one that left gets them released. Every save and un-save — the reader's star,
@@ -166,16 +147,6 @@ export function initSavedAssets(): () => void {
       () => model.instance(),
       (inst) => sweepForeignScopes(inst),
    )
-   const stopUnsaved = onChange(
-      () => [model.instance(), model.saved()] as const,
-      // An instance change is the sweep's (the set it was adopted with is the
-      // new instance's, and an id names another article): only a set that
-      // changed under the SAME instance releases.
-      ([inst, saved], [prevInst]) => {
-         if (inst === prevInst) releaseUnsaved(inst, saved)
-      },
-      (a, b) => a[0] === b[0] && a[1] === b[1],
-   )
    const stopToggle = onChange(
       () => model.savedToggle(),
       (t) => {
@@ -185,7 +156,6 @@ export function initSavedAssets(): () => void {
    )
    return () => {
       stopSweep()
-      stopUnsaved()
       stopToggle()
    }
 }
