@@ -230,31 +230,47 @@ func RunCommandTimeout(ctx context.Context, timeout time.Duration, name string, 
 }
 
 // runBounded is the shared hardened exec core: stdout captured into a
-// maxSubprocessOutput-capped buffer, stderr passed through (its last line tailed into a
-// failure's error) unless the caller already set one (RunCommandTimeout
-// captures it), WaitDelay set so a
-// backgrounded grandchild can't hold the pipe open past the deadline, and the
-// command's whole process GROUP killed on cancellation (setProcessGroup) and
-// again once Run returns (killProcessGroup), so no child outlives the call. The caller MUST build cmd via exec.CommandContext —
+// maxSubprocessOutput-capped buffer, stderr passed through (its last line tailed
+// into a failure's error) unless the caller already set one (RunCommandTimeout
+// captures it), WaitDelay set so a backgrounded grandchild can't hold the stdout
+// pipe open past the deadline, and the command's whole process GROUP killed on
+// cancellation (setProcessGroup) and again once it exits (killProcessGroup), so
+// no child outlives the call. The caller MUST build cmd via exec.CommandContext —
 // os/exec rejects a Cancel hook on a context-less Cmd at Start — and sets any
 // stdin/env/dir.
 func runBounded(cmd *exec.Cmd) ([]byte, error) {
 	out := &cappedBuffer{limit: maxSubprocessOutput}
 	cmd.Stdout = out
 	var tail *tailBuffer
+	var stderrW *os.File
+	join := func() {}
 	if cmd.Stderr == nil {
 		// The journal copy stays byte-identical; the tail only feeds the
 		// failure reason (D106).
 		tail = &tailBuffer{limit: stderrTailBytes}
-		cmd.Stderr = io.MultiWriter(os.Stderr, tail)
+		var err error
+		if stderrW, join, err = stderrPipe(io.MultiWriter(os.Stderr, tail)); err != nil {
+			return nil, err
+		}
+		cmd.Stderr = stderrW
 	}
 	cmd.WaitDelay = subprocessWaitDelay
 	setProcessGroup(cmd)
-	err := cmd.Run()
-	// Cancel's group kill only fires when the context is done before the leader
-	// exits; sweep the group after every run so a `foo & exit 0` grandchild
-	// cannot outlive the call (D105).
-	killProcessGroup(cmd)
+	err := cmd.Start()
+	if stderrW != nil {
+		// The child holds its own copy; ours would keep the copy from ever
+		// reaching EOF.
+		_ = stderrW.Close()
+	}
+	if err == nil {
+		err = cmd.Wait()
+		// Cancel's group kill only fires when the context is done before the
+		// leader exits; sweep the group after every run so a `foo & exit 0`
+		// grandchild cannot outlive the call (D105). That also closes the
+		// stderr pipe for the copy below.
+		killProcessGroup(cmd)
+	}
+	join()
 	if err != nil {
 		if tail != nil {
 			if l := tail.LastLine(); l != "" {
@@ -264,6 +280,35 @@ func runBounded(cmd *exec.Cmd) ([]byte, error) {
 		return nil, err
 	}
 	return out.buf.Bytes(), nil
+}
+
+// stderrPipe gives a command an *os.File stderr whose read end drr copies to
+// dst on its own goroutine. A Stderr that is not a file would make os/exec copy
+// it and Wait for that pipe to close, so an exit-0 command whose background
+// child keeps only stderr (`helper >/dev/null &`) would stall the call until
+// WaitDelay and then fail it. join waits for the copy to reach EOF, which the
+// group kill brings at once, and gives up after subprocessWaitDelay on a child
+// that left the group (setsid): its copy then runs on, unread, until it exits.
+// dst must be safe for that late write (tailBuffer locks).
+func stderrPipe(dst io.Writer) (w *os.File, join func(), err error) {
+	r, w, err := os.Pipe()
+	if err != nil {
+		return nil, nil, err
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_, _ = io.Copy(dst, r)
+		_ = r.Close()
+	}()
+	return w, func() {
+		t := time.NewTimer(subprocessWaitDelay)
+		defer t.Stop()
+		select {
+		case <-done:
+		case <-t.C:
+		}
+	}, nil
 }
 
 type RawItem struct {
