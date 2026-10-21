@@ -298,6 +298,11 @@ func commitImportedFeeds(ctx context.Context, db *DB, feeds []*Feed) error {
 		if err := normalizeFeed(c, recipes); err != nil {
 			return err
 		}
+		// An OPML outline carries no ingest or pipe, but the commit is a feed
+		// writer like any other (D114).
+		if err := refuseNewCommands(ctx, db, feedCLI(true), c.Ingest, c.Pipe); err != nil {
+			return err
+		}
 		if err := db.AddFeed(ctx, c); err != nil {
 			return err
 		}

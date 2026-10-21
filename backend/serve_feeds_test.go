@@ -338,6 +338,8 @@ func TestServeFeedSaveRoundTripsIngestPipe(t *testing.T) {
 	db, _ := setupTestDB(t)
 	stubPassthroughResolve()
 	seedFeed(t, db, &Feed{Title: "Chan", URL: "https://t.example.com/feed"})
+	// Over HTTP a feed may only name a stored command (D114): the CLI's path stores it first.
+	storeCommands(t, "held", "my-fetcher")
 
 	rec := doReq(t, newMux(), "PUT", "/api/feeds/0",
 		`{"title":"Chan","url":"https://t.example.com/feed","ingest":"my-fetcher","pipe":["#readability","#default"]}`)

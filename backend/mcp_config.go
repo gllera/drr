@@ -13,7 +13,8 @@ import (
 // The watch-rule and recipe tools (D93). Each wraps the CLI's validated
 // helper (validateWatchRule, removeWatchRule, setRecipe, removeRecipe), so a
 // rule or recipe set here passes exactly the checks `drr watch set` and
-// `drr recipe set` apply. Each write is one withDBCtx write session.
+// `drr recipe set` apply, and over /mcp the command check of a remote caller
+// (D114). Each write is one withDBCtx write session.
 
 type watchRuleOut struct {
 	Name  string `json:"name" jsonschema:"The watch rule's name, also the reader's lane label."`
@@ -196,7 +197,7 @@ func addConfigTools(s *mcp.Server) {
 	mcp.AddTool(s, &mcp.Tool{
 		Name:        "drr_set_recipe",
 		Title:       "Set a recipe",
-		Description: "Add or fully replace a named processing recipe (ingest step, pipeline, secret scopes), validated like `drr recipe set`. WRITES the store. A step or ingest that does not start with # is a SHELL COMMAND that will run on every fetch of every feed using the recipe, and the recipe named `default` applies to every feed without a recipe of its own. Returns the recipe as stored. Briefly takes the store lock, so it can report that the store is busy mid-fetch-cycle; retry then.",
+		Description: "Add or fully replace a named processing recipe (ingest step, pipeline, secret scopes), validated like `drr recipe set`. WRITES the store. A step or ingest that does not start with # is a SHELL COMMAND that will run on every fetch of every feed using the recipe, and the recipe named `default` applies to every feed without a recipe of its own. Returns the recipe as stored. Briefly takes the store lock, so it can report that the store is busy mid-fetch-cycle; retry then." + mcpCommandRule,
 		Annotations: &mcp.ToolAnnotations{
 			DestructiveHint: new(true), // overwrites a recipe of the same name
 			IdempotentHint:  true,

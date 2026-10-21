@@ -158,8 +158,9 @@ func newMuxMCP(shell fs.FS, mcpH http.Handler) http.Handler {
 	// "/api/" (any method) hands the request to the API mux, whose method
 	// patterns answer 405 for a wrong method; the methodless "/" is the shell,
 	// which answers 405 itself. A "GET /" catch-all would instead win GET
-	// /api/preview and answer it 200 (decision D15).
-	root.Handle("/api/", apiHeaders(fetchOnly(api)))
+	// /api/preview and answer it 200 (decision D15). Every API request is a
+	// remote caller's, which may not introduce a shell command (D114).
+	root.Handle("/api/", apiHeaders(fetchOnly(remoteCallers(api))))
 	if mcpH != nil {
 		root.Handle("/mcp", mcpH)
 	}

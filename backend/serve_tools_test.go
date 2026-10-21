@@ -150,12 +150,16 @@ func TestProbeBodyOverrides(t *testing.T) {
 		t.Errorf("preview through a dropping recipe = %q, want none", got)
 	}
 	ingest := `printf '{"items":[{"title":"from ingest","link":"https://e.example/i"}]}'`
+	wire := `printf '{"title":"wire","items":[]}'`
+	// A probe over HTTP runs only a stored command (D114): the CLI's path stores both first.
+	storeCommands(t, "held", ingest)
+	storeCommands(t, "held-wire", wire)
 	if got := previewTitles(t, probeBody(t, map[string]any{"url": url, "ingest": ingest})); len(got) != 1 || got[0] != "from ingest" {
 		t.Errorf("preview with an ingest override = %q, want [\"from ingest\"]", got)
 	}
 
 	rec := doReq(t, newMux(), "POST", "/api/resolve",
-		probeBody(t, map[string]any{"url": "https://x.example/f", "ingest": `printf '{"title":"wire","items":[]}'`}))
+		probeBody(t, map[string]any{"url": "https://x.example/f", "ingest": wire}))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("resolve status = %d (%s)", rec.Code, rec.Body)
 	}
@@ -480,6 +484,9 @@ func TestPreviewSecretScopeGrant(t *testing.T) {
 	setSecretScopeFixture(t)
 
 	ingest := fmt.Sprintf(`printf '{"items":[{"title":"%%s","link":"https://e.example/i"}]}' "$%s"`, secretScopeEnv)
+	// A probe over HTTP runs only a stored command (D114): the CLI's path
+	// stores it first, on a recipe the probe does not use.
+	storeCommands(t, "held", ingest)
 	title := func(secrets []string) string {
 		t.Helper()
 		got := previewTitles(t, probeBody(t, map[string]any{"url": "https://x.example/f", "ingest": ingest, "secrets": secrets}))

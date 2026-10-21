@@ -107,7 +107,7 @@ func resolveProbe(ctx context.Context, recipeName, ingestOverride string, secret
 	if !validFeedURL(rawURL) {
 		return resolveFeedOut{}, fmt.Errorf("invalid url %q", rawURL)
 	}
-	recipes, err := loadRecipes(ctx)
+	recipes, err := probeRecipes(ctx, "drr feed add", ingestOverride, nil)
 	if err != nil {
 		return resolveFeedOut{}, err
 	}
@@ -130,11 +130,28 @@ func resolveProbe(ctx context.Context, recipeName, ingestOverride string, secret
 // recipes are read in a short read-only scope that closes before the network
 // preview starts.
 func previewURL(ctx context.Context, recipeName string, pipeOverride []string, ingestOverride string, secretsOverride []string, rawURL string) ([]*Item, error) {
-	recipes, err := loadRecipes(ctx)
+	recipes, err := probeRecipes(ctx, "drr preview", ingestOverride, pipeOverride)
 	if err != nil {
 		return nil, err
 	}
 	return renderPreview(ctx, recipes, recipeName, pipeOverride, ingestOverride, secretsOverride, rawURL)
+}
+
+// probeRecipes reads the store's recipes for a probe, in a short read-only
+// scope that closes before the probe's network I/O, refusing in the same read
+// a remote caller's override that names a new shell command (D114): the
+// probes run the ingest and pipe they are handed, exactly as given.
+func probeRecipes(ctx context.Context, cli, ingestOverride string, pipeOverride []string) (map[string]Recipe, error) {
+	var recipes map[string]Recipe
+	err := withDBCtx(ctx, false, func(ctx context.Context, db *DB) error {
+		if err := refuseNewCommands(ctx, db, cli, ingestOverride, pipeOverride); err != nil {
+			return err
+		}
+		var err error
+		recipes, err = db.Recipes(ctx)
+		return err
+	})
+	return recipes, err
 }
 
 // renderPreview fetches url through the resolved recipe's ingest, runs the

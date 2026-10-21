@@ -60,6 +60,10 @@ func truncateRunes(s string, maxRunes int) (string, bool) {
 	return s, false
 }
 
+// mcpCommandRule closes the description of every tool that takes an ingest or
+// a pipe (D114): over /mcp such a shell command must already be stored.
+const mcpCommandRule = " Over HTTP (/mcp), an ingest or a pipe step that does not start with # must be a shell command this store already holds on a feed or a recipe: a new one is refused, and only the CLI can add it."
+
 // --- drr_list_articles ------------------------------------------------------
 
 type listArticlesIn struct {
@@ -636,21 +640,21 @@ func addMCPTools(s *mcp.Server) {
 	mcp.AddTool(s, &mcp.Tool{
 		Name:        "drr_preview_feed",
 		Title:       "Preview a feed through a recipe",
-		Description: "Dry-run a URL through drr's ingest and processing pipeline and return the articles it WOULD store, without storing anything. Use it to check how a candidate subscription renders, or to test a recipe/pipe change before applying it. PERFORMS OUTBOUND REQUESTS: it fetches the given URL, and pipeline steps such as #readability or #selfhost fetch the linked article pages and their media.",
+		Description: "Dry-run a URL through drr's ingest and processing pipeline and return the articles it WOULD store, without storing anything. Use it to check how a candidate subscription renders, or to test a recipe/pipe change before applying it. PERFORMS OUTBOUND REQUESTS: it fetches the given URL, and pipeline steps such as #readability or #selfhost fetch the linked article pages and their media." + mcpCommandRule,
 		Annotations: previewTool(),
 	}, mcpPreviewFeed)
 
 	mcp.AddTool(s, &mcp.Tool{
 		Name:        "drr_resolve_feed",
 		Title:       "Resolve a feed URL",
-		Description: "Probe a URL and report the canonical feed URL, the feed's own title and its current item count — the cheap look-before-you-subscribe check. A homepage that advertises a feed folds to that feed's URL. PERFORMS AN OUTBOUND REQUEST to the given URL. Reads nothing from and writes nothing to the store; advisory only, since drr_add_feed re-resolves server-side.",
+		Description: "Probe a URL and report the canonical feed URL, the feed's own title and its current item count — the cheap look-before-you-subscribe check. A homepage that advertises a feed folds to that feed's URL. PERFORMS AN OUTBOUND REQUEST to the given URL. Reads nothing from and writes nothing to the store; advisory only, since drr_add_feed re-resolves server-side." + mcpCommandRule,
 		Annotations: previewTool(),
 	}, mcpResolveFeed)
 
 	mcp.AddTool(s, &mcp.Tool{
 		Name:        "drr_add_feed",
 		Title:       "Add a feed",
-		Description: "Subscribe to a new feed. Additive: it creates a feed and never alters or removes an existing one; a URL another feed already holds is refused, naming that feed's id. PERFORMS AN OUTBOUND REQUEST — subscribe-time discovery probes the URL, folding a homepage to the feed it advertises and rejecting an unresolvable one. Briefly takes the store lock, so it can report that the store is busy mid-fetch-cycle; retry then.",
+		Description: "Subscribe to a new feed. Additive: it creates a feed and never alters or removes an existing one; a URL another feed already holds is refused, naming that feed's id. PERFORMS AN OUTBOUND REQUEST — subscribe-time discovery probes the URL, folding a homepage to the feed it advertises and rejecting an unresolvable one. Briefly takes the store lock, so it can report that the store is busy mid-fetch-cycle; retry then." + mcpCommandRule,
 		Annotations: &mcp.ToolAnnotations{
 			// Writes, but only ever adds a feed — nothing existing is touched.
 			// Not idempotent: the second identical call is refused (D4).
@@ -662,7 +666,7 @@ func addMCPTools(s *mcp.Server) {
 	mcp.AddTool(s, &mcp.Tool{
 		Name:        "drr_update_feed",
 		Title:       "Update a feed",
-		Description: "Change an existing feed's settings. MERGE SEMANTICS: only the fields you supply are changed, everything omitted is kept as-is. Destructive in that supplied fields overwrite stored values — and changing `url` additionally resets the feed's etag/watermark state (its dedup memory is kept). Changing `url` PERFORMS AN OUTBOUND REQUEST (subscribe-time discovery). Briefly takes the store lock, so it can report that the store is busy mid-fetch-cycle; retry then.",
+		Description: "Change an existing feed's settings. MERGE SEMANTICS: only the fields you supply are changed, everything omitted is kept as-is. Destructive in that supplied fields overwrite stored values — and changing `url` additionally resets the feed's etag/watermark state (its dedup memory is kept). Changing `url` PERFORMS AN OUTBOUND REQUEST (subscribe-time discovery). Briefly takes the store lock, so it can report that the store is busy mid-fetch-cycle; retry then." + mcpCommandRule,
 		Annotations: &mcp.ToolAnnotations{
 			// Overwrites stored settings, so destructive; but re-applying the
 			// same arguments lands on the same state, so idempotent. Open-world

@@ -129,8 +129,9 @@ are in [`backend/docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md). Read the section 
   `shutdownGrace` after the shutdown context `serve` and `mcp` install (`setStop`), and both
   wait for it (`drain`) before main closes the store. `notify.go` is the failure hook;
   `progress.go` the status line.
-- **HTTP** — `cmd_serve.go` builds the mux (`/api/` → the API with its headers and the fetch-only
-  guard; `/assets/`; `/` → the shell; `hostGuard` around everything) and the admin routes.
+- **HTTP** — `cmd_serve.go` builds the mux (`/api/` → the API with its headers, the fetch-only
+  guard and the remote-caller mark of `command_authority.go`, D114; `/assets/`; `/` → the shell;
+  `hostGuard` around everything) and the admin routes.
   `serve_reader.go`, `serve_list.go`, `serve_article.go` and `serve_marks.go` are the read API;
   `serve_assets.go` is `/assets/*` (the fixed type table); `serve_shell.go` and `shell_mime.go`
   serve the embedded reader. `serve_mcp.go` is the `/mcp` route (bearer check, stateless JSON
@@ -250,9 +251,13 @@ Spec §2.3, §3.3–§3.5 and §2.6 have the reasons; these are the rules an ord
   value. `decodeJSON` reads them with `encoding/json/v2` (D95): a member named twice or invalid
   UTF-8 is a 400, and names match their fields exactly; `drr feed apply` and `feed edit` decode
   their documents the same way. Every other read and write goes through `drr/internal/jsonx`
-  (D96), which keeps encoding/json's bytes (the API vectors pin them). The srr fix's attack
-  corpus in `cmd_serve_test.go` stays byte-identical (3b-d); new reader-route cases go in
-  `serve_contract_test.go`.
+  (D96), which keeps encoding/json's bytes (the API vectors pin them). Over HTTP, `/api/*` and
+  `/mcp`, a write or a probe may name a shell command only when the store already holds it
+  verbatim on a feed or recipe (`command_authority.go`'s `refuseNewCommands`, called by
+  `setRecipe`, `upsertView`, `commitImportedFeeds`, `saveFeedTwoPhase`'s first phase and
+  `probeRecipes`; D114); a context without the remote mark is local (the CLI, stdio `drr mcp`)
+  and may add one. The srr fix's attack corpus in `cmd_serve_test.go` stays byte-identical
+  (3b-d); new reader-route cases go in `serve_contract_test.go`.
 - **Exported names keep srr's spelling** (D24): `SRR_ASSET_DIR` for external pipe steps,
   `SRR_NOTIFY_*` for the notify hook, and secret names inside `secrets:` scopes.
   `TestExportedEnvNamesKeepSRRPrefix` pins all three. Every configuration *input* is `DRR_*`.

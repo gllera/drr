@@ -209,7 +209,7 @@ An *ingest strategy* is the I/O + parse step that turns a subscription URL into 
 
 The effective strategy is resolved per feed. Each feed names one recipe (`-r/--recipe` at add/upd/import time; empty or absent ⇒ `default`) and may carry its own feed-level override (`-i/--ingest` on `feed add`/`upd`; `-i ""` clears it). First non-empty wins: the feed's own `ingest`, then its recipe's, then the `default` recipe's; if all are empty, the built-in `#feed` is used. Recipes are managed with `drr recipe`.
 
-Built-in strategy names start with `#` (only `#feed` ships built-in). **Any value that does not start with `#` is run as a shell command** via `/bin/sh -c`.
+Built-in strategy names start with `#` (only `#feed` ships built-in). **Any value that does not start with `#` is run as a shell command** via `/bin/sh -c`. Only a local process — the CLI or stdio `drr mcp` — can introduce one: over HTTP (the reader's management dialogs, the admin API, `/mcp`) a write or a preview may only use an ingest or pipe step the store already holds verbatim on a feed or recipe, and a new one is refused (D114).
 
 ```bash
 # Create a recipe that uses an external ingest command
@@ -388,7 +388,7 @@ drr feed add -t "Feed" -u https://example.com/rss -r lower
 
 ### External mod protocol
 
-A pipeline step whose first word is not a built-in `#`-token is run as an external mod: `/bin/sh -c <step>` is invoked **once per item**, with the process environment inherited (plus the `drr.yaml` [`secrets:`](#secrets) scopes the feed's recipe/override grants, which override any ambient value of the same name) and `stderr` passed through to the terminal (use it for logging; on failure its last non-empty line, about 300 bytes at most, is appended to the error as `; stderr: <line>`, D106).
+A pipeline step whose first word is not a built-in `#`-token is run as an external mod (a new one is added from the CLI, as an [ingest command](#selecting-a-strategy) is): `/bin/sh -c <step>` is invoked **once per item**, with the process environment inherited (plus the `drr.yaml` [`secrets:`](#secrets) scopes the feed's recipe/override grants, which override any ambient value of the same name) and `stderr` passed through to the terminal (use it for logging; on failure its last non-empty line, about 300 bytes at most, is appended to the error as `; stderr: <line>`, D106).
 
 On the fetch path, an external mod gets `SRR_ASSET_DIR` pointing at the run's shared asset cache dir — so a mod may download or place a file there and reference it in `content` with a `#`-prefixed relative path, exactly like an external ingest command ([above](#self-hosting-files)); the automatic end-of-pipeline upload step then ships it to the store. Markers are resolved by name against that directory, so the environment variable is the whole contract: unlike external *ingest*, a mod's **working directory is always inherited** from drr's own process, on every path — a mod invoked by a relative path (`./mods/<name>.sh`) keeps working. `drr preview` leaves `SRR_ASSET_DIR` unset — a mod that places assets must detect that and pass items through untouched rather than writing markers nothing will ever upload.
 

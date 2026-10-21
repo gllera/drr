@@ -64,7 +64,9 @@ failing: informational by the operator's decision (D77 (4)) until the store pass
   handlers by `backend/testdata/api-vectors.json`.
 - **The security baseline** (spec §2.6): a loopback `Host` on every route, `fetch()`-only `/api/*`,
   no side effect on a GET, strict CSPs and headers set by drr itself, `/assets/*` sandboxed with a
-  fixed type table, and the reader's rule for article URLs that resolve to its own origin.
+  fixed type table, and the reader's rule for article URLs that resolve to its own origin. Over
+  HTTP (`/api/*`, `/mcp`) a write or a probe may only name a shell command the store already holds;
+  only the CLI and stdio `drr mcp` add one (D114).
   Authentication is the reverse proxy's ([`docs/SELF-HOSTING.md`](docs/SELF-HOSTING.md)).
 - **The importer** (`drr import srr`, spec §6) builds a drr data dir from an srr store, read-only on
   the source, so drr could run beside srr.

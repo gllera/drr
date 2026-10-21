@@ -155,9 +155,12 @@ func RunSubprocess(ctx context.Context, args string, env []string, dir string, s
 	// Running an operator-authored string through a shell IS the external-module
 	// contract (see backend/README.md → External mod protocol): a pipeline token
 	// that is not a "#" built-in is a shell command, by design. `args` comes from
-	// the store's recipe/feed config, which only a store writer can set — the same
-	// trust level as the binary's own flags. Feed content never reaches it; it
-	// arrives on this command's STDIN as JSON.
+	// the store's recipe/feed config or a probe's override, and only a local
+	// process (the CLI, stdio `drr mcp`) may introduce a new one: a write or a
+	// probe over HTTP (the admin API, /mcp) may only name a string the store
+	// already holds verbatim (main's refuseNewCommands, D114). So a new
+	// command carries the trust level of the binary's own flags. Feed content
+	// never reaches it; it arrives on this command's STDIN as JSON.
 	//nolint:gosec // G204: operator-configured command, the documented design
 	cmd := exec.CommandContext(cctx, "/bin/sh", "-c", args)
 	cmd.Stdin = stdin

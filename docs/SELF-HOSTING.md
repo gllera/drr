@@ -24,8 +24,16 @@ uses `example.com` placeholders and example paths; substitute your own. The desi
   `<img>`, a frame or a form (spec §2.6 item 1); the proxy repeats that check before the gate, so
   the rule does not rest on the binary alone.
 - **MCP is over SSH (stdio) as before, or over HTTPS at `/mcp` with a bearer token** (D91).
-  Without `--mcp-token-file` there is no `/mcp` and nothing new is exposed. The token runs
-  shell commands through `drr_preview_feed`, so treat it as a root-grade secret of the `drr` user.
+  Without `--mcp-token-file` there is no `/mcp` and nothing new is exposed. The token writes the
+  store and runs the commands the store already holds, with whatever secret scopes a write grants
+  them, so treat it as a secret of the `drr` user.
+- **Only the CLI adds a shell command** (D114). A pipe step or an ingest that does not start
+  with `#` runs as `/bin/sh -c` as the `drr` user, which reads `drr.yaml` and its secrets. Over
+  HTTP, through the reader's management dialogs, the admin API or `/mcp`, a write or a probe
+  (preview, resolve) may use such a command only when the store already holds that exact string on
+  a feed or a recipe; a new one is refused with a 400 naming the CLI command that adds it
+  (`drr recipe set`, `drr feed add`/`upd`, `drr preview`). The CLI and stdio `drr mcp`, local
+  processes with the operator's trust, may add one.
 
 ## 2. Install
 
@@ -176,8 +184,8 @@ Validate as the user Caddy runs as before a reload (`sudo -u caddy caddy validat
   `@portal` route above, and a session cookie with `domain: drr.example.com` and
   `authelia_url: https://drr.example.com/auth`. A separate `auth.example.com` with the cookie on
   the parent domain would send that cookie to every sibling site, and this one unlocks an admin API
-  that runs shell commands (recipes). A passkey is bound to the portal's hostname, so decide this
-  before enrolling one.
+  that rewrites the store and runs the commands it holds. A passkey is bound to the portal's
+  hostname, so decide this before enrolling one.
 - The **filesystem notifier** is enough for one user.
 
 Authelia's own documentation is the configuration reference; this states only the shape drr needs.

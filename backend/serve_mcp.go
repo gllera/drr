@@ -34,8 +34,11 @@ func requireBearer(tokenHash [sha256.Size]byte, next http.Handler) http.Handler 
 // mcpHTTPHandler serves one MCP server, built once, statelessly with JSON
 // responses (no session, no SSE stream to hold open), behind the API header
 // set and the bearer gate. The SDK's localhost DNS-rebinding check stays on.
+// Every request the server receives is a remote caller's, so its tools may not
+// introduce a shell command (D114); stdio's server (`drr mcp`) is local.
 func mcpHTTPHandler(tokenHash [sha256.Size]byte) http.Handler {
 	srv := newMCPServer()
+	srv.AddReceivingMiddleware(remoteCallerMiddleware)
 	h := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return srv },
 		&mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
 	return apiHeaders(requireBearer(tokenHash, h))

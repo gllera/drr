@@ -333,10 +333,17 @@ Inherited from the srr fix and kept as invariants:
    `Authorization: Bearer` with that token (`401 unauthorized`, `WWW-Authenticate: Bearer`
    otherwise), sits inside item 0's guard, carries item 5's API header set, and is exempt from item
    1: that rule exists because the reader's API is authenticated by an ambient cookie, and a bearer
-   token is never ambient. The token is a capability to run shell commands (`drr_preview_feed`'s
-   `ingest` and `pipe`), so drr checks it itself and does not rest on the proxy alone. The file is
+   token is never ambient. The token is a capability to write the store and run the commands it
+   holds (item 7), so drr checks it itself and does not rest on the proxy alone. The file is
    read once at startup, before the store opens: trimmed, at least 32 characters, no whitespace
    inside, and refused when others can read or write it; only its SHA-256 stays in memory.
+7. **Command authority** (D114). A request over HTTP, `/api/*` or `/mcp`, may name a shell
+   command (a pipe step whose first word does not start with `#`, or an ingest that is not a
+   built-in) only when the store already holds that exact string as a feed's or a recipe's ingest or
+   pipe step; any other is a 400 (an MCP tool error) naming the CLI command that adds it. This holds
+   for every writer (feeds, apply, recipes, the OPML import's commit) and for the probes that run
+   one (`/api/preview`, `/api/resolve`, `drr_preview_feed`, `drr_resolve_feed`). The CLI and stdio
+   `drr mcp`, local processes with the operator's trust, may introduce one.
 
 ## 3. Storage engine
 

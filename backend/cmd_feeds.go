@@ -147,6 +147,15 @@ func validateFeedFields(expireDays, dedupDays int, ingest string, pipe []string,
 	return validateTag(tag)
 }
 
+// feedCLI names the CLI command that writes a feed's ingest or pipe: `feed add`
+// for a new feed, `feed upd` for a stored one (refuseNewCommands's message).
+func feedCLI(create bool) string {
+	if create {
+		return "drr feed add"
+	}
+	return "drr feed upd"
+}
+
 func normalizeFeed(ch *Feed, recipes map[string]Recipe) error {
 	if err := validateFeedFields(ch.ExpireDays, ch.DedupDays, ch.Ingest, ch.Pipe, ch.Tag); err != nil {
 		return err
@@ -626,7 +635,8 @@ func applyViews(ctx context.Context, db *DB, views []*feedView) error {
 
 // upsertView writes v onto the stored feed ch, or onto a new feed when ch is
 // nil, inside db's write scope: claimURL, the writable fields, normalizeFeed,
-// then SaveFeed of the fields v changed, or AddFeed for a new one.
+// the command check (D114), then SaveFeed of the fields v changed, or
+// AddFeed for a new one.
 func upsertView(ctx context.Context, db *DB, ch *Feed, v *feedView) (*Feed, error) {
 	var base *Feed // nil for a new feed
 	self := -1
@@ -644,6 +654,9 @@ func upsertView(ctx context.Context, db *DB, ch *Feed, v *feedView) (*Feed, erro
 		return nil, err
 	}
 	if err := normalizeFeed(ch, recipes); err != nil {
+		return nil, err
+	}
+	if err := refuseNewCommands(ctx, db, feedCLI(base == nil), ch.Ingest, ch.Pipe); err != nil {
 		return nil, err
 	}
 	if base == nil {

@@ -124,6 +124,10 @@ func setRecipe(ctx context.Context, db *DB, name, ingest string, pipe, secrets [
 	if err != nil {
 		return err
 	}
+	// Over HTTP, only a command the store already holds (D114).
+	if err := refuseNewCommands(ctx, db, "drr recipe set", r.Ingest, r.Pipe); err != nil {
+		return err
+	}
 	return db.PutRecipe(ctx, name, r)
 }
 

@@ -578,6 +578,13 @@ func mcpSessionWith(t *testing.T, add ...func(*mcp.Server)) *mcp.ClientSession {
 	for _, f := range add {
 		f(s)
 	}
+	return mcpSessionOn(t, s)
+}
+
+// mcpSessionOn connects a real mcp.Client to s.Run over an in-memory
+// transport pair, as mcpSession does.
+func mcpSessionOn(t *testing.T, s *mcp.Server) *mcp.ClientSession {
+	t.Helper()
 	clientT, serverT := mcp.NewInMemoryTransports()
 	srvErr := make(chan error, 1)
 	go func() { srvErr <- s.Run(ctx, serverT) }()
