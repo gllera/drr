@@ -162,10 +162,10 @@ describe("design-state screenshots", () => {
       }
 
       // The floating controls compacted (D97): an article scrolled down shrinks
-      // the reading capsules — on the phone to the compact lane capsule and
-      // Next, under split the reading group to Next. The long read when the
-      // fixture has one, so a scroll can pass the compaction threshold and stay
-      // short of the article's end (where they come back full size).
+      // the reading capsules to the compact lane capsule and Next, on the phone
+      // and in the split's reading group alike (D97 addendum). The long read
+      // when the fixture has one, so a scroll can pass the compaction threshold
+      // and stay short of the article's end (where they come back full size).
       const shootCompact = async (page: Page, sfx: string) => {
          const article =
             targets.richPos != null ? { kind: "reader" as const, pos: targets.richPos } : readerNewest(targets)
@@ -191,11 +191,12 @@ describe("design-state screenshots", () => {
                }
 
                // The lane sheet and the settings menu aren't hash-routed — open
-               // them the way a user does (tap the lane capsule's name / ··· over
-               // the list), then capture once the sheet has finished rising. Pin
-               // unread-only OFF for the grounding shots (the app now defaults it on
-               // for first run, which hides fully-read feed rows in this fixture) so
-               // the full filter list is shown and clickable.
+               // them the way a user does (tap the lane capsule's name / ···; on
+               // desktop the sheet rises over the reading column, beside the lane),
+               // then capture once the sheet has finished rising. Pin unread-only
+               // OFF for the grounding shots (the app now defaults it on for first
+               // run, which hides fully-read feed rows in this fixture) so the full
+               // filter list is shown and clickable.
                await page.goto(`${srv.baseUrl}/design.html#`, { waitUntil: "networkidle0" })
                await page.evaluate(() => localStorage.setItem("srr-unread-only", "0"))
                await page.reload({ waitUntil: "networkidle0" })

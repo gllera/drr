@@ -406,6 +406,9 @@ const SKELETON = `
          <span class="srr-tb-pane">
             <button class="srr-pane-toggle"></button>
             <button class="srr-settings" aria-haspopup="menu" aria-label="Settings"></button>
+         </span>
+         <span class="srr-tb-reader">
+            <button class="srr-back" aria-label="Back to list"><span class="srr-back-icon"></span></button>
             <div class="srr-lane">
                <button class="srr-lane-prev" type="button"></button>
                <button class="srr-lane-name" type="button" aria-haspopup="dialog">
@@ -416,9 +419,6 @@ const SKELETON = `
             <button class="srr-open-reader" aria-label="Start reading">
                <span class="srr-read-count"></span><span class="srr-open-reader-icon"></span>
             </button>
-         </span>
-         <span class="srr-tb-reader">
-            <button class="srr-back" aria-label="Back to list"><span class="srr-back-icon"></span></button>
             <button class="srr-prev" disabled></button>
             <button class="srr-next" disabled><span class="srr-next-count"></span></button>
             <button class="srr-save" disabled></button>

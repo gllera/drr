@@ -238,8 +238,9 @@ describe("browser: split view (two-pane desktop)", () => {
    // pane + 2*column. Asserted as an identity against .srr-container rather than
    // against numbers, so it holds if the pane width or the column ever changes.
    // The floating controls (D97) answer it a second way: their reading segment
-   // spans pane→window edge and centres its capsules (‹ · Next · ★) as ONE
-   // group in it, so the box measured for them below is that group.
+   // spans pane→window edge and centres its capsules (lane · ‹ · Next · ★,
+   // the lane capsule there since the D97 addendum) as ONE group in it, so the
+   // box measured for them below is that group.
    it("aligns every fixed bar with the reader column and clears the pane", async () => {
       await withPage(browser, async (p) => {
          for (const width of [1000, 1280, 1440, 1920]) {
@@ -282,7 +283,7 @@ describe("browser: split view (two-pane desktop)", () => {
                // its own box is centred on the column by construction (both its
                // edges are the column box's) and asserts nothing. What has to
                // land on the column is the group the strip centres — the union
-               // of the capsules it shows (‹ · Next · ★; back is the phone's) —
+               // of the capsules it shows (lane · ‹ · Next · ★; back is the phone's) —
                // whose midline moves if the strip's justify-content or either
                // edge does. The list's own capsules ride the pane and are
                // asserted against it in pane.e2e.test.ts. Clearance stays
@@ -297,7 +298,7 @@ describe("browser: split view (two-pane desktop)", () => {
                // — asserted separately below.
                // The dock lane rides the column like the snackbar (the player's
                // folded corner circle sits at its right edge).
-               const caps = [...document.querySelectorAll<HTMLElement>(".srr-tb-reader > button")]
+               const caps = [...document.querySelectorAll<HTMLElement>(".srr-tb-reader > :is(button, .srr-lane)")]
                   .map((e) => e.getBoundingClientRect())
                   .filter((r) => r.width > 1 && r.height > 1)
                bars["reading group"] =
@@ -326,9 +327,9 @@ describe("browser: split view (two-pane desktop)", () => {
             // Non-vacuity, per bar: a rule nothing measured is a rule nothing
             // asserts. Three of the four are up by construction above; only
             // .srr-pin-progress is genuinely conditional and keeps the `continue`.
-            // The reading group is ‹ · Next · ★ on one row (no back under split).
+            // The reading group is lane · ‹ · Next · ★ on one row (no back under split).
             expect(m.bars["reading group"], `reading group measured at ${width}px`).not.toBeNull()
-            expect(m.caps, `reading group's capsules at ${width}px`).toBe(3)
+            expect(m.caps, `reading group's capsules at ${width}px`).toBe(4)
             expect(new Set(m.capsMids).size, `reading group on one row at ${width}px`).toBe(1)
             // The snackbar rides the column above the capsules, never on them.
             expect(m.snackBottom, `snackbar clears the capsules at ${width}px`).toBeLessThanOrEqual(m.capsTop)

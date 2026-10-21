@@ -212,21 +212,32 @@
               44px-tall pills, translucent over the content, which scrolls on
               underneath and can always be scrolled clear of them (styles.css
               re-bases every bottom reserve on tokens.css's --controls-h).
-              Two SEGMENTS, one per pane: .srr-tb-pane holds what acts on the
-              LIST (the split pane toggle, ··· settings, the lane capsule, and
-              the phone list's Read pill), .srr-tb-reader what acts on the
-              ARTICLE (back, prev, next, save). Split view floats each segment
-              over its own pane, so a control still sits over the surface it
-              acts on; below the split breakpoint both wrappers are
-              display:contents and the layer is one flex row, ordered per
-              surface by `order` — the lane capsule is shared by the list
+              Two SEGMENTS, one per pane: .srr-tb-pane holds the LIST pane's
+              own chrome (the split pane toggle and ··· settings),
+              .srr-tb-reader the READING controls (back, the lane capsule, the
+              phone list's Read pill, prev, next, save). Back and Read are the
+              two surface transitions (to the list, into the reader), both
+              display:none under split by class, Read on the phone article
+              view too; Read sits after the lane so the phone list's DOM order,
+              which is its focus order, reads ··· · lane · Read as its row
+              does. The lane lives with the reading controls (D97 addendum)
+              because the lane is what the article column reads: Next walks
+              it, and on a desktop the eye and the pointer rest on that
+              column, not on the list beside it. So split
+              view floats the pane's row (toggle · ···) at the bottom of the
+              list pane and centres lane · ‹ · Next · ★ on the reading column,
+              where the lane sheet the capsule opens rises too. Below the split
+              breakpoint both wrappers are display:contents and the layer is
+              one flex row, ordered per surface by `order`, so the segments
+              place nothing there: the lane capsule is shared by the list
               (··· · lane · Read) and the reader (back · lane · ★ · Next). The
               lane capsule replaces the readout and the filter funnel: its name
               opens the lane picker, a swipe on it steps the lane (lane-swipe.ts
               moves .srr-lane-track and fills .srr-lane-peek with the
               neighbour), and its ‹ › edges are buttons where the pointer is
-              fine. Scrolling the content down shrinks each surface's capsules
-              (gestures.ts: body.srr-list-compact / body.srr-reader-compact),
+              fine. Scrolling the content down shrinks the capsules
+              (gestures.ts: body.srr-list-compact / body.srr-reader-compact;
+              under split only the reading group's, to the lane and Next),
               scrolling up restores them. The reader's next pill doubles as the
               mark-menu anchor (right-click / long-press). -->
          <nav class="srr-toolbar" aria-label="Article navigation">
@@ -247,6 +258,11 @@
                      <circle cx="12" cy="12" r="1.7" />
                      <circle cx="18.5" cy="12" r="1.7" />
                   </svg>
+               </button>
+            </span>
+            <span class="srr-tb-reader">
+               <button class="srr-back" aria-label="Back to list" title="Back to list">
+                  <span class="srr-back-icon" aria-hidden="true"></span>
                </button>
                <!-- The lane capsule. reader.paintLaneLabel names the lane on
                     .srr-lane-label (nav.filterLabel), tints .srr-lane with a
@@ -272,11 +288,6 @@
                     counterpart of the reader's back button. Its count is the
                     lane's unread (reader.paintReadCount). -->
                <button class="srr-open-reader" aria-label="Start reading" title="Start reading"><span class="srr-read-count" aria-hidden="true"></span><span class="srr-open-reader-icon" aria-hidden="true"></span></button>
-            </span>
-            <span class="srr-tb-reader">
-               <button class="srr-back" aria-label="Back to list" title="Back to list">
-                  <span class="srr-back-icon" aria-hidden="true"></span>
-               </button>
                <!-- Kept in the DOM everywhere: under a coarse pointer below the
                     split breakpoint it is visually hidden but still focusable and
                     announced (the one-finger pager is the touch way back, and a

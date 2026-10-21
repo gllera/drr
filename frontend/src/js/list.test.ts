@@ -1805,8 +1805,8 @@ describe("list", () => {
       expect(spy).toHaveBeenCalledWith(0, 132)
    })
 
-   // The split pane scrolls itself, and its floating controls shrink with ITS
-   // scroll (D97, per pane): list.setup hands the container to gestures.ts.
+   // The split pane scrolls itself, and the list's compaction class follows
+   // ITS scroll (D97, per pane): list.setup hands the container to gestures.ts.
    it("registers its container with the controls' compaction (the split pane's own scroll)", () => {
       let top = 0
       Object.defineProperty(container, "scrollTop", {

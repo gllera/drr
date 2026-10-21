@@ -5,7 +5,16 @@ import { startDrr, type DrrServe } from "../drr-serve"
 import { feedServer, type FeedServer } from "../harness"
 import { nItems, rssFeed } from "../fixtures"
 import { launchBrowser, waitList } from "./helpers"
-import { $controlsTop, fetchInTurn, frames, openPage, sleep, waitControlsStill } from "./kit"
+import {
+   $controlsTop,
+   fetchInTurn,
+   frames,
+   openLaneSheet,
+   openPage,
+   sleep,
+   waitControlsStill,
+   waitSheetClosed,
+} from "./kit"
 
 // The desktop pane's width and visibility, driven through the real SPA in real
 // Chrome. Two layers, in this order:
@@ -71,13 +80,13 @@ async function rowOf(p: Page, sels: string[]): Promise<Box[]> {
    return boxes
 }
 
-// The union of the capsules a segment shows (its buttons with a real box —
-// not display:none, not a compact collapse, not a 1px visually-hidden one):
-// what the segment centres or places as ONE group, which the segment's own
-// box (a strip, or display:contents) does not describe.
+// The union of the capsules a segment shows (its buttons and the lane capsule
+// with a real box — not display:none, not a compact collapse, not a 1px
+// visually-hidden one): what the segment centres or places as ONE group, which
+// the segment's own box (a strip, or display:contents) does not describe.
 const group = (p: Page, scope: string) =>
    p.evaluate((s) => {
-      const rs = [...document.querySelectorAll<HTMLElement>(`${s} > button`)]
+      const rs = [...document.querySelectorAll<HTMLElement>(`${s} > :is(button, .srr-lane)`)]
          .filter((e) => getComputedStyle(e).visibility !== "hidden")
          .map((e) => e.getBoundingClientRect())
          .filter((r) => r.width > 1 && r.height > 1)
@@ -383,12 +392,14 @@ describe("browser: split pane width + visibility", () => {
       expect(m.lane.right, "snackbar inside the column (right)").toBeLessThanOrEqual(m.col.right + 1)
    })
 
-   // The floating controls under split (D97, spec §4): no bar, each segment a
-   // row of capsules over the pane it acts on. The layer itself spans the
-   // window bottom and takes no pointer; the pane's row (toggle · ··· · the
-   // lane capsule) is inset 12px inside the pane's width and 10px off the
-   // bottom; the reading group (‹ · Next · ★) centres on the reading column.
-   // No Read pill and no back: the article is already open beside the list.
+   // The floating controls under split (D97, spec §4, and its addendum): no
+   // bar, each segment a row of capsules over the pane it acts on. The layer
+   // itself spans the window bottom and takes no pointer; the pane's row is
+   // the toggle · ··· alone, 12px in and 10px off the bottom of the pane; the
+   // reading group (lane · ‹ · Next · ★) centres on the reading column, the
+   // lane capsule at its own 12–20rem width (20rem = 320px at 1600) with its
+   // ‹ › edges inside it (a fine pointer: headless Chrome's is not coarse). No
+   // Read pill and no back: the article is already open beside the list.
    it("floats each segment's capsules over its own pane", async () => {
       await page.setViewport({ width: 1600, height: 900 })
       await page.goto(`${baseUrl}#!`, { waitUntil: "load" })
@@ -399,34 +410,71 @@ describe("browser: split pane width + visibility", () => {
       // against the shipped 380, so say so rather than assume a fresh document.
       await setOpen(page, null)
       await frames(page)
+      await waitControlsStill(page)
       expect(await page.$eval(".srr-toolbar", (e) => getComputedStyle(e).pointerEvents)).toBe("none")
       const seg = await box(page, ".srr-tb-pane")
       expect(seg!.left, "the pane row's left inset").toBeCloseTo(12, 0)
-      expect(seg!.width, "the pane row's width").toBeCloseTo(380 - 24, 0)
       expect(seg!.top + seg!.height, "the pane row's bottom").toBeCloseTo(900 - 10, 0)
-      const row = await rowOf(page, [".srr-pane-toggle", ".srr-settings", ".srr-lane"])
-      expect(row[0].left, "the toggle inside the row").toBeGreaterThanOrEqual(seg!.left - 0.5)
-      expect(row[2].right, "the lane capsule fills the row").toBeCloseTo(seg!.left + seg!.width, 0)
-      expect(row[2].right, "the lane capsule inside the pane").toBeLessThanOrEqual(380 - 12 + 0.5)
+      const row = await rowOf(page, [".srr-pane-toggle", ".srr-settings"])
+      expect(row[0].left, "the toggle at the row's left").toBeCloseTo(12, 0)
+      expect(row[1].left + row[1].width, "the row ends at ···").toBeCloseTo(seg!.left + seg!.width, 0)
+      expect(row[1].left + row[1].width, "the pane row inside the pane").toBeLessThanOrEqual(380 - 12 + 0.5)
+      expect(
+         await page.evaluate(() => !!document.querySelector(".srr-lane")!.closest(".srr-tb-reader")),
+         "the lane capsule rides the reading group",
+      ).toBe(true)
       expect(await shown(page, ".srr-open-reader"), "no Read pill under split").toBe(false)
       expect(await shown(page, ".srr-back"), "no back under split").toBe(false)
       const grp = await group(page, ".srr-tb-reader")
-      expect(grp.count, "‹ · Next · ★").toBe(3)
+      expect(grp.count, "lane · ‹ · Next · ★").toBe(4)
+      const reading = await rowOf(page, [".srr-lane", ".srr-prev", ".srr-next", ".srr-save"])
       expect((grp.left + grp.right) / 2, "the reading group's midline").toBeCloseTo(380 + (1600 - 380) / 2, 0)
       expect(grp.left, "the reading group clear of the pane").toBeGreaterThanOrEqual(380)
+      const lane = reading[0]
+      expect(lane.width, "the lane capsule at its 20rem ceiling").toBeCloseTo(320, 0)
+      for (const edge of [".srr-lane-prev", ".srr-lane-next"]) {
+         expect(await shown(page, edge), `${edge} shown on a fine pointer`).toBe(true)
+         const b = (await box(page, edge))!
+         expect(b.left, `${edge} inside the capsule`).toBeGreaterThanOrEqual(lane.left - 0.5)
+         expect(b.left + b.width, `${edge} inside the capsule`).toBeLessThanOrEqual(lane.left + lane.width + 0.5)
+      }
+      expect(await hits(page, ".srr-lane-name"), "the lane's name takes a click").toBe("ok")
+   })
+
+   // The narrowest column split allows: a 1000px window (the breakpoint) with
+   // a 500px pane, the widest pane.ts allows there (clampPaneW: half the
+   // window). The reading group is at its widest relative to its column here
+   // (the lane at 24vw = 240px, over its 12rem floor, plus ‹ · Next · ★), and it
+   // must still fit in the 500px the pane leaves: centred on the column and
+   // clear of the pane, not overflowing into it.
+   it("fits the reading group in the narrowest split column, clear of the pane", async () => {
+      await page.setViewport({ width: 1000, height: 900 })
+      await page.waitForFunction(() => document.body.classList.contains("srr-split"), { timeout: 10_000 })
+      await setOpen(page, "500px")
+      await frames(page)
+      await waitControlsStill(page) // the lane's width eases to the new window's
+      const vw = await clientW(page)
+      const grp = await group(page, ".srr-tb-reader")
+      expect(grp.count, "lane · ‹ · Next · ★").toBe(4)
+      expect((await box(page, ".srr-lane"))!.width, "the lane at 24vw").toBeCloseTo(0.24 * 1000, 0)
+      expect(grp.left, "the reading group clear of the pane").toBeGreaterThanOrEqual(500)
+      expect(grp.right, "the reading group inside the window").toBeLessThanOrEqual(vw)
+      expect((grp.left + grp.right) / 2, "the reading group's midline").toBeCloseTo(500 + (vw - 500) / 2, 0)
+      await setOpen(page, null)
+      await page.setViewport({ width: 1600, height: 900 })
+      await frames(page)
    })
 
    // Hidden pane (button or L): the reading group re-centres on the whole
    // window, and the list's row STAYS at the bottom-left — its toggle is how
-   // the list comes back — as wide as the pane would be, capped at 40% of the
-   // window so it never reaches the centred group. Both passes run at a 500px
-   // open width, the widest pane.ts allows at 1000px (clampPaneW: half the
-   // window). At 1600 the open width governs (40% is 640); at 1000px, the
-   // breakpoint and the narrowest split window, the cap binds (400 < 500) and
-   // is what keeps the row clear: uncapped, it would run to 488px, past the
-   // reading group's ~410. The row's own controls must not collide either, and
-   // the toggle and the lane capsule must be what a click at their centre lands
-   // on.
+   // the list comes back. Since the lane capsule moved to the reading group
+   // (D97 addendum) the row is just toggle · ···, sized to those two buttons:
+   // there is no width to restate and no 40%-of-the-window cap to bind, so its
+   // clearance of the reading group is a matter of its size, measured at both
+   // widths with a 500px open width (the widest pane.ts allows at 1000px) —
+   // at 1000px, the narrowest split window, the centred group comes nearest
+   // the row. The row's controls must be what a click at their centre lands
+   // on, and so must the lane's name in the re-centred group.
    it("keeps the pane's capsules at the bottom-left while the pane is hidden, clear of the reading group", async () => {
       for (const width of [1600, 1000]) {
          await page.setViewport({ width, height: 900 })
@@ -434,25 +482,144 @@ describe("browser: split pane width + visibility", () => {
          await setOpen(page, "500px")
          await page.evaluate(() => document.body.classList.add("srr-pane-hidden"))
          await frames(page)
+         await waitControlsStill(page) // the lane's width eases to the new window's
          const open = await page.evaluate(() =>
             parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--split-pane-open-w")),
          )
          expect(open, "the open width under test").toBe(500)
-         // Non-vacuity: at the breakpoint the 40% cap is the binding term.
-         if (width === 1000) expect(0.4 * width, "the cap binds at 1000px").toBeLessThan(open)
          const grp = await group(page, ".srr-tb-reader")
+         expect(grp.count, `lane · ‹ · Next · ★ at ${width}px`).toBe(4)
          expect((grp.left + grp.right) / 2, `reading group on the window at ${width}px`).toBeCloseTo(width / 2, 0)
          const seg = await box(page, ".srr-tb-pane")
          expect(seg!.left, `pane row at the left edge at ${width}px`).toBeCloseTo(12, 0)
-         expect(seg!.width, `pane row's width at ${width}px`).toBeCloseTo(Math.min(open, 0.4 * width) - 24, 0)
          expect(seg!.top + seg!.height, `pane row at the bottom at ${width}px`).toBeCloseTo(900 - 10, 0)
+         const row = await rowOf(page, [".srr-pane-toggle", ".srr-settings"])
+         expect(row[1].left + row[1].width, `the row ends at ··· at ${width}px`).toBeCloseTo(seg!.left + seg!.width, 0)
          expect(seg!.left + seg!.width, `pane row vs reading group at ${width}px`).toBeLessThanOrEqual(grp.left)
-         const row = await rowOf(page, [".srr-pane-toggle", ".srr-settings", ".srr-lane"])
-         expect(row[2].width, `the lane capsule keeps a real width at ${width}px`).toBeGreaterThan(100)
          expect(await hits(page, ".srr-pane-toggle"), `the toggle is clickable at ${width}px`).toBe("ok")
+         expect(await hits(page, ".srr-settings"), `··· is clickable at ${width}px`).toBe("ok")
          expect(await hits(page, ".srr-lane-name"), `the lane is clickable at ${width}px`).toBe("ok")
          await page.evaluate(() => document.body.classList.remove("srr-pane-hidden"))
       }
+      await setOpen(page, null)
+      await page.setViewport({ width: 1600, height: 900 })
+      await frames(page)
+   })
+
+   // Compaction under split (D97 addendum): srr-reader-compact shrinks the
+   // reading group to the compact lane capsule and Next, still ONE group
+   // centred on the column (each collapsed button's gap taken back), while
+   // srr-list-compact changes nothing in the pane's row. The classes are
+   // stamped by hand: what is under test is the stylesheet, not the scroll.
+   // Twice: with a mouse ‹ and ★ leave the row (no width, visibility
+   // hidden); on a touch screen (an iPad on its side crosses the breakpoint)
+   // they stay in the accessibility tree as 1px slivers no tap reaches.
+   it("compacts the reading group to lane · Next under split, and never the pane's row", async () => {
+      const [tp, close] = await openPage(browser, `${baseUrl}#!`, {
+         viewport: { width: 1280, height: 900, hasTouch: true },
+         wait: waitList,
+      })
+      try {
+         await page.setViewport({ width: 1280, height: 900 })
+         for (const p of [page, tp]) {
+            const touch = p === tp
+            await p.waitForFunction(() => document.body.classList.contains("srr-split"), { timeout: 10_000 })
+            await setOpen(p, null)
+            await p.evaluate(() => document.body.classList.add("srr-list-compact", "srr-reader-compact"))
+            await waitControlsStill(p)
+            const pane = await rowOf(p, [".srr-pane-toggle", ".srr-settings"])
+            for (const b of pane) expect(b.width, `the pane's row keeps its shape (touch: ${touch})`).toBe(44)
+            const grp = await group(p, ".srr-tb-reader")
+            expect(grp.count, `compact: lane · Next (touch: ${touch})`).toBe(2)
+            const [lane, next] = await rowOf(p, [".srr-lane", ".srr-next"])
+            expect(lane.width, `the compact lane (touch: ${touch})`).toBeLessThanOrEqual(160)
+            expect(lane.height, `the compact lane (touch: ${touch})`).toBe(38)
+            expect(next.left - (lane.left + lane.width), `lane and Next 8px apart (touch: ${touch})`).toBeCloseTo(8, 0)
+            const vw = await clientW(p)
+            expect((grp.left + grp.right) / 2, `the compact group's midline (touch: ${touch})`).toBeCloseTo(
+               380 + (vw - 380) / 2,
+               0,
+            )
+            for (const sel of [".srr-prev", ".srr-save"]) {
+               const st = await p.$eval(sel, (e) => {
+                  const cs = getComputedStyle(e)
+                  return {
+                     visibility: cs.visibility,
+                     opacity: cs.opacity,
+                     w: e.getBoundingClientRect().width,
+                  }
+               })
+               expect(st, `${sel} collapsed (touch: ${touch})`).toEqual(
+                  touch ? { visibility: "visible", opacity: "0", w: 1 } : { visibility: "hidden", opacity: "0", w: 0 },
+               )
+               if (touch) {
+                  expect(await hits(p, sel), `no tap lands on ${sel}`).not.toBe("ok")
+                  const node = await p.accessibility.snapshot({
+                     root: (await p.$(sel))!,
+                  })
+                  expect(node?.role, `${sel} in the accessibility tree`).toBe("button")
+               }
+            }
+            await p.evaluate(() => document.body.classList.remove("srr-list-compact", "srr-reader-compact"))
+            await waitControlsStill(p)
+         }
+      } finally {
+         await close()
+         await page.setViewport({ width: 1600, height: 900 })
+         await frames(page)
+      }
+   })
+
+   // The lane sheet follows its opener (D97 addendum): the lane capsule rides
+   // the reading group, so under split the sheet rises over the READING
+   // column, centred on it at the pane's open width — and with the pane
+   // hidden, on the window. Escape closes it each time. Last, a pane opened
+   // wide on a big window and kept through a resize (pane.ts re-clamps at
+   // boot and on a drag or a key, never on a resize): 700px in a 1000px
+   // window, wider than the 300px column it leaves. The sheet is held to that
+   // column, never past the window's right edge (uncapped it would end at
+   // 1400px, its strip's controls off screen).
+   it("raises the lane sheet over the reading column, centred on it", async () => {
+      await setOpen(page, null)
+      for (const hidden of [false, true]) {
+         await page.evaluate((h) => document.body.classList.toggle("srr-pane-hidden", h), hidden)
+         await frames(page)
+         await openLaneSheet(page)
+         const m = await page.evaluate(() => {
+            const r = (s: string) => document.querySelector(s)!.getBoundingClientRect()
+            const sheet = r(".srr-picker-sheet")
+            const col = r(".srr-container")
+            return {
+               sheet: { left: sheet.left, right: sheet.right, width: sheet.width },
+               colMid: (col.left + col.right) / 2,
+               vw: document.documentElement.clientWidth,
+            }
+         })
+         const mid = (m.sheet.left + m.sheet.right) / 2
+         expect(m.sheet.width, `the sheet at the pane's open width (hidden: ${hidden})`).toBeCloseTo(380, 0)
+         expect(Math.abs(mid - m.colMid), `sheet centre vs reading column (${JSON.stringify(m)})`).toBeLessThanOrEqual(
+            2,
+         )
+         if (hidden) expect(Math.abs(mid - m.vw / 2), "the hidden pane: centred on the window").toBeLessThanOrEqual(2)
+         else expect(m.sheet.left, "clear of the pane").toBeGreaterThanOrEqual(380)
+         await page.keyboard.press("Escape")
+         await waitSheetClosed(page)
+      }
+      await page.evaluate(() => document.body.classList.remove("srr-pane-hidden"))
+      await page.setViewport({ width: 1000, height: 900 })
+      await page.waitForFunction(() => document.body.classList.contains("srr-split"), { timeout: 10_000 })
+      await setOpen(page, "700px")
+      await frames(page)
+      await waitControlsStill(page)
+      await openLaneSheet(page)
+      const s = await page.evaluate(() => {
+         const r = document.querySelector(".srr-picker-sheet")!.getBoundingClientRect()
+         return { left: r.left, right: r.right, vw: innerWidth }
+      })
+      expect(s.right, `the sheet inside the window (${JSON.stringify(s)})`).toBeLessThanOrEqual(s.vw)
+      expect(s.left, `the sheet clear of the pane (${JSON.stringify(s)})`).toBeGreaterThanOrEqual(700)
+      await page.keyboard.press("Escape")
+      await waitSheetClosed(page)
       await setOpen(page, null)
       await page.setViewport({ width: 1600, height: 900 })
       await frames(page)
@@ -497,6 +664,23 @@ describe("browser: split pane width + visibility", () => {
       expect(row[0].top + row[0].height, "the row 10px off the bottom").toBeCloseTo(900 - 10, 0)
       for (const s of [".srr-back", ".srr-prev", ".srr-next", ".srr-save", ".srr-pane-toggle"])
          expect(await shown(page, s), `${s} takes no room on the phone list`).toBe(false)
+      // The focus order is the row's: it follows the DOM, so Tab from ··· must
+      // reach the lane (its ‹ on a fine pointer, else its name) before Read.
+      await page.focus(".srr-settings")
+      const walk: string[] = []
+      for (let i = 0; i < 6 && !walk.includes("read"); i++) {
+         await page.keyboard.press("Tab")
+         walk.push(
+            await page.evaluate(() => {
+               const a = document.activeElement
+               if (a?.closest(".srr-lane")) return "lane"
+               if (a?.matches(".srr-open-reader")) return "read"
+               return a ? `${a.tagName.toLowerCase()}.${a.className}` : "none"
+            }),
+         )
+      }
+      expect(walk[0], `Tab from ··· (${walk.join(" → ")})`).toBe("lane")
+      expect(walk, `Read after the lane (${walk.join(" → ")})`).toContain("read")
    })
 
    // Review focus 2 on the phone: the window scrolls the list, and its last row

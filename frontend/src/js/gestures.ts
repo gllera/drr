@@ -20,8 +20,8 @@ export interface Gestures {
    // surface's floating controls full size: "list" after the list's anchor jump
    // / prepend compensation, "reader" after the reader's landing at the top.
    // Without this, the jump reads as a fast downward scroll and the scroll
-   // handler compacts them. PER SURFACE under split, where each pane shrinks
-   // its own controls and a reset on one must not pop the other's mid-scroll;
+   // handler compacts them. PER SURFACE under split, where each pane carries
+   // its own class and a reset on one must not pop the other's mid-scroll;
    // below the breakpoint one window scroll serves both surfaces, so any reset
    // is a full one — as is a reset that names no surface (the breakpoint
    // crossing, which swaps the list's scroller).
@@ -31,9 +31,10 @@ export interface Gestures {
 // ── Scroll-driven compaction (D97) ───────────────────────────────────────────
 // Scrolling the content down shrinks the floating controls (iOS 26's
 // minimising bars: the phone list keeps the compact lane capsule and the Read
-// pill, the reader the compact lane capsule and Next; under split each pane's
-// row shrinks on its own); scrolling up, the top 50px and the last 80px of the
-// surface restore them. The state is one body class per SURFACE —
+// pill, the reader the compact lane capsule and Next, and under split the
+// reading group the same; the split list pane's row, toggle · ···, keeps its
+// shape, so its class there is state no rule reads, D97 addendum); scrolling
+// up, the top 50px and the last 80px of the surface restore them. The state is one body class per SURFACE —
 // LIST_COMPACT, READER_COMPACT — and styles.css draws both shapes from it;
 // nothing here measures or moves a control, so there is no inline transform
 // to settle and no class on the bar itself. Body rather than the bar because

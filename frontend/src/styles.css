@@ -1641,7 +1641,8 @@ body:not(.srr-split) .srr-pane-toggle {
 }
 
 /* The lane capsule — the lane's name, the biggest target on both phone
-   surfaces and the list pane's in split. It takes the row's free space and
+   surfaces and in the reading group under split (where it takes a width of
+   its own, the split block below). It takes the row's free space and
    ellipsizes within it, so a long feed title never shifts a button. It does
    NOT clip: the name inside is the clipping box (overflow, below), which lets
    the compact name overhang a shorter capsule and keep its 44px hit area. */
@@ -1842,8 +1843,9 @@ body:not(.srr-split) .srr-pane-toggle {
 
 /* Compact (gestures.ts, D97) — a surface's controls while its content scrolls
    down: the phone list keeps the lane and Read, the phone reader the lane and
-   Next; under split the list pane's row keeps the lane, the reading group
-   Next. Never with the pane hidden: its toggle is then the visible way back.
+   Next, and under split the reading group the lane and Next too. The split
+   list pane's row (toggle · ···) never shrinks: srr-list-compact still
+   follows the pane's scroll, but nothing there reads it (D97 addendum).
    The round buttons that go COLLAPSE rather than vanish, so the row eases
    instead of jumping: no width, no edge, no lift, and the row's 8px gap after
    each taken back by a negative margin. With a mouse they also go out of reach
@@ -1853,7 +1855,6 @@ body:not(.srr-split) .srr-pane-toggle {
 @media not all and (pointer: coarse) {
    body.srr-view-list.srr-list-compact:not(.srr-split) .srr-toolbar .srr-settings,
    body.srr-reader-compact:not(.srr-view-list):not(.srr-split) .srr-toolbar :is(.srr-back, .srr-prev, .srr-save),
-   body.srr-split.srr-list-compact:not(.srr-pane-hidden) .srr-tb-pane :is(.srr-pane-toggle, .srr-settings),
    body.srr-split.srr-reader-compact .srr-tb-reader :is(.srr-prev, .srr-save) {
       width: 0;
       margin-right: -8px;
@@ -1878,9 +1879,6 @@ body:not(.srr-split) .srr-pane-toggle {
    body.srr-reader-compact:not(.srr-view-list):not(.srr-split)
       .srr-toolbar
       :is(.srr-back, .srr-save):not(:focus-visible),
-   body.srr-split.srr-list-compact:not(.srr-pane-hidden)
-      .srr-tb-pane
-      :is(.srr-pane-toggle, .srr-settings):not(:focus-visible),
    body.srr-split.srr-reader-compact .srr-tb-reader :is(.srr-prev, .srr-save):not(:focus-visible) {
       width: 1px;
       margin-right: -9px;
@@ -1894,15 +1892,18 @@ body:not(.srr-split) .srr-pane-toggle {
 /* …and the lane capsule shrinks to its name: no wider than 160px, 38px tall,
    the label at 12px, the ‹ › edges and hints gone. It stops growing, so the
    pill's auto margin parks the pill at the right edge and the lane sits at the
-   left. The name overhangs the shorter capsule by 3px top and bottom (negative
-   block margins under the capsule's stretch: its 36px inside plus 2 × 4), so
-   the target stays 44px tall while the capsule draws 38; and it is never
-   narrower than 44px either, however short the lane's name (a one-letter
-   tag). */
+   left; under split it drops its own width for its name's (width: auto, the
+   phone's), so the reading group closes up round lane · Next and stays
+   centred. The name overhangs the shorter capsule by 3px top and bottom
+   (negative block margins under the capsule's stretch: its 36px inside plus
+   2 × 4), so the target stays 44px tall while the capsule draws 38; and it is
+   never narrower than 44px either, however short the lane's name (a
+   one-letter tag). */
 body.srr-view-list.srr-list-compact:not(.srr-split) .srr-toolbar .srr-lane,
 body.srr-reader-compact:not(.srr-view-list):not(.srr-split) .srr-toolbar .srr-lane,
-body.srr-split.srr-list-compact:not(.srr-pane-hidden) .srr-tb-pane .srr-lane {
+body.srr-split.srr-reader-compact .srr-tb-reader .srr-lane {
    flex-grow: 0;
+   width: auto;
    min-width: 44px;
    max-width: 160px;
    height: 38px;
@@ -2653,19 +2654,25 @@ body.srr-view-list.srr-searching .srr-searchbar {
       padding-top: 16px;
    }
 }
-/* Split view: the sheet rises from the window's bottom-left at the list
-   pane's open width, over the pane (or where it would be while hidden, so the
-   sheet does not move with the pane's state), with the rest of the window
-   dimmed (spec §4). The half detent is taller on a desktop window, capped so
-   a tall one's is not a wall of rows; full is the window less a small top
+/* Split view: the sheet follows its opener (D97 addendum): the lane capsule
+   is in the reading group, so the sheet rises from the bottom over the
+   READING column, centred on it — left edge at the pane's inner edge, right
+   edge at the window's, the auto margins centring the list pane's open width
+   between them — with the whole window dimmed. With the pane hidden the
+   reserve is zero and it centres on the window, as the reading group does.
+   max-width holds it to that column (100% is the viewport, the fixed sheet's
+   containing block): pane.ts re-clamps the open width at boot and on a drag
+   or a key, never on a resize, so a pane opened wide on a big window can
+   outgrow half of a narrowed one, and the sheet would otherwise run off the
+   window's right edge. The half detent is taller on a desktop window, capped
+   so a tall one's is not a wall of rows; full is the window less a small top
    margin. */
 body.srr-split .srr-picker-sheet {
    --sheet-full: calc(100dvh - 24px);
    --sheet-h: min(70dvh, 40rem);
-   right: auto;
+   left: var(--split-pane-w);
    width: var(--split-pane-open-w);
-   max-width: none;
-   margin: 0;
+   max-width: calc(100% - var(--split-pane-w));
 }
 /* A short viewport (a phone on its side, ~390px tall) has no room for a half
    detent: half of it shows about one row between the grip and the strip. There
@@ -4552,26 +4559,31 @@ body.srr-split {
       max-width: none;
       padding: 0;
    }
-   /* Over the list pane: the toggle · ··· · the lane capsule (filling the
-      rest), inset 12px inside the pane's width — the same property the pane's
-      own width reads, so the row cannot overhang the seam — and 10px off the
-      bottom like the phone's row. min-height holds the row's top edge where
-      list.ts's controlsInset() measures it while the compact lane is shorter. */
+   /* Over the list pane: the toggle · ··· and nothing else (the lane capsule
+      went to the reading group, D97 addendum), at the pane's bottom-left, 12px
+      in and 10px off the bottom like the phone's row. Sized to its two round
+      buttons (96px), so it sits inside any pane the clamp allows (280px at
+      the least) and needs no width of its own; and with the pane hidden it is
+      the same row at the window's bottom-left, nowhere near the reading group
+      the zero reserve re-centres on the window. It never shrinks: its toggle
+      is the way the list comes back and ··· the way to everything else.
+      min-height states the 44px band whose top edge list.ts's
+      controlsInset() measures. */
    & .srr-tb-pane {
       position: fixed;
       left: 12px;
       bottom: calc(10px + env(safe-area-inset-bottom));
-      width: calc(var(--split-pane-w) - 24px);
       min-height: 44px;
       display: flex;
       align-items: center;
       gap: 8px;
    }
-   /* Over the reading column: ‹ · Next · ★, centred as ONE group in what the
-      pane leaves — the box .srr-container centres in (html's page padding is
-      symmetric, so it cancels) — which lands Next on the column's midline at
-      any window and any pane width, and keeps it there as a button collapses
-      or returns. The strip spans that whole box but takes no pointer. */
+   /* Over the reading column: lane · ‹ · Next · ★, centred as ONE group in
+      what the pane leaves — the box .srr-container centres in (html's page
+      padding is symmetric, so it cancels) — which keeps the group on the
+      column's midline at any window and any pane width, and keeps it there as
+      a button collapses or returns. The strip spans that whole box but takes
+      no pointer. */
    & .srr-tb-reader {
       position: fixed;
       left: var(--split-pane-w);
@@ -4582,6 +4594,22 @@ body.srr-split {
       justify-content: center;
       align-items: center;
       gap: 8px;
+   }
+   /* The lane capsule in that group: no row to fill here, so a width of its
+      own, flexible between 12rem and 20rem with the window, the ‹ › edges
+      inside it on a fine pointer and the label ellipsized between them. It
+      may shrink (flex-shrink 1) before the group would overflow a narrow
+      column. Compact (srr-reader-compact, above) drops it to its name's
+      width: interpolate-size lets that width ease like the rest of the
+      collapse where the engine can size to a keyword, and snap where not. */
+   & .srr-tb-reader .srr-lane {
+      flex: 0 1 auto;
+      width: clamp(12rem, 24vw, 20rem);
+      interpolate-size: allow-keywords;
+      transition:
+         width 0.2s ease,
+         max-width 0.2s ease,
+         height 0.2s ease;
    }
    /* The READER's fixed chrome, re-centered over the reader area. Each of these
       is `left: 0; right: 0; max-width: <column>; margin: 0 auto` in the spine,
@@ -4678,14 +4706,7 @@ body.srr-split.srr-pane-hidden {
    & .srr-pane-grip {
       display: none;
    }
-   /* The list's row stays — its toggle is how the list comes back — at the
-      window's bottom-left, as wide as the pane would be (its open width) up to
-      40% of the window, inset 12px each side like the open row. At a zero
-      reserve the --split-pane-w arithmetic would give it no width at all,
-      hence the restated one; and 40% is what keeps it clear of the reading
-      group, which the zero reserve re-centres on the window: at the 1000px
-      breakpoint the row ends at 388px and the group starts past 400. */
-   & .srr-tb-pane {
-      width: calc(min(var(--split-pane-open-w), 40vw) - 24px);
-   }
+   /* The list's row needs nothing here: it stays at the window's bottom-left
+      (left: 12px never read the reserve), toggle · ···, and its toggle is how
+      the list comes back. */
 }

@@ -997,8 +997,8 @@ async function init() {
       persistHash,
       setTitle,
       // Read lazily: gestures is wired further down, after list.setup. The
-      // reader's own surface only: under split a landing must not restore the
-      // list pane's compacted row.
+      // reader's own surface only: under split a landing must not reset the
+      // list pane's compaction class.
       resetScroll: () => gestures?.resetScroll("reader"),
       clearSearchDebounce: searchUI.clearSearchDebounce,
    })

@@ -259,10 +259,11 @@ export function setup(
    // added twice); a scan with no rows or no view does nothing.
    window.addEventListener("scroll", scheduleScan, { passive: true })
    container.addEventListener("scroll", scheduleScan, { passive: true })
-   // The floating controls over the pane shrink with ITS scroll in split (D97):
+   // The list's compaction class follows ITS scroll in split (D97):
    // gestures.ts's window handler covers the phone list and the split reader,
    // and below the breakpoint this container is not a scroller, so it fires
-   // nothing there.
+   // nothing there. (Under split nothing reads the class since the D97
+   // addendum: the pane's row, toggle · ···, never shrinks.)
    compactOnScroll(container, "srr-list-compact")
 }
 

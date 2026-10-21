@@ -249,9 +249,11 @@ describe("scroll-driven compaction", () => {
          expect(listCompact()).toBe(false)
       })
 
-      // Spec §4: shrinking works PER PANE, so a reset on one pane leaves the
-      // other's compacted controls — and its baseline — alone.
-      it("a list-side reset restores the pane's row and leaves the reading column compact", () => {
+      // Spec §4: the compaction state is PER PANE, so a reset on one pane
+      // leaves the other's class — and its baseline — alone. (Since the D97
+      // addendum only the reading group draws its class under split; the
+      // list's still follows the pane, read by no rule there.)
+      it("a list-side reset clears the list's class and leaves the reading column compact", () => {
          document.body.classList.add("srr-split")
          const el = pane()
          compactOnScroll(el, "srr-list-compact")
@@ -273,7 +275,7 @@ describe("scroll-driven compaction", () => {
          expect(readerCompact()).toBe(true)
       })
 
-      it("a reader-side reset restores the reading column and leaves the pane's row compact", () => {
+      it("a reader-side reset restores the reading column and leaves the list's class set", () => {
          document.body.classList.add("srr-split")
          const el = pane()
          compactOnScroll(el, "srr-list-compact")
