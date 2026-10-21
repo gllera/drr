@@ -50,9 +50,12 @@ function panel(title: string, ...kids: Node[]): HTMLElement {
    return h("section", { class: "panel" }, h("h3", {}, title), ...kids)
 }
 
-// Fetch always covers every feed. Aborting the stream cancels the server-side
-// cycle too (request context). One cycle at a time: a second "Fetch all"
-// while one runs — from here or the store card — is refused in place.
+// Fetch always covers every feed. The cycle runs under the server's fetch
+// loop, not the request (D104): Cancel only stops this stream, and the
+// cycle runs on, committing, to its end. One runner at a time: a second "Fetch
+// all" while this page streams one — from here or the store card — is refused
+// in place; one started after a Cancel waits on the server for the cycle still
+// running, then runs its own.
 function fetchPanel(): HTMLElement {
    const log = h("pre", { class: "log", "data-placeholder": "Idle — press Fetch all to stream the fetch log." })
    let aborter: AbortController | null = null
@@ -84,7 +87,7 @@ function fetchPanel(): HTMLElement {
                   r.error === ""
                      ? "done.\n"
                      : r.error === "cancelled"
-                       ? "cancelled.\n"
+                       ? "stopped watching: the cycle runs on to its end on the server.\n"
                        : "stream error: " + r.error + "\n"
             } catch (e) {
                // A pre-stream failure: the lock's 409, an expired session.

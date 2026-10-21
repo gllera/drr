@@ -245,4 +245,26 @@ describe("Fetch all", () => {
       expect(button("Fetch all").disabled).toBe(false)
       expect(button("Cancel").hidden).toBe(true)
    })
+
+   // The cycle runs under the server's fetch loop, not the request (D104):
+   // Cancel only stops this stream, and the log says so.
+   it("Cancel stops watching the stream and says the cycle runs on", async () => {
+      stubFetch()
+      vi.mocked(apiStream).mockImplementationOnce(
+         async (_p, _q, o) =>
+            new ReadableStream<Uint8Array>({
+               start(c) {
+                  c.enqueue(new TextEncoder().encode(frame("feed", { id: 0, title: "Zero", new: 1 })))
+                  o?.signal?.addEventListener("abort", () => c.error(new DOMException("aborted", "AbortError")))
+               },
+            }),
+      )
+      await showMaintenanceDialog()
+      const log = panel("Fetch").querySelector<HTMLPreElement>("pre.log")!
+      button("Fetch all").click()
+      await vi.waitFor(() => expect(log.textContent).toContain("#0 Zero: 1 new"))
+      button("Cancel").click()
+      await vi.waitFor(() => expect(button("Cancel").hidden).toBe(true))
+      expect(log.textContent).toBe("#0 Zero: 1 new\nstopped watching: the cycle runs on to its end on the server.\n")
+   })
 })
