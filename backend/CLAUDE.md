@@ -18,8 +18,9 @@ The root `Makefile` is the entry point; prefer it over raw `go` commands.
 
 - `make build-be` — `dist/drr` with the real reader embedded (`-tags webui`, so it builds the
   frontend first), then the tagged test that the embed is the bundle, not the stub.
-- `make test-be`, `make vet-be` — `go test ./...`, `go vet ./...` (untagged: the stub shell, no
-  Node needed). `test-be`, `test-race-be` and `cover-be` set `TMPDIR` to the fixed per-user tmpfs
+- `make test-be`, `make vet-be` — `go test ./...` with the coverage ratchet (D119: a set-mode profile, then
+  `scripts/check-coverage.sh` against `scripts/coverage-floors.tsv`), `go vet ./...` (untagged: the stub shell, no
+  Node needed). `test-be` and `test-race-be` set `TMPDIR` to the fixed per-user tmpfs
   dir `/dev/shm/drr-test-<uid>` where `/dev/shm` exists (D116; `TEST_TMPDIR=` turns it off): a
   raw `go test` puts every test store on the disk `/tmp`, at production fsyncs.
 - `make lint-be` — golangci-lint, gate-clean (`backend/.golangci.yml` says why each rule is on or
@@ -29,8 +30,7 @@ The root `Makefile` is the entry point; prefer it over raw `go` commands.
   `go run` with `DRR_CONFIG_INLINE='{}'`).
 - `make verify-be` — vet, gofmt, lint, build, tests, generate-check, the script gates
   (`check-coverage-test`, `drr-update-test`, `drr-deploy-test`, `check-docs`) and `release-bins`.
-- Outside `verify`: `make test-race-be` (`-race -shuffle=on`, without `internal/perfdb`, D112), `make cover-be` (the coverage
-  ratchet, `scripts/coverage-floors.tsv`), `make fuzz-be` (`FUZZTIME` per target; the nightly
+- Outside `verify`: `make test-race-be` (`-race -shuffle=on`, without `internal/perfdb`, D112), `make fuzz-be` (`FUZZTIME` per target; the nightly
   `fuzz.yml` runs it at 5m), `make bench-be` and `make perf` (the read API's performance gate,
   below).
 - `make release VERSION=…` — the gated cross-compile; `make release-bins` — the ungated one

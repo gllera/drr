@@ -126,8 +126,8 @@ smoke-fe: build-fe
 
 # The backend suites' TMPDIR (D116). Every test store lives under
 # t.TempDir() at production durability (synchronous=FULL), so on a disk /tmp the
-# suite waits on fsyncs, and on whatever else is writing to that disk. test-be,
-# cover-be and test-race-be run it on tmpfs instead: a FIXED per-user dir,
+# suite waits on fsyncs, and on whatever else is writing to that disk. test-be
+# and test-race-be run it on tmpfs instead: a FIXED per-user dir,
 # created when missing and never removed, because TMPDIR is part of go test's
 # cache key (a fresh mktemp dir would rerun every package on every run). Without
 # /dev/shm (macOS) the default TMPDIR stays; `TEST_TMPDIR=` turns it off, as a
@@ -140,8 +140,17 @@ TEST_ENV = $(if $(TEST_TMPDIR),mkdir -p $(TEST_TMPDIR) && TMPDIR=$(TEST_TMPDIR))
 vet-be:
 	cd backend && go vet ./...
 
-test-be:
-	cd backend && $(TEST_ENV) go test ./...
+# test-be is also the coverage RATCHET (D119, amending TST8): the suite runs
+# with a set-mode profile and scripts/check-coverage.sh asserts every area in
+# scripts/coverage-floors.tsv is at or above its committed floor, printing the
+# actual-vs-floor delta. Instrumenting costs about 7 %, and the profile is
+# cacheable. Ratcheting a floor up is a one-line diff in the .tsv.
+COVER_PROFILE ?= dist/coverage-be.out
+COVER_FLOORS ?= scripts/coverage-floors.tsv
+
+test-be: | dist
+	cd backend && $(TEST_ENV) go test -covermode=set -coverprofile=../$(COVER_PROFILE) ./...
+	scripts/check-coverage.sh $(COVER_PROFILE) $(COVER_FLOORS)
 
 # The concurrency gate, kept OUT of verify (it is ~2-5x slower): the fetch loop,
 # asset pool and serve handlers are all concurrent, while the suite swaps
@@ -194,9 +203,9 @@ lint-be:
 	  echo "warning: golangci-lint is not $(GOLANGCI_VERSION) (.golangci-version); CI lints with that release"
 	cd backend && golangci-lint run ./...
 
-.PHONY: bench-be cover-be perf
+.PHONY: bench-be perf
 
-# The measurement targets, both kept OUT of verify.
+# The measurement targets, kept OUT of verify.
 #
 # bench-be: every backend benchmark — the title fold (backend/engine) and the
 # content pipeline's DOM pass (backend/bench_dom_test.go). Not in verify because
@@ -209,20 +218,6 @@ BENCH ?= .
 
 bench-be:
 	cd backend && go test ./... -run '^$$' -bench '$(BENCH)' -benchtime=$(BENCHTIME) -benchmem
-
-# cover-be: the coverage RATCHET (TST8). `go test` with a profile, then
-# scripts/check-coverage.sh asserts every area in scripts/coverage-floors.tsv is
-# at or above its committed floor and prints the actual-vs-floor delta. Not in
-# verify because it re-runs the whole backend suite instrumented (roughly double
-# test-be's wall time) to gate a P3 ratchet — the point is that the number
-# cannot silently rot, not that every commit pays for it. Ratcheting a floor up
-# is a one-line diff in the .tsv.
-COVER_PROFILE ?= dist/coverage-be.out
-COVER_FLOORS ?= scripts/coverage-floors.tsv
-
-cover-be: | dist
-	cd backend && $(TEST_ENV) go test -coverprofile=../$(COVER_PROFILE) -covermode=set ./...
-	scripts/check-coverage.sh $(COVER_PROFILE) $(COVER_FLOORS)
 
 # The perf stores (backend/internal/perfdb: D62's cache under PERF_CACHE, one
 # copy for every worktree, keyed by schema, generator and Fold) are built or
@@ -272,11 +267,11 @@ perf: | dist
 	    GOMAXPROCS=$(PERF_PROCS) taskset -c $(PERF_CPUS) ../dist/drr-perf.test -test.run "^TestPerf$$" -test.timeout 60m'
 
 # check-coverage-test: the ratchet's own test. It runs in verify (not just
-# beside cover-be) because it is pure bash+awk and takes milliseconds, and
+# beside test-be's ratchet) because it is pure bash+awk and takes milliseconds, and
 # because the thing it protects is a GATE: check-coverage.sh's four
 # anti-vacuity guards — no-match area FAILS, empty profile EXITS 2, blocks
 # deduped by span, malformed floors row EXITS 2 — all lived in one awk program
-# that nothing exercised, so deleting any of them left `make cover-be`
+# that nothing exercised, so deleting any of them left `make test-be`
 # reporting green over nothing. (The fourth was added after the first three:
 # they were all on the PROFILE side, while the FLOORS parser could retire an
 # area's gate just as silently by skipping a row it could not split.)

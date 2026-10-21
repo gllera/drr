@@ -11,10 +11,10 @@
 # regex matches NOTHING fails loudly — a renamed file must not silently retire
 # its own floor.
 #
-# THE MARGIN. Every floor is the LOWEST value measured across three runs of the
-# tree that introduced it, truncated to a whole percent and then dropped one
-# more point — so the slack is between 1.0 and 2.0 points depending on where the
-# measurement fell. Chosen against three things. Two are honest ways a change
+# THE MARGIN. Every floor sits at least 1.5 points under the LOWEST value
+# measured across the runs of the tree that introduced it (D119 widened it
+# from 1.0-2.0 to a 1.5 minimum, because the ratchet now runs inside `make
+# test-be` and a floor that reddens on noise reddens the local gate). Chosen against three things. Two are honest ways a change
 # moves the number down: adding an uncovered error branch to a hot file, and
 # DELETING well-covered code (which raises the untested remainder's share of a
 # smaller denominator). The third is measured, not hypothetical — the suite is
@@ -24,7 +24,7 @@
 # 94.4 — as the three at the end of drr's step 2 did — and part of the slack is
 # simply the suite disagreeing with itself. (The statement COUNTS are stable —
 # check-coverage.sh deduplicates blocks, see its header.) The three runs must
-# bypass Go's test cache — `GOFLAGS=-count=1 make cover-be` — or the second and
+# bypass Go's test cache — `GOFLAGS=-count=1 make test-be` — or the second and
 # third replay the first one's profile and measure nothing. Much more slack and
 # it stops being a ratchet; much less and every refactor becomes a floors edit,
 # which trains people to lower them reflexively — the failure mode that kills
@@ -52,12 +52,16 @@
 # the pack writer, its crash seam and the expiry facts. `total` was re-derived
 # again (three runs, 2026-10-21) after D118 deleted `drr import srr`: its
 # packages, backend/importer and srr's decoders in backend/internal/srrimport
-# (which cover-be filtered out of the profile until then), and the engine API
+# (which the ratchet filtered out of the profile until then), and the engine API
 # only it called. The profile then held 8852 statements.
+#
+# `total`, `engine` and `mod` were re-derived again (three `GOFLAGS=-count=1
+# make test-be` runs, 2026-10-21, D119): 89.25, 83.67 and 95.41 in all three,
+# floors 1.5+ under. `ingest` stays at its 93.5 low mode (94.52 in all three).
 #
 # area      pattern                  floor    measured
 
-total       .                         88.0  # 89.2  every package (re-derived after D118, 2026-10-21)
-engine      ^drr/engine/              83.0  # 84.5  the storage layer: drr.db, bodies, assets (re-derived after D74, 2026-10-18)
-mod         ^drr/mod/                 94.0  # 95.4  the content pipeline
+total       .                         87.5  # 89.2  every package (re-derived 2026-10-21, D119)
+engine      ^drr/engine/              82.0  # 83.7  the storage layer: drr.db, bodies, assets (re-derived 2026-10-21, D119)
+mod         ^drr/mod/                 93.5  # 95.4  the content pipeline
 ingest      ^drr/ingest/              92.0  # 93.5  the feed parser + external protocol

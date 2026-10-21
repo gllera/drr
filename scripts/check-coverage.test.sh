@@ -5,7 +5,7 @@
 # check-coverage.sh is a gate, and a gate that cannot fail is worse than no gate:
 # it reports "every area is at or above its floor" over nothing at all. Its four
 # anti-vacuity properties live in one awk program that nothing exercised —
-# deleting any of them left `make cover-be` green:
+# deleting any of them left `make test-be` green:
 #
 #   1. an area whose pattern matches NO path FAILS (a renamed file must not
 #      silently retire its own floor)

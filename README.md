@@ -119,7 +119,7 @@ See [`CONTRIBUTING.md`](CONTRIBUTING.md), [`backend/README.md`](backend/README.m
 
 | Workflow | Trigger | What it runs |
 |---|---|---|
-| `ci.yml` | push to `main`, pull requests | `make verify`, `make test-browser`, the race run and the coverage ratchet, as parallel jobs |
+| `ci.yml` | push to `main`, pull requests | `make verify`, `make test-browser`, and the race run, as parallel jobs (the coverage ratchet runs inside `make test-be`, hence in `make verify`) |
 | `release.yml` | a `v*.*.*` tag | `make verify` and the browser suite, then the release binaries |
 | `fuzz.yml` | nightly | `make fuzz-be` with a 5-minute budget per target |
 
