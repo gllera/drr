@@ -28,12 +28,22 @@
       --split-pane-w from it on <body> (the width the page RESERVES, 0 while
       hidden). Every layout rule reads the DERIVED one. */
    --split-pane-open-w: 380px;
-   /* The bottom toolbar's height above the safe-area inset: its 2.75rem tap
-      targets, 0.3rem of padding each side and its 1px top border (styles.css
-      .srr-toolbar). Every fixed-bottom lane that clears the bar adds
-      env(safe-area-inset-bottom) beside it; list.ts's toolbarInset() measures
-      the real bar instead, and the two must agree. */
-   --toolbar-h: calc(3.35rem + 1px);
+   /* The floating controls (D97): the band their capsules take above the
+      safe-area inset — a 44px capsule floated 10px off the screen's bottom
+      (styles.css .srr-toolbar), rounded up to 3.5rem. Every fixed-bottom lane
+      that clears them, and every bottom reserve that lets the content scroll
+      clear of them, adds env(safe-area-inset-bottom) beside it; list.ts's
+      controlsInset() measures the real capsules instead, and the two must
+      agree. */
+   --controls-h: 3.5rem;
+   /* Their glass: a translucent fill the capsules blur the content through
+      (styles.css), a hairline edge and a soft lift. The accent pills (Next,
+      Read) cast their lift in their own colour instead. High contrast and an
+      engine without backdrop-filter get an opaque fill (end of this file). */
+   --glass: rgba(250, 250, 247, 0.8);
+   --glass-border: rgba(28, 28, 26, 0.08);
+   --glass-shadow: 0 4px 16px rgba(0, 0, 0, 0.12);
+   --accent-shadow: 0 4px 16px rgba(179, 86, 80, 0.35);
    --shadow: 0 1px 2px rgba(0, 0, 0, 0.04), 0 12px 28px rgba(0, 0, 0, 0.08);
    /* modal backdrop — a FIXED dark veil, not --fg (which inverts to a pale fog in dark mode) */
    --scrim: rgba(0, 0, 0, 0.5);
@@ -66,9 +76,9 @@
    /* Stacking layers — every z-index literal references one of these. */
    --z-sticky: 1; /* list day dividers, reader spine */
    --z-searchbar: 5; /* pinned search bar */
-   --z-toolbar: 6; /* bottom toolbar + its upward-opening menus */
-   --z-grip: 7; /* the split pane's resize handle — over the toolbar's layer, under the picker overlay */
-   --z-overlay: 10; /* full-viewport filter-picker overlay (above toolbar, below popups) */
+   --z-toolbar: 6; /* the floating controls + their upward-opening menus */
+   --z-grip: 7; /* the split pane's resize handle — over the controls' layer, under the picker overlay */
+   --z-overlay: 10; /* full-viewport filter-picker overlay (above the controls, below popups) */
    --z-popup: 1000; /* error popup / imgproxy backdrop + card */
    --z-popup-top: 1001; /* topmost popup layer (popup accent bar) */
 
@@ -153,6 +163,10 @@
       --swipe-read: #1967d2;
       --swipe-save: #c47f00;
       --shadow: 0 1px 2px rgba(0, 0, 0, 0.4), 0 12px 28px rgba(0, 0, 0, 0.55);
+      --glass: rgba(17, 17, 16, 0.78);
+      --glass-border: rgba(255, 255, 255, 0.08);
+      --glass-shadow: 0 4px 16px rgba(0, 0, 0, 0.5);
+      --accent-shadow: 0 4px 16px rgba(0, 0, 0, 0.5);
       --scrim: rgba(0, 0, 0, 0.6); /* heavier over the already-dark page so the dialog still reads as lifted */
    }
    /* Source ramp, dark — same hues, lifted in lightness to read on the dark bg. */
@@ -179,5 +193,23 @@
    }
    [data-src="7"] {
       --src: oklch(0.74 0.125 115);
+   }
+}
+
+/* The floating controls' glass where it must not be glass, after the dark
+   block so it wins in both themes (var(--bg) and var(--border) resolve per
+   theme): opaque under high contrast, where a see-through fill is exactly
+   what the preference asks to drop, and where backdrop-filter is unsupported,
+   where an 80% fill with nothing blurred behind it lets the text underneath
+   read through the controls. */
+@media (prefers-contrast: more) {
+   :root {
+      --glass: var(--bg);
+      --glass-border: var(--border);
+   }
+}
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+   :root {
+      --glass: var(--bg);
    }
 }

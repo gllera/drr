@@ -19,7 +19,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
 import { NEWEST_FALLBACK, stateHash, TRANSIENTS, type DesignState, type DesignTargets } from "../../src/js/design"
 import { launchBrowser } from "../browser/helpers"
-import { sleep } from "../browser/kit"
+import { sleep, waitControlsStill, waitSheet, waitSheetClosed } from "../browser/kit"
 import { startDrr, type DrrServe } from "../drr-serve"
 import { startStaticServer, stopStaticServer, type StaticServer } from "../static-serve"
 
@@ -38,9 +38,10 @@ const SHOTS = resolve(HERE, "design-shots")
 const readerNewest = (t: DesignTargets): DesignState => ({ kind: "reader", pos: t.newestPos ?? NEWEST_FALLBACK })
 
 // Two passes. Mobile is the primary target and gets every state; desktop —
-// safely above the styles.css breakpoint — gets the three states whose layout
-// actually differs there (list, reader, picker), which had never been grounded
-// at all. Desktop shots carry a `.desktop` infix so the two sets never collide.
+// safely above the styles.css breakpoint — gets the states whose layout
+// actually differs there (list, reader, the sheet's two faces, the compacted
+// controls), which had never been grounded at all. Desktop shots carry a
+// `.desktop` infix so the two sets never collide.
 const VIEWPORTS = [
    { infix: "", size: { width: 420, height: 900, deviceScaleFactor: 2 }, full: true },
    { infix: "desktop.", size: { width: 1280, height: 900, deviceScaleFactor: 1 }, full: false },
@@ -139,20 +140,48 @@ describe("design-state screenshots", () => {
          taken.push(name)
       }
 
+      // A page for one pass. `hasTouch` makes the primary pointer coarse, and it
+      // has to be on the viewport before the load: a touch cannot be dispatched
+      // otherwise.
+      const openShotPage = async (
+         size: (typeof VIEWPORTS)[number]["size"],
+         scheme: "light" | "dark",
+         hasTouch = false,
+      ): Promise<Page> => {
+         const page = await browser.newPage()
+         await page.setViewport({ ...size, hasTouch })
+         await page.emulateMediaFeatures([{ name: "prefers-color-scheme", value: scheme }])
+         // Runs on every navigation (before app scripts): flag srr:ready so the
+         // wait can't miss the event. ★ Saved needs no seed: the generator
+         // saved two articles on the server.
+         await page.evaluateOnNewDocument(() => {
+            window.__srrReady = false
+            document.addEventListener("srr:ready", () => (window.__srrReady = true), { once: true })
+         })
+         return page
+      }
+
+      // The floating controls compacted (D97): an article scrolled down shrinks
+      // the reading capsules — on the phone to the compact lane capsule and
+      // Next, under split the reading group to Next. The long read when the
+      // fixture has one, so a scroll can pass the compaction threshold and stay
+      // short of the article's end (where they come back full size).
+      const shootCompact = async (page: Page, sfx: string) => {
+         const article =
+            targets.richPos != null ? { kind: "reader" as const, pos: targets.richPos } : readerNewest(targets)
+         await page.goto(`${srv.baseUrl}/design.html${stateHash(article)}`, { waitUntil: "networkidle0" })
+         await waitReady(page)
+         await page.evaluate(() => window.scrollTo(0, 400))
+         await page.waitForFunction(() => document.body.classList.contains("srr-reader-compact"), { timeout: 5000 })
+         await waitControlsStill(page) // the collapse transition played out
+         await shoot(page, `controls-compact.${sfx}`)
+      }
+
       try {
          for (const scheme of ["light", "dark"] as const) {
             for (const vp of VIEWPORTS) {
                const sfx = `${vp.infix}${scheme}`
-               const page = await browser.newPage()
-               await page.setViewport(vp.size)
-               await page.emulateMediaFeatures([{ name: "prefers-color-scheme", value: scheme }])
-               // Runs on every navigation (before app scripts): flag srr:ready so the
-               // wait can't miss the event. ★ Saved needs no seed: the generator
-               // saved two articles on the server.
-               await page.evaluateOnNewDocument(() => {
-                  window.__srrReady = false
-                  document.addEventListener("srr:ready", () => (window.__srrReady = true), { once: true })
-               })
+               const page = await openShotPage(vp.size, scheme)
 
                for (const s of surfaceShots(targets)) {
                   if (!vp.full && !DESKTOP_SURFACES.has(s.name)) continue
@@ -161,25 +190,26 @@ describe("design-state screenshots", () => {
                   await shoot(page, `${s.name}.${sfx}`, s.name === "reader-rich")
                }
 
-               // The filter-picker overlay and the settings menu aren't hash-routed —
-               // open them the way a user does (tap the filter button / the
-               // now-viewing readout over the list), then capture. Pin unread-only OFF for
-               // the grounding shots (the app now defaults it on for first run, which
-               // hides fully-read feed rows in this fixture) so the full filter list
-               // is shown and clickable.
+               // The lane sheet and the settings menu aren't hash-routed — open
+               // them the way a user does (tap the lane capsule's name / ··· over
+               // the list), then capture once the sheet has finished rising. Pin
+               // unread-only OFF for the grounding shots (the app now defaults it on
+               // for first run, which hides fully-read feed rows in this fixture) so
+               // the full filter list is shown and clickable.
                await page.goto(`${srv.baseUrl}/design.html#`, { waitUntil: "networkidle0" })
                await page.evaluate(() => localStorage.setItem("srr-unread-only", "0"))
                await page.reload({ waitUntil: "networkidle0" })
                await waitReady(page)
-               await page.click(".srr-filter")
+               await page.click(".srr-lane-name")
+               await waitSheet(page, "half")
                await shoot(page, `picker.${sfx}`)
                await page.keyboard.press("Escape")
-               await page.waitForFunction(() => (document.querySelector(".srr-picker") as HTMLElement | null)?.hidden)
+               await waitSheetClosed(page)
                // The Manage face (D82) — the picker's other face, entered the one
-               // way the UI offers: the settings menu's "Manage feeds…" row. The
-               // header's ⓘ, plain tag captions, one row per feed with its
-               // host and health note.
-               await page.click(".srr-feed")
+               // way the UI offers: the settings menu's "Manage feeds…" row, at
+               // full height. The strip's "Manage feeds" title, plain tag captions,
+               // one row per feed with its host and health note.
+               await page.click(".srr-settings")
                await page.waitForSelector(".srr-ctxmenu")
                await page.evaluate(() =>
                   [...document.querySelectorAll<HTMLElement>(".srr-ctxmenu-item")]
@@ -187,10 +217,13 @@ describe("design-state screenshots", () => {
                      ?.click(),
                )
                await page.waitForSelector(".srr-picker.srr-picker-managemode a.srr-manage-row")
+               await waitSheet(page, "full")
                await shoot(page, `picker-manage.${sfx}`)
 
                if (!vp.full) {
                   await page.keyboard.press("Escape")
+                  await waitSheetClosed(page)
+                  await shootCompact(page, sfx)
                   await page.close()
                   continue
                }
@@ -211,11 +244,11 @@ describe("design-state screenshots", () => {
                await page.keyboard.press("Escape")
                await page.waitForFunction(() => !document.querySelector("dialog.srr-mdlg.feed-editor"))
                await page.keyboard.press("Escape")
-               await page.waitForFunction(() => (document.querySelector(".srr-picker") as HTMLElement | null)?.hidden)
+               await waitSheetClosed(page)
 
-               // Settings menu — the now-viewing readout's anchored card (search ·
-               // the dialogs) with the status footer under the action rows.
-               await page.click(".srr-feed")
+               // Settings menu — ···'s anchored card (search · the dialogs) with
+               // the status footer under the action rows.
+               await page.click(".srr-settings")
                await page.waitForSelector(".srr-ctxmenu")
                await shoot(page, `settings-menu.${sfx}`)
                await page.keyboard.press("Escape")
@@ -244,7 +277,38 @@ describe("design-state screenshots", () => {
                      t.apply.map((a) => a.cls),
                   )
                }
+               await shootCompact(page, sfx)
                await page.close()
+
+               // The lane capsule mid-swipe (D97, spec §3.3), phone only, over an
+               // article (the mockups' "article, swiping the lane"): a finger held
+               // 40% of the way across the capsule, the lane's name sliding out and
+               // the next lane's name and count sliding in from the capsule's edge.
+               // A touch page of its own (a coarse pointer, which also gives the
+               // capsule its ‹ › hints in place of the buttons, and hides ‹); the
+               // finger goes back home before the lift, so nothing commits.
+               const tp = await openShotPage(vp.size, scheme, true)
+               await tp.goto(`${srv.baseUrl}/design.html${stateHash(readerNewest(targets))}`, {
+                  waitUntil: "networkidle0",
+               })
+               await waitReady(tp)
+               const at = await tp.$eval(".srr-lane", (e) => {
+                  const r = e.getBoundingClientRect()
+                  return { x: r.x + r.width / 2, y: r.y + r.height / 2, w: r.width }
+               })
+               const touch = await tp.touchscreen.touchStart(at.x, at.y)
+               for (const f of [0.1, 0.2, 0.3, 0.4]) await touch.move(at.x - at.w * f, at.y)
+               await tp.waitForFunction(
+                  () => document.querySelector<HTMLElement>(".srr-lane")?.dataset.swipe === "next",
+                  {
+                     timeout: 5000,
+                  },
+               )
+               await shoot(tp, `lane-swipe.${sfx}`)
+               await touch.move(at.x, at.y)
+               await sleep(200)
+               await touch.end()
+               await tp.close()
             }
          }
       } finally {
@@ -262,9 +326,9 @@ describe("design-state screenshots", () => {
             for (const s of surfaceShots(targets)) {
                if (vp.full || DESKTOP_SURFACES.has(s.name)) expected.push(`${s.name}.${sfx}`)
             }
-            expected.push(`picker.${sfx}`, `picker-manage.${sfx}`)
+            expected.push(`picker.${sfx}`, `picker-manage.${sfx}`, `controls-compact.${sfx}`)
             if (!vp.full) continue
-            expected.push(`feed-card.${sfx}`, `settings-menu.${sfx}`)
+            expected.push(`feed-card.${sfx}`, `settings-menu.${sfx}`, `lane-swipe.${sfx}`)
             for (const t of TRANSIENTS) expected.push(`transient-${t.id}.${sfx}`)
          }
       }

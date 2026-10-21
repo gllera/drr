@@ -6,7 +6,7 @@ import { startDrr, type DrrServe } from "../drr-serve"
 import { feedServer, type FeedServer } from "../harness"
 import { pubDate, rssFeed, type FeedItem } from "../fixtures"
 import { launchBrowser, waitList, waitReader } from "./helpers"
-import { api, fetchInTurn, openPage } from "./kit"
+import { api, fetchInTurn, openLaneSheet, openPage, waitSheet, waitSheetClosed } from "./kit"
 
 // Automated a11y (axe-core) over the REAL built SPA — the regression net the
 // hand-maintained ARIA never had. The reader's roles, `aria-pressed` toggles,
@@ -39,7 +39,7 @@ declare global {
 }
 
 // Impacts that FAIL. axe's minor/moderate findings here are advisory for an app
-// of this shape — `region` (the toolbar's popups render outside a landmark) and
+// of this shape — `region` (the floating controls' popups render outside a landmark) and
 // `page-has-heading-one` (the reader's <h1> IS the article title, so the list
 // legitimately has none) — and gating on them would bury a real serious/critical
 // regression in permanent noise.
@@ -121,12 +121,6 @@ async function audit(page: Page, surface: string) {
    ).toEqual([])
 }
 
-const waitPicker = (p: Page) =>
-   p.waitForFunction(() => {
-      const el = document.querySelector(".srr-picker") as HTMLElement | null
-      return !!el && !el.hidden
-   })
-
 // .srr-content fades in over 0.25s on every navigation. axe samples COMPUTED
 // colors, so scanning mid-transition reads the prose at partial opacity and
 // reports the whole article as ~1.2:1 contrast — a pure test artifact. Settle
@@ -187,27 +181,31 @@ describe("browser: a11y (axe-core)", () => {
       }
    })
 
-   it("the filter-picker overlay has no serious/critical violations", async () => {
+   // The lane sheet's Filter face (D97): the modal dialog over its dimmed
+   // scrim. Audited once the rise has played out — the panel fades in from
+   // opacity 0, and axe samples computed colours.
+   it("the lane sheet (Filter face) has no serious/critical violations", async () => {
       const [page, close] = await open()
       try {
-         await page.click(".srr-filter")
-         await waitPicker(page)
-         await audit(page, "filter picker")
+         await openLaneSheet(page)
+         await audit(page, "lane sheet (Filter face)")
+         await page.keyboard.press("Escape")
+         await waitSheetClosed(page)
       } finally {
          await close()
       }
    })
 
-   // The picker's other face (D82): a different row set in the same overlay —
-   // the header's ⓘ, plain tag captions, one row per feed with its host —
-   // entered from the settings menu, the only way in. Its rows are links, so
-   // the keyboard reaches them in order; Enter on a feed row opens the feed
-   // card, a native modal <dialog> (the editor with Health and Content), which
-   // must hold the focus.
+   // The picker's other face (D82): a different row set in the same sheet —
+   // the strip's "Manage feeds" title (the store card), plain tag captions, one
+   // row per feed with its host — entered from the settings menu, the only way
+   // in. Its rows are links, so the keyboard reaches them in order; Enter on a
+   // feed row opens the feed card, a native modal <dialog> (the editor with
+   // Health and Content), which must hold the focus.
    it("the picker's Manage face and the feed card have no serious/critical violations", async () => {
       const [page, close] = await open()
       try {
-         await page.click(".srr-feed")
+         await page.click(".srr-settings")
          await page.waitForSelector(".srr-ctxmenu")
          const clicked = await page.evaluate(() => {
             const row = [...document.querySelectorAll<HTMLElement>(".srr-ctxmenu [role=menuitem]")].find(
@@ -217,30 +215,50 @@ describe("browser: a11y (axe-core)", () => {
             return !!row
          })
          expect(clicked).toBe(true)
-         await waitPicker(page)
          await page.waitForSelector(".srr-picker.srr-picker-managemode a.srr-manage-row")
+         await waitSheet(page, "full")
          await audit(page, "picker (Manage face)")
 
-         // Focus order: the header's "Manage feeds" title → Add feed… → the search box → the
-         // "world" caption → News (feed 0) → Sport (feed 1). The inert
-         // "Untagged" caption is no tab stop.
+         // Focus order is the sheet's visual order, top to bottom (D97): ⌄ in
+         // the grip row, then the list — the "world" caption → News (feed 0) →
+         // Sport (feed 1) — then the controls strip on the sheet's bottom edge:
+         // the "Manage feeds" title → Add feed… → the search box. The inert
+         // "Untagged" caption is no tab stop, nor is the list's scroller (focusable
+         // by script alone). The sheet is modal: Tab past the search wraps to ⌄,
+         // and Shift+Tab from ⌄ back to the search.
          const active = () =>
             page.evaluate(() => {
                const a = document.activeElement as HTMLElement | null
                return a ? `${a.className}|${a.dataset.value ?? "-"}` : null
             })
-         await page.evaluate(() => (document.querySelector(".srr-picker-title-manage") as HTMLElement | null)?.focus())
-         expect(await active()).toBe("srr-picker-title-manage|-")
-         await page.keyboard.press("Tab")
-         expect(await active()).toBe("srr-picker-add|-")
-         await page.keyboard.press("Tab")
-         expect(await active()).toBe("srr-picker-search-input|-")
-         await page.keyboard.press("Tab")
-         expect(await active()).toBe("srr-tag-header srr-manage-caption|world")
-         await page.keyboard.press("Tab")
-         expect(await active()).toBe("srr-tag-item srr-feed-row srr-manage-row|0")
-         await page.keyboard.press("Tab")
-         expect(await active()).toBe("srr-feed-row srr-manage-row|1")
+         await page.focus(".srr-picker-close")
+         expect(await active()).toBe("srr-picker-close|-")
+         const forward = [
+            "srr-tag-header srr-manage-caption|world",
+            "srr-tag-item srr-feed-row srr-manage-row|0",
+            "srr-feed-row srr-manage-row|1",
+            "srr-picker-title-manage|-",
+            "srr-picker-add|-",
+            "srr-picker-search-input|-",
+            "srr-picker-close|-", // wrapped
+         ]
+         for (const want of forward) {
+            await page.keyboard.press("Tab")
+            expect(await active(), `Tab to ${want}`).toBe(want)
+         }
+         // …and back the other way, from ⌄ round to Sport's row.
+         const backward = [
+            "srr-picker-search-input|-", // wrapped
+            "srr-picker-add|-",
+            "srr-picker-title-manage|-",
+            "srr-feed-row srr-manage-row|1",
+         ]
+         await page.keyboard.down("Shift")
+         for (const want of backward) {
+            await page.keyboard.press("Tab")
+            expect(await active(), `Shift+Tab to ${want}`).toBe(want)
+         }
+         await page.keyboard.up("Shift")
 
          await page.keyboard.press("Enter")
          await page.waitForFunction(
@@ -268,7 +286,7 @@ describe("browser: a11y (axe-core)", () => {
    it("the settings menu has no serious/critical violations", async () => {
       const [page, close] = await open()
       try {
-         await page.click(".srr-feed")
+         await page.click(".srr-settings")
          await page.waitForSelector(".srr-ctxmenu")
          await audit(page, "settings menu")
       } finally {
@@ -296,7 +314,7 @@ describe("browser: a11y (axe-core)", () => {
    it("the reading-preferences dialog has no serious/critical violations", async () => {
       const [page, close] = await open()
       try {
-         await page.click(".srr-feed")
+         await page.click(".srr-settings")
          await page.waitForSelector(".srr-ctxmenu")
          const clicked = await page.evaluate(() => {
             const row = [...document.querySelectorAll<HTMLElement>(".srr-ctxmenu [role=menuitem]")].find(
@@ -314,7 +332,7 @@ describe("browser: a11y (axe-core)", () => {
    })
 
    // Split view is a different a11y surface, not a wider one: both panes are on
-   // screen at once, the toolbar is a two-segment rail, and the resize grip is a
+   // screen at once, each pane floats its own row of capsules, and the resize grip is a
    // focusable role=separator — which axe holds to `aria-required-attr`
    // (aria-valuenow), NOT to any accessible-name rule. Worth knowing before
    // reaching for DEFERRED: axe has no name rule for separator at all, so a grip

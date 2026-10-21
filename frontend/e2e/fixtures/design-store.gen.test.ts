@@ -22,6 +22,11 @@ import { feedServer } from "../harness"
 const HERE = dirname(fileURLToPath(import.meta.url))
 const OUT = resolve(HERE, "design-store")
 
+// An article headline: it wraps in the list rows and the reader's masthead.
+// Its "toolbar filter-label" wording predates the floating controls (D97):
+// the lane capsule's label names a lane (a feed, a tag), never an article, so
+// the capsule's ellipsis is a long FEED title's. The string itself is the
+// fixture's data, kept as it is.
 const LONG_TITLE =
    "A deliberately very long headline that has to wrap and exercise the toolbar filter-label ellipsis and the reader title layout across multiple lines"
 

@@ -8,7 +8,7 @@ import { startDrr, type DrrServe } from "../drr-serve"
 import { feedServer, type FeedServer } from "../harness"
 import { nItems, pubDate, rssFeed, type FeedItem } from "../fixtures"
 import { clickRow, launchBrowser, waitList, waitReader, withPage } from "./helpers"
-import { api, openPage } from "./kit"
+import { $controlsTop, api, frames, openPage, waitControlsStill } from "./kit"
 
 // Titleless feeds (Telegram-style: the title duplicates the content lead). A
 // feed flagged `nt` in /api/state makes the reader HIDE the <h1>; the whole masthead
@@ -40,7 +40,8 @@ const news = nItems(1, "news", 0)
 // media, so its full height is laid out the instant it renders. Focusing a
 // partially-visible element taller than the scrollport aligns its top edge with
 // the viewport top (CSSOM "nearest"), so a bare el.content.focus() after
-// scrollReaderTop() scrolls the masthead off and auto-hides the toolbar.
+// scrollReaderTop() scrolls the masthead off and compacts the floating
+// controls (body.srr-reader-compact, D97).
 const wall: FeedItem[] = [
    {
       title: "wall title 0",
@@ -128,7 +129,7 @@ describe("browser: titleless feeds (reader hides the duplicate heading)", () => 
       }
    })
 
-   it("lands a taller-than-viewport titleless article at the top with the toolbar shown", async () => {
+   it("lands a taller-than-viewport titleless article at the top with the controls full size", async () => {
       const [page, close] = await open()
       try {
          await clickRow(page, "wall title 0")
@@ -143,11 +144,53 @@ describe("browser: titleless feeds (reader hides the duplicate heading)", () => 
          await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))))
          // The reader lands at the very top (masthead visible)…
          expect(await page.evaluate(() => window.scrollY)).toBe(0)
-         // …and the phantom downward scroll hasn't auto-hidden the toolbar.
-         const slid = await page.$eval(".srr-toolbar", (e) => e.classList.contains("srr-toolbar-slide"))
-         expect(slid).toBe(false)
+         // …and the phantom downward scroll hasn't compacted the reader's
+         // floating controls (D97): back and ★ still float beside the lane.
+         const compact = await page.evaluate(() => document.body.classList.contains("srr-reader-compact"))
+         expect(compact).toBe(false)
       } finally {
          await close()
+      }
+   })
+
+   // Review focus 2 (D97): an article's last line scrolls fully clear of the
+   // floating capsules — on the phone, where the window scrolls the reader
+   // under the whole row (back · lane · ★ · Next), and in split, under the
+   // reading group. The wall is taller than either viewport, so its end is
+   // reached only by scrolling, and without the reader's bottom reserve its
+   // last line would end under the capsules. At the end the controls are full
+   // size again (the last stretch restores them): the band at its tallest.
+   it("an article's last line scrolls clear of the floating controls, on the phone and in split", async () => {
+      const passes = [
+         { viewport: { width: 420, height: 800 }, scope: ".srr-toolbar" },
+         { viewport: { width: 1280, height: 800 }, scope: ".srr-tb-reader" },
+      ]
+      for (const { viewport, scope } of passes) {
+         await api(d).reset() // the pass before read the wall, and the list shows unread only
+         const [page, close] = await openPage(browser, baseUrl, { viewport, wait: waitList })
+         try {
+            await clickRow(page, "wall title 0")
+            await waitReader(page)
+            await page.evaluate(() => window.scrollTo(0, document.scrollingElement!.scrollHeight))
+            await frames(page, 4)
+            // Full size at the end (no compact class), and their restore played out.
+            await page.waitForFunction(() => !document.body.classList.contains("srr-reader-compact"), {
+               timeout: 20_000,
+            })
+            await waitControlsStill(page)
+            const m = await page.evaluate(() => ({
+               y: scrollY,
+               max: document.scrollingElement!.scrollHeight - innerHeight,
+               last: document.querySelector(".srr-content")!.lastElementChild!.getBoundingClientRect().bottom,
+            }))
+            expect(m.y, `scrolled at ${viewport.width}px`).toBeGreaterThan(0)
+            expect(Math.abs(m.y - m.max), `at the end at ${viewport.width}px`).toBeLessThanOrEqual(1)
+            const top = await $controlsTop(page, scope)
+            expect(top, `the capsules measured at ${viewport.width}px`).toBeLessThan(viewport.height)
+            expect(m.last, `the last line (${m.last}) clear of the capsules (${top})`).toBeLessThanOrEqual(top + 0.5)
+         } finally {
+            await close()
+         }
       }
    })
 

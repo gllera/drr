@@ -1,9 +1,9 @@
 // reader.ts — the reader VIEW: everything that paints the <article> drill-down
-// surface and its toolbar chrome.
+// surface and the floating controls' chrome.
 //
 // One article at a time (render), the shared directed empty state
-// (renderEmptyReader), the toolbar's now-viewing readout + back-button
-// breadcrumb (paintFeedLabel), the next pill's pending readout and its
+// (renderEmptyReader), the lane capsule's label (paintLaneLabel) and the Read
+// pill's lane count (paintReadCount), the next pill's pending readout and its
 // arrivals pulse (syncNextCount / pulseNextPill / applyChrome), the
 // margin bell at a dead edge (bumpReaderEdge), the landing scroll, and the
 // media position harvest/restore that makes prev/next non-destructive.
@@ -51,8 +51,9 @@ export interface ReaderDeps {
    persistHash: (hash: string) => void
    // The single writer of document.title (it folds the unread count in).
    setTitle: (base: string) => void
-   // Resync the toolbar auto-hide baseline after a programmatic scroll
-   // (gestures.resetScroll — wired only once gestures are up, hence the closure).
+   // Resync the reader's scroll baseline after a programmatic scroll and
+   // restore its controls full size (gestures.resetScroll("reader") — wired
+   // only once gestures are up, hence the closure).
    resetScroll: () => void
    // Showing the reader supersedes a pending debounced search query.
    clearSearchDebounce: () => void
@@ -158,14 +159,14 @@ export function paintSaveButton(canSave: boolean, saved: boolean): void {
    el.save.setAttribute("aria-label", saved ? "Unsave article" : "Save article")
 }
 
-// Land a freshly rendered article at the top AND resync the toolbar auto-hide
-// baseline (reveal it, drop any parked bottom-reveal transform, re-zero the
-// scroll baseline — see gestures.resetScroll). The list does this after its own
-// programmatic scrolls; the reader must too. Relying on the scrollTo(0,0) scroll
-// event alone to reveal the bar is unsound: that event doesn't fire when we're
+// Land a freshly rendered article at the top AND resync the controls' scroll
+// baseline (restore them full size, re-zero the baseline — see
+// gestures.resetScroll). The list does this after its own programmatic
+// scrolls; the reader must too. Relying on the scrollTo(0,0) scroll event alone
+// to restore the controls is unsound: that event doesn't fire when we're
 // already at y=0, and on mobile it can be coalesced or read a stale downward
-// delta (URL-bar dynamics) — leaving the toolbar stuck hidden on arrival, with
-// no way to scroll up past the top to bring it back.
+// delta (URL-bar dynamics) — leaving the previous article's compact controls
+// on arrival, with no way to scroll up past the top to bring them back.
 function scrollReaderTop() {
    window.scrollTo(0, 0)
    d.resetScroll()
@@ -385,7 +386,7 @@ export function render(o: IShowFeed) {
    // so move focus to the visible body instead to keep the reader region focused.
    // preventScroll: scrollReaderTop() owns the landing position — a bare focus()
    // on a taller-than-viewport body aligns its top with the viewport (CSSOM
-   // "nearest"), scrolling the masthead off and auto-hiding the toolbar.
+   // "nearest"), scrolling the masthead off and compacting the controls.
    el.content.tabIndex = -1
    ;(feed?.nt ? el.content : el.title).focus({ preventScroll: true })
 
@@ -479,8 +480,8 @@ export function hasArticle(): boolean {
 // re-entering the reader as a focus change rather than a navigation, and what
 // lets a breakpoint crossing hand the cursor back to the pane. The FEED rides
 // along because nav.select takes the pair: re-seating the cursor with a stale
-// feed id would leave the toolbar's readout and the save button describing an
-// article nothing is showing.
+// feed id would leave the save button describing an article nothing is
+// showing.
 export function mountedArticle(): { chron: number; feedId: number } | null {
    return model.readerPainted() && mountedChron >= 0 ? { chron: mountedChron, feedId: mountedFeed } : null
 }
@@ -508,54 +509,52 @@ export function renderResting(o: IShowFeed): void {
    renderEmptyReader(o, true)
 }
 
-// The toolbar readout's memo (the lane and its label), so an unchanged label is
-// not repainted; see paintFeedLabel. The label is part of it: a refresh can
+// The lane capsule's memo (the lane and its label), so an unchanged label is
+// not repainted; see paintLaneLabel. The label is part of it: a refresh can
 // rename a feed, and a re-import can reuse a feed id under another title.
-let lastFeedLabel: { key: string; label: string } | null = null
+let lastLaneLabel: { key: string; label: string } | null = null
 
-export function paintFeedLabel() {
-   // The article's source now lives in the header kicker, so the toolbar label
-   // is the active-filter indicator: "All", a tag name, or a single feed.
+// The lane capsule (D97) names the lane on both surfaces: "All", a tag, a
+// single feed, `★ <scope>`, a watch rule. It is the one place the lane is
+// named now — the list's readout and the reader's back-button breadcrumb it
+// replaces said it between them.
+export function paintLaneLabel() {
    // An UNSCOPED query is orthogonal to the feed axis (the pinned search bar owns
-   // the query), so the button stays neutral ("All", unhighlighted) rather than
+   // the query), so the capsule stays neutral ("All", unflagged) rather than
    // showing the raw "q:<query>" token getCurrentFilterKey returns. A SCOPED one
    // (RDR8) reads as its LANE — that lane is what prev/next walk and what the
    // back button returns to, and getCurrentFilterKey collapses the two-token
    // filter to "" and would otherwise claim the query spans everything.
    const key = nav.isSearchFilter() ? nav.searchScope() : nav.getCurrentFilterKey() // "" (all/multi) | tag name | numeric feed id
    const label = nav.filterLabel(key)
-   if (lastFeedLabel?.key === key && lastFeedLabel.label === label) return
-   lastFeedLabel = { key, label }
+   if (lastLaneLabel?.key === key && lastLaneLabel.label === label) return
+   lastLaneLabel = { key, label }
 
-   el.feedName.textContent = label
-   // A single-feed filter tints the toolbar label with that feed's source
-   // color (the wire-desk identity in the toolbar); [ALL]/tag/saved/search stay
-   // neutral. The chip-less label still says which source you're viewing.
+   el.laneLabel.textContent = label
+   // A single-feed lane tints the label with that feed's source color (the
+   // wire-desk identity on the capsule); All/tag/saved/search stay neutral.
    const feedId = nav.feedIdOf(key)
-   if (feedId !== null) stampSrc(el.feed, feedId)
-   else delete el.feed.dataset.src
-   el.feed.classList.toggle("srr-filter-on", key !== "")
-   // The readout is the settings-menu opener: its tooltip / accessible name says
-   // so, while still carrying the full filter name (the visible text ellipsizes
-   // when long, and an aria-label would otherwise mask it from AT).
-   const readoutName = key === "" ? "Settings" : `Settings — viewing: ${label}`
-   el.feed.title = readoutName
-   el.feed.setAttribute("aria-label", readoutName)
+   if (feedId !== null) stampSrc(el.lane, feedId)
+   else delete el.lane.dataset.src
+   el.lane.classList.toggle("srr-filter-on", key !== "")
+   // The name is the picker's opener: its accessible name and tooltip say the
+   // lane AND what a tap does (the visible label ellipsizes when long, and an
+   // aria-label would otherwise mask it from AT).
+   const name = `Lane: ${label}. Tap for every feed and tag`
+   el.laneName.setAttribute("aria-label", name)
+   el.laneName.title = name
+}
 
-   // Reader breadcrumb: the back button names the filtered list it returns to
-   // (#tag / feed name in its source color / ★ Saved) so the reader says which
-   // lane prev/next walk. Empty on the unfiltered wire — silence means [ALL],
-   // the same rule that keeps the list readout neutral. The span is aria-hidden;
-   // the filter rides the button's aria-label/tooltip instead.
-   // Only a TAG reads as a hashtag: a feed, ★ Saved and a watch rule are names.
-   const named = feedId !== null || key === nav.SAVED_TOKEN || nav.isWatchKey(key)
-   const crumb = key === "" ? "" : named ? label : "#" + label
-   el.backLabel.textContent = crumb
-   if (feedId !== null) stampSrc(el.backLabel, feedId)
-   else delete el.backLabel.dataset.src
-   const backName = crumb === "" ? "Back to list" : `Back to list — filtered: ${crumb}`
-   el.back.setAttribute("aria-label", backName)
-   el.back.title = backName
+// The Read pill's count: the shown lane's unread — the number the picker badges
+// it with — empty at zero and where the lane has no unread badge (★ Saved, a
+// search). It rides the accessible name, like the next pill's.
+export function paintReadCount() {
+   const n = nav.isSearchFilter() ? null : nav.laneCount(nav.getCurrentFilterKey())
+   const shown = n !== null && n > 0
+   el.readCount.textContent = shown ? countBadge(n) : ""
+   const name = shown ? `Start reading, ${n} unread` : "Start reading"
+   el.openReader.setAttribute("aria-label", name)
+   el.openReader.title = name
 }
 
 // Margin bell — a step toward an edge with no neighbor (prev/next disabled) kicks

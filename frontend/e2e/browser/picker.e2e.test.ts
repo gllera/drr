@@ -1,10 +1,13 @@
-// The filter picker overlay and the mark menu, driven through the real UI
-// (ported from srr's picker.e2e at drr-fork-point; plan 5k; design §8.3,
-// plan 5i's 5i-c and 5i-d). Pick a feed row / a tag header / the title's All
-// and watch the list re-filter; enter the picker's Manage face from the
-// settings menu and open the feed card (the editor with its Health and
-// Content sections, D82), the tag card and the store card from its rows; open
-// the settings menu from the readout; badge every row from the state —
+// The lane sheet (the filter picker as a bottom sheet, D97) and the mark menu,
+// driven through the real UI (ported from srr's picker.e2e at drr-fork-point;
+// plan 5k; design §8.3, plan 5i's 5i-c and 5i-d). Open the sheet from the lane
+// capsule at half height and close it each way (a pick, the dimmed scrim,
+// Escape — focus back on the capsule), with ★ keeping it open; pick a feed row
+// / a tag header / the strip's All and watch the list re-filter; enter the
+// picker's Manage face from the settings menu, at full height, and open the
+// feed card (the editor with its Health and Content sections, D82), the tag
+// card and the store card from its rows; open the settings menu from ···;
+// badge every row from the state —
 // a watch rule's badge is its UNREAD hits (spec §5.2); and drive mark all
 // read + its undo from the next pill's context menu (srr's "Mark unread from
 // here" is gone, spec §5.2).
@@ -22,10 +25,13 @@ import {
    drain,
    fetchInTurn,
    mark,
+   openLaneSheet,
    openPage,
    since,
    sleep,
    waitPill,
+   waitSheet,
+   waitSheetClosed,
    waitSnackbar,
 } from "./kit"
 
@@ -33,31 +39,28 @@ import {
 const news = nItems(2, "news", 0)
 const sport = nItems(2, "sport", 10)
 
-const waitPicker = (p: Page) =>
-   p.waitForFunction(() => {
-      const el = document.querySelector(".srr-picker") as HTMLElement | null
-      return !!el && !el.hidden
-   })
-
-// Open the picker and pick a row by its data-value (feed id / tag), or "" for
-// All — the header's title button (D83), not a row.
+// Open the sheet from the lane capsule and pick a row by its data-value (feed
+// id / tag), or "" for All — the strip's title button (D83), not a row.
 const pickFilter = async (p: Page, value: string) => {
-   await p.click(".srr-filter")
-   await waitPicker(p)
+   await openLaneSheet(p)
    const sel = value === "" ? ".srr-picker .srr-picker-all" : `.srr-picker [data-value="${value}"]`
    await p.waitForSelector(sel)
    await p.click(sel)
 }
 
 // The Manage face has one way in (D82): the settings menu's "Manage feeds…"
-// row, off the now-viewing readout. Resolves once its rows are up.
+// row, off ···. It opens at full height (spec §3.5); this resolves once its
+// rows are up and the sheet has stopped rising.
 const openManage = async (p: Page) => {
-   await p.click(".srr-feed")
+   await p.click(".srr-settings")
    await p.waitForSelector(".srr-ctxmenu")
    expect(await clickMenuItem(p, "Manage feeds…")).toBe(true)
-   await waitPicker(p)
    await p.waitForSelector(".srr-picker.srr-picker-managemode a.srr-manage-row")
+   await waitSheet(p, "full")
 }
+
+// The focused element's class, or null when nothing is focused.
+const $focused = (p: Page) => p.evaluate(() => (document.activeElement as HTMLElement | null)?.className ?? null)
 
 // The feed card is the editor, a native <dialog> (D82).
 const FEED_CARD = "dialog.srr-mdlg.feed-editor[open]"
@@ -135,7 +138,7 @@ describe("browser: filter picker & mark menu", () => {
          await pickFilter(page, "1") // Sport's feed id
          expect(await page.$eval(".srr-picker", (e) => (e as HTMLElement).hidden)).toBe(true)
          await waitRowTitles(page, ["sport title 1", "sport title 0"])
-         expect(await page.$eval(".srr-feed-name", (e) => e.textContent)).toBe("Sport")
+         expect(await page.$eval(".srr-lane-label", (e) => e.textContent)).toBe("Sport")
 
          await pickFilter(page, "") // the title's All
          await waitRowTitles(page, ["sport title 1", "sport title 0", "news title 1", "news title 0"])
@@ -149,7 +152,145 @@ describe("browser: filter picker & mark menu", () => {
       try {
          await pickFilter(page, "world")
          await waitRowTitles(page, ["news title 1", "news title 0"])
-         expect(await page.$eval(".srr-feed-name", (e) => e.textContent)).toBe("world")
+         expect(await page.$eval(".srr-lane-label", (e) => e.textContent)).toBe("world")
+      } finally {
+         await close()
+      }
+   })
+
+   // The lane sheet (D97, spec §3.5): a tap on the lane capsule's name raises it
+   // from the bottom at HALF height over the dimmed page, the list first and its
+   // controls strip (the title, ★, Show read, then the search) on its bottom
+   // edge, under the thumb. Escape closes it without picking, and the focus
+   // goes back to the capsule that opened it.
+   it("the lane capsule raises the sheet at half height; Escape closes it, focus back on the capsule", async () => {
+      const [page, close] = await open()
+      try {
+         await openLaneSheet(page)
+         const g = await page.evaluate(() => {
+            const r = (s: string) => document.querySelector(s)!.getBoundingClientRect()
+            const root = r(".srr-picker")
+            const sheet = r(".srr-picker-sheet")
+            return {
+               vh: innerHeight,
+               vw: innerWidth,
+               root: { top: root.top, bottom: root.bottom, left: root.left, right: root.right },
+               sheet: { top: sheet.top, bottom: sheet.bottom, height: sheet.height },
+               scrollBottom: r(".srr-picker-scroll").bottom,
+               stripTop: r(".srr-picker-head").top,
+               searchBottom: r(".srr-picker-search").bottom,
+               scrim: getComputedStyle(document.querySelector(".srr-picker")!).backgroundColor,
+            }
+         })
+         // The scrim is the whole viewport, and it dims (a non-transparent fill).
+         expect(g.root).toEqual({ top: 0, bottom: g.vh, left: 0, right: g.vw })
+         expect(g.scrim).not.toBe("rgba(0, 0, 0, 0)")
+         // The panel sits on the bottom edge at roughly half the viewport.
+         expect(Math.abs(g.sheet.bottom - g.vh), `sheet bottom (${JSON.stringify(g)})`).toBeLessThanOrEqual(1)
+         expect(g.sheet.height / g.vh, "half detent").toBeGreaterThan(0.4)
+         expect(g.sheet.height / g.vh, "half detent").toBeLessThan(0.7)
+         // The list above, the strip below it, the search the strip's last row.
+         expect(g.stripTop).toBeGreaterThanOrEqual(g.scrollBottom - 0.5)
+         expect(g.searchBottom).toBeLessThanOrEqual(g.sheet.bottom + 0.5)
+         // The focus is inside the sheet. Headless Chrome reports `pointer: none`
+         // without touch emulation, and Puppeteer cannot emulate `pointer`, so
+         // this is the not-fine branch: the list's scroller, never a row. A
+         // fine pointer's search focus is picker.test.ts's to pin.
+         expect(await $focused(page)).toBe("srr-picker-scroll")
+
+         await page.keyboard.press("Escape")
+         await waitSheetClosed(page)
+         expect(await $focused(page)).toBe("srr-lane-name")
+         expect((await $rowTitles(page)).length).toBe(4) // nothing picked
+      } finally {
+         await close()
+      }
+   })
+
+   // A phone on its side (~390px tall): half of that would leave about one row
+   // between the grip and the strip, so the half detent is the full one. The
+   // grip still moves the sheet between its two detents, which are one height
+   // here, so a drag down closes it from either: never a drag that settles
+   // where it started.
+   it("on a short viewport the half detent is full height, and a drag down from full closes", async () => {
+      const [page, close] = await openPage(browser, d.baseUrl, {
+         viewport: { width: 844, height: 390 },
+         wait: waitList,
+      })
+      const sheetTop = () => page.$eval(".srr-picker-sheet", (e) => e.getBoundingClientRect().top)
+      const dragGrip = async (dy: number) => {
+         const g = await page.$eval(".srr-picker-grip", (e) => {
+            const r = e.getBoundingClientRect()
+            return { x: r.left + 40, y: r.top + r.height / 2 }
+         })
+         await page.mouse.move(g.x, g.y)
+         await page.mouse.down()
+         await page.mouse.move(g.x, g.y + dy, { steps: 8 })
+         await page.mouse.up()
+      }
+      try {
+         await openLaneSheet(page)
+         expect(await sheetTop(), "half is the full detent's 12px top margin").toBeLessThanOrEqual(12.5)
+         await dragGrip(-150)
+         await waitSheet(page, "full")
+         expect(await sheetTop(), "full: the same height").toBeLessThanOrEqual(12.5)
+         await dragGrip(150)
+         await waitSheetClosed(page)
+      } finally {
+         await close()
+      }
+   })
+
+   // ★ is a modifier with the sheet staying open (D83, as Show read); a tap on
+   // the dimmed area around the sheet closes it, and that tap is the scrim's
+   // alone: the list row painted under it is never opened. A real TOUCH tap,
+   // on a touch page, right over a row's centre: the risk is the synthetic
+   // click a tap ends with, which would land on the row if the scrim let go
+   // before it. Then the same tap with the sheet shut opens that row — the
+   // point really is a live row, so the first tap's silence means something.
+   it("★ keeps the sheet open; a touch tap on the scrim closes it and never reaches the row under it", async () => {
+      await api(d).save(0, true) // ★ shows only while something is saved
+      const [page, close] = await openPage(browser, d.baseUrl, {
+         viewport: { width: 500, height: 900, hasTouch: true },
+         wait: waitList,
+      })
+      try {
+         await openLaneSheet(page)
+         await page.tap(".srr-picker .srr-picker-saved")
+         await page.waitForFunction(
+            () => document.querySelector(".srr-picker-saved")?.getAttribute("aria-pressed") === "true",
+            { timeout: 20_000 },
+         )
+         expect(await page.evaluate(() => location.hash)).toBe("#!~saved")
+         await waitSheet(page, "half") // still up, at the same height
+         await waitRowTitles(page, ["news title 0"]) // the saved lane, beneath the sheet
+
+         // The row's centre, in the top half the sheet leaves dimmed: the scrim's.
+         const at = await page.evaluate(() => {
+            const r = document.querySelector(".srr-list a.srr-row")!.getBoundingClientRect()
+            return {
+               x: r.left + r.width / 2,
+               y: r.top + r.height / 2,
+               sheetTop: document.querySelector(".srr-picker-sheet")!.getBoundingClientRect().top,
+            }
+         })
+         expect(at.y, "the row's centre above the sheet").toBeLessThan(at.sheetTop)
+         expect(
+            await page.evaluate((p) => document.elementFromPoint(p.x, p.y)?.matches("section.srr-picker"), at),
+            "the point is the scrim's",
+         ).toBe(true)
+         await page.touchscreen.tap(at.x, at.y)
+         await waitSheetClosed(page)
+         expect(await $focused(page)).toBe("srr-lane-name")
+         await sleep(500) // a click that leaked through would be opening the row by now
+         expect(await page.evaluate(() => document.body.classList.contains("srr-view-list"))).toBe(true)
+         expect(await page.$eval(".srr-reader", (e) => (e as HTMLElement).hidden)).toBe(true)
+         expect(await page.evaluate(() => location.hash)).toBe("#!~saved")
+
+         // Positive control: the same tap, the sheet shut, opens the row.
+         await page.touchscreen.tap(at.x, at.y)
+         await waitReader(page)
+         expect(await page.$eval(".srr-title", (e) => e.textContent)).toBe("news title 0")
       } finally {
          await close()
       }
@@ -163,6 +304,10 @@ describe("browser: filter picker & mark menu", () => {
       const [page, close] = await open()
       try {
          await openManage(page)
+         // FULL height (spec §3.5): the window less a small top margin.
+         const top = await page.$eval(".srr-picker-sheet", (e) => e.getBoundingClientRect().top)
+         expect(top, "full detent's top margin").toBeGreaterThanOrEqual(0)
+         expect(top, "full detent's top margin").toBeLessThanOrEqual(24)
          expect(await page.$eval(".srr-picker-title-manage", (e) => e.textContent)).toBe("Manage feeds")
          expect(await page.$eval(".srr-picker-add", (e) => (e as HTMLElement).hidden)).toBe(false)
          expect(await page.$eval(".srr-picker-showread", (e) => (e as HTMLElement).hidden)).toBe(true)
@@ -191,7 +336,10 @@ describe("browser: filter picker & mark menu", () => {
          expect(await page.$eval(".srr-picker", (e) => (e as HTMLElement).hidden)).toBe(false)
          expect(await page.$eval(".srr-picker", (e) => e.classList.contains("srr-picker-managemode"))).toBe(true)
          await page.keyboard.press("Escape")
-         await page.waitForFunction(() => (document.querySelector(".srr-picker") as HTMLElement | null)?.hidden)
+         await waitSheetClosed(page)
+         // The face's opener was ··· (its menu hands the focus back before the
+         // row's action runs), so that is where the focus goes home to.
+         expect(await $focused(page)).toBe("srr-settings")
       } finally {
          await close()
       }
@@ -227,10 +375,10 @@ describe("browser: filter picker & mark menu", () => {
       }
    })
 
-   it("opens the settings menu from the readout with the status footer", async () => {
+   it("opens the settings menu from ··· with the status footer", async () => {
       const [page, close] = await open()
       try {
-         await page.click(".srr-feed")
+         await page.click(".srr-settings")
          await page.waitForSelector(".srr-ctxmenu")
          // The menu must OUTLIVE the boot, not just appear: any scroll under an
          // open menu dismisses it, and waitList hands over a LANDED list.
@@ -257,8 +405,7 @@ describe("browser: filter picker & mark menu", () => {
    it("badges every row from the state, a watch rule with its unread hits, and follows a mark", async () => {
       const [page, close] = await open()
       try {
-         await page.click(".srr-filter")
-         await waitPicker(page)
+         await openLaneSheet(page)
          expect(await page.$eval(".srr-picker-all-count", (e) => e.textContent)).toBe("×4")
          expect(await badge(page, '.srr-picker-filter a[data-value="0"]')).toBe("×2")
          expect(await badge(page, '.srr-picker-filter a[data-value="1"]')).toBe("×2")
@@ -269,8 +416,7 @@ describe("browser: filter picker & mark menu", () => {
          await clickRow(page, "sport title 1")
          await waitReader(page)
          await drain(page)
-         await page.click(".srr-filter")
-         await waitPicker(page)
+         await openLaneSheet(page)
          await page.waitForFunction(
             () =>
                document.querySelector(".srr-watch-group [data-value='w:ones']")?.querySelector(".srr-unread")
@@ -327,8 +473,7 @@ describe("browser: filter picker & mark menu", () => {
       await api(d).save(3, true) // sport title 1 (feed 1)
       const [page, close] = await open()
       try {
-         await page.click(".srr-filter")
-         await waitPicker(page)
+         await openLaneSheet(page)
          expect(await page.$eval(".srr-picker-showread", (e) => (e as HTMLElement).hidden)).toBe(false)
          expect(await page.$(".srr-picker .srr-watch-group")).not.toBeNull()
          await page.click(".srr-picker .srr-picker-saved")
@@ -338,7 +483,7 @@ describe("browser: filter picker & mark menu", () => {
          )
          expect(await page.evaluate(() => location.hash)).toBe("#!~saved")
          expect(await page.$eval(".srr-picker", (e) => (e as HTMLElement).hidden)).toBe(false)
-         expect(await page.$eval(".srr-feed-name", (e) => e.textContent)).toBe("★ Saved")
+         expect(await page.$eval(".srr-lane-label", (e) => e.textContent)).toBe("★ Saved")
          // The header: the saved total on the title, tinted (no scope), Show read gone.
          expect(await page.$eval(".srr-picker-all-count", (e) => e.textContent)).toBe("×3")
          expect(await page.$eval(".srr-picker-all", (e) => e.classList.contains("srr-active"))).toBe(true)
@@ -362,9 +507,8 @@ describe("browser: filter picker & mark menu", () => {
          await page.waitForFunction(() => (document.querySelector(".srr-picker") as HTMLElement).hidden)
          expect(await page.evaluate(() => location.hash)).toBe("#!~saved+1")
          await waitRowTitles(page, ["sport title 1", "sport title 0"])
-         expect(await page.$eval(".srr-feed-name", (e) => e.textContent)).toBe("★ Sport")
-         await page.click(".srr-filter")
-         await waitPicker(page)
+         expect(await page.$eval(".srr-lane-label", (e) => e.textContent)).toBe("★ Sport")
+         await openLaneSheet(page)
          expect(await page.$eval(".srr-picker-saved", (e) => e.getAttribute("aria-pressed"))).toBe("true")
          expect(await page.$eval(".srr-picker-all", (e) => e.classList.contains("srr-active"))).toBe(false)
          expect(
@@ -379,9 +523,8 @@ describe("browser: filter picker & mark menu", () => {
          await page.waitForFunction(() => (document.querySelector(".srr-picker") as HTMLElement).hidden)
          expect(await page.evaluate(() => location.hash)).toBe("#!~saved")
          await waitRowTitles(page, ["sport title 1", "sport title 0", "news title 0"])
-         expect(await page.$eval(".srr-feed-name", (e) => e.textContent)).toBe("★ Saved")
-         await page.click(".srr-filter")
-         await waitPicker(page)
+         expect(await page.$eval(".srr-lane-label", (e) => e.textContent)).toBe("★ Saved")
+         await openLaneSheet(page)
          expect(await page.$eval(".srr-picker-saved", (e) => e.getAttribute("aria-pressed"))).toBe("true")
          expect(await page.$eval(".srr-picker-all", (e) => e.classList.contains("srr-active"))).toBe(true)
          expect(await page.$$eval(".srr-picker-filter .srr-active", (els) => els.length)).toBe(0)
@@ -440,11 +583,10 @@ describe("browser: filter picker & mark menu", () => {
          expect(await page.$eval(".srr-picker", (e) => (e as HTMLElement).hidden)).toBe(false)
 
          // The refresh the card asked for reaches the Filter face: close the
-         // Manage face and open the picker from the toolbar.
+         // Manage face and open the sheet from the lane capsule.
          await page.keyboard.press("Escape")
          await page.waitForFunction(() => (document.querySelector(".srr-picker") as HTMLElement | null)?.hidden)
-         await page.click(".srr-filter")
-         await waitPicker(page)
+         await openLaneSheet(page)
          expect(await page.$eval(".srr-picker-all", (e) => e.firstChild!.textContent)).toBe("Feeds")
          await page.waitForFunction(
             () =>

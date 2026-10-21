@@ -17,11 +17,13 @@ import { countBadge } from "./fmt"
 import { refuseIfFramed } from "./frame"
 import { setupGestures, type Gestures } from "./gestures"
 import { HASH_KEY, UNREAD_ONLY_KEY } from "./keys"
+import { bindLaneSwipe } from "./lane-swipe"
 import * as lightbox from "./lightbox"
 import * as list from "./list"
 import { setNotice } from "./manage/kit"
 import * as menus from "./menus"
 import * as model from "./model"
+import { prefersReducedMotion } from "./motion"
 import * as nav from "./nav"
 import * as outbox from "./outbox"
 import * as pager from "./pager"
@@ -48,8 +50,8 @@ import { BUSY_STUCK_MS } from "./timing"
 // docs/ARCHITECTURE.md lists under "The layout record". (The filter picker
 // is an overlay, not a surface: picker.isOpen() gates input while it is up.)
 // Set once gestures are wired; the list calls it after a programmatic scroll so
-// the toolbar-hide baseline stays in sync (declared up here so list.setup, wired
-// before setupGestures runs, can close over it).
+// the controls' compaction baseline stays in sync (declared up here so
+// list.setup, wired before setupGestures runs, can close over it).
 let gestures: Gestures | null = null
 // The derived-paint effects table (effects.ts), captured so guard() can tell it
 // which chrome its own render just painted (markChromePainted, D3).
@@ -193,7 +195,7 @@ function openArticle(chron: number): Promise<void> {
 }
 
 // The shared "go to the article surface" resolver, reused by every → reader
-// transition (Escape from the list, the open-article toolbar button, and under
+// transition (Escape from the list, the list's Read pill, and under
 // split the Next click and → from a pane holding no article — startOrStepRight).
 // Opens the reader at the current reader/selected article when there is one,
 // else the lane's landing (its first unread, the row the list highlights on a
@@ -457,7 +459,7 @@ async function renderListSurface() {
 }
 
 // The re-layout every pane geometry change ends with — the grip's settle, the
-// toolbar's toggle button, and the `L` key. It is the TAIL of the breakpoint
+// pane controls' toggle button, and the `L` key. It is the TAIL of the breakpoint
 // handler and nothing more: a resize or a hide crosses no breakpoint, so the
 // scroller, the surface visibility and the cursor ownership are all already
 // correct — only the list's measured row heights are stale, because rows re-wrap
@@ -751,9 +753,10 @@ function onCycle(dir: number) {
 // touch prev/next is the pager's and commits through pagerCommit below, and the
 // toolbar's prev/next buttons have their own listeners (they are `disabled` at a
 // dead edge, so they never need the bell). They act only on the reader surface.
-// The picker overlay can be open OVER the reader (via the reader's filter
-// button, focus stays on the reader), so a key pressed under it must be inert too —
-// a bare focus check no longer covers it now that the picker isn't list-only.
+// The picker overlay can be open OVER the reader (the lane capsule's name opens
+// it on both surfaces, focus stays on the reader), so a key pressed under it must
+// be inert too — a bare focus check no longer covers it now that the picker isn't
+// list-only.
 // Gating on the record's readerSteppable additionally makes them a clean no-op on
 // a list with no live pane beside it.
 // The image lightbox is the same class of overlay: it covers the reader while a
@@ -894,7 +897,9 @@ async function init() {
    initLayout({ listView: el.listView, article: el.article })
    // The list's scroller follows the BREAKPOINT and nothing else — keyed on
    // model.split alone, never on the whole layout record, or every focus change
-   // would swap the scroller and reset the toolbar's scroll baseline.
+   // would swap the scroller and reset the controls' scroll baseline. The reset
+   // names no surface: a crossing moves both, so both baselines and both
+   // surfaces' controls start over.
    effect(() => {
       list.setScroller(model.split() ? elementScroller(el.listView) : windowScroller())
       gestures?.resetScroll()
@@ -915,7 +920,7 @@ async function init() {
    )
    // Who owns the shared cursor when the list rebuilds (list.mayClaimCursor).
    list.setCursorOwner(() => layout().readerLive)
-   // The pane's width + visibility (pane.ts), including the rail's toggle
+   // The pane's width + visibility (pane.ts), including the floating toggle
    // button, which pane.ts wires and keeps labelled. Every committed change ends
    // in the shared re-layout tail above.
    initPane({ onSettle: relayoutPane })
@@ -977,8 +982,10 @@ async function init() {
       showReader,
       persistHash,
       setTitle,
-      // Read lazily: gestures is wired further down, after list.setup.
-      resetScroll: () => gestures?.resetScroll(),
+      // Read lazily: gestures is wired further down, after list.setup. The
+      // reader's own surface only: under split a landing must not restore the
+      // list pane's compacted row.
+      resetScroll: () => gestures?.resetScroll("reader"),
       clearSearchDebounce: searchUI.clearSearchDebounce,
    })
    // RDR16 — the mini-player. reader.ts drives the relocation seam directly
@@ -1052,12 +1059,14 @@ async function init() {
    })
 
    // The list opens an article in the reader through the same guard mutex as
-   // every other navigation. The scroll callback resyncs the gesture toolbar
-   // baseline after the list's anchor jump / prepend compensation.
+   // every other navigation. The scroll callback resyncs the controls'
+   // compaction baseline after the list's anchor jump / prepend compensation —
+   // the list's own (under split, the reading column's compacted controls stay
+   // as they are while the pane beside them pages).
    list.setup(
       el.listView,
       (chron) => void openArticle(chron),
-      () => gestures?.resetScroll(),
+      () => gestures?.resetScroll("list"),
       // A scroll-paging failure (meta pack 404 / network drop) surfaces here; the
       // retry rebuilds the list at the current anchor, same recovery as a failed
       // initial render.
@@ -1072,19 +1081,33 @@ async function init() {
    // The mark menu rides the reader's next pill as a secondary gesture — its
    // only anchor; see menus.markMenuItems.
    menus.bindMarkMenu(el.next)
-   // A plain tap on the lane readout (list-only — hidden in the reader) opens
-   // the anchored settings menu: search · offline pin · the dialogs, with the
-   // status readout as its footer. Its right-click / long-press stays the
-   // browser's own menu (deliberately not a mark-menu anchor — see
-   // menus.markMenuItems).
-   el.feed.addEventListener("click", () => menus.openSettingsMenu())
-   // The filter button at the toolbar's right edge (both surfaces) opens the
-   // picker overlay; the surface-aware onSelect above re-filters the list from
-   // the list and keeps a reader pick in the reader.
-   el.filter.addEventListener("click", () => picker.open())
+   // ··· (the phone list's left edge, the split pane's controls) opens the
+   // anchored settings menu: search · offline pin · the dialogs, with the
+   // status readout as its footer.
+   el.settings.addEventListener("click", () => menus.openSettingsMenu())
+   // The lane capsule (D97, both surfaces): its name opens the picker overlay,
+   // and the surface-aware onSelect above re-filters the list from the list
+   // and keeps a reader pick in the reader. Its right-click / long-press stays
+   // the browser's own menu (deliberately not a mark-menu anchor — see
+   // menus.markMenuItems). The ‹ › edges (a fine pointer's) are W and S under
+   // the mouse: onCycle, so the same routing and the same overlay gate.
+   el.laneName.addEventListener("click", () => picker.open())
+   el.lanePrev.addEventListener("click", () => onCycle(-1))
+   el.laneNext.addEventListener("click", () => onCycle(1))
+   // Dragging the capsule sideways steps the lane through the same onCycle, so
+   // the overlay gate and the list/reader routing are the keys' own.
+   bindLaneSwipe(el.lane, {
+      peek(dir) {
+         const token = nav.peekLane(dir)
+         if (token === null) return null
+         return { token, label: nav.filterLabel(token), count: nav.laneCount(token), feedId: nav.feedIdOf(token) }
+      },
+      step: (dir) => onCycle(dir),
+      reducedMotion: prefersReducedMotion,
+   })
    el.back.addEventListener("click", () => void goToList(true))
-   // The list's open-article button (left edge) is the tap counterpart of Escape on
-   // the list: enter the reader at the article you were reading (enterReader resolves
+   // The list's Read pill (right edge) is the tap counterpart of Escape on the
+   // list: enter the reader at the article you were reading (enterReader resolves
    // current → oldest-unseen → newest), mirroring the reader's back-to-list button.
    el.openReader.addEventListener("click", () => void enterReader())
    // capture: error events don't bubble (see collapseBrokenMedia)
@@ -1201,7 +1224,7 @@ async function init() {
       // controls are on screen and enabled on BOTH surfaces. A/← there must step
       // the article the ‹ button beside it steps — a second, list-only cursor
       // would leave the pane highlighting one article while the reader shows
-      // another, and the toolbar arrows stepping from the highlight. So the
+      // another, and the reader's arrows stepping from the highlight. So the
       // horizontal keys (and the rest of the reader keymap, whose actions all
       // target the same visible article) fall through; only the cycle keys stay
       // here, because onCycle's list path re-filters the LIST in place.
@@ -1235,10 +1258,7 @@ async function init() {
       }
    })
 
-   gestures = setupGestures({
-      toolbar: el.toolbar,
-      onCycle,
-   })
+   gestures = setupGestures({ onCycle })
    // The reader swipe pager: gestures owns the drag geometry, pager.ts the pane
    // and visuals, and this seam hands a committed drag to the nav mutex.
    // `abandon` is the pager giving up on a step that outran its watchdog while
@@ -1265,7 +1285,8 @@ async function init() {
          probeChrome: nav.probeCurrent,
          applyChrome: reader.applyChrome,
          paintSaveButton: reader.paintSaveButton,
-         paintFeedLabel: reader.paintFeedLabel,
+         paintLaneLabel: reader.paintLaneLabel,
+         paintReadCount: reader.paintReadCount,
          restingState: nav.restingState,
          renderResting: reader.renderResting,
          reconcileList: list.reconcile,

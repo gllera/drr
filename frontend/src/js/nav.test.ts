@@ -1129,6 +1129,44 @@ describe("keys, labels and cycling", () => {
       expect(model.laneTokens()).toEqual(["2"])
       expect(nav.view().landing()).toBe(5) // feed 2's first unread, what Next opens
    })
+
+   it("peekLane answers what cycleToken lands on, null when only the origin qualifies; laneCount reads the badges", async () => {
+      await boot()
+      nav.applyFilter(["1"])
+      for (const dir of [1, -1] as const) expect(nav.peekLane(dir)).toBe(await nav.cycleToken(dir))
+      nav.setUnreadOnly(true)
+      expect(nav.peekLane(1)).toBe(await nav.cycleToken(1))
+      expect([nav.laneCount(""), nav.laneCount("2"), nav.laneCount("news"), nav.laneCount(nav.SAVED_TOKEN)]).toEqual([
+         nav.allUnread(),
+         nav.feedUnread(2),
+         nav.tagUnread("news"),
+         null,
+      ])
+      expect(nav.laneCount("q:story")).toBeNull()
+      expect(nav.laneCount("w:apple")).toBe(nav.watchUnread("apple"))
+   })
+
+   it("with a single cyclable lane peekLane is null while cycleToken answers the origin", async () => {
+      s.markLane("all", 1e9) // everything read: under unread-only only [ALL] keeps a badge
+      await boot()
+      nav.setUnreadOnly(true)
+      expect([nav.peekLane(1), nav.peekLane(-1)]).toEqual([null, null])
+      await expect(nav.cycleToken(1)).resolves.toBe("")
+   })
+
+   it("from an origin the rotation does not list, [ALL] alone cyclable is still a step", async () => {
+      s.markLane("all", 1e9)
+      await boot()
+      nav.setUnreadOnly(true)
+      for (const tokens of [["w:apple"], ["q:story"]]) {
+         nav.applyFilter(tokens)
+         expect(nav.getFilterEntries()).not.toContain(nav.cycleOriginKey())
+         for (const dir of [1, -1] as const) {
+            expect(nav.peekLane(dir)).toBe("")
+            expect(nav.peekLane(dir)).toBe(await nav.cycleToken(dir))
+         }
+      }
+   })
 })
 
 describe("the badge accessors and the pager's neighbours (§7.8)", () => {

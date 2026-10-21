@@ -368,6 +368,73 @@ export const waitSnackbar = (p: Page, text: string) =>
 export const clickSnackbarAction = (p: Page) =>
    p.evaluate(() => (document.querySelector(".srr-snackbar .srr-snackbar-action") as HTMLElement | null)?.click())
 
+// ── The floating controls and the lane sheet (D97) ──────────────────────────
+
+// The lane sheet is up and has stopped moving: shown, at `detent` when one is
+// named, and its rise (the scrim's fade, the panel's lift) and any detent
+// change played out. A finished CSS animation or transition is no longer in
+// getAnimations(), so an empty list on both is "still". Wait for this before a
+// coordinate click (a row mid-rise is up to 1rem below where it settles), a
+// geometry read or an axe pass (the panel fades in from opacity 0, which axe's
+// colour-contrast reads as faded text).
+export const waitSheet = (p: Page, detent?: "half" | "full") =>
+   p.waitForFunction(
+      (want) => {
+         const root = document.querySelector<HTMLElement>(".srr-picker")
+         const sheet = root?.querySelector<HTMLElement>(".srr-picker-sheet")
+         if (!root || !sheet || root.hidden) return false
+         if (want !== null && root.dataset.detent !== want) return false
+         return root.getAnimations().length === 0 && sheet.getAnimations().length === 0
+      },
+      { timeout: 20_000 },
+      detent ?? null,
+   )
+export const waitSheetClosed = (p: Page) =>
+   p.waitForFunction(() => document.querySelector<HTMLElement>(".srr-picker")?.hidden === true, { timeout: 20_000 })
+// Tap the lane capsule's name: the Filter face, at half height.
+export async function openLaneSheet(p: Page): Promise<void> {
+   await p.click(".srr-lane-name")
+   await waitSheet(p, "half")
+}
+
+// The floating controls have stopped moving: no transition or animation left
+// anywhere in the layer (the compact collapse and its restore are 0.2s
+// transitions on the capsules and the lane's name). Wait for the compact class
+// you expect first (present or absent), then for this, before measuring a
+// capsule or the content's clearance of it.
+export const waitControlsStill = (p: Page) =>
+   p.waitForFunction(() => document.querySelector(".srr-toolbar")?.getAnimations({ subtree: true }).length === 0, {
+      timeout: 20_000,
+   })
+
+// The capsules the floating controls float (every button the layer holds, and
+// the lane capsule as one box). The layer itself is invisible and spans the
+// window, and below the split breakpoint its two segments are display:contents
+// (no box at all), so an edge of the controls is an edge of these.
+export const CAPSULES =
+   ".srr-toolbar :is(.srr-pane-toggle, .srr-settings, .srr-lane, .srr-open-reader, .srr-back, .srr-prev, .srr-next, .srr-save)"
+
+// The top edge of the capsules on screen under `scope` (the whole layer by
+// default; ".srr-tb-pane" or ".srr-tb-reader" for one split pane's row), in
+// viewport px: what content must scroll clear of. A capsule that takes no
+// room — display:none, a compact collapse (visibility hidden), the touch
+// phone's visually-hidden ‹ (1px) — is not on screen. Infinity when none is.
+export const $controlsTop = (p: Page, scope = ".srr-toolbar") =>
+   p.evaluate(
+      (all, s) => {
+         let top = Infinity
+         for (const e of document.querySelectorAll<HTMLElement>(all)) {
+            if (!e.closest(s)) continue
+            const r = e.getBoundingClientRect()
+            if (r.width <= 1 || r.height <= 1 || getComputedStyle(e).visibility === "hidden") continue
+            top = Math.min(top, r.top)
+         }
+         return top
+      },
+      CAPSULES,
+      scope,
+   )
+
 // A horizontal swipe on the row titled `title`, in four steps. The row trigger
 // is 35% of the list's width (floored at 64px), so on the suites' 500px
 // viewport a committing `dx` is past 175px; the steps land fast enough that a

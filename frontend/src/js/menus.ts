@@ -1,10 +1,11 @@
 // menus.ts — the two anchored menus and the marks behind one of them.
 //
-// The SETTINGS menu is the now-viewing readout's card (.srr-feed, list-only),
-// in four groups by scope: this lane (search, mark all read), this device (the
-// reading / image-proxy / backup dialogs), the server (the three management
-// surfaces — the picker's Manage mode, Recipes, Maintenance; admin-integration
-// design §4) and help (the shortcuts card), over the freshness status footer. The
+// The SETTINGS menu is the ··· button's card (.srr-settings, the phone list's
+// left edge and the split list pane's controls), in four groups by scope: this
+// lane (search, mark all read), this device (the reading / image-proxy / backup
+// dialogs), the server (the three management surfaces — the picker's Manage
+// mode, Recipes, Maintenance; admin-integration design §4) and help (the
+// shortcuts card), over the freshness status footer. The
 // MARK menu is the reader's next pill: mark all read and mark unread,
 // deliberately off the visible chrome. Both are built fresh per open by
 // dropdown.showContextMenu, so nothing here re-renders in place.
@@ -65,10 +66,11 @@ function markAllRead(): void {
 // The mark menu — both marks live behind a secondary gesture (right-click /
 // long-press / the keyboard menu key), deliberately off the visible chrome:
 // occasional actions don't earn a button. Its one anchor is the reader's next
-// pill, the readout of what they change. The list's lane readout is
-// deliberately NOT an anchor — it's the settings opener, and a second meaning
-// there shadowed the browser's own menu. With nothing to offer (no article
-// open, a set lane), the gesture falls through to the browser's own menu.
+// pill, the readout of what they change. The lane capsule's name is
+// deliberately NOT an anchor — it's the picker's opener (and a swipe
+// surface), and a second meaning there would shadow the browser's own menu.
+// With nothing to offer (no article open, a set lane), the gesture falls
+// through to the browser's own menu.
 // "Mark unread" acts on the article on screen only (spec §5.2); the reader's
 // `u` key is the same act.
 function markMenuItems(): MenuItem[] {
@@ -94,9 +96,9 @@ export function bindMarkMenu(anchor: HTMLElement): void {
 
 // ── Filter picker & settings menu ─────────────────────────────────────────────
 
-// The now-viewing readout's anchored settings menu — everything the retired
-// config surface owned minus the filter picker (its own overlay now, opened
-// from the filter button) and the Show-read toggle (moved to the picker's header).
+// The ··· button's anchored settings menu — everything the retired config
+// surface owned minus the filter picker (its own overlay now, opened from the
+// lane capsule's name) and the Show-read toggle (moved to the picker's header).
 // Four groups, separated by rules and ordered by how often each is reached for:
 //
 //   this lane     Search articles… · [Mark all as read]
@@ -147,7 +149,7 @@ export function openSettingsMenu(): void {
    const footer = document.createElement("div")
    picker.renderStatus(footer)
    settingsStatus = footer
-   showContextMenu(el.feed, settingsMenuItems(), { footer })
+   showContextMenu(el.settings, settingsMenuItems(), { footer })
 }
 
 // Refill an OPEN settings menu's status footer in place — the pickerStatus

@@ -16,7 +16,7 @@ import { startDrr, type DrrServe } from "../drr-serve"
 import { nItems, rssFeed } from "../fixtures"
 import { feedServer, type FeedServer } from "../harness"
 import { clickRow, launchBrowser, waitList, waitReader, waitTitle } from "./helpers"
-import { api, drain, fetchInTurn, openPage, settled, waitPill } from "./kit"
+import { api, drain, fetchInTurn, openLaneSheet, openPage, settled, waitPill } from "./kit"
 
 // Feeds seeded in turn (fetchInTurn, D75): ids 0-5 = alpha (feed 0), 6-9 = beta (feed 1).
 const alpha = nItems(6, "alpha", 0)
@@ -86,7 +86,7 @@ describe("browser: shown means read", () => {
          // Pick Beta from the READER surface: nav.switchFilter, a lane entry —
          // the not-started placeholder, armed with beta's whole backlog.
          await settled(p)
-         await p.click(".srr-filter")
+         await openLaneSheet(p)
          await p.waitForSelector('.srr-picker [data-value="1"]', { timeout: 20_000 })
          await p.click('.srr-picker [data-value="1"]')
          await waitPlaceholder(p)

@@ -89,7 +89,7 @@ describe("browser: split view (two-pane desktop), the panes kept in step", () =>
 
    // ONE saved set, TWO paints on screen at once — and each toggle path repainted
    // only its own, on the premise that the other re-derives "when you return to
-   // it". Under split there is no return: the row and the toolbar sat asserting
+   // it". Under split there is no return: the row and the reader's ★ sat asserting
    // opposite things about one article, and a second toggle composed them into a
    // state neither showed.
    it("the row's ★ and the reader's save button agree, both ways", async () => {
@@ -117,12 +117,12 @@ describe("browser: split view (two-pane desktop), the panes kept in step", () =>
 
          // …and back from the row's own star. This press is a REAL coordinate
          // click, never a synthetic .click(), because it is also the only thing
-         // in the suite that pins list.ts's toolbarInset() under split — the
-         // rail's height reserved at the bottom of the pane. "news title 5" is
-         // 26th of 31 rows, so followCursor scrolls it in from below and parks
-         // it flush against that reserve; drop the reserve (the retired
-         // `if (isSplit()) return 0`) and the row lands UNDER the rail, where
-         // this press hits the toolbar instead. Verified by planting exactly
+         // in the suite that pins list.ts's controlsInset() under split — the
+         // pane's floating capsules reserved at the bottom of the pane. "news
+         // title 5" is 26th of 31 rows, so followCursor scrolls it in from below
+         // and parks it flush against that reserve; drop the reserve (the
+         // retired `if (isSplit()) return 0`) and the row lands UNDER the
+         // capsules, where this press hits one of them instead. Verified by planting exactly
          // that: it fails here and nowhere else in the browser layer. State the
          // geometry first so that failure reads as itself.
          expect(await hitTest(p, ".srr-row-current .srr-row-star"), "the cursor row's ★ must be pressable").toBe("ok")
@@ -180,7 +180,7 @@ describe("browser: split view (two-pane desktop), the panes kept in step", () =>
 
          // Pick a lane from the READER (view stays "reader": switchFilter lands
          // the pane on the picked lane's not-started placeholder).
-         await p.evaluate(() => (document.querySelector(".srr-filter") as HTMLElement).click())
+         await p.evaluate(() => (document.querySelector(".srr-lane-name") as HTMLElement).click())
          await p.waitForFunction(() => !document.querySelector<HTMLElement>(".srr-picker")!.hidden, { timeout: 10_000 })
          await p.evaluate(() => {
             const row = [...document.querySelectorAll(".srr-picker a")].find((e) => e.textContent?.includes("Sport"))
@@ -330,7 +330,7 @@ describe("browser: split view (two-pane desktop), the panes kept in step", () =>
          await waitList(p)
          await clickRow(p, "news title 5")
          await waitReader(p)
-         await p.evaluate(() => (document.querySelector(".srr-filter") as HTMLElement).click())
+         await p.evaluate(() => (document.querySelector(".srr-lane-name") as HTMLElement).click())
          await p.waitForFunction(() => !document.querySelector<HTMLElement>(".srr-picker")!.hidden, { timeout: 10_000 })
          await p.evaluate(() => {
             const row = [...document.querySelectorAll(".srr-picker a")].find((e) => e.textContent?.includes("Sport"))

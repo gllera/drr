@@ -87,12 +87,34 @@ const nav = vi.hoisted(() => {
       },
       SAVED_TOKEN: "~saved",
       getCurrentFilterKey: vi.fn(() => ""),
-      filterLabel: vi.fn((key: string) =>
-         key === "" ? "All" : key === "~saved" ? "★ Saved" : /^\d+$/.test(key) ? data.feedTitle(Number(key)) : key,
-      ),
+      // Faithful to nav.filterLabel over nav/lane.ts's labelFor: a saved lane
+      // reads `★ <scope>` while scoped (D84), a watch key its rule's name.
+      filterLabel: vi.fn((key: string): string => {
+         const labelFor = (k: string) =>
+            k === ""
+               ? "All"
+               : k === "~saved"
+                 ? "★ Saved"
+                 : mock.isWatchKey(k)
+                   ? k.slice(2)
+                   : /^\d+$/.test(k)
+                     ? data.feedTitle(Number(k))
+                     : k
+         const scope = key === "~saved" ? mock.savedScope() : ""
+         return scope !== "" ? `★ ${labelFor(scope)}` : labelFor(key)
+      }),
       getFilterEntries: vi.fn(() => [""]),
       cycleFilter: vi.fn(async () => sf()),
       cycleToken: vi.fn(async () => ""),
+      // The lane capsule's neighbour and its badge (faithful to nav.laneCount's keys).
+      peekLane: vi.fn<(dir: number) => string | null>(() => null),
+      laneCount: vi.fn((key: string): number | null => {
+         if (key === "") return mock.allUnread()
+         if (key === "~saved" || key.startsWith("s:")) return null
+         if (mock.isWatchKey(key)) return mock.watchUnread(key.slice(2))
+         const id = mock.feedIdOf(key)
+         return id !== null ? mock.feedUnread(id) : mock.tagUnread(key)
+      }),
       isSearchFilter: vi.fn(() => false),
       searchQuery: vi.fn(() => ""),
       // RDR8 — the lane an active query is scoped to ("" = search everything).
@@ -111,6 +133,10 @@ const nav = vi.hoisted(() => {
       markCurrentUnread: vi.fn(),
       // The [ALL] unread the badge and the title lead with (design §5.1).
       allUnread: vi.fn(() => 0),
+      // One lane's unread — the picker's badges, and the Read pill's count.
+      feedUnread: vi.fn<(feed: number) => number>(() => 0),
+      tagUnread: vi.fn<(tag: string) => number>(() => 0),
+      watchUnread: vi.fn<(rule: string) => number>(() => 0),
       probeCurrent: vi.fn(async () => null),
       currentChron: vi.fn(() => M?.cursor().chron ?? -1),
       isSaved: vi.fn(() => false),
@@ -173,6 +199,10 @@ const nav = vi.hoisted(() => {
    return mock
 })
 vi.mock("./nav", () => nav)
+
+// The lane capsule's swipe machine: captured, not run (its own suite is lane-swipe.test.ts).
+const laneSwipe = vi.hoisted(() => ({ bindLaneSwipe: vi.fn(() => () => {}) }))
+vi.mock("./lane-swipe", () => laneSwipe)
 
 // The read API's facade (./data, design §4.5): every module this suite runs
 // for real reads the same mock store.
@@ -285,8 +315,8 @@ const refresh = vi.hoisted(() => ({
 }))
 vi.mock("./refresh", () => refresh)
 
-// The filter picker overlay is its own module; app.ts opens it from the
-// now-viewing readout and passes {onSelect, onClose} to picker.setup — we mock
+// The filter picker overlay is its own module; app.ts opens it from the lane
+// capsule's name and passes {onSelect, onClose} to picker.setup — we mock
 // it and capture those hooks. renderStatus backs the settings menu's footer.
 const picker = vi.hoisted(() => ({
    setup: vi.fn(),
@@ -338,7 +368,7 @@ vi.mock("./sanitize", async (importOriginal) => {
 
 const gestures = vi.hoisted(() => {
    // One stable resetScroll instance the setupGestures() result closes over, so
-   // tests can assert the reader render path reveals the toolbar through it.
+   // tests can assert the reader render path restores the controls through it.
    const resetScroll = vi.fn()
    return { resetScroll, setupGestures: vi.fn(() => ({ resetScroll })) }
 })
@@ -363,14 +393,27 @@ const SKELETON = `
          <div class="srr-content"></div></article>
       <div class="srr-list" hidden></div>
       <nav class="srr-toolbar">
-         <button class="srr-back"><span class="srr-back-icon"></span><span class="srr-back-label"></span></button>
-         <button class="srr-open-reader"></button>
-         <button class="srr-feed"><span class="srr-feed-name"></span></button>
-         <button class="srr-prev" disabled></button>
-         <button class="srr-next" disabled><span class="srr-next-count"></span></button>
-         <button class="srr-save" disabled></button>
+         <span class="srr-tb-pane">
+            <button class="srr-pane-toggle"></button>
+            <button class="srr-settings" aria-haspopup="menu" aria-label="Settings"></button>
+            <div class="srr-lane">
+               <button class="srr-lane-prev" type="button"></button>
+               <button class="srr-lane-name" type="button" aria-haspopup="dialog">
+                  <span class="srr-lane-track"><span class="srr-lane-label"></span><span class="srr-lane-peek"></span></span>
+               </button>
+               <button class="srr-lane-next" type="button"></button>
+            </div>
+            <button class="srr-open-reader" aria-label="Start reading">
+               <span class="srr-read-count"></span><span class="srr-open-reader-icon"></span>
+            </button>
+         </span>
+         <span class="srr-tb-reader">
+            <button class="srr-back" aria-label="Back to list"><span class="srr-back-icon"></span></button>
+            <button class="srr-prev" disabled></button>
+            <button class="srr-next" disabled><span class="srr-next-count"></span></button>
+            <button class="srr-save" disabled></button>
+         </span>
          <button class="srr-player-dock" hidden><span class="srr-player-eq"></span></button>
-         <button class="srr-filter"></button>
       </nav>
       <section class="srr-picker" hidden></section>
       <div class="srr-player" tabindex="-1" hidden>
@@ -1691,7 +1734,7 @@ describe("split view (body.srr-split)", () => {
    })
 
    // The scroller follows the BREAKPOINT and nothing else: keyed on model.split
-   // alone, so a focus change never swaps it (or resets the toolbar baseline).
+   // alone, so a focus change never swaps it (or resets the controls' scroll baseline).
    it("swaps the list's scroller on a breakpoint crossing, never on a focus change", async () => {
       await boot()
       list.setScroller.mockClear()
@@ -1921,21 +1964,48 @@ describe("split view (body.srr-split)", () => {
 })
 
 // The reader's programmatic scroll-to-top on every render must ALSO resync the
-// toolbar auto-hide baseline (gestures.resetScroll), so the bottom bar is
-// revealed on arrival instead of leaking the hidden state from the previous
-// article — the reader can't rely on the scrollTo(0,0) scroll event firing
-// (it doesn't when already at y=0, and mobile coalesces / mis-reads it).
-describe("reader render — toolbar auto-hide reset (resetScroll)", () => {
-   it("reveals the toolbar when an article is rendered", async () => {
+// controls' scroll baseline (gestures.resetScroll), so the floating controls
+// arrive full size instead of keeping the previous article's compact state —
+// the reader can't rely on the scrollTo(0,0) scroll event firing (it doesn't
+// when already at y=0, and mobile coalesces / mis-reads it).
+describe("reader render — the controls' scroll reset (resetScroll)", () => {
+   // The reader's reset is its own surface's: under split a landing must not
+   // restore the list pane's compacted row (spec §4, per pane).
+   it("restores the reader's controls when an article is rendered", async () => {
       await boot()
       gestures.resetScroll.mockClear()
       hashTo("#2")
       await flush()
       expect(document.querySelector(".srr-reader")!.hasAttribute("hidden")).toBe(false) // reader shown
-      expect(gestures.resetScroll).toHaveBeenCalled()
+      expect(gestures.resetScroll).toHaveBeenCalledWith("reader")
+      expect(gestures.resetScroll).not.toHaveBeenCalledWith("list")
    })
 
-   it("reveals the toolbar again on each subsequent navigation", async () => {
+   // …and the list's, after its own programmatic scrolls (list.setup's
+   // onScroll), is the list's: the reading column's controls stay as they are.
+   it("the list's programmatic scroll resets the list's controls only", async () => {
+      await boot()
+      const onScroll = list.setup.mock.calls.at(-1)?.[2] as () => void
+      gestures.resetScroll.mockClear()
+      onScroll()
+      expect(gestures.resetScroll).toHaveBeenCalledExactlyOnceWith("list")
+   })
+
+   // A crossing swaps the list's scroller and moves both surfaces: the reset
+   // names none, so both start over.
+   it("a breakpoint crossing resets both surfaces", async () => {
+      await boot()
+      gestures.resetScroll.mockClear()
+      await setSplit(true)
+      try {
+         await flush()
+         expect(gestures.resetScroll).toHaveBeenCalledWith()
+      } finally {
+         document.body.classList.remove("srr-split")
+      }
+   })
+
+   it("restores them again on each subsequent navigation", async () => {
       await boot()
       hashTo("#2")
       await flush()
@@ -1945,14 +2015,14 @@ describe("reader render — toolbar auto-hide reset (resetScroll)", () => {
       expect(gestures.resetScroll).toHaveBeenCalled()
    })
 
-   it("reveals the toolbar on the directed empty-state (placeholder) render too", async () => {
+   it("restores them on the directed empty-state (placeholder) render too", async () => {
       await boot()
       nav.fromHash.mockResolvedValue(showFeed({ placeholder: true, has_right: false }))
       gestures.resetScroll.mockClear()
       hashTo("#5")
       await flush()
-      // Placeholder path (renderEmptyReader) — still must reveal the bar.
-      expect(gestures.resetScroll).toHaveBeenCalled()
+      // Placeholder path (renderEmptyReader) — still must restore the controls.
+      expect(gestures.resetScroll).toHaveBeenCalledWith("reader")
    })
 })
 
@@ -2815,91 +2885,199 @@ describe("reader desk (the article's tag, shown above the byline)", () => {
    })
 })
 
-describe("back-button filter breadcrumb (which lane is the reader in)", () => {
-   const backLabel = () => document.querySelector(".srr-back-label") as HTMLElement
+// The lane capsule names the lane on both surfaces (D97): the label the
+// readout and the back button's breadcrumb used to carry between them.
+describe("the lane label paints the lane", () => {
+   const lane = () => document.querySelector(".srr-lane") as HTMLElement
+   const label = () => document.querySelector(".srr-lane-label") as HTMLElement
+   const name = () => document.querySelector(".srr-lane-name") as HTMLButtonElement
    const back = () => document.querySelector(".srr-back") as HTMLButtonElement
+   // clearAllMocks resets calls, not mockReturnValue: leave the next describe on All.
+   afterEach(() => nav.getCurrentFilterKey.mockReturnValue(""))
 
-   it("names a tag filter as a hashtag and folds it into the button's accessible name", async () => {
-      // Seeded before boot: the feedLabel effect repaints on a lane/store/mount
+   it("names a tag lane, flags it as filtered, and says what a tap does", async () => {
+      // Seeded before boot: the laneLabel effect repaints on a lane/store/mount
       // move, and the mocked fromHash below never touches model.laneTokens.
-      nav.getCurrentFilterKey.mockReturnValue("info")
+      nav.getCurrentFilterKey.mockReturnValue("Sport")
       await boot()
-      hashTo("#3!info")
+      hashTo("#3!Sport")
       await flush()
-      expect(backLabel().textContent).toBe("#info")
-      expect(back().getAttribute("aria-label")).toBe("Back to list — filtered: #info")
-      expect(back().title).toBe("Back to list — filtered: #info")
+      expect(label().textContent).toBe("Sport")
+      expect(lane().classList.contains("srr-filter-on")).toBe(true)
+      expect(lane().dataset.src).toBeUndefined()
+      expect(name().getAttribute("aria-label")).toBe("Lane: Sport. Tap for every feed and tag")
+      expect(name().title).toBe("Lane: Sport. Tap for every feed and tag")
    })
 
-   it("names a single-feed filter by title, tinted with its source color", async () => {
+   it("names a single-feed lane by title, tinted with its source color", async () => {
       nav.getCurrentFilterKey.mockReturnValue("7")
       await boot()
       hashTo("#3!7")
       await flush()
-      expect(backLabel().textContent).toBe("Feed") // data.feedTitle mock
-      expect(backLabel().dataset.src).toBe(String(srcColorIndex(7)))
+      expect(label().textContent).toBe("Feed") // data.feedTitle mock
+      expect(lane().dataset.src).toBe(String(srcColorIndex(7)))
+      expect(lane().classList.contains("srr-filter-on")).toBe(true)
    })
 
-   it("repaints a feed a refresh renamed: the readout's memo keys on the label, not the lane alone", async () => {
+   it("repaints a feed a refresh renamed: the memo keys on the label, not the lane alone", async () => {
       nav.getCurrentFilterKey.mockReturnValue("7")
       await boot()
       hashTo("#3!7")
       await flush()
-      expect(backLabel().textContent).toBe("Feed")
+      expect(label().textContent).toBe("Feed")
       data.feedTitle.mockReturnValue("Renamed")
       try {
-         publishStore(false) // the same lane, a new snapshot: the feedLabel effect re-runs
+         publishStore(false) // the same lane, a new snapshot: the laneLabel effect re-runs
          await flush()
-         expect(backLabel().textContent).toBe("Renamed")
-         expect(back().getAttribute("aria-label")).toBe("Back to list — filtered: Renamed")
-         expect((document.querySelector(".srr-feed-name") as HTMLElement).textContent).toBe("Renamed")
+         expect(label().textContent).toBe("Renamed")
+         expect(name().getAttribute("aria-label")).toBe("Lane: Renamed. Tap for every feed and tag")
       } finally {
          data.feedTitle.mockReturnValue("Feed")
       }
    })
 
-   it("names the saved smart-folder without a hashtag", async () => {
-      nav.getCurrentFilterKey.mockReturnValue("~saved")
-      await boot()
-      hashTo("#3!~saved")
-      await flush()
-      expect(backLabel().textContent).toBe("★ Saved")
-      expect(backLabel().dataset.src).toBeUndefined()
-   })
-
-   it("names a watch lane by its label, without a hashtag", async () => {
-      // Set before boot, like the sibling cases above: the mocked getCurrentFilterKey
-      // is static (doesn't key off the hash's actual tokens), and the feedLabel
-      // effect (model.laneTokens/instance/snapshot) only re-runs off a
-      // list-path token application — a mocked reader-path fromHash() never moves
-      // those atoms — so the boot-time initial effect run is what must see the value.
-      nav.getCurrentFilterKey.mockReturnValue("w:hot")
-      data.watchRules.mockReturnValue({ hot: 0 })
-      await boot()
-      hashTo("#3!w%3Ahot")
-      await flush()
-      // The mock filterLabel echoes the key; what is under test is the absent "#".
-      expect(backLabel().textContent).toBe("w:hot")
-      expect(backLabel().dataset.src).toBeUndefined()
-   })
-
-   it("names a TAG spelled like a watch key as a hashtag when the store lists no such rule", async () => {
-      nav.getCurrentFilterKey.mockReturnValue("w:x")
-      data.watchRules.mockReturnValue({ hot: 0 })
-      await boot()
-      hashTo("#3!w%3Ax")
-      await flush()
-      expect(backLabel().textContent).toBe("#w:x")
-   })
-
-   it("stays empty (hidden) on the unfiltered wire — silence means [ALL]", async () => {
+   it("reads All on the unfiltered wire, untinted and not flagged", async () => {
       // clearAllMocks resets calls, not mockReturnValue — pin the key explicitly.
       nav.getCurrentFilterKey.mockReturnValue("")
       await boot()
       hashTo("#3")
       await flush()
-      expect(backLabel().textContent).toBe("")
+      expect(label().textContent).toBe("All")
+      expect(lane().classList.contains("srr-filter-on")).toBe(false)
+      expect(lane().dataset.src).toBeUndefined()
+      expect(name().getAttribute("aria-label")).toBe("Lane: All. Tap for every feed and tag")
+   })
+
+   it("names ★ Saved, untinted and flagged as filtered", async () => {
+      nav.getCurrentFilterKey.mockReturnValue("~saved")
+      await boot()
+      hashTo("#3!~saved")
+      await flush()
+      expect(label().textContent).toBe("★ Saved")
+      expect(lane().dataset.src).toBeUndefined()
+      expect(lane().classList.contains("srr-filter-on")).toBe(true)
+      expect(name().getAttribute("aria-label")).toBe("Lane: ★ Saved. Tap for every feed and tag")
+   })
+
+   // D84: a feed's or a tag's saved set reads `★ <scope>`; the lane is ★ Saved,
+   // so the scope's feed lends the capsule no tint.
+   it("names a scoped saved lane after its scope, untinted", async () => {
+      nav.getCurrentFilterKey.mockReturnValue("~saved")
+      nav.savedScope.mockReturnValue("7")
+      try {
+         await boot()
+         hashTo("#3!~saved+7")
+         await flush()
+         expect(label().textContent).toBe("★ Feed") // data.feedTitle mock
+         expect(lane().dataset.src).toBeUndefined()
+         expect(lane().classList.contains("srr-filter-on")).toBe(true)
+      } finally {
+         nav.savedScope.mockReturnValue("")
+      }
+   })
+
+   it("names a watch lane by its rule, untinted", async () => {
+      nav.getCurrentFilterKey.mockReturnValue("w:hot")
+      data.watchRules.mockReturnValue({ hot: 0 })
+      await boot()
+      hashTo("#3!w%3Ahot")
+      await flush()
+      expect(label().textContent).toBe("hot")
+      expect(lane().dataset.src).toBeUndefined()
+      expect(lane().classList.contains("srr-filter-on")).toBe(true)
+   })
+
+   it("names a scoped search by its lane, not the query", async () => {
+      nav.getCurrentFilterKey.mockReturnValue("")
+      nav.isSearchFilter.mockReturnValue(true)
+      nav.searchScope.mockReturnValue("7")
+      try {
+         await boot()
+         expect(label().textContent).toBe("Feed")
+         expect(lane().dataset.src).toBe(String(srcColorIndex(7)))
+      } finally {
+         nav.isSearchFilter.mockReturnValue(false)
+         nav.searchScope.mockReturnValue("")
+      }
+   })
+
+   // The breadcrumb left the back button: the lane sits beside it now.
+   it("leaves the back button a plain 'Back to list' on every lane", async () => {
+      nav.getCurrentFilterKey.mockReturnValue("Sport")
+      await boot()
+      hashTo("#3!Sport")
+      await flush()
+      expect(back().querySelector(".srr-back-label")).toBeNull()
       expect(back().getAttribute("aria-label")).toBe("Back to list")
+   })
+})
+
+// The Read pill (the phone list's right edge) carries the shown lane's unread
+// count — the number the picker badges that lane with.
+describe("the Read pill counts the lane's unread", () => {
+   const count = () => document.querySelector(".srr-read-count") as HTMLElement
+   const pill = () => document.querySelector(".srr-open-reader") as HTMLButtonElement
+   // clearAllMocks resets calls, not mockReturnValue: pin the lane to All on the
+   // way in (a case above leaves a tag lane), and the count to 0 on the way out.
+   beforeEach(() => nav.getCurrentFilterKey.mockReturnValue(""))
+   afterEach(() => {
+      nav.allUnread.mockReturnValue(0)
+      nav.getCurrentFilterKey.mockReturnValue("")
+   })
+
+   it("All counts every unread", async () => {
+      nav.allUnread.mockReturnValue(12)
+      await boot()
+      expect(count().textContent).toBe("12")
+      expect(pill().getAttribute("aria-label")).toBe("Start reading, 12 unread")
+   })
+
+   it("a tag, a feed and a watch lane count their own badge", async () => {
+      nav.tagUnread.mockImplementation((t: string) => (t === "Sport" ? 5 : 0))
+      nav.feedUnread.mockImplementation((f: number) => (f === 7 ? 3 : 0))
+      nav.watchUnread.mockImplementation((r: string) => (r === "hot" ? 2 : 0))
+      data.watchRules.mockReturnValue({ hot: 0 })
+      try {
+         for (const [key, n] of [
+            ["Sport", "5"],
+            ["7", "3"],
+            ["w:hot", "2"],
+         ]) {
+            nav.getCurrentFilterKey.mockReturnValue(key)
+            await boot()
+            expect(count().textContent).toBe(n)
+         }
+      } finally {
+         nav.tagUnread.mockImplementation(() => 0)
+         nav.feedUnread.mockImplementation(() => 0)
+         nav.watchUnread.mockImplementation(() => 0)
+      }
+   })
+
+   it("follows the read state: empty, and a plain name, once the lane is read", async () => {
+      nav.allUnread.mockReturnValue(4)
+      await boot()
+      expect(count().textContent).toBe("4")
+      nav.allUnread.mockReturnValue(0)
+      bumpRead() // a mark moved the overlay
+      await flush()
+      expect(count().textContent).toBe("")
+      expect(pill().getAttribute("aria-label")).toBe("Start reading")
+   })
+
+   it("shows no count on ★ Saved or a search, which have no unread badge", async () => {
+      nav.allUnread.mockReturnValue(9)
+      nav.getCurrentFilterKey.mockReturnValue("~saved")
+      await boot()
+      expect(count().textContent).toBe("")
+      nav.getCurrentFilterKey.mockReturnValue("")
+      nav.isSearchFilter.mockReturnValue(true)
+      try {
+         await boot()
+         expect(count().textContent).toBe("")
+      } finally {
+         nav.isSearchFilter.mockReturnValue(false)
+      }
    })
 })
 
@@ -3240,7 +3418,7 @@ describe("error popup — focus trap + close", () => {
    })
 })
 
-describe("list → reader — open-article button", () => {
+describe("list → reader — the Read pill", () => {
    it("enters the reader at the current article (the tap counterpart of Escape)", async () => {
       await boot() // list surface
       seedCursor(5)
@@ -3273,11 +3451,14 @@ describe("list → reader — open-article button", () => {
 // the list in place (selectFilter → applyFilter + goToList); picking from the
 // READER stays in the reader on the picked lane's not-started placeholder (switchFilter,
 // the same semantics as the W/S / two-finger filter cycle).
-describe("filter picker — the toolbar's filter button (both surfaces)", () => {
-   it("tapping the filter button on the LIST opens the picker overlay", async () => {
+describe("lane picker — the lane capsule's name (both surfaces)", () => {
+   const tapLaneName = () =>
+      document.querySelector(".srr-lane-name")!.dispatchEvent(new MouseEvent("click", { bubbles: true }))
+
+   it("the lane name opens the picker on the LIST", async () => {
       await boot() // boots into the list (hash "" → list surface)
       picker.open.mockClear()
-      document.querySelector(".srr-filter")!.dispatchEvent(new MouseEvent("click", { bubbles: true }))
+      tapLaneName()
       expect(picker.open).toHaveBeenCalledTimes(1)
       // The overlay is not a view of its own — the list stays the surface under it.
       expect(document.body.classList.contains("srr-view-list")).toBe(true)
@@ -3319,12 +3500,12 @@ describe("filter picker — the toolbar's filter button (both surfaces)", () => 
       expect(nav.applyFilter).toHaveBeenCalledWith(["42"], { enter: true })
    })
 
-   it("the same filter button opens the picker overlay over the reader", async () => {
+   it("the same lane name opens the picker over the reader", async () => {
       await boot()
       hashTo("#2")
       await flush()
       picker.open.mockClear()
-      document.querySelector(".srr-filter")!.dispatchEvent(new MouseEvent("click", { bubbles: true }))
+      tapLaneName()
       expect(picker.open).toHaveBeenCalledTimes(1)
       // The overlay is not a view of its own — the reader stays the surface under it.
       expect(document.body.classList.contains("srr-view-list")).toBe(false)
@@ -3606,7 +3787,7 @@ describe("the picker's ★ toggle and the saved face's picks (D84)", () => {
    })
 })
 
-describe("settings menu — the now-viewing readout", () => {
+describe("settings menu — the ··· button", () => {
    // The items + opts app.ts handed to the (mocked) showContextMenu on its last open.
    type Item =
       | { label: string; action: () => void; checked?: boolean; disabled?: boolean; separator?: never }
@@ -3616,13 +3797,15 @@ describe("settings menu — the now-viewing readout", () => {
       return { items: call?.[1] as Item[], opts: call?.[2] as { footer?: HTMLElement } | undefined }
    }
    const openMenu = () =>
-      document.querySelector<HTMLButtonElement>(".srr-feed")!.dispatchEvent(new MouseEvent("click", { bubbles: true }))
+      document
+         .querySelector<HTMLButtonElement>(".srr-settings")!
+         .dispatchEvent(new MouseEvent("click", { bubbles: true }))
 
-   it("opens an anchored menu with search and the dialogs (Show read lives in the filter picker now)", async () => {
+   it("the settings button opens the settings menu anchored on it: search and the dialogs", async () => {
       await boot()
       openMenu()
       expect(dropdown.showContextMenu).toHaveBeenCalledWith(
-         document.querySelector(".srr-feed"),
+         document.querySelector(".srr-settings"),
          expect.anything(),
          expect.anything(),
       )
@@ -3811,11 +3994,11 @@ describe("the mark menu — right-click / long-press on the reader's next pill, 
       expect(bar().hidden).toBe(true)
    })
 
-   it("the lane readout is NOT an anchor — its right-click falls through to the browser's menu", async () => {
+   it("the lane name is NOT an anchor — its right-click falls through to the browser's menu", async () => {
       await boot() // list surface
       nav.canMarkLaneRead.mockReturnValue(true)
       seedCursor(7) // items WOULD apply — the anchor is what's absent
-      const e = rightClick(".srr-feed")
+      const e = rightClick(".srr-lane-name")
       expect(e.defaultPrevented).toBe(false)
       expect(dropdown.showContextMenu).not.toHaveBeenCalled()
    })
@@ -3831,22 +4014,23 @@ describe("the mark menu — right-click / long-press on the reader's next pill, 
    // ("press-menu trigger") with the wiring itself — bindPressMenu owns it, and
    // this suite's dropdown mock only re-wires the contextmenu path.
 
-   it("a touch hold on the lane readout opens no mark menu; its lift's click stays the plain settings tap", async () => {
-      await boot() // list surface — the readout is a tap-to-open-settings button only
+   it("a touch hold on the lane name opens no mark menu; its lift's click stays the plain picker tap", async () => {
+      await boot() // list surface — the lane name is a tap-to-open-the-picker button only
       nav.canMarkLaneRead.mockReturnValue(true)
       seedCursor(7)
-      const readout = document.querySelector(".srr-feed") as HTMLButtonElement
+      const laneName = document.querySelector(".srr-lane-name") as HTMLButtonElement
       vi.useFakeTimers()
       try {
          const down = new MouseEvent("pointerdown", { bubbles: true, cancelable: true })
          Object.defineProperty(down, "pointerType", { value: "touch" })
-         readout.dispatchEvent(down)
+         laneName.dispatchEvent(down)
          vi.advanceTimersByTime(500)
          expect(dropdown.showContextMenu).not.toHaveBeenCalled() // no mark menu on the hold
-         readout.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }))
-         // The hold was just a tap: the lift's click opens the settings menu.
-         expect(dropdown.showContextMenu).toHaveBeenCalledTimes(1)
-         expect(dropdown.showContextMenu).toHaveBeenCalledWith(readout, expect.anything(), expect.anything())
+         picker.open.mockClear()
+         laneName.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }))
+         // The hold was just a tap: the lift's click opens the picker, and no menu.
+         expect(picker.open).toHaveBeenCalledTimes(1)
+         expect(dropdown.showContextMenu).not.toHaveBeenCalled()
       } finally {
          vi.useRealTimers()
       }
@@ -4125,6 +4309,110 @@ describe("list cycle keys — W/S and ↑/↓ step the filter on the list too", 
       await flush()
       expect(nav.cycleToken).not.toHaveBeenCalled()
       expect(nav.applyFilter).not.toHaveBeenCalled()
+   })
+})
+
+// The lane capsule's swipe (D97): app.ts hands lane-swipe.ts (mocked above) the
+// neighbour to peek and onCycle to step.
+describe("the lane capsule swipes through onCycle", () => {
+   type SwipeDeps = {
+      peek(d: 1 | -1): { token: string; label: string; count: number | null; feedId: number | null } | null
+      step(d: 1 | -1): void
+      reducedMotion(): boolean
+   }
+   const swipeDeps = () => laneSwipe.bindLaneSwipe.mock.calls.at(-1)! as unknown as [HTMLElement, SwipeDeps]
+
+   it("binds the capsule and peeks the neighbour with its label, count and feed", async () => {
+      laneSwipe.bindLaneSwipe.mockClear()
+      await boot()
+      const [target, deps] = swipeDeps()
+      expect(target).toBe(document.querySelector(".srr-lane"))
+      nav.peekLane.mockReturnValueOnce("7")
+      nav.feedUnread.mockReturnValue(5)
+      expect(deps.peek(1)).toEqual({ token: "7", label: nav.filterLabel("7"), count: 5, feedId: 7 })
+      expect(nav.peekLane).toHaveBeenLastCalledWith(1)
+      nav.peekLane.mockReturnValueOnce("")
+      nav.allUnread.mockReturnValue(9)
+      expect(deps.peek(-1)).toEqual({ token: "", label: "All", count: 9, feedId: null })
+      nav.peekLane.mockReturnValueOnce(null)
+      expect(deps.peek(1)).toBeNull()
+      expect(typeof deps.reducedMotion()).toBe("boolean")
+      nav.feedUnread.mockReturnValue(0)
+   })
+
+   it("steps like W and S: the list re-filters, the reader cycles, an open picker blocks", async () => {
+      await boot()
+      const deps = swipeDeps()[1]
+      nav.getFilterEntries.mockReturnValue(["", "news", "7"])
+      nav.cycleToken.mockClear().mockResolvedValue("7")
+      nav.applyFilter.mockClear()
+      deps.step(1)
+      await flush()
+      expect(nav.cycleToken).toHaveBeenCalledWith(1)
+      expect(nav.applyFilter).toHaveBeenCalledWith(["7"])
+      picker.isOpen.mockReturnValue(true)
+      nav.cycleToken.mockClear()
+      deps.step(-1)
+      await flush()
+      expect(nav.cycleToken).not.toHaveBeenCalled()
+      picker.isOpen.mockReturnValue(false)
+      hashTo("#2")
+      await flush()
+      nav.cycleFilter.mockClear()
+      deps.step(-1)
+      await flush()
+      expect(nav.cycleFilter).toHaveBeenCalledWith(-1)
+   })
+})
+
+// The lane capsule's ‹ › edges (a fine pointer's buttons, D97) are W and S
+// under the mouse: the same onCycle, so the same routing per surface.
+describe("‹ › step lanes through onCycle", () => {
+   const tap = (sel: string) =>
+      document.querySelector(sel)!.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }))
+
+   it("on the list › and ‹ re-filter the list to the next and the previous lane", async () => {
+      await boot()
+      nav.getFilterEntries.mockReturnValue(["", "news", "7"])
+      for (const [sel, dir, token] of [
+         [".srr-lane-next", 1, "7"],
+         [".srr-lane-prev", -1, "news"],
+      ] as const) {
+         nav.cycleToken.mockClear().mockResolvedValue(token)
+         nav.applyFilter.mockClear()
+         tap(sel)
+         await flush()
+         expect(nav.cycleToken).toHaveBeenCalledWith(dir)
+         // selectFilter's path: the list re-filters in place, no reader entry.
+         expect(nav.applyFilter).toHaveBeenCalledWith([token])
+         expect(document.body.classList.contains("srr-view-list")).toBe(true)
+      }
+   })
+
+   it("in the reader › lands on the next lane's placeholder (nav.cycleFilter)", async () => {
+      await boot()
+      hashTo("#2")
+      await flush()
+      nav.getFilterEntries.mockReturnValue(["", "news", "7"])
+      nav.cycleFilter.mockClear()
+      nav.applyFilter.mockClear()
+      tap(".srr-lane-next")
+      await flush()
+      expect(nav.cycleFilter).toHaveBeenCalledWith(1)
+      expect(nav.applyFilter).not.toHaveBeenCalled()
+      expect(document.body.classList.contains("srr-view-list")).toBe(false)
+   })
+
+   it("does nothing with one lane in the rotation, or under an open picker", async () => {
+      await boot()
+      nav.getFilterEntries.mockReturnValue([""])
+      nav.cycleToken.mockClear()
+      tap(".srr-lane-next")
+      nav.getFilterEntries.mockReturnValue(["", "news"])
+      picker.isOpen.mockReturnValue(true)
+      tap(".srr-lane-prev")
+      await flush()
+      expect(nav.cycleToken).not.toHaveBeenCalled()
    })
 })
 

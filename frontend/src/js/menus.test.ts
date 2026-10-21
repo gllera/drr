@@ -16,11 +16,11 @@ const nav = vi.hoisted(() => ({
 vi.mock("./nav", () => nav)
 
 // The settings menu's status footer is picker.renderStatus's (picker.test.ts),
-// and its anchor the toolbar readout — els.ts resolves it at module load, so it
-// is stood in for here. "Manage feeds…" opens the picker; what Manage mode does
-// is the picker's own (picker.test.ts).
+// and its anchor the ··· button (.srr-settings) — els.ts resolves it at module
+// load, so it is stood in for here. "Manage feeds…" opens the picker; what
+// Manage mode does is the picker's own (picker.test.ts).
 vi.mock("./picker", () => ({ renderStatus: vi.fn(), openManage: vi.fn() }))
-vi.mock("./els", () => ({ el: { feed: document.createElement("button") } }))
+vi.mock("./els", () => ({ el: { settings: document.createElement("button") } }))
 // The two management dialogs are their own modules' (manage/*.test.ts); the
 // menu only names them.
 vi.mock("./manage/recipes", () => ({ showRecipesDialog: vi.fn(async () => {}) }))

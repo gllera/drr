@@ -2,7 +2,7 @@ import * as data from "./data"
 import { emptyStateEl } from "./empty-state"
 import { timeAgo, stampSrc, dayLabelCtx, dayLabelWith, countBadge, el, type DayLabelCtx } from "./fmt"
 import type { ICardWire } from "./format.gen"
-import { setPullRefresh, setRowSwipe } from "./gestures"
+import { compactOnScroll, setPullRefresh, setRowSwipe } from "./gestures"
 import { prefersReducedMotion, restartAnimation } from "./motion"
 import * as nav from "./nav"
 import type { LaneView } from "./nav/window"
@@ -95,8 +95,9 @@ let topSentinel: HTMLElement
 let bottomSentinel: HTMLElement
 let onOpen: (id: number) => void = () => {}
 // Called after every programmatic scroll the list performs (anchor positioning,
-// prepend compensation) so the gesture layer can resync its toolbar-hide
-// baseline — otherwise the jump reads as a downward scroll and hides the toolbar.
+// prepend compensation) so the gesture layer can resync its compaction
+// baseline — otherwise the jump reads as a downward scroll and shrinks the
+// floating controls.
 let notifyScroll: () => void = () => {}
 // Surfaces a scroll-paging failure (a page request that failed during fetchOlder/
 // fetchNewer). The initial render reports errors through its awaited show() chain;
@@ -258,6 +259,11 @@ export function setup(
    // added twice); a scan with no rows or no view does nothing.
    window.addEventListener("scroll", scheduleScan, { passive: true })
    container.addEventListener("scroll", scheduleScan, { passive: true })
+   // The floating controls over the pane shrink with ITS scroll in split (D97):
+   // gestures.ts's window handler covers the phone list and the split reader,
+   // and below the breakpoint this container is not a scroller, so it fires
+   // nothing there.
+   compactOnScroll(container, "srr-list-compact")
 }
 
 // The viewport scan: ask the view what lies above the first visible row, and
@@ -1103,7 +1109,7 @@ async function fillSkeletons(my: object, v: LaneView, ids: readonly number[], se
 // May this REBUILD seed the shared cursor? model.cursor is one cursor for two
 // surfaces, and under split the reader is on screen holding an article of its
 // own: re-seeding from the list's anchor there would leave the pane highlighting
-// one article while the reader shows another, and — worse — step the toolbar
+// one article while the reader shows another, and — worse — step the reader's
 // arrows from the highlight rather than from what you are reading (a Show-read
 // flip jumped 20 → 25; a search keystroke left the arrows dead). So a rebuild
 // claims the cursor only when nothing holds it: the single-surface layout (the
@@ -1452,7 +1458,7 @@ export function followCursor(): Promise<void> | null {
    // A lane change that leaves no cursor (an empty lane lands nowhere) is still
    // a lane change. Picking such a lane (or cycling to one with W/S) from the
    // READER surface got here with nothing to follow and returned — leaving the
-   // pane on the PREVIOUS lane's rows while the toolbar readout and the hash
+   // pane on the PREVIOUS lane's rows while the lane capsule and the hash
    // both named the new one. Below the breakpoint that staleness is invisible
    // and self-correcting (the list is display:none and rebuilds on return);
    // under split the pane is on screen, and "it re-derives on its next open" is
@@ -1960,8 +1966,8 @@ function syncRovingTab(): void {
 
 // Make `row` the cursor: move the highlight, sync model.cursor (so the selection IS
 // the reader's "current article"), and scroll it into view. notifyScroll resyncs
-// the gesture toolbar baseline so the programmatic scroll doesn't read as a
-// downward swipe and hide the toolbar (same contract as render/fetchNewer).
+// the gesture layer's compaction baseline so the programmatic scroll doesn't read
+// as a downward swipe and shrink the controls (same contract as render/fetchNewer).
 function selectRow(row: HTMLElement): void {
    if (!rowsEl) return
    rowsEl.querySelector(".srr-row-current")?.classList.remove("srr-row-current")
@@ -2018,45 +2024,48 @@ function clippedAbove(row: HTMLElement, inset: number): boolean {
 }
 
 // Bring the selected row fully into the live band — below the sticky search bar +
-// day divider (top) and ABOVE the toolbar fixed to the bottom of the viewport —
-// but only when it isn't already there (a keyboard step shouldn't recenter on
-// every press, unlike the return-from-reader centering). Without the bottom inset
-// a row stepped downward parks flush against the viewport bottom, hidden behind
-// the toolbar (which selectRow's notifyScroll always reveals). sc.to
-// clamps to [0, maxScroll].
+// day divider (top) and ABOVE the floating controls at the bottom of the
+// viewport — but only when it isn't already there (a keyboard step shouldn't
+// recenter on every press, unlike the return-from-reader centering). Without
+// the bottom inset a row stepped downward parks flush against the viewport
+// bottom, under the capsules (which selectRow's notifyScroll always restores
+// full size). sc.to clamps to [0, maxScroll].
 //
 // Both ends land the row FLUSH against the chrome (no inner margin): the row's own
-// padding already separates its text from the divider/toolbar, and a top margin
+// padding already separates its text from the divider/capsules, and a top margin
 // would reveal a clipped same-day row above (clippedAbove) as a gap. The
 // clippedAbove probe is short-circuited — only measured when the row isn't already
 // behind the top inset.
 function scrollRowIntoView(row: HTMLElement): void {
    const rect = row.getBoundingClientRect()
    const top = topInset()
-   const bottom = sc.viewportH() - toolbarInset()
+   const bottom = sc.viewportH() - controlsInset()
    const margin = 8 // snap tolerance: how close to the chrome before re-aligning flush
    if (rect.top < top + margin || clippedAbove(row, top)) sc.to(Math.max(0, sc.y() + rect.top - top))
    else if (rect.bottom > bottom - margin) sc.to(sc.y() + rect.bottom - bottom)
 }
 
-// Height the bottom-fixed toolbar occupies OVER THE LIST. selectRow reveals it
-// after every move (notifyScroll), so its full rendered height is reserved
-// unconditionally of the current slide state — offsetHeight ignores the slide
-// transform and reads 0 only when the toolbar is display:none (no list surface).
-// Split view is NOT an exception: the bar is a full-width rail whose left
-// segment sits over this pane (styles.css), so the last bar-height of the pane
-// is chrome, not list. It used to start at the pane's right edge, and skipping
-// the reserve here then was correct; now skipping it parks the cursor row —
-// and everything the row's own affordances answer for, its ★ included —
-// underneath permanent chrome, where it can be neither seen nor pressed.
-// offsetHeight is also why this needs no safe-area arithmetic: the bar's own
-// bottom padding carries env(safe-area-inset-bottom), so the measurement
-// already includes it. The CSS states the SAME height once, as tokens.css's
-// --toolbar-h, and its uses (the split pane's padding-bottom and grip `bottom`,
-// the player dock's lane) spell the inset out beside it; the two must agree.
-function toolbarInset(): number {
-   const bar = document.querySelector<HTMLElement>(".srr-toolbar")
-   return bar ? bar.offsetHeight : 0
+// The height the floating controls (D97) take OVER THE LIST: from their top
+// edge to the viewport's bottom. In split the list's own segment
+// (.srr-tb-pane) is a fixed row over the pane and has a box to measure; on the
+// phone both segments are display:contents (no box, a zero rect) and the
+// capsules sit in the bottom layer itself (.srr-toolbar), whose top edge is
+// theirs — the layer carries no top padding, only the bottom one that holds
+// env(safe-area-inset-bottom), so the measurement already includes the inset.
+// Measured, not derived from tokens.css's --controls-h, because the capsules
+// are what the row must clear. A rect with no height — jsdom, or no controls
+// at all — reserves nothing. The compact state does not move the edge: the
+// rows keep a 44px item (the Read pill, Next) and the split segments a 44px
+// min-height, and selectRow restores them right after this anyway.
+function controlsInset(): number {
+   const seg = document.querySelector<HTMLElement>(".srr-tb-pane")
+   const segRect = seg?.getBoundingClientRect()
+   const r =
+      segRect && segRect.height > 0
+         ? segRect
+         : document.querySelector<HTMLElement>(".srr-toolbar")?.getBoundingClientRect()
+   if (!r || r.height <= 0) return 0
+   return Math.max(0, window.innerHeight - r.top)
 }
 
 // ── test seams (jsdom drives module-private DOM state) ───────────────────────

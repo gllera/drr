@@ -1788,13 +1788,13 @@ describe("list", () => {
       }
    })
 
-   it("stepping down parks the row flush above the toolbar (no bottom gap)", async () => {
+   it("stepping down parks the row flush above the floating controls (no bottom gap)", async () => {
       seed(10)
       await open([], { cursor: 5 }) // row 5 current; row 4 is the step-down target
       await list.render()
 
       // Row 4 is below the live band (bottom 900 > innerHeight 768). It must land
-      // flush against the toolbar inset (no toolbar in jsdom → bottom = 768).
+      // flush against the controls' inset (no controls in jsdom → bottom = 768).
       $row(4).getBoundingClientRect = () => rect(840, 900)
       Object.defineProperty(window, "scrollY", { value: 0, configurable: true })
 
@@ -1803,6 +1803,62 @@ describe("list", () => {
       expect(await list.moveSelection("older")).toBe(4)
       // scrollY 0 + rect.bottom 900 − bottom 768 = 132 → row bottom lands at 768 (flush).
       expect(spy).toHaveBeenCalledWith(0, 132)
+   })
+
+   // The split pane scrolls itself, and its floating controls shrink with ITS
+   // scroll (D97, per pane): list.setup hands the container to gestures.ts.
+   it("registers its container with the controls' compaction (the split pane's own scroll)", () => {
+      let top = 0
+      Object.defineProperty(container, "scrollTop", {
+         get: () => top,
+         set: (v: number) => (top = v),
+         configurable: true,
+      })
+      Object.defineProperty(container, "scrollHeight", { value: 3000, configurable: true })
+      Object.defineProperty(container, "clientHeight", { value: 700, configurable: true })
+      try {
+         top = 300 // a downward scroll of the pane, past the top zone
+         container.dispatchEvent(new Event("scroll"))
+         expect(document.body.classList.contains("srr-list-compact")).toBe(true)
+         expect(document.body.classList.contains("srr-reader-compact")).toBe(false)
+      } finally {
+         document.body.classList.remove("srr-list-compact")
+      }
+   })
+
+   // controlsInset() measures the capsules' top edge: the list's own segment
+   // where it has a box (split, .srr-tb-pane), else the floating layer (the
+   // phone, where the segments are display: contents and box-less).
+   it("reserves the capsules' height over the list: the segment's top edge, else the layer's", async () => {
+      seed(10)
+      await open([], { cursor: 5 })
+      await list.render()
+      const bar = document.createElement("nav")
+      bar.className = "srr-toolbar"
+      bar.innerHTML = '<span class="srr-tb-pane"></span>'
+      document.body.appendChild(bar)
+      const seg = bar.querySelector<HTMLElement>(".srr-tb-pane")!
+      // The phone: the segment has no box, the layer's top is 768 − 54 = 714.
+      seg.getBoundingClientRect = () => rect(0, 0)
+      bar.getBoundingClientRect = () => rect(714, 768)
+      $row(4).getBoundingClientRect = () => rect(840, 900)
+      Object.defineProperty(window, "scrollY", { value: 0, configurable: true })
+      const spy = window.scrollTo as unknown as ReturnType<typeof vi.fn>
+      try {
+         spy.mockClear()
+         expect(await list.moveSelection("older")).toBe(4)
+         // 0 + 900 − 714 = 186: the row's bottom lands on the capsules' top edge.
+         expect(spy).toHaveBeenCalledWith(0, 186)
+
+         // Split: the pane's own capsule row, 700 from the top.
+         seg.getBoundingClientRect = () => rect(700, 744)
+         $row(3).getBoundingClientRect = () => rect(840, 900)
+         spy.mockClear()
+         expect(await list.moveSelection("older")).toBe(3)
+         expect(spy).toHaveBeenCalledWith(0, 200)
+      } finally {
+         bar.remove()
+      }
    })
 
    // ── Roving tabindex ────────────────────────────────────────────────────────
@@ -2014,9 +2070,7 @@ describe("list", () => {
          // this installs the gesture machine's, on the same fresh module instance
          // list.ts holds (resetModules ran in the outer beforeEach).
          const gestures = await import("./gestures")
-         const bar = document.createElement("nav")
-         document.body.appendChild(bar)
-         gestures.setupGestures({ toolbar: bar, onCycle: vi.fn() })
+         gestures.setupGestures({ onCycle: vi.fn() })
          vi.useFakeTimers({ toFake: ["performance"] })
       })
       afterEach(() => {

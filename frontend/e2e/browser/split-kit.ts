@@ -106,7 +106,7 @@ export const visible = (p: Page, sel: string) =>
 
 // What the topmost paint at a selector's own centre actually is — the question a
 // real coordinate click asks. Returns "ok", else the covering element's ancestor
-// chain, so a case guarded by this reports "the toolbar is over the row" instead
+// chain, so a case guarded by this reports "a capsule is over the row" instead
 // of timing out ten seconds later on the click's missing effect. The chain, not
 // the element: what lands under a cursor is usually an unclassed <path> inside
 // an icon, which names nothing on its own.

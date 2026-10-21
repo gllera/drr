@@ -457,10 +457,11 @@ export function showReadingDialog(): void {
 
 // ── Anchored context menu ─────────────────────────────────────────────────────
 // A minimal anchored menu of action rows floated above its anchor — every
-// current anchor sits in the bottom toolbar, so "above" keeps it clear of the
-// pinned bar. Its callers: the mark menu (a secondary gesture — right-click
-// / long-press / the keyboard menu key — on the next pill / lane readout), the
-// player's queue-chip menu and the settings menu. Built on the fly and
+// current anchor sits at the bottom of the screen (a floating control, or the
+// player above them), so "above" keeps it clear of them. Its callers: the mark
+// menu (a secondary gesture — right-click / long-press / the keyboard menu key
+// — on the next pill), the player's queue-chip menu and the settings menu (a
+// plain tap on ···). Built on the fly and
 // removed on close (no skeleton node to keep in sync). It shares the modals'
 // activeClose slot, so a menu and a modal never stack. Escape / an outside
 // press / a scroll all dismiss; focus lands on the container (arrows enter and
@@ -616,11 +617,12 @@ export function showContextMenu(anchor: HTMLElement, items: MenuItem[], opts?: {
 
    document.body.appendChild(menu)
    // Horizontally centered on the opener, clamped inside the viewport. Pinned
-   // ABOVE the anchor by default (menus open off the bottom-fixed toolbar); but if
-   // the space above can't hold the menu AND there's more room below, flip to a
-   // top-pin under the anchor. Either way cap max-height to the chosen side and
-   // scroll (overflow-y:auto in CSS) so no row clips off-screen — and a near-top
-   // anchor flips down instead of collapsing to a ~0-height empty box.
+   // ABOVE the anchor by default (menus open off the floating controls at the
+   // bottom); but if the space above can't hold the menu AND there's more room
+   // below, flip to a top-pin under the anchor. Either way cap max-height to the
+   // chosen side and scroll (overflow-y:auto in CSS) so no row clips off-screen
+   // — and a near-top anchor flips down instead of collapsing to a ~0-height
+   // empty box.
    const margin = 8
    const gap = 6
    const r = anchor.getBoundingClientRect()

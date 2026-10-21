@@ -21,6 +21,7 @@ import {
    clickSnackbarAction,
    drain,
    mark,
+   openLaneSheet,
    openPage,
    settled,
    since,
@@ -39,7 +40,7 @@ const waitCount = (p: Page, want: string) =>
 // The settings menu's lane mark: the list surface's visible home of it.
 async function markAllFromSettings(p: Page): Promise<void> {
    await settled(p)
-   await p.click(".srr-feed")
+   await p.click(".srr-settings")
    await p.waitForSelector(".srr-ctxmenu", { timeout: 20_000 })
    expect(await clickMenuItem(p, "Mark all as read")).toBe(true)
    await waitSnackbar(p, "Marked as read")
@@ -90,7 +91,7 @@ describe("browser: the frozen unread view", () => {
 
          // An explicit entry — the picker's title (All, D83), the lane already
          // shown — opens a fresh unread view, which no longer holds it.
-         await p.click(".srr-filter")
+         await openLaneSheet(p)
          await p.waitForSelector(".srr-picker .srr-picker-all", { timeout: 20_000 })
          await p.click(".srr-picker .srr-picker-all")
          await p.waitForFunction(() => !document.querySelector('.srr-list a.srr-row[data-chron="3"]'), {

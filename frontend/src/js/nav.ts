@@ -14,7 +14,7 @@ import * as data from "./data"
 import type { IArticleWire } from "./format.gen"
 import { UNREAD_ONLY_KEY } from "./keys"
 import * as model from "./model"
-import { emptyView, labelFor, SEARCH_PREFIX, type Lane } from "./nav/lane"
+import { emptyView, isWatchKey, labelFor, SEARCH_PREFIX, WATCH_PREFIX, type Lane } from "./nav/lane"
 import { ghostAhead, ghostNeighbour } from "./nav/lane-saved"
 import { abortSearch, openSearchLane, searchSignal } from "./nav/lane-search"
 import { makeLane, sameLane } from "./nav/make-lane"
@@ -1001,18 +1001,45 @@ function cyclableLanes(entries: string[]): Set<string> {
    return keep
 }
 
-// The token cycling lands on stepping `dir` from cycleOriginKey, wrapping.
-export async function cycleToken(dir: number): Promise<string> {
+// The token cycling lands on stepping `dir` from cycleOriginKey, wrapping, or
+// null when that is the origin itself (nothing else is cyclable). Synchronous
+// (the unread badges are idx-derived), so the lane capsule can paint the
+// neighbour while a finger is still dragging toward it. An origin the rotation
+// does not list (a search or a watch rule, say) steps from [ALL]'s slot, and
+// then [ALL] itself is a candidate too, reached last.
+export function peekLane(dir: 1 | -1): string | null {
    const entries = getFilterEntries()
    const n = entries.length
-   let idx = entries.indexOf(cycleOriginKey())
-   if (idx === -1) idx = 0
+   const found = entries.indexOf(cycleOriginKey())
+   const idx = found === -1 ? 0 : found
    const keep = cyclableLanes(entries)
-   for (let s = 1; s <= n; s++) {
+   const steps = found === -1 ? n : n - 1
+   for (let s = 1; s <= steps; s++) {
       const cand = entries[(((idx + dir * s) % n) + n) % n]
       if (keep.has(cand)) return cand
    }
-   return entries[idx]
+   return null
+}
+
+// The token cycling lands on stepping `dir`; the origin itself when no other
+// lane qualifies.
+export async function cycleToken(dir: number): Promise<string> {
+   const d = dir < 0 ? -1 : 1
+   const peeked = peekLane(d)
+   if (peeked !== null) return peeked
+   const entries = getFilterEntries()
+   const idx = entries.indexOf(cycleOriginKey())
+   return entries[idx === -1 ? 0 : idx]
+}
+
+// The unread badge of a lane key: [ALL], a feed, a tag or a watch rule; null
+// for ★ Saved, a search or a multi-token lane, which carry no badge.
+export function laneCount(key: string): number | null {
+   if (key === "") return readstate.allUnread()
+   if (key === SAVED_TOKEN || key.startsWith(SEARCH_PREFIX) || key.includes(" ")) return null
+   if (isWatchKey(key)) return readstate.watchUnread(key.slice(WATCH_PREFIX.length))
+   const id = feedIdOf(key)
+   return id !== null ? readstate.feedUnread(id) : readstate.tagUnread(key)
 }
 
 export async function cycleFilter(dir: number): Promise<IShowFeed> {

@@ -3,7 +3,7 @@
    <head>
       <title>drr · Design Harness</title>
       <meta charset="utf-8" />
-      <!-- minimum-scale=1: same guard as index.html (the fixed toolbar floats above
+      <!-- minimum-scale=1: same guard as index.html (the fixed controls float above
            the screen bottom when a phone rests below scale 1). -->
       <meta name="viewport" content="width=device-width,initial-scale=1.0,minimum-scale=1.0,viewport-fit=cover" />
       <!-- Mirrors index.html's referrer policy so the harness renders media
@@ -105,44 +105,55 @@
          </article>
          <div class="srr-list" id="srr-list" aria-label="Article list" hidden></div>
          <div class="srr-pane-grip"></div>
-         <section class="srr-picker" aria-label="Feeds" hidden>
-            <header class="srr-picker-head">
-               <button class="srr-picker-close" aria-label="Close" title="Close">
-                  <svg class="srr-dismiss-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9.5l6 6 6-6" /></svg>
-               </button>
-               <h2 class="srr-picker-title">
-                  <button class="srr-picker-all" type="button" title="Show all feeds">
-                     Feeds<span class="srr-picker-all-count"></span>
-                  </button>
-                  <button class="srr-picker-title-manage" type="button" hidden title="All feeds">Manage feeds</button>
-               </h2>
-               <button class="srr-picker-add" hidden>Add feed…</button>
-               <button class="srr-picker-showread" aria-pressed="false" title="Show read articles">Show read</button>
-               <button
-                  class="srr-picker-saved"
-                  aria-pressed="false"
-                  aria-label="Saved articles"
-                  title="Saved articles"
-                  hidden
-               >
-                  <span class="srr-picker-saved-icon" aria-hidden="true">&#9733;</span>
-               </button>
-               <div class="srr-picker-search">
-                  <span class="srr-search-icon" aria-hidden="true"></span>
-                  <input
-                     type="search"
-                     class="srr-picker-search-input"
-                     aria-label="Filter feeds and tags"
-                     placeholder="Filter feeds…"
-                     autocomplete="off"
-                     enterkeyhint="done"
-                  />
-                  <button class="srr-picker-search-clear" aria-label="Clear filter" title="Clear filter" hidden>
-                     &times;
+         <section class="srr-picker" role="dialog" aria-modal="true" aria-label="Feeds" hidden>
+            <div class="srr-picker-sheet">
+               <div class="srr-picker-grip">
+                  <span class="srr-picker-handle" aria-hidden="true"></span>
+                  <button class="srr-picker-close" aria-label="Close" title="Close">
+                     <svg class="srr-dismiss-icon" viewBox="0 0 24 24" aria-hidden="true">
+                        <path d="M6 9.5l6 6 6-6" />
+                     </svg>
                   </button>
                </div>
-            </header>
-            <div class="srr-picker-filter" aria-label="Filter"></div>
+               <div class="srr-picker-scroll" role="group" aria-label="Feeds and tags">
+                  <div class="srr-picker-filter" aria-label="Filter"></div>
+               </div>
+               <header class="srr-picker-head">
+                  <h2 class="srr-picker-title">
+                     <button class="srr-picker-all" type="button" title="Show all feeds">
+                        Feeds<span class="srr-picker-all-count"></span>
+                     </button>
+                     <button class="srr-picker-title-manage" type="button" hidden title="All feeds">
+                        Manage feeds
+                     </button>
+                  </h2>
+                  <button
+                     class="srr-picker-saved"
+                     aria-pressed="false"
+                     aria-label="Saved articles"
+                     title="Saved articles"
+                     hidden
+                  >
+                     <span class="srr-picker-saved-icon" aria-hidden="true">&#9733;</span>
+                  </button>
+                  <button class="srr-picker-add" hidden>Add feed…</button>
+                  <button class="srr-picker-showread" aria-pressed="false" title="Show read articles">Show read</button>
+                  <div class="srr-picker-search">
+                     <span class="srr-search-icon" aria-hidden="true"></span>
+                     <input
+                        type="search"
+                        class="srr-picker-search-input"
+                        aria-label="Filter feeds and tags"
+                        placeholder="Filter feeds…"
+                        autocomplete="off"
+                        enterkeyhint="done"
+                     />
+                     <button class="srr-picker-search-clear" aria-label="Clear filter" title="Clear filter" hidden>
+                        &times;
+                     </button>
+                  </div>
+               </header>
+            </div>
          </section>
          <nav class="srr-toolbar" aria-label="Article navigation">
             <span class="srr-tb-pane">
@@ -156,28 +167,45 @@
                >
                   <span class="srr-pane-toggle-icon" aria-hidden="true"></span>
                </button>
-               <button class="srr-open-reader" aria-label="Open the current article" title="Article">
-                  <span class="srr-open-reader-icon" aria-hidden="true"></span>
-               </button>
-               <button class="srr-feed" aria-haspopup="menu" aria-label="Settings" title="Settings">
-                  <span class="srr-feed-name"></span>
-                  <span class="srr-feed-more" aria-hidden="true"></span>
-               </button>
-               <button
-                  class="srr-filter"
-                  aria-haspopup="dialog"
-                  aria-label="Filter by feed or tag"
-                  title="Filter by feed or tag"
-               >
-                  <svg class="srr-filter-icon" viewBox="0 0 24 24" aria-hidden="true">
-                     <path d="M3.5 5h17l-6.6 7.6v5.1l-3.8 2v-7.1z" />
+               <button class="srr-settings" aria-haspopup="menu" aria-label="Settings" title="Settings">
+                  <svg class="srr-settings-icon" viewBox="0 0 24 24" aria-hidden="true">
+                     <circle cx="5.5" cy="12" r="1.7" />
+                     <circle cx="12" cy="12" r="1.7" />
+                     <circle cx="18.5" cy="12" r="1.7" />
                   </svg>
+               </button>
+               <div class="srr-lane">
+                  <button class="srr-lane-prev" type="button" aria-label="Previous lane" title="Previous lane (W)">
+                     <svg class="srr-lane-step-icon" viewBox="0 0 24 24" aria-hidden="true">
+                        <path d="M14.5 6.5L9 12l5.5 5.5" />
+                     </svg>
+                  </button>
+                  <button
+                     class="srr-lane-name"
+                     type="button"
+                     aria-haspopup="dialog"
+                     aria-label="Lane: All. Tap for every feed and tag"
+                     title="Lane: All. Tap for every feed and tag"
+                  >
+                     <span class="srr-lane-track">
+                        <span class="srr-lane-label"></span>
+                        <span class="srr-lane-peek" aria-hidden="true"></span>
+                     </span>
+                  </button>
+                  <button class="srr-lane-next" type="button" aria-label="Next lane" title="Next lane (S)">
+                     <svg class="srr-lane-step-icon" viewBox="0 0 24 24" aria-hidden="true">
+                        <path d="M9.5 6.5L15 12l-5.5 5.5" />
+                     </svg>
+                  </button>
+               </div>
+               <button class="srr-open-reader" aria-label="Start reading" title="Start reading">
+                  <span class="srr-read-count" aria-hidden="true"></span
+                  ><span class="srr-open-reader-icon" aria-hidden="true"></span>
                </button>
             </span>
             <span class="srr-tb-reader">
                <button class="srr-back" aria-label="Back to list" title="Back to list">
                   <span class="srr-back-icon" aria-hidden="true"></span>
-                  <span class="srr-back-label" aria-hidden="true"></span>
                </button>
                <button
                   class="srr-prev"

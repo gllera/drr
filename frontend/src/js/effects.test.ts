@@ -29,7 +29,8 @@ function fakes() {
       probeChrome: vi.fn(async (): Promise<IShowFeed | null> => PROBED),
       applyChrome: vi.fn(),
       paintSaveButton: vi.fn(),
-      paintFeedLabel: vi.fn(),
+      paintLaneLabel: vi.fn(),
+      paintReadCount: vi.fn(),
       restingState: vi.fn(async (): Promise<IShowFeed | null> => null),
       renderResting: vi.fn(),
       reconcileList: vi.fn<(mounted: boolean) => Promise<void> | null>(() => null),
@@ -368,18 +369,34 @@ describe("saveButton", () => {
    })
 })
 
-describe("feedLabel", () => {
-   it("repaints the readout when the lane, the instance or the snapshot moves", () => {
+describe("laneLabel", () => {
+   it("repaints the lane capsule when the lane, the instance or the snapshot moves", () => {
       const s = fakes()
       effects.registerEffects(s)
-      expect(s.paintFeedLabel).toHaveBeenCalledTimes(1)
+      expect(s.paintLaneLabel).toHaveBeenCalledTimes(1)
       model.laneTokens.set(["news"])
       model.instance.set("inst-2")
       model.snapshot.update((n) => n + 1) // a feed renamed by a refresh
-      expect(s.paintFeedLabel).toHaveBeenCalledTimes(4)
+      expect(s.paintLaneLabel).toHaveBeenCalledTimes(4)
       model.cursor.set({ chron: 9, feedId: 2 })
       read()
-      expect(s.paintFeedLabel).toHaveBeenCalledTimes(4)
+      expect(s.paintLaneLabel).toHaveBeenCalledTimes(4)
+   })
+})
+
+describe("readCount", () => {
+   it("repaints the Read pill's count when the lane, the counts, the read state or the instance moves", () => {
+      const s = fakes()
+      effects.registerEffects(s)
+      expect(s.paintReadCount).toHaveBeenCalledTimes(1)
+      model.laneTokens.set(["news"])
+      model.stateRev.update((n) => n + 1)
+      read()
+      model.instance.set("inst-2")
+      expect(s.paintReadCount).toHaveBeenCalledTimes(5)
+      model.cursor.set({ chron: 9, feedId: 2 }) // a row step counts nothing
+      model.snapshot.update((n) => n + 1) // an adoption counts through stateRev, not the snapshot
+      expect(s.paintReadCount).toHaveBeenCalledTimes(5)
    })
 })
 
@@ -717,6 +734,7 @@ describe("one landing, one run each", () => {
       await tick()
 
       expect(s.unreadTotal).toHaveBeenCalledTimes(1) // the read state moved
+      expect(s.paintReadCount).toHaveBeenCalledTimes(1) // …and with it the lane's count
       expect(s.paintSaveButton).toHaveBeenCalledTimes(1) // cursor moved
       expect(s.followListCursor).toHaveBeenCalledTimes(1) // split + live + moved
       expect(s.renderPicker).toHaveBeenCalledTimes(1) // the read state moved, picker open
@@ -726,7 +744,7 @@ describe("one landing, one run each", () => {
       expect(s.reconcileList).not.toHaveBeenCalled()
       expect(s.listGrown).not.toHaveBeenCalled()
       expect(s.setListTitle).not.toHaveBeenCalled()
-      expect(s.paintFeedLabel).not.toHaveBeenCalled()
+      expect(s.paintLaneLabel).not.toHaveBeenCalled()
       expect(s.restingState).not.toHaveBeenCalled()
       expect(s.refreshSettingsStatus).not.toHaveBeenCalled()
       expect(s.applyUnreadTotal).not.toHaveBeenCalled() // the tally came back equal
@@ -736,7 +754,7 @@ describe("one landing, one run each", () => {
 describe("a surface that throws", () => {
    it("is reported, and neither the flush nor the writer sees the error", () => {
       const s = fakes()
-      s.paintFeedLabel.mockImplementation(() => {
+      s.paintLaneLabel.mockImplementation(() => {
          throw new Error("paint broke")
       })
       effects.registerEffects(s) // the first run throws too
@@ -762,7 +780,8 @@ describe("a surface that throws", () => {
       { surface: "refreshSettingsStatus", drive: () => model.refreshError.set("boom") },
       { surface: "applyChrome", drive: live },
       { surface: "paintSaveButton", drive: () => model.saved.set([3]) },
-      { surface: "paintFeedLabel", drive: () => model.instance.set("inst-2") },
+      { surface: "paintLaneLabel", drive: () => model.instance.set("inst-2") },
+      { surface: "paintReadCount", drive: read },
       {
          surface: "renderResting",
          drive: (s) => {

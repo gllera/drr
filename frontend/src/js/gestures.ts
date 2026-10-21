@@ -2,20 +2,95 @@
 // here any more: a one-finger horizontal drag on the reader is the PAGER's (the
 // spec registered through setPager below — a tracked drag that decides its own
 // commit and calls back through app.ts's guarded step). The only reader action
-// this interface still carries is the two-finger filter cycle.
+// this interface still carries is the two-finger filter cycle. (The toolbar
+// element it used to carry went with the bar's slide: the floating controls'
+// shrink is two body classes, see "Scroll-driven compaction" below.)
 export interface GestureDeps {
-   toolbar: HTMLElement
    // Two-finger vertical swipe = step the filter. The handler is surface-aware
    // (reader → cycle to next filter's article; list → re-filter the list), so
    // app.ts owns it rather than calling nav.cycleFilter directly.
    onCycle: (dir: number) => void
 }
 
+// The two surfaces whose controls compact on their own (D97, spec §4).
+export type CompactSurface = "list" | "reader"
+
 export interface Gestures {
-   // Resync the scroll baseline after a programmatic scroll (the list's anchor
-   // jump / prepend compensation), and reveal the toolbar. Without this, the jump
-   // reads as a fast downward scroll and the scroll handler hides the toolbar.
-   resetScroll(): void
+   // Resync a scroll baseline after a programmatic scroll and restore that
+   // surface's floating controls full size: "list" after the list's anchor jump
+   // / prepend compensation, "reader" after the reader's landing at the top.
+   // Without this, the jump reads as a fast downward scroll and the scroll
+   // handler compacts them. PER SURFACE under split, where each pane shrinks
+   // its own controls and a reset on one must not pop the other's mid-scroll;
+   // below the breakpoint one window scroll serves both surfaces, so any reset
+   // is a full one — as is a reset that names no surface (the breakpoint
+   // crossing, which swaps the list's scroller).
+   resetScroll(surface?: CompactSurface): void
+}
+
+// ── Scroll-driven compaction (D97) ───────────────────────────────────────────
+// Scrolling the content down shrinks the floating controls (iOS 26's
+// minimising bars: the phone list keeps the compact lane capsule and the Read
+// pill, the reader the compact lane capsule and Next; under split each pane's
+// row shrinks on its own); scrolling up, the top 50px and the last 80px of the
+// surface restore them. The state is one body class per SURFACE —
+// LIST_COMPACT, READER_COMPACT — and styles.css draws both shapes from it;
+// nothing here measures or moves a control, so there is no inline transform
+// to settle and no class on the bar itself. Body rather than the bar because
+// the rules that read it (the lane capsule, the split segments) sit under
+// different parents, and a class on <body> is the one place they all see.
+const LIST_COMPACT = "srr-list-compact"
+const READER_COMPACT = "srr-reader-compact"
+// A downward scroll compacts only past this offset from the top, so the first
+// flick on a page that barely scrolls never shrinks anything.
+const COMPACT_AFTER = 50
+// …and never through the last stretch of the surface: at the end of a list or
+// an article the controls come back, as a page footer would.
+const RESTORE_NEAR_END = 80
+
+// Whether a scroll from `last` to `y` leaves the controls compact. `toEnd` is a
+// thunk because measuring it reads scrollHeight — a document-wide layout flush
+// (on the list, every virtualized row's intrinsic size) — at scroll frequency,
+// so only a downward scroll past the top zone pays for it; an upward fling
+// never does.
+function compactAfter(y: number, last: number, toEnd: () => number): boolean {
+   if (y <= last || y <= COMPACT_AFTER) return false
+   return toEnd() >= RESTORE_NEAR_END
+}
+
+// The scrollers registered through compactOnScroll, each with its own
+// baseline. Module-level for the reason the pull's state is (below): the
+// registration is a plain call from list.ts, with no gesture instance to hang
+// on; resetScroll reaches them from here.
+interface CompactScroller {
+   el: HTMLElement
+   cls: string
+   last: number
+}
+const compactScrollers: CompactScroller[] = []
+
+// Register a scroller of its own — the split list pane, which list.ts hands
+// over with LIST_COMPACT — so its scroll toggles `cls` on <body> the way the
+// window's toggles the reader's. The window's handler (setupGestures) owns the
+// phone's two surfaces and the split reader; a pane scroller owns its class
+// under split. Below the breakpoint the list pane is not a scroll container
+// and fires no scroll event, so registering it once for both layouts is safe.
+export function compactOnScroll(scroller: HTMLElement, cls: string): void {
+   const entry: CompactScroller = { el: scroller, cls, last: scroller.scrollTop }
+   compactScrollers.push(entry)
+   scroller.addEventListener(
+      "scroll",
+      () => {
+         const y = scroller.scrollTop
+         const last = entry.last
+         entry.last = y
+         document.body.classList.toggle(
+            cls,
+            compactAfter(y, last, () => scroller.scrollHeight - (y + scroller.clientHeight)),
+         )
+      },
+      { passive: true },
+   )
 }
 
 // ── Pull to refresh (RDR11) ──────────────────────────────────────────────────
@@ -255,8 +330,8 @@ function paintPull(dist: number): void {
    const d = ensurePullEl()
    const progress = Math.min(1, dist / PULL_TRIGGER)
    const offset = Math.min(dist * PULL_RESIST, PULL_MAX)
-   // srr-pull-live drops the CSS easing so the badge tracks the thumb 1:1 — the
-   // same override the toolbar's scroll-linked bottom reveal makes below.
+   // srr-pull-live drops the CSS easing so the badge tracks the thumb 1:1 — an
+   // eased transform would trail the finger it is reporting.
    d.classList.add("srr-pull-live")
    d.style.transform = `translate(-50%, ${offset}px)`
    d.style.opacity = String(0.25 + progress * 0.75)
@@ -679,7 +754,8 @@ function pagerCancel(): void {
 // setupGestures wires the touch machines (one-finger horizontal = a reader page
 // turn on the reader surface, or a row action when it starts on a list row,
 // one-finger downward overscroll on the list = pull to refresh, two-finger
-// vertical = cycle filter) and scroll-based toolbar hide.
+// vertical = cycle filter) and the window scroll's compaction of the floating
+// controls.
 export function setupGestures(deps: GestureDeps): Gestures {
    let twoFingerStartY = 0
    let twoFingerStartDist = 0
@@ -710,6 +786,13 @@ export function setupGestures(deps: GestureDeps): Gestures {
    // <video> host — `closest` from there is the whole test.
    const onScrubber = (target: EventTarget | null): boolean =>
       target instanceof Element && target.closest("audio, video, .srr-player") !== null
+   // A floating control (.srr-toolbar's capsules, D97) is never where a gesture
+   // of this machine starts (spec §3.3): the lane capsule's swipe is its own
+   // (lane-swipe.ts), and a finger on a button is a press. The single-finger
+   // machines start only on their own surfaces, which no capsule is inside;
+   // the two-finger cycle, which needs no surface, asks this.
+   const onCapsule = (target: EventTarget | null | undefined): boolean =>
+      target instanceof Element && target.closest(".srr-toolbar") !== null
 
    // Retract every single-finger machine — the shared reset behind a declined
    // scrubber touch, a second finger landing, a 3+-finger touch and touchcancel.
@@ -757,7 +840,12 @@ export function setupGestures(deps: GestureDeps): Gestures {
    document.addEventListener(
       "touchstart",
       (e) => {
-         if (e.touches.length === 2) {
+         // Either finger on a capsule: the event's target is the finger that
+         // just landed, each Touch's the element it started on.
+         if (e.touches.length === 2 && [e.target, e.touches[0].target, e.touches[1].target].some(onCapsule)) {
+            mode = "none"
+            cancelSingleMachines()
+         } else if (e.touches.length === 2) {
             mode = "two"
             twoFingerStartY = (e.touches[0].clientY + e.touches[1].clientY) / 2
             twoFingerStartDist = Math.hypot(
@@ -878,84 +966,46 @@ export function setupGestures(deps: GestureDeps): Gestures {
       { passive: true },
    )
 
+   // The window scrolls the reading surface under split (the list pane is its
+   // own scroller, compactOnScroll above) and whichever surface is showing below
+   // the breakpoint. Class checks, not imports: this module imports nothing.
    let lastScrollY = 0
-   let toolbarHidden = false
-   let bottomSettleTimer: ReturnType<typeof setTimeout> | undefined
-   const setHidden = (hide: boolean) => {
-      if (hide !== toolbarHidden) {
-         deps.toolbar.classList.toggle("srr-toolbar-slide", hide)
-         // Mirrored onto <body> (RDR16): the player bar is a fixed sibling of
-         // the toolbar, not a descendant, so a stylesheet rule that slides it
-         // down into the toolbar's vacated place on auto-hide needs the state
-         // observable somewhere both elements' CSS can see — a class living
-         // only on the toolbar itself isn't reachable from a sibling's rule.
-         document.body.classList.toggle("srr-toolbar-hidden", hide)
-         toolbarHidden = hide
-      }
-   }
-   // Drop the scroll-linked bottom-reveal override, handing position back to the
-   // class-driven slide (+ its transition).
-   const clearBottomReveal = () => {
-      clearTimeout(bottomSettleTimer)
-      if (deps.toolbar.style.transform) {
-         deps.toolbar.style.transform = ""
-         deps.toolbar.style.transition = ""
-      }
-   }
    window.addEventListener(
       "scroll",
       () => {
-         // Split view: the window scroll belongs to the READER pane and the
-         // toolbar is permanent chrome — never auto-hide. A class check, not an
-         // import: this module deliberately imports nothing.
-         if (document.body.classList.contains("srr-split")) return
          const y = window.scrollY
-         const goingDown = y > lastScrollY
+         const last = lastScrollY
          lastScrollY = y
-         // Bottom reveal: scrolling down through the last bar-height, the toolbar
-         // rises 1:1 with the scroll — like a footer that's part of the page,
-         // not a fixed bar popping in. transition:none so it tracks the scroll
-         // instead of easing behind it. Scrolling up falls through to the normal
-         // show path, so it never slides back down on you near the end.
-         //
-         //
-         // Both measurements live INSIDE this branch on purpose: reading
-         // scrollHeight is a document-wide layout flush (on the list that means
-         // resolving every virtualized row's intrinsic size) and offsetHeight is a
-         // second one, while this handler runs at scroll frequency. Hoisted above
-         // the test, an upward fling paid for both forced reflows per event to
-         // compute values it then never looked at.
-         if (goingDown) {
+         const body = document.body.classList
+         const split = body.contains("srr-split")
+         const cls = split || !body.contains("srr-view-list") ? READER_COMPACT : LIST_COMPACT
+         const compact = compactAfter(y, last, () => {
             const scroller = document.scrollingElement ?? document.documentElement
-            const barH = deps.toolbar.offsetHeight || 1
-            const distFromBottom = scroller.scrollHeight - (y + window.innerHeight)
-            if (distFromBottom < barH) {
-               setHidden(false)
-               deps.toolbar.style.transition = "none"
-               deps.toolbar.style.transform = `translateY(${Math.max(0, distFromBottom)}px)`
-               // A scroll that STOPS mid-zone fires no further event, leaving the bar
-               // parked half-sunken below the screen edge. Arm a settle timer (re-armed
-               // by each in-zone scroll) that seats it under the normal transition once
-               // the gesture stops.
-               clearTimeout(bottomSettleTimer)
-               bottomSettleTimer = setTimeout(clearBottomReveal, 150)
-               return
-            }
-         }
-         clearBottomReveal()
-         setHidden(y > 50 && goingDown)
+            return scroller.scrollHeight - (y + window.innerHeight)
+         })
+         body.toggle(cls, compact)
+         // Below the breakpoint one surface shows at a time: the other's class
+         // must not outlive a switch (a list compacted before a row tap would
+         // otherwise come back compact behind the reader's back button).
+         if (!split) body.remove(cls === READER_COMPACT ? LIST_COMPACT : READER_COMPACT)
       },
       { passive: true },
    )
 
    return {
-      resetScroll() {
-         // Sync the baseline to the post-jump position so the queued scroll event
-         // from a programmatic scrollTo reads zero delta (no spurious hide), drop
-         // any bottom-reveal transform, and reveal a slid-away toolbar.
-         lastScrollY = window.scrollY
-         clearBottomReveal()
-         setHidden(false)
+      resetScroll(surface?: CompactSurface) {
+         // Sync the moved surface's baselines to the post-jump position so the
+         // queued scroll event from a programmatic scroll reads zero delta (no
+         // spurious compaction), and restore that surface's controls. Under
+         // split the window scrolls only the reader, and the list's own
+         // scroller is a registered one carrying its class; below the
+         // breakpoint the window is every surface's, so everything resets.
+         const split = document.body.classList.contains("srr-split")
+         const whole = surface === undefined || !split
+         const classes = whole ? [LIST_COMPACT, READER_COMPACT] : [surface === "list" ? LIST_COMPACT : READER_COMPACT]
+         if (whole || surface === "reader") lastScrollY = window.scrollY
+         for (const c of compactScrollers) if (classes.includes(c.cls)) c.last = c.el.scrollTop
+         document.body.classList.remove(...classes)
       },
    }
 }

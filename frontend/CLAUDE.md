@@ -33,8 +33,8 @@ From the repository root (`make`), or `npm run <script>` inside `frontend/`:
 ## Architecture
 
 Entry: `src/index.html` → `src/styles.css` + `src/js/app.ts`. Management is in the same document
-(design §4, D81), as `src/js/manage/`: the picker (`picker.ts`) has two faces (D82) that share only
-the list container — the Filter face (the title `Feeds ×N` picks All, ★ is a modifier on the lane
+(design §4, D81), as `src/js/manage/`: the picker (`picker.ts`, the lane sheet: a bottom sheet over a scrim, D97) has two faces (D82) that share only
+the list container and the sheet's chrome — the Filter face (the title `Feeds ×N` picks All, ★ is a modifier on the lane
 with the panel open — the plain saved queue from All, a feed or tag lane's own saved set from that
 lane, back to the scope from a saved lane (D84) — and Show read; then the tag groups, watch rules
 and feeds with counts, a row tap picking the filter; no All or ★ Saved row, D83. While a saved lane
@@ -43,7 +43,7 @@ saved counts, every group open, no watch group, Show read hidden, the scope's ro
 opening that feed's or tag's saved set) and the Manage face (`Manage feeds`, the title, a tap opening the store
 card, "Add feed…", a "Find a feed…" box, every feed once under plain tag captions that open the tag
 card, each row with its host, an unhealthy one tinted). On the Manage face a feed row tap opens the feed
-card, the header's "Add feed…" the empty one, and the store card carries the pulse, "Fetch all" and
+card, the strip's "Add feed…" the empty one, and the store card carries the pulse, "Fetch all" and
 "Maintenance…"; the store and tag cards stay on the reader's `.srr-info-dialog` overlay. The feed
 card is the feed editor, `manage/feed-editor.ts` (Tag and Recipe side by side; the tag is picked from
 chips — "untagged", the store's tags, a bare "+" chip named "New tag" opening the name box), whose head in edit
@@ -55,9 +55,9 @@ that row (`1 article · 1 unread · 99 B stored`, `· … assets` when any) and 
 error box, "N new articles"); "Fetch now" is a footer button beside Preview, streaming into those
 nodes. `feed-health.ts` is also home to `feedGrade` and the info-grid primitives the store and tag
 cards import; the Recipes and Maintenance
-dialogs (`manage/recipes.ts`, `manage/maintenance.ts`) open from the settings menu (`menus.ts`),
+dialogs (`manage/recipes.ts`, `manage/maintenance.ts`) open from the settings menu (`menus.ts`, anchored on the `.srr-settings` button),
 whose "Manage feeds…" row is the Manage face's only entry (`picker.openManage()`; closing the panel
-leaves it, and the toolbar's filter button always opens the Filter face); the menu is four
+leaves it, and the lane capsule's name always opens the Filter face); the menu is four
 rule-separated groups (this lane, this device, the server, help). They are
 native `<dialog>`s built per open by `manage/kit.ts`'s `openDialog` (shown with `showModal`, removed
 on close; Escape is claimed and every other key stops at the dialog, so the picker beneath and
@@ -102,7 +102,7 @@ and `drr_feed_health`'s thresholds (`feedGrade`, `isStale`). Never edit it.
 
 `app.ts` (boot, the command mutex `guard`, the session prompt), `effects.ts` (every paint that
 projects `model.ts` atoms), `list.ts` and `empty-state.ts`, `reader.ts` and `article-view.ts`,
-`menus.ts` and `dropdown.ts`, `picker.ts`, `search-ui.ts`, `pager.ts`, `pin-ui.ts` and `pin.ts`
+`menus.ts` and `dropdown.ts`, `picker.ts`, `lane-swipe.ts` (the lane capsule's swipe), `search-ui.ts`, `pager.ts`, `pin-ui.ts` and `pin.ts`
 (★ Saved articles' assets kept offline), `player.ts` and `player/` (the audio and video player),
 `lightbox.ts`, `profile.ts` (the preferences backup, downloaded as drr-profile.json), and the layout modules
 `layout.ts`, `pane.ts`, `split.ts`, `scroller.ts`, `gestures.ts`; `frame.ts` (the framing refusal,
@@ -118,6 +118,12 @@ The deep-dives of the layout, gesture, sanitizer and reactive modules are in
 
 ### How the reader works
 
+- **The controls float** (D97): no bar. `nav.srr-toolbar` is an invisible layer and only its capsules
+  (the lane capsule, `···`, Read, back, ‹, Next, ★, the split pane toggle) take a touch. Scrolling
+  down shrinks them (`body.srr-list-compact` / `body.srr-reader-compact`, `gestures.ts`), per
+  surface under split. The lane capsule names the lane on both surfaces: a tap opens the lane
+  sheet, a swipe on it steps the lane through `onCycle` (`lane-swipe.ts`, outside the document
+  gesture machine), and its ‹ › edges do the same on a fine pointer.
 - **Boot** sends `GET /api/state`, the landing list and the landing article concurrently when an
   instance is remembered; `index.html` preloads `/api/state`. The first `route()` consumes those
   requests unchanged (they are memoized by canonical URL).

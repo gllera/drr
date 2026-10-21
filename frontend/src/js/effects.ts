@@ -54,8 +54,10 @@ export interface EffectSurfaces {
    applyChrome(o: IShowFeed, pulseOnGrowth: boolean): void
    // saveButton: the ★ toggle (reader.paintSaveButton).
    paintSaveButton(canSave: boolean, saved: boolean): void
-   // feedLabel: the now-viewing readout + the back-button breadcrumb.
-   paintFeedLabel(): void
+   // laneLabel: the lane capsule's label, tint and accessible name.
+   paintLaneLabel(): void
+   // readCount: the Read pill's lane count (reader.paintReadCount).
+   paintReadCount(): void
 
    // restingPane: the not-started placeholder's chrome for a mounted reader
    // that shows no article — the split pane beside the list, and the reader
@@ -226,14 +228,26 @@ export function registerEffects(s: EffectSurfaces): Effects {
       })
    })
 
-   // ── feedLabel (S20) ─────────────────────────────────────────────────────────
-   // The readout names the lane (a feed renamed by a refresh included);
-   // reader.paintFeedLabel memoizes on it, so a no-change run is cheap.
+   // ── laneLabel (S20, D97) ────────────────────────────────────────────────────
+   // The lane capsule names the lane (a feed renamed by a refresh included);
+   // reader.paintLaneLabel memoizes on it, so a no-change run is cheap.
    effect(() => {
       model.laneTokens()
       model.instance()
       model.snapshot()
-      paint(s.paintFeedLabel)
+      paint(s.paintLaneLabel)
+   })
+
+   // ── readCount (D97) ─────────────────────────────────────────────────────────
+   // The Read pill counts the shown lane's unread: the lane, the counts
+   // (stateRev), the overlay (readRev) and the instance — the titleAndBadge
+   // inputs plus the lane. Never the cursor: a row step counts nothing.
+   effect(() => {
+      model.laneTokens()
+      model.stateRev()
+      model.readRev()
+      model.instance()
+      paint(s.paintReadCount)
    })
 
    // ── restingPane (D4, widened by D79) ────────────────────────────────────────

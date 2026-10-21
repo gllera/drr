@@ -24,7 +24,9 @@ html {
    scrollbar-width: thin;
    overflow-y: scroll;
    overflow-x: hidden;
-   scroll-padding-bottom: 4rem;
+   /* A scroll-into-view lands clear of the floating controls (.srr-container's
+      bottom reserve, below, says why this sum). */
+   scroll-padding-bottom: calc(var(--controls-h) + 0.5rem + env(safe-area-inset-bottom));
    background: var(--bg);
    color: var(--fg);
    color-scheme: light dark;
@@ -83,11 +85,16 @@ video {
    background: #000;
 }
 
-/* Layout */
+/* Layout. The bottom reserve lets the last line of a list or an article
+   scroll clear of the floating controls (D97): their band (--controls-h, the
+   44px capsules and their 10px float) and the safe-area inset they float
+   above, plus half a rem of air — 4rem at the default band, the reserve this
+   rule always had, plus the inset. html's own bottom padding (1rem, 0.5rem at
+   phone widths) adds below it. */
 .srr-container {
    max-width: var(--column-w);
    margin: 0 auto;
-   padding-bottom: 4rem;
+   padding-bottom: calc(var(--controls-h) + 0.5rem + env(safe-area-inset-bottom));
 }
 
 /* Header */
@@ -184,58 +191,6 @@ video {
    font-size: calc(var(--prose-size) * 1.381);
    letter-spacing: -0.022em;
    line-height: 1.22;
-}
-
-/* Toolbar filter readout — the "now viewing" button in the wire voice (mono,
-   uppercase, tracked). Tapping it opens the filter picker overlay (its
-   right-click / long-press stays the browser's own menu); it fills the list
-   toolbar's center slot with its content centered, ellipsizing a long feed/tag
-   name. Single-feed filters tint it with the source color (data-src, set in
-   app.ts); [ALL]/tag/saved/search stay neutral. Its chrome reset lives
-   here (not in the shared icon-button rules below): it's a full-width text
-   button, not a square glyph. */
-.srr-toolbar .srr-feed {
-   background: none;
-   border: none;
-   cursor: pointer;
-   min-height: 2.75rem;
-   border-radius: var(--radius);
-   padding: 0 0.45rem;
-   font-family: var(--font-mono);
-   font-size: var(--text-sm);
-   letter-spacing: 0.04em;
-   text-transform: uppercase;
-   color: var(--muted);
-   display: flex;
-   align-items: center;
-   justify-content: center;
-   gap: 0.5em;
-   transition: background 0.15s;
-   &:hover {
-      background: var(--hover);
-   }
-}
-/* The readout's "more" mark — three dots after the lane name, the universal
-   "this opens a menu" sign. Three radial gradients on one box, so it takes the
-   button's currentColor (and its source tint) with no icon asset. */
-.srr-feed-more {
-   flex-shrink: 0;
-   width: 1rem;
-   height: 0.3rem;
-   background: radial-gradient(circle, currentColor 0.11rem, transparent 0.12rem) 0 50% / 0.34rem 0.3rem repeat-x;
-   opacity: 0.8;
-}
-.srr-feed-name {
-   min-width: 0;
-   overflow: hidden;
-   text-overflow: ellipsis;
-   white-space: nowrap;
-}
-.srr-feed.srr-filter-on {
-   color: var(--fg);
-}
-.srr-feed[data-src] {
-   color: var(--src);
 }
 
 .srr-date {
@@ -452,14 +407,15 @@ video {
 }
 
 /* Transient snackbar — a report with at most one answer (Undo a frontier jump,
-   reload after a worker update). Sits in the fixed-above-the-toolbar lane, and
-   it is NOT the modal .srr-popup: nothing here is worth taking focus or blocking the
-   page for. Hidden via the [hidden] attribute. */
+   reload after a worker update). Sits in the lane just above the floating
+   controls (their band, the safe-area inset, 0.6rem of air), and it is NOT the
+   modal .srr-popup: nothing here is worth taking focus or blocking the page
+   for. Hidden via the [hidden] attribute. */
 .srr-snackbar {
    position: fixed;
    left: 0;
    right: 0;
-   bottom: 4.6rem;
+   bottom: calc(var(--controls-h) + env(safe-area-inset-bottom) + 0.6rem);
    margin: 0 auto;
    z-index: var(--z-toolbar);
    display: flex;
@@ -503,7 +459,7 @@ video {
    (.srr-player-dock, the corner circle) stands in for it. OPEN it is
    a whole view, not a hover tool
    (user call 2026-09-23): the full viewport, above every piece of chrome —
-   the filter picker's layer and shape — with a header (⌄ hide · speed), the
+   the filter picker's layer — with a header (⌄ hide · speed), the
    episode (a small cover tile beside its title), scrubber and transport under
    it, and the playlist below them filling the rest and scrolling on its own.
    Content
@@ -581,8 +537,9 @@ video {
    visibility: hidden;
    animation: none;
 }
-/* ⌄ — the full-screen views' shared dismiss (.srr-dismiss-icon, below), one
-   box for the player's and the filter picker's. The player's HIDES the view (it
+/* ⌄ — the shared dismiss (.srr-dismiss-icon, below), one box for the
+   player's and the lane sheet's (which re-seats it in its grip row, with the
+   sheet's rules). The player's HIDES the view (it
    never stops or clears anything; emptying the playlist is what takes the
    player away); a chevron also keeps it apart from the rows' ✕, which means
    "remove". The negative margin lines the chevron's ink up with the left edge
@@ -608,9 +565,10 @@ video {
    }
 }
 /* The dismiss chevron (⌄) — the close control of every FULL-SCREEN view: the
-   player, the filter picker and the image viewer, always at the top left
-   (user call 2026-09-23). Small boxes over the page (the info card, the error
-   popup) keep ✕ at their top right. */
+   player and the image viewer, always at the top left (user call 2026-09-23).
+   The lane sheet, no longer full-screen, keeps the chevron (a sheet is
+   dismissed downwards) at the right end of its grip row (D97). Small boxes
+   over the page (the info card, the error popup) keep ✕ at their top right. */
 .srr-dismiss-icon {
    display: block;
    width: 1.6rem;
@@ -642,10 +600,10 @@ video {
    }
 }
 
-/* The player dock — the folded player: a floating corner circle over the
-   toolbar at the reading column's right edge (user call 2026-09-23 — a slot
-   IN the bar reflowed the article navigation). Tap opens the player view; its
-   secondary gesture plays / pauses. The LANE is a pointer-transparent strip
+/* The player dock — the folded player: a floating corner circle above the
+   floating controls at the reading column's right edge (user call 2026-09-23
+   — a slot IN the bar reflowed the article navigation). Tap opens the player
+   view; its secondary gesture plays / pauses. The LANE is a pointer-transparent strip
    positioned exactly like the snackbar (left/right 0, the column's max-width,
    auto margins — and the split rules below move it onto the reader column
    with them), so the circle rides the column's edge in every layout. */
@@ -653,7 +611,7 @@ video {
    position: fixed;
    left: 0;
    right: 0;
-   bottom: calc(var(--toolbar-h) + env(safe-area-inset-bottom) + 0.6rem);
+   bottom: calc(var(--controls-h) + env(safe-area-inset-bottom) + 0.6rem);
    max-width: var(--column-w);
    margin: 0 auto;
    z-index: var(--z-toolbar);
@@ -661,12 +619,6 @@ video {
    justify-content: flex-end;
    padding-inline: 0.75rem;
    pointer-events: none;
-   transition: transform 0.25s ease;
-}
-/* The toolbar slid away (gestures.ts setHidden): the dock rides down into the
-   vacated strip with it, clearing the home indicator on arrival. */
-body.srr-toolbar-hidden .srr-player-dock-lane {
-   transform: translateY(var(--toolbar-h));
 }
 /* A 48px circle: the feed's colour, a progress ring (--srr-progress, 0–100,
    written by the clock effect) drawn as a conic gradient hollowed by a radial
@@ -741,29 +693,27 @@ body.srr-toolbar-hidden .srr-player-dock-lane {
    .srr-player-dock.srr-player-playing .srr-player-eq span {
       animation: none;
    }
-   .srr-player-dock-lane {
-      transition: none;
-   }
 }
 
 /* Chrome coexistence, part 1: the reading surface. body.srr-playing is set for
    exactly as long as the dock floats over the article (player/view.ts's chrome effect: an episode or queue exists and the view is closed), and it buys the last
    paragraph — and any scroll-into-view landing — clearance over BOTH rows of
-   chrome: the --toolbar-h toolbar plus this 4rem bar, measured at 118.6px against
-   the 120px below. The base 4rem rules near the top of this file are untouched,
-   so a store nobody has played anything from pays nothing. */
+   chrome: the --controls-h floating controls plus this 4rem of dock (its 3rem
+   circle, its 0.6rem lift and air), 120px plus the safe-area inset. The base
+   reserve near the top of this file is untouched, so a store nobody has played
+   anything from pays nothing. */
 body.srr-playing .srr-container {
-   padding-bottom: 7.5rem;
+   padding-bottom: calc(var(--controls-h) + 4rem + env(safe-area-inset-bottom));
 }
 html:has(body.srr-playing) {
-   scroll-padding-bottom: 7.5rem;
+   scroll-padding-bottom: calc(var(--controls-h) + 4rem + env(safe-area-inset-bottom));
 }
-/* Part 2: the transient lane above the toolbar. The snackbar is positioned by
-   arithmetic off the bottom chrome, so it steps up by the bar's height while it
-   occupies that space — otherwise an UNDO snackbar lands on top of the
+/* Part 2: the transient lane above the controls. The snackbar is positioned by
+   arithmetic off the bottom chrome, so it steps up by the dock's 4rem while the
+   dock occupies that space — otherwise an UNDO snackbar lands on top of the
    transport. */
 body.srr-playing .srr-snackbar {
-   bottom: calc(4.6rem + 4rem);
+   bottom: calc(var(--controls-h) + env(safe-area-inset-bottom) + 0.6rem + 4rem);
 }
 
 /* The media host. The live element lands in here with its `controls` stripped
@@ -951,7 +901,7 @@ body.srr-playing .srr-snackbar {
    flex: 1;
 }
 /* The title is a button (it jumps to the article that owns the playing media),
-   so it needs the same chrome-stripping reset the toolbar's text button gets. */
+   so it needs the same chrome-stripping reset the lane capsule's name gets. */
 .srr-player-title {
    display: flex;
    flex-direction: column;
@@ -1046,9 +996,9 @@ body.srr-playing .srr-snackbar {
    color: var(--muted);
 }
 
-/* Controls — the transport, in the toolbar's icon-console voice: square-ish tap
+/* Controls — the transport, in the chrome's icon-console voice: square-ish tap
    targets, mono labels, the play/pause toggle emphasized as the accent pill
-   (the same "primary action" language the toolbar's next button speaks). */
+   (the same "primary action" language the reader's Next pill speaks). */
 .srr-player-controls {
    flex: none;
    display: flex;
@@ -1517,7 +1467,24 @@ body.srr-playing .srr-snackbar {
    cursor: pointer;
 }
 
-/* Toolbar */
+/* The floating controls (D97) — iOS 26's floating, scroll-minimising bars in
+   place of the full-width bottom bar. .srr-toolbar is an invisible layer fixed
+   to the bottom of the screen: no fill, no border, pointer-events: none, so
+   the content scrolling under it stays reachable between the capsules, which
+   take events back (pointer-events: auto on each, below). Below the split
+   breakpoint it is ONE flex row 10px off the screen's sides and bottom (plus
+   the safe-area inset), 8px between capsules, held to the reading column's
+   width like the snackbar and the dock; the two segment wrappers are
+   display:contents, so every capsule is an item of the row and `order` (below)
+   places each surface's set — the lane capsule serves both, so no single DOM
+   order is right for both. Under split each segment is its own row over its
+   own pane (the split block at the end of this file).
+   z-index: above the list's sticky day dividers and the sticky search bar, so
+   the upward-opening menus anchored here are never punched through by a date
+   divider; below the picker overlay and the popups. No transform, filter or
+   will-change on the layer, deliberately: any of them would make it the
+   containing block of the split segments' position: fixed, and a backdrop root
+   that cuts the capsules' blur off from the content it should blur. */
 .srr-toolbar {
    position: fixed;
    left: 0;
@@ -1525,212 +1492,446 @@ body.srr-playing .srr-snackbar {
    bottom: 0;
    max-width: var(--column-w);
    margin: 0 auto;
-   /* Above the list's sticky day dividers (z-index 1) and the sticky search bar
-      (z-index 5) so the upward-opening filter/⋯ menus are never punched through by
-      a date divider; still below the error popup (1000). The fixed position +
-      will-change already make this a stacking context, so this lifts the whole
-      toolbar — menus included. */
    z-index: var(--z-toolbar);
-   /* The wire console grid. Five equal minmax(0,1fr) tracks for the reader bar
-      — back · prev · next · save · filter, NAMED below rather than left to
-      document order — so the accent "next" pill lands dead-center in the thumb
-      zone and the filter opener hugs the right edge; the LIST template below
-      swaps in three tracks (open-article · readout · filter) letting the
-      now-viewing readout take the bar's free space (1fr) with the filter
-      opener shrunk to its tap target on the right, so a long feed/tag name
-      ("The Go Programming Language Blog") stays legible. Either way the
-      flexible track is a free-space fraction, never its content, so it
-      ellipsizes within its column and never shifts the icons. The other
-      surface's controls are display:none and take no cell. */
-   display: grid;
-   grid-template-columns: repeat(5, minmax(0, 1fr));
+   display: flex;
    align-items: center;
-   justify-items: center;
-   gap: 0.3rem;
-   padding: 0.3rem 0.6rem calc(0.3rem + env(safe-area-inset-bottom));
-   background: var(--bg);
-   border-top: 1px solid var(--faint);
-   transition: transform 0.25s ease;
-   will-change: transform;
+   gap: 8px;
+   padding: 0 10px calc(10px + env(safe-area-inset-bottom));
+   pointer-events: none;
 }
-/* The two segment wrappers are TRANSPARENT below the split breakpoint: their
-   children become direct grid items of the bar, so the phone templates below
-   place exactly the elements they always did. Under split (bottom of this file)
-   each wrapper becomes its own grid over its own pane. */
 .srr-tb-pane,
 .srr-tb-reader {
    display: contents;
 }
 
-/* List toolbar: the open-article button hugs the left, the now-viewing readout
-   earns the free space (1fr) in the middle, and the filter opener sits at the
-   right — both icons shrink to their 44px tap target (auto). Its three visible
-   controls are already in document order, so auto-placement suffices. */
-body.srr-view-list .srr-toolbar {
-   grid-template-columns: auto 1fr auto;
+/* The glass every capsule wears: the translucent --glass fill over a blur of
+   what scrolls beneath, a hairline edge and a soft lift (tokens.css; high
+   contrast, and an engine without backdrop-filter, get an opaque fill there).
+   background-COLOR, so a hover can lay its tint over it as an image. */
+.srr-toolbar
+   :is(.srr-pane-toggle, .srr-settings, .srr-lane, .srr-open-reader, .srr-back, .srr-prev, .srr-next, .srr-save) {
+   pointer-events: auto;
+   background-color: var(--glass);
+   -webkit-backdrop-filter: blur(14px) saturate(1.4);
+   backdrop-filter: blur(14px) saturate(1.4);
+   border: 1px solid var(--glass-border);
+   box-shadow: var(--glass-shadow);
 }
 
-/* Reader bar (phone): five equal tracks, placed EXPLICITLY. The flattened DOM
-   order is toggle · open-article · readout · filter · back · prev · next · save
-   — correct for the list bar, but it would put the shared filter button first
-   here. Naming the columns also retires the interleaving trick the old DOM
-   order encoded: the bar's order is now stated, not inferred. The row is stated
-   with every column because auto-placement's cursor only moves forward — a
-   definite column LOWER than the previous item's (back's 1 after filter's 5)
-   pushes that item onto a second row, silently doubling the bar's height. */
-body:not(.srr-view-list):not(.srr-split) .srr-toolbar {
-   & .srr-back {
-      grid-row: 1;
-      grid-column: 1;
-   }
-   & .srr-prev {
-      grid-row: 1;
-      grid-column: 2;
-   }
-   & .srr-next {
-      grid-row: 1;
-      grid-column: 3;
-   }
-   & .srr-save {
-      grid-row: 1;
-      grid-column: 4;
-   }
-   & .srr-filter {
-      grid-row: 1;
-      grid-column: 5;
-   }
-}
-
-.srr-toolbar-slide {
-   transform: translateY(100%);
-}
-
-/* Chrome-stripping reset + 44px (2.75rem) square tap target for the toolbar
-   buttons, with a subtle hover fill. The now-viewing readout (.srr-feed) is a
-   full-width text button with its own reset (see its rule above), so it's
-   excluded here. flex-shrink:0 keeps every glyph its size next to the flexible
-   readout button.
-
-   ONE rule, not two: this selector list used to be declared twice a few lines
-   apart, so every toolbar button was matched against it twice and three
-   declarations in the earlier copy were dead on arrival — a `padding` and a whole
-   `transition` the later copy overrode, and a `:hover` dim the later copy's
-   `opacity: 1` beat. Merged here at the values that actually applied.
-
-   :hover deliberately comes LAST. It sits at the same specificity as :active, so
-   on a mouse press (both matching) source order decides, and the later rule wins:
-   a pressed button keeps opacity 1 + the hover fill rather than dimming. That is
-   what shipped when these were two blocks; the order preserves it. On touch,
-   where :hover doesn't stick, :active's dim is the press feedback. */
-.srr-toolbar .srr-pane-toggle,
-.srr-toolbar .srr-back,
-.srr-toolbar .srr-open-reader,
-.srr-toolbar .srr-prev,
-.srr-toolbar .srr-next,
-.srr-toolbar .srr-save,
-.srr-toolbar .srr-filter {
-   background: none;
-   border: none;
-   min-width: 2.75rem;
-   min-height: 2.75rem;
-   padding: 0.55rem 0.5rem;
+/* The buttons among them: the glyph centred, a press feedback, a hover tint.
+   The transition list carries the compact state's collapse (width, margin,
+   border, shadow, opacity, visibility — the compact rules below), the hover
+   and the press, and repeats `transform` so the global tactile dip still
+   animates. Disabled dims the CONTENT, not the capsule: a whole-button opacity
+   would fade the glass with it and leave a ghost floating over the text.
+   :hover deliberately comes LAST, at :active's specificity, so a mouse press
+   (both matching) keeps the hover tint; on touch, where :hover doesn't stick,
+   :active's dim is the press feedback. */
+.srr-toolbar :is(.srr-pane-toggle, .srr-settings, .srr-open-reader, .srr-back, .srr-prev, .srr-next, .srr-save) {
    display: inline-flex;
    align-items: center;
    justify-content: center;
-   border-radius: var(--radius);
-   flex-shrink: 0;
+   flex: none;
    color: var(--fg);
    font-family: inherit;
    font-size: var(--text-sm);
    cursor: pointer;
    transition:
-      opacity 0.15s,
-      background 0.15s,
+      opacity 0.2s ease,
+      visibility 0.2s,
+      width 0.2s ease,
+      margin 0.2s ease,
+      border-width 0.2s ease,
+      box-shadow 0.2s ease,
+      background-color 0.15s,
       transform 0.09s ease;
    &:active:not(:disabled) {
-      opacity: 0.3;
+      opacity: 0.6;
    }
    &:disabled {
-      opacity: 0.15;
       cursor: default;
+      & > * {
+         opacity: 0.3;
+      }
    }
    &:hover:not(:disabled) {
-      opacity: 1;
-      background: var(--hover);
+      background-image: linear-gradient(var(--hover), var(--hover));
    }
 }
 
-/* Edge slots hug the screen edges (the rest of each control centers in its slot):
-   the now-viewing readout (list center slot) fills its slot with its content
-   centered, the filter opener (both bars) sits flush right, back (reader
-   slot 1) flush left. DESCENDANT, not child: the segment wrappers sit between
-   these buttons and the bar, and `display: contents` is a box-generation rule —
-   it never rewrites the tree a `>` matches against. */
-.srr-toolbar .srr-feed {
-   justify-self: stretch;
-   min-width: 0;
-   width: 100%;
-   text-align: center;
-}
-.srr-toolbar .srr-pane-toggle,
-.srr-toolbar .srr-back,
-.srr-toolbar .srr-open-reader {
-   justify-self: start;
-}
-/* The filter opener sits at the right edge of BOTH bars — the list's third
-   (auto) track and the reader's fifth track (back · prev · next · save ·
-   filter). */
-.srr-toolbar .srr-filter {
-   justify-self: end;
+/* The round buttons: a 44px circle around the glyph. */
+.srr-toolbar :is(.srr-pane-toggle, .srr-settings, .srr-back, .srr-prev, .srr-save) {
+   width: 44px;
+   height: 44px;
+   padding: 0;
+   border-radius: 50%;
 }
 
-/* Reader breadcrumb — the active-filter token riding the back button (#tag /
-   feed name / ★ Saved): it names the filtered lane prev/next walk AND the list
-   this button returns to. It speaks the filter picker rows' reading voice —
-   sans at --text-sm, natural case, both inherited from the toolbar button
-   reset — NOT the readout's mono/uppercase wire voice, so the token looks the
-   same here as on the picker row that set it. The `feedLabel` effect fills it
-   (reader.paintFeedLabel); empty (hidden) on the unfiltered wire — silence means
-   [ALL]. Single-feed filters tint it with the feed's source color (data-src,
-   same ramp as everywhere). A long name still ellipsizes, but the button is
-   allowed to grow past its own minmax(0,1fr) track into the empty shoulder
-   left of the centered prev button — overflow never resizes grid tracks, so
-   prev/next/save/filter stay put. The cap is prev's tap edge: prev (2.75rem
-   wide) centers in track 2, putting that edge at calc(150% - 1.075rem) of a
-   track (one 0.3rem gap over), so stopping at calc(150% - 1.4rem) leaves a
-   gap-sized clearance at any bar width. This rule must sit AFTER the shared
-   icon-button rule above — the justify-content / padding-left specializations
-   override it at equal specificity, cascade-order only. */
-.srr-toolbar .srr-back {
+/* The accent pills — Next (the reader) and Read (the phone list): each
+   surface's primary act, a count and a chevron on the accent fill, lifted by a
+   shadow in their own colour. A disabled Next (the lane's end) falls back to
+   the glass with its content dimmed, so the dead end reads at a glance. */
+.srr-toolbar :is(.srr-next, .srr-open-reader) {
+   min-width: 4.75rem;
+   height: 44px;
+   padding: 0 0.9rem;
    gap: 0.4rem;
-   width: max-content;
-   max-width: calc(150% - 1.4rem);
-   /* Pin the glyph so it doesn't hop when the label empties: left-anchor the
-      content and pad-left to exactly where the empty state (min-width square,
-      centered icon) puts it — (2.75rem min-width − 1.05rem icon) / 2. Labeled
-      or not, the icon sits on the same pixel (which is also where the list's
-      paired open-article glyph sits, one surface over). */
-   justify-content: flex-start;
-   padding-left: calc((2.75rem - 1.05rem) / 2);
+   border-radius: 999px;
 }
-.srr-back-label {
+.srr-toolbar .srr-open-reader,
+.srr-toolbar .srr-next:not(:disabled) {
+   background-color: var(--accent);
+   border-color: transparent;
+   box-shadow: var(--accent-shadow);
+   color: var(--bg);
+}
+
+/* Each phone surface's row (body:not(.srr-split)), by `order`: the list
+   floats ··· · lane · Read, the reader back · (‹) · lane · ★ · Next. The pill
+   takes the right edge with an auto margin — a no-op while the lane capsule
+   grows into the free space, and what parks the pill at the edge once the
+   compact lane stops growing. */
+body:not(.srr-split) .srr-toolbar {
+   & .srr-settings,
+   & .srr-back {
+      order: 1;
+   }
+   & .srr-prev {
+      order: 2;
+   }
+   & .srr-lane {
+      order: 3;
+   }
+   & .srr-save {
+      order: 4;
+   }
+   & .srr-open-reader,
+   & .srr-next {
+      order: 5;
+      margin-left: auto;
+   }
+}
+
+/* What each phone surface floats; the other surface's controls take no room.
+   The pane toggle exists only where there is a pane to toggle. */
+body.srr-view-list:not(.srr-split) .srr-toolbar :is(.srr-back, .srr-prev, .srr-next, .srr-save),
+body:not(.srr-view-list):not(.srr-split) .srr-toolbar :is(.srr-settings, .srr-open-reader),
+body:not(.srr-split) .srr-pane-toggle {
+   display: none;
+}
+
+/* ‹ (previous article) on a touch phone: no visible button — the one-finger
+   pager and ←/A step back — but still in the accessibility tree and the tab
+   order, visually hidden rather than display:none, because a screen-reader
+   user on a phone cannot drag the pager. Tied to the POINTER, not the width:
+   a mouse in a narrow window keeps it, between back and the lane. A keyboard
+   focus brings it back into the row, so a focused control is never invisible. */
+@media (pointer: coarse) {
+   body:not(.srr-split) .srr-toolbar .srr-prev:not(:focus-visible) {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      margin: -1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+      white-space: nowrap;
+      border: 0;
+      box-shadow: none;
+   }
+}
+
+/* The lane capsule — the lane's name, the biggest target on both phone
+   surfaces and the list pane's in split. It takes the row's free space and
+   ellipsizes within it, so a long feed title never shifts a button. It does
+   NOT clip: the name inside is the clipping box (overflow, below), which lets
+   the compact name overhang a shorter capsule and keep its 44px hit area. */
+.srr-toolbar .srr-lane {
+   flex: 1 1 auto;
    min-width: 0;
+   max-width: 100%;
+   height: 44px;
+   display: flex;
+   align-items: stretch;
+   border-radius: 22px;
+   transition:
+      flex-grow 0.2s ease,
+      max-width 0.2s ease,
+      height 0.2s ease;
+   /* A hold is a tap or a swipe here, never a text selection or a callout;
+      and a horizontal drag is the lane swipe's (lane-swipe.ts), never the
+      browser's, while a vertical one still scrolls the page as anywhere else. */
+   -webkit-touch-callout: none;
+   -webkit-user-select: none;
+   user-select: none;
+   touch-action: pan-y;
+}
+/* The ‹ › edges: buttons where the pointer is fine (W and S under the mouse),
+   32px each inside the capsule's round ends. A touch swipes instead, so under
+   a coarse pointer they go and the name draws faint hints (below). */
+.srr-lane-prev,
+.srr-lane-next {
+   flex: none;
+   width: 32px;
+   display: inline-flex;
+   align-items: center;
+   justify-content: center;
+   padding: 0;
+   border: none;
+   background: none;
+   color: var(--muted);
+   cursor: pointer;
+   &:hover {
+      color: var(--fg);
+   }
+}
+.srr-lane-prev {
+   padding-left: 4px;
+}
+.srr-lane-next {
+   padding-right: 4px;
+}
+.srr-lane-step-icon {
+   display: block;
+   width: 1.1rem;
+   height: 1.1rem;
+   fill: none;
+   stroke: currentColor;
+   stroke-width: 1.8;
+   stroke-linecap: round;
+   stroke-linejoin: round;
+}
+/* The name: the picker's opener, in the wire voice the readout spoke (mono,
+   uppercase, tracked), centred and ellipsized. It CLIPS the track, so a swipe
+   slides the label out and the neighbour in only inside the capsule; the
+   inherited radius keeps that clip to the capsule's round ends. Dimmed ink on
+   All, full ink on any other lane (srr-filter-on), a single feed's source
+   colour on its label (data-src, reader.paintLaneLabel). No tactile dip: the
+   name is a swipe surface, and a shrinking label under a dragging thumb reads
+   as the drag misfiring. */
+.srr-lane-name {
+   position: relative;
+   flex: 1 1 auto;
+   min-width: 0;
+   display: flex;
+   align-items: center;
+   /* Over the capsule's 1px edge too, so all 44px of it is the target. */
+   margin: -1px 0;
+   padding: 0;
+   border: none;
+   border-radius: inherit;
+   background: none;
+   overflow: hidden;
+   color: var(--fg-2);
+   font-family: var(--font-mono);
+   font-size: var(--text-sm);
+   letter-spacing: 0.04em;
+   text-transform: uppercase;
+   cursor: pointer;
+   transition:
+      margin 0.2s ease,
+      font-size 0.2s ease;
+   &:hover {
+      background-color: var(--hover);
+   }
+   &:active:not(:disabled) {
+      transform: none;
+   }
+}
+.srr-lane.srr-filter-on .srr-lane-name {
+   color: var(--fg);
+}
+.srr-lane[data-src] .srr-lane-label {
+   color: var(--src);
+}
+/* What a swipe moves (lane-swipe.ts writes its translateX inline): the label
+   and, parked beside it, the neighbour. Padded clear of the hints. */
+.srr-lane-track {
+   position: relative;
+   display: block;
+   width: 100%;
+   padding-inline: 8px;
+}
+.srr-lane-label {
+   display: block;
    overflow: hidden;
    text-overflow: ellipsis;
    white-space: nowrap;
+   text-align: center;
 }
-.srr-back-label:empty {
+/* The neighbour lane during a swipe (.srr-lane-peek-label and
+   .srr-lane-peek-count, its own data-src; lane-swipe.ts fills it): parked just
+   outside the track's RIGHT edge for a swipe to the next lane and its LEFT
+   edge for the previous one, so the track's translate carries it in, and the
+   name's clip hides it until it does. The track's own padding, inherited,
+   lands its label exactly where the outgoing one sat. Absent outside a swipe. */
+.srr-lane-peek {
+   position: absolute;
+   top: 0;
+   bottom: 0;
+   width: 100%;
    display: none;
+   align-items: center;
+   justify-content: center;
+   gap: 0.5em;
+   padding-inline: inherit;
+   color: var(--fg);
+   white-space: nowrap;
 }
-.srr-back-label[data-src] {
+.srr-lane[data-swipe="next"] .srr-lane-peek {
+   display: flex;
+   left: 100%;
+}
+.srr-lane[data-swipe="prev"] .srr-lane-peek {
+   display: flex;
+   right: 100%;
+}
+.srr-lane-peek-label {
+   min-width: 0;
+   overflow: hidden;
+   text-overflow: ellipsis;
+}
+.srr-lane-peek[data-src] .srr-lane-peek-label {
    color: var(--src);
 }
+.srr-lane-peek-count {
+   flex: none;
+   font-size: 0.72rem;
+   font-weight: 600;
+   font-variant-numeric: tabular-nums;
+   color: var(--muted);
+   &:empty {
+      display: none;
+   }
+}
+/* A touch swipes the lane: no ‹ › buttons, and the name says it can with
+   faint ‹ › hints at its ends (gone while a swipe moves the label). */
+@media (pointer: coarse) {
+   .srr-lane-prev,
+   .srr-lane-next {
+      display: none;
+   }
+   .srr-lane-track {
+      padding-inline: 28px;
+   }
+   .srr-lane-name::before,
+   .srr-lane-name::after {
+      position: absolute;
+      top: 50%;
+      transform: translateY(-50%);
+      font-family: var(--font-sans);
+      font-size: 1.15rem;
+      line-height: 1;
+      color: var(--muted);
+      opacity: 0.6;
+      pointer-events: none;
+      transition: opacity 0.2s ease;
+   }
+   .srr-lane-name::before {
+      content: "‹";
+      left: 12px;
+   }
+   .srr-lane-name::after {
+      content: "›";
+      right: 12px;
+   }
+   .srr-lane[data-swipe] .srr-lane-name::before,
+   .srr-lane[data-swipe] .srr-lane-name::after {
+      opacity: 0;
+   }
+}
 
-/* The toolbar's two outline glyphs, one icon-console voice: the save (★) toggle
-   — filled + accent when the article is saved, below — and the filter funnel
-   that opens the picker at both bars' right edge. */
-.srr-save-icon,
-.srr-filter-icon {
+/* Compact (gestures.ts, D97) — a surface's controls while its content scrolls
+   down: the phone list keeps the lane and Read, the phone reader the lane and
+   Next; under split the list pane's row keeps the lane, the reading group
+   Next. Never with the pane hidden: its toggle is then the visible way back.
+   The round buttons that go COLLAPSE rather than vanish, so the row eases
+   instead of jumping: no width, no edge, no lift, and the row's 8px gap after
+   each taken back by a negative margin. With a mouse they also go out of reach
+   (visibility). The phone reader's ‹ collapses with them only where it is a
+   visible button: under a coarse pointer it is the visually-hidden one
+   (above). */
+@media not all and (pointer: coarse) {
+   body.srr-view-list.srr-list-compact:not(.srr-split) .srr-toolbar .srr-settings,
+   body.srr-reader-compact:not(.srr-view-list):not(.srr-split) .srr-toolbar :is(.srr-back, .srr-prev, .srr-save),
+   body.srr-split.srr-list-compact:not(.srr-pane-hidden) .srr-tb-pane :is(.srr-pane-toggle, .srr-settings),
+   body.srr-split.srr-reader-compact .srr-tb-reader :is(.srr-prev, .srr-save) {
+      width: 0;
+      margin-right: -8px;
+      overflow: hidden;
+      border-width: 0;
+      box-shadow: none;
+      opacity: 0;
+      visibility: hidden;
+   }
+}
+/* On a touch screen a collapsed button stays in the accessibility tree
+   instead, focusable and announced however far the content is scrolled: a
+   screen-reader user mid-article cannot reach back or ★ any other way, nor
+   ··· mid-list. It is the same collapse to the eye, with no `visibility`: a
+   1px sliver (a screen reader may pass over an element with no size at all,
+   which is why the visually-hidden ‹ keeps its pixel too), its gap still taken
+   back, faded out and out of every tap's reach, the hit test's and the
+   browser's touch adjustment's alike. A keyboard focus brings it back into the
+   row, as it does the coarse ‹. */
+@media (pointer: coarse) {
+   body.srr-view-list.srr-list-compact:not(.srr-split) .srr-toolbar .srr-settings:not(:focus-visible),
+   body.srr-reader-compact:not(.srr-view-list):not(.srr-split)
+      .srr-toolbar
+      :is(.srr-back, .srr-save):not(:focus-visible),
+   body.srr-split.srr-list-compact:not(.srr-pane-hidden)
+      .srr-tb-pane
+      :is(.srr-pane-toggle, .srr-settings):not(:focus-visible),
+   body.srr-split.srr-reader-compact .srr-tb-reader :is(.srr-prev, .srr-save):not(:focus-visible) {
+      width: 1px;
+      margin-right: -9px;
+      overflow: hidden;
+      border-width: 0;
+      box-shadow: none;
+      opacity: 0;
+      pointer-events: none;
+   }
+}
+/* …and the lane capsule shrinks to its name: no wider than 160px, 38px tall,
+   the label at 12px, the ‹ › edges and hints gone. It stops growing, so the
+   pill's auto margin parks the pill at the right edge and the lane sits at the
+   left. The name overhangs the shorter capsule by 3px top and bottom (negative
+   block margins under the capsule's stretch: its 36px inside plus 2 × 4), so
+   the target stays 44px tall while the capsule draws 38; and it is never
+   narrower than 44px either, however short the lane's name (a one-letter
+   tag). */
+body.srr-view-list.srr-list-compact:not(.srr-split) .srr-toolbar .srr-lane,
+body.srr-reader-compact:not(.srr-view-list):not(.srr-split) .srr-toolbar .srr-lane,
+body.srr-split.srr-list-compact:not(.srr-pane-hidden) .srr-tb-pane .srr-lane {
+   flex-grow: 0;
+   min-width: 44px;
+   max-width: 160px;
+   height: 38px;
+   & .srr-lane-prev,
+   & .srr-lane-next {
+      display: none;
+   }
+   & .srr-lane-name {
+      margin-block: -4px;
+      font-size: 12px;
+   }
+   & .srr-lane-name::before,
+   & .srr-lane-name::after {
+      opacity: 0;
+   }
+   & .srr-lane-track {
+      padding-inline: 12px;
+   }
+}
+
+/* The glyphs. ··· (settings) is three filled dots; ★ (save) the outline star,
+   filled and accent when the article is saved. */
+.srr-settings-icon {
+   display: block;
+   width: 1.25rem;
+   height: 1.25rem;
+   fill: currentColor;
+}
+.srr-save-icon {
    display: block;
    width: 1.2rem;
    height: 1.2rem;
@@ -1747,32 +1948,13 @@ body:not(.srr-view-list):not(.srr-split) .srr-toolbar {
    }
 }
 
-/* Next is the primary nav action — wider target, emphasized as a filled pill */
-.srr-toolbar .srr-next {
-   min-width: 4.75rem;
-   gap: 0.4rem;
-}
-.srr-toolbar .srr-next:not(:disabled) {
-   background: var(--accent);
-   border-radius: 999px;
-   & .srr-next-icon {
-      border-color: var(--bg);
-   }
-   & .srr-next-count {
-      color: var(--bg);
-   }
-   &:hover {
-      background: var(--accent);
-      opacity: 0.85;
-   }
-}
-
-/* The pending readout riding the next pill: how many articles remain to the
-   right under the active filter — the presses left in the button, in the
-   toolbar's mono wire voice. Empty (unknown/zero/disabled) collapses so the
-   pill is exactly the pre-count pill; tabular digits keep it from wobbling
-   as the number ticks down. */
-.srr-next-count {
+/* The counts riding the two pills: on Next, how many articles remain to the
+   right under the active filter — the presses left in the button; on Read, the
+   lane's unread. The chrome's mono wire voice; empty (unknown, zero, disabled)
+   collapses so the pill is exactly the count-less pill; tabular digits keep it
+   from wobbling as the number ticks down. */
+.srr-next-count,
+.srr-read-count {
    font-family: var(--font-mono);
    font-size: 0.72rem;
    font-weight: 600;
@@ -1784,10 +1966,10 @@ body:not(.srr-view-list):not(.srr-split) .srr-toolbar {
    }
 }
 
-/* Nav arrows — chevron right */
+/* Nav arrows — chevron right (Next and the Read pill), turned for prev. */
 .srr-prev-icon,
-.srr-next-icon {
-   content: "";
+.srr-next-icon,
+.srr-open-reader-icon {
    display: inline-block;
    width: 0.5rem;
    height: 0.5rem;
@@ -1819,15 +2001,14 @@ body:not(.srr-view-list):not(.srr-split) .srr-toolbar {
    }
 }
 
-/* Picker filter list — the feed / tag / watch rows inside the picker
-   overlay. Reuses the row-content styles the retired toolbar dropdown used (rows,
+/* Picker filter list — the feed / tag / watch rows inside the lane sheet.
+   Reuses the row-content styles the retired toolbar dropdown used (rows,
    tag groups, source chips, health-tinted labels, unread badges); it's a static
-   in-flow panel inside the overlay's own scroll, so it carries no absolute
-   positioning. Shares the app column with the sticky header above it. */
+   in-flow panel inside the sheet's scroller (.srr-picker-scroll), so it
+   carries no absolute positioning. The sheet is the column; the list takes
+   its width. */
 .srr-picker-filter {
-   max-width: 680px;
-   margin: 0 auto;
-   padding: 0.5rem 1rem 2rem;
+   padding: 0.25rem 1rem 0.5rem;
    & a {
       color: var(--fg);
       padding: 0.45rem 0.75rem;
@@ -1939,9 +2120,8 @@ body:not(.srr-view-list):not(.srr-split) .srr-toolbar {
       letter-spacing: 0.05em;
    }
    /* A group header's rule separates it from the group ABOVE it, so the first
-      group shown wears none: the sticky header's own hairline already closes
-      the search box over the list, and a second line right under it read as a
-      doubled divider. "Shown" discounts the unread-only mode's .srr-hidden and
+      group shown wears none: above it is only the sheet's grip row, and a
+      line there would divide the list from nothing. "Shown" discounts the unread-only mode's .srr-hidden and
       the row-search's .srr-qhidden, so a hidden first group lends no rule to
       the next. The Manage face's inert "Untagged" caption sits outside any
       group, hence the second selector. */
@@ -2043,7 +2223,7 @@ body:not(.srr-view-list):not(.srr-split) .srr-toolbar {
 /* Title search bar — pinned atop the list while a "q:<query>" filter is active
    (body.srr-view-list.srr-searching); sticky so it stays in view as the matching
    articles scroll under it. Magnifier + input + ✕ on one row; a hint line below.
-   (The picker overlay simply covers it — --z-overlay beats --z-searchbar — so it
+   (The picker's scrim covers it — --z-overlay beats --z-searchbar — so it
    needs no hide guard while the picker is open.) */
 .srr-searchbar {
    display: none;
@@ -2065,7 +2245,7 @@ body.srr-view-list.srr-searching .srr-searchbar {
 }
 /* One search field, two hosts: the article bar and the picker's row filter are
    the same control in the same voice, so they share one body. Only their
-   WRAPPERS differ (the picker's sits under a hairline inside the panel head). */
+   WRAPPERS differ (the picker's is a raised field on the sheet's bottom strip). */
 .srr-searchbar .srr-search-icon,
 .srr-picker-search .srr-search-icon {
    flex: 0 0 auto;
@@ -2112,10 +2292,9 @@ body.srr-view-list.srr-searching .srr-searchbar {
    display: block;
 }
 
-/* Back-to-list button — a three-line "list" glyph (the square button shape is
-   the shared icon-button rule above). flex:none — the span is empty, so a long
-   breadcrumb label would flex-shrink it to 0 while its absolute lines keep
-   painting at full width under the label; the label is the shrinkable one. */
+/* Back-to-list button — a three-line "list" glyph (the round capsule is the
+   floating controls' rule above). The middle line is the span itself, the
+   outer two its pseudo-elements. */
 .srr-back-icon {
    display: inline-block;
    position: relative;
@@ -2140,59 +2319,6 @@ body.srr-view-list.srr-searching .srr-searchbar {
    }
 }
 
-/* Open-article button (list-only) — a single "page" glyph (a bordered card with a
-   short title line over a body line), the counterpart to back's three-line list
-   glyph: on the list it jumps to the article you were reading (app.ts enterReader).
-   The two glyphs read as a pair — list ⇄ article. */
-.srr-open-reader-icon {
-   display: inline-block;
-   position: relative;
-   width: 0.95rem;
-   height: 1.2rem;
-   border: 1.5px solid currentColor;
-   border-radius: 2px;
-   &::before,
-   &::after {
-      content: "";
-      position: absolute;
-      left: 0.18rem;
-      height: 1.5px;
-      background: currentColor;
-   }
-   &::before {
-      top: 0.28rem;
-      width: 0.4rem; /* shorter — the title line */
-   }
-   &::after {
-      top: 0.6rem;
-      right: 0.18rem; /* full-width — a body line */
-   }
-}
-
-/* View mode: on the list, hide the reader-only controls (prev/next/save);
-   the back button is meaningless on the list it returns to. The filter opener
-   is NOT here — it shows on both surfaces. */
-body.srr-view-list:not(.srr-split) .srr-prev,
-body.srr-view-list:not(.srr-split) .srr-next,
-body.srr-view-list:not(.srr-split) .srr-save,
-.srr-view-list .srr-back {
-   display: none;
-}
-
-/* The now-viewing readout (the settings-menu opener) and the open-article
-   button are list-only: the reader is already the article surface (no filter
-   readout), and its chrome stays down to reading controls — settings live one
-   tap away behind the back button. (The pinned search bar is already
-   display:none without .srr-searching.) */
-body:not(.srr-view-list):not(.srr-split) .srr-feed,
-body:not(.srr-view-list) .srr-open-reader {
-   display: none;
-}
-
-/* The pane toggle exists only where there is a pane to toggle. */
-body:not(.srr-split) .srr-pane-toggle {
-   display: none;
-}
 /* Sidebar glyph: a bordered frame whose left column is filled — the pane, and
    the page beside it. Deliberately STABLE across the two states while pane.ts
    swaps the accessible name (Hide list ⇄ Show list): what the mark names is the
@@ -2217,75 +2343,189 @@ body:not(.srr-split) .srr-pane-toggle {
    }
 }
 
-/* Filter picker overlay — a fixed full-viewport panel over everything but the
-   modals (--z-overlay beats the toolbar and the pinned search bar; the info
-   dialog a picker row opens still stacks above at --z-popup). It scrolls
-   ITSELF (overflow-y) so the list's window scroll position survives underneath
-   untouched — closing the picker without picking lands exactly where you were.
-   overscroll-behavior keeps a flicked scroll from chaining to the list. The
-   header sticks inside the overlay's own scroll context; head + rows share the
-   app column (max-width + auto margins) while the background bleeds full-width. */
+/* The lane sheet (D97, spec §3.5) — the feed picker as a bottom sheet. The
+   section is the full-viewport layer over everything but the modals
+   (--z-overlay beats the toolbar's controls and the pinned search bar; the
+   info dialog a Manage-face row opens still stacks above at --z-popup, and the
+   feed editor's <dialog> in the top layer): the dimmed scrim, a tap on which
+   closes the sheet (picker.ts). Pinch-zoom is all a touch on it may do: a pan
+   there would scroll the page underneath, whose position survives untouched —
+   closing the sheet without picking lands exactly where you were. */
 .srr-picker {
    position: fixed;
    inset: 0;
    z-index: var(--z-overlay);
-   background: var(--bg);
-   overflow-y: auto;
-   overscroll-behavior: contain;
+   background: var(--scrim);
+   touch-action: pinch-zoom;
+   animation: srr-scrim-in 0.2s ease;
 }
-/* The overlay container takes focus on open (so Escape lands in the picker
-   without painting a row pre-selected) — suppress the global :focus-visible
-   ring, same exemption as the context menu / reader title. */
-.srr-picker:focus-visible {
-   outline: none;
-}
-.srr-picker-head {
-   position: sticky;
-   top: 0;
-   z-index: var(--z-sticky);
-   display: flex;
-   align-items: center;
-   /* ⌄ close first at the left edge (the full-screen views' shared dismiss),
-      then the title, whose auto right-margin pushes the ★ + Show-read toggles
-      (the Filter face) or "Add feed…" (the Manage face) to the right edge,
-      sitting together (the gap spaces them). Wrapping
-      is what puts the row-search on its own full-width line below them (and
-      lets the pills drop a line before they crush on a narrow phone) — the
-      search rides INSIDE the header so it sticks with it as the rows scroll. */
-   flex-wrap: wrap;
-   gap: 0.5rem;
+/* The panel: fixed to the bottom, full width on the phone, the 680px app
+   column centred above that. Its height is the detent's (data-detent on the
+   section, picker.ts), less the grip drag's live offset (--sheet-drag,
+   written on each move), held between nothing and full height; the height
+   transition eases it onto a detent on release and is off while the finger
+   leads. A column of the grip row, the list's scroller (the slack) and the
+   controls strip. No overflow clip: nothing paints past the rounded corners,
+   and ⌄'s coarse-pointer hit area (below) reaches over the top edge. */
+.srr-picker-sheet {
+   --sheet-full: calc(100dvh - max(12px, env(safe-area-inset-top)));
+   --sheet-h: 55dvh;
+   position: fixed;
+   left: 0;
+   right: 0;
+   bottom: 0;
    max-width: 680px;
    margin: 0 auto;
-   padding: 0.8rem 1rem;
+   height: clamp(0px, calc(var(--sheet-h) - var(--sheet-drag, 0px)), var(--sheet-full));
+   display: flex;
+   flex-direction: column;
+   padding-bottom: env(safe-area-inset-bottom);
    background: var(--bg);
-   border-bottom: 1px solid var(--faint);
+   border-radius: 16px 16px 0 0;
+   box-shadow: var(--shadow);
+   transition: height 0.25s ease;
+   animation: srr-sheet-in 0.2s ease-out;
+}
+.srr-picker[data-detent="full"] .srr-picker-sheet {
+   --sheet-h: var(--sheet-full);
+}
+.srr-picker-dragging .srr-picker-sheet {
+   transition: none;
+}
+/* A short rise, not a slide from off screen: the rows a click or tap aims at
+   barely move while it plays. */
+@keyframes srr-sheet-in {
+   from {
+      opacity: 0;
+      transform: translateY(1rem);
+   }
+}
+@keyframes srr-scrim-in {
+   from {
+      background-color: transparent;
+   }
+}
+@media (prefers-reduced-motion: reduce) {
+   .srr-picker,
+   .srr-picker-sheet {
+      animation: none;
+      transition: none;
+   }
+}
+/* The grip row: the handle centred 8px under the sheet's top edge, ⌄ at the
+   right end. picker.ts drags the sheet by this row alone, so the browser may
+   do nothing with a touch on it (touch-action: none) — no page scroll, no pull
+   to refresh — or it would cancel the drag. Positioned for the handle. */
+.srr-picker-grip {
+   position: relative;
+   flex: none;
+   display: flex;
+   align-items: center;
+   justify-content: flex-end;
+   height: 28px;
+   padding-right: 0.25rem;
+   touch-action: none;
+   cursor: grab;
+   -webkit-user-select: none;
+   user-select: none;
+}
+.srr-picker-dragging .srr-picker-grip {
+   cursor: grabbing;
+}
+.srr-picker-handle {
+   position: absolute;
+   top: 8px;
+   left: 50%;
+   width: 36px;
+   height: 5px;
+   margin-left: -18px;
+   border-radius: 3px;
+   background: var(--faint);
+}
+/* ⌄ fitted to the 28px row: the shared box (.srr-picker-close, above) keeps
+   its width, takes the row's height, and drops the left-edge alignment it
+   needs at the player's left. */
+.srr-picker-grip .srr-picker-close {
+   height: 28px;
+   margin-left: 0;
+}
+/* The list's scroller — the only part of the sheet that scrolls, and the one
+   whose scrollTop picker.ts places on open. overscroll-behavior keeps a
+   flicked scroll from chaining to the page (picker.ts stops the wheels and
+   keys it cannot take); position makes it the rows' offsetParent, so a row's
+   offsetTop is in its coordinates (placeScroll). A column whose one child's
+   top margin takes the slack, so a list too short to fill the sheet sits on
+   the strip — the current lane's row just above the controls, as a long
+   list's is scrolled to (spec §3.5) — rather than hanging from the grip. An
+   auto margin, not justify-content: it collapses to nothing once the list
+   overflows, where flex-end would push the list's top out of reach. */
+.srr-picker-scroll {
+   position: relative;
+   flex: 1;
+   min-height: 0;
+   display: flex;
+   flex-direction: column;
+   overflow-y: auto;
+   overscroll-behavior: contain;
+   /* On a coarse pointer the scroller takes focus on open (so Escape lands in
+      the sheet without painting a row pre-selected, and the scrolling keys
+      scroll the list) — no ring on the container itself, the same exemption as
+      the context menu / reader title. */
+   &:focus-visible {
+      outline: none;
+   }
+}
+.srr-picker-scroll > .srr-picker-filter {
+   margin-top: auto;
+}
+/* The controls strip on the sheet's bottom edge, under the thumb: row 1 the
+   title (All on the Filter face, "Manage feeds" on the Manage face) and ★,
+   then "Show read" or "Add feed…" pushed to the far end; row 2 the search,
+   full width (wrapping is what puts it there). A hairline closes the list
+   above it. */
+.srr-picker-head {
+   flex: none;
+   display: flex;
+   flex-wrap: wrap;
+   align-items: center;
+   gap: 0.5rem;
+   padding: 0.6rem 1rem 0.75rem;
+   border-top: 1px solid var(--faint);
 }
 .srr-picker-title {
    margin: 0;
-   margin-right: auto;
-   font-size: var(--text-md);
+   font-size: var(--text-base);
 }
-/* The title's All control (D83): a button wearing the heading's own type — no
-   chrome, the heading's size and weight — so it reads as the title, with the
-   store-wide "×N" after it in the rows' badge voice, and the active tint
-   (the same accent the picked row wears) while the All lane is shown. The
-   Manage face's title wears the same dress: "Manage feeds", a tap opening
-   the store card ("All feeds"). */
+/* The title's All control (D83), a pill: the title's own voice (not the
+   wire voice of the pills beside it), with the store-wide "×N" after it in
+   the rows' badge voice, and the selected-row tint (the same accent the picked
+   row wears) while the All lane is shown. The Manage face's title wears the
+   same dress: "Manage feeds", a tap opening the store card ("All feeds"). */
 .srr-picker-all,
 .srr-picker-title-manage {
    display: inline-flex;
    align-items: baseline;
-   padding: 0;
-   border: none;
+   min-height: 2.2rem;
+   padding: 0.4rem 0.85rem;
+   border: 1px solid var(--faint);
+   border-radius: 999px;
    background: none;
    color: inherit;
    font: inherit;
+   font-weight: 600;
    cursor: pointer;
+   transition:
+      background 0.15s,
+      color 0.15s,
+      border-color 0.15s;
    &:hover,
    &:focus-visible {
+      border-color: var(--border);
       color: var(--accent);
    }
    &.srr-active {
+      background: color-mix(in srgb, var(--accent) 14%, transparent);
+      border-color: var(--accent);
       color: var(--accent);
    }
    /* Each face hides the other's title (the hidden property); the author display
@@ -2305,7 +2545,7 @@ body:not(.srr-split) .srr-pane-toggle {
       display: none;
    }
 }
-/* The picker header's pills — the Filter face's ★ (the saved lane as a
+/* The strip's pills — the Filter face's ★ (the saved lane as a
    toggle, D83) and unread-only view toggle ("Show read", was the settings
    menu's checkbox), and the Manage face's "Add feed…" pill. picker.ts shows
    each face's set through the hidden property; the UA's [hidden] rule hides
@@ -2345,6 +2585,12 @@ body:not(.srr-split) .srr-pane-toggle {
       color: var(--accent);
    }
 }
+/* Each face's end-of-row control goes to the far end; only one of the two
+   shows at a time (and neither on the saved face, which hides Show read). */
+.srr-picker-add,
+.srr-picker-showread {
+   margin-left: auto;
+}
 /* The ★ is icon-only (its label lives in aria-label/title), so its pill
    rounds up to a circle: equal padding, glyph centered. The author
    display:flex would outrank the UA's [hidden]{display:none}, so the hidden
@@ -2364,18 +2610,77 @@ body:not(.srr-split) .srr-pane-toggle {
    font-size: var(--text-base);
    line-height: 1.2rem;
 }
-/* The row search (RDR9) — its own full-width line inside the sticky header.
-   Same magnifier + borderless input + ✕ vocabulary as the list's title-search
-   bar, so the two searches read as one gesture in two places. */
+/* The row search (RDR9) — the strip's second row, full width, a raised field
+   the thumb's size. Same magnifier + borderless input + ✕ vocabulary as the
+   list's title-search bar, so the two searches read as one gesture in two
+   places. */
 .srr-picker-search {
    flex: 1 0 100%;
    display: flex;
    align-items: center;
    gap: 0.5rem;
-   border-top: 1px solid var(--faint);
-   padding-top: 0.4rem;
+   min-height: 2.75rem;
+   padding: 0 0.3rem 0 0.85rem;
+   border: 1px solid var(--faint);
+   border-radius: 12px;
+   background: var(--surface-raised);
 }
 /* The field itself rides the shared search-bar body, above. */
+/* A coarse pointer gets the 44px targets: the strip's pills, the rows (each a
+   centred flex line at that height, as the feed rows and tag headers already
+   are), and ⌄, whose box grows UPWARD only: 16px over the sheet's top edge,
+   onto the scrim, where a tap closes the sheet anyway, and never down into
+   the list, so no row's edge (a tag header's collapse toggle) belongs to ⌄
+   however far the list is scrolled. Its top padding keeps the chevron centred
+   on the 28px row. */
+@media (pointer: coarse) {
+   .srr-picker-all,
+   .srr-picker-title-manage,
+   .srr-picker-saved,
+   .srr-picker-add,
+   .srr-picker-showread {
+      min-height: 2.75rem;
+   }
+   .srr-picker-saved {
+      min-width: 2.75rem;
+   }
+   .srr-picker-filter a,
+   .srr-picker-filter .srr-watch-header,
+   .srr-picker-filter .srr-manage-caption {
+      display: flex;
+      align-items: center;
+      min-height: 2.75rem;
+   }
+   .srr-picker-grip .srr-picker-close {
+      height: 2.75rem;
+      margin-top: -16px;
+      padding-top: 16px;
+   }
+}
+/* Split view: the sheet rises from the window's bottom-left at the list
+   pane's open width, over the pane (or where it would be while hidden, so the
+   sheet does not move with the pane's state), with the rest of the window
+   dimmed (spec §4). The half detent is taller on a desktop window, capped so
+   a tall one's is not a wall of rows; full is the window less a small top
+   margin. */
+body.srr-split .srr-picker-sheet {
+   --sheet-full: calc(100dvh - 24px);
+   --sheet-h: min(70dvh, 40rem);
+   right: auto;
+   width: var(--split-pane-open-w);
+   max-width: none;
+   margin: 0;
+}
+/* A short viewport (a phone on its side, ~390px tall) has no room for a half
+   detent: half of it shows about one row between the grip and the strip. There
+   half is as tall as full, on the phone and in split alike; picker.ts reads the
+   same query, so a drag down from full closes. */
+@media (max-height: 32rem) {
+   .srr-picker-sheet,
+   body.srr-split .srr-picker-sheet {
+      --sheet-h: var(--sheet-full);
+   }
+}
 /* List surface — a scannable feed of headline rows. The list is a bidirectional
    infinite window anchored at the reader's position: newer ("next") rows page in
    above, older below. overflow-anchor:none disables the browser's own scroll
@@ -2761,23 +3066,26 @@ body:not(.srr-split) .srr-pane-toggle {
 .srr-reader.srr-bell-right {
    animation: srr-bell-right 0.22s ease;
 }
+/* The dead control's pulse lights its dimmed glyph (a disabled capsule dims
+   its content, not its glass: the floating controls' rule), from that 0.3 up
+   and back, through the accent. */
 @keyframes srr-edge-pulse {
    0%,
    100% {
-      opacity: 0.15;
+      opacity: 0.3;
    }
    35% {
-      opacity: 0.7;
+      opacity: 0.9;
       color: var(--accent);
    }
 }
-.srr-toolbar .srr-edge-pulse:disabled {
+.srr-toolbar .srr-edge-pulse:disabled > * {
    animation: srr-edge-pulse 0.22s ease;
 }
 @media (prefers-reduced-motion: reduce) {
    .srr-reader.srr-bell-left,
    .srr-reader.srr-bell-right,
-   .srr-toolbar .srr-edge-pulse:disabled {
+   .srr-toolbar .srr-edge-pulse:disabled > * {
       animation: none;
    }
 }
@@ -2790,13 +3098,17 @@ body:not(.srr-split) .srr-pane-toggle {
    narrowing on exactly the articles that fit on one screen.
    The subtraction is the page's own vertical chrome, so a short article still
    doesn't grow the document: html's padding (top max(1.5rem, safe-area) +
-   bottom 1rem) plus .srr-container's 4rem bottom pad, which already reserves
-   for the fixed toolbar. Erring SHORT is the safe direction (html forces
-   overflow-y: scroll, so the gutter is there regardless), which is why the
-   safe-area term is subtracted rather than ignored. No background here, so a
-   taller box is invisible — it only extends what the thumb can grab. */
+   bottom 1rem) plus .srr-container's bottom reserve for the floating controls
+   (--controls-h + 0.5rem + the bottom safe-area inset). The 3rem literal is
+   the three fixed terms (1.5rem + 1rem + 0.5rem); the band and both insets
+   are subtracted by name. At phone widths html's padding is smaller (1.25rem,
+   0.5rem), which only errs further short. Erring SHORT is the safe direction
+   (html forces overflow-y: scroll, so the gutter is there regardless), which
+   is why the safe-area terms are subtracted rather than ignored. No background
+   here, so a taller box is invisible — it only extends what the thumb can
+   grab. */
 .srr-reader {
-   min-height: calc(100dvh - 6.5rem - env(safe-area-inset-top));
+   min-height: calc(100dvh - 3rem - var(--controls-h) - env(safe-area-inset-top) - env(safe-area-inset-bottom));
 }
 /* Inert stand-in for an <audio>/<video> inside the pager's preview page
    (article-view.ts makeMediaInert). It is never in the committed article — the
@@ -2826,7 +3138,7 @@ body:not(.srr-split) .srr-pane-toggle {
    reader while the guarded step renders and scrolls underneath, so the load has
    no blank window and the scrollTo(0,0) has no visible jump.
 
-   --z-sticky (1) is BELOW --z-toolbar (6), so the bottom toolbar and the
+   --z-sticky (1) is BELOW --z-toolbar (6), so the floating controls and the
    .srr-player bar stay above the turning pages. They are chrome, not page.
    pointer-events off: it previews, it is never a target. overflow hidden: it is
    a preview, you do not scroll it.
@@ -2865,8 +3177,8 @@ body:not(.srr-split) .srr-pane-toggle {
 
    /* The inner .srr-reader inherits the reader's own rules; it needs only the
       content column .srr-container would have given it.
-      The min-height reset is not cosmetic: .srr-reader carries
-      `min-height: calc(100dvh - 6.5rem - env(safe-area-inset-top))` so the REAL
+      The min-height reset is not cosmetic: .srr-reader carries a
+      `min-height` of the viewport less the page's own chrome so the REAL
       reader's drag surface stays reachable under a short article. Inside a fixed
       clip box that fights the box — the page is already exactly one viewport,
       and the preview is not a gesture surface at all (pointer-events: none). */
@@ -2896,15 +3208,18 @@ body:not(.srr-split) .srr-pane-toggle {
    no list to prepend to, so the number would otherwise just be different the
    next time you looked. One quiet flare, then back to silence. (srr-edge-pulse
    above is the opposite signal: the greyed arrow explaining a dead edge.) */
+/* No box-shadow at the ends: the pill's own lift (--accent-shadow) is the
+   underlying value the pulse leaves from and lands back on. */
 @keyframes srr-next-pulse {
    0%,
    100% {
       transform: scale(1);
-      box-shadow: none;
    }
    35% {
       transform: scale(1.1);
-      box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 30%, transparent);
+      box-shadow:
+         0 0 0 4px color-mix(in srgb, var(--accent) 30%, transparent),
+         var(--accent-shadow);
    }
 }
 .srr-toolbar .srr-next-pulse {
@@ -3198,8 +3513,7 @@ html:has(body.srr-view-list) {
       opacity 0.2s ease;
 }
 /* While the finger drives it, position is written inline per touchmove — the
-   easing has to step aside or the badge lags the thumb (the same override the
-   toolbar's scroll-linked bottom reveal makes). */
+   easing has to step aside or the badge lags the thumb. */
 .srr-pull-live {
    transition: none;
 }
@@ -3826,10 +4140,9 @@ html:has(body.srr-view-list) {
 }
 
 /* Anchored context menu (dropdown.ts showContextMenu) — a small card of action
-   rows floated just above the bottom toolbar: the frontier menu (right-click /
-   long-press on the next pill) and the list's settings menu (a tap on the
-   now-viewing readout). Positioned by JS (bottom-pinned to the anchor's top
-   edge, viewport-clamped). */
+   rows floated just above the floating controls: the frontier menu (right-click
+   / long-press on the next pill) and the settings menu (a tap on ···).
+   Positioned by JS (bottom-pinned to the anchor's top edge, viewport-clamped). */
 .srr-ctxmenu {
    position: fixed;
    z-index: var(--z-popup);
@@ -3926,11 +4239,9 @@ html:has(body.srr-view-list) {
 }
 /* The next pill anchors the frontier menu on a touch hold (iOS has no
    contextmenu event): suppress the text-selection callout so the hold reads as
-   a menu gesture, not a selection of the pill's text. The lane readout keeps
-   the same suppression — a hold there is just a tap (the picker), never a
-   selection of the feed name. */
-.srr-toolbar .srr-next,
-.srr-toolbar .srr-feed {
+   a menu gesture, not a selection of the pill's text. (The lane capsule
+   carries the same suppression in its own rule.) */
+.srr-toolbar .srr-next {
    -webkit-touch-callout: none;
    -webkit-user-select: none;
    user-select: none;
@@ -4119,7 +4430,7 @@ html:has(body.srr-view-list) {
    /* Every fixed-position piece of chrome, so a print carries the article and
       nothing else. A transient that happens to be up when Ctrl-P is pressed
       (the snackbar's "Marked as read / UNDO") belongs
-      here as much as the toolbar does: it is on screen for seconds, and those
+      here as much as the floating controls do: it is on screen for seconds, and those
       are exactly the seconds someone hits print. Add new chrome here. */
    .srr-toolbar,
    .srr-player,
@@ -4276,41 +4587,38 @@ body.srr-split {
       overscroll-behavior-y: contain;
       border-right: 1px solid var(--border);
       /* Side padding replaces the page gutter the pane no longer inherits. The
-         bottom tail IS chrome clearance now: the rail spans the window, so its
-         pane segment covers the last rows unless they stop above it. A fixed
-         reserve is exact rather than approximate because that bar cannot move —
-         gestures.ts returns early from the scroll auto-hide under .srr-split
-         ("permanent chrome"), so its height is a constant: --toolbar-h, and
-         then 1rem of breathing room under the last row. The safe-area inset is
-         part of that height rather than decoration on top of it — the bar pads
-         it (`calc(0.3rem + env(safe-area-inset-bottom))`, and `padding-inline:
-         0` below leaves that alone), which is why every fixed-bottom lane in
-         this file spells `var(--toolbar-h) + env(…)`. A device with a home
-         indicator that ALSO crosses this breakpoint is not hypothetical — an
-         iPad in landscape, ~21px — and a reserve without the term is short by
-         exactly that much, measured. The PLAYER still needs no reserve here: it
-         starts at the pane's inner edge (the left-edge rules below) and covers
-         nothing of the pane.
-         ⚠ The height must agree with list.ts's toolbarInset(), which reads the
-         bar's real offsetHeight (inset included) rather than --toolbar-h. */
-      padding: 0 0.75rem calc(var(--toolbar-h) + 1rem + env(safe-area-inset-bottom));
+         bottom tail IS chrome clearance: the pane's own row of floating
+         controls covers its last rows unless they can scroll above it, so the
+         tail is the controls' band (--controls-h: the 44px capsules and their
+         10px float), then 1rem of breathing room under the last row. The band
+         is the row's full size: compacting only ever shrinks it. The safe-area
+         inset is part of that clearance rather than decoration on top of it —
+         the row floats above it (`bottom: calc(10px + env(…))` below), which
+         is why every fixed-bottom lane in this file spells
+         `var(--controls-h) + env(…)`. A device with a home indicator that ALSO
+         crosses this breakpoint is not hypothetical — an iPad in landscape,
+         ~21px — and a reserve without the term is short by exactly that much.
+         The PLAYER still needs no reserve here: it starts at the pane's inner
+         edge (the left-edge rules below) and covers nothing of the pane.
+         ⚠ The band must agree with list.ts's controlsInset(), which measures
+         the row's real top edge rather than reading --controls-h. */
+      padding: 0 0.75rem calc(var(--controls-h) + 1rem + env(safe-area-inset-bottom));
    }
    /* The column rule. 7px of hit area over a 1px seam — the pane's own
       border-right is what you see at rest; this sits on top of it and only
-      declares itself on hover or while dragging. Stops above the rail so the
-      two never overlap, which is why it needs no z-index contest with it —
-      and it sits on a HIGHER layer (--z-grip 7 over --z-toolbar 6), so a
-      `bottom` that under-states the rail's height doesn't merely overlap it,
-      it eats the rail's top edge for the pointer. That is why the safe-area
-      inset is in here too: the same --toolbar-h + inset as the pane's reserve
-      above.
+      declares itself on hover or while dragging. Stops above the floating
+      controls' band so the two never overlap — it sits on a HIGHER layer
+      (--z-grip 7 over --z-toolbar 6), so a `bottom` that under-stated the band
+      would lay the seam's hit area over the capsules' row. That is why the
+      safe-area inset is in here too: the same --controls-h + inset as the
+      pane's reserve above.
       `display: block` is the half that puts it in the tab order: the base rule
       above keeps it out of the document entirely below this breakpoint. */
    & .srr-pane-grip {
       display: block;
       position: fixed;
       top: 0;
-      bottom: calc(var(--toolbar-h) + env(safe-area-inset-bottom));
+      bottom: calc(var(--controls-h) + env(safe-area-inset-bottom));
       left: calc(var(--split-pane-w) - 3px);
       width: 7px;
       z-index: var(--z-grip);
@@ -4350,74 +4658,59 @@ body.srr-split {
       max-width: min(var(--column-w), calc(100% - 3rem));
    }
    /* Surface-transition chrome has no meaning when both surfaces are always on
-      screen: back returns to a list that never left, open-article opens a
+      screen: back returns to a list that never left, the Read pill opens a
       reader that is already open. */
    & .srr-back,
    & .srr-open-reader {
       display: none;
    }
-   /* The RAIL: one bar spanning the window, cut into a segment per pane, so a
-      control sits over the surface it acts on rather than 700px away over one
-      it does not touch. Track 1 IS the pane — the same property the pane's own
-      width reads, so the two can never disagree by a pixel — and track 2 is
-      everything left of the window, which is exactly the box .srr-container
-      centres in; centring the reader group in it therefore lands the arrows on
-      the reading column's midline at any window width and any pane width.
-      No column-gap and no side padding, both load-bearing — for DIFFERENT
-      reasons, so neither may be argued from the other. A gap `g` really does
-      take the group off that midline by half of it: track 2 then starts at
-      pane+g while the window's right edge does not move, so its midpoint is
-      (pane + g + W)/2. Symmetric side padding `p` does NOT — track 2 runs
-      [p + pane, W − p], midpoint p + pane + (W − 2p − pane)/2 = (pane + W)/2,
-      independent of p, the same cancellation html's own page padding gets.
-      What zeroing the padding buys is the SEGMENT identity: at the bar's
-      shipped 0.6rem sides the pane segment would run [9.6, 389.6] against a
-      pane at [0, 380], so the rail's left cell would no longer BE the pane it
-      names — the one thing every rule below is written on, and what
-      pane.e2e.test.ts pins as `seg.left === 0`.
-      The segments' own gaps space their controls anyway. justify-items must go
-      to stretch because the bar's centring is written for BUTTONS, and these
-      two children are grids that have to BE their tracks. */
+   /* The floating controls over two panes (D97): no rail, each segment its own
+      row of capsules over the surface it acts on. Both segments are fixed, so
+      the layer keeps nothing in flow — it spans the window bottom without a
+      box worth the name, catching no pointer (pointer-events: none, inherited
+      by the segments; only the capsules take one back). */
    & .srr-toolbar {
-      left: 0;
-      right: 0;
       max-width: none;
-      grid-template-columns: var(--split-pane-w) minmax(0, 1fr);
-      column-gap: 0;
-      justify-items: stretch;
-      padding-inline: 0;
+      padding: 0;
    }
-   /* The list's console: toggle at the pane's own gutter, the now-viewing
-      readout taking the slack, the filter funnel at the pane's inner edge. The
-      border carries the pane's right border down through the rail, so the seam
-      between the two panes is one unbroken line. */
+   /* Over the list pane: the toggle · ··· · the lane capsule (filling the
+      rest), inset 12px inside the pane's width — the same property the pane's
+      own width reads, so the row cannot overhang the seam — and 10px off the
+      bottom like the phone's row. min-height holds the row's top edge where
+      list.ts's controlsInset() measures it while the compact lane is shorter. */
    & .srr-tb-pane {
-      display: grid;
-      grid-template-columns: auto minmax(0, 1fr) auto;
+      position: fixed;
+      left: 12px;
+      bottom: calc(10px + env(safe-area-inset-bottom));
+      width: calc(var(--split-pane-w) - 24px);
+      min-height: 44px;
+      display: flex;
       align-items: center;
-      gap: 0.3rem;
-      padding-inline: 0.75rem;
-      border-right: 1px solid var(--border);
+      gap: 8px;
    }
-   /* The reader's console: content-sized and centred as ONE group, so the
-      accent next pill stays on the column's midline instead of drifting
-      whenever a button joins or leaves the bar. */
+   /* Over the reading column: ‹ · Next · ★, centred as ONE group in what the
+      pane leaves — the box .srr-container centres in (html's page padding is
+      symmetric, so it cancels) — which lands Next on the column's midline at
+      any window and any pane width, and keeps it there as a button collapses
+      or returns. The strip spans that whole box but takes no pointer. */
    & .srr-tb-reader {
-      display: grid;
-      grid-auto-flow: column;
+      position: fixed;
+      left: var(--split-pane-w);
+      right: 0;
+      bottom: calc(10px + env(safe-area-inset-bottom));
+      min-height: 44px;
+      display: flex;
       justify-content: center;
       align-items: center;
-      gap: 0.3rem;
+      gap: 8px;
    }
    /* The READER's fixed chrome, re-centered over the reader area. Each of these
       is `left: 0; right: 0; max-width: <column>; margin: 0 auto` in the spine,
       so moving the left edge to the pane's inner edge is the whole fix: the
       auto margins then center them in exactly the box .srr-container centers
       in. Without it they sit half a pane width to the LEFT of the column and,
-      below ~1440px, cover the pane's bottom rows. The toolbar is deliberately
-      NOT among them: it is the rail above, which spans the window and centres
-      its own reader segment — moving its left edge would drag the pane segment
-      off the pane it names. */
+      below ~1440px, cover the pane's bottom rows. (The reading group of the
+      floating controls does the same with its own left edge, above.) */
    & .srr-snackbar,
    & .srr-player-dock-lane {
       left: var(--split-pane-w);
@@ -4500,33 +4793,20 @@ body.srr-split.srr-pane-hidden {
       display: none;
    }
    /* The grip has no edge to sit on; a 3px sliver at the window edge is not a
-      discoverable way back. The toolbar toggle and the `L` key are — and both
+      discoverable way back. The floating toggle and the `L` key are — and both
       of them live OUTSIDE the pane, which is the property that matters: every
       way back has to survive the thing it brings back being gone. */
    & .srr-pane-grip {
       display: none;
    }
-   /* The rail still spans the window, but track 1 is now zero — which would
-      crush the pane segment to a 0px box and spill its controls over the
-      article, the toggle that brings the list BACK among them. So the rail
-      restates its template instead of inheriting the collapse: the segment
-      shrinks to its content at the window's left edge, the reader group takes
-      the middle, and track 3 is an empty counterweight. That counterweight is
-      the whole mechanism — it is what re-centres the group on the window, and
-      at a zero reserve the window IS the reading column. */
-   & .srr-toolbar {
-      grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
-   }
+   /* The list's row stays — its toggle is how the list comes back — at the
+      window's bottom-left, as wide as the pane would be (its open width) up to
+      40% of the window, inset 12px each side like the open row. At a zero
+      reserve the --split-pane-w arithmetic would give it no width at all,
+      hence the restated one; and 40% is what keeps it clear of the reading
+      group, which the zero reserve re-centres on the window: at the 1000px
+      breakpoint the row ends at 388px and the group starts past 400. */
    & .srr-tb-pane {
-      grid-column: 1;
-      justify-self: start;
-      /* The readout has no pane to be as wide as any more; cap it, or a long
-         feed name grows the segment until it reaches the centred group. */
-      grid-template-columns: auto minmax(0, 20ch) auto;
-      /* Nothing left to divide from — the border was the pane's seam. */
-      border-right: 0;
-   }
-   & .srr-tb-reader {
-      grid-column: 2;
+      width: calc(min(var(--split-pane-open-w), 40vw) - 24px);
    }
 }

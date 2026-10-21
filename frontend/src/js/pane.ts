@@ -7,7 +7,7 @@
 // model.paneHidden input), so it stays unit-testable without a pack server.
 //
 // FIVE things change the pane's VISIBILITY, and only three of them are a press:
-// the rail's .srr-pane-toggle button (wired here), the grip's Enter/Space and
+// the floating .srr-pane-toggle button (wired here), the grip's Enter/Space and
 // app.ts's `L` — plus a DRAG past the collapse threshold, and the grip's own
 // ARROW keys, which walk the width down through applyDragWidth unclamped and so
 // cross that same threshold (from the 280 floor a single Shift+← is 216, below
@@ -76,7 +76,7 @@ function paneCeiling(viewportW: number): number {
    return Math.min(PANE_MAX_CEIL, Math.max(PANE_MAX_W, wide))
 }
 
-// The rail's toggle button, cached at initPane. CACHED rather than looked up
+// The floating toggle button, cached at initPane. CACHED rather than looked up
 // per call because the sync below hangs off applyHidden, which a drag runs once
 // per animation frame — a querySelector there is a DOM query per frame for a
 // node that never moves. Null is a legal state, not an error: most of this

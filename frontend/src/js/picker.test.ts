@@ -1,11 +1,15 @@
+import { readFileSync } from "node:fs"
+import { dirname, join } from "node:path"
+import { fileURLToPath } from "node:url"
+
 import { describe, it, expect, vi, afterEach, beforeEach } from "vitest"
 import type { Feed } from "./data"
 import type { IWatchStateWire } from "./format.gen"
 
-// picker.ts owns the feed picker overlay — its Filter face (feed / tag / rule
-// rows) and its Manage face (every feed under captions, the store and tag
-// cards) — and the renderStatus builder the settings menu borrows for its
-// footer. It reads DOM refs inside setup(), so the skeleton is seeded first; the
+// picker.ts owns the feed picker, a bottom sheet over a scrim (D97) — its
+// Filter face (feed / tag / rule rows) and its Manage face (every feed under
+// captions, the store and tag cards) — and the renderStatus builder the
+// settings menu borrows for its footer. It reads DOM refs inside setup(), so the skeleton is seeded first; the
 // module holds per-instance state (focus restore, scroll memory), so each test
 // gets a fresh instance via vi.resetModules() + dynamic import.
 //
@@ -98,21 +102,25 @@ vi.mock("./manage/maintenance", () => maintenance)
 
 type Picker = typeof import("./picker")
 
+// The sheet's skeleton (D97): the section is the scrim, the sheet its panel —
+// the grip row (handle + ⌄), the list's scroller, then the controls strip.
 const SKELETON =
-   `<section class="srr-picker" hidden>` +
+   `<section class="srr-picker" role="dialog" aria-modal="true" hidden>` +
+   `<div class="srr-picker-sheet">` +
+   `<div class="srr-picker-grip"><span class="srr-picker-handle"></span>` +
+   `<button class="srr-picker-close"></button></div>` +
+   `<div class="srr-picker-scroll" role="group" aria-label="Feeds and tags"><div class="srr-picker-filter"></div></div>` +
    `<header class="srr-picker-head"><h2 class="srr-picker-title">` +
    `<button class="srr-picker-all" type="button">Feeds<span class="srr-picker-all-count"></span></button>` +
    `<button class="srr-picker-title-manage" type="button" hidden>Manage feeds</button></h2>` +
    `<button class="srr-picker-saved" aria-pressed="false" hidden></button>` +
    `<button class="srr-picker-add" hidden>Add feed…</button>` +
    `<button class="srr-picker-showread" aria-pressed="false"></button>` +
-   `<button class="srr-picker-close"></button>` +
    `<div class="srr-picker-search">` +
    `<input type="search" class="srr-picker-search-input" />` +
    `<button class="srr-picker-search-clear" hidden></button>` +
    `</div></header>` +
-   `<div class="srr-picker-filter"></div>` +
-   `</section>` +
+   `</div></section>` +
    `<div class="srr-info-dialog">` +
    `<div class="srr-info-card"><header class="srr-info-head">` +
    `<h2 class="srr-info-title"></h2><button class="srr-info-close"></button></header>` +
@@ -235,18 +243,473 @@ describe("open / close", () => {
       expect(hooks.onClose).toHaveBeenCalledTimes(1)
    })
 
-   it("open focuses the overlay container; close restores focus to the opener", async () => {
+   it("open focuses the list's scroller (no fine pointer: jsdom has no matchMedia); close restores the opener", async () => {
       const picker = await mount()
-      // Simulate the toolbar readout that opened the overlay.
+      // Simulate the lane capsule that opened the sheet.
       const opener = document.createElement("button")
       document.body.appendChild(opener)
       opener.focus()
       picker.open()
-      // Container focus (not a row) — Escape lands in the picker without
-      // painting a filter row pre-selected.
-      expect(document.activeElement).toBe($(".srr-picker"))
+      // Container focus (not a row, not the search) — Escape lands in the
+      // picker without painting a filter row pre-selected or raising a
+      // keyboard, and the scrolling keys scroll the list, not the page.
+      expect(document.activeElement).toBe($(".srr-picker-scroll"))
+      expect($(".srr-picker-scroll").tabIndex).toBe(-1)
       picker.close()
       expect(document.activeElement).toBe(opener)
+   })
+})
+
+// The bottom sheet (D97, spec §3.5): the section is the scrim, the sheet its
+// panel at a half or full detent, its controls on its bottom edge.
+describe("the sheet (D97)", () => {
+   const sheet = () => $(".srr-picker-sheet")
+   const scroller = () => $(".srr-picker-scroll")
+   const detent = () => $(".srr-picker").dataset.detent
+   // jsdom has a PointerEvent but no layout and no pointer capture: the drag is
+   // its events alone.
+   const ptr = (target: Element, type: string, clientY: number) =>
+      target.dispatchEvent(
+         new PointerEvent(type, { bubbles: true, cancelable: true, button: 0, pointerId: 1, clientY }),
+      )
+   const drag = (target: Element, from: number, to: number) => {
+      ptr(target, "pointerdown", from)
+      ptr(target, "pointermove", (from + to) / 2)
+      ptr(target, "pointermove", to)
+      ptr(target, "pointerup", to)
+   }
+
+   it("opens at half height; the Manage face opens at full height", async () => {
+      const picker = await mount()
+      picker.open()
+      expect(detent()).toBe("half")
+      picker.close()
+      picker.openManage()
+      expect(detent()).toBe("full")
+      picker.close()
+      picker.open() // every open starts from its face's detent
+      expect(detent()).toBe("half")
+   })
+
+   it("the scrim closes: a tap on the section itself, never one inside the sheet", async () => {
+      const picker = await mount()
+      picker.open()
+      const tap = (target: Element) => {
+         ptr(target, "pointerdown", 10)
+         target.dispatchEvent(click())
+      }
+      tap(sheet())
+      tap($(".srr-picker-scroll"))
+      tap($(".srr-picker-head"))
+      expect(hooks.onClose).not.toHaveBeenCalled()
+      tap($(".srr-picker"))
+      expect(hooks.onClose).toHaveBeenCalledTimes(1)
+   })
+
+   it("a press that started inside the sheet and ended on the scrim is no scrim tap", async () => {
+      const picker = await mount()
+      picker.open()
+      ptr($(".srr-picker-scroll"), "pointerdown", 300)
+      // The browser targets the click at the common ancestor: the section.
+      $(".srr-picker").dispatchEvent(click())
+      expect(hooks.onClose).not.toHaveBeenCalled()
+   })
+
+   it("the grip drags between the detents: up to full, down to half, down again closes", async () => {
+      const picker = await mount()
+      picker.open()
+      const grip = $(".srr-picker-grip")
+      drag(grip, 500, 300) // 200 px up
+      expect(detent()).toBe("full")
+      drag(grip, 300, 550) // 250 px down from full: one detent, not a close
+      expect(detent()).toBe("half")
+      expect(hooks.onClose).not.toHaveBeenCalled()
+      drag(grip, 400, 520) // 120 px down from half
+      expect(hooks.onClose).toHaveBeenCalledTimes(1)
+   })
+
+   it("on a short viewport, where half is as tall as full, a drag down from full closes", async () => {
+      // jsdom has no matchMedia (pager.test.ts's idiom: the patch is undone after).
+      const real = Object.getOwnPropertyDescriptor(window, "matchMedia")
+      Object.defineProperty(window, "matchMedia", {
+         value: (q: string) => ({ matches: q === "(max-height: 32rem)" }) as MediaQueryList,
+         configurable: true,
+      })
+      try {
+         const picker = await mount()
+         picker.openManage()
+         drag($(".srr-picker-grip"), 300, 550)
+         expect(hooks.onClose).toHaveBeenCalledTimes(1)
+      } finally {
+         if (real) Object.defineProperty(window, "matchMedia", real)
+         else Reflect.deleteProperty(window, "matchMedia")
+      }
+   })
+
+   it("a short grip drag springs back, and the sheet follows the finger only while it drags", async () => {
+      const picker = await mount()
+      picker.open()
+      const grip = $(".srr-picker-grip")
+      ptr(grip, "pointerdown", 500)
+      ptr(grip, "pointermove", 560)
+      // The live offset rides a custom property; the stylesheet turns it into height.
+      expect(sheet().style.getPropertyValue("--sheet-drag")).toBe("60px")
+      expect($(".srr-picker").classList.contains("srr-picker-dragging")).toBe(true)
+      ptr(grip, "pointerup", 560) // 60 px: under the threshold
+      expect(detent()).toBe("half")
+      expect(hooks.onClose).not.toHaveBeenCalled()
+      expect(sheet().style.getPropertyValue("--sheet-drag")).toBe("")
+      expect($(".srr-picker").classList.contains("srr-picker-dragging")).toBe(false)
+      // A cancelled drag (the browser took the pointer) commits nothing, however far.
+      ptr(grip, "pointerdown", 500)
+      ptr(grip, "pointermove", 100)
+      grip.dispatchEvent(new PointerEvent("pointercancel", { bubbles: true, pointerId: 1 }))
+      expect(detent()).toBe("half")
+      expect(sheet().style.getPropertyValue("--sheet-drag")).toBe("")
+   })
+
+   it("a close mid-drag (Escape) leaves no drag behind for the next open", async () => {
+      const picker = await mount()
+      picker.open()
+      const grip = $(".srr-picker-grip")
+      ptr(grip, "pointerdown", 500)
+      ptr(grip, "pointermove", 200)
+      picker.close()
+      picker.open()
+      expect($(".srr-picker").classList.contains("srr-picker-dragging")).toBe(false)
+      expect(sheet().style.getPropertyValue("--sheet-drag")).toBe("")
+      ptr(grip, "pointerup", 200) // the stale gesture's lift commits nothing
+      expect(detent()).toBe("half")
+   })
+
+   it("the close button in the grip row is a tap, never the start of a drag", async () => {
+      const picker = await mount()
+      picker.open()
+      const close = $(".srr-picker-close")
+      ptr(close, "pointerdown", 500)
+      expect($(".srr-picker").classList.contains("srr-picker-dragging")).toBe(false)
+      close.click()
+      expect(hooks.onClose).toHaveBeenCalledTimes(1)
+   })
+
+   it("list drag does not move the sheet: only the grip row drags", async () => {
+      const picker = await mount()
+      picker.open()
+      drag(scroller(), 500, 300)
+      expect(detent()).toBe("half")
+      drag(scroller(), 300, 600)
+      drag($(".srr-picker-head"), 300, 600)
+      expect(detent()).toBe("half")
+      expect(hooks.onClose).not.toHaveBeenCalled()
+      expect(sheet().style.getPropertyValue("--sheet-drag")).toBe("")
+   })
+
+   describe("opens scrolled to the current lane", () => {
+      // jsdom has no layout: the active row sits at 900–940 in the list, the
+      // scroller shows 400 px of it.
+      const spies: { mockRestore(): void }[] = []
+      beforeEach(() => {
+         const at = (v: number) =>
+            function (this: HTMLElement) {
+               return this.classList.contains("srr-active") ? v : 0
+            }
+         spies.push(
+            vi.spyOn(HTMLElement.prototype, "offsetTop", "get").mockImplementation(at(900)),
+            vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockImplementation(at(40)),
+         )
+      })
+      afterEach(() => {
+         for (const s of spies.splice(0)) s.mockRestore()
+      })
+      const mountList = async () => {
+         data.groupFeedsByTag.mockReturnValue({
+            tagged: new Map(),
+            sortedTags: [],
+            untagged: [feed({ id: 1, title: "A" }), feed({ id: 5, title: "Five" })],
+         })
+         const picker = await mount()
+         Object.defineProperty(scroller(), "clientHeight", { value: 400, configurable: true })
+         return picker
+      }
+
+      it("the current lane's row lands with its bottom at the scroller's bottom", async () => {
+         nav.getCurrentFilterKey.mockReturnValue("5")
+         const picker = await mountList()
+         picker.open()
+         expect(scroller().scrollTop).toBe(900 + 40 - 400)
+      })
+
+      it("the saved face places the scope's row the same way", async () => {
+         nav.getCurrentFilterKey.mockReturnValue(nav.SAVED_TOKEN)
+         nav.savedScope.mockReturnValue("5")
+         nav.savedCountOf.mockImplementation((id: number) => (id === 5 ? 1 : 0))
+         nav.savedCount.mockReturnValue(1)
+         const picker = await mountList()
+         picker.open()
+         expect($(".srr-picker-filter .srr-active").dataset.value).toBe("5")
+         expect(scroller().scrollTop).toBe(540)
+      })
+
+      it("All (the title, already on the scroller's bottom edge) opens the list at its top", async () => {
+         const picker = await mountList()
+         picker.open()
+         scroller().scrollTop = 300
+         picker.close()
+         picker.open()
+         expect(scroller().scrollTop).toBe(0)
+      })
+
+      it("a row near the top never scrolls past the list's start", async () => {
+         nav.getCurrentFilterKey.mockReturnValue("5")
+         const picker = await mountList()
+         Object.defineProperty(scroller(), "clientHeight", { value: 2000, configurable: true })
+         picker.open()
+         expect(scroller().scrollTop).toBe(0)
+      })
+   })
+
+   it("the controls come after the list, in the real markup (Tab reaches the rows, then the controls)", () => {
+      const html = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "..", "index.html"), "utf8")
+      const doc = new DOMParser().parseFromString(html, "text/html")
+      const root = doc.querySelector("section.srr-picker")!
+      expect(root.getAttribute("role")).toBe("dialog")
+      expect(root.getAttribute("aria-modal")).toBe("true")
+      const sheetEl = root.querySelector(":scope > .srr-picker-sheet")!
+      expect([...sheetEl.children].map((c) => c.className)).toEqual([
+         "srr-picker-grip",
+         "srr-picker-scroll",
+         "srr-picker-head",
+      ])
+      expect(sheetEl.querySelector(".srr-picker-grip > .srr-picker-handle")).not.toBeNull()
+      expect(sheetEl.querySelector(".srr-picker-grip > .srr-picker-close")).not.toBeNull()
+      expect(sheetEl.querySelector(".srr-picker-scroll > .srr-picker-filter")).not.toBeNull()
+      // A coarse pointer's open focuses the scroller: a named group, never a bare div.
+      const scrollEl = sheetEl.querySelector(".srr-picker-scroll")!
+      expect([scrollEl.getAttribute("role"), scrollEl.getAttribute("aria-label")]).toEqual(["group", "Feeds and tags"])
+      // The strip in visual order: the title, ★, Add feed… / Show read, the search.
+      const strip = [...sheetEl.querySelector(".srr-picker-head")!.children].map((c) => c.className)
+      expect(strip).toEqual([
+         "srr-picker-title",
+         "srr-picker-saved",
+         "srr-picker-add",
+         "srr-picker-showread",
+         "srr-picker-search",
+      ])
+   })
+
+   describe("focus on open", () => {
+      // pager.test.ts's idiom: jsdom defines no matchMedia, so a patch is deleted afterwards.
+      const realMatchMedia = Object.getOwnPropertyDescriptor(window, "matchMedia")
+      afterEach(() => {
+         if (realMatchMedia) Object.defineProperty(window, "matchMedia", realMatchMedia)
+         else Reflect.deleteProperty(window, "matchMedia")
+      })
+      const pointer = (fine: boolean) =>
+         Object.defineProperty(window, "matchMedia", {
+            value: (q: string) => ({ matches: q === "(pointer: fine)" && fine }) as MediaQueryList,
+            configurable: true,
+         })
+
+      it("a fine pointer focuses the search (type to filter at once); close restores the opener", async () => {
+         pointer(true)
+         const picker = await mount()
+         const opener = document.createElement("button")
+         document.body.appendChild(opener)
+         opener.focus()
+         picker.open()
+         expect(document.activeElement).toBe($(".srr-picker-search-input"))
+         picker.close()
+         expect(document.activeElement).toBe(opener)
+      })
+
+      it("a coarse pointer focuses the list's scroller, not the search (the keyboard would cover the list)", async () => {
+         pointer(false)
+         const picker = await mount()
+         const opener = document.createElement("button")
+         document.body.appendChild(opener)
+         opener.focus()
+         picker.open()
+         expect(document.activeElement).toBe($(".srr-picker-scroll"))
+         // What a screen reader announces there: the group's name, per face.
+         expect($(".srr-picker-scroll").getAttribute("aria-label")).toBe("Feeds and tags")
+         picker.close()
+         expect(document.activeElement).toBe(opener)
+         picker.openManage()
+         expect(document.activeElement).toBe($(".srr-picker-scroll"))
+         expect($(".srr-picker-scroll").getAttribute("aria-label")).toBe("Manage feeds")
+         picker.close()
+         picker.open()
+         expect($(".srr-picker-scroll").getAttribute("aria-label")).toBe("Feeds and tags")
+      })
+   })
+
+   // The page underneath keeps its scroll position: nothing but the list's own
+   // scroller may take a wheel or a scrolling key (review fix 1).
+   describe("the page underneath never scrolls", () => {
+      const wheel = (target: Element, init: WheelEventInit = {}) => {
+         const e = new WheelEvent("wheel", { bubbles: true, cancelable: true, deltaY: 100, ...init })
+         target.dispatchEvent(e)
+         return e.defaultPrevented
+      }
+      const press = (target: Element, k: string) => {
+         const e = new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true })
+         target.dispatchEvent(e)
+         return e.defaultPrevented
+      }
+      // jsdom has no layout: say whether the list overflows its scroller.
+      const overflows = (yes: boolean) => {
+         Object.defineProperty(scroller(), "clientHeight", { value: 400, configurable: true })
+         Object.defineProperty(scroller(), "scrollHeight", { value: yes ? 1200 : 300, configurable: true })
+      }
+      const mountRows = async () => {
+         data.groupFeedsByTag.mockReturnValue({
+            tagged: new Map(),
+            sortedTags: [],
+            untagged: [feed({ id: 1, title: "A" }), feed({ id: 2, title: "B" })],
+         })
+         const picker = await mount()
+         picker.open()
+         return picker
+      }
+      const row = () => $('.srr-picker-filter a[data-value="1"]')
+
+      it("a wheel over the scrim, the grip or the strip is stopped", async () => {
+         await mountRows()
+         overflows(true)
+         expect(wheel($(".srr-picker"))).toBe(true)
+         expect(wheel($(".srr-picker-grip"))).toBe(true)
+         expect(wheel($(".srr-picker-head"))).toBe(true)
+         expect(wheel($(".srr-picker-search-input"))).toBe(true)
+      })
+
+      it("a wheel over a list that can scroll is the list's; over a list too short to scroll it is stopped", async () => {
+         await mountRows()
+         overflows(true)
+         expect(wheel(row())).toBe(false)
+         expect(wheel(scroller())).toBe(false)
+         overflows(false)
+         expect(wheel(row())).toBe(true)
+      })
+
+      it("a ctrl+wheel stays the browser's zoom", async () => {
+         await mountRows()
+         overflows(false)
+         expect(wheel($(".srr-picker"), { ctrlKey: true })).toBe(false)
+      })
+
+      it("a scrolling key from the strip or ⌄ is stopped; from the list or the search it is not", async () => {
+         await mountRows()
+         overflows(true)
+         for (const k of ["ArrowDown", "ArrowUp", "PageDown", "PageUp", "Home", "End"]) {
+            expect(press($(".srr-picker-showread"), k)).toBe(true)
+            expect(press($(".srr-picker-close"), k)).toBe(true)
+            expect(press(row(), k)).toBe(false)
+            expect(press(scroller(), k)).toBe(false)
+            expect(press($(".srr-picker-search-input"), k)).toBe(false) // the caret's keys
+         }
+         // Space scrolls a focused list (a row is a link) and presses a button:
+         // the list keeps it, a button keeps it.
+         expect(press(row(), " ")).toBe(false)
+         expect(press($(".srr-picker-showread"), " ")).toBe(false)
+         // A list too short to scroll would pass its keys on to the page.
+         overflows(false)
+         expect(press(scroller(), "PageDown")).toBe(true)
+         expect(press(row(), " ")).toBe(true)
+         // Other keys are none of this guard's business.
+         expect(press($(".srr-picker-showread"), "a")).toBe(false)
+      })
+   })
+
+   // aria-modal: Tab and Shift+Tab cycle inside the sheet (review fix 3).
+   describe("the Tab trap", () => {
+      const mountOpen = async () => {
+         data.groupFeedsByTag.mockReturnValue({
+            tagged: new Map(),
+            sortedTags: [],
+            untagged: [feed({ id: 1, title: "A" })],
+         })
+         const picker = await mount()
+         picker.open()
+         return picker
+      }
+
+      it("Tab from the last control wraps to ⌄, Shift+Tab from ⌄ to the last control", async () => {
+         await mountOpen()
+         const input = $<HTMLInputElement>(".srr-picker-search-input")
+         input.focus()
+         key(input, "Tab")
+         expect(document.activeElement).toBe($(".srr-picker-close"))
+         key($(".srr-picker-close"), "Tab", true)
+         expect(document.activeElement).toBe(input)
+      })
+
+      it("the last control is the search's ✕ while it shows", async () => {
+         await mountOpen()
+         const input = $<HTMLInputElement>(".srr-picker-search-input")
+         input.value = "a"
+         input.dispatchEvent(new Event("input", { bubbles: true }))
+         const clear = $(".srr-picker-search-clear")
+         expect(clear.hidden).toBe(false)
+         input.focus()
+         expect(key(input, "Tab")).toBe(true) // not the last any more: the browser's own order, on to ✕
+         expect(document.activeElement).toBe(input)
+         clear.focus()
+         key(clear, "Tab")
+         expect(document.activeElement).toBe($(".srr-picker-close"))
+         key($(".srr-picker-close"), "Tab", true)
+         expect(document.activeElement).toBe(clear)
+      })
+
+      it("a Tab between the two ends is left to the browser", async () => {
+         await mountOpen()
+         const row = $('.srr-picker-filter a[data-value="1"]')
+         row.focus()
+         expect(key(row, "Tab")).toBe(true) // dispatchEvent answers true: not prevented
+         expect(key(row, "Tab", true)).toBe(true)
+         expect(document.activeElement).toBe(row)
+      })
+   })
+
+   // The stylesheet's half of the sheet, read from the real styles.css through
+   // jsdom's CSSOM: jsdom lays nothing out, so these pin the declarations the
+   // geometry rests on, not the geometry itself (the browser suite owns that).
+   describe("the stylesheet contract", () => {
+      let style: HTMLStyleElement
+      beforeEach(() => {
+         style = document.createElement("style")
+         style.textContent = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "..", "styles.css"), "utf8")
+         document.head.appendChild(style)
+      })
+      afterEach(() => style.remove())
+      const topRules = () => [...(style.sheet as CSSStyleSheet).cssRules]
+      const px = (v: string) => (v.endsWith("rem") ? parseFloat(v) * 16 : parseFloat(v || "0"))
+
+      it("a short list sits on the strip: the scroller is a column and the list's top margin takes the slack", async () => {
+         await mount()
+         const sc = getComputedStyle(scroller())
+         expect(sc.display).toBe("flex")
+         expect(sc.flexDirection).toBe("column")
+         expect(sc.overflowY).toBe("auto")
+         expect(getComputedStyle($(".srr-picker-filter")).marginTop).toBe("auto")
+      })
+
+      it("⌄'s coarse-pointer hit area grows upward only, never over the list", () => {
+         const grip = topRules().find(
+            (r): r is CSSStyleRule => r instanceof CSSStyleRule && r.selectorText === ".srr-picker-grip",
+         )!
+         const close = topRules()
+            .filter((r): r is CSSMediaRule => r instanceof CSSMediaRule && r.conditionText === "(pointer: coarse)")
+            .flatMap((r) => [...r.cssRules] as CSSStyleRule[])
+            .find((r) => r.selectorText === ".srr-picker-grip .srr-picker-close")!
+         const rowH = px(grip.style.height)
+         const h = px(close.style.height)
+         const top = px(close.style.marginTop)
+         const bottom = px(close.style.marginBottom)
+         expect(h).toBeGreaterThanOrEqual(44) // the touch target
+         expect(bottom).toBeGreaterThanOrEqual(0) // nothing below the row …
+         expect(h + top + bottom).toBeLessThanOrEqual(rowH) // … so the box ends on the row's bottom edge
+         expect(px(close.style.paddingTop)).toBe(-top) // and the chevron stays centred on the row
+      })
    })
 })
 
@@ -703,21 +1166,26 @@ describe("the saved face (D84)", () => {
       expect($(".srr-picker-all-count").textContent).toBe("×4")
    })
 
-   it("the scroll memory tells the saved face from the Filter face", async () => {
+   it("neither the saved face nor the Filter face restores a remembered offset (D97)", async () => {
       seedSaved()
       // One feed with saves only, so the two faces list the same single token.
       nav.savedCountOf.mockImplementation((id: number) => (id === 3 ? 1 : 0))
       data.groupFeedsByTag.mockReturnValue({ tagged: new Map(), sortedTags: [], untagged: [data.db.feeds[3]] })
       data.watchRules.mockReturnValue({})
       const picker = await mount()
+      const scroller = $(".srr-picker-scroll")
       picker.open()
       expect(rows()).toEqual(["3"])
-      $(".srr-picker").scrollTop = 40
+      scroller.scrollTop = 40
+      picker.close()
+      picker.open() // the same face, the same rows: still placed by the lane, not the memo
+      expect(scroller.scrollTop).toBe(0)
+      scroller.scrollTop = 40
       picker.close()
       nav.getCurrentFilterKey.mockReturnValue("") // the Filter face lists the same row …
       picker.open()
       expect(rows()).toEqual(["3"])
-      expect($(".srr-picker").scrollTop).toBe(0) // … but it is another face, so the offset is dropped
+      expect(scroller.scrollTop).toBe(0) // … and opens at its lane too (All: the top)
    })
 })
 
@@ -1191,53 +1659,71 @@ describe("type-to-filter (RDR9)", () => {
    })
 })
 
-describe("scroll memory (RDR9)", () => {
+// RDR9's remembered offset is the Manage face's alone since D97: the Filter
+// and saved faces open at the current lane instead ("the sheet" above).
+describe("scroll memory (RDR9, the Manage face)", () => {
    const rows = (extra: Feed[] = []) =>
       data.groupFeedsByTag.mockReturnValue({
          tagged: new Map(),
          sortedTags: [],
          untagged: [feed({ id: 1, title: "A" }), feed({ id: 2, title: "B" }), ...extra],
       })
-   const el = () => $(".srr-picker")
+   const el = () => $(".srr-picker-scroll")
 
    it("restores the last offset when the row set is unchanged", async () => {
       rows()
       const picker = await mount()
-      picker.open()
+      picker.openManage()
       expect(el().scrollTop).toBe(0) // nothing remembered yet → land at top
       el().scrollTop = 120
       picker.close()
+      picker.openManage()
+      expect(el().scrollTop).toBe(120)
+   })
+
+   it("survives the Filter face opened and closed in between (spec §3.5)", async () => {
+      rows()
+      const picker = await mount()
+      picker.openManage()
+      el().scrollTop = 120
+      picker.close()
       picker.open()
+      el().scrollTop = 40 // the Filter face scrolled, then closed
+      picker.close()
+      picker.openManage()
       expect(el().scrollTop).toBe(120)
    })
 
    it("lands at the top when the row set changed under it", async () => {
       rows()
       const picker = await mount()
-      picker.open()
+      picker.openManage()
       el().scrollTop = 120
       picker.close()
       rows([feed({ id: 3, title: "C" })]) // a store refresh added a feed
-      picker.open()
+      picker.openManage()
       expect(el().scrollTop).toBe(0)
    })
 
-   it("lands at the top when a Show-read flip changed which rows apply", async () => {
+   it("lands at the top when the view mode moved between two opens", async () => {
+      // The face lists every feed whatever the mode, but the row signature
+      // carries the mode (deliberately coarse): a flip lands at the top, the
+      // safe side.
       rows()
       nav.isUnreadOnly.mockReturnValue(false)
       const picker = await mount()
-      picker.open()
+      picker.openManage()
       el().scrollTop = 120
       picker.close()
       nav.isUnreadOnly.mockReturnValue(true)
-      picker.open()
+      picker.openManage()
       expect(el().scrollTop).toBe(0)
    })
 
    it("never remembers an offset measured through a query", async () => {
       rows()
       const picker = await mount()
-      picker.open()
+      picker.openManage()
       el().scrollTop = 120
       const input = $<HTMLInputElement>(".srr-picker-search-input")
       input.value = "a"
@@ -1245,8 +1731,21 @@ describe("scroll memory (RDR9)", () => {
       expect(el().scrollTop).toBe(0) // narrowing parks you at the top …
       el().scrollTop = 40 // … and this offset is into the NARROWED list
       picker.close()
-      picker.open()
+      picker.openManage()
       expect(el().scrollTop).toBe(0)
+   })
+
+   it("clearing the query puts the list back where it was", async () => {
+      rows()
+      const picker = await mount()
+      picker.openManage()
+      el().scrollTop = 120
+      const input = $<HTMLInputElement>(".srr-picker-search-input")
+      input.value = "a"
+      input.dispatchEvent(new Event("input", { bubbles: true }))
+      expect(el().scrollTop).toBe(0)
+      $(".srr-picker-search-clear").click()
+      expect(el().scrollTop).toBe(120)
    })
 })
 
@@ -1561,17 +2060,17 @@ describe("the Manage face", () => {
       expect(captions()[1].classList.contains("srr-qhidden")).toBe(false)
    })
 
-   it("the scroll memo never crosses faces", async () => {
+   it("the scroll memo never crosses faces, and a Filter-face visit keeps the Manage offset", async () => {
       const picker = await mountRows()
-      const el = $(".srr-picker")
+      const el = $(".srr-picker-scroll")
       el.scrollTop = 120
       picker.close()
-      picker.open() // the Filter face: a different row set → the top
+      picker.open() // the Filter face opens at its lane (All: the top), never at a memo
       expect(el.scrollTop).toBe(0)
       el.scrollTop = 80
       picker.close()
-      picker.openManage() // and back: the Filter offset does not apply here either
-      expect(el.scrollTop).toBe(0)
+      picker.openManage() // and back: the Filter offset does not apply here, and did not overwrite this face's
+      expect(el.scrollTop).toBe(120)
       el.scrollTop = 60
       picker.close()
       picker.openManage() // the same face, the same rows: restored

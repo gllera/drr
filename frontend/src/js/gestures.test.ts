@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest"
 
-// Two halves, both driven in jsdom: the scroll-linked toolbar hide/show +
-// resetScroll, and the touch state machine (its three single-finger clients —
+// Two halves, both driven in jsdom: the scroll-driven compaction of the floating
+// controls + resetScroll, and the touch state machine (its three single-finger clients —
 // pull to refresh, row swipe, reader pager — plus two-finger vertical = cycle
 // filter, pinch discrimination, finger-lift re-seed, touchcancel). jsdom has no
 // real Touch dispatch, but the handlers only read
@@ -28,11 +28,12 @@ let setPullRefresh: G["setPullRefresh"]
 let setRowSwipe: G["setRowSwipe"]
 let setPager: G["setPager"]
 let setupGestures: G["setupGestures"]
+let compactOnScroll: G["compactOnScroll"]
 
 const setScrollY = (y: number) => Object.defineProperty(window, "scrollY", { value: y, configurable: true })
 // jsdom has no layout, so the scroll handler's at-bottom check needs explicit
 // page dimensions: a viewport and a content height. Default to a tall page so
-// the hide/show tests are nowhere near the bottom.
+// the compaction tests are nowhere near the bottom.
 const setInnerHeight = (h: number) => Object.defineProperty(window, "innerHeight", { value: h, configurable: true })
 const setScrollHeight = (h: number) =>
    Object.defineProperty(document.documentElement, "scrollHeight", { value: h, configurable: true })
@@ -62,9 +63,10 @@ async function mount(): Promise<void> {
    setRowSwipe = mod.setRowSwipe
    setPager = mod.setPager
    setupGestures = mod.setupGestures
+   compactOnScroll = mod.compactOnScroll
    // body's own class list survives an innerHTML reset (only its children are
-   // replaced), so it's cleared explicitly to keep srr-toolbar-hidden from
-   // leaking a stale value across tests.
+   // replaced), so it's cleared explicitly to keep a compact class (or the
+   // surface classes a case stamps) from leaking a stale value across tests.
    document.body.className = ""
    document.body.innerHTML =
       `<nav class="srr-toolbar"></nav>` +
@@ -108,104 +110,228 @@ async function mount(): Promise<void> {
       cancel: pagerCancelFn,
       standsIn: pagerStandsIn,
    })
-   g = setupGestures({ toolbar, onCycle })
+   g = setupGestures({ onCycle })
 }
 
 beforeEach(async () => {
    setScrollY(0)
    setInnerHeight(800)
-   setScrollHeight(4000) // a tall page: the hide/show tests are far from the bottom
+   setScrollHeight(4000) // a tall page: the compaction tests are far from the bottom
    await mount()
 })
 
-describe("scroll-driven toolbar hide/show", () => {
-   const slid = () => toolbar.classList.contains("srr-toolbar-slide")
+// The floating controls (D97) shrink while the content scrolls down and come
+// back on the way up, at the top and near the end. The state is two body
+// classes, one per surface, and nothing else: no inline transform, no class on
+// the bar itself.
+describe("scroll-driven compaction", () => {
+   const has = (cls: string) => document.body.classList.contains(cls)
+   const listCompact = () => has("srr-list-compact")
+   const readerCompact = () => has("srr-reader-compact")
+   const phoneList = () => document.body.classList.add("srr-view-list")
 
-   it("hides the toolbar on a downward scroll past 50px", () => {
+   it("compacts the phone list's controls on a downward scroll past 50px", () => {
+      phoneList()
       setScrollY(120)
       scroll()
-      expect(slid()).toBe(true)
+      expect(listCompact()).toBe(true)
+      expect(readerCompact()).toBe(false)
    })
 
-   it("does not hide within the top 50px (the toolbar stays put near the top)", () => {
+   it("keeps them full size within the top 50px", () => {
+      phoneList()
       setScrollY(40)
       scroll()
-      expect(slid()).toBe(false)
+      expect(listCompact()).toBe(false)
    })
 
-   it("reveals the toolbar again when scrolling back up", () => {
+   it("restores them on an upward scroll", () => {
+      phoneList()
       setScrollY(200)
       scroll()
-      expect(slid()).toBe(true)
+      expect(listCompact()).toBe(true)
       setScrollY(120) // upward
       scroll()
-      expect(slid()).toBe(false)
+      expect(listCompact()).toBe(false)
    })
 
-   it("rises 1:1 with the scroll in the bottom zone, then drops the override on the way up", () => {
-      setScrollHeight(2000)
-      Object.defineProperty(toolbar, "offsetHeight", { value: 60, configurable: true })
-      setScrollY(1100) // above the 60px bottom zone, scrolling down → hidden
+   it("compacts the phone reader's controls under their own class", () => {
+      setScrollY(120) // no srr-view-list: the reader is the surface
       scroll()
-      expect(slid()).toBe(true)
-      // 30px from the bottom, still scrolling down → lifted 30px into view (no slide class).
-      setScrollY(1170) // distFromBottom = 2000 - 1170 - 800 = 30
-      scroll()
-      expect(slid()).toBe(false)
-      expect(toolbar.style.transform).toBe("translateY(30px)")
-      // At the very bottom it's fully in place.
-      setScrollY(1200) // distFromBottom = 0
-      scroll()
-      expect(toolbar.style.transform).toBe("translateY(0px)")
-      // Scrolling back up drops the scroll-linked override and just shows it fixed.
-      setScrollY(1180)
-      scroll()
-      expect(toolbar.style.transform).toBe("")
-      expect(slid()).toBe(false)
+      expect(readerCompact()).toBe(true)
+      expect(listCompact()).toBe(false)
    })
 
-   it("toggles body.srr-toolbar-hidden in lockstep with the toolbar's own slide class (RDR16)", () => {
-      const bodyHidden = () => document.body.classList.contains("srr-toolbar-hidden")
-      expect(bodyHidden()).toBe(false)
+   it("leaves only the showing surface's class on the phone", () => {
       setScrollY(120)
       scroll()
-      expect(slid()).toBe(true)
-      expect(bodyHidden()).toBe(true)
-      setScrollY(20) // scrolling back up reveals both
+      expect(readerCompact()).toBe(true)
+      phoneList() // back to the list, scrolled down again
+      setScrollY(240)
       scroll()
-      expect(slid()).toBe(false)
-      expect(bodyHidden()).toBe(false)
+      expect(listCompact()).toBe(true)
+      expect(readerCompact()).toBe(false)
    })
 
-   it("seats the bar when the scroll settles half-sunken mid-zone (no further scroll event)", () => {
-      vi.useFakeTimers()
-      try {
-         setScrollHeight(2000)
-         Object.defineProperty(toolbar, "offsetHeight", { value: 60, configurable: true })
-         setScrollY(1170) // distFromBottom = 30 → parked half-sunken, scroll then stops
+   it("restores the controls near the end of the page (under 80px left)", () => {
+      setScrollHeight(2000)
+      phoneList()
+      setScrollY(1000) // 200px left to scroll, going down
+      scroll()
+      expect(listCompact()).toBe(true)
+      setScrollY(1150) // 2000 - 1150 - 800 = 50px left, still going down
+      scroll()
+      expect(listCompact()).toBe(false)
+      setScrollY(1200) // the very end
+      scroll()
+      expect(listCompact()).toBe(false)
+   })
+
+   it("moves nothing inline and stamps nothing on the bar, the end of the page included", () => {
+      setScrollHeight(2000)
+      for (const y of [300, 1170, 1200, 900]) {
+         setScrollY(y)
          scroll()
-         expect(toolbar.style.transform).toBe("translateY(30px)")
-         // The gesture stops mid-zone: no further scroll fires. A settle timer must
-         // hand position back to the class-driven slide so it isn't left clipped.
-         vi.advanceTimersByTime(150)
-         expect(toolbar.style.transform).toBe("")
-      } finally {
-         vi.useRealTimers()
+         expect(toolbar.getAttribute("style")).toBeNull()
+         expect(toolbar.className).toBe("srr-toolbar")
+         expect(has("srr-toolbar-hidden")).toBe(false)
       }
+   })
+
+   // Under split the window scrolls the READER (the list pane is its own
+   // scroller), whatever surface holds the keyboard.
+   it("under split the window scroll compacts the reading column only", () => {
+      document.body.classList.add("srr-split", "srr-view-list")
+      setScrollY(120)
+      scroll()
+      expect(readerCompact()).toBe(true)
+      expect(listCompact()).toBe(false)
+   })
+
+   describe("compactOnScroll — the split list pane's own scroller", () => {
+      // jsdom has no layout: give the pane a scroll position and the two
+      // heights its at-the-end check reads.
+      const pane = () => {
+         const el = document.createElement("div")
+         let top = 0
+         Object.defineProperty(el, "scrollTop", { get: () => top, set: (v: number) => (top = v), configurable: true })
+         Object.defineProperty(el, "scrollHeight", { value: 3000, configurable: true })
+         Object.defineProperty(el, "clientHeight", { value: 700, configurable: true })
+         document.body.appendChild(el)
+         return el
+      }
+      const scrollTo = (el: HTMLElement, y: number) => {
+         el.scrollTop = y
+         el.dispatchEvent(new Event("scroll"))
+      }
+
+      it("toggles the class it was given off the pane's own scroll, leaving the reader's alone", () => {
+         document.body.classList.add("srr-split")
+         const el = pane()
+         compactOnScroll(el, "srr-list-compact")
+         scrollTo(el, 120)
+         expect(listCompact()).toBe(true)
+         expect(readerCompact()).toBe(false)
+         scrollTo(el, 60) // upward
+         expect(listCompact()).toBe(false)
+         scrollTo(el, 30) // upward again: within the top 50px either way
+         scrollTo(el, 40)
+         expect(listCompact()).toBe(false)
+      })
+
+      it("restores near the pane's end", () => {
+         document.body.classList.add("srr-split")
+         const el = pane()
+         compactOnScroll(el, "srr-list-compact")
+         scrollTo(el, 2000) // 300px left
+         expect(listCompact()).toBe(true)
+         scrollTo(el, 2250) // 3000 - 2250 - 700 = 50px left
+         expect(listCompact()).toBe(false)
+      })
+
+      // Spec §4: shrinking works PER PANE, so a reset on one pane leaves the
+      // other's compacted controls — and its baseline — alone.
+      it("a list-side reset restores the pane's row and leaves the reading column compact", () => {
+         document.body.classList.add("srr-split")
+         const el = pane()
+         compactOnScroll(el, "srr-list-compact")
+         scrollTo(el, 300)
+         setScrollY(300)
+         scroll()
+         expect(listCompact()).toBe(true)
+         expect(readerCompact()).toBe(true)
+         setScrollY(350) // the article moved on; its scroll event is still queued
+         el.scrollTop = 900 // the list's prepend compensation
+         g.resetScroll("list")
+         expect(listCompact()).toBe(false)
+         expect(readerCompact()).toBe(true)
+         el.dispatchEvent(new Event("scroll")) // the pane's jump reads no delta
+         expect(listCompact()).toBe(false)
+         // The article's own baseline was not moved: its queued event still reads
+         // as the downward scroll it was (a window rebase would read zero delta).
+         scroll()
+         expect(readerCompact()).toBe(true)
+      })
+
+      it("a reader-side reset restores the reading column and leaves the pane's row compact", () => {
+         document.body.classList.add("srr-split")
+         const el = pane()
+         compactOnScroll(el, "srr-list-compact")
+         scrollTo(el, 300)
+         setScrollY(300)
+         scroll()
+         el.scrollTop = 350 // the pane moved on; its scroll event is still queued
+         setScrollY(0) // the reader's landing at the top
+         g.resetScroll("reader")
+         expect(readerCompact()).toBe(false)
+         expect(listCompact()).toBe(true)
+         scroll() // the landing's queued event reads no delta
+         expect(readerCompact()).toBe(false)
+         // The pane's own baseline was not moved: its queued event still reads as
+         // the downward scroll it was (a rebase would read zero delta).
+         el.dispatchEvent(new Event("scroll"))
+         expect(listCompact()).toBe(true)
+      })
+
+      it("below the breakpoint any reset is a full one: one window scroll serves both surfaces", () => {
+         const el = pane()
+         compactOnScroll(el, "srr-list-compact")
+         setScrollY(300)
+         scroll() // the phone reader compacts
+         document.body.classList.add("srr-list-compact") // as a list left it
+         g.resetScroll("list")
+         expect(listCompact()).toBe(false)
+         expect(readerCompact()).toBe(false)
+      })
+
+      it("is rebased and restored by resetScroll", () => {
+         document.body.classList.add("srr-split")
+         const el = pane()
+         compactOnScroll(el, "srr-list-compact")
+         scrollTo(el, 300)
+         expect(listCompact()).toBe(true)
+         el.scrollTop = 900 // a programmatic jump (the list's anchor positioning)
+         g.resetScroll()
+         expect(listCompact()).toBe(false)
+         el.dispatchEvent(new Event("scroll")) // the jump's queued event reads no delta
+         expect(listCompact()).toBe(false)
+      })
    })
 })
 
 describe("resetScroll", () => {
-   it("re-baselines so a programmatic jump reads no downward delta, and reveals a hidden toolbar", () => {
+   it("re-baselines so a programmatic jump reads no downward delta, and restores both surfaces' controls", () => {
       setScrollY(300)
-      scroll() // hidden
-      expect(toolbar.classList.contains("srr-toolbar-slide")).toBe(true)
+      scroll() // the reader's controls compact
+      expect(document.body.classList.contains("srr-reader-compact")).toBe(true)
+      document.body.classList.add("srr-list-compact") // left by a split list pane
       setScrollY(600) // the programmatic jump lands lower in the document
       g.resetScroll()
-      expect(toolbar.classList.contains("srr-toolbar-slide")).toBe(false) // revealed
-      // The queued scroll event from the jump now reads zero delta → no re-hide.
+      expect(document.body.classList.contains("srr-reader-compact")).toBe(false)
+      expect(document.body.classList.contains("srr-list-compact")).toBe(false)
+      // The queued scroll event from the jump now reads zero delta → no re-compact.
       scroll()
-      expect(toolbar.classList.contains("srr-toolbar-slide")).toBe(false)
+      expect(document.body.classList.contains("srr-reader-compact")).toBe(false)
    })
 })
 
@@ -465,6 +591,39 @@ describe("two-finger vertical cycle", () => {
       end([{ clientX: 100, clientY: 372 }], [{ clientX: 200, clientY: 372 }])
       end([], [{ clientX: 200, clientY: 372 }])
       expect(onCycle).not.toHaveBeenCalled() // no stale cycle off the two-finger dy
+   })
+
+   // Spec §3.3: the two-finger cycle never starts on a capsule (the lane
+   // capsule's swipe is its own). The same pan as the cycling case above, with
+   // a finger on a capsule: the landing one (the event's target) or the one
+   // already down (its Touch's target).
+   it("a two-finger pan with a finger on a capsule is not a cycle", () => {
+      const capsule = document.createElement("button")
+      capsule.className = "srr-lane-name"
+      toolbar.append(capsule)
+      const from = [
+         { clientX: 100, clientY: 300 },
+         { clientX: 200, clientY: 300 },
+      ]
+      const to = [
+         { clientX: 100, clientY: 240 },
+         { clientX: 200, clientY: 240 },
+      ]
+      const pans: Array<[Pt[], EventTarget]> = [
+         [from, capsule],
+         [[{ ...from[0], target: capsule } as Pt, from[1]], document],
+      ]
+      for (const [touches, target] of pans) {
+         dispatchTouch("touchstart", touches, touches, target)
+         expect(moveTo(to).defaultPrevented, "the browser keeps the pan").toBe(false)
+         end([], to)
+         expect(onCycle).not.toHaveBeenCalled()
+      }
+      // The control: the same pan off the capsules cycles.
+      twoStart()
+      moveTo(to)
+      end([], to)
+      expect(onCycle).toHaveBeenCalledExactlyOnceWith(-1)
    })
 })
 

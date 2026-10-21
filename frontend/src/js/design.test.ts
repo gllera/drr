@@ -14,7 +14,7 @@ function seedSkeleton() {
       <article class="srr-reader"><div class="srr-content"></div></article>
       <div class="srr-list"></div>
       <nav class="srr-toolbar">
-         <button class="srr-prev"></button><button class="srr-next"></button>
+         <span class="srr-tb-reader"><button class="srr-prev"></button><button class="srr-next"></button></span>
       </nav>`
 }
 

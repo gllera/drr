@@ -237,22 +237,22 @@ describe("browser: split view (two-pane desktop)", () => {
    // starts at (vw − 680)/2 — painting over the pane at any width below
    // pane + 2*column. Asserted as an identity against .srr-container rather than
    // against numbers, so it holds if the pane width or the column ever changes.
-   // The toolbar answers it a second way: it spans the window and centres a
-   // SEGMENT on the column instead of moving its own edge, so the box measured
-   // for it below is that segment.
+   // The floating controls (D97) answer it a second way: their reading segment
+   // spans pane→window edge and centres its capsules (‹ · Next · ★) as ONE
+   // group in it, so the box measured for them below is that group.
    it("aligns every fixed bar with the reader column and clears the pane", async () => {
       await withPage(browser, async (p) => {
          for (const width of [1000, 1280, 1440, 1920]) {
             await p.setViewport({ width, height: 900 })
             await p.goto(`${baseUrl}#!`, { waitUntil: "load" })
             await waitList(p)
-            // Open an article so the reader column, the toolbar's reader controls
+            // Open an article so the reader column, the reading group's capsules
             // and the "Marked N read" snackbar are all live at once.
             await clickRow(p, "news title 0")
             await waitReader(p)
             await p.waitForFunction(() => !document.body.classList.contains("srr-loading"), { timeout: 20_000 })
             // Three of the four left-edge rules used to be asserted by NOTHING:
-            // only the toolbar is up in this state, so every other bar took the
+            // only the controls are up in this state, so every other bar took the
             // `continue` below and its rule could have been deleted silently.
             // Raise the other two by un-hiding them ([hidden] is the only thing
             // keeping either off screen): what is under test here is a
@@ -276,36 +276,62 @@ describe("browser: split view (two-pane desktop)", () => {
                const col = box(".srr-container")!
                const pane = box(".srr-list")!
                const bars: Record<string, { left: number; right: number } | null> = {}
-               // .srr-tb-reader, not .srr-toolbar: the bar is a full-width rail
-               // now, and what has to land on the column is its READER SEGMENT
-               // — the segment over the pane holds the list's own controls and
-               // is asserted against the pane in pane.e2e.test.ts. Only the
-               // CENTRING half of that identity survived the move intact. The
-               // clearance below can no longer fail FOR THIS BOX: the rail's
-               // track 2 begins at exactly var(--split-pane-w), which is the
-               // pane's own width, so left === pane.right at every width in the
-               // sweep — and a template error that moved that edge would move
-               // the midline with it anyway, since the box's other edge is the
-               // window's. Clearance stays load-bearing for the other three,
-               // whose `left: var(--split-pane-w)` is a real declaration a
-               // deletion can take away: in the spine they are
-               // `left: 0; right: 0; margin: 0 auto`, i.e. centred on the whole
-               // window and painting over the pane below ~1440px, which is the
-               // bug this width sweep was written for.
+               // The READING GROUP, not .srr-toolbar or .srr-tb-reader: the
+               // layer spans the window, and the reading segment is a strip from
+               // the pane's edge to the window's that centres its capsules, so
+               // its own box is centred on the column by construction (both its
+               // edges are the column box's) and asserts nothing. What has to
+               // land on the column is the group the strip centres — the union
+               // of the capsules it shows (‹ · Next · ★; back is the phone's) —
+               // whose midline moves if the strip's justify-content or either
+               // edge does. The list's own capsules ride the pane and are
+               // asserted against it in pane.e2e.test.ts. Clearance stays
+               // load-bearing for the other three, whose
+               // `left: var(--split-pane-w)` is a real declaration a deletion can
+               // take away: in the spine they are `left: 0; right: 0; margin: 0
+               // auto`, i.e. centred on the whole window and painting over the
+               // pane below ~1440px, which is the bug this width sweep was
+               // written for.
                // Not .srr-player: since 2026-09-23 the player is a whole VIEW over
                // the window (the filter picker's shape), not a lane on the column
                // — asserted separately below.
                // The dock lane rides the column like the snackbar (the player's
                // folded corner circle sits at its right edge).
-               for (const sel of [".srr-tb-reader", ".srr-snackbar", ".srr-pin-progress", ".srr-player-dock-lane"])
-                  bars[sel] = box(sel)
-               return { col, pane, bars, pill: box(".srr-new-pill"), player: box(".srr-player"), vw: innerWidth }
+               const caps = [...document.querySelectorAll<HTMLElement>(".srr-tb-reader > button")]
+                  .map((e) => e.getBoundingClientRect())
+                  .filter((r) => r.width > 1 && r.height > 1)
+               bars["reading group"] =
+                  caps.length === 0
+                     ? null
+                     : {
+                          left: Math.round(Math.min(...caps.map((r) => r.left))),
+                          right: Math.round(Math.max(...caps.map((r) => r.right))),
+                       }
+               for (const sel of [".srr-snackbar", ".srr-pin-progress", ".srr-player-dock-lane"]) bars[sel] = box(sel)
+               const snack = document.querySelector(".srr-snackbar")!.getBoundingClientRect()
+               return {
+                  col,
+                  pane,
+                  bars,
+                  caps: caps.length,
+                  capsTop: Math.min(...caps.map((r) => r.top)),
+                  capsMids: caps.map((r) => Math.round(r.top + r.height / 2)),
+                  snackBottom: snack.bottom,
+                  pill: box(".srr-new-pill"),
+                  player: box(".srr-player"),
+                  vw: innerWidth,
+               }
             })
 
             // Non-vacuity, per bar: a rule nothing measured is a rule nothing
-            // asserts. Two of the three are up by construction above; only
+            // asserts. Three of the four are up by construction above; only
             // .srr-pin-progress is genuinely conditional and keeps the `continue`.
-            expect(m.bars[".srr-tb-reader"], `toolbar measured at ${width}px`).not.toBeNull()
+            // The reading group is ‹ · Next · ★ on one row (no back under split).
+            expect(m.bars["reading group"], `reading group measured at ${width}px`).not.toBeNull()
+            expect(m.caps, `reading group's capsules at ${width}px`).toBe(3)
+            expect(new Set(m.capsMids).size, `reading group on one row at ${width}px`).toBe(1)
+            // The snackbar rides the column above the capsules, never on them.
+            expect(m.snackBottom, `snackbar clears the capsules at ${width}px`).toBeLessThanOrEqual(m.capsTop)
             // The player view spans the whole window at every width.
             expect(m.player, `player measured at ${width}px`).not.toBeNull()
             expect(m.player!.left, `player view left at ${width}px`).toBe(0)
@@ -318,8 +344,8 @@ describe("browser: split view (two-pane desktop)", () => {
                const barMid = (bar.left + bar.right) / 2
                const colMid = (m.col.left + m.col.right) / 2
                expect(Math.abs(barMid - colMid), `${sel} centre at ${width}px`).toBeLessThanOrEqual(1)
-               // …and never over the pane — live for the three fixed bars, an
-               // equality the rail's grid guarantees for .srr-tb-reader (above).
+               // …and never over the pane — live for the three fixed bars, and
+               // for the reading group as much as its centring is.
                expect(bar.left, `${sel} vs pane at ${width}px`).toBeGreaterThanOrEqual(m.pane.right)
             }
             // The arrivals pill is the LIST's affordance, so it goes the other
@@ -436,7 +462,7 @@ describe("browser: split view (two-pane desktop)", () => {
 
          // Open the picker and pick the Sport lane — a disjoint chron range, so
          // the open news article cannot be a member and the cursor must move.
-         await p.evaluate(() => document.querySelector<HTMLElement>(".srr-toolbar .srr-filter")?.click())
+         await p.evaluate(() => document.querySelector<HTMLElement>(".srr-lane-name")?.click())
          // Wait for real ROWS, not the always-present overlay element.
          await p.waitForFunction(
             () =>
@@ -477,7 +503,7 @@ describe("browser: split view (two-pane desktop)", () => {
    // model.cursor is ONE cursor for two surfaces. A rebuild of the list — a Show-read
    // flip, a search keystroke — used to re-seed it from the list's own anchor
    // while the reader kept its article: the pane then highlighted one article,
-   // the reader showed another, and the toolbar arrows stepped from the
+   // the reader showed another, and the ‹ / Next capsules stepped from the
    // highlight (measured: Next from a displayed chron 20 landed on 25).
    it("a list rebuild leaves the cursor with the article the pane is showing", async () => {
       await withPage(browser, async (p) => {
@@ -491,7 +517,7 @@ describe("browser: split view (two-pane desktop)", () => {
          // Show read ON, then OFF: the second flip re-anchors the list at the
          // lane's oldest unread — a different article from the one on screen.
          const flipShowRead = async () => {
-            await p.evaluate(() => document.querySelector<HTMLElement>(".srr-toolbar .srr-filter")?.click())
+            await p.evaluate(() => document.querySelector<HTMLElement>(".srr-lane-name")?.click())
             await p.waitForFunction(() => !!document.querySelector(".srr-picker-showread"), { timeout: 20_000 })
             await p.evaluate(() => document.querySelector<HTMLElement>(".srr-picker-showread")?.click())
             await sleep(400)
@@ -513,7 +539,7 @@ describe("browser: split view (two-pane desktop)", () => {
    })
 
    // Typing a query is the same rebuild from the other direction — and it used to
-   // leave the toolbar arrows DEAD as well as desynced, because nav's cursor had
+   // leave the ‹ / Next capsules DEAD as well as desynced, because nav's cursor had
    // moved to a hit while the reader still showed the article behind it. The
    // article is no match, older than every hit: a search lists only its matches
    // and the article is no row of it, so Next lands on the NEWEST match, the top

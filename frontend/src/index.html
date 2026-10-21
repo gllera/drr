@@ -12,8 +12,8 @@
            TestReaderCSPMatchesIndexHTML holds the two equal). -->
       <meta http-equiv="Content-Security-Policy" content="script-src 'self'; object-src 'none'; base-uri 'none'" />
       <!-- minimum-scale=1 forbids the zoomed-out-below-1 rest state phones reach
-           when any content pokes past the viewport edge — there the fixed toolbar
-           anchors to the (now smaller) layout viewport and floats above the screen
+           when any content pokes past the viewport edge — there the fixed controls
+           anchor to the (now smaller) layout viewport and float above the screen
            bottom with a blank gap below it. Zooming IN stays unrestricted. -->
       <meta name="viewport" content="width=device-width,initial-scale=1.0,minimum-scale=1.0,viewport-fit=cover" />
       <meta name="description" content="RSS reader." />
@@ -144,90 +144,119 @@
               new visual. A hairline between the list and the article that
               thickens into the accent under the cursor. pane.ts stamps its ARIA
               (role=separator + aria-value*) and owns the drag; it is empty here
-              so a narrow viewport renders nothing at all. It stops at the
-              toolbar's top edge, so the rail below reads as continuous and the
-              two never contend for a layer. -->
+              so a narrow viewport renders nothing at all. It stops above the
+              floating controls' band (--controls-h), so the seam and the
+              capsules never contend for a layer. -->
          <div class="srr-pane-grip"></div>
-         <!-- The feed picker overlay (ephemeral; not hash-routed): a fixed
-              full-viewport panel with its own scroll, so the list keeps its scroll
-              position untouched underneath. Two faces (D82) share this skeleton:
-              the FILTER face, opened by the toolbar's filter button (.srr-filter,
-              both surfaces) — picker.ts renders the tag groups, the watch rules and the feed
-              pair and the feed / tag rows (tag groups, feeds — chips, health
-              tints, inline ×N unread counts) into .srr-picker-filter, and
-              picking one closes the overlay and re-filters the list — and the
-              MANAGE face, opened only by the settings menu's "Manage feeds…"
-              (picker.openManage): ⓘ (the store card) and "Add feed…" in the
-              header, then every feed once under plain tag captions, a feed row
-              opening the feed card (the editor). picker.ts swaps the title, the header controls and
-              the search placeholder with the face. The settings that used to
-              share this surface live on the now-viewing readout's anchored menu
-              (menus.ts openSettingsMenu). -->
-         <section class="srr-picker" aria-label="Feeds" hidden>
-            <header class="srr-picker-head">
-               <button class="srr-picker-close" aria-label="Close" title="Close">
-                  <svg class="srr-dismiss-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9.5l6 6 6-6" /></svg>
-               </button>
-               <!-- The title is the All control on the Filter face (D83): "Feeds"
-                    with the store-wide unread count, a tap picking the All lane;
-                    the Manage face's title is the store card's control instead:
-                    "Manage feeds", a tap opening "All feeds" (the pulse, Fetch all,
-                    Maintenance…). picker.ts swaps them with the face (the hidden
-                    property). -->
-               <h2 class="srr-picker-title">
-                  <button class="srr-picker-all" type="button" title="Show all feeds">Feeds<span class="srr-picker-all-count"></span></button>
-                  <button class="srr-picker-title-manage" type="button" hidden title="All feeds">Manage feeds</button>
-               </h2>
-               <!-- The Manage face's one extra control (admin-integration design §4.6,
-                    D82): "Add feed…" opens the empty feed editor. picker.ts shows it
-                    with that face alone (the hidden property). -->
-               <button class="srr-picker-add" hidden>Add feed…</button>
-               <!-- The unread-only view toggle (was in the settings menu). aria-pressed
-                    tracks the mode — pressed = read articles shown; picker.ts syncs it,
-                    and hides it on the Manage face, which lists every feed. -->
-               <button class="srr-picker-showread" aria-pressed="false" title="Show read articles">Show read</button>
-               <!-- ★ — the saved lane as a toggle (D83, D84): pressed while the lane
-                    is a saved lane; a press is a modifier on the lane shown (All ⇄ the
-                    plain queue, a feed or tag lane ⇄ its saved set, app.ts composes
-                    it) with the panel staying open (like Show read). While pressed the
-                    Filter face is its saved face: the feeds with saved articles and
-                    their saved counts, Show read hidden. Absent while nothing is saved
-                    and on the Manage face; picker.ts syncs it on every render(). -->
-               <button class="srr-picker-saved" aria-pressed="false" aria-label="Saved articles" title="Saved articles" hidden>
-                  <span class="srr-picker-saved-icon" aria-hidden="true">&#9733;</span>
-               </button>
-               <!-- Type-to-filter (RDR9). Wraps onto its own header line, so it sticks
-                    with the header inside the overlay's scroll. picker.ts narrows the
-                    ALREADY-RENDERED rows by folded substring (a visibility pass, never
-                    a rebuild — the unread badges on them survive); on the Manage face
-                    it reads "Find a feed…". -->
-               <div class="srr-picker-search">
-                  <span class="srr-search-icon" aria-hidden="true"></span>
-                  <input type="search" class="srr-picker-search-input" aria-label="Filter feeds and tags" placeholder="Filter feeds…" autocomplete="off" enterkeyhint="done" />
-                  <button class="srr-picker-search-clear" aria-label="Clear filter" title="Clear filter" hidden>&times;</button>
+         <!-- The lane sheet (D97, spec §3.5): the feed picker as a bottom sheet
+              (ephemeral; not hash-routed). The section is the full-viewport layer:
+              the dimmed scrim, a tap on which closes the sheet, and the modal
+              dialog assistive tech sees. Touches on the scrim land on the section,
+              so they never reach the list underneath, which keeps its scroll
+              position untouched. .srr-picker-sheet is the panel, rising from the
+              bottom at half height (data-detent="half" on the section; "full" for
+              the Manage face, or after a drag up). Top to bottom: the grip row
+              (the drag handle between the detents, and ⌄, the focusable dismiss),
+              the list's own scroller, then the controls strip on the sheet's
+              bottom edge, under the thumb: after the list in the DOM as on
+              screen, so Tab walks the rows, then the controls. Two faces (D82)
+              share this skeleton: the FILTER face, opened by a tap on the lane
+              capsule (.srr-lane-name), into whose .srr-picker-filter picker.ts
+              renders the tag groups, the watch rules and the feed rows (chips,
+              health tints, inline ×N unread counts), scrolled so the current
+              lane's row sits just above the controls; picking one closes the
+              sheet and re-filters the list. The MANAGE face, opened only by the
+              settings menu's "Manage feeds…" (picker.openManage), has "Manage
+              feeds" (the store card) and "Add feed…" in the strip, then every
+              feed once under plain tag captions, a feed row opening the feed
+              card (the editor). picker.ts swaps the title, the strip's controls
+              and the search placeholder with the face. -->
+         <section class="srr-picker" role="dialog" aria-modal="true" aria-label="Feeds" hidden>
+            <div class="srr-picker-sheet">
+               <!-- The grip row: the handle says the sheet drags (picker.ts drags
+                    the whole row between the detents; the list below only ever
+                    scrolls), and ⌄ is the dismiss for keyboard and screen-reader
+                    users, who cannot drag. -->
+               <div class="srr-picker-grip">
+                  <span class="srr-picker-handle" aria-hidden="true"></span>
+                  <button class="srr-picker-close" aria-label="Close" title="Close">
+                     <svg class="srr-dismiss-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9.5l6 6 6-6" /></svg>
+                  </button>
                </div>
-            </header>
-            <div class="srr-picker-filter" aria-label="Filter"></div>
+               <!-- The list's scroller: it owns the panel's scrollTop (the lane
+                    placement, the Manage face's remembered offset, the query's park
+                    at the top), and a coarse pointer's open focuses it, so it is a
+                    named group (picker.ts renames it "Manage feeds" on that face). -->
+               <div class="srr-picker-scroll" role="group" aria-label="Feeds and tags">
+                  <div class="srr-picker-filter" aria-label="Filter"></div>
+               </div>
+               <!-- The controls strip, in visual order: the title, ★, then "Add
+                    feed…" or "Show read" at the row's far end; the search on its own
+                    row below. -->
+               <header class="srr-picker-head">
+                  <!-- The title is the All control on the Filter face (D83): "Feeds"
+                       with the store-wide unread count, a tap picking the All lane;
+                       the Manage face's title is the store card's control instead:
+                       "Manage feeds", a tap opening "All feeds" (the pulse, Fetch all,
+                       Maintenance…). picker.ts swaps them with the face (the hidden
+                       property). -->
+                  <h2 class="srr-picker-title">
+                     <button class="srr-picker-all" type="button" title="Show all feeds">Feeds<span class="srr-picker-all-count"></span></button>
+                     <button class="srr-picker-title-manage" type="button" hidden title="All feeds">Manage feeds</button>
+                  </h2>
+                  <!-- ★ — the saved lane as a toggle (D83, D84): pressed while the lane
+                       is a saved lane; a press is a modifier on the lane shown (All ⇄ the
+                       plain queue, a feed or tag lane ⇄ its saved set, app.ts composes
+                       it) with the sheet staying open (like Show read). While pressed the
+                       Filter face is its saved face: the feeds with saved articles and
+                       their saved counts, Show read hidden. Absent while nothing is saved
+                       and on the Manage face; picker.ts syncs it on every render(). -->
+                  <button class="srr-picker-saved" aria-pressed="false" aria-label="Saved articles" title="Saved articles" hidden>
+                     <span class="srr-picker-saved-icon" aria-hidden="true">&#9733;</span>
+                  </button>
+                  <!-- The Manage face's one extra control (admin-integration design §4.6,
+                       D82): "Add feed…" opens the empty feed editor. picker.ts shows it
+                       with that face alone (the hidden property). -->
+                  <button class="srr-picker-add" hidden>Add feed…</button>
+                  <!-- The unread-only view toggle (was in the settings menu). aria-pressed
+                       tracks the mode — pressed = read articles shown; picker.ts syncs it,
+                       and hides it on the Manage face, which lists every feed. -->
+                  <button class="srr-picker-showread" aria-pressed="false" title="Show read articles">Show read</button>
+                  <!-- Type-to-filter (RDR9), the strip's second row, full width.
+                       picker.ts narrows the ALREADY-RENDERED rows by folded substring (a
+                       visibility pass, never a rebuild — the unread badges on them
+                       survive); on the Manage face it reads "Find a feed…". -->
+                  <div class="srr-picker-search">
+                     <span class="srr-search-icon" aria-hidden="true"></span>
+                     <input type="search" class="srr-picker-search-input" aria-label="Filter feeds and tags" placeholder="Filter feeds…" autocomplete="off" enterkeyhint="done" />
+                     <button class="srr-picker-search-clear" aria-label="Clear filter" title="Clear filter" hidden>&times;</button>
+                  </div>
+               </header>
+            </div>
          </section>
-         <!-- The bottom bar, in two SEGMENTS — one per pane. Split view parks
-              .srr-tb-pane exactly over the list pane and .srr-tb-reader over
-              the reading column, so a control sits above the surface it acts
-              on: the now-viewing readout and the filter funnel govern the
-              LIST, and pinned over the article instead they were ~700px from
-              the pane they steer. The readout is a button — tapping it opens
-              the anchored settings menu; the filter button opens the filter
-              picker overlay; the open-article button jumps to the article you
-              were reading (the tap counterpart of the reader's back button);
-              the reader's next pill doubles as the frontier-menu anchor
-              (right-click / long-press).
-              Below the split breakpoint the two wrappers are display:contents
-              (styles.css), so every button is a direct grid item of the bar
-              again and the phone templates place exactly the elements they
-              always did. That retires the DOM-interleaving trick this bar used
-              to encode — the phone reader bar now NAMES its columns, because
-              one filter button shared by both surfaces cannot be ordered
-              correctly for both by document order alone. The other surface's
-              controls are display:none per the view rules in styles.css. -->
+         <!-- The floating controls (D97). The bar is gone: nav.srr-toolbar is an
+              invisible, pointer-transparent layer at the bottom of the screen,
+              and only its capsules take a touch — round 44px glass buttons and
+              44px-tall pills, translucent over the content, which scrolls on
+              underneath and can always be scrolled clear of them (styles.css
+              re-bases every bottom reserve on tokens.css's --controls-h).
+              Two SEGMENTS, one per pane: .srr-tb-pane holds what acts on the
+              LIST (the split pane toggle, ··· settings, the lane capsule, and
+              the phone list's Read pill), .srr-tb-reader what acts on the
+              ARTICLE (back, prev, next, save). Split view floats each segment
+              over its own pane, so a control still sits over the surface it
+              acts on; below the split breakpoint both wrappers are
+              display:contents and the layer is one flex row, ordered per
+              surface by `order` — the lane capsule is shared by the list
+              (··· · lane · Read) and the reader (back · lane · ★ · Next). The
+              lane capsule replaces the readout and the filter funnel: its name
+              opens the lane picker, a swipe on it steps the lane (lane-swipe.ts
+              moves .srr-lane-track and fills .srr-lane-peek with the
+              neighbour), and its ‹ › edges are buttons where the pointer is
+              fine. Scrolling the content down shrinks each surface's capsules
+              (gestures.ts: body.srr-list-compact / body.srr-reader-compact),
+              scrolling up restores them. The reader's next pill doubles as the
+              mark-menu anchor (right-click / long-press). -->
          <nav class="srr-toolbar" aria-label="Article navigation">
             <span class="srr-tb-pane">
                <!-- Split-view only: collapse / restore the list pane. aria-expanded
@@ -239,32 +268,47 @@
                <button class="srr-pane-toggle" aria-expanded="true" aria-controls="srr-list" aria-keyshortcuts="l" aria-label="Hide list" title="Hide list (L)">
                   <span class="srr-pane-toggle-icon" aria-hidden="true"></span>
                </button>
-               <button class="srr-open-reader" aria-label="Open the current article" title="Article">
-                  <span class="srr-open-reader-icon" aria-hidden="true"></span>
-               </button>
-               <button class="srr-feed" aria-haspopup="menu" aria-label="Settings" title="Settings">
-                  <span class="srr-feed-name"></span>
-                  <!-- The visible "more" mark: the readout names the lane AND opens
-                       the settings menu, and without this nothing on screen said
-                       the second part. Drawn in CSS, so it inherits the readout's
-                       color (its source tint included). -->
-                  <span class="srr-feed-more" aria-hidden="true"></span>
-               </button>
-               <button class="srr-filter" aria-haspopup="dialog" aria-label="Filter by feed or tag" title="Filter by feed or tag">
-                  <svg class="srr-filter-icon" viewBox="0 0 24 24" aria-hidden="true">
-                     <path d="M3.5 5h17l-6.6 7.6v5.1l-3.8 2v-7.1z" />
+               <!-- ··· — the settings menu (menus.ts openSettingsMenu), anchored here. -->
+               <button class="srr-settings" aria-haspopup="menu" aria-label="Settings" title="Settings">
+                  <svg class="srr-settings-icon" viewBox="0 0 24 24" aria-hidden="true">
+                     <circle cx="5.5" cy="12" r="1.7" />
+                     <circle cx="12" cy="12" r="1.7" />
+                     <circle cx="18.5" cy="12" r="1.7" />
                   </svg>
                </button>
+               <!-- The lane capsule. reader.paintLaneLabel names the lane on
+                    .srr-lane-label (nav.filterLabel), tints .srr-lane with a
+                    single feed's source colour (data-src) and flags any lane
+                    but All (srr-filter-on); the name's accessible name says the
+                    lane and what a tap does. -->
+               <div class="srr-lane">
+                  <button class="srr-lane-prev" type="button" aria-label="Previous lane" title="Previous lane (W)">
+                     <svg class="srr-lane-step-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 6.5L9 12l5.5 5.5" /></svg>
+                  </button>
+                  <button class="srr-lane-name" type="button" aria-haspopup="dialog" aria-label="Lane: All. Tap for every feed and tag" title="Lane: All. Tap for every feed and tag">
+                     <span class="srr-lane-track">
+                        <span class="srr-lane-label"></span>
+                        <span class="srr-lane-peek" aria-hidden="true"></span>
+                     </span>
+                  </button>
+                  <button class="srr-lane-next" type="button" aria-label="Next lane" title="Next lane (S)">
+                     <svg class="srr-lane-step-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 6.5L15 12l-5.5 5.5" /></svg>
+                  </button>
+               </div>
+               <!-- The Read pill (phone list): enterReader, the article you were
+                    reading, else the oldest unseen, else the newest — the tap
+                    counterpart of the reader's back button. Its count is the
+                    lane's unread (reader.paintReadCount). -->
+               <button class="srr-open-reader" aria-label="Start reading" title="Start reading"><span class="srr-read-count" aria-hidden="true"></span><span class="srr-open-reader-icon" aria-hidden="true"></span></button>
             </span>
             <span class="srr-tb-reader">
                <button class="srr-back" aria-label="Back to list" title="Back to list">
                   <span class="srr-back-icon" aria-hidden="true"></span>
-                  <!-- Active-filter breadcrumb: names the filtered list this button
-                       returns to (#tag / feed name / ★ Saved). Empty (hidden) when
-                       reading the full unfiltered wire. aria-hidden: the button's
-                       aria-label carries the filter for AT (app.ts). -->
-                  <span class="srr-back-label" aria-hidden="true"></span>
                </button>
+               <!-- Kept in the DOM everywhere: under a coarse pointer below the
+                    split breakpoint it is visually hidden but still focusable and
+                    announced (the one-finger pager is the touch way back, and a
+                    screen reader cannot use it). -->
                <button class="srr-prev" disabled aria-label="Previous article" aria-keyshortcuts="ArrowLeft a" title="Previous article (←/A)">
                   <span class="srr-prev-icon" aria-hidden="true"></span>
                </button>
@@ -280,7 +324,7 @@
             </span>
          </nav>
          <!-- Podcast mini-player (player.ts) — the transport for whatever is
-              playing right now, a sibling of the toolbar it stacks on top of.
+              playing right now, a sibling of the floating controls it stacks on top of.
               The bar owns NO media element of its own: the article's live
               <audio>/<video> is MOVED in here — one atomic appendChild, which
               the HTML spec's "removed from a Document" pause steps let through
@@ -335,8 +379,8 @@
                <p class="srr-player-empty">Nothing queued. Tap + beside an episode to add it.</p>
             </section>
          </div>
-         <!-- The player dock (player/view.ts): a floating corner circle over the
-              toolbar, at the reading column's right edge, shown while there is
+         <!-- The player dock (player/view.ts): a floating corner circle above the
+              floating controls, at the reading column's right edge, shown while there is
               an episode or a queue and the player view is closed. Tap opens the
               view; a long-press, right-click or Shift+F10 plays / pauses. The
               ring is the episode's progress, in its feed's colour; the level

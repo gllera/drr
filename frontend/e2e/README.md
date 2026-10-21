@@ -64,12 +64,21 @@ needs the Chromium that `puppeteer` installs under `~/.cache/puppeteer/`.
   the proxy's log from a point on. `openPage(browser, url)` returns the page and a `close()` that
   first fires `online` and **drains** the outbox (`drain`: wait until `drr-outbox` is gone; it
   fires `online` itself only with `{ kick: true }`), so a mark one case made is on the server
-  before the next case starts.
+  before the next case starts. For the floating controls and the lane sheet (D97):
+  `openLaneSheet` (tap the lane capsule's name), `waitSheet(p, detent?)` (the sheet up, at that
+  detent, its rise played out: wait for it before a coordinate click, a geometry read or an axe
+  pass), `waitSheetClosed`, and `$controlsTop(p, scope?)`, the top edge of the capsules on screen
+  (the layer itself is invisible, and its phone segments have no box).
 - `browser/split-kit.ts` — the split view's store and helpers, shared by its two files
   (`split.e2e.test.ts`, `split-sync.e2e.test.ts`).
 
 ## Gotchas
 
+- Headless Chrome reports `pointer: none` without touch emulation, and Puppeteer cannot emulate
+  `pointer`: a page is never `(pointer: fine)` here. A `hasTouch` viewport (set before the load)
+  is `(pointer: coarse)`. So the touch-only rules (the lane capsule's swipe, its hidden ‹ ›
+  buttons, the phone reader's visually hidden ‹) need a `hasTouch` page, and the fine-pointer
+  branches (the sheet's search focus on open) are the unit suite's to pin.
 - An article response is a gzip member sent with `Content-Encoding: gzip`: the browser inflates
   it, and nothing in a test should decode it again.
 - Every request must reach serve with a loopback `Host`; the proxy forwards the page's own

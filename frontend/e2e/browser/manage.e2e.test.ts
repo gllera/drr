@@ -18,7 +18,19 @@ import { startDrr, type DrrServe } from "../drr-serve"
 import { nItems, pubDate, rssFeed } from "../fixtures"
 import { feedServer, type FeedServer } from "../harness"
 import { launchBrowser, waitList, withPage } from "./helpers"
-import { api, clickMenuItem, mark, openPage, quiet, since, sleep, waitLogged } from "./kit"
+import {
+   api,
+   clickMenuItem,
+   mark,
+   openLaneSheet,
+   openPage,
+   quiet,
+   since,
+   sleep,
+   waitLogged,
+   waitSheet,
+   waitSheetClosed,
+} from "./kit"
 
 // An RSS 2.0 document with a <channel>: the add case reads the feed's title
 // off the wire (POST /api/resolve), and fixtures.ts's rssFeed() nests its
@@ -34,12 +46,6 @@ const rss2 = (title: string, items: Array<{ title: string; link: string; guid: s
       )
       .join("") +
    `</channel></rss>`
-
-const waitPicker = (p: Page) =>
-   p.waitForFunction(() => {
-      const el = document.querySelector(".srr-picker") as HTMLElement | null
-      return !!el && !el.hidden
-   })
 
 // A manage dialog with the given class is open and, when `title` is given,
 // its heading reads it ("Edit feed #0", "Add feed", "Recipes", …).
@@ -112,18 +118,19 @@ const waitRowTitle = (p: Page, id: number, want: string) =>
       want,
    )
 
-// The settings menu (the now-viewing readout) → one of its dialog openers.
+// The settings menu (···) → one of its dialog openers.
 const openFromSettings = async (p: Page, label: string) => {
-   await p.click(".srr-feed")
+   await p.click(".srr-settings")
    await p.waitForSelector(".srr-ctxmenu")
    expect(await clickMenuItem(p, label)).toBe(true)
 }
 // The picker's Manage face has one way in (D82): the menu's "Manage feeds…".
-// Resolves once the face is up with its rows.
+// Resolves once the face is up with its rows and the sheet, at full height
+// (D97), has stopped rising.
 const openManage = async (p: Page) => {
    await openFromSettings(p, "Manage feeds…")
-   await waitPicker(p)
    await p.waitForSelector(".srr-picker.srr-picker-managemode a.srr-manage-row")
+   await waitSheet(p, "full")
 }
 // The feed card's readouts in document order, as feed-health.ts builds them
 // and the editor seats them: the status block in the head beside the title
@@ -259,7 +266,7 @@ describe("browser: the management dialogs", () => {
       }
    })
 
-   // The two faces (D82): the toolbar's filter button opens the Filter face
+   // The two faces (D82): the lane capsule's name opens the Filter face
    // ("Feeds", no "Add feed…"), the settings menu the Manage face ("Manage
    // feeds", "Add feed…" shown). On the Manage face the header's "Add feed…"
    // opens the empty, URL-first editor; Enter in the URL field probes it (POST
@@ -270,14 +277,13 @@ describe("browser: the management dialogs", () => {
    it("the Manage face adds a feed from its URL", async () => {
       const [page, close] = await open()
       try {
-         await page.click(".srr-filter")
-         await waitPicker(page)
+         await openLaneSheet(page)
          expect(await page.$eval(".srr-picker-all", (e) => e.firstChild!.textContent)).toBe("Feeds")
          expect(await page.$eval(".srr-picker", (e) => e.classList.contains("srr-picker-managemode"))).toBe(false)
          expect(await page.$eval(".srr-picker-add", (e) => (e as HTMLElement).hidden)).toBe(true)
          expect(await page.$(".srr-picker-manage")).toBeNull()
          await page.keyboard.press("Escape")
-         await page.waitForFunction(() => (document.querySelector(".srr-picker") as HTMLElement | null)?.hidden)
+         await waitSheetClosed(page)
 
          await openManage(page)
          expect(await page.$eval(".srr-picker-title-manage", (e) => e.textContent)).toBe("Manage feeds")

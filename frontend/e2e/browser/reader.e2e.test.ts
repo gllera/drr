@@ -18,7 +18,7 @@ import { startDrr, type DrrServe } from "../drr-serve"
 import { nItems, rssFeed } from "../fixtures"
 import { feedServer, type FeedServer } from "../harness"
 import { $rowTitles, $rowTop, launchBrowser, waitList, waitReader, waitTitle, withPage } from "./helpers"
-import { api, drain, fetchInTurn, mark, openPage, since, sleep } from "./kit"
+import { $controlsTop, api, drain, fetchInTurn, mark, openLaneSheet, openPage, since, sleep } from "./kit"
 
 // Tagged 6-article store. Feeds seeded in turn (fetchInTurn, D75) → ids: news0,news1 (0,1)
 // · tech0,tech1 (2,3) · sport0,sport1 (4,5). Latest = sport1.
@@ -61,10 +61,10 @@ const waitBoot = (p: Page) =>
       { timeout: 20000 },
    )
 
-// Open the filter picker and press its ★ (the saved lane as a toggle, D83):
+// Open the lane sheet and press its ★ (the saved lane as a toggle, D83):
 // the panel stays open, so close it before reading the list underneath.
 async function pickSaved(page: Page): Promise<void> {
-   await page.click(".srr-filter")
+   await openLaneSheet(page)
    await page.waitForSelector(".srr-picker .srr-picker-saved:not([hidden])", { timeout: 20000 })
    await page.click(".srr-picker .srr-picker-saved")
    await page.waitForFunction(
@@ -148,7 +148,7 @@ describe("browser: the reader over the read API", () => {
          await page.keyboard.press("ArrowLeft")
          await waitTitle(page, "tech title 1")
 
-         // Back to the list via the toolbar back button.
+         // Back to the list via the back capsule.
          await page.click(".srr-back")
          await waitList(page)
          expect(await page.$eval(".srr-reader", (e) => (e as HTMLElement).hidden)).toBe(true)
@@ -190,33 +190,36 @@ describe("browser: the reader over the read API", () => {
    })
 
    // Stepping the selection DOWN (older) must keep the highlighted row clear of
-   // the toolbar fixed to the bottom of the viewport — otherwise the row you just
-   // selected is parked behind it and you can't see it.
-   it("keeps the downward-stepped selection above the bottom toolbar", async () => {
+   // the floating controls at the bottom of the viewport (D97) — otherwise the
+   // row you just selected is parked behind the capsules and you can't see it.
+   it("keeps the downward-stepped selection above the floating controls", async () => {
       const [page, close] = await open()
       try {
          // Short viewport so stepping to the oldest row must scroll the list and
-         // could collide with the bottom toolbar.
+         // could collide with the capsules.
          await page.setViewport({ width: 500, height: 320 })
          await waitList(page)
          await waitCurrent(page, "news title 0") // opens at the first unread, selected
          // Climb to the newest, then step back DOWN to the oldest so the final
-         // downward step has to scroll the list toward the bottom toolbar.
+         // downward step has to scroll the list toward the capsules.
          for (let i = 0; i < 5; i++) await page.keyboard.press("d") // newer ×5 → the newest row
          await waitCurrent(page, "sport title 1")
          for (let i = 0; i < 5; i++) await page.keyboard.press("a") // older ×5 → the oldest row
          await waitCurrent(page, "news title 0")
-         // The selected row sits ENTIRELY above the (visible) toolbar.
-         const clear = await page.evaluate(() => {
+         // The selected row sits ENTIRELY above the capsules' top edge. The
+         // layer (.srr-toolbar) is invisible and its phone segments have no box,
+         // so the edge is the capsules' own ($controlsTop).
+         const r = await page.evaluate(() => {
             const row = [...document.querySelectorAll(".srr-list a.srr-row")].find((e) =>
                e.classList.contains("srr-row-current"),
             )!
-            const bar = document.querySelector(".srr-toolbar")!
-            const r = row.getBoundingClientRect()
-            const b = bar.getBoundingClientRect()
-            return r.bottom <= b.top + 0.5 && r.top >= 0 // above the toolbar and on screen
+            const b = row.getBoundingClientRect()
+            return { top: b.top, bottom: b.bottom }
          })
-         expect(clear).toBe(true)
+         const top = await $controlsTop(page)
+         expect(top, "the capsules measured").toBeLessThan(320)
+         expect(r.top, "the row on screen").toBeGreaterThanOrEqual(0)
+         expect(r.bottom, `the row (${r.bottom}) above the capsules (${top})`).toBeLessThanOrEqual(top + 0.5)
       } finally {
          await close()
       }
@@ -313,15 +316,19 @@ describe("browser: the reader over the read API", () => {
          await waitCurrent(page, "news title 1")
          expect(await $rowTitles(page)).toEqual(["tech title 1", "tech title 0", "news title 1"])
          expect(since(d, at, /^GET \/api\/list\?lane=t%3Aworld&unread=1&at=first_unread&i=[0-9a-f]+$/)).toHaveLength(1)
-         const sel = await page.evaluate(() => {
+         // The selected row is fully on screen: under the top edge and clear of
+         // the capsules' top edge (D97).
+         const r = await page.evaluate(() => {
             const row = [...document.querySelectorAll(".srr-list a.srr-row")].find((e) =>
                e.classList.contains("srr-row-current"),
             )!
-            const r = row.getBoundingClientRect()
-            const b = document.querySelector(".srr-toolbar")!.getBoundingClientRect()
-            return r.top >= 0 && r.bottom <= b.top + 0.5
+            const b = row.getBoundingClientRect()
+            return { top: b.top, bottom: b.bottom }
          })
-         expect(sel).toBe(true) // the selected row is fully on screen
+         const top = await $controlsTop(page)
+         expect(Number.isFinite(top), "the capsules measured").toBe(true)
+         expect(r.top).toBeGreaterThanOrEqual(0)
+         expect(r.bottom, `the row (${r.bottom}) above the capsules (${top})`).toBeLessThanOrEqual(top + 0.5)
       } finally {
          await close()
       }
@@ -512,7 +519,7 @@ describe("browser: the reader over the read API", () => {
    })
 
    // ★ is a modifier on the lane (D84): pressed on a feed lane it opens THAT
-   // lane's saved set — the hash `#!~saved+<feed id>`, the readout "★ <feed>",
+   // lane's saved set — the hash `#!~saved+<feed id>`, the lane capsule "★ <feed>",
    // the list only that feed's saves, the other feeds' left out — and pressed
    // again it returns to the lane it scoped. The panel stays open across both
    // presses (D83), so the list is read with it closed.
@@ -522,8 +529,8 @@ describe("browser: the reader over the read API", () => {
       const [page, close] = await open("#!2") // the Sport lane
       try {
          await waitList(page)
-         expect(await page.$eval(".srr-feed-name", (e) => e.textContent)).toBe("Sport")
-         await page.click(".srr-filter")
+         expect(await page.$eval(".srr-lane-label", (e) => e.textContent)).toBe("Sport")
+         await openLaneSheet(page)
          await page.waitForSelector(".srr-picker .srr-picker-saved:not([hidden])", { timeout: 20000 })
          await page.click(".srr-picker .srr-picker-saved")
          await page.waitForFunction(
@@ -532,7 +539,7 @@ describe("browser: the reader over the read API", () => {
          )
          expect(await page.evaluate(() => location.hash)).toBe("#!~saved+2")
          expect(await page.$eval(".srr-picker", (e) => (e as HTMLElement).hidden)).toBe(false)
-         expect(await page.$eval(".srr-feed-name", (e) => e.textContent)).toBe("★ Sport")
+         expect(await page.$eval(".srr-lane-label", (e) => e.textContent)).toBe("★ Sport")
          await page.keyboard.press("Escape")
          await page.waitForFunction(() => (document.querySelector(".srr-picker") as HTMLElement).hidden)
          await waitList(page)
@@ -542,7 +549,7 @@ describe("browser: the reader over the read API", () => {
          expect(await $rowTitles(page)).toEqual(["sport title 1"]) // news title 0 is saved, but not Sport's
 
          // ★ again: back on the scope, the plain Sport lane.
-         await page.click(".srr-filter")
+         await openLaneSheet(page)
          await page.waitForSelector(".srr-picker .srr-picker-saved:not([hidden])", { timeout: 20000 })
          await page.click(".srr-picker .srr-picker-saved")
          await page.waitForFunction(
@@ -550,7 +557,7 @@ describe("browser: the reader over the read API", () => {
             { timeout: 20000 },
          )
          expect(await page.evaluate(() => location.hash)).toBe("#!2")
-         expect(await page.$eval(".srr-feed-name", (e) => e.textContent)).toBe("Sport")
+         expect(await page.$eval(".srr-lane-label", (e) => e.textContent)).toBe("Sport")
          await page.keyboard.press("Escape")
          await page.waitForFunction(() => (document.querySelector(".srr-picker") as HTMLElement).hidden)
          await waitList(page)
@@ -625,7 +632,7 @@ describe("browser: the reader over the read API", () => {
             await waitList(page)
             // The Bulk lane opens at its first unread: its oldest article.
             await waitCurrent(page, "bulk title 0")
-            await page.click(".srr-filter")
+            await openLaneSheet(page)
             await page.waitForSelector(".srr-picker-showread", { visible: true })
             expect(await page.$eval(".srr-list", (e) => (e as HTMLElement).hidden)).toBe(false)
             // Flip "Show read" — the surface beneath rerenders in place.

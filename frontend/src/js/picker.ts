@@ -1,19 +1,33 @@
-// picker.ts — the feed / tag picker: a full-viewport overlay with TWO FACES
-// (admin-integration design §4.6, D82) that share only the list container and
-// the close chevron. Ephemeral (not hash-routed) and fixed-position, so the
-// list underneath keeps its scroll position untouched while it's open.
+// picker.ts — the feed / tag picker: the lane sheet (D97, spec §3.5), a bottom
+// sheet over a dimmed scrim with TWO FACES (admin-integration design §4.6, D82)
+// that share only the list container and the sheet's chrome. Ephemeral (not
+// hash-routed) and fixed-position, so the list underneath keeps its scroll
+// position untouched while it's open.
 //
-// The FILTER face (reading) is what the toolbar's filter button (.srr-filter,
-// both surfaces) opens: the title (All, with the store-wide unread, D83), the
-// header's ★ (the saved lane as a toggle), the tag groups, WATCH and the feed
-// rows — source-color chips, health-tinted labels, unread badges.
-// Picking a row closes the overlay and re-filters the LIST (app.ts onSelect →
-// selectTokens). It also owns the header "Show read" toggle
+// THE SHEET. The section (root) is the scrim, and a tap on it closes the sheet
+// (hooks.onClose, as ⌄ and Escape do). .srr-picker-sheet is the panel, at one
+// of two detents (data-detent on the root): "half" for the Filter face, "full"
+// for the Manage face, every open starting from its face's own. The grip row
+// on its top edge drags it between them (up to full, down to half, down from
+// half closes), and nothing else does: a finger on the list scrolls the list,
+// and the controls strip on the sheet's bottom edge (the title, ★, Show read or
+// "Add feed…", the search), under the thumb, stays put. The Filter and saved
+// faces open scrolled so the current lane's row sits just above that strip. On
+// open a fine pointer lands in the search (type to filter at once), a coarse
+// one on the list's scroller (a keyboard would cover the list). It is a modal
+// dialog: Tab cycles inside the sheet, and no wheel or scrolling key reaches
+// the page underneath.
+//
+// The FILTER face (reading) is what a tap on the lane capsule (.srr-lane-name)
+// opens: the strip's title (All, with the store-wide unread, D83), its ★ (the
+// saved lane as a toggle), the tag groups, WATCH and the feed rows —
+// source-color chips, health-tinted labels, unread badges.
+// Picking a row closes the sheet and re-filters the LIST (app.ts onSelect →
+// selectTokens). It also owns the strip's "Show read" toggle
 // (the unread-only view mode — onToggleShowRead flips it via app.ts, which
 // reconciles the surface underneath, then the picker re-renders its own
-// rows). The remaining settings live on the now-viewing readout's anchored
-// menu (menus.ts openSettingsMenu), which borrows renderStatus() below for
-// its status footer.
+// rows). The remaining settings live on the settings menu (menus.ts
+// openSettingsMenu), which borrows renderStatus() below for its status footer.
 //
 // While a SAVED lane is shown the Filter face is its SAVED face (D84): the
 // title counts the saved total and stands for the plain queue, the rows are
@@ -24,24 +38,25 @@
 // token) and ★ stays pressed.
 //
 // The MANAGE face (operating) is entered only from that menu's "Manage
-// feeds…" row (openManage) and left by closing the panel: "Manage feeds" (the
+// feeds…" row (openManage) and left by closing the sheet: "Manage feeds" (the
 // title, a tap opening the store card: pulse, "Fetch all", "Maintenance…")
-// and "Add feed…" in the header, a "Find a feed…" box, then every feed
+// and "Add feed…" in the strip, a "Find a feed…" box, then every feed
 // exactly once under plain tag captions — a caption opens the tag's rollup
 // card — each row with its host and its health note. No counts, no scope
 // chips, no WATCH, and independent of "Show read": the
 // never-fetched and fully-read feeds one manages are listed. A feed row tap
 // opens the feed card, which is the editor (manage/feed-editor.ts, a native
-// <dialog> above the overlay; its Health and Content sections are
+// <dialog> above the sheet; its Health and Content sections are
 // manage/feed-health.ts's). The store and tag cards stay on the reader's own
 // .srr-info-dialog overlay, built from the same info-grid primitives.
 //
 // RDR9 ("picker ergonomics at scale") adds two things to the panel, both of
-// them local to this module: a type-to-filter row search in the header and a
-// remembered scroll offset across opens (per face).
+// them local to this module: a type-to-filter row search in the strip and a
+// remembered scroll offset across opens, which since D97 only the Manage face
+// reads back (the Filter and saved faces open at the current lane instead).
 import { VERSION } from "./base"
 import * as data from "./data"
-import { openModal } from "./dropdown"
+import { openModal, wrapTabFocus } from "./dropdown"
 import { countBadge, el, formatBytes, isStale, stampSrc, timeAgoProse } from "./fmt"
 import { errText } from "./manage/api"
 import { addFeed, editFeed } from "./manage/feed-editor"
@@ -65,45 +80,63 @@ type Feed = data.Feed
 
 export type PickerHooks = {
    // Pick a filter (feed id / tag / a watch key / "" for the title). The caller
-   // closes the overlay and shows that lane — on the saved face, that row's
+   // closes the sheet and shows that lane — on the saved face, that row's
    // saved set (`~saved` + the token; "" the plain queue), D84.
    onSelect: (token: string) => void
-   // Escape / ✕ → close the overlay back to the list.
+   // ⌄, a tap on the scrim or the grip dragged down from half height (and
+   // Escape, app.ts's own) → close the sheet back to the surface underneath.
    onClose: () => void
    // Flip the unread-only ("Show read") view mode. app.ts owns the nav flip + the
    // surface reconciliation (list rebuild / reader re-probe); the picker only
    // re-renders its own rows afterward (their visibility tracks the mode).
    onToggleShowRead: () => void
-   // The header's ★ toggle (D83, D84): ★ is a modifier on the lane shown —
+   // The strip's ★ toggle (D83, D84): ★ is a modifier on the lane shown —
    // All ⇄ the plain queue, a feed or tag lane ⇄ its saved set — app.ts
-   // composes the target. Like onToggleShowRead, the overlay stays open; the
+   // composes the target. Like onToggleShowRead, the sheet stays open; the
    // picker re-renders through the pickerRows effect when the lane moves.
    onToggleSaved: () => void
 }
 
+// The section: the full-viewport scrim, and the element isOpen() reads.
 let root: HTMLElement
+// The panel on the scrim, and the Tab trap's container.
+let sheet: HTMLElement
+// The list's scroller: it owns the panel's scrollTop (the lane placement, the
+// Manage face's remembered offset, the query's park at the top), and it is
+// where a coarse pointer's open puts the focus.
+let scroller: HTMLElement
 let filterBox: HTMLElement
-// The header's title. On the Filter face it is the All control (D83): the
+// The sheet's height (D97): "half" is where the Filter face opens, "full"
+// where the Manage face does; the grip drags between them.
+type Detent = "half" | "full"
+// How far the grip must travel to move the sheet one detent (or close it from
+// half): a deliberate pull, well past a tap's wobble.
+const DETENT_DRAG_PX = 80
+// The grip drag in flight: its pointer and where it went down.
+let drag: { id: number; y0: number } | null = null
+// Whether the press the next click ends began on the scrim itself (setupScrim).
+let scrimDown = false
+// The strip's title. On the Filter face it is the All control (D83): the
 // "Feeds" button with the store-wide unread count, a tap picking the All
 // lane; the Manage face shows its own "Manage feeds" button instead, a tap
 // opening the store card ("All feeds").
 let allBtn: HTMLButtonElement
 let allCount: HTMLElement
 let manageTitle: HTMLButtonElement
-// The header's ★ — the saved lane as a toggle (D83): pressed while the lane
+// The strip's ★ — the saved lane as a toggle (D83): pressed while the lane
 // is ★ Saved; absent while nothing is saved and on the Manage face.
 let savedBtn: HTMLButtonElement
-// The header's "Show read" toggle button — aria-pressed tracks the mode (pressed
+// The strip's "Show read" toggle button — aria-pressed tracks the mode (pressed
 // = read articles shown = unread-only OFF), synced on every render(). Filter
 // face only: the Manage face lists every feed whatever the mode.
 let showReadBtn: HTMLElement
-// The header's "Add feed…" button — the Manage face's one extra control.
+// The strip's "Add feed…" button — the Manage face's one extra control.
 let addBtn: HTMLButtonElement
 // What a row tap MEANS. "pick" is the Filter face's row mode; "manage" IS the
 // Manage face (D82) — a different row set, not a different meaning for the same
 // rows — and nothing toggles into or out of it but openManage() and open().
-// Ephemeral — reset to "pick" on every open(), so the overlay always comes up
-// as the Filter face.
+// Ephemeral — set on every open, so open() always comes up as the Filter
+// face.
 type RowMode = "pick" | "manage"
 let rowMode: RowMode = "pick"
 let hooks: PickerHooks
@@ -119,7 +152,10 @@ let query = ""
 let preQueryTop = 0
 // The "no rows match" note, created with the rows so applyQuery only toggles it.
 let emptyNote: HTMLElement | null = null
-// Scroll memory across opens (RDR9). Module state, deliberately NOT
+// Scroll memory across opens (RDR9), the Manage face's alone since D97: only
+// a Manage-face close writes it and only a Manage-face open reads it back, so
+// the Filter face, which opens at the current lane instead, never costs it its
+// offset. Module state, deliberately NOT
 // localStorage: it is a within-session convenience ("I was halfway down the
 // feed list a moment ago"), and after a reload the row set is rebuilt from a
 // store that may have changed underneath, so a persisted offset would land
@@ -128,10 +164,11 @@ let emptyNote: HTMLElement | null = null
 let scrollMemo: { sig: string; top: number } | null = null
 // Signature of the rows currently rendered (see rowSignature).
 let rowSig = ""
-// Focus restore target across open/close — the readout button that opened the
-// overlay (mirrors the modals' restore discipline).
+// Focus restore target across open/close — the control that opened the sheet
+// (the lane capsule, the settings button) — mirroring the modals' restore
+// discipline.
 let restoreFocus: HTMLElement | null = null
-// The feed / tag info modal (a top-level sibling of the picker overlay, like the
+// The feed / tag info modal (a top-level sibling of the picker sheet, like the
 // image-proxy / backup dialogs). Refs grabbed in setup(); closeInfo holds the
 // open dialog's teardown for its ✕ button.
 let infoDialog: HTMLElement | null = null
@@ -142,7 +179,17 @@ let closeInfo: (() => void) | null = null
 export function setup(el: HTMLElement, h: PickerHooks): void {
    root = el
    hooks = h
+   sheet = el.querySelector(".srr-picker-sheet") as HTMLElement
+   scroller = el.querySelector(".srr-picker-scroll") as HTMLElement
+   // Focusable by script alone: a coarse pointer's open lands here (see show),
+   // where the scrolling keys scroll the list. A named group (index.html), so
+   // a screen reader landing on it announces something; setRowMode names it
+   // after the face.
+   scroller.tabIndex = -1
    filterBox = el.querySelector(".srr-picker-filter") as HTMLElement
+   setupScrim()
+   setupPageGuard()
+   setupGrip(el.querySelector(".srr-picker-grip") as HTMLElement)
    allBtn = el.querySelector(".srr-picker-all") as HTMLButtonElement
    allCount = el.querySelector(".srr-picker-all-count") as HTMLElement
    manageTitle = el.querySelector(".srr-picker-title-manage") as HTMLButtonElement
@@ -153,7 +200,7 @@ export function setup(el: HTMLElement, h: PickerHooks): void {
    ;(el.querySelector(".srr-picker-close") as HTMLElement).addEventListener("click", () => hooks.onClose())
    // The "Show read" toggle: flip the mode via app.ts. The rows re-render for
    // the new mode through the pickerRows effect (model.unreadOnly moved); a
-   // render here as well would only build the panel twice. The overlay stays
+   // render here as well would only build the panel twice. The sheet stays
    // open — you keep browsing feeds after flipping.
    showReadBtn = el.querySelector(".srr-picker-showread") as HTMLElement
    showReadBtn.addEventListener("click", () => hooks.onToggleShowRead())
@@ -170,12 +217,15 @@ export function setup(el: HTMLElement, h: PickerHooks): void {
       setQuery("")
       searchInput.focus()
    })
-   // Escape is progressive: with a query up it clears the query and the overlay
+   // Escape is progressive: with a query up it clears the query and the sheet
    // STAYS — after typing, the first Escape means "undo the narrowing", not
    // "throw the panel away". Once the query is empty it is not handled here at
-   // all, so app.ts's document-level handler closes the overlay exactly as it
+   // all, so app.ts's document-level handler closes the sheet exactly as it
    // always did; a claimed (preventDefault) Escape is one it stands down for.
    root.addEventListener("keydown", (e) => {
+      // The sheet is a modal dialog (aria-modal): Tab and Shift+Tab cycle inside
+      // it rather than walk on into the controls under the scrim.
+      if (e.key === "Tab") wrapTabFocus(e, sheet, TAB_STOPS)
       if (e.key !== "Escape" || query === "") return
       e.preventDefault()
       setQuery("")
@@ -201,53 +251,198 @@ export function setup(el: HTMLElement, h: PickerHooks): void {
    }
 }
 
+// ── The sheet (D97) ──────────────────────────────────────────────────────────
+
+// A tap on the scrim (the section around the sheet) closes. Only a press that
+// went DOWN on the scrim counts: a press that starts inside the sheet and lifts
+// over the scrim (a text selection, a drag off the list's edge) gets a click
+// at the two targets' common ancestor, which is the section too.
+function setupScrim(): void {
+   root.addEventListener("pointerdown", (e) => {
+      scrimDown = e.target === root
+   })
+   root.addEventListener("click", (e) => {
+      if (e.target !== root || !scrimDown) return
+      scrimDown = false
+      hooks.onClose()
+   })
+}
+
+// The sheet's Tab stops, for wrapTabFocus's two ends: ⌄ (the first, always
+// shown) and the strip's last shown control (the search's ✕ while a query is
+// up, else the search). A hidden button is never an end; a row hidden in
+// between never is either, and the browser's own order skips it.
+const TAB_STOPS = "a[href], button:not([hidden]), input"
+
+// The page underneath keeps its scroll position. The list's scroller is the
+// sheet's one scroll container: the scrim, the grip row and the strip are not,
+// so a wheel or a scrolling key there would reach the page's own scroller (the
+// reader, or the list, whose paging it would set off). Both stop at the section
+// unless the list can take them: a wheel or key from inside a list with room to
+// scroll (overscroll-behavior holds its ends; a list too short to scroll has no
+// ends to hold, and would hand the scroll on to the page), a caret key typed in
+// the search, Space on a button (which presses it). A ctrl+wheel is the
+// browser's zoom and stays its own.
+const SCROLL_KEYS = new Set(["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "])
+function setupPageGuard(): void {
+   const listTakes = (t: EventTarget | null): boolean =>
+      scroller.contains(t as Node) && scroller.scrollHeight > scroller.clientHeight
+   root.addEventListener(
+      "wheel",
+      (e) => {
+         if (e.ctrlKey || listTakes(e.target)) return
+         e.preventDefault()
+      },
+      { passive: false },
+   )
+   root.addEventListener("keydown", (e) => {
+      const t = e.target as HTMLElement
+      if (!SCROLL_KEYS.has(e.key) || t === searchInput || listTakes(t)) return
+      if (e.key === " " && t.closest("button")) return
+      e.preventDefault()
+   })
+}
+
+// The grip row drags the sheet between its detents, the way pane.ts's grip
+// drags the split: pointer capture, released on pointerup / pointercancel. The
+// sheet follows the finger meanwhile (--sheet-drag, which the stylesheet takes
+// off its height, with the height transition off), and on release travel past
+// DETENT_DRAG_PX moves it one detent: up to full, down to half, and down from
+// half closes it (from full too on a short viewport, where the two are one
+// height). A shorter drag, or one the browser cancelled, springs back.
+// Only this row drags: the list's own touches scroll it, which is what makes
+// a long list usable at all, and the strip's are taps on its controls.
+function setupGrip(grip: HTMLElement): void {
+   grip.addEventListener("pointerdown", (e: PointerEvent) => {
+      // ⌄ sits in this row and must stay a tap: captured, its click would
+      // land on the row instead.
+      if (e.button !== 0 || (e.target as Element).closest(".srr-picker-close")) return
+      e.preventDefault()
+      grip.setPointerCapture?.(e.pointerId)
+      drag = { id: e.pointerId, y0: e.clientY }
+      root.classList.add("srr-picker-dragging")
+   })
+   grip.addEventListener("pointermove", (e: PointerEvent) => {
+      if (drag?.id !== e.pointerId) return
+      sheet.style.setProperty("--sheet-drag", `${e.clientY - drag.y0}px`)
+   })
+   const end = (e: PointerEvent, commit: boolean): void => {
+      if (drag?.id !== e.pointerId) return
+      const dy = e.clientY - drag.y0
+      dropDrag()
+      if (commit) settleDrag(dy)
+   }
+   grip.addEventListener("pointerup", (e) => end(e, true))
+   grip.addEventListener("pointercancel", (e) => end(e, false))
+}
+
+// Forget a grip drag: the live offset comes off and the height transition is
+// back on. Its lift's own path, and close()'s, so a sheet closed mid-drag
+// (Escape) never reopens at a stale height or commits a stale lift.
+function dropDrag(): void {
+   drag = null
+   root.classList.remove("srr-picker-dragging")
+   sheet.style.removeProperty("--sheet-drag")
+}
+
+function settleDrag(dy: number): void {
+   if (dy <= -DETENT_DRAG_PX) setDetent("full")
+   else if (dy >= DETENT_DRAG_PX) {
+      if (root.dataset.detent === "full" && !shortViewport()) setDetent("half")
+      else hooks.onClose()
+   }
+}
+
+// On a short viewport (a phone on its side) the half detent is as tall as the
+// full one (styles.css, under the same query): half of it would show about one
+// row. There a drag down from full closes, rather than settle at the height it
+// started from. Feature-detected like finePointer below.
+const SHORT_VIEWPORT = "(max-height: 32rem)"
+function shortViewport(): boolean {
+   return typeof window.matchMedia === "function" && window.matchMedia(SHORT_VIEWPORT).matches
+}
+
+function setDetent(d: Detent): void {
+   root.dataset.detent = d
+}
+
+// The search takes focus on open only where typing is a keyboard away: on a
+// coarse pointer a focused field raises the on-screen keyboard over the very
+// list the sheet just opened on (spec §4). Feature-detected like motion.ts's
+// probe: jsdom and old engines have no matchMedia, and read as coarse.
+function finePointer(): boolean {
+   return typeof window.matchMedia === "function" && window.matchMedia("(pointer: fine)").matches
+}
+
 export function isOpen(): boolean {
    return !root.hidden
 }
 
+// Open the picker on its Filter face, at half height (spec §3.5) — the lane
+// capsule's tap.
 export function open(): void {
-   if (root.hidden) restoreFocus = document.activeElement as HTMLElement | null
-   // The Filter face, picking (the panel is still hidden here, so the mode
-   // reset does not paint — the render below is the one paint).
-   setRowMode("pick")
-   // A query does not survive a close: a panel that comes up already narrowed
-   // reads as "my feeds are missing", the same trap the mode reset avoids. The
-   // remembered SCROLL offset below is the opposite case — it hides nothing, it
-   // only picks where the same full list starts.
-   setQuery("")
-   render()
-   root.hidden = false
-   restoreScroll()
-   // Focus the overlay container so Escape/arrows land here without painting a
-   // row pre-selected (:focus-visible fires on programmatic focus — the same
-   // reasoning as the context menu's container focus).
-   root.tabIndex = -1
-   root.focus()
+   show("pick", "half")
 }
 
 // Open the picker on its Manage face — the settings menu's "Manage feeds…"
-// row (admin-integration design §4.6, D82), the only way in; the close chevron
-// is the way out, and the toolbar's filter button always opens the Filter face.
+// row (admin-integration design §4.6, D82), the only way in, at full height
+// (spec §3.5); closing the sheet is the way out, and the lane capsule always
+// opens the Filter face.
 export function openManage(): void {
-   open()
-   setRowMode("manage")
+   show("manage", "full")
 }
 
-// The overlay owns its own scroll (the list's window scroll is untouched
-// underneath). Come back where you left off — but only when the panel still
-// describes the same rows: a store refresh that added or dropped feeds, a
-// Show-read flip or the other face makes a remembered offset point at a
-// different row, so those land at the top exactly as before.
-function restoreScroll(): void {
-   root.scrollTop = scrollMemo && scrollMemo.sig === rowSig ? scrollMemo.top : 0
+function show(m: RowMode, d: Detent): void {
+   if (root.hidden) restoreFocus = document.activeElement as HTMLElement | null
+   // The face and the detent go in BEFORE anything reads layout below: set on a
+   // laid-out sheet, a detent change would play the height transition on the
+   // way in. (The panel is still hidden here, so the mode does not paint
+   // either — the render below is the one paint.)
+   setDetent(d)
+   setRowMode(m)
+   // A query does not survive a close: a panel that comes up already narrowed
+   // reads as "my feeds are missing", the same trap the mode reset avoids. The
+   // remembered SCROLL offset is the opposite case — it hides nothing, it only
+   // picks where the same full list starts.
+   setQuery("")
+   render()
+   root.hidden = false
+   placeScroll()
+   // Focus the search on a fine pointer, else the list's scroller, so Escape
+   // lands here without painting a row pre-selected (:focus-visible fires on
+   // programmatic focus — the same reasoning as the context menu's container
+   // focus) and the scrolling keys scroll the list.
+   if (finePointer()) searchInput.focus()
+   else scroller.focus({ preventScroll: true })
+}
+
+// Where the list starts on an open (the list's window scroll is untouched
+// underneath either way). The Filter and saved faces open on the current lane
+// (spec §3.5): its row's bottom on the scroller's bottom edge, just above the
+// strip — or the list's top when no row is the lane (the title is All's, or the
+// plain saved queue's, and it is already on that edge). The Manage face comes
+// back where you left off (RDR9), but only when the panel still describes the
+// same rows: a store refresh that added or dropped feeds, or a Show-read flip,
+// makes a remembered offset point at a different row, so those land at the
+// top. offsetTop is the scroller's own coordinate: the stylesheet makes it the
+// rows' offsetParent.
+function placeScroll(): void {
+   if (rowMode === "manage") {
+      scroller.scrollTop = scrollMemo && scrollMemo.sig === rowSig ? scrollMemo.top : 0
+      return
+   }
+   const row = filterBox.querySelector<HTMLElement>("a.srr-active")
+   scroller.scrollTop = row ? Math.max(0, row.offsetTop + row.offsetHeight - scroller.clientHeight) : 0
 }
 
 export function close(): void {
    if (root.hidden) return
-   // Remember where the panel was, against the row set that offset describes.
-   // An offset measured while a query was narrowing the list describes rows
-   // that are about to come back, so it is worth nothing — remember the top.
-   scrollMemo = { sig: rowSig, top: query === "" ? root.scrollTop : 0 }
+   // The Manage face remembers where it was, against the row set that offset
+   // describes. An offset measured while a query was narrowing the list
+   // describes rows that are about to come back, so it is worth nothing —
+   // remember the top.
+   if (rowMode === "manage") scrollMemo = { sig: rowSig, top: query === "" ? scroller.scrollTop : 0 }
+   dropDrag()
    root.hidden = true
    restoreFocus?.focus()
    restoreFocus = null
@@ -281,9 +476,11 @@ export function render(): void {
 }
 
 // The row mode, and with it the face. "manage" is the other face (D82): the
-// header reads "Manage feeds" (the store card's button), "Show read" gives way to "Add feed…", the
-// box says "Find a feed…", and crossing into or out of it on an open panel
-// re-renders — a different row set, with its own scroll memory. ("Show read"
+// strip reads "Manage feeds" (the store card's button), "Show read" gives way to "Add feed…", the
+// box says "Find a feed…", the list's group is named "Manage feeds" rather than
+// "Feeds and tags", and crossing into or out of it on an open panel
+// re-renders and re-places the scroll — a different row set, placed by its own
+// face's rule. ("Show read"
 // itself is render()'s: it also hides on the saved face, and every path that
 // shows the panel renders.)
 // The controls hide through the hidden PROPERTY, not a class: styles.css's
@@ -297,16 +494,17 @@ function setRowMode(m: RowMode): void {
    manageTitle.hidden = !manage
    addBtn.hidden = !manage
    searchInput.placeholder = manage ? "Find a feed…" : "Filter feeds…"
+   scroller.setAttribute("aria-label", manage ? "Manage feeds" : "Feeds and tags")
    if (wasManage !== manage && !root.hidden) {
       render()
-      restoreScroll()
+      placeScroll()
    }
 }
 
 // A Manage-face row tap: a feed row opens its card — the editor, which loads
 // its snapshot and notices a failure itself — and a tag caption the tag's
 // rollup card. The "Untagged" caption carries no data-value, so it never gets
-// here; the store card is the header's title (manageTitle), not a row.
+// here; the store card is the strip's title (manageTitle), not a row.
 function openRowManage(value: string): void {
    const id = nav.feedIdOf(value)
    if (id !== null) {
@@ -330,19 +528,19 @@ function rowMatches(el: HTMLElement, q: string): boolean {
 }
 
 // Set the live query and re-run the visibility pass. Called from the input, the
-// ✕ clear, Escape, and open() (which always resets it).
+// ✕ clear, Escape, and every open (which always resets it).
 function setQuery(next: string): void {
    const q = next.trim()
    if (searchInput.value !== next) searchInput.value = next // programmatic clears
    if (q === query) return
    // Entering the narrowed view parks the scroll at the top (the matches are up
    // there, wherever you had scrolled to); leaving it puts you back.
-   if (query === "" && q !== "") preQueryTop = root.scrollTop
+   if (query === "" && q !== "") preQueryTop = scroller.scrollTop
    query = q
    searchClearBtn.hidden = q === ""
    root.classList.toggle("srr-picker-filtering", q !== "")
    applyQuery()
-   root.scrollTop = q === "" ? preQueryTop : 0
+   scroller.scrollTop = q === "" ? preQueryTop : 0
 }
 
 // Narrow the rendered rows to the query — a class toggle over nodes that are
@@ -551,8 +749,8 @@ function renderFilterList(): void {
    const unreadRows: [HTMLAnchorElement, Feed][] = []
    const headerRows: [HTMLElement, Feed[], number][] = []
 
-   // No All or ★ Saved row (D83): All is the header's title and ★ Saved the
-   // header's ★ toggle, so the list is the things to narrow to — the tag
+   // No All or ★ Saved row (D83): All is the strip's title and ★ Saved the
+   // strip's ★ toggle, so the list is the things to narrow to — the tag
    // groups, the watch rules and the feeds.
 
    // One group builder for the tag groups. The append ORDER is load-bearing and
@@ -732,7 +930,7 @@ function manageCaption(tag: string | null): HTMLElement {
 }
 
 // The Manage face's rows (D82): every feed exactly once under plain tag
-// captions (the store card is the header's title, not a row), the untagged ones
+// captions (the store card is the strip's title, not a row), the untagged ones
 // last under an inert "Untagged" caption (only when there is a tag to tell
 // them from). Every feed, whatever "Show read" says: the never-fetched and the
 // fully-read feeds are exactly the ones one comes here to look at. No scope
@@ -811,7 +1009,7 @@ export function renderStatus(box: HTMLElement): void {
 
 // The read-only rollup cards the Manage face opens on the reader's own
 // .srr-info-dialog overlay (nothing stacks above it): the store card from the
-// header's title, a tag's from its caption. Both lay the group's stored
+// strip's title, a tag's from its caption. Both lay the group's stored
 // fields out in grouped definition grids — manage/feed-health.ts's primitives,
 // the same grids the feed card's Health and Content sections use — every
 // value read from the resident state when the card opens. The feed card
