@@ -15,7 +15,8 @@ uses `example.com` placeholders and example paths; substitute your own. The desi
 - **drr sets its own security headers**: the reader CSP (`frame-ancestors 'none'` included) and
   the API's strict CSP, `nosniff`, `no-referrer`, `X-Frame-Options: DENY` on the reader and the API,
   `sandbox` and a fixed Content-Type table on `/assets/*`, and every Cache-Control. The proxy adds none of them and must not rewrite them.
-- **One forward-auth gate on every path but three**: the login portal itself (`/auth`), the
+- **One forward-auth gate on every path but three**: the login portal itself (`/auth`, in
+  section 4's host-only shape; the parent-domain shape puts it on a host of its own), the
   service-worker script (`/sw.<hash>.js`), which browsers fetch without cookies — a gated one never
   registers; it is public build output and carries no store data — and `/mcp`, past the gate only
   when drr runs with `--mcp-token-file`, because an MCP client cannot pass the login and drr checks
@@ -186,10 +187,12 @@ Validate as the user Caddy runs as before a reload (`sudo -u caddy caddy validat
     `domain: drr.example.com` and `authelia_url: https://drr.example.com/auth`. Only this host
     ever receives the cookie. A passkey is bound to the portal's hostname, so decide this before
     enrolling one.
-  - **Parent domain (what a shared-login estate uses, D124):** a portal on its own host
-    (`auth.example.com`, a site block that proxies to `127.0.0.1:9091` with no gate, in place of
-    the `@portal` route) and one cookie with `domain: example.com`, so one login covers every
-    gated site. The blast radius is every sibling host of the parent domain: each one receives
+  - **Parent domain (what a shared-login estate uses, D124):** a portal at the root of its
+    own host (`auth.example.com`, a site block that proxies to `127.0.0.1:9091` with no gate, in
+    place of the `@portal` route), so `server.address: tcp://:9091` with no `/auth` path, one
+    cookie with `domain: example.com` and `authelia_url: https://auth.example.com`, and section
+    3's `forward_auth` with `uri /api/authz/forward-auth` in place of
+    `/auth/api/authz/forward-auth`. One login then covers every gated site. The blast radius is every sibling host of the parent domain: each one receives
     the cookie, tunnel-proxied hosts and any unmaintained public binary included, and a
     compromise or a log path on any of them can carry a session. The cookie is `HttpOnly` and
     `Secure`, so exposure needs such a sibling first, but what it unlocks is the admin API,
@@ -278,9 +281,12 @@ at startup and keeps only its hash, so the old token works until the restart.
   It answers with `result.serverInfo.name` `"drr"`. An unauthenticated
   `POST https://drr.example.com/mcp` answering `401` is the healthy state; a redirect to the portal
   means the Caddyfile still gates `/mcp`.
-- The session cookie's scope: `curl -sI https://auth.example.com/` (the portal's host) and read any
-  `Set-Cookie` of the session cookie. No `Domain=` attribute is the host-only shape; `Domain=` a
-  parent domain is the shared one (section 4), which is a choice to re-confirm, not a default.
+- The session cookie's scope: read `session.cookies[].domain` in Authelia's configuration, or
+  the session cookie's `Set-Cookie` on the response to a login (the browser's developer tools
+  show it; Authelia sets the cookie when it saves a session, so a plain `curl -sI` of the portal
+  usually shows none). The drr host (`drr.example.com`, or no `Domain=` at all) is the host-only
+  shape; a parent domain (`example.com`) is the shared one (section 4), which is a choice to
+  re-confirm, not a default.
 - Failing feeds: every feed carries a failure streak, and the reader tints a failing feed
   critical, but nothing pushes. The `notify:` key of `drr.yaml` (`--notify`, `DRR_NOTIFY`) is a
   shell command run when a feed crosses `notify-after` consecutive failures (`DRR_NOTIFY_AFTER`,
