@@ -858,8 +858,8 @@ export function markLaneRead(): readstate.MarkLaneHandle | null {
 // from its top range, a search's like any ordered lane's (D88: an after= page
 // adds the newer matches above and moves no resident row); ★ Saved refetches by
 // the refetch rule. A dead lane keeps its view: its cards stay resident. The
-// gen only grows under one instance: a restore is a new instance (D99), so the
-// views never see a lower one (D130).
+// gen only grows under one instance: a restore from a `store backup` copy is a
+// new instance (D99), so the views never see a lower one (D130).
 export function onStoreRefreshed(): Promise<void> {
    abortPrefetch()
    if (active.view !== null) void active.view.pageNewer().catch(() => {})

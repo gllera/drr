@@ -390,14 +390,23 @@ restore only a copy that checks ok (the check writes no data, but it opens the c
 drr, move the data dir aside, put the backup's `drr.db` and `assets/` in its place, owned by the
 service user, and start drr.
 
-A restored store is a new instance, so every reader treats it as a replacement, as it treats any
-new instance: it drops its cached articles and lists and its queued, unsent marks, and starts over
-from the restored state. That is the safe outcome. The restore hands out again the article ids the
-store allocated after the backup, and under the old instance a reader would show the article it
-had cached under a reused id (articles are cached for up to a year) and send its queued marks to
-whichever article now has that id. For the same reason restore a given `DIR` once: to restore the
-same backup again, back it up first (`drr -o DIR store backup --assets DIR2`, which gives `DIR2` an
-instance of its own) and restore `DIR2`.
+A restored `store backup` copy is a new instance, so every reader treats it as a replacement, as
+it treats any new instance: it drops its cached articles and lists and its queued, unsent marks,
+and starts over from the restored state. That is the safe outcome. The restore hands out again the
+article ids the store allocated after the backup, and under the old instance a reader would show
+the article it had cached under a reused id (articles are cached for up to a year), send its
+queued marks to whichever article now has that id, and ignore the restored unread counts and
+★ Saved set until the store's read-state generation (`rgen`) passed the one it last saw. The reader
+has no other defence against a store that went back in time under the same instance. For the same
+reason restore a given `DIR` once: to restore the same backup again, back it up first
+(`drr -o DIR store backup --assets DIR2`, which gives `DIR2` an instance of its own) and restore
+`DIR2`.
+
+So restore only a `store backup` copy. A copy made any other way (a filesystem or ZFS snapshot of
+the data dir, an `rsync` or `cp` of it) keeps the instance of the store it was taken from. Before
+restoring one, copy it somewhere writable if it is not (a ZFS snapshot is read-only), check it as
+above, give it an instance of its own with `drr -o COPY store backup --assets DIR2`, and restore
+`DIR2`.
 
 ## 9. Toolchain and updates
 
