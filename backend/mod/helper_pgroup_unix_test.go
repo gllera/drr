@@ -53,3 +53,26 @@ func TestRunSubprocessKillsProcessGroup(t *testing.T) {
 	_ = syscall.Kill(pid, syscall.SIGKILL) // never leak it out of the test
 	t.Fatalf("grandchild %d survived the cancelled command", pid)
 }
+
+// assertGroupGone fails the test if the background pid recorded in pidFile is
+// still alive, killing it so it never outlives the test. Signal 0 on a pid
+// reaped by init (the orphaned grandchild) reports ESRCH once the kill lands.
+func assertGroupGone(t *testing.T, pidFile string) {
+	t.Helper()
+	data, err := os.ReadFile(pidFile)
+	if err != nil {
+		t.Fatalf("background child never wrote its pid: %v", err)
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(data)))
+	if err != nil {
+		t.Fatalf("bad pid %q: %v", data, err)
+	}
+	for range 50 {
+		if syscall.Kill(pid, 0) != nil {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	_ = syscall.Kill(pid, syscall.SIGKILL)
+	t.Fatalf("background child %d outlived the call", pid)
+}

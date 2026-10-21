@@ -402,10 +402,11 @@ func TestRunSubprocessWaitDelayBound(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 1*time.Second)
 	defer cancel()
 
+	pidFile := filepath.Join(t.TempDir(), "pid")
 	start := time.Now()
 	// /bin/sh exits immediately; the background sleep inherits stdout and keeps
 	// the pipe open — without WaitDelay cmd.Run() blocks for 8 s with err=nil.
-	_, err := RunSubprocess(ctx, "sleep 8 & exit 0", nil, "", nil)
+	_, err := RunSubprocess(ctx, "sleep 8 & echo $! > "+pidFile+"; exit 0", nil, "", nil)
 	elapsed := time.Since(start)
 
 	if elapsed >= 2*time.Second {
@@ -414,6 +415,7 @@ func TestRunSubprocessWaitDelayBound(t *testing.T) {
 	if err == nil {
 		t.Error("RunSubprocess returned nil error; want non-nil (WaitDelay/timeout)")
 	}
+	assertGroupGone(t, pidFile)
 }
 
 func TestModuleValidate(t *testing.T) {

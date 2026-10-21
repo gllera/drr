@@ -229,8 +229,8 @@ func RunCommandTimeout(ctx context.Context, timeout time.Duration, name string, 
 // failure's error) unless the caller already set one (RunCommandTimeout
 // captures it), WaitDelay set so a
 // backgrounded grandchild can't hold the pipe open past the deadline, and the
-// command's whole process GROUP killed on cancellation (setProcessGroup) so no
-// child outlives it. The caller MUST build cmd via exec.CommandContext —
+// command's whole process GROUP killed on cancellation (setProcessGroup) and
+// again once Run returns (killProcessGroup), so no child outlives the call. The caller MUST build cmd via exec.CommandContext —
 // os/exec rejects a Cancel hook on a context-less Cmd at Start — and sets any
 // stdin/env/dir.
 func runBounded(cmd *exec.Cmd) ([]byte, error) {
@@ -245,7 +245,12 @@ func runBounded(cmd *exec.Cmd) ([]byte, error) {
 	}
 	cmd.WaitDelay = subprocessWaitDelay
 	setProcessGroup(cmd)
-	if err := cmd.Run(); err != nil {
+	err := cmd.Run()
+	// Cancel's group kill only fires when the context is done before the leader
+	// exits; sweep the group after every run so a `foo & exit 0` grandchild
+	// cannot outlive the call (D105).
+	killProcessGroup(cmd)
+	if err != nil {
 		if tail != nil {
 			if l := tail.LastLine(); l != "" {
 				return nil, fmt.Errorf("%w; stderr: %s", err, l)

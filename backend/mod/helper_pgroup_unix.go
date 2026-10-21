@@ -38,3 +38,16 @@ func setProcessGroup(cmd *exec.Cmd) {
 		return err
 	}
 }
+
+// killProcessGroup SIGKILLs cmd's whole process group after Run has returned,
+// ignoring ESRCH (nothing left). The Cancel hook only fires when the context is
+// done before the leader exits, so a clean `foo & exit 0` would otherwise leave
+// its grandchild running; Wait has already reaped the leader, but its pid (the
+// pgid) stays reserved while any group member lives, so the signal cannot hit an
+// unrelated group.
+func killProcessGroup(cmd *exec.Cmd) {
+	if cmd.Process == nil {
+		return
+	}
+	_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+}
