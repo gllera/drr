@@ -25,8 +25,8 @@ The root `Makefile` is the entry point; prefer it over raw `go` commands.
 - `make generate` / `make generate-check` — rewrite / freshness-check
   `frontend/src/js/format.gen.ts` from the wire declarations (`drr gen-ts`, hidden; an untagged
   `go run` with `DRR_CONFIG_INLINE='{}'`).
-- `make verify-be` — vet, gofmt, lint, build, tests, generate-check, the two script gates
-  (`check-coverage-test`, `check-docs`) and `release-bins`.
+- `make verify-be` — vet, gofmt, lint, build, tests, generate-check, the script gates
+  (`check-coverage-test`, `drr-update-test`, `drr-deploy-test`, `check-docs`) and `release-bins`.
 - Outside `verify`: `make test-race-be` (`-race -shuffle=on`), `make cover-be` (the coverage
   ratchet, `scripts/coverage-floors.tsv`), `make fuzz-be` (`FUZZTIME` per target; the nightly
   `fuzz.yml` runs it at 5m), `make bench-be`, `make perf` (the read API's performance gate, below)

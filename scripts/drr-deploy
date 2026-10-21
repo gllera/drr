@@ -1,0 +1,178 @@
+#!/usr/bin/env bash
+# drr-deploy — install this checkout's release build of drr on a host, and only
+# a build that provably carries the checkout's last commit.
+#
+# Usage, on the build box, in the checkout to deploy, after `make release-bins`:
+#   scripts/drr-deploy <target>
+#
+# <target> is an ssh destination (a Host alias or user@host) whose user may
+# sudo. In order:
+#
+#   1. Provenance. Refused unless `git describe --tags --always --dirty` (the
+#      version release-bins stamps) has no -dirty, and dist/drr-linux-<arch>
+#      for the target's arch exists.
+#   2. Sha compare. The artifact's sha256 against the installed binary's: the
+#      same one is already deployed, and only the health poll (6) runs.
+#   3. The copy. The artifact and this checkout's drr-update go to a private
+#      directory on the target; the copy's sha256 is checked, and its
+#      `drr version` must print exactly that description: a build from before
+#      the last commit is refused before anything is installed.
+#   4. The same schema (its Schema: line equals the running binary's): the
+#      copied `drr-update drr --from` runs under sudo. It keeps the replaced
+#      binary as drr.prev and the newest three builds under <prefix>/versions,
+#      restarts the unit, and rolls back when the unit does not come up.
+#   5. A higher schema, or a running binary too old to print one:
+#      `store backup --assets` with the RUNNING binary into
+#      <backups>/<UTC time>-pre-<version>, stop the unit, install (the old
+#      binary kept as drr.prev), `store migrate` over `ssh -t` so its progress
+#      and errors are on this terminal, start the unit. A refused migration
+#      leaves the store unchanged: the previous binary goes back and the unit
+#      starts on it. A lower schema is refused: drr has no way down.
+#   6. Health. The unit is polled over the target's loopback until
+#      /api/overview's version is the description and /api/state answers; then
+#      the installed sha256 is checked.
+#
+# The target's layout defaults to docs/SELF-HOSTING.md's; the environment
+# overrides it (D123):
+#   DRR_DEPLOY_PREFIX   /opt/drr           the binary is <prefix>/bin/drr
+#   DRR_DEPLOY_STORE    /srv/drr           the data dir
+#   DRR_DEPLOY_CONFIG   /etc/drr/drr.yaml  DRR_CONFIG for the store commands
+#   DRR_DEPLOY_USER     drr                the service user
+#   DRR_DEPLOY_UNIT     drr                the systemd unit
+#   DRR_DEPLOY_ADDR     127.0.0.1:8089     the address drr serve listens on
+#   DRR_DEPLOY_BACKUPS  /srv/drr-backup    the pre-migration backup's parent,
+#                                          the service user's, on the data
+#                                          dir's filesystem
+#   DRR_DEPLOY_TIMEOUT  120                seconds a health poll waits
+set -euo pipefail
+
+die() { echo "drr-deploy: $*" >&2; exit 1; }
+need() { command -v "$1" >/dev/null || die "$1 not on PATH (needed for $2)"; }
+
+case "${1:-}" in
+   -h|--help|help) exec awk 'NR==1{next} /^#/{sub(/^# ?/,""); print; next} {exit}' "$0" ;;
+esac
+if [ $# -ne 1 ] || [ -z "$1" ] || [ "${1#-}" != "$1" ]; then
+   die "usage: drr-deploy <target>, an ssh destination (--help says more)"
+fi
+target=$1
+
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+repo=$(cd "$here/.." && pwd)
+prefix=${DRR_DEPLOY_PREFIX:-/opt/drr}
+store=${DRR_DEPLOY_STORE:-/srv/drr}
+config=${DRR_DEPLOY_CONFIG:-/etc/drr/drr.yaml}
+user=${DRR_DEPLOY_USER:-drr}
+unit=${DRR_DEPLOY_UNIT:-drr}
+addr=${DRR_DEPLOY_ADDR:-127.0.0.1:8089}
+backups=${DRR_DEPLOY_BACKUPS:-/srv/drr-backup}
+timeout=${DRR_DEPLOY_TIMEOUT:-120}
+bin=$prefix/bin/drr
+for c in git ssh scp sha256sum; do need "$c" "the deploy"; done
+
+q() { printf '%q' "$1"; }                  # one word for the target's shell
+# shellcheck disable=SC2029 # the command line is built here, its words quoted with q
+on() { ssh "$target" "$@"; }               # on <command line>: run it on the target
+field() { sed -n "s/^$1: //p" <<<"$2" | head -n 1; }   # field <name> <drr version output>
+remote_sha() { on "sha256sum < $(q "$1")" | cut -d' ' -f1; }
+as_drr() {  # as_drr <args>: the drr command line the service user runs on the store (SELF-HOSTING sections 8, 9)
+   echo "sudo -u $(q "$user") env DRR_CONFIG=$(q "$config") $(q "$bin") -o $(q "$store") $*"
+}
+put_bin() {  # put_bin <path on the target>: install it as the binary (the unit is stopped)
+   on "sudo install -m 0755 $(q "$1") $(q "$bin.new") && sudo mv -f $(q "$bin.new") $(q "$bin")"
+}
+
+poll() {  # poll <version>: until the timeout, /api/overview names <version> and /api/state answers
+   local want=$1 deadline=$((SECONDS + timeout)) h body got
+   h=$(q "Host: localhost:${addr##*:}")
+   while :; do
+      body=$(on "curl -fsS -m 5 -H $h $(q "http://$addr/api/overview") &&
+         curl -fsS -m 5 -o /dev/null -H $h $(q "http://$addr/api/state")" 2>/dev/null) || body=
+      # The overview's own "version" is its last member; a title's quotes are escaped.
+      got=$(grep -o '"version":"[^"]*"' <<<"$body" | tail -n 1 | cut -d'"' -f4) || got=
+      [ "$got" != "$want" ] || return 0
+      if [ "$SECONDS" -ge "$deadline" ]; then
+         echo "drr-deploy: $unit on $target answers as ${got:-nothing}, not $want, after ${timeout}s" >&2
+         return 1
+      fi
+      sleep 2
+   done
+}
+
+# 1. Provenance, on this box: nothing reaches the target before it.
+want=$(git -C "$repo" describe --tags --always --dirty) || die "cannot describe $repo"
+case "$want" in
+   *-dirty) die "$repo has uncommitted changes to tracked files ($want): commit them, rebuild with make release-bins and deploy that" ;;
+esac
+arch=$(on uname -m) || die "cannot run a command on $target over ssh"
+case "$arch" in
+   x86_64) arch=amd64 ;;
+   aarch64) arch=arm64 ;;
+   *) die "$target is neither x86_64 nor aarch64 (release-bins builds amd64|arm64 only)" ;;
+esac
+artifact=$repo/dist/drr-linux-$arch
+[ -f "$artifact" ] || die "no $artifact: build it with make release-bins"
+art_sha=$(sha256sum <"$artifact" | cut -d' ' -f1)
+
+# 2. Sha compare against what the target runs.
+live_sha=$(remote_sha "$bin") || die "no $bin on $target: a first install is docs/SELF-HOSTING.md, section 2"
+live=$(on "DRR_CONFIG_INLINE='{}' $(q "$bin") version") || die "$bin on $target fails 'version'"
+live_ver=$(field Version "$live") live_schema=$(field Schema "$live")
+if [ "$art_sha" = "$live_sha" ]; then
+   [ "$live_ver" = "$want" ] || die "$target already runs this artifact, and it is $live_ver, not $want: rebuild with make release-bins"
+   echo "==> $target already runs $want ($art_sha)"
+   poll "$want" || die "$target runs $want but $unit does not answer: see journalctl -u $unit there"
+   exit 0
+fi
+
+# 3. The copy, and the provenance of what was copied.
+stage=
+cleanup() { [ -z "$stage" ] || on "rm -rf $(q "$stage")" >/dev/null 2>&1 || true; }
+trap cleanup EXIT
+stage=$(on 'mktemp -d -t drr-deploy.XXXXXX') || die "cannot make a staging directory on $target"
+echo "==> copying $artifact to $target"
+scp -q "$artifact" "$target:$stage/drr"
+scp -q "$here/drr-update" "$target:$stage/drr-update"
+[ "$(remote_sha "$stage/drr")" = "$art_sha" ] || die "the copy on $target is not $artifact"
+new=$(on "chmod 0755 $(q "$stage/drr") && DRR_CONFIG_INLINE='{}' $(q "$stage/drr") version") \
+   || die "$artifact fails 'version' on $target"
+new_ver=$(field Version "$new") new_schema=$(field Schema "$new")
+[ "$new_ver" = "$want" ] \
+   || die "refusing: the artifact is ${new_ver:-unversioned}, the checkout is $want: rebuild with make release-bins after the last commit"
+[[ $new_schema =~ ^[0-9]+$ ]] || die "$artifact prints no Schema: line"
+
+if [ "$live_schema" = "$new_schema" ]; then
+   # 4. The same schema: the host side installs, restarts and rolls back.
+   echo "==> schema $new_schema unchanged: installing $want (was $live_ver) with drr-update"
+   on "sudo env DRR_PREFIX=$(q "$prefix") DRR_UNIT=$(q "$unit") DRR_ADDR=$(q "$addr") DRR_HEALTH_TIMEOUT=$(q "$timeout") bash $(q "$stage/drr-update") drr --from $(q "$stage/drr")" \
+      || die "drr-update did not deploy $want (its output says why; a unit that did not come up was rolled back to $live_ver)"
+   way_back="$bin.prev is $live_ver, the schema unchanged"
+else
+   # 5. A schema change: back up with the running binary, then migrate in this terminal.
+   if [[ $live_schema =~ ^[0-9]+$ ]] && [ "$live_schema" -gt "$new_schema" ]; then
+      die "$target runs schema $live_schema and the artifact is schema $new_schema: drr has no way down but a backup"
+   fi
+   backup=$backups/$(date -u +%Y-%m-%dT%H%M%SZ)-pre-$want
+   echo "==> schema ${live_schema:-unknown (a binary from before Schema: was printed)} -> $new_schema: back up with $live_ver, stop, migrate, start"
+   on "$(as_drr store backup --assets "$(q "$backup")")" || die "the backup failed: nothing on $target was changed"
+   on "sudo systemctl stop $(q "$unit")" || die "could not stop $unit; nothing was installed (the backup is $backup)"
+   if ! on "sudo cp -p $(q "$bin") $(q "$bin.prev")" || ! put_bin "$stage/drr"; then
+      on "sudo systemctl start $(q "$unit")" || true
+      die "could not install $want; $unit was started again on $live_ver"
+   fi
+   if ! ssh -t "$target" "$(as_drr store migrate)"; then
+      echo "drr-deploy: store migrate refused; the store is unchanged, putting $live_ver back" >&2
+      if ! put_bin "$bin.prev" || ! on "sudo systemctl start $(q "$unit")"; then
+         die "could not put $live_ver back: $bin.prev is the previous binary, start $unit on it by hand"
+      fi
+      poll "$live_ver" || die "store migrate refused, and $unit does not answer on $live_ver either"
+      die "store migrate refused (its output above says why); $target runs $live_ver on the unchanged store"
+   fi
+   on "sudo systemctl start $(q "$unit")" || true   # a unit that does not start is the poll's to report
+   way_back="the store is at schema $new_schema now, so the way back is the backup $backup with $bin.prev (docs/SELF-HOSTING.md, section 8)"
+fi
+
+# 6. Health, and the sha of what is installed.
+poll "$want" || die "$unit does not answer as $want (journalctl -u $unit on $target); $way_back"
+[ "$(remote_sha "$bin")" = "$art_sha" ] || die "$bin on $target is not $artifact after the deploy"
+echo "==> deployed $want to $target"

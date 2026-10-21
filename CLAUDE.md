@@ -26,7 +26,7 @@ All from the repository root:
 
 | Command | What it does |
 |---|---|
-| `make verify` | `verify-fe` + `verify-be`: lint, format, typecheck, unit tests, builds, the API contract suite, `generate-check`, the two script gates (`check-coverage-test`, `check-docs`) and the release cross-compile |
+| `make verify` | `verify-fe` + `verify-be`: lint, format, typecheck, unit tests, builds, the API contract suite, `generate-check`, the script gates (`check-coverage-test`, `drr-update-test`, `drr-deploy-test`, `check-docs`) and the release cross-compile |
 | `make verify-fe` / `make verify-be` | One half's pipeline |
 | `make test-fe` / `make test-be` | Unit tests |
 | `make test-browser` | The browser suite: the built reader in headless Chrome against a real `drr serve` per test file |

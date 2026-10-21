@@ -386,8 +386,43 @@ What lands where, all `root:root` and not writable by the `drr` user:
   binary) is never replaced, and links that point elsewhere are left alone.
 
 Re-run `sudo /opt/drr/bin/drr-update` (sudo's `secure_path` omits `/opt/drr/bin`) to update; a run with nothing new changes nothing. Name components to
-update only those (`sudo /opt/drr/bin/drr-update webify`). The `drr` binary itself is not part of this: it is
-still copied over with `scp` and `install` as in section 2, then the service is restarted.
+update only those (`sudo /opt/drr/bin/drr-update webify`). The `drr` binary is not among them: a
+first install is section 2, and an upgrade is `scripts/drr-deploy`, below.
+
+**Deploying a new `drr`.** On the build box, in the checkout of the commit to deploy, after
+`make release-bins`, name the host as an ssh destination whose user may sudo:
+
+```bash
+scripts/drr-deploy drr.example.com
+```
+
+It refuses unless the checkout has no uncommitted change to a tracked file and the
+`dist/drr-linux-<arch>` for the host's architecture, copied to a private directory there, prints in
+`drr version` exactly the `git describe --tags --always --dirty` that `release-bins` stamps: a
+build from before the last commit is never installed (D123). When the installed binary already
+has the build's sha256, only the health check below runs. Otherwise the two binaries' `Schema:`
+lines decide:
+
+- **The same schema**: it runs the checkout's `drr-update drr --from FILE` on the host (below).
+- **A higher one**, or a running binary too old to print one: the procedure of the schema
+  paragraphs below, in order. `drr store backup --assets` with the running binary into
+  `/srv/drr-backup/<UTC time>-pre-<version>` (section 8: the service user owns that directory),
+  stop the service, install the build (the old binary kept as `/opt/drr/bin/drr.prev`),
+  `drr store migrate` over `ssh -t`, so its progress and errors are on your terminal, and start the
+  service. A refused migration leaves the store unchanged: the previous binary goes back and the
+  service starts on it.
+- **A lower one** is refused: the only way down is a backup.
+
+Either way it ends by polling the service over the host's loopback until `/api/overview` reports
+the new version and `/api/state` answers, then checks the installed binary's sha256.
+`scripts/drr-deploy --help` lists the variables that override this guide's paths, unit and port.
+
+On the host, `sudo /opt/drr/bin/drr-update drr --from FILE` installs a build with the running
+binary's schema and refuses any other. It keeps the replaced binary as `/opt/drr/bin/drr.prev`
+and the newest three builds as `/opt/drr/versions/<version>`, restarts the service, polls it as
+above for up to a minute (`DRR_HEALTH_TIMEOUT`), and when the new build does not answer puts
+`drr.prev` back, restarts it and exits 1. Going back a build by hand is the same command with a
+file from `/opt/drr/versions/`.
 
 **After an upgrade that changes the schema**, `drr serve` migrates `drr.db` when it starts, before
 it listens, and every other command refuses the old schema until then, `drr store backup`
@@ -395,7 +430,7 @@ included: take the backup (section 8) with the binary that is running, before yo
 one. A migration is one-way for the binary: the previous binary refuses the migrated file, and the
 way back is the backup. To watch a migration's progress and errors, and to keep `Restart=always`
 from retrying a refused one in a loop, stop the service, run it in a terminal, then start the
-service:
+service, which is the procedure `scripts/drr-deploy` runs:
 
 ```bash
 sudo -u drr env DRR_CONFIG=/etc/drr/drr.yaml /opt/drr/bin/drr -o /srv/drr store migrate

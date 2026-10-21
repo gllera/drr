@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
-# drr-update — install and refresh the toolchain drr's pipeline runs.
+# drr-update — install and refresh the toolchain drr's pipeline runs, and the
+# drr binary itself for an upgrade that keeps the schema.
 #
 # Usage:
 #   sudo drr-update [toolbox|webify|uv ...]
+#   sudo drr-update drr --from FILE
 #
 # Updates each named component, in the order given (no arguments = all three,
 # uv, webify, toolbox: uv first, the toolbox sync needs it). Installs root:root under /opt/drr, never writable by
@@ -12,6 +14,7 @@
 #                     bin/ (the ONE dir the unit puts on PATH)
 #   /opt/drr/toolbox  the srr-toolbox clone + its .venv (built on the system
 #                     python, never a uv-managed one that would live in /root)
+#   /opt/drr/versions the last three drr builds, one file per version
 #
 #   toolbox -> clone-if-missing, else fast-forward, gllera/srr-toolbox; uv sync
 #              --locked; mirror its bin/ as absolute symlinks in /opt/drr/bin.
@@ -20,14 +23,27 @@
 #              replaced, and links that point elsewhere are never touched.
 #   webify  -> latest gllera/webify release -> /opt/drr/bin/webify
 #   uv      -> latest astral-sh/uv release  -> /opt/drr/bin/uv
+#   drr     -> FILE (a `make release-bins` build; scripts/drr-deploy copies one
+#              here) -> /opt/drr/bin/drr, run alone. Refused unless FILE's
+#              `drr version` prints the running binary's Schema: line: a schema
+#              change is scripts/drr-deploy's migration path (backup, stop,
+#              migrate, start). The replaced binary is kept as drr.prev and
+#              under versions/ with FILE, which keeps the newest three; then the
+#              unit is restarted and polled on its loopback until /api/overview
+#              names FILE's version and /api/state answers. A failed poll puts
+#              drr.prev back, restarts it and exits 1 (D123).
 #
-# This does NOT install the drr binary itself (docs/SELF-HOSTING.md, section 2).
+# Without `drr --from`, the drr binary is not touched; a first install is
+# docs/SELF-HOSTING.md, section 2.
 #
 # Environment (all optional):
-#   DRR_PREFIX        install root (default /opt/drr); when set, the root check
-#                     is skipped (tests run unprivileged)
-#   DRR_TOOLBOX_REPO  toolbox git URL (default https://github.com/gllera/srr-toolbox.git)
-#   DRR_UV            the uv that runs `sync` (default $DRR_PREFIX/bin/uv)
+#   DRR_PREFIX          install root (default /opt/drr); when set, the root check
+#                       is skipped (tests run unprivileged)
+#   DRR_TOOLBOX_REPO    toolbox git URL (default https://github.com/gllera/srr-toolbox.git)
+#   DRR_UV              the uv that runs `sync` (default $DRR_PREFIX/bin/uv)
+#   DRR_UNIT            drr's systemd unit (default drr)
+#   DRR_ADDR            the address drr serve listens on (default 127.0.0.1:8089)
+#   DRR_HEALTH_TIMEOUT  seconds the drr component's poll waits (default 60)
 #
 # Releases come from public repos via curl (the /releases/latest redirect gives
 # the tag: no API, no auth). Idempotent: a second run changes nothing.
@@ -83,10 +99,98 @@ link_bin() {  # link_bin <dir> <label>: mirror <dir>'s executables into $BIN, pr
    echo "==> $label: mirrored $dir into $BIN ($(find "$BIN" -maxdepth 1 -lname "$dir/*" | wc -l) commands)"
 }
 
+keep_copy() {  # keep_copy <src> <dest>: atomic copy that keeps <src>'s mtime (its install time)
+   mkdir -p "$(dirname "$2")"
+   cp -p "$1" "$2.new"
+   mv -f "$2.new" "$2"
+}
+
+field() {  # field <name> <text>: the value of drr version's `<name>: value` line
+   sed -n "s/^$1: //p" <<<"$2" | head -n 1
+}
+
+sha() { sha256sum <"$1" | cut -d' ' -f1; }
+
+healthy() {  # healthy <version>: until the timeout, /api/overview names <version> and /api/state answers
+   local want=$1 deadline=$((SECONDS + TIMEOUT)) body got
+   while :; do
+      body=$(curl -fsS -m 5 -H "Host: $LOOPBACK" "http://$ADDR/api/overview" 2>/dev/null &&
+         curl -fsS -m 5 -o /dev/null -H "Host: $LOOPBACK" "http://$ADDR/api/state" 2>/dev/null) || body=
+      # The overview's own "version" is its last member; a title's quotes are escaped.
+      got=$(grep -o '"version":"[^"]*"' <<<"$body" | tail -n 1 | cut -d'"' -f4) || got=
+      [ "$got" != "$want" ] || return 0
+      [ "$SECONDS" -lt "$deadline" ] || return 1
+      sleep 1
+   done
+}
+
+prune_versions() {  # prune_versions <new> <old>: keep both and the newest other build, three in all
+   local left=1 f
+   [ "$1" != "$2" ] || left=2
+   while IFS= read -r f; do
+      case "$f" in "$1"|"$2") continue ;; esac
+      if [ "$left" -gt 0 ]; then left=$((left - 1)); else rm -f "$VERSIONS/$f"; fi
+   done < <(find "$VERSIONS" -mindepth 1 -maxdepth 1 -type f -printf '%T@ %f\n' | LC_ALL=C sort -rn | cut -d' ' -f2-)
+}
+
+# The drr component (the header): FILE replaces the running drr binary when
+# the schema is the same, and is rolled back when the unit does not come up on it.
+deploy_drr() {  # deploy_drr <file>
+   local from=$1 live=$BIN/drr new old nv ns ov os v
+   need systemctl "the restart"; need curl "the health poll"; need sha256sum "the sha compare"
+   UNIT=${DRR_UNIT:-drr} ADDR=${DRR_ADDR:-127.0.0.1:8089} TIMEOUT=${DRR_HEALTH_TIMEOUT:-60}
+   LOOPBACK=localhost:${ADDR##*:} VERSIONS=$PREFIX/versions
+   [ -f "$from" ] || die "drr: no file $from"
+   [ -f "$live" ] || die "drr: no $live to replace: a first install is docs/SELF-HOSTING.md, section 2"
+   tmp=$(mktemp -d)
+   trap 'rm -rf "$tmp"' EXIT
+   # Checked and installed from one private copy, so what runs 'version' is what is installed.
+   cp "$from" "$tmp/drr"
+   chmod 0755 "$tmp/drr"
+   new=$(DRR_CONFIG_INLINE='{}' "$tmp/drr" version 2>/dev/null) || die "drr: $from fails 'version': not a drr build for this host"
+   old=$(DRR_CONFIG_INLINE='{}' "$live" version 2>/dev/null) || die "drr: $live fails 'version'"
+   nv=$(field Version "$new") ns=$(field Schema "$new") ov=$(field Version "$old") os=$(field Schema "$old")
+   for v in "$nv" "$ov"; do
+      [[ $v =~ ^[A-Za-z0-9][A-Za-z0-9._+-]*$ ]] || die "drr: version '$v' cannot name a file in $VERSIONS"
+   done
+   [ -n "$ns" ] || die "drr: $from prints no Schema: line"
+   [ -n "$os" ] || die "drr: $live ($ov) prints no Schema: line, so a schema change cannot be ruled out: deploy with scripts/drr-deploy, which migrates"
+   [ "$ns" = "$os" ] || die "drr: schema $os -> $ns: drr-update installs only a build with the running schema; scripts/drr-deploy migrates (docs/SELF-HOSTING.md, section 9)"
+   if [ "$(sha "$tmp/drr")" = "$(sha "$live")" ]; then
+      echo "==> drr: $live is already $nv"
+      return 0
+   fi
+   keep_copy "$live" "$BIN/drr.prev"
+   keep_copy "$live" "$VERSIONS/$ov"
+   install_bin "$tmp/drr" "$VERSIONS/$nv"
+   install_bin "$tmp/drr" "$live"
+   prune_versions "$nv" "$ov"
+   echo "==> drr: installed $nv (was $ov, kept as drr.prev); restarting $UNIT"
+   systemctl restart "$UNIT" || true   # a unit that fails to start is the poll's to judge
+   if healthy "$nv"; then
+      echo "==> drr: $UNIT answers as $nv"
+      return 0
+   fi
+   echo "drr-update: drr: $UNIT does not answer as $nv after ${TIMEOUT}s: rolling back to $ov" >&2
+   install_bin "$BIN/drr.prev" "$live"
+   if [ "$nv" = "$ov" ]; then keep_copy "$BIN/drr.prev" "$VERSIONS/$ov"; else rm -f "$VERSIONS/$nv"; fi
+   systemctl restart "$UNIT" || true
+   healthy "$ov" || die "drr: the rollback to $ov does not answer either: see journalctl -u $UNIT"
+   die "drr: rolled back to $ov ($nv did not come up: see journalctl -u $UNIT)"
+}
+
+if [ "${1:-}" = drr ]; then
+   if [ $# -ne 3 ] || [ "$2" != --from ]; then
+      die "usage: drr-update drr --from FILE (the drr component runs alone)"
+   fi
+   deploy_drr "$3"
+   exit 0
+fi
+
 targets=("$@")
 [ ${#targets[@]} -eq 0 ] && targets=(uv webify toolbox)   # uv first: the toolbox sync needs it
 for t in "${targets[@]}"; do
-   case "$t" in toolbox|webify|uv) ;; *) die "unknown component '$t' (use: toolbox | webify | uv)" ;; esac
+   case "$t" in toolbox|webify|uv) ;; *) die "unknown component '$t' (use: toolbox | webify | uv, or drr --from FILE)" ;; esac
 done
 have_uv() { [ -x "$UV" ] || command -v "$UV" >/dev/null; }
 uv_ahead=

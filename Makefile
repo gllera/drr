@@ -1,4 +1,4 @@
-.PHONY: drr-update-test verify verify-fe verify-be typecheck-fe check-coverage-test fuzz-be lint-fe format-check-fe format-fe test-fe build-fe smoke-fe embed-fe dev-fe vet-be lint-be format-check-be format-be build-be test-be test-race-be test-browser test-e2e generate generate-check release release-bins clean design-fixture design design-shots
+.PHONY: drr-update-test drr-deploy-test verify verify-fe verify-be typecheck-fe check-coverage-test fuzz-be lint-fe format-check-fe format-fe test-fe build-fe smoke-fe embed-fe dev-fe vet-be lint-be format-check-be format-be build-be test-be test-race-be test-browser test-e2e generate generate-check release release-bins clean design-fixture design design-shots
 
 SHELL := /bin/bash -e
 
@@ -20,7 +20,7 @@ verify-fe: typecheck-fe lint-fe format-check-fe test-fe build-fe smoke-fe
 # test + contract freshness + the cross-compile of every release platform
 # (release-bins: spec §8, a platform break fails the gate rather than the
 # deploy).
-verify-be: vet-be format-check-be lint-be build-be test-be generate-check check-coverage-test drr-update-test check-docs release-bins
+verify-be: vet-be format-check-be lint-be build-be test-be generate-check check-coverage-test drr-update-test drr-deploy-test check-docs release-bins
 
 # frontend/src/js/format.gen.ts is generated from the backend's Go
 # data-contract declarations (drr gen-ts). generate rewrites it;
@@ -288,6 +288,13 @@ check-coverage-test:
 # prefix, no network. Pure bash + git + uv, a few seconds.
 drr-update-test:
 	@bash scripts/drr-update.test.sh
+
+# drr-deploy-test: the binary deploy's own test (scripts/drr-deploy and
+# drr-update's drr component, D123). ssh, scp, sudo, systemctl and curl are
+# PATH shims over a throwaway directory, never a real host. Pure bash + git,
+# a few seconds.
+drr-deploy-test:
+	@bash scripts/drr-deploy.test.sh
 
 .PHONY: check-docs
 
