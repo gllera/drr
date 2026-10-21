@@ -97,10 +97,11 @@ are in [`backend/docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md). Read the section 
   hi16·lo16 products of its `window = 1` hashes, `SeenWindowSum` against the snapshot pool's), or an own asset file is missing; a surviving record saves its fetch state, `Append`s
   its articles only when it has any, and runs `StampSeen`, `SetSeenWindow` (the response's GUID hashes become the feed's `window = 1` rows, D92; skipped when they are exactly the snapshot's window, `Feed.seenWindowSame`) and
   `EvictSeenCap` (that feed's own flood cap over its `window = 0` rows, nothing else) when it stamped or set a window; a kept record owing an alert takes its notify
-  turn before COMMIT (a discarded one owes none). A fetch the cycle's cancellation cut before it
-  recorded anything runs no session and is counted `cancelled=` (`fetchedFeed.untouched`). The
-  worker reports the feed (progress line, `onFeed`) with what its session left, both errors when
-  the fetch and the session failed, then gives back its slots and hands the alert to a goroutine
+  turn before COMMIT (a discarded one owes none). A fetch the cycle's cancellation cut (`Feed.cut`:
+  its fetch returned an error under the cancellation, or the cancellation reached its pipeline,
+  D102) records nothing, runs no session and is counted `cancelled=`. The worker reports the
+  feed (progress line, `onFeed`) with what its session left, both errors when the fetch and the
+  session failed, then gives back its slots and hands the alert to a goroutine
   `runFetch` waits for
   (`fetchResults.handOff`); `runCycleSafe` recovers a panic in the cycle, in a feed's session and
   in an alert's delivery, naming which. After the last worker, `closeCycle` runs the cycle-end
@@ -275,7 +276,7 @@ masked.
   `TestListArticlesExactUnderAFetchedAtDip`, `TestScopedSearchMatchesTheOldShape` (the scoped
   search pages against the pre-D76 statement's shape, under D88's keyset order),
   `TestDropArticlesReleasesSharedKeysOnce`,
-  `TestSeenCapBoundaryIsExact`. D92's pins: `TestEvictSeenCapExemptsWindowRows`, `TestEvictSeenKeepsWindowRows`, `TestSetSeenWindowReplacesTheFeedsWindow`, `TestPlanSeenWindow`, `TestSeenWindowSumFingerprintsTheFeedsWindow`, and in the main package `TestFetchWindowHoldsGUIDsOnly`, `TestFetchDisabledPoolKeepsItsWindow`, `TestFetchLargeWindowDedupesWholly`, `TestFetchWindowFollowsTheResponse`, `TestSaveFeedURLChangeKeepsSeen`, `TestFeedUpdURLChangeKeepsSeen`, `TestFetchOperatorRepointToTheSameSourceIngestsNothing`, `TestFetchFeedApplyRevertOfADiscoveredURLIngestsNothing`, `TestFetchDiscoveryRepointKeepsTheSeenRows`, `TestCommitFeedSetsTheWindow`, `TestCommitFeedDiscardsARecordWhoseWindowAPeerMoved`, `TestFetchWritesTheWindowOnlyWhenItChanged`, `TestFetchUnchangedWindowIsNotUntouched`, `TestSeenPoolWindow`. D77's pins: `TestBodyRowIsDeletedWithItsArticle`,
+  `TestSeenCapBoundaryIsExact`. D92's pins: `TestEvictSeenCapExemptsWindowRows`, `TestEvictSeenKeepsWindowRows`, `TestSetSeenWindowReplacesTheFeedsWindow`, `TestPlanSeenWindow`, `TestSeenWindowSumFingerprintsTheFeedsWindow`, and in the main package `TestFetchWindowHoldsGUIDsOnly`, `TestFetchDisabledPoolKeepsItsWindow`, `TestFetchLargeWindowDedupesWholly`, `TestFetchWindowFollowsTheResponse`, `TestSaveFeedURLChangeKeepsSeen`, `TestFeedUpdURLChangeKeepsSeen`, `TestFetchOperatorRepointToTheSameSourceIngestsNothing`, `TestFetchFeedApplyRevertOfADiscoveredURLIngestsNothing`, `TestFetchDiscoveryRepointKeepsTheSeenRows`, `TestCommitFeedSetsTheWindow`, `TestCommitFeedDiscardsARecordWhoseWindowAPeerMoved`, `TestFetchWritesTheWindowOnlyWhenItChanged`, `TestSeenPoolWindow`. D77's pins: `TestBodyRowIsDeletedWithItsArticle`,
   `TestRepairRefusesOverABodilessArticle`, `TestDeleteFeedBatchInterruptedThenFinished` and
   `TestRemoveFeedRunsBudgetedSessions` (budgeted deletion), `TestInsertRematchesARuleChangedSinceThePreMatch`
   and `TestFetchCycleMatchesARuleEditedDuringTheFanOutLive` (the pre-match),
@@ -330,6 +331,7 @@ masked.
   `TestFetchWithinFeedOrderDatelessFirstNoCrossFeedSort`, `TestFetchFailedFeedCommitIsIsolated`,
   `TestFetchReturnsTheFeedErrorAndTheCycleEndError`,
   `TestFetchGuardDiscardLeavesTheOthersCommitted`, `TestFetchShutdownCommitsReadyFeeds`,
+  `TestFetchCutInItsPipelineCommitsNothing` (D102),
   `TestFetchSweepsOnlyAtTheCycleEnd`, `TestFetchQuietCycleStillStamps`,
   `TestFetchCycleEndAgesOutAQuietFeedsSeenRows`,
   `TestFetchAlertsFollowFeedCommitOrder`, `TestFetchBlockedNotifyHookHoldsNoSlot`,

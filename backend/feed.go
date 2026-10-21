@@ -190,7 +190,7 @@ type Feed struct {
 	// seenWindowSame reports that seenWindow is exactly the window the
 	// cycle's snapshot held for the feed (D92), so its session skips
 	// SetSeenWindow. seenWindow stays set: the fetch completed and recorded
-	// its window, which is not fetchedFeed.untouched.
+	// its window.
 	seenWindowSame bool
 	// ownKeys is the per-run scratch of the assets/ keys this feed's own upload
 	// step produced (uploaded, or claimed through the run memo or an existing
@@ -207,6 +207,10 @@ type Feed struct {
 	// process's last active fetch cycle ends (D90); a discarded or failed
 	// record hands them over as kept, so they stay for its retry.
 	ownSources []string
+	// cut is the per-run verdict that the cycle's cancellation cut this
+	// fetch (Feed.Fetch's cancellation branch, D102): it records nothing,
+	// its worker runs no session and counts it cancelled (spec §3.3).
+	cut bool
 }
 
 // clone copies f with its writable slices (Pipe, Secrets) deep-copied and its
@@ -307,6 +311,7 @@ type fetchRun struct {
 
 func (c *Feed) Fetch(ctx context.Context, run *fetchRun, buf []byte, processor *mod.Module) {
 	c.newItems = c.newItems[:0]
+	c.cut = false
 	// Expose the run's shared asset cache dir to pipeline mods (e.g. #selfhost)
 	// via context, so a built-in can download media into it and emit upload
 	// markers. Set before Validate so every downstream step (and the throwaway
@@ -337,12 +342,14 @@ func (c *Feed) Fetch(ctx context.Context, run *fetchRun, buf []byte, processor *
 	items, err := c.fetchURL(ctx, run, buf, processor, pipe, eff.Ingest)
 	if err != nil {
 		if ctx.Err() != nil {
-			// Run shutdown (SIGTERM/SIGINT) cancelled this fetch mid-flight — not a
-			// feed fault. Leave FetchError/FailStreak/vitals untouched: the feed's
-			// write session runs under context.WithoutCancel (D50), so it still
-			// commits, and recording the error would flip healthy feeds to "err"
-			// on a graceful stop.
-			slog.Debug("feed fetch cancelled by shutdown", "feed", c, "url", c.URL)
+			// The cycle's cancellation (a shutdown past its grace, a reader's
+			// fetch card closed, drr_fetch aborted) cut this fetch mid-flight: not
+			// a feed fault, and a cut fetch records nothing (spec §3.3, D102).
+			// Marked cut, it runs no session, so neither this error nor anything
+			// the fetch got this far reaches the store, and the next cycle
+			// fetches the feed again.
+			c.cut = true
+			slog.Debug("feed fetch cut by the cycle's cancellation", "feed", c, "url", c.URL)
 			return
 		}
 		c.fail(err.Error())
@@ -609,6 +616,15 @@ func (c *Feed) fetchURL(ctx context.Context, run *fetchRun, buf []byte, processo
 			Published: cand.pub,
 			Lang:      i.Lang,
 		})
+	}
+
+	// A cancellation that reached the second pass may have cut a step short
+	// and left an item degraded (an external step killed mid-item drops it,
+	// its GUID already in the window; a built-in may keep what it had), and a
+	// cut fetch records nothing (spec §3.3, D102): stop before the uploads,
+	// so Feed.Fetch marks the fetch cut.
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
 
 	// Store-side end-of-pipeline step (kept out of processItem, which stays a

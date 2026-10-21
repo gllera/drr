@@ -143,11 +143,10 @@ func assertWindowKept(t *testing.T, ch *Feed, want []uint32) {
 }
 
 // TestFeedFetchCancelledByShutdownDoesNotRecordError guards that a fetch failing
-// because the run context was cancelled (SIGTERM mid-cycle) is NOT persisted as a
-// feed fault: the feed's write session runs under context.WithoutCancel (D50,
-// D75), so the feed still commits, and recording FetchError/FailStreak would
-// flip healthy feeds to "err" on a graceful stop. Only a genuine fetch error
-// (ctx live) counts.
+// because the run context was cancelled (SIGTERM mid-cycle) is NOT recorded as a
+// feed fault: it is cut (D102), which records nothing and runs no session,
+// whereas recording FetchError/FailStreak would flip healthy feeds to "err" on a
+// graceful stop. Only a genuine fetch error (ctx live) counts.
 func TestFeedFetchCancelledByShutdownDoesNotRecordError(t *testing.T) {
 	ingest.Register("test-fetcherr", func(_ context.Context, _ *http.Client, _ []byte, _ ingest.Request) (ingest.Result, error) {
 		return ingest.Result{}, fmt.Errorf("boom")
@@ -165,6 +164,38 @@ func TestFeedFetchCancelledByShutdownDoesNotRecordError(t *testing.T) {
 	}
 	if ch.FailStreak != 0 {
 		t.Errorf("FailStreak = %d, want 0", ch.FailStreak)
+	}
+	if !ch.cut {
+		t.Error("cut = false, want the fetch marked cut")
+	}
+}
+
+// D102: a fetch the cancellation cuts records nothing (spec §3.3),
+// even when its ingest and pipeline returned: a step the cancellation cut
+// short may have degraded an item (an external step killed mid-item drops it,
+// its GUID already in the window), so the fetch stops after the pipeline,
+// before the uploads, and Feed.Fetch marks it cut. The stub ingest ignores the
+// context, as a strategy that already had its response does.
+func TestFeedFetchCutAfterItsPipelineRecordsNothing(t *testing.T) {
+	ch := &Feed{Title: "T", URL: "irrelevant://value", ETag: `"old"`}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	run := &fetchRun{
+		fetchedAt: 4_102_444_800,
+		recipes:   map[string]Recipe{defaultRecipeName: {Ingest: "#test-stub"}},
+		seen:      windowPool(ch),
+	}
+	before := fetchState(ch)
+	ch.Fetch(ctx, run, make([]byte, 1<<20), mod.New())
+	if !ch.cut {
+		t.Error("cut = false, want the fetch marked cut")
+	}
+	if len(ch.newItems) != 0 || len(ch.seenWindow) != 0 || len(ch.seenStamps) != 0 {
+		t.Errorf("items %d, window %v, stamps %v; want nothing recorded by a cut fetch",
+			len(ch.newItems), ch.seenWindow, ch.seenStamps)
+	}
+	if got := fetchState(ch); !got.equal(before) {
+		t.Errorf("fetch state = %+v, want %+v unmoved", got, before)
 	}
 }
 

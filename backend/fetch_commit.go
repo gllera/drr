@@ -351,20 +351,6 @@ type fetchedFeed struct {
 	discarded   string
 }
 
-// untouched reports whether the fetch left the snapshot feed as the record
-// captured it: no new items, no seen stamps, no window (D92; a fetch whose
-// window is the snapshot's still carries it, seenWindowSame), and the URL and
-// fetch state from before the fetch. Feed.Fetch leaves a feed so when a
-// cancellation cuts its fetch (a shutdown is not a feed fault), and a session
-// would write nothing of it and owe no alert; under a cancelled cycle it is
-// what tells a cut fetch from one that finished, whatever error an earlier
-// cycle left on the feed.
-func (r fetchedFeed) untouched() bool {
-	ch := r.feed
-	return len(ch.newItems) == 0 && len(ch.seenStamps) == 0 && len(ch.seenWindow) == 0 &&
-		ch.URL == r.priorURL && fetchState(ch).equal(r.priorState)
-}
-
 // appliedFeed is one fan-out record that survived applyFetched's guards: the
 // live feed it folded onto, its new items (already repointed at that feed),
 // the seen-pool hashes its write session stamps for it and the window it

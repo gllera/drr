@@ -228,10 +228,10 @@ type fetchResults struct {
 	// re-matches only a rule changed since (D77). Nil pre-matches nothing.
 	watch *engine.Watchlist
 	// The fetch outcomes (feeds fetched cleanly, feeds whose fetch failed,
-	// feeds whose fetch the cancellation cut before it recorded anything,
-	// which have no session) and the session outcomes (records committed,
-	// records a guard discarded, sessions that failed) of the feeds the
-	// fan-out started, and the articles their sessions appended.
+	// feeds whose fetch the cancellation cut, which record nothing and have
+	// no session) and the session outcomes (records committed, records a
+	// guard discarded, sessions that failed) of the feeds the fan-out
+	// started, and the articles their sessions appended.
 	fetched, failed, cancelled, committed, discarded, errored, newArticles atomic.Int64
 	// alerts tracks the committed sessions' alert deliveries, which run after
 	// their workers gave back their slots; runFetch waits for them last.
@@ -497,10 +497,10 @@ func (o *FetchCmd) snapshot(ctx context.Context, now int64) (*fetchSnapshot, err
 // left: the articles it stored, and as the error the fetch's, the session's
 // (both, when both failed), or why a guard discarded the record. A session
 // that fails is logged and kept as the cycle's first error; the other workers
-// carry on. A fetch the cycle's cancellation cut before it recorded anything
-// runs no session and is not reported (fetchedFeed.untouched). The feed's
-// notify alert goes out after the worker has given back both slots, tracked
-// by res.alerts: a slow or hung hook must not keep any feed from its fetch.
+// carry on. A fetch the cycle's cancellation cut records nothing, runs no
+// session and is not reported (Feed.cut, D102). The feed's notify alert
+// goes out after the worker has given back both slots, tracked by
+// res.alerts: a slow or hung hook must not keep any feed from its fetch.
 func (o *FetchCmd) fanOut(ctx context.Context, client *http.Client, now int64, snap *fetchSnapshot, onFeed func(feedProgress), res *fetchResults) error {
 	st, err := openStore(ctx)
 	if err != nil {
@@ -593,11 +593,11 @@ func (o *FetchCmd) fanOut(ctx context.Context, client *http.Client, now int64, s
 		processor := pools.proc.Get().(*mod.Module)
 		defer pools.proc.Put(processor)
 		runFeedFetch(ch, func() { ch.Fetch(ctx, run, *buf, processor) })
-		if ctx.Err() != nil && rec.untouched() {
-			// The cancellation cut this fetch and it recorded nothing: like a
-			// feed not started it is neither fetched nor failed, its state
-			// stays as it is and it is not reported (spec §3.3), and it runs
-			// no session, which would write nothing. The summary counts it.
+		if ch.cut {
+			// The cancellation cut this fetch (Feed.Fetch, D102): like a
+			// feed not started it is neither fetched nor failed, it records
+			// nothing, so it runs no session, and it is not reported (spec
+			// §3.3). The summary counts it.
 			res.cancelled.Add(1)
 			return nil
 		}

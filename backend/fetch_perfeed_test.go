@@ -677,6 +677,71 @@ func TestFetchShutdownCommitsReadyFeeds(t *testing.T) {
 	}
 }
 
+// D102: a fetch the cancellation cuts in its pipeline commits
+// nothing. The feed's one item is held in an external step when the on-demand
+// cycle is cancelled (the reader's feed card closed, drr_fetch aborted); the
+// kill fails the step, which drops the item with its GUID already in the
+// window. Recording that fetch would store its ETag and its window, and the
+// item would never come back: the fetch is cut instead, runs no session and
+// is not reported, and the feed's fetch state and seen rows stay as they were.
+func TestFetchCutInItsPipelineCommitsNothing(t *testing.T) {
+	db, _ := setupTestDB(t)
+	allowLoopback(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("ETag", `"v1"`)
+		w.Header().Set("Content-Type", "application/rss+xml")
+		w.Write([]byte(sampleRSS))
+	}))
+	t.Cleanup(srv.Close)
+	inPipe := filepath.Join(t.TempDir(), "in-pipe")
+	f := &Feed{Title: "Cut", URL: srv.URL, Pipe: []string{fmt.Sprintf(`touch '%s'; exec sleep 30`, inPipe)}}
+	seedFeed(t, db, f)
+	before := reopenDB(t).Feeds()[f.id]
+	logs := captureLogs(t)
+
+	cycleCtx, cancel := context.WithCancel(ctx)
+	var reported atomic.Int32
+	done := make(chan error, 1)
+	go func() {
+		done <- runOnDemandCycle(cycleCtx, []int{f.id}, func(feedProgress) { reported.Add(1) })
+	}()
+	// stop cancels the cycle and waits for it, once; the cleanup runs it on
+	// every early exit, so the cycle never outlives the test.
+	stop := sync.OnceValue(func() error {
+		cancel()
+		select {
+		case err := <-done:
+			return err
+		case <-time.After(15 * time.Second):
+			t.Error("the cycle never finished")
+			return nil
+		}
+	})
+	t.Cleanup(func() { _ = stop() })
+	eventually(t, "the feed's item in its pipe step", func() bool {
+		_, err := os.Stat(inPipe)
+		return err == nil
+	})
+	if err := stop(); err != nil {
+		t.Fatalf("cycle = %v, want nil: a cut feed is no failure", err)
+	}
+
+	if n := reported.Load(); n != 0 {
+		t.Errorf("the cut feed was reported %d times, want never", n)
+	}
+	if want := "fetched=0 failed=0 cancelled=1 committed=0 discarded=0 errored=0"; !strings.Contains(logs.String(), want) {
+		t.Errorf("cycle summary does not read %q:\n%s", want, logs)
+	}
+	got := reopenDB(t).Feeds()[f.id]
+	if got.Total != 0 || !fetchState(got).equal(fetchState(before)) {
+		t.Errorf("feed after the cut: total %d, fetch state %+v; want nothing written (it had %+v)",
+			got.Total, fetchState(got), fetchState(before))
+	}
+	if rows := seenRows(t, f.id)[f.id]; len(rows) != 0 {
+		t.Errorf("seen rows after the cut = %v, want none: the window must not advance", rows)
+	}
+}
+
 // The sweep runs at the cycle end only (D75, spec §3.2): a zero-reference
 // asset that a slow feed's uploader finds on disk, and so does not store
 // again, survives a faster feed's earlier commit, and the slow feed's commit

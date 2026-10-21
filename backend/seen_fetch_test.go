@@ -554,43 +554,6 @@ func TestFetchWindowFollowsTheResponse(t *testing.T) {
 	}
 }
 
-// D92 — a completed fetch whose window is the snapshot's is not untouched.
-// Its session skips the window write, but fetchedFeed.untouched means "the
-// cycle's cancellation cut this fetch before it recorded anything", and this
-// one recorded its fetch: under a cancelled cycle it is still reported and
-// committed, not counted cancelled. The premise is the narrow case where
-// nothing else tells them apart: a pool-disabled feed (no stamps) refetched in
-// the same second (LastOK) with no validators and no news.
-func TestFetchUnchangedWindowIsNotUntouched(t *testing.T) {
-	const window = `<item><title>A</title><guid>a</guid></item><item><title>B</title><guid>b</guid></item>`
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		fmt.Fprintf(w, `<rss version="2.0"><feed>%s</feed></rss>`, window)
-	}))
-	defer srv.Close()
-
-	pool := newSeenPool()
-	ch := &Feed{Title: "T", DedupDays: dedupDisabled}
-	if got := fetchWithPool(t, ch, srv, pool, 30, 100); len(got) != 2 {
-		t.Fatalf("fetch1: got %d, want 2", len(got))
-	}
-	if ch.seenWindowSame {
-		t.Error("fetch1 over an empty pool: seenWindowSame, want a window to write")
-	}
-	rec := fetchedFeed{feed: ch, priorURL: ch.URL, priorState: fetchState(ch), priorWindow: pool.window(ch.id)}
-	if got := fetchWithPool(t, ch, srv, pool, 30, 100); len(got) != 0 {
-		t.Fatalf("fetch2: got %d, want 0", len(got))
-	}
-	if !ch.seenWindowSame || len(ch.seenWindow) != 2 {
-		t.Errorf("fetch2: seenWindowSame %v, seenWindow %v; want the same window, still carried", ch.seenWindowSame, ch.seenWindow)
-	}
-	if len(ch.seenStamps) != 0 || !fetchState(ch).equal(rec.priorState) {
-		t.Fatalf("premise: stamps %v, state %+v → %+v; want none and the state unmoved", ch.seenStamps, rec.priorState, fetchState(ch))
-	}
-	if rec.untouched() {
-		t.Error("a completed fetch with an unchanged window reads as untouched, want it recorded")
-	}
-}
-
 // D92 — the stale-response guard does NOT consult the window. Its inputs are
 // Watermark and the response's own dates: `maxSeen` and `hasDateless` are
 // gathered over first occurrences of every GUID BEFORE the already-seen test,
