@@ -37,6 +37,8 @@ jobs:
     steps:
     - uses: actions/checkout@v6
     - uses: ./.github/actions/setup-toolchain
+    # scripts/drr-update.test.sh (check-docs' sibling gate in verify) needs uv.
+    - uses: astral-sh/setup-uv@v6
     - run: make verify
 
   # The browser layer (RDR-26): the reader embedded in the drr binary, one

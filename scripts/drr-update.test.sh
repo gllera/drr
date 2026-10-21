@@ -33,7 +33,10 @@ bare=$work/toolbox.git
 wc=$work/wc
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.com GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.com
 export DRR_PREFIX=$prefix DRR_TOOLBOX_REPO=file://$bare DRR_UV
-DRR_UV=$(command -v uv)
+if ! DRR_UV=$(command -v uv); then
+   echo "drr-update.test.sh: uv is not on PATH; install it (https://docs.astral.sh/uv/) and rerun" >&2
+   exit 1
+fi
 
 git init -q --bare -b main "$bare"
 git clone -q "$bare" "$wc" 2>/dev/null

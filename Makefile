@@ -185,7 +185,13 @@ format-check-be:
 	@cd backend && out=$$($(GOFMT) -l .); if [ -n "$$out" ]; then \
 	  echo "gofmt needed (run 'make format-be'):"; echo "$$out"; exit 1; fi
 
+# The golangci-lint release is pinned in .golangci-version, which CI's
+# setup-toolchain action installs from too (D112).
+GOLANGCI_VERSION = $(shell tr -d '[:space:]' < .golangci-version)
+
 lint-be:
+	@golangci-lint --version | grep -q "version $(GOLANGCI_VERSION:v%=%) " || \
+	  echo "warning: golangci-lint is not $(GOLANGCI_VERSION) (.golangci-version); CI lints with that release"
 	cd backend && golangci-lint run ./...
 
 .PHONY: bench-be cover-be perf-search perf

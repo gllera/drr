@@ -20,13 +20,6 @@ inputs:
       running make test-browser). Single-sourced here so every browser job
       shares one cache key.
     default: "false"
-  golangci-version:
-    description: >
-      The pinned golangci-lint release, single-sourced here: it is the install
-      script ref, the installed binary version AND the cache key, which used to
-      be three copies of the same string. Must stay compatible with
-      backend/.golangci.yml's schema (version: "2") — bump both together.
-    default: "v2.12.2"
 runs:
   using: composite
   steps:
@@ -36,8 +29,10 @@ runs:
         go-version-file: backend/go.mod
         cache-dependency-path: backend/go.sum
     # make verify runs golangci-lint (lint-be gates verify-be). The version is
-    # pinned to the release backend/.golangci.yml targets (version: "2" schema)
-    # — an unpinned HEAD script is a moving curl-pipe-sh target.
+    # pinned in the repo-root .golangci-version, the one place the Makefile
+    # (lint-be warns on a different local binary) and this action both read
+    # (D112); it must support backend/.golangci.yml's schema (version: "2").
+    # An unpinned HEAD script is a moving curl-pipe-sh target.
     #
     # Cached because the install is a ~39 MB binary pulled over two external
     # hops (raw.githubusercontent.com for the script, then the GitHub release
@@ -48,17 +43,22 @@ runs:
     # golangci version and then skip the install that would have corrected it,
     # so the pin has to be exact or miss.
     - if: inputs.go == 'true' && inputs.lint == 'true'
+      id: golangci-version
+      name: Read the golangci-lint pin
+      shell: bash
+      run: echo "version=$(tr -d '[:space:]' < .golangci-version)" >> "$GITHUB_OUTPUT"
+    - if: inputs.go == 'true' && inputs.lint == 'true'
       id: golangci-cache
       uses: actions/cache@v4
       with:
         path: ~/.local/bin/golangci-lint
-        key: golangci-lint-${{ runner.os }}-${{ runner.arch }}-${{ inputs.golangci-version }}
+        key: golangci-lint-${{ runner.os }}-${{ runner.arch }}-${{ steps.golangci-version.outputs.version }}
     - if: inputs.go == 'true' && inputs.lint == 'true' && steps.golangci-cache.outputs.cache-hit != 'true'
       name: Install golangci-lint
       shell: bash
       run: |
-        curl -sSfL https://raw.githubusercontent.com/golangci/golangci-lint/${{ inputs.golangci-version }}/install.sh \
-          | sh -s -- -b "$HOME/.local/bin" ${{ inputs.golangci-version }}
+        curl -sSfL https://raw.githubusercontent.com/golangci/golangci-lint/${{ steps.golangci-version.outputs.version }}/install.sh \
+          | sh -s -- -b "$HOME/.local/bin" ${{ steps.golangci-version.outputs.version }}
     # PATH is set on hit and miss alike — the cache restores the binary but not
     # the environment the install step would have exported.
     - if: inputs.go == 'true' && inputs.lint == 'true'
