@@ -43,7 +43,9 @@ describe("browser: split view (two-pane desktop), the panes kept in step", () =>
       await feeds?.close()
    })
 
-   // The row tap is the same act as Escape above, through the other affordance —
+   // The row tap is the same act as Escape back into the reader (split.e2e.test.ts,
+   // "re-entering the reader keeps the mounted article and its scroll"), through
+   // the other affordance —
    // and it went straight to nav.goTo, so tapping the row the pane was already
    // showing re-rendered the article and threw the scroll away. It must also
    // leave the URL naming the article: a focus-only re-entry that skips the hash
@@ -55,8 +57,8 @@ describe("browser: split view (two-pane desktop), the panes kept in step", () =>
          await waitList(p)
          await clickRow(p, "news title 5")
          await waitReader(p)
-         // Same tall marker as the case above: scrollable AND destroyed by a
-         // re-render, so one node answers both halves.
+         // Same tall marker as that split.e2e.test.ts case: scrollable AND
+         // destroyed by a re-render, so one node answers both halves.
          await p.evaluate(() => {
             const tall = document.createElement("div")
             tall.dataset.e2eMark = "kept"

@@ -271,15 +271,16 @@ PERF_PROCS ?= 4
 # perf: the read API's performance gate (spec §8, design §7, D61), kept OUT
 # of verify (it builds or reuses two 1M-article stores and measures for
 # minutes) and part of the local merge gate from step 3 on: `make gate` runs it
-# alone after its parallel lanes, for a landing that touches the backend (D121).
-# TestPerfBuild builds whatever the shared cache (PERF_CACHE) lacks, unpinned on all cores. TestPerf then runs pinned
-# to PERF_CPUS with GOMAXPROCS = their count (which also sizes the read pool):
+# alone after its parallel lanes, for a landing that touches the backend
+# (D121). TestPerfBuild builds whatever the shared cache (PERF_CACHE) lacks,
+# unpinned on all cores. TestPerf then runs pinned to PERF_CPUS with
+# GOMAXPROCS = their count (which also sizes the read pool):
 # a per-CPU calibration first (a spread over 15 % refuses to measure:
 # "environment unfit"), then spec §8's mixes as client round trips through
 # the real handlers on a clone of each store. The four spec budgets gate per
-# shape and so do the four write ceilings (D61 a, b); the search rows WARN
-# while the production ranking (D65) is pending; the interrupt rows are
-# correctness. The table prints first, then every breach FAILs the target and
+# shape and so do the four write ceilings (D61 a, b); the search rows WARN,
+# informational by the operator's decision (D77 (4)) until the store passes
+# ~500k articles; the interrupt rows are correctness. The table prints first, then every breach FAILs the target and
 # goes to the operator (D61 e): no implementer loosens a budget or a shape.
 # The report is also written to dist/perf-last.json. The flock serializes the
 # build and the measurement, so two worktrees' gates queue instead of sharing

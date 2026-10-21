@@ -340,9 +340,9 @@ masked.
   `TestRepairFinishesAfterTheCallerGoesAway` and its two siblings in `check_test.go`); a trigger on
   an article delete fails only the cycle end's COMMIT, its expiry being the one write that deletes
   articles (D90, `TestFetchFailedCycleEndStillRemovesConsumedSources`). The hard
-  link is the exception: no portable real condition refuses one, so `hardLink` (main) and
-  `linkFile` (engine) are vars a test swaps (`TestLinkOrCopyFallsBack`,
-  `TestBackupToRenamesWhereHardLinksFail`).
+  link is the exception: no portable real condition refuses one, so `hardLink` and `sameDevice`
+  (main) and `linkFile` (engine) are vars a test swaps (`TestLinkOrCopy`: a link refused on one
+  filesystem is an error, across two it falls back to a copy; `TestBackupToRenamesWhereHardLinksFail`).
 - **The fetch cycle** — `fetch_perfeed_test.go` pins the per-feed commits of spec §3.3 end to end
   (D75): `TestFetchCommitsEachFeedAsItFinishes`,
   `TestFetchWithinFeedOrderDatelessFirstNoCrossFeedSort`, `TestFetchFailedFeedCommitIsIsolated`,

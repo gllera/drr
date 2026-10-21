@@ -1162,7 +1162,7 @@ action.
   frozen unread view, a commit landing between two page requests (gen adoption
   mid-scroll), mark-all-read + undo, search (the 3-letter rule, a whole-word highlight for a short
   word and a prefix highlight for a 3+ last word), ★ Saved, offline (a cached
-  article; outbox replay after reconnect; a 409 keeps the op queued), a re-import changing `instance`,
+  article; outbox replay after reconnect; a 409 keeps the op queued), a new `instance` (a restore),
   the management surfaces (the picker's Manage face, the feed card with its status and content
   lines, Recipes, Maintenance), the framing refusal, the
   reader attack corpus.

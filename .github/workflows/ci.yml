@@ -29,8 +29,8 @@ jobs:
   #
   # The one genuine gain is signal: verify's targets run serially, so a red
   # verify-fe currently hides verify-be. That was judged not to be worth a
-  # permanent extra job for a two-project repo where the backend already has two
-  # jobs of its own (race and coverage). Revisit if verify ever overtakes race.
+  # permanent extra job for a two-project repo where the backend already has a
+  # job of its own (race). Revisit if verify ever overtakes race.
   verify:
     runs-on: ubuntu-latest
     timeout-minutes: 15

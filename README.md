@@ -37,7 +37,7 @@ dist/drr -o /tmp/drr serve --interval 30m       # http://127.0.0.1:8089/
 `drr serve` accepts only loopback `Host` headers and has no login of its own. To use it from
 anywhere but the machine itself, put it behind a reverse proxy that authenticates:
 [`docs/SELF-HOSTING.md`](docs/SELF-HOSTING.md) is a worked Caddy + Authelia setup, with the systemd
-unit, the backups and the import from srr. The CLI is documented in
+unit, the backups and their restore. The CLI is documented in
 [`backend/README.md`](backend/README.md).
 
 ## MCP
@@ -109,7 +109,7 @@ claude mcp add drr -- ssh <host> /opt/drr/bin/drr -o /srv/drr mcp
 make verify          # lint, format, typecheck, tests, builds, the docs gate
 make test-browser    # the browser suite
 make perf            # the read API's performance gate (Linux, four pinned cores)
-make gate            # the merge gate: verify, the browser and race suites in parallel, then perf
+make gate            # the merge gate: verify, the browser and race suites in parallel, then perf for a backend change
 make dev-fe DRR_DATA=/tmp/drr   # the reader's dev server over a local data dir
 ```
 

@@ -20,8 +20,8 @@ func makeFilterItem(title, content string) *RawItem {
 	}
 }
 
-// runFilter runs the given #filter token against item and returns any error.
-// It uses a fresh Module so registrations from init() are present.
+// runFilter runs the given #filter token against item and returns any error:
+// Process compiles the one token (D125) and runs it.
 func runFilter(t *testing.T, token string, item *RawItem) error {
 	t.Helper()
 	return Process(context.Background(), token, item)

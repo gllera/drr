@@ -383,8 +383,8 @@ restore only a copy that checks ok (the check writes no data, but it opens the c
 drr, move the data dir aside, put the backup's `drr.db` and `assets/` in its place, owned by the
 service user, and start drr.
 
-A restored store is a new instance, so every reader treats it as a replacement, as after a
-re-import: it drops its cached articles and lists and its queued, unsent marks, and starts over
+A restored store is a new instance, so every reader treats it as a replacement, as it treats any
+new instance: it drops its cached articles and lists and its queued, unsent marks, and starts over
 from the restored state. That is the safe outcome. The restore hands out again the article ids the
 store allocated after the backup, and under the old instance a reader would show the article it
 had cached under a reused id (articles are cached for up to a year) and send its queued marks to

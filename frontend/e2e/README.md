@@ -33,7 +33,7 @@ await d.stop()                         // afterAll
   request until `release()`, `d.proxy.down(true)` takes the origin offline, and `d.proxy.log`
   records every request with its timing and whether it reached serve. `d.proxy.reset()` clears
   them (call it in `afterEach` when a file arms faults).
-- `d.restart({ dir })` swaps the data dir under an open page (a re-import: a new instance);
+- `d.restart({ dir })` swaps the data dir under an open page (a new instance, as a restore is);
   `d.output()` is serve's output when it misbehaves.
 - The harness strips the host's `DRR_*` variables and pins `DRR_CONFIG_INLINE={}`, so the host's
   `drr.yaml` cannot leak into a test; a case that needs a setting passes it as a CLI flag.
