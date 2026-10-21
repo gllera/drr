@@ -77,7 +77,7 @@
          <button class="srr-popup-close" aria-label="Close">&times;</button>
       </div>
       <!-- Image-proxy settings dialog — a true centered modal (dimmed backdrop),
-           opened from the ⋯ overflow menu. dropdown.ts injects the editable body
+           opened from the ··· settings menu. dropdown.ts injects the editable body
            (input + Save/Disable/Cancel) into .srr-imgproxy-body on open, shows the
            overlay, traps focus, and closes on Escape / backdrop / commit. -->
       <div class="srr-dialog srr-imgproxy-dialog" role="dialog" aria-modal="true" aria-labelledby="srr-imgproxy-title">
@@ -87,9 +87,9 @@
             <div class="srr-imgproxy-body"></div>
          </div>
       </div>
-      <!-- Feed / tag info dialog — opened by tapping a picker filter row while
-           the header Info (stats) toggle is pressed. A read-only detail card;
-           picker.ts builds the per-feed / per-tag / store body into
+      <!-- Store / tag info dialog — the Manage face's two cards (D82): its
+           title opens the store card ("All feeds"), a tag caption that tag's
+           card. A read-only rollup; picker.ts builds the store or tag body into
            .srr-info-body on open. Same centered-modal pattern as the
            image-proxy dialog (dimmed backdrop, focus trap, Escape / backdrop
            close). -->

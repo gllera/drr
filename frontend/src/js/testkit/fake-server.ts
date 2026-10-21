@@ -233,7 +233,8 @@ export class FakeServer {
       this.gen++
    }
 
-   // A re-import: a new instance over the same ids, its counters restarted.
+   // A new instance over the same ids, as a restore or a swapped data dir is;
+   // the fake restarts its counters.
    reimport(): void {
       this.instance = `inst-${++this.reimports}`
       this.gen = 1

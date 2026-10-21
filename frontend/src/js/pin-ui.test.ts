@@ -107,8 +107,9 @@ describe("★-Saved asset pinning", () => {
       expect(pin.listPins().has("~saved:A:77")).toBe(false)
    })
 
-   // Ids are per instance (RDR-30): after a re-import or a restored drr.db the
-   // same id names another article, whose media this save never asked for.
+   // Ids are per instance (RDR-30): after a restored drr.db or a swapped data
+   // dir the same id names another article, whose media this save never asked
+   // for.
    it("pins nothing when the instance changes while the article loads", async () => {
       extractAssetKeys.mockReturnValue(KEYS)
       await load()
@@ -126,7 +127,7 @@ describe("★-Saved asset pinning", () => {
       expect(pin.listPins().has("~saved:B:77")).toBe(false)
    })
 
-   // After a re-import, saving id 77 again saves ANOTHER article. A scope keyed
+   // After a restore, saving id 77 again saves ANOTHER article. A scope keyed
    // by the id alone would be taken over by that save, and the old article's
    // names would stay pinned with nothing left to release them.
    it("a save of the same id under another instance gets a scope of its own", async () => {

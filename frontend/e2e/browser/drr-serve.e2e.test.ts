@@ -177,7 +177,7 @@ describe("browser harness: drr serve behind the fault proxy", () => {
       expect((await fetch(d.baseUrl + "api/overview")).status).toBe(200)
    })
 
-   it("restart({dir}) swaps another data dir in under the same origin, as a re-import does", async () => {
+   it("restart({dir}) swaps another data dir in under the same origin: a new instance", async () => {
       feeds.set("/o.xml", rssFeed("Other Feed", nItems(1, "o")))
       const other = makeDataDir()
       dirs.push(other)

@@ -61,8 +61,8 @@ export interface DrrServe {
    readonly baseUrl: string // the PROXY's origin, http://127.0.0.1:<port>/ — the page never talks to serve directly
    drr(...args: string[]): Promise<string> // the CLI against `dir`, a separate process
    output(): string // the running serve's stdout and stderr, the last 16 KiB
-   // Stop serve; optionally swap in another data dir (a re-import: a new
-   // instance); start it again behind the same proxy, so the origin never
+   // Stop serve; optionally swap in another data dir (a new instance, as a
+   // restore is); start it again behind the same proxy, so the origin never
    // changes. A request that arrives meanwhile waits for the new serve.
    restart(o?: { dir?: string }): Promise<void>
    // Stop serve, close the proxy, then remove the data dir startDrr made —

@@ -355,8 +355,9 @@ function toggleSave() {
 //
 // The tally already exists (it is what fills every picker badge); nothing was
 // reading it outside the app's own chrome, so an installed reader gave no sign
-// that anything had arrived until you opened it. Scope is [ALL] — nav.allUnread,
-// the same tally the picker's [ALL] row counts, so the two can never disagree.
+// that anything had arrived until you opened it. Scope is the All lane —
+// nav.allUnread, the same tally the lane sheet's title counts (`Feeds ×N`,
+// D83), so the two can never disagree.
 let unreadTotal = -1
 let titleBase = "drr"
 
@@ -1059,9 +1060,9 @@ async function init() {
       el.listView,
       (chron) => void openArticle(chron),
       () => gestures?.resetScroll("list"),
-      // A scroll-paging failure (meta pack 404 / network drop) surfaces here; the
-      // retry rebuilds the list at the current anchor, same recovery as a failed
-      // initial render.
+      // A scroll-paging failure (a failed /api/list page: a network drop, a
+      // timeout, a 5xx) surfaces here; the retry rebuilds the list at the
+      // current anchor, same recovery as a failed initial render.
       (e) => showError(e, () => void renderListSurface()),
    )
 
@@ -1335,12 +1336,13 @@ async function init() {
 
 init().catch(showError)
 
-// Cache immutable self-hosted assets via a service worker (scope = this
-// deployment's directory, e.g. /srr/ or /srr.tmp/). Best-effort: any failure
-// (unsupported, insecure context, registration error) leaves the app working
-// straight off the network. The design harness (design.html sets
-// data-srr-harness) skips the SW so its cache-first pack bucket can't serve a
-// stale fixture store across reloads.
+// The light offline: a service worker (sw.ts) caching the shell, the state and
+// list answers, the article bodies and the self-hosted assets (scope = the
+// directory the reader is served from). Best-effort: any failure (unsupported,
+// insecure context, registration error) leaves the app working straight off
+// the network. The design harness (design.html sets data-srr-harness) skips
+// the SW, so it always renders what the fixture's drr serve answers, never a
+// copy cached from an earlier fixture.
 //
 // PRODUCTION ONLY. Under `parcel serve` (dev, NODE_ENV !== "production") the
 // bundle keeps a stable filename across rebuilds, so the cache-first shell bucket
@@ -1356,7 +1358,8 @@ init().catch(showError)
 if ("serviceWorker" in navigator && !document.documentElement.hasAttribute("data-srr-harness")) {
    if (process.env.NODE_ENV === "production") {
       // sw.ts lives at src/ root (not src/js/) so Parcel emits it at the deployment
-      // root — its default scope then covers the whole env (incl. packs/assets/).
+      // root — its default scope then covers the whole reader, /api/ and /assets/
+      // included.
       // type:module lets sw.ts import the generated contract (format.gen.ts); the
       // SW already requires DecompressionStream, which is the newer feature, so
       // module-worker support is never the limiting factor.

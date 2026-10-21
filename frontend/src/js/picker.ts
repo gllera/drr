@@ -42,8 +42,8 @@
 // title, a tap opening the store card: pulse, "Fetch all", "Maintenance…")
 // and "Add feed…" in the strip, a "Find a feed…" box, then every feed
 // exactly once under plain tag captions — a caption opens the tag's rollup
-// card — each row with its host and its health note. No counts, no scope
-// chips, no WATCH, and independent of "Show read": the
+// card — each row with its host, an unhealthy one's title tinted. No counts,
+// no scope chips, no WATCH, and independent of "Show read": the
 // never-fetched and fully-read feeds one manages are listed. A feed row tap
 // opens the feed card, which is the editor (manage/feed-editor.ts, a native
 // <dialog> above the sheet; its Health and Content sections are
@@ -579,9 +579,9 @@ function applyQuery(): void {
       group.classList.toggle("srr-qexpand", on && vis)
       if (vis) hits += Math.max(shown, 1)
    }
-   // Untagged feeds and the scope chips, each on its own.
+   // Untagged feeds, each on its own.
    let untaggedShown = 0
-   for (const row of filterBox.querySelectorAll<HTMLElement>(":scope > a[data-value], .srr-scope-chip")) {
+   for (const row of filterBox.querySelectorAll<HTMLElement>(":scope > a[data-value]")) {
       if (show(row, !on || rowMatches(row, q))) {
          hits++
          if (row.classList.contains("srr-feed-row")) untaggedShown++
@@ -602,9 +602,9 @@ function applyQuery(): void {
 
 // ── Filter list ──────────────────────────────────────────────────────────────
 
-// The row's label. It rides in its own span so a flex row (scope chip / feed /
-// tag header / watch rule — every row is one) ellipsizes it while chips and
-// counts keep their size.
+// The row's label. It rides in its own span so a flex row (feed / tag header /
+// watch rule — every row is one) ellipsizes it while chips and counts keep
+// their size.
 function rowTitle(text: string): HTMLSpanElement {
    const title = el("span", "srr-row-title")
    title.textContent = text
@@ -891,12 +891,11 @@ function hostOf(url: string): string {
    }
 }
 
-// A Manage-face feed row: the source chip, the title, the host beside it, and
-// — when the feed is graded — its health note on a second line: the fetch
-// error itself, or the staleness sentence. No unread count (this face does not
-// read). data-grade tints the title as on the Filter face; the note is the
-// row's own text, so no title/aria cue is needed. The row is findable by its
-// title, host and tag.
+// A Manage-face feed row: the source chip, the title and the host beside it.
+// No unread count (this face does not read). When the feed is graded,
+// data-grade tints the title as on the Filter face, and the fetch error or the
+// staleness sentence rides the tooltip and the accessible name (D84's
+// addendum). The row is findable by its title, host and tag.
 function manageRow(ch: Feed, underTag: boolean): HTMLAnchorElement {
    const host = hostOf(ch.url)
    const cls = `${underTag ? "srr-tag-item " : ""}srr-feed-row srr-manage-row`

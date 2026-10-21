@@ -62,9 +62,9 @@ function requestPersistentStorage(): void {
 //
 // One registry scope per saved article, so releasing one never touches an asset
 // another saved article still shows. The scope names the instance as well as
-// the id (RDR-30): after a re-import or a restored drr.db the same id names
-// another article, and a scope keyed by the id alone would be taken over by
-// that article's save, leaving the old one's names pinned with nothing left to
+// the id (RDR-30): after a restored drr.db or a swapped data dir the same id
+// names another article, and a scope keyed by the id alone would be taken over
+// by that article's save, leaving the old one's names pinned with nothing left to
 // release them. A gone instance's scopes stay registered — their names still
 // count as needed — until the next sweep (sweepForeignScopes, below).
 function savedPinKey(inst: string, id: number): string {
@@ -90,8 +90,8 @@ async function syncSavedAssets(id: number, saved: boolean): Promise<void> {
    // list row instead.
    const article = await data.loadArticle(id)
    // Re-check, after the await:
-   //  - the instance: a re-import or a restored drr.db in between means the id
-   //    now names another article, whose media this save never asked for;
+   //  - the instance: a restored drr.db or a swapped data dir in between means
+   //    the id now names another article, whose media this save never asked for;
    //  - the set: the un-save path is SYNCHRONOUS, so a star tapped twice over a
    //    cold article runs it to completion inside this await and finds no
    //    registry entry to release yet. Pinning after that would leave an
@@ -139,8 +139,8 @@ function sweepForeignScopes(inst: string): void {
 // nothing — they never touch this atom, so there is no set diff to suppress.
 // (The atom's `chron` field carries the article id.) app.ts calls this once
 // data.init has installed the instance, so the boot's sweep runs here; every
-// later instance change (a re-import, a restored drr.db) sweeps again, against
-// the new instance.
+// later instance change (a restored drr.db, a swapped data dir) sweeps again,
+// against the new instance.
 export function initSavedAssets(): () => void {
    sweepForeignScopes(data.instance())
    const stopSweep = onChange(

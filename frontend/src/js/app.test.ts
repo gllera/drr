@@ -1939,7 +1939,7 @@ describe("split view (body.srr-split)", () => {
       }
    })
 
-   // An instance change (a re-import) leaves the reader holding an article of the
+   // An instance change (a restore) leaves the reader holding an article of the
    // replaced database; its id names another article now (design §4.3, RDR-30).
    // nav clears the cursor on it — by hand here, the mock being no nav.
    const changeInstanceClearingCursor = () => {
@@ -2344,7 +2344,7 @@ describe("reader media state survives prev/next", () => {
       expect(second.currentTime).toBe(0) // article 1's position must not leak here
    })
 
-   // RDR-30: ids are only unique within one database. A re-import reuses them,
+   // RDR-30: ids are only unique within one database. A restore reuses them,
    // so a position remembered under the old instance must not restore onto the
    // new instance's article at the same id.
    it("keys the position by instance: the same id under a new instance restores nothing", async () => {
@@ -2353,7 +2353,7 @@ describe("reader media state survives prev/next", () => {
       ;(content().querySelector("audio") as HTMLMediaElement).currentTime = 12.5
       await showAt(2, "<p>x</p>")
       data.instance.mockReturnValue("inst-2")
-      M!.instance.set("inst-2") // state.ts installed the re-imported database
+      M!.instance.set("inst-2") // state.ts installed the restored database
       await showAt(1, PODCAST)
       const fresh = content().querySelector("audio") as HTMLMediaElement
       fresh.dispatchEvent(new Event("loadedmetadata"))
@@ -5070,7 +5070,7 @@ describe("split — the resting pane after a crossing from the narrow list", () 
          hashTo("#!")
          await flush()
          data.instance.mockReturnValue("inst-2")
-         M!.instance.set("inst-2") // a re-import adopted by a poll: its id 2 is another article
+         M!.instance.set("inst-2") // a restore adopted by a poll: its id 2 is another article
          expect(M!.readerPainted()).toBe(false)
          await crossWhileTheListBuilds()
          expect(article().classList.contains("srr-reader-empty")).toBe(true)

@@ -551,7 +551,7 @@ describe("browser: mini-player relocation keeps real audio playing", () => {
 
    // The persisted episode names the instance its entries belong to (5i-i): a
    // reload restores it into the bar, and a blob written under another instance
-   // — a re-import, a restored drr.db — is dropped, never opened. instance.e2e
+   // — a restored drr.db, a swapped data dir — is dropped, never opened. instance.e2e
    // swaps the data dir itself under an open page.
    it("persists the episode under its instance, and drops a blob written under another", async () => {
       const [page, close] = await openPage(browser, baseUrl, { wait: waitList })

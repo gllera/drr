@@ -1,11 +1,12 @@
-// A re-import under an open page (spec §4.4, §5.4; step-5 design §4.3,
-// §13.4 "instance.e2e"; RDR-30, 5i-i). A second data dir is built by the SAME
-// script with different article bodies — the same ids, a new instance — under
-// its own drr serve, which is then stopped; restart({dir}) swaps it in under
-// the same origin while the page is open. The next poll adopts the new
-// instance, which resets every per-instance cache: the lane windows, the
-// outbox (its queue names the old instance), the article LRU, the worker's
-// drr-articles-<old>, drr-instance, and the player's persisted episode.
+// A new instance under an open page, as a restore or a swapped data dir makes
+// one (spec §4.4, §5.4; step-5 design §4.3, §13.4 "instance.e2e"; RDR-30,
+// 5i-i). A second data dir is built by the SAME script with different article
+// bodies — the same ids, a new instance — under its own drr serve, which is
+// then stopped; restart({dir}) swaps it in under the same origin while the
+// page is open. The next poll adopts the new instance, which resets every
+// per-instance cache: the lane windows, the outbox (its queue names the old
+// instance), the article LRU, the worker's drr-articles-<old>, drr-instance,
+// and the player's persisted episode.
 //
 // The article at a previously viewed id must show the NEW body: the old one
 // sat in the article LRU, in drr-articles-<old> and in the HTTP cache, and only
@@ -43,7 +44,7 @@ const waitBody = (p: Page, text: string) =>
    )
 const $caches = (p: Page) => p.evaluate(() => caches.keys())
 
-describe("browser: a re-import swapped in under the open page", () => {
+describe("browser: a new instance swapped in under the open page", () => {
    let d: DrrServe
    let feeds: FeedServer
    let browser: Browser
@@ -127,7 +128,7 @@ describe("browser: a re-import swapped in under the open page", () => {
          await p.waitForFunction(() => localStorage.getItem("drr-outbox") !== null, { timeout: 20_000 })
          await sleep(1_500) // the idle flush meets the 409 and keeps the mark
 
-         // The re-import, swapped in under the open page; then a poll.
+         // The new instance, swapped in under the open page; then a poll.
          await d.restart({ dir: dirB })
          await p.evaluate(() => window.dispatchEvent(new Event("online")))
 

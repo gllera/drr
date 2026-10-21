@@ -202,7 +202,7 @@ export interface MediaState {
 // might step back to.
 //
 // The instance is part of the key because article ids are only unique WITHIN
-// one database (RDR-30): a re-import reuses them for other articles, so a
+// one database (RDR-30): a restore reuses them for other articles, so a
 // bare-id key would restore one article's playback position onto another.
 const mediaStates = makeLRU<MediaState[], string>(20)
 const stateKey = (instance: string, id: number): string => `${instance}:${id}`
@@ -215,7 +215,7 @@ let mountedInstance = ""
 // source of truth for something render() already has in hand.
 let mountedFeed = -1
 
-// An instance change (a re-import, design §4.3) leaves this surface holding an
+// An instance change (a restore, design §4.3) leaves this surface holding an
 // article of the database that was replaced. Its id names another article now,
 // so it is not painted for the new instance: a narrow reader hidden under the
 // list would otherwise hand its id to a later crossing's cursor re-seat, and a
@@ -513,7 +513,7 @@ export function renderResting(o: IShowFeed): void {
 
 // The lane capsule's memo (the lane and its label), so an unchanged label is
 // not repainted; see paintLaneLabel. The label is part of it: a refresh can
-// rename a feed, and a re-import can reuse a feed id under another title.
+// rename a feed, and a restore can hand a feed id out again under another title.
 let lastLaneLabel: { key: string; label: string } | null = null
 
 // The lane capsule (D97) names the lane on both surfaces: "All", a tag, a

@@ -624,7 +624,7 @@ describe("cold neighbour", () => {
 })
 
 // The fill awaits the neighbour step and its article, and the resident
-// instance can change across either (a re-import, a restored drr.db). Ids are
+// instance can change across either (a restored drr.db, a swapped data dir). Ids are
 // per instance (RDR-30): the same id names another article in the new one, so
 // the fill paints nothing. Every content URL is routed against PACK_BASE, the
 // one root drr serves /assets/ from (RDR-18).

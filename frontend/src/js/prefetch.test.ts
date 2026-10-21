@@ -82,9 +82,9 @@ describe("schedulePrefetch", () => {
    })
 
    // The prefetch runs on an idle callback and awaits the article, so the
-   // resident instance can change under it (a re-import, a restored drr.db).
-   // Ids are per instance (RDR-30): the same id names another article in the
-   // new one, so a prefetch scheduled under the old instance warms nothing.
+   // resident instance can change under it (a restored drr.db, a swapped data
+   // dir). Ids are per instance (RDR-30): the same id names another article in
+   // the new one, so a prefetch scheduled under the old instance warms nothing.
    describe("warms nothing once the instance it was scheduled under is gone", () => {
       const CONTENT = `<img src="${KEY}"><video src="${PACK_BASE.href}${KEY.replace(".jpg", ".mp4")}"></video>`
 

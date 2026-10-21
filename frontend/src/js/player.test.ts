@@ -955,8 +955,8 @@ describe("persistence", () => {
    })
 })
 
-// An id names an article of ONE instance (RDR-30): after a re-import or a
-// restored drr.db the same id names another article. So a blob records the
+// An id names an article of ONE instance (RDR-30): after a restored drr.db or
+// a swapped data dir the same id names another article. So a blob records the
 // instance it was written under and restores nothing under another, and the
 // title button drops an episode of a gone instance instead of jumping to the
 // article that now holds its id. Every src is judged against PACK_BASE.
@@ -1036,7 +1036,7 @@ describe("instance and base (RDR-30, RDR-18)", () => {
 
    it("the title button drops an episode of another instance instead of jumping", () => {
       claim(putAudio()[0])
-      data.state.instance = "inst-B" // a re-import: id 42 is another article now
+      data.state.instance = "inst-B" // a restore: id 42 is another article now
       q<HTMLButtonElement>(".srr-player-title").click()
       expect(deps.openArticle).not.toHaveBeenCalled()
       expect(player.isActive()).toBe(false)
@@ -1049,7 +1049,7 @@ describe("instance and base (RDR-30, RDR-18)", () => {
    // that now holds its id, which would then resume at that episode's time.
    it("dropping a foreign episode hands no position to the reader", () => {
       claim(putAudio()[0])
-      data.state.instance = "inst-B" // a re-import: id 42 is another article now
+      data.state.instance = "inst-B" // a restore: id 42 is another article now
       deps.rememberPosition.mockClear()
       q<HTMLButtonElement>(".srr-player-title").click()
       expect(player.isActive()).toBe(false)

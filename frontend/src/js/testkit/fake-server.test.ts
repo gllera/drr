@@ -85,7 +85,7 @@ describe("GET /api/state", () => {
       expect(s.requests.at(-1)).toEqual({ method: "GET", url: "/api/state", ifNoneMatch: '"stale"' })
    })
 
-   it("moves the ETag on a commit, a mark and a re-import", () => {
+   it("moves the ETag on a commit, a mark and a new instance", () => {
       const s = fixture()
       const t0 = s.etag()
       s.commit([{ f: 0 }])

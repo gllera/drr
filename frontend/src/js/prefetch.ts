@@ -69,7 +69,7 @@ export function schedulePrefetch(target: number) {
    // `target` is an article id of the instance resident NOW (the landing's
    // neighbour); the idle callback and the article load are both async, and an
    // instance change can land across either. Ids are per instance (RDR-30): a
-   // re-import or a restored drr.db reuses them for other articles, so a
+   // restored drr.db or a swapped data dir reuses them for other articles, so a
    // prefetch that outlives its instance warms nothing. Every kept URL is routed
    // against PACK_BASE, the root drr serves /assets/ from (RDR-18).
    const inst = data.instance()

@@ -1211,7 +1211,7 @@ describe("list", () => {
          expect(list.reconcile(true)).toBeNull() // current again
       })
 
-      it("rebuilds when the instance changed (a re-import: ids name other articles now)", async () => {
+      it("rebuilds when the instance changed (a restore: ids name other articles now)", async () => {
          seed(3)
          await open()
          await list.render()

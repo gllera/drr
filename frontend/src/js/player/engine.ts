@@ -537,10 +537,10 @@ export function removeCurrent(): void {
 }
 
 // The title button: jump to the article that owns the episode (or, in the READY
-// state, the queue head's). An episode of another instance — a re-import or a
-// restored drr.db since it was queued — has no article to jump to here: its id
-// now names another one (RDR-30). It is dropped instead of opened, together
-// with every other entry of an instance that is gone.
+// state, the queue head's). An episode of another instance — a restored drr.db
+// or a swapped data dir since it was queued — has no article to jump to here:
+// its id now names another one (RDR-30). It is dropped instead of opened,
+// together with every other entry of an instance that is gone.
 export function openOwner(): void {
    const a = active() ?? currentEntry()
    if (!a) return

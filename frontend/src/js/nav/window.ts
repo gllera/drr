@@ -139,9 +139,9 @@ export interface LaneView {
 let cache: LRU<WindowCard> = makeLRU<WindowCard>(CARD_CACHE_SIZE)
 
 // An instance change starts an empty card cache for the views opened from now
-// on (5b-r): ids are per instance, and a re-import or a restore reuses them for
-// other articles (§4.3, D99). Nothing else does: under one instance an id is
-// never reused (D130).
+// on (5b-r): ids are per instance, and a restore or a swapped data dir reuses
+// them for other articles (§4.3, D99). Nothing else does: under one instance an
+// id is never reused (D130).
 onChange(
    () => model.instance(),
    () => {

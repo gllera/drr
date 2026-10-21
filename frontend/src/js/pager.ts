@@ -284,9 +284,9 @@ async function fillPage(s: PagerSide): Promise<void> {
    delete refs.root.dataset.src
    box.classList.remove("srr-pager-filled")
    // The neighbour is an article id of the instance resident NOW, and the fill
-   // awaits twice before it paints. Ids are per instance (RDR-30): a re-import
-   // or a restored drr.db reuses them for other articles, so a fill that
-   // outlives its instance paints nothing rather than another article.
+   // awaits twice before it paints. Ids are per instance (RDR-30): a restored
+   // drr.db or a swapped data dir reuses them for other articles, so a fill
+   // that outlives its instance paints nothing rather than another article.
    const inst = data.instance()
    const live = (): boolean => my === fillTok && data.instance() === inst
    try {
