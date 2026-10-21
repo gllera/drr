@@ -16,6 +16,8 @@
 /dist/
 # The embedded reader (Makefile `embed-fe` copies dist/drrf here for -tags webui builds)
 /backend/webui/dist/
+# A plain `go build` in backend/ (module drr, main package at its root)
+/backend/drr
 
 # design-sync build output (regenerable; see .design-sync/NOTES.md)
 /ds-bundle/
