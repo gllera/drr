@@ -483,14 +483,16 @@ type fetchOut struct {
 //
 // It can run for minutes with no intermediate output — the stateless+JSON
 // transport forgoes progress notifications, which stay an additive future
-// change. Over stdio cancellation is honest for the fan-out (ctx threads into
-// runFetch): the client can cancel or close the pipe. Over /mcp it is not: the
-// SDK's stateless path detaches the handler's context from the request, so a
-// client that gives up does not stop the cycle, which runs to its end, and a
-// retry starts a second, overlapping one (D91). A feed already fetched still
-// commits, and so does the cycle end (D50, D75).
-// The process's exclusions apply (D13): an excluded feed is skipped, and
-// naming one in feed_ids is a tool error (D45).
+// change. One cycle runs at a time in the process (D104): a call made
+// while another cycle runs (the loop's, the reader's, an earlier call's)
+// waits for it, and the result of the cycle it then runs says so
+// (msgMCPFetchWaited: a first text block, or a line of the error's text).
+// Once started, the cycle runs under the
+// loop's detached context, over stdio and /mcp alike: a client that gives up
+// does not stop it, a retry waits for it, and a shutdown gives it the loop's
+// grace; the caller's context bounds only the wait. The process's exclusions
+// apply (D13): an excluded feed is skipped, and naming one in feed_ids is a
+// tool error (D45).
 //
 // Each feed commits in its own session (D75), so a cycle that fails after
 // feeds reported (a feed's failed session, or the cycle end's) is not
@@ -501,14 +503,17 @@ type fetchOut struct {
 func mcpFetch(ctx context.Context, _ *mcp.CallToolRequest, in fetchIn) (*mcp.CallToolResult, fetchOut, error) {
 	// onFeed fires from the fan-out's worker goroutines, so the collector is
 	// mutex-guarded; the slice is sorted by id afterwards for a stable reply.
+	// waiting runs on this goroutine, before any feed.
 	var mu sync.Mutex
 	progress := []feedProgress{}
-	err := runOnDemandCycle(ctx, in.FeedIDs, func(p feedProgress) {
+	waited := false
+	err := runOnDemandCycle(ctx, in.FeedIDs, func() { waited = true }, func(p feedProgress) {
 		mu.Lock()
 		progress = append(progress, p)
 		mu.Unlock()
 	})
 	if err != nil && len(progress) == 0 {
+		// A wait that ended without a cycle says so in its own error.
 		return nil, fetchOut{}, mcpToolErr(err)
 	}
 	slices.SortFunc(progress, func(a, b feedProgress) int { return cmp.Compare(a.ID, b.ID) })
@@ -547,16 +552,27 @@ func mcpFetch(ctx context.Context, _ *mcp.CallToolRequest, in fetchIn) (*mcp.Cal
 		// the sessions that failed.
 		text += fmt.Sprintf("\nthe cycle ran: new_articles=%d fetched=%d failed=%d discarded=%d errored=%d; every feed reported without an error is committed (see feeds)",
 			out.NewArticles, len(progress)-failed, failed, discarded, errored)
-		// The result sets Content itself, so the SDK adds no text block for
-		// the structured output: carry the report as a second block, for the
-		// client that reads only content.
-		blocks := []mcp.Content{&mcp.TextContent{Text: text}}
-		if b, jerr := jsonx.Marshal(out); jerr == nil {
-			blocks = append(blocks, &mcp.TextContent{Text: string(b)})
+		if waited {
+			text += "\n" + msgMCPFetchWaited
 		}
-		return &mcp.CallToolResult{IsError: true, Content: blocks}, out, nil
+		return &mcp.CallToolResult{IsError: true, Content: fetchBlocks(text, out)}, out, nil
+	}
+	if waited {
+		return &mcp.CallToolResult{Content: fetchBlocks(msgMCPFetchWaited, out)}, out, nil
 	}
 	return nil, out, nil
+}
+
+// fetchBlocks is the content of a drr_fetch result that has something to say
+// beside its report: text, then the report as JSON. A result that sets
+// Content itself gets no text block from the SDK for its structured output,
+// so the second block carries it, for the client that reads only content.
+func fetchBlocks(text string, out fetchOut) []mcp.Content {
+	blocks := []mcp.Content{&mcp.TextContent{Text: text}}
+	if b, err := jsonx.Marshal(out); err == nil {
+		blocks = append(blocks, &mcp.TextContent{Text: string(b)})
+	}
+	return blocks
 }
 
 // --- registry ---------------------------------------------------------------
@@ -656,7 +672,7 @@ func addMCPTools(s *mcp.Server) {
 	mcp.AddTool(s, &mcp.Tool{
 		Name:        "drr_fetch",
 		Title:       "Run a fetch cycle",
-		Description: "Run one full fetch cycle now — poll the feeds, process and store new articles, then run the store's maintenance (retention/expiry). Optionally restricted to specific feed ids. Feeds this server is configured never to fetch (DRR_FETCH_EXCLUDE_FEED/_TAG) are skipped, and naming one in feed_ids fails the call. PERFORMS OUTBOUND REQUESTS to every selected feed and, depending on the pipelines, to article pages and media. May run for minutes with no intermediate progress. The fetching takes no store lock; each feed is committed in its own short write as soon as it is fetched, and the cycle ends with one short maintenance write; a feed already fetched, and that last write, commit even if the call is cancelled. A feed whose write fails (another writer holding the store's write lock past the busy timeout reports that the store is busy) is retried next cycle and fails the call, but leaves the other feeds committed: the error result still carries the per-feed report (as structured content and as a second text block); its summary line counts failed (fetch failures), discarded and errored (failed sessions). NOT idempotent — each call ingests whatever is new and advances retention.",
+		Description: "Run one full fetch cycle now — poll the feeds, process and store new articles, then run the store's maintenance (retention/expiry). Optionally restricted to specific feed ids. Feeds this server is configured never to fetch (DRR_FETCH_EXCLUDE_FEED/_TAG) are skipped, and naming one in feed_ids fails the call. PERFORMS OUTBOUND REQUESTS to every selected feed and, depending on the pipelines, to article pages and media. May run for minutes with no intermediate progress. One cycle runs at a time on this server: a call made while another cycle runs waits for it to end first, and its result says so. The fetching takes no store lock; each feed is committed in its own short write as soon as it is fetched, and the cycle ends with one short maintenance write; once started, the cycle runs to its end even if the call is cancelled. A feed whose write fails (another writer holding the store's write lock past the busy timeout reports that the store is busy) is retried next cycle and fails the call, but leaves the other feeds committed: the error result still carries the per-feed report (as structured content and as a second text block); its summary line counts failed (fetch failures), discarded and errored (failed sessions). NOT idempotent — each call ingests whatever is new and advances retention.",
 		Annotations: &mcp.ToolAnnotations{
 			// Expiry deletes assets and advances each feed's retention frontier,
 			// so the cycle is genuinely destructive; and every call does more

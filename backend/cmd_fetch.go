@@ -12,12 +12,13 @@ import (
 	"drr/mod"
 )
 
-// shutdownGrace bounds how long an in-flight --interval cycle may keep running
-// AFTER SIGTERM/SIGINT — and only then. The loop stops starting new cycles at
-// once, but letting the current one finish is what keeps a fetched-but-uncommitted
-// batch from being thrown away by every graceful restart; the bound only stops
-// a cycle that is already wedged from blocking shutdown forever, and a second
-// signal still hard-kills. A cycle in NORMAL operation (no shutdown pending)
+// shutdownGrace bounds how long an in-flight --interval or on-demand cycle
+// (cycleContext, D104) may keep running AFTER SIGTERM/SIGINT — and only
+// then. The loop stops starting new cycles at once, but letting the current
+// one finish is what keeps a fetched-but-uncommitted batch from being thrown
+// away by every graceful restart; the bound only stops a cycle that is
+// already wedged from blocking shutdown forever, and a second signal still
+// hard-kills. A cycle in NORMAL operation (no shutdown pending)
 // runs uncapped — a legitimately long cycle (a big consolidation, slow asset
 // transcodes) must not be guillotined mid-commit and rolled back. A var, not a
 // const, so tests can shrink it.

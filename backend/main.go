@@ -298,7 +298,8 @@ func main() {
 
 	err = ctx.Run()
 	// Every command shares the process's one store (openStore); it closes
-	// once, here, whatever the command was and however it ended.
+	// once, here, whatever the command was and however it ended. serve and
+	// mcp have waited for their fetch cycle by then (D104).
 	closeStore()
 	if err != nil {
 		slog.Error(err.Error())

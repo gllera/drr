@@ -203,9 +203,9 @@ type Feed struct {
 	// ownSources is the per-run scratch of the cache files this feed's own
 	// upload step consumed: cachePath of every marker rewritten to a key,
 	// sorted and unique, set only when every upload succeeded, like ownKeys. A
-	// kept, committed record hands them over as consumed, removed once the
-	// process's last active fetch cycle ends (D90); a discarded or failed
-	// record hands them over as kept, so they stay for its retry.
+	// kept, committed record hands them over as consumed, removed at its
+	// cycle's end (D90); a discarded or failed record hands them over as kept,
+	// so they stay for its retry.
 	ownSources []string
 	// cut is the per-run verdict that the cycle's cancellation cut this
 	// fetch (Feed.Fetch's cancellation branch, D102): it records nothing,

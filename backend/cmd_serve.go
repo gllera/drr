@@ -95,13 +95,19 @@ func (o *ServeCmd) Run() error {
 		_ = srv.Shutdown(sctx)
 	}()
 
+	// The reader's Fetch now and Fetch all and drr_fetch run their cycles
+	// under this signal context too (D104): at shutdown the one in flight
+	// gets the loop's grace, and Run waits for it below.
+	fetchCycles.setStop(ctx)
+
 	// Optional background fetch loop: when --interval is set, serve runs the same
 	// all-feeds cycle as `drr fetch --interval`, in-process, sharing the
-	// server's signal context so one Ctrl-C/SIGTERM stops both. A cycle holds
-	// the store's write lock only for its short write sessions, one per feed
-	// and one at its end (D75); a GUI mutation that cannot take it within the
-	// busy timeout gets a 409 (msgLockContention) — the same contract as a
-	// separate fetch process.
+	// server's signal context so one Ctrl-C/SIGTERM stops both. One cycle runs
+	// at a time (fetchCycles): the loop and the on-demand cycles wait for each
+	// other. A cycle holds the store's write lock only for its short write
+	// sessions, one per feed and one at its end (D75); a GUI mutation that
+	// cannot take it within the busy timeout gets a 409 (msgLockContention) —
+	// the same contract as a separate fetch process.
 	what := "reader and API"
 	if mcpH != nil {
 		what = "reader, API and MCP at /mcp"
@@ -123,6 +129,10 @@ func (o *ServeCmd) Run() error {
 	}
 	<-done
 	loop.Wait()
+	// An on-demand cycle may outlive its request (Shutdown gives the stream
+	// 5 s) and main closes the store once Run returns: wait for the cycle,
+	// which its grace bounds (D104).
+	fetchCycles.drain()
 	return nil
 }
 

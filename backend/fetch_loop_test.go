@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"sync"
@@ -166,6 +167,144 @@ func TestFetchLoopShutdownGraceBoundsWedgedCycle(t *testing.T) {
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("fetchLoop did not honor shutdownGrace: still running 2s after shutdown")
+	}
+}
+
+// One fetch cycle at a time per process (D104). The loop's cycle is held at
+// feed A's server; an on-demand cycle for feed B, asked for meanwhile, says
+// once that it waits and fetches nothing until the loop's cycle has ended:
+// B's request comes only after A's was answered. Then it runs, and B is
+// stored.
+func TestOnDemandCycleWaitsForTheLoopsCycle(t *testing.T) {
+	db, _ := setupTestDB(t)
+	allowLoopback(t)
+	arrived, release := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	var answeredA, overlapped atomic.Bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/a":
+			once.Do(func() { close(arrived) })
+			<-release
+			answeredA.Store(true)
+		case "/b":
+			overlapped.Store(!answeredA.Load())
+		}
+		w.Header().Set("Content-Type", "application/rss+xml")
+		w.Write([]byte(sampleRSS))
+	}))
+	t.Cleanup(srv.Close)
+	unblock := sync.OnceFunc(func() { close(release) })
+	t.Cleanup(unblock) // runs before srv.Close, which waits for A's handler
+	a := &Feed{Title: "A", URL: srv.URL + "/a"}
+	b := &Feed{Title: "B", URL: srv.URL + "/b"}
+	seedFeed(t, db, a)
+	seedFeed(t, db, b)
+
+	loopCtx, stopLoop := context.WithCancel(ctx)
+	loop := make(chan error, 1)
+	o := &FetchCmd{Interval: time.Hour, feedFilter: feedFilter{includeFilter: includeFilter{Feed: []int{a.id}}}}
+	go func() { loop <- o.fetchLoop(loopCtx, newFetchClient(1)) }()
+	// stop shuts the loop down and waits for it, once; the cleanup runs it on
+	// every early exit, so the loop never outlives the test.
+	stop := sync.OnceValue(func() error {
+		stopLoop()
+		unblock()
+		select {
+		case err := <-loop:
+			return err
+		case <-time.After(15 * time.Second):
+			t.Error("the loop never stopped")
+			return nil
+		}
+	})
+	t.Cleanup(func() { _ = stop() })
+	within(t, arrived, "the loop's cycle at feed A")
+
+	var waits atomic.Int32
+	waited := make(chan struct{})
+	onDemand := make(chan error, 1)
+	go func() {
+		onDemand <- runOnDemandCycle(ctx, []int{b.id}, func() {
+			if waits.Add(1) == 1 {
+				close(waited)
+			}
+		}, nil)
+	}()
+	within(t, waited, "the on-demand cycle to say it waits")
+	unblock()
+	select {
+	case err := <-onDemand:
+		if err != nil {
+			t.Fatalf("on-demand cycle: %v", err)
+		}
+	case <-time.After(15 * time.Second):
+		t.Fatal("the on-demand cycle never ran after the loop's cycle ended")
+	}
+	if overlapped.Load() {
+		t.Fatal("feed B was requested while the loop's cycle still held feed A: the cycles overlapped")
+	}
+	if n := waits.Load(); n != 1 {
+		t.Fatalf("the waiting caller was told %d times, want once", n)
+	}
+	if got := reopenDB(t).Feeds(); got[a.id].Total != 1 || got[b.id].Total != 1 {
+		t.Fatalf("totals A %d, B %d; want each feed stored by its own cycle", got[a.id].Total, got[b.id].Total)
+	}
+	if err := stop(); err != nil {
+		t.Fatalf("loop = %v, want nil on shutdown", err)
+	}
+}
+
+// The cycle slot's refusals (D104): a caller that leaves while it waits
+// starts no cycle, and neither does one once shutdown has begun, whether it
+// waited or found the slot free; a refusal leaves the slot as it found it.
+func TestCycleSlotRefusesALeftCallerAndAShutdown(t *testing.T) {
+	g := &cycleGuard{slot: make(chan struct{}, 1)}
+	release, err := g.acquire(ctx, ctx, nil)
+	if err != nil {
+		t.Fatalf("a free slot: %v", err)
+	}
+	gone, leave := context.WithCancel(ctx)
+	leave()
+	if _, err := g.acquire(gone, ctx, nil); !errors.Is(err, context.Canceled) {
+		t.Fatalf("a caller that left while it waited = %v, want its context's error", err)
+	}
+	stopped, stop := context.WithCancel(ctx)
+	stop()
+	if _, err := g.acquire(ctx, stopped, nil); err == nil || err.Error() != msgCycleNotStarted {
+		t.Fatalf("a wait that met the shutdown = %v, want %q", err, msgCycleNotStarted)
+	}
+	release()
+	if _, err := g.acquire(ctx, stopped, nil); err == nil || err.Error() != msgCycleNotStarted {
+		t.Fatalf("a free slot in a shutdown = %v, want %q", err, msgCycleNotStarted)
+	}
+	again, err := g.acquire(ctx, ctx, nil)
+	if err != nil {
+		t.Fatalf("the slot after the refusals: %v, want it free", err)
+	}
+	again()
+}
+
+// An on-demand cycle runs under the loop's detached context (D104): its
+// caller leaving (the reader's feed card closed, a drr_fetch call given up)
+// does not cut it. The feed is held at its server when the caller's context is
+// cancelled; once answered, it is stored and the cycle succeeds.
+func TestOnDemandCycleOutlivesItsCaller(t *testing.T) {
+	db, _ := setupTestDB(t)
+	allowLoopback(t)
+	f, arrived, release := heldFeed(t, db, "F")
+
+	caller, leave := context.WithCancel(ctx)
+	defer leave()
+	wait := startCycleWith(t, caller, []int{f.id}, nil, nil, release)
+	within(t, arrived, "the feed's request")
+	leave()
+	release()
+	if err := wait(); err != nil {
+		t.Fatalf("cycle whose caller left = %v, want nil", err)
+	}
+	if n := feedTotal(t, f.id); n != 1 {
+		t.Fatalf("total = %d, want the feed stored: the caller's leaving cut the cycle", n)
 	}
 }
 

@@ -16,8 +16,6 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
-
-	"drr/engine"
 )
 
 // Per-feed commits (D75): each fan-out worker commits its own feed in its own
@@ -51,7 +49,7 @@ func TestFetchCommitsEachFeedAsItFinishes(t *testing.T) {
 	before := reopenDB(t).Gen()
 
 	done := make(chan error, 1)
-	go func() { done <- runOnDemandCycle(ctx, nil, nil) }()
+	go func() { done <- runOnDemandCycle(ctx, nil, nil, nil) }()
 	// finish releases B and waits for the cycle, once; the cleanup runs it on
 	// every early exit, so the cycle never writes past the test.
 	finish := sync.OnceValue(func() error {
@@ -96,11 +94,12 @@ func TestFetchCommitsEachFeedAsItFinishes(t *testing.T) {
 	}
 }
 
-// A notify hook that blocks holds no slot (D12, D75): a feed's alert goes out
+// A notify hook that blocks holds no slot (D75): a feed's alert goes out
 // after its worker has given back its host and worker slots, so with a single
 // worker the other feed is still fetched and committed while the first alert's
-// hook waits, and the cycle returns only once every alert is out, in commit
-// order.
+// hook waits. Nor does it hold the other feed's alert (D104: alerts follow
+// each feed's commits, not the cycle's), and the cycle returns only once every
+// alert is out.
 func TestFetchBlockedNotifyHookHoldsNoSlot(t *testing.T) {
 	db, dir := setupTestDB(t)
 	allowLoopback(t)
@@ -119,7 +118,7 @@ fi`
 	seedFeed(t, db, b)
 
 	done := make(chan error, 1)
-	go func() { done <- runOnDemandCycle(ctx, nil, nil) }()
+	go func() { done <- runOnDemandCycle(ctx, nil, nil, nil) }()
 	// finish opens the gate and waits for the cycle, once; the cleanup runs it
 	// on every early exit, so the cycle never outlives the test.
 	finish := sync.OnceValue(func() error {
@@ -146,6 +145,12 @@ fi`
 				got[a.id].FailStreak, got[b.id].FailStreak)
 		}
 	}
+	want := []string{fmt.Sprintf("%d fail", a.id), fmt.Sprintf("%d fail", b.id)}
+	eventually(t, "both feeds' alerts recorded while the first one's hook blocks", func() bool {
+		got := alertLines(t, alerts)
+		slices.Sort(got)
+		return slices.Equal(got, want)
+	})
 	select {
 	case err := <-done:
 		t.Fatalf("the cycle returned (%v) with an alert still undelivered", err)
@@ -155,13 +160,9 @@ fi`
 	if err := finish(); err != nil {
 		t.Fatalf("cycle: %v", err)
 	}
-	data, err := os.ReadFile(alerts)
-	if err != nil {
-		t.Fatalf("read alerts: %v", err)
-	}
-	got := strings.Split(strings.TrimSpace(string(data)), "\n")
+	got := alertLines(t, alerts)
 	slices.Sort(got)
-	if want := []string{fmt.Sprintf("%d fail", a.id), fmt.Sprintf("%d fail", b.id)}; !slices.Equal(got, want) {
+	if !slices.Equal(got, want) {
 		t.Fatalf("alerts = %q, want one fail alert per feed %q", got, want)
 	}
 }
@@ -179,7 +180,7 @@ func TestFetchReturnsTheFeedErrorAndTheCycleEndError(t *testing.T) {
 	closeStore() // the next open prepares its statements over the new schema
 	logs := captureLogs(t)
 
-	err := runOnDemandCycle(ctx, nil, nil)
+	err := runOnDemandCycle(ctx, nil, nil, nil)
 	if err == nil || !strings.Contains(err.Error(), fmt.Sprintf("commit feed %d: ", f.id)) ||
 		strings.Count(err.Error(), "FOREIGN KEY constraint failed") != 2 {
 		t.Fatalf("cycle = %v, want the feed's failed COMMIT joined with the cycle end's", err)
@@ -266,8 +267,15 @@ func eventually(t *testing.T, what string, cond func() bool) {
 // never leaves a handler blocked or the cycle writing past it.
 func startCycle(t *testing.T, only []int, onFeed func(feedProgress), release func()) (wait func() error) {
 	t.Helper()
+	return startCycleWith(t, ctx, only, nil, onFeed, release)
+}
+
+// startCycleWith is startCycle with the caller's context c and a waiting
+// callback (runOnDemandCycle's).
+func startCycleWith(t *testing.T, c context.Context, only []int, waiting func(), onFeed func(feedProgress), release func()) (wait func() error) {
+	t.Helper()
 	done := make(chan error, 1)
-	go func() { done <- runOnDemandCycle(ctx, only, onFeed) }()
+	go func() { done <- runOnDemandCycle(c, only, waiting, onFeed) }()
 	wait = sync.OnceValue(func() error {
 		release()
 		select {
@@ -280,6 +288,32 @@ func startCycle(t *testing.T, only []int, onFeed func(feedProgress), release fun
 	})
 	t.Cleanup(func() { _ = wait() })
 	return wait
+}
+
+// heldFeed seeds a feed whose server holds its request until release (or
+// until the request is cancelled), then answers sampleRSS. arrived closes once
+// the request has come. release is idempotent, and the cleanup runs it before
+// the server closes.
+func heldFeed(t *testing.T, db *testDB, title string) (f *Feed, arrived <-chan struct{}, release func()) {
+	t.Helper()
+	in, out := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		once.Do(func() { close(in) })
+		select {
+		case <-out:
+		case <-r.Context().Done():
+			return
+		}
+		w.Header().Set("Content-Type", "application/rss+xml")
+		w.Write([]byte(sampleRSS))
+	}))
+	t.Cleanup(srv.Close)
+	release = sync.OnceFunc(func() { close(out) })
+	t.Cleanup(release) // runs before srv.Close, which waits for the handler
+	f = &Feed{Title: title, URL: srv.URL}
+	seedFeed(t, db, f)
+	return f, in, release
 }
 
 // assetRef reads key's asset_refs count, and whether its row exists.
@@ -483,7 +517,7 @@ func TestFetchFailedFeedCommitIsIsolated(t *testing.T) {
 	commitTrapWhen(t, fmt.Sprintf("NEW.id = %d", a.id))
 	logs := captureLogs(t)
 
-	err := runOnDemandCycle(ctx, []int{a.id, b.id}, nil)
+	err := runOnDemandCycle(ctx, []int{a.id, b.id}, nil, nil)
 	if err == nil || !strings.Contains(err.Error(), fmt.Sprintf("commit feed %d: ", a.id)) ||
 		!strings.Contains(err.Error(), "FOREIGN KEY constraint failed") ||
 		strings.Contains(err.Error(), fmt.Sprintf("commit feed %d: ", b.id)) {
@@ -678,15 +712,24 @@ func TestFetchShutdownCommitsReadyFeeds(t *testing.T) {
 }
 
 // D102: a fetch the cancellation cuts in its pipeline commits
-// nothing. The feed's one item is held in an external step when the on-demand
-// cycle is cancelled (the reader's feed card closed, drr_fetch aborted); the
-// kill fails the step, which drops the item with its GUID already in the
-// window. Recording that fetch would store its ETag and its window, and the
-// item would never come back: the fetch is cut instead, runs no session and
-// is not reported, and the feed's fetch state and seen rows stay as they were.
+// nothing. The feed's one item is held in an external step when a shutdown's
+// grace runs out on the on-demand cycle (D104: its caller leaving no
+// longer cuts it); the kill fails the step, which drops the item with its
+// GUID already in the window. Recording that fetch would store its ETag and
+// its window, and the item would never come back: the fetch is cut instead,
+// runs no session and is not reported, and the feed's fetch state and seen
+// rows stay as they were.
 func TestFetchCutInItsPipelineCommitsNothing(t *testing.T) {
 	db, _ := setupTestDB(t)
 	allowLoopback(t)
+	orig := shutdownGrace
+	shutdownGrace = 20 * time.Millisecond
+	t.Cleanup(func() { shutdownGrace = orig })
+	// The shutdown context serve installs for its on-demand cycles.
+	shutdownCtx, shutdown := context.WithCancel(ctx)
+	defer shutdown()
+	fetchCycles.setStop(shutdownCtx)
+	t.Cleanup(func() { fetchCycles.setStop(context.Background()) })
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("ETag", `"v1"`)
 		w.Header().Set("Content-Type", "application/rss+xml")
@@ -699,16 +742,15 @@ func TestFetchCutInItsPipelineCommitsNothing(t *testing.T) {
 	before := reopenDB(t).Feeds()[f.id]
 	logs := captureLogs(t)
 
-	cycleCtx, cancel := context.WithCancel(ctx)
 	var reported atomic.Int32
 	done := make(chan error, 1)
 	go func() {
-		done <- runOnDemandCycle(cycleCtx, []int{f.id}, func(feedProgress) { reported.Add(1) })
+		done <- runOnDemandCycle(ctx, []int{f.id}, nil, func(feedProgress) { reported.Add(1) })
 	}()
-	// stop cancels the cycle and waits for it, once; the cleanup runs it on
+	// stop shuts down and waits for the cycle, once; the cleanup runs it on
 	// every early exit, so the cycle never outlives the test.
 	stop := sync.OnceValue(func() error {
-		cancel()
+		shutdown()
 		select {
 		case err := <-done:
 			return err
@@ -832,7 +874,7 @@ func TestFetchQuietCycleStillStamps(t *testing.T) {
 	before := reopenDB(t)
 
 	start := time.Now().UTC().Unix()
-	if err := runOnDemandCycle(ctx, nil, nil); err != nil {
+	if err := runOnDemandCycle(ctx, nil, nil, nil); err != nil {
 		t.Fatalf("cycle 1: %v", err)
 	}
 	end := time.Now().UTC().Unix()
@@ -847,7 +889,7 @@ func TestFetchQuietCycleStillStamps(t *testing.T) {
 	pinned := end + 3600
 	storeSQL(t, `UPDATE settings SET value = ? WHERE key = 'fetched_at'`, pinned)
 	mid := reopenDB(t)
-	if err := runOnDemandCycle(ctx, nil, nil); err != nil {
+	if err := runOnDemandCycle(ctx, nil, nil, nil); err != nil {
 		t.Fatalf("cycle 2: %v", err)
 	}
 	after := reopenDB(t)
@@ -885,7 +927,7 @@ func TestFetchCycleEndAgesOutAQuietFeedsSeenRows(t *testing.T) {
 	stale := today - int64(a.dedupDays(reopenDB(t).DedupDays())) - 10
 	storeSQL(t, `INSERT INTO seen(feed_id, hash, day) VALUES (?, 1, ?), (?, 2, ?)`, a.id, stale, a.id, today)
 
-	if err := runOnDemandCycle(ctx, nil, nil); err != nil {
+	if err := runOnDemandCycle(ctx, nil, nil, nil); err != nil {
 		t.Fatalf("cycle: %v", err)
 	}
 	if q, n := quiet.Load(), articleTotal(t); q != 2 || n != 0 {
@@ -896,141 +938,16 @@ func TestFetchCycleEndAgesOutAQuietFeedsSeenRows(t *testing.T) {
 	}
 }
 
-// Alerts follow feed commit order (D12, per feed session since D75).
-func TestFetchAlertsFollowFeedCommitOrder(t *testing.T) {
-	// Feed A crosses the fail threshold and commits first; its alert is held
-	// before it records itself while feed B, answered only then, commits
-	// second: B's alert waits its turn, and the hook records A, then B.
-	t.Run("A then B", func(t *testing.T) {
-		db, dir := setupTestDB(t)
-		allowLoopback(t)
-		globals.Workers = max(globals.Workers, 2) // B's held request must not keep A from a worker
-		answerB, stop := make(chan struct{}), make(chan struct{})
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.URL.Path == "/b" {
-				select {
-				case <-answerB:
-				case <-stop:
-				}
-			}
-			http.Error(w, "down", http.StatusInternalServerError)
-		}))
-		t.Cleanup(srv.Close)
-		a := &Feed{Title: "A", URL: srv.URL + "/a"}
-		b := &Feed{Title: "B", URL: srv.URL + "/b"}
-		seedFeed(t, db, a)
-		seedFeed(t, db, b)
-		alerts, gate := filepath.Join(dir, "notify.log"), filepath.Join(dir, "gate")
-		// A's alert waits for the gate BEFORE recording itself: an alert that
-		// overtook it would be recorded first.
-		globals.Notify = fmt.Sprintf(`if [ "$SRR_NOTIFY_FEED_ID" = %d ]; then
-	while [ ! -e '%s' ]; do sleep 0.01; done
-fi
-echo "$SRR_NOTIFY_FEED_ID $SRR_NOTIFY_EVENT" >> '%s'`, a.id, gate, alerts)
-		globals.NotifyAfter = 1
-		_, next := tapNotify(t)
-		openGate := sync.OnceFunc(func() {
-			if err := os.WriteFile(gate, nil, 0o600); err != nil {
-				t.Errorf("open the gate: %v", err)
-			}
-		})
-		releaseB := sync.OnceFunc(func() { close(answerB) })
-
-		wait := startCycle(t, nil, nil, sync.OnceFunc(func() { close(stop); openGate() }))
-		if l := next(); l != "feed notify fail" {
-			t.Fatalf("first notify line = %q, want feed A's fail alert under way", l)
-		}
-		releaseB()
-		if l := next(); l != "notify waiting for an earlier commit's alerts" {
-			t.Fatalf("feed B logged %q while A's alert was held, want it to wait its turn", l)
-		}
-		openGate()
-		if err := wait(); err != nil {
-			t.Fatalf("cycle: %v", err)
-		}
-		if got, want := alertLines(t, alerts), []string{fmt.Sprintf("%d fail", a.id), fmt.Sprintf("%d fail", b.id)}; !slices.Equal(got, want) {
-			t.Fatalf("alerts = %q, want %q (commit order)", got, want)
-		}
-	})
-
-	// A feed whose session takes its turn and then fails its COMMIT fires
-	// nothing, and hands its turn off rather than wait in its slot for an
-	// earlier alert still running: with one worker and the first alert held,
-	// the next feed is still fetched and committed, and its alert arrives
-	// once the first is out. The server's request order assigns the parts:
-	// the second feed asked for is the one the commit trap is armed for.
-	t.Run("a failed commit fires none", func(t *testing.T) {
-		db, dir := setupTestDB(t)
-		allowLoopback(t)
-		globals.Workers = 1 // a slot the failed session kept would starve the last feed
-		alerts, first, gate := filepath.Join(dir, "notify.log"), filepath.Join(dir, "first"), filepath.Join(dir, "gate")
-		globals.Notify = `if mkdir '` + first + `' 2>/dev/null; then
-	while [ ! -e '` + gate + `' ]; do sleep 0.01; done
-fi
-echo "$SRR_NOTIFY_FEED_ID $SRR_NOTIFY_EVENT" >> '` + alerts + `'`
-		globals.NotifyAfter = 1
-		dbPath := filepath.Join(dir, engine.FileName)
-		var order requestOrder
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if f, n := order.arrive(r); n == 2 {
-				if err := storeExec(dbPath, `INSERT INTO trap_target VALUES (?)`, f.id); err != nil {
-					t.Errorf("arm the trap for feed %d: %v", f.id, err)
-				}
-			}
-			http.Error(w, "down", http.StatusInternalServerError)
-		}))
-		t.Cleanup(srv.Close)
-		order.seed(t, db, srv.URL, "/x", "/y", "/z")
-		storeSQL(t, `CREATE TABLE trap_target(id INTEGER)`)
-		commitTrapWhen(t, `NEW.id IN (SELECT id FROM trap_target)`)
-		openGate := sync.OnceFunc(func() {
-			if err := os.WriteFile(gate, nil, 0o600); err != nil {
-				t.Errorf("open the gate: %v", err)
-			}
-		})
-
-		logs := captureLogs(t)
-		wait := startCycle(t, nil, nil, openGate)
-		eventually(t, "the third feed's failure committed while the first alert is held", func() bool {
-			f := order.nth(2)
-			return f != nil && reopenDB(t).Feeds()[f.id].FailStreak == 1
-		})
-		if got := alertLines(t, alerts); len(got) != 0 {
-			t.Fatalf("alerts %q recorded while the first is held, want none yet", got)
-		}
-		openGate()
-		err := wait()
-		p, q, r := order.nth(0), order.nth(1), order.nth(2)
-		if err == nil || !strings.Contains(err.Error(), fmt.Sprintf("commit feed %d: ", q.id)) {
-			t.Fatalf("cycle = %v, want feed %d's failed COMMIT", err, q.id)
-		}
-		assertOneCommitFailure(t, logs.String(), q.id)
-		if got, want := alertLines(t, alerts), []string{fmt.Sprintf("%d fail", p.id), fmt.Sprintf("%d fail", r.id)}; !slices.Equal(got, want) {
-			t.Fatalf("alerts = %q, want %q: none for the failed commit, the others in commit order", got, want)
-		}
-		if got := reopenDB(t).Feeds()[q.id].FailStreak; got != 0 {
-			t.Fatalf("trapped feed's fail streak = %d, want 0 (nothing committed)", got)
-		}
-	})
-}
-
 // A panic in an alert's delivery is recovered (D75): the delivery runs on a
 // goroutine of its own, out of reach of the cycle's recovery, where an
-// unrecovered panic would end `drr serve`. Its turn is still passed on, so
-// the next alert is not stranded behind it.
+// unrecovered panic would end `drr serve`.
 func TestFetchAlertHandOffRecoversAPanic(t *testing.T) {
 	setupTestDB(t)
 	logs := captureLogs(t)
 	res := &fetchResults{}
 	// A nil feed makes the hook's environment panic before any command runs.
-	res.handOff(ctx, &alertDelivery{turn: takeNotifyTurn(), alerts: []notifyAlert{{event: notifyFail}}})
+	res.handOff(ctx, []notifyAlert{{event: notifyFail}})
 	res.alerts.Wait()
-	next, passed := takeNotifyTurn(), make(chan struct{})
-	go func() {
-		next.done() // waits for the panicked delivery's turn first
-		close(passed)
-	}()
-	within(t, passed, "the turn after the panicked delivery")
 	if !strings.Contains(logs.String(), `msg="alert delivery panicked; recovered"`) {
 		t.Fatalf("no recovered panic logged:\n%s", logs)
 	}

@@ -380,7 +380,9 @@ carry `Vary: Accept-Encoding`.
 
 A fetch cycle writes **one write transaction per feed** (since D75): each fan-out worker opens its
 feed's own as soon as the feed's fetch returns, success or failure (a failed feed still saves its
-error and streak). Once every worker is done, one **cycle-end session** closes the cycle. A feed's
+error and streak). Once every worker is done, one **cycle-end session** closes the cycle. A process
+runs one cycle at a time (D104): the `--interval` loop, the reader's Fetch now and Fetch all and
+`drr_fetch` wait for each other; cycles of separate processes still overlap. A feed's
 transaction:
 
 1. Before `BEGIN`, in the feed's worker: stable-sort the feed's new items by `published` (dateless
@@ -412,8 +414,10 @@ transaction:
    when either wrote (the cap trims `window = 0` rows only, and applies only
    to the feeds stamped in the evicting transaction; the age, dead-feed and disabled-feed passes
    walk the whole pool and are the cycle end's). Apply relative counter deltas; bump `gen` if any
-   article was inserted or a reader-facing feed field changed; take the feed's notify turn if it
-   owes an alert (D12); `COMMIT` (durable, since `synchronous=FULL`).
+   article was inserted or a reader-facing feed field changed; `COMMIT` (durable, since
+   `synchronous=FULL`). Only then does the feed owe its alert, which goes out once its worker has
+   given back its slots; the cycle returns once its alerts are out, so a feed's alerts follow its
+   commits (D12; across feeds they are unordered since D104).
 
 A feed's transaction only adds asset references, so it never requests the sweep. The
 **cycle-end session** then inserts nothing at the stamp `max(now, the floor)`, which sets
@@ -456,10 +460,10 @@ A feed whose members fail to compress, or whose transaction fails (a lock wait p
 an I/O error, a failed `COMMIT`), writes nothing of itself — no rows, seen entries or fetch state;
 its validators do not advance (D11) — and retries next cycle. The other feeds are unaffected, the
 cycle end runs, and the cycle returns the first such error, joined with the cycle end's own. On a
-graceful stop (the loop cancels the cycle once its grace period runs out) a feed already fetched
-commits, a fetch the cancellation cuts short records nothing, a feed not yet started is not
-fetched, and the cycle end runs; every transaction runs under a context the caller cannot cancel
-(D50).
+graceful stop (the shutdown cancels the loop's cycle, and since D104 an on-demand one, once its
+grace period runs out) a feed already fetched commits, a fetch the cancellation cuts short records
+nothing, a feed not yet started is not fetched, and the cycle end runs; every transaction runs
+under a context the caller cannot cancel (D50).
 
 Until D75 the fan-out was followed by one **write phase**: a single transaction ran steps 2–4 for
 every fetched feed, with expiry in it, and every write phase swept. A write phase with nothing to
@@ -830,8 +834,9 @@ As in srr, except:
   other calls are classified (a redirect, a 401 or a 2xx whose body is not what the route promised —
   JSON, or `text/event-stream` for a fetch — is an expired session; any other non-2xx the reader's
   error, a 409 shown as the loop holding the store lock). The routes do not change. The SSE stream of
-  `POST /api/fetch` (`feed`, `error`, `done` frames, the `FeedProgress` payload) has two readers: the
-  feed card's "Fetch now" (`?id=<id>`, §5.3) and the one fetch runner (`frontend/src/js/manage/fetch.ts`)
+  `POST /api/fetch` (`waiting`, `feed`, `error`, `done` frames, the `FeedProgress` payload; `waiting`
+  comes first when another cycle of the process runs, D104, and neither reader shows it yet) has
+  two readers: the feed card's "Fetch now" (`?id=<id>`, §5.3) and the one fetch runner (`frontend/src/js/manage/fetch.ts`)
   behind "Fetch all" on the store card and in Maintenance, one cycle at a time, a second request
   refused in place. Every opened stream ends by asking for a refresh. The frame parser is one shared
   leaf, `frontend/src/js/sse.ts`.
@@ -1172,12 +1177,14 @@ operator's go-ahead.
   (`TestFetchShutdownCommitsReadyFeeds`); a zero-reference asset a slower feed finds on disk
   survives a faster feed's commit and is referenced by the slower one's, because only the cycle end
   sweeps (`TestFetchSweepsOnlyAtTheCycleEnd`); a cycle where every feed answers 304 still moves
-  `fetched_at`, or `gen` within the same second (`TestFetchQuietCycleStillStamps`); alerts follow
-  feed commit order, and a feed whose `COMMIT` fails fires none and hands its turn on without
-  holding a slot (`TestFetchAlertsFollowFeedCommitOrder`); a blocked notify hook holds no fetch slot
-  and the cycle returns only once its alerts are out (`TestFetchBlockedNotifyHookHoldsNoSlot`); a
-  panic in an alert's delivery is recovered and strands no later turn
-  (`TestFetchAlertHandOffRecoversAPanic`).
+  `fetched_at`, or `gen` within the same second (`TestFetchQuietCycleStillStamps`); a feed's
+  alerts follow its commits across cycles (`TestNotifyAlertsFollowEachFeedsCommits`); a blocked
+  notify hook holds no fetch slot and no other feed's alert, and the cycle returns only once its
+  alerts are out (`TestFetchBlockedNotifyHookHoldsNoSlot`); a panic in an alert's delivery is
+  recovered (`TestFetchAlertHandOffRecoversAPanic`); an on-demand cycle asked for while the loop's
+  runs waits for it and is told so (`TestOnDemandCycleWaitsForTheLoopsCycle`), outlives its caller
+  (`TestOnDemandCycleOutlivesItsCaller`) and is waited for at shutdown
+  (`TestServeShutdownWaitsForAnOnDemandCycle`).
 - **Query semantics (Go)**: `list` (every cursor, the `at` card and its fill rule, `more_*`, members
   and non-members, unknown lane tokens), `first_unread`, `newer_unread`, `search` (fold, quoting, the
   3-letter rule counted in code points, whole-word matching of words under 3 characters including a

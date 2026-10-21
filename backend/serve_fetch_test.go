@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"fmt"
 	"io"
 	"net/http"
@@ -114,6 +115,45 @@ func TestFetchSSESingleFeed(t *testing.T) {
 	}
 	if got, err := reopenDB(t).FeedByID(other.id); err != nil || got.LastOK != 0 {
 		t.Fatalf("Other feed was fetched (feed %+v, err %v)", got, err)
+	}
+}
+
+// A Fetch now asked for while another cycle runs (D104) streams a
+// `waiting` frame first, then, once that cycle has ended, its feed's frame
+// and `done`.
+func TestFetchSSESaysItWaits(t *testing.T) {
+	db, _ := setupTestDB(t)
+	allowLoopback(t)
+	held, arrived, release := heldFeed(t, db, "Held")
+	live := &Feed{Title: "Live", URL: rssServer(t)}
+	seedFeed(t, db, live)
+	wait := startCycle(t, []int{held.id}, nil, release)
+	within(t, arrived, "the running cycle at the held feed")
+
+	srv := httptest.NewServer(newMux())
+	t.Cleanup(srv.Close)
+	res, err := http.Post(fmt.Sprintf("%s/api/fetch?id=%d", srv.URL, live.id), "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	frames := bufio.NewReader(res.Body)
+	first, err := frames.ReadString('\n')
+	if err != nil || first != "event: waiting\n" {
+		t.Fatalf("first stream line = %q (%v), want the waiting frame while the other cycle runs", first, err)
+	}
+	release()
+	if err := wait(); err != nil {
+		t.Fatalf("the running cycle: %v", err)
+	}
+	rest, _ := io.ReadAll(frames)
+	s := string(rest)
+	if !strings.HasPrefix(s, `data: {"status":"waiting"}`+"\n\n") || !strings.Contains(s, "event: feed") ||
+		!strings.Contains(s, `"Live"`) || !strings.HasSuffix(s, "event: done\n"+`data: {"status":"ok"}`+"\n\n") {
+		t.Fatalf("stream after the waiting frame:\n%s\nwant its data, then the Live feed's frame and done", s)
+	}
+	if n := feedTotal(t, live.id); n != 1 {
+		t.Fatalf("Live total = %d, want 1", n)
 	}
 }
 

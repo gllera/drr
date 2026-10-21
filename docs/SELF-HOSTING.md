@@ -236,11 +236,13 @@ unset DRR_MCP_TOKEN
 
 The token now lives in the client's own MCP config file, so that file must stay private.
 
-Over HTTP a client that gives up on `drr_fetch` does not stop the cycle: it runs to its end, and a
-retry starts a second one beside it. Give the client a generous tool timeout for `drr_fetch`, prefer
-`feed_ids` to a whole-store cycle, and never let it overlap the fetch loop on feeds whose external
-command must not run twice at once (a single-session login): one serve process has no guard
-against two fetch cycles at once.
+A client that gives up on `drr_fetch` does not stop the cycle: it runs to its end. A serve process
+runs one fetch cycle at a time, so a retry, like any `drr_fetch` or the reader's Fetch now made
+while the loop's cycle runs, waits for the running cycle to end; a `drr_fetch` that waited says so
+in its result. Give the client a generous tool timeout for `drr_fetch` and prefer `feed_ids` to a whole-store
+cycle. A `drr fetch` or the stdio `drr mcp` is another process, which the service's cycles do not
+wait for: keep it off feeds whose external command must not run twice at once (a single-session
+login).
 
 Rotating the token is replacing `/etc/drr/mcp-token` and restarting `drr`: drr reads the file once
 at startup and keeps only its hash, so the old token works until the restart.

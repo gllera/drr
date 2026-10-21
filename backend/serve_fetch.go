@@ -14,11 +14,13 @@ import (
 // per-feed progress as SSE — the same all-feeds cycle as `drr fetch`. A
 // feed's fetch runs without the store's write lock; only the short write
 // sessions take it, each feed's own as it finishes and the cycle end's (D75),
-// so a feed's event is sent once the feed is committed. When the cycle fails
-// (an unknown or excluded ?id=, D45; a feed's session or the cycle end's, the
-// lock taken past the busy timeout among them) the stream carries an in-band
-// `event: error` (SSE has already sent 200, so none of these can be a 4xx
-// here), whose message is cycleErrMsg's.
+// so a feed's event is sent once the feed is committed. One cycle runs at a
+// time in the process (D104): a request made while another runs gets an
+// `event: waiting` first, and its cycle starts when that one ends. When the
+// cycle fails (an unknown or excluded ?id=, D45; a feed's session or the
+// cycle end's, the lock taken past the busy timeout among them) the stream
+// carries an in-band `event: error` (SSE has already sent 200, so none of
+// these can be a 4xx here), whose message is cycleErrMsg's.
 func handleFetch(w http.ResponseWriter, r *http.Request) {
 	flusher, ok := w.(http.Flusher)
 	if !ok {
@@ -45,17 +47,22 @@ func handleFetch(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusOK)
 	flusher.Flush()
 
-	progress := make(chan feedProgress, 64)
+	// Every frame goes through this channel, so only this goroutine writes to
+	// w. The request's context bounds only the wait for a running cycle: the
+	// cycle itself outlives a client that leaves (runOnDemandCycle).
+	frames := make(chan sseFrame, 64)
 	done := make(chan error, 1)
 	go func() {
-		done <- runOnDemandCycle(r.Context(), only, func(p feedProgress) {
-			progress <- p
+		done <- runOnDemandCycle(r.Context(), only, func() {
+			frames <- sseFrame{"waiting", map[string]string{"status": "waiting"}}
+		}, func(p feedProgress) {
+			frames <- sseFrame{"feed", p}
 		})
-		close(progress)
+		close(frames)
 	}()
 
-	for p := range progress {
-		writeSSE(w, flusher, "feed", p)
+	for f := range frames {
+		writeSSE(w, flusher, f.event, f.data)
 	}
 	if err := <-done; err != nil {
 		writeSSE(w, flusher, "error", map[string]string{"error": cycleErrMsg(err)})
@@ -109,6 +116,12 @@ func presentFetchErr(err error) (busy bool, rest string) {
 	}
 	walk(err)
 	return busy, strings.Join(keep, "\n")
+}
+
+// sseFrame is one frame of the fetch stream: its event name and its data.
+type sseFrame struct {
+	event string
+	data  any
 }
 
 func writeSSE(w http.ResponseWriter, f http.Flusher, event string, v any) {

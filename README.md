@@ -84,7 +84,8 @@ claude mcp add drr -- ssh <host> /opt/drr/bin/drr -o /srv/drr mcp
 ```
 
 - **`drr_fetch` can run for minutes** and replies once, at the end; raise the client's tool timeout
-  for a whole-store fetch (`MCP_TOOL_TIMEOUT=600000`, in ms).
+  for a whole-store fetch (`MCP_TOOL_TIMEOUT=600000`, in ms). One drr process runs one fetch cycle
+  at a time: a call made while another runs waits for it first, and its result says so.
 - **Writes can meet a busy store.** A write that cannot get SQLite's lock in time returns
   "store busy" — the same 409 the reader reports. Retry; do not change the arguments.
   `drr_fetch` commits each feed on its own, so its error result still lists every feed (as JSON in a second text block, and as structured

@@ -33,8 +33,9 @@ func getOptional(ctx context.Context, st *engine.Store, key string) (io.ReadClos
 // testGlobals installs g as the process globals for one test and returns the
 // data dir, filling in whatever g leaves unset with the same values main()
 // floors, then resets the engine's per-process test state (resetStoreForTest,
-// one body per engine). At the test's end it fails a test that left a fetch
-// cycle in the cache-source registry (D90).
+// one body per engine) and uninstalls any on-demand cycles' shutdown context.
+// At the test's end it fails a test that left a fetch cycle holding the
+// process's cycle slot (D104).
 func testGlobals(t *testing.T, g Globals) string {
 	t.Helper()
 	if g.Store == "" {
@@ -57,18 +58,19 @@ func testGlobals(t *testing.T, g Globals) string {
 	globals = &g
 	fetchExclusions = excludeFilter{}
 	resetStoreForTest(t)
-	// D90: the cache-source registry is process-wide, so a test that leaves a
-	// fetch cycle in it would fail every later test's removal assertions, far
-	// from the cause. Registered first, this check runs after the test's own
-	// cleanups (startCycle's wait among them): the leak fails the test that
-	// made it, and the registry starts the next test empty.
+	// A serve or mcp test leaves its own, cancelled, shutdown context
+	// installed, under which no on-demand cycle would start (D104).
+	fetchCycles.setStop(context.Background())
+	// The cycle slot is process-wide: a test that leaves a cycle holding it
+	// would stall every later test's cycle, far from the cause. Registered
+	// first, this check runs after the test's own cleanups (startCycle's wait
+	// among them), so the leak fails the test that made it.
 	t.Cleanup(func() {
-		cacheSources.mu.Lock()
-		defer cacheSources.mu.Unlock()
-		if r := &cacheSources; r.active != 0 || r.consumed != nil || r.kept != nil {
-			t.Errorf("the test left %d fetch cycles in the cache-source registry (%d consumed, %d kept sources); D90",
-				r.active, len(r.consumed), len(r.kept))
-			r.active, r.consumed, r.kept = 0, nil, nil
+		select {
+		case fetchCycles.slot <- struct{}{}:
+			<-fetchCycles.slot
+		default:
+			t.Error("the test left a fetch cycle holding the process's cycle slot (D104)")
 		}
 	})
 	return g.Store

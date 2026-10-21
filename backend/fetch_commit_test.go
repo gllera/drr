@@ -64,7 +64,7 @@ func commitIn(t *testing.T, res *fetchResults, recs ...fetchedFeed) {
 		if err != nil {
 			t.Fatalf("commitFeed of feed %d: %v", rec.feed.id, err)
 		}
-		c.alert.deliver(ctx)
+		fireNotify(ctx, c.alerts)
 	}
 	if err := o.closeCycle(ctx, res); err != nil {
 		t.Fatalf("closeCycle: %v", err)
@@ -349,13 +349,13 @@ func TestFetchWritesTheWindowOnlyWhenItChanged(t *testing.T) {
 				seedFeed(t, db, f)
 
 				serve(tc.first, `"v1"`)
-				if err := runOnDemandCycle(ctx, []int{f.id}, nil); err != nil {
+				if err := runOnDemandCycle(ctx, []int{f.id}, nil, nil); err != nil {
 					t.Fatalf("cycle 1: %v", err)
 				}
 				defer windowWriteTrap(t)()
 				serve(tc.second, `"v2"`)
 				reports := feedReports()
-				err := runOnDemandCycle(ctx, []int{f.id}, reports.onFeed)
+				err := runOnDemandCycle(ctx, []int{f.id}, nil, reports.onFeed)
 				switch {
 				case tc.write && (err == nil || !strings.Contains(err.Error(), "window write trapped")):
 					t.Fatalf("cycle 2 = %v, want its session to write the new window (the trap)", err)
@@ -763,7 +763,7 @@ func TestFetchCycleMatchesARuleEditedDuringTheFanOutLive(t *testing.T) {
 		})
 	})
 	seedFeed(t, db, &Feed{Title: "F", URL: url})
-	if err := runOnDemandCycle(ctx, nil, nil); err != nil {
+	if err := runOnDemandCycle(ctx, nil, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	if got, want := watchHitTitles(t), []string{"Hello:edited", "Hello:kept"}; !slices.Equal(got, want) {
@@ -832,7 +832,7 @@ func TestFetchCycleEndAlwaysSweeps(t *testing.T) {
 	if _, err := os.Stat(p); err != nil {
 		t.Fatalf("asset after the unswept delete: %v, want it still on disk", err)
 	}
-	if err := runOnDemandCycle(ctx, nil, nil); err != nil {
+	if err := runOnDemandCycle(ctx, nil, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(p); !errors.Is(err, fs.ErrNotExist) {
@@ -952,7 +952,7 @@ func TestFetchDiscardsARecordWhoseOwnAssetVanished(t *testing.T) {
 		return os.Remove(filepath.Join(dir, filepath.FromSlash(key)))
 	})
 	reports := feedReports()
-	err := runOnDemandCycle(ctx, nil, reports.onFeed)
+	err := runOnDemandCycle(ctx, nil, nil, reports.onFeed)
 	wait()
 	if err != nil {
 		t.Fatalf("cycle 1: %v", err)
@@ -980,7 +980,7 @@ func TestFetchDiscardsARecordWhoseOwnAssetVanished(t *testing.T) {
 		t.Fatalf("media feed seen rows = %v, want none", rows[media.id])
 	}
 
-	if err := runOnDemandCycle(ctx, nil, nil); err != nil {
+	if err := runOnDemandCycle(ctx, nil, nil, nil); err != nil {
 		t.Fatalf("cycle 2: %v", err)
 	}
 	f := reopenDB(t).Feeds()[media.id]
@@ -995,7 +995,7 @@ func TestFetchDiscardsARecordWhoseOwnAssetVanished(t *testing.T) {
 func TestFetchRemovesConsumedSourcesAtCycleEnd(t *testing.T) {
 	media, _, key, dir := mediaFixture(t)
 	src := filepath.Join(globals.CacheDir, "pic.jpg")
-	if err := runOnDemandCycle(ctx, nil, nil); err != nil {
+	if err := runOnDemandCycle(ctx, nil, nil, nil); err != nil {
 		t.Fatalf("cycle: %v", err)
 	}
 	if _, err := os.Stat(src); !errors.Is(err, fs.ErrNotExist) {
@@ -1016,14 +1016,14 @@ func TestFetchFailedCommitKeepsConsumedSources(t *testing.T) {
 	media, _, _, _ := mediaFixture(t)
 	src := filepath.Join(globals.CacheDir, "pic.jpg")
 	untrap := commitTrapWhen(t, fmt.Sprintf("NEW.id = %d", media.id))
-	if err := runOnDemandCycle(ctx, nil, nil); err == nil || !strings.Contains(err.Error(), "FOREIGN KEY constraint failed") {
+	if err := runOnDemandCycle(ctx, nil, nil, nil); err == nil || !strings.Contains(err.Error(), "FOREIGN KEY constraint failed") {
 		t.Fatalf("cycle = %v, want the failed COMMIT", err)
 	}
 	if _, err := os.Stat(src); err != nil {
 		t.Fatalf("source after the failed session: %v, want kept", err)
 	}
 	untrap()
-	if err := runOnDemandCycle(ctx, nil, nil); err != nil {
+	if err := runOnDemandCycle(ctx, nil, nil, nil); err != nil {
 		t.Fatalf("retry cycle: %v", err)
 	}
 	if _, err := os.Stat(src); !errors.Is(err, fs.ErrNotExist) {
@@ -1058,7 +1058,7 @@ func TestFetchProcessFailureStoresTheOriginalUnderItsOwnType(t *testing.T) {
 	media, _, key, dir := mediaFixture(t)
 	globals.AssetPeek = fakePeek(t, `{"mimetype":"image/avif","extension":"avif","supported":true}`)
 	globals.AssetProcess = fakeProcess(t, "echo boom >&2\nexit 1")
-	if err := runOnDemandCycle(ctx, []int{media.id}, nil); err != nil {
+	if err := runOnDemandCycle(ctx, []int{media.id}, nil, nil); err != nil {
 		t.Fatalf("cycle: %v", err)
 	}
 	assertServedKey(t, media.id, key)
@@ -1088,7 +1088,7 @@ func TestFetchSharedSourceServesEveryFeedBeforeRemoval(t *testing.T) {
 	seedFeed(t, reopenDB(t), second)
 	src := filepath.Join(globals.CacheDir, "pic.jpg")
 	logs := captureLogs(t)
-	if err := runOnDemandCycle(ctx, []int{media.id, second.id}, nil); err != nil {
+	if err := runOnDemandCycle(ctx, []int{media.id, second.id}, nil, nil); err != nil {
 		t.Fatalf("cycle: %v", err)
 	}
 	for _, id := range []int{media.id, second.id} {
@@ -1145,7 +1145,7 @@ func TestFetchSourceSharedWithAnUncommittedRecordIsKept(t *testing.T) {
 			src := filepath.Join(globals.CacheDir, "pic.jpg")
 			only := []int{media.id, second.id}
 			after := tc.arrange(t, second, dir, key)
-			err := runOnDemandCycle(ctx, only, nil)
+			err := runOnDemandCycle(ctx, only, nil, nil)
 			after()
 			if tc.wantErr != (err != nil) || err != nil && !strings.Contains(err.Error(), fmt.Sprintf("commit feed %d: ", second.id)) {
 				t.Fatalf("cycle = %v, want an error %v, from feed %d's session", err, tc.wantErr, second.id)
@@ -1157,7 +1157,7 @@ func TestFetchSourceSharedWithAnUncommittedRecordIsKept(t *testing.T) {
 			if _, err := os.Stat(src); err != nil {
 				t.Fatalf("shared source after the cycle: %v, want kept for the uncommitted record's retry", err)
 			}
-			if err := runOnDemandCycle(ctx, only, nil); err != nil {
+			if err := runOnDemandCycle(ctx, only, nil, nil); err != nil {
 				t.Fatalf("retry cycle: %v", err)
 			}
 			assertServedKey(t, second.id, key)
@@ -1169,59 +1169,10 @@ func TestFetchSourceSharedWithAnUncommittedRecordIsKept(t *testing.T) {
 	}
 }
 
-// D90: the fetch cycles of one process overlap (the reader's fetch button and
-// drr_fetch beside the --interval loop) and share the cache dir, so a cycle's
-// end leaves what its records consumed to the end of the last cycle active.
-// Cycle Y's feed has the shared file's marker and is held in an external pipe
-// step, before its upload; cycle X, over a feed sharing the file, runs to its
-// end meanwhile. The file survives X's end, Y's article stores the key (a
-// source removed under it would leave the "#/pic.jpg" marker), and the file
-// goes once Y, the last cycle, ends: one removal, logged once.
-func TestFetchOverlappingCyclesRemoveASharedSourceAtTheLastEnd(t *testing.T) {
-	media, _, key, _ := mediaFixture(t)
-	gates := t.TempDir()
-	inPipe, gate := filepath.Join(gates, "in-pipe"), filepath.Join(gates, "gate")
-	held := &Feed{Title: "Held", URL: "stub://held", Ingest: "#asset-stub",
-		Pipe: []string{fmt.Sprintf(`touch '%s'; while [ ! -e '%s' ]; do sleep 0.01; done; cat`, inPipe, gate)}}
-	seedFeed(t, reopenDB(t), held)
-	src := filepath.Join(globals.CacheDir, "pic.jpg")
-	openGate := sync.OnceFunc(func() {
-		if err := os.WriteFile(gate, nil, 0o600); err != nil {
-			t.Errorf("open the gate: %v", err)
-		}
-	})
-	logs := captureLogs(t)
-
-	wait := startCycle(t, []int{held.id}, nil, openGate)
-	eventually(t, "the held feed in its pipe step", func() bool {
-		_, err := os.Stat(inPipe)
-		return err == nil
-	})
-	if err := runOnDemandCycle(ctx, []int{media.id}, nil); err != nil {
-		t.Fatalf("cycle X: %v", err)
-	}
-	assertServedKey(t, media.id, key)
-	if _, err := os.Stat(src); err != nil {
-		t.Fatalf("shared source after cycle X ended beside the held cycle: %v, want kept for the held feed", err)
-	}
-	openGate()
-	if err := wait(); err != nil {
-		t.Fatalf("cycle Y: %v", err)
-	}
-	assertServedKey(t, held.id, key)
-	if _, err := os.Stat(src); !errors.Is(err, fs.ErrNotExist) {
-		t.Fatalf("shared source after the last cycle ended: %v, want removed", err)
-	}
-	if n := strings.Count(logs.String(), `msg="consumed cache sources removed" removed=1`); n != 1 {
-		t.Errorf("removal lines = %d, want one, from the last cycle's end:\n%s", n, logs)
-	}
-	assertStoreClean(t)
-}
-
-// D90: a cycle that fails before its fan-out still leaves the process's
-// registry of consumed sources (the deferred leave a panic takes too), or no
-// later cycle would ever be the last one and nothing would be removed again.
-func TestFetchCycleFailedBeforeItsFanOutLeavesTheRegistry(t *testing.T) {
+// A cycle that fails before its fan-out gives the process's cycle slot back
+// (D104), or no later cycle would ever run: the next one starts without
+// waiting, runs, and removes what its record consumed (D90).
+func TestFetchCycleFailedBeforeItsFanOutGivesTheSlotBack(t *testing.T) {
 	mediaFixture(t)
 	cacheDir := globals.CacheDir
 	blocker := filepath.Join(t.TempDir(), "blocker")
@@ -1229,15 +1180,24 @@ func TestFetchCycleFailedBeforeItsFanOutLeavesTheRegistry(t *testing.T) {
 		t.Fatal(err)
 	}
 	globals.CacheDir = filepath.Join(blocker, "cache") // a file stands where its parent should be
-	if err := runOnDemandCycle(ctx, nil, nil); err == nil || !strings.Contains(err.Error(), "create asset cache dir") {
+	if err := runOnDemandCycle(ctx, nil, nil, nil); err == nil || !strings.Contains(err.Error(), "create asset cache dir") {
 		t.Fatalf("cycle = %v, want the cache dir's creation to fail", err)
 	}
 	globals.CacheDir = cacheDir
-	if err := runOnDemandCycle(ctx, nil, nil); err != nil {
-		t.Fatalf("cycle: %v", err)
+	done := make(chan error, 1)
+	go func() {
+		done <- runOnDemandCycle(ctx, nil, func() { t.Error("the next cycle waited: the failed one kept the slot") }, nil)
+	}()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("cycle: %v", err)
+		}
+	case <-time.After(15 * time.Second):
+		t.Fatal("the next cycle never ran: the failed one kept the slot")
 	}
 	if _, err := os.Stat(filepath.Join(cacheDir, "pic.jpg")); !errors.Is(err, fs.ErrNotExist) {
-		t.Fatalf("consumed source after the next cycle: %v, want removed: the failed cycle never left", err)
+		t.Fatalf("consumed source after the next cycle: %v, want removed", err)
 	}
 }
 
@@ -1253,7 +1213,7 @@ func TestFetchFailedCycleEndStillRemovesConsumedSources(t *testing.T) {
 	storeSQL(t, `CREATE TABLE commit_trap(feed INTEGER REFERENCES feeds(id) DEFERRABLE INITIALLY DEFERRED)`)
 	storeSQL(t, `CREATE TRIGGER commit_trap AFTER DELETE ON articles BEGIN INSERT INTO commit_trap VALUES (-1); END`)
 	closeStore() // the next open prepares its statements over the new schema
-	err := runOnDemandCycle(ctx, []int{media.id}, nil)
+	err := runOnDemandCycle(ctx, []int{media.id}, nil, nil)
 	if err == nil || !strings.Contains(err.Error(), "FOREIGN KEY constraint failed") || strings.Contains(err.Error(), "commit feed") {
 		t.Fatalf("cycle = %v, want the cycle end's failed COMMIT alone", err)
 	}
@@ -1279,7 +1239,7 @@ func TestFetchFeedSuppliedAssetKeysNeverGate(t *testing.T) {
 		pub := time.Unix(1_700_000_000+int64(cycle), 0)
 		assetStubItems = []*mod.RawItem{{GUID: uint32(cycle), Title: fmt.Sprintf("a%d", cycle), Published: &pub,
 			Content: `<p><img src="` + phantom + `"></p>`}}
-		if err := runOnDemandCycle(ctx, nil, nil); err != nil {
+		if err := runOnDemandCycle(ctx, nil, nil, nil); err != nil {
 			t.Fatalf("cycle %d: %v", cycle, err)
 		}
 		if got := feedTotal(t, f.id); got != cycle {
@@ -1309,7 +1269,7 @@ func TestFetchChargesNobodyForADiscardedRecordsUpload(t *testing.T) {
 	wait := holdWriterUntil(t, uploaded(dir, key), func(ctx context.Context, db *DB) error {
 		return editIn(ctx, db, media.id, func(f *Feed) { f.LastOK = 555 })
 	})
-	err := runOnDemandCycle(ctx, nil, nil)
+	err := runOnDemandCycle(ctx, nil, nil, nil)
 	wait()
 	if err != nil {
 		t.Fatal(err)
@@ -1329,7 +1289,7 @@ func TestFetchChargesNobodyForADiscardedRecordsUpload(t *testing.T) {
 		t.Fatalf("the discarded record's upload: %v, want it kept on disk", err)
 	}
 
-	if err := runOnDemandCycle(ctx, nil, nil); err != nil {
+	if err := runOnDemandCycle(ctx, nil, nil, nil); err != nil {
 		t.Fatalf("retry: %v", err)
 	}
 	if f := reopenDB(t).Feeds()[media.id]; f.Total != 1 || f.AssetBytes != int64(len(jpegBytes)) {
@@ -1354,7 +1314,7 @@ func TestFetchStatErrorAbortsThatFeedsSession(t *testing.T) {
 		return os.Chmod(shard, 0)
 	})
 	reports := feedReports()
-	err := runOnDemandCycle(ctx, nil, reports.onFeed)
+	err := runOnDemandCycle(ctx, nil, nil, reports.onFeed)
 	wait()
 	if !errors.Is(err, fs.ErrPermission) {
 		t.Fatalf("cycle with a failing stat = %v, want an error wrapping EACCES", err)
@@ -1372,7 +1332,7 @@ func TestFetchStatErrorAbortsThatFeedsSession(t *testing.T) {
 	if f := got[plain.id]; f.Total != 1 || f.LastOK == 0 {
 		t.Fatalf("plain feed: total %d, last_ok %d; want its own session committed", f.Total, f.LastOK)
 	}
-	if err := runOnDemandCycle(ctx, nil, nil); err != nil {
+	if err := runOnDemandCycle(ctx, nil, nil, nil); err != nil {
 		t.Fatalf("retry: %v", err)
 	}
 	if feedTotal(t, media.id) != 1 || feedTotal(t, plain.id) != 1 {
@@ -1432,7 +1392,7 @@ func TestFetchMarkDuringTheFanOutKeepsCountersExact(t *testing.T) {
 	putArticlesAt(t, now-3*86400, &Item{Feed: f, Title: "keep", Content: "a"}, &Item{Feed: f, Title: "drop", Content: "b"})
 	putArticlesAt(t, now-3600, &Item{Feed: f, Title: "recent", Content: "c"})
 
-	if err := runOnDemandCycle(ctx, nil, nil); err != nil {
+	if err := runOnDemandCycle(ctx, nil, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	var titles []string
@@ -1481,7 +1441,7 @@ func TestFetchFanOutHoldsNoTransaction(t *testing.T) {
 	})
 	f := &Feed{Title: "F", URL: url}
 	seedFeed(t, db, f)
-	if err := runOnDemandCycle(ctx, nil, nil); err != nil {
+	if err := runOnDemandCycle(ctx, nil, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	if !probed.Load() || feedTotal(t, f.id) != 1 {
@@ -1574,11 +1534,10 @@ func TestCloseCycleFailedSessionDoesNotConsumeTheSweepDay(t *testing.T) {
 	}
 }
 
-// D12: a feed session whose COMMIT fails fires none of its alerts and passes
-// its notify turn on, so a later cycle's alert is delivered rather than
-// waiting forever. Its report keeps the failed fetch's error beside the
-// session's: neither was saved.
-func TestFetchFailedCommitFiresNoAlertAndReleasesItsTurn(t *testing.T) {
+// D12: a feed session whose COMMIT fails fires none of its alerts; the retry
+// that commits the crossing alerts it once. Its report keeps the failed
+// fetch's error beside the session's: neither was saved.
+func TestFetchFailedCommitFiresNoAlert(t *testing.T) {
 	db, dir := setupTestDB(t)
 	alerts := filepath.Join(dir, "notify.log")
 	globals.Notify = `echo "$SRR_NOTIFY_FEED_ID $SRR_NOTIFY_EVENT" >> '` + alerts + `'`
@@ -1588,7 +1547,7 @@ func TestFetchFailedCommitFiresNoAlertAndReleasesItsTurn(t *testing.T) {
 
 	untrap := commitTrap(t)
 	reports := feedReports()
-	if err := runOnDemandCycle(ctx, nil, reports.onFeed); err == nil || !strings.Contains(err.Error(), "FOREIGN KEY constraint failed") {
+	if err := runOnDemandCycle(ctx, nil, nil, reports.onFeed); err == nil || !strings.Contains(err.Error(), "FOREIGN KEY constraint failed") {
 		t.Fatalf("cycle = %v, want the failed COMMIT", err)
 	}
 	p := reports.of(f.id)
@@ -1604,15 +1563,8 @@ func TestFetchFailedCommitFiresNoAlertAndReleasesItsTurn(t *testing.T) {
 	}
 	untrap()
 
-	done := make(chan error, 1)
-	go func() { done <- runOnDemandCycle(ctx, nil, nil) }()
-	select {
-	case err := <-done:
-		if err != nil {
-			t.Fatal(err)
-		}
-	case <-time.After(30 * time.Second):
-		t.Fatal("the next cycle is stuck: the failed cycle never passed its notify turn on")
+	if err := runOnDemandCycle(ctx, nil, nil, nil); err != nil {
+		t.Fatal(err)
 	}
 	b, err := os.ReadFile(alerts)
 	if err != nil || strings.TrimSpace(string(b)) != fmt.Sprintf("%d fail", f.id) {
@@ -1647,7 +1599,7 @@ func TestFetchGuardDiscardedRecordAlertsNothing(t *testing.T) {
 	seedFeed(t, db, b)
 	logs := captureLogs(t)
 
-	if err := runOnDemandCycle(ctx, nil, nil); err != nil {
+	if err := runOnDemandCycle(ctx, nil, nil, nil); err != nil {
 		t.Fatalf("cycle: %v", err)
 	}
 	if !strings.Contains(logs.String(), "another fetch advanced this feed during the fan-out") {
@@ -1677,7 +1629,7 @@ func TestFetchCycleExpiresArticles(t *testing.T) {
 	putArticlesAt(t, now-3*86400, &Item{Feed: f, Title: "old", Content: `<img src="` + only + `"><img src="` + shared + `">`})
 	putArticlesAt(t, now-3600, &Item{Feed: f, Title: "recent", Content: `<img src="` + shared + `">`})
 
-	if err := runOnDemandCycle(ctx, nil, nil); err != nil {
+	if err := runOnDemandCycle(ctx, nil, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	var titles []string
@@ -1732,7 +1684,7 @@ func TestFetchCommitsAfterTheCallerGoesAway(t *testing.T) {
 	// end still runs and the cycle succeeds.
 	cctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	if err := runOnDemandCycle(cctx, nil, func(feedProgress) { cancel() }); err != nil {
+	if err := runOnDemandCycle(cctx, nil, nil, func(feedProgress) { cancel() }); err != nil {
 		t.Fatalf("cycle whose caller left after the feed committed = %v, want nil", err)
 	}
 	if n := feedTotal(t, f.id); n != 2 {
@@ -1752,7 +1704,7 @@ func TestFetchCycleEndInTheSameSecondMovesGen(t *testing.T) {
 	// stamp = max(now, fetched_at)), the same second as the last cycle.
 	putArticlesAt(t, time.Now().UTC().Unix()+3600, &Item{Feed: f, Title: "x", Content: "c"})
 	before := reopenDB(t)
-	if err := runOnDemandCycle(ctx, nil, nil); err != nil {
+	if err := runOnDemandCycle(ctx, nil, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	after := reopenDB(t)

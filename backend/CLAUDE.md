@@ -96,8 +96,8 @@ are in [`backend/docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md). Read the section 
   fetch state or moved its window (D92: by the window's fingerprint, the count, the sum and the sum of
   hi16·lo16 products of its `window = 1` hashes, `SeenWindowSum` against the snapshot pool's), or an own asset file is missing; a surviving record saves its fetch state, `Append`s
   its articles only when it has any, and runs `StampSeen`, `SetSeenWindow` (the response's GUID hashes become the feed's `window = 1` rows, D92; skipped when they are exactly the snapshot's window, `Feed.seenWindowSame`) and
-  `EvictSeenCap` (that feed's own flood cap over its `window = 0` rows, nothing else) when it stamped or set a window; a kept record owing an alert takes its notify
-  turn before COMMIT (a discarded one owes none). A fetch the cycle's cancellation cut (`Feed.cut`:
+  `EvictSeenCap` (that feed's own flood cap over its `window = 0` rows, nothing else) when it stamped or set a window; a kept record whose session commits returns
+  the alert it owes (a discarded or failed one owes none). A fetch the cycle's cancellation cut (`Feed.cut`:
   its fetch returned an error under the cancellation, or the cancellation reached its pipeline,
   D102) records nothing, runs no session and is counted `cancelled=`. The worker reports the
   feed (progress line, `onFeed`) with what its session left, both errors when the fetch and the
@@ -108,18 +108,23 @@ are in [`backend/docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md). Read the section 
   session (an empty `Append` that stamps `fetched_at`, `EvictSeen` — age, dead and disabled feeds; the age and disabled-feed passes leave
   `window = 1` rows alone, only a dead feed loses every row (D92) — once per UTC day, the cap every session, D77 — and one budgeted `Expire`) and the one asset
   sweep after its COMMIT; then, whatever that session's outcome and at every cycle end (never
-  behind D89's daily gate), the cycle leaves the process's registry of consumed cache sources
-  (`cacheSources`, D90), which `runFetch` entered before the snapshot and also leaves on an early
-  return or a panic: `commitFeed` handed each record's `Feed.ownSources` to the cycle as consumed
-  (committed and kept) or kept (discarded, failed), and the leave that ends the process's last
-  active cycle removes the consumed ones no record kept (`removeConsumedSources`) — never at a
-  feed's commit, nor while another cycle of the process may have a feed that found the file and
-  has not uploaded it. Then the FTS5 merge rounds (after a committed session only, D78), the
+  behind D89's daily gate), the cache sources its committed records consumed are removed
+  (`removeCycleSources`, D90): `commitFeed` handed each record's `Feed.ownSources` to the cycle as
+  consumed (committed and kept) or kept (discarded, failed), and the cycle end removes the consumed
+  ones no record of the cycle kept — never at a feed's commit, since another feed of the cycle may
+  have found the file and not uploaded it yet. Then the FTS5 merge rounds (after a committed session only, D78), the
   ingest-cache age sweep (what no committed record consumed) and the store-wide leftover sweep
   (both once per UTC day in the `--interval` loop, every run otherwise, D89; D78), then the "fetch
   complete" line.
   `runFetch` returns once the alerts are out, with the first feed error joined with the cycle
-  end's. `--interval` loops it with per-feed backoff. `notify.go` is the failure hook;
+  end's. `--interval` loops it with per-feed backoff. One cycle runs at a time per process
+  (`fetchCycles`, D104): `fetchLoop` and `runOnDemandCycle` (the reader's Fetch now and Fetch
+  all, `drr_fetch`) hold its one slot for a whole cycle, and `runFetch` takes none, so the tests
+  that run two `runFetch` at once stand in for two processes. An on-demand caller that has to
+  wait is told (the fetch stream's `waiting` frame, `drr_fetch`'s note), and its context bounds
+  only that wait: the cycle runs under the loop's detached context (`cycleContext`), cancelled
+  `shutdownGrace` after the shutdown context `serve` and `mcp` install (`setStop`), and both
+  wait for it (`drain`) before main closes the store. `notify.go` is the failure hook;
   `progress.go` the status line.
 - **HTTP** — `cmd_serve.go` builds the mux (`/api/` → the API with its headers and the fetch-only
   guard; `/assets/`; `/` → the shell; `hostGuard` around everything) and the admin routes.
@@ -147,7 +152,7 @@ are in [`backend/docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md). Read the section 
   is what bounds it, D94 R6, R8, R9), `drr_mark_read`, `drr_mark_lane_read`
   (the reader's lane tokens), `drr_save`. Feeds: `drr_overview`, `drr_feed_health` (the reader's
   grading, D85), `drr_preview_feed`, `drr_resolve_feed`, `drr_add_feed`, `drr_update_feed`,
-  `drr_fetch` (`drr_update_feed` alone merges on absent fields; a `drr_fetch` cycle that fails after feeds reported returns an error result that still carries the per-feed report (D75), as the fetch stream the reader reads keeps its feed events before its in-band error). Rules and recipes: `drr_list_watch_rules`, `drr_set_watch_rule`,
+  `drr_fetch` (`drr_update_feed` alone merges on absent fields; a `drr_fetch` cycle that fails after feeds reported returns an error result that still carries the per-feed report (D75), as the fetch stream the reader reads keeps its feed events before its in-band error; a call made while another cycle runs waits for it and its result says so, `msgMCPFetchWaited`, D104). Rules and recipes: `drr_list_watch_rules`, `drr_set_watch_rule`,
   `drr_remove_watch_rule`, `drr_set_recipe`, `drr_remove_recipe` (D93). Checkpoints (D94), where a summary left off: `drr_get_checkpoint`,
   `drr_set_checkpoint`, named article ids (−1 to the newest id) in `settings` under
   `checkpoint:<name>`, which bump neither `gen` nor `rgen`; their descriptions state the one
@@ -228,16 +233,18 @@ Spec §2.3, §3.3–§3.5 and §2.6 have the reasons; these are the rules an ord
   §3.3, D75). A `<key>.tmp.<pid>.<n>` leftover is removed only once older than 24 h: a young one
   may be another process's write in flight (D78). `/assets/` serves the type its key's extension
   names and nothing else (spec §3.6).
-- **A consumed ingest-cache file goes only at the registry's last leave** (D90): never at a feed's
-  commit, never while another fetch cycle of the process is active, and never one a discarded or
-  failed record of the window kept; every other cache file is the age sweep's. A cycle enters the
-  registry before its snapshot and leaves it exactly once, on every path.
+- **One fetch cycle at a time per process** (D104): every cycle runner but `runFetch`
+  (`fetchLoop`, `runOnDemandCycle`) holds `fetchCycles`' slot for the whole cycle and gives it
+  back on every path; no cycle starts once the installed shutdown context is done.
+- **A consumed ingest-cache file goes only at its cycle's end** (D90): never at a feed's commit,
+  and never one a discarded or failed record of the cycle kept; every other cache file is the age
+  sweep's.
 - **The fetch pipeline's guards stay exact** (spec §2.4): a record is discarded, never partially
   applied. A feed's failed session writes nothing of that feed and costs no other (D11, D75).
-- **Alerts go out in commit order** (D12): a feed session owing an alert takes its notify turn
-  after its SQL and before its COMMIT, and the turn is passed on on every path — by the delivery,
-  after the worker has given back its slots, or, when the session failed or panicked, as a bare
-  turn `commitFeed`'s defer hands off. Nothing that holds a fetch slot waits on a hook.
+- **A feed's alerts follow its commits** (D12, D104): only a session that committed owes its
+  alert, delivered after the worker has given back its slots, and `runFetch` returns once its
+  alerts are out, so with one cycle at a time a feed's next cycle cannot overtake them. Alerts of
+  different feeds are unordered. Nothing that holds a fetch slot waits on a hook.
 - **The security baseline** (spec §2.6): every route requires a loopback `Host`; `/api/*` accepts
   only `fetch()`-shaped requests (the one exception is a `document` navigation to `GET
   /api/export`); no GET has a side effect; JSON bodies must be `application/json` and exactly one
@@ -333,25 +340,26 @@ masked.
   `TestFetchGuardDiscardLeavesTheOthersCommitted`, `TestFetchShutdownCommitsReadyFeeds`,
   `TestFetchCutInItsPipelineCommitsNothing` (D102),
   `TestFetchSweepsOnlyAtTheCycleEnd`, `TestFetchQuietCycleStillStamps`,
-  `TestFetchCycleEndAgesOutAQuietFeedsSeenRows`,
-  `TestFetchAlertsFollowFeedCommitOrder`, `TestFetchBlockedNotifyHookHoldsNoSlot`,
-  `TestFetchAlertHandOffRecoversAPanic`. They synchronise on channels, gate files, the server's
+  `TestFetchCycleEndAgesOutAQuietFeedsSeenRows`, `TestFetchBlockedNotifyHookHoldsNoSlot` (nor
+  any other feed's alert), `TestFetchAlertHandOffRecoversAPanic`. They synchronise on channels, gate files, the server's
   request order and polls of the store, never on a fixed sleep; `fetch_commit_test.go` drives
   `commitFeed` and `closeCycle` directly (`commitIn`), and
-  `TestFetchMarkDuringTheFanOutKeepsCountersExact` is the counter oracle across a cycle. D90's
+  `TestFetchMarkDuringTheFanOutKeepsCountersExact` is the counter oracle across a cycle.
+  D104's pins: `TestOnDemandCycleWaitsForTheLoopsCycle` (told once, nothing fetched until the
+  loop's cycle ends), `TestCycleSlotRefusesALeftCallerAndAShutdown`,
+  `TestOnDemandCycleOutlivesItsCaller`, `TestFetchSSESaysItWaits`, `TestMCPFetchSaysItWaited`,
+  `TestServeShutdownWaitsForAnOnDemandCycle` (`serve_shutdown_linux_test.go`, a real SIGTERM),
+  `TestFetchCycleFailedBeforeItsFanOutGivesTheSlotBack` and
+  `TestNotifyAlertsFollowEachFeedsCommits` (a fail, then the next cycle's recover). D90's
   pins: `TestUploadAssetsRecordsOwnSourcesOnce` and
   `TestUploadAssetsDeclinedMarkersAreNotOwnSources` (what the upload step records),
-  `TestSourceRegistryDrainsAtTheLastLeaveAndKeptWins` and
-  `TestRemoveConsumedSourcesToleratesMissing` (the registry), and through whole cycles
+  `TestRemoveConsumedSourcesToleratesMissing`, and through whole cycles
   `TestFetchRemovesConsumedSourcesAtCycleEnd`,
   `TestFetchFailedCommitKeepsConsumedSources`, `TestFetchSharedSourceServesEveryFeedBeforeRemoval`
   (one worker: the second feed fetches after the first commits),
   `TestFetchSourceSharedWithAnUncommittedRecordIsKept` (kept wins),
-  `TestFetchOverlappingCyclesRemoveASharedSourceAtTheLastEnd` (a feed held in an external pipe
-  step on a gate file while another cycle ends),
-  `TestFetchCycleFailedBeforeItsFanOutLeavesTheRegistry`,
-  `TestFetchFailedCycleEndStillRemovesConsumedSources`, and, driving `closeCycle` directly (a
-  whole cycle's deferred leave would mask it),
+  `TestFetchFailedCycleEndStillRemovesConsumedSources`, and, driving `closeCycle` directly,
+  `TestCloseCycleRemovesConsumedMinusKept` and
   `TestCloseCycleRemovesConsumedSourcesAtEveryCycleEnd` (a second cycle end of the same UTC day,
   past D89's spent sweep day, still removes its consumed sources).
 - **Store operations (D78)** — the merge rounds' placement: `db_test.go`
@@ -365,13 +373,15 @@ masked.
   new instance, the old one 412, D99);
   `leftover_sweep_test.go` (`TestCloseCycleSweepsStrandedLeftovers`) and
   `leftover_sweep_linux_test.go` (`TestServeStartupSweepsStrandedLeftovers`) the leftover sweep.
-- **Helpers** — `testhelpers_test.go` (`testGlobals`, which also fails a test that leaves a fetch
-  cycle in the cache-source registry, D90; `setupTestDB`, `captureCmdStdout`, `getOptional`),
+- **Helpers** — `testhelpers_test.go` (`testGlobals`, which also uninstalls the on-demand cycles'
+  shutdown context and fails a test that leaves a fetch cycle holding the cycle slot, D104;
+  `setupTestDB`, `captureCmdStdout`, `getOptional`),
   `seam_test.go` (the store-touching helpers: `openDB`/`reopenDB`'s snapshot, `editFeed`/`editIn`,
   `putArticles`, `holdStoreLock`); `session_test.go` holds the session-level
   store tests. The fetch cycle's: `holdWriterUntil` (takes the write connection so an action lands
-  between a feed's fetch and its session), `commitTrap`/`commitTrapWhen`/`cycleEndCommitTrap`, `startCycle` (a cycle on
-  a goroutine that never outlives the test), `feedGates`, `requestOrder` and `tapNotify`. No
+  between a feed's fetch and its session), `commitTrap`/`commitTrapWhen`/`cycleEndCommitTrap`, `startCycle` and
+  `startCycleWith` (a cycle on a goroutine that never outlives the test), `heldFeed` (a feed held
+  at its server), `feedGates`, `requestOrder` and `tapLog`/`tapNotify`. No
   mocking frameworks: real SQLite, real files, real subprocesses.
 
 ## Conventions

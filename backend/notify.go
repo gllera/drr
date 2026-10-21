@@ -4,7 +4,6 @@ import (
 	"context"
 	"log/slog"
 	"strconv"
-	"sync"
 
 	"drr/mod"
 )
@@ -69,104 +68,21 @@ func fireNotify(ctx context.Context, alerts []notifyAlert) {
 	}
 }
 
-// Alerts are delivered in COMMIT order. The hook runs after the store lock is
-// released, so the next writer can commit while an earlier feed session is
-// still working through its alert — one subprocess per feed, no timeout by
-// default. Sent as each session got to them, a recovery a later cycle
-// committed would overtake an earlier session's "fail" for the same feed, and
-// crossing semantics are stateless: nothing would ever correct an operator
-// whose last alert says a healthy feed is down.
-//
-// So a feed session that owes an alert takes a turn while it still holds the
-// store writer, after its SQL and before its COMMIT — the writer gate already
-// serializes commits, so turn order IS commit order — and hands it to its
-// worker as an alertDelivery, which waits for every earlier turn before
-// delivering, on a goroutine of its own once the worker has given back its
-// host and worker slots (D75). A session that fails after taking its turn
-// (its COMMIT, or a panic) owes no alert: commitFeed's defer hands off the
-// bare turn as a delivery with no alerts, while the worker still holds its
-// slots, but the hand-off only starts that goroutine, so the place is passed
-// on in order and the worker waits for nobody. Nothing is held across
-// anyone's alerts: a slow or hung hook delays only the alerts queued behind
-// it, never a commit, a fetch or the cycle end (runFetch returns once its
-// alerts are out), and a session owing no alert takes no turn and waits for
-// nobody.
-//
-// In-process only. The turns order the writers of THIS process (serve's loop,
-// the reader's fetch, drr_fetch); a separate `drr fetch` process writing
-// the same store keeps its own, so alerts across processes stay unordered.
-var notifyTurns struct {
-	sync.Mutex
-	last chan struct{} // the newest turn's next; nil before the first turn
-}
-
-// notifyTurn is one feed session's place in the alert order: prev closes when
-// the turn before it is passed on (nil when there was none), next when this
-// one is. A nil *notifyTurn is the session that owes no alert: both methods
-// no-op.
-type notifyTurn struct{ prev, next chan struct{} }
-
-// alertDelivery is a feed session's place in the alert order and the alerts
-// it owes: a committed session's, or a failed session's bare turn, which owes
-// none. A nil *alertDelivery holds no turn.
-type alertDelivery struct {
-	turn   *notifyTurn
-	alerts []notifyAlert
-}
-
-// deliver runs the hook for d's alerts behind every earlier turn, then passes
-// the turn on, a panic included. The hook runs under WithoutCancel: a cycle
-// shutting down still delivers the alerts it committed to send.
-func (d *alertDelivery) deliver(ctx context.Context) {
-	if d == nil {
-		return
-	}
-	defer d.turn.done()
-	d.turn.wait()
-	fireNotify(context.WithoutCancel(ctx), d.alerts)
-}
-
-// takeNotifyTurn hands out the next place in the alert order. The caller must
-// hold the store writer, with its writes done and its COMMIT next, and must
-// pass the turn on (done, or a delivery handed off) on every path from here,
-// or each later session's alerts wait on it forever.
-func takeNotifyTurn() *notifyTurn {
-	notifyTurns.Lock()
-	defer notifyTurns.Unlock()
-	t := &notifyTurn{prev: notifyTurns.last, next: make(chan struct{})}
-	notifyTurns.last = t.next
-	return t
-}
-
-// wait blocks until every earlier turn has been passed on, logging once when
-// it has to, so an alert held up by a slow hook says why. Deliberately not
-// cancellable: like the hook itself (WithoutCancel), a cycle shutting down
-// still delivers the alerts its sessions already decided to send — in their
-// place.
-func (t *notifyTurn) wait() {
-	if t == nil || t.prev == nil {
-		return
-	}
-	select {
-	case <-t.prev:
-	default:
-		slog.Info("notify waiting for an earlier commit's alerts")
-		<-t.prev
-	}
-}
-
-// done passes the turn on, after waiting for the turn before it. That wait is
-// a safety net: every turn reaches done through deliver, which waits before
-// firing — a hook that panicked and a failed session's bare turn included — so
-// it returns at once; without it, a holder that had not waited would let the
-// turns after its own overtake an earlier delivery still sending.
-func (t *notifyTurn) done() {
-	if t == nil {
-		return
-	}
-	t.wait()
-	close(t.next)
-}
+// Alerts follow each feed's commits (D104, amending D12 and D75). The hook
+// runs after the feed's session has committed, on a goroutine of its own once
+// the worker has given back its host and worker slots (fetchResults.handOff),
+// with no timeout by default (--cmd-timeout bounds it): a slow or hung hook
+// delays no commit, no fetch and no other feed's alert, only its cycle's
+// return. runFetch returns once its cycle's alerts are out, and the process
+// runs one cycle at a time (fetchCycles), so the next cycle waits for them
+// too, and a feed's alerts go out in the order its sessions committed: a
+// recovery the next cycle committed never overtakes this cycle's "fail" for
+// the same feed, which matters because crossing semantics are stateless, and
+// nothing would ever correct an operator whose last alert says a healthy feed
+// is down. Across feeds there is no order: each feed commits at most once a
+// cycle, and the cycle's deliveries run side by side. A separate `drr fetch`
+// process writing the same store keeps its own cycles, so alerts across
+// processes stay unordered.
 
 func runNotify(ctx context.Context, ch *Feed, event notifyEvent) {
 	// The notify hook is operator-global config (--notify), trusted like the

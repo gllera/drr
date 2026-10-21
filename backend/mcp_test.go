@@ -419,6 +419,52 @@ func TestMCPFetchStoreBusy(t *testing.T) {
 	wantErr(t, err, msgMCPStoreBusy)
 }
 
+// drr_fetch called while another cycle runs (D104) waits for it, then runs
+// its own; its result says so in a first text block, before the report.
+func TestMCPFetchSaysItWaited(t *testing.T) {
+	db, _ := setupTestDB(t)
+	allowLoopback(t)
+	held, arrived, release := heldFeed(t, db, "Held")
+	live := &Feed{Title: "Live", URL: rssServer(t)}
+	seedFeed(t, db, live)
+	wait := startCycle(t, []int{held.id}, nil, release)
+	within(t, arrived, "the running cycle at the held feed")
+
+	_, next := tapLog(t, "fetch cycle waiting")
+	type result struct {
+		res *mcp.CallToolResult
+		out fetchOut
+		err error
+	}
+	done := make(chan result, 1)
+	go func() {
+		res, out, err := mcpFetch(ctx, nil, fetchIn{FeedIDs: []int{live.id}})
+		done <- result{res, out, err}
+	}()
+	next()
+	release()
+	if err := wait(); err != nil {
+		t.Fatalf("the running cycle: %v", err)
+	}
+	var r result
+	select {
+	case r = <-done:
+	case <-time.After(15 * time.Second):
+		t.Fatal("drr_fetch never ran after the other cycle ended")
+	}
+	if r.err != nil || r.res == nil || r.res.IsError || len(r.res.Content) != 2 {
+		t.Fatalf("result = %+v, %v; want a success with two text blocks", r.res, r.err)
+	}
+	if note, ok := r.res.Content[0].(*mcp.TextContent); !ok || note.Text != msgMCPFetchWaited {
+		t.Fatalf("first block = %s, want the note %q", rawJSON(t, r.res.Content[0]), msgMCPFetchWaited)
+	}
+	var viaText fetchOut
+	if b, ok := r.res.Content[1].(*mcp.TextContent); !ok || jsonx.Unmarshal([]byte(b.Text), &viaText) != nil ||
+		!reflect.DeepEqual(viaText, r.out) || r.out.NewArticles != 1 || r.out.Fetched != 1 {
+		t.Fatalf("second block = %s, structured %+v; want the report, Live's one article stored", rawJSON(t, r.res.Content[1]), r.out)
+	}
+}
+
 // drr_resolve_feed probes through a recipe's ingest, so — like the GUI's
 // /api/resolve and a real fetch — it must stamp the caller's secret-scope grant
 // onto the probe's ctx. The gate (grantSecrets, feed.go) is FAIL-CLOSED: a

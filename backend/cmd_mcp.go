@@ -45,7 +45,13 @@ func (o *McpCmd) Run() error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	// drr_fetch's cycles shut down with the session, as serve's do (D104):
+	// a signal, or the client closing the pipe, gives the cycle in flight the
+	// loop's grace, and Run waits for it before main closes the store.
+	fetchCycles.setStop(ctx)
 	err := newMCPServer().Run(ctx, &mcp.StdioTransport{})
+	stop()
+	fetchCycles.drain()
 	// Run returns ctx.Err() when the signal context fires: that is the client
 	// (or the operator) asking the session to end, not a failure — reporting it
 	// would exit non-zero on every clean Ctrl-C/SIGTERM.

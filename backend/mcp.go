@@ -45,6 +45,11 @@ func newMCPServer() *mcp.Server {
 // to retry, not to change the arguments.
 const msgMCPStoreBusy = "store busy: fetch cycle in progress; retry shortly"
 
+// msgMCPFetchWaited is the note of a drr_fetch result whose call waited for
+// another cycle of the process before running its own (D104): the time the
+// call took is that cycle's too.
+const msgMCPFetchWaited = "another fetch cycle was running in this process: this call waited for it to end, then ran its own"
+
 // mcpToolErr maps an internal error to the message a tool call returns.
 // Structural classification only (same discipline as writeErr): lock
 // contention and cancellation get an operator-grade rewrite, everything else

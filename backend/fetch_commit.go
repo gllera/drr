@@ -17,12 +17,12 @@ import (
 
 // feedCommit is what a feed's write session hands back to its worker: the
 // articles it appended, why a guard discarded its record ("" when it
-// applied), and the alert it owes, which the worker delivers once it has
+// applied), and the alerts it owes, which the worker hands off once it has
 // given back its slots.
 type feedCommit struct {
 	appended  int
 	discarded string
-	alert     *alertDelivery
+	alerts    []notifyAlert
 }
 
 // commitFeed is one feed's write session (D75, spec §3.3), run by the feed's
@@ -49,23 +49,10 @@ type feedCommit struct {
 // kept: a discarded record alerts nothing, since its crossing is not the
 // stored one (the feed is gone or repointed, a peer's commit that alerted on
 // its own crossing superseded it, or the next cycle fetches it again). It
-// takes its notify turn before COMMIT (D12) and comes back undelivered: the
-// worker delivers it after giving back its slots, so a slow hook never holds
-// a fetch. A session that took its turn and then failed (its COMMIT, or a
-// panic) owes no alert, and hands the bare turn off instead of passing it on
-// here: passing it on waits for every earlier turn, and an earlier hook still
-// running must not pin this worker's slots.
+// comes back undelivered, and only from a session that committed: the worker
+// hands it off after giving back its slots, so a slow hook never holds a
+// fetch. A session that failed (its COMMIT, or a panic) owes no alert.
 func (o *FetchCmd) commitFeed(ctx context.Context, res *fetchResults, pools *fetchPools, rec fetchedFeed) (feedCommit, error) {
-	var turn *notifyTurn
-	// On every path but the one that hands the turn to the delivery, a panic
-	// included (no result reaches the worker then, so the hand-off starts
-	// here; it never blocks): the turn is passed on in its place, behind the
-	// earlier ones, by a goroutine runFetch waits for (notifyTurns).
-	defer func() {
-		if turn != nil {
-			res.handOff(ctx, &alertDelivery{turn: turn})
-		}
-	}()
 	// D90: the record's cache sources reach the cycle's results on every
 	// path: consumed when the session committed and kept the record (below),
 	// kept otherwise — a guard discard, a session that failed or panicked, a
@@ -107,7 +94,6 @@ func (o *FetchCmd) commitFeed(ctx context.Context, res *fetchResults, pools *fet
 		applied   bool
 		effective = stamp
 		out       feedCommit
-		alerts    []notifyAlert
 	)
 	if err := withDBCtx(context.WithoutCancel(ctx), true, func(ctx context.Context, db *DB) error {
 		tx := db.Tx()
@@ -155,14 +141,9 @@ func (o *FetchCmd) commitFeed(ctx context.Context, res *fetchResults, pools *fet
 					return err
 				}
 			}
-			// Only a record the guards kept owes its alert.
-			alerts = notifyAlertsFor(&rec)
-		}
-		// D12: the turn is taken after the session's SQL and before its
-		// COMMIT. A COMMIT that then fails returns below, and the deferred
-		// hand-off passes the turn on without firing an alert.
-		if len(alerts) > 0 {
-			turn = takeNotifyTurn()
+			// Only a record the guards kept owes its alert, and only once
+			// its COMMIT succeeds: a failed one returns below with none.
+			out.alerts = notifyAlertsFor(&rec)
 		}
 		return nil
 	}); err != nil {
@@ -178,10 +159,6 @@ func (o *FetchCmd) commitFeed(ctx context.Context, res *fetchResults, pools *fet
 	} else {
 		res.discarded.Add(1)
 		out.discarded = rec.discarded
-	}
-	if turn != nil {
-		out.alert = &alertDelivery{turn: turn, alerts: alerts}
-		turn = nil // the delivery passes it on now
 	}
 	return out, nil
 }
@@ -220,10 +197,9 @@ func (o *FetchCmd) prepareFeed(items []*Item, stamp int64, pools *fetchPools) er
 // expiry pass and requests the one post-COMMIT asset sweep (D47): expiry is
 // what can zero a reference, and no feed of the cycle still has an upload in
 // flight. Then, outside the write scope and whatever the session's outcome,
-// the cycle leaves the process's registry of consumed cache sources (D90):
-// when it is the last active cycle, the cache sources the window's committed
-// records consumed are removed, minus those a discarded or failed record
-// kept. Then, after a committed cycle end only, the FTS5 merge rounds
+// the cache sources the cycle's committed records consumed are removed, minus
+// those a discarded or failed record kept (D90, removeCycleSources). Then,
+// after a committed cycle end only, the FTS5 merge rounds
 // (mergeFTSRounds, D78: they merge the segments the cycle's feed sessions
 // flushed and the tombstones its expiry left, in short write transactions of
 // their own, so neither the feed sessions nor this one pays FTS5's merging
@@ -234,8 +210,8 @@ func (o *FetchCmd) prepareFeed(items []*Item, stamp int64, pools *fetchPools) er
 // The two sweeps run at the first committed cycle end of each UTC day of the
 // stamp (D89), the leftover sweep also at a failed one, since their removal
 // ages are 72 h (the cache's default window) and 24 h: more often buys
-// nothing. The merge rounds, the summaries, the session and the registry
-// leave (D90) are not gated.
+// nothing. The merge rounds, the summaries, the session and the removal of
+// consumed sources (D90) are not gated.
 func (o *FetchCmd) closeCycle(ctx context.Context, res *fetchResults) error {
 	stamp := max(time.Now().UTC().Unix(), res.stampFloor.Load())
 	day := stamp / 86400
@@ -260,25 +236,26 @@ func (o *FetchCmd) closeCycle(ctx context.Context, res *fetchResults) error {
 	if res.progress != nil {
 		res.progress.finish()
 	}
-	// D90: the cycle hands its consumed and kept sources to the process's
-	// registry and leaves it here, after the last worker and whatever the
-	// cycle-end session's outcome: the consumed ones belong to feed sessions
-	// that already committed. The last active cycle's leave removes them;
-	// while another cycle is active they wait for its end, since one of its
-	// feeds may have found the same file and not uploaded it yet. Every cycle
-	// end, never behind a once-per-day gate.
-	res.leaveCycle()
+	// D90: here, after the last worker and whatever the cycle-end session's
+	// outcome: the consumed sources belong to feed sessions that already
+	// committed. Every cycle end, never behind a once-per-day gate. A cycle
+	// that ends earlier (an error before its fan-out, a panic) leaves what it
+	// consumed, if anything, to the age sweep.
+	res.consumedMu.Lock()
+	consumed, kept := res.consumedSrc, res.keptSrc
+	res.consumedMu.Unlock()
+	removeCycleSources(consumed, kept)
 	// The rounds take the cycle's own context, not a detached one: the
-	// --interval loop cancels a cycle only once shutdown's grace period has
-	// run out (fetchLoop), `drr fetch` at its signal, and an on-demand cycle
-	// when its caller leaves. Each of those stops the rounds after the one in
+	// --interval loop's cycle and an on-demand one are cancelled only once
+	// shutdown's grace period has run out (cycleContext, D104), `drr
+	// fetch` at its signal. Each of those stops the rounds after the one in
 	// flight, and the next cycle end continues the work; the session above
 	// still commits whatever the context (D50).
 	if err == nil {
 		mergeFTSRounds(ctx, s)
 	}
 
-	// The age sweep reclaims what no committed record consumed (the registry
+	// The age sweep reclaims what no committed record consumed (the cycle end
 	// removes those, D90) once it is unused past the window: dropped items'
 	// media, interrupted-run debris, a declined corrupt asset, the files a
 	// discarded or failed record kept and no retry used again. Both cache

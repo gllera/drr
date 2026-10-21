@@ -85,7 +85,7 @@ func TestCloseCycleSweepsTheCacheOncePerUTCDay(t *testing.T) {
 	}
 }
 
-// D90 beside D89: the age sweep runs once per UTC day, but the registry's
+// D90 beside D89: the age sweep runs once per UTC day, but the cycle end's
 // removal of consumed sources is no tree walk and is not behind that gate.
 // One FetchCmd, as the --interval loop runs it: its second cycle end of the
 // day, past the spent sweep day, still removes what its records consumed.
@@ -101,7 +101,6 @@ func TestCloseCycleRemovesConsumedSourcesAtEveryCycleEnd(t *testing.T) {
 		writeCacheFile(t, globals.CacheDir, name, name)
 		src := filepath.Join(globals.CacheDir, name)
 		res := newCycle(day1)
-		res.enterCycle()
 		res.consume([]string{src})
 		if err := o.closeCycle(ctx, res); err != nil {
 			t.Fatalf("closeCycle %d: %v", i+1, err)
@@ -170,39 +169,36 @@ func TestRemoveConsumedSourcesToleratesMissing(t *testing.T) {
 	}
 }
 
-// D90: the registry removes only at the leave of the last active cycle, and
-// never a source a record of the window kept; a window's kept set ends with
-// it, so a later window's commit removes the file.
-func TestSourceRegistryDrainsAtTheLastLeaveAndKeptWins(t *testing.T) {
-	dir := t.TempDir()
+// D90, per cycle (D104): the cycle end removes the cache sources its
+// committed records consumed, minus any a record of the cycle kept (kept
+// wins), each once however many records consumed it, and logs the count. A
+// file no record consumed is the age sweep's.
+func TestCloseCycleRemovesConsumedMinusKept(t *testing.T) {
+	testGlobals(t, Globals{})
+	openDB(t)
 	path := map[string]string{}
 	for _, n := range []string{"a.jpg", "b.jpg", "c.jpg"} {
-		writeCacheFile(t, dir, n, n)
-		path[n] = filepath.Join(dir, n)
+		writeCacheFile(t, globals.CacheDir, n, n)
+		path[n] = filepath.Join(globals.CacheDir, n)
 	}
-	exists := func(n string) bool {
-		t.Helper()
-		_, err := os.Stat(path[n])
-		if err != nil && !errors.Is(err, fs.ErrNotExist) {
-			t.Fatal(err)
-		}
-		return err == nil
+	res := newCycle(0)
+	// Two records committed a; one committed b, which a record that failed
+	// shares.
+	res.consume([]string{path["a.jpg"], path["b.jpg"]})
+	res.consume([]string{path["a.jpg"]})
+	res.keep([]string{path["b.jpg"]})
+	logs := captureLogs(t)
+	if err := (&FetchCmd{}).closeCycle(ctx, res); err != nil {
+		t.Fatalf("closeCycle: %v", err)
 	}
-	var g sourceRegistry
-	g.enter()
-	g.enter()
-	// One cycle committed a and b; another record of it, sharing b, failed.
-	if n := g.leave([]string{path["a.jpg"], path["b.jpg"]}, []string{path["b.jpg"]}); n != 0 || !exists("a.jpg") {
-		t.Fatalf("a leave with another cycle active removed %d, a.jpg present %v; want nothing removed", n, exists("a.jpg"))
+	if !gone(path["a.jpg"]) || gone(path["b.jpg"]) || gone(path["c.jpg"]) {
+		t.Fatalf("after the cycle end: a gone %v, b gone %v, c gone %v; want only a.jpg removed",
+			gone(path["a.jpg"]), gone(path["b.jpg"]), gone(path["c.jpg"]))
 	}
-	if n := g.leave([]string{path["c.jpg"], path["a.jpg"]}, nil); n != 2 {
-		t.Fatalf("the last leave removed %d, want a.jpg and c.jpg", n)
+	if n := strings.Count(logs.String(), `msg="consumed cache sources removed" removed=1`); n != 1 {
+		t.Fatalf("removal lines = %d, want one counting a.jpg once:\n%s", n, logs)
 	}
-	if exists("a.jpg") || exists("c.jpg") || !exists("b.jpg") {
-		t.Fatalf("after the last leave: a %v, b %v, c %v; want only b.jpg, which a record kept", exists("a.jpg"), exists("b.jpg"), exists("c.jpg"))
-	}
-	g.enter()
-	if n := g.leave([]string{path["b.jpg"]}, nil); n != 1 || exists("b.jpg") {
-		t.Fatalf("the retry's window removed %d, b.jpg present %v; want it removed", n, exists("b.jpg"))
+	if strings.Contains(logs.String(), "remove consumed cache source") {
+		t.Fatalf("a source consumed twice warned on its second removal:\n%s", logs)
 	}
 }
