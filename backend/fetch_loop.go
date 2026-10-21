@@ -95,16 +95,38 @@ func (g *hostGate) acquire(u string) func() {
 	if err != nil || p.Hostname() == "" {
 		return func() {}
 	}
-	host := p.Hostname()
+	return g.take(p.Hostname(), perHostConns)
+}
 
+// acquireFeed gates one feed of the fan-out. A feed with the built-in ingest
+// takes its host's slots (acquire). A feed with an external ingest command
+// takes ONE slot on "ingest:"+command, plus the secrets grant when it has one
+// (D103): such a command may hold a session that two clients at once would
+// corrupt (srr-telegram's account mode), and every feed of that command shares
+// it whatever its URL's host. Only this process's fan-out is gated; previews
+// and the CLI are other processes.
+func (g *hostGate) acquireFeed(ch *Feed, recipes map[string]Recipe) func() {
+	eff := effectiveRecipe(recipes, ch.Recipe, Recipe{Ingest: ch.Ingest, Pipe: ch.Pipe, Secrets: ch.Secrets})
+	if strings.HasPrefix(eff.Ingest, "#") {
+		return g.acquire(ch.URL)
+	}
+	key := "ingest:" + eff.Ingest
+	if len(eff.Secrets) > 0 {
+		key += "\x00" + strings.Join(eff.Secrets, "\x00")
+	}
+	return g.take(key, 1)
+}
+
+// take blocks until one of key's n slots is free and returns its release func.
+func (g *hostGate) take(key string, n int) func() {
 	g.mu.Lock()
 	if g.slots == nil {
 		g.slots = map[string]chan struct{}{}
 	}
-	ch, ok := g.slots[host]
+	ch, ok := g.slots[key]
 	if !ok {
-		ch = make(chan struct{}, perHostConns)
-		g.slots[host] = ch
+		ch = make(chan struct{}, n)
+		g.slots[key] = ch
 	}
 	g.mu.Unlock()
 
@@ -576,7 +598,7 @@ func (o *FetchCmd) fanOut(ctx context.Context, client *http.Client, now int64, s
 	// work is one feed's slot-holding part: fetch, commit, report. It returns
 	// the alert the commit owes, for delivery once its slots are back.
 	work := func(ch *Feed) *alertDelivery {
-		release := gate.acquire(ch.URL)
+		release := gate.acquireFeed(ch, snap.recipes)
 		defer release()
 		workers <- struct{}{}
 		defer func() { <-workers }()

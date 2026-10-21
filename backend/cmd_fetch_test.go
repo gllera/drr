@@ -506,3 +506,52 @@ func TestHostGateIgnoresUnparseableURL(t *testing.T) {
 		t.Fatal("hostGate blocked on a URL with no host")
 	}
 }
+
+// D103: feeds sharing one external ingest command (and grant) never overlap,
+// whatever their hosts; the built-in ingest keeps perHostConns slots a host.
+func TestAcquireFeedGatesExternalIngestToOneSlot(t *testing.T) {
+	peakOf := func(feeds []*Feed, recipes map[string]Recipe) int {
+		gate := &hostGate{}
+		var mu sync.Mutex
+		var cur, peak int
+		var wg sync.WaitGroup
+		for _, f := range feeds {
+			wg.Go(func() {
+				release := gate.acquireFeed(f, recipes)
+				defer release()
+				mu.Lock()
+				cur++
+				peak = max(peak, cur)
+				mu.Unlock()
+				time.Sleep(20 * time.Millisecond)
+				mu.Lock()
+				cur--
+				mu.Unlock()
+			})
+		}
+		wg.Wait()
+		return peak
+	}
+	var ext, builtin []*Feed
+	for i := range 6 {
+		// Distinct hosts: only the shared command can serialize these.
+		ext = append(ext, &Feed{URL: fmt.Sprintf("https://h%d.example.com/f", i), Ingest: "tg-ingest"})
+		builtin = append(builtin, &Feed{URL: "https://same.example.com/f"})
+	}
+	if got := peakOf(ext, nil); got != 1 {
+		t.Errorf("same external ingest: peak %d, want 1", got)
+	}
+	if got := peakOf(builtin, nil); got != perHostConns {
+		t.Errorf("#feed on one host: peak %d, want %d", got, perHostConns)
+	}
+	// A recipe's ingest gates the same way; a different grant is another key.
+	recipes := map[string]Recipe{"tg": {Ingest: "tg-ingest"}}
+	viaRecipe := []*Feed{{URL: "https://a.example.com/f", Recipe: "tg"}, {URL: "https://b.example.com/f", Ingest: "tg-ingest"}}
+	if got := peakOf(viaRecipe, recipes); got != 1 {
+		t.Errorf("recipe and feed-level same command: peak %d, want 1", got)
+	}
+	granted := []*Feed{{URL: "https://a.example.com/f", Ingest: "tg-ingest", Secrets: []string{"one"}}, {URL: "https://b.example.com/f", Ingest: "tg-ingest", Secrets: []string{"two"}}}
+	if got := peakOf(granted, nil); got != 2 {
+		t.Errorf("same command, different grants: peak %d, want 2", got)
+	}
+}

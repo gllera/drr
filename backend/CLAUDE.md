@@ -87,7 +87,7 @@ are in [`backend/docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md). Read the section 
   listing, the watch rules, the dedup pool (its `window` bit is the per-feed boundary snapshot,
   D92) and the recipe resolution over it.
 - **The fetch cycle** — `fetch_loop.go` (`runFetch`, D75; `fetch_select.go` picks the feeds, `fetch_commit.go` writes a feed's session, `fetch_cache.go` sweeps the asset cache, `cmd_fetch.go` holds the command): a snapshot read, whose `fetched_at`
-  seeds the cycle's stamp floor; then the fan-out, one worker per feed behind the host gate, which
+  seeds the cycle's stamp floor; then the fan-out, one worker per feed behind the host gate (2 feeds a host; 1 slot per external ingest command and grant, D103), which
   fetches its feed with **no transaction open** (`feed.go`: ingest, `processing.go`'s pipeline,
   `assets.go`'s uploads) and then commits it at once in its own short write session
   (`fetch_commit.go`'s `commitFeed`): the feed's items sorted by published, their members
