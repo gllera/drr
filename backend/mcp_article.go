@@ -80,9 +80,9 @@ func mcpGetArticle(ctx context.Context, _ *mcp.CallToolRequest, in getArticleIn)
 				return e
 			}
 			if in.ID >= 0 && in.ID <= last {
-				return fmt.Errorf("article %d has expired", in.ID)
+				return notFoundErr(fmt.Sprintf("article %d has expired", in.ID))
 			}
-			return errors.New("no article has this id")
+			return notFoundErr("no article has this id")
 		}
 		out = getArticleOut{
 			ID:        in.ID,

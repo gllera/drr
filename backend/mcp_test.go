@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -947,5 +948,16 @@ func TestMCPToolErrLogsPassthroughOnly(t *testing.T) {
 	mcpToolErr("drr_save", nil)
 	if buf.Len() != 0 {
 		t.Errorf("busy/cancelled/nil logged: %q", buf.String())
+	}
+
+	// A not-found answer is the caller's mistake: passed through, unlogged, as
+	// writeErr's 404 is.
+	notFound := fmt.Errorf("feed 9: %w", fs.ErrNotExist)
+	//nolint:errorlint // deliberate identity check
+	if got := mcpToolErr("drr_update_feed", notFound); got != notFound {
+		t.Errorf("not-found changed: %v", got)
+	}
+	if buf.Len() != 0 {
+		t.Errorf("not-found logged: %q", buf.String())
 	}
 }

@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"errors"
+	"io/fs"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -146,8 +148,11 @@ func TestMCPGetArticleMaxCharsBounds(t *testing.T) {
 	}
 }
 
+// The not-found answers keep their text and match fs.ErrNotExist, so
+// mcpToolErr passes them through unlogged (D113).
 func TestMCPGetArticleMissingAndExpired(t *testing.T) {
 	db, _ := setupTestDB(t)
+	logs := captureSlog(t)
 	stubPassthroughResolve()
 	keep := &Feed{Title: "Keep", URL: "https://k.example/f"}
 	gone := &Feed{Title: "Gone", URL: "https://g.example/f"}
@@ -169,8 +174,14 @@ func TestMCPGetArticleMissingAndExpired(t *testing.T) {
 	if err == nil || err.Error() != "article 0 has expired" {
 		t.Errorf("expired: err = %v, want %q", err, "article 0 has expired")
 	}
+	if !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("expired: err = %v does not match fs.ErrNotExist", err)
+	}
 	if _, out, err := mcpGetArticle(ctx, nil, getArticleIn{ID: 1}); err != nil || out.Title != "new" {
 		t.Errorf("survivor: %+v, %v", out, err)
+	}
+	if logs.Len() != 0 {
+		t.Errorf("a not-found answer was logged: %q", logs.String())
 	}
 }
 

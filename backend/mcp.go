@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"os"
 
@@ -53,9 +54,12 @@ const msgMCPFetchWaited = "another fetch cycle was running in this process: this
 
 // mcpToolErr maps an internal error to the message a tool call returns.
 // Structural classification only (same discipline as writeErr): lock
-// contention and cancellation get an operator-grade rewrite, everything else
-// passes through, logged with the tool name (D113) — validation messages from normalizeFeed/listArticles/the
-// ingest engine are already written for a human and need no translation.
+// contention and cancellation get an operator-grade rewrite, a not-found
+// answer (fs.ErrNotExist: an unknown feed id, an expired or unknown article)
+// passes through as the caller's mistake, and everything else passes through,
+// logged with the tool name (D113) — validation messages from
+// normalizeFeed/listArticles/the ingest engine are already written for a human
+// and need no translation.
 func mcpToolErr(tool string, err error) error {
 	if err == nil {
 		return nil
@@ -66,6 +70,17 @@ func mcpToolErr(tool string, err error) error {
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return fmt.Errorf("cancelled: %w", err)
 	}
+	if errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
 	slog.Error("mcp tool failed", "tool", tool, "err", err)
 	return err
 }
+
+// notFoundErr is a not-found answer whose message is its text alone; it
+// matches fs.ErrNotExist, so mcpToolErr passes it through unlogged.
+type notFoundErr string
+
+func (e notFoundErr) Error() string { return string(e) }
+
+func (e notFoundErr) Is(target error) bool { return target == fs.ErrNotExist }
