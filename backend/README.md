@@ -138,6 +138,7 @@ on `preview` and `feed add`/`upd`/`import`.
 | `--cache-dir` | `$XDG_CACHE_HOME/drr` | The download cache for self-hosted media (`asset_dir` of the ingest protocol). |
 | `--cache-max-age` | 72h | Cache files unused for longer are swept once a day in the `--interval` loop (at the first cycle end of each UTC day), at every run otherwise; 0 disables the sweep. |
 | `--fetch-backoff-max` | 1h | Loop only: the cap on a dormant feed's adaptive poll interval; 0 polls every feed every cycle. |
+| `--fetch-retry-max` | 1h | Loop only: the cap on a failing feed's retry interval (the loop interval doubles per consecutive failure up to it), separate from `--fetch-backoff-max`. `24h` suits long-dead feeds; the default keeps today's behaviour. |
 | `--notify` | (none) | Command run when a feed crosses `--notify-after` consecutive failures, and when it recovers. It gets `SRR_NOTIFY_EVENT` (`fail`/`recover`), `SRR_NOTIFY_FEED`, `_FEED_ID`, `_URL`, `_ERROR` and `_STREAK`, plus every secret scope. |
 | `--notify-after` | 5 | Consecutive failures before `--notify` fires. |
 | `--cmd-timeout` | 0 (unlimited) | Bound on one external ingest or mod command (Go duration); it never bounds asset commands. |

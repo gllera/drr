@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -276,7 +277,7 @@ func TestSelectFeedsOnlyPathUnknownIDErrors(t *testing.T) {
 func backoffTestGlobals(t *testing.T, maxT time.Duration) {
 	t.Helper()
 	saved := globals
-	g := Globals{FetchBackoffMax: maxT}
+	g := Globals{FetchBackoffMax: maxT, FetchRetryMax: maxT}
 	globals = &g
 	t.Cleanup(func() { globals = saved })
 }
@@ -321,7 +322,7 @@ func TestFilterDue(t *testing.T) {
 		// Never-polled feed (LastOK 0): due.
 		{id: 4},
 	}
-	got := selectedIDs(filterDue(feeds, nil, now, base, maxT))
+	got := selectedIDs(filterDue(feeds, nil, now, base, maxT, maxT))
 	want := []int{0, 2, 3, 4}
 	if fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Errorf("filterDue = %v, want %v", got, want)
@@ -391,25 +392,25 @@ func TestFilterDueFailureBackoff(t *testing.T) {
 	}
 
 	feeds, last := failing(7, 600)
-	if got := selectedIDs(filterDue(feeds, last, now, base, maxT)); len(got) != 0 {
+	if got := selectedIDs(filterDue(feeds, last, now, base, maxT, maxT)); len(got) != 0 {
 		t.Errorf("feeds = %v, want the failing feed skipped 600s into a 1200s backoff", got)
 	}
 
 	feeds, last = failing(7, 1200)
-	if got := selectedIDs(filterDue(feeds, last, now, base, maxT)); fmt.Sprint(got) != "[7]" {
+	if got := selectedIDs(filterDue(feeds, last, now, base, maxT, maxT)); fmt.Sprint(got) != "[7]" {
 		t.Errorf("feeds = %v, want [7] once the backoff elapsed", got)
 	}
 
 	// No recorded attempt (fresh process) → one full poll, then backoff.
 	feeds, _ = failing(7, 0)
-	if got := selectedIDs(filterDue(feeds, nil, now, base, maxT)); fmt.Sprint(got) != "[7]" {
+	if got := selectedIDs(filterDue(feeds, nil, now, base, maxT, maxT)); fmt.Sprint(got) != "[7]" {
 		t.Errorf("feeds = %v, want [7]: a restart polls everything once", got)
 	}
 
 	// A success resets the streak, so the feed leaves the failure path entirely
 	// and is governed by dormancy again — here: polled base ago, due.
 	healthy := []*Feed{{id: 7, LastNew: now - 60, LastOK: now - base}}
-	if got := selectedIDs(filterDue(healthy, map[int]int64{7: now}, now, base, maxT)); fmt.Sprint(got) != "[7]" {
+	if got := selectedIDs(filterDue(healthy, map[int]int64{7: now}, now, base, maxT, maxT)); fmt.Sprint(got) != "[7]" {
 		t.Errorf("feeds = %v, want [7]: streak 0 ignores lastAttempt", got)
 	}
 }
@@ -553,5 +554,67 @@ func TestAcquireFeedGatesExternalIngestToOneSlot(t *testing.T) {
 	granted := []*Feed{{URL: "https://a.example.com/f", Ingest: "tg-ingest", Secrets: []string{"one"}}, {URL: "https://b.example.com/f", Ingest: "tg-ingest", Secrets: []string{"two"}}}
 	if got := peakOf(granted, nil); got != 2 {
 		t.Errorf("same command, different grants: peak %d, want 2", got)
+	}
+}
+
+// The failing branch has its own cap (--fetch-retry-max, D106): a raised
+// retry cap lets a dead feed's cadence keep doubling past the dormancy cap,
+// which the healthy branch still obeys.
+func TestFilterDueRetryCapIsSeparate(t *testing.T) {
+	const base, maxT, retryMax = 300, 3600, 86400
+	now := int64(1700000000)
+	// Streak 8 → 300<<8 = 76800s, under the 24h retry cap.
+	failing := []*Feed{{id: 7, FailStreak: 8, LastOK: now - 86400}}
+	last := map[int]int64{7: now - 7200} // past the old 1h cap, short of 76800
+	if got := selectedIDs(filterDue(failing, last, now, base, maxT, retryMax)); len(got) != 0 {
+		t.Errorf("feeds = %v, want the failing feed skipped under the raised retry cap", got)
+	}
+	last[7] = now - 76800
+	if got := selectedIDs(filterDue(failing, last, now, base, maxT, retryMax)); fmt.Sprint(got) != "[7]" {
+		t.Errorf("feeds = %v, want [7] once the doubled interval elapsed", got)
+	}
+	// Streak 12 is capped at retryMax, not beyond.
+	failing[0].FailStreak = 12
+	last[7] = now - retryMax
+	if got := selectedIDs(filterDue(failing, last, now, base, maxT, retryMax)); fmt.Sprint(got) != "[7]" {
+		t.Errorf("feeds = %v, want [7] at the retry cap", got)
+	}
+	// The healthy branch keeps the dormancy cap: a quiet feed polled 2h ago
+	// is due at maxT=1h whatever the retry cap is.
+	healthy := []*Feed{{id: 8, LastNew: now - 9*86400, LastOK: now - 7200}}
+	if got := selectedIDs(filterDue(healthy, nil, now, base, maxT, retryMax)); fmt.Sprint(got) != "[8]" {
+		t.Errorf("feeds = %v, want [8]: the retry cap never lengthens a healthy feed's interval", got)
+	}
+}
+
+// A failing poll logs at ERROR only when the streak starts, crosses the alert
+// threshold or the message changes; the rest are debug (D106).
+func TestLogFeedFailureOnlyOnChange(t *testing.T) {
+	saved := globals
+	g := Globals{NotifyAfter: 5}
+	globals = &g
+	t.Cleanup(func() { globals = saved })
+
+	for _, tc := range []struct {
+		name      string
+		prevErr   string
+		prevSt    int
+		msg       string
+		streak    int
+		wantError bool
+	}{
+		{"streak starts", "", 0, "boom", 1, true},
+		{"same message, mid-streak", "boom", 2, "boom", 3, false},
+		{"message changes", "boom", 2, "bang", 3, true},
+		{"crosses the threshold", "boom", 4, "boom", 5, true},
+		{"past the threshold", "boom", 5, "boom", 6, false},
+	} {
+		logs := captureLogs(t)
+		c := &Feed{id: 1, Title: "T", URL: "http://t.example/feed", FetchError: tc.msg, FailStreak: tc.streak}
+		logFeedFailure(c, tc.prevErr, tc.prevSt, errors.New(tc.msg))
+		got := strings.Contains(logs.String(), "level=ERROR")
+		if got != tc.wantError {
+			t.Errorf("%s: ERROR logged = %v, want %v\n%s", tc.name, got, tc.wantError, logs)
+		}
 	}
 }

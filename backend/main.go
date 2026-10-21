@@ -39,6 +39,7 @@ const (
 	// non-embedding command that still reaches the writer another.
 	defaultCacheMaxAge     = 72 * time.Hour
 	defaultFetchBackoffMax = time.Hour
+	defaultFetchRetryMax   = time.Hour
 	defaultNotifyAfter     = 5
 )
 
@@ -63,6 +64,7 @@ type Globals struct {
 	CacheDir            string        `kong:"-"`
 	CacheMaxAge         time.Duration `kong:"-"`
 	FetchBackoffMax     time.Duration `kong:"-"`
+	FetchRetryMax       time.Duration `kong:"-"`
 	CmdTimeout          time.Duration `kong:"-"`
 	AllowPrivateFetch   bool          `kong:"-"`
 	Notify              string        `kong:"-"`
@@ -209,6 +211,7 @@ func kongOptions(resolver kong.Resolver) []kong.Option {
 			// would print "72h0m0s").
 			"cacheMaxAge":     fmt.Sprintf("%dh", defaultCacheMaxAge/time.Hour),
 			"fetchBackoffMax": fmt.Sprintf("%dh", defaultFetchBackoffMax/time.Hour),
+			"fetchRetryMax":   fmt.Sprintf("%dh", defaultFetchRetryMax/time.Hour),
 			"notifyAfter":     fmt.Sprint(defaultNotifyAfter),
 			"cacheDir":        defaultCacheDir(),
 			"importSample":    fmt.Sprint(importer.DefaultSample),

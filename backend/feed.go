@@ -352,14 +352,28 @@ func (c *Feed) Fetch(ctx context.Context, run *fetchRun, buf []byte, processor *
 			slog.Debug("feed fetch cut by the cycle's cancellation", "feed", c, "url", c.URL)
 			return
 		}
+		prevErr, prevStreak := c.FetchError, c.FailStreak
 		c.fail(err.Error())
-		slog.Error("feed fetch failed", "feed", c, "url", c.URL, "err", err)
+		logFeedFailure(c, prevErr, prevStreak, err)
 		return
 	}
 	c.FetchError = ""
 	c.LastOK = run.fetchedAt
 	c.FailStreak = 0
 	c.newItems = append(c.newItems, items...)
+}
+
+// logFeedFailure logs a failed poll at ERROR only when its streak starts,
+// crosses the alert threshold (--notify-after) or its message changes from the
+// previous poll's; the repeats of an unchanged outage log at debug (D106).
+// The outage itself stays visible in the feed's error and streak.
+func logFeedFailure(c *Feed, prevErr string, prevStreak int, err error) {
+	level := slog.LevelDebug
+	if prevStreak == 0 || c.FetchError != prevErr ||
+		(c.FailStreak == max(globals.NotifyAfter, 1) && prevStreak < c.FailStreak) {
+		level = slog.LevelError
+	}
+	slog.Log(context.Background(), level, "feed fetch failed", "feed", c, "url", c.URL, "streak", c.FailStreak, "err", err)
 }
 
 // fail records one failed fetch: its message, and one more in the streak the

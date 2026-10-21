@@ -26,7 +26,7 @@ import (
 var scopedFlagNamesList = []string{
 	"max-asset-size", "asset-process", "asset-peek", "asset-workers",
 	"asset-process-timeout", "cache-dir", "cache-max-age",
-	"fetch-backoff-max", "notify", "notify-after",
+	"fetch-backoff-max", "fetch-retry-max", "notify", "notify-after",
 	"max-feed-size", "cmd-timeout", "allow-private-fetch",
 }
 
@@ -41,6 +41,7 @@ type cycleFlags struct {
 	CacheDir            string        `default:"${cacheDir}"        env:"DRR_CACHE_DIR"     help:"Local download cache for external ingest media."`
 	CacheMaxAge         time.Duration `env:"DRR_CACHE_MAX_AGE" default:"${cacheMaxAge}" help:"Delete ingest-cache files unused for longer than this, swept once a day in the --interval loop (at the first cycle end of each UTC day), at every run otherwise. A file a committed article consumed is removed sooner, at the end of its fetch cycle (or of the last one running beside it), every cycle; this sweep reclaims the rest: a dropped item's media, an interrupted download, the files a failed or discarded record kept for its retry. Cache reuse refreshes a file's mtime, so files still in use stay. 0 disables the sweep."`
 	FetchBackoffMax     time.Duration `default:"${fetchBackoffMax}" env:"DRR_FETCH_BACKOFF_MAX" help:"Loop-only: cap the adaptive per-feed poll interval a dormant feed drifts to (grows as time-since-last-new/8 from --interval). 0 disables backoff (poll every feed every cycle)."`
+	FetchRetryMax       time.Duration `default:"${fetchRetryMax}" env:"DRR_FETCH_RETRY_MAX" help:"Loop-only: cap the retry interval of a FAILING feed (the loop interval doubles per consecutive failure up to this). Independent of --fetch-backoff-max, which caps dormant healthy feeds. 24h suits long-dead feeds (reached at streak 8). Needs backoff on (--fetch-backoff-max above 0); values below 1s fall back to the default."`
 	Notify              string        `env:"DRR_NOTIFY" help:"Shell command run when a feed crosses --notify-after consecutive failures, and again when it recovers. Context arrives as SRR_NOTIFY_EVENT (fail|recover), _FEED, _FEED_ID, _URL, _ERROR, _STREAK. Empty (default) disables alerting."`
 	NotifyAfter         int           `default:"${notifyAfter}" env:"DRR_NOTIFY_AFTER" help:"Consecutive failures before --notify fires (the crossing alerts once per outage)."`
 }
@@ -51,7 +52,7 @@ func (f *cycleFlags) AfterApply() error {
 	g.AssetProcess, g.AssetPeek = f.AssetProcess, f.AssetPeek
 	g.AssetWorkers, g.AssetProcessTimeout = f.AssetWorkers, f.AssetProcessTimeout
 	g.CacheDir, g.CacheMaxAge = f.CacheDir, f.CacheMaxAge
-	g.FetchBackoffMax = f.FetchBackoffMax
+	g.FetchBackoffMax, g.FetchRetryMax = f.FetchBackoffMax, f.FetchRetryMax
 	g.Notify, g.NotifyAfter = f.Notify, f.NotifyAfter
 	g.floorScoped()
 	return nil
@@ -97,6 +98,9 @@ func (g *Globals) floorScoped() {
 	if g.AssetWorkers < 1 {
 		g.AssetWorkers = runtime.NumCPU()
 	}
+	if g.FetchRetryMax < time.Second {
+		g.FetchRetryMax = defaultFetchRetryMax
+	}
 	if g.CacheDir == "" {
 		g.CacheDir = defaultCacheDir()
 	}
@@ -118,6 +122,7 @@ func seedScopedDefaults(g *Globals) {
 	g.CacheDir = envStr("DRR_CACHE_DIR", defaultCacheDir())
 	g.CacheMaxAge = envDur("DRR_CACHE_MAX_AGE", defaultCacheMaxAge)
 	g.FetchBackoffMax = envDur("DRR_FETCH_BACKOFF_MAX", defaultFetchBackoffMax)
+	g.FetchRetryMax = envDur("DRR_FETCH_RETRY_MAX", defaultFetchRetryMax)
 	g.Notify = envStr("DRR_NOTIFY", "")
 	g.NotifyAfter = envInt("DRR_NOTIFY_AFTER", defaultNotifyAfter)
 	g.MaxFeedSize = envInt("DRR_MAX_FEED_SIZE", defaultMaxFeedSize)

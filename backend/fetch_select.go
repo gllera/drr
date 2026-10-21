@@ -187,7 +187,7 @@ func (o *FetchCmd) selectFeeds(ctx context.Context, db *DB, now int64) ([]*Feed,
 	feeds = slices.DeleteFunc(feeds, fetchExclusions.excludes)
 	if o.backoffActive() {
 		feeds = filterDue(feeds, o.lastAttempt, now,
-			int64(o.Interval/time.Second), int64(globals.FetchBackoffMax/time.Second))
+			int64(o.Interval/time.Second), int64(globals.FetchBackoffMax/time.Second), int64(globals.FetchRetryMax/time.Second))
 		// Stamp the attempt clock for everything this cycle selected, so the
 		// failure backoff has something to count from next cycle.
 		if o.lastAttempt == nil {
@@ -251,15 +251,19 @@ func retryInterval(streak int, base, maxT int64) int64 {
 //     feeds at a 5-min cadence = ~4,600 doomed requests/day). Count from this
 //     process's own lastAttempt clock instead, on an exponential cadence.
 //
+// The failing branch has its own cap, retryMax (--fetch-retry-max, D106),
+// so a mass outage can be bounded at 24 h without lengthening a healthy
+// feed's dormancy interval.
+//
 // Backoff only delays retries — it never hides the outage: ferr/fail_streak
 // keep reporting it, and the first success resets the streak so the feed snaps
 // straight back to the healthy path.
-func filterDue(feeds []*Feed, lastAttempt map[int]int64, now, base, maxT int64) []*Feed {
+func filterDue(feeds []*Feed, lastAttempt map[int]int64, now, base, maxT, retryMax int64) []*Feed {
 	out := feeds[:0]
 	for _, ch := range feeds {
 		var due bool
 		if ch.FailStreak > 0 {
-			due = now-lastAttempt[ch.id] >= retryInterval(ch.FailStreak, base, maxT)
+			due = now-lastAttempt[ch.id] >= retryInterval(ch.FailStreak, base, retryMax)
 		} else {
 			due = now-ch.LastOK >= targetInterval(ch, now, base, maxT)
 		}
