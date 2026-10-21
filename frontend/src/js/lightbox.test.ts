@@ -138,7 +138,7 @@ describe("image lightbox", () => {
 
       it("ignores a click an earlier handler already claimed", () => {
          const img = seed(`<img src="http://cdn.test/pic.png">`)
-         // fmt.ts handleFragmentClick shares this host and runs first.
+         // sanitize.ts handleFragmentClick shares this host and runs first.
          host.addEventListener("click", (e) => e.preventDefault(), true)
          img.click()
          expect(lightbox.isOpen()).toBe(false)

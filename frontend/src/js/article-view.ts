@@ -12,8 +12,9 @@
 // rather than importing `el`, which is exactly what makes it reusable for a
 // surface index.html never declared. No controller imports.
 import * as data from "./data"
-import { linkHref, readerDateline, sanitizeFragment, stampSrc } from "./fmt"
+import { readerDateline, stampSrc } from "./fmt"
 import { type IArticleWire } from "./format.gen"
+import { linkHref, sanitizeFragment } from "./sanitize"
 
 // An article surface's media elements IN ORDER — the positional identity FEB2's
 // harvest/restore (reader.ts), the mini-player's adopt/rehome and the queue
@@ -68,7 +69,7 @@ export function paintMasthead(
    refs.title.textContent = article.t ?? ""
 
    // The link is article content, so it takes the sanitizer's own rule for an
-   // <a href> (fmt.ts linkHref): no javascript:/data:/vbscript:/file: in case the
+   // <a href> (sanitize.ts linkHref): no javascript:/data:/vbscript:/file: in case the
    // writer pipeline let one through, and nothing on the page's or the store's
    // server — where a click would reach the admin API with the session cookie —
    // but an asset key. The whole masthead row is the one permalink; an href

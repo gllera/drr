@@ -166,7 +166,7 @@ export const ratePref = signal(1)
 // ---------------------------------------------------------------------------
 
 // The GIF idiom: #embed and srr-x emit muted+loop+autoplay <video> for what used
-// to be a GIF, and fmt.ts deliberately leaves those chrome-less. One predicate for
+// to be a GIF, and sanitize.ts deliberately leaves those chrome-less. One predicate for
 // the transport claim AND chip eligibility — a decoration that can't claim must
 // also not get a chip, and must never be paused as "a second voice".
 export function isGifIdiom(m: HTMLMediaElement): boolean {

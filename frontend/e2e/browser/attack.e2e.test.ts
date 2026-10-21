@@ -9,7 +9,7 @@
 // The items' links name the reader's origin, so the writer absolutizes their
 // relative refs onto it (it resolves content against the item link at ingest):
 // what reaches the reader is http://127.0.0.1:<proxy>/api/… — the page's own
-// server, which fmt.ts's routeContentUrl must drop. Every payload carries an
+// server, which sanitize.ts's routeContentUrl must drop. Every payload carries an
 // `atk=` marker, so the proxy's log shows any that got through, whether the
 // page or its service worker sent it; serve's own guard (403 on a non-fetch
 // destination) is not what this case tests.

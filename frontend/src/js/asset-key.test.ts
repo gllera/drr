@@ -1,6 +1,6 @@
 // @vitest-environment node
 // D19: the asset-key grammar lives in a leaf with no imports, so no generated
-// file can break the reader's load; fmt.ts, data.ts and sw-grammar.ts all build
+// file can break the reader's load; sanitize.ts, data.ts and sw-grammar.ts all build
 // their RegExps from this one source string.
 
 import { readFileSync } from "node:fs"

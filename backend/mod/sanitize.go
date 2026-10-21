@@ -64,7 +64,7 @@ var sanitizePolicy = sync.OnceValue(func() *bluemonday.Policy {
 	policy.AllowLists()
 	policy.AllowTables()
 	// Equivalent of policy.AllowImages() but without srcset — the frontend
-	// strips it defensively (frontend/src/js/fmt.ts) and there is no use
+	// strips it defensively (frontend/src/js/sanitize.ts) and there is no use
 	// case for it in stored feed content.
 	policy.AllowAttrs("align").Matching(bluemonday.ImageAlign).OnElements("img")
 	policy.AllowAttrs("alt").Matching(bluemonday.Paragraph).OnElements("img")
@@ -101,7 +101,7 @@ var sanitizePolicy = sync.OnceValue(func() *bluemonday.Policy {
 	// URL-scheme-validates "src" like it does for video/img. controls and
 	// preload are constrained to their valid token sets. #selfhost runs after
 	// #sanitize, so <audio> must survive here for its media to be self-hosted;
-	// the frontend (fmt.ts) forces controls so a control-less feed <audio>
+	// the frontend (sanitize.ts) forces controls so a control-less feed <audio>
 	// still renders a player.
 	policy.AllowAttrs("src").OnElements("audio")
 	policy.AllowAttrs("preload").Matching(rePreloadToken).OnElements("audio")
@@ -128,7 +128,7 @@ var sanitizePolicy = sync.OnceValue(func() *bluemonday.Policy {
 	policy.RequireParseableURLs(true)
 	policy.AllowRelativeURLs(true)
 	// Kept in lockstep with the frontend's ANCHOR_ABS_OK allowlist
-	// (fmt.ts) — the reader mirrors this set as defense-in-depth, so any
+	// (sanitize.ts) — the reader mirrors this set as defense-in-depth, so any
 	// scheme added/removed here must move there too. tel/geo/magnet are
 	// user-actionable navigation schemes (click-to-call, map, torrent).
 	policy.AllowURLSchemes("mailto", "http", "https", "tel", "geo", "magnet")
@@ -150,7 +150,7 @@ var sanitizePolicy = sync.OnceValue(func() *bluemonday.Policy {
 	// `id` is the LANDING half of an in-page fragment link. Stripping it made
 	// every footnote, endnote and table-of-contents link in a longform article
 	// a dead reference — the anchor survived, its target did not. The reader
-	// resolves such links inside the article and scrolls to them (fmt.ts
+	// resolves such links inside the article and scrolls to them (sanitize.ts
 	// FRAGMENT_HREF / handleFragmentClick).
 	//
 	// Conservative on purpose: a leading letter then word characters, colon,

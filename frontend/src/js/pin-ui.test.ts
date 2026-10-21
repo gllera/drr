@@ -16,7 +16,7 @@ vi.mock("./data", () => ({ loadArticle, instance: () => state.instance }))
 vi.mock("./saved", () => ({ SAVED_TOKEN: "~saved", isSaved: (id: number) => state.saved.has(id) }))
 const KEYS = ["assets/ab/0123456789abcdef.jpg", "assets/cd/fedcba9876543210.mp4"]
 const extractAssetKeys = vi.hoisted(() => vi.fn<(content: string) => string[]>(() => []))
-vi.mock("./fmt", () => ({ extractAssetKeys }))
+vi.mock("./sanitize", () => ({ extractAssetKeys }))
 
 const post = vi.fn()
 const sent = () => post.mock.calls.map(([m]) => m)

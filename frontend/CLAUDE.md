@@ -109,9 +109,9 @@ the feed card's Health and Content sections, `feedGrade` and the info-grid primi
 `maintenance.ts` over the foundation `kit.ts`, `overview.ts`, `api.ts`, `fetch.ts`, `health.ts`,
 `preview.ts` and `types.ts`. Leaves: `model.ts` and
 `signals.ts` (the reactive store), `keys.ts` (every storage key), `storage.ts`, `cache.ts`,
-`fmt.ts` (sanitizing and routing article HTML), `urlish.ts`, `asset-key.ts`, `base.ts`,
+`sanitize.ts` (sanitizing and routing article HTML), `fmt.ts` (the time, size and label formatters), `urlish.ts`, `asset-key.ts`, `base.ts`,
 `schema.ts`, `els.ts`, `motion.ts`.
-The deep-dives of the layout, gesture, formatting and reactive modules are in
+The deep-dives of the layout, gesture, sanitizer and reactive modules are in
 [`frontend/docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md); read a module's section before editing it.
 
 ### How the reader works

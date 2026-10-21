@@ -5,8 +5,8 @@
 // shape.
 import { PACK_BASE } from "../base"
 import * as data from "../data"
-import { routeContentUrl } from "../fmt"
 import { PLAYER_KEY } from "../keys"
+import { routeContentUrl } from "../sanitize"
 import { lsJson, lsSet } from "../storage"
 import { arrayEqual, diffed } from "../signals"
 import { active, cursor, entryKey, mediaKind, QUEUE_MAX, queue, RATES, ratePref, type QueueEntry } from "./state"
@@ -125,7 +125,7 @@ export function clearSaved(): void {
 
 // The persisted `src` comes back from localStorage, which makes it UNTRUSTED
 // input on a path that ends in an assignment the browser will fetch. It gets the
-// same treatment article content gets in fmt.ts, by the same function
+// same treatment article content gets in sanitize.ts, by the same function
 // (routeContentUrl): an http(s) src on the page's server — drr's one store —
 // must be exactly base + an asset key — which is also what save() persists from a
 // rendered element — a third-party one is whatever the feed carried, the same

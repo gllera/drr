@@ -355,7 +355,7 @@ video {
       display: none;
    }
    /* …but keep what the picture SAID: a dead <img alt> leaves this caption in
-      its place (fmt.ts collapseBrokenMedia). Reads as a figcaption sibling —
+      its place (sanitize.ts collapseBrokenMedia). Reads as a figcaption sibling —
       quieter than prose, clearly not part of it. */
    & .srr-broken-alt {
       font-size: 0.875em;
@@ -767,7 +767,7 @@ body.srr-playing .srr-snackbar {
 }
 
 /* The media host. The live element lands in here with its `controls` stripped
-   (rehomeInto puts them back — fmt.ts force-sets controls on in-content audio),
+   (rehomeInto puts them back — sanitize.ts force-sets controls on in-content audio),
    so the transport below is the only chrome.
 
    Collapsed by default, which covers data-kind="audio" (an <audio> has no
@@ -1454,7 +1454,7 @@ body.srr-playing .srr-snackbar {
       }
    }
 }
-/* Media whose bytes are gone is display:none (fmt.ts collapseBrokenMedia stamps
+/* Media whose bytes are gone is display:none (sanitize.ts collapseBrokenMedia stamps
    .srr-broken on an `error`), and its chip has to go with it. For VIDEO that is
    the whole bug: a display:none anchor makes the `anchor()` in top/right invalid
    at computed-value time, so the still-absolutely-positioned chip falls back to

@@ -168,7 +168,7 @@ function toggleQueued(index: number): void {
 // path (the full-queue door included); a no-enclosure article is a quiet no-op.
 //
 // FIRST as the reader SEES it: media that failed to load is collapsed
-// (fmt.ts stamps .srr-broken, styles.css display:none) and takes its chip with
+// (sanitize.ts stamps .srr-broken, styles.css display:none) and takes its chip with
 // it, so keying the first chip in DOM ORDER would queue an invisible dead
 // enclosure ahead of the playable one below it. Keyed on the same class the
 // stylesheet hides them by — one fact, not two that can disagree.

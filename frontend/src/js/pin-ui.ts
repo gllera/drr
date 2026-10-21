@@ -15,9 +15,9 @@
 // by the boot and by every instance change (sweepForeignScopes, 5i-m).
 import { PACK_BASE } from "./base"
 import * as data from "./data"
-import { extractAssetKeys } from "./fmt"
 import * as model from "./model"
 import { listPins, pinFilter, unpinFilter } from "./pin"
+import { extractAssetKeys } from "./sanitize"
 import { isSaved, SAVED_TOKEN } from "./saved"
 import { onChange } from "./signals"
 

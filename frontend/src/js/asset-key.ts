@@ -1,5 +1,5 @@
 // The content-hash asset key grammar: assets/<2hex>/<16hex><ext>. The one
-// source string fmt.ts (ASSET_KEY) and sw-grammar.ts (RE_ASSET) build their own
+// source string sanitize.ts (ASSET_KEY) and sw-grammar.ts (RE_ASSET) build their own
 // RegExps from, each with its own anchors and flags.
 // A leaf with no imports, so no generated file can break the reader's load
 // (D19).

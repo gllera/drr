@@ -1,16 +1,16 @@
 import { describe, it, expect, beforeEach, vi } from "vitest"
 
-// fmt.ts's content-URL rule (routeContentUrl: on the base's server, base + an
-// asset key or nothing) under a SUBPATH pack base: against the root base used in fmt.test.ts a "../"
+// sanitize.ts's content-URL rule (routeContentUrl: on the base's server, base + an
+// asset key or nothing) under a SUBPATH pack base: against the root base used in sanitize.test.ts a "../"
 // ref normalizes back to the origin root, so only here can a traversal OFF the
 // subtree — and one that lands back inside it — be told apart. Dynamic import
-// after vi.mock so fmt binds the mocked base.
+// after vi.mock so sanitize binds the mocked base.
 const SUB = "http://localhost:3000/srr/feed/"
 vi.mock("./base", () => ({ PACK_BASE: new URL(SUB) }))
 
-type Fmt = typeof import("./fmt")
-let sanitizeHtml: Fmt["sanitizeHtml"]
-let extractPrefetchMedia: Fmt["extractPrefetchMedia"]
+type Sanitize = typeof import("./sanitize")
+let sanitizeHtml: Sanitize["sanitizeHtml"]
+let extractPrefetchMedia: Sanitize["extractPrefetchMedia"]
 
 const attr = (html: string, sel: string, name: string): string | null => {
    const t = document.createElement("template")
@@ -21,7 +21,7 @@ const attr = (html: string, sel: string, name: string): string | null => {
 beforeEach(async () => {
    localStorage.clear()
    vi.resetModules()
-   ;({ sanitizeHtml, extractPrefetchMedia } = await import("./fmt"))
+   ;({ sanitizeHtml, extractPrefetchMedia } = await import("./sanitize"))
 })
 
 describe("sanitizeHtml relative URL bounds (subpath pack base)", () => {

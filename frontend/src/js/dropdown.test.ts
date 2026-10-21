@@ -7,7 +7,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest"
 // footer). The filter-picker rendering lives in picker.ts (covered in
 // picker.test.ts). These tests open each dialog/menu directly and exercise
 // its behavior.
-import { getImgProxy, setImgProxy } from "./fmt"
+import { getImgProxy, setImgProxy } from "./sanitize"
 
 type Dropdown = typeof import("./dropdown")
 

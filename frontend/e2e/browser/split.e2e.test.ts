@@ -31,7 +31,7 @@ const news = nItems(15, "news", 0)
 const sport = nItems(15, "sport", 20)
 // One article carrying a video whose bytes are NOT servable: DEAD becomes the
 // feed server's /dead.mp4 in beforeAll (it 404s), so the element fires
-// `error`, fmt.ts stamps .srr-broken (display:none) and the queue chip beside it
+// `error`, sanitize.ts stamps .srr-broken (display:none) and the queue chip beside it
 // loses its positioning anchor. Published above sport so it takes the newest
 // chron and leaves the news/sport chron ranges the other cases rely on alone.
 const media = [

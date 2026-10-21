@@ -299,7 +299,7 @@ describe("browser: mini-player relocation keeps real audio playing", () => {
          expect(home!.inBar).toBe(false)
          expect(home!.paused, "playback stopped on the way home").toBe(false)
          expect(home!.time).toBeGreaterThanOrEqual(t1)
-         // fmt.ts force-sets `controls` on in-content audio; adopt dropped it for
+         // sanitize.ts force-sets `controls` on in-content audio; adopt dropped it for
          // the bar and rehome must put it back, or the article renders a player
          // with no way to touch it.
          expect(home!.controls).toBe(true)

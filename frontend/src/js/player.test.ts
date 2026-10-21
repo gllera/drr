@@ -3,8 +3,8 @@ import { PACK_BASE } from "./base"
 
 // The data facade is mocked: the feed titles the bar labels itself with and the
 // resident instance an episode belongs to (RDR-30: an id is only unique within
-// one instance). fmt is mocked only for srcColorIndex; urlish and keys are
-// side-effect-free and used for real, which is the point of the persisted-src
+// one instance). fmt is mocked only for srcColorIndex; sanitize, urlish and keys
+// are used for real, which is the point of the persisted-src
 // validation tests below. Every src is judged against PACK_BASE, drr's one store
 // root (RDR-18) — in this suite the page origin, http://localhost:3000/.
 const INST = "inst-A"
@@ -17,17 +17,10 @@ const data = vi.hoisted(() => {
    }
 })
 vi.mock("./data", () => data)
-vi.mock("./fmt", async (importOriginal) => {
-   const fmt = await importOriginal<typeof import("./fmt")>()
-   return {
-      srcColorIndex: () => 3,
-      stampSrc: (n: HTMLElement) => (n.dataset.src = "3"),
-      // The REAL body, not a copy: safeSrc's store-base rule is what this
-      // suite's persisted-blob cases assert, and a hand-kept copy keeps
-      // asserting the rule it was copied from whenever fmt.ts changes it.
-      routeContentUrl: fmt.routeContentUrl,
-   }
-})
+vi.mock("./fmt", () => ({
+   srcColorIndex: () => 3,
+   stampSrc: (n: HTMLElement) => (n.dataset.src = "3"),
+}))
 // The chip's long-press menu goes through the shared anchored card; mocking it
 // keeps this suite off dropdown's DOM and lets tests invoke item actions. The
 // bindPressMenu shim keeps only the contract this suite drives — a contextmenu
@@ -119,7 +112,7 @@ const withDuration = (m: HTMLMediaElement, d: number) =>
    Object.defineProperty(m, "duration", { value: d, writable: true, configurable: true })
 
 // A content-hash asset key (assets/<2hex>/<16hex><ext>): the only store-relative
-// src a store base keeps (fmt.ts routeContentUrl), so every fixture src is one.
+// src a store base keeps (sanitize.ts routeContentUrl), so every fixture src is one.
 const assetKey = (n: number, ext = "mp3") => `assets/aa/${String(n).padStart(16, "0")}.${ext}`
 
 // A blob as save() writes it: stamped with the instance its entries belong to.
@@ -463,7 +456,7 @@ describe("relocation", () => {
       expect(now).toHaveLength(2)
       expect(fresh[1].parentElement).toBeNull() // the fresh stand-in was replaced
       expect(second.currentTime).toBe(12.5) // and it kept its position
-      expect(second.hasAttribute("controls")).toBe(true) // fmt.ts forces these in content
+      expect(second.hasAttribute("controls")).toBe(true) // sanitize.ts forces these in content
    })
 
    it("rehomeInto ignores a different article", () => {
@@ -726,7 +719,7 @@ describe("persistence", () => {
       // The second-order cost of a synthetic element: rehomeInto swaps
       // active.media in for the freshly parsed one, so a stripped stand-in would
       // permanently replace the real element — losing the playsinline/poster
-      // fmt.ts force-sets (on iOS, losing playsinline means fullscreen takeover).
+      // sanitize.ts force-sets (on iOS, losing playsinline means fullscreen takeover).
       content().innerHTML = `<video src="${assetKey(0, "webm")}" controls playsinline poster="assets/aa/p.jpg"></video>`
       localStorage.setItem(
          "srr-player",
@@ -756,7 +749,7 @@ describe("persistence", () => {
    it("a SYNTHETIC restore also keeps the sanitizer's attributes on rehome", () => {
       // The twin of the case above, on the path that still builds an element:
       // the persisted episode's article is NOT the one on screen, so restore
-      // constructs a stand-in with none of fmt.ts's forced attributes. Walking
+      // constructs a stand-in with none of sanitize.ts's forced attributes. Walking
       // to that article later runs rehomeInto, whose replaceWith installs the
       // stand-in permanently — so the attributes have to be carried across.
       const OTHER = 99 // != MOUNTED.chron, so the claimed-element path is not taken

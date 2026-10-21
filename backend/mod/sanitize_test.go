@@ -31,7 +31,7 @@ func TestSanitizeURLSchemes(t *testing.T) {
 		`<a href="magnet:?xt=urn:btih:abc">t</a><a href="mailto:a@b.com">e</a>`+
 		`<a href="https://example.com/x">h</a><a href="ftp://host/f">f</a>`+
 		`<a href="javascript:alert(1)">j</a>`)
-	// Kept in lockstep with fmt.ts ANCHOR_ABS_OK: allowlisted schemes survive.
+	// Kept in lockstep with sanitize.ts ANCHOR_ABS_OK: allowlisted schemes survive.
 	for _, want := range []string{`href="tel:+15551234"`, `href="geo:37.78,-122.39"`, `href="magnet:?xt=urn:btih:abc"`, `href="mailto:a@b.com"`, `href="https://example.com/x"`} {
 		if !strings.Contains(got, want) {
 			t.Errorf("allowlisted scheme dropped: missing %q in %q", want, got)
@@ -61,7 +61,7 @@ func TestSanitizeStripsAudioBadAttrsAndSource(t *testing.T) {
 
 // FEB1's writer half: `id` is the LANDING of an in-page fragment link, so a
 // footnote's target has to survive sanitization — but only in the conservative
-// shape feeds actually emit. The reader mirrors this allowlist (fmt.ts
+// shape feeds actually emit. The reader mirrors this allowlist (sanitize.ts
 // ID_TOKEN) and adds one rule of its own (no "srr-" prefix, its chrome
 // namespace), so keep the two in step.
 func TestSanitizeIDAllowlist(t *testing.T) {

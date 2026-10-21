@@ -108,7 +108,7 @@ describe("buildContent", () => {
    })
 
    it("resolves an asset key against the article's own store base, not the home one", () => {
-      // A base other than PACK_BASE, the home base fmt falls back to: a peer
+      // A base other than PACK_BASE, the home base the sanitizer falls back to: a peer
       // article's keys resolve against the base it is given.
       const key = "assets/ab/0123456789abcdef.jpg"
       const peer = new URL("https://peer.example/store/")
@@ -145,7 +145,7 @@ describe("buildContent inert media", () => {
       '<video src="https://cdn.example/v.mp4" poster="https://cdn.example/p.jpg" width="640" height="360"></video>' +
       '<img src="https://cdn.example/i.jpg"><p>after</p>'
    // The store on a server of its own: the media above are third-party. On the
-   // store's server only an asset key is kept (fmt.ts routeContentUrl).
+   // store's server only an asset key is kept (sanitize.ts routeContentUrl).
    const base = new URL("https://store.example/")
 
    function build(inert: boolean): HTMLElement {

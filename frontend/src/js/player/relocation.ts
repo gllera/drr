@@ -25,7 +25,7 @@ export function adoptFromContent(): void {
    // spec's "not in a document at stable state" pause check never fires. This is
    // the line the whole feature rests on.
    el.playerMedia.appendChild(m)
-   // Custom chrome drives it in the player; fmt.ts's forced `controls` would
+   // Custom chrome drives it in the player; sanitize.ts's forced `controls` would
    // render a second native transport inside the player's frame.
    m.removeAttribute("controls")
 }
@@ -51,7 +51,7 @@ export function rehomeInto(mid: string, chron: number): void {
    fresh.replaceWith(a.media)
    // So carry the sanitizer's presentation attributes across instead. On the
    // claimed-element path this is a no-op — same node, same attributes — but the
-   // restore path's element was built by us and has none of them: fmt.ts forces
+   // restore path's element was built by us and has none of them: sanitize.ts forces
    // `controls` on in-content audio (a control-less feed <audio> renders no
    // player at all) and `playsinline` on non-autoplay video, without which iOS
    // takes a returning episode fullscreen, plus whatever `poster` the feed

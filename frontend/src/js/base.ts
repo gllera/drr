@@ -5,7 +5,7 @@
 // reader and the API (RDR-18; step-5 design §2.1). It comes from the page's
 // own URL, never from the build, so no build environment and no stray
 // `cdn-url:` in a config file can point a bundle's media at another origin
-// (D66-rdr-18). Computed once at module load; fmt.ts is the sanitizer's home
+// (D66-rdr-18). Computed once at module load; sanitize.ts is the sanitizer's home
 // and no neutral owner, which is why it lives here.
 export const PACK_BASE = new URL("/", window.location.href)
 

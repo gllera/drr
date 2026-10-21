@@ -10,7 +10,7 @@
 // load-bearing — see each docblock before editing.
 import { PACK_BASE } from "./base"
 import * as data from "./data"
-import { extractPrefetchMedia } from "./fmt"
+import { extractPrefetchMedia } from "./sanitize"
 
 // Caps on the neighbor prefetch. Uncapped, an image-stuffed neighbor (live
 // store measured articles with 300+ <img> tags) floods the connection with

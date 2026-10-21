@@ -1,6 +1,7 @@
-import { el, getImgProxy, isValidProxy, normalizeProxy, setImgProxy } from "./fmt"
+import { el } from "./fmt"
 import { exportPrefs, importPrefs } from "./profile"
 import { DEFAULTS, SIZES, readPrefs, setPrefs, type ReadingPrefs } from "./reading"
+import { getImgProxy, isValidProxy, normalizeProxy, setImgProxy } from "./sanitize"
 
 const imgProxyDialog = document.querySelector<HTMLElement>(".srr-imgproxy-dialog")
 const backupDialog = document.querySelector<HTMLElement>(".srr-backup-dialog")

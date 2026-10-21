@@ -407,7 +407,7 @@ export function close(): void {
 export function handleContentClick(e: MouseEvent): void {
    // Modified clicks (new tab/window, download) and anything an earlier handler
    // already claimed are the browser's / that handler's — same gate as
-   // fmt.ts handleFragmentClick, which shares this host.
+   // sanitize.ts handleFragmentClick, which shares this host.
    if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return
    const t = e.target as Element | null
    if (!t || t.tagName !== "IMG") return
@@ -417,7 +417,7 @@ export function handleContentClick(e: MouseEvent): void {
    // lightbox that swallowed it would silently break the article. Bare images —
    // the common case — are the ones with nothing else to do.
    if (t.closest("a[href]")) return
-   // A dead image has no bytes to enlarge (fmt.ts collapseBrokenMedia marks it;
+   // A dead image has no bytes to enlarge (sanitize.ts collapseBrokenMedia marks it;
    // CSS hides it, so this is belt and braces).
    if (t.classList.contains("srr-broken")) return
    e.preventDefault()

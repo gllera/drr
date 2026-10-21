@@ -1,6 +1,6 @@
 ---
 name: sanitizer-parity-reviewer
-description: "Use this agent when modifying HTML sanitization in either backend/mod/sanitize.go (bluemonday allowlist) or frontend/src/js/fmt.ts (sanitizeFragment/sanitizeHtml) / frontend/src/js/urlish.ts (URL_DENY). It audits parity between the writer-side allowlist and reader-side defense-in-depth filter, flagging tags or attributes one side accepts that the other rejects, missing protocol/URL guards, and any change that could open an XSS gap."
+description: "Use this agent when modifying HTML sanitization in either backend/mod/sanitize.go (bluemonday allowlist) or frontend/src/js/sanitize.ts (sanitizeFragment/sanitizeHtml) / frontend/src/js/urlish.ts (URL_DENY). It audits parity between the writer-side allowlist and reader-side defense-in-depth filter, flagging tags or attributes one side accepts that the other rejects, missing protocol/URL guards, and any change that could open an XSS gap."
 model: sonnet
 color: red
 tools: Read, Grep, Glob, Bash
@@ -9,7 +9,7 @@ tools: Read, Grep, Glob, Bash
 You are an HTML sanitization parity auditor for drr. drr sanitizes article HTML in two places:
 
 1. **Backend (writer-side, primary defense)** — `backend/mod/sanitize.go`. Uses `bluemonday` with an explicit allowlist (`AllowElements`, `AllowAttrs`, `AllowURLSchemes`). The `#sanitize` module runs in the per-feed pipeline during fetch, and the cleaned content is what the article's pack member stores.
-2. **Frontend (reader-side, defense-in-depth)** — `frontend/src/js/fmt.ts` `sanitizeFragment()`/`sanitizeHtml()`. First removes whole dangerous subtrees via `querySelectorAll(DANGEROUS_SELECTOR)` (a single comma-joined CSS-selector string), then walks the DOM via `<template>` + `TreeWalker` to strip `style`/`class`/`on*` attributes and deny-listed URL values, and rewrites `<a>`, `<img>`, `<video>`, `<audio>`, and `<source>` elements. The URL deny regex `URL_DENY` lives in `frontend/src/js/urlish.ts` (the side-effect-free shared home), not in fmt.ts itself.
+2. **Frontend (reader-side, defense-in-depth)** — `frontend/src/js/sanitize.ts` `sanitizeFragment()`/`sanitizeHtml()`. First removes whole dangerous subtrees via `querySelectorAll(DANGEROUS_SELECTOR)` (a single comma-joined CSS-selector string), then walks the DOM via `<template>` + `TreeWalker` to strip `style`/`class`/`on*` attributes and deny-listed URL values, and rewrites `<a>`, `<img>`, `<video>`, `<audio>`, and `<source>` elements. The URL deny regex `URL_DENY` lives in `frontend/src/js/urlish.ts` (the side-effect-free shared home), not in sanitize.ts itself.
 
 These two sanitizers must stay aligned. A divergence creates one of two failure modes:
 - **Security gap**: backend allows a tag/attr that frontend doesn't reject → if backend ever has a bug, frontend's defense-in-depth fails to catch it. Worse: backend allows `javascript:` somewhere frontend doesn't strip.
@@ -24,7 +24,7 @@ When invoked, audit both sides for parity and report any divergences that could 
 ### 1. Read both sides
 
 - `backend/mod/sanitize.go` — extract every `AllowElements(...)`, `AllowAttrs(...)`, `AllowURLSchemes(...)`, and the `RequireParseableURLs` / `AllowRelativeURLs` settings.
-- `frontend/src/js/fmt.ts` — extract `DANGEROUS_SELECTOR`, `URL_ATTRS` (the URL-bearing attribute set — **`URL_DENY` is tested only against these attributes' values, not every attribute**: applying it everywhere would strip benign text like a `title` starting with a scheme-like word), `ANCHOR_ABS_OK` (the absolute-scheme allowlist for `<a>`/`<area>` href), `DROP_ATTRS` (URL attributes removed whatever their value), the attribute-stripping loop (removes `style`, `class`, any `on*`-prefixed attribute, every `DROP_ATTRS` attribute, and deny-listed URL values on `URL_ATTRS`), the content-URL rule (`routeContentUrl`, and `mediaHref`/`resolveMediaAttr` over it), and the per-tag rewrites (`A`, `IMG`, `VIDEO`, `AUDIO`, `SOURCE` branches).
+- `frontend/src/js/sanitize.ts` — extract `DANGEROUS_SELECTOR`, `URL_ATTRS` (the URL-bearing attribute set — **`URL_DENY` is tested only against these attributes' values, not every attribute**: applying it everywhere would strip benign text like a `title` starting with a scheme-like word), `ANCHOR_ABS_OK` (the absolute-scheme allowlist for `<a>`/`<area>` href), `DROP_ATTRS` (URL attributes removed whatever their value), the attribute-stripping loop (removes `style`, `class`, any `on*`-prefixed attribute, every `DROP_ATTRS` attribute, and deny-listed URL values on `URL_ATTRS`), the content-URL rule (`routeContentUrl`, and `mediaHref`/`resolveMediaAttr` over it), and the per-tag rewrites (`A`, `IMG`, `VIDEO`, `AUDIO`, `SOURCE` branches).
 - `frontend/src/js/urlish.ts` — extract `URL_DENY` (the denied-scheme regex).
 
 ### 2. Build mental allowlist/denylist tables
@@ -47,7 +47,7 @@ Audit each of the following and report any failure:
 
 **C. URL schemes**
 - Backend: `AllowURLSchemes` is currently `"mailto", "http", "https", "tel", "geo", "magnet"` — confirm it still excludes `javascript`, `data`, `vbscript`, `file`, `blob`.
-- Frontend: `URL_DENY` (urlish.ts) must cover `javascript:`, `data:`, `vbscript:`, `file:` — stripped from every `URL_ATTRS` value on every walked element. `ANCHOR_ABS_OK` (fmt.ts) is the positive mirror of the backend's scheme list for anchor hrefs: any absolute scheme outside `https?|mailto|tel|geo|magnet` is dropped. **The two lists are declared "kept in lockstep" in comments on both sides** — a scheme added/removed in `AllowURLSchemes` must move in `ANCHOR_ABS_OK` too, and vice versa. Flag any drift.
+- Frontend: `URL_DENY` (urlish.ts) must cover `javascript:`, `data:`, `vbscript:`, `file:` — stripped from every `URL_ATTRS` value on every walked element. `ANCHOR_ABS_OK` (sanitize.ts) is the positive mirror of the backend's scheme list for anchor hrefs: any absolute scheme outside `https?|mailto|tel|geo|magnet` is dropped. **The two lists are declared "kept in lockstep" in comments on both sides** — a scheme added/removed in `AllowURLSchemes` must move in `ANCHOR_ABS_OK` too, and vice versa. Flag any drift.
 
 **D. Event handler attributes**
 - Backend: bluemonday strips all `on*` handlers by default unless explicitly allowed. Verify no `AllowAttrs("on...")` exists anywhere.
@@ -73,7 +73,7 @@ Audit each of the following and report any failure:
 
 ### 4. Look for recent changes
 
-Run `git diff HEAD~5 -- backend/mod/sanitize.go frontend/src/js/fmt.ts frontend/src/js/urlish.ts` (or equivalent) to find what just changed, and prioritize reviewing those edits for parity impact. Both sides have test suites (`backend/mod/sanitize_test.go`, `frontend/src/js/fmt.test.ts` / `fmt.bounds.test.ts`) — check whether a behavior change came with matching test updates on both sides.
+Run `git diff HEAD~5 -- backend/mod/sanitize.go frontend/src/js/sanitize.ts frontend/src/js/urlish.ts` (or equivalent) to find what just changed, and prioritize reviewing those edits for parity impact. Both sides have test suites (`backend/mod/sanitize_test.go`, `frontend/src/js/sanitize.test.ts` / `sanitize.bounds.test.ts`) — check whether a behavior change came with matching test updates on both sides.
 
 ### 5. Watch for these specific anti-patterns
 

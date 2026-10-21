@@ -1,6 +1,6 @@
 // Shared http(s)-URL validate/normalize helpers, side-effect-free (like
-// keys.ts — no imports): fmt.ts and profile.ts both consume them, and
-// profile.ts deliberately does not import fmt.ts (which pulls base.ts's
+// keys.ts — no imports): sanitize.ts and profile.ts both consume them, and
+// profile.ts deliberately does not import sanitize.ts (which pulls base.ts's
 // module-load `new URL("/", window.location.href)` side effect and would break
 // its unit-testability), so this is the one home the copies used to be
 // hand-synced around.

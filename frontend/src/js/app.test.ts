@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest"
 import { PACK_BASE } from "./base"
-import { extractAssetKeys, srcColorIndex } from "./fmt"
+import { srcColorIndex } from "./fmt"
+import { extractAssetKeys } from "./sanitize"
 // pin.ts is NOT mocked — it's a thin localStorage registry (stateless: every
 // call reads/writes srr-pins), so the top-level instance here and the fresh one
 // app.ts imports after vi.resetModules() both see the same localStorage.
@@ -303,11 +304,6 @@ const pickerHooks = () => (picker.setup as ReturnType<typeof vi.fn>).mock.calls.
 vi.mock("./fmt", async (importOriginal) => {
    const real = await importOriginal<typeof import("./fmt")>()
    return {
-      sanitizeFragment: (s: string) => {
-         const t = document.createElement("template")
-         t.innerHTML = s
-         return t.content
-      },
       formatDate: () => "01/01/2020 00:00",
       readerDateline: () => ({ text: "1h ago", title: "01/01/2020 00:00" }),
       srcColorIndex: () => 0,
@@ -317,6 +313,18 @@ vi.mock("./fmt", async (importOriginal) => {
       isStale: (unix: number) => unix > 0 && unix < 1000,
       countBadge: (n: number) => (n > 999 ? "999+" : String(n)),
       CHECK_SVG: '<svg class="check"></svg>',
+      // The element factory the real dropdown.ts builds its menus and dialogs with.
+      el: real.el,
+   }
+})
+vi.mock("./sanitize", async (importOriginal) => {
+   const real = await importOriginal<typeof import("./sanitize")>()
+   return {
+      sanitizeFragment: (s: string) => {
+         const t = document.createElement("template")
+         t.innerHTML = s
+         return t.content
+      },
       collapseBrokenMedia: () => {},
       handleFragmentClick: () => {},
       extractAssetKeys: vi.fn((): string[] => []),
@@ -325,8 +333,6 @@ vi.mock("./fmt", async (importOriginal) => {
       // path or accept a foreign one.
       routeContentUrl: real.routeContentUrl,
       linkHref: real.linkHref,
-      // The element factory the real dropdown.ts builds its menus and dialogs with.
-      el: real.el,
    }
 })
 
@@ -2281,7 +2287,7 @@ describe("reader media state survives prev/next", () => {
       await showAt(1, PODCAST)
       expect(content().querySelector("audio")).toBe(episode)
       expect(episode.currentTime).toBe(30)
-      // Back in content, it needs its controls again (fmt.ts forces them there).
+      // Back in content, it needs its controls again (sanitize.ts forces them there).
       expect(episode.hasAttribute("controls")).toBe(true)
    })
 

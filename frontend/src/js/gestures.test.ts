@@ -259,7 +259,7 @@ describe("scrubber gesture guard (RDR16)", () => {
 
    // The half that was missing. The guard used to be a stopPropagation listener
    // bound to `.srr-player`, and its comment claimed it covered in-content media
-   // too — it could not, because fmt.ts force-sets `controls` on content audio
+   // too — it could not, because sanitize.ts force-sets `controls` on content audio
    // (the #enclosure podcast case) and that element is in `.srr-content`, not in
    // the bar. Scrubbing a podcast inside the article navigated away from it.
    //

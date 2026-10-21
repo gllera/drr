@@ -8,7 +8,7 @@
 // sync.ts; importPrefs still takes an srr file for its preferences.
 //
 // This module reads/writes localStorage directly via keys.ts (a side-effect-free
-// constants module) rather than importing nav.ts or fmt.ts, which keeps it
+// constants module) rather than importing nav.ts or sanitize.ts, which keeps it
 // unit-testable without a running server.
 
 import { IMG_PROXY_KEY, UNREAD_ONLY_KEY } from "./keys"
@@ -64,7 +64,7 @@ function applyPrefs(obj: Record<string, unknown>): void {
       }
    } catch {}
    try {
-      // The urlish helpers, not fmt.ts's proxy wrappers: importing fmt.ts
+      // The urlish helpers, not sanitize.ts's proxy wrappers: importing sanitize.ts
       // pulls base.ts's module-load side effect and would break this module's
       // unit-testability. trailingSlash=true — an imported proxy value is a
       // prefix, same rule as the settings UI.

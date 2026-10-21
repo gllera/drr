@@ -54,7 +54,7 @@ const RESUME_END_S = 2
 // does. What a `play` event CAN still claim is an element whose episode is
 // queued: pressing play on it is "play that one from the playlist now".
 // `play` does not bubble, but non-bubbling events still traverse the CAPTURE
-// phase — the same property fmt.ts's collapseBrokenMedia relies on for
+// phase — the same property sanitize.ts's collapseBrokenMedia relies on for
 // `error` — so one capture listener on the document sees every media element.
 export function onPlay(e: Event): void {
    const m = e.target
