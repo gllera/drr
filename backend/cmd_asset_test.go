@@ -311,12 +311,13 @@ func TestAssetHealHasNoContentTypeFlag(t *testing.T) {
 	}
 }
 
-// heal never creates a store: a mistyped -o fails naming the dir and leaves
-// nothing behind, with or without --create or --dry-run (openStore would have
-// built drr.db and assets/).
+// heal never creates a store (Mode Existing, D101): a mistyped -o fails
+// naming the dir and leaves nothing behind, with or without --create or
+// --dry-run.
 func TestAssetHealRefusesMissingStore(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "typo")
 	testGlobals(t, Globals{Store: dir})
+	refuseMissingStores(t)
 	for _, cmd := range []AssetHealCmd{
 		{Key: "assets/ab/0123456789abcdef.mp4", File: healSourceFile(t, "X")},
 		{Key: "assets/ab/0123456789abcdef.mp4", File: healSourceFile(t, "X"), Create: true},

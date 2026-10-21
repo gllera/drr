@@ -28,7 +28,7 @@ import (
 // warning, not a failure: the command exits 0. That warning is the only
 // report of the absent file: `drr store check` on the copy judges its
 // database and never stats an asset file. It never creates a store
-// (requireExistingStore).
+// (Mode Existing, D101).
 type StoreBackupCmd struct {
 	Dir    string `arg:"" help:"Directory to write the backup into (DIR/drr.db, with --assets DIR/assets/): created when missing, refused when it already holds a drr.db."`
 	Assets bool   `help:"Also link (or copy) every referenced asset into DIR/assets/."`
@@ -41,9 +41,6 @@ type StoreBackupCmd struct {
 func (o *StoreBackupCmd) Run() error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	if err := requireExistingStore("store backup"); err != nil {
-		return err
-	}
 	// A backup dir is a data dir to restore and to check (`drr -o DIR store
 	// check`), and openDB refuses these in one.
 	if strings.ContainsAny(o.Dir, "?#%") {

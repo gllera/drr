@@ -394,7 +394,7 @@ func BenchmarkInsertWatchRules(b *testing.B) {
 			Content: body.String(), Lang: "en"}
 	}
 	setup := func(b *testing.B) (*Store, *Watchlist, []*Prepared) {
-		s, err := Open(ctx, b.TempDir(), Options{})
+		s, err := Open(ctx, b.TempDir(), Options{Mode: Migrate})
 		if err != nil {
 			b.Fatal(err)
 		}

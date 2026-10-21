@@ -15,7 +15,7 @@ import (
 // (engine Vacuum), the one way the file gives back the pages a large deletion
 // freed; drr never runs it on its own. The sizes it prints are the
 // filesystem's (os.Stat), before and after, not a page count. It never
-// creates a store (requireExistingStore).
+// creates a store (Mode Existing, D101).
 type StoreVacuumCmd struct{}
 
 // Run runs under signal.NotifyContext: a ^C interrupts the VACUUM, which
@@ -23,9 +23,6 @@ type StoreVacuumCmd struct{}
 func (o *StoreVacuumCmd) Run() error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	if err := requireExistingStore("store vacuum"); err != nil {
-		return err
-	}
 	st, err := openStore(ctx)
 	if err != nil {
 		return err

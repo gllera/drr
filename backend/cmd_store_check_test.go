@@ -185,14 +185,14 @@ func TestStoreCheckRoute(t *testing.T) {
 	}
 }
 
-// PROPOSED D72: store check never creates a store. Every other command
-// creates a missing data dir (D10), but a check that did so on a mistyped -o
-// or DRR_STORE would report the empty store it made as healthy, and a cron
-// health check would pass forever. A data dir with no drr.db exits 5 (store
+// D101 (D72): store check never creates a store. A check that did so on a
+// mistyped -o or DRR_STORE would report the empty store it made as healthy,
+// and a cron health check would pass forever. A data dir with no drr.db exits 5 (store
 // I/O), prints no report, and is left as it was.
 func TestStoreCheckRefusesAMissingStore(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "typo")
 	testGlobals(t, Globals{Store: dir})
+	refuseMissingStores(t)
 	for _, repair := range []bool{false, true} {
 		out := captureCmdStdout(t)
 		err := (&StoreCheckCmd{Repair: repair}).Run()

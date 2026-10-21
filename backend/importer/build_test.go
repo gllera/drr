@@ -33,7 +33,7 @@ func buildInto(t *testing.T, from string, o buildOptions, eo engine.Options) (*e
 	if err != nil {
 		t.Fatal(err)
 	}
-	st, err := engine.Open(context.Background(), t.TempDir(), eo)
+	st, err := engine.Open(context.Background(), t.TempDir(), withMigrate(eo))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -360,7 +360,7 @@ func TestBuildRefusesASymlinkOrAFIFOAtAnAssetKey(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			st, err := engine.Open(context.Background(), t.TempDir(), engine.Options{})
+			st, err := engine.Open(context.Background(), t.TempDir(), engine.Options{Mode: engine.Migrate})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -443,4 +443,10 @@ func TestBuildChaos7(t *testing.T) {
 		t.Fatalf("imported %d of %d lines; the oracle has %d live of %d", b.imported, b.lines, len(o.Live), o.TotalArt)
 	}
 	checkOK(t, st)
+}
+
+// withMigrate is eo with Mode Migrate: only Migrate creates a store (D101).
+func withMigrate(eo engine.Options) engine.Options {
+	eo.Mode = engine.Migrate
+	return eo
 }

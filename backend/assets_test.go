@@ -18,7 +18,7 @@ import (
 
 func tempStore(t *testing.T) *engine.Store {
 	t.Helper()
-	st, err := engine.Open(context.Background(), t.TempDir(), engine.Options{})
+	st, err := engine.Open(context.Background(), t.TempDir(), engine.Options{Mode: engine.Migrate})
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}

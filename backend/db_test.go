@@ -985,6 +985,7 @@ func TestReadOnlyCommandsNeverWriteFTSConfig(t *testing.T) {
 	seedFeed(t, db, f)
 	putArticles(t, &Item{Feed: f, Title: "alpha one", Content: "c"}, &Item{Feed: f, Title: "alpha two", Content: "c"})
 	closeStore()
+	refuseMissingStores(t) // the commands below open as production does: Mode Existing
 	storeSQL(t, `INSERT INTO articles_fts(articles_fts, rank) VALUES('automerge', 4)`)
 	path := filepath.Join(dir, engine.FileName)
 	sumBefore, mtimeBefore := fileDigest(t, path)
@@ -1033,4 +1034,52 @@ func fileDigest(t *testing.T, path string) ([32]byte, time.Time) {
 		t.Fatal(err)
 	}
 	return sha256.Sum256(b), fi.ModTime()
+}
+
+// D101: only `serve` startup (Mode Migrate) and `store migrate` create a
+// store. The read and write commands outside the store family (feed list,
+// export, art) open Mode Existing: a missing drr.db is store I/O (exit 5)
+// naming `drr store migrate`, and nothing is created, so a mistyped -o cannot
+// conjure an empty store.
+func TestCommandsRefuseAMissingStore(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "typo")
+	testGlobals(t, Globals{Store: dir})
+	refuseMissingStores(t)
+	for name, run := range map[string]func() error{
+		"ls":     (&LsCmd{}).Run,
+		"export": (&ExportAllCmd{}).Run,
+		"art":    (&ArtCmd{Limit: 5}).Run,
+	} {
+		out := captureCmdStdout(t)
+		err := run()
+		if !errors.Is(err, fs.ErrNotExist) || exitCodeFor(err) != exitStoreIO {
+			t.Errorf("%s on %s = %v (exit %d), want store I/O (exit %d)", name, dir, err, exitCodeFor(err), exitStoreIO)
+		} else if !strings.Contains(err.Error(), dir) || !strings.Contains(err.Error(), "drr store migrate") {
+			t.Errorf("%s: error %q does not name the data dir and `drr store migrate`", name, err)
+		}
+		if out.Len() != 0 {
+			t.Errorf("%s printed %q for a store that does not exist", name, out)
+		}
+	}
+	if _, err := os.Stat(dir); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("a refused command created %s (stat: %v)", dir, err)
+	}
+}
+
+// `store migrate` is the one command that creates a missing store, and the
+// commands refused above work on it afterwards.
+func TestStoreMigrateCreatesAMissingStore(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "fresh")
+	testGlobals(t, Globals{Store: dir})
+	refuseMissingStores(t)
+	captureCmdStdout(t)
+	if err := (&StoreMigrateCmd{}).Run(); err != nil {
+		t.Fatalf("store migrate on a missing store: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, engine.FileName)); err != nil {
+		t.Fatalf("store migrate left no drr.db: %v", err)
+	}
+	if err := (&LsCmd{}).Run(); err != nil {
+		t.Errorf("ls after store migrate: %v", err)
+	}
 }

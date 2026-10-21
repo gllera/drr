@@ -186,7 +186,9 @@ func TestFetchSSEBusySessionNamesTheFeed(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 	order.seed(t, db, srv.URL, "/x", "/y")
-	closeStore() // the cycle's open takes the short timeouts below
+	closeStore()
+	refuseMissingStores(t) // reopens under the lock must not write (Mode Existing)
+	// the cycle's open takes the short timeouts below
 	t.Cleanup(engine.SetTimeoutsForTest(50*time.Millisecond, 50*time.Millisecond))
 	other, conn := lockConn(t)
 	t.Cleanup(func() { _ = conn.Close(); _ = other.Close() })

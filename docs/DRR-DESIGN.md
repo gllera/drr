@@ -512,8 +512,8 @@ short:
 IMMEDIATE`: re-read `user_version`, apply its DDL/DML, set `PRAGMA user_version` to its version,
 `COMMIT`. A migration that rebuilds a table sets `PRAGMA foreign_keys=OFF` on the write connection
 *before* `BEGIN`, runs `PRAGMA foreign_key_check` before `COMMIT` (aborting on any row), and
-restores `foreign_keys=ON` after. Migrations run only at `drr serve` startup, from `drr store
-migrate`, or on creating a fresh database. Any other process refuses a lower version ("run `drr
+restores `foreign_keys=ON` after. Migrations run only at `drr serve` startup and from `drr store
+migrate`, which are also the only two moments a missing `drr.db` is created (D101). Any other process refuses a missing `drr.db` (exit 5, naming `drr store migrate`), a lower version ("run `drr
 store migrate` or restart drr.service") or a higher one.
 
 The first migration is the baseline (D100): on a fresh file it creates version 5 in its one

@@ -20,9 +20,13 @@ func openT(t *testing.T, opt Options) *Store {
 	return openAt(t, t.TempDir(), opt)
 }
 
-// openAt opens the store in dir, closed at cleanup.
+// openAt opens the store in dir, closed at cleanup. A dir with no drr.db is
+// created with Mode Migrate: only Migrate creates a store (D101).
 func openAt(t *testing.T, dir string, opt Options) *Store {
 	t.Helper()
+	if _, err := os.Stat(filepath.Join(dir, FileName)); err != nil {
+		opt.Mode = Migrate
+	}
 	s, err := Open(ctx, dir, opt)
 	if err != nil {
 		t.Fatalf("Open: %v", err)

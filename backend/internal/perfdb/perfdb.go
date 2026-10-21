@@ -171,7 +171,7 @@ func Build(ctx context.Context, dir string, spec Spec) error {
 
 func buildCaughtUp(ctx context.Context, dir string, spec Spec) error {
 	l := spec.layout()
-	st, err := engine.Open(ctx, dir, engine.Options{})
+	st, err := engine.Open(ctx, dir, engine.Options{Mode: engine.Migrate})
 	if err != nil {
 		return err
 	}
@@ -443,7 +443,7 @@ func (m bodyModel) wordsFor(size int) int {
 // probability 0.2", churning the partial indexes and the hit mirror as
 // production's marks do.
 func applyBacklog(ctx context.Context, dir string, spec Spec) error {
-	st, err := engine.Open(ctx, dir, engine.Options{})
+	st, err := engine.Open(ctx, dir, engine.Options{Mode: engine.Migrate})
 	if err != nil {
 		return err
 	}
@@ -498,7 +498,7 @@ func Key(ctx context.Context, spec Spec) (string, error) {
 		return "", err
 	}
 	defer os.RemoveAll(tmp)
-	st, err := engine.Open(ctx, tmp, engine.Options{})
+	st, err := engine.Open(ctx, tmp, engine.Options{Mode: engine.Migrate})
 	if err != nil {
 		return "", err
 	}

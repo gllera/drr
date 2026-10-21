@@ -97,7 +97,9 @@ func Run(ctx context.Context, opt Options) (*Report, error) {
 			return err
 		},
 		build: func(importDir string) (func() error, error) {
-			st, err := engine.Open(ctx, importDir, opt.Engine)
+			eopt := opt.Engine
+			eopt.Mode = engine.Migrate // the import creates the store (D101)
+			st, err := engine.Open(ctx, importDir, eopt)
 			if err != nil {
 				return nil, fmt.Errorf("create the store in %s: %w", importDir, err)
 			}

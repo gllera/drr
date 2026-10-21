@@ -1005,7 +1005,7 @@ func TestPerfStoreMergesInTheCycleEndsRounds(t *testing.T) {
 // segments as the index has segment ids.
 func TestFTSStructure(t *testing.T) {
 	dir := t.TempDir()
-	st, err := engine.Open(ctx, dir, engine.Options{})
+	st, err := engine.Open(ctx, dir, engine.Options{Mode: engine.Migrate})
 	if err != nil {
 		t.Fatal(err)
 	}

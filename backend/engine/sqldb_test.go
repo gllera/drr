@@ -6,6 +6,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"io/fs"
 	"os"
 	osexec "os/exec"
 	"path/filepath"
@@ -15,8 +16,13 @@ import (
 	"time"
 )
 
+// openDBT opens dir's database; a dir with no drr.db is created with Mode
+// Migrate, the only mode that creates one (D101).
 func openDBT(t *testing.T, dir string, mode Mode) *sqlDB {
 	t.Helper()
+	if _, err := os.Stat(filepath.Join(dir, FileName)); err != nil {
+		mode = Migrate
+	}
 	d, err := openDB(context.Background(), dir, mode)
 	if err != nil {
 		t.Fatalf("openDB: %v", err)
@@ -442,4 +448,30 @@ func TestOpenRefusesANonSQLiteFile(t *testing.T) {
 	if after, _ := os.ReadFile(path); !bytes.Equal(junk, after) {
 		t.Error("a refused Open changed the file")
 	}
+}
+
+// D101: only Mode Migrate creates a store. Mode Existing on a missing
+// drr.db fails with fs.ErrNotExist naming `drr store migrate`, and creates
+// neither the file nor a missing data dir.
+func TestOpenExistingRefusesAMissingStore(t *testing.T) {
+	for _, tc := range []struct{ name, dir string }{
+		{"an empty dir", t.TempDir()},
+		{"a missing dir", filepath.Join(t.TempDir(), "typo", "store")},
+	} {
+		_, err := openDB(context.Background(), tc.dir, Existing)
+		if !errors.Is(err, fs.ErrNotExist) || !strings.Contains(err.Error(), "drr store migrate") {
+			t.Errorf("%s: Open(Existing) = %v, want fs.ErrNotExist naming `drr store migrate`", tc.name, err)
+		}
+		if _, serr := os.Stat(filepath.Join(tc.dir, FileName)); !errors.Is(serr, fs.ErrNotExist) {
+			t.Errorf("%s: Open(Existing) left %s (stat: %v)", tc.name, FileName, serr)
+		}
+	}
+	missing := filepath.Join(t.TempDir(), "typo", "store")
+	if _, err := openDB(context.Background(), missing, Existing); err == nil {
+		t.Fatal("Open(Existing) on a missing dir succeeded")
+	}
+	if _, err := os.Stat(missing); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("Open(Existing) created the data dir (stat: %v)", err)
+	}
+	openDBT(t, missing, Migrate).Close()
 }

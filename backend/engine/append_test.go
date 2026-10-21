@@ -83,7 +83,7 @@ func TestAppendRowsAndMembersRoundTrip(t *testing.T) {
 // (srr's PutArticlesResumption).
 func TestAppendResumesAfterReopen(t *testing.T) {
 	dir := t.TempDir()
-	s, err := Open(ctx, dir, Options{})
+	s, err := Open(ctx, dir, Options{Mode: Migrate})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -371,7 +371,7 @@ func TestInsertComputesWatchHits(t *testing.T) {
 // and persist (srr's CountsContentBytes/ByteCountersPersistAcrossReload).
 func TestInsertMaintainsFeedCounters(t *testing.T) {
 	dir := t.TempDir()
-	s, err := Open(ctx, dir, Options{})
+	s, err := Open(ctx, dir, Options{Mode: Migrate})
 	if err != nil {
 		t.Fatal(err)
 	}

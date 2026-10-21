@@ -28,6 +28,7 @@ was retired, and can still import an srr store (`drr import srr`).
 
 ```bash
 make build-be                                   # dist/drr, with the reader embedded
+dist/drr -o /tmp/drr store migrate              # creates the store: only this and `serve` do
 dist/drr -o /tmp/drr feed add -t "My feed" -u https://example.com/feed.xml   # any real feed URL
 dist/drr -o /tmp/drr fetch
 dist/drr -o /tmp/drr serve --interval 30m       # http://127.0.0.1:8089/

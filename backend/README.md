@@ -28,8 +28,9 @@ drr.db, drr.db-wal, drr.db-shm   SQLite in WAL mode: feeds, recipes, watch rules
 assets/<2hex>/<16hex><ext>        self-hosted media, content-addressed
 ```
 
-Opening a data dir creates it, with a fresh `drr.db`, when it is missing; `drr store check`,
-`store backup` and `store vacuum` never create one, and `drr import srr` needs an existing
+Only `drr serve` at startup and `drr store migrate` create a data dir, with a fresh `drr.db`, when
+it is missing; every other command refuses a missing `drr.db` (exit 5, naming `drr store migrate`),
+so a mistyped `-o` cannot conjure an empty store. `drr import srr` needs an existing
 directory that holds no store. A `drr.db` from an older drr is migrated by `drr serve` at startup
 or by `drr store migrate`; every other command refuses it until then. The oldest schema this drr
 opens is version 5: a `drr.db` below it (a backup from before schema 5) is refused by every

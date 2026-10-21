@@ -23,15 +23,24 @@ import (
 // tests call instead of reaching into the engine.
 
 // resetStoreForTest is testGlobals' engine half: no store stays open across
-// tests, and the engine options start at zero.
+// tests, and the engine options start at Mode Migrate so that a test's first
+// open creates its store (production creates one only at serve startup and in
+// `store migrate`, D101). A test of the refusal sets storeOptions to zero.
 func resetStoreForTest(t *testing.T) {
 	t.Helper()
 	closeStore()
-	storeOptions = engine.Options{}
+	storeOptions = engine.Options{Mode: engine.Migrate}
 	t.Cleanup(func() {
 		closeStore()
 		storeOptions = engine.Options{}
 	})
+}
+
+// refuseMissingStores puts the test's opens back to production's zero
+// options: Mode Existing, which never creates a store (D101).
+func refuseMissingStores(t *testing.T) {
+	t.Helper()
+	storeOptions = engine.Options{}
 }
 
 // testDB is a test's seeding and inspection handle on globals.Store: a
@@ -248,10 +257,13 @@ func watchSpecs(t *testing.T) map[string]string {
 // ErrBusy at once instead of after busy_timeout.
 func holdStoreLock(t *testing.T) (release func()) {
 	t.Helper()
-	if _, err := openStore(ctx); err != nil { // creates drr.db when missing
+	if _, err := openStore(ctx); err != nil { // creates drr.db when missing (Mode Migrate)
 		t.Fatalf("holdStoreLock: open store: %v", err)
 	}
 	closeStore()
+	// Reopens under the lock must not write: Mode Existing, as production's
+	// non-serve commands open.
+	refuseMissingStores(t)
 	restore := engine.SetTimeoutsForTest(50*time.Millisecond, 50*time.Millisecond)
 	other, conn := lockConn(t)
 	if _, err := conn.ExecContext(ctx, "BEGIN IMMEDIATE"); err != nil {

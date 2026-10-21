@@ -55,13 +55,14 @@ var (
 type Mode int
 
 const (
-	// Existing requires the database to be at SchemaVersion. A missing
-	// drr.db is still created and migrated: creating a fresh database is one
-	// of the three moments migrations run (spec §3.4).
+	// Existing requires drr.db to exist and be at SchemaVersion: a missing
+	// drr.db is refused (fs.ErrNotExist, naming `drr store migrate`), never
+	// created, so a mistyped -o cannot conjure an empty store (D101).
 	Existing Mode = iota
 	// Migrate also applies pending migrations and brings articles_fts's
 	// merge config to drr's values (D78, D100): `drr serve` startup and
-	// `drr store migrate`.
+	// `drr store migrate`. Migrate alone creates a missing drr.db (and its
+	// dir): one of the three moments migrations run (spec §3.4).
 	Migrate
 )
 
@@ -96,7 +97,8 @@ type sqlDB struct {
 	acquire  time.Duration // acquireTimeout as of Open
 }
 
-// openDB opens (creating dir and drr.db when missing) the database in dir.
+// openDB opens the database in dir; only Mode Migrate creates dir and drr.db
+// when missing.
 func openDB(ctx context.Context, dir string, mode Mode) (*sqlDB, error) {
 	// dir is spliced into a file: URI, where '?' and '#' end the path and
 	// %HH is decoded: "x%41" would silently open (and create, and migrate)
@@ -104,10 +106,14 @@ func openDB(ctx context.Context, dir string, mode Mode) (*sqlDB, error) {
 	if strings.ContainsAny(dir, "?#%") {
 		return nil, fmt.Errorf("data dir %q: '?', '#' and '%%' are not allowed in the path", dir)
 	}
-	if err := os.MkdirAll(dir, 0o750); err != nil {
-		return nil, fmt.Errorf("data dir: %w", err)
-	}
 	path := filepath.Join(dir, FileName)
+	if mode == Migrate {
+		if err := os.MkdirAll(dir, 0o750); err != nil {
+			return nil, fmt.Errorf("data dir: %w", err)
+		}
+	} else if _, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) {
+		return nil, fmt.Errorf("no drr store in %s (check -o or DRR_STORE; `drr store migrate` creates one): %w", dir, err)
+	}
 	write, err := sql.Open("sqlite", dsn(path, "_txlock=immediate"))
 	if err != nil {
 		return nil, err

@@ -300,7 +300,7 @@ func seenEvictedDay(t *testing.T, s *Store) int64 {
 // the next day's first call, and are gone after it.
 func TestEvictSeenAgePassRunsOncePerUTCDay(t *testing.T) {
 	dir := t.TempDir()
-	s, err := Open(ctx, dir, Options{})
+	s, err := Open(ctx, dir, Options{Mode: Migrate})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -6,8 +6,6 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
-	"os"
-	"path/filepath"
 	"slices"
 	"sync"
 	"time"
@@ -39,9 +37,9 @@ type DB struct {
 	recipes map[string]Recipe
 }
 
-// storeOptions is the engine options openStore opens with: zero, in
-// production and in every test (resetStoreForTest); openStoreMigrate adds
-// Mode Migrate.
+// storeOptions is the engine options openStore opens with: zero in
+// production (resetStoreForTest sets Mode Migrate for tests, which create
+// their stores); openStoreMigrate adds Mode Migrate.
 var storeOptions engine.Options
 
 // storeMemo is the process's one open store, keyed on its data dir: every
@@ -55,23 +53,8 @@ var storeMemo struct {
 	s    *engine.Store
 }
 
-// requireExistingStore is the guard of the commands that never create a
-// store (PROPOSED D72): unlike every other command's open (D10), they first
-// require drr.db in the data dir, so a mistyped -o or DRR_STORE fails as
-// store I/O instead of acting on the empty store an open would create. cmd
-// names the command in the hint.
-func requireExistingStore(cmd string) error {
-	if _, err := os.Stat(filepath.Join(globals.Store, engine.FileName)); err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			return fmt.Errorf("no drr store in %s (check -o or DRR_STORE; %s never creates one): %w", globals.Store, cmd, err)
-		}
-		return err
-	}
-	return nil
-}
-
 // openStore returns the process's store for globals.Store, opening it
-// (Mode Existing: a missing drr.db is created) on first use.
+// (Mode Existing: a missing drr.db is refused, D101) on first use.
 func openStore(ctx context.Context) (*engine.Store, error) {
 	storeMemo.Lock()
 	defer storeMemo.Unlock()

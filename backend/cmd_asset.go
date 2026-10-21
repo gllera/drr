@@ -31,12 +31,6 @@ type AssetHealCmd struct {
 
 func (o *AssetHealCmd) Run() error {
 	ctx := context.Background()
-	// Like storeCheck, never create a store: openStore would MkdirAll the dir
-	// and build drr.db, so a mistyped -o (or --dry-run) would leave a fresh
-	// store behind.
-	if err := requireExistingStore("asset heal"); err != nil {
-		return err
-	}
 	// The process store (db.go's memo owns it; no Close here).
 	st, err := openStore(ctx)
 	if err != nil {

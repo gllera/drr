@@ -247,12 +247,13 @@ func TestBackupAssetsCopiedAcrossDevices(t *testing.T) {
 	}
 }
 
-// PROPOSED D72, for D78's two commands: neither creates a store. A data dir
+// D101 (D72's two commands): neither creates a store. A data dir
 // with no drr.db exits 5 (store I/O), prints nothing, and neither the data
 // dir nor the backup's DIR is created.
 func TestStoreCommandsRefuseAMissingStore(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "typo")
 	testGlobals(t, Globals{Store: dir})
+	refuseMissingStores(t)
 	backup := filepath.Join(t.TempDir(), "backup")
 	for name, run := range map[string]func() error{
 		"store backup": (&StoreBackupCmd{Dir: backup, Assets: true}).Run,
@@ -262,8 +263,8 @@ func TestStoreCommandsRefuseAMissingStore(t *testing.T) {
 		err := run()
 		if !errors.Is(err, fs.ErrNotExist) || exitCodeFor(err) != exitStoreIO {
 			t.Errorf("%s on %s = %v (exit %d), want store I/O (exit %d)", name, dir, err, exitCodeFor(err), exitStoreIO)
-		} else if !strings.Contains(err.Error(), dir) || !strings.Contains(err.Error(), name) {
-			t.Errorf("%s: error %q does not name the data dir and the command", name, err)
+		} else if !strings.Contains(err.Error(), dir) || !strings.Contains(err.Error(), "drr store migrate") {
+			t.Errorf("%s: error %q does not name the data dir and `drr store migrate`", name, err)
 		}
 		if out.Len() != 0 {
 			t.Errorf("%s printed %q for a store that does not exist", name, out)
