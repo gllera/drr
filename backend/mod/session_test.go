@@ -269,8 +269,8 @@ func countHR(body *html.Node) int {
 	return n
 }
 
-// A panic in a string step is contained the same way, and the session goes on
-// with the content as the panic left it.
+// A panic in a string step is contained the same way (D125), and the session
+// goes on with the content as the panic left it.
 func TestSessionContainsAStringStepPanic(t *testing.T) {
 	captureLogs(t)
 	registerStep(t, "#boom", func(Params) (Processor, error) {

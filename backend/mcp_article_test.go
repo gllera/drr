@@ -13,6 +13,10 @@ import (
 	"drr/internal/jsonx"
 )
 
+// drr_get_article (D93): plain text or stored HTML, whole-rune truncation, a
+// budget stop, the max_chars bounds, a missing or expired id, an empty store,
+// and the tool over the wire.
+
 // articleTestStore seeds one feed and the given articles (ids 0..n-1).
 func articleTestStore(t *testing.T, items ...Item) *Feed {
 	t.Helper()

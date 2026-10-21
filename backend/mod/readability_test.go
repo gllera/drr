@@ -604,8 +604,8 @@ var viewsOnly = []string{
 	"500 distinct b behind EUC-KR soft hyphens",
 }
 
-// TestReadabilityRefusesAnAmplifyingPage: #readability refuses such a page
-// before dom.Parse builds its tree, keeping the item's content, at a cost
+// TestReadabilityRefusesAnAmplifyingPage (D110): #readability refuses such a
+// page before dom.Parse builds its tree, keeping the item's content, at a cost
 // linear in the page.
 func TestReadabilityRefusesAnAmplifyingPage(t *testing.T) {
 	for name, page := range amplifyingPages(t) {
@@ -627,8 +627,8 @@ func TestReadabilityRefusesAnAmplifyingPage(t *testing.T) {
 	}
 }
 
-// TestPageAmplifiesReadsThePageAsDomParseDoes: the viewsOnly pages pass a
-// scan of their bytes, so only the decoded views flag them; ordinary pages in
+// TestPageAmplifiesReadsThePageAsDomParseDoes (D110): the viewsOnly pages pass
+// a scan of their bytes, so only the decoded views flag them; ordinary pages in
 // other encodings pass every view.
 func TestPageAmplifiesReadsThePageAsDomParseDoes(t *testing.T) {
 	pages := amplifyingPages(t)

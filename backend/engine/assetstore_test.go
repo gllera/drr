@@ -210,7 +210,8 @@ func TestStaleTempUsesOneClock(t *testing.T) {
 // tests above, so those pass either way. Here the filesystem's clock reads
 // 48h AHEAD of this host's: a leftover stamped at host-now is then 48h old by
 // its reckoning and must be swept, which only happens if the reference came
-// from the own-temp entry.
+// from the own-temp entry. (The per-put shard sweep, beside D78's store-wide
+// one: both judge age by staleTemp.)
 func TestSweepTempLeftoversTakesNowFromOwnTemp(t *testing.T) {
 	dir := t.TempDir()
 	own := "k.webp.tmp.99999.1"
@@ -237,7 +238,8 @@ func TestSweepTempLeftoversTakesNowFromOwnTemp(t *testing.T) {
 
 // No reference, no judgement: if our own staging file is missing from the
 // listing there is no filesystem-clock reading to age anything against, so
-// the sweep must delete nothing, never fall back to this host's clock.
+// the sweep must delete nothing, never fall back to this host's clock (the
+// per-put shard sweep, beside D78's store-wide one).
 func TestSweepTempLeftoversWithoutOwnTempDeletesNothing(t *testing.T) {
 	dir := t.TempDir()
 	leftover := filepath.Join(dir, "k.webp.tmp.11111.7")
@@ -364,8 +366,8 @@ func leftoverAt(t *testing.T, dir, shard, name string, age time.Duration) string
 	return p
 }
 
-// The sweep is store-wide: a leftover in a shard that receives no upload goes
-// too, a young one (a live writer in another process) stays and is listed.
+// The sweep is store-wide (D78): a leftover in a shard that receives no upload
+// goes too, a young one (a live writer in another process) stays and is listed.
 func TestSweepTempLeftoversRemovesStaleAcrossShards(t *testing.T) {
 	s := openT(t, Options{})
 	a := leftoverAt(t, s.Dir(), "df", "df1fc9a9e3edc324.mp4.tmp.780692.247", 30*time.Hour)
@@ -392,6 +394,7 @@ func TestSweepTempLeftoversRemovesStaleAcrossShards(t *testing.T) {
 	}
 }
 
+// The store-wide sweep (D78) removes only the `<key>.tmp.<pid>.<n>` shape.
 func TestSweepTempLeftoversIgnoresLookalikes(t *testing.T) {
 	s := openT(t, Options{})
 	var keep []string
@@ -409,6 +412,7 @@ func TestSweepTempLeftoversIgnoresLookalikes(t *testing.T) {
 	}
 }
 
+// The store-wide sweep (D78) of a store with no assets/ yet is a quiet no-op.
 func TestSweepTempLeftoversWithoutAssetsDir(t *testing.T) {
 	s := openT(t, Options{})
 	removed, young, err := s.SweepTempLeftovers(time.Now())

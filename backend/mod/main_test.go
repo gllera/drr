@@ -409,6 +409,8 @@ func TestRunSubprocessWaitDelayBound(t *testing.T) {
 	assertGroupGone(t, pidFile)
 }
 
+// Compile checks every built-in's parameters and runs nothing (D125); its
+// error texts are the ones its callers wrap.
 func TestCompile(t *testing.T) {
 	p, err := Compile([]string{"#sanitize", "#readability timeout=5s", "jq ."})
 	if err != nil {
@@ -521,8 +523,9 @@ func TestCompileParsesOnceAndRunsNothing(t *testing.T) {
 	}
 }
 
-// A built-in's name is taken once, across both forms: a second registration
-// would shadow the first, which is a programming error at init time.
+// A built-in's name is taken once, across both forms (D125): a second
+// registration would shadow the first, which is a programming error at init
+// time.
 func TestRegisterRefusesATakenName(t *testing.T) {
 	for _, tc := range []struct {
 		name string

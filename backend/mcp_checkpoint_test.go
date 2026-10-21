@@ -12,6 +12,11 @@ import (
 	"drr/internal/jsonx"
 )
 
+// The checkpoint tools (D94): a round trip, the refusals (a bad name while the
+// store is busy included), ids 0 and -1, an empty store, the annotations, read
+// state left alone, and the R7 workflow end to end
+// (TestMCPCheckpointWorkflowSkipsNothing).
+
 type cpCaller struct {
 	t  *testing.T
 	cs *mcp.ClientSession

@@ -842,8 +842,9 @@ func TestEveryMCPToolStatesItsHints(t *testing.T) {
 	}
 }
 
-// unread_only and saved_only filter in the engine, combine with each other,
-// and every article carries read and saved; total counts the filtered window.
+// unread_only and saved_only (D93) filter in the engine, combine with each
+// other, and every article carries read and saved; total counts the filtered
+// window.
 func TestMCPListArticlesUnreadAndSaved(t *testing.T) {
 	mcpTestStore(t)
 	markRead(t, []int64{0, 1, 4}, true)
@@ -896,7 +897,7 @@ func TestMCPListArticlesUnreadAndSaved(t *testing.T) {
 }
 
 // A drr_mark_read through the registry drops the article from the next
-// unread_only listing: the tools share one store.
+// unread_only listing: the tools share one store (D93).
 func TestMCPMarkReadThenListUnreadRoundTrip(t *testing.T) {
 	mcpTestStore(t)
 	cs := mcpSession(t)

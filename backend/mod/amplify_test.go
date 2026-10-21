@@ -12,6 +12,13 @@ import (
 	"golang.org/x/net/html"
 )
 
+// The write path's parse guard (D110): Amplifies on the measured repro shapes,
+// the ways around a plain count and ordinary HTML; the allocation bounds of
+// ParseBodyFragment and of a session; Defuse; and the scan's model against the
+// parser (TestScanTreeChargesEveryClone). The fuzz target is in
+// amplify_fuzz_test.go and the limits' measurement in amplify_probe_test.go;
+// the allocation bounds skip under -race (race_test.go).
+
 // pile is n formatting start tags made by tag behind an open <p>, then <p>
 // blocks up to size bytes: each block closes the elements and its text makes
 // the parser clone every one still active.

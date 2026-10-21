@@ -12,6 +12,9 @@ import (
 	"drr/internal/jsonx"
 )
 
+// The rule and recipe tools (D93): the watch rules (a spec validated before the
+// write lock), the recipes, and the tools' annotations.
+
 // callConfig calls one tool over the wire and decodes its structured result
 // into out; it returns the error text when the tool reported an error.
 func callConfig(t *testing.T, cs *mcp.ClientSession, name string, args map[string]any, out any) string {

@@ -1786,7 +1786,7 @@ func TestUploadAssetsRecordsOwnSourcesOnce(t *testing.T) {
 }
 
 // A declined marker (an ordinary in-page anchor; a corrupt-media decline takes
-// the same path) rewrote nothing and consumed nothing.
+// the same path) rewrote nothing and consumed nothing (D90).
 func TestUploadAssetsDeclinedMarkersAreNotOwnSources(t *testing.T) {
 	be := tempStore(t)
 	cacheDir := t.TempDir()

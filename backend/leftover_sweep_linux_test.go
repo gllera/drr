@@ -8,8 +8,8 @@ import (
 	"time"
 )
 
-// `drr serve` sweeps once after the store opens. The guard channel keeps a
-// missing SIGTERM handler from letting the signal kill the test binary.
+// `drr serve` sweeps once after the store opens (D78). The guard channel keeps
+// a missing SIGTERM handler from letting the signal kill the test binary.
 func TestServeStartupSweepsStrandedLeftovers(t *testing.T) {
 	guard := make(chan os.Signal, 1)
 	signal.Notify(guard, syscall.SIGTERM)

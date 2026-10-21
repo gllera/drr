@@ -6,6 +6,10 @@ import (
 	"testing"
 )
 
+// Checkpoints (D94): the name grammar, SetCheckpoint's bounds and its write
+// transaction, the listing (sorted, other settings ignored), a malformed
+// stored value, and a set that bumps neither gen nor rgen.
+
 func TestCheckpointNames(t *testing.T) {
 	for _, ok := range []string{"briefing", "0", "a-b_c", strings.Repeat("a", 32)} {
 		if err := ValidCheckpointName(ok); err != nil {

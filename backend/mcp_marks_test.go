@@ -12,6 +12,9 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
+// The mark tools (D93): drr_mark_read, drr_mark_lane_read (the reader's lane
+// tokens) and drr_save, each in one write session, and over the wire.
+
 // seedMarkStore seeds feeds a (tag "x"), b (tag "x") and c (tag "y") with two
 // articles each, interleaved so ids 0..5 alternate feeds: a b c a b c.
 func seedMarkStore(t *testing.T) (a, b, c *Feed) {

@@ -502,9 +502,9 @@ func TestSetSeenWindowOnAReadTxFails(t *testing.T) {
 	})
 }
 
-// The count guard keeps the cap exact: a feed at SeenFeedCap loses nothing,
-// one row over loses exactly the oldest by day (ties: the highest hash), for
-// both evictions.
+// The count guard keeps the cap exact (D76): a feed at SeenFeedCap loses
+// nothing, one row over loses exactly the oldest by day (ties: the highest
+// hash), for both evictions.
 func TestSeenCapBoundaryIsExact(t *testing.T) {
 	for _, via := range []string{"EvictSeen", "EvictSeenCap"} {
 		t.Run(via, func(t *testing.T) {

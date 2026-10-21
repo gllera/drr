@@ -1,12 +1,13 @@
 # drr frontend — module deep-dives
 
-Companion to [`../CLAUDE.md`](../CLAUDE.md). That file summarises every module and states the rules
-any edit must keep; the modules below carry more detail than a summary can hold, and most of what
-prevents a regression in them is here. These are the modules drr kept from srr unchanged (the
-layout, gesture and formatting code), the reactive model under every surface, the one modal
-mechanism every dialog opens through (D127), and the management dialogs drr folded into the
-reader (D81). The last two sections belong together: `pane.ts` AND the floating controls, the lane swipe and the lane sheet beside it, then the layout record
-every surface reads.
+Companion to [`../CLAUDE.md`](../CLAUDE.md). That file maps every module and states the rules any
+edit must keep, and each module's header comment is its own deep-dive; the modules below carry more
+detail than a summary can hold, and most of what prevents a regression in them is here. These are
+the modules drr kept from srr unchanged (the layout, gesture and formatting code), the reactive
+model under every surface, the one modal mechanism every dialog opens through (D127), and the
+management dialogs drr folded into the reader (D81). The last two sections belong together:
+`pane.ts` AND the floating controls, the lane swipe and the lane sheet beside it, then the layout
+record every surface reads.
 
 **Read the section for a module before editing it.**
 

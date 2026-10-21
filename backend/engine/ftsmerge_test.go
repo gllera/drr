@@ -15,6 +15,11 @@ import (
 	"time"
 )
 
+// FTS5's merge policy (D78): the config a fresh store and a Migrate-mode open
+// write (D100) and a read-only open never does, MergeFTS's no-more-work
+// signal, and store check against another connection's merge and a damaged
+// FTS structure.
+
 // ftsConfig reads articles_fts_config's integer rows through a plain
 // read-only connection of its own, so the read itself cannot be the writer a
 // test looks for.

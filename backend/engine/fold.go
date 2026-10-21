@@ -1,10 +1,3 @@
-// Package engine owns drr's store (spec §3, design §1): every SQL statement
-// over drr.db, the article bodies and their member encoding, title folding,
-// asset-key harvesting, expiry, feed deletion, read state, `store check` and
-// the low-level insert primitives under Append, plus the connection
-// layer under it (open, pragmas, pools, schema, migrations: sqldb.go,
-// schema.go) and the assets/ tree's five Asset* methods (assetstore.go). It
-// has no globals, no network and no ingest/pipe execution.
 package engine
 
 import (

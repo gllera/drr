@@ -22,10 +22,10 @@ var updateSchema = flag.Bool("update", false, "rewrite "+schemaGolden+" from a f
 
 const schemaGolden = "testdata/schema.sql"
 
-// Spec §3.4: a fresh drr.db's whole schema is the tracked golden, byte for
-// byte: every sqlite_schema row with its stored sql (the text SQLite keeps
-// and perfdb's key hashes), and every table's and index's columns as
-// PRAGMA table_xinfo and index_xinfo report them.
+// Spec §3.4, D100: a fresh drr.db's whole schema is the tracked golden, byte
+// for byte: every sqlite_schema row with its stored sql (the text SQLite keeps
+// and perfdb's key hashes), and every table's and index's columns as PRAGMA
+// table_xinfo and index_xinfo report them.
 func TestSchemaGolden(t *testing.T) {
 	got := schemaDump(t, openDBT(t, t.TempDir(), Existing))
 	if *updateSchema {

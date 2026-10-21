@@ -11,6 +11,9 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
+// drr_feed_health (D93): the status grading (the reader's, D85), the report and
+// its unread count, and the tool.
+
 func TestFeedStatus(t *testing.T) {
 	const now = int64(10_000_000)
 	for _, tc := range []struct {

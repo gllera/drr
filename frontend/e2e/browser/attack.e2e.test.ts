@@ -1,4 +1,4 @@
-// The reader attack corpus (spec §2.6 items 0-4, §9; step-5 design §13.4
+// The reader attack corpus (spec §2.6 items 0-4, §6; step-5 design §13.4
 // "attack.e2e"): feed content that would make the browser request the
 // reader's own origin — the srr fix's zero-click shell execution was exactly
 // `<img src="/api/preview?ingest=…">` — must make it request NOTHING there but

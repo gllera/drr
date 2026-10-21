@@ -12,6 +12,12 @@ import (
 	"golang.org/x/net/html"
 )
 
+// htmlText and htmlExcerpt (D93, D94): the plain-text rules, foreign content,
+// depth and adversarial input, the byte budget, the excerpt and its token
+// fallback, a full document, bare mode, and the render's linear cost on the
+// shapes that amplify html.Parse (D111; the allocation bounds skip under
+// -race, race_test.go).
+
 func TestHTMLText(t *testing.T) {
 	cases := []struct{ name, in, want string }{
 		{"empty", "", ""},

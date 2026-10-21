@@ -14,8 +14,11 @@ rely on a memorized inventory of test files — the suite grows constantly. Disc
 1. Find the test file closest to what you are testing (same module, or the nearest sibling) and
    read it in full — it is the authoritative pattern, not this document.
 2. Read the source file being tested to understand every code path.
-3. Read the module's section in `frontend/CLAUDE.md` or `backend/CLAUDE.md` (and the
-   matching `frontend/docs/ARCHITECTURE.md` or `backend/docs/ARCHITECTURE.md`, when the module has a section there).
+3. Read the module's header comment (for a Go package, its `doc.go`), its line in the file map
+   and the invariants of `frontend/CLAUDE.md` or `backend/CLAUDE.md`, and the matching
+   `frontend/docs/ARCHITECTURE.md` or `backend/docs/ARCHITECTURE.md` section when it has one.
+4. A test that pins a decision cites it (`D<n>`, or `DNEW-<ID>` before landing) in its comment or
+   its file's header, never in a list in a guide: `git grep -nw D<n>` is how its pins are found.
 
 ## Frontend conventions
 

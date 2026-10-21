@@ -11,6 +11,10 @@ import (
 	"drr/internal/jsonx"
 )
 
+// drr_list_articles' briefing inputs (D94): after, the feed and tag exclusions
+// (an unknown one refused), excerpts and the page budget, a listing without
+// excerpts unchanged, and a page that stops when the client goes away.
+
 func mcpIDs(out listArticlesOut) []int {
 	ids := make([]int, len(out.Articles))
 	for i, a := range out.Articles {

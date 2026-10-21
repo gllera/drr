@@ -1,14 +1,15 @@
 # drr backend — subsystem deep-dives
 
-Companion to [`../CLAUDE.md`](../CLAUDE.md). That file keeps a summary of these subsystems plus every
-invariant that applies to an ordinary backend edit; the two catalog sections — the per-module and
-per-strategy detail you look up when touching one specific mod or ingest strategy — live here, moved
-**verbatim**.
+Companion to [`../CLAUDE.md`](../CLAUDE.md). That file keeps the file map and every invariant that
+applies to an ordinary backend edit, and the packages' tours are their doc comments (`doc.go`,
+`engine/doc.go`, `mod/doc.go`); the two catalog sections — the per-module and per-strategy detail
+you look up when touching one specific mod or ingest strategy — live here.
 
-The engine, the write protocol and the read API stay in CLAUDE.md and the design
-(`docs/DRR-DESIGN.md`): their invariants bind most backend edits, not just edits to themselves.
+The engine, the write protocol and the read API are CLAUDE.md's invariants, the package docs and
+the design (`docs/DRR-DESIGN.md`): their rules bind most backend edits, not just edits to
+themselves.
 
-**Read the section before editing a mod or an ingest strategy** — the CLAUDE.md summaries are
+**Read the section before editing a mod or an ingest strategy** — the summaries elsewhere are
 deliberately lossy.
 
 

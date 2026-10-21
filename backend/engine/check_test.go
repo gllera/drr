@@ -757,7 +757,7 @@ func TestPlanCheckBodies(t *testing.T) {
 	})
 }
 
-// store check lists every staging leftover of any age and removes none.
+// store check lists every staging leftover of any age and removes none (D78).
 func TestCheckWarnsAboutLeftovers(t *testing.T) {
 	s := openT(t, Options{})
 	old := leftoverAt(t, s.Dir(), "df", "df1fc9a9e3edc324.mp4.tmp.780692.247", 30*time.Hour)
@@ -785,6 +785,7 @@ func TestCheckWarnsAboutLeftovers(t *testing.T) {
 	}
 }
 
+// store check --repair sweeps the stale leftovers (D78).
 func TestRepairSweepsStaleLeftovers(t *testing.T) {
 	s := openT(t, Options{})
 	old := leftoverAt(t, s.Dir(), "df", "df1fc9a9e3edc324.mp4.tmp.780692.247", 30*time.Hour)

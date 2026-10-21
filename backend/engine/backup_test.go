@@ -20,6 +20,12 @@ import (
 	"time"
 )
 
+// drr.db's whole-file copy (D78): BackupTo copies every body, writes a new
+// instance into each copy (D99), stays consistent under concurrent writes and
+// finishes under another process's write lock, refuses an existing or racing
+// target, renames where hard links fail and leaves no file when it fails;
+// ReferencedAssetKeys lists the live keys only.
+
 // noisy is n bytes of lowercase words drawn from r: text that gzip
 // cannot shrink to nothing, so each body takes real pages.
 func noisy(r *rand.Rand, n int) string {
