@@ -296,6 +296,36 @@ at startup and keeps only its hash, so the old token works until the restart.
 - The session cookie's scope: `curl -sI https://auth.example.com/` (the portal's host) and read any
   `Set-Cookie` of the session cookie. No `Domain=` attribute is the host-only shape; `Domain=` a
   parent domain is the shared one (section 4), which is a choice to re-confirm, not a default.
+- Failing feeds: every feed carries a failure streak, and the reader tints a failing feed
+  critical, but nothing pushes. The `notify:` key of `drr.yaml` (`--notify`, `DRR_NOTIFY`) is a
+  shell command run when a feed crosses `notify-after` consecutive failures (`DRR_NOTIFY_AFTER`,
+  default 5) and again when it recovers. The crossing is exact (streak equal to the threshold),
+  so there is one alert per outage and nothing to persist: a feed already past the threshold when
+  the hook is configured does not fire, and one that keeps failing across a restart does not
+  repeat. The context arrives only in the environment, never spliced into the command:
+  `SRR_NOTIFY_EVENT` (`fail` or `recover`), `SRR_NOTIFY_FEED` (title), `SRR_NOTIFY_FEED_ID`,
+  `SRR_NOTIFY_URL`, `SRR_NOTIFY_ERROR` and `SRR_NOTIFY_STREAK`; the feed title and error are
+  remote content, so quote them. The hook gets every secret scope and runs after the feed's commit,
+  a feed's alerts in the order its commits landed and different feeds' side by side (D104). It
+  has no time limit unless `--cmd-timeout` sets one, and the next fetch cycle waits for it, so a
+  hook that hangs stalls fetching. A failing hook only logs a warning. For example, a Telegram
+  alert:
+
+  ```yaml
+  notify: /opt/drr/bin/drr-notify
+  notify-after: 5
+  ```
+
+  ```bash
+  #!/bin/sh
+  # /opt/drr/bin/drr-notify: BOT_TOKEN and CHAT_ID come from a secrets scope or the unit's environment
+  curl -fsS --max-time 20 "https://api.telegram.org/bot${BOT_TOKEN}/sendMessage" \
+    --data-urlencode "chat_id=${CHAT_ID}" \
+    --data-urlencode "text=drr ${SRR_NOTIFY_EVENT}: ${SRR_NOTIFY_FEED} (#${SRR_NOTIFY_FEED_ID}) after ${SRR_NOTIFY_STREAK} failures: ${SRR_NOTIFY_ERROR}" >/dev/null
+  ```
+
+  Feeds already failing when the hook is first wired never cross, so review those by hand
+  (`drr feed ls`).
 - `drr store check` (as the service user) checks the store's consistency; it reads only, and exits
   4 on an inconsistency.
 - A one-shot `drr fetch` exits 3 ("store busy") when a write met the store's lock past the busy
