@@ -142,7 +142,7 @@ test-race-be:
 # crasher it writes to testdata/. Override the budget per target with
 # `make fuzz-be FUZZTIME=5m`.
 FUZZTIME ?= 20s
-FUZZ_TARGETS = ./ingest:FuzzParseFeed ./mod:FuzzSanitize
+FUZZ_TARGETS = ./ingest:FuzzParseFeed ./mod:FuzzSanitize ./mod:FuzzMinifyIdempotent
 
 fuzz-be:
 	@cd backend && for t in $(FUZZ_TARGETS); do \
