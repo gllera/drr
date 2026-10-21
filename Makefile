@@ -132,7 +132,7 @@ smoke-fe: build-fe
 # cache key (a fresh mktemp dir would rerun every package on every run). Without
 # /dev/shm (macOS) the default TMPDIR stays; `TEST_TMPDIR=` turns it off, as a
 # noexec /dev/shm needs: go test runs its binaries, and the suite its scripts,
-# from TMPDIR. Never for perf or perf-search, which measure a store on the disk
+# from TMPDIR. Never for perf, which measures a store on the disk
 # it lives on.
 TEST_TMPDIR ?= $(if $(wildcard /dev/shm),/dev/shm/drr-test-$(shell id -u))
 TEST_ENV = $(if $(TEST_TMPDIR),mkdir -p $(TEST_TMPDIR) && TMPDIR=$(TEST_TMPDIR))
@@ -194,7 +194,7 @@ lint-be:
 	  echo "warning: golangci-lint is not $(GOLANGCI_VERSION) (.golangci-version); CI lints with that release"
 	cd backend && golangci-lint run ./...
 
-.PHONY: bench-be cover-be perf-search perf
+.PHONY: bench-be cover-be perf
 
 # The measurement targets, both kept OUT of verify.
 #
@@ -230,38 +230,18 @@ cover-be: | dist
 	grep -v '^drr/internal/srrimport/' $(COVER_PROFILE) > $(COVER_PROFILE).filtered
 	scripts/check-coverage.sh $(COVER_PROFILE).filtered $(COVER_FLOORS)
 
-# perf-search: the early search probe (design §7.4), kept OUT of verify like
-# bench-be. It builds — or reuses — the shared 1M-article perf stores
-# (backend/internal/perfdb: D62's cache under PERF_CACHE, one copy for every
-# worktree, keyed by schema, generator and Fold), unpinned on all cores; then,
-# pinned to PERF_CPUS with GOMAXPROCS = their count, it calibrates every CPU
-# (a spread over 15 % refuses to measure: "environment unfit", D61 c), times
-# Tx.Search under both rankings plus the deep-anchor pages, and proves the
-# 2 s deadline interrupts a ranking mid-step. The flock serializes the build
-# and the measurement, so two worktrees queue instead of sharing four CPUs.
-# D65 is pending: a search row over 150 ms prints WARN and passes; every
-# other row gates. A search row over or within 20 % of 150 ms, under either
-# ranking, is flagged, and the probe ends with that list as D65's evidence.
-# Step 3b's `make perf` reuses the cache.
+# The perf stores (backend/internal/perfdb: D62's cache under PERF_CACHE, one
+# copy for every worktree, keyed by schema, generator and Fold) are built or
+# reused by `make perf` below; a build drops the entries unused for 14 days.
 PERF_CACHE ?= $(HOME)/.cache/drr-perf
 PERF_CPUS  ?= 0-3
 PERF_PROCS ?= 4
-
-perf-search: | dist
-	@command -v taskset >/dev/null && command -v flock >/dev/null || { echo "make perf-search needs taskset and flock (Linux; the gate runs on gateway)"; exit 2; }
-	mkdir -p $(PERF_CACHE)
-	cd backend && go test -c -o ../dist/drr-perfdb.test ./internal/perfdb
-	flock $(PERF_CACHE)/.lock sh -c '\
-	  DRR_PERF=1 DRR_PERF_CACHE=$(PERF_CACHE) dist/drr-perfdb.test -test.run "^TestPerfStoreBuild$$" -test.v -test.timeout 120m && \
-	  DRR_PERF=1 DRR_PERF_CACHE=$(PERF_CACHE) DRR_PERF_CPUS=$(PERF_CPUS) GOMAXPROCS=$(PERF_PROCS) \
-	    taskset -c $(PERF_CPUS) dist/drr-perfdb.test -test.run "^TestPerfSearch(Probe|Interrupt)$$" -test.v -test.timeout 60m'
 
 # perf: the read API's performance gate (spec §8, design §7, D61), kept OUT
 # of verify (it builds or reuses two 1M-article stores and measures for
 # minutes) and part of the local merge gate from step 3 on:
 #   make verify && make release-bins && make perf && make test-browser
-# TestPerfBuild builds whatever the shared cache (PERF_CACHE, the same entries
-# perf-search uses) lacks, unpinned on all cores. TestPerf then runs pinned
+# TestPerfBuild builds whatever the shared cache (PERF_CACHE) lacks, unpinned on all cores. TestPerf then runs pinned
 # to PERF_CPUS with GOMAXPROCS = their count (which also sizes the read pool):
 # a per-CPU calibration first (a spread over 15 % refuses to measure:
 # "environment unfit"), then spec §8's mixes as client round trips through

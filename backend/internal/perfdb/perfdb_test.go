@@ -320,6 +320,66 @@ func TestCachedBacklogFromAClone(t *testing.T) {
 	}
 }
 
+// A hit stamps its entry, and a build drops the entries unused for CacheTTL
+// (D117): by last use, never "everything but the current key", so two
+// worktrees on different schemas do not evict each other.
+func TestCachedEvictsByLastUse(t *testing.T) {
+	root := t.TempDir()
+	dir, err := Cached(ctx, root, small)
+	if err != nil {
+		t.Fatal(err)
+	}
+	age := func(p string, d time.Duration) {
+		t.Helper()
+		at := time.Now().Add(-d)
+		if err := os.Chtimes(p, at, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mk := func(name string) string {
+		p := filepath.Join(root, name)
+		if err := os.MkdirAll(filepath.Join(p, "x"), 0o750); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	stale, recent := mk("s3-g1-old-caughtup-1"), mk("s3-g1-new-caughtup-1")
+	age(stale, CacheTTL+time.Hour)
+	age(recent, CacheTTL-time.Hour)
+	if err := os.WriteFile(filepath.Join(root, ".lock"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	age(filepath.Join(root, ".lock"), 2*CacheTTL)
+
+	// A hit stamps the entry and evicts nothing.
+	age(dir, CacheTTL-time.Hour)
+	if _, err := Cached(ctx, root, small); err != nil {
+		t.Fatal(err)
+	}
+	if fi, _ := os.Stat(dir); time.Since(fi.ModTime()) > time.Minute {
+		t.Errorf("a hit did not stamp the entry: mtime %v", fi.ModTime())
+	}
+	if _, err := os.Stat(stale); err != nil {
+		t.Errorf("a hit evicted: %v", err)
+	}
+
+	// A build evicts what is older than CacheTTL, keeps the rest and the lock.
+	other := small
+	other.Articles++
+	built, err := Cached(ctx, root, other)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(stale); !os.IsNotExist(err) {
+		t.Errorf("the stale entry survived a build: %v", err)
+	}
+	for _, p := range []string{recent, dir, built, filepath.Join(root, ".lock")} {
+		if _, err := os.Stat(p); err != nil {
+			t.Errorf("a live entry was dropped: %v", err)
+		}
+	}
+}
+
 // The key names the schema, the generator, the distribution and the size,
 // and is stable.
 func TestKey(t *testing.T) {

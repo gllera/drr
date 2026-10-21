@@ -24,7 +24,9 @@ import (
 	"path/filepath"
 	"runtime"
 	"sort"
+	"strings"
 	"sync"
+	"time"
 
 	"modernc.org/sqlite"
 
@@ -545,6 +547,11 @@ func Key(ctx context.Context, spec Spec) (string, error) {
 // applyBacklog. The caller holds root/.lock (make's flock), so no live build
 // owns a .tmp-* dir: each call first removes the ones a killed build left
 // (about 4 GB each at 1M rows).
+//
+// An entry's directory mtime is its last use: a hit stamps it, and a build
+// drops every entry unused for CacheTTL once its own is in place (D117), so
+// a schema or generator bump does not leak a store forever, while worktrees on
+// different schemas do not evict each other's.
 func Cached(ctx context.Context, root string, spec Spec) (string, error) {
 	stale, err := filepath.Glob(filepath.Join(root, ".tmp-*"))
 	if err != nil {
@@ -561,6 +568,10 @@ func Cached(ctx context.Context, root string, spec Spec) (string, error) {
 	}
 	dst := filepath.Join(root, key)
 	if _, err := os.Stat(filepath.Join(dst, engine.FileName)); err == nil {
+		now := time.Now()
+		if err := os.Chtimes(dst, now, now); err != nil {
+			return "", err
+		}
 		return dst, nil
 	} else if !errors.Is(err, fs.ErrNotExist) {
 		return "", err
@@ -597,7 +608,39 @@ func Cached(ctx context.Context, root string, spec Spec) (string, error) {
 	if err := os.Rename(build, dst); err != nil {
 		return "", err
 	}
+	if err := evictUnused(root); err != nil {
+		return "", err
+	}
 	return dst, nil
+}
+
+// CacheTTL is how long a cache entry may go unused before a build drops it.
+const CacheTTL = 14 * 24 * time.Hour
+
+// evictUnused removes the cache entries under root whose last use (directory
+// mtime) is older than CacheTTL. Only entry-shaped names (Key's "s<schema>-g…")
+// are touched, never the lock or a .tmp-* dir.
+func evictUnused(root string) error {
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return err
+	}
+	cutoff := time.Now().Add(-CacheTTL)
+	for _, e := range entries {
+		if !e.IsDir() || !strings.HasPrefix(e.Name(), "s") || !strings.Contains(e.Name(), "-g") {
+			continue
+		}
+		fi, err := e.Info()
+		if err != nil {
+			return err
+		}
+		if fi.ModTime().Before(cutoff) {
+			if err := os.RemoveAll(filepath.Join(root, e.Name())); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // backuper is modernc's connection, which can run SQLite's online backup.

@@ -32,7 +32,7 @@ The root `Makefile` is the entry point; prefer it over raw `go` commands.
 - Outside `verify`: `make test-race-be` (`-race -shuffle=on`, without `internal/perfdb`, D112), `make cover-be` (the coverage
   ratchet, `scripts/coverage-floors.tsv`), `make fuzz-be` (`FUZZTIME` per target; the nightly
   `fuzz.yml` runs it at 5m), `make bench-be`, `make perf` (the read API's performance gate, below)
-  and `make perf-search`, `make srr-fixtures` (regenerates the importer's srr stores at the
+  and `make srr-fixtures` (regenerates the importer's srr stores at the
   `drr-fork-point` tag).
 - `make release VERSION=…` — the gated cross-compile; `make release-bins` — the ungated one
   `release.yml` runs (linux/darwin, amd64/arm64; `CGO_ENABLED=0`).
@@ -50,7 +50,7 @@ untagged binary serves the stub page instead of the reader).
 | `ingest/` | Ingest strategies: the built-in `#feed` parser and discovery, and the external-command protocol |
 | `importer/`, `internal/srrimport/` | `drr import srr` (spec §6), over srr's v3 decoders frozen at `drr-fork-point` (no coverage floor; never edited except to follow a decoder bug, and once for D96's move to `jsonx`) |
 | `internal/jsonx/` | encoding/json/v2 set to behave as encoding/json did (D96): `Marshal`, `MarshalIndent` and `Encode` write v1's bytes, `Unmarshal` and `NewDecoder` read with v1's leniency; `jsonx_test.go` pins both against v1's captured output |
-| `internal/perfdb/` | The 1M-article perf stores and the per-CPU calibration behind `make perf`; never imported by the binary |
+| `internal/perfdb/` | The 1M-article perf stores and the per-CPU calibration behind `make perf`; never imported by the binary; its cache drops entries unused for 14 days (D117) |
 | `webui/` | The embedded shell: `embed_real.go` (`-tags webui`, `backend/webui/dist/` copied from `dist/drrf/`) or the committed stub |
 
 The catalogs of the `mod/` modules and the `ingest/` strategies, and the asset uploader's detail,

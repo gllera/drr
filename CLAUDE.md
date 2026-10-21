@@ -37,7 +37,7 @@ All from the repository root:
 | `make generate` / `make generate-check` | Rewrite / freshness-check `frontend/src/js/format.gen.ts` from `backend/api_dto.go` |
 | `make check-docs` | The docs gate (`scripts/check-docs.sh`, with its own test first) |
 | `make design-fixture` / `make design` / `make design-shots` | The design harness (`frontend/CLAUDE.md`) |
-| `make test-race-be`, `make cover-be`, `make fuzz-be`, `make bench-be`, `make perf-search`, `make srr-fixtures` | Outside every gate (`backend/CLAUDE.md`) |
+| `make test-race-be`, `make cover-be`, `make fuzz-be`, `make bench-be`, `make srr-fixtures` | Outside every gate (`backend/CLAUDE.md`) |
 | `make release VERSION=…` / `make release-bins` | The cross-compile (linux, darwin; amd64, arm64) |
 
 **The merge gate** is `make verify && make release-bins && make perf && make test-browser`. It is
