@@ -21,10 +21,9 @@ export function lsJson(key: string): unknown {
 // `null` REMOVES the key — the one shape a caller storing an optional value
 // needs, and the reason these live together rather than as a get-only helper.
 //
-// Deliberately NOT the home of every localStorage touch in the app: schema.ts
-// must distinguish "storage threw" from "key absent" (a plain string cannot say
-// that). A module whose accessor IS its public API — fmt's image proxy — keeps
-// that accessor, over these.
+// Deliberately NOT the home of every localStorage touch in the app: a module
+// whose accessor IS its public API — sanitize.ts's image proxy — keeps that
+// accessor, over these.
 export function lsGet(key: string): string {
    try {
       return localStorage.getItem(key) ?? ""

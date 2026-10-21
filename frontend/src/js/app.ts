@@ -34,7 +34,6 @@ import * as player from "./player"
 import * as reader from "./reader"
 import * as refresh from "./refresh"
 import { collapseBrokenMedia, handleFragmentClick } from "./sanitize"
-import { ensureSchema } from "./schema"
 import { elementScroller, windowScroller } from "./scroller"
 import * as searchUI from "./search-ui"
 import { initSplit, isSplit, onSplitChange } from "./split"
@@ -873,14 +872,6 @@ async function init() {
    window.addEventListener("mousedown", (e) => {
       if (el.popup.classList.contains("srr-open") && !el.popup.contains(e.target as Node)) closePopup()
    })
-   // Gate the device's stored SHAPE before anything reads it (ENG6): stamp a
-   // device that has never run this build, walk the migration ladder for one on
-   // an older shape. It must come first — every reader after it (the unread-only
-   // default, the HASH_KEY restore feeding route(), the outbox's queue) assumes
-   // the shape is settled. Never throws, and outside the try below on purpose: a
-   // migration failure is warned internally, not a boot error the popup should
-   // offer to reload past.
-   ensureSchema()
    // The reading preferences write CSS properties the reader's first paint
    // depends on, so they land before anything renders (a device-local read;
    // it never throws).

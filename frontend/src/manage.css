@@ -312,9 +312,6 @@ dialog.srr-mdlg {
       padding: 0 0.55em 0.5em;
       border-bottom: 1px solid var(--border);
    }
-   & thead .caret {
-      color: var(--signal);
-   }
    & tbody td {
       padding: 0.5em 0.55em;
       border-bottom: 1px solid var(--faint);
@@ -435,10 +432,6 @@ dialog.srr-mdlg {
    & .dot.red {
       background: var(--err);
    }
-   & .dot.gray {
-      background: transparent;
-      box-shadow: inset 0 0 0 1.5px var(--idle);
-   }
    & .dot.dim {
       background: var(--idle);
    }
@@ -489,31 +482,6 @@ dialog.srr-mdlg {
    & pre.log:empty::before {
       content: attr(data-placeholder);
       color: color-mix(in srgb, var(--well-ink) 45%, transparent);
-   }
-
-   /* --- the store-pulse alarm --------------------------------------------- */
-   & .pulse-alert {
-      display: flex;
-      align-items: center;
-      gap: 1em;
-      flex-wrap: wrap;
-      margin: 0 0 0.9em;
-      padding: 0.6em 0.8em;
-      font-family: var(--font-mono);
-      font-size: 0.74rem;
-      letter-spacing: 0.08em;
-      text-transform: uppercase;
-      color: var(--fg);
-      border: 1px solid var(--warn);
-      border-radius: var(--radius);
-      background: color-mix(in srgb, var(--warn) 12%, var(--surface-raised));
-   }
-   & .pulse-alert[data-grade="red"] {
-      border-color: var(--err);
-      background: color-mix(in srgb, var(--err) 12%, var(--surface-raised));
-   }
-   & .pulse-alert .btn {
-      margin-left: auto;
    }
 
    /* --- the feed editor's Advanced fold ----------------------------------- */

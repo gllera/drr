@@ -458,9 +458,9 @@ export function showReadingDialog(): void {
 // ── Anchored context menu ─────────────────────────────────────────────────────
 // A minimal anchored menu of action rows floated above its anchor — every
 // current anchor sits in the bottom toolbar, so "above" keeps it clear of the
-// pinned bar. Two callers: the frontier menu (a secondary gesture — right-click
-// / long-press / the keyboard menu key — on the next pill / lane readout) and
-// the list's settings menu (a plain tap on the gear). Built on the fly and
+// pinned bar. Its callers: the mark menu (a secondary gesture — right-click
+// / long-press / the keyboard menu key — on the next pill / lane readout), the
+// player's queue-chip menu and the settings menu. Built on the fly and
 // removed on close (no skeleton node to keep in sync). It shares the modals'
 // activeClose slot, so a menu and a modal never stack. Escape / an outside
 // press / a scroll all dismiss; focus lands on the container (arrows enter and
@@ -522,7 +522,7 @@ export function bindSecondaryPress(anchor: HTMLElement, act: () => boolean): voi
 
 // Open a context menu on the secondary gesture. `items` derives fresh per open;
 // an empty list falls through to the browser's own menu. Consumers: menus.ts's
-// frontier menu, player/chips.ts's queue-chip menu.
+// mark menu, player/chips.ts's queue-chip menu.
 export function bindPressMenu(anchor: HTMLElement, items: () => MenuItem[]): void {
    bindSecondaryPress(anchor, () => {
       const list = items()

@@ -3749,13 +3749,6 @@ html:has(body.srr-view-list) {
       font-variant-numeric: tabular-nums;
    }
 }
-.srr-info-link {
-   color: var(--accent);
-   text-decoration: none;
-   &:hover {
-      text-decoration: underline;
-   }
-}
 /* Health pill: a graded dot (green ok / amber stale / accent error) + word. */
 .srr-info-health {
    display: inline-flex;

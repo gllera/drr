@@ -359,7 +359,7 @@ export function registerEffects(s: EffectSurfaces): Effects {
    )
 
    // ── pickerRows ──────────────────────────────────────────────────────────────
-   // An open picker's rows, badges and scope chips count the lane, the read
+   // An open picker's rows, badges and counts follow the lane, the read
    // state, the saved set and the state itself.
    deferred(
       () => [

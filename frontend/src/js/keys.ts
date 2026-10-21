@@ -21,10 +21,6 @@ export const IMG_PROXY_KEY = "srr-img-proxy"
 export const HASH_KEY = "srr-hash"
 // RDR16 podcast mini-player: the device's preferred playback rate.
 export const PLAYER_RATE_KEY = "srr-player-rate"
-// The version of the SHAPE of this device's stored state (finding ENG6) — the
-// boot gate and its migration ladder live in schema.ts. It is not a property of
-// any content but of the layout every key in this file describes.
-export const SCHEMA_KEY = "srr-schema"
 // Split-view (desktop) layout preferences: a pane width is a property of THIS
 // SCREEN, so they are deliberately absent from the backup (profile.ts) —
 // carrying a 27" monitor's 560px pane onto a laptop is a worse default than the
