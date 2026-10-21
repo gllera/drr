@@ -87,7 +87,7 @@ export type PickerHooks = {
    // Escape, app.ts's own) → close the sheet back to the surface underneath.
    onClose: () => void
    // Flip the unread-only ("Show read") view mode. app.ts owns the nav flip + the
-   // surface reconciliation (list rebuild / reader re-probe); the picker only
+   // surface reconciliation (list rebuild / the reader's chrome); the picker only
    // re-renders its own rows afterward (their visibility tracks the mode).
    onToggleShowRead: () => void
    // The strip's ★ toggle (D83, D84): ★ is a modifier on the lane shown —

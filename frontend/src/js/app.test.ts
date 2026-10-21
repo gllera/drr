@@ -29,6 +29,13 @@ const showFeed = (o: Partial<ShowFeed> = {}): ShowFeed => ({
    right_count: 0,
    ...o,
 })
+// The reader chrome nav.chromeOf projects (D126): the arrows and the pill.
+interface Chrome {
+   has_left: boolean
+   has_right: boolean
+   right_count: number
+}
+const chrome = (o: Partial<Chrome> = {}): Chrome => ({ has_left: false, has_right: false, right_count: 0, ...o })
 
 const nav = vi.hoisted(() => {
    const sf = () => ({
@@ -137,7 +144,10 @@ const nav = vi.hoisted(() => {
       feedUnread: vi.fn<(feed: number) => number>(() => 0),
       tagUnread: vi.fn<(tag: string) => number>(() => 0),
       watchUnread: vi.fn<(rule: string) => number>(() => 0),
-      probeCurrent: vi.fn(async () => null),
+      // The readerChrome effect's projection (D126): synchronous, null with
+      // nothing on screen — so by default the effect paints nothing over a
+      // landing's own chrome. A case that re-derives the arrows sets its own.
+      chromeOf: vi.fn((): Chrome | null => null),
       currentChron: vi.fn(() => M?.cursor().chron ?? -1),
       isSaved: vi.fn(() => false),
       toggleSaved: vi.fn((chron: number) => {
@@ -488,11 +498,14 @@ const seedUnreadOnly = (on: boolean) => {
 // What readstate.ts publishes on every overlay change: a mark (a row swipe, a
 // menu item, a reading landing), an acknowledgement, another tab's write.
 const bumpRead = () => M?.readRev.update((n) => n + 1)
-// What refresh.publishSnapshot does after nav reconciled to a new db.gz.
-const publishStore = (grown: boolean) => {
-   M?.snapshot.update((n) => n + 1)
-   if (grown) M?.storeGrown.update((n) => n + 1)
-}
+// What refresh.publishSnapshot does after nav reconciled to a new db.gz: both
+// atoms in one batch, as refresh.ts writes them (the chrome projects at once,
+// so an unbatched pair would paint the snapshot before the growth).
+const publishStore = (grown: boolean) =>
+   S?.batch(() => {
+      M?.snapshot.update((n) => n + 1)
+      if (grown) M?.storeGrown.update((n) => n + 1)
+   })
 // Cross the breakpoint the way the app sees it: layout.ts's effect owns
 // body.srr-split, so a hand-edited class is overwritten on the next layout
 // change. Write the model instead — through the SAME registry app.ts was
@@ -556,6 +569,7 @@ beforeEach(() => {
    nav.listAnchor.mockImplementation(async () => M?.cursor().chron ?? -1)
    nav.fromHash.mockResolvedValue(showFeed())
    nav.canMarkLaneRead.mockReturnValue(false)
+   nav.chromeOf.mockReturnValue(null)
    data.instance.mockReturnValue("inst-1")
    // vi.clearAllMocks clears calls but NOT mockReturnValue — pin the picker's
    // open-state explicitly so a test that flips it can't leak into the next.
@@ -656,17 +670,32 @@ describe("layout inputs mirror into the model", () => {
       expect(owner()).toBe(true)
    })
 
-   it("a guarded landing under split paints its chrome once and starts no probe for it", async () => {
+   // The render paints the chrome its landing computed; the readerChrome
+   // effect projects it again once, after the command (D126), so a write
+   // made while the landing awaited (another tab's mark here) is not left out.
+   it("a guarded landing re-projects its chrome once, after the render, over the state it left", async () => {
       await boot()
-      await setSplit(true)
-      nav.fromHash.mockImplementationOnce(async () => {
+      nav.fromHash.mockImplementation(async () => {
          seedCursor(2)
          return showFeed({ has_left: true, has_right: true })
       })
-      nav.probeCurrent.mockClear()
-      hashTo("#2")
+      hashTo("#2") // the reader, on 2
       await flush()
-      expect(nav.probeCurrent).not.toHaveBeenCalled()
+      nav.right.mockImplementationOnce(async () => {
+         seedCursor(3) // resolve()'s commit
+         nav.chromeOf.mockReturnValue(chrome({ has_left: true, has_right: false, right_count: 0 }))
+         bumpRead() // another tab's mark while the landing awaits: nothing projects under the hold
+         expect(nav.chromeOf).not.toHaveBeenCalled()
+         return showFeed({ has_left: true, has_right: true, right_count: 1 }) // computed before that mark
+      })
+      nav.chromeOf.mockClear()
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }))
+      await flush()
+      expect(nav.right).toHaveBeenCalledTimes(1)
+      expect(nav.chromeOf).toHaveBeenCalledTimes(1)
+      const button = (sel: string) => (document.querySelector(sel) as HTMLButtonElement).disabled
+      expect([button(".srr-prev"), button(".srr-next")]).toEqual([false, true])
+      expect(document.querySelector(".srr-next-count")!.textContent).toBe("0")
    })
 
    it("a lane pick from the list holds rendering across its writes: the list reconciles after the render", async () => {
@@ -934,9 +963,9 @@ describe("split view (body.srr-split)", () => {
 
    // Every caller that re-derives the reader's chrome does so BECAUSE the pane
    // went stale, and under split the pane is on screen whichever surface has
-   // focus. reader.ts gated the WRITE on the reader holding focus, so the probe
-   // resolved and was thrown away whenever the list held focus — defeating all
-   // four callers at once. `nav.probeCurrent` being called is not the assertion:
+   // focus. reader.ts gated the WRITE on the reader holding focus, so the chrome
+   // was derived and thrown away whenever the list held focus — defeating all
+   // four callers at once. `nav.chromeOf` being called is not the assertion:
    // it always was. What must land is the DOM.
    it("writes the re-derived reader chrome while the LIST surface has focus", async () => {
       await boot()
@@ -951,7 +980,7 @@ describe("split view (body.srr-split)", () => {
       expect(nextBtn().disabled).toBe(false)
 
       // Mark-all-read's shape: nothing is unread ahead any more.
-      nav.probeCurrent.mockResolvedValue(showFeed({ has_left: false, has_right: false, right_count: 0 }))
+      nav.chromeOf.mockReturnValue(chrome({ has_left: false, has_right: false, right_count: 0 }))
       seedUnreadOnly(true)
       pickerHooks()!.onToggleShowRead()
       await flush()
@@ -1123,7 +1152,7 @@ describe("split view (body.srr-split)", () => {
       expect(document.querySelector(".srr-next-count")!.textContent).toBe("25")
 
       // The swipe consumed one of them.
-      nav.probeCurrent.mockResolvedValue(showFeed({ has_left: true, has_right: true, right_count: 24 }))
+      nav.chromeOf.mockReturnValue(chrome({ has_left: true, has_right: true, right_count: 24 }))
       nav.allUnread.mockReturnValue(24)
       bumpRead() // the swipe's mark, as readstate publishes it
       await flush()
@@ -1251,10 +1280,10 @@ describe("split view (body.srr-split)", () => {
          seedCursor(2) // as nav does, inside the landing
          return showFeed({ has_left: true, has_right: true, right_count: 25 })
       })
-      // A live pane's chrome effect may re-probe on the incidental setCursor/lane
-      // moves below (a real navigation wouldn't leave the count stale either) —
-      // arm the mock so any such probe agrees with the landing it just painted.
-      nav.probeCurrent.mockResolvedValue(showFeed({ has_left: true, has_right: true, right_count: 25 }))
+      // A live pane's chrome effect re-projects after the landing and on the
+      // incidental setCursor/lane moves below (a real navigation wouldn't leave
+      // the count stale either) — arm the mock to agree with the landing.
+      nav.chromeOf.mockReturnValue(chrome({ has_left: true, has_right: true, right_count: 25 }))
       hashTo("#2")
       await flush()
       hashTo("#!news")
@@ -1264,7 +1293,7 @@ describe("split view (body.srr-split)", () => {
 
       // Entering search: the query matches nothing, so the pane's Next is dead.
       nav.isSearchFilter.mockReturnValue(true)
-      nav.probeCurrent.mockResolvedValue(showFeed({ has_left: false, has_right: false, right_count: 0 }))
+      nav.chromeOf.mockReturnValue(chrome({ has_left: false, has_right: false, right_count: 0 }))
       document.dispatchEvent(new KeyboardEvent("keydown", { key: "/", bubbles: true, cancelable: true }))
       await flush()
       expect(nextBtn().disabled).toBe(true)
@@ -1278,9 +1307,9 @@ describe("split view (body.srr-split)", () => {
    it("re-derives the pane's chrome on every query change, not just at search entry", async () => {
       await boot()
       nav.fromHash.mockResolvedValue(showFeed({ has_left: true, has_right: true, right_count: 25 }))
-      // A live pane's chrome effect may re-probe on the incidental lane move
-      // below — arm the mock so any such probe agrees with the landing.
-      nav.probeCurrent.mockResolvedValue(showFeed({ has_left: true, has_right: true, right_count: 25 }))
+      // A live pane's chrome effect re-projects after the landing and on the
+      // incidental lane move below — arm the mock to agree with the landing.
+      nav.chromeOf.mockReturnValue(chrome({ has_left: true, has_right: true, right_count: 25 }))
       seedCursor(2)
       hashTo("#2")
       await flush()
@@ -1291,7 +1320,7 @@ describe("split view (body.srr-split)", () => {
       nav.isSearchFilter.mockReturnValue(true)
       // A query WITH hits: the pane keeps its article, but its arrows point into
       // the hit set now — 15 ahead, nothing behind.
-      nav.probeCurrent.mockResolvedValue(showFeed({ has_left: false, has_right: true, right_count: 15 }))
+      nav.chromeOf.mockReturnValue(chrome({ has_left: false, has_right: true, right_count: 15 }))
       const input = document.querySelector(".srr-search-input") as HTMLInputElement
       input.value = "sport"
       input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }))
@@ -1335,22 +1364,22 @@ describe("split view (body.srr-split)", () => {
       await flush()
       seedCursor(5)
       list.onStoreGrown.mockClear()
-      nav.probeCurrent.mockClear()
+      nav.chromeOf.mockClear()
       publishStore(true) // refresh.ts's publish after nav reconciled
       await flush()
       expect(list.onStoreGrown).toHaveBeenCalledTimes(1) // the pane grows…
-      expect(nav.probeCurrent).toHaveBeenCalled() // …and the reader re-probes
+      expect(nav.chromeOf).toHaveBeenCalled() // …and the reader's chrome re-derives
    })
 
    // The readerChrome effect's gate is the record's readerLive, NOT
    // readerMounted: under split the reader is mounted beside a RESTING panel too,
    // and the list has already seeded the cursor there — so a readerMounted gate
    // would write the cursor article's arrows and pill over the resting panel.
-   it("keeps a probed chrome off the resting panel after a store refresh", async () => {
+   it("keeps a projected chrome off the resting panel after a store refresh", async () => {
       await boot()
       expect(reader().classList.contains("srr-reader-empty")).toBe(true)
       seedCursor(4) // the list's anchor seed
-      nav.probeCurrent.mockResolvedValue(showFeed({ has_left: true, has_right: true, right_count: 9 }))
+      nav.chromeOf.mockReturnValue(chrome({ has_left: true, has_right: true, right_count: 9 }))
       publishStore(true)
       await flush()
       expect(prevBtn().disabled).toBe(true)
@@ -1712,12 +1741,12 @@ describe("split view (body.srr-split)", () => {
       await flush()
       hashTo("#!news") // list surface, article still in the pane
       await flush()
-      nav.probeCurrent.mockClear()
+      nav.chromeOf.mockClear()
       list.reconcile.mockClear()
       pickerHooks()!.onToggleShowRead()
       await flush()
       expect(list.reconcile).toHaveBeenCalledWith(true) // the pane rebuilds…
-      expect(nav.probeCurrent).toHaveBeenCalled() // …and the reader re-probes
+      expect(nav.chromeOf).toHaveBeenCalled() // …and the reader's chrome re-derives
    })
 
    // …and with NOTHING in the pane the list keeps its own row stepping: there is
@@ -1839,7 +1868,6 @@ describe("split view (body.srr-split)", () => {
    it("a real crossing into split re-seats the cursor before any paint reads it, and re-lays out the pane", async () => {
       stubBreakpoint(true)
       const probedAt: number[] = []
-      const probe = nav.probeCurrent.getMockImplementation()
       try {
          await boot()
          nav.fromHash.mockImplementationOnce(async () => {
@@ -1852,9 +1880,9 @@ describe("split view (body.srr-split)", () => {
          M!.focus.set("list") // the narrow LIST holds focus…
          seedCursor(9) // …and has claimed the cursor (a search rebuild seats it on its newest hit)
          await flush()
-         nav.probeCurrent.mockImplementation(async () => {
+         nav.chromeOf.mockImplementation(() => {
             probedAt.push(seeded.cursor.chron)
-            return showFeed()
+            return null
          })
          nav.select.mockClear()
          list.followCursor.mockClear()
@@ -1863,7 +1891,7 @@ describe("split view (body.srr-split)", () => {
          crossSplit(true)
          await flush()
          expect(nav.select).toHaveBeenCalledWith(2, expect.any(Number)) // the pane keeps its article
-         expect(probedAt).not.toContain(9) // no chrome probe for the list's row
+         expect(probedAt).toEqual([2]) // the chrome projected once, for the pane's article, never the list's row
          expect(list.followCursor).not.toHaveBeenCalled() // the crossing's rebuild is relayoutPane's…
          expect(list.show).toHaveBeenCalledTimes(1) // …which rebuilds the list pane once
          expect(picker.close).toHaveBeenCalled()
@@ -1877,7 +1905,7 @@ describe("split view (body.srr-split)", () => {
          // this file depends on narrow mode once this describe is done.
          crossSplit(false)
          vi.unstubAllGlobals()
-         if (probe) nav.probeCurrent.mockImplementation(probe)
+         nav.chromeOf.mockReturnValue(null)
       }
    })
 
@@ -3548,10 +3576,10 @@ describe("lane picker — the lane capsule's name (both surfaces)", () => {
       await flush()
       expect(nav.setUnreadOnly).toHaveBeenCalledWith(true)
       expect(list.reconcile).toHaveBeenCalledWith(true) // visible list rebuilds now
-      expect(nav.probeCurrent).not.toHaveBeenCalled() // no reader on screen
+      expect(nav.chromeOf).not.toHaveBeenCalled() // no reader on screen
    })
 
-   it("onToggleShowRead over the reader (a real article) flips it, defers the hidden list, and re-probes the reader", async () => {
+   it("onToggleShowRead over the reader (a real article) flips it, defers the hidden list, and re-derives the reader's chrome", async () => {
       await boot()
       hashTo("#2")
       await flush()
@@ -3559,15 +3587,15 @@ describe("lane picker — the lane capsule's name (both surfaces)", () => {
       seedUnreadOnly(true) // unread-only → toggle turns it off
       nav.setUnreadOnly.mockClear()
       list.reconcile.mockClear()
-      nav.probeCurrent.mockClear()
+      nav.chromeOf.mockClear()
       pickerHooks()!.onToggleShowRead()
       await flush()
       expect(nav.setUnreadOnly).toHaveBeenCalledWith(false)
       expect(list.reconcile).toHaveBeenCalledWith(false) // hidden list: deferred rebuild
-      expect(nav.probeCurrent).toHaveBeenCalledTimes(1) // reader chrome re-derives
+      expect(nav.chromeOf).toHaveBeenCalledTimes(1) // reader chrome re-derives
    })
 
-   it("onToggleShowRead over a reader PLACEHOLDER (currentChron < 0) re-runs the switch, not a no-op reprobe", async () => {
+   it("onToggleShowRead over a reader PLACEHOLDER (currentChron < 0) re-runs the switch, not a no-op re-projection", async () => {
       await boot()
       nav.fromHash.mockResolvedValue({ ...showFeed(), placeholder: true }) // both of hashTo's routes
       hashTo("#2")
@@ -3576,13 +3604,13 @@ describe("lane picker — the lane capsule's name (both surfaces)", () => {
       seedUnreadOnly(true)
       nav.setUnreadOnly.mockClear()
       nav.reenterLane.mockClear()
-      nav.probeCurrent.mockClear()
+      nav.chromeOf.mockClear()
       pickerHooks()!.onToggleShowRead()
       await flush()
       expect(nav.setUnreadOnly).toHaveBeenCalledWith(false)
-      // probeCurrent no-ops for pos < 0, so the surface must re-enter the lane
+      // chromeOf is null for pos < 0, so the surface must re-enter the lane
       expect(nav.reenterLane).toHaveBeenCalledTimes(1)
-      expect(nav.probeCurrent).not.toHaveBeenCalled()
+      expect(nav.chromeOf).not.toHaveBeenCalled()
    })
 
    it("onToggleShowRead over a MULTI-token reader placeholder re-enters that lane, never [ALL]", async () => {
@@ -3962,7 +3990,7 @@ describe("the mark menu — right-click / long-press on the reader's next pill, 
          bumpRead() // readstate flips the resident cards
          return { flipped: 4, undo }
       })
-      nav.probeCurrent.mockClear()
+      nav.chromeOf.mockClear()
       list.reconcile.mockClear()
       rightClick(".srr-next")
       menuItems()!
@@ -3971,7 +3999,7 @@ describe("the mark menu — right-click / long-press on the reader's next pill, 
       expect(nav.markLaneRead).toHaveBeenCalledTimes(1)
       expect(list.reconcile).not.toHaveBeenCalled() // the frozen view keeps its rows until re-entry
       await flush()
-      expect(nav.probeCurrent).toHaveBeenCalledTimes(1) // the reader chrome re-derives
+      expect(nav.chromeOf).toHaveBeenCalledTimes(1) // the reader chrome re-derives
       expect(bar().hidden).toBe(false)
       expect(bar().textContent).toContain("Marked as read")
       ;(document.querySelector(".srr-snackbar-action") as HTMLButtonElement).click()
@@ -4056,14 +4084,14 @@ describe("live content sync wiring", () => {
    }
 
    // Land in the reader on a known pending count, then run the post-store-refresh
-   // reconciliation with whatever the re-probe now reports.
+   // reconciliation with whatever the chrome now projects.
    async function refreshWith(before: number, after: number) {
       await boot("#2") // reader surface
       nav.fromHash.mockResolvedValue(showFeed({ has_right: true, right_count: before }))
       seedCursor(5)
       hashTo("#5")
       await flush()
-      nav.probeCurrent.mockResolvedValue(showFeed({ has_right: true, right_count: after }))
+      nav.chromeOf.mockReturnValue(chrome({ has_right: true, right_count: after }))
       publishStore(true) // refresh.ts's publish after nav reconciled
       await flush()
    }
@@ -4113,7 +4141,7 @@ describe("live content sync wiring", () => {
       await flush()
       seedCursor(7)
       nav.markCurrentUnread.mockImplementationOnce(() => bumpRead())
-      nav.probeCurrent.mockResolvedValue(showFeed({ has_right: true, right_count: 40 }))
+      nav.chromeOf.mockReturnValue(chrome({ has_right: true, right_count: 40 }))
       rightClick(".srr-next")
       menuItems()!
          .find((i) => i.label === "Mark unread")!
@@ -4125,10 +4153,10 @@ describe("live content sync wiring", () => {
 
    it("does not pulse on the list surface (the 'N new' pill is the signal there)", async () => {
       await boot() // list surface
-      nav.probeCurrent.mockClear()
+      nav.chromeOf.mockClear()
       publishStore(true)
       await flush()
-      expect(nav.probeCurrent).not.toHaveBeenCalled()
+      expect(nav.chromeOf).not.toHaveBeenCalled()
       expect(list.onStoreGrown).toHaveBeenCalledTimes(1)
       expect(pulsing()).toBe(false)
    })
@@ -5100,37 +5128,6 @@ describe("split — the resting pane after a crossing from the narrow list", () 
             vi.unstubAllGlobals()
          }
       })
-   })
-})
-
-// guard() records the chrome its render painted as the inputs its OWN landing
-// committed (nav bumps model.landed inside that batch — stood in for here).
-describe("guard() — the landing key", () => {
-   it("a landing whose step failed leaves no key for the next guarded render to record", async () => {
-      await boot()
-      await setSplit(true)
-      try {
-         const prev = document.querySelector(".srr-prev") as HTMLButtonElement
-         nav.left.mockImplementationOnce(async () => {
-            seedCursor(3)
-            M!.landed.update((n) => n + 1)
-            throw new Error("pack 404")
-         })
-         prev.disabled = false
-         prev.click()
-         await flush()
-         nav.left.mockImplementationOnce(async () => {
-            seedCursor(5) // committed without a landing bump
-            return showFeed()
-         })
-         nav.probeCurrent.mockClear()
-         prev.disabled = false
-         prev.click()
-         await flush()
-         expect(nav.probeCurrent).not.toHaveBeenCalled() // the render painted exactly these inputs
-      } finally {
-         document.body.classList.remove("srr-split") // initSplit reads it back on the next boot
-      }
    })
 })
 

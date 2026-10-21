@@ -12,7 +12,7 @@
 import * as data from "./data"
 import { showShortcutsDialog, wrapTabFocus } from "./dropdown"
 import { el } from "./els"
-import { registerEffects, type Effects } from "./effects"
+import { registerEffects } from "./effects"
 import { countBadge } from "./fmt"
 import { refuseIfFramed } from "./frame"
 import { setupGestures, type Gestures } from "./gestures"
@@ -53,9 +53,6 @@ import { BUSY_STUCK_MS } from "./timing"
 // the controls' compaction baseline stays in sync (declared up here so
 // list.setup, wired before setupGestures runs, can close over it).
 let gestures: Gestures | null = null
-// The derived-paint effects table (effects.ts), captured so guard() can tell it
-// which chrome its own render just painted (markChromePainted, D3).
-let effects: Effects | null = null
 // The single navigation mutex. Every reader action runs through guard()/guardBg()
 // so a store swap can't interleave with a render. It self-heals: a mutex held far
 // past any bounded operation (every request is abort-timed by api.ts, D35)
@@ -279,9 +276,6 @@ async function guard(fn: () => Promise<IShowFeed>) {
    const token = acquire()
    if (token === null) return
    const hold = beginRendering()
-   // This command's render records the landing THIS fn commits, never one a
-   // dropped render (a failed step, a reclaimed mutex) left behind.
-   effects?.beginLanding()
    // Two veil classes, one progress bar: `srr-loading` is the shared top-edge
    // bar, `srr-loading-reader` additionally dims the ARTICLE — which only this
    // path may do. renderListSurface takes the first alone, because under split
@@ -291,11 +285,9 @@ async function guard(fn: () => Promise<IShowFeed>) {
       const o = await fn()
       // If this op was reclaimed as stale mid-flight (see acquire), a newer holder
       // now owns the surface — don't paint our stale result / error over it.
-      if (token === busyToken) {
-         reader.render(o)
-         // The chrome render just painted is current for these inputs (D3).
-         effects?.markChromePainted()
-      }
+      // The readerChrome effect re-projects the chrome once the hold ends
+      // (D126), over whatever moved while fn() awaited.
+      if (token === busyToken) reader.render(o)
    } catch (e) {
       // A step into the lane's end rings the margin bell, as a disabled arrow
       // does: the chrome armed it before the end was known (nav.laneEndSide).
@@ -333,13 +325,13 @@ async function guardBg(fn: () => Promise<void>): Promise<boolean> {
 }
 
 // Re-resolve a reader PLACEHOLDER after its lane's mode shifted (a Show-read
-// flip). A real article needs nothing here — the
-// readerChrome effect re-derives its arrows and pill. A placeholder has no
-// article to probe — and the question is what the READER shows, not whether the
-// cursor is set: under split the list pane claims the cursor beside a
-// placeholder — so the lane is re-entered through its own entry decision
-// (nav.reenterLane: the active lane as it is, a multi-token URL-only filter
-// included). A command, never an effect (S17).
+// flip). A real article needs nothing here — the readerChrome effect
+// re-derives its arrows and pill. A placeholder has no article to derive them
+// for — and the question is what the READER shows, not whether the cursor is
+// set: under split the list pane claims the cursor beside a placeholder — so
+// the lane is re-entered through its own entry decision (nav.reenterLane: the
+// active lane as it is, a multi-token URL-only filter included). A command,
+// never an effect (S17).
 function rerunPlaceholder() {
    // "The reader needs re-deriving" is a LAYOUT question under split: the pane
    // is on screen with its arrows and pending pill live even while the LIST has
@@ -1277,12 +1269,12 @@ async function init() {
    // surface leaves, never over nav's pre-route lane. route() takes its hold
    // synchronously, before its first await, so the release below leaves no gap.
    await holdRendering(() => {
-      effects = registerEffects({
+      registerEffects({
          unreadTotal: nav.allUnread,
          setListTitle: () => setTitle(listTitle()),
          applyUnreadTotal,
          refreshSettingsStatus: menus.refreshSettingsStatus,
-         probeChrome: nav.probeCurrent,
+         chromeOf: nav.chromeOf,
          applyChrome: reader.applyChrome,
          paintSaveButton: reader.paintSaveButton,
          paintLaneLabel: reader.paintLaneLabel,

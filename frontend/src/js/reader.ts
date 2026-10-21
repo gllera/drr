@@ -105,18 +105,19 @@ export function setEntryTransition(t: "slide" | null): void {
 // It reads an explicit "0" on the last article (greyed on the disabled pill:
 // nothing left, said out loud) — and an honest "0" mid-history in show-read
 // mode when only read articles remain ahead (Next stays armed off has_right).
-// Digits show whenever the count is known (o present and ≥ 0); hidden only on
-// a degraded (-1) probe and the dead-end no-article states (the null calls —
-// the armed "not started" placeholder keeps its full-backlog digits) — never
-// a spinner, never a ghost. The count rides the accessible name rather than a
-// separate live region — it changes on navigation, when the button is
-// re-announced anyway.
+// Digits show whenever the count is known (o present and ≥ 0); hidden only
+// while the chrome cannot count yet (-1: the view still opening, the cursor
+// not placed in it, nav.chromeOf) and on the dead-end no-article states (the
+// null calls — the armed "not started" placeholder keeps its full-backlog
+// digits) — never a spinner, never a ghost. The count rides the accessible
+// name rather than a separate live region — it changes on navigation, when
+// the button is re-announced anyway.
 // The count syncNextCount last painted (-1 = unknown/hidden), so the silent
 // post-refresh re-derive can tell a GROWN pending count — fresh arrivals — from
 // the ordinary tick-down of reading. Remembering it is the whole trick: nothing
 // here re-counts anything (nav.pendingRight/tallyWith owns that).
 let lastNextCount = -1
-function syncNextCount(o: IShowFeed | null) {
+function syncNextCount(o: IChrome | null) {
    const n = o ? o.right_count : -1
    lastNextCount = n
    el.nextCount.textContent = n >= 0 ? countBadge(n) : ""
@@ -135,12 +136,13 @@ function pulseNextPill() {
    restartAnimation(el.next, "srr-next-pulse", 900) // > the 0.5s animation
 }
 
-// Paint prev/next and the pending pill from one probe result. `pulseOnGrowth`
-// is true only when the store gained articles since the last paint (the
-// readerChrome effect's call, S21): a count that merely ticked down, came back
-// from an unknown probe (-1), or moved because the user flipped Show-read or
-// rewound a frontier is not an arrival and stays silent.
-export function applyChrome(o: IShowFeed, pulseOnGrowth: boolean): void {
+// Paint prev/next and the pending pill from one chrome: a landing's (render)
+// or the readerChrome effect's projection. `pulseOnGrowth` is true only when
+// the store gained articles since the last paint (the effect's call, S21): a
+// count that merely ticked down, came back from an unknown one (-1), or moved
+// because the user flipped Show-read or rewound a frontier is not an arrival
+// and stays silent.
+export function applyChrome(o: IChrome, pulseOnGrowth: boolean): void {
    el.prev.disabled = !o.has_left
    el.next.disabled = !o.has_right
    const before = lastNextCount
@@ -229,8 +231,8 @@ onChange(
 )
 // State a restore has QUEUED but not yet applied (currentTime is only settable
 // once duration is known). Without this a second render of the same article
-// before the metadata lands — a re-route, a post-refresh re-probe — would
-// harvest the element's still-untouched values and throw the real ones away.
+// before the metadata lands — a re-route, say — would harvest the element's
+// still-untouched values and throw the real ones away.
 const pendingRestore = new WeakMap<HTMLMediaElement, MediaState>()
 
 function harvestMediaState(): void {

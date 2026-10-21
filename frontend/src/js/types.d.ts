@@ -10,13 +10,20 @@ declare const process: { env: { NODE_ENV: string } }
 
 type IArticle = import("./format.gen").IArticleWire
 
-interface IShowFeed {
+// The reader chrome for the article on screen: what ‹ and Next arm and what
+// the next pill counts. nav.chromeOf projects it over the lane window, and a
+// landing carries its own in the IShowFeed below.
+interface IChrome {
    has_left: boolean
    has_right: boolean
    // The next pill's count (nav.ts aheadOf, design §6.5): what → still has
    // from this article — the ★ Saved ghost's countdown, else the view's. -1 =
-   // unknown: the pill hides its digits but next still works off has_right.
+   // unknown (the view still opening, the cursor not placed in it): the pill
+   // hides its digits but next still works off has_right.
    right_count: number
+}
+
+interface IShowFeed extends IChrome {
    article: IArticle
    // True only for the synthetic "(no matching articles)" placeholder.
    placeholder?: boolean

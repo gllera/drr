@@ -11,8 +11,11 @@
 // The flush is SYNCHRONOUS at the end of the outermost batch — no scheduler, no
 // microtask. A write returns only after every effect it feeds has run, except
 // the ones that choose to wait: effects.ts's deferred paints skip while
-// model.rendering is held and run when the command's hold is released. The only
-// asynchrony anywhere in this module is a resource loader's own promise.
+// model.rendering is held and run when the command's hold is released. Nothing
+// in this module is asynchronous (D126 removed its one async primitive,
+// `resource`): an effect that fetches guards its own late answer (effects.ts's
+// restingPane), and a projection that cannot answer yet starts what it needs
+// and re-runs off the atom the answer moves (nav.chromeOf).
 
 export interface Signal<T> {
    (): T
@@ -21,12 +24,6 @@ export interface Signal<T> {
 }
 
 export type Equals<T> = (a: T, b: T) => boolean
-
-export interface Resource<T> {
-   value(): T | undefined
-   pending(): boolean
-   error(): unknown
-}
 
 // A flush that needs more passes than this is an effect cycle — a bug, not a retry.
 export const MAX_FLUSH_ITERATIONS = 100
@@ -300,60 +297,6 @@ export function untracked<T>(fn: () => T): T {
       return fn()
    } finally {
       tracking = prev
-   }
-}
-
-// An async derivation over the primitive (semantic 9): an effect that reads
-// deps(), and for a key it has not already started, runs loader(key) under a
-// fresh token. Only the newest run may publish — the token guard the reader's
-// old hand-rolled chrome re-probe did by hand, now the `readerChrome` effect
-// in `effects.ts`.
-export function resource<K, T>(
-   deps: () => K,
-   loader: (key: K) => Promise<T>,
-   keyEquals: Equals<K> = Object.is,
-): Resource<T> {
-   const value = signal<T | undefined>(undefined)
-   const busy = signal(false)
-   const error = signal<unknown>(undefined)
-   let token = 0
-   let started = false
-   let lastKey: K | undefined
-   effect(() => {
-      const key = deps()
-      if (started && keyEquals(lastKey as K, key)) return
-      started = true
-      lastKey = key
-      const my = ++token
-      busy.set(true)
-      error.set(undefined)
-      let run: Promise<T>
-      try {
-         run = untracked(() => loader(key))
-      } catch (e) {
-         run = Promise.reject(e)
-      }
-      run.then(
-         (v) => {
-            if (my !== token) return
-            batch(() => {
-               value.set(v)
-               busy.set(false)
-            })
-         },
-         (e: unknown) => {
-            if (my !== token) return
-            batch(() => {
-               error.set(e)
-               busy.set(false)
-            })
-         },
-      )
-   })
-   return {
-      value: () => value(),
-      pending: () => busy(),
-      error: () => error(),
    }
 }
 

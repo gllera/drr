@@ -8,6 +8,12 @@
 // from the reader lands on it — no article, the lane's label over its unread
 // backlog, Next armed — and the first article is shown, and marked, one step
 // later. The first case below pins that entry and the two steps from it.
+//
+// A Show-read flip under an open article is an explicit entry with no landing:
+// the arrows and the pill re-derive over the new view as a synchronous
+// projection (D126), which opens that view itself in the single-surface
+// reader and places an article the unread view does not list. The last case
+// pins both, through the real lane sheet.
 import type { Browser, Page } from "puppeteer"
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest"
 
@@ -15,7 +21,18 @@ import { startDrr, type DrrServe } from "../drr-serve"
 import { nItems, rssFeed } from "../fixtures"
 import { feedServer, type FeedServer } from "../harness"
 import { launchBrowser, waitReader, waitTitle } from "./helpers"
-import { $pill, api, fetchInTurn, openLaneSheet, openPage, settled, waitPill } from "./kit"
+import {
+   $pill,
+   api,
+   fetchInTurn,
+   mark,
+   openLaneSheet,
+   openPage,
+   settled,
+   since,
+   waitPill,
+   waitSheetClosed,
+} from "./kit"
 
 // Feeds seeded in turn (fetchInTurn, D75) → ids 0,1 = news (feed 0) · 2,3 = sport (feed 1, newest).
 const news = nItems(2, "news", 0)
@@ -122,6 +139,57 @@ describe("browser: reader edge states", () => {
          await page.keyboard.press("ArrowLeft")
          await waitBell(page)
          expect(await page.$eval(".srr-title", (e) => e.textContent)).toBe("news title 0")
+      } finally {
+         await close()
+      }
+   })
+
+   it("a Show-read flip under an open article re-arms ‹ and Next over the new view, with no landing", async () => {
+      await api(d).read([0], true) // news title 0 read; 2 and 3 (sport) unread
+      const [page, close] = await openPage(browser, `${d.baseUrl}#1`, {
+         wait: waitReader,
+         storage: { "srr-unread-only": "1" },
+      })
+      // The arrows as the DOM shows them: disabled ‹, disabled Next, the pill.
+      const arrows = (want: [boolean, boolean, string]) =>
+         page.waitForFunction(
+            (w) =>
+               (document.querySelector(".srr-prev") as HTMLButtonElement).disabled === w[0] &&
+               (document.querySelector(".srr-next") as HTMLButtonElement).disabled === w[1] &&
+               document.querySelector(".srr-next-count")?.textContent === w[2],
+            { timeout: 20_000 },
+            want,
+         )
+      const flipShowRead = async () => {
+         await openLaneSheet(page)
+         await page.click(".srr-picker-showread")
+         await page.keyboard.press("Escape")
+         await waitSheetClosed(page)
+      }
+      try {
+         // news title 1, shown and so read. The unread view lists 2 and 3 and
+         // its at-card: nothing unread below 1, so no ‹; two unread ahead.
+         await settled(page)
+         expect(await page.$eval(".srr-title", (e) => e.textContent)).toBe("news title 1")
+         await arrows([true, false, "2"])
+
+         // Show read on: the view that lists every article opens with no
+         // landing, and 0 is below 1 in it.
+         await flipShowRead()
+         await arrows([false, false, "2"])
+
+         // Show read off: the new unread view does not list 1 (read now). Its
+         // at=1 page places it, and the count comes back once that page landed.
+         const at = mark(d)
+         await flipShowRead()
+         await arrows([true, false, "2"])
+         expect(since(d, at, /^GET \/api\/list\?lane=all&unread=1&at=1&/)).toHaveLength(1)
+         expect(await page.evaluate(() => location.hash)).toBe("#1") // no landing anywhere
+         expect(await page.$eval(".srr-title", (e) => e.textContent)).toBe("news title 1")
+
+         // → steps on from 1's place in the lane: the next unread, not a jump.
+         await page.keyboard.press("ArrowRight")
+         await waitTitle(page, "sport title 0")
       } finally {
          await close()
       }

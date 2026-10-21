@@ -11,7 +11,6 @@ import { effect } from "./signals"
 // src/js, so admin/api.ts is not api.ts and player/state.ts is not state.ts.
 const OWNERS: Record<string, string> = {
    cursor: "nav.ts",
-   landed: "nav.ts",
    laneTokens: "nav.ts",
    unreadOnly: "nav.ts",
    saved: "saved.ts",
@@ -33,6 +32,7 @@ const OWNERS: Record<string, string> = {
    readRev: "readstate.ts",
    windowRev: "nav/window.ts",
    laneEpoch: "nav.ts",
+   viewOpened: "nav.ts", // D126
    sessionExpired: "api.ts",
 }
 
@@ -64,11 +64,12 @@ describe("model", () => {
       expect(model.saved()).toEqual([])
       expect(model.refreshError()).toBe("")
       expect(model.focus()).toBe("list")
-      for (const n of [model.landed, model.snapshot, model.storeGrown, model.profileRev]) expect(n()).toBe(0)
+      for (const n of [model.snapshot, model.storeGrown, model.profileRev]) expect(n()).toBe(0)
       for (const b of [model.rendering, model.split, model.paneHidden, model.readerPainted]) expect(b()).toBe(false)
       expect(model.printSplit()).toBe(null)
       expect(model.instance()).toBe("")
-      for (const n of [model.stateRev, model.readRev, model.windowRev, model.laneEpoch]) expect(n()).toBe(0)
+      for (const n of [model.stateRev, model.readRev, model.windowRev, model.laneEpoch, model.viewOpened])
+         expect(n()).toBe(0)
       expect(model.sessionExpired()).toBe(false)
    })
 

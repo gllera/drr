@@ -16,10 +16,11 @@
 // resident state or its counts change, model.readRev when the read-flag
 // overlay does (this tab's marks, an acknowledgement, another tab's write),
 // model.windowRev when a lane window absorbs a page, model.laneEpoch on every
-// explicit lane entry, model.instance when the server's database is replaced.
+// explicit lane entry, model.viewOpened when the entered lane's view has
+// opened, model.instance when the server's database is replaced.
 import { layout, type Layout } from "./layout"
 import * as model from "./model"
-import { arrayEqual, diffed, effect, resource, signal, untracked } from "./signals"
+import { arrayEqual, diffed, effect, signal, untracked } from "./signals"
 
 // An effect whose body must not run inside a command (D3, S16): it tracks
 // `inputs`, waits out model.rendering, and runs once per change of the input
@@ -48,10 +49,10 @@ export interface EffectSurfaces {
    // pickerStatus: refill an OPEN settings menu's status footer (a no-op when closed).
    refreshSettingsStatus(): void
 
-   // readerChrome: probe the article on screen (nav.probeCurrent) and paint its
-   // prev/next + pending pill (reader.applyChrome).
-   probeChrome(): Promise<IShowFeed | null>
-   applyChrome(o: IShowFeed, pulseOnGrowth: boolean): void
+   // readerChrome: project the chrome of the article on screen (nav.chromeOf)
+   // and paint its prev/next + pending pill (reader.applyChrome).
+   chromeOf(): IChrome | null
+   applyChrome(o: IChrome, pulseOnGrowth: boolean): void
    // saveButton: the ★ toggle (reader.paintSaveButton).
    paintSaveButton(canSave: boolean, saved: boolean): void
    // laneLabel: the lane capsule's label, tint and accessible name.
@@ -84,17 +85,7 @@ export interface EffectSurfaces {
    onPaintError(e: unknown): void
 }
 
-export interface Effects {
-   // guard() calls this before its fn(): forget any landing a dropped render
-   // never consumed, so this command records its own.
-   beginLanding(): void
-   // guard() calls this right after reader.render(o), while model.rendering is
-   // still held: the chrome it just painted is current for the inputs the
-   // landing committed (D3).
-   markChromePainted(): void
-}
-
-export function registerEffects(s: EffectSurfaces): Effects {
+export function registerEffects(s: EffectSurfaces): void {
    // A surface that throws is that surface's bug, not the writer's. Signals
    // semantic 7 would rethrow it from whichever model write triggered the flush
    // — an owner half-way through its bookkeeping, or guard() about to release
@@ -144,75 +135,48 @@ export function registerEffects(s: EffectSurfaces): Effects {
       paint(s.refreshSettingsStatus)
    })
 
-   // ── readerChrome (D3) ───────────────────────────────────────────────────────
-   // prev/next + the pending pill for the article the pane shows, re-derived
-   // whenever something it counts moved WITHOUT a render: a mark, a Show-read
-   // flip, a state refresh, a row swipe, a page the window absorbed, another
-   // tab's mark. A landing is
-   // painted by reader.render from the IShowFeed showFeed already computed, so
-   // guard() holds model.rendering across it and records the key it painted;
-   // the resource starts nothing for those inputs, and a landing costs exactly
-   // the probes it cost before this effect existed.
-   const chromeKey = (): unknown[] => {
-      const c = model.cursor()
-      return [
-         c.chron,
-         c.feedId,
-         model.laneTokens(),
-         model.unreadOnly(),
-         model.laneEpoch(),
-         model.readRev(),
-         model.stateRev(),
-         model.saved(),
-         model.windowRev(),
-         model.snapshot(),
-         model.instance(),
-      ]
-   }
-   let paintedKey: unknown[] | null = null
+   // ── readerChrome (D126) ──────────────────────────────────────────────────
+   // prev/next + the pending pill for the live article: a synchronous
+   // projection over the lane window (nav.chromeOf), re-derived whenever
+   // something it counts moved without a render — a mark, a Show-read flip, a
+   // state refresh, a row swipe, a page the window absorbed, the view opening,
+   // another tab's mark. Deferred: a landing's render paints the chrome its own
+   // IShowFeed carries, and this runs once after the command, over the state
+   // the command left, a write made while the landing awaited included. What
+   // chromeOf cannot answer yet (no view open, a cursor the ordered view does
+   // not list) it starts, and the atom that answer moves (model.viewOpened,
+   // model.windowRev) brings this back.
    let paintedGrowth = untracked(() => model.storeGrown())
-   // The chrome inputs as the landing COMMITTED them: nav's resolve() writes the
-   // cursor, its read mark and model.landed in one batch, so this runs once per
-   // landing with all of them in place. A write that lands later, while the
-   // landing's awaits are still pending (another tab's mark, a row ★), is not in what
-   // reader.render is about to paint — so markChromePainted records this key
-   // rather than the one current at paint time, and that later write still gets
-   // its probe. Keyed on model.landed, not the cursor: a landing on the row the
-   // list already selected leaves the cursor where it was, and a list command's
-   // cursor seed under its own hold is not a landing at all.
-   let landingKey: unknown[] | null = null
-   effect(() => {
-      model.landed()
-      if (untracked(() => model.rendering())) landingKey = untracked(chromeKey)
-   })
-   const chrome = resource<unknown[] | null, IShowFeed | null>(
+   deferred(
       () => {
-         const live = layout().readerLive
-         const key = chromeKey()
-         if (model.rendering() || !live) return null
-         return paintedKey !== null && arrayEqual(key, paintedKey) ? null : key
+         const c = model.cursor()
+         return [
+            layout().readerLive,
+            c.chron,
+            c.feedId,
+            model.laneTokens(),
+            model.unreadOnly(),
+            model.laneEpoch(),
+            model.viewOpened(),
+            model.readRev(),
+            model.stateRev(),
+            model.saved(),
+            model.windowRev(),
+            model.snapshot(),
+            model.instance(),
+         ]
       },
-      (key) => (key === null ? Promise.resolve(null) : s.probeChrome()),
-      (a, b) => a === b || (a !== null && b !== null && arrayEqual(a, b)),
+      ([live]) => {
+         if (!live) return
+         paint(() => {
+            const o = s.chromeOf()
+            if (o === null) return
+            const grown = model.storeGrown()
+            s.applyChrome(o, grown !== paintedGrowth)
+            paintedGrowth = grown // after the paint: one that threw still pulses on the next
+         })
+      },
    )
-   effect(() => {
-      const o = chrome.value()
-      // Tracked, not untracked: a probe that resolves to the SAME object a
-      // prior probe already applied (a static fake, or a store that genuinely
-      // hasn't changed) must still repaint — the input that triggered it (a
-      // mark, a page) is real even when the projected chrome isn't.
-      // Reading pending() here is what makes a settled fetch retrigger this
-      // effect regardless of the resolved value's identity. A failed probe
-      // applies nothing: the resource keeps the previous value, which describes
-      // different inputs.
-      if (!o || chrome.pending() || chrome.error() !== undefined) return
-      paint(() => {
-         const grown = model.storeGrown()
-         s.applyChrome(o, grown !== paintedGrowth)
-         paintedGrowth = grown
-         paintedKey = chromeKey()
-      })
-   })
 
    // ── saveButton (S20) ────────────────────────────────────────────────────────
    // Synchronous: a star written anywhere — the reader's button, a row's star, a
@@ -389,16 +353,4 @@ export function registerEffects(s: EffectSurfaces): Effects {
          if (s.pickerOpen()) paint(s.renderPicker)
       },
    )
-
-   return {
-      beginLanding: () => {
-         landingKey = null
-      },
-      markChromePainted: () =>
-         untracked(() => {
-            paintedKey = landingKey ?? chromeKey()
-            landingKey = null
-            paintedGrowth = model.storeGrown()
-         }),
-   }
 }

@@ -7,14 +7,10 @@ import {
    effect,
    MAX_FLUSH_ITERATIONS,
    onChange,
-   resource,
    shallowEqual,
    signal,
    untracked,
 } from "./signals"
-
-// One macrotask: long enough for a resource loader's promise and its .then to land.
-const tick = () => new Promise((r) => setTimeout(r))
 
 describe("signal (semantic 1)", () => {
    it("reads its value, and set() replaces it", () => {
@@ -283,72 +279,6 @@ describe("synchronous by construction (semantic 10)", () => {
       s.set(9)
       expect(c()).toBe(10)
       expect(mirrored).toBe(10)
-   })
-})
-
-describe("resource (semantic 9)", () => {
-   it("starts the loader for the current key and publishes value and pending", async () => {
-      const key = signal(1)
-      const r = resource(key, async (k) => `v${k}`)
-      expect(r.pending()).toBe(true)
-      await tick()
-      expect(r.value()).toBe("v1")
-      expect(r.pending()).toBe(false)
-   })
-
-   it("does nothing when the key is equal to the last started key", async () => {
-      const key = signal(1)
-      const loader = vi.fn(async (k: number) => k)
-      resource(() => key() % 2, loader)
-      key.set(3) // same parity → same key
-      await tick()
-      expect(loader).toHaveBeenCalledTimes(1)
-   })
-
-   it("honours keyEquals", async () => {
-      const key = signal([1, 2])
-      const loader = vi.fn(async () => 0)
-      resource(key, loader, arrayEqual)
-      key.set([1, 2])
-      await tick()
-      expect(loader).toHaveBeenCalledTimes(1)
-   })
-
-   it("drops a stale result when a newer run started meanwhile", async () => {
-      const key = signal(1)
-      const resolvers = new Map<number, (v: string) => void>()
-      const r = resource(key, (k) => new Promise<string>((res) => resolvers.set(k, res)))
-      key.set(2)
-      resolvers.get(2)!("two")
-      await tick()
-      resolvers.get(1)!("one") // the superseded run lands last
-      await tick()
-      expect(r.value()).toBe("two")
-   })
-
-   it("keeps the last good value across a failed reload, and exposes the error", async () => {
-      const key = signal(1)
-      const r = resource(key, async (k) => {
-         if (k === 2) throw new Error("boom")
-         return k
-      })
-      await tick()
-      key.set(2)
-      await tick()
-      expect(r.value()).toBe(1)
-      expect((r.error() as Error).message).toBe("boom")
-      expect(r.pending()).toBe(false)
-   })
-
-   it("a synchronous throw in the loader lands in error(), not out of the write", async () => {
-      const key = signal(1)
-      const r = resource(key, (k) => {
-         if (k === 2) throw new Error("sync")
-         return Promise.resolve(k)
-      })
-      expect(() => key.set(2)).not.toThrow()
-      await tick()
-      expect((r.error() as Error).message).toBe("sync")
    })
 })
 

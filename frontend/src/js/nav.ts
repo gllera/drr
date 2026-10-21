@@ -55,7 +55,7 @@ export type { LaneView } from "./nav/window"
 
 // ── The cursor ───────────────────────────────────────────────────────────────
 // The article on screen and its feed (−1 = none), in model.cursor, written only
-// here. Read UNTRACKED: nav runs inside effects (probeCurrent, the badges), and
+// here. Read UNTRACKED: nav runs inside effects (chromeOf, the badges), and
 // a nav read must never subscribe the effect that called it.
 function cursorChron(): number {
    return untracked(() => model.cursor()).chron
@@ -80,12 +80,15 @@ export function setUnreadOnly(on: boolean) {
 // One record per explicit entry (§7.2): the lane, the filter it was entered
 // with, the laneEpoch it bumped, and its view once a command opened it. A
 // record is replaced, never reused, so `a !== active` is "superseded".
+// `placing` is the id chromeOf asked the view to place (an at=<id> page, so
+// it asks once per id), null for none.
 interface Active {
    readonly lane: Lane
    readonly unread: boolean
    readonly epoch: number
    view: LaneView | null
    opening: Promise<LaneView> | null
+   placing: number | null
 }
 
 // The requests a view sends, wired to the real core (design §6.1): the window
@@ -102,7 +105,7 @@ const deps: WindowDeps = {
 
 // The boot lane is an EMPTY all until a route resolves the real one: the state
 // is not installed when this module evaluates.
-let active: Active = { lane: makeLane([]), unread: isUnreadOnly(), epoch: 0, view: null, opening: null }
+let active: Active = { lane: makeLane([]), unread: isUnreadOnly(), epoch: 0, view: null, opening: null, placing: null }
 
 // An explicit entry (§7.2): a pick, a cycle, a back/forward step onto ANOTHER
 // lane, a Show-read flip, a search keystroke, an instance change. It bumps
@@ -112,7 +115,7 @@ function enter(lane: Lane): Active {
    if (active.lane.spec.kind === "search") abortSearch()
    const epoch = untracked(() => model.laneEpoch()) + 1
    // The record first: an effect the atoms below wake reads the new lane.
-   active = { lane, unread: isUnreadOnly(), epoch, view: null, opening: null }
+   active = { lane, unread: isUnreadOnly(), epoch, view: null, opening: null, placing: null }
    batch(() => {
       model.laneEpoch.set(epoch)
       model.laneTokens.set([...lane.tokens])
@@ -142,9 +145,9 @@ export function isStaleLanding(e: unknown): boolean {
 
 // A reading step with no member beyond the cursor in its direction: the
 // lane's end (design §6.1). It is no failure: a chrome armed before the end
-// was known (probeCurrent's fallback after a placing page failed) steps into
-// it. app.ts's guard answers it as a disabled arrow does, with the margin
-// bell (laneEndSide), never the error popup.
+// was known (chromeOf's fallback while a placing page is out, or after it
+// failed) steps into it. app.ts's guard answers it as a disabled arrow does,
+// with the margin bell (laneEndSide), never the error popup.
 class LaneEnd extends Error {
    readonly side: "prev" | "next"
    constructor(side: "prev" | "next") {
@@ -167,7 +170,8 @@ function budget(): number {
 // Open `a`'s view, or share the open already under way. An ordered lane opens
 // at first_unread after the outbox drained (§5.3), or at the anchor a #pos asks
 // for; ★ Saved with its saved list; search with its query, at its newest match
-// or the #pos's anchor (D88).
+// or the #pos's anchor (D88). Holding the active lane's view moves
+// model.viewOpened: nav.view() answers from it from then on (D126).
 function openView(a: Active, o: { deadline: number; anchor?: Anchor }): Promise<LaneView> {
    if (a.view !== null) return Promise.resolve(a.view)
    if (a.opening === null) {
@@ -182,7 +186,9 @@ function openView(a: Active, o: { deadline: number; anchor?: Anchor }): Promise<
       a.opening = p
       p.then(
          (v) => {
-            if (a.opening === p) a.view = v
+            if (a.opening !== p) return
+            a.view = v
+            if (a === active) model.viewOpened.update((n) => n + 1)
          },
          () => {
             if (a.opening === p) a.opening = null
@@ -339,13 +345,16 @@ function lookaheadOf(v: LaneView, id: number, dir: Dir, n: number): number[] {
 
 // The reader chrome, synchronously over the view (§7.7): has-left/right from
 // the neighbours (a null counts: a page will answer), the pill from the view.
-function showFeed(article: IArticleWire, v: LaneView, id: number): IShowFeed {
+function chromeFor(v: LaneView, id: number): IChrome {
    return {
-      article,
       has_left: neighbour(v, id, "back") !== -1,
       has_right: neighbour(v, id, "forward") !== -1,
       right_count: aheadOf(v, id),
    }
+}
+
+function showFeed(article: IArticleWire, v: LaneView, id: number): IShowFeed {
+   return { article, ...chromeFor(v, id) }
 }
 
 // ── Landings ──────────────────────────────────────────────────────────────────
@@ -395,9 +404,9 @@ function markShown(v: LaneView, id: number): void {
    readstate.mark([{ id, f: v.card(id)?.f ?? -1, read: v.effectiveRead(id) }], true)
 }
 
-// The article for a landing or a re-probe: its body, or its tombstone when it
-// answered 410 and the view holds its card. Without a card a 410 is the
-// caller's: every landing target is a card the view holds (§7.6).
+// The article for a landing: its body, or its tombstone when it answered 410
+// and the view holds its card. Without a card a 410 is the caller's: every
+// landing target is a card the view holds (§7.6).
 async function articleOf(v: LaneView, id: number, deadline?: number): Promise<IArticleWire> {
    try {
       return await data.loadArticle(id, { deadline })
@@ -412,12 +421,9 @@ async function resolve(target: number, c: Committed): Promise<IShowFeed> {
    // Load first; the cursor commits only on success, so a retry replays it.
    const article = await articleOf(c.v, target, c.deadline)
    if (c.a !== active) throw new SupersededLanding()
-   // One landing is ONE flush: the cursor, the landing counter and the hash.
+   // One landing is ONE flush: the cursor, the hash and the read mark.
    batch(() => {
       model.cursor.set({ chron: target, feedId: article.f })
-      // The landing itself, which the cursor alone cannot say: a landing on the
-      // article the list already selected moves nothing else (effects.ts).
-      model.landed.update((n) => n + 1)
       // Any real landing moves off the just-unsaved ghost.
       clearSavedGhost()
       // Arriving at the article being prefetched keeps its loads: the rendered
@@ -474,7 +480,6 @@ function resolveNoMatch(a: Active, v: LaneView, replace: boolean): IShowFeed {
    if (a !== active) throw new SupersededLanding()
    batch(() => {
       model.cursor.set({ chron: -1, feedId: -1 })
-      model.landed.update((n) => n + 1)
       clearSavedGhost()
       abortPrefetch()
       updateHash(replace)
@@ -725,23 +730,44 @@ export async function listAnchor(): Promise<number> {
    return (await currentView()).seed(cursorChron())
 }
 
-// The reader chrome for the article already on screen, without re-rendering
-// it (after a refresh, a page, a mark): the article is warm in state.ts's LRU.
-export async function probeCurrent(): Promise<IShowFeed | null> {
+// The reader chrome for the article on screen (§7.7), synchronously over the
+// active view: the readerChrome effect's projection (D126), re-derived on
+// every input it counts without re-rendering the article. null with nothing on
+// screen. It reads no article, so a 410's tombstone is never fetched for it.
+//
+// What it cannot answer yet it starts, and meanwhile it answers with the
+// pill's digits hidden (right_count −1); what it started moves an atom the
+// effect re-runs on:
+//   - No view is open: an explicit entry (a Show-read flip) leaves none, and
+//     in the single-surface reader nothing else opens it — the list is hidden.
+//     It opens the view, both arrows off until model.viewOpened moves.
+//   - The ordered view does not list the cursor (the pane's article after a
+//     Show-read flip): it places it with the at=<id> page its step would send,
+//     which the step shares (admit). Until that page lands (model.windowRev)
+//     it answers what the step would do without it, stepFrom's fallback: no ←,
+//     and → toward the lane's landing. So it answers for an id no row has any
+//     more, whose page is not asked again; a page that failed is asked again
+//     on the next re-derivation.
+// A search asks nothing about a cursor it does not list (the pane a query left
+// in place, §7.5): its chrome is neighbour's, no ← and → while the search has
+// a match (operator decision 2026-10-20, amending D88).
+export function chromeOf(): IChrome | null {
    const id = cursorChron()
    if (id < 0) return null
-   const v = await currentView()
-   // A cursor the ordered view does not list (the pane's article after a
-   // Show-read flip) is placed first, by the same at=<id> page its step would
-   // send: a null neighbour would arm both arrows, and a step off the lane's end
-   // would reject into the error popup. One no row has, or a page that failed,
-   // gets stepFrom's fallback: no ←, and → only toward the landing. A search
-   // asks nothing about a cursor it does not list — the pane a query left in
-   // place (§7.5) is no row of it — and its chrome is neighbour's: no ←, → while
-   // the search has a match (operator decision 2026-10-20, amending D88).
-   const placed = v.spec.kind !== "ordered" || v.isMember(id) || (await admit(v, id, budget()).catch(() => false))
-   const f = showFeed(await articleOf(v, id), v, id)
-   return placed ? f : { ...f, has_left: false, has_right: v.landing() !== -1 }
+   const a = active
+   const v = a.view
+   if (v === null) {
+      void currentView().catch(() => {})
+      return { has_left: false, has_right: false, right_count: -1 }
+   }
+   if (v.spec.kind !== "ordered" || v.isMember(id)) return chromeFor(v, id)
+   if (a.placing !== id) {
+      a.placing = id
+      void admit(v, id, budget()).catch(() => {
+         if (a.placing === id) a.placing = null
+      })
+   }
+   return { has_left: false, has_right: v.landing() !== -1, right_count: -1 }
 }
 
 // The split view's resting pane (§7.5): exactly what the reader's placeholder

@@ -13,12 +13,9 @@ const tick = () => new Promise((r) => setTimeout(r))
 // another tab's write): the read-state revision moves.
 const read = () => model.readRev.update((n) => n + 1)
 
-const PROBED = {
-   article: { f: 1, a: 0, p: 0, t: "T", l: "", c: "" },
-   has_left: true,
-   has_right: true,
-   right_count: 2,
-} as IShowFeed
+const CHROME: IChrome = { has_left: true, has_right: true, right_count: 2 }
+// The resting panel nav.restingState answers: the placeholder IShowFeed.
+const PANEL: IShowFeed = { ...CHROME, article: { f: 1, a: 0, p: 0, t: "T", l: "", c: "" }, placeholder: true }
 
 function fakes() {
    return {
@@ -26,7 +23,7 @@ function fakes() {
       setListTitle: vi.fn(),
       applyUnreadTotal: vi.fn(),
       refreshSettingsStatus: vi.fn(),
-      probeChrome: vi.fn(async (): Promise<IShowFeed | null> => PROBED),
+      chromeOf: vi.fn((): IChrome | null => CHROME),
       applyChrome: vi.fn(),
       paintSaveButton: vi.fn(),
       paintLaneLabel: vi.fn(),
@@ -120,234 +117,108 @@ describe("pickerStatus", () => {
    })
 })
 
-describe("readerChrome (D3)", () => {
+describe("readerChrome (D126)", () => {
    const goLive = () =>
       signals.batch(() => {
          model.split.set(true)
          model.readerPainted.set(true)
          model.cursor.set({ chron: 5, feedId: 1 })
       })
-
-   it("probes when an input moves without a render, and applies the result", async () => {
+   const live = () => {
       const s = fakes()
       effects.registerEffects(s)
       goLive()
-      await tick()
-      s.probeChrome.mockClear()
+      s.chromeOf.mockClear()
       s.applyChrome.mockClear()
-      read() // a row swipe, another tab's mark — no render
-      await tick()
-      expect(s.probeChrome).toHaveBeenCalledTimes(1)
-      expect(s.applyChrome).toHaveBeenCalledWith(PROBED, false)
-   })
-
-   it("starts nothing for the inputs a render just painted", async () => {
-      const s = fakes()
-      const fx = effects.registerEffects(s)
-      model.rendering.set(true) // guard() holds it across fn() + render
-      signals.batch(() => {
-         model.split.set(true)
-         model.readerPainted.set(true)
-         model.cursor.set({ chron: 5, feedId: 1 })
-         read()
-      })
-      fx.markChromePainted()
-      model.rendering.set(false)
-      await tick()
-      expect(s.probeChrome).not.toHaveBeenCalled()
-   })
-
-   it("a write that lands while the landing's probes are awaited still gets its probe", async () => {
-      const s = fakes()
-      const fx = effects.registerEffects(s)
-      model.rendering.set(true) // guard() holds it across fn() + render
-      signals.batch(() => {
-         model.split.set(true)
-         model.readerPainted.set(true)
-         model.cursor.set({ chron: 5, feedId: 1 }) // resolve()'s commit…
-         read()
-         model.landed.update((n) => n + 1)
-      })
-      read() // …another tab's mark while the landing awaits
-      fx.markChromePainted() // reader.render painted the counts from BEFORE the merge
-      model.rendering.set(false)
-      await tick()
-      expect(s.probeChrome).toHaveBeenCalledTimes(1)
-   })
-
-   // A phone reader showed 5, went back to the list, and the list's own row step
-   // (no hold) left the cursor on 7.
-   const backOnTheListAt7 = async () => {
-      const s = fakes()
-      const fx = effects.registerEffects(s)
-      model.rendering.set(true)
-      signals.batch(() => {
-         model.focus.set("reader")
-         model.readerPainted.set(true)
-         model.cursor.set({ chron: 5, feedId: 1 })
-         read()
-         model.landed.update((n) => n + 1)
-      })
-      fx.markChromePainted()
-      model.rendering.set(false)
-      model.focus.set("list")
-      model.cursor.set({ chron: 7, feedId: 1 })
-      await tick()
-      s.probeChrome.mockClear()
-      return { s, fx }
+      return s
    }
 
-   it("a landing that does not move the cursor still records its own inputs, so a merge during showFeed gets its probe", async () => {
-      const { s, fx } = await backOnTheListAt7()
-      fx.beginLanding()
-      model.rendering.set(true) // guard(() => nav.goTo(7)) on the row the list selected
-      signals.batch(() => {
-         model.cursor.set({ chron: 7, feedId: 1 }) // unchanged
-         read() // the landing's own mark
-         model.landed.update((n) => n + 1)
-      })
-      read() // another tab's mark while the landing awaits
-      model.focus.set("reader")
-      fx.markChromePainted() // painted the counts from before the merge
-      model.rendering.set(false)
-      await tick()
-      expect(s.probeChrome).toHaveBeenCalledTimes(1)
-   })
-
-   it("a list command's cursor seed under its hold is not a landing: opening that row costs no probe", async () => {
-      const s = fakes()
-      const fx = effects.registerEffects(s)
-      model.rendering.set(true) // renderListSurface: list.render seeds the anchor row
-      model.cursor.set({ chron: 7, feedId: 1 })
-      model.rendering.set(false)
-      await tick()
-      fx.beginLanding()
-      model.rendering.set(true) // the user taps the highlighted row
-      signals.batch(() => {
-         model.cursor.set({ chron: 7, feedId: 1 }) // unchanged
-         read()
-         model.landed.update((n) => n + 1)
-      })
-      model.focus.set("reader")
-      model.readerPainted.set(true)
-      fx.markChromePainted() // painted exactly these inputs
-      model.rendering.set(false)
-      await tick()
-      expect(s.probeChrome).not.toHaveBeenCalled()
-   })
-
-   it("a guarded render with no landing of its own records the inputs it painted, not a stale landing's", async () => {
-      const s = fakes()
-      const fx = effects.registerEffects(s)
-      model.rendering.set(true) // a landing whose render was dropped (reclaimed mutex)
-      signals.batch(() => {
-         model.cursor.set({ chron: 3, feedId: 1 })
-         model.landed.update((n) => n + 1)
-      })
-      model.rendering.set(false)
-      await tick()
-      fx.beginLanding() // the next guard() starts
-      model.rendering.set(true)
-      signals.batch(() => {
-         model.split.set(true)
-         model.readerPainted.set(true)
-         model.cursor.set({ chron: 5, feedId: 1 }) // committed without a landing bump
-      })
-      fx.markChromePainted()
-      model.rendering.set(false)
-      await tick()
-      expect(s.probeChrome).not.toHaveBeenCalled()
-   })
-
-   it("a failed probe applies nothing, and the next input change probes again", async () => {
+   it("projects once the reader turns live, and paints what it projects", () => {
       const s = fakes()
       effects.registerEffects(s)
+      expect(s.chromeOf).not.toHaveBeenCalled()
       goLive()
-      await tick()
-      s.applyChrome.mockClear()
-      s.probeChrome.mockRejectedValueOnce(new Error("offline"))
-      read()
-      await tick()
-      expect(s.applyChrome).not.toHaveBeenCalled() // the previous probe's result is not re-applied
-      read()
-      await tick()
-      expect(s.probeChrome).toHaveBeenCalledTimes(3)
+      expect(s.chromeOf).toHaveBeenCalledTimes(1)
+      expect(s.applyChrome).toHaveBeenCalledExactlyOnceWith(CHROME, false)
+   })
+
+   it("projects synchronously when an input moves without a render, and applies the result", () => {
+      const s = live()
+      read() // a row swipe, another tab's mark — no render
+      expect(s.chromeOf).toHaveBeenCalledTimes(1)
+      expect(s.applyChrome).toHaveBeenCalledExactlyOnceWith(CHROME, false)
+   })
+
+   // A landing's render paints the chrome its own IShowFeed carries; the
+   // projection runs once after the command, over the state it left — a write
+   // that landed while the landing awaited (another tab's mark) included.
+   it("waits out a command, then projects once over the state it left", () => {
+      const s = live()
+      model.rendering.set(true) // guard() holds it across fn() + render
+      signals.batch(() => {
+         model.cursor.set({ chron: 6, feedId: 1 }) // resolve()'s commit…
+         read() // …with its own mark
+      })
+      read() // another tab's mark while the landing awaits
+      expect(s.chromeOf).not.toHaveBeenCalled()
+      model.rendering.set(false)
+      expect(s.chromeOf).toHaveBeenCalledTimes(1)
       expect(s.applyChrome).toHaveBeenCalledTimes(1)
    })
 
-   it("does not probe while the reader is not live", async () => {
+   it("a command that moved no chrome input projects nothing after it", () => {
+      const s = live()
+      model.rendering.set(true)
+      model.rendering.set(false)
+      expect(s.chromeOf).not.toHaveBeenCalled()
+   })
+
+   // What nav's chromeOf started settles by moving an atom: the view it opened
+   // (model.viewOpened), the at=<id> page that placed the cursor (windowRev).
+   it("re-projects on each read-API input: the counts, a page absorbed, the view opening, an explicit entry, an instance", () => {
+      const s = live()
+      for (const bump of [
+         () => model.stateRev.update((n) => n + 1),
+         () => model.windowRev.update((n) => n + 1),
+         () => model.viewOpened.update((n) => n + 1),
+         () => model.laneEpoch.update((n) => n + 1),
+         () => model.instance.set("inst-2"),
+      ])
+         bump()
+      expect(s.chromeOf).toHaveBeenCalledTimes(5)
+   })
+
+   it("projects nothing while the reader is not live", () => {
       const s = fakes()
       effects.registerEffects(s)
       read()
       model.snapshot.update((n) => n + 1)
-      await tick()
-      expect(s.probeChrome).not.toHaveBeenCalled()
+      model.viewOpened.update((n) => n + 1)
+      expect(s.chromeOf).not.toHaveBeenCalled()
    })
 
-   it("pulses only when articles arrived, never for a mark", async () => {
-      const s = fakes()
-      effects.registerEffects(s)
-      goLive()
-      await tick()
-      s.applyChrome.mockClear()
+   it("a layout move that leaves the chrome inputs alone projects nothing", () => {
+      const s = live()
+      model.paneHidden.set(true) // moves layout()'s identity, not readerLive
+      expect(s.chromeOf).not.toHaveBeenCalled()
+   })
+
+   it("a null projection paints nothing", () => {
+      const s = live()
+      s.chromeOf.mockReturnValue(null)
+      read()
+      expect(s.applyChrome).not.toHaveBeenCalled()
+   })
+
+   it("pulses only when articles arrived, never for a mark", () => {
+      const s = live()
       signals.batch(() => {
          model.snapshot.update((n) => n + 1)
          model.storeGrown.update((n) => n + 1)
       })
-      await tick()
-      expect(s.applyChrome).toHaveBeenLastCalledWith(PROBED, true)
+      expect(s.applyChrome).toHaveBeenLastCalledWith(CHROME, true)
       read()
-      await tick()
-      expect(s.applyChrome).toHaveBeenLastCalledWith(PROBED, false)
-   })
-
-   it("re-probes on each read-API input: the counts, a page absorbed, an explicit entry, an instance", async () => {
-      const s = fakes()
-      effects.registerEffects(s)
-      goLive()
-      await tick()
-      s.probeChrome.mockClear()
-      for (const bump of [
-         () => model.stateRev.update((n) => n + 1),
-         () => model.windowRev.update((n) => n + 1),
-         () => model.laneEpoch.update((n) => n + 1),
-         () => model.instance.set("inst-2"),
-      ]) {
-         bump()
-         await tick()
-      }
-      expect(s.probeChrome).toHaveBeenCalledTimes(4)
-   })
-
-   it("a layout move that leaves the chrome inputs alone starts no probe", async () => {
-      const s = fakes()
-      effects.registerEffects(s)
-      goLive()
-      await tick()
-      expect(s.probeChrome).toHaveBeenCalledTimes(1) // the initial probe+apply, which stamps paintedKey
-      s.probeChrome.mockClear()
-      // A pane hide/show moves layout()'s identity without touching readerLive or
-      // any chrome input: the resource's keyEquals absorbs it. (The paintedKey
-      // dedup itself is pinned by "starts nothing for the inputs a render just
-      // painted".)
-      model.paneHidden.set(true)
-      await tick()
-      expect(s.probeChrome).not.toHaveBeenCalled()
-   })
-
-   it("drops a probe superseded by a newer input", async () => {
-      const lands: Array<(o: IShowFeed) => void> = []
-      const s = fakes()
-      s.probeChrome.mockImplementation(() => new Promise<IShowFeed>((res) => lands.push(res)))
-      effects.registerEffects(s)
-      goLive()
-      model.cursor.set({ chron: 6, feedId: 1 })
-      const newer = { ...PROBED, right_count: 1 }
-      lands[1](newer)
-      await tick()
-      lands[0](PROBED)
-      await tick()
-      expect(s.applyChrome.mock.calls).toEqual([[newer, false]])
+      expect(s.applyChrome).toHaveBeenLastCalledWith(CHROME, false)
    })
 })
 
@@ -401,7 +272,6 @@ describe("readCount", () => {
 })
 
 describe("restingPane (D4)", () => {
-   const PANEL = { ...PROBED, placeholder: true } as IShowFeed
    const splitList = () =>
       signals.batch(() => {
          model.split.set(true)
@@ -710,7 +580,7 @@ describe("pickerRows", () => {
 describe("one landing, one run each", () => {
    it("a guarded landing runs exactly the effects its writes feed, once each", async () => {
       const s = fakes()
-      const fx = effects.registerEffects(s)
+      effects.registerEffects(s)
       s.pickerOpen.mockReturnValue(true)
       signals.batch(() => {
          model.split.set(true)
@@ -729,7 +599,6 @@ describe("one landing, one run each", () => {
          model.cursor.set({ chron: 2, feedId: 1 })
          read()
       })
-      fx.markChromePainted()
       model.rendering.set(false)
       await tick()
 
@@ -738,8 +607,8 @@ describe("one landing, one run each", () => {
       expect(s.paintSaveButton).toHaveBeenCalledTimes(1) // cursor moved
       expect(s.followListCursor).toHaveBeenCalledTimes(1) // split + live + moved
       expect(s.renderPicker).toHaveBeenCalledTimes(1) // the read state moved, picker open
-      expect(s.probeChrome).not.toHaveBeenCalled() // render painted it
-      expect(s.applyChrome).not.toHaveBeenCalled()
+      expect(s.chromeOf).toHaveBeenCalledTimes(1) // the cursor moved: one projection, after the command
+      expect(s.applyChrome).toHaveBeenCalledTimes(1)
       expect(s.refreshListRows).not.toHaveBeenCalled()
       expect(s.reconcileList).not.toHaveBeenCalled()
       expect(s.listGrown).not.toHaveBeenCalled()
@@ -778,6 +647,7 @@ describe("a surface that throws", () => {
       { surface: "applyUnreadTotal", drive: read },
       { surface: "setListTitle", drive: () => model.laneTokens.set(["news"]) },
       { surface: "refreshSettingsStatus", drive: () => model.refreshError.set("boom") },
+      { surface: "chromeOf", drive: live },
       { surface: "applyChrome", drive: live },
       { surface: "paintSaveButton", drive: () => model.saved.set([3]) },
       { surface: "paintLaneLabel", drive: () => model.instance.set("inst-2") },
@@ -785,7 +655,7 @@ describe("a surface that throws", () => {
       {
          surface: "renderResting",
          drive: (s) => {
-            s.restingState.mockResolvedValue({ ...PROBED, placeholder: true })
+            s.restingState.mockResolvedValue(PANEL)
             signals.batch(() => {
                model.split.set(true)
                model.focus.set("list")

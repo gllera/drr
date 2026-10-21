@@ -24,7 +24,7 @@ The reader's sanitizer, split out of `fmt.ts` (which keeps the time, size and la
 The reader's derived rendering. A mutation is a write to a `model.ts` atom; every paint that
 projects the model is an effect in `effects.ts`; nothing has to be told.
 
-**`signals.ts`** is a leaf: `signal`, `computed`, `effect`, `batch`, `untracked`, `resource`, `onChange` (fire on every change after the first), plus the `shallowEqual`/`arrayEqual` cutoffs. A throwing `computed` caches the throw as its value and rethrows on read. Version-based pull — a write bumps a version and marks dependents stale, a flush re-validates them, so a `computed` that recomputes to an equal value does not re-run its readers. Effects flush **synchronously, in creation order, at the end of the outermost batch**; there is no scheduler and no microtask. That is what keeps `guard()` reasoning intact: when `await fn()` returns, every derived paint for its writes has run. A flush past 100 passes throws `signals: effect cycle`.
+**`signals.ts`** is a leaf: `signal`, `computed`, `effect`, `batch`, `untracked`, `onChange` (fire on every change after the first), `diffed` (the prime-then-diff machine under `onChange` and `effects.ts`'s `deferred`), plus the `shallowEqual`/`arrayEqual` cutoffs. Nothing in it is asynchronous. A throwing `computed` caches the throw as its value and rethrows on read. Version-based pull — a write bumps a version and marks dependents stale, a flush re-validates them, so a `computed` that recomputes to an equal value does not re-run its readers. Effects flush **synchronously, in creation order, at the end of the outermost batch**; there is no scheduler and no microtask. That is what keeps `guard()` reasoning intact: when `await fn()` returns, every derived paint for its writes has run. A flush past 100 passes throws `signals: effect cycle`.
 
 **Ownership.** Each atom has exactly one writer, always spelled `model.<atom>.set(` / `.update(`
 through `import * as model`. The owner table is `model.test.ts`'s `OWNERS`: the test scans the
@@ -51,8 +51,17 @@ real table against fakes; that table, with each effect's inputs, is the referenc
   `deferred` helper (wait out `rendering`, run once per input change). The list commands hold it
   across their lane write so the list is not rebuilt twice.
 - *Surfaces are called under `untracked()`,* so a surface that reads a signal cannot widen an
-  effect's dependencies. A new effect that fetches must be a `resource` keyed on the inputs it
-  reads.
+  effect's dependencies.
+- *A projection does not await* (D126). The reader chrome (`readerChrome`) is `nav.chromeOf()`,
+  synchronous over the lane window. What it cannot answer yet it starts, answering meanwhile with
+  the pill's digits hidden: it opens a view no command opened (after a Show-read flip the
+  single-surface reader has no list to open it), both arrows off; it places a cursor the ordered
+  view does not list with the `at=<id>` page the step would send (and shares), arming what the
+  step would do without it (no ←, → toward the landing). The atom the answer moves re-runs the
+  effect: `model.viewOpened` (nav holds the view only after the page the open absorbed moved
+  `windowRev`), then `model.windowRev`. A landing's render paints the chrome its `IShowFeed`
+  carries, and the deferred projection repaints it once after the command. The one effect that
+  awaits a fetch, `restingPane`, drops or retries its own late answer.
 - *Tests:* after `vi.resetModules()`, import `./model` (and `./signals`) dynamically in the same
   registry as the module under test; a static `import * as model` then names another instance.
 

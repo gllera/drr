@@ -16,10 +16,6 @@ export type Focus = "list" | "reader"
 
 // ── What is on screen ─────────────────────────────────────────────────────────
 export const cursor = signal<Cursor>({ chron: -1, feedId: -1 }, (a, b) => a.chron === b.chron && a.feedId === b.feedId)
-// Bumped once per landing nav commits (resolve/resolveNoMatch), inside the
-// landing's own batch — a list command's cursor seed and nav.select are not
-// landings. effects.ts records the chrome inputs a landing committed off it.
-export const landed = signal(0)
 // The lane's identity; nav derives its membership.
 export const laneTokens = signal<readonly string[]>([], arrayEqual)
 export const unreadOnly = signal(false)
@@ -69,6 +65,11 @@ export const readRev = signal(0)
 export const windowRev = signal(0)
 // Bumped by every explicit lane entry (nav.ts); a view's identity includes it.
 export const laneEpoch = signal(0)
+// Bumped when the active lane's view has opened (nav.ts): nav.view() answers
+// from it from then on, where an entry left a view over nothing. The page the
+// open absorbed moved windowRev before nav held the view, so the synchronous
+// readers of nav.view() (the readerChrome effect) re-run off this (D126).
+export const viewOpened = signal(0)
 // Set by api.ts when a response proves the session expired (app.ts prompts a reload).
 export const sessionExpired = signal(false)
 

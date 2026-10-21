@@ -100,6 +100,10 @@ const urls = (): string[] => s.requests.map((r) => `${r.method} ${r.url}`)
 const lists = (): string[] => urls().filter((u) => u.startsWith("GET /api/list"))
 const LIST = (q: string): string => `GET /api/list?${q}&i=inst-1`
 const ART = (id: number): string => `GET /api/article/${id}?i=inst-1`
+// nav.chromeOf as the readerChrome effect calls it: again each time what it
+// started has answered (the view it opened, the at=<id> page it sent), until
+// the chrome is `want`.
+const chromeUntil = (want: Partial<IChrome>) => vi.waitFor(() => expect(nav.chromeOf()).toMatchObject(want))
 
 describe("views and epochs (§7.2)", () => {
    it("opens nothing before a command asks; the list's anchor opens all at first_unread, once", async () => {
@@ -254,18 +258,15 @@ describe("landings", () => {
       expect(hashes.slice(-3)).toEqual(["push #7!1", "push #4!1", "push #1!1"])
    })
 
-   it("a model.landed bump per landing, in the landing's one flush; select moves the cursor only", async () => {
+   it("select moves the cursor only: no load, no hash, nothing marked", async () => {
       await boot()
       await nav.switchFilter("1")
       await nav.right() // on 7
-      const landed = model.landed()
-      await nav.right()
-      expect(model.landed()).toBe(landed + 1)
+      await nav.right() // on 10
       s.requests.length = 0
       pf.calls.length = 0
       nav.select(4, 1)
       expect(model.cursor()).toEqual({ chron: 4, feedId: 1 })
-      expect(model.landed()).toBe(landed + 1)
       expect(urls()).toEqual([])
       expect(pf.calls).toEqual(["abort"]) // the media prefetched for the article left behind
       expect(hashes.at(-1)).toBe("push #10!1")
@@ -324,11 +325,36 @@ describe("landings", () => {
       await nav.goTo(4) // read already, so a member of the show-read view only; 3 was never shown
       nav.setUnreadOnly(true) // an explicit entry: the unread view lists 3, 5, 6, …
       s.requests.length = 0
-      await expect(nav.probeCurrent()).resolves.toMatchObject({ has_left: true, has_right: true })
+      await chromeUntil({ has_left: true, has_right: true, right_count: 7 })
       await expect(nav.right()).resolves.toMatchObject({ article: { t: "Story 5" } })
       // One at=<id> page placed it, for the chrome and the step alike.
       expect(lists()).toEqual([LIST("lane=all&unread=1&at=first_unread"), LIST("lane=all&unread=1&at=4")])
       expect(nav.currentChron()).toBe(5)
+   })
+
+   // The chrome is synchronous (D126): what it cannot answer yet it starts,
+   // and it answers "not known" meanwhile. In the single-surface reader nothing
+   // else opens the view a Show-read flip left unopened (the list is hidden),
+   // so chromeOf opens it; a cursor the new view does not list it places with
+   // the at=<id> page the step would send. Each answer moves an atom the
+   // readerChrome effect re-runs on: model.viewOpened, then model.windowRev.
+   it("after a Show-read flip the chrome opens the new view, then places the cursor, with the arrows off meanwhile", async () => {
+      await boot()
+      await nav.switchFilter("")
+      await nav.goTo(4)
+      nav.setUnreadOnly(true)
+      s.requests.length = 0
+      const opened = model.viewOpened()
+      expect(nav.chromeOf()).toEqual({ has_left: false, has_right: false, right_count: -1 }) // no view yet
+      await vi.waitFor(() => expect(model.viewOpened()).toBe(opened + 1))
+      expect(lists()).toEqual([LIST("lane=all&unread=1&at=first_unread")])
+      // Open, and 4 is no row of it: stepFrom's fallback (no ←, → toward the
+      // landing) while its at-card is asked for.
+      expect(nav.chromeOf()).toEqual({ has_left: false, has_right: true, right_count: -1 })
+      await vi.waitFor(() => expect(nav.view().isMember(4)).toBe(true))
+      expect(nav.chromeOf()).toEqual({ has_left: true, has_right: true, right_count: 7 })
+      expect(lists()).toEqual([LIST("lane=all&unread=1&at=first_unread"), LIST("lane=all&unread=1&at=4")])
+      expect(urls()).not.toContain(ART(4)) // the chrome reads no article
    })
 
    // The chrome asks what the step will do, so it places the cursor first: a
@@ -339,7 +365,7 @@ describe("landings", () => {
       await nav.switchFilter("")
       await nav.goTo(13) // read, the newest article of all
       nav.setUnreadOnly(true)
-      await expect(nav.probeCurrent()).resolves.toMatchObject({ has_left: true, has_right: false })
+      await chromeUntil({ has_left: true, has_right: false })
       await expect(nav.left()).resolves.toMatchObject({ article: { t: "Story 11" } }) // the unread member below 13
    })
 
@@ -348,19 +374,27 @@ describe("landings", () => {
       await nav.switchFilter("4") // 12 and 13, both read
       await nav.goTo(12)
       nav.setUnreadOnly(true) // an empty unread view
-      await expect(nav.probeCurrent()).resolves.toMatchObject({ has_left: false, has_right: false })
+      await chromeUntil({ has_left: false, has_right: false, right_count: 0 }) // placed: its count is known
    })
 
-   // A cursor nothing can place falls back to stepFrom's answer: no ←, and →
-   // only toward the lane's landing — an id no row has any more, or a page that
-   // failed (which must not reject the chrome).
-   it("…and an id no row has any more: no ←, → toward the landing", async () => {
+   // A cursor nothing can place keeps stepFrom's answer: no ←, and → only
+   // toward the lane's landing — an id no row has any more, or a page that
+   // failed. A page that answered is not asked again; one that failed is, on
+   // the next re-derivation.
+   it("…and an id no row has any more: no ←, → toward the landing, its page asked once", async () => {
       await boot()
       await nav.switchFilter("")
-      await nav.goTo(13) // its body stays in the article LRU
+      await nav.goTo(13)
       s.delete([13])
       nav.setUnreadOnly(true)
-      await expect(nav.probeCurrent()).resolves.toMatchObject({ has_left: false, has_right: true })
+      s.requests.length = 0
+      nav.chromeOf()
+      await nav.listAnchor() // the open chromeOf started, shared
+      const rev = model.windowRev()
+      expect(nav.chromeOf()).toEqual({ has_left: false, has_right: true, right_count: -1 })
+      await vi.waitFor(() => expect(model.windowRev()).toBe(rev + 1)) // the at=13 page, with no row for 13
+      expect(nav.chromeOf()).toEqual({ has_left: false, has_right: true, right_count: -1 })
+      expect(lists().filter((u) => u.includes("at=13"))).toHaveLength(1)
    })
 
    it("…and in a caught-up lane, an id no row has any more: neither arrow", async () => {
@@ -369,29 +403,43 @@ describe("landings", () => {
       await nav.goTo(13)
       s.delete([13])
       nav.setUnreadOnly(true) // an empty unread view: no landing either
-      await expect(nav.probeCurrent()).resolves.toMatchObject({ has_left: false, has_right: false })
+      nav.chromeOf()
+      await nav.listAnchor()
+      const rev = model.windowRev()
+      nav.chromeOf()
+      await vi.waitFor(() => expect(model.windowRev()).toBe(rev + 1))
+      expect(nav.chromeOf()).toEqual({ has_left: false, has_right: false, right_count: -1 })
    })
 
-   it("…and a placing page that failed: the chrome still resolves, with the fallback arrows", async () => {
+   it("…and a placing page that failed: the fallback arrows, and the next re-derivation asks again", async () => {
       await boot()
       await nav.switchFilter("")
       await nav.goTo(13)
       nav.setUnreadOnly(true)
       s.failNext(/at=13/, { status: 500, body: '{"error":"internal"}' })
-      await expect(nav.probeCurrent()).resolves.toMatchObject({ has_left: false, has_right: true })
+      s.requests.length = 0
+      nav.chromeOf()
+      await nav.listAnchor()
+      expect(nav.chromeOf()).toEqual({ has_left: false, has_right: true, right_count: -1 })
+      await chromeUntil({ has_left: true, has_right: false, right_count: 0 })
+      expect(lists().filter((u) => u.includes("at=13"))).toHaveLength(2)
    })
 
-   // The fallback armed → on a guess; the step then places the cursor and
-   // finds the lane's top. That is the lane's end, not a failure.
-   it("→ armed by a failed placing page, at the lane's top, rejects as the lane's end", async () => {
+   // The fallback arms → on a guess while the placing page is out (or after it
+   // failed); the step places the cursor itself, sharing the chrome's page,
+   // and finds the lane's top. That is the lane's end, not a failure.
+   it("→ armed by the fallback, at the lane's top, rejects as the lane's end", async () => {
       await boot()
       await nav.switchFilter("")
       await nav.goTo(13)
       nav.setUnreadOnly(true)
-      s.failNext(/at=13/, { status: 500, body: '{"error":"internal"}' })
-      await expect(nav.probeCurrent()).resolves.toMatchObject({ has_right: true })
+      nav.chromeOf()
+      await nav.listAnchor()
+      s.requests.length = 0
+      expect(nav.chromeOf()).toMatchObject({ has_left: false, has_right: true }) // its at=13 page is out
       expect(nav.laneEndSide(await nav.right().catch((e: unknown) => e))).toBe("next")
       expect(nav.currentChron()).toBe(13)
+      expect(lists().filter((u) => u.includes("at=13"))).toHaveLength(1) // the step shared the chrome's page
    })
 
    it("← from a cursor the new view does not list reaches the member below it", async () => {
@@ -585,16 +633,41 @@ describe("the chrome (§7.7)", () => {
       await boot()
       await nav.switchFilter("")
       await nav.right() // all: 3, then 5 6 7 8 9 10 11 unread above
-      await expect(nav.probeCurrent()).resolves.toMatchObject({ has_left: true, has_right: true, right_count: 7 })
+      expect(nav.chromeOf()).toEqual({ has_left: true, has_right: true, right_count: 7 })
       await nav.goTo(13)
       s.requests.length = 0
-      await expect(nav.probeCurrent()).resolves.toMatchObject({ has_right: false, right_count: 0 })
-      expect(urls()).toEqual([]) // the article is warm, the chrome is the view's
+      expect(nav.chromeOf()).toEqual({ has_left: true, has_right: false, right_count: 0 })
+      expect(urls()).toEqual([]) // no request: the chrome is the view's, and reads no article
    })
 
-   it("probeCurrent is null with nothing on screen", async () => {
+   it("is null with nothing on screen, and opens nothing", async () => {
       await boot()
-      await expect(nav.probeCurrent()).resolves.toBe(null)
+      expect(nav.chromeOf()).toBe(null)
+      await nav.switchFilter("1") // the placeholder: the cursor is −1
+      s.requests.length = 0
+      expect(nav.chromeOf()).toBe(null)
+      expect(urls()).toEqual([])
+   })
+
+   // The atom the readerChrome effect re-projects on when no other input moves:
+   // the view opening is no page of the active view's (the page an open
+   // absorbs lands before nav holds the view) and no entry.
+   it("model.viewOpened moves once the active lane's view is open, never for one a newer entry superseded", async () => {
+      await boot()
+      const n = model.viewOpened()
+      await nav.listAnchor() // opens all
+      expect(model.viewOpened()).toBe(n + 1)
+      await nav.listAnchor() // open already
+      expect(model.viewOpened()).toBe(n + 1)
+      const held = s.hold(/^GET \/api\/list/)
+      nav.applyFilter(["1"])
+      const anchored = nav.listAnchor() // f:1's open, held
+      await vi.waitFor(() => expect(lists()).toContain(LIST("lane=f%3A1&unread=0&at=first_unread")))
+      nav.applyFilter(["2"]) // supersedes it before it answers
+      held.release()
+      await anchored // currentView gives way to the lane that replaced f:1
+      expect(nav.laneToken()).toBe("f:2")
+      expect(model.viewOpened()).toBe(n + 2) // f:2's open, not f:1's
    })
 
    it("the resting placeholder arms Next from the lane's landing and counts from it; caught up, it is disarmed", async () => {
@@ -637,7 +710,7 @@ describe("★ Saved", () => {
       await nav.right() // on 1
       expect(nav.toggleSaved(1)).toBe(false)
       expect(nav.isSaved(1)).toBe(false)
-      await expect(nav.probeCurrent()).resolves.toMatchObject({ has_left: true, has_right: true, right_count: 1 })
+      expect(nav.chromeOf()).toEqual({ has_left: true, has_right: true, right_count: 1 })
       await expect(nav.right()).resolves.toMatchObject({ article: { t: "Story 6" } })
       await expect(nav.neighborOlder(1)).resolves.toBe(-1) // the landing cleared the ghost: 1 is a non-member
       expect(nav.toggleSaved(1)).toBe(true)
@@ -947,7 +1020,7 @@ describe("search", () => {
       nav.applyFilter(["q:story"])
       s.requests.length = 0
       // The chrome sends no at=14: the pill counts the matches only.
-      await expect(nav.probeCurrent()).resolves.toMatchObject({ has_left: false, has_right: true, right_count: 14 })
+      await chromeUntil({ has_left: false, has_right: true, right_count: 14 })
       expect(lists()).toEqual([LIST("lane=search&q=story&unread=0&at=newest")])
       expect([nav.isMember(14), nav.view().rows(13, "up", 1)]).toEqual([false, []])
       expect(nav.laneEndSide(await nav.left().catch((e: unknown) => e))).toBe("prev")
@@ -965,7 +1038,7 @@ describe("search", () => {
       await nav.goTo(3) // Story 3, older than both
       nav.applyFilter(["q:fresh"])
       s.requests.length = 0
-      await expect(nav.probeCurrent()).resolves.toMatchObject({ has_left: false, has_right: true, right_count: 2 })
+      await chromeUntil({ has_left: false, has_right: true, right_count: 2 })
       await nav.right()
       expect(nav.currentChron()).toBe(15)
       await nav.right()
@@ -977,7 +1050,7 @@ describe("search", () => {
       await boot()
       await nav.goTo(3)
       nav.applyFilter(["q:cherry"])
-      await expect(nav.probeCurrent()).resolves.toMatchObject({ has_left: false, has_right: false, right_count: 0 })
+      await chromeUntil({ has_left: false, has_right: false, right_count: 0 })
       expect(nav.laneEndSide(await nav.right().catch((e: unknown) => e))).toBe("next")
       expect(nav.currentChron()).toBe(3)
    })
@@ -1291,7 +1364,7 @@ describe("boot (§4.4)", () => {
 })
 
 describe("gone articles (§7.6)", () => {
-   it("a 410 on a card the view holds lands as its tombstone; the chrome re-probe keeps it", async () => {
+   it("a 410 on a card the view holds lands as its tombstone, which the chrome never asks for again", async () => {
       await boot()
       nav.applyFilter(["1"])
       await nav.listAnchor() // the view holds 1, 4, 7, 10
@@ -1301,7 +1374,9 @@ describe("gone articles (§7.6)", () => {
       const r = await nav.right()
       expect(r.article).toEqual({ f: 1, a: w, t: "Story 10", c: undefined })
       expect(nav.currentChron()).toBe(10)
-      await expect(nav.probeCurrent()).resolves.toMatchObject({ article: { t: "Story 10", c: undefined } })
+      s.requests.length = 0
+      expect(nav.chromeOf()).toEqual({ has_left: true, has_right: false, right_count: 0 })
+      expect(urls()).toEqual([]) // the chrome reads no article: a 410 is not fetched on each re-derivation
    })
 })
 
