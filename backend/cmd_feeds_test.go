@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"maps"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -869,9 +870,12 @@ func TestFeedApplyIgnoresReadOnlyFields(t *testing.T) {
 
 // writeEditorScript writes a /bin/sh script to a tempfile, chmods it +x, and
 // returns its path. The script body receives the JSON tempfile as $1.
-// Tests then point $EDITOR (or $VISUAL) at this path.
+// Tests then point $EDITOR (or $VISUAL) at this path. It also points TMPDIR at
+// a directory of the test's own: a failed edit keeps its tempfile by design,
+// and in the shared TMPDIR every run would leave one more.
 func writeEditorScript(t *testing.T, body string) string {
 	t.Helper()
+	t.Setenv("TMPDIR", t.TempDir())
 	dir := t.TempDir()
 	path := dir + "/editor.sh"
 	content := "#!/bin/sh\n" + body + "\n"
@@ -1078,6 +1082,9 @@ EOF`)
 	}
 	if !strings.Contains(err.Error(), "invalid url") {
 		t.Errorf("error should mention invalid url: %v", err)
+	}
+	if kept, _ := filepath.Glob(filepath.Join(os.TempDir(), "drr-feed-0-*.json")); len(kept) != 1 {
+		t.Errorf("tempfiles kept = %v, want the one edit's", kept)
 	}
 	// And no DB write.
 	if reopenDB(t).Feeds()[0].Title != "Test" {
