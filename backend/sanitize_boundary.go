@@ -16,9 +16,10 @@ import (
 // recipe's, and the browser suite's attack corpus stores a `-p "#minify"` feed
 // on purpose, so the reader's own sanitizer meets raw markup. A pipe that
 // leaves the boundary open is therefore accepted (validatePipe refuses
-// nothing for it) and WARNED about: once at each write that stores it
-// (normalizeRecipe, normalizeFeed), and once per process when a fetch cycle
-// loads it to run (warnStoredSanitizeGaps).
+// nothing for it) and WARNED about: once at each write that stores it, after
+// every check that write makes (D114's included), so a refused write says
+// nothing; and once per process when a fetch cycle loads it to run
+// (warnStoredSanitizeGaps).
 
 // sanitizeStep is the built-in the boundary is about.
 const sanitizeStep = "#sanitize"
@@ -26,11 +27,18 @@ const sanitizeStep = "#sanitize"
 // sanitizeGapMsg is the warning's message, write and load alike.
 const sanitizeGapMsg = "pipe stores content #sanitize has not passed"
 
+// remoteMarkupSteps are the built-ins that replace an item's content with
+// markup fetched from the network, which only a later #sanitize clamps:
+// #readability's extracted page (readability.go says to place it before
+// #sanitize).
+var remoteMarkupSteps = map[string]bool{"#readability": true}
+
 // sanitizeGap judges one stored pipe, as written, and returns why it leaves
-// the boundary open, or "" when it keeps it. Two ways: no #sanitize at all,
-// or an external step after the last one — an external step's stdout replaces
-// the item, content included, and drr cannot tell one that only reads it.
-// Built-ins after #sanitize (#minify, #selfhost) are drr's own and pass.
+// the boundary open, or "" when it keeps it. Three ways: no #sanitize at all,
+// an external step after the last one (an external step's stdout replaces the
+// item, content included, and drr cannot tell one that only reads it), or a
+// remoteMarkupSteps built-in after it. The other built-ins after #sanitize
+// (#minify, #selfhost) only rewrite what passed it, and pass.
 //
 // #default stands for the pipe it expands to, the next one down the chain,
 // which is a stored pipe too and judged on its own; so it counts as that
@@ -54,8 +62,11 @@ func sanitizeGap(steps []string, isDefault bool) string {
 		return "no #sanitize step: the feed's markup is stored as fetched"
 	}
 	for _, s := range steps[last+1:] {
-		if !strings.HasPrefix(stepName(s), "#") {
+		switch name := stepName(s); {
+		case !strings.HasPrefix(name, "#"):
 			return fmt.Sprintf("external step %q runs after %s, so what it writes is stored unsanitized", s, stepName(steps[last]))
+		case remoteMarkupSteps[name]:
+			return fmt.Sprintf("%s runs after %s, so the page it fetches is stored unsanitized", name, stepName(steps[last]))
 		}
 	}
 	return ""
@@ -70,17 +81,19 @@ func stepName(step string) string {
 	return ""
 }
 
-// warnRecipeSanitizeGap is the recipe axis's write-time warning: normalizeRecipe
-// calls it with the pipe it is about to store.
+// warnRecipeSanitizeGap is the recipe axis's write-time warning: each recipe
+// writer (setRecipe, applyConfigDoc) calls it with the pipe it is about to
+// store, just before PutRecipe.
 func warnRecipeSanitizeGap(name string, pipe []string) {
 	if gap := sanitizeGap(pipe, name == defaultRecipeName); gap != "" {
 		slog.Warn(sanitizeGapMsg, "recipe", name, "pipe", pipe, "reason", gap)
 	}
 }
 
-// warnFeedSanitizeGap is the feed axis's: normalizeFeed calls it with the
-// feed it is about to store. A feed being added has no id yet, so the line
-// names it by title and URL.
+// warnFeedSanitizeGap is the feed axis's: each feed writer (upsertView,
+// commitImportedFeeds, applyConfigDoc) calls it with the feed it is about to
+// store, just before AddFeed or SaveFeed. A feed being added has no id yet, so
+// the line names it by title and URL.
 func warnFeedSanitizeGap(ch *Feed) {
 	if gap := sanitizeGap(ch.Pipe, false); gap != "" {
 		slog.Warn(sanitizeGapMsg, "title", ch.Title, "url", ch.URL, "pipe", ch.Pipe, "reason", gap)

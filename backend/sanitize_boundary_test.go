@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"strings"
 	"testing"
 	"time"
@@ -28,6 +29,10 @@ func TestSanitizeGap(t *testing.T) {
 		{"an external step after #sanitize", []string{"#sanitize", "#minify", "jq ."}, true, `"jq ." runs after #sanitize`},
 		{"an external step after #default", []string{"#default", "my-mod --x"}, false, `"my-mod --x" runs after #default`},
 		{"sanitized again after the external step", []string{"#sanitize", "jq .", "#sanitize"}, false, ""},
+		// #readability replaces the content with the page it fetches: after
+		// #sanitize, that page is stored as fetched.
+		{"#readability after #default", []string{"#default", "#readability"}, false, "#readability runs after #default"},
+		{"#readability after #sanitize, then sanitized", []string{"#sanitize", "#readability", "#sanitize"}, false, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got := sanitizeGap(tc.pipe, tc.isDefault)
@@ -110,6 +115,38 @@ func TestWriteWarnsOnceOnASanitizerGap(t *testing.T) {
 	}
 	if raw := feedTitled(t, "Raw"); len(raw.Pipe) != 1 || raw.Pipe[0] != "#minify" {
 		t.Errorf("feed Raw's pipe = %q, want it stored as [#minify]", raw.Pipe)
+	}
+}
+
+// The warning is said at the write that stores the pipe, so a write that
+// stores nothing says nothing: a remote recipe set or feed save refused for a
+// new command (D114), and a store import whose document fails a later
+// check, warn about no pipe.
+func TestRefusedWriteWarnsNothing(t *testing.T) {
+	setupEmptyDB(t)
+	logs := captureLogs(t)
+	remote := withRemoteCaller(context.Background())
+	if err := withDBCtx(remote, true, func(ctx context.Context, db *DB) error {
+		return setRecipe(ctx, db, "tail", "", []string{"#default", "jq ."}, nil)
+	}); err == nil {
+		t.Fatal("a remote recipe set stored a new command")
+	}
+	if err := withDBCtx(remote, true, func(ctx context.Context, db *DB) error {
+		_, err := upsertView(ctx, db, nil, &feedView{Title: "Raw", URL: "https://raw.example.com/feed", Pipe: []string{"jq ."}})
+		return err
+	}); err == nil {
+		t.Fatal("a remote feed save stored a new command")
+	}
+	doc := &configDoc{
+		Version: configExportVersion,
+		Recipes: map[string]Recipe{"tail": {Pipe: []string{"#default", "jq ."}}},
+		Feeds:   []feedConfig{{Title: "Bad", URL: "not-a-url"}},
+	}
+	if err := withDB(true, func(ctx context.Context, db *DB) error { return applyConfigDoc(ctx, db, doc) }); err == nil {
+		t.Fatal("an import with an invalid feed applied")
+	}
+	if n := countGapWarnings(logs.String()); n != 0 {
+		t.Errorf("writes that stored nothing logged %d gap warnings:\n%s", n, logs)
 	}
 }
 

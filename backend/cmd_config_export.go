@@ -214,6 +214,7 @@ func applyConfigDoc(ctx context.Context, db *DB, doc *configDoc) error {
 	// PutRecipe writes only a recipe that differs from the stored one (the
 	// in-memory default included), so an unchanged default stays unstored.
 	for _, name := range slices.Sorted(maps.Keys(doc.Recipes)) {
+		warnRecipeSanitizeGap(name, recipes[name].Pipe) // accepted, but said (D115)
 		if err := db.PutRecipe(ctx, name, recipes[name]); err != nil {
 			return err
 		}
@@ -240,6 +241,7 @@ func applyConfigDoc(ctx context.Context, db *DB, doc *configDoc) error {
 			// knob the way a hand-listed literal did.
 			base := ch.clone()
 			writeConfig(ch, want.config())
+			warnFeedSanitizeGap(ch)
 			if err := db.SaveFeed(ctx, base, ch); err != nil {
 				return err
 			}
@@ -249,6 +251,7 @@ func applyConfigDoc(ctx context.Context, db *DB, doc *configDoc) error {
 		if err := claimURL(ctx, db, want, -1, want.URL); err != nil {
 			return fmt.Errorf("feed %q: %w", want.Title, err)
 		}
+		warnFeedSanitizeGap(want)
 		if err := db.AddFeed(ctx, want); err != nil {
 			return fmt.Errorf("add feed %q: %w", want.Title, err)
 		}

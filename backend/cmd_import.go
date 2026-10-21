@@ -303,6 +303,7 @@ func commitImportedFeeds(ctx context.Context, db *DB, feeds []*Feed) error {
 		if err := refuseNewCommands(ctx, db, feedCLI(true), c.Ingest, c.Pipe); err != nil {
 			return err
 		}
+		warnFeedSanitizeGap(c) // accepted, but said (D115)
 		if err := db.AddFeed(ctx, c); err != nil {
 			return err
 		}

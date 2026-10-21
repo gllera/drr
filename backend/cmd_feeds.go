@@ -167,11 +167,7 @@ func normalizeFeed(ch *Feed, recipes map[string]Recipe) error {
 	ch.Ingest = strings.TrimSpace(ch.Ingest)
 	ch.Pipe = filterPipe(ch.Pipe)
 	ch.Secrets = filterPipe(ch.Secrets)
-	if err := validateSecretScopes(ch.Secrets); err != nil {
-		return err
-	}
-	warnFeedSanitizeGap(ch) // accepted, but said (D115)
-	return nil
+	return validateSecretScopes(ch.Secrets)
 }
 
 // validateRecipeRef accepts an empty name (⇒ default) or any existing recipe;
@@ -639,8 +635,8 @@ func applyViews(ctx context.Context, db *DB, views []*feedView) error {
 
 // upsertView writes v onto the stored feed ch, or onto a new feed when ch is
 // nil, inside db's write scope: claimURL, the writable fields, normalizeFeed,
-// the command check (D114), then SaveFeed of the fields v changed, or
-// AddFeed for a new one.
+// the command check (D114), the sanitizer-gap warning (D115), then
+// SaveFeed of the fields v changed, or AddFeed for a new one.
 func upsertView(ctx context.Context, db *DB, ch *Feed, v *feedView) (*Feed, error) {
 	var base *Feed // nil for a new feed
 	self := -1
@@ -663,6 +659,7 @@ func upsertView(ctx context.Context, db *DB, ch *Feed, v *feedView) (*Feed, erro
 	if err := refuseNewCommands(ctx, db, feedCLI(base == nil), ch.Ingest, ch.Pipe); err != nil {
 		return nil, err
 	}
+	warnFeedSanitizeGap(ch) // accepted, but said (D115)
 	if base == nil {
 		err = db.AddFeed(ctx, ch)
 	} else {

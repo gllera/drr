@@ -116,7 +116,6 @@ func normalizeRecipe(name string, r Recipe) (Recipe, error) {
 	if err != nil {
 		return Recipe{}, err
 	}
-	warnRecipeSanitizeGap(name, pipe) // accepted, but said (D115)
 	return Recipe{Ingest: ingest, Pipe: pipe, Secrets: secrets}, nil
 }
 
@@ -129,6 +128,7 @@ func setRecipe(ctx context.Context, db *DB, name, ingest string, pipe, secrets [
 	if err := refuseNewCommands(ctx, db, "drr recipe set", r.Ingest, r.Pipe); err != nil {
 		return err
 	}
+	warnRecipeSanitizeGap(name, r.Pipe) // accepted, but said (D115)
 	return db.PutRecipe(ctx, name, r)
 }
 
