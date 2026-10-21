@@ -136,6 +136,7 @@ func RunSubprocess(ctx context.Context, args string, env []string, dir string, s
 	cmd.Env = env
 	cmd.Dir = dir
 	out, err := runBounded(cmd)
+	chargeCPU(ctx, cmd.ProcessState)
 	if err != nil {
 		return nil, err
 	}
@@ -185,6 +186,7 @@ func RunCommandTimeout(ctx context.Context, timeout time.Duration, name string, 
 	tail := &tailBuffer{limit: stderrTailBytes}
 	cmd.Stderr = tail
 	out, err := runBounded(cmd)
+	chargeCPU(ctx, cmd.ProcessState)
 	if err != nil {
 		if t := tail.Tail(); t != "" {
 			return nil, fmt.Errorf("%w; stderr: %s", err, t)

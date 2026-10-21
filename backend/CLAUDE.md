@@ -65,7 +65,10 @@ are in [`backend/docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md). Read the section 
   scoped fetch-cycle and network flag groups), and one `cmd_*.go` per command group. With
   per-feed sessions (D75), a `drr fetch` that exits 3 ("store busy") had at least one session of
   its cycle, a feed's or the cycle end's, fail to commit, and the "fetch complete" line says how
-  many feeds did (`committed=`, `errored=`).
+  many feeds did (`committed=`, `errored=`). The line also carries `duration_s` and `child_cpu_s` (the
+  process's reaped-children CPU over the cycle, asset jobs included), and a feed whose own
+  subprocesses spent `slowFeedChildCPU` (`fetch_rusage.go`) or more gets an INFO `slow feed` line
+  (`mod.WithCPUMeter`; asset leader jobs are charged to no feed) (D105).
 - **Store sessions** — `db.go`: a `DB` is the process store plus one SQLite transaction, and each
   write names what it writes (D74): `SaveFeed` diffs a feed against the `clone` taken before the
   edit and writes exactly the changed columns (spec §3.4 rule (c)), for an operator's edit and a fetch session alike; a URL change keeps the feed's seen rows, window and pool, and `setFeedURL` resets only the fetch state (D92, decision C: a same-source repoint re-ingests nothing; a new source whose GUIDs collide with the old one's skips those items); beside `AddFeed`,

@@ -367,6 +367,11 @@ type fetchResults struct {
 	// alerts tracks the committed sessions' alert deliveries, which run after
 	// their workers gave back their slots; runFetch waits for them last.
 	alerts sync.WaitGroup
+	// started and cpu0 are the cycle's wall clock and the process's reaped
+	// child CPU at its start; the "fetch complete" line reports the deltas
+	// (D105). The CPU delta is process-wide, asset leader jobs included.
+	started time.Time
+	cpu0    time.Duration
 	// consumedSrc is the cache sources of the records the feed sessions
 	// committed and kept, keptSrc those of every other record (a guard
 	// discard, a failed session): the cycle end removes the first minus the
@@ -501,7 +506,7 @@ type fetchSnapshot struct {
 // cycle end runs, and runFetch returns the first such error joined with the
 // cycle end's own.
 func (o *FetchCmd) runFetch(ctx context.Context, client *http.Client, onFeed func(feedProgress)) error {
-	res := &fetchResults{}
+	res := &fetchResults{started: time.Now(), cpu0: childCPU()}
 	// Deliveries never outlive the cycle, even one whose end panics: the wait
 	// below is the normal path, this one the panic's (a no-op after it).
 	defer res.alerts.Wait()
@@ -684,7 +689,10 @@ func (o *FetchCmd) fanOut(ctx context.Context, client *http.Client, now int64, s
 		defer pools.buf.Put(buf)
 		processor := pools.proc.Get().(*mod.Module)
 		defer pools.proc.Put(processor)
-		runFeedFetch(ch, func() { ch.Fetch(ctx, run, *buf, processor) })
+		fctx, cpu := mod.WithCPUMeter(ctx)
+		began := time.Now()
+		runFeedFetch(ch, func() { ch.Fetch(fctx, run, *buf, processor) })
+		logSlowFeed(ch, time.Since(began), cpu.Total())
 		if ch.cut {
 			// The cancellation cut this fetch (Feed.Fetch, D102): like a
 			// feed not started it is neither fetched nor failed, it records
