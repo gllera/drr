@@ -1050,6 +1050,31 @@ func assertServedKey(t *testing.T, id int, key string) {
 	}
 }
 
+// D102, through a whole cycle: asset-peek predicts the processed
+// format (AVIF) and asset-process fails, so the original JPEG goes up under
+// the key of its own type, the stored article references that key, and
+// nothing is stored under the key the peek predicted.
+func TestFetchProcessFailureStoresTheOriginalUnderItsOwnType(t *testing.T) {
+	media, _, key, dir := mediaFixture(t)
+	globals.AssetPeek = fakePeek(t, `{"mimetype":"image/avif","extension":"avif","supported":true}`)
+	globals.AssetProcess = fakeProcess(t, "echo boom >&2\nexit 1")
+	if err := runOnDemandCycle(ctx, []int{media.id}, nil); err != nil {
+		t.Fatalf("cycle: %v", err)
+	}
+	assertServedKey(t, media.id, key)
+	if got, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(key))); err != nil || string(got) != jpegBytes {
+		t.Fatalf("stored %s = %q, %v; want the original JPEG", key, got, err)
+	}
+	if ct := assetContentType(key); ct != "image/jpeg" {
+		t.Errorf("served as %q, want image/jpeg", ct)
+	}
+	predicted := contentHashKey(".avif", sha256.Sum256([]byte(jpegBytes)))
+	if _, err := os.Stat(filepath.Join(dir, filepath.FromSlash(predicted))); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("the peek's key %s: %v, want nothing stored under it", predicted, err)
+	}
+	assertStoreClean(t)
+}
+
 // D90: the removal waits for the cycle end, not the feed's commit, so a second
 // feed of the same cycle referencing the same cache file still uploads (or
 // claims) it. Both feeds use the asset-stub strategy, which hands each caller

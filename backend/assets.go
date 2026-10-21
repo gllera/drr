@@ -4,11 +4,13 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
+	"net/http"
 	"os"
 	"path"
 	"path/filepath"
@@ -202,6 +204,26 @@ func (p assetPayload) open() (io.Reader, func(), error) {
 	return f, func() { f.Close() }, nil
 }
 
+// head is the payload's first sniffLen bytes (all of a shorter one; none when
+// its file cannot be read, which the upload's own open then reports): what
+// http.DetectContentType reads.
+func (p assetPayload) head() []byte {
+	if p.path == "" {
+		return p.data[:min(len(p.data), sniffLen)]
+	}
+	f, err := os.Open(p.path)
+	if err != nil {
+		return nil
+	}
+	defer f.Close()
+	b := make([]byte, sniffLen)
+	n, _ := io.ReadFull(f, b)
+	return b[:n]
+}
+
+// sniffLen is how much of a payload http.DetectContentType considers.
+const sniffLen = 512
+
 // hashSource hashes the cache file's bytes — the asset's identity — and, when it
 // is small enough to be worth one read, keeps them as the upload payload. A
 // bigger file is hashed streaming and re-opened at upload; the two reads see the
@@ -292,7 +314,8 @@ func cachePath(cacheDir, localname string) string {
 // comes from asset-peek when configured — the probe that predicts the
 // post-process format and runs before the existence check. On a miss the
 // asset-process command (if configured, and the asset is peek-supported)
-// processes the file just before upload.
+// processes the file just before upload; when it fails, the original goes up
+// under the key of its own type instead (ownExt, D102).
 //
 // Guards (localname comes from item content, which may be attacker-influenced):
 // the resolved path must stay within cacheDir (no "..", no symlinked escape) and
@@ -482,7 +505,11 @@ func (a *assetFetcher) resolveAndUpload(ctx context.Context, full, localname str
 	// keeps the peek extension (decided before the dedup check), and that
 	// extension is what /assets/ serves the object as (spec §3.6): a process
 	// extension that disagrees only warns. Fail-soft: a command that errors or
-	// emits nothing uploads the original unchanged.
+	// emits nothing uploads the original unchanged — under the key of its own
+	// type (ownExt), never the one picked for the processed bytes, so no object
+	// is stored under an extension its bytes contradict (D102). When the two
+	// keys differ, the processed one stays free, so a later run that meets the
+	// source processes it again.
 	payload := src
 	if supported && len(a.proc) > 0 {
 		if p, pm, ok := a.runProcess(ctx, full, localname); ok {
@@ -497,6 +524,17 @@ func (a *assetFetcher) resolveAndUpload(ctx context.Context, full, localname str
 			}
 		} else {
 			a.procFailed.Add(1)
+			if own := contentHashKey(ownExt(src, path.Ext(localname)), sum); own != key {
+				key = own
+				stored, err := a.st.AssetExists(ctx, key)
+				if err != nil {
+					return "", fmt.Errorf("check asset %q: %w", key, err)
+				}
+				if stored {
+					a.seen.Store(sum, key)
+					return key, nil
+				}
+			}
 		}
 	}
 
@@ -733,6 +771,62 @@ var mediaExts = map[string]bool{
 // isMediaExt reports whether ext (leading dot, any case) claims a media format.
 func isMediaExt(ext string) bool {
 	return mediaExts[strings.ToLower(ext)]
+}
+
+// sniffedExts maps the types http.DetectContentType names by a binary
+// signature onto the assetMime extensions bytes with that signature may be
+// stored under, the canonical one first. Its text verdicts rest on no
+// signature (an SVG reads as text/plain or text/xml), so they stay out, and
+// the source extension decides there. "audio/mpeg" is Go's verdict for an
+// ID3v2 tag, which names no codec: MPEG audio, ADTS AAC and FLAC streams all
+// carry it prefixed (MP3's own, so .mp3 leads), while the containers (MP4,
+// RIFF, Ogg) open with their own signature, so their extensions contradict it.
+var sniffedExts = map[string][]string{
+	"image/jpeg":      {".jpg", ".jpeg"},
+	"image/png":       {".png"},
+	"image/gif":       {".gif"},
+	"image/webp":      {".webp"},
+	"image/bmp":       {".bmp"},
+	"image/x-icon":    {".ico"},
+	"audio/mpeg":      {".mp3", ".aac", ".flac"},
+	"audio/wave":      {".wav"},
+	"application/ogg": {".ogg", ".oga", ".opus"},
+	"video/mp4":       {".mp4", ".m4v", ".m4a", ".mov"},
+	"video/webm":      {".webm", ".mkv"},
+	"application/pdf": {".pdf"},
+}
+
+// ownExt is the extension of the original bytes' own type, which keys an
+// original that asset-process failed to process (D102): the source
+// extension when the bytes' signature agrees with it or names no type in
+// sniffedExts, else the canonical extension of the type it names. Go's BMP
+// signature is the two bytes "BM", which any text may open with, so that
+// verdict stands only over a DIB header (isBMP); otherwise it names nothing.
+func ownExt(src assetPayload, srcExt string) string {
+	head := src.head()
+	ct := http.DetectContentType(head)
+	if ct == "image/bmp" && !isBMP(head) {
+		return srcExt
+	}
+	exts := sniffedExts[ct]
+	if len(exts) == 0 || slices.Contains(exts, strings.ToLower(srcExt)) {
+		return srcExt
+	}
+	return exts[0]
+}
+
+// isBMP reports whether head, which opens with "BM", goes on to a BMP's DIB
+// header: the header's size, at offset 14 after the 14-byte file header, is
+// one of the sizes the format's header versions define.
+func isBMP(head []byte) bool {
+	if len(head) < 18 {
+		return false
+	}
+	switch binary.LittleEndian.Uint32(head[14:18]) {
+	case 12, 16, 40, 52, 56, 64, 108, 124:
+		return true
+	}
+	return false
 }
 
 // normalizeExt returns ext with a leading dot ("webp" -> ".webp"), leaving an

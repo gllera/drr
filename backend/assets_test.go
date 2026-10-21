@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -219,6 +220,95 @@ func TestUploadCacheRefProcessFailsSoftToOriginal(t *testing.T) {
 	}
 	if got := string(readKey(t, be, key)); got != jpegBytes {
 		t.Errorf("stored body = %q, want original %q (fail-soft)", got, jpegBytes)
+	}
+}
+
+// D102: an asset-process failure still uploads the original
+// (fail-soft), but under the key of the original's own type, never the one
+// asset-peek predicted for the processed bytes: /assets/ serves the type the
+// key's extension names. The bytes' signature names the type; the source
+// extension stands where it agrees, or where the signature names nothing drr
+// knows. A later run finds the original under that key and uploads nothing.
+func TestUploadCacheRefProcessFailureKeysTheOriginalByItsOwnType(t *testing.T) {
+	const (
+		// An AVIF's ftyp box: a signature http.DetectContentType does not know.
+		avifBytes = "\x00\x00\x00\x1cftypavif\x00\x00\x00\x00avifmif1miaf"
+		// An empty ID3v2.4 tag: http.DetectContentType reads "ID3" as audio/mpeg,
+		// whatever stream the tag is prefixed to.
+		id3Tag   = "ID3\x04\x00\x00\x00\x00\x00\x00"
+		id3AAC   = id3Tag + "\xff\xf1\x50\x80\x02\x1f\xfc" + "adts-aac-frame" // an ADTS header
+		id3FLAC  = id3Tag + "fLaC\x00\x00\x00\x22" + "flac-stream"
+		id3MP3   = id3Tag + "\xff\xfb\x90\x64" + "mpeg-audio-frame" // a layer III frame header
+		bmpBytes = "BM\x3a\x00\x00\x00\x00\x00\x00\x00\x36\x00\x00\x00\x28\x00\x00\x00" + "bitmapinfoheader"
+		bmText   = "BMW and Mercedes: the week in motoring\n" // "BM", and no BMP behind it
+	)
+	for _, tc := range []struct {
+		name, file, bytes, wantExt string
+		streamed, noPeek           bool
+	}{
+		{name: "named for its type", file: "photo.jpg", bytes: jpegBytes, wantExt: ".jpg"},
+		{name: "named for its type, another spelling", file: "photo.jpeg", bytes: jpegBytes, wantExt: ".jpeg"},
+		{name: "no extension", file: "photo", bytes: jpegBytes, wantExt: ".jpg"},
+		{name: "misnamed", file: "photo.png", bytes: jpegBytes, wantExt: ".jpg"},
+		{name: "streamed from disk", file: "photo", bytes: jpegBytes, wantExt: ".jpg", streamed: true},
+		{name: "a signature drr does not know", file: "photo.avif", bytes: avifBytes, wantExt: ".avif"},
+		{name: "an ID3 tag over MP3", file: "episode.mp3", bytes: id3MP3, wantExt: ".mp3"},
+		{name: "an ID3 tag over AAC", file: "episode.aac", bytes: id3AAC, wantExt: ".aac"},
+		{name: "an ID3 tag over AAC, no peek", file: "episode.aac", bytes: id3AAC, wantExt: ".aac", noPeek: true},
+		{name: "an ID3 tag over FLAC", file: "track.flac", bytes: id3FLAC, wantExt: ".flac"},
+		{name: "an ID3 tag over FLAC, no peek", file: "track.flac", bytes: id3FLAC, wantExt: ".flac", noPeek: true},
+		{name: "an ID3 tag, no extension", file: "episode", bytes: id3MP3, wantExt: ".mp3"},
+		{name: "an ID3 tag under a container's name", file: "episode.m4a", bytes: id3MP3, wantExt: ".mp3"},
+		{name: "a BMP, no extension", file: "image", bytes: bmpBytes, wantExt: ".bmp"},
+		{name: "text that starts like a BMP", file: "notes.txt", bytes: bmText, wantExt: ".txt"},
+		{name: "text that starts like a BMP, no peek", file: "notes.txt", bytes: bmText, wantExt: ".txt", noPeek: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.streamed {
+				shrinkAssetMemory(t, 4) // the payload is the file, re-read for the sniff
+			}
+			be := tempStore(t)
+			var puts atomic.Int32
+			put := func(ctx context.Context, key string, r io.Reader) error {
+				puts.Add(1)
+				return be.AssetPut(ctx, key, r)
+			}
+			fetcher := func() *assetFetcher { // one per run, as each cycle builds its own
+				af := testAssetFetcherPut(be, put, 1024, fakeProcess(t, "echo boom >&2\nexit 1"), 1)
+				if !tc.noPeek {
+					af.peek = strings.Fields(fakePeek(t, `{"mimetype":"image/avif","extension":"avif","supported":true}`))
+				}
+				return af
+			}
+			cacheDir := t.TempDir()
+			writeCacheFile(t, cacheDir, tc.file, tc.bytes)
+			sum := sha256.Sum256([]byte(tc.bytes))
+			want := contentHashKey(tc.wantExt, sum)
+
+			key, err := fetcher().UploadCacheRef(context.Background(), cacheDir, tc.file)
+			if err != nil {
+				t.Fatalf("UploadCacheRef should fail soft, got error: %v", err)
+			}
+			if key != want {
+				t.Fatalf("key = %q, want %q: the original under its own type", key, want)
+			}
+			if got := string(readKey(t, be, key)); got != tc.bytes {
+				t.Errorf("stored body = %q, want the original %q", got, tc.bytes)
+			}
+			if predicted := contentHashKey(".avif", sum); predicted != key {
+				if ok, err := be.AssetExists(context.Background(), predicted); err != nil || ok {
+					t.Errorf("the peek's key %s exists = %v (%v), want nothing stored under it", predicted, ok, err)
+				}
+			}
+
+			again, err := fetcher().UploadCacheRef(context.Background(), cacheDir, tc.file)
+			if err != nil || again != want {
+				t.Fatalf("next run = %q, %v; want %q", again, err, want)
+			}
+			if n := puts.Load(); n != 1 {
+				t.Errorf("puts = %d, want 1: the next run finds the original already stored", n)
+			}
+		})
 	}
 }
 
