@@ -109,6 +109,7 @@ claude mcp add drr -- ssh <host> /opt/drr/bin/drr -o /srv/drr mcp
 make verify          # lint, format, typecheck, tests, builds, the docs gate
 make test-browser    # the browser suite
 make perf            # the read API's performance gate (Linux, four pinned cores)
+make gate            # the merge gate: verify, the browser and race suites in parallel, then perf
 make dev-fe DRR_DATA=/tmp/drr   # the reader's dev server over a local data dir
 ```
 

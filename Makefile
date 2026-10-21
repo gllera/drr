@@ -1,4 +1,4 @@
-.PHONY: drr-update-test drr-deploy-test verify verify-fe verify-be typecheck-fe check-coverage-test fuzz-be lint-fe format-check-fe format-fe test-fe build-fe smoke-fe embed-fe dev-fe vet-be lint-be format-check-be format-be build-be test-be test-race-be test-browser test-e2e generate generate-check release release-bins clean design-fixture design design-shots
+.PHONY: gate drr-update-test drr-deploy-test verify verify-fe verify-be typecheck-fe check-coverage-test fuzz-be lint-fe format-check-fe format-fe test-fe build-fe smoke-fe embed-fe dev-fe vet-be lint-be format-check-be format-be build-be test-be test-race-be test-browser test-e2e generate generate-check release release-bins clean design-fixture design design-shots
 
 SHELL := /bin/bash -e
 
@@ -8,9 +8,37 @@ PLATFORMS := linux/amd64 linux/arm64 darwin/amd64 darwin/arm64
 # defaults to a git description so an ad-hoc build is still traceable to a commit.
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo development)
 
+# gate is the local merge gate (D120): the integrator runs it before every
+# merge to main. ONE make runs its four lanes in parallel, verify-fe,
+# verify-be, test-browser and test-race-be (the race lane, D112), so what
+# they share (build-fe, embed-fe, build-be) is built once, and each target's
+# output is printed in one block when it ends. Then perf runs alone (D61),
+# never beside the lanes, and only when the landing touches the backend
+# (D121): when `git diff --name-only $(git merge-base HEAD main)..HEAD`
+# names a path under backend/ or scripts/, the Makefile or a root go.* file.
+# perf measures an untagged test binary, the stub shell, so no other change
+# can move one of its rows. The range holds commits only, and it is empty on
+# main itself: run the gate on the committed branch, before it merges.
+# PERF=1 forces perf, PERF=0 skips it; `make -n gate` prints the plan, with
+# perf's commands only when it would run.
+gate:
+	$(MAKE) -j --output-sync=target --no-print-directory verify-fe verify-be test-browser test-race-be
+	@case '$(PERF)' in \
+	  1) echo 'gate: perf (PERF=1)'; $(MAKE) perf ;; \
+	  0) echo 'gate: perf skipped (PERF=0)' ;; \
+	  '') if ! base=$$(git merge-base HEAD main); then \
+	        echo 'gate: perf, as HEAD has no merge-base with main'; $(MAKE) perf; \
+	      elif touched=$$(git diff --name-only "$$base"..HEAD | grep -E '^(backend/|scripts/|Makefile$$|go\.)'); then \
+	        echo "gate: perf, as $${base:0:8}..HEAD touches:"; echo "$$touched" | head -5 | sed 's/^/  /'; $(MAKE) perf; \
+	      else \
+	        echo "gate: perf skipped: $${base:0:8}..HEAD touches nothing under backend/ or scripts/, the Makefile or go.*"; \
+	      fi ;; \
+	  *) echo "gate: PERF is 1 (run perf), 0 (skip it) or unset (decide by the diff), not '$(PERF)'" >&2; exit 2 ;; \
+	esac
+
 # verify is the two pipelines. The static e2e layers (jsdom contract, stress)
 # went with srr's static engine. The browser layer (test-browser) runs beside
-# verify in the local merge gate (RDR-26), not inside it: it needs Chromium.
+# verify in the merge gate (RDR-26; `make gate`), not inside it: it needs Chromium.
 verify: verify-fe verify-be
 # smoke-fe runs the built bundle through a fast, Chrome-free boot check — it
 # fails if Parcel dropped a build-time define, the regression that shipped a
@@ -40,7 +68,8 @@ generate-check:
 # binary ($DRR_BIN, built by build-be) in headless Chrome. Each test file runs
 # its own `drr serve` over its own data dir behind a fault-injecting proxy
 # (frontend/e2e/drr-serve.ts, D38). In the local merge gate from step 5e.1 on
-# (RDR-26), and in CI's browser job.
+# (RDR-26), and in CI's browser job. DRR_BROWSER_WORKERS sets how many files
+# run at once (frontend/vitest.browser.config.ts; 4 when unset, CI's size).
 test-browser: build-be frontend/node_modules/.package-lock.json
 	cd frontend && DRR_BIN=../dist/drr npm run $@
 
@@ -113,12 +142,24 @@ build-fe: frontend/node_modules/.package-lock.json
 # The embedded reader (spec §2.2): mirror dist/drrf, minus source maps, into the
 # git-ignored backend/webui/dist that `-tags webui` builds compile in. Untagged
 # builds (vet/test/race/lint/gen-ts) use the committed stub and need no Node.
+#
+# The mirror is updated IN PLACE, and the directory itself is never removed or
+# replaced (D120): in a parallel make (`make gate`, `make -j verify`) the
+# untagged Go steps walk backend/ meanwhile (go vet/test/list ./..., gofmt -l),
+# and a directory that vanishes under a walk fails the step ("pattern ./...:
+# open webui/dist: no such file or directory"). A rename onto it fails it as
+# well: the walk is reading the inode the rename unlinks. So the build is
+# copied over, then what it no longer has (an old content hash, a source map)
+# is deleted, and any directory left empty. Files coming and going are
+# harmless to a walk; the tagged builds that read them run after embed-fe.
 WEBUI_DIST := backend/webui/dist
 
 embed-fe: build-fe
-	rm -rf $(WEBUI_DIST)
 	mkdir -p $(WEBUI_DIST)
 	cd dist/drrf && find . -type f ! -name '*.map' -exec cp --parents {} ../../$(WEBUI_DIST)/ \;
+	cd $(WEBUI_DIST) && find . -type f | while read -r f; do \
+	  [ -f '$(CURDIR)/dist/drrf/'"$$f" ] && [ "$${f%.map}" = "$$f" ] || rm -f "$$f"; done
+	find $(WEBUI_DIST) -mindepth 1 -type d -empty -delete
 
 # The boot smoke reads the build output, so it must run after build-fe (the
 # order-only prereq holds even under parallel make).
@@ -155,7 +196,8 @@ test-be: | dist
 # The concurrency gate, kept OUT of verify (it is ~2-5x slower): the fetch loop,
 # asset pool and serve handlers are all concurrent, while the suite swaps
 # package-level globals wholesale — so -race catches the data races and -shuffle
-# catches tests that only pass in declaration order. CI runs it as its own job.
+# catches tests that only pass in declaration order. It is a lane of `make gate`
+# (D120, in place of a nightly run), and CI runs it as its own job.
 # internal/perfdb is left out (D112, amending D71): its prepareAll pool is
 # test-only code (D70), and its tests alone took 272 s under -race. The
 # sequential engine walks skip themselves under -race (engine/race_test.go).
@@ -228,8 +270,8 @@ PERF_PROCS ?= 4
 
 # perf: the read API's performance gate (spec §8, design §7, D61), kept OUT
 # of verify (it builds or reuses two 1M-article stores and measures for
-# minutes) and part of the local merge gate from step 3 on:
-#   make verify && make release-bins && make perf && make test-browser
+# minutes) and part of the local merge gate from step 3 on: `make gate` runs it
+# alone after its parallel lanes, for a landing that touches the backend (D121).
 # TestPerfBuild builds whatever the shared cache (PERF_CACHE) lacks, unpinned on all cores. TestPerf then runs pinned
 # to PERF_CPUS with GOMAXPROCS = their count (which also sizes the read pool):
 # a per-CPU calibration first (a spread over 15 % refuses to measure:

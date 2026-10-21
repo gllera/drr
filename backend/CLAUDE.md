@@ -30,7 +30,7 @@ The root `Makefile` is the entry point; prefer it over raw `go` commands.
   `go run` with `DRR_CONFIG_INLINE='{}'`).
 - `make verify-be` — vet, gofmt, lint, build, tests, generate-check, the script gates
   (`check-coverage-test`, `drr-update-test`, `drr-deploy-test`, `check-docs`) and `release-bins`.
-- Outside `verify`: `make test-race-be` (`-race -shuffle=on`, without `internal/perfdb`, D112), `make fuzz-be` (`FUZZTIME` per target; the nightly
+- Outside `verify`: `make test-race-be` (`-race -shuffle=on`, without `internal/perfdb`, D112; a lane of `make gate`), `make fuzz-be` (`FUZZTIME` per target; the nightly
   `fuzz.yml` runs it at 5m), `make bench-be` and `make perf` (the read API's performance gate,
   below).
 - `make release VERSION=…` — the gated cross-compile; `make release-bins` — the ungated one

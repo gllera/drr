@@ -20,7 +20,8 @@ From the repository root (`make`), or `npm run <script>` inside `frontend/`:
   bundle). `make smoke-fe` — `e2e/boot-smoke.mjs`, a Chrome-free check of the built bundle. Both run in
   `make verify-fe`.
 - `make test-browser` — the browser suite (`e2e/browser/`): headless Chrome against a real
-  `drr serve` per test file. Part of the merge gate, outside `make verify`.
+  `drr serve` per test file, four files at a time unless `DRR_BROWSER_WORKERS` says otherwise. Part
+  of the merge gate (`make gate`), outside `make verify`.
 - `make dev-fe [DRR_DATA=<data dir>]` — Parcel's dev server on `:1234`, serving `index.html` and
   `design.html` and proxying `/api/` and `/assets/` to a `drr serve` (started on `DRR_DATA` when
   given, else expected at `DRR_SERVE_ADDR`, default `127.0.0.1:8089`) through `.proxyrc.js`.

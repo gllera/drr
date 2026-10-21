@@ -9,6 +9,7 @@ the CLI) and `frontend/` (TypeScript: the reader, its management dialogs include
 make verify          # lint, format, typecheck, unit tests, builds, the API contract suite, the docs gate
 make test-browser    # the browser suite: the built reader against a real drr serve
 make perf            # the read API's performance gate (Linux; pins four cores)
+make gate            # all of the above, plus the race suite, as the merge gate runs them
 ```
 
 - The read API's wire types are generated, never hand-mirrored: change the Go declarations in

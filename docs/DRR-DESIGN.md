@@ -1193,7 +1193,9 @@ action.
   fails the gate rather than the deploy. **Until drr has a remote, the merge gate is local** and grows
   with §10: `make verify && make release-bins` from step 1, plus `make perf` from step 3, plus
   `make test-browser` from step 5. The static browser suite is not run in steps 2–4, because the
-  reader it drives no longer has a store. The integrator runs the gate before every merge to drr's
+  reader it drives no longer has a store. Since D120 the gate is one `make gate`: `make verify`,
+  `make test-browser` and `make test-race-be` in one parallel make, then `make perf` alone, and
+  only for a landing that touches the backend (D121). The integrator runs the gate before every merge to drr's
   main; once a remote exists, `ci.yml` runs the full gate and the browser job is required. Coverage
   floors are re-targeted to drr's packages.
 

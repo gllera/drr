@@ -6,8 +6,13 @@ import { defineConfig } from "vitest/config"
 //
 // Files run in parallel (RDR-16): each one starts its own data dir, `drr serve`
 // and fault proxy (e2e/drr-serve.ts, D38), so each has its own origin, and
-// with it its own service worker, caches and localStorage. Four workers: each
-// file holds a Chromium and a serve, and the gate also runs on 4-vCPU CI.
+// with it its own service worker, caches and localStorage. Four workers by
+// default: each file holds a Chromium and a serve, and the gate also runs on
+// 4-vCPU CI. DRR_BROWSER_WORKERS sets another count on a bigger box (D120).
+const workers = process.env.DRR_BROWSER_WORKERS ?? ""
+if (workers !== "" && !/^[1-9]\d*$/.test(workers))
+   throw new Error(`DRR_BROWSER_WORKERS must be a positive integer, not "${workers}"`)
+
 export default defineConfig({
    test: {
       environment: "node",
@@ -16,6 +21,6 @@ export default defineConfig({
       testTimeout: 120000,
       hookTimeout: 180000,
       fileParallelism: true,
-      maxWorkers: 4,
+      maxWorkers: workers === "" ? 4 : Number(workers),
    },
 })

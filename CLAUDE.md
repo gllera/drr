@@ -27,6 +27,7 @@ All from the repository root:
 
 | Command | What it does |
 |---|---|
+| `make gate [PERF=0\|1]` | The merge gate (below) |
 | `make verify` | `verify-fe` + `verify-be`: lint, format, typecheck, unit tests, builds, the API contract suite, `generate-check`, the script gates (`check-coverage-test`, `drr-update-test`, `drr-deploy-test`, `check-docs`) and the release cross-compile |
 | `make verify-fe` / `make verify-be` | One half's pipeline |
 | `make test-fe` / `make test-be` | Unit tests |
@@ -38,10 +39,14 @@ All from the repository root:
 | `make generate` / `make generate-check` | Rewrite / freshness-check `frontend/src/js/format.gen.ts` from `backend/api_dto.go` |
 | `make check-docs` | The docs gate (`scripts/check-docs.sh`, with its own test first) |
 | `make design-fixture` / `make design` / `make design-shots` | The design harness (`frontend/CLAUDE.md`) |
-| `make test-race-be`, `make fuzz-be`, `make bench-be` | Outside every gate (`backend/CLAUDE.md`) |
+| `make test-race-be` | `-race -shuffle=on`: a lane of `make gate`, outside `make verify` (`backend/CLAUDE.md`) |
+| `make fuzz-be`, `make bench-be` | Outside every gate (`backend/CLAUDE.md`) |
 | `make release VERSION=…` / `make release-bins` | The cross-compile (linux, darwin; amd64, arm64) |
 
-**The merge gate** is `make verify && make release-bins && make perf && make test-browser`. It is
+**The merge gate** is `make gate` (D120): one make runs `verify-fe`, `verify-be`, `test-browser`
+and `test-race-be` in parallel, then `make perf` alone, and only when the landing's commits
+(`git diff --name-only $(git merge-base HEAD main)..HEAD`) touch `backend/`, `scripts/`, the
+`Makefile` or a root `go.*` file (D121); `PERF=1` forces perf, `PERF=0` skips it. It is
 local: the integrator runs it before every merge to `main` (sessions never push, so no CI runs
 it; see Conventions). A `make perf`
 breach goes to the operator, never worked around (D61). `make perf`'s search rows warn instead of

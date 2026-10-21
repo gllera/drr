@@ -41,8 +41,9 @@ await d.stop()                         // afterAll
   `browser/setup.ts` refuses a binary the suite cannot test (the stub shell of an untagged build,
   or a development bundle, which never registers the service worker).
 
-`$DRR_BIN` names the binary (the Makefile passes `../dist/drr`). The layer needs the Chromium that
-`puppeteer` installs under `~/.cache/puppeteer/`.
+`$DRR_BIN` names the binary (the Makefile passes `../dist/drr`), and `$DRR_BROWSER_WORKERS` how many
+files run at once (4 when unset, the size CI runs at; read by `vitest.browser.config.ts`). The layer
+needs the Chromium that `puppeteer` installs under `~/.cache/puppeteer/`.
 
 ## Shared pieces
 
@@ -64,6 +65,8 @@ await d.stop()                         // afterAll
   first fires `online` and **drains** the outbox (`drain`: wait until `drr-outbox` is gone; it
   fires `online` itself only with `{ kick: true }`), so a mark one case made is on the server
   before the next case starts.
+- `browser/split-kit.ts` — the split view's store and helpers, shared by its two files
+  (`split.e2e.test.ts`, `split-sync.e2e.test.ts`).
 
 ## Gotchas
 
