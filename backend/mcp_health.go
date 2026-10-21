@@ -148,7 +148,7 @@ func feedHealth(ctx context.Context, in feedHealthIn, now int64) (feedHealthOut,
 func mcpFeedHealth(ctx context.Context, _ *mcp.CallToolRequest, in feedHealthIn) (*mcp.CallToolResult, feedHealthOut, error) {
 	out, err := feedHealth(ctx, in, time.Now().Unix())
 	if err != nil {
-		return nil, feedHealthOut{}, mcpToolErr(err)
+		return nil, feedHealthOut{}, mcpToolErr("drr_feed_health", err)
 	}
 	return nil, out, nil
 }

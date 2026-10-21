@@ -61,7 +61,7 @@ func mcpMarkRead(ctx context.Context, _ *mcp.CallToolRequest, in markReadIn) (*m
 		return err
 	})
 	if err != nil {
-		return nil, markReadOut{}, mcpToolErr(err)
+		return nil, markReadOut{}, mcpToolErr("drr_mark_read", err)
 	}
 	return nil, out, nil
 }
@@ -91,7 +91,7 @@ func mcpMarkLaneRead(ctx context.Context, _ *mcp.CallToolRequest, in markLaneIn)
 		return err
 	})
 	if err != nil {
-		return nil, markLaneOut{}, mcpToolErr(err)
+		return nil, markLaneOut{}, mcpToolErr("drr_mark_lane_read", err)
 	}
 	return nil, out, nil
 }
@@ -114,7 +114,7 @@ func mcpSave(ctx context.Context, _ *mcp.CallToolRequest, in saveIn) (*mcp.CallT
 		return nil, saveOut{}, errNoRow
 	}
 	if err != nil {
-		return nil, saveOut{}, mcpToolErr(err)
+		return nil, saveOut{}, mcpToolErr("drr_save", err)
 	}
 	return nil, out, nil
 }

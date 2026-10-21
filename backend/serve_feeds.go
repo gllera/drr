@@ -69,7 +69,7 @@ func saveFeed(ctx context.Context, db *DB, v *feedView, requireTitle bool) (*Fee
 func updateFeed(w http.ResponseWriter, r *http.Request) {
 	id, err := pathID(r)
 	if err != nil {
-		writeErr(w, err)
+		writeErr(w, r, err)
 		return
 	}
 	handleFeedSave(w, r, &id)
@@ -169,7 +169,7 @@ func handleFeedSave(w http.ResponseWriter, r *http.Request, id *int) {
 		return &c, nil
 	})
 	if err != nil {
-		writeErr(w, err)
+		writeErr(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, listViewOf(saved))
@@ -178,14 +178,14 @@ func handleFeedSave(w http.ResponseWriter, r *http.Request, id *int) {
 func deleteFeed(w http.ResponseWriter, r *http.Request) {
 	id, err := pathID(r)
 	if err != nil {
-		writeErr(w, err)
+		writeErr(w, r, err)
 		return
 	}
 	// removeFeed runs its own budgeted sessions (D77), so no session is
 	// open around it; an absent feed is its first session's 404. A started
 	// deletion finishes even if the client goes away (D50).
 	if _, err := removeFeed(context.WithoutCancel(r.Context()), id, nil); err != nil {
-		writeErr(w, err)
+		writeErr(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": "deleted"})
@@ -204,14 +204,14 @@ func applyFeedsHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	views, err := parseApplyInput(data)
 	if err != nil {
-		writeErr(w, err)
+		writeErr(w, r, err)
 		return
 	}
 	err = withDBCtx(r.Context(), true, func(ctx context.Context, db *DB) error {
 		return applyViews(ctx, db, views)
 	})
 	if err != nil {
-		writeErr(w, err)
+		writeErr(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]int{"count": len(views)})

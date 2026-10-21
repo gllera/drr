@@ -24,7 +24,7 @@ import (
 func handleFetch(w http.ResponseWriter, r *http.Request) {
 	flusher, ok := w.(http.Flusher)
 	if !ok {
-		writeErr(w, fmt.Errorf("streaming unsupported"))
+		writeErr(w, r, fmt.Errorf("streaming unsupported"))
 		return
 	}
 
@@ -35,7 +35,7 @@ func handleFetch(w http.ResponseWriter, r *http.Request) {
 	for _, s := range r.URL.Query()["id"] {
 		id, err := parseFeedID(s)
 		if err != nil {
-			writeErr(w, err)
+			writeErr(w, r, err)
 			return
 		}
 		only = append(only, id)

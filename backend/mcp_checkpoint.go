@@ -70,7 +70,7 @@ func mcpGetCheckpoint(ctx context.Context, _ *mcp.CallToolRequest, in getCheckpo
 		return err
 	})
 	if err != nil {
-		return nil, getCheckpointOut{}, mcpToolErr(err)
+		return nil, getCheckpointOut{}, mcpToolErr("drr_get_checkpoint", err)
 	}
 	return nil, out, nil
 }
@@ -91,7 +91,7 @@ func mcpSetCheckpoint(ctx context.Context, _ *mcp.CallToolRequest, in setCheckpo
 		return err
 	})
 	if err != nil {
-		return nil, setCheckpointOut{}, mcpToolErr(err)
+		return nil, setCheckpointOut{}, mcpToolErr("drr_set_checkpoint", err)
 	}
 	return nil, out, nil
 }

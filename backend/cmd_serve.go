@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log/slog"
 	"mime"
 	"net"
 	"net/http"
@@ -302,7 +303,7 @@ func writeErrStatus(w http.ResponseWriter, status int, msg string) {
 // body was the ladder.
 func mutateStore(w http.ResponseWriter, r *http.Request, status string, fn func(context.Context, *DB) error) {
 	if err := withDBCtx(r.Context(), true, fn); err != nil {
-		writeErr(w, err)
+		writeErr(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": status})
@@ -314,8 +315,10 @@ func mutateStore(w http.ResponseWriter, r *http.Request, status string, fn func(
 const msgLockContention = "store is locked by another drr process — the fetch loop may be running; try again"
 
 // writeErr maps a handler error to a status: lock contention → 409,
-// "not found" → 404, everything else → 400. The message is always echoed.
-func writeErr(w http.ResponseWriter, err error) {
+// "not found" → 404, everything else → 400. The message is always echoed; the
+// 400 default is also logged with the request's method and path (D113), so a
+// store-IO failure that surfaces as a validation-shaped 400 leaves a trace.
+func writeErr(w http.ResponseWriter, r *http.Request, err error) {
 	if errors.Is(err, os.ErrExist) {
 		writeErrStatus(w, http.StatusConflict, msgLockContention)
 		return
@@ -331,8 +334,9 @@ func writeErr(w http.ResponseWriter, err error) {
 	// Default 400: handler errors here are overwhelmingly validation rejections
 	// (bad recipe/url/format, dangling refs) which downstream tests assert as 400.
 	// The rarer store-IO/open failure also surfaces as 400 but always carries its
-	// message in the body; without typed errors (repo forbids custom sentinels)
-	// validation and infra errors aren't distinguishable at this shared helper.
+	// message in the body; validation and infra errors aren't distinguishable at
+	// this shared helper, so every one is logged.
+	slog.Error("admin api error", "method", r.Method, "path", r.URL.Path, "err", err)
 	writeErrStatus(w, http.StatusBadRequest, err.Error())
 }
 
@@ -375,7 +379,7 @@ func decodeJSON(w http.ResponseWriter, r *http.Request, v any) bool {
 			writeErrStatus(w, http.StatusRequestEntityTooLarge, fmt.Sprintf("request body over %d MiB", maxRequestBody>>20))
 			return false
 		}
-		writeErr(w, fmt.Errorf("decode request body: %w", err))
+		writeErr(w, r, fmt.Errorf("decode request body: %w", err))
 		return false
 	}
 	return true

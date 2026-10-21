@@ -38,12 +38,12 @@ func handlePreview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if req.URL == "" {
-		writeErr(w, fmt.Errorf("url is required"))
+		writeErr(w, r, fmt.Errorf("url is required"))
 		return
 	}
 	items, err := previewURL(r.Context(), req.Recipe, req.Pipe, req.Ingest, req.Secrets, req.URL)
 	if err != nil {
-		writeErr(w, err)
+		writeErr(w, r, err)
 		return
 	}
 	out := make([]previewArticle, 0, len(items))
@@ -64,7 +64,7 @@ func handleResolve(w http.ResponseWriter, r *http.Request) {
 	}
 	out, err := resolveProbe(r.Context(), req.Recipe, req.Ingest, req.Secrets, req.URL)
 	if err != nil {
-		writeErr(w, err)
+		writeErr(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, out)
@@ -83,14 +83,14 @@ func handleDedup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := validateStoreDedupDays(body.Days); err != nil {
-		writeErr(w, err)
+		writeErr(w, r, err)
 		return
 	}
 	err := withDBCtx(r.Context(), true, func(ctx context.Context, db *DB) error {
 		return db.SetDedupDays(ctx, body.Days)
 	})
 	if err != nil {
-		writeErr(w, err)
+		writeErr(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]int{"dedup_days": effectiveStoreDedup(body.Days)})
@@ -117,7 +117,7 @@ func handleExport(w http.ResponseWriter, r *http.Request) {
 		return e
 	})
 	if err != nil {
-		writeErr(w, err)
+		writeErr(w, r, err)
 		return
 	}
 	if asJSON {
@@ -172,18 +172,18 @@ func handleImport(w http.ResponseWriter, r *http.Request) {
 	dryRun := q.Get("dry_run") == "1"
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxRequestBody))
 	if err != nil {
-		writeErr(w, err)
+		writeErr(w, r, err)
 		return
 	}
 	nodes, err := ParseOPMLBytes(body)
 	if err != nil {
-		writeErr(w, err)
+		writeErr(w, r, err)
 		return
 	}
 	iw := &importWalker{w: io.Discard, seen: map[string]bool{}, tagOverride: q.Has("tag")}
 	newFeeds, err := iw.walk(nodes, "", "", nil, true)
 	if err != nil {
-		writeErr(w, err)
+		writeErr(w, r, err)
 		return
 	}
 
@@ -198,7 +198,7 @@ func handleImport(w http.ResponseWriter, r *http.Request) {
 	}
 	kept, failed, err := resolveImportBatch(r.Context(), newFeeds, recipe, tag)
 	if err != nil {
-		writeErr(w, err)
+		writeErr(w, r, err)
 		return
 	}
 	if failed == nil {
@@ -218,7 +218,7 @@ func handleImport(w http.ResponseWriter, r *http.Request) {
 		return commitImportedFeeds(ctx, db, kept)
 	})
 	if err != nil {
-		writeErr(w, err)
+		writeErr(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"imported": len(kept), "skipped": failed})

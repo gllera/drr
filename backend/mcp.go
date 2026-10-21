@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -53,9 +54,9 @@ const msgMCPFetchWaited = "another fetch cycle was running in this process: this
 // mcpToolErr maps an internal error to the message a tool call returns.
 // Structural classification only (same discipline as writeErr): lock
 // contention and cancellation get an operator-grade rewrite, everything else
-// passes through — validation messages from normalizeFeed/listArticles/the
+// passes through, logged with the tool name (D113) — validation messages from normalizeFeed/listArticles/the
 // ingest engine are already written for a human and need no translation.
-func mcpToolErr(err error) error {
+func mcpToolErr(tool string, err error) error {
 	if err == nil {
 		return nil
 	}
@@ -65,5 +66,6 @@ func mcpToolErr(err error) error {
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return fmt.Errorf("cancelled: %w", err)
 	}
+	slog.Error("mcp tool failed", "tool", tool, "err", err)
 	return err
 }

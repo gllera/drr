@@ -108,7 +108,7 @@ func mcpGetArticle(ctx context.Context, _ *mcp.CallToolRequest, in getArticleIn)
 		return nil
 	})
 	if err != nil {
-		return nil, getArticleOut{}, mcpToolErr(err)
+		return nil, getArticleOut{}, mcpToolErr("drr_get_article", err)
 	}
 	return nil, out, nil
 }

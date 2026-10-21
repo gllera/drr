@@ -117,7 +117,7 @@ func mcpListArticles(ctx context.Context, _ *mcp.CallToolRequest, in listArticle
 	// rather than the CLI's flag names.
 	since, until, err := parseWindow(in.Since, in.Until, time.Now(), "since", "until")
 	if err != nil {
-		return nil, listArticlesOut{}, mcpToolErr(err)
+		return nil, listArticlesOut{}, mcpToolErr("drr_list_articles", err)
 	}
 	limit := in.Limit
 	if limit <= 0 {
@@ -156,7 +156,7 @@ func mcpListArticles(ctx context.Context, _ *mcp.CallToolRequest, in listArticle
 		return e
 	})
 	if err != nil {
-		return nil, listArticlesOut{}, mcpToolErr(err)
+		return nil, listArticlesOut{}, mcpToolErr("drr_list_articles", err)
 	}
 	return nil, out, nil
 }
@@ -231,7 +231,7 @@ func mcpOverview(ctx context.Context, _ *mcp.CallToolRequest, _ struct{}) (*mcp.
 		return e
 	})
 	if err != nil {
-		return nil, overviewOut{}, mcpToolErr(err)
+		return nil, overviewOut{}, mcpToolErr("drr_overview", err)
 	}
 	return nil, out, nil
 }
@@ -275,7 +275,7 @@ func mcpPreviewFeed(ctx context.Context, _ *mcp.CallToolRequest, in previewFeedI
 
 	items, err := previewURL(ctx, in.Recipe, in.Pipe, in.Ingest, in.Secrets, in.URL)
 	if err != nil {
-		return nil, previewFeedOut{}, mcpToolErr(err)
+		return nil, previewFeedOut{}, mcpToolErr("drr_preview_feed", err)
 	}
 
 	out := previewFeedOut{Articles: []previewArticleOut{}, Total: len(items)}
@@ -316,7 +316,7 @@ type resolveFeedOut struct {
 func mcpResolveFeed(ctx context.Context, _ *mcp.CallToolRequest, in resolveFeedIn) (*mcp.CallToolResult, resolveFeedOut, error) {
 	out, err := resolveProbe(ctx, in.Recipe, in.Ingest, in.Secrets, in.URL)
 	if err != nil {
-		return nil, resolveFeedOut{}, mcpToolErr(err)
+		return nil, resolveFeedOut{}, mcpToolErr("drr_resolve_feed", err)
 	}
 	return nil, out, nil
 }
@@ -459,7 +459,11 @@ func setIfPresent[T any](dst, src *T) {
 func mcpSaveFeedView(ctx context.Context, requireTitle bool, build func(ctx context.Context, db *DB) (*feedView, error)) (*mcp.CallToolResult, feedOut, error) {
 	saved, err := saveFeedTwoPhase(ctx, requireTitle, build)
 	if err != nil {
-		return nil, feedOut{}, mcpToolErr(err)
+		tool := "drr_update_feed"
+		if requireTitle {
+			tool = "drr_add_feed"
+		}
+		return nil, feedOut{}, mcpToolErr(tool, err)
 	}
 	return nil, feedOut{Feed: listViewOf(saved)}, nil
 }
@@ -514,7 +518,7 @@ func mcpFetch(ctx context.Context, _ *mcp.CallToolRequest, in fetchIn) (*mcp.Cal
 	})
 	if err != nil && len(progress) == 0 {
 		// A wait that ended without a cycle says so in its own error.
-		return nil, fetchOut{}, mcpToolErr(err)
+		return nil, fetchOut{}, mcpToolErr("drr_fetch", err)
 	}
 	slices.SortFunc(progress, func(a, b feedProgress) int { return cmp.Compare(a.ID, b.ID) })
 

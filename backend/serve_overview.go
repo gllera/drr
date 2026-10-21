@@ -114,7 +114,7 @@ func getOverview(w http.ResponseWriter, r *http.Request) {
 		return e
 	})
 	if err != nil {
-		writeErr(w, err)
+		writeErr(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, out)

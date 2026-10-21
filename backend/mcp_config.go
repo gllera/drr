@@ -41,7 +41,7 @@ func mcpListWatchRules(ctx context.Context, _ *mcp.CallToolRequest, _ listWatchR
 		return nil
 	})
 	if err != nil {
-		return nil, listWatchRulesOut{}, mcpToolErr(err)
+		return nil, listWatchRulesOut{}, mcpToolErr("drr_list_watch_rules", err)
 	}
 	slices.SortFunc(out.Rules, func(a, b watchRuleOut) int {
 		switch {
@@ -68,7 +68,7 @@ type setWatchRuleOut struct {
 func mcpSetWatchRule(ctx context.Context, _ *mcp.CallToolRequest, in setWatchRuleIn) (*mcp.CallToolResult, setWatchRuleOut, error) {
 	// Validated before the session, so bad input never takes the write lock.
 	if err := validateWatchRule(in.Name, in.Match); err != nil {
-		return nil, setWatchRuleOut{}, mcpToolErr(err)
+		return nil, setWatchRuleOut{}, mcpToolErr("drr_set_watch_rule", err)
 	}
 	var out setWatchRuleOut
 	err := withDBCtx(ctx, true, func(ctx context.Context, db *DB) error {
@@ -93,7 +93,7 @@ func mcpSetWatchRule(ctx context.Context, _ *mcp.CallToolRequest, in setWatchRul
 		return nil
 	})
 	if err != nil {
-		return nil, setWatchRuleOut{}, mcpToolErr(err)
+		return nil, setWatchRuleOut{}, mcpToolErr("drr_set_watch_rule", err)
 	}
 	return nil, out, nil
 }
@@ -111,7 +111,7 @@ func mcpRemoveWatchRule(ctx context.Context, _ *mcp.CallToolRequest, in removeBy
 		return removeWatchRule(ctx, db, in.Name)
 	})
 	if err != nil {
-		return nil, removedOut{}, mcpToolErr(err)
+		return nil, removedOut{}, mcpToolErr("drr_remove_watch_rule", err)
 	}
 	return nil, removedOut(in), nil
 }
@@ -147,7 +147,7 @@ func mcpSetRecipe(ctx context.Context, _ *mcp.CallToolRequest, in setRecipeIn) (
 		return nil
 	})
 	if err != nil {
-		return nil, recipeOut{}, mcpToolErr(err)
+		return nil, recipeOut{}, mcpToolErr("drr_set_recipe", err)
 	}
 	return nil, out, nil
 }
@@ -157,7 +157,7 @@ func mcpRemoveRecipe(ctx context.Context, _ *mcp.CallToolRequest, in removeByNam
 		return removeRecipe(ctx, db, in.Name)
 	})
 	if err != nil {
-		return nil, removedOut{}, mcpToolErr(err)
+		return nil, removedOut{}, mcpToolErr("drr_remove_recipe", err)
 	}
 	return nil, removedOut(in), nil
 }

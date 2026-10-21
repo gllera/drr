@@ -1,10 +1,12 @@
 package main
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -589,20 +591,21 @@ func TestLoopbackHost(t *testing.T) {
 // in the message — and a validation rejection whose text happens to contain
 // "not found" must stay a 400.
 func TestServeWriteErrStatusIsStructural(t *testing.T) {
+	req := httptest.NewRequest(http.MethodPost, "/api/feeds", nil)
 	rec := httptest.NewRecorder()
-	writeErr(rec, fmt.Errorf("feed id 7 not found: %w", fs.ErrNotExist))
+	writeErr(rec, req, fmt.Errorf("feed id 7 not found: %w", fs.ErrNotExist))
 	if rec.Code != http.StatusNotFound {
 		t.Errorf("sentinel-wrapped error = %d, want 404", rec.Code)
 	}
 
 	rec2 := httptest.NewRecorder()
-	writeErr(rec2, fmt.Errorf("recipe %q not found in the pipeline", "x"))
+	writeErr(rec2, req, fmt.Errorf("recipe %q not found in the pipeline", "x"))
 	if rec2.Code != http.StatusBadRequest {
 		t.Errorf("plain validation error mentioning 'not found' = %d, want 400", rec2.Code)
 	}
 
 	rec3 := httptest.NewRecorder()
-	writeErr(rec3, fmt.Errorf("busy: %w", os.ErrExist))
+	writeErr(rec3, req, fmt.Errorf("busy: %w", os.ErrExist))
 	if rec3.Code != http.StatusConflict {
 		t.Errorf("lock contention = %d, want 409", rec3.Code)
 	}
@@ -610,7 +613,7 @@ func TestServeWriteErrStatusIsStructural(t *testing.T) {
 	// drr's write lock is SQLite's: engine.ErrBusy wraps os.ErrExist, so the
 	// same structural rule answers 409 for it (D7).
 	rec4 := httptest.NewRecorder()
-	writeErr(rec4, fmt.Errorf("feed save: %w", engine.ErrBusy))
+	writeErr(rec4, req, fmt.Errorf("feed save: %w", engine.ErrBusy))
 	if rec4.Code != http.StatusConflict {
 		t.Errorf("engine.ErrBusy = %d, want 409", rec4.Code)
 	}
@@ -654,5 +657,41 @@ func TestOpenStoreMigratePrimesTheProcessStore(t *testing.T) {
 	}
 	if s != primed || s == nil {
 		t.Fatalf("openStore = %p, want the store openStoreMigrate opened (%p)", s, primed)
+	}
+}
+
+// captureSlog routes the default logger into a buffer for one test.
+func captureSlog(t *testing.T) *bytes.Buffer {
+	t.Helper()
+	var buf bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+	return &buf
+}
+
+// An error that is neither busy nor not-found is logged with the request's
+// method and path (D113); the two classified ones are not, and the status
+// stays 400 either way.
+func TestServeWriteErrLogsInternalErrorsOnly(t *testing.T) {
+	buf := captureSlog(t)
+	req := httptest.NewRequest(http.MethodPost, "/api/feeds/7", nil)
+
+	rec := httptest.NewRecorder()
+	writeErr(rec, req, errors.New("disk I/O error"))
+	if rec.Code != http.StatusBadRequest {
+		t.Errorf("status = %d, want 400", rec.Code)
+	}
+	for _, want := range []string{"level=ERROR", "method=POST", "path=/api/feeds/7", "disk I/O error"} {
+		if !strings.Contains(buf.String(), want) {
+			t.Errorf("log %q lacks %q", buf.String(), want)
+		}
+	}
+
+	buf.Reset()
+	writeErr(httptest.NewRecorder(), req, fmt.Errorf("busy: %w", os.ErrExist))
+	writeErr(httptest.NewRecorder(), req, fmt.Errorf("gone: %w", fs.ErrNotExist))
+	if buf.Len() != 0 {
+		t.Errorf("busy/not-found logged: %q", buf.String())
 	}
 }

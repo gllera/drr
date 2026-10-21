@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"reflect"
 	"slices"
 	"strings"
@@ -915,5 +916,29 @@ func TestMCPMarkReadThenListUnreadRoundTrip(t *testing.T) {
 		if a.ChronIdx == 3 {
 			t.Errorf("article 3 still listed unread")
 		}
+	}
+}
+
+// mcpToolErr logs the tool name for a passthrough error (D113) and stays
+// silent for lock contention, cancellation and nil.
+func TestMCPToolErrLogsPassthroughOnly(t *testing.T) {
+	buf := captureSlog(t)
+	err := errors.New("disk I/O error")
+	//nolint:errorlint // deliberate identity check
+	if got := mcpToolErr("drr_save", err); got != err {
+		t.Errorf("passthrough changed the error: %v", got)
+	}
+	for _, want := range []string{"level=ERROR", "tool=drr_save", "disk I/O error"} {
+		if !strings.Contains(buf.String(), want) {
+			t.Errorf("log %q lacks %q", buf.String(), want)
+		}
+	}
+
+	buf.Reset()
+	mcpToolErr("drr_save", fmt.Errorf("busy: %w", os.ErrExist))
+	mcpToolErr("drr_save", context.Canceled)
+	mcpToolErr("drr_save", nil)
+	if buf.Len() != 0 {
+		t.Errorf("busy/cancelled/nil logged: %q", buf.String())
 	}
 }
