@@ -1,5 +1,0 @@
-{"items":[
- {"guid":201,"title":"Bee one","content":"<p>Shared picture <img src=\"#/shared.png\"> and beta words</p>","link":"https://feeds.example.com/b/1","published":"2026-10-05T08:00:00Z"},
- {"guid":202,"title":"alpha bee","content":"<p>b only <img src=\"#/bonly.png\"></p>","link":"https://feeds.example.com/b/2"},
- {"guid":203,"title":"Bee three","content":"<p>beta again <img src=\"#/shared.png\"></p>","link":"https://feeds.example.com/b/3","published":"2026-10-05T10:00:00Z"},
- {"guid":204,"title":"Bee four","content":"<p>the one new item</p>","link":"https://feeds.example.com/b/4","published":"2026-10-05T15:00:00Z"}]}

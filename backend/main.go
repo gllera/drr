@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"drr/engine"
-	"drr/importer"
 	"drr/ingest"
 	"drr/mod"
 
@@ -100,7 +99,6 @@ type CLI struct {
 	Art      ArtCmd      `cmd:"" aliases:"a" help:"List stored articles."`
 	Feed     FeedGroup   `cmd:"" aliases:"f" help:"Feed management."`
 	StoreCmd StoreGroup  `cmd:"" name:"store" help:"Store-level operations: config export/import, dedup default, migrate, check, backup, vacuum."`
-	Import   ImportGroup `cmd:"" help:"One-shot import from another store format (drr import srr)."`
 	Asset    AssetGroup  `cmd:"" help:"Self-hosted asset tooling (repair a stored object)."`
 	Recipe   RecipeGroup `cmd:"" help:"Manage processing recipes (named {ingest, pipe} bundles)."`
 	Watch    WatchGroup  `cmd:"" help:"Manage keyword watchlists (named per-article match rules)."`
@@ -219,7 +217,6 @@ func kongOptions(resolver kong.Resolver) []kong.Option {
 			"fetchRetryMax":   fmt.Sprintf("%dh", defaultFetchRetryMax/time.Hour),
 			"notifyAfter":     fmt.Sprint(defaultNotifyAfter),
 			"cacheDir":        defaultCacheDir(),
-			"importSample":    fmt.Sprint(importer.DefaultSample),
 		},
 		kong.Name("drr"),
 		kong.Description("drr — an RSS reader with a server-read API."),

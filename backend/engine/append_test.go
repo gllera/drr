@@ -320,7 +320,7 @@ func TestInsertWritesAnFTSRowPerArticle(t *testing.T) {
 }
 
 // Hits are computed at insert for every rule the article matches, carry the
-// article's read flag, respect RuleFloor and move the rules' counters.
+// article's read flag and move the rules' counters.
 func TestInsertComputesWatchHits(t *testing.T) {
 	s := openT(t, Options{})
 	feed := addFeed(t, s, "https://a.example/f")
@@ -332,7 +332,7 @@ func TestInsertComputesWatchHits(t *testing.T) {
 			{ID: 1, Prep: prepT(t, ArticleData{FeedID: feed, FetchedAt: 1, Title: "AI weekly"}), Read: true},
 			{ID: 2, Prep: prepT(t, ArticleData{FeedID: feed, FetchedAt: 1, Title: "nothing", Lang: "es"})},
 			{ID: 3, Prep: prepT(t, ArticleData{FeedID: feed, FetchedAt: 1, Title: "AI again", Lang: "es"})},
-		}, nil, InsertOptions{RuleFloor: map[string]int64{"es": 2}})
+		}, nil)
 	})
 	type hit struct {
 		id   int64
@@ -355,15 +355,15 @@ func TestInsertComputesWatchHits(t *testing.T) {
 		}
 		return rows.Err()
 	})
-	want := []hit{{0, "ai", false}, {1, "ai", true}, {2, "es", false}, {3, "ai", false}, {3, "es", false}}
+	want := []hit{{0, "ai", false}, {0, "es", false}, {1, "ai", true}, {2, "es", false}, {3, "ai", false}, {3, "es", false}}
 	if !slices.Equal(hits, want) {
-		t.Errorf("hits = %v\nwant %v (es only from id 2: its floor)", hits, want)
+		t.Errorf("hits = %v\nwant %v", hits, want)
 	}
 	if ai, _ := watchRule(t, s, "ai"); ai.Total != 3 || ai.Unread != 2 {
 		t.Errorf("ai counters = %d/%d, want 3/2", ai.Total, ai.Unread)
 	}
-	if es, _ := watchRule(t, s, "es"); es.Total != 2 || es.Unread != 2 {
-		t.Errorf("es counters = %d/%d, want 2/2", es.Total, es.Unread)
+	if es, _ := watchRule(t, s, "es"); es.Total != 3 || es.Unread != 3 {
+		t.Errorf("es counters = %d/%d, want 3/3", es.Total, es.Unread)
 	}
 }
 
@@ -379,7 +379,7 @@ func TestInsertMaintainsFeedCounters(t *testing.T) {
 	a := prepT(t, ArticleData{FeedID: feed, FetchedAt: 1, Title: "one", Content: "<p>1</p>"})
 	b := prepT(t, ArticleData{FeedID: feed, FetchedAt: 1, Title: "two", Content: "<p>22</p>"})
 	mustWrite(t, s, func(tx *Tx) error {
-		return tx.InsertArticles(ctx, []NewArticle{{ID: 0, Prep: a}, {ID: 1, Prep: b, Read: true}}, nil, InsertOptions{})
+		return tx.InsertArticles(ctx, []NewArticle{{ID: 0, Prep: a}, {ID: 1, Prep: b, Read: true}}, nil)
 	})
 	if err := s.Close(); err != nil {
 		t.Fatal(err)
@@ -406,7 +406,7 @@ func TestInsertArticlesRefusesBadIDs(t *testing.T) {
 		"no prepared entry": {{ID: 9}},
 		"unknown feed":      {{ID: 9, Prep: prepT(t, ArticleData{FeedID: 99, FetchedAt: 1})}}, // feed_id's foreign key
 	} {
-		if err := s.Write(ctx, func(tx *Tx) error { return tx.InsertArticles(ctx, arts, nil, InsertOptions{}) }); err == nil {
+		if err := s.Write(ctx, func(tx *Tx) error { return tx.InsertArticles(ctx, arts, nil) }); err == nil {
 			t.Errorf("%s: InsertArticles succeeded", name)
 		}
 	}
@@ -560,20 +560,17 @@ func TestStatAssets(t *testing.T) {
 	})
 }
 
-// The import-shaped insert (design §1.7): explicit srr ids with gaps, every
-// article read, per-article fetched_at with a decrease, a rule floor, a
-// shared key and a missing key, then the articles sequence set to srr's
-// total_art − 1.
+// The import-shaped insert (design §1.7; the shape the srr import left in
+// the production store, spec §6): explicit ids with gaps, every article read,
+// per-article fetched_at with a decrease, a shared key and a missing key.
 func TestImportShapedInsert(t *testing.T) {
 	s := openT(t, Options{})
 	x := addFeed(t, s, "https://x.example/f", func(f *NewFeed) { f.ID = new(3) })
 	y := addFeed(t, s, "https://y.example/f", func(f *NewFeed) { f.ID = new(7) })
 	shared, missing := assetKey(1), assetKey(2)
 	writeAsset(t, s, shared, make([]byte, 30))
+	setRule(t, s, "all", "title=/./", 900)
 	mustWrite(t, s, func(tx *Tx) error {
-		if err := tx.PutWatchRule(ctx, "all", "title=/./", 900); err != nil {
-			return err
-		}
 		sizes, gone, err := tx.StatAssets(ctx, []string{shared, missing})
 		if err != nil {
 			return err
@@ -585,13 +582,10 @@ func TestImportShapedInsert(t *testing.T) {
 			{ID: 0, Read: true, Prep: prepT(t, ArticleData{FeedID: x, FetchedAt: 100, Title: "zero", Content: img(shared)})},
 			{ID: 2, Read: true, Prep: prepT(t, ArticleData{FeedID: y, FetchedAt: 90, Title: "two", Content: img(missing)})},
 			{ID: 5, Read: true, Prep: prepT(t, ArticleData{FeedID: y, FetchedAt: 120, Title: "five", Content: img(shared)})},
-		}, sizes, InsertOptions{RuleFloor: map[string]int64{"all": 2}}); err != nil {
+		}, sizes); err != nil {
 			return err
 		}
-		if err := tx.SetFetchedAt(ctx, 120); err != nil {
-			return err
-		}
-		return tx.SetSequence(ctx, "articles", 9)
+		return tx.SetFetchedAt(ctx, 120)
 	})
 	rows := articleRows(t, s)
 	if len(rows) != 3 || rows[0].ID != 0 || rows[1].ID != 2 || rows[2].ID != 5 || rows[1].FetchedAt != 90 {
@@ -602,12 +596,12 @@ func TestImportShapedInsert(t *testing.T) {
 			t.Errorf("imported article %d is unread", r.ID)
 		}
 	}
-	if n := queryInt(t, s, `SELECT count(*) FROM watch_hits WHERE rule = 'all' AND read = 1 AND article_id IN (2, 5)`); n != 2 ||
-		queryInt(t, s, `SELECT count(*) FROM watch_hits`) != 2 {
-		t.Errorf("hits: want exactly ids 2 and 5, read")
+	if n := queryInt(t, s, `SELECT count(*) FROM watch_hits WHERE rule = 'all' AND read = 1`); n != 3 ||
+		queryInt(t, s, `SELECT count(*) FROM watch_hits`) != 3 {
+		t.Errorf("hits: want exactly ids 0, 2 and 5, read")
 	}
-	if r, _ := watchRule(t, s, "all"); r.Total != 2 || r.Unread != 0 || r.Since != 900 {
-		t.Errorf("rule = %+v, want total 2, unread 0, since 900", r)
+	if r, _ := watchRule(t, s, "all"); r.Total != 3 || r.Unread != 0 || r.Since != 900 {
+		t.Errorf("rule = %+v, want total 3, unread 0, since 900", r)
 	}
 	fx, fy := feedRow(t, s, x), feedRow(t, s, y)
 	if fx.Total != 1 || fx.Unread != 0 || fy.Total != 2 || fy.Unread != 0 {
@@ -628,8 +622,8 @@ func TestImportShapedInsert(t *testing.T) {
 		next, err = tx.Append(ctx, 200, []*Prepared{prepT(t, ArticleData{FeedID: x, FetchedAt: 200, Title: "new"})}, nil)
 		return err
 	})
-	if !slices.Equal(next.IDs, []int64{10}) {
-		t.Errorf("first Append after the import allocated %v, want [10]", next.IDs)
+	if !slices.Equal(next.IDs, []int64{6}) {
+		t.Errorf("first Append after the explicit ids allocated %v, want [6]", next.IDs)
 	}
 	requireClean(t, s)
 }

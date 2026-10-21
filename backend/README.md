@@ -30,12 +30,11 @@ assets/<2hex>/<16hex><ext>        self-hosted media, content-addressed
 
 Only `drr serve` at startup and `drr store migrate` create a data dir, with a fresh `drr.db`, when
 it is missing; every other command refuses a missing `drr.db` (exit 5, naming `drr store migrate`),
-so a mistyped `-o` cannot conjure an empty store. `drr import srr` needs an existing
-directory that holds no store. A `drr.db` from an older drr is migrated by `drr serve` at startup
-or by `drr store migrate`; every other command refuses it until then. The oldest schema this drr
-opens is version 5: a `drr.db` below it (a backup from before schema 5) is refused by every
-command; a drr built from the tag `drr-schema-chain-final` migrates it with `drr store migrate`,
-and this drr opens the result.
+so a mistyped `-o` cannot conjure an empty store. A `drr.db` from an older drr is migrated by
+`drr serve` at startup or by `drr store migrate`; every other command refuses it until then. The
+oldest schema this drr opens is version 5: a `drr.db` below it (a backup from before schema 5) is
+refused by every command; a drr built from the tag `drr-schema-chain-final` migrates it with
+`drr store migrate`, and this drr opens the result.
 SQLite's write lock is the only writer exclusion: `drr serve`, a CLI command and `drr mcp` can
 share one data dir, and a write that cannot get the lock in time fails with "store busy" (exit 3,
 HTTP 409).
@@ -61,7 +60,6 @@ drr <command> [flags]
 | `store check` | Check `drr.db`'s integrity, the title index, every counter and asset reference; `--repair` rewrites what a recount can fix |
 | `store backup DIR` | Write a consistent copy of `drr.db` into `DIR` while drr runs; `--assets` also links the assets it references |
 | `store vacuum` | Rebuild `drr.db` without its free pages and print its size before and after |
-| `import srr` | One-shot import of an srr store into a new data dir (Linux) |
 | `asset heal` | Overwrite one `assets/` object in place |
 | `preview` | Run a URL through the pipeline and show the result in a browser |
 | `mcp` | The 19 MCP tools (read, mark and save articles; feed health; feeds, watch rules and recipes; checkpoints) over stdio |
@@ -73,9 +71,9 @@ Aliases: `f` (feed), `a` (art), `p` (preview), `c` (config). Exit codes:
 | Code | Meaning |
 |---|---|
 | 0 | ok |
-| 1 | any other error, an `import srr` stopped by a signal included |
-| 3 | the store is busy: another writer holds `drr.db`'s lock past the wait, or another `drr import srr` holds the target directory's lock |
-| 4 | `drr store check` found an inconsistency, or `drr import srr`'s verification failed |
+| 1 | any other error |
+| 3 | the store is busy: another writer holds `drr.db`'s lock past the wait |
+| 4 | `drr store check` found an inconsistency |
 | 5 | the store could not be read or written (missing, or permission denied) |
 | 70 | `drr.db` changed under the running process (another schema version, or the file was replaced): it exits at its next write |
 | 80 | a usage error (an unknown command or flag) |
@@ -505,17 +503,6 @@ Every route requires a loopback `Host`, so a reverse proxy must rewrite it
 authentication of its own: put it behind an authenticating reverse proxy, as
 [`docs/SELF-HOSTING.md`](../docs/SELF-HOSTING.md) describes. The routes, statuses and headers are
 spec §4 and §2.6.
-
-## Importing from srr
-
-`drr import srr --from <srr store root> -o <dir>` copies an srr store (format v3) into a new drr
-data dir, read-only on the source, while srr keeps running: feeds with their ids, config, health
-and fetch state, recipes, the dedup pool, watch rules (their hits computed over the imported
-articles) and every referenced asset. No read state is imported: every imported article starts
-read. `<dir>` must exist and hold no drr store; a failed run's leftovers there are cleared by the
-next run. The import builds everything in `<dir>/.import/`, verifies it against the source, and
-publishes it by rename, `drr.db` last. It runs on Linux only, and `--sample N` sets how many members
-it decodes back and compares (0: all). Spec §6 is the full contract.
 
 ## Store maintenance
 

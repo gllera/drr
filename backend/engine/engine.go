@@ -232,57 +232,8 @@ func (t *Tx) nextID(ctx context.Context, table string) (int64, error) {
 	return s + 1, err
 }
 
-// maxIDSQL doubles as SetSequence's table allowlist.
-var maxIDSQL = map[string]string{
-	"feeds":    `SELECT coalesce(max(id), -1) FROM feeds`,
-	"articles": `SELECT coalesce(max(id), -1) FROM articles`,
-}
-
-// SetSequence sets table's sqlite_sequence value (the importer: articles =
-// srr's total_art − 1). table is "feeds" or "articles". seq never lowers the
-// current sequence — ids are never reused (D5, D42) — and is never below the
-// table's highest id. −1 is therefore legal only on a table that has no
-// sequence yet, and leaves it without one (D42: an empty srr store gets no
-// articles row), so the next allocation is 0.
-func (t *Tx) SetSequence(ctx context.Context, table string, seq int64) error {
-	if err := t.mustWrite(); err != nil {
-		return err
-	}
-	q, ok := maxIDSQL[table]
-	if !ok {
-		return fmt.Errorf("SetSequence: unknown table %q", table)
-	}
-	if seq < -1 {
-		return fmt.Errorf("SetSequence(%s, %d): below -1", table, seq)
-	}
-	cur, err := t.seq(ctx, table)
-	if err != nil {
-		return err
-	}
-	if seq < cur {
-		return fmt.Errorf("SetSequence(%s, %d): below the current sequence %d (ids are never reused)", table, seq, cur)
-	}
-	var maxID int64
-	if err := t.tx.QueryRowContext(ctx, q).Scan(&maxID); err != nil {
-		return err
-	}
-	if seq < maxID {
-		return fmt.Errorf("SetSequence(%s, %d): below the table's highest id %d", table, seq, maxID)
-	}
-	switch {
-	case seq == cur:
-		return nil
-	case cur == -1:
-		_, err = t.tx.ExecContext(ctx, `INSERT INTO sqlite_sequence(name, seq) VALUES (?, ?)`, table, seq)
-	default:
-		_, err = t.tx.ExecContext(ctx, `UPDATE sqlite_sequence SET seq = ? WHERE name = ?`, seq, table)
-	}
-	return err
-}
-
-// SetFetchedAt sets settings.fetched_at to exactly at (Append's own use; the
-// importer writes max(srr's root t, the manifest's fetched_at, the highest
-// imported a), IMP-k, so D1's stamps stay monotone across the import).
+// SetFetchedAt sets settings.fetched_at to exactly at (Append's own use, and
+// a test fixture's).
 func (t *Tx) SetFetchedAt(ctx context.Context, at int64) error {
 	if err := t.mustWrite(); err != nil {
 		return err

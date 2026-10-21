@@ -60,8 +60,8 @@ type Prepared struct {
 	// Watch is the watch rules' pre-match (D77): the verdicts a fetch reached
 	// against a Watchlist before the write session, set by the caller.
 	// InsertArticles takes a verdict for a live rule with the same name and
-	// spec, and matches every other live rule itself; nil (the importer)
-	// matches every rule there.
+	// spec, and matches every other live rule itself; nil (a Prepare outside
+	// the fetch path) matches every rule there.
 	Watch []WatchMatch
 }
 

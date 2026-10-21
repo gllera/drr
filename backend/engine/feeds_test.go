@@ -28,8 +28,9 @@ func TestInsertFeedAllocatesFromZeroAndNeverReuses(t *testing.T) {
 	}
 }
 
-// The importer keeps srr's ids, 0 and gaps included: an explicit id raises the
-// sequence, and one at or below it is refused.
+// A test fixture's explicit ids, 0 and gaps included (the shape the srr import
+// left, spec §6): an explicit id raises the sequence, and one at or below it is
+// refused.
 func TestInsertFeedExplicitIDs(t *testing.T) {
 	s := openT(t, Options{})
 	addFeed(t, s, "https://a.example/0", func(f *NewFeed) { f.ID = new(0) })

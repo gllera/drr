@@ -3,11 +3,10 @@
 # check-docs.sh — the docs gate (spec §8's docs and tooling reset).
 #
 # drr inherited srr's documentation, most of which described srr's static
-# engine. Step 6 deleted that and rewrote the rest; this gate keeps it so:
+# engine. Step 6 deleted that and rewrote the rest; this gate keeps what is
+# left citing what exists:
 #
-#   1. retired: no file names a document or tool step 6 deleted (srr's
-#      format specs and plan docs, the srr-only agents, the packs/ hook).
-#   2. path: every repo path a checked markdown file cites exists in the work
+#   path: every repo path a checked markdown file cites exists in the work
 #      tree, or is a gitignored build output (backend/webui/dist/, say). Not
 #      under docs/ or .claude/: both are gitignored apart from their published
 #      files, so a path there must exist (a deleted spec or agent does not),
@@ -23,26 +22,20 @@
 #      `/srv/drr/x.json`: a URL or a host path), a suffix pattern (`_test.go`,
 #      `.e2e.test.ts`), and the bare names in the OTHER_PROJECT docs, which
 #      describe another project's files.
-#   3. srr-spelling: a checked markdown file never spells drr's own command,
-#      config file, port or env prefix the srr way: a command line that
-#      starts `srr <verb>` (after a backtick, a quote, a `$ ` prompt or at a
-#      line's start), srr.yaml, localhost:8088, SRR_CONFIG, "Static RSS
-#      Reader". Prose about srr itself ("an srr store") is no command line.
-#   4. static-term: a checked markdown file names srr's static engine (db.gz,
-#      manifest/, idx/, .locked, config.gz, total_art, s3://, /sync/, ...)
-#      only on a line that also names srr, the store format it belongs to.
+#
+# Until D118 it also refused the names of the documents step 6 deleted,
+# srr's spelling of drr's commands and config, and srr's static-engine terms
+# on a line that does not name srr. With srr retired and its importer
+# deleted, those guarded nothing that still exists.
 #
 # "Files" are the work tree's tracked and untracked-but-not-ignored files, so
 # a task's gate sees what it is about to commit. "Checked markdown" is every
-# such *.md except docs/DRR-DESIGN.md (the design record: it describes srr on
-# purpose) and the PENDING paths below. PENDING is what the reset has not
-# reached yet; every rule skips it, and the reset is done when it is empty.
-# CHECK_DOCS_PENDING (space-separated paths), when set, replaces the list:
-# the script's own test uses it.
+# such *.md except docs/DRR-DESIGN.md, the design record, which cites srr's
+# files and the build's history on purpose.
 #
 # Usage: scripts/check-docs.sh [repo root]   (default: this script's repo)
-# Exit 0 clean; 1 with each finding printed as `path:line: rule: text`; 2 when
-# the root is not a git work tree.
+# Exit 0 clean; 1 with each finding printed as `<doc>:<line>: path: <cited
+# path>`; 2 when the root is not a git work tree.
 
 set -uo pipefail
 
@@ -52,38 +45,20 @@ if ! git -C "$root" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
    exit 2
 fi
 
-PENDING=()
-
-RETIRED='MANIFEST-SPEC|DELTA-TAIL-SPEC|INBOX-SPEC|MULTI-STORE-SPEC|STATIC-ENGINE-DECISION|STORE-VISIBILITY|SEEN-PINGPONG-PLAN|SEEN-POOL-PLAN|idx-format-reviewer|pack-inspector|backend-conformance-checker|pre-edit-guard'
-SPELLING='(^|[`"]|\$ )srr (serve|fetch|feed|art|mcp|recipe|watch|store|config|preview|asset|inspect|syndicate|frontend|gen-ts)\b|srr\.yaml|localhost:8088|dist/srr\b|Static RSS Reader|\bSRR_(CONFIG|STORE|CDN_URL|SYNC_DIR|FE_REPO)\b'
-STATIC='db\.gz|manifest/|\bidx/|\.locked\b|config\.gz|seen\.gz|total_art|add_idx|next_pid|chronIdx|frontend update|srrf\.tar|keep-manifests|pack-size|s3://|sftp://|/sync/|inbox/'
 PATHROOT='^(backend|frontend|scripts|docs|\.claude|\.github)/'
 SRCEXT='\.(ts|mjs|js|go|json|css|html|sh)$'
 # Docs that describe another project's files by bare name: .design-sync is the
 # recipe for the Claude Design project's bundle (ds-bundle/, built and uploaded
-# elsewhere). Rule 2 still checks their repo paths and links.
+# elsewhere). The gate still checks their repo paths and links.
 OTHER_PROJECT=(.design-sync/)
 
-if [[ -v CHECK_DOCS_PENDING ]]; then
-   read -r -a PENDING <<<"$CHECK_DOCS_PENDING"
-fi
-
-exclude=(':(exclude)docs/DRR-DESIGN.md' ':(exclude)scripts/check-docs.sh' ':(exclude)scripts/check-docs.test.sh')
-for p in "${PENDING[@]}"; do
-   exclude+=(":(exclude)$p")
-done
+exclude=(':(exclude)docs/DRR-DESIGN.md')
 
 found=0
 report() { # report <path:line> <rule> <text>
    printf '%s: %s: %s\n' "$1" "$2" "$3"
    found=1
 }
-
-# --- 1. retired names, in every file -----------------------------------------
-while IFS= read -r hit; do
-   loc=${hit%%:*}:$(cut -d: -f2 <<<"$hit")
-   report "$loc" retired "$(cut -d: -f3- <<<"$hit")"
-done < <(git -C "$root" grep -n -I --untracked -E "$RETIRED" -- . "${exclude[@]}")
 
 # The work tree's files (tracked, or new and not ignored, so a task's gate
 # sees what it is about to commit) and every directory that holds one: what a
@@ -123,19 +98,10 @@ exists() { # exists <repo-relative path>
    git -C "$root" check-ignore -q --no-index -- "$1" || git -C "$root" check-ignore -q --no-index -- "$1/"
 }
 
-# --- 2-4. the checked markdown ---------------------------------------------
+# --- the checked markdown's cited paths ----------------------------------------
 while IFS= read -r md; do
    file="$root/$md"
-   # 3. srr spellings of drr's own names
-   while IFS= read -r hit; do
-      report "$md:${hit%%:*}" srr-spelling "${hit#*:}"
-   done < <(grep -nE "$SPELLING" "$file")
-   # 4. static-engine terms on a line that does not name srr
-   while IFS= read -r hit; do
-      report "$md:${hit%%:*}" static-term "${hit#*:}"
-   done < <(grep -nE "$STATIC" "$file" | grep -viE '^[0-9]+:.*\bsrr\b')
-   # 2. cited paths: backticked repo paths and module names, then relative
-   # markdown links
+   # Backticked repo paths and module names, then relative markdown links.
    dir=$(dirname "$md")
    names=1
    for p in "${OTHER_PROJECT[@]}"; do

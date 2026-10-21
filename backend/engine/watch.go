@@ -86,25 +86,6 @@ func (t *Tx) SetWatchRule(ctx context.Context, name, spec string, now int64) (ch
 	return true, nil
 }
 
-// PutWatchRule upserts a rule's spec and since as given, never touching its
-// hits or counters, and bumps gen. The importer's call: it sets since from
-// srr's floor, before (and, when since is only known then, again after) the
-// articles.
-func (t *Tx) PutWatchRule(ctx context.Context, name, spec string, since int64) error {
-	if err := t.mustWrite(); err != nil {
-		return err
-	}
-	if name == "" || spec == "" {
-		return errors.New("a watch rule needs a name and a spec")
-	}
-	if _, err := t.tx.ExecContext(ctx, `INSERT INTO watch_rules(name, spec, since) VALUES (?, ?, ?)
-  ON CONFLICT(name) DO UPDATE SET spec = excluded.spec, since = excluded.since`, name, spec, since); err != nil {
-		return err
-	}
-	_, err := t.bump(ctx, "gen")
-	return err
-}
-
 // DeleteWatchRule deletes a rule and its hits, and bumps gen; an unknown rule
 // wraps fs.ErrNotExist.
 func (t *Tx) DeleteWatchRule(ctx context.Context, name string) error {

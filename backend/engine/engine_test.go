@@ -6,7 +6,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"strings"
 	"testing"
 	"time"
 )
@@ -63,68 +62,12 @@ func TestSetFetchedAt(t *testing.T) {
 	}
 }
 
-func TestSetSequence(t *testing.T) {
-	s := openT(t, Options{})
-	lastID := func() int64 {
-		var v int64
-		mustRead(t, s, func(tx *Tx) (err error) { v, err = tx.LastID(ctx); return err })
-		return v
-	}
-	seqRows := func() int {
-		var n int
-		mustRead(t, s, func(tx *Tx) error {
-			return tx.tx.QueryRowContext(ctx, `SELECT count(*) FROM sqlite_sequence WHERE name = 'articles'`).Scan(&n)
-		})
-		return n
-	}
-	// D42's empty srr store: −1 on a table that never had a sequence is legal
-	// and leaves it without one, so the next allocation is 0.
-	mustWrite(t, s, func(tx *Tx) error { return tx.SetSequence(ctx, "articles", -1) })
-	if got := lastID(); got != -1 || seqRows() != 0 {
-		t.Fatalf("after SetSequence(articles, -1) on a fresh table: LastID %d, %d sequence rows; want -1 and 0", got, seqRows())
-	}
-	// The importer's case: total_art − 1.
-	mustWrite(t, s, func(tx *Tx) error { return tx.SetSequence(ctx, "articles", 9) })
-	if got := lastID(); got != 9 {
-		t.Fatalf("LastID after SetSequence(articles, 9) = %d", got)
-	}
-	// Lowering a sequence would let ids be reused (D5, D42): 9 → 8 and
-	// 9 → −1 are refused and leave it at 9; 9 → 9 is a no-op.
-	for _, seq := range []int64{8, -1} {
-		if err := s.Write(ctx, func(tx *Tx) error { return tx.SetSequence(ctx, "articles", seq) }); err == nil ||
-			!strings.Contains(err.Error(), "never reused") {
-			t.Errorf("SetSequence(articles, %d) after 9 = %v, want the never-reused refusal", seq, err)
-		}
-	}
-	mustWrite(t, s, func(tx *Tx) error { return tx.SetSequence(ctx, "articles", 9) })
-	if got := lastID(); got != 9 {
-		t.Fatalf("LastID after the refused lowerings = %d, want 9", got)
-	}
-
-	addFeed(t, s, "https://a.example/0", func(f *NewFeed) { f.ID = new(0) })
-	addFeed(t, s, "https://a.example/5", func(f *NewFeed) { f.ID = new(5) })
-	for _, c := range []struct {
-		table string
-		seq   int64
-	}{{"feeds", 4}, {"feeds", -1}, {"articles", -2}, {"watch_rules", 3}, {"sqlite_sequence", 3}} {
-		if err := s.Write(ctx, func(tx *Tx) error { return tx.SetSequence(ctx, c.table, c.seq) }); err == nil {
-			t.Errorf("SetSequence(%s, %d) succeeded, want a refusal", c.table, c.seq)
-		}
-	}
-	mustWrite(t, s, func(tx *Tx) error { return tx.SetSequence(ctx, "feeds", 5) })
-	mustWrite(t, s, func(tx *Tx) error { return tx.SetSequence(ctx, "feeds", 20) })
-	if id := addFeed(t, s, "https://a.example/next"); id != 21 {
-		t.Errorf("next feed id after SetSequence(feeds, 20) = %d, want 21", id)
-	}
-}
-
 func TestMutatorsOnAReadTxFail(t *testing.T) {
 	s := openT(t, Options{})
 	id := addFeed(t, s, "https://a.example/f")
 	mustRead(t, s, func(tx *Tx) error {
 		for name, err := range map[string]error{
 			"SetFetchedAt": tx.SetFetchedAt(ctx, 5),
-			"SetSequence":  tx.SetSequence(ctx, "articles", 5),
 			"SetDedupDays": tx.SetDedupDays(ctx, 5),
 			"PutRecipe":    tx.PutRecipe(ctx, "r", Recipe{Ingest: "x"}),
 			"DeleteRecipe": tx.DeleteRecipe(ctx, "r"),

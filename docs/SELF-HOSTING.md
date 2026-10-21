@@ -200,29 +200,14 @@ Validate as the user Caddy runs as before a reload (`sudo -u caddy caddy validat
 
 Authelia's own documentation is the configuration reference; this states only the shape drr needs.
 
-## 5. Importing an srr store
+## 5. The srr import (history)
 
-`drr import srr` builds a new data dir from an srr store, read-only on the source, while srr keeps
-running (spec §6). The importing user must be able to read the srr store; here a group that can
-(`srrreaders`) is added to the `drr` user for the one command:
-
-```bash
-sudo install -d -o drr -g drr -m 0750 /srv/drr.new
-sudo setpriv --reuid=drr --regid=drr --groups=srrreaders -- \
-  /opt/drr/bin/drr import srr --from /srv/srr -o /srv/drr.new
-sudo systemctl stop drr        # and any drr CLI or `drr mcp` session
-sudo mv /srv/drr /srv/drr.old && sudo mv /srv/drr.new /srv/drr
-sudo systemctl start drr
-```
-
-Delete `/srv/drr.old` once the new store has run for a while. A first install imports straight into
-`/srv/drr`. The new data dir is `drr.db`, the articles' bodies included, and `assets/`. Every import
-gets a new instance id, so open readers reload onto it. Copying the srr store's media costs as much
-disk again as its `assets/` tree.
-
-drr first ran beside srr on one box, with fewer resources than srr (`CPUWeight=50`,
-`DRR_ASSET_WORKERS=1`, its own cache dir) and with srr's login-session ingest (a Telegram client)
-kept out of drr, through an omitted secret scope and `DRR_FETCH_EXCLUDE_TAG`, until srr was retired.
+The first data dir was built from an srr store by `drr import srr` (spec §6), and drr ran beside
+srr on one box, with fewer resources than srr (`CPUWeight=50`, `DRR_ASSET_WORKERS=1`, its own cache
+dir) and with srr's login-session ingest (a Telegram client) kept out of drr, through an omitted
+secret scope and `DRR_FETCH_EXCLUDE_TAG`, until srr was retired. The importer went with srr
+(D118): a new install starts empty and adds its feeds, or restores a configuration with
+`drr store import`.
 
 ## 6. CLI and MCP on the server
 
@@ -488,7 +473,7 @@ once a backup exists.
 
 `drr serve` startup and `drr store migrate` also keep the search index's FTS5 configuration inside
 `drr.db` at `automerge=0` and `crisismerge=32`, which a fresh store has from the start, and drr
-merges the index itself after each fetch cycle, a feed deletion, a repair and an import (D78).
+merges the index itself after each fetch cycle, a feed deletion and a repair (D78).
 
 Deleting a large feed frees pages inside `drr.db` that later fetches reuse; the file itself shrinks
 only when `drr store vacuum` rebuilds it, which drr never runs on its own (D78). To give the space

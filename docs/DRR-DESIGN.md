@@ -14,7 +14,9 @@ deleted in the transaction of its article row (§2.3, §2.4, §3.2–§3.5, §8)
 merges its segments in budgeted rounds of their own after the cycle end, `drr store backup` and
 `drr store vacuum` are new, and stranded asset temp files are swept store-wide (§2.3, §2.4,
 §3.3, §3.5, §3.6, §11). Amended for D92: schema version 5 moves each feed's boundary-GUID snapshot
-(`feeds.bg`) into the `seen` table as a `window` bit (§2.4, §3.3, §3.4, §6, §8).
+(`feeds.bg`) into the `seen` table as a `window` bit (§2.4, §3.3, §3.4, §6, §8). Amended for
+D118: `drr import srr` is retired, and §6 and §7 are one history paragraph each (§2.4, §3.3,
+§3.4, §8).
 **Repo:** `~/ws/drr` (new). This file lives in srr's git-ignored `docs/superpowers/specs/` until the
 drr repo exists, then becomes drr's first commit.
 
@@ -236,10 +238,10 @@ Embedding (the Go module root is `backend/`, and `go:embed` cannot reach outside
 
 CLI and flag changes:
 
-- `frontend` and `syndicate` are gone; `store compact` is removed; `drr import srr` (§6) and
-  `drr store migrate` (§3.4) are new; `gen-ts` emits API DTOs (§5.1). `drr store backup DIR
-  [--assets]` and `drr store vacuum` are new too (D78): the backup is an online snapshot of
-  `drr.db` by `VACUUM INTO`, which reads one snapshot and takes no write lock, written under a
+- `frontend` and `syndicate` are gone; `store compact` is removed; `drr store migrate` (§3.4) is
+  new, as `drr import srr` (§6) was until D118; `gen-ts` emits API DTOs (§5.1).
+  `drr store backup DIR [--assets]` and `drr store vacuum` are new too (D78): the backup is an
+  online snapshot of `drr.db` by `VACUUM INTO`, which reads one snapshot and takes no write lock, written under a
   temporary name in `DIR`, fsynced and only then hard-linked to `DIR/drr.db`, or renamed to it after
   a second check where hard links fail (no crash leaves a partial one; neither replaces an existing
   file, but for the rename's window of two system calls); the copy gets a new `instance` before it
@@ -458,8 +460,8 @@ changes), runs expiry (§3.5) and `COMMIT`s, and is followed by:
    `BEGIN IMMEDIATE` writing about 256 leaf pages, merge them until a round does no work (FTS5's
    own signal: `total_changes()` moves by less than two). What the cap leaves, the next cycle end
    continues; a failed round is logged and retried there. The same rounds follow the session that
-   finishes a feed deletion (§3.5), a committed `store check --repair` (its rebuild tombstones
-   every old segment) and `drr import srr`. A round in flight always commits, but a caller that
+   finishes a feed deletion (§3.5) and a committed `store check --repair` (its rebuild tombstones
+   every old segment). A round in flight always commits, but a caller that
    stops (a shutdown past its grace period, a client that left, ^C) stops the rounds after it.
    `crisismerge` is the bound when no round runs: a level that reaches 32 segments is merged
    inside the `COMMIT` that filled it. Never `optimize`, which rewrites the whole index in one
@@ -548,7 +550,7 @@ Rules the schema encodes:
   `commitPhase` order); across feeds, ids follow commit order, whatever the dates. Gaps are allowed:
   the server, not the client, reports where a list ends.
 - **`fetched_at` is non-decreasing in id**: each commit stamps `max(now, settings.fetched_at)`; the
-  importer sets `settings.fetched_at` to srr's root `t`.
+  importer set `settings.fetched_at` to srr's root `t` (§6).
 - **Feed ids** are never reused. Deleting a feed deletes each article with its watch hits in the
   same transaction (§3.5); there are no `add_idx`/`xp` orphan semantics.
 - **Two change counters.** `gen` increases in every transaction that adds or deletes articles, adds or
@@ -1056,104 +1058,30 @@ database; `design.json` moves next to the fixture) and the admin console (folded
 
 ## 6. Importer
 
-`drr import srr --from <srr dir> -o <dir>` — one-shot, read-only on the source, run while srr keeps
-running. `<dir>` must exist, be writable, and hold nothing but a failed run's leftovers (`.import/`,
-plus `assets/` beside it when `drr.db` is absent, from a run interrupted between its renames),
-which are deleted. Everything is built in `<dir>/.import/`: a fresh `drr.db`, the bodies in its
-rows, and `assets/`. After verification the importer closes the database and asserts that no
-`drr.db-wal` remains, then calls `syncfs`, renames `assets/` into `<dir>`, renames `drr.db` last
-with `RENAME_NOREPLACE`, then removes the empty `.import/`. (Until D74 it also staged and renamed
-`packs/`.) A failed import leaves nothing a re-run cannot clear. It runs as `drr` with the `caddy`
-group (§7). `drr import srr` is Linux-only: its `syncfs`/`renameat2` calls sit in a `//go:build
-linux` file, and on darwin the command fails with "drr import srr requires Linux".
-
-- **Snapshot**: read `db.gz` → `manifest/<m>.gz` and the data objects it names (immutable for 32
-  generations, ~2.5 h at a 5-min loop, which bounds the import's duration), plus `config.gz` once
-  (read `db.gz` before and after it; restart if any feed id→url pair changed). Config entries for
-  feeds absent from `m` are ignored; a watch pattern without a floor in `m`, or a floor without a
-  pattern, is dropped with a warning.
-- **Frozen decoders** (`internal/srrimport`, copied from the `drr-fork-point` tag): JSON structs for
-  `db.gz`, the manifest and `config.gz`, plus srr's `parseSeen`/`readLenPrefixed` (`seen.go`). No idx,
-  `idx_layout.gen`, watch-plane or aref decoder. They read the local filesystem directly and import
-  nothing from `drr/mod` or `drr/ingest`; the package is excluded from coverage floors.
-- **Articles**: walk `m`'s `names.data` in positional order, then `names.deltas`. Chron = the line's
-  ordinal; feed = the line's `f`. A line is imported iff `feeds[f]` ∈ `m` and chron ≥ `add_idx`
-  (skipping removed feeds, expired rows, id-reuse orphans and compaction tombstones, which leaves
-  gaps). Its body is the line's article encoded per §3.2, inserted with its row. The articles
-  sequence is set to srr's `total_art − 1`; the feeds sequence to the highest imported feed id;
-  `settings.fetched_at` to srr's root `t`. **Every imported article and hit starts read**; articles
-  drr fetches later start unread. Each imported row gets its `articles_fts` entry
-  (`foldSearchText(title)`) and its `article_assets` rows; `total`/`unread`/`cb` (Σ `isize`) are
-  computed from the imported rows, and each rule's `total` from its imported hits (`unread` 0).
-- **Everything else**: feeds keep their ids, config, health and `etag`/`last_modified` (so the
-  first drr fetch is incremental, not a re-ingest); recipes; the seen pool, srr's per-feed `bg`
-  becoming `window = 1` rows (`SetSeenWindow(feed, bg, 0)`, D92); the `dd` default.
-- **Watch rules**: each rule's hits are computed by evaluating its spec (`mod.ParseMatch`) over every
-  imported article with id ≥ `wf[r]` — a one-time import pass, not a backfill, which also fills srr's
-  `[wc, total_art)` sync gap. `since` = the `fetched_at` of the first imported article with
-  id ≥ `wf[r]`, else the import time.
-- **Asset references** are recomputed from the imported bodies (srr's `collectAssetRefs` over every
-  imported article's content): `n` = imported articles referencing the key; `owner_feed` = the feed of
-  the lowest-id referencing article; `size` = the copied file's size; `ab[owner] = Σ size`. srr's aref
-  sidecar is not read. A key no imported article references is neither copied nor counted. A
-  referenced key whose file is missing at copy time still gets its row — `n` and `owner_feed` as
-  usual, `size` 0, nothing added to `ab` — which keeps the refcount exact if a later fetch re-uploads
-  it (§3.4); the key is reported per article.
-- **Assets** are **copied** (temp file + rename) from the srr store; a key missing at copy time (srr's
-  expiry deletes outside the K window) is reported per article. srr writes assets only by temp file +
-  rename, so copying while srr runs is safe.
-- **No state import**: no read positions, ★ Saved or preferences.
-- **Verification** (fails the import loudly on any mismatch): the walk yields exactly
-  `m.total_art` lines and the deltas exactly `m.na`; each feed's row count equals
-  srr's `total_art − xp` for that feed; a random sample of the built rows' bodies decodes to the srr
-  lines' articles.
-  A decrease of `a` along the walk is counted and reported as a warning, not a failure (drr tolerates
-  it, §3.5, and srr stamps `time.Now()` without a `max`). Running `srr inspect --validate` on the
-  source first is recommended.
-- `settings.instance` is generated when the database is created, so every import has a new one.
+**Retired (D118).** `drr import srr --from <srr dir> -o <dir>` built drr's first data dir from
+an srr store (format v3), read-only on the source, while srr kept running, and verified it against
+the source before publishing it by rename, `drr.db` last. It kept srr's feed and article ids, so
+both start at 0 and have gaps (removed feeds, expired rows, compaction tombstones); set the articles
+sequence to srr's `total_art − 1` and `settings.fetched_at` to srr's root `t`; imported every
+article and watch hit read, feeds with their config, health and `etag`/`last_modified` and a
+`created_at` of 0 (D48), the recipes, the seen pool and the `dd` default; and recomputed the asset
+references from the bodies, copying the files, a key missing at copy time keeping its row at `size`
+0. The production store still has that shape, and `serve_imported_shape_test.go` builds it through
+the engine and serves it end to end. srr was retired on 2026-10-18 with no re-import, so the
+importer, its frozen decoders (`internal/srrimport`) and its fixtures were deleted; the tag
+`drr-import-srr-final` is the last commit that has them.
 
 ## 7. Running beside srr (operator-run)
 
-**2026-10-18:** the beside-srr period ended — srr was retired and drr runs alone, and the two
-Telegram guards below were lifted (`drr.yaml` now carries the `telegram` scope, nothing excludes
-those feeds, and drr is the session's only client); what follows records the deployment as it ran.
-
-Every step on dmz or bastion is an operator action; it is prepared, then executed only with the
-operator's go-ahead.
-
-- `/opt/drr/bin/drr`, system user `drr`, a hardened `drr.service` copied from `srr.service`'s
-  sandboxing (`MemoryDenyWriteExecute=yes` is compatible with the pure-Go driver), `/srv/drr`,
-  `/etc/drr/drr.yaml` (its own copy of the secrets, minus the `telegram` scope — below),
-  `127.0.0.1:8089`.
-- **Import / re-import**: `install -d -o drr -g drr -m 0750 /srv/drr.new`;
-  `sudo setpriv --reuid=drr --regid=drr --groups=caddy -- /opt/drr/bin/drr import srr --from /srv/srr
-  -o /srv/drr.new`; stop `drr.service` and every `drr mcp`/CLI session;
-  `mv /srv/drr /srv/drr.old && mv /srv/drr.new /srv/drr`; start; delete `drr.old` after the soak. The
-  first install imports directly into `/srv/drr`. Copying assets costs ~4.4 GB more disk (dmz goes
-  from about 11 % to 13 %).
-- **Load on the 4-core box**: `DRR_ASSET_WORKERS=1`, `CPUWeight=50` (srr keeps 100), its own cache
-  dir. drr re-downloads and re-transcodes media srr already holds; that is accepted for the soak.
-- **Stateful ingests**: srr-telegram's Telethon session cannot be shared between two processes
-  (Telegram may invalidate a duplicated auth key, breaking srr's production ingestion). Two guards
-  are in place before the first `systemctl start drr`: `drr.yaml` omits the `telegram` secret scope
-  (SEC5 fails closed; those feeds get no `SRR_TG_*` on any path — loop, admin fetch, CLI, MCP), and
-  `drr.service` excludes those feeds from the loop (`DRR_FETCH_EXCLUDE_FEED`/`_TAG`). Both stay until
-  the operator authorizes a second Telegram session for drr.
-- **Digest**: srr-digest-gen keeps running against srr (it needs `srr art` and `srr syndicate`);
-  drr receives the digest only by fetching its feed (`cdn.example.com/out/digest.rss`) like any other.
-- **Caddy**: `/etc/caddy/sites/drr.caddy` for `drr.example.com` (resolved by the `*.example.com`
-  wildcard): `@portal path /auth /auth/*` → Authelia `127.0.0.1:9091` ahead of the gate;
-  `forward_auth` on every path except the portal and `^/sw\.[0-9a-f]{8,}\.js$` (browsers fetch the
-  SW script without cookies) — a third Authelia `access_control` rule and its own session cookie;
-  the fetch-only matchers on `path /api/*` only; `reverse_proxy 127.0.0.1:8089 { header_up Host
-  localhost:8089 }` for everything else. Validated as the caddy user before reload.
-- **CLI and MCP** run as `sudo -u drr`.
-- **Watchdog**: `ep_drr` (the Authelia 302 at the front door) plus a read-API probe that runs on dmz
-  over loopback — `ssh dmz curl -s -H 'Host: localhost:8089' http://127.0.0.1:8089/api/state` — and
-  checks that `fetched_at` is younger than 3× `--interval`.
-- A `drr serve` restart is a reader outage while Caddy stays up (the trade the static decision record
-  describes); `Restart=always` and a startup that does no work beyond opening the database and
-  applying any pending migration (§3.4) keep it short; there is no recovery step.
+**History.** drr's first deployment ran beside srr on srr's 4-core box until srr was retired on
+2026-10-18: `/opt/drr/bin/drr` as the system user `drr` under a hardened `drr.service` copied from
+srr's, `/srv/drr` built by `drr import srr` (§6) and swapped in by rename, `127.0.0.1:8089`, fewer
+resources than srr (`DRR_ASSET_WORKERS=1`, `CPUWeight=50`, its own cache dir), and the
+srr-telegram feeds kept off drr, by an omitted `telegram` secret scope and a loop exclusion, because
+Telegram may invalidate an auth key two processes share; both guards were lifted when srr was
+retired. Caddy and Authelia in front, the CLI and MCP as the service user, and the watchdog's
+read-API probe were set up as [`SELF-HOSTING.md`](SELF-HOSTING.md) describes, each step an operator
+action.
 
 ## 8. Testing and gates
 
@@ -1238,12 +1166,11 @@ operator's go-ahead.
   the management surfaces (the picker's Manage face, the feed card with its status and content
   lines, Recipes, Maintenance), the framing refusal, the
   reader attack corpus.
-- **Importer**: fixtures are generated from a worktree at tag `drr-fork-point`: (a) `TestChaosStore`
-  seeds 12345, 7, 99 and 2026, plus one store ending on a live delta chain, each checked against its
-  own `chaos-oracle.json`; (b) one small store scripted with srr's CLI over local feeds: two watch
-  rules (one created mid-history), assets shared by two feeds plus one referenced key deleted from
-  disk, a non-default recipe with feed overrides and a secrets grant, `etag`/`last_modified` on a
-  feed, a `bg` snapshot (read back as window rows), and seen entries with `dd`/`dt`; its expectation is a recorded dump of the imported rows.
+- **The imported shape** (§6): `serve_imported_shape_test.go` builds it through the engine (gapped
+  feed and article ids from 0, `created_at` 0, every article and hit read, a `fetched_at` dip, a
+  `size`-0 asset row, the sequence above the highest live id) and serves it end to end. Until
+  D118 the importer had its own fixtures, srr stores generated from a worktree at
+  `drr-fork-point`.
 - **Performance gate** (`make perf`): a 1M-row drr database built by bulk SQL with bodies whose
   stored gzip members follow the production store's sizes (median ≈ 2.3 KB, p95 ≈ 7.2 KB, ≈ 23 %
   over 4 KB, max ≈ 280 KB), so its rows have production's density, and cached per schema version,

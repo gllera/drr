@@ -217,18 +217,12 @@ bench-be:
 # test-be's wall time) to gate a P3 ratchet — the point is that the number
 # cannot silently rot, not that every commit pays for it. Ratcheting a floor up
 # is a one-line diff in the .tsv.
-#
-# The profile is filtered before the check: backend/internal/srrimport is srr's
-# decoders frozen at the drr-fork-point tag (spec §6), excluded from every
-# floor, and the floors file's `total` row (`.`) cannot express "everything
-# except" in an ERE. The filtered copy sits beside the profile.
 COVER_PROFILE ?= dist/coverage-be.out
 COVER_FLOORS ?= scripts/coverage-floors.tsv
 
 cover-be: | dist
 	cd backend && $(TEST_ENV) go test -coverprofile=../$(COVER_PROFILE) -covermode=set ./...
-	grep -v '^drr/internal/srrimport/' $(COVER_PROFILE) > $(COVER_PROFILE).filtered
-	scripts/check-coverage.sh $(COVER_PROFILE).filtered $(COVER_FLOORS)
+	scripts/check-coverage.sh $(COVER_PROFILE) $(COVER_FLOORS)
 
 # The perf stores (backend/internal/perfdb: D62's cache under PERF_CACHE, one
 # copy for every worktree, keyed by schema, generator and Fold) are built or
@@ -303,12 +297,11 @@ drr-deploy-test:
 
 .PHONY: check-docs
 
-# check-docs: the docs gate (spec §8's docs reset). No tracked file names a
-# document step 6 deleted; the reset markdown cites only paths that exist and
-# names srr's static engine only as srr's (scripts/check-docs.sh says what is
-# still pending). Its test runs first, like check-coverage-test's, because a
-# gate that cannot fail is worse than none. Pure bash + git, a few seconds,
-# so it runs inside verify-be.
+# check-docs: the docs gate (spec §8's docs reset): the markdown cites only
+# paths that exist (scripts/check-docs.sh says what counts as one). Its test
+# runs first, like check-coverage-test's, because a gate that cannot fail is
+# worse than none. Pure bash + git, a few seconds, so it runs inside
+# verify-be.
 check-docs:
 	scripts/check-docs.test.sh
 	scripts/check-docs.sh
@@ -340,16 +333,3 @@ release-bins: embed-fe | dist
 
 clean:
 	rm -rf frontend/.parcel-cache dist $(WEBUI_DIST)
-
-.PHONY: srr-fixtures
-
-# srr-fixtures regenerates the srr stores drr's importer is tested against
-# (backend/internal/srrimport/testdata/srr; step-4 design §7). Kept OUT of
-# verify: it builds srr at the drr-fork-point tag in a temporary git worktree,
-# which needs the tag's module graph (a warm module cache, or the network).
-# The stores are committed; after regenerating, review the diff and re-record
-# the importer's golden dump.
-SRR_FIXTURES ?= backend/internal/srrimport/testdata/srr
-
-srr-fixtures:
-	bash scripts/srr-fixtures/generate.sh $(SRR_FIXTURES)

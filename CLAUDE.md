@@ -14,7 +14,8 @@ an authenticating reverse proxy. Read state lives on the server and is shared by
   zero runtime dependencies), embedded in the binary. Guide: [`frontend/CLAUDE.md`](frontend/CLAUDE.md).
 
 drr is a hard fork of srr, a static RSS reader, taken at the tag `drr-fork-point`; srr's static
-engine and its documents are in the history at that tag. The design is
+engine and its documents are in the history at that tag, and `drr import srr`, which built drr's
+first store from srr's, at the tag `drr-import-srr-final` (retired, D118). The design is
 [`docs/DRR-DESIGN.md`](docs/DRR-DESIGN.md). The implementation decisions that refine it (D1–D96
 and the per-step ratifications) and the step plans are local, git-ignored working material under
 `docs/superpowers/`; where the decision log and the design disagree, the decision log is the later
@@ -37,7 +38,7 @@ All from the repository root:
 | `make generate` / `make generate-check` | Rewrite / freshness-check `frontend/src/js/format.gen.ts` from `backend/api_dto.go` |
 | `make check-docs` | The docs gate (`scripts/check-docs.sh`, with its own test first) |
 | `make design-fixture` / `make design` / `make design-shots` | The design harness (`frontend/CLAUDE.md`) |
-| `make test-race-be`, `make cover-be`, `make fuzz-be`, `make bench-be`, `make srr-fixtures` | Outside every gate (`backend/CLAUDE.md`) |
+| `make test-race-be`, `make cover-be`, `make fuzz-be`, `make bench-be` | Outside every gate (`backend/CLAUDE.md`) |
 | `make release VERSION=…` / `make release-bins` | The cross-compile (linux, darwin; amd64, arm64) |
 
 **The merge gate** is `make verify && make release-bins && make perf && make test-browser`. It is
@@ -68,8 +69,6 @@ failing: informational by the operator's decision (D77 (4)) until the store pass
   HTTP (`/api/*`, `/mcp`) a write or a probe may only name a shell command the store already holds;
   only the CLI and stdio `drr mcp` add one (D114).
   Authentication is the reverse proxy's ([`docs/SELF-HOSTING.md`](docs/SELF-HOSTING.md)).
-- **The importer** (`drr import srr`, spec §6) builds a drr data dir from an srr store, read-only on
-  the source, so drr could run beside srr.
 
 ## Conventions
 
@@ -82,5 +81,5 @@ failing: informational by the operator's decision (D77 (4)) until the store pass
   `main` only. Never push: drr's `origin` on GitHub is the operator's to push to, and sessions
   never do (it lags local `main`).
 - Ids are never tested for truthiness, in Go or TypeScript (D5, D42).
-- `make check-docs` keeps the docs honest: a cited path must exist, and srr's static-engine terms
-  appear only as srr's. `.claude/agents/update-claude-md.md` is the doc-maintenance procedure.
+- `make check-docs` keeps the docs honest: a cited path must exist.
+  `.claude/agents/update-claude-md.md` is the doc-maintenance procedure.

@@ -254,7 +254,7 @@ func buildCaughtUp(ctx context.Context, dir string, spec Spec) error {
 	art := func(id int64, stamp int64, inPrefix bool, gz *gzip.Writer) (*engine.Prepared, error) {
 		return engine.Prepare(article(id, stamp, inPrefix, model.wordsFor(bodyTarget(id, spec.Seed)), realistic[id]), gz)
 	}
-	// 2. the bulk, through the importer's layer, in 5,000-row transactions.
+	// 2. the bulk, through InsertArticles, in 5,000-row transactions.
 	const chunk = 5000
 	for lo := int64(0); lo < int64(l.bulk); lo += chunk {
 		hi := min(lo+chunk, int64(l.bulk))
@@ -271,7 +271,7 @@ func buildCaughtUp(ctx context.Context, dir string, spec Spec) error {
 			news[i] = engine.NewArticle{ID: id, Prep: p, Read: id != unreadOld}
 		}
 		if err := st.Write(ctx, func(tx *engine.Tx) error {
-			return tx.InsertArticles(ctx, news, sizes, engine.InsertOptions{})
+			return tx.InsertArticles(ctx, news, sizes)
 		}); err != nil {
 			return fmt.Errorf("bulk %d..%d: %w", lo, hi, err)
 		}

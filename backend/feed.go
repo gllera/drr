@@ -145,7 +145,7 @@ type Feed struct {
 	// unique than GUIDs) and gated by !NoTitle. Backend-only.
 	DedupTitle bool
 	// CreatedAt is the unix second the feed was inserted (D48; 0 = unknown,
-	// the importer's value). Engine-owned and read-only, like the counters
+	// the value of every feed the srr import brought, spec §6). Engine-owned and read-only, like the counters
 	// below; exposed nowhere in step 2.
 	CreatedAt int64
 	// Total is the feed's stored article count, Unread how many of them are

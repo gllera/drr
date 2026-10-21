@@ -21,16 +21,9 @@ type NewArticle struct {
 	// Prep is the article; the row's feed_id, fetched_at, … are
 	// Prep.Article's.
 	Prep *Prepared
-	// Read is the row's and its hits' read flag (fetch: false; the importer:
-	// true).
+	// Read is the row's and its hits' read flag (fetch: false; a test
+	// fixture's imported shape: true).
 	Read bool
-}
-
-// InsertOptions tunes InsertArticles.
-type InsertOptions struct {
-	// RuleFloor: rule r gets a hit only for ids ≥ RuleFloor[r]; a rule absent
-	// from the map gets hits for every id (the importer passes srr's wf).
-	RuleFloor map[string]int64
 }
 
 // feedDelta and ruleDelta aggregate one call's counter changes, applied with
@@ -92,8 +85,9 @@ func (d *deltas) apply(ctx context.Context, tx *sql.Tx) error {
 	return nil
 }
 
-// InsertArticles is the low insert layer shared by Append and the importer
-// (design §1.7): per article the row with its isize, then its bodies row (the
+// InsertArticles is the low insert layer under Append, which the test
+// fixtures and the perf stores also call with ids of their own (design
+// §1.7): per article the row with its isize, then its bodies row (the
 // member; D74, D77: the next statement of the same transaction, so no failure
 // or crash can keep one without the other), its FTS entry (the folded title,
 // empty included), its watch hits (for each rule live in this transaction: the
@@ -102,9 +96,9 @@ func (d *deltas) apply(ctx context.Context, tx *sql.Tx) error {
 // asset reference; then the relative counter updates and the gen bump.
 // sizes holds the stat'd size of each key the caller's stat gate saw
 // (StatAssets); a key absent from it was not stat'd. A decrease of
-// fetched_at along ids is tolerated (the importer's srr walk may have one);
-// ids are not.
-func (t *Tx) InsertArticles(ctx context.Context, arts []NewArticle, sizes map[string]int64, opt InsertOptions) error {
+// fetched_at along ids is tolerated (the production store's imported rows
+// have some, spec §6); ids are not.
+func (t *Tx) InsertArticles(ctx context.Context, arts []NewArticle, sizes map[string]int64) error {
 	if err := t.mustWrite(); err != nil {
 		return err
 	}
@@ -171,9 +165,6 @@ VALUES (?, ?, ?, nullif(?, 0), ?, nullif(?, ''), ?, ?)`)
 			return err
 		}
 		for _, r := range rules {
-			if floor, ok := opt.RuleFloor[r.name]; ok && a.ID < floor {
-				continue
-			}
 			if !r.matches(a.Prep) {
 				continue
 			}
@@ -210,12 +201,11 @@ VALUES (?, ?, ?, nullif(?, 0), ?, nullif(?, ''), ?, ?)`)
 
 // addRef counts one article's reference to key (spec §3.4's ab rules, D3,
 // D46). A new row takes the committing feed as owner and the stat'd size —
-// or 0 for a key nobody stat'd (a feed-supplied key, or the importer's
-// missing file); raising a row from n = 0 re-owns it to the committing feed
-// with the stat'd size, else the row's last known size (D46); either way the
-// owner's ab grows by that size. A live row only counts, except that a stat'd
-// size repairs a size-0 row (imported while its file was missing), charging
-// its owner.
+// or 0 for a key nobody stat'd (a feed-supplied key); raising a row from n = 0
+// re-owns it to the committing feed with the stat'd size, else the row's last
+// known size (D46); either way the owner's ab grows by that size. A live row
+// only counts, except that a stat'd size repairs a size-0 row (imported while
+// its file was missing, spec §6), charging its owner.
 func (t *Tx) addRef(ctx context.Context, key string, feed int, sizes map[string]int64, d *deltas) error {
 	sz, statted := sizes[key]
 	var (
@@ -319,7 +309,7 @@ func (t *Tx) Append(ctx context.Context, stamp int64, arts []*Prepared, sizes ma
 		ids[i] = next + int64(i)
 		news[i] = NewArticle{ID: ids[i], Prep: p}
 	}
-	if err := t.InsertArticles(ctx, news, sizes, InsertOptions{}); err != nil {
+	if err := t.InsertArticles(ctx, news, sizes); err != nil {
 		return AppendResult{}, err
 	}
 	return AppendResult{Stamp: stamp, IDs: ids}, nil

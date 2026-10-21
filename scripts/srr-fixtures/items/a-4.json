@@ -1,6 +1,0 @@
-{"etag":"\"a-4\"","last_modified":"Mon, 05 Oct 2026 14:00:00 GMT","items":[
- {"guid":101,"title":"Alpha one","content":"<p>Alpha one body <img src=\"#/shared.png\"></p>","link":"https://feeds.example.com/a/1","published":"2026-10-05T09:00:00Z"},
- {"guid":102,"title":"Plain two","content":"<p>Two body <img src=\"#/aonly.png\"></p>","link":"https://feeds.example.com/a/2","published":"2026-10-05T13:00:00Z"},
- {"guid":103,"title":"Alpha three","content":"<p>beta in content</p>","link":"https://feeds.example.com/a/3","published":"2026-10-05T10:30:00Z"},
- {"guid":104,"title":"Alpha four","content":"<p>four</p>","link":"https://feeds.example.com/a/4","published":"2026-10-05T11:30:00Z"},
- {"guid":105,"title":"Alpha three","content":"<p>the third story again, under a new guid</p>","link":"https://feeds.example.com/a/5","published":"2026-10-05T13:30:00Z"}]}

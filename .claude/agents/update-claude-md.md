@@ -30,8 +30,7 @@ Update the project's documentation to reflect the current state of the codebase.
 4. Sweep `.claude/agents/*.md` for the same drift: agent definitions embed facts (file names,
    symbols, test patterns) that rot like the docs do. Prefer symbolic references over pinned line
    numbers and inventories.
-5. Run `make check-docs`: it fails on a cited path that does not exist, on srr's spelling of
-   drr's commands and config, and on srr's static-engine terms described as drr's.
+5. Run `make check-docs`: it fails on a cited path that does not exist.
 
 ## Rules
 

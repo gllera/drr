@@ -153,6 +153,23 @@ func newTestParser(t *testing.T) *kong.Kong {
 	return parser
 }
 
+// parseCLI parses args into a fresh CLI with main()'s kong options (minus the
+// config resolver), pointing the process globals at it for the test, as
+// main() does before ctx.Run().
+func parseCLI(t *testing.T, args ...string) (*CLI, *kong.Context, error) {
+	t.Helper()
+	saved := globals
+	t.Cleanup(func() { globals = saved })
+	var cli CLI
+	globals = &cli.Globals
+	parser, err := kong.New(&cli, kongOptions(nil)...)
+	if err != nil {
+		t.Fatalf("kong.New: %v", err)
+	}
+	kctx, err := parser.Parse(args)
+	return &cli, kctx, err
+}
+
 func nodeFlags(n *kong.Node) map[string]bool {
 	names := map[string]bool{}
 	for _, f := range n.Flags {
@@ -304,7 +321,7 @@ func TestCommandTree(t *testing.T) {
 	for _, c := range parser.Model.Children {
 		rootCmds[c.Name] = true
 	}
-	for _, want := range []string{"fetch", "art", "feed", "store", "import", "asset",
+	for _, want := range []string{"fetch", "art", "feed", "store", "asset",
 		"recipe", "watch", "preview", "serve", "mcp",
 		"config", "version"} {
 		if !rootCmds[want] {
@@ -316,31 +333,19 @@ func TestCommandTree(t *testing.T) {
 			t.Errorf("top-level command %q must have moved under store", gone)
 		}
 	}
-	// `import` is top-level again, but only as the one-shot store importer: a
-	// group whose single child is `srr` (step-4 design §6.3). srr's own
-	// top-level `import <config.json>` stays `store import` (asserted below),
-	// and a bare `drr import <file>` must not parse.
-	imp := findCmd(t, parser.Model.Node, "import")
-	var children []string
-	for _, c := range imp.Children {
-		children = append(children, c.Name)
-	}
-	if len(children) != 1 || children[0] != "srr" {
-		t.Errorf("import's children = %v, want exactly [srr]", children)
-	}
-	srrFlags := nodeFlags(findCmd(t, imp, "srr"))
-	for _, want := range []string{"from", "sample"} {
-		if !srrFlags[want] {
-			t.Errorf("import srr lacks --%s", want)
+	// srr's top-level `import <config.json>` is `store import` (asserted
+	// below), and `drr import srr`, the one-shot srr store importer, is
+	// retired (D118): no top-level `import` parses.
+	for _, args := range [][]string{{"import", "cfg.json"}, {"import", "srr", "--from", "s"}} {
+		if _, err := parser.Parse(args); err == nil {
+			t.Errorf("drr %s parsed: there is no top-level import (the config restore is drr store import)", strings.Join(args, " "))
 		}
 	}
-	if _, err := parser.Parse([]string{"import", "cfg.json"}); err == nil {
-		t.Error("drr import cfg.json parsed: srr's top-level config import must stay gone (it is drr store import)")
-	}
 	// Removed outright: drr embeds its reader, so `frontend update` (and its
-	// `frontend` group) no longer exists, drr has no syndication, and `inspect`
-	// (srr's pack checker) is replaced by `store check`.
-	for _, gone := range []string{"frontend", "syndicate", "inspect"} {
+	// `frontend` group) no longer exists, drr has no syndication, `inspect`
+	// (srr's pack checker) is replaced by `store check`, and `import` went
+	// with the importer.
+	for _, gone := range []string{"frontend", "syndicate", "inspect", "import"} {
 		if rootCmds[gone] {
 			t.Errorf("top-level command %q must not exist", gone)
 		}

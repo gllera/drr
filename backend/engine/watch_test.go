@@ -141,24 +141,6 @@ func TestDeleteWatchRule(t *testing.T) {
 	}
 }
 
-// PutWatchRule (the importer's) upserts spec and since as given and never
-// touches hits or counters.
-func TestPutWatchRuleUpsertsSpecAndSince(t *testing.T) {
-	s := openT(t, Options{})
-	feed := addFeed(t, s, "https://a.example/f")
-	mustWrite(t, s, func(tx *Tx) error { return tx.PutWatchRule(ctx, "ai", "title=/ai/i", 500) })
-	seedHits(t, s, feed, "ai", []int64{0}, []bool{true})
-	gen := settingsOf(t, s).Gen
-	mustWrite(t, s, func(tx *Tx) error { return tx.PutWatchRule(ctx, "ai", "title=/llm/i", 400) })
-	r, _ := watchRule(t, s, "ai")
-	if r.Spec != "title=/llm/i" || r.Since != 400 || r.Total != 1 || hitCount(t, s, "ai") != 1 {
-		t.Errorf("after PutWatchRule: %+v, %d hits; want the new spec and since, hits and counters kept", r, hitCount(t, s, "ai"))
-	}
-	if got := settingsOf(t, s).Gen; got != gen+1 {
-		t.Errorf("gen %d → %d, want +1", gen, got)
-	}
-}
-
 // A rule whose spec will not compile (reachable only by hand-editing drr.db)
 // is skipped with a warning, and the others still match; compiled specs are
 // cached across transactions.
@@ -247,7 +229,7 @@ func TestInsertTakesThePreMatchOfAnUnchangedRule(t *testing.T) {
 	misses := prepT(t, ArticleData{FeedID: feed, FetchedAt: 1, Title: "nothing"})
 	misses.Watch = []WatchMatch{{Name: "ai", Spec: spec, Hit: true}}
 	mustWrite(t, s, func(tx *Tx) error {
-		return tx.InsertArticles(ctx, []NewArticle{{ID: 0, Prep: matches}, {ID: 1, Prep: misses}}, nil, InsertOptions{})
+		return tx.InsertArticles(ctx, []NewArticle{{ID: 0, Prep: matches}, {ID: 1, Prep: misses}}, nil)
 	})
 	if got := hitList(t, s); !slices.Equal(got, []string{"1:ai"}) {
 		t.Errorf("hits = %v, want [1:ai]: the pre-match decides an unchanged rule", got)

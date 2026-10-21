@@ -6,8 +6,8 @@
 article's body a gzip member in its `bodies` row, plus the `assets/` tree), the read and admin APIs, the
 embedded reader, the CLI and the MCP tools. The Go module is `drr`, rooted at `backend/`. The
 contract is the published design, [`docs/DRR-DESIGN.md`](../docs/DRR-DESIGN.md): §2 (shape,
-SQLite and writer exclusion, the security baseline), §3 (storage engine), §4 (the API), §6
-(importer), §8 (tests and gates). Implementation decisions that refine it (D1–D96 and the
+SQLite and writer exclusion, the security baseline), §3 (storage engine), §4 (the API), §8
+(tests and gates). Implementation decisions that refine it (D1–D96 and the
 per-step ratifications) are in the local, git-ignored decision log
 `docs/superpowers/plans/00-decisions.md`; where the two disagree, the decision log is the later
 word.
@@ -31,9 +31,8 @@ The root `Makefile` is the entry point; prefer it over raw `go` commands.
   (`check-coverage-test`, `drr-update-test`, `drr-deploy-test`, `check-docs`) and `release-bins`.
 - Outside `verify`: `make test-race-be` (`-race -shuffle=on`, without `internal/perfdb`, D112), `make cover-be` (the coverage
   ratchet, `scripts/coverage-floors.tsv`), `make fuzz-be` (`FUZZTIME` per target; the nightly
-  `fuzz.yml` runs it at 5m), `make bench-be`, `make perf` (the read API's performance gate, below)
-  and `make srr-fixtures` (regenerates the importer's srr stores at the
-  `drr-fork-point` tag).
+  `fuzz.yml` runs it at 5m), `make bench-be` and `make perf` (the read API's performance gate,
+  below).
 - `make release VERSION=…` — the gated cross-compile; `make release-bins` — the ungated one
   `release.yml` runs (linux/darwin, amd64/arm64; `CGO_ENABLED=0`).
 
@@ -48,7 +47,6 @@ untagged binary serves the stub page instead of the reader).
 | `engine/` | The whole storage layer (D74): `drr.db` and every SQL statement, the article rows and their `bodies` rows (`member.go`: the member encoding), the write protocol, the read side (state, pages, search), read state, expiry, asset accounting, `store check`/`--repair` (SQL only, each body's gzip framing against its `isize` included, an article without a body row and a body row without an article, then a listing of `assets/` whose stranded atomic-write leftovers are warnings, D78; a repair deletes an orphan body and refuses over a failing `integrity_check`, a damaged body or a bodiless article), FTS5's merge policy (`ftsmerge.go`, D78: `ensureFTSConfig` and `MergeFTS`, one budgeted merge round per write transaction) and `drr.db`'s whole-file operations (`backup.go`, D78: `BackupTo`, `VACUUM INTO` a temporary name, a new `instance` written into it (D99), fsynced, then hard-linked or renamed into place; `Vacuum`, `VACUUM` on the write connection then a `TRUNCATE` checkpoint; `ReferencedAssetKeys` over a snapshot). It also holds `drr.db`'s connection layer (`sqldb.go`, `schema.go`: the mandatory pragmas, the read pool and the one-connection write pool, the migrations — one baseline creates schema 5, its DDL verbatim the text the retired 1–5 chain left and pinned by `backend/engine/testdata/schema.sql`, and a store below 5 is refused with the tag `drr-schema-chain-final` named (D100) — and the per-write preconditions) and the `assets/` tree's five `Asset*` methods on `*Store` plus `SweepTempLeftovers`, the store-wide sweep of stale `<key>.tmp.<pid>.<n>` leftovers (`assetstore.go`) |
 | `mod/` | The content pipeline's modules (`#sanitize`, `#minify`, `#readability`, `#filter`, `#dedupmedia`, `#unlazy`, `#embed`, `#enclosure`, `#untrack`, `#selfhost`), external mods, the subprocess environment and secret scopes, and the HTML parser's amplification guard (`amplify.go`, D110: `ParseBodyFragment`, the write path's one parse, refuses content whose tree could amplify; `processItem` defuses such an item before the pipeline; `#readability` refuses such a page) |
 | `ingest/` | Ingest strategies: the built-in `#feed` parser and discovery, and the external-command protocol |
-| `importer/`, `internal/srrimport/` | `drr import srr` (spec §6), over srr's v3 decoders frozen at `drr-fork-point` (no coverage floor; never edited except to follow a decoder bug, and once for D96's move to `jsonx`) |
 | `internal/jsonx/` | encoding/json/v2 set to behave as encoding/json did (D96): `Marshal`, `MarshalIndent` and `Encode` write v1's bytes, `Unmarshal` and `NewDecoder` read with v1's leniency; `jsonx_test.go` pins both against v1's captured output |
 | `internal/perfdb/` | The 1M-article perf stores and the per-CPU calibration behind `make perf`; never imported by the binary; its cache drops entries unused for 14 days (D117) |
 | `webui/` | The embedded shell: `embed_real.go` (`-tags webui`, `backend/webui/dist/` copied from `dist/drrf/`) or the committed stub |
@@ -59,9 +57,8 @@ are in [`backend/docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md). Read the section 
 ## The main package, by concern
 
 - **CLI** — `main.go` (the `CLI` struct, `Globals`, config resolution, and the exit codes
-  `exitCodeFor` maps: 1 generic; 3 busy, the store's write lock or another `import srr` holding
-  the target directory's lock (`os.ErrExist`); 4 `errValidation`, an inconsistency `store check`
-  found or a failed `import srr` verification (`importErr`); 5 store I/O. Two more come from
+  `exitCodeFor` maps: 1 generic; 3 busy, the store's write lock (`os.ErrExist`); 4
+  `errValidation`, an inconsistency `store check` found; 5 store I/O. Two more come from
   elsewhere: the engine's `onFatal` exits 70 when `drr.db` changed under the process (another
   schema version, or the file replaced), and kong exits 80 on a usage error), `flags.go` (the
   scoped fetch-cycle and network flag groups), and one `cmd_*.go` per command group. With
@@ -84,8 +81,8 @@ are in [`backend/docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md). Read the section 
   sweep or zeroed an asset reference runs one asset sweep after it (D47). `mergeFTSRounds` (D78)
   runs FTS5 merge rounds of `ftsMergePages` (256) leaf pages, each its own write transaction, until
   one does no work or `ftsMergeMaxRounds` (32) have run: after a committed cycle end, after the
-  session that finishes a feed deletion (`removeFeed`), after a committed `store check --repair`
-  and after `drr import srr` (`mergeImported`). A round in flight finishes, the caller's context is
+  session that finishes a feed deletion (`removeFeed`) and after a committed `store check
+  --repair`. A round in flight finishes, the caller's context is
   checked before each, and a failed round is a warning the next call retries.
   `sweepStoreLeftovers` runs the store-wide leftover sweep at `drr serve` start and at the first
   cycle end of each UTC day in the loop (D78, D89). `art.go`, `watch.go`, `seen.go` and `recipes.go` are the
@@ -318,9 +315,10 @@ masked.
   the real handlers (`-update-api-vectors`), and the frontend's fake server is checked against it.
   `backend/engine/testdata/search-vectors.json` and `fold-vectors.json` are likewise shared with
   the frontend's tests.
-- **Importer** — the stores under `backend/internal/srrimport/testdata/srr/`, generated by
-  `scripts/srr-fixtures/` (`make srr-fixtures`); `serve_imported_linux_test.go` serves an imported
-  store through the read API.
+- **The imported shape** — `serve_imported_shape_test.go` builds through the engine the shape
+  `drr import srr` left in the production store (gapped feed and article ids from 0, `created_at`
+  0, every article and hit read, a `fetched_at` dip, a size-0 asset row, the sequence above the
+  highest live id) and serves it end to end (D118).
 - **Performance** — `make perf` builds or reuses two 1M-article stores (`~/.cache/drr-perf`,
   flock-guarded; generator 5 draws every body from production's size quantiles,
   `TestPerfBodiesMatchProductionShape`, and ends the build with the cycle end's FTS5 merge rounds,
@@ -375,8 +373,8 @@ masked.
 - **Store operations (D78)** — the merge rounds' placement: `db_test.go`
   (`TestMergeRoundsConvergeWithinTheCap`, `TestMergeRoundsStopBetweenRoundsWhenCancelled`,
   `TestRemoveFeedMergesAfterDone`, `TestReadOnlyCommandsNeverWriteFTSConfig`),
-  `TestCloseCycleMergesAfterTheSession`, `TestStoreCheckRepairMergesAfterItsCommit` and
-  `TestImportSrrMergesThePublishedStore`. `cmd_store_backup_test.go` and `cmd_store_vacuum_test.go`
+  `TestCloseCycleMergesAfterTheSession` and `TestStoreCheckRepairMergesAfterItsCommit`.
+  `cmd_store_backup_test.go` and `cmd_store_vacuum_test.go`
   drive the two commands (`TestStoreCommandsRefuseAMissingStore`: neither creates a store), and
   `serve_backup_test.go` serves a `store backup --assets` DIR through the read API as a restore
   would (`TestStoreBackupServesAsANewInstance`: the source's state, members and asset bytes under a

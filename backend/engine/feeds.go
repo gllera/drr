@@ -84,8 +84,8 @@ type FeedRow struct {
 
 // NewFeed is an InsertFeed request.
 type NewFeed struct {
-	// ID nil allocates the next id; an explicit id (the importer) must exceed
-	// the feeds sequence, so an id is never reused.
+	// ID nil allocates the next id; an explicit id (a test fixture's) must
+	// exceed the feeds sequence, so an id is never reused.
 	ID *int
 	FeedConfig
 	// FetchState is written by the same INSERT (a seeded ETag).
