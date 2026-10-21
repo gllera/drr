@@ -17,8 +17,8 @@ import { btn, svgIcon, wrapTabFocus } from "./dropdown"
 // so per-image handlers would be re-attached thousands of times a session and
 // leak with every re-render.
 //
-// The viewer is built lazily and reused, NOT declared in index.html — like the
-// reader's cards, that keeps it out of the design.html skeleton drift guard.
+// The viewer is built lazily and reused, NOT declared in index.html, like the
+// reader's cards.
 //
 // Motion: the fade/zoom transitions are plain CSS, so the global
 // prefers-reduced-motion rule in styles.css already flattens them; nothing here

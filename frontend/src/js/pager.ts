@@ -146,7 +146,7 @@ function settleDuration(dist: number, vx: number): number {
 }
 
 // Built lazily and reused, never declared in index.html — the lightbox/pull
-// precedent, which also keeps it out of design.html's skeleton drift guard.
+// precedent.
 //
 // The inner subtree uses the SAME classes index.html declares for the reader,
 // which is the load-bearing decision of this whole feature: identical classes

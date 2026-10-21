@@ -306,7 +306,7 @@ function pullCancel(): void {
 }
 
 // Built lazily and reused, never declared in index.html — the lightbox's
-// precedent, and it keeps the design.html skeleton drift guard out of it.
+// precedent.
 function ensurePullEl(): HTMLElement {
    // isConnected, not a bare null check: painting into a node something has
    // detached from <body> is a silent no-op, so rebuild instead.

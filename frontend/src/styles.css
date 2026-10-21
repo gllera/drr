@@ -3483,7 +3483,7 @@ html:has(body.srr-view-list) {
 /* The affordance: a small badge that rides in from above the viewport with the
    finger, flips and takes the accent once the pull is past the threshold, and
    parks as a spinner while the cycle runs. Built lazily in JS (the lightbox's
-   precedent) so index.html and its design.html drift guard stay untouched. */
+   precedent), so index.html's skeleton stays untouched. */
 .srr-pull {
    position: fixed;
    /* Parked just above the viewport — the pull's inline translateY is what
@@ -4417,96 +4417,6 @@ dialog.srr-dialog {
    html {
       padding: 0;
    }
-}
-
-/* Dev design harness panel (design.html only — #srr-design-panel never exists on
-   the production index.html, so these rules are inert there). */
-#srr-design-panel {
-   position: fixed;
-   top: 0;
-   right: 0;
-   z-index: var(--z-popup-top);
-   max-height: 100vh;
-   overflow: auto;
-   font-family: var(--font-mono);
-   font-size: var(--text-sm);
-}
-.srr-design-inner {
-   display: flex;
-   flex-direction: column;
-   gap: var(--space-3);
-   padding: var(--space-3);
-   background: var(--bg);
-   border-left: 1px solid var(--faint);
-   border-bottom: 1px solid var(--faint);
-   box-shadow: var(--shadow);
-}
-.srr-design-group {
-   display: flex;
-   flex-wrap: wrap;
-   gap: var(--space-1);
-}
-.srr-design-group-title {
-   width: 100%;
-   color: var(--muted);
-   text-transform: uppercase;
-   letter-spacing: 0.05em;
-}
-.srr-design-btn {
-   font: inherit;
-   padding: var(--space-1) var(--space-2);
-   border: 1px solid var(--faint);
-   border-radius: var(--radius);
-   background: var(--hover);
-   color: var(--fg);
-   cursor: pointer;
-}
-.srr-design-btn:hover {
-   border-color: var(--accent);
-}
-.srr-design-note {
-   color: var(--muted);
-}
-
-/* The error popup's design state (design.ts TRANSIENTS): the table can only
-   toggle classes, and a <dialog> shows by its open attribute, so this stands in
-   for [open] on the skeleton's popup — non-modal, so above the page by
-   z-index rather than in the top layer. */
-dialog.srr-popup.srr-popup-demo {
-   display: flex;
-   z-index: var(--z-popup);
-}
-
-/* Forced "player visible" state (design.ts's `player` transient). The harness's
-   forcing vocabulary is class-only — the design-shots screenshotter replays the
-   same TRANSIENTS recipe inside the page, so a state that needed an attribute
-   written would show in the panel and be blank in every shot. This class is
-   therefore the stand-in for "player.ts un-hid the player and filled it": it wins
-   over .srr-player[hidden] on source order alone (equal specificity, and this
-   block is last in the file) and supplies the two readouts the real bar sets
-   through textContent. The episode title is NOT faked here — it rides the
-   transient's real text channel, so its ellipsis is real text overflow — and
-   data-src cannot be, so the source eyebrow shows its var(--src, var(--accent))
-   fallback rather than a feed color. Inert on index.html: nothing in the app
-   ever adds this class. */
-.srr-player.srr-player-demo {
-   display: flex;
-   /* The demo is the OPEN player view, whatever fold state player.ts left. */
-   visibility: visible;
-   /* The shutter would otherwise catch the entrance fade mid-flight. */
-   animation: none;
-}
-.srr-player-demo .srr-player-source::after {
-   content: "podcast feed";
-}
-.srr-player-demo .srr-player-time::after {
-   content: "12:04";
-}
-.srr-player-demo .srr-player-duration::after {
-   content: "41:37";
-}
-.srr-player-demo .srr-player-seek-fill {
-   width: 38%;
 }
 
 /* ══ Split view — two-pane desktop (body.srr-split) ═════════════════════════

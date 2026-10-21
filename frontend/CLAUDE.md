@@ -28,7 +28,12 @@ From the repository root (`make`), or `npm run <script>` inside `frontend/`:
 - `make design-fixture` / `make design` / `make design-shots` — the design harness: build the
   curated fixture data dir, serve `/design.html` over it, screenshot every state. `design.html`
   is a dev-only page (never embedded); its states come from the generated, git-ignored
-  `frontend/e2e/fixtures/design-store/design.json`, beside the fixture's `drr.db`.
+  `frontend/e2e/fixtures/design-store/design.json`, beside the fixture's `drr.db`. Its skeleton is
+  `index.html`'s, never a copy: `parcel/transformer-skeleton.js` (wired for `design.html` alone in
+  `.parcelrc`) puts `index.html`'s marked region (`srr:skeleton:start` to `:end`) in place of
+  `design.html`'s one placeholder at build time (D128), so an `index.html` edit needs no
+  `design.html` edit. The harness's own CSS (its panel, its transients' class-only stand-ins) is
+  `src/design.css`, never in the shipped stylesheet.
 
 ## Architecture
 

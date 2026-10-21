@@ -50,8 +50,8 @@ export interface Transient {
 export const TRANSIENTS: Transient[] = [
    {
       // The popup is a <dialog> the app shows by its open attribute (showModal,
-      // dialog.ts); `srr-popup-demo` is the class-only stand-in styles.css's
-      // design-harness section gives the same display.
+      // dialog.ts); `srr-popup-demo` is the class-only stand-in design.css
+      // gives the same display.
       id: "error",
       label: "Error popup",
       apply: [{ sel: ".srr-popup", cls: "srr-popup-demo" }],
@@ -88,10 +88,10 @@ export const TRANSIENTS: Transient[] = [
       // what lifts the reading surface's bottom clearance over the second row
       // of chrome, so the shot shows the true coexistence), and
       // `srr-player-demo` is the harness stand-in for "player.ts un-hid the bar
-      // and filled it" — styles.css's design-harness section gives it
-      // visibility, the source eyebrow, a time readout and a part-played seek
-      // fill. The episode title rides the real text channel below, so what the
-      // shot shows ellipsizing is real text overflow.
+      // and filled it" — design.css gives it visibility, the source eyebrow, a
+      // time readout and a part-played seek fill. The episode title rides the
+      // real text channel below, so what the shot shows ellipsizing is real
+      // text overflow.
       id: "player",
       label: "Podcast player",
       apply: [

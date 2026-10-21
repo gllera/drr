@@ -53,31 +53,36 @@ describe("forceTransient / clearTransients", () => {
    })
 })
 
-describe("skeleton drift guard", () => {
+describe("the skeleton placeholder (D128)", () => {
    const SRC = join(dirname(fileURLToPath(import.meta.url)), "..") // frontend/src
+   const read = (file: string) => readFileSync(join(SRC, file), "utf8")
+   const count = (text: string, needle: string) => text.split(needle).length - 1
 
-   // The harness boots the REAL app, which needs index.html's exact .srr-* DOM,
-   // so design.html must embed the same skeleton. Compare the marked regions
-   // structurally: COMMENTS are stripped and whitespace collapsed, so prettier's
-   // different inline wrapping between the two files is invisible and so is the
-   // prose — while any added/removed/renamed element or attribute still trips
-   // it. Stripping comments is what makes the guard structural rather than
-   // textual: it used to force ~8k characters of markup documentation to be
-   // pasted into both files, so editing one word of a comment failed the suite.
-   // If it fails, re-sync design.html's skeleton region.
-   function skeleton(file: string): string {
-      const html = readFileSync(join(SRC, file), "utf8")
-      const start = html.indexOf("<!-- srr:skeleton:start -->")
-      const end = html.indexOf("<!-- srr:skeleton:end -->")
-      if (start < 0 || end < 0) throw new Error(`${file}: skeleton markers missing`)
-      return html
-         .slice(start, end)
-         .replace(/<!--[\s\S]*?-->/g, "")
-         .replace(/\s+/g, "")
-   }
+   // The harness boots the REAL app, which needs index.html's exact .srr-* DOM.
+   // design.html carries no copy of it: parcel/transformer-skeleton.js puts
+   // index.html's marked region where design.html's placeholder is, at build
+   // time (its own test builds both pages and compares them). What is left to
+   // pin here is the two files' half of that contract.
+   it("design.html holds the placeholder once, and no skeleton of its own", () => {
+      const html = read("design.html")
+      expect(count(html, "<!-- srr:skeleton -->")).toBe(1)
+      expect(html).not.toMatch(/srr:skeleton:(start|end)|srr-container|srr-toolbar/)
+   })
 
-   it("design.html embeds index.html's skeleton (structure)", () => {
-      expect(skeleton("design.html")).toBe(skeleton("index.html"))
+   it("index.html marks its skeleton region once, start before end", () => {
+      const html = read("index.html")
+      expect([count(html, "<!-- srr:skeleton:start -->"), count(html, "<!-- srr:skeleton:end -->")]).toEqual([1, 1])
+      expect(html.indexOf("<!-- srr:skeleton:start -->")).toBeLessThan(html.indexOf("<!-- srr:skeleton:end -->"))
+   })
+
+   // The harness's own rules (its control panel, the class-only stand-ins its
+   // transients force) are design.css's, linked after styles.css so they win
+   // its ties as they did at its end; the shipped stylesheets carry none.
+   it("the harness's CSS is design.css's alone", () => {
+      const harness = (css: string) => read(css).match(/#?srr-design[\w-]*|srr-[\w-]+-demo\b/g) ?? []
+      for (const css of ["styles.css", "manage.css", "tokens.css"]) expect(harness(css), css).toEqual([])
+      expect(harness("design.css")).toContain("#srr-design-panel")
+      expect(read("design.html")).toMatch(/href="styles\.css"[\s\S]*href="design\.css"/)
    })
 })
 

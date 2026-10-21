@@ -1,0 +1,94 @@
+/* design.css — the design harness's own rules (design.html only, never in the
+   shipped stylesheet; D128): its control panel, and the class-only stand-ins
+   its transients force (design.ts TRANSIENTS). design.html links it after
+   styles.css, so on a specificity tie these win, as they did when they were
+   styles.css's last rules. Everything else the harness shows is the reader's own
+   CSS over the reader's own skeleton. */
+
+/* The control panel (design.ts buildPanel, mounted on #srr-design-panel). */
+#srr-design-panel {
+   position: fixed;
+   top: 0;
+   right: 0;
+   z-index: var(--z-popup-top);
+   max-height: 100vh;
+   overflow: auto;
+   font-family: var(--font-mono);
+   font-size: var(--text-sm);
+}
+.srr-design-inner {
+   display: flex;
+   flex-direction: column;
+   gap: var(--space-3);
+   padding: var(--space-3);
+   background: var(--bg);
+   border-left: 1px solid var(--faint);
+   border-bottom: 1px solid var(--faint);
+   box-shadow: var(--shadow);
+}
+.srr-design-group {
+   display: flex;
+   flex-wrap: wrap;
+   gap: var(--space-1);
+}
+.srr-design-group-title {
+   width: 100%;
+   color: var(--muted);
+   text-transform: uppercase;
+   letter-spacing: 0.05em;
+}
+.srr-design-btn {
+   font: inherit;
+   padding: var(--space-1) var(--space-2);
+   border: 1px solid var(--faint);
+   border-radius: var(--radius);
+   background: var(--hover);
+   color: var(--fg);
+   cursor: pointer;
+}
+.srr-design-btn:hover {
+   border-color: var(--accent);
+}
+.srr-design-note {
+   color: var(--muted);
+}
+
+/* The error popup's design state (design.ts TRANSIENTS): the table can only
+   toggle classes, and a <dialog> shows by its open attribute, so this stands in
+   for [open] on the skeleton's popup — non-modal, so above the page by
+   z-index rather than in the top layer. */
+dialog.srr-popup.srr-popup-demo {
+   display: flex;
+   z-index: var(--z-popup);
+}
+
+/* Forced "player visible" state (design.ts's `player` transient). The harness's
+   forcing vocabulary is class-only — the design-shots screenshotter replays the
+   same TRANSIENTS recipe inside the page, so a state that needed an attribute
+   written would show in the panel and be blank in every shot. This class is
+   therefore the stand-in for "player.ts un-hid the player and filled it": it wins
+   over .srr-player[hidden] on source order alone (equal specificity, and this
+   file comes after styles.css) and supplies the two readouts the real bar sets
+   through textContent. The episode title is NOT faked here — it rides the
+   transient's real text channel, so its ellipsis is real text overflow — and
+   data-src cannot be, so the source eyebrow shows its var(--src, var(--accent))
+   fallback rather than a feed color. */
+.srr-player.srr-player-demo {
+   display: flex;
+   /* The demo is the OPEN player view, whatever fold state player.ts left. */
+   visibility: visible;
+   /* The shutter would otherwise catch the entrance fade mid-flight. */
+   animation: none;
+}
+.srr-player-demo .srr-player-source::after {
+   content: "podcast feed";
+}
+.srr-player-demo .srr-player-time::after {
+   content: "12:04";
+}
+.srr-player-demo .srr-player-duration::after {
+   content: "41:37";
+}
+.srr-player-demo .srr-player-seek-fill {
+   width: 38%;
+}

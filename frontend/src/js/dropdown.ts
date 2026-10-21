@@ -180,8 +180,8 @@ export function showImgProxyDialog(): void {
 //
 // It lives HERE rather than in app.ts because two callers need it (the `?` key
 // and the settings menu, and menus.ts must not import the orchestrator) and
-// beside the reader's other cards. Built per open, so index.html/design.html
-// need no matching skeleton.
+// beside the reader's other cards. Built per open, so index.html needs no
+// matching skeleton.
 //
 // ⚠ This table is a hand-kept mirror of app.ts's keydown listener. A binding
 // added, removed or re-lettered there belongs here in the same commit.

@@ -503,7 +503,7 @@ describe("press-menu trigger (bindPressMenu)", () => {
 })
 
 // RDR10 — the keyboard-shortcuts card. Built dynamically (no index.html
-// skeleton, so design.html's drift guard is untouched) and opened on the SAME
+// skeleton) and opened on the SAME
 // mechanism as every other dialog (dialog.ts), which is what these cases pin:
 // it is a named dialog, Escape closes it, and focus comes back to whatever
 // opened it.

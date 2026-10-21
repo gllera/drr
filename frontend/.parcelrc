@@ -2,7 +2,8 @@
   "extends": "@parcel/config-default",
   "transformers": {
     "**/base.ts": ["./parcel/transformer-define.js", "..."],
-    "**/app.ts": ["./parcel/transformer-define.js", "..."]
+    "**/app.ts": ["./parcel/transformer-define.js", "..."],
+    "**/design.html": ["./parcel/transformer-skeleton.js", "..."]
   },
   "optimizers": {
     "*.html": ["./parcel/optimizer-preload-db.js", "..."]
