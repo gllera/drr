@@ -31,11 +31,10 @@ assets/<2hex>/<16hex><ext>        self-hosted media, content-addressed
 Opening a data dir creates it, with a fresh `drr.db`, when it is missing; `drr store check`,
 `store backup` and `store vacuum` never create one, and `drr import srr` needs an existing
 directory that holds no store. A `drr.db` from an older drr is migrated by `drr serve` at startup
-or by `drr store migrate`; every other command refuses it until then. Schema 4 (D77) keeps each
-body in its own `bodies` row, moved there by a table rebuild at the first start; the previous
-binary then refuses the file, so back up first (`drr store backup`, with the binary that is
-running). A data dir from before schema version 2 also holds `packs/`, which that migration reads
-once into `drr.db` and never touches again: remove it once a backup of the migrated store exists.
+or by `drr store migrate`; every other command refuses it until then. The oldest schema this drr
+opens is version 5: a `drr.db` below it (a backup from before schema 5) is refused by every
+command; a drr built from the tag `drr-schema-chain-final` migrates it with `drr store migrate`,
+and this drr opens the result.
 SQLite's write lock is the only writer exclusion: `drr serve`, a CLI command and `drr mcp` can
 share one data dir, and a write that cannot get the lock in time fails with "store busy" (exit 3,
 HTTP 409).

@@ -43,7 +43,7 @@ untagged binary serves the stub page instead of the reader).
 | Package | What it owns |
 |---|---|
 | `.` (main) | The CLI (kong), `drr serve` and its routes, the MCP server, the fetch cycle, and the store session (`db.go`) the commands use over the engine |
-| `engine/` | The whole storage layer (D74): `drr.db` and every SQL statement, the article rows and their `bodies` rows (`member.go`: the member encoding), the write protocol, the read side (state, pages, search), read state, expiry, asset accounting, `store check`/`--repair` (SQL only, each body's gzip framing against its `isize` included, an article without a body row and a body row without an article, then a listing of `assets/` whose stranded atomic-write leftovers are warnings, D78; a repair deletes an orphan body and refuses over a failing `integrity_check`, a damaged body or a bodiless article), FTS5's merge policy (`ftsmerge.go`, D78: `ensureFTSConfig` and `MergeFTS`, one budgeted merge round per write transaction) and `drr.db`'s whole-file operations (`backup.go`, D78: `BackupTo`, `VACUUM INTO` a temporary name, a new `instance` written into it (D99), fsynced, then hard-linked or renamed into place; `Vacuum`, `VACUUM` on the write connection then a `TRUNCATE` checkpoint; `ReferencedAssetKeys` over a snapshot). It also holds `drr.db`'s connection layer (`sqldb.go`, `schema.go`: the mandatory pragmas, the read pool and the one-connection write pool, the migrations — schema 3 adds the covering indexes `articles_feed_fetched` and `articles_id_feed` (D76), schema 4 moves the bodies into `bodies(id, body)` by a sliced table rebuild (D77), schema 5 adds `seen.window` and moves each feed's `bg` into window rows (a malformed `bg` is a warning, its feed skipped), then drops `feeds.bg` (D92) — and the per-write preconditions) and the `assets/` tree's five `Asset*` methods on `*Store` plus `SweepTempLeftovers`, the store-wide sweep of stale `<key>.tmp.<pid>.<n>` leftovers (`assetstore.go`) |
+| `engine/` | The whole storage layer (D74): `drr.db` and every SQL statement, the article rows and their `bodies` rows (`member.go`: the member encoding), the write protocol, the read side (state, pages, search), read state, expiry, asset accounting, `store check`/`--repair` (SQL only, each body's gzip framing against its `isize` included, an article without a body row and a body row without an article, then a listing of `assets/` whose stranded atomic-write leftovers are warnings, D78; a repair deletes an orphan body and refuses over a failing `integrity_check`, a damaged body or a bodiless article), FTS5's merge policy (`ftsmerge.go`, D78: `ensureFTSConfig` and `MergeFTS`, one budgeted merge round per write transaction) and `drr.db`'s whole-file operations (`backup.go`, D78: `BackupTo`, `VACUUM INTO` a temporary name, a new `instance` written into it (D99), fsynced, then hard-linked or renamed into place; `Vacuum`, `VACUUM` on the write connection then a `TRUNCATE` checkpoint; `ReferencedAssetKeys` over a snapshot). It also holds `drr.db`'s connection layer (`sqldb.go`, `schema.go`: the mandatory pragmas, the read pool and the one-connection write pool, the migrations — one baseline creates schema 5, its DDL verbatim the text the retired 1–5 chain left and pinned by `backend/engine/testdata/schema.sql`, and a store below 5 is refused with the tag `drr-schema-chain-final` named (D100) — and the per-write preconditions) and the `assets/` tree's five `Asset*` methods on `*Store` plus `SweepTempLeftovers`, the store-wide sweep of stale `<key>.tmp.<pid>.<n>` leftovers (`assetstore.go`) |
 | `mod/` | The content pipeline's modules (`#sanitize`, `#minify`, `#readability`, `#filter`, `#dedupmedia`, `#unlazy`, `#embed`, `#enclosure`, `#untrack`, `#selfhost`), external mods, the subprocess environment and secret scopes |
 | `ingest/` | Ingest strategies: the built-in `#feed` parser and discovery, and the external-command protocol |
 | `importer/`, `internal/srrimport/` | `drr import srr` (spec §6), over srr's v3 decoders frozen at `drr-fork-point` (no coverage floor; never edited except to follow a decoder bug, and once for D96's move to `jsonx`) |
@@ -201,9 +201,10 @@ Spec §2.3, §3.3–§3.5 and §2.6 have the reasons; these are the rules an ord
   `ExpireBudget` rows each; the feed row and its seen rows go with the last batch; `removeFeed`
   runs its own sessions, callers hold none), counters exact after each, so an interrupted deletion
   is finished by the next delete (D77).
-- **FTS5's automerge stays off** (D78): `ensureFTSConfig` sets `automerge=0` and
-  `crisismerge=32` inside a Store's writes until one commits, never at `Open`, since a read-only
-  command opens as a writer does and must write nothing (`TestReadOnlyCommandsNeverWriteFTSConfig`).
+- **FTS5's automerge stays off** (D78): the baseline writes `automerge=0` and `crisismerge=32`
+  into every fresh store, and a Migrate-mode `Open` (serve startup, `store migrate`) puts them back
+  (`ensureFTSConfig`, D100); a write never does, and an Existing-mode `Open`, which every
+  read-only command uses, writes nothing (`TestReadOnlyCommandsNeverWriteFTSConfig`).
   Merging is `MergeFTS`'s budgeted rounds, never `optimize`, which rewrites the whole index in one
   transaction. Changing `ftsMergePages` or `ftsCrisismerge` changes the perf stores: bump
   `perfdb.GeneratorVersion`. `store check` opens a cursor on `articles_fts` before
@@ -265,21 +266,20 @@ masked.
   a brute-force model over a slice; `plan_test.go`, `plan_lanes_test.go` and the `TestPlan*` case
   beside each statement family assert the index each statement uses (`EXPLAIN QUERY PLAN`, spec
   §8's table); `property_test.go` checks the counters against a recount after random operations.
-  Under `-race` the oracles walk shorter (D71). `migrate_v2_test.go` writes a schema-1 data dir by
-  hand, `packs/` included, and migrates it (every body carried, an
-  unreadable member refusing the whole migration, the progress lines, the `packs/` note once);
+  Under `-race` the oracles walk shorter (D71). `TestSchemaGolden` pins a fresh store's schema to
+  `backend/engine/testdata/schema.sql` (`go test ./engine -run TestSchemaGolden -update` rewrites it) and
+  `TestOpenRefusesASchemaBelowTheBaseline` the refusal of versions 1–4 (D100);
   `body_test.go` reads bodies back; `check_test.go` drifts each item of the SQL check by SQL, a
   damaged body included, and repairs it. D76's pins: `TestExpireExactUnderAFetchedAtDip`,
   `TestListArticlesExactUnderAFetchedAtDip`, `TestScopedSearchMatchesTheOldShape` (the scoped
   search pages against the pre-D76 statement's shape, under D88's keyset order),
   `TestDropArticlesReleasesSharedKeysOnce`,
-  `TestSeenCapBoundaryIsExact`. D92's pins: `TestEvictSeenCapExemptsWindowRows`, `TestEvictSeenKeepsWindowRows`, `TestSetSeenWindowReplacesTheFeedsWindow`, `TestPlanSeenWindow`, `TestSeenWindowSumFingerprintsTheFeedsWindow`, `TestMigrateV5MovesBgIntoWindowRows`, `TestMigrateV5SkipsAMalformedBg`, and in the main package `TestFetchWindowHoldsGUIDsOnly`, `TestFetchDisabledPoolKeepsItsWindow`, `TestFetchLargeWindowDedupesWholly`, `TestFetchWindowFollowsTheResponse`, `TestSaveFeedURLChangeKeepsSeen`, `TestFeedUpdURLChangeKeepsSeen`, `TestFetchOperatorRepointToTheSameSourceIngestsNothing`, `TestFetchFeedApplyRevertOfADiscoveredURLIngestsNothing`, `TestFetchDiscoveryRepointKeepsTheSeenRows`, `TestCommitFeedSetsTheWindow`, `TestCommitFeedDiscardsARecordWhoseWindowAPeerMoved`, `TestFetchWritesTheWindowOnlyWhenItChanged`, `TestFetchUnchangedWindowIsNotUntouched`, `TestSeenPoolWindow`. D77's pins: `TestMigrateV4CarriesEveryBody` and
-  `TestMigrateV4KeepsTheArticlesSequence` (the rebuild), `TestBodyRowIsDeletedWithItsArticle`,
+  `TestSeenCapBoundaryIsExact`. D92's pins: `TestEvictSeenCapExemptsWindowRows`, `TestEvictSeenKeepsWindowRows`, `TestSetSeenWindowReplacesTheFeedsWindow`, `TestPlanSeenWindow`, `TestSeenWindowSumFingerprintsTheFeedsWindow`, and in the main package `TestFetchWindowHoldsGUIDsOnly`, `TestFetchDisabledPoolKeepsItsWindow`, `TestFetchLargeWindowDedupesWholly`, `TestFetchWindowFollowsTheResponse`, `TestSaveFeedURLChangeKeepsSeen`, `TestFeedUpdURLChangeKeepsSeen`, `TestFetchOperatorRepointToTheSameSourceIngestsNothing`, `TestFetchFeedApplyRevertOfADiscoveredURLIngestsNothing`, `TestFetchDiscoveryRepointKeepsTheSeenRows`, `TestCommitFeedSetsTheWindow`, `TestCommitFeedDiscardsARecordWhoseWindowAPeerMoved`, `TestFetchWritesTheWindowOnlyWhenItChanged`, `TestFetchUnchangedWindowIsNotUntouched`, `TestSeenPoolWindow`. D77's pins: `TestBodyRowIsDeletedWithItsArticle`,
   `TestRepairRefusesOverABodilessArticle`, `TestDeleteFeedBatchInterruptedThenFinished` and
   `TestRemoveFeedRunsBudgetedSessions` (budgeted deletion), `TestInsertRematchesARuleChangedSinceThePreMatch`
   and `TestFetchCycleMatchesARuleEditedDuringTheFanOutLive` (the pre-match),
   `TestEvictSeenAgePassRunsOncePerUTCDay` and `TestCycleEndAgesTheSeenPoolOncePerUTCDay`. D78's:
-  `ftsmerge_test.go` (`TestEnsureFTSConfigWritesOnce`, `TestReadOnlyOpenNeverWritesFTSConfig`, the
+  `ftsmerge_test.go` (`TestFTSConfigAtCreateAndMigrateOpen`, `TestReadOnlyOpenNeverWritesFTSConfig`, the
   round's no-more-work signal in `TestMergeFTSReportsNoMoreWorkOnOneSegment` and
   `TestMergeFTSMergesALevelThenReportsNoMore`, `TestCheckSeesAnotherConnectionsMerge`,
   `TestCheckReportsADamagedFTSStructure`); D89's: `fetch_loop_test.go`

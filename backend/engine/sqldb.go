@@ -31,9 +31,9 @@ const FileName = "drr.db"
 // last entry of migrations (TestSchemaVersionIsLatestMigration).
 const SchemaVersion = 5
 
-// ApplicationID is the PRAGMA application_id migrateV1 stamps on every
-// drr.db ("drr\x00"). A SQLite file with tables but without it is not drr's,
-// whatever its user_version says.
+// ApplicationID is the PRAGMA application_id the baseline (createSchema)
+// stamps on every drr.db ("drr\x00"). A SQLite file with tables but without
+// it is not drr's, whatever its user_version says.
 const ApplicationID = 0x64727200
 
 var (
@@ -59,7 +59,8 @@ const (
 	// drr.db is still created and migrated: creating a fresh database is one
 	// of the three moments migrations run (spec §3.4).
 	Existing Mode = iota
-	// Migrate also applies pending migrations: `drr serve` startup and
+	// Migrate also applies pending migrations and brings articles_fts's
+	// merge config to drr's values (D78, D100): `drr serve` startup and
 	// `drr store migrate`.
 	Migrate
 )
@@ -199,7 +200,9 @@ func (d *sqlDB) inspectError(err error) error {
 
 // admit decides what the database inspect described allows in mode: an error
 // refuses it, pending says migrations must run. A fresh file (no schema at
-// all) is drr's to create unless another application already claimed it.
+// all) is drr's to create unless another application already claimed it. A
+// version below the baseline is refused in every mode, naming the tag whose
+// binary migrates it (D100).
 func (d *sqlDB) admit(st dbState, mode Mode) (pending bool, err error) {
 	latest := latestVersion()
 	v, fresh := st.version, st.fresh
@@ -210,6 +213,9 @@ func (d *sqlDB) admit(st dbState, mode Mode) (pending bool, err error) {
 		return false, fmt.Errorf("%w: %s is at version %d, newer than this drr (%d)", ErrSchemaVersion, d.path, v, latest)
 	case v == 0 && !fresh:
 		return false, fmt.Errorf("%w: %s holds tables but no drr schema version", ErrNotDrr, d.path)
+	case v > 0 && v < baselineVersion:
+		return false, fmt.Errorf("%w: %s: schema %d predates this drr, which opens %d and later: open it with drr built from tag %s and run `drr store migrate`",
+			ErrSchemaVersion, d.path, v, baselineVersion, chainTag)
 	case v < latest && !fresh && mode != Migrate:
 		return false, fmt.Errorf("%w: %s is at version %d, this drr needs %d — run `drr store migrate` or restart drr.service",
 			ErrSchemaVersion, d.path, v, latest)

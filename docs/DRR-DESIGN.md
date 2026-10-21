@@ -345,8 +345,7 @@ Inherited from the srr fix and kept as invariants:
 ```
 
 Until D74 the bodies lived in `packs/<n>.gz` (append-only, rotated at 64 MiB). A data dir migrated
-from schema version 1 still holds that directory: migration 2 reads it once (§3.4), and nothing
-reads or writes it afterwards.
+from schema version 1 may still hold that directory; nothing in this drr reads or writes it (§3.4).
 
 ### 3.2 Bodies
 
@@ -434,8 +433,9 @@ changes), runs expiry (§3.5) and `COMMIT`s, and is followed by:
    a session that zeroed an asset reference (D47), not after every commit; since D77 a deletion is
    one commit per session.)
 6. **FTS5 merge rounds** (D78), after a committed cycle end only. FTS5's `automerge` is off
-   (`automerge=0`, and `crisismerge=32`, stored in `articles_fts_config` by the first write of a
-   process that finds other values; a read-only command never writes them), so a feed transaction
+   (`automerge=0`, and `crisismerge=32`, stored in `articles_fts_config` when the store is
+   created and put back by `drr serve` startup and `drr store migrate` when they differ, D100;
+   a read-only command never writes them), so a feed transaction
    or the cycle-end session merges index segments inside its `COMMIT` only at the `crisismerge`
    bound (below): each transaction that indexes a title flushes one small segment, and deletions
    leave tombstones. Instead up to 32 rounds of
@@ -473,116 +473,57 @@ transaction's one `COMMIT` is the whole crash argument. (Before D74, a crash cou
 
 ### 3.4 Schema (version 5)
 
-```sql
-feeds(
-  id INTEGER PRIMARY KEY AUTOINCREMENT,          -- never reused
-  url TEXT NOT NULL UNIQUE,
-  title, tag, nt INTEGER, exp INTEGER,           -- reader-facing
-  recipe, ingest, pipe JSON, secrets JSON, dd INTEGER, dt INTEGER,   -- config
-  etag, last_modified,                           -- fetch state
-  wm, ferr, last_ok, fail_streak, last_new,      -- health
-  cb INTEGER NOT NULL DEFAULT 0,                 -- Σ isize of live articles
-  ab INTEGER NOT NULL DEFAULT 0,                 -- Σ asset_refs.size owned, n > 0
-  total INTEGER NOT NULL DEFAULT 0,              -- live article rows (counter)
-  unread INTEGER NOT NULL DEFAULT 0,             -- live unread rows (counter)
-  created_at INTEGER)
+The schema is [`backend/engine/testdata/schema.sql`](../backend/engine/testdata/schema.sql): every
+object as `sqlite_schema` stores its text, with each table's and index's columns as `PRAGMA
+table_xinfo` and `index_xinfo` report them. `TestSchemaGolden` pins a fresh store to it, and the
+baseline (below) executes that text verbatim. Columns this spec calls JSON are TEXT holding JSON. In
+short:
 
-articles(
-  id INTEGER PRIMARY KEY AUTOINCREMENT,          -- the article's permanent id ("chron")
-  feed_id INTEGER NOT NULL REFERENCES feeds(id),
-  fetched_at INTEGER NOT NULL, published INTEGER, title TEXT, lang TEXT,
-  read INTEGER NOT NULL DEFAULT 0,
-  saved INTEGER,                                 -- ★ Saved sequence; NULL = not saved
-  isize INTEGER NOT NULL DEFAULT 0)              -- the JSON length its body inflates to
-CREATE INDEX articles_feed      ON articles(feed_id, id);
-CREATE INDEX articles_unread    ON articles(feed_id, id) WHERE read = 0;
-CREATE INDEX articles_unread_id ON articles(id) WHERE read = 0;
-CREATE INDEX articles_saved     ON articles(saved) WHERE saved IS NOT NULL;
--- Version 3 (D76): two covering indexes, so a statement needing only these columns reads no row.
-CREATE INDEX articles_feed_fetched ON articles(feed_id, fetched_at);  -- the expiry probe, `drr art`'s window
-CREATE INDEX articles_id_feed      ON articles(id, feed_id);
+- `feeds`: `id` (`AUTOINCREMENT`, never reused) and `url` (unique); the reader-facing `title`,
+  `tag`, `nt`, `exp`; the config `recipe`, `ingest`, `pipe`, `secrets`, `dd`, `dt`; the fetch state
+  `etag`, `last_modified`; the health `wm`, `ferr`, `last_ok`, `fail_streak`, `last_new`; the
+  counters `cb` (Σ `isize` of live articles), `ab` (Σ `asset_refs.size` owned, `n > 0`), `total`
+  and `unread` (live rows); `created_at`.
+- `articles`: `id` (`AUTOINCREMENT`, the article's permanent id, "chron"), `feed_id` (references
+  `feeds`), `fetched_at`, `published`, `title`, `lang`, `read`, `saved` (the ★ Saved sequence; NULL
+  is not saved) and `isize` (the JSON length its body inflates to). Indexes: `(feed_id, id)`, the
+  unread rows' `(feed_id, id)` and `(id)`, the saved rows' `saved`, and the covering
+  `(feed_id, fetched_at)` (the expiry probe, `drr art`'s window) and `(id, feed_id)` (D76), so a
+  statement needing only those columns reads no row.
+- `bodies(id, body)`: each article's gzip member (§3.2), byte for byte, 1:1 with its row and
+  written and deleted in its transaction (D77). It has no foreign key: the engine keeps the two in
+  step, and `drr store check` audits it.
+- `articles_fts`: FTS5 over the FOLDED title (foldSearchText), contentless with
+  `contentless_delete=1`, `detail=full`, `tokenize='unicode61 remove_diacritics 0'` and
+  `prefix='3'`, written by Go code inside the commit transaction (no triggers); rowid = article id.
+- `recipes`; `watch_rules` with its `total` and `unread` counters; `watch_hits(article_id, rule,
+  read)`, indexed by rule over every hit and over the unread ones.
+- `seen(feed_id, hash)` with `day` and `window` (1: in the feed's last non-empty response, D92).
+- `asset_refs(key)` with `n`, `owner_feed` and `size`; `article_assets(article_id, key)`, the asset
+  keys each live article's content references.
+- `settings(key, value)`: `instance` (random 128-bit, set when the database is created and drawn
+  again in every `store backup` copy, D99), `dd` (store dedup default), `gen`, `rgen`,
+  `fetched_at`, `seen_evicted_day` (the UTC day of the seen pool's last age pass),
+  `checkpoint:<name>` (D94: JSON `{"id":N,"at":unix}`, N from -1 to the newest article id; name 1-32
+  of a-z, 0-9, _ and -, starting with a letter or digit; written by MCP alone, bumps neither `gen`
+  nor `rgen`).
 
--- Version 4 (D77): each article's body, 1:1 with its row and written and deleted in its
--- transaction; no foreign key (the engine keeps the two in step, `drr store check` audits it).
-bodies(id INTEGER PRIMARY KEY,                   -- the article's id
-       body BLOB NOT NULL)                       -- the gzip member (§3.2), byte for byte
+**Migrations.** The schema version is `PRAGMA user_version`. A migration runs in one `BEGIN
+IMMEDIATE`: re-read `user_version`, apply its DDL/DML, set `PRAGMA user_version` to its version,
+`COMMIT`. A migration that rebuilds a table sets `PRAGMA foreign_keys=OFF` on the write connection
+*before* `BEGIN`, runs `PRAGMA foreign_key_check` before `COMMIT` (aborting on any row), and
+restores `foreign_keys=ON` after. Migrations run only at `drr serve` startup, from `drr store
+migrate`, or on creating a fresh database. Any other process refuses a lower version ("run `drr
+store migrate` or restart drr.service") or a higher one.
 
--- Title search: the FOLDED title (foldSearchText), contentless, written by Go code inside the
--- commit transaction (no triggers); rowid = article id.
-CREATE VIRTUAL TABLE articles_fts USING fts5(
-  tf, content='', contentless_delete=1, detail=full,
-  tokenize='unicode61 remove_diacritics 0', prefix='3');
-
-recipes(name TEXT PRIMARY KEY, ingest, pipe JSON, secrets JSON)
-watch_rules(name TEXT PRIMARY KEY, spec TEXT NOT NULL, since INTEGER NOT NULL,
-            total INTEGER NOT NULL DEFAULT 0, unread INTEGER NOT NULL DEFAULT 0)
-watch_hits(article_id INTEGER, rule TEXT, read INTEGER NOT NULL DEFAULT 0,
-           PRIMARY KEY(article_id, rule)) WITHOUT ROWID
-CREATE INDEX watch_rule   ON watch_hits(rule, article_id);
-CREATE INDEX watch_unread ON watch_hits(rule, article_id) WHERE read = 0;
-seen(feed_id INTEGER, hash INTEGER, day INTEGER,
-     window INTEGER NOT NULL DEFAULT 0,        -- 1: in the feed's last non-empty response (D92)
-     PRIMARY KEY(feed_id, hash)) WITHOUT ROWID
-asset_refs(key TEXT PRIMARY KEY, n INTEGER NOT NULL, owner_feed INTEGER,
-           size INTEGER NOT NULL) WITHOUT ROWID
-article_assets(article_id INTEGER NOT NULL, key TEXT NOT NULL,   -- the asset keys each live
-               PRIMARY KEY(article_id, key)) WITHOUT ROWID       -- article's content references
-settings(key TEXT PRIMARY KEY, value)
-  -- instance (random 128-bit, set when the database is created and drawn again in every
-  -- `store backup` copy, D99), dd (store dedup default),
-  -- gen, rgen, fetched_at, seen_evicted_day (the UTC day of the seen pool's last age pass),
-  -- checkpoint:<name> (D94: JSON {"id":N,"at":unix}, N from -1 to the newest article id;
-  -- name 1-32 of a-z, 0-9, _ and -, starting with a letter or digit; written by MCP alone,
-  -- bumps neither gen nor rgen)
-```
-
-**Migrations.** The schema version is `PRAGMA user_version`. Migration k runs in one `BEGIN
-IMMEDIATE`: re-read `user_version`, apply its DDL/DML, set `PRAGMA user_version = k`, `COMMIT`. A
-migration that rebuilds a table sets `PRAGMA foreign_keys=OFF` on the write connection *before*
-`BEGIN`, runs `PRAGMA foreign_key_check` before `COMMIT` (aborting on any row), and restores
-`foreign_keys=ON` after. Migrations run only at `drr serve` startup, from `drr store migrate`, or on
-creating a fresh database. Any other process refuses a lower version ("run `drr store migrate` or
-restart drr.service") or a higher one.
-
-**Migration 2** (D74) moves the bodies into the rows, in that one `BEGIN IMMEDIATE`: it reads every
-row's `(id, pack, off, len)` in `(pack, off)` order; drops `pack`, `off` and `len` while the rows
-are still small (a `DROP COLUMN` rewrites every row, so after the bodies it would copy each one
-again); adds `isize INTEGER NOT NULL DEFAULT 0`, then `body BLOB NOT NULL DEFAULT x''` (SQLite
-reads a row's columns in order, so a column after the blob would walk its overflow chain), and
-`article_assets`; then, with one body in memory at a time, it reads each row's member from
-`packs/<pack>.gz` at `[off, off+len)` (a range past the file's end is refused before it is read),
-inflates it exactly once, stores the bytes as `body` and the inflated length as `isize`, and
-inserts one `article_assets` row per asset key of its content, logging its progress every 10,000
-articles and at the last one; last, it deletes the `pack` and `pack_size` settings. A member that
-cannot be read or inflated fails the migration with an error naming the article; the transaction
-rolls back and the store stays at version 1, pack columns and all. After the `COMMIT` it logs once
-that `packs/` is no longer used and may be removed once a backup exists; it never deletes it. A
-fresh database runs migration 1, then 2, on empty tables, without the `migrating drr.db` line that
-starts each step on an existing store. On a 110,000-article store it takes about 13 s and leaves
-next to no free space: a `VACUUM` after it reclaims under 1 MB.
-
-**Migration 4** (D77) is a table rebuild, so it runs under `foreign_keys=OFF` and checks
-`foreign_key_check` before its `COMMIT`, in that one `BEGIN IMMEDIATE`: it reads the `articles`
-sequence and the ids; drops the six `articles` indexes; copies every column but `body` into
-`articles_new`; creates `bodies` and moves the bodies into it in id slices of 10,000, each slice one
-`INSERT … SELECT` over its rowid range followed by the `DELETE` of that range from the old table, so
-the next slice reuses the pages it freed (progress logged per slice, as migration 2 does); drops the
-old table, renames `articles_new` to `articles`, recreates the six indexes exactly, and writes the
-`articles` sequence back to its old value (the drop deletes its row and the copy's row holds
-`max(id)`, below the old value when the newest articles were deleted; ids are never reused). A
-failure rolls it all back, and the store stays at version 3. Measured on a 110,530-article copy of
-production (400 MiB) with the file in cache: 2.4–2.6 s, the WAL peaking at 392 MiB (it holds every
-page the transaction writes, so its peak is the bodies' size whatever the order), and `drr.db`
-growing to 436 MiB, about one slice of free pages (copying every body before dropping the old table
-would have left it at 782 MiB); drr.db and its WAL together peaked at 828 MiB. A fresh database
-runs it on empty tables.
-
-**Migration 5** (D92) is not a rebuild, in one `BEGIN IMMEDIATE`: it adds `seen.window INTEGER NOT
-NULL DEFAULT 0`, upserts each feed's `bg` hashes into `seen` with `window = 1` (a hash without a row
-gets a new one at `day = 0`, an existing row keeps its day), then runs `ALTER TABLE feeds DROP COLUMN
-bg`. A `bg` whose length is not a multiple of 4 is a warning naming the feed and its length, and that
-feed gets no window rows: refusing the migration would leave the new binary unable to open the store.
-A fresh database runs it on empty tables.
+The first migration is the baseline (D100): on a fresh file it creates version 5 in its one
+transaction, stamps `application_id`, writes the settings rows (`instance`, `gen`, `rgen`,
+`fetched_at`) and the FTS5 merge config (§3.3 step 6). Its text is what the retired migrations 1
+to 5 left — D74 moved the bodies from `packs/` into the rows, D76 added the covering indexes, D77
+rebuilt `articles` to move the bodies into `bodies`, D92 turned `feeds.bg` into `seen.window` —
+the quoted `"articles"` of D77's rename included. Every process refuses a store below version 5
+with an error naming the tag `drr-schema-chain-final`, whose binary migrates it (`drr store
+migrate`) to a version 5 this drr opens.
 
 Rules the schema encodes:
 
@@ -1200,14 +1141,11 @@ operator's go-ahead.
 
 ## 8. Testing and gates
 
-- **Engine (Go)**: migration 2 over a schema-1 data dir written by hand, `packs/` included: every
-  member lands in its row byte for byte with its `isize` and `article_assets` rows, `packs/` is left
-  byte-identical, and the note is logged once; a truncated pack, a range past its pack's end, a
-  member that does not inflate or a missing pack fails the whole migration and leaves version 1. A
-  body reads back byte for byte, and an id without one is gone or missing per §3.5. Migration 4 over
-  hand-built schema-2 and schema-3 stores moves every body into `bodies` byte for byte, keeps the
-  `articles` sequence and recreates the six indexes exactly, and a foreign-key violation rolls it
-  back whole; a failed body insert leaves no article row, and a delete leaves no body row. The SQL
+- **Engine (Go)**: a fresh store's schema equals `backend/engine/testdata/schema.sql`
+  (`TestSchemaGolden`, rewritten by `-update`), and a store below version 5 is refused in every
+  mode, untouched, by an error naming the tag (D100). A body reads back byte for byte, and an id
+  without one is gone or missing per §3.5; a failed body insert leaves no article row, and a delete
+  leaves no body row. The SQL
   check finds each drift §2.4 lists, a damaged body's framing, an article without its body and a
   body without its article included; `--repair` fixes the repairable ones (an orphan body is
   deleted), refuses on a failing `integrity_check` or a damaged or missing body, and finishes its

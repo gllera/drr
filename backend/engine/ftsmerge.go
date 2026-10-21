@@ -20,8 +20,9 @@ import (
 // The two values live in articles_fts_config, which FTS5 persists and every
 // connection reloads when the structure record's cookie moves (fts5.html,
 // "Configuration Options"): they are a property of the store, not of a
-// process, so they are written once, by the first write of a process that
-// finds them different (ensureFTSConfig, from Store.Write).
+// process, so they are written when the store is created (the baseline,
+// createSchema) and put back only by a Migrate-mode Open that finds them
+// different (ensureFTSConfig, D100).
 
 const (
 	// ftsAutomerge turns FTS5's automatic merging off (fts5.html, "The
@@ -39,9 +40,9 @@ const (
 	// one that does merges small level-0 segments in a few milliseconds.
 	// 64 bounded level 0 at 63 segments, where the probe's searches ran up
 	// to 19 % slower than before D78; at 31, up to 7 %. The perf stores'
-	// build writes this value (its first write runs ensureFTSConfig) and
-	// merges under it: changing it changes internal/perfdb's output and
-	// needs a perfdb.GeneratorVersion bump.
+	// build writes this value (its fresh store's baseline runs
+	// ensureFTSConfig) and merges under it: changing it changes
+	// internal/perfdb's output and needs a perfdb.GeneratorVersion bump.
 	ftsCrisismerge = 32
 )
 

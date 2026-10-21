@@ -83,35 +83,32 @@ func setFTSConfig(t *testing.T, s *Store, k string, v int) {
 	exec(t, s, `INSERT INTO articles_fts(articles_fts, rank) VALUES(?, ?)`, k, v)
 }
 
-// D78: the first write of a process brings articles_fts's automerge and
-// crisismerge to the constants, writing only what differs: on a store
-// already configured the step writes nothing (no config row, no structure
-// cookie, no change at all), and a value set by hand is put back.
-func TestEnsureFTSConfigWritesOnce(t *testing.T) {
+// D78, D100: a fresh store holds articles_fts's automerge and crisismerge
+// at the constants from its creation, before any write, and a Migrate-mode
+// open (serve startup, `store migrate`) brings them back, writing only what
+// differs: on a store already configured the step writes nothing (no config
+// row, no structure cookie, no change at all), and a value set by hand is
+// put back. A write never runs the step, so a process opened in Existing
+// mode leaves a hand-set value alone.
+func TestFTSConfigAtCreateAndMigrateOpen(t *testing.T) {
 	dir := t.TempDir()
 	want := map[string]int64{"automerge": ftsAutomerge, "crisismerge": ftsCrisismerge}
 
 	s := openAt(t, dir, Options{})
 	got := ftsConfig(t, dir)
-	if _, ok := got["automerge"]; ok {
-		t.Fatalf("a fresh store's config = %v before any write; the step belongs to the first write", got)
-	}
-	mustWrite(t, s, func(*Tx) error { return nil })
-	got = ftsConfig(t, dir)
 	for k, v := range want {
-		if got[k] != v {
-			t.Errorf("after the first write, %s = %d, want %d (config %v)", k, got[k], v, got)
+		if g, ok := got[k]; !ok || g != v {
+			t.Errorf("a fresh store before any write: %s = %d (stored: %t), want %d stored (config %v)", k, g, ok, v, got)
 		}
 	}
 	structure := ftsStructure(t, s)
 	_ = s.Close()
 
-	// A second open: its first write finds the values stored and writes
-	// nothing, so the cookie in the structure record stays put.
-	s = openAt(t, dir, Options{})
-	mustWrite(t, s, func(*Tx) error { return nil })
+	// A Migrate-mode open finds the values stored and writes nothing, so the
+	// cookie in the structure record stays put.
+	s = openAt(t, dir, Options{Mode: Migrate})
 	if got := ftsStructure(t, s); !bytes.Equal(got, structure) {
-		t.Errorf("the second open's first write rewrote the structure record (%x → %x): a redundant config write", structure, got)
+		t.Errorf("a Migrate-mode open of a configured store rewrote the structure record (%x → %x): a redundant config write", structure, got)
 	}
 	// The step itself on a configured store changes no row at all.
 	mustWrite(t, s, func(tx *Tx) error {
@@ -141,13 +138,22 @@ func TestEnsureFTSConfigWritesOnce(t *testing.T) {
 	if got := ftsConfig(t, dir); got["automerge"] != ftsAutomerge || got["crisismerge"] != ftsCrisismerge {
 		t.Errorf("config after the step = %v, want automerge %d and crisismerge %d", got, ftsAutomerge, ftsCrisismerge)
 	}
-	// And by the next process's first write.
+
+	// Writes leave a hand-set value alone, in this process and in the next
+	// one opened in Existing mode.
 	setFTSConfig(t, s, "automerge", 4)
+	mustWrite(t, s, func(*Tx) error { return nil })
 	_ = s.Close()
 	s = openAt(t, dir, Options{})
 	mustWrite(t, s, func(*Tx) error { return nil })
+	_ = s.Close()
+	if got := ftsConfig(t, dir); got["automerge"] != 4 {
+		t.Errorf("config after writes over a hand-set automerge = %v, want the hand-set 4: only a Migrate-mode open configures", got)
+	}
+	// The next Migrate-mode open puts it back.
+	openAt(t, dir, Options{Mode: Migrate})
 	if got := ftsConfig(t, dir); got["automerge"] != ftsAutomerge || got["crisismerge"] != ftsCrisismerge {
-		t.Errorf("config after a hand-set automerge = %v, want automerge %d and crisismerge %d back", got, ftsAutomerge, ftsCrisismerge)
+		t.Errorf("config after a Migrate-mode open over a hand-set automerge = %v, want automerge %d and crisismerge %d back", got, ftsAutomerge, ftsCrisismerge)
 	}
 }
 

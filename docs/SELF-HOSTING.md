@@ -379,72 +379,25 @@ still copied over with `scp` and `install` as in section 2, then the service is 
 **After an upgrade that changes the schema**, `drr serve` migrates `drr.db` when it starts, before
 it listens, and every other command refuses the old schema until then, `drr store backup`
 included: take the backup (section 8) with the binary that is running, before you install the new
-one. Schema version 2 moves the article bodies out of `packs/` into `drr.db`. It is one-way for the
-binary: the previous binary refuses a schema-2 file. So **back up `drr.db` and `packs/` first**.
-
-Budget disk before you start. Measured on a 308 MB `packs/`, the WAL peaked at 403 MB and `drr.db`
-grew by 388 MB, so keep roughly 2.6 times the size of `packs/` free, on top of `packs/` itself.
-
-`drr serve` migrates before it listens, so the port stays closed until the COMMIT, and a reverse-proxy
-health check or a watchdog sees the service down for the whole run. The measured 13 s for 110,000
-articles is a 30-core x86 development box; a 4-core aarch64 host should expect several times that.
-
-The recommended procedure is to stop the service, run the migration in a terminal, where progress
-(a `migrating articles` line every 10,000 articles and one at the end) and errors are visible, and
-then start the service:
+one. A migration is one-way for the binary: the previous binary refuses the migrated file, and the
+way back is the backup. To watch a migration's progress and errors, and to keep `Restart=always`
+from retrying a refused one in a loop, stop the service, run it in a terminal, then start the
+service:
 
 ```bash
 sudo -u drr env DRR_CONFIG=/etc/drr/drr.yaml /opt/drr/bin/drr -o /srv/drr store migrate
 ```
 
-If the migration refuses (a member that cannot be read), the store is unchanged, the error names the
-article id, and the previous binary still works. Under `Restart=always` an unattended `drr serve`
-would retry the same failure in a loop, which is why the terminal run is recommended.
-
-The migration leaves next to no free space in `drr.db` (under 1 MB on the store above), so no
-`VACUUM` is needed after it. It only reads `packs/` and logs that it is no longer used; remove it
+The oldest schema this drr opens is version 5. Every command refuses a `drr.db` below it, a backup
+taken before the upgrade to schema 5 for one, with an error naming the tag
+`drr-schema-chain-final`: run `drr store migrate` on that file with a drr built from the tag (its
+`docs/SELF-HOSTING.md` has each step's time and disk budget), and this drr opens the result. A
+data dir migrated from schema 1 may still hold `packs/`, which nothing reads any more: remove it
 once a backup exists.
 
-Schema version 3 is only two indexes on `articles`, applied by `drr serve` at startup or by
-`drr store migrate` in about a second at 110,000 articles with the file in cache, a few seconds
-from a cold disk; it needs no backup procedure beyond the one above. Like migration 2 it is one-way
-for the binary: the previous binary refuses a schema-3 file. To roll back, restore the backup: no
-`drr` command resets a store to schema 2.
-
-Schema version 4 moves each article's body out of its `articles` row into a `bodies` table of its
-own, so a mark or a scan no longer reads a page per article. It is a table rebuild inside one
-transaction, applied by `drr serve` at startup or by `drr store migrate`, with a `migrating bodies`
-line every 10,000 articles and one at the end; the port stays closed until the COMMIT. It took
-2.4–2.6 s at 110,000 articles with the file in cache on the development box above, so expect
-several seconds on a 4-core aarch64 host. Budget disk for the WAL, which grows to about the size of
-the bodies, close to the size of `drr.db` itself: on a 400 MiB `drr.db` it peaked at 392 MiB, and
-the two files together at 828 MiB, so keep a little more than the size of `drr.db` (about 1.1×) free. `drr.db` ends
-slightly larger (436 MiB there), by about one 10,000-article slice of free pages, which SQLite
-reuses for later articles. Like migrations 2 and 3 it is one-way for the binary: the previous
-binary refuses a schema-4 file, and the way back is the backup, so **back up `drr.db` first**. A
-refused migration (disk full, a foreign-key violation found by the final check) rolls back whole:
-the store stays at version 3 and the previous binary still works, but under `Restart=always` the
-service would retry the whole rebuild every restart, which is why running `drr store migrate` in a
-terminal first, as for schema 2, is the recommended way. A
-`drr store vacuum` afterwards (below) is optional: on the development box it returned those pages to
-the filesystem in 2.0–2.3 s (457,322,496 to 416,960,512 bytes, 436 to 398 MiB).
-
-Schema version 5 (D92) moves each feed's boundary-GUID snapshot out of `feeds.bg` into the `seen`
-table as a `window` bit. It is fast and not a rebuild: one transaction adds `seen.window`, writes each
-feed's `bg` hashes as window rows and drops `feeds.bg`, so it needs no disk budget and runs in a
-moment, applied by `drr serve` at startup or by `drr store migrate`. A `bg` that is not a whole
-array of 4-byte hashes is logged as a warning naming the feed and skipped: that feed starts with no
-window, so it may ingest its current response again once. Like migrations 2 to 4 it is
-one-way for the binary: the previous binary refuses a schema-5 file, and the way back is the backup,
-so take `drr store backup` (section 8) with the running binary before you deploy the new one.
-
-D78 changes no schema version, but its first write stores `automerge=0` and `crisismerge=32` in the
-search index's own FTS5 configuration inside `drr.db`, and from then on drr merges the index itself
-after each fetch cycle, a feed deletion, a repair and an import. A binary older than D78 running on
-that file keeps those values and never runs those merges, so deleted titles and small segments pile
-up in the index and searches slow down over the following weeks. To roll back, restore a backup of
-`drr.db` taken before the upgrade, or keep the D78 binary: the server has no `sqlite3` to put
-FTS5's defaults back by hand.
+`drr serve` startup and `drr store migrate` also keep the search index's FTS5 configuration inside
+`drr.db` at `automerge=0` and `crisismerge=32`, which a fresh store has from the start, and drr
+merges the index itself after each fetch cycle, a feed deletion, a repair and an import (D78).
 
 Deleting a large feed frees pages inside `drr.db` that later fetches reuse; the file itself shrinks
 only when `drr store vacuum` rebuilds it, which drr never runs on its own (D78). To give the space

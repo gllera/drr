@@ -224,6 +224,17 @@ func queryInt(t *testing.T, s *Store, q string, args ...any) int64 {
 	return v
 }
 
+// queryStrings runs a one-column text query in a read transaction.
+func queryStrings(t *testing.T, s *Store, q string, args ...any) []string {
+	t.Helper()
+	var out []string
+	mustRead(t, s, func(tx *Tx) (err error) {
+		out, err = queryAll(ctx, tx.tx, func(r *sql.Rows, v *string) error { return r.Scan(v) }, q, args...)
+		return err
+	})
+	return out
+}
+
 const day = int64(86400)
 
 // appendAt appends arts at stamp (each article's FetchedAt is set to it) in

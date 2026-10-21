@@ -8,7 +8,6 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
-	"sync/atomic"
 )
 
 // assetsDir is the data dir's one file tree beside drr.db (spec §3.1; D74,
@@ -28,19 +27,30 @@ type Store struct {
 	dir      string
 	instance string
 	matchers matcherCache
-	// ftsConfigured is set once a write of this Store committed
-	// ensureFTSConfig (D78): the step runs at most until then, once per
-	// process in practice, and never in a process that only reads.
-	ftsConfigured atomic.Bool
 }
 
-// Open opens (creating when missing) the data dir: openDB for drr.db,
-// then settings.instance (read once: a swapped drr.db is fatal at the next
-// write, spec §2.3), then assets/ (0750).
+// Open opens (creating when missing) the data dir: openDB for drr.db, in
+// Migrate mode then ensureFTSConfig in a write of its own, then
+// settings.instance (read once: a swapped drr.db is fatal at the next write,
+// spec §2.3), then assets/ (0750).
+//
+// The FTS5 config step (D78) belongs to Migrate mode alone (D100): a
+// fresh store gets drr's values from the baseline, and serve startup and
+// `store migrate` put them back on a store that lacks them (one an older
+// binary migrated to schema 5, or a hand-set value), writing nothing when
+// they are right. A process opened in Existing mode never runs it: `drr
+// art`, `store check` and MCP reads open in that mode, and a read-only
+// command must never write.
 func Open(ctx context.Context, dir string, opt Options) (*Store, error) {
 	db, err := openDB(ctx, dir, opt.Mode)
 	if err != nil {
 		return nil, err
+	}
+	if opt.Mode == Migrate {
+		if err := db.Write(ctx, func(tx *sql.Tx) error { return ensureFTSConfig(ctx, tx) }); err != nil {
+			_ = db.Close()
+			return nil, err
+		}
 	}
 	instance, err := db.Instance(ctx)
 	if err != nil {
@@ -75,28 +85,8 @@ func (s *Store) Read(ctx context.Context, fn func(*Tx) error) error {
 // that COMMIT is the whole crash argument (D74, the storage-collapse spec
 // §2.2). Counters are bumped eagerly inside fn (Tx.bump), so nothing happens
 // after it.
-//
-// Until one of them commits, the Store's writes first run ensureFTSConfig in
-// the same transaction (D78). The write is the seam because Open cannot tell
-// a reader from a writer: `drr art`, `store check` and MCP reads open in the
-// same Existing mode as every writer, and a read-only command must never
-// write (Review Focus 1). Riding the write's own transaction, the step rolls
-// back with a write that rolls back (a dry run, a refused repair), and the
-// next write retries it.
 func (s *Store) Write(ctx context.Context, fn func(*Tx) error) error {
-	configure := !s.ftsConfigured.Load()
-	err := s.db.Write(ctx, func(tx *sql.Tx) error {
-		if configure {
-			if err := ensureFTSConfig(ctx, tx); err != nil {
-				return err
-			}
-		}
-		return fn(&Tx{s: s, tx: tx, write: true})
-	})
-	if err == nil && configure {
-		s.ftsConfigured.Store(true)
-	}
-	return err
+	return s.db.Write(ctx, func(tx *sql.Tx) error { return fn(&Tx{s: s, tx: tx, write: true}) })
 }
 
 // errReadOnly is a mutator called on a read transaction.

@@ -22,10 +22,10 @@ import (
 // IMMEDIATE through COMMIT), the FTS index's %_data row count and segments,
 // and search times. It is a measurement, never a gate.
 //
-// DRR_FTS_PROBE_MODE: "before" is the code before D78 (the Store's config
-// step skipped, so FTS5's defaults stay — automerge 4, crisismerge 16 — and
-// no merge rounds); "after" is D78 (automerge 0, crisismerge ftsCrisismerge,
-// merge rounds after each cycle end or deletion); "nomerge" is D78's config
+// DRR_FTS_PROBE_MODE: "before" is the code before D78 (FTS5's defaults set
+// back on the copy — automerge 4, crisismerge 16 — and no merge rounds);
+// "after" is D78 (automerge 0, crisismerge ftsCrisismerge, merge rounds after
+// each cycle end or deletion); "nomerge" is D78's config
 // with no rounds until the run's end (the growth bound, then the first
 // merge's cost). DRR_FTS_PROBE_SCENARIO: "cycles" (default:
 // DRR_FTS_PROBE_CYCLES cycles, default 10, of 40 feed sessions appending 1–5
@@ -163,9 +163,11 @@ func openProbe(t *testing.T, p probeConfig, mode string) *probeStore {
 	}
 	t.Cleanup(func() { _ = s.Close() })
 	if mode == "before" {
-		s.ftsConfigured.Store(true) // FTS5's defaults stay: automerge 4, crisismerge 16
+		// FTS5's defaults, set explicitly: the copy may hold drr's values.
+		setFTSConfig(t, s, "automerge", 4)
+		setFTSConfig(t, s, "crisismerge", 16)
 	} else {
-		mustWrite(t, s, func(*Tx) error { return nil }) // the config step
+		mustWrite(t, s, func(tx *Tx) error { return ensureFTSConfig(ctx, tx.tx) }) // the config step
 		if p.crisis > 0 {
 			setFTSConfig(t, s, "crisismerge", p.crisis)
 		}
