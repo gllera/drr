@@ -145,14 +145,11 @@ are in [`backend/docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md). Read the section 
   an article id, strictly above it and bounding `total` too; `exclude_feed_ids`/`exclude_tags`,
   refused when no feed has the id or carries the tag; `excerpt_chars` 1–1000, an `excerpt` and
   `excerpt_truncated` per article from `htmlExcerpt`, the first 32 KiB of the body rendered by
-  `htmlText`'s token renderer in bare mode, never `html.Parse`, with the page held to about 48 KiB
-  and the context checked before each article, D94),
-  `drr_get_article` (plain text by default, never marks read; `htmlText` walks `html.Parse`'s tree
-  of `treeInput`'s copy, which drops the formatting tags but `a`, every attribute but an `a`'s
-  first `href` and those of `html` and `body`, and escapes text's `<`, so a body cannot grow the
-  parser's tree; it takes the linear token renderer past 64 KiB or 8 formatting elements open at
-  once. The tree path is not linear: `x/net/html`'s text merging is quadratic below the cap, which
-  is what bounds it, D94 R6, R8, R9), `drr_mark_read`, `drr_mark_lane_read`
+  `htmlText`'s renderer in bare mode, with the page held to about 48 KiB and the context checked
+  before each article, D94),
+  `drr_get_article` (plain text by default, never marks read; `htmlText` renders from
+  `x/net/html`'s tokenizer alone, never `html.Parse`'s tree, so its cost is linear in the body and
+  no body can grow a tree, D111), `drr_mark_read`, `drr_mark_lane_read`
   (the reader's lane tokens), `drr_save`. Feeds: `drr_overview`, `drr_feed_health` (the reader's
   grading, D85), `drr_preview_feed`, `drr_resolve_feed`, `drr_add_feed`, `drr_update_feed`,
   `drr_fetch` (`drr_update_feed` alone merges on absent fields; a `drr_fetch` cycle that fails after feeds reported returns an error result that still carries the per-feed report (D75), as the fetch stream the reader reads keeps its feed events before its in-band error; a call made while another cycle runs waits for it and its result says so, `msgMCPFetchWaited`, D104). Rules and recipes: `drr_list_watch_rules`, `drr_set_watch_rule`,
@@ -167,16 +164,15 @@ are in [`backend/docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md). Read the section 
   `TestMCPGetArticleMissingAndExpired`, `TestHTMLText`, `TestFeedStatus`, `TestFeedHealthReport`,
   `TestFeedHealthUnreadCount`, `TestMCPFeedHealth`, `TestMCPWatchRules`, `TestMCPRecipes` and
   `TestMCPConfigToolAnnotations`, `TestHTMLExcerpt`, `TestHTMLExcerptTokenFallback`,
-  `TestHTMLTextUnchangedByBareMode`, `TestMCPListArticlesAfter`, `TestMCPListArticlesExclude`,
+  `TestHTMLTextRendersAFullDocument`, `TestHTMLTextUnchangedByBareMode`, `TestMCPListArticlesAfter`, `TestMCPListArticlesExclude`,
   `TestMCPListArticlesExcludeRefusesUnknown`, `TestMCPListArticlesExcerpt`,
   `TestMCPListArticlesExcerptPageBudget`, `TestMCPListArticlesWithoutExcerptUnchanged`,
   `TestMCPListPageStopsWhenTheClientGoesAway`, the `TestMCPCheckpoint*` tests (the R7 workflow end
   to end in `TestMCPCheckpointWorkflowSkipsNothing`), `TestMCPSetCheckpointRefusals` and
-  `TestMCPSetCheckpointRefusesABadNameWhileBusy`; `html.Parse`'s amplification by
-  `TestHTMLExcerptLinearOnHostileInput`, `TestHTMLTextLinearOnHostileInput`,
-  `TestHTMLTextTreeInputDefusesFormatting`, `TestHTMLTextTreeInputDropsAttributes`,
-  `TestHTMLTextTreeCapBoundsTextMerging`, `TestParseTreeChoosesTheTokens`,
-  `TestHTMLTextTakesTheTreeForOrdinaryHTML` and `TestTreeInputRendersLikeTheBody`; the registry and the listing by `TestEveryMCPToolStatesItsHints`,
+  `TestMCPSetCheckpointRefusesABadNameWhileBusy`; the render's linear cost on the shapes that
+  amplify `html.Parse` by `TestHTMLExcerptLinearOnHostileInput` and
+  `TestHTMLTextLinearOnHostileInput` (their allocation bounds skip under `-race`,
+  `race_test.go`); the registry and the listing by `TestEveryMCPToolStatesItsHints`,
   `TestMCPListArticlesUnreadAndSaved` and `TestMCPMarkReadThenListUnreadRoundTrip`, and in the
   engine `TestListArticlesUnreadFilter`, `TestListArticlesSavedFilter`,
   `TestListArticlesCarriesReadAndSaved`, `TestListArticlesAfter`, the plan shapes in

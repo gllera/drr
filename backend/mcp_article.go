@@ -24,11 +24,10 @@ const (
 // cut keeps, and the slack covers the list prefix and trailing space a stopped
 // render stores but does not show. An ordinary body therefore stops, if at
 // all, past maxChars characters, and cuts to the content its whole render
-// would. A body built to amplify can stop sooner: links nested in links
-// (across table cells or objects), whose every capture is charged, or a pre
-// run of spaces, tabs or carriage returns longer than the slack, which its
-// line end trims. No render costs more than the budget, and mcpGetArticle
-// reports any stop as truncated.
+// would. A body built to amplify can stop sooner: a pre run of spaces, tabs
+// or carriage returns longer than the slack, which its line end trims. No
+// render costs more than the budget, and mcpGetArticle reports any stop as
+// truncated.
 func articleTextBudget(maxChars int) int { return 4*maxChars + 4096 }
 
 type getArticleIn struct {

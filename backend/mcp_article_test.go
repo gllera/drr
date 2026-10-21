@@ -112,12 +112,12 @@ func TestMCPGetArticleTruncatesWholeRunes(t *testing.T) {
 }
 
 // A body built to amplify stops the render at its budget before max_chars
-// characters, and the tool still reports the cut: links nested across table
-// cells (each capture charged; as many as the tree takes, D94 R6), and a pre
-// run of carriage returns its line end trims.
+// characters, and the tool still reports the cut: a pre run of spaces and
+// tabs, or of carriage returns, that its line end trims. (Links no longer
+// nest, D111, so their text is never copied twice.)
 func TestMCPGetArticleReportsABudgetStop(t *testing.T) {
 	articleTestStore(t,
-		Item{Title: "nested links", Content: strings.Repeat(`<a href="https://example.com/">t<table><tr><td>`, maxOpenFormatting) + strings.Repeat("y", 60000)},
+		Item{Title: "spaces and tabs", Content: "<pre>x" + strings.Repeat(" \t", 100000) + "y\n" + strings.Repeat("real text ", 5000) + "</pre>"},
 		Item{Title: "carriage returns", Content: "<pre>x" + strings.Repeat("&#13;", 200000) + "\n" + strings.Repeat("real text ", 5000) + "</pre>"},
 	)
 	for _, id := range []int64{0, 1} {
