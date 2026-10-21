@@ -239,7 +239,8 @@ CLI and flag changes:
   temporary name in `DIR`, fsynced and only then hard-linked to `DIR/drr.db`, or renamed to it after
   a second check where hard links fail (no crash leaves a partial one; neither replaces an existing
   file, but for the rename's window of two system calls), and with `--assets` every asset key the
-  snapshot's `asset_refs` references (`n > 0`) is hard-linked, or copied, into `DIR/assets/`; a
+  snapshot's `asset_refs` references (`n > 0`) is hard-linked into `DIR/assets/` (copied only across filesystems; a link failing on one is an
+  error, D98); a
   referenced file already swept is a warning, the only report of it (`store check` stats no asset
   file). The vacuum is SQLite's `VACUUM` on the write connection, then a WAL checkpoint, and prints
   the file's size before and after (§3.5).

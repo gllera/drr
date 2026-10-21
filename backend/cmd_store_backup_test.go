@@ -57,7 +57,7 @@ func TestBackupAssetsLinksReferencedKeysOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := fmt.Sprintf("backup %s: drr.db %d bytes, assets 1 files (1 missing)\n", dir, snap.Size()); out.String() != want {
+	if want := fmt.Sprintf("backup %s: drr.db %d bytes, assets 1 (1 linked, 0 copied, 1 missing)\n", dir, snap.Size()); out.String() != want {
 		t.Errorf("summary = %q, want %q", out, want)
 	}
 	if want := "backup: asset " + gone + " is referenced but missing"; !strings.Contains(logs.String(), want) {
@@ -125,12 +125,13 @@ func TestStoreBackupWithoutAssetsWritesTheDatabaseOnly(t *testing.T) {
 	}
 }
 
-// linkOrCopy falls back to a copy when the link fails: the bytes arrive, in
-// a file of their own, under a directory created 0o750. It never writes a dst
-// that exists — with a failing link the exclusive create refuses it, and the
-// live file a re-run's link shares keeps its bytes — and a missing src is
-// fs.ErrNotExist, with a working link or without, and creates no directory.
-func TestLinkOrCopyFallsBack(t *testing.T) {
+// linkOrCopy copies only across filesystems (D98): with a failing link
+// and a different st_dev the bytes arrive in a file of their own, reported
+// copied, under a directory created 0o750; on the same st_dev a failing link
+// is an error naming the likely systemd cause and writes nothing. It never
+// writes a dst that exists, and a missing src is fs.ErrNotExist, with a
+// working link or without, and creates no directory.
+func TestLinkOrCopy(t *testing.T) {
 	dir := t.TempDir()
 	src := filepath.Join(dir, "src.webp")
 	if err := os.WriteFile(src, []byte("asset bytes"), 0o640); err != nil {
@@ -139,13 +140,16 @@ func TestLinkOrCopyFallsBack(t *testing.T) {
 	failLink := func(oldname, newname string) error {
 		return &os.LinkError{Op: "link", Old: oldname, New: newname, Err: syscall.EXDEV}
 	}
-	saved := hardLink
-	t.Cleanup(func() { hardLink = saved })
+	savedLink, savedDev := hardLink, sameDevice
+	t.Cleanup(func() { hardLink, sameDevice = savedLink, savedDev })
 
+	// Different device: copy.
 	hardLink = failLink
+	sameDevice = func(string, string) (bool, error) { return false, nil }
 	dst := filepath.Join(dir, "backup", "assets", "ab", "copy.webp")
-	if err := linkOrCopy(src, dst); err != nil {
-		t.Fatalf("linkOrCopy with a failing link: %v", err)
+	copied, err := linkOrCopy(src, dst)
+	if err != nil || !copied {
+		t.Fatalf("linkOrCopy across devices = copied %v, %v; want a copy", copied, err)
 	}
 	if got, err := os.ReadFile(dst); err != nil || string(got) != "asset bytes" {
 		t.Errorf("copy = %q, %v", got, err)
@@ -158,25 +162,88 @@ func TestLinkOrCopyFallsBack(t *testing.T) {
 		t.Errorf("dst's directory: %v, %v; want 0o750 at most", fi.Mode(), err)
 	}
 
+	// Same device: the link's failure is the error.
+	sameDevice = savedDev
+	same := filepath.Join(dir, "backup", "assets", "ef", "same.webp")
+	copied, err = linkOrCopy(src, same)
+	if err == nil || copied || !errors.Is(err, syscall.EXDEV) || !strings.Contains(err.Error(), "ReadWritePaths") {
+		t.Fatalf("same-device link failure = copied %v, %v; want an error naming ReadWritePaths", copied, err)
+	}
+	if _, err := os.Lstat(same); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("the failed same-device link left %s (%v)", same, err)
+	}
+
+	// A working link is reported linked and shares the inode.
+	hardLink = savedLink
+	lk := filepath.Join(dir, "backup", "assets", "12", "ok.webp")
+	if copied, err := linkOrCopy(src, lk); err != nil || copied {
+		t.Fatalf("working link = copied %v, %v", copied, err)
+	}
+	if di, _ := os.Stat(lk); !os.SameFile(si, di) {
+		t.Error("a working link did not share the inode")
+	}
+
 	linked := filepath.Join(dir, "linked.webp")
 	if err := os.Link(src, linked); err != nil {
 		t.Fatal(err)
 	}
-	for name, link := range map[string]func(string, string) error{"failing": failLink, "working": saved} {
+	sameDevice = func(string, string) (bool, error) { return false, nil }
+	for name, link := range map[string]func(string, string) error{"failing": failLink, "working": savedLink} {
 		hardLink = link
-		if err := linkOrCopy(src, linked); err == nil {
+		if _, err := linkOrCopy(src, linked); err == nil {
 			t.Errorf("%s link: linkOrCopy over an existing dst succeeded", name)
 		}
 		if got, _ := os.ReadFile(src); string(got) != "asset bytes" {
 			t.Fatalf("%s link: the live file now holds %q", name, got)
 		}
 		missing := filepath.Join(dir, "backup", "assets", "cd", name+".webp")
-		if err := linkOrCopy(filepath.Join(dir, "absent.webp"), missing); !errors.Is(err, fs.ErrNotExist) {
+		if _, err := linkOrCopy(filepath.Join(dir, "absent.webp"), missing); !errors.Is(err, fs.ErrNotExist) {
 			t.Errorf("%s link: missing src = %v, want fs.ErrNotExist", name, err)
 		}
 		if _, err := os.Lstat(filepath.Dir(missing)); !errors.Is(err, fs.ErrNotExist) {
 			t.Errorf("%s link: a missing src created %s (%v)", name, filepath.Dir(missing), err)
 		}
+	}
+}
+
+// A same-device link failure fails the whole command through the error path
+// (exit 1), naming the asset.
+func TestBackupAssetsSameDeviceLinkFailureFails(t *testing.T) {
+	db, _ := setupTestDB(t)
+	f := &Feed{Title: "A", URL: "https://a.example/feed"}
+	seedFeed(t, db, f)
+	const live = "assets/0a/0123456789abcdef.webp"
+	putArticles(t, &Item{Feed: f, Title: "one", Content: `<p><img src="` + live + `"></p>`})
+	writeStoreAsset(t, live, "live")
+	saved := hardLink
+	t.Cleanup(func() { hardLink = saved })
+	hardLink = func(o, n string) error { return &os.LinkError{Op: "link", Old: o, New: n, Err: syscall.EXDEV} }
+	captureCmdStdout(t)
+	err := (&StoreBackupCmd{Dir: filepath.Join(t.TempDir(), "backup"), Assets: true}).Run()
+	if err == nil || exitCodeFor(err) != exitGeneric || !strings.Contains(err.Error(), live) || !strings.Contains(err.Error(), "ReadWritePaths") {
+		t.Fatalf("backup = %v (exit %d), want exit %d naming the asset and ReadWritePaths", err, exitCodeFor(err), exitGeneric)
+	}
+}
+
+// With the filesystems differing, the summary counts the copy.
+func TestBackupAssetsCopiedAcrossDevices(t *testing.T) {
+	db, _ := setupTestDB(t)
+	f := &Feed{Title: "A", URL: "https://a.example/feed"}
+	seedFeed(t, db, f)
+	const live = "assets/0a/0123456789abcdef.webp"
+	putArticles(t, &Item{Feed: f, Title: "one", Content: `<p><img src="` + live + `"></p>`})
+	writeStoreAsset(t, live, "live")
+	savedL, savedD := hardLink, sameDevice
+	t.Cleanup(func() { hardLink, sameDevice = savedL, savedD })
+	hardLink = func(o, n string) error { return &os.LinkError{Op: "link", Old: o, New: n, Err: syscall.EXDEV} }
+	sameDevice = func(string, string) (bool, error) { return false, nil }
+	out := captureCmdStdout(t)
+	dir := filepath.Join(t.TempDir(), "backup")
+	if err := (&StoreBackupCmd{Dir: dir, Assets: true}).Run(); err != nil {
+		t.Fatal(err)
+	}
+	if want := "assets 1 (0 linked, 1 copied, 0 missing)\n"; !strings.HasSuffix(out.String(), want) {
+		t.Errorf("summary = %q, want suffix %q", out, want)
 	}
 }
 

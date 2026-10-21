@@ -293,10 +293,12 @@ committing. The copy leaves the free pages out. It is written under a temporary 
 filesystem without hard links, such as FAT or some network shares), so a crash leaves at most that
 temporary file (and its `-journal`), never a partial `drr.db`; delete such leftovers. With
 `--assets` the command then hard-links every asset that snapshot references into `DIR/assets/`, or
-copies it when `DIR` is on another filesystem than the data dir: a link costs no space and stays
-the snapshot's file, because drr never changes an asset file in place. `DIR` is created when
+copies it only when `DIR` is on another filesystem than the data dir (a different `st_dev`): a link
+costs no space only on the data dir's own filesystem, and there it stays the snapshot's file,
+because drr never changes an asset file in place. On the same filesystem a link that fails is an
+error, exit 1, never a quiet copy (D98). `DIR` is created when
 missing, and one that already holds a `drr.db` is refused. It prints one line,
-`backup DIR: drr.db <N> bytes, assets <K> files (<M> missing)`, or without `--assets`, which
+`backup DIR: drr.db <N> bytes, assets <K> (<L> linked, <C> copied, <M> missing)`, or without `--assets`, which
 writes `drr.db` alone, `backup DIR: drr.db <N> bytes, assets not linked (no --assets)`.
 
 The two belong together: restore `drr.db` and `assets/` from the same `DIR`, never a database with
@@ -322,8 +324,11 @@ timer: a `oneshot` `drr-backup.service` with `User=drr`, `WorkingDirectory=/srv/
 (`find` must be able to return to where it started) and that command as its `ExecStart=/bin/sh -c
 "…"` (`$$(date +%%F)` inside a unit), plus a `drr-backup.timer` with `OnCalendar=*-*-* 04:30:00 UTC`
 and `Persistent=true`; `systemctl enable --now drr-backup.timer`. Under `ProtectSystem=strict` the
-service needs `ReadWritePaths=/srv/drr /srv/drr-backup`: the snapshot is taken on a write
-connection to the live database.
+service needs both paths under ONE entry, `ReadWritePaths=/srv` for `/srv/drr` and
+`/srv/drr-backup`: systemd bind-mounts each listed path separately, so with
+`ReadWritePaths=/srv/drr /srv/drr-backup` link(2) between them fails with EXDEV and the backup
+fails (it used to copy every asset silently). The snapshot is taken on a write connection to the
+live database.
 
 To restore, first check the copy as the service user, `/opt/drr/bin/drr -o DIR store check`, and
 restore only a copy that checks ok (the check writes no data, but it opens the copy in WAL mode, so
