@@ -1,42 +1,48 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from "vitest"
+import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from "vitest"
 
-// dropdown.ts owns the centered modals — the image-proxy editor, the
-// shortcuts and reading cards — plus the anchored context menu
-// (showContextMenu, the card behind both the frontier menu and the gear's
-// settings menu: checked toggle rows, disabled rows, and an optional status
-// footer). The filter-picker rendering lives in picker.ts (covered in
-// picker.test.ts). These tests open each dialog/menu directly and exercise
-// its behavior.
+// dropdown.ts owns the reader's centered cards — the image-proxy editor, the
+// shortcuts and reading cards, native <dialog>s on dialog.ts's mechanism
+// (D127) — plus the anchored context menu (showContextMenu, the card
+// behind both the frontier menu and the gear's settings menu: checked toggle
+// rows, disabled rows, and an optional status footer). The filter-picker
+// rendering lives in picker.ts (covered in picker.test.ts). These tests open
+// each dialog/menu directly and exercise its behavior.
 import { getImgProxy, setImgProxy } from "./sanitize"
+import { shimDialog } from "./testkit/dialog"
 
 type Dropdown = typeof import("./dropdown")
 
-// The image-proxy dialog scaffold — dropdown.ts queries .srr-imgproxy-dialog at
-// module load and injects .srr-imgproxy-body into the card on open.
-const IMG_DIALOG =
-   `<div class="srr-imgproxy-dialog" role="dialog">` +
-   `<div class="srr-imgproxy-card">` +
-   `<h2 class="srr-imgproxy-title" id="srr-imgproxy-title">Image proxy</h2>` +
-   `<p class="srr-imgproxy-desc"></p>` +
-   `<div class="srr-imgproxy-body"></div>` +
-   `</div></div>`
 // A stand-in opener (a config quick-action / the frontier menu's toolbar anchor,
 // in production) so the focus-restore tests have something to return focus to.
-// dropdown.ts binds its dialog lookups at module load, so the scaffold must
-// exist before import.
+// The dialogs are built per open: nothing else needs to be in the page.
 const OPENER = `<button class="srr-opener"></button>`
-const SKELETON = OPENER + IMG_DIALOG
+const SKELETON = OPENER
 
 function key(el: HTMLElement, k: string, shiftKey = false): void {
    el.dispatchEvent(new KeyboardEvent("keydown", { key: k, shiftKey, bubbles: true, cancelable: true }))
 }
 
+// A press on `el`: down and up on it, as a light dismiss reads one.
+function press(el: Element): void {
+   el.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, cancelable: true }))
+   el.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }))
+}
+
+// Every dialog still up is dismissed through the module instance that opened
+// it (its document guard dismisses the top one on an Escape anywhere), so no
+// guard leaks into the next case.
+function closeAll(): void {
+   while (document.querySelector("dialog[open]")) key(document.body, "Escape")
+}
+
+beforeAll(shimDialog)
+
 describe("image-proxy dialog", () => {
    let dropdown: Dropdown
-   const $dialog = () => document.querySelector<HTMLElement>(".srr-imgproxy-dialog")!
+   const $dialog = () => document.querySelector<HTMLDialogElement>("dialog.srr-imgproxy-dialog")!
    const $input = () => $dialog().querySelector<HTMLInputElement>(".srr-imgproxy-input")
    const $btn = (cls: string) => $dialog().querySelector<HTMLButtonElement>(cls)
-   const isOpen = () => $dialog().classList.contains("srr-open")
+   const isOpen = () => document.querySelector<HTMLDialogElement>("dialog.srr-imgproxy-dialog")?.open === true
 
    beforeEach(async () => {
       document.body.innerHTML = SKELETON
@@ -44,11 +50,21 @@ describe("image-proxy dialog", () => {
       vi.resetModules()
       dropdown = await import("./dropdown")
    })
-   // Each open registers a capture-phase keydown listener on document; closing
-   // removes it. Tear down any still-open dialog so a stale listener (on the
-   // shared jsdom document) can't bleed into the next test.
-   afterEach(() => {
-      if ($dialog()?.classList.contains("srr-open")) key(document.body, "Escape")
+   afterEach(closeAll)
+
+   it("is a native modal <dialog> named by its title, built per open and removed on close", () => {
+      const modal = vi.spyOn(HTMLDialogElement.prototype, "showModal")
+      dropdown.showImgProxyDialog()
+      const d = $dialog()
+      expect(d.tagName).toBe("DIALOG")
+      expect(d.classList.contains("srr-dialog")).toBe(true)
+      expect(modal.mock.contexts).toEqual([d])
+      expect(d.getAttribute("aria-label")).toBe("Image proxy")
+      expect(d.querySelector(".srr-dialog-card .srr-imgproxy-title")!.textContent).toBe("Image proxy")
+      expect(d.querySelector(".srr-imgproxy-desc")!.textContent).toMatch(/^Route article images through a proxy URL/)
+      key($input()!, "Escape")
+      expect(d.isConnected).toBe(false)
+      modal.mockRestore()
    })
 
    it("opens seeded from the stored prefix", () => {
@@ -170,31 +186,16 @@ describe("image-proxy dialog", () => {
       expect(document.activeElement).not.toBe(document.body)
    })
 
-   it("a backdrop click cancels; a click on the card does not", () => {
+   it("a press outside the card cancels; a press on the card does not", () => {
       setImgProxy("https://old.example/?url=")
       dropdown.showImgProxyDialog()
-      const md = () => new MouseEvent("mousedown", { bubbles: true, cancelable: true })
       // A press inside the card keeps the dialog open.
-      $dialog().querySelector<HTMLElement>(".srr-imgproxy-card")!.dispatchEvent(md())
+      press($dialog().querySelector<HTMLElement>(".srr-imgproxy-card")!)
       expect(isOpen()).toBe(true)
-      // A press on the backdrop (the overlay itself) closes without saving.
-      $dialog().dispatchEvent(md())
+      // A press on the shell around it (the backdrop) closes without saving.
+      press($dialog())
       expect(isOpen()).toBe(false)
       expect(getImgProxy()).toBe("https://old.example/?url=")
-   })
-
-   it("traps Tab inside the dialog — wraps last→first and first→last (no escape to the dimmed page)", () => {
-      setImgProxy("https://p.example/?url=") // Disable shown → [input, Disable, Cancel, Save]
-      dropdown.showImgProxyDialog()
-      const f = Array.from($dialog().querySelectorAll<HTMLElement>("input, button"))
-      const first = f[0]
-      const last = f[f.length - 1]
-      last.focus()
-      key(last, "Tab")
-      expect(document.activeElement).toBe(first) // forward wrap
-      first.focus()
-      $dialog().dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", shiftKey: true, bubbles: true }))
-      expect(document.activeElement).toBe(last) // backward wrap
    })
 })
 
@@ -325,14 +326,14 @@ describe("anchored context menu (showContextMenu)", () => {
       expect($menu()).toBeNull()
    })
 
-   it("shares the modals' single-closer slot: opening a modal closes the menu and vice versa", () => {
+   // A dialog opened while a menu is up (the `?` key under the settings menu)
+   // closes the menu: the two never stack.
+   it("opening a dialog closes an open menu", () => {
       dropdown.showContextMenu(anchor(), [{ label: "A", action: vi.fn() }])
-      dropdown.showImgProxyDialog()
+      dropdown.showShortcutsDialog()
       expect($menu()).toBeNull()
-      expect(document.querySelector(".srr-imgproxy-dialog")!.classList.contains("srr-open")).toBe(true)
-      dropdown.showContextMenu(anchor(), [{ label: "A", action: vi.fn() }])
-      expect(document.querySelector(".srr-imgproxy-dialog")!.classList.contains("srr-open")).toBe(false)
-      expect($menu()).not.toBeNull()
+      expect(document.querySelector<HTMLDialogElement>("dialog.srr-keys-dialog")!.open).toBe(true)
+      closeAll()
    })
 
    it("a checked item is a menuitemcheckbox with aria-checked; plain items stay menuitem", () => {
@@ -502,22 +503,21 @@ describe("press-menu trigger (bindPressMenu)", () => {
 })
 
 // RDR10 — the keyboard-shortcuts card. Built dynamically (no index.html
-// skeleton, so design.html's drift guard is untouched) and riding the SAME modal
-// shell as every other dialog, which is what these cases pin: it is a named
-// dialog, Escape closes it, and focus comes back to whatever opened it.
+// skeleton, so design.html's drift guard is untouched) and opened on the SAME
+// mechanism as every other dialog (dialog.ts), which is what these cases pin:
+// it is a named dialog, Escape closes it, and focus comes back to whatever
+// opened it.
 describe("keyboard shortcuts dialog", () => {
    let dropdown: Dropdown
-   const $dialog = () => document.querySelector<HTMLElement>(".srr-keys-dialog")
-   const isOpen = () => !!$dialog()?.classList.contains("srr-open")
+   const $dialog = () => document.querySelector<HTMLDialogElement>("dialog.srr-keys-dialog")
+   const isOpen = () => $dialog()?.open === true
 
    beforeEach(async () => {
       document.body.innerHTML = OPENER
       vi.resetModules()
       dropdown = await import("./dropdown")
    })
-   afterEach(() => {
-      if (isOpen()) key(document.body, "Escape")
-   })
+   afterEach(closeAll)
 
    it("lists BOTH surfaces' bindings, grouped", () => {
       dropdown.showShortcutsDialog()
@@ -557,11 +557,13 @@ describe("keyboard shortcuts dialog", () => {
       expect(rows.get("U")).toBe("Mark unread")
       expect(rows.get("Hold the next button")).toBe("Mark all read, or mark unread")
    })
-   it("is a NAMED modal dialog (an unnamed role=dialog announces as a bare group)", () => {
+   it("is a NAMED native modal dialog (an unnamed dialog announces as a bare group)", () => {
+      const modal = vi.spyOn(HTMLDialogElement.prototype, "showModal")
       dropdown.showShortcutsDialog()
-      expect($dialog()!.getAttribute("role")).toBe("dialog")
-      expect($dialog()!.getAttribute("aria-modal")).toBe("true")
+      expect($dialog()!.tagName).toBe("DIALOG")
+      expect(modal.mock.contexts).toEqual([$dialog()])
       expect($dialog()!.getAttribute("aria-label")).toBe("Shortcuts and gestures")
+      modal.mockRestore()
    })
 
    it("closes on Escape and on the Close button, restoring focus to the opener", () => {
@@ -588,21 +590,21 @@ describe("keyboard shortcuts dialog", () => {
       expect($dialog()!.querySelectorAll(".srr-keys-group").length).toBe(first)
    })
 
-   it("shares the single modal slot — opening it closes whatever was open", () => {
-      dropdown.showReadingDialog()
-      expect(document.querySelector(".srr-reading-dialog")!.classList.contains("srr-open")).toBe(true)
+   it("closes on a press outside its card", () => {
       dropdown.showShortcutsDialog()
-      expect(document.querySelector(".srr-reading-dialog")!.classList.contains("srr-open")).toBe(false)
+      press($dialog()!.querySelector(".srr-keys-card")!)
       expect(isOpen()).toBe(true)
+      press($dialog()!)
+      expect($dialog()).toBeNull()
    })
 })
 
 // The reading-preferences dialog: every pick applies AND persists at once
-// (no Save), Reset returns to the defaults, and it rides the shared modal shell.
+// (no Save), Reset returns to the defaults, and it is a reader card like the others.
 describe("reading preferences dialog", () => {
    let dropdown: Dropdown
-   const $dialog = () => document.querySelector<HTMLElement>(".srr-reading-dialog")
-   const isOpen = () => !!$dialog()?.classList.contains("srr-open")
+   const $dialog = () => document.querySelector<HTMLDialogElement>("dialog.srr-reading-dialog")
+   const isOpen = () => $dialog()?.open === true
    const radio = (name: string, value: string) =>
       $dialog()!.querySelector<HTMLInputElement>(`input[name="srr-reading-${name}"][value="${value}"]`)!
    const pick = (name: string, value: string) => {
@@ -620,7 +622,7 @@ describe("reading preferences dialog", () => {
       dropdown = await import("./dropdown")
    })
    afterEach(() => {
-      if (isOpen()) key(document.body, "Escape")
+      closeAll()
       localStorage.clear()
       root.removeAttribute("style")
    })
@@ -628,7 +630,7 @@ describe("reading preferences dialog", () => {
    it("is a named modal with one radio group per preference, seeded from storage", () => {
       localStorage.setItem("srr-reading", JSON.stringify({ size: 3, width: "wide", leading: "normal", font: "serif" }))
       dropdown.showReadingDialog()
-      expect($dialog()!.getAttribute("role")).toBe("dialog")
+      expect($dialog()!.tagName).toBe("DIALOG")
       expect($dialog()!.getAttribute("aria-label")).toBe("Reading preferences")
       const legends = [...$dialog()!.querySelectorAll("legend")].map((e) => e.textContent)
       expect(legends).toEqual(["Text size", "Column width", "Line spacing", "Typeface"])

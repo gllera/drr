@@ -49,7 +49,7 @@ const waitCached = (p: Page, cache: string, url: string) =>
    )
 const $popup = (p: Page) =>
    p.evaluate(() => ({
-      open: document.querySelector(".srr-popup")?.classList.contains("srr-open") ?? false,
+      open: document.querySelector<HTMLDialogElement>(".srr-popup")?.open ?? false,
       text: document.querySelector(".srr-popup-text")?.textContent ?? "",
    }))
 
@@ -288,7 +288,7 @@ describe("browser: light offline through the service worker", () => {
          d.proxy.fail(/^GET \/api\/state$/, { status: 302, redirectTo: "/login" })
          d.proxy.fail(/^GET \/login$/, LOGIN)
          await p.evaluate(() => window.dispatchEvent(new Event("online"))) // a poll
-         await p.waitForFunction(() => document.querySelector(".srr-popup")?.classList.contains("srr-open"), {
+         await p.waitForFunction(() => document.querySelector<HTMLDialogElement>(".srr-popup")?.open, {
             timeout: 20_000,
          })
          expect(await $popup(p)).toEqual({ open: true, text: "Your session expired — reload to sign in again" })

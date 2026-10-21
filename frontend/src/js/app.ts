@@ -1,6 +1,7 @@
 // app.ts — the orchestrator: the surface router (list ⇄ reader), the single
-// navigation mutex every async action runs through, the error popup and the
-// transient snackbar, the unread badge / document.title readout, the keyboard
+// navigation mutex every async action runs through, the error popup (a
+// <dialog> on dialog.ts) and the session prompt it becomes, the transient
+// snackbar, the unread badge / document.title readout, the keyboard
 // map, the boot wiring, and the service-worker registration.
 //
 // The four controllers it wires — reader.ts (the article surface), pin-ui.ts (the
@@ -10,7 +11,8 @@
 // what keeps the module graph acyclic; the shared DOM reference map lives in the
 // leaf els.ts for the same reason.
 import * as data from "./data"
-import { showShortcutsDialog, wrapTabFocus } from "./dropdown"
+import { closeDialog, showDialog, topDialog, type DialogOpts } from "./dialog"
+import { showShortcutsDialog } from "./dropdown"
 import { el } from "./els"
 import { registerEffects } from "./effects"
 import { countBadge } from "./fmt"
@@ -142,7 +144,6 @@ function holdRendering<T>(fn: () => T): T {
 // that never settles must not permanently latch cycling off.
 let listCycleGen = 0
 let retryFn: (() => void) | null = null
-let previousFocus: HTMLElement | null = null
 
 // The picker's ★ toggle (D83, D84) moves the lane with the overlay staying
 // open — the one lane change that is not a pick. showList and showReader
@@ -209,6 +210,26 @@ function persistHash(hash: string) {
    lsSet(HASH_KEY, hash)
 }
 
+// The error popup is the skeleton's <dialog class="srr-dialog srr-popup">,
+// shown through dialog.ts like every other dialog (D127): modal, in the top
+// layer above whatever is open — a management dialog included — so its
+// buttons are always reachable, and kept in the document between shows. A
+// dismiss (Escape, a press outside its card, the browser's cancel) is
+// closePopup; focus goes back where it was when it opened.
+const POPUP: DialogOpts = {
+   keep: true,
+   lightDismiss: true,
+   dismiss: closePopup,
+   // The session prompt is not dismissable, but the browser may still close
+   // it (a cancel the close-watcher rules will not let us cancel): it comes
+   // straight back.
+   onClose: () => {
+      if (!sessionLocked) return
+      showDialog(el.popup, POPUP)
+      el.popupRetry.focus()
+   },
+}
+
 function showError(e: unknown, retry?: () => void, label = "Retry") {
    // The session prompt owns the popup until the page reloads: nothing behind
    // an expired session can succeed, so no later failure may replace it.
@@ -224,22 +245,23 @@ function showError(e: unknown, retry?: () => void, label = "Retry") {
    retryFn = retry ?? null
    el.popupRetry.textContent = label
    el.popupRetry.classList.toggle("srr-hidden", !retry)
-   previousFocus = document.activeElement as HTMLElement
-   el.popup.classList.add("srr-open")
+   // A popup already up is rewritten in place; showing it again is a no-op.
+   showDialog(el.popup, POPUP)
    ;(retry ? el.popupRetry : el.popupClose).focus()
 }
 
 function closePopup() {
    if (sessionLocked) return
-   el.popup.classList.remove("srr-open")
-   previousFocus?.focus()
+   closeDialog(el.popup)
 }
 
 // The session expired (api.ts sets model.sessionExpired on a redirected or
 // non-JSON answer, or a 401 — RDR-11). Every request behind the auth proxy now
 // fails, and the outbox keeps its queue, so the one useful act is a reload,
-// which signs in again and then flushes it. Shown once, and not dismissable:
-// Close, Escape and a click outside are all inert while it is up.
+// which signs in again and then flushes it. Shown once, above any dialog that
+// is open, and not dismissable: Close is hidden, and Escape, a press outside
+// it and the browser's cancel are all inert (closePopup); a close the browser
+// makes anyway re-shows it (POPUP's onClose).
 let sessionLocked = false
 function showSessionExpired(): void {
    showError(new Error("Your session expired — reload to sign in again"), () => location.reload(), "Reload")
@@ -709,9 +731,11 @@ function toggleUnseenOnly() {
    rerunPlaceholder()
 }
 
-// A modal over the reader (the picker, the image lightbox, the player view)
-// owns input while up.
-const overlayUp = () => picker.isOpen() || lightbox.isOpen() || player.isViewOpen()
+// A modal over the reader (the picker, the image lightbox, the player view, any
+// <dialog>) owns input while up. A dialog's keys never reach app.ts
+// (dialog.ts); this is for the touch input the document's gesture machine
+// hears from its backdrop.
+const overlayUp = () => picker.isOpen() || lightbox.isOpen() || player.isViewOpen() || topDialog() !== null
 
 // Two-finger vertical swipe = step the filter. In the reader, cycle to the next
 // lane's not-started placeholder (nav.cycleFilter, the same landing a picker
@@ -859,14 +883,11 @@ async function init() {
    // The popup's own controls, before anything can fail: a boot the server
    // refuses and a session that expired before the boot both end in this
    // popup, and its button is the one way out (an installed app has no browser
-   // reload). Escape and Tab ride the global keymap, wired once the boot is done.
+   // reload). Escape and a press outside it are dialog.ts's (POPUP).
    el.popupClose.addEventListener("click", closePopup)
    el.popupRetry.addEventListener("click", () => {
       closePopup()
       if (retryFn) retryFn()
-   })
-   window.addEventListener("mousedown", (e) => {
-      if (el.popup.classList.contains("srr-open") && !el.popup.contains(e.target as Node)) closePopup()
    })
    // The reading preferences write CSS properties the reader's first paint
    // depends on, so they land before anything renders (a device-local read;
@@ -1137,20 +1158,13 @@ async function init() {
       // grip, the search bar's Escape…) claims it with preventDefault; this
       // bubble-phase keymap stands down for it rather than also acting on it.
       if (e.defaultPrevented) return
-      if (e.key === "Tab" && el.popup.classList.contains("srr-open")) {
-         wrapTabFocus(e, el.popup, "button:not(.srr-hidden)")
-         return
-      }
       if (e.key === "Escape") {
-         // Overlays close first (the popup and the picker here; dropdown.ts's
-         // modals and the anchored menus self-handle Escape via capture +
-         // stopPropagation, so this never fires while one is open). Then Escape
-         // toggles the surfaces: reader → list, list → reader (enterReader
-         // resolves the article).
-         if (el.popup.classList.contains("srr-open")) {
-            closePopup()
-            return
-         }
+         // Overlays close first (the picker here; every <dialog> — the error
+         // popup, the cards, the management dialogs — keeps its keys through
+         // dialog.ts, and the anchored menus and the lightbox self-handle Escape
+         // via capture + stopPropagation, so this never fires while one is
+         // open). Then Escape toggles the surfaces: reader → list, list →
+         // reader (enterReader resolves the article).
          e.preventDefault()
          if (picker.isOpen()) picker.close()
          else if (player.isViewOpen()) player.closeView()
@@ -1158,7 +1172,6 @@ async function init() {
          else void enterReader()
          return
       }
-      if (el.popup.classList.contains("srr-open")) return
       // An overlay stacks over the surfaces; without this guard the list keymap
       // below (`/`, A/D row stepping) — and the reader keymap after it — would
       // drive the surfaces stacked behind it. Escape is handled above; the

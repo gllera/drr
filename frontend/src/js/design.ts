@@ -49,9 +49,12 @@ export interface Transient {
 
 export const TRANSIENTS: Transient[] = [
    {
+      // The popup is a <dialog> the app shows by its open attribute (showModal,
+      // dialog.ts); `srr-popup-demo` is the class-only stand-in styles.css's
+      // design-harness section gives the same display.
       id: "error",
       label: "Error popup",
-      apply: [{ sel: ".srr-popup", cls: "srr-open" }],
+      apply: [{ sel: ".srr-popup", cls: "srr-popup-demo" }],
       text: { sel: ".srr-popup-text", value: "Sample error: the server answered HTTP 503." },
    },
    {

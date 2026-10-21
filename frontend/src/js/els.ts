@@ -47,7 +47,7 @@ export const el = {
    popupText: q(".srr-popup-text"),
    popupRetry: q<HTMLButtonElement>(".srr-popup-retry"),
    popupClose: q(".srr-popup-close"),
-   popup: q(".srr-popup"),
+   popup: q<HTMLDialogElement>(".srr-popup"),
    snackbar: q(".srr-snackbar"),
    snackbarText: q(".srr-snackbar-text"),
    snackbarAction: q<HTMLButtonElement>(".srr-snackbar-action"),

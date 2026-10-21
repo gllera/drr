@@ -10,7 +10,7 @@ import { stateHash, forceTransient, clearTransients, TRANSIENTS, buildPanel, typ
 // A minimal stand-in for the real skeleton: just the nodes the forcers touch.
 function seedSkeleton() {
    document.body.innerHTML = `
-      <div class="srr-popup"><span class="srr-popup-text"></span></div>
+      <dialog class="srr-dialog srr-popup"><div class="srr-popup-card"><span class="srr-popup-text"></span></div></dialog>
       <article class="srr-reader"><div class="srr-content"></div></article>
       <div class="srr-list"></div>
       <nav class="srr-toolbar">
@@ -34,7 +34,7 @@ describe("forceTransient / clearTransients", () => {
 
    it("opens the error popup", () => {
       forceTransient("error", document)
-      expect(document.querySelector(".srr-popup")!.classList.contains("srr-open")).toBe(true)
+      expect(document.querySelector(".srr-popup")!.classList.contains("srr-popup-demo")).toBe(true)
       expect(document.querySelector(".srr-popup-text")!.textContent).not.toBe("")
    })
 
@@ -48,7 +48,7 @@ describe("forceTransient / clearTransients", () => {
    it("clearTransients removes every forced class", () => {
       for (const t of TRANSIENTS) forceTransient(t.id, document)
       clearTransients(document)
-      expect(document.querySelector(".srr-popup")!.classList.contains("srr-open")).toBe(false)
+      expect(document.querySelector(".srr-popup")!.classList.contains("srr-popup-demo")).toBe(false)
       expect(document.querySelector(".srr-reader")!.classList.contains("srr-bell-left")).toBe(false)
    })
 })

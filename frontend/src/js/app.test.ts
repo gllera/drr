@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from "vitest"
+import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from "vitest"
 import { PACK_BASE } from "./base"
 import { srcColorIndex } from "./fmt"
 import { extractAssetKeys } from "./sanitize"
@@ -6,12 +6,14 @@ import { extractAssetKeys } from "./sanitize"
 // call reads/writes srr-pins), so the top-level instance here and the fresh one
 // app.ts imports after vi.resetModules() both see the same localStorage.
 import { listPins, pinFilter } from "./pin"
+import { shimDialog } from "./testkit/dialog"
 
 // app.ts is the DOM/async orchestrator: it has no exports, runs init() at import,
 // and wires every listener. We mock its collaborators, seed the full toolbar +
 // reader + popup skeleton, then drive it through real events (hashchange, click,
-// keydown) and assert routing decisions / the guard mutex / the popup focus trap
-// — the pure-logic P1s the heavy e2e-browser layer can't economically pin.
+// keydown) and assert routing decisions / the guard mutex / the error popup
+// (a <dialog> on dialog.ts, D127) — the pure-logic P1s the heavy
+// e2e-browser layer can't economically pin.
 
 interface ShowFeed {
    article: { f: number; a: number; p: number; t: string; l: string; c: string }
@@ -299,9 +301,8 @@ const dropdown = vi.hoisted(() => {
    }
    return mock
 })
-// The dialog openers are stubbed (their modals are dropdown.test.ts's business),
-// but the real wrapTabFocus passes through — the error-popup focus-trap test
-// below exercises it against app.ts's own popup markup.
+// The dialog openers are stubbed (their modals are dropdown.test.ts's
+// business); the rest of the module is the real one.
 vi.mock("./dropdown", async (importOriginal) => ({ ...(await importOriginal<object>()), ...dropdown }))
 
 // The two management dialogs the settings menu opens (manage/recipes.test.ts
@@ -391,9 +392,9 @@ const pagerMock = vi.hoisted(() => ({ setup: vi.fn() }))
 vi.mock("./pager", () => pagerMock)
 
 const SKELETON = `
-   <div class="srr-popup"><span class="srr-popup-text"></span>
+   <dialog class="srr-dialog srr-popup"><div class="srr-popup-card"><span class="srr-popup-text"></span>
       <button class="srr-popup-retry srr-hidden">Retry</button>
-      <button class="srr-popup-close">x</button></div>
+      <button class="srr-popup-close">x</button></div></dialog>
    <main class="srr-container">
       <div class="srr-searchbar"><input class="srr-search-input" /><button class="srr-search-clear"></button>
          <div class="srr-search-note"></div></div>
@@ -454,6 +455,17 @@ const SKELETON = `
    </main>`
 
 const flush = () => new Promise((r) => setTimeout(r))
+// The error popup is a <dialog> (jsdom has no showModal / close: the shim).
+beforeAll(shimDialog)
+const $popup = () => document.querySelector<HTMLDialogElement>(".srr-popup")!
+const escAt = (t: EventTarget) =>
+   t.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }))
+// A press down and up on `el` (a press on the popup's shell is one outside
+// its card).
+const press = (el: Element) => {
+   el.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, cancelable: true }))
+   el.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }))
+}
 // Drain the reader's fade-clear, which `flush` does NOT wait for: render()
 // schedules clearContentTransition behind a DOUBLE requestAnimationFrame, and
 // jsdom drives rAF off a ~16ms real timer, so after a landing render those two
@@ -755,7 +767,7 @@ describe("boot on the read API", () => {
       const msg = "This reader is older than the server (API v2, supported v1) — reload to update."
       data.init.mockRejectedValueOnce(new Error(msg))
       await boot()
-      expect(document.querySelector(".srr-popup")!.classList.contains("srr-open")).toBe(true)
+      expect($popup().open).toBe(true)
       expect(document.querySelector(".srr-popup-text")!.textContent).toBe(msg)
       expect(document.querySelector(".srr-popup-retry")!.textContent).toBe("Reload")
       expect(nav.applyFilter).not.toHaveBeenCalled()
@@ -769,14 +781,14 @@ describe("boot on the read API", () => {
 // Operator decision 2026-10-20 (D88): a poll that meets a newer API version
 // (refresh.ts sets model.readerOutdated) shows the boot's Reload popup.
 describe("reader outdated (poll)", () => {
-   const popup = () => document.querySelector(".srr-popup") as HTMLElement
+   const popup = $popup
    const text = () => document.querySelector(".srr-popup-text")!.textContent
    const retry = () => document.querySelector(".srr-popup-retry") as HTMLButtonElement
 
    it("shows the Reload popup, whose button reloads the page", async () => {
       await boot()
       M!.readerOutdated.set("This reader is older than the server (API v9, supported v2) — reload to update.")
-      expect(popup().classList.contains("srr-open")).toBe(true)
+      expect(popup().open).toBe(true)
       expect(text()).toContain("older than the server")
       expect(retry().textContent).toBe("Reload")
       expect(clickRetryReloads()).toBe(1)
@@ -786,7 +798,7 @@ describe("reader outdated (poll)", () => {
 // RDR-11: a redirected or non-JSON answer, or a 401, sets model.sessionExpired
 // (api.ts); the outbox keeps its queue and the one useful act is a reload.
 describe("session expired", () => {
-   const popup = () => document.querySelector(".srr-popup") as HTMLElement
+   const popup = $popup
    const text = () => document.querySelector(".srr-popup-text")!.textContent
    const retry = () => document.querySelector(".srr-popup-retry") as HTMLButtonElement
    const close = () => document.querySelector(".srr-popup-close") as HTMLButtonElement
@@ -795,21 +807,58 @@ describe("session expired", () => {
    it("raises one prompt to reload that nothing dismisses and no later failure replaces", async () => {
       await boot()
       M!.sessionExpired.set(true)
-      expect(popup().classList.contains("srr-open")).toBe(true)
+      expect(popup().open).toBe(true)
       expect(text()).toBe(SESSION)
       expect(retry().textContent).toBe("Reload")
       expect(retry().classList.contains("srr-hidden")).toBe(false)
       expect(close().classList.contains("srr-hidden")).toBe(true)
       close().click()
-      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }))
-      document.body.dispatchEvent(new MouseEvent("mousedown", { bubbles: true })) // a click outside
-      expect(popup().classList.contains("srr-open")).toBe(true)
+      const esc = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })
+      retry().dispatchEvent(esc) // Escape in the prompt: claimed, and inert
+      expect(esc.defaultPrevented).toBe(true)
+      escAt(document.body) // Escape with the focus fallen outside it
+      const cancel = new Event("cancel", { cancelable: true }) // the browser's own (a back gesture)
+      popup().dispatchEvent(cancel)
+      expect(cancel.defaultPrevented).toBe(true)
+      press(popup()) // a press outside its card
+      expect(popup().open).toBe(true)
       nav.left.mockRejectedValueOnce(new Error("GET /api/list: the session expired"))
       const prev = document.querySelector(".srr-prev") as HTMLButtonElement
       prev.disabled = false
       prev.click()
       await flush()
       expect(text()).toBe(SESSION)
+   })
+
+   // Under close-watcher rules a cancel is not always cancelable (no user
+   // activation since the last one), and the browser then closes the dialog
+   // itself: the prompt comes straight back.
+   it("a close it could not refuse shows it again", async () => {
+      await boot()
+      M!.sessionExpired.set(true)
+      popup().close()
+      expect(popup().open).toBe(true)
+      expect(text()).toBe(SESSION)
+      expect(close().classList.contains("srr-hidden")).toBe(true)
+      expect(clickRetryReloads()).toBe(1)
+   })
+
+   // The latent bug C3 names: the prompt used to open beneath a management
+   // dialog's top layer, inert. Now it is a <dialog> itself, shown after it.
+   it("lands above an open management dialog, where its Reload is reachable", async () => {
+      await boot()
+      const dialog = await import("./dialog") // app.ts's registry (boot() reset modules)
+      const editor = dialog.openDialog("srr-mdlg feed-editor", [document.createElement("input")])
+      const modal = vi.spyOn(HTMLDialogElement.prototype, "showModal")
+      M!.sessionExpired.set(true)
+      expect(modal.mock.contexts).toEqual([popup()])
+      expect(dialog.topDialog()).toBe(popup())
+      expect(editor.open).toBe(true) // beneath, inert; the reload takes it
+      expect(document.activeElement).toBe(retry())
+      escAt(retry())
+      expect(popup().open).toBe(true)
+      expect(dialog.topDialog()).toBe(popup())
+      expect(clickRetryReloads()).toBe(1)
    })
 
    it("its button reloads the page", async () => {
@@ -826,7 +875,7 @@ describe("session expired", () => {
          throw new Error("GET /api/state: the session expired")
       })
       await boot()
-      expect(popup().classList.contains("srr-open")).toBe(true)
+      expect(popup().open).toBe(true)
       expect(text()).toBe(SESSION) // the boot failure does not replace it
       expect(close().classList.contains("srr-hidden")).toBe(true)
       expect(nav.applyFilter).not.toHaveBeenCalled()
@@ -1627,7 +1676,7 @@ describe("split view (body.srr-split)", () => {
             expect(nav.last).not.toHaveBeenCalled()
             expect(nav.select).not.toHaveBeenCalledWith(-1, -1)
             expect(reader().classList.contains("srr-reader-empty")).toBe(false)
-            expect(document.querySelector(".srr-popup")!.classList.contains("srr-open")).toBe(false)
+            expect($popup().open).toBe(false)
             expect(escaped).toEqual([])
          } finally {
             process.off("unhandledRejection", onEscape)
@@ -3397,51 +3446,97 @@ describe("reader edge — margin bell", () => {
    })
 })
 
-describe("error popup — focus trap + close", () => {
-   const popup = () => document.querySelector(".srr-popup")!
+describe("error popup", () => {
+   const popup = $popup
    const retry = () => document.querySelector(".srr-popup-retry") as HTMLButtonElement
-   const close = () => document.querySelector(".srr-popup-close") as HTMLButtonElement
-   const tab = (shift = false) =>
-      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", shiftKey: shift, bubbles: true }))
-
-   it("opens with a retry on a failed navigation, focuses Retry, and traps Tab between Retry↔Close", async () => {
-      await boot()
-      nav.fromHash.mockRejectedValue(new Error("pack fetch failed"))
+   const fail = async (msg = "boom") => {
+      nav.fromHash.mockRejectedValue(new Error(msg))
       hashTo("#5")
       await flush()
-      expect(popup().classList.contains("srr-open")).toBe(true)
+   }
+
+   it("opens with a retry on a failed navigation, as a native modal <dialog>, focusing Retry", async () => {
+      await boot()
+      const modal = vi.spyOn(HTMLDialogElement.prototype, "showModal")
+      await fail("pack fetch failed")
+      expect(modal.mock.contexts).toEqual([popup()])
+      expect(popup().open).toBe(true)
+      expect(document.querySelector(".srr-popup-text")!.textContent).toBe("pack fetch failed")
       expect(retry().classList.contains("srr-hidden")).toBe(false) // retry shown (retryable error)
       expect(document.activeElement).toBe(retry())
-      // Tab from the last focusable (Close) wraps to the first (Retry).
-      close().focus()
-      tab()
+      // A second failure while it is up rewrites it in place: still one popup.
+      await fail("second")
+      expect(modal).toHaveBeenCalledTimes(1)
+      expect(document.querySelector(".srr-popup-text")!.textContent).toBe("second")
+   })
+
+   it("Escape closes the popup, and focus goes back where it was", async () => {
+      await boot()
+      const settings = document.querySelector(".srr-settings") as HTMLButtonElement
+      settings.focus()
+      await fail()
+      expect(popup().open).toBe(true)
+      escAt(retry())
+      expect(popup().open).toBe(false)
+      expect(popup().isConnected).toBe(true) // the skeleton's: shown again on the next error
+      expect(document.activeElement).toBe(settings)
+      await fail()
+      escAt(document.body) // focus fallen outside it: the document guard
+      expect(popup().open).toBe(false)
+   })
+
+   it("closes on a press outside its card, not on one inside it", async () => {
+      await boot()
+      await fail()
+      press(document.querySelector(".srr-popup-card")!)
+      expect(popup().open).toBe(true)
+      press(popup())
+      expect(popup().open).toBe(false)
+   })
+
+   // The latent bug C3 names: showError raised while a management <dialog>
+   // was open landed beneath the top layer, inert. One mechanism: it stacks.
+   it("an error raised while a management dialog is open lands above it; Escape closes the popup alone", async () => {
+      await boot()
+      const dialog = await import("./dialog") // app.ts's registry (boot() reset modules)
+      const field = document.createElement("input")
+      const editor = dialog.openDialog("srr-mdlg feed-editor", [field])
+      field.focus()
+      const modal = vi.spyOn(HTMLDialogElement.prototype, "showModal")
+      M!.readerOutdated.set("This reader is older than the server (API v9, supported v2) — reload to update.")
+      expect(modal.mock.contexts).toEqual([popup()])
+      expect(dialog.topDialog()).toBe(popup())
       expect(document.activeElement).toBe(retry())
-      // Shift+Tab from the first wraps to the last.
-      retry().focus()
-      tab(true)
-      expect(document.activeElement).toBe(close())
+      escAt(retry())
+      expect(popup().open).toBe(false)
+      expect(editor.open).toBe(true)
+      expect(dialog.topDialog()).toBe(editor)
+      expect(document.activeElement).toBe(field)
    })
+})
 
-   it("Escape closes the popup", async () => {
-      await boot()
-      nav.fromHash.mockRejectedValue(new Error("boom"))
-      hashTo("#5")
+// A dialog is an overlay like the picker and the lightbox: touch input that
+// starts on its backdrop and reaches the document's gesture machine must not
+// drive the surface beneath it (its keys never get that far, dialog.ts).
+describe("an open dialog gates the surfaces' touch input", () => {
+   it("makes the two-finger cycle and a committed pager drag inert", async () => {
+      await boot("#5")
+      nav.getFilterEntries.mockReturnValue(["", "news", "sport"]) // something to cycle to
+      const dialog = await import("./dialog") // app.ts's registry (boot() reset modules)
+      const d = dialog.openDialog("srr-dialog srr-keys-dialog", [document.createElement("button")])
+      nav.cycleFilter.mockClear()
+      nav.right.mockClear()
+      const deps = gestures.setupGestures.mock.calls[0][0] as { onCycle: (d: number) => void }
+      deps.onCycle(1)
+      expect(nav.cycleFilter).not.toHaveBeenCalled()
+      const commit = pagerMock.setup.mock.calls.at(-1)![0].commit as (s: "prev" | "next") => Promise<boolean>
+      expect(await commit("next")).toBe(false)
+      expect(nav.right).not.toHaveBeenCalled()
+      // The control: with the dialog gone the same cycle steps the lane.
+      dialog.closeDialog(d)
+      deps.onCycle(1)
       await flush()
-      expect(popup().classList.contains("srr-open")).toBe(true)
-      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))
-      expect(popup().classList.contains("srr-open")).toBe(false)
-   })
-
-   it("closes the error popup on an outside mousedown", async () => {
-      await boot()
-      nav.fromHash.mockRejectedValue(new Error("boom"))
-      hashTo("#5")
-      await flush()
-      expect(popup().classList.contains("srr-open")).toBe(true)
-      // A press anywhere outside the popup dismisses it (the window mousedown
-      // handler); body is not inside .srr-popup.
-      document.body.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }))
-      expect(popup().classList.contains("srr-open")).toBe(false)
+      expect(nav.cycleFilter).toHaveBeenCalledWith(1)
    })
 })
 
@@ -4245,12 +4340,15 @@ describe("Escape — surface toggle ladder", () => {
 
    it("an open error popup closes first and does not toggle surfaces", async () => {
       await boot()
+      M!.readerOutdated.set("This reader is older than the server (API v9, supported v2) — reload to update.")
+      expect($popup().open).toBe(true)
       nav.goTo.mockClear()
-      document.querySelector(".srr-popup")!.classList.add("srr-open")
-      esc()
+      nav.last.mockClear()
+      escAt(document.body)
       await flush()
-      expect(document.querySelector(".srr-popup")!.classList.contains("srr-open")).toBe(false)
+      expect($popup().open).toBe(false)
       expect(nav.goTo).not.toHaveBeenCalled()
+      expect(nav.last).not.toHaveBeenCalled()
    })
 })
 
@@ -4483,7 +4581,7 @@ describe("search-bar hints (syncSearchBar)", () => {
    it("shows the timeout note in the bar, with no popup", async () => {
       await searchWith("con", "timeout")
       expect(note().textContent).toBe("Search took too long — try a longer word")
-      expect(document.querySelector(".srr-popup")!.classList.contains("srr-open")).toBe(false)
+      expect($popup().open).toBe(false)
    })
 })
 
@@ -4936,7 +5034,7 @@ describe("saved-article asset pinning", () => {
 })
 
 describe("guard() — a landing that lost its premise (nav.isStaleLanding)", () => {
-   const popup = () => document.querySelector(".srr-popup") as HTMLElement
+   const popup = $popup
    const superseded = () => Object.assign(new Error("superseded"), { name: "SupersededLanding" })
 
    it("is dropped silently: no error popup, no retry", async () => {
@@ -4947,17 +5045,17 @@ describe("guard() — a landing that lost its premise (nav.isStaleLanding)", () 
       prev.click()
       await flush()
       expect(nav.left).toHaveBeenCalledTimes(1)
-      expect(popup().classList.contains("srr-open")).toBe(false)
+      expect(popup().open).toBe(false)
       nav.left.mockRejectedValueOnce(superseded()) // a newer entry replaced its lane (5f-b)
       prev.disabled = false
       prev.click()
       await flush()
-      expect(popup().classList.contains("srr-open")).toBe(false)
+      expect(popup().open).toBe(false)
       nav.left.mockRejectedValueOnce(new Error("GET /api/list: 500")) // any other failure still reports
       prev.disabled = false
       prev.click()
       await flush()
-      expect(popup().classList.contains("srr-open")).toBe(true)
+      expect(popup().open).toBe(true)
    })
 
    // The list paths report through showError without guard(): a scroll page, a
@@ -4967,9 +5065,9 @@ describe("guard() — a landing that lost its premise (nav.isStaleLanding)", () 
       const onListError = (list.setup.mock.calls[0] as unknown[])[3] as (e: unknown) => void
       onListError(new data.InstanceChangedError("GET /api/list: the server's instance changed"))
       onListError(superseded())
-      expect(popup().classList.contains("srr-open")).toBe(false)
+      expect(popup().open).toBe(false)
       onListError(new Error("GET /api/list: 500"))
-      expect(popup().classList.contains("srr-open")).toBe(true)
+      expect(popup().open).toBe(true)
    })
 })
 
@@ -4978,7 +5076,7 @@ describe("guard() — a landing that lost its premise (nav.isStaleLanding)", () 
 // that the way a disabled arrow does: the margin bell, never the error popup
 // (the 5k triage's review).
 describe("guard() — a step past the lane's end rings the edge bell (nav.laneEndSide)", () => {
-   const popup = () => document.querySelector(".srr-popup") as HTMLElement
+   const popup = $popup
    const article = () => document.querySelector("article.srr-reader") as HTMLElement
    const laneEnd = (side: "prev" | "next") =>
       Object.assign(new Error(`no ${side === "prev" ? "left" : "right"} match`), { name: "LaneEnd", side })
@@ -4997,7 +5095,7 @@ describe("guard() — a step past the lane's end rings the edge bell (nav.laneEn
       next.click()
       await flush()
       expect(nav.right).toHaveBeenCalled()
-      expect(popup().classList.contains("srr-open")).toBe(false)
+      expect(popup().open).toBe(false)
       expect(article().classList.contains("srr-bell-right")).toBe(true)
       expect(next.classList.contains("srr-edge-pulse")).toBe(true)
    })
@@ -5016,7 +5114,7 @@ describe("guard() — a step past the lane's end rings the edge bell (nav.laneEn
       await flush()
       expect(nav.left).toHaveBeenCalled()
       expect(article().classList.contains("srr-bell-left")).toBe(true)
-      expect(popup().classList.contains("srr-open")).toBe(false)
+      expect(popup().open).toBe(false)
    })
 })
 

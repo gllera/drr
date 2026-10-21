@@ -1,7 +1,9 @@
 // manage/api.ts — the management dialogs' request helper over the reader's
 // one transport (admin-integration design §4.2). mapi is apiRequest's body;
 // a failure is the reader's ApiError, classified there (a redirect or a 401
-// raised the session prompt before it reached us). errText is the one place
+// raised the session prompt before it reached us, and the prompt, a dialog on
+// dialog.ts, opens above any management dialog that is up, D127, so
+// nothing here has to close them). errText is the one place
 // a failure becomes the sentence a dialog shows: admin/api.ts's errorMessage
 // unwrap, the 409 lock affordance included.
 
@@ -13,12 +15,6 @@ import { ApiError, apiRequest, type ApiMethod } from "../api"
 // timer at all; the reader's 30 s would cut these short on a large store.
 export const LONG_TIMEOUT_MS = 10 * 60_000
 export const PROBE_TIMEOUT_MS = 2 * 60_000
-
-// What runs when a management call finds the session expired: the kit closes
-// every open dialog, so the reload prompt api.ts raised is reachable (a modal
-// dialog keeps the rest of the page inert). A hook rather than an import: the
-// kit imports this module.
-export const onSessionExpired: (() => void)[] = []
 
 // mapi(method, path, body?, contentType?) issues the request and returns the
 // parsed body. A body is JSON under application/json (the label is not
@@ -32,13 +28,8 @@ export async function mapi<T = unknown>(
    contentType?: string,
    o: { timeoutMs?: number } = {},
 ): Promise<T> {
-   try {
-      const r = await apiRequest<T>(method, path, body, { contentType, timeoutMs: o.timeoutMs })
-      return r.body as T
-   } catch (e) {
-      if (e instanceof ApiError && e.kind === "session") for (const f of onSessionExpired) f()
-      throw e
-   }
+   const r = await apiRequest<T>(method, path, body, { contentType, timeoutMs: o.timeoutMs })
+   return r.body as T
 }
 
 // The human message behind a failure. An ApiError's {error} field when the

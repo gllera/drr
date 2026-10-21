@@ -45,10 +45,10 @@
 // card — each row with its host, an unhealthy one's title tinted. No counts,
 // no scope chips, no WATCH, and independent of "Show read": the
 // never-fetched and fully-read feeds one manages are listed. A feed row tap
-// opens the feed card, which is the editor (manage/feed-editor.ts, a native
-// <dialog> above the sheet; its Health and Content sections are
-// manage/feed-health.ts's). The store and tag cards stay on the reader's own
-// .srr-info-dialog overlay, built from the same info-grid primitives.
+// opens the feed card, which is the editor (manage/feed-editor.ts; its Health
+// and Content sections are manage/feed-health.ts's). The store and tag cards
+// are manage/group-card.ts's, built from the same info-grid primitives. All
+// three are dialogs on dialog.ts's mechanism, above the sheet (D127).
 //
 // RDR9 ("picker ergonomics at scale") adds two things to the panel, both of
 // them local to this module: a type-to-filter row search in the strip and a
@@ -56,15 +56,11 @@
 // reads back (the Filter and saved faces open at the current lane instead).
 import { VERSION } from "./base"
 import * as data from "./data"
-import { openModal, wrapTabFocus } from "./dropdown"
-import { countBadge, el, formatBytes, isStale, stampSrc, timeAgoProse } from "./fmt"
-import { errText } from "./manage/api"
+import { wrapTabFocus } from "./dropdown"
+import { countBadge, el, isStale, stampSrc, timeAgoProse } from "./fmt"
 import { addFeed, editFeed } from "./manage/feed-editor"
-import { addRow, feedGrade, fmtTime, infoSection, type Grade } from "./manage/feed-health"
-import { fetchAll } from "./manage/fetch"
-import { pulseMessage, storePulse, type Pulse } from "./manage/health"
-import { showMaintenanceDialog } from "./manage/maintenance"
-import type { FeedProgress } from "./manage/types"
+import { feedGrade, type Grade } from "./manage/feed-health"
+import { openStoreCard, openTagCard } from "./manage/group-card"
 import * as nav from "./nav"
 import * as refresh from "./refresh"
 // The row search folds through search.ts's `fold` — the SAME normalizer the
@@ -165,16 +161,9 @@ let scrollMemo: { sig: string; top: number } | null = null
 // Signature of the rows currently rendered (see rowSignature).
 let rowSig = ""
 // Focus restore target across open/close — the control that opened the sheet
-// (the lane capsule, the settings button) — mirroring the modals' restore
+// (the lane capsule, the settings button) — mirroring the dialogs' restore
 // discipline.
 let restoreFocus: HTMLElement | null = null
-// The store / tag info modal (a top-level sibling of the picker sheet, like the
-// image-proxy dialog). Refs grabbed in setup(); closeInfo holds the
-// open dialog's teardown for its ✕ button.
-let infoDialog: HTMLElement | null = null
-let infoTitleEl: HTMLElement
-let infoBodyEl: HTMLElement
-let closeInfo: (() => void) | null = null
 
 export function setup(el: HTMLElement, h: PickerHooks): void {
    root = el
@@ -194,7 +183,7 @@ export function setup(el: HTMLElement, h: PickerHooks): void {
    allCount = el.querySelector(".srr-picker-all-count") as HTMLElement
    manageTitle = el.querySelector(".srr-picker-title-manage") as HTMLButtonElement
    allBtn.addEventListener("click", () => hooks.onSelect(""))
-   manageTitle.addEventListener("click", () => openStoreInfo())
+   manageTitle.addEventListener("click", () => openStoreCard())
    savedBtn = el.querySelector(".srr-picker-saved") as HTMLButtonElement
    savedBtn.addEventListener("click", () => hooks.onToggleSaved())
    ;(el.querySelector(".srr-picker-close") as HTMLElement).addEventListener("click", () => hooks.onClose())
@@ -243,12 +232,6 @@ export function setup(el: HTMLElement, h: PickerHooks): void {
       if (rowMode === "manage") openRowManage(a.dataset.value!)
       else hooks.onSelect(a.dataset.value!)
    })
-   infoDialog = document.querySelector(".srr-info-dialog")
-   if (infoDialog) {
-      infoTitleEl = infoDialog.querySelector(".srr-info-title") as HTMLElement
-      infoBodyEl = infoDialog.querySelector(".srr-info-body") as HTMLElement
-      ;(infoDialog.querySelector(".srr-info-close") as HTMLElement).addEventListener("click", () => closeInfo?.())
-   }
 }
 
 // ── The sheet (D97) ──────────────────────────────────────────────────────────
@@ -511,7 +494,7 @@ function openRowManage(value: string): void {
       void editFeed(id)
       return
    }
-   openTagInfo(value)
+   openTagCard(value)
 }
 
 // ── Type-to-filter (RDR9) ────────────────────────────────────────────────────
@@ -1002,211 +985,4 @@ export function renderStatus(box: HTMLElement): void {
    const ver = el("div", "srr-status-version")
    ver.textContent = `drr ${VERSION}`
    box.append(ver)
-}
-
-// ── Store / tag info dialog ──────────────────────────────────────────────────
-
-// The read-only rollup cards the Manage face opens on the reader's own
-// .srr-info-dialog overlay (nothing stacks above it): the store card from the
-// strip's title, a tag's from its caption. Both lay the group's stored
-// fields out in grouped definition grids — manage/feed-health.ts's primitives,
-// the same grids the feed card's Health and Content sections use — every
-// value read from the resident state when the card opens. The feed card
-// itself is the editor (manage/feed-editor.ts, D82), not a card here.
-
-// The one in-flight card fetch — the store card's "Fetch all"; the dialog's
-// close aborts it (openInfoDialog).
-let fetching: AbortController | null = null
-
-// A feed-group rollup card body — the store ([ALL]) and a tag share the shape:
-// inventory, storage footprint, and a health census of every member's grade.
-// storeWide adds the rows only the whole store can answer (Tags, Saved), and
-// `unread` is the group's badge number (nav.allUnread or nav.tagUnread).
-// Freshness and the search-index state stay out (the settings menu's status
-// footer owns both), and pack internals (generation, latest-pack names) never
-// show.
-function buildGroupInfo(feeds: Feed[], storeWide: boolean, unread: number): DocumentFragment {
-   const frag = document.createDocumentFragment()
-
-   // The store's own heartbeat first (admin's pulse alarm, moved here: Part B
-   // plan, call 2): when the last committed fetch was, graded like a feed's
-   // health, and the alarm sentence once it is hours old.
-   if (storeWide) {
-      const store = infoSection("Store")
-      const fetchedAt = data.lastFetchedAt()
-      const pulse = storePulse(fetchedAt, feeds.length)
-      const last = el("span", "srr-info-pulse")
-      last.append(fmtTime(fetchedAt, "Never"), " ", pulseChip(pulse))
-      addRow(store.dl, "Last fetch", last)
-      if (pulse !== "ok") {
-         const alert = el("p", "srr-info-error")
-         alert.textContent = pulseMessage(fetchedAt)
-         store.sec.appendChild(alert)
-      }
-      frag.appendChild(store.sec)
-   }
-
-   const content = infoSection("Content")
-   addRow(content.dl, "Feeds", String(feeds.length))
-   if (storeWide) addRow(content.dl, "Tags", String(new Set(feeds.map((ch) => ch.tag).filter(Boolean)).size))
-   // Live counts, expired excluded — the same semantics as the feed card's row.
-   addRow(content.dl, "Articles", String(feeds.reduce((sum, ch) => sum + ch.total, 0)))
-   addRow(content.dl, "Unread", String(unread))
-   if (storeWide) addRow(content.dl, "Saved", String(nav.savedCount()))
-   // Group footprint summed over every member — same rows as the feed card.
-   addRow(content.dl, "Stored content", formatBytes(feeds.reduce((sum, ch) => sum + (ch.cb ?? 0), 0)))
-   const media = feeds.reduce((sum, ch) => sum + (ch.ab ?? 0), 0)
-   if (media > 0) addRow(content.dl, "Stored assets", formatBytes(media))
-   frag.appendChild(content.sec)
-
-   // The health census: feedGrade counts in the chip vocabulary (Healthy /
-   // Stale / Error). Problem rows appear only when nonzero, so a healthy group
-   // reads as one quiet line.
-   const health = infoSection("Health")
-   const grades = feeds.map(feedGrade)
-   addRow(health.dl, "Healthy", String(grades.filter((g) => g === "").length))
-   const warn = grades.filter((g) => g === "warn").length
-   const crit = grades.filter((g) => g === "crit").length
-   if (warn > 0) addRow(health.dl, "Stale", String(warn))
-   if (crit > 0) addRow(health.dl, "Error", String(crit))
-   frag.appendChild(health.sec)
-
-   // The store card alone acts (design §4.1): "Fetch all" and "Maintenance…";
-   // the tag card has no actions row.
-   if (storeWide) frag.appendChild(storeActions())
-
-   return frag
-}
-
-// The store pulse as a health chip (healthChip's vocabulary over the store's
-// clock): ok → untinted, amber → warn, red → crit.
-function pulseChip(p: Pulse): HTMLSpanElement {
-   const s = el("span", "srr-info-health")
-   const grade = p === "red" ? "crit" : p === "amber" ? "warn" : ""
-   if (grade) s.dataset.grade = grade
-   s.append(document.createTextNode(p === "red" ? "Overdue" : p === "amber" ? "Stale" : "Fresh"))
-   return s
-}
-
-// The store card's actions row: "Fetch all" through the one runner
-// (manage/fetch.ts, shared with the Maintenance dialog — a cycle already
-// running anywhere is refused in place, never queued) with a one-line
-// progress readout above the row, and "Maintenance…", which closes the card
-// and opens the dialog. While a cycle runs the button reads "Cancel" and
-// aborts it; the card's close aborts it too, like the feed card's "Fetch now".
-function storeActions(): HTMLElement {
-   const row = el("div", "srr-info-actions")
-   const btn = el("button", "srr-dialog-btn srr-dialog-primary srr-info-fetchall")
-   btn.type = "button"
-   btn.textContent = "Fetch all"
-   let ctl: AbortController | null = null
-   btn.addEventListener("click", () => {
-      if (ctl) {
-         ctl.abort()
-         return
-      }
-      ctl = new AbortController()
-      void fetchAllInto(row, btn, ctl).finally(() => {
-         ctl = null
-      })
-   })
-   const maint = el("button", "srr-dialog-btn srr-info-maint")
-   maint.type = "button"
-   maint.textContent = "Maintenance…"
-   maint.addEventListener("click", () => {
-      closeInfo?.()
-      void showMaintenanceDialog()
-   })
-   row.append(btn, maint)
-   return row
-}
-
-// One "Fetch all" cycle painted into the store card: the readout counts the
-// frames as they stream ("Fetching… N feeds, K new"), then the result
-// ("Fetched N feeds, K new, F failed"). The cycle runs under the server's
-// fetch loop, not the request (D104): Cancel only stops watching, and the
-// readout says the cycle runs on to its end. A rejection — the lock's 409, a
-// cycle already running — goes in an error box. After the card closed
-// (fetching moved on) nothing here touches the DOM.
-async function fetchAllInto(row: HTMLElement, btn: HTMLButtonElement, ctl: AbortController): Promise<void> {
-   fetching?.abort()
-   fetching = ctl
-   btn.textContent = "Cancel"
-   // A fresh run starts from a clean readout and no stale error.
-   row.parentElement?.querySelectorAll(":scope > .srr-info-new, :scope > .srr-info-error").forEach((n) => n.remove())
-   const line = el("p", "srr-info-new")
-   line.textContent = "Fetching…"
-   row.before(line)
-   let feeds = 0
-   let fresh = 0
-   const live = () => fetching === ctl && !ctl.signal.aborted
-   try {
-      const r = await fetchAll(
-         {
-            onFeed: (p: FeedProgress) => {
-               feeds++
-               if (!p.error) fresh += p.new
-               if (live()) line.textContent = `Fetching… ${feeds} feeds, ${fresh} new`
-            },
-         },
-         ctl.signal,
-      )
-      if (fetching !== ctl) return
-      const counts = `${r.feeds} feeds, ${r.fresh} new${r.failed > 0 ? `, ${r.failed} failed` : ""}`
-      line.textContent =
-         r.error === "cancelled"
-            ? `Stopped watching after ${counts}: the cycle runs on to its end on the server`
-            : `Fetched ${counts}`
-      if (r.error && r.error !== "cancelled") {
-         const box = el("p", "srr-info-error")
-         box.textContent = r.error
-         row.before(box)
-      }
-   } catch (e) {
-      if (fetching !== ctl) return
-      line.remove()
-      const box = el("p", "srr-info-error")
-      box.textContent = errText(e)
-      row.before(box)
-   } finally {
-      if (fetching === ctl) {
-         fetching = null
-         btn.textContent = "Fetch all"
-      }
-   }
-}
-
-function openStoreInfo(): void {
-   const feeds = Object.values(data.db.feeds)
-   openInfoDialog("All feeds", buildGroupInfo(feeds, true, nav.allUnread()))
-}
-
-// A tag caption's card: the store rollup scoped to the tag's member feeds. The
-// members come from the same grouping the Manage face rendered (every feed,
-// empty ones included), so the card always describes exactly the feeds listed
-// under the caption it was opened from.
-function openTagInfo(tag: string): void {
-   const group = data.groupFeedsByTag(true).tagged.get(tag)
-   if (!group?.length) return
-   openInfoDialog(tag, buildGroupInfo(group, false, nav.tagUnread(tag)))
-}
-
-// Opens through dropdown.ts's modal shell (dimmed backdrop, capture-phase Escape
-// + Tab focus trap, backdrop-click close, focus restored to the opener — the
-// Manage-face row tapped), whose shared slot also keeps a re-open from
-// stacking. Every close drops the stale closer.
-function openInfoDialog(title: string, body: Node): void {
-   if (!infoDialog) return
-   infoTitleEl.textContent = title
-   closeInfo = openModal(infoDialog, infoBodyEl, () => body, {
-      focusables: "a[href], button, [tabindex]",
-      onClose: () => {
-         // A card closed mid-fetch takes its stream with it (design §3.2); the
-         // cycle itself runs on to its end on the server (D104).
-         fetching?.abort()
-         fetching = null
-         closeInfo = null
-      },
-   })
-   ;(infoDialog.querySelector(".srr-info-close") as HTMLElement | null)?.focus()
 }

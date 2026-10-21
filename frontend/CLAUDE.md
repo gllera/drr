@@ -44,7 +44,7 @@ opening that feed's or tag's saved set) and the Manage face (`Manage feeds`, the
 card, "Add feed…", a "Find a feed…" box, every feed once under plain tag captions that open the tag
 card, each row with its host, an unhealthy one tinted). On the Manage face a feed row tap opens the feed
 card, the strip's "Add feed…" the empty one, and the store card carries the pulse, "Fetch all" and
-"Maintenance…"; the store and tag cards stay on the reader's `.srr-info-dialog` overlay. The feed
+"Maintenance…"; the store and tag cards are `manage/group-card.ts`'s reader cards. The feed
 card is the feed editor, `manage/feed-editor.ts` (Tag and Recipe side by side; the tag is picked from
 chips — "untagged", the store's tags, a bare "+" chip named "New tag" opening the name box), whose head in edit
 mode carries the readouts built by `manage/feed-health.ts` (D85): the **status block** right-aligned
@@ -59,9 +59,13 @@ dialogs (`manage/recipes.ts`, `manage/maintenance.ts`) open from the settings me
 whose "Manage feeds…" row is the Manage face's only entry (`picker.openManage()`; closing the panel
 leaves it, and the lane capsule's name always opens the Filter face); the menu is four
 rule-separated groups (this lane, this device, the server, help). They are
-native `<dialog>`s built per open by `manage/kit.ts`'s `openDialog` (shown with `showModal`, removed
-on close; Escape is claimed and every other key stops at the dialog, so the picker beneath and
-`app.ts`'s keymap never see them). They read `GET /api/overview` lazily through `manage/overview.ts`
+native `<dialog>`s built per open by `manage/kit.ts`'s `openDialog` over `dialog.ts`, the reader's one
+modal mechanism (D127), which every dialog opens through — the management dialogs, the reader's
+cards (the image-proxy, shortcuts and reading dialogs, the store and tag cards) and the error popup
+with the session prompt it becomes: shown with `showModal` in the top layer, so the last one opened
+is on top (an error over a feed editor included) and the page behind is inert; Escape is claimed and
+every other key stops at the dialog, so the picker beneath and `app.ts`'s keymap never see them;
+removed on close (the skeleton's popup is kept). They read `GET /api/overview` lazily through `manage/overview.ts`
 (one snapshot, one in-flight read) and every mutation ends in its `mutated()`:
 `refresh.requestRefresh()`, then a re-read; `manage/*` writes no `model.*` atom. Requests go through
 `manage/api.ts`'s `mapi` over `api.ts`'s `apiRequest`, so a dead session raises the reload prompt
@@ -102,12 +106,14 @@ and `drr_feed_health`'s thresholds (`feedGrade`, `isStale`). Never edit it.
 
 `app.ts` (boot, the command mutex `guard`, the session prompt), `effects.ts` (every paint that
 projects `model.ts` atoms), `list.ts` and `empty-state.ts`, `reader.ts` and `article-view.ts`,
-`menus.ts` and `dropdown.ts`, `picker.ts`, `lane-swipe.ts` (the lane capsule's swipe), `search-ui.ts`, `pager.ts`, `pin-ui.ts` and `pin.ts`
+`menus.ts` and `dropdown.ts` (the reader's cards and the anchored menus), `dialog.ts` (the one
+modal mechanism), `picker.ts`, `lane-swipe.ts` (the lane capsule's swipe), `search-ui.ts`, `pager.ts`, `pin-ui.ts` and `pin.ts`
 (★ Saved articles' assets kept offline), `player.ts` and `player/` (the audio and video player),
 `lightbox.ts`, and the layout modules
 `layout.ts`, `pane.ts`, `split.ts`, `scroller.ts`, `gestures.ts`; `frame.ts` (the framing refusal,
 first thing in `init()`). The management dialogs are `manage/`: `feed-editor.ts` (with `feed-health.ts`,
-the feed card's Health and Content sections, `feedGrade` and the info-grid primitives), `recipes.ts`,
+the feed card's Health and Content sections, `feedGrade` and the info-grid primitives), `group-card.ts`
+(the store and tag cards), `recipes.ts`,
 `maintenance.ts` over the foundation `kit.ts`, `overview.ts`, `api.ts`, `fetch.ts`, `health.ts`,
 `preview.ts` and `types.ts`. Leaves: `model.ts` and
 `signals.ts` (the reactive store), `keys.ts` (every storage key), `storage.ts`, `cache.ts`,
@@ -178,8 +184,9 @@ successful state. `sw-grammar.ts` holds the asset and hashed-shell patterns.
   spec §4.2 over a plain slice, with fault injection. `fake-server.vectors.test.ts` replays
   `backend/testdata/api-vectors.json`, which the backend writes from its real handlers, so the fake
   cannot drift from the server; `search.vectors.test.ts` and `fold.vectors.test.ts` do the same for
-  search and folding. The `manage/` tests open real dialogs over `testkit/dialog.ts`'s
-  `shimDialog` (jsdom has `<dialog>` but neither `showModal` nor `close`).
+  search and folding. Every dialog test (`dialog.test.ts`, the reader's cards, the popup in
+  `app.test.ts`, `manage/`) opens real dialogs over `testkit/dialog.ts`'s `shimDialog` (jsdom has
+  `<dialog>` but neither `showModal` nor `close`).
 - **`model.test.ts`** scans the source: each atom has exactly one writer, spelled
   `model.<atom>.set(` / `.update(` through `import * as model`.
 - **Browser** (`e2e/browser/`, `make test-browser`): `e2e/drr-serve.ts` gives each test file its own
@@ -188,7 +195,8 @@ successful state. `sw-grammar.ts` holds the asset and hashed-shell patterns.
   so faults and offline live in the proxy (D38, RDR-16). `manage.e2e.test.ts` drives the management
   surfaces end to end: the editor renaming a feed and the picker following, the Manage face (entered
   from the settings menu) adding a feed from its URL, the feed card carrying its status and content
-  lines, the delete confirm, Recipes, Maintenance, and the reader refusing to be framed.
+  lines, the delete confirm, Recipes, Maintenance, the session prompt landing above an open dialog,
+  and the reader refusing to be framed.
 - **Boot smoke** (`e2e/boot-smoke.mjs`): the built bundle boots, with no unreplaced define.
 
 ## Conventions

@@ -71,37 +71,19 @@
             </symbol>
          </defs>
       </svg>
-      <div class="srr-popup" role="dialog" aria-modal="true" aria-live="assertive">
-         <span class="srr-popup-text"></span>
-         <button class="srr-popup-retry srr-hidden">Retry</button>
-         <button class="srr-popup-close" aria-label="Close">&times;</button>
-      </div>
-      <!-- Image-proxy settings dialog — a true centered modal (dimmed backdrop),
-           opened from the ··· settings menu. dropdown.ts injects the editable body
-           (input + Save/Disable/Cancel) into .srr-imgproxy-body on open, shows the
-           overlay, traps focus, and closes on Escape / backdrop / commit. -->
-      <div class="srr-dialog srr-imgproxy-dialog" role="dialog" aria-modal="true" aria-labelledby="srr-imgproxy-title">
-         <div class="srr-dialog-card srr-imgproxy-card">
-            <h2 class="srr-dialog-title srr-imgproxy-title" id="srr-imgproxy-title">Image proxy</h2>
-            <p class="srr-imgproxy-desc">Route article images through a proxy URL (the https:// prefix is optional) — useful for upgrading insecure images to HTTPS. Leave it empty to load images straight from the source.</p>
-            <div class="srr-imgproxy-body"></div>
+      <!-- The error popup (app.ts showError) and the session prompt it becomes:
+           a <dialog> on dialog.ts's mechanism (D127), shown modal above
+           whatever is open, a management dialog included, and kept here between
+           shows. A transparent shell around its card, so a press on the shell is
+           a press outside the card (it closes, except while it is the session
+           prompt); undimmed, a toast-sized notice rather than a card. -->
+      <dialog class="srr-dialog srr-popup" aria-labelledby="srr-popup-text">
+         <div class="srr-popup-card">
+            <span class="srr-popup-text" id="srr-popup-text"></span>
+            <button class="srr-popup-retry srr-hidden">Retry</button>
+            <button class="srr-popup-close" aria-label="Close">&times;</button>
          </div>
-      </div>
-      <!-- Store / tag info dialog — the Manage face's two cards (D82): its
-           title opens the store card ("All feeds"), a tag caption that tag's
-           card. A read-only rollup; picker.ts builds the store or tag body into
-           .srr-info-body on open. Same centered-modal pattern as the
-           image-proxy dialog (dimmed backdrop, focus trap, Escape / backdrop
-           close). -->
-      <div class="srr-dialog srr-info-dialog" role="dialog" aria-modal="true" aria-labelledby="srr-info-title">
-         <div class="srr-dialog-card srr-info-card">
-            <header class="srr-info-head">
-               <h2 class="srr-dialog-title srr-info-title" id="srr-info-title"></h2>
-               <button class="srr-info-close" aria-label="Close" title="Close">&times;</button>
-            </header>
-            <div class="srr-info-body"></div>
-         </div>
-      </div>
+      </dialog>
       <main class="srr-container">
          <div class="srr-searchbar" role="search">
             <div class="srr-searchbar-row">

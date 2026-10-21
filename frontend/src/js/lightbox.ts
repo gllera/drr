@@ -4,12 +4,13 @@ import { btn, svgIcon, wrapTabFocus } from "./dropdown"
 // Content images used to be inert: a phone could pinch the whole page, and the
 // desktop had no enlargement path at all — a chart or a screenshot capped at the
 // prose column was simply unreadable. This is the minimal viewer that fixes it,
-// and it is deliberately a MODAL in the same idiom as dropdown.ts's openModal:
-// a dimmed full-viewport backdrop, focus trapped inside (wrapTabFocus, the one
-// shared trap the modal shell / error popup / info dialog already use), Escape
-// and a backdrop press both cancel, and focus returns to whatever opened it —
-// here the originating <img> itself, which is made programmatically focusable
-// for exactly that purpose.
+// and it is deliberately a MODAL in the reader's dialogs' idiom, though not a
+// <dialog> (D127 leaves it its own overlay): a dimmed full-viewport
+// backdrop, focus trapped inside (wrapTabFocus, the trap it shares with the
+// lane sheet, since nothing makes the page behind inert), Escape and a
+// backdrop press both cancel, and focus returns to whatever opened it — here
+// the originating <img> itself, which is made programmatically focusable for
+// exactly that purpose.
 //
 // Entry is ONE delegated click listener the render host registers (app.ts,
 // beside handleFragmentClick): article content is replaced on every navigation,
@@ -17,7 +18,7 @@ import { btn, svgIcon, wrapTabFocus } from "./dropdown"
 // leak with every re-render.
 //
 // The viewer is built lazily and reused, NOT declared in index.html — like the
-// mounts dialog, that keeps it out of the design.html skeleton drift guard.
+// reader's cards, that keeps it out of the design.html skeleton drift guard.
 //
 // Motion: the fade/zoom transitions are plain CSS, so the global
 // prefers-reduced-motion rule in styles.css already flattens them; nothing here
@@ -332,12 +333,11 @@ function onTouchCancel(e: TouchEvent): void {
    releaseTouch()
 }
 
-// Capture phase + stopPropagation, the dialog discipline dropdown.ts's modal
-// shell established: app.ts's document-level keydown is bubble-phase, so
-// stopping here is precisely what keeps Escape from ALSO toggling the surface
-// underneath and the arrow keys from walking articles behind the image. A modal
-// owns the keyboard for as long as it is up, so every key is swallowed, not just
-// the ones handled here.
+// Capture phase + stopPropagation, the dialog discipline: app.ts's
+// document-level keydown is bubble-phase, so stopping here is precisely what
+// keeps Escape from ALSO toggling the surface underneath and the arrow keys
+// from walking articles behind the image. A modal owns the keyboard for as
+// long as it is up, so every key is swallowed, not just the ones handled here.
 function onKey(e: KeyboardEvent): void {
    e.stopPropagation()
    if (e.key === "Escape") {

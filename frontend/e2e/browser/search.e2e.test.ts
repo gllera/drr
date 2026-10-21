@@ -241,7 +241,7 @@ describe("browser: search on the read API", () => {
          d.proxy.fail(/^GET \/api\/list\?lane=search&q=abuela&/, { status: 503, body: '{"error":"timeout"}' })
          await query(p, "abuela")
          await waitNote(p, "Search took too long — try a longer word")
-         expect(await p.$eval(".srr-popup", (e) => e.classList.contains("srr-open"))).toBe(false)
+         expect(await p.$eval(".srr-popup", (e) => (e as HTMLDialogElement).open)).toBe(false)
       } finally {
          await close()
       }
@@ -254,7 +254,7 @@ describe("browser: search on the read API", () => {
          await waitNote(p, "That query is too long — shorten it")
          await sleep(600)
          expect(since(d, at, SEARCH)).toEqual([])
-         expect(await p.$eval(".srr-popup", (e) => e.classList.contains("srr-open"))).toBe(false)
+         expect(await p.$eval(".srr-popup", (e) => (e as HTMLDialogElement).open)).toBe(false)
       } finally {
          await close()
       }

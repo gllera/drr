@@ -345,30 +345,42 @@ describe("browser: filter picker & mark menu", () => {
       }
    })
 
-   // The Manage face's two other cards stay on the reader's .srr-info-dialog
-   // overlay (D82): a tag caption opens the tag's rollup card, the header's ⓘ
-   // the store card with Fetch all and Maintenance…. Neither picks.
-   it("a tag caption opens the tag card and the header's ⓘ the store card, with no filter picked", async () => {
+   // The Manage face's two other cards (D82) are native modal <dialog>s above
+   // the sheet, like the feed card (D127): a tag caption opens the tag's
+   // rollup card, the strip's title the store card with Fetch all and
+   // Maintenance…. Neither picks, and closing one leaves the sheet open.
+   it("a tag caption opens the tag card and the strip's title the store card, above the sheet, with no filter picked", async () => {
+      // The open card is modal and is what a press at its middle hits — the
+      // top layer, not the sheet beneath it.
+      const $onTop = (p: Page) =>
+         p.$eval("dialog.srr-info-dialog[open]", (d) => {
+            const r = d.querySelector(".srr-info-card")!.getBoundingClientRect()
+            const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)
+            return d.matches(":modal") && !!hit && d.contains(hit)
+         })
       const [page, close] = await open()
       try {
          await openManage(page)
          await page.click('.srr-picker a.srr-manage-caption[data-value="world"]')
-         await page.waitForSelector(".srr-info-dialog.srr-open") // shown via the srr-open class
+         await page.waitForSelector("dialog.srr-info-dialog[open]")
          expect(await page.$eval(".srr-info-title", (e) => e.textContent)).toBe("world")
          expect(await page.$eval(".srr-info-body", (e) => e.textContent)).toContain("Articles")
+         expect(await $onTop(page)).toBe(true)
          expect((await $rowTitles(page)).length).toBe(4)
          await page.click(".srr-info-close")
-         await page.waitForFunction(() => !document.querySelector(".srr-info-dialog.srr-open"))
+         await page.waitForFunction(() => !document.querySelector("dialog.srr-info-dialog"))
 
          expect(await page.$(".srr-picker a.srr-manage-all")).toBeNull()
          await page.click(".srr-picker .srr-picker-title-manage") // the title is the store card's button
-         await page.waitForSelector(".srr-info-dialog.srr-open")
+         await page.waitForSelector("dialog.srr-info-dialog[open]")
          expect(await page.$eval(".srr-info-title", (e) => e.textContent)).toBe("All feeds")
-         expect(await page.$(".srr-info-dialog .srr-info-actions .srr-info-fetchall")).not.toBeNull()
-         expect(await page.$(".srr-info-dialog .srr-info-maint")).not.toBeNull()
+         expect(await page.$("dialog.srr-info-dialog .srr-info-actions .srr-info-fetchall")).not.toBeNull()
+         expect(await page.$("dialog.srr-info-dialog .srr-info-maint")).not.toBeNull()
+         expect(await $onTop(page)).toBe(true)
          expect((await $rowTitles(page)).length).toBe(4)
-         await page.click(".srr-info-close")
-         await page.waitForFunction(() => !document.querySelector(".srr-info-dialog.srr-open"))
+         // Escape closes the card alone: the sheet beneath stays up.
+         await page.keyboard.press("Escape")
+         await page.waitForFunction(() => !document.querySelector("dialog.srr-info-dialog"))
          expect(await page.$eval(".srr-picker", (e) => (e as HTMLElement).hidden)).toBe(false)
       } finally {
          await close()

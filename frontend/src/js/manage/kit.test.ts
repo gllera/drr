@@ -1,8 +1,9 @@
 // manage/kit.ts: the dialog kit the management surfaces are built from.
-// The dialogs are native <dialog>s opened with showModal (Part B plan, call
-// 4): they stack, the browser traps focus, and their keys stop at the dialog —
-// Escape closes the dialog alone (claimed, so app.ts's keymap stands down and
-// the picker beneath stays open), every other key never reaches the document.
+// The dialogs open through dialog.ts (D127): native <dialog>s shown with
+// showModal (Part B plan, call 4) that stack, keep the page inert and keep
+// their keys — Escape closes the dialog alone (claimed, so app.ts's keymap
+// stands down and the picker beneath stays open), every other key never
+// reaches the document. dialog.test.ts covers the mechanism itself.
 
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 import { ApiError } from "../api"
@@ -11,6 +12,7 @@ import { shimDialog } from "../testkit/dialog"
 vi.mock("../refresh", () => ({ requestRefresh: vi.fn() }))
 
 import * as refresh from "../refresh"
+import { closeDialog as closeReaderDialog, openDialog as openReaderDialog } from "../dialog"
 import {
    appendRecipeOptions,
    closeDialog,
@@ -197,6 +199,28 @@ describe("openDialog", () => {
       const d = openDialog("x")
       d.close()
       expect(d.isConnected).toBe(false)
+   })
+
+   it("has no light dismiss: a press outside the form keeps what was typed", () => {
+      const d = openDialog("x", h("input", {}))
+      d.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }))
+      d.dispatchEvent(new MouseEvent("click", { bubbles: true }))
+      expect(d.open).toBe(true)
+      closeDialog(d)
+   })
+
+   it("the notice strip lands in the topmost MANAGEMENT dialog, beneath a reader dialog opened over it", () => {
+      const shown: string[] = []
+      setNotice((t) => shown.push(t))
+      const editor = openDialog("feed-editor")
+      // The error popup, say: one mechanism, so it stacks above the editor.
+      const popup = openReaderDialog("srr-dialog srr-popup", [])
+      notice.show("saved")
+      expect(shown).toEqual([])
+      expect(popup.querySelector(".srr-mdlg-notice")).toBeNull()
+      expect(editor.querySelector(":scope > .srr-mdlg-notice")!.textContent).toBe("saved")
+      closeReaderDialog(popup)
+      closeDialog(editor)
    })
 })
 

@@ -143,9 +143,11 @@ there is no redirect and the reader's hash grammar (§5.3) did not grow.
   `model.*`: every mutation ends in `refresh.requestRefresh()` and a re-read of the snapshot, which is
   how the picker learns of a renamed or added feed, with no reload.
 - The dialogs are native `<dialog>` elements opened with `showModal()`
-  (`frontend/src/js/manage/kit.ts`; built per open, removed on close), not the reader's `.srr-dialog`
-  overlay: they stack (a confirm over the editor, a preview over Recipes), the browser traps focus and
-  the rest of the page is inert. Their Escape is claimed, so the reader's keymap stands down and the
+  (`frontend/src/js/manage/kit.ts` over `frontend/src/js/dialog.ts`, the reader's one modal
+  mechanism, which its own cards and its error popup open through too; built per open, removed on
+  close): they stack (a confirm over the editor, a preview over Recipes, the error popup or the
+  session prompt over any of them), the browser keeps focus inside and the rest of the page is
+  inert. Their Escape is claimed, so the reader's keymap stands down and the
   picker beneath stays open; every other key stops at the dialog. Their CSS is admin's, ported under
   the scope `dialog.srr-mdlg` (`frontend/src/manage.css`) with its class names and its own tokens;
   nothing in it matches outside a management dialog.

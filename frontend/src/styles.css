@@ -2288,10 +2288,6 @@ body.srr-view-list.srr-searching .srr-searchbar {
    font-size: var(--text-sm);
 }
 
-.srr-open {
-   display: block;
-}
-
 /* Back-to-list button — a three-line "list" glyph (the round capsule is the
    floating controls' rule above). The middle line is the span itself, the
    outer two its pseudo-elements. */
@@ -2344,10 +2340,10 @@ body.srr-view-list.srr-searching .srr-searchbar {
 }
 
 /* The lane sheet (D97, spec §3.5) — the feed picker as a bottom sheet. The
-   section is the full-viewport layer over everything but the modals
+   section is the full-viewport layer over everything but the dialogs
    (--z-overlay beats the toolbar's controls and the pinned search bar; the
-   info dialog a Manage-face row opens still stacks above at --z-popup, and the
-   feed editor's <dialog> in the top layer): the dimmed scrim, a tap on which
+   feed, store and tag cards a Manage-face row opens are <dialog>s in the top
+   layer above it, D127): the dimmed scrim, a tap on which
    closes the sheet (picker.ts). Pinch-zoom is all a touch on it may do: a pan
    there would scroll the page underneath, whose position survives untouched —
    closing the sheet without picking lands exactly where you were. */
@@ -3619,26 +3615,23 @@ html:has(body.srr-view-list) {
    }
 }
 
-/* Popup */
-.srr-popup {
-   position: fixed;
-   top: 50%;
-   left: 50%;
-   transform: translate(-50%, -50%);
+/* The error popup and the session prompt (app.ts): a reader dialog on the
+   shell below (dialog.srr-dialog), its card a small centred notice. Its
+   backdrop stays clear — a toast-sized message does not dim the page — though
+   the page behind is inert as behind any dialog. */
+dialog.srr-dialog.srr-popup::backdrop {
+   background: none;
+}
+.srr-popup-card {
    background: var(--surface-raised);
    color: var(--fg);
    padding: 1.5rem 2rem;
    border: 1px solid var(--border);
    border-radius: var(--radius);
    box-shadow: var(--shadow);
-   display: none;
-   z-index: var(--z-popup);
    text-align: center;
    font-size: var(--text-sm);
    max-width: min(24rem, 90vw);
-   &.srr-open {
-      display: block;
-   }
 }
 
 .srr-popup-retry,
@@ -3676,23 +3669,35 @@ html:has(body.srr-view-list) {
    }
 }
 
-/* Modal shell shared by every dialog (the .srr-dialog / -card / -title classes
-   each one wears beside its own) — true centered modals: unlike the toast-style
-   .srr-popup they dim the page behind a full-viewport backdrop and trap focus
-   (dropdown.ts openModal / picker.ts openInfoDialog). Per-dialog differences
-   (card width, the info card's tighter head) live as small overrides in each
-   dialog's own section below, which source order lets win. */
-.srr-dialog {
-   display: none;
+/* The reader's dialogs on dialog.ts (D127) — the cards (dropdown.ts's
+   shortcuts, reading and image-proxy dialogs, manage/group-card.ts's store
+   and tag cards) and the error popup: a native <dialog> shown modal, in the
+   top layer above the sheet and every dialog opened before it, the rest of
+   the page inert. The element is a transparent full-viewport shell centring
+   its one card, so a press on the shell itself is a press outside the card
+   (the light dismiss); the dim is its ::backdrop. The card wears the shared
+   .srr-dialog-card / -title classes beside its own; per-card differences
+   (width, the info card's tighter head) are small overrides in each card's
+   own section below, which source order lets win. */
+dialog.srr-dialog {
    position: fixed;
    inset: 0;
-   z-index: var(--z-popup);
+   width: auto;
+   height: auto;
+   max-width: none;
+   max-height: none;
+   margin: 0;
+   padding: 1.25rem;
+   border: 0;
+   background: none;
+   color: var(--fg);
    align-items: center;
    justify-content: center;
-   padding: 1.25rem;
-   background: var(--scrim);
-   &.srr-open {
+   &[open] {
       display: flex;
+   }
+   &::backdrop {
+      background: var(--scrim);
    }
 }
 .srr-dialog-card {
@@ -3936,12 +3941,13 @@ html:has(body.srr-view-list) {
    }
 }
 
-/* The store / tag info dialog — a read-only rollup card on the shared modal
-   shell (above), opened from the Manage face; the body is grouped definition
-   grids (manage/feed-health.ts's primitives). The .srr-info-sec / -grid /
-   -health / -error / -new / -actions rules below are top-level on purpose:
-   the feed card (the editor, a dialog.srr-mdlg) builds its Health and Content
-   sections from the same primitives (D82) and reads them through these rules.
+/* The store / tag info dialog — a read-only rollup card on the reader's
+   dialog shell (above), opened from the Manage face (manage/group-card.ts);
+   the body is grouped definition grids (manage/feed-health.ts's primitives).
+   The .srr-info-sec / -grid / -health / -error / -new / -actions rules below
+   are top-level on purpose: the feed card (the editor, a dialog.srr-mdlg)
+   builds its Health and Content sections from the same primitives (D82) and
+   reads them through these rules.
    The .srr-info-head row owns the title↔body spacing, hence the tighter
    padding-top and the title's dropped bottom margin. */
 .srr-info-card {
@@ -4059,9 +4065,10 @@ html:has(body.srr-view-list) {
    font-variant-numeric: tabular-nums;
 }
 /* The actions rows: the store card's "Fetch all" + "Maintenance…"
-   (picker.ts storeActions) at the card's bottom, the feed card's "Fetch now"
-   (manage/feed-health.ts) under its Health grid; every button on the dialog
-   button style, one flex line with the second button pushed to the far end. */
+   (manage/group-card.ts storeActions) at the card's bottom, the feed card's
+   "Fetch now" (manage/feed-health.ts) under its Health grid; every button on
+   the dialog button style, one flex line with the second button pushed to the
+   far end. */
 .srr-info-actions {
    display: flex;
    align-items: center;
@@ -4229,9 +4236,10 @@ html:has(body.srr-view-list) {
 }
 
 /* Image lightbox (lightbox.ts) — the enlargement path content images never had.
-   Structurally it is the modal shell again (fixed backdrop at --z-popup, scrim
-   dim, focus trapped inside), but with no card: the picture IS the content, so
-   it sits on the scrim with a single ✕ in the corner. Built dynamically, hence
+   Structurally it is the reader's dialog shell again (a fixed full-viewport
+   backdrop, scrim dim, focus trapped inside), though not a <dialog> (its own
+   overlay at --z-popup) and with no card: the picture IS the content, so it
+   sits on the scrim with a single ✕ in the corner. Built dynamically, hence
    no index.html skeleton. Motion is CSS-only, so the global
    prefers-reduced-motion rule below flattens the fade and the zoom for free. */
 .srr-lightbox {
@@ -4388,13 +4396,12 @@ html:has(body.srr-view-list) {
    .srr-toolbar,
    .srr-player,
    .srr-player-dock-lane,
-   .srr-popup,
    .srr-snackbar,
    .srr-new-pill,
    .srr-pull,
    .srr-picker,
    .srr-ctxmenu,
-   .srr-dialog {
+   dialog {
       display: none !important;
    }
    /* The second selector is not redundant: body.srr-playing raises this same
@@ -4459,6 +4466,15 @@ html:has(body.srr-view-list) {
 }
 .srr-design-note {
    color: var(--muted);
+}
+
+/* The error popup's design state (design.ts TRANSIENTS): the table can only
+   toggle classes, and a <dialog> shows by its open attribute, so this stands in
+   for [open] on the skeleton's popup — non-modal, so above the page by
+   z-index rather than in the top layer. */
+dialog.srr-popup.srr-popup-demo {
+   display: flex;
+   z-index: var(--z-popup);
 }
 
 /* Forced "player visible" state (design.ts's `player` transient). The harness's

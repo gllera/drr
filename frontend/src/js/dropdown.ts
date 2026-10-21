@@ -1,8 +1,7 @@
+import { closeDialog, openDialog } from "./dialog"
 import { el } from "./fmt"
 import { DEFAULTS, SIZES, readPrefs, setPrefs, type ReadingPrefs } from "./reading"
 import { getImgProxy, isValidProxy, normalizeProxy, setImgProxy } from "./sanitize"
-
-const imgProxyDialog = document.querySelector<HTMLElement>(".srr-imgproxy-dialog")
 
 // editorInput builds an editor's <input> — typing clears any invalid marker,
 // and the initial focus is scheduled for after the row is attached.
@@ -16,9 +15,9 @@ function editorInput(type: string, className: string, ariaLabel: string): HTMLIn
    return input
 }
 
-// editorKeys wires the editor keymap: Enter commits; Escape cancels
-// the edit only — stopPropagation keeps the document-level Escape handler
-// from also closing the whole dropdown.
+// editorKeys wires the editor keymap: Enter commits; Escape cancels the edit
+// — claimed and stopped here, so the dialog's own Escape (dialog.ts) does not
+// run a second close.
 function editorKeys(input: HTMLInputElement, commit: () => void, cancel: () => void): void {
    input.addEventListener("keydown", (e) => {
       if (e.key === "Enter") {
@@ -64,12 +63,11 @@ export function svgIcon(d: string, className?: string): SVGSVGElement {
 // a valid prefix, Disable commits "" to turn the proxy off (shown only when one
 // is set — destructive-ish, sits apart far left via CSS margin; otherwise
 // Save-of-empty already covers it), Cancel discards. Enter commits from the
-// input, Escape cancels — both via `close`, which the caller wires to tear the
-// dialog down. Returns a fragment dropped into the dialog's stable body host
-// (replaceChildren, so re-opens don't stack); tests select on the
-// srr-imgproxy-* classes. The proxy only affects reader images, so a commit just
-// persists the prefix for the next reader open; there's nothing on screen to
-// re-render.
+// input, Escape cancels — both via `close`, which closes the dialog. Built
+// per open (openCard), so the input re-seeds from storage; tests select on
+// the srr-imgproxy-* classes. The proxy only affects reader images, so a
+// commit just persists the prefix for the next reader open; there's nothing
+// on screen to re-render.
 function imgProxyBody(close: () => void): DocumentFragment {
    const frag = document.createDocumentFragment()
    const input = editorInput("url", "srr-imgproxy-input", "Image proxy URL prefix (empty disables)")
@@ -102,23 +100,24 @@ function imgProxyBody(close: () => void): DocumentFragment {
    return frag
 }
 
-// ── Modal shell ──────────────────────────────────────────────────────────────
-// One shared shell for the centered modals (image proxy, the shortcuts and
-// reading cards, and picker.ts's store / tag card). They are real modals —
-// dimmed backdrop, focus trapped inside, Escape and a backdrop click both
-// cancel — distinct from the toast-style .srr-popup. The keydown handler is
-// capture-phase + stopPropagation so Escape closes only the dialog (not
-// app.ts's document-level Escape) and Tab wraps within it; on close, focus
-// returns to whatever opened it. Body content is (re)built per open into the dialog's stable host node, so
-// re-opens never stack a second editor; the single module-level closer also
-// means opening any modal closes whichever was open.
-let activeClose: (() => void) | null = null
+// ── The reader's cards ───────────────────────────────────────────────────────
+// The image-proxy editor and the shortcuts and reading cards: native
+// <dialog>s on dialog.ts's mechanism (D127), each a titled card on the
+// reader's shell — the shared .srr-dialog / -card / -title classes beside its
+// own srr-<name>-dialog / -card / -title / -body — built per open (the body
+// re-seeds from storage, and a re-open never stacks a second copy) and
+// removed on close. Modal: the page behind is inert and the browser keeps
+// focus inside the card; Escape, a press outside the card and the browser's
+// own cancel all close it, and focus returns to whatever opened it. An
+// anchored menu still up closes first (the `?` key under the settings menu):
+// a menu and a dialog never stack.
 
-// wrapTabFocus is the boundary half of a modal Tab trap, shared by the modal
-// shell here, the error popup (app.ts) and the lightbox: on the container's
-// first/last focusable (per the caller's selector), Tab/Shift+Tab wrap to the
-// other end instead of escaping to the page behind; mid-list Tabs fall through
-// to the browser's own order.
+// wrapTabFocus is the boundary half of a modal Tab trap, for the two modal
+// overlays that are not <dialog>s — the lane sheet (picker.ts) and the
+// lightbox, where nothing makes the page inert: on the container's first/last
+// focusable (per the caller's selector), Tab/Shift+Tab wrap to the other end
+// instead of escaping to the page behind; mid-list Tabs fall through to the
+// browser's own order.
 export function wrapTabFocus(e: KeyboardEvent, container: ParentNode, selector: string): void {
    const f = container.querySelectorAll<HTMLElement>(selector)
    if (f.length === 0) return
@@ -133,80 +132,43 @@ export function wrapTabFocus(e: KeyboardEvent, container: ParentNode, selector: 
    }
 }
 
-// openModal opens `dialog` with `build`'s content in `body` and returns its
-// close function. `focusables` is the Tab-trap selector (default: the editor
-// controls); `onClose` runs on every close, whichever path triggered it.
-export function openModal(
-   dialog: HTMLElement,
-   body: HTMLElement,
+// The open anchored menu's close, or null (showContextMenu, below).
+let menuClose: (() => void) | null = null
+
+// openCard opens the card `name`: its <h2> title, the `lead` nodes under it,
+// then the srr-<name>-body that `build` fills — handed the card's close —
+// with `label` its accessible name (the <h2> where they are the same).
+function openCard(
+   name: string,
+   title: string,
+   label: string,
    build: (close: () => void) => Node,
-   opts: { focusables?: string; onClose?: () => void } = {},
-): () => void {
-   if (activeClose) activeClose() // never stack two opens
-   const restore = document.activeElement as HTMLElement | null
-
-   const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-         e.preventDefault()
-         e.stopPropagation()
-         close()
-      } else if (e.key === "Tab") {
-         wrapTabFocus(e, dialog, opts.focusables ?? "input, button, textarea")
-      }
-   }
-   // mousedown (like the popup's outside-close) only on the backdrop itself —
-   // the card is a child, so a click on the input/buttons leaves target ≠ dialog.
-   const onDown = (e: MouseEvent) => {
-      if (e.target === dialog) close()
-   }
+   lead: Node[] = [],
+): HTMLDialogElement {
+   menuClose?.()
+   let d: HTMLDialogElement | null = null
    const close = () => {
-      dialog.classList.remove("srr-open")
-      body.replaceChildren()
-      document.removeEventListener("keydown", onKey, true)
-      dialog.removeEventListener("mousedown", onDown)
-      activeClose = null
-      opts.onClose?.()
-      restore?.focus()
+      if (d) closeDialog(d)
    }
-   activeClose = close
-
-   body.replaceChildren(build(close)) // editorInput focuses the field on attach
-   dialog.classList.add("srr-open")
-   document.addEventListener("keydown", onKey, true)
-   dialog.addEventListener("mousedown", onDown)
-   return close
+   const heading = el("h2", `srr-dialog-title srr-${name}-title`)
+   heading.textContent = title
+   const body = el("div", `srr-${name}-body`)
+   body.append(build(close))
+   const card = el("div", `srr-dialog-card srr-${name}-card`)
+   card.append(heading, ...lead, body)
+   d = openDialog(`srr-dialog srr-${name}-dialog`, [card], { label, lightDismiss: true })
+   return d
 }
 
-// showImgProxyDialog opens the centered image-proxy modal (built fresh each time
-// so the input re-seeds from storage).
+const IMG_PROXY_DESC =
+   "Route article images through a proxy URL (the https:// prefix is optional) — useful for upgrading insecure images to HTTPS. Leave it empty to load images straight from the source."
+
+// showImgProxyDialog opens the image-proxy editor (the settings menu's "Image
+// proxy…").
 export function showImgProxyDialog(): void {
-   if (!imgProxyDialog) return
-   openModal(imgProxyDialog, imgProxyDialog.querySelector<HTMLElement>(".srr-imgproxy-body")!, imgProxyBody)
-}
-
-// The lazily-built modal skeleton the JS-only dialogs (Keyboard shortcuts,
-// Reading) share — built on first open so index.html/design.html need no markup
-// for them, then memoized in the returned closure. Each part wears the shared
-// .srr-dialog* class (the modal shell's styling) beside its own. `label` is the
-// accessible name where it differs from the visible title; undefined leaves the
-// element without one.
-function lazyDialog(cls: string, title: string, label?: string): () => HTMLElement {
-   let dialog: HTMLElement | null = null
-   return () => {
-      if (dialog) return dialog
-      const d = el("div", `srr-dialog srr-${cls}-dialog`)
-      d.setAttribute("role", "dialog")
-      d.setAttribute("aria-modal", "true")
-      if (label) d.setAttribute("aria-label", label)
-      const card = el("div", `srr-dialog-card srr-${cls}-card`)
-      const h = el("h2", `srr-dialog-title srr-${cls}-title`)
-      h.textContent = title
-      card.append(h, el("div", `srr-${cls}-body`))
-      d.append(card)
-      document.body.appendChild(d)
-      dialog = d
-      return d
-   }
+   const desc = el("p", "srr-imgproxy-desc")
+   desc.textContent = IMG_PROXY_DESC
+   openCard("imgproxy", "Image proxy", "Image proxy", imgProxyBody, [desc])
 }
 
 // ── Keyboard shortcuts card (RDR10) ───────────────────────────────────────────
@@ -218,8 +180,8 @@ function lazyDialog(cls: string, title: string, label?: string): () => HTMLEleme
 //
 // It lives HERE rather than in app.ts because two callers need it (the `?` key
 // and the settings menu, and menus.ts must not import the orchestrator) and
-// because every dialog in the app shares one shell. Built dynamically, so
-// index.html/design.html need no matching skeleton.
+// beside the reader's other cards. Built per open, so index.html/design.html
+// need no matching skeleton.
 //
 // ⚠ This table is a hand-kept mirror of app.ts's keydown listener. A binding
 // added, removed or re-lettered there belongs here in the same commit.
@@ -284,10 +246,6 @@ const SHORTCUT_GROUPS: ReadonlyArray<{ title: string; touch?: boolean; rows: Rea
    },
 ]
 
-// The <h2> is the card's visible title AND its accessible name — a role=dialog
-// without one announces as an unnamed group.
-const ensureShortcutsDialog = lazyDialog("keys", "Shortcuts and gestures", "Shortcuts and gestures")
-
 function shortcutsContent(close: () => void): DocumentFragment {
    const frag = document.createDocumentFragment()
    for (const group of SHORTCUT_GROUPS) {
@@ -322,20 +280,20 @@ function shortcutsContent(close: () => void): DocumentFragment {
       frag.appendChild(section)
    }
    const actions = el("div", "srr-keys-actions")
-   // The card is pure reading, so this button is also the modal shell's Tab-trap
-   // anchor: openModal traps focus among "input, button, textarea", and a card
-   // with none of those would have nothing to hold it.
+   // The card is pure reading, so this button is also where showModal puts
+   // the focus (the card's first focusable): a card with none would land it
+   // on the dialog itself.
    actions.append(btn("srr-dialog-btn srr-dialog-primary srr-keys-close", "close", "Close", close))
    frag.appendChild(actions)
    return frag
 }
 
-// Open the shortcuts card. Shares the modal shell with every other dialog —
-// dimmed backdrop, Escape, backdrop press, the Tab trap and focus restored to
-// whatever opened it (the `?` key's focus, or the settings-menu row).
+// Open the shortcuts card: a reader card like the others — the dimmed page,
+// Escape, a press outside it, and focus restored to whatever opened it (the
+// `?` key's focus, or the settings-menu row). Its <h2> is its visible title
+// AND its accessible name: a dialog without one announces as an unnamed group.
 export function showShortcutsDialog(): void {
-   const dialog = ensureShortcutsDialog()
-   openModal(dialog, dialog.querySelector<HTMLElement>(".srr-keys-body")!, shortcutsContent)
+   openCard("keys", "Shortcuts and gestures", "Shortcuts and gestures", shortcutsContent)
 }
 
 // ── Reading preferences dialog ────────────────────────────────────────────────
@@ -345,7 +303,6 @@ export function showShortcutsDialog(): void {
 // there is no Save: Done just closes, Reset returns to the defaults. The card
 // carries its own sample paragraph because on a phone the dialog opens from
 // the list, with no article behind it to judge the change by.
-const ensureReadingDialog = lazyDialog("reading", "Reading", "Reading preferences")
 
 type Choice<K extends keyof ReadingPrefs> = {
    key: K
@@ -442,15 +399,15 @@ function readingContent(close: () => void): DocumentFragment {
       btn("srr-dialog-btn srr-dialog-primary srr-reading-done", "Done", "Done", close),
    )
    frag.appendChild(actions)
-   // Land focus on the first group's checked option (the modal shell focuses
-   // nothing itself); the body is attached synchronously after build returns.
+   // Land focus on the first group's checked option: showModal focuses the
+   // first radio, checked or not, and the body is attached and shown
+   // synchronously after build returns, before this runs.
    queueMicrotask(() => preview.parentElement?.querySelector<HTMLInputElement>("input:checked")?.focus())
    return frag
 }
 
 export function showReadingDialog(): void {
-   const dialog = ensureReadingDialog()
-   openModal(dialog, dialog.querySelector<HTMLElement>(".srr-reading-body")!, readingContent)
+   openCard("reading", "Reading", "Reading preferences", readingContent)
 }
 
 // ── Anchored context menu ─────────────────────────────────────────────────────
@@ -460,8 +417,9 @@ export function showReadingDialog(): void {
 // menu (a secondary gesture — right-click / long-press / the keyboard menu key
 // — on the next pill), the player's queue-chip menu and the settings menu (a
 // plain tap on ···). Built on the fly and
-// removed on close (no skeleton node to keep in sync). It shares the modals'
-// activeClose slot, so a menu and a modal never stack. Escape / an outside
+// removed on close (no skeleton node to keep in sync). One menu at a time
+// (menuClose holds the open one's close), and a reader card's open closes it,
+// so a menu and a dialog never stack. Escape / an outside
 // press / a scroll all dismiss; focus lands on the container (arrows enter and
 // step the items, wrapping) and returns to the anchor on close.
 //
@@ -531,7 +489,7 @@ export function bindPressMenu(anchor: HTMLElement, items: () => MenuItem[]): voi
 }
 
 export function showContextMenu(anchor: HTMLElement, items: MenuItem[], opts?: { footer?: HTMLElement }): void {
-   if (activeClose) activeClose() // never stack two opens
+   if (menuClose) menuClose() // never stack two opens
    if (items.length === 0) return
    const menu = el("div", "srr-ctxmenu")
    menu.setAttribute("role", "menu")
@@ -571,9 +529,8 @@ export function showContextMenu(anchor: HTMLElement, items: MenuItem[], opts?: {
          e.stopPropagation() // the dialog discipline: never reach app.ts's Escape
          close()
       } else if (e.key === "ArrowDown" || e.key === "ArrowUp" || e.key === "Tab") {
-         // Arrows step; Tab is trapped within the items (wrapping), like the
-         // modal shell — otherwise focus tabs out to the page behind the
-         // still-open floating menu.
+         // Arrows step; Tab is trapped within the items (wrapping) — otherwise
+         // focus tabs out to the page behind the still-open floating menu.
          e.preventDefault()
          e.stopPropagation() // ...nor the reader's arrow navigation
          const fwd = e.key === "ArrowDown" || (e.key === "Tab" && !e.shiftKey)
@@ -608,10 +565,10 @@ export function showContextMenu(anchor: HTMLElement, items: MenuItem[], opts?: {
       document.removeEventListener("keydown", onKey, true)
       document.removeEventListener("pointerdown", dismissOutside, true)
       window.removeEventListener("scroll", dismissOutside, true)
-      activeClose = null
+      menuClose = null
       anchor.focus()
    }
-   activeClose = close
+   menuClose = close
 
    document.body.appendChild(menu)
    // Horizontally centered on the opener, clamped inside the viewport. Pinned

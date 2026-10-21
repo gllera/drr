@@ -78,9 +78,9 @@
    --z-searchbar: 5; /* pinned search bar */
    --z-toolbar: 6; /* the floating controls + their upward-opening menus */
    --z-grip: 7; /* the split pane's resize handle — over the controls' layer, under the picker overlay */
-   --z-overlay: 10; /* full-viewport filter-picker overlay (above the controls, below popups) */
-   --z-popup: 1000; /* error popup / imgproxy backdrop + card */
-   --z-popup-top: 1001; /* topmost popup layer (popup accent bar) */
+   --z-overlay: 10; /* the lane sheet's full-viewport layer (above the controls, below popups) */
+   --z-popup: 1000; /* the anchored menus and the lightbox (every <dialog> is in the top layer, above all of these) */
+   --z-popup-top: 1001; /* topmost layer (the loading bar, the design panel) */
 
    /* Spacing scale (used by the design panel + the design-system export; existing
       app rules keep their rem literals — intentionally not retrofitted, a sweeping

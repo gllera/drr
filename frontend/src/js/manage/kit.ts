@@ -1,19 +1,21 @@
 // manage/kit.ts — the dialog kit the management surfaces are built from:
 // admin/dom.ts's element and icon primitives, admin/ui.ts's modal and form
-// helpers, re-homed in the reader. The dialogs are native <dialog>s opened
-// with showModal (Part B plan, call 4), NOT the reader's .srr-dialog overlay:
-// they stack (a confirm over the editor, a preview over Recipes), the browser
-// traps focus and makes the rest of the page inert, and their keys stop at
-// the dialog — Escape is claimed (preventDefault, so app.ts's keymap stands
-// down; the picker beneath stays open) and closes the dialog alone, every
-// other keydown stops propagating. Each open builds a fresh element and the
-// close removes it: nothing is memoized, nothing leaks. Their CSS is
-// manage.css, scoped under dialog.srr-mdlg with admin's class names kept.
+// helpers, re-homed in the reader. The dialogs open through the reader's one
+// modal mechanism (dialog.ts, D127): native <dialog>s shown with
+// showModal (Part B plan, call 4) that stack (a confirm over the editor, a
+// preview over Recipes), keep the rest of the page inert, and keep their keys
+// — Escape is claimed and closes the top dialog alone, so app.ts's keymap
+// stands down and the picker beneath stays open; every other keydown stops
+// at the dialog. Each open builds a fresh element and the close removes it:
+// nothing is memoized, nothing leaks. Their CSS is manage.css, scoped under
+// dialog.srr-mdlg with admin's class names kept. A management dialog has no
+// light dismiss: a press outside a form must not throw away what was typed.
 //
 // Nothing here writes a model atom: a mutation ends in overview.mutated(),
 // which asks the reader for a refresh through refresh.ts's own writer.
 
-import { errText, mapi, onSessionExpired } from "./api"
+import * as dialog from "../dialog"
+import { errText, mapi } from "./api"
 import { mutated } from "./overview"
 import type { Recipe } from "./types"
 
@@ -95,12 +97,14 @@ export function relTime(sec: number, nowSec = Date.now() / 1000): string {
 // the reader's snackbar, which app.ts points `setNotice` at; while one is
 // open, the snackbar sits beneath the dialog (a modal dialog is in the top
 // layer and the rest of the page is inert), so the notice renders as a strip
-// at the foot of the topmost open dialog instead, for NOTICE_MS.
+// at the foot of the topmost open management dialog instead, for NOTICE_MS —
+// the management dialog's even when the error popup has opened above it,
+// where the strip waits for the popup to go.
 const NOTICE_MS = 4000
 let appNotice: (text: string) => void = () => {}
 export const notice: { show: (text: string) => void } = {
    show: (text) => {
-      const top = topDialog()
+      const top = dialog.topDialog("dialog.srr-mdlg")
       if (!top) return appNotice(text)
       let strip = top.querySelector<HTMLElement>(":scope > .srr-mdlg-notice")
       if (!strip) {
@@ -117,78 +121,16 @@ export function setNotice(show: (text: string) => void): void {
    appNotice = show
 }
 
-// The open management dialogs, bottom to top. While any is open a
-// capture-phase keydown listener on the document guards the keys that do not
-// land inside the top dialog — focus drops to <body> when a chip or step the
-// user was on is rebuilt, or after a click on the dialog's padding — so they
-// never reach app.ts's keymap or the picker beneath: Escape closes the top
-// dialog, anything else stops.
-const openDialogs: HTMLDialogElement[] = []
-
-// The topmost open dialog, or null. A dialog whose element left the document
-// without a close event (a test's body reset, a caller's remove()) is forgotten
-// on the way, so the stack never outlives what is on screen.
-function topDialog(): HTMLDialogElement | null {
-   for (let i = openDialogs.length - 1; i >= 0; i--) if (!openDialogs[i].isConnected) forget(openDialogs[i])
-   return openDialogs[openDialogs.length - 1] ?? null
-}
-
-function onDocumentKey(e: KeyboardEvent): void {
-   const top = topDialog()
-   if (!top || top.contains(e.target as Node)) return
-   e.stopPropagation()
-   if (e.key === "Escape") {
-      e.preventDefault()
-      closeDialog(top)
-   }
-}
-
-function forget(d: HTMLDialogElement): void {
-   const i = openDialogs.indexOf(d)
-   if (i >= 0) openDialogs.splice(i, 1)
-   if (openDialogs.length === 0) document.removeEventListener("keydown", onDocumentKey, true)
-}
-
-// Every open dialog, top first: a management call that found the session
-// expired closes them all, so the reload prompt api.ts raised is reachable.
-export function closeAllDialogs(): void {
-   for (const d of [...openDialogs].reverse()) closeDialog(d)
-}
-onSessionExpired.push(closeAllDialogs)
-
-// openDialog builds a fresh <dialog class="srr-mdlg <cls>"> with `kids`,
-// appends it to the body and shows it modal. Escape closes it (claimed:
-// preventDefault + stopPropagation, so neither app.ts's keymap nor the picker
-// beneath hears it); every other keydown stops at the dialog, and the
-// document guard above covers a key that misses the dialog. However it
-// closes — closeDialog, the browser's own cancel (a back gesture), a caller's
-// dlg.close() — the `close` event removes the element.
+// openDialog opens a fresh <dialog class="srr-mdlg <cls>"> holding `kids`
+// through dialog.ts's openDialog: shown modal, Escape claimed, every other
+// keydown stopped at it, removed however it closes (closeDialog, the
+// browser's own cancel — a back gesture — or a caller's dlg.close()).
 export function openDialog(cls: string, ...kids: Node[]): HTMLDialogElement {
-   const d = h("dialog", { class: "srr-mdlg " + cls }, ...kids)
-   d.addEventListener("keydown", (e) => {
-      e.stopPropagation()
-      if (e.key === "Escape") {
-         e.preventDefault()
-         closeDialog(d)
-      }
-   })
-   d.addEventListener("close", () => {
-      forget(d)
-      d.remove()
-   })
-   if (openDialogs.length === 0) document.addEventListener("keydown", onDocumentKey, true)
-   openDialogs.push(d)
-   document.body.append(d)
-   d.showModal()
-   return d
+   return dialog.openDialog("srr-mdlg " + cls, kids)
 }
 
 // closeDialog closes and removes; a second call is a no-op.
-export function closeDialog(d: HTMLDialogElement): void {
-   forget(d)
-   if (d.open) d.close()
-   d.remove()
-}
+export const closeDialog = dialog.closeDialog
 
 export function dialogTitle(text: string): HTMLHeadingElement {
    return h("h3", {}, text)

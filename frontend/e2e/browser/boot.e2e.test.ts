@@ -142,7 +142,7 @@ describe("browser: boot over the read API", () => {
          const asked = since(d, at, /^GET \/api\/article\/6\?/)
          expect(asked).toHaveLength(1) // boot's, beside the state; never asked again
          expect(asked[0].status).toBe(410)
-         expect(await p.$eval(".srr-popup", (e) => e.classList.contains("srr-open"))).toBe(false)
+         expect(await p.$eval(".srr-popup", (e) => (e as HTMLDialogElement).open)).toBe(false)
       } finally {
          await close()
       }
@@ -182,7 +182,7 @@ describe("browser: boot over the read API", () => {
       d.proxy.fail(STATE, { status: 500, body: '{"error":"boom"}' })
       const [p, close] = await openPage(browser, `${d.baseUrl}#!`)
       try {
-         await p.waitForSelector(".srr-popup.srr-open", { timeout: 20_000 })
+         await p.waitForSelector(".srr-popup[open]", { timeout: 20_000 })
          expect(await p.$eval(".srr-popup-retry", (e) => e.textContent)).toBe("Reload")
          await p.evaluate(() => ((window as unknown as { __k?: number }).__k = 1))
          await Promise.all([p.waitForNavigation({ waitUntil: "load" }), p.click(".srr-popup-retry")])
@@ -203,7 +203,7 @@ describe("browser: boot over the read API", () => {
       })
       const [p, close] = await openPage(browser, `${d.baseUrl}#!`)
       try {
-         await p.waitForSelector(".srr-popup.srr-open", { timeout: 20_000 })
+         await p.waitForSelector(".srr-popup[open]", { timeout: 20_000 })
          expect(await p.$eval(".srr-popup-text", (e) => e.textContent)).toBe(
             "Your session expired — reload to sign in again",
          )

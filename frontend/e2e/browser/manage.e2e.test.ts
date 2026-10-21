@@ -2,7 +2,8 @@
 // design §4, plan Part B Task 8; D82): the picker's Manage face, entered from
 // the settings menu, and the one feed card — the editor with its status and
 // Content lines — the Recipes and Maintenance dialogs off the same menu,
-// and the reader's refusal to be framed. There is no admin page any more:
+// the session prompt landing above an open dialog, and the reader's refusal
+// to be framed. There is no admin page any more:
 // every management action is a native <dialog> over the reader, writing
 // through the reader's own transport, and every mutation ends in a refresh —
 // which is how the open picker learns of a renamed, added or deleted feed,
@@ -31,6 +32,13 @@ import {
    waitSheet,
    waitSheetClosed,
 } from "./kit"
+
+// The auth proxy's sign-in page, served where a session-expired redirect lands.
+const LOGIN = {
+   status: 200,
+   contentType: "text/html; charset=utf-8",
+   body: "<!doctype html><title>Sign in</title><p id=signin>Sign in</p>",
+}
 
 // An RSS 2.0 document with a <channel>: the add case reads the feed's title
 // off the wire (POST /api/resolve), and fixtures.ts's rssFeed() nests its
@@ -469,6 +477,47 @@ describe("browser: the management dialogs", () => {
          await clickDialogButton(page, "maintenance", "Close")
          await waitGone(page, "maintenance")
       } finally {
+         await close()
+      }
+   })
+
+   // One modal mechanism (D127): the session prompt is a <dialog> shown
+   // over whatever is open, so a session that expires under a management
+   // dialog leaves its Reload reachable. It used to open beneath that dialog's
+   // top layer, where the page is inert.
+   it("a session that expires under an open management dialog prompts above it, and its Reload reloads", async () => {
+      const [page, close] = await open()
+      try {
+         await openFromSettings(page, "Recipes…")
+         await waitDialog(page, "recipes", "Recipes")
+         // The auth proxy's answer to an expired session, met by the next poll.
+         d.proxy.fail(/^GET \/api\/state$/, { status: 302, redirectTo: "/login" })
+         d.proxy.fail(/^GET \/login$/, LOGIN)
+         await page.evaluate(() => window.dispatchEvent(new Event("online"))) // a poll
+         await page.waitForSelector(".srr-popup[open]", { timeout: 20_000 })
+         expect(await page.$eval(".srr-popup-text", (e) => e.textContent)).toBe(
+            "Your session expired — reload to sign in again",
+         )
+         // Modal, and on top: a press at its Reload lands on it, not on the
+         // Recipes dialog still open beneath it.
+         const onTop = () =>
+            page.$eval(".srr-popup-retry", (b) => {
+               const r = b.getBoundingClientRect()
+               const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)
+               return b.closest("dialog")!.matches(":modal") && hit === b
+            })
+         expect(await onTop()).toBe(true)
+         expect(await page.$("dialog.srr-mdlg.recipes[open]")).not.toBeNull()
+         // Not dismissable: Escape leaves it up, on top.
+         await page.keyboard.press("Escape")
+         await sleep(100)
+         expect(await page.$eval(".srr-popup", (e) => (e as HTMLDialogElement).open)).toBe(true)
+         expect(await onTop()).toBe(true)
+         d.proxy.reset()
+         await Promise.all([page.waitForNavigation({ waitUntil: "load" }), page.click(".srr-popup-retry")])
+         await waitList(page)
+      } finally {
+         d.proxy.reset()
          await close()
       }
    })
