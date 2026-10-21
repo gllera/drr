@@ -330,11 +330,18 @@ func (w *textWriter) putLinkHref(label []byte, href string) {
 // tokens renders src from the tokenizer alone, with no tree and so no depth
 // limit, and drops everything inside droppedTags. It reads a tag's name as
 // its atom (every name it acts on is one) and only the attributes it renders,
-// a's href and img's alt, so a tag costs the render no allocation of its own.
+// a's href and img's alt (and a font's, for foreignContent), so a tag costs
+// the render no allocation of its own. A dropped element opens on a
+// self-closing tag too (none of them is void, so a browser ignores the flag),
+// except in foreign content, where the flag closes it (foreignContent); the
+// skip counts its own tag's nesting: only a template can nest, since the
+// tokenizer reads the others' content raw.
 func (w *textWriter) tokens(src string) {
 	z := html.NewTokenizer(strings.NewReader(src))
-	skip := ""      // the dropped element whose end tag is awaited
-	var href string // the open link's href
+	skip := ""            // the dropped element whose end tag is awaited
+	nested := 0           // skip's own start tags inside it, still open
+	var href string       // the open link's href
+	var fc foreignContent // the svg and math elements open
 	for !w.stop {
 		tt := z.Next()
 		if tt == html.ErrorToken {
@@ -352,18 +359,27 @@ func (w *textWriter) tokens(src string) {
 			name, hasAttr := z.TagName()
 			tag := atom.Lookup(name).String()
 			if skip != "" {
-				if tt == html.EndTagToken && tag == skip {
+				switch {
+				case tag != skip:
+				case tt != html.EndTagToken:
+					nested++
+				case nested > 0:
+					nested--
+				default:
 					skip = ""
 				}
 				continue
 			}
 			if tt == html.EndTagToken {
+				fc.end(tag)
 				w.tokenEnd(tag, href)
 				continue
 			}
+			foreign := fc.start(z, tt, tag, hasAttr)
 			switch {
 			case droppedTags[tag]:
-				if tt == html.StartTagToken {
+				// A script's skip stands even where the flag closes it.
+				if tt == html.StartTagToken || !foreign || tag == "script" {
 					skip = tag
 				}
 			case tag == "a":
@@ -410,6 +426,99 @@ func firstAttr(z *html.Tokenizer, more bool, key string) string {
 		}
 	}
 	return ""
+}
+
+// foreignContent follows foreign content, the inside of an svg or a math
+// element, as html.Parse places well-formed markup. There the parser honours
+// a self-closing tag and lets no element read its text raw (NextIsNotRawText),
+// so an svg's <title/> or <style/> closes at once and what follows is read as
+// markup, not as one raw text awaiting an end tag that never comes. A script
+// is the exception: it keeps its raw read and its skip wherever it stands, so
+// a misread of where foreign content ends can cost the text after a <script/>
+// but never render a script's own.
+//
+// Foreign content ends at an HTML element that breaks out of it (breakoutTags
+// and a font with a color, face or size, as start tags, and breakoutTags as
+// end tags, which close an element the svg is inside) and holds HTML again
+// inside an integration point. Two counts stand in for the parser's stack, so
+// the render keeps no state that grows with depth: the svg and math elements
+// open and the integration points open inside them; content is foreign while
+// the first exceeds the second. What the counts cannot order reads as foreign
+// content (a foreignObject in an svg nested in an svg), where a self-closing
+// title or style renders its text instead of dropping it.
+type foreignContent struct {
+	open, points int
+}
+
+var (
+	// breakoutTags are the HTML elements that end foreign content: the
+	// parser's list (x/net/html's breakout).
+	breakoutTags = map[string]bool{
+		"b": true, "big": true, "blockquote": true, "body": true, "br": true, "center": true,
+		"code": true, "dd": true, "div": true, "dl": true, "dt": true, "em": true, "embed": true,
+		"h1": true, "h2": true, "h3": true, "h4": true, "h5": true, "h6": true, "head": true,
+		"hr": true, "i": true, "img": true, "li": true, "listing": true, "menu": true, "meta": true,
+		"nobr": true, "ol": true, "p": true, "pre": true, "ruby": true, "s": true, "small": true,
+		"span": true, "strong": true, "strike": true, "sub": true, "sup": true, "table": true,
+		"tt": true, "u": true, "ul": true, "var": true,
+	}
+	// integrationPoints are the foreign elements whose content is HTML: svg's
+	// foreignObject and desc, and MathML's text integration points. svg's
+	// title is one too, but a title is dropped whole; annotation-xml is one
+	// only with an HTML encoding, and is left foreign.
+	integrationPoints = map[string]bool{
+		"foreignobject": true, "desc": true, "mi": true, "mo": true, "mn": true, "ms": true, "mtext": true,
+	}
+)
+
+// start notes a start or self-closing tag and reports whether it stands in
+// foreign content.
+func (f *foreignContent) start(z *html.Tokenizer, tt html.TokenType, tag string, hasAttr bool) bool {
+	foreign := f.open > f.points
+	if foreign && (breakoutTags[tag] || tag == "font" && fontBreaksOut(z, hasAttr)) {
+		*f = foreignContent{}
+		foreign = false
+	}
+	if foreign {
+		if tag != "script" {
+			z.NextIsNotRawText()
+		}
+		if tt == html.StartTagToken && integrationPoints[tag] {
+			f.points++
+		}
+	}
+	if tt == html.StartTagToken && (tag == "svg" || tag == "math") {
+		f.open++
+	}
+	return foreign
+}
+
+// end notes an end tag.
+func (f *foreignContent) end(tag string) {
+	switch {
+	case f.open > f.points && breakoutTags[tag]:
+		*f = foreignContent{}
+	case tag == "svg" || tag == "math":
+		f.open = max(f.open-1, 0)
+		f.points = min(f.points, f.open)
+	case integrationPoints[tag]:
+		f.points = max(f.points-1, 0)
+	}
+}
+
+// fontBreaksOut reports a font tag with a color, face or size attribute, the
+// font that ends foreign content; more is TagName's report that attributes
+// follow.
+func fontBreaksOut(z *html.Tokenizer, more bool) bool {
+	for more {
+		var k []byte
+		k, _, more = z.TagAttr()
+		switch string(k) {
+		case "color", "face", "size":
+			return true
+		}
+	}
+	return false
 }
 
 // endLink ends the open link, if any: its href follows its text

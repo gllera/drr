@@ -54,11 +54,64 @@ func TestHTMLText(t *testing.T) {
 		// The tags are read as they come: a div inside a p ends a line, where
 		// a browser would end the paragraph and leave a blank line (D111).
 		{"div inside a p", "<p>a<div>b</div>c</p>", "a\nb\nc"},
+		// A template inside a template is dropped with it: the skip counts
+		// the nesting, as the tree's document fragments did.
+		{"nested template", "<p>a</p><template><template>x</template>y</template><p>b</p>", "a\n\nb"},
+		// A browser ignores the self-closing flag on these elements: <script/>
+		// still opens a script (the tokenizer reads its text raw), and a
+		// <template/> inside a template still nests.
+		{"self-closing script", "<p>a</p><script/>SECRET()</script><p>b</p>", "a\n\nb"},
+		{"self-closing nested template", "<template><template/>x</template>y</template><p>b</p>", "b"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			if got, stopped := htmlText(c.in, 0); got != c.want || stopped {
 				t.Errorf("htmlText(%q) = %q, %v, want %q, false", c.in, got, stopped, c.want)
+			}
+		})
+	}
+}
+
+// Foreign content, the inside of an svg or a math element: there the parser
+// lets no element read its text raw and honours a self-closing tag, so an
+// svg's <title/> or <style/> closes at once and the markup after it renders,
+// as html.Parse's tree rendered it. A script keeps its skip wherever it
+// stands: its text never renders. HTML that breaks out of an svg, the svg's
+// end and an integration point (foreignObject, desc, MathML's mi and its kin,
+// whose content is HTML) leave foreign content, where a self-closing dropped
+// tag opens its element again. Each case renders alike through htmlExcerpt.
+func TestHTMLTextForeignContent(t *testing.T) {
+	for _, c := range []struct{ name, in, want string }{
+		{"svg self-closing title", "<p>a</p><svg><title/></svg><p>more text</p>", "a\n\nmore text"},
+		{"svg self-closing style", "<p>a</p><svg><style/></svg><p>more text</p>", "a\n\nmore text"},
+		{"svg self-closing title, nothing before", "<svg><title/></svg><p>more text</p>", "more text"},
+		{"in an svg group, a later style dropped", "<svg><g><title/></g></svg><p>more text</p><style>p{}</style><p>end</p>", "more text\n\nend"},
+		{"svg inside an svg", "<svg><svg><title/></svg><title/></svg><p>end</p>", "end"},
+		{"an svg's textarea reads as markup", "<svg><textarea>x<b>y</b></textarea></svg><p>end</p>", "xy\n\nend"},
+		{"math self-closing style", "<math><mi>x</mi><style/></math><p>end</p>", "x\n\nend"},
+		{"svg font with no attribute", "<svg><font>x</font><style/></svg><p>end</p>", "x\n\nend"},
+		{"svg self-closing script", "<svg><script/>SECRET()</script></svg><p>b</p>", "b"},
+		{"svg script", "<svg><script>SECRET()</script></svg><p>b</p>", "b"},
+		{"after the svg", "<svg></svg><style/>CSS</style><p>end</p>", "end"},
+		{"after a self-closing svg", "<svg/><style/>CSS</style><p>end</p>", "end"},
+		{"a breakout start tag", "<svg><p>x</p><style/>CSS</style><p>end</p>", "x\n\nend"},
+		{"a breakout start tag, script", "<svg><p>x</p><script/>SECRET()</script><p>end</p>", "x\n\nend"},
+		{"a font with a color breaks out", `<svg><font color="red">x</font><style/>CSS</style><p>end</p>`, "x\n\nend"},
+		{"a breakout end tag", "<div><svg></div><style/>CSS</style><p>end</p>", "end"},
+		{"a breakout end tag, script", "<div><svg></div><script/>SECRET()</script><p>end</p>", "end"},
+		{"foreignObject", "<svg><foreignObject><style/>CSS</style></foreignObject></svg><p>end</p>", "end"},
+		{"foreignObject, script", "<svg><foreignObject><script/>SECRET()</script></foreignObject></svg><p>end</p>", "end"},
+		{"an svg inside a foreignObject", "<svg><foreignObject><svg><title/></svg></foreignObject></svg><p>end</p>", "end"},
+		{"desc", "<svg><desc><b>d</b></desc><title/></svg><p>end</p>", "d\n\nend"},
+		{"math mi", "<math><mi><style/>CSS</style></mi></math><p>end</p>", "end"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			if got, stopped := htmlText(c.in, 0); got != c.want || stopped {
+				t.Errorf("htmlText(%q) = %q, %v, want %q, false", c.in, got, stopped, c.want)
+			}
+			want := strings.Join(strings.Fields(c.want), " ")
+			if got, trun := htmlExcerpt(c.in, 100); got != want || trun {
+				t.Errorf("htmlExcerpt(%q) = %q, %v, want %q, false", c.in, got, trun, want)
 			}
 		})
 	}
