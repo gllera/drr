@@ -66,7 +66,7 @@ drr <command> [flags]
 | `preview` | Run a URL through the pipeline and show the result in a browser |
 | `mcp` | The 19 MCP tools (read, mark and save articles; feed health; feeds, watch rules and recipes; checkpoints) over stdio |
 | `config` | Print the resolved configuration (secrets masked) |
-| `version` | Print the version |
+| `version` | Print the version and the `drr.db` schema version it reads and writes (`Version:`, `Schema:`; `scripts/drr-deploy` reads both) |
 
 Aliases: `f` (feed), `a` (art), `p` (preview), `c` (config). Exit codes:
 

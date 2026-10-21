@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"drr/engine"
 	"drr/importer"
 	"drr/ingest"
 	"drr/mod"
@@ -113,8 +114,12 @@ type CLI struct {
 
 type VersionCmd struct{}
 
+// Run prints the build and the drr.db schema version it reads and writes. The
+// Schema line is scripts/drr-deploy's contract: a deploy whose binary changes
+// it migrates the store, one that keeps it only restarts (D123).
 func (o *VersionCmd) Run() error {
 	fmt.Println("Version:", version)
+	fmt.Println("Schema:", engine.SchemaVersion)
 	return nil
 }
 
