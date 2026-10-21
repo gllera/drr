@@ -40,7 +40,7 @@ func boolAttr(name string) *regexp.Regexp {
 // *regexp.Regexp is safe for concurrent use and bluemonday only stores the
 // pointer, so the one shared policy (sanitizePolicy) references these.
 var (
-	reVideoPoster  = regexp.MustCompile(`(?i)^(https?://|assets/)`)
+	reVideoPoster  = regexp.MustCompile(`(?i)^(https?://|assets/|#)`)
 	rePreloadToken = regexp.MustCompile(`(?i)^(none|metadata|auto)$`)
 	reTTSTimes     = regexp.MustCompile(`^[0-9]+(\.[0-9]+)?(,[0-9]+(\.[0-9]+)?)*$`)
 	reTTSIndex     = regexp.MustCompile(`^[0-9]{1,4}$`)
@@ -81,8 +81,10 @@ var sanitizePolicy = sync.OnceValue(func() *bluemonday.Policy {
 	// allowlist.
 	// bluemonday URL-scheme-validates a video's "src" but NOT its "poster",
 	// so a poster="javascript:…"/"data:…" would otherwise survive into the
-	// stored articles. Constrain poster to http(s) or the relative assets/ key
-	// (the only forms the writer emits) so dangerous schemes are stripped.
+	// stored articles. Constrain poster to http(s), the relative assets/ key
+	// and the "#"-upload marker an ingest or pipe step writes for the
+	// end-of-pipeline upload (D115; a fragment-only reference, it names
+	// this document and loads nothing else), so dangerous schemes are stripped.
 	policy.AllowAttrs("src").OnElements("video")
 	policy.AllowAttrs("poster").Matching(reVideoPoster).OnElements("video")
 	policy.AllowAttrs("preload").Matching(rePreloadToken).OnElements("video")

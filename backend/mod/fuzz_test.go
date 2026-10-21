@@ -39,6 +39,14 @@ var fuzzURLAttrs = map[string]bool{
 
 var fuzzBadScheme = regexp.MustCompile(`(?i)^\s*(javascript|vbscript|data)\s*:`)
 
+// fuzzPosterOK is the whole of what a <video poster> may hold after #sanitize:
+// an absolute http(s) URL, a relative assets/ key, or the "#"-upload marker an
+// ingest or pipe step writes for the end-of-pipeline upload (D115).
+// bluemonday does not URL-check poster, so the policy's own pattern is the only
+// thing between a feed and the stored value; spelt out here independently of
+// it, so a loosened pattern fails this target rather than passing it.
+var fuzzPosterOK = regexp.MustCompile(`(?i)^(https?://|assets/|#)`)
+
 func parseFuzzFragment(t *testing.T, content string) []*html.Node {
 	t.Helper()
 	nodes, err := html.ParseFragment(strings.NewReader(content),
@@ -69,6 +77,8 @@ func FuzzSanitize(f *testing.F) {
 	f.Add(`<a href="&#106;avascript:alert(1)">x</a>`)
 	f.Add(`<div style="background:url(javascript:alert(1))">x</div>`)
 	f.Add(`<audio src="#/tts/a.wav" controls></audio>`)
+	f.Add(`<video src="#/clip.mp4" poster="#/clip-poster.jpg"></video>`)
+	f.Add(`<video poster=" JaVaScRiPt:alert(1)"></video><video poster="//evil.example/p.jpg"></video>`)
 	f.Add(`<p unclosed`)
 	f.Add("")
 
@@ -99,6 +109,9 @@ func FuzzSanitize(f *testing.F) {
 					}
 					if fuzzURLAttrs[name] && fuzzBadScheme.MatchString(a.Val) {
 						t.Fatalf("dangerous URL %s=%q survived on <%s> in %q", name, a.Val, tag, out)
+					}
+					if tag == "video" && name == "poster" && !fuzzPosterOK.MatchString(a.Val) {
+						t.Fatalf("a poster outside http(s)://, assets/ and the # marker survived: %q in %q", a.Val, out)
 					}
 				}
 			})

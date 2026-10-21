@@ -26,6 +26,24 @@ func TestSanitizeKeepsAudioUploadMarker(t *testing.T) {
 	}
 }
 
+// <video poster> is the one media attribute bluemonday does not URL-check, so
+// its own pattern decides what survives — and that pattern has to keep the
+// "#"-upload marker too, or a poster an external ingest or pipe step placed in
+// the cache dir is stripped before the end-of-pipeline upload can self-host it
+// (D115). Only the marker form joins: a dangerous scheme still goes.
+func TestSanitizeKeepsPosterUploadMarker(t *testing.T) {
+	got := runMod(t, "#sanitize", `<video src="#/clip.mp4" poster="#/clip-poster.jpg"></video>`+
+		`<video poster="javascript:alert(1)"></video><video poster="data:image/png;base64,AAAA"></video>`)
+	if !strings.Contains(got, `poster="#/clip-poster.jpg"`) {
+		t.Errorf("upload marker stripped from video poster: %q", got)
+	}
+	for _, bad := range []string{"javascript:", "data:"} {
+		if strings.Contains(got, bad) {
+			t.Errorf("dangerous poster %q survived: %q", bad, got)
+		}
+	}
+}
+
 func TestSanitizeURLSchemes(t *testing.T) {
 	got := runMod(t, "#sanitize", `<a href="tel:+15551234">c</a><a href="geo:37.78,-122.39">m</a>`+
 		`<a href="magnet:?xt=urn:btih:abc">t</a><a href="mailto:a@b.com">e</a>`+

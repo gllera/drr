@@ -1156,6 +1156,44 @@ func TestSelfhostMarkerRoundTripsToAssetsKey(t *testing.T) {
 	}
 }
 
+// A poster an external ingest command placed in the cache dir rides #sanitize
+// as its "#"-marker and the upload step self-hosts it, like the video beside
+// it (D115). The poster pattern used to stop at http(s):// and assets/, so
+// #sanitize stripped the marker and the poster never reached the store.
+func TestIngestPosterMarkerSurvivesSanitizeToAssetsKey(t *testing.T) {
+	const poster = "\xff\xd8\xff\xe0\x00\x10JFIF-a-poster-frame"
+	be := tempStore(t)
+	af := newAssetFetcher(be, 1<<20, "")
+	cacheDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(cacheDir, "frame.jpg"), []byte(poster), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ctx := mod.WithCacheDir(context.Background(), cacheDir)
+
+	item := &mod.RawItem{Content: `<video src="https://cdn.example.com/v.mp4" poster="#frame.jpg" controls></video>`}
+	if err := mod.New().Process(ctx, "#sanitize", item); err != nil {
+		t.Fatalf("sanitize: %v", err)
+	}
+	out, err := mod.RewriteAttrs(item.Content, func(local string) (string, bool, error) {
+		key, err := af.UploadCacheRef(ctx, cacheDir, local)
+		if err != nil {
+			return "", false, err
+		}
+		return key, true, nil
+	})
+	if err != nil {
+		t.Fatalf("upload step: %v", err)
+	}
+
+	wantKey := contentHashKey(".jpg", sha256.Sum256([]byte(poster)))
+	if !strings.Contains(out, `poster="`+wantKey+`"`) {
+		t.Fatalf("content %q does not carry the self-hosted poster %q", out, wantKey)
+	}
+	if got := string(readKey(t, be, wantKey)); got != poster {
+		t.Errorf("stored bytes = %q, want %q", got, poster)
+	}
+}
+
 // A publisher re-dating an existing post (same GUID, higher pub) on a later
 // fetch must NOT advance the persisted Watermark — otherwise a genuinely-new
 // article dated between the old and bumped value is permanently dropped.
