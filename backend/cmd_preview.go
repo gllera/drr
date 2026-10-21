@@ -128,9 +128,11 @@ func resolveProbe(ctx context.Context, recipeName, ingestOverride string, secret
 // previewURL is renderPreview over the store's own recipes — the one entry
 // point `drr preview`, POST /api/preview and drr_preview_feed share. The
 // recipes are read in a short read-only scope that closes before the network
-// preview starts.
+// preview starts. A remote preview's refusal names `drr recipe set`, which
+// stores the command (a preview stores nothing, so `drr preview` would leave
+// the remote one refused).
 func previewURL(ctx context.Context, recipeName string, pipeOverride []string, ingestOverride string, secretsOverride []string, rawURL string) ([]*Item, error) {
-	recipes, err := probeRecipes(ctx, "drr preview", ingestOverride, pipeOverride)
+	recipes, err := probeRecipes(ctx, "drr recipe set", ingestOverride, pipeOverride)
 	if err != nil {
 		return nil, err
 	}

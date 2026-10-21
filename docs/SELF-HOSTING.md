@@ -31,9 +31,9 @@ uses `example.com` placeholders and example paths; substitute your own. The desi
   with `#` runs as `/bin/sh -c` as the `drr` user, which reads `drr.yaml` and its secrets. Over
   HTTP, through the reader's management dialogs, the admin API or `/mcp`, a write or a probe
   (preview, resolve) may use such a command only when the store already holds that exact string on
-  a feed or a recipe; a new one is refused with a 400 naming the CLI command that adds it
-  (`drr recipe set`, `drr feed add`/`upd`, `drr preview`). The CLI and stdio `drr mcp`, local
-  processes with the operator's trust, may add one.
+  a feed or a recipe; a new one is refused with a 400 naming the CLI command that stores it
+  (`drr recipe set`, `drr feed add`/`upd`; `drr preview` runs one locally and stores nothing). The
+  CLI and stdio `drr mcp`, local processes with the operator's trust, may add one.
 
 ## 2. Install
 

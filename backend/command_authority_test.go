@@ -85,7 +85,9 @@ func TestAPIRefusesNewCommands(t *testing.T) {
 			func(t *testing.T, ingest string, pipe []string, _ string) string {
 				return probeBody(t, map[string]any{"ingest": ingest, "pipe": pipe})
 			}, both, false},
-		{"preview", "POST", "/api/preview", "drr preview",
+		// A preview stores nothing: its refusal names the command that stores
+		// the string, after which the remote preview runs it.
+		{"preview", "POST", "/api/preview", "drr recipe set",
 			func(t *testing.T, ingest string, pipe []string, rss string) string {
 				return probeBody(t, map[string]any{"url": rss, "ingest": ingest, "pipe": pipe})
 			}, both, true},
@@ -223,8 +225,8 @@ func TestMCPOverHTTPRefusesNewCommands(t *testing.T) {
 		{"drr_add_feed", "drr feed add -p", map[string]any{"title": "P", "url": "https://p.example/feed", "pipe": []string{step}}},
 		{"drr_update_feed", "drr feed upd -i", map[string]any{"id": 0, "ingest": ingest}},
 		{"drr_update_feed", "drr feed upd -p", map[string]any{"id": 0, "pipe": []string{step}}},
-		{"drr_preview_feed", "drr preview -i", map[string]any{"url": "https://x.example/f", "ingest": ingest}},
-		{"drr_preview_feed", "drr preview -p", map[string]any{"url": rss, "pipe": []string{step}}},
+		{"drr_preview_feed", "drr recipe set -i", map[string]any{"url": "https://x.example/f", "ingest": ingest}},
+		{"drr_preview_feed", "drr recipe set -p", map[string]any{"url": rss, "pipe": []string{step}}},
 		{"drr_resolve_feed", "drr feed add -i", map[string]any{"url": "https://x.example/f", "ingest": ingest}},
 	}
 	cs := mcpHTTPSession(t)
