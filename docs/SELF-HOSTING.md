@@ -180,12 +180,22 @@ Validate as the user Caddy runs as before a reload (`sudo -u caddy caddy validat
 - A **file-based user backend** with one account.
 - An **access-control rule** for the drr hostname (`domain: drr.example.com`), `two_factor` or
   `one_factor` at your choice.
-- **The portal on the drr host itself, under a path**: `server.address: tcp://:9091/auth`, the
-  `@portal` route above, and a session cookie with `domain: drr.example.com` and
-  `authelia_url: https://drr.example.com/auth`. A separate `auth.example.com` with the cookie on
-  the parent domain would send that cookie to every sibling site, and this one unlocks an admin API
-  that rewrites the store and runs the commands it holds. A passkey is bound to the portal's
-  hostname, so decide this before enrolling one.
+- **The session cookie**, in one of two shapes:
+  - **Host-only (recommended):** the portal on the drr host itself, under a path:
+    `server.address: tcp://:9091/auth`, the `@portal` route above, and a session cookie with
+    `domain: drr.example.com` and `authelia_url: https://drr.example.com/auth`. Only this host
+    ever receives the cookie. A passkey is bound to the portal's hostname, so decide this before
+    enrolling one.
+  - **Parent domain (what a shared-login estate uses, D124):** a portal on its own host
+    (`auth.example.com`, a site block that proxies to `127.0.0.1:9091` with no gate, in place of
+    the `@portal` route) and one cookie with `domain: example.com`, so one login covers every
+    gated site. The blast radius is every sibling host of the parent domain: each one receives
+    the cookie, tunnel-proxied hosts and any unmaintained public binary included, and a
+    compromise or a log path on any of them can carry a session. The cookie is `HttpOnly` and
+    `Secure`, so exposure needs such a sibling first, but what it unlocks is the admin API,
+    which rewrites the store and runs the commands the store already holds (since D114 it
+    cannot add a new one, section 1, which lowers the stakes). Choose it only when every sibling
+    is yours and kept patched; section 7 has the check.
 - The **filesystem notifier** is enough for one user.
 
 Authelia's own documentation is the configuration reference; this states only the shape drr needs.
@@ -283,6 +293,9 @@ at startup and keeps only its hash, so the old token works until the restart.
   It answers with `result.serverInfo.name` `"drr"`. An unauthenticated
   `POST https://drr.example.com/mcp` answering `401` is the healthy state; a redirect to the portal
   means the Caddyfile still gates `/mcp`.
+- The session cookie's scope: `curl -sI https://auth.example.com/` (the portal's host) and read any
+  `Set-Cookie` of the session cookie. No `Domain=` attribute is the host-only shape; `Domain=` a
+  parent domain is the shared one (section 4), which is a choice to re-confirm, not a default.
 - `drr store check` (as the service user) checks the store's consistency; it reads only, and exits
   4 on an inconsistency.
 - A one-shot `drr fetch` exits 3 ("store busy") when a write met the store's lock past the busy
