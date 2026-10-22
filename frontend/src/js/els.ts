@@ -40,7 +40,6 @@ export const el = {
    laneNext: q<HTMLButtonElement>(".srr-lane-next"),
    source: q(".srr-source"),
    date: q(".srr-date"),
-   desk: q(".srr-desk"),
    searchbar: q(".srr-searchbar"),
    searchInput: q<HTMLInputElement>(".srr-search-input"),
    searchClear: q<HTMLButtonElement>(".srr-search-clear"),

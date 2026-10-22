@@ -61,8 +61,8 @@ const $titleVisible = (p: Page) => p.$eval(".srr-title", (e) => (e as HTMLElemen
 const $rowVisible = (p: Page) => p.$eval(".srr-title-row", (e) => (e as HTMLElement).offsetParent !== null)
 const $rowHref = (p: Page) => p.$eval(".srr-open-original", (e) => e.getAttribute("href"))
 const $titleText = (p: Page) => p.$eval(".srr-title", (e) => e.textContent)
-const $deskVisible = (p: Page) => p.$eval(".srr-desk", (e) => (e as HTMLElement).offsetParent !== null)
-const $deskText = (p: Page) => p.$eval(".srr-desk", (e) => e.textContent)
+// The kicker is source · dateline: no tag (D133).
+const $kickerText = (p: Page) => p.$eval(".srr-kicker", (e) => (e as HTMLElement).innerText)
 
 // Click the list row whose title matches (rows are <a> with intercepted clicks).
 describe("browser: titleless feeds (reader hides the duplicate heading)", () => {
@@ -80,7 +80,7 @@ describe("browser: titleless feeds (reader hides the duplicate heading)", () => 
       baseUrl = d.baseUrl
 
       // The titleless feeds are created via `feed apply` (offline) with no_title:true;
-      // micro also carries a tag (the reader desk reads the feed's tag).
+      // micro also carries a tag, which the reader's kicker leaves out (D133).
       const applyDir = mkdtempSync(join(tmpdir(), "drr-titleless-apply-"))
       const applyFile = join(applyDir, "micro.json")
       writeFileSync(
@@ -91,7 +91,6 @@ describe("browser: titleless feeds (reader hides the duplicate heading)", () => 
       const wallFile = join(applyDir, "wall.json")
       writeFileSync(wallFile, JSON.stringify({ title: "Wall", url: `${feeds.url}/wall.xml`, no_title: true }))
       await d.drr("feed", "apply", "-f", wallFile)
-      // News is left untagged → its desk stays empty/hidden.
       await d.drr("feed", "add", "-t", "News", "-u", `${feeds.url}/news.xml`)
       await d.drr("fetch")
       rmSync(applyDir, { recursive: true, force: true })
@@ -122,9 +121,8 @@ describe("browser: titleless feeds (reader hides the duplicate heading)", () => 
          // it points at the article link.
          expect(await $rowVisible(page)).toBe(true)
          expect(await $rowHref(page)).toBe("http://example.com/micro/0")
-         // The desk shows the feed's tag (as a hashtag) above the byline.
-         expect(await $deskVisible(page)).toBe(true)
-         expect(await $deskText(page)).toBe("#updates")
+         // The kicker leaves the feed's tag out (D133).
+         expect(await $kickerText(page)).not.toMatch(/updates/i)
          // The article's actions stay on the kicker's line (D97 addendum 2),
          // right of the date, outside the permalink, and a click there is theirs.
          const m = await page.evaluate(() => {
@@ -278,8 +276,6 @@ describe("browser: titleless feeds (reader hides the duplicate heading)", () => 
          expect(await $titleText(page)).toBe("news title 0")
          // The ↗ is there on ordinary feeds too, pointing at the article.
          expect(await $rowHref(page)).toBe("http://example.com/news/0")
-         // News is untagged → the desk stays hidden.
-         expect(await $deskVisible(page)).toBe(false)
       } finally {
          await close()
       }

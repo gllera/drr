@@ -42,18 +42,17 @@ export interface ArticleRefs {
    // The ↗ permalink among the reader's actions; the pager's preview has none.
    open?: HTMLAnchorElement
    source: HTMLElement
-   desk: HTMLElement
    date: HTMLElement
    title: HTMLElement
    content: HTMLElement
 }
 
-// `feed` is read for two fields only, `nt` and `tag`; the reader and the pager
-// both pass the resident state's Feed.
+// `feed` is read for one field only, `nt`; the reader and the pager both pass the
+// resident state's Feed.
 export function paintMasthead(
    refs: ArticleRefs,
    article: IArticleWire,
-   feed: { readonly nt?: boolean; readonly tag?: string } | undefined,
+   feed: { readonly nt?: boolean } | undefined,
    base: URL,
 ): void {
    // Titleless feeds (Telegram-style: the title is just the content's first line)
@@ -61,11 +60,9 @@ export function paintMasthead(
    refs.root.classList.toggle("srr-reader-titleless", !!feed?.nt)
    // Key the masthead to the article's source color (same ramp as the list rails).
    stampSrc(refs.root, article.f)
+   // The kicker is the source and the dateline; the feed's tag is not shown
+   // (D133: the lane capsule names a tag lane).
    refs.source.textContent = data.feedTitle(article.f)
-   // Desk/section: the feed's tag as a hashtag ("#" is real text so it shares the
-   // tag's ink; the "·" separator is CSS). Empty for an untagged feed → the
-   // .srr-desk row is hidden (:not(:empty)).
-   refs.desk.textContent = feed?.tag ? "#" + feed.tag : ""
    // t/l are omitempty on the wire — an untitled article must not render "undefined"
    refs.title.textContent = article.t ?? ""
 

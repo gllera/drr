@@ -39,7 +39,6 @@ const readerRefs: ArticleRefs = {
    titleRow: el.titleRow,
    open: el.openOriginal,
    source: el.source,
-   desk: el.desk,
    date: el.date,
    title: el.title,
    content: el.content,
@@ -330,7 +329,7 @@ export function render(o: IShowFeed) {
    model.readerPainted.set(true)
    el.article.classList.remove("srr-reader-empty")
    const feed = data.db.feeds[o.article.f]
-   // Source tint, source name, desk, title, permalink and dateline in one call —
+   // Source tint, source name, title, permalink and dateline in one call —
    // shared with the pager's preview page, so the two surfaces cannot drift (the
    // per-field prose lives in article-view.ts paintMasthead).
    paintMasthead(readerRefs, o.article, feed, PACK_BASE)
@@ -432,7 +431,6 @@ function renderEmptyReader(o: IShowFeed, resting = false) {
    el.article.classList.add("srr-reader-empty")
    el.article.classList.remove("srr-reader-titleless")
    delete el.article.dataset.src
-   el.desk.textContent = ""
    el.title.textContent = ""
    el.openOriginal.removeAttribute("href")
    el.openOriginal.hidden = true

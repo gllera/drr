@@ -409,7 +409,7 @@ const SKELETON = `
          <div class="srr-search-note"></div></div>
       <article class="srr-reader" hidden>
          <div class="srr-masthead">
-            <div class="srr-title-row"><div class="srr-kicker"><span class="srr-source"></span><span class="srr-desk"></span><time class="srr-date"></time></div><h1 class="srr-title" tabindex="-1"></h1></div>
+            <div class="srr-title-row"><div class="srr-kicker"><span class="srr-source"></span><time class="srr-date"></time></div><h1 class="srr-title" tabindex="-1"></h1></div>
             <div class="srr-article-actions">
                <button class="srr-keep-unread" type="button" aria-pressed="false" disabled></button>
                <button class="srr-save" type="button" aria-pressed="false" disabled></button>
@@ -3033,24 +3033,18 @@ describe("reader dateline + permalink structure", () => {
    })
 })
 
-describe("reader desk (the article's tag, shown above the byline)", () => {
-   it("fills the desk with the feed's tag", async () => {
+// The kicker is the source and the dateline: the feed's tag left it (D133),
+// the lane capsule at the bottom naming a tag lane.
+describe("reader kicker (source · dateline, no tag)", () => {
+   it("shows a tagged feed's article without its tag", async () => {
       await boot()
       data.db.feeds = { 3: { tag: "ofertas" } } as unknown as import("./data").State["feeds"]
       nav.fromHash.mockResolvedValue(showFeed({ article: { f: 3, a: 0, p: 0, t: "Deal", l: "", c: "<p>x</p>" } }))
       hashTo("#3")
       await flush()
-      // CSS uppercases it; app.ts prepends the "#". :not(:empty) reveals it.
-      expect((document.querySelector(".srr-desk") as HTMLElement).textContent).toBe("#ofertas")
-   })
-
-   it("leaves the desk empty (hidden) for an untagged feed", async () => {
-      await boot()
-      data.db.feeds = { 1: {} } as unknown as import("./data").State["feeds"]
-      nav.fromHash.mockResolvedValue(showFeed({ article: { f: 1, a: 0, p: 0, t: "Plain", l: "", c: "<p>x</p>" } }))
-      hashTo("#4")
-      await flush()
-      expect((document.querySelector(".srr-desk") as HTMLElement).textContent).toBe("")
+      const kicker = document.querySelector(".srr-kicker") as HTMLElement
+      expect(kicker.querySelector(".srr-desk")).toBeNull()
+      expect(kicker.textContent).not.toContain("ofertas")
    })
 })
 

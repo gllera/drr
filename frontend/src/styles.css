@@ -141,28 +141,6 @@ video {
    white-space: nowrap;
 }
 
-/* Desk/section the dispatch is filed under (the feed's tag) — a hashtag after
-   the source name ("source · #SECTION"). Inherits the kicker's mono / uppercase
-   / tracking; muted so the colored source name stays the anchor. The "·"
-   separator matches the dateline's; the "#" marking it as a tag is real text
-   (app.ts prepends it to the feed's tag, so it shares the tag's ink).
-   `:not(:empty)` hides the desk (and the separator) for an untagged feed.
-   flex-shrink:0 keeps the short tag intact and lets the source ellipsize when
-   space is tight. */
-.srr-desk {
-   display: none;
-   flex-shrink: 0;
-   font-weight: 600;
-}
-.srr-desk:not(:empty) {
-   display: inline;
-}
-.srr-desk:not(:empty)::before {
-   content: "·";
-   color: var(--faint);
-   margin: 0 0.4rem;
-}
-
 /* Titleless feeds: the heading is hidden; the source · date kicker stays, the
    actions on its line. */
 .srr-reader-titleless .srr-title {

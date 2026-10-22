@@ -177,11 +177,9 @@ function ensurePage(): { box: HTMLElement; refs: ArticleRefs } {
    kicker.className = "srr-kicker"
    const source = document.createElement("span")
    source.className = "srr-source"
-   const desk = document.createElement("span")
-   desk.className = "srr-desk"
    const date = document.createElement("time")
    date.className = "srr-date"
-   kicker.append(source, desk, date)
+   kicker.append(source, date)
    const title = document.createElement("h1")
    title.className = "srr-title"
    title.dir = "auto" // as index.html's reader <h1>: an RTL headline must break the same way on both pages
@@ -191,7 +189,7 @@ function ensurePage(): { box: HTMLElement; refs: ArticleRefs } {
    root.append(titleRow, content)
    box.append(root)
    document.body.appendChild(box)
-   page = { box, refs: { root, titleRow, source, desk, date, title, content } }
+   page = { box, refs: { root, titleRow, source, date, title, content } }
    return page
 }
 
@@ -276,7 +274,6 @@ async function fillPage(s: PagerSide): Promise<void> {
    const my = ++fillTok
    const { box, refs } = ensurePage()
    refs.source.textContent = ""
-   refs.desk.textContent = ""
    refs.date.textContent = ""
    refs.title.textContent = ""
    refs.content.replaceChildren()

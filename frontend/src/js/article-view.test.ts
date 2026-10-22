@@ -14,14 +14,13 @@ function makeRefs(): ArticleRefs {
    root.className = "srr-reader"
    root.innerHTML =
       '<div class="srr-title-row"><div class="srr-kicker">' +
-      '<span class="srr-source"></span><span class="srr-desk"></span><time class="srr-date"></time>' +
+      '<span class="srr-source"></span><time class="srr-date"></time>' +
       '</div><h1 class="srr-title"></h1></div><a class="srr-open-original" hidden></a><div class="srr-content"></div>'
    return {
       root,
       titleRow: root.querySelector(".srr-title-row") as HTMLElement,
       open: root.querySelector(".srr-open-original") as HTMLAnchorElement,
       source: root.querySelector(".srr-source") as HTMLElement,
-      desk: root.querySelector(".srr-desk") as HTMLElement,
       date: root.querySelector(".srr-date") as HTMLElement,
       title: root.querySelector(".srr-title") as HTMLElement,
       content: root.querySelector(".srr-content") as HTMLElement,
@@ -36,11 +35,12 @@ describe("paintMasthead", () => {
       refs = makeRefs()
    })
 
-   it("fills source, title, desk and the source tint", () => {
+   it("fills source, title and the source tint, and leaves the tag out", () => {
       paintMasthead(refs, { f: 7, a: 1, t: "Headline", l: "https://ex.com/a", c: "<p>x</p>" }, { tag: "world" }, base)
       expect(refs.source.textContent).toBe("The Wire")
       expect(refs.title.textContent).toBe("Headline")
-      expect(refs.desk.textContent).toBe("#world")
+      // The kicker is source · dateline; the feed's tag is not shown (D133).
+      expect(refs.root.textContent).not.toContain("world")
       expect(refs.root.dataset.src).toBeDefined()
       // The headline is plain text; the ↗ link carries the permalink (D132).
       expect(refs.open!.getAttribute("href")).toBe("https://ex.com/a")
@@ -51,7 +51,6 @@ describe("paintMasthead", () => {
    it("renders an untitled article as empty text, never the string undefined", () => {
       paintMasthead(refs, { f: 7, a: 1, c: "<p>x</p>" }, undefined, base)
       expect(refs.title.textContent).toBe("")
-      expect(refs.desk.textContent).toBe("")
    })
 
    it("refuses a javascript: permalink", () => {
