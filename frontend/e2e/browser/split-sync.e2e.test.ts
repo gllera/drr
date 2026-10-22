@@ -1,10 +1,10 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest"
-import type { Browser } from "puppeteer"
+import type { Browser, Page } from "puppeteer"
 
 import { startDrr, type DrrServe } from "../drr-serve"
 import type { FeedServer } from "../harness"
 import { launchBrowser, waitList, waitReader } from "./helpers"
-import { api, drain, settled, sleep } from "./kit"
+import { api, drain, frames, settled, sleep, waitFlag } from "./kit"
 import { clickRow, hitTest, seedSplit, splitFeeds, visible, waitOpened, withPage } from "./split-kit"
 
 // The split view (body.srr-split, ≥1000px), continued: split.e2e.test.ts's later
@@ -12,7 +12,8 @@ import { clickRow, hitTest, seedSplit, splitFeeds, visible, waitOpened, withPage
 // the one file was the browser suite's longest, the floor under its wall time).
 // The same store (split-kit.ts), one drr serve for the file, the read state reset
 // before each case, and each case in a fresh context. These keep the two panes in
-// step: a re-tapped row and the row's ★ agreeing with the reader, the resting
+// step: a re-tapped row and the row's ★ agreeing with the reader, Keep unread
+// following the pane's article under a lane that does not hold it, the resting
 // placeholder and Next, a lane change re-filtering the pane, the cursor handed
 // back on re-entering split, printing, the narrow-viewport regression (single
 // surface, exactly as before), a live viewport crossing, a new lane's
@@ -110,7 +111,7 @@ describe("browser: split view (two-pane desktop), the panes kept in step", () =>
                }
             })
 
-         // …from the reader's button.
+         // …from the reader's button (★ on the article's kicker line, D97 addendum 2).
          await p.click(".srr-save")
          await p.waitForFunction(() => !!document.querySelector(".srr-row-current.srr-row-saved"), { timeout: 10_000 })
          expect(await state()).toEqual({ rowStar: true, rowAria: "true", button: true })
@@ -131,6 +132,91 @@ describe("browser: split view (two-pane desktop), the panes kept in step", () =>
             timeout: 10_000,
          })
          expect(await state()).toEqual({ rowStar: false, rowAria: "false", button: false })
+      })
+   })
+
+   // Keep unread is the read flag of the article the pane shows, whatever the
+   // list's lane holds (D97 follow-up). A query it does not match, or a
+   // Show-read flip, leaves the article in the reader over a view with no card
+   // for it — a search never asks about a non-match, and an entered lane's view
+   // is the view over nothing until it opens (D126) — and the button read it
+   // as kept unread: pressed, its presses marking it read, which it already
+   // was. It reads it read, a press keeps it unread on the server, a press
+   // again reads it.
+   describe("Keep unread follows the pane's article over a lane that does not hold it", () => {
+      const waitKeep = (p: Page, pressed: boolean) =>
+         p.waitForFunction(
+            (w) => document.querySelector(".srr-keep-unread")?.getAttribute("aria-pressed") === w,
+            { timeout: 20_000 },
+            String(pressed),
+         )
+      const $keep = (p: Page) => p.$eval(".srr-keep-unread", (e) => e.getAttribute("aria-pressed"))
+      const $title = (p: Page) => p.evaluate(() => document.querySelector(".srr-title")?.textContent)
+      // Open `title` in the reader beside the pane: read on the server, the
+      // toggle armed and not pressed.
+      const openRead = async (p: Page, title: string): Promise<number> => {
+         await p.setViewport({ width: 1280, height: 900 })
+         await p.goto(`${baseUrl}#!`, { waitUntil: "load" })
+         await waitList(p)
+         await clickRow(p, title)
+         const id = await api(d).idOf(title)
+         await drain(p)
+         await waitFlag(d, id, true)
+         await waitKeep(p, false)
+         return id
+      }
+      // Two presses: kept unread on the server and pressed, then read again.
+      const pressTwice = async (p: Page, id: number) => {
+         await p.click(".srr-keep-unread")
+         await waitKeep(p, true)
+         await drain(p)
+         await waitFlag(d, id, false)
+         await p.click(".srr-keep-unread")
+         await waitKeep(p, false)
+         await drain(p)
+         await waitFlag(d, id, true)
+      }
+
+      it("under a query that does not match it", async () => {
+         await withPage(browser, async (p) => {
+            const id = await openRead(p, "news title 2")
+            await p.keyboard.press("/")
+            await p.waitForFunction(() => document.body.classList.contains("srr-searching"), { timeout: 20_000 })
+            await p.keyboard.type("sport")
+            await p.waitForFunction(
+               () =>
+                  [...document.querySelectorAll(".srr-list a.srr-row")].some((r) => /sport/i.test(r.textContent || "")),
+               { timeout: 20_000 },
+            )
+            await frames(p, 5)
+            expect(await $title(p)).toBe("news title 2") // the reader kept it, no row of the matches
+            expect(await $keep(p)).toBe("false")
+            await pressTwice(p, id)
+         })
+      })
+
+      it("after a Show-read flip", async () => {
+         await withPage(browser, async (p) => {
+            const id = await openRead(p, "news title 3")
+            await p.evaluate(() => document.querySelector<HTMLElement>(".srr-lane-name")?.click())
+            await p.waitForFunction(() => !!document.querySelector(".srr-picker-showread"), { timeout: 20_000 })
+            await p.evaluate(() => document.querySelector<HTMLElement>(".srr-picker-showread")?.click())
+            await sleep(400)
+            await p.keyboard.press("Escape")
+            await settled(p)
+            // Show read on: the pane lists the read article it shows.
+            await p.waitForFunction(
+               () =>
+                  [...document.querySelectorAll(".srr-list a.srr-row")].some(
+                     (r) => r.querySelector(".srr-row-title")?.textContent === "news title 3",
+                  ),
+               { timeout: 20_000 },
+            )
+            await frames(p, 5)
+            expect(await $title(p)).toBe("news title 3")
+            expect(await $keep(p)).toBe("false")
+            await pressTwice(p, id)
+         })
       })
    })
 

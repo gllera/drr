@@ -161,13 +161,24 @@ export function paintSaveButton(canSave: boolean, saved: boolean): void {
    el.save.setAttribute("aria-label", saved ? "Unsave article" : "Save article")
 }
 
+// The Keep unread toggle beside ★ on the kicker line (D97 addendum 2): pressed
+// while the article's effective flag is unread, which a landing never leaves it
+// (D79), so pressed means "kept unread" — by this button, `u`, the mark menu,
+// or another device. Disabled with no article, as ★ is. Its name is fixed: the
+// state is aria-pressed's to say.
+export function paintKeepUnread(canKeep: boolean, unread: boolean): void {
+   el.keepUnread.disabled = !canKeep
+   el.keepUnread.setAttribute("aria-pressed", String(unread))
+}
+
 // Land a freshly rendered article at the top AND resync the controls' scroll
 // baseline (restore them full size, re-zero the baseline — see
-// gestures.resetScroll). The list does this after its own programmatic
-// scrolls; the reader must too. Relying on the scrollTo(0,0) scroll event alone
-// to restore the controls is unsound: that event doesn't fire when we're
-// already at y=0, and on mobile it can be coalesced or read a stale downward
-// delta (URL-bar dynamics) — leaving the previous article's compact controls
+// gestures.resetScroll). The list does this after its own jumps (its
+// compensations only rebase); the reader must too. Relying on the
+// scrollTo(0,0) scroll event alone to restore the controls is unsound: that
+// event doesn't fire when we're already at y=0, and on mobile it can be
+// coalesced or read a stale downward delta
+// (URL-bar dynamics) — leaving the previous article's compact controls
 // on arrival, with no way to scroll up past the top to bring them back.
 function scrollReaderTop() {
    window.scrollTo(0, 0)
@@ -404,8 +415,9 @@ export function render(o: IShowFeed) {
 // show the SAME directed empty state the list uses (empty-state.ts) so both
 // surfaces speak one wire voice — search / caught-up / saved / filtered wording,
 // keyed off the same nav state. The article chrome (source · date · h1) is hidden
-// via .srr-reader-empty; prev/save are disabled — a placeholder has nothing to
-// save and no left neighbor. Next follows o.has_right: the dead-end placeholders
+// via .srr-reader-empty; prev, ★ and Keep unread are disabled (the two through
+// their effects, over readerPainted) — a placeholder has nothing to save or keep
+// unread and no left neighbor. Next follows o.has_right: the dead-end placeholders
 // (caught-up / no-match) disable it, but the "not started" one arrives ARMED
 // (nav.switchFilter) — a →/D/swipe/click steps onto the first unread, so reading
 // starts from the reader without a detour through the list; its pill carries the

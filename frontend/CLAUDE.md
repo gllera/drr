@@ -114,6 +114,9 @@ Leaves: `model.ts` and `signals.ts` (the reactive store), `keys.ts` (every stora
   `refresh.requestRefresh()`, then a re-read of the snapshot.
 - **Every dialog opens through `dialog.ts`** (D127): a native `<dialog>` shown modal, so the
   last one opened is on top and its keys never reach the picker or `app.ts`'s keymap.
+- **Nothing interactive inside the permalink**: the reader's masthead `a.srr-title-row` is one
+  link, so the article's actions (Keep unread and ★, D97 addendum 2) are its siblings in
+  `.srr-masthead`, never inside it.
 - **Content URLs** (spec §2.6 item 4): a URL in an article that resolves to this origin is kept only
   when it is exactly `/assets/<key>`; `ping` and `background` are dropped. Third-party media loads
   directly.

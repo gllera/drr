@@ -372,6 +372,19 @@ function toggleSave() {
    nav.toggleSaved(chron)
 }
 
+// The kicker's Keep unread toggle (D97 addendum 2), over the article on
+// screen: a read article is kept unread (`u`'s act, sticking until a landing
+// shows it again, D79), a kept-unread one is read again. The flag is the one
+// the button is painted from (nav.isShownRead), so a press always does what
+// it shows. A mark, not a navigation — off the guard mutex, as ★ is; the
+// button repaints from the overlay the mark moves (effects.ts keepUnread).
+function toggleKeepUnread() {
+   const chron = nav.currentChron()
+   if (chron < 0) return
+   if (nav.isShownRead(chron)) nav.markCurrentUnread()
+   else nav.markCurrentRead()
+}
+
 // RDR12 — the unread total, surfaced where an installed app is actually looked
 // at: the launcher badge and the tab title.
 //
@@ -1073,14 +1086,15 @@ async function init() {
    })
 
    // The list opens an article in the reader through the same guard mutex as
-   // every other navigation. The scroll callback resyncs the controls'
-   // compaction baseline after the list's anchor jump / prepend compensation —
-   // the list's own (under split, the reading column's compacted controls stay
-   // as they are while the pane beside them pages).
+   // every other navigation. The scroll pair resyncs the controls' compaction
+   // baseline after the list's programmatic scrolls — the list's own (under
+   // split, the reading column's compacted controls stay as they are while the
+   // pane beside them pages): a jump restores the list's controls, a trim's or
+   // a prepend's compensation keeps them as they are (list.ts ScrollSync).
    list.setup(
       el.listView,
       (chron) => void openArticle(chron),
-      () => gestures?.resetScroll("list"),
+      { reset: () => gestures?.resetScroll("list"), rebase: () => gestures?.rebaseScroll("list") },
       // A scroll-paging failure (a failed /api/list page: a network drop, a
       // timeout, a 5xx) surfaces here; the retry rebuilds the list at the
       // current anchor, same recovery as a failed initial render.
@@ -1145,6 +1159,7 @@ async function init() {
       commitListHash,
    })
    el.save.addEventListener("click", () => !el.save.disabled && toggleSave())
+   el.keepUnread.addEventListener("click", () => !el.keepUnread.disabled && toggleKeepUnread())
 
    // (There was a "pins-purged" listener here. It reset the pin registry after
    // the SW's gen-change purge of the PINNED bucket — but `gen` was retired at
@@ -1291,6 +1306,8 @@ async function init() {
          chromeOf: nav.chromeOf,
          applyChrome: reader.applyChrome,
          paintSaveButton: reader.paintSaveButton,
+         isShownRead: nav.isShownRead,
+         paintKeepUnread: reader.paintKeepUnread,
          paintLaneLabel: reader.paintLaneLabel,
          paintReadCount: reader.paintReadCount,
          restingState: nav.restingState,

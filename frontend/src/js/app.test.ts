@@ -143,6 +143,10 @@ const nav = vi.hoisted(() => {
       canMarkLaneRead: vi.fn(() => false),
       markLaneRead: vi.fn((): { flipped: number; undo: () => void } | null => null),
       markCurrentUnread: vi.fn(),
+      // The kicker's Keep unread released (D97 addendum 2), and the flag it
+      // reads: the mock's articles are read unless a case says otherwise.
+      markCurrentRead: vi.fn(),
+      isShownRead: vi.fn<(id: number) => boolean>(() => true),
       // The [ALL] unread the badge and the title lead with (design §5.1).
       allUnread: vi.fn(() => 0),
       // One lane's unread — the picker's badges, and the Read pill's count.
@@ -380,10 +384,12 @@ vi.mock("./sanitize", async (importOriginal) => {
 })
 
 const gestures = vi.hoisted(() => {
-   // One stable resetScroll instance the setupGestures() result closes over, so
-   // tests can assert the reader render path restores the controls through it.
+   // One stable resetScroll / rebaseScroll pair the setupGestures() result
+   // closes over, so tests can assert the reader render path restores the
+   // controls through it, and the list's compensations only rebase them.
    const resetScroll = vi.fn()
-   return { resetScroll, setupGestures: vi.fn(() => ({ resetScroll })) }
+   const rebaseScroll = vi.fn()
+   return { resetScroll, rebaseScroll, setupGestures: vi.fn(() => ({ resetScroll, rebaseScroll })) }
 })
 vi.mock("./gestures", () => gestures)
 
@@ -402,7 +408,13 @@ const SKELETON = `
       <div class="srr-searchbar"><input class="srr-search-input" /><button class="srr-search-clear"></button>
          <div class="srr-search-note"></div></div>
       <article class="srr-reader" hidden>
-         <a class="srr-title-row"><div class="srr-kicker"><span class="srr-source"></span><span class="srr-desk"></span><time class="srr-date"></time></div><h1 class="srr-title" tabindex="-1"></h1></a>
+         <div class="srr-masthead">
+            <a class="srr-title-row"><div class="srr-kicker"><span class="srr-source"></span><span class="srr-desk"></span><time class="srr-date"></time></div><h1 class="srr-title" tabindex="-1"></h1></a>
+            <div class="srr-article-actions">
+               <button class="srr-keep-unread" type="button" aria-pressed="false" disabled></button>
+               <button class="srr-save" type="button" aria-pressed="false" disabled></button>
+            </div>
+         </div>
          <div class="srr-content"></div></article>
       <div class="srr-list" hidden></div>
       <nav class="srr-toolbar">
@@ -424,7 +436,6 @@ const SKELETON = `
             </button>
             <button class="srr-prev" disabled></button>
             <button class="srr-next" disabled><span class="srr-next-count"></span></button>
-            <button class="srr-save" disabled></button>
          </span>
          <button class="srr-player-dock" hidden><span class="srr-player-eq"></span></button>
       </nav>
@@ -1184,6 +1195,70 @@ describe("split view (body.srr-split)", () => {
          expect(save.getAttribute("aria-pressed")).toBe("true")
       } finally {
          nav.isSaved.mockImplementation(() => false)
+      }
+   })
+
+   // ★ and Keep unread ride the masthead's kicker line (D97 addendum 2), out of
+   // the floating controls: ★ moved, so its click and `b` still save the
+   // article on screen, and Keep unread toggles that article's read flag —
+   // `u`'s act while it is read, read again while it is kept unread.
+   it("★ on the kicker line saves the article on screen, by a click and by `b`", async () => {
+      await boot()
+      nav.fromHash.mockResolvedValue(showFeed({ has_left: true, has_right: true }))
+      seedCursor(2)
+      hashTo("#2")
+      await flush()
+      const save = document.querySelector(".srr-save") as HTMLButtonElement
+      expect(save.closest(".srr-article-actions")).not.toBeNull()
+      expect(save.closest(".srr-toolbar")).toBeNull()
+      expect(save.disabled).toBe(false)
+      save.click()
+      expect(nav.toggleSaved).toHaveBeenCalledTimes(1)
+      expect(nav.toggleSaved).toHaveBeenLastCalledWith(2)
+      expect(save.classList.contains("srr-saved")).toBe(true) // the mock saved it: the effect repainted
+      expect(save.getAttribute("aria-pressed")).toBe("true")
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "b", bubbles: true }))
+      expect(nav.toggleSaved).toHaveBeenCalledTimes(2)
+   })
+
+   it("Keep unread follows the article's read flag and toggles it: kept unread, then read again", async () => {
+      await boot()
+      nav.fromHash.mockResolvedValue(showFeed({ has_left: true, has_right: true }))
+      seedCursor(2)
+      hashTo("#2")
+      await flush()
+      const keep = document.querySelector(".srr-keep-unread") as HTMLButtonElement
+      try {
+         // Landed, so read: the toggle is armed and not pressed.
+         expect(keep.disabled).toBe(false)
+         expect(keep.getAttribute("aria-pressed")).toBe("false")
+         expect(nav.isShownRead).toHaveBeenLastCalledWith(2)
+         // A press keeps it unread: `u`'s act, and the overlay's move repaints it.
+         nav.markCurrentUnread.mockImplementationOnce(() => {
+            nav.isShownRead.mockReturnValue(false)
+            bumpRead()
+            return true
+         })
+         keep.click()
+         expect(nav.markCurrentUnread).toHaveBeenCalledTimes(1)
+         expect(nav.markCurrentRead).not.toHaveBeenCalled()
+         expect(keep.getAttribute("aria-pressed")).toBe("true")
+         // A press again reads it.
+         nav.markCurrentRead.mockImplementationOnce(() => {
+            nav.isShownRead.mockReturnValue(true)
+            bumpRead()
+            return true
+         })
+         keep.click()
+         expect(nav.markCurrentRead).toHaveBeenCalledTimes(1)
+         expect(nav.markCurrentUnread).toHaveBeenCalledTimes(1)
+         expect(keep.getAttribute("aria-pressed")).toBe("false")
+         // `u`, the mark menu or another device moving the flag moves the toggle too.
+         nav.isShownRead.mockReturnValue(false)
+         bumpRead()
+         expect(keep.getAttribute("aria-pressed")).toBe("true")
+      } finally {
+         nav.isShownRead.mockImplementation(() => true)
       }
    })
 
@@ -2060,14 +2135,22 @@ describe("reader render — the controls' scroll reset (resetScroll)", () => {
       expect(gestures.resetScroll).not.toHaveBeenCalledWith("list")
    })
 
-   // …and the list's, after its own programmatic scrolls (list.setup's
-   // onScroll), is the list's: the reading column's controls stay as they are.
-   it("the list's programmatic scroll resets the list's controls only", async () => {
+   // …and the list's, after its own programmatic scrolls (list.setup's scroll
+   // pair), is the list's: the reading column's controls stay as they are. A
+   // jump resets them; a trim's or a prepend's compensation is no jump and
+   // only rebases them (D97 follow-up), so a long list scrolled down stays
+   // compact across its page-ins.
+   it("the list's programmatic scroll resets the list's controls only; its compensation only rebases them", async () => {
       await boot()
-      const onScroll = list.setup.mock.calls.at(-1)?.[2] as () => void
+      const scroll = list.setup.mock.calls.at(-1)?.[2] as { reset: () => void; rebase: () => void }
       gestures.resetScroll.mockClear()
-      onScroll()
+      gestures.rebaseScroll.mockClear()
+      scroll.reset()
       expect(gestures.resetScroll).toHaveBeenCalledExactlyOnceWith("list")
+      expect(gestures.rebaseScroll).not.toHaveBeenCalled()
+      scroll.rebase()
+      expect(gestures.rebaseScroll).toHaveBeenCalledExactlyOnceWith("list")
+      expect(gestures.resetScroll).toHaveBeenCalledOnce()
    })
 
    // A crossing swaps the list's scroller and moves both surfaces: the reset
@@ -2183,10 +2266,14 @@ describe("reader placeholder — directed empty state (no matching articles)", (
       // the bare placeholder title is cleared.
       expect(reader.classList.contains("srr-reader-empty")).toBe(true)
       expect((document.querySelector(".srr-title") as HTMLElement).textContent).toBe("")
-      // Nothing to step to or save.
+      // Nothing to step to, save or keep unread.
       expect((document.querySelector(".srr-prev") as HTMLButtonElement).disabled).toBe(true)
       expect((document.querySelector(".srr-next") as HTMLButtonElement).disabled).toBe(true)
       expect((document.querySelector(".srr-save") as HTMLButtonElement).disabled).toBe(true)
+      expect((document.querySelector(".srr-keep-unread") as HTMLButtonElement).disabled).toBe(true)
+      expect((document.querySelector(".srr-keep-unread") as HTMLButtonElement).getAttribute("aria-pressed")).toBe(
+         "false",
+      )
    })
 
    it("keeps Next armed (enabled + the pill's count) on a placeholder with articles ahead", async () => {
@@ -2209,9 +2296,10 @@ describe("reader placeholder — directed empty state (no matching articles)", (
       const next = document.querySelector(".srr-next") as HTMLButtonElement
       expect(next.disabled).toBe(false)
       expect((document.querySelector(".srr-next-count") as HTMLElement).textContent).toBe("7")
-      // Prev/save stay dead — nothing behind, nothing to save.
+      // Prev/save/keep unread stay dead — nothing behind, nothing to save or keep.
       expect((document.querySelector(".srr-prev") as HTMLButtonElement).disabled).toBe(true)
       expect((document.querySelector(".srr-save") as HTMLButtonElement).disabled).toBe(true)
+      expect((document.querySelector(".srr-keep-unread") as HTMLButtonElement).disabled).toBe(true)
       // The armed button really starts reading: a click on a surface holding no
       // article opens the lane's landing (enterReader → listAnchor → goTo), never
       // a step from a cursor the list may have seeded.

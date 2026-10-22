@@ -18,7 +18,7 @@ import { startDrr, type DrrServe } from "../drr-serve"
 import { nItems, rssFeed } from "../fixtures"
 import { feedServer, type FeedServer } from "../harness"
 import { $rowTitles, $rowTop, launchBrowser, waitList, waitReader, waitTitle, withPage } from "./helpers"
-import { $controlsTop, api, drain, fetchInTurn, mark, openLaneSheet, openPage, since, sleep } from "./kit"
+import { $controlsTop, api, drain, fetchInTurn, mark, openLaneSheet, openPage, since, sleep, waitFlag } from "./kit"
 
 // Tagged 6-article store. Feeds seeded in turn (fetchInTurn, D75) → ids: news0,news1 (0,1)
 // · tech0,tech1 (2,3) · sport0,sport1 (4,5). Latest = sport1.
@@ -470,6 +470,73 @@ describe("browser: the reader over the read API", () => {
 
          await page.reload({ waitUntil: "load" })
          await waitList(page)
+         await page.waitForFunction(() => document.querySelectorAll(".srr-list a.srr-row").length === 1, {
+            timeout: 20000,
+         })
+         expect(await $rowTitles(page)).toEqual(["sport title 1"])
+      } finally {
+         await close()
+      }
+   })
+
+   // The article's actions on its kicker line (D97 addendum 2), right of the
+   // date and outside the permalink. Keep unread is the article's read flag as
+   // a toggle: the landing read it, a press keeps it unread on the server
+   // (once the outbox flushes) and reads pressed, a press again reads it. ★
+   // beside it saves the article, and the ★ Saved lane lists it.
+   it("Keep unread and ★ on the kicker line: kept unread on the server, read again, and saved", async () => {
+      const [page, close] = await open()
+      const keepPressed = (want: string) =>
+         page.waitForFunction(
+            (w) => document.querySelector(".srr-keep-unread")?.getAttribute("aria-pressed") === w,
+            { timeout: 20000 },
+            want,
+         )
+      try {
+         await waitList(page)
+         await page.click(".srr-list a.srr-row")
+         await waitReader(page)
+         expect(await $title(page)).toBe("sport title 1")
+         const id = await api(d).idOf("sport title 1")
+         await drain(page)
+         await waitFlag(d, id, true) // the landing read it
+         await keepPressed("false")
+         expect(await page.$eval(".srr-keep-unread", (e) => (e as HTMLButtonElement).disabled)).toBe(false)
+         const g = await page.evaluate(() => {
+            const r = (s: string) => document.querySelector(s)!.getBoundingClientRect()
+            const mid = (b: DOMRect) => Math.round(b.top + b.height / 2)
+            const [kicker, keep, save] = [r(".srr-kicker"), r(".srr-keep-unread"), r(".srr-save")]
+            return {
+               mids: [mid(kicker), mid(keep), mid(save)],
+               order: r(".srr-date").right <= keep.left && keep.right <= save.left,
+               right: Math.round(kicker.right - save.right),
+               belowTitle: save.bottom <= r(".srr-title").top,
+               inLink: !!document.querySelector(".srr-title-row button"),
+            }
+         })
+         expect(new Set(g.mids).size, `on the kicker's line (${g.mids})`).toBe(1)
+         expect(g).toMatchObject({ order: true, right: 0, belowTitle: true, inLink: false })
+
+         await page.click(".srr-keep-unread")
+         await keepPressed("true")
+         await drain(page)
+         await waitFlag(d, id, false)
+
+         await page.click(".srr-keep-unread")
+         await keepPressed("false")
+         await drain(page)
+         await waitFlag(d, id, true)
+
+         await page.click(".srr-save")
+         await page.waitForFunction(() => document.querySelector(".srr-save")?.classList.contains("srr-saved"), {
+            timeout: 20000,
+         })
+         expect(await page.$eval(".srr-save", (e) => e.getAttribute("aria-pressed"))).toBe("true")
+         await drain(page)
+         expect((await api(d).state()).saved).toEqual([id])
+         await page.click(".srr-back")
+         await waitList(page)
+         await pickSaved(page)
          await page.waitForFunction(() => document.querySelectorAll(".srr-list a.srr-row").length === 1, {
             timeout: 20000,
          })

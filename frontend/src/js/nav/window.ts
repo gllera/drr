@@ -149,6 +149,13 @@ onChange(
    },
 )
 
+// The module card cache's card for `id`, leaving its recency alone: the last
+// card any window absorbed for it under this instance. nav's fallback for the
+// article on screen when the active view holds no card for it (nav.isShownRead).
+export function peekCard(id: number): WindowCard | undefined {
+   return cache.peek(id)
+}
+
 // One card a view received, stamped with its page's rgen: it goes to the view's
 // card cache, and becomes resident unless the view holds it already — a card is
 // never replaced, the frozen view (spec §5.2). True when it became resident.

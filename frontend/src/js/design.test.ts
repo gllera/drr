@@ -84,6 +84,37 @@ describe("the skeleton placeholder (D128)", () => {
       expect(harness("design.css")).toContain("#srr-design-panel")
       expect(read("design.html")).toMatch(/href="styles\.css"[\s\S]*href="design\.css"/)
    })
+
+   // ★ and Keep unread on the kicker line (D97 addendum 2): the masthead's,
+   // beside the permalink row and never inside it (a button inside a link),
+   // and out of the floating controls, whose DOM order is every surface's row.
+   it("puts ★ and Keep unread beside the permalink row, out of the floating controls", () => {
+      const doc = new DOMParser().parseFromString(readFileSync(join(SRC, "index.html"), "utf8"), "text/html")
+      const actions = doc.querySelector(".srr-reader > .srr-masthead > .srr-article-actions")!
+      expect([...actions.children].map((b) => b.className)).toEqual(["srr-keep-unread", "srr-save"])
+      expect(actions.previousElementSibling?.matches("a.srr-title-row")).toBe(true)
+      expect(doc.querySelector(".srr-title-row button, .srr-title-row [tabindex='0']")).toBeNull()
+      const keep = doc.querySelector(".srr-keep-unread")!
+      expect([keep.getAttribute("type"), keep.getAttribute("aria-pressed"), keep.hasAttribute("disabled")]).toEqual([
+         "button",
+         "false",
+         true,
+      ])
+      // Named for itself, its key in its title and aria-keyshortcuts, as ★ is.
+      expect([
+         keep.getAttribute("aria-label"),
+         keep.getAttribute("title"),
+         keep.getAttribute("aria-keyshortcuts"),
+      ]).toEqual(["Keep unread", "Keep unread (U)", "u"])
+      expect(doc.querySelector(".srr-toolbar .srr-save")).toBeNull()
+      expect([...doc.querySelector(".srr-tb-reader")!.children].map((c) => c.className)).toEqual([
+         "srr-back",
+         "srr-lane",
+         "srr-open-reader",
+         "srr-prev",
+         "srr-next",
+      ])
+   })
 })
 
 describe("buildPanel", () => {

@@ -4,7 +4,9 @@
 // the window's edge; a #pos far from what is resident opens a disjoint range,
 // which merges with the rest as you page toward it; and a fetch commit landing
 // between two page requests is picked up by paging NEWER — the viewport stays
-// where it was and the arrivals pill counts what came in above it.
+// where it was and the arrivals pill counts what came in above it. On a phone
+// the floating controls stay compact through the page-ins and trims of a
+// steady scroll down (D97 follow-up).
 //
 // Show read is on and every article is read, so the lane opens at its newest
 // card (first_unread falls back to newest) with a known resident range: the
@@ -189,6 +191,54 @@ describe("browser: lane window paging in the list", () => {
          const n = Number(/^(\d+) new$/.exec((await pill.jsonValue()) ?? "")?.[1])
          expect(n).toBeGreaterThan(150)
          expect(n).toBeLessThanOrEqual(top)
+      } finally {
+         await close()
+      }
+   })
+
+   // The phone list's floating controls compact on a steady scroll down and
+   // stay compact across its page-ins (D97 follow-up). Once the DOM window
+   // holds its row budget, every page-in trims rows off the top and scrolls
+   // back by what it removed, and a network page lands the same way: such a
+   // compensation keeps the viewport still, so it rebases the controls'
+   // baseline and leaves their class, and its own queued scroll event reads
+   // zero delta. It used to reset them, every 30 rows or so.
+   it("a steady scroll down a long phone list stays compact across its page-ins and trims", async () => {
+      const top = (await api(d).state()).last_id
+      const [p, close] = await openPage(browser, `${d.baseUrl}#!`, {
+         viewport: { width: 390, height: 844 },
+         storage: { "srr-unread-only": "0" },
+         wait: waitList,
+      })
+      try {
+         // Every time the list's class goes off, with where the page stood.
+         await p.evaluate(() => {
+            const C = "srr-list-compact"
+            const has = (v: string | null) => (v ?? "").split(/\s+/).includes(C)
+            const w = window as unknown as { __offs: string[] }
+            w.__offs = []
+            new MutationObserver((recs) =>
+               recs.forEach((r, i) => {
+                  const now = i + 1 < recs.length ? recs[i + 1].oldValue : document.body.className
+                  if (!has(r.oldValue) || has(now)) return
+                  const rows = document.querySelectorAll<HTMLElement>(".srr-list a.srr-row")
+                  const toEnd = document.documentElement.scrollHeight - (scrollY + innerHeight)
+                  // Within 80 px of the end (RESTORE_NEAR_END, gestures.ts) the
+                  // controls legitimately restore: a slow page can get the scroll there.
+                  if (toEnd < 80) return
+                  w.__offs.push(
+                     `y ${Math.round(scrollY)}, ${Math.round(toEnd)}px to the end, top row ${rows[0]?.dataset.chron}`,
+                  )
+               }),
+            ).observe(document.body, { attributes: true, attributeFilter: ["class"], attributeOldValue: true })
+         })
+         const compact = () => p.evaluate(() => document.body.classList.contains("srr-list-compact"))
+         // Down to the oldest resident page's rows and past them: at least four
+         // trims of the top, and the before= pages the window needs on the way.
+         await scrollUntil(p, 120, async () => (await $rowIds(p)).includes(top - 200), 400)
+         expect(await compact()).toBe(true)
+         expect((await $rowIds(p))[0], "rows were trimmed off the top").toBeLessThan(top - 100)
+         expect(await p.evaluate(() => (window as unknown as { __offs: string[] }).__offs)).toEqual([])
       } finally {
          await close()
       }

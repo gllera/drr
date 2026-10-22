@@ -1252,6 +1252,50 @@ describe("keys, labels and cycling", () => {
          }
       }
    })
+
+   // An empty store lists [ALL] alone, and onCycle gives up there; peekLane
+   // must not offer the lane capsule an [ALL] the step never takes, or the
+   // swipe previews it, appears to commit and snaps back without its spring.
+   it("with nothing but [ALL] listed peekLane is null even from an unlisted origin", async () => {
+      await load(new FakeServer().rule("apple"))
+      await boot()
+      expect(nav.getFilterEntries()).toEqual([""])
+      for (const tokens of [["w:apple"], ["q:story"], []]) {
+         nav.applyFilter(tokens)
+         expect([nav.peekLane(1), nav.peekLane(-1)], tokens.join(" ")).toEqual([null, null])
+         await expect(nav.cycleToken(1)).resolves.toBe("")
+         await expect(nav.cycleToken(-1)).resolves.toBe("")
+      }
+   })
+
+   // A scoped search (the query plus a feed or tag) has the key "" like
+   // [ALL], but it is not [ALL]: it steps from [ALL]'s slot as any unlisted
+   // origin does, so the swipe and W/S agree — [ALL] included when nothing
+   // else is cyclable. The plain [ALL] lane is unchanged.
+   it("a scoped search steps like an unlisted origin, and peekLane answers what cycleToken lands on", async () => {
+      await boot()
+      nav.applyFilter(["q:story", "news"])
+      expect([nav.getCurrentFilterKey(), nav.isFilterActive()]).toEqual(["", true])
+      expect([nav.peekLane(1), nav.peekLane(-1)]).toEqual(["news", "2"])
+      for (const dir of [1, -1] as const) expect(nav.peekLane(dir)).toBe(await nav.cycleToken(dir))
+      nav.applyFilter([])
+      expect([nav.peekLane(1), nav.peekLane(-1)]).toEqual(["news", "2"])
+      for (const dir of [1, -1] as const) expect(nav.peekLane(dir)).toBe(await nav.cycleToken(dir))
+   })
+
+   it("a scoped search with [ALL] alone cyclable steps to [ALL]; [ALL] itself stays put", async () => {
+      s.markLane("all", 1e9) // everything read: under unread-only only [ALL] keeps a badge
+      await boot()
+      nav.setUnreadOnly(true)
+      nav.applyFilter(["q:story", "news"])
+      for (const dir of [1, -1] as const) {
+         expect(nav.peekLane(dir)).toBe("")
+         expect(nav.peekLane(dir)).toBe(await nav.cycleToken(dir))
+      }
+      nav.applyFilter([])
+      expect([nav.peekLane(1), nav.peekLane(-1)]).toEqual([null, null])
+      await expect(nav.cycleToken(1)).resolves.toBe("")
+   })
 })
 
 describe("the badge accessors and the pager's neighbours (§7.8)", () => {
@@ -1625,6 +1669,76 @@ describe("the marks (§7.4)", () => {
       await nav.switchFilter("4")
       nav.select(-1, -1)
       expect(nav.markCurrentUnread()).toBe(false)
+   })
+
+   it("markCurrentRead reads the article on screen again: the kicker's Keep unread released (D97 addendum 2)", async () => {
+      await boot()
+      await nav.fromHash("5") // the landing reads it
+      expect(nav.isRead(5)).toBe(true)
+      expect(nav.markCurrentUnread()).toBe(true) // kept unread
+      expect(nav.isRead(5)).toBe(false)
+      expect(nav.markCurrentRead()).toBe(true) // …and read again, with no landing
+      expect(nav.isRead(5)).toBe(true)
+      expect(nav.currentChron()).toBe(5)
+      expect(outbox.pendingRead().get(5)?.read).toBe(true)
+      expect(nav.markCurrentRead()).toBe(true) // read already: nothing new to record
+      expect(nav.isRead(5)).toBe(true)
+      nav.select(-1, -1)
+      expect(nav.markCurrentRead()).toBe(false) // no article on screen
+   })
+
+   // Keep unread paints and presses from the flag of the article on screen,
+   // whatever the active view holds (D97 follow-up): under split a query that
+   // does not match it, or a Show-read flip, leaves it in the pane over a view
+   // with no card for it, where nav.isRead answers unread.
+   describe("isShownRead: the flag of the article on screen (D97 follow-up)", () => {
+      it("is the active view's card while the view holds it", async () => {
+         await boot()
+         await nav.fromHash("5") // the landing reads it
+         expect(nav.view().card(5)).toBeDefined()
+         expect(nav.isShownRead(5)).toBe(true)
+         expect(nav.isShownRead(3)).toBe(false) // an unread card of the view
+         expect(nav.markCurrentUnread()).toBe(true)
+         expect(nav.isShownRead(5)).toBe(false)
+         expect(nav.markCurrentRead()).toBe(true)
+         expect(nav.isShownRead(5)).toBe(true)
+      })
+
+      it("is the card cache's when the view holds none: a search that does not list it, a view not open yet", async () => {
+         await boot()
+         await nav.goTo(3) // all's view holds it; the landing reads it (feed 0)
+         const badge = nav.feedUnread(0)
+         nav.applyFilter(["q:cherry"]) // no match: the search never asks about 3
+         await chromeUntil({ has_left: false, has_right: false, right_count: 0 })
+         expect(nav.view().card(3)).toBeUndefined()
+         expect(nav.isRead(3)).toBe(false) // the view's answer, with no card
+         expect(nav.isShownRead(3)).toBe(true)
+         // Keep unread pressed: the mark knows the cached card's feed, so the
+         // badge moves with it…
+         expect(nav.markCurrentUnread()).toBe(true)
+         expect(nav.isShownRead(3)).toBe(false)
+         expect(outbox.pendingRead().get(3)).toMatchObject({ read: false, feed: 0 })
+         expect(nav.feedUnread(0)).toBe(badge + 1)
+         // …and released.
+         expect(nav.markCurrentRead()).toBe(true)
+         expect(nav.isShownRead(3)).toBe(true)
+         expect(nav.feedUnread(0)).toBe(badge)
+         // A Show-read flip enters the lane afresh: no view until one opens.
+         nav.setUnreadOnly(true)
+         expect(nav.view().card(3)).toBeUndefined()
+         expect(nav.isShownRead(3)).toBe(true)
+      })
+
+      it("with no card anywhere, is the overlay's flag, else read (D79)", async () => {
+         await boot()
+         expect(nav.view().card(7)).toBeUndefined() // nothing opened yet
+         expect(nav.isShownRead(7)).toBe(true)
+         nav.markRead(7, false) // recorded whatever its flag (feed −1)
+         expect(outbox.pendingRead().get(7)).toMatchObject({ read: false, feed: -1 })
+         expect(nav.isShownRead(7)).toBe(false)
+         nav.markRead(7, true)
+         expect(nav.isShownRead(7)).toBe(true)
+      })
    })
 
    it("mark all read is offered on an ordered lane once a card was shown, never in ★ Saved or search", async () => {

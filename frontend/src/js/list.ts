@@ -81,7 +81,8 @@ const STAR_SVG = (() => {
 // The per-row read toggle's icon: a ring, with a check inside it on an unread
 // row (the act on offer is "mark read": check it off) and bare on a read one
 // ("mark unread": the ring to fill back). styles.css shows the check by the
-// row's srr-row-unread class.
+// row's srr-row-unread class. The ACTION, on purpose: the reader's Keep unread
+// draws the same ring for the article's STATE (the check while it is read).
 const READ_SVG = (() => {
    const t = document.createElement("template")
    t.innerHTML =
@@ -94,11 +95,21 @@ let rowsEl: HTMLElement | null = null
 let topSentinel: HTMLElement
 let bottomSentinel: HTMLElement
 let onOpen: (id: number) => void = () => {}
-// Called after every programmatic scroll the list performs (anchor positioning,
-// prepend compensation) so the gesture layer can resync its compaction
-// baseline — otherwise the jump reads as a downward scroll and shrinks the
-// floating controls.
+// The gesture layer's two baseline resyncs (gestures.resetScroll and
+// rebaseScroll, for the list), called after every programmatic scroll the list
+// performs — otherwise it reads as a downward scroll and shrinks the floating
+// controls. A JUMP (the anchor positioning, the land-once commit, the reuse
+// path, the arrivals pill, a keyboard selection) moves what is on screen, so it
+// also restores the controls: reset. A COMPENSATION (a trim's or a prepend's
+// bracket, compensateAround, and the top terminus's) keeps the viewport still,
+// so the controls stay as the user's scroll left them: rebase. A steady scroll
+// down a long list meets one on every page-in once the DOM window is full.
+export interface ScrollSync {
+   reset(): void
+   rebase(): void
+}
 let notifyScroll: () => void = () => {}
+let notifyRebase: () => void = () => {}
 // Surfaces a scroll-paging failure (a page request that failed during fetchOlder/
 // fetchNewer). The initial render reports errors through its awaited show() chain;
 // the incremental paging fired off the IntersectionObserver has no such caller, so
@@ -173,12 +184,13 @@ let scanFrame = 0
 export function setup(
    el: HTMLElement,
    open: (id: number) => void,
-   onScroll?: () => void,
+   scroll?: ScrollSync,
    onPageError?: (e: unknown) => void,
 ): void {
    container = el
    onOpen = open
-   notifyScroll = onScroll ?? (() => {})
+   notifyScroll = scroll ? () => scroll.reset() : () => {}
+   notifyRebase = scroll ? () => scroll.rebase() : () => {}
    onError = onPageError ?? (() => {})
    container.addEventListener("click", (e) => {
       const target = e.target as HTMLElement
@@ -755,14 +767,16 @@ function rowBudget(rows: HTMLElement[]): number {
 // and fetchNewer's prepend both run their mutation inside: record where `anchor`
 // (a row actually reaching into the viewport) sits, mutate, and scroll by how
 // far it moved. Never a scrollHeight delta, which folds in changes that aren't
-// directly above the viewport and lurches it.
+// directly above the viewport and lurches it. A compensation is no jump: the
+// controls' baseline is rebased, never reset, so a list the user scrolls down
+// stays compact across its page-ins (D97 follow-up).
 function compensateAround(anchor: HTMLElement | null, mutate: () => void): void {
    const before = anchor ? anchor.getBoundingClientRect().top : 0
    mutate()
    const shift = anchor ? anchor.getBoundingClientRect().top - before : 0
    if (shift) {
       sc.to(sc.y() + shift)
-      notifyScroll()
+      notifyRebase()
    }
 }
 
@@ -1014,8 +1028,9 @@ function syncBottomTerminus(): void {
 // row, prepend a sign-off so scrolling up reads as a definite end. Same
 // idempotent/cleared-on-rebuild/rowSibling-skipped contract as the bottom. When
 // `compensate`, it keeps the viewport put across the prepend (the incremental
-// fetchNewer path, which compensates its own prepended rows the same way);
-// render passes false because it sets scroll explicitly right after.
+// fetchNewer path, which compensates its own prepended rows the same way), and
+// rebases the controls' baseline as that compensation does; render passes false
+// because it sets scroll explicitly right after.
 function syncTopTerminus(compensate = false): void {
    if (!rowsEl) return
    const existing = rowsEl.querySelector(".srr-wire-top")
@@ -1034,7 +1049,7 @@ function syncTopTerminus(compensate = false): void {
       const delta = sc.extent() - before
       if (delta) {
          sc.to(sc.y() + delta)
-         notifyScroll()
+         notifyRebase()
       }
    }
 }
@@ -1968,7 +1983,8 @@ function syncRovingTab(): void {
 // Make `row` the cursor: move the highlight, sync model.cursor (so the selection IS
 // the reader's "current article"), and scroll it into view. notifyScroll resyncs
 // the gesture layer's compaction baseline so the programmatic scroll doesn't read
-// as a downward swipe and shrink the controls (same contract as render/fetchNewer).
+// as a downward swipe and shrink the controls (a jump, as render's positioning is;
+// a compensation only rebases, compensateAround).
 function selectRow(row: HTMLElement): void {
    if (!rowsEl) return
    rowsEl.querySelector(".srr-row-current")?.classList.remove("srr-row-current")

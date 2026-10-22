@@ -55,6 +55,11 @@ export interface EffectSurfaces {
    applyChrome(o: IChrome, pulseOnGrowth: boolean): void
    // saveButton: the ★ toggle (reader.paintSaveButton).
    paintSaveButton(canSave: boolean, saved: boolean): void
+   // keepUnread: the kicker's Keep unread toggle (reader.paintKeepUnread) over
+   // the effective read flag of the article on screen (nav.isShownRead: the
+   // active view's card, else the card cache's).
+   isShownRead(id: number): boolean
+   paintKeepUnread(canKeep: boolean, unread: boolean): void
    // laneLabel: the lane capsule's label, tint and accessible name.
    paintLaneLabel(): void
    // readCount: the Read pill's lane count (reader.paintReadCount).
@@ -189,6 +194,31 @@ export function registerEffects(s: EffectSurfaces): void {
       paint(() => {
          const canSave = painted && c.chron >= 0
          s.paintSaveButton(canSave, canSave && saved.includes(c.chron))
+      })
+   })
+
+   // ── keepUnread (D97 addendum 2) ─────────────────────────────────────────────
+   // Synchronous, like the ★ beside it: the article's effective flag moves with
+   // the overlay (readRev: this tab's marks — the toggle itself, `u`, the mark
+   // menu, a landing's mark — an acknowledgement, another tab's write), with the
+   // counts and the pages the window absorbs (stateRev, windowRev: another
+   // device's write, a card reloaded under a new rgen), with the view opening
+   // (viewOpened: nav.isShownRead asks the active view for the card first, and
+   // the page an open absorbed moved windowRev before nav held the view, D126;
+   // until then the card cache answers, as it does for a search that does not
+   // list the pane's article), and with the instance. Never the lane: an entry
+   // leaves the article's flag as it was.
+   effect(() => {
+      const c = model.cursor()
+      const painted = model.readerPainted()
+      model.readRev()
+      model.stateRev()
+      model.windowRev()
+      model.viewOpened()
+      model.instance()
+      paint(() => {
+         const canKeep = painted && c.chron >= 0
+         s.paintKeepUnread(canKeep, canKeep && !s.isShownRead(c.chron))
       })
    })
 

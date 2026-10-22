@@ -18,7 +18,16 @@ import { emptyView, isWatchKey, labelFor, SEARCH_PREFIX, WATCH_PREFIX, type Lane
 import { ghostAhead, ghostNeighbour } from "./nav/lane-saved"
 import { abortSearch, openSearchLane, searchSignal } from "./nav/lane-search"
 import { makeLane, sameLane } from "./nav/make-lane"
-import { openOrdered, openSaved, pageReq, unsentNote, type Dir, type LaneView, type WindowCard } from "./nav/window"
+import {
+   openOrdered,
+   openSaved,
+   pageReq,
+   peekCard,
+   unsentNote,
+   type Dir,
+   type LaneView,
+   type WindowCard,
+} from "./nav/window"
 import * as outbox from "./outbox"
 import { abortPrefetch, prefetchTarget, releasePrefetch, schedulePrefetch } from "./prefetch"
 import * as readstate from "./readstate"
@@ -798,6 +807,27 @@ export function isRead(id: number): boolean {
    return view().effectiveRead(id)
 }
 
+// The card the reader knows for `id`: the active view's, else the module card
+// cache's (nav/window.ts). Under split the pane keeps its article while the
+// list's lane changes under it (§7.5), and the view entered then may hold no
+// card for it: a search never asks about a non-match (outsideSearch), and a
+// view an entry opened is the view over nothing until nav holds it (D126). The
+// cache still has the card the earlier view absorbed.
+function knownCard(id: number): WindowCard | undefined {
+   return view().card(id) ?? peekCard(id)
+}
+
+// The effective read flag of the article on screen, whatever the active view
+// holds (spec §4.4): the kicker's Keep unread paints and presses from it, so a
+// view without the article's card never reads a read article as kept unread.
+// With no card anywhere, the overlay's flag — a card defaulted to read, older
+// than every page, takes whatever the overlay knows — else read: an article on
+// screen was marked read when it was shown (D79).
+export function isShownRead(id: number): boolean {
+   const card = knownCard(id) ?? { id, read: true, rgen: -Infinity }
+   return readstate.effectiveRead(card, card.rgen)
+}
+
 // Whether the active view holds `id` (an ordered lane's inserted at-card
 // counts; a search's non-match never does, operator decision 2026-10-20): the
 // split pane asks it of the article it shows when the list's lane changes.
@@ -817,19 +847,30 @@ export function cardFeed(id: number): number {
 // unread of the article on screen sticks until a landing shows it again
 // (§7.3): no later landing elsewhere touches it.
 export function markRead(id: number, read: boolean): void {
-   const v = view()
-   const card = v.card(id)
-   // An article the view holds no card for is recorded whatever its flag (feed
-   // −1: no badge moves until the next state).
-   const now = card === undefined ? !read : v.effectiveRead(id)
+   // The card cache stands in for a view without the card (knownCard), so the
+   // pane's article under a search that does not list it still moves its
+   // feed's badge. An article no card is known for is recorded whatever its
+   // flag (feed −1: no badge moves until the next state).
+   const card = knownCard(id)
+   const now = card === undefined ? !read : readstate.effectiveRead(card, card.rgen)
    readstate.mark([{ id, f: card?.f ?? -1, read: now }], read)
 }
 
-// The `u` key and the menu item: the article on screen only.
+// The `u` key, the menu item and the kicker's Keep unread: the article on
+// screen only.
 export function markCurrentUnread(): boolean {
    const id = cursorChron()
    if (id < 0) return false
    markRead(id, false)
+   return true
+}
+
+// The kicker's Keep unread toggle released: the article on screen read again.
+// No landing: it stays where it is, read.
+export function markCurrentRead(): boolean {
+   const id = cursorChron()
+   if (id < 0) return false
+   markRead(id, true)
    return true
 }
 
@@ -1013,11 +1054,16 @@ function cyclableLanes(entries: string[]): Set<string> {
 // (the unread badges are idx-derived), so the lane capsule can paint the
 // neighbour while a finger is still dragging toward it. An origin the rotation
 // does not list (a search or a watch rule, say) steps from [ALL]'s slot, and
-// then [ALL] itself is a candidate too, reached last.
+// then [ALL] itself is a candidate too, reached last. A scoped search is one
+// of those although its key is [ALL]'s "": its tokens say it is not [ALL].
+// Null too while the rotation lists [ALL] alone (an empty store), where
+// app.ts's onCycle takes no step at all.
 export function peekLane(dir: 1 | -1): string | null {
    const entries = getFilterEntries()
    const n = entries.length
-   const found = entries.indexOf(cycleOriginKey())
+   if (n <= 1) return null
+   const origin = cycleOriginKey()
+   const found = origin === "" && isFilterActive() ? -1 : entries.indexOf(origin)
    const idx = found === -1 ? 0 : found
    const keep = cyclableLanes(entries)
    const steps = found === -1 ? n : n - 1

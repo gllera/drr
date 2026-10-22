@@ -412,12 +412,12 @@ export const waitControlsStill = (p: Page) =>
 // window, and below the split breakpoint its two segments are display:contents
 // (no box at all), so an edge of the controls is an edge of these.
 export const CAPSULES =
-   ".srr-toolbar :is(.srr-pane-toggle, .srr-settings, .srr-lane, .srr-open-reader, .srr-back, .srr-prev, .srr-next, .srr-save)"
+   ".srr-toolbar :is(.srr-pane-toggle, .srr-settings, .srr-lane, .srr-open-reader, .srr-back, .srr-prev, .srr-next)"
 
 // The top edge of the capsules on screen under `scope` (the whole layer by
 // default; ".srr-tb-pane" or ".srr-tb-reader" for one split pane's row), in
 // viewport px: what content must scroll clear of. A capsule that takes no
-// room — display:none, a compact collapse (visibility hidden), the touch
+// room — display:none, a compact collapse (a faded 1px sliver), the touch
 // phone's visually-hidden ‹ (1px) — is not on screen. Infinity when none is.
 export const $controlsTop = (p: Page, scope = ".srr-toolbar") =>
    p.evaluate(

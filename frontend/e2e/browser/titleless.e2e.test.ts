@@ -124,6 +124,24 @@ describe("browser: titleless feeds (reader hides the duplicate heading)", () => 
          // The desk shows the feed's tag (as a hashtag) above the byline.
          expect(await $deskVisible(page)).toBe(true)
          expect(await $deskText(page)).toBe("#updates")
+         // The article's actions stay on the kicker's line (D97 addendum 2),
+         // right of the date, outside the permalink, and a click there is theirs.
+         const m = await page.evaluate(() => {
+            const r = (s: string) => document.querySelector(s)!.getBoundingClientRect()
+            const kicker = r(".srr-kicker")
+            const mid = (b: DOMRect) => Math.round(b.top + b.height / 2)
+            const keep = r(".srr-keep-unread")
+            const save = r(".srr-save")
+            const hit = (b: DOMRect) => document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2)
+            return {
+               mids: [mid(kicker), mid(keep), mid(save)],
+               order: r(".srr-date").right <= keep.left && keep.right <= save.left,
+               inLink: !!document.querySelector(".srr-title-row :is(.srr-keep-unread, .srr-save)"),
+               hits: [!!hit(keep)?.closest(".srr-keep-unread"), !!hit(save)?.closest(".srr-save")],
+            }
+         })
+         expect(new Set(m.mids).size, `on the kicker's line (${m.mids})`).toBe(1)
+         expect(m).toMatchObject({ order: true, inLink: false, hits: [true, true] })
       } finally {
          await close()
       }
@@ -145,7 +163,7 @@ describe("browser: titleless feeds (reader hides the duplicate heading)", () => 
          // The reader lands at the very top (masthead visible)…
          expect(await page.evaluate(() => window.scrollY)).toBe(0)
          // …and the phantom downward scroll hasn't compacted the reader's
-         // floating controls (D97): back and ★ still float beside the lane.
+         // floating controls (D97): back still floats beside the lane.
          const compact = await page.evaluate(() => document.body.classList.contains("srr-reader-compact"))
          expect(compact).toBe(false)
       } finally {
@@ -155,7 +173,7 @@ describe("browser: titleless feeds (reader hides the duplicate heading)", () => 
 
    // Review focus 2 (D97): an article's last line scrolls fully clear of the
    // floating capsules — on the phone, where the window scrolls the reader
-   // under the whole row (back · lane · ★ · Next), and in split, under the
+   // under the whole row (back · lane · Next), and in split, under the
    // reading group. The wall is taller than either viewport, so its end is
    // reached only by scrolling, and without the reader's bottom reserve its
    // last line would end under the capsules. At the end the controls are full

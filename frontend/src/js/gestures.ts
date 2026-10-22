@@ -17,15 +17,22 @@ export type CompactSurface = "list" | "reader"
 
 export interface Gestures {
    // Resync a scroll baseline after a programmatic scroll and restore that
-   // surface's floating controls full size: "list" after the list's anchor jump
-   // / prepend compensation, "reader" after the reader's landing at the top.
-   // Without this, the jump reads as a fast downward scroll and the scroll
-   // handler compacts them. PER SURFACE under split, where each pane carries
-   // its own class and a reset on one must not pop the other's mid-scroll;
-   // below the breakpoint one window scroll serves both surfaces, so any reset
-   // is a full one — as is a reset that names no surface (the breakpoint
-   // crossing, which swaps the list's scroller).
+   // surface's floating controls full size: "list" after the list's jumps (its
+   // anchor positioning, the land-once commit, the reuse path, the arrivals
+   // pill, a keyboard selection), "reader" after the reader's landing at the
+   // top. Without this, the jump reads as a fast downward scroll and the
+   // scroll handler compacts them. PER SURFACE under split, where each pane
+   // carries its own class and a reset on one must not pop the other's
+   // mid-scroll; below the breakpoint one window scroll serves both surfaces,
+   // so any reset is a full one — as is a reset that names no surface (the
+   // breakpoint crossing, which swaps the list's scroller).
    resetScroll(surface?: CompactSurface): void
+   // Resync the same baselines and leave every class as it is: a scroll that
+   // keeps the viewport still is no jump — the list's compensation of a trim
+   // or a prepend above the viewport, which a steady scroll down a long list
+   // meets on every page-in. Its queued scroll event then reads zero delta,
+   // which leaves the class alone too.
+   rebaseScroll(surface?: CompactSurface): void
 }
 
 // ── Scroll-driven compaction (D97) ───────────────────────────────────────────
@@ -49,6 +56,25 @@ const COMPACT_AFTER = 50
 // an article the controls come back, as a page footer would.
 const RESTORE_NEAR_END = 80
 
+// The controls a compact class collapses: styles.css's compact rule, the same
+// selectors without its `:not(:focus-visible)` — the phone list's ···, the
+// phone reader's back and ‹, the split reading group's ‹.
+const COLLAPSING =
+   "body.srr-view-list.srr-list-compact:not(.srr-split) .srr-toolbar .srr-settings," +
+   "body.srr-reader-compact:not(.srr-view-list):not(.srr-split) .srr-toolbar :is(.srr-back, .srr-prev)," +
+   "body.srr-split.srr-reader-compact .srr-tb-reader .srr-prev"
+
+// A collapsed control stays focusable (it never leaves the accessibility tree),
+// so one a MOUSE click left focused keeps that focus as it collapses: unseen,
+// since a mouse focus does not match :focus-visible, the one thing that brings
+// it back into the row, and a Space would press it unseen. Drop such a focus
+// once the class is set. A keyboard focus matches :focus-visible, keeps its
+// button in the row, and is left alone.
+function blurCollapsed(): void {
+   const a = document.activeElement
+   if (a instanceof HTMLElement && a.matches(COLLAPSING) && !a.matches(":focus-visible")) a.blur()
+}
+
 // Whether a scroll from `last` to `y` leaves the controls compact. `toEnd` is a
 // thunk because measuring it reads scrollHeight — a document-wide layout flush
 // (on the list, every virtualized row's intrinsic size) — at scroll frequency,
@@ -62,7 +88,7 @@ function compactAfter(y: number, last: number, toEnd: () => number): boolean {
 // The scrollers registered through compactOnScroll, each with its own
 // baseline. Module-level for the reason the pull's state is (below): the
 // registration is a plain call from list.ts, with no gesture instance to hang
-// on; resetScroll reaches them from here.
+// on; resetScroll and rebaseScroll reach them from here.
 interface CompactScroller {
    el: HTMLElement
    cls: string
@@ -85,10 +111,12 @@ export function compactOnScroll(scroller: HTMLElement, cls: string): void {
          const y = scroller.scrollTop
          const last = entry.last
          entry.last = y
-         document.body.classList.toggle(
-            cls,
-            compactAfter(y, last, () => scroller.scrollHeight - (y + scroller.clientHeight)),
-         )
+         // A zero-delta event (a compensation's, rebased; a jump's, reset) is
+         // no scroll: the class stays as it is.
+         if (y === last) return
+         const compact = compactAfter(y, last, () => scroller.scrollHeight - (y + scroller.clientHeight))
+         document.body.classList.toggle(cls, compact)
+         if (compact) blurCollapsed()
       },
       { passive: true },
    )
@@ -980,33 +1008,46 @@ export function setupGestures(deps: GestureDeps): Gestures {
          const body = document.body.classList
          const split = body.contains("srr-split")
          const cls = split || !body.contains("srr-view-list") ? READER_COMPACT : LIST_COMPACT
+         // Below the breakpoint one surface shows at a time: the other's class
+         // must not outlive a switch (a list compacted before a row tap would
+         // otherwise come back compact behind the reader's back button).
+         if (!split) body.remove(cls === READER_COMPACT ? LIST_COMPACT : READER_COMPACT)
+         // A zero-delta event (a compensation's, rebased; a jump's, reset) is
+         // no scroll: the shown surface's class stays as it is.
+         if (y === last) return
          const compact = compactAfter(y, last, () => {
             const scroller = document.scrollingElement ?? document.documentElement
             return scroller.scrollHeight - (y + window.innerHeight)
          })
          body.toggle(cls, compact)
-         // Below the breakpoint one surface shows at a time: the other's class
-         // must not outlive a switch (a list compacted before a row tap would
-         // otherwise come back compact behind the reader's back button).
-         if (!split) body.remove(cls === READER_COMPACT ? LIST_COMPACT : READER_COMPACT)
+         if (compact) blurCollapsed()
       },
       { passive: true },
    )
 
+   // Sync the moved surface's baselines to the post-scroll position so the
+   // queued scroll event from a programmatic scroll reads zero delta (no
+   // spurious compaction), and answer that surface's classes. Under split the
+   // window scrolls only the reader, and the list's own scroller is a
+   // registered one carrying its class; below the breakpoint the window is
+   // every surface's, so everything is rebased.
+   const rebase = (surface?: CompactSurface): string[] => {
+      const split = document.body.classList.contains("srr-split")
+      const whole = surface === undefined || !split
+      const classes = whole ? [LIST_COMPACT, READER_COMPACT] : [surface === "list" ? LIST_COMPACT : READER_COMPACT]
+      if (whole || surface === "reader") lastScrollY = window.scrollY
+      for (const c of compactScrollers) if (classes.includes(c.cls)) c.last = c.el.scrollTop
+      return classes
+   }
+
    return {
+      // A jump: rebased, and the surface's controls restored.
       resetScroll(surface?: CompactSurface) {
-         // Sync the moved surface's baselines to the post-jump position so the
-         // queued scroll event from a programmatic scroll reads zero delta (no
-         // spurious compaction), and restore that surface's controls. Under
-         // split the window scrolls only the reader, and the list's own
-         // scroller is a registered one carrying its class; below the
-         // breakpoint the window is every surface's, so everything resets.
-         const split = document.body.classList.contains("srr-split")
-         const whole = surface === undefined || !split
-         const classes = whole ? [LIST_COMPACT, READER_COMPACT] : [surface === "list" ? LIST_COMPACT : READER_COMPACT]
-         if (whole || surface === "reader") lastScrollY = window.scrollY
-         for (const c of compactScrollers) if (classes.includes(c.cls)) c.last = c.el.scrollTop
-         document.body.classList.remove(...classes)
+         document.body.classList.remove(...rebase(surface))
+      },
+      // A compensation: rebased, the controls left as they are.
+      rebaseScroll(surface?: CompactSurface) {
+         rebase(surface)
       },
    }
 }

@@ -43,7 +43,10 @@ export const el = {
    searchInput: q<HTMLInputElement>(".srr-search-input"),
    searchClear: q<HTMLButtonElement>(".srr-search-clear"),
    searchNote: q(".srr-search-note"),
+   // The article's two actions on the masthead's kicker line (D97 addendum 2):
+   // ★ and Keep unread.
    save: q<HTMLButtonElement>(".srr-save"),
+   keepUnread: q<HTMLButtonElement>(".srr-keep-unread"),
    popupText: q(".srr-popup-text"),
    popupRetry: q<HTMLButtonElement>(".srr-popup-retry"),
    popupClose: q(".srr-popup-close"),

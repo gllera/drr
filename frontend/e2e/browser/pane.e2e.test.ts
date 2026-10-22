@@ -4,9 +4,10 @@ import type { Browser, Page } from "puppeteer"
 import { startDrr, type DrrServe } from "../drr-serve"
 import { feedServer, type FeedServer } from "../harness"
 import { nItems, rssFeed } from "../fixtures"
-import { launchBrowser, waitList } from "./helpers"
+import { clickRow, launchBrowser, waitList, waitTitle } from "./helpers"
 import {
    $controlsTop,
+   api,
    fetchInTurn,
    frames,
    openLaneSheet,
@@ -396,9 +397,10 @@ describe("browser: split pane width + visibility", () => {
    // bar, each segment a row of capsules over the pane it acts on. The layer
    // itself spans the window bottom and takes no pointer; the pane's row is
    // the toggle · ··· alone, 12px in and 10px off the bottom of the pane; the
-   // reading group (lane · ‹ · Next · ★) centres on the reading column, the
-   // lane capsule at its own 12–20rem width (20rem = 320px at 1600) with its
-   // ‹ › edges inside it (a fine pointer: headless Chrome's is not coarse). No
+   // reading group (lane · ‹ · Next; ★ is on the article's kicker line, D97
+   // addendum 2) centres on the reading column, the lane capsule at its own
+   // 12–20rem width (20rem = 320px at 1600) with its ‹ › edges inside it (a
+   // fine pointer: headless Chrome's is not coarse). No
    // Read pill and no back: the article is already open beside the list.
    it("floats each segment's capsules over its own pane", async () => {
       await page.setViewport({ width: 1600, height: 900 })
@@ -426,8 +428,12 @@ describe("browser: split pane width + visibility", () => {
       expect(await shown(page, ".srr-open-reader"), "no Read pill under split").toBe(false)
       expect(await shown(page, ".srr-back"), "no back under split").toBe(false)
       const grp = await group(page, ".srr-tb-reader")
-      expect(grp.count, "lane · ‹ · Next · ★").toBe(4)
-      const reading = await rowOf(page, [".srr-lane", ".srr-prev", ".srr-next", ".srr-save"])
+      expect(grp.count, "lane · ‹ · Next").toBe(3)
+      const reading = await rowOf(page, [".srr-lane", ".srr-prev", ".srr-next"])
+      expect(
+         await page.evaluate(() => !document.querySelector(".srr-toolbar .srr-save")),
+         "no ★ in the floating controls",
+      ).toBe(true)
       expect((grp.left + grp.right) / 2, "the reading group's midline").toBeCloseTo(380 + (1600 - 380) / 2, 0)
       expect(grp.left, "the reading group clear of the pane").toBeGreaterThanOrEqual(380)
       const lane = reading[0]
@@ -444,7 +450,7 @@ describe("browser: split pane width + visibility", () => {
    // The narrowest column split allows: a 1000px window (the breakpoint) with
    // a 500px pane, the widest pane.ts allows there (clampPaneW: half the
    // window). The reading group is at its widest relative to its column here
-   // (the lane at 24vw = 240px, over its 12rem floor, plus ‹ · Next · ★), and it
+   // (the lane at 24vw = 240px, over its 12rem floor, plus ‹ · Next), and it
    // must still fit in the 500px the pane leaves: centred on the column and
    // clear of the pane, not overflowing into it.
    it("fits the reading group in the narrowest split column, clear of the pane", async () => {
@@ -455,7 +461,7 @@ describe("browser: split pane width + visibility", () => {
       await waitControlsStill(page) // the lane's width eases to the new window's
       const vw = await clientW(page)
       const grp = await group(page, ".srr-tb-reader")
-      expect(grp.count, "lane · ‹ · Next · ★").toBe(4)
+      expect(grp.count, "lane · ‹ · Next").toBe(3)
       expect((await box(page, ".srr-lane"))!.width, "the lane at 24vw").toBeCloseTo(0.24 * 1000, 0)
       expect(grp.left, "the reading group clear of the pane").toBeGreaterThanOrEqual(500)
       expect(grp.right, "the reading group inside the window").toBeLessThanOrEqual(vw)
@@ -488,7 +494,7 @@ describe("browser: split pane width + visibility", () => {
          )
          expect(open, "the open width under test").toBe(500)
          const grp = await group(page, ".srr-tb-reader")
-         expect(grp.count, `lane · ‹ · Next · ★ at ${width}px`).toBe(4)
+         expect(grp.count, `lane · ‹ · Next at ${width}px`).toBe(3)
          expect((grp.left + grp.right) / 2, `reading group on the window at ${width}px`).toBeCloseTo(width / 2, 0)
          const seg = await box(page, ".srr-tb-pane")
          expect(seg!.left, `pane row at the left edge at ${width}px`).toBeCloseTo(12, 0)
@@ -511,9 +517,9 @@ describe("browser: split pane width + visibility", () => {
    // centred on the column (each collapsed button's gap taken back), while
    // srr-list-compact changes nothing in the pane's row. The classes are
    // stamped by hand: what is under test is the stylesheet, not the scroll.
-   // Twice: with a mouse ‹ and ★ leave the row (no width, visibility
-   // hidden); on a touch screen (an iPad on its side crosses the breakpoint)
-   // they stay in the accessibility tree as 1px slivers no tap reaches.
+   // Twice, with a mouse and on a touch screen (an iPad on its side crosses
+   // the breakpoint): either way ‹ leaves the row as a 1px sliver no pointer
+   // reaches, and stays in the accessibility tree.
    it("compacts the reading group to lane · Next under split, and never the pane's row", async () => {
       const [tp, close] = await openPage(browser, `${baseUrl}#!`, {
          viewport: { width: 1280, height: 900, hasTouch: true },
@@ -540,7 +546,7 @@ describe("browser: split pane width + visibility", () => {
                380 + (vw - 380) / 2,
                0,
             )
-            for (const sel of [".srr-prev", ".srr-save"]) {
+            for (const sel of [".srr-prev"]) {
                const st = await p.$eval(sel, (e) => {
                   const cs = getComputedStyle(e)
                   return {
@@ -549,16 +555,10 @@ describe("browser: split pane width + visibility", () => {
                      w: e.getBoundingClientRect().width,
                   }
                })
-               expect(st, `${sel} collapsed (touch: ${touch})`).toEqual(
-                  touch ? { visibility: "visible", opacity: "0", w: 1 } : { visibility: "hidden", opacity: "0", w: 0 },
-               )
-               if (touch) {
-                  expect(await hits(p, sel), `no tap lands on ${sel}`).not.toBe("ok")
-                  const node = await p.accessibility.snapshot({
-                     root: (await p.$(sel))!,
-                  })
-                  expect(node?.role, `${sel} in the accessibility tree`).toBe("button")
-               }
+               expect(st, `${sel} collapsed (touch: ${touch})`).toEqual({ visibility: "visible", opacity: "0", w: 1 })
+               expect(await hits(p, sel), `nothing lands on ${sel} (touch: ${touch})`).not.toBe("ok")
+               const node = await p.accessibility.snapshot({ root: (await p.$(sel))! })
+               expect(node?.role, `${sel} in the accessibility tree (touch: ${touch})`).toBe("button")
             }
             await p.evaluate(() => document.body.classList.remove("srr-list-compact", "srr-reader-compact"))
             await waitControlsStill(p)
@@ -567,6 +567,84 @@ describe("browser: split pane width + visibility", () => {
          await close()
          await page.setViewport({ width: 1600, height: 900 })
          await frames(page)
+      }
+   })
+
+   // The compact collapse with a mouse, reached by a real scroll: in split, an
+   // article scrolled down compacts the reading group, and its collapsed ‹ (a
+   // 1px sliver, faded, out of the pointer's reach) is still a button in the
+   // accessibility tree and still a stop in the tab order, between the lane
+   // and Next as on screen; a keyboard focus brings it back into the row, full
+   // size. A `visibility: hidden` collapse took it away from a desktop
+   // screen-reader user. The article
+   // is stretched so the window can scroll past compaction's first 50px and
+   // stop short of its last 80px (gestures.ts), and a middle one is opened so
+   // ‹ is not disabled at a lane's end. Its read flag is put back after.
+   it("with a mouse the compact collapse keeps ‹ in the accessibility tree and the tab order", async () => {
+      const title = "sport title 7"
+      const [mp, close] = await openPage(browser, `${baseUrl}#!`, {
+         viewport: { width: 1280, height: 900 },
+         wait: waitList,
+      })
+      try {
+         await mp.waitForFunction(() => document.body.classList.contains("srr-split"), { timeout: 10_000 })
+         expect(await mp.evaluate(() => matchMedia("(pointer: coarse)").matches), "a fine pointer").toBe(false)
+         await clickRow(mp, title)
+         await waitTitle(mp, title)
+         expect(await mp.$eval(".srr-prev", (e) => (e as HTMLButtonElement).disabled), "‹ enabled").toBe(false)
+         await mp.evaluate(() => {
+            ;(document.querySelector(".srr-content") as HTMLElement).style.minHeight = "4000px"
+            window.scrollTo(0, 600)
+         })
+         await mp.waitForFunction(() => document.body.classList.contains("srr-reader-compact"), { timeout: 10_000 })
+         await waitControlsStill(mp)
+         expect((await group(mp, ".srr-tb-reader")).count, "compact: lane · Next").toBe(2)
+         for (const sel of [".srr-prev"]) {
+            const st = await mp.$eval(sel, (e) => {
+               const cs = getComputedStyle(e)
+               return {
+                  visibility: cs.visibility,
+                  opacity: cs.opacity,
+                  pointer: cs.pointerEvents,
+                  w: e.getBoundingClientRect().width,
+               }
+            })
+            expect(st, `${sel} collapsed`).toEqual({ visibility: "visible", opacity: "0", pointer: "none", w: 1 })
+            expect(await hits(mp, sel), `no click lands on ${sel}`).not.toBe("ok")
+            const node = await mp.accessibility.snapshot({ root: (await mp.$(sel))! })
+            expect(node?.role, `${sel} in the accessibility tree`).toBe("button")
+         }
+         // The real Tab from the compact lane's name (its ‹ › edges are gone
+         // while compact): the collapsed ‹ is the next stop, back in the row
+         // at 44px when focused, and Next after it.
+         await mp.focus(".srr-lane-name")
+         const walk: string[] = []
+         for (let i = 0; i < 2; i++) {
+            await mp.keyboard.press("Tab")
+            const at = await mp.evaluate(() => {
+               const a = document.activeElement
+               if (a?.matches(".srr-prev")) return "prev"
+               if (a?.matches(".srr-next")) return "next"
+               return a ? `${a.tagName.toLowerCase()}.${a.className}` : "none"
+            })
+            walk.push(at)
+            if (at === "prev") {
+               await waitControlsStill(mp)
+               const back = await mp.$eval(".srr-prev", (e) => ({
+                  fv: e.matches(":focus-visible"),
+                  w: e.getBoundingClientRect().width,
+               }))
+               expect(back, "a keyboard-focused ‹ is back in the row").toEqual({ fv: true, w: 44 })
+            }
+         }
+         expect(walk, `Tab from the lane (${walk.join(" → ")})`).toEqual(["prev", "next"])
+         expect(await mp.evaluate(() => document.body.classList.contains("srr-reader-compact")), "still compact").toBe(
+            true,
+         )
+      } finally {
+         await close()
+         const a = api(d)
+         await a.read([await a.idOf(title)], false)
       }
    })
 
@@ -662,7 +740,7 @@ describe("browser: split pane width + visibility", () => {
       expect(row[0].left, "··· at the left edge").toBeCloseTo(10, 0)
       expect(row[2].right, "Read at the right edge").toBeCloseTo(420 - 10, 0)
       expect(row[0].top + row[0].height, "the row 10px off the bottom").toBeCloseTo(900 - 10, 0)
-      for (const s of [".srr-back", ".srr-prev", ".srr-next", ".srr-save", ".srr-pane-toggle"])
+      for (const s of [".srr-back", ".srr-prev", ".srr-next", ".srr-pane-toggle"])
          expect(await shown(page, s), `${s} takes no room on the phone list`).toBe(false)
       // The focus order is the row's: it follows the DOM, so Tab from ··· must
       // reach the lane (its ‹ on a fine pointer, else its name) before Read.
@@ -694,34 +772,65 @@ describe("browser: split pane width + visibility", () => {
    })
 
    // The narrow reader where the pointer is NOT coarse (a mouse in a narrow
-   // window, spec §3.1: ‹ is hidden only under a touch): back · ‹ · the lane
-   // capsule · ★ · Next, the phone's tightest row, five capsules on ONE row in
-   // that order, back 10px from the left and Next 10px from the right.
-   it("floats the narrow mouse reader's back · ‹ · lane · ★ · Next on one row", async () => {
+   // window, spec §3.1: ‹ is hidden only under a touch): back · the lane
+   // capsule · ‹ · Next, the phone's tightest row, four capsules on ONE row in
+   // that order, back 10px from the left and Next 10px from the right — the
+   // DOM's order, so the focus order is the row's. ★ is not among them: it is
+   // on the article's kicker line (D97 addendum 2).
+   it("floats the narrow mouse reader's back · lane · ‹ · Next on one row, in the focus order", async () => {
       await page.evaluate(() => (document.querySelector(".srr-list a.srr-row") as HTMLElement)?.click())
       await page.waitForFunction(() => !(document.querySelector(".srr-reader") as HTMLElement).hidden, {
          timeout: 20_000,
       })
       await page.waitForFunction(() => !document.body.classList.contains("srr-reader-compact"), { timeout: 20_000 })
       await waitControlsStill(page)
-      const row = await rowOf(page, [".srr-back", ".srr-prev", ".srr-lane", ".srr-save", ".srr-next"])
+      const row = await rowOf(page, [".srr-back", ".srr-lane", ".srr-prev", ".srr-next"])
       expect(row[0].left, "back at the left edge").toBeCloseTo(10, 0)
-      expect(row[4].right, "Next at the right edge").toBeCloseTo(420 - 10, 0)
-      expect(row[2].width, "the lane capsule keeps a real width").toBeGreaterThan(60)
+      expect(row[3].right, "Next at the right edge").toBeCloseTo(420 - 10, 0)
+      expect(row[1].width, "the lane capsule keeps a real width").toBeGreaterThan(60)
       for (const s of [".srr-settings", ".srr-open-reader", ".srr-pane-toggle"])
          expect(await shown(page, s), `${s} takes no room in the reader`).toBe(false)
+      // The focus order is the DOM's, and the DOM's is the row's: each capsule
+      // follows the one left of it in the document. Tab from back walks it —
+      // the lane (its ‹ edge first, a fine pointer's), then ‹ (Next, at the
+      // lane's newest end here, is disabled and no stop).
+      expect(
+         await page.evaluate(() =>
+            [".srr-back", ".srr-lane", ".srr-prev", ".srr-next"]
+               .map((s) => document.querySelector(s)!)
+               .every(
+                  (e, i, all) =>
+                     i === 0 || !!(all[i - 1].compareDocumentPosition(e) & Node.DOCUMENT_POSITION_FOLLOWING),
+               ),
+         ),
+         "back · lane · ‹ · Next in DOM order",
+      ).toBe(true)
+      await page.focus(".srr-back")
+      const walk: string[] = []
+      for (let i = 0; i < 5 && !walk.includes("prev"); i++) {
+         await page.keyboard.press("Tab")
+         const at = await page.evaluate(() => {
+            const a = document.activeElement
+            if (a?.closest(".srr-lane")) return "lane"
+            if (a?.matches(".srr-prev")) return "prev"
+            return a ? `${a.tagName.toLowerCase()}.${a.className}` : "none"
+         })
+         if (walk.at(-1) !== at) walk.push(at)
+      }
+      expect(walk, `Tab from back (${walk.join(" → ")})`).toEqual(["lane", "prev"])
       await page.setViewport({ width: 1600, height: 900 })
    })
 
    // The phone reader on a touch screen (spec §3.1): back · the lane capsule ·
-   // ★ · Next, left to right on one row. ‹ has no visible button there — the
+   // Next, left to right on one row. ‹ has no visible button there — the
    // one-finger pager steps back — but it stays in the DOM and the
    // accessibility tree, visually hidden (a 1px clip), never display:none or
    // visibility:hidden, because a screen-reader user cannot drag the pager.
    // The lane's own ‹ › buttons go under a coarse pointer too: the capsule
    // swipes. A touch viewport needs its own page: hasTouch must be set before
-   // the load.
-   it("floats the touch phone reader's back · lane · ★ · Next, ‹ visually hidden but present", async () => {
+   // the load. ★ and Keep unread are on the article's kicker line (D97
+   // addendum 2), and kicker.e2e.test.ts drives their touch targets.
+   it("floats the touch phone reader's back · lane · Next, ‹ visually hidden but present", async () => {
       const [tp, close] = await openPage(browser, `${baseUrl}#!`, {
          viewport: { width: 420, height: 900, hasTouch: true },
          wait: waitList,
@@ -732,9 +841,9 @@ describe("browser: split pane width + visibility", () => {
             timeout: 20_000,
          })
          await waitControlsStill(tp)
-         const row = await rowOf(tp, [".srr-back", ".srr-lane", ".srr-save", ".srr-next"])
+         const row = await rowOf(tp, [".srr-back", ".srr-lane", ".srr-next"])
          expect(row[0].left, "back at the left edge").toBeCloseTo(10, 0)
-         expect(row[3].right, "Next at the right edge").toBeCloseTo(420 - 10, 0)
+         expect(row[2].right, "Next at the right edge").toBeCloseTo(420 - 10, 0)
          for (const s of [".srr-settings", ".srr-open-reader", ".srr-lane-prev", ".srr-lane-next"])
             expect(await shown(tp, s), `${s} takes no room in the touch reader`).toBe(false)
          const prev = await tp.$eval(".srr-prev", (e) => {
@@ -759,12 +868,12 @@ describe("browser: split pane width + visibility", () => {
    })
 
    // Compaction on a touch screen: the phone list's ··· and the phone reader's
-   // back and ★ collapse to a faded 1px sliver that no tap reaches, but never
+   // back collapse to a faded 1px sliver that no tap reaches, but never
    // leave the accessibility tree (no `visibility: hidden`), so a screen-reader
    // user deep in a list or an article keeps them; a keyboard focus brings one
    // back into the row. The compact class is stamped by hand: what is under
    // test is the stylesheet's rule, not the scroll that sets it.
-   it("on a touch screen the compact collapse keeps ···, back and ★ in the accessibility tree", async () => {
+   it("on a touch screen the compact collapse keeps ··· and back in the accessibility tree", async () => {
       const [tp, close] = await openPage(browser, `${baseUrl}#!`, {
          viewport: { width: 420, height: 900, hasTouch: true },
          wait: waitList,
@@ -802,19 +911,80 @@ describe("browser: split pane width + visibility", () => {
          await tp.evaluate(() => document.body.classList.add("srr-reader-compact"))
          await waitControlsStill(tp)
          await collapsed(".srr-back")
-         await collapsed(".srr-save")
          // A keyboard focus (a key first, so Chrome reads the focus as one)
-         // brings ★ back into the row, full size.
+         // brings back into the row, full size.
          await tp.keyboard.press("Shift")
-         const focused = await tp.$eval(".srr-save", (e) => {
+         const focused = await tp.$eval(".srr-back", (e) => {
             ;(e as HTMLElement).focus()
             return e.matches(":focus-visible")
          })
-         expect(focused, "★ keyboard-focused").toBe(true)
+         expect(focused, "back keyboard-focused").toBe(true)
          await waitControlsStill(tp)
-         expect((await box(tp, ".srr-save"))!.width, "a focused ★ is back").toBe(44)
+         expect((await box(tp, ".srr-back"))!.width, "a focused back is back").toBe(44)
       } finally {
          await close()
+      }
+   })
+
+   // A collapsed control stays focusable, so a mouse focus it held would ride
+   // the collapse unseen (a mouse focus does not match :focus-visible, which
+   // is what brings a button back into the row) and a Space would press it.
+   // The compaction drops it (gestures.ts blurCollapsed). Here ‹ in the narrow
+   // mouse reader: a real mouse press on it, released off it (so it focuses
+   // ‹ and steps nowhere), then a scroll down the stretched article compacts
+   // the reader and ‹ collapses with no focus left on it. A keyboard focus
+   // stays, and keeps ‹ in the row. A middle article, so ‹ is enabled; its
+   // read flag is put back after.
+   it("with a mouse, a control the compaction collapses loses the focus a click gave it; a keyboard focus stays", async () => {
+      const title = "sport title 7"
+      const [mp, close] = await openPage(browser, `${baseUrl}#!`, {
+         viewport: { width: 420, height: 900 },
+         wait: waitList,
+      })
+      const compactAt = async (y: number) => {
+         await mp.evaluate((top) => window.scrollTo(0, top), y)
+         await mp.waitForFunction(() => document.body.classList.contains("srr-reader-compact"), { timeout: 10_000 })
+         await waitControlsStill(mp)
+      }
+      const active = () =>
+         mp.evaluate(() =>
+            document.activeElement === document.body ? "body" : (document.activeElement?.className ?? "none"),
+         )
+      try {
+         expect(await mp.evaluate(() => matchMedia("(pointer: coarse)").matches), "a fine pointer").toBe(false)
+         await clickRow(mp, title)
+         await waitTitle(mp, title)
+         await mp.waitForFunction(() => !document.body.classList.contains("srr-reader-compact"), { timeout: 10_000 })
+         await waitControlsStill(mp)
+         expect(await mp.$eval(".srr-prev", (e) => (e as HTMLButtonElement).disabled), "‹ enabled").toBe(false)
+         await mp.evaluate(() => {
+            ;(document.querySelector(".srr-content") as HTMLElement).style.minHeight = "4000px"
+         })
+         const prev = (await box(mp, ".srr-prev"))!
+         await mp.mouse.move(prev.left + prev.width / 2, prev.top + prev.height / 2)
+         await mp.mouse.down()
+         await mp.mouse.move(prev.left + prev.width / 2, 200, { steps: 4 })
+         await mp.mouse.up()
+         expect(await active(), "the press focused ‹").toBe("srr-prev")
+         expect(await mp.$eval(".srr-prev", (e) => e.matches(":focus-visible")), "a mouse focus").toBe(false)
+         expect(await mp.evaluate(() => document.querySelector(".srr-title")?.textContent), "no step").toBe(title)
+         await compactAt(600)
+         expect(await active(), "the collapsed ‹ holds no mouse focus").toBe("body")
+
+         await mp.keyboard.press("Shift")
+         const visible = await mp.$eval(".srr-prev", (e) => {
+            ;(e as HTMLElement).focus()
+            return e.matches(":focus-visible")
+         })
+         expect(visible, "‹ keyboard-focused").toBe(true)
+         await waitControlsStill(mp)
+         await compactAt(900)
+         expect(await active(), "a keyboard focus stays on ‹").toBe("srr-prev")
+         expect((await box(mp, ".srr-prev"))!.width, "…which stays in the row").toBe(44)
+      } finally {
+         await close()
+         const a = api(d)
+         await a.read([await a.idOf(title)], false)
       }
    })
 

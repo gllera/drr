@@ -97,21 +97,50 @@
             <div class="srr-search-note" role="status" hidden></div>
          </div>
          <article class="srr-reader" hidden>
-            <!-- The whole masthead row is the article's "open original" permalink
-                 (source · date · title) — one link, so the title's former inner <a>
-                 is unwrapped (no <a> nesting). A titleless feed hides just the <h1>
-                 and the source · date kicker stands in as the permalink; the reader
-                 empty-state hides the whole row. app.ts sets/removes its href. -->
-            <a class="srr-title-row" rel="noreferrer">
-               <div class="srr-kicker">
-                  <span class="srr-source"></span>
-                  <!-- Desk/section the dispatch is filed under (the feed's tag), a
-                       wire slug after the source name. Empty (hidden) when untagged. -->
-                  <span class="srr-desk"></span>
-                  <time class="srr-date"></time>
+            <!-- The masthead: the permalink row and, beside it on the kicker's
+                 line, the article's two actions (D97 addendum 2). The whole row
+                 is the article's "open original" permalink (source · date ·
+                 title) — one link, so the title's former inner <a> is unwrapped
+                 (no <a> nesting), and the actions are its SIBLINGS, never inside
+                 it: a button inside a link is invalid HTML. A
+                 titleless feed hides just the <h1> and the source · date kicker
+                 stands in as the permalink, the actions still on its line; the
+                 reader empty-state hides the whole masthead. app.ts sets/removes
+                 the row's href. -->
+            <div class="srr-masthead">
+               <a class="srr-title-row" rel="noreferrer">
+                  <div class="srr-kicker">
+                     <span class="srr-source"></span>
+                     <!-- Desk/section the dispatch is filed under (the feed's tag), a
+                          wire slug after the source name. Empty (hidden) when untagged. -->
+                     <span class="srr-desk"></span>
+                     <time class="srr-date"></time>
+                  </div>
+                  <h1 class="srr-title" tabindex="-1" dir="auto"></h1>
+               </a>
+               <!-- Right-aligned on the kicker's line, which reserves their room:
+                    Keep unread (the article's read flag as a toggle: pressed while
+                    it is unread; reader.paintKeepUnread) and ★ (save;
+                    reader.paintSaveButton). Both disabled with no article. Each
+                    is named for itself, its key in its title, as ★ is.
+                    Keep unread's glyph shows the article's STATE (the check while
+                    it is read, the accent ring while kept unread); the list row's
+                    read toggle draws the same ring for its ACTION (the check on an
+                    unread row: "mark read"). Both on purpose. -->
+               <div class="srr-article-actions">
+                  <button class="srr-keep-unread" type="button" aria-label="Keep unread" aria-keyshortcuts="u" aria-pressed="false" title="Keep unread (U)" disabled>
+                     <svg class="srr-keep-unread-icon" viewBox="0 0 24 24" aria-hidden="true">
+                        <circle cx="12" cy="12" r="8" />
+                        <path class="srr-keep-unread-check" d="M8.5 12.2l2.4 2.4 4.6-4.8" />
+                     </svg>
+                  </button>
+                  <button class="srr-save" type="button" aria-label="Save article" aria-keyshortcuts="b" aria-pressed="false" title="Save article (B)" disabled>
+                     <svg class="srr-save-icon" viewBox="0 0 24 24" aria-hidden="true">
+                        <path d="M12 3.4l2.6 5.3 5.8.8-4.2 4.1 1 5.8-5.2-2.7-5.2 2.7 1-5.8-4.2-4.1 5.8-.8z" />
+                     </svg>
+                  </button>
                </div>
-               <h1 class="srr-title" tabindex="-1" dir="auto"></h1>
-            </a>
+            </div>
             <div class="srr-content"></div>
          </article>
          <div class="srr-list" id="srr-list" aria-label="Article list" hidden></div>
@@ -218,22 +247,25 @@
               Two SEGMENTS, one per pane: .srr-tb-pane holds the LIST pane's
               own chrome (the split pane toggle and ··· settings),
               .srr-tb-reader the READING controls (back, the lane capsule, the
-              phone list's Read pill, prev, next, save). Back and Read are the
-              two surface transitions (to the list, into the reader), both
-              display:none under split by class, Read on the phone article
-              view too; Read sits after the lane so the phone list's DOM order,
-              which is its focus order, reads ··· · lane · Read as its row
-              does. The lane lives with the reading controls (D97 addendum)
-              because the lane is what the article column reads: Next walks
-              it, and on a desktop the eye and the pointer rest on that
-              column, not on the list beside it. So split
-              view floats the pane's row (toggle · ···) at the bottom of the
-              list pane and centres lane · ‹ · Next · ★ on the reading column,
-              where the lane sheet the capsule opens rises too. Below the split
+              phone list's Read pill, prev, next). ★ is not here: it sits on
+              the article's kicker line with Keep unread (D97 addendum 2).
+              Back and Read are the two surface transitions (to the list, into
+              the reader), both display:none under split by class, Read on the
+              phone article view too. The DOM order IS the visual order on
+              every surface, and so the focus order: the phone list reads
+              ··· · lane · Read, the phone reader back · lane · ‹ · Next (‹
+              visually hidden under a touch), the split reading group
+              lane · ‹ · Next, each surface simply hiding the other's
+              controls. The lane lives with the reading controls
+              (D97 addendum) because the lane is what the article column
+              reads: Next walks it, and on a desktop the eye and the pointer
+              rest on that column, not on the list beside it. So split view
+              floats the pane's row (toggle · ···) at the bottom of the list
+              pane and centres lane · ‹ · Next on the reading column, where
+              the lane sheet the capsule opens rises too. Below the split
               breakpoint both wrappers are display:contents and the layer is
-              one flex row, ordered per surface by `order`, so the segments
-              place nothing there: the lane capsule is shared by the list
-              (··· · lane · Read) and the reader (back · lane · ★ · Next). The
+              one flex row, so the segments place nothing there: the lane
+              capsule is shared by the list and the reader. The
               lane capsule replaces the readout and the filter funnel: its name
               opens the lane picker, a swipe on it steps the lane (lane-swipe.ts
               moves .srr-lane-track and fills .srr-lane-peek with the
@@ -301,11 +333,6 @@
                <button class="srr-next" disabled aria-label="Next article" aria-keyshortcuts="ArrowRight d" title="Next article (→/D)">
                   <span class="srr-next-count" aria-hidden="true"></span>
                   <span class="srr-next-icon" aria-hidden="true"></span>
-               </button>
-               <button class="srr-save" aria-label="Save article" aria-keyshortcuts="b" aria-pressed="false" title="Save article (B)" disabled>
-                  <svg class="srr-save-icon" viewBox="0 0 24 24" aria-hidden="true">
-                     <path d="M12 3.4l2.6 5.3 5.8.8-4.2 4.1 1 5.8-5.2-2.7-5.2 2.7 1-5.8-4.2-4.1 5.8-.8z" />
-                  </svg>
                </button>
             </span>
          </nav>

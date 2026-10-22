@@ -119,7 +119,9 @@ video {
 }
 
 /* Masthead — "SOURCE · dateline" in tracked mono (the wire voice), the source
-   name in its own color. */
+   name in its own color. Its right end is the article actions' (below): the
+   padding reserves their width and a gap, so the source ellipsizes and the
+   date stops before them, never under. */
 .srr-kicker {
    display: flex;
    align-items: baseline;
@@ -129,6 +131,7 @@ video {
    text-transform: uppercase;
    color: var(--muted);
    margin-bottom: 0.55rem;
+   padding-right: calc(var(--article-actions-w) + 0.5rem);
 }
 .srr-source {
    min-width: 0;
@@ -183,12 +186,140 @@ video {
    display: none;
 }
 
+/* The article actions (D97 addendum 2): Keep unread and ★, right-aligned on
+   the kicker's line. They are the permalink row's SIBLINGS in .srr-masthead
+   (a button never sits inside a link), laid over the row's right end, which
+   the kicker keeps clear for them. The pager's preview page builds the same
+   .srr-reader with no masthead and no actions, but --article-actions-w rides
+   .srr-reader, so its kicker breaks exactly where the real one does and the
+   commit handoff moves nothing. The box is the kicker's line itself (its font
+   size, the line height both inherit, so 1lh is that line's height) at the
+   masthead's top right. On a fine pointer each button is a 28px circle round
+   a 1.1rem glyph, a little over the line above and below and still clear of
+   the title, under the 0.55rem the kicker keeps beneath it. */
+.srr-reader {
+   --article-actions-w: calc(2 * 1.75rem + 0.25rem);
+   --article-glyph: 1.1rem;
+   /* The headline's size (.srr-title), which a coarse pointer's actions also
+      read: they end where the headline begins. */
+   --title-size: calc(var(--prose-size) * 1.381);
+}
+.srr-masthead {
+   position: relative;
+}
+.srr-article-actions {
+   position: absolute;
+   top: 0;
+   right: 0;
+   display: flex;
+   align-items: center;
+   gap: 0.25rem;
+   font-size: 0.72rem;
+   height: 1lh;
+}
+.srr-article-actions button {
+   display: inline-flex;
+   flex: none;
+   align-items: center;
+   justify-content: center;
+   width: 1.75rem;
+   height: 1.75rem;
+   padding: 0;
+   border: none;
+   border-radius: 50%;
+   background: none;
+   color: var(--muted);
+   font: inherit;
+   cursor: pointer;
+   transition:
+      color 0.15s,
+      background-color 0.15s,
+      transform 0.09s ease;
+   &:hover:not(:disabled) {
+      color: var(--fg);
+      background-color: var(--hover);
+   }
+   &:disabled {
+      cursor: default;
+      & > * {
+         opacity: 0.3;
+      }
+   }
+}
+/* A finger lands below what it aims at, and the permalink is all round the
+   actions, so under a coarse pointer each is a square 48px target centred on
+   its glyph (D97 addendum 3): from 24px above the glyph, over the page's top
+   padding, down to the headline's top edge (the kicker's line and its gap to
+   the title: the kicker's margin collapsed with the browser's 0.67em h1
+   margin, from --title-size), never into the headline, which keeps the full
+   width, its place and its line breaks and stays the permalink's. The
+   kicker's room is exactly theirs, no link between the date and Keep unread;
+   the glyph's own inset in its column is the visual gap. A titleless feed's
+   targets stop 1rem under the kicker's line, above the prose. Square corners,
+   because a rounded box is hit-tested round, and no hover tint, which would
+   stick after a tap. */
+@media (pointer: coarse) {
+   .srr-reader {
+      --article-actions-w: calc(2 * 48px);
+      --article-glyph: 1.25rem;
+   }
+   .srr-kicker {
+      padding-right: var(--article-actions-w);
+   }
+   .srr-article-actions {
+      top: calc(0.5lh - 24px);
+      height: calc(24px + 0.5lh + max(0.55rem, 0.67 * var(--title-size)));
+      align-items: stretch;
+      gap: 0;
+   }
+   .srr-reader-titleless .srr-article-actions {
+      height: calc(24px + 0.5lh + 1rem);
+   }
+   .srr-article-actions button {
+      align-items: flex-start;
+      width: 48px;
+      height: auto;
+      padding-top: calc(24px - var(--article-glyph) / 2);
+      border-radius: 0;
+      &:hover:not(:disabled) {
+         background-color: transparent;
+      }
+   }
+}
+/* ★ is the outline star, filled and accent while the article is saved; Keep
+   unread the list row's read toggle's ring (list.ts), its check showing while
+   the article is read and gone while it is kept unread, the ring then filled
+   accent — the unread dot. The kicker's glyph is the article's state; the row's
+   is the act on offer (its check on an unread row), on purpose. */
+.srr-save-icon,
+.srr-keep-unread-icon {
+   display: block;
+   width: var(--article-glyph);
+   height: var(--article-glyph);
+   fill: none;
+   stroke: currentColor;
+   stroke-width: 1.6;
+   stroke-linecap: round;
+   stroke-linejoin: round;
+}
+.srr-save.srr-saved,
+.srr-keep-unread[aria-pressed="true"] {
+   color: var(--accent);
+}
+.srr-save.srr-saved .srr-save-icon,
+.srr-keep-unread[aria-pressed="true"] circle {
+   fill: currentColor;
+}
+.srr-keep-unread[aria-pressed="true"] .srr-keep-unread-check {
+   display: none;
+}
+
 .srr-title {
    display: block;
    font-weight: 680;
    /* Scales with the prose (1.45rem at the default 1.05rem), so a larger text
       preference keeps the headline's proportion to the body. */
-   font-size: calc(var(--prose-size) * 1.381);
+   font-size: var(--title-size);
    letter-spacing: -0.022em;
    line-height: 1.22;
 }
@@ -1475,9 +1606,11 @@ body.srr-playing .srr-snackbar {
    breakpoint it is ONE flex row 10px off the screen's sides and bottom (plus
    the safe-area inset), 8px between capsules, held to the reading column's
    width like the snackbar and the dock; the two segment wrappers are
-   display:contents, so every capsule is an item of the row and `order` (below)
-   places each surface's set — the lane capsule serves both, so no single DOM
-   order is right for both. Under split each segment is its own row over its
+   display:contents, so every capsule is an item of the row, in DOM order:
+   each surface hides the other's controls (below) and what is left is its
+   row, so the visual order and the focus order are one on every surface
+   (the lane capsule serves both phone surfaces; ★ is on the article's kicker
+   line, D97 addendum 2). Under split each segment is its own row over its
    own pane (the split block at the end of this file).
    z-index: above the list's sticky day dividers and the sticky search bar, so
    the upward-opening menus anchored here are never punched through by a date
@@ -1508,8 +1641,7 @@ body.srr-playing .srr-snackbar {
    what scrolls beneath, a hairline edge and a soft lift (tokens.css; high
    contrast, and an engine without backdrop-filter, get an opaque fill there).
    background-COLOR, so a hover can lay its tint over it as an image. */
-.srr-toolbar
-   :is(.srr-pane-toggle, .srr-settings, .srr-lane, .srr-open-reader, .srr-back, .srr-prev, .srr-next, .srr-save) {
+.srr-toolbar :is(.srr-pane-toggle, .srr-settings, .srr-lane, .srr-open-reader, .srr-back, .srr-prev, .srr-next) {
    pointer-events: auto;
    background-color: var(--glass);
    -webkit-backdrop-filter: blur(14px) saturate(1.4);
@@ -1520,14 +1652,14 @@ body.srr-playing .srr-snackbar {
 
 /* The buttons among them: the glyph centred, a press feedback, a hover tint.
    The transition list carries the compact state's collapse (width, margin,
-   border, shadow, opacity, visibility — the compact rules below), the hover
-   and the press, and repeats `transform` so the global tactile dip still
-   animates. Disabled dims the CONTENT, not the capsule: a whole-button opacity
+   border, shadow, opacity — the compact rule below), the hover and the
+   press, and repeats `transform` so the global tactile dip still animates.
+   Disabled dims the CONTENT, not the capsule: a whole-button opacity
    would fade the glass with it and leave a ghost floating over the text.
    :hover deliberately comes LAST, at :active's specificity, so a mouse press
    (both matching) keeps the hover tint; on touch, where :hover doesn't stick,
    :active's dim is the press feedback. */
-.srr-toolbar :is(.srr-pane-toggle, .srr-settings, .srr-open-reader, .srr-back, .srr-prev, .srr-next, .srr-save) {
+.srr-toolbar :is(.srr-pane-toggle, .srr-settings, .srr-open-reader, .srr-back, .srr-prev, .srr-next) {
    display: inline-flex;
    align-items: center;
    justify-content: center;
@@ -1538,7 +1670,6 @@ body.srr-playing .srr-snackbar {
    cursor: pointer;
    transition:
       opacity 0.2s ease,
-      visibility 0.2s,
       width 0.2s ease,
       margin 0.2s ease,
       border-width 0.2s ease,
@@ -1560,7 +1691,7 @@ body.srr-playing .srr-snackbar {
 }
 
 /* The round buttons: a 44px circle around the glyph. */
-.srr-toolbar :is(.srr-pane-toggle, .srr-settings, .srr-back, .srr-prev, .srr-save) {
+.srr-toolbar :is(.srr-pane-toggle, .srr-settings, .srr-back, .srr-prev) {
    width: 44px;
    height: 44px;
    padding: 0;
@@ -1586,35 +1717,18 @@ body.srr-playing .srr-snackbar {
    color: var(--bg);
 }
 
-/* Each phone surface's row (body:not(.srr-split)), by `order`: the list
-   floats ··· · lane · Read, the reader back · (‹) · lane · ★ · Next. The pill
-   takes the right edge with an auto margin — a no-op while the lane capsule
-   grows into the free space, and what parks the pill at the edge once the
-   compact lane stops growing. */
-body:not(.srr-split) .srr-toolbar {
-   & .srr-settings,
-   & .srr-back {
-      order: 1;
-   }
-   & .srr-prev {
-      order: 2;
-   }
-   & .srr-lane {
-      order: 3;
-   }
-   & .srr-save {
-      order: 4;
-   }
-   & .srr-open-reader,
-   & .srr-next {
-      order: 5;
-      margin-left: auto;
-   }
+/* Each phone surface's row (body:not(.srr-split)) is its DOM order: the list
+   floats ··· · lane · Read, the reader back · lane · ‹ · Next (‹ visually
+   hidden under a touch, below). The pill takes the right edge with an auto
+   margin — a no-op while the lane capsule grows into the free space, and what
+   parks the pill at the edge once the compact lane stops growing. */
+body:not(.srr-split) .srr-toolbar :is(.srr-open-reader, .srr-next) {
+   margin-left: auto;
 }
 
 /* What each phone surface floats; the other surface's controls take no room.
    The pane toggle exists only where there is a pane to toggle. */
-body.srr-view-list:not(.srr-split) .srr-toolbar :is(.srr-back, .srr-prev, .srr-next, .srr-save),
+body.srr-view-list:not(.srr-split) .srr-toolbar :is(.srr-back, .srr-prev, .srr-next),
 body:not(.srr-view-list):not(.srr-split) .srr-toolbar :is(.srr-settings, .srr-open-reader),
 body:not(.srr-split) .srr-pane-toggle {
    display: none;
@@ -1624,7 +1738,7 @@ body:not(.srr-split) .srr-pane-toggle {
    pager and ←/A step back — but still in the accessibility tree and the tab
    order, visually hidden rather than display:none, because a screen-reader
    user on a phone cannot drag the pager. Tied to the POINTER, not the width:
-   a mouse in a narrow window keeps it, between back and the lane. A keyboard
+   a mouse in a narrow window keeps it, between the lane and Next. A keyboard
    focus brings it back into the row, so a focused control is never invisible. */
 @media (pointer: coarse) {
    body:not(.srr-split) .srr-toolbar .srr-prev:not(:focus-visible) {
@@ -1847,47 +1961,33 @@ body:not(.srr-split) .srr-pane-toggle {
    list pane's row (toggle · ···) never shrinks: srr-list-compact still
    follows the pane's scroll, but nothing there reads it (D97 addendum).
    The round buttons that go COLLAPSE rather than vanish, so the row eases
-   instead of jumping: no width, no edge, no lift, and the row's 8px gap after
-   each taken back by a negative margin. With a mouse they also go out of reach
-   (visibility). The phone reader's ‹ collapses with them only where it is a
-   visible button: under a coarse pointer it is the visually-hidden one
-   (above). */
-@media not all and (pointer: coarse) {
-   body.srr-view-list.srr-list-compact:not(.srr-split) .srr-toolbar .srr-settings,
-   body.srr-reader-compact:not(.srr-view-list):not(.srr-split) .srr-toolbar :is(.srr-back, .srr-prev, .srr-save),
-   body.srr-split.srr-reader-compact .srr-tb-reader :is(.srr-prev, .srr-save) {
-      width: 0;
-      margin-right: -8px;
-      overflow: hidden;
-      border-width: 0;
-      box-shadow: none;
-      opacity: 0;
-      visibility: hidden;
-   }
-}
-/* On a touch screen a collapsed button stays in the accessibility tree
-   instead, focusable and announced however far the content is scrolled: a
-   screen-reader user mid-article cannot reach back or ★ any other way, nor
-   ··· mid-list. It is the same collapse to the eye, with no `visibility`: a
-   1px sliver (a screen reader may pass over an element with no size at all,
-   which is why the visually-hidden ‹ keeps its pixel too), its gap still taken
-   back, faded out and out of every tap's reach, the hit test's and the
-   browser's touch adjustment's alike. A keyboard focus brings it back into the
-   row, as it does the coarse ‹. */
-@media (pointer: coarse) {
-   body.srr-view-list.srr-list-compact:not(.srr-split) .srr-toolbar .srr-settings:not(:focus-visible),
-   body.srr-reader-compact:not(.srr-view-list):not(.srr-split)
-      .srr-toolbar
-      :is(.srr-back, .srr-save):not(:focus-visible),
-   body.srr-split.srr-reader-compact .srr-tb-reader :is(.srr-prev, .srr-save):not(:focus-visible) {
-      width: 1px;
-      margin-right: -9px;
-      overflow: hidden;
-      border-width: 0;
-      box-shadow: none;
-      opacity: 0;
-      pointer-events: none;
-   }
+   instead of jumping, and they never leave the accessibility tree, whatever
+   the pointer: focusable and announced however far the content is scrolled,
+   since a screen-reader user mid-article cannot reach back or ‹ any other
+   way, nor ··· mid-list. To the eye a collapsed button is gone: a 1px sliver
+   (a screen reader may pass over an element with no size at all, which is why
+   the visually-hidden ‹ keeps its pixel too) with no edge and no lift, faded
+   out, its pixel and the row's 8px gap after it taken back by a negative
+   margin, and out of every pointer's reach (the hit test's and the browser's
+   touch adjustment's alike). No `visibility`, which would take it out of the
+   tree and the tab order. A keyboard focus brings it back into the row, as it
+   does the coarse ‹; a mouse focus, which does not, is dropped as the class
+   is set (gestures.ts blurCollapsed, whose selector is this rule's without the
+   :not(:focus-visible)), so no Space presses a button nobody can see. The
+   phone reader's ‹ is in the list for a fine pointer,
+   where it is a visible button; under a coarse pointer it is already the
+   visually-hidden one (above), out of the row's flow, and this changes
+   nothing it shows. */
+body.srr-view-list.srr-list-compact:not(.srr-split) .srr-toolbar .srr-settings:not(:focus-visible),
+body.srr-reader-compact:not(.srr-view-list):not(.srr-split) .srr-toolbar :is(.srr-back, .srr-prev):not(:focus-visible),
+body.srr-split.srr-reader-compact .srr-tb-reader .srr-prev:not(:focus-visible) {
+   width: 1px;
+   margin-right: -9px;
+   overflow: hidden;
+   border-width: 0;
+   box-shadow: none;
+   opacity: 0;
+   pointer-events: none;
 }
 /* …and the lane capsule shrinks to its name: no wider than 160px, 38px tall,
    the label at 12px, the ‹ › edges and hints gone. It stops growing, so the
@@ -1924,29 +2024,12 @@ body.srr-split.srr-reader-compact .srr-tb-reader .srr-lane {
    }
 }
 
-/* The glyphs. ··· (settings) is three filled dots; ★ (save) the outline star,
-   filled and accent when the article is saved. */
+/* The glyph of ··· (settings): three filled dots. */
 .srr-settings-icon {
    display: block;
    width: 1.25rem;
    height: 1.25rem;
    fill: currentColor;
-}
-.srr-save-icon {
-   display: block;
-   width: 1.2rem;
-   height: 1.2rem;
-   fill: none;
-   stroke: currentColor;
-   stroke-width: 1.6;
-   stroke-linejoin: round;
-}
-
-.srr-toolbar .srr-save.srr-saved {
-   color: var(--accent);
-   & .srr-save-icon {
-      fill: currentColor;
-   }
 }
 
 /* The counts riding the two pills: on Next, how many articles remain to the
@@ -3399,10 +3482,11 @@ body.srr-split .srr-picker-sheet {
       transform: translateY(0) scale(1);
    }
 }
-/* Reader no-match placeholder: hide the article chrome (source · date · title) so
-   the shared .srr-list-empty block centers in the reading column on its own, the
-   same directed station the list shows. */
-.srr-reader-empty .srr-title-row {
+/* Reader no-match placeholder: hide the article chrome (source · date · title,
+   and the actions beside them, which have no article to act on) so the shared
+   .srr-list-empty block centers in the reading column on its own, the same
+   directed station the list shows. */
+.srr-reader-empty .srr-masthead {
    display: none;
 }
 .srr-list-sentinel {

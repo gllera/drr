@@ -26,6 +26,8 @@ function fakes() {
       chromeOf: vi.fn((): IChrome | null => CHROME),
       applyChrome: vi.fn(),
       paintSaveButton: vi.fn(),
+      isShownRead: vi.fn<(id: number) => boolean>(() => true),
+      paintKeepUnread: vi.fn(),
       paintLaneLabel: vi.fn(),
       paintReadCount: vi.fn(),
       restingState: vi.fn(async (): Promise<IShowFeed | null> => null),
@@ -237,6 +239,71 @@ describe("saveButton", () => {
       model.saved.set([1]) // …and un-saved again
       model.readerPainted.set(false) // a placeholder replaced the article
       expect(s.paintSaveButton).toHaveBeenLastCalledWith(false, false)
+   })
+})
+
+describe("keepUnread", () => {
+   it("paints enablement and the pressed state from the cursor, the paint and the article's read flag", () => {
+      const s = fakes()
+      effects.registerEffects(s)
+      expect(s.paintKeepUnread).toHaveBeenLastCalledWith(false, false) // nothing painted
+      expect(s.isShownRead).not.toHaveBeenCalled() // no article: no flag to read
+      signals.batch(() => {
+         model.readerPainted.set(true)
+         model.cursor.set({ chron: 3, feedId: 1 })
+      })
+      expect(s.isShownRead).toHaveBeenLastCalledWith(3)
+      expect(s.paintKeepUnread).toHaveBeenLastCalledWith(true, false) // read: not kept unread
+      s.isShownRead.mockReturnValue(false)
+      read() // `u`, the toggle or the mark menu moved the overlay
+      expect(s.paintKeepUnread).toHaveBeenLastCalledWith(true, true)
+      s.isShownRead.mockReturnValue(true)
+      read() // …and the toggle again: read
+      expect(s.paintKeepUnread).toHaveBeenLastCalledWith(true, false)
+      model.readerPainted.set(false) // a placeholder replaced the article
+      expect(s.paintKeepUnread).toHaveBeenLastCalledWith(false, false)
+   })
+
+   it("re-reads the flag when the counts, an absorbed page or the instance moves — another device's write", () => {
+      const s = fakes()
+      effects.registerEffects(s)
+      signals.batch(() => {
+         model.readerPainted.set(true)
+         model.cursor.set({ chron: 3, feedId: 1 })
+      })
+      s.paintKeepUnread.mockClear()
+      s.isShownRead.mockReturnValue(false)
+      model.stateRev.update((n) => n + 1)
+      expect(s.paintKeepUnread).toHaveBeenLastCalledWith(true, true)
+      s.isShownRead.mockReturnValue(true)
+      model.windowRev.update((n) => n + 1)
+      expect(s.paintKeepUnread).toHaveBeenLastCalledWith(true, false)
+      model.instance.set("inst-2")
+      expect(s.paintKeepUnread).toHaveBeenCalledTimes(3)
+      model.saved.set([3]) // ★ is not its input
+      model.laneTokens.set(["news"])
+      model.unreadOnly.set(true)
+      model.laneEpoch.update((n) => n + 1) // nor is a lane entry
+      expect(s.paintKeepUnread).toHaveBeenCalledTimes(3)
+   })
+
+   // nav.isShownRead asks the active view for the card first, and the page an
+   // open absorbed moved windowRev before nav held the view (D126): a Show-read
+   // flip leaves the article on screen over no view (the card cache answers
+   // meanwhile), so the flag is re-read once it opens, from the view's card.
+   it("re-reads the flag when the entered lane's view opens (D126)", () => {
+      const s = fakes()
+      effects.registerEffects(s)
+      signals.batch(() => {
+         model.readerPainted.set(true)
+         model.cursor.set({ chron: 3, feedId: 1 })
+      })
+      s.isShownRead.mockReturnValue(false) // the flag before the view opened
+      model.windowRev.update((n) => n + 1)
+      expect(s.paintKeepUnread).toHaveBeenLastCalledWith(true, true)
+      s.isShownRead.mockReturnValue(true) // the view nav now holds has it, read
+      model.viewOpened.update((n) => n + 1)
+      expect(s.paintKeepUnread).toHaveBeenLastCalledWith(true, false)
    })
 })
 
@@ -605,6 +672,7 @@ describe("one landing, one run each", () => {
       expect(s.unreadTotal).toHaveBeenCalledTimes(1) // the read state moved
       expect(s.paintReadCount).toHaveBeenCalledTimes(1) // …and with it the lane's count
       expect(s.paintSaveButton).toHaveBeenCalledTimes(1) // cursor moved
+      expect(s.paintKeepUnread).toHaveBeenCalledTimes(1) // cursor and its mark, one batch
       expect(s.followListCursor).toHaveBeenCalledTimes(1) // split + live + moved
       expect(s.renderPicker).toHaveBeenCalledTimes(1) // the read state moved, picker open
       expect(s.chromeOf).toHaveBeenCalledTimes(1) // the cursor moved: one projection, after the command
@@ -650,6 +718,7 @@ describe("a surface that throws", () => {
       { surface: "chromeOf", drive: live },
       { surface: "applyChrome", drive: live },
       { surface: "paintSaveButton", drive: () => model.saved.set([3]) },
+      { surface: "paintKeepUnread", drive: read },
       { surface: "paintLaneLabel", drive: () => model.instance.set("inst-2") },
       { surface: "paintReadCount", drive: read },
       {

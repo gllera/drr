@@ -54,7 +54,17 @@ let pagerEndFn: ReturnType<typeof vi.fn>
 let pagerCancelFn: ReturnType<typeof vi.fn>
 let pagerStandsIn: ReturnType<typeof vi.fn>
 
+// The window scroll listeners the last mount's setupGestures added, removed at
+// the next mount. Every other orphaned listener acts on its own detached
+// surfaces, but the compaction state is the one shared <body>'s classes, and an
+// orphan keeps its own baseline: since a zero-delta event toggles nothing (D97
+// follow-up), the fresh listener no longer overwrites what an orphan toggled
+// from a stale baseline after a reset or a rebase moved only the fresh one's.
+let windowScrolls: EventListenerOrEventListenerObject[] = []
+
 async function mount(): Promise<void> {
+   for (const l of windowScrolls) window.removeEventListener("scroll", l)
+   windowScrolls = []
    vi.resetModules()
    const mod = await import("./gestures")
    ROW_SWIPE_TRIGGER = mod.ROW_SWIPE_TRIGGER
@@ -110,7 +120,21 @@ async function mount(): Promise<void> {
       cancel: pagerCancelFn,
       standsIn: pagerStandsIn,
    })
-   g = setupGestures({ onCycle })
+   const add = window.addEventListener
+   window.addEventListener = function (
+      this: Window,
+      type: string,
+      l: EventListenerOrEventListenerObject | null,
+      o?: boolean | AddEventListenerOptions,
+   ) {
+      if (type === "scroll" && l !== null) windowScrolls.push(l)
+      add.call(this, type, l, o)
+   } as typeof window.addEventListener
+   try {
+      g = setupGestures({ onCycle })
+   } finally {
+      window.addEventListener = add
+   }
 }
 
 beforeEach(async () => {
@@ -321,6 +345,97 @@ describe("scroll-driven compaction", () => {
    })
 })
 
+// A collapsed control stays focusable (D97 follow-up), so the compaction that
+// collapses one drops a MOUSE focus it holds — invisible, and a Space would
+// press it unseen — and leaves a keyboard focus (:focus-visible, which brings
+// the button back into the row) alone. jsdom does not track focus modality, so
+// each case states it on the focused button's :focus-visible.
+describe("compaction blurs a mouse-focused control it collapses", () => {
+   const controls = () => {
+      toolbar.innerHTML =
+         `<span class="srr-tb-pane"><button class="srr-pane-toggle"></button><button class="srr-settings"></button></span>` +
+         `<span class="srr-tb-reader"><button class="srr-back"></button><div class="srr-lane"><button class="srr-lane-name"></button></div>` +
+         `<button class="srr-open-reader"></button><button class="srr-prev"></button><button class="srr-next"></button></span>`
+   }
+   // Focus `sel` as a mouse click (visible: false) or a key (true) would.
+   const focusAs = (sel: string, visible: boolean): HTMLButtonElement => {
+      const b = toolbar.querySelector<HTMLButtonElement>(sel)!
+      const real = b.matches.bind(b)
+      b.matches = (q: string) => (q === ":focus-visible" ? visible : real(q))
+      b.focus()
+      expect(document.activeElement).toBe(b)
+      return b
+   }
+   const scrollDown = (y = 120) => {
+      setScrollY(y)
+      scroll()
+   }
+
+   it("the phone list's ···: a mouse focus goes as it collapses, a keyboard focus stays", () => {
+      controls()
+      document.body.classList.add("srr-view-list")
+      focusAs(".srr-settings", false)
+      scrollDown()
+      expect(document.body.classList.contains("srr-list-compact")).toBe(true)
+      expect(document.activeElement).toBe(document.body)
+      setScrollY(0)
+      g.resetScroll()
+      const kb = focusAs(".srr-settings", true)
+      scrollDown(240)
+      expect(document.body.classList.contains("srr-list-compact")).toBe(true)
+      expect(document.activeElement).toBe(kb)
+   })
+
+   it("the phone reader's back and ‹ lose a mouse focus as they collapse; Next and the lane, which stay, keep theirs", () => {
+      controls()
+      for (const [sel, kept] of [
+         [".srr-back", false],
+         [".srr-prev", false],
+         [".srr-next", true],
+         [".srr-lane-name", true],
+      ] as const) {
+         setScrollY(0)
+         g.resetScroll()
+         const b = focusAs(sel, false)
+         scrollDown()
+         expect(document.body.classList.contains("srr-reader-compact")).toBe(true)
+         expect(document.activeElement, sel).toBe(kept ? b : document.body)
+      }
+   })
+
+   it("under split the reading group's ‹ loses a mouse focus; the pane's row, which never collapses, keeps one", () => {
+      controls()
+      document.body.classList.add("srr-split", "srr-view-list")
+      focusAs(".srr-prev", false)
+      scrollDown() // the window scrolls the reading column under split
+      expect(document.body.classList.contains("srr-reader-compact")).toBe(true)
+      expect(document.activeElement).toBe(document.body)
+      const el = document.createElement("div")
+      let top = 0
+      Object.defineProperty(el, "scrollTop", { get: () => top, set: (v: number) => (top = v), configurable: true })
+      Object.defineProperty(el, "scrollHeight", { value: 3000, configurable: true })
+      Object.defineProperty(el, "clientHeight", { value: 700, configurable: true })
+      document.body.appendChild(el)
+      compactOnScroll(el, "srr-list-compact")
+      for (const sel of [".srr-settings", ".srr-pane-toggle"]) {
+         const b = focusAs(sel, false)
+         top += 200
+         el.dispatchEvent(new Event("scroll"))
+         expect(document.body.classList.contains("srr-list-compact")).toBe(true)
+         expect(document.activeElement, sel).toBe(b)
+      }
+   })
+
+   it("a scroll that leaves the controls full size blurs nothing", () => {
+      controls()
+      document.body.classList.add("srr-view-list")
+      const b = focusAs(".srr-settings", false)
+      scrollDown(40) // within the top 50px
+      expect(document.body.classList.contains("srr-list-compact")).toBe(false)
+      expect(document.activeElement).toBe(b)
+   })
+})
+
 describe("resetScroll", () => {
    it("re-baselines so a programmatic jump reads no downward delta, and restores both surfaces' controls", () => {
       setScrollY(300)
@@ -334,6 +449,102 @@ describe("resetScroll", () => {
       // The queued scroll event from the jump now reads zero delta → no re-compact.
       scroll()
       expect(document.body.classList.contains("srr-reader-compact")).toBe(false)
+   })
+
+   it("a jump on the phone list still restores its controls", () => {
+      document.body.classList.add("srr-view-list")
+      setScrollY(300)
+      scroll()
+      expect(document.body.classList.contains("srr-list-compact")).toBe(true)
+      setScrollY(5000) // the list's anchor positioning
+      g.resetScroll("list")
+      expect(document.body.classList.contains("srr-list-compact")).toBe(false)
+      scroll()
+      expect(document.body.classList.contains("srr-list-compact")).toBe(false)
+   })
+})
+
+// A compensation is no jump (D97 follow-up): the list's trim or prepend scrolls
+// by exactly what moved above the viewport, so a steady scroll down a long list
+// meets one on every page-in. rebaseScroll moves the baselines and no class, and
+// a zero-delta scroll event (the compensation's own, queued) toggles nothing.
+describe("rebaseScroll and the zero-delta event", () => {
+   const has = (cls: string) => document.body.classList.contains(cls)
+   const pane = () => {
+      const el = document.createElement("div")
+      let top = 0
+      Object.defineProperty(el, "scrollTop", { get: () => top, set: (v: number) => (top = v), configurable: true })
+      Object.defineProperty(el, "scrollHeight", { value: 30000, configurable: true })
+      Object.defineProperty(el, "clientHeight", { value: 700, configurable: true })
+      document.body.appendChild(el)
+      return el
+   }
+
+   it("keeps the phone list compact across a trim's compensation, its queued event and the next step down", () => {
+      setScrollHeight(40000)
+      document.body.classList.add("srr-view-list")
+      setScrollY(5000)
+      scroll()
+      expect(has("srr-list-compact")).toBe(true)
+      setScrollY(3300) // rows trimmed off the top, compensated upward
+      g.rebaseScroll("list")
+      expect(has("srr-list-compact")).toBe(true)
+      scroll() // the compensation's queued event: zero delta from the rebased baseline
+      expect(has("srr-list-compact")).toBe(true)
+      setScrollY(3420) // the user's next step down
+      scroll()
+      expect(has("srr-list-compact")).toBe(true)
+      setScrollY(3300) // …and a step up still restores
+      scroll()
+      expect(has("srr-list-compact")).toBe(false)
+   })
+
+   it("under split rebases the list pane's own baseline, keeping both classes and the reading column's baseline", () => {
+      document.body.classList.add("srr-split")
+      const el = pane()
+      compactOnScroll(el, "srr-list-compact")
+      el.scrollTop = 5000
+      el.dispatchEvent(new Event("scroll"))
+      setScrollY(300)
+      scroll()
+      expect([has("srr-list-compact"), has("srr-reader-compact")]).toEqual([true, true])
+      el.scrollTop = 3300 // the pane's trim, compensated
+      setScrollY(350) // the article moved on; its scroll event is still queued
+      g.rebaseScroll("list")
+      expect([has("srr-list-compact"), has("srr-reader-compact")]).toEqual([true, true])
+      el.dispatchEvent(new Event("scroll")) // the pane's compensation reads no delta
+      expect(has("srr-list-compact")).toBe(true)
+      scroll() // the article's baseline was not moved: still the downward scroll it was
+      expect(has("srr-reader-compact")).toBe(true)
+   })
+
+   it("a zero-delta scroll event leaves the class as it is, the window's and a pane's", () => {
+      document.body.classList.add("srr-view-list")
+      setScrollY(300)
+      scroll()
+      expect(has("srr-list-compact")).toBe(true)
+      scroll() // y === last: no scroll
+      expect(has("srr-list-compact")).toBe(true)
+      document.body.classList.add("srr-split")
+      document.body.classList.remove("srr-view-list")
+      const el = pane()
+      compactOnScroll(el, "srr-list-compact")
+      el.scrollTop = 300
+      el.dispatchEvent(new Event("scroll"))
+      el.dispatchEvent(new Event("scroll")) // y === last
+      expect(has("srr-list-compact")).toBe(true)
+   })
+
+   // The other-surface clear comes before the zero-delta skip: below the
+   // breakpoint the class of the surface no longer shown never outlives a
+   // switch, whatever the event's delta.
+   it("on the phone a zero-delta event still clears the surface no longer shown", () => {
+      setScrollY(300)
+      scroll() // the phone reader compacts
+      expect(has("srr-reader-compact")).toBe(true)
+      document.body.classList.add("srr-view-list") // back to the list, at the same offset
+      scroll()
+      expect(has("srr-reader-compact")).toBe(false)
    })
 })
 

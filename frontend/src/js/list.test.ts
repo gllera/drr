@@ -878,6 +878,50 @@ describe("list", () => {
       expect(apiCalls().length).toBe(calls) // …from resident cards
    })
 
+   // A trim's compensation and a prepend's keep the viewport still: no jump, so
+   // the controls' baseline is rebased and never reset — a long list scrolled
+   // down stays compact across its page-ins (D97 follow-up). Laid out: each of
+   // the rows host's children 80px tall, the list scrolled to 5000.
+   it("a trim's compensation, and a prepend's, rebase the controls' baseline and never reset it", async () => {
+      const scroll = { reset: vi.fn(), rebase: vi.fn() }
+      list.setup(container, (id) => opened.push(id), scroll)
+      seed(250, { read: () => true })
+      await open()
+      await list.render() // 249..220
+      await drainFrames()
+      const host = $rows()[0].parentElement!
+      let y = 5000
+      list.setScroller({
+         y: () => y,
+         to: (v) => void (y = Math.max(0, v)),
+         smoothTo: (v) => void (y = Math.max(0, v)),
+         viewportH: () => 800,
+         absTop: (t) => t + y,
+         extent: () => host.children.length * 80,
+         root: () => null,
+      })
+      const real = HTMLElement.prototype.getBoundingClientRect
+      HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) {
+         if (this.parentElement !== host) return real.call(this)
+         const top = [...host.children].indexOf(this) * 80 - y
+         return rect(top, top + 80)
+      }
+      try {
+         scroll.reset.mockClear()
+         for (let i = 0; i < 4; i++) await list.loadMore() // 130 rows: past the 90-row jsdom budget
+         const top = $ids()[0]
+         expect(top).toBeLessThan(249) // trimmed off the top, compensated
+         expect(scroll.rebase).toHaveBeenCalled()
+         const rebased = scroll.rebase.mock.calls.length
+         await list.loadNewer()
+         expect($ids()[0]).toBeGreaterThan(top) // prepended above, compensated
+         expect(scroll.rebase.mock.calls.length).toBeGreaterThan(rebased)
+         expect(scroll.reset).not.toHaveBeenCalled()
+      } finally {
+         HTMLElement.prototype.getBoundingClientRect = real
+      }
+   })
+
    it("caps the oldest end with the end-of-wire terminus once exhausted, not before", async () => {
       seed(65, { read: () => true })
       await open()
