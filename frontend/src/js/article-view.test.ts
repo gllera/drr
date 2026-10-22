@@ -13,12 +13,13 @@ function makeRefs(): ArticleRefs {
    const root = document.createElement("article")
    root.className = "srr-reader"
    root.innerHTML =
-      '<a class="srr-title-row"><div class="srr-kicker">' +
+      '<div class="srr-title-row"><div class="srr-kicker">' +
       '<span class="srr-source"></span><span class="srr-desk"></span><time class="srr-date"></time>' +
-      '</div><h1 class="srr-title"></h1></a><div class="srr-content"></div>'
+      '</div><h1 class="srr-title"></h1></div><a class="srr-open-original" hidden></a><div class="srr-content"></div>'
    return {
       root,
-      titleRow: root.querySelector(".srr-title-row") as HTMLAnchorElement,
+      titleRow: root.querySelector(".srr-title-row") as HTMLElement,
+      open: root.querySelector(".srr-open-original") as HTMLAnchorElement,
       source: root.querySelector(".srr-source") as HTMLElement,
       desk: root.querySelector(".srr-desk") as HTMLElement,
       date: root.querySelector(".srr-date") as HTMLElement,
@@ -41,7 +42,10 @@ describe("paintMasthead", () => {
       expect(refs.title.textContent).toBe("Headline")
       expect(refs.desk.textContent).toBe("#world")
       expect(refs.root.dataset.src).toBeDefined()
-      expect(refs.titleRow.getAttribute("href")).toBe("https://ex.com/a")
+      // The headline is plain text; the ↗ link carries the permalink (D132).
+      expect(refs.open!.getAttribute("href")).toBe("https://ex.com/a")
+      expect(refs.open!.hidden).toBe(false)
+      expect(refs.titleRow.hasAttribute("href")).toBe(false)
    })
 
    it("renders an untitled article as empty text, never the string undefined", () => {
@@ -52,7 +56,8 @@ describe("paintMasthead", () => {
 
    it("refuses a javascript: permalink", () => {
       paintMasthead(refs, { f: 7, a: 1, l: "javascript:alert(1)", c: "" }, undefined, base)
-      expect(refs.titleRow.hasAttribute("href")).toBe(false)
+      expect(refs.open!.hasAttribute("href")).toBe(false)
+      expect(refs.open!.hidden, "no link, no ↗").toBe(true)
    })
 
    it("refuses a permalink onto the page's server or the store's, however it is spelled", () => {
@@ -69,11 +74,19 @@ describe("paintMasthead", () => {
          "https://store.example/api/x",
       ]) {
          paintMasthead(refs, { f: 7, a: 1, l, c: "" }, undefined, base)
-         expect(refs.titleRow.hasAttribute("href"), l).toBe(false)
+         expect(refs.open!.hasAttribute("href"), l).toBe(false)
       }
       // The writer's other link schemes still make a permalink.
       paintMasthead(refs, { f: 7, a: 1, l: "mailto:desk@example.org", c: "" }, undefined, base)
-      expect(refs.titleRow.getAttribute("href")).toBe("mailto:desk@example.org")
+      expect(refs.open!.getAttribute("href")).toBe("mailto:desk@example.org")
+   })
+
+   // The pager's preview has no actions, so no ↗: its masthead paints without one.
+   it("paints a masthead without an open link (the pager's)", () => {
+      const pager: ArticleRefs = { ...refs, open: undefined }
+      paintMasthead(pager, { f: 7, a: 1, t: "Headline", l: "https://ex.com/a", c: "" }, undefined, base)
+      expect(pager.title.textContent).toBe("Headline")
+      expect(pager.root.querySelector("[href]")).toBeNull()
    })
 
    it("marks a titleless feed on the root", () => {

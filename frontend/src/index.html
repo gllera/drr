@@ -97,18 +97,16 @@
             <div class="srr-search-note" role="status" hidden></div>
          </div>
          <article class="srr-reader" hidden>
-            <!-- The masthead: the permalink row and, beside it on the kicker's
-                 line, the article's two actions (D97 addendum 2). The whole row
-                 is the article's "open original" permalink (source · date ·
-                 title) — one link, so the title's former inner <a> is unwrapped
-                 (no <a> nesting), and the actions are its SIBLINGS, never inside
-                 it: a button inside a link is invalid HTML. A
-                 titleless feed hides just the <h1> and the source · date kicker
-                 stands in as the permalink, the actions still on its line; the
-                 reader empty-state hides the whole masthead. app.ts sets/removes
-                 the row's href. -->
+            <!-- The masthead: the headline row (source · desk · date, then the
+                 title) and, beside it on the kicker's line, the article's three
+                 actions (D97 addendum 2, D132). The row is plain text: the
+                 article's "open original" permalink is the ↗ among the actions,
+                 so a tap that misses them lands on text, never on a link that
+                 leaves the app. A titleless feed hides just the <h1>, the
+                 actions still on the kicker's line; the reader empty-state hides
+                 the whole masthead. -->
             <div class="srr-masthead">
-               <a class="srr-title-row" rel="noreferrer">
+               <div class="srr-title-row">
                   <div class="srr-kicker">
                      <span class="srr-source"></span>
                      <!-- Desk/section the dispatch is filed under (the feed's tag), a
@@ -117,12 +115,14 @@
                      <time class="srr-date"></time>
                   </div>
                   <h1 class="srr-title" tabindex="-1" dir="auto"></h1>
-               </a>
+               </div>
                <!-- Right-aligned on the kicker's line, which reserves their room:
                     Keep unread (the article's read flag as a toggle: pressed while
-                    it is unread; reader.paintKeepUnread) and ★ (save;
-                    reader.paintSaveButton). Both disabled with no article. Each
-                    is named for itself, its key in its title, as ★ is.
+                    it is unread; reader.paintKeepUnread), ★ (save;
+                    reader.paintSaveButton), both disabled with no article, and ↗
+                    Open original, the article's link (article-view.paintMasthead
+                    sets its href; hidden without one; the f key ctrl-clicks it).
+                    Each is named for itself, its key in its title, as ★ is.
                     Keep unread's glyph shows the article's STATE (the check while
                     it is read, the accent ring while kept unread); the list row's
                     read toggle draws the same ring for its ACTION (the check on an
@@ -139,6 +139,12 @@
                         <path d="M12 3.4l2.6 5.3 5.8.8-4.2 4.1 1 5.8-5.2-2.7-5.2 2.7 1-5.8-4.2-4.1 5.8-.8z" />
                      </svg>
                   </button>
+                  <a class="srr-open-original" rel="noreferrer" aria-label="Open original" aria-keyshortcuts="f" title="Open original (F)" hidden>
+                     <svg class="srr-open-original-icon" viewBox="0 0 24 24" aria-hidden="true">
+                        <path d="M8 16L16 8M10 8h6v6" />
+                        <path d="M19 13v5a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h5" />
+                     </svg>
+                  </a>
                </div>
             </div>
             <div class="srr-content"></div>

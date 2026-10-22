@@ -38,7 +38,9 @@ export function whenMetadata(m: HTMLMediaElement, fn: () => void): void {
 // pager passes the ones it built. Same shape, same classes, same CSS.
 export interface ArticleRefs {
    root: HTMLElement
-   titleRow: HTMLAnchorElement
+   titleRow: HTMLElement
+   // The ↗ permalink among the reader's actions; the pager's preview has none.
+   open?: HTMLAnchorElement
    source: HTMLElement
    desk: HTMLElement
    date: HTMLElement
@@ -55,8 +57,7 @@ export function paintMasthead(
    base: URL,
 ): void {
    // Titleless feeds (Telegram-style: the title is just the content's first line)
-   // hide the <h1> so the body isn't shown twice; the masthead permalink stands
-   // in for the hidden title's link.
+   // hide the <h1> so the body isn't shown twice.
    refs.root.classList.toggle("srr-reader-titleless", !!feed?.nt)
    // Key the masthead to the article's source color (same ramp as the list rails).
    stampSrc(refs.root, article.f)
@@ -72,11 +73,14 @@ export function paintMasthead(
    // <a href> (sanitize.ts linkHref): no javascript:/data:/vbscript:/file: in case the
    // writer pipeline let one through, and nothing on the page's or the store's
    // server — where a click would reach the admin API with the session cookie —
-   // but an asset key. The whole masthead row is the one permalink; an href
-   // makes it a link, its absence leaves it inert chrome.
+   // but an asset key. The ↗ is the one permalink (D132; the headline is
+   // text): an href makes it a link, and without one it is hidden.
    const safeLink = article.l ? linkHref(article.l, base) : null
-   if (safeLink) refs.titleRow.href = safeLink
-   else refs.titleRow.removeAttribute("href")
+   if (refs.open) {
+      if (safeLink) refs.open.href = safeLink
+      else refs.open.removeAttribute("href")
+      refs.open.hidden = !safeLink
+   }
 
    // p is omitted (=> undefined) when the writer couldn't parse a date.
    const published = article.p ?? 0

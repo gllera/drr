@@ -160,9 +160,9 @@ function ensurePage(): { box: HTMLElement; refs: ArticleRefs } {
    box.className = "srr-pager-page"
    // Decorative during the drag; the committed article announces itself.
    box.setAttribute("aria-hidden", "true")
-   // ...and `inert` because aria-hidden alone is only half of it: the masthead
-   // row is an <a href> and buildContent's prose carries the article's own
-   // links, so the subtree holds focusable nodes — a Tab trap the user cannot
+   // ...and `inert` because aria-hidden alone is only half of it: buildContent's
+   // prose carries the article's own links, so the subtree holds focusable
+   // nodes — a Tab trap the user cannot
    // see, and the aria-hidden-focus violation axe would raise if it ever caught
    // the page up. `inert` takes the whole subtree out of the tab order and out
    // of hit-testing in one declaration, which is why it is here rather than a
@@ -171,9 +171,8 @@ function ensurePage(): { box: HTMLElement; refs: ArticleRefs } {
    box.setAttribute("inert", "")
    const root = document.createElement("article")
    root.className = "srr-reader"
-   const titleRow = document.createElement("a")
+   const titleRow = document.createElement("div")
    titleRow.className = "srr-title-row"
-   titleRow.rel = "noreferrer"
    const kicker = document.createElement("div")
    kicker.className = "srr-kicker"
    const source = document.createElement("span")

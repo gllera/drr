@@ -11,8 +11,8 @@ import { clickRow, launchBrowser, waitList, waitReader, withPage } from "./helpe
 import { $controlsTop, api, frames, openPage, waitControlsStill } from "./kit"
 
 // Titleless feeds (Telegram-style: the title duplicates the content lead). A
-// feed flagged `nt` in /api/state makes the reader HIDE the <h1>; the whole masthead
-// row is the permalink, so its source · date kicker stands in. The list still
+// feed flagged `nt` in /api/state makes the reader HIDE the <h1>; its source · date
+// kicker stays, and the ↗ beside it is the permalink (D132). The list still
 // uses the title as its row label. Ported from srr's titleless.e2e at
 // drr-fork-point (plan 5k).
 
@@ -55,10 +55,11 @@ const wall: FeedItem[] = [
 const $hasTitleless = (p: Page) => p.$eval(".srr-reader", (e) => e.classList.contains("srr-reader-titleless"))
 // offsetParent is null for a display:none element → a robust "is it visible".
 const $titleVisible = (p: Page) => p.$eval(".srr-title", (e) => (e as HTMLElement).offsetParent !== null)
-// The whole masthead row is the permalink now (no separate icon). For a titleless
-// feed the <h1> hides but the row (its source · date kicker) stays visible.
+// The headline row is plain text and the ↗ on the kicker line is the permalink
+// (D132). For a titleless feed the <h1> hides but the row (its source · date
+// kicker) stays visible.
 const $rowVisible = (p: Page) => p.$eval(".srr-title-row", (e) => (e as HTMLElement).offsetParent !== null)
-const $rowHref = (p: Page) => p.$eval(".srr-title-row", (e) => e.getAttribute("href"))
+const $rowHref = (p: Page) => p.$eval(".srr-open-original", (e) => e.getAttribute("href"))
 const $titleText = (p: Page) => p.$eval(".srr-title", (e) => e.textContent)
 const $deskVisible = (p: Page) => p.$eval(".srr-desk", (e) => (e as HTMLElement).offsetParent !== null)
 const $deskText = (p: Page) => p.$eval(".srr-desk", (e) => e.textContent)
@@ -109,7 +110,7 @@ describe("browser: titleless feeds (reader hides the duplicate heading)", () => 
 
    const open = () => openPage(browser, baseUrl, { wait: waitList })
 
-   it("hides the heading and shows a masthead permalink for a titleless feed", async () => {
+   it("hides the heading and keeps the ↗ permalink for a titleless feed", async () => {
       const [page, close] = await open()
       try {
          await clickRow(page, "micro title 0")
@@ -117,8 +118,8 @@ describe("browser: titleless feeds (reader hides the duplicate heading)", () => 
          // The reader is flagged titleless: the <h1> heading is hidden…
          expect(await $hasTitleless(page)).toBe(true)
          expect(await $titleVisible(page)).toBe(false)
-         // …and the masthead row (its source · date kicker) stands in as the
-         // permalink, pointing at the article link.
+         // …the masthead row (its source · date kicker) stays, and the ↗ beside
+         // it points at the article link.
          expect(await $rowVisible(page)).toBe(true)
          expect(await $rowHref(page)).toBe("http://example.com/micro/0")
          // The desk shows the feed's tag (as a hashtag) above the byline.
@@ -134,7 +135,7 @@ describe("browser: titleless feeds (reader hides the duplicate heading)", () => 
             const save = r(".srr-save")
             const hit = (b: DOMRect) => document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2)
             return {
-               mids: [mid(kicker), mid(keep), mid(save)],
+               mids: [mid(kicker), mid(r(".srr-keep-unread-icon")), mid(r(".srr-save-icon"))],
                order: r(".srr-date").right <= keep.left && keep.right <= save.left,
                inLink: !!document.querySelector(".srr-title-row :is(.srr-keep-unread, .srr-save)"),
                hits: [!!hit(keep)?.closest(".srr-keep-unread"), !!hit(save)?.closest(".srr-save")],
@@ -267,7 +268,7 @@ describe("browser: titleless feeds (reader hides the duplicate heading)", () => 
       })
    })
 
-   it("keeps the heading AND offers the masthead permalink for an ordinary feed", async () => {
+   it("keeps the heading AND offers the ↗ permalink for an ordinary feed", async () => {
       const [page, close] = await open()
       try {
          await clickRow(page, "news title 0")
@@ -275,7 +276,7 @@ describe("browser: titleless feeds (reader hides the duplicate heading)", () => 
          expect(await $hasTitleless(page)).toBe(false)
          expect(await $titleVisible(page)).toBe(true)
          expect(await $titleText(page)).toBe("news title 0")
-         // The row permalink is available on ordinary feeds too, pointing at the article.
+         // The ↗ is there on ordinary feeds too, pointing at the article.
          expect(await $rowHref(page)).toBe("http://example.com/news/0")
          // News is untagged → the desk stays hidden.
          expect(await $deskVisible(page)).toBe(false)

@@ -37,6 +37,7 @@ import { wireTTS } from "./tts"
 const readerRefs: ArticleRefs = {
    root: el.article,
    titleRow: el.titleRow,
+   open: el.openOriginal,
    source: el.source,
    desk: el.desk,
    date: el.date,
@@ -433,7 +434,8 @@ function renderEmptyReader(o: IShowFeed, resting = false) {
    delete el.article.dataset.src
    el.desk.textContent = ""
    el.title.textContent = ""
-   el.titleRow.removeAttribute("href")
+   el.openOriginal.removeAttribute("href")
+   el.openOriginal.hidden = true
    el.prev.disabled = true
    el.next.disabled = !o.has_right
    syncNextCount(o.has_right ? o : null)

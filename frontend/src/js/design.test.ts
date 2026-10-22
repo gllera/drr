@@ -85,15 +85,30 @@ describe("the skeleton placeholder (D128)", () => {
       expect(read("design.html")).toMatch(/href="styles\.css"[\s\S]*href="design\.css"/)
    })
 
-   // ★ and Keep unread on the kicker line (D97 addendum 2): the masthead's,
-   // beside the permalink row and never inside it (a button inside a link),
-   // and out of the floating controls, whose DOM order is every surface's row.
-   it("puts ★ and Keep unread beside the permalink row, out of the floating controls", () => {
+   // Keep unread, ★ and ↗ Open original on the kicker line (D97 addendum 2,
+   // D132): the masthead's, beside the headline row, which is plain text
+   // (no link to miss into), and out of the floating controls, whose DOM order
+   // is every surface's row.
+   it("puts Keep unread, ★ and Open original beside the plain headline row, out of the floating controls", () => {
       const doc = new DOMParser().parseFromString(readFileSync(join(SRC, "index.html"), "utf8"), "text/html")
       const actions = doc.querySelector(".srr-reader > .srr-masthead > .srr-article-actions")!
-      expect([...actions.children].map((b) => b.className)).toEqual(["srr-keep-unread", "srr-save"])
-      expect(actions.previousElementSibling?.matches("a.srr-title-row")).toBe(true)
-      expect(doc.querySelector(".srr-title-row button, .srr-title-row [tabindex='0']")).toBeNull()
+      expect([...actions.children].map((b) => b.className)).toEqual([
+         "srr-keep-unread",
+         "srr-save",
+         "srr-open-original",
+      ])
+      expect(actions.previousElementSibling?.matches("div.srr-title-row")).toBe(true)
+      expect(doc.querySelector(".srr-title-row :is(a, button, [tabindex='0'])")).toBeNull()
+      const open = doc.querySelector(".srr-open-original")!
+      expect([
+         open.tagName,
+         open.getAttribute("rel"),
+         open.getAttribute("aria-label"),
+         open.getAttribute("title"),
+         open.getAttribute("aria-keyshortcuts"),
+         open.hasAttribute("href"),
+         open.hasAttribute("hidden"),
+      ]).toEqual(["A", "noreferrer", "Open original", "Open original (F)", "f", false, true])
       const keep = doc.querySelector(".srr-keep-unread")!
       expect([keep.getAttribute("type"), keep.getAttribute("aria-pressed"), keep.hasAttribute("disabled")]).toEqual([
          "button",

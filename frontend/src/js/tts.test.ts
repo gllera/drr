@@ -86,9 +86,9 @@ describe("click to seek", () => {
       expect(audio.currentTime).toBe(10)
    })
 
-   it("title clicks stay permalink clicks — never a seek", () => {
-      // Production masthead: the h1 sits inside the a.srr-title-row permalink.
-      const row = document.createElement("a")
+   it("title clicks never seek", () => {
+      // Production masthead: the h1 sits in the plain div.srr-title-row.
+      const row = document.createElement("div")
       row.className = "srr-title-row"
       const title = document.createElement("h1")
       row.append(title)
@@ -101,7 +101,7 @@ describe("click to seek", () => {
       audio.dispatchEvent(new Event("timeupdate"))
       expect(title.classList.contains("srr-tts-current")).toBe(true) // highlight still works
       title.dispatchEvent(new Event("click", { bubbles: true }))
-      expect(audio.currentTime).toBe(4) // click untouched — the permalink owns it
+      expect(audio.currentTime).toBe(4) // click untouched: the title has no listener
    })
 
    it("duplicate stamps: the first claims the highlight, but any duplicate seeks by its own attribute", () => {

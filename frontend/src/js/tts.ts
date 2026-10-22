@@ -7,11 +7,10 @@
 // and each narrated block carries data-tts="<segment index>". Segment 0 is
 // the article TITLE when the item has one — no content element carries 0
 // then, and this module gives the caller's title node the segment-0
-// highlight. Clicks on the title stay what they already are — the article
-// permalink — never a seek: in the real DOM the <h1> sits inside
-// a.srr-title-row, which the interactive-descendant guard below would
-// refuse anyway, so the title gets no click listener at all. Seek-to-start
-// stays reachable through the audio element's own native controls.
+// highlight. A click on the title is never a seek: the title gets no click
+// listener at all (it was the permalink's until the ↗ took that over).
+// Seek-to-start stays reachable through the audio element's own native
+// controls.
 //
 // A LEAF module by the article-view.ts rule: nodes arrive as arguments, no
 // controller imports. reader.ts calls wireTTS once per mount, AFTER

@@ -102,8 +102,6 @@ video {
    display: block;
    margin-bottom: 1.4rem;
    overflow-wrap: anywhere;
-   color: inherit;
-   text-decoration: none;
 }
 /* A tinted source spine beside the reader's kicker + title — a masthead accent
    carrying the feed's color into the reader (NOT a full-height bar down the prose).
@@ -119,9 +117,10 @@ video {
 }
 
 /* Masthead — "SOURCE · dateline" in tracked mono (the wire voice), the source
-   name in its own color. Its right end is the article actions' (below): the
-   padding reserves their width and a gap, so the source ellipsizes and the
-   date stops before them, never under. */
+   name in its own color, right on the headline (--kicker-gap, D132). Its
+   right end is the article actions' (below): the padding reserves their
+   columns, so the source ellipsizes and the date stops before them, never
+   under. */
 .srr-kicker {
    display: flex;
    align-items: baseline;
@@ -130,8 +129,8 @@ video {
    letter-spacing: 0.05em;
    text-transform: uppercase;
    color: var(--muted);
-   margin-bottom: 0.55rem;
-   padding-right: calc(var(--article-actions-w) + 0.5rem);
+   margin-bottom: var(--kicker-gap);
+   padding-right: var(--article-actions-w);
 }
 .srr-source {
    min-width: 0;
@@ -164,80 +163,84 @@ video {
    margin: 0 0.4rem;
 }
 
-/* The whole masthead row (source · date · title) is the article's "open original"
-   permalink — one link (base rule above resets it to read as text; the source
-   name and date keep their own color). Only a linked article gets the pointer +
-   hover dim; on interaction the title dims the way the old title link did, and a
-   keyboard focus draws a source-tinted ring around the row. */
-.srr-title-row[href] {
-   cursor: pointer;
-}
-.srr-title-row[href]:hover .srr-title {
-   opacity: 0.7;
-}
-.srr-title-row:focus-visible {
-   outline: 2px solid var(--src, var(--accent));
-   outline-offset: 3px;
-   border-radius: 2px;
-}
-/* Titleless feeds: the heading is hidden; the row link's source · date kicker
-   stands in as the visible permalink. */
+/* Titleless feeds: the heading is hidden; the source · date kicker stays, the
+   actions on its line. */
 .srr-reader-titleless .srr-title {
    display: none;
 }
 
-/* The article actions (D97 addendum 2): Keep unread and ★, right-aligned on
-   the kicker's line. They are the permalink row's SIBLINGS in .srr-masthead
-   (a button never sits inside a link), laid over the row's right end, which
-   the kicker keeps clear for them. The pager's preview page builds the same
+/* The article actions (D97 addendum 2, D132): Keep unread, ★ and ↗ Open
+   original, right-aligned on the kicker's line. The headline row is plain
+   text, so the ↗ is the article's one permalink and a tap that misses the
+   actions lands on text, never on a link that leaves the app. They are the
+   row's SIBLINGS in .srr-masthead, laid over its right end, which the kicker
+   keeps clear for them. The pager's preview page builds the same
    .srr-reader with no masthead and no actions, but --article-actions-w rides
    .srr-reader, so its kicker breaks exactly where the real one does and the
-   commit handoff moves nothing. The box is the kicker's line itself (its font
-   size, the line height both inherit, so 1lh is that line's height) at the
-   masthead's top right. On a fine pointer each button is a 28px circle round
-   a 1.1rem glyph, a little over the line above and below and still clear of
-   the title, under the 0.55rem the kicker keeps beneath it. */
+   commit handoff moves nothing.
+   Each is a column of --article-actions-col round a 1.25rem glyph on the
+   kicker's line (the box's font size is the kicker's, the line height
+   inherits, so 1lh is that line): from --article-actions-above over the
+   glyph's centre, over the page's top padding, down to the headline's top
+   edge (the kicker's line and --kicker-gap; the title has no margin of its
+   own), never into the headline (D97 addendum 3), and a click or a tap that
+   lands lower meets text. The kicker's room is exactly theirs, no gap between
+   the date and Keep unread; the glyph's own inset in its column is the visual
+   gap. A titleless feed's stop 1rem under the kicker's line, above the prose.
+   Square corners, because a rounded box is hit-tested round; the hover tint
+   is a 30px circle on the glyph itself (its padding, taken back by its
+   margin), clear of the headline. A computer gets 40px columns, 20px above
+   the glyph (D132: the 28px circles round 1.1rem glyphs were too small there);
+   a finger, which lands below what it aims at, 48px and 24px, and no tint,
+   which would stick after a tap. */
 .srr-reader {
-   --article-actions-w: calc(2 * 1.75rem + 0.25rem);
-   --article-glyph: 1.1rem;
-   /* The headline's size (.srr-title), which a coarse pointer's actions also
-      read: they end where the headline begins. */
-   --title-size: calc(var(--prose-size) * 1.381);
+   --article-actions-col: 40px;
+   --article-actions-above: 20px;
+   --article-actions-w: calc(3 * var(--article-actions-col));
+   --article-glyph: 1.25rem;
+   --kicker-gap: 0.4rem;
 }
 .srr-masthead {
    position: relative;
 }
 .srr-article-actions {
    position: absolute;
-   top: 0;
+   top: calc(0.5lh - var(--article-actions-above));
    right: 0;
    display: flex;
-   align-items: center;
-   gap: 0.25rem;
+   align-items: stretch;
    font-size: 0.72rem;
-   height: 1lh;
+   height: calc(var(--article-actions-above) + 0.5lh + var(--kicker-gap));
 }
-.srr-article-actions button {
+.srr-reader-titleless .srr-article-actions {
+   height: calc(var(--article-actions-above) + 0.5lh + 1rem);
+}
+.srr-article-actions :is(button, a) {
    display: inline-flex;
    flex: none;
-   align-items: center;
+   align-items: flex-start;
    justify-content: center;
-   width: 1.75rem;
-   height: 1.75rem;
-   padding: 0;
+   width: var(--article-actions-col);
+   padding: calc(var(--article-actions-above) - var(--article-glyph) / 2) 0 0;
    border: none;
-   border-radius: 50%;
+   border-radius: 0;
    background: none;
    color: var(--muted);
    font: inherit;
    cursor: pointer;
-   transition:
-      color 0.15s,
-      background-color 0.15s,
-      transform 0.09s ease;
+   transition: color 0.15s;
+   & > svg {
+      box-sizing: content-box;
+      padding: 5px;
+      margin: -5px;
+      border-radius: 50%;
+      transition: background-color 0.15s;
+   }
    &:hover:not(:disabled) {
       color: var(--fg);
-      background-color: var(--hover);
+      & > svg {
+         background-color: var(--hover);
+      }
    }
    &:disabled {
       cursor: default;
@@ -245,54 +248,30 @@ video {
          opacity: 0.3;
       }
    }
+   /* An article without a link has no ↗ (its box would otherwise keep the
+      class rule's display over [hidden]'s). */
+   &[hidden] {
+      display: none;
+   }
 }
-/* A finger lands below what it aims at, and the permalink is all round the
-   actions, so under a coarse pointer each is a square 48px target centred on
-   its glyph (D97 addendum 3): from 24px above the glyph, over the page's top
-   padding, down to the headline's top edge (the kicker's line and its gap to
-   the title: the kicker's margin collapsed with the browser's 0.67em h1
-   margin, from --title-size), never into the headline, which keeps the full
-   width, its place and its line breaks and stays the permalink's. The
-   kicker's room is exactly theirs, no link between the date and Keep unread;
-   the glyph's own inset in its column is the visual gap. A titleless feed's
-   targets stop 1rem under the kicker's line, above the prose. Square corners,
-   because a rounded box is hit-tested round, and no hover tint, which would
-   stick after a tap. */
 @media (pointer: coarse) {
    .srr-reader {
-      --article-actions-w: calc(2 * 48px);
-      --article-glyph: 1.25rem;
+      --article-actions-col: 48px;
+      --article-actions-above: 24px;
    }
-   .srr-kicker {
-      padding-right: var(--article-actions-w);
-   }
-   .srr-article-actions {
-      top: calc(0.5lh - 24px);
-      height: calc(24px + 0.5lh + max(0.55rem, 0.67 * var(--title-size)));
-      align-items: stretch;
-      gap: 0;
-   }
-   .srr-reader-titleless .srr-article-actions {
-      height: calc(24px + 0.5lh + 1rem);
-   }
-   .srr-article-actions button {
-      align-items: flex-start;
-      width: 48px;
-      height: auto;
-      padding-top: calc(24px - var(--article-glyph) / 2);
-      border-radius: 0;
-      &:hover:not(:disabled) {
-         background-color: transparent;
-      }
+   .srr-article-actions :is(button, a):hover:not(:disabled) > svg {
+      background-color: transparent;
    }
 }
 /* ★ is the outline star, filled and accent while the article is saved; Keep
    unread the list row's read toggle's ring (list.ts), its check showing while
    the article is read and gone while it is kept unread, the ring then filled
    accent — the unread dot. The kicker's glyph is the article's state; the row's
-   is the act on offer (its check on an unread row), on purpose. */
+   is the act on offer (its check on an unread row), on purpose. ↗ is the
+   open-in-a-new-window arrow. */
 .srr-save-icon,
-.srr-keep-unread-icon {
+.srr-keep-unread-icon,
+.srr-open-original-icon {
    display: block;
    width: var(--article-glyph);
    height: var(--article-glyph);
@@ -319,9 +298,12 @@ video {
    font-weight: 680;
    /* Scales with the prose (1.45rem at the default 1.05rem), so a larger text
       preference keeps the headline's proportion to the body. */
-   font-size: var(--title-size);
+   font-size: calc(var(--prose-size) * 1.381);
    letter-spacing: -0.022em;
    line-height: 1.22;
+   /* No margin of its own: the kicker's --kicker-gap is the space above it,
+      and the row's 1.4rem the space below. */
+   margin: 0;
 }
 
 .srr-date {

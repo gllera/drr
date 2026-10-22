@@ -28,7 +28,8 @@ const sport = nItems(2, "sport", 20)
 
 const $title = (p: Page) => p.$eval(".srr-title", (e) => e.textContent)
 const $content = (p: Page) => p.$eval(".srr-content", (e) => e.textContent ?? "")
-const $link = (p: Page) => p.$eval(".srr-title-row", (e) => e.getAttribute("href"))
+// The article's permalink: the ↗ on the kicker line (D132); the headline row is text.
+const $link = (p: Page) => p.$eval(".srr-open-original", (e) => e.getAttribute("href"))
 const $nextDisabled = (p: Page) => p.$eval(".srr-next", (e) => (e as HTMLButtonElement).disabled)
 const $popupOpen = (p: Page) => p.$eval(".srr-popup", (e) => (e as HTMLDialogElement).open)
 
@@ -480,11 +481,12 @@ describe("browser: the reader over the read API", () => {
    })
 
    // The article's actions on its kicker line (D97 addendum 2), right of the
-   // date and outside the permalink. Keep unread is the article's read flag as
+   // date: Keep unread, ★ and the ↗ permalink (D132), the kicker sitting
+   // right on the headline, which is plain text. Keep unread is the article's read flag as
    // a toggle: the landing read it, a press keeps it unread on the server
    // (once the outbox flushes) and reads pressed, a press again reads it. ★
    // beside it saves the article, and the ★ Saved lane lists it.
-   it("Keep unread and ★ on the kicker line: kept unread on the server, read again, and saved", async () => {
+   it("Keep unread, ★ and ↗ on the kicker line: kept unread on the server, read again, and saved", async () => {
       const [page, close] = await open()
       const keepPressed = (want: string) =>
          page.waitForFunction(
@@ -505,17 +507,66 @@ describe("browser: the reader over the read API", () => {
          const g = await page.evaluate(() => {
             const r = (s: string) => document.querySelector(s)!.getBoundingClientRect()
             const mid = (b: DOMRect) => Math.round(b.top + b.height / 2)
-            const [kicker, keep, save] = [r(".srr-kicker"), r(".srr-keep-unread"), r(".srr-save")]
+            const [kicker, keep, save, open] = [
+               ".srr-kicker",
+               ".srr-keep-unread",
+               ".srr-save",
+               ".srr-open-original",
+            ].map(r)
+            const icons = [".srr-keep-unread-icon", ".srr-save-icon", ".srr-open-original-icon"].map(r)
+            const title = r(".srr-title")
+            const below = (b: DOMRect, i: DOMRect) =>
+               document.elementFromPoint(i.left + i.width / 2, i.top + i.height / 2 + 12)
             return {
-               mids: [mid(kicker), mid(keep), mid(save)],
-               order: r(".srr-date").right <= keep.left && keep.right <= save.left,
-               right: Math.round(kicker.right - save.right),
-               belowTitle: save.bottom <= r(".srr-title").top,
-               inLink: !!document.querySelector(".srr-title-row button"),
+               mids: [mid(kicker), ...icons.map(mid)],
+               glyphs: [".srr-keep-unread-icon", ".srr-save-icon", ".srr-open-original-icon"].map((q) =>
+                  Math.round(parseFloat(getComputedStyle(document.querySelector(q)!).width)),
+               ),
+               cols: [keep, save, open].map((b) => Math.round(b.width)),
+               above: Math.round(icons[0].top + icons[0].height / 2 - keep.top),
+               bottom: Math.round((open.bottom - title.top) * 10) / 10,
+               order: r(".srr-date").right <= keep.left && keep.right <= save.left && save.right <= open.left,
+               right: Math.round(kicker.right - open.right),
+               belowTitle: Math.max(keep.bottom, save.bottom, open.bottom) <= title.top + 0.5,
+               gap: Math.round((title.top - kicker.bottom) * 10) / 10,
+               inLink: !!document.querySelector("a.srr-title-row, .srr-title-row :is(a, button)"),
+               open: document.querySelector(".srr-open-original")!.getAttribute("href"),
+               // A click 12px under each glyph is still its button's.
+               low: [
+                  !!below(keep, icons[0])?.closest(".srr-keep-unread"),
+                  !!below(save, icons[1])?.closest(".srr-save"),
+                  !!below(open, icons[2])?.closest(".srr-open-original"),
+               ],
             }
          })
+         // A computer's actions are no smaller than a phone's glyphs (D132): 20px
+         // icons on the kicker's line, each in a 40px column from 20px above the
+         // glyph down to the headline's top, never into it.
          expect(new Set(g.mids).size, `on the kicker's line (${g.mids})`).toBe(1)
-         expect(g).toMatchObject({ order: true, right: 0, belowTitle: true, inLink: false })
+         expect(g.glyphs, "20px glyphs").toEqual([20, 20, 20])
+         expect(g.cols, "40px columns").toEqual([40, 40, 40])
+         expect(g.above, "20px above the glyph").toBe(20)
+         expect(g.bottom, "ending at the headline's top").toBeCloseTo(0, 0)
+         expect(g).toMatchObject({ order: true, right: 0, belowTitle: true, inLink: false, low: [true, true, true] })
+         expect(g.gap, "the kicker right on the headline").toBeCloseTo(6.4, 0)
+         expect(g.open).toBe("http://example.com/sport/1")
+         // The pointer over one tints a 30px circle round its glyph, clear of the headline.
+         await page.hover(".srr-save-icon")
+         const tint = await page.waitForFunction(
+            () => {
+               const svg = document.querySelector(".srr-save-icon")!
+               const bg = getComputedStyle(svg).backgroundColor
+               if (bg === "rgba(0, 0, 0, 0)" || bg === "transparent") return null
+               const b = svg.getBoundingClientRect()
+               return {
+                  w: Math.round(b.width),
+                  h: Math.round(b.height),
+                  clear: b.bottom <= document.querySelector(".srr-title")!.getBoundingClientRect().top,
+               }
+            },
+            { timeout: 5000 },
+         )
+         expect(await tint.jsonValue()).toEqual({ w: 30, h: 30, clear: true })
 
          await page.click(".srr-keep-unread")
          await keepPressed("true")

@@ -409,10 +409,11 @@ const SKELETON = `
          <div class="srr-search-note"></div></div>
       <article class="srr-reader" hidden>
          <div class="srr-masthead">
-            <a class="srr-title-row"><div class="srr-kicker"><span class="srr-source"></span><span class="srr-desk"></span><time class="srr-date"></time></div><h1 class="srr-title" tabindex="-1"></h1></a>
+            <div class="srr-title-row"><div class="srr-kicker"><span class="srr-source"></span><span class="srr-desk"></span><time class="srr-date"></time></div><h1 class="srr-title" tabindex="-1"></h1></div>
             <div class="srr-article-actions">
                <button class="srr-keep-unread" type="button" aria-pressed="false" disabled></button>
                <button class="srr-save" type="button" aria-pressed="false" disabled></button>
+               <a class="srr-open-original" rel="noreferrer" hidden></a>
             </div>
          </div>
          <div class="srr-content"></div></article>
@@ -2342,7 +2343,7 @@ describe("reader placeholder — directed empty state (no matching articles)", (
 })
 
 describe("reader titleless feeds (Telegram-style: title duplicates the body)", () => {
-   it("flags the reader titleless and points the masthead permalink at the article link", async () => {
+   it("flags the reader titleless and points the ↗ permalink at the article link", async () => {
       await boot()
       // Feed 7 is flagged nt (its titles duplicate the content lead).
       data.db.feeds = { 7: { nt: true } } as unknown as import("./data").State["feeds"]
@@ -2353,14 +2354,13 @@ describe("reader titleless feeds (Telegram-style: title duplicates the body)", (
       await flush()
       const reader = document.querySelector(".srr-reader") as HTMLElement
       expect(reader.classList.contains("srr-reader-titleless")).toBe(true)
-      // The whole masthead row is the permalink; on a titleless feed the visible
-      // source · date row stands in for the hidden title.
-      expect((document.querySelector(".srr-title-row") as HTMLAnchorElement).getAttribute("href")).toBe(
+      // The ↗ beside the kicker is the permalink (D132), titleless or not.
+      expect((document.querySelector(".srr-open-original") as HTMLAnchorElement).getAttribute("href")).toBe(
          "http://example.com/p/7",
       )
    })
 
-   it("keeps the heading but still offers the masthead permalink on an ordinary feed", async () => {
+   it("keeps the heading but still offers the ↗ permalink on an ordinary feed", async () => {
       await boot()
       // Feed 1 has no nt flag (absent from the map); its article carries a link.
       nav.fromHash.mockResolvedValue(
@@ -2370,9 +2370,9 @@ describe("reader titleless feeds (Telegram-style: title duplicates the body)", (
       await flush()
       const reader = document.querySelector(".srr-reader") as HTMLElement
       expect(reader.classList.contains("srr-reader-titleless")).toBe(false)
-      // The masthead row is the permalink regardless of titleless; app.ts sets
-      // its href on every linked article.
-      expect((document.querySelector(".srr-title-row") as HTMLAnchorElement).getAttribute("href")).toBe(
+      // The ↗ is the permalink regardless of titleless; paintMasthead sets its
+      // href on every linked article.
+      expect((document.querySelector(".srr-open-original") as HTMLAnchorElement).getAttribute("href")).toBe(
          "http://example.com/p/1",
       )
    })
@@ -3016,18 +3016,20 @@ describe("reader dateline + permalink structure", () => {
       expect(date.textContent).toBe("")
    })
 
-   it("the masthead permalink is one anchor with no nested <a> inside it", async () => {
+   it("the headline row is plain text and the ↗ is the one permalink (D132)", async () => {
       await boot()
       nav.fromHash.mockResolvedValue(
          showFeed({ article: { f: 1, a: 0, p: 1700000000, t: "Real", l: "http://example.com/p/1", c: "<p>x</p>" } }),
       )
       hashTo("#11")
       await flush()
-      const row = document.querySelector(".srr-title-row") as HTMLAnchorElement
-      expect(row.tagName).toBe("A")
-      // The inner title <a> was unwrapped (globe icon removed) so the whole row is the
-      // single "open original" link — there must be no invalid nested anchor.
+      // A tap that misses the kicker's actions lands on text, never on a link
+      // that leaves the app: the row holds no anchor, the ↗ beside it is one.
+      const row = document.querySelector(".srr-title-row") as HTMLElement
+      expect(row.tagName).toBe("DIV")
       expect(row.querySelectorAll("a").length).toBe(0)
+      const open = document.querySelector(".srr-open-original") as HTMLAnchorElement
+      expect([open.getAttribute("href"), open.hidden]).toEqual(["http://example.com/p/1", false])
    })
 })
 
@@ -4913,7 +4915,7 @@ describe("reader keymap — the f key (open in a new tab)", () => {
       )
       hashTo("#2") // into the reader, article carries a link
       await flush()
-      const link = document.querySelector(".srr-title-row") as HTMLAnchorElement
+      const link = document.querySelector(".srr-open-original") as HTMLAnchorElement
       let modClick = false
       link.addEventListener("click", (e) => {
          const m = e as MouseEvent
@@ -4927,8 +4929,9 @@ describe("reader keymap — the f key (open in a new tab)", () => {
       nav.fromHash.mockResolvedValue(showFeed({ article: { f: 1, a: 0, p: 0, t: "T", l: "", c: "<p>x</p>" } }))
       hashTo("#3")
       await flush()
-      const link2 = document.querySelector(".srr-title-row") as HTMLAnchorElement
+      const link2 = document.querySelector(".srr-open-original") as HTMLAnchorElement
       expect(link2.getAttribute("href")).toBeNull()
+      expect(link2.hidden).toBe(true)
       let fired = false
       link2.addEventListener("click", () => (fired = true))
       document.dispatchEvent(new KeyboardEvent("keydown", { key: "f", bubbles: true }))

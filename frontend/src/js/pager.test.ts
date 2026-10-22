@@ -650,7 +650,10 @@ describe("instance and base", () => {
          PACK_BASE.href + KEY,
          null, // a same-origin non-asset path is dropped (spec §2.6 item 4)
       ])
-      expect(box.querySelector<HTMLAnchorElement>(".srr-title-row")!.getAttribute("href")).toBe(PACK_BASE.href + KEY)
+      // The preview's headline row is plain text, as the reader's is, and it
+      // carries no actions, so no ↗ (D132): nothing in its masthead links.
+      expect(box.querySelector(".srr-title-row")!.tagName).toBe("DIV")
+      expect(box.querySelector(".srr-title-row [href], .srr-title-row[href], .srr-open-original")).toBeNull()
    })
 
    it("paints nothing when the instance changes while the article loads", async () => {

@@ -884,8 +884,8 @@ const KEY_ACTIONS: Record<string, () => void> = {
    "=": () => stepSize(1),
    "-": () => stepSize(-1),
    f: () => {
-      if (!el.titleRow.getAttribute("href")) return
-      el.titleRow.dispatchEvent(
+      if (!el.openOriginal.getAttribute("href")) return
+      el.openOriginal.dispatchEvent(
          new MouseEvent("click", { bubbles: true, cancelable: true, ctrlKey: true, metaKey: true }),
       )
    },
