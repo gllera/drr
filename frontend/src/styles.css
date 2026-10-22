@@ -1953,8 +1953,8 @@ body.srr-split.srr-reader-compact .srr-tb-reader .srr-prev:not(:focus-visible) {
    the label at 12px, the ‹ › edges and hints gone. It stops growing, so the
    pill's auto margin parks the pill at the right edge and the lane sits at the
    left; under split it drops its own width for its name's (width: auto, the
-   phone's), so the reading group closes up round lane · Next and stays
-   centred. The name overhangs the shorter capsule by 3px top and bottom
+   phone's), so the reading group closes up round lane · Next, Next still on
+   the window's right edge (D134). The name overhangs the shorter capsule by 3px top and bottom
    (negative block margins under the capsule's stretch: its 36px inside plus
    2 × 4), so the target stays 44px tall while the capsule draws 38; and it is
    never narrower than 44px either, however short the lane's name (a
@@ -2702,7 +2702,7 @@ body.srr-view-list.srr-searching .srr-searchbar {
    READING column, centred on it — left edge at the pane's inner edge, right
    edge at the window's, the auto margins centring the list pane's open width
    between them — with the whole window dimmed. With the pane hidden the
-   reserve is zero and it centres on the window, as the reading group does.
+   reserve is zero and it centres on the window.
    max-width holds it to that column (100% is the viewport, the fixed sheet's
    containing block): pane.ts re-clamps the open width at boot and on a drag
    or a key, never on a resize, so a pane opened wide on a big window can
@@ -4608,8 +4608,8 @@ body.srr-split {
       in and 10px off the bottom like the phone's row. Sized to its two round
       buttons (96px), so it sits inside any pane the clamp allows (280px at
       the least) and needs no width of its own; and with the pane hidden it is
-      the same row at the window's bottom-left, nowhere near the reading group
-      the zero reserve re-centres on the window. It never shrinks: its toggle
+      the same row at the window's bottom-left, across the window from the
+      reading group at its bottom-right. It never shrinks: its toggle
       is the way the list comes back and ··· the way to everything else.
       min-height states the 44px band whose top edge list.ts's
       controlsInset() measures. */
@@ -4622,20 +4622,21 @@ body.srr-split {
       align-items: center;
       gap: 8px;
    }
-   /* Over the reading column: lane · ‹ · Next · ★, centred as ONE group in
-      what the pane leaves — the box .srr-container centres in (html's page
-      padding is symmetric, so it cancels) — which keeps the group on the
-      column's midline at any window and any pane width, and keeps it there as
-      a button collapses or returns. The strip spans that whole box but takes
-      no pointer. */
+   /* At the window's bottom-right: lane · ‹ · Next as ONE group, 12px in from
+      the window's right edge and 10px off the bottom, the pane's row mirrored
+      (D134; it was centred on the reading column). The strip runs from the
+      pane's inner edge to there and packs the group to its right end, so the
+      group keeps Next on that edge as a button collapses or returns, and a
+      column too narrow for it shrinks the lane (below) rather than reaching
+      over the pane. The strip takes no pointer. */
    & .srr-tb-reader {
       position: fixed;
       left: var(--split-pane-w);
-      right: 0;
+      right: 12px;
       bottom: calc(10px + env(safe-area-inset-bottom));
       min-height: 44px;
       display: flex;
-      justify-content: center;
+      justify-content: flex-end;
       align-items: center;
       gap: 8px;
    }
@@ -4660,8 +4661,8 @@ body.srr-split {
       so moving the left edge to the pane's inner edge is the whole fix: the
       auto margins then center them in exactly the box .srr-container centers
       in. Without it they sit half a pane width to the LEFT of the column and,
-      below ~1440px, cover the pane's bottom rows. (The reading group of the
-      floating controls does the same with its own left edge, above.) */
+      below ~1440px, cover the pane's bottom rows. (The reading group's strip
+      of the floating controls starts at the same edge, above.) */
    & .srr-snackbar,
    & .srr-player-dock-lane {
       left: var(--split-pane-w);

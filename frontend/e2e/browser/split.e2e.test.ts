@@ -238,10 +238,11 @@ describe("browser: split view (two-pane desktop)", () => {
    // pane + 2*column. Asserted as an identity against .srr-container rather than
    // against numbers, so it holds if the pane width or the column ever changes.
    // The floating controls (D97) answer it a second way: their reading segment
-   // spans pane→window edge and centres its capsules (lane · ‹ · Next, the
+   // spans pane→window edge and packs its capsules (lane · ‹ · Next, the
    // lane capsule there since the D97 addendum, ★ on the article's kicker line
-   // since its addendum 2) as ONE group in it, so the
-   // box measured for them below is that group.
+   // since its addendum 2) as ONE group to its right end, 12px in from the
+   // window's edge (D134), so the box measured for them below is that group,
+   // held to that edge rather than to the column.
    it("aligns every fixed bar with the reader column and clears the pane", async () => {
       await withPage(browser, async (p) => {
          for (const width of [1000, 1280, 1440, 1920]) {
@@ -280,13 +281,13 @@ describe("browser: split view (two-pane desktop)", () => {
                const bars: Record<string, { left: number; right: number } | null> = {}
                // The READING GROUP, not .srr-toolbar or .srr-tb-reader: the
                // layer spans the window, and the reading segment is a strip from
-               // the pane's edge to the window's that centres its capsules, so
-               // its own box is centred on the column by construction (both its
-               // edges are the column box's) and asserts nothing. What has to
-               // land on the column is the group the strip centres — the union
-               // of the capsules it shows (lane · ‹ · Next; back is the phone's) —
-               // whose midline moves if the strip's justify-content or either
-               // edge does. The list's own capsules ride the pane and are
+               // the pane's edge to 12px short of the window's that packs its
+               // capsules to its right end (D134), so its own box asserts
+               // nothing. What has to land at the window's right edge, clear of
+               // the pane, is the group the strip packs — the union of the
+               // capsules it shows (lane · ‹ · Next; back is the phone's) —
+               // whose right edge moves if the strip's justify-content or its
+               // right edge does. The list's own capsules ride the pane and are
                // asserted against it in pane.e2e.test.ts. Clearance stays
                // load-bearing for the other three, whose
                // `left: var(--split-pane-w)` is a real declaration a deletion can
@@ -322,6 +323,7 @@ describe("browser: split view (two-pane desktop)", () => {
                   pill: box(".srr-new-pill"),
                   player: box(".srr-player"),
                   vw: innerWidth,
+                  cw: document.documentElement.clientWidth,
                }
             })
 
@@ -342,12 +344,18 @@ describe("browser: split view (two-pane desktop)", () => {
             expect(m.bars[".srr-player-dock-lane"], `dock lane measured at ${width}px`).not.toBeNull()
             for (const [sel, bar] of Object.entries(m.bars)) {
                if (!bar) continue // not up in this state — nothing to place
-               // Centred on the reader column (±1px for subpixel rounding)…
-               const barMid = (bar.left + bar.right) / 2
-               const colMid = (m.col.left + m.col.right) / 2
-               expect(Math.abs(barMid - colMid), `${sel} centre at ${width}px`).toBeLessThanOrEqual(1)
+               if (sel === "reading group") {
+                  // At the window's right edge, 12px in (D134; ±1px for subpixel
+                  // rounding)…
+                  expect(Math.abs(m.cw - 12 - bar.right), `${sel} right inset at ${width}px`).toBeLessThanOrEqual(1)
+               } else {
+                  // Centred on the reader column (±1px for subpixel rounding)…
+                  const barMid = (bar.left + bar.right) / 2
+                  const colMid = (m.col.left + m.col.right) / 2
+                  expect(Math.abs(barMid - colMid), `${sel} centre at ${width}px`).toBeLessThanOrEqual(1)
+               }
                // …and never over the pane — live for the three fixed bars, and
-               // for the reading group as much as its centring is.
+               // for the reading group as much as its right edge is.
                expect(bar.left, `${sel} vs pane at ${width}px`).toBeGreaterThanOrEqual(m.pane.right)
             }
             // The arrivals pill is the LIST's affordance, so it goes the other
