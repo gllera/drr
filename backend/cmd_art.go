@@ -60,6 +60,8 @@ type ArtCmd struct {
 	Query  string   `short:"q" optional:"" help:"Only articles whose title contains this text (accent- and case-insensitive)."`
 	Since  string   `short:"s" optional:"" help:"Only articles fetched at or after this time (inclusive): a duration before now (24h, 7d, 2w), a date (2026-07-15), or an RFC3339 instant."`
 	Until  string   `short:"u" optional:"" help:"Only articles fetched before this time (exclusive; same forms as --since)."`
+	// Category is a branch id, or -1 for the articles in no branch.
+	Category *int64 `optional:"" help:"Only articles in this category branch (its id, sub-branches included), or -1 for the ones in no category."`
 }
 
 // parseWindow resolves a since/until pair into the half-open [since, until)
@@ -122,6 +124,9 @@ type artQuery struct {
 	// unread and saved keep only unread / saved rows (the MCP listing; `drr art`
 	// sets neither).
 	unread, saved bool
+	// category keeps only the articles in that branch (engine.NoCategory, -1,
+	// the ones in none); nil filters nothing (D136).
+	category *int64
 }
 
 func (o *ArtCmd) Run() error {
@@ -138,6 +143,8 @@ func (o *ArtCmd) Run() error {
 			since:  since,
 			until:  until,
 			query:  o.Query,
+
+			category: o.Category,
 		})
 		if err != nil {
 			return err

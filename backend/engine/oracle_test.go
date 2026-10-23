@@ -29,6 +29,13 @@ var oracleWords = []string{
 
 var oracleSpecs = []string{"title=/news/", "title=/con|des/", "lang=en", "title=/λ/i", "any=/rust/"}
 
+// oracleTree is the walk's category tree (D136), added in this
+// order, so its ids are 0, 1 and 2: branch 0 at the top with its child 1, and
+// branch 2 at the top. Its lanes are c:0 (its own hits and its child's,
+// rolled up), c:1, c:none and c:9, a token naming nothing; c:2's hits are
+// walked through the marks' mirror and counts.
+var oracleTree = []NewCategory{{Parent: TopLevel, Name: "c0"}, {Parent: 0, Name: "c1"}, {Parent: TopLevel, Name: "c2"}}
+
 type oracle struct {
 	t     *testing.T
 	s     *Store
@@ -55,6 +62,7 @@ type oracle struct {
 	// that makes it vacuous fails instead of passing quietly.
 	seen struct {
 		pages, ats, newerUnread, moreOlder, searches, searchMore, lanes, sessions, emptyPhases, staleWatch int
+		catPages, catSearches, catLanes, resorts, staleSorts                                               int
 	}
 }
 
@@ -66,6 +74,19 @@ func newOracle(t *testing.T, seed uint64) *oracle {
 	for range 3 {
 		o.addFeed()
 	}
+	o.write(func(tx *Tx) error {
+		for i, c := range oracleTree {
+			id, err := tx.AddCategory(ctx, c)
+			if err != nil {
+				return err
+			}
+			if id != int64(i) {
+				t.Fatalf("premise: branch %q is id %d, want %d", c.Name, id, i)
+			}
+			o.m.tree[id] = c.Parent
+		}
+		return nil
+	})
 	return o
 }
 
@@ -156,7 +177,7 @@ func (g queryGen) id() int64 {
 
 // lane is an ordered lane, sometimes a token naming nothing.
 func (g queryGen) lane() Lane {
-	switch g.pick(8) {
+	switch g.pick(10) {
 	case 0, 1:
 		return Lane{Kind: LaneAll}
 	case 2, 3:
@@ -166,8 +187,10 @@ func (g queryGen) lane() Lane {
 		return Lane{Kind: LaneFeed, Feed: 900 + g.pick(5)}
 	case 5:
 		return Lane{Kind: LaneTag, Name: []string{"t0", "t1", "t2", "nope"}[g.pick(4)]}
+	case 6, 7:
+		return Lane{Kind: LaneWatch, Name: []string{"r0", "r1", "r2", "nope"}[g.pick(4)]}
 	}
-	return Lane{Kind: LaneWatch, Name: []string{"r0", "r1", "r2", "nope"}[g.pick(4)]}
+	return Lane{Kind: LaneCategory, Category: []int64{0, 1, NoCategory, 9}[g.pick(4)]}
 }
 
 func (g queryGen) pageQuery() PageQuery {
@@ -316,6 +339,7 @@ func (o *oracle) checkPage(q PageQuery) Page {
 	o.seen.ats += min(len(got.Cards), boolInt(got.At != nil))
 	o.seen.newerUnread += boolInt(got.NewerUnread > 0)
 	o.seen.moreOlder += boolInt(got.MoreOlder && got.MoreNewer)
+	o.seen.catPages += boolInt(q.Lane.Kind == LaneCategory && len(got.Cards) > 0)
 	if d := pageDiff(o.m, q, got); d != "" {
 		o.t.Fatal(d)
 	}
@@ -343,6 +367,7 @@ func (o *oracle) checkSearch(q string, pq PageQuery) {
 		}
 		o.seen.searches += min(len(got.Cards), 1)
 		o.seen.searchMore += boolInt(got.MoreOlder)
+		o.seen.catSearches += boolInt(pq.Lane.Kind == LaneCategory && len(got.Cards) > 0)
 		return nil
 	})
 }
@@ -386,6 +411,7 @@ func (o *oracle) mutations() []struct {
 		{"retag", 5, o.opRetag},
 		{"watch set", 4, o.opSetRule},
 		{"watch rm", 2, o.opDeleteRule},
+		{"sort", 8, o.opSort},
 	}
 }
 
@@ -492,15 +518,27 @@ func (o *oracle) opMark() {
 	})
 }
 
+// opMarkLane marks a random lane up to the largest cursor, an id of the
+// lane's own (so an off-by-one at upto shows), or any id.
 func (o *oracle) opMarkLane() {
 	l, upto := o.gen().lane(), o.gen().id()
-	if o.pick(3) == 0 {
+	var members []int64
+	for _, a := range o.m.arts {
+		if o.m.member(a, l) {
+			members = append(members, a.id)
+		}
+	}
+	switch r := o.pick(3); {
+	case r == 0:
 		upto = MaxCursorID
+	case r == 1 && len(members) > 0:
+		upto = members[o.pick(len(members))]
 	}
 	o.write(func(tx *Tx) error {
 		got, err := tx.MarkLane(ctx, l, upto)
 		if err == nil {
 			o.seen.lanes += min(len(got.Changed), 1)
+			o.seen.catLanes += boolInt(l.Kind == LaneCategory && len(got.Changed) > 0)
 			o.checkMark(fmt.Sprintf("MarkLane(%s, %d)", l, upto), got, o.m.markLane(l, upto))
 		}
 		return err
@@ -538,6 +576,66 @@ func (o *oracle) opDeleteFeed() {
 		_, err := deleteFeedIn(tx, id)
 		o.m.deleteFeed(id)
 		return err
+	})
+}
+
+// opSort writes one sorting batch's verdicts (D136): half the time
+// a round's batch, the newest articles; else a re-sort of articles anywhere,
+// old ones included, so a lane changes below its top; sometimes with an id
+// that has no article; one time in ten under a stale tree version, which
+// writes nothing.
+func (o *oracle) opSort() {
+	var ids []int64
+	if n := 1 + o.pick(12); o.pick(2) == 0 {
+		for i := len(o.m.arts) - 1; i >= 0 && len(ids) < n; i-- {
+			ids = append(ids, o.m.arts[i].id)
+		}
+	} else if len(o.m.arts) > 0 {
+		for range n {
+			ids = append(ids, o.m.arts[o.pick(len(o.m.arts))].id)
+		}
+	}
+	if o.pick(4) == 0 {
+		ids = append(ids, 999_999)
+	}
+	o.sortBatch(ids, o.pick(10) == 0)
+}
+
+// sortBatch gives each id a random verdict — none (the sentinel), one or two
+// of the tree's branches, sometimes an unknown id — and applies the batch
+// under the current tree version, or under an older one when stale.
+func (o *oracle) sortBatch(ids []int64, stale bool) {
+	vs := make([]SortVerdict, len(ids))
+	for i, id := range ids {
+		vs[i].ID = id
+		for range o.pick(3) {
+			vs[i].Categories = append(vs[i].Categories, int64(o.pick(len(oracleTree))))
+		}
+		if o.pick(10) == 0 {
+			vs[i].Categories = append(vs[i].Categories, 77)
+		}
+	}
+	o.write(func(tx *Tx) error {
+		tv, err := tx.CategoryTreeVersion(ctx)
+		if err != nil {
+			return err
+		}
+		if stale {
+			tv--
+		}
+		_, got, err := tx.ApplySorts(ctx, tv, vs)
+		if err != nil {
+			return err
+		}
+		if got != stale {
+			o.t.Fatalf("ApplySorts(stale %v) reported stale %v", stale, got)
+		}
+		if stale {
+			o.seen.staleSorts++
+		} else {
+			o.seen.resorts += o.m.sort(vs)
+		}
+		return nil
 	})
 }
 
@@ -611,10 +709,16 @@ func (o *oracle) session() {
 }
 
 // warmUp appends 900 articles whose titles all carry "news", so searches
-// span several pages from the first step.
+// span several pages from the first step, and sorts every third batch, so the
+// category lanes do too.
 func (o *oracle) warmUp() {
-	for range 45 {
+	for i := range 45 {
 		o.appendBatch(20, "news")
+		if i%3 == 0 {
+			batch := o.ids()[len(o.m.arts)-20:]
+			slices.Reverse(batch)
+			o.sortBatch(batch, false)
+		}
 	}
 }
 
@@ -641,7 +745,8 @@ func (o *oracle) run(n int) {
 	}
 	if sv := o.seen; sv.pages < n/4 || sv.ats < n/20 || sv.newerUnread < n/20 || sv.moreOlder < n/20 ||
 		sv.searches < n/4 || sv.lanes == 0 || sv.sessions == 0 || sv.emptyPhases == 0 || sv.staleWatch == 0 ||
-		sv.searchMore == 0 {
+		sv.searchMore == 0 || sv.catPages < n/20 || sv.catSearches == 0 || sv.catLanes == 0 || sv.resorts == 0 ||
+		sv.staleSorts == 0 {
 		o.t.Errorf("the walk exercised too little: %+v over %d steps", sv, n)
 	}
 }

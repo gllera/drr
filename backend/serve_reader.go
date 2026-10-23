@@ -156,12 +156,20 @@ func getState(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, stateWireOf(state))
 }
 
-// stateETag is spec §4.1's `"<instance>.<gen>.<rgen>.<fetched_at>"`: it moves
-// on every state-visible change because every such writer bumps gen (D43,
-// D44) or rgen (D52), or moves fetched_at.
+// stateETag is spec §4.1's `"<instance>.<gen>.<rgen>.<fetched_at>"` with a
+// fifth part, `.<0|1>`, for whether this process sorts (sortingEnabled, the
+// state's csort; D136, ruling R30): it moves on every
+// state-visible change because every such writer bumps gen (D43, D44) or rgen
+// (D52), or moves fetched_at, and csort changes only with the process, which
+// a restart that adds or removes the key file does over the same store. The
+// reader treats the tag as opaque.
 func stateETag(s engine.Settings) string {
+	csort := "0"
+	if sortingEnabled() {
+		csort = "1"
+	}
 	return `"` + s.Instance + "." + strconv.FormatInt(s.Gen, 10) + "." + strconv.FormatInt(s.RGen, 10) + "." +
-		strconv.FormatInt(s.FetchedAt, 10) + `"`
+		strconv.FormatInt(s.FetchedAt, 10) + "." + csort + `"`
 }
 
 // etagMatch is If-None-Match's weak comparison (RFC 9110 §13.1.2, D60): "*"
@@ -193,3 +201,8 @@ func etagMatch(header, etag string) bool {
 		header = header[end+2:]
 	}
 }
+
+// sortingEnabled reports whether this process runs a category sorter: the
+// state's csort, which tells the reader whether new articles get sorted
+// (D136). Only a serve with --categorize-key-file has one.
+func sortingEnabled() bool { return procSorter != nil }

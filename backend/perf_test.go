@@ -60,6 +60,10 @@ const (
 	perfLaneCeiling   = 5 * time.Second
 	perfUndoCeiling   = 5 * time.Second
 	perfExpireCeiling = time.Second
+	// The category writes (D136): one sort round's ApplySorts of
+	// 100 verdicts, and one branch-deletion batch of ExpireBudget hits.
+	perfSortCeiling      = 250 * time.Millisecond
+	perfCatDeleteCeiling = time.Second
 )
 
 // perfGate is how a row's p95 is judged.
@@ -507,6 +511,12 @@ func perfReads(c *perfClient, dist string, sh perfdb.Shapes, enforce bool) ([]pe
 			lanes = append(lanes, l.kind+l.name)
 		}
 	}
+	lanes = append(lanes, "c:none")
+	for _, id := range []int64{sh.SparseCategory, sh.DenseCategory} {
+		if id >= 0 {
+			lanes = append(lanes, "c:"+strconv.FormatInt(id, 10))
+		}
+	}
 	ats, cursors := []string{"newest", "oldest", "first_unread"}, []string(nil)
 	if sh.DeepID > 0 {
 		ats, cursors = append(ats, strconv.FormatInt(sh.DeepID, 10)), []string{"before", "after"}
@@ -650,6 +660,9 @@ func perfSearches(t *testing.T, c *perfClient, dist, dir string, sh perfdb.Shape
 	scopes := []string{fmt.Sprintf("f:%d", sh.LargestFeed)}
 	if sh.DenseRule != "" {
 		scopes = append([]string{"w:" + sh.DenseRule}, scopes...)
+	}
+	if sh.DenseCategory >= 0 {
+		scopes = append(scopes, "c:"+strconv.FormatInt(sh.DenseCategory, 10))
 	}
 	for _, scope := range scopes {
 		ds, err := c.sample(40, 200, getReq(search("con", scope, newest)))
@@ -797,6 +810,15 @@ func perfWrites(c *perfClient, st *engine.Store, dir, dist string, sh perfdb.Sha
 		return rows, err
 	}
 	rows = append(rows, newPerfRow("mark", dist, fmt.Sprintf("lane-mark undo (%d ids, %d KB)", len(lane.Changed), len(undo)>>10), []time.Duration{d}, perfUndoCeiling, gateBudget, 0, false, enforce))
+	// The category writes: one sort round's ApplySorts of 100 verdicts (the
+	// dense branch's), then one deletion batch of ExpireBudget hits of it.
+	if sh.DenseCategory >= 0 {
+		more, err := perfCategoryWrites(st, dir, dist, sh, enforce)
+		rows = append(rows, more...)
+		if err != nil {
+			return rows, err
+		}
+	}
 	// The expiry phase: the largest feed's exp set so its oldest 5,000 live
 	// rows fall due, then one Write{Expire} at the engine's budget, timed.
 	ro, err := sql.Open("sqlite", "file:"+filepath.Join(dir, engine.FileName)+"?mode=ro")
@@ -845,6 +867,63 @@ func perfWrites(c *perfClient, st *engine.Store, dir, dist string, sh perfdb.Sha
 		newPerfRow("expiry", dist, fmt.Sprintf("one phase (%d rows)", n), []time.Duration{phase}, perfExpireCeiling, gateBudget, 0, false, enforce),
 		newPerfRow("expiry", dist, fmt.Sprintf("its asset sweep (%d files)", swept), []time.Duration{time.Since(start)}, 0, gateInfo, 0, false, enforce))
 	return rows, nil
+}
+
+// perfCategoryWrites is the category half of the write group (D136):
+// ApplySorts of 100 verdicts moving live articles from the deep anchor on to
+// the sparse branch, and one DeleteCategoryBatch of engine.ExpireBudget hits
+// of the dense one. It runs on the backlog clone, after the lane marks.
+func perfCategoryWrites(st *engine.Store, dir, dist string, sh perfdb.Shapes, enforce bool) ([]perfRow, error) {
+	var rows []perfRow
+	ro, err := sql.Open("sqlite", "file:"+filepath.Join(dir, engine.FileName)+"?mode=ro")
+	if err != nil {
+		return rows, err
+	}
+	var vs []engine.SortVerdict
+	dbRows, err := ro.QueryContext(ctx, `SELECT id FROM articles WHERE id >= ? ORDER BY id LIMIT 100`, sh.DeepID)
+	for err == nil && dbRows.Next() {
+		var v engine.SortVerdict
+		if err = dbRows.Scan(&v.ID); err == nil {
+			v.Categories = []int64{sh.SparseCategory}
+			vs = append(vs, v)
+		}
+	}
+	if dbRows != nil {
+		if err == nil {
+			err = dbRows.Err()
+		}
+		_ = dbRows.Close()
+	}
+	_ = ro.Close()
+	if err != nil {
+		return rows, fmt.Errorf("category writes: the verdict ids: %w", err)
+	}
+	var tv int64
+	var applied int
+	start := time.Now()
+	if err := st.Write(ctx, func(tx *engine.Tx) error {
+		var err error
+		if tv, err = tx.CategoryTreeVersion(ctx); err != nil {
+			return err
+		}
+		var stale bool
+		if applied, stale, err = tx.ApplySorts(ctx, tv, vs); err == nil && stale {
+			err = errors.New("the tree version moved")
+		}
+		return err
+	}); err != nil {
+		return rows, fmt.Errorf("category writes: ApplySorts: %w", err)
+	}
+	rows = append(rows, newPerfRow("mark", dist, fmt.Sprintf("sort round: ApplySorts of %d verdicts", applied), []time.Duration{time.Since(start)}, perfSortCeiling, gateBudget, 0, false, enforce))
+	var batch engine.CategoryBatch
+	start = time.Now()
+	if err := st.Write(ctx, func(tx *engine.Tx) (err error) {
+		batch, err = tx.DeleteCategoryBatch(ctx, sh.DenseCategory, engine.ExpireBudget)
+		return err
+	}); err != nil {
+		return rows, fmt.Errorf("category writes: DeleteCategoryBatch: %w", err)
+	}
+	return append(rows, newPerfRow("mark", dist, fmt.Sprintf("branch deletion: one batch (%d hits)", batch.Hits), []time.Duration{time.Since(start)}, perfCatDeleteCeiling, gateBudget, 0, false, enforce)), nil
 }
 
 // loadAvg is /proc/loadavg's 1, 5 and 15-minute load averages ("unknown"

@@ -28,9 +28,11 @@
 //   - Read state: readstate.go's MarkRead, MarkLane and SetSaved, each in the
 //     caller's write transaction, so rgen moves (D52).
 //   - Expiry and deletion: delete.go. Both release asset keys through
-//     article_assets in set statements over the deleted ids and never decode a
-//     body under the write lock (D76); a feed is deleted in budgeted batches
-//     (DeleteFeedBatch, D77).
+//     article_assets, and watch and category hits and sorts rows, in set
+//     statements over the deleted ids and never decode a body under the write
+//     lock (D76); a feed is deleted in budgeted batches (DeleteFeedBatch,
+//     D77), and so is a category branch (categories.go's
+//     DeleteCategoryBatch, D136).
 //   - Assets: the references move with the rows that hold them (append.go,
 //     delete.go); assets.go is the sweep, which unlinks a file only after the
 //     durable commit that left n = 0, and SetAssetSize (`drr asset heal`);
@@ -39,9 +41,11 @@
 //     sweep of stale <key>.tmp.<pid>.<n> leftovers (D78).
 //   - store check and --repair: check.go. SQL only, each body's gzip framing
 //     against its isize, an article without a body row and a body row without
-//     an article included, then a listing of assets/ whose stranded leftovers
-//     are warnings (D78). A repair deletes an orphan body and refuses over a
-//     failing integrity_check, a damaged body or a bodiless article.
+//     an article included, the category counters, hits and sorts rows
+//     (D136), then a listing of assets/ whose stranded leftovers
+//     are warnings (D78), as an interrupted branch deletion is. A repair
+//     deletes an orphan body and refuses over a failing integrity_check, a
+//     damaged body or a bodiless article.
 //   - FTS5's merge policy: ftsmerge.go (D78). ensureFTSConfig writes
 //     automerge=0 and crisismerge=32; MergeFTS runs one budgeted merge round
 //     per write transaction.

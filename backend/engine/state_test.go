@@ -200,3 +200,39 @@ func TestStateSavedFeedsParallelsSaved(t *testing.T) {
 		t.Errorf("after an unsave: saved %v, saved feeds %v, want the pair to stay parallel", st.Saved, st.SavedFeeds)
 	}
 }
+
+// State lists the live branches depth first with their counters, the
+// sentinel's apart, and carries cgen (D136).
+func TestStateCarriesCategories(t *testing.T) {
+	s, _ := sortStore(t, 3)
+	if st := stateOf(t, s); st.Categories == nil || len(st.Categories) != 0 || st.Uncategorized.Total != 0 || st.Uncategorized.Unread != 0 {
+		t.Fatalf("empty tree state: categories %#v uncategorized %+v", st.Categories, st.Uncategorized)
+	}
+	offers := addCat(t, s, TopLevel, "offers")
+	shoes := addCat(t, s, offers, "shoes")
+	spain := addCat(t, s, TopLevel, "spain")
+	applySorts(t, s, treeVersion(t, s),
+		SortVerdict{ID: 0, Categories: []int64{shoes}}, SortVerdict{ID: 1, Categories: []int64{spain}}, SortVerdict{ID: 2})
+	mark(t, s, true, 0)
+
+	st := stateOf(t, s)
+	var order []int64
+	for _, c := range st.Categories {
+		order = append(order, c.ID)
+	}
+	if want := []int64{offers, shoes, spain}; !slices.Equal(order, want) {
+		t.Fatalf("categories order = %v, want %v", order, want)
+	}
+	for _, c := range st.Categories {
+		want := map[int64][2]int64{offers: {1, 0}, shoes: {1, 0}, spain: {1, 1}}[c.ID]
+		if got := [2]int64{c.Total, c.Unread}; got != want {
+			t.Errorf("category %d total/unread = %v, want %v", c.ID, got, want)
+		}
+	}
+	if st.Uncategorized.Total != 1 || st.Uncategorized.Unread != 1 {
+		t.Errorf("uncategorized = %+v, want 1/1", st.Uncategorized)
+	}
+	if st.CGen != cgenOf(t, s) {
+		t.Errorf("State.CGen = %d, settings row %d", st.CGen, cgenOf(t, s))
+	}
+}

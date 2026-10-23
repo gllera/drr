@@ -1,0 +1,138 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"net/http"
+	"strconv"
+
+	"drr/engine"
+)
+
+// The category tree's admin routes (D136, the categories design
+// §6.1): data, not commands, so they are allowed over HTTP. Each validates
+// before it takes the write lock, and each edit asks the sorter for a round,
+// since a changed tree makes the last week's articles candidates again.
+
+// msgNegativeCategoryID is the refusal of an id below 0 where an existing
+// branch is expected, the admin routes' and MCP's alike (D136).
+const msgNegativeCategoryID = "category id must be 0 or greater"
+
+// categoryID parses the {id} of a branch route and answers the 400 itself
+// when it names no branch: not an integer, or below 0 (the sentinel -1 is "No
+// category", never a branch), for PUT and DELETE alike (D136).
+// Either is the client's mistake, decided before the store is touched, so it
+// goes out through writeErrStatus as the reader routes' 400s do: writeErr
+// logs every 400 it answers (D113), since it cannot tell a refusal from a
+// store failure, and errValidation is store check's sentinel, not a request's.
+func categoryID(w http.ResponseWriter, r *http.Request) (int64, bool) {
+	raw := r.PathValue("id")
+	id, err := strconv.ParseInt(raw, 10, 64)
+	switch {
+	case err != nil:
+		writeErrStatus(w, http.StatusBadRequest, fmt.Sprintf("invalid category id %q: %v", raw, err))
+		return 0, false
+	case id < 0:
+		writeErrStatus(w, http.StatusBadRequest, msgNegativeCategoryID)
+		return 0, false
+	}
+	return id, true
+}
+
+func postCategory(w http.ResponseWriter, r *http.Request) {
+	body := struct {
+		Parent      int64  `json:"parent"`
+		Name        string `json:"name"`
+		Description string `json:"description"`
+	}{Parent: engine.TopLevel}
+	if !decodeJSON(w, r, &body) {
+		return
+	}
+	id, err := addCategory(r.Context(), body.Parent, body.Name, body.Description)
+	if err != nil {
+		writeErr(w, r, err)
+		return
+	}
+	kickSorter()
+	writeJSON(w, http.StatusOK, map[string]int64{"id": id})
+}
+
+// putCategory changes the fields its body names. pos is the branch's place
+// among its siblings, 0 first (D136): the branch moves there and
+// the siblings are renumbered, so one PUT is a whole reorder.
+func putCategory(w http.ResponseWriter, r *http.Request) {
+	id, ok := categoryID(w, r)
+	if !ok {
+		return
+	}
+	var body struct {
+		Name        *string `json:"name"`
+		Description *string `json:"description"`
+		Pos         *int    `json:"pos"`
+	}
+	if !decodeJSON(w, r, &body) {
+		return
+	}
+	if err := updateCategory(r.Context(), id, engine.CategoryPatch{Name: body.Name, Description: body.Description, Pos: body.Pos}); err != nil {
+		writeErr(w, r, err)
+		return
+	}
+	kickSorter()
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+func deleteCategory(w http.ResponseWriter, r *http.Request) {
+	id, ok := categoryID(w, r)
+	if !ok {
+		return
+	}
+	// removeCategory runs its own budgeted sessions, so none is open around
+	// it, as for the feed DELETE; a started deletion finishes even if the
+	// client goes away (D50).
+	hits, err := removeCategory(context.WithoutCancel(r.Context()), id)
+	if err != nil {
+		writeErr(w, r, err)
+		return
+	}
+	kickSorter()
+	writeJSON(w, http.StatusOK, struct {
+		Status string `json:"status"`
+		Hits   int    `json:"hits"`
+	}{"deleted", hits})
+}
+
+// sortStatusView is the overview's sorting block: whether this process
+// sorts, with its health since it started, and the store's count of articles
+// the model could not sort. Without a sorter everything but unsortable is
+// zero.
+type sortStatusView struct {
+	Enabled      bool   `json:"enabled"`
+	Model        string `json:"model"`
+	LastOK       int64  `json:"last_ok"`
+	LastFailure  int64  `json:"last_failure"`
+	LastError    string `json:"last_error"`
+	Failures     int    `json:"failures"`
+	ConfigError  string `json:"config_error"`
+	Unsortable   int64  `json:"unsortable"`
+	Calls        int64  `json:"calls"`
+	InputTokens  int64  `json:"input_tokens"`
+	OutputTokens int64  `json:"output_tokens"`
+}
+
+// viewOfSorting reads the process's sorter, when there is one, and the
+// store's unsortable count through db.
+func viewOfSorting(ctx context.Context, db *DB) (*sortStatusView, error) {
+	n, err := db.tx.UnsortableCount(ctx)
+	if err != nil {
+		return nil, err
+	}
+	v := &sortStatusView{Unsortable: n}
+	if s := procSorter; s != nil {
+		st := s.status()
+		v.Enabled, v.Model = true, s.cls.model
+		v.LastOK, v.LastFailure, v.LastError, v.Failures = st.LastOK, st.LastFailure, st.LastError, st.Failures
+		v.ConfigError = st.Config
+		v.Calls, v.InputTokens, v.OutputTokens = st.Calls, st.InputTokens, st.OutputTokens
+	}
+	return v, nil
+}

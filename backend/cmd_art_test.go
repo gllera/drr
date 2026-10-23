@@ -602,3 +602,31 @@ func TestArtListEmptyStore(t *testing.T) {
 		t.Errorf("empty store = %+v, want zero articles", out)
 	}
 }
+
+// TestArtListCategory pins --category: a branch id lists that branch's
+// articles, -1 the ones in none, and it intersects with -i (D136).
+func TestArtListCategory(t *testing.T) {
+	_, f0, _ := artTestStore(t)
+	br := addBranches(t, "world")
+	sortInto(t, map[int64][]int64{0: {br["world"]}, 1: {br["world"]}, 2: {br["world"]}, 3: nil, 4: nil})
+
+	out := artRun(t, &ArtCmd{Limit: 50, Category: new(br["world"])})
+	if want := []string{"a2", "a1", "a0"}; !slices.Equal(artTitles(out), want) || out.Total != 3 {
+		t.Errorf("--category world: %v total %d; want %v, 3", artTitles(out), out.Total, want)
+	}
+	out = artRun(t, &ArtCmd{Limit: 50, Category: new(int64(-1))})
+	if want := []string{"a4", "a3"}; !slices.Equal(artTitles(out), want) || out.Total != 2 {
+		t.Errorf("--category -1: %v total %d; want %v, 2", artTitles(out), out.Total, want)
+	}
+	out = artRun(t, &ArtCmd{Limit: 50, Category: new(br["world"]), ID: []int{f0.id}})
+	if want := []string{"a2", "a0"}; !slices.Equal(artTitles(out), want) || out.Total != 2 {
+		t.Errorf("--category world -i f0: %v total %d; want %v, 2", artTitles(out), out.Total, want)
+	}
+	artRunErr(t, &ArtCmd{Limit: 50, Category: new(int64(99))})
+
+	// The flag parses as `drr art --category N`.
+	cli, _, err := parseCLI(t, "-o", globals.Store, "art", "--category=-1")
+	if err != nil || cli.Art.Category == nil || *cli.Art.Category != -1 {
+		t.Fatalf("parse --category -1: %+v, %v", cli.Art.Category, err)
+	}
+}

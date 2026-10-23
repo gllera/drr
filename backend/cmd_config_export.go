@@ -10,7 +10,9 @@ import (
 	"log/slog"
 	"maps"
 	"slices"
+	"strings"
 
+	"drr/engine"
 	"drr/internal/jsonx"
 )
 
@@ -46,6 +48,11 @@ type configDoc struct {
 	// belongs to the store the rules land in, so an import stamps it
 	// apply-forward there, exactly as `drr watch set` does.
 	Watch map[string]string `json:"watch,omitempty"`
+	// Categories is the category tree, depth first (every branch follows its
+	// parent, siblings keep their order), each by its a/b/c path. No ids and no
+	// counters travel: an id is store-local and import matches branches by path
+	// (D136, the categories design §6.2).
+	Categories []categoryConfig `json:"categories,omitempty"`
 	// Feeds carries every writable per-feed field, keyed by URL on import:
 	// feedConfig, the one declaration of the set (D107), so a knob cannot
 	// be left out of the document and restore as its zero value, which would
@@ -53,6 +60,12 @@ type configDoc struct {
 	// id is store-local (a restore into a fresh store assigns its own, and
 	// matching on URL is what makes import idempotent).
 	Feeds []feedConfig `json:"feeds"`
+}
+
+// categoryConfig is one branch of the exported tree.
+type categoryConfig struct {
+	Path        string `json:"path"`
+	Description string `json:"description,omitempty"`
 }
 
 // ExportAllCmd writes the whole store configuration as one JSON document.
@@ -100,6 +113,15 @@ func buildConfigDoc(ctx context.Context, db *DB) (configDoc, error) {
 			watch[r.Name] = r.Spec
 		}
 	}
+	cats, err := db.Categories(ctx)
+	if err != nil {
+		return configDoc{}, err
+	}
+	var tree []categoryConfig
+	paths := engine.CategoryPaths(cats)
+	for _, c := range cats {
+		tree = append(tree, categoryConfig{Path: paths[c.ID], Description: c.Description})
+	}
 	all, err := db.Feeds(ctx)
 	if err != nil {
 		return configDoc{}, err
@@ -120,11 +142,12 @@ func buildConfigDoc(ctx context.Context, db *DB) (configDoc, error) {
 		return cmp.Or(cmp.Compare(a.URL, b.URL), cmp.Compare(a.Title, b.Title))
 	})
 	return configDoc{
-		Version:   configExportVersion,
-		DedupDays: dd,
-		Recipes:   recipes,
-		Watch:     watch,
-		Feeds:     feeds,
+		Version:    configExportVersion,
+		DedupDays:  dd,
+		Recipes:    recipes,
+		Watch:      watch,
+		Categories: tree,
+		Feeds:      feeds,
 	}, nil
 }
 
@@ -207,6 +230,14 @@ func applyConfigDoc(ctx context.Context, db *DB, doc *configDoc) error {
 		}
 	}
 
+	cats, err := db.Categories(ctx)
+	if err != nil {
+		return err
+	}
+	if err := validateCategoryTree(doc.Categories, cats); err != nil {
+		return err
+	}
+
 	// --- apply (validation passed) ---
 	if err := db.SetDedupDays(ctx, doc.DedupDays); err != nil {
 		return err
@@ -226,6 +257,10 @@ func applyConfigDoc(ctx context.Context, db *DB, doc *configDoc) error {
 		if _, err := db.SetWatchRule(ctx, name, doc.Watch[name]); err != nil {
 			return fmt.Errorf("watch rule %q: %w", name, err)
 		}
+	}
+
+	if err := applyCategoryTree(ctx, db, doc.Categories, cats); err != nil {
+		return err
 	}
 
 	created, updated := 0, 0
@@ -272,4 +307,106 @@ func applyConfigDoc(ctx context.Context, db *DB, doc *configDoc) error {
 func outIgnored(raw jsontext.Value) bool {
 	s := bytes.TrimSpace(raw)
 	return len(s) > 0 && !bytes.Equal(s, []byte("null")) && !bytes.Equal(s, []byte("[]"))
+}
+
+// splitCategoryPath splits an a/b/c path into its segments; a name never
+// holds "/" (validateCategory refuses it), so the split is exact.
+func splitCategoryPath(path string) []string { return strings.Split(path, "/") }
+
+// categoryPathKey is the key import matches a path by: every ASCII letter
+// lowered, nothing else, which is how the engine's COLLATE NOCASE compares
+// sibling names (D136). Folding the whole path folds each segment,
+// since "/" is no letter; two paths with one key name one branch.
+func categoryPathKey(path string) string {
+	return strings.Map(func(r rune) rune {
+		if 'A' <= r && r <= 'Z' {
+			return r + ('a' - 'A')
+		}
+		return r
+	}, path)
+}
+
+// validateCategoryTree checks the document's tree against the live one before
+// anything is written: every segment passes validateCategory (the
+// description, trimmed as applyCategoryTree stores it, on the last), a path
+// appears once (ignoring ASCII case, as sibling names are unique), its parent
+// is live or earlier in the document, and the live count after the import,
+// counting only the paths no live branch has, stays within MaxCategories.
+func validateCategoryTree(want []categoryConfig, live []engine.Category) error {
+	known := map[string]bool{}
+	for _, p := range engine.CategoryPaths(live) {
+		known[categoryPathKey(p)] = true
+	}
+	inDoc := map[string]bool{}
+	added := 0
+	for _, c := range want {
+		segs := splitCategoryPath(c.Path)
+		for i, name := range segs {
+			desc := ""
+			if i == len(segs)-1 {
+				desc = strings.TrimSpace(c.Description)
+			}
+			if err := validateCategory(name, desc); err != nil {
+				return fmt.Errorf("category %q: %w", c.Path, err)
+			}
+		}
+		key := categoryPathKey(c.Path)
+		if inDoc[key] {
+			return fmt.Errorf("category %q: listed twice in the document (names match ignoring case)", c.Path)
+		}
+		if len(segs) > 1 {
+			parent := strings.Join(segs[:len(segs)-1], "/")
+			if pk := categoryPathKey(parent); !known[pk] && !inDoc[pk] {
+				return fmt.Errorf("category %q: its parent %q is neither in the store nor earlier in the document", c.Path, parent)
+			}
+		}
+		inDoc[key] = true
+		if !known[key] {
+			added++
+		}
+	}
+	if len(live)+added > engine.MaxCategories {
+		return fmt.Errorf("categories: the import would leave %d branches, at most %d", len(live)+added, engine.MaxCategories)
+	}
+	return nil
+}
+
+// applyCategoryTree merges the document's tree into the store by path,
+// matched ignoring ASCII case (categoryPathKey): a new branch is added after
+// its siblings under the document's name, an existing one only has its
+// description updated and keeps its stored name (nothing is written when the
+// description is unchanged). It never deletes: branches the document does
+// not name stay.
+func applyCategoryTree(ctx context.Context, db *DB, want []categoryConfig, live []engine.Category) error {
+	paths := engine.CategoryPaths(live)
+	ids := map[string]int64{}
+	descs := map[string]string{}
+	for _, c := range live {
+		key := categoryPathKey(paths[c.ID])
+		ids[key], descs[key] = c.ID, c.Description
+	}
+	for _, c := range want {
+		segs := splitCategoryPath(c.Path)
+		key := categoryPathKey(c.Path)
+		desc := strings.TrimSpace(c.Description)
+		if id, ok := ids[key]; ok {
+			if descs[key] == desc {
+				continue
+			}
+			if _, err := db.tx.UpdateCategory(ctx, id, engine.CategoryPatch{Description: &desc}); err != nil {
+				return fmt.Errorf("category %q: %w", c.Path, err)
+			}
+			continue
+		}
+		parent := engine.TopLevel
+		if len(segs) > 1 {
+			parent = ids[categoryPathKey(strings.Join(segs[:len(segs)-1], "/"))]
+		}
+		id, err := db.tx.AddCategory(ctx, engine.NewCategory{Parent: parent, Name: segs[len(segs)-1], Description: desc})
+		if err != nil {
+			return fmt.Errorf("category %q: %w", c.Path, err)
+		}
+		ids[key], descs[key] = id, desc
+	}
+	return nil
 }

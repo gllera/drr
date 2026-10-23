@@ -15,10 +15,11 @@ import (
 // copies the resolved values into the runtime `globals` and floors them.
 // Commands that embed nothing run on seedScopedDefaults' seeds instead.
 
-// scopedFlagNamesList names every flag the structs below declare. It is BOTH
-// the yaml-resolution allowlist (configResolver routes exactly these to their
-// bare top-level drr.yaml key, so existing config files keep working at any
-// command depth) and the help-noise test's pin. Adding a field to any scoped
+// scopedFlagNamesList names every flag the structs below and categorizeFlags
+// (categorize.go) declare. It is BOTH the yaml-resolution allowlist
+// (configResolver routes exactly these to their bare top-level drr.yaml key,
+// so existing config files keep working at any command depth) and the
+// help-noise test's pin. Adding a field to any scoped
 // struct requires adding its flag name here — TestScopedFlagStructsAreListed
 // fails on the mismatch in either direction (TestScopedFlagsAreNotGlobal only
 // checks where the listed flags appear, so it cannot see a field missing from
@@ -28,6 +29,8 @@ var scopedFlagNamesList = []string{
 	"asset-process-timeout", "cache-dir", "cache-max-age",
 	"fetch-backoff-max", "fetch-retry-max", "notify", "notify-after",
 	"max-feed-size", "cmd-timeout", "allow-private-fetch",
+	"categorize-key-file", "categorize-model", "categorize-effort",
+	"categorize-calls", "categorize-timeout", "categorize-base-url",
 }
 
 // cycleFlags: read only by a fetch cycle. Embedded in fetch, serve, mcp (and

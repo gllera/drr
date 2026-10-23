@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"drr/engine"
 	"drr/internal/jsonx"
 )
 
@@ -263,5 +264,80 @@ func TestMCPListPageStopsWhenTheClientGoesAway(t *testing.T) {
 	out, err := mcpListPage(&cancelAfter{Context: ctx, n: 1}, res, nil, in)
 	if !errors.Is(err, context.Canceled) || len(out.Articles) != 0 {
 		t.Fatalf("client gone after one article: %d articles, %v; want context.Canceled", len(out.Articles), err)
+	}
+}
+
+// sortInto files articles under branches as the sorter would, in one write
+// session: each id's branches, empty for "No category" (D136).
+func sortInto(t *testing.T, verdicts map[int64][]int64) {
+	t.Helper()
+	err := withDBCtx(ctx, true, func(ctx context.Context, db *DB) error {
+		tv, err := db.CategoryTreeVersion(ctx)
+		if err != nil {
+			return err
+		}
+		var vs []engine.SortVerdict
+		for id, cats := range verdicts {
+			vs = append(vs, engine.SortVerdict{ID: id, Categories: cats})
+		}
+		_, stale, err := db.ApplySorts(ctx, tv, vs)
+		if err == nil && stale {
+			err = errors.New("tree moved")
+		}
+		return err
+	})
+	if err != nil {
+		t.Fatalf("sort into: %v", err)
+	}
+}
+
+// category_id (D136) lists one branch's articles, or -1 the ones in
+// no branch, and intersects with every other filter; total counts the filtered
+// set. mcpTestStore: ids 0..5, f0 the even ids, f1 the odd ones.
+func TestMCPListArticlesCategory(t *testing.T) {
+	_, f0, _ := mcpTestStore(t)
+	br := addBranches(t, "world", "tech")
+	sortInto(t, map[int64][]int64{0: {br["world"]}, 1: {br["world"]}, 2: {br["world"]}, 3: {br["tech"]}, 4: nil, 5: nil})
+	markRead(t, []int64{0}, true)
+	if _, _, err := mcpSave(ctx, nil, saveIn{ID: 2, Saved: true}); err != nil {
+		t.Fatal(err)
+	}
+	cases := []struct {
+		name string
+		in   listArticlesIn
+		ids  []int
+		tot  int
+	}{
+		{"a branch", listArticlesIn{CategoryID: new(br["world"])}, []int{2, 1, 0}, 3},
+		{"another branch", listArticlesIn{CategoryID: new(br["tech"])}, []int{3}, 1},
+		{"no category", listArticlesIn{CategoryID: new(int64(-1))}, []int{5, 4}, 2},
+		{"with a feed", listArticlesIn{CategoryID: new(br["world"]), FeedIDs: []int{f0.id}}, []int{2, 0}, 2},
+		{"with a tag", listArticlesIn{CategoryID: new(br["world"]), Tags: []string{"tech"}}, []int{1}, 1},
+		{"with exclusion", listArticlesIn{CategoryID: new(int64(-1)), ExcludeFeedIDs: []int{f0.id}}, []int{5}, 1},
+		{"unread only", listArticlesIn{CategoryID: new(br["world"]), UnreadOnly: true}, []int{2, 1}, 2},
+		{"saved only", listArticlesIn{CategoryID: new(br["world"]), SavedOnly: true}, []int{2}, 1},
+		{"after", listArticlesIn{CategoryID: new(br["world"]), After: new(0)}, []int{2, 1}, 2},
+		{"before", listArticlesIn{CategoryID: new(br["world"]), Before: new(2)}, []int{1, 0}, 3},
+		{"query", listArticlesIn{CategoryID: new(br["world"]), Query: "gamma"}, []int{2}, 1},
+		{"window", listArticlesIn{CategoryID: new(int64(-1)), Since: "2000-01-01"}, []int{5, 4}, 2},
+		{"limit", listArticlesIn{CategoryID: new(br["world"]), Limit: 1}, []int{2}, 3},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			_, out, err := mcpListArticles(ctx, nil, c.in)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := mcpIDs(out); !slices.Equal(got, c.ids) || out.Total != c.tot {
+				t.Errorf("ids %v total %d; want %v, %d", got, out.Total, c.ids, c.tot)
+			}
+		})
+	}
+	// A branch that does not exist is the caller's mistake, not an empty list.
+	if _, _, err := mcpListArticles(ctx, nil, listArticlesIn{CategoryID: new(int64(99))}); err == nil || !strings.Contains(err.Error(), "category_id") {
+		t.Errorf("unknown branch: %v, want an error naming category_id", err)
+	}
+	if _, _, err := mcpListArticles(ctx, nil, listArticlesIn{CategoryID: new(int64(-2))}); err == nil {
+		t.Error("-2: want an error")
 	}
 }

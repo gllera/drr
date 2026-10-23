@@ -102,6 +102,67 @@ drr refuses to start when the file is unreadable, shorter than 32 characters (af
 holds whitespace inside, or can be read or written by others. Leave both lines out and `/mcp` does
 not exist.
 
+To have drr sort articles into the topic tree (categories), give it a Claude API key the same
+way: a file only the service reads, handed over as a credential. Without the key file nothing is
+sorted and nothing is sent anywhere (D136):
+
+```bash
+sudo install -m 0600 -o root -g root /dev/null /etc/drr/categorize-key
+sudoedit /etc/drr/categorize-key   # one line: the API key
+```
+
+```ini
+LoadCredential=categorize-key:/etc/drr/categorize-key
+Environment=DRR_CATEGORIZE_KEY_FILE=%d/categorize-key
+```
+
+The key is read from this file only, never from `ANTHROPIC_*` variables or an ant profile. drr
+refuses a key file that others can read or write, and trims surrounding whitespace. The other
+settings are top-level `drr.yaml` keys (or `DRR_CATEGORIZE_*` variables or `--categorize-*`
+flags), configuration only: none of them is in the store or settable over `/api/*` or `/mcp`.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `categorize-key-file` | unset | The key file above; unset, categories are not sorted |
+| `categorize-model` | `claude-haiku-5-5` | The model that sorts |
+| `categorize-effort` | `low` | `low`, `medium` or `high` |
+| `categorize-calls` | `10` | Most API calls one sorting round makes, at least 3 (a probe and a split's two calls) |
+| `categorize-timeout` | `2m` | One call's timeout, the SDK's retries included |
+
+How it behaves: `drr serve` sorts the unsorted articles of the last 7 days in the background, at
+startup and after every fetch cycle, newest first, in calls of up to 100 articles. A round never
+holds a fetch slot and never calls the API inside a write transaction. A 401, 402, 403 or 404
+answer stops sorting as a configuration error (shown in `drr_overview`),
+and so does a failure no retry mends: a certificate that names another host or chains to no trusted
+authority, or a URL drr cannot send to (an expired certificate and an unknown host name count as an outage, since a wrong clock or a
+network not yet up heals on its own). A temporary API error (a rate limit, a server error or overload, a timeout, a refused
+or dropped connection, once the SDK's retries are spent) ends the round like an outage and never
+counts against an article: the next round tries the same articles again. Any other failure (a
+refusal, an answer cut short or not in the schema, a 400) is narrowed down to the article behind
+it, which is marked unsortable after three failures of its own; an outage marks no article as
+unsortable. Article text is untrusted input to the model: the call carries no tools and the prompt
+says the articles are data, but the articles of one call share it, so a hostile article can
+mis-sort its batch-mates as well as itself, though only into branches the tree has. Editing the
+tree makes the recent articles candidates again, so a large edit costs one pass over the window.
+The cost is a few cheap Haiku calls per cycle at steady state, since the system prompt and the tree
+are a cached prefix; a first run over a large backlog is the one expense, bounded by
+`categorize-calls` per round. To fill the history beyond the window once, run it from the CLI (it
+needs the key file too, and runs in its own process):
+
+```bash
+sudo -u drr env DRR_CONFIG=/etc/drr/drr.yaml /opt/drr/bin/drr -o /srv/drr category sort --since 30d
+```
+
+That sends only the articles not sorted under the current tree. `--again` re-sorts every article in
+the range whatever its state, sorted, unsortable or pending, each sent once (again only when a
+failing batch is split or an answer leaves it out) and answered under the current tree: the way to
+give unsortable articles another try without editing the tree. Every article gets its three tries
+afresh in the run, so one the model leaves out is sent again until it is sorted or unsortable once
+more. `--until` closes the range (default now) and `--calls` sets the calls per round.
+
+The tree travels in `drr store export` and `store import`; the article-to-branch sorting is derived
+state and is not exported.
+
 `MemoryDenyWriteExecute=yes` suits drr itself (pure Go, no cgo); relax it only if an external
 ingest, pipe or asset command you configure needs to map executable memory. A `MemoryMax=` above
 the service's own peak (`systemctl status drr` reports it) keeps one runaway from taking memory

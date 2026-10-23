@@ -1,9 +1,14 @@
 package main
 
 import (
+	"context"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
+
+	"drr/engine"
+	"drr/internal/jsonx"
 )
 
 // The whole point of these verbs: OPML drops everything but title+url, so a
@@ -188,5 +193,236 @@ func TestConfigImportIgnoresOutWithWarning(t *testing.T) {
 		if strings.Contains(logs.String(), "syndication") {
 			t.Errorf("import %s warned: %s", d, logs)
 		}
+	}
+}
+
+// treeStamp is the store's gen and the category tree's version.
+func treeStamp(t *testing.T) (gen, ctv int64) {
+	t.Helper()
+	if err := withDB(false, func(ctx context.Context, db *DB) error {
+		set, err := db.Settings(ctx)
+		if err != nil {
+			return err
+		}
+		gen = set.Gen
+		ctv, err = db.CategoryTreeVersion(ctx)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return gen, ctv
+}
+
+func exportDoc(t *testing.T) (configDoc, string) {
+	t.Helper()
+	out := captureCmdStdout(t)
+	if err := (&ExportAllCmd{}).Run(); err != nil {
+		t.Fatal(err)
+	}
+	var doc configDoc
+	if err := jsonx.Unmarshal(out.Bytes(), &doc); err != nil {
+		t.Fatal(err)
+	}
+	return doc, out.String()
+}
+
+func importDoc(doc string) error {
+	return (&ImportAllCmd{in: strings.NewReader(doc)}).Run()
+}
+
+func TestExportCarriesTheTree(t *testing.T) {
+	setupEmptyDB(t)
+	if doc, raw := exportDoc(t); doc.Categories != nil || strings.Contains(raw, `"categories"`) {
+		t.Fatalf("an empty tree exports %q", raw)
+	}
+	for _, args := range [][]string{
+		{"add", "offers", "Deals"},
+		{"add", "--parent", "0", "clothes", "Shirts and shoes"},
+		{"add", "spain"},
+	} {
+		if _, err := runCategory(t, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	doc, raw := exportDoc(t)
+	want := []categoryConfig{{"offers", "Deals"}, {"offers/clothes", "Shirts and shoes"}, {"spain", ""}}
+	if !slices.Equal(doc.Categories, want) {
+		t.Fatalf("categories = %+v, want %+v", doc.Categories, want)
+	}
+	if _, again := exportDoc(t); again != raw {
+		t.Fatalf("two exports of an unchanged store differ:\n%s\n%s", raw, again)
+	}
+}
+
+func TestImportMergesTheTreeByPath(t *testing.T) {
+	setupEmptyDB(t)
+	for _, args := range [][]string{{"add", "offers", "Old"}, {"add", "milei"}} {
+		if _, err := runCategory(t, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	doc := `{"version":1,"categories":[{"path":"offers","description":"New"},{"path":"offers/clothes","description":"Shirts"},{"path":"spain"}],"feeds":[]}`
+	gen0, ctv0 := treeStamp(t)
+	if err := importDoc(doc); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := exportDoc(t)
+	want := []categoryConfig{{"offers", "New"}, {"offers/clothes", "Shirts"}, {"milei", ""}, {"spain", ""}}
+	if !slices.Equal(got.Categories, want) {
+		t.Fatalf("categories = %+v, want %+v", got.Categories, want)
+	}
+	gen1, ctv1 := treeStamp(t)
+	if ctv1 != ctv0+1 || gen1 != gen0+1 {
+		t.Fatalf("ctv %d→%d, gen %d→%d; want one bump each", ctv0, ctv1, gen0, gen1)
+	}
+	if err := importDoc(doc); err != nil {
+		t.Fatal(err)
+	}
+	if gen2, ctv2 := treeStamp(t); gen2 != gen1 || ctv2 != ctv1 {
+		t.Fatalf("the same document again moved ctv %d→%d, gen %d→%d", ctv1, ctv2, gen1, gen2)
+	}
+}
+
+func TestImportRefusesABadTree(t *testing.T) {
+	setupEmptyDB(t)
+	if _, err := runCategory(t, "add", "keep"); err != nil {
+		t.Fatal(err)
+	}
+	var many []string
+	for i := range engine.MaxCategories {
+		many = append(many, fmt.Sprintf(`{"path":"c%d"}`, i))
+	}
+	cases := map[string]string{
+		"orphan":    `{"path":"nope/x"}`,
+		"empty seg": `{"path":"offers//x"}`,
+		"long name": `{"path":"` + strings.Repeat("a", 65) + `"}`,
+		"twice":     `{"path":"a"},{"path":"a"}`,
+		"too many":  strings.Join(many, ","),
+	}
+	for name, cats := range cases {
+		t.Run(name, func(t *testing.T) {
+			gen0, ctv0 := treeStamp(t)
+			doc := `{"version":1,"categories":[{"path":"ok"},` + cats + `],"watch":{"w":"title=/apple/i"},"feeds":[{"title":"F","url":"https://f.example.com/feed"}]}`
+			if err := importDoc(doc); err == nil || !strings.Contains(err.Error(), "categor") {
+				t.Fatalf("import of a bad tree = %v, want a category error", err)
+			}
+			if gen, ctv := treeStamp(t); gen != gen0 || ctv != ctv0 {
+				t.Fatalf("a refused import wrote: gen %d→%d, ctv %d→%d", gen0, gen, ctv0, ctv)
+			}
+			if n := len(reopenDB(t).Feeds()); n != 0 {
+				t.Fatalf("%d feeds written", n)
+			}
+		})
+	}
+}
+
+// Import matches a path segment by segment ignoring ASCII case, as the
+// engine keeps sibling names unique (COLLATE NOCASE, D136): a path
+// that differs from a branch's only in case is that branch, whose description
+// it updates and whose stored name it keeps, and a child under it lands under
+// that branch. COLLATE NOCASE folds ASCII alone, so a name that differs in a
+// non-ASCII letter's case is another branch, as the engine allows.
+func TestImportMatchesPathsIgnoringCase(t *testing.T) {
+	setupEmptyDB(t)
+	for _, args := range [][]string{{"add", "Offers", "Old"}, {"add", "Äpfel"}} {
+		if _, err := runCategory(t, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	doc := `{"version":1,"categories":[{"path":"offers","description":"New"},{"path":"OFFERS/Clothes","description":"Shirts"},{"path":"äpfel"}],"feeds":[]}`
+	if err := importDoc(doc); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := exportDoc(t)
+	want := []categoryConfig{{"Offers", "New"}, {"Offers/Clothes", "Shirts"}, {"Äpfel", ""}, {"äpfel", ""}}
+	if !slices.Equal(got.Categories, want) {
+		t.Fatalf("categories = %+v, want %+v", got.Categories, want)
+	}
+}
+
+// A description is checked as it is stored, trimmed (D136): 600
+// characters with trailing spaces import, as `drr category add` takes them.
+func TestImportChecksTheTrimmedDescription(t *testing.T) {
+	setupEmptyDB(t)
+	d := strings.Repeat("é", categoryDescMax)
+	if err := importDoc(`{"version":1,"categories":[{"path":"long","description":"` + d + `   "}],"feeds":[]}`); err != nil {
+		t.Fatalf("import of a %d-character description with trailing spaces: %v", categoryDescMax, err)
+	}
+	if got, _ := exportDoc(t); len(got.Categories) != 1 || got.Categories[0].Description != d {
+		t.Fatalf("categories = %+v, want the description trimmed", got.Categories)
+	}
+	if err := importDoc(`{"version":1,"categories":[{"path":"longer","description":"` + d + `x"}],"feeds":[]}`); err == nil ||
+		!strings.Contains(err.Error(), "at most") {
+		t.Fatalf("import of %d characters = %v, want refused", categoryDescMax+1, err)
+	}
+}
+
+// Two document paths that differ only in case name one branch, so the
+// document lists it twice: refused before anything is written, as an exact
+// repeat is (D136).
+func TestImportRefusesAPathTwiceInAnotherCase(t *testing.T) {
+	setupEmptyDB(t)
+	err := importDoc(`{"version":1,"categories":[{"path":"news"},{"path":"News/x"},{"path":"NEWS"}],"feeds":[]}`)
+	if err == nil || !strings.Contains(err.Error(), `category "NEWS": listed twice in the document`) {
+		t.Fatalf("import = %v, want NEWS refused as listed twice", err)
+	}
+	if got, _ := exportDoc(t); len(got.Categories) != 0 {
+		t.Fatalf("a refused import wrote %+v", got.Categories)
+	}
+}
+
+// The branch cap counts only the branches an import adds: a store at the cap
+// takes a document naming its own branches in another case (D136).
+func TestImportAtTheCapCountsOnlyNewBranches(t *testing.T) {
+	setupEmptyDB(t)
+	var names, paths []string
+	for i := range engine.MaxCategories {
+		names = append(names, fmt.Sprintf("c%d", i))
+		paths = append(paths, fmt.Sprintf(`{"path":"C%d","description":"d"}`, i))
+	}
+	addBranches(t, names...)
+	doc := `{"version":1,"categories":[` + strings.Join(paths, ",") + `],"feeds":[]}`
+	if err := importDoc(doc); err != nil {
+		t.Fatalf("import at the cap of the store's own branches: %v", err)
+	}
+	got, _ := exportDoc(t)
+	if len(got.Categories) != engine.MaxCategories || got.Categories[0] != (categoryConfig{"c0", "d"}) {
+		t.Fatalf("after the import: %d branches, first %+v", len(got.Categories), got.Categories[0])
+	}
+	if err := importDoc(`{"version":1,"categories":[{"path":"C0"},{"path":"new"}],"feeds":[]}`); err == nil ||
+		!strings.Contains(err.Error(), "at most") {
+		t.Fatalf("a new branch past the cap: %v, want the cap", err)
+	}
+}
+
+func TestTreeRoundTrip(t *testing.T) {
+	setupEmptyDB(t)
+	for _, args := range [][]string{{"add", "b", "B"}, {"add", "--parent", "0", "x", "X"}, {"add", "a"}} {
+		if _, err := runCategory(t, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	first, raw := exportDoc(t)
+	setupEmptyDB(t)
+	if err := importDoc(raw); err != nil {
+		t.Fatal(err)
+	}
+	second, _ := exportDoc(t)
+	if len(first.Categories) != 3 || !slices.Equal(first.Categories, second.Categories) {
+		t.Fatalf("round trip: %+v then %+v", first.Categories, second.Categories)
+	}
+}
+
+// GET /api/export?format=json shares configDocBytes with `store export`, so
+// the tree rides it too (POST /api/import is OPML; the JSON document is
+// restored by `store import`).
+func TestServeExportJSONCarriesTheTree(t *testing.T) {
+	setupEmptyDB(t)
+	if _, err := runCategory(t, "add", "offers", "Deals"); err != nil {
+		t.Fatal(err)
+	}
+	rec := doReq(t, newMux(), "GET", "/api/export?format=json", "")
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"path": "offers"`) {
+		t.Fatalf("GET /api/export?format=json = %d %s", rec.Code, rec.Body)
 	}
 }

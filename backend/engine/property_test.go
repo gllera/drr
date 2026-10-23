@@ -14,9 +14,11 @@ import (
 // operations — appends with shared, own and feed-supplied assets, expiry with
 // small budgets, marks, saves and unsaves, feed additions, feed deletions in
 // small budgeted batches with appends to the feed between them (D77), watch
-// rule set/change/rm, dd changes, sweeps and heals — with the SQL-only
-// recount after every operation and between batches, and a full Check every
-// 50 and at the end.
+// rule set/change/rm, dd changes, sweeps and heals, sort verdicts and misses
+// over a small category tree with re-descriptions that move its version, and
+// budgeted branch deletions with sorts, expiry and marks between their
+// batches (D136) — with the SQL-only recount after every operation
+// and between batches, and a full Check every 50 and at the end.
 func TestCountersEqualRecountsUnderRandomOperations(t *testing.T) {
 	t.Parallel()
 	rng := rand.New(rand.NewPCG(2026, 10)) //nolint:gosec // G404: a fixed seed is the point — the walk must replay
@@ -39,6 +41,71 @@ func TestCountersEqualRecountsUnderRandomOperations(t *testing.T) {
 	words := []string{"alpha", "beta", "gamma", "news", "go", "release", "", "Ünïcödé"}
 	specs := []string{"title=/alpha/i", "title=/news|go/i", "any=/beta/", "lang=en"}
 	liveIDs := func() []int64 { return ids(t, s) }
+	// A small tree, a, a/b, a/b/c, d, d/e: node i's parent is an earlier
+	// node, and branches[i] is its live id. A deleted subtree is added back
+	// under fresh ids, so the walk always has a whole tree to sort into.
+	tree := []struct {
+		parent int
+		name   string
+	}{{-1, "a"}, {0, "b"}, {1, "c"}, {-1, "d"}, {3, "e"}}
+	branches := make([]int64, len(tree))
+	addBranches := func(from int, in func(i int) bool) error {
+		return s.Write(ctx, func(tx *Tx) error {
+			for i := from; i < len(tree); i++ {
+				if !in(i) {
+					continue
+				}
+				parent := TopLevel
+				if p := tree[i].parent; p >= 0 {
+					parent = branches[p]
+				}
+				id, err := tx.AddCategory(ctx, NewCategory{Parent: parent, Name: tree[i].name})
+				if err != nil {
+					return err
+				}
+				branches[i] = id
+			}
+			return nil
+		})
+	}
+	if err := addBranches(0, func(int) bool { return true }); err != nil {
+		t.Fatal(err)
+	}
+	// inSubtree reports whether node i is node root or below it.
+	inSubtree := func(root, i int) bool {
+		for ; i >= 0; i = tree[i].parent {
+			if i == root {
+				return true
+			}
+		}
+		return false
+	}
+	deletedBranches := 0
+	// pickBranches is a verdict's answer: none (the sentinel), some live
+	// branches, sometimes an unknown id.
+	pickBranches := func() []int64 {
+		var out []int64
+		for range rng.IntN(3) {
+			out = append(out, branches[rng.IntN(len(branches))])
+		}
+		if rng.IntN(8) == 0 {
+			out = append(out, 4242)
+		}
+		return out
+	}
+	// pickLive is a random handful of live ids, sometimes with one that has no
+	// article (deleted between a round's read and its write).
+	pickLive := func() []int64 {
+		live := liveIDs()
+		var out []int64
+		for range min(len(live), 1+rng.IntN(4)) {
+			out = append(out, live[rng.IntN(len(live))])
+		}
+		if rng.IntN(4) == 0 {
+			out = append(out, 999_999)
+		}
+		return out
+	}
 
 	// appendTo is one fetch session's append to feed.
 	appendTo := func(feed int) error {
@@ -76,6 +143,26 @@ func TestCountersEqualRecountsUnderRandomOperations(t *testing.T) {
 				return err
 			}
 			_, err = tx.Append(ctx, now, arts, got)
+			return err
+		})
+	}
+
+	// applyRandomSorts is one sorting batch's verdicts over a handful of live
+	// ids, one time in ten answered for an older tree.
+	applyRandomSorts := func() error {
+		var vs []SortVerdict
+		for _, id := range pickLive() {
+			vs = append(vs, SortVerdict{ID: id, Categories: pickBranches()})
+		}
+		return s.Write(ctx, func(tx *Tx) error {
+			tv, err := tx.CategoryTreeVersion(ctx)
+			if err != nil {
+				return err
+			}
+			if rng.IntN(10) == 0 {
+				tv-- // a round that answered for an older tree
+			}
+			_, _, err = tx.ApplySorts(ctx, tv, vs)
 			return err
 		})
 	}
@@ -163,6 +250,76 @@ func TestCountersEqualRecountsUnderRandomOperations(t *testing.T) {
 				return tx.EvictSeen(ctx, now/day)
 			})
 		}},
+		{"apply sorts", 10, applyRandomSorts},
+		{"record misses", 6, func() error {
+			// Sometimes the same ids miss SortMissLimit rounds in a row, so
+			// some turn unsortable before a tree change (each branch
+			// deletion and re-add moves ctv) restarts their count.
+			ids, rounds := pickLive(), 1
+			if rng.IntN(3) == 0 {
+				rounds = SortMissLimit
+			}
+			for range rounds {
+				if err := s.Write(ctx, func(tx *Tx) error {
+					tv, err := tx.CategoryTreeVersion(ctx)
+					if err != nil {
+						return err
+					}
+					if rng.IntN(10) == 0 {
+						tv-- // misses answered for an older tree
+					}
+					_, _, err = tx.RecordMisses(ctx, tv, ids)
+					return err
+				}); err != nil {
+					return err
+				}
+			}
+			return nil
+		}},
+		{"tree edit", 2, func() error {
+			desc := fmt.Sprintf("d%d", rng.IntN(1000))
+			return s.Write(ctx, func(tx *Tx) error {
+				_, err := tx.UpdateCategory(ctx, branches[rng.IntN(len(branches))], CategoryPatch{Description: &desc})
+				return err
+			})
+		}},
+		{"delete category batch", 2, func() error {
+			// A branch's budgeted deletion (D136), the recount
+			// between its batches, and sometimes a sorting batch, an expiry
+			// or a mark landing between two of them; then its subtree is
+			// added back.
+			root := rng.IntN(len(tree))
+			id, budget := branches[root], 1+rng.IntN(4)
+			for {
+				var b CategoryBatch
+				if err := s.Write(ctx, func(tx *Tx) (err error) { b, err = tx.DeleteCategoryBatch(ctx, id, budget); return err }); err != nil {
+					return err
+				}
+				if b.Done {
+					break
+				}
+				if bad := recountSQL(t, s); len(bad) > 0 {
+					return fmt.Errorf("between batches: counters drifted:\n%s", strings.Join(bad, "\n"))
+				}
+				switch rng.IntN(6) {
+				case 0:
+					if err := applyRandomSorts(); err != nil {
+						return err
+					}
+				case 1:
+					now += day
+					if err := s.Write(ctx, func(tx *Tx) error { _, err := tx.Expire(ctx, now, 1+rng.IntN(5)); return err }); err != nil {
+						return err
+					}
+				case 2:
+					if err := s.Write(ctx, func(tx *Tx) error { _, err := tx.MarkRead(ctx, pickLive(), rng.IntN(2) == 0); return err }); err != nil {
+						return err
+					}
+				}
+			}
+			deletedBranches++
+			return addBranches(root, func(i int) bool { return inSubtree(root, i) })
+		}},
 		{"sweep", 5, func() error { _, err := s.SweepAssets(ctx); return err }},
 		{"heal", 3, func() error {
 			k := keys[rng.IntN(len(keys))]
@@ -197,5 +354,17 @@ func TestCountersEqualRecountsUnderRandomOperations(t *testing.T) {
 	}
 	if n := len(liveIDs()); n == 0 {
 		t.Error("the walk ended with no articles: it no longer exercises much")
+	}
+	if deletedBranches == 0 {
+		t.Error("the walk deleted no category: it no longer exercises the budgeted deletion")
+	}
+	for q, what := range map[string]string{
+		`SELECT count(*) FROM category_hits WHERE category >= 0`: "branch hits",
+		`SELECT count(*) FROM category_hits WHERE category = -1`: "sentinel hits",
+		`SELECT count(*) FROM category_sorts WHERE state = 2`:    "unsortable rows",
+	} {
+		if queryInt(t, s, q) == 0 {
+			t.Errorf("the walk ended with no %s: it no longer exercises the sorting writes", what)
+		}
 	}
 }

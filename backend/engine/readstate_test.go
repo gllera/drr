@@ -20,6 +20,99 @@ func hitsMirrorBroken(t *testing.T, s *Store) int64 {
 	return queryInt(t, s, `SELECT count(*) FROM watch_hits h JOIN articles a ON a.id = h.article_id WHERE h.read <> a.read`)
 }
 
+// catHitsMirrorBroken counts the category hits whose read flag differs from
+// their article's (D136: a category hit mirrors it as a watch hit
+// does).
+func catHitsMirrorBroken(t *testing.T, s *Store) int64 {
+	t.Helper()
+	return queryInt(t, s, `SELECT count(*) FROM category_hits h JOIN articles a ON a.id = h.article_id WHERE h.read <> a.read`)
+}
+
+// A mark mirrors an article's category hits as it mirrors its watch hits
+// (D136): the branch it was sorted into, the ancestors rolled up
+// with it and the sentinel move unread by one per flipped article, and
+// Categories carries the branches the named ids hit (D64's rule for rules),
+// flipped or not.
+func TestMarkReadMirrorsCategoryHits(t *testing.T) {
+	s, feed := sortStore(t, 3)
+	offers := addCat(t, s, TopLevel, "offers")
+	clothes := addCat(t, s, offers, "clothes")
+	shoes := addCat(t, s, clothes, "shoes")
+	spain := addCat(t, s, TopLevel, "spain")
+	applySorts(t, s, treeVersion(t, s),
+		SortVerdict{ID: 0, Categories: []int64{shoes}}, SortVerdict{ID: 1, Categories: []int64{shoes}}, SortVerdict{ID: 2})
+	branches := []int64{shoes, clothes, offers}
+	counts := func(want [2]int64, ids ...int64) {
+		t.Helper()
+		for _, c := range ids {
+			if got := catCount(t, s, c); got != want {
+				t.Errorf("category %d total/unread = %v, want %v", c, got, want)
+			}
+		}
+	}
+
+	got := mark(t, s, true, 0)
+	if want := map[int64]int64{shoes: 1, clothes: 1, offers: 1}; !maps.Equal(got.Categories, want) {
+		t.Errorf("mark read: Categories = %v, want %v", got.Categories, want)
+	}
+	counts([2]int64{2, 1}, branches...)
+	counts([2]int64{0, 0}, spain)
+	if h, want := catHits(t, s, 0), map[int64]bool{shoes: true, clothes: true, offers: true}; !maps.Equal(h, want) {
+		t.Errorf("article 0's hits = %v, want %v", h, want)
+	}
+
+	back := mark(t, s, false, 0)
+	if want := map[int64]int64{shoes: 2, clothes: 2, offers: 2}; !maps.Equal(back.Categories, want) {
+		t.Errorf("mark unread: Categories = %v, want %v", back.Categories, want)
+	}
+	counts([2]int64{2, 2}, branches...)
+
+	none := mark(t, s, true, 2)
+	if want := map[int64]int64{NoCategory: 0}; !maps.Equal(none.Categories, want) {
+		t.Errorf("sentinel mark: Categories = %v, want %v", none.Categories, want)
+	}
+	counts([2]int64{1, 0}, NoCategory)
+	if h := catHits(t, s, 2); !maps.Equal(h, map[int64]bool{NoCategory: true}) {
+		t.Errorf("article 2's hits = %v, want the sentinel's, read", h)
+	}
+
+	// D64: an already-read id still reports its branches; an unknown id and
+	// an unsorted article report none.
+	unsorted := phase(t, s, 2000, feed, "loose").IDs[0]
+	again := mark(t, s, true, 2, 999, unsorted)
+	if !slices.Equal(again.Changed, []int64{unsorted}) || !maps.Equal(again.Categories, map[int64]int64{NoCategory: 0}) {
+		t.Errorf("second mark = %+v, want only the unsorted article changed and the sentinel's count", again)
+	}
+	if got := mark(t, s, true, unsorted); got.Categories == nil || len(got.Categories) != 0 {
+		t.Errorf("an unsorted article's mark: Categories = %#v, want an empty map", got.Categories)
+	}
+	if n := catHitsMirrorBroken(t, s); n != 0 {
+		t.Errorf("%d category hits disagree with their article's read flag", n)
+	}
+	requireRecount(t, s, "end")
+}
+
+// A branch whose deletion has begun (gone = 1, its hits not yet released) is
+// no branch of the tree: a mark still mirrors its hits and moves its counter,
+// so the counters stay exact, but no mark reports it (D136).
+func TestMarkCountsLeaveOutAGoneBranch(t *testing.T) {
+	s, _ := sortStore(t, 2)
+	offers := addCat(t, s, TopLevel, "offers")
+	shoes := addCat(t, s, offers, "shoes")
+	applySorts(t, s, treeVersion(t, s), SortVerdict{ID: 0, Categories: []int64{shoes}}, SortVerdict{ID: 1, Categories: []int64{shoes}})
+	exec(t, s, `UPDATE categories SET gone = 1 WHERE id = ?`, shoes)
+	if got := mark(t, s, true, 0); !maps.Equal(got.Categories, map[int64]int64{offers: 1}) {
+		t.Errorf("mark by id: Categories = %v, want offers alone", got.Categories)
+	}
+	if got := markLane(t, s, Lane{Kind: LaneAll}, 1); !maps.Equal(got.Categories, map[int64]int64{offers: 0, NoCategory: 0}) {
+		t.Errorf("lane mark: Categories = %v, want offers and the sentinel", got.Categories)
+	}
+	if got := catCount(t, s, shoes); got != [2]int64{2, 0} {
+		t.Errorf("gone shoes = %v, want [2 0]: its hits are still mirrored", got)
+	}
+	requireRecount(t, s, "end")
+}
+
 // A mark flips only rows whose flag differs, mirrors their hits in the same
 // transaction, moves the touched feeds' and rules' unread counters and
 // returns them with this transaction's rgen.

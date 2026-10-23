@@ -1,6 +1,7 @@
 package main
 
 import (
+	"drr/engine"
 	"fmt"
 	"net/http"
 	"reflect"
@@ -36,17 +37,17 @@ func TestPostReadFlipsAndCountsTheNamedIDs(t *testing.T) {
 	// The fixture: News 0,2,4,6,8,10 (2 and 6 read), Notes 1..11 odd (all
 	// unread); apple hits 0, 4 and 10.
 	got := markResp(t, "POST", "/api/read", `{"ids":[0,2,4,99],"read":true}`)
-	want := markWire{RGen: rgen + 1, Changed: []int64{0, 4}, Unread: map[int]int64{news.id: 2}, Watch: map[string]int64{"apple": 1}}
+	want := markWire{RGen: rgen + 1, Changed: []int64{0, 4}, Unread: map[int]int64{news.id: 2}, Watch: map[string]int64{"apple": 1}, Categories: map[int64]int64{}}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("mark 0,2,4,99 read = %+v, want %+v", got, want)
 	}
 	got = markResp(t, "POST", "/api/read", `{"ids":[1],"read":false}`)
-	want = markWire{RGen: rgen + 2, Changed: []int64{}, Unread: map[int]int64{notes.id: 6}, Watch: map[string]int64{}}
+	want = markWire{RGen: rgen + 2, Changed: []int64{}, Unread: map[int]int64{notes.id: 6}, Watch: map[string]int64{}, Categories: map[int64]int64{}}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("an already-unread id = %+v, want its feed's count all the same: %+v", got, want)
 	}
 	got = markResp(t, "POST", "/api/read", `{"ids":[],"read":true}`)
-	want = markWire{RGen: rgen + 3, Changed: []int64{}, Unread: map[int]int64{}, Watch: map[string]int64{}}
+	want = markWire{RGen: rgen + 3, Changed: []int64{}, Unread: map[int]int64{}, Watch: map[string]int64{}, Categories: map[int64]int64{}}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("an empty mark = %+v, want %+v", got, want)
 	}
@@ -62,12 +63,12 @@ func TestPostReadLane(t *testing.T) {
 	news, notes, misc := seedReaderFixture(t)
 	got := markResp(t, "POST", "/api/read/lane", `{"lane":"t:news","upto":9}`)
 	want := markWire{RGen: got.RGen, Changed: []int64{0, 1, 3, 4, 5, 7, 8, 9},
-		Unread: map[int]int64{news.id: 1, notes.id: 1, misc.id: 0}, Watch: map[string]int64{"apple": 1}}
+		Unread: map[int]int64{news.id: 1, notes.id: 1, misc.id: 0}, Watch: map[string]int64{"apple": 1}, Categories: map[int64]int64{engine.NoCategory: 0}}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("mark t:news ≤ 9 = %+v, want %+v", got, want)
 	}
 	got = markResp(t, "POST", "/api/read/lane", `{"lane":"w:nothing","upto":13}`)
-	want = markWire{RGen: got.RGen, Changed: []int64{}, Unread: map[int]int64{news.id: 1, notes.id: 1, misc.id: 0}, Watch: map[string]int64{"apple": 1}}
+	want = markWire{RGen: got.RGen, Changed: []int64{}, Unread: map[int]int64{news.id: 1, notes.id: 1, misc.id: 0}, Watch: map[string]int64{"apple": 1}, Categories: map[int64]int64{engine.NoCategory: 0}}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("mark an unknown rule = %+v, want nothing changed and every count: %+v", got, want)
 	}

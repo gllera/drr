@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/signal"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -96,5 +97,65 @@ func TestServeShutdownWaitsForAnOnDemandCycle(t *testing.T) {
 	body, _ := io.ReadAll(res.Body)
 	if !strings.HasSuffix(string(body), "event: done\n"+`data: {"status":"ok"}`+"\n\n") {
 		t.Fatalf("stream = %q, want it to end with the cycle's done frame", body)
+	}
+}
+
+// drr serve with a key file starts a sorting round at startup, and SIGTERM
+// cancels the round in flight: Run returns only once the sorter has, and
+// the cut call writes nothing (D136, the categories design §5.2).
+func TestServeKicksARoundAtStartupAndSIGTERMCancelsIt(t *testing.T) {
+	guard := make(chan os.Signal, 1)
+	signal.Notify(guard, syscall.SIGTERM)
+	defer signal.Stop(guard)
+	sortFixture(t, 3, "offers")
+	// The startup round's call waits at the fake until the shutdown
+	// cancels it.
+	arrived, cancelled := make(chan struct{}), make(chan struct{})
+	var in, out sync.Once
+	fake := newFakeMessages(t, func(w http.ResponseWriter, r *http.Request) {
+		in.Do(func() { close(arrived) })
+		<-r.Context().Done()
+		out.Do(func() { close(cancelled) })
+	})
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stdout := os.Stdout
+	os.Stdout = w
+	go func() { _, _ = io.Copy(io.Discard, r) }()
+	done := make(chan error, 1)
+	go func() {
+		done <- (&ServeCmd{Addr: "127.0.0.1:0", Categorize: testCategorizeFlags(t, fake.srv.URL)}).Run()
+	}()
+	stopped := false
+	t.Cleanup(func() {
+		if !stopped {
+			_ = syscall.Kill(syscall.Getpid(), syscall.SIGTERM)
+			<-done
+		}
+		os.Stdout = stdout
+		w.Close()
+		procSorter = nil
+	})
+	within(t, arrived, "serve's startup round")
+	if !sortingEnabled() {
+		t.Error("csort is false under a serve with a key file")
+	}
+	if err := syscall.Kill(syscall.Getpid(), syscall.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-done:
+		stopped = true
+		if err != nil {
+			t.Fatalf("Run = %v, want nil on SIGTERM", err)
+		}
+	case <-time.After(15 * time.Second):
+		t.Fatal("serve did not stop")
+	}
+	within(t, cancelled, "the held call's cancellation")
+	if rows, hits := sortRows(t), catHits(t); len(rows) != 0 || len(hits) != 0 {
+		t.Fatalf("the cut round wrote sorts %v, hits %v", rows, hits)
 	}
 }

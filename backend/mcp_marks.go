@@ -29,7 +29,7 @@ type markReadOut struct {
 }
 
 type markLaneIn struct {
-	Lane string `json:"lane" jsonschema:"The lane to mark: all, f:<feed id>, t:<tag> or w:<watch rule name>. Tags and rule names match exactly. The set lanes saved and search are refused."`
+	Lane string `json:"lane" jsonschema:"The lane to mark: all, f:<feed id>, t:<tag>, w:<watch rule name>, c:<category id> (a branch and its sub-branches) or c:none (the articles in no category). Tags and rule names match exactly. The set lanes saved and search are refused."`
 	Upto *int64 `json:"upto,omitzero" jsonschema:"Mark every member of the lane with an article id at or below this. Omit it to mark everything up to the newest article now."`
 }
 
@@ -69,7 +69,7 @@ func mcpMarkRead(ctx context.Context, _ *mcp.CallToolRequest, in markReadIn) (*m
 func mcpMarkLaneRead(ctx context.Context, _ *mcp.CallToolRequest, in markLaneIn) (*mcp.CallToolResult, markLaneOut, error) {
 	lane, err := engine.ParseLane(in.Lane)
 	if err == nil && !lane.Ordered() {
-		err = fmt.Errorf("a lane mark takes an ordered lane (all, f:<id>, t:<tag>, w:<rule>), not %q", in.Lane)
+		err = fmt.Errorf("a lane mark takes an ordered lane (all, f:<id>, t:<tag>, w:<rule>, c:<id>, c:none), not %q", in.Lane)
 	}
 	if err != nil {
 		return nil, markLaneOut{}, err
@@ -132,7 +132,7 @@ func addMarkTools(s *mcp.Server) {
 	mcp.AddTool(s, &mcp.Tool{
 		Name:        "drr_mark_lane_read",
 		Title:       "Mark a lane read",
-		Description: "Mark read every member of a lane with an article id at or below upto (default: the newest article now), exactly as the reader's mark-all does: it writes the store's read state for every reader. The lane is a token: all, f:<feed id>, t:<tag> (tags match exactly) or w:<watch rule name>; saved and search are refused. A bulk mark has no single undo (drr_mark_read can unmark chosen ids). Returns how many flipped and the upto applied. Briefly takes the store lock; retry if busy.",
+		Description: "Mark read every member of a lane with an article id at or below upto (default: the newest article now), exactly as the reader's mark-all does: it writes the store's read state for every reader. The lane is a token: all, f:<feed id>, t:<tag> (tags match exactly), w:<watch rule name>, c:<category id> (the branch and its sub-branches) or c:none (articles in no category); saved and search are refused. A bulk mark has no single undo (drr_mark_read can unmark chosen ids). Returns how many flipped and the upto applied. Briefly takes the store lock; retry if busy.",
 		Annotations: &mcp.ToolAnnotations{DestructiveHint: new(true), IdempotentHint: true, OpenWorldHint: new(false)},
 	}, mcpMarkLaneRead)
 

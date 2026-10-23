@@ -42,11 +42,13 @@ func BuildMatch(q string) (match string, ok bool) {
 // the index probe is still the narrower read): f: is one probe of
 // articles_feed; t: one probe of articles_id_feed, the tag's feeds a filter
 // on the feed_id it carries (the + keeps the IN from becoming one probe per
-// tagged feed); w: one probe of watch_hits' key.
+// tagged feed); w: one probe of watch_hits' key; c: one probe of
+// category_hits' key (D136).
 var searchScope = map[LaneKind]string{
-	LaneFeed:  `EXISTS (SELECT 1 FROM articles s INDEXED BY articles_feed WHERE s.feed_id = ? AND s.id = f.rowid)`,
-	LaneTag:   `EXISTS (SELECT 1 FROM articles s INDEXED BY articles_id_feed WHERE s.id = f.rowid AND +s.feed_id IN (SELECT id FROM feeds WHERE tag = ?))`,
-	LaneWatch: `EXISTS (SELECT 1 FROM watch_hits h WHERE h.article_id = f.rowid AND h.rule = ?)`,
+	LaneFeed:     `EXISTS (SELECT 1 FROM articles s INDEXED BY articles_feed WHERE s.feed_id = ? AND s.id = f.rowid)`,
+	LaneTag:      `EXISTS (SELECT 1 FROM articles s INDEXED BY articles_id_feed WHERE s.id = f.rowid AND +s.feed_id IN (SELECT id FROM feeds WHERE tag = ?))`,
+	LaneWatch:    `EXISTS (SELECT 1 FROM watch_hits h WHERE h.article_id = f.rowid AND h.rule = ?)`,
+	LaneCategory: `EXISTS (SELECT 1 FROM category_hits h WHERE h.article_id = f.rowid AND h.category = ?)`,
 }
 
 // searchPageStmts are a search's statements, one laneSQL per scope kind
@@ -70,13 +72,14 @@ var searchPageStmts = buildSearchPageStmts()
 // only; store check reports it): never a card, never an error. But the row
 // still counts against the cut's LIMIT before the join drops it, so a page
 // whose cut holds one can come a card short, with MoreOlder or MoreNewer
-// false while a member remains past it (D88); in a scope only w: can hold
-// one, as f: and t: test the article's own feed. A search has no unread
-// filter (SearchPage refuses one), so the unread variants are the plain ones
-// (laneSQL is the pager's one type), and the scope's exists is its lane's.
+// false while a member remains past it (D88); in a scope only w: and c: can
+// hold one, through a hit row, as f: and t: test the article's own feed. A
+// search has no unread filter (SearchPage refuses one), so the unread
+// variants are the plain ones (laneSQL is the pager's one type), and the
+// scope's exists is its lane's.
 func buildSearchPageStmts() map[LaneKind]laneSQL {
 	out := map[LaneKind]laneSQL{}
-	for _, k := range []LaneKind{LaneAll, LaneFeed, LaneTag, LaneWatch} {
+	for _, k := range []LaneKind{LaneAll, LaneFeed, LaneTag, LaneWatch, LaneCategory} {
 		scope := ""
 		if pred, ok := searchScope[k]; ok {
 			scope = ` AND ` + pred

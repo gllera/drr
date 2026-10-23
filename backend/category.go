@@ -1,0 +1,220 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"strings"
+	"unicode"
+	"unicode/utf8"
+
+	"drr/engine"
+)
+
+// The category half of the store session (D136, the categories
+// design §5.3): the tree, and the sorting state the rounds read and write
+// (engine/sorting.go). The sorter's reads run in read sessions and its
+// writes in write sessions of their own, never around a call to the Claude
+// API (backend/CLAUDE.md's invariants).
+
+// sortExcerptChars is how much of an article's plain text the model sees
+// (spec §4: the spike measured about 300 characters).
+const sortExcerptChars = 300
+
+// Categories lists the live branches depth first, with their counters.
+func (db *DB) Categories(ctx context.Context) ([]engine.Category, error) {
+	return db.tx.Categories(ctx)
+}
+
+// CategoryTreeVersion is the tree's version (settings ctv), which every
+// change of a name, a description or the set of branches moves.
+func (db *DB) CategoryTreeVersion(ctx context.Context) (int64, error) {
+	return db.tx.CategoryTreeVersion(ctx)
+}
+
+// SortWindowStart is the lowest article id fetched at or after since; ok is
+// false when no article is that recent.
+func (db *DB) SortWindowStart(ctx context.Context, since int64) (id int64, ok bool, err error) {
+	return db.tx.SortWindowStart(ctx, since)
+}
+
+// SortCandidates is up to limit ids in [from, upto], newest first, that
+// have no settled verdict under tree version tv.
+func (db *DB) SortCandidates(ctx context.Context, from, upto, tv int64, limit int) ([]int64, error) {
+	return db.tx.SortCandidates(ctx, from, upto, tv, limit)
+}
+
+// ApplySorts writes verdicts answered under tree version tv; stale when the
+// tree moved since, and then it wrote nothing.
+func (db *DB) ApplySorts(ctx context.Context, tv int64, vs []engine.SortVerdict) (applied int, stale bool, err error) {
+	return db.tx.ApplySorts(ctx, tv, vs)
+}
+
+// RecordMisses counts one miss for each id under tree version tv and lists
+// the ids now unsortable; stale, and nothing written, when the tree moved.
+func (db *DB) RecordMisses(ctx context.Context, tv int64, ids []int64) (unsortable []int64, stale bool, err error) {
+	return db.tx.RecordMisses(ctx, tv, ids)
+}
+
+// RecordMissesAgain is RecordMisses where each id in first, missed for the
+// first time in an again run, starts a fresh count (D136).
+func (db *DB) RecordMissesAgain(ctx context.Context, tv int64, ids, first []int64) (unsortable []int64, stale bool, err error) {
+	return db.tx.RecordMissesAgain(ctx, tv, ids, first)
+}
+
+// sortArticles is what the model sees of each id (spec §4), in ids' order:
+// the article's title, its feed's title and tag, and the first
+// sortExcerptChars characters of its plain text. An id whose article is gone
+// is left out. It decodes each body, so it runs in a read session, never in a
+// write session.
+func (db *DB) sortArticles(ctx context.Context, ids []int64) ([]sortArticle, error) {
+	feeds := map[int]engine.FeedRow{}
+	out := make([]sortArticle, 0, len(ids))
+	for _, id := range ids {
+		ad, ok, err := db.tx.Article(ctx, id)
+		if err != nil {
+			return nil, fmt.Errorf("sorting batch: %w", err)
+		}
+		if !ok {
+			continue
+		}
+		f, seen := feeds[ad.FeedID]
+		if !seen {
+			if f, err = db.tx.FeedRow(ctx, ad.FeedID); err != nil {
+				return nil, fmt.Errorf("sorting batch: article %d: %w", id, err)
+			}
+			feeds[ad.FeedID] = f
+		}
+		text, _ := htmlExcerpt(ad.Content, sortExcerptChars)
+		out = append(out, sortArticle{ID: id, Feed: f.Title, Tag: f.Tag, Title: ad.Title, Text: text})
+	}
+	return out, nil
+}
+
+// Branch name and description bounds (the categories design §3; the Global
+// Constraints). The engine checks structure only, so every entry point (the
+// CLI, the admin API, the MCP tools and import) calls validateCategory before
+// it takes the write lock.
+const (
+	categoryNameMax = 64
+	categoryDescMax = 600
+)
+
+// validateCategory checks a branch's name and description as an entry point
+// stores them: the name already trimmed (cleanCategory), 1 to 64 bytes, no
+// "/" (the path separator the model answers with) and no control character;
+// the description at most 600 characters.
+func validateCategory(name, description string) error {
+	if err := validateCategoryName(name); err != nil {
+		return err
+	}
+	return validateCategoryDescription(description)
+}
+
+func validateCategoryName(name string) error {
+	switch {
+	case name == "" || strings.TrimSpace(name) == "":
+		return errors.New("category name is required")
+	case len(name) > categoryNameMax:
+		return fmt.Errorf("category name %q is longer than %d bytes", name, categoryNameMax)
+	case strings.Contains(name, "/"):
+		return fmt.Errorf("category name %q must not contain \"/\"", name)
+	case strings.ContainsFunc(name, unicode.IsControl):
+		return fmt.Errorf("category name %q must not contain control characters", name)
+	case strings.TrimSpace(name) != name:
+		return fmt.Errorf("category name %q must not start or end with whitespace", name)
+	}
+	return nil
+}
+
+func validateCategoryDescription(description string) error {
+	if n := utf8.RuneCountInString(description); n > categoryDescMax {
+		return fmt.Errorf("category description is %d characters, at most %d", n, categoryDescMax)
+	}
+	return nil
+}
+
+// cleanCategory trims what an operator typed around a name and a
+// description, which is what validateCategory then checks and the store keeps.
+func cleanCategory(name, description string) (string, string) {
+	return strings.TrimSpace(name), strings.TrimSpace(description)
+}
+
+// addCategory validates, then adds a branch under parent (engine.TopLevel for
+// none) in one write session and returns its id.
+func addCategory(ctx context.Context, parent int64, name, description string) (int64, error) {
+	name, description = cleanCategory(name, description)
+	if err := validateCategory(name, description); err != nil {
+		return 0, err
+	}
+	var id int64
+	err := withDBCtx(ctx, true, func(ctx context.Context, db *DB) (err error) {
+		id, err = db.tx.AddCategory(ctx, engine.NewCategory{Parent: parent, Name: name, Description: description})
+		return err
+	})
+	return id, err
+}
+
+// updateCategory validates the fields p names, then applies it in one write
+// session; an unknown id wraps fs.ErrNotExist.
+func updateCategory(ctx context.Context, id int64, p engine.CategoryPatch) error {
+	if p.Name != nil {
+		n := strings.TrimSpace(*p.Name)
+		if err := validateCategoryName(n); err != nil {
+			return err
+		}
+		p.Name = &n
+	}
+	if p.Description != nil {
+		d := strings.TrimSpace(*p.Description)
+		if err := validateCategoryDescription(d); err != nil {
+			return err
+		}
+		p.Description = &d
+	}
+	return withDBCtx(ctx, true, func(ctx context.Context, db *DB) error {
+		_, err := db.tx.UpdateCategory(ctx, id, p)
+		return err
+	})
+}
+
+// categoryBatchBudget is the hits one of removeCategory's sessions deletes:
+// engine.ExpireBudget, one slice of the write lock. A var so tests reach
+// several sessions with a handful of hits, as feedBatchBudget does.
+var categoryBatchBudget = engine.ExpireBudget
+
+// betweenCategoryBatches is a test seam: nil in production. removeCategory
+// calls it after each committed batch that left the branch's rows in place.
+var betweenCategoryBatches func()
+
+// removeCategory deletes a branch with its subtree and their hits in budgeted
+// write sessions of its own (the categories design §5.3), so no one hold of
+// the write lock deletes more than categoryBatchBudget hits, and returns the
+// hits it removed. Its caller holds no session. An unknown id is
+// fs.ErrNotExist; a deletion interrupted between sessions (a cancelled ctx,
+// ErrBusy) leaves the branch gone from the tree and is finished by deleting it
+// again.
+func removeCategory(ctx context.Context, id int64) (hits int, err error) {
+	for first := true; ; first = false {
+		var b engine.CategoryBatch
+		err := withDBCtx(ctx, true, func(ctx context.Context, db *DB) (err error) {
+			b, err = db.tx.DeleteCategoryBatch(ctx, id, categoryBatchBudget)
+			return err
+		})
+		// A branch another deletion finished between two sessions is done.
+		if !first && errors.Is(err, fs.ErrNotExist) {
+			return hits, nil
+		}
+		if err != nil {
+			return hits, err
+		}
+		hits += b.Hits
+		if b.Done {
+			return hits, nil
+		}
+		if betweenCategoryBatches != nil {
+			betweenCategoryBatches()
+		}
+	}
+}

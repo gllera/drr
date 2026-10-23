@@ -139,6 +139,10 @@ type Settings struct {
 	Gen, RGen int64
 	FetchedAt int64
 	DedupDays int // 0 = no row = the built-in default
+	// CGen is the category-membership generation (D136): a lane
+	// of a category reopens when it moves. Every write that moves it also
+	// moves Gen, so the state's ETag needs no part of its own.
+	CGen int64
 }
 
 // queryAll runs q and collects every row, scanned by scan, into a slice (nil
@@ -165,7 +169,7 @@ func queryAll[T any](ctx context.Context, tx *sql.Tx, scan func(*sql.Rows, *T) e
 func (t *Tx) Settings(ctx context.Context) (Settings, error) {
 	var st Settings
 	rows, err := t.tx.QueryContext(ctx,
-		`SELECT key, value FROM settings WHERE key IN ('instance','gen','rgen','fetched_at','dd')`)
+		`SELECT key, value FROM settings WHERE key IN ('instance','gen','rgen','fetched_at','dd','cgen')`)
 	if err != nil {
 		return st, err
 	}
@@ -193,6 +197,8 @@ func (t *Tx) Settings(ctx context.Context) (Settings, error) {
 			st.FetchedAt = n
 		case "dd":
 			st.DedupDays = int(n)
+		case "cgen":
+			st.CGen = n
 		}
 	}
 	return st, rows.Err()

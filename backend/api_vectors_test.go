@@ -51,7 +51,17 @@ type vectorStore struct {
 	LastID    int64                 `json:"last_id"`
 	Feeds     map[string]vectorFeed `json:"feeds"`
 	Watch     map[string]vectorRule `json:"watch"`
-	Articles  []vectorArticle       `json:"articles"`
+	// Categories are the live branches by id; each article's Cats are the
+	// branches it sits in, ancestors included, -1 for "No category", absent
+	// for an article never sorted (D136).
+	Categories map[string]vectorCategory `json:"categories"`
+	Articles   []vectorArticle           `json:"articles"`
+}
+
+type vectorCategory struct {
+	Name   string `json:"name"`
+	Parent int64  `json:"parent"`
+	Pos    int    `json:"pos"`
 }
 
 // vectorFeed is stateFeedWire minus the two counters the fake counts itself.
@@ -82,6 +92,7 @@ type vectorArticle struct {
 	Read  bool               `json:"read"`
 	Saved *int64             `json:"saved"`
 	Hits  []string           `json:"hits"`
+	Cats  []int64            `json:"cats,omitempty"`
 	Body  engine.ArticleData `json:"body"`
 }
 
@@ -197,6 +208,13 @@ var vecScript = []vectorRequest{
 	{Method: "POST", URL: "/api/read?i=INSTANCE", Headers: map[string]string{"Content-Type": "application/json"}, Body: `{"ids":[0,2,4,99],"read":true}`, Status: 200},
 	{Method: "POST", URL: "/api/read?i=INSTANCE", Headers: map[string]string{"Content-Type": "application/json"}, Body: `{"ids":[3,13],"read":true}`, Status: 200}, // D64: feed 0 counted though 3 does not flip
 	{Method: "POST", URL: "/api/read?i=INSTANCE", Headers: map[string]string{"Content-Type": "application/json"}, Body: `{"ids":[],"read":false}`, Status: 200},
+	{Method: "GET", URL: "/api/list?lane=c%3A1&unread=0&at=newest&i=INSTANCE", Status: 200},
+	{Method: "GET", URL: "/api/list?lane=c%3A0&unread=0&at=oldest&limit=3&i=INSTANCE", Status: 200},
+	{Method: "GET", URL: "/api/list?lane=c%3A0&unread=1&at=first_unread&i=INSTANCE", Status: 200},
+	{Method: "GET", URL: "/api/list?lane=c%3Anone&unread=0&at=newest&i=INSTANCE", Status: 200},
+	{Method: "GET", URL: "/api/list?lane=c%3A99&unread=0&at=newest&i=INSTANCE", Status: 200},
+	{Method: "POST", URL: "/api/read/lane?i=INSTANCE", Headers: map[string]string{"Content-Type": "application/json"}, Body: `{"lane":"c:1","upto":6}`, Status: 200},
+	{Method: "POST", URL: "/api/read/lane?i=INSTANCE", Headers: map[string]string{"Content-Type": "application/json"}, Body: `{"lane":"c:none","upto":13}`, Status: 200},
 	{Method: "POST", URL: "/api/read/lane?i=INSTANCE", Headers: map[string]string{"Content-Type": "application/json"}, Body: `{"lane":"t:news","upto":9}`, Status: 200},
 	{Method: "POST", URL: "/api/read/lane?i=INSTANCE", Headers: map[string]string{"Content-Type": "application/json"}, Body: `{"lane":"saved","upto":9}`, Status: 400},
 	{Method: "POST", URL: "/api/read/lane?i=INSTANCE", Headers: map[string]string{"Content-Type": "application/json"}, Body: `{"lane":"w:nothing","upto":13}`, Status: 200},
@@ -379,7 +397,35 @@ func buildVectorStore(t *testing.T, st *engine.Store) vectorStore {
 		}
 	}
 
-	out := vectorStore{Instance: vecInstance, Feeds: map[string]vectorFeed{}, Watch: map[string]vectorRule{}, Articles: arts}
+	// The tree: offers (0) with shoes (1) under it; article 0 and 6 sit in
+	// shoes (so also in offers), 9 in offers alone, 2 and 13 in "No category".
+	// Every other article was never sorted. Feed 3's articles are gone.
+	cats := map[string]vectorCategory{"0": {Name: "offers", Parent: -1}, "1": {Name: "shoes", Parent: 0}}
+	var tv int64
+	write(func(tx *engine.Tx) error {
+		offers, err := tx.AddCategory(ctx, engine.NewCategory{Parent: engine.TopLevel, Name: "offers"})
+		if err != nil {
+			return err
+		}
+		if _, err := tx.AddCategory(ctx, engine.NewCategory{Parent: offers, Name: "shoes"}); err != nil {
+			return err
+		}
+		tv, err = tx.CategoryTreeVersion(ctx)
+		return err
+	})
+	write(func(tx *engine.Tx) error {
+		_, _, err := tx.ApplySorts(ctx, tv, []engine.SortVerdict{
+			{ID: 0, Categories: []int64{1}}, {ID: 6, Categories: []int64{1}}, {ID: 9, Categories: []int64{0}},
+			{ID: 2}, {ID: 13},
+		})
+		return err
+	})
+	catsOf := map[int64][]int64{0: {0, 1}, 6: {0, 1}, 9: {0}, 2: {-1}, 13: {-1}}
+	for k := range arts {
+		arts[k].Cats = catsOf[arts[k].ID]
+	}
+
+	out := vectorStore{Instance: vecInstance, Feeds: map[string]vectorFeed{}, Watch: map[string]vectorRule{}, Categories: cats, Articles: arts}
 	if err := st.Read(ctx, func(tx *engine.Tx) error {
 		s, err := tx.Settings(ctx)
 		if err != nil {
@@ -410,6 +456,24 @@ func buildVectorStore(t *testing.T, st *engine.Store) vectorStore {
 				Title: f.Title, URL: f.URL, Tag: f.Tag, NoTitle: f.NoTitle, ExpireDays: f.ExpireDays,
 				Watermark: f.Watermark, FetchError: f.FetchError, LastOK: f.LastOK, FailStreak: f.FailStreak,
 				LastNew: f.LastNew, ContentBytes: f.ContentBytes, AssetBytes: f.AssetBytes,
+			}
+		}
+		live, err := tx.Categories(ctx)
+		if err != nil {
+			return err
+		}
+		for _, c := range live {
+			total, unread := int64(0), int64(0)
+			for _, a := range arts {
+				if slices.Contains(a.Cats, c.ID) {
+					total++
+					if !a.Read {
+						unread++
+					}
+				}
+			}
+			if total != c.Total || unread != c.Unread || cats[fmt.Sprint(c.ID)].Name != c.Name {
+				return fmt.Errorf("category %d: the model says %d/%d, the engine %d/%d", c.ID, total, unread, c.Total, c.Unread)
 			}
 		}
 		rules, err := tx.WatchRules(ctx)

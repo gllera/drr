@@ -2,7 +2,7 @@
   "comment": "The API vectors (step-5 design 13.1, RDR-15): written by backend/api_vectors_test.go (go test -run TestAPIVectors -update-api-vectors) from the real handlers, replayed by frontend/src/js/testkit/fake-server.vectors.test.ts against the fake server. A search pages newest first (D88), so it is compared exactly like an ordered lane.",
   "store": {
     "instance": "INSTANCE",
-    "gen": 5,
+    "gen": 7,
     "rgen": 5,
     "fetched_at": 1700000300,
     "last_id": 13,
@@ -58,6 +58,18 @@
         "since": 1700000001
       }
     },
+    "categories": {
+      "0": {
+        "name": "offers",
+        "parent": -1,
+        "pos": 0
+      },
+      "1": {
+        "name": "shoes",
+        "parent": 0,
+        "pos": 0
+      }
+    },
     "articles": [
       {
         "id": 0,
@@ -68,6 +80,10 @@
         "saved": null,
         "hits": [
           "apple"
+        ],
+        "cats": [
+          0,
+          1
         ],
         "body": {
           "f": 0,
@@ -85,6 +101,9 @@
         "read": false,
         "saved": null,
         "hits": [],
+        "cats": [
+          -1
+        ],
         "body": {
           "f": 1,
           "a": 1700000100,
@@ -132,6 +151,10 @@
         "read": false,
         "saved": null,
         "hits": [],
+        "cats": [
+          0,
+          1
+        ],
         "body": {
           "f": 0,
           "a": 1700000200,
@@ -177,6 +200,9 @@
         "saved": 3,
         "hits": [
           "apple"
+        ],
+        "cats": [
+          0
         ],
         "body": {
           "f": 0,
@@ -224,6 +250,9 @@
         "hits": [
           "apple"
         ],
+        "cats": [
+          -1
+        ],
         "body": {
           "f": 2,
           "a": 1700000300,
@@ -238,11 +267,11 @@
       "method": "GET",
       "url": "/api/state",
       "status": 200,
-      "etag": "\"INSTANCE.5.5.1700000300\"",
+      "etag": "\"INSTANCE.7.5.1700000300.0\"",
       "response": {
         "v": 2,
         "instance": "INSTANCE",
-        "gen": 5,
+        "gen": 7,
         "rgen": 5,
         "fetched_at": 1700000300,
         "last_id": 13,
@@ -315,24 +344,46 @@
             "unread": 0,
             "since": 1700000001
           }
-        }
+        },
+        "categories": {
+          "0": {
+            "name": "offers",
+            "parent": -1,
+            "pos": 0,
+            "total": 3,
+            "unread": 3
+          },
+          "1": {
+            "name": "shoes",
+            "parent": 0,
+            "pos": 0,
+            "total": 2,
+            "unread": 2
+          }
+        },
+        "uncategorized": {
+          "total": 2,
+          "unread": 2
+        },
+        "csort": false,
+        "cgen": 0
       }
     },
     {
       "method": "GET",
       "url": "/api/state",
       "headers": {
-        "If-None-Match": "W/\"INSTANCE.5.5.1700000300\""
+        "If-None-Match": "W/\"INSTANCE.7.5.1700000300.0\""
       },
       "status": 304,
-      "etag": "\"INSTANCE.5.5.1700000300\""
+      "etag": "\"INSTANCE.7.5.1700000300.0\""
     },
     {
       "method": "GET",
       "url": "/api/list?lane=all\u0026unread=0\u0026at=newest\u0026limit=3\u0026i=INSTANCE",
       "status": 200,
       "response": {
-        "gen": 5,
+        "gen": 7,
         "rgen": 5,
         "cards": [
           {
@@ -374,7 +425,7 @@
       "url": "/api/list?lane=all\u0026unread=0\u0026at=oldest\u0026limit=3\u0026i=INSTANCE",
       "status": 200,
       "response": {
-        "gen": 5,
+        "gen": 7,
         "rgen": 5,
         "cards": [
           {
@@ -416,7 +467,7 @@
       "url": "/api/list?lane=all\u0026unread=0\u0026at=first_unread\u0026limit=4\u0026i=INSTANCE",
       "status": 200,
       "response": {
-        "gen": 5,
+        "gen": 7,
         "rgen": 5,
         "cards": [
           {
@@ -465,7 +516,7 @@
       "url": "/api/list?lane=all\u0026unread=1\u0026at=first_unread\u0026limit=4\u0026i=INSTANCE",
       "status": 200,
       "response": {
-        "gen": 5,
+        "gen": 7,
         "rgen": 5,
         "cards": [
           {
@@ -514,7 +565,7 @@
       "url": "/api/list?lane=all\u0026unread=0\u0026at=6\u0026limit=5\u0026i=INSTANCE",
       "status": 200,
       "response": {
-        "gen": 5,
+        "gen": 7,
         "rgen": 5,
         "cards": [
           {
@@ -570,7 +621,7 @@
       "url": "/api/list?lane=all\u0026unread=0\u0026at=12\u0026limit=4\u0026i=INSTANCE",
       "status": 200,
       "response": {
-        "gen": 5,
+        "gen": 7,
         "rgen": 5,
         "cards": [
           {
@@ -619,7 +670,7 @@
       "url": "/api/list?lane=all\u0026unread=1\u0026at=7\u0026limit=4\u0026i=INSTANCE",
       "status": 200,
       "response": {
-        "gen": 5,
+        "gen": 7,
         "rgen": 5,
         "cards": [
           {
@@ -668,7 +719,7 @@
       "url": "/api/list?lane=all\u0026unread=0\u0026at=5\u0026limit=4\u0026i=INSTANCE",
       "status": 200,
       "response": {
-        "gen": 5,
+        "gen": 7,
         "rgen": 5,
         "cards": [
           {
@@ -711,7 +762,7 @@
       "url": "/api/list?lane=f%3A99\u0026unread=0\u0026at=0\u0026limit=4\u0026i=INSTANCE",
       "status": 200,
       "response": {
-        "gen": 5,
+        "gen": 7,
         "rgen": 5,
         "cards": [],
         "at": null,
@@ -725,7 +776,7 @@
       "url": "/api/list?lane=all\u0026unread=0\u0026at=9\u0026limit=1\u0026i=INSTANCE",
       "status": 200,
       "response": {
-        "gen": 5,
+        "gen": 7,
         "rgen": 5,
         "cards": [
           {
@@ -753,7 +804,7 @@
       "url": "/api/list?lane=all\u0026unread=0\u0026before=6\u0026limit=3\u0026i=INSTANCE",
       "status": 200,
       "response": {
-        "gen": 5,
+        "gen": 7,
         "rgen": 5,
         "cards": [
           {
@@ -787,7 +838,7 @@
       "url": "/api/list?lane=all\u0026unread=0\u0026after=6\u0026limit=3\u0026i=INSTANCE",
       "status": 200,
       "response": {
-        "gen": 5,
+        "gen": 7,
         "rgen": 5,
         "cards": [
           {
@@ -822,7 +873,7 @@
       "url": "/api/list?lane=all\u0026unread=0\u0026before=0\u0026i=INSTANCE",
       "status": 200,
       "response": {
-        "gen": 5,
+        "gen": 7,
         "rgen": 5,
         "cards": [],
         "more_older": false,
@@ -834,7 +885,7 @@
       "url": "/api/list?lane=all\u0026unread=1\u0026after=13\u0026i=INSTANCE",
       "status": 200,
       "response": {
-        "gen": 5,
+        "gen": 7,
         "rgen": 5,
         "cards": [],
         "more_older": false,
@@ -847,7 +898,7 @@
       "url": "/api/list?lane=t%3Anews\u0026unread=0\u0026at=newest\u0026i=INSTANCE",
       "status": 200,
       "response": {
-        "gen": 5,
+        "gen": 7,
         "rgen": 5,
         "cards": [
           {
@@ -924,7 +975,7 @@
       "url": "/api/list?lane=w%3Aapple\u0026unread=0\u0026at=newest\u0026i=INSTANCE",
       "status": 200,
       "response": {
-        "gen": 5,
+        "gen": 7,
         "rgen": 5,
         "cards": [
           {
@@ -973,7 +1024,7 @@
       "url": "/api/list?lane=w%3Azebra\u0026unread=0\u0026at=first_unread\u0026i=INSTANCE",
       "status": 200,
       "response": {
-        "gen": 5,
+        "gen": 7,
         "rgen": 5,
         "cards": [],
         "at": null,
@@ -987,7 +1038,7 @@
       "url": "/api/list?lane=f%3A1\u0026unread=1\u0026at=oldest\u0026i=INSTANCE",
       "status": 200,
       "response": {
-        "gen": 5,
+        "gen": 7,
         "rgen": 5,
         "cards": [
           {
@@ -1022,7 +1073,7 @@
       "url": "/api/list?lane=f%3A3\u0026unread=0\u0026at=newest\u0026i=INSTANCE",
       "status": 200,
       "response": {
-        "gen": 5,
+        "gen": 7,
         "rgen": 5,
         "cards": [],
         "at": null,
@@ -1036,7 +1087,7 @@
       "url": "/api/list?lane=saved\u0026at=3\u0026unread=1\u0026i=INSTANCE",
       "status": 200,
       "response": {
-        "gen": 5,
+        "gen": 7,
         "rgen": 5,
         "cards": [
           {
@@ -1062,7 +1113,7 @@
       "url": "/api/list?lane=search\u0026q=apple\u0026unread=0\u0026at=newest\u0026i=INSTANCE",
       "status": 200,
       "response": {
-        "gen": 5,
+        "gen": 7,
         "rgen": 5,
         "cards": [
           {
@@ -1111,7 +1162,7 @@
       "url": "/api/list?lane=search\u0026q=app\u0026scope=t%3Anews\u0026unread=0\u0026at=newest\u0026limit=2\u0026i=INSTANCE",
       "status": 200,
       "response": {
-        "gen": 5,
+        "gen": 7,
         "rgen": 5,
         "cards": [
           {
@@ -1146,7 +1197,7 @@
       "url": "/api/list?lane=search\u0026q=apple\u0026unread=0\u0026before=6\u0026limit=2\u0026i=INSTANCE",
       "status": 200,
       "response": {
-        "gen": 5,
+        "gen": 7,
         "rgen": 5,
         "cards": [
           {
@@ -1173,7 +1224,7 @@
       "url": "/api/list?lane=search\u0026q=apple\u0026unread=0\u0026after=0\u0026limit=2\u0026i=INSTANCE",
       "status": 200,
       "response": {
-        "gen": 5,
+        "gen": 7,
         "rgen": 5,
         "cards": [
           {
@@ -1201,7 +1252,7 @@
       "url": "/api/list?lane=search\u0026q=de%20la%20con\u0026unread=0\u0026at=newest\u0026i=INSTANCE",
       "status": 200,
       "response": {
-        "gen": 5,
+        "gen": 7,
         "rgen": 5,
         "cards": [
           {
@@ -1229,7 +1280,7 @@
       "url": "/api/list?lane=search\u0026q=apple\u0026unread=0\u0026at=3\u0026limit=3\u0026i=INSTANCE",
       "status": 200,
       "response": {
-        "gen": 5,
+        "gen": 7,
         "rgen": 5,
         "cards": [
           {
@@ -1459,6 +1510,11 @@
         },
         "watch": {
           "apple": 2
+        },
+        "cat": {
+          "-1": 1,
+          "0": 2,
+          "1": 1
         }
       }
     },
@@ -1481,6 +1537,9 @@
         },
         "watch": {
           "apple": 1
+        },
+        "cat": {
+          "-1": 0
         }
       }
     },
@@ -1496,7 +1555,225 @@
         "rgen": 8,
         "changed": [],
         "unread": {},
-        "watch": {}
+        "watch": {},
+        "cat": {}
+      }
+    },
+    {
+      "method": "GET",
+      "url": "/api/list?lane=c%3A1\u0026unread=0\u0026at=newest\u0026i=INSTANCE",
+      "status": 200,
+      "response": {
+        "gen": 7,
+        "rgen": 8,
+        "cards": [
+          {
+            "id": 6,
+            "f": 0,
+            "w": 1700000200,
+            "t": "Concert in the park",
+            "read": false
+          },
+          {
+            "id": 0,
+            "f": 0,
+            "w": 1699000000,
+            "t": "Apple pie recipe",
+            "read": true
+          }
+        ],
+        "at": {
+          "id": 6,
+          "f": 0,
+          "w": 1700000200,
+          "t": "Concert in the park",
+          "read": false
+        },
+        "more_older": false,
+        "more_newer": false,
+        "newer_unread": 0
+      }
+    },
+    {
+      "method": "GET",
+      "url": "/api/list?lane=c%3A0\u0026unread=0\u0026at=oldest\u0026limit=3\u0026i=INSTANCE",
+      "status": 200,
+      "response": {
+        "gen": 7,
+        "rgen": 8,
+        "cards": [
+          {
+            "id": 9,
+            "f": 0,
+            "w": 1700000200,
+            "t": "Green apple tart",
+            "read": false
+          },
+          {
+            "id": 6,
+            "f": 0,
+            "w": 1700000200,
+            "t": "Concert in the park",
+            "read": false
+          },
+          {
+            "id": 0,
+            "f": 0,
+            "w": 1699000000,
+            "t": "Apple pie recipe",
+            "read": true
+          }
+        ],
+        "at": {
+          "id": 0,
+          "f": 0,
+          "w": 1699000000,
+          "t": "Apple pie recipe",
+          "read": true
+        },
+        "more_older": false,
+        "more_newer": false,
+        "newer_unread": 0
+      }
+    },
+    {
+      "method": "GET",
+      "url": "/api/list?lane=c%3A0\u0026unread=1\u0026at=first_unread\u0026i=INSTANCE",
+      "status": 200,
+      "response": {
+        "gen": 7,
+        "rgen": 8,
+        "cards": [
+          {
+            "id": 9,
+            "f": 0,
+            "w": 1700000200,
+            "t": "Green apple tart",
+            "read": false
+          },
+          {
+            "id": 6,
+            "f": 0,
+            "w": 1700000200,
+            "t": "Concert in the park",
+            "read": false
+          }
+        ],
+        "at": {
+          "id": 6,
+          "f": 0,
+          "w": 1700000200,
+          "t": "Concert in the park",
+          "read": false
+        },
+        "more_older": false,
+        "more_newer": false,
+        "newer_unread": 0
+      }
+    },
+    {
+      "method": "GET",
+      "url": "/api/list?lane=c%3Anone\u0026unread=0\u0026at=newest\u0026i=INSTANCE",
+      "status": 200,
+      "response": {
+        "gen": 7,
+        "rgen": 8,
+        "cards": [
+          {
+            "id": 13,
+            "f": 2,
+            "w": 1700000300,
+            "t": "Apple late",
+            "read": true
+          },
+          {
+            "id": 2,
+            "f": 1,
+            "w": 1700000050,
+            "t": "",
+            "read": true
+          }
+        ],
+        "at": {
+          "id": 13,
+          "f": 2,
+          "w": 1700000300,
+          "t": "Apple late",
+          "read": true
+        },
+        "more_older": false,
+        "more_newer": false,
+        "newer_unread": 0
+      }
+    },
+    {
+      "method": "GET",
+      "url": "/api/list?lane=c%3A99\u0026unread=0\u0026at=newest\u0026i=INSTANCE",
+      "status": 200,
+      "response": {
+        "gen": 7,
+        "rgen": 8,
+        "cards": [],
+        "at": null,
+        "more_older": false,
+        "more_newer": false,
+        "newer_unread": 0
+      }
+    },
+    {
+      "method": "POST",
+      "url": "/api/read/lane?i=INSTANCE",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body": "{\"lane\":\"c:1\",\"upto\":6}",
+      "status": 200,
+      "response": {
+        "rgen": 9,
+        "changed": [
+          6
+        ],
+        "unread": {
+          "0": 1,
+          "1": 1,
+          "2": 1
+        },
+        "watch": {
+          "apple": 1,
+          "zebra": 0
+        },
+        "cat": {
+          "-1": 0,
+          "0": 1,
+          "1": 0
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "url": "/api/read/lane?i=INSTANCE",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body": "{\"lane\":\"c:none\",\"upto\":13}",
+      "status": 200,
+      "response": {
+        "rgen": 10,
+        "changed": [],
+        "unread": {
+          "0": 1,
+          "1": 1,
+          "2": 1
+        },
+        "watch": {
+          "apple": 1,
+          "zebra": 0
+        },
+        "cat": {
+          "-1": 0,
+          "0": 1,
+          "1": 0
+        }
       }
     },
     {
@@ -1508,9 +1785,8 @@
       "body": "{\"lane\":\"t:news\",\"upto\":9}",
       "status": 200,
       "response": {
-        "rgen": 9,
+        "rgen": 11,
         "changed": [
-          6,
           9
         ],
         "unread": {
@@ -1521,6 +1797,11 @@
         "watch": {
           "apple": 0,
           "zebra": 0
+        },
+        "cat": {
+          "-1": 0,
+          "0": 0,
+          "1": 0
         }
       }
     },
@@ -1545,7 +1826,7 @@
       "body": "{\"lane\":\"w:nothing\",\"upto\":13}",
       "status": 200,
       "response": {
-        "rgen": 10,
+        "rgen": 12,
         "changed": [],
         "unread": {
           "0": 0,
@@ -1555,6 +1836,11 @@
         "watch": {
           "apple": 0,
           "zebra": 0
+        },
+        "cat": {
+          "-1": 0,
+          "0": 0,
+          "1": 0
         }
       }
     },
@@ -1567,7 +1853,7 @@
       "body": "{\"id\":6,\"saved\":true}",
       "status": 200,
       "response": {
-        "rgen": 11
+        "rgen": 13
       }
     },
     {
@@ -1579,7 +1865,7 @@
       "body": "{\"id\":4,\"saved\":true}",
       "status": 200,
       "response": {
-        "rgen": 12
+        "rgen": 14
       }
     },
     {
@@ -1603,19 +1889,19 @@
       "body": "{\"id\":99,\"saved\":false}",
       "status": 200,
       "response": {
-        "rgen": 13
+        "rgen": 15
       }
     },
     {
       "method": "GET",
       "url": "/api/state",
       "status": 200,
-      "etag": "\"INSTANCE.5.13.1700000300\"",
+      "etag": "\"INSTANCE.7.15.1700000300.0\"",
       "response": {
         "v": 2,
         "instance": "INSTANCE",
-        "gen": 5,
-        "rgen": 13,
+        "gen": 7,
+        "rgen": 15,
         "fetched_at": 1700000300,
         "last_id": 13,
         "feeds": {
@@ -1689,7 +1975,29 @@
             "unread": 0,
             "since": 1700000001
           }
-        }
+        },
+        "categories": {
+          "0": {
+            "name": "offers",
+            "parent": -1,
+            "pos": 0,
+            "total": 3,
+            "unread": 0
+          },
+          "1": {
+            "name": "shoes",
+            "parent": 0,
+            "pos": 0,
+            "total": 2,
+            "unread": 0
+          }
+        },
+        "uncategorized": {
+          "total": 2,
+          "unread": 0
+        },
+        "csort": false,
+        "cgen": 0
       }
     },
     {
@@ -1697,8 +2005,8 @@
       "url": "/api/list?lane=all\u0026unread=1\u0026at=first_unread\u0026i=INSTANCE",
       "status": 200,
       "response": {
-        "gen": 5,
-        "rgen": 13,
+        "gen": 7,
+        "rgen": 15,
         "cards": [
           {
             "id": 11,
@@ -1732,8 +2040,8 @@
       "url": "/api/list?lane=saved\u0026i=INSTANCE",
       "status": 200,
       "response": {
-        "gen": 5,
-        "rgen": 13,
+        "gen": 7,
+        "rgen": 15,
         "cards": [
           {
             "id": 4,
@@ -1765,8 +2073,8 @@
       "url": "/api/list?lane=w%3Aapple\u0026unread=0\u0026after=0\u0026limit=2\u0026i=INSTANCE",
       "status": 200,
       "response": {
-        "gen": 5,
-        "rgen": 13,
+        "gen": 7,
+        "rgen": 15,
         "cards": [
           {
             "id": 9,

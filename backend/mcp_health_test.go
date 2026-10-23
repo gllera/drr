@@ -144,6 +144,42 @@ func TestFeedHealthUnreadCount(t *testing.T) {
 	}
 }
 
+// The health readout carries the store's count of articles the category
+// sorter gave up on (the categories design §4, D136), over MCP
+// too.
+func TestFeedHealthCarriesTheUnsortableCount(t *testing.T) {
+	sortFixture(t, 3, "offers")
+	tv := treeVersion(t)
+	err := withDB(true, func(ctx context.Context, db *DB) error {
+		for range engine.SortMissLimit {
+			if _, _, err := db.RecordMisses(ctx, tv, []int64{2, 0}); err != nil {
+				return err
+			}
+		}
+		_, _, err := db.RecordMisses(ctx, tv, []int64{1}) // one miss: pending, not unsortable
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := feedHealth(ctx, feedHealthIn{}, time.Now().Unix())
+	if err != nil || out.Unsortable != 2 {
+		t.Fatalf("unsortable = %d, %v; want 2", out.Unsortable, err)
+	}
+	cs := mcpSessionWith(t, addHealthTools)
+	res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "drr_feed_health", Arguments: map[string]any{}})
+	if err != nil || res.IsError {
+		t.Fatalf("CallTool: %v %+v", err, res)
+	}
+	var v map[string]any
+	if err := jsonx.Unmarshal([]byte(rawJSON(t, res.StructuredContent)), &v); err != nil {
+		t.Fatal(err)
+	}
+	if v["unsortable"] != float64(2) {
+		t.Fatalf("drr_feed_health's unsortable = %v, want 2", v["unsortable"])
+	}
+}
+
 func TestMCPFeedHealth(t *testing.T) {
 	seedHealthFeeds(t, time.Now().Unix())
 	cs := mcpSessionWith(t, addHealthTools)

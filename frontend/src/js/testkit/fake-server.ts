@@ -16,6 +16,7 @@ import {
    SAVED_CAP,
    type IArticleWire,
    type ICardWire,
+   type ICategoryStateWire,
    type IListAtWire,
    type IListPageWire,
    type IMarkWire,
@@ -40,8 +41,18 @@ export interface FakeArticle {
    read: boolean
    saved: number | null // the save sequence; null = not saved
    hits: string[] // the watch rules this article hits
+   // The category branches it sits in, ancestors included; [−1] = "No
+   // category" (sorted into none); [] = never sorted, in no category lane
+   // (D136).
+   cats: number[]
    body?: IArticleWire // what GET /api/article answers; built from the card when absent
 }
+
+// A branch's tree fields; total and unread are counted from the articles.
+export type FakeCategory = Omit<ICategoryStateWire, "total" | "unread">
+
+// "No category": the sentinel branch id in `cats`, a mark's `cat` and c:none.
+const NO_CATEGORY = -1
 
 // A new article for commit(): every field but the feed has a default.
 export type NewArticle = Partial<Omit<FakeArticle, "id">> & { f: number }
@@ -67,7 +78,8 @@ export interface ApiVectorsStore {
    last_id: number
    feeds: Record<string, FakeFeed>
    watch: Record<string, { since: number }>
-   articles: FakeArticle[]
+   categories: Record<string, FakeCategory>
+   articles: Array<Omit<FakeArticle, "cats"> & { cats?: number[] }> // no cats: never sorted
 }
 
 export interface FakeRequest {
@@ -89,6 +101,7 @@ type Lane =
    | { kind: "f"; id: number }
    | { kind: "t"; tag: string }
    | { kind: "w"; rule: string }
+   | { kind: "c"; id: number } // NO_CATEGORY for c:none
    | { kind: "saved" }
    | { kind: "search" }
 type Ordered = Exclude<Lane, { kind: "saved" } | { kind: "search" }>
@@ -103,7 +116,8 @@ export function parseId(s: string): number | null {
 }
 
 // Spec §4.2's token grammar (engine.ParseLane): a token naming nothing is
-// valid (an empty lane); only a malformed one is null.
+// valid (an empty lane); only a malformed one is null. "No category" is
+// spelled c:none, never c:-1.
 function parseLane(tok: string): Lane | null {
    if (tok === "all" || tok === "saved" || tok === "search") return { kind: tok }
    if (tok.startsWith("f:")) {
@@ -112,6 +126,11 @@ function parseLane(tok: string): Lane | null {
    }
    if (tok.startsWith("t:") && tok.length > 2) return { kind: "t", tag: tok.slice(2) }
    if (tok.startsWith("w:") && tok.length > 2) return { kind: "w", rule: tok.slice(2) }
+   if (tok === "c:none") return { kind: "c", id: NO_CATEGORY }
+   if (tok.startsWith("c:")) {
+      const id = parseId(tok.slice(2))
+      return id === null ? null : { kind: "c", id }
+   }
    return null
 }
 
@@ -175,6 +194,9 @@ export class FakeServer {
    lastId = -1
    feeds = new Map<number, FakeFeed>()
    watch = new Map<string, { since: number }>()
+   categories = new Map<number, FakeCategory>() // the live branches
+   csort = false // GET /api/state's csort: a sorter runs
+   cgen = 0 // the category-membership generation (sort)
    articles: FakeArticle[] = [] // id ascending; ids may skip (gaps)
    requests: FakeRequest[] = []
    private faults: Array<{ route: RegExp; fault: FakeFault; times: number }> = []
@@ -190,7 +212,10 @@ export class FakeServer {
       s.lastId = d.last_id
       for (const [id, f] of Object.entries(d.feeds)) s.feeds.set(Number(id), { ...f })
       for (const [name, r] of Object.entries(d.watch)) s.watch.set(name, { since: r.since })
-      s.articles = d.articles.map((a) => ({ ...a, hits: [...a.hits] })).sort((x, y) => x.id - y.id)
+      for (const [id, c] of Object.entries(d.categories)) s.categories.set(Number(id), { ...c })
+      s.articles = d.articles
+         .map((a) => ({ ...a, hits: [...a.hits], cats: [...(a.cats ?? [])] }))
+         .sort((x, y) => x.id - y.id)
       return s
    }
 
@@ -202,6 +227,13 @@ export class FakeServer {
 
    rule(name: string, since = this.fetchedAt): this {
       this.watch.set(name, { since })
+      return this
+   }
+
+   // A live branch: `parent` −1 is the top level, `pos` its place among its
+   // siblings.
+   category(id: number, name: string, parent = NO_CATEGORY, pos = 0): this {
+      this.categories.set(id, { name, parent, pos })
       return this
    }
 
@@ -218,6 +250,7 @@ export class FakeServer {
             read: false,
             saved: null,
             hits: [],
+            cats: [],
             ...c,
             id: ++this.lastId,
          }
@@ -231,6 +264,34 @@ export class FakeServer {
       const gone = new Set(ids)
       this.articles = this.articles.filter((a) => !gone.has(a.id))
       this.gen++
+   }
+
+   // A sorting write (engine.ApplySorts): each article's hits become the named
+   // branches the fake lists, with their ancestors, or "No category" when
+   // none is left; an id with no row is skipped. gen moves when any article's
+   // hits changed, and cgen when a changed article's id is at or below the
+   // highest id holding any hit when the write starts (D136: the
+   // reader's lane window sees a change above that by paging newer).
+   sort(verdicts: ReadonlyArray<{ id: number; cats: readonly number[] }>): void {
+      const held = this.articles.filter((a) => a.cats.length > 0).map((a) => a.id)
+      const top = held.length > 0 ? Math.max(...held) : null
+      let changed = false
+      let reached = false
+      for (const v of verdicts) {
+         const a = this.articles.find((x) => x.id === v.id)
+         if (a === undefined) continue
+         const cats = new Set<number>()
+         for (const c of v.cats)
+            for (let up = c; this.categories.has(up) && !cats.has(up); up = this.categories.get(up)!.parent)
+               cats.add(up)
+         const next = cats.size > 0 ? [...cats].sort((x, y) => x - y) : [NO_CATEGORY]
+         if (next.length === a.cats.length && next.every((c, k) => c === a.cats[k])) continue
+         a.cats = next
+         changed = true
+         if (top !== null && a.id <= top) reached = true
+      }
+      if (changed) this.gen++
+      if (reached) this.cgen++
    }
 
    // A new instance over the same ids, as a restore or a swapped data dir is;
@@ -271,6 +332,12 @@ export class FakeServer {
          const hits = this.articles.filter((a) => a.hits.includes(name))
          watch[name] = { total: hits.length, unread: hits.filter((a) => !a.read).length, since: r.since }
       }
+      const counts = (id: number) => {
+         const members = this.articles.filter((a) => a.cats.includes(id))
+         return { total: members.length, unread: members.filter((a) => !a.read).length }
+      }
+      const categories: Record<number, ICategoryStateWire> = {}
+      for (const [id, c] of this.categories) categories[id] = { ...c, ...counts(id) }
       return {
          v: API_VERSION,
          instance: this.instance,
@@ -282,11 +349,17 @@ export class FakeServer {
          saved: this.savedRows().map((a) => a.id),
          sf: this.savedRows().map((a) => a.f),
          watch,
+         categories,
+         uncategorized: counts(NO_CATEGORY),
+         csort: this.csort,
+         cgen: this.cgen,
       }
    }
 
+   // The real handler's tag: instance, gen, rgen, fetched_at and whether a
+   // sorter runs (csort, D136). The reader treats it as opaque.
    etag(): string {
-      return `"${this.instance}.${this.gen}.${this.rgen}.${this.fetchedAt}"`
+      return `"${this.instance}.${this.gen}.${this.rgen}.${this.fetchedAt}.${this.csort ? 1 : 0}"`
    }
 
    // A PageReq, or any limit 1..MAX_PAGE_LIMIT (the client only ever sends 1).
@@ -319,8 +392,8 @@ export class FakeServer {
    }
 
    // POST /api/read (D52, D64): unknown ids ignored; rgen bumped even when
-   // nothing flips; the counts of every feed and rule owning or hitting a named
-   // id that has a row.
+   // nothing flips; the counts of every feed, rule and live branch owning or
+   // holding a named id that has a row, "No category" included.
    markRead(ids: readonly number[], read: boolean): IMarkWire {
       const named = new Set(ids)
       const rows = this.articles.filter((a) => named.has(a.id))
@@ -332,11 +405,13 @@ export class FakeServer {
          changed,
          unread: this.feedCounts(new Set(rows.map((a) => a.f))),
          watch: this.ruleCounts(new Set(rows.flatMap((a) => a.hits))),
+         cat: this.catCounts(new Set(rows.flatMap((a) => a.cats))),
       }
    }
 
    // POST /api/read/lane (spec §4.2, D64): every unread member ≤ upto; every
-   // feed's and rule's count. A token naming nothing is a no-op.
+   // feed's, rule's and live branch's count, and "No category"'s. A token
+   // naming nothing is a no-op.
    markLane(token: string, upto: number): IMarkWire {
       const lane = parseLane(token)
       if (!ordered(lane)) throw new Error(`not an ordered lane token: ${token}`)
@@ -352,6 +427,7 @@ export class FakeServer {
          changed,
          unread: this.feedCounts(new Set(this.feeds.keys())),
          watch: this.ruleCounts(new Set(this.watch.keys())),
+         cat: this.catCounts(new Set([NO_CATEGORY, ...this.categories.keys()])),
       }
    }
 
@@ -496,6 +572,8 @@ export class FakeServer {
             return this.feeds.get(a.f)?.tag === l.tag
          case "w":
             return this.watch.has(l.rule) && a.hits.includes(l.rule)
+         case "c":
+            return this.exists(l) && a.cats.includes(l.id)
       }
    }
 
@@ -509,6 +587,8 @@ export class FakeServer {
             return [...this.feeds.values()].some((f) => f.tag === l.tag)
          case "w":
             return this.watch.has(l.rule)
+         case "c":
+            return l.id === NO_CATEGORY || this.categories.has(l.id)
       }
    }
 
@@ -522,6 +602,15 @@ export class FakeServer {
       const out: Record<string, number> = {}
       for (const r of rules)
          if (this.watch.has(r)) out[r] = this.articles.filter((a) => a.hits.includes(r) && !a.read).length
+      return out
+   }
+
+   // The unread count of each live branch named, and of "No category".
+   private catCounts(ids: Set<number>): Record<number, number> {
+      const out: Record<number, number> = {}
+      for (const id of ids)
+         if (this.exists({ kind: "c", id }))
+            out[id] = this.articles.filter((a) => a.cats.includes(id) && !a.read).length
       return out
    }
 

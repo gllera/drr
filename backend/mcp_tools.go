@@ -80,6 +80,7 @@ type listArticlesIn struct {
 	ExcludeFeedIDs []int    `json:"exclude_feed_ids,omitempty" jsonschema:"Remove these feed ids from the selection. The selection is (feed_ids plus feeds carrying a tags tag, or every feed when both are omitted) minus these and the exclude_tags feeds; exclusion wins. An id no feed has is refused. Excluding every feed gives an empty page with total 0."`
 	ExcludeTags    []string `json:"exclude_tags,omitempty" jsonschema:"Remove every feed carrying one of these tags (exact match) from the selection; exclusion wins over feed_ids and tags. A tag no feed carries is refused. Use it to drop noise such as a chatty tag when summarising."`
 	ExcerptChars   int      `json:"excerpt_chars,omitzero" jsonschema:"Add to each article an excerpt: the first 1-1000 characters of its content as one line of plain text (links keep their text, images vanish), with excerpt_truncated set when text was cut. 0 or omitted: no excerpts. Titleless posts get their text this way. With excerpts, the page is also limited to about 48 KiB of articles: it can end early with fewer than limit articles, and next_cursor then continues right after the last one returned (total is unchanged)."`
+	CategoryID     *int64   `json:"category_id,omitzero" jsonschema:"Only articles in this category branch (an id from drr_list_categories; its sub-branches' articles are in it), or -1 for the articles in no category. Combined with every other filter by intersection, and total counts the articles inside it. An id no branch has is refused. Omit for no category filter."`
 	IncludeContent bool     `json:"include_content,omitzero" jsonschema:"Include each article's full HTML content. Off by default: content dominates the payload, so leave it off to browse or count and turn it on only when the text is actually going to be read."`
 }
 
@@ -145,6 +146,8 @@ func mcpListArticles(ctx context.Context, _ *mcp.CallToolRequest, in listArticle
 			query:  in.Query,
 			unread: in.UnreadOnly,
 			saved:  in.SavedOnly,
+
+			category: in.CategoryID,
 
 			excludeIDs:  in.ExcludeFeedIDs,
 			excludeTags: in.ExcludeTags,
@@ -232,6 +235,11 @@ func mcpOverview(ctx context.Context, _ *mcp.CallToolRequest, _ struct{}) (*mcp.
 	err := withDBCtx(ctx, false, func(ctx context.Context, db *DB) error {
 		var e error
 		out.Store, e = buildOverview(ctx, db)
+		// Nothing about the Claude API is visible over MCP (D136,
+		// design §6.2): the admin API keeps the model for the reader's dialog.
+		if out.Store.Sorting != nil {
+			out.Store.Sorting.Model = ""
+		}
 		return e
 	})
 	if err != nil {
@@ -630,7 +638,7 @@ func addMCPTools(s *mcp.Server) {
 	mcp.AddTool(s, &mcp.Tool{
 		Name:        "drr_list_articles",
 		Title:       "List stored articles",
-		Description: "List articles already stored in the drr feed store, newest first, with optional feed/tag, title-query, unread/saved and time-window filters and cursor pagination; each article carries its read and saved flags. Reads the store only — no outbound requests, nothing is fetched or modified. Content is omitted unless include_content is set. Besides feed/tag selection it can start after an article id (after), exclude feeds and tags (exclude_feed_ids, exclude_tags), and add a plain-text excerpt per article (excerpt_chars, which also limits the page to about 48 KiB). Note: an exact match count with `query` reads every article title in the window, so pair `query` with `since` on a large store.",
+		Description: "List articles already stored in the drr feed store, newest first, with optional feed/tag, category, title-query, unread/saved and time-window filters and cursor pagination; each article carries its read and saved flags. Reads the store only — no outbound requests, nothing is fetched or modified. Content is omitted unless include_content is set. Besides feed/tag selection it can start after an article id (after), exclude feeds and tags (exclude_feed_ids, exclude_tags), and add a plain-text excerpt per article (excerpt_chars, which also limits the page to about 48 KiB). Note: an exact match count with `query` reads every article title in the window, so pair `query` with `since` on a large store.",
 		Annotations: readOnlyTool(false),
 	}, mcpListArticles)
 
@@ -698,5 +706,6 @@ func addMCPTools(s *mcp.Server) {
 	addArticleTools(s)
 	addHealthTools(s)
 	addConfigTools(s)
+	addCategoryTools(s)
 	addCheckpointTools(s)
 }

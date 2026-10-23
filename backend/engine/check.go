@@ -18,7 +18,8 @@ type Report struct {
 }
 
 // OK reports whether the check found no errors (warnings are
-// unreferenced-key and stray atomic-write leftover notes, never failures).
+// unreferenced-key, stray atomic-write leftover and interrupted category
+// deletion notes, never failures).
 func (r *Report) OK() bool { return len(r.Errors) == 0 }
 
 func (r *Report) errorf(format string, args ...any) {
@@ -216,6 +217,65 @@ func (t *Tx) ruleCounts(ctx context.Context) ([]ruleCount, error) {
 	}, ruleCountSQL)
 }
 
+// categoryRecount is one categories row, the sentinel and gone rows
+// included, with its stored counters and their recount from its hits
+// (D136).
+type categoryRecount struct {
+	id, parent                   int64
+	name                         string
+	gone                         bool
+	total, unread, hits, unreadH int64
+}
+
+const categoryRecountSQL = `SELECT c.id, c.parent, c.name, c.gone, c.total, c.unread, coalesce(h.n, 0), coalesce(h.u, 0)
+FROM categories c
+LEFT JOIN (SELECT category, count(*) AS n, sum(read = 0) AS u FROM category_hits GROUP BY category) h ON h.category = c.id
+ORDER BY c.id`
+
+func (t *Tx) categoryRecounts(ctx context.Context) ([]categoryRecount, error) {
+	return queryAll(ctx, t.tx, func(r *sql.Rows, c *categoryRecount) error {
+		return r.Scan(&c.id, &c.parent, &c.name, &c.gone, &c.total, &c.unread, &c.hits, &c.unreadH)
+	}, categoryRecountSQL)
+}
+
+// label names the row in a report line: the sentinel is "No category".
+func (c categoryRecount) label() string {
+	if c.id == NoCategory {
+		return "No category"
+	}
+	return fmt.Sprintf("category %d %q", c.id, c.name)
+}
+
+// interruptedDeletions is one line per gone subtree's root (a gone branch
+// whose parent is not gone): a branch deletion that stopped between its
+// batches (D136), with the hits its subtree still holds. It is a
+// state, not drift: deleting the branch again finishes it.
+func interruptedDeletions(cats []categoryRecount) []string {
+	gone := map[int64]categoryRecount{}
+	for _, c := range cats {
+		if c.gone {
+			gone[c.id] = c
+		}
+	}
+	root := func(c categoryRecount) int64 {
+		for p, ok := gone[c.parent]; ok; p, ok = gone[p.parent] {
+			c = p
+		}
+		return c.id
+	}
+	left := map[int64]int64{}
+	for _, c := range gone {
+		left[root(c)] += c.hits
+	}
+	var out []string
+	for _, c := range cats {
+		if n, ok := left[c.id]; ok {
+			out = append(out, fmt.Sprintf("%s is being deleted (%d hits left in its subtree): deleting it again finishes it", c.label(), n))
+		}
+	}
+	return out
+}
+
 // assetRecount is one asset_refs row's key and n beside its recount: the
 // live articles whose article_assets rows name the key.
 type assetRecount struct {
@@ -245,6 +305,20 @@ WHERE rule NOT IN (SELECT name FROM watch_rules) GROUP BY rule ORDER BY rule`
 	orphanHitsSQL = `SELECT count(*) FROM watch_hits WHERE article_id NOT IN (SELECT id FROM articles)`
 	hitReadSQL    = `SELECT count(*) FROM watch_hits h JOIN articles a ON a.id = h.article_id
 WHERE h.read <> a.read`
+	// sentinelMissingSQL is 1 when the No category row is gone, one
+	// primary-key probe. sentinelRestoreSQL is migration 7's insert.
+	sentinelMissingSQL = `SELECT NOT EXISTS (SELECT 1 FROM categories WHERE id = -1)`
+	// repairSortedSQL keeps, of the articles ?1 names, the sorted ones (?2): one
+	// category_sorts primary-key probe per id. Only a sorted article gets the
+	// No category hit back; catOrphansSQL is DeleteCategoryBatch's too.
+	repairSortedSQL    = `SELECT s.article_id FROM json_each(?1) j JOIN category_sorts s ON s.article_id = j.value WHERE s.state = ?2`
+	sentinelRestoreSQL = `INSERT OR IGNORE INTO categories(id, parent, name) VALUES (-1, -1, '')`
+	ghostCatHitsSQL    = `SELECT category, count(*) FROM category_hits
+WHERE category NOT IN (SELECT id FROM categories) GROUP BY category ORDER BY category`
+	orphanCatHitsSQL = `SELECT count(*) FROM category_hits WHERE article_id NOT IN (SELECT id FROM articles)`
+	catHitReadSQL    = `SELECT count(*) FROM category_hits h JOIN articles a ON a.id = h.article_id
+WHERE h.read <> a.read`
+	orphanSortsSQL  = `SELECT count(*) FROM category_sorts WHERE article_id NOT IN (SELECT id FROM articles)`
 	orphanAssetsSQL = `SELECT count(*) FROM article_assets WHERE article_id NOT IN (SELECT id FROM articles)`
 	rowlessKeysSQL  = `SELECT key, count(*) FROM article_assets
 WHERE article_id IN (SELECT id FROM articles) AND key NOT IN (SELECT key FROM asset_refs)
@@ -266,7 +340,11 @@ func (t *Tx) keyCounts(ctx context.Context, q string) ([]keyCount, error) {
 // member whose ISIZE trailer is its isize); body rows that name no article;
 // the FTS rowid set against articles.id both ways; each feed's total/unread/cb against its rows and ab against its owner
 // sum; each watch rule's counters against its hits; ghost, orphan and
-// mismatched hits; asset_refs rows that name no asset key or whose n differs
+// mismatched hits; each categories row's counters against its hits, the
+// category hits naming a missing branch or article or mismatching their
+// article's read flag, and the sorts rows naming a missing article, with an
+// interrupted branch deletion named as a warning (D136);
+// asset_refs rows that name no asset key or whose n differs
 // from the key's live article_assets rows; a referenced key with no
 // asset_refs row (a warning, §3.5); article_assets rows naming no article.
 // Each is one SQL statement over the rows and no body is inflated: a body is
@@ -350,6 +428,9 @@ func (t *Tx) check(ctx context.Context, r *Report) error {
 			r.errorf(c.format, n)
 		}
 	}
+	if err := t.checkCategories(ctx, r); err != nil {
+		return err
+	}
 	assets, err := t.assetRecounts(ctx)
 	if err != nil {
 		return err
@@ -376,6 +457,55 @@ func (t *Tx) check(ctx context.Context, r *Report) error {
 	}
 	if orphans > 0 {
 		r.errorf("%d article_assets rows name an article that does not exist", orphans)
+	}
+	return nil
+}
+
+// checkCategories is check's category part (D136), beside the
+// watch rules': the counters, the ghost, orphan and mismatched hits, the
+// orphan sorts rows, and the interrupted deletions as warnings.
+func (t *Tx) checkCategories(ctx context.Context, r *Report) error {
+	cats, err := t.categoryRecounts(ctx)
+	if err != nil {
+		return err
+	}
+	for _, c := range cats {
+		if c.total != c.hits {
+			r.errorf("%s: total %d, recount %d", c.label(), c.total, c.hits)
+		}
+		if c.unread != c.unreadH {
+			r.errorf("%s: unread %d, recount %d", c.label(), c.unread, c.unreadH)
+		}
+	}
+	missing, err := t.count(ctx, sentinelMissingSQL)
+	if err != nil {
+		return err
+	}
+	if missing > 0 {
+		r.errorf("the No category row (id %d) is missing from categories; --repair recreates it", NoCategory)
+	}
+	ghosts, err := t.keyCounts(ctx, ghostCatHitsSQL)
+	if err != nil {
+		return err
+	}
+	for _, g := range ghosts {
+		r.errorf("%d category hits name branch %s, which does not exist", g.n, g.key)
+	}
+	for _, c := range []struct{ q, format string }{
+		{orphanCatHitsSQL, "%d category hits name an article that does not exist"},
+		{catHitReadSQL, "%d category hits disagree with their article's read flag"},
+		{orphanSortsSQL, "%d category_sorts rows name an article that does not exist"},
+	} {
+		n, err := t.count(ctx, c.q)
+		if err != nil {
+			return err
+		}
+		if n > 0 {
+			r.errorf(c.format, n)
+		}
+	}
+	for _, l := range interruptedDeletions(cats) {
+		r.warnf("%s", l)
 	}
 	return nil
 }
@@ -477,25 +607,31 @@ func (s *Store) Repair(ctx context.Context) (*Report, error) {
 // only by relative SQL": from the recounts it rewrites each feed's
 // total/unread/cb; deletes the hits whose rule or article is gone and
 // re-mirrors every hit's read from its article; rewrites each watch rule's
-// counters; deletes the article_assets rows and the body rows whose article
-// is gone (D77); sets every EXISTING asset_refs.n to its live references (it
+// counters; does the same for the category hits (whose branch or article is
+// gone, an article that loses its last hit getting No category's) and each
+// categories row, and deletes the sorts rows whose article is gone
+// (D136); deletes the article_assets rows and the body rows
+// whose article is gone (D77); sets every EXISTING asset_refs.n to its live references (it
 // creates no row, §3.5; an unreferenced key gets 0, for the sweep); rewrites
 // each feed's ab from its owner sum, after n, which decides which rows count;
-// and rebuilds articles_fts from articles.title. It bumps gen and rgen and
-// returns one line per change.
+// and rebuilds articles_fts from articles.title. It bumps gen and rgen, and
+// cgen when it deleted or re-mirrored a category hit (a lane's members
+// changed below its top), and returns one line per change. An interrupted
+// branch deletion is no drift and stays as it is.
 func (t *Tx) rewrite(ctx context.Context) ([]string, error) {
 	var out []string
 	note := func(format string, args ...any) { out = append(out, fmt.Sprintf(format, args...)) }
 	// affected runs q and notes how many rows it changed, if any.
-	affected := func(q, format string) error {
+	affected := func(q, format string) (int64, error) {
 		res, err := t.tx.ExecContext(ctx, q)
 		if err != nil {
-			return err
+			return 0, err
 		}
-		if n, _ := res.RowsAffected(); n > 0 {
+		n, _ := res.RowsAffected()
+		if n > 0 {
 			note(format, n)
 		}
-		return nil
+		return n, nil
 	}
 	feeds, err := t.feedRecounts(ctx)
 	if err != nil {
@@ -511,12 +647,12 @@ func (t *Tx) rewrite(ctx context.Context) ([]string, error) {
 		}
 		note("feed %d: total/unread/cb %d/%d/%d → %d/%d/%d", f.id, f.total, f.unread, f.cb, f.rTotal, f.rUnread, f.rCB)
 	}
-	if err := affected(`DELETE FROM watch_hits
+	if _, err := affected(`DELETE FROM watch_hits
 WHERE rule NOT IN (SELECT name FROM watch_rules) OR article_id NOT IN (SELECT id FROM articles)`,
 		"deleted %d watch hits whose rule or article does not exist"); err != nil {
 		return nil, err
 	}
-	if err := affected(`UPDATE watch_hits SET read = (SELECT a.read FROM articles a WHERE a.id = article_id)
+	if _, err := affected(`UPDATE watch_hits SET read = (SELECT a.read FROM articles a WHERE a.id = article_id)
 WHERE read <> (SELECT a.read FROM articles a WHERE a.id = article_id)`,
 		"re-mirrored %d watch hits from their articles' read flags"); err != nil {
 		return nil, err
@@ -535,11 +671,66 @@ WHERE read <> (SELECT a.read FROM articles a WHERE a.id = article_id)`,
 		}
 		note("watch rule %q: total/unread %d/%d → %d/%d", c.name, c.total, c.unread, c.hits, c.unreadH)
 	}
-	if err := affected(`DELETE FROM article_assets WHERE article_id NOT IN (SELECT id FROM articles)`,
+	// The sentinel's row first (D136): its hits are not ghosts, and
+	// deleting them to write them back would run on every repair.
+	if _, err := affected(sentinelRestoreSQL, "recreated the No category row (%d)"); err != nil {
+		return nil, err
+	}
+	// A sorted article whose last hit goes here would be in no lane, not
+	// even No category: it gets the sentinel's hit, as DeleteCategoryBatch's
+	// orphans do (D136); an unsortable or never-sorted one stays
+	// in no lane, as the design has it; the recount below then sets every
+	// branch's counters from the hits, the sentinel's included.
+	ghosts, err := queryAll(ctx, t.tx, func(r *sql.Rows, id *int64) error { return r.Scan(id) }, `DELETE FROM category_hits
+WHERE category NOT IN (SELECT id FROM categories) OR article_id NOT IN (SELECT id FROM articles)
+RETURNING article_id`)
+	if err != nil {
+		return nil, err
+	}
+	ghostCats := int64(len(ghosts))
+	if ghostCats > 0 {
+		note("deleted %d category hits whose branch or article does not exist", ghostCats)
+		sorted, err := queryAll(ctx, t.tx, func(r *sql.Rows, id *int64) error { return r.Scan(id) }, repairSortedSQL, jsonInts(ghosts), sortSorted)
+		if err != nil {
+			return nil, err
+		}
+		orphans, err := queryAll(ctx, t.tx, func(r *sql.Rows, read *bool) error { return r.Scan(read) }, catOrphansSQL, jsonInts(sorted))
+		if err != nil {
+			return nil, err
+		}
+		if len(orphans) > 0 {
+			note("gave %d articles left in no branch the No category hit", len(orphans))
+		}
+	}
+	remirroredCats, err := affected(`UPDATE category_hits SET read = (SELECT a.read FROM articles a WHERE a.id = article_id)
+WHERE read <> (SELECT a.read FROM articles a WHERE a.id = article_id)`,
+		"re-mirrored %d category hits from their articles' read flags")
+	if err != nil {
+		return nil, err
+	}
+	cats, err := t.categoryRecounts(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, c := range cats {
+		if c.total == c.hits && c.unread == c.unreadH {
+			continue
+		}
+		if _, err := t.tx.ExecContext(ctx, `UPDATE categories SET total = ?, unread = ? WHERE id = ?`,
+			c.hits, c.unreadH, c.id); err != nil {
+			return nil, err
+		}
+		note("%s: total/unread %d/%d → %d/%d", c.label(), c.total, c.unread, c.hits, c.unreadH)
+	}
+	if _, err := affected(`DELETE FROM category_sorts WHERE article_id NOT IN (SELECT id FROM articles)`,
+		"deleted %d category_sorts rows whose article does not exist"); err != nil {
+		return nil, err
+	}
+	if _, err := affected(`DELETE FROM article_assets WHERE article_id NOT IN (SELECT id FROM articles)`,
 		"deleted %d article_assets rows whose article does not exist"); err != nil {
 		return nil, err
 	}
-	if err := affected(repairOrphanBodiesSQL, "deleted %d body rows whose article does not exist"); err != nil {
+	if _, err := affected(repairOrphanBodiesSQL, "deleted %d body rows whose article does not exist"); err != nil {
 		return nil, err
 	}
 	assets, err := t.assetRecounts(ctx)
@@ -596,6 +787,11 @@ WHERE read <> (SELECT a.read FROM articles a WHERE a.id = article_id)`,
 	}
 	if _, err := t.bump(ctx, "rgen"); err != nil {
 		return nil, err
+	}
+	if ghostCats+remirroredCats > 0 {
+		if _, err := t.bump(ctx, "cgen"); err != nil {
+			return nil, err
+		}
 	}
 	return out, nil
 }

@@ -25,31 +25,35 @@ const (
 // LaneKind is a lane token's kind (spec §4.2).
 type LaneKind uint8
 
-// The lane kinds. The zero value is no lane.
+// The lane kinds. The zero value is no lane. LaneCategory comes last, so the
+// kinds before it keep their values (D136).
 const (
-	LaneAll    LaneKind = iota + 1 // "all"
-	LaneFeed                       // "f:<id>"
-	LaneTag                        // "t:<tag>"
-	LaneWatch                      // "w:<rule>"
-	LaneSaved                      // "saved"
-	LaneSearch                     // "search"
+	LaneAll      LaneKind = iota + 1 // "all"
+	LaneFeed                         // "f:<id>"
+	LaneTag                          // "t:<tag>"
+	LaneWatch                        // "w:<rule>"
+	LaneSaved                        // "saved"
+	LaneSearch                       // "search"
+	LaneCategory                     // "c:<id>", "c:none"
 )
 
 // Lane is a parsed lane token.
 type Lane struct {
-	Kind LaneKind
-	Feed int    // LaneFeed: the feed id
-	Name string // LaneTag: the tag; LaneWatch: the rule
+	Kind     LaneKind
+	Feed     int    // LaneFeed: the feed id
+	Name     string // LaneTag: the tag; LaneWatch: the rule
+	Category int64  // LaneCategory: the branch id, NoCategory for c:none
 }
 
-// ParseLane parses spec §4.2's token grammar. A token naming a feed, tag or
-// rule that does not exist is VALID (an empty lane, spec §4.2); only a
-// malformed token is an error (the caller's 400): "", "f:", "f:-1", "f:x",
-// "f:007", "f:+7", "t:", "w:", "x:1", "ALL", an id above MaxCursorID. A
-// feed id is an id like any other (D57): canonical decimal,
-// ^(0|[1-9][0-9]*)$, in [0, MaxCursorID], so one lane has
-// exactly one token, one URL and one service-worker cache key. A tag or rule
-// is any non-empty text, matched exactly.
+// ParseLane parses spec §4.2's token grammar. A token naming a feed, tag,
+// rule or branch that does not exist is VALID (an empty lane, spec §4.2);
+// only a malformed token is an error (the caller's 400): "", "f:", "f:-1",
+// "f:x", "f:007", "f:+7", "t:", "w:", "c:", "c:-1", "c:NONE", "x:1", "ALL",
+// an id above MaxCursorID. A feed or branch id is an id like any other (D57):
+// canonical decimal, ^(0|[1-9][0-9]*)$, in [0, MaxCursorID], so one lane has
+// exactly one token, one URL and one service-worker cache key; the sentinel
+// "No category" is spelled c:none, never c:-1 (D136). A tag or
+// rule is any non-empty text, matched exactly.
 func ParseLane(tok string) (Lane, error) {
 	switch tok {
 	case "all":
@@ -69,17 +73,25 @@ func ParseLane(tok string) (Lane, error) {
 			return Lane{Kind: LaneTag, Name: rest}, nil
 		case "w":
 			return Lane{Kind: LaneWatch, Name: rest}, nil
+		case "c":
+			if rest == "none" {
+				return Lane{Kind: LaneCategory, Category: NoCategory}, nil
+			}
+			if id, err := parseCanonical(rest, MaxCursorID); err == nil {
+				return Lane{Kind: LaneCategory, Category: id}, nil
+			}
 		}
 	}
 	return Lane{}, fmt.Errorf("invalid lane token %q", tok)
 }
 
-// Ordered reports whether l is an ordered-lane token (all, f:, t:, w:), which
-// ListPage pages by id and a search may take as its scope, rather than the
-// set lane saved or search, which pages its matches through SearchPage (D88).
+// Ordered reports whether l is an ordered-lane token (all, f:, t:, w:, c:),
+// which ListPage pages by id and a search may take as its scope, rather than
+// the set lane saved or search, which pages its matches through SearchPage
+// (D88).
 func (l Lane) Ordered() bool {
 	switch l.Kind {
-	case LaneAll, LaneFeed, LaneTag, LaneWatch:
+	case LaneAll, LaneFeed, LaneTag, LaneWatch, LaneCategory:
 		return true
 	}
 	return false
@@ -97,6 +109,11 @@ func (l Lane) String() string {
 		return "t:" + l.Name
 	case LaneWatch:
 		return "w:" + l.Name
+	case LaneCategory:
+		if l.Category == NoCategory {
+			return "c:none"
+		}
+		return "c:" + strconv.FormatInt(l.Category, 10)
 	case LaneSaved:
 		return "saved"
 	case LaneSearch:

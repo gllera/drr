@@ -3,7 +3,7 @@ package engine
 import "testing"
 
 // laneArg is a filter argument the plan store has for each kind.
-var laneArg = map[LaneKind][]any{LaneAll: nil, LaneFeed: {0}, LaneTag: {"big"}, LaneWatch: {"x"}}
+var laneArg = map[LaneKind][]any{LaneAll: nil, LaneFeed: {0}, LaneTag: {"big"}, LaneWatch: {"x"}, LaneCategory: {int64(0)}}
 
 // lanePlanRows is spec §8's table for the ordered lanes (design §3.8): per
 // kind, the outer access path of below/above (any filter), their unread
@@ -14,6 +14,9 @@ func lanePlanRows() []planRow {
 	}
 	hits := func(index, op string) string {
 		return `SEARCH h USING COVERING INDEX ` + index + ` \(rule=\? AND article_id` + op + `\?\)`
+	}
+	cats := func(index, op string) string {
+		return `SEARCH h USING COVERING INDEX ` + index + ` \(category=\? AND article_id` + op + `\?\)`
 	}
 	const rowidEq = `SEARCH a USING INTEGER PRIMARY KEY \(rowid=\?\)`
 	type shape struct{ below, above, belowU, aboveU, newer planWant }
@@ -46,9 +49,16 @@ func lanePlanRows() []planRow {
 			aboveU: wantPlan(hits("watch_unread", ">"), rowidEq),
 			newer:  wantPlan(hits("watch_unread", ">")), // no join: the index alone answers it
 		},
+		LaneCategory: { // the watch lane's shapes over category_hits (D136)
+			below:  wantPlan(cats("category_lane", "<"), rowidEq),
+			above:  wantPlan(cats("category_lane", ">"), rowidEq),
+			belowU: wantPlan(cats("category_unread", "<"), rowidEq),
+			aboveU: wantPlan(cats("category_unread", ">"), rowidEq),
+			newer:  wantPlan(cats("category_unread", ">")),
+		},
 	}
 	var rows []planRow
-	for _, k := range []LaneKind{LaneAll, LaneFeed, LaneTag, LaneWatch} {
+	for _, k := range []LaneKind{LaneAll, LaneFeed, LaneTag, LaneWatch, LaneCategory} {
 		ls, sh, arg := laneStmts[k], shapes[k], laneArg[k]
 		with := func(extra ...any) []any { return append(append([]any{}, arg...), extra...) }
 		name := Lane{Kind: k, Feed: 0, Name: "x"}.String()
@@ -66,6 +76,8 @@ func lanePlanRows() []planRow {
 		planRow{"laneExists t:", laneStmts[LaneTag].exists, []any{"big"}, wantPlan(`SCAN feeds`)},
 		planRow{"laneExists w:", laneStmts[LaneWatch].exists, []any{"x"},
 			wantPlan(`SEARCH watch_rules USING COVERING INDEX sqlite_autoindex_watch_rules_1 \(name=\?\)`)},
+		planRow{"laneExists c:", laneStmts[LaneCategory].exists, []any{int64(0)},
+			wantPlan(`SEARCH categories USING INTEGER PRIMARY KEY \(rowid=\?\)`)},
 	)
 }
 
@@ -95,7 +107,7 @@ func TestPlanGateCoversEveryLaneStatement(t *testing.T) {
 			t.Errorf("no plan row asserts:\n%s", q)
 		}
 	}
-	if len(laneStmts) != 4 {
-		t.Errorf("laneStmts has %d kinds, want the 4 ordered ones", len(laneStmts))
+	if len(laneStmts) != 5 {
+		t.Errorf("laneStmts has %d kinds, want the 5 ordered ones", len(laneStmts))
 	}
 }

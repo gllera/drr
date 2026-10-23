@@ -2,7 +2,7 @@
 -- (backend/engine/schema_test.go); regenerate with `go test ./engine -run TestSchemaGolden
 -- -update` from backend/ and review the diff. Each object's sql is the text sqlite_schema
 -- stores, verbatim; a shadow table, sqlite_sequence and an automatic index are SQLite's own.
--- user_version 6, application_id 0x64727200
+-- user_version 7, application_id 0x64727200
 
 -- table article_assets
 CREATE TABLE article_assets(article_id INTEGER NOT NULL, key TEXT NOT NULL,
@@ -117,6 +117,63 @@ CREATE TABLE bodies(id INTEGER PRIMARY KEY, body BLOB NOT NULL);
 -- PRAGMA table_xinfo: cid|name|type|notnull|dflt_value|pk|hidden
 --   0|id|INTEGER|0||1|0
 --   1|body|BLOB|1||0|0
+
+-- table categories
+CREATE TABLE categories(id INTEGER PRIMARY KEY AUTOINCREMENT, parent INTEGER NOT NULL DEFAULT -1,
+  name TEXT NOT NULL, description TEXT NOT NULL DEFAULT '', pos INTEGER NOT NULL DEFAULT 0,
+  gone INTEGER NOT NULL DEFAULT 0,
+  total INTEGER NOT NULL DEFAULT 0, unread INTEGER NOT NULL DEFAULT 0);
+-- PRAGMA table_xinfo: cid|name|type|notnull|dflt_value|pk|hidden
+--   0|id|INTEGER|0||1|0
+--   1|parent|INTEGER|1|-1|0|0
+--   2|name|TEXT|1||0|0
+--   3|description|TEXT|1|''|0|0
+--   4|pos|INTEGER|1|0|0|0
+--   5|gone|INTEGER|1|0|0|0
+--   6|total|INTEGER|1|0|0|0
+--   7|unread|INTEGER|1|0|0|0
+
+-- index categories_sibling on categories
+CREATE UNIQUE INDEX categories_sibling ON categories(parent, name COLLATE NOCASE) WHERE gone = 0;
+-- PRAGMA index_xinfo: seqno|cid|name|desc|coll|key
+--   0|1|parent|0|BINARY|1
+--   1|2|name|0|NOCASE|1
+--   2|-1||0|BINARY|0
+
+-- table category_hits
+CREATE TABLE category_hits(article_id INTEGER, category INTEGER, read INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY(article_id, category)) WITHOUT ROWID;
+-- PRAGMA table_xinfo: cid|name|type|notnull|dflt_value|pk|hidden
+--   0|article_id|INTEGER|1||1|0
+--   1|category|INTEGER|1||2|0
+--   2|read|INTEGER|1|0|0|0
+
+-- index category_lane on category_hits
+CREATE INDEX category_lane   ON category_hits(category, article_id);
+-- PRAGMA index_xinfo: seqno|cid|name|desc|coll|key
+--   0|1|category|0|BINARY|1
+--   1|0|article_id|0|BINARY|1
+
+-- index category_unread on category_hits
+CREATE INDEX category_unread ON category_hits(category, article_id) WHERE read = 0;
+-- PRAGMA index_xinfo: seqno|cid|name|desc|coll|key
+--   0|1|category|0|BINARY|1
+--   1|0|article_id|0|BINARY|1
+
+-- table category_sorts
+CREATE TABLE category_sorts(article_id INTEGER PRIMARY KEY, tv INTEGER NOT NULL, state INTEGER NOT NULL,
+  misses INTEGER NOT NULL DEFAULT 0);
+-- PRAGMA table_xinfo: cid|name|type|notnull|dflt_value|pk|hidden
+--   0|article_id|INTEGER|0||1|0
+--   1|tv|INTEGER|1||0|0
+--   2|state|INTEGER|1||0|0
+--   3|misses|INTEGER|1|0|0|0
+
+-- index category_sorts_unsortable on category_sorts
+CREATE INDEX category_sorts_unsortable ON category_sorts(article_id) WHERE state = 2;
+-- PRAGMA index_xinfo: seqno|cid|name|desc|coll|key
+--   0|0|article_id|0|BINARY|1
+--   1|-1||0|BINARY|0
 
 -- table feeds
 CREATE TABLE feeds(

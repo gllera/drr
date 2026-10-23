@@ -61,10 +61,11 @@ func (w planWant) withTemp() planWant {
 }
 
 // gatedNames are the tables and aliases whose every access line a row must
-// name: articles (a, s), watch_hits (h), articles_fts (f) and bodies (b).
+// name: articles (a, s), watch_hits and category_hits (h), articles_fts (f)
+// and bodies (b).
 var gatedNames = map[string]bool{
 	"a": true, "s": true, "articles": true, "h": true, "watch_hits": true, "f": true, "articles_fts": true,
-	"b": true, "bodies": true,
+	"b": true, "bodies": true, "category_hits": true,
 }
 
 // allowedPlanLines are always acceptable: the tag subquery's feeds scan
@@ -161,8 +162,10 @@ func runPlanRows(t *testing.T, s *Store, rows []planRow) {
 }
 
 // planStore is a store seeded with a few hundred articles, so the planner sees
-// real tables: two feeds tagged "big" and one "small", rules x and y, 300
-// articles (every third read), five saved.
+// real tables: two feeds tagged "big" and one "small", rules x and y, a
+// category tree (0, its child 1, and 2) over which every article is sorted
+// (a third into 1 and so 0, a third into 2, a third into none), 300 articles
+// (every third read), five saved.
 func planStore(t *testing.T) *Store {
 	t.Helper()
 	s := openT(t, Options{})
@@ -180,6 +183,29 @@ func planStore(t *testing.T) *Store {
 			all = append(all, phase(t, s, int64(1000+i), f, titles...).IDs...)
 		}
 	}
+	mustWrite(t, s, func(tx *Tx) error {
+		var cats []int64
+		for _, c := range []NewCategory{{Parent: TopLevel, Name: "c0"}, {Parent: 0, Name: "c1"}, {Parent: TopLevel, Name: "c2"}} {
+			id, err := tx.AddCategory(ctx, c)
+			if err != nil {
+				return err
+			}
+			cats = append(cats, id)
+		}
+		tv, err := tx.CategoryTreeVersion(ctx)
+		if err != nil {
+			return err
+		}
+		vs := make([]SortVerdict, len(all))
+		for i, id := range all {
+			vs[i] = SortVerdict{ID: id}
+			if i%3 < 2 {
+				vs[i].Categories = []int64{cats[1+i%3]}
+			}
+		}
+		_, _, err = tx.ApplySorts(ctx, tv, vs)
+		return err
+	})
 	var read []int64
 	for i, id := range all {
 		if i%3 == 0 {
@@ -215,9 +241,12 @@ func TestPlanStepTwoStatements(t *testing.T) {
 			`SEARCH articles USING INDEX articles_feed \(feed_id=\?\)`)},
 		{"set FTS delete", deleteFTSSQL, []any{"[1,2]"}, wantPlan(`SCAN articles_fts VIRTUAL TABLE INDEX 0:=`)},
 		{"set hit delete", deleteHitsSQL, []any{"[1,2]"}, wantPlan(`SEARCH watch_hits USING PRIMARY KEY \(article_id=\?\)`)},
+		{"set category hit delete", deleteCatHitsSQL, []any{"[1,2]"}, wantPlan(`SEARCH category_hits USING PRIMARY KEY \(article_id=\?\)`)},
+		{"set sorts row delete", deleteCatSortsSQL, []any{"[1,2]"}, wantPlan(`SEARCH category_sorts USING INTEGER PRIMARY KEY \(rowid=\?\)`)},
 		{"set asset release", deleteAssetsSQL, []any{"[1,2]"}, wantPlan(`SEARCH article_assets USING PRIMARY KEY \(article_id=\?\)`)},
 		{"mark's article update", markArticlesSQL, []any{1, "[1,2]", 1}, wantPlan(`SEARCH articles USING INTEGER PRIMARY KEY \(rowid=\?\)`)},
 		{"mark's hit update", markHitsSQL, []any{1, "[1,2]", 1}, wantPlan(`SEARCH watch_hits USING PRIMARY KEY \(article_id=\?\)`)},
+		{"mark's category hit update", markCatHitsSQL, []any{1, "[1,2]", 1}, wantPlan(`SEARCH category_hits USING PRIMARY KEY \(article_id=\?\)`)},
 		{"save's max(saved)", saveSQL, []any{3}, wantPlan(`SEARCH articles USING INTEGER PRIMARY KEY \(rowid=\?\)`,
 			`SEARCH articles USING COVERING INDEX articles_saved \(saved>\?\)`)},
 	})
@@ -311,4 +340,58 @@ WHERE a.read = ? AND a.id < ? ORDER BY a.id DESC LIMIT ?`, 0, 50, 7)
 		wantPlan(`SCAN f VIRTUAL TABLE INDEX 192:M\d+`).withTemp()); len(bad) == 0 {
 		t.Error("two temp b-trees were accepted on a row that allows one")
 	}
+}
+
+// The sorting statements (D136): a round's candidates are a rowid
+// range on articles with one primary-key probe of category_sorts each, never a
+// SCAN a; its window start is one articles_feed_fetched probe per feed (the
+// outer loop has no constraint and walks every feed, ~600 rows, through the
+// narrowest covering index; SQLite labels a min() aggregate's loop SEARCH even
+// so, and NOT INDEXED only makes it a bare "SEARCH f"); the cgen rule's top is
+// one probe of category_hits' primary key; the unsortable count reads only the
+// partial index.
+func TestPlanSorting(t *testing.T) {
+	t.Parallel()
+	runPlanRows(t, planStore(t), []planRow{
+		{"sort candidates", sortCandidatesSQL, []any{0, 300, 1, 100}, wantPlan(
+			`SEARCH a USING INTEGER PRIMARY KEY \(rowid>\? AND rowid<\?\)`,
+			`CORRELATED SCALAR SUBQUERY \d+`,
+			`SEARCH s USING INTEGER PRIMARY KEY \(rowid=\?\)`)},
+		// --again's candidates: the same statement under UnheldTreeVersion.
+		{"sort candidates, again", sortCandidatesSQL, []any{0, 300, UnheldTreeVersion, 100}, wantPlan(
+			`SEARCH a USING INTEGER PRIMARY KEY \(rowid>\? AND rowid<\?\)`,
+			`CORRELATED SCALAR SUBQUERY \d+`,
+			`SEARCH s USING INTEGER PRIMARY KEY \(rowid=\?\)`)},
+		{"sort window start", sortWindowStartSQL, []any{1005}, wantPlan(`SEARCH f USING COVERING INDEX sqlite_autoindex_feeds_1`,
+			`CORRELATED SCALAR SUBQUERY \d+`,
+			`SEARCH a USING COVERING INDEX articles_feed_fetched \(feed_id=\? AND fetched_at>\?\)`)},
+		{"category hits' top", categoryTopSQL, nil, wantPlan(`SEARCH category_hits USING PRIMARY KEY`)},
+		{"unsortable count", unsortableCountSQL, nil, wantPlan(`SCAN category_sorts USING COVERING INDEX category_sorts_unsortable`)},
+	})
+}
+
+// A branch deletion's statements (D136): the subtree is a
+// recursive walk whose step scans categories (a few hundred rows at most,
+// with no index on parent alone: categories_sibling is partial, live rows
+// only), never articles or category_hits; the batch's hit delete walks
+// category_lane branch by branch under its LIMIT and deletes each hit by its
+// primary key; the orphans' sentinel insert probes each named article by
+// rowid and its remaining hits by category_hits' primary key; the hits-left
+// probe is one category_lane seek per branch; the gone mark and the rows'
+// delete are primary-key probes of categories.
+func TestPlanCategoryDeletion(t *testing.T) {
+	t.Parallel()
+	runPlanRows(t, planStore(t), []planRow{
+		{"category subtree", categorySubtreeSQL, []any{0}, wantPlan(`SCAN CONSTANT ROW`,
+			`SETUP`, `RECURSIVE STEP`, `SCAN c`, `SCAN sub`, `SCAN sub`)},
+		{"category gone mark", categoryGoneSQL, []any{"[0,1]"}, wantPlan(`SEARCH categories USING INTEGER PRIMARY KEY \(rowid=\?\)`)},
+		{"category batch hit delete", catBatchSQL, []any{"[0,1]", 7}, wantPlan(
+			`SEARCH category_hits USING PRIMARY KEY \(article_id=\? AND category=\?\)`,
+			`SEARCH category_hits USING COVERING INDEX category_lane \(category=\?\)`)},
+		{"category orphans to No category", catOrphansSQL, []any{"[1,2]"}, wantPlan(`SEARCH a USING INTEGER PRIMARY KEY \(rowid=\?\)`,
+			`CORRELATED SCALAR SUBQUERY \d+`, `SEARCH h USING PRIMARY KEY \(article_id=\?\)`)},
+		{"repair sorted ghost articles", repairSortedSQL, []any{"[1,2]", sortSorted}, wantPlan(`SCAN j VIRTUAL TABLE INDEX 1:`, `SEARCH s USING INTEGER PRIMARY KEY \(rowid=\?\)`)},
+		{"category hits left", catHitsLeftSQL, []any{"[0,1]"}, wantPlan(`SEARCH category_hits USING COVERING INDEX category_lane \(category=\?\)`)},
+		{"category rows delete", deleteCategoriesSQL, []any{"[0,1]"}, wantPlan(`SEARCH categories USING INTEGER PRIMARY KEY \(rowid=\?\)`)},
+	})
 }

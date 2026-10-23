@@ -27,6 +27,9 @@ import (
 type ServeCmd struct {
 	Cycle cycleFlags `embed:"" group:"Fetch-cycle flags:"`
 	Net   netFlags   `embed:"" group:"Network flags:"`
+	// Categorize turns on the sorting rounds (D136) when it names
+	// a key file.
+	Categorize categorizeFlags `embed:"" group:"Category sorting flags:"`
 
 	Addr     string        `short:"a" default:"127.0.0.1:8089" env:"DRR_SERVE_ADDR" help:"Address to listen on (loopback only by default)."`
 	Interval time.Duration `help:"Also run a background fetch loop at this interval (e.g. 30m); 0 disables." default:"0" env:"DRR_SERVE_INTERVAL"`
@@ -57,6 +60,16 @@ func (o *ServeCmd) Run() error {
 			return err
 		}
 		mcpH = mcpHTTPHandler(hash)
+	}
+	// So does the sorter's key file (D136): with one, a bad file
+	// or budget fails the start the same way; without one nothing sorts and
+	// nothing else changes.
+	var srt *sorter
+	if o.Categorize.CategorizeKeyFile != "" {
+		var err error
+		if srt, err = newSorter(o.Categorize); err != nil {
+			return err
+		}
 	}
 
 	// drr.db opens before anything listens, with migrate rights: serve startup
@@ -101,6 +114,17 @@ func (o *ServeCmd) Run() error {
 	// gets the loop's grace, and Run waits for it below.
 	fetchCycles.setStop(ctx)
 
+	// The sorting rounds (D136, the categories design §5.2): one
+	// at startup, then one after every fetch cycle this process runs, on a
+	// goroutine of their own under the signal context, which cancels the
+	// round in flight; Run waits for it below, before main closes the store.
+	var sorting sync.WaitGroup
+	if srt != nil {
+		procSorter = srt
+		sorting.Go(func() { srt.run(ctx) })
+		kickSorter()
+	}
+
 	// Optional background fetch loop: when --interval is set, serve runs the same
 	// all-feeds cycle as `drr fetch --interval`, in-process, sharing the
 	// server's signal context so one Ctrl-C/SIGTERM stops both. One cycle runs
@@ -112,6 +136,9 @@ func (o *ServeCmd) Run() error {
 	what := "reader and API"
 	if mcpH != nil {
 		what = "reader, API and MCP at /mcp"
+	}
+	if srt != nil {
+		what += ", sorting categories with " + o.Categorize.CategorizeModel
 	}
 	var loop sync.WaitGroup
 	if o.Interval > 0 {
@@ -134,6 +161,7 @@ func (o *ServeCmd) Run() error {
 	// 5 s) and main closes the store once Run returns: wait for the cycle,
 	// which its grace bounds (D104).
 	fetchCycles.drain()
+	sorting.Wait()
 	return nil
 }
 
@@ -407,6 +435,9 @@ func registerAPI(mux *http.ServeMux) {
 	mux.HandleFunc("DELETE /api/feeds/{id}", deleteFeed)
 	mux.HandleFunc("PUT /api/recipes/{name}", putRecipe)
 	mux.HandleFunc("DELETE /api/recipes/{name}", deleteRecipe)
+	mux.HandleFunc("POST /api/categories", postCategory)
+	mux.HandleFunc("PUT /api/categories/{id}", putCategory)
+	mux.HandleFunc("DELETE /api/categories/{id}", deleteCategory)
 	mux.HandleFunc("POST /api/preview", handlePreview)
 	mux.HandleFunc("POST /api/resolve", handleResolve)
 	mux.HandleFunc("PUT /api/dedup", handleDedup)

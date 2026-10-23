@@ -41,6 +41,8 @@ var tsTypes = []struct {
 	{"IArticleWire", "one article member: the body's gzip member and an article listing record (backend ArticleData)", reflect.TypeFor[engine.ArticleData]()},
 	{"IStateFeedWire", "one feed in GET /api/state (backend stateFeedWire)", reflect.TypeFor[stateFeedWire]()},
 	{"IWatchStateWire", "one watch rule in GET /api/state (backend watchStateWire)", reflect.TypeFor[watchStateWire]()},
+	{"ICountsWire", "a total and an unread count: \"No category\" in the state (backend countsWire)", reflect.TypeFor[countsWire]()},
+	{"ICategoryStateWire", "one live category branch in GET /api/state (backend categoryStateWire)", reflect.TypeFor[categoryStateWire]()},
 	{"IStateWire", "GET /api/state's body (backend stateWire)", reflect.TypeFor[stateWire]()},
 	{"ICardWire", "one list row (backend cardWire)", reflect.TypeFor[cardWire]()},
 	{"IListAtWire", "an ordered lane's at= page (backend listAtWire)", reflect.TypeFor[listAtWire]()},

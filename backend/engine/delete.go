@@ -18,8 +18,9 @@ const ExpireBudget = 5000
 // The expiry and deletion statements (spec §3.5), constants so the plan tests
 // check the production text. The probe reads articles_feed_fetched (covering,
 // D76); the article deletes and the feed deletion's emptiness probe use
-// articles_feed; the four set statements take the deleted ids as one JSON
-// array (D76; the bodies one is D77's).
+// articles_feed; the set statements take the deleted ids as one JSON array
+// (D76; the bodies one is D77's; the category hits' and sorts rows' are
+// D136').
 const (
 	expireProbeSQL = `SELECT id FROM articles INDEXED BY articles_feed_fetched WHERE feed_id = ? AND fetched_at >= ? ORDER BY id LIMIT 1`
 	expireBelowSQL = `DELETE FROM articles WHERE id IN
@@ -36,6 +37,8 @@ const (
 	deleteHitsSQL      = `DELETE FROM watch_hits WHERE article_id IN (SELECT value FROM json_each(?)) RETURNING rule, read`
 	deleteAssetsSQL    = `DELETE FROM article_assets WHERE article_id IN (SELECT value FROM json_each(?)) RETURNING key`
 	deleteBodiesSQL    = `DELETE FROM bodies WHERE id IN (SELECT value FROM json_each(?))`
+	deleteCatHitsSQL   = `DELETE FROM category_hits WHERE article_id IN (SELECT value FROM json_each(?)) RETURNING category, read`
+	deleteCatSortsSQL  = `DELETE FROM category_sorts WHERE article_id IN (SELECT value FROM json_each(?))`
 )
 
 // deletedRow is one article row a DELETE … RETURNING removed. saved is
@@ -206,14 +209,21 @@ func (t *Tx) feedExists(ctx context.Context, id int) (bool, error) {
 }
 
 // dropArticles finishes the article rows one DELETE … RETURNING removed
-// (Expire, once per feed batch, and DeleteFeedBatch) in four set statements
-// over their ids (D76): their bodies rows go in the transaction that deleted
-// the rows (D77: one COMMIT, so no body outlives its article); their FTS
-// entries and hits go, with the counter deltas taken from RETURNING; their
-// article_assets rows go and each returned key is released, once per article
-// that held it; cb drops by each row's isize. No body is read or decoded
-// under the write lock (D74, the storage-collapse spec §2.2): everything a
-// delete needs is in the rows and in article_assets.
+// (Expire, once per feed batch, and DeleteFeedBatch) in set statements over
+// their ids (D76): their bodies rows go in the transaction that deleted the
+// rows (D77: one COMMIT, so no body outlives its article); their FTS entries,
+// watch hits and category hits go, with the rules' and branches' counter
+// deltas taken from RETURNING, and so do their sorts rows (D136);
+// their article_assets rows go and each returned key is released, once per
+// article that held it; cb drops by each row's isize. No body is read or
+// decoded under the write lock (D74, the storage-collapse spec §2.2):
+// everything a delete needs is in the rows and in article_assets.
+//
+// Releasing a category hit here moves gen with the caller's bump and never
+// cgen (D136): an article that leaves the store leaves every lane
+// at once, its feed's and tag's as its branches', and the reader's lane
+// window treats the vanished card the same way in each. cgen is for a lane
+// whose members change below its top while their articles stay.
 func (t *Tx) dropArticles(ctx context.Context, rows []deletedRow, d *deltas) error {
 	if len(rows) == 0 {
 		return nil
@@ -235,29 +245,13 @@ func (t *Tx) dropArticles(ctx context.Context, rows []deletedRow, d *deltas) err
 	if _, err := t.tx.ExecContext(ctx, deleteFTSSQL, list); err != nil {
 		return err
 	}
-	hits, err := t.tx.QueryContext(ctx, deleteHitsSQL, list)
-	if err != nil {
+	if err := releaseHits(ctx, t, deleteHitsSQL, list, d.rule); err != nil {
 		return err
 	}
-	for hits.Next() {
-		var (
-			rule string
-			read bool
-		)
-		if err := hits.Scan(&rule, &read); err != nil {
-			hits.Close()
-			return err
-		}
-		rd := d.rule(rule)
-		rd.total--
-		if !read {
-			rd.unread--
-		}
-	}
-	if err := hits.Close(); err != nil {
+	if err := releaseHits(ctx, t, deleteCatHitsSQL, list, d.cat); err != nil {
 		return err
 	}
-	if err := hits.Err(); err != nil {
+	if _, err := t.tx.ExecContext(ctx, deleteCatSortsSQL, list); err != nil {
 		return err
 	}
 	keys, err := queryAll(ctx, t.tx, func(rows *sql.Rows, k *string) error { return rows.Scan(k) }, deleteAssetsSQL, list)
@@ -267,6 +261,27 @@ func (t *Tx) dropArticles(ctx context.Context, rows []deletedRow, d *deltas) err
 	for _, key := range keys {
 		if err := t.releaseRef(ctx, key, d); err != nil {
 			return err
+		}
+	}
+	return nil
+}
+
+// releaseHits runs a hit delete (DELETE … RETURNING the rule or branch, and
+// read) over list and takes each deleted hit off its counter in delta.
+func releaseHits[K any](ctx context.Context, t *Tx, q, list string, delta func(K) *ruleDelta) error {
+	type hit struct {
+		key  K
+		read bool
+	}
+	hits, err := queryAll(ctx, t.tx, func(r *sql.Rows, h *hit) error { return r.Scan(&h.key, &h.read) }, q, list)
+	if err != nil {
+		return err
+	}
+	for _, h := range hits {
+		rd := delta(h.key)
+		rd.total--
+		if !h.read {
+			rd.unread--
 		}
 	}
 	return nil

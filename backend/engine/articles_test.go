@@ -615,6 +615,57 @@ func TestListArticlesPlans(t *testing.T) {
 			}
 		}
 	}
+	// A set Category adds the branch's hits as an id subquery on category_lane
+	// and leaves the FROM of each case as it was (D136): the
+	// outer loop is still a SEARCH on that case's articles index (never a
+	// SCAN of articles), and the hits are one covering search on category_lane.
+	for flags := range 4 {
+		unread, saved := flags&1 != 0, flags&2 != 0
+		for _, w := range windows {
+			for _, feeds := range [][]int{nil, {1, 2}} {
+				for _, before := range []*int64{nil, new(int64(150))} {
+					for _, after := range []*int64{nil, new(int64(100))} {
+						index := `articles_id_feed`
+						var also = []string{`SEARCH category_hits USING COVERING INDEX category_lane \(category=\?\)`}
+						switch {
+						case saved:
+							index = `articles_saved`
+						case w.key != "":
+							index = `articles_feed_fetched`
+						case feeds != nil && unread:
+							index = `articles_unread`
+						case feeds != nil:
+							index = `articles_feed`
+						case unread:
+							index = `articles_unread_id`
+						}
+						if feeds == nil && w.key != "" && !saved {
+							also = append(also, allFeeds)
+						}
+						for _, cat := range []int64{1, NoCategory} {
+							q := ArticleQuery{FeedIDs: feeds, Since: w.since, Until: w.until, Before: before, After: after, Limit: 7, Needle: "x",
+								Unread: unread, Saved: saved, Category: new(cat)}
+							name := fmt.Sprintf("category %d, %s, feeds %v, before %s, after %s, unread %v, saved %v", cat, w.name, feeds, deref(before), deref(after), unread, saved)
+							for _, k := range []listKind{listCount, listIDs, listScan} {
+								outer := `SEARCH articles USING (COVERING )?INDEX ` + index + ` .+`
+								if k == listScan && index == `articles_id_feed` {
+									// The unfiltered needle scan reads titles from the rows
+									// themselves (NOT INDEXED), probed by rowid.
+									outer = `SEARCH articles USING INTEGER PRIMARY KEY \(rowid=\?\)`
+								}
+								want := wantPlan(outer, also...)
+								if k != listCount {
+									want = want.withTemp()
+								}
+								sql, args := listStatement(q, k)
+								rows = append(rows, planRow{fmt.Sprintf("%s: %s", name, k), sql, args, want})
+							}
+						}
+					}
+				}
+			}
+		}
+	}
 	rows = append(rows, planRow{"page row read", listRowSQL, []any{5}, wantPlan(`SEARCH a USING INTEGER PRIMARY KEY \(rowid=\?\)`,
 		`SEARCH b USING INTEGER PRIMARY KEY \(rowid=\?\) LEFT-JOIN`)})
 	runPlanRows(t, s, rows)

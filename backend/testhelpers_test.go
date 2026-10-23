@@ -62,6 +62,8 @@ func testGlobals(t *testing.T, g Globals) string {
 	// A serve or mcp test leaves its own, cancelled, shutdown context
 	// installed, under which no on-demand cycle would start (D104).
 	fetchCycles.setStop(context.Background())
+	// A serve test with a key file installs the process's sorter.
+	procSorter = nil
 	// The cycle slot is process-wide: a test that leaves a cycle holding it
 	// would stall every later test's cycle, far from the cause. Registered
 	// first, this check runs after the test's own cleanups (startCycle's wait

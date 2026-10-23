@@ -20,6 +20,11 @@ func TestParseLaneAcceptsTheGrammar(t *testing.T) {
 		"w:rust":             {Kind: LaneWatch, Name: "rust"},
 		"w: spaced":          {Kind: LaneWatch, Name: " spaced"},
 		"t:f:1":              {Kind: LaneTag, Name: "f:1"},
+		"c:0":                {Kind: LaneCategory, Category: 0},
+		"c:7":                {Kind: LaneCategory, Category: 7},
+		"c:9007199254740991": {Kind: LaneCategory, Category: MaxCursorID},
+		"c:none":             {Kind: LaneCategory, Category: NoCategory},
+		"t:c:none":           {Kind: LaneTag, Name: "c:none"},
 	} {
 		got, err := ParseLane(tok)
 		if err != nil || got != want {
@@ -36,6 +41,8 @@ func TestParseLaneRefusesMalformedTokens(t *testing.T) {
 	for _, tok := range []string{
 		"", "f:", "f:-1", "f:x", "f:007", "f:00", "f:+7", "f:-0", "f: 7", "f:7 ", "f:1e3", "f:０",
 		"f:9007199254740992", "f:9223372036854775807", "f:9223372036854775808", "t:", "w:", "x:1", "ALL", "All", "f", "t", "w", ":", "saved:", "all:", "SEARCH",
+		// A category is an id like a feed's (D57), or none (D136).
+		"c:", "c:-1", "c:07", "c:x", "c:NONE", "c:None", "c: none", "c:none ", "c:+1", "c:9007199254740992", "c", "C:0",
 	} {
 		if l, err := ParseLane(tok); err == nil {
 			t.Errorf("ParseLane(%q) = %+v, want an error", tok, l)
@@ -43,9 +50,21 @@ func TestParseLaneRefusesMalformedTokens(t *testing.T) {
 	}
 }
 
+// LaneCategory comes after LaneSearch, so the kinds before it keep their
+// values (D136).
+func TestLaneKindsKeepTheirValues(t *testing.T) {
+	for k, want := range map[LaneKind]uint8{
+		LaneAll: 1, LaneFeed: 2, LaneTag: 3, LaneWatch: 4, LaneSaved: 5, LaneSearch: 6, LaneCategory: 7,
+	} {
+		if uint8(k) != want {
+			t.Errorf("%s has kind %d, want %d", Lane{Kind: k}, k, want)
+		}
+	}
+}
+
 func TestLaneOrdered(t *testing.T) {
 	for k, want := range map[LaneKind]bool{
-		LaneAll: true, LaneFeed: true, LaneTag: true, LaneWatch: true, LaneSaved: false, LaneSearch: false, 0: false,
+		LaneAll: true, LaneFeed: true, LaneTag: true, LaneWatch: true, LaneCategory: true, LaneSaved: false, LaneSearch: false, 0: false,
 	} {
 		if got := (Lane{Kind: k}).Ordered(); got != want {
 			t.Errorf("Lane{Kind: %d}.Ordered() = %v, want %v", k, got, want)

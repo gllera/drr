@@ -25,8 +25,8 @@ import (
 type snapKey struct{ gen, rgen, fetchedAt int64 }
 
 // content renders what lists and search show of a model apart from the read
-// and saved flags: the feeds and their tags, the rule roster, every article
-// row and its hits.
+// and saved flags: the feeds and their tags, the rule roster, the category
+// tree, every article row, its hits and its category hits.
 func (m *model) content() string {
 	var b strings.Builder
 	for _, f := range slices.Sorted(maps.Keys(m.tag)) {
@@ -35,8 +35,12 @@ func (m *model) content() string {
 	for _, r := range slices.Sorted(maps.Keys(m.specs)) {
 		fmt.Fprintf(&b, "rule %s %q\n", r, m.specs[r])
 	}
+	for _, c := range slices.Sorted(maps.Keys(m.tree)) {
+		fmt.Fprintf(&b, "branch %d under %d\n", c, m.tree[c])
+	}
 	for _, a := range m.arts {
-		fmt.Fprintf(&b, "art %d %d %d %q %v\n", a.id, a.feed, a.w, a.title, slices.Sorted(maps.Keys(a.hits)))
+		fmt.Fprintf(&b, "art %d %d %d %q %v %v\n", a.id, a.feed, a.w, a.title, slices.Sorted(maps.Keys(a.hits)),
+			slices.Sorted(maps.Keys(a.cats)))
 	}
 	return b.String()
 }
@@ -53,9 +57,9 @@ func (m *model) flags() string {
 // clone is a deep copy.
 func (m *model) clone() *model {
 	c := &model{arts: make([]mArt, len(m.arts)), tag: maps.Clone(m.tag), exp: maps.Clone(m.exp),
-		specs: maps.Clone(m.specs), rules: maps.Clone(m.rules)}
+		specs: maps.Clone(m.specs), rules: maps.Clone(m.rules), tree: maps.Clone(m.tree)}
 	for i, a := range m.arts {
-		a.hits = maps.Clone(a.hits)
+		a.hits, a.cats = maps.Clone(a.hits), maps.Clone(a.cats)
 		c.arts[i] = a
 	}
 	return c

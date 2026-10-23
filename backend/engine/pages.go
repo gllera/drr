@@ -59,7 +59,7 @@ type Page struct {
 	Cards     []Card // newest first; never nil
 	// At is CursorAt's anchor card: nil when no row has the anchor id, when
 	// the lane is empty for a named anchor, or when the lane token names no
-	// feed, tag or rule (D56).
+	// feed, tag, rule or live branch (D56).
 	At          *Card
 	MoreOlder   bool
 	MoreNewer   bool
@@ -82,9 +82,10 @@ type laneSQL struct {
 type laneShape struct {
 	from, fromU, filter, unread, idcol, exists string
 	// countFrom replaces fromU in the newerUnread count alone ("" keeps
-	// fromU). The watch lane counts from watch_unread without the join to
-	// articles, which reads one article page per hit; the counts differ only
-	// for a hit whose article is gone, corruption `store check` reports.
+	// fromU). The watch and category lanes count from their partial unread
+	// index without the join to articles, which reads one article page per
+	// hit; the counts differ only for a hit whose article is gone, corruption
+	// `store check` reports.
 	countFrom string
 }
 
@@ -109,6 +110,17 @@ var laneShapes = map[LaneKind]laneShape{
 		filter: `h.rule = ?`, unread: `h.read = 0`, idcol: `h.article_id`,
 		countFrom: `watch_hits h INDEXED BY watch_unread`,
 		exists:    `SELECT 1 FROM watch_rules WHERE name = ?`,
+	},
+	// A branch's lane is the watch lane over category_hits (D136):
+	// its hits hold the articles sorted into it and into its descendants,
+	// rolled up at sort time. It exists for a live branch and for c:none, the
+	// sentinel row, whose gone is always 0.
+	LaneCategory: {
+		from:   `category_hits h INDEXED BY category_lane CROSS JOIN articles a ON a.id = h.article_id`,
+		fromU:  `category_hits h INDEXED BY category_unread CROSS JOIN articles a ON a.id = h.article_id`,
+		filter: `h.category = ?`, unread: `h.read = 0`, idcol: `h.article_id`,
+		countFrom: `category_hits h INDEXED BY category_unread`,
+		exists:    `SELECT 1 FROM categories WHERE id = ? AND gone = 0`,
 	},
 }
 
@@ -150,6 +162,8 @@ func laneArgs(l Lane) []any {
 		return []any{l.Feed}
 	case LaneTag, LaneWatch:
 		return []any{l.Name}
+	case LaneCategory:
+		return []any{l.Category}
 	}
 	return nil
 }
@@ -243,9 +257,9 @@ func (p *pager) card(ctx context.Context, id int64) (*Card, error) {
 	return &c, nil
 }
 
-// laneExists reports whether the lane token names a feed, tag or rule. It
-// takes the lane's own argument, not p.args, which for a search lead with
-// the match.
+// laneExists reports whether the lane token names a feed, tag, rule or live
+// branch. It takes the lane's own argument, not p.args, which for a search
+// lead with the match.
 func (p *pager) laneExists(ctx context.Context) (bool, error) {
 	if p.ls.exists == "" {
 		return true, nil

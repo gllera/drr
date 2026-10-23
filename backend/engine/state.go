@@ -36,6 +36,12 @@ type State struct {
 	// Watch is every rule by name; never nil. Spec is never put on the wire
 	// (the patterns are operator config, spec §4.1).
 	Watch []WatchRule
+	// Categories is every live branch depth first, with its counters; never
+	// nil. Uncategorized is the "No category" sentinel's counters (its ID is
+	// NoCategory). Descriptions are management data and stay out of the state
+	// (D136).
+	Categories    []Category
+	Uncategorized Category
 }
 
 // SetPage is the saved lane's response, in save order (a search pages as an
@@ -59,10 +65,10 @@ FROM feeds ORDER BY id`
 ORDER BY a.saved LIMIT ?`
 )
 
-// State reads the settings, last_id, every feed, the saved set and every
-// watch rule, in t's one transaction.
+// State reads the settings, last_id, every feed, the saved set, every
+// watch rule and the category tree, in t's one transaction.
 func (t *Tx) State(ctx context.Context) (State, error) {
-	out := State{Feeds: []StateFeed{}, Saved: []int64{}, SavedFeeds: []int64{}, Watch: []WatchRule{}}
+	out := State{Feeds: []StateFeed{}, Saved: []int64{}, SavedFeeds: []int64{}, Watch: []WatchRule{}, Categories: []Category{}}
 	var err error
 	if out.Settings, err = t.Settings(ctx); err != nil {
 		return out, err
@@ -92,6 +98,15 @@ func (t *Tx) State(ctx context.Context) (State, error) {
 		return out, err
 	}
 	out.Watch = append(out.Watch, rules...)
+	cats, err := t.Categories(ctx)
+	if err != nil {
+		return out, err
+	}
+	out.Categories = append(out.Categories, cats...)
+	out.Uncategorized.ID = NoCategory
+	if out.Uncategorized.Total, out.Uncategorized.Unread, err = t.Uncategorized(ctx); err != nil {
+		return out, err
+	}
 	return out, nil
 }
 

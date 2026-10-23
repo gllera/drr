@@ -44,6 +44,12 @@ func (db *DB) queryArticles(ctx context.Context, q artQuery, needle string) (*ar
 			}
 		}
 	}
+	if q.category != nil {
+		if err := checkCategory(ctx, db, *q.category); err != nil {
+			return nil, err
+		}
+		eq.Category = q.category
+	}
 	if q.after != nil {
 		a := int64(*q.after)
 		eq.After = &a
@@ -116,4 +122,23 @@ func excludeFeeds(feeds map[int]*Feed, q artQuery) ([]int, error) {
 	}
 	slices.Sort(ids)
 	return ids, nil
+}
+
+// checkCategory refuses a category filter naming a branch that does not exist:
+// an empty page would read as "nothing there" when the id was a mistake
+// (a removed branch, a typo). -1 is the No category bucket and always exists.
+func checkCategory(ctx context.Context, db *DB, id int64) error {
+	if id == engine.NoCategory {
+		return nil
+	}
+	cats, err := db.Categories(ctx)
+	if err != nil {
+		return err
+	}
+	for _, c := range cats {
+		if c.ID == id {
+			return nil
+		}
+	}
+	return fmt.Errorf("category_id: no category has id %d (-1 lists the articles in none)", id)
 }

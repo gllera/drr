@@ -319,8 +319,12 @@ func exec(t *testing.T, s *Store, q string, args ...any) {
 // recountSQL is the property test's per-operation check, SQL only (no body
 // is decoded): feed counters (cb as Σ isize) and rule counters against GROUP
 // BY recounts, the hit mirror, orphan hits, ab against the owner sums, the
-// FTS rowid set, asset_refs.n against article_assets, and the bodies id set
-// against articles both ways (D77). It returns one line per violation.
+// FTS rowid set, asset_refs.n against article_assets, the bodies id set
+// against articles both ways (D77), and each category row's counters (the
+// sentinel and gone rows included) against its hits, with no hit naming a
+// missing row or article, every hit mirroring its article's read flag and no
+// sorts row naming a missing article (D136). It returns one line
+// per violation.
 func recountSQL(t *testing.T, s *Store) []string {
 	t.Helper()
 	var bad []string
@@ -352,6 +356,19 @@ func recountSQL(t *testing.T, s *Store) []string {
 			 WHERE article_id NOT IN (SELECT id FROM articles)`,
 			`SELECT 'article ' || id || ' has no body row' FROM (SELECT id FROM articles EXCEPT SELECT id FROM bodies)`,
 			`SELECT 'body row ' || id || ' has no article' FROM (SELECT id FROM bodies EXCEPT SELECT id FROM articles)`,
+			`SELECT 'category ' || c.id || ' total/unread ' || c.total || '/' || c.unread || ' vs ' || coalesce(h.n, 0) || '/' || coalesce(h.u, 0)
+			 FROM categories c LEFT JOIN (SELECT category, count(*) AS n, sum(read = 0) AS u FROM category_hits GROUP BY category) h
+			   ON h.category = c.id
+			 WHERE c.total <> coalesce(h.n, 0) OR c.unread <> coalesce(h.u, 0)`,
+			`SELECT 'category hit ' || article_id || ' names missing category ' || category FROM category_hits
+			 WHERE category NOT IN (SELECT id FROM categories)`,
+			// A category hit mirrors its article's read flag as a watch hit
+			// does, and goes with its article, as its sorts row does
+			// (D136).
+			`SELECT 'category hit ' || h.article_id || '/' || h.category || ' read ' || h.read || ' vs article ' || coalesce(a.read, 'none')
+			 FROM category_hits h LEFT JOIN articles a ON a.id = h.article_id WHERE a.id IS NULL OR h.read <> a.read`,
+			`SELECT 'sorts row ' || article_id || ' has no article' FROM category_sorts
+			 WHERE article_id NOT IN (SELECT id FROM articles)`,
 		} {
 			rows, err := tx.tx.QueryContext(ctx, q)
 			if err != nil {

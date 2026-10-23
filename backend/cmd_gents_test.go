@@ -32,6 +32,7 @@ func TestGenerateTSEmitsTheAPIContract(t *testing.T) {
 		"export const URL_SCHEMES", "export const FAIL_STREAK_CRIT", "export const STALE_AFTER_SEC",
 		"export const STALE_CRIT_SEC",
 		"export interface IArticleWire", "export interface IStateFeedWire", "export interface IWatchStateWire",
+		"export interface ICountsWire", "export interface ICategoryStateWire",
 		"export interface IStateWire", "export interface ICardWire", "export interface IListAtWire",
 		"export interface IListPageWire", "export interface ISetLaneWire", "export interface IMarkWire",
 		"export interface ISavedWire", "export interface IErrorWire", "export interface IReadReq",

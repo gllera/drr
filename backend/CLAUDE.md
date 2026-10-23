@@ -79,12 +79,19 @@ are in [`backend/docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md). Read the section 
   the read API `serve_reader.go`, `serve_list.go`, `serve_article.go`, `serve_marks.go`;
   `serve_assets.go`; `serve_shell.go` and `shell_mime.go`; `/mcp` in `serve_mcp.go` and
   `serve_mcp_token.go` (D91); the admin API `serve_feeds.go`, `serve_recipes.go`, `serve_tools.go`,
-  `serve_overview.go`, `serve_fetch.go`. `api_dto.go` is the read API's wire contract, which
+  `serve_overview.go`, `serve_fetch.go`, `serve_categories.go` (the tree's admin routes). `api_dto.go` is the read API's wire contract, which
   `cmd_gents.go` emits into `format.gen.ts` with the constants the reader shares (D115).
 - **MCP** — `mcp.go` (the registry and the stdout rule), `mcp_tools.go`, `mcp_marks.go`,
   `mcp_article.go` with `htmltext.go`, `mcp_health.go`, `mcp_config.go`, `mcp_checkpoint.go`,
-  `cmd_mcp.go`: 19 tools over stdio and `/mcp`, each wrapping the function the CLI and the reader's
-  dialogs call.
+  `mcp_categories.go`, `cmd_mcp.go`: 22 tools over stdio and `/mcp`, each wrapping the function the
+  CLI and the reader's dialogs call.
+- **Categories** (D136) — `category.go` (the tree and the sorting state in the store
+  session), `cmd_category.go` (`drr category ls|add|set|rm|sort`), `categorize.go` (the Claude API
+  classifier: `categorizeFlags`, the cached system prompt, the schema-held answer, the key file,
+  `errCategorizeConfig` and `errCategorizeTransient`) and `sorter.go` (the rounds `drr serve` runs
+  after startup and every fetch cycle, `kickSorter`, probe-first isolation, the `--again` scope);
+  the engine's half is `engine/categories.go` (the tree) and `engine/sorting.go` (`ApplySorts`,
+  `RecordMisses`, the hits and counters).
 
 ## Invariants (preserve when editing)
 
@@ -165,6 +172,20 @@ Spec §2.3, §3.3–§3.5 and §2.6 have the reasons; these are the rules an ord
   without the remote mark is local (the CLI, stdio `drr mcp`) and may add one. The srr fix's
   attack corpus in `cmd_serve_test.go` stays byte-identical (3b-d); new reader-route cases go in
   `serve_contract_test.go`.
+- **Categories** (D136; schema 7): a sorted article holds a `category_hits` row per
+  answered branch **and per live ancestor of one**, rolled up at write, so a lane is one range
+  scan and counts need no tree walk; an empty answer is one hit on the sentinel `NoCategory` = -1,
+  a real row of `categories` that is the root and "No category", and an unsortable article holds
+  none. The tree's version is the setting `ctv`: every change of a name, description or the set of
+  branches moves it, and `ApplySorts`/`RecordMisses` compare the version the answer was made under
+  with `ctv` inside their own transaction and write nothing when it moved. **A sorting round never
+  runs inside a transaction and never holds a fetch slot**: it reads, calls the API with no session
+  open, then writes one short session. `cgen` moves only when a write adds or removes a hit of an
+  article at or below the highest `category_hits` article id at its start (a re-sort, a tree
+  edit's re-sort; a normal round's articles are all above it); expiry and feed
+  deletion release hits and move `gen`, not `cgen`. Every write that changes hits or counters
+  bumps `gen`. Categories' API settings (key, model, effort) are configuration only: neither
+  `/api/*` nor MCP can read or set them, and `drr_overview` over MCP omits `sorting.model`.
 - **Nothing under the MCP surface writes to stdout**: stdio `drr mcp` speaks JSON-RPC there
   (`mcp.go`).
 - **Exported names keep srr's spelling** (D24): `SRR_ASSET_DIR` for external pipe steps,
@@ -227,6 +248,11 @@ masked.
   write ceilings through the real handlers on 4 pinned cores. The search rows WARN, never FAIL:
   informational by the operator's decision (D77 (4)) until the production store passes about
   500,000 articles. A breach goes to the operator; no implementer loosens a budget.
+- **Categories.** `engine/categories_test.go` and `sorting_test.go` (tree, hits, counters, `cgen`),
+  `sorter_test.go` (rounds, isolation and outages against an `httptest.Server` standing in for
+  the Claude API: tests never reach the real one), `categorize_test.go`, `cmd_category_test.go`,
+  `serve_categories_test.go`, `mcp_categories_test.go`; the plan gate and `perfdb` cover the
+  category statements and write ceilings.
 - **Probes.** `TestFTSMergeProbe` (`DRR_FTS_PROBE`) and `TestHTMLAmplifyProbe` (`DRR_HTML_PROBE`)
   measure over a copy of a data dir and are skipped without their variable: measurements, never
   gates.

@@ -28,6 +28,7 @@ type migration struct {
 var migrations = []migration{
 	{version: baselineVersion, from: 0, up: createSchema},
 	{version: 6, from: 5, up: addCheckMinutes},
+	{version: 7, from: 6, up: addCategories},
 }
 
 // baselineVersion is the schema the baseline creates, and the oldest one
@@ -46,7 +47,8 @@ func latestVersion() int { return migrations[len(migrations)-1].version }
 // text sqlite_schema held for it in a store the migration chain built
 // (D100): the quoted "articles" is migration 4's rename, and the feeds
 // and seen columns read as migration 5's DROP and ADD COLUMN left them.
-// A fresh store then runs migration 6 (feeds.cm), so the golden is schema 6.
+// A fresh store then runs migrations 6 (feeds.cm) and 7 (the category
+// tables), so the golden is schema 7.
 // TestSchemaGolden pins every object against engine/testdata/schema.sql, in
 // whose order (by table, each table before its indexes) they are written
 // here, and perfdb's cache key hashes the same text: an edit here is a
@@ -101,6 +103,33 @@ CREATE TABLE watch_rules(name TEXT PRIMARY KEY, spec TEXT NOT NULL, since INTEGE
 // ADD COLUMN, not a rebuild: every existing feed reads 0.
 func addCheckMinutes(ctx context.Context, tx *sql.Tx) error {
 	_, err := tx.ExecContext(ctx, "ALTER TABLE feeds ADD COLUMN cm INTEGER NOT NULL DEFAULT 0")
+	return err
+}
+
+// addCategories is migration 7 (D136): the category tree
+// (categories, its sentinel root id -1 so a child's parent is never NULL),
+// the article-to-category hits with their own read flag, and the sort
+// ledger (category_sorts.state: 0 pending, 1 sorted, 2 unsortable). ctv is
+// the tree's version, cgen the category-membership generation.
+// Inserting id -1 makes SQLite record seq 0, so the sequence is reset to -1:
+// nextID then reads -1 + 1 and the first real category is id 0.
+func addCategories(ctx context.Context, tx *sql.Tx) error {
+	_, err := tx.ExecContext(ctx, `
+CREATE TABLE categories(id INTEGER PRIMARY KEY AUTOINCREMENT, parent INTEGER NOT NULL DEFAULT -1,
+  name TEXT NOT NULL, description TEXT NOT NULL DEFAULT '', pos INTEGER NOT NULL DEFAULT 0,
+  gone INTEGER NOT NULL DEFAULT 0,
+  total INTEGER NOT NULL DEFAULT 0, unread INTEGER NOT NULL DEFAULT 0);
+CREATE UNIQUE INDEX categories_sibling ON categories(parent, name COLLATE NOCASE) WHERE gone = 0;
+CREATE TABLE category_hits(article_id INTEGER, category INTEGER, read INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY(article_id, category)) WITHOUT ROWID;
+CREATE INDEX category_lane   ON category_hits(category, article_id);
+CREATE INDEX category_unread ON category_hits(category, article_id) WHERE read = 0;
+CREATE TABLE category_sorts(article_id INTEGER PRIMARY KEY, tv INTEGER NOT NULL, state INTEGER NOT NULL,
+  misses INTEGER NOT NULL DEFAULT 0);
+CREATE INDEX category_sorts_unsortable ON category_sorts(article_id) WHERE state = 2;
+INSERT INTO categories(id, parent, name) VALUES (-1, -1, '');
+INSERT INTO settings(key, value) VALUES ('ctv', 0), ('cgen', 0);
+UPDATE sqlite_sequence SET seq = -1 WHERE name = 'categories';`)
 	return err
 }
 

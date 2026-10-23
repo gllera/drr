@@ -84,7 +84,7 @@ type FeedGroup struct {
 }
 
 type StoreGroup struct {
-	Export  ExportAllCmd    `cmd:"" help:"Write the whole store configuration (feeds, recipes, watch rules, dedup default) as JSON."`
+	Export  ExportAllCmd    `cmd:"" help:"Write the whole store configuration (feeds, recipes, watch rules, categories, dedup default) as JSON."`
 	Import  ImportAllCmd    `cmd:"" help:"Restore a configuration written by 'drr store export' (feeds matched by url; fetch state untouched)."`
 	Dedup   DedupCmd        `cmd:"" help:"Print or set the store-wide default dedup horizon (in days)."`
 	Migrate StoreMigrateCmd `cmd:"" help:"Create or migrate drr.db in the data dir to this binary's schema version."`
@@ -95,19 +95,20 @@ type StoreGroup struct {
 
 type CLI struct {
 	Globals
-	Fetch    FetchCmd    `cmd:"" help:"Fetch feed articles (one cycle, or a loop with --interval)."`
-	Art      ArtCmd      `cmd:"" aliases:"a" help:"List stored articles."`
-	Feed     FeedGroup   `cmd:"" aliases:"f" help:"Feed management."`
-	StoreCmd StoreGroup  `cmd:"" name:"store" help:"Store-level operations: config export/import, dedup default, migrate, check, backup, vacuum."`
-	Asset    AssetGroup  `cmd:"" help:"Self-hosted asset tooling (repair a stored object)."`
-	Recipe   RecipeGroup `cmd:"" help:"Manage processing recipes (named {ingest, pipe} bundles)."`
-	Watch    WatchGroup  `cmd:"" help:"Manage keyword watchlists (named per-article match rules)."`
-	Preview  PreviewCmd  `cmd:"" aliases:"p" help:"Preview processed feed articles in a browser."`
-	Serve    ServeCmd    `cmd:"" help:"Serve the reader, its read API, the admin API and /assets/ (and optionally the fetch loop)."`
-	Mcp      McpCmd      `cmd:"" help:"Serve the drr MCP tool interface over stdio."`
-	Config   ConfigCmd   `cmd:"" aliases:"c" help:"Print resolved configuration."`
-	GenTS    GenTSCmd    `cmd:"" name:"gen-ts" hidden:"" help:"Generate frontend/src/js/format.gen.ts from the Go data-contract declarations."`
-	Version  VersionCmd  `cmd:"" help:"Print version information."`
+	Fetch    FetchCmd      `cmd:"" help:"Fetch feed articles (one cycle, or a loop with --interval)."`
+	Art      ArtCmd        `cmd:"" aliases:"a" help:"List stored articles."`
+	Feed     FeedGroup     `cmd:"" aliases:"f" help:"Feed management."`
+	StoreCmd StoreGroup    `cmd:"" name:"store" help:"Store-level operations: config export/import, dedup default, migrate, check, backup, vacuum."`
+	Asset    AssetGroup    `cmd:"" help:"Self-hosted asset tooling (repair a stored object)."`
+	Recipe   RecipeGroup   `cmd:"" help:"Manage processing recipes (named {ingest, pipe} bundles)."`
+	Watch    WatchGroup    `cmd:"" help:"Manage keyword watchlists (named per-article match rules)."`
+	Category CategoryGroup `cmd:"" help:"Manage the category tree the articles are sorted into."`
+	Preview  PreviewCmd    `cmd:"" aliases:"p" help:"Preview processed feed articles in a browser."`
+	Serve    ServeCmd      `cmd:"" help:"Serve the reader, its read API, the admin API and /assets/ (and optionally the fetch loop)."`
+	Mcp      McpCmd        `cmd:"" help:"Serve the drr MCP tool interface over stdio."`
+	Config   ConfigCmd     `cmd:"" aliases:"c" help:"Print resolved configuration."`
+	GenTS    GenTSCmd      `cmd:"" name:"gen-ts" hidden:"" help:"Generate frontend/src/js/format.gen.ts from the Go data-contract declarations."`
+	Version  VersionCmd    `cmd:"" help:"Print version information."`
 }
 
 type VersionCmd struct{}

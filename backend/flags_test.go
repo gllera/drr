@@ -196,6 +196,25 @@ func findCmd(t *testing.T, n *kong.Node, path ...string) *kong.Node {
 	return n
 }
 
+// flagName is the long flag kong derives from a struct field.
+func flagName(f reflect.StructField) string {
+	if name := f.Tag.Get("name"); name != "" {
+		return name
+	}
+	return toKebab(f.Name)
+}
+
+// structFlagNames lists the long flags the given flag structs declare.
+func structFlagNames(structs ...any) []string {
+	var names []string
+	for _, st := range structs {
+		for f := range reflect.TypeOf(st).Fields() {
+			names = append(names, flagName(f))
+		}
+	}
+	return names
+}
+
 // The other half of the drift net, and the half that was missing: every flag
 // the scoped STRUCTS declare must appear in scopedFlagNamesList. The list is
 // the yaml-resolution allowlist, so a field added to a struct but not to the
@@ -208,13 +227,10 @@ func TestScopedFlagStructsAreListed(t *testing.T) {
 		listed[n] = true
 	}
 	declared := map[string]bool{}
-	for _, st := range []any{cycleFlags{}, netFlags{}} {
+	for _, st := range []any{cycleFlags{}, netFlags{}, categorizeFlags{}} {
 		rt := reflect.TypeOf(st)
 		for f := range rt.Fields() {
-			name := f.Tag.Get("name")
-			if name == "" {
-				name = toKebab(f.Name)
-			}
+			name := flagName(f)
 			declared[name] = true
 			if !listed[name] {
 				t.Errorf("%s.%s declares --%s, which is missing from scopedFlagNamesList (its drr.yaml key will not resolve)",
@@ -291,10 +307,17 @@ func TestScopedFlagsAreNotGlobal(t *testing.T) {
 			t.Errorf("--%s is a root (global) flag; it must live on its embedding commands only", name)
 		}
 	}
+	// fetch embeds the cycle and network groups; the categorize group is
+	// serve's and the sorter's (D136), never a fetch's.
 	fetch := nodeFlags(findCmd(t, parser.Model.Node, "fetch"))
-	for _, name := range scopedFlagNamesList {
+	for _, name := range structFlagNames(cycleFlags{}, netFlags{}) {
 		if !fetch[name] {
 			t.Errorf("drr fetch is missing --%s", name)
+		}
+	}
+	for _, name := range structFlagNames(categorizeFlags{}) {
+		if fetch[name] {
+			t.Errorf("drr fetch carries --%s", name)
 		}
 	}
 	feedRm := nodeFlags(findCmd(t, parser.Model.Node, "feed", "rm"))

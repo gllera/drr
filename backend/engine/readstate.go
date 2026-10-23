@@ -16,20 +16,32 @@ const (
   RETURNING id, feed_id`
 	markHitsSQL = `UPDATE watch_hits SET read = ? WHERE article_id IN (SELECT value FROM json_each(?)) AND read <> ?
   RETURNING rule`
+	// markCatHitsSQL mirrors a mark into the changed articles' category hits,
+	// as markHitsSQL does into their watch hits (D136).
+	markCatHitsSQL = `UPDATE category_hits SET read = ? WHERE article_id IN (SELECT value FROM json_each(?)) AND read <> ?
+  RETURNING category`
 	saveSQL = `UPDATE articles SET saved = (SELECT coalesce(max(saved), 0) + 1 FROM articles WHERE saved IS NOT NULL)
 WHERE id = ? AND saved IS NULL`
 
 	// D64's count reads, run after the counter updates in the same
-	// transaction: a mark by ids returns the feeds and rules of the NAMED ids
-	// that have a row, flipped or not; a lane mark returns every feed and
-	// rule (its touched set is the lane, and enumerating a big w: lane's
-	// feeds would cost a scan).
+	// transaction: a mark by ids returns the feeds, rules and branches of the
+	// NAMED ids that have a row, flipped or not; a lane mark returns every
+	// feed, rule and branch (its touched set is the lane, and enumerating a
+	// big w: or c: lane's feeds would cost a scan). The branches are the live
+	// ones and the sentinel, under NoCategory: a branch whose deletion has
+	// begun (gone = 1) is in no state the reader holds (D136).
+	// Every branch is one pass over the table (at most a few hundred rows);
+	// NOT INDEXED keeps the planner off categories_sibling, which gone = 0
+	// alone would select, with a row lookup per branch.
 	namedFeedCountsSQL = `SELECT id, unread FROM feeds WHERE id IN
   (SELECT feed_id FROM articles NOT INDEXED WHERE id IN (SELECT value FROM json_each(?1)))`
 	namedRuleCountsSQL = `SELECT name, unread FROM watch_rules WHERE name IN
   (SELECT rule FROM watch_hits WHERE article_id IN (SELECT value FROM json_each(?1)))`
+	namedCatCountsSQL = `SELECT id, unread FROM categories WHERE gone = 0 AND id IN
+  (SELECT category FROM category_hits WHERE article_id IN (SELECT value FROM json_each(?1)))`
 	allFeedCountsSQL = `SELECT id, unread FROM feeds`
 	allRuleCountsSQL = `SELECT name, unread FROM watch_rules`
+	allCatCountsSQL  = `SELECT id, unread FROM categories NOT INDEXED WHERE gone = 0`
 )
 
 // markLaneSQL marks read every unread member of an ordered lane up to an id
@@ -46,22 +58,28 @@ var markLaneSQL = map[LaneKind]string{
   WHERE id IN (SELECT article_id FROM watch_hits INDEXED BY watch_unread WHERE rule = ? AND read = 0 AND article_id <= ?)
     AND read = 0
   RETURNING id, feed_id`,
+	LaneCategory: `UPDATE articles NOT INDEXED SET read = 1
+  WHERE id IN (SELECT article_id FROM category_hits INDEXED BY category_unread WHERE category = ? AND read = 0 AND article_id <= ?)
+    AND read = 0
+  RETURNING id, feed_id`,
 }
 
 // MarkResult is a mark's outcome (spec §4.1's mark response): the ids whose
-// flag flipped (ascending), the new unread counts of the feeds and rules the
-// mark covers (D64: those of the named ids that have a row, or every feed
-// and rule for a lane mark), and this transaction's rgen. The maps are never
-// nil.
+// flag flipped (ascending), the new unread counts of the feeds, rules and
+// branches the mark covers (D64: those of the named ids that have a row, or
+// every feed, rule and branch for a lane mark; Categories carries the
+// sentinel's under NoCategory, D136), and this transaction's rgen.
+// The maps are never nil.
 type MarkResult struct {
-	Changed []int64
-	Unread  map[int]int64
-	Watch   map[string]int64
-	RGen    int64
+	Changed    []int64
+	Unread     map[int]int64
+	Watch      map[string]int64
+	Categories map[int64]int64
+	RGen       int64
 }
 
 func newMarkResult() MarkResult {
-	return MarkResult{Changed: []int64{}, Unread: map[int]int64{}, Watch: map[string]int64{}}
+	return MarkResult{Changed: []int64{}, Unread: map[int]int64{}, Watch: map[string]int64{}, Categories: map[int64]int64{}}
 }
 
 // markedRow is one row a mark's UPDATE … RETURNING id, feed_id flipped.
@@ -77,9 +95,9 @@ func (t *Tx) marked(ctx context.Context, q string, args ...any) ([]markedRow, er
 
 // MarkRead sets the read flag of ids. Only rows whose flag differs change (an
 // unknown id is ignored, a duplicate counts once). rgen is bumped even when
-// nothing flipped (D52). The counts are those of every feed and rule that
-// owns or hits a named id with a row (D64), so an id read on another device
-// still corrects its badges.
+// nothing flipped (D52). The counts are those of every feed, rule and branch
+// that owns or hits a named id with a row (D64), so an id read on another
+// device still corrects its badges.
 func (t *Tx) MarkRead(ctx context.Context, ids []int64, read bool) (MarkResult, error) {
 	res := newMarkResult()
 	if err := t.mustWrite(); err != nil {
@@ -94,13 +112,13 @@ func (t *Tx) MarkRead(ctx context.Context, ids []int64, read bool) (MarkResult, 
 	if err := t.applyMark(ctx, &res, rows, read); err != nil {
 		return res, err
 	}
-	return res, t.markCounts(ctx, &res, namedFeedCountsSQL, namedRuleCountsSQL, named)
+	return res, t.markCounts(ctx, &res, namedFeedCountsSQL, namedRuleCountsSQL, namedCatCountsSQL, named)
 }
 
 // MarkLane marks read every unread member of the ordered lane l with id ≤
 // upto (spec §4.2's POST /api/read/lane), through the same applyMark as
-// MarkRead. A token naming no feed, tag or rule marks nothing (rgen still
-// moves, D52). Its counts are every feed's and rule's (D64).
+// MarkRead. A token naming no feed, tag, rule or branch marks nothing (rgen
+// still moves, D52). Its counts are every feed's, rule's and branch's (D64).
 func (t *Tx) MarkLane(ctx context.Context, l Lane, upto int64) (MarkResult, error) {
 	res := newMarkResult()
 	if err := t.mustWrite(); err != nil {
@@ -117,14 +135,16 @@ func (t *Tx) MarkLane(ctx context.Context, l Lane, upto int64) (MarkResult, erro
 	if err := t.applyMark(ctx, &res, rows, true); err != nil {
 		return res, err
 	}
-	return res, t.markCounts(ctx, &res, allFeedCountsSQL, allRuleCountsSQL)
+	return res, t.markCounts(ctx, &res, allFeedCountsSQL, allRuleCountsSQL, allCatCountsSQL)
 }
 
 // applyMark is every mark's tail (design §3.7): Changed sorted; the changed
-// ids' hits mirrored in one statement; the feeds' and rules' unread counters
-// moved by relative SQL; rgen bumped. A hit naming a rule that does not
-// exist (corruption only: store check reports it) moves no counter and is
-// logged once, rather than failing the mark.
+// ids' watch hits mirrored in one statement and their category hits in
+// another (D136); the feeds', rules' and branches' unread counters
+// moved by relative SQL; rgen bumped. A mark changes read flags, never a
+// lane's membership, so it moves neither gen nor cgen. A hit naming a rule
+// or a branch that does not exist (corruption only: store check reports it)
+// moves no counter and is logged once, rather than failing the mark.
 func (t *Tx) applyMark(ctx context.Context, res *MarkResult, rows []markedRow, read bool) error {
 	step := int64(1)
 	if read {
@@ -137,24 +157,13 @@ func (t *Tx) applyMark(ctx context.Context, res *MarkResult, rows []markedRow, r
 	}
 	slices.Sort(res.Changed)
 	if len(res.Changed) > 0 {
-		flag := boolInt(read)
-		hits, err := t.tx.QueryContext(ctx, markHitsSQL, flag, jsonInts(res.Changed), flag)
+		flag, changed := boolInt(read), jsonInts(res.Changed)
+		perRule, err := mirrorHits[string](ctx, t, markHitsSQL, flag, changed, step)
 		if err != nil {
 			return err
 		}
-		perRule := map[string]int64{}
-		for hits.Next() {
-			var rule string
-			if err := hits.Scan(&rule); err != nil {
-				hits.Close()
-				return err
-			}
-			perRule[rule] += step
-		}
-		if err := hits.Close(); err != nil {
-			return err
-		}
-		if err := hits.Err(); err != nil {
+		perCat, err := mirrorHits[int64](ctx, t, markCatHitsSQL, flag, changed, step)
+		if err != nil {
 			return err
 		}
 		for _, feed := range slices.Sorted(maps.Keys(perFeed)) {
@@ -178,6 +187,22 @@ func (t *Tx) applyMark(ctx context.Context, res *MarkResult, rows []markedRow, r
 			slog.Warn("a mark mirrored watch hits naming rules that do not exist; `drr store check` reports them",
 				"rules", orphans)
 		}
+		var lost []int64
+		for _, c := range slices.Sorted(maps.Keys(perCat)) {
+			r, err := t.tx.ExecContext(ctx, `UPDATE categories SET unread = unread + ? WHERE id = ?`, perCat[c], c)
+			if err != nil {
+				return err
+			}
+			if n, err := r.RowsAffected(); err != nil {
+				return err
+			} else if n == 0 {
+				lost = append(lost, c)
+			}
+		}
+		if len(lost) > 0 {
+			slog.Warn("a mark mirrored category hits naming categories that do not exist; `drr store check` reports them",
+				"categories", lost)
+		}
 	}
 	rgen, err := t.bump(ctx, "rgen")
 	if err != nil {
@@ -187,46 +212,62 @@ func (t *Tx) applyMark(ctx context.Context, res *MarkResult, rows []markedRow, r
 	return nil
 }
 
+// mirrorHits runs a hit mirror (markHitsSQL, markCatHitsSQL: UPDATE …
+// RETURNING the hit's rule or branch) over the changed ids and sums step per
+// rule or branch.
+func mirrorHits[K comparable](ctx context.Context, t *Tx, q string, flag int, changed string, step int64) (map[K]int64, error) {
+	rows, err := t.tx.QueryContext(ctx, q, flag, changed, flag)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[K]int64{}
+	for rows.Next() {
+		var k K
+		if err := rows.Scan(&k); err != nil {
+			return nil, err
+		}
+		out[k] += step
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return out, rows.Close()
+}
+
 // markCounts reads the counts D64 returns, in this transaction, after the
-// counter updates.
-func (t *Tx) markCounts(ctx context.Context, res *MarkResult, feedsSQL, rulesSQL string, args ...any) error {
-	rows, err := t.tx.QueryContext(ctx, feedsSQL, args...)
+// counter updates: the feeds', the rules' and the branches'.
+func (t *Tx) markCounts(ctx context.Context, res *MarkResult, feedsSQL, rulesSQL, catsSQL string, args ...any) error {
+	if err := readCounts(ctx, t, res.Unread, feedsSQL, args...); err != nil {
+		return err
+	}
+	if err := readCounts(ctx, t, res.Watch, rulesSQL, args...); err != nil {
+		return err
+	}
+	return readCounts(ctx, t, res.Categories, catsSQL, args...)
+}
+
+// readCounts runs a count read (SELECT key, unread …) into dst.
+func readCounts[K comparable](ctx context.Context, t *Tx, dst map[K]int64, q string, args ...any) error {
+	rows, err := t.tx.QueryContext(ctx, q, args...)
 	if err != nil {
 		return err
 	}
+	defer rows.Close()
 	for rows.Next() {
 		var (
-			id int
-			n  int64
+			k K
+			n int64
 		)
-		if err := rows.Scan(&id, &n); err != nil {
-			rows.Close()
+		if err := rows.Scan(&k, &n); err != nil {
 			return err
 		}
-		res.Unread[id] = n
-	}
-	if err := rows.Close(); err != nil {
-		return err
+		dst[k] = n
 	}
 	if err := rows.Err(); err != nil {
 		return err
 	}
-	rules, err := t.tx.QueryContext(ctx, rulesSQL, args...)
-	if err != nil {
-		return err
-	}
-	defer rules.Close()
-	for rules.Next() {
-		var (
-			name string
-			n    int64
-		)
-		if err := rules.Scan(&name, &n); err != nil {
-			return err
-		}
-		res.Watch[name] = n
-	}
-	return rules.Err()
+	return rows.Close()
 }
 
 // SetSaved adds id to ★ Saved at the end of the queue (max(saved) + 1, via

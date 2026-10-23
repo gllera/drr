@@ -200,7 +200,7 @@ func TestFreshDatabaseSettings(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		if want := []string{"fetched_at", "gen", "instance", "rgen"}; !slices.Equal(keys, want) {
+		if want := []string{"cgen", "ctv", "fetched_at", "gen", "instance", "rgen"}; !slices.Equal(keys, want) {
 			t.Errorf("a fresh database's settings keys = %q, want %q", keys, want)
 		}
 		return nil
@@ -402,7 +402,7 @@ func TestWriteAbortsWhenSchemaVersionChanged(t *testing.T) {
 	dir := t.TempDir()
 	d := openDBT(t, dir, Existing)
 	other := openDBT(t, dir, Existing)
-	if _, err := other.write.ExecContext(ctx, "PRAGMA user_version = 7"); err != nil {
+	if _, err := other.write.ExecContext(ctx, "PRAGMA user_version = 8"); err != nil {
 		t.Fatal(err)
 	}
 	ran := false
@@ -468,8 +468,8 @@ func TestMigration5To6AddsCheckMinutes(t *testing.T) {
 	mustRead(t, s, func(tx *Tx) error {
 		return tx.tx.QueryRowContext(ctx, "PRAGMA user_version").Scan(&uv)
 	})
-	if uv != 6 {
-		t.Fatalf("user_version = %d, want 6", uv)
+	if uv != latestVersion() {
+		t.Fatalf("user_version = %d, want %d", uv, latestVersion())
 	}
 	for _, id := range []int{1, 2} {
 		if got := feedRow(t, s, id).CheckMinutes; got != 0 {
@@ -484,5 +484,115 @@ func TestMigration5To6AddsCheckMinutes(t *testing.T) {
 	}
 	if got := feedRow(t, s, 2).CheckMinutes; got != 0 {
 		t.Errorf("feed 2 CheckMinutes = %d, want 0", got)
+	}
+}
+
+// Migration 7 (D136) adds the category tables, the sentinel row
+// and the ctv/cgen settings, and leaves every feed and article as it was.
+func TestMigration6To7AddsCategories(t *testing.T) {
+	dir := t.TempDir()
+	full := migrations
+	migrations = full[:2:2] // the baseline and migration 6, for the setup; cap 2 so an append cannot write into full
+	restored := false
+	restore := func() {
+		if !restored {
+			migrations, restored = full, true
+		}
+	}
+	t.Cleanup(restore)
+	d, err := openDB(ctx, dir, Migrate)
+	if err != nil {
+		t.Fatalf("openDB at version 6: %v", err)
+	}
+	if err := d.Write(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO feeds(url, title) VALUES ('https://a.example/f', 'A')`); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, `INSERT INTO articles(feed_id, fetched_at, title) VALUES (1, 100, 'T')`)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Close(); err != nil {
+		t.Fatal(err)
+	}
+	restore()
+
+	s := openAt(t, dir, Options{Mode: Migrate})
+	mustRead(t, s, func(tx *Tx) error {
+		var uv int
+		if err := tx.tx.QueryRowContext(ctx, "PRAGMA user_version").Scan(&uv); err != nil {
+			return err
+		}
+		if uv != 7 {
+			t.Errorf("user_version = %d, want 7", uv)
+		}
+		rows, err := tx.tx.QueryContext(ctx, `SELECT id, name, parent, gone FROM categories`)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		n := 0
+		for rows.Next() {
+			var id, parent, gone int
+			var name string
+			if err := rows.Scan(&id, &name, &parent, &gone); err != nil {
+				return err
+			}
+			if id != -1 || name != "" || parent != -1 || gone != 0 {
+				t.Errorf("categories row = (%d, %q, %d, %d), want (-1, \"\", -1, 0)", id, name, parent, gone)
+			}
+			n++
+		}
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		if n != 1 {
+			t.Errorf("categories has %d rows, want 1", n)
+		}
+		for _, k := range []string{"ctv", "cgen"} {
+			var v int
+			if err := tx.tx.QueryRowContext(ctx, `SELECT value FROM settings WHERE key = ?`, k).Scan(&v); err != nil {
+				return fmt.Errorf("settings %s: %w", k, err)
+			}
+			if v != 0 {
+				t.Errorf("settings %s = %d, want 0", k, v)
+			}
+		}
+		for _, tb := range []string{"category_hits", "category_sorts"} {
+			var c int
+			if err := tx.tx.QueryRowContext(ctx, `SELECT count(*) FROM `+tb).Scan(&c); err != nil {
+				return err
+			}
+			if c != 0 {
+				t.Errorf("%s has %d rows, want 0", tb, c)
+			}
+		}
+		var title string
+		var feed int
+		if err := tx.tx.QueryRowContext(ctx, `SELECT feed_id, title FROM articles WHERE id = 1`).Scan(&feed, &title); err != nil {
+			return err
+		}
+		if feed != 1 || title != "T" {
+			t.Errorf("article = (%d, %q), want (1, \"T\")", feed, title)
+		}
+		next, err := tx.nextID(ctx, "categories")
+		if err != nil {
+			return err
+		}
+		if next != 0 {
+			t.Errorf("nextID(categories) = %d, want 0", next)
+		}
+		return nil
+	})
+	var first int
+	mustWrite(t, s, func(tx *Tx) error {
+		return tx.tx.QueryRowContext(ctx, `INSERT INTO categories(name) VALUES ('x') RETURNING id`).Scan(&first)
+	})
+	if first != 0 {
+		t.Errorf("first real category id = %d, want 0", first)
+	}
+	if got := feedRow(t, s, 1).Title; got != "A" {
+		t.Errorf("feed title = %q, want A", got)
 	}
 }

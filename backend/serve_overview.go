@@ -34,6 +34,12 @@ type overviewView struct {
 	// Version is the running binary's version ("development" outside release
 	// builds — main.go's ldflags var), so the webui can label itself.
 	Version string `json:"version"`
+	// Categories are the live branches depth first, with their descriptions
+	// and counters (the state carries no description); Uncategorized is "No
+	// category"; Sorting is the sorter's health (D136).
+	Categories    []categoryView  `json:"categories"`
+	Uncategorized countsWire      `json:"uncategorized"`
+	Sorting       *sortStatusView `json:"sorting"`
 }
 
 // buildOverview projects an already-open DB into the overview snapshot. It is
@@ -55,6 +61,22 @@ func buildOverview(ctx context.Context, db *DB) (overviewView, error) {
 		return overviewView{}, err
 	}
 	lastID, err := db.LastID(ctx)
+	if err != nil {
+		return overviewView{}, err
+	}
+	cats, err := db.Categories(ctx)
+	if err != nil {
+		return overviewView{}, err
+	}
+	categories := make([]categoryView, 0, len(cats))
+	for _, c := range cats {
+		categories = append(categories, viewOfCategory(c))
+	}
+	uTotal, uUnread, err := db.tx.Uncategorized(ctx)
+	if err != nil {
+		return overviewView{}, err
+	}
+	sorting, err := viewOfSorting(ctx, db)
 	if err != nil {
 		return overviewView{}, err
 	}
@@ -103,6 +125,10 @@ func buildOverview(ctx context.Context, db *DB) (overviewView, error) {
 		Total:     total,
 		DedupDays: effectiveStoreDedup(set.DedupDays),
 		Version:   version,
+
+		Categories:    categories,
+		Uncategorized: countsWire{Total: uTotal, Unread: uUnread},
+		Sorting:       sorting,
 	}, nil
 }
 

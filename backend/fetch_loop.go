@@ -499,7 +499,8 @@ type fetchSnapshot struct {
 //     then it removes the cache sources the cycle's committed records
 //     consumed (D90); then the FTS5 merge rounds (D78), the ingest-cache
 //     sweep, the store-wide leftover sweep (D78; both sweeps once per UTC
-//     day, D89), the asset-health summary and the summary line.
+//     day, D89), the asset-health summary and the summary line; and it
+//     kicks the process's sorter, if it has one (D136).
 //
 // runFetch returns once the cycle's alerts are out. A feed
 // whose session fails costs only that feed's cycle: the others commit, the
@@ -533,6 +534,10 @@ func (o *FetchCmd) runFetch(ctx context.Context, client *http.Client, onFeed fun
 	}
 	res.progress.setSaving()
 	closeErr := o.closeCycle(ctx, res)
+	// The serving process sorts what the cycle stored (D136): a
+	// kick that never waits, so the round runs on the sorter's goroutine
+	// and never holds this cycle's slot.
+	kickSorter()
 	// Alerts still being delivered hold no slot, no lock and not the cycle
 	// end; the cycle still returns only once they are out.
 	res.alerts.Wait()

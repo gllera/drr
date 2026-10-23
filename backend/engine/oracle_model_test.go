@@ -23,6 +23,10 @@ type mArt struct {
 	read             bool
 	saved            int64 // 0: not saved; else its place in the queue
 	hits             map[string]bool
+	// cats are the article's category hits (D136): the branches
+	// its last verdict named with their ancestors, or NoCategory alone;
+	// empty while it is unsorted.
+	cats map[int64]bool
 }
 
 type model struct {
@@ -31,10 +35,12 @@ type model struct {
 	exp   map[int]int           // feed → expiry days
 	specs map[string]string     // rule → spec
 	rules map[string]*mod.Match // rule → compiled spec (mod.ParseMatch, as the engine compiles it)
+	tree  map[int64]int64       // live category branch → its parent (TopLevel at the top)
 }
 
 func newModel() *model {
-	return &model{tag: map[int]string{}, exp: map[int]int{}, specs: map[string]string{}, rules: map[string]*mod.Match{}}
+	return &model{tag: map[int]string{}, exp: map[int]int{}, specs: map[string]string{}, rules: map[string]*mod.Match{},
+		tree: map[int64]int64{}}
 }
 
 func (m *model) row(id int64) (int, bool) {
@@ -50,7 +56,8 @@ func backward(a []mArt) []mArt {
 	return out
 }
 
-// exists reports whether the lane token names a feed, tag or rule.
+// exists reports whether the lane token names a feed, tag, rule or branch
+// (the sentinel's c:none always does).
 func (m *model) exists(l Lane) bool {
 	switch l.Kind {
 	case LaneAll:
@@ -63,6 +70,9 @@ func (m *model) exists(l Lane) bool {
 	case LaneWatch:
 		_, ok := m.specs[l.Name]
 		return ok
+	case LaneCategory:
+		_, ok := m.tree[l.Category]
+		return ok || l.Category == NoCategory
 	}
 	return false
 }
@@ -78,6 +88,8 @@ func (m *model) member(a mArt, l Lane) bool {
 		return m.tag[a.feed] == l.Name
 	case LaneWatch:
 		return a.hits[l.Name]
+	case LaneCategory:
+		return a.cats[l.Category]
 	}
 	return false
 }
@@ -274,8 +286,19 @@ func (m *model) ruleUnread(r string) int64 {
 	return n
 }
 
+func (m *model) catUnread(c int64) int64 {
+	var n int64
+	for _, a := range m.arts {
+		if a.cats[c] && !a.read {
+			n++
+		}
+	}
+	return n
+}
+
 // markRead is POST /api/read: Changed lists the flipped ids; the counts are
-// those of the feeds and rules of every named id with a row (D64).
+// those of the feeds, rules and categories of every named id with a row (D64,
+// D136).
 func (m *model) markRead(ids []int64, read bool) MarkResult {
 	res := newMarkResult()
 	for _, id := range ids {
@@ -287,6 +310,9 @@ func (m *model) markRead(ids []int64, read bool) MarkResult {
 		res.Unread[a.feed] = 0
 		for r := range a.hits {
 			res.Watch[r] = 0
+		}
+		for c := range a.cats {
+			res.Categories[c] = 0
 		}
 		if a.read != read {
 			a.read = read
@@ -300,11 +326,14 @@ func (m *model) markRead(ids []int64, read bool) MarkResult {
 	for r := range res.Watch {
 		res.Watch[r] = m.ruleUnread(r)
 	}
+	for c := range res.Categories {
+		res.Categories[c] = m.catUnread(c)
+	}
 	return res
 }
 
-// markLane is POST /api/read/lane: every unread member ≤ upto; every feed's
-// and rule's count (D64).
+// markLane is POST /api/read/lane: every unread member ≤ upto; every feed's,
+// rule's and branch's count, the sentinel's included (D64, D136).
 func (m *model) markLane(l Lane, upto int64) MarkResult {
 	res := newMarkResult()
 	for i := range m.arts {
@@ -320,6 +349,10 @@ func (m *model) markLane(l Lane, upto int64) MarkResult {
 	for r := range m.specs {
 		res.Watch[r] = m.ruleUnread(r)
 	}
+	for c := range m.tree {
+		res.Categories[c] = m.catUnread(c)
+	}
+	res.Categories[NoCategory] = m.catUnread(NoCategory)
 	return res
 }
 
@@ -347,7 +380,7 @@ func (m *model) setSaved(id int64, on bool) bool {
 // that exists now (apply-forward, spec §3.4).
 func (m *model) insert(ids []int64, stamp int64, ads []ArticleData) {
 	for i, ad := range ads {
-		a := mArt{id: ids[i], fetchedAt: stamp, w: stamp, feed: ad.FeedID, title: ad.Title, hits: map[string]bool{}}
+		a := mArt{id: ids[i], fetchedAt: stamp, w: stamp, feed: ad.FeedID, title: ad.Title, hits: map[string]bool{}, cats: map[int64]bool{}}
 		if ad.Published != 0 {
 			a.w = ad.Published
 		}
@@ -360,8 +393,45 @@ func (m *model) insert(ids []int64, stamp int64, ads []ArticleData) {
 	}
 }
 
+// sort applies a batch's verdicts in order, as ApplySorts does under the
+// current tree version (D136): an article with a row gets the named
+// live branches with their ancestors as its category hits, an unknown branch
+// dropped, and NoCategory alone when nothing is left; an id with no row is
+// skipped. It reports how many verdicts replaced a set the article already
+// had with a different one.
+func (m *model) sort(vs []SortVerdict) (resorted int) {
+	for _, v := range vs {
+		i, ok := m.row(v.ID)
+		if !ok {
+			continue
+		}
+		set := map[int64]bool{}
+		for _, b := range v.Categories {
+			// Up from b to the top: TopLevel, like an unknown id, is no
+			// branch of the tree.
+			for c := b; ; {
+				parent, live := m.tree[c]
+				if !live {
+					break
+				}
+				set[c] = true
+				c = parent
+			}
+		}
+		if len(set) == 0 {
+			set[NoCategory] = true
+		}
+		a := &m.arts[i]
+		if len(a.cats) > 0 && !maps.Equal(a.cats, set) {
+			resorted++
+		}
+		a.cats = set
+	}
+	return resorted
+}
+
 // expire deletes, for every feed with exp > 0, its unsaved articles fetched
-// before now − exp days.
+// before now − exp days; their category hits go with them, as in the store.
 func (m *model) expire(now int64) {
 	m.arts = slices.DeleteFunc(m.arts, func(a mArt) bool {
 		e := m.exp[a.feed]
@@ -369,6 +439,7 @@ func (m *model) expire(now int64) {
 	})
 }
 
+// deleteFeed deletes feed f and its articles, their category hits with them.
 func (m *model) deleteFeed(f int) {
 	m.arts = slices.DeleteFunc(m.arts, func(a mArt) bool { return a.feed == f })
 	delete(m.tag, f)

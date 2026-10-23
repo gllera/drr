@@ -22,7 +22,7 @@ func TestWireConverters(t *testing.T) {
 		return string(b)
 	}
 	empty := enc(stateWireOf(engine.State{LastID: -1}))
-	if want := `{"v":2,"instance":"","gen":0,"rgen":0,"fetched_at":0,"last_id":-1,"feeds":{},"saved":[],"sf":[],"watch":{}}`; empty != want {
+	if want := `{"v":2,"instance":"","gen":0,"rgen":0,"fetched_at":0,"last_id":-1,"feeds":{},"saved":[],"sf":[],"watch":{},"categories":{},"uncategorized":{"total":0,"unread":0},"csort":false,"cgen":0}`; empty != want {
 		t.Errorf("empty state = %s, want %s", empty, want)
 	}
 	full := enc(stateWireOf(engine.State{
@@ -31,14 +31,24 @@ func TestWireConverters(t *testing.T) {
 		Feeds:  []engine.StateFeed{{ID: 7, Title: "T", URL: "https://x.example/f", Total: 2, Unread: 1}},
 		Saved:  []int64{9, 2},
 		Watch:  []engine.WatchRule{{Name: "r", Spec: "title=/zzsecret/", Since: 6, Total: 2, Unread: 1}},
+		Categories: []engine.Category{
+			{ID: 3, Parent: engine.TopLevel, Name: "offers", Description: "zzdescription", Pos: 1, Total: 4, Unread: 2},
+			{ID: 5, Parent: 3, Name: "shoes", Total: 1},
+		},
+		Uncategorized: engine.Category{ID: engine.NoCategory, Total: 7, Unread: 6},
 	}))
 	for _, frag := range []string{
 		`"feeds":{"7":{"title":"T","url":"https://x.example/f","tag":"","nt":false,"exp":0,"wm":0,"ferr":"","last_ok":0,"fail_streak":0,"last_new":0,"cb":0,"ab":0,"total":2,"unread":1}}`,
 		`"saved":[9,2]`, `"watch":{"r":{"total":2,"unread":1,"since":6}}`,
+		`"categories":{"3":{"name":"offers","parent":-1,"pos":1,"total":4,"unread":2},"5":{"name":"shoes","parent":3,"pos":0,"total":1,"unread":0}}`,
+		`"uncategorized":{"total":7,"unread":6}`,
 	} {
 		if !strings.Contains(full, frag) {
 			t.Errorf("state %s lacks %s", full, frag)
 		}
+	}
+	if strings.Contains(full, "zzdescription") {
+		t.Errorf("a category description reached the wire: %s", full)
 	}
 	if strings.Contains(full, "zzsecret") {
 		t.Errorf("a rule's spec reached the wire: %s", full)
@@ -61,7 +71,7 @@ func TestWireConverters(t *testing.T) {
 	if got, want := enc(setLaneWireOf(engine.SetPage{Truncated: true})), `{"gen":0,"rgen":0,"cards":[],"truncated":true}`; got != want {
 		t.Errorf("set lane = %s, want %s", got, want)
 	}
-	if got, want := enc(markWireOf(engine.MarkResult{RGen: 8})), `{"rgen":8,"changed":[],"unread":{},"watch":{}}`; got != want {
+	if got, want := enc(markWireOf(engine.MarkResult{RGen: 8})), `{"rgen":8,"changed":[],"unread":{},"watch":{},"cat":{}}`; got != want {
 		t.Errorf("mark = %s, want %s", got, want)
 	}
 }

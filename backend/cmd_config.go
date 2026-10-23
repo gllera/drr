@@ -12,6 +12,8 @@ type ConfigCmd struct {
 	Cycle cycleFlags `embed:"" group:"Fetch-cycle flags:"`
 	Net   netFlags   `embed:"" group:"Network flags:"`
 
+	Categorize categorizeFlags `embed:"" group:"Category sorting flags:"`
+
 	Key string `arg:"" optional:"" help:"Config key to print (omit for all)."`
 }
 
@@ -52,9 +54,14 @@ func printSecretEntries(indent string) {
 
 func (o *ConfigCmd) Run() error {
 	gv := reflect.ValueOf(*globals)
+	// The category sorter's flags are not in the globals (categorize.go): the
+	// command's own copy holds the resolved values. The key FILE'S PATH prints,
+	// never the key.
+	cv := reflect.ValueOf(o.Categorize)
 
 	if o.Key == "" {
 		printFields(gv, "", globalEnvName)
+		printFields(cv, "", globalEnvName)
 		if len(secrets) > 0 {
 			fmt.Println("secrets:")
 			printSecretEntries("  ")
@@ -84,7 +91,7 @@ func (o *ConfigCmd) Run() error {
 		}
 	}
 
-	if printFieldNamed(gv, o.Key) {
+	if printFieldNamed(gv, o.Key) || printFieldNamed(cv, o.Key) {
 		return nil
 	}
 

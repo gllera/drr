@@ -883,3 +883,84 @@ func TestPlanFeedDeletionBatch(t *testing.T) {
 			wantPlan(`SEARCH articles USING COVERING INDEX articles_feed \(feed_id=\?\)`)},
 	})
 }
+
+// Expiry and feed deletion release their articles' category hits and sorts
+// rows in set statements over the deleted ids, as they release watch hits
+// (the categories design §5.3, D136), moving every branch's
+// counters, the sentinel's included, from the DELETE's RETURNING: after the
+// expiry and after each budgeted batch no hit or sorts row names a missing
+// article, every counter equals its recount, and no mark by id reports a
+// branch through an expired article. Both move gen and never cgen: an
+// article that leaves the store leaves every lane at once, a feed's as a
+// branch's, and the reader treats a vanished card the same way in each.
+func TestExpireAndFeedDeletionReleaseCategoryHits(t *testing.T) {
+	s := openT(t, Options{})
+	old := addFeed(t, s, "https://a.example/old", func(f *NewFeed) { f.ExpireDays = 10 })
+	gone := addFeed(t, s, "https://a.example/gone")
+	offers := addCat(t, s, TopLevel, "offers")
+	shoes := addCat(t, s, offers, "shoes")
+	spain := addCat(t, s, TopLevel, "spain")
+	expired := phase(t, s, 1000, old, "o1", "o2", "o3").IDs
+	kept := phase(t, s, 1000+20*day, old, "k1").IDs
+	doomed := phase(t, s, 1000+20*day, gone, "g1", "g2", "g3", "g4").IDs
+	tv := treeVersion(t, s)
+	applySorts(t, s, tv,
+		SortVerdict{ID: expired[0], Categories: []int64{shoes}},
+		SortVerdict{ID: expired[1]},
+		SortVerdict{ID: kept[0], Categories: []int64{shoes, spain}},
+		SortVerdict{ID: doomed[0], Categories: []int64{shoes}},
+		SortVerdict{ID: doomed[1], Categories: []int64{spain}},
+		SortVerdict{ID: doomed[2]})
+	recordMisses(t, s, tv, expired[2], doomed[3]) // a pending sorts row each, no hit
+	mark(t, s, true, expired[0], doomed[0])
+	counts := func(when string, want map[int64][2]int64) {
+		t.Helper()
+		for c, w := range want {
+			if got := catCount(t, s, c); got != w {
+				t.Errorf("%s: category %d total/unread = %v, want %v", when, c, got, w)
+			}
+		}
+		requireRecount(t, s, when)
+	}
+	released := func(when string, ids ...int64) {
+		t.Helper()
+		for _, q := range []string{
+			`SELECT count(*) FROM category_hits WHERE article_id IN (SELECT value FROM json_each(?))`,
+			`SELECT count(*) FROM category_sorts WHERE article_id IN (SELECT value FROM json_each(?))`,
+		} {
+			if n := queryInt(t, s, q, jsonInts(ids)); n != 0 {
+				t.Errorf("%s: %s = %d for the deleted ids, want 0", when, q, n)
+			}
+		}
+	}
+	counts("before", map[int64][2]int64{shoes: {3, 1}, offers: {3, 1}, spain: {2, 2}, NoCategory: {2, 2}})
+
+	gen, cgen := settingsOf(t, s).Gen, cgenOf(t, s)
+	if n, _ := expire(t, s, 1000+10*day+1, ExpireBudget); n != 3 {
+		t.Fatalf("expiry deleted %d, want the 3 old rows", n)
+	}
+	released("after expiry", expired...)
+	counts("after expiry", map[int64][2]int64{shoes: {2, 1}, offers: {2, 1}, spain: {2, 2}, NoCategory: {1, 1}})
+	if g, c := settingsOf(t, s).Gen, cgenOf(t, s); g != gen+1 || c != cgen {
+		t.Errorf("expiry: gen %d → %d, cgen %d → %d; want gen +1 and cgen unmoved", gen, g, cgen, c)
+	}
+	if got := mark(t, s, true, expired...); len(got.Changed) != 0 || len(got.Categories) != 0 {
+		t.Errorf("a mark of the expired ids = changed %v, categories %v; want neither", got.Changed, got.Categories)
+	}
+
+	for i, want := range []FeedBatch{{Articles: 2}, {Articles: 2, Done: true}} {
+		gen, cgen := settingsOf(t, s).Gen, cgenOf(t, s)
+		if b := deleteBatch(t, s, gone, 2); b != want {
+			t.Fatalf("batch %d = %+v, want %+v", i, b, want)
+		}
+		released(fmt.Sprint("after batch ", i), doomed[:2*i+2]...)
+		if g, c := settingsOf(t, s).Gen, cgenOf(t, s); g != gen+1 || c != cgen {
+			t.Errorf("batch %d: gen %d → %d, cgen %d → %d; want gen +1 and cgen unmoved", i, gen, g, cgen, c)
+		}
+	}
+	counts("after the feed deletion", map[int64][2]int64{shoes: {1, 1}, offers: {1, 1}, spain: {1, 1}, NoCategory: {0, 0}})
+	if got := queryStrings(t, s, `SELECT article_id FROM category_sorts`); !slices.Equal(got, []string{fmt.Sprint(kept[0])}) {
+		t.Errorf("sorts rows left = %v, want the kept article's alone", got)
+	}
+	requireClean(t, s)
+}

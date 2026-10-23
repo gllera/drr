@@ -81,11 +81,14 @@ type feedHealthOut struct {
 	Now    int64            `json:"now" jsonschema:"The clock the grades were computed at, unix seconds."`
 	Counts feedHealthCounts `json:"counts" jsonschema:"Feeds per status among the selected feeds."`
 	Feeds  []feedHealthFeed `json:"feeds" jsonschema:"The non-healthy feeds (all selected feeds with include_healthy), crit before warn then by id."`
+	// Unsortable is the store's, whatever the feeds selected (the
+	// categories design §4, D136).
+	Unsortable int64 `json:"unsortable" jsonschema:"Articles the category sorter gave up on: the model gave no usable verdict for them 3 times (drr category sort --again tries them again). 0 without categories."`
 }
 
 // feedHealth is the drr_feed_health report at the clock now: the overview's
-// vitals graded, with the unread counts of the reader's state, both read in
-// one session.
+// vitals graded, with the unread counts of the reader's state and the
+// store's unsortable count, all read in one session.
 func feedHealth(ctx context.Context, in feedHealthIn, now int64) (feedHealthOut, error) {
 	out := feedHealthOut{Now: now, Feeds: []feedHealthFeed{}}
 	err := withDBCtx(ctx, false, func(ctx context.Context, db *DB) error {
@@ -95,6 +98,9 @@ func feedHealth(ctx context.Context, in feedHealthIn, now int64) (feedHealthOut,
 		}
 		st, err := db.Tx().State(ctx)
 		if err != nil {
+			return err
+		}
+		if out.Unsortable, err = db.Tx().UnsortableCount(ctx); err != nil {
 			return err
 		}
 		unread := make(map[int]int, len(st.Feeds))
@@ -159,7 +165,7 @@ func addHealthTools(s *mcp.Server) {
 	mcp.AddTool(s, &mcp.Tool{
 		Name:        "drr_feed_health",
 		Title:       "Feed health",
-		Description: "List the feeds that are failing or stale, graded like the reader's feed manager: error (the last fetch failed, or 3+ in a row; crit), stale (no successful fetch for 3+ days, warn; 14+ days, crit), never_fetched (no successful fetch and no error; warn). Each feed carries its error, fail streak, last success, last new article, article total and unread count; counts per status cover every selected feed. Healthy feeds are listed only with include_healthy. Reads the store only — no outbound requests, nothing is modified.",
+		Description: "List the feeds that are failing or stale, graded like the reader's feed manager: error (the last fetch failed, or 3+ in a row; crit), stale (no successful fetch for 3+ days, warn; 14+ days, crit), never_fetched (no successful fetch and no error; warn). Each feed carries its error, fail streak, last success, last new article, article total and unread count; counts per status cover every selected feed. Healthy feeds are listed only with include_healthy. unsortable counts the articles the category sorter gave up on. Reads the store only — no outbound requests, nothing is modified.",
 		Annotations: readOnlyTool(false),
 	}, mcpFeedHealth)
 }

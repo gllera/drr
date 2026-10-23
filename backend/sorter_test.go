@@ -1,0 +1,1610 @@
+package main
+
+// The sorting rounds' tests (D136, the categories design §4 and
+// §5.2): a real store and a fake Messages API (categorize_test.go's
+// fakeMessages) whose answers each test scripts, never the real API. The
+// rounds' isolation rules (sorter.go's header) are pinned here: a failing
+// batch is split in halves, two failing calls in a row are an outage that
+// marks nothing, a lone failure counts only once a later call succeeds, and
+// what a round leaves unresolved is tried first by the next one.
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"math"
+	"net/http"
+	"os"
+	"path/filepath"
+	"reflect"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+	"unicode/utf8"
+
+	"github.com/alecthomas/kong"
+
+	"drr/engine"
+	"drr/internal/jsonx"
+)
+
+// requestBatch decodes the articles one Messages request carried.
+func requestBatch(t *testing.T, body []byte) []sortArticle {
+	t.Helper()
+	var req struct {
+		Messages []struct {
+			Content []struct {
+				Text string `json:"text"`
+			} `json:"content"`
+		} `json:"messages"`
+	}
+	if err := jsonx.Unmarshal(body, &req); err != nil || len(req.Messages) != 1 || len(req.Messages[0].Content) != 1 {
+		t.Errorf("not a sorting request (%v): %s", err, body)
+		return nil
+	}
+	var arts []sortArticle
+	if err := jsonx.Unmarshal([]byte(req.Messages[0].Content[0].Text), &arts); err != nil {
+		t.Errorf("the batch is not a JSON array of articles: %v", err)
+	}
+	return arts
+}
+
+// sentBatches is the article ids of every request the fake received, in
+// request order.
+func sentBatches(t *testing.T, f *fakeMessages) [][]int64 {
+	t.Helper()
+	var out [][]int64
+	for _, r := range f.requests() {
+		var ids []int64
+		for _, a := range requestBatch(t, r.body) {
+			ids = append(ids, a.ID)
+		}
+		out = append(out, ids)
+	}
+	return out
+}
+
+// sortAnswer answers each request with paths(a) for every article it
+// carried; a nil slice leaves the article out of the answer.
+func sortAnswer(t *testing.T, paths func(a sortArticle) []string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Errorf("read the request: %v", err)
+		}
+		results := []map[string]any{}
+		for _, a := range requestBatch(t, body) {
+			if p := paths(a); p != nil {
+				results = append(results, map[string]any{"id": a.ID, "paths": p})
+			}
+		}
+		b, err := jsonEncode(map[string]any{"results": results})
+		if err != nil {
+			t.Errorf("encode the answer: %v", err)
+		}
+		replyMessage("end_turn", strings.TrimSpace(string(b)))(w, r)
+	}
+}
+
+// everyArticle answers every article with paths.
+func everyArticle(paths ...string) func(sortArticle) []string {
+	return func(sortArticle) []string { return paths }
+}
+
+// refusing answers like the model refusing any batch that holds one of bad,
+// and with paths for every article of any other batch.
+func refusing(t *testing.T, bad []int64, paths ...string) http.HandlerFunc {
+	ok := sortAnswer(t, everyArticle(paths...))
+	return func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		for _, a := range requestBatch(t, body) {
+			if slices.Contains(bad, a.ID) {
+				replyMessage("refusal", "")(w, r)
+				return
+			}
+		}
+		r.Body = io.NopCloser(strings.NewReader(string(body)))
+		ok(w, r)
+	}
+}
+
+// desc is the ids hi down to lo, a round's newest-first order.
+func desc(hi, lo int64) []int64 {
+	var out []int64
+	for id := hi; id >= lo; id-- {
+		out = append(out, id)
+	}
+	return out
+}
+
+// testFeed is the invented feed the rounds' articles come from.
+func testFeed() *Feed {
+	return &Feed{Title: "Example News", URL: "https://news.example/feed", Tag: "news"}
+}
+
+// sortFixture is a fresh store with testFeed, the given top-level branches
+// (their ids by name) and n articles fetched now, ids 0 to n-1.
+func sortFixture(t *testing.T, n int, branches ...string) (*Feed, map[string]int64) {
+	t.Helper()
+	db, _ := setupTestDB(t)
+	f := testFeed()
+	seedFeed(t, db, f)
+	ids := addBranches(t, branches...)
+	addArticles(t, f, n)
+	return f, ids
+}
+
+// addBranches adds top-level branches in a write session of their own, each
+// moving ctv.
+func addBranches(t *testing.T, names ...string) map[string]int64 {
+	t.Helper()
+	out := map[string]int64{}
+	if err := withDB(true, func(ctx context.Context, db *DB) error {
+		for _, n := range names {
+			id, err := db.Tx().AddCategory(ctx, engine.NewCategory{Parent: engine.TopLevel, Name: n})
+			if err != nil {
+				return err
+			}
+			out[n] = id
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("add branches: %v", err)
+	}
+	return out
+}
+
+// addArticles stores n articles of f fetched now, as one batch.
+func addArticles(t *testing.T, f *Feed, n int) {
+	t.Helper()
+	items := make([]*Item, n)
+	for i := range items {
+		items[i] = &Item{Feed: f, Title: fmt.Sprintf("Article %d", i), Content: "<p>Some text.</p>", Link: "https://news.example/a"}
+	}
+	putArticles(t, items...)
+}
+
+// sortRow is one category_sorts row.
+type sortRow struct {
+	tv            int64
+	state, misses int
+}
+
+// sortRows reads category_sorts through a connection of its own.
+func sortRows(t *testing.T) map[int64]sortRow {
+	t.Helper()
+	other, conn := lockConn(t)
+	defer other.Close()
+	defer conn.Close()
+	rows, err := conn.QueryContext(ctx, `SELECT article_id, tv, state, misses FROM category_sorts`)
+	if err != nil {
+		t.Fatalf("read category_sorts: %v", err)
+	}
+	defer rows.Close()
+	out := map[int64]sortRow{}
+	for rows.Next() {
+		var id int64
+		var r sortRow
+		if err := rows.Scan(&id, &r.tv, &r.state, &r.misses); err != nil {
+			t.Fatal(err)
+		}
+		out[id] = r
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+// catHits reads category_hits through a connection of its own: each
+// article's categories, ascending.
+func catHits(t *testing.T) map[int64][]int64 {
+	t.Helper()
+	other, conn := lockConn(t)
+	defer other.Close()
+	defer conn.Close()
+	rows, err := conn.QueryContext(ctx, `SELECT article_id, category FROM category_hits ORDER BY article_id, category`)
+	if err != nil {
+		t.Fatalf("read category_hits: %v", err)
+	}
+	defer rows.Close()
+	out := map[int64][]int64{}
+	for rows.Next() {
+		var id, c int64
+		if err := rows.Scan(&id, &c); err != nil {
+			t.Fatal(err)
+		}
+		out[id] = append(out[id], c)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+// treeVersion is the store's ctv.
+func treeVersion(t *testing.T) int64 {
+	t.Helper()
+	var tv int64
+	if err := withDB(false, func(ctx context.Context, db *DB) (err error) {
+		tv, err = db.CategoryTreeVersion(ctx)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return tv
+}
+
+// wantSorted fails unless exactly ids are sorted (state 1) and nothing else
+// has a sorts row.
+func wantSorted(t *testing.T, ids ...int64) {
+	t.Helper()
+	rows := sortRows(t)
+	for _, id := range ids {
+		if r, ok := rows[id]; !ok || r.state != 1 {
+			t.Errorf("article %d: sorts row %+v (present %v), want sorted", id, r, ok)
+		}
+	}
+	if len(rows) != len(ids) {
+		t.Errorf("%d sorts rows, want %d: %v", len(rows), len(ids), rows)
+	}
+}
+
+func newTestSorter(t *testing.T, baseURL string, calls int) *sorter {
+	t.Helper()
+	f := testCategorizeFlags(t, baseURL)
+	f.CategorizeCalls = calls
+	s, err := newSorter(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+// allRound runs one round over every id with the sorter's budget.
+func allRound(t *testing.T, s *sorter) (int, error) {
+	t.Helper()
+	return s.round(ctx, 0, math.MaxInt64, s.calls)
+}
+
+// setProcSorter installs s as the process's sorter for one test.
+func setProcSorter(t *testing.T, s *sorter) {
+	t.Helper()
+	procSorter = s
+	t.Cleanup(func() { procSorter = nil })
+}
+
+// runSorter runs s.run on a goroutine until the returned stop, which
+// cancels it and waits for it to return (also a cleanup).
+func runSorter(t *testing.T, s *sorter) (stop func()) {
+	t.Helper()
+	c, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		s.run(c)
+	}()
+	stop = sync.OnceFunc(func() {
+		cancel()
+		select {
+		case <-done:
+		case <-time.After(10 * time.Second):
+			t.Error("the sorter did not stop")
+		}
+	})
+	t.Cleanup(stop)
+	return stop
+}
+
+// heldMessages is a fake whose first request waits at the fake until the
+// returned release (or the client's cancellation), then answers through
+// reply like every later request. arrived closes when the first request is
+// in.
+func heldMessages(t *testing.T, reply http.HandlerFunc) (f *fakeMessages, arrived <-chan struct{}, release func()) {
+	t.Helper()
+	in, out := make(chan struct{}), make(chan struct{})
+	var first atomic.Bool
+	f = newFakeMessages(t, func(w http.ResponseWriter, r *http.Request) {
+		if first.CompareAndSwap(false, true) {
+			close(in)
+			select {
+			case <-out:
+			case <-r.Context().Done():
+				return
+			}
+		}
+		reply(w, r)
+	})
+	release = sync.OnceFunc(func() { close(out) })
+	t.Cleanup(release) // runs before the server's Close, which waits for the handler
+	return f, in, release
+}
+
+type roundResult struct {
+	n   int
+	err error
+}
+
+// startRound runs allRound on a goroutine.
+func startRound(t *testing.T, s *sorter) <-chan roundResult {
+	t.Helper()
+	done := make(chan roundResult, 1)
+	go func() {
+		n, err := s.round(ctx, 0, math.MaxInt64, s.calls)
+		done <- roundResult{n, err}
+	}()
+	return done
+}
+
+func waitRound(t *testing.T, done <-chan roundResult) roundResult {
+	t.Helper()
+	select {
+	case r := <-done:
+		return r
+	case <-time.After(10 * time.Second):
+		t.Fatal("the round did not end")
+		return roundResult{}
+	}
+}
+
+func TestRoundSortsNewestFirstInBatchesOf100(t *testing.T) {
+	_, br := sortFixture(t, 250, "offers")
+	fake := newFakeMessages(t, sortAnswer(t, everyArticle("offers")))
+	s := newTestSorter(t, fake.srv.URL, 10)
+	n, err := allRound(t, s)
+	if err != nil || n != 250 {
+		t.Fatalf("round = %d, %v; want 250 sorted", n, err)
+	}
+	if got, want := sentBatches(t, fake), [][]int64{desc(249, 150), desc(149, 50), desc(49, 0)}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("batches = %v, want three of 100, 100 and 50, newest first", got)
+	}
+	wantSorted(t, desc(249, 0)...)
+	tv := treeVersion(t)
+	for id, r := range sortRows(t) {
+		if r.tv != tv {
+			t.Fatalf("article %d sorted under tv %d, want %d", id, r.tv, tv)
+		}
+	}
+	for id, cats := range catHits(t) {
+		if !slices.Equal(cats, []int64{br["offers"]}) {
+			t.Fatalf("article %d hits %v, want offers", id, cats)
+		}
+	}
+	st := s.status()
+	if st.LastOK == 0 || st.LastFailure != 0 || st.LastError != "" || st.Failures != 0 || st.Config != "" {
+		t.Fatalf("status = %+v, want a success", st)
+	}
+	// replyMessage bills 900 input and 40 output tokens a call.
+	if st.Calls != 3 || st.InputTokens != 2700 || st.OutputTokens != 120 {
+		t.Fatalf("usage = %d calls, %d in, %d out; want 3, 2700, 120", st.Calls, st.InputTokens, st.OutputTokens)
+	}
+}
+
+func TestRoundRespectsTheCallBudget(t *testing.T) {
+	sortFixture(t, 350, "offers")
+	fake := newFakeMessages(t, sortAnswer(t, everyArticle("offers")))
+	s := newTestSorter(t, fake.srv.URL, 3)
+	if n, err := allRound(t, s); err != nil || n != 300 {
+		t.Fatalf("round = %d, %v; want 300 sorted", n, err)
+	}
+	if got, want := sentBatches(t, fake), [][]int64{desc(349, 250), desc(249, 150), desc(149, 50)}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("batches = %v, want the newest 300 in three calls", got)
+	}
+	wantSorted(t, desc(349, 50)...)
+	// The next round drains what the budget left.
+	if n, err := allRound(t, s); err != nil || n != 50 {
+		t.Fatalf("second round = %d, %v; want the oldest 50", n, err)
+	}
+	if got := sentBatches(t, fake); !reflect.DeepEqual(got[3:], [][]int64{desc(49, 0)}) {
+		t.Fatalf("second round's batches = %v, want 49..0", got[3:])
+	}
+	wantSorted(t, desc(349, 0)...)
+}
+
+func TestRoundIgnoresOlderThanTheWindow(t *testing.T) {
+	db, _ := setupTestDB(t)
+	f := testFeed()
+	seedFeed(t, db, f)
+	addBranches(t, "offers")
+	old := time.Now().Add(-8 * 24 * time.Hour).Unix()
+	putArticlesAt(t, old, &Item{Feed: f, Title: "Old 0"}, &Item{Feed: f, Title: "Old 1"}, &Item{Feed: f, Title: "Old 2"})
+	fake := newFakeMessages(t, sortAnswer(t, everyArticle("offers")))
+	s := newTestSorter(t, fake.srv.URL, 10)
+	// Nothing in the window: no call at all.
+	if n, err := s.windowRound(ctx); err != nil || n != 0 {
+		t.Fatalf("round over an empty window = %d, %v", n, err)
+	}
+	if n := len(fake.requests()); n != 0 {
+		t.Fatalf("%d requests for articles older than the window, want none", n)
+	}
+	addArticles(t, f, 2)
+	if n, err := s.windowRound(ctx); err != nil || n != 2 {
+		t.Fatalf("round = %d, %v; want the 2 recent articles", n, err)
+	}
+	if got := sentBatches(t, fake); !reflect.DeepEqual(got, [][]int64{{4, 3}}) {
+		t.Fatalf("batches = %v, want only the recent 4 and 3", got)
+	}
+	wantSorted(t, 4, 3)
+}
+
+// Review Focus 4: a key configured but an empty tree makes no API call and
+// marks nothing sorted, so the first branch added gets the week sorted.
+func TestRoundWithEmptyTreeMakesNoCall(t *testing.T) {
+	sortFixture(t, 3)
+	fake := newFakeMessages(t, sortAnswer(t, everyArticle("offers")))
+	s := newTestSorter(t, fake.srv.URL, 10)
+	if n, err := allRound(t, s); err != nil || n != 0 {
+		t.Fatalf("round = %d, %v; want nothing sorted, no error", n, err)
+	}
+	if n, err := s.windowRound(ctx); err != nil || n != 0 {
+		t.Fatalf("window round = %d, %v; want nothing sorted, no error", n, err)
+	}
+	if n := len(fake.requests()); n != 0 {
+		t.Fatalf("%d requests with an empty tree, want none", n)
+	}
+	if rows := sortRows(t); len(rows) != 0 {
+		t.Fatalf("sorts rows %v with an empty tree, want none", rows)
+	}
+	addBranches(t, "offers")
+	if n, err := s.windowRound(ctx); err != nil || n != 3 {
+		t.Fatalf("round after the first branch = %d, %v; want all 3", n, err)
+	}
+	wantSorted(t, 2, 1, 0)
+}
+
+func TestRoundIsolatesABadArticle(t *testing.T) {
+	const x = 3
+	f, _ := sortFixture(t, 10, "offers")
+	logs := captureLogs(t)
+	fake := newFakeMessages(t, refusing(t, []int64{x}, "offers"))
+	s := newTestSorter(t, fake.srv.URL, 10)
+	n, err := allRound(t, s)
+	if err != nil || n != 9 {
+		t.Fatalf("round = %d, %v; want the 9 others sorted", n, err)
+	}
+	// The batch fails, then its halves are tried, down to x alone:
+	// 10 → 5 + 5 → 2 + 3 → 1 + 1.
+	want := [][]int64{desc(9, 0), desc(9, 5), desc(4, 0), {4, 3}, {2, 1, 0}, {4}, {3}}
+	if got := sentBatches(t, fake); !reflect.DeepEqual(got, want) {
+		t.Fatalf("batches = %v, want %v", got, want)
+	}
+	rows := sortRows(t)
+	if r := rows[x]; r.state != 0 || r.misses != 1 {
+		t.Fatalf("article %d: %+v, want one miss", x, r)
+	}
+	for _, id := range []int64{9, 8, 7, 6, 5, 4, 2, 1, 0} {
+		if rows[id].state != 1 {
+			t.Fatalf("article %d: %+v, want sorted", id, rows[id])
+		}
+	}
+	if st := s.status(); st.Failures != 0 || st.LastError != "" {
+		t.Fatalf("status = %+v: an isolated article is no failed round", st)
+	}
+	// Each cycle brings new articles. x goes alone, first, and the new
+	// article's success after it pins the failure on x: 3 misses make it
+	// unsortable.
+	for round, next := 2, int64(10); round <= 3; round, next = round+1, next+1 {
+		before := len(fake.requests())
+		addArticles(t, f, 1)
+		if n, err := allRound(t, s); err != nil || n != 1 {
+			t.Fatalf("round %d = %d, %v; want the new article sorted", round, n, err)
+		}
+		if got := sentBatches(t, fake)[before:]; !reflect.DeepEqual(got, [][]int64{{x}, {next}}) {
+			t.Fatalf("round %d's batches = %v, want x alone, then the new article", round, got)
+		}
+		if r := sortRows(t)[x]; r.misses != round {
+			t.Fatalf("round %d: article %d %+v, want %d misses", round, x, r, round)
+		}
+	}
+	if r := sortRows(t)[x]; r.state != 2 {
+		t.Fatalf("article %d after 3 misses: %+v, want unsortable", x, r)
+	}
+	if !strings.Contains(logs.String(), "unsortable") || !strings.Contains(logs.String(), fmt.Sprintf("ids=[%d]", x)) {
+		t.Fatalf("no WARN names the unsortable article:\n%s", logs)
+	}
+	if _, ok := catHits(t)[x]; ok {
+		t.Fatalf("the unsortable article holds hits: %v", catHits(t)[x])
+	}
+	before := len(fake.requests())
+	addArticles(t, f, 1)
+	if n, err := allRound(t, s); err != nil || n != 1 {
+		t.Fatalf("round 4 = %d, %v", n, err)
+	}
+	if got := sentBatches(t, fake)[before:]; !reflect.DeepEqual(got, [][]int64{{12}}) {
+		t.Fatalf("round 4's batches = %v, want only the new article: an unsortable article is sent no more", got)
+	}
+}
+
+// A failure the batch could cause (here a 400 on every call, which no SDK
+// retry repeats) is isolated, and both halves failing too is an outage: the
+// round stops and marks nothing (spec §4).
+func TestRoundTreatsBothHalvesFailingAsOutage(t *testing.T) {
+	sortFixture(t, 4, "offers")
+	fake := newFakeMessages(t, replyAPIError(http.StatusBadRequest, "invalid_request_error", "bad request"))
+	s := newTestSorter(t, fake.srv.URL, 10)
+	n, err := allRound(t, s)
+	if err == nil || errors.Is(err, errCategorizeConfig) || errors.Is(err, errCategorizeTransient) || n != 0 {
+		t.Fatalf("round = %d, %v; want a failed round, neither a configuration nor a temporary error", n, err)
+	}
+	// Three calls (the batch and its two halves), then the round stops.
+	want := [][]int64{desc(3, 0), {3, 2}, {1, 0}}
+	if got := sentBatches(t, fake); !reflect.DeepEqual(got, want) {
+		t.Fatalf("batches = %v, want %v", got, want)
+	}
+	if rows := sortRows(t); len(rows) != 0 {
+		t.Fatalf("an outage marked %v, want nothing", rows)
+	}
+	st := s.status()
+	if st.Failures != 1 || st.LastFailure == 0 || st.LastError == "" || st.LastOK != 0 || st.Config != "" {
+		t.Fatalf("status = %+v, want one failed round", st)
+	}
+	if got, want := carryShape(s), []string{"failed 3..2/2", "failed 1..0/2"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("carry = %v, want the two halves %v", got, want)
+	}
+}
+
+// temporaryFailure is one temporary failure of a call, after the SDK's
+// retries: a rate limit, a server error, or the call's own timeout (the
+// fake holds the request until the client gives up on it).
+type temporaryFailure struct {
+	name    string
+	reply   http.HandlerFunc
+	timeout time.Duration // the sorter's --categorize-timeout; 0 keeps the test default
+}
+
+func temporaryFailures() []temporaryFailure {
+	return []temporaryFailure{
+		{"429", replyAPIError(http.StatusTooManyRequests, "rate_limit_error", "rate limited"), 0},
+		{"500", replyAPIError(http.StatusInternalServerError, "api_error", "internal"), 0},
+		{"timeout", func(_ http.ResponseWriter, r *http.Request) { <-r.Context().Done() }, time.Second},
+	}
+}
+
+// newTimedSorter is newTestSorter with the call timeout timeout (0 keeps the
+// test default).
+func newTimedSorter(t *testing.T, baseURL string, calls int, timeout time.Duration) *sorter {
+	t.Helper()
+	f := testCategorizeFlags(t, baseURL)
+	f.CategorizeCalls = calls
+	if timeout > 0 {
+		f.CategorizeTimeout = timeout
+	}
+	s, err := newSorter(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+// A temporary error says nothing about the batch, so it never counts against
+// an article, even right after a successful call, where an article's own
+// failure would: the round stops as on an outage, the carry keeps what the
+// call was trying, and nothing is marked (D136). Three places
+// would otherwise count a miss: a lone suspect tried right after a success,
+// the second half of a split after the first half's success, and the first
+// half, which the second half's success would answer for.
+func TestRoundTemporaryFailureCountsNoMiss(t *testing.T) {
+	for _, tf := range temporaryFailures() {
+		for _, c := range []struct {
+			name string
+			n    int   // the fixture's articles
+			x    int64 // the article whose own call fails temporarily
+			// lone: a first round makes x a lone suspect (its call of its own
+			// refused, with no success to tell it from an outage), and then
+			// article n arrives.
+			lone   bool
+			calls  [][]int64 // the (last) round's calls
+			sorted []int64
+			carry  []string
+		}{
+			{"a lone suspect after a success", 1, 0, true, [][]int64{{1}, {0}}, []int64{1}, []string{"alone 0..0/1"}},
+			{"a second half after the first's success", 2, 0, false, [][]int64{{1, 0}, {1}, {0}}, []int64{1}, []string{"alone 0..0/1 proven"}},
+			{"a first half the second would answer for", 2, 1, false, [][]int64{{1, 0}, {1}}, nil, []string{"failed 1..0/2"}},
+		} {
+			t.Run(tf.name+"/"+c.name, func(t *testing.T) {
+				f, _ := sortFixture(t, c.n, "offers")
+				var temporary atomic.Bool
+				temporary.Store(!c.lone)
+				ok := sortAnswer(t, everyArticle("offers"))
+				fake := newFakeMessages(t, func(w http.ResponseWriter, r *http.Request) {
+					body, _ := io.ReadAll(r.Body)
+					r.Body = io.NopCloser(strings.NewReader(string(body)))
+					var ids []int64
+					for _, a := range requestBatch(t, body) {
+						ids = append(ids, a.ID)
+					}
+					switch {
+					case temporary.Load() && slices.Equal(ids, []int64{c.x}):
+						tf.reply(w, r)
+					case slices.Contains(ids, c.x):
+						replyMessage("refusal", "")(w, r)
+					default:
+						ok(w, r)
+					}
+				})
+				s := newTimedSorter(t, fake.srv.URL, 10, tf.timeout)
+				failures := 1
+				if c.lone {
+					if _, err := allRound(t, s); err == nil {
+						t.Fatal("the first round, x's refused call alone, succeeded")
+					}
+					if got := carryShape(s); !reflect.DeepEqual(got, []string{"alone 0..0/1"}) {
+						t.Fatalf("after the first round: carry = %v, want x alone", got)
+					}
+					addArticles(t, f, 1)
+					temporary.Store(true)
+					failures++
+				}
+				before := len(fake.requests())
+				n, err := allRound(t, s)
+				if !errors.Is(err, errCategorizeTransient) || errors.Is(err, errCategorizeConfig) || n != len(c.sorted) {
+					t.Fatalf("round = %d, %v; want %d sorted and a temporary failure", n, err, len(c.sorted))
+				}
+				if got := roundCalls(t, fake, before); !reflect.DeepEqual(got, c.calls) {
+					t.Fatalf("calls = %v, want %v", got, c.calls)
+				}
+				rows := sortRows(t)
+				if r, has := rows[c.x]; has {
+					t.Fatalf("article %d: %+v, want no sorts row: a temporary failure is no miss", c.x, r)
+				}
+				wantSorted(t, c.sorted...)
+				if got := carryShape(s); !reflect.DeepEqual(got, c.carry) {
+					t.Fatalf("carry = %v, want %v", got, c.carry)
+				}
+				if st := s.status(); st.Failures != failures || st.Config != "" {
+					t.Fatalf("status = %+v, want %d failed rounds", st, failures)
+				}
+			})
+		}
+	}
+}
+
+// A temporary error on a round's first call stops the round there: the
+// batch is not split, nothing is marked, and the batch is held whole, so the
+// first call that is answered sorts it (D136).
+func TestRoundStopsAtATemporaryError(t *testing.T) {
+	sortFixture(t, 4, "offers")
+	var up atomic.Bool
+	ok := sortAnswer(t, everyArticle("offers"))
+	down := replyAPIError(529, "overloaded_error", "overloaded")
+	fake := newFakeMessages(t, func(w http.ResponseWriter, r *http.Request) {
+		if up.Load() {
+			ok(w, r)
+			return
+		}
+		down(w, r)
+	})
+	s := newTestSorter(t, fake.srv.URL, 10)
+	n, err := allRound(t, s)
+	if !errors.Is(err, errCategorizeTransient) || n != 0 {
+		t.Fatalf("round = %d, %v; want a temporary failure", n, err)
+	}
+	// One call, tried three times by the SDK's retries.
+	b := desc(3, 0)
+	if got := sentBatches(t, fake); !reflect.DeepEqual(got, [][]int64{b, b, b}) {
+		t.Fatalf("batches = %v, want the one batch, unsplit", got)
+	}
+	if rows := sortRows(t); len(rows) != 0 {
+		t.Fatalf("a temporary error marked %v, want nothing", rows)
+	}
+	if got := carryShape(s); !reflect.DeepEqual(got, []string{"held 3..0/4"}) {
+		t.Fatalf("carry = %v, want the batch held whole", got)
+	}
+	if st := s.status(); st.Failures != 1 || st.LastError == "" || st.Config != "" {
+		t.Fatalf("status = %+v, want one failed round", st)
+	}
+	up.Store(true)
+	before := len(fake.requests())
+	if n, err := allRound(t, s); err != nil || n != 4 {
+		t.Fatalf("round with the API up = %d, %v; want all 4", n, err)
+	}
+	if got := roundCalls(t, fake, before); !reflect.DeepEqual(got, [][]int64{b}) {
+		t.Fatalf("calls = %v, want the held batch in one call", got)
+	}
+	wantSorted(t, 3, 2, 1, 0)
+}
+
+// However long a temporary outage lasts, every round makes one call and
+// splits nothing, from the first round on; the carry holds the window's
+// articles in whole batches, and the first round the API answers sorts them
+// in as many calls as full batches take (D136).
+func TestRoundRidesATemporaryOutage(t *testing.T) {
+	f, _ := sortFixture(t, 150, "offers")
+	var up atomic.Bool
+	ok := sortAnswer(t, everyArticle("offers"))
+	down := replyAPIError(http.StatusServiceUnavailable, "api_error", "unavailable")
+	fake := newFakeMessages(t, func(w http.ResponseWriter, r *http.Request) {
+		if up.Load() {
+			ok(w, r)
+			return
+		}
+		down(w, r)
+	})
+	s := newTestSorter(t, fake.srv.URL, 10)
+	outageRound := func(i int, want []int64, carry ...string) {
+		t.Helper()
+		before := len(fake.requests())
+		if _, err := allRound(t, s); !errors.Is(err, errCategorizeTransient) {
+			t.Fatalf("outage round %d = %v, want a temporary failure", i, err)
+		}
+		if got := roundCalls(t, fake, before); !reflect.DeepEqual(got, [][]int64{want}) {
+			t.Fatalf("outage round %d's calls = %v, want one call of %v", i, got, want)
+		}
+		if got := carryShape(s); !reflect.DeepEqual(got, carry) {
+			t.Fatalf("after outage round %d: carry = %v, want %v", i, got, carry)
+		}
+	}
+	// The first batch fails and is held; the next round probes with the
+	// next fresh batch, held too; then the probe is a held batch.
+	outageRound(1, desc(149, 50), "held 149..50/100")
+	outageRound(2, desc(49, 0), "held 49..0/50", "held 149..50/100")
+	for i := 3; i <= 6; i++ {
+		outageRound(i, desc(49, 0), "held 49..0/50", "held 149..50/100")
+	}
+	addArticles(t, f, 2)
+	// An arrival is the probe, held too; the other held articles are
+	// carried in full batches, newest first.
+	outageRound(7, desc(151, 150), "held 151..150/2", "held 149..50/100", "held 49..0/50")
+	if rows := sortRows(t); len(rows) != 0 {
+		t.Fatalf("7 outage rounds marked %v, want nothing", rows)
+	}
+	up.Store(true)
+	before := len(fake.requests())
+	n, err := allRound(t, s)
+	if err != nil || n != 152 {
+		t.Fatalf("recovered round = %d, %v; want all 152", n, err)
+	}
+	want := [][]int64{desc(151, 150), desc(149, 50), desc(49, 0)}
+	if got := roundCalls(t, fake, before); !reflect.DeepEqual(got, want) {
+		t.Fatalf("recovered round's calls = %v, want %v", got, want)
+	}
+	if got := carryShape(s); len(got) != 0 {
+		t.Fatalf("carry after recovery = %v, want none", got)
+	}
+}
+
+// roundCalls is the calls the fake received since request before, one per
+// call: the SDK's retries of a failed call collapse into it.
+func roundCalls(t *testing.T, f *fakeMessages, before int) [][]int64 {
+	t.Helper()
+	var out [][]int64
+	for _, b := range sentBatches(t, f)[before:] {
+		if len(out) == 0 || !slices.Equal(out[len(out)-1], b) {
+			out = append(out, b)
+		}
+	}
+	return out
+}
+
+// carryShape is what the sorter carries to its next round, one
+// "<kind> <first>..<last>/<count>[ proven]" per group.
+func carryShape(s *sorter) []string {
+	names := map[groupKind]string{groupFresh: "fresh", groupFailed: "failed", groupAlone: "alone", groupHeld: "held"}
+	var out []string
+	for _, g := range s.carry {
+		p := ""
+		if g.proven {
+			p = " proven"
+		}
+		out = append(out, fmt.Sprintf("%s %d..%d/%d%s", names[g.kind], g.ids[0], g.ids[len(g.ids)-1], len(g.ids), p))
+	}
+	return out
+}
+
+// However long an outage of failures the batch could cause lasts (here a
+// 400 on every call), each round after the first makes one call, a probe,
+// and splits nothing, so the carry never fragments: it holds the two halves
+// the first round stopped at and grows only by the articles that arrive
+// meanwhile, held whole. The first round the API answers sorts everything,
+// the halves in a few calls and the rest in full batches (D136).
+// A temporary error never splits at all (TestRoundRidesATemporaryOutage).
+func TestRoundProbesThroughALongOutage(t *testing.T) {
+	f, _ := sortFixture(t, 250, "offers")
+	var up atomic.Bool
+	ok := sortAnswer(t, everyArticle("offers"))
+	down := replyAPIError(http.StatusBadRequest, "invalid_request_error", "bad request")
+	fake := newFakeMessages(t, func(w http.ResponseWriter, r *http.Request) {
+		if up.Load() {
+			ok(w, r)
+			return
+		}
+		down(w, r)
+	})
+	s := newTestSorter(t, fake.srv.URL, 10)
+	outageRound := func(i int, want [][]int64) {
+		t.Helper()
+		before, calls := len(fake.requests()), s.status().Calls
+		if _, err := allRound(t, s); err == nil {
+			t.Fatalf("outage round %d succeeded", i)
+		}
+		got := roundCalls(t, fake, before)
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("outage round %d's calls = %v, want %v", i, got, want)
+		}
+		if n := s.status().Calls - calls; n != int64(len(want)) {
+			t.Fatalf("outage round %d: %d calls, want %d", i, n, len(want))
+		}
+	}
+	wantCarry := func(i int, want ...string) {
+		t.Helper()
+		if got := carryShape(s); !reflect.DeepEqual(got, want) {
+			t.Fatalf("after outage round %d: carry = %v, want %v", i, got, want)
+		}
+	}
+	// Round 1 has no carry: the batch and both its halves fail.
+	outageRound(1, [][]int64{desc(249, 150), desc(249, 200), desc(199, 150)})
+	wantCarry(1, "failed 249..200/50", "failed 199..150/50")
+	// Then each round's one call is a probe: the newest fresh batch, which
+	// is held...
+	outageRound(2, [][]int64{desc(149, 50)})
+	outageRound(3, [][]int64{desc(49, 0)})
+	// ...and with nothing fresh, the first half sent unchanged.
+	steady := []string{"failed 249..200/50", "failed 199..150/50", "held 149..50/100", "held 49..0/50"}
+	for i := 4; i <= 19; i++ {
+		outageRound(i, [][]int64{desc(249, 200)})
+		wantCarry(i, steady...)
+	}
+	// Articles that arrive during the outage are the next probe, held too.
+	addArticles(t, f, 5)
+	outageRound(20, [][]int64{desc(254, 250)})
+	wantCarry(20, "held 254..250/5", "failed 249..200/50", "failed 199..150/50", "held 149..50/100", "held 49..0/50")
+	steady = []string{"failed 249..200/50", "failed 199..150/50", "held 254..55/100", "held 54..0/55"}
+	for i := 21; i <= 40; i++ {
+		outageRound(i, [][]int64{desc(249, 200)})
+		wantCarry(i, steady...)
+	}
+	if rows := sortRows(t); len(rows) != 0 {
+		t.Fatalf("40 outage rounds marked %v, want nothing", rows)
+	}
+	if st := s.status(); st.Failures != 40 {
+		t.Fatalf("failures = %d, want 40", st.Failures)
+	}
+	// The API answers again: the probe (the first half, whole), the other
+	// half in two, and the held articles in full batches.
+	up.Store(true)
+	before := len(fake.requests())
+	n, err := allRound(t, s)
+	if err != nil || n != 255 {
+		t.Fatalf("recovered round = %d, %v; want all 255 sorted", n, err)
+	}
+	held := append(desc(254, 250), desc(149, 55)...)
+	want := [][]int64{desc(249, 200), desc(199, 175), desc(174, 150), held, desc(54, 0)}
+	if got := roundCalls(t, fake, before); !reflect.DeepEqual(got, want) {
+		t.Fatalf("recovered round's calls = %v, want %v", got, want)
+	}
+	if got := carryShape(s); len(got) != 0 {
+		t.Fatalf("carry after recovery = %v, want none", got)
+	}
+	if st := s.status(); st.Failures != 0 || st.LastError != "" {
+		t.Fatalf("status = %+v, want a success", st)
+	}
+	// And the next round is an ordinary one.
+	addArticles(t, f, 3)
+	before = len(fake.requests())
+	if n, err := allRound(t, s); err != nil || n != 3 {
+		t.Fatalf("next round = %d, %v", n, err)
+	}
+	if got := roundCalls(t, fake, before); !reflect.DeepEqual(got, [][]int64{desc(257, 255)}) {
+		t.Fatalf("next round's calls = %v, want one batch", got)
+	}
+}
+
+func TestRoundStopsOnConfigError(t *testing.T) {
+	sortFixture(t, 3, "offers")
+	var keyOK atomic.Bool
+	ok := sortAnswer(t, everyArticle("offers"))
+	refused := replyAPIError(http.StatusUnauthorized, "authentication_error", "invalid x-api-key")
+	fake := newFakeMessages(t, func(w http.ResponseWriter, r *http.Request) {
+		if keyOK.Load() {
+			ok(w, r)
+			return
+		}
+		refused(w, r)
+	})
+	s := newTestSorter(t, fake.srv.URL, 10)
+	if n, err := allRound(t, s); !errors.Is(err, errCategorizeConfig) || n != 0 {
+		t.Fatalf("round = %d, %v; want a configuration error", n, err)
+	}
+	if n := len(fake.requests()); n != 1 {
+		t.Fatalf("%d requests, want 1: a configuration error is no batch's to isolate", n)
+	}
+	if rows := sortRows(t); len(rows) != 0 {
+		t.Fatalf("a configuration error marked %v, want nothing", rows)
+	}
+	st := s.status()
+	if !strings.Contains(st.Config, "--categorize-key-file") || st.Failures != 1 || st.LastError == "" {
+		t.Fatalf("status = %+v, want the configuration error recorded", st)
+	}
+	// Later rounds and kicks make no request, even once the key works.
+	keyOK.Store(true)
+	if _, err := allRound(t, s); !errors.Is(err, errCategorizeConfig) {
+		t.Fatalf("a later round = %v, want the configuration error again", err)
+	}
+	setProcSorter(t, s)
+	stop := runSorter(t, s)
+	kickSorter()
+	eventually(t, "the kick taken", func() bool { return len(s.kick) == 0 })
+	kickSorter()
+	eventually(t, "the second kick taken", func() bool { return len(s.kick) == 0 })
+	stop()
+	if n := len(fake.requests()); n != 1 {
+		t.Fatalf("%d requests after the configuration error, want still 1", n)
+	}
+	if st := s.status(); st.Failures != 1 {
+		t.Fatalf("failures = %d: a stopped sorter's skipped rounds are not failures", st.Failures)
+	}
+	// A restart (a new sorter) tries again.
+	if n, err := allRound(t, newTestSorter(t, fake.srv.URL, 10)); err != nil || n != 3 {
+		t.Fatalf("round after a restart = %d, %v; want all 3", n, err)
+	}
+}
+
+func TestRoundDiscardsAnswerAfterTreeEdit(t *testing.T) {
+	// The test holds call number held; its answer, like every earlier one,
+	// names offers, and every later one names misc, the branch the edit
+	// adds.
+	setup := func(t *testing.T, articles int, held int32) (*fakeMessages, *sorter, <-chan struct{}, func()) {
+		sortFixture(t, articles, "offers")
+		in, out := make(chan struct{}), make(chan struct{})
+		var seen atomic.Int32
+		offers := sortAnswer(t, everyArticle("offers"))
+		misc := sortAnswer(t, everyArticle("misc"))
+		fake := newFakeMessages(t, func(w http.ResponseWriter, r *http.Request) {
+			n := seen.Add(1)
+			if n == held {
+				close(in)
+				select {
+				case <-out:
+				case <-r.Context().Done():
+					return
+				}
+			}
+			if n <= held {
+				offers(w, r)
+				return
+			}
+			misc(w, r)
+		})
+		release := sync.OnceFunc(func() { close(out) })
+		t.Cleanup(release)
+		return fake, newTestSorter(t, fake.srv.URL, 3), in, release
+	}
+	wantMisc := func(t *testing.T, misc int64, ids []int64) {
+		t.Helper()
+		wantSorted(t, ids...)
+		tv := treeVersion(t)
+		for id, r := range sortRows(t) {
+			if r.tv != tv {
+				t.Fatalf("article %d sorted under tv %d, want the new tree's %d", id, r.tv, tv)
+			}
+		}
+		for id, cats := range catHits(t) {
+			if !slices.Equal(cats, []int64{misc}) {
+				t.Fatalf("article %d hits %v, want misc (%d) alone: a stale answer was written", id, cats, misc)
+			}
+		}
+	}
+
+	t.Run("the next round sorts it", func(t *testing.T) {
+		// The round's third and last call is the one held.
+		fake, s, arrived, release := setup(t, 300, 3)
+		done := startRound(t, s)
+		within(t, arrived, "the round's last call")
+		misc := addBranches(t, "misc")["misc"]
+		release()
+		if r := waitRound(t, done); r.err != nil || r.n != 200 {
+			t.Fatalf("round = %d, %v; want the first 200 sorted, no error", r.n, r.err)
+		}
+		rows := sortRows(t)
+		for _, id := range desc(99, 0) {
+			if _, ok := rows[id]; ok {
+				t.Fatalf("article %d of the stale batch: sorts row %+v, want none", id, rows[id])
+			}
+		}
+		if hits := catHits(t); len(hits) != 200 {
+			t.Fatalf("%d articles hold hits, want the 200 answered before the edit", len(hits))
+		}
+		// Under the new tree every article is unsorted again: the next
+		// round sorts all 300 under it.
+		if n, err := allRound(t, s); err != nil || n != 300 {
+			t.Fatalf("next round = %d, %v; want all 300 under the new tree", n, err)
+		}
+		reqs := fake.requests()
+		if len(reqs) != 6 || !strings.Contains(string(reqs[3].body), `"misc"`) {
+			t.Fatalf("%d requests; the next round's must offer the new branch", len(reqs))
+		}
+		wantMisc(t, misc, desc(299, 0))
+	})
+
+	t.Run("a round with budget left reads the tree again", func(t *testing.T) {
+		fake, s, arrived, release := setup(t, 3, 1)
+		done := startRound(t, s)
+		within(t, arrived, "the round's call")
+		misc := addBranches(t, "misc")["misc"]
+		release()
+		if r := waitRound(t, done); r.err != nil || r.n != 3 {
+			t.Fatalf("round = %d, %v; want all 3 sorted after reading the tree again", r.n, r.err)
+		}
+		if n := len(fake.requests()); n != 2 {
+			t.Fatalf("%d requests, want 2: the discarded call and its resend", n)
+		}
+		wantMisc(t, misc, []int64{2, 1, 0})
+	})
+}
+
+func TestRoundNeverHoldsTheWriteLockDuringTheCall(t *testing.T) {
+	f, _ := sortFixture(t, 3, "offers")
+	fake, arrived, release := heldMessages(t, sortAnswer(t, everyArticle("offers")))
+	s := newTestSorter(t, fake.srv.URL, 10)
+	done := startRound(t, s)
+	within(t, arrived, "the round's call")
+	// Another process's writer gets the lock at once (busy_timeout 0)...
+	if storeLockHeld(t) {
+		t.Error("the store's write lock is held during the API call")
+	}
+	// ...and so does this process's next write session.
+	wctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	if err := withDBCtx(wctx, true, func(ctx context.Context, db *DB) error {
+		return editIn(ctx, db, f.id, func(c *Feed) { c.Title = "Renamed" })
+	}); err != nil {
+		t.Errorf("a write session during the API call: %v", err)
+	}
+	// No read transaction is open either: a checkpoint that must wait for
+	// every reader of the WAL is not busy.
+	other, conn := lockConn(t)
+	var busy, logFrames, moved int
+	if err := conn.QueryRowContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`).Scan(&busy, &logFrames, &moved); err != nil {
+		t.Errorf("checkpoint: %v", err)
+	} else if busy != 0 {
+		t.Error("a read transaction is open during the API call")
+	}
+	conn.Close()
+	other.Close()
+	release()
+	if r := waitRound(t, done); r.err != nil || r.n != 3 {
+		t.Fatalf("round = %d, %v; want all 3 sorted", r.n, r.err)
+	}
+}
+
+func TestTitlelessArticleIsSentWithText(t *testing.T) {
+	db, _ := setupTestDB(t)
+	f := testFeed()
+	seedFeed(t, db, f)
+	addBranches(t, "offers")
+	long := "<p>" + strings.Repeat("A long paragraph of words. ", 40) + "</p>"
+	putArticles(t,
+		&Item{Feed: f, Content: "<p>A council <b>meeting</b>\n ran late.</p>"},
+		&Item{Feed: f, Title: "Long", Content: long})
+	fake := newFakeMessages(t, sortAnswer(t, everyArticle("offers")))
+	s := newTestSorter(t, fake.srv.URL, 10)
+	if n, err := allRound(t, s); err != nil || n != 2 {
+		t.Fatalf("round = %d, %v", n, err)
+	}
+	reqs := fake.requests()
+	if len(reqs) != 1 {
+		t.Fatalf("%d requests, want 1", len(reqs))
+	}
+	got := requestBatch(t, reqs[0].body)
+	wantLong, _ := htmlExcerpt(long, 300)
+	want := []sortArticle{
+		{ID: 1, Feed: "Example News", Tag: "news", Title: "Long", Text: wantLong},
+		{ID: 0, Feed: "Example News", Tag: "news", Title: "", Text: "A council meeting ran late."},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("sent %+v, want %+v", got, want)
+	}
+	if n := utf8.RuneCountInString(got[0].Text); n > 300 || n < 250 {
+		t.Fatalf("excerpt of %d characters, want about 300", n)
+	}
+}
+
+// The serving process's fetch cycles kick the sorter at their end, so a
+// cycle's articles reach their lanes after one round (spec §5.2).
+func TestRunFetchKicksTheSorter(t *testing.T) {
+	db, _ := setupTestDB(t)
+	allowLoopback(t)
+	_, arrived, releaseFeed := heldFeed(t, db, "Held")
+	addBranches(t, "offers")
+	fake := newFakeMessages(t, sortAnswer(t, everyArticle("offers")))
+	s := newTestSorter(t, fake.srv.URL, 10)
+	setProcSorter(t, s)
+	wait := startCycle(t, nil, nil, releaseFeed)
+	within(t, arrived, "the cycle's feed")
+	if len(s.kick) != 0 {
+		t.Fatal("the sorter was kicked before the cycle's end")
+	}
+	if err := wait(); err != nil {
+		t.Fatal(err)
+	}
+	if len(s.kick) != 1 {
+		t.Fatal("the cycle's end did not kick the sorter")
+	}
+	stop := runSorter(t, s)
+	eventually(t, "the cycle's article sorted", func() bool { return len(sortRows(t)) == 1 })
+	stop()
+	if got := sentBatches(t, fake); !reflect.DeepEqual(got, [][]int64{{0}}) {
+		t.Fatalf("batches = %v, want one round of the cycle's article", got)
+	}
+}
+
+func TestShutdownCancelsTheRound(t *testing.T) {
+	sortFixture(t, 3, "offers")
+	fake, arrived, _ := heldMessages(t, sortAnswer(t, everyArticle("offers")))
+	s := newTestSorter(t, fake.srv.URL, 10)
+	setProcSorter(t, s)
+	stop := runSorter(t, s)
+	kickSorter()
+	within(t, arrived, "the round's call")
+	stop() // cancels run's context and waits for it
+	if rows, hits := sortRows(t), catHits(t); len(rows) != 0 || len(hits) != 0 {
+		t.Fatalf("a cancelled round wrote sorts %v, hits %v", rows, hits)
+	}
+	if st := s.status(); st.Failures != 0 || st.LastError != "" {
+		t.Fatalf("status = %+v: a shutdown is no failed round", st)
+	}
+	if n := len(fake.requests()); n != 1 {
+		t.Fatalf("%d requests, want the one cancelled", n)
+	}
+}
+
+// A lone article failing in a call of its own is no miss until a call next
+// to it succeeds: alone, its failure looks the same as an outage
+// (D136).
+func TestRoundLoneFailureWaitsForASuccess(t *testing.T) {
+	f, _ := sortFixture(t, 1, "offers")
+	fake := newFakeMessages(t, refusing(t, []int64{0}, "offers"))
+	s := newTestSorter(t, fake.srv.URL, 10)
+	for round := 1; round <= 3; round++ {
+		if _, err := allRound(t, s); err == nil {
+			t.Fatalf("round %d: a round whose only call failed succeeded", round)
+		}
+		if rows := sortRows(t); len(rows) != 0 {
+			t.Fatalf("round %d: a lone failure marked %v", round, rows)
+		}
+	}
+	if st := s.status(); st.Failures != 3 {
+		t.Fatalf("failures = %d, want 3", st.Failures)
+	}
+	addArticles(t, f, 1)
+	before := len(fake.requests())
+	if n, err := allRound(t, s); err != nil || n != 1 {
+		t.Fatalf("round = %d, %v; want the new article sorted", n, err)
+	}
+	// 1 is the round's probe; 0 fails right after its success, so the
+	// failure is 0's.
+	if got := sentBatches(t, fake)[before:]; !reflect.DeepEqual(got, [][]int64{{1}, {0}}) {
+		t.Fatalf("batches = %v, want 1, then 0 alone", got)
+	}
+	if r := sortRows(t)[0]; r.state != 0 || r.misses != 1 {
+		t.Fatalf("article 0: %+v, want one miss once a call next to it succeeded", r)
+	}
+	if st := s.status(); st.Failures != 0 || st.LastError != "" {
+		t.Fatalf("status = %+v, want a success", st)
+	}
+}
+
+// An isolation the budget cuts short goes on in the next round from the
+// failing half, instead of mixing the bad article into a fresh batch and
+// starting over: the others wait a round, never a backlog (D136).
+func TestRoundCarriesTheIsolationOver(t *testing.T) {
+	sortFixture(t, 16, "offers")
+	fake := newFakeMessages(t, refusing(t, []int64{0}, "offers"))
+	s := newTestSorter(t, fake.srv.URL, 4)
+	rounds := []struct {
+		sorted  int
+		batches [][]int64
+	}{
+		// The last call is left, and a split takes two: 7..0 waits.
+		{8, [][]int64{desc(15, 0), desc(15, 8), desc(7, 0)}},
+		{6, [][]int64{desc(7, 4), desc(3, 0), {3, 2}, {1, 0}}},
+		{1, [][]int64{{1}, {0}}},
+	}
+	for i, want := range rounds {
+		before := len(fake.requests())
+		n, err := allRound(t, s)
+		if err != nil || n != want.sorted {
+			t.Fatalf("round %d = %d, %v; want %d sorted", i+1, n, err, want.sorted)
+		}
+		if got := sentBatches(t, fake)[before:]; !reflect.DeepEqual(got, want.batches) {
+			t.Fatalf("round %d's batches = %v, want %v", i+1, got, want.batches)
+		}
+	}
+	wantMiss := sortRows(t)
+	if r := wantMiss[0]; r.state != 0 || r.misses != 1 {
+		t.Fatalf("article 0: %+v, want one miss", r)
+	}
+	for _, id := range desc(15, 1) {
+		if wantMiss[id].state != 1 {
+			t.Fatalf("article %d: %+v, want sorted", id, wantMiss[id])
+		}
+	}
+}
+
+// Two bad articles in different halves look like an outage: the round stops
+// and marks nothing, but keeps the halves, so once a call of a later round
+// succeeds each is split on its own and sorting does not stall
+// (D136).
+func TestRoundTwoBadArticlesDoNotStall(t *testing.T) {
+	f, _ := sortFixture(t, 8, "offers")
+	fake := newFakeMessages(t, refusing(t, []int64{6, 1}, "offers"))
+	s := newTestSorter(t, fake.srv.URL, 10)
+	if n, err := allRound(t, s); err == nil || n != 0 {
+		t.Fatalf("round 1 = %d, %v; want an outage", n, err)
+	}
+	if rows := sortRows(t); len(rows) != 0 {
+		t.Fatalf("round 1 marked %v", rows)
+	}
+	// With nothing fresh to probe with, the probe is the first half, which
+	// fails again: the round stops, splits nothing and marks nothing.
+	before := len(fake.requests())
+	if n, err := allRound(t, s); err == nil || n != 0 {
+		t.Fatalf("round 2 = %d, %v; want its probe to fail", n, err)
+	}
+	if got := sentBatches(t, fake)[before:]; !reflect.DeepEqual(got, [][]int64{desc(7, 4)}) {
+		t.Fatalf("round 2's batches = %v, want the probe alone", got)
+	}
+	if rows := sortRows(t); len(rows) != 0 {
+		t.Fatalf("round 2 marked %v", rows)
+	}
+	// A new article answers the probe; then each half is split on its own.
+	addArticles(t, f, 1)
+	before = len(fake.requests())
+	n, err := allRound(t, s)
+	if err != nil || n != 7 {
+		t.Fatalf("round 3 = %d, %v; want the 7 others sorted", n, err)
+	}
+	want := [][]int64{{8}, {7, 6}, {5, 4}, {7}, {6}, {3, 2}, {1, 0}, {1}, {0}}
+	if got := sentBatches(t, fake)[before:]; !reflect.DeepEqual(got, want) {
+		t.Fatalf("round 3's batches = %v, want %v", got, want)
+	}
+	rows := sortRows(t)
+	for _, id := range []int64{6, 1} {
+		if r := rows[id]; r.state != 0 || r.misses != 1 {
+			t.Fatalf("article %d: %+v, want one miss", id, r)
+		}
+	}
+	if st := s.status(); st.Failures != 0 {
+		t.Fatalf("status = %+v, want a success", st)
+	}
+}
+
+// R4: the state's csort says whether this process sorts (D136).
+func TestStateCarriesCsortWithASorter(t *testing.T) {
+	setupTestDB(t)
+	setProcSorter(t, newTestSorter(t, "http://127.0.0.1:1", 10))
+	rec := readerReq(t, newMux(), "GET", "/api/state", "")
+	var v map[string]any
+	if err := jsonx.Unmarshal(rec.Body.Bytes(), &v); err != nil {
+		t.Fatal(err)
+	}
+	if v["csort"] != true {
+		t.Fatalf("csort = %v, want true under a sorter", v["csort"])
+	}
+}
+
+// Ruling R19: a round needs room for its probe and a split's two calls, so
+// the budget is at least 3; with less, a bad article's batch-mates would wait
+// unsplit for as long as articles keep arriving, and every round would report
+// success (D136).
+func TestNewSorterRefusesABudgetBelowThree(t *testing.T) {
+	for _, calls := range []int{2, 1, 0, -1} {
+		f := testCategorizeFlags(t, "http://127.0.0.1:1")
+		f.CategorizeCalls = calls
+		_, err := newSorter(f)
+		wantErr(t, err, "--categorize-calls")
+		wantErr(t, err, "at least 3")
+	}
+	sortFixture(t, 1, "offers")
+	fake := newFakeMessages(t, sortAnswer(t, everyArticle("offers")))
+	s := newTestSorter(t, fake.srv.URL, 10)
+	for _, calls := range []int{2, 0} {
+		_, err := s.round(ctx, 0, math.MaxInt64, calls)
+		wantErr(t, err, fmt.Sprintf("budget of %d calls", calls))
+	}
+	if n := len(fake.requests()); n != 0 {
+		t.Fatalf("%d requests on a budget below 3", n)
+	}
+}
+
+// At the smallest budget a bad article in the newest batch holds up none of
+// its batch-mates for long: each round's arrivals are sorted in that round,
+// and each round splits the failing group once more and sorts its good
+// half, so half the batch is sorted in the first round, three quarters by
+// the second, and all of it by the time the bad article is found alone
+// (D136, ruling R19).
+func TestRoundIsolatesWithTheSmallestBudget(t *testing.T) {
+	const x = 95
+	f, _ := sortFixture(t, 100, "offers")
+	fake := newFakeMessages(t, refusing(t, []int64{x}, "offers"))
+	s := newTestSorter(t, fake.srv.URL, 3)
+	// Sorted per round: the good half of the failing group, plus the
+	// round's 3 arrivals from round 2 on.
+	want := []int{50, 25 + 3, 13 + 3, 6 + 3, 3 + 3, 1 + 3, 1 + 3}
+	next := int64(100)
+	for i, w := range want {
+		round := i + 1
+		var arrivals []int64
+		if round > 1 {
+			addArticles(t, f, 3)
+			arrivals = []int64{next, next + 1, next + 2}
+			next += 3
+		}
+		before := len(fake.requests())
+		n, err := allRound(t, s)
+		if err != nil || n != w {
+			t.Fatalf("round %d = %d, %v; want %d sorted", round, n, err, w)
+		}
+		if calls := len(fake.requests()) - before; calls > 3 {
+			t.Fatalf("round %d made %d calls, want at most 3", round, calls)
+		}
+		rows := sortRows(t)
+		for _, id := range arrivals {
+			if rows[id].state != 1 {
+				t.Fatalf("round %d: arrival %d %+v, want sorted in its own round", round, id, rows[id])
+			}
+		}
+		if st := s.status(); st.Failures != 0 {
+			t.Fatalf("round %d: status %+v, want no failed round", round, st)
+		}
+	}
+	rows := sortRows(t)
+	for id := int64(0); id < next; id++ {
+		if id != x && rows[id].state != 1 {
+			t.Fatalf("article %d: %+v, want every good article sorted", id, rows[id])
+		}
+	}
+	if r := rows[x]; r.state != 0 || r.misses != 1 {
+		t.Fatalf("article %d: %+v, want one miss once found alone", x, r)
+	}
+}
+
+// An article the answer leaves out is no failure: it is counted a miss and
+// batched with the others again (no call of its own), and three answers
+// without it make it unsortable, with one WARN naming it (spec §4).
+func TestRoundCountsAnArticleLeftOutOfTheAnswer(t *testing.T) {
+	const x = 1
+	f, br := sortFixture(t, 3, "offers")
+	logs := captureLogs(t)
+	fake := newFakeMessages(t, sortAnswer(t, func(a sortArticle) []string {
+		if a.ID == x {
+			return nil
+		}
+		return []string{"offers"}
+	}))
+	s := newTestSorter(t, fake.srv.URL, 10)
+	for round := 1; round <= 3; round++ {
+		before := len(fake.requests())
+		addArticles(t, f, 1)
+		if _, err := allRound(t, s); err != nil {
+			t.Fatalf("round %d: %v", round, err)
+		}
+		got := sentBatches(t, fake)[before:]
+		if len(got) != 1 || !slices.Contains(got[0], x) {
+			t.Fatalf("round %d's batches = %v, want one batch with %d among the others", round, got, x)
+		}
+		if r := sortRows(t)[x]; r.misses != round {
+			t.Fatalf("round %d: article %d %+v, want %d misses", round, x, r, round)
+		}
+	}
+	if r := sortRows(t)[x]; r.state != 2 {
+		t.Fatalf("article %d: %+v, want unsortable after 3 answers without it", x, r)
+	}
+	if n := strings.Count(logs.String(), "unsortable"); n != 1 || !strings.Contains(logs.String(), fmt.Sprintf("ids=[%d]", x)) {
+		t.Fatalf("%d unsortable WARNs, want one naming %d:\n%s", n, x, logs)
+	}
+	if hits := catHits(t); len(hits[x]) != 0 || !slices.Equal(hits[0], []int64{br["offers"]}) {
+		t.Fatalf("hits = %v: want none for %d and offers for the others", hits, x)
+	}
+	if st := s.status(); st.Failures != 0 {
+		t.Fatalf("status = %+v: a miss is no failed round", st)
+	}
+}
+
+// run logs a failed round once, whatever its calls (spec §4), and a
+// configuration error once, after which kicks do nothing.
+func TestRunWarnsOncePerFailedRound(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		reply  http.HandlerFunc
+		warn   string
+		rounds int
+	}{
+		{"outage", replyAPIError(http.StatusInternalServerError, "api_error", "internal"), "sorting round failed", 2},
+		{"configuration", replyAPIError(http.StatusForbidden, "permission_error", "not allowed"), "sorting stopped until drr restarts", 1},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			sortFixture(t, 4, "offers")
+			logs := captureLogs(t)
+			fake := newFakeMessages(t, c.reply)
+			s := newTestSorter(t, fake.srv.URL, 10)
+			setProcSorter(t, s)
+			stop := runSorter(t, s)
+			for i := 1; i <= 2; i++ {
+				kickSorter()
+				// The WARN is out before the status moves.
+				want := min(i, c.rounds)
+				eventually(t, "the round's end", func() bool { return len(s.kick) == 0 && s.status().Failures == want })
+			}
+			stop()
+			if n := strings.Count(logs.String(), c.warn); n != c.rounds {
+				t.Fatalf("%d %q WARNs, want %d:\n%s", n, c.warn, c.rounds, logs)
+			}
+			if st := s.status(); st.Failures != c.rounds {
+				t.Fatalf("failures = %d, want %d", st.Failures, c.rounds)
+			}
+		})
+	}
+}
+
+// A round that panics is a failed round in the status, as any failure is:
+// runCycleSafe keeps the panic from the process, and run records it, since
+// the round never reached its own record (D136). A sorter with no
+// classifier panics at its first call.
+func TestRunRecordsAPanickingRound(t *testing.T) {
+	sortFixture(t, 1, "offers")
+	logs := captureLogs(t)
+	s := &sorter{calls: 10, kick: make(chan struct{}, 1)}
+	stop := runSorter(t, s)
+	s.kick <- struct{}{}
+	eventually(t, "the first kick taken", func() bool { return len(s.kick) == 0 })
+	// The second kick waits in the channel until the first round is over.
+	s.kick <- struct{}{}
+	eventually(t, "the second kick taken", func() bool { return len(s.kick) == 0 })
+	st := s.status()
+	stop()
+	if st.Failures < 1 || st.LastFailure == 0 || !strings.Contains(st.LastError, "panicked") || st.Config != "" {
+		t.Fatalf("status = %+v, want the panic recorded as a failed round", st)
+	}
+	if !strings.Contains(logs.String(), "sorting round panicked") || !strings.Contains(logs.String(), "sorting round failed") {
+		t.Fatalf("logs lack the panic or the failed round's WARN:\n%s", logs)
+	}
+}
+
+// A miss counted against a tree that changed during the call is discarded
+// like a stale verdict, and the round reads the tree again: the article is
+// tried alone again under the new tree, the others re-sorted under it
+// (D136).
+func TestRoundReadsTheTreeAgainAfterAStaleMiss(t *testing.T) {
+	const x = 0
+	sortFixture(t, 2, "offers")
+	in, out := make(chan struct{}), make(chan struct{})
+	var held atomic.Bool
+	refuse := refusing(t, []int64{x}, "offers")
+	fake := newFakeMessages(t, func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		r.Body = io.NopCloser(strings.NewReader(string(body)))
+		// Hold the call that tries x alone, the one whose failure counts
+		// its miss.
+		if arts := requestBatch(t, body); len(arts) == 1 && arts[0].ID == x && held.CompareAndSwap(false, true) {
+			close(in)
+			select {
+			case <-out:
+			case <-r.Context().Done():
+				return
+			}
+		}
+		refuse(w, r)
+	})
+	releaseOnce := sync.OnceFunc(func() { close(out) })
+	t.Cleanup(releaseOnce)
+	s := newTestSorter(t, fake.srv.URL, 10)
+	done := startRound(t, s)
+	within(t, in, "the call that tries x alone")
+	addBranches(t, "misc")
+	releaseOnce()
+	r := waitRound(t, done)
+	if r.err != nil || r.n != 2 {
+		t.Fatalf("round = %d, %v; want 1 sorted twice, under each tree", r.n, r.err)
+	}
+	// x alone (its miss stale), then, under the new tree, x alone first and
+	// 1 again, whose success answers for x.
+	want := [][]int64{{1, 0}, {1}, {0}, {0}, {1}}
+	if got := sentBatches(t, fake); !reflect.DeepEqual(got, want) {
+		t.Fatalf("batches = %v, want %v", got, want)
+	}
+	tv := treeVersion(t)
+	rows := sortRows(t)
+	if r := rows[x]; r != (sortRow{tv: tv, state: 0, misses: 1}) {
+		t.Fatalf("article %d: %+v, want one miss under the new tree %d", x, r, tv)
+	}
+	if r := rows[1]; r != (sortRow{tv: tv, state: 1}) {
+		t.Fatalf("article 1: %+v, want sorted under the new tree %d", r, tv)
+	}
+}
+
+func TestSortArticlesSkipsAGoneArticle(t *testing.T) {
+	sortFixture(t, 2)
+	var arts []sortArticle
+	if err := withDB(false, func(ctx context.Context, db *DB) (err error) {
+		arts, err = db.sortArticles(ctx, []int64{1, 99, 0})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if len(arts) != 2 || arts[0].ID != 1 || arts[1].ID != 0 {
+		t.Fatalf("sortArticles = %+v, want 1 and 0 in order, 99 left out", arts)
+	}
+}
+
+// A kick never waits: kicks while a round is due fold into it.
+func TestKickSorterNeverBlocks(t *testing.T) {
+	kickSorter() // no sorter: a no-op
+	s := &sorter{kick: make(chan struct{}, 1)}
+	setProcSorter(t, s)
+	for range 3 {
+		kickSorter()
+	}
+	if n := len(s.kick); n != 1 {
+		t.Fatalf("%d kicks pending, want 1", n)
+	}
+}
+
+// serve builds its sorter before the store opens, as it reads the MCP token
+// (D91): a bad key file or budget fails the start before drr.db is created
+// or anything listens (D136, rulings R13 and R19).
+func TestServeRefusesABadCategorizeConfigBeforeTheStore(t *testing.T) {
+	cases := []struct {
+		name string
+		edit func(t *testing.T, f *categorizeFlags)
+		want string
+	}{
+		{"open key file", func(t *testing.T, f *categorizeFlags) {
+			f.CategorizeKeyFile = writeTokenFile(t, testAPIKey, 0o644)
+		}, "readable or writable by others"},
+		{"calls below 3", func(t *testing.T, f *categorizeFlags) { f.CategorizeCalls = 2 }, "--categorize-calls 2: want at least 3"},
+		{"no timeout", func(t *testing.T, f *categorizeFlags) { f.CategorizeTimeout = 0 }, "--categorize-timeout"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			dir := testGlobals(t, Globals{})
+			f := testCategorizeFlags(t, "http://127.0.0.1:1")
+			c.edit(t, &f)
+			done := make(chan error, 1)
+			go func() { done <- (&ServeCmd{Addr: "127.0.0.1:0", Categorize: f}).Run() }()
+			select {
+			case err := <-done:
+				wantErr(t, err, c.want)
+			case <-time.After(10 * time.Second):
+				t.Fatal("serve is still running with a bad categorize configuration: it did not refuse the start")
+			}
+			if _, err := os.Stat(filepath.Join(dir, engine.FileName)); !errors.Is(err, fs.ErrNotExist) {
+				t.Fatalf("drr.db after the refused start: %v, want none: the store opened first", err)
+			}
+			if procSorter != nil {
+				t.Fatal("a refused start installed a sorter")
+			}
+		})
+	}
+}
+
+// The six categorize flags are serve's (the hidden base URL among them), and
+// read their DRR_CATEGORIZE_* variables there.
+func TestServeEmbedsTheCategorizeFlags(t *testing.T) {
+	parser := newTestParser(t)
+	serve := nodeFlags(findCmd(t, parser.Model.Node, "serve"))
+	for _, name := range structFlagNames(categorizeFlags{}) {
+		if !serve[name] {
+			t.Errorf("drr serve is missing --%s", name)
+		}
+	}
+	t.Setenv("DRR_CATEGORIZE_KEY_FILE", "/x/key")
+	t.Setenv("DRR_CATEGORIZE_CALLS", "3")
+	resetGlobals(t)
+	var cli CLI
+	p, err := kong.New(&cli, kongOptions(nil)...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.Parse([]string{"serve"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := cli.Serve.Categorize; got.CategorizeKeyFile != "/x/key" || got.CategorizeCalls != 3 {
+		t.Fatalf("serve's categorize flags = %+v, want the environment's key file and calls", got)
+	}
+}

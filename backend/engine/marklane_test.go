@@ -31,6 +31,30 @@ func allCounts(t *testing.T, s *Store) (map[int]int64, map[string]int64) {
 	return feeds, rules
 }
 
+// allCatCounts is every live categories row's stored unread counter, the
+// sentinel's under NoCategory: what a lane mark must return (D64,
+// D136).
+func allCatCounts(t *testing.T, s *Store) map[int64]int64 {
+	t.Helper()
+	out := map[int64]int64{}
+	mustRead(t, s, func(tx *Tx) error {
+		rows, err := tx.tx.QueryContext(ctx, `SELECT id, unread FROM categories WHERE gone = 0`)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var id, n int64
+			if err := rows.Scan(&id, &n); err != nil {
+				return err
+			}
+			out[id] = n
+		}
+		return rows.Err()
+	})
+	return out
+}
+
 // unreadMembers is the lane's unread ids ≤ upto, from plain SQL.
 func unreadMembers(t *testing.T, s *Store, l Lane, upto int64) []int64 {
 	t.Helper()
@@ -42,6 +66,8 @@ func unreadMembers(t *testing.T, s *Store, l Lane, upto int64) []int64 {
 		q, args = q+` AND feed_id IN (SELECT id FROM feeds WHERE tag = ?)`, append(args, l.Name)
 	case LaneWatch:
 		q, args = q+` AND id IN (SELECT article_id FROM watch_hits WHERE rule = ?)`, append(args, l.Name)
+	case LaneCategory:
+		q, args = q+` AND id IN (SELECT article_id FROM category_hits WHERE category = ?)`, append(args, l.Category)
 	}
 	out := []int64{}
 	mustRead(t, s, func(tx *Tx) error {
@@ -115,6 +141,9 @@ func TestMarkLaneEachKind(t *testing.T) {
 			if !maps.Equal(got.Unread, feeds) || !maps.Equal(got.Watch, rules) {
 				t.Errorf("counts = %v %v, want every feed and rule %v %v", got.Unread, got.Watch, feeds, rules)
 			}
+			if want := map[int64]int64{NoCategory: 0}; !maps.Equal(got.Categories, want) {
+				t.Errorf("Categories = %v, want the sentinel's count alone (no tree) %v", got.Categories, want)
+			}
 			if got.RGen != rgen+1 {
 				t.Errorf("RGen = %d, want %d", got.RGen, rgen+1)
 			}
@@ -126,6 +155,63 @@ func TestMarkLaneEachKind(t *testing.T) {
 			}
 		})
 	}
+}
+
+// POST /api/read/lane on a category lane (D136): every unread
+// member ≤ upto flips — the branch's own hits and the ones rolled up from its
+// descendants — every category hit and watch hit of a flipped article is
+// mirrored, another branch's included, and the result carries every live
+// branch's count, the sentinel's under NoCategory.
+func TestMarkLaneCategory(t *testing.T) {
+	s, _, _, _ := markStore(t)
+	offers := addCat(t, s, TopLevel, "offers")
+	clothes := addCat(t, s, offers, "clothes")
+	shoes := addCat(t, s, clothes, "shoes")
+	spain := addCat(t, s, TopLevel, "spain")
+	applySorts(t, s, treeVersion(t, s),
+		SortVerdict{ID: 0, Categories: []int64{shoes}}, SortVerdict{ID: 1, Categories: []int64{clothes, spain}},
+		SortVerdict{ID: 2, Categories: []int64{offers}}, SortVerdict{ID: 4, Categories: []int64{spain}},
+		SortVerdict{ID: 5, Categories: []int64{shoes}}, SortVerdict{ID: 8}, SortVerdict{ID: 9},
+		SortVerdict{ID: 10, Categories: []int64{offers}}, SortVerdict{ID: 11, Categories: []int64{shoes}})
+	l := Lane{Kind: LaneCategory, Category: offers}
+	want := unreadMembers(t, s, l, 10)
+	if !slices.Equal(want, []int64{0, 1, 5, 10}) {
+		t.Fatalf("premise: %s's unread members ≤ 10 are %v, want [0 1 5 10] (2 is read, 11 is above upto)", l, want)
+	}
+	spainBefore, yBefore := catCount(t, s, spain), func() WatchRule { r, _ := watchRule(t, s, "y"); return r }()
+	rgen := settingsOf(t, s).RGen
+	got := markLane(t, s, l, 10)
+	if !slices.Equal(got.Changed, want) {
+		t.Errorf("Changed = %v, want %v", got.Changed, want)
+	}
+	if left := unreadMembers(t, s, l, 10); len(left) != 0 {
+		t.Errorf("unread members left ≤ upto: %v", left)
+	}
+	if all := allCatCounts(t, s); !maps.Equal(got.Categories, all) || len(all) != 5 {
+		t.Errorf("Categories = %v, want every live branch and the sentinel %v", got.Categories, all)
+	}
+	if after := catCount(t, s, spain); after[1] != spainBefore[1]-1 || got.Categories[spain] != after[1] {
+		t.Errorf("spain unread %d → %d (reported %d), want −1: article 1's spain hit is mirrored", spainBefore[1], after[1], got.Categories[spain])
+	}
+	if y, _ := watchRule(t, s, "y"); y.Unread != yBefore.Unread-3 || got.Watch["y"] != y.Unread { // y1, xy5 and xy10
+		t.Errorf("y unread %d → %d (reported %d), want −3", yBefore.Unread, y.Unread, got.Watch["y"])
+	}
+	feeds, rules := allCounts(t, s)
+	if !maps.Equal(got.Unread, feeds) || !maps.Equal(got.Watch, rules) {
+		t.Errorf("counts = %v %v, want every feed and rule %v %v", got.Unread, got.Watch, feeds, rules)
+	}
+	if got.RGen != rgen+1 {
+		t.Errorf("RGen = %d, want %d", got.RGen, rgen+1)
+	}
+
+	none := markLane(t, s, Lane{Kind: LaneCategory, Category: NoCategory}, MaxCursorID)
+	if !slices.Equal(none.Changed, []int64{8, 9}) || none.Categories[NoCategory] != 0 {
+		t.Errorf("c:none mark = %+v, want 8 and 9 changed and the sentinel at 0", none)
+	}
+	if n := hitsMirrorBroken(t, s) + catHitsMirrorBroken(t, s); n != 0 {
+		t.Errorf("%d hits disagree with their article", n)
+	}
+	requireRecount(t, s, "end")
 }
 
 // Marking w:x read also reads the y hits of the articles it flips: the
@@ -147,11 +233,13 @@ func TestMarkLaneMirrorsEveryRuleOfAChangedArticle(t *testing.T) {
 // every count; upto below every member marks nothing; set lanes are refused.
 func TestMarkLaneUnknownTokensAndBounds(t *testing.T) {
 	s, a, _, _ := markStore(t)
-	for _, l := range []Lane{{Kind: LaneFeed, Feed: 999}, {Kind: LaneTag, Name: "nope"}, {Kind: LaneWatch, Name: "nope"}} {
+	for _, l := range []Lane{{Kind: LaneFeed, Feed: 999}, {Kind: LaneTag, Name: "nope"}, {Kind: LaneWatch, Name: "nope"},
+		{Kind: LaneCategory, Category: 999}} {
 		rgen := settingsOf(t, s).RGen
 		got := markLane(t, s, l, 100)
 		feeds, rules := allCounts(t, s)
-		if len(got.Changed) != 0 || got.RGen != rgen+1 || !maps.Equal(got.Unread, feeds) || !maps.Equal(got.Watch, rules) {
+		if len(got.Changed) != 0 || got.RGen != rgen+1 || !maps.Equal(got.Unread, feeds) || !maps.Equal(got.Watch, rules) ||
+			!maps.Equal(got.Categories, allCatCounts(t, s)) {
 			t.Errorf("unknown %s: %+v, want a no-op with every count and rgen %d", l, got, rgen+1)
 		}
 	}
@@ -224,13 +312,19 @@ func markPlanRows() []planRow {
 			wantPlan(`SEARCH articles USING COVERING INDEX articles_unread \(feed_id=\? AND id<\?\)`)},
 		{"markLane w:", markLaneSQL[LaneWatch], []any{"x", 50}, wantPlan(`SEARCH articles USING INTEGER PRIMARY KEY \(rowid=\?\)`,
 			`SEARCH watch_hits USING COVERING INDEX watch_unread \(rule=\? AND article_id<\?\)`)},
+		{"markLane c:", markLaneSQL[LaneCategory], []any{int64(0), 50}, wantPlan(`SEARCH articles USING INTEGER PRIMARY KEY \(rowid=\?\)`,
+			`SEARCH category_hits USING COVERING INDEX category_unread \(category=\? AND article_id<\?\)`)},
 		{"D64 named feed counts", namedFeedCountsSQL, []any{"[1,2]"}, wantPlan(`SEARCH feeds USING INTEGER PRIMARY KEY \(rowid=\?\)`,
 			`SEARCH articles USING INTEGER PRIMARY KEY \(rowid=\?\)`)},
 		{"D64 named rule counts", namedRuleCountsSQL, []any{"[1,2]"},
 			wantPlan(`SEARCH watch_rules USING INDEX sqlite_autoindex_watch_rules_1 \(name=\?\)`,
 				`SEARCH watch_hits USING PRIMARY KEY \(article_id=\?\)`)},
+		{"D64 named category counts", namedCatCountsSQL, []any{"[1,2]"},
+			wantPlan(`SEARCH categories USING INTEGER PRIMARY KEY \(rowid=\?\)`,
+				`SEARCH category_hits USING PRIMARY KEY \(article_id=\?\)`)},
 		{"D64 every feed", allFeedCountsSQL, nil, wantPlan(`SCAN feeds`)},
 		{"D64 every rule", allRuleCountsSQL, nil, wantPlan(`SCAN watch_rules`)},
+		{"D64 every category", allCatCountsSQL, nil, wantPlan(`SCAN categories`)},
 	}
 }
 
@@ -244,7 +338,7 @@ func TestPlanGateCoversEveryMarkStatement(t *testing.T) {
 	for _, r := range markPlanRows() {
 		planned[r.sql] = true
 	}
-	stmts := []string{namedFeedCountsSQL, namedRuleCountsSQL, allFeedCountsSQL, allRuleCountsSQL}
+	stmts := []string{namedFeedCountsSQL, namedRuleCountsSQL, namedCatCountsSQL, allFeedCountsSQL, allRuleCountsSQL, allCatCountsSQL}
 	for _, q := range markLaneSQL {
 		stmts = append(stmts, q)
 	}
@@ -253,7 +347,7 @@ func TestPlanGateCoversEveryMarkStatement(t *testing.T) {
 			t.Errorf("no plan row asserts:\n%s", q)
 		}
 	}
-	if len(markLaneSQL) != 4 {
-		t.Errorf("markLaneSQL has %d kinds, want the 4 ordered ones", len(markLaneSQL))
+	if len(markLaneSQL) != 5 {
+		t.Errorf("markLaneSQL has %d kinds, want the 5 ordered ones", len(markLaneSQL))
 	}
 }

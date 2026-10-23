@@ -54,7 +54,7 @@ same functions the CLI and the reader's management dialogs call, so the three su
 | `drr_mark_lane_read` | Mark a lane read (`all`, `f:<id>`, `t:<tag>`, `w:<rule>`) up to an article id, as the reader's mark-all does. | no | write |
 | `drr_save` | Save or unsave an article, as the reader's save button does. | no | write |
 | `drr_overview` | Whole-store snapshot: every feed with its config and health, the tags, the recipes, the store counters. Start here. | no | read |
-| `drr_feed_health` | The feeds that are failing or stale, graded like the reader's feed manager (`include_healthy` lists all), with counts per status. | no | read |
+| `drr_feed_health` | The feeds that are failing or stale, graded like the reader's feed manager (`include_healthy` lists all), with counts per status and the count of articles the category sorter gave up on. | no | read |
 | `drr_preview_feed` | Dry-run a URL through the ingest and processing pipeline; nothing is stored. | yes | read |
 | `drr_resolve_feed` | Probe a URL for its canonical feed URL, title and item count. | yes | none |
 | `drr_add_feed` | Subscribe to a new feed (a homepage folds to the feed it advertises). | yes | write |

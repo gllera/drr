@@ -164,6 +164,85 @@ func TestBuildSmallStore(t *testing.T) {
 	}
 }
 
+// The category build step (D136): two top-level branches, dense
+// holding the dense-marker articles and sparse the sparse-marker ones (the
+// watch rules' own matches), every other article under No category, the
+// counters equal to a recount, and Shapes naming both ids.
+func TestBuildSmallStoreCategories(t *testing.T) {
+	dir := t.TempDir()
+	if err := Build(ctx, dir, small); err != nil {
+		t.Fatal(err)
+	}
+	st := open(t, dir)
+	requireClean(t, st)
+	sh, err := DeriveShapes(ctx, st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var state engine.State
+	if err := st.Read(ctx, func(tx *engine.Tx) (err error) { state, err = tx.State(ctx); return err }); err != nil {
+		t.Fatal(err)
+	}
+	byName := map[string]engine.Category{}
+	for _, c := range state.Categories {
+		if c.Parent != engine.TopLevel {
+			t.Errorf("category %q is not top level", c.Name)
+		}
+		byName[c.Name] = c
+	}
+	if len(byName) != 2 || byName["dense"].Total == 0 || byName["sparse"].Total == 0 {
+		t.Fatalf("categories = %+v, want dense and sparse with articles", state.Categories)
+	}
+	if sh.DenseCategory != byName["dense"].ID || sh.SparseCategory != byName["sparse"].ID {
+		t.Errorf("shapes name categories %d and %d, want %d and %d", sh.DenseCategory, sh.SparseCategory, byName["dense"].ID, byName["sparse"].ID)
+	}
+	for _, r := range state.Watch {
+		if c := byName[r.Name]; c.Total != int64(r.Total) {
+			t.Errorf("category %s holds %d, its rule matches %d", r.Name, c.Total, r.Total)
+		}
+	}
+	db, err := sql.Open("sqlite", "file:"+filepath.Join(dir, engine.FileName)+"?mode=ro")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	counts := map[int64]int64{}
+	rows, err := db.QueryContext(ctx, `SELECT category, count(*) FROM category_hits GROUP BY category`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for rows.Next() {
+		var c, n int64
+		if err := rows.Scan(&c, &n); err != nil {
+			t.Fatal(err)
+		}
+		counts[c] = n
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	_ = rows.Close()
+	for _, c := range state.Categories {
+		if counts[c.ID] != c.Total {
+			t.Errorf("category %s: counter %d, recount %d", c.Name, c.Total, counts[c.ID])
+		}
+	}
+	var live int64
+	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM articles`).Scan(&live); err != nil {
+		t.Fatal(err)
+	}
+	var orphans int64
+	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM articles a WHERE NOT EXISTS (SELECT 1 FROM category_hits h WHERE h.article_id = a.id)`).Scan(&orphans); err != nil {
+		t.Fatal(err)
+	}
+	if orphans != 0 || state.Uncategorized.Total != counts[engine.NoCategory] || counts[engine.NoCategory] == 0 {
+		t.Errorf("%d articles hold no hit; No category counter %d, recount %d", orphans, state.Uncategorized.Total, counts[engine.NoCategory])
+	}
+	if counts[engine.NoCategory]+counts[sh.DenseCategory]+counts[sh.SparseCategory] < live {
+		t.Errorf("hits %v do not cover %d articles", counts, live)
+	}
+}
+
 // The size draw follows production's length(body) over 1M ids: its median,
 // p95 and share over 4,000 B, a mean of about 2.9 KB and a maximum of a few
 // hundred KB, never past production's 279,047 B.

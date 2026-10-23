@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -199,5 +200,163 @@ func TestMCPConfigToolAnnotations(t *testing.T) {
 		if tl.Name == "drr_set_recipe" && (!strings.Contains(tl.Description, "SHELL COMMAND") || !strings.Contains(tl.Description, "default")) {
 			t.Errorf("drr_set_recipe description lacks the shell/default warning: %s", tl.Description)
 		}
+	}
+}
+
+// The category tools (D136): the tree read, add and update through
+// one setter validated like `drr category`, a removal in budgeted sessions, and
+// nothing about the Claude API in what they return.
+func TestMCPCategories(t *testing.T) {
+	setupTestDB(t)
+	cs := mcpSessionWith(t, addCategoryTools)
+
+	var list listCategoriesOut
+	if e := callConfig(t, cs, "drr_list_categories", map[string]any{}, &list); e != "" {
+		t.Fatal(e)
+	}
+	if list.Categories == nil || len(list.Categories) != 0 || list.Uncategorized.Total != 0 || list.Sorting.Enabled {
+		t.Fatalf("empty store: %+v", list)
+	}
+
+	var world, spain, tech setCategoryOut
+	if e := callConfig(t, cs, "drr_set_category", map[string]any{"name": "world", "description": "News from abroad"}, &world); e != "" {
+		t.Fatal(e)
+	}
+	if !world.Created || world.ID != 0 || world.Parent != -1 || world.Name != "world" || world.Description != "News from abroad" || world.Path != "world" {
+		t.Fatalf("add world = %+v", world)
+	}
+	if e := callConfig(t, cs, "drr_set_category", map[string]any{"name": "spain", "parent": world.ID}, &spain); e != "" {
+		t.Fatal(e)
+	}
+	if !spain.Created || spain.Parent != world.ID || spain.Path != "world/spain" {
+		t.Fatalf("add spain = %+v", spain)
+	}
+	// pos on an add places the new branch among its siblings: 0 is first
+	// (D136), ahead of world.
+	if e := callConfig(t, cs, "drr_set_category", map[string]any{"name": "tech", "pos": 0}, &tech); e != "" {
+		t.Fatal(e)
+	}
+	if !tech.Created || tech.Pos != 0 {
+		t.Fatalf("add tech at 0 = %+v", tech)
+	}
+	if e := callConfig(t, cs, "drr_list_categories", map[string]any{}, &list); e != "" {
+		t.Fatal(e)
+	}
+	var top []string
+	for _, c := range list.Categories {
+		if c.Parent == -1 {
+			top = append(top, fmt.Sprintf("%s:%d", c.Name, c.Pos))
+		}
+	}
+	if want := []string{"tech:0", "world:1"}; !slices.Equal(top, want) {
+		t.Fatalf("after adding tech at 0, the top level = %v, want %v", top, want)
+	}
+
+	// An update changes only the fields given.
+	var upd setCategoryOut
+	if e := callConfig(t, cs, "drr_set_category", map[string]any{"id": spain.ID, "description": "Everything in Spain"}, &upd); e != "" {
+		t.Fatal(e)
+	}
+	if upd.Created || upd.Name != "spain" || upd.Description != "Everything in Spain" {
+		t.Fatalf("update description = %+v", upd)
+	}
+	if e := callConfig(t, cs, "drr_set_category", map[string]any{"id": spain.ID, "name": "iberia"}, &upd); e != "" || upd.Name != "iberia" || upd.Description != "Everything in Spain" || upd.Path != "world/iberia" {
+		t.Fatalf("rename = %+v %q", upd, e)
+	}
+	if e := callConfig(t, cs, "drr_set_category", map[string]any{"id": world.ID, "pos": 0}, &upd); e != "" || upd.Pos != 0 {
+		t.Fatalf("reorder = %+v %q", upd, e)
+	}
+
+	if e := callConfig(t, cs, "drr_list_categories", map[string]any{}, &list); e != "" {
+		t.Fatal(e)
+	}
+	var paths []string
+	for _, c := range list.Categories {
+		paths = append(paths, c.Path)
+	}
+	if want := []string{"world", "world/iberia", "tech"}; !slices.Equal(paths, want) {
+		t.Fatalf("tree = %v, want %v (depth first, by position)", paths, want)
+	}
+
+	for name, c := range map[string]struct {
+		args map[string]any
+		want string
+	}{
+		"slash":         {map[string]any{"name": "a/b"}, `must not contain "/"`},
+		"no name":       {map[string]any{"description": "x"}, "name is required"},
+		"long desc":     {map[string]any{"name": "ok", "description": strings.Repeat("d", categoryDescMax+1)}, "at most"},
+		"unknown id":    {map[string]any{"id": 99, "name": "x"}, "not exist"},
+		"empty update":  {map[string]any{"id": world.ID}, "nothing to change"},
+		"parent moves":  {map[string]any{"id": world.ID, "parent": tech.ID}, "parent"},
+		"unknown prnt":  {map[string]any{"name": "x", "parent": 99}, ""},
+		"sibling clash": {map[string]any{"name": "tech"}, ""},
+	} {
+		if e := callConfig(t, cs, "drr_set_category", c.args, nil); e == "" || !strings.Contains(e, c.want) {
+			t.Errorf("%s: error %q, want it to contain %q", name, e, c.want)
+		}
+	}
+
+	var rm removeCategoryOut
+	if e := callConfig(t, cs, "drr_remove_category", map[string]any{"id": world.ID}, &rm); e != "" || rm.ID != world.ID {
+		t.Fatalf("remove = %+v %q", rm, e)
+	}
+	if e := callConfig(t, cs, "drr_remove_category", map[string]any{"id": world.ID}, nil); e == "" {
+		t.Error("second remove must fail")
+	}
+	if e := callConfig(t, cs, "drr_list_categories", map[string]any{}, &list); e != "" || len(list.Categories) != 1 || list.Categories[0].Name != "tech" {
+		t.Fatalf("after remove: %+v %q; want tech alone (the subtree went with its parent)", list, e)
+	}
+}
+
+// The listing carries the counts, the "No category" bucket and the sorting
+// status; the status never names the model, and a removal reports its hits.
+func TestMCPCategoryCountsAndRemoval(t *testing.T) {
+	mcpTestStore(t)
+	cs := mcpSessionWith(t, addCategoryTools)
+	br := addBranches(t, "world")
+	sortInto(t, map[int64][]int64{0: {br["world"]}, 1: {br["world"]}, 2: nil, 3: nil, 4: nil, 5: nil})
+	markRead(t, []int64{0}, true)
+
+	res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "drr_list_categories", Arguments: map[string]any{}})
+	if err != nil || res.IsError {
+		t.Fatalf("list: %v %+v", err, res)
+	}
+	raw := rawJSON(t, res.StructuredContent)
+	for _, banned := range []string{"model", "effort", "key"} {
+		if strings.Contains(raw, `"`+banned) {
+			t.Errorf("listing shows %q: %s", banned, raw)
+		}
+	}
+	var list listCategoriesOut
+	if e := callConfig(t, cs, "drr_list_categories", map[string]any{}, &list); e != "" {
+		t.Fatal(e)
+	}
+	if len(list.Categories) != 1 || list.Categories[0].Total != 2 || list.Categories[0].Unread != 1 ||
+		list.Uncategorized.Total != 4 || list.Uncategorized.Unread != 4 {
+		t.Fatalf("counts = %+v", list)
+	}
+
+	var rm removeCategoryOut
+	if e := callConfig(t, cs, "drr_remove_category", map[string]any{"id": br["world"]}, &rm); e != "" || rm.Hits != 2 {
+		t.Fatalf("remove = %+v %q; want 2 hits", rm, e)
+	}
+	// Its articles are in no category now.
+	if e := callConfig(t, cs, "drr_list_categories", map[string]any{}, &list); e != "" || list.Uncategorized.Total != 6 {
+		t.Fatalf("after remove: %+v %q; want 6 uncategorised", list, e)
+	}
+}
+
+// Removing a branch in several sessions through the tool.
+func TestMCPRemoveCategoryRunsSeveralSessions(t *testing.T) {
+	mcpTestStore(t)
+	cs := mcpSessionWith(t, addCategoryTools)
+	br := addBranches(t, "world")
+	sortInto(t, map[int64][]int64{0: {br["world"]}, 1: {br["world"]}, 2: {br["world"]}, 3: {br["world"]}, 4: {br["world"]}, 5: {br["world"]}})
+	old := categoryBatchBudget
+	categoryBatchBudget = 2
+	t.Cleanup(func() { categoryBatchBudget = old })
+	var rm removeCategoryOut
+	if e := callConfig(t, cs, "drr_remove_category", map[string]any{"id": br["world"]}, &rm); e != "" || rm.Hits != 6 {
+		t.Fatalf("remove = %+v %q; want 6 hits over three sessions", rm, e)
 	}
 }

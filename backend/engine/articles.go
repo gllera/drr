@@ -50,6 +50,11 @@ type ArticleQuery struct {
 	// ones (saved IS NOT NULL). Both together keep the saved unread ones;
 	// neither filters nothing (D93).
 	Unread, Saved bool
+	// Category, when set, keeps only the articles holding a hit in that
+	// branch (a branch's hits include its sub-branches', rolled up at sort
+	// time) or, for NoCategory, the unsorted ones (D136). It
+	// intersects with every other filter.
+	Category *int64
 }
 
 // ListedArticle is one listed article: its id, its read and saved flags
@@ -131,6 +136,10 @@ func (k listKind) String() string { return listKinds[k].name }
 //     without any: FROM articles NOT INDEXED (it reads title), the one shape
 //     that walks the whole table.
 //
+// A set Category adds `id IN (SELECT article_id FROM category_hits INDEXED BY
+// category_lane WHERE category = ?)` to whichever case applies (NoCategory is
+// the hits' own -1), without changing the case.
+//
 // Every kind adds After as id > ?, so Total and the needle scan count it;
 // listIDs also adds Before as id < ?. TestListArticlesPlans pins every shape.
 func listStatement(q ArticleQuery, kind listKind) (string, []any) {
@@ -163,6 +172,11 @@ func listStatement(q ArticleQuery, kind listKind) (string, []any) {
 	case window && !q.Saved:
 		// articles_feed_fetched leads with feed_id: every feed is ranged.
 		where = append(where, `feed_id IN (SELECT id FROM feeds)`)
+	}
+	if q.Category != nil {
+		// The branch's hits drive a subquery on category_lane; the FROM above is
+		// unchanged, so each case keeps its plan and only tests id in the set.
+		where, args = append(where, `id IN (SELECT article_id FROM category_hits INDEXED BY category_lane WHERE category = ?)`), append(args, *q.Category)
 	}
 	if q.Unread {
 		where = append(where, `read = 0`)

@@ -57,6 +57,21 @@ export interface IWatchStateWire {
    since: number // Since
 }
 
+// Wire shape of a total and an unread count: "No category" in the state (backend countsWire).
+export interface ICountsWire {
+   total: number // Total
+   unread: number // Unread
+}
+
+// Wire shape of one live category branch in GET /api/state (backend categoryStateWire).
+export interface ICategoryStateWire {
+   name: string // Name
+   parent: number // Parent
+   pos: number // Pos
+   total: number // Total
+   unread: number // Unread
+}
+
 // Wire shape of GET /api/state's body (backend stateWire).
 export interface IStateWire {
    v: number // V
@@ -69,6 +84,10 @@ export interface IStateWire {
    saved: number[] // Saved
    sf: number[] // SavedFeeds
    watch: Record<string, IWatchStateWire> // Watch
+   categories: Record<number, ICategoryStateWire> // Categories
+   uncategorized: ICountsWire // Uncategorized
+   csort: boolean // Sorting
+   cgen: number // CGen
 }
 
 // Wire shape of one list row (backend cardWire).
@@ -115,6 +134,7 @@ export interface IMarkWire {
    changed: number[] // Changed
    unread: Record<number, number> // Unread
    watch: Record<string, number> // Watch
+   cat: Record<number, number> // Categories
 }
 
 // Wire shape of POST /api/saved's answer (backend savedWire).

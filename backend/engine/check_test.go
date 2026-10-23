@@ -19,13 +19,16 @@ import (
 
 // checkStore is a store exercising every counter the check recounts: two
 // feeds, a watch rule with read and unread hits, own,
-// shared and feed-supplied asset keys, a saved article, an expired article
-// and a deleted feed.
+// shared and feed-supplied asset keys, a saved article, a category tree
+// (offers, its child shoes, and spain) with branch, sentinel and read hits
+// and a pending sorts row, an expired article and a deleted feed, both
+// sorted.
 type checkStore struct {
-	s          *Store
-	a, b       int
-	ids        []int64
-	own, plain string // assetKey(1), an own key; assetKey(2), feed-supplied (size 0)
+	s             *Store
+	a, b          int
+	ids           []int64
+	own, plain    string // assetKey(1), an own key; assetKey(2), feed-supplied (size 0)
+	offers, shoes int64  // ids[0] is in both, read; spain holds ids[1], unread; ids[2] is in none, read
 }
 
 func newCheckStore(t *testing.T) checkStore {
@@ -37,13 +40,24 @@ func newCheckStore(t *testing.T) checkStore {
 	gone := addFeed(t, s, "https://a.example/gone")
 	setRule(t, s, "news", "title=/news/i", 1)
 	writeAsset(t, s, c.own, make([]byte, 64))
-	appendAt(t, s, 1000, map[string]int64{c.own: 64}, ArticleData{FeedID: c.a, Title: "old news", Content: img(c.own)})
+	old := appendAt(t, s, 1000, map[string]int64{c.own: 64}, ArticleData{FeedID: c.a, Title: "old news", Content: img(c.own)})
 	c.ids = appendAt(t, s, 1000+2*day, map[string]int64{c.own: 64},
 		ArticleData{FeedID: c.a, Title: "News one", Content: img(c.own, c.plain)},
 		ArticleData{FeedID: c.b, Title: "two", Content: img(c.own), Link: "https://b.example/2"},
 		ArticleData{FeedID: c.b, Title: "News three", Lang: "en"},
 		ArticleData{FeedID: gone, Title: "gone news", Content: img(c.plain)},
 		ArticleData{FeedID: c.b, Title: "four " + strings.Repeat("padding ", 30)})
+	c.offers = addCat(t, s, TopLevel, "offers")
+	c.shoes = addCat(t, s, c.offers, "shoes")
+	spain := addCat(t, s, TopLevel, "spain")
+	tv := treeVersion(t, s)
+	applySorts(t, s, tv,
+		SortVerdict{ID: old[0], Categories: []int64{c.shoes}},
+		SortVerdict{ID: c.ids[0], Categories: []int64{c.shoes}},
+		SortVerdict{ID: c.ids[1], Categories: []int64{spain}},
+		SortVerdict{ID: c.ids[2]},
+		SortVerdict{ID: c.ids[3], Categories: []int64{spain}})
+	recordMisses(t, s, tv, c.ids[4])
 	mustWrite(t, s, func(tx *Tx) error {
 		if _, err := tx.MarkRead(ctx, []int64{c.ids[0], c.ids[2]}, true); err != nil {
 			return err
@@ -148,6 +162,25 @@ func TestCheckFindsEachCorruption(t *testing.T) {
 		{"body row without an article", func(t *testing.T, c checkStore) {
 			exec(t, c.s, `INSERT INTO bodies(id, body) SELECT 999, body FROM bodies WHERE id = ?`, c.ids[1])
 		}, func(checkStore) string { return "body row 999 has no article" }},
+		// The category checks (D136).
+		{"branch unread", func(t *testing.T, c checkStore) {
+			exec(t, c.s, `UPDATE categories SET unread = unread + 1 WHERE id = ?`, c.shoes)
+		}, func(c checkStore) string { return fmt.Sprintf(`category %d "shoes": unread 1, recount 0`, c.shoes) }},
+		{"the sentinel's total", func(t *testing.T, c checkStore) {
+			exec(t, c.s, `UPDATE categories SET total = total - 1 WHERE id = -1`)
+		}, func(checkStore) string { return "No category: total 0, recount 1" }},
+		{"a category hit on a missing branch", func(t *testing.T, c checkStore) {
+			exec(t, c.s, `INSERT INTO category_hits(article_id, category, read) VALUES (?, 77, 0)`, c.ids[1])
+		}, func(checkStore) string { return "1 category hits name branch 77, which does not exist" }},
+		{"orphan category hit", func(t *testing.T, c checkStore) {
+			exec(t, c.s, `INSERT INTO category_hits(article_id, category, read) VALUES (999, ?, 0)`, c.offers)
+		}, func(checkStore) string { return "1 category hits name an article that does not exist" }},
+		{"category hit read mismatch", func(t *testing.T, c checkStore) {
+			exec(t, c.s, `UPDATE category_hits SET read = 1 - read WHERE article_id = ?`, c.ids[1])
+		}, func(checkStore) string { return "1 category hits disagree with their article's read flag" }},
+		{"orphan sorts row", func(t *testing.T, c checkStore) {
+			exec(t, c.s, `INSERT INTO category_sorts(article_id, tv, state, misses) VALUES (999, 0, 1, 0)`)
+		}, func(checkStore) string { return "1 category_sorts rows name an article that does not exist" }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			c := newCheckStore(t)
@@ -424,6 +457,159 @@ func TestRepairFixesEveryRepairableDrift(t *testing.T) {
 	if after.Gen != before.Gen+1 || after.RGen != before.RGen+1 {
 		t.Errorf("gen/rgen %d/%d → %d/%d, want each +1", before.Gen, before.RGen, after.Gen, after.RGen)
 	}
+}
+
+// Repair fixes the five category drifts at once and lists each
+// (D136): it deletes the hits whose branch or article is gone,
+// re-mirrors every hit's read from its article, rewrites each branch's
+// counters (the sentinel's included) from the hits left, and deletes the
+// sorts rows whose article is gone. A repair that rewrote a hit moves cgen
+// as well as gen and rgen: the lanes changed below their top.
+func TestRepairFixesCategoryDrift(t *testing.T) {
+	c := newCheckStore(t)
+	exec(t, c.s, `UPDATE categories SET total = total + 1, unread = unread + 1 WHERE id = ?`, c.shoes)
+	exec(t, c.s, `UPDATE categories SET total = total - 1 WHERE id = -1`)
+	exec(t, c.s, `INSERT INTO category_hits(article_id, category, read) VALUES (?, 77, 0), (999, ?, 0)`, c.ids[1], c.offers)
+	exec(t, c.s, `UPDATE category_hits SET read = 1 - read WHERE article_id = ?`, c.ids[2])
+	exec(t, c.s, `INSERT INTO category_sorts(article_id, tv, state, misses) VALUES (999, 0, 1, 0)`)
+	before, cgen := settingsOf(t, c.s), cgenOf(t, c.s)
+	r, err := c.s.Repair(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !r.OK() || len(r.Warnings) != 0 {
+		var b bytes.Buffer
+		_, _ = r.WriteTo(&b)
+		t.Fatalf("repair left a finding:\n%s", b.String())
+	}
+	repaired := strings.Join(r.Repaired, "\n")
+	for _, want := range []string{
+		"deleted 2 category hits whose branch or article does not exist",
+		"re-mirrored 1 category hits from their articles' read flags",
+		fmt.Sprintf(`category %d "shoes": total/unread 2/1 → 1/0`, c.shoes),
+		"No category: total/unread 0/0 → 1/0",
+		"deleted 1 category_sorts rows whose article does not exist",
+	} {
+		if !strings.Contains(repaired, want) {
+			t.Errorf("repaired = %q, want a line containing %q", r.Repaired, want)
+		}
+	}
+	if strings.Contains(repaired, `"offers": total/unread`) {
+		t.Errorf("repaired = %q: offers' counters were right once its orphan hit went", r.Repaired)
+	}
+	after := settingsOf(t, c.s)
+	if after.Gen != before.Gen+1 || after.RGen != before.RGen+1 || cgenOf(t, c.s) != cgen+1 {
+		t.Errorf("gen/rgen/cgen %d/%d/%d → %d/%d/%d, want each +1", before.Gen, before.RGen, cgen, after.Gen, after.RGen, cgenOf(t, c.s))
+	}
+	requireClean(t, c.s)
+	requireRecount(t, c.s, "after the repair")
+}
+
+// A repair that deletes the hits of a branch with no row never leaves a
+// sorted article in no lane (D136): one whose last hit went gets
+// the No category hit in the same transaction, carrying its read flag, as
+// DeleteCategoryBatch's orphans do; one with a hit left, or whose article is
+// gone, gets none. The counters are exact after, and cgen moves with gen and
+// rgen, as for the repair's other hit rewrites.
+func TestRepairMovesOrphanedArticlesToNoCategory(t *testing.T) {
+	c := newCheckStore(t)
+	// spain holds ids[1] alone, unread: its one hit now names a missing branch.
+	exec(t, c.s, `UPDATE category_hits SET category = 77 WHERE article_id = ?`, c.ids[1])
+	// ids[0], read, keeps offers and shoes beside a hit on a missing branch.
+	exec(t, c.s, `INSERT INTO category_hits(article_id, category, read) VALUES (?, 78, 1), (999, 79, 0)`, c.ids[0])
+	before, cgen := settingsOf(t, c.s), cgenOf(t, c.s)
+	r, err := c.s.Repair(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !r.OK() || len(r.Warnings) != 0 {
+		var b bytes.Buffer
+		_, _ = r.WriteTo(&b)
+		t.Fatalf("repair left a finding:\n%s", b.String())
+	}
+	repaired := strings.Join(r.Repaired, "\n")
+	for _, want := range []string{
+		"deleted 3 category hits whose branch or article does not exist",
+		"gave 1 articles left in no branch the No category hit",
+		"No category: total/unread 1/0 → 2/1",
+	} {
+		if !strings.Contains(repaired, want) {
+			t.Errorf("repaired = %q, want a line containing %q", r.Repaired, want)
+		}
+	}
+	hits := func(id int64) []string {
+		return queryStrings(t, c.s, `SELECT category || ':' || read FROM category_hits WHERE article_id = ? ORDER BY category`, id)
+	}
+	if got := hits(c.ids[1]); !slices.Equal(got, []string{"-1:0"}) {
+		t.Errorf("the orphaned article's hits = %v, want No category's, unread", got)
+	}
+	if got, want := hits(c.ids[0]), []string{fmt.Sprintf("%d:1", c.offers), fmt.Sprintf("%d:1", c.shoes)}; !slices.Equal(got, want) {
+		t.Errorf("the article with hits left = %v, want %v", got, want)
+	}
+	if got := hits(999); len(got) != 0 {
+		t.Errorf("a missing article got hits %v", got)
+	}
+	after := settingsOf(t, c.s)
+	if after.Gen != before.Gen+1 || after.RGen != before.RGen+1 || cgenOf(t, c.s) != cgen+1 {
+		t.Errorf("gen/rgen/cgen %d/%d/%d → %d/%d/%d, want each +1", before.Gen, before.RGen, cgen, after.Gen, after.RGen, cgenOf(t, c.s))
+	}
+	requireSortedHaveHits(t, c.s, "after the repair")
+	requireClean(t, c.s)
+	requireRecount(t, c.s, "after the repair")
+}
+
+// cgen moves only when a repair rewrote a category hit (D136): a
+// counter rewrite alone changes no lane's members.
+func TestRepairMovesCgenOnlyWhenItRewroteAHit(t *testing.T) {
+	c := newCheckStore(t)
+	exec(t, c.s, `UPDATE categories SET total = total + 3 WHERE id = ?`, c.offers)
+	cgen := cgenOf(t, c.s)
+	r, err := c.s.Repair(ctx)
+	if err != nil || !r.OK() {
+		t.Fatalf("Repair = %+v, %v", r, err)
+	}
+	if !strings.Contains(strings.Join(r.Repaired, "\n"), fmt.Sprintf(`category %d "offers": total/unread 4/0 → 1/0`, c.offers)) {
+		t.Errorf("repaired = %q, want offers' counters", r.Repaired)
+	}
+	if got := cgenOf(t, c.s); got != cgen {
+		t.Errorf("a counter-only repair moved cgen %d → %d", cgen, got)
+	}
+	exec(t, c.s, `UPDATE category_hits SET read = 1 - read WHERE article_id = ?`, c.ids[0])
+	if _, err := c.s.Repair(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := cgenOf(t, c.s); got != cgen+1 {
+		t.Errorf("a repair that re-mirrored a hit: cgen %d → %d, want +1", cgen, got)
+	}
+	requireClean(t, c.s)
+}
+
+// A branch deletion interrupted between its batches leaves its subtree gone
+// with hits left: a state the next deletion of the branch finishes, not
+// drift. The check names it, as a warning, once per interrupted deletion
+// (the subtree's root), with the hits its subtree still holds; the store
+// stays OK, and a repair leaves it as it is (D136).
+func TestCheckNamesAnInterruptedCategoryDeletion(t *testing.T) {
+	c := newCheckStore(t)
+	if b := deleteCatBatch(t, c.s, c.offers, 1); b != (CategoryBatch{Hits: 1}) {
+		t.Fatalf("first batch = %+v, want {1 false}", b)
+	}
+	want := fmt.Sprintf(`category %d "offers" is being deleted (1 hits left in its subtree): deleting it again finishes it`, c.offers)
+	r := checkOf(t, c.s)
+	if !r.OK() || !slices.Equal(r.Warnings, []string{want}) {
+		t.Errorf("report = %+v, want OK with the one warning %q", r, want)
+	}
+	rr, err := c.s.Repair(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !rr.OK() || !slices.Equal(rr.Warnings, []string{want}) {
+		t.Errorf("after a repair = %+v, want OK with the warning kept", rr)
+	}
+	if b := deleteCatBatch(t, c.s, c.offers, ExpireBudget); b != (CategoryBatch{Hits: 1, Done: true}) {
+		t.Fatalf("finishing batch = %+v, want {1 true}", b)
+	}
+	requireClean(t, c.s)
 }
 
 // What a recount cannot fix stays after a repair: a row naming no asset key
@@ -806,4 +992,79 @@ func TestRepairSweepsStaleLeftovers(t *testing.T) {
 	if len(r.Warnings) != 1 || !strings.Contains(r.Warnings[0], "assets/aa/aa00000000000000.mp4.tmp.1.2") {
 		t.Errorf("warnings = %q, want only the young leftover", r.Warnings)
 	}
+}
+
+// A store whose No category row (id -1) is missing is a problem the check
+// reports, and a repair recreates the row as migration 7 inserted it before
+// it deletes any ghost hit, so a second repair finds nothing to do and the
+// sentinel's hits are never deleted and written back on every run
+// (D136).
+func TestRepairRestoresTheMissingSentinelRow(t *testing.T) {
+	c := newCheckStore(t)
+	exec(t, c.s, `DELETE FROM categories WHERE id = -1`)
+	if r := checkOf(t, c.s); r.OK() || !strings.Contains(strings.Join(r.Errors, "\n"), "the No category row (id -1) is missing") {
+		t.Fatalf("check problems = %q, want the missing sentinel row", r.Errors)
+	}
+	r, err := c.s.Repair(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !r.OK() {
+		t.Fatalf("repair left problems: %q", r.Errors)
+	}
+	if got := strings.Join(r.Repaired, "\n"); !strings.Contains(got, "recreated the No category row") ||
+		strings.Contains(got, "deleted") {
+		t.Errorf("repaired = %q, want the row recreated and no hit deleted", r.Repaired)
+	}
+	if got := queryStrings(t, c.s, `SELECT id || ':' || parent || ':' || name FROM categories WHERE id = -1`); !slices.Equal(got, []string{"-1:-1:"}) {
+		t.Errorf("the sentinel row = %v, want the migration's", got)
+	}
+	requireClean(t, c.s)
+	requireRecount(t, c.s, "after the first repair")
+	r2, err := c.s.Repair(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The repair's FTS rebuild and gen bumps always run; no category line may.
+	if got := strings.ToLower(strings.Join(r2.Repaired, "\n")); strings.Contains(got, "categor") {
+		t.Errorf("the second repair did %q, want nothing about categories", r2.Repaired)
+	}
+	requireClean(t, c.s)
+}
+
+// Repair gives the No category hit only to a sorted article (D136,
+// design: an unsortable article is in no category lane, No category included,
+// and a never-sorted one is in none yet): an article whose only hit was a
+// ghost and whose sorts row says pending or unsortable ends in no lane.
+func TestRepairGivesNoCategoryOnlyToSortedArticles(t *testing.T) {
+	c := newCheckStore(t)
+	sorted, unsortable, pending := c.ids[1], c.ids[2], c.ids[3]
+	exec(t, c.s, `UPDATE category_hits SET category = 77 WHERE article_id = ?`, sorted)
+	exec(t, c.s, `DELETE FROM category_hits WHERE article_id IN (?, ?)`, unsortable, pending)
+	exec(t, c.s, `UPDATE category_sorts SET state = 2 WHERE article_id = ?`, unsortable)
+	exec(t, c.s, `UPDATE category_sorts SET state = 0 WHERE article_id = ?`, pending)
+	exec(t, c.s, `INSERT INTO category_hits(article_id, category, read) VALUES (?, 78, 0), (?, 79, 0)`, unsortable, pending)
+	r, err := c.s.Repair(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !r.OK() {
+		t.Fatalf("repair left problems: %q", r.Errors)
+	}
+	hits := func(id int64) []string {
+		return queryStrings(t, c.s, `SELECT category || ':' || read FROM category_hits WHERE article_id = ? ORDER BY category`, id)
+	}
+	if got := hits(sorted); !slices.Equal(got, []string{"-1:0"}) {
+		t.Errorf("the sorted article's hits = %v, want No category's", got)
+	}
+	for name, id := range map[string]int64{"unsortable": unsortable, "never-sorted": pending} {
+		if got := hits(id); len(got) != 0 {
+			t.Errorf("the %s article's hits = %v, want no lane", name, got)
+		}
+	}
+	if got := strings.Join(r.Repaired, "\n"); !strings.Contains(got, "gave 1 articles left in no branch the No category hit") {
+		t.Errorf("repaired = %q, want one article given the hit", r.Repaired)
+	}
+	requireSortedHaveHits(t, c.s, "after the repair")
+	requireRecount(t, c.s, "after the repair")
 }

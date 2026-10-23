@@ -54,7 +54,7 @@ describe("GET /api/state", () => {
       const s = fixture()
       const r = await get(s, "/api/state")
       expect(r.status).toBe(200)
-      expect(r.headers.get("ETag")).toBe(`"inst-1.2.1.1700000001"`)
+      expect(r.headers.get("ETag")).toBe(`"inst-1.2.1.1700000001.0"`)
       expect(r.headers.get("Cache-Control")).toBe("no-cache")
       expect(r.json).toMatchObject({
          v: API_VERSION,
@@ -286,8 +286,8 @@ describe("marks (D52, D64)", () => {
    it("POST /api/read: changed lists only flips; the counts of every feed and rule a named id with a row touches", () => {
       const s = fixture()
       const r = s.markRead([3, 2, 99], true)
-      expect(r).toEqual({ rgen: 2, changed: [3], unread: { 0: 4, 1: 3 }, watch: { apple: 1 } })
-      expect(s.markRead([], false)).toEqual({ rgen: 3, changed: [], unread: {}, watch: {} })
+      expect(r).toEqual({ rgen: 2, changed: [3], unread: { 0: 4, 1: 3 }, watch: { apple: 1 }, cat: {} })
+      expect(s.markRead([], false)).toEqual({ rgen: 3, changed: [], unread: {}, watch: {}, cat: {} })
    })
 
    it("POST /api/read/lane: every unread member ≤ upto; every feed's and rule's count; an unknown token is a no-op", () => {
@@ -297,6 +297,7 @@ describe("marks (D52, D64)", () => {
          changed: [3],
          unread: { 0: 4, 1: 3, 2: 0 },
          watch: { apple: 1 },
+         cat: { [-1]: 0 }, // every live branch and No category, which always exists
       })
       expect(s.markLane("f:0", 4)).toMatchObject({ changed: [0, 4], unread: { 0: 2 } })
       expect(s.markLane("t:nothing", 11)).toMatchObject({ rgen: 4, changed: [] })
@@ -487,9 +488,105 @@ describe("staged writes and the dump", () => {
          last_id: s.lastId,
          feeds: Object.fromEntries([...s.feeds].map(([id, f]) => [String(id), f])),
          watch: Object.fromEntries(s.watch),
+         categories: Object.fromEntries([...s.categories].map(([id, c]) => [String(id), c])),
          articles: s.articles,
       })
       expect(d.state()).toEqual(st)
       expect(d.etag()).toBe(s.etag())
+   })
+})
+
+// The category lanes (D136): offers (0) holds shoes (1). Over the
+// fixture, 0 and 6 sit in shoes (so in offers), 4 in offers alone, 2 and 10 in
+// No category; the rest were never sorted, which is no category lane at all.
+describe("categories (D136)", () => {
+   function sorted(): FakeServer {
+      const s = fixture().category(0, "offers").category(1, "shoes", 0)
+      s.sort([
+         { id: 0, cats: [1] },
+         { id: 6, cats: [1] },
+         { id: 4, cats: [0] },
+         { id: 2, cats: [] },
+         { id: 10, cats: [] },
+      ])
+      return s
+   }
+
+   it("the state counts every live branch, and No category apart; csort and cgen are the fake's", () => {
+      const s = sorted()
+      const st = s.state()
+      expect(st.categories).toEqual({
+         0: { name: "offers", parent: -1, pos: 0, total: 3, unread: 3 },
+         1: { name: "shoes", parent: 0, pos: 0, total: 2, unread: 2 },
+      })
+      expect(st.uncategorized).toEqual({ total: 2, unread: 1 }) // 2 is read
+      expect([st.csort, st.cgen]).toEqual([false, 0])
+      const before = s.etag()
+      s.csort = true
+      expect(s.state().csort).toBe(true)
+      // The ETag's last part is csort, as the real handler's (D136).
+      expect([before.endsWith('.0"'), s.etag()]).toEqual([true, before.replace(/\.0"$/, '.1"')])
+   })
+
+   it("a sort records the named branches with their ancestors, none as No category, a deleted one not at all", () => {
+      const s = sorted()
+      expect(s.articles.find((a) => a.id === 0)?.cats).toEqual([0, 1])
+      expect(s.articles.find((a) => a.id === 2)?.cats).toEqual([-1])
+      expect(s.articles.find((a) => a.id === 3)?.cats).toEqual([]) // never sorted
+      s.sort([{ id: 3, cats: [7] }]) // no such branch: what is left is none
+      expect(s.articles.find((a) => a.id === 3)?.cats).toEqual([-1])
+   })
+
+   it("a sort bumps gen when it changes hits, and cgen only when a changed id is at or below the top", () => {
+      const s = fixture().category(0, "offers")
+      const at = () => [s.gen, s.cgen]
+      const g = s.gen
+      s.sort([{ id: 5, cats: [0] }]) // the first hits: nothing lies below a top yet
+      expect(at()).toEqual([g + 1, 0])
+      s.sort([
+         { id: 9, cats: [0] },
+         { id: 8, cats: [] },
+      ]) // newer than every sorted article
+      expect(at()).toEqual([g + 2, 0])
+      s.sort([{ id: 9, cats: [0] }]) // the same hits again: no write at all
+      expect(at()).toEqual([g + 2, 0])
+      s.sort([{ id: 7, cats: [0] }]) // below the top, 9
+      expect(at()).toEqual([g + 3, 1])
+      s.sort([{ id: 9, cats: [] }]) // the top itself counts (<=)
+      expect(at()).toEqual([g + 4, 2])
+   })
+
+   it("pages c:<id> and c:none by their members; a branch the state does not list is an empty lane", () => {
+      const s = sorted()
+      expect(ids(s.list({ lane: "c:1", unread: false, cursor: { at: "newest" } }))).toEqual([6, 0])
+      expect(ids(s.list({ lane: "c:0", unread: false, cursor: { at: "newest" } }))).toEqual([6, 4, 0])
+      expect(ids(s.list({ lane: "c:none", unread: false, cursor: { at: "newest" } }))).toEqual([10, 2])
+      expect(ids(s.list({ lane: "c:none", unread: true, cursor: { at: "newest" } }))).toEqual([10])
+      expect(s.list({ lane: "c:7", unread: false, cursor: { at: 4 } })).toMatchObject({ cards: [], at: null })
+      expect(s.list({ lane: "c:1", unread: false, cursor: { at: 4 } })).toMatchObject({ at: { id: 4 } }) // a non-member's card
+   })
+
+   it("marks: an id mark answers the branches its rows sit in, a lane mark every live branch and No category", () => {
+      const s = sorted()
+      expect(s.markRead([0, 2, 99], true)).toMatchObject({ changed: [0], cat: { [-1]: 1, 0: 2, 1: 1 } })
+      expect(s.markRead([3], true)).toMatchObject({ cat: {} }) // never sorted
+      expect(s.markLane("c:1", 6)).toMatchObject({ changed: [6], cat: { [-1]: 1, 0: 1, 1: 0 } })
+      expect(s.markLane("c:none", 11)).toMatchObject({ changed: [10], cat: { [-1]: 0, 0: 1, 1: 0 } })
+      expect(s.markLane("c:7", 11)).toMatchObject({ changed: [] })
+   })
+
+   it("over HTTP: c: lanes, lane marks and search scopes; a malformed c: token is a 400", async () => {
+      const s = sorted()
+      const i = "&i=inst-1"
+      expect((await get(s, `/api/list?lane=c%3A0&at=newest${i}`)).json).toMatchObject({
+         cards: [{ id: 6 }, { id: 4 }, { id: 0 }],
+      })
+      expect((await get(s, `/api/list?lane=search&q=story&scope=c%3A1&at=newest${i}`)).json).toMatchObject({
+         cards: [{ id: 6 }, { id: 0 }],
+      })
+      for (const t of ["c%3A", "c%3A-1", "c%3A007", "c%3ANONE", "c%3Aoffers"])
+         expect((await get(s, `/api/list?lane=${t}&at=newest${i}`)).status, t).toBe(400)
+      const r = await post(s, `/api/read/lane?i=inst-1`, JSON.stringify({ lane: "c:none", upto: 11 }))
+      expect(r).toMatchObject({ status: 200, json: { changed: [10], cat: { [-1]: 0 } } })
    })
 })

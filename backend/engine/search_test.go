@@ -81,6 +81,8 @@ func sqlMembers(t *testing.T, tx *Tx, scope Lane) map[int64]bool {
 		q, args = `SELECT a.id FROM articles a JOIN feeds f ON f.id = a.feed_id WHERE f.tag = ?`, []any{scope.Name}
 	case LaneWatch:
 		q, args = `SELECT h.article_id FROM watch_hits h JOIN articles a ON a.id = h.article_id WHERE h.rule = ?`, []any{scope.Name}
+	case LaneCategory:
+		q, args = `SELECT h.article_id FROM category_hits h JOIN articles a ON a.id = h.article_id WHERE h.category = ?`, []any{scope.Category}
 	}
 	rows, err := tx.tx.QueryContext(ctx, q, args...)
 	if err != nil {
@@ -112,6 +114,8 @@ func sqlScopeNames(tx *Tx, scope Lane) (bool, error) {
 		q, arg = `SELECT count(*) FROM feeds WHERE tag = ?`, scope.Name
 	case LaneWatch:
 		q, arg = `SELECT count(*) FROM watch_rules WHERE name = ?`, scope.Name
+	case LaneCategory:
+		q, arg = `SELECT count(*) FROM categories WHERE id = ? AND gone = 0`, scope.Category
 	default:
 		return false, fmt.Errorf("%s is not a scope", scope)
 	}
@@ -436,7 +440,8 @@ func TestSearchPageUnknownScopeIsEmpty(t *testing.T) {
 	empty := func(p Page) bool {
 		return len(p.Cards) == 0 && p.At == nil && !p.MoreOlder && !p.MoreNewer && p.NewerUnread == 0
 	}
-	for _, scope := range []Lane{{Kind: LaneTag, Name: "none"}, {Kind: LaneWatch, Name: "none"}, {Kind: LaneFeed, Feed: 99}} {
+	for _, scope := range []Lane{{Kind: LaneTag, Name: "none"}, {Kind: LaneWatch, Name: "none"}, {Kind: LaneFeed, Feed: 99},
+		{Kind: LaneCategory, Category: 99}} {
 		for _, q := range []PageQuery{
 			searchAt(scope, AtNewest, 0, MaxPageLimit), searchAt(scope, AtOldest, 0, MaxPageLimit),
 			searchAt(scope, AtID, ids[1], MaxPageLimit), searchBefore(scope, MaxCursorID, MaxPageLimit),
@@ -527,17 +532,22 @@ func TestSearchScopeIsInsideTheStatement(t *testing.T) {
 
 // Review Focus 4: an orphan FTS row — corruption only, store check reports
 // it — is never a card and never makes a page fail, in every scope kind (a
-// w: scope holds one through its watch_hits row): the page over it lists the
-// three articles, its newer_unread counts articles only, and at=<the orphan>
-// answers at null, as for any id with no row.
+// w: or c: scope holds one through its watch_hits or category_hits row): the
+// page over it lists the three articles, its newer_unread counts articles
+// only, and at=<the orphan> answers at null, as for any id with no row.
 func TestSearchPageNeverListsAnOrphanRow(t *testing.T) {
 	s := openT(t, Options{})
 	feed := addFeed(t, s, "https://q.example/f", func(f *NewFeed) { f.Tag = "food" })
 	setRule(t, s, "fig", "title=/fig/", 1)
 	ids := phase(t, s, 1000, feed, "fig", "fig jam", "figs").IDs
+	fruit := addCat(t, s, TopLevel, "fruit")
+	applySorts(t, s, treeVersion(t, s), SortVerdict{ID: ids[0], Categories: []int64{fruit}},
+		SortVerdict{ID: ids[1], Categories: []int64{fruit}}, SortVerdict{ID: ids[2], Categories: []int64{fruit}})
 	exec(t, s, `INSERT INTO articles_fts(rowid, tf) VALUES (9999, 'fig')`)
 	exec(t, s, `INSERT INTO watch_hits(article_id, rule, read) VALUES (9999, 'fig', 0)`)
-	for _, scope := range []Lane{unscoped, {Kind: LaneFeed, Feed: feed}, {Kind: LaneTag, Name: "food"}, {Kind: LaneWatch, Name: "fig"}} {
+	exec(t, s, `INSERT INTO category_hits(article_id, category, read) VALUES (9999, ?, 0)`, fruit)
+	for _, scope := range []Lane{unscoped, {Kind: LaneFeed, Feed: feed}, {Kind: LaneTag, Name: "food"}, {Kind: LaneWatch, Name: "fig"},
+		{Kind: LaneCategory, Category: fruit}} {
 		for _, q := range []PageQuery{searchAt(scope, AtNewest, 0, MaxPageLimit), searchAt(scope, AtID, 9999, MaxPageLimit)} {
 			p := checkSearchPage(t, s, `"fig"*`, q)
 			if got := cardIDs(p.Cards); !slices.Equal(got, descIDs(ids)) || p.MoreNewer {
@@ -552,6 +562,38 @@ func TestSearchPageNeverListsAnOrphanRow(t *testing.T) {
 		}
 		if p := checkSearchPage(t, s, `"fig"*`, searchAfter(scope, ids[2], MaxPageLimit)); len(p.Cards) != 0 {
 			t.Errorf("%s after=%d: %s; want no cards", scope, ids[2], pageString(p))
+		}
+	}
+}
+
+// A search scoped to c:<id> lists only that branch's matches, the ones rolled
+// up from its descendants included, and c:none only the sentinel's; an
+// unsorted match is in no category scope (D136).
+func TestSearchScopedToACategory(t *testing.T) {
+	s := openT(t, Options{})
+	feed := addFeed(t, s, "https://q.example/f")
+	ids := phase(t, s, 1000, feed, "fig", "fig jam", "figs", "fig tart", "plain fig", "date fig", "date").IDs
+	fruit := addCat(t, s, TopLevel, "fruit")
+	figs := addCat(t, s, fruit, "figs")
+	misc := addCat(t, s, TopLevel, "misc")
+	applySorts(t, s, treeVersion(t, s),
+		SortVerdict{ID: ids[0], Categories: []int64{figs}}, SortVerdict{ID: ids[1], Categories: []int64{fruit}},
+		SortVerdict{ID: ids[2], Categories: []int64{misc}}, SortVerdict{ID: ids[3]},
+		SortVerdict{ID: ids[5], Categories: []int64{figs, misc}}, SortVerdict{ID: ids[6], Categories: []int64{fruit}})
+	for _, c := range []struct {
+		scope Lane
+		want  []int64
+	}{
+		{Lane{Kind: LaneCategory, Category: fruit}, []int64{ids[5], ids[1], ids[0]}},
+		{Lane{Kind: LaneCategory, Category: figs}, []int64{ids[5], ids[0]}},
+		{Lane{Kind: LaneCategory, Category: misc}, []int64{ids[5], ids[2]}},
+		{Lane{Kind: LaneCategory, Category: NoCategory}, []int64{ids[3]}},
+	} {
+		for _, q := range []PageQuery{searchAt(c.scope, AtNewest, 0, MaxPageLimit), searchAt(c.scope, AtID, ids[4], 2)} {
+			p := checkSearchPage(t, s, `"fig"*`, q)
+			if q.Cursor.Anchor == AtNewest && !slices.Equal(cardIDs(p.Cards), c.want) {
+				t.Errorf("%s: %s; want %v", c.scope, pageString(p), c.want)
+			}
 		}
 	}
 }
@@ -819,12 +861,15 @@ func searchPlanRows() []planRow {
 		sFeed   = `SEARCH s EXISTS USING COVERING INDEX articles_feed \(feed_id=\? AND id=\? AND rowid=\?\)`
 		sTag    = `SEARCH s EXISTS USING COVERING INDEX articles_id_feed \(id=\?\)`
 		hExists = `SEARCH h EXISTS USING PRIMARY KEY \(article_id=\? AND rule=\?\)`
+		// c: is one probe of category_hits' key, as w: is of watch_hits'
+		// (D136).
+		cExists = `SEARCH h EXISTS USING PRIMARY KEY \(article_id=\? AND category=\?\)`
 	)
-	scopeLine := map[LaneKind]string{LaneFeed: sFeed, LaneTag: sTag, LaneWatch: hExists}
-	names := map[LaneKind]string{LaneAll: "all", LaneFeed: "f:", LaneTag: "t:", LaneWatch: "w:"}
+	scopeLine := map[LaneKind]string{LaneFeed: sFeed, LaneTag: sTag, LaneWatch: hExists, LaneCategory: cExists}
+	names := map[LaneKind]string{LaneAll: "all", LaneFeed: "f:", LaneTag: "t:", LaneWatch: "w:", LaneCategory: "c:"}
 	m := `"con"*`
 	var rows []planRow
-	for _, k := range []LaneKind{LaneAll, LaneFeed, LaneTag, LaneWatch} {
+	for _, k := range []LaneKind{LaneAll, LaneFeed, LaneTag, LaneWatch, LaneCategory} {
 		ls := searchPageStmts[k]
 		with := func(extra ...any) []any { return append(append([]any{m}, laneArg[k]...), extra...) }
 		// below and above: the cut's ≤ n rows sorted once by the outer ORDER
@@ -908,7 +953,7 @@ func TestPlanGateCoversEverySearchStatement(t *testing.T) {
 			t.Errorf("scope %d's exists is not its lane's:\n%s", k, ls.exists)
 		}
 	}
-	if len(searchPageStmts) != 4 {
-		t.Errorf("searchPageStmts has %d scopes, want all, f:, t:, w:", len(searchPageStmts))
+	if len(searchPageStmts) != 5 {
+		t.Errorf("searchPageStmts has %d scopes, want all, f:, t:, w:, c:", len(searchPageStmts))
 	}
 }

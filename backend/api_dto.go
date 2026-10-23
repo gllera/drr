@@ -47,6 +47,23 @@ type watchStateWire struct {
 	Since  int64 `json:"since"` // unix seconds the spec was set
 }
 
+// countsWire is a total and an unread count: "No category" in the state, and
+// the overview's branches (D136).
+type countsWire struct {
+	Total  int64 `json:"total"`
+	Unread int64 `json:"unread"`
+}
+
+// categoryStateWire is one live branch in GET /api/state. Its description is
+// management data and never ships here.
+type categoryStateWire struct {
+	Name   string `json:"name"`
+	Parent int64  `json:"parent"` // -1: top level
+	Pos    int    `json:"pos"`
+	Total  int64  `json:"total"`
+	Unread int64  `json:"unread"`
+}
+
 // stateWire is GET /api/state's body.
 type stateWire struct {
 	V         int                   `json:"v"`
@@ -60,6 +77,11 @@ type stateWire struct {
 	// SavedFeeds is saved's parallel array: each saved article's feed id (D84).
 	SavedFeeds []int64                   `json:"sf" ts:"nonnull"`
 	Watch      map[string]watchStateWire `json:"watch" ts:"nonnull"`
+	// Categories are the live branches by id (D136).
+	Categories    map[int64]categoryStateWire `json:"categories" ts:"nonnull"`
+	Uncategorized countsWire                  `json:"uncategorized"` // "No category"
+	Sorting       bool                        `json:"csort"`         // a sorter runs in this process
+	CGen          int64                       `json:"cgen"`          // the category-membership generation
 }
 
 // cardWire is one list row (spec §4.1's {id, f, w, t, read}).
@@ -110,6 +132,9 @@ type markWire struct {
 	Changed []int64          `json:"changed" ts:"nonnull"`
 	Unread  map[int]int64    `json:"unread" ts:"nonnull"`
 	Watch   map[string]int64 `json:"watch" ts:"nonnull"`
+	// Categories are the new unread counts of the branches the mark covers;
+	// "No category" is under -1 (D136).
+	Categories map[int64]int64 `json:"cat" ts:"nonnull"`
 }
 
 // savedWire is POST /api/saved's response.
@@ -152,7 +177,10 @@ func stateWireOf(s engine.State) stateWire {
 		V: apiVersion, Instance: s.Instance, Gen: s.Gen, RGen: s.RGen, FetchedAt: s.FetchedAt, LastID: s.LastID,
 		Feeds: make(map[int]stateFeedWire, len(s.Feeds)),
 		Saved: s.Saved, SavedFeeds: s.SavedFeeds,
-		Watch: make(map[string]watchStateWire, len(s.Watch)),
+		Watch:         make(map[string]watchStateWire, len(s.Watch)),
+		Categories:    make(map[int64]categoryStateWire, len(s.Categories)),
+		Uncategorized: countsWire{Total: s.Uncategorized.Total, Unread: s.Uncategorized.Unread},
+		Sorting:       sortingEnabled(), CGen: s.CGen,
 	}
 	if out.Saved == nil {
 		out.Saved = []int64{}
@@ -170,6 +198,9 @@ func stateWireOf(s engine.State) stateWire {
 	}
 	for _, r := range s.Watch {
 		out.Watch[r.Name] = watchStateWire{Total: r.Total, Unread: r.Unread, Since: r.Since}
+	}
+	for _, c := range s.Categories {
+		out.Categories[c.ID] = categoryStateWire{Name: c.Name, Parent: c.Parent, Pos: c.Pos, Total: c.Total, Unread: c.Unread}
 	}
 	return out
 }
@@ -217,7 +248,7 @@ func setLaneWireOf(p engine.SetPage) setLaneWire {
 
 // markWireOf is a mark's response; its slices and maps are never null.
 func markWireOf(m engine.MarkResult) markWire {
-	out := markWire{RGen: m.RGen, Changed: m.Changed, Unread: m.Unread, Watch: m.Watch}
+	out := markWire{RGen: m.RGen, Changed: m.Changed, Unread: m.Unread, Watch: m.Watch, Categories: m.Categories}
 	if out.Changed == nil {
 		out.Changed = []int64{}
 	}
@@ -226,6 +257,9 @@ func markWireOf(m engine.MarkResult) markWire {
 	}
 	if out.Watch == nil {
 		out.Watch = map[string]int64{}
+	}
+	if out.Categories == nil {
+		out.Categories = map[int64]int64{}
 	}
 	return out
 }

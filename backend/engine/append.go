@@ -27,7 +27,9 @@ type NewArticle struct {
 }
 
 // feedDelta and ruleDelta aggregate one call's counter changes, applied with
-// one relative UPDATE per feed or rule (spec §3.4 rule (a)).
+// one relative UPDATE per feed, rule or category (spec §3.4 rule (a)); a
+// category's is a ruleDelta keyed by its id, the sentinel NoCategory included
+// (D136).
 type feedDelta struct{ total, unread, cb, ab int64 }
 
 type ruleDelta struct{ total, unread int64 }
@@ -35,10 +37,11 @@ type ruleDelta struct{ total, unread int64 }
 type deltas struct {
 	feeds map[int]*feedDelta
 	rules map[string]*ruleDelta
+	cats  map[int64]*ruleDelta
 }
 
 func newDeltas() *deltas {
-	return &deltas{feeds: map[int]*feedDelta{}, rules: map[string]*ruleDelta{}}
+	return &deltas{feeds: map[int]*feedDelta{}, rules: map[string]*ruleDelta{}, cats: map[int64]*ruleDelta{}}
 }
 
 func (d *deltas) feed(id int) *feedDelta {
@@ -59,8 +62,28 @@ func (d *deltas) rule(name string) *ruleDelta {
 	return r
 }
 
-// apply writes the deltas, feeds by id and rules by name. An UPDATE of a feed
-// that no longer exists is a no-op (an ab release to a deleted owner).
+func (d *deltas) cat(id int64) *ruleDelta {
+	c := d.cats[id]
+	if c == nil {
+		c = &ruleDelta{}
+		d.cats[id] = c
+	}
+	return c
+}
+
+// catsMoved reports whether any category counter has a non-zero delta.
+func (d *deltas) catsMoved() bool {
+	for _, c := range d.cats {
+		if *c != (ruleDelta{}) {
+			return true
+		}
+	}
+	return false
+}
+
+// apply writes the deltas, feeds by id, rules by name and categories by id.
+// An UPDATE of a feed that no longer exists is a no-op (an ab release to a
+// deleted owner), as is one of a category row already deleted.
 func (d *deltas) apply(ctx context.Context, tx *sql.Tx) error {
 	for _, id := range slices.Sorted(maps.Keys(d.feeds)) {
 		f := d.feeds[id]
@@ -79,6 +102,16 @@ func (d *deltas) apply(ctx context.Context, tx *sql.Tx) error {
 		}
 		if _, err := tx.ExecContext(ctx, `UPDATE watch_rules SET total = total + ?, unread = unread + ? WHERE name = ?`,
 			r.total, r.unread, name); err != nil {
+			return err
+		}
+	}
+	for _, id := range slices.Sorted(maps.Keys(d.cats)) {
+		c := d.cats[id]
+		if *c == (ruleDelta{}) {
+			continue
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE categories SET total = total + ?, unread = unread + ? WHERE id = ?`,
+			c.total, c.unread, id); err != nil {
 			return err
 		}
 	}

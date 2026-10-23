@@ -71,8 +71,11 @@ func Production(d Dist) Spec { return Spec{Articles: 1_000_000, Feeds: 600, Dist
 // start, the dense rate is 30.5 %, the whole-word alpha is √13−3. 4: every
 // body is Zipf prose sized so its member follows production's length(body)
 // (bodyQuantiles), not a tiny `<p>x</p>` (D76). 5: FTS5's automerge is off
-// and the build ends with the cycle end's merge rounds (D78).
-const GeneratorVersion = 5
+// and the build ends with the cycle end's merge rounds (D78). 6: two
+// top-level categories, dense and sparse, hold the articles whose titles
+// carry the rule markers, and every other article is under No category
+// (D136).
+const GeneratorVersion = 6
 
 // MergePages is the leaf pages one of the build's FTS5 merge rounds writes:
 // the cycle end's own (the main package's ftsMergePages, pinned equal by
@@ -364,13 +367,65 @@ func buildCaughtUp(ctx context.Context, dir string, spec Spec) error {
 			return fmt.Errorf("fts merge: %w", err)
 		}
 	}
-	// 6. exp back to 0, and fetched_at at the last stamp.
+	// 6. the categories: dense and sparse hold the marker articles (the two
+	// rules' matches), every other article is "No category", written through
+	// ApplySorts in the sort round's own batch size.
+	if err := applyCategories(ctx, st, v, spec, l); err != nil {
+		return err
+	}
+	// 7. exp back to 0, and fetched_at at the last stamp.
 	return st.Write(ctx, func(tx *engine.Tx) error {
 		if err := tx.UpdateFeed(ctx, 0, engine.FeedPatch{ExpireDays: &zero}); err != nil {
 			return err
 		}
 		return tx.SetFetchedAt(ctx, fetchedAt(int64(l.bulk+l.tail-1)))
 	})
+}
+
+// applyCategories adds the two branches and sorts every live article:
+// verdicts in batches of engine.ExpireBudget, an article whose title carries
+// both markers under both branches.
+func applyCategories(ctx context.Context, st *engine.Store, v *vocab, spec Spec, l layout) error {
+	var dense, sparse int64
+	var tv int64
+	if err := st.Write(ctx, func(tx *engine.Tx) (err error) {
+		if dense, err = tx.AddCategory(ctx, engine.NewCategory{Parent: engine.TopLevel, Name: "dense"}); err != nil {
+			return err
+		}
+		if sparse, err = tx.AddCategory(ctx, engine.NewCategory{Parent: engine.TopLevel, Name: "sparse"}); err != nil {
+			return err
+		}
+		tv, err = tx.CategoryTreeVersion(ctx)
+		return err
+	}); err != nil {
+		return err
+	}
+	total := int64(l.bulk + l.tail)
+	for lo := int64(0); lo < total; lo += engine.ExpireBudget {
+		hi := min(lo+engine.ExpireBudget, total)
+		vs := make([]engine.SortVerdict, 0, hi-lo)
+		for id := lo; id < hi; id++ {
+			title := v.Title(id, spec.Seed, id < int64(l.bulk))
+			cats := []int64{}
+			if strings.Contains(title, denseMarker) {
+				cats = append(cats, dense)
+			}
+			if strings.Contains(title, sparseMarker) {
+				cats = append(cats, sparse)
+			}
+			vs = append(vs, engine.SortVerdict{ID: id, Categories: cats})
+		}
+		if err := st.Write(ctx, func(tx *engine.Tx) error {
+			_, stale, err := tx.ApplySorts(ctx, tv, vs)
+			if err == nil && stale {
+				err = errors.New("the tree moved during the build")
+			}
+			return err
+		}); err != nil {
+			return fmt.Errorf("categories %d..%d: %w", lo, hi, err)
+		}
+	}
+	return nil
 }
 
 // prepareAll runs job (generating article i's body, then engine.Prepare) for

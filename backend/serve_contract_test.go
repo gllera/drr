@@ -511,16 +511,18 @@ func jsonKeys(typ reflect.Type) []string {
 // D56's always-present fields are seen at their zero values.
 func TestAPIResponsesMatchTheirDTOs(t *testing.T) {
 	for typ, want := range map[reflect.Type]string{
-		reflect.TypeFor[stateWire]():      "v instance gen rgen fetched_at last_id feeds saved sf watch",
-		reflect.TypeFor[stateFeedWire]():  "title url tag nt exp wm ferr last_ok fail_streak last_new cb ab total unread",
-		reflect.TypeFor[watchStateWire](): "total unread since",
-		reflect.TypeFor[cardWire]():       "id f w t read",
-		reflect.TypeFor[listAtWire]():     "gen rgen cards at more_older more_newer newer_unread",
-		reflect.TypeFor[listPageWire]():   "gen rgen cards more_older more_newer newer_unread",
-		reflect.TypeFor[setLaneWire]():    "gen rgen cards truncated",
-		reflect.TypeFor[markWire]():       "rgen changed unread watch",
-		reflect.TypeFor[savedWire]():      "rgen",
-		reflect.TypeFor[errorWire]():      "error",
+		reflect.TypeFor[stateWire]():         "v instance gen rgen fetched_at last_id feeds saved sf watch categories uncategorized csort cgen",
+		reflect.TypeFor[stateFeedWire]():     "title url tag nt exp wm ferr last_ok fail_streak last_new cb ab total unread",
+		reflect.TypeFor[watchStateWire]():    "total unread since",
+		reflect.TypeFor[categoryStateWire](): "name parent pos total unread",
+		reflect.TypeFor[countsWire]():        "total unread",
+		reflect.TypeFor[cardWire]():          "id f w t read",
+		reflect.TypeFor[listAtWire]():        "gen rgen cards at more_older more_newer newer_unread",
+		reflect.TypeFor[listPageWire]():      "gen rgen cards more_older more_newer newer_unread",
+		reflect.TypeFor[setLaneWire]():       "gen rgen cards truncated",
+		reflect.TypeFor[markWire]():          "rgen changed unread watch cat",
+		reflect.TypeFor[savedWire]():         "rgen",
+		reflect.TypeFor[errorWire]():         "error",
 	} {
 		if got := strings.Join(jsonKeys(typ), " "); got != want {
 			t.Errorf("%s keys = %q, want spec §4.1's %q", typ.Name(), got, want)
@@ -565,12 +567,109 @@ func TestAPIResponsesMatchTheirDTOs(t *testing.T) {
 	check(get("/api/list?lane=search&q=apple&before=5&i={i}"), reflect.TypeFor[listPageWire](), 200)
 	check(post("/api/read?i={i}", `{"ids":[0,1],"read":true}`), reflect.TypeFor[markWire](), 200)
 	check(post("/api/read/lane?i={i}", `{"lane":"w:apple","upto":11}`), reflect.TypeFor[markWire](), 200)
+	check(post("/api/read/lane?i={i}", `{"lane":"c:none","upto":11}`), reflect.TypeFor[markWire](), 200)
 	check(post("/api/saved?i={i}", `{"id":0,"saved":true}`), reflect.TypeFor[savedWire](), 200)
 	check(get("/api/list?lane=all&i={i}"), reflect.TypeFor[errorWire](), 400)
 	check(get("/api/list?lane=all&at=newest&i=wrong"), reflect.TypeFor[errorWire](), 412)
 	check(get("/api/article/13?i={i}"), reflect.TypeFor[errorWire](), 404)
 	check(get("/api/article/12?i={i}"), reflect.TypeFor[errorWire](), 410)
 	check(post("/api/saved?i={i}", `{"id":99,"saved":true}`), reflect.TypeFor[errorWire](), 404)
+}
+
+// GET /api/state carries the category tree (D136): the live
+// branches by id with their counters, "No category" apart, csort false while
+// the process has no sorter, and cgen; a sorting write below the top of the
+// sorted hits moves cgen and the ETag; both marks answer cat, the sentinel
+// under -1.
+func TestStateAndMarksCarryCategories(t *testing.T) {
+	seedReaderFixture(t)
+	st, err := openStore(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var offers, shoes, tv int64
+	if err := st.Write(ctx, func(tx *engine.Tx) (err error) {
+		if offers, err = tx.AddCategory(ctx, engine.NewCategory{Parent: engine.TopLevel, Name: "offers"}); err != nil {
+			return err
+		}
+		if shoes, err = tx.AddCategory(ctx, engine.NewCategory{Parent: offers, Name: "shoes", Description: "zzdescription"}); err != nil {
+			return err
+		}
+		tv, err = tx.CategoryTreeVersion(ctx)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	apply := func(vs ...engine.SortVerdict) {
+		t.Helper()
+		if err := st.Write(ctx, func(tx *engine.Tx) error { _, _, err := tx.ApplySorts(ctx, tv, vs); return err }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	apply(engine.SortVerdict{ID: 8, Categories: []int64{shoes}}, engine.SortVerdict{ID: 9})
+	stateBody := func() (map[string]any, string) {
+		t.Helper()
+		rec := readerReq(t, newMux(), "GET", "/api/state", "")
+		if rec.Code != http.StatusOK {
+			t.Fatalf("state %d (%s)", rec.Code, rec.Body)
+		}
+		var v map[string]any
+		if err := jsonx.Unmarshal(rec.Body.Bytes(), &v); err != nil {
+			t.Fatal(err)
+		}
+		return v, rec.Header().Get("ETag")
+	}
+	state, tag0 := stateBody()
+	if state["csort"] != false {
+		t.Errorf("csort = %v, want false with no sorter", state["csort"])
+	}
+	cats := state["categories"].(map[string]any)
+	if len(cats) != 2 {
+		t.Fatalf("categories = %v, want the two branches", cats)
+	}
+	if c := cats[fmt.Sprint(shoes)].(map[string]any); c["name"] != "shoes" || c["parent"] != float64(offers) || c["total"] != 1.0 || c["unread"] != 1.0 {
+		t.Errorf("shoes = %v", c)
+	}
+	if c := cats[fmt.Sprint(offers)].(map[string]any); c["parent"] != -1.0 || c["pos"] != 0.0 || c["total"] != 1.0 {
+		t.Errorf("offers = %v", c)
+	}
+	if u := state["uncategorized"].(map[string]any); u["total"] != 1.0 || u["unread"] != 1.0 {
+		t.Errorf("uncategorized = %v, want 1/1", u)
+	}
+	if strings.Contains(fmt.Sprint(state), "zzdescription") {
+		t.Errorf("state carries a category description: %v", state)
+	}
+	cgen0 := state["cgen"].(float64)
+
+	apply(engine.SortVerdict{ID: 2, Categories: []int64{shoes}}) // below the sorted top (9)
+	state, tag1 := stateBody()
+	if state["cgen"].(float64) <= cgen0 || tag1 == tag0 {
+		t.Errorf("a sorting write below the top: cgen %v -> %v, ETag %s -> %s; want both moved", cgen0, state["cgen"], tag0, tag1)
+	}
+
+	for _, c := range []struct{ target, body string }{
+		{"/api/read", `{"ids":[2,9],"read":true}`},
+		{"/api/read/lane", `{"lane":"c:none","upto":11}`},
+		{"/api/read/lane", fmt.Sprintf(`{"lane":"c:%d","upto":11}`, offers)},
+	} {
+		rec := readerReq(t, newMux(), "POST", c.target, c.body)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s %s = %d (%s)", c.target, c.body, rec.Code, rec.Body)
+		}
+		var m struct {
+			Cat map[string]int64 `json:"cat"`
+		}
+		if err := jsonx.Unmarshal(rec.Body.Bytes(), &m); err != nil || m.Cat == nil {
+			t.Fatalf("%s %s: cat missing in %s (%v)", c.target, c.body, rec.Body, err)
+		}
+		if _, ok := m.Cat["-1"]; !ok {
+			t.Errorf("%s %s: cat = %v, want the sentinel under -1", c.target, c.body, m.Cat)
+		}
+	}
+	// A mark that touches no branch still answers an object.
+	if rec := readerReq(t, newMux(), "POST", "/api/read", `{"ids":[],"read":true}`); !strings.Contains(rec.Body.String(), `"cat":{}`) {
+		t.Errorf("an empty mark: %s, want \"cat\":{}", rec.Body)
+	}
 }
 
 // The leak-shrinker survives the private API (spec §4.1): GET /api/state

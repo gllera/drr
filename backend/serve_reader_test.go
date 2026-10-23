@@ -218,20 +218,22 @@ func TestReaderErrClassification(t *testing.T) {
 	}
 }
 
-// GET /api/state takes no i. Its ETag is "<instance>.<gen>.<rgen>.<fetched_at>"
-// with Cache-Control: no-cache; If-None-Match under weak comparison (D60)
-// answers 304 with the same two headers, the API header set and no body.
+// GET /api/state takes no i. Its ETag is
+// "<instance>.<gen>.<rgen>.<fetched_at>.<csort>" (csort 0 or 1,
+// D136) with Cache-Control: no-cache; If-None-Match under weak
+// comparison (D60) answers 304 with the same two headers, the API header set
+// and no body.
 func TestStateETagAnd304(t *testing.T) {
 	setupTestDB(t)
 	inst := storeInstance(t)
 	h := newMux()
 	rec := doReq(t, h, "GET", "/api/state", "")
-	etag := `"` + inst + `.0.0.0"`
+	etag := `"` + inst + `.0.0.0.0"`
 	if rec.Code != http.StatusOK || rec.Result().Header.Get("ETag") != etag || rec.Result().Header.Get("Cache-Control") != "no-cache" {
 		t.Fatalf("GET /api/state = %d ETag %q Cache-Control %q, want 200 %s no-cache", rec.Code,
 			rec.Result().Header.Get("ETag"), rec.Result().Header.Get("Cache-Control"), etag)
 	}
-	want := `{"v":2,"instance":"` + inst + `","gen":0,"rgen":0,"fetched_at":0,"last_id":-1,"feeds":{},"saved":[],"sf":[],"watch":{}}` + "\n"
+	want := `{"v":2,"instance":"` + inst + `","gen":0,"rgen":0,"fetched_at":0,"last_id":-1,"feeds":{},"saved":[],"sf":[],"watch":{},"categories":{},"uncategorized":{"total":0,"unread":0},"csort":false,"cgen":0}` + "\n"
 	if rec.Body.String() != want || rec.Result().Header.Get("Content-Type") != "application/json" {
 		t.Errorf("empty store's state = %q (%s), want %q", rec.Body, rec.Result().Header.Get("Content-Type"), want)
 	}
@@ -247,7 +249,8 @@ func TestStateETagAnd304(t *testing.T) {
 		{[]string{"*"}, http.StatusNotModified},
 		{[]string{`"zzz"`}, http.StatusOK},
 		{[]string{strings.Trim(etag, `"`)}, http.StatusOK},
-		{[]string{`"` + inst + `.0.0.1"`}, http.StatusOK},
+		{[]string{`"` + inst + `.0.0.1.0"`}, http.StatusOK},
+		{[]string{`"` + inst + `.0.0.0"`}, http.StatusOK}, // the four-part tag before csort joined it
 		{[]string{""}, http.StatusOK},
 	} {
 		req := httptest.NewRequest("GET", "/api/state", nil)
@@ -268,6 +271,31 @@ func TestStateETagAnd304(t *testing.T) {
 		if c.want == http.StatusNotModified && rec.Body.Len() != 0 {
 			t.Errorf("If-None-Match %q: a 304 with a body %q", c.inm, rec.Body)
 		}
+	}
+}
+
+// The state's ETag carries whether this process sorts (D136,
+// ruling R30): csort is in the body, so a restart that adds or removes the
+// key file over the same store answers a reader holding the other tag in
+// full, with the new csort, instead of a 304 that keeps the old one.
+func TestStateETagCarriesCsort(t *testing.T) {
+	setupTestDB(t)
+	inst := storeInstance(t)
+	h := newMux()
+	without := doReq(t, h, "GET", "/api/state", "").Result().Header.Get("ETag")
+	setProcSorter(t, newTestSorter(t, "http://127.0.0.1:1", 10))
+	with := doReq(t, h, "GET", "/api/state", "").Result().Header.Get("ETag")
+	if without != `"`+inst+`.0.0.0.0"` || with != `"`+inst+`.0.0.0.1"` {
+		t.Fatalf("ETag without a sorter %s, with one %s; want them to differ in the csort part", without, with)
+	}
+	req := httptest.NewRequest("GET", "/api/state", nil)
+	req.Host = "localhost"
+	req.Header.Set("If-None-Match", without)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	var v map[string]any
+	if err := jsonx.Unmarshal(rec.Body.Bytes(), &v); rec.Code != http.StatusOK || err != nil || v["csort"] != true {
+		t.Fatalf("GET /api/state with the sorterless tag = %d %s, want 200 with csort true", rec.Code, rec.Body)
 	}
 }
 
