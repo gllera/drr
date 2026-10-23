@@ -93,7 +93,13 @@ ingest and pipe commands inherit:
 head -c 32 /dev/urandom | xxd -p -c 64 | sudo install -m 0600 /dev/stdin /etc/drr/mcp-token
 ```
 
+The two lines go in the unit's `[Service]` section, or in a drop-in of their own, which needs the
+`[Service]` header too: systemd ignores a line outside a section ("Assignment outside of section")
+and starts drr without it. Run `sudo systemctl daemon-reload` and restart drr after either.
+
 ```ini
+# /etc/systemd/system/drr.service.d/mcp.conf
+[Service]
 LoadCredential=mcp-token:/etc/drr/mcp-token
 Environment=DRR_SERVE_MCP_TOKEN_FILE=%d/mcp-token
 ```
@@ -112,11 +118,14 @@ sudoedit /etc/drr/categorize-key   # one line: the API key
 ```
 
 ```ini
+# /etc/systemd/system/drr.service.d/categorize.conf
+[Service]
 LoadCredential=categorize-key:/etc/drr/categorize-key
 Environment=DRR_CATEGORIZE_KEY_FILE=%d/categorize-key
 ```
 
-The key is read from this file only, never from `ANTHROPIC_*` variables or an ant profile. drr
+When the key reached drr, its startup line says so (`sorting categories with claude-haiku-5-5`)
+and the state's `csort` is true. The key is read from this file only, never from `ANTHROPIC_*` variables or an ant profile. drr
 refuses a key file that others can read or write, and trims surrounding whitespace. The other
 settings are top-level `drr.yaml` keys (or `DRR_CATEGORIZE_*` variables or `--categorize-*`
 flags), configuration only: none of them is in the store or settable over `/api/*` or `/mcp`.
