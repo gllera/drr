@@ -315,7 +315,7 @@ describe("browser: the management dialogs", () => {
    })
 
    // The two faces (D82): the lane capsule's name opens the Filter face
-   // ("Feeds", no "Add feed…"), the settings menu the Manage face ("Manage
+   // ("All", no "Add feed…"), the settings menu the Manage face ("Manage
    // feeds", "Add feed…" shown). On the Manage face the header's "Add feed…"
    // opens the empty, URL-first editor; Enter in the URL field probes it (POST
    // /api/resolve) and the wire's own title fills in. The Manage face lists
@@ -326,7 +326,7 @@ describe("browser: the management dialogs", () => {
       const [page, close] = await open()
       try {
          await openLaneSheet(page)
-         expect(await page.$eval(".srr-picker-all", (e) => e.firstChild!.textContent)).toBe("Feeds")
+         expect(await page.$eval(".srr-picker-all", (e) => e.firstChild!.textContent)).toBe("All")
          expect(await page.$eval(".srr-picker", (e) => e.classList.contains("srr-picker-managemode"))).toBe(false)
          expect(await page.$eval(".srr-picker-add", (e) => (e as HTMLElement).hidden)).toBe(true)
          expect(await page.$(".srr-picker-manage")).toBeNull()

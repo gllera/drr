@@ -113,7 +113,7 @@ let drag: { id: number; y0: number } | null = null
 // Whether the press the next click ends began on the scrim itself (setupScrim).
 let scrimDown = false
 // The strip's title. On the Filter face it is the All control (D83): the
-// "Feeds" button with the store-wide unread count, a tap picking the All
+// "All" button with the store-wide unread count, a tap picking the All
 // lane; the Manage face shows its own "Manage feeds" button instead, a tap
 // opening the store card ("All feeds").
 let allBtn: HTMLButtonElement

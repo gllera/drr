@@ -599,7 +599,7 @@ describe("browser: filter picker & mark menu", () => {
          await page.keyboard.press("Escape")
          await page.waitForFunction(() => (document.querySelector(".srr-picker") as HTMLElement | null)?.hidden)
          await openLaneSheet(page)
-         expect(await page.$eval(".srr-picker-all", (e) => e.firstChild!.textContent)).toBe("Feeds")
+         expect(await page.$eval(".srr-picker-all", (e) => e.firstChild!.textContent)).toBe("All")
          await page.waitForFunction(
             () =>
                document.querySelector('.srr-picker-filter a[data-value="1"]')?.querySelector(".srr-unread")

@@ -391,7 +391,7 @@ function toggleKeepUnread() {
 // The tally already exists (it is what fills every picker badge); nothing was
 // reading it outside the app's own chrome, so an installed reader gave no sign
 // that anything had arrived until you opened it. Scope is the All lane —
-// nav.allUnread, the same tally the lane sheet's title counts (`Feeds ×N`,
+// nav.allUnread, the same tally the lane sheet's title counts (`All ×N`,
 // D83), so the two can never disagree.
 let unreadTotal = -1
 let titleBase = "drr"

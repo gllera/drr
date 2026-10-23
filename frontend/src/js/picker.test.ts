@@ -104,7 +104,7 @@ const SKELETON =
    `<button class="srr-picker-close"></button></div>` +
    `<div class="srr-picker-scroll" role="group" aria-label="Feeds and tags"><div class="srr-picker-filter"></div></div>` +
    `<header class="srr-picker-head"><h2 class="srr-picker-title">` +
-   `<button class="srr-picker-all" type="button">Feeds<span class="srr-picker-all-count"></span></button>` +
+   `<button class="srr-picker-all" type="button">All<span class="srr-picker-all-count"></span></button>` +
    `<button class="srr-picker-title-manage" type="button" hidden>Manage feeds</button></h2>` +
    `<button class="srr-picker-saved" aria-pressed="false" hidden></button>` +
    `<button class="srr-picker-add" hidden>Add feed…</button>` +
@@ -706,7 +706,7 @@ describe("filter list", () => {
       )
       expect(hooks.onSelect).toHaveBeenCalledWith("5")
       const all = $<HTMLButtonElement>(".srr-picker-all")
-      expect(all.textContent).toBe("Feeds")
+      expect(all.textContent).toBe("All")
       all.click()
       expect(hooks.onSelect).toHaveBeenCalledWith("")
    })
@@ -1646,7 +1646,7 @@ describe("the Manage face", () => {
       const picker = await mountRows()
       picker.close()
       picker.open()
-      expect(title()).toBe("Feeds")
+      expect(title()).toBe("All")
       expect($(".srr-picker").classList.contains("srr-picker-managemode")).toBe(false)
       expect($<HTMLButtonElement>(".srr-picker-add").hidden).toBe(true)
       expect($<HTMLButtonElement>(".srr-picker-showread").hidden).toBe(false)
