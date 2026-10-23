@@ -274,6 +274,46 @@ describe("browser: the management dialogs", () => {
       }
    })
 
+   // The Advanced fold's "Check at most every" chips (D135): a tap on
+   // 6 h saves check_minutes 360, and the reopened card shows it pressed with
+   // the fold open (a non-default value opens it).
+   it("the feed card's Check at most every chips save 6 h and reopen on it", async () => {
+      const [page, close] = await open()
+      try {
+         const chips = 'dialog.srr-mdlg.feed-editor[open] div.tag-chips[aria-label="Check at most every"] button'
+         const pressed = () =>
+            page.$$eval(chips, (bs) => bs.map((b) => [b.textContent, b.getAttribute("aria-pressed")] as const))
+         await openManage(page)
+         await page.click('.srr-picker-filter a.srr-manage-row[data-value="0"]')
+         await waitDialog(page, "feed-editor", "Edit feed #0")
+         await page.click("dialog.srr-mdlg.feed-editor[open] details.adv > summary")
+         expect(await pressed()).toEqual([
+            ["drr decides", "true"],
+            ["1 h", "false"],
+            ["6 h", "false"],
+            ["24 h", "false"],
+         ])
+         // The third chip is "6 h" (pinned by the list above): a real click
+         // proves it is visible and clickable in the layout.
+         await page.click(`${chips}:nth-of-type(3)`)
+         expect((await pressed()).find(([t]) => t === "6 h")![1]).toBe("true")
+         await clickDialogButton(page, "feed-editor", "Save")
+         await waitGone(page, "feed-editor")
+
+         const ov = (await (await fetch(d.baseUrl + "api/overview")).json()) as { feeds: Record<string, unknown>[] }
+         expect(ov.feeds.find((f) => String(f.id) === "0")).toMatchObject({ check_minutes: 360 })
+
+         await page.click('.srr-picker-filter a.srr-manage-row[data-value="0"]')
+         await waitDialog(page, "feed-editor", "Edit feed #0")
+         expect(
+            await page.$eval("dialog.srr-mdlg.feed-editor[open] details.adv", (e) => (e as HTMLDetailsElement).open),
+         ).toBe(true)
+         expect((await pressed()).find(([t]) => t === "6 h")![1]).toBe("true")
+      } finally {
+         await close()
+      }
+   })
+
    // The two faces (D82): the lane capsule's name opens the Filter face
    // ("Feeds", no "Add feed…"), the settings menu the Manage face ("Manage
    // feeds", "Add feed…" shown). On the Manage face the header's "Add feed…"

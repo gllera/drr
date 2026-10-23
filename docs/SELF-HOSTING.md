@@ -484,8 +484,11 @@ sudo -u drr env DRR_CONFIG=/etc/drr/drr.yaml /opt/drr/bin/drr -o /srv/drr store 
 The oldest schema this drr opens is version 5. Every command refuses a `drr.db` below it, a backup
 taken before the upgrade to schema 5 for one, with an error naming the tag
 `drr-schema-chain-final`: run `drr store migrate` on that file with a drr built from the tag (its
-`docs/SELF-HOSTING.md` has each step's time and disk budget), and this drr opens the result. A
-data dir migrated from schema 1 may still hold `packs/`, which nothing reads any more: remove it
+`docs/SELF-HOSTING.md` has each step's time and disk budget), and this drr opens the result.
+
+Schema 6 adds `feeds.cm`, a feed's `check_minutes` (D135).
+
+A data dir migrated from schema 1 may still hold `packs/`, which nothing reads any more: remove it
 once a backup exists.
 
 `drr serve` startup and `drr store migrate` also keep the search index's FTS5 configuration inside

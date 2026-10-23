@@ -434,3 +434,55 @@ func TestWriteAbortsWhenDatabaseReplaced(t *testing.T) {
 		t.Fatalf("Write = %v, onFatal(%v); want ErrReplaced from both", err, fatal)
 	}
 }
+
+// D135: migration 6 adds feeds.cm by ALTER TABLE; a store at the
+// baseline reads 0 for every feed after it, and the column is writable.
+func TestMigration5To6AddsCheckMinutes(t *testing.T) {
+	dir := t.TempDir()
+	full := migrations
+	migrations = full[:1:1] // the baseline only, for the setup; cap 1 so an append cannot write into full
+	restored := false
+	restore := func() {
+		if !restored {
+			migrations, restored = full, true
+		}
+	}
+	t.Cleanup(restore)
+	d, err := openDB(ctx, dir, Migrate)
+	if err != nil {
+		t.Fatalf("openDB at the baseline: %v", err)
+	}
+	if err := d.Write(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `INSERT INTO feeds(url, title) VALUES ('https://a.example/f', 'A'), ('https://b.example/f', 'B')`)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Close(); err != nil {
+		t.Fatal(err)
+	}
+	restore()
+
+	s := openAt(t, dir, Options{Mode: Migrate})
+	var uv int
+	mustRead(t, s, func(tx *Tx) error {
+		return tx.tx.QueryRowContext(ctx, "PRAGMA user_version").Scan(&uv)
+	})
+	if uv != 6 {
+		t.Fatalf("user_version = %d, want 6", uv)
+	}
+	for _, id := range []int{1, 2} {
+		if got := feedRow(t, s, id).CheckMinutes; got != 0 {
+			t.Errorf("feed %d CheckMinutes after the migration = %d, want 0", id, got)
+		}
+	}
+	mustWrite(t, s, func(tx *Tx) error {
+		return tx.UpdateFeed(ctx, 1, FeedPatch{CheckMinutes: new(360)})
+	})
+	if got := feedRow(t, s, 1).CheckMinutes; got != 360 {
+		t.Errorf("feed 1 CheckMinutes = %d, want 360", got)
+	}
+	if got := feedRow(t, s, 2).CheckMinutes; got != 0 {
+		t.Errorf("feed 2 CheckMinutes = %d, want 0", got)
+	}
+}

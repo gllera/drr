@@ -12,9 +12,10 @@ import (
 // projection (so every writable field round-trips — the GUI's full-replace save
 // would silently wipe one it lacked) plus server-owned health fields. Writes
 // (POST/PUT) accept title/url/tag/recipe/ingest/pipe/no_title/expire_days/
-// dedup_days/dedup_title — full-replace semantics, like `feed apply` (the edit
-// modal always sends the no_title checkbox, expire_days, the dedup pool
-// overrides, and the ingest/pipe override values).
+// dedup_days/dedup_title/check_minutes — full-replace semantics, like `feed
+// apply` (the edit modal always sends the no_title checkbox, expire_days, the
+// dedup pool overrides, check_minutes, and the ingest/pipe override values).
+// A body without check_minutes resets it to 0 (D135).
 type feedListView struct {
 	feedView
 	// ID shadows feedView's *int (for jsonx and jsonschema-go alike):
@@ -119,7 +120,7 @@ func saveFeedTwoPhase(ctx context.Context, requireTitle bool, build func(ctx con
 		// Offline field checks before the probe, so bad input never triggers a
 		// fetch: the command check too (D114), on the values as they will be
 		// stored. The write scope checks again, against the rows it reads.
-		if err := validateFeedFields(v.ExpireDays, v.DedupDays, v.Ingest, v.Pipe, v.Tag); err != nil {
+		if err := validateFeedFields(v.ExpireDays, v.DedupDays, v.CheckMinutes, v.Ingest, v.Pipe, v.Tag); err != nil {
 			return err
 		}
 		if err := refuseNewCommands(ctx, db, feedCLI(v.ID == nil), strings.TrimSpace(v.Ingest), filterPipe(v.Pipe)); err != nil {

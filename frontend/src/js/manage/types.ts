@@ -32,6 +32,8 @@ export interface FeedListView {
    expire_days?: number
    dedup_days?: number
    dedup_title?: boolean
+   // Minutes between checks, D135; absent = 0 = drr decides.
+   check_minutes?: number
    content_bytes?: number
    asset_bytes?: number
 }

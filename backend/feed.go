@@ -144,6 +144,10 @@ type Feed struct {
 	// a fresh GUID for the same headline. Off by default (titles are far less
 	// unique than GUIDs) and gated by !NoTitle. Backend-only.
 	DedupTitle bool
+	// CheckMinutes is the least gap in minutes between the fetch loop's checks
+	// of this feed (D135); 0 = drr decides. A fetch a person asks for
+	// ignores it. Backend-only.
+	CheckMinutes int
 	// CreatedAt is the unix second the feed was inserted (D48; 0 = unknown,
 	// the value of every feed the srr import brought, spec §6). Engine-owned and read-only, like the counters
 	// below; exposed nowhere in step 2.

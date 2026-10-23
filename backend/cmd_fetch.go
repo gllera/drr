@@ -34,7 +34,8 @@ type FetchCmd struct {
 	// last selected that feed — the clock the failure backoff below counts
 	// from, since a failing feed's LastOK is frozen by definition. In-memory
 	// only: it matters solely in the long-running --interval loop (the one path
-	// where backoffActive() is true), and a restart deliberately clears it so a
+	// where gapActive() is true: it is stamped there with the backoff off too, so
+	// a feed's check_minutes gap counts from it), and a restart deliberately clears it so a
 	// human restarting the loop gets one full poll before backoff resumes.
 	lastAttempt map[int]int64
 

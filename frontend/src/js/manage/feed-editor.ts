@@ -49,6 +49,18 @@ interface FeedFields {
    expire_days?: number
    dedup_days?: number
    dedup_title?: boolean
+   check_minutes?: number
+}
+
+// checkLabel names a "Check at most every" gap for its chip: whole hours as
+// `N h`, anything else in minutes (D135).
+export function checkLabel(min: number): string {
+   return min % 60 === 0 ? `${min / 60} h` : `${min} min`
+}
+
+// checkChip is the same gap as the Advanced fold's summary chip.
+export function checkChip(min: number): string {
+   return min % 60 === 0 ? `every ${min / 60}h` : `every ${min}m`
 }
 
 // openFeedEditor is both halves of feed CRUD. Add mode (f null) is URL-first:
@@ -149,6 +161,37 @@ export function openFeedEditor(f: FeedListView | null): HTMLDialogElement {
       }
    }
    drawRecipeChips()
+   // "Check at most every" (D135): 0 = drr decides, plus the presets. A
+   // stored value that is no preset shows as one extra active chip until
+   // another is picked, so an untouched save keeps it.
+   let checkVal = v.check_minutes ?? 0
+   const checkChips = h("div", { class: "tag-chips", role: "group", "aria-label": "Check at most every" })
+   function drawCheckChips(): void {
+      checkChips.replaceChildren()
+      const presets = [0, 60, 360, 1440]
+      const opts = presets.includes(checkVal) ? presets : [...presets, checkVal]
+      for (const m of opts) {
+         const active = checkVal === m
+         checkChips.append(
+            h(
+               "button",
+               {
+                  type: "button",
+                  class: "chip choice check" + (active ? " active" : ""),
+                  "aria-pressed": active ? "true" : "false",
+                  onclick: () => {
+                     if (checkVal === m) return
+                     checkVal = m
+                     drawCheckChips()
+                     drawAdvChips()
+                  },
+               },
+               m === 0 ? "drr decides" : checkLabel(m),
+            ),
+         )
+      }
+   }
+   drawCheckChips()
    // Feed-level {ingest, pipe} overrides: rarely used, but they must round-trip
    // — the save body is full-replace, so omitting them would wipe an override.
    const ingestIn = h("input", { id: "f_ingest", value: v.ingest || "", placeholder: "inherits the recipe's ingest" })
@@ -282,6 +325,7 @@ export function openFeedEditor(f: FeedListView | null): HTMLDialogElement {
                expire_days: expireVal(),
                dedup_days: dedupVal(),
                dedup_title: dedupTitle.checked,
+               check_minutes: checkVal,
             }
             save.disabled = true // save re-resolves the URL server-side — it can take a moment
             try {
@@ -309,6 +353,7 @@ export function openFeedEditor(f: FeedListView | null): HTMLDialogElement {
          ingestIn.value.trim() && "ingest",
          pipeSteps.some((s) => s.trim()) && "pipe",
          splitScopes(secretsIn.value).length > 0 && "secrets",
+         checkVal > 0 && checkChip(checkVal),
          days > 0 && `expire ${days}d`,
          dd === -1 ? "dedup off" : dd > 0 && `dedup ${dd}d`,
          dedupTitle.checked && "dedup title",
@@ -330,6 +375,13 @@ export function openFeedEditor(f: FeedListView | null): HTMLDialogElement {
       h("label", { for: "f_secrets" }, "Secret scopes"),
       secretsIn,
       h("p", { class: "hint" }, "Only this feed. drr.yaml scopes its external commands may see."),
+      h(
+         "div",
+         { class: "field" },
+         h("label", {}, "Check at most every"),
+         checkChips,
+         h("p", { class: "hint" }, "drr decides is the usual schedule. Fetch all and Fetch now still check at once."),
+      ),
       h(
          "div",
          { class: "field-duo" },

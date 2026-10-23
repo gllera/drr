@@ -331,21 +331,22 @@ func mcpResolveFeed(ctx context.Context, _ *mcp.CallToolRequest, in resolveFeedI
 // overviewOut it is a one-field wrapper, so listViewOf stays the single
 // definition of the feed's read shape.
 type feedOut struct {
-	Feed feedListView `json:"feed" jsonschema:"The stored feed after the write: its assigned id, title, url (already folded to the discovered feed URL if the input was a homepage), tag, recipe, per-feed ingest/pipe overrides, no_title, expire_days, dedup_days/dedup_title, plus the server-owned fetch-health vitals and counters."`
+	Feed feedListView `json:"feed" jsonschema:"The stored feed after the write: its assigned id, title, url (already folded to the discovered feed URL if the input was a homepage), tag, recipe, per-feed ingest/pipe overrides, no_title, expire_days, dedup_days/dedup_title, check_minutes, plus the server-owned fetch-health vitals and counters."`
 }
 
 type addFeedIn struct {
-	Title      string   `json:"title" jsonschema:"Subscription title. Required and cannot be empty — drr_resolve_feed's title is a good default."`
-	URL        string   `json:"url" jsonschema:"Feed URL. PERFORMS AN OUTBOUND REQUEST: subscribe-time discovery probes it, so a homepage URL is folded to the feed it advertises and an unreachable/unparseable URL rejects the add."`
-	Tag        string   `json:"tag,omitempty" jsonschema:"Tag for grouping. Hierarchical with \"/\" (e.g. \"news/tech\"). Omit for untagged."`
-	Recipe     string   `json:"recipe,omitempty" jsonschema:"Name of an existing recipe to process this feed with. Omit for the reserved default recipe; an unknown name is rejected."`
-	Ingest     string   `json:"ingest,omitempty" jsonschema:"Feed-level ingest override on top of the recipe: the built-in \"#feed\" or an external shell command."`
-	Pipe       []string `json:"pipe,omitempty" jsonschema:"Feed-level processing pipeline override on top of the recipe, one step per entry. #default expands inline to the recipe's effective pipe."`
-	Secrets    []string `json:"secrets,omitempty" jsonschema:"Feed-level secret-scope grant override on top of the recipe: drr.yaml secret scopes whose vars this feed's external commands may see. Scope NAMES, never values. No grant anywhere means no secrets."`
-	NoTitle    bool     `json:"no_title,omitzero" jsonschema:"Mark as a titleless microblog-style feed; the reader then hides the per-article heading."`
-	ExpireDays int      `json:"expire_days,omitzero" jsonschema:"Retention window in days: articles ingested longer ago than this are expired each cycle. 0 (default) keeps forever; maximum 36500."`
-	DedupDays  int      `json:"dedup_days,omitzero" jsonschema:"Per-feed dedup horizon in days. 0 (default) inherits the store-wide default; -1 disables the persistent dedup pool for this feed."`
-	DedupTitle bool     `json:"dedup_title,omitzero" jsonschema:"Also dedup by folded title, catching a re-publish that carries a fresh guid but the same headline."`
+	Title        string   `json:"title" jsonschema:"Subscription title. Required and cannot be empty — drr_resolve_feed's title is a good default."`
+	URL          string   `json:"url" jsonschema:"Feed URL. PERFORMS AN OUTBOUND REQUEST: subscribe-time discovery probes it, so a homepage URL is folded to the feed it advertises and an unreachable/unparseable URL rejects the add."`
+	Tag          string   `json:"tag,omitempty" jsonschema:"Tag for grouping. Hierarchical with \"/\" (e.g. \"news/tech\"). Omit for untagged."`
+	Recipe       string   `json:"recipe,omitempty" jsonschema:"Name of an existing recipe to process this feed with. Omit for the reserved default recipe; an unknown name is rejected."`
+	Ingest       string   `json:"ingest,omitempty" jsonschema:"Feed-level ingest override on top of the recipe: the built-in \"#feed\" or an external shell command."`
+	Pipe         []string `json:"pipe,omitempty" jsonschema:"Feed-level processing pipeline override on top of the recipe, one step per entry. #default expands inline to the recipe's effective pipe."`
+	Secrets      []string `json:"secrets,omitempty" jsonschema:"Feed-level secret-scope grant override on top of the recipe: drr.yaml secret scopes whose vars this feed's external commands may see. Scope NAMES, never values. No grant anywhere means no secrets."`
+	NoTitle      bool     `json:"no_title,omitzero" jsonschema:"Mark as a titleless microblog-style feed; the reader then hides the per-article heading."`
+	ExpireDays   int      `json:"expire_days,omitzero" jsonschema:"Retention window in days: articles ingested longer ago than this are expired each cycle. 0 (default) keeps forever; maximum 36500."`
+	DedupDays    int      `json:"dedup_days,omitzero" jsonschema:"Per-feed dedup horizon in days. 0 (default) inherits the store-wide default; -1 disables the persistent dedup pool for this feed."`
+	DedupTitle   bool     `json:"dedup_title,omitzero" jsonschema:"Also dedup by folded title, catching a re-publish that carries a fresh guid but the same headline."`
+	CheckMinutes int      `json:"check_minutes,omitzero" jsonschema:"Check this feed at most every N minutes in the fetch loop. 0 (default) lets drr decide; maximum 1440 (24 h). A fetch a person asks for ignores it."`
 }
 
 // mcpAddFeed creates one feed through the shared two-phase upsert below, which
@@ -354,17 +355,18 @@ func mcpAddFeed(ctx context.Context, _ *mcp.CallToolRequest, in addFeedIn) (*mcp
 	return mcpSaveFeedView(ctx, true, func(context.Context, *DB) (*feedView, error) {
 		// Nil ID ⇒ create.
 		return &feedView{
-			Title:      in.Title,
-			URL:        in.URL,
-			Tag:        in.Tag,
-			Recipe:     in.Recipe,
-			Ingest:     in.Ingest,
-			Pipe:       in.Pipe,
-			Secrets:    in.Secrets,
-			NoTitle:    in.NoTitle,
-			ExpireDays: in.ExpireDays,
-			DedupDays:  in.DedupDays,
-			DedupTitle: in.DedupTitle,
+			Title:        in.Title,
+			URL:          in.URL,
+			Tag:          in.Tag,
+			Recipe:       in.Recipe,
+			Ingest:       in.Ingest,
+			Pipe:         in.Pipe,
+			Secrets:      in.Secrets,
+			NoTitle:      in.NoTitle,
+			ExpireDays:   in.ExpireDays,
+			DedupDays:    in.DedupDays,
+			DedupTitle:   in.DedupTitle,
+			CheckMinutes: in.CheckMinutes,
 		}, nil
 	})
 }
@@ -373,17 +375,18 @@ type updateFeedIn struct {
 	ID int `json:"id" jsonschema:"Id of the feed to update. Required. Ids come from drr_overview."`
 	// MERGE-ON-ABSENT: every other field is a pointer, and only the ones
 	// actually present in the call are applied — see overlayUpdateFeed.
-	Title      *string   `json:"title,omitzero" jsonschema:"New title. Omit to keep the current one; it cannot be set to empty."`
-	URL        *string   `json:"url,omitzero" jsonschema:"New feed URL. Omit to keep the current one. CHANGING IT PERFORMS AN OUTBOUND REQUEST (subscribe-time discovery) and RESETS the feed's fetch state (etag, watermark), which belongs to the URL. The dedup memory is kept, so a repoint to the same source re-ingests nothing."`
-	Tag        *string   `json:"tag,omitzero" jsonschema:"New tag; pass \"\" to clear it. Omit to keep the current one."`
-	Recipe     *string   `json:"recipe,omitzero" jsonschema:"Name of an existing recipe; pass \"\" to fall back to the reserved default. Omit to keep the current one."`
-	Ingest     *string   `json:"ingest,omitzero" jsonschema:"Feed-level ingest override; pass \"\" to clear it (inheriting the recipe's). Omit to keep the current one."`
-	Pipe       *[]string `json:"pipe,omitzero" jsonschema:"Feed-level pipeline override, one step per entry; pass an empty array to clear it (inheriting the recipe's). Omit to keep the current one."`
-	Secrets    *[]string `json:"secrets,omitzero" jsonschema:"Feed-level secret-scope grant override (scope NAMES from drr.yaml); pass an empty array to clear it (inheriting the recipe's). Omit to keep the current one."`
-	NoTitle    *bool     `json:"no_title,omitzero" jsonschema:"Titleless microblog-style flag. Omit to keep the current value."`
-	ExpireDays *int      `json:"expire_days,omitzero" jsonschema:"Retention window in days; 0 keeps forever, maximum 36500. Omit to keep the current value."`
-	DedupDays  *int      `json:"dedup_days,omitzero" jsonschema:"Per-feed dedup horizon in days; 0 inherits the store default, -1 disables the pool. Omit to keep the current value."`
-	DedupTitle *bool     `json:"dedup_title,omitzero" jsonschema:"Also dedup by folded title. Omit to keep the current value."`
+	Title        *string   `json:"title,omitzero" jsonschema:"New title. Omit to keep the current one; it cannot be set to empty."`
+	URL          *string   `json:"url,omitzero" jsonschema:"New feed URL. Omit to keep the current one. CHANGING IT PERFORMS AN OUTBOUND REQUEST (subscribe-time discovery) and RESETS the feed's fetch state (etag, watermark), which belongs to the URL. The dedup memory is kept, so a repoint to the same source re-ingests nothing."`
+	Tag          *string   `json:"tag,omitzero" jsonschema:"New tag; pass \"\" to clear it. Omit to keep the current one."`
+	Recipe       *string   `json:"recipe,omitzero" jsonschema:"Name of an existing recipe; pass \"\" to fall back to the reserved default. Omit to keep the current one."`
+	Ingest       *string   `json:"ingest,omitzero" jsonschema:"Feed-level ingest override; pass \"\" to clear it (inheriting the recipe's). Omit to keep the current one."`
+	Pipe         *[]string `json:"pipe,omitzero" jsonschema:"Feed-level pipeline override, one step per entry; pass an empty array to clear it (inheriting the recipe's). Omit to keep the current one."`
+	Secrets      *[]string `json:"secrets,omitzero" jsonschema:"Feed-level secret-scope grant override (scope NAMES from drr.yaml); pass an empty array to clear it (inheriting the recipe's). Omit to keep the current one."`
+	NoTitle      *bool     `json:"no_title,omitzero" jsonschema:"Titleless microblog-style flag. Omit to keep the current value."`
+	ExpireDays   *int      `json:"expire_days,omitzero" jsonschema:"Retention window in days; 0 keeps forever, maximum 36500. Omit to keep the current value."`
+	DedupDays    *int      `json:"dedup_days,omitzero" jsonschema:"Per-feed dedup horizon in days; 0 inherits the store default, -1 disables the pool. Omit to keep the current value."`
+	DedupTitle   *bool     `json:"dedup_title,omitzero" jsonschema:"Also dedup by folded title. Omit to keep the current value."`
+	CheckMinutes *int      `json:"check_minutes,omitzero" jsonschema:"Check this feed at most every N minutes in the fetch loop; 0 lets drr decide, maximum 1440 (24 h). A fetch a person asks for ignores it. Omit to keep the current value."`
 }
 
 // mcpUpdateFeed runs the very same two-phase save as mcpAddFeed over the
@@ -446,6 +449,7 @@ func overlayUpdateFeed(v *feedView, in updateFeedIn) {
 	setIfPresent(&v.ExpireDays, in.ExpireDays)
 	setIfPresent(&v.DedupDays, in.DedupDays)
 	setIfPresent(&v.DedupTitle, in.DedupTitle)
+	setIfPresent(&v.CheckMinutes, in.CheckMinutes)
 }
 
 // setIfPresent is the merge-on-absent rule itself: a nil pointer is "not

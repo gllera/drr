@@ -351,6 +351,159 @@ func TestBackoffActive(t *testing.T) {
 	}
 }
 
+// TestFilterDueCheckGap pins D135: a feed's check_minutes only ever
+// lengthens its wait, on the healthy and the failing clock alike. The loop
+// runs filterGap after filterDue, so the pair waits max(interval, gap).
+func TestFilterDueCheckGap(t *testing.T) {
+	const base, maxT, retryMax = 600, 3600, 86400
+	now := int64(1700000000)
+	for _, tc := range []struct {
+		name    string
+		feed    Feed
+		attempt int64
+		want    bool
+	}{
+		{"active feed waits its gap", Feed{LastNew: now - 60, LastOK: now - 1800, CheckMinutes: 60}, 0, false},
+		{"active feed due once the gap passed", Feed{LastNew: now - 60, LastOK: now - 3600, CheckMinutes: 60}, 0, true},
+		{"gap shorter than the base changes nothing", Feed{LastNew: now - 60, LastOK: now - 600, CheckMinutes: 1}, 0, true},
+		{"gap longer than the dormancy target wins", Feed{LastNew: now - 9*86400, LastOK: now - 7200, CheckMinutes: 360}, 0, false},
+		{"never checked is due at once", Feed{CheckMinutes: 1440}, 0, true},
+		{"failing feed waits its gap", Feed{FailStreak: 1, CheckMinutes: 60}, now - 1800, false},
+		{"failing feed due once the gap passed", Feed{FailStreak: 1, CheckMinutes: 60}, now - 3600, true},
+		{"failing feed's longer retry wins over its gap", Feed{FailStreak: 3, CheckMinutes: 60}, now - 3600, false},
+		{"no gap, no change", Feed{LastNew: now - 60, LastOK: now - base}, 0, true},
+	} {
+		ch := tc.feed
+		ch.id = 7
+		attempts := map[int]int64{7: tc.attempt}
+		got := len(filterGap(filterDue([]*Feed{&ch}, attempts, now, base, maxT, retryMax), attempts, now)) == 1
+		if got != tc.want {
+			t.Errorf("%s: due = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
+// TestFilterGapAlone pins filterGap on its own (D135), as the loop runs it
+// with the backoff switched off: a feed without a gap is always kept, even
+// with its clock ahead of now, and filterDue never reads check_minutes.
+func TestFilterGapAlone(t *testing.T) {
+	now := int64(1700000000)
+	feeds := []*Feed{
+		{id: 0, LastOK: now + 60},                                     // no gap, clock stepped back: kept
+		{id: 1, LastOK: now - 1800, CheckMinutes: 60},                 // gap not passed: dropped
+		{id: 2, LastOK: now - 3600, CheckMinutes: 60},                 // gap passed: kept
+		{id: 3, CheckMinutes: 1440},                                   // never checked: kept
+		{id: 4, FailStreak: 2, LastOK: now - 86400, CheckMinutes: 60}, // failing: lastAttempt 30 min ago: dropped
+	}
+	got := selectedIDs(filterGap(feeds, map[int]int64{4: now - 1800}, now))
+	if fmt.Sprint(got) != "[0 2 3]" {
+		t.Errorf("filterGap = %v, want [0 2 3]", got)
+	}
+	gapped := []*Feed{{id: 5, LastNew: now - 60, LastOK: now - 600, CheckMinutes: 60}}
+	if got := selectedIDs(filterDue(gapped, nil, now, 600, 3600, 3600)); fmt.Sprint(got) != "[5]" {
+		t.Errorf("filterDue = %v, want [5]: the gap is filterGap's alone", got)
+	}
+}
+
+func TestGapActive(t *testing.T) {
+	backoffTestGlobals(t, time.Hour)
+	for _, tc := range []struct {
+		name string
+		cmd  FetchCmd
+		maxT time.Duration
+		want bool
+	}{
+		{"loop mode", FetchCmd{Interval: 5 * time.Minute}, time.Hour, true},
+		{"one-shot run", FetchCmd{}, time.Hour, false},
+		{"kill switch keeps the gap", FetchCmd{Interval: 5 * time.Minute}, 0, true},
+		{"a tag-filtered loop keeps the gap", FetchCmd{Interval: 5 * time.Minute, Tag: []string{"news"}}, time.Hour, true},
+		{"a feed-filtered loop keeps the gap", FetchCmd{Interval: 5 * time.Minute, Feed: []int{3}}, time.Hour, true},
+	} {
+		globals.FetchBackoffMax = tc.maxT
+		if got := tc.cmd.gapActive(); got != tc.want {
+			t.Errorf("%s: gapActive = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
+// A loop with an include selector (a unit's DRR_FETCH_TAG, say) still waits a
+// feed's gap (D135), while the dormancy backoff stays off for it as before: a
+// dormant feed polled a minute ago is selected, a gapped one is not.
+func TestSelectFeedsFilteredLoopKeepsTheGap(t *testing.T) {
+	backoffTestGlobals(t, time.Hour)
+	db, _ := setupTestDB(t)
+	now := int64(1700000000)
+	for _, f := range []*Feed{
+		{Title: "gap", URL: "http://a.example/feed", Tag: "slow", CheckMinutes: 60, LastOK: now - 1800},
+		{Title: "dormant", URL: "http://b.example/feed", Tag: "slow", LastNew: now - 9*86400, LastOK: now - 60},
+		{Title: "other", URL: "http://c.example/feed", Tag: "news"},
+	} {
+		if err := db.AddFeed(f); err != nil {
+			t.Fatalf("AddFeed: %v", err)
+		}
+	}
+	var got []*Feed
+	err := withDB(false, func(ctx context.Context, db *DB) error {
+		var err error
+		got, err = (&FetchCmd{Interval: 10 * time.Minute, Tag: []string{"slow"}}).selectFeeds(ctx, db, now)
+		return err
+	})
+	if err != nil {
+		t.Fatalf("selectFeeds: %v", err)
+	}
+	if ids := selectedIDs(got); fmt.Sprint(ids) != "[1]" {
+		t.Errorf("tag-filtered loop selected %v, want [1]", ids)
+	}
+}
+
+// With the backoff off the loop still waits a feed's gap, a feed without one is
+// kept exactly as before (whatever its clock says), and a person's fetch
+// ignores the gap.
+func TestSelectFeedsHonoursTheGapWithBackoffOff(t *testing.T) {
+	backoffTestGlobals(t, 0)
+	db, _ := setupTestDB(t)
+	now := int64(1700000000)
+	for _, f := range []*Feed{
+		{Title: "gap", URL: "http://a.example/feed", CheckMinutes: 60, LastOK: now - 1800},
+		{Title: "plain", URL: "http://b.example/feed", LastOK: now + 60},
+		{Title: "failing", URL: "http://c.example/feed", CheckMinutes: 60, FailStreak: 1, LastOK: now + 60},
+	} {
+		if err := db.AddFeed(f); err != nil {
+			t.Fatalf("AddFeed: %v", err)
+		}
+	}
+	sel := func(o *FetchCmd) []int {
+		t.Helper()
+		var got []*Feed
+		err := withDB(false, func(ctx context.Context, db *DB) error {
+			var err error
+			got, err = o.selectFeeds(ctx, db, now)
+			return err
+		})
+		if err != nil {
+			t.Fatalf("selectFeeds: %v", err)
+		}
+		return selectedIDs(got)
+	}
+	if got := sel(&FetchCmd{Interval: 10 * time.Minute}); fmt.Sprint(got) != "[1 2]" {
+		t.Errorf("loop selected %v, want [1 2]", got)
+	}
+	if got := sel(&FetchCmd{only: []int{0, 1}}); fmt.Sprint(got) != "[0 1]" {
+		t.Errorf("on-demand selected %v, want [0 1]", got)
+	}
+	// A failing feed with a gap: with the backoff off no retry interval
+	// applies, so the gap alone holds it until 60 min after its last attempt.
+	for _, tc := range []struct {
+		age  int64
+		want string
+	}{{1800, "[1]"}, {3600, "[1 2]"}} {
+		got := sel(&FetchCmd{Interval: 10 * time.Minute, lastAttempt: map[int]int64{2: now - tc.age}})
+		if fmt.Sprint(got) != tc.want {
+			t.Errorf("failing feed attempted %d s ago: loop selected %v, want %s", tc.age, got, tc.want)
+		}
+	}
+}
+
 // A failing feed backs off exponentially from the loop base, capped at maxT.
 // The streak is clamped before the shift so a long outage can't overflow it.
 func TestRetryInterval(t *testing.T) {

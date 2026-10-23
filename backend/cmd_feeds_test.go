@@ -1034,7 +1034,7 @@ func TestValidateTag(t *testing.T) {
 func TestTagCannotSpellAWatchToken(t *testing.T) {
 	setupTestDB(t)
 	for _, tag := range []string{"w:hot", "news/w:hot", "w:"} {
-		if err := validateFeedFields(0, 0, "", nil, tag); err == nil {
+		if err := validateFeedFields(0, 0, 0, "", nil, tag); err == nil {
 			t.Errorf("validateFeedFields accepted tag %q", tag)
 		}
 		if err := normalizeFeed(&Feed{Title: "A", URL: "https://example.com/f.xml", Tag: tag}, map[string]Recipe{}); err == nil {
@@ -1334,4 +1334,53 @@ func TestFeedRmRefusalRemovesNothing(t *testing.T) {
 	if n := len(storedArticles(t)); n != 0 {
 		t.Errorf("%d articles survived, want none", n)
 	}
+}
+
+// D135: check_minutes is 0..1440, 0 meaning drr decides.
+func TestValidateFeedFieldsCheckMinutes(t *testing.T) {
+	wantErr(t, validateFeedFields(0, 0, -1, "", nil, ""), "check minutes must be >= 0 (got -1)")
+	wantErr(t, validateFeedFields(0, 0, 1441, "", nil, ""), "check minutes must be <= 1440 (24 h) (got 1441)")
+	for _, n := range []int{0, 1440} {
+		if err := validateFeedFields(0, 0, n, "", nil, ""); err != nil {
+			t.Errorf("validateFeedFields(check minutes %d) = %v, want nil", n, err)
+		}
+	}
+}
+
+// D135: `feed add --check-minutes` stores the gap, `feed ls` prints it,
+// an unrelated `feed upd` keeps it, and `--check-minutes 0` clears it (the
+// member leaves the listing, omitzero).
+func TestFeedCheckMinutesCLI(t *testing.T) {
+	setupEmptyDB(t)
+	run := func(c interface{ Run() error }) {
+		t.Helper()
+		if err := c.Run(); err != nil {
+			t.Fatalf("Run: %v", err)
+		}
+	}
+	ls := func() string {
+		t.Helper()
+		out := captureCmdStdout(t)
+		run(&LsCmd{Format: "json"})
+		return out.String()
+	}
+	run(&AddCmd{Title: "A", URL: "https://a.example.com/feed", CheckMinutes: 360})
+	if got := reopenDB(t).Feeds()[0].CheckMinutes; got != 360 {
+		t.Fatalf("stored CheckMinutes = %d, want 360", got)
+	}
+	if out := ls(); !strings.Contains(out, `"check_minutes":360`) {
+		t.Errorf("feed ls missing check_minutes:360: %s", out)
+	}
+	run(&UpdCmd{ID: 0, Title: new("X")})
+	if got := reopenDB(t).Feeds()[0].CheckMinutes; got != 360 {
+		t.Errorf("CheckMinutes after an unrelated upd = %d, want 360 kept", got)
+	}
+	run(&UpdCmd{ID: 0, CheckMinutes: new(0)})
+	if got := reopenDB(t).Feeds()[0].CheckMinutes; got != 0 {
+		t.Errorf("CheckMinutes after --check-minutes 0 = %d, want 0", got)
+	}
+	if out := ls(); strings.Contains(out, "check_minutes") {
+		t.Errorf("feed ls still prints check_minutes at 0: %s", out)
+	}
+	wantErr(t, (&UpdCmd{ID: 0, CheckMinutes: new(1441)}).Run(), "check minutes must be <= 1440")
 }

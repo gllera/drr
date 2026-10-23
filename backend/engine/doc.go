@@ -11,7 +11,8 @@
 //     schema version and drr.db's (dev, ino)) and schema.go (the migrations).
 //     One baseline creates schema 5, its DDL verbatim the text the retired
 //     chain of migrations 1–5 left and pinned by testdata/schema.sql
-//     (TestSchemaGolden); a store below 5 is refused with the tag
+//     (TestSchemaGolden), to which a fresh store then adds migration 6
+//     (feeds.cm), so the golden is schema 6; a store below 5 is refused with the tag
 //     drr-schema-chain-final named (D100).
 //   - The bodies: member.go encodes an article's body as one gzip member, kept
 //     in its own bodies row, written and deleted with the article row (D77).

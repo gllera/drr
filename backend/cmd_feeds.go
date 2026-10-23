@@ -114,13 +114,13 @@ func validateIngest(name string) (string, error) {
 	return name, nil
 }
 
-// validateFeedFields runs the DB-independent field validations (expire bounds,
-// ingest/pipe tokens, tag) shared by normalizeFeed and saveFeedTwoPhase's
+// validateFeedFields runs the DB-independent field validations (expire, dedup and
+// check-minutes bounds, ingest/pipe tokens, tag) shared by normalizeFeed and saveFeedTwoPhase's
 // pre-flight, so bad input is rejected BEFORE the subscribe-time network probe
 // rather than after a wasted round-trip. Pure check, no mutation. The recipe-ref
 // check is separate — it needs the recipes map and already runs inside
 // resolveFeedProbe before any network I/O.
-func validateFeedFields(expireDays, dedupDays int, ingest string, pipe []string, tag string) error {
+func validateFeedFields(expireDays, dedupDays, checkMinutes int, ingest string, pipe []string, tag string) error {
 	if expireDays < 0 {
 		return fmt.Errorf("expire days must be >= 0 (got %d)", expireDays)
 	}
@@ -137,6 +137,13 @@ func validateFeedFields(expireDays, dedupDays int, ingest string, pipe []string,
 	}
 	if dedupDays > 36500 {
 		return fmt.Errorf("dedup days must be <= 36500 (got %d)", dedupDays)
+	}
+	// check minutes (D135): 0 = drr decides; the ceiling is one day.
+	if checkMinutes < 0 {
+		return fmt.Errorf("check minutes must be >= 0 (got %d)", checkMinutes)
+	}
+	if checkMinutes > 1440 {
+		return fmt.Errorf("check minutes must be <= 1440 (24 h) (got %d)", checkMinutes)
 	}
 	if _, err := validateIngest(ingest); err != nil {
 		return err
@@ -157,7 +164,7 @@ func feedCLI(create bool) string {
 }
 
 func normalizeFeed(ch *Feed, recipes map[string]Recipe) error {
-	if err := validateFeedFields(ch.ExpireDays, ch.DedupDays, ch.Ingest, ch.Pipe, ch.Tag); err != nil {
+	if err := validateFeedFields(ch.ExpireDays, ch.DedupDays, ch.CheckMinutes, ch.Ingest, ch.Pipe, ch.Tag); err != nil {
 		return err
 	}
 	if err := validateRecipeRef(recipes, ch.Recipe); err != nil {
@@ -219,8 +226,9 @@ type AddCmd struct {
 	Secrets []string `name:"secrets" sep:"none" optional:"" help:"Secret scope granted to this feed's external commands; repeat per scope. Overrides the recipe's grant."`
 	Expire  int      `short:"e" name:"expire-days" optional:"" help:"Expire articles after N days (0 = keep forever)."`
 	// DedupDays / DedupTitle tune the persistent seen (dedup) pool per feed.
-	DedupDays  int  `name:"dedup-days" optional:"" help:"Dedup horizon in days for this feed (0 = store default, -1 = disable the pool)."`
-	DedupTitle bool `name:"dedup-title" optional:"" help:"Also dedup by folded title (catches a re-promotion with a fresh guid but the same headline)."`
+	DedupDays    int  `name:"dedup-days" optional:"" help:"Dedup horizon in days for this feed (0 = store default, -1 = disable the pool)."`
+	DedupTitle   bool `name:"dedup-title" optional:"" help:"Also dedup by folded title (catches a re-promotion with a fresh guid but the same headline)."`
+	CheckMinutes int  `name:"check-minutes" optional:"" help:"Check this feed at most every N minutes in any --interval loop (0 = drr decides; max 1440). A one-shot drr fetch, Fetch now and Fetch all ignore it."`
 }
 
 func (o *AddCmd) Run() error {
@@ -231,16 +239,17 @@ func (o *AddCmd) Run() error {
 		return fmt.Errorf("--url is required")
 	}
 	v := &feedView{ // nil ID ⇒ create
-		Title:      o.Title,
-		URL:        o.URL,
-		Tag:        o.Tag,
-		Recipe:     o.Recipe,
-		Ingest:     o.Ingest,
-		Pipe:       o.Pipe,
-		Secrets:    o.Secrets,
-		ExpireDays: o.Expire,
-		DedupDays:  o.DedupDays,
-		DedupTitle: o.DedupTitle,
+		Title:        o.Title,
+		URL:          o.URL,
+		Tag:          o.Tag,
+		Recipe:       o.Recipe,
+		Ingest:       o.Ingest,
+		Pipe:         o.Pipe,
+		Secrets:      o.Secrets,
+		ExpireDays:   o.Expire,
+		DedupDays:    o.DedupDays,
+		DedupTitle:   o.DedupTitle,
+		CheckMinutes: o.CheckMinutes,
 	}
 	// The upsert every writing surface shares: offline field checks, then the
 	// subscribe-time probe with no store scope open, then the write scope.
@@ -270,7 +279,7 @@ func (f *Feed) config() feedConfig {
 	return feedConfig{
 		Title: f.Title, URL: f.URL, Tag: f.Tag, Recipe: f.Recipe, Ingest: f.Ingest,
 		Pipe: f.Pipe, Secrets: f.Secrets, NoTitle: f.NoTitle, ExpireDays: f.ExpireDays,
-		DedupDays: f.DedupDays, DedupTitle: f.DedupTitle,
+		DedupDays: f.DedupDays, DedupTitle: f.DedupTitle, CheckMinutes: f.CheckMinutes,
 	}
 }
 
@@ -280,7 +289,7 @@ func (f *Feed) config() feedConfig {
 func (f *Feed) setConfig(c feedConfig) {
 	f.Title, f.URL, f.Tag, f.Recipe, f.Ingest = c.Title, c.URL, c.Tag, c.Recipe, c.Ingest
 	f.Pipe, f.Secrets, f.NoTitle, f.ExpireDays = c.Pipe, c.Secrets, c.NoTitle, c.ExpireDays
-	f.DedupDays, f.DedupTitle = c.DedupDays, c.DedupTitle
+	f.DedupDays, f.DedupTitle, f.CheckMinutes = c.DedupDays, c.DedupTitle, c.CheckMinutes
 }
 
 // writeConfig applies an edit's configuration onto ch. The URL goes through
@@ -344,8 +353,9 @@ type UpdCmd struct {
 	Secrets []string `name:"secrets" sep:"none" optional:"" help:"Secret scope granted to this feed's external commands; repeat per scope. Overrides the recipe's grant. A single --secrets \"\" clears (⇒ recipe's)."`
 	Expire  *int     `short:"e" name:"expire-days" optional:"" help:"Expire articles after N days (0 = keep forever)."`
 	// DedupDays / DedupTitle tune the persistent seen (dedup) pool per feed.
-	DedupDays  *int  `name:"dedup-days" optional:"" help:"Dedup horizon in days for this feed (0 = store default, -1 = disable the pool)."`
-	DedupTitle *bool `name:"dedup-title" optional:"" help:"Also dedup by folded title (catches a re-promotion with a fresh guid but the same headline)."`
+	DedupDays    *int  `name:"dedup-days" optional:"" help:"Dedup horizon in days for this feed (0 = store default, -1 = disable the pool)."`
+	DedupTitle   *bool `name:"dedup-title" optional:"" help:"Also dedup by folded title (catches a re-promotion with a fresh guid but the same headline)."`
+	CheckMinutes *int  `name:"check-minutes" optional:"" help:"Check this feed at most every N minutes in any --interval loop (0 = drr decides; max 1440). A one-shot drr fetch, Fetch now and Fetch all ignore it."`
 }
 
 func (o *UpdCmd) Run() error {
@@ -354,15 +364,16 @@ func (o *UpdCmd) Run() error {
 	// when absent; a lone -p "" / --secrets "" is present and filters to nil =
 	// cleared (normalizeFeed's filterPipe).
 	in := updateFeedIn{
-		ID:         o.ID,
-		Title:      o.Title,
-		URL:        o.URL,
-		Tag:        o.Tag,
-		Recipe:     o.Recipe,
-		Ingest:     o.Ingest,
-		ExpireDays: o.Expire,
-		DedupDays:  o.DedupDays,
-		DedupTitle: o.DedupTitle,
+		ID:           o.ID,
+		Title:        o.Title,
+		URL:          o.URL,
+		Tag:          o.Tag,
+		Recipe:       o.Recipe,
+		Ingest:       o.Ingest,
+		ExpireDays:   o.Expire,
+		DedupDays:    o.DedupDays,
+		DedupTitle:   o.DedupTitle,
+		CheckMinutes: o.CheckMinutes,
 	}
 	if o.Pipe != nil {
 		in.Pipe = &o.Pipe

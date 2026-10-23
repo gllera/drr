@@ -147,9 +147,9 @@ func feedMatchesTag(feedTag string, sels []string) bool {
 // excluded feed is skipped, and one the caller named by id is an error (D45) —
 // o.only, or the --feed include of a one-shot `drr fetch`. An --interval loop
 // skips it and warns instead, every cycle, so a contradictory config costs that
-// feed, not every cycle (D73). now is the cycle's clock: the backoff
-// filter measures each feed's due time against it and stamps it as the feed's
-// attempt time.
+// feed, not every cycle (D73). now is the cycle's clock: the due-time
+// filters (backoff and gap) measure each feed's due time against it, and it is
+// stamped as the feed's attempt time with the backoff off too.
 func (o *FetchCmd) selectFeeds(ctx context.Context, db *DB, now int64) ([]*Feed, error) {
 	if len(o.only) > 0 {
 		for _, id := range o.only {
@@ -185,11 +185,14 @@ func (o *FetchCmd) selectFeeds(ctx context.Context, db *DB, now int64) ([]*Feed,
 		slog.Warn("feed filter: " + w)
 	}
 	feeds = slices.DeleteFunc(feeds, fetchExclusions.excludes)
-	if o.backoffActive() {
-		feeds = filterDue(feeds, o.lastAttempt, now,
-			int64(o.Interval/time.Second), int64(globals.FetchBackoffMax/time.Second), int64(globals.FetchRetryMax/time.Second))
+	if o.gapActive() {
+		if o.backoffActive() {
+			feeds = filterDue(feeds, o.lastAttempt, now,
+				int64(o.Interval/time.Second), int64(globals.FetchBackoffMax/time.Second), int64(globals.FetchRetryMax/time.Second))
+		}
+		feeds = filterGap(feeds, o.lastAttempt, now)
 		// Stamp the attempt clock for everything this cycle selected, so the
-		// failure backoff has something to count from next cycle.
+		// failure backoff and the gap have something to count from next cycle.
 		if o.lastAttempt == nil {
 			o.lastAttempt = make(map[int]int64, len(feeds))
 		}
@@ -200,20 +203,30 @@ func (o *FetchCmd) selectFeeds(ctx context.Context, db *DB, now int64) ([]*Feed,
 	return feeds, nil
 }
 
+// gapActive gates a feed's check_minutes gap (D135) to every --interval loop,
+// include selectors or not: the gap is the operator's promise to a source
+// about how often drr calls it, and a selector in a unit's environment
+// (DRR_FETCH_TAG/_FEED) is a standing setting, not a person. Only a one-shot
+// run (Interval == 0) and the on-demand path (o.only, which returns before
+// this is consulted) ignore it. The backoff kill switch leaves it in force.
+func (o *FetchCmd) gapActive() bool {
+	return o.Interval > 0
+}
+
 // backoffActive gates the dormancy backoff to the unattended full-set loop:
-// one-shot runs (Interval == 0), the GUI single-feed path (o.only, which
-// returns before this is consulted), and any explicit include selector are a
-// human asking for those feeds NOW, so they always poll at full rate. The
-// env kill-switch (DRR_FETCH_BACKOFF_MAX=0) disables it without a redeploy.
+// one-shot runs, the on-demand path and any explicit include selector are a
+// human asking for those feeds NOW, so they always poll at full rate. The env
+// kill-switch (DRR_FETCH_BACKOFF_MAX=0) disables it without a redeploy. It
+// implies gapActive, under which selectFeeds runs it.
 func (o *FetchCmd) backoffActive() bool {
-	return o.Interval > 0 && globals.FetchBackoffMax > 0 &&
-		len(o.Tag) == 0 && len(o.Feed) == 0
+	return o.Interval > 0 && len(o.Tag) == 0 && len(o.Feed) == 0 && globals.FetchBackoffMax > 0
 }
 
 // targetInterval is a feed's current poll interval: the loop base for an
 // active feed, drifting up as time-since-last-new-article/8 once it goes
 // quiet (≥40 min quiet at a 5-min base before the first skip), capped at
-// maxT. LastNew == 0 (never produced here) stays at the base — a fresh feed
+// maxT. filterGap may lengthen the wait to a feed's check_minutes gap (D135).
+// LastNew == 0 (never produced here) stays at the base — a fresh feed
 // must not start life backed off.
 func targetInterval(ch *Feed, now, base, maxT int64) int64 {
 	if ch.LastNew <= 0 || now <= ch.LastNew {
@@ -272,4 +285,24 @@ func filterDue(feeds []*Feed, lastAttempt map[int]int64, now, base, maxT, retryM
 		}
 	}
 	return out
+}
+
+// filterGap drops the feeds whose check_minutes gap (D135) has not yet passed
+// since their last check, read on filterDue's clocks: LastOK for a healthy
+// feed, this process's lastAttempt for a failing one. A feed without a gap is
+// always kept, whatever its clock says, so the gap only ever lengthens a wait;
+// a feed never checked (LastOK 0) is due at once. Run after filterDue, the
+// pair waits max(interval, gap); with the backoff switched off it runs alone.
+func filterGap(feeds []*Feed, lastAttempt map[int]int64, now int64) []*Feed {
+	return slices.DeleteFunc(feeds, func(ch *Feed) bool {
+		gap := int64(ch.CheckMinutes) * 60
+		if gap <= 0 {
+			return false
+		}
+		last := ch.LastOK
+		if ch.FailStreak > 0 {
+			last = lastAttempt[ch.id]
+		}
+		return now-last < gap
+	})
 }

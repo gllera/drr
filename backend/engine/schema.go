@@ -25,7 +25,10 @@ type migration struct {
 // migrations is the ordered schema history: the baseline, which creates
 // schema baselineVersion on a fresh file (D100), then each later version
 // from the one before it. A var so tests can append a version.
-var migrations = []migration{{version: baselineVersion, from: 0, up: createSchema}}
+var migrations = []migration{
+	{version: baselineVersion, from: 0, up: createSchema},
+	{version: 6, from: 5, up: addCheckMinutes},
+}
 
 // baselineVersion is the schema the baseline creates, and the oldest one
 // this drr opens (D100): versions 1 to 4, and migrations 2 to 5 between
@@ -43,6 +46,7 @@ func latestVersion() int { return migrations[len(migrations)-1].version }
 // text sqlite_schema held for it in a store the migration chain built
 // (D100): the quoted "articles" is migration 4's rename, and the feeds
 // and seen columns read as migration 5's DROP and ADD COLUMN left them.
+// A fresh store then runs migration 6 (feeds.cm), so the golden is schema 6.
 // TestSchemaGolden pins every object against engine/testdata/schema.sql, in
 // whose order (by table, each table before its indexes) they are written
 // here, and perfdb's cache key hashes the same text: an edit here is a
@@ -91,6 +95,14 @@ CREATE INDEX watch_unread ON watch_hits(rule, article_id) WHERE read = 0;
 CREATE TABLE watch_rules(name TEXT PRIMARY KEY, spec TEXT NOT NULL, since INTEGER NOT NULL,
   total INTEGER NOT NULL DEFAULT 0, unread INTEGER NOT NULL DEFAULT 0);
 `
+
+// addCheckMinutes is migration 6 (D135): feeds.cm, a feed's least gap in
+// minutes between the fetch loop's checks, 0 = drr decides. An ALTER TABLE
+// ADD COLUMN, not a rebuild: every existing feed reads 0.
+func addCheckMinutes(ctx context.Context, tx *sql.Tx) error {
+	_, err := tx.ExecContext(ctx, "ALTER TABLE feeds ADD COLUMN cm INTEGER NOT NULL DEFAULT 0")
+	return err
+}
 
 // createSchema is the baseline (D100): schemaDDL, application_id, the
 // settings rows a fresh store starts with (a new instance, gen, rgen and

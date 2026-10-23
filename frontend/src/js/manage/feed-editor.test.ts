@@ -24,7 +24,7 @@ const nav = vi.hoisted(() => ({ feedUnread: vi.fn<(feed: number) => number>(() =
 vi.mock("../nav", () => nav)
 
 import { notice, setNotice } from "./kit"
-import { addFeed, deleteConfirmQuestion, editFeed, openFeedEditor } from "./feed-editor"
+import { addFeed, checkChip, checkLabel, deleteConfirmQuestion, editFeed, openFeedEditor } from "./feed-editor"
 import { loadOverview } from "./overview"
 
 const feed = (over: Partial<FeedListView>): FeedListView => ({
@@ -623,5 +623,94 @@ describe("the status block, the content line and the notes", () => {
       editor()!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }))
       expect(editor()).toBeNull()
       expect(signal!.aborted).toBe(true)
+   })
+})
+
+describe("check at most every", () => {
+   const HINT = "drr decides is the usual schedule. Fetch all and Fetch now still check at once."
+   const group = () => $<HTMLElement>('div.tag-chips[aria-label="Check at most every"]')!
+   const chips = () => [...group().querySelectorAll<HTMLButtonElement>("button.chip.choice.check")]
+   const texts = () => chips().map((b) => b.textContent)
+   const pressed = () => chips().filter((b) => b.getAttribute("aria-pressed") === "true")
+   const chip = (t: string) => chips().find((b) => b.textContent === t)!
+
+   it("offers drr decides · 1 h · 6 h · 24 h, drr decides active for a new feed (D135)", async () => {
+      stubFetch(snapshot([]))
+      await addFeed()
+      expect(group().getAttribute("role")).toBe("group")
+      expect(texts()).toEqual(["drr decides", "1 h", "6 h", "24 h"])
+      expect(pressed().map((b) => b.textContent)).toEqual(["drr decides"])
+      expect(group().parentElement?.textContent).toContain(HINT)
+      expect(group().parentElement?.querySelector("label")?.textContent).toBe("Check at most every")
+   })
+
+   it("a stored 60 opens with 1 h active and the fold open with an every 1h chip", async () => {
+      const f = feed({ id: 3, check_minutes: 60 })
+      stubFetch(snapshot([f]))
+      await loadOverview()
+      openFeedEditor(f)
+      expect(pressed().map((b) => b.textContent)).toEqual(["1 h"])
+      const adv = $<HTMLDetailsElement>("details.adv")!
+      expect(adv.open).toBe(true)
+      expect([...adv.querySelectorAll("summary .chip")].map((c) => c.textContent)).toContain("every 1h")
+   })
+
+   it("a stored 45 shows an extra active 45 min chip and an untouched save keeps 45", async () => {
+      const f = feed({ id: 3, check_minutes: 45 })
+      const fx = stubFetch(snapshot([f]), { "/api/feeds/3": () => json(200, { ok: true }) })
+      await loadOverview()
+      openFeedEditor(f)
+      expect(texts()).toEqual(["drr decides", "1 h", "6 h", "24 h", "45 min"])
+      expect(pressed().map((b) => b.textContent)).toEqual(["45 min"])
+      buttonByText("Save").click()
+      await vi.waitFor(() => expect(editor()).toBeNull())
+      expect(sent(fx, 1).body.check_minutes).toBe(45)
+   })
+
+   it("picking 6 h sends 360 and drops the extra chip", async () => {
+      const f = feed({ id: 3, check_minutes: 45 })
+      const fx = stubFetch(snapshot([f]), { "/api/feeds/3": () => json(200, { ok: true }) })
+      await loadOverview()
+      openFeedEditor(f)
+      chip("6 h").click()
+      expect(texts()).toEqual(["drr decides", "1 h", "6 h", "24 h"])
+      expect(pressed().map((b) => b.textContent)).toEqual(["6 h"])
+      buttonByText("Save").click()
+      await vi.waitFor(() => expect(editor()).toBeNull())
+      expect(sent(fx, 1).body.check_minutes).toBe(360)
+   })
+
+   it("drr decides sends 0, in edit and in add mode", async () => {
+      const f = feed({ id: 3, check_minutes: 60 })
+      const fx = stubFetch(snapshot([f]), { "/api/feeds/3": () => json(200, { ok: true }) })
+      await loadOverview()
+      openFeedEditor(f)
+      chip("drr decides").click()
+      buttonByText("Save").click()
+      await vi.waitFor(() => expect(editor()).toBeNull())
+      expect(sent(fx, 1).body.check_minutes).toBe(0)
+
+      document.body.replaceChildren()
+      const g = stubFetch(snapshot([]), { "/api/feeds": () => json(200, { id: 0 }) })
+      await addFeed()
+      input("f_url").value = "https://example.com/feed"
+      buttonByText("Add feed").click()
+      await vi.waitFor(() => expect(editor()).toBeNull())
+      expect(sent(g, 1).body.check_minutes).toBe(0)
+   })
+
+   it("checkLabel and checkChip", () => {
+      const rows: [number, string, string][] = [
+         [60, "1 h", "every 1h"],
+         [360, "6 h", "every 6h"],
+         [1440, "24 h", "every 24h"],
+         [45, "45 min", "every 45m"],
+         [180, "3 h", "every 3h"],
+         [90, "90 min", "every 90m"],
+      ]
+      for (const [m, label, c] of rows) {
+         expect(checkLabel(m)).toBe(label)
+         expect(checkChip(m)).toBe(c)
+      }
    })
 })

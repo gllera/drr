@@ -130,11 +130,11 @@ func TestFeedShapesKeepTheirMemberOrder(t *testing.T) {
 	ch := &Feed{
 		id: 4, Title: "T", URL: "https://example.com/f", Tag: "g", Recipe: "r", Ingest: "#feed",
 		Pipe: []string{"#minify"}, Secrets: []string{"s"}, NoTitle: true, ExpireDays: 3,
-		DedupDays: 5, DedupTitle: true, ContentBytes: 7, AssetBytes: 8,
+		DedupDays: 5, DedupTitle: true, CheckMinutes: 9, ContentBytes: 7, AssetBytes: 8,
 		FetchError: "e", FailStreak: 1, LastOK: 2, LastNew: 3, Total: 4, Saved: 5,
 	}
 	view := []string{"id", "title", "url", "error", "tag", "recipe", "ingest", "pipe", "secrets",
-		"no_title", "expire_days", "dedup_days", "dedup_title", "content_bytes", "asset_bytes"}
+		"no_title", "expire_days", "dedup_days", "dedup_title", "check_minutes", "content_bytes", "asset_bytes"}
 
 	js, err := jsonEncode(viewOf(ch))
 	if err != nil {
@@ -173,7 +173,7 @@ func TestFeedShapesKeepTheirMemberOrder(t *testing.T) {
 	// The export document's feed, through the real verbs: every knob set by an
 	// import, then exported.
 	setupEmptyDB(t)
-	in := `{"version":1,"recipes":{"r":{"pipe":["#minify"]}},"feeds":[{"dedup_title":true,"dedup_days":5,
+	in := `{"version":1,"recipes":{"r":{"pipe":["#minify"]}},"feeds":[{"check_minutes":9,"dedup_title":true,"dedup_days":5,
 		"expire_days":3,"no_title":true,"secrets":["s"],"pipe":["#minify"],"ingest":"#feed","recipe":"r",
 		"tag":"g","url":"https://example.com/f","title":"T"}]}`
 	if err := (&ImportAllCmd{in: strings.NewReader(in)}).Run(); err != nil {
@@ -188,7 +188,7 @@ func TestFeedShapesKeepTheirMemberOrder(t *testing.T) {
 		t.Fatalf("export = %v, %s", err, out)
 	}
 	feed := []string{"title", "url", "tag", "recipe", "ingest", "pipe", "secrets",
-		"no_title", "expire_days", "dedup_days", "dedup_title"}
+		"no_title", "expire_days", "dedup_days", "dedup_title", "check_minutes"}
 	if got := jsonMembers(t, exported.Feeds[0]); !slices.Equal(got, feed) {
 		t.Errorf("export feed members = %v\nwant %v", got, feed)
 	}

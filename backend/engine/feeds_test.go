@@ -56,7 +56,7 @@ func TestInsertFeedRoundTripsEveryColumn(t *testing.T) {
 	want := NewFeed{
 		URL: "https://a.example/f", Title: "A", Tag: "news", NoTitle: true, ExpireDays: 7,
 		Recipe: "r", Ingest: "#feed", Pipe: []string{"#sanitize", "#minify"}, Secrets: []string{"tg"},
-		DedupDays: 14, DedupTitle: true,
+		DedupDays: 14, DedupTitle: true, CheckMinutes: 45,
 		ETag: `"e1"`, LastModified: "Mon, 02 Jan 2006 15:04:05 GMT",
 		Watermark: 1_690_000_000, FetchError: "boom", LastOK: 1_690_000_100, FailStreak: 3, LastNew: 1_690_000_050,
 		CreatedAt: 1_700_000_000,
@@ -243,6 +243,7 @@ func TestUpdateFeedGenRule(t *testing.T) {
 		{"secrets", FeedPatch{Secrets: new([]string{"s"})}, false},
 		{"dd", FeedPatch{DedupDays: new(5)}, false},
 		{"dt", FeedPatch{DedupTitle: new(true)}, false},
+		{"cm", FeedPatch{CheckMinutes: new(45)}, false},
 		{"etag", FeedPatch{ETag: new("e")}, false},
 		{"last_modified", FeedPatch{LastModified: new("lm")}, false},
 		{"wm", FeedPatch{Watermark: new(int64(5))}, false},

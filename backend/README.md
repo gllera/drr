@@ -34,7 +34,8 @@ so a mistyped `-o` cannot conjure an empty store. A `drr.db` from an older drr i
 `drr serve` at startup or by `drr store migrate`; every other command refuses it until then. The
 oldest schema this drr opens is version 5: a `drr.db` below it (a backup from before schema 5) is
 refused by every command; a drr built from the tag `drr-schema-chain-final` migrates it with
-`drr store migrate`, and this drr opens the result.
+`drr store migrate`, and this drr opens the result. Schema 6 adds `feeds.cm`, a feed's
+`check_minutes` (D135).
 SQLite's write lock is the only writer exclusion: `drr serve`, a CLI command and `drr mcp` can
 share one data dir, and a write that cannot get the lock in time fails with "store busy" (exit 3,
 HTTP 409).
@@ -92,6 +93,11 @@ drr feed add -t "Blog" -u https://example.com/rss -r readability
 drr feed upd 1 -p "#default" -p "#selfhost"
 drr feed upd 1 -i "myfetch --token=\$TOK"
 
+# Check a feed at most every 6 hours in any --interval loop, filtered or not
+# (minutes, 0 = drr decides, max 1440; Fetch all, a one-shot `drr fetch` and
+# Fetch now ignore it) (D135)
+drr feed upd 1 --check-minutes 360
+
 # Repoint a feed at a new URL (resets its fetch state, keeps its dedup memory)
 drr feed upd 1 -u https://example.com/new-feed.xml
 
@@ -135,7 +141,7 @@ on `preview` and `feed add`/`upd`/`import`.
 | `--asset-process-timeout` | 0 (unlimited) | Bound on one `--asset-process` or `--asset-peek` run (Go duration); `0` means only run cancellation stops it. |
 | `--cache-dir` | `$XDG_CACHE_HOME/drr` | The download cache for self-hosted media (`asset_dir` of the ingest protocol). |
 | `--cache-max-age` | 72h | Cache files unused for longer are swept once a day in the `--interval` loop (at the first cycle end of each UTC day), at every run otherwise; 0 disables the sweep. |
-| `--fetch-backoff-max` | 1h | Loop only: the cap on a dormant feed's adaptive poll interval; 0 polls every feed every cycle. |
+| `--fetch-backoff-max` | 1h | Loop only: the cap on a dormant feed's adaptive poll interval; 0 polls every feed every cycle. A feed's own `--check-minutes` gap still applies when it is 0, in any `--interval` loop (D135). |
 | `--fetch-retry-max` | 1h | Loop only: the cap on a failing feed's retry interval (the loop interval doubles per consecutive failure up to it), separate from `--fetch-backoff-max`. `24h` suits long-dead feeds; the default keeps today's behaviour. |
 | `--notify` | (none) | Command run when a feed crosses `--notify-after` consecutive failures, and when it recovers. It gets `SRR_NOTIFY_EVENT` (`fail`/`recover`), `SRR_NOTIFY_FEED`, `_FEED_ID`, `_URL`, `_ERROR` and `_STREAK`, plus every secret scope. |
 | `--notify-after` | 5 | Consecutive failures before `--notify` fires. |

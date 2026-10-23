@@ -601,3 +601,41 @@ func TestServeFeedSaveRejectsDottedSecretScope(t *testing.T) {
 		t.Fatalf("status = %d, want 400 (%s)", rec.Code, rec.Body)
 	}
 }
+
+// D135: the admin API stores check_minutes and refuses one past the
+// ceiling with a 400, writing nothing.
+func TestServeFeedSaveCheckMinutes(t *testing.T) {
+	db, _ := setupTestDB(t)
+	stubPassthroughResolve()
+	seedFeed(t, db, &Feed{Title: "Chan", URL: "https://t.example.com/feed"})
+	stored := func() int {
+		t.Helper()
+		var n int
+		if err := withDB(false, func(_ context.Context, d *DB) error {
+			ch, e := d.FeedByID(ctx, 0)
+			if e == nil {
+				n = ch.CheckMinutes
+			}
+			return e
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	rec := doReq(t, newMux(), "PUT", "/api/feeds/0",
+		`{"title":"Chan","url":"https://t.example.com/feed","check_minutes":1441}`)
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "check minutes must be <= 1440") {
+		t.Fatalf("PUT 1441 = %d %s, want 400 with the ceiling error", rec.Code, rec.Body.String())
+	}
+	if got := stored(); got != 0 {
+		t.Fatalf("a refused save stored check_minutes = %d", got)
+	}
+	rec = doReq(t, newMux(), "PUT", "/api/feeds/0",
+		`{"title":"Chan","url":"https://t.example.com/feed","check_minutes":60}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("PUT 60 = %d %s", rec.Code, rec.Body.String())
+	}
+	if got := stored(); got != 60 {
+		t.Errorf("stored check_minutes = %d, want 60", got)
+	}
+}

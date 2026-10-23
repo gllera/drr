@@ -71,9 +71,10 @@ are in [`backend/docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md). Read the section 
   `withDBCtx`, `errRollback`, `mergeFTSRounds`, `sweepStoreLeftovers`), and over it `art.go`,
   `watch.go`, `seen.go` (the dedup pool) and `recipes.go`.
 - **The fetch cycle** — `fetch_loop.go` (`runFetch`, `fetchCycles`, the host gate),
-  `fetch_select.go`, `fetch_commit.go` (`commitFeed`, `applyFetched`, `closeCycle`),
-  `fetch_cache.go`, `fetch_rusage.go`, `feed.go`, `processing.go`, `assets.go`, `notify.go`,
-  `progress.go`, `cmd_fetch.go`.
+  `fetch_select.go` (`filterDue`, and `filterGap` with `gapActive`: a feed's `check_minutes` gap,
+  D135), `fetch_commit.go` (`commitFeed`, `applyFetched`, `closeCycle`), `fetch_cache.go`,
+  `fetch_rusage.go`, `feed.go`, `processing.go`, `assets.go`, `notify.go`, `progress.go`,
+  `cmd_fetch.go`.
 - **HTTP** — `cmd_serve.go` (the mux, `hostGuard`, the admin routes), `command_authority.go` (D114);
   the read API `serve_reader.go`, `serve_list.go`, `serve_article.go`, `serve_marks.go`;
   `serve_assets.go`; `serve_shell.go` and `shell_mime.go`; `/mcp` in `serve_mcp.go` and

@@ -962,3 +962,34 @@ func TestMCPToolErrLogsPassthroughOnly(t *testing.T) {
 		t.Errorf("not-found logged: %q", buf.String())
 	}
 }
+
+// D135: drr_update_feed keeps check_minutes when it is absent, clears it
+// on an explicit 0 and refuses a value past the ceiling.
+func TestMCPFeedCheckMinutes(t *testing.T) {
+	setupTestDB(t)
+	stubPassthroughResolve()
+	_, added, err := mcpAddFeed(ctx, nil, addFeedIn{Title: "N", URL: "https://n.example/feed", CheckMinutes: 60})
+	if err != nil {
+		t.Fatalf("mcpAddFeed: %v", err)
+	}
+	if added.Feed.CheckMinutes != 60 {
+		t.Fatalf("added CheckMinutes = %d, want 60", added.Feed.CheckMinutes)
+	}
+	id := added.Feed.ID
+	_, kept, err := mcpUpdateFeed(ctx, nil, updateFeedIn{ID: id, Title: new("N2")})
+	if err != nil {
+		t.Fatalf("mcpUpdateFeed title: %v", err)
+	}
+	if kept.Feed.CheckMinutes != 60 {
+		t.Errorf("CheckMinutes after a title-only update = %d, want 60 kept", kept.Feed.CheckMinutes)
+	}
+	_, _, err = mcpUpdateFeed(ctx, nil, updateFeedIn{ID: id, CheckMinutes: new(1441)})
+	wantErr(t, err, "check minutes must be <= 1440 (24 h) (got 1441)")
+	_, cleared, err := mcpUpdateFeed(ctx, nil, updateFeedIn{ID: id, CheckMinutes: new(0)})
+	if err != nil {
+		t.Fatalf("mcpUpdateFeed clear: %v", err)
+	}
+	if cleared.Feed.CheckMinutes != 0 {
+		t.Errorf("CheckMinutes after an explicit 0 = %d, want cleared", cleared.Feed.CheckMinutes)
+	}
+}
