@@ -402,7 +402,7 @@ func TestWriteAbortsWhenSchemaVersionChanged(t *testing.T) {
 	dir := t.TempDir()
 	d := openDBT(t, dir, Existing)
 	other := openDBT(t, dir, Existing)
-	if _, err := other.write.ExecContext(ctx, "PRAGMA user_version = 8"); err != nil {
+	if _, err := other.write.ExecContext(ctx, fmt.Sprintf("PRAGMA user_version = %d", SchemaVersion+1)); err != nil {
 		t.Fatal(err)
 	}
 	ran := false
@@ -524,8 +524,8 @@ func TestMigration6To7AddsCategories(t *testing.T) {
 		if err := tx.tx.QueryRowContext(ctx, "PRAGMA user_version").Scan(&uv); err != nil {
 			return err
 		}
-		if uv != 7 {
-			t.Errorf("user_version = %d, want 7", uv)
+		if uv != SchemaVersion {
+			t.Errorf("user_version = %d, want %d", uv, SchemaVersion)
 		}
 		rows, err := tx.tx.QueryContext(ctx, `SELECT id, name, parent, gone FROM categories`)
 		if err != nil {
@@ -594,5 +594,73 @@ func TestMigration6To7AddsCategories(t *testing.T) {
 	}
 	if got := feedRow(t, s, 1).Title; got != "A" {
 		t.Errorf("feed title = %q, want A", got)
+	}
+}
+
+// Migration 8 (D137) adds category_sources, empty, to a schema-7
+// store, leaving the categories and the golden's schema as a fresh store has.
+func TestMigration7To8AddsCategorySources(t *testing.T) {
+	dir := t.TempDir()
+	full := migrations
+	migrations = full[:3:3]
+	restored := false
+	restore := func() {
+		if !restored {
+			migrations, restored = full, true
+		}
+	}
+	t.Cleanup(restore)
+	d, err := openDB(ctx, dir, Migrate)
+	if err != nil {
+		t.Fatalf("openDB at version 7: %v", err)
+	}
+	if err := d.Write(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `INSERT INTO categories(name) VALUES ('kept')`)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Close(); err != nil {
+		t.Fatal(err)
+	}
+	restore()
+
+	s := openAt(t, dir, Options{Mode: Migrate})
+	mustRead(t, s, func(tx *Tx) error {
+		var uv, n int
+		if err := tx.tx.QueryRowContext(ctx, "PRAGMA user_version").Scan(&uv); err != nil {
+			return err
+		}
+		if uv != 8 {
+			t.Errorf("user_version = %d, want 8", uv)
+		}
+		if err := tx.tx.QueryRowContext(ctx, `SELECT count(*) FROM category_sources`).Scan(&n); err != nil {
+			return err
+		}
+		if n != 0 {
+			t.Errorf("category_sources has %d rows, want 0", n)
+		}
+		if err := tx.tx.QueryRowContext(ctx, `SELECT count(*) FROM categories WHERE name = 'kept'`).Scan(&n); err != nil {
+			return err
+		}
+		if n != 1 {
+			t.Errorf("the migrated store holds %d categories named kept, want 1", n)
+		}
+		return nil
+	})
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	d, err = openDB(ctx, dir, Existing)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	want, err := os.ReadFile(schemaGolden)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := schemaDump(t, d); got != string(want) {
+		t.Errorf("a migrated store's schema differs from %s\n--- got\n%s", schemaGolden, got)
 	}
 }

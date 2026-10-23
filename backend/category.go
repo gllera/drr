@@ -52,15 +52,23 @@ func (db *DB) ApplySorts(ctx context.Context, tv int64, vs []engine.SortVerdict)
 }
 
 // RecordMisses counts one miss for each id under tree version tv and lists
-// the ids now unsortable; stale, and nothing written, when the tree moved.
-func (db *DB) RecordMisses(ctx context.Context, tv int64, ids []int64) (unsortable []int64, stale bool, err error) {
-	return db.tx.RecordMisses(ctx, tv, ids)
+// the ids now unsortable; stale, and nothing written, when the tree moved. An
+// id with a fallback entry that reaches the miss limit is placed at that
+// branch instead (D137).
+func (db *DB) RecordMisses(ctx context.Context, tv int64, ids []int64, fallback map[int64]int64) (unsortable []int64, stale bool, err error) {
+	return db.tx.RecordMisses(ctx, tv, ids, fallback)
 }
 
 // RecordMissesAgain is RecordMisses where each id in first, missed for the
 // first time in an again run, starts a fresh count (D136).
-func (db *DB) RecordMissesAgain(ctx context.Context, tv int64, ids, first []int64) (unsortable []int64, stale bool, err error) {
-	return db.tx.RecordMissesAgain(ctx, tv, ids, first)
+func (db *DB) RecordMissesAgain(ctx context.Context, tv int64, ids, first []int64, fallback map[int64]int64) (unsortable []int64, stale bool, err error) {
+	return db.tx.RecordMissesAgain(ctx, tv, ids, first, fallback)
+}
+
+// SortSources is each live article's feed and tag, for the sorter's scope
+// lookup (D137).
+func (db *DB) SortSources(ctx context.Context, ids []int64) (map[int64]engine.ArticleSource, error) {
+	return db.tx.SortSources(ctx, ids)
 }
 
 // sortArticles is what the model sees of each id (spec §4), in ids' order:
@@ -141,17 +149,61 @@ func cleanCategory(name, description string) (string, string) {
 	return strings.TrimSpace(name), strings.TrimSpace(description)
 }
 
-// addCategory validates, then adds a branch under parent (engine.TopLevel for
+// badRequest is err as the caller's mistake: its text unchanged, and
+// errValidation, so the CLI exits 4 and the admin API answers 400 (D137).
+type badRequest struct{ err error }
+
+func (r badRequest) Error() string   { return r.err.Error() }
+func (r badRequest) Unwrap() []error { return []error{errValidation, r.err} }
+
+// refuse is a badRequest with the given text.
+func refuse(format string, a ...any) error { return badRequest{fmt.Errorf(format, a...)} }
+
+// validateCategorySources checks a branch's tag sources before the write lock
+// is taken: none empty (the engine does not look), each passing validateTag,
+// none listed twice (D137).
+func validateCategorySources(tags []string) error {
+	seen := make(map[string]bool, len(tags))
+	for _, t := range tags {
+		if t == "" {
+			return refuse("a tag source cannot be empty")
+		}
+		if err := validateTag(t); err != nil {
+			return badRequest{err}
+		}
+		if seen[t] {
+			return refuse("tag %q is listed twice", t)
+		}
+		seen[t] = true
+	}
+	return nil
+}
+
+// sourceRefusal is err as a refusal when the engine refused the sources (a
+// claimed source, the cap, a missing feed); other errors, a missing branch's
+// fs.ErrNotExist included, pass through.
+func sourceRefusal(err error) error {
+	var se *engine.SourceError
+	if errors.As(err, &se) {
+		return badRequest{se}
+	}
+	return err
+}
+
+// addCategory validates, then adds a branch (c.Parent is engine.TopLevel for
 // none) in one write session and returns its id.
-func addCategory(ctx context.Context, parent int64, name, description string) (int64, error) {
-	name, description = cleanCategory(name, description)
-	if err := validateCategory(name, description); err != nil {
+func addCategory(ctx context.Context, c engine.NewCategory) (int64, error) {
+	c.Name, c.Description = cleanCategory(c.Name, c.Description)
+	if err := validateCategory(c.Name, c.Description); err != nil {
+		return 0, err
+	}
+	if err := validateCategorySources(c.Tags); err != nil {
 		return 0, err
 	}
 	var id int64
 	err := withDBCtx(ctx, true, func(ctx context.Context, db *DB) (err error) {
-		id, err = db.tx.AddCategory(ctx, engine.NewCategory{Parent: parent, Name: name, Description: description})
-		return err
+		id, err = db.tx.AddCategory(ctx, c)
+		return sourceRefusal(err)
 	})
 	return id, err
 }
@@ -173,9 +225,14 @@ func updateCategory(ctx context.Context, id int64, p engine.CategoryPatch) error
 		}
 		p.Description = &d
 	}
+	if p.Tags != nil {
+		if err := validateCategorySources(*p.Tags); err != nil {
+			return err
+		}
+	}
 	return withDBCtx(ctx, true, func(ctx context.Context, db *DB) error {
 		_, err := db.tx.UpdateCategory(ctx, id, p)
-		return err
+		return sourceRefusal(err)
 	})
 }
 

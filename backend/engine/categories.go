@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io/fs"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -22,7 +23,19 @@ const (
 	TopLevel int64 = -1
 	// MaxCategories caps the live branches, the sentinel excluded.
 	MaxCategories = 200
+	// MaxCategorySources caps the tags and feeds one branch claims
+	// (D137).
+	MaxCategorySources = 32
 )
+
+// SourceError is a refusal of a branch's sources: a tag or feed another branch
+// claims, more than MaxCategorySources, or a feed that does not exist
+// (D137). The caller's mistake, apart from a store failure.
+type SourceError struct{ msg string }
+
+func (e *SourceError) Error() string { return e.msg }
+
+func sourceErrorf(format string, a ...any) error { return &SourceError{fmt.Sprintf(format, a...)} }
 
 // Category is one live branch with its counters. Pos is its 0-based place
 // among its live siblings (D136), the value CategoryPatch.Pos
@@ -33,19 +46,30 @@ type Category struct {
 	Name, Description string
 	Pos               int
 	Total, Unread     int64
+	// Tags and Feeds are the sources the branch claims (D137), each
+	// ascending and never nil.
+	Tags  []string
+	Feeds []int64
 }
 
 // NewCategory is a branch to add, appended after its siblings.
 type NewCategory struct {
 	Parent            int64
 	Name, Description string
+	// Tags and Feeds are the sources the branch claims (D137).
+	Tags  []string
+	Feeds []int64
 }
 
 // CategoryPatch names the fields to change; nil leaves one alone. Pos is a
-// 0-based place among the branch's live siblings (UpdateCategory).
+// 0-based place among the branch's live siblings (UpdateCategory). Tags and
+// Feeds replace the branch's sources of that kind (nil leaves them, empty
+// clears them; D137).
 type CategoryPatch struct {
 	Name, Description *string
 	Pos               *int
+	Tags              *[]string
+	Feeds             *[]int64
 }
 
 // Categories returns the live branches depth first: siblings by pos, then id,
@@ -68,17 +92,161 @@ FROM categories WHERE gone = 0 AND id >= 0 ORDER BY pos, id`)
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("categories: %w", err)
 	}
+	srcs, err := t.allSources(ctx)
+	if err != nil {
+		return nil, err
+	}
 	var out []Category
 	var walk func(parent int64)
 	walk = func(parent int64) {
 		for i, c := range kids[parent] {
 			c.Pos = i
+			c.Tags, c.Feeds = srcs[c.ID].tags(), srcs[c.ID].feeds()
 			out = append(out, c)
 			walk(c.ID)
 		}
 	}
 	walk(TopLevel)
 	return out, nil
+}
+
+// sourceSet is one branch's sources, "t:tag" and "f:id" keys.
+type sourceSet []string
+
+func tagSource(tag string) string  { return "t:" + tag }
+func feedSource(feed int64) string { return "f:" + strconv.FormatInt(feed, 10) }
+
+// tags is the tag sources, ascending, never nil.
+func (s sourceSet) tags() []string {
+	out := []string{}
+	for _, k := range s {
+		if tag, ok := strings.CutPrefix(k, "t:"); ok {
+			out = append(out, tag)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+// feeds is the feed sources, ascending, never nil.
+func (s sourceSet) feeds() []int64 {
+	out := []int64{}
+	for _, k := range s {
+		if id, ok := strings.CutPrefix(k, "f:"); ok {
+			if n, err := strconv.ParseInt(id, 10, 64); err == nil {
+				out = append(out, n)
+			}
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+const (
+	allSourcesSQL          = `SELECT src, category FROM category_sources`
+	branchSourcesSQL       = `SELECT src FROM category_sources WHERE category = ?`
+	sourceHolderSQL        = `SELECT category FROM category_sources WHERE src = ?`
+	deleteBranchSourcesSQL = `DELETE FROM category_sources WHERE category = ?`
+	insertSourceSQL        = `INSERT INTO category_sources(src, category) VALUES (?, ?)`
+	// sourceFeedExistsSQL is one primary-key probe of feeds.
+	sourceFeedExistsSQL = `SELECT 1 FROM feeds WHERE id = ?`
+	// releaseSourcesSQL releases the sources of every branch of a subtree (a
+	// JSON array of ids); releaseSourceSQL one source key's claim.
+	releaseSourcesSQL = `DELETE FROM category_sources WHERE category IN (SELECT value FROM json_each(?))`
+	releaseSourceSQL  = `DELETE FROM category_sources WHERE src = ?`
+)
+
+// allSources reads every source row once, by branch.
+func (t *Tx) allSources(ctx context.Context) (map[int64]sourceSet, error) {
+	type row struct {
+		src string
+		cat int64
+	}
+	rows, err := queryAll(ctx, t.tx, func(r *sql.Rows, v *row) error { return r.Scan(&v.src, &v.cat) }, allSourcesSQL)
+	if err != nil {
+		return nil, fmt.Errorf("category sources: %w", err)
+	}
+	out := map[int64]sourceSet{}
+	for _, r := range rows {
+		out[r.cat] = append(out[r.cat], r.src)
+	}
+	return out, nil
+}
+
+// setSources makes branch id's sources exactly the tags and feeds given. It
+// checks the cap, that each feed exists and that no source is another live
+// branch's before it writes, and reports whether the set differs from the stored one: only then does it
+// write, and the caller moves ctv and gen (D137).
+func (t *Tx) setSources(ctx context.Context, id int64, tags []string, feeds []int64) (changed bool, err error) {
+	want := make([]string, 0, len(tags)+len(feeds))
+	for _, tag := range tags {
+		want = append(want, tagSource(tag))
+	}
+	for _, f := range feeds {
+		want = append(want, feedSource(f))
+	}
+	slices.Sort(want)
+	want = slices.Compact(want)
+	if len(want) > MaxCategorySources {
+		return false, sourceErrorf("a category has at most %d sources", MaxCategorySources)
+	}
+	have, err := queryAll(ctx, t.tx, func(r *sql.Rows, v *string) error { return r.Scan(v) }, branchSourcesSQL, id)
+	if err != nil {
+		return false, fmt.Errorf("category %d sources: %w", id, err)
+	}
+	slices.Sort(have)
+	if slices.Equal(have, want) {
+		return false, nil
+	}
+	var paths map[int64]string
+	for _, k := range want {
+		if f, ok := strings.CutPrefix(k, "f:"); ok {
+			n, _ := strconv.ParseInt(f, 10, 64)
+			var one int
+			err := t.tx.QueryRowContext(ctx, sourceFeedExistsSQL, n).Scan(&one)
+			if errors.Is(err, sql.ErrNoRows) {
+				return false, sourceErrorf("category source feed %d: does not exist", n)
+			}
+			if err != nil {
+				return false, fmt.Errorf("category source feed %d: %w", n, err)
+			}
+		}
+		var holder int64
+		err := t.tx.QueryRowContext(ctx, sourceHolderSQL, k).Scan(&holder)
+		if errors.Is(err, sql.ErrNoRows) || (err == nil && holder == id) {
+			continue
+		}
+		if err != nil {
+			return false, fmt.Errorf("category source %q: %w", k, err)
+		}
+		if paths == nil {
+			cats, err := t.Categories(ctx)
+			if err != nil {
+				return false, err
+			}
+			paths = CategoryPaths(cats)
+		}
+		path, live := paths[holder]
+		if !live { // a row of a gone or absent branch, which store check reports: it holds nothing
+			if _, err := t.tx.ExecContext(ctx, releaseSourceSQL, k); err != nil {
+				return false, fmt.Errorf("category source %q: %w", k, err)
+			}
+			continue
+		}
+		if tag, ok := strings.CutPrefix(k, "t:"); ok {
+			return false, sourceErrorf("tag %q is already a source of %q", tag, path)
+		}
+		return false, sourceErrorf("feed %s is already a source of %q", k[2:], path)
+	}
+	if _, err := t.tx.ExecContext(ctx, deleteBranchSourcesSQL, id); err != nil {
+		return false, fmt.Errorf("category %d sources: %w", id, err)
+	}
+	for _, k := range want {
+		if _, err := t.tx.ExecContext(ctx, insertSourceSQL, k, id); err != nil {
+			return false, fmt.Errorf("category source %q: %w", k, err)
+		}
+	}
+	return true, nil
 }
 
 // Uncategorized returns the sentinel row's counters.
@@ -154,6 +322,9 @@ func (t *Tx) AddCategory(ctx context.Context, c NewCategory) (int64, error) {
 		}
 		return 0, fmt.Errorf("insert category: %w", err)
 	}
+	if _, err := t.setSources(ctx, id, c.Tags, c.Feeds); err != nil {
+		return 0, err
+	}
 	if _, err := t.bump(ctx, "ctv"); err != nil {
 		return 0, err
 	}
@@ -184,7 +355,7 @@ func (t *Tx) UpdateCategory(ctx context.Context, id int64, p CategoryPatch) (cha
 	if err != nil {
 		return false, fmt.Errorf("category %d: %w", id, err)
 	}
-	meta := false
+	meta, srcChanged := false, false
 	if p.Name != nil && *p.Name != name {
 		if err := t.siblingClash(ctx, parent, *p.Name, id); err != nil {
 			return false, err
@@ -199,16 +370,34 @@ func (t *Tx) UpdateCategory(ctx context.Context, id int64, p CategoryPatch) (cha
 			return false, fmt.Errorf("update category %d: %w", id, err)
 		}
 	}
+	if p.Tags != nil || p.Feeds != nil {
+		cur, err := t.branchSources(ctx, id)
+		if err != nil {
+			return false, err
+		}
+		tags, feeds := cur.tags(), cur.feeds()
+		if p.Tags != nil {
+			tags = *p.Tags
+		}
+		if p.Feeds != nil {
+			feeds = *p.Feeds
+		}
+		changed, err := t.setSources(ctx, id, tags, feeds)
+		if err != nil {
+			return false, err
+		}
+		srcChanged = changed
+	}
 	moved := false
 	if p.Pos != nil {
 		if moved, err = t.placeCategory(ctx, id, parent, *p.Pos); err != nil {
 			return false, err
 		}
 	}
-	if !meta && !moved {
+	if !meta && !srcChanged && !moved {
 		return false, nil
 	}
-	if meta {
+	if meta || srcChanged {
 		if _, err := t.bump(ctx, "ctv"); err != nil {
 			return false, err
 		}
@@ -217,6 +406,15 @@ func (t *Tx) UpdateCategory(ctx context.Context, id int64, p CategoryPatch) (cha
 		return false, err
 	}
 	return true, nil
+}
+
+// branchSources is branch id's stored sources.
+func (t *Tx) branchSources(ctx context.Context, id int64) (sourceSet, error) {
+	have, err := queryAll(ctx, t.tx, func(r *sql.Rows, v *string) error { return r.Scan(v) }, branchSourcesSQL, id)
+	if err != nil {
+		return nil, fmt.Errorf("category %d sources: %w", id, err)
+	}
+	return have, nil
 }
 
 // placeCategory moves branch id to place among parent's live branches
@@ -380,6 +578,10 @@ func (t *Tx) DeleteCategoryBatch(ctx context.Context, id int64, budget int) (Cat
 	if gone == 0 {
 		if _, err := t.tx.ExecContext(ctx, categoryGoneSQL, sub); err != nil {
 			return b, fmt.Errorf("category %d: mark gone: %w", id, err)
+		}
+		// The subtree's sources are released with the mark (D137).
+		if _, err := t.tx.ExecContext(ctx, releaseSourcesSQL, sub); err != nil {
+			return b, fmt.Errorf("category %d: release sources: %w", id, err)
 		}
 		if _, err := t.bump(ctx, "ctv"); err != nil {
 			return b, err

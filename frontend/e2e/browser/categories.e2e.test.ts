@@ -259,3 +259,81 @@ describe("browser: categories end to end", () => {
       }
    })
 })
+
+// D137: the dialog claims a tag as a branch's source, the claim survives
+// a reload and shows in `drr category ls`. No sorter here: the claim is data.
+describe("browser: category sources in the Categories dialog", () => {
+   let dir: string
+   let d: DrrServe
+   let browser: Browser
+   let feeds: FeedServer
+
+   beforeAll(async () => {
+      dir = makeDataDir()
+      feeds = await feedServer({
+         "/gizmo.xml": rssFeed("Gizmo Weekly", gizmo),
+         "/pantry.xml": rssFeed("Pantry Notes", pantry),
+      })
+      d = await startDrr({ dir })
+      await d.drr("category", "add", "deals", "Offers and bargains")
+      await d.drr("feed", "add", "-t", "Gizmo Weekly", "-g", "ofertas", "-u", `${feeds.url}/gizmo.xml`)
+      await d.drr("feed", "add", "-t", "Pantry Notes", "-u", `${feeds.url}/pantry.xml`)
+      await fetchInTurn(d, 2)
+      browser = await launchBrowser()
+   })
+
+   afterAll(async () => {
+      await browser?.close()
+      await d?.stop()
+      await feeds?.close()
+      if (dir) rmSync(dir, { recursive: true, force: true })
+   })
+
+   const openEditor = async (p: Page) => {
+      await p.click(".srr-settings")
+      await p.waitForSelector(".srr-ctxmenu")
+      expect(await clickMenuItem(p, "Categories…")).toBe(true)
+      await p.waitForSelector(".categories tbody tr")
+      await p.click('.categories td.actions button[title="Edit"]')
+      await p.waitForSelector(".category-editor .sources-tags button.chip")
+   }
+   const chipOn = (p: Page) =>
+      p.evaluate(() =>
+         [...document.querySelectorAll<HTMLElement>(".category-editor .sources-tags button.chip")]
+            .filter((b) => b.getAttribute("aria-pressed") === "true")
+            .map((b) => b.textContent),
+      )
+
+   it("claims a tag, keeps it across a reload, and the CLI lists it", async () => {
+      const [p, close] = await openPage(browser, `${d.baseUrl}#`, { wait: waitList })
+      try {
+         await openEditor(p)
+         expect(await chipOn(p)).toEqual([])
+         await p.evaluate(() => {
+            const chip = [...document.querySelectorAll<HTMLElement>(".category-editor .sources-tags button.chip")].find(
+               (b) => b.textContent === "ofertas",
+            )
+            chip?.click()
+         })
+         await p.evaluate(() => {
+            const save = [...document.querySelectorAll<HTMLElement>(".category-editor button")].find(
+               (b) => b.textContent === "Save",
+            )
+            save?.click()
+         })
+         await p.waitForFunction(() => document.querySelector(".category-editor") === null, { timeout: 20_000 })
+         await p.waitForFunction(
+            () => document.querySelector(".categories td.branch .sources")?.textContent === "tags: ofertas",
+            { timeout: 20_000 },
+         )
+
+         await p.reload({ waitUntil: "load" })
+         await p.waitForSelector(".srr-settings")
+         await openEditor(p)
+         expect(await chipOn(p)).toEqual(["ofertas"])
+      } finally {
+         await close()
+      }
+      expect(await d.drr("category", "ls")).toContain("ofertas")
+   })
+})

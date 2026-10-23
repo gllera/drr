@@ -23,7 +23,7 @@ func TestStoreMigrateCreatesDatabase(t *testing.T) {
 		t.Fatal(err)
 	}
 	out := buf.String()
-	if !strings.Contains(out, "schema version 7") || !strings.Contains(out, "instance ") {
+	if !strings.Contains(out, "schema version 8") || !strings.Contains(out, "instance ") {
 		t.Errorf("output = %q", out)
 	}
 	// Idempotent: a second run migrates nothing and reports the same

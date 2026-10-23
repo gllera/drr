@@ -338,7 +338,9 @@ func validateLocalStore(dir string) error {
 
 // errValidation marks a store-consistency failure (as opposed to a config or
 // IO error), so `drr store check` exits with its own code and a cron health
-// check can tell "the store is broken" from "I could not look".
+// check can tell "the store is broken" from "I could not look". A refused
+// category source (a claimed tag or feed, the cap, a missing feed) carries it
+// too, so `category add|set` and `store import` exit 4 on a bad request.
 var errValidation = errors.New("store validation failed")
 
 func exitCodeFor(err error) int {

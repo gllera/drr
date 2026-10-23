@@ -29,6 +29,7 @@ var migrations = []migration{
 	{version: baselineVersion, from: 0, up: createSchema},
 	{version: 6, from: 5, up: addCheckMinutes},
 	{version: 7, from: 6, up: addCategories},
+	{version: 8, from: 7, up: addCategorySources},
 }
 
 // baselineVersion is the schema the baseline creates, and the oldest one
@@ -47,8 +48,8 @@ func latestVersion() int { return migrations[len(migrations)-1].version }
 // text sqlite_schema held for it in a store the migration chain built
 // (D100): the quoted "articles" is migration 4's rename, and the feeds
 // and seen columns read as migration 5's DROP and ADD COLUMN left them.
-// A fresh store then runs migrations 6 (feeds.cm) and 7 (the category
-// tables), so the golden is schema 7.
+// A fresh store then runs migrations 6 (feeds.cm), 7 (the category
+// tables) and 8 (category_sources), so the golden is schema 8.
 // TestSchemaGolden pins every object against engine/testdata/schema.sql, in
 // whose order (by table, each table before its indexes) they are written
 // here, and perfdb's cache key hashes the same text: an edit here is a
@@ -130,6 +131,14 @@ CREATE INDEX category_sorts_unsortable ON category_sorts(article_id) WHERE state
 INSERT INTO categories(id, parent, name) VALUES (-1, -1, '');
 INSERT INTO settings(key, value) VALUES ('ctv', 0), ('cgen', 0);
 UPDATE sqlite_sequence SET seq = -1 WHERE name = 'categories';`)
+	return err
+}
+
+// addCategorySources is migration 8 (D137): the tags and feeds a
+// branch claims. src is "t:" + tag or "f:" + feed id, and being the primary
+// key it lets one branch hold a source at most.
+func addCategorySources(ctx context.Context, tx *sql.Tx) error {
+	_, err := tx.ExecContext(ctx, `CREATE TABLE category_sources(src TEXT PRIMARY KEY, category INTEGER NOT NULL) WITHOUT ROWID`)
 	return err
 }
 

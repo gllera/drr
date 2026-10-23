@@ -38,7 +38,7 @@ func recordMisses(t *testing.T, s *Store, tv int64, ids ...int64) []int64 {
 	t.Helper()
 	var un []int64
 	var stale bool
-	mustWrite(t, s, func(tx *Tx) (err error) { un, stale, err = tx.RecordMisses(ctx, tv, ids); return err })
+	mustWrite(t, s, func(tx *Tx) (err error) { un, stale, err = tx.RecordMisses(ctx, tv, ids, nil); return err })
 	if stale {
 		t.Fatalf("RecordMisses(tv %d): stale", tv)
 	}
@@ -381,7 +381,7 @@ func TestRecordMissesAgain(t *testing.T) {
 	var got []int64
 	mustWrite(t, s, func(tx *Tx) (err error) {
 		var stale bool
-		got, stale, err = tx.RecordMissesAgain(ctx, tv, []int64{un, pending, sorted, plain, pending}, []int64{un, pending, sorted})
+		got, stale, err = tx.RecordMissesAgain(ctx, tv, []int64{un, pending, sorted, plain, pending}, []int64{un, pending, sorted}, nil)
 		if stale {
 			t.Fatal("stale")
 		}
@@ -556,7 +556,7 @@ func TestRecordMissesStaleTree(t *testing.T) {
 	for range SortMissLimit {
 		var un []int64
 		var stale bool
-		mustWrite(t, s, func(tx *Tx) (err error) { un, stale, err = tx.RecordMisses(ctx, tv, []int64{0, 1}); return err })
+		mustWrite(t, s, func(tx *Tx) (err error) { un, stale, err = tx.RecordMisses(ctx, tv, []int64{0, 1}, nil); return err })
 		if !stale || len(un) != 0 {
 			t.Fatalf("RecordMisses(stale tv) = %v, %v; want none, stale", un, stale)
 		}
@@ -574,7 +574,7 @@ func TestSortWritesRefuseAReadTransaction(t *testing.T) {
 		if _, _, err := tx.ApplySorts(ctx, tv, []SortVerdict{{ID: 0}}); !errors.Is(err, errReadOnly) {
 			t.Errorf("ApplySorts on a read: %v, want errReadOnly", err)
 		}
-		if _, _, err := tx.RecordMisses(ctx, tv, []int64{0}); !errors.Is(err, errReadOnly) {
+		if _, _, err := tx.RecordMisses(ctx, tv, []int64{0}, nil); !errors.Is(err, errReadOnly) {
 			t.Errorf("RecordMisses on a read: %v, want errReadOnly", err)
 		}
 		if n, err := tx.UnsortableCount(ctx); err != nil || n != 0 {
@@ -584,5 +584,104 @@ func TestSortWritesRefuseAReadTransaction(t *testing.T) {
 	})
 	if r := sortRowOf(t, s, 0); r.ok {
 		t.Errorf("a refused write left a sorts row %+v", r)
+	}
+}
+
+// D137: SortSources is each live article's feed and its feed's tag.
+func TestSortSources(t *testing.T) {
+	s := openT(t, Options{})
+	f1 := addFeed(t, s, "https://src.example/1", func(f *NewFeed) { f.Tag = "ofertas" })
+	f2 := addFeed(t, s, "https://src.example/2")
+	ids := slices.Concat(phase(t, s, 1000, f1, "a", "b").IDs, phase(t, s, 1001, f2, "c").IDs)
+	mustWrite(t, s, func(tx *Tx) error {
+		_, err := tx.tx.ExecContext(ctx, `DELETE FROM articles WHERE id = ?`, ids[1])
+		return err
+	})
+	var got map[int64]ArticleSource
+	mustRead(t, s, func(tx *Tx) (err error) { got, err = tx.SortSources(ctx, ids); return err })
+	want := map[int64]ArticleSource{ids[0]: {Feed: int64(f1), Tag: "ofertas"}, ids[2]: {Feed: int64(f2), Tag: ""}}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("SortSources = %v, want %v", got, want)
+	}
+}
+
+// D137: the third miss of an article with a fallback places it there
+// by the verdict path: hits on the branch and its ancestors, sorted, counters
+// moved once, never unsortable. Without a fallback it is unsortable as ever.
+func TestRecordMissesFallback(t *testing.T) {
+	s, _ := sortStore(t, 3)
+	top := addCat(t, s, TopLevel, "top")
+	sub := addCat(t, s, top, "sub")
+	tv := treeVersion(t, s)
+	const a, b = int64(0), int64(1)
+	misses := func(tv int64, fb map[int64]int64, ids ...int64) (un []int64, stale bool) {
+		mustWrite(t, s, func(tx *Tx) (err error) { un, stale, err = tx.RecordMisses(ctx, tv, ids, fb); return err })
+		return un, stale
+	}
+	fb := map[int64]int64{a: sub}
+	for i := range 2 {
+		if un, _ := misses(tv, fb, a, b); len(un) != 0 {
+			t.Fatalf("miss %d: unsortable %v", i+1, un)
+		}
+	}
+	gen0, cgen0 := settingsOf(t, s).Gen, cgenOf(t, s)
+	un, stale := misses(tv, fb, a, b)
+	if stale || !reflect.DeepEqual(un, []int64{b}) {
+		t.Fatalf("third miss: unsortable %v stale %v, want only %d", un, stale, b)
+	}
+	if got := catHits(t, s, a); !reflect.DeepEqual(got, map[int64]bool{sub: false, top: false}) {
+		t.Errorf("hits of the fallen-back article = %v, want sub and top", got)
+	}
+	if r := sortRowOf(t, s, a); r != (sortRow{TV: tv, State: 1, Misses: 0, ok: true}) {
+		t.Errorf("sorts row = %+v, want sorted", r)
+	}
+	if r := sortRowOf(t, s, b); r.State != 2 {
+		t.Errorf("article without a fallback: sorts row %+v, want unsortable", r)
+	}
+	for _, c := range []int64{sub, top} {
+		if got := catCount(t, s, c); got != [2]int64{1, 1} {
+			t.Errorf("category %d counters = %v, want [1 1]", c, got)
+		}
+	}
+	if g := settingsOf(t, s).Gen; g != gen0+1 {
+		t.Errorf("gen %d -> %d, want one bump", gen0, g)
+	}
+	// No category_hits row existed when the call began (the first two misses
+	// wrote none), so the D136 rule's top is unset and no hit change reaches
+	// it: the fallback moves gen but not cgen.
+	if c := cgenOf(t, s); c != cgen0 {
+		t.Errorf("cgen %d -> %d, want it unmoved: no hit existed at the call's start", cgen0, c)
+	}
+	requireSortedHaveHits(t, s, "after the fallback")
+	requireRecount(t, s, "after the fallback")
+
+	// A stale tv writes nothing.
+	addCat(t, s, TopLevel, "later")
+	before := sortSnapshot(t, s)
+	if un, stale := misses(tv, map[int64]int64{2: sub}, 2); !stale || len(un) != 0 {
+		t.Errorf("stale tv: %v %v, want none and stale", un, stale)
+	}
+	if after := sortSnapshot(t, s); !slices.Equal(before, after) {
+		t.Errorf("a stale RecordMisses wrote:\nbefore %q\nafter  %q", before, after)
+	}
+}
+
+// D137: RecordMissesAgain falls back the same way.
+func TestRecordMissesAgainFallback(t *testing.T) {
+	s, _ := sortStore(t, 1)
+	sub := addCat(t, s, TopLevel, "sub")
+	tv := treeVersion(t, s)
+	fb := map[int64]int64{0: sub}
+	for i := range 2 { // the first miss of the run restarts the count; the next one counts on
+		first := []int64{0}
+		if i > 0 {
+			first = nil
+		}
+		mustWrite(t, s, func(tx *Tx) error { _, _, err := tx.RecordMissesAgain(ctx, tv, []int64{0}, first, fb); return err })
+	}
+	var un []int64
+	mustWrite(t, s, func(tx *Tx) (err error) { un, _, err = tx.RecordMissesAgain(ctx, tv, []int64{0}, nil, fb); return err })
+	if len(un) != 0 || sortRowOf(t, s, 0).State != 1 || len(catHits(t, s, 0)) != 1 {
+		t.Errorf("again fallback: unsortable %v, row %+v, hits %v", un, sortRowOf(t, s, 0), catHits(t, s, 0))
 	}
 }

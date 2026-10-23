@@ -318,9 +318,18 @@ WHERE category NOT IN (SELECT id FROM categories) GROUP BY category ORDER BY cat
 	orphanCatHitsSQL = `SELECT count(*) FROM category_hits WHERE article_id NOT IN (SELECT id FROM articles)`
 	catHitReadSQL    = `SELECT count(*) FROM category_hits h JOIN articles a ON a.id = h.article_id
 WHERE h.read <> a.read`
-	orphanSortsSQL  = `SELECT count(*) FROM category_sorts WHERE article_id NOT IN (SELECT id FROM articles)`
-	orphanAssetsSQL = `SELECT count(*) FROM article_assets WHERE article_id NOT IN (SELECT id FROM articles)`
-	rowlessKeysSQL  = `SELECT key, count(*) FROM article_assets
+	orphanSortsSQL = `SELECT count(*) FROM category_sorts WHERE article_id NOT IN (SELECT id FROM articles)`
+	// orphanSourcesSQL is the category_sources rows (D137) whose branch
+	// is absent, gone or the sentinel, whose feed source names no feed, or whose
+	// key is neither a t: nor an f: one; its two flags say which of the first
+	// two legs failed. orphanSourcesWhere is the repair's own DELETE condition.
+	orphanBranchLive       = `EXISTS (SELECT 1 FROM categories c WHERE c.id = s.category AND c.gone = 0 AND c.id >= 0)`
+	orphanFeedGone         = `(substr(s.src, 1, 2) = 'f:' AND NOT EXISTS (SELECT 1 FROM feeds f WHERE f.id = CAST(substr(s.src, 3) AS INTEGER)))`
+	orphanSourcesWhere     = `NOT ` + orphanBranchLive + ` OR ` + orphanFeedGone + ` OR substr(s.src, 1, 2) NOT IN ('t:', 'f:')`
+	orphanSourcesSQL       = `SELECT s.src, s.category, ` + orphanBranchLive + `, ` + orphanFeedGone + ` FROM category_sources s WHERE ` + orphanSourcesWhere + ` ORDER BY s.src`
+	repairOrphanSourcesSQL = `DELETE FROM category_sources AS s WHERE ` + orphanSourcesWhere
+	orphanAssetsSQL        = `SELECT count(*) FROM article_assets WHERE article_id NOT IN (SELECT id FROM articles)`
+	rowlessKeysSQL         = `SELECT key, count(*) FROM article_assets
 WHERE article_id IN (SELECT id FROM articles) AND key NOT IN (SELECT key FROM asset_refs)
 GROUP BY key ORDER BY key`
 )
@@ -461,6 +470,15 @@ func (t *Tx) check(ctx context.Context, r *Report) error {
 	return nil
 }
 
+// orphanSource is a category_sources row whose branch or feed is missing, or
+// whose key has no known prefix.
+type orphanSource struct {
+	src      string
+	category int64
+	live     bool // its branch is live
+	feedGone bool // an f: key whose feed does not exist
+}
+
 // checkCategories is check's category part (D136), beside the
 // watch rules': the counters, the ghost, orphan and mismatched hits, the
 // orphan sorts rows, and the interrupted deletions as warnings.
@@ -502,6 +520,23 @@ func (t *Tx) checkCategories(ctx context.Context, r *Report) error {
 		}
 		if n > 0 {
 			r.errorf(c.format, n)
+		}
+	}
+	orphans, err := queryAll(ctx, t.tx, func(rows *sql.Rows, o *orphanSource) error {
+		return rows.Scan(&o.src, &o.category, &o.live, &o.feedGone)
+	}, orphanSourcesSQL)
+	if err != nil {
+		return err
+	}
+	for _, o := range orphans {
+		if o.feedGone {
+			r.errorf("category source %q names feed %s, which does not exist", o.src, o.src[2:])
+		}
+		if !o.live {
+			r.errorf("category source %q names branch %d, which is not live", o.src, o.category)
+		}
+		if o.live && !o.feedGone {
+			r.errorf("category source %q is neither a tag (t:) nor a feed (f:) key", o.src)
 		}
 	}
 	for _, l := range interruptedDeletions(cats) {
@@ -724,6 +759,9 @@ WHERE read <> (SELECT a.read FROM articles a WHERE a.id = article_id)`,
 	}
 	if _, err := affected(`DELETE FROM category_sorts WHERE article_id NOT IN (SELECT id FROM articles)`,
 		"deleted %d category_sorts rows whose article does not exist"); err != nil {
+		return nil, err
+	}
+	if _, err := affected(repairOrphanSourcesSQL, "deleted %d category_sources rows whose branch or feed does not exist or whose key has no known prefix"); err != nil {
 		return nil, err
 	}
 	if _, err := affected(`DELETE FROM article_assets WHERE article_id NOT IN (SELECT id FROM articles)`,

@@ -245,8 +245,8 @@ func TestExportCarriesTheTree(t *testing.T) {
 		}
 	}
 	doc, raw := exportDoc(t)
-	want := []categoryConfig{{"offers", "Deals"}, {"offers/clothes", "Shirts and shoes"}, {"spain", ""}}
-	if !slices.Equal(doc.Categories, want) {
+	want := []categoryConfig{{Path: "offers", Description: "Deals"}, {Path: "offers/clothes", Description: "Shirts and shoes"}, {Path: "spain", Description: ""}}
+	if !slices.EqualFunc(doc.Categories, want, sameBranch) {
 		t.Fatalf("categories = %+v, want %+v", doc.Categories, want)
 	}
 	if _, again := exportDoc(t); again != raw {
@@ -267,8 +267,8 @@ func TestImportMergesTheTreeByPath(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, _ := exportDoc(t)
-	want := []categoryConfig{{"offers", "New"}, {"offers/clothes", "Shirts"}, {"milei", ""}, {"spain", ""}}
-	if !slices.Equal(got.Categories, want) {
+	want := []categoryConfig{{Path: "offers", Description: "New"}, {Path: "offers/clothes", Description: "Shirts"}, {Path: "milei", Description: ""}, {Path: "spain", Description: ""}}
+	if !slices.EqualFunc(got.Categories, want, sameBranch) {
 		t.Fatalf("categories = %+v, want %+v", got.Categories, want)
 	}
 	gen1, ctv1 := treeStamp(t)
@@ -334,8 +334,8 @@ func TestImportMatchesPathsIgnoringCase(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, _ := exportDoc(t)
-	want := []categoryConfig{{"Offers", "New"}, {"Offers/Clothes", "Shirts"}, {"Äpfel", ""}, {"äpfel", ""}}
-	if !slices.Equal(got.Categories, want) {
+	want := []categoryConfig{{Path: "Offers", Description: "New"}, {Path: "Offers/Clothes", Description: "Shirts"}, {Path: "Äpfel", Description: ""}, {Path: "äpfel", Description: ""}}
+	if !slices.EqualFunc(got.Categories, want, sameBranch) {
 		t.Fatalf("categories = %+v, want %+v", got.Categories, want)
 	}
 }
@@ -386,7 +386,7 @@ func TestImportAtTheCapCountsOnlyNewBranches(t *testing.T) {
 		t.Fatalf("import at the cap of the store's own branches: %v", err)
 	}
 	got, _ := exportDoc(t)
-	if len(got.Categories) != engine.MaxCategories || got.Categories[0] != (categoryConfig{"c0", "d"}) {
+	if len(got.Categories) != engine.MaxCategories || got.Categories[0].Path != "c0" || got.Categories[0].Description != "d" {
 		t.Fatalf("after the import: %d branches, first %+v", len(got.Categories), got.Categories[0])
 	}
 	if err := importDoc(`{"version":1,"categories":[{"path":"C0"},{"path":"new"}],"feeds":[]}`); err == nil ||
@@ -408,7 +408,7 @@ func TestTreeRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	second, _ := exportDoc(t)
-	if len(first.Categories) != 3 || !slices.Equal(first.Categories, second.Categories) {
+	if len(first.Categories) != 3 || !slices.EqualFunc(first.Categories, second.Categories, sameBranch) {
 		t.Fatalf("round trip: %+v then %+v", first.Categories, second.Categories)
 	}
 }
@@ -425,4 +425,9 @@ func TestServeExportJSONCarriesTheTree(t *testing.T) {
 	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"path": "offers"`) {
 		t.Fatalf("GET /api/export?format=json = %d %s", rec.Code, rec.Body)
 	}
+}
+
+// sameBranch compares two exported branches, sources included.
+func sameBranch(a, b categoryConfig) bool {
+	return a.Path == b.Path && a.Description == b.Description && slices.Equal(a.Tags, b.Tags) && slices.Equal(a.Feeds, b.Feeds)
 }

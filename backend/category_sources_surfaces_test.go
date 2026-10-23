@@ -1,0 +1,354 @@
+package main
+
+import (
+	"errors"
+	"fmt"
+	"io/fs"
+	"net/http"
+	"slices"
+	"strings"
+	"testing"
+
+	"drr/engine"
+	"drr/internal/jsonx"
+)
+
+// The category sources through the routes, the overview, the CLI, MCP and
+// export/import (D137).
+
+// feedIDOf is the id of the seeded feed with url.
+func feedIDOf(t *testing.T, url string) int {
+	t.Helper()
+	for id, f := range openDB(t).Feeds() {
+		if f.URL == url {
+			return id
+		}
+	}
+	t.Fatalf("no feed %q", url)
+	return -1
+}
+
+func overviewCategories(t *testing.T) []categoryView {
+	t.Helper()
+	rec := doReq(t, newMux(), "GET", "/api/overview", "")
+	var v overviewView
+	if err := jsonx.Unmarshal(rec.Body.Bytes(), &v); err != nil {
+		t.Fatalf("decode overview: %v", err)
+	}
+	return v.Categories
+}
+
+func TestCategoryRoutesCarrySources(t *testing.T) {
+	seedFeeds(t, feedOf("A", "x", "https://a.example.com/feed"))
+	id := feedIDOf(t, "https://a.example.com/feed")
+	mux := newMux()
+	body := fmt.Sprintf(`{"name":"deals","tags":["ofertas"],"feeds":[%d]}`, id)
+	if rec := doReq(t, mux, "POST", "/api/categories", body); rec.Code != http.StatusOK {
+		t.Fatalf("POST = %d %s", rec.Code, rec.Body)
+	}
+	check := func(wantTags []string, wantFeeds []int64) {
+		t.Helper()
+		cats := overviewCategories(t)
+		if len(cats) != 1 || !slices.Equal(cats[0].Tags, wantTags) || !slices.Equal(cats[0].Feeds, wantFeeds) {
+			t.Fatalf("overview = %+v, want tags %v feeds %v", cats, wantTags, wantFeeds)
+		}
+	}
+	check([]string{"ofertas"}, []int64{int64(id)})
+	if rec := doReq(t, mux, "PUT", "/api/categories/0", `{"name":"offers"}`); rec.Code != 200 {
+		t.Fatalf("PUT name = %d %s", rec.Code, rec.Body)
+	}
+	check([]string{"ofertas"}, []int64{int64(id)})
+	if rec := doReq(t, mux, "PUT", "/api/categories/0", `{"tags":[]}`); rec.Code != 200 {
+		t.Fatalf("PUT tags [] = %d %s", rec.Code, rec.Body)
+	}
+	check([]string{}, []int64{int64(id)})
+	if rec := doReq(t, mux, "GET", "/api/overview", ""); !strings.Contains(rec.Body.String(), `"tags":[]`) {
+		t.Fatalf("an empty list is not []: %s", rec.Body)
+	}
+
+	if rec := doReq(t, mux, "POST", "/api/categories", `{"name":"other","feeds":[`+fmt.Sprint(id)+`]}`); rec.Code != 400 ||
+		!strings.Contains(rec.Body.String(), fmt.Sprintf(`feed %d is already a source of \"offers\"`, id)) {
+		t.Fatalf("claimed feed = %d %s", rec.Code, rec.Body)
+	}
+	if rec := doReq(t, mux, "POST", "/api/categories", `{"name":"o2","tags":["t"]}`); rec.Code != 200 {
+		t.Fatal(rec.Body)
+	}
+	if rec := doReq(t, mux, "PUT", "/api/categories/0", `{"tags":["t"]}`); rec.Code != 400 ||
+		!strings.Contains(rec.Body.String(), `tag \"t\" is already a source of \"o2\"`) {
+		t.Fatalf("claimed tag = %d %s", rec.Code, rec.Body)
+	}
+	if rec := doReq(t, mux, "PUT", "/api/categories/0", `{"tags":["a//b"]}`); rec.Code != 400 {
+		t.Fatalf("a//b = %d %s", rec.Code, rec.Body)
+	}
+	if rec := doReq(t, mux, "PUT", "/api/categories/0", `{"tags":[""]}`); rec.Code != 400 || !strings.Contains(rec.Body.String(), "a tag source cannot be empty") {
+		t.Fatalf("empty tag = %d %s", rec.Code, rec.Body)
+	}
+	if rec := doReq(t, mux, "PUT", "/api/categories/0", `{"tags":["x","x"]}`); rec.Code != 400 || !strings.Contains(rec.Body.String(), `tag \"x\" is listed twice`) {
+		t.Fatalf("twice = %d %s", rec.Code, rec.Body)
+	}
+	// A missing feed is the request's mistake (400); the branch's 404 stays.
+	if rec := doReq(t, mux, "PUT", "/api/categories/0", `{"feeds":[99]}`); rec.Code != 400 || !strings.Contains(rec.Body.String(), "category source feed 99") {
+		t.Fatalf("missing feed = %d %s", rec.Code, rec.Body)
+	}
+	if rec := doReq(t, mux, "PUT", "/api/categories/9", `{"tags":["z"]}`); rec.Code != 404 {
+		t.Fatalf("missing branch = %d %s", rec.Code, rec.Body)
+	}
+}
+
+func TestMCPSetCategorySources(t *testing.T) {
+	seedFeeds(t, feedOf("A", "x", "https://a.example.com/feed"))
+	id := int64(feedIDOf(t, "https://a.example.com/feed"))
+	cs := mcpSessionWith(t, addCategoryTools)
+	var set setCategoryOut
+	if e := callConfig(t, cs, "drr_set_category", map[string]any{"name": "deals", "tags": []string{"ofertas"}, "feeds": []int64{id}}, &set); e != "" {
+		t.Fatal(e)
+	}
+	if !slices.Equal(set.Tags, []string{"ofertas"}) || !slices.Equal(set.Feeds, []int64{id}) {
+		t.Fatalf("set = %+v", set.mcpCategory)
+	}
+	list := func() mcpCategory {
+		t.Helper()
+		var out listCategoriesOut
+		if e := callConfig(t, cs, "drr_list_categories", nil, &out); e != "" {
+			t.Fatal(e)
+		}
+		return out.Categories[0]
+	}
+	if e := callConfig(t, cs, "drr_set_category", map[string]any{"id": set.ID, "description": "d"}, nil); e != "" {
+		t.Fatal(e)
+	}
+	if c := list(); !slices.Equal(c.Tags, []string{"ofertas"}) || !slices.Equal(c.Feeds, []int64{id}) {
+		t.Fatalf("absent fields changed the sources: %+v", c)
+	}
+	if e := callConfig(t, cs, "drr_set_category", map[string]any{"id": set.ID, "tags": []string{}}, nil); e != "" {
+		t.Fatal(e)
+	}
+	if c := list(); len(c.Tags) != 0 || !slices.Equal(c.Feeds, []int64{id}) {
+		t.Fatalf("[] did not clear only the tags: %+v", c)
+	}
+	if e := callConfig(t, cs, "drr_set_category", map[string]any{"id": set.ID, "tags": []string{"a//b"}}, nil); e == "" {
+		t.Fatal("a bad tag was accepted")
+	}
+}
+
+func TestCategoryCLISources(t *testing.T) {
+	seedFeeds(t, feedOf("A", "x", "https://a.example.com/feed"))
+	id := feedIDOf(t, "https://a.example.com/feed")
+	if _, err := runCategory(t, "add", "deals", "--tags=ofertas,chollos", fmt.Sprintf("--feeds=%d", id)); err != nil {
+		t.Fatal(err)
+	}
+	got := categoryLs(t)
+	if len(got) != 1 || !slices.Equal(got[0].Tags, []string{"chollos", "ofertas"}) || !slices.Equal(got[0].Feeds, []int64{int64(id)}) {
+		t.Fatalf("ls = %+v", got)
+	}
+	if _, err := runCategory(t, "set", "0", "--description", "d"); err != nil {
+		t.Fatal(err)
+	}
+	if got = categoryLs(t); len(got[0].Tags) != 2 || len(got[0].Feeds) != 1 {
+		t.Fatalf("set without the flags changed the sources: %+v", got)
+	}
+	if _, err := runCategory(t, "set", "0", "--tags="); err != nil {
+		t.Fatal(err)
+	}
+	if got = categoryLs(t); len(got[0].Tags) != 0 || len(got[0].Feeds) != 1 {
+		t.Fatalf("--tags= : %+v", got)
+	}
+	if _, err := runCategory(t, "set", "0", "--feeds=x"); err == nil {
+		t.Fatal("--feeds=x accepted")
+	}
+}
+
+func TestExportImportCarriesSources(t *testing.T) {
+	seedFeeds(t,
+		feedOf("A", "x", "https://a.example.com/feed"),
+		feedOf("B", "y", "https://b.example.com/feed"))
+	a := feedIDOf(t, "https://a.example.com/feed")
+	if _, err := runCategory(t, "add", "deals", "--tags=ofertas", fmt.Sprintf("--feeds=%d", a)); err != nil {
+		t.Fatal(err)
+	}
+	doc, raw := exportDoc(t)
+	if len(doc.Categories) != 1 || !slices.Equal(doc.Categories[0].Tags, []string{"ofertas"}) ||
+		!slices.Equal(doc.Categories[0].Feeds, []string{"https://a.example.com/feed"}) {
+		t.Fatalf("export = %+v", doc.Categories)
+	}
+	setupEmptyDB(t)
+	if err := importDoc(raw); err != nil {
+		t.Fatal(err)
+	}
+	again, _ := exportDoc(t)
+	if len(again.Categories) != 1 || !sameBranch(again.Categories[0], doc.Categories[0]) {
+		t.Fatalf("round trip: %+v then %+v", doc.Categories, again.Categories)
+	}
+	if got := categoryLs(t); len(got[0].Feeds) != 1 {
+		t.Fatalf("ls = %+v", got)
+	}
+	// A source moves between branches in one document.
+	moved := `{"version":1,"categories":[{"path":"deals","tags":[]},{"path":"more","tags":["ofertas"]}],"feeds":[]}`
+	if err := importDoc(moved); err != nil {
+		t.Fatalf("move: %v", err)
+	}
+	got, _ := exportDoc(t)
+	if len(got.Categories) != 2 || len(got.Categories[0].Tags) != 0 || !slices.Equal(got.Categories[1].Tags, []string{"ofertas"}) {
+		t.Fatalf("after the move: %+v", got.Categories)
+	}
+}
+
+func TestImportRefusesASourceClaimedTwice(t *testing.T) {
+	setupEmptyDB(t)
+	gen0, ctv0 := treeStamp(t)
+	doc := `{"version":1,"categories":[{"path":"a","tags":["ofertas"]},{"path":"b","tags":["ofertas"]}],"feeds":[{"title":"F","url":"https://f.example.com/feed"}]}`
+	err := importDoc(doc)
+	if err == nil || !strings.Contains(err.Error(), `tag "ofertas" is already a source of "a"`) {
+		t.Fatalf("import = %v", err)
+	}
+	if gen, ctv := treeStamp(t); gen != gen0 || ctv != ctv0 || len(openDB(t).Feeds()) != 0 || len(categoryLs(t)) != 0 {
+		t.Fatal("a refused import wrote")
+	}
+	// A live branch the document does not move it off keeps its claim.
+	if _, err := runCategory(t, "add", "live", "--tags=t"); err != nil {
+		t.Fatal(err)
+	}
+	err = importDoc(`{"version":1,"categories":[{"path":"b","tags":["t"]}],"feeds":[]}`)
+	if err == nil || !strings.Contains(err.Error(), `tag "t" is already a source of "live"`) {
+		t.Fatalf("import = %v", err)
+	}
+	if got := categoryLs(t); len(got) != 1 {
+		t.Fatalf("ls = %+v", got)
+	}
+}
+
+func TestImportRefusesAnUnknownFeedSource(t *testing.T) {
+	setupEmptyDB(t)
+	gen0, ctv0 := treeStamp(t)
+	err := importDoc(`{"version":1,"categories":[{"path":"deals","feeds":["https://a.example.com/feed"]}],"feeds":[]}`)
+	want := `category "deals": feed source "https://a.example.com/feed" is no feed of the store or the document`
+	if err == nil || err.Error() != want {
+		t.Fatalf("import = %v, want %q", err, want)
+	}
+	if gen, ctv := treeStamp(t); gen != gen0 || ctv != ctv0 || len(categoryLs(t)) != 0 {
+		t.Fatal("a refused import wrote")
+	}
+}
+
+// A feed URL listed twice in one branch is "listed twice", worded like a
+// repeated tag, not a claim by another branch (D137).
+func TestImportRefusesARepeatedFeedSource(t *testing.T) {
+	setupEmptyDB(t)
+	err := importDoc(`{"version":1,"categories":[{"path":"deals","feeds":["https://a.example.com/feed","https://a.example.com/feed"]}],"feeds":[{"title":"A","url":"https://a.example.com/feed"}]}`)
+	want := `category "deals": feed "https://a.example.com/feed" is listed twice`
+	if err == nil || err.Error() != want {
+		t.Fatalf("import = %v, want %q", err, want)
+	}
+}
+
+// A refused source is errValidation everywhere: the helpers, the CLI's exit
+// code 4 and, over HTTP, a 400; a missing branch stays a 404 (D137).
+func TestCategorySourceRefusalsAreValidation(t *testing.T) {
+	seedFeeds(t, feedOf("A", "x", "https://a.example.com/feed"))
+	id := feedIDOf(t, "https://a.example.com/feed")
+	if _, err := runCategory(t, "add", "held", "--tags=t", fmt.Sprintf("--feeds=%d", id)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runCategory(t, "add", "other"); err != nil {
+		t.Fatal(err)
+	}
+	many := make([]string, engine.MaxCategorySources+1)
+	for i := range many {
+		many[i] = fmt.Sprintf("t%02d", i)
+	}
+	cases := []struct {
+		name  string
+		flags []string
+		json  string
+		text  string
+	}{
+		{"claimed tag", []string{"--tags=t"}, `{"tags":["t"]}`, `tag "t" is already a source of "held"`},
+		{"claimed feed", []string{fmt.Sprintf("--feeds=%d", id)}, fmt.Sprintf(`{"feeds":[%d]}`, id), "is already a source of"},
+		{"cap", []string{"--tags=" + strings.Join(many, ",")}, `{"tags":["` + strings.Join(many, `","`) + `"]}`, "a category has at most 32 sources"},
+		{"missing feed", []string{"--feeds=99"}, `{"feeds":[99]}`, "category source feed 99: does not exist"},
+	}
+	ctx := t.Context()
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := runCategory(t, append([]string{"add", "new-" + strings.ReplaceAll(tc.name, " ", "-")}, tc.flags...)...)
+			if !errors.Is(err, errValidation) || exitCodeFor(err) != 4 || !strings.Contains(err.Error(), tc.text) {
+				t.Errorf("add: %v (exit %d)", err, exitCodeFor(err))
+			}
+			_, err = runCategory(t, append([]string{"set", "1"}, tc.flags...)...)
+			if !errors.Is(err, errValidation) || exitCodeFor(err) != 4 || !strings.Contains(err.Error(), tc.text) {
+				t.Errorf("set: %v (exit %d)", err, exitCodeFor(err))
+			}
+			rec := doReq(t, newMux(), "PUT", "/api/categories/1", tc.json)
+			if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), strings.ReplaceAll(tc.text, `"`, `\"`)) {
+				t.Errorf("PUT = %d %s", rec.Code, rec.Body)
+			}
+		})
+	}
+	tags := []string{"t"}
+	err := updateCategory(ctx, 1, engine.CategoryPatch{Tags: &tags})
+	if !errors.Is(err, errValidation) {
+		t.Errorf("updateCategory claimed tag: %v", err)
+	}
+	if _, err := addCategory(ctx, engine.NewCategory{Parent: engine.TopLevel, Name: "z", Feeds: []int64{99}}); !errors.Is(err, errValidation) || errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("addCategory missing feed: %v", err)
+	}
+	err = updateCategory(ctx, 9, engine.CategoryPatch{Tags: &[]string{"zz"}})
+	if !errors.Is(err, fs.ErrNotExist) || errors.Is(err, errValidation) {
+		t.Errorf("missing branch: %v", err)
+	}
+}
+
+func TestImportSourceRefusalsExitFour(t *testing.T) {
+	setupEmptyDB(t)
+	for _, doc := range []string{
+		`{"version":1,"categories":[{"path":"a","tags":["t"]},{"path":"b","tags":["t"]}],"feeds":[]}`,
+		`{"version":1,"categories":[{"path":"a","feeds":["https://nope.example.com/feed"]}],"feeds":[]}`,
+	} {
+		if err := importDoc(doc); !errors.Is(err, errValidation) || exitCodeFor(err) != 4 {
+			t.Errorf("import %s: %v (exit %d)", doc, err, exitCodeFor(err))
+		}
+	}
+	var tags []string
+	for i := range engine.MaxCategorySources + 1 {
+		tags = append(tags, fmt.Sprintf(`"t%02d"`, i))
+	}
+	err := importDoc(`{"version":1,"categories":[{"path":"a","tags":[` + strings.Join(tags, ",") + `]}],"feeds":[]}`)
+	if !errors.Is(err, errValidation) || !strings.Contains(err.Error(), "at most 32 sources") {
+		t.Errorf("cap: %v", err)
+	}
+}
+
+func TestCategoryCLITagsAreTrimmed(t *testing.T) {
+	setupEmptyDB(t)
+	if _, err := runCategory(t, "add", "deals", "--tags=a, b"); err != nil {
+		t.Fatal(err)
+	}
+	if got := categoryLs(t); !slices.Equal(got[0].Tags, []string{"a", "b"}) {
+		t.Fatalf("tags = %q", got[0].Tags)
+	}
+}
+
+// The list a document leaves alone counts against the cap: a branch that
+// keeps 30 feeds cannot take 3 tags, and nothing is written.
+func TestImportCapCountsTheKeptList(t *testing.T) {
+	var feeds []*Feed
+	for i := range 30 {
+		feeds = append(feeds, feedOf(fmt.Sprintf("F%d", i), "", fmt.Sprintf("https://f%d.example.com/feed", i)))
+	}
+	seedFeeds(t, feeds...)
+	var list []string
+	for id := range openDB(t).Feeds() {
+		list = append(list, fmt.Sprint(id))
+	}
+	if _, err := runCategory(t, "add", "big", "--feeds="+strings.Join(list, ",")); err != nil {
+		t.Fatal(err)
+	}
+	gen0, ctv0 := treeStamp(t)
+	err := importDoc(`{"version":1,"categories":[{"path":"big","tags":["a","b","c"]}],"feeds":[]}`)
+	if !errors.Is(err, errValidation) || !strings.Contains(err.Error(), "a category has at most 32 sources") {
+		t.Fatalf("import = %v", err)
+	}
+	if gen, ctv := treeStamp(t); gen != gen0 || ctv != ctv0 {
+		t.Fatal("a refused import wrote")
+	}
+}

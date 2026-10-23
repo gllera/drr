@@ -596,3 +596,185 @@ func TestGoneBranchWithNoHitsAnswersAtNull(t *testing.T) {
 	}
 	requireClean(t, s)
 }
+
+// Category sources (D137): a branch claims tags and feeds.
+
+// srcCat adds a branch under parent claiming tags and feeds.
+func srcCat(t *testing.T, s *Store, parent int64, name string, tags []string, feeds []int64) int64 {
+	t.Helper()
+	var id int64
+	mustWrite(t, s, func(tx *Tx) (err error) {
+		id, err = tx.AddCategory(ctx, NewCategory{Parent: parent, Name: name, Tags: tags, Feeds: feeds})
+		return err
+	})
+	return id
+}
+
+// writeErr runs fn in a write and returns its error, the write rolled back.
+func writeErr(s *Store, fn func(*Tx) error) error { return s.Write(ctx, fn) }
+
+func catByID(t *testing.T, s *Store, id int64) Category {
+	t.Helper()
+	for _, c := range listCats(t, s) {
+		if c.ID == id {
+			return c
+		}
+	}
+	t.Fatalf("category %d is not in the tree", id)
+	return Category{}
+}
+
+// D137: sources are stored sorted, a branch with none reads empty
+// slices, and Update's nil leaves a list alone while an empty one clears it.
+func TestCategorySourcesRoundTrip(t *testing.T) {
+	s := openT(t, Options{})
+	f1, f2, f3 := int64(addFeed(t, s, "https://src.example/1")), int64(addFeed(t, s, "https://src.example/2")), int64(addFeed(t, s, "https://src.example/3"))
+	bare := addCat(t, s, TopLevel, "bare")
+	if c := catByID(t, s, bare); c.Tags == nil || c.Feeds == nil || len(c.Tags) != 0 || len(c.Feeds) != 0 {
+		t.Errorf("a branch with no sources reads Tags %#v Feeds %#v, want empty non-nil slices", c.Tags, c.Feeds)
+	}
+	deals := srcCat(t, s, TopLevel, "deals", []string{"ofertas"}, []int64{f3, f1})
+	c := catByID(t, s, deals)
+	if !reflect.DeepEqual(c.Tags, []string{"ofertas"}) || !reflect.DeepEqual(c.Feeds, []int64{f1, f3}) {
+		t.Errorf("sources = %v %v, want [ofertas] [%d %d]", c.Tags, c.Feeds, f1, f3)
+	}
+	mustWrite(t, s, func(tx *Tx) error {
+		_, err := tx.UpdateCategory(ctx, deals, CategoryPatch{Tags: &[]string{}})
+		return err
+	})
+	c = catByID(t, s, deals)
+	if c.Tags == nil || len(c.Tags) != 0 || !reflect.DeepEqual(c.Feeds, []int64{f1, f3}) {
+		t.Errorf("after clearing the tags: %#v %v, want [] and the feeds kept", c.Tags, c.Feeds)
+	}
+	mustWrite(t, s, func(tx *Tx) error {
+		_, err := tx.UpdateCategory(ctx, deals, CategoryPatch{Tags: &[]string{"b", "a"}, Feeds: &[]int64{f2}})
+		return err
+	})
+	c = catByID(t, s, deals)
+	if !reflect.DeepEqual(c.Tags, []string{"a", "b"}) || !reflect.DeepEqual(c.Feeds, []int64{f2}) {
+		t.Errorf("after replacing both: %v %v, want [a b] [%d]", c.Tags, c.Feeds, f2)
+	}
+}
+
+// D137: a changed set moves ctv and gen by one; the same set in
+// another order moves neither.
+func TestCategorySourcesMoveCtvOnlyWhenTheSetChanges(t *testing.T) {
+	s := openT(t, Options{})
+	deals := addCat(t, s, TopLevel, "deals")
+	set := func(tags []string) (changed bool, dgen, dctv int64) {
+		g0, c0 := catCounters(t, s)
+		mustWrite(t, s, func(tx *Tx) (err error) {
+			changed, err = tx.UpdateCategory(ctx, deals, CategoryPatch{Tags: &tags})
+			return err
+		})
+		g1, c1 := catCounters(t, s)
+		return changed, g1 - g0, c1 - c0
+	}
+	if ch, dg, dc := set([]string{"a", "b"}); !ch || dg != 1 || dc != 1 {
+		t.Errorf("a new set: changed %v gen %+d ctv %+d, want true +1 +1", ch, dg, dc)
+	}
+	if ch, dg, dc := set([]string{"b", "a"}); ch || dg != 0 || dc != 0 {
+		t.Errorf("the same set reordered: changed %v gen %+d ctv %+d, want false 0 0", ch, dg, dc)
+	}
+	if ch, dg, dc := set([]string{"a", "a", "b"}); ch || dg != 0 || dc != 0 {
+		t.Errorf("the same set with a repeat: changed %v gen %+d ctv %+d, want false 0 0", ch, dg, dc)
+	}
+}
+
+// D137: a tag or a feed belongs to at most one branch.
+func TestCategorySourceClaimedOnce(t *testing.T) {
+	s := openT(t, Options{})
+	f := int64(addFeed(t, s, "https://src.example/claimed"))
+	deals := srcCat(t, s, TopLevel, "deals", []string{"ofertas"}, nil)
+	clothes := srcCat(t, s, deals, "clothes", nil, []int64{f})
+	other := addCat(t, s, TopLevel, "other")
+	_ = clothes
+	err := writeErr(s, func(tx *Tx) error {
+		_, err := tx.UpdateCategory(ctx, other, CategoryPatch{Tags: &[]string{"ofertas"}})
+		return err
+	})
+	if err == nil || err.Error() != `tag "ofertas" is already a source of "deals"` {
+		t.Errorf("claiming a held tag: %v", err)
+	}
+	err = writeErr(s, func(tx *Tx) error {
+		_, err := tx.AddCategory(ctx, NewCategory{Parent: TopLevel, Name: "third", Feeds: []int64{f}})
+		return err
+	})
+	if want := fmt.Sprintf(`feed %d is already a source of "deals/clothes"`, f); err == nil || err.Error() != want {
+		t.Errorf("claiming a held feed: %v, want %s", err, want)
+	}
+	if names := catNames(t, s); slices.Contains(names, "third") {
+		t.Errorf("a refused add left its branch: %v", names)
+	}
+	if err := writeErr(s, func(tx *Tx) error {
+		_, err := tx.UpdateCategory(ctx, deals, CategoryPatch{Tags: &[]string{"ofertas", "more"}})
+		return err
+	}); err != nil {
+		t.Errorf("a branch re-claiming its own source: %v", err)
+	}
+}
+
+// D137: a source feed must exist.
+func TestCategorySourceFeedMustExist(t *testing.T) {
+	s := openT(t, Options{})
+	err := writeErr(s, func(tx *Tx) error {
+		_, err := tx.AddCategory(ctx, NewCategory{Parent: TopLevel, Name: "x", Feeds: []int64{99}})
+		return err
+	})
+	var se *SourceError
+	if !errors.As(err, &se) || errors.Is(err, fs.ErrNotExist) || err.Error() != "category source feed 99: does not exist" {
+		t.Errorf("a missing feed: %v", err)
+	}
+}
+
+// D137: at most 32 sources per branch, tags and feeds together.
+func TestCategorySourcesCap(t *testing.T) {
+	s := openT(t, Options{})
+	tags := make([]string, MaxCategorySources+1)
+	for i := range tags {
+		tags[i] = fmt.Sprintf("t%02d", i)
+	}
+	err := writeErr(s, func(tx *Tx) error {
+		_, err := tx.AddCategory(ctx, NewCategory{Parent: TopLevel, Name: "x", Tags: tags})
+		return err
+	})
+	if err == nil || err.Error() != "a category has at most 32 sources" {
+		t.Errorf("33 sources: %v", err)
+	}
+	if err := writeErr(s, func(tx *Tx) error {
+		_, err := tx.AddCategory(ctx, NewCategory{Parent: TopLevel, Name: "x", Tags: tags[:MaxCategorySources]})
+		return err
+	}); err != nil {
+		t.Errorf("32 sources: %v", err)
+	}
+}
+
+// D137: a branch's deletion releases its subtree's sources when it
+// begins, so another branch can claim them while the hits are still going.
+func TestDeletingABranchReleasesItsSubtreesSources(t *testing.T) {
+	s := openT(t, Options{})
+	f := int64(addFeed(t, s, "https://src.example/rel"))
+	deals := srcCat(t, s, TopLevel, "deals", []string{"ofertas"}, nil)
+	srcCat(t, s, deals, "clothes", []string{"ropa"}, []int64{f})
+	keep := srcCat(t, s, TopLevel, "keep", []string{"kept"}, nil)
+	deleteCatBatch(t, s, deals, 1)
+	if got := queryStrings(t, s, `SELECT src FROM category_sources ORDER BY src`); !slices.Equal(got, []string{"t:kept"}) {
+		t.Errorf("sources after the deletion began = %v, want only keep's", got)
+	}
+	mustWrite(t, s, func(tx *Tx) error {
+		_, err := tx.UpdateCategory(ctx, keep, CategoryPatch{Tags: &[]string{"kept", "ofertas", "ropa"}, Feeds: &[]int64{f}})
+		return err
+	})
+}
+
+// D137: deleting a feed releases its source with the feed row.
+func TestDeleteFeedReleasesItsSource(t *testing.T) {
+	s := openT(t, Options{})
+	f := int64(addFeed(t, s, "https://src.example/a"))
+	g := int64(addFeed(t, s, "https://src.example/b"))
+	deals := srcCat(t, s, TopLevel, "deals", nil, []int64{f, g})
+	mustWrite(t, s, func(tx *Tx) error { _, err := deleteFeedIn(tx, int(f)); return err })
+	if c := catByID(t, s, deals); !reflect.DeepEqual(c.Feeds, []int64{g}) {
+		t.Errorf("Feeds after deleting feed %d = %v, want [%d]", f, c.Feeds, g)
+	}
+}

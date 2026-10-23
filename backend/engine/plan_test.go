@@ -395,3 +395,20 @@ func TestPlanCategoryDeletion(t *testing.T) {
 		{"category rows delete", deleteCategoriesSQL, []any{"[0,1]"}, wantPlan(`SEARCH categories USING INTEGER PRIMARY KEY \(rowid=\?\)`)},
 	})
 }
+
+// D137: the statements the category sources add on feeds, articles and
+// category_hits.
+func TestPlanCategorySources(t *testing.T) {
+	t.Parallel()
+	runPlanRows(t, planStore(t), []planRow{
+		{"sort sources", sortSourcesSQL, []any{"[1,2,3]"}, wantPlan(`SCAN j VIRTUAL TABLE INDEX 1:`,
+			`SEARCH a USING INTEGER PRIMARY KEY \(rowid=\?\)`, `SEARCH f USING INTEGER PRIMARY KEY \(rowid=\?\)`)},
+		{"source feed exists", sourceFeedExistsSQL, []any{1}, wantPlan(`SEARCH feeds USING INTEGER PRIMARY KEY \(rowid=\?\)`)},
+		{"orphan sources", orphanSourcesSQL, nil, wantPlan(`SCAN s`, `CORRELATED SCALAR SUBQUERY \d+`, `SEARCH c USING INTEGER PRIMARY KEY \(rowid=\?\)`,
+			`CORRELATED SCALAR SUBQUERY \d+`, `SEARCH f USING INTEGER PRIMARY KEY \(rowid=\?\)`,
+			`CORRELATED SCALAR SUBQUERY \d+`, `SEARCH c USING INTEGER PRIMARY KEY \(rowid=\?\)`,
+			`CORRELATED SCALAR SUBQUERY \d+`, `SEARCH f USING INTEGER PRIMARY KEY \(rowid=\?\)`)},
+		{"repair orphan sources", repairOrphanSourcesSQL, nil, wantPlan(`SCAN s`, `CORRELATED SCALAR SUBQUERY \d+`, `SEARCH c USING INTEGER PRIMARY KEY \(rowid=\?\)`,
+			`CORRELATED SCALAR SUBQUERY \d+`, `SEARCH f USING INTEGER PRIMARY KEY \(rowid=\?\)`)},
+	})
+}

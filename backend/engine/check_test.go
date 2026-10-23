@@ -1068,3 +1068,46 @@ func TestRepairGivesNoCategoryOnlyToSortedArticles(t *testing.T) {
 	requireSortedHaveHits(t, c.s, "after the repair")
 	requireRecount(t, c.s, "after the repair")
 }
+
+// D137: a source row naming a gone or absent branch, or a feed that is
+// absent, or a key with no t:/f: prefix, is a problem the repair deletes, and
+// each names the leg that failed.
+func TestCheckReportsSourcesOfMissingBranchOrFeed(t *testing.T) {
+	c := newCheckStore(t)
+	exec(t, c.s, `INSERT INTO category_sources(src, category) VALUES ('t:ghost', 99), ('f:777', ?), ('t:fine', ?), ('x:odd', ?)`, c.offers, c.offers, c.offers)
+	exec(t, c.s, `INSERT INTO categories(id, parent, name, gone) VALUES (50, -1, 'dead', 1)`)
+	exec(t, c.s, `INSERT INTO category_sources(src, category) VALUES ('t:dead', 50)`)
+	r, err := c.s.Check(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	joined := strings.Join(r.Errors, "\n")
+	for _, want := range []string{`category source "t:ghost" names branch 99, which is not live`, `category source "f:777" names feed 777, which does not exist`, `category source "t:dead" names branch 50, which is not live`, `category source "x:odd" is neither a tag (t:) nor a feed (f:) key`} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("check errors %q lack %q", r.Errors, want)
+		}
+	}
+	if strings.Contains(joined, `"f:777" names branch`) {
+		t.Errorf("the feed leg's problem named the live branch: %q", r.Errors)
+	}
+	if strings.Contains(joined, "t:fine") {
+		t.Errorf("check flagged a healthy source: %q", r.Errors)
+	}
+	rr, err := c.s.Repair(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(strings.Join(rr.Repaired, "\n"), "deleted 4 category_sources rows") {
+		t.Errorf("repaired = %q, want the four sources deleted", rr.Repaired)
+	}
+	if got := queryStrings(t, c.s, `SELECT src FROM category_sources`); !slices.Equal(got, []string{"t:fine"}) {
+		t.Errorf("sources after the repair = %v, want only t:fine", got)
+	}
+	rr, err = c.s.Repair(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(strings.Join(rr.Repaired, "\n"), "category_sources") {
+		t.Errorf("a second repair found sources again: %q", rr.Repaired)
+	}
+}

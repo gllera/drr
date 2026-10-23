@@ -1608,3 +1608,808 @@ func TestServeEmbedsTheCategorizeFlags(t *testing.T) {
 		t.Fatalf("serve's categorize flags = %+v, want the environment's key file and calls", got)
 	}
 }
+
+// The scope tests (D137): a branch that claims tags and feeds sorts
+// their articles within its subtree. A scoped article's call holds only
+// articles of its scope and offers only the scope's descendants; a scope
+// with none places its articles by code, with no call; an empty answer, or
+// SortMissLimit misses, place a scoped article at its scope, never at No
+// category and never unsortable.
+
+// scopeTestFeeds are the scope tests' invented feeds.
+type scopeTestFeeds struct {
+	deals, more, promo, blog *Feed
+}
+
+// scopeFeeds is a fresh store with two feeds tagged ofertas (deals and more),
+// one tagged promos and one untagged (blog).
+func scopeFeeds(t *testing.T) scopeTestFeeds {
+	t.Helper()
+	db, _ := setupTestDB(t)
+	fs := scopeTestFeeds{
+		deals: &Feed{Title: "Example Deals", URL: "https://deals.example/feed", Tag: "ofertas"},
+		more:  &Feed{Title: "More Deals", URL: "https://more.example/feed", Tag: "ofertas"},
+		promo: &Feed{Title: "Example Promos", URL: "https://promo.example/feed", Tag: "promos"},
+		blog:  &Feed{Title: "Example Blog", URL: "https://blog.example/feed"},
+	}
+	for _, f := range []*Feed{fs.deals, fs.more, fs.promo, fs.blog} {
+		seedFeed(t, db, f)
+	}
+	return fs
+}
+
+// branchSpec is one branch a scope test adds: its full path, whose head names
+// its parent (a branch already in the store or added before it), its
+// description and the sources it claims.
+type branchSpec struct {
+	path, desc string
+	tags       []string
+	feeds      []*Feed
+}
+
+func feedIDs(feeds []*Feed) []int64 {
+	ids := []int64{}
+	for _, f := range feeds {
+		ids = append(ids, int64(f.id))
+	}
+	return ids
+}
+
+// addTree adds the branches in order through the engine, in one write
+// session, and returns the store's branch ids by path.
+func addTree(t *testing.T, specs ...branchSpec) map[string]int64 {
+	t.Helper()
+	out := map[string]int64{}
+	if err := withDB(true, func(ctx context.Context, db *DB) error {
+		cats, err := db.Categories(ctx)
+		if err != nil {
+			return err
+		}
+		for id, p := range engine.CategoryPaths(cats) {
+			out[p] = id
+		}
+		for _, s := range specs {
+			parent, name := engine.TopLevel, s.path
+			if i := strings.LastIndex(s.path, "/"); i >= 0 {
+				p, ok := out[s.path[:i]]
+				if !ok {
+					return fmt.Errorf("branch %q: no parent %q", s.path, s.path[:i])
+				}
+				parent, name = p, s.path[i+1:]
+			}
+			id, err := db.Tx().AddCategory(ctx, engine.NewCategory{Parent: parent, Name: name, Description: s.desc, Tags: s.tags, Feeds: feedIDs(s.feeds)})
+			if err != nil {
+				return fmt.Errorf("add %q: %w", s.path, err)
+			}
+			out[s.path] = id
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("add branches: %v", err)
+	}
+	return out
+}
+
+// setSources makes a branch's sources tags and feeds through the engine,
+// which moves ctv.
+func setSources(t *testing.T, id int64, tags []string, feeds ...*Feed) {
+	t.Helper()
+	ids := feedIDs(feeds)
+	if err := withDB(true, func(ctx context.Context, db *DB) error {
+		_, err := db.Tx().UpdateCategory(ctx, id, engine.CategoryPatch{Tags: &tags, Feeds: &ids})
+		return err
+	}); err != nil {
+		t.Fatalf("set sources of %d: %v", id, err)
+	}
+}
+
+// addCycle stores n articles fetched now as one batch, article i from
+// feeds[i % len(feeds)]: in a fresh store article i has id i.
+func addCycle(t *testing.T, n int, feeds ...*Feed) {
+	t.Helper()
+	items := make([]*Item, n)
+	for i := range items {
+		items[i] = &Item{Feed: feeds[i%len(feeds)], Title: fmt.Sprintf("Article %d", i), Content: "<p>Some text.</p>", Link: "https://news.example/a"}
+	}
+	putArticles(t, items...)
+}
+
+// scopeLine is the last line of a call scoped to the branch at path (exact
+// copy, D137).
+func scopeLine(path, desc string) string {
+	if desc == "" {
+		return `Every article below already belongs to the branch "` + path + `". Choose among its sub-branches only; give none when no sub-branch fits.`
+	}
+	return `Every article below already belongs to the branch "` + path + `" (` + desc + `). Choose among its sub-branches only; give none when no sub-branch fits.`
+}
+
+// sortRequest is one Messages request as the scope tests read it.
+type sortRequest struct {
+	ids    []int64
+	enum   []string
+	system string
+}
+
+func sortRequests(t *testing.T, f *fakeMessages) []sortRequest {
+	t.Helper()
+	var out []sortRequest
+	for _, r := range f.requests() {
+		var ids []int64
+		for _, a := range requestBatch(t, r.body) {
+			ids = append(ids, a.ID)
+		}
+		out = append(out, sortRequest{ids: ids, enum: requestEnum(t, r.body), system: requestSystemText(t, r.body)})
+	}
+	return out
+}
+
+// enumAnswer answers each article of a request with paths(enum, a), enum
+// being the paths the request's schema offers; a nil slice leaves the
+// article out of the answer.
+func enumAnswer(t *testing.T, paths func(enum []string, a sortArticle) []string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Errorf("read the request: %v", err)
+		}
+		enum := requestEnum(t, body)
+		results := []map[string]any{}
+		for _, a := range requestBatch(t, body) {
+			if p := paths(enum, a); p != nil {
+				results = append(results, map[string]any{"id": a.ID, "paths": p})
+			}
+		}
+		b, err := jsonEncode(map[string]any{"results": results})
+		if err != nil {
+			t.Errorf("encode the answer: %v", err)
+		}
+		replyMessage("end_turn", strings.TrimSpace(string(b)))(w, r)
+	}
+}
+
+// firstOffered answers with the first path the request offers.
+func firstOffered(enum []string, _ sortArticle) []string { return enum[:1] }
+
+// hitSet is the hits a verdict of branches gives: each with its ancestors,
+// by path, ascending by id.
+func hitSet(br map[string]int64, paths ...string) []int64 {
+	set := map[int64]bool{}
+	for _, p := range paths {
+		for {
+			set[br[p]] = true
+			i := strings.LastIndex(p, "/")
+			if i < 0 {
+				break
+			}
+			p = p[:i]
+		}
+	}
+	out := make([]int64, 0, len(set))
+	for id := range set {
+		out = append(out, id)
+	}
+	slices.Sort(out)
+	return out
+}
+
+// uncategorized is the sentinel's counters.
+func uncategorized(t *testing.T) (total, unread int64) {
+	t.Helper()
+	if err := withDB(false, func(ctx context.Context, db *DB) (err error) {
+		total, unread, err = db.Tx().Uncategorized(ctx)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return total, unread
+}
+
+// D137: a scope without sub-branches leaves the model nothing to
+// choose, so its articles are placed at it by code: no call, the scope's hit
+// and its ancestors', sorted, and counted in the round's sorted count. A
+// tree edit that comes and goes sorts the window again, by code again.
+func TestSortScopeWithoutChildrenMakesNoCall(t *testing.T) {
+	fs := scopeFeeds(t)
+	br := addTree(t, branchSpec{path: "shop"}, branchSpec{path: "shop/deals", tags: []string{"ofertas"}})
+	addCycle(t, 3, fs.deals)
+	fake := newFakeMessages(t, enumAnswer(t, firstOffered))
+	s := newTestSorter(t, fake.srv.URL, 10)
+	check := func(when string) {
+		t.Helper()
+		if n, err := allRound(t, s); err != nil || n != 3 {
+			t.Fatalf("%s: round = %d, %v; want the 3 placed at their scope", when, n, err)
+		}
+		if n := len(fake.requests()); n != 0 {
+			t.Fatalf("%s: %d requests, want none: a scope without sub-branches needs no call", when, n)
+		}
+		wantSorted(t, 2, 1, 0)
+		tv, rows, hits := treeVersion(t), sortRows(t), catHits(t)
+		for id := range int64(3) {
+			if rows[id].tv != tv {
+				t.Fatalf("%s: article %d sorted under tv %d, want %d", when, id, rows[id].tv, tv)
+			}
+			if want := hitSet(br, "shop/deals"); !slices.Equal(hits[id], want) {
+				t.Fatalf("%s: article %d hits %v, want shop/deals and shop %v", when, id, hits[id], want)
+			}
+		}
+	}
+	check("the first round")
+	kid := addTree(t, branchSpec{path: "shop/deals/shoes"})["shop/deals/shoes"]
+	if _, err := removeCategory(ctx, kid); err != nil {
+		t.Fatal(err)
+	}
+	check("after a sub-branch came and went")
+}
+
+// D137: a scoped call holds only its scope's articles and offers only
+// the scope's descendants, under the scope line; an unscoped call offers the
+// whole tree, the claiming branch's subtree included (branches stay open),
+// and carries the other articles.
+func TestSortScopedCallSeesOnlyItsSubtree(t *testing.T) {
+	fs := scopeFeeds(t)
+	br := addTree(t,
+		branchSpec{path: "deals", desc: "a product at a notable price", tags: []string{"ofertas"}},
+		branchSpec{path: "deals/clothes", desc: "things to wear"},
+		branchSpec{path: "deals/tech"},
+		branchSpec{path: "news", desc: "current events"})
+	addCycle(t, 4, fs.deals, fs.blog) // 0 and 2 are ofertas, 1 and 3 untagged
+	fake := newFakeMessages(t, enumAnswer(t, firstOffered))
+	s := newTestSorter(t, fake.srv.URL, 10)
+	if n, err := allRound(t, s); err != nil || n != 4 {
+		t.Fatalf("round = %d, %v; want all 4", n, err)
+	}
+	reqs := sortRequests(t, fake)
+	if len(reqs) != 2 {
+		t.Fatalf("%d requests, want one per scope: %+v", len(reqs), reqs)
+	}
+	// Newest batch first: the unscoped one, which holds 3.
+	open := reqs[0]
+	wantOpen := appendixB + "\n\n" + "deals: a product at a notable price\n  deals/clothes: things to wear\n  deals/tech\nnews: current events\n"
+	if !slices.Equal(open.ids, []int64{3, 1}) || !slices.Equal(open.enum, []string{"deals", "deals/clothes", "deals/tech", "news"}) || open.system != wantOpen {
+		t.Fatalf("unscoped request = %+v, want 3 and 1 over the whole tree", open)
+	}
+	scoped := reqs[1]
+	wantScoped := appendixB + "\n\n" + "  deals/clothes: things to wear\n  deals/tech\n" + "\n" + scopeLine("deals", "a product at a notable price")
+	if !slices.Equal(scoped.ids, []int64{2, 0}) || !slices.Equal(scoped.enum, []string{"deals/clothes", "deals/tech"}) {
+		t.Fatalf("scoped request = %+v, want 2 and 0 over deals' sub-branches", scoped)
+	}
+	if !strings.HasSuffix(scoped.system, scopeLine("deals", "a product at a notable price")) || scoped.system != wantScoped {
+		t.Fatalf("scoped system text =\n%q\nwant\n%q", scoped.system, wantScoped)
+	}
+	hits := catHits(t)
+	for id, want := range map[int64][]int64{0: hitSet(br, "deals/clothes"), 2: hitSet(br, "deals/clothes"), 1: hitSet(br, "deals"), 3: hitSet(br, "deals")} {
+		if !slices.Equal(hits[id], want) {
+			t.Errorf("article %d hits %v, want %v", id, hits[id], want)
+		}
+	}
+}
+
+// D137: an empty answer for a scoped article is its scope: the hit on
+// the branch, never "No category".
+func TestSortScopedEmptyAnswerIsTheScope(t *testing.T) {
+	fs := scopeFeeds(t)
+	br := addTree(t, branchSpec{path: "deals", tags: []string{"ofertas"}}, branchSpec{path: "deals/clothes"})
+	addCycle(t, 2, fs.deals)
+	fake := newFakeMessages(t, enumAnswer(t, func([]string, sortArticle) []string { return []string{} }))
+	s := newTestSorter(t, fake.srv.URL, 10)
+	total, unread := uncategorized(t)
+	if n, err := allRound(t, s); err != nil || n != 2 {
+		t.Fatalf("round = %d, %v; want both sorted", n, err)
+	}
+	if n := len(fake.requests()); n != 1 {
+		t.Fatalf("%d requests, want 1", n)
+	}
+	wantSorted(t, 1, 0)
+	hits := catHits(t)
+	for id := range int64(2) {
+		if !slices.Equal(hits[id], []int64{br["deals"]}) {
+			t.Errorf("article %d hits %v, want the scope deals alone", id, hits[id])
+		}
+	}
+	if gt, gu := uncategorized(t); gt != total || gu != unread {
+		t.Fatalf("No category = %d total, %d unread; want %d, %d as before: an empty scoped answer is the scope", gt, gu, total, unread)
+	}
+}
+
+// D137: a feed claim beats a tag claim, so a sub-branch that claims
+// one feed of its parent's tag gets that feed's articles, in calls over its
+// own subtree, and the tag's other feeds go to the parent's.
+func TestSortFeedClaimBeatsTagClaim(t *testing.T) {
+	fs := scopeFeeds(t)
+	br := addTree(t,
+		branchSpec{path: "deals", tags: []string{"ofertas"}},
+		branchSpec{path: "deals/clothes", feeds: []*Feed{fs.deals}},
+		branchSpec{path: "deals/clothes/shoes"},
+		branchSpec{path: "deals/tech"})
+	addCycle(t, 4, fs.deals, fs.more) // 0 and 2 from the claimed feed, 1 and 3 from the other ofertas one
+	fake := newFakeMessages(t, enumAnswer(t, firstOffered))
+	s := newTestSorter(t, fake.srv.URL, 10)
+	if n, err := allRound(t, s); err != nil || n != 4 {
+		t.Fatalf("round = %d, %v; want all 4", n, err)
+	}
+	reqs := sortRequests(t, fake)
+	if len(reqs) != 2 {
+		t.Fatalf("%d requests, want one per scope: %+v", len(reqs), reqs)
+	}
+	if r := reqs[0]; !slices.Equal(r.ids, []int64{3, 1}) || !slices.Equal(r.enum, []string{"deals/clothes", "deals/clothes/shoes", "deals/tech"}) || !strings.HasSuffix(r.system, "\n\n"+scopeLine("deals", "")) {
+		t.Fatalf("the tag's request = %+v, want 3 and 1 over deals' subtree", r)
+	}
+	if r := reqs[1]; !slices.Equal(r.ids, []int64{2, 0}) || !slices.Equal(r.enum, []string{"deals/clothes/shoes"}) || !strings.HasSuffix(r.system, "\n\n"+scopeLine("deals/clothes", "")) {
+		t.Fatalf("the feed's request = %+v, want 2 and 0 over deals/clothes' subtree", r)
+	}
+	hits := catHits(t)
+	for id, want := range map[int64][]int64{0: hitSet(br, "deals/clothes/shoes"), 2: hitSet(br, "deals/clothes/shoes"), 1: hitSet(br, "deals/clothes"), 3: hitSet(br, "deals/clothes")} {
+		if !slices.Equal(hits[id], want) {
+			t.Errorf("article %d hits %v, want %v", id, hits[id], want)
+		}
+	}
+}
+
+// D137: a scoped article that fails every call is isolated like any
+// other, and its SortMissLimit-th miss places it at its scope instead of
+// making it unsortable: no WARN, no unsortable count, nothing carried, and it
+// counts as sorted. Its lone failures are answered by an unscoped arrival's
+// success: any call that succeeds tells a failure from an outage.
+func TestSortScopedArticleIsNeverUnsortable(t *testing.T) {
+	const x = 3
+	fs := scopeFeeds(t)
+	br := addTree(t, branchSpec{path: "deals", tags: []string{"ofertas"}}, branchSpec{path: "deals/clothes"}, branchSpec{path: "news"})
+	addCycle(t, 10, fs.deals)
+	logs := captureLogs(t)
+	ok := enumAnswer(t, firstOffered)
+	fake := newFakeMessages(t, func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		for _, a := range requestBatch(t, body) {
+			if a.ID == x {
+				replyMessage("refusal", "")(w, r)
+				return
+			}
+		}
+		r.Body = io.NopCloser(strings.NewReader(string(body)))
+		ok(w, r)
+	})
+	s := newTestSorter(t, fake.srv.URL, 10)
+	if n, err := allRound(t, s); err != nil || n != 9 {
+		t.Fatalf("round = %d, %v; want the 9 others sorted", n, err)
+	}
+	want := [][]int64{desc(9, 0), desc(9, 5), desc(4, 0), {4, 3}, {2, 1, 0}, {4}, {3}}
+	if got := sentBatches(t, fake); !reflect.DeepEqual(got, want) {
+		t.Fatalf("batches = %v, want %v", got, want)
+	}
+	if r := sortRows(t)[x]; r.state != 0 || r.misses != 1 {
+		t.Fatalf("article %d: %+v, want one miss", x, r)
+	}
+	for round, next := 2, int64(10); round <= engine.SortMissLimit; round, next = round+1, next+1 {
+		before := len(fake.requests())
+		addArticles(t, fs.blog, 1)
+		wantN := 1
+		if round == engine.SortMissLimit {
+			wantN = 2 // the arrival, and x placed at its scope
+		}
+		if n, err := allRound(t, s); err != nil || n != wantN {
+			t.Fatalf("round %d = %d, %v; want %d sorted", round, n, err, wantN)
+		}
+		if got := sentBatches(t, fake)[before:]; !reflect.DeepEqual(got, [][]int64{{x}, {next}}) {
+			t.Fatalf("round %d's batches = %v, want x alone, then the arrival", round, got)
+		}
+	}
+	tv := treeVersion(t)
+	if r := sortRows(t)[x]; r != (sortRow{tv: tv, state: 1}) {
+		t.Fatalf("article %d after %d misses: %+v, want sorted under %d", x, engine.SortMissLimit, r, tv)
+	}
+	if got := catHits(t)[x]; !slices.Equal(got, []int64{br["deals"]}) {
+		t.Fatalf("article %d hits %v, want its scope deals", x, got)
+	}
+	if n := unsortableCount(t); n != 0 {
+		t.Fatalf("unsortable = %d, want 0", n)
+	}
+	if strings.Contains(logs.String(), "unsortable") {
+		t.Fatalf("a WARN names an unsortable article:\n%s", logs)
+	}
+	if got := carryShape(s); len(got) != 0 {
+		t.Fatalf("carry = %v, want none: a placed article is not tried again", got)
+	}
+	before := len(fake.requests())
+	addArticles(t, fs.blog, 1)
+	if n, err := allRound(t, s); err != nil || n != 1 {
+		t.Fatalf("round 4 = %d, %v", n, err)
+	}
+	if got := sentBatches(t, fake)[before:]; !reflect.DeepEqual(got, [][]int64{{12}}) {
+		t.Fatalf("round 4's batches = %v, want only the arrival", got)
+	}
+}
+
+// D137: what a round carries is split by scope when the next one
+// plans, so a source edit between rounds never puts a scoped article in a
+// call with an unscoped one: each part keeps its group's kind and
+// provenness, and each call offers its own scope's tree. A held batch (a
+// temporary error on the round's first call) becomes two held groups, the
+// first of them the next round's probe; a failed half becomes two lone
+// articles.
+func TestSortCarriedGroupIsRepartitionedByScope(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		down  http.HandlerFunc
+		carry []string
+		calls [][]int64
+	}{
+		{"held", replyAPIError(529, "overloaded_error", "overloaded"), []string{"held 3..0/4"}, [][]int64{{3, 1}, {2, 0}}},
+		{"failed", replyAPIError(http.StatusBadRequest, "invalid_request_error", "bad request"),
+			[]string{"failed 3..2/2", "failed 1..0/2"}, [][]int64{{3}, {2}, {1}, {0}}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			fs := scopeFeeds(t)
+			br := addTree(t, branchSpec{path: "deals"}, branchSpec{path: "deals/clothes"}, branchSpec{path: "news"})
+			addCycle(t, 4, fs.deals, fs.blog) // the even ids are ofertas
+			var up atomic.Bool
+			ok := enumAnswer(t, firstOffered)
+			fake := newFakeMessages(t, func(w http.ResponseWriter, r *http.Request) {
+				if up.Load() {
+					ok(w, r)
+					return
+				}
+				c.down(w, r)
+			})
+			s := newTestSorter(t, fake.srv.URL, 10)
+			if _, err := allRound(t, s); err == nil {
+				t.Fatal("the first round succeeded with the API down")
+			}
+			if got := carryShape(s); !reflect.DeepEqual(got, c.carry) {
+				t.Fatalf("carry = %v, want %v", got, c.carry)
+			}
+			setSources(t, br["deals"], []string{"ofertas"})
+			up.Store(true)
+			before := len(fake.requests())
+			if n, err := allRound(t, s); err != nil || n != 4 {
+				t.Fatalf("round after the edit = %d, %v; want all 4", n, err)
+			}
+			reqs := sortRequests(t, fake)[before:]
+			var calls [][]int64
+			for _, r := range reqs {
+				calls = append(calls, r.ids)
+				scoped := r.ids[0]%2 == 0
+				for _, id := range r.ids {
+					if (id%2 == 0) != scoped {
+						t.Fatalf("request %v mixes scoped and unscoped articles", r.ids)
+					}
+				}
+				want := []string{"deals", "deals/clothes", "news"}
+				if scoped {
+					want = []string{"deals/clothes"}
+				}
+				if !slices.Equal(r.enum, want) {
+					t.Fatalf("request %v offers %v, want %v", r.ids, r.enum, want)
+				}
+			}
+			if !reflect.DeepEqual(calls, c.calls) {
+				t.Fatalf("calls = %v, want %v", calls, c.calls)
+			}
+			wantSorted(t, 3, 2, 1, 0)
+			if got := carryShape(s); len(got) != 0 {
+				t.Fatalf("carry = %v, want none", got)
+			}
+		})
+	}
+}
+
+// D137 (ruling R1: in this file, through CategorySortCmd): `drr
+// category sort --again` sorts by scope as a round does. Its budget leaves
+// part of each plan's batches unsent, and the scopes' batches interleave in
+// id, so the run's cursor must still send every callable article exactly
+// once: each request holds one scope's articles over that scope's tree, the
+// leaf scope's articles are placed with no call, and every article ends with
+// a fresh verdict.
+func TestSortScopesWithAgain(t *testing.T) {
+	fs := scopeFeeds(t)
+	br := addTree(t,
+		branchSpec{path: "deals", desc: "a product at a notable price", tags: []string{"ofertas"}},
+		branchSpec{path: "deals/clothes"},
+		branchSpec{path: "deals/tech"},
+		branchSpec{path: "promo", tags: []string{"promos"}},
+		branchSpec{path: "news"})
+	const n = 400
+	// id%5: 0 and 2 ofertas (deals), 1 and 3 untagged, 4 promos (a leaf scope).
+	addCycle(t, n, fs.deals, fs.blog, fs.deals, fs.blog, fs.promo)
+	class := func(id int64) string { return [...]string{"deals", "open", "deals", "open", "promo"}[id%5] }
+	var again atomic.Bool
+	fake := newFakeMessages(t, enumAnswer(t, func(enum []string, _ sortArticle) []string {
+		scoped := !slices.Contains(enum, "news")
+		switch {
+		case !again.Load() && scoped:
+			return []string{"deals/tech"}
+		case !again.Load():
+			return []string{}
+		case scoped:
+			return []string{"deals/clothes"}
+		default:
+			return []string{"deals"}
+		}
+	}))
+	f := testCategorizeFlags(t, fake.srv.URL)
+	out := captureCmdStdout(t)
+	if err := (&CategorySortCmd{Since: "1h", Calls: 3, Categorize: f}).Run(); err != nil || out.String() != fmt.Sprintf("sorted %d articles\n", n) {
+		t.Fatalf("category sort = %q, %v", out, err)
+	}
+	again.Store(true)
+	before := len(fake.requests())
+	out.Reset()
+	if err := (&CategorySortCmd{Since: "1h", Calls: 3, Again: true, Categorize: f}).Run(); err != nil || out.String() != fmt.Sprintf("sorted %d articles\n", n) {
+		t.Fatalf("category sort --again = %q, %v; want all %d re-sorted", out, err, n)
+	}
+	whole := []string{"deals", "deals/clothes", "deals/tech", "promo", "news"}
+	sends := map[int64]int{}
+	for _, r := range sortRequests(t, fake)[before:] {
+		k := class(r.ids[0])
+		for _, id := range r.ids {
+			sends[id]++
+			if class(id) != k {
+				t.Fatalf("request %v mixes scopes", r.ids)
+			}
+		}
+		switch k {
+		case "deals":
+			if !slices.Equal(r.enum, []string{"deals/clothes", "deals/tech"}) || !strings.HasSuffix(r.system, "\n\n"+scopeLine("deals", "a product at a notable price")) {
+				t.Fatalf("scoped request %v: enum %v, system %q", r.ids, r.enum, r.system)
+			}
+		case "open":
+			if !slices.Equal(r.enum, whole) || strings.Contains(r.system, "already belongs") {
+				t.Fatalf("unscoped request %v: enum %v, system %q", r.ids, r.enum, r.system)
+			}
+		default:
+			t.Fatalf("request %v holds a leaf scope's articles", r.ids)
+		}
+	}
+	tv, rows, hits := treeVersion(t), sortRows(t), catHits(t)
+	want := map[string][]int64{"deals": hitSet(br, "deals/clothes"), "open": hitSet(br, "deals"), "promo": hitSet(br, "promo")}
+	for id := range int64(n) {
+		if k := class(id); k != "promo" && sends[id] != 1 {
+			t.Fatalf("article %d (%s) sent %d times by --again, want once", id, k, sends[id])
+		}
+		if rows[id] != (sortRow{tv: tv, state: 1}) {
+			t.Fatalf("article %d: %+v, want sorted under %d", id, rows[id], tv)
+		}
+		if k := class(id); !slices.Equal(hits[id], want[k]) {
+			t.Fatalf("article %d (%s) hits %v, want the fresh verdict %v", id, k, hits[id], want[k])
+		}
+	}
+	if n := unsortableCount(t); n != 0 {
+		t.Fatalf("unsortable = %d, want 0", n)
+	}
+}
+
+// D137: articles placed by code spend none of the budget, so they do
+// not crowd a round's calls out: a read they fill entirely is followed by
+// another, and so is a drain whose plan placed some, while budget is left.
+// Here a round's read is its budget's 300 articles.
+func TestSortPlacedArticlesLeaveTheBudgetToCalls(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		cycle []int // per 6 ids of the newest 300: 0 blog, 1 promo
+		calls [][]int64
+	}{
+		{"a read placed whole", []int{1, 1, 1, 1, 1, 1}, [][]int64{desc(99, 0)}},
+		{"a read placed in part", []int{1, 1, 1, 1, 1, 0}, nil},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			fs := scopeFeeds(t)
+			addTree(t, branchSpec{path: "promo", tags: []string{"promos"}}, branchSpec{path: "news"})
+			addCycle(t, 100, fs.blog) // ids 0..99, unscoped
+			var feeds []*Feed
+			var open []int64
+			for i, k := range c.cycle {
+				feeds = append(feeds, []*Feed{fs.blog, fs.promo}[k])
+				if k == 0 {
+					for id := 100 + i; id < 400; id += len(c.cycle) {
+						open = append(open, int64(id))
+					}
+				}
+			}
+			items := make([]*Item, 300)
+			for i := range items {
+				items[i] = &Item{Feed: feeds[i%len(feeds)], Title: fmt.Sprintf("Article %d", 100+i), Link: "https://news.example/a"}
+			}
+			putArticles(t, items...)
+			calls := c.calls
+			if calls == nil {
+				slices.Sort(open)
+				slices.Reverse(open)
+				calls = [][]int64{open, desc(99, 0)}
+			}
+			fake := newFakeMessages(t, enumAnswer(t, firstOffered))
+			s := newTestSorter(t, fake.srv.URL, 3)
+			if n, err := allRound(t, s); err != nil || n != 400 {
+				t.Fatalf("round = %d, %v; want all 400 in one round", n, err)
+			}
+			if got := sentBatches(t, fake); !reflect.DeepEqual(got, calls) {
+				t.Fatalf("batches = %v, want %v", got, calls)
+			}
+			wantSorted(t, desc(399, 0)...)
+		})
+	}
+}
+
+// storeSettings is the store's settings row (gen, cgen, …).
+func storeSettings(t *testing.T) engine.Settings {
+	t.Helper()
+	var st engine.Settings
+	if err := withDB(false, func(ctx context.Context, db *DB) (err error) {
+		st, err = db.Settings(ctx)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return st
+}
+
+// D137 (review R5): articles placed by code are written in sessions
+// of at most sortBatch verdicts, ascending by id, so no placement holds the
+// write lock longer than a call's write does, however large --calls is. 250
+// leaf-scoped articles take three sessions, each moving gen once. ApplySorts
+// reads the hits' top once per session, and each ascending session's
+// articles lie above every hit the earlier ones wrote, so a fresh window's
+// placements leave cgen where it was, as one session would.
+func TestSortPlacementsWriteInBatches(t *testing.T) {
+	fs := scopeFeeds(t)
+	addTree(t, branchSpec{path: "promo", tags: []string{"promos"}}, branchSpec{path: "news"})
+	addCycle(t, 250, fs.promo)
+	fake := newFakeMessages(t, enumAnswer(t, firstOffered))
+	s := newTestSorter(t, fake.srv.URL, 10)
+	before := storeSettings(t)
+	if n, err := allRound(t, s); err != nil || n != 250 {
+		t.Fatalf("round = %d, %v; want all 250 placed", n, err)
+	}
+	if n := len(fake.requests()); n != 0 {
+		t.Fatalf("%d requests, want none", n)
+	}
+	after := storeSettings(t)
+	if d := after.Gen - before.Gen; d != 3 {
+		t.Fatalf("gen moved by %d, want 3: one per session of at most %d placements", d, sortBatch)
+	}
+	if after.CGen != before.CGen {
+		t.Fatalf("cgen %d -> %d, want unchanged: a fresh window's placements are above every hit", before.CGen, after.CGen)
+	}
+	wantSorted(t, desc(249, 0)...)
+}
+
+// D137 (review Minor 1): a call's scope is always a branch with
+// children in the round's tree, since the plan that routed it read both.
+// One missing from the tree, or a leaf there, is an invariant broken,
+// refused loudly before anything is read, sent or spent, never sent as an
+// empty-tree call whose failure isolation would count against innocent
+// articles.
+func TestSortCallRefusesAScopeMissingFromTheTree(t *testing.T) {
+	_, br := sortFixture(t, 2, "offers")
+	fake := newFakeMessages(t, enumAnswer(t, firstOffered))
+	s := newTestSorter(t, fake.srv.URL, 10)
+	var cats []engine.Category
+	if err := withDB(false, func(ctx context.Context, db *DB) (err error) {
+		cats, err = db.Categories(ctx)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for name, scope := range map[string]int64{"missing": br["offers"] + 1, "a leaf": br["offers"]} {
+		t.Run(name, func(t *testing.T) {
+			r := &sortRun{s: s, scope: againScope(0, math.MaxInt64), budget: 3, tree: treePaths(cats), tv: treeVersion(t)}
+			r.scope.owed[1], r.scope.owed[0] = true, true
+			out, err := r.call(ctx, sortGroup{ids: []int64{1, 0}, scope: scope}, false)
+			wantErr(t, err, fmt.Sprintf("scope %d", scope))
+			if out != 0 || r.budget != 3 || len(r.scope.owed) != 2 || r.lastErr != nil || r.prevFailed {
+				t.Fatalf("outcome %d, budget %d, owed %v, lastErr %v, prevFailed %v: want nothing spent, sent or counted", out, r.budget, r.scope.owed, r.lastErr, r.prevFailed)
+			}
+			if n := len(fake.requests()); n != 0 {
+				t.Fatalf("%d requests, want none", n)
+			}
+		})
+	}
+}
+
+// D137 (review Minor 2): a placement session that finds the tree
+// moved since the plan's read writes nothing, and the round reads the tree
+// again and places under the new one, with no call and no budget spent.
+// The edit is a trigger that moves ctv, once, inside the first placement
+// session: the second session is then stale. The round's sorted count
+// over-reports the stale session's re-placed articles (350 for 250), accepted
+// as the stale-miss path does.
+func TestSortStalePlacementReadsTheTreeAgain(t *testing.T) {
+	fs := scopeFeeds(t)
+	addTree(t, branchSpec{path: "promo", tags: []string{"promos"}}, branchSpec{path: "news"})
+	addCycle(t, 250, fs.promo)
+	tv0 := treeVersion(t)
+	for _, q := range []string{
+		`CREATE TABLE sort_log(article_id INTEGER, tv INTEGER)`,
+		`CREATE TRIGGER sort_log_insert AFTER INSERT ON category_sorts BEGIN INSERT INTO sort_log VALUES (NEW.article_id, NEW.tv); END`,
+		`CREATE TRIGGER sort_log_update AFTER UPDATE ON category_sorts BEGIN INSERT INTO sort_log VALUES (NEW.article_id, NEW.tv); END`,
+		fmt.Sprintf(`CREATE TRIGGER tree_edit AFTER INSERT ON category_sorts WHEN (SELECT value FROM settings WHERE key = 'ctv') = %d
+BEGIN UPDATE settings SET value = value + 1 WHERE key = 'ctv'; END`, tv0),
+	} {
+		storeSQL(t, q)
+	}
+	closeStore() // the next open prepares its statements over the new schema
+	fake := newFakeMessages(t, enumAnswer(t, firstOffered))
+	s := newTestSorter(t, fake.srv.URL, 3)
+	// The first session's 100 count, then the round places all 250 again.
+	if n, err := allRound(t, s); err != nil || n != 350 {
+		t.Fatalf("round = %d, %v; want 100 under the old tree and all 250 under the new one", n, err)
+	}
+	tv := treeVersion(t)
+	if tv != tv0+1 {
+		t.Fatalf("ctv = %d, want %d: the trigger moves it once", tv, tv0+1)
+	}
+	if n := len(fake.requests()); n != 0 {
+		t.Fatalf("%d requests, want none", n)
+	}
+	other, conn := lockConn(t)
+	defer other.Close()
+	defer conn.Close()
+	var oldN, oldLo, oldHi, newN int64
+	if err := conn.QueryRowContext(ctx, `SELECT count(*), min(article_id), max(article_id) FROM sort_log WHERE tv = ?`, tv0).Scan(&oldN, &oldLo, &oldHi); err != nil {
+		t.Fatal(err)
+	}
+	if oldN != 100 || oldLo != 0 || oldHi != 99 {
+		t.Fatalf("under the old tree: %d writes of %d..%d, want only the first session's 100, 0..99: the stale session wrote nothing", oldN, oldLo, oldHi)
+	}
+	if err := conn.QueryRowContext(ctx, `SELECT count(*) FROM sort_log WHERE tv = ?`, tv).Scan(&newN); err != nil {
+		t.Fatal(err)
+	}
+	if newN != 250 {
+		t.Fatalf("%d writes under the new tree, want all 250 placed again", newN)
+	}
+	for id, r := range sortRows(t) {
+		if r != (sortRow{tv: tv, state: 1}) {
+			t.Fatalf("article %d: %+v, want sorted under the new tree %d", id, r, tv)
+		}
+	}
+}
+
+// D137 (review Minor 2): an again run's plan clears an owed article
+// that is gone since a plan took it, so a batch the budget left unsent whose
+// articles were all deleted before the next round is no work left: the run
+// ends, not after categorySortStagnant rounds of sorting nothing.
+func TestSortAgainForgetsAnOwedArticleThatIsGone(t *testing.T) {
+	fs := scopeFeeds(t)
+	addTree(t, branchSpec{path: "news"})
+	addCycle(t, 100, fs.more) // ids 0..99, the feed the run deletes
+	addCycle(t, 100, fs.blog) // ids 100..199
+	var again, deleted atomic.Bool
+	ok := enumAnswer(t, firstOffered)
+	fake := newFakeMessages(t, func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		r.Body = io.NopCloser(strings.NewReader(string(body)))
+		if !again.Load() {
+			ok(w, r)
+			return
+		}
+		if deleted.CompareAndSwap(false, true) {
+			// The run's plan has taken 199..0; its first call is in flight
+			// and holds no session.
+			if _, err := removeFeed(ctx, fs.more.id, nil); err != nil {
+				t.Errorf("delete the feed: %v", err)
+			}
+		}
+		if len(requestBatch(t, body)) > 50 {
+			replyMessage("refusal", "")(w, r)
+			return
+		}
+		ok(w, r)
+	})
+	f := testCategorizeFlags(t, fake.srv.URL)
+	out := captureCmdStdout(t)
+	if err := (&CategorySortCmd{Since: "1h", Calls: 3, Categorize: f}).Run(); err != nil || out.String() != "sorted 200 articles\n" {
+		t.Fatalf("category sort = %q, %v", out, err)
+	}
+	again.Store(true)
+	before := len(fake.requests())
+	out.Reset()
+	// The first round's budget goes on 199..100 and its halves, so 99..0
+	// stays owed; the next round finds it gone.
+	if err := (&CategorySortCmd{Since: "1h", Calls: 3, Again: true, Categorize: f}).Run(); err != nil || out.String() != "sorted 100 articles\n" {
+		t.Fatalf("category sort --again = %q, %v; want the 100 left re-sorted and the run ended", out, err)
+	}
+	if got, want := sentBatches(t, fake)[before:], [][]int64{desc(199, 100), desc(199, 150), desc(149, 100)}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("--again: batches = %v, want %v", got, want)
+	}
+	if rows := sortRows(t); len(rows) != 100 {
+		t.Fatalf("%d sorts rows, want the 100 of the feed left", len(rows))
+	}
+}

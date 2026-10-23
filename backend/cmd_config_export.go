@@ -66,6 +66,11 @@ type configDoc struct {
 type categoryConfig struct {
 	Path        string `json:"path"`
 	Description string `json:"description,omitempty"`
+	// Tags and Feeds are the sources the branch claims (D137), the
+	// feeds by URL since an id is store-local. An absent list leaves the
+	// branch's own alone on import.
+	Tags  []string `json:"tags,omitempty"`
+	Feeds []string `json:"feeds,omitempty"`
 }
 
 // ExportAllCmd writes the whole store configuration as one JSON document.
@@ -117,14 +122,21 @@ func buildConfigDoc(ctx context.Context, db *DB) (configDoc, error) {
 	if err != nil {
 		return configDoc{}, err
 	}
-	var tree []categoryConfig
-	paths := engine.CategoryPaths(cats)
-	for _, c := range cats {
-		tree = append(tree, categoryConfig{Path: paths[c.ID], Description: c.Description})
-	}
 	all, err := db.Feeds(ctx)
 	if err != nil {
 		return configDoc{}, err
+	}
+	var tree []categoryConfig
+	paths := engine.CategoryPaths(cats)
+	for _, c := range cats {
+		cc := categoryConfig{Path: paths[c.ID], Description: c.Description, Tags: slices.Clone(c.Tags)}
+		for _, id := range c.Feeds {
+			if f := all[int(id)]; f != nil {
+				cc.Feeds = append(cc.Feeds, f.URL)
+			}
+		}
+		slices.Sort(cc.Feeds)
+		tree = append(tree, cc)
 	}
 	recipes, err := db.Recipes(ctx)
 	if err != nil {
@@ -237,6 +249,13 @@ func applyConfigDoc(ctx context.Context, db *DB, doc *configDoc) error {
 	if err := validateCategoryTree(doc.Categories, cats); err != nil {
 		return err
 	}
+	stagedURLs := make(map[string]bool, len(staged))
+	for _, f := range staged {
+		stagedURLs[f.URL] = true
+	}
+	if err := validateImportSources(ctx, db, doc.Categories, cats, stagedURLs); err != nil {
+		return err
+	}
 
 	// --- apply (validation passed) ---
 	if err := db.SetDedupDays(ctx, doc.DedupDays); err != nil {
@@ -259,7 +278,8 @@ func applyConfigDoc(ctx context.Context, db *DB, doc *configDoc) error {
 		}
 	}
 
-	if err := applyCategoryTree(ctx, db, doc.Categories, cats); err != nil {
+	catIDs, err := applyCategoryTree(ctx, db, doc.Categories, cats)
+	if err != nil {
 		return err
 	}
 
@@ -291,6 +311,10 @@ func applyConfigDoc(ctx context.Context, db *DB, doc *configDoc) error {
 			return fmt.Errorf("add feed %q: %w", want.Title, err)
 		}
 		created++
+	}
+
+	if err := applyImportSources(ctx, db, doc.Categories, cats, catIDs); err != nil {
+		return err
 	}
 
 	if outIgnored(doc.Out) {
@@ -377,7 +401,7 @@ func validateCategoryTree(want []categoryConfig, live []engine.Category) error {
 // description updated and keeps its stored name (nothing is written when the
 // description is unchanged). It never deletes: branches the document does
 // not name stay.
-func applyCategoryTree(ctx context.Context, db *DB, want []categoryConfig, live []engine.Category) error {
+func applyCategoryTree(ctx context.Context, db *DB, want []categoryConfig, live []engine.Category) (map[string]int64, error) {
 	paths := engine.CategoryPaths(live)
 	ids := map[string]int64{}
 	descs := map[string]string{}
@@ -394,7 +418,7 @@ func applyCategoryTree(ctx context.Context, db *DB, want []categoryConfig, live 
 				continue
 			}
 			if _, err := db.tx.UpdateCategory(ctx, id, engine.CategoryPatch{Description: &desc}); err != nil {
-				return fmt.Errorf("category %q: %w", c.Path, err)
+				return nil, fmt.Errorf("category %q: %w", c.Path, err)
 			}
 			continue
 		}
@@ -404,9 +428,188 @@ func applyCategoryTree(ctx context.Context, db *DB, want []categoryConfig, live 
 		}
 		id, err := db.tx.AddCategory(ctx, engine.NewCategory{Parent: parent, Name: segs[len(segs)-1], Description: desc})
 		if err != nil {
-			return fmt.Errorf("category %q: %w", c.Path, err)
+			return nil, fmt.Errorf("category %q: %w", c.Path, err)
 		}
 		ids[key], descs[key] = id, desc
 	}
+	return ids, nil
+}
+
+// importSourceKeys is a document branch's claims as the store keys them, tag
+// then feed (t:<tag>, f:<url>), for the claimed-twice check.
+func importSourceKeys(c categoryConfig) []string {
+	keys := make([]string, 0, len(c.Tags)+len(c.Feeds))
+	for _, t := range c.Tags {
+		keys = append(keys, "t:"+t)
+	}
+	for _, f := range c.Feeds {
+		keys = append(keys, "f:"+f)
+	}
+	return keys
+}
+
+// validateImportSources checks every source of the document before anything
+// is written (D137): each tag passes validateCategorySources, each feed
+// URL is a feed of the store or of the document, a branch holds at most
+// engine.MaxCategorySources, and no source is claimed twice: by two branches
+// of the document, or by a live branch the document leaves its list alone
+// for (the document may move a source off a live branch by listing the
+// branch's sources without it). staged is the URLs of the document's feeds.
+func validateImportSources(ctx context.Context, db *DB, want []categoryConfig, live []engine.Category, staged map[string]bool) error {
+	all, err := db.Feeds(ctx)
+	if err != nil {
+		return err
+	}
+	urls := make(map[string]bool, len(all)+len(staged))
+	urlOf := make(map[int64]string, len(all))
+	for id, f := range all {
+		urls[f.URL] = true
+		urlOf[int64(id)] = f.URL
+	}
+	paths := engine.CategoryPaths(live)
+	// owner is each source's claimant after the import: the live branches
+	// whose lists the document does not set keep theirs.
+	owner := map[string]string{}
+	liveByKey := map[string]engine.Category{}
+	set := map[string][2]bool{} // by path key: which of the lists the document sets
+	for _, c := range want {
+		set[categoryPathKey(c.Path)] = [2]bool{c.Tags != nil, c.Feeds != nil}
+	}
+	for _, c := range live {
+		key := categoryPathKey(paths[c.ID])
+		liveByKey[key] = c
+		if !set[key][0] {
+			for _, t := range c.Tags {
+				owner["t:"+t] = paths[c.ID]
+			}
+		}
+		if !set[key][1] {
+			for _, f := range c.Feeds {
+				if u, ok := urlOf[f]; ok {
+					owner["f:"+u] = paths[c.ID]
+				}
+			}
+		}
+	}
+	for _, c := range want {
+		if err := validateCategorySources(c.Tags); err != nil {
+			return refuse("category %q: %w", c.Path, err)
+		}
+		for _, u := range c.Feeds {
+			if !urls[u] && !staged[u] {
+				return refuse("category %q: feed source %q is no feed of the store or the document", c.Path, u)
+			}
+		}
+		keys := importSourceKeys(c)
+		// The list the document leaves alone still counts against the cap.
+		n := len(keys)
+		if lc, ok := liveByKey[categoryPathKey(c.Path)]; ok {
+			if c.Tags == nil {
+				n += len(lc.Tags)
+			}
+			if c.Feeds == nil {
+				n += len(lc.Feeds)
+			}
+		}
+		if n > engine.MaxCategorySources {
+			return refuse("category %q: a category has at most %d sources", c.Path, engine.MaxCategorySources)
+		}
+		for _, k := range keys {
+			if o, taken := owner[k]; taken {
+				if o == c.Path {
+					return refuse("category %q: %s is listed twice", c.Path, describeSource(k))
+				}
+				return refuse("category %q: %s is already a source of %q", c.Path, describeSource(k), o)
+			}
+			owner[k] = c.Path
+		}
+	}
 	return nil
+}
+
+// describeSource words a source key for an error.
+func describeSource(k string) string {
+	if t, ok := strings.CutPrefix(k, "t:"); ok {
+		return fmt.Sprintf("tag %q", t)
+	}
+	return fmt.Sprintf("feed %q", k[2:])
+}
+
+// applyImportSources sets the sources the document lists, after its feeds are
+// applied. A source may move between branches in one import, so it runs in
+// two passes: the first trims each listed list to what it keeps, releasing
+// what moves away, and the second sets the full lists, which no live branch
+// then holds. An absent list leaves the branch's alone.
+func applyImportSources(ctx context.Context, db *DB, want []categoryConfig, live []engine.Category, ids map[string]int64) error {
+	cur := map[int64]engine.Category{}
+	for _, c := range live {
+		cur[c.ID] = c
+	}
+	type target struct {
+		id    int64
+		path  string
+		tags  *[]string
+		feeds *[]int64
+	}
+	var targets []target
+	for _, c := range want {
+		if c.Tags == nil && c.Feeds == nil {
+			continue
+		}
+		tg := target{id: ids[categoryPathKey(c.Path)], path: c.Path}
+		if c.Tags != nil {
+			tags := slices.Clone(c.Tags)
+			tg.tags = &tags
+		}
+		if c.Feeds != nil {
+			feeds := make([]int64, 0, len(c.Feeds))
+			for _, u := range c.Feeds {
+				id, ok, err := db.tx.FeedIDByURL(ctx, u)
+				if err != nil {
+					return err
+				}
+				if !ok {
+					return fmt.Errorf("category %q: feed source %q is no feed of the store or the document", c.Path, u)
+				}
+				feeds = append(feeds, int64(id))
+			}
+			tg.feeds = &feeds
+		}
+		targets = append(targets, tg)
+	}
+	apply := func(trim bool) error {
+		for _, tg := range targets {
+			p := engine.CategoryPatch{Tags: tg.tags, Feeds: tg.feeds}
+			if trim {
+				have := cur[tg.id] // a branch the import added has none
+				if tg.tags != nil {
+					kept := keepIn(have.Tags, *tg.tags)
+					p.Tags = &kept
+				}
+				if tg.feeds != nil {
+					kept := keepIn(have.Feeds, *tg.feeds)
+					p.Feeds = &kept
+				}
+			}
+			if _, err := db.tx.UpdateCategory(ctx, tg.id, p); err != nil {
+				return fmt.Errorf("category %q: %w", tg.path, sourceRefusal(err))
+			}
+		}
+		return nil
+	}
+	if err := apply(true); err != nil {
+		return err
+	}
+	return apply(false)
+}
+
+// keepIn is the members of have that want also lists, never nil.
+func keepIn[T comparable](have, want []T) []T {
+	kept := []T{}
+	for _, h := range have {
+		if slices.Contains(want, h) {
+			kept = append(kept, h)
+		}
+	}
+	return kept
 }

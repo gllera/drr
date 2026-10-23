@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"log"
@@ -289,7 +290,7 @@ func TestClassifyRequest(t *testing.T) {
 	fake := newFakeMessages(t, replyMessage("end_turn", `{"results":[{"id":5,"paths":["offers/clothes/shoes"]},{"id":6,"paths":[]}]}`))
 	cls := newTestClassifier(t, testCategorizeFlags(t, fake.srv.URL))
 	arts := testSortArticles()
-	if _, _, err := cls.classify(context.Background(), treePaths(testCategoryTree()), arts); err != nil {
+	if _, _, err := cls.classify(context.Background(), treePaths(testCategoryTree()), nil, arts); err != nil {
 		t.Fatal(err)
 	}
 	reqs := fake.requests()
@@ -408,6 +409,107 @@ func TestClassifyRequest(t *testing.T) {
 	}
 }
 
+// requestSystemText is the one system block's text of a Messages request.
+// It reports with Errorf, so a fake's handler may call it.
+func requestSystemText(t *testing.T, body []byte) string {
+	t.Helper()
+	var req struct {
+		System []struct {
+			Text string `json:"text"`
+		} `json:"system"`
+	}
+	if err := jsonx.Unmarshal(body, &req); err != nil || len(req.System) != 1 {
+		t.Errorf("not one system block (%v): %s", err, body)
+		return ""
+	}
+	return req.System[0].Text
+}
+
+// requestEnum is the paths a Messages request's answer schema offers. It
+// reports with Errorf, so a fake's handler may call it.
+func requestEnum(t *testing.T, body []byte) []string {
+	t.Helper()
+	var req struct {
+		OutputConfig struct {
+			Format struct {
+				Schema struct {
+					Properties struct {
+						Results struct {
+							Items struct {
+								Properties struct {
+									Paths struct {
+										Items struct {
+											Enum []string `json:"enum"`
+										} `json:"items"`
+									} `json:"paths"`
+								} `json:"properties"`
+							} `json:"items"`
+						} `json:"results"`
+					} `json:"properties"`
+				} `json:"schema"`
+			} `json:"format"`
+		} `json:"output_config"`
+	}
+	if err := jsonx.Unmarshal(body, &req); err != nil {
+		t.Errorf("not a sorting request (%v): %s", err, body)
+	}
+	return req.OutputConfig.Format.Schema.Properties.Results.Items.Properties.Paths.Items.Enum
+}
+
+// D137: a scoped call's tree and enum are the scope's subtree, and
+// its system text is the prompt over that subtree, a blank line, and the
+// scope line, with the scope's description collapsed onto it, or left out
+// with its parentheses when empty. The scope itself is no answer: a path
+// outside the enum is a miss, as any unknown path is.
+func TestClassifyScopedRequest(t *testing.T) {
+	tree := treePaths(testCategoryTree())
+	for _, c := range []struct {
+		name  string
+		scope treePath
+		lines string
+		line  string
+	}{
+		{"with a description", tree[0],
+			"  offers/clothes: things to wear\n    offers/clothes/shoes: footwear: trainers, boots\n  offers/home: household goods\n",
+			`Every article below already belongs to the branch "offers" (a product at a notable price). Choose among its sub-branches only; give none when no sub-branch fits.`},
+		{"a description on lines of its own", treePath{ID: 1, Path: "offers/clothes", Description: "things\n  to\twear"},
+			"    offers/clothes/shoes: footwear: trainers, boots\n",
+			`Every article below already belongs to the branch "offers/clothes" (things to wear). Choose among its sub-branches only; give none when no sub-branch fits.`},
+		{"without a description", treePath{ID: 4, Path: "automations"},
+			"  automations/home: smart home rules\n",
+			`Every article below already belongs to the branch "automations". Choose among its sub-branches only; give none when no sub-branch fits.`},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			sub := subtree(tree, c.scope.ID)
+			answer := fmt.Sprintf(`{"results":[{"id":5,"paths":[%q]},{"id":6,"paths":[]},{"id":7,"paths":[%q]}]}`, sub[0].Path, c.scope.Path)
+			fake := newFakeMessages(t, replyMessage("end_turn", answer))
+			cls := newTestClassifier(t, testCategorizeFlags(t, fake.srv.URL))
+			arts := append(testSortArticles(), sortArticle{ID: 7, Title: "Another"})
+			got, _, err := cls.classify(context.Background(), sub, &c.scope, arts)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if want := map[int64][]int64{5: {sub[0].ID}, 6: {}}; !reflect.DeepEqual(got, want) {
+				t.Fatalf("classify = %v, want %v: the scope's own path is no verdict", got, want)
+			}
+			reqs := fake.requests()
+			if len(reqs) != 1 {
+				t.Fatalf("%d requests, want 1", len(reqs))
+			}
+			if got, want := requestSystemText(t, reqs[0].body), appendixB+"\n\n"+c.lines+"\n"+c.line; got != want {
+				t.Fatalf("system text =\n%q\nwant\n%q", got, want)
+			}
+			var want []string
+			for _, p := range sub {
+				want = append(want, p.Path)
+			}
+			if got := requestEnum(t, reqs[0].body); !reflect.DeepEqual(got, want) {
+				t.Fatalf("enum = %v, want the subtree %v", got, want)
+			}
+		})
+	}
+}
+
 func TestClassifyMapsPathsToIDs(t *testing.T) {
 	// 5 and 6 are answered; 99 was never sent and is dropped; 7 is sent and
 	// not answered, and 8 names a path the tree does not have, so both are
@@ -421,7 +523,7 @@ func TestClassifyMapsPathsToIDs(t *testing.T) {
 	]}`))
 	cls := newTestClassifier(t, testCategorizeFlags(t, fake.srv.URL))
 	arts := []sortArticle{{ID: 5}, {ID: 6}, {ID: 7}, {ID: 8}, {ID: 9}}
-	got, _, err := cls.classify(context.Background(), treePaths(testCategoryTree()), arts)
+	got, _, err := cls.classify(context.Background(), treePaths(testCategoryTree()), nil, arts)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -437,12 +539,12 @@ func TestClassifyMapsPathsToIDs(t *testing.T) {
 func TestClassifyMakesNoCallWithoutWork(t *testing.T) {
 	fake := newFakeMessages(t, replyMessage("end_turn", `{"results":[]}`))
 	cls := newTestClassifier(t, testCategorizeFlags(t, fake.srv.URL))
-	got, _, err := cls.classify(context.Background(), treePaths(testCategoryTree()), nil)
+	got, _, err := cls.classify(context.Background(), treePaths(testCategoryTree()), nil, nil)
 	if err != nil || len(got) != 0 {
 		t.Fatalf("no articles: %v, %v; want an empty map", got, err)
 	}
 	// An empty tree has no enum to offer: a caller error, never a request.
-	if _, _, err := cls.classify(context.Background(), nil, testSortArticles()); err == nil {
+	if _, _, err := cls.classify(context.Background(), nil, nil, testSortArticles()); err == nil {
 		t.Fatal("an empty tree classified")
 	}
 	if n := len(fake.requests()); n != 0 {
@@ -535,7 +637,7 @@ func TestClassifyFailures(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			fake := newFakeMessages(t, c.reply)
 			cls := newTestClassifier(t, testCategorizeFlags(t, fake.srv.URL))
-			got, _, err := cls.classify(context.Background(), treePaths(testCategoryTree()), testSortArticles())
+			got, _, err := cls.classify(context.Background(), treePaths(testCategoryTree()), nil, testSortArticles())
 			if err == nil {
 				t.Fatalf("classify = %v, want a failed call", got)
 			}
@@ -562,7 +664,7 @@ func TestClassifyFailures(t *testing.T) {
 		cls := newTestClassifier(t, f)
 		// The caller's context has no deadline: one that expires is the
 		// classifier's own, a temporary failure.
-		_, _, err := cls.classify(context.Background(), treePaths(testCategoryTree()), testSortArticles())
+		_, _, err := cls.classify(context.Background(), treePaths(testCategoryTree()), nil, testSortArticles())
 		if !errors.Is(err, context.DeadlineExceeded) || class(err) != transient {
 			t.Fatalf("err = %v: class %s, want a temporary failure past --categorize-timeout", err, class(err))
 		}
@@ -610,7 +712,7 @@ func TestClassifyTransportFailures(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
 			cls := newTestClassifier(t, testCategorizeFlags(t, c.base))
-			_, _, err := cls.classify(context.Background(), treePaths(testCategoryTree()), testSortArticles())
+			_, _, err := cls.classify(context.Background(), treePaths(testCategoryTree()), nil, testSortArticles())
 			if k := failureClass(err); err == nil || k != c.class {
 				t.Fatalf("err = %v: class %s, want %s", err, k, c.class)
 			}
@@ -671,7 +773,7 @@ func TestClassifyReturnsUsage(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			fake := newFakeMessages(t, c.reply)
 			cls := newTestClassifier(t, testCategorizeFlags(t, fake.srv.URL))
-			_, use, err := cls.classify(context.Background(), treePaths(testCategoryTree()), testSortArticles())
+			_, use, err := cls.classify(context.Background(), treePaths(testCategoryTree()), nil, testSortArticles())
 			if (err == nil) != c.ok {
 				t.Fatalf("err = %v, want ok %v", err, c.ok)
 			}
@@ -704,7 +806,7 @@ func TestClassifierUsesOnlyTheKeyFile(t *testing.T) {
 			}
 			fake := newFakeMessages(t, replyMessage("end_turn", answer))
 			cls := newTestClassifier(t, testCategorizeFlags(t, fake.srv.URL))
-			if _, _, err := cls.classify(context.Background(), treePaths(testCategoryTree()), testSortArticles()); err != nil {
+			if _, _, err := cls.classify(context.Background(), treePaths(testCategoryTree()), nil, testSortArticles()); err != nil {
 				t.Fatal(err)
 			}
 			reqs := fake.requests()

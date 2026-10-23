@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -80,6 +81,29 @@ import (
 //     the rest in full batches. With no fresh article, the probe is a
 //     carried group; one that holds a bad article fails every round until an
 //     article arrives, marking nothing.
+//
+// Scopes (D137, category_scope.go). A plan reads each article's feed
+// and tag (SortSources) in its read session and resolves its scope against
+// the tree read there: the branch claiming its feed, else its tag, else none.
+// Every group a round builds or carries holds one scope, so no call mixes
+// them: fresh and held articles are batched per scope, newest first within
+// one, the batches ordered by their newest id; a split's halves keep their
+// group's scope; and a plan splits each carried group by scope (a source edit
+// between rounds moves ctv), each part keeping the group's kind and
+// provenness. A scoped call offers only the scope's descendants under a line
+// saying the articles belong to the scope, and an empty verdict there is the
+// scope itself, never No category. An article whose scope has no live
+// children is placed at it by code, after the plan's read session, in write
+// sessions of the plan's own of at most sortBatch verdicts each, with no call
+// and no budget spent; a round whose plan placed articles reads on while
+// budget is left, so placed articles never crowd its calls out. A stale
+// placement session makes the round plan again without spending budget, so
+// the round's end relies on ctv not moving between each plan's read and its
+// placement writes: only continuous operator edits of the tree could keep it
+// from ending. A scoped article's misses carry its scope as their
+// fallback (RecordMisses), so its SortMissLimit-th miss places it there
+// instead of making it unsortable. The isolation rules are blind to scope:
+// any call's success tells any lone failure from an outage.
 //
 // A configuration error (errCategorizeConfig: a refused key, billing, an
 // unknown model) stops the round and every later one until the process
@@ -225,20 +249,28 @@ func (s *sorter) round(ctx context.Context, from, upto int64, calls int) (sorted
 // not settled under the current tree. An again run (`drr category sort
 // --again`, D136) covers the settled ones too: the articles in
 // [from, below] are candidates whatever their sorts row says
-// (engine.UnheldTreeVersion), and every call lowers below past the articles
-// it sends, so the run sends each article of the range once (the isolation
-// rules aside, which resend a failing one) and ends. Above below it is an
-// ordinary range again: an article sent but left out of the answer, or whose
-// write a tree edit discarded, is sent again until settled, and an article
-// the run carries is kept whatever its sorts row says. An article's first
-// miss of the run restarts its count (engine.RecordMissesAgain), so each
-// gets SortMissLimit chances in the run, counted from zero: one unsortable
-// before the run is pending after its first miss, a candidate again, not
-// unsortable again at once behind the run's cursor.
+// (engine.UnheldTreeVersion), and each plan takes the ones it reads from
+// there (take): below moves under them, and they are owed a call, candidates
+// whatever their sorts row says, until one sends them (sent). So the run
+// sends each article of the range once (the isolation rules aside, which
+// resend a failing one) and ends, however a plan's calls interleave in id:
+// one batch per scope (D137) sends ids of several stretches of the
+// range at once, and the budget or a stale write can leave any batch of a
+// plan unsent. Above below it is an ordinary range again: an article sent
+// but left out of the answer, or whose write a tree edit discarded, is sent
+// again until settled, and an article the run carries is kept whatever its
+// sorts row says. An article's first miss of the run restarts its count
+// (engine.RecordMissesAgain), so each gets SortMissLimit chances in the run,
+// counted from zero: one unsortable before the run is pending after its first
+// miss, a candidate again, not unsortable again at once behind the run's
+// cursor.
 type sortScope struct {
 	from, upto int64
 	again      bool
-	below      int64 // again: the highest id the run has not sent yet
+	below      int64 // again: the highest id no plan of the run has taken yet
+	// owed is, in an again run, the articles a plan took and no call has
+	// sent yet (D137).
+	owed map[int64]bool
 	// counted is, in an again run, the articles a miss of the run was
 	// written for: their next miss counts on from the run's.
 	counted map[int64]bool
@@ -246,7 +278,7 @@ type sortScope struct {
 
 // againScope is the scope of an again run over [from, upto].
 func againScope(from, upto int64) *sortScope {
-	return &sortScope{from: from, upto: upto, again: true, below: upto, counted: map[int64]bool{}}
+	return &sortScope{from: from, upto: upto, again: true, below: upto, owed: map[int64]bool{}, counted: map[int64]bool{}}
 }
 
 // firstMisses is, in an again run, the ids among misses no miss of the run
@@ -277,17 +309,19 @@ func (sc *sortScope) missesWritten(ids []int64) {
 
 // recordMisses counts the misses of ids in db's write session: an again
 // run's through RecordMissesAgain, each article's first miss of the run
-// starting a fresh count, any other run's through RecordMisses.
-func (sc *sortScope) recordMisses(ctx context.Context, db *DB, tv int64, ids []int64) ([]int64, bool, error) {
+// starting a fresh count, any other run's through RecordMisses. fallback is
+// the scoped ids' scopes, where their last miss places them (D137).
+func (sc *sortScope) recordMisses(ctx context.Context, db *DB, tv int64, ids []int64, fallback map[int64]int64) ([]int64, bool, error) {
 	if sc.again {
-		return db.RecordMissesAgain(ctx, tv, ids, sc.firstMisses(ids))
+		return db.RecordMissesAgain(ctx, tv, ids, sc.firstMisses(ids), fallback)
 	}
-	return db.RecordMisses(ctx, tv, ids)
+	return db.RecordMisses(ctx, tv, ids, fallback)
 }
 
 // candidates is up to limit of the scope's candidates under tree version
-// tv, newest first: the not yet settled above below, then (again) every
-// article at or below it.
+// tv, newest first: the not yet settled above below and (again) the owed
+// ones, then (again) every article at or below below. It changes nothing: a
+// plan takes what it reads (take).
 func (sc *sortScope) candidates(ctx context.Context, db *DB, tv int64, limit int) ([]int64, error) {
 	if !sc.again {
 		return db.SortCandidates(ctx, sc.from, sc.upto, tv, limit)
@@ -300,6 +334,20 @@ func (sc *sortScope) candidates(ctx context.Context, db *DB, tv int64, limit int
 		}
 		out = ids
 	}
+	if len(sc.owed) > 0 {
+		// Owed ids are above below too: merged in, newest first.
+		seen := make(map[int64]bool, len(out))
+		for _, id := range out {
+			seen[id] = true
+		}
+		for id := range sc.owed {
+			if !seen[id] {
+				out = append(out, id)
+			}
+		}
+		slices.SortFunc(out, func(a, b int64) int { return cmp.Compare(b, a) })
+		out = out[:min(len(out), limit)]
+	}
 	if n := limit - len(out); n > 0 && sc.below >= sc.from {
 		ids, err := db.SortCandidates(ctx, sc.from, sc.below, engine.UnheldTreeVersion, n)
 		if err != nil {
@@ -308,6 +356,28 @@ func (sc *sortScope) candidates(ctx context.Context, db *DB, tv int64, limit int
 		out = append(out, ids...)
 	}
 	return out, nil
+}
+
+// take records, in an again run, a plan's candidates: those at or below
+// below are owed a call, and below moves under them.
+func (sc *sortScope) take(ids []int64) {
+	if !sc.again {
+		return
+	}
+	// below starts at upto, which may be math.MaxInt64: never below+1.
+	var lo int64
+	took := false
+	for _, id := range ids {
+		if id <= sc.below {
+			sc.owed[id] = true
+			if !took || id < lo {
+				lo, took = id, true
+			}
+		}
+	}
+	if took {
+		sc.below = lo - 1
+	}
 }
 
 // keeps reports whether a carried article id stays a candidate under tv:
@@ -323,14 +393,14 @@ func (sc *sortScope) keeps(ctx context.Context, db *DB, id, tv int64) (bool, err
 	return len(c) == 1, err
 }
 
-// sent lowers an again run's below past ids, a call's articles (never
-// empty).
+// sent settles what an again run owes for ids: a call sent them, a plan
+// placed them at their scope, or they are gone.
 func (sc *sortScope) sent(ids []int64) {
 	if !sc.again {
 		return
 	}
-	if lo := slices.Min(ids); lo <= sc.below {
-		sc.below = lo - 1
+	for _, id := range ids {
+		delete(sc.owed, id)
 	}
 }
 
@@ -430,19 +500,25 @@ type sortGroup struct {
 	// the group failed. A carried group that is not makes the next round
 	// probe first.
 	proven bool
+	// scope is the branch every one of ids is sorted within, engine.NoCategory
+	// for the whole tree (D137): a group never holds two scopes. A
+	// carried group's is the last plan's, which the next plan reads again.
+	scope int64
 }
 
-// failedGroup is ids that failed: a group to split, or one article to try
-// alone.
-func failedGroup(ids []int64, proven bool) sortGroup {
+// failedGroup is ids of scope that failed: a group to split, or one article
+// to try alone.
+func failedGroup(ids []int64, scope int64, proven bool) sortGroup {
 	if len(ids) == 1 {
-		return sortGroup{ids: ids, kind: groupAlone, proven: proven}
+		return sortGroup{ids: ids, kind: groupAlone, proven: proven, scope: scope}
 	}
-	return sortGroup{ids: ids, kind: groupFailed, proven: proven}
+	return sortGroup{ids: ids, kind: groupFailed, proven: proven, scope: scope}
 }
 
-// suspect is one article to try alone.
-func suspect(id int64, proven bool) sortGroup { return failedGroup([]int64{id}, proven) }
+// suspect is one article of scope to try alone.
+func suspect(id, scope int64, proven bool) sortGroup {
+	return failedGroup([]int64{id}, scope, proven)
+}
 
 // callOutcome is one call's result for the isolation rules.
 type callOutcome int
@@ -464,6 +540,9 @@ type sortRun struct {
 	// The tree the round's calls are made under, and its version.
 	tree []treePath
 	tv   int64
+	// scopes is the scope of each article the last plan routed to a call,
+	// resolved under tree (D137).
+	scopes map[int64]int64
 	// stale is set when a write found the tree changed: the round reads it
 	// again before its next call.
 	stale bool
@@ -492,10 +571,11 @@ type sortRun struct {
 }
 
 // run plans and drains until the round is done: no tree, no work left, the
-// budget spent, or a failure; a stale write makes it plan again.
+// budget spent, or a failure; a stale write, or a plan that placed articles
+// by code (D137), makes it plan again.
 func (r *sortRun) run(ctx context.Context) error {
 	for {
-		work, err := r.plan(ctx)
+		work, placed, err := r.plan(ctx)
 		if err != nil {
 			return err
 		}
@@ -505,7 +585,10 @@ func (r *sortRun) run(ctx context.Context) error {
 		if err := r.drain(ctx); err != nil {
 			return err
 		}
-		if !r.stale || r.budget <= 0 {
+		// A plan that placed articles by code read fewer for its calls than
+		// its budget could take (D137): read on, as after a stale
+		// write, while budget is left.
+		if (!r.stale && !placed) || r.budget <= 0 {
 			break
 		}
 		r.stale = false
@@ -516,15 +599,40 @@ func (r *sortRun) run(ctx context.Context) error {
 	return nil
 }
 
-// plan reads the tree, its version and the work in one read session: the
-// carried groups (only their ids still unsorted under the tree and in the
-// range), then the other candidates, newest first, in the order order
-// gives. It reports false when there is nothing to do; an empty tree is no
-// work, and then nothing is called or written (Review Focus 4).
-func (r *sortRun) plan(ctx context.Context) (bool, error) {
+// plan reads the work and orders it (planOnce), and reports whether there
+// is work to drain and whether its last read placed articles by code. A
+// read that placed every article it read at its scope, and so has nothing
+// to call, reads on (D137): placing spends none of the budget, so
+// placed articles must not crowd a round's calls out. It ends, as run's
+// reading on does: a placed article is settled under the tree, and an again
+// run's has left the cursor's reach.
+func (r *sortRun) plan(ctx context.Context) (work, placed bool, err error) {
+	for {
+		n, err := r.planOnce(ctx)
+		if err != nil {
+			return false, false, err
+		}
+		if work := len(r.queue) > 0 || r.stale; work || n == 0 {
+			return work, n > 0, nil
+		}
+	}
+}
+
+// planOnce reads the tree, its version and the work in one read session:
+// the carried groups (only their ids still unsorted under the tree and in
+// the range), then the other candidates, newest first, and each article's
+// scope (D137), in the order order gives; a carried group spanning
+// scopes is split by scope (partition). An article whose scope has no live
+// children is set aside and placed at its scope in a write session after
+// the read session ends (place); placed is how many there were. An empty
+// tree is no work, and then nothing is called or written (Review Focus 4).
+func (r *sortRun) planOnce(ctx context.Context) (placed int, err error) {
 	carried := r.carry
 	r.carry, r.queue = nil, nil
-	err := withDBCtx(ctx, false, func(ctx context.Context, db *DB) error {
+	var took, gone []int64
+	var leaf []engine.SortVerdict
+	err = withDBCtx(ctx, false, func(ctx context.Context, db *DB) error {
+		took, gone, leaf = nil, nil, nil
 		cats, err := db.Categories(ctx)
 		if err != nil {
 			return err
@@ -537,47 +645,194 @@ func (r *sortRun) plan(ctx context.Context) (bool, error) {
 		}
 		held := map[int64]bool{}
 		var kept []sortGroup
+		var ids []int64 // every article read, for the scope lookup
 		for _, g := range carried {
-			var ids []int64
+			var keep []int64
 			for _, id := range g.ids {
 				if held[id] {
 					continue
 				}
-				keep, err := r.scope.keeps(ctx, db, id, r.tv)
+				ok, err := r.scope.keeps(ctx, db, id, r.tv)
 				if err != nil {
 					return err
 				}
-				if keep {
-					ids = append(ids, id)
+				if ok {
+					keep = append(keep, id)
 					held[id] = true
 				}
 			}
-			switch {
-			case len(ids) == 0:
-				continue
-			case g.kind == groupHeld:
-				g.ids = ids
-			default:
-				g = failedGroup(ids, g.proven)
+			if len(keep) > 0 {
+				g.ids = keep
+				kept = append(kept, g)
+				ids = append(ids, keep...)
 			}
-			kept = append(kept, g)
 		}
-		cands, err := r.scope.candidates(ctx, db, r.tv, r.budget*sortBatch)
-		if err != nil {
+		if took, err = r.scope.candidates(ctx, db, r.tv, r.budget*sortBatch); err != nil {
 			return err
 		}
-		r.queue = r.order(kept, slices.DeleteFunc(cands, func(id int64) bool { return held[id] }))
+		cands := slices.DeleteFunc(slices.Clone(took), func(id int64) bool { return held[id] })
+		ids = append(ids, cands...)
+		var srcs map[int64]engine.ArticleSource
+		if len(ids) > 0 {
+			if srcs, err = db.SortSources(ctx, ids); err != nil {
+				return err
+			}
+		}
+		index := newScopeIndex(cats)
+		parents := make(map[int64]bool, len(cats))
+		for _, c := range cats {
+			parents[c.Parent] = true
+		}
+		r.scopes = make(map[int64]int64, len(ids))
+		// routed reports whether id goes to a call: not when it is gone
+		// since its candidacy was read (an again run's owed article), which
+		// it adds to gone, nor when its scope has no live children, which
+		// sets it aside in leaf.
+		routed := func(id int64) bool {
+			src, ok := srcs[id]
+			if !ok {
+				gone = append(gone, id)
+				return false
+			}
+			sc := index.of(src)
+			if sc != engine.NoCategory && !parents[sc] {
+				leaf = append(leaf, engine.SortVerdict{ID: id, Categories: []int64{sc}})
+				return false
+			}
+			r.scopes[id] = sc
+			return true
+		}
+		var parts []sortGroup
+		for _, g := range kept {
+			var ids []int64
+			for _, id := range g.ids {
+				if routed(id) {
+					ids = append(ids, id)
+				}
+			}
+			parts = append(parts, r.partition(g, ids)...)
+		}
+		var fresh []int64
+		for _, id := range cands {
+			if routed(id) {
+				fresh = append(fresh, id)
+			}
+		}
+		r.queue = r.order(parts, fresh)
 		return nil
 	})
 	if err != nil {
 		r.carry = carried
-		return false, err
+		return 0, err
 	}
 	if len(r.tree) == 0 {
 		r.carry = carried
-		return false, nil
+		return 0, nil
 	}
-	return len(r.queue) > 0, nil
+	r.scope.take(took)
+	r.scope.sent(gone)
+	if len(leaf) == 0 {
+		return 0, nil
+	}
+	if err := r.place(ctx, leaf); err != nil {
+		r.carry, r.queue = carried, nil
+		return 0, err
+	}
+	return len(leaf), nil
+}
+
+// place writes the verdicts of the articles a plan set aside, whose scope
+// has no live children (D137): each at its scope, rolled up to the
+// scope's ancestors as any verdict is, with no call. It writes them in
+// sessions of at most sortBatch verdicts, as a call's write is, so no
+// placement holds the write lock longer however large the budget, and
+// ascending by id: ApplySorts reads the hits' top once per session, and an
+// ascending session's articles lie above every hit the earlier sessions
+// wrote, so the sessions move cgen exactly when one session would (D136's
+// rule), never for a fresh window. Each committed session counts its
+// articles and settles what an again run owes for them. When the tree moved
+// since the plan's read, that session and the rest write nothing and the
+// round reads the tree again, as after any stale write; the rest are read
+// again then, and an again run still owes them.
+func (r *sortRun) place(ctx context.Context, vs []engine.SortVerdict) error {
+	slices.SortFunc(vs, func(a, b engine.SortVerdict) int { return cmp.Compare(a.ID, b.ID) })
+	for chunk := range slices.Chunk(vs, sortBatch) {
+		var applied int
+		var stale bool
+		if err := withDBCtx(ctx, true, func(ctx context.Context, db *DB) (err error) {
+			applied, stale, err = db.ApplySorts(ctx, r.tv, chunk)
+			return err
+		}); err != nil {
+			return err
+		}
+		if stale {
+			r.stale = true
+			return nil
+		}
+		r.sorted += applied
+		ids := make([]int64, len(chunk))
+		for i, v := range chunk {
+			ids[i] = v.ID
+		}
+		r.scope.sent(ids)
+	}
+	return nil
+}
+
+// scopeOf is the scope the last plan resolved for id (D137).
+func (r *sortRun) scopeOf(id int64) int64 {
+	if sc, ok := r.scopes[id]; ok {
+		return sc
+	}
+	return engine.NoCategory
+}
+
+// byScope splits ids by the scope the last plan resolved: the scopes in the
+// order ids first name them, and each one's ids in ids' order.
+func (r *sortRun) byScope(ids []int64) ([]int64, map[int64][]int64) {
+	var scopes []int64
+	by := map[int64][]int64{}
+	for _, id := range ids {
+		sc := r.scopeOf(id)
+		if _, ok := by[sc]; !ok {
+			scopes = append(scopes, sc)
+		}
+		by[sc] = append(by[sc], id)
+	}
+	return scopes, by
+}
+
+// partition is a carried group's ids, all still candidates, split by scope
+// (D137): a part per scope, each keeping the group's kind and
+// provenness, and a failed group's part of one article that article alone,
+// as a carried group cut to one is.
+func (r *sortRun) partition(g sortGroup, ids []int64) []sortGroup {
+	scopes, by := r.byScope(ids)
+	out := make([]sortGroup, 0, len(scopes))
+	for _, sc := range scopes {
+		if g.kind == groupHeld {
+			out = append(out, sortGroup{ids: by[sc], kind: groupHeld, proven: g.proven, scope: sc})
+		} else {
+			out = append(out, failedGroup(by[sc], sc, g.proven))
+		}
+	}
+	return out
+}
+
+// batches chunks ids, newest first, into calls of kind holding one scope
+// each (D137): at most sortBatch ids a call, newest first within a
+// scope, and the batches in the order of their newest id, so the newest
+// articles still go first.
+func (r *sortRun) batches(ids []int64, kind groupKind) []sortGroup {
+	scopes, by := r.byScope(ids)
+	var out []sortGroup
+	for _, sc := range scopes {
+		for b := range slices.Chunk(by[sc], sortBatch) {
+			out = append(out, sortGroup{ids: b, kind: kind, scope: sc})
+		}
+	}
+	slices.SortFunc(out, func(a, b sortGroup) int { return cmp.Compare(b.ids[0], a.ids[0]) })
+	return out
 }
 
 // order is a plan's queue. When a carried group is not proven and no call
@@ -585,12 +840,10 @@ func (r *sortRun) plan(ctx context.Context) (bool, error) {
 // up: the newest fresh batch, or else the first such group, sent unchanged
 // (a held one only when no other is left). Then each lone article, followed
 // by a group whose success can answer for it; the failed groups; the held
-// articles in full batches; the fresh batches.
+// articles in full batches; the fresh batches. Fresh and held batches hold
+// one scope each (batches).
 func (r *sortRun) order(kept []sortGroup, cands []int64) []sortGroup {
-	var fresh []sortGroup
-	for b := range slices.Chunk(cands, sortBatch) {
-		fresh = append(fresh, sortGroup{ids: b})
-	}
+	fresh := r.batches(cands, groupFresh)
 	notProven := func(g sortGroup) bool { return !g.proven }
 	r.probing = !r.succeeded && slices.ContainsFunc(kept, notProven)
 	var queue []sortGroup
@@ -620,9 +873,7 @@ func (r *sortRun) order(kept []sortGroup, cands []int64) []sortGroup {
 	}
 	slices.Sort(heldIDs)
 	slices.Reverse(heldIDs)
-	for b := range slices.Chunk(heldIDs, sortBatch) {
-		groups = append(groups, sortGroup{ids: b, kind: groupHeld})
-	}
+	groups = append(groups, r.batches(heldIDs, groupHeld)...)
 	groups = append(groups, fresh...)
 	for i, g := range lone {
 		queue = append(queue, g)
@@ -647,7 +898,7 @@ func (r *sortRun) drain(ctx context.Context) (err error) {
 				return nil
 			}
 			r.queue = r.queue[1:]
-			out, err := r.call(ctx, g.ids, false)
+			out, err := r.call(ctx, g, false)
 			if err != nil {
 				return err
 			}
@@ -684,7 +935,7 @@ func (r *sortRun) drain(ctx context.Context) (err error) {
 		}
 		r.queue = r.queue[1:]
 		answered := r.prevOK
-		out, err := r.call(ctx, g.ids, false)
+		out, err := r.call(ctx, g, false)
 		if err != nil {
 			return err
 		}
@@ -692,7 +943,7 @@ func (r *sortRun) drain(ctx context.Context) (err error) {
 		case callFailed:
 			switch {
 			case len(g.ids) > 1:
-				r.queue = slices.Insert(r.queue, 0, failedGroup(g.ids, r.succeeded))
+				r.queue = slices.Insert(r.queue, 0, failedGroup(g.ids, g.scope, r.succeeded))
 			case answered:
 				// The call right before succeeded: the failure is the
 				// article's.
@@ -705,9 +956,9 @@ func (r *sortRun) drain(ctx context.Context) (err error) {
 			}
 		case callOutage:
 			if len(g.ids) == 1 {
-				r.carry = append(r.carry, suspect(g.ids[0], false))
+				r.carry = append(r.carry, suspect(g.ids[0], g.scope, false))
 			} else {
-				r.carry = append(r.carry, sortGroup{ids: g.ids, kind: groupHeld})
+				r.carry = append(r.carry, sortGroup{ids: g.ids, kind: groupHeld, scope: g.scope})
 			}
 			return r.outage()
 		}
@@ -718,9 +969,11 @@ func (r *sortRun) drain(ctx context.Context) (err error) {
 // split tries both halves of a group that failed whole and acts on the
 // pair: one half failing is that half's fault, both failing an outage. A
 // temporary error on either half is an outage too, which counts nothing.
+// The halves keep the group's scope.
 func (r *sortRun) split(ctx context.Context, g sortGroup) error {
 	h1, h2 := g.ids[:len(g.ids)/2], g.ids[len(g.ids)/2:]
-	o1, err := r.call(ctx, h1, true)
+	half := func(ids []int64) sortGroup { return sortGroup{ids: ids, kind: g.kind, scope: g.scope} }
+	o1, err := r.call(ctx, half(h1), true)
 	if err != nil {
 		return err
 	}
@@ -735,7 +988,7 @@ func (r *sortRun) split(ctx context.Context, g sortGroup) error {
 		// write session.
 		r.waiting = append(r.waiting, h1[0])
 	}
-	o2, err := r.call(ctx, h2, false)
+	o2, err := r.call(ctx, half(h2), false)
 	if err != nil {
 		return err
 	}
@@ -746,15 +999,15 @@ func (r *sortRun) split(ctx context.Context, g sortGroup) error {
 		// already); h1's success answers for the group's failure, so h2 is
 		// carried proven, to be split without a probe.
 		if o1 == callFailed && len(h1) > 1 {
-			r.carry = append(r.carry, failedGroup(h1, false))
+			r.carry = append(r.carry, failedGroup(h1, g.scope, false))
 		}
-		r.carry = append(r.carry, failedGroup(h2, o1 == callOK))
+		r.carry = append(r.carry, failedGroup(h2, g.scope, o1 == callOK))
 		return r.outage()
 	case o1 == callFailed:
 		// h2 answered for h1, or (all of h2 gone) nothing did; one article
 		// is waiting either way.
 		if len(h1) > 1 {
-			r.queue = slices.Insert(r.queue, 0, failedGroup(h1, r.succeeded))
+			r.queue = slices.Insert(r.queue, 0, failedGroup(h1, g.scope, r.succeeded))
 		}
 	case o2 == callFailed && o1 == callOK:
 		// h1's success answers for h2.
@@ -762,13 +1015,13 @@ func (r *sortRun) split(ctx context.Context, g sortGroup) error {
 		if len(h2) == 1 {
 			return r.missAlone(ctx, h2[0])
 		}
-		r.queue = slices.Insert(r.queue, 0, failedGroup(h2, true))
+		r.queue = slices.Insert(r.queue, 0, failedGroup(h2, g.scope, true))
 	case o2 == callFailed:
 		// All of h1 was gone: nothing answered for h2.
 		if len(h2) == 1 {
 			r.waiting = append(r.waiting, h2[0])
 		} else {
-			r.queue = slices.Insert(r.queue, 0, failedGroup(h2, r.succeeded))
+			r.queue = slices.Insert(r.queue, 0, failedGroup(h2, g.scope, r.succeeded))
 		}
 	}
 	return nil
@@ -783,20 +1036,25 @@ func (r *sortRun) outage() error {
 	return fmt.Errorf("categorize: two calls in a row failed, so the round stops as an outage and marks nothing: %w", r.lastErr)
 }
 
-// call sorts ids in one call under the round's tree: it builds their
-// articles in a read session, calls the API with no session open, and on an
-// answer writes it (write). first marks the first half of a split, whose
-// failure never stops the round unless it is temporary. A cancelled context,
-// a configuration error and a store error are returned as errors; a failed
-// call is an outcome, and a temporary one (errCategorizeTransient) is always
-// callOutage: it says nothing about the batch.
-func (r *sortRun) call(ctx context.Context, ids []int64, first bool) (callOutcome, error) {
+// call sorts g's articles in one call under the round's tree, or under its
+// scope's subtree (callTree): it builds their articles in a read session,
+// calls the API with no session open, and on an answer writes it (write).
+// first marks the first half of a split, whose failure never stops the
+// round unless it is temporary. A cancelled context, a configuration error
+// and a store error are returned as errors; a failed call is an outcome, and
+// a temporary one (errCategorizeTransient) is always callOutage: it says
+// nothing about the batch.
+func (r *sortRun) call(ctx context.Context, g sortGroup, first bool) (callOutcome, error) {
 	if err := ctx.Err(); err != nil {
 		return 0, fmt.Errorf("sorting round: %w", context.Cause(ctx))
 	}
+	tree, scope, err := r.callTree(g.scope)
+	if err != nil {
+		return 0, err
+	}
 	var arts []sortArticle
 	if err := withDBCtx(ctx, false, func(ctx context.Context, db *DB) (err error) {
-		arts, err = db.sortArticles(ctx, ids)
+		arts, err = db.sortArticles(ctx, g.ids)
 		return err
 	}); err != nil {
 		return 0, err
@@ -804,9 +1062,9 @@ func (r *sortRun) call(ctx context.Context, ids []int64, first bool) (callOutcom
 	if len(arts) == 0 {
 		return callEmpty, nil
 	}
-	r.scope.sent(ids)
+	r.scope.sent(g.ids)
 	r.budget--
-	verdicts, use, err := r.s.cls.classify(ctx, r.tree, arts)
+	verdicts, use, err := r.s.cls.classify(ctx, tree, scope, arts)
 	r.s.account(use)
 	if err != nil {
 		// A shutdown's cancellation is no failure of the batch: nothing is
@@ -829,33 +1087,103 @@ func (r *sortRun) call(ctx context.Context, ids []int64, first bool) (callOutcom
 	if err := ctx.Err(); err != nil {
 		return 0, fmt.Errorf("sorting round: %w", context.Cause(ctx))
 	}
-	return callOK, r.write(ctx, arts, verdicts)
+	return callOK, r.write(ctx, arts, verdicts, g.scope)
+}
+
+// callTree is what a call of scope offers: the round's tree for an unscoped
+// one, else the scope's subtree and the scope's branch (D137). A plan
+// routes to a call only a scope with live children, read with the tree the
+// round's calls are made under, so a scope missing from it, or without
+// children in it, is an invariant broken: an error that fails the round,
+// never an empty-tree call whose failure isolation would count against the
+// group's articles.
+func (r *sortRun) callTree(scope int64) ([]treePath, *treePath, error) {
+	if scope == engine.NoCategory {
+		return r.tree, nil, nil
+	}
+	b, ok := scopeBranch(r.tree, scope)
+	sub := subtree(r.tree, scope)
+	if !ok || len(sub) == 0 {
+		return nil, nil, fmt.Errorf("sorting round: scope %d is not a branch with children in the round's tree (present %v): a group was routed under another tree", scope, ok)
+	}
+	return sub, &b, nil
+}
+
+// fallback is the miss fallback of ids (D137): each scoped one's
+// scope, where its SortMissLimit-th miss places it instead of making it
+// unsortable; nil when none is scoped.
+func (r *sortRun) fallback(ids []int64) map[int64]int64 {
+	var out map[int64]int64
+	for _, id := range ids {
+		if sc := r.scopeOf(id); sc != engine.NoCategory {
+			if out == nil {
+				out = map[int64]int64{}
+			}
+			out[id] = sc
+		}
+	}
+	return out
+}
+
+// placedAtScope is, of the ids fallback covers, those the write session's
+// misses just placed at their scope (D137), ascending: still there
+// and settled under tv, as a placed article is (sorted) and a pending one is
+// not. It reads in the write session that counted the misses, after them.
+func placedAtScope(ctx context.Context, db *DB, tv int64, fallback map[int64]int64) ([]int64, error) {
+	var out []int64
+	for id := range fallback {
+		live, err := db.SortCandidates(ctx, id, id, engine.UnheldTreeVersion, 1)
+		if err != nil {
+			return nil, err
+		}
+		pending, err := db.SortCandidates(ctx, id, id, tv, 1)
+		if err != nil {
+			return nil, err
+		}
+		if len(live) == 1 && len(pending) == 0 {
+			out = append(out, id)
+		}
+	}
+	slices.Sort(out)
+	return out, nil
 }
 
 // write is one answered call's write session: the verdicts, then the misses,
 // which are the articles the answer left out and the lone failures this
-// success answers for. When the tree moved meanwhile, nothing is written and
-// the round reads the tree again.
-func (r *sortRun) write(ctx context.Context, arts []sortArticle, verdicts map[int64][]int64) error {
+// success answers for. In a call of a scope, an empty verdict is the scope
+// itself, never No category, and a scoped miss carries its scope as its
+// fallback (D137); an article a miss placed counts as sorted. When
+// the tree moved meanwhile, nothing is written and the round reads the tree
+// again.
+func (r *sortRun) write(ctx context.Context, arts []sortArticle, verdicts map[int64][]int64, scope int64) error {
 	vs := make([]engine.SortVerdict, 0, len(arts))
 	var misses []int64
 	for _, a := range arts {
-		if cats, ok := verdicts[a.ID]; ok {
-			vs = append(vs, engine.SortVerdict{ID: a.ID, Categories: cats})
-		} else {
+		cats, ok := verdicts[a.ID]
+		if !ok {
 			misses = append(misses, a.ID)
+			continue
 		}
+		if len(cats) == 0 && scope != engine.NoCategory {
+			// No sub-branch fits: the article belongs to its scope.
+			cats = []int64{scope}
+		}
+		vs = append(vs, engine.SortVerdict{ID: a.ID, Categories: cats})
 	}
 	alone := r.waiting
 	misses = append(misses, alone...)
+	fallback := r.fallback(misses)
 	var applied int
-	var unsortable []int64
+	var unsortable, placed []int64
 	var stale bool
 	if err := withDBCtx(ctx, true, func(ctx context.Context, db *DB) (err error) {
 		if applied, stale, err = db.ApplySorts(ctx, r.tv, vs); err != nil || stale {
 			return err
 		}
-		unsortable, stale, err = r.scope.recordMisses(ctx, db, r.tv, misses)
+		if unsortable, stale, err = r.scope.recordMisses(ctx, db, r.tv, misses, fallback); err != nil || stale {
+			return err
+		}
+		placed, err = placedAtScope(ctx, db, r.tv, fallback)
 		return err
 	}); err != nil {
 		return err
@@ -865,19 +1193,24 @@ func (r *sortRun) write(ctx context.Context, arts []sortArticle, verdicts map[in
 		return nil
 	}
 	r.scope.missesWritten(misses)
-	r.sorted += applied
+	r.sorted += applied + len(placed)
 	r.waiting = nil
-	r.missedAlone(alone, unsortable)
+	r.missedAlone(alone, unsortable, placed)
 	return nil
 }
 
 // missAlone counts a miss for one article that failed alone next to a
 // success, in a write session of its own.
 func (r *sortRun) missAlone(ctx context.Context, id int64) error {
-	var unsortable []int64
+	ids := []int64{id}
+	fallback := r.fallback(ids)
+	var unsortable, placed []int64
 	var stale bool
 	if err := withDBCtx(ctx, true, func(ctx context.Context, db *DB) (err error) {
-		unsortable, stale, err = r.scope.recordMisses(ctx, db, r.tv, []int64{id})
+		if unsortable, stale, err = r.scope.recordMisses(ctx, db, r.tv, ids, fallback); err != nil || stale {
+			return err
+		}
+		placed, err = placedAtScope(ctx, db, r.tv, fallback)
 		return err
 	}); err != nil {
 		return err
@@ -885,23 +1218,26 @@ func (r *sortRun) missAlone(ctx context.Context, id int64) error {
 	if stale {
 		// The miss was against the old tree: try the article alone again.
 		r.stale = true
-		r.carry = append(r.carry, suspect(id, true))
+		r.carry = append(r.carry, suspect(id, r.scopeOf(id), true))
 		return nil
 	}
-	r.scope.missesWritten([]int64{id})
-	r.missedAlone([]int64{id}, unsortable)
+	r.scope.missesWritten(ids)
+	r.sorted += len(placed)
+	r.missedAlone(ids, unsortable, placed)
 	return nil
 }
 
 // missedAlone records the articles a miss was counted for after failing
 // alone, WARNs once naming those now unsortable (spec §4), and keeps the
-// others to try alone first next round.
-func (r *sortRun) missedAlone(ids, unsortable []int64) {
+// others to try alone first next round, but for those the miss placed at
+// their scope (D137): they are sorted, and an again run, which keeps
+// whatever it carries, would send them again.
+func (r *sortRun) missedAlone(ids, unsortable, placed []int64) {
 	if len(unsortable) > 0 {
 		slog.Warn("categories: articles unsortable: the model gave no usable verdict for them", "ids", unsortable)
 	}
 	for _, id := range ids {
-		if !slices.Contains(unsortable, id) {
+		if !slices.Contains(unsortable, id) && !slices.Contains(placed, id) {
 			r.missed = append(r.missed, id)
 		}
 	}
@@ -918,10 +1254,10 @@ func (r *sortRun) keepUnresolved() {
 	}
 	r.unanswered = len(r.waiting)
 	for _, id := range r.waiting {
-		r.carry = append(r.carry, suspect(id, false))
+		r.carry = append(r.carry, suspect(id, r.scopeOf(id), false))
 	}
 	for _, id := range r.missed {
-		r.carry = append(r.carry, suspect(id, true))
+		r.carry = append(r.carry, suspect(id, r.scopeOf(id), true))
 	}
 	r.queue, r.waiting, r.missed = nil, nil, nil
 }

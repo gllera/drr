@@ -192,6 +192,10 @@ func (t *Tx) DeleteFeedBatch(ctx context.Context, id, budget int) (FeedBatch, er
 		if _, err := t.tx.ExecContext(ctx, `DELETE FROM feeds WHERE id = ?`, id); err != nil {
 			return b, err
 		}
+		// The feed's source claim goes with its row (D137).
+		if _, err := t.tx.ExecContext(ctx, releaseSourceSQL, feedSource(int64(id))); err != nil {
+			return b, err
+		}
 	}
 	if _, err := t.bump(ctx, "gen"); err != nil {
 		return b, err

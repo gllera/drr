@@ -351,6 +351,27 @@ dialog.srr-mdlg {
       gap: 0.5em;
       margin-top: 0.45em;
    }
+   /* The Categories editor's sources (D137): chips and a feed checklist;
+      a source another branch holds is dimmed and cannot be picked. */
+   & .chip.choice:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+   }
+   & .sources-feeds {
+      display: grid;
+      gap: 0.35em;
+      margin-top: 0.6em;
+      max-height: 14rem;
+      overflow-y: auto;
+   }
+   & .sources-feeds label.check:has(input:disabled) {
+      opacity: 0.45;
+      cursor: not-allowed;
+   }
+   & td.branch .sources {
+      font-size: 0.78rem;
+      font-weight: normal;
+   }
    & .chip.choice {
       cursor: pointer;
       display: inline-flex;

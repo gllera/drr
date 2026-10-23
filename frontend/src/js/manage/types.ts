@@ -65,6 +65,9 @@ export interface CategoryView {
    pos: number
    total: number
    unread: number
+   // The sources the branch claims (D137): tag names and feed ids, always present.
+   tags: string[]
+   feeds: number[]
 }
 
 // The sorter's health and usage (overviewView sorting). Timestamps are unix

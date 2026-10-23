@@ -71,6 +71,12 @@ ORDER BY a.id DESC LIMIT ?`
 	// unsortableCountSQL counts through the partial index alone.
 	unsortableCountSQL = `SELECT count(*) FROM category_sorts INDEXED BY category_sorts_unsortable WHERE state = 2`
 
+	// sortSourcesSQL is each live article's feed and its feed's tag: one
+	// virtual-table scan of the ids, a primary-key probe of articles and one of
+	// feeds each (TestPlanCategorySources).
+	sortSourcesSQL = `SELECT a.id, a.feed_id, coalesce(f.tag, '') FROM json_each(?) j
+JOIN articles a ON a.id = j.value JOIN feeds f ON f.id = a.feed_id`
+
 	sortArticleReadSQL = `SELECT read FROM articles WHERE id = ?`
 	sortDeleteHitsSQL  = `DELETE FROM category_hits WHERE article_id = ? RETURNING category, read`
 	sortInsertHitSQL   = `INSERT INTO category_hits(article_id, category, read) VALUES (?, ?, ?)`
@@ -98,6 +104,32 @@ RETURNING state`
 type SortVerdict struct {
 	ID         int64
 	Categories []int64
+}
+
+// ArticleSource is where an article comes from, which decides the category
+// branch that claims it (D137): its feed and the feed's tag.
+type ArticleSource struct {
+	Feed int64
+	Tag  string
+}
+
+// SortSources maps each id to its article's feed and tag. An id whose article
+// no longer exists is absent. A read: it runs on Store.Read.
+func (t *Tx) SortSources(ctx context.Context, ids []int64) (map[int64]ArticleSource, error) {
+	type row struct {
+		id int64
+		ArticleSource
+	}
+	rows, err := queryAll(ctx, t.tx, func(r *sql.Rows, v *row) error { return r.Scan(&v.id, &v.Feed, &v.Tag) },
+		sortSourcesSQL, jsonInts(ids))
+	if err != nil {
+		return nil, fmt.Errorf("sort sources: %w", err)
+	}
+	out := make(map[int64]ArticleSource, len(rows))
+	for _, r := range rows {
+		out[r.id] = r.ArticleSource
+	}
+	return out, nil
 }
 
 // SortWindowStart is the lowest article id fetched at or after since; ok is
@@ -159,38 +191,57 @@ func (t *Tx) ApplySorts(ctx context.Context, tv int64, vs []SortVerdict) (applie
 	if len(vs) == 0 {
 		return 0, false, nil
 	}
-	cats, err := t.Categories(ctx)
-	if err != nil {
-		return 0, false, err
-	}
-	anc := CategoryAncestors(cats)
 	top, err := t.categoryTop(ctx)
 	if err != nil {
 		return 0, false, err
 	}
-	st, err := t.prepareSortStmts(ctx, sortSortedSQL)
+	d := newDeltas()
+	applied, changed, reached, err := t.writeVerdicts(ctx, tv, vs, top, d)
 	if err != nil {
 		return 0, false, err
 	}
+	if err := d.apply(ctx, t.tx); err != nil {
+		return 0, false, err
+	}
+	if err := t.bumpHitChange(ctx, changed || d.catsMoved(), reached); err != nil {
+		return 0, false, err
+	}
+	return applied, false, nil
+}
+
+// writeVerdicts is ApplySorts' write, shared with the miss fallback
+// (D137) so both give identical hits, roll-up and sorted state: it
+// replaces each verdict's article's hits and sorts row, adding the counter
+// moves to d and reporting whether a hit set changed and whether one did at
+// or below top. The caller has checked tv against ctv, and applies d and
+// bumps.
+func (t *Tx) writeVerdicts(ctx context.Context, tv int64, vs []SortVerdict, top catTop, d *deltas) (applied int, changed, reached bool, err error) {
+	cats, err := t.Categories(ctx)
+	if err != nil {
+		return 0, false, false, err
+	}
+	anc := CategoryAncestors(cats)
+	st, err := t.prepareSortStmts(ctx, sortSortedSQL)
+	if err != nil {
+		return 0, false, false, err
+	}
 	defer st.close()
-	d := newDeltas()
-	var changed, reached bool
 	for _, v := range vs {
 		read, ok, err := st.articleRead(ctx, v.ID)
 		if err != nil {
-			return 0, false, err
+			return 0, false, false, err
 		}
 		if !ok {
 			continue
 		}
 		old, err := st.dropHits(ctx, v.ID, d)
 		if err != nil {
-			return 0, false, err
+			return 0, false, false, err
 		}
 		set := verdictSet(v.Categories, anc)
 		for _, c := range set {
 			if _, err := st.insertHit.ExecContext(ctx, v.ID, c, boolInt(read)); err != nil {
-				return 0, false, fmt.Errorf("article %d: category hit %d: %w", v.ID, c, err)
+				return 0, false, false, fmt.Errorf("article %d: category hit %d: %w", v.ID, c, err)
 			}
 			cd := d.cat(c)
 			cd.total++
@@ -203,17 +254,11 @@ func (t *Tx) ApplySorts(ctx context.Context, tv int64, vs []SortVerdict) (applie
 			reached = reached || top.reaches(v.ID)
 		}
 		if _, err := st.upsert.ExecContext(ctx, v.ID, tv); err != nil {
-			return 0, false, fmt.Errorf("article %d: sorts row: %w", v.ID, err)
+			return 0, false, false, fmt.Errorf("article %d: sorts row: %w", v.ID, err)
 		}
 		applied++
 	}
-	if err := d.apply(ctx, t.tx); err != nil {
-		return 0, false, err
-	}
-	if err := t.bumpHitChange(ctx, changed || d.catsMoved(), reached); err != nil {
-		return 0, false, err
-	}
-	return applied, false, nil
+	return applied, changed, reached, nil
 }
 
 // RecordMisses counts one miss for each id (left out of an answer, or failing
@@ -225,9 +270,12 @@ func (t *Tx) ApplySorts(ctx context.Context, tv int64, vs []SortVerdict) (applie
 // turns unsortable on reaching SortMissLimit, losing its hits (the
 // sentinel's included) with their counters. An id with no article is
 // skipped. unsortable lists the ids that are unsortable after this call, in
-// input order, for the caller's WARN.
-func (t *Tx) RecordMisses(ctx context.Context, tv int64, ids []int64) (unsortable []int64, stale bool, err error) {
-	return t.recordMisses(ctx, tv, ids, nil)
+// input order, for the caller's WARN. An id that reaches the limit and has an
+// entry in fallback is not unsortable: in the same transaction it is sorted as
+// the verdict [fallback[id]], the hits, roll-up and counters ApplySorts writes
+// (D137). A nil map is none.
+func (t *Tx) RecordMisses(ctx context.Context, tv int64, ids []int64, fallback map[int64]int64) (unsortable []int64, stale bool, err error) {
+	return t.recordMisses(ctx, tv, ids, nil, fallback)
 }
 
 // RecordMissesAgain is RecordMisses for `drr category sort --again`
@@ -238,11 +286,11 @@ func (t *Tx) RecordMisses(ctx context.Context, tv int64, ids []int64) (unsortabl
 // unsortable again after one miss, and a pending one would get fewer chances
 // than the limit. An id of first is restarted once; a repeat of it in ids
 // counts as RecordMisses does.
-func (t *Tx) RecordMissesAgain(ctx context.Context, tv int64, ids, first []int64) (unsortable []int64, stale bool, err error) {
-	return t.recordMisses(ctx, tv, ids, first)
+func (t *Tx) RecordMissesAgain(ctx context.Context, tv int64, ids, first []int64, fallback map[int64]int64) (unsortable []int64, stale bool, err error) {
+	return t.recordMisses(ctx, tv, ids, first, fallback)
 }
 
-func (t *Tx) recordMisses(ctx context.Context, tv int64, ids, first []int64) (unsortable []int64, stale bool, err error) {
+func (t *Tx) recordMisses(ctx context.Context, tv int64, ids, first []int64, fallback map[int64]int64) (unsortable []int64, stale bool, err error) {
 	if err := t.mustWrite(); err != nil {
 		return nil, false, err
 	}
@@ -278,6 +326,7 @@ func (t *Tx) recordMisses(ctx context.Context, tv int64, ids, first []int64) (un
 	}
 	d := newDeltas()
 	var changed, reached bool
+	var fell []SortVerdict
 	for _, id := range ids {
 		if _, ok, err := st.articleRead(ctx, id); err != nil {
 			return nil, false, err
@@ -296,6 +345,11 @@ func (t *Tx) recordMisses(ctx context.Context, tv int64, ids, first []int64) (un
 		if state != sortUnsortable {
 			continue
 		}
+		if branch, ok := fallback[id]; ok {
+			// Placed, not unsortable: the verdict path below replaces its hits.
+			fell = append(fell, SortVerdict{ID: id, Categories: []int64{branch}})
+			continue
+		}
 		unsortable = append(unsortable, id)
 		old, err := st.dropHits(ctx, id, d)
 		if err != nil {
@@ -305,6 +359,13 @@ func (t *Tx) recordMisses(ctx context.Context, tv int64, ids, first []int64) (un
 			changed = true
 			reached = reached || top.reaches(id)
 		}
+	}
+	if len(fell) > 0 {
+		_, c, r, err := t.writeVerdicts(ctx, tv, fell, top, d)
+		if err != nil {
+			return nil, false, err
+		}
+		changed, reached = changed || c, reached || r
 	}
 	if err := d.apply(ctx, t.tx); err != nil {
 		return nil, false, err

@@ -26,7 +26,7 @@ import {
    saveDialog,
 } from "./kit"
 import { loadOverview, mutated, overview } from "./overview"
-import type { CategoryView, SortingView } from "./types"
+import type { CategoryView, FeedListView, SortingView } from "./types"
 
 const NAME_MAX_BYTES = 64
 const DESCRIPTION_MAX = 600
@@ -64,7 +64,24 @@ function sortingStatus(s: SortingView): HTMLElement {
    return box
 }
 
-function categoriesTable(cats: CategoryView[]): HTMLTableElement {
+// The muted line under a branch's name, "tags: a, b · feeds: X, Y", "" when
+// the branch claims nothing (D137). A feed the snapshot lacks shows as #id.
+function sourcesLine(c: CategoryView, feedTitles: Map<number, string>): string {
+   const parts: string[] = []
+   if (c.tags.length > 0) parts.push("tags: " + c.tags.join(", "))
+   if (c.feeds.length > 0) parts.push("feeds: " + c.feeds.map((id) => feedTitles.get(id) ?? "#" + id).join(", "))
+   return parts.join(" · ")
+}
+
+// The branch's path, names joined by "/" from the top level down.
+function pathOf(c: CategoryView, byId: Map<number, CategoryView>): string {
+   const names = [c.name]
+   for (let p = byId.get(c.parent); p && names.length < 64; p = byId.get(p.parent)) names.unshift(p.name)
+   return names.join("/")
+}
+
+function categoriesTable(cats: CategoryView[], feeds: FeedListView[]): HTMLTableElement {
+   const feedTitles = new Map(feeds.map((f) => [f.id, f.title]))
    const byId = new Map(cats.map((c) => [c.id, c]))
    const body: HTMLElement[] = []
    for (const c of cats) {
@@ -84,6 +101,8 @@ function categoriesTable(cats: CategoryView[]): HTMLTableElement {
             glyph,
          )
       const name = h("td", { class: "branch" }, c.name)
+      const line = sourcesLine(c, feedTitles)
+      if (line) name.append(h("div", { class: "sources muted" }, line))
       name.style.paddingLeft = `${0.6 + depth * 1.4}em`
       const tr = h(
          "tr",
@@ -149,7 +168,7 @@ export async function showCategoriesDialog(): Promise<void> {
    const statusBox = h("div", {})
    function draw(): void {
       const snap = overview()
-      tableBox.replaceChildren(categoriesTable(snap?.categories ?? []))
+      tableBox.replaceChildren(categoriesTable(snap?.categories ?? [], snap?.feeds ?? []))
       if (snap?.sorting) statusBox.replaceChildren(sortingStatus(snap.sorting))
    }
    const dlg = openDialog(
@@ -197,6 +216,65 @@ function openCategoryEditor(c: CategoryView | null): void {
    for (const x of cats) parentSel.append(h("option", { value: String(x.id) }, "  ".repeat(depthOf(x, byId)) + x.name))
    const err = h("div", { class: "formerr" })
 
+   // The sources (D137): this branch's tags and feeds, picked from every
+   // tag and feed the store has. What another branch holds is disabled and
+   // titled with its path; what this one holds is never disabled. The untagged
+   // bucket is no source. Held names the store no longer lists stay offered, so
+   // they can be let go.
+   const snap = overview()
+   const tagSet = new Set(c?.tags ?? [])
+   const feedSet = new Set(c?.feeds ?? [])
+   const tagHolder = new Map<string, string>()
+   const feedHolder = new Map<number, string>()
+   for (const x of cats) {
+      if (x.id === c?.id) continue
+      for (const t of x.tags) tagHolder.set(t, pathOf(x, byId))
+      for (const f of x.feeds) feedHolder.set(f, pathOf(x, byId))
+   }
+   const tagNames = (snap?.tags ?? []).map((t) => t.tag).filter((t) => t !== "")
+   for (const t of tagSet) if (!tagNames.includes(t)) tagNames.push(t)
+   const tagChips = h("div", { class: "tag-chips sources-tags", role: "group", "aria-label": "Tag sources" })
+   // Built once: a click toggles its own chip in place, so the others (and the
+   // keyboard focus on the clicked one) stay untouched.
+   tagChips.replaceChildren(
+      ...tagNames.map((t) => {
+         const by = tagSet.has(t) ? undefined : tagHolder.get(t)
+         const chip = h(
+            "button",
+            {
+               type: "button",
+               class: `chip choice${tagSet.has(t) ? " active" : ""}`,
+               "aria-pressed": String(tagSet.has(t)),
+               disabled: by !== undefined,
+               title: by !== undefined ? "source of " + by : null,
+               onclick: () => {
+                  if (tagSet.has(t)) tagSet.delete(t)
+                  else tagSet.add(t)
+                  chip.classList.toggle("active", tagSet.has(t))
+                  chip.setAttribute("aria-pressed", String(tagSet.has(t)))
+               },
+            },
+            t,
+         )
+         return chip
+      }),
+   )
+   const feedList = h("div", { class: "sources-feeds" })
+   for (const f of snap?.feeds ?? []) {
+      const by = feedSet.has(f.id) ? undefined : feedHolder.get(f.id)
+      const box = h("input", {
+         type: "checkbox",
+         checked: feedSet.has(f.id),
+         disabled: by !== undefined,
+         title: by !== undefined ? "source of " + by : null,
+         onchange: () => {
+            if (box.checked) feedSet.add(f.id)
+            else feedSet.delete(f.id)
+         },
+      })
+      feedList.append(h("label", { class: "check", title: box.title || null }, box, f.title))
+   }
+
    const save = h(
       "button",
       {
@@ -219,8 +297,19 @@ function openCategoryEditor(c: CategoryView | null): void {
                err,
                () =>
                   c
-                     ? mapi("PUT", "/api/categories/" + c.id, { name, description })
-                     : mapi("POST", "/api/categories", { parent: Number(parentSel.value), name, description }),
+                     ? mapi("PUT", "/api/categories/" + c.id, {
+                          name,
+                          description,
+                          tags: [...tagSet],
+                          feeds: [...feedSet],
+                       })
+                     : mapi("POST", "/api/categories", {
+                          parent: Number(parentSel.value),
+                          name,
+                          description,
+                          tags: [...tagSet],
+                          feeds: [...feedSet],
+                       }),
                (c ? "Updated branch " : "Added branch ") + name,
             )
             if (ok) redraw?.()
@@ -237,6 +326,10 @@ function openCategoryEditor(c: CategoryView | null): void {
       nameIn,
       h("label", { for: "c_desc" }, "Description (tells the sorter what belongs here)"),
       descIn,
+      h("h4", { class: "section-head" }, "Sources"),
+      h("p", { class: "hint" }, "Tags and feeds whose articles are sorted only within this branch."),
+      tagChips,
+      feedList,
       err,
    )
    dlg.append(dialogRow(dlg, save, c ? () => deleteBranch(c, dlg) : null))

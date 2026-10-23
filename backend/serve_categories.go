@@ -24,7 +24,8 @@ const msgNegativeCategoryID = "category id must be 0 or greater"
 // Either is the client's mistake, decided before the store is touched, so it
 // goes out through writeErrStatus as the reader routes' 400s do: writeErr
 // logs every 400 it answers (D113), since it cannot tell a refusal from a
-// store failure, and errValidation is store check's sentinel, not a request's.
+// store failure. (A source refusal is also errValidation, so the CLI exits 4;
+// over HTTP it is the same default 400.)
 func categoryID(w http.ResponseWriter, r *http.Request) (int64, bool) {
 	raw := r.PathValue("id")
 	id, err := strconv.ParseInt(raw, 10, 64)
@@ -41,14 +42,16 @@ func categoryID(w http.ResponseWriter, r *http.Request) (int64, bool) {
 
 func postCategory(w http.ResponseWriter, r *http.Request) {
 	body := struct {
-		Parent      int64  `json:"parent"`
-		Name        string `json:"name"`
-		Description string `json:"description"`
+		Parent      int64    `json:"parent"`
+		Name        string   `json:"name"`
+		Description string   `json:"description"`
+		Tags        []string `json:"tags"`
+		Feeds       []int64  `json:"feeds"`
 	}{Parent: engine.TopLevel}
 	if !decodeJSON(w, r, &body) {
 		return
 	}
-	id, err := addCategory(r.Context(), body.Parent, body.Name, body.Description)
+	id, err := addCategory(r.Context(), engine.NewCategory{Parent: body.Parent, Name: body.Name, Description: body.Description, Tags: body.Tags, Feeds: body.Feeds})
 	if err != nil {
 		writeErr(w, r, err)
 		return
@@ -69,11 +72,15 @@ func putCategory(w http.ResponseWriter, r *http.Request) {
 		Name        *string `json:"name"`
 		Description *string `json:"description"`
 		Pos         *int    `json:"pos"`
+		// Tags and Feeds: absent leaves a list alone, present replaces it
+		// (D137).
+		Tags  *[]string `json:"tags"`
+		Feeds *[]int64  `json:"feeds"`
 	}
 	if !decodeJSON(w, r, &body) {
 		return
 	}
-	if err := updateCategory(r.Context(), id, engine.CategoryPatch{Name: body.Name, Description: body.Description, Pos: body.Pos}); err != nil {
+	if err := updateCategory(r.Context(), id, engine.CategoryPatch{Name: body.Name, Description: body.Description, Pos: body.Pos, Tags: body.Tags, Feeds: body.Feeds}); err != nil {
 		writeErr(w, r, err)
 		return
 	}

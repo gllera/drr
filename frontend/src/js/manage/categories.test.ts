@@ -7,7 +7,7 @@
 
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 import { shimDialog } from "../testkit/dialog"
-import type { CategoryView, OverviewView, SortingView } from "./types"
+import type { CategoryView, FeedListView, OverviewView, SortingView, TagCount } from "./types"
 
 vi.mock("../refresh", () => ({ requestRefresh: vi.fn() }))
 
@@ -41,6 +41,8 @@ const cat = (id: number, parent: number, name: string, pos: number, total: numbe
    pos,
    total,
    unread: 0,
+   tags: [],
+   feeds: [],
 })
 
 // Depth first: Science (Physics, Biology), Sport.
@@ -51,9 +53,27 @@ const TREE: CategoryView[] = [
    cat(4, -1, "Sport", 1, 5),
 ]
 
+const feed = (id: number, title: string, tag = ""): FeedListView => ({
+   id,
+   title,
+   url: `https://example.com/${id}.xml`,
+   tag,
+   fail_streak: 0,
+   last_ok: 0,
+   last_new: 0,
+   total: 0,
+   saved: 0,
+})
+const FEEDS: FeedListView[] = [feed(7, "Ofertitas", "ofertas"), feed(8, "Gizmo Weekly", "tech"), feed(9, "Loose")]
+const TAGS: TagCount[] = [
+   { tag: "", feeds: 1, articles: 0 },
+   { tag: "ofertas", feeds: 1, articles: 0 },
+   { tag: "tech", feeds: 1, articles: 0 },
+]
+
 const snap = (categories: CategoryView[], sorting: Partial<SortingView> = {}): OverviewView => ({
-   feeds: [],
-   tags: [],
+   feeds: FEEDS,
+   tags: TAGS,
    recipes: {},
    categories,
    uncategorized: { total: 0, unread: 0 },
@@ -179,7 +199,11 @@ describe("showCategoriesDialog", () => {
       button(ed, "Save").click()
       await settle()
       expect(writes(calls)).toEqual([
-         { path: "/api/categories", method: "POST", body: { parent: 1, name: "Chemistry", description: "molecules" } },
+         {
+            path: "/api/categories",
+            method: "POST",
+            body: { parent: 1, name: "Chemistry", description: "molecules", tags: [], feeds: [] },
+         },
       ])
       expect(refresh.requestRefresh).toHaveBeenCalledTimes(1)
       expect(dialogs()).toEqual([d])
@@ -233,7 +257,11 @@ describe("showCategoriesDialog", () => {
       await settle()
       expect(ed.querySelector(".formerr")!.textContent).toBe("")
       expect(writes(calls)).toEqual([
-         { path: "/api/categories", method: "POST", body: { parent: -1, name: "Emoji", description: desc } },
+         {
+            path: "/api/categories",
+            method: "POST",
+            body: { parent: -1, name: "Emoji", description: desc, tags: [], feeds: [] },
+         },
       ])
    })
 
@@ -262,7 +290,11 @@ describe("showCategoriesDialog", () => {
       button(ed, "Save").click()
       await settle()
       expect(writes(calls)).toEqual([
-         { path: "/api/categories/2", method: "PUT", body: { name: "Physics", description: "matter and energy" } },
+         {
+            path: "/api/categories/2",
+            method: "PUT",
+            body: { name: "Physics", description: "matter and energy", tags: [], feeds: [] },
+         },
       ])
       expect(refresh.requestRefresh).toHaveBeenCalled()
    })
@@ -385,6 +417,126 @@ describe("showCategoriesDialog", () => {
       const bad = d.querySelector(".sorting-status")!.textContent!
       expect(bad).toContain("overloaded")
       expect(bad).toContain("4 unsortable")
+   })
+})
+
+describe("category sources (D137)", () => {
+   const held = (c: CategoryView, tags: string[], feeds: number[]): CategoryView => ({ ...c, tags, feeds })
+   const chips = (ed: HTMLElement) => [...ed.querySelectorAll<HTMLButtonElement>(".sources-tags button.chip")]
+   const chip = (ed: HTMLElement, tag: string) => chips(ed).find((b) => b.textContent === tag)!
+   const feedBox = (ed: HTMLElement, title: string) =>
+      [...ed.querySelectorAll<HTMLLabelElement>(".sources-feeds label")]
+         .find((l) => l.textContent === title)!
+         .querySelector("input")!
+
+   it("saving sends the chosen tags and feeds, both lists, on POST and on PUT", async () => {
+      const calls = stubFetch({ snap: snap(TREE) })
+      await showCategoriesDialog()
+      button(dialogs()[0], "Add branch").click()
+      let ed = dialogs()[1]
+      // The untagged bucket is no chip.
+      expect(chips(ed).map((b) => b.textContent)).toEqual(["ofertas", "tech"])
+      set(field(ed, "name"), "Deals")
+      chip(ed, "ofertas").click()
+      feedBox(ed, "Loose").click()
+      button(ed, "Save").click()
+      await settle()
+      expect(writes(calls)).toEqual([
+         {
+            path: "/api/categories",
+            method: "POST",
+            body: { parent: -1, name: "Deals", description: "", tags: ["ofertas"], feeds: [9] },
+         },
+      ])
+      calls.length = 0
+      rowBtn(rows(dialogs()[0])[3], "Edit").click()
+      ed = dialogs()[1]
+      button(ed, "Save").click()
+      await settle()
+      expect(writes(calls)).toEqual([
+         { path: "/api/categories/4", method: "PUT", body: { name: "Sport", description: "", tags: [], feeds: [] } },
+      ])
+   })
+
+   it("keeps keyboard focus on a tag chip it toggles, and the other chips untouched", async () => {
+      stubFetch({ snap: snap(TREE) })
+      await showCategoriesDialog()
+      button(dialogs()[0], "Add branch").click()
+      const ed = dialogs()[1]
+      const [first, second] = chips(ed)
+      first.focus()
+      first.click()
+      expect(document.activeElement).toBe(first)
+      expect(chips(ed)[0]).toBe(first)
+      expect(chips(ed)[1]).toBe(second)
+      expect(first.classList.contains("active")).toBe(true)
+      expect(first.getAttribute("aria-pressed")).toBe("true")
+      expect(second.getAttribute("aria-pressed")).toBe("false")
+      first.click()
+      expect(first.classList.contains("active")).toBe(false)
+      expect(first.getAttribute("aria-pressed")).toBe("false")
+   })
+
+   it("feed id 0 is a source like any other: sent, shown checked, named in the table", async () => {
+      const zero = { ...snap(TREE), feeds: [feed(0, "Zeroth"), ...FEEDS] }
+      const cur = { snap: zero }
+      const calls = stubFetch(cur)
+      await showCategoriesDialog()
+      button(dialogs()[0], "Add branch").click()
+      let ed = dialogs()[1]
+      set(field(ed, "name"), "Deals")
+      feedBox(ed, "Zeroth").click()
+      button(ed, "Save").click()
+      await settle()
+      expect(writes(calls)[0].body).toEqual({ parent: -1, name: "Deals", description: "", tags: [], feeds: [0] })
+      button(dialogs()[0], "Close").click()
+
+      invalidate()
+      cur.snap = { ...zero, categories: [held(TREE[0], [], [0]), ...TREE.slice(1)] }
+      await showCategoriesDialog()
+      const r = rows(dialogs()[0])
+      expect(r[0].querySelector("td.branch .sources")!.textContent).toBe("feeds: Zeroth")
+      rowBtn(r[0], "Edit").click()
+      ed = dialogs()[1]
+      expect(feedBox(ed, "Zeroth").checked).toBe(true)
+      expect(feedBox(ed, "Loose").checked).toBe(false)
+   })
+
+   it("reopening shows the held sources selected, and they stay selectable", async () => {
+      stubFetch({ snap: snap([held(TREE[0], ["ofertas"], [7]), ...TREE.slice(1)]) })
+      await showCategoriesDialog()
+      rowBtn(rows(dialogs()[0])[0], "Edit").click()
+      const ed = dialogs()[1]
+      expect(chip(ed, "ofertas").getAttribute("aria-pressed")).toBe("true")
+      expect(chip(ed, "ofertas").disabled).toBe(false)
+      expect(chip(ed, "tech").getAttribute("aria-pressed")).toBe("false")
+      expect(feedBox(ed, "Ofertitas").checked).toBe(true)
+      expect(feedBox(ed, "Ofertitas").disabled).toBe(false)
+      expect(feedBox(ed, "Loose").checked).toBe(false)
+   })
+
+   it("a source another branch holds is disabled and titled with that branch's path", async () => {
+      const tree = [TREE[0], held(TREE[1], ["tech"], [8]), TREE[2], TREE[3]]
+      stubFetch({ snap: snap(tree) })
+      await showCategoriesDialog()
+      rowBtn(rows(dialogs()[0])[3], "Edit").click()
+      const ed = dialogs()[1]
+      expect(chip(ed, "tech").disabled).toBe(true)
+      expect(chip(ed, "tech").title).toBe("source of Science/Physics")
+      expect(chip(ed, "ofertas").disabled).toBe(false)
+      expect(feedBox(ed, "Gizmo Weekly").disabled).toBe(true)
+      expect(feedBox(ed, "Gizmo Weekly").title).toBe("source of Science/Physics")
+      expect(feedBox(ed, "Loose").disabled).toBe(false)
+   })
+
+   it("the table shows a muted sources line only for a branch with sources", async () => {
+      stubFetch({ snap: snap([held(TREE[0], ["ofertas"], [7]), ...TREE.slice(1)]) })
+      await showCategoriesDialog()
+      const r = rows(dialogs()[0])
+      const line = r[0].querySelector<HTMLElement>("td.branch .sources")!
+      expect(line.textContent).toBe("tags: ofertas · feeds: Ofertitas")
+      expect(line.classList.contains("muted")).toBe(true)
+      expect(r.slice(1).map((tr) => tr.querySelector(".sources"))).toEqual([null, null, null])
    })
 })
 

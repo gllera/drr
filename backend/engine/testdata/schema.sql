@@ -2,7 +2,7 @@
 -- (backend/engine/schema_test.go); regenerate with `go test ./engine -run TestSchemaGolden
 -- -update` from backend/ and review the diff. Each object's sql is the text sqlite_schema
 -- stores, verbatim; a shadow table, sqlite_sequence and an automatic index are SQLite's own.
--- user_version 7, application_id 0x64727200
+-- user_version 8, application_id 0x64727200
 
 -- table article_assets
 CREATE TABLE article_assets(article_id INTEGER NOT NULL, key TEXT NOT NULL,
@@ -174,6 +174,12 @@ CREATE INDEX category_sorts_unsortable ON category_sorts(article_id) WHERE state
 -- PRAGMA index_xinfo: seqno|cid|name|desc|coll|key
 --   0|0|article_id|0|BINARY|1
 --   1|-1||0|BINARY|0
+
+-- table category_sources
+CREATE TABLE category_sources(src TEXT PRIMARY KEY, category INTEGER NOT NULL) WITHOUT ROWID;
+-- PRAGMA table_xinfo: cid|name|type|notnull|dflt_value|pk|hidden
+--   0|src|TEXT|1||1|0
+--   1|category|INTEGER|1||0|0
 
 -- table feeds
 CREATE TABLE feeds(

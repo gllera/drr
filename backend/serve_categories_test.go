@@ -167,7 +167,7 @@ func TestOverviewCarriesCategoriesAndSortingOff(t *testing.T) {
 	if err := updateCategory(ctx, 0, engine.CategoryPatch{Description: &desc}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := addCategory(ctx, 0, "space", "Rockets"); err != nil {
+	if _, err := addCategory(ctx, engine.NewCategory{Parent: 0, Name: "space", Description: "Rockets"}); err != nil {
 		t.Fatal(err)
 	}
 	rec := doReq(t, newMux(), "GET", "/api/overview", "")

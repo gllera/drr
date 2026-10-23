@@ -169,8 +169,24 @@ give unsortable articles another try without editing the tree. Every article get
 afresh in the run, so one the model leaves out is sent again until it is sorted or unsortable once
 more. `--until` closes the range (default now) and `--calls` sets the calls per round.
 
-The tree travels in `drr store export` and `store import`; the article-to-branch sorting is derived
-state and is not exported.
+**Sources** (D137). A branch may claim tags and feeds as its sources (`drr category add|set
+--tags a,b --feeds 3,7`, the Categories dialog's Sources section, `drr_set_category`); `--tags=` or
+`--feeds=` clears one list, and an absent flag leaves it. An article's scope is the branch claiming
+its feed, else the branch claiming its feed's tag (an exact match, as the reader's tag lane matches),
+else none. A scoped article is sorted only within that branch: when the branch has no sub-branches,
+the article is placed there by drr with no API call; otherwise it goes in a call that offers only
+the branch's subtree, and an empty answer places it on the branch itself, never on "No category".
+A scoped article never becomes unsortable: at its third miss it is placed on its scope. An unscoped
+article is sorted as before over the whole tree, claiming branches included (a claim routes its
+sources' articles and fences nothing, so a branch with sources stays an "open" branch the model may
+choose for any article). Each tag or feed is claimed by at most one branch (a second claim is
+refused, naming the holder), a branch holds at most 32 sources, and a feed source must exist.
+Deleting a branch or a feed releases its sources. Changing a branch's sources is a tree edit: it
+makes the recent articles candidates again. Changing a feed's tag is not: its articles are re-sorted
+only after the next tree edit or `drr category sort --again`.
+
+The tree and its sources travel in `drr store export` and `store import` (a branch's feed sources
+are feed URLs there; in an import document an absent `tags` or `feeds` leaves the branch's list alone and `"tags": []` clears it, and an export omits empty lists); the article-to-branch sorting is derived state and is not exported.
 
 `MemoryDenyWriteExecute=yes` suits drr itself (pure Go, no cgo); relax it only if an external
 ingest, pipe or asset command you configure needs to map executable memory. A `MemoryMax=` above

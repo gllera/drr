@@ -7,6 +7,7 @@ import (
 	"math"
 	"os"
 	"os/signal"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -36,10 +37,22 @@ type categoryView struct {
 	Pos         int    `json:"pos" yaml:"pos"`
 	Total       int64  `json:"total" yaml:"total"`
 	Unread      int64  `json:"unread" yaml:"unread"`
+	// Tags and Feeds are the sources the branch claims (D137), always
+	// present, [] when none.
+	Tags  []string `json:"tags" yaml:"tags"`
+	Feeds []int64  `json:"feeds" yaml:"feeds"`
 }
 
 func viewOfCategory(c engine.Category) categoryView {
-	return categoryView{ID: c.ID, Parent: c.Parent, Name: c.Name, Description: c.Description, Pos: c.Pos, Total: c.Total, Unread: c.Unread}
+	return categoryView{ID: c.ID, Parent: c.Parent, Name: c.Name, Description: c.Description, Pos: c.Pos, Total: c.Total, Unread: c.Unread,
+		Tags: nonNil(c.Tags), Feeds: nonNil(c.Feeds)}
+}
+
+func nonNil[T any](s []T) []T {
+	if s == nil {
+		return []T{}
+	}
+	return s
 }
 
 // categoryLsView is a branch with its a/b/c path, what ls prints.
@@ -74,10 +87,17 @@ type CategoryAddCmd struct {
 	Parent      int64    `help:"Parent branch id (-1, the default, is the top level)." default:"-1"`
 	Name        string   `arg:"" help:"Branch name: 1 to 64 bytes, no '/' or control characters, unique among its siblings."`
 	Description []string `arg:"" optional:"" help:"What belongs in this branch: the instructions the model follows (at most 600 characters)."`
+	Tags        *string  `help:"Tags the branch claims as sources, comma separated: its articles are sorted only within its subtree."`
+	Feeds       *string  `help:"Feed ids the branch claims as sources, comma separated."`
 }
 
 func (o *CategoryAddCmd) Run() error {
-	id, err := addCategory(context.Background(), o.Parent, o.Name, strings.Join(o.Description, " "))
+	nc := engine.NewCategory{Parent: o.Parent, Name: o.Name, Description: strings.Join(o.Description, " ")}
+	var err error
+	if nc.Tags, nc.Feeds, err = parseSources(o.Tags, o.Feeds); err != nil {
+		return err
+	}
+	id, err := addCategory(context.Background(), nc)
 	if err != nil {
 		return err
 	}
@@ -85,19 +105,58 @@ func (o *CategoryAddCmd) Run() error {
 	return err
 }
 
+// parseSources reads the --tags and --feeds flags: nil for an absent flag,
+// an empty list for an empty one (which clears on set).
+func parseSources(tags, feeds *string) (ts []string, fs []int64, err error) {
+	if tags != nil {
+		ts = []string{}
+		if *tags != "" {
+			for _, t := range strings.Split(*tags, ",") {
+				ts = append(ts, strings.TrimSpace(t))
+			}
+		}
+	}
+	if feeds != nil {
+		fs = []int64{}
+		if *feeds != "" {
+			for _, f := range strings.Split(*feeds, ",") {
+				n, err := strconv.ParseInt(strings.TrimSpace(f), 10, 64)
+				if err != nil {
+					return nil, nil, fmt.Errorf("--feeds: %q is not a feed id", f)
+				}
+				fs = append(fs, n)
+			}
+		}
+	}
+	return ts, fs, nil
+}
+
 // CategorySetCmd changes the fields it is given.
 type CategorySetCmd struct {
 	ID          int64   `arg:"" help:"Branch id."`
 	Name        *string `help:"New name."`
 	Description *string `help:"New description."`
+	Tags        *string `help:"Replace the tag sources, comma separated; --tags= clears them, an absent flag leaves them."`
+	Feeds       *string `help:"Replace the feed sources (ids), comma separated; --feeds= clears them, an absent flag leaves them."`
 	Pos         *int    `help:"New place among its siblings: 0 is first, and a place past the last is the last. The siblings are renumbered 0, 1, 2… in the new order."`
 }
 
 func (o *CategorySetCmd) Run() error {
-	if o.Name == nil && o.Description == nil && o.Pos == nil {
-		return errors.New("category set: nothing to change; give --name, --description or --pos")
+	if o.Name == nil && o.Description == nil && o.Pos == nil && o.Tags == nil && o.Feeds == nil {
+		return errors.New("category set: nothing to change; give --name, --description, --pos, --tags or --feeds")
 	}
-	return updateCategory(context.Background(), o.ID, engine.CategoryPatch{Name: o.Name, Description: o.Description, Pos: o.Pos})
+	ts, fs, err := parseSources(o.Tags, o.Feeds)
+	if err != nil {
+		return err
+	}
+	p := engine.CategoryPatch{Name: o.Name, Description: o.Description, Pos: o.Pos}
+	if o.Tags != nil {
+		p.Tags = &ts
+	}
+	if o.Feeds != nil {
+		p.Feeds = &fs
+	}
+	return updateCategory(context.Background(), o.ID, p)
 }
 
 // CategoryRmCmd deletes a branch and its subtree.

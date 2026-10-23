@@ -18,14 +18,16 @@ import (
 
 // mcpCategory is one branch of drr_list_categories and drr_set_category.
 type mcpCategory struct {
-	ID          int64  `json:"id" jsonschema:"The branch's id: permanent, never reused. Feed it to drr_list_articles as category_id, to drr_mark_lane_read as c:<id>, or to drr_set_category and drr_remove_category."`
-	Parent      int64  `json:"parent" jsonschema:"The parent branch's id; -1 for a top-level branch."`
-	Path        string `json:"path" jsonschema:"The branch's path from the top, names joined by /."`
-	Name        string `json:"name" jsonschema:"The branch's name."`
-	Description string `json:"description" jsonschema:"What belongs in the branch: the instructions the sorter follows."`
-	Pos         int    `json:"pos" jsonschema:"Its place among its siblings, 0 first."`
-	Total       int64  `json:"total" jsonschema:"Articles in the branch, its sub-branches' included."`
-	Unread      int64  `json:"unread" jsonschema:"Unread articles among them."`
+	ID          int64    `json:"id" jsonschema:"The branch's id: permanent, never reused. Feed it to drr_list_articles as category_id, to drr_mark_lane_read as c:<id>, or to drr_set_category and drr_remove_category."`
+	Parent      int64    `json:"parent" jsonschema:"The parent branch's id; -1 for a top-level branch."`
+	Path        string   `json:"path" jsonschema:"The branch's path from the top, names joined by /."`
+	Name        string   `json:"name" jsonschema:"The branch's name."`
+	Description string   `json:"description" jsonschema:"What belongs in the branch: the instructions the sorter follows."`
+	Pos         int      `json:"pos" jsonschema:"Its place among its siblings, 0 first."`
+	Total       int64    `json:"total" jsonschema:"Articles in the branch, its sub-branches' included."`
+	Unread      int64    `json:"unread" jsonschema:"Unread articles among them."`
+	Tags        []string `json:"tags" jsonschema:"The tags the branch claims as sources: their articles are sorted only within its subtree."`
+	Feeds       []int64  `json:"feeds" jsonschema:"The ids of the feeds the branch claims as sources."`
 }
 
 // mcpSorting is the sorter's health as the overview carries it, less the
@@ -49,7 +51,7 @@ func viewOfMCPSorting(s *sortStatusView) mcpSorting {
 }
 
 func mcpCategoryOf(c engine.Category, paths map[int64]string) mcpCategory {
-	return mcpCategory{ID: c.ID, Parent: c.Parent, Path: paths[c.ID], Name: c.Name, Description: c.Description, Pos: c.Pos, Total: c.Total, Unread: c.Unread}
+	return mcpCategory{ID: c.ID, Parent: c.Parent, Path: paths[c.ID], Name: c.Name, Description: c.Description, Pos: c.Pos, Total: c.Total, Unread: c.Unread, Tags: nonNil(c.Tags), Feeds: nonNil(c.Feeds)}
 }
 
 type listCategoriesIn struct{}
@@ -91,11 +93,13 @@ func mcpListCategories(ctx context.Context, _ *mcp.CallToolRequest, _ listCatego
 }
 
 type setCategoryIn struct {
-	ID          *int64  `json:"id,omitzero" jsonschema:"The branch to change. Omit it to add a new branch."`
-	Parent      *int64  `json:"parent,omitzero" jsonschema:"Adding only: the parent branch's id; omit or -1 for a top-level branch. A branch cannot be moved to another parent."`
-	Name        *string `json:"name,omitzero" jsonschema:"The branch's name: 1 to 64 bytes, no / or control characters, unique among its siblings. Required when adding."`
-	Description *string `json:"description,omitzero" jsonschema:"What belongs in the branch: the instructions the sorter follows, at most 600 characters. Changing any name or description makes the sorter re-judge articles."`
-	Pos         *int    `json:"pos,omitzero" jsonschema:"The branch's place among its siblings, 0 first: it moves there and its siblings are renumbered 0, 1, 2… in the new order; a place past the last is the last. Omit it to append a new branch, or to keep an existing one where it is."`
+	ID          *int64    `json:"id,omitzero" jsonschema:"The branch to change. Omit it to add a new branch."`
+	Parent      *int64    `json:"parent,omitzero" jsonschema:"Adding only: the parent branch's id; omit or -1 for a top-level branch. A branch cannot be moved to another parent."`
+	Name        *string   `json:"name,omitzero" jsonschema:"The branch's name: 1 to 64 bytes, no / or control characters, unique among its siblings. Required when adding."`
+	Description *string   `json:"description,omitzero" jsonschema:"What belongs in the branch: the instructions the sorter follows, at most 600 characters. Changing any name or description makes the sorter re-judge articles."`
+	Pos         *int      `json:"pos,omitzero" jsonschema:"The branch's place among its siblings, 0 first: it moves there and its siblings are renumbered 0, 1, 2… in the new order; a place past the last is the last. Omit it to append a new branch, or to keep an existing one where it is."`
+	Tags        *[]string `json:"tags,omitzero" jsonschema:"The tags the branch claims as sources, each claimed by at most one branch: articles of a source are sorted only within the branch's subtree. Omit to leave them, [] to clear them; at most 32 tags and feeds together."`
+	Feeds       *[]int64  `json:"feeds,omitzero" jsonschema:"The ids of the feeds the branch claims as sources, each claimed by at most one branch. Omit to leave them, [] to clear them."`
 }
 
 type setCategoryOut struct {
@@ -133,8 +137,8 @@ func mcpSetCategory(ctx context.Context, _ *mcp.CallToolRequest, in setCategoryI
 		if in.Parent != nil {
 			return fail(errors.New("a branch cannot be moved to another parent: remove it and add it under the new parent"))
 		}
-		if name == nil && desc == nil && in.Pos == nil {
-			return fail(errors.New("nothing to change: give name, description or pos"))
+		if name == nil && desc == nil && in.Pos == nil && in.Tags == nil && in.Feeds == nil {
+			return fail(errors.New("nothing to change: give name, description, pos, tags or feeds"))
 		}
 		if name != nil {
 			if err := validateCategoryName(*name); err != nil {
@@ -147,6 +151,11 @@ func mcpSetCategory(ctx context.Context, _ *mcp.CallToolRequest, in setCategoryI
 			}
 		}
 	}
+	if in.Tags != nil {
+		if err := validateCategorySources(*in.Tags); err != nil {
+			return fail(err)
+		}
+	}
 	var out setCategoryOut
 	err := withDBCtx(ctx, true, func(ctx context.Context, db *DB) error {
 		var id int64
@@ -156,8 +165,8 @@ func mcpSetCategory(ctx context.Context, _ *mcp.CallToolRequest, in setCategoryI
 				parent = *in.Parent
 			}
 			var err error
-			if id, err = db.tx.AddCategory(ctx, engine.NewCategory{Parent: parent, Name: *name, Description: orZero(desc)}); err != nil {
-				return err
+			if id, err = db.tx.AddCategory(ctx, engine.NewCategory{Parent: parent, Name: *name, Description: orZero(desc), Tags: orZero(in.Tags), Feeds: orZero(in.Feeds)}); err != nil {
+				return sourceRefusal(err)
 			}
 			if in.Pos != nil {
 				if _, err := db.tx.UpdateCategory(ctx, id, engine.CategoryPatch{Pos: in.Pos}); err != nil {
@@ -166,8 +175,8 @@ func mcpSetCategory(ctx context.Context, _ *mcp.CallToolRequest, in setCategoryI
 			}
 		} else {
 			id = *in.ID
-			if _, err := db.tx.UpdateCategory(ctx, id, engine.CategoryPatch{Name: name, Description: desc, Pos: in.Pos}); err != nil {
-				return err
+			if _, err := db.tx.UpdateCategory(ctx, id, engine.CategoryPatch{Name: name, Description: desc, Pos: in.Pos, Tags: in.Tags, Feeds: in.Feeds}); err != nil {
+				return sourceRefusal(err)
 			}
 		}
 		// Read back in the same session: the branch as stored, its path included.

@@ -90,8 +90,9 @@ are in [`backend/docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md). Read the section 
   classifier: `categorizeFlags`, the cached system prompt, the schema-held answer, the key file,
   `errCategorizeConfig` and `errCategorizeTransient`) and `sorter.go` (the rounds `drr serve` runs
   after startup and every fetch cycle, `kickSorter`, probe-first isolation, the `--again` scope);
-  the engine's half is `engine/categories.go` (the tree) and `engine/sorting.go` (`ApplySorts`,
-  `RecordMisses`, the hits and counters).
+  `category_scope.go` (D137: the scope index and a scope's subtree); the engine's half is
+  `engine/categories.go` (the tree and its sources) and `engine/sorting.go` (`ApplySorts`,
+  `RecordMisses`, the hits and counters, `SortSources`).
 
 ## Invariants (preserve when editing)
 
@@ -172,7 +173,7 @@ Spec §2.3, §3.3–§3.5 and §2.6 have the reasons; these are the rules an ord
   without the remote mark is local (the CLI, stdio `drr mcp`) and may add one. The srr fix's
   attack corpus in `cmd_serve_test.go` stays byte-identical (3b-d); new reader-route cases go in
   `serve_contract_test.go`.
-- **Categories** (D136; schema 7): a sorted article holds a `category_hits` row per
+- **Categories** (D136; schema 8): a sorted article holds a `category_hits` row per
   answered branch **and per live ancestor of one**, rolled up at write, so a lane is one range
   scan and counts need no tree walk; an empty answer is one hit on the sentinel `NoCategory` = -1,
   a real row of `categories` that is the root and "No category", and an unsortable article holds
@@ -180,12 +181,19 @@ Spec §2.3, §3.3–§3.5 and §2.6 have the reasons; these are the rules an ord
   branches moves it, and `ApplySorts`/`RecordMisses` compare the version the answer was made under
   with `ctv` inside their own transaction and write nothing when it moved. **A sorting round never
   runs inside a transaction and never holds a fetch slot**: it reads, calls the API with no session
-  open, then writes one short session. `cgen` moves only when a write adds or removes a hit of an
+  open, then writes one short session (code placements: sessions of at most `sortBatch` verdicts, never inside a call's). `cgen` moves only when a write adds or removes a hit of an
   article at or below the highest `category_hits` article id at its start (a re-sort, a tree
   edit's re-sort; a normal round's articles are all above it); expiry and feed
   deletion release hits and move `gen`, not `cgen`. Every write that changes hits or counters
   bumps `gen`. Categories' API settings (key, model, effort) are configuration only: neither
   `/api/*` nor MCP can read or set them, and `drr_overview` over MCP omits `sorting.model`.
+  **Sources** (D137; `category_sources`, one row per claimed tag or feed, claimed by at most
+  one branch): an article's scope is the branch claiming its feed, else the branch claiming its
+  feed's tag, else none, and a scoped article is placed only within the scope's subtree (a leaf
+  scope by code with no call, an empty answer in a scoped call is the scope itself) and never
+  becomes unsortable (the miss limit places it on its scope). An unscoped article sees the whole
+  tree, claiming branches included. A change of a branch's sources moves `ctv` and `gen`; deleting
+  a branch or a feed releases its sources; a feed's tag change moves nothing.
 - **Nothing under the MCP surface writes to stdout**: stdio `drr mcp` speaks JSON-RPC there
   (`mcp.go`).
 - **Exported names keep srr's spelling** (D24): `SRR_ASSET_DIR` for external pipe steps,
@@ -251,7 +259,7 @@ masked.
 - **Categories.** `engine/categories_test.go` and `sorting_test.go` (tree, hits, counters, `cgen`),
   `sorter_test.go` (rounds, isolation and outages against an `httptest.Server` standing in for
   the Claude API: tests never reach the real one), `categorize_test.go`, `cmd_category_test.go`,
-  `serve_categories_test.go`, `mcp_categories_test.go`; the plan gate and `perfdb` cover the
+  `category_scope_test.go`, `category_sources_surfaces_test.go`, `serve_categories_test.go`, `mcp_categories_test.go`; the plan gate and `perfdb` cover the
   category statements and write ceilings.
 - **Probes.** `TestFTSMergeProbe` (`DRR_FTS_PROBE`) and `TestHTMLAmplifyProbe` (`DRR_HTML_PROBE`)
   measure over a copy of a data dir and are skipped without their variable: measurements, never

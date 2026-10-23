@@ -207,7 +207,13 @@ type classifyUsage struct {
 // is the response's whenever one arrived, a failed call's (a refusal, a
 // max_tokens stop) included, since those tokens are billed too; it is zero
 // when no response did.
-func (c *classifier) classify(ctx context.Context, tree []treePath, arts []sortArticle) (map[int64][]int64, classifyUsage, error) {
+//
+// A nil scope is the whole tree's call. A scoped call (D137) holds
+// articles that all belong to the branch scope: tree is subtree(…, scope),
+// and the system text says so after the tree (categorizeSystem). The scope's
+// own path is not in the enum, so the caller reads an empty verdict as the
+// scope itself.
+func (c *classifier) classify(ctx context.Context, tree []treePath, scope *treePath, arts []sortArticle) (map[int64][]int64, classifyUsage, error) {
 	var use classifyUsage
 	if len(tree) == 0 {
 		return nil, use, errors.New("categorize: an empty tree sorts nothing")
@@ -223,7 +229,7 @@ func (c *classifier) classify(ctx context.Context, tree []treePath, arts []sortA
 		Model:     anthropic.Model(c.model),
 		MaxTokens: categorizeMaxTokens,
 		System: []anthropic.TextBlockParam{{
-			Text:         categorizePrompt(tree),
+			Text:         categorizeSystem(tree, scope),
 			CacheControl: anthropic.NewCacheControlEphemeralParam(),
 		}},
 		Messages: []anthropic.MessageParam{
@@ -417,6 +423,30 @@ func categorizePrompt(tree []treePath) string {
 		}
 		b.WriteByte('\n')
 	}
+	return b.String()
+}
+
+// categorizeSystem is a call's system text: categorizePrompt over tree, and
+// for a scoped call (D137) a blank line and the scope line, which
+// names the scope's path and, when it has one, its description, collapsed
+// onto the line as a branch's is. The whole text is the call's one cached
+// system block, so each scope's prompt and tree stay one cached prefix.
+func categorizeSystem(tree []treePath, scope *treePath) string {
+	p := categorizePrompt(tree)
+	if scope == nil {
+		return p
+	}
+	var b strings.Builder
+	b.WriteString(p)
+	b.WriteString("\nEvery article below already belongs to the branch \"")
+	b.WriteString(scope.Path)
+	b.WriteByte('"')
+	if d := strings.Join(strings.Fields(scope.Description), " "); d != "" {
+		b.WriteString(" (")
+		b.WriteString(d)
+		b.WriteByte(')')
+	}
+	b.WriteString(". Choose among its sub-branches only; give none when no sub-branch fits.")
 	return b.String()
 }
 
