@@ -3,7 +3,7 @@
 // The SETTINGS menu is the ··· button's card (.srr-settings, the phone list's
 // left edge and the split list pane's controls), in four groups by scope: this
 // lane (search, mark all read), this device (the reading and image-proxy
-// dialogs), the server (the three management surfaces — the picker's Manage
+// dialogs, the category-mode toggle), the server (the three management surfaces — the picker's Manage
 // mode, Recipes, Maintenance; admin-integration design §4) and help (the
 // shortcuts card), over the freshness status footer. The
 // MARK menu is the reader's next pill: mark all read and mark unread,
@@ -24,6 +24,7 @@ import {
    type MenuItem,
 } from "./dropdown"
 import { el } from "./els"
+import { showCategoriesDialog } from "./manage/categories"
 import { showMaintenanceDialog } from "./manage/maintenance"
 import { showRecipesDialog } from "./manage/recipes"
 import * as nav from "./nav"
@@ -101,7 +102,7 @@ export function bindMarkMenu(anchor: HTMLElement): void {
 // Four groups, separated by rules and ordered by how often each is reached for:
 //
 //   this lane     Search articles… · [Mark all as read]
-//   this device   Reading… · Image proxy…  (device preferences)
+//   this device   Reading… · Image proxy… · Categories instead of tags  (device preferences)
 //   the server    Manage feeds… · Recipes… · Maintenance…  (operator surfaces,
 //                 writes shared config — set apart from the device rows above)
 //   help          Shortcuts and gestures…, next to the status footer (freshness,
@@ -124,9 +125,17 @@ function settingsMenuItems(): MenuItem[] {
       { separator: true },
       { label: "Reading…", action: showReadingDialog },
       { label: "Image proxy…", action: showImgProxyDialog },
+      // Per device (design §6.3): the sheet and the rotation list the category
+      // tree instead of tags and feeds.
+      {
+         label: "Categories instead of tags",
+         checked: nav.isCategoryMode(),
+         action: () => nav.setCategoryMode(!nav.isCategoryMode()),
+      },
       { separator: true },
       { label: "Manage feeds…", action: () => picker.openManage() },
       { label: "Recipes…", action: () => void showRecipesDialog() },
+      { label: "Categories…", action: () => void showCategoriesDialog() },
       { label: "Maintenance…", action: () => void showMaintenanceDialog() },
       { separator: true },
       // The shortcuts card's pointer home (RDR10). `?` opens the same card, but a

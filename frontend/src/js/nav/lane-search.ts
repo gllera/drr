@@ -8,16 +8,50 @@ import type { Anchor, LaneSpec, WindowDeps } from "../core-types"
 import { openSearch, type LaneView } from "./window"
 
 let current: AbortController | null = null
+// A second open of the search shown, still out (reopenSearchLane).
+let beside: AbortController | null = null
 
 // Opens a search view at its newest match, or at a #pos's id (D88),
-// superseding the one still loading. An aborted request rejects with the
-// transport's own error (api.isAbort), which nav follows to the lane that
-// replaced it.
+// superseding the one still loading, and a reopen still out. An aborted
+// request rejects with the transport's own error (api.isAbort), which nav
+// follows to the lane that replaced it.
 export function openSearchLane(deps: WindowDeps, spec: LaneSpec, anchor: Anchor = "newest"): Promise<LaneView> {
    current?.abort()
+   beside?.abort()
+   beside = null
    const mine = new AbortController()
    current = mine
    return openSearch(deps, spec, mine.signal, anchor)
+}
+
+// A search opened again beside the one shown (nav's reopen of a search scoped
+// to a category lane, D136), under a controller of its own, so the
+// shown view keeps paging while it is out and after it failed. `adopt` makes
+// it the current search, aborting the shown view's pages; `drop` aborts it
+// and leaves the shown one current. The next query, a newer reopen and
+// leaving search abort it too.
+export interface Reopened {
+   readonly view: Promise<LaneView>
+   adopt(): void
+   drop(): void
+}
+
+export function reopenSearchLane(deps: WindowDeps, spec: LaneSpec, anchor: Anchor): Reopened {
+   beside?.abort()
+   const mine = new AbortController()
+   beside = mine
+   return {
+      view: openSearch(deps, spec, mine.signal, anchor),
+      adopt: () => {
+         if (beside === mine) beside = null
+         if (current !== mine) current?.abort()
+         current = mine
+      },
+      drop: () => {
+         if (beside === mine) beside = null
+         mine.abort()
+      },
+   }
 }
 
 // The signal of the search view opened last — the active one while a search
@@ -31,4 +65,6 @@ export function searchSignal(): AbortSignal | undefined {
 export function abortSearch(): void {
    current?.abort()
    current = null
+   beside?.abort()
+   beside = null
 }

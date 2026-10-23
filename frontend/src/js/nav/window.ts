@@ -102,9 +102,9 @@ export interface LaneView {
    ahead(id: number): number
    lookahead(id: number, dir: Dir, n: number): number[] // resident prefetch targets, nearest first (§6.7)
    // The lane test the pills' subtraction and mark-all-read's `covers` share:
-   // by feed for all, f: and t:; by window membership for w: and search (a feed
-   // cannot say whether an article is a watch hit or a match); membership for
-   // ★ Saved.
+   // by feed for all, f: and t:; by window membership for w:, c: and search (a
+   // feed cannot say whether an article is a watch hit, in a branch or a
+   // match); membership for ★ Saved.
    inLane(id: number, feed: number): boolean
 
    // "The newest card shown" (spec §5.2), mark-all-read's upto (D66-rdr-32): the
@@ -567,7 +567,9 @@ class OrderedWindow implements LaneView {
    // prove existed when it was answered — its own cards, the at-card, the
    // after= cursor, and the top of every range no newer than its gen — never to
    // +∞: pages can arrive out of answer order, and an id allocated after this
-   // page was answered is not covered by it.
+   // page was answered is not covered by it. A category lane also gains and
+   // loses members below what a page covered; nav reopens its view when the
+   // server's cgen says so (D136).
    private coverage(page: Page, cursor: Cursor): Cov {
       const ids = page.cards.map((c) => c.id)
       const min = ids.length > 0 ? Math.min(...ids) : Infinity

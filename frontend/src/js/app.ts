@@ -723,15 +723,17 @@ function pickTokens(token: string): string[] {
 
 // The header ★'s target (D84, "★ is a modifier on the lane"): a saved lane
 // goes back to its scope — the plain queue to All; a single feed or tag lane
-// to its own saved set; All, a watch lane (no saved count a rule could show),
-// a search and every other spelling to the plain queue.
+// to its own saved set; All, a watch or category lane (no saved count a rule
+// or a branch could show, D136), a search and every other spelling
+// to the plain queue.
 function savedToggleTokens(): string[] {
    if (nav.getCurrentFilterKey() === nav.SAVED_TOKEN) {
       const scope = nav.savedScope()
       return scope === "" ? [] : [scope]
    }
    const lane = model.laneTokens()
-   if (lane.length === 1 && !nav.isWatchKey(lane[0]) && !nav.isSearchFilter()) return [nav.SAVED_TOKEN, lane[0]]
+   if (lane.length === 1 && !nav.isWatchKey(lane[0]) && !nav.isCategoryKey(lane[0]) && !nav.isSearchFilter())
+      return [nav.SAVED_TOKEN, lane[0]]
    return [nav.SAVED_TOKEN]
 }
 

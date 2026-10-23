@@ -27,6 +27,11 @@ const data = vi.hoisted(() => ({
    lastFetchedAt: vi.fn(() => 0),
    // The keyword-watchlist roster, state.watch: "no rules" by default.
    watchRules: vi.fn<() => Record<string, IWatchStateWire>>(() => ({})),
+   // The category tree, depth first (data.categories), and whether sorting has
+   // an API key (the state's csort).
+   categories: vi.fn<() => Array<{ id: number; parent: number; name: string; depth: number }>>(() => []),
+   categorySorting: vi.fn(() => true),
+   categoryLabel: (id: number) => (id === -1 ? "No category" : `branch ${id}`),
 }))
 vi.mock("./data", () => data)
 
@@ -40,6 +45,7 @@ const nav = vi.hoisted(() => ({
    switchTokens: vi.fn(),
    SAVED_TOKEN: "~saved",
    WATCH_PREFIX: "w:",
+   CATEGORY_PREFIX: "c:",
    // The real rule (nav/lane.ts): a `w:` key names a lane only while the store
    // lists that rule, so a TAG spelled `w:x` stays a tag.
    isWatchKey: vi.fn((k: string) => k.startsWith("w:") && Object.hasOwn(data.watchRules(), k.slice(2))),
@@ -52,6 +58,10 @@ const nav = vi.hoisted(() => ({
    tagUnread: vi.fn<(tag: string) => number>(() => 0),
    allUnread: vi.fn<() => number>(() => 0),
    watchUnread: vi.fn<(rule: string) => number>(() => 0),
+   // Category mode (design §6.3): the device setting, and the badge of a lane
+   // key (`c:<id>`, `c:none`).
+   isCategoryMode: vi.fn(() => false),
+   laneCount: vi.fn<(key: string) => number | null>(() => 0),
 }))
 vi.mock("./nav", () => nav)
 
@@ -196,6 +206,10 @@ beforeEach(() => {
       untagged: [],
    })
    data.watchRules.mockReturnValue({})
+   data.categories.mockReturnValue([])
+   data.categorySorting.mockReturnValue(true)
+   nav.isCategoryMode.mockReturnValue(false)
+   nav.laneCount.mockReturnValue(0)
    data.lastFetchedAt.mockReturnValue(0)
    ;(isStale as ReturnType<typeof vi.fn>).mockReturnValue(false)
    refresh.lastRefreshError.mockReturnValue("")
@@ -1871,5 +1885,248 @@ describe("the Manage face", () => {
       picker.close()
       picker.openManage() // the same face, the same rows: restored
       expect(el.scrollTop).toBe(60)
+   })
+})
+
+// The category face (design §6.4, D136): with the device's mode on,
+// the Filter face lists the topic tree instead of the tags and feeds.
+describe("the category face", () => {
+   // news (1) ⊃ spain (2), world (3); sport (4); No category is c:none.
+   const TREE = [
+      { id: 1, parent: -1, name: "news", depth: 0 },
+      { id: 2, parent: 1, name: "spain", depth: 1 },
+      { id: 3, parent: 1, name: "world", depth: 1 },
+      { id: 4, parent: -1, name: "sport", depth: 0 },
+   ]
+   const counts: Record<string, number> = { "c:1": 5, "c:2": 3, "c:3": 2, "c:4": 0, "c:none": 1 }
+   beforeEach(() => {
+      nav.isCategoryMode.mockReturnValue(true)
+      data.categories.mockReturnValue(TREE)
+      nav.laneCount.mockImplementation((k) => counts[k] ?? 0)
+      // A feed and a tag the tag face would show: the category face has neither.
+      const f = feed({ id: 1, title: "Alpha", tag: "news" })
+      data.db.feeds = { 1: f }
+      data.groupFeedsByTag.mockReturnValue({ tagged: new Map([["news", [f]]]), sortedTags: ["news"], untagged: [] })
+   })
+   const values = () => $$("[data-value]").map((a) => a.dataset.value)
+   const text = (v: string) => $(`[data-value="${v}"]`).querySelector(".srr-row-title")!.textContent
+
+   it("lists the branches depth first, each branch with children folding, then No category; no tag, no feed", async () => {
+      const picker = await mount()
+      picker.open()
+      expect(values()).toEqual(["c:1", "c:2", "c:3", "c:4", "c:none"])
+      expect($$(".srr-tag-group")).toHaveLength(1) // sport has no children: a plain row
+      expect($$(".srr-tag-group")[0].querySelectorAll(".srr-tag-item")).toHaveLength(2)
+      expect($$(".srr-feed-row")).toHaveLength(0)
+      expect(text("c:1")).toBe("news")
+      expect(text("c:2")).toBe("spain") // the tree gives the context, not "news › spain"
+      expect(text("c:none")).toBe("No category")
+      expect($(`[data-value="c:1"]`).querySelector(".srr-unread")!.textContent).toBe("×5")
+      expect($(`[data-value="c:2"]`).querySelector(".srr-unread")!.textContent).toBe("×3")
+      expect($(`[data-value="c:4"]`).querySelector(".srr-unread")).toBeNull() // zero shows no badge
+      expect($(`[data-value="c:none"]`).querySelector(".srr-unread")!.textContent).toBe("×1")
+      expect($(".srr-picker-filter").lastElementChild!.className).toBe("srr-picker-empty") // the query's note
+      expect([...$(".srr-picker-filter").children].filter((n) => n.matches("a")).at(-1)).toBe(
+         $(`[data-value="c:none"]`),
+      )
+   })
+
+   it("a branch tap picks its lane; groups fold, and open on the branch holding the active lane", async () => {
+      const picker = await mount()
+      picker.open()
+      expect($$(".srr-tag-group")[0].classList.contains("srr-tag-collapsed")).toBe(true)
+      $(`[data-value="c:4"]`).dispatchEvent(click())
+      expect(hooks.onSelect).toHaveBeenCalledWith("c:4")
+      $$(".srr-tag-toggle")[0].dispatchEvent(click())
+      expect($$(".srr-tag-group")[0].classList.contains("srr-tag-collapsed")).toBe(false)
+      nav.getCurrentFilterKey.mockReturnValue("c:3")
+      picker.render()
+      expect($$(".srr-tag-group")[0].classList.contains("srr-tag-collapsed")).toBe(false)
+      expect($(`[data-value="c:3"]`).classList.contains("srr-active")).toBe(true)
+   })
+
+   it("with Show read off a fully read branch hides unless it is or holds the active lane", async () => {
+      nav.isUnreadOnly.mockReturnValue(true)
+      const picker = await mount()
+      picker.open()
+      expect($(`[data-value="c:4"]`).classList.contains("srr-hidden")).toBe(true)
+      expect($(`[data-value="c:none"]`).classList.contains("srr-hidden")).toBe(false)
+      counts["c:3"] = 0
+      picker.render()
+      expect($(`[data-value="c:3"]`).classList.contains("srr-hidden")).toBe(true)
+      nav.getCurrentFilterKey.mockReturnValue("c:3")
+      picker.render()
+      expect($(`[data-value="c:3"]`).classList.contains("srr-hidden")).toBe(false)
+      nav.getCurrentFilterKey.mockReturnValue("c:4")
+      picker.render()
+      expect($(`[data-value="c:4"]`).classList.contains("srr-hidden")).toBe(false)
+      counts["c:3"] = 2
+   })
+
+   // offers ⊃ clothes ⊃ shoes, shirts; offers ⊃ home; the mockup's shape.
+   describe("nested branches", () => {
+      const DEEP = [
+         { id: 10, parent: -1, name: "offers", depth: 0 },
+         { id: 11, parent: 10, name: "clothes", depth: 1 },
+         { id: 12, parent: 11, name: "shoes", depth: 2 },
+         { id: 13, parent: 11, name: "shirts", depth: 2 },
+         { id: 14, parent: 10, name: "home", depth: 1 },
+      ]
+      const group = (v: string) => $(`[data-value="${v}"]`).closest<HTMLElement>(".srr-tag-group")!
+      const collapsed = (v: string) => group(v).classList.contains("srr-tag-collapsed")
+      // Display is CSS's; the tree says what hides: a collapsed ancestor.
+      const visible = (v: string) => {
+         const a = $(`[data-value="${v}"]`)
+         return !a.classList.contains("srr-hidden") && !a.closest(".srr-tag-collapsed > *:not(.srr-tag-header)")
+      }
+      beforeEach(() => {
+         data.categories.mockReturnValue(DEEP)
+         Object.assign(counts, { "c:10": 6, "c:11": 4, "c:12": 3, "c:13": 1, "c:14": 2 })
+      })
+
+      it("every branch with children folds at its own level, collapsed unless it holds the active lane", async () => {
+         const picker = await mount()
+         picker.open()
+         expect($$(".srr-tag-group")).toHaveLength(2) // offers, clothes; home and the leaves are rows
+         expect($$(".srr-tag-toggle")).toHaveLength(2)
+         expect([collapsed("c:10"), collapsed("c:11")]).toEqual([true, true])
+         expect(visible("c:11")).toBe(false)
+         $(`[data-value="c:10"] .srr-tag-toggle`).dispatchEvent(click())
+         expect([collapsed("c:10"), collapsed("c:11"), visible("c:11"), visible("c:12")]).toEqual([
+            false,
+            true,
+            true,
+            false,
+         ])
+         $(`[data-value="c:11"] .srr-tag-toggle`).dispatchEvent(click())
+         expect([collapsed("c:11"), visible("c:12")]).toEqual([false, true])
+         // Collapsing clothes leaves offers open and hides shoes.
+         $(`[data-value="c:11"] .srr-tag-toggle`).dispatchEvent(click())
+         expect([collapsed("c:10"), collapsed("c:11"), visible("c:14"), visible("c:12")]).toEqual([
+            false,
+            true,
+            true,
+            false,
+         ])
+         // The active lane opens every ancestor, not the branch itself.
+         nav.getCurrentFilterKey.mockReturnValue("c:12")
+         picker.render()
+         expect([collapsed("c:10"), collapsed("c:11"), visible("c:12")]).toEqual([false, false, true])
+         nav.getCurrentFilterKey.mockReturnValue("c:11")
+         picker.render()
+         expect([collapsed("c:10"), collapsed("c:11")]).toEqual([false, true])
+      })
+
+      it("Show read off hides a fully read node with its subtree, unless it is or holds the active lane", async () => {
+         nav.isUnreadOnly.mockReturnValue(true)
+         Object.assign(counts, { "c:11": 0, "c:12": 0, "c:13": 0 })
+         const picker = await mount()
+         picker.open()
+         expect(group("c:11").classList.contains("srr-hidden")).toBe(true)
+         expect(group("c:10").classList.contains("srr-hidden")).toBe(false)
+         nav.getCurrentFilterKey.mockReturnValue("c:12")
+         picker.render()
+         expect(group("c:11").classList.contains("srr-hidden")).toBe(false)
+         expect($(`[data-value="c:12"]`).classList.contains("srr-hidden")).toBe(false)
+         expect($(`[data-value="c:13"]`).classList.contains("srr-hidden")).toBe(true)
+         Object.assign(counts, { "c:10": 0, "c:14": 0 })
+         nav.getCurrentFilterKey.mockReturnValue("")
+         picker.render()
+         expect(group("c:10").classList.contains("srr-hidden")).toBe(true) // and its subtree with it
+      })
+
+      it("the row search finds a nested row and expands its ancestors while filtering", async () => {
+         const picker = await mount()
+         picker.open()
+         const input = $<HTMLInputElement>(".srr-picker-search-input")
+         input.value = "shoes"
+         input.dispatchEvent(new Event("input"))
+         const shown = $$("[data-value]").filter((a) => !a.closest(".srr-qhidden"))
+         expect(shown.map((a) => a.dataset.value)).toEqual(["c:10", "c:11", "c:12"])
+         expect([group("c:10"), group("c:11")].map((g) => g.classList.contains("srr-qexpand"))).toEqual([true, true])
+         // A matching header shows its whole subtree.
+         input.value = "clothes"
+         input.dispatchEvent(new Event("input"))
+         expect(
+            $$("[data-value]")
+               .filter((a) => !a.closest(".srr-qhidden"))
+               .map((a) => a.dataset.value),
+         ).toEqual(["c:10", "c:11", "c:12", "c:13"])
+      })
+   })
+
+   it("the Watch group follows the tree and No category closes the list", async () => {
+      data.watchRules.mockReturnValue({ apple: rule({ unread: 1 }) })
+      nav.watchUnread.mockReturnValue(1)
+      const picker = await mount()
+      picker.open()
+      expect(values()).toEqual(["c:1", "c:2", "c:3", "c:4", "w:apple", "c:none"])
+   })
+
+   it("a flat tree (no branch has children) still lists No category after its categories", async () => {
+      data.categories.mockReturnValue([
+         { id: 1, parent: -1, name: "news", depth: 0 },
+         { id: 4, parent: -1, name: "sport", depth: 0 },
+      ])
+      const picker = await mount()
+      picker.open()
+      expect(values()).toEqual(["c:1", "c:4", "c:none"])
+      expect(text("c:none")).toBe("No category")
+   })
+
+   it("an empty tree shows the pointer to Categories…, or says sorting is off without a key", async () => {
+      data.categories.mockReturnValue([])
+      const picker = await mount()
+      picker.open()
+      expect($(".srr-picker-note").textContent).toBe("No categories yet. Add them in Categories…")
+      expect(values()).toEqual([])
+      data.categorySorting.mockReturnValue(false)
+      picker.render()
+      expect($(".srr-picker-note").textContent).toBe("Sorting is off: drr has no API key configured.")
+   })
+
+   it("sorting off shows its note above the tree's rows, branches and No category still listed", async () => {
+      data.categorySorting.mockReturnValue(false)
+      const picker = await mount()
+      picker.open()
+      const note = $(".srr-picker-note")
+      expect(note.textContent).toBe("Sorting is off: drr has no API key configured.")
+      expect(values()).toEqual(["c:1", "c:2", "c:3", "c:4", "c:none"])
+      const first = $(`[data-value="c:1"]`)
+      expect(note.compareDocumentPosition(first) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+      data.categorySorting.mockReturnValue(true)
+      picker.render()
+      expect($(".srr-picker-note")).toBeNull()
+   })
+
+   it("the row search filters the tree's rows", async () => {
+      const picker = await mount()
+      picker.open()
+      const input = $<HTMLInputElement>(".srr-picker-search-input")
+      input.value = "spa"
+      input.dispatchEvent(new Event("input"))
+      const shown = $$("[data-value]").filter((a) => !a.closest(".srr-qhidden"))
+      // The group stays on its matching member; its header is just the group's label.
+      expect(shown.map((a) => a.dataset.value)).toEqual(["c:1", "c:2"])
+      expect($(`[data-value="c:3"]`).classList.contains("srr-qhidden")).toBe(true)
+   })
+
+   it("the saved face lists no rows in category mode", async () => {
+      nav.getCurrentFilterKey.mockReturnValue(nav.SAVED_TOKEN)
+      nav.savedCount.mockReturnValue(2)
+      data.watchRules.mockReturnValue({ apple: rule() })
+      const picker = await mount()
+      picker.open()
+      expect(values()).toEqual([])
+      expect($(".srr-picker-note")).toBeNull()
+   })
+
+   it("the Manage face is unchanged, and the mode off renders the tags again", async () => {
+      const picker = await mount()
+      picker.openManage()
+      expect(values()).toEqual(["news", "1"])
+      nav.isCategoryMode.mockReturnValue(false)
+      picker.open()
+      expect(values()).toEqual(["news", "1"])
    })
 })

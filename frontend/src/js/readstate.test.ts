@@ -206,6 +206,28 @@ describe("badges (spec §4.4, §5.1)", () => {
       expect(rs.watchUnread("nothing")).toBe(0)
    })
 
+   // A card carries no article's branches, so the category badges (D136)
+   // are applied counts, adopted from each mark response's `cat` as `watch` is.
+   it("the category badge is applied counts only: it follows the mark responses' cat, No category (−1) included", async () => {
+      s = fixture().category(0, "offers").category(1, "shoes", 0)
+      s.sort([
+         { id: 2, cats: [1] }, // shoes, so offers too
+         { id: 4, cats: [0] },
+         { id: 6, cats: [] }, // sorted into none: No category
+      ])
+      vi.stubGlobal("fetch", s.fetch)
+      await boot()
+      expect([rs.categoryUnread(0), rs.categoryUnread(1), rs.categoryUnread(-1)]).toEqual([2, 1, 1])
+      rs.mark([card(2)], true)
+      expect(rs.categoryUnread(0)).toBe(2) // the queue does not move it
+      await outbox.flush()
+      expect([rs.categoryUnread(0), rs.categoryUnread(1), rs.categoryUnread(-1)]).toEqual([1, 0, 1])
+      rs.markLane("c:none", 9, [card(6)], (id) => id === 6)
+      await outbox.flush()
+      expect([rs.categoryUnread(0), rs.categoryUnread(-1)]).toEqual([1, 0])
+      expect(rs.categoryUnread(9)).toBe(0) // no such branch
+   })
+
    it("an unsettled lane op keeps the badge share of the entries it covered (no jump up), then its response rules", async () => {
       await boot()
       rs.mark([card(0)], true)

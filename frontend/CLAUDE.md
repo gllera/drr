@@ -2,7 +2,7 @@
 
 ## Project
 
-**drr frontend** — the reader and its management dialogs (the feed editor, Recipes, Maintenance);
+**drr frontend** — the reader and its management dialogs (the feed editor, Recipes, Categories, Maintenance);
 there is no admin page (D81). Zero runtime dependencies: TypeScript, Parcel, plain CSS. One Parcel
 build into `dist/drrf/`, embedded in the `drr` binary, which serves it with the API from one origin.
 The reader talks only to drr's read API (spec §4, §5 of [`docs/DRR-DESIGN.md`](../docs/DRR-DESIGN.md))
@@ -78,7 +78,7 @@ kept offline), `player.ts` and `player/`, `lightbox.ts`, the layout modules `lay
 
 The management dialogs are `manage/` (D81): `feed-editor.ts` (the feed card, with
 `feed-health.ts`'s readouts), `group-card.ts` (the store and tag cards), `recipes.ts`,
-`maintenance.ts`, over the kit `kit.ts` and `overview.ts` (the lazy `GET /api/overview`
+`categories.ts` (the topic tree's editor and the sorter's status line, D136), `maintenance.ts`, over the kit `kit.ts` and `overview.ts` (the lazy `GET /api/overview`
 snapshot), `api.ts` (`mapi`, `errText`), `fetch.ts` (the one "Fetch all" runner), `health.ts`,
 `preview.ts` and `types.ts`; their CSS is `src/manage.css`, scoped under `dialog.srr-mdlg`.
 
@@ -94,6 +94,12 @@ Leaves: `model.ts` and `signals.ts` (the reactive store), `keys.ts` (every stora
   a dropped entry restores the previous value. Marks made offline wait in the outbox; a 401 or an
   expired session keeps them and asks for a reload (RDR-11). Which failures keep an entry is
   `api.ts`'s `keepsQueued`.
+- **Category mode** (D136) is a per-device setting (`drr-category-mode`, written only by
+  `nav.ts`): the lane sheet and the lane rotation list the tree instead of tags and feeds, plus a "No
+  category" row (`c:none`); a category lane is `c:<id>`. `cgen` is the state's
+  membership generation: a poll that sees it move reopens an open category lane, anchored where
+  the user is looking. Counts come from the state's `categories` and `uncategorized`, and a mark
+  response's `cat` moves them.
 - **Boot** sends `GET /api/state`, the landing list and the landing article concurrently when an
   instance is remembered (`index.html` preloads `/api/state`); the first `route()` consumes those
   requests unchanged, memoized by canonical URL.

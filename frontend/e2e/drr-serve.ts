@@ -121,9 +121,9 @@ interface Serve {
 // never answers. Once it has answered, an exit stopServe did not ask for is
 // reported with that output: a serve that dies mid-file would otherwise show
 // up only as the proxy's 502s.
-async function spawnServe(dir: string, port: number): Promise<Serve> {
+async function spawnServe(dir: string, port: number, env: Record<string, string>): Promise<Serve> {
    const child = spawn(drrBin(), ["-o", dir, "serve", "-a", `127.0.0.1:${port}`, "--interval", "0"], {
-      env: drrEnv(),
+      env: { ...drrEnv(), ...env },
       stdio: ["ignore", "pipe", "pipe"],
    })
    const live = liveServes()
@@ -164,11 +164,11 @@ async function spawnServe(dir: string, port: number): Promise<Serve> {
 
 // Start serve over `dir` on a free loopback port. A port can be taken between
 // freePort() and serve's bind; retry then.
-async function spawnOnFreePort(dir: string): Promise<{ serve: Serve; port: number }> {
+async function spawnOnFreePort(dir: string, env: Record<string, string>): Promise<{ serve: Serve; port: number }> {
    for (let attempt = 0; ; attempt++) {
       const port = await freePort()
       try {
-         return { serve: await spawnServe(dir, port), port }
+         return { serve: await spawnServe(dir, port, env), port }
       } catch (e) {
          if (attempt >= 2 || !String(e).includes("address already in use")) throw e
       }
@@ -204,10 +204,13 @@ interface Hold {
    release(): void
 }
 
-export async function startDrr(o: { dir?: string } = {}): Promise<DrrServe> {
+// `env` is merged over the host-scrubbed environment of every serve this
+// instance starts (a restart included); the CLI (drr()) never sees it.
+export async function startDrr(o: { dir?: string; env?: Record<string, string> } = {}): Promise<DrrServe> {
+   const env = o.env ?? {}
    const owned = o.dir === undefined ? makeDataDir() : null
    let dir = o.dir ?? owned!
-   const first = await spawnOnFreePort(dir).catch((e: unknown) => {
+   const first = await spawnOnFreePort(dir, env).catch((e: unknown) => {
       if (owned) rmSync(owned, { recursive: true, force: true })
       throw e
    })
@@ -351,7 +354,7 @@ export async function startDrr(o: { dir?: string } = {}): Promise<DrrServe> {
             // A fresh port, with startDrr's retry: another process may take the
             // old one while no serve holds it, and the page only ever sees the
             // proxy's port.
-            const next = await spawnOnFreePort(dir)
+            const next = await spawnOnFreePort(dir, env)
             serve = next.serve
             servePort = next.port
          } finally {

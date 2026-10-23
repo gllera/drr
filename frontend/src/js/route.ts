@@ -7,11 +7,14 @@ import type { LaneSpec } from "./core-types"
 
 // The reserved hash tokens: ★ Saved (alone, or with one companion, the feed or
 // tag it is scoped to, D84), a title query (`q:<query>`, with at most one
-// companion, its scope), a keyword-watch lane (`w:<rule>`). Anything else is a
-// feed id (a digit run) or a tag.
+// companion, its scope), a keyword-watch lane (`w:<rule>`), a category lane
+// (`c:<id>`, or `c:none` for "No category", D136). Anything else is
+// a feed id (a digit run) or a tag; a tag never spells `w:` or `c:` (the
+// backend's validateTag allows [a-z0-9_] only).
 export const SAVED_TOKEN = "~saved"
 export const SEARCH_PREFIX = "q:"
 export const WATCH_PREFIX = "w:"
+export const CATEGORY_PREFIX = "c:"
 
 const encTok = (t: string): string => encodeURIComponent(t)
 
@@ -79,7 +82,10 @@ const ALL: LaneSpec = { kind: "ordered", token: "all" }
 // all; a set lane or an unknown scope searches everything. ★ Saved keeps at
 // most one companion too, its scope (D84): a feed or a tag the state lists. A
 // watch rule is no scope (the reader cannot tell which saved ids a rule hit),
-// nor is a dead lane or a second `~saved`: those read as the plain saved queue.
+// nor is a category, for the same reason, nor a dead lane or a second
+// `~saved`: those read as the plain saved queue. A category token, like a watch
+// token, is its own API token, and no mode decides it: a live branch opens its
+// lane whether the device lists categories or tags (D136).
 export function laneOf(tokens: readonly string[], known: (apiToken: string) => boolean): LaneSpec {
    const q = tokens.findIndex((t) => t.startsWith(SEARCH_PREFIX))
    if (q >= 0 && tokens.length <= 2) {
@@ -92,13 +98,17 @@ export function laneOf(tokens: readonly string[], known: (apiToken: string) => b
    if (sv >= 0 && tokens.length <= 2) {
       const rest = tokens.filter((_, i) => i !== sv)
       const s = rest.length === 1 ? laneOf(rest, known) : ALL
-      const scoped = s.kind === "ordered" && s.token !== "all" && !s.token.startsWith(WATCH_PREFIX)
+      const scoped =
+         s.kind === "ordered" &&
+         s.token !== "all" &&
+         !s.token.startsWith(WATCH_PREFIX) &&
+         !s.token.startsWith(CATEGORY_PREFIX)
       return { kind: "saved", token: "saved", scope: scoped ? s.token : null }
    }
    if (tokens.length !== 1) return ALL
    const t = tokens[0]
    const id = feedIdOf(t)
-   const api = id !== null ? `f:${id}` : t.startsWith(WATCH_PREFIX) ? t : `t:${t}`
+   const api = id !== null ? `f:${id}` : t.startsWith(WATCH_PREFIX) || t.startsWith(CATEGORY_PREFIX) ? t : `t:${t}`
    return known(api) ? { kind: "ordered", token: api } : ALL
 }
 

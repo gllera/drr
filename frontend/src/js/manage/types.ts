@@ -54,12 +54,45 @@ export interface Recipe {
    secrets?: string[]
 }
 
+// One branch of the category tree in GET /api/overview (backend overviewView
+// categories): depth first, parent -1 = top level; total/unread are the
+// branch's own lane counts.
+export interface CategoryView {
+   id: number
+   parent: number
+   name: string
+   description: string
+   pos: number
+   total: number
+   unread: number
+}
+
+// The sorter's health and usage (overviewView sorting). Timestamps are unix
+// seconds, 0 = never; enabled false (the rest zero/empty) = no sorter.
+export interface SortingView {
+   enabled: boolean
+   model: string
+   last_ok: number
+   last_failure: number
+   last_error: string
+   failures: number
+   config_error: string
+   unsortable: number
+   calls: number
+   input_tokens: number
+   output_tokens: number
+}
+
 // The whole-store snapshot (GET /api/overview, backend overviewView). Every tab
 // renders from one of these; it is re-pulled on boot and after each mutation.
 export interface OverviewView {
    feeds: FeedListView[]
    tags: TagCount[]
    recipes: Record<string, Recipe>
+   categories: CategoryView[]
+   // The articles in no category lane.
+   uncategorized: { total: number; unread: number }
+   sorting: SortingView
    // The store's change counter and the highest article id ever allocated
    // (-1 on an empty store), D26.
    gen: number

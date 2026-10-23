@@ -13,6 +13,7 @@ const OWNERS: Record<string, string> = {
    cursor: "nav.ts",
    laneTokens: "nav.ts",
    unreadOnly: "nav.ts",
+   categoryMode: "nav.ts",
    saved: "saved.ts",
    savedToggle: "saved.ts",
    snapshot: "refresh.ts",
@@ -60,6 +61,7 @@ describe("model", () => {
       expect(model.cursor()).toEqual({ chron: -1, feedId: -1 })
       expect(model.laneTokens()).toEqual([])
       expect(model.unreadOnly()).toBe(false)
+      expect(model.categoryMode()).toBe(false)
       expect(model.saved()).toEqual([])
       expect(model.refreshError()).toBe("")
       expect(model.focus()).toBe("list")

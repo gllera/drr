@@ -189,6 +189,9 @@ export function setup(
 ): void {
    container = el
    onOpen = open
+   // A category lane's reopen anchors at the list's top visible row while the
+   // list holds the reader's position (D136).
+   nav.setListTop(topRow)
    notifyScroll = scroll ? () => scroll.reset() : () => {}
    notifyRebase = scroll ? () => scroll.rebase() : () => {}
    onError = onPageError ?? (() => {})
@@ -1187,6 +1190,9 @@ export function reconcile(mounted: boolean): Promise<void> | null {
 
 export async function render(anchorNow = false, onInteractive?: () => void): Promise<void> {
    const my = (tok = {})
+   // A rebuild over a category lane's reopened view (D136) keeps
+   // what is on screen: the rows there now, measured before they go.
+   const place = !anchorNow && lv !== null && nav.reopenedFrom(lv) ? onScreen() : []
    teardownObserver()
    newest = oldest = -1
    exhaustedTop = exhaustedBottom = false
@@ -1241,6 +1247,12 @@ export async function render(anchorNow = false, onInteractive?: () => void): Pro
       bailEmpty(onInteractive)
       return
    }
+   // The reopen's keep: the first row that was on screen and the reopened view
+   // holds is the seed, put back at the offset it had. It claims no cursor: the
+   // selection stays where the user left it.
+   const kept = place.find((p) => v.isMember(p.id))
+   if (kept !== undefined) seed = kept.id
+   const keeping = kept !== undefined
    // A seed with rows above it — or an open edge above it — sits mid-lane: it
    // is centered, with the later rows above it. A seed at the very top of its
    // lane opens at the top, with nothing to land.
@@ -1255,9 +1267,9 @@ export async function render(anchorNow = false, onInteractive?: () => void): Pro
    // opened) is painted as a skeleton like any such row and claimed once its
    // lookup fills it (below): first paint never waits for a card lookup, which
    // has no deadline, while renderListSurface holds the list mutex until first
-   // paint (D35; step-5 design §15 #10).
+   // paint (D35; step-5 design §15 #10). A reopen's kept row is no selection.
    const seedCard = v.card(seed) !== undefined
-   if (seedCard) claimCursor(my, v, seed)
+   if (seedCard && !keeping) claimCursor(my, v, seed)
 
    // The batch below is [seed, ...below], the batch above (mid-lane only) the
    // rows nearest the seed upward; both come from the window's resident cards.
@@ -1274,8 +1286,10 @@ export async function render(anchorNow = false, onInteractive?: () => void): Pro
    const savedSet = savedNow()
    const rows = ids.map((id) => viewRow(v, id, savedSet))
    // The immediate anchor (reader return, or a split pane's cold build beside an
-   // open article — see the settle below); landOnceMode is its anchored complement.
-   const immediate = anchoredMid && anchorNow
+   // open article — see the settle below), and a reopen's keep, which follows
+   // its row the same way at the offset it had; landOnceMode is their anchored
+   // complement.
+   const immediate = keeping || (anchoredMid && anchorNow)
    // A split pane built cold beside an open article (a reload of a `#pos` link)
    // takes the immediate anchor below, which scrolls onto rows whose heights are
    // still settling and follows the seed frame by frame — every one of those
@@ -1284,11 +1298,12 @@ export async function render(anchorNow = false, onInteractive?: () => void): Pro
    // run, and it is not the `hidden` bail the settle loop reads) from the mount
    // until the settle commits, so it appears once, already on its row. The narrow
    // reader return keeps painting as it goes: there the list IS the page, and a
-   // blank page reads worse than a settling one.
-   if (immediate && isSplit()) veil(my)
-   // Both anchored modes end in the settle below; marked from the mount, so no
+   // blank page reads worse than a settling one. A keep needs no veil: its rows
+   // go back where the old ones were.
+   if (immediate && !keeping && isSplit()) veil(my)
+   // Every anchored mode ends in the settle below; marked from the mount, so no
    // frame shows these rows without it before the commit clears it.
-   if (anchoredMid) container.classList.add(ANCHORING_CLASS)
+   if (anchoredMid || keeping) container.classList.add(ANCHORING_CLASS)
    mountRows(rows)
    // The rows are born filled, so their strata and their real heights are laid
    // before anything is positioned (pinHeights: one forced layout).
@@ -1301,7 +1316,7 @@ export async function render(anchorNow = false, onInteractive?: () => void): Pro
    // stays at the top during load and lands ONCE, centered the same way, after
    // layout settles (below): scrolling onto pre-font rows and then correcting as
    // they reflow taller is exactly the visible "bump". A top seed is plain top.
-   const landOnceMode = anchoredMid && !anchorNow
+   const landOnceMode = anchoredMid && !anchorNow && !keeping
    // The cursor as land-once is ARMED. A normal boot never moves it again before
    // the deferred landing (the claim above already ran; a lane entry's placeholder
    // stays put), so the landing commits exactly as armed. Any reader open or
@@ -1311,9 +1326,14 @@ export async function render(anchorNow = false, onInteractive?: () => void): Pro
    // (the checkpoints below compare against this). The one move it re-arms on is
    // this build's own late claim of its seed (below).
    let armedChron = nav.currentChron()
-   if (immediate) scrollChronToView(seed)
-   else sc.to(0)
-   notifyScroll()
+   // Where the seed goes: a keep's offset, else centered, else the top.
+   const target = (): number | null =>
+      kept !== undefined ? keepTarget(seed, kept.off) : immediate ? chronScrollTarget(seed) : 0
+   const first = target()
+   if (first !== null) sc.to(first)
+   // A keep moved nothing the user sees: a compensation, not a jump.
+   if (keeping) notifyRebase()
+   else notifyScroll()
    userScrolled = false
    onInteractive?.()
    // Hold the infinite-scroll observer until the land-once scroll: at the top during
@@ -1328,7 +1348,7 @@ export async function render(anchorNow = false, onInteractive?: () => void): Pro
    if (missing.length) {
       const at = ids.indexOf(seed)
       missing.sort((a, b) => Math.abs(ids.indexOf(a) - at) - Math.abs(ids.indexOf(b) - at))
-      await fillSkeletons(my, v, missing, immediate ? seed : -1)
+      await fillSkeletons(my, v, missing, immediate && !keeping ? seed : -1)
       if (my !== tok) return
       // The seed's own card arrived: claim it now, on the claim's own rules (no
       // landing since the build started, nothing holding the cursor). The
@@ -1401,12 +1421,12 @@ export async function render(anchorNow = false, onInteractive?: () => void): Pro
          // but still starts the observer).
          if (container.hidden || userScrolled || !rowsEl || nav.currentChron() !== armedChron) return commit()
          pinHeights(filledRows(allRows())) // re-measure true (post-paint/post-font) heights
-         const target = chronScrollTarget(seed) ?? -1
-         if (target === lastTarget) stable++
+         const to = (keeping ? target() : chronScrollTarget(seed)) ?? -1
+         if (to === lastTarget) stable++
          else {
             stable = 0
-            lastTarget = target
-            if (immediate && target >= 0) sc.to(target)
+            lastTarget = to
+            if (immediate && to >= 0) sc.to(to)
          }
          if (stable >= 2 || tries++ > 20) return commit()
          requestAnimationFrame(tick)
@@ -1415,7 +1435,10 @@ export async function render(anchorNow = false, onInteractive?: () => void): Pro
       void fontsReady.then(() => requestAnimationFrame(tick))
    } else {
       pinHeights(filledRows(allRows()))
-      if (immediate) reassertAnchor(seed)
+      if (keeping) {
+         const to = target()
+         if (to !== null) sc.to(to)
+      } else if (immediate) reassertAnchor(seed)
       commit()
    }
 }
@@ -1667,6 +1690,39 @@ function chronScrollTarget(id: number): number | null {
    const rect = row.getBoundingClientRect()
    const top = sc.absTop(rect.top)
    return Math.max(0, top + rect.height / 2 - (sc.viewportH() + stickyOffset()) / 2)
+}
+
+// The scroll position that puts `id`'s row `off` below the top of the scrolled
+// box (a reopen's keep); null if the row isn't rendered.
+function keepTarget(id: number, off: number): number | null {
+   const row = findRow(id)
+   if (!row) return null
+   return Math.max(0, sc.absTop(row.getBoundingClientRect().top) - off)
+}
+
+// The rows on screen, top first, each with its offset from the top of the
+// scrolled box: what a category lane's reopen keeps in place (D136).
+// None while the list is hidden, or has no layout (jsdom).
+function onScreen(): Array<{ id: number; off: number }> {
+   const out: Array<{ id: number; off: number }> = []
+   if (!rowsEl || container.hidden) return out
+   const top = topInset()
+   for (const r of rowsEl.querySelectorAll<HTMLElement>("a.srr-row")) {
+      const rect = r.getBoundingClientRect()
+      const off = sc.absTop(rect.top) - sc.y()
+      if (off + rect.height <= top + 1) continue // above the live band
+      if (off >= sc.viewportH()) break
+      out.push({ id: Number(r.dataset.chron), off })
+   }
+   return out
+}
+
+// nav's reopen anchor (nav.setListTop): the top visible row while the list
+// holds the reader's position, else −1 — a live reader holds the cursor, the
+// list is hidden or empty, or a build is still landing its rows.
+function topRow(): number {
+   if (readerHoldsCursor() || container.classList.contains(ANCHORING_CLASS)) return -1
+   return onScreen()[0]?.id ?? -1
 }
 
 function stickyOffset(): number {

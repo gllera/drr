@@ -156,3 +156,93 @@ describe("groupFeedsByTag", () => {
       expect(h.tagged.get("news")!.map((f) => f.title)).toEqual(["Beta", "Zeta"])
    })
 })
+
+// The category tree (D136): offers (0) holds clothes (1, holding
+// shoes 4) and home (2); automations (3) holds another home (5). Siblings list
+// by position, then id; the two homes are the categories plan's Review Focus 2.
+describe("categories (D136)", () => {
+   function tree(): FakeServer {
+      const f = new FakeServer()
+         .feed(0, { title: "Zeta" })
+         .category(0, "offers")
+         .category(2, "home", 0, 1)
+         .category(1, "clothes", 0, 0)
+         .category(4, "shoes", 1)
+         .category(3, "automations", -1, 1)
+         .category(5, "home", 3)
+      f.commit([
+         { f: 0, cats: [0, 1, 4] },
+         { f: 0, cats: [-1] },
+         { f: 0, cats: [3, 5], read: true },
+         { f: 0 }, // never sorted: in no category lane, No category included
+      ])
+      return f
+   }
+
+   it("answers from the empty state before boot: no branch, nothing uncategorized, no sorter, cgen 0", () => {
+      expect(data.categories()).toEqual([])
+      expect(data.categoryLabel(0)).toBe("[DELETED]")
+      expect(data.categoryLabel(-1)).toBe("No category")
+      expect(data.uncategorized()).toEqual({ total: 0, unread: 0 })
+      expect([data.categorySorting(), data.categoryGen()]).toEqual([false, 0])
+      expect(data.hasLane("c:0")).toBe(false)
+   })
+
+   it("lists the tree depth first, siblings by position, each node with its parent and depth", async () => {
+      s = tree()
+      vi.stubGlobal("fetch", s.fetch)
+      await boot()
+      expect(data.categories()).toEqual([
+         { id: 0, parent: -1, name: "offers", depth: 0 },
+         { id: 1, parent: 0, name: "clothes", depth: 1 },
+         { id: 4, parent: 1, name: "shoes", depth: 2 },
+         { id: 2, parent: 0, name: "home", depth: 1 },
+         { id: 3, parent: -1, name: "automations", depth: 0 },
+         { id: 5, parent: 3, name: "home", depth: 1 },
+      ])
+   })
+
+   it("labels a top-level branch by its name, a deeper one by its parent's and its own, −1 as No category", async () => {
+      s = tree()
+      vi.stubGlobal("fetch", s.fetch)
+      await boot()
+      expect(data.categoryLabel(2)).toBe("offers › home")
+      expect(data.categoryLabel(5)).toBe("automations › home") // the same name, another lane (Review Focus 2)
+      expect(data.categoryLabel(0)).toBe("offers") // id 0 is a branch
+      expect(data.categoryLabel(4)).toBe("clothes › shoes")
+      expect(data.categoryLabel(-1)).toBe("No category")
+      expect(data.categoryLabel(9)).toBe("[DELETED]")
+   })
+
+   it("uncategorized, categorySorting and categoryGen read the state", async () => {
+      s = tree()
+      s.csort = true
+      s.cgen = 4
+      vi.stubGlobal("fetch", s.fetch)
+      await boot()
+      expect(data.uncategorized()).toEqual({ total: 1, unread: 1 })
+      expect([data.categorySorting(), data.categoryGen()]).toEqual([true, 4])
+   })
+
+   it("hasLane: a live branch (id 0 included) and c:none; never a deleted, non-canonical or empty id", async () => {
+      s = tree()
+      vi.stubGlobal("fetch", s.fetch)
+      await boot()
+      for (const t of ["c:0", "c:4", "c:5", "c:none"]) expect(data.hasLane(t), t).toBe(true)
+      for (const t of ["c:9", "c:00", "c:-1", "c:", "c:NONE", "c:offers"]) expect(data.hasLane(t), t).toBe(false)
+   })
+
+   it("is memoized on the state object: kept by an in-place adoption, recomputed after a replacement", async () => {
+      s = tree()
+      vi.stubGlobal("fetch", s.fetch)
+      await boot()
+      const c = data.categories()
+      s.markRead([0], true)
+      await expect(data.refresh()).resolves.toBe("inplace")
+      expect(data.categories()).toBe(c)
+      s.category(6, "music", -1, 2)
+      s.commit([{ f: 0 }])
+      await expect(data.refresh()).resolves.toBe("replaced")
+      expect(data.categories().map((n) => n.id)).toEqual([0, 1, 4, 2, 3, 5, 6])
+   })
+})

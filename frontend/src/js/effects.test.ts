@@ -634,10 +634,11 @@ describe("pickerRows", () => {
       read()
       model.stateRev.update((n) => n + 1)
       model.instance.set("inst-2")
-      expect(s.renderPicker).toHaveBeenCalledTimes(4)
+      model.categoryMode.set(true) // the face's row set changes with the mode
+      expect(s.renderPicker).toHaveBeenCalledTimes(5)
       model.cursor.set({ chron: 3, feedId: 1 })
       model.windowRev.update((n) => n + 1)
-      expect(s.renderPicker).toHaveBeenCalledTimes(4)
+      expect(s.renderPicker).toHaveBeenCalledTimes(5)
    })
 })
 

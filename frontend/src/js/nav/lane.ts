@@ -4,10 +4,10 @@
 // question is the view's (nav/window.ts); route.ts owns the token grammar.
 import type { LaneSpec } from "../core-types"
 import * as data from "../data"
-import { feedIdOf, SAVED_TOKEN, SEARCH_PREFIX, WATCH_PREFIX } from "../route"
+import { CATEGORY_PREFIX, feedIdOf, SAVED_TOKEN, SEARCH_PREFIX, WATCH_PREFIX } from "../route"
 import type { Edge, LaneView, SearchNote, WindowCard } from "./window"
 
-export { SEARCH_PREFIX, WATCH_PREFIX }
+export { CATEGORY_PREFIX, SEARCH_PREFIX, WATCH_PREFIX }
 
 // A lane: its hash tokens (as the hash spells them; [] for all, a dead lane or
 // a union, which all map to all), the filter key (keyOf below), and the spec
@@ -36,6 +36,19 @@ export function isWatchKey(key: string): boolean {
    return key.startsWith(WATCH_PREFIX) && data.hasLane(key)
 }
 
+// A `c:<id>` or `c:none` key names a category lane only while the state lists
+// that branch; `c:none`, "No category", always (D136).
+export function isCategoryKey(key: string): boolean {
+   return key.startsWith(CATEGORY_PREFIX) && data.hasLane(key)
+}
+
+// The branch a category key names, −1 for `c:none`: for a key isCategoryKey
+// accepts.
+export function categoryIdOf(key: string): number {
+   const name = key.slice(CATEGORY_PREFIX.length)
+   return name === "none" ? -1 : Number(name)
+}
+
 // A filter key's human label — total over every key shape nav produces, so no
 // surface prints a raw feed id or a raw `q:` token.
 export function labelFor(key: string): string {
@@ -46,6 +59,7 @@ export function labelFor(key: string): string {
       return q ? `Search: ${q}` : "Search"
    }
    if (isWatchKey(key)) return key.slice(WATCH_PREFIX.length)
+   if (isCategoryKey(key)) return data.categoryLabel(categoryIdOf(key))
    const id = feedIdOf(key)
    return id !== null ? data.feedTitle(id) : key
 }

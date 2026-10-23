@@ -289,6 +289,88 @@ describe("adoption (§4.2)", () => {
    })
 })
 
+// The category counts (D136) follow every adoption rule the feeds'
+// and the rules' do: branch -1 is "No category", state's `uncategorized`.
+describe("category counts", () => {
+   function sorted(): FakeServer {
+      const f = fixture().category(0, "offers").category(1, "shoes", 0)
+      f.sort([
+         { id: 0, cats: [1] },
+         { id: 2, cats: [0] },
+         { id: 4, cats: [] },
+      ])
+      f.requests.length = 0
+      return f
+   }
+
+   beforeEach(() => {
+      s = sorted()
+      vi.stubGlobal("fetch", s.fetch)
+   })
+
+   it("installs the tree, No category, csort and cgen with the state", async () => {
+      s.csort = true
+      s.cgen = 3
+      await boot()
+      expect(state.db.categories).toEqual({
+         0: { name: "offers", parent: -1, pos: 0, total: 2, unread: 2 },
+         1: { name: "shoes", parent: 0, pos: 0, total: 1, unread: 1 },
+      })
+      expect([state.db.uncategorized, state.db.csort, state.db.cgen]).toEqual([{ total: 1, unread: 1 }, true, 3])
+   })
+
+   it("a mark response's cat moves the branches it names and No category; one the state lists not, nothing", async () => {
+      await boot()
+      const h = state.countsRgen()
+      expect(state.applyCounts("mark", h + 1, {}, {}, { 0: 1, [-1]: 0, 7: 5 })).toBe(true)
+      expect([state.db.categories[0].unread, state.db.categories[1].unread, state.db.uncategorized.unread]).toEqual([
+         1, 1, 0,
+      ])
+      expect(state.db.categories[7]).toBeUndefined()
+      expect(state.applyCounts("mark", h + 1, {}, {}, { 0: 0 })).toBe(false) // not above countsRgen
+      expect(state.db.categories[0].unread).toBe(1)
+   })
+
+   it("in place at rgen ≥ countsRgen takes the state's category counts, csort and cgen", async () => {
+      await boot()
+      const old = state.db
+      s.markRead([0, 4], true)
+      s.csort = true
+      await expect(state.refresh()).resolves.toBe("inplace")
+      expect(state.db).toBe(old)
+      expect([state.db.categories[0].unread, state.db.categories[1].unread, state.db.uncategorized.unread]).toEqual([
+         1, 0, 0,
+      ])
+      expect(state.db.csort).toBe(true)
+   })
+
+   it("a replacement below countsRgen keeps the resident category counts of every branch both hold", async () => {
+      await boot()
+      state.applyCounts("mark", 99, {}, {}, { 0: 0, [-1]: 0 })
+      s.category(2, "music")
+      s.sort([{ id: 6, cats: [2] }])
+      await expect(state.refresh()).resolves.toBe("replaced")
+      expect(state.db.categories[0]).toMatchObject({ total: 2, unread: 0 })
+      expect(state.db.categories[1]).toMatchObject({ total: 1, unread: 1 })
+      expect(state.db.categories[2]).toMatchObject({ name: "music", total: 1, unread: 0 }) // 6 is read
+      expect(state.db.uncategorized).toEqual({ total: 1, unread: 0 })
+   })
+
+   it("a server older than this reader's API minor reads as an empty tree", async () => {
+      const old: Record<string, unknown> = { ...s.state() }
+      for (const k of ["categories", "uncategorized", "csort", "cgen"]) delete old[k]
+      s.failNext(/state/, { status: 200, body: JSON.stringify(old) })
+      await boot()
+      expect([state.db.categories, state.db.uncategorized, state.db.csort, state.db.cgen]).toEqual([
+         {},
+         { total: 0, unread: 0 },
+         false,
+         0,
+      ])
+      expect(state.applyCounts("mark", state.countsRgen() + 1, {}, {})).toBe(true) // a response with no cat
+   })
+})
+
 describe("counts and saved", () => {
    it("a state applies at rgen ≥ countsRgen, a mark response only at rgen > countsRgen", async () => {
       await boot()

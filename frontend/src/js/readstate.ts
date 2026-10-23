@@ -282,6 +282,14 @@ export function watchUnread(rule: string): number {
    return state.db.watch[rule]?.unread ?? 0
 }
 
+// A branch's badge, −1 for "No category" (D136): applied counts
+// only, like a watch rule's, for the same reason; each mark response's `cat`
+// moves them (state.applyCounts).
+export function categoryUnread(id: number): number {
+   if (id === -1) return state.db.uncategorized.unread
+   return state.db.categories[id]?.unread ?? 0
+}
+
 export function tagUnread(tag: string): number {
    let n = 0
    for (const f of Object.values(state.db.feeds)) if (f.tag === tag) n += feedUnread(f.id)

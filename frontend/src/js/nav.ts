@@ -12,11 +12,21 @@ import { isAbort } from "./api"
 import type { Anchor, LaneSpec, WindowDeps } from "./core-types"
 import * as data from "./data"
 import type { IArticleWire } from "./format.gen"
-import { UNREAD_ONLY_KEY } from "./keys"
+import { CATEGORY_MODE_KEY, UNREAD_ONLY_KEY } from "./keys"
 import * as model from "./model"
-import { emptyView, isWatchKey, labelFor, SEARCH_PREFIX, WATCH_PREFIX, type Lane } from "./nav/lane"
+import {
+   CATEGORY_PREFIX,
+   categoryIdOf,
+   emptyView,
+   isCategoryKey,
+   isWatchKey,
+   labelFor,
+   SEARCH_PREFIX,
+   WATCH_PREFIX,
+   type Lane,
+} from "./nav/lane"
 import { ghostAhead, ghostNeighbour } from "./nav/lane-saved"
-import { abortSearch, openSearchLane, searchSignal } from "./nav/lane-search"
+import { abortSearch, openSearchLane, reopenSearchLane, searchSignal } from "./nav/lane-search"
 import { makeLane, sameLane } from "./nav/make-lane"
 import {
    openOrdered,
@@ -54,12 +64,12 @@ import * as state from "./state"
 import { lsGet, lsSet } from "./storage"
 import { DRAIN_WAIT_MS, LANDING_BUDGET_MS } from "./timing"
 
-export { isWatchKey, SEARCH_PREFIX, WATCH_PREFIX } from "./nav/lane"
+export { CATEGORY_PREFIX, isCategoryKey, isWatchKey, SEARCH_PREFIX, WATCH_PREFIX } from "./nav/lane"
 export { publishSaved } from "./saved"
 export { feedIdOf, hashPos, isPosInt, isSaved, parseHashTokens, SAVED_TOKEN, savedCount, savedCountOf }
 // The badges (spec §4.4): the applied counts ± the queued read entries;
-// watch badges are applied counts only.
-export { allUnread, feedUnread, tagUnread, watchUnread } from "./readstate"
+// watch and category badges are applied counts only.
+export { allUnread, categoryUnread, feedUnread, tagUnread, watchUnread } from "./readstate"
 export type { LaneView } from "./nav/window"
 
 // ── The cursor ───────────────────────────────────────────────────────────────
@@ -85,19 +95,39 @@ export function setUnreadOnly(on: boolean) {
    model.unreadOnly.set(on)
 }
 
+// Category mode (D136): a device-local preference like unread-only
+// (model.categoryMode, written only here). It changes which lanes the sheet
+// lists and the rotation visits, never the lane on screen.
+model.categoryMode.set(lsGet(CATEGORY_MODE_KEY) === "1")
+
+export function isCategoryMode(): boolean {
+   return untracked(() => model.categoryMode())
+}
+export function setCategoryMode(on: boolean) {
+   lsSet(CATEGORY_MODE_KEY, on ? "1" : "0")
+   model.categoryMode.set(on)
+}
+
 // ── The active lane and its view ─────────────────────────────────────────────
 // One record per explicit entry (§7.2): the lane, the filter it was entered
 // with, the laneEpoch it bumped, and its view once a command opened it. A
-// record is replaced, never reused, so `a !== active` is "superseded".
-// `placing` is the id chromeOf asked the view to place (an at=<id> page, so
-// it asks once per id), null for none.
+// record is replaced, never reused, so `a !== active` is "superseded"; a
+// category lane's reopen (onStoreRefreshed) is no entry, and swaps the view
+// inside its record. `placing` is the id chromeOf asked the view to place (an
+// at=<id> page, so it asks once per id), null for none. `cgen` is the
+// category-membership generation the view was opened under, `reopening` the
+// adopted state a reopen is out for, null for none, and `replaced` every view
+// a reopen replaced in this record (D136).
 interface Active {
    readonly lane: Lane
    readonly unread: boolean
-   readonly epoch: number
+   epoch: number
    view: LaneView | null
    opening: Promise<LaneView> | null
    placing: number | null
+   cgen: number
+   reopening: data.State | null
+   readonly replaced: WeakSet<LaneView>
 }
 
 // The requests a view sends, wired to the real core (design §6.1): the window
@@ -114,7 +144,21 @@ const deps: WindowDeps = {
 
 // The boot lane is an EMPTY all until a route resolves the real one: the state
 // is not installed when this module evaluates.
-let active: Active = { lane: makeLane([]), unread: isUnreadOnly(), epoch: 0, view: null, opening: null, placing: null }
+let active: Active = record(makeLane([]), 0)
+
+function record(lane: Lane, epoch: number): Active {
+   return {
+      lane,
+      unread: isUnreadOnly(),
+      epoch,
+      view: null,
+      opening: null,
+      placing: null,
+      cgen: 0,
+      reopening: null,
+      replaced: new WeakSet(),
+   }
+}
 
 // An explicit entry (§7.2): a pick, a cycle, a back/forward step onto ANOTHER
 // lane, a Show-read flip, a search keystroke, an instance change. It bumps
@@ -124,7 +168,7 @@ function enter(lane: Lane): Active {
    if (active.lane.spec.kind === "search") abortSearch()
    const epoch = untracked(() => model.laneEpoch()) + 1
    // The record first: an effect the atoms below wake reads the new lane.
-   active = { lane, unread: isUnreadOnly(), epoch, view: null, opening: null, placing: null }
+   active = record(lane, epoch)
    batch(() => {
       model.laneEpoch.set(epoch)
       model.laneTokens.set([...lane.tokens])
@@ -176,22 +220,27 @@ function budget(): number {
    return Date.now() + LANDING_BUDGET_MS
 }
 
-// Open `a`'s view, or share the open already under way. An ordered lane opens
-// at first_unread after the outbox drained (§5.3), or at the anchor a #pos asks
-// for; ★ Saved with its saved list; search with its query, at its newest match
-// or the #pos's anchor (D88). Holding the active lane's view moves
-// model.viewOpened: nav.view() answers from it from then on (D126).
+// A lane's view, opened: an ordered lane at first_unread after the outbox
+// drained (§5.3), or at the anchor a #pos asks for; ★ Saved with its saved
+// list; search with its query, at its newest match or the #pos's anchor (D88).
+async function openLane(a: Active, o: { deadline: number; anchor?: Anchor }): Promise<LaneView> {
+   const spec = a.lane.spec
+   const anchor = o.anchor ?? "first_unread"
+   if (spec.kind === "saved") return openSaved(deps, spec, { deadline: o.deadline })
+   if (spec.kind === "search") return openSearchLane(deps, spec, o.anchor ?? "newest")
+   if (anchor === "first_unread") await outbox.drained(Math.min(DRAIN_WAIT_MS, o.deadline - Date.now()))
+   return openOrdered(deps, spec, a.unread, anchor, { deadline: o.deadline })
+}
+
+// Open `a`'s view, or share the open already under way. It records the
+// category-membership generation the open starts under (D136).
+// Holding the active lane's view moves model.viewOpened: nav.view() answers
+// from it from then on (D126).
 function openView(a: Active, o: { deadline: number; anchor?: Anchor }): Promise<LaneView> {
    if (a.view !== null) return Promise.resolve(a.view)
    if (a.opening === null) {
-      const spec = a.lane.spec
-      const anchor = o.anchor ?? "first_unread"
-      const p = (async (): Promise<LaneView> => {
-         if (spec.kind === "saved") return openSaved(deps, spec, { deadline: o.deadline })
-         if (spec.kind === "search") return openSearchLane(deps, spec, o.anchor ?? "newest")
-         if (anchor === "first_unread") await outbox.drained(Math.min(DRAIN_WAIT_MS, o.deadline - Date.now()))
-         return openOrdered(deps, spec, a.unread, anchor, { deadline: o.deadline })
-      })()
+      a.cgen = data.categoryGen()
+      const p = openLane(a, o)
       a.opening = p
       p.then(
          (v) => {
@@ -255,7 +304,8 @@ export function view(): LaneView {
 export function isOrderedLane(): boolean {
    return active.lane.spec.kind === "ordered"
 }
-// The lane's API token: all | f:<id> | t:<tag> | w:<rule> | saved | search.
+// The lane's API token: all | f:<id> | t:<tag> | w:<rule> | c:<id> | c:none |
+// saved | search.
 export function laneToken(): string {
    return active.lane.spec.token
 }
@@ -874,7 +924,7 @@ export function markCurrentRead(): boolean {
    return true
 }
 
-// Mark all read is offered on an ordered lane (w: included) once its view
+// Mark all read is offered on an ordered lane (w: and c: included) once its view
 // has shown a card; never in ★ Saved or search (spec §11.6).
 export function canMarkLaneRead(): boolean {
    const v = view()
@@ -886,7 +936,7 @@ export function canMarkLaneRead(): boolean {
 // The resident cards up to it flip at once and stay on screen as read (D32);
 // the handle's undo restores the rendering the lane had before (D66-rdr-13).
 // readstate keeps both the flip and the covered queued marks to ids ≤ upto;
-// the lane test is the view's (by feed; by membership for w:).
+// the lane test is the view's (by feed; by membership for w: and c:).
 export function markLaneRead(): readstate.MarkLaneHandle | null {
    if (!canMarkLaneRead()) return null
    const v = view()
@@ -900,11 +950,96 @@ export function markLaneRead(): readstate.MarkLaneHandle | null {
 // adds the newer matches above and moves no resident row); ★ Saved refetches by
 // the refetch rule. A dead lane keeps its view: its cards stay resident. The
 // gen only grows under one instance: a restore from a `store backup` copy is a
-// new instance (D99), so the views never see a lower one (D130).
+// new instance (D99), so the views never see a lower one (D130). A category
+// lane, or a search scoped to one, whose view was opened under another cgen
+// is reopened instead (reopen).
 export function onStoreRefreshed(): Promise<void> {
    abortPrefetch()
-   if (active.view !== null) void active.view.pageNewer().catch(() => {})
+   const a = active
+   const v = a.view
+   if (v === null) return Promise.resolve()
+   if (inCategory(v.spec) && v.note === "" && a.cgen !== data.categoryGen()) reopen(a, v)
+   else void v.pageNewer().catch(() => {})
    return Promise.resolve()
+}
+
+// A category lane (D136), or a search scoped to one.
+function inCategory(spec: LaneSpec): boolean {
+   const t = spec.kind === "search" ? spec.scope : spec.kind === "ordered" ? spec.token : null
+   return typeof t === "string" && t.startsWith(CATEGORY_PREFIX)
+}
+
+// The list surface's current top visible row, which list.ts registers at its
+// setup: −1 while the list does not hold the reader's position (hidden, empty,
+// still landing a build, or a live reader holds the cursor). nav is DOM-free,
+// so the list answers for itself.
+let listTop: () => number = () => -1
+export function setListTop(fn: () => number): void {
+   listTop = fn
+}
+
+// Every other lane gains members only above its newest one, so a newer page is
+// all a refresh needs; a category lane also gains and loses them below its top
+// (a backlog sorted newest first over several writes, a retried article, a
+// re-sort), which the server signals by moving cgen (D136). So the
+// lane is opened again where the reader stands: on the list surface at its
+// top visible row (never the selected row, which a scrolled list has left),
+// else at the article on screen (the cursor), else at the lane's own entry
+// anchor. The view still held answers every synchronous question, and pages,
+// until the new one has opened; nav then holds the new one in the same record
+// (no entry: a landing in flight goes on) with the newest card shown carried
+// over (mark-all-read's upto, never an anchor), and moves laneEpoch, so the
+// list rebuilds over it (keeping what is on screen in place, reopenedFrom),
+// and viewOpened, so the chrome re-derives. It is no landing: no body is
+// loaded, the cursor and the hash stay, nothing is marked (D79); the article on
+// screen keeps its row, its at-card's, even when the sort took it out of the
+// lane. A search is opened beside the one shown (lane-search.ts
+// reopenSearchLane), which keeps its pages until the swap. A reopen that fails,
+// or a search that answers with a note (a timeout's empty view), keeps the old
+// view and its recorded cgen, so the next adopted state tries again; one of a
+// newer state supersedes one still out.
+function reopen(a: Active, v: LaneView): void {
+   const of = data.db
+   if (a.reopening === of) return
+   a.reopening = of
+   const cgen = data.categoryGen()
+   const shown = v.newestShown()
+   const top = listTop()
+   const cursor = cursorChron()
+   const anchor = top >= 0 ? top : cursor >= 0 ? cursor : undefined
+   const spec = a.lane.spec
+   const opened =
+      spec.kind === "search"
+         ? reopenSearchLane(deps, spec, anchor ?? "newest")
+         : { view: openLane(a, { deadline: budget(), anchor }), adopt: () => {}, drop: () => {} }
+   const failed = (): void => {
+      opened.drop()
+      if (a.reopening === of) a.reopening = null
+   }
+   opened.view.then((next) => {
+      if (a !== active || a.reopening !== of) return opened.drop()
+      if (next.note !== "") return failed()
+      opened.adopt()
+      next.noteShown(shown)
+      a.replaced.add(v)
+      a.view = next
+      a.opening = Promise.resolve(next)
+      a.placing = null
+      a.cgen = cgen
+      a.reopening = null
+      a.epoch = untracked(() => model.laneEpoch()) + 1
+      batch(() => {
+         model.laneEpoch.set(a.epoch)
+         model.viewOpened.update((n) => n + 1)
+      })
+   }, failed)
+}
+
+// Whether the active view replaced `v` in a category lane's reopen, once or
+// more (two may land before the list rebuilds): the list's rebuild over it
+// keeps the rows on screen where they are (list.ts render).
+export function reopenedFrom(v: LaneView): boolean {
+   return active.view !== null && active.replaced.has(v)
 }
 
 // What the boot hash asks for (§4.4): data.init sends it beside the state when
@@ -971,10 +1106,19 @@ export function currentChron(): number {
 }
 
 export function getFilterEntries(): string[] {
-   const { sortedTags, untagged } = data.groupFeedsByTag()
    const entries = [""]
    // ★ Saved joins the rotation right after [ALL] once anything is saved.
    if (savedCount() > 0) entries.push(SAVED_TOKEN)
+   // Category mode: the branches depth first, as the sheet lists them, then
+   // "No category", which, as on the sheet, needs a branch: an empty tree has
+   // sorted nothing (D136).
+   if (isCategoryMode()) {
+      const cats = data.categories()
+      for (const c of cats) entries.push(CATEGORY_PREFIX + c.id)
+      if (cats.length > 0) entries.push(CATEGORY_PREFIX + "none")
+      return entries
+   }
+   const { sortedTags, untagged } = data.groupFeedsByTag()
    for (const tag of sortedTags) entries.push(tag)
    for (const f of untagged) entries.push(String(f.id))
    return entries
@@ -1043,8 +1187,7 @@ function cyclableLanes(entries: string[]): Set<string> {
    if (!isUnreadOnly()) return keep
    for (const e of entries) {
       if (e === "" || e === SAVED_TOKEN) continue
-      const id = feedIdOf(e)
-      if ((id !== null ? readstate.feedUnread(id) : readstate.tagUnread(e)) === 0) keep.delete(e)
+      if (laneCount(e) === 0) keep.delete(e)
    }
    return keep
 }
@@ -1085,12 +1228,14 @@ export async function cycleToken(dir: number): Promise<string> {
    return entries[idx === -1 ? 0 : idx]
 }
 
-// The unread badge of a lane key: [ALL], a feed, a tag or a watch rule; null
-// for ★ Saved, a search or a multi-token lane, which carry no badge.
+// The unread badge of a lane key: [ALL], a feed, a tag, a watch rule or a
+// category; null for ★ Saved, a search or a multi-token lane, which carry no
+// badge.
 export function laneCount(key: string): number | null {
    if (key === "") return readstate.allUnread()
    if (key === SAVED_TOKEN || key.startsWith(SEARCH_PREFIX) || key.includes(" ")) return null
    if (isWatchKey(key)) return readstate.watchUnread(key.slice(WATCH_PREFIX.length))
+   if (isCategoryKey(key)) return readstate.categoryUnread(categoryIdOf(key))
    const id = feedIdOf(key)
    return id !== null ? readstate.feedUnread(id) : readstate.tagUnread(key)
 }

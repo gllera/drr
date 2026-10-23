@@ -103,8 +103,14 @@ dialog.srr-mdlg {
       padding: 0.42em 0.55em;
    }
    & input,
-   & select {
+   & select,
+   & textarea {
       width: 100%;
+   }
+   /* A textarea grows downward only, so the dialog never scrolls sideways. */
+   & textarea {
+      resize: vertical;
+      line-height: 1.4;
    }
    & .dedup-in {
       width: 6em;
@@ -773,6 +779,21 @@ dialog.srr-mdlg {
       & .import-row .imp-recipe {
          grid-column: 3;
       }
+   }
+
+   /* --- categories ---------------------------------------------------------- */
+   & .categories-table td.branch {
+      font-weight: 500;
+   }
+   & .categories-table button.btn.icon:disabled {
+      opacity: 0.35;
+      cursor: default;
+   }
+   & .sorting-status {
+      margin-top: 1.4em;
+   }
+   & .sorting-status .hint {
+      margin: 0.2em 0;
    }
 
    /* --- the preview --------------------------------------------------------- */

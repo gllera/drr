@@ -66,6 +66,12 @@ failing: informational by the operator's decision (D77 (4)) until the store pass
 - **The data dir** (`-o`, default `/srv/drr`): `drr.db` and `assets/<2hex>/<16hex><ext>`. An
   article is one `articles` row whose body is its gzip member, one row of `bodies` (schema 4, D77); its id is permanent and never reused,
   and id 0 is valid. Spec §3 is the storage engine.
+- **Categories** (D136; schema 7): an operator-defined topic tree (`drr category`, the
+  reader's Categories dialog, MCP) that `drr serve` fills in the background by sorting recent
+  articles with the Claude API (`--categorize-key-file`; without it nothing is sorted). A branch is
+  a lane (`c:<id>`, `c:none` for "No category"), shown in the reader instead of tags when the
+  device's category mode is on; hits roll up to ancestors at write. The state carries the counts,
+  `csort` and `cgen`. Setup: `docs/SELF-HOSTING.md` §2.
 - **The read API** (spec §4): `GET /api/state` (feeds, counts, watch rules, `instance`, `gen`,
   `rgen`), `GET /api/list` (a lane's page, by `before=`/`after=`/`at=`, or the saved set;
   a search is an ordered lane of the same pages, D88), `GET /api/article/{id}` (the row's member, gzip passed through; 410 once gone),

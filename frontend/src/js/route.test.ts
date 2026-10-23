@@ -2,7 +2,7 @@
 // No DOM: this suite is pure logic, so it skips jsdom construction (~0.7s/file).
 import { describe, expect, it } from "vitest"
 import type { LaneSpec } from "./core-types"
-import { feedIdOf, hashPos, isPosInt, laneOf, parseHashTokens, tokensSuffix } from "./route"
+import { CATEGORY_PREFIX, feedIdOf, hashPos, isPosInt, laneOf, parseHashTokens, tokensSuffix } from "./route"
 
 // route.ts is the `#pos[!tokens]` grammar and the token → lane map (step-5
 // design §7.1). nav's suite drives the WRITE side (updateHash's
@@ -122,7 +122,7 @@ describe("feedIdOf — a feed token is exactly a digit run", () => {
 })
 
 describe("laneOf — hash tokens to a lane (§7.1, RDR-24)", () => {
-   const KNOWN = new Set(["f:0", "f:7", "t:news", "t:quiet", "w:apple"])
+   const KNOWN = new Set(["f:0", "f:7", "t:news", "t:quiet", "w:apple", "c:0", "c:3", "c:none"])
    const known = (api: string): boolean => KNOWN.has(api)
    const all: LaneSpec = { kind: "ordered", token: "all" }
 
@@ -163,6 +163,40 @@ describe("laneOf — hash tokens to a lane (§7.1, RDR-24)", () => {
       expect(laneOf(["news"], known)).toEqual({ kind: "ordered", token: "t:news" })
       expect(laneOf(["quiet"], known)).toEqual({ kind: "ordered", token: "t:quiet" })
       expect(laneOf(["w:apple"], known)).toEqual({ kind: "ordered", token: "w:apple" })
+   })
+
+   // A category lane (D136) is spelled in the hash as the API
+   // spells it, c:<id> or c:none, like a watch lane. laneOf takes no mode: a
+   // live branch opens its lane whether the device shows categories or tags,
+   // and a deleted one lands on all, as a dead feed does (the categories
+   // plan's Review Focus 5; nav's suite drives it through a hash).
+   it("maps a category token to itself when known, whatever the category mode, and a dead one to all", () => {
+      expect(CATEGORY_PREFIX).toBe("c:")
+      expect(laneOf(["c:3"], known)).toEqual({ kind: "ordered", token: "c:3" })
+      expect(laneOf(["c:0"], known)).toEqual({ kind: "ordered", token: "c:0" }) // id 0 is a branch
+      expect(laneOf(["c:none"], known)).toEqual({ kind: "ordered", token: "c:none" })
+      expect(laneOf(["c:9"], known)).toEqual(all) // deleted
+      expect(laneOf(["c:3"], () => false)).toEqual(all)
+      const asked: string[] = []
+      laneOf(["c:3"], (t) => (asked.push(t), true))
+      expect(asked).toEqual(["c:3"]) // never t:c:3
+   })
+
+   it("reads ~saved with a category as the plain saved queue: a branch is no ★ Saved scope", () => {
+      const plain = { kind: "saved", token: "saved", scope: null }
+      expect(laneOf(["~saved", "c:3"], known)).toEqual(plain)
+      expect(laneOf(["c:none", "~saved"], known)).toEqual(plain)
+   })
+
+   it("scopes a query to a category lane, as to any ordered lane other than all", () => {
+      expect(laneOf(["q:climate", "c:3"], known)).toEqual({
+         kind: "search",
+         token: "search",
+         q: "climate",
+         scope: "c:3",
+      })
+      expect(laneOf(["c:none", "q:x"], known)).toMatchObject({ kind: "search", scope: "c:none" })
+      expect(laneOf(["q:x", "c:9"], known)).toMatchObject({ kind: "search", scope: null }) // a dead branch
    })
 
    it("maps a dead lane (a token known() rejects) to all", () => {

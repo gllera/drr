@@ -2076,7 +2076,8 @@ body.srr-split.srr-reader-compact .srr-tb-reader .srr-lane {
          padding-top: 0.4rem;
       }
       &.srr-tag-item {
-         padding-left: 1.25rem;
+         /* A category face's deeper branches step in (picker.ts sets --depth). */
+         padding-left: calc(1.25rem + var(--depth, 0) * 0.9rem);
       }
       &.srr-active {
          background: color-mix(in srgb, var(--accent) 14%, transparent);
@@ -2143,8 +2144,17 @@ body.srr-split.srr-reader-compact .srr-tb-reader .srr-lane {
          transition: transform 0.15s;
       }
    }
-   & .srr-tag-collapsed > .srr-tag-item {
+   & .srr-tag-collapsed > .srr-tag-item,
+   & .srr-tag-collapsed > .srr-cat-group {
       display: none;
+   }
+   /* A nested category branch's header: a row's weight and case, stepped in. */
+   & a.srr-tag-header.srr-cat-sub {
+      padding-left: calc(1.25rem + var(--depth, 0) * 0.9rem);
+      text-transform: none;
+      letter-spacing: 0;
+      color: var(--fg);
+      padding-top: 0.45rem;
    }
    & .srr-tag-collapsed .srr-tag-toggle::after {
       transform: rotate(-45deg);
@@ -2174,6 +2184,13 @@ body.srr-split.srr-reader-compact .srr-tb-reader .srr-lane {
       border-top: 1px solid var(--faint);
       margin-top: 0.2rem;
    }
+   /* The category face's note for an empty tree or sorting off (design §6.4). */
+   & .srr-picker-note {
+      padding: 1.2rem 0.75rem;
+      color: var(--muted);
+      font-size: var(--text-sm);
+      text-align: center;
+   }
    /* Type-to-filter's empty state (RDR9) — the one case where the panel has
       rows but shows none, so it has to say so rather than look broken. */
    & .srr-picker-empty {
@@ -2193,6 +2210,9 @@ body.srr-split.srr-reader-compact .srr-tb-reader .srr-lane {
 }
 .srr-picker-filter .srr-tag-group.srr-qexpand > .srr-tag-item {
    display: flex;
+}
+.srr-picker-filter .srr-tag-group.srr-qexpand > .srr-cat-group {
+   display: block;
 }
 /* …which also makes the collapse chevrons inert while a query is up (the
    force-expand outranks .srr-tag-collapsed), so they come off the rows rather

@@ -55,6 +55,8 @@ const nav = vi.hoisted(() => {
       WATCH_PREFIX: "w:",
       // Faithful: a watch key names a rule the store lists, not any "w:" spelling.
       isWatchKey: vi.fn((k: string) => k.startsWith("w:") && Object.hasOwn(data.watchRules(), k.slice(2))),
+      // Every c: spelling these cases use names a live branch (D136).
+      isCategoryKey: vi.fn((k: string) => k.startsWith("c:")),
       // The boot's landing request (design §4.4): what data.init sends beside
       // the state for this hash. The mock's is empty; boot cases set their own.
       bootLanding: vi.fn((): object => ({})),
@@ -137,6 +139,7 @@ const nav = vi.hoisted(() => {
       // An ordered lane (all, f:, t:, w:) — what search-ui scopes a query to.
       isOrderedLane: vi.fn(() => true),
       isUnreadOnly: vi.fn(() => M?.unreadOnly() ?? false),
+      isCategoryMode: vi.fn(() => false),
       setUnreadOnly: vi.fn((on: boolean) => seedUnreadOnly(on)),
       // The marks (design §7.4): what nav offers, and the two acts. markLaneRead
       // answers readstate's handle, or null when nothing is offered.
@@ -3945,6 +3948,12 @@ describe("the picker's ★ toggle and the saved face's picks (D84)", () => {
       expect(nav.applyFilter).toHaveBeenCalledWith([SAVED])
    })
 
+   it("★ from a category lane opens the plain queue: a branch is no saved scope (D136)", async () => {
+      await boot("#!c:3")
+      await toggle()
+      expect(nav.applyFilter).toHaveBeenCalledWith([SAVED])
+   })
+
    // Review Focus 5: ★ on a feed lane, then a row tap on ANOTHER feed in the
    // saved face lands on that feed's saved set with ★ still pressed; the title
    // tap lands on the plain queue.
@@ -4039,9 +4048,11 @@ describe("settings menu — the ··· button", () => {
          "—",
          "Reading…",
          "Image proxy…",
+         "Categories instead of tags",
          "—",
          "Manage feeds…",
          "Recipes…",
+         "Categories…",
          "Maintenance…",
          "—",
          "Shortcuts and gestures…",

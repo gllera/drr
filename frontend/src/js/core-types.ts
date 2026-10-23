@@ -10,7 +10,7 @@ export type Anchor = "newest" | "oldest" | "first_unread" | number
 export type Cursor = { at: Anchor } | { before: number } | { after: number }
 
 export interface PageReq {
-   lane: string // an ORDERED API token: all | f:<id> | t:<tag> | w:<rule>; or "search" (D88)
+   lane: string // an ORDERED API token: all | f:<id> | t:<tag> | w:<rule> | c:<id> | c:none; or "search" (D88)
    search?: { q: string; scope: string | null } // present iff lane === "search"; unread is false then
    unread: boolean
    cursor: Cursor
@@ -23,7 +23,7 @@ export type Page = IListAtWire | IListPageWire
 // What a lane view is opened over (§6.1).
 export interface LaneSpec {
    kind: "ordered" | "saved" | "search"
-   token: string // ordered: all | f:<id> | t:<tag> | w:<rule>; "saved"; "search"
+   token: string // ordered: all | f:<id> | t:<tag> | w:<rule> | c:<id> | c:none; "saved"; "search"
    q?: string // search
    scope?: string | null // search: an ordered token, or null; saved: f:<id> | t:<tag>, or null (D84)
 }

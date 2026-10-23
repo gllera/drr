@@ -19,6 +19,9 @@ export const cursor = signal<Cursor>({ chron: -1, feedId: -1 }, (a, b) => a.chro
 // The lane's identity; nav derives its membership.
 export const laneTokens = signal<readonly string[]>([], arrayEqual)
 export const unreadOnly = signal(false)
+// The device's category mode (nav.ts, D136): the lane sheet and the
+// rotation list the category tree instead of tags and feeds.
+export const categoryMode = signal(false)
 
 // ── ★ Saved ───────────────────────────────────────────────────────────────────
 // The saved list in save order: the state's, with this device's queued ops
@@ -60,7 +63,8 @@ export const stateRev = signal(0)
 export const readRev = signal(0)
 // Bumped whenever a lane window absorbs a page (nav/window.ts).
 export const windowRev = signal(0)
-// Bumped by every explicit lane entry (nav.ts); a view's identity includes it.
+// Bumped by every explicit lane entry (nav.ts), and by a category lane's reopen
+// on a cgen move (D136); a view's identity includes it.
 export const laneEpoch = signal(0)
 // Bumped when the active lane's view has opened (nav.ts): nav.view() answers
 // from it from then on, where an entry left a view over nothing. The page the

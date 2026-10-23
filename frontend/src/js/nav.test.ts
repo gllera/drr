@@ -3,6 +3,7 @@
 // mock of the data layer). Fresh modules per test: nav, state, outbox,
 // readstate and the window all hold module state.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { CATEGORY_MODE_KEY } from "./keys"
 import { FakeServer, type NewArticle } from "./testkit/fake-server"
 
 // prefetch.ts is the one DOM-touching module nav calls (it builds Image and
@@ -58,9 +59,25 @@ function big(n: number, read = 0): FakeServer {
    return f
 }
 
-async function load(server: FakeServer = fixture()): Promise<void> {
+// The category lanes (D136): feed 0 "Zeta", ids 0..11 "Story <id>",
+// all unread. Branch 0 "offers" (holding 1 "home", empty) holds 9 and 7; 8 was
+// sorted into none. 9 is category_hits' top: a sort at or below it moves cgen.
+function categorized(): FakeServer {
+   const f = new FakeServer().feed(0, { title: "Zeta" }).category(0, "offers").category(1, "home", 0)
+   f.commit(Array.from({ length: 12 }, (_, i): NewArticle => ({ f: 0, t: `Story ${i}` })))
+   f.sort([
+      { id: 9, cats: [0] },
+      { id: 7, cats: [0] },
+      { id: 8, cats: [] },
+   ])
+   f.requests.length = 0
+   return f
+}
+
+async function load(server: FakeServer = fixture(), stored: Record<string, string> = {}): Promise<void> {
    vi.resetModules()
    localStorage.clear()
+   for (const [k, v] of Object.entries(stored)) localStorage.setItem(k, v)
    s = server
    vi.stubGlobal("fetch", s.fetch)
    nav = await import("./nav")
@@ -1163,6 +1180,298 @@ describe("onStoreRefreshed (§3.3)", () => {
    })
 })
 
+// A category lane changes below its top (D136): a sort at or
+// below category_hits' top moves cgen, and the next adopted state reopens the
+// lane at the reader's position, since a newer page cannot see that change.
+describe("category lanes reopen on a cgen move (D136)", () => {
+   const queued = (): number[] => [...outbox.pendingRead().keys()]
+
+   // The c:0 lane with 9 on screen (shown, so marked read and flushed).
+   async function onNine(): Promise<void> {
+      await load(categorized())
+      await boot()
+      await nav.switchFilter("c:0")
+      await nav.goTo(9)
+      await outbox.flush()
+      s.requests.length = 0
+      hashes = []
+   }
+
+   it("a member sorted in below the top appears: the lane reopens at the article on screen", async () => {
+      await onNine()
+      const v = nav.view()
+      expect(v.rows(9, "down", 5)).toEqual([7])
+      const [epoch, opened] = [model.laneEpoch(), model.viewOpened()]
+      s.sort([{ id: 8, cats: [0] }])
+      await expect(data.refresh()).resolves.toBe("replaced")
+      s.requests.length = 0
+      await nav.onStoreRefreshed()
+      await vi.waitFor(() => expect(nav.view()).not.toBe(v))
+      expect(nav.view().rows(9, "down", 5)).toEqual([8, 7])
+      expect(urls()).toEqual([LIST("lane=c%3A0&unread=0&at=9")]) // one page at the cursor: no newer page, no body
+      expect([model.laneEpoch(), model.viewOpened()]).toEqual([epoch + 1, opened + 1]) // the list rebuilds over it
+      expect(model.laneTokens()).toEqual(["c:0"])
+      expect([nav.reopenedFrom(v), nav.reopenedFrom(nav.view())]).toEqual([true, false]) // what the list keeps in place
+      const w = nav.view()
+      s.sort([{ id: 6, cats: [0] }]) // a second reopen before the list rebuilt over the first
+      await data.refresh()
+      await nav.onStoreRefreshed()
+      await vi.waitFor(() => expect(nav.view()).not.toBe(w))
+      expect([nav.reopenedFrom(v), nav.reopenedFrom(w), nav.view().rows(9, "down", 5)]).toEqual([true, true, [8, 7, 6]])
+      await nav.switchFilter("")
+      expect(nav.reopenedFrom(v)).toBe(false) // an entry is a new record
+   })
+
+   it("a member the server sorts out disappears; on the list surface it reopens at the list's top visible row", async () => {
+      await load(categorized())
+      await boot()
+      nav.applyFilter(["c:0"])
+      await nav.listAnchor()
+      nav.noteShown(9) // reported by the list's scan: mark-all-read's upto
+      nav.select(7, 0) // the list's selected row, scrolled away from
+      nav.setListTop(() => 9) // the list surface holds the reader's position, its top visible row 9
+      const v = nav.view()
+      expect(v.isMember(7)).toBe(true)
+      s.sort([{ id: 7, cats: [] }])
+      await data.refresh()
+      s.requests.length = 0
+      await nav.onStoreRefreshed()
+      await vi.waitFor(() => expect(nav.view()).not.toBe(v))
+      expect(urls()).toEqual([LIST("lane=c%3A0&unread=0&at=9")])
+      expect([nav.view().isMember(7), nav.view().rows(9, "down", 5)]).toEqual([false, []])
+      expect(nav.view().newestShown()).toBe(9) // mark-all-read's upto survives the reopen
+      expect(nav.canMarkLaneRead()).toBe(true)
+      expect(nav.currentChron()).toBe(7) // the selection is not moved
+   })
+
+   it("with no list row and nothing on screen it reopens at the lane's own anchor, the newest card shown kept", async () => {
+      await load(categorized())
+      await boot()
+      nav.applyFilter(["c:0"])
+      await nav.listAnchor()
+      nav.noteShown(9)
+      const v = nav.view()
+      s.sort([{ id: 8, cats: [0] }])
+      await data.refresh()
+      s.requests.length = 0
+      await nav.onStoreRefreshed()
+      await vi.waitFor(() => expect(nav.view()).not.toBe(v))
+      expect(urls()).toEqual([LIST("lane=c%3A0&unread=0&at=first_unread")]) // newestShown is no anchor
+      expect([nav.view().rows(9, "down", 5), nav.view().newestShown()]).toEqual([[8, 7], 9])
+   })
+
+   it("is no landing: the article on screen stays, even one sorted out of the lane, and nothing is marked or loaded", async () => {
+      await onNine()
+      const v = nav.view()
+      s.sort([
+         { id: 9, cats: [] }, // the article on screen leaves the lane
+         { id: 8, cats: [0] },
+      ])
+      await data.refresh()
+      s.requests.length = 0
+      pf.calls.length = 0
+      await nav.onStoreRefreshed()
+      await vi.waitFor(() => expect(nav.view()).not.toBe(v))
+      expect(model.cursor()).toEqual({ chron: 9, feedId: 0 })
+      expect(nav.isMember(9)).toBe(true) // its at-card keeps its place, as an ordered lane keeps any (§6.2)
+      expect(nav.chromeOf()).toEqual({ has_left: true, has_right: false, right_count: 0 })
+      expect(urls().filter((u) => !u.startsWith("GET /api/list"))).toEqual([]) // no body, no mark
+      expect(queued()).toEqual([])
+      expect(hashes).toEqual([]) // the hash stays
+      expect(pf.calls).toEqual(["abort"])
+   })
+
+   it("with only gen moved the refresh pages newer and opens no new view; a moved cgen outside a category lane too", async () => {
+      await onNine()
+      const v = nav.view()
+      s.commit([{ f: 0, t: "Story 12", cats: [0] }]) // a fetch, sorted above the top: cgen stays
+      await data.refresh()
+      s.requests.length = 0
+      await nav.onStoreRefreshed()
+      expect(urls()).toEqual([LIST("lane=c%3A0&unread=0&after=9")])
+      await vi.waitFor(() => expect(v.isMember(12)).toBe(true))
+      expect(nav.view()).toBe(v)
+      await nav.switchFilter("")
+      const all = nav.view()
+      s.sort([{ id: 3, cats: [0] }])
+      await data.refresh()
+      s.requests.length = 0
+      await nav.onStoreRefreshed()
+      expect(urls()).toEqual([LIST("lane=all&unread=0&after=12")])
+      expect(nav.view()).toBe(all)
+   })
+
+   it("a view records the cgen it opened under: one opened after the move pages newer on the next state", async () => {
+      await load(categorized())
+      await boot()
+      s.sort([{ id: 8, cats: [0] }]) // cgen moves while no category lane is open
+      await data.refresh()
+      await nav.switchFilter("c:0")
+      const v = nav.view()
+      expect(v.rows(9, "down", 5)).toEqual([8, 7])
+      s.commit([{ f: 0, cats: [0] }])
+      await data.refresh()
+      s.requests.length = 0
+      await nav.onStoreRefreshed()
+      expect(urls()).toEqual([LIST("lane=c%3A0&unread=0&after=9")])
+      expect(nav.view()).toBe(v)
+   })
+
+   it("a search scoped to a category lane reopens too, at its newest match while nothing was shown", async () => {
+      await load(categorized())
+      await boot()
+      nav.applyFilter(["q:story", "c:0"])
+      await nav.listAnchor()
+      const v = nav.view()
+      expect(v.rows(9, "down", 5)).toEqual([7])
+      s.sort([{ id: 8, cats: [0] }])
+      await data.refresh()
+      s.requests.length = 0
+      await nav.onStoreRefreshed()
+      await vi.waitFor(() => expect(nav.view()).not.toBe(v))
+      expect(urls()).toEqual([LIST("lane=search&q=story&scope=c%3A0&unread=0&at=newest")])
+      expect(nav.view().rows(9, "down", 5)).toEqual([8, 7])
+      expect(nav.searchScope()).toBe("c:0")
+   })
+
+   it("the old view answers until the new one opens; a failed reopen keeps it and the next state tries again", async () => {
+      await onNine()
+      const v = nav.view()
+      s.sort([{ id: 8, cats: [0] }])
+      await data.refresh()
+      s.failNext(/at=9/, { status: 500, body: '{"error":"boom"}' })
+      await nav.onStoreRefreshed()
+      await vi.waitFor(() => expect(s.requests.some((r) => r.url.includes("at=9"))).toBe(true))
+      await new Promise((r) => setTimeout(r, 0))
+      expect(nav.view()).toBe(v) // failed: the old view stays, still answering
+      expect(nav.chromeOf()).toEqual({ has_left: true, has_right: false, right_count: 0 })
+      s.commit([{ f: 0 }]) // the next state, cgen unchanged since: still unlike the view's
+      await data.refresh()
+      const held = s.hold(/at=9/)
+      await nav.onStoreRefreshed()
+      await vi.waitFor(() => expect(s.requests.filter((r) => r.url.includes("at=9"))).toHaveLength(2))
+      expect(nav.view()).toBe(v) // out: the old view still answers every step synchronously
+      held.release()
+      await vi.waitFor(() => expect(nav.view().rows(9, "down", 5)).toEqual([8, 7]))
+   })
+
+   it("a scoped search's reopen leaves the old view paging, while out and after it failed or timed out", async () => {
+      await load(categorized())
+      await boot()
+      nav.applyFilter(["q:story", "c:0"])
+      await nav.listAnchor()
+      const v = nav.view()
+      s.sort([{ id: 8, cats: [0] }])
+      await data.refresh()
+      s.requests.length = 0
+      const held = s.hold(/scope=c%3A0&unread=0&at=newest/)
+      await nav.onStoreRefreshed()
+      await vi.waitFor(() => expect(s.requests.filter((r) => r.url.includes("at=newest"))).toHaveLength(1))
+      s.commit([{ f: 0, t: "Story 12", cats: [0] }])
+      await expect(v.pageNewer()).resolves.toBe(1) // while the reopen is out
+      s.failNext(/scope=c%3A0&unread=0&at=newest/, { status: 500, body: '{"error":"boom"}' })
+      held.release() // answered from the store as it is now: the fault applies
+      await new Promise((r) => setTimeout(r, 0))
+      expect(nav.view()).toBe(v)
+      s.commit([{ f: 0, t: "Story 13", cats: [0] }])
+      await expect(v.pageNewer()).resolves.toBe(1) // after it failed
+      expect(v.isMember(13)).toBe(true)
+      await data.refresh() // a newer state: the reopen is tried again, and the search times out (D55)
+      s.failNext(/scope=c%3A0&unread=0&at=newest/, { status: 503, body: '{"error":"timeout"}' })
+      await nav.onStoreRefreshed()
+      await vi.waitFor(() => expect(s.requests.filter((r) => r.url.includes("at=newest"))).toHaveLength(2))
+      await new Promise((r) => setTimeout(r, 0))
+      expect(nav.view()).toBe(v) // a timeout's empty view is no reopen: the old one stays
+      s.commit([{ f: 0, t: "Story 14", cats: [0] }])
+      await expect(v.pageNewer()).resolves.toBe(1)
+   })
+
+   it("a reopen a newer entry superseded is dropped", async () => {
+      await onNine()
+      s.sort([{ id: 8, cats: [0] }])
+      await data.refresh()
+      const held = s.hold(/at=9/)
+      await nav.onStoreRefreshed()
+      await nav.switchFilter("")
+      const all = nav.view()
+      const rev = model.windowRev()
+      held.release()
+      await vi.waitFor(() => expect(model.windowRev()).toBeGreaterThan(rev)) // the reopen's page was absorbed
+      await new Promise((r) => setTimeout(r, 0))
+      expect(nav.view()).toBe(all)
+      expect(nav.laneToken()).toBe("all")
+   })
+
+   // The categories plan's Review Focus 5: a bookmarked #!c:<id> opens its lane
+   // whatever the device's category mode says (its storage key, read at boot
+   // once the mode exists), and lands on all once the branch is deleted.
+   it("a #!c:<id> hash opens its lane with the category mode off or on; a deleted branch lands on all", async () => {
+      for (const mode of ["0", "1"]) {
+         stop()
+         await load(categorized(), { [CATEGORY_MODE_KEY]: mode })
+         await boot()
+         await expect(nav.fromHash("!c:0")).resolves.toMatchObject({ placeholder: true, has_right: true })
+         expect([nav.laneToken(), nav.getCurrentFilterKey()]).toEqual(["c:0", "c:0"])
+         expect(nav.view().landing()).toBe(7)
+         await nav.fromHash("!c:9")
+         expect(nav.laneToken()).toBe("all")
+      }
+   })
+})
+
+describe("category mode (D136)", () => {
+   it("is off by default, persists as 1/0 and is read at boot", async () => {
+      await load(categorized())
+      expect(nav.isCategoryMode()).toBe(false)
+      nav.setCategoryMode(true)
+      expect([nav.isCategoryMode(), model.categoryMode(), localStorage.getItem(CATEGORY_MODE_KEY)]).toEqual([
+         true,
+         true,
+         "1",
+      ])
+      nav.setCategoryMode(false)
+      expect([nav.isCategoryMode(), localStorage.getItem(CATEGORY_MODE_KEY)]).toEqual([false, "0"])
+      await load(categorized(), { [CATEGORY_MODE_KEY]: "1" })
+      expect(nav.isCategoryMode()).toBe(true)
+   })
+
+   it("lists the branches depth first and No category instead of tags and feeds; off is unchanged", async () => {
+      await load(categorized(), { [CATEGORY_MODE_KEY]: "1" })
+      await boot()
+      expect(nav.getFilterEntries()).toEqual(["", "c:0", "c:1", "c:none"])
+      s.setSaved(3, true)
+      await data.refresh()
+      expect(nav.getFilterEntries()).toEqual(["", nav.SAVED_TOKEN, "c:0", "c:1", "c:none"])
+      nav.setCategoryMode(false)
+      expect(nav.getFilterEntries().slice(0, 2)).toEqual(["", nav.SAVED_TOKEN])
+      expect(nav.getFilterEntries().some((e) => e.startsWith("c:"))).toBe(false)
+   })
+
+   it("with an empty tree leaves No category out of the rotation, as the sheet does", async () => {
+      const f = new FakeServer().feed(0, { title: "Zeta" })
+      f.commit(Array.from({ length: 3 }, (_, i): NewArticle => ({ f: 0, t: `Story ${i}` })))
+      f.requests.length = 0
+      await load(f, { [CATEGORY_MODE_KEY]: "1" })
+      await boot()
+      expect(nav.getFilterEntries()).toEqual([""])
+      await expect(nav.cycleToken(1)).resolves.toBe("")
+   })
+
+   it("rotates through the branches, skipping ★ Saved, and under unread-only the fully read ones", async () => {
+      await load(categorized(), { [CATEGORY_MODE_KEY]: "1" })
+      await boot()
+      s.setSaved(3, true)
+      await data.refresh()
+      await expect(nav.cycleToken(1)).resolves.toBe("c:0") // from All, past ★ Saved
+      nav.applyFilter(["c:0"])
+      await expect(nav.cycleToken(1)).resolves.toBe("c:1")
+      nav.setUnreadOnly(true)
+      expect(nav.laneCount("c:1")).toBe(0)
+      await expect(nav.cycleToken(1)).resolves.toBe("c:none") // c:1 is caught up
+      await expect(nav.cycleToken(-1)).resolves.toBe("")
+   })
+})
+
 describe("keys, labels and cycling", () => {
    it("lists the picker's lanes: all, ★ Saved once anything is saved, tags, untagged feeds", async () => {
       await boot()
@@ -1229,6 +1538,15 @@ describe("keys, labels and cycling", () => {
       ])
       expect(nav.laneCount("q:story")).toBeNull()
       expect(nav.laneCount("w:apple")).toBe(nav.watchUnread("apple"))
+   })
+
+   it("laneCount answers a category key from the category badges, c:none included (D136)", async () => {
+      await load(categorized())
+      await boot()
+      expect([nav.laneCount("c:0"), nav.laneCount("c:1"), nav.laneCount("c:none")]).toEqual([2, 0, 1])
+      expect([nav.categoryUnread(0), nav.categoryUnread(-1)]).toEqual([2, 1])
+      expect(nav.laneCount("c:9")).toBe(nav.tagUnread("c:9")) // a deleted branch is no category key
+      expect([nav.filterLabel("c:1"), nav.filterLabel("c:none")]).toEqual(["offers › home", "No category"])
    })
 
    it("with a single cyclable lane peekLane is null while cycleToken answers the origin", async () => {

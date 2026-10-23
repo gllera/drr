@@ -16,8 +16,9 @@
 // resident state or its counts change, model.readRev when the read-flag
 // overlay does (this tab's marks, an acknowledgement, another tab's write),
 // model.windowRev when a lane window absorbs a page, model.laneEpoch on every
-// explicit lane entry, model.viewOpened when the entered lane's view has
-// opened, model.instance when the server's database is replaced.
+// explicit lane entry and every category lane's reopen (D136),
+// model.viewOpened when the entered lane's view has opened, model.instance
+// when the server's database is replaced.
 import { layout, type Layout } from "./layout"
 import * as model from "./model"
 import { arrayEqual, diffed, effect, signal, untracked } from "./signals"
@@ -377,6 +378,7 @@ export function registerEffects(s: EffectSurfaces): void {
          model.saved(),
          model.snapshot(),
          model.unreadOnly(),
+         model.categoryMode(),
          model.instance(),
       ],
       () => {

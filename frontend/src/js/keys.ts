@@ -17,6 +17,9 @@ export const PLAYER_KEY = "srr-player"
 
 export const UNREAD_ONLY_KEY = "srr-unread-only"
 export const IMG_PROXY_KEY = "srr-img-proxy"
+// The device's category mode (nav.ts): the lane sheet and the lane rotation list
+// the category tree instead of tags and feeds ("1"/"0").
+export const CATEGORY_MODE_KEY = "drr-category-mode"
 // The device's one reading cursor (the surface hash). Moved here — ENG5.
 export const HASH_KEY = "srr-hash"
 // RDR16 podcast mini-player: the device's preferred playback rate.

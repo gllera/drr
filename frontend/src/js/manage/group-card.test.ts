@@ -48,6 +48,12 @@ vi.mock("./fetch", () => manageFetch)
 const maintenance = vi.hoisted(() => ({ showMaintenanceDialog: vi.fn<() => Promise<void>>(async () => {}) }))
 vi.mock("./maintenance", () => maintenance)
 
+const overviewMod = vi.hoisted(() => ({
+   overview: vi.fn<() => unknown>(() => null),
+   loadOverview: vi.fn<() => Promise<unknown>>(async () => null),
+}))
+vi.mock("./overview", () => overviewMod)
+
 import { closeDialog } from "../dialog"
 import { openStoreCard, openTagCard } from "./group-card"
 
@@ -112,6 +118,40 @@ beforeEach(() => {
 afterEach(() => {
    const d = card()
    if (d) closeDialog(d)
+})
+
+describe("the store card's Sorting line", () => {
+   const sorting = (over: object) => ({
+      enabled: true,
+      last_ok: 0,
+      failures: 0,
+      last_error: "",
+      config_error: "",
+      unsortable: 0,
+      ...over,
+   })
+   const open = async (s: object | null) => {
+      overviewMod.overview.mockReturnValue(s && { sorting: s })
+      seedStore()
+      openStoreCard()
+      await settle()
+      return infoRows().get("Sorting")
+   }
+   it("reads off without a sorter", async () => {
+      expect(await open(sorting({ enabled: false }))).toBe("off")
+   })
+   it("reads ok with the last success's age", async () => {
+      expect(await open(sorting({ last_ok: Math.floor(Date.now() / 1000) - 7200 }))).toBe("ok · last sorted 2h ago")
+   })
+   it("reads the last error with the unsortable count", async () => {
+      expect(await open(sorting({ failures: 2, last_error: "overloaded", unsortable: 3 }))).toBe(
+         "overloaded · 3 unsortable",
+      )
+   })
+   it("has no Sorting row when the overview cannot be read", async () => {
+      overviewMod.loadOverview.mockRejectedValueOnce(new Error("down"))
+      expect(await open(null)).toBeUndefined()
+   })
 })
 
 describe("the card dialog", () => {

@@ -10,7 +10,12 @@ let data: typeof import("../data")
 beforeEach(async () => {
    vi.resetModules()
    localStorage.clear()
-   const s = new FakeServer().feed(0, { title: "Zeta", tag: "news" }).feed(7, { title: "Seven" }).rule("apple")
+   const s = new FakeServer()
+      .feed(0, { title: "Zeta", tag: "news" })
+      .feed(7, { title: "Seven" })
+      .rule("apple")
+      .category(0, "offers")
+      .category(2, "home", 0)
    s.commit([{ f: 0 }])
    vi.stubGlobal("fetch", s.fetch)
    lane = await import("./lane")
@@ -59,8 +64,25 @@ describe("isWatchKey and labelFor", () => {
       expect(lane.labelFor("news")).toBe("news")
    })
 
+   // A category key (D136) is its API token, c:<id> or c:none.
+   it("names a category lane only while the state lists its branch; c:none always", () => {
+      expect(lane.isCategoryKey("c:0")).toBe(true) // id 0 is a branch
+      expect(lane.isCategoryKey("c:2")).toBe(true)
+      expect(lane.isCategoryKey("c:none")).toBe(true)
+      expect(lane.isCategoryKey("c:9")).toBe(false)
+      expect(lane.isCategoryKey("c:")).toBe(false)
+      expect(lane.isCategoryKey("0")).toBe(false)
+   })
+
+   it("labels a category key as data.categoryLabel does; a deleted branch is just a string", () => {
+      expect(lane.labelFor("c:0")).toBe("offers")
+      expect(lane.labelFor("c:2")).toBe("offers › home")
+      expect(lane.labelFor("c:none")).toBe("No category")
+      expect(lane.labelFor("c:9")).toBe("c:9")
+   })
+
    it("re-exports route's prefixes", () => {
-      expect([lane.SEARCH_PREFIX, lane.WATCH_PREFIX]).toEqual(["q:", "w:"])
+      expect([lane.SEARCH_PREFIX, lane.WATCH_PREFIX, lane.CATEGORY_PREFIX]).toEqual(["q:", "w:", "c:"])
    })
 })
 

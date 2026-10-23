@@ -29,6 +29,13 @@
 // rows). The remaining settings live on the settings menu (menus.ts
 // openSettingsMenu), which borrows renderStatus() below for its status footer.
 //
+// CATEGORY MODE (design §6.4, D136): with the device's setting on,
+// the Filter face lists the category tree instead of the tags and feeds — each
+// top branch a group folding like a tag group, its descendants depth first
+// under it, a branch's unread badge, then the Watch group and, closing the
+// list, "No category". The saved face lists no rows there. The Manage face is
+// the same in both modes.
+//
 // While a SAVED lane is shown the Filter face is its SAVED face (D84): the
 // title counts the saved total and stands for the plain queue, the rows are
 // only the feeds with a saved article (and the tags that keep one), badged
@@ -454,6 +461,10 @@ export function render(): void {
    // "Show read" is the Filter face's alone, and the saved set ignores it: the
    // Manage face and the saved face hide it (the hidden PROPERTY — see setRowMode).
    showReadBtn.hidden = manage || savedFace
+   if (!manage) {
+      scroller.setAttribute("aria-label", nav.isCategoryMode() ? "Categories" : "Feeds and tags")
+      searchInput.placeholder = nav.isCategoryMode() ? "Filter categories…" : "Filter feeds…"
+   }
    if (manage) renderManageList()
    else renderFilterList()
 }
@@ -476,7 +487,7 @@ function setRowMode(m: RowMode): void {
    allBtn.hidden = manage
    manageTitle.hidden = !manage
    addBtn.hidden = !manage
-   searchInput.placeholder = manage ? "Find a feed…" : "Filter feeds…"
+   searchInput.placeholder = manage ? "Find a feed…" : "Filter feeds…" // render() words the Filter face's
    scroller.setAttribute("aria-label", manage ? "Manage feeds" : "Feeds and tags")
    if (wasManage !== manage && !root.hidden) {
       render()
@@ -549,19 +560,24 @@ function applyQuery(): void {
    // Tag groups: a header that matches shows its whole group; otherwise the
    // group survives on its matching members alone. Either way a surviving group
    // is force-expanded while filtering — a collapsed group would answer a query
-   // with an empty panel.
-   for (const group of filterBox.querySelectorAll<HTMLElement>(".srr-tag-group")) {
-      const header = group.querySelector<HTMLElement>(".srr-tag-header")
-      const whole = !on || (header !== null && rowMatches(header, q))
+   // with an empty panel. A category group nests: a match in a nested group
+   // keeps (and expands) its ancestors, and a matching header shows its whole
+   // subtree. Returns the rows the group shows (at least 1 while it stands).
+   const visit = (group: HTMLElement, inherited: boolean): number => {
+      const header = group.querySelector<HTMLElement>(":scope > .srr-tag-header")
+      const whole = inherited || !on || (header !== null && rowMatches(header, q))
       let shown = 0
-      for (const item of group.querySelectorAll<HTMLElement>(".srr-tag-item")) {
-         if (show(item, whole || rowMatches(item, q))) shown++
+      for (const child of group.children) {
+         if (child.classList.contains("srr-tag-item")) {
+            if (show(child as HTMLElement, whole || rowMatches(child as HTMLElement, q))) shown++
+         } else if (child.classList.contains("srr-tag-group")) shown += visit(child as HTMLElement, whole)
       }
       const vis = whole || shown > 0
       group.classList.toggle("srr-qhidden", !vis)
       group.classList.toggle("srr-qexpand", on && vis)
-      if (vis) hits += Math.max(shown, 1)
+      return vis ? Math.max(shown, 1) : 0
    }
+   for (const group of filterBox.querySelectorAll<HTMLElement>(":scope > .srr-tag-group")) hits += visit(group, false)
    // Untagged feeds, each on its own.
    let untaggedShown = 0
    for (const row of filterBox.querySelectorAll<HTMLElement>(":scope > a[data-value]")) {
@@ -579,7 +595,7 @@ function applyQuery(): void {
    for (const sep of filterBox.querySelectorAll<HTMLElement>(".srr-tag-sep")) sep.classList.toggle("srr-qhidden", on)
    if (emptyNote) {
       emptyNote.hidden = !on || hits > 0
-      emptyNote.textContent = `No feeds or tags match “${query}”`
+      emptyNote.textContent = `No ${nav.isCategoryMode() ? "categories" : "feeds or tags"} match “${query}”`
    }
 }
 
@@ -711,6 +727,59 @@ function savedGroups(all: Groups): Groups {
    return { tagged, sortedTags: [...tagged.keys()], untagged: kept(all.untagged) }
 }
 
+// The category face's rows (category mode, not the saved face): the branches as
+// nested groups built from the depth-first list, under a note when sorting is
+// off (the tree's lanes stop filling, so the user is told why), or the note
+// alone for an empty tree. A branch with children is a group folding like a
+// tag group (a chevron of its own, collapsed unless it holds the active lane
+// below its header); one without is a plain row at its depth. Each row and
+// header is enrolled for its unread badge (fillCategories).
+type CategoryRows = { rows: [HTMLAnchorElement, string][]; headers: [HTMLElement, string[]][] }
+function categoryGroups(frag: DocumentFragment, current: string): CategoryRows {
+   const out: CategoryRows = { rows: [], headers: [] }
+   const nodes = data.categories()
+   const sorting = data.categorySorting()
+   if (nodes.length === 0 || !sorting) {
+      const note = el("div", "srr-picker-note")
+      note.setAttribute("role", "status")
+      note.textContent = sorting
+         ? "No categories yet. Add them in Categories…"
+         : "Sorting is off: drr has no API key configured."
+      frag.appendChild(note)
+      if (nodes.length === 0) return out
+   }
+   // Build the branch at nodes[i] and its subtree into `into`; returns the
+   // index after the subtree.
+   const build = (i: number, into: Node): number => {
+      const node = nodes[i]
+      let end = i + 1
+      while (end < nodes.length && nodes[end].depth > node.depth) end++
+      const token = nav.CATEGORY_PREFIX + node.id
+      const active = token === current ? " srr-active" : ""
+      // Depth 1 sits where a tag's feeds do; each level below steps in.
+      const indent = (a: HTMLElement) => a.style.setProperty("--depth", String(node.depth - 1))
+      if (end === i + 1) {
+         const row = link(token, node.name, node.depth === 0 ? active.trim() : `srr-tag-item${active}`)
+         if (node.depth > 0) indent(row)
+         out.rows.push([row, token])
+         into.appendChild(row)
+         return end
+      }
+      const below = nodes.slice(i + 1, end).map((n) => nav.CATEGORY_PREFIX + n.id)
+      const groupDiv = el("div", `srr-tag-group srr-cat-group${below.includes(current) ? "" : " srr-tag-collapsed"}`)
+      const header = link(token, node.name, `srr-tag-header${node.depth > 0 ? " srr-cat-sub" : ""}${active}`)
+      if (node.depth > 0) indent(header)
+      header.appendChild(collapseToggle(groupDiv))
+      groupDiv.appendChild(header)
+      out.headers.push([header, below])
+      for (let j = i + 1; j < end; ) j = build(j, groupDiv)
+      into.appendChild(groupDiv)
+      return end
+   }
+   for (let i = 0; i < nodes.length; ) i = build(i, frag)
+   return out
+}
+
 function renderFilterList(): void {
    // The saved face (D84): the Filter face while a saved lane is shown. Its
    // rows are the feeds and tags with saved articles, badged with saved counts
@@ -723,8 +792,14 @@ function renderFilterList(): void {
    // no articles yet (never-fetched / empty), so they can be inspected or picked;
    // unread-only mode lists only feeds that have articles (and fillUnread further
    // hides the fully-read ones below). The saved set ignores the mode.
+   // Category mode (design §6.4) lists neither tags nor feeds: the tree stands in.
+   const categoryMode = nav.isCategoryMode()
    const groups = data.groupFeedsByTag(savedFace || !nav.isUnreadOnly())
-   const { tagged, sortedTags, untagged } = savedFace ? savedGroups(groups) : groups
+   const { tagged, sortedTags, untagged } = categoryMode
+      ? { tagged: new Map<string, Feed[]>(), sortedTags: [] as string[], untagged: [] as Feed[] }
+      : savedFace
+        ? savedGroups(groups)
+        : groups
    const current = savedFace ? nav.savedScope() : nav.getCurrentFilterKey()
    const currentTag = activeTag()
    const cls = (base: string, v: string) => (v === current ? `${base} srr-active`.trim() : base)
@@ -759,6 +834,9 @@ function renderFilterList(): void {
       for (const ch of members) groupDiv.appendChild(feedRow(ch, "srr-tag-item"))
       frag.appendChild(groupDiv)
    }
+
+   // The tree, then (below) the Watch group; the saved face lists no rows.
+   const cats: CategoryRows = categoryMode && !savedFace ? categoryGroups(frag, current) : { rows: [], headers: [] }
 
    for (const tag of sortedTags) {
       const group = tagged.get(tag)!
@@ -808,6 +886,18 @@ function renderFilterList(): void {
    if (sortedTags.length > 0 && untagged.length > 0) frag.appendChild(el("div", "srr-tag-sep"))
    for (const ch of untagged) frag.appendChild(feedRow(ch, ""))
 
+   // "No category" closes the category face: the articles the classifier filed
+   // under no branch, a lane of their own. Shown whenever the tree has a live
+   // category, flat or nested (a flat tree has headers empty and rows filled);
+   // not with an empty tree (nothing was sorted) and not on the saved face.
+   const none = nav.CATEGORY_PREFIX + "none"
+   if (categoryMode && !savedFace && cats.rows.length + cats.headers.length > 0) {
+      frag.appendChild(el("div", "srr-tag-sep"))
+      const row = link(none, data.categoryLabel(-1), cls("", none))
+      cats.rows.push([row, none])
+      frag.appendChild(row)
+   }
+
    // The row-search's empty state, built with the rows so applyQuery only has to
    // toggle it. role=status so a narrowing that finds nothing is announced.
    emptyNote = el("div", "srr-picker-empty")
@@ -820,6 +910,7 @@ function renderFilterList(): void {
    // numbered the moment it shows and the query below sees what the mode hides.
    fillUnread(unreadRows, headerRows, savedFace)
    fillWatch(watchRows)
+   fillCategories(cats)
    // The signature the scroll memory is compared against — every row token in
    // render order plus the view mode.
    rowSig = rowSignature()
@@ -848,6 +939,27 @@ function fillUnread(rows: [HTMLAnchorElement, Feed][], headers: [HTMLElement, Fe
    for (const [h, group, n] of headers) {
       if (n > 0) h.insertBefore(unreadBadge(n), h.querySelector(".srr-tag-toggle"))
       if (hideRead && n === 0 && h.dataset.value !== activeKey && !group.some((ch) => String(ch.id) === activeKey))
+         h.closest(".srr-tag-group")?.classList.add("srr-hidden")
+   }
+}
+
+// The category rows' badges (nav.laneCount: the branch's unread, its subtree
+// included). Unread-only hides a fully read branch, and a top branch's whole
+// group with it, unless it is the active lane or the group holds it.
+function fillCategories({ rows, headers }: CategoryRows): void {
+   const hideRead = nav.isUnreadOnly()
+   const activeKey = nav.getCurrentFilterKey()
+   const count = (token: string): number => nav.laneCount(token) ?? 0
+   for (const [a, token] of rows) {
+      const n = count(token)
+      if (n > 0) a.appendChild(unreadBadge(n))
+      if (hideRead && n === 0 && token !== activeKey) a.classList.add("srr-hidden")
+   }
+   for (const [h, members] of headers) {
+      const token = h.dataset.value!
+      const n = count(token)
+      if (n > 0) h.insertBefore(unreadBadge(n), h.querySelector(".srr-tag-toggle"))
+      if (hideRead && n === 0 && token !== activeKey && !members.includes(activeKey))
          h.closest(".srr-tag-group")?.classList.add("srr-hidden")
    }
 }

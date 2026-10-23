@@ -231,11 +231,18 @@ function applies(source: "state" | "mark", rgen: number): boolean {
    return source === "state" ? rgen >= high : rgen > high
 }
 
+// "No category" in a mark response's `cat` (D136): the sentinel
+// branch id, whose counts the state carries as `uncategorized`.
+const NO_CATEGORY = -1
+
+// `cat` is a mark response's (D136): branch id → unread, −1 for
+// "No category"; a response without it (an older server) moves no branch.
 export function applyCounts(
    source: "state" | "mark",
    rgen: number,
    unread: Readonly<Record<number, number>>,
    watch: Readonly<Record<string, number>>,
+   cat: Readonly<Record<number, number>> = {},
 ): boolean {
    if (!applies(source, rgen)) return false
    for (const [id, n] of Object.entries(unread)) {
@@ -245,6 +252,10 @@ export function applyCounts(
    for (const [rule, n] of Object.entries(watch)) {
       const w = cur.watch[rule]
       if (w !== undefined) w.unread = n
+   }
+   for (const [id, n] of Object.entries(cat)) {
+      const c = Number(id) === NO_CATEGORY ? cur.uncategorized : cur.categories[Number(id)]
+      if (c !== undefined) c.unread = n
    }
    high = rgen
    model.stateRev.update((n) => n + 1)
@@ -280,6 +291,18 @@ export function savedFeedOf(id: number): number {
 }
 
 // ── Adoption (§4.2) ───────────────────────────────────────────────────────────
+// The category fields (D136) of a server older than this reader's
+// API minor read as an empty tree with nothing sorted and no sorter.
+function withCategories(s: IStateWire): IStateWire {
+   return {
+      ...s,
+      categories: s.categories ?? {},
+      uncategorized: s.uncategorized ?? { total: 0, unread: 0 },
+      csort: s.csort ?? false,
+      cgen: s.cgen ?? 0,
+   }
+}
+
 // `sf` is `saved`'s parallel array (D84); a server without it (older than
 // this reader's API minor) gives an empty one, so every feed reads as unknown.
 function stamp(s: IStateWire): Mutable {
@@ -295,8 +318,8 @@ function replace(next: Mutable): void {
 
 const HEALTH = ["wm", "ferr", "last_ok", "fail_streak", "last_new", "cb", "ab"] as const
 
-// Gives every feed or rule in `dst` the unread count `src` holds for it; one
-// `src` does not hold keeps its own.
+// Gives every feed, rule or branch in `dst` the unread count `src` holds for
+// it; one `src` does not hold keeps its own.
 function takeUnread(dst: Record<PropertyKey, { unread: number }>, src: Record<PropertyKey, { unread: number }>): void {
    for (const [k, d] of Object.entries(dst)) {
       const from = src[k]
@@ -304,7 +327,8 @@ function takeUnread(dst: Record<PropertyKey, { unread: number }>, src: Record<Pr
    }
 }
 
-function adopt(s: IStateWire, tag: string | null): RefreshResult {
+function adopt(wire: IStateWire, tag: string | null): RefreshResult {
+   const s = withCategories(wire)
    etag = tag
    const prev = cur
    if (prev.instance === "" || s.instance !== prev.instance) {
@@ -326,9 +350,11 @@ function adopt(s: IStateWire, tag: string | null): RefreshResult {
       if (applies("state", s.rgen)) high = s.rgen
       else {
          // A replacement older than counts we hold keeps the resident read
-         // state of every feed and rule both objects hold (spec §5.1).
+         // state of every feed, rule and branch both objects hold (spec §5.1).
          takeUnread(next.feeds, prev.feeds)
          takeUnread(next.watch, prev.watch)
+         takeUnread(next.categories, prev.categories)
+         next.uncategorized.unread = prev.uncategorized.unread
          next.saved = [...prev.saved]
          next.sf = [...prev.sf]
       }
@@ -340,12 +366,16 @@ function adopt(s: IStateWire, tag: string | null): RefreshResult {
    if (applies("state", s.rgen)) {
       takeUnread(prev.feeds, s.feeds)
       takeUnread(prev.watch, s.watch)
+      takeUnread(prev.categories, s.categories)
+      prev.uncategorized.unread = s.uncategorized.unread
       prev.saved = [...s.saved]
       prev.sf = [...(s.sf ?? [])]
       high = s.rgen
    }
    prev.rgen = s.rgen
    prev.fetched_at = s.fetched_at
+   prev.csort = s.csort
+   prev.cgen = s.cgen
    for (const [id, f] of Object.entries(prev.feeds)) {
       const inc = s.feeds[Number(id)]
       if (inc === undefined) continue

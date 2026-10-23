@@ -132,7 +132,7 @@ flags), configuration only: none of them is in the store or settable over `/api/
 How it behaves: `drr serve` sorts the unsorted articles of the last 7 days in the background, at
 startup and after every fetch cycle, newest first, in calls of up to 100 articles. A round never
 holds a fetch slot and never calls the API inside a write transaction. A 401, 402, 403 or 404
-answer stops sorting as a configuration error (shown in `drr_overview`),
+answer stops sorting as a configuration error (shown in the Categories dialog and `drr_overview`),
 and so does a failure no retry mends: a certificate that names another host or chains to no trusted
 authority, or a URL drr cannot send to (an expired certificate and an unknown host name count as an outage, since a wrong clock or a
 network not yet up heals on its own). A temporary API error (a rate limit, a server error or overload, a timeout, a refused

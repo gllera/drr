@@ -18,10 +18,12 @@ import { closeDialog, openDialog } from "../dialog"
 import { el, formatBytes } from "../fmt"
 import * as nav from "../nav"
 import { errText } from "./api"
+import { sortingSummary } from "./categories"
 import { addRow, feedGrade, fmtTime, infoSection } from "./feed-health"
 import { fetchAll } from "./fetch"
 import { pulseMessage, storePulse, type Pulse } from "./health"
 import { showMaintenanceDialog } from "./maintenance"
+import { loadOverview, overview } from "./overview"
 import type { FeedProgress } from "./types"
 
 type Feed = data.Feed
@@ -55,6 +57,7 @@ function buildGroupInfo(feeds: Feed[], storeWide: boolean, unread: number): Docu
          alert.textContent = pulseMessage(fetchedAt)
          store.sec.appendChild(alert)
       }
+      void addSortingRow(store.dl)
       frag.appendChild(store.sec)
    }
 
@@ -88,6 +91,15 @@ function buildGroupInfo(feeds: Feed[], storeWide: boolean, unread: number): Docu
    if (storeWide) frag.appendChild(storeActions())
 
    return frag
+}
+
+// The store card's Sorting line (design §4): the snapshot's sorter health,
+// read when the card opens. The card itself paints from the resident state, so
+// the row joins once the overview is in hand (at once when it already is); a
+// failed read leaves the card without the row.
+async function addSortingRow(dl: HTMLDListElement): Promise<void> {
+   const snap = overview() ?? (await loadOverview().catch(() => null))
+   if (snap?.sorting) addRow(dl, "Sorting", sortingSummary(snap.sorting))
 }
 
 // The store pulse as a health chip (healthChip's vocabulary over the store's

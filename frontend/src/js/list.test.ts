@@ -2955,4 +2955,125 @@ describe("list", () => {
          expect(nav.currentChron()).toBe(2)
       })
    })
+
+   // A category lane changes below its top, and a moved cgen reopens its view
+   // (D136): the list tells nav where it stands, and rebuilds over
+   // the reopened view without moving what is on screen.
+   describe("a category lane's reopen (D136)", () => {
+      // The rows host's children stacked at fixed heights under a 200-px
+      // scroller that clamps as a browser does; the host is looked up on every
+      // call, since a rebuild mounts a new one.
+      function layOut(): { scrollTo(y: number): void; restore(): void } {
+         const H = (e: Element): number =>
+            e.matches("a.srr-row")
+               ? 80
+               : e.matches(".srr-wire-top")
+                 ? 78
+                 : e.matches(".srr-day-divider")
+                   ? 33
+                   : e.matches(".srr-wire-end")
+                     ? 110
+                     : 0
+         const host = (): Element | null => container.querySelector(".srr-list-rows")
+         const extent = () => [...(host()?.children ?? [])].reduce((n, c) => n + H(c), 0)
+         let y = 0
+         const to = (v: number): void => void (y = Math.max(0, Math.min(v, extent() - 200)))
+         list.setScroller({
+            y: () => y,
+            to,
+            smoothTo: to,
+            viewportH: () => 200,
+            absTop: (t) => t + y,
+            extent,
+            root: () => null,
+         })
+         const real = HTMLElement.prototype.getBoundingClientRect
+         HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) {
+            const h = host()
+            if (h === null || this.parentElement !== h) return real.call(this)
+            let top = -y
+            for (const c of h.children) {
+               if (c === this) break
+               top += H(c)
+            }
+            return rect(top, top + H(this))
+         }
+         return { scrollTo: to, restore: () => void (HTMLElement.prototype.getBoundingClientRect = real) }
+      }
+
+      // 40 articles in branch 0 but 15, sorted into none; all unread, so the
+      // lane lands on (and the build selects) its oldest, 0.
+      async function categoryList(): Promise<void> {
+         server.category(0, "offers")
+         seed(40)
+         server.sort([...Array(40).keys()].map((id) => ({ id, cats: id === 15 ? [] : [0] })))
+         await open(["c:0"])
+         await list.render()
+         await drainFrames()
+      }
+
+      it("keeps a list scrolled away from its selected row as it was: its top visible row at its offset", async () => {
+         await categoryList()
+         expect(nav.currentChron()).toBe(0)
+         const { scrollTo, restore } = layOut()
+         try {
+            scrollTo($row(20).getBoundingClientRect().top + 30) // row 20 on top, 30 px of it scrolled off
+            const before = $row(20).getBoundingClientRect().top
+            expect(before).toBe(-30)
+            const v = nav.view()
+            server.sort([{ id: 15, cats: [0] }]) // below the top: cgen moves
+            await data.refresh()
+            server.requests.length = 0
+            await nav.onStoreRefreshed()
+            await vi.waitFor(() => expect(nav.reopenedFrom(v)).toBe(true))
+            // nav anchored at the list's top visible row, not at the selection (0)
+            expect(apiCalls()).toEqual([`GET /api/list?lane=c%3A0&unread=0&at=20&i=${server.instance}`])
+            await list.reconcile(true) // the listSurface effect's call: laneEpoch moved
+            await drainFrames()
+            expect($ids()).toContain(15)
+            expect($row(20).getBoundingClientRect().top).toBe(before) // what the user sees did not move
+            expect(nav.currentChron()).toBe(0) // nor did the selection
+         } finally {
+            restore()
+         }
+      })
+
+      it("while a live reader holds the cursor, nav anchors at the article on screen", async () => {
+         await categoryList()
+         list.setCursorOwner(() => true)
+         point(25) // the article on screen
+         const { scrollTo, restore } = layOut()
+         try {
+            scrollTo($row(20).getBoundingClientRect().top + 30)
+            const v = nav.view()
+            server.sort([{ id: 15, cats: [0] }])
+            await data.refresh()
+            server.requests.length = 0
+            await nav.onStoreRefreshed()
+            await vi.waitFor(() => expect(nav.reopenedFrom(v)).toBe(true))
+            expect(apiCalls()).toEqual([`GET /api/list?lane=c%3A0&unread=0&at=25&i=${server.instance}`])
+            expect(nav.currentChron()).toBe(25)
+         } finally {
+            restore()
+         }
+      })
+
+      it("a hidden list, or one still settling, reports no row: nav falls back to the cursor", async () => {
+         await categoryList()
+         const { scrollTo, restore } = layOut()
+         try {
+            scrollTo($row(20).getBoundingClientRect().top + 30)
+            container.hidden = true
+            const v = nav.view()
+            server.sort([{ id: 15, cats: [0] }])
+            await data.refresh()
+            server.requests.length = 0
+            await nav.onStoreRefreshed()
+            await vi.waitFor(() => expect(nav.reopenedFrom(v)).toBe(true))
+            expect(apiCalls()).toEqual([`GET /api/list?lane=c%3A0&unread=0&at=0&i=${server.instance}`])
+         } finally {
+            restore()
+         }
+      })
+   })
 })

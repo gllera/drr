@@ -382,7 +382,7 @@ function ack(b: Batch, resp: IMarkWire | ISavedWire): void {
       if (b.kind === "saved") state.applySavedOp(b.id, b.saved, resp.rgen)
       else {
          const m = resp as IMarkWire
-         state.applyCounts("mark", m.rgen, m.unread, m.watch)
+         state.applyCounts("mark", m.rgen, m.unread, m.watch, m.cat)
       }
       persist()
       emit(settledCbs, sentOf(b), resp, cleared)
