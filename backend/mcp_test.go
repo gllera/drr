@@ -410,14 +410,14 @@ func TestMCPFetchStoreBusy(t *testing.T) {
 	// Hold the store the way another drr PROCESS would (holdStoreLock).
 	holdStoreLock(t)
 
-	_, _, err := mcpFetch(ctx, nil, fetchIn{})
+	_, _, err := withToolErr("drr_fetch", mcpFetch)(ctx, nil, fetchIn{})
 	wantErr(t, err, msgMCPStoreBusy)
 	if strings.Contains(err.Error(), "file already exists") {
 		t.Errorf("error leaks the raw os.ErrExist text: %v", err)
 	}
 
 	// A feed write takes the same lock and reports the same thing.
-	_, _, err = mcpAddFeed(ctx, nil, addFeedIn{Title: "News", URL: "https://n.example/feed"})
+	_, _, err = withToolErr("drr_add_feed", mcpAddFeed)(ctx, nil, addFeedIn{Title: "News", URL: "https://n.example/feed"})
 	wantErr(t, err, msgMCPStoreBusy)
 }
 
@@ -621,6 +621,60 @@ func TestMCPSessionWithRegistersOnlyTheGivenGroups(t *testing.T) {
 	}
 	if len(res.Tools) != 1 || res.Tools[0].Name != "dummy_tool" {
 		t.Fatalf("tools = %+v, want exactly dummy_tool", res.Tools)
+	}
+}
+
+// A caller's refusal a handler marks with rawToolErr goes out as it is: not
+// logged, and not rewritten by mcpToolErr (an os.ErrExist match would read
+// "store busy"), as before addTool; over the wire, mark_read with no ids is
+// the real one.
+func TestMCPAddToolPassesAMarkedRefusalUnloggedAndUntouched(t *testing.T) {
+	type in struct{}
+	type out struct{}
+	logs := captureSlog(t)
+	cs := mcpSessionWith(t, func(s *mcp.Server) {
+		addTool(s, &mcp.Tool{Name: "drr_refuses", Description: "refuses"},
+			func(context.Context, *mcp.CallToolRequest, in) (*mcp.CallToolResult, out, error) {
+				return nil, out{}, rawToolErr(fmt.Errorf("refused: %w", os.ErrExist))
+			})
+	})
+	res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "drr_refuses"})
+	if err != nil || !res.IsError || !strings.Contains(rawJSON(t, res.Content), "refused: file already exists") {
+		t.Fatalf("result = %s, err %v; want the refusal's own text", rawJSON(t, res.Content), err)
+	}
+	cs = mcpSessionWith(t, addMarkTools)
+	res, err = cs.CallTool(ctx, &mcp.CallToolParams{Name: "drr_mark_read", Arguments: map[string]any{"ids": []int64{}, "read": true}})
+	if err != nil || !res.IsError || !strings.Contains(rawJSON(t, res.Content), "ids must hold 1 to") {
+		t.Fatalf("mark_read result = %s, err %v; want the ids refusal", rawJSON(t, res.Content), err)
+	}
+	if logs.Len() != 0 {
+		t.Errorf("a refusal was logged: %q", logs.String())
+	}
+}
+
+// addTool applies mcpToolErr under the tool's own registered name (D113): a
+// handler's unmarked error, a store failure, is logged as that tool.
+func TestMCPAddToolLogsAFailureUnderItsOwnName(t *testing.T) {
+	type in struct{}
+	type out struct{}
+	logs := captureSlog(t)
+	cs := mcpSessionWith(t, func(s *mcp.Server) {
+		addTool(s, &mcp.Tool{Name: "drr_broken", Description: "always fails"},
+			func(context.Context, *mcp.CallToolRequest, in) (*mcp.CallToolResult, out, error) {
+				return nil, out{}, errors.New("disk I/O error")
+			})
+	})
+	res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "drr_broken"})
+	if err != nil {
+		t.Fatalf("CallTool: %v", err)
+	}
+	if !res.IsError {
+		t.Errorf("result is not an error: %s", rawJSON(t, res.Content))
+	}
+	for _, want := range []string{"level=ERROR", "tool=drr_broken", "disk I/O error"} {
+		if !strings.Contains(logs.String(), want) {
+			t.Errorf("log %q lacks %q", logs.String(), want)
+		}
 	}
 }
 

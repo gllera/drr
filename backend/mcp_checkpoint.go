@@ -11,8 +11,9 @@ import (
 
 // The checkpoint tools (D94): a named article id a recurring summary records
 // as "covered up to here". Validation lives in the engine (Tx.SetCheckpoint);
-// these handlers pass its errors through mcpToolErr. Setting one bumps neither
-// gen nor rgen, so read state is untouched. Nothing here writes to stdout.
+// the tools register through addTool, which passes their errors through
+// mcpToolErr. Setting one bumps neither gen nor rgen, so read state is
+// untouched. Nothing here writes to stdout.
 //
 // The descriptions state the one workflow that skips nothing (R7, final
 // review): read last_id L before listing, bound every listing with
@@ -51,7 +52,7 @@ type setCheckpointOut struct {
 func mcpGetCheckpoint(ctx context.Context, _ *mcp.CallToolRequest, in getCheckpointIn) (*mcp.CallToolResult, getCheckpointOut, error) {
 	if in.Name != "" {
 		if err := engine.ValidCheckpointName(in.Name); err != nil {
-			return nil, getCheckpointOut{}, err
+			return nil, getCheckpointOut{}, rawToolErr(err)
 		}
 	}
 	out := getCheckpointOut{Checkpoints: []checkpointOut{}}
@@ -70,7 +71,7 @@ func mcpGetCheckpoint(ctx context.Context, _ *mcp.CallToolRequest, in getCheckpo
 		return err
 	})
 	if err != nil {
-		return nil, getCheckpointOut{}, mcpToolErr("drr_get_checkpoint", err)
+		return nil, getCheckpointOut{}, err
 	}
 	return nil, out, nil
 }
@@ -80,7 +81,7 @@ func mcpSetCheckpoint(ctx context.Context, _ *mcp.CallToolRequest, in setCheckpo
 	// holding the store lock cannot turn it into "store busy". The engine
 	// checks it again; its message is the one text (M4).
 	if err := engine.ValidCheckpointName(in.Name); err != nil {
-		return nil, setCheckpointOut{}, err
+		return nil, setCheckpointOut{}, rawToolErr(err)
 	}
 	out := setCheckpointOut{Name: in.Name, ID: in.ID, SetAt: time.Now().Unix()}
 	err := withDBCtx(ctx, true, func(ctx context.Context, db *DB) error {
@@ -91,7 +92,7 @@ func mcpSetCheckpoint(ctx context.Context, _ *mcp.CallToolRequest, in setCheckpo
 		return err
 	})
 	if err != nil {
-		return nil, setCheckpointOut{}, mcpToolErr("drr_set_checkpoint", err)
+		return nil, setCheckpointOut{}, err
 	}
 	return nil, out, nil
 }
@@ -99,14 +100,14 @@ func mcpSetCheckpoint(ctx context.Context, _ *mcp.CallToolRequest, in setCheckpo
 // addCheckpointTools registers the checkpoint tools. Annotations are stated in
 // full (DestructiveHint and OpenWorldHint default to true when nil, D93).
 func addCheckpointTools(s *mcp.Server) {
-	mcp.AddTool(s, &mcp.Tool{
+	addTool(s, &mcp.Tool{
 		Name:        "drr_get_checkpoint",
 		Title:       "Get summary checkpoints",
 		Description: "Read the named checkpoints a recurring summary (e.g. a daily briefing) left, each the article id it covered up to (-1: nothing yet), plus last_id, the store's newest article id now. With name, only that checkpoint (an empty list if unknown); without, all, sorted by name. Reads only. A summary that skips nothing: (1) call this first; keep the checkpoint's id as C (none, or -1, on a first run) and last_id as L. (2) Call drr_list_articles for every listing the summary needs with after = C and before = L+1; on a first run use since (e.g. \"24h\") instead of after, since after = -1 lists the whole store. Page each listing with before = next_cursor until next_cursor is absent. (3) Only then call drr_set_checkpoint with id = L.",
 		Annotations: readOnlyTool(false),
 	}, mcpGetCheckpoint)
 
-	mcp.AddTool(s, &mcp.Tool{
+	addTool(s, &mcp.Tool{
 		Name:        "drr_set_checkpoint",
 		Title:       "Set a summary checkpoint",
 		Description: "Record, under a name, the article id a summary covered up to, overwriting the name's earlier value (returned as previous_id when there was one). Call it last, with id = L, the last_id drr_get_checkpoint returned before the summary's listings, once every listing (each with before = L+1) was paged until next_cursor was absent. Never pass an article id you read: listings run newest first and differ by filter, so no single article marks where all of them ended. The next run lists with after = this id. -1 starts over. The id may not exceed the store's newest article id. Read state is untouched. Briefly takes the store lock; retry if busy.",

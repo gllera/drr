@@ -77,6 +77,48 @@ func mcpToolErr(tool string, err error) error {
 	return err
 }
 
+// addTool registers a tool whose handler returns raw errors: the error it
+// returns goes through mcpToolErr under the tool's own registered name, so
+// the logged name cannot drift from the tool that failed (D113). A handler
+// that answers with its own error result returns a nil error and is not
+// touched.
+func addTool[In, Out any](s *mcp.Server, t *mcp.Tool, h mcp.ToolHandlerFor[In, Out]) {
+	mcp.AddTool(s, t, withToolErr(t.Name, h))
+}
+
+// withToolErr is the handler as a client sees it: h with its error mapped by
+// mcpToolErr under name, except an error marked with rawToolErr, which goes
+// out as it is. Tests that call a handler directly and read an error's
+// wording go through it too.
+func withToolErr[In, Out any](name string, h mcp.ToolHandlerFor[In, Out]) mcp.ToolHandlerFor[In, Out] {
+	return func(ctx context.Context, req *mcp.CallToolRequest, in In) (*mcp.CallToolResult, Out, error) {
+		res, out, err := h(ctx, req, in)
+		var raw rawErr
+		if errors.As(err, &raw) {
+			return res, out, raw.error
+		}
+		return res, out, mcpToolErr(name, err)
+	}
+}
+
+// rawErr marks an error a handler answers with exactly as it is: not logged
+// and not rewritten by mcpToolErr (its busy and cancelled texts). It is for a
+// caller's own mistake, an argument refused before any session opens, which
+// was never logged under D113; the marking is explicit at each return, never
+// inferred from the error's type, since a refusal-typed error that came out of
+// a session is still logged.
+type rawErr struct{ error }
+
+func (e rawErr) Unwrap() error { return e.error }
+
+// rawToolErr marks err (nil stays nil) to pass through addTool untouched.
+func rawToolErr(err error) error {
+	if err == nil {
+		return nil
+	}
+	return rawErr{err}
+}
+
 // notFoundErr is a not-found answer whose message is its text alone; it
 // matches fs.ErrNotExist, so mcpToolErr passes it through unlogged.
 type notFoundErr string

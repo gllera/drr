@@ -154,14 +154,14 @@ func feedHealth(ctx context.Context, in feedHealthIn, now int64) (feedHealthOut,
 func mcpFeedHealth(ctx context.Context, _ *mcp.CallToolRequest, in feedHealthIn) (*mcp.CallToolResult, feedHealthOut, error) {
 	out, err := feedHealth(ctx, in, time.Now().Unix())
 	if err != nil {
-		return nil, feedHealthOut{}, mcpToolErr("drr_feed_health", err)
+		return nil, feedHealthOut{}, err
 	}
 	return nil, out, nil
 }
 
 // addHealthTools registers the feed-health tool group.
 func addHealthTools(s *mcp.Server) {
-	mcp.AddTool(s, &mcp.Tool{
+	addTool(s, &mcp.Tool{
 		Name:        "drr_feed_health",
 		Title:       "Feed health",
 		Description: "List the feeds that are failing or stale, graded like the reader's feed manager: error (the last fetch failed, or 3+ in a row; crit), stale (no successful fetch for 3+ days, warn; 14+ days, crit), never_fetched (no successful fetch and no error; warn). Each feed carries its error, fail streak, last success, last new article, article total and unread count; counts per status cover every selected feed. Healthy feeds are listed only with include_healthy. unsortable counts the articles the category sorter gave up on. Reads the store only — no outbound requests, nothing is modified.",

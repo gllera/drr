@@ -53,14 +53,14 @@ func mcpGetArticle(ctx context.Context, _ *mcp.CallToolRequest, in getArticleIn)
 	switch in.Format {
 	case "", "text", "html":
 	default:
-		return nil, getArticleOut{}, fmt.Errorf("format must be \"text\" or \"html\", got %q", in.Format)
+		return nil, getArticleOut{}, rawToolErr(fmt.Errorf("format must be \"text\" or \"html\", got %q", in.Format))
 	}
 	maxChars := in.MaxChars
 	switch {
 	case maxChars < 0:
-		return nil, getArticleOut{}, fmt.Errorf("max_chars must be ≥ 0, got %d", maxChars)
+		return nil, getArticleOut{}, rawToolErr(fmt.Errorf("max_chars must be ≥ 0, got %d", maxChars))
 	case maxChars > mcpMaxArticleChars:
-		return nil, getArticleOut{}, fmt.Errorf("max_chars %d is above the %d cap", maxChars, mcpMaxArticleChars)
+		return nil, getArticleOut{}, rawToolErr(fmt.Errorf("max_chars %d is above the %d cap", maxChars, mcpMaxArticleChars))
 	case maxChars == 0:
 		maxChars = mcpDefaultArticleChars
 	}
@@ -108,13 +108,13 @@ func mcpGetArticle(ctx context.Context, _ *mcp.CallToolRequest, in getArticleIn)
 		return nil
 	})
 	if err != nil {
-		return nil, getArticleOut{}, mcpToolErr("drr_get_article", err)
+		return nil, getArticleOut{}, err
 	}
 	return nil, out, nil
 }
 
 func addArticleTools(s *mcp.Server) {
-	mcp.AddTool(s, &mcp.Tool{
+	addTool(s, &mcp.Tool{
 		Name:        "drr_get_article",
 		Description: "Read one article by id, as plain text (default) or the stored HTML, cut at max_chars. Use it after drr_list_articles or a search to read what an article says. Read-only: it never marks the article read (that is drr_mark_read), and it writes nothing. An id whose article has been deleted by retention reports that it has expired.",
 		Annotations: readOnlyTool(false),

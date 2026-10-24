@@ -122,7 +122,7 @@ func mcpListArticles(ctx context.Context, _ *mcp.CallToolRequest, in listArticle
 	// rather than the CLI's flag names.
 	since, until, err := parseWindow(in.Since, in.Until, time.Now(), "since", "until")
 	if err != nil {
-		return nil, listArticlesOut{}, mcpToolErr("drr_list_articles", err)
+		return nil, listArticlesOut{}, err
 	}
 	limit := in.Limit
 	if limit <= 0 {
@@ -130,7 +130,7 @@ func mcpListArticles(ctx context.Context, _ *mcp.CallToolRequest, in listArticle
 	}
 	limit = min(limit, mcpMaxArticleLimit)
 	if in.ExcerptChars < 0 || in.ExcerptChars > mcpMaxExcerptChars {
-		return nil, listArticlesOut{}, fmt.Errorf("excerpt_chars must be between 0 and %d", mcpMaxExcerptChars)
+		return nil, listArticlesOut{}, rawToolErr(fmt.Errorf("excerpt_chars must be between 0 and %d", mcpMaxExcerptChars))
 	}
 
 	var out listArticlesOut
@@ -163,7 +163,7 @@ func mcpListArticles(ctx context.Context, _ *mcp.CallToolRequest, in listArticle
 		return e
 	})
 	if err != nil {
-		return nil, listArticlesOut{}, mcpToolErr("drr_list_articles", err)
+		return nil, listArticlesOut{}, err
 	}
 	return nil, out, nil
 }
@@ -244,7 +244,7 @@ func mcpOverview(ctx context.Context, _ *mcp.CallToolRequest, _ struct{}) (*mcp.
 		return e
 	})
 	if err != nil {
-		return nil, overviewOut{}, mcpToolErr("drr_overview", err)
+		return nil, overviewOut{}, err
 	}
 	return nil, out, nil
 }
@@ -288,7 +288,7 @@ func mcpPreviewFeed(ctx context.Context, _ *mcp.CallToolRequest, in previewFeedI
 
 	items, err := previewURL(ctx, in.Recipe, in.Pipe, in.Ingest, in.Secrets, in.URL)
 	if err != nil {
-		return nil, previewFeedOut{}, mcpToolErr("drr_preview_feed", err)
+		return nil, previewFeedOut{}, err
 	}
 
 	out := previewFeedOut{Articles: []previewArticleOut{}, Total: len(items)}
@@ -329,7 +329,7 @@ type resolveFeedOut struct {
 func mcpResolveFeed(ctx context.Context, _ *mcp.CallToolRequest, in resolveFeedIn) (*mcp.CallToolResult, resolveFeedOut, error) {
 	out, err := resolveProbe(ctx, in.Recipe, in.Ingest, in.Secrets, in.URL)
 	if err != nil {
-		return nil, resolveFeedOut{}, mcpToolErr("drr_resolve_feed", err)
+		return nil, resolveFeedOut{}, err
 	}
 	return nil, out, nil
 }
@@ -403,7 +403,7 @@ type updateFeedIn struct {
 // rule (titleErr).
 func mcpUpdateFeed(ctx context.Context, _ *mcp.CallToolRequest, in updateFeedIn) (*mcp.CallToolResult, feedOut, error) {
 	if err := in.titleErr(); err != nil {
-		return nil, feedOut{}, err
+		return nil, feedOut{}, rawToolErr(err)
 	}
 	return mcpSaveFeedView(ctx, false, updateFeedBuild(in))
 }
@@ -476,11 +476,7 @@ func setIfPresent[T any](dst, src *T) {
 func mcpSaveFeedView(ctx context.Context, requireTitle bool, build func(ctx context.Context, db *DB) (*feedView, error)) (*mcp.CallToolResult, feedOut, error) {
 	saved, err := saveFeedTwoPhase(ctx, requireTitle, build)
 	if err != nil {
-		tool := "drr_update_feed"
-		if requireTitle {
-			tool = "drr_add_feed"
-		}
-		return nil, feedOut{}, mcpToolErr(tool, err)
+		return nil, feedOut{}, err
 	}
 	return nil, feedOut{Feed: listViewOf(saved)}, nil
 }
@@ -538,7 +534,7 @@ func mcpFetch(ctx context.Context, _ *mcp.CallToolRequest, in fetchIn) (*mcp.Cal
 	})
 	if err != nil && len(progress) == 0 {
 		// A wait that ended without a cycle says so in its own error.
-		return nil, fetchOut{}, mcpToolErr("drr_fetch", err)
+		return nil, fetchOut{}, err
 	}
 	slices.SortFunc(progress, func(a, b feedProgress) int { return cmp.Compare(a.ID, b.ID) })
 
@@ -639,35 +635,35 @@ func previewTool() *mcp.ToolAnnotations {
 // addMCPTools registers every drr tool on s. Names carry the `drr_` prefix so
 // they stay unambiguous in a client session that has other servers loaded.
 func addMCPTools(s *mcp.Server) {
-	mcp.AddTool(s, &mcp.Tool{
+	addTool(s, &mcp.Tool{
 		Name:        "drr_list_articles",
 		Title:       "List stored articles",
 		Description: "List articles already stored in the drr feed store, newest first, with optional feed/tag, category, title-query, unread/saved and time-window filters and cursor pagination; each article carries its read and saved flags. Reads the store only — no outbound requests, nothing is fetched or modified. Content is omitted unless include_content is set. Besides feed/tag selection it can start after an article id (after), exclude feeds and tags (exclude_feed_ids, exclude_tags), and add a plain-text excerpt per article (excerpt_chars, which also limits the page to about 48 KiB). Note: an exact match count with `query` reads every article title in the window, so pair `query` with `since` on a large store.",
 		Annotations: readOnlyTool(false),
 	}, mcpListArticles)
 
-	mcp.AddTool(s, &mcp.Tool{
+	addTool(s, &mcp.Tool{
 		Name:        "drr_overview",
 		Title:       "Store overview",
 		Description: "Whole-store snapshot in a single read: every feed with its configuration and fetch-health vitals, the tag buckets, the named processing recipes, and the store-wide counters. Start here to learn feed ids, tags and recipe names for the other tools. Reads the store only — no outbound requests, nothing is modified.",
 		Annotations: readOnlyTool(false),
 	}, mcpOverview)
 
-	mcp.AddTool(s, &mcp.Tool{
+	addTool(s, &mcp.Tool{
 		Name:        "drr_preview_feed",
 		Title:       "Preview a feed through a recipe",
 		Description: "Dry-run a URL through drr's ingest and processing pipeline and return the articles it WOULD store, without storing anything. Use it to check how a candidate subscription renders, or to test a recipe/pipe change before applying it. PERFORMS OUTBOUND REQUESTS: it fetches the given URL, and pipeline steps such as #readability or #selfhost fetch the linked article pages and their media." + mcpCommandRule,
 		Annotations: previewTool(),
 	}, mcpPreviewFeed)
 
-	mcp.AddTool(s, &mcp.Tool{
+	addTool(s, &mcp.Tool{
 		Name:        "drr_resolve_feed",
 		Title:       "Resolve a feed URL",
 		Description: "Probe a URL and report the canonical feed URL, the feed's own title and its current item count — the cheap look-before-you-subscribe check. A homepage that advertises a feed folds to that feed's URL. PERFORMS AN OUTBOUND REQUEST to the given URL. Reads nothing from and writes nothing to the store; advisory only, since drr_add_feed re-resolves server-side." + mcpCommandRule,
 		Annotations: previewTool(),
 	}, mcpResolveFeed)
 
-	mcp.AddTool(s, &mcp.Tool{
+	addTool(s, &mcp.Tool{
 		Name:        "drr_add_feed",
 		Title:       "Add a feed",
 		Description: "Subscribe to a new feed. Additive: it creates a feed and never alters or removes an existing one; a URL another feed already holds is refused, naming that feed's id. PERFORMS AN OUTBOUND REQUEST — subscribe-time discovery probes the URL, folding a homepage to the feed it advertises and rejecting an unresolvable one. Briefly takes the store lock, so it can report that the store is busy mid-fetch-cycle; retry then." + mcpCommandRule,
@@ -679,7 +675,7 @@ func addMCPTools(s *mcp.Server) {
 		},
 	}, mcpAddFeed)
 
-	mcp.AddTool(s, &mcp.Tool{
+	addTool(s, &mcp.Tool{
 		Name:        "drr_update_feed",
 		Title:       "Update a feed",
 		Description: "Change an existing feed's settings. MERGE SEMANTICS: only the fields you supply are changed, everything omitted is kept as-is. Destructive in that supplied fields overwrite stored values — and changing `url` additionally resets the feed's etag/watermark state (its dedup memory is kept). Changing `url` PERFORMS AN OUTBOUND REQUEST (subscribe-time discovery). Briefly takes the store lock, so it can report that the store is busy mid-fetch-cycle; retry then." + mcpCommandRule,
@@ -693,7 +689,7 @@ func addMCPTools(s *mcp.Server) {
 		},
 	}, mcpUpdateFeed)
 
-	mcp.AddTool(s, &mcp.Tool{
+	addTool(s, &mcp.Tool{
 		Name:        "drr_fetch",
 		Title:       "Run a fetch cycle",
 		Description: "Run one full fetch cycle now — poll the feeds, process and store new articles, then run the store's maintenance (retention/expiry). Optionally restricted to specific feed ids. Feeds this server is configured never to fetch (DRR_FETCH_EXCLUDE_FEED/_TAG) are skipped, and naming one in feed_ids fails the call. PERFORMS OUTBOUND REQUESTS to every selected feed and, depending on the pipelines, to article pages and media. May run for minutes with no intermediate progress. One cycle runs at a time on this server: a call made while another cycle runs waits for it to end first, and its result says so. The fetching takes no store lock; each feed is committed in its own short write as soon as it is fetched, and the cycle ends with one short maintenance write; once started, the cycle runs to its end even if the call is cancelled. A feed whose write fails (another writer holding the store's write lock past the busy timeout reports that the store is busy) is retried next cycle and fails the call, but leaves the other feeds committed: the error result still carries the per-feed report (as structured content and as a second text block); its summary line counts failed (fetch failures), discarded and errored (failed sessions). NOT idempotent — each call ingests whatever is new and advances retention.",

@@ -210,7 +210,7 @@ func TestMCPSetCheckpointRefusesABadNameWhileBusy(t *testing.T) {
 	if want := `checkpoint name "Bad": use 1-32 of a-z, 0-9, _ and -, starting with a letter or digit`; err == nil || err.Error() != want {
 		t.Errorf("bad name, store held: %v, want %q", err, want)
 	}
-	_, _, err = mcpSetCheckpoint(ctx, nil, setCheckpointIn{Name: "good", ID: 1})
+	_, _, err = withToolErr("drr_set_checkpoint", mcpSetCheckpoint)(ctx, nil, setCheckpointIn{Name: "good", ID: 1})
 	if err == nil || err.Error() != msgMCPStoreBusy {
 		t.Errorf("good name, store held: %v, want %q", err, msgMCPStoreBusy)
 	}

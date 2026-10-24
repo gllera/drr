@@ -86,7 +86,7 @@ func mcpListCategories(ctx context.Context, _ *mcp.CallToolRequest, _ listCatego
 		return nil
 	})
 	if err != nil {
-		return nil, listCategoriesOut{}, mcpToolErr("drr_list_categories", err)
+		return nil, listCategoriesOut{}, err
 	}
 	return nil, out, nil
 }
@@ -107,9 +107,6 @@ type setCategoryOut struct {
 }
 
 func mcpSetCategory(ctx context.Context, _ *mcp.CallToolRequest, in setCategoryIn) (*mcp.CallToolResult, setCategoryOut, error) {
-	fail := func(err error) (*mcp.CallToolResult, setCategoryOut, error) {
-		return nil, setCategoryOut{}, mcpToolErr("drr_set_category", err)
-	}
 	// MCP's own refusals, then the checks `drr category` and the admin
 	// API make (prepareNewCategory, prepareCategoryPatch), all before the
 	// session, so bad input never takes the write lock.
@@ -118,7 +115,7 @@ func mcpSetCategory(ctx context.Context, _ *mcp.CallToolRequest, in setCategoryI
 	var p engine.CategoryPatch
 	if creating {
 		if in.Name == nil {
-			return fail(errors.New("category name is required to add a branch"))
+			return nil, setCategoryOut{}, errors.New("category name is required to add a branch")
 		}
 		nc = engine.NewCategory{Parent: engine.TopLevel, Name: *in.Name, Description: orZero(in.Description),
 			Tags: orZero(in.Tags), Feeds: orZero(in.Feeds), Closed: orZero(in.Closed)}
@@ -126,20 +123,20 @@ func mcpSetCategory(ctx context.Context, _ *mcp.CallToolRequest, in setCategoryI
 			nc.Parent = *in.Parent
 		}
 		if err := prepareNewCategory(&nc); err != nil {
-			return fail(err)
+			return nil, setCategoryOut{}, err
 		}
 	} else {
 		switch {
 		case *in.ID < 0:
-			return fail(errors.New(msgNegativeCategoryID))
+			return nil, setCategoryOut{}, errors.New(msgNegativeCategoryID)
 		case in.Parent != nil:
-			return fail(errors.New("a branch cannot be moved to another parent: remove it and add it under the new parent"))
+			return nil, setCategoryOut{}, errors.New("a branch cannot be moved to another parent: remove it and add it under the new parent")
 		case in.Name == nil && in.Description == nil && in.Tags == nil && in.Feeds == nil && in.Closed == nil:
-			return fail(errors.New("nothing to change: give name, description, tags, feeds or closed"))
+			return nil, setCategoryOut{}, errors.New("nothing to change: give name, description, tags, feeds or closed")
 		}
 		p = engine.CategoryPatch{Name: in.Name, Description: in.Description, Tags: in.Tags, Feeds: in.Feeds, Closed: in.Closed}
 		if err := prepareCategoryPatch(&p); err != nil {
-			return fail(err)
+			return nil, setCategoryOut{}, err
 		}
 	}
 	var out setCategoryOut
@@ -168,7 +165,7 @@ func mcpSetCategory(ctx context.Context, _ *mcp.CallToolRequest, in setCategoryI
 		return fmt.Errorf("category %d not found after setting it", id)
 	})
 	if err != nil {
-		return fail(err)
+		return nil, setCategoryOut{}, err
 	}
 	return nil, out, nil
 }
@@ -179,14 +176,11 @@ type setTreeSourcesIn struct {
 }
 
 func mcpSetTreeSources(ctx context.Context, _ *mcp.CallToolRequest, in setTreeSourcesIn) (*mcp.CallToolResult, treeSourcesView, error) {
-	fail := func(err error) (*mcp.CallToolResult, treeSourcesView, error) {
-		return nil, treeSourcesView{}, mcpToolErr("drr_set_tree_sources", err)
-	}
 	if in.Tags == nil && in.Feeds == nil {
-		return fail(errors.New("nothing to change: give tags or feeds"))
+		return nil, treeSourcesView{}, errors.New("nothing to change: give tags or feeds")
 	}
 	if err := setTreeSources(ctx, in.Tags, in.Feeds); err != nil {
-		return fail(err)
+		return nil, treeSourcesView{}, err
 	}
 	var out treeSourcesView
 	err := withDBCtx(ctx, false, func(ctx context.Context, db *DB) (err error) {
@@ -194,7 +188,7 @@ func mcpSetTreeSources(ctx context.Context, _ *mcp.CallToolRequest, in setTreeSo
 		return err
 	})
 	if err != nil {
-		return fail(err)
+		return nil, treeSourcesView{}, err
 	}
 	return nil, out, nil
 }
@@ -217,26 +211,26 @@ type removeCategoryOut struct {
 
 func mcpRemoveCategory(ctx context.Context, _ *mcp.CallToolRequest, in removeCategoryIn) (*mcp.CallToolResult, removeCategoryOut, error) {
 	if in.ID < 0 {
-		return nil, removeCategoryOut{}, mcpToolErr("drr_remove_category", errors.New(msgNegativeCategoryID))
+		return nil, removeCategoryOut{}, errors.New(msgNegativeCategoryID)
 	}
 	// removeCategory manages its own budgeted write sessions.
 	hits, err := removeCategory(ctx, in.ID)
 	if err != nil {
-		return nil, removeCategoryOut{}, mcpToolErr("drr_remove_category", err)
+		return nil, removeCategoryOut{}, err
 	}
 	return nil, removeCategoryOut{ID: in.ID, Hits: hits}, nil
 }
 
 // addCategoryTools registers the category tools.
 func addCategoryTools(s *mcp.Server) {
-	mcp.AddTool(s, &mcp.Tool{
+	addTool(s, &mcp.Tool{
 		Name:        "drr_list_categories",
 		Title:       "List categories",
 		Description: "List the category tree depth first, each branch with its id, path, description, position and article counts (sub-branches included), then the No category bucket and the sorter's status (whether it is on, its last success and failure, and the articles it gave up on). Articles are filed into branches by a model: read a branch with drr_list_articles category_id, mark one read with drr_mark_lane_read c:<id>. Reads the store only — no outbound requests, nothing is modified.",
 		Annotations: readOnlyTool(false),
 	}, mcpListCategories)
 
-	mcp.AddTool(s, &mcp.Tool{
+	addTool(s, &mcp.Tool{
 		Name:        "drr_set_category",
 		Title:       "Add or change a category",
 		Description: "Add a branch (no id; a name is required, parent defaults to the top level) or change one (id plus name, description, tags, feeds and/or closed). The description is the instruction the sorter follows to decide what belongs in the branch, so write it as one. A closed branch takes only the articles of its own sources (and of its sub-branches' sources). WRITES the store: changing a name, description or closed, or adding or removing a branch, makes the sorter re-judge the articles it sorted under the old tree. A branch cannot change parent. Siblings are listed alphabetically; there is no manual order. Returns the branch as stored. Briefly takes the store lock, so it can report that the store is busy mid-fetch-cycle; retry then.",
@@ -247,7 +241,7 @@ func addCategoryTools(s *mcp.Server) {
 		},
 	}, mcpSetCategory)
 
-	mcp.AddTool(s, &mcp.Tool{
+	addTool(s, &mcp.Tool{
 		Name:        "drr_set_tree_sources",
 		Title:       "Set the tree's sources",
 		Description: "Set the tags and feeds the whole category tree claims as sources (tags and/or feeds; omit a list to leave it, [] clears it). Articles of a claimed source are sorted over the whole tree; an article claimed by no source of the tree or of a branch is not sorted. Each source is held by at most one holder. WRITES the store: removing a source releases its articles' sorting, and any change makes the sorter run. Returns the tree's sources as stored. Briefly takes the store lock, so it can report that the store is busy mid-fetch-cycle; retry then.",
@@ -258,7 +252,7 @@ func addCategoryTools(s *mcp.Server) {
 		},
 	}, mcpSetTreeSources)
 
-	mcp.AddTool(s, &mcp.Tool{
+	addTool(s, &mcp.Tool{
 		Name:        "drr_remove_category",
 		Title:       "Remove a category",
 		Description: "Delete a branch with all its sub-branches and the articles' hits in them. WRITES the store, in several short sessions when the branch is large; the articles stay, and the ones no other branch holds fall into No category. There is no undo: re-adding the branch makes the sorter file its articles again. An unknown id is an error. Briefly takes the store lock, so it can report that the store is busy mid-fetch-cycle; retry then.",

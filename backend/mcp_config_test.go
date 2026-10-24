@@ -120,7 +120,7 @@ func TestMCPSetWatchRuleValidatesBeforeTheLock(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), `watch rule "bad"`) {
 		t.Fatalf("err = %v, want the match's validation error", err)
 	}
-	if _, _, err := mcpSetWatchRule(ctx, nil, setWatchRuleIn{Name: "ok", Match: "lang=en"}); err == nil ||
+	if _, _, err := withToolErr("drr_set_watch_rule", mcpSetWatchRule)(ctx, nil, setWatchRuleIn{Name: "ok", Match: "lang=en"}); err == nil ||
 		!strings.Contains(err.Error(), msgMCPStoreBusy) {
 		t.Fatalf("valid rule under the held lock: err = %v, want %q", err, msgMCPStoreBusy)
 	}

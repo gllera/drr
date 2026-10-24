@@ -42,7 +42,7 @@ func mcpListWatchRules(ctx context.Context, _ *mcp.CallToolRequest, _ listWatchR
 		return nil
 	})
 	if err != nil {
-		return nil, listWatchRulesOut{}, mcpToolErr("drr_list_watch_rules", err)
+		return nil, listWatchRulesOut{}, err
 	}
 	slices.SortFunc(out.Rules, func(a, b watchRuleOut) int {
 		switch {
@@ -69,7 +69,7 @@ type setWatchRuleOut struct {
 func mcpSetWatchRule(ctx context.Context, _ *mcp.CallToolRequest, in setWatchRuleIn) (*mcp.CallToolResult, setWatchRuleOut, error) {
 	// Validated before the session, so bad input never takes the write lock.
 	if err := validateWatchRule(in.Name, in.Match); err != nil {
-		return nil, setWatchRuleOut{}, mcpToolErr("drr_set_watch_rule", err)
+		return nil, setWatchRuleOut{}, err
 	}
 	var out setWatchRuleOut
 	err := withDBCtx(ctx, true, func(ctx context.Context, db *DB) error {
@@ -94,7 +94,7 @@ func mcpSetWatchRule(ctx context.Context, _ *mcp.CallToolRequest, in setWatchRul
 		return nil
 	})
 	if err != nil {
-		return nil, setWatchRuleOut{}, mcpToolErr("drr_set_watch_rule", err)
+		return nil, setWatchRuleOut{}, err
 	}
 	return nil, out, nil
 }
@@ -112,7 +112,7 @@ func mcpRemoveWatchRule(ctx context.Context, _ *mcp.CallToolRequest, in removeBy
 		return removeWatchRule(ctx, db, in.Name)
 	})
 	if err != nil {
-		return nil, removedOut{}, mcpToolErr("drr_remove_watch_rule", err)
+		return nil, removedOut{}, err
 	}
 	return nil, removedOut(in), nil
 }
@@ -148,7 +148,7 @@ func mcpSetRecipe(ctx context.Context, _ *mcp.CallToolRequest, in setRecipeIn) (
 		return nil
 	})
 	if err != nil {
-		return nil, recipeOut{}, mcpToolErr("drr_set_recipe", err)
+		return nil, recipeOut{}, err
 	}
 	return nil, out, nil
 }
@@ -158,7 +158,7 @@ func mcpRemoveRecipe(ctx context.Context, _ *mcp.CallToolRequest, in removeByNam
 		return removeRecipe(ctx, db, in.Name)
 	})
 	if err != nil {
-		return nil, removedOut{}, mcpToolErr("drr_remove_recipe", err)
+		return nil, removedOut{}, err
 	}
 	return nil, removedOut(in), nil
 }
@@ -189,7 +189,7 @@ func mcpListTransforms(ctx context.Context, _ *mcp.CallToolRequest, _ listTransf
 		return nil
 	})
 	if err != nil {
-		return nil, listTransformsOut{}, mcpToolErr("drr_list_transforms", err)
+		return nil, listTransformsOut{}, err
 	}
 	return nil, out, nil
 }
@@ -204,7 +204,7 @@ func mcpSetTransform(ctx context.Context, _ *mcp.CallToolRequest, in setTransfor
 		return setTransform(ctx, db, in.Name, []byte(in.Spec))
 	})
 	if err != nil {
-		return nil, transformOut{}, mcpToolErr("drr_set_transform", err)
+		return nil, transformOut{}, err
 	}
 	return nil, transformOut(in), nil
 }
@@ -214,7 +214,7 @@ func mcpRemoveTransform(ctx context.Context, _ *mcp.CallToolRequest, in removeBy
 		return removeTransform(ctx, db, in.Name)
 	})
 	if err != nil {
-		return nil, removedOut{}, mcpToolErr("drr_remove_transform", err)
+		return nil, removedOut{}, err
 	}
 	return nil, removedOut(in), nil
 }
@@ -222,14 +222,14 @@ func mcpRemoveTransform(ctx context.Context, _ *mcp.CallToolRequest, in removeBy
 // addConfigTools registers the watch-rule, recipe and AI-transform tools (D93
 // decisions 7-9, D140).
 func addConfigTools(s *mcp.Server) {
-	mcp.AddTool(s, &mcp.Tool{
+	addTool(s, &mcp.Tool{
 		Name:        "drr_list_watch_rules",
 		Title:       "List watch rules",
 		Description: "List the keyword watch rules (name, match specification, and the time each rule's lane starts), sorted by name. Reads the store only — no outbound requests, nothing is modified.",
 		Annotations: readOnlyTool(false),
 	}, mcpListWatchRules)
 
-	mcp.AddTool(s, &mcp.Tool{
+	addTool(s, &mcp.Tool{
 		Name:        "drr_set_watch_rule",
 		Title:       "Set a watch rule",
 		Description: "Add or replace a keyword watch rule. WRITES the store: a new or changed rule replaces the stored one and its lane starts now (nothing is backfilled); an identical rule is a no-op reported as changed=false. The match is validated like `drr watch set`. Briefly takes the store lock, so it can report that the store is busy mid-fetch-cycle; retry then.",
@@ -240,7 +240,7 @@ func addConfigTools(s *mcp.Server) {
 		},
 	}, mcpSetWatchRule)
 
-	mcp.AddTool(s, &mcp.Tool{
+	addTool(s, &mcp.Tool{
 		Name:        "drr_remove_watch_rule",
 		Title:       "Remove a watch rule",
 		Description: "Remove a watch rule and its lane. WRITES the store; an unknown name is an error. Briefly takes the store lock, so it can report that the store is busy mid-fetch-cycle; retry then.",
@@ -251,7 +251,7 @@ func addConfigTools(s *mcp.Server) {
 		},
 	}, mcpRemoveWatchRule)
 
-	mcp.AddTool(s, &mcp.Tool{
+	addTool(s, &mcp.Tool{
 		Name:        "drr_set_recipe",
 		Title:       "Set a recipe",
 		Description: "Add or fully replace a named processing recipe (ingest step, pipeline, secret scopes), validated like `drr recipe set`. WRITES the store. A step or ingest that does not start with # is a SHELL COMMAND that will run on every fetch of every feed using the recipe, and the recipe named `default` applies to every feed without a recipe of its own. Returns the recipe as stored. Briefly takes the store lock, so it can report that the store is busy mid-fetch-cycle; retry then." + mcpCommandRule,
@@ -262,7 +262,7 @@ func addConfigTools(s *mcp.Server) {
 		},
 	}, mcpSetRecipe)
 
-	mcp.AddTool(s, &mcp.Tool{
+	addTool(s, &mcp.Tool{
 		Name:        "drr_remove_recipe",
 		Title:       "Remove a recipe",
 		Description: "Remove a named recipe. WRITES the store. Refuses the reserved `default` recipe and any recipe a feed still uses (re-point those feeds first); an unknown name is an error. Briefly takes the store lock, so it can report that the store is busy mid-fetch-cycle; retry then.",
@@ -273,14 +273,14 @@ func addConfigTools(s *mcp.Server) {
 		},
 	}, mcpRemoveRecipe)
 
-	mcp.AddTool(s, &mcp.Tool{
+	addTool(s, &mcp.Tool{
 		Name:        "drr_list_transforms",
 		Title:       "List AI transforms",
 		Description: "List the stored AI transforms (name and YAML specification), sorted by name. A transform is what a pipe step `#ai name=<name>` applies to a post. Reads the store only — no outbound requests, nothing is modified.",
 		Annotations: readOnlyTool(false),
 	}, mcpListTransforms)
 
-	mcp.AddTool(s, &mcp.Tool{
+	addTool(s, &mcp.Tool{
 		Name:        "drr_set_transform",
 		Title:       "Set an AI transform",
 		Description: "Add or replace an AI transform, validated like `drr transform set`. WRITES the store; no model is called and nothing runs until a feed's pipe names it with `#ai name=<name>`. An identical spec is a no-op. Briefly takes the store lock, so it can report that the store is busy mid-fetch-cycle; retry then.",
@@ -291,7 +291,7 @@ func addConfigTools(s *mcp.Server) {
 		},
 	}, mcpSetTransform)
 
-	mcp.AddTool(s, &mcp.Tool{
+	addTool(s, &mcp.Tool{
 		Name:        "drr_remove_transform",
 		Title:       "Remove an AI transform",
 		Description: "Remove an AI transform. WRITES the store. Refuses one a feed's pipe or a recipe still names (change those first); an unknown name is an error. Briefly takes the store lock, so it can report that the store is busy mid-fetch-cycle; retry then.",

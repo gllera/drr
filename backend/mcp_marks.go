@@ -52,7 +52,7 @@ type saveOut struct {
 
 func mcpMarkRead(ctx context.Context, _ *mcp.CallToolRequest, in markReadIn) (*mcp.CallToolResult, markReadOut, error) {
 	if len(in.IDs) == 0 || len(in.IDs) > mcpMarkMaxIDs {
-		return nil, markReadOut{}, fmt.Errorf("ids must hold 1 to %d article ids, got %d", mcpMarkMaxIDs, len(in.IDs))
+		return nil, markReadOut{}, rawToolErr(fmt.Errorf("ids must hold 1 to %d article ids, got %d", mcpMarkMaxIDs, len(in.IDs)))
 	}
 	var out markReadOut
 	err := withDBCtx(ctx, true, func(ctx context.Context, db *DB) error {
@@ -61,7 +61,7 @@ func mcpMarkRead(ctx context.Context, _ *mcp.CallToolRequest, in markReadIn) (*m
 		return err
 	})
 	if err != nil {
-		return nil, markReadOut{}, mcpToolErr("drr_mark_read", err)
+		return nil, markReadOut{}, err
 	}
 	return nil, out, nil
 }
@@ -72,7 +72,7 @@ func mcpMarkLaneRead(ctx context.Context, _ *mcp.CallToolRequest, in markLaneIn)
 		err = fmt.Errorf("a lane mark takes an ordered lane (all, f:<id>, t:<tag>, w:<rule>, c:<id>, c:none), not %q", in.Lane)
 	}
 	if err != nil {
-		return nil, markLaneOut{}, err
+		return nil, markLaneOut{}, rawToolErr(err)
 	}
 	var out markLaneOut
 	err = withDBCtx(ctx, true, func(ctx context.Context, db *DB) error {
@@ -91,7 +91,7 @@ func mcpMarkLaneRead(ctx context.Context, _ *mcp.CallToolRequest, in markLaneIn)
 		return err
 	})
 	if err != nil {
-		return nil, markLaneOut{}, mcpToolErr("drr_mark_lane_read", err)
+		return nil, markLaneOut{}, err
 	}
 	return nil, out, nil
 }
@@ -111,10 +111,10 @@ func mcpSave(ctx context.Context, _ *mcp.CallToolRequest, in saveIn) (*mcp.CallT
 		return nil
 	})
 	if errors.Is(err, errNoRow) {
-		return nil, saveOut{}, errNoRow
+		return nil, saveOut{}, rawToolErr(errNoRow)
 	}
 	if err != nil {
-		return nil, saveOut{}, mcpToolErr("drr_save", err)
+		return nil, saveOut{}, err
 	}
 	return nil, out, nil
 }
@@ -122,21 +122,21 @@ func mcpSave(ctx context.Context, _ *mcp.CallToolRequest, in saveIn) (*mcp.CallT
 // addMarkTools registers the mark tools. Annotations are stated in full
 // (DestructiveHint and OpenWorldHint default to true when nil, D93 decision 8).
 func addMarkTools(s *mcp.Server) {
-	mcp.AddTool(s, &mcp.Tool{
+	addTool(s, &mcp.Tool{
 		Name:        "drr_mark_read",
 		Title:       "Mark articles read or unread",
 		Description: "Mark the given articles read or unread, exactly as the reader does: it writes the store's read state, which every reader picks up on its next poll. Takes 1 to 1000 article ids; ids with no article are ignored. Returns how many actually flipped. Briefly takes the store lock, so it can report that the store is busy mid-fetch-cycle; retry then.",
 		Annotations: &mcp.ToolAnnotations{DestructiveHint: new(false), IdempotentHint: true, OpenWorldHint: new(false)},
 	}, mcpMarkRead)
 
-	mcp.AddTool(s, &mcp.Tool{
+	addTool(s, &mcp.Tool{
 		Name:        "drr_mark_lane_read",
 		Title:       "Mark a lane read",
 		Description: "Mark read every member of a lane with an article id at or below upto (default: the newest article now), exactly as the reader's mark-all does: it writes the store's read state for every reader. The lane is a token: all, f:<feed id>, t:<tag> (tags match exactly), w:<watch rule name>, c:<category id> (the branch and its sub-branches) or c:none (articles in no category); saved and search are refused. A bulk mark has no single undo (drr_mark_read can unmark chosen ids). Returns how many flipped and the upto applied. Briefly takes the store lock; retry if busy.",
 		Annotations: &mcp.ToolAnnotations{DestructiveHint: new(true), IdempotentHint: true, OpenWorldHint: new(false)},
 	}, mcpMarkLaneRead)
 
-	mcp.AddTool(s, &mcp.Tool{
+	addTool(s, &mcp.Tool{
 		Name:        "drr_save",
 		Title:       "Save or unsave an article",
 		Description: "Save an article to, or unsave it from, the reader's saved list, exactly as the reader's save button does; every reader picks it up on its next poll. Saving an id with no article is an error (no article has this id) and writes nothing; unsaving an unsaved or unknown id is a no-op success. Briefly takes the store lock; retry if busy.",
