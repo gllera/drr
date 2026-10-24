@@ -40,7 +40,7 @@
 import { fold } from "../search"
 import { errText, mapi } from "./api"
 import { closeDialog, confirmDelete, dialogRow, h, icon, notice, openDialog, relTime, saveDialog } from "./kit"
-import { loadOverview, overview } from "./overview"
+import { loadOverview, overview, watch } from "./overview"
 import type { CategoryView, OverviewView, SortingView } from "./types"
 
 const NAME_MAX_BYTES = 64
@@ -57,15 +57,14 @@ const CLOSED_LABEL = "Only articles from these sources"
 const CLOSED_HINT = "Claude won't file other articles in this branch, even when they fit its description."
 const NOTHING_SORTED = "no sources: nothing is sorted"
 
-// The open dialog's redraw, or null when none is open (a popup calls it after
-// a save landed); `focus` names the control to focus in the new rows.
-let redraw: ((focus?: string) => void) | null = null
+// Ends the open dialog's watch of the overview, or null when none is open.
+let unwatch: (() => void) | null = null
+// The control to focus in the rows the next redraw builds (a delete names the
+// parent's or a sibling's row), or null: the redraw then keeps the focus where it is.
+let pendingFocus: string | null = null
 // The data-key of the row control that last opened a popup: the redraw after
 // its save gives that control in the new rows the focus the old one lost.
 let opener: string | null = null
-// A row's button is reading the dropped snapshot again: another press does
-// nothing until that read ends.
-let reading = false
 
 // sortingSummary is the one-line sorter health: "off" without a sorter; "off ·
 // no sources" with one but nothing claimed anywhere (noSources, D138);
@@ -74,16 +73,13 @@ let reading = false
 // noSources a config error or a failing round shows as "<error> · no sources".
 export function sortingSummary(s: SortingView, noSources = false): string {
    if (!s.enabled) return "off"
+   const error = s.config_error || (s.failures > 0 ? s.last_error || "failing" : "")
    // D138: a sorter with nothing claimed sorts nothing.
    // A config error stays visible: it is why nothing would be sorted either way.
    // So does a failing round: with no sources it can only be a failing release,
    // and the status must not say "off" while one repeats.
-   if (noSources) {
-      const failing = s.config_error || (s.failures > 0 ? s.last_error || "failing" : "")
-      return failing ? failing + " · no sources" : "off · no sources"
-   }
+   if (noSources) return error ? error + " · no sources" : "off · no sources"
    const unsortable = s.unsortable > 0 ? ` · ${s.unsortable} unsortable` : ""
-   const error = s.config_error || (s.failures > 0 ? s.last_error || "failing" : "")
    if (error) return error + unsortable
    return (s.last_ok ? `ok · last sorted ${relTime(s.last_ok)}` : "ok · not sorted yet") + unsortable
 }
@@ -128,6 +124,23 @@ function pathOf(c: CategoryView, byId: Map<number, CategoryView>): string {
    const names = [c.name]
    for (let p = byId.get(c.parent); p && names.length < 64; p = byId.get(p.parent)) names.unshift(p.name)
    return names.join("/")
+}
+
+// Every branch's depth and path by id, walked once per snapshot and memoized
+// on it (a re-read is a new object), as data.ts memoizes the reader's tree:
+// the list, the editor's "Under …" and the Sources popup's holders all read
+// it. Empty without a snapshot.
+type Place = { depth: number; path: string }
+const placeMemo = new WeakMap<OverviewView, ReadonlyMap<number, Place>>()
+function places(snap: OverviewView | null): ReadonlyMap<number, Place> {
+   if (snap === null) return new Map()
+   const hit = placeMemo.get(snap)
+   if (hit !== undefined) return hit
+   const byId = new Map(snap.categories.map((c) => [c.id, c]))
+   const out = new Map<number, Place>()
+   for (const c of snap.categories) out.set(c.id, { depth: depthOf(c, byId), path: pathOf(c, byId) })
+   placeMemo.set(snap, out)
+   return out
 }
 
 // The Sources button's label: the count of what the row claims, plain when none.
@@ -178,27 +191,22 @@ function rowActions(
 }
 
 // fromRow runs a row button's `open` on the row's branch (null: the tree) as
-// the current snapshot has it. When the snapshot was dropped (a write whose
-// re-read failed, or a Fetch all that invalidated it while the dialog was
-// open), it is read again and the rows redrawn from it first, so no popup
-// opens over stale rows. A failed read is noticed and opens nothing; so does a
-// branch the new snapshot no longer has, and a dialog closed meanwhile.
+// the current snapshot has it. The open dialog hears the overview, so it has
+// redrawn from every snapshot adopted; when the snapshot is dropped (a write
+// whose re-read failed, or a Fetch all that invalidated it) and its own read
+// has not landed, it is read again here first, so no popup opens over stale
+// rows. A failed read is noticed and opens nothing; so does a branch the
+// snapshot no longer has, and a dialog closed meanwhile.
 async function fromRow(key: string, c: CategoryView | null, open: (c: CategoryView | null) => void): Promise<void> {
    opener = key
    if (overview() === null) {
-      if (reading) return
-      const live = redraw
-      reading = true
       try {
          await loadOverview()
       } catch (e) {
          notice.show(errText(e))
          return
-      } finally {
-         reading = false
       }
-      if (live === null || redraw !== live) return
-      live()
+      if (unwatch === null) return
    }
    if (c === null) return open(null)
    const now = overview()?.categories.find((x) => x.id === c.id)
@@ -222,7 +230,7 @@ function focusAfterDelete(c: CategoryView): string {
 
 function categoryList(snap: OverviewView | null): HTMLTableElement {
    const cats = snap?.categories ?? []
-   const byId = new Map(cats.map((c) => [c.id, c]))
+   const at = places(snap)
    const tree = snap?.tree_sources ?? { tags: [], feeds: [] }
    // The name cell's level: manage.css steps it in by --depth (the Whole tree
    // and No category rows 0, a top-level branch 1).
@@ -247,8 +255,7 @@ function categoryList(snap: OverviewView | null): HTMLTableElement {
       )
    }
    for (const c of cats) {
-      const depth = depthOf(c, byId)
-      const path = pathOf(c, byId)
+      const { depth, path } = at.get(c.id)!
       const id = String(c.id)
       const name = h(
          "button",
@@ -290,14 +297,18 @@ function categoryList(snap: OverviewView | null): HTMLTableElement {
 
 async function deleteBranch(c: CategoryView, from?: HTMLDialogElement): Promise<boolean> {
    const focus = focusAfterDelete(c)
-   const ok = await confirmDelete(
-      `Delete "${c.name}" and its sub-branches? ${c.total.toLocaleString()} articles leave this lane.`,
-      "/api/categories/" + c.id,
-      "Deleted branch " + c.name,
-      from,
-   )
-   if (ok) redraw?.(focus)
-   return ok
+   // The re-read snapshot's adoption redraws the rows; `focus` rides along.
+   pendingFocus = focus
+   try {
+      return await confirmDelete(
+         `Delete "${c.name}" and its sub-branches? ${c.total.toLocaleString()} articles leave this lane.`,
+         "/api/categories/" + c.id,
+         "Deleted branch " + c.name,
+         from,
+      )
+   } finally {
+      pendingFocus = null
+   }
 }
 
 // showCategoriesDialog reads the snapshot (a failure is noticed and nothing
@@ -312,17 +323,14 @@ export async function showCategoriesDialog(): Promise<void> {
    opener = null
    const statusBox = h("div", {})
    const listBox = h("div", {})
-   function draw(focus?: string): void {
+   function draw(): void {
       const snap = overview()
-      // A write landed but its re-read failed (the notice says so): keep the
-      // rows shown, not an empty tree claiming nothing is sorted.
-      if (snap === null && listBox.firstChild !== null) return
       // The control to focus in the new rows: the one holding the focus, or,
       // when the focus fell to the page (the closing popup handed it to a
       // control this redraw replaces, or to none), the popup's opener.
       const at = document.activeElement
       const key =
-         focus ??
+         pendingFocus ??
          (at instanceof HTMLElement && listBox.contains(at)
             ? at.dataset.key
             : at === null || at === document.body
@@ -340,9 +348,18 @@ export async function showCategoriesDialog(): Promise<void> {
       h("div", { class: "row" }, h("button", { class: "btn", onclick: () => closeDialog(dlg) }, "Close")),
    )
    draw()
-   redraw = draw
+   // The dialog hears the overview for as long as it is open: a dropped
+   // snapshot is read again (a save's own re-read shares that read; a failure
+   // there is the save's notice), and every adopted one is drawn. A failed
+   // read keeps the rows shown, not an empty tree claiming nothing is sorted.
+   const stop = watch((ev) => {
+      if (ev === "adopted") draw()
+      else loadOverview().catch(() => {})
+   })
+   unwatch = stop
    dlg.addEventListener("close", () => {
-      if (redraw === draw) redraw = null
+      stop()
+      if (unwatch === stop) unwatch = null
    })
 }
 
@@ -361,16 +378,14 @@ function checkName(name: string): string {
 // saying where the branch goes. Edit saves the two texts only; the sources
 // are the Sources popup's. A save redraws the open Categories dialog.
 function openBranchEditor(parent: number, c: CategoryView | null): void {
-   const cats = overview()?.categories ?? []
-   const byId = new Map(cats.map((x) => [x.id, x]))
+   const under = places(overview()).get(parent)
    const nameIn = h("input", { id: "c_name", name: "name", value: c?.name ?? "", maxlength: "200" })
    // Up to DESCRIPTION_MAX characters of instructions to the sorter: a few
    // lines of text, not a one-line field.
    const descIn = h("textarea", { id: "c_desc", name: "description", rows: "4", "aria-describedby": "c_desc_hint" })
    descIn.value = c?.description ?? ""
    const err = h("div", { class: "formerr" })
-   const under = byId.get(parent)
-   const where = under !== undefined ? "Under " + pathOf(under, byId) : "At the top level"
+   const where = under !== undefined ? "Under " + under.path : "At the top level"
 
    const save = h(
       "button",
@@ -389,7 +404,7 @@ function openBranchEditor(parent: number, c: CategoryView | null): void {
                err.textContent = bad
                return
             }
-            const ok = await saveDialog(
+            await saveDialog(
                dlg,
                err,
                () =>
@@ -398,7 +413,6 @@ function openBranchEditor(parent: number, c: CategoryView | null): void {
                      : mapi("POST", "/api/categories", { parent, name, description, tags: [], feeds: [] }),
                (c ? "Updated branch " : "Added branch ") + name,
             )
-            if (ok) redraw?.()
          },
       },
       "Save",
@@ -650,7 +664,10 @@ function sourcesPicker(
 function openSourcesDialog(c: CategoryView | null): void {
    const snap = overview()
    const cats = snap?.categories ?? []
-   const byId = new Map(cats.map((x) => [x.id, x]))
+   const at = places(snap)
+   // The branch's path; `c` and every `x` below come from this snapshot
+   // (fromRow resolves the row's branch there).
+   const pathIn = (x: CategoryView): string => at.get(x.id)?.path ?? x.name
    const tree = snap?.tree_sources ?? { tags: [], feeds: [] }
    const holder = new Map<string, string>()
    if (c !== null) {
@@ -659,13 +676,14 @@ function openSourcesDialog(c: CategoryView | null): void {
    }
    for (const x of cats) {
       if (c !== null && x.id === c.id) continue
-      for (const t of x.tags) holder.set("t:" + t, pathOf(x, byId))
-      for (const f of x.feeds) holder.set("f:" + f, pathOf(x, byId))
+      const path = pathIn(x)
+      for (const t of x.tags) holder.set("t:" + t, path)
+      for (const f of x.feeds) holder.set("f:" + f, path)
    }
    const tags = [...(c === null ? tree.tags : c.tags)]
    const feeds = [...(c === null ? tree.feeds : c.feeds)]
    const picker = sourcesPicker(snap, tags, feeds, holder)
-   const what = c === null ? "the whole tree" : pathOf(c, byId)
+   const what = c === null ? "the whole tree" : pathIn(c)
    const closedBox = h("input", {
       type: "checkbox",
       class: "closed-box",
@@ -683,14 +701,13 @@ function openSourcesDialog(c: CategoryView | null): void {
             const body = { tags: [...tags], feeds: [...feeds] }
             // A branch sends its closed flag with both lists (D141).
             const put = c === null ? body : { ...body, closed: closedBox.checked }
-            const ok = await saveDialog(
+            await saveDialog(
                dlg,
                err,
                () =>
                   c === null ? mapi("PUT", "/api/category-sources", body) : mapi("PUT", "/api/categories/" + c.id, put),
                "Updated the sources of " + what,
             )
-            if (ok) redraw?.()
          },
       },
       "Save",

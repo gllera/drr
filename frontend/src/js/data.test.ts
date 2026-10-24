@@ -4,6 +4,7 @@
 // resident state.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { FakeServer, type NewArticle } from "./testkit/fake-server"
+import { refreshVia } from "./testkit/refresh"
 
 let s: FakeServer
 let data: typeof import("./data")
@@ -49,7 +50,6 @@ describe("the facade re-exports state.ts (§4.5)", () => {
    it("is state.ts's own functions and classes, and db is live across a replacement", async () => {
       expect(data.init).toBe(state.init)
       expect(data.bootDone).toBe(state.bootDone)
-      expect(data.refresh).toBe(state.refresh)
       expect(data.fetchState).toBe(state.fetchState)
       expect(data.adoptState).toBe(state.adoptState)
       expect(data.onRefreshWanted).toBe(state.onRefreshWanted)
@@ -62,7 +62,7 @@ describe("the facade re-exports state.ts (§4.5)", () => {
       const before = data.db
       expect(before).toBe(state.db)
       s.commit([{ f: 0, t: "New" }])
-      await expect(data.refresh()).resolves.toBe("replaced")
+      await expect(refreshVia(data)).resolves.toBe("replaced")
       expect(data.db).not.toBe(before)
       expect(data.db).toBe(state.db)
       expect(data.instance()).toBe("inst-1")
@@ -90,7 +90,7 @@ describe("projections over the resident state", () => {
       expect(data.lastId()).toBe(5)
       expect(data.totalArticles()).toBe(6)
       s.delete([0, 3])
-      await data.refresh()
+      await refreshVia(data)
       expect(data.totalArticles()).toBe(4) // live articles, not last_id + 1
       expect(data.lastId()).toBe(5)
    })
@@ -146,11 +146,11 @@ describe("groupFeedsByTag", () => {
       const g = data.groupFeedsByTag()
       expect(data.groupFeedsByTag()).toBe(g)
       s.markRead([0], true) // rgen moves, gen does not: an in-place adoption
-      await expect(data.refresh()).resolves.toBe("inplace")
+      await expect(refreshVia(data)).resolves.toBe("inplace")
       expect(data.groupFeedsByTag()).toBe(g)
       s.feed(1, { title: "Beta", tag: "news" })
       s.commit([{ f: 2 }])
-      await expect(data.refresh()).resolves.toBe("replaced")
+      await expect(refreshVia(data)).resolves.toBe("replaced")
       const h = data.groupFeedsByTag()
       expect(h).not.toBe(g)
       expect(h.tagged.get("news")!.map((f) => f.title)).toEqual(["Beta", "Zeta"])
@@ -183,22 +183,22 @@ describe("categories (D136)", () => {
       expect(data.categories()).toEqual([])
       expect(data.categoryLabel(0)).toBe("[DELETED]")
       expect(data.categoryLabel(-1)).toBe("No category")
-      expect(data.uncategorized()).toEqual({ total: 0, unread: 0 })
+      expect(data.db.uncategorized).toEqual({ total: 0, unread: 0 })
       expect([data.categorySorting(), data.categoryGen()]).toEqual([false, 0])
       expect(data.hasLane("c:0")).toBe(false)
    })
 
-   it("lists the tree depth first, siblings by position, each node with its parent and depth", async () => {
+   it("lists the tree depth first, siblings by position, each node with its depth", async () => {
       s = tree()
       vi.stubGlobal("fetch", s.fetch)
       await boot()
       expect(data.categories()).toEqual([
-         { id: 0, parent: -1, name: "offers", depth: 0 },
-         { id: 1, parent: 0, name: "clothes", depth: 1 },
-         { id: 4, parent: 1, name: "shoes", depth: 2 },
-         { id: 2, parent: 0, name: "home", depth: 1 },
-         { id: 3, parent: -1, name: "automations", depth: 0 },
-         { id: 5, parent: 3, name: "home", depth: 1 },
+         { id: 0, name: "offers", depth: 0 },
+         { id: 1, name: "clothes", depth: 1 },
+         { id: 4, name: "shoes", depth: 2 },
+         { id: 2, name: "home", depth: 1 },
+         { id: 3, name: "automations", depth: 0 },
+         { id: 5, name: "home", depth: 1 },
       ])
    })
 
@@ -220,7 +220,7 @@ describe("categories (D136)", () => {
       s.cgen = 4
       vi.stubGlobal("fetch", s.fetch)
       await boot()
-      expect(data.uncategorized()).toEqual({ total: 1, unread: 1 })
+      expect(data.db.uncategorized).toEqual({ total: 1, unread: 1 })
       expect([data.categorySorting(), data.categoryGen()]).toEqual([true, 4])
    })
 
@@ -238,11 +238,11 @@ describe("categories (D136)", () => {
       await boot()
       const c = data.categories()
       s.markRead([0], true)
-      await expect(data.refresh()).resolves.toBe("inplace")
+      await expect(refreshVia(data)).resolves.toBe("inplace")
       expect(data.categories()).toBe(c)
       s.category(6, "music", -1, 2)
       s.commit([{ f: 0 }])
-      await expect(data.refresh()).resolves.toBe("replaced")
+      await expect(refreshVia(data)).resolves.toBe("replaced")
       expect(data.categories().map((n) => n.id)).toEqual([0, 1, 4, 2, 3, 5, 6])
    })
 })

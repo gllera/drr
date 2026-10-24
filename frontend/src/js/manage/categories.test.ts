@@ -190,6 +190,9 @@ let shown: string[]
 beforeAll(shimDialog)
 
 beforeEach(() => {
+   // A dialog left open by the last test still watches the overview: close it
+   // (its `close` event ends the watch) before the next test's invalidate().
+   for (const d of document.querySelectorAll("dialog")) d.dispatchEvent(new Event("close"))
    document.body.replaceChildren()
    invalidate()
    shown = []
@@ -312,9 +315,11 @@ describe("the list (D139)", () => {
       stubFetch(cur)
       await showCategoriesDialog()
       const d = dialogs()[0]
-      // A Fetch all ended meanwhile: it dropped the snapshot, and the store moved.
-      invalidate()
+      // A Fetch all ended meanwhile: the store moved and the snapshot was
+      // dropped. The open dialog hears it and reads again; the press shares
+      // that read, then looks its branch up.
       cur.snap = snap([TREE[0], TREE[1], cat(3, -1, "tech", 1, 310, "gadgets and chips", ["gadgets"], [])])
+      invalidate()
       sourcesBtn(row(d, "tech")).click()
       expect(dialogs()).toEqual([d])
       await settle()
@@ -336,13 +341,29 @@ describe("the list (D139)", () => {
       expect(top().querySelector(".where")!.textContent).toBe("Under ofertas")
    })
 
+   it("an open dialog hears the overview: a dropped snapshot is read again and drawn with no press, and a closed dialog stops hearing it", async () => {
+      const cur = { snap: snap(TREE) }
+      const calls = stubFetch(cur)
+      await showCategoriesDialog()
+      const d = dialogs()[0]
+      cur.snap = snap([TREE[0], TREE[1], cat(3, -1, "tech", 1, 310, "", ["gadgets"], [])])
+      invalidate()
+      await settle()
+      expect(sourcesBtn(row(d, "tech")).textContent).toBe("Sources (1)")
+      button(d, "Close").click()
+      const reads = calls.length
+      invalidate()
+      await settle()
+      expect(calls.length).toBe(reads)
+   })
+
    it("with the snapshot dropped, a failed read notices and opens no popup", async () => {
       const cur: { snap: OverviewView; down?: boolean } = { snap: snap(TREE) }
       stubFetch(cur)
       await showCategoriesDialog()
       const d = dialogs()[0]
-      invalidate()
       cur.down = true
+      invalidate()
       sourcesBtn(row(d, "tech")).click()
       await settle()
       expect(dialogs()).toEqual([d])
@@ -358,8 +379,8 @@ describe("the list (D139)", () => {
       stubFetch(cur)
       await showCategoriesDialog()
       const d = dialogs()[0]
-      invalidate()
       cur.snap = snap([TREE[0], TREE[1]])
+      invalidate()
       sourcesBtn(row(d, "tech")).click()
       await settle()
       expect(dialogs()).toEqual([d])

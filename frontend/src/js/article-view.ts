@@ -38,7 +38,6 @@ export function whenMetadata(m: HTMLMediaElement, fn: () => void): void {
 // pager passes the ones it built. Same shape, same classes, same CSS.
 export interface ArticleRefs {
    root: HTMLElement
-   titleRow: HTMLElement
    // The ↗ permalink among the reader's actions; the pager's preview has none.
    open?: HTMLAnchorElement
    source: HTMLElement

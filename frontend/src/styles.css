@@ -1,6 +1,14 @@
 @import "./tokens.css";
 @import "./manage.css";
 
+/* The one hidden rule. A class's `display` (flex, grid, inline-flex) beats the
+   UA's [hidden]{display:none} by origin, which used to be re-fixed rule by rule
+   (the cascade trap); !important makes the attribute always win. An element that
+   must keep its box while hidden uses a class (visibility), never `hidden`. */
+[hidden] {
+   display: none !important;
+}
+
 /* Reset */
 *,
 *::before,
@@ -225,11 +233,6 @@ video {
       & > * {
          opacity: 0.3;
       }
-   }
-   /* An article without a link has no ↗ (its box would otherwise keep the
-      class rule's display over [hidden]'s). */
-   &[hidden] {
-      display: none;
    }
 }
 @media (pointer: coarse) {
@@ -501,7 +504,7 @@ video {
    reload after a worker update). Sits in the lane just above the floating
    controls (their band, the safe-area inset, 0.6rem of air), and it is NOT the
    modal .srr-popup: nothing here is worth taking focus or blocking the page
-   for. Hidden via the [hidden] attribute. */
+   for. Hidden via the [hidden] attribute (the base [hidden] rule). */
 .srr-snackbar {
    position: fixed;
    left: 0;
@@ -523,9 +526,6 @@ video {
    border: 1px solid var(--border);
    border-radius: var(--radius);
    box-shadow: var(--shadow);
-}
-.srr-snackbar[hidden] {
-   display: none;
 }
 .srr-snackbar-action {
    font: inherit;
@@ -595,13 +595,9 @@ video {
    gap: 0.5rem;
    min-height: 3.25rem;
 }
-/* The visibility mechanism is the `hidden` attribute (player.ts toggles it).
-   Restated as an author rule on purpose: author origin beats the UA's
-   [hidden]{display:none}, so the `display:flex` above would otherwise paint an
-   empty view on every page that has never played anything. */
-.srr-player[hidden] {
-   display: none;
-}
+/* The visibility mechanism is the `hidden` attribute (player.ts toggles it);
+   the base [hidden] rule beats the `display:flex` above, so a page that has
+   never played anything paints no empty view. */
 @keyframes srr-player-in {
    from {
       opacity: 0;
@@ -740,9 +736,6 @@ video {
       background: conic-gradient(currentColor calc(var(--srr-progress, 0) * 1%), var(--faint) 0);
       -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 2.5px));
       mask: radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 2.5px));
-   }
-   &[hidden] {
-      display: none;
    }
    &:active {
       transform: scale(0.94);
@@ -1099,12 +1092,10 @@ body.srr-playing .srr-snackbar {
    gap: 0.9rem;
    padding: 0.35rem 0 0.6rem;
 }
-/* view.ts hides « and » with the `hidden` attribute when there is nothing to
-   step to. They keep their SLOTS (visibility, not display) so the play button
-   stays dead centre — and the restatement is
-   needed at all because the author `display` below would otherwise defeat the
-   UA's [hidden]{display:none} (the cascade trap .srr-player[hidden] restates). */
-.srr-player-controls button[hidden] {
+/* view.ts marks « and » with this class (not `hidden`, whose display:none would
+   close the slot) when there is nothing to step to. They keep their SLOTS
+   (visibility, not display) so the play button stays dead centre. */
+.srr-player-controls button.srr-player-step-void {
    visibility: hidden;
 }
 .srr-player-controls button {
@@ -1668,7 +1659,7 @@ body.srr-playing .srr-snackbar {
    z-index: var(--z-toolbar);
    display: flex;
    align-items: center;
-   gap: 8px;
+   gap: var(--controls-gap);
    padding: 0 10px calc(10px + env(safe-area-inset-bottom));
    pointer-events: none;
 }
@@ -1948,15 +1939,10 @@ body:not(.srr-split) .srr-pane-toggle {
 .srr-lane-peek[data-src] .srr-lane-peek-label {
    color: var(--src);
 }
+/* Its count: the pills' count face (below), in the lane's own voice. */
 .srr-lane-peek-count {
    flex: none;
-   font-size: 0.72rem;
-   font-weight: 600;
-   font-variant-numeric: tabular-nums;
    color: var(--muted);
-   &:empty {
-      display: none;
-   }
 }
 /* A touch swipes the lane: no ‹ › buttons, and the name says it can with
    faint ‹ › hints at its ends (gone while a swipe moves the label). */
@@ -1998,8 +1984,9 @@ body:not(.srr-split) .srr-pane-toggle {
 /* Compact (gestures.ts, D97) — a surface's controls while its content scrolls
    down: the phone list keeps the lane and Read, the phone reader the lane and
    Next, and under split the reading group the lane and Next too. The split
-   list pane's row (toggle · ···) never shrinks: srr-list-compact still
-   follows the pane's scroll, but nothing there reads it (D97 addendum).
+   list pane's row (toggle · ···) never shrinks: nothing compacts off the
+   pane's scroll, and no rule reads srr-list-compact under split (D97
+   addendum).
    The round buttons that go COLLAPSE rather than vanish, so the row eases
    instead of jumping, and they never leave the accessibility tree, whatever
    the pointer: focusable and announced however far the content is scrolled,
@@ -2007,13 +1994,14 @@ body:not(.srr-split) .srr-pane-toggle {
    way, nor ··· mid-list. To the eye a collapsed button is gone: a 1px sliver
    (a screen reader may pass over an element with no size at all, which is why
    the visually-hidden ‹ keeps its pixel too) with no edge and no lift, faded
-   out, its pixel and the row's 8px gap after it taken back by a negative
-   margin, and out of every pointer's reach (the hit test's and the browser's
-   touch adjustment's alike). No `visibility`, which would take it out of the
-   tree and the tab order. A keyboard focus brings it back into the row, as it
-   does the coarse ‹; a mouse focus, which does not, is dropped as the class
-   is set (gestures.ts blurCollapsed, whose selector is this rule's without the
-   :not(:focus-visible)), so no Space presses a button nobody can see. The
+   out, its pixel and the row's gap after it (--controls-gap) taken back by a
+   negative margin, and out of every pointer's reach (the hit test's and the
+   browser's touch adjustment's alike). No `visibility`, which would take it out
+   of the tree and the tab order. A keyboard focus brings it back into the row,
+   as it does the coarse ‹; a mouse focus, which does not, is dropped as the
+   class is set (gestures.ts blurCollapsed, which reads this rule's
+   --srr-collapsed marker, so these selectors are written here alone), so no
+   Space presses a button nobody can see. The
    phone reader's ‹ is in the list for a fine pointer,
    where it is a visible button; under a coarse pointer it is already the
    visually-hidden one (above), out of the row's flow, and this changes
@@ -2021,8 +2009,9 @@ body:not(.srr-split) .srr-pane-toggle {
 body.srr-view-list.srr-list-compact:not(.srr-split) .srr-toolbar .srr-settings:not(:focus-visible),
 body.srr-reader-compact:not(.srr-view-list):not(.srr-split) .srr-toolbar :is(.srr-back, .srr-prev):not(:focus-visible),
 body.srr-split.srr-reader-compact .srr-tb-reader .srr-prev:not(:focus-visible) {
+   --srr-collapsed: 1;
    width: 1px;
-   margin-right: -9px;
+   margin-right: calc(-1px - var(--controls-gap));
    overflow: hidden;
    border-width: 0;
    box-shadow: none;
@@ -2074,20 +2063,25 @@ body.srr-split.srr-reader-compact .srr-tb-reader .srr-lane {
 
 /* The counts riding the two pills: on Next, how many articles remain to the
    right under the active filter — the presses left in the button; on Read, the
-   lane's unread. The chrome's mono wire voice; empty (unknown, zero, disabled)
-   collapses so the pill is exactly the count-less pill; tabular digits keep it
-   from wobbling as the number ticks down. */
+   lane's unread. The swiped lane's peek (above) wears the same face. Empty
+   (unknown, zero, disabled) collapses so the pill is exactly the count-less
+   pill; tabular digits keep it from wobbling as the number ticks down. */
+.srr-lane-peek-count,
 .srr-next-count,
 .srr-read-count {
-   font-family: var(--font-mono);
    font-size: 0.72rem;
    font-weight: 600;
    font-variant-numeric: tabular-nums;
-   letter-spacing: 0.02em;
-   line-height: 1;
    &:empty {
       display: none;
    }
+}
+/* The pills' own: the chrome's mono wire voice. */
+.srr-next-count,
+.srr-read-count {
+   font-family: var(--font-mono);
+   letter-spacing: 0.02em;
+   line-height: 1;
 }
 
 /* Nav arrows — chevron right (Next and the Read pill), turned for prev. */
@@ -2264,15 +2258,10 @@ body.srr-split.srr-reader-compact .srr-tb-reader .srr-lane {
       border-top: 1px solid var(--faint);
       margin-top: 0.2rem;
    }
-   /* The category face's note for an empty tree or sorting off (design §6.4). */
-   & .srr-picker-note {
-      padding: 1.2rem 0.75rem;
-      color: var(--muted);
-      font-size: var(--text-sm);
-      text-align: center;
-   }
-   /* Type-to-filter's empty state (RDR9) — the one case where the panel has
-      rows but shows none, so it has to say so rather than look broken. */
+   /* The category face's note for an empty tree or sorting off (design §6.4),
+      and type-to-filter's empty state (RDR9) — the one case where the panel
+      has rows but shows none, so it has to say so rather than look broken. */
+   & .srr-picker-note,
    & .srr-picker-empty {
       padding: 1.2rem 0.75rem;
       color: var(--muted);
@@ -2507,6 +2496,15 @@ body.srr-view-list.srr-searching .srr-searchbar {
    leads. A column of the grip row, the list's scroller (the slack) and the
    controls strip. No overflow clip: nothing paints past the rounded corners,
    and ⌄'s coarse-pointer hit area (below) reaches over the top edge. */
+/* The drag offset is written on every pointermove of the grip, and only the
+   sheet's own height reads it: registered as a non-inheriting <length> so a
+   write restyles the sheet alone, not every row under it (an unregistered
+   custom property inherits). Its initial 0px is the height's at rest. */
+@property --sheet-drag {
+   syntax: "<length>";
+   inherits: false;
+   initial-value: 0px;
+}
 .srr-picker-sheet {
    --sheet-full: calc(100dvh - max(12px, env(safe-area-inset-top)));
    --sheet-h: 55dvh;
@@ -2668,12 +2666,6 @@ body.srr-view-list.srr-searching .srr-searchbar {
       border-color: var(--accent);
       color: var(--accent);
    }
-   /* Each face hides the other's title (the hidden property); the author display
-      above would outrank the UA's [hidden], so the hidden state is restated —
-      the same cascade trap .srr-picker-saved[hidden] notes. */
-   &[hidden] {
-      display: none;
-   }
 }
 .srr-picker-all-count {
    margin-left: 0.4rem;
@@ -2688,9 +2680,7 @@ body.srr-view-list.srr-searching .srr-searchbar {
 /* The strip's pills — the Filter face's ★ (the saved lane as a
    toggle, D83) and unread-only view toggle ("Show read", was the settings
    menu's checkbox), and the Manage face's "Add feed…" pill. picker.ts shows
-   each face's set through the hidden property; the UA's [hidden] rule hides
-   the two that carry no display override, and the [hidden] rule below
-   restates it for the flex one. A compact
+   each face's set through the hidden property (the base [hidden] rule). A compact
    wire-voice pill: muted outline when off, accent-tinted when pressed — the
    same vocabulary as a selected picker row. */
 .srr-picker-saved,
@@ -2733,17 +2723,13 @@ body.srr-view-list.srr-searching .srr-searchbar {
 }
 /* The ★ is icon-only (its label lives in aria-label/title), so its pill
    rounds up to a circle: equal padding, glyph centered. The author
-   display:flex would outrank the UA's [hidden]{display:none}, so the hidden
-   state is restated (the same cascade trap .srr-player[hidden] notes). */
+   display:flex is held off by the base [hidden] rule when it is hidden. */
 .srr-picker-saved {
    display: flex;
    align-items: center;
    justify-content: center;
    padding: 0.35rem;
    min-width: 2.2rem;
-}
-.srr-picker-saved[hidden] {
-   display: none;
 }
 .srr-picker-saved-icon {
    display: block;
@@ -4717,42 +4703,40 @@ body.srr-split {
       max-width: none;
       padding: 0;
    }
-   /* Over the list pane: the toggle · ··· and nothing else (the lane capsule
-      went to the reading group, D97 addendum), at the pane's bottom-left, 12px
-      in and 10px off the bottom like the phone's row. Sized to its two round
-      buttons (96px), so it sits inside any pane the clamp allows (280px at
-      the least) and needs no width of its own; and with the pane hidden it is
-      the same row at the window's bottom-left, across the window from the
-      reading group at its bottom-right. It never shrinks: its toggle
-      is the way the list comes back and ··· the way to everything else.
-      min-height states the 44px band whose top edge list.ts's
-      controlsInset() measures. */
-   & .srr-tb-pane {
-      position: fixed;
-      left: 12px;
-      bottom: calc(10px + env(safe-area-inset-bottom));
-      min-height: 44px;
-      display: flex;
-      align-items: center;
-      gap: 8px;
-   }
-   /* At the window's bottom-right: lane · ‹ · Next as ONE group, 12px in from
-      the window's right edge and 10px off the bottom, the pane's row mirrored
-      (D134; it was centred on the reading column). The strip runs from the
-      pane's inner edge to there and packs the group to its right end, so the
-      group keeps Next on that edge as a button collapses or returns, and a
-      column too narrow for it shrinks the lane (below) rather than reaching
-      over the pane. The strip takes no pointer. */
+   /* Each segment a fixed row of capsules 10px off the bottom, like the
+      phone's row. min-height states the 44px band whose top edge list.ts's
+      controlsInset() measures (the pane's). */
+   & .srr-tb-pane,
    & .srr-tb-reader {
       position: fixed;
-      left: var(--split-pane-w);
-      right: 12px;
       bottom: calc(10px + env(safe-area-inset-bottom));
       min-height: 44px;
       display: flex;
-      justify-content: flex-end;
       align-items: center;
-      gap: 8px;
+      gap: var(--controls-gap);
+   }
+   /* Over the list pane: the toggle · ··· and nothing else (the lane capsule
+      went to the reading group, D97 addendum), at the pane's bottom-left, 12px
+      in. Sized to its two round buttons (96px), so it sits inside any pane
+      the clamp allows (280px at the least) and needs no width of its own; and
+      with the pane hidden it is the same row at the window's bottom-left,
+      across the window from the reading group at its bottom-right. It never
+      shrinks: its toggle is the way the list comes back and ··· the way to
+      everything else. */
+   & .srr-tb-pane {
+      left: 12px;
+   }
+   /* At the window's bottom-right: lane · ‹ · Next as ONE group, 12px in from
+      the window's right edge, the pane's row mirrored (D134; it was centred on
+      the reading column). The strip runs from the pane's inner edge to there
+      and packs the group to its right end, so the group keeps Next on that
+      edge as a button collapses or returns, and a column too narrow for it
+      shrinks the lane (below) rather than reaching over the pane. The strip
+      takes no pointer. */
+   & .srr-tb-reader {
+      left: var(--split-pane-w);
+      right: 12px;
+      justify-content: flex-end;
    }
    /* The lane capsule in that group: no row to fill here, so a width of its
       own, flexible between 12rem and 20rem with the window, the ‹ › edges

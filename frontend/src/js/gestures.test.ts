@@ -1,3 +1,7 @@
+import { readFileSync } from "node:fs"
+import { dirname, join } from "node:path"
+import { fileURLToPath } from "node:url"
+
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest"
 
 // Two halves, both driven in jsdom: the scroll-driven compaction of the floating
@@ -28,7 +32,6 @@ let setPullRefresh: G["setPullRefresh"]
 let setRowSwipe: G["setRowSwipe"]
 let setPager: G["setPager"]
 let setupGestures: G["setupGestures"]
-let compactOnScroll: G["compactOnScroll"]
 
 const setScrollY = (y: number) => Object.defineProperty(window, "scrollY", { value: y, configurable: true })
 // jsdom has no layout, so the scroll handler's at-bottom check needs explicit
@@ -73,7 +76,6 @@ async function mount(): Promise<void> {
    setRowSwipe = mod.setRowSwipe
    setPager = mod.setPager
    setupGestures = mod.setupGestures
-   compactOnScroll = mod.compactOnScroll
    // body's own class list survives an innerHTML reset (only its children are
    // replaced), so it's cleared explicitly to keep a compact class (or the
    // surface classes a case stamps) from leaking a stale value across tests.
@@ -232,116 +234,44 @@ describe("scroll-driven compaction", () => {
       expect(listCompact()).toBe(false)
    })
 
-   describe("compactOnScroll — the split list pane's own scroller", () => {
-      // jsdom has no layout: give the pane a scroll position and the two
-      // heights its at-the-end check reads.
-      const pane = () => {
-         const el = document.createElement("div")
-         let top = 0
-         Object.defineProperty(el, "scrollTop", { get: () => top, set: (v: number) => (top = v), configurable: true })
-         Object.defineProperty(el, "scrollHeight", { value: 3000, configurable: true })
-         Object.defineProperty(el, "clientHeight", { value: 700, configurable: true })
-         document.body.appendChild(el)
-         return el
-      }
-      const scrollTo = (el: HTMLElement, y: number) => {
-         el.scrollTop = y
-         el.dispatchEvent(new Event("scroll"))
-      }
+   // Spec §4: the compaction state is PER PANE, so a list-side reset under
+   // split leaves the reading column's class — and its baseline — alone. (Since
+   // the D97 addendum only the reading group compacts under split; the list
+   // pane's own scroll compacts nothing.)
+   it("under split a list-side reset leaves the reading column compact, its baseline unmoved", () => {
+      document.body.classList.add("srr-split")
+      setScrollY(300)
+      scroll()
+      expect(readerCompact()).toBe(true)
+      setScrollY(350) // the article moved on; its scroll event is still queued
+      g.resetScroll("list")
+      expect(readerCompact()).toBe(true)
+      expect(listCompact()).toBe(false)
+      // The article's own baseline was not moved: its queued event still reads
+      // as the downward scroll it was (a window rebase would read zero delta).
+      scroll()
+      expect(readerCompact()).toBe(true)
+   })
 
-      it("toggles the class it was given off the pane's own scroll, leaving the reader's alone", () => {
-         document.body.classList.add("srr-split")
-         const el = pane()
-         compactOnScroll(el, "srr-list-compact")
-         scrollTo(el, 120)
-         expect(listCompact()).toBe(true)
-         expect(readerCompact()).toBe(false)
-         scrollTo(el, 60) // upward
-         expect(listCompact()).toBe(false)
-         scrollTo(el, 30) // upward again: within the top 50px either way
-         scrollTo(el, 40)
-         expect(listCompact()).toBe(false)
-      })
+   it("under split a reader-side reset restores the reading column and rebases it", () => {
+      document.body.classList.add("srr-split")
+      setScrollY(300)
+      scroll()
+      expect(readerCompact()).toBe(true)
+      setScrollY(0) // the reader's landing at the top
+      g.resetScroll("reader")
+      expect(readerCompact()).toBe(false)
+      scroll() // the landing's queued event reads no delta
+      expect(readerCompact()).toBe(false)
+   })
 
-      it("restores near the pane's end", () => {
-         document.body.classList.add("srr-split")
-         const el = pane()
-         compactOnScroll(el, "srr-list-compact")
-         scrollTo(el, 2000) // 300px left
-         expect(listCompact()).toBe(true)
-         scrollTo(el, 2250) // 3000 - 2250 - 700 = 50px left
-         expect(listCompact()).toBe(false)
-      })
-
-      // Spec §4: the compaction state is PER PANE, so a reset on one pane
-      // leaves the other's class — and its baseline — alone. (Since the D97
-      // addendum only the reading group draws its class under split; the
-      // list's still follows the pane, read by no rule there.)
-      it("a list-side reset clears the list's class and leaves the reading column compact", () => {
-         document.body.classList.add("srr-split")
-         const el = pane()
-         compactOnScroll(el, "srr-list-compact")
-         scrollTo(el, 300)
-         setScrollY(300)
-         scroll()
-         expect(listCompact()).toBe(true)
-         expect(readerCompact()).toBe(true)
-         setScrollY(350) // the article moved on; its scroll event is still queued
-         el.scrollTop = 900 // the list's prepend compensation
-         g.resetScroll("list")
-         expect(listCompact()).toBe(false)
-         expect(readerCompact()).toBe(true)
-         el.dispatchEvent(new Event("scroll")) // the pane's jump reads no delta
-         expect(listCompact()).toBe(false)
-         // The article's own baseline was not moved: its queued event still reads
-         // as the downward scroll it was (a window rebase would read zero delta).
-         scroll()
-         expect(readerCompact()).toBe(true)
-      })
-
-      it("a reader-side reset restores the reading column and leaves the list's class set", () => {
-         document.body.classList.add("srr-split")
-         const el = pane()
-         compactOnScroll(el, "srr-list-compact")
-         scrollTo(el, 300)
-         setScrollY(300)
-         scroll()
-         el.scrollTop = 350 // the pane moved on; its scroll event is still queued
-         setScrollY(0) // the reader's landing at the top
-         g.resetScroll("reader")
-         expect(readerCompact()).toBe(false)
-         expect(listCompact()).toBe(true)
-         scroll() // the landing's queued event reads no delta
-         expect(readerCompact()).toBe(false)
-         // The pane's own baseline was not moved: its queued event still reads as
-         // the downward scroll it was (a rebase would read zero delta).
-         el.dispatchEvent(new Event("scroll"))
-         expect(listCompact()).toBe(true)
-      })
-
-      it("below the breakpoint any reset is a full one: one window scroll serves both surfaces", () => {
-         const el = pane()
-         compactOnScroll(el, "srr-list-compact")
-         setScrollY(300)
-         scroll() // the phone reader compacts
-         document.body.classList.add("srr-list-compact") // as a list left it
-         g.resetScroll("list")
-         expect(listCompact()).toBe(false)
-         expect(readerCompact()).toBe(false)
-      })
-
-      it("is rebased and restored by resetScroll", () => {
-         document.body.classList.add("srr-split")
-         const el = pane()
-         compactOnScroll(el, "srr-list-compact")
-         scrollTo(el, 300)
-         expect(listCompact()).toBe(true)
-         el.scrollTop = 900 // a programmatic jump (the list's anchor positioning)
-         g.resetScroll()
-         expect(listCompact()).toBe(false)
-         el.dispatchEvent(new Event("scroll")) // the jump's queued event reads no delta
-         expect(listCompact()).toBe(false)
-      })
+   it("below the breakpoint any reset is a full one: one window scroll serves both surfaces", () => {
+      setScrollY(300)
+      scroll() // the phone reader compacts
+      document.body.classList.add("srr-list-compact") // as a list left it
+      g.resetScroll("list")
+      expect(listCompact()).toBe(false)
+      expect(readerCompact()).toBe(false)
    })
 })
 
@@ -351,6 +281,28 @@ describe("scroll-driven compaction", () => {
 // the button back into the row) alone. jsdom does not track focus modality, so
 // each case states it on the focused button's :focus-visible.
 describe("compaction blurs a mouse-focused control it collapses", () => {
+   // Which controls collapse is the real styles.css's word: its compact rule,
+   // the one rule that sets the --srr-collapsed marker blurCollapsed reads.
+   // jsdom's own :focus-visible is a heuristic a test cannot steer, so the rule
+   // goes in without its :not(:focus-visible), and the modality stays each
+   // case's, stated on the button (focusAs).
+   let marker: HTMLStyleElement
+   beforeEach(() => {
+      const whole = document.createElement("style")
+      whole.textContent = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "..", "styles.css"), "utf8")
+      document.head.appendChild(whole)
+      const rules = [...(whole.sheet as CSSStyleSheet).cssRules].filter(
+         (r): r is CSSStyleRule =>
+            r instanceof CSSStyleRule && r.style.getPropertyValue("--srr-collapsed").trim() === "1",
+      )
+      whole.remove()
+      expect(rules, "one compact rule carries the marker").toHaveLength(1)
+      expect(rules[0].selectorText).toContain(":not(:focus-visible)")
+      marker = document.createElement("style")
+      marker.textContent = `${rules[0].selectorText.replaceAll(":not(:focus-visible)", "")} { --srr-collapsed: 1 }`
+      document.head.appendChild(marker)
+   })
+   afterEach(() => marker.remove())
    const controls = () => {
       toolbar.innerHTML =
          `<span class="srr-tb-pane"><button class="srr-pane-toggle"></button><button class="srr-settings"></button></span>` +
@@ -410,18 +362,12 @@ describe("compaction blurs a mouse-focused control it collapses", () => {
       scrollDown() // the window scrolls the reading column under split
       expect(document.body.classList.contains("srr-reader-compact")).toBe(true)
       expect(document.activeElement).toBe(document.body)
-      const el = document.createElement("div")
-      let top = 0
-      Object.defineProperty(el, "scrollTop", { get: () => top, set: (v: number) => (top = v), configurable: true })
-      Object.defineProperty(el, "scrollHeight", { value: 3000, configurable: true })
-      Object.defineProperty(el, "clientHeight", { value: 700, configurable: true })
-      document.body.appendChild(el)
-      compactOnScroll(el, "srr-list-compact")
+      let y = 120
       for (const sel of [".srr-settings", ".srr-pane-toggle"]) {
          const b = focusAs(sel, false)
-         top += 200
-         el.dispatchEvent(new Event("scroll"))
-         expect(document.body.classList.contains("srr-list-compact")).toBe(true)
+         y += 200
+         scrollDown(y) // the reading column compacts on; the pane's row stays
+         expect(document.body.classList.contains("srr-reader-compact")).toBe(true)
          expect(document.activeElement, sel).toBe(b)
       }
    })
@@ -441,7 +387,7 @@ describe("resetScroll", () => {
       setScrollY(300)
       scroll() // the reader's controls compact
       expect(document.body.classList.contains("srr-reader-compact")).toBe(true)
-      document.body.classList.add("srr-list-compact") // left by a split list pane
+      document.body.classList.add("srr-list-compact") // left by the phone list
       setScrollY(600) // the programmatic jump lands lower in the document
       g.resetScroll()
       expect(document.body.classList.contains("srr-reader-compact")).toBe(false)
@@ -470,15 +416,6 @@ describe("resetScroll", () => {
 // a zero-delta scroll event (the compensation's own, queued) toggles nothing.
 describe("rebaseScroll and the zero-delta event", () => {
    const has = (cls: string) => document.body.classList.contains(cls)
-   const pane = () => {
-      const el = document.createElement("div")
-      let top = 0
-      Object.defineProperty(el, "scrollTop", { get: () => top, set: (v: number) => (top = v), configurable: true })
-      Object.defineProperty(el, "scrollHeight", { value: 30000, configurable: true })
-      Object.defineProperty(el, "clientHeight", { value: 700, configurable: true })
-      document.body.appendChild(el)
-      return el
-   }
 
    it("keeps the phone list compact across a trim's compensation, its queued event and the next step down", () => {
       setScrollHeight(40000)
@@ -499,39 +436,24 @@ describe("rebaseScroll and the zero-delta event", () => {
       expect(has("srr-list-compact")).toBe(false)
    })
 
-   it("under split rebases the list pane's own baseline, keeping both classes and the reading column's baseline", () => {
+   it("under split a list-side rebase keeps the reading column's class and baseline", () => {
       document.body.classList.add("srr-split")
-      const el = pane()
-      compactOnScroll(el, "srr-list-compact")
-      el.scrollTop = 5000
-      el.dispatchEvent(new Event("scroll"))
       setScrollY(300)
       scroll()
-      expect([has("srr-list-compact"), has("srr-reader-compact")]).toEqual([true, true])
-      el.scrollTop = 3300 // the pane's trim, compensated
+      expect(has("srr-reader-compact")).toBe(true)
       setScrollY(350) // the article moved on; its scroll event is still queued
-      g.rebaseScroll("list")
-      expect([has("srr-list-compact"), has("srr-reader-compact")]).toEqual([true, true])
-      el.dispatchEvent(new Event("scroll")) // the pane's compensation reads no delta
-      expect(has("srr-list-compact")).toBe(true)
+      g.rebaseScroll("list") // the pane's trim, compensated
+      expect(has("srr-reader-compact")).toBe(true)
       scroll() // the article's baseline was not moved: still the downward scroll it was
       expect(has("srr-reader-compact")).toBe(true)
    })
 
-   it("a zero-delta scroll event leaves the class as it is, the window's and a pane's", () => {
+   it("a zero-delta scroll event leaves the class as it is", () => {
       document.body.classList.add("srr-view-list")
       setScrollY(300)
       scroll()
       expect(has("srr-list-compact")).toBe(true)
       scroll() // y === last: no scroll
-      expect(has("srr-list-compact")).toBe(true)
-      document.body.classList.add("srr-split")
-      document.body.classList.remove("srr-view-list")
-      const el = pane()
-      compactOnScroll(el, "srr-list-compact")
-      el.scrollTop = 300
-      el.dispatchEvent(new Event("scroll"))
-      el.dispatchEvent(new Event("scroll")) // y === last
       expect(has("srr-list-compact")).toBe(true)
    })
 

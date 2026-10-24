@@ -7,7 +7,7 @@ import { bindSecondaryPress, btn, svgIcon } from "../dropdown"
 import { el } from "../els"
 import { stampSrc } from "../fmt"
 import { prefersReducedMotion } from "../motion"
-import { AXIS_SLOP, ROW_SWIPE_TRIGGER, verticalDominant } from "../gestures"
+import { ROW_SWIPE_TRIGGER, horizontalEngage } from "../gestures"
 import { arrayEqual, diffed, effect, onChange, untracked } from "../signals"
 import {
    cycleRate,
@@ -132,9 +132,10 @@ function paintChrome(): void {
    el.playerToggle.classList.toggle("srr-player-buffering", stalled)
    el.playerToggle.setAttribute("aria-busy", String(stalled))
    // » needs something after the current entry to skip to.
-   el.playerNext.hidden = !hasNext()
+   // A class, not `hidden`: they keep their slots (styles.css .srr-player-step-void).
+   el.playerNext.classList.toggle("srr-player-step-void", !hasNext())
    // « needs an episode to restart or an entry before the current one.
-   el.playerPrev.hidden = !hasPrev()
+   el.playerPrev.classList.toggle("srr-player-step-void", !hasPrev())
    // One painter for both states: the READY state is exactly the active state
    // at paused = true, labelled from the current entry instead of the claim.
    const ready = currentEntry()
@@ -416,7 +417,8 @@ function startDrag(e: PointerEvent, handle: HTMLButtonElement, row: HTMLElement,
 // gestures.ts registration: the document machine declines any touch starting
 // inside .srr-player (the scrubber guard), so it can never reach these rows —
 // and that is right, a drag here must never read as a reader page turn. The
-// axis lock is the machine's own three faces at its own AXIS_SLOP.
+// axis lock is the machine's own three faces, engaged at the shared AXIS_SLOP
+// (gestures.ts horizontalEngage).
 function attachRowSwipe(row: HTMLElement, entry: QueueEntry): void {
    let x0 = 0
    let y0 = 0
@@ -447,12 +449,10 @@ function attachRowSwipe(row: HTMLElement, entry: QueueEntry): void {
       const dy = e.touches[0].clientY - y0
       if (mode === "idle") {
          // Vertical-dominant past the slop is a scroll for the gesture's life.
-         if (verticalDominant(dx, dy)) {
-            mode = "veto"
-            return
-         }
-         if (Math.abs(dx) <= AXIS_SLOP || Math.abs(dx) <= Math.abs(dy)) return
-         mode = "drag"
+         const engage = horizontalEngage(dx, dy)
+         if (engage === "wait") return
+         mode = engage
+         if (mode === "veto") return
          row.style.transition = "none"
       }
       // An engaged swipe owns the finger — the list must not scroll under it.

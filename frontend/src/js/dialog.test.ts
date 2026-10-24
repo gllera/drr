@@ -56,6 +56,16 @@ describe("openDialog", () => {
       expect(dialogs()).toEqual([])
    })
 
+   it("focuses the first [autofocus] inside once it is shown", () => {
+      const first = document.createElement("input")
+      first.setAttribute("autofocus", "")
+      const second = document.createElement("input")
+      second.setAttribute("autofocus", "")
+      const d = openDialog("srr-x", [document.createElement("button"), first, second])
+      expect(document.activeElement).toBe(first)
+      closeDialog(d)
+   })
+
    it("names it before it shows", () => {
       let named: string | null = null
       vi.spyOn(HTMLDialogElement.prototype, "showModal").mockImplementation(function (this: HTMLDialogElement) {

@@ -50,8 +50,8 @@ interface Shown {
    restore: Element | null
 }
 
-// The open dialogs, bottom to top, and what each show set up.
-const stack: HTMLDialogElement[] = []
+// The open dialogs and what each show set up. A Map keeps insertion order,
+// so its keys are the stack, bottom to top.
 const shown = new Map<HTMLDialogElement, Shown>()
 
 // The topmost open dialog that matches `sel` (any, without one), or null. A
@@ -59,7 +59,8 @@ const shown = new Map<HTMLDialogElement, Shown>()
 // reset, a caller's remove()) is forgotten on the way, so the stack never
 // outlives what is on screen.
 export function topDialog(sel?: string): HTMLDialogElement | null {
-   for (const d of [...stack]) if (!d.isConnected) forget(d)
+   for (const d of [...shown.keys()]) if (!d.isConnected) forget(d)
+   const stack = [...shown.keys()]
    for (let i = stack.length - 1; i >= 0; i--) if (sel === undefined || stack[i].matches(sel)) return stack[i]
    return null
 }
@@ -67,10 +68,8 @@ export function topDialog(sel?: string): HTMLDialogElement | null {
 function forget(d: HTMLDialogElement): Shown | undefined {
    const s = shown.get(d)
    shown.delete(d)
-   const i = stack.indexOf(d)
-   if (i >= 0) stack.splice(i, 1)
    s?.ac.abort()
-   if (stack.length === 0) document.removeEventListener("keydown", onDocumentKey, true)
+   if (shown.size === 0) document.removeEventListener("keydown", onDocumentKey, true)
    return s
 }
 
@@ -90,6 +89,26 @@ function onDocumentKey(e: KeyboardEvent): void {
    }
 }
 
+// bindBackdropDismiss runs `onDismiss` on a press that goes down and up on `el`
+// itself — a backdrop, never what sits on it. Only a press that went DOWN on
+// `el` counts: one that starts on the card and lifts outside it (a text
+// selection, a drag off a list's edge) gets its click at the two targets'
+// common ancestor, which is `el` too. A light-dismiss dialog's rule, and the
+// lane sheet's scrim's (picker.ts); `signal` removes both listeners.
+export function bindBackdropDismiss(el: HTMLElement, onDismiss: () => void, signal?: AbortSignal): void {
+   let down = false
+   el.addEventListener("pointerdown", (e) => (down = e.target === el), { signal })
+   el.addEventListener(
+      "click",
+      (e) => {
+         if (e.target !== el || !down) return
+         down = false
+         onDismiss()
+      },
+      { signal },
+   )
+}
+
 // showDialog shows `d` modal through the mechanism above, appending it to the
 // body first when it is not in the document. A dialog already up is left as
 // it is.
@@ -97,6 +116,7 @@ export function showDialog(d: HTMLDialogElement, o: DialogOpts = {}): HTMLDialog
    if (shown.has(d)) return d
    const ac = new AbortController()
    const signal = ac.signal
+   if (shown.size === 0) document.addEventListener("keydown", onDocumentKey, true)
    shown.set(d, { o, ac, restore: document.activeElement })
    d.addEventListener(
       "keydown",
@@ -125,24 +145,7 @@ export function showDialog(d: HTMLDialogElement, o: DialogOpts = {}): HTMLDialog
       },
       { signal },
    )
-   if (o.lightDismiss) {
-      // Down and up on the dialog itself: a press that starts on the card and
-      // lifts outside it (a text selection) gets its click at the two targets'
-      // common ancestor, which is the dialog too.
-      let down = false
-      d.addEventListener("pointerdown", (e) => (down = e.target === d), { signal })
-      d.addEventListener(
-         "click",
-         (e) => {
-            if (e.target !== d || !down) return
-            down = false
-            dismiss(d)
-         },
-         { signal },
-      )
-   }
-   if (stack.length === 0) document.addEventListener("keydown", onDocumentKey, true)
-   stack.push(d)
+   if (o.lightDismiss) bindBackdropDismiss(d, () => dismiss(d), signal)
    if (!d.isConnected) document.body.append(d)
    try {
       d.showModal()
@@ -150,6 +153,10 @@ export function showDialog(d: HTMLDialogElement, o: DialogOpts = {}): HTMLDialog
       forget(d)
       throw e
    }
+   // The first [autofocus] inside takes the initial focus (showModal's own
+   // pick is the first focusable element; a browser honours the attribute by
+   // itself, an engine without that — jsdom — gets it here).
+   d.querySelector<HTMLElement>("[autofocus]")?.focus()
    return d
 }
 

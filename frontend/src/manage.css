@@ -396,9 +396,6 @@ dialog.srr-mdlg {
    & .tag-chips + input#f_tag {
       margin-top: 0.6em;
    }
-   & .tag-chips + input#f_tag[hidden] {
-      display: none;
-   }
    /* Pipe steps as connected wire tokens — the processing pipeline made visible. */
    & .pipe {
       display: flex;
@@ -584,17 +581,25 @@ dialog.srr-mdlg {
       justify-content: flex-end;
       gap: 0.3em 0.6em;
    }
-   & button.srr-info-health {
+   /* The bare-button reset the inline buttons share — the Status chip's
+      toggle here, a category branch's name and a source chip's ✕ (below): no
+      native chrome, the text's own font, a pointer. Each one's rule adds its
+      own box and colour. */
+   & button.srr-info-health,
+   & button.branch-name,
+   & .chip.source button.chip-x {
       appearance: none;
-      margin: 0 -0.35em 0 0;
-      padding: 0.25em 0.35em;
       border: 0;
-      border-radius: var(--radius);
       background: none;
       font: inherit;
+      cursor: pointer;
+   }
+   & button.srr-info-health {
+      margin: 0 -0.35em 0 0;
+      padding: 0.25em 0.35em;
+      border-radius: var(--radius);
       font-size: 0.85em;
       color: var(--fg);
-      cursor: pointer;
    }
    & button.srr-info-health:hover,
    & button.srr-info-health[aria-expanded="true"] {
@@ -627,9 +632,6 @@ dialog.srr-mdlg {
       border: 1px solid var(--border);
       border-radius: var(--radius);
       box-shadow: 0 6px 18px color-mix(in srgb, var(--fg) 12%, transparent);
-   }
-   & .srr-status-detail[hidden] {
-      display: none;
    }
    & .srr-info-grid {
       font-size: 0.85em;
@@ -851,16 +853,11 @@ dialog.srr-mdlg {
       padding: 0.32em 0.55em;
    }
    & button.branch-name {
-      appearance: none;
       margin: 0 -0.25em;
       padding: 0.15em 0.25em;
-      border: 0;
       border-radius: var(--radius);
-      background: none;
-      font: inherit;
       color: inherit;
       text-align: left;
-      cursor: pointer;
    }
    & button.branch-name svg.icon {
       width: 0.75em;
@@ -912,9 +909,6 @@ dialog.srr-mdlg {
    & .none-chosen {
       margin: 0.9em 0 0.6em;
    }
-   & .none-chosen[hidden] {
-      display: none;
-   }
    & .chip.source {
       display: inline-flex;
       align-items: center;
@@ -928,15 +922,10 @@ dialog.srr-mdlg {
       font-size: 0.85em;
    }
    & .chip.source button.chip-x {
-      appearance: none;
-      border: 0;
       border-radius: 999px;
-      background: none;
       padding: 0.2em 0.45em;
-      font: inherit;
       line-height: 1;
       color: var(--muted);
-      cursor: pointer;
    }
    & .chip.source button.chip-x:hover {
       color: var(--err);
@@ -953,9 +942,6 @@ dialog.srr-mdlg {
       border: 1px solid var(--border);
       border-radius: var(--radius);
       background: var(--surface-raised);
-   }
-   & ul.source-suggest[hidden] {
-      display: none;
    }
    /* The suggestions' live note stays in place, taking no room while empty. */
    & p.suggest-note:empty {

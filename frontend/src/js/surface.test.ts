@@ -51,7 +51,6 @@ describe("the strangler's compat surface is gone (design §7.8, §11)", () => {
          "neighborNewer",
          "markRead",
          "markCurrentUnread",
-         "markCurrentRead",
          "canMarkLaneRead",
          "markLaneRead",
          "searchNote",

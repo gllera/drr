@@ -119,7 +119,7 @@ const nav = vi.hoisted(() => {
       }),
       getFilterEntries: vi.fn(() => [""]),
       cycleFilter: vi.fn(async () => sf()),
-      cycleToken: vi.fn(async () => ""),
+      cycleToken: vi.fn<(dir: number) => string>(() => ""),
       // The lane capsule's neighbour and its badge (faithful to nav.laneCount's keys).
       peekLane: vi.fn<(dir: number) => string | null>(() => null),
       laneCount: vi.fn((key: string): number | null => {
@@ -146,9 +146,10 @@ const nav = vi.hoisted(() => {
       canMarkLaneRead: vi.fn(() => false),
       markLaneRead: vi.fn((): { flipped: number; undo: () => void } | null => null),
       markCurrentUnread: vi.fn(),
-      // The kicker's Keep unread released (D97 addendum 2), and the flag it
-      // reads: the mock's articles are read unless a case says otherwise.
-      markCurrentRead: vi.fn(),
+      // The kicker's Keep unread (D97 addendum 2) marks the article on screen
+      // through markRead, by the flag it reads: the mock's articles are read
+      // unless a case says otherwise.
+      markRead: vi.fn<(id: number, read: boolean) => void>(),
       isShownRead: vi.fn<(id: number) => boolean>(() => true),
       // The [ALL] unread the badge and the title lead with (design §5.1).
       allUnread: vi.fn(() => 0),
@@ -456,11 +457,11 @@ const SKELETON = `
          <button class="srr-player-close"></button>
          <div class="srr-player-controls">
             <button class="srr-player-rate"></button>
-            <button class="srr-player-prev" hidden></button>
+            <button class="srr-player-prev srr-player-step-void"></button>
             <button class="srr-player-back"></button>
             <button class="srr-player-toggle"></button>
             <button class="srr-player-fwd"></button>
-            <button class="srr-player-next" hidden></button>
+            <button class="srr-player-next srr-player-step-void"></button>
          </div>
          <section class="srr-player-upnext">
             <h2>Up next <span class="srr-player-count"></span></h2>
@@ -1238,24 +1239,24 @@ describe("split view (body.srr-split)", () => {
          expect(keep.getAttribute("aria-pressed")).toBe("false")
          expect(nav.isShownRead).toHaveBeenLastCalledWith(2)
          // A press keeps it unread: `u`'s act, and the overlay's move repaints it.
-         nav.markCurrentUnread.mockImplementationOnce(() => {
+         nav.markRead.mockClear()
+         nav.markRead.mockImplementationOnce(() => {
             nav.isShownRead.mockReturnValue(false)
             bumpRead()
-            return true
          })
          keep.click()
-         expect(nav.markCurrentUnread).toHaveBeenCalledTimes(1)
-         expect(nav.markCurrentRead).not.toHaveBeenCalled()
+         expect(nav.markRead.mock.calls).toEqual([[2, false]])
          expect(keep.getAttribute("aria-pressed")).toBe("true")
          // A press again reads it.
-         nav.markCurrentRead.mockImplementationOnce(() => {
+         nav.markRead.mockImplementationOnce(() => {
             nav.isShownRead.mockReturnValue(true)
             bumpRead()
-            return true
          })
          keep.click()
-         expect(nav.markCurrentRead).toHaveBeenCalledTimes(1)
-         expect(nav.markCurrentUnread).toHaveBeenCalledTimes(1)
+         expect(nav.markRead.mock.calls).toEqual([
+            [2, false],
+            [2, true],
+         ])
          expect(keep.getAttribute("aria-pressed")).toBe("false")
          // `u`, the mark menu or another device moving the flag moves the toggle too.
          nav.isShownRead.mockReturnValue(false)
@@ -4478,7 +4479,7 @@ describe("list cycle keys — W/S and ↑/↓ step the filter on the list too", 
          ["s", 1, "7"],
          ["ArrowDown", 1, "7"],
       ] as const) {
-         nav.cycleToken.mockClear().mockResolvedValue(token)
+         nav.cycleToken.mockClear().mockReturnValue(token)
          nav.applyFilter.mockClear()
          const e = key(k)
          await flush()
@@ -4489,35 +4490,6 @@ describe("list cycle keys — W/S and ↑/↓ step the filter on the list too", 
          expect(nav.applyFilter).toHaveBeenCalledWith([token])
          expect(document.body.classList.contains("srr-view-list")).toBe(true)
       }
-   })
-
-   it("only the latest rapid press applies its token; a superseded press's late resolution is dropped", async () => {
-      // The round-1 fix used a held boolean that could LATCH cycling off if a
-      // cycleToken never settled; round-2 replaced it with a freshness token. Drive
-      // two overlapping presses whose cycleToken resolutions settle OUT OF ORDER.
-      await boot()
-      picker.isOpen.mockReturnValue(false)
-      nav.getFilterEntries.mockReturnValue(["", "news", "7"])
-      nav.applyFilter.mockClear()
-      let resolveFirst!: (t: string) => void
-      let resolveSecond!: (t: string) => void
-      nav.cycleToken
-         .mockClear()
-         .mockImplementationOnce(() => new Promise<string>((r) => (resolveFirst = r)))
-         .mockImplementationOnce(() => new Promise<string>((r) => (resolveSecond = r)))
-      key("w") // press A → cycleToken call #1
-      key("s") // press B (the latest) → call #2, bumps the freshness gen
-      // The latest press resolves first and applies — a never-settling press A can't
-      // latch cycling off (the round-1 bug).
-      resolveSecond("latest")
-      await flush()
-      expect(nav.applyFilter).toHaveBeenCalledTimes(1)
-      expect(nav.applyFilter).toHaveBeenCalledWith(["latest"])
-      // Press A resolves LATE with a stale token → discarded (its gen was superseded).
-      resolveFirst("stale")
-      await flush()
-      expect(nav.applyFilter).toHaveBeenCalledTimes(1)
-      expect(nav.applyFilter).not.toHaveBeenCalledWith(["stale"])
    })
 
    it("a single-lane rotation leaves the vertical keys to native scrolling", async () => {
@@ -4549,7 +4521,7 @@ describe("list cycle keys — W/S and ↑/↓ step the filter on the list too", 
 // neighbour to peek and onCycle to step.
 describe("the lane capsule swipes through onCycle", () => {
    type SwipeDeps = {
-      peek(d: 1 | -1): { token: string; label: string; count: number | null; feedId: number | null } | null
+      peek(d: 1 | -1): { label: string; count: number | null; feedId: number | null } | null
       step(d: 1 | -1): void
       reducedMotion(): boolean
    }
@@ -4562,11 +4534,11 @@ describe("the lane capsule swipes through onCycle", () => {
       expect(target).toBe(document.querySelector(".srr-lane"))
       nav.peekLane.mockReturnValueOnce("7")
       nav.feedUnread.mockReturnValue(5)
-      expect(deps.peek(1)).toEqual({ token: "7", label: nav.filterLabel("7"), count: 5, feedId: 7 })
+      expect(deps.peek(1)).toEqual({ label: nav.filterLabel("7"), count: 5, feedId: 7 })
       expect(nav.peekLane).toHaveBeenLastCalledWith(1)
       nav.peekLane.mockReturnValueOnce("")
       nav.allUnread.mockReturnValue(9)
-      expect(deps.peek(-1)).toEqual({ token: "", label: "All", count: 9, feedId: null })
+      expect(deps.peek(-1)).toEqual({ label: "All", count: 9, feedId: null })
       nav.peekLane.mockReturnValueOnce(null)
       expect(deps.peek(1)).toBeNull()
       expect(typeof deps.reducedMotion()).toBe("boolean")
@@ -4577,7 +4549,7 @@ describe("the lane capsule swipes through onCycle", () => {
       await boot()
       const deps = swipeDeps()[1]
       nav.getFilterEntries.mockReturnValue(["", "news", "7"])
-      nav.cycleToken.mockClear().mockResolvedValue("7")
+      nav.cycleToken.mockClear().mockReturnValue("7")
       nav.applyFilter.mockClear()
       deps.step(1)
       await flush()
@@ -4611,7 +4583,7 @@ describe("‹ › step lanes through onCycle", () => {
          [".srr-lane-next", 1, "7"],
          [".srr-lane-prev", -1, "news"],
       ] as const) {
-         nav.cycleToken.mockClear().mockResolvedValue(token)
+         nav.cycleToken.mockClear().mockReturnValue(token)
          nav.applyFilter.mockClear()
          tap(sel)
          await flush()

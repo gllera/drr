@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { FakeServer, type NewArticle } from "./testkit/fake-server"
+import { refreshVia } from "./testkit/refresh"
 
 let s: FakeServer
 let state: typeof import("./state")
@@ -158,7 +159,7 @@ describe("boot seeding (§4.3)", () => {
       rs.markLane("all", 2, [], () => true)
       await outbox.flush()
       s.reimport()
-      await state.refresh()
+      await refreshVia(state)
       expect(eff(0, false, 0)).toBe(false)
       expect(eff(1, false, 0)).toBe(false)
    })
@@ -168,7 +169,7 @@ describe("boot seeding (§4.3)", () => {
       const h = rs.markLane("all", 4, [], () => true)
       await outbox.flush()
       s.reimport()
-      await state.refresh()
+      await refreshVia(state)
       h.undo()
       expect(outbox.pendingRead().size).toBe(0)
       expect(localStorage.getItem("drr-outbox")).toBeNull()
@@ -489,7 +490,7 @@ describe("one flush per transition (D122)", () => {
       saved.toggleSaved(1, { savedMode: false, pos: -1, feed: 1 })
       const runs = probe()
       s.reimport()
-      await state.refresh()
+      await refreshVia(state)
       expect(runs).toEqual(["SRV"])
       expect(outbox.pendingRead().size + outbox.pendingSaved().length).toBe(0)
    })

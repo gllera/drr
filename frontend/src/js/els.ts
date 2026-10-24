@@ -23,7 +23,6 @@ export const el = {
    readCount: q(".srr-read-count"),
    title: q(".srr-title"),
    content: q(".srr-content"),
-   titleRow: q(".srr-title-row"),
    // The article's permalink, ↗ on the kicker line (D132).
    openOriginal: q<HTMLAnchorElement>(".srr-open-original"),
    prev: q<HTMLButtonElement>(".srr-prev"),

@@ -5,11 +5,11 @@
 // import, and nothing here keeps state of its own but the two memos below (the
 // category tree and the picker's grouping), which are keyed on the state object
 // state.ts replaces on every adoption.
-import type { ICountsWire, IWatchStateWire } from "./format.gen"
+import type { IWatchStateWire } from "./format.gen"
 import * as state from "./state"
 import type { Feed, State } from "./state"
 
-export { db, init, bootDone, refresh, fetchState, adoptState, onRefreshWanted, instance, loadArticle } from "./state"
+export { db, init, bootDone, fetchState, adoptState, onRefreshWanted, instance, loadArticle } from "./state"
 export { TooNewError, GoneError, InstanceChangedError } from "./state"
 export type { Feed, State, PageReq, Cursor, Anchor, Page, BootLanding } from "./state"
 
@@ -71,7 +71,6 @@ export function watchRules(): Readonly<Record<string, IWatchStateWire>> {
 // top level.
 export interface CategoryNode {
    readonly id: number
-   readonly parent: number // −1: top level
    readonly name: string
    readonly depth: number
 }
@@ -98,7 +97,7 @@ export function categories(): readonly CategoryNode[] {
       const kids = children.get(parent) ?? []
       kids.sort((a, b) => a.pos - b.pos || a.id - b.id)
       for (const { id } of kids) {
-         out.push({ id, parent, name: db.categories[id].name, depth })
+         out.push({ id, name: db.categories[id].name, depth })
          walk(id, depth + 1)
       }
    }
@@ -117,12 +116,6 @@ export function categoryLabel(id: number): string {
    if (c === undefined) return "[DELETED]"
    const parent = c.parent === -1 ? undefined : state.db.categories[c.parent]
    return parent === undefined ? c.name : `${parent.name} › ${c.name}`
-}
-
-// The "No category" lane's counts: the articles the classifier looked at and
-// filed under no branch.
-export function uncategorized(): Readonly<ICountsWire> {
-   return state.db.uncategorized
 }
 
 // Whether a sorter runs in the serving process (an API key is configured).

@@ -29,7 +29,7 @@ const data = vi.hoisted(() => ({
    watchRules: vi.fn<() => Record<string, IWatchStateWire>>(() => ({})),
    // The category tree, depth first (data.categories), and whether sorting has
    // an API key (the state's csort).
-   categories: vi.fn<() => Array<{ id: number; parent: number; name: string; depth: number }>>(() => []),
+   categories: vi.fn<() => Array<{ id: number; name: string; depth: number }>>(() => []),
    categorySorting: vi.fn(() => true),
    categoryLabel: (id: number) => (id === -1 ? "No category" : `branch ${id}`),
 }))
@@ -1893,10 +1893,10 @@ describe("the Manage face", () => {
 describe("the category face", () => {
    // news (1) ⊃ spain (2), world (3); sport (4); No category is c:none.
    const TREE = [
-      { id: 1, parent: -1, name: "news", depth: 0 },
-      { id: 2, parent: 1, name: "spain", depth: 1 },
-      { id: 3, parent: 1, name: "world", depth: 1 },
-      { id: 4, parent: -1, name: "sport", depth: 0 },
+      { id: 1, name: "news", depth: 0 },
+      { id: 2, name: "spain", depth: 1 },
+      { id: 3, name: "world", depth: 1 },
+      { id: 4, name: "sport", depth: 0 },
    ]
    const counts: Record<string, number> = { "c:1": 5, "c:2": 3, "c:3": 2, "c:4": 0, "c:none": 1 }
    beforeEach(() => {
@@ -1966,11 +1966,11 @@ describe("the category face", () => {
    // offers ⊃ clothes ⊃ shoes, shirts; offers ⊃ home; the mockup's shape.
    describe("nested branches", () => {
       const DEEP = [
-         { id: 10, parent: -1, name: "offers", depth: 0 },
-         { id: 11, parent: 10, name: "clothes", depth: 1 },
-         { id: 12, parent: 11, name: "shoes", depth: 2 },
-         { id: 13, parent: 11, name: "shirts", depth: 2 },
-         { id: 14, parent: 10, name: "home", depth: 1 },
+         { id: 10, name: "offers", depth: 0 },
+         { id: 11, name: "clothes", depth: 1 },
+         { id: 12, name: "shoes", depth: 2 },
+         { id: 13, name: "shirts", depth: 2 },
+         { id: 14, name: "home", depth: 1 },
       ]
       const group = (v: string) => $(`[data-value="${v}"]`).closest<HTMLElement>(".srr-tag-group")!
       const collapsed = (v: string) => group(v).classList.contains("srr-tag-collapsed")
@@ -2065,8 +2065,8 @@ describe("the category face", () => {
 
    it("a flat tree (no branch has children) still lists No category after its categories", async () => {
       data.categories.mockReturnValue([
-         { id: 1, parent: -1, name: "news", depth: 0 },
-         { id: 4, parent: -1, name: "sport", depth: 0 },
+         { id: 1, name: "news", depth: 0 },
+         { id: 4, name: "sport", depth: 0 },
       ])
       const picker = await mount()
       picker.open()

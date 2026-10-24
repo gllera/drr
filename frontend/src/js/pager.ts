@@ -189,7 +189,7 @@ function ensurePage(): { box: HTMLElement; refs: ArticleRefs } {
    root.append(titleRow, content)
    box.append(root)
    document.body.appendChild(box)
-   page = { box, refs: { root, titleRow, source, date, title, content } }
+   page = { box, refs: { root, source, date, title, content } }
    return page
 }
 

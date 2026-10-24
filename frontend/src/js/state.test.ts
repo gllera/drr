@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { PageReq } from "./core-types"
 import { API_VERSION } from "./format.gen"
 import { FakeServer, type NewArticle } from "./testkit/fake-server"
+import { refreshVia } from "./testkit/refresh"
 
 // Every test gets fresh modules (state.ts holds module state) and a fake
 // server behind the real transport (step-5 design §13.1).
@@ -190,7 +191,7 @@ describe("adoption (§4.2)", () => {
       await boot()
       const rev = model.stateRev()
       const tag = s.etag()
-      await expect(state.refresh()).resolves.toBe("unchanged")
+      await expect(refreshVia(state)).resolves.toBe("unchanged")
       expect(s.requests).toEqual([{ method: "GET", url: "/api/state", ifNoneMatch: tag }])
       expect(model.stateRev()).toBe(rev)
    })
@@ -216,7 +217,7 @@ describe("adoption (§4.2)", () => {
       const before = state.db
       s.commit([{ f: 0 }])
       s.failNext(/state/, { status: 200, body: JSON.stringify({ ...s.state(), v: API_VERSION + 1 }) })
-      await expect(state.refresh()).rejects.toBeInstanceOf(state.TooNewError)
+      await expect(refreshVia(state)).rejects.toBeInstanceOf(state.TooNewError)
       expect(state.db).toBe(before)
       expect(state.db.last_id).toBe(7)
    })
@@ -226,7 +227,7 @@ describe("adoption (§4.2)", () => {
       state.applyCounts("mark", 40, {}, {})
       const old = state.db
       s.reimport()
-      await expect(state.refresh()).resolves.toBe("instance")
+      await expect(refreshVia(state)).resolves.toBe("instance")
       expect(state.db).not.toBe(old)
       expect([state.db.instance, state.countsRgen(), model.instance()]).toEqual(["inst-2", 1, "inst-2"])
       expect(localStorage.getItem("drr-instance")).toBe("inst-2")
@@ -239,7 +240,7 @@ describe("adoption (§4.2)", () => {
       const old = state.db
       s.commit([{ f: 0 }])
       s.markRead([0], true)
-      await expect(state.refresh()).resolves.toBe("replaced")
+      await expect(refreshVia(state)).resolves.toBe("replaced")
       expect(state.db).not.toBe(old)
       expect(state.db.feeds[0]).toMatchObject({ total: 5, unread: 3 })
       expect(state.db.last_id).toBe(8)
@@ -253,7 +254,7 @@ describe("adoption (§4.2)", () => {
       s.feed(2, { title: "New" })
       s.commit([{ f: 2 }, { f: 0 }])
       s.feeds.set(0, { ...s.feeds.get(0)!, title: "Renamed" })
-      await expect(state.refresh()).resolves.toBe("replaced")
+      await expect(refreshVia(state)).resolves.toBe("replaced")
       expect(state.db.feeds[0]).toMatchObject({ title: "Renamed", total: 5, unread: 0 })
       expect(state.db.feeds[2]).toMatchObject({ title: "New", total: 1, unread: 1 })
       expect(state.db.watch.apple).toMatchObject({ unread: 0, total: 1 })
@@ -267,7 +268,7 @@ describe("adoption (§4.2)", () => {
       s.markRead([0], true)
       s.setSaved(2, true)
       s.feeds.set(0, { ...s.feeds.get(0)!, ferr: "boom", fail_streak: 2, title: "ignored until the next gen" })
-      await expect(state.refresh()).resolves.toBe("inplace")
+      await expect(refreshVia(state)).resolves.toBe("inplace")
       expect(state.db).toBe(old)
       expect(state.db.feeds[0]).toMatchObject({ unread: 2, ferr: "boom", fail_streak: 2, title: "Feed 0" })
       expect(state.db.saved).toEqual([3, 2])
@@ -281,7 +282,7 @@ describe("adoption (§4.2)", () => {
       s.setSaved(2, true)
       s.fetchedAt++
       s.feeds.set(0, { ...s.feeds.get(0)!, ferr: "x" })
-      await expect(state.refresh()).resolves.toBe("inplace")
+      await expect(refreshVia(state)).resolves.toBe("inplace")
       expect(state.db.feeds[0]).toMatchObject({ unread: 42, ferr: "x" })
       expect(state.db.saved).toEqual([3])
       expect(state.db.fetched_at).toBe(s.fetchedAt)
@@ -336,7 +337,7 @@ describe("category counts", () => {
       const old = state.db
       s.markRead([0, 4], true)
       s.csort = true
-      await expect(state.refresh()).resolves.toBe("inplace")
+      await expect(refreshVia(state)).resolves.toBe("inplace")
       expect(state.db).toBe(old)
       expect([state.db.categories[0].unread, state.db.categories[1].unread, state.db.uncategorized.unread]).toEqual([
          1, 0, 0,
@@ -349,7 +350,7 @@ describe("category counts", () => {
       state.applyCounts("mark", 99, {}, {}, { 0: 0, [-1]: 0 })
       s.category(2, "music")
       s.sort([{ id: 6, cats: [2] }])
-      await expect(state.refresh()).resolves.toBe("replaced")
+      await expect(refreshVia(state)).resolves.toBe("replaced")
       expect(state.db.categories[0]).toMatchObject({ total: 2, unread: 0 })
       expect(state.db.categories[1]).toMatchObject({ total: 1, unread: 1 })
       expect(state.db.categories[2]).toMatchObject({ name: "music", total: 1, unread: 0 }) // 6 is read
@@ -391,7 +392,7 @@ describe("counts and saved", () => {
       expect(state.db.saved).toEqual([3, 4])
       expect(model.stateRev()).toBe(rev + 2)
       s.commit([{ f: 1 }])
-      await state.refresh()
+      await refreshVia(state)
       expect(state.db.saved).toEqual([3, 4])
       state.applySavedOp(3, false, 51)
       expect(state.db.saved).toEqual([4])
@@ -466,7 +467,7 @@ describe("the request wrappers", () => {
       await state.loadArticle(1)
       expect(s.requests).toHaveLength(2)
       s.reimport()
-      await state.refresh()
+      await refreshVia(state)
       await state.loadArticle(0)
       expect(s.requests.at(-1)?.url).toBe("/api/article/0?i=inst-2")
    })
@@ -521,12 +522,12 @@ describe("the saved/sf pair (D84)", () => {
    it("an in-place state carries the pair, and a replacement older than counts keeps the resident pair", async () => {
       await boot()
       s.setSaved(2, true) // feed 0
-      await expect(state.refresh()).resolves.toBe("inplace")
+      await expect(refreshVia(state)).resolves.toBe("inplace")
       expect([state.db.saved, state.db.sf, state.savedFeedOf(2)]).toEqual([[3, 2], [1, 0], 0])
       state.applyCounts("mark", 99, {}, {})
       s.commit([{ f: 1 }]) // a new gen, below the counts we hold
       s.setSaved(0, true)
-      await expect(state.refresh()).resolves.toBe("replaced")
+      await expect(refreshVia(state)).resolves.toBe("replaced")
       expect([state.db.saved, state.db.sf]).toEqual([
          [3, 2],
          [1, 0],
@@ -539,19 +540,19 @@ describe("the saved/sf pair (D84)", () => {
       s.setSaved(0, true)
       const body = s.state()
       s.failNext(/state/, { status: 200, body: JSON.stringify({ ...body, sf: body.sf.slice(0, 1) }) })
-      await expect(state.refresh()).resolves.toBe("inplace")
+      await expect(refreshVia(state)).resolves.toBe("inplace")
       expect(state.db.saved).toEqual([3, 2, 0])
       expect([state.savedFeedOf(3), state.savedFeedOf(2), state.savedFeedOf(0)]).toEqual([1, -1, -1])
       const noSf: Partial<ReturnType<typeof s.state>> = { ...s.state(), rgen: body.rgen + 1 }
       delete noSf.sf
       s.failNext(/state/, { status: 200, body: JSON.stringify(noSf) })
-      await expect(state.refresh()).resolves.toBe("inplace")
+      await expect(refreshVia(state)).resolves.toBe("inplace")
       expect([state.db.sf, state.savedFeedOf(3)]).toEqual([[], -1])
       s.reimport()
       s.setSaved(5, true)
       const next = s.state()
       s.failNext(/state/, { status: 200, body: JSON.stringify({ ...next, sf: undefined }) })
-      await expect(state.refresh()).resolves.toBe("instance")
+      await expect(refreshVia(state)).resolves.toBe("instance")
       expect([state.db.saved, state.db.sf, state.savedFeedOf(5)]).toEqual([[3, 2, 0, 5], [], -1])
    })
 })

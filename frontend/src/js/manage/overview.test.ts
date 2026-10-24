@@ -10,7 +10,7 @@ import type { OverviewView } from "./types"
 vi.mock("../refresh", () => ({ requestRefresh: vi.fn() }))
 
 import * as refresh from "../refresh"
-import { feedView, invalidate, loadOverview, mutated, overview } from "./overview"
+import { feedView, invalidate, loadOverview, mutated, overview, watch, type OverviewEvent } from "./overview"
 
 const snap = (gen: number): OverviewView => ({
    feeds: [
@@ -115,6 +115,33 @@ describe("overview", () => {
       expect(overview()).toBe(v)
       await expect(stale).resolves.toBe(v)
       expect(fetchSpy).toHaveBeenCalledTimes(2)
+   })
+
+   // A watcher is an open dialog's redraw. One that throws is logged on its
+   // own: the watchers after it still hear the event, and the read that
+   // notified them resolves — a saver's re-read must not report a snapshot read
+   // fine as one that could not be re-read.
+   it("a watcher that throws is logged, and neither the other watchers nor the re-read hear it", async () => {
+      const err = vi.spyOn(console, "error").mockImplementation(() => {})
+      const boom = new Error("draw failed")
+      const heard: OverviewEvent[] = []
+      const stopA = watch(() => {
+         throw boom
+      })
+      const stopB = watch((ev) => heard.push(ev))
+      try {
+         await loadOverview()
+         const v = await mutated()
+         expect(v.gen).toBe(2)
+         expect(overview()).toBe(v)
+         expect(heard).toEqual(["adopted", "invalidated", "adopted"])
+         expect(err).toHaveBeenCalledTimes(3)
+         expect(err).toHaveBeenCalledWith(boom)
+      } finally {
+         stopA()
+         stopB()
+         err.mockRestore()
+      }
    })
 
    it("feedView finds feed 0 (D5) and answers null for an unknown id or before a load", async () => {

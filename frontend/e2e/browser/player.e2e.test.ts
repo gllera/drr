@@ -265,10 +265,8 @@ describe("browser: mini-player relocation keeps real audio playing", () => {
          expect(moved!.controls).toBe(false)
          expect(moved!.barShown).toBe(true)
          // The queue is empty here, so » must not PAINT (it keeps its slot so
-         // play stays centred). The `hidden` property alone cannot prove that:
-         // the author `display: inline-flex` on `.srr-player-controls button`
-         // beats the UA sheet's [hidden] rule, so styles.css restates it — and
-         // only a computed-style read can see whether the restatement holds.
+         // play stays centred): the srr-player-step-void class's visibility,
+         // which only a computed-style read can see.
          // The playlist lists just the episode playing now — its current
          // row — so it is not the empty state, and nothing sits under it.
          const chrome = await page.evaluate(() => ({

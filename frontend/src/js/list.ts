@@ -2,7 +2,7 @@ import * as data from "./data"
 import { emptyStateEl } from "./empty-state"
 import { timeAgo, stampSrc, dayLabelCtx, dayLabelWith, countBadge, el, type DayLabelCtx } from "./fmt"
 import type { ICardWire } from "./format.gen"
-import { compactOnScroll, setPullRefresh, setRowSwipe } from "./gestures"
+import { setPullRefresh, setRowSwipe } from "./gestures"
 import { prefersReducedMotion, restartAnimation } from "./motion"
 import * as nav from "./nav"
 import type { LaneView } from "./nav/window"
@@ -274,12 +274,9 @@ export function setup(
    // added twice); a scan with no rows or no view does nothing.
    window.addEventListener("scroll", scheduleScan, { passive: true })
    container.addEventListener("scroll", scheduleScan, { passive: true })
-   // The list's compaction class follows ITS scroll in split (D97):
-   // gestures.ts's window handler covers the phone list and the split reader,
-   // and below the breakpoint this container is not a scroller, so it fires
-   // nothing there. (Under split nothing reads the class since the D97
-   // addendum: the pane's row, toggle · ···, never shrinks.)
-   compactOnScroll(container, "srr-list-compact")
+   // No compaction follows this container's scroll: gestures.ts's window
+   // handler covers the phone list and the split reader, and under split the
+   // pane's row, toggle · ···, never shrinks (D97 addendum).
 }
 
 // The viewport scan: ask the view what lies above the first visible row, and

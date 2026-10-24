@@ -135,15 +135,28 @@ export function wrapTabFocus(e: KeyboardEvent, container: ParentNode, selector: 
 // The open anchored menu's close, or null (showContextMenu, below).
 let menuClose: (() => void) | null = null
 
-// openCard opens the card `name`: its <h2> title, the `lead` nodes under it,
-// then the srr-<name>-body that `build` fills — handed the card's close —
-// with `label` its accessible name (the <h2> where they are the same).
-function openCard(
+export interface CardOpts {
+   // The accessible name, where it is not the title.
+   label?: string
+   // Nodes between the title and the body.
+   lead?: Node[]
+   // A ✕ beside the title in a srr-<name>-head row, focused on open (the
+   // Manage face's rollup cards, manage/group-card.ts).
+   closeX?: boolean
+   // Runs once per close, whichever path closed it (dialog.ts).
+   onClose?: () => void
+}
+
+// openCard opens the card `name` on the light-dismissable shell: its <h2>
+// title (with a ✕ beside it when `closeX`), the `lead` nodes under it, then
+// the srr-<name>-body that `build` fills — handed the card's close — named
+// `label`, else the title. It closes an open anchored menu first, so a menu
+// and a card never stack.
+export function openCard(
    name: string,
    title: string,
-   label: string,
    build: (close: () => void) => Node,
-   lead: Node[] = [],
+   o: CardOpts = {},
 ): HTMLDialogElement {
    menuClose?.()
    let d: HTMLDialogElement | null = null
@@ -152,11 +165,28 @@ function openCard(
    }
    const heading = el("h2", `srr-dialog-title srr-${name}-title`)
    heading.textContent = title
+   let top: HTMLElement = heading
+   let x: HTMLButtonElement | null = null
+   if (o.closeX) {
+      x = el("button", `srr-${name}-close`)
+      x.type = "button"
+      x.textContent = "×"
+      x.title = "Close"
+      x.setAttribute("aria-label", "Close")
+      x.addEventListener("click", close)
+      top = el("header", `srr-${name}-head`)
+      top.append(heading, x)
+   }
    const body = el("div", `srr-${name}-body`)
    body.append(build(close))
    const card = el("div", `srr-dialog-card srr-${name}-card`)
-   card.append(heading, ...lead, body)
-   d = openDialog(`srr-dialog srr-${name}-dialog`, [card], { label, lightDismiss: true })
+   card.append(top, ...(o.lead ?? []), body)
+   d = openDialog(`srr-dialog srr-${name}-dialog`, [card], {
+      label: o.label ?? title,
+      lightDismiss: true,
+      onClose: o.onClose,
+   })
+   x?.focus()
    return d
 }
 
@@ -168,7 +198,7 @@ const IMG_PROXY_DESC =
 export function showImgProxyDialog(): void {
    const desc = el("p", "srr-imgproxy-desc")
    desc.textContent = IMG_PROXY_DESC
-   openCard("imgproxy", "Image proxy", "Image proxy", imgProxyBody, [desc])
+   openCard("imgproxy", "Image proxy", imgProxyBody, { lead: [desc] })
 }
 
 // ── Keyboard shortcuts card (RDR10) ───────────────────────────────────────────
@@ -293,7 +323,7 @@ function shortcutsContent(close: () => void): DocumentFragment {
 // `?` key's focus, or the settings-menu row). Its <h2> is its visible title
 // AND its accessible name: a dialog without one announces as an unnamed group.
 export function showShortcutsDialog(): void {
-   openCard("keys", "Shortcuts and gestures", "Shortcuts and gestures", shortcutsContent)
+   openCard("keys", "Shortcuts and gestures", shortcutsContent)
 }
 
 // ── Reading preferences dialog ────────────────────────────────────────────────
@@ -399,15 +429,15 @@ function readingContent(close: () => void): DocumentFragment {
       btn("srr-dialog-btn srr-dialog-primary srr-reading-done", "Done", "Done", close),
    )
    frag.appendChild(actions)
-   // Land focus on the first group's checked option: showModal focuses the
-   // first radio, checked or not, and the body is attached and shown
-   // synchronously after build returns, before this runs.
-   queueMicrotask(() => preview.parentElement?.querySelector<HTMLInputElement>("input:checked")?.focus())
+   // Land focus on the first group's checked option: showModal would focus the
+   // first radio, checked or not, so the checked one asks for it (dialog.ts
+   // honours the first [autofocus] once the dialog is shown).
+   frag.querySelector("input:checked")?.setAttribute("autofocus", "")
    return frag
 }
 
 export function showReadingDialog(): void {
-   openCard("reading", "Reading", "Reading preferences", readingContent)
+   openCard("reading", "Reading", readingContent, { label: "Reading preferences" })
 }
 
 // ── Anchored context menu ─────────────────────────────────────────────────────

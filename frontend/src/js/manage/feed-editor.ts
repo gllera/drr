@@ -58,6 +58,47 @@ export function checkLabel(min: number): string {
    return min % 60 === 0 ? `${min / 60} h` : `${min} min`
 }
 
+// A single-choice chip group drawn into `box`: one `chip <cls>` button per
+// option, exactly one always active (aria-pressed). Picking another redraws
+// the group, then runs `onPick`. The options are read per draw, so a list that
+// depends on the value (the check chips' extra one) follows it. Answers the
+// current value.
+function choiceChips<T>(
+   box: HTMLElement,
+   cls: string,
+   initial: T,
+   options: (cur: T) => readonly T[],
+   label: (o: T) => string,
+   onPick: () => void,
+): () => T {
+   let cur = initial
+   const draw = (): void => {
+      box.replaceChildren()
+      for (const o of options(cur)) {
+         const active = cur === o
+         box.append(
+            h(
+               "button",
+               {
+                  type: "button",
+                  class: `chip ${cls}` + (active ? " active" : ""),
+                  "aria-pressed": active ? "true" : "false",
+                  onclick: () => {
+                     if (cur === o) return
+                     cur = o
+                     draw()
+                     onPick()
+                  },
+               },
+               label(o),
+            ),
+         )
+      }
+   }
+   draw()
+   return () => cur
+}
+
 // checkChip is the same gap as the Advanced fold's summary chip.
 export function checkChip(min: number): string {
    return min % 60 === 0 ? `every ${min / 60}h` : `every ${min}m`
@@ -135,63 +176,30 @@ export function openFeedEditor(f: FeedListView | null): HTMLDialogElement {
    })
    // Recipes are a closed set, so the picker is chips alone — one chip per
    // recipe, `default` first, exactly one always active. Picking one re-probes.
-   let recipeVal = v.recipe || ""
    const recipeChips = h("div", { class: "tag-chips" })
-   function drawRecipeChips(): void {
-      recipeChips.replaceChildren()
-      for (const n of ["", ...recipeNames]) {
-         const active = recipeVal === n
-         recipeChips.append(
-            h(
-               "button",
-               {
-                  type: "button",
-                  class: "chip recipe choice" + (active ? " active" : ""),
-                  "aria-pressed": active ? "true" : "false",
-                  onclick: () => {
-                     if (recipeVal === n) return
-                     recipeVal = n
-                     drawRecipeChips()
-                     if (url.value.trim()) void checkURL(true)
-                  },
-               },
-               n || "default",
-            ),
-         )
-      }
-   }
-   drawRecipeChips()
+   const recipeVal = choiceChips(
+      recipeChips,
+      "recipe choice",
+      v.recipe || "",
+      () => ["", ...recipeNames],
+      (n) => n || "default",
+      () => {
+         if (url.value.trim()) void checkURL(true)
+      },
+   )
    // "Check at most every" (D135): 0 = drr decides, plus the presets. A
    // stored value that is no preset shows as one extra active chip until
    // another is picked, so an untouched save keeps it.
-   let checkVal = v.check_minutes ?? 0
    const checkChips = h("div", { class: "tag-chips", role: "group", "aria-label": "Check at most every" })
-   function drawCheckChips(): void {
-      checkChips.replaceChildren()
-      const presets = [0, 60, 360, 1440]
-      const opts = presets.includes(checkVal) ? presets : [...presets, checkVal]
-      for (const m of opts) {
-         const active = checkVal === m
-         checkChips.append(
-            h(
-               "button",
-               {
-                  type: "button",
-                  class: "chip choice check" + (active ? " active" : ""),
-                  "aria-pressed": active ? "true" : "false",
-                  onclick: () => {
-                     if (checkVal === m) return
-                     checkVal = m
-                     drawCheckChips()
-                     drawAdvChips()
-                  },
-               },
-               m === 0 ? "drr decides" : checkLabel(m),
-            ),
-         )
-      }
-   }
-   drawCheckChips()
+   const presets = [0, 60, 360, 1440]
+   const checkVal = choiceChips(
+      checkChips,
+      "choice check",
+      v.check_minutes ?? 0,
+      (cur) => (presets.includes(cur) ? presets : [...presets, cur]),
+      (m) => (m === 0 ? "drr decides" : checkLabel(m)),
+      () => drawAdvChips(),
+   )
    // Feed-level {ingest, pipe} overrides: rarely used, but they must round-trip
    // — the save body is full-replace, so omitting them would wipe an override.
    const ingestIn = h("input", { id: "f_ingest", value: v.ingest || "", placeholder: "inherits the recipe's ingest" })
@@ -261,7 +269,7 @@ export function openFeedEditor(f: FeedListView | null): HTMLDialogElement {
             "/api/resolve",
             {
                url: u,
-               recipe: recipeVal,
+               recipe: recipeVal(),
                ingest: ingestIn.value.trim(),
                secrets: splitScopes(secretsIn.value),
             },
@@ -317,7 +325,7 @@ export function openFeedEditor(f: FeedListView | null): HTMLDialogElement {
                title: title.value.trim(),
                url: url.value.trim(),
                tag: tagVal,
-               recipe: recipeVal,
+               recipe: recipeVal(),
                ingest: ingestIn.value.trim(),
                pipe: pipeSteps.map((s) => s.trim()).filter(Boolean),
                secrets: splitScopes(secretsIn.value),
@@ -325,7 +333,7 @@ export function openFeedEditor(f: FeedListView | null): HTMLDialogElement {
                expire_days: expireVal(),
                dedup_days: dedupVal(),
                dedup_title: dedupTitle.checked,
-               check_minutes: checkVal,
+               check_minutes: checkVal(),
             }
             save.disabled = true // save re-resolves the URL server-side — it can take a moment
             try {
@@ -353,7 +361,7 @@ export function openFeedEditor(f: FeedListView | null): HTMLDialogElement {
          ingestIn.value.trim() && "ingest",
          pipeSteps.some((s) => s.trim()) && "pipe",
          splitScopes(secretsIn.value).length > 0 && "secrets",
-         checkVal > 0 && checkChip(checkVal),
+         checkVal() > 0 && checkChip(checkVal()),
          days > 0 && `expire ${days}d`,
          dd === -1 ? "dedup off" : dd > 0 && `dedup ${dd}d`,
          dedupTitle.checked && "dedup title",

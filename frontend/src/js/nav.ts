@@ -915,15 +915,6 @@ export function markCurrentUnread(): boolean {
    return true
 }
 
-// The kicker's Keep unread toggle released: the article on screen read again.
-// No landing: it stays where it is, read.
-export function markCurrentRead(): boolean {
-   const id = cursorChron()
-   if (id < 0) return false
-   markRead(id, true)
-   return true
-}
-
 // Mark all read is offered on an ordered lane (w: and c: included) once its view
 // has shown a card; never in ★ Saved or search (spec §11.6).
 export function canMarkLaneRead(): boolean {
@@ -953,14 +944,13 @@ export function markLaneRead(): readstate.MarkLaneHandle | null {
 // new instance (D99), so the views never see a lower one (D130). A category
 // lane, or a search scoped to one, whose view was opened under another cgen
 // is reopened instead (reopen).
-export function onStoreRefreshed(): Promise<void> {
+export function onStoreRefreshed(): void {
    abortPrefetch()
    const a = active
    const v = a.view
-   if (v === null) return Promise.resolve()
+   if (v === null) return
    if (inCategory(v.spec) && v.note === "" && a.cgen !== data.categoryGen()) reopen(a, v)
    else void v.pageNewer().catch(() => {})
-   return Promise.resolve()
 }
 
 // A category lane (D136), or a search scoped to one.
@@ -1218,8 +1208,8 @@ export function peekLane(dir: 1 | -1): string | null {
 }
 
 // The token cycling lands on stepping `dir`; the origin itself when no other
-// lane qualifies.
-export async function cycleToken(dir: number): Promise<string> {
+// lane qualifies. Synchronous, as peekLane is.
+export function cycleToken(dir: number): string {
    const d = dir < 0 ? -1 : 1
    const peeked = peekLane(d)
    if (peeked !== null) return peeked
@@ -1241,7 +1231,7 @@ export function laneCount(key: string): number | null {
 }
 
 export async function cycleFilter(dir: number): Promise<IShowFeed> {
-   return switchFilter(await cycleToken(dir))
+   return switchFilter(cycleToken(dir))
 }
 
 // ── Search ────────────────────────────────────────────────────────────────────

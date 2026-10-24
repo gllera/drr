@@ -40,6 +40,10 @@
       controlsInset() measures the real capsules instead, and the two must
       agree. */
    --controls-h: 3.5rem;
+   /* The gap between their capsules, in every row of them (styles.css
+      .srr-toolbar, and each split segment); a collapsed control takes its own
+      pixel and this gap back (the compact rule's negative margin). */
+   --controls-gap: 8px;
    /* Their glass: a translucent fill the capsules blur the content through
       (styles.css), a hairline edge and a soft lift. The accent pills (Next,
       Read) cast their lift in their own colour instead. High contrast and an

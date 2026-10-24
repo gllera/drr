@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest"
 import { FakeServer, type NewArticle } from "./testkit/fake-server"
+import { refreshVia } from "./testkit/refresh"
 
 // list.ts captures its container at setup() and holds module-scoped paging
 // state, so each test gets a fresh module graph via vi.resetModules() + dynamic
@@ -1261,7 +1262,7 @@ describe("list", () => {
          await list.render()
          server.reimport()
          server.instance = `inst-${++seq}` // still this case's own (see beforeEach)
-         await data.refresh()
+         await refreshVia(data)
          const build = list.reconcile(true)
          expect(build).not.toBeNull()
          await build
@@ -1847,27 +1848,6 @@ describe("list", () => {
       expect(await list.moveSelection("older")).toBe(4)
       // scrollY 0 + rect.bottom 900 − bottom 768 = 132 → row bottom lands at 768 (flush).
       expect(spy).toHaveBeenCalledWith(0, 132)
-   })
-
-   // The split pane scrolls itself, and the list's compaction class follows
-   // ITS scroll (D97, per pane): list.setup hands the container to gestures.ts.
-   it("registers its container with the controls' compaction (the split pane's own scroll)", () => {
-      let top = 0
-      Object.defineProperty(container, "scrollTop", {
-         get: () => top,
-         set: (v: number) => (top = v),
-         configurable: true,
-      })
-      Object.defineProperty(container, "scrollHeight", { value: 3000, configurable: true })
-      Object.defineProperty(container, "clientHeight", { value: 700, configurable: true })
-      try {
-         top = 300 // a downward scroll of the pane, past the top zone
-         container.dispatchEvent(new Event("scroll"))
-         expect(document.body.classList.contains("srr-list-compact")).toBe(true)
-         expect(document.body.classList.contains("srr-reader-compact")).toBe(false)
-      } finally {
-         document.body.classList.remove("srr-list-compact")
-      }
    })
 
    // controlsInset() measures the capsules' top edge: the list's own segment
@@ -2512,7 +2492,7 @@ describe("list", () => {
          expect(container.querySelector(".srr-list-empty")).not.toBeNull()
 
          server.commit([{ f: 1, t: "title 0", w: 0 }])
-         await data.refresh() // the adoption that grew the store
+         await refreshVia(data) // the adoption that grew the store
 
          await list.onStoreGrown()
          expect($ids()).toEqual([0])
@@ -2525,7 +2505,7 @@ describe("list", () => {
          await list.render()
          expect(container.querySelector(".srr-caughtup-check")).not.toBeNull()
          server.commit([{ f: 1, t: "fresh", w: 2 }])
-         await data.refresh()
+         await refreshVia(data)
          await list.onStoreGrown()
          expect($ids()).toEqual([2])
       })
@@ -3022,9 +3002,9 @@ describe("list", () => {
             expect(before).toBe(-30)
             const v = nav.view()
             server.sort([{ id: 15, cats: [0] }]) // below the top: cgen moves
-            await data.refresh()
+            await refreshVia(data)
             server.requests.length = 0
-            await nav.onStoreRefreshed()
+            nav.onStoreRefreshed()
             await vi.waitFor(() => expect(nav.reopenedFrom(v)).toBe(true))
             // nav anchored at the list's top visible row, not at the selection (0)
             expect(apiCalls()).toEqual([`GET /api/list?lane=c%3A0&unread=0&at=20&i=${server.instance}`])
@@ -3047,9 +3027,9 @@ describe("list", () => {
             scrollTo($row(20).getBoundingClientRect().top + 30)
             const v = nav.view()
             server.sort([{ id: 15, cats: [0] }])
-            await data.refresh()
+            await refreshVia(data)
             server.requests.length = 0
-            await nav.onStoreRefreshed()
+            nav.onStoreRefreshed()
             await vi.waitFor(() => expect(nav.reopenedFrom(v)).toBe(true))
             expect(apiCalls()).toEqual([`GET /api/list?lane=c%3A0&unread=0&at=25&i=${server.instance}`])
             expect(nav.currentChron()).toBe(25)
@@ -3066,9 +3046,9 @@ describe("list", () => {
             container.hidden = true
             const v = nav.view()
             server.sort([{ id: 15, cats: [0] }])
-            await data.refresh()
+            await refreshVia(data)
             server.requests.length = 0
-            await nav.onStoreRefreshed()
+            nav.onStoreRefreshed()
             await vi.waitFor(() => expect(nav.reopenedFrom(v)).toBe(true))
             expect(apiCalls()).toEqual([`GET /api/list?lane=c%3A0&unread=0&at=0&i=${server.instance}`])
          } finally {

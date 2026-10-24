@@ -411,11 +411,6 @@ export function adoptState(p: Polled | null): RefreshResult {
    return p === null ? "unchanged" : adopt(p.body, p.etag)
 }
 
-// The poll, adopted at once: for a caller with no view to reconcile.
-export async function refresh(o: { deadline?: number } = {}): Promise<RefreshResult> {
-   return adoptState(await fetchState(o))
-}
-
 // ── Boot (§4.4) ───────────────────────────────────────────────────────────────
 // A definitive rejection stays memoized (the first route consumes it without
 // asking again): a 410, or an http status the outbox's rule would drop (404,

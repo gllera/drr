@@ -77,11 +77,11 @@ const SKELETON = `
       <button class="srr-player-close"></button>
       <div class="srr-player-controls">
          <button class="srr-player-rate"></button>
-         <button class="srr-player-prev" hidden></button>
+         <button class="srr-player-prev srr-player-step-void"></button>
          <button class="srr-player-back"></button>
          <button class="srr-player-toggle"></button>
          <button class="srr-player-fwd"></button>
-         <button class="srr-player-next" hidden></button>
+         <button class="srr-player-next srr-player-step-void"></button>
       </div>
       <section class="srr-player-upnext">
          <h2>Up next <span class="srr-player-count"></span></h2>
@@ -1688,7 +1688,7 @@ describe("Playlist — reorder and swipe", () => {
    it("« is hidden at the head of a ready playlist, and plays the entry before otherwise", () => {
       const prev = q<HTMLButtonElement>(".srr-player-prev")
       queueThree()
-      expect(prev.hidden).toBe(true) // READY at B, the head: nothing before it
+      expect(prev.classList.contains("srr-player-step-void")).toBe(true) // READY at B, the head: nothing before it
       localStorage.setItem(
          "srr-player",
          persisted({
@@ -1705,12 +1705,12 @@ describe("Playlist — reorder and swipe", () => {
       )
       player.restorePersisted()
       expect(q(".srr-player-name").textContent).toBe("C") // READY at C
-      expect(prev.hidden).toBe(false)
+      expect(prev.classList.contains("srr-player-step-void")).toBe(false)
       prev.click()
       expect(player.isActive()).toBe(true)
       expect(q(".srr-player-name").textContent).toBe("B")
       // Playing, « stays even at the head: there it restarts the episode.
-      expect(prev.hidden).toBe(false)
+      expect(prev.classList.contains("srr-player-step-void")).toBe(false)
       // The current row is marked by its tint and aria-current alone — its
       // eyebrow is the feed, with no "Now playing" label (user call).
       const now = q(".srr-player-row-now")

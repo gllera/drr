@@ -21,9 +21,9 @@ export interface Gestures {
    // anchor positioning, the land-once commit, the reuse path, the arrivals
    // pill, a keyboard selection), "reader" after the reader's landing at the
    // top. Without this, the jump reads as a fast downward scroll and the
-   // scroll handler compacts them. PER SURFACE under split, where each pane
-   // carries its own class and a reset on one must not pop the other's
-   // mid-scroll; below the breakpoint one window scroll serves both surfaces,
+   // scroll handler compacts them. PER SURFACE under split, where a list-side
+   // reset must not pop the reading group mid-scroll (the list pane's row never
+   // compacts there); below the breakpoint one window scroll serves both surfaces,
    // so any reset is a full one — as is a reset that names no surface (the
    // breakpoint crossing, which swaps the list's scroller).
    resetScroll(surface?: CompactSurface): void
@@ -40,8 +40,8 @@ export interface Gestures {
 // minimising bars: the phone list keeps the compact lane capsule and the Read
 // pill, the reader the compact lane capsule and Next, and under split the
 // reading group the same; the split list pane's row, toggle · ···, keeps its
-// shape, so its class there is state no rule reads, D97 addendum); scrolling
-// up, the top 50px and the last 80px of the surface restore them. The state is one body class per SURFACE —
+// shape, so nothing compacts off the pane's own scroll, D97 addendum);
+// scrolling up, the top 50px and the last 80px of the surface restore them. The state is one body class per SURFACE —
 // LIST_COMPACT, READER_COMPACT — and styles.css draws both shapes from it;
 // nothing here measures or moves a control, so there is no inline transform
 // to settle and no class on the bar itself. Body rather than the bar because
@@ -56,23 +56,25 @@ const COMPACT_AFTER = 50
 // an article the controls come back, as a page footer would.
 const RESTORE_NEAR_END = 80
 
-// The controls a compact class collapses: styles.css's compact rule, the same
-// selectors without its `:not(:focus-visible)` — the phone list's ···, the
-// phone reader's back and ‹, the split reading group's ‹.
-const COLLAPSING =
-   "body.srr-view-list.srr-list-compact:not(.srr-split) .srr-toolbar .srr-settings," +
-   "body.srr-reader-compact:not(.srr-view-list):not(.srr-split) .srr-toolbar :is(.srr-back, .srr-prev)," +
-   "body.srr-split.srr-reader-compact .srr-tb-reader .srr-prev"
-
 // A collapsed control stays focusable (it never leaves the accessibility tree),
 // so one a MOUSE click left focused keeps that focus as it collapses: unseen,
 // since a mouse focus does not match :focus-visible, the one thing that brings
 // it back into the row, and a Space would press it unseen. Drop such a focus
 // once the class is set. A keyboard focus matches :focus-visible, keeps its
-// button in the row, and is left alone.
+// button in the row, and is left alone. Which controls collapse is CSS's alone:
+// styles.css's compact rule (the phone list's ···, the phone reader's back and
+// ‹, the split reading group's ‹) marks each with --srr-collapsed: 1, read
+// here from the computed style once the new class has applied, so no copy of
+// its selectors lives in this module.
 function blurCollapsed(): void {
    const a = document.activeElement
-   if (a instanceof HTMLElement && a.matches(COLLAPSING) && !a.matches(":focus-visible")) a.blur()
+   if (
+      a instanceof HTMLElement &&
+      a.closest(".srr-toolbar") !== null &&
+      !a.matches(":focus-visible") &&
+      getComputedStyle(a).getPropertyValue("--srr-collapsed").trim() === "1"
+   )
+      a.blur()
 }
 
 // Whether a scroll from `last` to `y` leaves the controls compact. `toEnd` is a
@@ -83,43 +85,6 @@ function blurCollapsed(): void {
 function compactAfter(y: number, last: number, toEnd: () => number): boolean {
    if (y <= last || y <= COMPACT_AFTER) return false
    return toEnd() >= RESTORE_NEAR_END
-}
-
-// The scrollers registered through compactOnScroll, each with its own
-// baseline. Module-level for the reason the pull's state is (below): the
-// registration is a plain call from list.ts, with no gesture instance to hang
-// on; resetScroll and rebaseScroll reach them from here.
-interface CompactScroller {
-   el: HTMLElement
-   cls: string
-   last: number
-}
-const compactScrollers: CompactScroller[] = []
-
-// Register a scroller of its own — the split list pane, which list.ts hands
-// over with LIST_COMPACT — so its scroll toggles `cls` on <body> the way the
-// window's toggles the reader's. The window's handler (setupGestures) owns the
-// phone's two surfaces and the split reader; a pane scroller owns its class
-// under split. Below the breakpoint the list pane is not a scroll container
-// and fires no scroll event, so registering it once for both layouts is safe.
-export function compactOnScroll(scroller: HTMLElement, cls: string): void {
-   const entry: CompactScroller = { el: scroller, cls, last: scroller.scrollTop }
-   compactScrollers.push(entry)
-   scroller.addEventListener(
-      "scroll",
-      () => {
-         const y = scroller.scrollTop
-         const last = entry.last
-         entry.last = y
-         // A zero-delta event (a compensation's, rebased; a jump's, reset) is
-         // no scroll: the class stays as it is.
-         if (y === last) return
-         const compact = compactAfter(y, last, () => scroller.scrollHeight - (y + scroller.clientHeight))
-         document.body.classList.toggle(cls, compact)
-         if (compact) blurCollapsed()
-      },
-      { passive: true },
-   )
 }
 
 // ── Pull to refresh (RDR11) ──────────────────────────────────────────────────
@@ -154,7 +119,7 @@ export function compactOnScroll(scroller: HTMLElement, cls: string): void {
 // none does). (The two-finger cycle in setupGestures reads it too — not for
 // that interlock, since it runs in its own mode, but because "how far before
 // the finger has said something" is one judgement, not four.)
-export const AXIS_SLOP = 8 // exported: player.ts's local queue-row swipe locks at the same slop
+const AXIS_SLOP = 8 // the element-local swipes lock at it too, through horizontalEngage below
 
 // The axis lock's veto half, in one place for the same reason AXIS_SLOP is: a
 // gesture that has committed to the VERTICAL axis belongs to the scroll for the
@@ -165,6 +130,15 @@ export const AXIS_SLOP = 8 // exported: player.ts's local queue-row swipe locks 
 // the shared slop exists to prevent.
 export const verticalDominant = (dx: number, dy: number): boolean =>
    Math.abs(dy) > AXIS_SLOP && Math.abs(dy) >= Math.abs(dx)
+
+// The whole axis lock of an element-local horizontal swipe, for its first
+// moves (the lane capsule's, lane-swipe.ts, and the player's queue rows,
+// player/view.ts): "veto" once vertical-dominant past the slop (a scroll for
+// the gesture's life), "drag" once past the slop otherwise — then the move is
+// horizontal-dominant, since |dy| is within the slop or under |dx| — and
+// "wait" until either says something.
+export const horizontalEngage = (dx: number, dy: number): "veto" | "wait" | "drag" =>
+   verticalDominant(dx, dy) ? "veto" : Math.abs(dx) <= AXIS_SLOP ? "wait" : "drag"
 
 // "This touch began inside a registered surface that is actually on screen" —
 // the gating question all three single-finger machines ask, by the same
@@ -411,7 +385,7 @@ function hidePull(): void {
 //
 // The commit rule is Gmail's, and the pager's: a release past a SHARE of the
 // surface's width (ROW_SWIPE_FRACTION, floored at ROW_SWIPE_TRIGGER), or a
-// FLICK — a last-segment velocity in the drag's own direction past ROW_FLICK_VX
+// FLICK — a last-segment velocity in the drag's own direction past FLICK_VX
 // — short of it. The distance half is decided on the last MOVE (what the
 // affordance showed armed is what commits); the flick is the lift's alone.
 //
@@ -426,10 +400,11 @@ function hidePull(): void {
 // Exported because a second copy of either number would drift.
 export const ROW_SWIPE_TRIGGER = 64
 export const ROW_SWIPE_FRACTION = 0.35
-// ...or a flick: last-segment velocity in the drag's own direction, px/ms — the
-// pager's PAGE_FLICK_VX, and the same number on purpose: "how fast is a fling"
-// is one judgement for every horizontal gesture on the page.
-const ROW_FLICK_VX = 0.5
+// ...or a flick: last-segment velocity in the drag's own direction, px/ms. One
+// number for the row swipe, the reader pager and the lane capsule
+// (lane-swipe.ts): "how fast is a fling" is one judgement for every horizontal
+// gesture on the page.
+export const FLICK_VX = 0.5
 
 // What the surface that owns the rows hands over. gestures.ts never touches the
 // row itself: it owns the geometry (which axis, how far, armed or not) and the
@@ -549,7 +524,7 @@ function rowEnd(): boolean {
    const row = rowNode
    // The distance decided at the last MOVE (what the affordance showed is what
    // commits), or a flick in the drag's own direction short of it.
-   const flick = Math.sign(rowVx) === Math.sign(rowDx) && Math.abs(rowVx) >= ROW_FLICK_VX
+   const flick = Math.sign(rowVx) === Math.sign(rowDx) && Math.abs(rowVx) >= FLICK_VX
    const dir: -1 | 0 | 1 = rowDir !== 0 ? rowDir : flick && rowDx !== 0 ? (rowDx < 0 ? -1 : 1) : 0
    rowSwiping = false
    rowEligible = false
@@ -590,8 +565,7 @@ function rowCancel(): void {
 // rather than 0.25: a quarter of a 390px phone is ~98px, a long pull for a thumb
 // pivoting from the edge.
 const PAGE_COMMIT_FRACTION = 0.2
-// ...or a flick: last-segment velocity in the drag's own direction, px/ms.
-const PAGE_FLICK_VX = 0.5
+// ...or a flick: FLICK_VX, the row swipe's, in the drag's own direction.
 
 export type PagerSide = "prev" | "next"
 
@@ -767,7 +741,7 @@ function pagerEnd(): boolean {
    // jsdom reports clientWidth 0; the viewport is the honest fallback.
    const width = pagerSurface?.clientWidth || window.innerWidth
    const dirOk = pagerSide === "prev" ? dx > 0 : dx < 0
-   const flick = dirOk && Math.sign(pagerVx) === Math.sign(dx) && Math.abs(pagerVx) >= PAGE_FLICK_VX
+   const flick = dirOk && Math.sign(pagerVx) === Math.sign(dx) && Math.abs(pagerVx) >= FLICK_VX
    const commit = pagerMode === "page" && dirOk && (Math.abs(dx) >= width * PAGE_COMMIT_FRACTION || flick)
    spec?.end(dx, commit, pagerVx)
    return true
@@ -996,8 +970,9 @@ export function setupGestures(deps: GestureDeps): Gestures {
    )
 
    // The window scrolls the reading surface under split (the list pane is its
-   // own scroller, compactOnScroll above) and whichever surface is showing below
-   // the breakpoint. Class checks, not imports: this module imports nothing.
+   // own scroller, and its row never compacts, D97 addendum) and whichever
+   // surface is showing below the breakpoint. Class checks, not imports: this
+   // module imports nothing.
    let lastScrollY = 0
    window.addEventListener(
       "scroll",
@@ -1025,18 +1000,17 @@ export function setupGestures(deps: GestureDeps): Gestures {
       { passive: true },
    )
 
-   // Sync the moved surface's baselines to the post-scroll position so the
+   // Sync the moved surface's baseline to the post-scroll position so the
    // queued scroll event from a programmatic scroll reads zero delta (no
    // spurious compaction), and answer that surface's classes. Under split the
-   // window scrolls only the reader, and the list's own scroller is a
-   // registered one carrying its class; below the breakpoint the window is
-   // every surface's, so everything is rebased.
+   // window scrolls only the reader, and the list pane's own scroll compacts
+   // nothing, so a list-side call has no baseline to move; below the
+   // breakpoint the window is every surface's, so everything is rebased.
    const rebase = (surface?: CompactSurface): string[] => {
       const split = document.body.classList.contains("srr-split")
       const whole = surface === undefined || !split
       const classes = whole ? [LIST_COMPACT, READER_COMPACT] : [surface === "list" ? LIST_COMPACT : READER_COMPACT]
       if (whole || surface === "reader") lastScrollY = window.scrollY
-      for (const c of compactScrollers) if (classes.includes(c.cls)) c.last = c.el.scrollTop
       return classes
    }
 
@@ -1051,3 +1025,15 @@ export function setupGestures(deps: GestureDeps): Gestures {
       },
    }
 }
+
+// ── Wheel deltas in pixels ───────────────────────────────────────────────────
+// What one unit of a WheelEvent's deltas is worth in pixels, so a handler reads
+// pixels whatever the wheel counts in: pixels (deltaMode 0, worth 1), lines (1:
+// Firefox's notch, and its tilt and shift wheels) or pages (2: a wheel set to
+// scroll by pages). A line and a page are the caller's to price (lane-swipe.ts:
+// 16px and the capsule's width).
+// The page is a thunk because measuring it may read layout (the capsule's
+// offsetWidth), which only a page-counting wheel should pay for: the capsule
+// sees every wheel event of a page scroll that passes over it.
+export const wheelPx = (e: WheelEvent, linePx: number, pagePx: () => number): number =>
+   e.deltaMode === WheelEvent.DOM_DELTA_LINE ? linePx : e.deltaMode === WheelEvent.DOM_DELTA_PAGE ? pagePx() : 1

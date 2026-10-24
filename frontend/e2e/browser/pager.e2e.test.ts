@@ -76,7 +76,7 @@ interface DragPeek {
 // moves and read as a shorter one.
 //
 // `slow` spaces the steps so the LAST segment's velocity is far under
-// gestures.ts's PAGE_FLICK_VX (0.5 px/ms) — without it four back-to-back CDP
+// gestures.ts's FLICK_VX (0.5 px/ms) — without it four back-to-back CDP
 // moves land within a few ms of each other and even an 80px drag reads as a
 // flick, which commits regardless of distance.
 async function holdDrag(p: Page, dx: number, opts: { from?: string; slow?: boolean } = {}): Promise<TouchHandle> {

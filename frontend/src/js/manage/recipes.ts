@@ -11,8 +11,8 @@
 // other one inherits from, and the implicit one every feed without a recipe
 // runs — then the rest by name. While the dialog is open, a save or a delete
 // from the editor redraws its table (and the preview panel's recipe select)
-// from the new snapshot: the editor holds the open dialog's draw() closure,
-// and the dialog's close lets go of it.
+// from the new snapshot: the dialog watches the overview for as long as it is
+// open and redraws when a snapshot is adopted.
 
 import { errText, mapi } from "./api"
 import {
@@ -30,13 +30,9 @@ import {
    splitScopes,
    stepsEditor,
 } from "./kit"
-import { loadOverview, overview } from "./overview"
+import { loadOverview, overview, watch } from "./overview"
 import { previewState, renderPreviewInto } from "./preview"
 import type { Recipe } from "./types"
-
-// The open Recipes dialog's redraw, or null when none is open. The editor
-// calls it after a save or a delete landed (the snapshot is re-read by then).
-let redraw: (() => void) | null = null
 
 // recipeNames sorts the snapshot's recipe names: `default` first, then the
 // rest alphabetically.
@@ -101,10 +97,12 @@ export async function showRecipesDialog(): Promise<void> {
       h("div", { class: "row" }, h("button", { class: "btn", onclick: () => closeDialog(dlg) }, "Close")),
    )
    draw()
-   redraw = draw
-   dlg.addEventListener("close", () => {
-      if (redraw === draw) redraw = null
+   // The dialog redraws whenever a snapshot is adopted (an editor's save or
+   // delete re-reads it), for as long as it is open.
+   const unwatch = watch((ev) => {
+      if (ev === "adopted") draw()
    })
+   dlg.addEventListener("close", unwatch)
 }
 
 async function deleteRecipe(name: string, from: HTMLDialogElement): Promise<boolean> {
@@ -121,7 +119,7 @@ async function deleteRecipe(name: string, from: HTMLDialogElement): Promise<bool
 // full-replace body {ingest, pipe, secrets} — the secret grant always ships
 // as an array, or a save would wipe it — and closes the editor alone; Delete
 // (every recipe but `default`) confirms, DELETEs and closes it. Either way
-// the open Recipes dialog, if any, redraws from the re-read snapshot.
+// the open Recipes dialog, if any, redraws when the re-read snapshot is adopted.
 export function openRecipeEditor(name: string | null, rcp: Recipe | null): void {
    const isEdit = name !== null
    const nameIn = h("input", { id: "r_name", name: "name", value: name ?? "", disabled: isEdit })
@@ -164,13 +162,12 @@ export function openRecipeEditor(name: string | null, rcp: Recipe | null): void 
                pipe: steps.map((s) => s.trim()).filter(Boolean),
                secrets: splitScopes(secretsIn.value),
             }
-            const ok = await saveDialog(
+            await saveDialog(
                dlg,
                err,
                () => mapi("PUT", "/api/recipes/" + encodeURIComponent(nm), body),
                (isEdit ? "Updated " : "Created ") + "recipe " + nm,
             )
-            if (ok) redraw?.()
          },
       },
       "Save",
@@ -194,19 +191,7 @@ export function openRecipeEditor(name: string | null, rcp: Recipe | null): void 
       ),
       err,
    )
-   dlg.append(
-      dialogRow(
-         dlg,
-         save,
-         isEdit && name !== "default"
-            ? async () => {
-                 const ok = await deleteRecipe(name, dlg)
-                 if (ok) redraw?.()
-                 return ok
-              }
-            : null,
-      ),
-   )
+   dlg.append(dialogRow(dlg, save, isEdit && name !== "default" ? () => deleteRecipe(name, dlg) : null))
 }
 
 interface PreviewPanel {

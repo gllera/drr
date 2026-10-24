@@ -138,11 +138,6 @@ function holdRendering<T>(fn: () => T): T {
       endRendering(hold)
    }
 }
-// Freshness token for the list's async cycle: each W/S press bumps it, and only
-// the LATEST press applies its resolved token, so rapid presses can't land out
-// of order off a stale cycleOriginKey. A token, not a held flag — a cycleToken()
-// that never settles must not permanently latch cycling off.
-let listCycleGen = 0
 let retryFn: (() => void) | null = null
 
 // The picker's ★ toggle (D83, D84) moves the lane with the overlay staying
@@ -376,13 +371,13 @@ function toggleSave() {
 // screen: a read article is kept unread (`u`'s act, sticking until a landing
 // shows it again, D79), a kept-unread one is read again. The flag is the one
 // the button is painted from (nav.isShownRead), so a press always does what
-// it shows. A mark, not a navigation — off the guard mutex, as ★ is; the
-// button repaints from the overlay the mark moves (effects.ts keepUnread).
+// it shows. A mark, not a navigation — off the guard mutex, as ★ is, and no
+// landing: a released article stays where it is, read. The button repaints
+// from the overlay the mark moves (effects.ts keepUnread).
 function toggleKeepUnread() {
    const chron = nav.currentChron()
    if (chron < 0) return
-   if (nav.isShownRead(chron)) nav.markCurrentUnread()
-   else nav.markCurrentRead()
+   nav.markRead(chron, !nav.isShownRead(chron))
 }
 
 // RDR12 — the unread total, surfaced where an installed app is actually looked
@@ -763,19 +758,11 @@ function onCycle(dir: number) {
    if (nav.getFilterEntries().length <= 1) return
    // cycleToken steps relative to cycleOriginKey (a single tagged-feed filter
    // cycles by its tag) and skips ★ Saved / empty-of-unread lanes, so the list and
-   // the reader share one rotation. Async (unread is idx-derived): the list resolves
-   // the token then re-filters in place; the reader's cycleFilter awaits it inside.
-   if (layout().focus === "list") {
-      // Only the latest press applies its resolved token (a stale one — from a
-      // press superseded before its cycleToken resolved — is discarded), so
-      // rapid presses can't land out of order; selectFilter's own busy guard
-      // serializes the apply. A freshness token rather than a held flag: a
-      // never-settling cycleToken() then can't latch cycling off for the session.
-      const gen = ++listCycleGen
-      void nav.cycleToken(dir).then((tok) => {
-         if (gen === listCycleGen) void selectFilter(tok)
-      })
-   } else void guard(() => nav.cycleFilter(dir))
+   // the reader share one rotation. Synchronous, as peekLane is (the unread badges
+   // are idx-derived): the list re-filters in place to the token, selectFilter's
+   // own busy guard serializing the apply; the reader's cycleFilter reads it inside.
+   if (layout().focus === "list") void selectFilter(nav.cycleToken(dir))
+   else void guard(() => nav.cycleFilter(dir))
 }
 
 // Each step/cycle key has an arrow + letter alias; define the action once and
@@ -1130,7 +1117,7 @@ async function init() {
       peek(dir) {
          const token = nav.peekLane(dir)
          if (token === null) return null
-         return { token, label: nav.filterLabel(token), count: nav.laneCount(token), feedId: nav.feedIdOf(token) }
+         return { label: nav.filterLabel(token), count: nav.laneCount(token), feedId: nav.feedIdOf(token) }
       },
       step: (dir) => onCycle(dir),
       reducedMotion: prefersReducedMotion,

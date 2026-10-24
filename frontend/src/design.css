@@ -67,14 +67,14 @@ dialog.srr-popup.srr-popup-demo {
    same TRANSIENTS recipe inside the page, so a state that needed an attribute
    written would show in the panel and be blank in every shot. This class is
    therefore the stand-in for "player.ts un-hid the player and filled it": it wins
-   over .srr-player[hidden] on source order alone (equal specificity, and this
-   file comes after styles.css) and supplies the two readouts the real bar sets
+   over styles.css's [hidden]{display:none !important} on specificity (two
+   classes against one attribute, both !important) and supplies the two readouts the real bar sets
    through textContent. The episode title is NOT faked here — it rides the
    transient's real text channel, so its ellipsis is real text overflow — and
    data-src cannot be, so the source eyebrow shows its var(--src, var(--accent))
    fallback rather than a feed color. */
 .srr-player.srr-player-demo {
-   display: flex;
+   display: flex !important;
    /* The demo is the OPEN player view, whatever fold state player.ts left. */
    visibility: visible;
    /* The shutter would otherwise catch the entrance fade mid-flight. */

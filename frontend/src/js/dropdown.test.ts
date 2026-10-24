@@ -639,6 +639,12 @@ describe("reading preferences dialog", () => {
       expect(radio("font", "serif").checked).toBe(true)
    })
 
+   it("opens with the focus on the first group's checked option", () => {
+      localStorage.setItem("srr-reading", JSON.stringify({ size: 3, width: "wide", leading: "normal", font: "serif" }))
+      dropdown.showReadingDialog()
+      expect(document.activeElement).toBe(radio("size", "3"))
+   })
+
    it("applies and persists a pick immediately, without a Save", () => {
       dropdown.showReadingDialog()
       pick("width", "narrow")

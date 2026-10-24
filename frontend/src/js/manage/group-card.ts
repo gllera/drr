@@ -14,7 +14,8 @@
 // writes a model atom.
 
 import * as data from "../data"
-import { closeDialog, openDialog } from "../dialog"
+import { closeDialog } from "../dialog"
+import { openCard } from "../dropdown"
 import { el, formatBytes } from "../fmt"
 import * as nav from "../nav"
 import { errText } from "./api"
@@ -206,7 +207,7 @@ async function fetchAllInto(row: HTMLElement, btn: HTMLButtonElement, ctl: Abort
 // The store card, from the Manage face's title: the rollup over every feed.
 export function openStoreCard(): HTMLDialogElement {
    const feeds = Object.values(data.db.feeds)
-   return openCard("All feeds", buildGroupInfo(feeds, true, nav.allUnread()))
+   return openInfoCard("All feeds", buildGroupInfo(feeds, true, nav.allUnread()))
 }
 
 // A tag caption's card: the store rollup scoped to the tag's member feeds. The
@@ -216,36 +217,19 @@ export function openStoreCard(): HTMLDialogElement {
 export function openTagCard(tag: string): HTMLDialogElement | null {
    const group = data.groupFeedsByTag(true).tagged.get(tag)
    if (!group?.length) return null
-   return openCard(tag, buildGroupInfo(group, false, nav.tagUnread(tag)))
+   return openInfoCard(tag, buildGroupInfo(group, false, nav.tagUnread(tag)))
 }
 
-// The card on the shell: its title and ✕ in the head, the body under them,
-// focus on the ✕. However it closes (✕, Escape, a press outside the card,
-// Maintenance…) it takes a "Fetch all" stream with it; the cycle itself runs
-// on to its end on the server (D104).
-function openCard(title: string, body: Node): HTMLDialogElement {
-   const heading = el("h2", "srr-dialog-title srr-info-title")
-   heading.textContent = title
-   const x = el("button", "srr-info-close")
-   x.type = "button"
-   x.textContent = "×"
-   x.title = "Close"
-   x.setAttribute("aria-label", "Close")
-   const head = el("header", "srr-info-head")
-   head.append(heading, x)
-   const box = el("div", "srr-info-body")
-   box.append(body)
-   const card = el("div", "srr-dialog-card srr-info-card")
-   card.append(head, box)
-   const d = openDialog("srr-dialog srr-info-dialog", [card], {
-      label: title,
-      lightDismiss: true,
+// The card on the reader cards' shell (dropdown.ts openCard): its title and ✕
+// in the head, the body under them, focus on the ✕. However it closes (✕,
+// Escape, a press outside the card, Maintenance…) it takes a "Fetch all"
+// stream with it; the cycle itself runs on to its end on the server (D104).
+function openInfoCard(title: string, body: Node): HTMLDialogElement {
+   return openCard("info", title, () => body, {
+      closeX: true,
       onClose: () => {
          fetching?.abort()
          fetching = null
       },
    })
-   x.addEventListener("click", () => closeDialog(d))
-   x.focus()
-   return d
 }

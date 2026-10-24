@@ -63,11 +63,13 @@
 // reads back (the Filter and saved faces open at the current lane instead).
 import { VERSION } from "./base"
 import * as data from "./data"
+import { bindBackdropDismiss } from "./dialog"
 import { wrapTabFocus } from "./dropdown"
 import { countBadge, el, isStale, stampSrc, timeAgoProse } from "./fmt"
 import { addFeed, editFeed } from "./manage/feed-editor"
 import { feedGrade, type Grade } from "./manage/feed-health"
 import { openStoreCard, openTagCard } from "./manage/group-card"
+import { mediaMatches } from "./motion"
 import * as nav from "./nav"
 import * as refresh from "./refresh"
 // The row search folds through search.ts's `fold` — the SAME normalizer the
@@ -117,8 +119,6 @@ type Detent = "half" | "full"
 const DETENT_DRAG_PX = 80
 // The grip drag in flight: its pointer and where it went down.
 let drag: { id: number; y0: number } | null = null
-// Whether the press the next click ends began on the scrim itself (setupScrim).
-let scrimDown = false
 // The strip's title. On the Filter face it is the All control (D83): the
 // "All" button with the store-wide unread count, a tap picking the All
 // lane; the Manage face shows its own "Manage feeds" button instead, a tap
@@ -165,8 +165,6 @@ let emptyNote: HTMLElement | null = null
 // somewhere arbitrary. `sig` is the row set the offset was measured against —
 // a different one lands at the top, which is the old behaviour.
 let scrollMemo: { sig: string; top: number } | null = null
-// Signature of the rows currently rendered (see rowSignature).
-let rowSig = ""
 // Focus restore target across open/close — the control that opened the sheet
 // (the lane capsule, the settings button) — mirroring the dialogs' restore
 // discipline.
@@ -179,7 +177,7 @@ export function setup(el: HTMLElement, h: PickerHooks): void {
    scroller = el.querySelector(".srr-picker-scroll") as HTMLElement
    // Focusable by script alone: a coarse pointer's open lands here (see show),
    // where the scrolling keys scroll the list. A named group (index.html), so
-   // a screen reader landing on it announces something; setRowMode names it
+   // a screen reader landing on it announces something; render() names it
    // after the face.
    scroller.tabIndex = -1
    filterBox = el.querySelector(".srr-picker-filter") as HTMLElement
@@ -243,19 +241,12 @@ export function setup(el: HTMLElement, h: PickerHooks): void {
 
 // ── The sheet (D97) ──────────────────────────────────────────────────────────
 
-// A tap on the scrim (the section around the sheet) closes. Only a press that
-// went DOWN on the scrim counts: a press that starts inside the sheet and lifts
-// over the scrim (a text selection, a drag off the list's edge) gets a click
-// at the two targets' common ancestor, which is the section too.
+// A tap on the scrim (the section around the sheet) closes, by a light-dismiss
+// dialog's rule (dialog.ts bindBackdropDismiss): only a press that went DOWN on
+// the scrim counts, so one that starts inside the sheet and lifts over the
+// scrim (a text selection, a drag off the list's edge) never does.
 function setupScrim(): void {
-   root.addEventListener("pointerdown", (e) => {
-      scrimDown = e.target === root
-   })
-   root.addEventListener("click", (e) => {
-      if (e.target !== root || !scrimDown) return
-      scrimDown = false
-      hooks.onClose()
-   })
+   bindBackdropDismiss(root, () => hooks.onClose())
 }
 
 // The sheet's Tab stops, for wrapTabFocus's two ends: ⌄ (the first, always
@@ -349,7 +340,7 @@ function settleDrag(dy: number): void {
 // started from. Feature-detected like finePointer below.
 const SHORT_VIEWPORT = "(max-height: 32rem)"
 function shortViewport(): boolean {
-   return typeof window.matchMedia === "function" && window.matchMedia(SHORT_VIEWPORT).matches
+   return mediaMatches(SHORT_VIEWPORT)
 }
 
 function setDetent(d: Detent): void {
@@ -359,9 +350,10 @@ function setDetent(d: Detent): void {
 // The search takes focus on open only where typing is a keyboard away: on a
 // coarse pointer a focused field raises the on-screen keyboard over the very
 // list the sheet just opened on (spec §4). Feature-detected like motion.ts's
-// probe: jsdom and old engines have no matchMedia, and read as coarse.
+// probe (mediaMatches): jsdom and old engines have no matchMedia, and read as
+// coarse.
 function finePointer(): boolean {
-   return typeof window.matchMedia === "function" && window.matchMedia("(pointer: fine)").matches
+   return mediaMatches("(pointer: fine)")
 }
 
 export function isOpen(): boolean {
@@ -418,7 +410,7 @@ function show(m: RowMode, d: Detent): void {
 // rows' offsetParent.
 function placeScroll(): void {
    if (rowMode === "manage") {
-      scroller.scrollTop = scrollMemo && scrollMemo.sig === rowSig ? scrollMemo.top : 0
+      scroller.scrollTop = scrollMemo && scrollMemo.sig === rowSignature() ? scrollMemo.top : 0
       return
    }
    const row = filterBox.querySelector<HTMLElement>("a.srr-active")
@@ -431,7 +423,7 @@ export function close(): void {
    // describes. An offset measured while a query was narrowing the list
    // describes rows that are about to come back, so it is worth nothing —
    // remember the top.
-   if (rowMode === "manage") scrollMemo = { sig: rowSig, top: query === "" ? scroller.scrollTop : 0 }
+   if (rowMode === "manage") scrollMemo = { sig: rowSignature(), top: query === "" ? scroller.scrollTop : 0 }
    dropDrag()
    root.hidden = true
    restoreFocus?.focus()
@@ -461,38 +453,31 @@ export function render(): void {
    // "Show read" is the Filter face's alone, and the saved set ignores it: the
    // Manage face and the saved face hide it (the hidden PROPERTY — see setRowMode).
    showReadBtn.hidden = manage || savedFace
-   if (!manage) {
-      scroller.setAttribute("aria-label", nav.isCategoryMode() ? "Categories" : "Feeds and tags")
-      searchInput.placeholder = nav.isCategoryMode() ? "Filter categories…" : "Filter feeds…"
-   }
+   // The list's group name and the search's placeholder follow the face, and
+   // on the Filter face the category mode.
+   const cats = nav.isCategoryMode()
+   scroller.setAttribute("aria-label", manage ? "Manage feeds" : cats ? "Categories" : "Feeds and tags")
+   searchInput.placeholder = manage ? "Find a feed…" : cats ? "Filter categories…" : "Filter feeds…"
    if (manage) renderManageList()
    else renderFilterList()
 }
 
 // The row mode, and with it the face. "manage" is the other face (D82): the
-// strip reads "Manage feeds" (the store card's button), "Show read" gives way to "Add feed…", the
-// box says "Find a feed…", the list's group is named "Manage feeds" rather than
-// "Feeds and tags", and crossing into or out of it on an open panel
-// re-renders and re-places the scroll — a different row set, placed by its own
-// face's rule. ("Show read"
-// itself is render()'s: it also hides on the saved face, and every path that
-// shows the panel renders.)
+// strip reads "Manage feeds" (the store card's button) and "Show read" gives
+// way to "Add feed…". The words that follow the face — the box's "Find a
+// feed…", the list's group named "Manage feeds" rather than "Feeds and tags",
+// and "Show read" itself (it also hides on the saved face) — are render()'s,
+// and show(), the one caller, renders and places the scroll right after, so a
+// face crossed on an open panel gets its own row set placed by its own rule.
 // The controls hide through the hidden PROPERTY, not a class: styles.css's
 // [hidden] rules would outrank a display override.
 function setRowMode(m: RowMode): void {
-   const wasManage = rowMode === "manage"
    const manage = m === "manage"
    rowMode = m
    root.classList.toggle("srr-picker-managemode", manage)
    allBtn.hidden = manage
    manageTitle.hidden = !manage
    addBtn.hidden = !manage
-   searchInput.placeholder = manage ? "Find a feed…" : "Filter feeds…" // render() words the Filter face's
-   scroller.setAttribute("aria-label", manage ? "Manage feeds" : "Feeds and tags")
-   if (wasManage !== manage && !root.hidden) {
-      render()
-      placeScroll()
-   }
 }
 
 // A Manage-face row tap: a feed row opens its card — the editor, which loads
@@ -639,28 +624,27 @@ function srcChip(feedId: number): HTMLSpanElement {
    return s
 }
 
+// A graded feed row's health, on either face: a label tint (data-grade → CSS
+// colors the title; no leading dot, so the label's left edge is unchanged),
+// and the fetch error, else the stale-by-age sentence, on the tooltip and the
+// accessible name — the non-color cue, so the state reaches screen-reader and
+// hover users, not just sighted ones. Never a line of its own (the feed card
+// has the full Health section).
+function markGrade(a: HTMLElement, ch: Feed): void {
+   const grade = feedGrade(ch)
+   if (grade === "") return
+   const ferr = ch.ferr ?? ""
+   const note = ferr || staleNote(grade)
+   a.title = note
+   a.setAttribute("aria-label", `${ch.title} — ${ferr ? `feed error: ${ferr}` : note}`)
+   a.dataset.grade = grade
+}
+
 function feedLink(ch: Feed, className: string): HTMLAnchorElement {
    // A feed is findable by its tag as well as its name: typing a desk shows the
    // feeds filed under it even when the collapsed group header is off screen.
    const a = link(String(ch.id), ch.title, `${className} srr-feed-row`.trim(), ch.title, ch.tag ?? "")
-   const grade = feedGrade(ch)
-   if (grade !== "") {
-      const ferr = ch.ferr ?? ""
-      if (ferr) {
-         a.title = ferr
-         a.setAttribute("aria-label", `${ch.title} — feed error: ${ferr}`)
-      } else {
-         // Stale-by-age (no ferr): give the row a non-color text cue too, so the
-         // health state reaches screen-reader / hover users, not just sighted ones.
-         const note = staleNote(grade)
-         a.title = note
-         a.setAttribute("aria-label", `${ch.title} — ${note}`)
-      }
-      // Health shows as a label tint (data-grade → CSS colors the title). No
-      // leading dot, so the label's left edge is unchanged. The title/aria-label
-      // (above) carries the state non-visually.
-      a.dataset.grade = grade
-   }
+   markGrade(a, ch)
    a.prepend(srcChip(ch.id))
    return a
 }
@@ -696,21 +680,19 @@ function collapseToggle(groupDiv: HTMLElement): HTMLElement {
    return toggle
 }
 
-// The rendered row set, as a string: the face (the saved face counts as its
-// own, "s"), the view mode that decides which rows are visible, and the
-// ordered row tokens. Two opens with the same
-// signature are looking at the same panel, which is exactly when a remembered
-// scroll offset still points at the row it was measured against; the faces
-// list different rows at different heights, so an offset never carries
-// across them even when their tokens happen to agree. (Deliberately coarse:
-// the unread counts can hide fully-read rows WITHIN one mode without changing
-// the signature. A count change re-renders the panel anyway, and an offset
-// measured against the same rows still points at the row it was taken on.)
+// The rendered row set, as a string: the view mode that decides which rows are
+// visible, and the ordered row tokens. Read on the Manage face alone (the only
+// face with a scroll memory), so the face itself is no part of it. Two opens
+// with the same signature are looking at the same panel, which is exactly when
+// a remembered scroll offset still points at the row it was measured against.
+// (Deliberately coarse: the unread counts can hide fully-read rows WITHIN one
+// mode without changing the signature. A count change re-renders the panel
+// anyway, and an offset measured against the same rows still points at the row
+// it was taken on.)
 function rowSignature(): string {
    const rows = filterBox.querySelectorAll<HTMLElement>("[data-value]")
    const tokens = [...rows].map((e) => e.dataset.value!)
-   const face = rowMode === "manage" ? "m" : nav.getCurrentFilterKey() === nav.SAVED_TOKEN ? "s" : "f"
-   return `${face}${nav.isUnreadOnly() ? "u" : "a"}|${tokens.join(",")}`
+   return `${nav.isUnreadOnly() ? "u" : "a"}|${tokens.join(",")}`
 }
 
 // The saved face's row set (D84): only the feeds with a saved article, under
@@ -733,10 +715,12 @@ function savedGroups(all: Groups): Groups {
 // alone for an empty tree. A branch with children is a group folding like a
 // tag group (a chevron of its own, collapsed unless it holds the active lane
 // below its header); one without is a plain row at its depth. Each row and
-// header is enrolled for its unread badge (fillCategories).
-type CategoryRows = { rows: [HTMLAnchorElement, string][]; headers: [HTMLElement, string[]][] }
+// header is enrolled for its unread badge (fillBadges; nav.laneCount: the
+// branch's unread, its subtree included).
+type CategoryRows = { rows: BadgeRow[]; headers: BadgeHeader[] }
 function categoryGroups(frag: DocumentFragment, current: string): CategoryRows {
    const out: CategoryRows = { rows: [], headers: [] }
+   const count = (token: string): number => nav.laneCount(token) ?? 0
    const nodes = data.categories()
    const sorting = data.categorySorting()
    if (nodes.length === 0 || !sorting) {
@@ -761,7 +745,7 @@ function categoryGroups(frag: DocumentFragment, current: string): CategoryRows {
       if (end === i + 1) {
          const row = link(token, node.name, node.depth === 0 ? active.trim() : `srr-tag-item${active}`)
          if (node.depth > 0) indent(row)
-         out.rows.push([row, token])
+         out.rows.push([row, token, count(token)])
          into.appendChild(row)
          return end
       }
@@ -771,7 +755,7 @@ function categoryGroups(frag: DocumentFragment, current: string): CategoryRows {
       if (node.depth > 0) indent(header)
       header.appendChild(collapseToggle(groupDiv))
       groupDiv.appendChild(header)
-      out.headers.push([header, below])
+      out.headers.push([header, below, count(token)])
       for (let j = i + 1; j < end; ) j = build(j, groupDiv)
       into.appendChild(groupDiv)
       return end
@@ -790,7 +774,7 @@ function renderFilterList(): void {
    const savedFace = nav.getCurrentFilterKey() === nav.SAVED_TOKEN
    // When read items are shown (unread-only off) the picker also lists feeds with
    // no articles yet (never-fetched / empty), so they can be inspected or picked;
-   // unread-only mode lists only feeds that have articles (and fillUnread further
+   // unread-only mode lists only feeds that have articles (and fillBadges further
    // hides the fully-read ones below). The saved set ignores the mode.
    // Category mode (design §6.4) lists neither tags nor feeds: the tree stands in.
    const categoryMode = nav.isCategoryMode()
@@ -804,31 +788,33 @@ function renderFilterList(): void {
    const currentTag = activeTag()
    const cls = (base: string, v: string) => (v === current ? `${base} srr-active`.trim() : base)
    const frag = document.createDocumentFragment()
-   const unreadRows: [HTMLAnchorElement, Feed][] = []
-   const headerRows: [HTMLElement, Feed[], number][] = []
+   const unreadRows: BadgeRow[] = []
+   const headerRows: BadgeHeader[] = []
 
    // No All or ★ Saved row (D83): All is the strip's title and ★ Saved the
    // strip's ★ toggle, so the list is the things to narrow to — the tag
    // groups, the watch rules and the feeds.
 
    // One group builder for the tag groups. The append ORDER is load-bearing and
-   // easy to get subtly wrong: fillUnread inserts each badge BEFORE the
+   // easy to get subtly wrong: fillBadges inserts each badge BEFORE the
    // header's .srr-tag-toggle, so the toggle must already be attached when the
    // header is pushed onto headerRows.
-   // Build one feed row AND enrol it for its unread badge. The push is the row's
-   // ONLY enrolment — fillUnread walks unreadRows and nothing else — so a second
-   // build site written without it would produce rows that silently never get a
-   // count. One builder means it cannot be forgotten.
+   // Build one feed row AND enrol it for its badge: the feed's unread, or on the
+   // saved face its saved count (savedCountOf, this session's toggles
+   // included). The push is the row's ONLY enrolment — fillBadges walks
+   // unreadRows and nothing else — so a second build site written without it
+   // would produce rows that silently never get a count. One builder means it
+   // cannot be forgotten.
    const feedRow = (ch: Feed, base: string): HTMLElement => {
       const item = feedLink(ch, cls(base, String(ch.id)))
-      unreadRows.push([item, ch])
+      unreadRows.push([item, String(ch.id), savedFace ? nav.savedCountOf(ch.id) : nav.feedUnread(ch.id)])
       return item
    }
 
    // `unread` is the header's badge: the tag's own count (nav.tagUnread).
    const addGroup = (header: HTMLElement, members: Feed[], groupCls: string, unread: number): void => {
       const groupDiv = el("div", groupCls)
-      headerRows.push([header, members, unread])
+      headerRows.push([header, members.map((ch) => String(ch.id)), unread])
       header.appendChild(collapseToggle(groupDiv))
       groupDiv.appendChild(header)
       for (const ch of members) groupDiv.appendChild(feedRow(ch, "srr-tag-item"))
@@ -894,7 +880,7 @@ function renderFilterList(): void {
    if (categoryMode && !savedFace && cats.rows.length + cats.headers.length > 0) {
       frag.appendChild(el("div", "srr-tag-sep"))
       const row = link(none, data.categoryLabel(-1), cls("", none))
-      cats.rows.push([row, none])
+      cats.rows.push([row, none, nav.laneCount(none) ?? 0])
       frag.appendChild(row)
    }
 
@@ -908,58 +894,40 @@ function renderFilterList(): void {
    filterBox.replaceChildren(frag)
    // The badges come from the resident state, synchronously, so the panel is
    // numbered the moment it shows and the query below sees what the mode hides.
-   fillUnread(unreadRows, headerRows, savedFace)
+   // The saved set ignores the mode (D84): its rows are already the feeds with
+   // a save.
+   const hideRead = !savedFace && nav.isUnreadOnly()
+   fillBadges(unreadRows, headerRows, hideRead)
    fillWatch(watchRows)
-   fillCategories(cats)
-   // The signature the scroll memory is compared against — every row token in
-   // render order plus the view mode.
-   rowSig = rowSignature()
+   fillBadges(cats.rows, cats.headers, hideRead)
    // Re-apply the live query: render() is also called with one up (the Show-read
    // flip, a count change), and the fresh rows come out unfiltered.
    applyQuery()
 }
 
-// The unread badges, read synchronously from nav: the resident state's
-// applied counts, adjusted by the outbox's queued marks (step-5 design §5.1).
-// When unread-only is on, fully-read rows and groups hide, except the active
-// lane's own. On the saved face (D84) the badges are saved counts (the same
-// "×N" badge — nav.savedCountOf, this session's toggles included; a header's
-// sum arrived with it) and the mode hides nothing: the rows are already the
-// feeds with a save.
-function fillUnread(rows: [HTMLAnchorElement, Feed][], headers: [HTMLElement, Feed[], number][], saved = false): void {
-   const hideRead = !saved && nav.isUnreadOnly()
+// A row enrolled for its badge — the row, its lane token, its count — and a
+// group header — the header, its members' tokens, its count.
+type BadgeRow = [HTMLElement, string, number]
+type BadgeHeader = [HTMLElement, string[], number]
+
+// The badges, counted synchronously from nav when the rows were built: the
+// resident state's applied counts, adjusted by the outbox's queued marks
+// (step-5 design §5.1) — a feed's or a tag's unread, a branch's (its subtree
+// included), or on the saved face (D84) a saved count, the same "×N" badge.
+// With `hideRead` (unread-only on, never on the saved face) fully-read rows
+// hide, and a group whose header is fully read with them, except the active
+// lane's own row and the group that holds it.
+function fillBadges(rows: BadgeRow[], headers: BadgeHeader[], hideRead: boolean): void {
    const activeKey = nav.getCurrentFilterKey()
-   for (const [a, ch] of rows) {
-      const n = saved ? nav.savedCountOf(ch.id) : nav.feedUnread(ch.id)
+   for (const [a, token, n] of rows) {
       // Flex rows: the count sits inline right after the (shrink-to-fit)
       // title — "Source ×12" — so the title ellipsizes ahead of it.
       if (n > 0) a.appendChild(unreadBadge(n))
-      if (hideRead && n === 0 && String(ch.id) !== activeKey) a.classList.add("srr-hidden")
-   }
-   for (const [h, group, n] of headers) {
-      if (n > 0) h.insertBefore(unreadBadge(n), h.querySelector(".srr-tag-toggle"))
-      if (hideRead && n === 0 && h.dataset.value !== activeKey && !group.some((ch) => String(ch.id) === activeKey))
-         h.closest(".srr-tag-group")?.classList.add("srr-hidden")
-   }
-}
-
-// The category rows' badges (nav.laneCount: the branch's unread, its subtree
-// included). Unread-only hides a fully read branch, and a top branch's whole
-// group with it, unless it is the active lane or the group holds it.
-function fillCategories({ rows, headers }: CategoryRows): void {
-   const hideRead = nav.isUnreadOnly()
-   const activeKey = nav.getCurrentFilterKey()
-   const count = (token: string): number => nav.laneCount(token) ?? 0
-   for (const [a, token] of rows) {
-      const n = count(token)
-      if (n > 0) a.appendChild(unreadBadge(n))
       if (hideRead && n === 0 && token !== activeKey) a.classList.add("srr-hidden")
    }
-   for (const [h, members] of headers) {
-      const token = h.dataset.value!
-      const n = count(token)
+   for (const [h, members, n] of headers) {
       if (n > 0) h.insertBefore(unreadBadge(n), h.querySelector(".srr-tag-toggle"))
-      if (hideRead && n === 0 && token !== activeKey && !members.includes(activeKey))
+      if (hideRead && n === 0 && h.dataset.value !== activeKey && !members.includes(activeKey))
          h.closest(".srr-tag-group")?.classList.add("srr-hidden")
    }
 }
@@ -998,17 +966,7 @@ function manageRow(ch: Feed, underTag: boolean): HTMLAnchorElement {
    const hostEl = el("span", "srr-row-host")
    hostEl.textContent = host
    a.appendChild(hostEl)
-   // Health is the title's tint alone (data-grade → CSS), as on the Filter
-   // face; the error or staleness sentence rides the tooltip and the
-   // accessible name, never a line of its own (the feed card has the full
-   // Health section).
-   const grade = feedGrade(ch)
-   if (grade !== "") {
-      a.dataset.grade = grade
-      const note = ch.ferr || staleNote(grade)
-      a.title = note
-      a.setAttribute("aria-label", `${ch.title} — ${ch.ferr ? `feed error: ${ch.ferr}` : note}`)
-   }
+   markGrade(a, ch)
    a.prepend(srcChip(ch.id))
    return a
 }
@@ -1055,7 +1013,6 @@ function renderManageList(): void {
    frag.appendChild(emptyNote)
 
    filterBox.replaceChildren(frag)
-   rowSig = rowSignature()
    applyQuery()
 }
 

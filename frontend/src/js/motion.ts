@@ -13,9 +13,15 @@ export function restartAnimation(el: HTMLElement, cls: string, ms?: number): voi
    if (ms) setTimeout(() => el.classList.remove(cls), ms)
 }
 
-// The reduced-motion probe, feature-detected for engines without matchMedia
-// (jsdom). CSS handles most reduced-motion flattening; this is for the few
-// behaviors only script can reach (a smooth-vs-instant scroll, a settle skip).
+// Whether a media query matches now, feature-detected: an engine without
+// matchMedia (jsdom, an old one) matches nothing.
+export function mediaMatches(query: string): boolean {
+   return typeof window.matchMedia === "function" && window.matchMedia(query).matches
+}
+
+// The reduced-motion probe. CSS handles most reduced-motion flattening; this
+// is for the few behaviors only script can reach (a smooth-vs-instant scroll,
+// a settle skip).
 export function prefersReducedMotion(): boolean {
-   return typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches
+   return mediaMatches("(prefers-reduced-motion: reduce)")
 }

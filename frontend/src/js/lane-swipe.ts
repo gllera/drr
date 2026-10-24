@@ -8,17 +8,16 @@
 // document machine in gestures.ts owns the list and the reader surface, and the
 // capsule floats outside every one of them, so a drag here can never read as a
 // reader page turn, a row swipe or a pull. It borrows only that machine's axis
-// lock (AXIS_SLOP, verticalDominant), so "is this horizontal?" stays one
-// judgement. The module owns no lane logic: the neighbour comes from `peek`
+// lock (horizontalEngage) and its fling speed (FLICK_VX), so "is this
+// horizontal?" and "is this a fling?" stay one judgement each. The module owns no lane logic: the neighbour comes from `peek`
 // and the move from `step` (the app passes onCycle), so the one-writer rule on
 // the lane stays where it was. It never opens the picker either: a tap reaches
 // .srr-lane-name's own click listener, and a click that follows a drag's lift
 // is swallowed here, in the capture phase on the lane.
 import { stampSrc } from "./fmt"
-import { AXIS_SLOP, verticalDominant } from "./gestures"
+import { FLICK_VX, horizontalEngage, wheelPx } from "./gestures"
 
 export interface LanePeek {
-   token: string
    label: string
    count: number | null
    feedId: number | null
@@ -32,11 +31,9 @@ export interface LaneSwipeDeps {
    reducedMotion(): boolean
 }
 
-// How far, as a fraction of the capsule's width, a release commits.
+// How far, as a fraction of the capsule's width, a release commits; a fling
+// (gestures.ts's FLICK_VX, the reader pager's) commits at any distance.
 export const LANE_COMMIT_FRACTION = 0.3
-// A fling commits at any distance: the same 0.5 px/ms as the reader pager's
-// PAGE_FLICK_VX (gestures.ts keeps that one private).
-const FLICK_VX = 0.5
 // A velocity older than this at the lift is a pause, not a fling.
 const FLICK_STALE_MS = 100
 // With no neighbour the name only gives a little, then holds.
@@ -75,7 +72,7 @@ export function bindLaneSwipe(lane: HTMLElement, deps: LaneSwipeDeps): () => voi
    let px = 0
    let vx = 0
    let vt = 0
-   let swallow = false
+   // Armed while a drag's lift may still synthesize a click (SWALLOW_MS).
    let swallowTimer: ReturnType<typeof setTimeout> | undefined
    let springTimer: ReturnType<typeof setTimeout> | undefined
    // peek(dir) is read once per direction per gesture; `undefined` = not read yet.
@@ -119,7 +116,6 @@ export function bindLaneSwipe(lane: HTMLElement, deps: LaneSwipeDeps): () => voi
    const disarm = (): void => {
       clearTimeout(swallowTimer)
       swallowTimer = undefined
-      swallow = false
    }
 
    // Home: transition the name back, then drop the swipe state; at once under
@@ -160,12 +156,10 @@ export function bindLaneSwipe(lane: HTMLElement, deps: LaneSwipeDeps): () => voi
       const dy = e.touches[0].clientY - y0
       if (mode === "idle") {
          // Vertical-dominant past the slop is a scroll for the gesture's life.
-         if (verticalDominant(dx, dy)) {
-            mode = "veto"
-            return
-         }
-         if (Math.abs(dx) <= AXIS_SLOP || Math.abs(dx) <= Math.abs(dy)) return
-         mode = "drag"
+         const engage = horizontalEngage(dx, dy)
+         if (engage === "wait") return
+         mode = engage
+         if (mode === "veto") return
       }
       // An engaged swipe owns the finger.
       e.preventDefault()
@@ -188,7 +182,6 @@ export function bindLaneSwipe(lane: HTMLElement, deps: LaneSwipeDeps): () => voi
       // button; a drag is not a tap. It comes at once if at all, so the guard
       // lapses on its own (SWALLOW_MS).
       disarm()
-      swallow = true
       swallowTimer = setTimeout(disarm, SWALLOW_MS)
       const dir = dx < 0 ? 1 : -1
       const width = lane.offsetWidth || lane.getBoundingClientRect().width
@@ -209,7 +202,7 @@ export function bindLaneSwipe(lane: HTMLElement, deps: LaneSwipeDeps): () => voi
 
    // A drag is not a tap: the click that follows it never reaches the buttons.
    const onClick = (e: Event): void => {
-      if (!swallow) return
+      if (swallowTimer === undefined) return
       disarm()
       e.preventDefault()
       e.stopPropagation()
@@ -223,12 +216,7 @@ export function bindLaneSwipe(lane: HTMLElement, deps: LaneSwipeDeps): () => voi
    let burstAt = -Infinity
    let stepped = false
    const onWheel = (e: WheelEvent): void => {
-      const scale =
-         e.deltaMode === WheelEvent.DOM_DELTA_LINE
-            ? LINE_PX
-            : e.deltaMode === WheelEvent.DOM_DELTA_PAGE
-              ? lane.offsetWidth || window.innerWidth
-              : 1
+      const scale = wheelPx(e, LINE_PX, () => lane.offsetWidth || window.innerWidth)
       const deltaX = e.deltaX * scale
       if (Math.abs(deltaX) <= Math.abs(e.deltaY * scale)) return
       const now = Date.now()

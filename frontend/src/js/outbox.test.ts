@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { FakeServer, type NewArticle } from "./testkit/fake-server"
+import { refreshVia } from "./testkit/refresh"
 
 // Fresh modules per test (outbox.ts and state.ts hold module state), a fake
 // server behind the real transport, and the outbox's listeners torn down after.
@@ -404,7 +405,7 @@ describe("instances (§4.3)", () => {
       const rec = outbox.recordLane({ lane: "all", upto: 0 }, () => true)
       await outbox.flush()
       s.reimport()
-      await state.refresh()
+      await refreshVia(state)
       expect(outbox.pendingLaneRecords()).toHaveLength(0)
       await expect(rec.settled()).resolves.toBeNull()
       outbox.recordRead([e(1)], true)
@@ -417,7 +418,7 @@ describe("instances (§4.3)", () => {
       s.reimport()
       const theirs = { i: "inst-2", read: { "3": [true, 1, false] }, saved: [], lane: [] }
       localStorage.setItem("drr-outbox", JSON.stringify(theirs))
-      await state.refresh()
+      await refreshVia(state)
       expect([...outbox.pendingRead().keys()]).toEqual([3])
       expect(stored()).toEqual(theirs)
    })
@@ -429,7 +430,7 @@ describe("instances (§4.3)", () => {
       const done = outbox.flush()
       await vi.waitFor(() => expect(s.requests).toHaveLength(1))
       s.reimport()
-      await state.refresh()
+      await refreshVia(state)
       otherTab({ i: "inst-2", read: { "5": [true, 1, false] }, saved: [], lane: [] })
       expect([...outbox.pendingRead().keys()]).toEqual([5])
       held.release()

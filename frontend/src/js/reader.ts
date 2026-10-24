@@ -36,7 +36,6 @@ import { wireTTS } from "./tts"
 // pager builds its own set with the same classes.
 const readerRefs: ArticleRefs = {
    root: el.article,
-   titleRow: el.titleRow,
    open: el.openOriginal,
    source: el.source,
    date: el.date,

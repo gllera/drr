@@ -3,6 +3,7 @@
 // hold module state.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { FakeServer, type NewArticle } from "./testkit/fake-server"
+import { refreshVia } from "./testkit/refresh"
 
 let s: FakeServer
 let saved: typeof import("./saved")
@@ -110,7 +111,7 @@ describe("the published set", () => {
       expect(outbox.pendingSaved()).toEqual([])
       expect(model.saved()).toEqual([4, 1, 3, 0]) // the ack landed on state.db.saved in the same step
       expect(state.db).toBe(stale) // an in-place apply, not a refetch
-      await state.refresh()
+      await refreshVia(state)
       expect(model.saved()).toEqual([4, 1, 3, 0])
    })
 
@@ -118,7 +119,7 @@ describe("the published set", () => {
       await boot()
       s.setSaved(5, true)
       s.setSaved(4, false)
-      await state.refresh()
+      await refreshVia(state)
       expect(model.saved()).toEqual([1, 3, 5])
    })
 
@@ -134,7 +135,7 @@ describe("the published set", () => {
       saved.toggleSaved(0, off)
       s.reimport()
       s.setSaved(1, false)
-      await state.refresh()
+      await refreshVia(state)
       expect(model.saved()).toEqual([4, 3])
    })
 })
@@ -208,7 +209,7 @@ describe("a save's feed (D84)", () => {
       expect([saved.savedFeed(7), saved.savedCountOf(1), saved.savedCountOf(-1)]).toEqual([-1, 0, 1])
       await outbox.flush() // the ack lands on the pair with −1 (state.applySavedOp)
       expect([saved.savedFeed(7), state.db.sf]).toEqual([-1, [0, 0, 0, -1]])
-      await state.refresh()
+      await refreshVia(state)
       expect([saved.savedFeed(7), saved.savedCountOf(1), saved.savedCountOf(-1)]).toEqual([1, 1, 0])
    })
 
@@ -216,7 +217,7 @@ describe("a save's feed (D84)", () => {
       await twoFeeds()
       saved.toggleSaved(6, { savedMode: false, pos: -1, feed: 1 })
       s.reimport()
-      await state.refresh()
+      await refreshVia(state)
       expect([model.saved(), saved.savedFeed(6), saved.savedCountOf(1)]).toEqual([[4, 1, 3], -1, 0])
    })
 })

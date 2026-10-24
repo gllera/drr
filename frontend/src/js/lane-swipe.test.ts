@@ -18,8 +18,8 @@ let unbind: () => void
 
 // Feed 10, past the palette's SRC_COLORS (8) slots: its tint is slot 2, so
 // data-src reads "2" only through stampSrc, never as the raw id.
-const NEXT: LanePeek = { token: "10", label: "Beta", count: 32, feedId: 10 }
-const PREV: LanePeek = { token: "", label: "All", count: null, feedId: null }
+const NEXT: LanePeek = { label: "Beta", count: 32, feedId: 10 }
+const PREV: LanePeek = { label: "All", count: null, feedId: null }
 
 function touch(type: string, touches: Pt[], changed: Pt[] = touches): Event {
    const e = new Event(type, { bubbles: true, cancelable: true })

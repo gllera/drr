@@ -5,6 +5,7 @@
 // so it agrees with every layout effect — including while printing, when the
 // class alone follows the page box.
 import * as model from "./model"
+import { mediaMatches } from "./motion"
 import { untracked } from "./signals"
 
 const QUERY = "(min-width: 1000px)"
@@ -21,7 +22,7 @@ export function initSplit(): void {
    }
    const mql = matchMedia(QUERY)
    model.split.set(mql.matches)
-   const printing = () => typeof matchMedia === "function" && matchMedia("print").matches
+   const printing = () => mediaMatches("print")
    const onChange = (e: { matches: boolean }) => {
       // Chrome evaluates width queries against the PAGE BOX while printing, so
       // Ctrl-P fires a crossing and, later, its undo. While print media matches,

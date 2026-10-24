@@ -6,8 +6,9 @@
 // single-read snapshot: one read at a time, shared by whoever asks while it
 // is in flight, and every mutation ends in mutated() — the reader is asked
 // for a refresh (refresh.requestRefresh: how the picker learns of a renamed or
-// added feed, through its own writer) and the snapshot is re-read. This module
-// writes no model atom.
+// added feed, through its own writer) and the snapshot is re-read. An open
+// dialog hears the snapshot move through watch(): "adopted" when a read lands,
+// "invalidated" when the snapshot is dropped. This module writes no model atom.
 
 import * as refresh from "../refresh"
 import { mapi } from "./api"
@@ -18,6 +19,31 @@ let inflight: Promise<OverviewView> | null = null
 // Bumped by invalidate(): a read that began before it answers a question the
 // store has moved past, so its result is not adopted and the caller reads again.
 let gen = 0
+
+// What a watcher hears: a read landed ("adopted"), or the snapshot was dropped
+// ("invalidated"). A small callback set, not a model atom.
+export type OverviewEvent = "adopted" | "invalidated"
+const watchers = new Set<(ev: OverviewEvent) => void>()
+
+// watch calls `fn` on every adoption and invalidation until the returned
+// function unsubscribes (a dialog: for as long as it is open).
+export function watch(fn: (ev: OverviewEvent) => void): () => void {
+   watchers.add(fn)
+   return () => void watchers.delete(fn)
+}
+
+// Each watcher on its own: one dialog's redraw that throws must neither starve
+// the watchers after it nor escape into the read that notified them, where it
+// would reject a saver's re-read (mutated) and report a snapshot read fine as
+// one that "could not be re-read" (kit.ts).
+function notify(ev: OverviewEvent): void {
+   for (const fn of [...watchers])
+      try {
+         fn(ev)
+      } catch (e) {
+         console.error(e)
+      }
+}
 
 // The last snapshot read, or null before the first read / after invalidate().
 export function overview(): OverviewView | null {
@@ -33,6 +59,7 @@ export function loadOverview(): Promise<OverviewView> {
       .then((v) => {
          if (g !== gen) return loadOverview() // invalidated while in flight: this answer is stale
          snap = v
+         notify("adopted")
          return v
       })
       .finally(() => {
@@ -48,6 +75,7 @@ export function invalidate(): void {
    snap = null
    gen++
    inflight = null
+   notify("invalidated")
 }
 
 // The snapshot's row for a feed id (feed 0 included, D5), or null when the

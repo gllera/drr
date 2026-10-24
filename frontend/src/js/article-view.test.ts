@@ -18,7 +18,6 @@ function makeRefs(): ArticleRefs {
       '</div><h1 class="srr-title"></h1></div><a class="srr-open-original" hidden></a><div class="srr-content"></div>'
    return {
       root,
-      titleRow: root.querySelector(".srr-title-row") as HTMLElement,
       open: root.querySelector(".srr-open-original") as HTMLAnchorElement,
       source: root.querySelector(".srr-source") as HTMLElement,
       date: root.querySelector(".srr-date") as HTMLElement,
@@ -45,7 +44,7 @@ describe("paintMasthead", () => {
       // The headline is plain text; the ↗ link carries the permalink (D132).
       expect(refs.open!.getAttribute("href")).toBe("https://ex.com/a")
       expect(refs.open!.hidden).toBe(false)
-      expect(refs.titleRow.hasAttribute("href")).toBe(false)
+      expect(refs.root.querySelector(".srr-title-row")!.hasAttribute("href")).toBe(false)
    })
 
    it("renders an untitled article as empty text, never the string undefined", () => {

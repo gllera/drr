@@ -5,6 +5,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { CATEGORY_MODE_KEY } from "./keys"
 import { FakeServer, type NewArticle } from "./testkit/fake-server"
+import { refreshVia } from "./testkit/refresh"
 
 // prefetch.ts is the one DOM-touching module nav calls (it builds Image and
 // video elements); a recorder stands in for it.
@@ -222,7 +223,7 @@ describe("views and epochs (§7.2)", () => {
       expect(nav.currentChron()).toBe(3)
       const epoch = model.laneEpoch()
       s.reimport()
-      await data.refresh()
+      await refreshVia(data)
       expect(nav.currentChron()).toBe(-1)
       expect(model.laneEpoch()).toBe(epoch + 1)
       expect(nav.view().landing()).toBe(-1)
@@ -607,7 +608,7 @@ describe("fromHash", () => {
       expect(nav.currentChron()).toBe(4)
       s.setSaved(9, true)
       s.setSaved(6, true)
-      await data.refresh()
+      await refreshVia(data)
       await expect(nav.fromHash("4!~saved")).resolves.toMatchObject({ placeholder: true, has_right: true })
       expect(nav.currentChron()).toBe(-1)
       expect(nav.view().landing()).toBe(9) // the earliest unread save: what Next opens
@@ -616,7 +617,7 @@ describe("fromHash", () => {
    it("a #pos to an article no row has lands on the placeholder, like a 404, never asking for it (§7.6)", async () => {
       await boot()
       s.delete([10])
-      await data.refresh()
+      await refreshVia(data)
       s.requests.length = 0
       await expect(nav.fromHash("10!1")).resolves.toMatchObject({ placeholder: true })
       // The at=10 page says no row has 10, once; the lane is then entered at its own landing.
@@ -702,7 +703,7 @@ describe("★ Saved", () => {
    async function saved(): Promise<void> {
       await boot()
       for (const id of [9, 1, 6]) s.setSaved(id, true) // save order 9, 1, 6
-      await data.refresh()
+      await refreshVia(data)
       s.requests.length = 0
    }
 
@@ -753,7 +754,7 @@ describe("★ Saved", () => {
       await outbox.flush() // the server unsaves 1
       await expect(nav.neighborOlder(1)).resolves.toBe(9)
       s.reimport()
-      await data.refresh()
+      await refreshVia(data)
       await expect(nav.neighborOlder(1)).resolves.toBe(-1)
    })
 
@@ -829,7 +830,7 @@ describe("the scoped saved lane (D84)", () => {
    async function saved(): Promise<void> {
       await boot()
       for (const id of [9, 1, 6]) s.setSaved(id, true)
-      await data.refresh()
+      await refreshVia(data)
       s.requests.length = 0
    }
 
@@ -914,7 +915,7 @@ describe("the scoped saved lane (D84)", () => {
       expect(nav.toggleSaved(12)).toBe(true) // neither a card nor the cursor: unknown until the next state
       expect([nav.savedCountOf(4), nav.savedCountOf(-1)]).toEqual([1, 1])
       await outbox.flush()
-      await data.refresh()
+      await refreshVia(data)
       expect([nav.savedCountOf(4), nav.savedCountOf(-1)]).toEqual([2, 0])
    })
 
@@ -1141,11 +1142,11 @@ describe("onStoreRefreshed (§3.3)", () => {
       await boot()
       await nav.switchFilter("1")
       s.commit([{ f: 1, t: "New" }])
-      await data.refresh()
+      await refreshVia(data)
       s.requests.length = 0
       pf.calls.length = 0
       const held = s.hold(/after=/)
-      await nav.onStoreRefreshed()
+      nav.onStoreRefreshed()
       expect(urls()).toEqual([LIST("lane=f%3A1&unread=0&after=10")])
       expect(pf.calls).toEqual(["abort"]) // an in-flight media prefetch may target stale content
       held.release()
@@ -1157,10 +1158,10 @@ describe("onStoreRefreshed (§3.3)", () => {
       nav.applyFilter(["q:story"])
       await nav.listAnchor()
       s.commit([{ f: 1, t: "Story 14" }])
-      await data.refresh()
+      await refreshVia(data)
       s.requests.length = 0
       const held = s.hold(/after=/)
-      await nav.onStoreRefreshed()
+      nav.onStoreRefreshed()
       expect(urls()).toEqual([LIST("lane=search&q=story&unread=0&after=13")])
       held.release()
       await vi.waitFor(() => expect(nav.view().isMember(14)).toBe(true))
@@ -1172,9 +1173,9 @@ describe("onStoreRefreshed (§3.3)", () => {
       await nav.listAnchor()
       const v = nav.view()
       s.commit([{ f: 2 }])
-      await data.refresh()
-      await nav.onStoreRefreshed()
-      await nav.onStoreRefreshed() // the same gen again
+      await refreshVia(data)
+      nav.onStoreRefreshed()
+      nav.onStoreRefreshed() // the same gen again
       expect(nav.view()).toBe(v)
       await vi.waitFor(() => expect(v.isMember(14)).toBe(true))
    })
@@ -1203,9 +1204,9 @@ describe("category lanes reopen on a cgen move (D136)", () => {
       expect(v.rows(9, "down", 5)).toEqual([7])
       const [epoch, opened] = [model.laneEpoch(), model.viewOpened()]
       s.sort([{ id: 8, cats: [0] }])
-      await expect(data.refresh()).resolves.toBe("replaced")
+      await expect(refreshVia(data)).resolves.toBe("replaced")
       s.requests.length = 0
-      await nav.onStoreRefreshed()
+      nav.onStoreRefreshed()
       await vi.waitFor(() => expect(nav.view()).not.toBe(v))
       expect(nav.view().rows(9, "down", 5)).toEqual([8, 7])
       expect(urls()).toEqual([LIST("lane=c%3A0&unread=0&at=9")]) // one page at the cursor: no newer page, no body
@@ -1214,8 +1215,8 @@ describe("category lanes reopen on a cgen move (D136)", () => {
       expect([nav.reopenedFrom(v), nav.reopenedFrom(nav.view())]).toEqual([true, false]) // what the list keeps in place
       const w = nav.view()
       s.sort([{ id: 6, cats: [0] }]) // a second reopen before the list rebuilt over the first
-      await data.refresh()
-      await nav.onStoreRefreshed()
+      await refreshVia(data)
+      nav.onStoreRefreshed()
       await vi.waitFor(() => expect(nav.view()).not.toBe(w))
       expect([nav.reopenedFrom(v), nav.reopenedFrom(w), nav.view().rows(9, "down", 5)]).toEqual([true, true, [8, 7, 6]])
       await nav.switchFilter("")
@@ -1233,9 +1234,9 @@ describe("category lanes reopen on a cgen move (D136)", () => {
       const v = nav.view()
       expect(v.isMember(7)).toBe(true)
       s.sort([{ id: 7, cats: [] }])
-      await data.refresh()
+      await refreshVia(data)
       s.requests.length = 0
-      await nav.onStoreRefreshed()
+      nav.onStoreRefreshed()
       await vi.waitFor(() => expect(nav.view()).not.toBe(v))
       expect(urls()).toEqual([LIST("lane=c%3A0&unread=0&at=9")])
       expect([nav.view().isMember(7), nav.view().rows(9, "down", 5)]).toEqual([false, []])
@@ -1252,9 +1253,9 @@ describe("category lanes reopen on a cgen move (D136)", () => {
       nav.noteShown(9)
       const v = nav.view()
       s.sort([{ id: 8, cats: [0] }])
-      await data.refresh()
+      await refreshVia(data)
       s.requests.length = 0
-      await nav.onStoreRefreshed()
+      nav.onStoreRefreshed()
       await vi.waitFor(() => expect(nav.view()).not.toBe(v))
       expect(urls()).toEqual([LIST("lane=c%3A0&unread=0&at=first_unread")]) // newestShown is no anchor
       expect([nav.view().rows(9, "down", 5), nav.view().newestShown()]).toEqual([[8, 7], 9])
@@ -1267,10 +1268,10 @@ describe("category lanes reopen on a cgen move (D136)", () => {
          { id: 9, cats: [] }, // the article on screen leaves the lane
          { id: 8, cats: [0] },
       ])
-      await data.refresh()
+      await refreshVia(data)
       s.requests.length = 0
       pf.calls.length = 0
-      await nav.onStoreRefreshed()
+      nav.onStoreRefreshed()
       await vi.waitFor(() => expect(nav.view()).not.toBe(v))
       expect(model.cursor()).toEqual({ chron: 9, feedId: 0 })
       expect(nav.isMember(9)).toBe(true) // its at-card keeps its place, as an ordered lane keeps any (§6.2)
@@ -1285,18 +1286,18 @@ describe("category lanes reopen on a cgen move (D136)", () => {
       await onNine()
       const v = nav.view()
       s.commit([{ f: 0, t: "Story 12", cats: [0] }]) // a fetch, sorted above the top: cgen stays
-      await data.refresh()
+      await refreshVia(data)
       s.requests.length = 0
-      await nav.onStoreRefreshed()
+      nav.onStoreRefreshed()
       expect(urls()).toEqual([LIST("lane=c%3A0&unread=0&after=9")])
       await vi.waitFor(() => expect(v.isMember(12)).toBe(true))
       expect(nav.view()).toBe(v)
       await nav.switchFilter("")
       const all = nav.view()
       s.sort([{ id: 3, cats: [0] }])
-      await data.refresh()
+      await refreshVia(data)
       s.requests.length = 0
-      await nav.onStoreRefreshed()
+      nav.onStoreRefreshed()
       expect(urls()).toEqual([LIST("lane=all&unread=0&after=12")])
       expect(nav.view()).toBe(all)
    })
@@ -1305,14 +1306,14 @@ describe("category lanes reopen on a cgen move (D136)", () => {
       await load(categorized())
       await boot()
       s.sort([{ id: 8, cats: [0] }]) // cgen moves while no category lane is open
-      await data.refresh()
+      await refreshVia(data)
       await nav.switchFilter("c:0")
       const v = nav.view()
       expect(v.rows(9, "down", 5)).toEqual([8, 7])
       s.commit([{ f: 0, cats: [0] }])
-      await data.refresh()
+      await refreshVia(data)
       s.requests.length = 0
-      await nav.onStoreRefreshed()
+      nav.onStoreRefreshed()
       expect(urls()).toEqual([LIST("lane=c%3A0&unread=0&after=9")])
       expect(nav.view()).toBe(v)
    })
@@ -1325,9 +1326,9 @@ describe("category lanes reopen on a cgen move (D136)", () => {
       const v = nav.view()
       expect(v.rows(9, "down", 5)).toEqual([7])
       s.sort([{ id: 8, cats: [0] }])
-      await data.refresh()
+      await refreshVia(data)
       s.requests.length = 0
-      await nav.onStoreRefreshed()
+      nav.onStoreRefreshed()
       await vi.waitFor(() => expect(nav.view()).not.toBe(v))
       expect(urls()).toEqual([LIST("lane=search&q=story&scope=c%3A0&unread=0&at=newest")])
       expect(nav.view().rows(9, "down", 5)).toEqual([8, 7])
@@ -1338,17 +1339,17 @@ describe("category lanes reopen on a cgen move (D136)", () => {
       await onNine()
       const v = nav.view()
       s.sort([{ id: 8, cats: [0] }])
-      await data.refresh()
+      await refreshVia(data)
       s.failNext(/at=9/, { status: 500, body: '{"error":"boom"}' })
-      await nav.onStoreRefreshed()
+      nav.onStoreRefreshed()
       await vi.waitFor(() => expect(s.requests.some((r) => r.url.includes("at=9"))).toBe(true))
       await new Promise((r) => setTimeout(r, 0))
       expect(nav.view()).toBe(v) // failed: the old view stays, still answering
       expect(nav.chromeOf()).toEqual({ has_left: true, has_right: false, right_count: 0 })
       s.commit([{ f: 0 }]) // the next state, cgen unchanged since: still unlike the view's
-      await data.refresh()
+      await refreshVia(data)
       const held = s.hold(/at=9/)
-      await nav.onStoreRefreshed()
+      nav.onStoreRefreshed()
       await vi.waitFor(() => expect(s.requests.filter((r) => r.url.includes("at=9"))).toHaveLength(2))
       expect(nav.view()).toBe(v) // out: the old view still answers every step synchronously
       held.release()
@@ -1362,10 +1363,10 @@ describe("category lanes reopen on a cgen move (D136)", () => {
       await nav.listAnchor()
       const v = nav.view()
       s.sort([{ id: 8, cats: [0] }])
-      await data.refresh()
+      await refreshVia(data)
       s.requests.length = 0
       const held = s.hold(/scope=c%3A0&unread=0&at=newest/)
-      await nav.onStoreRefreshed()
+      nav.onStoreRefreshed()
       await vi.waitFor(() => expect(s.requests.filter((r) => r.url.includes("at=newest"))).toHaveLength(1))
       s.commit([{ f: 0, t: "Story 12", cats: [0] }])
       await expect(v.pageNewer()).resolves.toBe(1) // while the reopen is out
@@ -1376,9 +1377,9 @@ describe("category lanes reopen on a cgen move (D136)", () => {
       s.commit([{ f: 0, t: "Story 13", cats: [0] }])
       await expect(v.pageNewer()).resolves.toBe(1) // after it failed
       expect(v.isMember(13)).toBe(true)
-      await data.refresh() // a newer state: the reopen is tried again, and the search times out (D55)
+      await refreshVia(data) // a newer state: the reopen is tried again, and the search times out (D55)
       s.failNext(/scope=c%3A0&unread=0&at=newest/, { status: 503, body: '{"error":"timeout"}' })
-      await nav.onStoreRefreshed()
+      nav.onStoreRefreshed()
       await vi.waitFor(() => expect(s.requests.filter((r) => r.url.includes("at=newest"))).toHaveLength(2))
       await new Promise((r) => setTimeout(r, 0))
       expect(nav.view()).toBe(v) // a timeout's empty view is no reopen: the old one stays
@@ -1389,9 +1390,9 @@ describe("category lanes reopen on a cgen move (D136)", () => {
    it("a reopen a newer entry superseded is dropped", async () => {
       await onNine()
       s.sort([{ id: 8, cats: [0] }])
-      await data.refresh()
+      await refreshVia(data)
       const held = s.hold(/at=9/)
-      await nav.onStoreRefreshed()
+      nav.onStoreRefreshed()
       await nav.switchFilter("")
       const all = nav.view()
       const rev = model.windowRev()
@@ -1440,7 +1441,7 @@ describe("category mode (D136)", () => {
       await boot()
       expect(nav.getFilterEntries()).toEqual(["", "c:0", "c:1", "c:none"])
       s.setSaved(3, true)
-      await data.refresh()
+      await refreshVia(data)
       expect(nav.getFilterEntries()).toEqual(["", nav.SAVED_TOKEN, "c:0", "c:1", "c:none"])
       nav.setCategoryMode(false)
       expect(nav.getFilterEntries().slice(0, 2)).toEqual(["", nav.SAVED_TOKEN])
@@ -1454,21 +1455,21 @@ describe("category mode (D136)", () => {
       await load(f, { [CATEGORY_MODE_KEY]: "1" })
       await boot()
       expect(nav.getFilterEntries()).toEqual([""])
-      await expect(nav.cycleToken(1)).resolves.toBe("")
+      expect(nav.cycleToken(1)).toBe("")
    })
 
    it("rotates through the branches, skipping ★ Saved, and under unread-only the fully read ones", async () => {
       await load(categorized(), { [CATEGORY_MODE_KEY]: "1" })
       await boot()
       s.setSaved(3, true)
-      await data.refresh()
-      await expect(nav.cycleToken(1)).resolves.toBe("c:0") // from All, past ★ Saved
+      await refreshVia(data)
+      expect(nav.cycleToken(1)).toBe("c:0") // from All, past ★ Saved
       nav.applyFilter(["c:0"])
-      await expect(nav.cycleToken(1)).resolves.toBe("c:1")
+      expect(nav.cycleToken(1)).toBe("c:1")
       nav.setUnreadOnly(true)
       expect(nav.laneCount("c:1")).toBe(0)
-      await expect(nav.cycleToken(1)).resolves.toBe("c:none") // c:1 is caught up
-      await expect(nav.cycleToken(-1)).resolves.toBe("")
+      expect(nav.cycleToken(1)).toBe("c:none") // c:1 is caught up
+      expect(nav.cycleToken(-1)).toBe("")
    })
 })
 
@@ -1477,7 +1478,7 @@ describe("keys, labels and cycling", () => {
       await boot()
       expect(nav.getFilterEntries()).toEqual(["", "news", "4", "2"]) // feeds with articles; titles sort Done < Mid
       s.setSaved(3, true)
-      await data.refresh()
+      await refreshVia(data)
       expect(nav.getFilterEntries()).toEqual(["", nav.SAVED_TOKEN, "news", "4", "2"])
    })
 
@@ -1512,13 +1513,13 @@ describe("keys, labels and cycling", () => {
    it("cycles from a tagged feed's tag, skips ★ Saved, and under unread-only skips lanes with no unread badge", async () => {
       await boot()
       s.setSaved(3, true)
-      await data.refresh()
+      await refreshVia(data)
       nav.applyFilter(["1"])
       expect(nav.cycleOriginKey()).toBe("news")
-      await expect(nav.cycleToken(1)).resolves.toBe("4")
-      await expect(nav.cycleToken(-1)).resolves.toBe("")
+      expect(nav.cycleToken(1)).toBe("4")
+      expect(nav.cycleToken(-1)).toBe("")
       nav.setUnreadOnly(true)
-      await expect(nav.cycleToken(1)).resolves.toBe("2") // 4 is caught up
+      expect(nav.cycleToken(1)).toBe("2") // 4 is caught up
       await expect(nav.cycleFilter(1)).resolves.toMatchObject({ placeholder: true, has_right: true })
       expect(model.laneTokens()).toEqual(["2"])
       expect(nav.view().landing()).toBe(5) // feed 2's first unread, what Next opens
@@ -1527,9 +1528,9 @@ describe("keys, labels and cycling", () => {
    it("peekLane answers what cycleToken lands on, null when only the origin qualifies; laneCount reads the badges", async () => {
       await boot()
       nav.applyFilter(["1"])
-      for (const dir of [1, -1] as const) expect(nav.peekLane(dir)).toBe(await nav.cycleToken(dir))
+      for (const dir of [1, -1] as const) expect(nav.peekLane(dir)).toBe(nav.cycleToken(dir))
       nav.setUnreadOnly(true)
-      expect(nav.peekLane(1)).toBe(await nav.cycleToken(1))
+      expect(nav.peekLane(1)).toBe(nav.cycleToken(1))
       expect([nav.laneCount(""), nav.laneCount("2"), nav.laneCount("news"), nav.laneCount(nav.SAVED_TOKEN)]).toEqual([
          nav.allUnread(),
          nav.feedUnread(2),
@@ -1554,7 +1555,7 @@ describe("keys, labels and cycling", () => {
       await boot()
       nav.setUnreadOnly(true)
       expect([nav.peekLane(1), nav.peekLane(-1)]).toEqual([null, null])
-      await expect(nav.cycleToken(1)).resolves.toBe("")
+      expect(nav.cycleToken(1)).toBe("")
    })
 
    it("from an origin the rotation does not list, [ALL] alone cyclable is still a step", async () => {
@@ -1566,7 +1567,7 @@ describe("keys, labels and cycling", () => {
          expect(nav.getFilterEntries()).not.toContain(nav.cycleOriginKey())
          for (const dir of [1, -1] as const) {
             expect(nav.peekLane(dir)).toBe("")
-            expect(nav.peekLane(dir)).toBe(await nav.cycleToken(dir))
+            expect(nav.peekLane(dir)).toBe(nav.cycleToken(dir))
          }
       }
    })
@@ -1581,8 +1582,8 @@ describe("keys, labels and cycling", () => {
       for (const tokens of [["w:apple"], ["q:story"], []]) {
          nav.applyFilter(tokens)
          expect([nav.peekLane(1), nav.peekLane(-1)], tokens.join(" ")).toEqual([null, null])
-         await expect(nav.cycleToken(1)).resolves.toBe("")
-         await expect(nav.cycleToken(-1)).resolves.toBe("")
+         expect(nav.cycleToken(1)).toBe("")
+         expect(nav.cycleToken(-1)).toBe("")
       }
    })
 
@@ -1595,10 +1596,10 @@ describe("keys, labels and cycling", () => {
       nav.applyFilter(["q:story", "news"])
       expect([nav.getCurrentFilterKey(), nav.isFilterActive()]).toEqual(["", true])
       expect([nav.peekLane(1), nav.peekLane(-1)]).toEqual(["news", "2"])
-      for (const dir of [1, -1] as const) expect(nav.peekLane(dir)).toBe(await nav.cycleToken(dir))
+      for (const dir of [1, -1] as const) expect(nav.peekLane(dir)).toBe(nav.cycleToken(dir))
       nav.applyFilter([])
       expect([nav.peekLane(1), nav.peekLane(-1)]).toEqual(["news", "2"])
-      for (const dir of [1, -1] as const) expect(nav.peekLane(dir)).toBe(await nav.cycleToken(dir))
+      for (const dir of [1, -1] as const) expect(nav.peekLane(dir)).toBe(nav.cycleToken(dir))
    })
 
    it("a scoped search with [ALL] alone cyclable steps to [ALL]; [ALL] itself stays put", async () => {
@@ -1608,11 +1609,11 @@ describe("keys, labels and cycling", () => {
       nav.applyFilter(["q:story", "news"])
       for (const dir of [1, -1] as const) {
          expect(nav.peekLane(dir)).toBe("")
-         expect(nav.peekLane(dir)).toBe(await nav.cycleToken(dir))
+         expect(nav.peekLane(dir)).toBe(nav.cycleToken(dir))
       }
       nav.applyFilter([])
       expect([nav.peekLane(1), nav.peekLane(-1)]).toEqual([null, null])
-      await expect(nav.cycleToken(1)).resolves.toBe("")
+      expect(nav.cycleToken(1)).toBe("")
    })
 })
 
@@ -1746,7 +1747,7 @@ describe("★ Saved follows its set (spec §5.3)", () => {
    it("a save made while ★ Saved is shown, of an article it holds no card for, refetches the saved list", async () => {
       await boot()
       s.setSaved(9, true)
-      await data.refresh()
+      await refreshVia(data)
       await nav.switchFilter(nav.SAVED_TOKEN)
       s.requests.length = 0
       nav.toggleSaved(3)
@@ -1766,7 +1767,7 @@ describe("★ Saved follows its set (spec §5.3)", () => {
       const { batch } = await import("./signals") // the same module instance as nav's, after resetModules
       batch(() => {
          expect(data.adoptState(polled)).toBe("replaced")
-         void nav.onStoreRefreshed()
+         nav.onStoreRefreshed()
       })
       expect(model.saved()).toEqual([9])
       await vi.waitFor(() => expect(lists()).toEqual([LIST("lane=saved")]))
@@ -1939,7 +1940,7 @@ describe("shown means read (spec 2026-10-19)", () => {
       await load(big(1005))
       await boot()
       for (let id = 0; id < 1005; id++) s.setSaved(id, true) // 1000..1004 lie past SAVED_CAP: no card
-      await data.refresh()
+      await refreshVia(data)
       await expect(nav.switchFilter(nav.SAVED_TOKEN)).resolves.toMatchObject({ placeholder: true, has_right: true })
       expect(nav.currentChron()).toBe(-1)
       expect(queued()).toEqual([])
@@ -1989,20 +1990,18 @@ describe("the marks (§7.4)", () => {
       expect(nav.markCurrentUnread()).toBe(false)
    })
 
-   it("markCurrentRead reads the article on screen again: the kicker's Keep unread released (D97 addendum 2)", async () => {
+   it("markRead reads the article on screen again: the kicker's Keep unread released (D97 addendum 2)", async () => {
       await boot()
       await nav.fromHash("5") // the landing reads it
       expect(nav.isRead(5)).toBe(true)
       expect(nav.markCurrentUnread()).toBe(true) // kept unread
       expect(nav.isRead(5)).toBe(false)
-      expect(nav.markCurrentRead()).toBe(true) // …and read again, with no landing
+      nav.markRead(nav.currentChron(), true) // …and read again, with no landing
       expect(nav.isRead(5)).toBe(true)
       expect(nav.currentChron()).toBe(5)
       expect(outbox.pendingRead().get(5)?.read).toBe(true)
-      expect(nav.markCurrentRead()).toBe(true) // read already: nothing new to record
+      nav.markRead(nav.currentChron(), true) // read already: nothing new to record
       expect(nav.isRead(5)).toBe(true)
-      nav.select(-1, -1)
-      expect(nav.markCurrentRead()).toBe(false) // no article on screen
    })
 
    // Keep unread paints and presses from the flag of the article on screen,
@@ -2018,7 +2017,7 @@ describe("the marks (§7.4)", () => {
          expect(nav.isShownRead(3)).toBe(false) // an unread card of the view
          expect(nav.markCurrentUnread()).toBe(true)
          expect(nav.isShownRead(5)).toBe(false)
-         expect(nav.markCurrentRead()).toBe(true)
+         nav.markRead(5, true)
          expect(nav.isShownRead(5)).toBe(true)
       })
 
@@ -2038,7 +2037,7 @@ describe("the marks (§7.4)", () => {
          expect(outbox.pendingRead().get(3)).toMatchObject({ read: false, feed: 0 })
          expect(nav.feedUnread(0)).toBe(badge + 1)
          // …and released.
-         expect(nav.markCurrentRead()).toBe(true)
+         nav.markRead(3, true)
          expect(nav.isShownRead(3)).toBe(true)
          expect(nav.feedUnread(0)).toBe(badge)
          // A Show-read flip enters the lane afresh: no view until one opens.
@@ -2068,7 +2067,7 @@ describe("the marks (§7.4)", () => {
       nav.noteShown(9) // the list's top visible row
       expect(nav.canMarkLaneRead()).toBe(true)
       s.setSaved(3, true)
-      await data.refresh()
+      await refreshVia(data)
       await nav.switchFilter(nav.SAVED_TOKEN)
       expect(nav.canMarkLaneRead()).toBe(false)
       nav.applyFilter(["q:story"])
