@@ -3153,6 +3153,78 @@ describe("list", () => {
          }
       })
 
+      // A lane of 19 (20 articles but 15) fits one build, its top painted: the
+      // list's growth would page an adopted state's arrivals in above it.
+      async function toppedCategoryList(): Promise<void> {
+         server.category(0, "offers")
+         seed(20)
+         server.sort([...Array(20).keys()].map((id) => ({ id, cats: id === 15 ? [] : [0] })))
+         await open(["c:0"])
+         await list.render()
+         await drainFrames()
+         expect($top()).not.toBeNull()
+      }
+      const listCalls = (): string[] => apiCalls().filter((c) => c.startsWith("GET /api/list"))
+
+      // The adoption's batch reconciles nav (onStoreRefreshed), then the
+      // listGrowth effect runs the list's growth: the reopen's rebuild discards
+      // the old view, so the growth neither pages it newer nor rebuilds it.
+      it("a poll that reopens the lane sends one list request, the reopen's, not a newer page of the old view", async () => {
+         await toppedCategoryList()
+         const v = nav.view()
+         server.sort([{ id: 15, cats: [0] }]) // below the top: cgen moves
+         await refreshVia(data)
+         server.requests.length = 0
+         nav.onStoreRefreshed()
+         const grown = list.onStoreGrown()
+         await vi.waitFor(() => expect(nav.reopenedFrom(v)).toBe(true))
+         await grown
+         await list.reconcile(true) // the listSurface effect's call: laneEpoch moved
+         await drainFrames()
+         expect($ids()).toContain(15)
+         expect(listCalls()).toEqual([`GET /api/list?lane=c%3A0&unread=0&at=0&i=${server.instance}`])
+      })
+
+      it("an empty list's growth does not rebuild the old view while the reopen is out", async () => {
+         server.category(0, "offers")
+         seed(5, { read: () => true })
+         server.sort([...Array(5).keys()].map((id) => ({ id, cats: [0] })))
+         await open(["c:0"], { unread: true }) // every member read: the lane is empty
+         await list.render()
+         expect(container.querySelector(".srr-list-empty")).not.toBeNull()
+         const v = nav.view()
+         server.sort([{ id: 2, cats: [] }]) // below the top: cgen moves
+         await refreshVia(data)
+         server.requests.length = 0
+         nav.onStoreRefreshed()
+         const grown = list.onStoreGrown()
+         await vi.waitFor(() => expect(nav.reopenedFrom(v)).toBe(true))
+         await grown
+         await list.reconcile(true)
+         expect(listCalls()).toEqual([`GET /api/list?lane=c%3A0&unread=1&at=first_unread&i=${server.instance}`])
+      })
+
+      // …and a reopen that fails keeps the old view: the growth goes on over it
+      // exactly as it would have, its newer page asked for once.
+      it("a reopen that fails leaves the list growing over the old view", async () => {
+         await toppedCategoryList()
+         const v = nav.view()
+         server.commit([{ f: 1, t: "title 20", w: 20, cats: [0] }]) // 20, above the top
+         server.sort([{ id: 15, cats: [0] }]) // below it: cgen moves
+         await refreshVia(data)
+         server.requests.length = 0
+         server.failNext(/at=0/, { status: 500, body: '{"error":"boom"}' })
+         nav.onStoreRefreshed()
+         await list.onStoreGrown()
+         expect(nav.view()).toBe(v)
+         expect($ids()[0]).toBe(20) // paged in above the top, the terminus back over it
+         expect($top()).not.toBeNull()
+         expect(listCalls()).toEqual([
+            `GET /api/list?lane=c%3A0&unread=0&at=0&i=${server.instance}`,
+            `GET /api/list?lane=c%3A0&unread=0&after=19&i=${server.instance}`,
+         ])
+      })
+
       it("a hidden list, or one still settling, reports no row: nav falls back to the cursor", async () => {
          await categoryList()
          const { scrollTo, restore } = layOut()

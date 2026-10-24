@@ -116,8 +116,8 @@ export function setCategoryMode(on: boolean) {
 // inside its record. `placing` is the id chromeOf asked the view to place (an
 // at=<id> page, so it asks once per id), null for none. `cgen` is the
 // category-membership generation the view was opened under, `reopening` the
-// adopted state a reopen is out for, null for none, and `replaced` every view
-// a reopen replaced in this record (D136).
+// reopen out, null for none, and `replaced` every view a reopen replaced in
+// this record (D136).
 interface Active {
    readonly lane: Lane
    readonly unread: boolean
@@ -126,8 +126,16 @@ interface Active {
    opening: Promise<LaneView> | null
    placing: number | null
    cgen: number
-   reopening: data.State | null
+   reopening: Reopening | null
    readonly replaced: WeakSet<LaneView>
+}
+
+// A category lane's reopen out (reopen): the adopted state it is out for, and
+// its settling — once it replaced the view, failed, or gave way to a newer
+// one; a failed open settles it too, without a rejection.
+interface Reopening {
+   readonly of: data.State
+   readonly done: Promise<void>
 }
 
 // The requests a view sends, wired to the real core (design §6.1): the window
@@ -987,11 +995,12 @@ export function setListTop(fn: () => number): void {
 // reopenSearchLane), which keeps its pages until the swap. A reopen that fails,
 // or a search that answers with a note (a timeout's empty view), keeps the old
 // view and its recorded cgen, so the next adopted state tries again; one of a
-// newer state supersedes one still out.
+// newer state supersedes one still out. While one is out, the list's growth
+// waits for it (reopenPending) instead of paging the old view newer: a reopen
+// that fails pages it then, as an adopted state pages any other lane.
 function reopen(a: Active, v: LaneView): void {
    const of = data.db
-   if (a.reopening === of) return
-   a.reopening = of
+   if (a.reopening?.of === of) return
    const cgen = data.categoryGen()
    const shown = v.newestShown()
    const top = listTop()
@@ -1004,25 +1013,40 @@ function reopen(a: Active, v: LaneView): void {
          : { view: openLane(a, { deadline: budget(), anchor }), adopt: () => {}, drop: () => {} }
    const failed = (): void => {
       opened.drop()
-      if (a.reopening === of) a.reopening = null
-   }
-   opened.view.then((next) => {
-      if (a !== active || a.reopening !== of) return opened.drop()
-      if (next.note !== "") return failed()
-      opened.adopt()
-      next.noteShown(shown)
-      a.replaced.add(v)
-      a.view = next
-      a.opening = Promise.resolve(next)
-      a.placing = null
-      a.cgen = cgen
+      if (a.reopening !== r) return
       a.reopening = null
-      a.epoch = untracked(() => model.laneEpoch()) + 1
-      batch(() => {
-         model.laneEpoch.set(a.epoch)
-         model.viewOpened.update((n) => n + 1)
-      })
-   }, failed)
+      if (a === active) void v.pageNewer().catch(() => {})
+   }
+   const r: Reopening = {
+      of,
+      done: opened.view.then((next) => {
+         if (a !== active || a.reopening !== r) return opened.drop()
+         if (next.note !== "") return failed()
+         opened.adopt()
+         next.noteShown(shown)
+         a.replaced.add(v)
+         a.view = next
+         a.opening = Promise.resolve(next)
+         a.placing = null
+         a.cgen = cgen
+         a.reopening = null
+         a.epoch = untracked(() => model.laneEpoch()) + 1
+         batch(() => {
+            model.laneEpoch.set(a.epoch)
+            model.viewOpened.update((n) => n + 1)
+         })
+      }, failed),
+   }
+   a.reopening = r
+}
+
+// The reopen out over `v`, the active view (D136): its settling, or null when
+// none is out. The list's growth waits it out (list.ts onStoreGrown): the
+// rebuild over the reopened view discards a newer page of `v`, and a rebuild
+// of it.
+export function reopenPending(v: LaneView): Promise<void> | null {
+   const r = active.reopening
+   return active.view === v && r !== null ? r.done : null
 }
 
 // Whether the active view replaced `v` in a category lane's reopen, once or

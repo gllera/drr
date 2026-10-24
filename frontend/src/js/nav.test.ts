@@ -1356,6 +1356,34 @@ describe("category lanes reopen on a cgen move (D136)", () => {
       await vi.waitFor(() => expect(nav.view().rows(9, "down", 5)).toEqual([8, 7]))
    })
 
+   // The list's growth waits for a reopen out instead of paging the old view
+   // beside it (list.ts onStoreGrown): one that fails pages it then, as an
+   // adopted state pages any other lane.
+   it("a reopen out is pending over the view until it settles; one that fails pages the old view newer", async () => {
+      await onNine()
+      const v = nav.view()
+      expect(nav.reopenPending(v)).toBeNull()
+      s.commit([{ f: 0, t: "Story 12", cats: [0] }]) // above the top
+      s.sort([{ id: 8, cats: [0] }]) // below it: cgen moves
+      await refreshVia(data)
+      s.requests.length = 0
+      s.failNext(/at=9/, { status: 500, body: '{"error":"boom"}' })
+      nav.onStoreRefreshed()
+      const pending = nav.reopenPending(v)
+      expect(pending).not.toBeNull()
+      expect(urls()).toEqual([LIST("lane=c%3A0&unread=0&at=9")]) // the reopen alone: no newer page beside it
+      await pending
+      expect(nav.reopenPending(v)).toBeNull()
+      expect(nav.view()).toBe(v)
+      await vi.waitFor(() => expect(v.isMember(12)).toBe(true))
+      expect(urls()).toEqual([LIST("lane=c%3A0&unread=0&at=9"), LIST("lane=c%3A0&unread=0&after=9")])
+      s.sort([{ id: 6, cats: [0] }]) // the next state tries again, and lands
+      await refreshVia(data)
+      nav.onStoreRefreshed()
+      await nav.reopenPending(v)
+      expect([nav.reopenPending(v), nav.reopenPending(nav.view()), nav.reopenedFrom(v)]).toEqual([null, null, true])
+   })
+
    it("a scoped search's reopen leaves the old view paging, while out and after it failed or timed out", async () => {
       await load(categorized())
       await boot()

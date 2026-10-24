@@ -1624,10 +1624,24 @@ export function rerender(): Promise<void> {
 // when the sentinel next enters its rootMargin. When nothing does, the terminus
 // stays (no flicker). An empty state (fresh store, all-caught-up, no rows)
 // rebuilds instead: there is nothing on screen to disturb.
+//
+// A category lane's reopen (D136) is the exception to "already started": the
+// state that moved cgen started no newer page, but a reopen, whose rebuild
+// (listSurface, over the reopened view) discards the rows and the view these
+// came from. So while one is out over the built view (nav.reopenPending, a
+// newer state's included) the growth waits instead of paging that view newer
+// or rebuilding it; once the reopen replaced it there is nothing left to do.
+// One that fails keeps the view, and the growth goes on over it as it would
+// have, its newer page shared with the one nav starts for the view then.
 export async function onStoreGrown(): Promise<void> {
    if (growing) return
    growing = true
    try {
+      const built = lv
+      if (built !== null) {
+         for (let p = nav.reopenPending(built); p !== null; p = nav.reopenPending(built)) await p
+         if (lv !== built || nav.reopenedFrom(built)) return
+      }
       if (!rowsEl || !rowsEl.querySelector("a.srr-row")) {
          // A view that was empty at entry gains its first cards through that same
          // pageNewer (an at=oldest page, design 5b-h): wait for it, so the
