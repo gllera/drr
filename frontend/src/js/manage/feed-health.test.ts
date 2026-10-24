@@ -522,6 +522,35 @@ describe("Fetch now", () => {
       expect(refresh.requestRefresh).toHaveBeenCalledTimes(1)
    })
 
+   it("a done frame naming the feed in skipped says it was not fetched; one naming another feed says nothing (D140)", async () => {
+      const notFetched =
+         "Not fetched: this feed uses #ai and the server's AI transforms are off (no ai-key-file, or a configuration error)."
+      mockStream.mockResolvedValueOnce(streamOf(frame("done", { status: "ok", skipped: [5] })))
+      const { health, btn, rows } = mountHealth()
+      btn.click()
+      await settle()
+      expect($$(".srr-info-new", health.notes).map((n) => n.textContent)).toEqual([notFetched])
+      // Not a fetch: the rows stay, and it is no error.
+      expect(rows().get("Last fetched")).toBe("Never")
+      expect($("button.srr-info-health", health.sec).textContent).toBe("Healthy")
+      expect($$(".srr-info-error", health.notes)).toHaveLength(0)
+      expect(refresh.requestRefresh).toHaveBeenCalledTimes(1)
+      mockStream.mockResolvedValueOnce(streamOf(frame("done", { status: "ok", skipped: [7] })))
+      btn.click()
+      await settle()
+      expect($$(".srr-info-new", health.notes)).toHaveLength(0)
+   })
+
+   it("feed 0 named in skipped is not fetched either (D5)", async () => {
+      mockStream.mockResolvedValueOnce(streamOf(frame("done", { status: "ok", skipped: [0] })))
+      const { health, btn } = mountHealth({ id: 0 })
+      btn.click()
+      await settle()
+      expect($(".srr-info-new", health.notes).textContent).toBe(
+         "Not fetched: this feed uses #ai and the server's AI transforms are off (no ai-key-file, or a configuration error).",
+      )
+   })
+
    it("an error frame lands in the box with its text and bumps Failed attempts; the button comes back", async () => {
       mockStream.mockResolvedValueOnce(
          streamOf(

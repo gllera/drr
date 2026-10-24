@@ -47,6 +47,7 @@ untagged binary serves the stub page instead of the reader), `go doc ./engine` f
 |---|---|
 | `.` (main) | The CLI (kong), `drr serve` and its routes, the MCP server, the fetch cycle, and the store session (`db.go`) the commands use over the engine. Tour: `doc.go` |
 | `engine/` | The whole storage layer (D74): `drr.db` and every SQL statement, the write protocol, the read side, read state, expiry, asset accounting and the `assets/` tree, `store check`/`--repair`, FTS5's merge rounds, backup and vacuum. The schema is `backend/engine/testdata/schema.sql` (D100). Tour: `engine/doc.go` |
+| `aitx/` | The AI transform engine (D140): parses a transform's YAML spec into a JSON schema and a checked template, compacts an article to text with link and image ids, calls the Claude API, holds the daily token cap and the counters, checks the answer and renders the card. No store access. Tour: `aitx/doc.go` |
 | `mod/` | The content pipeline: the built-in modules, compiled once per fetch into stateless steps (D125), external steps, the subprocess environment and secret scopes, and the HTML parse guard (`amplify.go`, D110). Tour: `mod/doc.go` |
 | `ingest/` | Ingest strategies: the built-in `#feed` parser and discovery, and the external-command protocol |
 | `internal/jsonx/` | encoding/json/v2 set to behave as encoding/json did (D96): `Marshal`, `MarshalIndent` and `Encode` write v1's bytes, `Unmarshal` and `NewDecoder` read with v1's leniency; `jsonx_test.go` pins both against v1's captured output |
@@ -83,8 +84,14 @@ are in [`backend/docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md). Read the section 
   `cmd_gents.go` emits into `format.gen.ts` with the constants the reader shares (D115).
 - **MCP** — `mcp.go` (the registry and the stdout rule), `mcp_tools.go`, `mcp_marks.go`,
   `mcp_article.go` with `htmltext.go`, `mcp_health.go`, `mcp_config.go`, `mcp_checkpoint.go`,
-  `mcp_categories.go`, `cmd_mcp.go`: 23 tools over stdio and `/mcp`, each wrapping the function the
+  `mcp_categories.go`, `cmd_mcp.go`: 26 tools over stdio and `/mcp`, each wrapping the function the
   CLI and the reader's dialogs call.
+- **AI transforms** (D140) — `ai.go` (`aiFlags`, the process's engine `procAI`, `installAI`,
+  `loadTransforms`, `feedRewriter`, the one `mod.Rewriter` a fetch or preview runs), `transforms.go`
+  (the checked writes and `validateTransformRefs`), `cmd_transform.go` (`drr transform
+  ls|show|set|rm`), `mod/ai.go` (the `#ai` step); the fetch cycle's half is `skipAIFeeds` and the
+  snapshot's `engine`/`transforms` in `fetch_loop.go`, the preview's is `previewPageOf`, and the
+  engine's `engine/transforms.go` is the `ai_transforms` table (schema 9).
 - **Categories** (D136) — `category.go` (the tree and the sorting state in the store
   session), `cmd_category.go` (`drr category ls|add|set|rm|sort|sources`), `categorize.go` (the Claude API
   classifier: `categorizeFlags`, the cached system prompt, the schema-held answer, the key file,
@@ -174,6 +181,20 @@ Spec §2.3, §3.3–§3.5 and §2.6 have the reasons; these are the rules an ord
   D114); a context without the remote mark is local (the CLI, stdio `drr mcp`) and may add one. The
   srr fix's attack corpus in `cmd_serve_test.go` stays byte-identical (3b-d); new reader-route cases
   go in `serve_contract_test.go`.
+- **AI transforms** (D140; schema 9): `#ai` never returns a run-time error and never drops
+  an item: every failure (`Result.Reason`: `too-large`, `daily-cap`, `config`, `api`, `timeout`, `refusal`, `max-tokens`, `bad-answer`, `unknown-id`, `verbatim`, `template`, `empty`, `no-transform`) leaves `RawItem.Content` as it
+  was and WARNs once; the only error is `ctx.Err()`, which cuts the feed (D102), so a shutdown
+  mid-call stores nothing of it. The API call runs in the feed worker's pipeline, never inside a
+  write transaction. **A process with no `ai-key-file`, or whose engine a configuration error
+  stopped, skips every feed whose effective pipe
+  (its own or its recipe's) has `#ai`** (`skipAIFeeds`), before anything else of it is read, so no
+  fetch state moves; `drr preview` keeps the articles and says so. A transform still named by a
+  feed's or recipe's pipe is never removed, and a pipe naming an unknown one is refused at write.
+  **The AI settings are configuration only** (`drr.yaml` top level, `DRR_AI_*`, `--ai-*`; Kong
+  fields are `Ai…`, since `toKebab` would print `AI…` as `aikey-file`): never in the store, never
+  readable or settable over `/api/*` or `/mcp`, and `drr_overview` omits the model as it does
+  `sorting.model`. The key comes from the key file only (`option.WithoutEnvironmentDefaults()`).
+  The cap and the counters are in memory per process and exact under concurrency.
 - **Categories** (D136; schema 8): a sorted article holds a `category_hits` row per
   answered branch **and per live ancestor of one**, rolled up at write, so a lane is one range
   scan and counts need no tree walk; an empty answer is one hit on the sentinel `NoCategory` = -1,
@@ -267,6 +288,10 @@ masked.
   write ceilings through the real handlers on 4 pinned cores. The search rows WARN, never FAIL:
   informational by the operator's decision (D77 (4)) until the production store passes about
   500,000 articles. A breach goes to the operator; no implementer loosens a budget.
+- **AI transforms.** `aitx/*_test.go` (spec, schema, compaction, apply, render, the engine and its cap
+  against an `httptest.Server` standing in for the Claude API: tests never reach the real one),
+  `mod/ai_test.go`, `cmd_transform_test.go`, `fetch_ai_test.go` (a fetch with and without a key),
+  `engine/transforms_test.go`, `mcp_config_test.go`, `serve_overview_test.go`.
 - **Categories.** `engine/categories_test.go` and `sorting_test.go` (tree, hits, counters, `cgen`),
   `sorter_test.go` (rounds, isolation and outages against an `httptest.Server` standing in for
   the Claude API: tests never reach the real one), `categorize_test.go`, `cmd_category_test.go`,

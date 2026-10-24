@@ -301,6 +301,9 @@ type fetchRun struct {
 	// the run so each feed's fetchURL can resolve its effective horizon (and the
 	// disabled gate) during the lock-free fan-out, before the pool is written.
 	dedupDays int
+	// ai is the process's AI engine and the transforms the snapshot read,
+	// nil when the process runs no #ai step (D140); concurrent-safe.
+	ai *aiRun
 }
 
 func (c *Feed) Fetch(ctx context.Context, run *fetchRun, buf []byte) {
@@ -333,6 +336,24 @@ func (c *Feed) Fetch(ctx context.Context, run *fetchRun, buf []byte) {
 		slog.Error("feed pipeline invalid; skipping fetch", "feed", c, "err", err)
 		c.fail(err.Error())
 		return
+	}
+	// The #ai steps' transforms resolve where the pipe does (spec §5.1,
+	// D140): one the store no longer holds, or holds but cannot parse,
+	// is a configuration error like a bad token, before any request. run.ai
+	// is nil only in a process with no usable engine, whose snapshot never
+	// hands the fan-out an #ai feed (skipAIFeeds): such a feed fails here
+	// rather than be stored without its cards. An engine that stops during
+	// the cycle keeps the posts already under way unchanged (D140).
+	if names := mod.AITransforms(pipe); len(names) > 0 {
+		for _, name := range names {
+			if run.ai == nil || run.ai.transforms[name] == nil {
+				err := fmt.Errorf("unknown AI transform %q", name)
+				slog.Error("feed pipeline invalid; skipping fetch", "feed", c, "err", err)
+				c.fail(err.Error())
+				return
+			}
+		}
+		ctx = mod.WithRewriter(ctx, run.ai.forFeed(c))
 	}
 	items, err := c.fetchURL(ctx, run, buf, compiled, eff.Ingest)
 	if err != nil {

@@ -181,6 +181,9 @@ func TestMCPConfigToolAnnotations(t *testing.T) {
 		"drr_remove_watch_rule": {false, true, false},
 		"drr_set_recipe":        {false, true, true},
 		"drr_remove_recipe":     {false, true, false},
+		"drr_list_transforms":   {true, false, true},
+		"drr_set_transform":     {false, true, true},
+		"drr_remove_transform":  {false, true, false},
 	}
 	if len(res.Tools) != len(want) {
 		t.Fatalf("%d tools, want %d", len(res.Tools), len(want))
@@ -359,5 +362,48 @@ func TestMCPRemoveCategoryRunsSeveralSessions(t *testing.T) {
 	var rm removeCategoryOut
 	if e := callConfig(t, cs, "drr_remove_category", map[string]any{"id": br["world"]}, &rm); e != "" || rm.Hits != 6 {
 		t.Fatalf("remove = %+v %q; want 6 hits over three sessions", rm, e)
+	}
+}
+
+// D140: the transform tools over the wire. A valid spec is stored and
+// listed, a bad one returns aitx.Parse's text without touching the store, and a
+// transform a feed's pipe names cannot be removed.
+func TestTransformMCPTools(t *testing.T) {
+	db, _ := setupTestDB(t)
+	cs := mcpSessionWith(t, addConfigTools)
+
+	var set transformOut
+	if e := callConfig(t, cs, "drr_set_transform", map[string]any{"name": "deals", "spec": aiTestSpec}, &set); e != "" {
+		t.Fatal(e)
+	}
+	if set.Name != "deals" || set.Spec != aiTestSpec {
+		t.Fatalf("set = %+v", set)
+	}
+	bad := callConfig(t, cs, "drr_set_transform", map[string]any{"name": "broken", "spec": "prompt: x\nfields: {}\n"}, nil)
+	if bad == "" {
+		t.Fatal("an invalid spec was accepted")
+	}
+	var list listTransformsOut
+	if e := callConfig(t, cs, "drr_list_transforms", map[string]any{}, &list); e != "" {
+		t.Fatal(e)
+	}
+	if len(list.Transforms) != 1 || list.Transforms[0].Name != "deals" || list.Transforms[0].Spec != aiTestSpec {
+		t.Fatalf("list = %+v, want only deals", list.Transforms)
+	}
+
+	seedFeed(t, db, &Feed{Title: "A", URL: "https://a.example/feed", Pipe: []string{"#ai name=deals", "#default"}})
+	e := callConfig(t, cs, "drr_remove_transform", map[string]any{"name": "deals"}, nil)
+	if !strings.Contains(e, "deals") || !strings.Contains(e, "feed") {
+		t.Fatalf("removing a referenced transform = %q, want the refusal naming the feed", e)
+	}
+	if e := callConfig(t, cs, "drr_remove_transform", map[string]any{"name": "nope"}, nil); !strings.Contains(e, "not found") {
+		t.Fatalf("removing an unknown transform = %q", e)
+	}
+	if e := callConfig(t, cs, "drr_set_transform", map[string]any{"name": "spare", "spec": aiTestSpec}, nil); e != "" {
+		t.Fatal(e)
+	}
+	var gone removedOut
+	if e := callConfig(t, cs, "drr_remove_transform", map[string]any{"name": "spare"}, &gone); e != "" || gone.Name != "spare" {
+		t.Fatalf("removing an unreferenced transform = %q, %+v", e, gone)
 	}
 }

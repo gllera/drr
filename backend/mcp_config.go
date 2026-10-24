@@ -163,7 +163,64 @@ func mcpRemoveRecipe(ctx context.Context, _ *mcp.CallToolRequest, in removeByNam
 	return nil, removedOut(in), nil
 }
 
-// addConfigTools registers the watch-rule and recipe tools (D93 decisions 7-9).
+// --- AI transforms (D140) -----------------------------------------------
+
+type transformOut struct {
+	Name string `json:"name" jsonschema:"The transform's name, the one a pipe step #ai name=<name> refers to."`
+	Spec string `json:"spec" jsonschema:"The stored specification, YAML: prompt, fields, template."`
+}
+
+type listTransformsIn struct{}
+
+type listTransformsOut struct {
+	Transforms []transformOut `json:"transforms" jsonschema:"Every stored AI transform, sorted by name."`
+}
+
+func mcpListTransforms(ctx context.Context, _ *mcp.CallToolRequest, _ listTransformsIn) (*mcp.CallToolResult, listTransformsOut, error) {
+	out := listTransformsOut{Transforms: []transformOut{}}
+	err := withDBCtx(ctx, false, func(ctx context.Context, db *DB) error {
+		ts, err := db.Transforms(ctx)
+		if err != nil {
+			return err
+		}
+		for _, t := range ts {
+			out.Transforms = append(out.Transforms, transformOut{Name: t.Name, Spec: t.Spec})
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, listTransformsOut{}, mcpToolErr("drr_list_transforms", err)
+	}
+	return nil, out, nil
+}
+
+type setTransformIn struct {
+	Name string `json:"name" jsonschema:"Transform name: lowercase letters, digits, - and _, starting with a letter or digit, at most 64 bytes. Setting an existing name replaces it."`
+	Spec string `json:"spec" jsonschema:"The specification, YAML with prompt (what to find in a post), fields (name: text|verbatim|link|image|bool, each optionally suffixed ?, or a list of scalar fields) and template (the HTML the answer is rendered through)."`
+}
+
+func mcpSetTransform(ctx context.Context, _ *mcp.CallToolRequest, in setTransformIn) (*mcp.CallToolResult, transformOut, error) {
+	err := withDBCtx(ctx, true, func(ctx context.Context, db *DB) error {
+		return setTransform(ctx, db, in.Name, []byte(in.Spec))
+	})
+	if err != nil {
+		return nil, transformOut{}, mcpToolErr("drr_set_transform", err)
+	}
+	return nil, transformOut(in), nil
+}
+
+func mcpRemoveTransform(ctx context.Context, _ *mcp.CallToolRequest, in removeByNameIn) (*mcp.CallToolResult, removedOut, error) {
+	err := withDBCtx(ctx, true, func(ctx context.Context, db *DB) error {
+		return removeTransform(ctx, db, in.Name)
+	})
+	if err != nil {
+		return nil, removedOut{}, mcpToolErr("drr_remove_transform", err)
+	}
+	return nil, removedOut(in), nil
+}
+
+// addConfigTools registers the watch-rule, recipe and AI-transform tools (D93
+// decisions 7-9, D140).
 func addConfigTools(s *mcp.Server) {
 	mcp.AddTool(s, &mcp.Tool{
 		Name:        "drr_list_watch_rules",
@@ -215,4 +272,33 @@ func addConfigTools(s *mcp.Server) {
 			OpenWorldHint:   new(false),
 		},
 	}, mcpRemoveRecipe)
+
+	mcp.AddTool(s, &mcp.Tool{
+		Name:        "drr_list_transforms",
+		Title:       "List AI transforms",
+		Description: "List the stored AI transforms (name and YAML specification), sorted by name. A transform is what a pipe step `#ai name=<name>` applies to a post. Reads the store only — no outbound requests, nothing is modified.",
+		Annotations: readOnlyTool(false),
+	}, mcpListTransforms)
+
+	mcp.AddTool(s, &mcp.Tool{
+		Name:        "drr_set_transform",
+		Title:       "Set an AI transform",
+		Description: "Add or replace an AI transform, validated like `drr transform set`. WRITES the store; no model is called and nothing runs until a feed's pipe names it with `#ai name=<name>`. An identical spec is a no-op. Briefly takes the store lock, so it can report that the store is busy mid-fetch-cycle; retry then.",
+		Annotations: &mcp.ToolAnnotations{
+			DestructiveHint: new(true), // overwrites a transform of the same name
+			IdempotentHint:  true,
+			OpenWorldHint:   new(false),
+		},
+	}, mcpSetTransform)
+
+	mcp.AddTool(s, &mcp.Tool{
+		Name:        "drr_remove_transform",
+		Title:       "Remove an AI transform",
+		Description: "Remove an AI transform. WRITES the store. Refuses one a feed's pipe or a recipe still names (change those first); an unknown name is an error. Briefly takes the store lock, so it can report that the store is busy mid-fetch-cycle; retry then.",
+		Annotations: &mcp.ToolAnnotations{
+			DestructiveHint: new(true),
+			IdempotentHint:  false,
+			OpenWorldHint:   new(false),
+		},
+	}, mcpRemoveTransform)
 }

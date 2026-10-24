@@ -3,23 +3,21 @@ package main
 import (
 	"bytes"
 	"context"
-	"crypto/x509"
 	"errors"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/url"
-	"os"
 	"slices"
 	"strings"
 	"syscall"
 	"time"
-	"unicode"
 
 	"github.com/anthropics/anthropic-sdk-go"
 	"github.com/anthropics/anthropic-sdk-go/option"
 
+	"drr/aitx"
 	"drr/engine"
 	"drr/internal/jsonx"
 )
@@ -63,7 +61,7 @@ const categorizeSystemPrompt = `You sort RSS articles into a fixed topic tree. E
 // the batch: a refused key (401, 403), billing (402), a model the API does
 // not serve (404), or a transport failure no retry mends (a certificate
 // that does not verify, expired ones aside, a URL the transport cannot send
-// to; permanentTransportFailure, D136). A round stops on it
+// to; aitx.PermanentTransportFailure, D136). A round stops on it
 // and marks nothing unsortable (spec §4).
 var errCategorizeConfig = errors.New("categorize: configuration")
 
@@ -82,25 +80,7 @@ var errCategorizeTransient = errors.New("categorize: temporary API error")
 // the key is trimmed of surrounding whitespace, and an empty key or one with
 // whitespace inside is refused, since a header value can never carry it.
 func loadAPIKey(path string) (string, error) {
-	fi, err := os.Stat(path)
-	if err != nil {
-		return "", fmt.Errorf("categorize key file %s: %w", path, err)
-	}
-	if m := fi.Mode().Perm(); m&0o006 != 0 {
-		return "", fmt.Errorf("categorize key file %s: readable or writable by others (mode %04o); restrict it to its owner and group", path, m)
-	}
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		return "", fmt.Errorf("categorize key file %s: %w", path, err)
-	}
-	key := strings.TrimSpace(string(raw))
-	if key == "" {
-		return "", fmt.Errorf("categorize key file %s: empty", path)
-	}
-	if strings.ContainsFunc(key, unicode.IsSpace) {
-		return "", fmt.Errorf("categorize key file %s: key contains whitespace", path)
-	}
-	return key, nil
+	return aitx.LoadKey(path, "categorize key file")
 }
 
 // treePath is one branch as the model sees it: its a/b/c path and its
@@ -326,14 +306,14 @@ func (c *classifier) classify(ctx context.Context, tree []treePath, scope *treeP
 // §5.1, D136). A 404 on the Messages endpoint is a model the
 // account cannot use (or a wrong base URL), and 402 (billing) joins spec
 // §5.1's 401 and 403: no batch can fix any of them, nor a transport failure
-// no retry mends (permanentTransportFailure). The statuses the SDK retries
+// no retry mends (aitx.PermanentTransportFailure). The statuses the SDK retries
 // (408, 409, 429, 5xx) and the transport's other failures are temporary
 // (errCategorizeTransient). A 400 is a failed call, which a batch's split
 // isolation turns into an outage when it is not the batch's fault.
 func (c *classifier) callError(err error) error {
 	var apiErr *anthropic.Error
 	if !errors.As(err, &apiErr) {
-		if permanentTransportFailure(err) {
+		if aitx.PermanentTransportFailure(err) {
 			return fmt.Errorf("%w: the Claude API cannot be reached as configured: %w", errCategorizeConfig, err)
 		}
 		if transportFailure(err) {
@@ -353,47 +333,6 @@ func (c *classifier) callError(err error) error {
 		return fmt.Errorf("%w: %w", errCategorizeTransient, err)
 	}
 	return fmt.Errorf("categorize: %w", err)
-}
-
-// permanentTransportFailure reports a transport failure no retry can mend
-// and no passing condition can heal (D136), by type, never by
-// message: a server certificate that names another host or chains to no
-// trusted authority (or is invalid in another way than by its dates), or a
-// request the transport refused to send because its URL is unusable, which
-// the http.Client reports as a *url.Error whose cause is no network error and
-// whose URL does not parse, names a scheme other than http and https, or has
-// no host. The last test is the URL's own, not just the cause's type: a
-// temporary failure can surface with a cause that is no net.Error too (an
-// HTTP/2 stream's), and a configuration error stops sorting until drr
-// restarts, so only a cause that cannot heal on its own may be one. A host
-// the resolver says does not exist (a resolver can answer NXDOMAIN before the
-// network is up), an expired or not-yet-valid certificate (a host that boots
-// with a wrong clock heals once NTP syncs), a refused connection, a reset, a
-// resolver failing or timing out, a deadline and an EOF stay temporary
-// (transportFailure).
-func permanentTransportFailure(err error) bool {
-	var (
-		unknownCA x509.UnknownAuthorityError
-		badHost   x509.HostnameError
-		badCert   x509.CertificateInvalidError
-	)
-	if errors.As(err, &unknownCA) || errors.As(err, &badHost) {
-		return true
-	}
-	if errors.As(err, &badCert) {
-		return badCert.Reason != x509.Expired
-	}
-	var ue *url.Error
-	if !errors.As(err, &ue) {
-		return false
-	}
-	var netErr net.Error
-	if errors.As(ue.Err, &netErr) || errors.Is(ue.Err, io.EOF) || errors.Is(ue.Err, io.ErrUnexpectedEOF) ||
-		errors.Is(ue.Err, context.DeadlineExceeded) || errors.Is(ue.Err, context.Canceled) {
-		return false
-	}
-	u, perr := url.Parse(ue.URL)
-	return perr != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == ""
 }
 
 // transportFailure reports an error that came from the connection rather

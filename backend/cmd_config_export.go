@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 
+	"drr/aitx"
 	"drr/engine"
 	"drr/internal/jsonx"
 )
@@ -48,6 +49,10 @@ type configDoc struct {
 	// belongs to the store the rules land in, so an import stamps it
 	// apply-forward there, exactly as `drr watch set` does.
 	Watch map[string]string `json:"watch,omitempty"`
+	// Transforms is the AI transform set: name → spec text (D140). Import
+	// parses each with aitx.Parse before anything is written and applies them
+	// before the recipes and feeds whose pipes name them.
+	Transforms map[string]string `json:"transforms,omitempty"`
 	// Categories is the category tree, depth first (every branch follows its
 	// parent, siblings keep their order), each by its a/b/c path. No ids and no
 	// counters travel: an id is store-local and import matches branches by path
@@ -128,6 +133,17 @@ func buildConfigDoc(ctx context.Context, db *DB) (configDoc, error) {
 			watch[r.Name] = r.Spec
 		}
 	}
+	tfs, err := db.Transforms(ctx)
+	if err != nil {
+		return configDoc{}, err
+	}
+	var transforms map[string]string
+	if len(tfs) > 0 {
+		transforms = make(map[string]string, len(tfs))
+		for _, tf := range tfs {
+			transforms[tf.Name] = tf.Spec
+		}
+	}
 	cats, err := db.Categories(ctx)
 	if err != nil {
 		return configDoc{}, err
@@ -183,6 +199,7 @@ func buildConfigDoc(ctx context.Context, db *DB) (configDoc, error) {
 		DedupDays:       dd,
 		Recipes:         recipes,
 		Watch:           watch,
+		Transforms:      transforms,
 		Categories:      tree,
 		CategorySources: treeSrc,
 		Feeds:           feeds,
@@ -215,7 +232,7 @@ func (o *ImportAllCmd) Run() error {
 }
 
 // applyConfigDoc validates the WHOLE document before mutating anything, then
-// applies it: store default → recipes → watch rules → feeds. Like applyViews, a late
+// applies it: store default → transforms → recipes → watch rules → feeds. Like applyViews, a late
 // failure returns its error, which rolls the write session back, so the store
 // stays exactly at its pre-import state.
 func applyConfigDoc(ctx context.Context, db *DB, doc *configDoc) error {
@@ -225,12 +242,18 @@ func applyConfigDoc(ctx context.Context, db *DB, doc *configDoc) error {
 	// Recipes must validate before the feeds that reference them, and a feed
 	// may name a recipe this document introduces — so stage the merged map and
 	// validate feeds against THAT, not against the store's current recipes.
-	recipes, err := db.Recipes(ctx)
+	refs, err := loadPipeRefs(ctx, db)
 	if err != nil {
 		return err
 	}
+	recipes := refs.recipes
+	// The document's transforms count too: they are stored before the
+	// recipes and feeds that name them (D140).
+	for name := range doc.Transforms {
+		refs.transforms[name] = true
+	}
 	for name, r := range doc.Recipes {
-		norm, err := normalizeRecipe(name, r)
+		norm, err := normalizeRecipe(name, r, refs.transforms)
 		if err != nil {
 			return fmt.Errorf("recipe %q: %w", name, err)
 		}
@@ -254,7 +277,7 @@ func applyConfigDoc(ctx context.Context, db *DB, doc *configDoc) error {
 		seen[f.URL] = true
 		ch := &Feed{}
 		writeConfig(ch, *f)
-		if err := normalizeFeed(ch, recipes); err != nil {
+		if err := normalizeFeed(ch, refs); err != nil {
 			return fmt.Errorf("feed %q: %w", f.Title, err)
 		}
 		staged = append(staged, ch)
@@ -265,6 +288,14 @@ func applyConfigDoc(ctx context.Context, db *DB, doc *configDoc) error {
 	for _, name := range slices.Sorted(maps.Keys(doc.Watch)) {
 		if err := validateWatchRule(name, doc.Watch[name]); err != nil {
 			return err
+		}
+	}
+
+	// Transforms too: one that will not parse must fail the import, not land
+	// in the store for the step to refuse on every fetch (D140).
+	for _, name := range slices.Sorted(maps.Keys(doc.Transforms)) {
+		if _, err := aitx.Parse(name, []byte(doc.Transforms[name])); err != nil {
+			return badRequest{err}
 		}
 	}
 
@@ -286,6 +317,11 @@ func applyConfigDoc(ctx context.Context, db *DB, doc *configDoc) error {
 	// --- apply (validation passed) ---
 	if err := db.SetDedupDays(ctx, doc.DedupDays); err != nil {
 		return err
+	}
+	for _, name := range slices.Sorted(maps.Keys(doc.Transforms)) {
+		if _, err := db.PutTransform(ctx, name, doc.Transforms[name]); err != nil {
+			return fmt.Errorf("transform %q: %w", name, err)
+		}
 	}
 	// PutRecipe writes only a recipe that differs from the stored one (the
 	// in-memory default included), so an unchanged default stays unstored.

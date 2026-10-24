@@ -20,7 +20,7 @@ import { FAIL_STREAK_CRIT, STALE_AFTER_SEC, STALE_CRIT_SEC } from "../format.gen
 import * as nav from "../nav"
 import * as refresh from "../refresh"
 import { readSSE } from "../sse"
-import type { FeedProgress } from "./types"
+import type { FeedProgress, FetchDone } from "./types"
 
 export type Feed = data.Feed
 export type Grade = "" | "warn" | "crit"
@@ -196,11 +196,7 @@ export function applyFeedResult(rows: HealthRows, p: FeedProgress): void {
    setAge(rows, now)
    if (p.new > 0) {
       rows.lastNew.textContent = fmtTime(now, "—")
-      if (!rows.fresh) {
-         rows.fresh = el("p", "srr-info-new")
-         rows.notes.prepend(rows.fresh)
-      }
-      rows.fresh.textContent = p.new === 1 ? "1 new article" : `${p.new} new articles`
+      setFresh(rows, p.new === 1 ? "1 new article" : `${p.new} new articles`)
    }
    if (rows.failed) {
       removeRow(rows.failed)
@@ -211,6 +207,21 @@ export function applyFeedResult(rows: HealthRows, p: FeedProgress): void {
    rows.error?.remove()
    rows.error = null
 }
+
+// The "N new articles" line, first of the notes: created on first use, then
+// rewritten. A skipped feed's line takes the same slot (fetchNow).
+function setFresh(rows: HealthRows, text: string): void {
+   if (!rows.fresh) {
+      rows.fresh = el("p", "srr-info-new")
+      rows.notes.prepend(rows.fresh)
+   }
+   rows.fresh.textContent = text
+}
+
+// What a `done` frame naming this feed in skipped says: the server did not
+// fetch it, so the rows stay as they are (D140, spec §5.5).
+const NOT_FETCHED_AI =
+   "Not fetched: this feed uses #ai and the server's AI transforms are off (no ai-key-file, or a configuration error)."
 
 // A built status section: the element, its live rows, and `abort`, which the
 // host dialog calls on close so a stream in flight dies with the card
@@ -325,7 +336,9 @@ export function buildFeedHealth(ch: Feed): FeedHealth {
 // POST /api/fetch?id=<id> and follow its stream into the Health rows. A
 // failure before the stream (a 409 while the loop holds the lock, the API
 // gone) is the reader's ApiError: its message goes in the error box, except
-// the "session" kind, whose prompt is the model's (api.ts set it). Every
+// the "session" kind, whose prompt is the model's (api.ts set it). A `done`
+// that names the feed in skipped (it uses #ai and the server's AI transforms
+// are off, D140) is no fetch: one plain line says so. Every
 // stream that opened ends in one refresh request — the truth the rows
 // anticipate — whether it closed with `done`, `error` or nothing. After an
 // abort (the host dialog closed) nothing here touches the section.
@@ -356,6 +369,9 @@ export async function fetchNow(
          } else if (ev.event === "error") {
             const d = ev.data as { error?: unknown } | null
             setInfoError(rows, d !== null && typeof d?.error === "string" ? d.error : "The fetch failed")
+         } else if (ev.event === "done") {
+            const d = ev.data as Partial<FetchDone> | null
+            if (d !== null && Array.isArray(d?.skipped) && d.skipped.includes(ch.id)) setFresh(rows, NOT_FETCHED_AI)
          }
       })
    } catch (e) {

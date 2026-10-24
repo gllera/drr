@@ -34,6 +34,8 @@ import (
 type McpCmd struct {
 	Cycle cycleFlags `embed:"" group:"Fetch-cycle flags:"`
 	Net   netFlags   `embed:"" group:"Network flags:"`
+	// AI runs the #ai steps of drr_fetch and drr_preview_feed (D140).
+	AI aiFlags `embed:"" group:"AI transform flags:"`
 
 	// excludeFilter: the feeds drr_fetch never fetches in this process (D13),
 	// from the same DRR_FETCH_EXCLUDE_FEED/_TAG env as the loop.
@@ -41,6 +43,10 @@ type McpCmd struct {
 }
 
 func (o *McpCmd) Run() error {
+	if err := installAI(o.AI); err != nil {
+		return err
+	}
+	defer logAIUsage()
 	fetchExclusions = o.excludeFilter
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()

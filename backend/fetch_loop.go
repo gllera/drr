@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"drr/aitx"
 	"drr/engine"
 	"drr/mod"
 	"errors"
@@ -12,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime/debug"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -148,10 +150,19 @@ func cycleContext(stop context.Context) (cycleCtx context.Context, end func()) {
 // its idle keep-alive sockets on return rather than letting them linger ~90s
 // (IdleConnTimeout), so rapid re-triggers don't pile up orphaned connections.
 func runOnDemandCycle(ctx context.Context, only []int, waiting func(), onFeed func(feedProgress)) error {
+	_, err := onDemandCycle(ctx, only, waiting, onFeed)
+	return err
+}
+
+// onDemandCycle is runOnDemandCycle that also returns the feeds the cycle
+// skipped because they run #ai and the process runs no #ai step (no
+// ai-key-file, or an engine a configuration error stopped; D140), which
+// drr_fetch and the fetch stream's `done` report.
+func onDemandCycle(ctx context.Context, only []int, waiting func(), onFeed func(feedProgress)) (skippedAI []int, err error) {
 	stop := fetchCycles.stopContext()
 	release, err := fetchCycles.acquire(ctx, stop, waiting)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer release()
 	cycleCtx, end := cycleContext(stop)
@@ -159,7 +170,11 @@ func runOnDemandCycle(ctx context.Context, only []int, waiting func(), onFeed fu
 	client := newFetchClient(globals.Workers)
 	defer client.CloseIdleConnections()
 	fc := &FetchCmd{only: only}
-	return runCycleSafe("fetch cycle", func() error { return fc.runFetch(cycleCtx, client, onFeed) })
+	err = runCycleSafe("fetch cycle", func() (err error) {
+		skippedAI, err = fc.runFetch(cycleCtx, client, onFeed)
+		return err
+	})
+	return skippedAI, err
 }
 
 // runFeedFetch runs one feed's fetch and converts a panic in the (third-party,
@@ -282,7 +297,7 @@ func (o *FetchCmd) fetchLoop(ctx context.Context, client *http.Client) error {
 			return err
 		}
 		defer release()
-		return runCycleSafe("fetch cycle", func() error { return o.runFetch(ctx, client, nil) })
+		return runCycleSafe("fetch cycle", func() error { _, err := o.runFetch(ctx, client, nil); return err })
 	}
 	for {
 		release, err := fetchCycles.acquire(ctx, ctx, nil)
@@ -298,7 +313,7 @@ func (o *FetchCmd) fetchLoop(ctx context.Context, client *http.Client) error {
 		// The loop stops starting new cycles at once on SIGTERM (the ctx checks
 		// here), but the cycle in flight runs on under cycleContext.
 		cycleCtx, end := cycleContext(ctx)
-		err = runCycleSafe("fetch cycle", func() error { return o.runFetch(cycleCtx, client, nil) })
+		err = runCycleSafe("fetch cycle", func() error { _, err := o.runFetch(cycleCtx, client, nil); return err })
 		end()
 		release()
 		if err != nil {
@@ -367,6 +382,9 @@ type fetchResults struct {
 	// alerts tracks the committed sessions' alert deliveries, which run after
 	// their workers gave back their slots; runFetch waits for them last.
 	alerts sync.WaitGroup
+	// skippedAI is the feeds the snapshot left out because they run #ai and
+	// the process runs no #ai step (skipAIFeeds, D140), ascending.
+	skippedAI []int
 	// started and cpu0 are the cycle's wall clock and the process's reaped
 	// child CPU at its start; the "fetch complete" line reports the deltas
 	// (D105). The CPU delta is process-wide, asset leader jobs included.
@@ -470,14 +488,19 @@ func (r *fetchResults) err() error {
 // feeds (objects the fan-out mutates), the recipes, the store dedup default,
 // the seen-pool view of those feeds, the store's fetched_at — the first value
 // of the cycle's stamp floor (D1, D75) — and the compiled watch rules the
-// feeds' articles are pre-matched against (D77).
+// feeds' articles are pre-matched against (D77). With the process's usable AI
+// engine (engine, read once per cycle) it holds the parsed transforms; without
+// one, skippedAI is the #ai feeds left out of feeds (D140).
 type fetchSnapshot struct {
-	feeds     []*Feed
-	recipes   map[string]Recipe
-	dedupDays int
-	seen      *seenPool
-	fetchedAt int64
-	watch     *engine.Watchlist
+	feeds      []*Feed
+	recipes    map[string]Recipe
+	dedupDays  int
+	seen       *seenPool
+	fetchedAt  int64
+	watch      *engine.Watchlist
+	engine     *aitx.Engine
+	transforms map[string]*aitx.Transform
+	skippedAI  []int
 }
 
 // runFetch runs one fetch cycle over every feed, invoking onFeed (if non-nil)
@@ -505,8 +528,10 @@ type fetchSnapshot struct {
 // runFetch returns once the cycle's alerts are out. A feed
 // whose session fails costs only that feed's cycle: the others commit, the
 // cycle end runs, and runFetch returns the first such error joined with the
-// cycle end's own.
-func (o *FetchCmd) runFetch(ctx context.Context, client *http.Client, onFeed func(feedProgress)) error {
+// cycle end's own. skippedAI is the feeds the snapshot left out because they
+// run #ai and the process runs no #ai step (D140), ascending, for the
+// on-demand cycles' reports; nil when the snapshot failed.
+func (o *FetchCmd) runFetch(ctx context.Context, client *http.Client, onFeed func(feedProgress)) (skippedAI []int, err error) {
 	res := &fetchResults{started: time.Now(), cpu0: childCPU()}
 	// Deliveries never outlive the cycle, even one whose end panics: the wait
 	// below is the normal path, this one the panic's (a no-op after it).
@@ -523,14 +548,15 @@ func (o *FetchCmd) runFetch(ctx context.Context, client *http.Client, onFeed fun
 	now := time.Now().UTC().Unix()
 	snap, err := o.snapshot(ctx, now)
 	if err != nil {
-		return err
+		return nil, err
 	}
+	res.skippedAI = snap.skippedAI
 	// D1/D75: no feed session stamps below the fetched_at the snapshot saw
 	// (fetched_at is non-decreasing), and each raises the floor for the next.
 	res.stampFloor.Store(snap.fetchedAt)
 	res.watch = snap.watch
 	if err := o.fanOut(ctx, client, now, snap, onFeed, res); err != nil {
-		return err
+		return res.skippedAI, err
 	}
 	res.progress.setSaving()
 	closeErr := o.closeCycle(ctx, res)
@@ -541,19 +567,34 @@ func (o *FetchCmd) runFetch(ctx context.Context, client *http.Client, onFeed fun
 	// Alerts still being delivered hold no slot, no lock and not the cycle
 	// end; the cycle still returns only once they are out.
 	res.alerts.Wait()
-	return errors.Join(res.err(), closeErr)
+	return res.skippedAI, errors.Join(res.err(), closeErr)
 }
 
 // snapshot is the cycle's read scope: the feed selection (the GUI single-feed
 // fetch o.only, the include/exclude filter, or every feed — with the backoff
 // clock at now) and copies of everything the fan-out reads. The scope ends
 // when this returns; the fan-out then runs over the copied feeds with no store
-// scope open.
+// scope open. A process with no usable AI engine (no ai-key-file, or one a
+// configuration error stopped, D140) drops the #ai feeds from the
+// selection before anything else of them is read (skipAIFeeds); one with an
+// engine reads the transforms its feeds' #ai steps run (D140).
 func (o *FetchCmd) snapshot(ctx context.Context, now int64) (*fetchSnapshot, error) {
 	var snap *fetchSnapshot
+	eng, why := usableAI()
 	err := withDBCtx(ctx, false, func(ctx context.Context, db *DB) error {
 		feeds, err := o.selectFeeds(ctx, db, now)
 		if err != nil {
+			return err
+		}
+		recipes, err := db.Recipes(ctx)
+		if err != nil {
+			return err
+		}
+		var transforms map[string]*aitx.Transform
+		var skipped []int
+		if eng == nil {
+			feeds, skipped = skipAIFeeds(feeds, recipes, why)
+		} else if transforms, err = loadTransforms(ctx, db); err != nil {
 			return err
 		}
 		ids := make([]int, len(feeds))
@@ -561,10 +602,6 @@ func (o *FetchCmd) snapshot(ctx context.Context, now int64) (*fetchSnapshot, err
 			ids[i] = ch.id
 		}
 		seen, err := db.seenSnapshot(ctx, ids)
-		if err != nil {
-			return err
-		}
-		recipes, err := db.Recipes(ctx)
 		if err != nil {
 			return err
 		}
@@ -580,16 +617,42 @@ func (o *FetchCmd) snapshot(ctx context.Context, now int64) (*fetchSnapshot, err
 			return err
 		}
 		snap = &fetchSnapshot{
-			feeds:     feeds,
-			recipes:   recipes,
-			dedupDays: set.DedupDays,
-			seen:      seen,
-			fetchedAt: set.FetchedAt,
-			watch:     watch,
+			feeds:      feeds,
+			recipes:    recipes,
+			dedupDays:  set.DedupDays,
+			seen:       seen,
+			fetchedAt:  set.FetchedAt,
+			watch:      watch,
+			engine:     eng,
+			transforms: transforms,
+			skippedAI:  skipped,
 		}
 		return nil
 	})
 	return snap, err
+}
+
+// skipAIFeeds is the rule of a process that runs no #ai step, why says why
+// (spec §5.5, D140): a feed whose effective pipe has an #ai
+// step, its own or its recipe's, is never fetched there, so none of its fetch
+// state moves (no request, no attempt, no failure, no validators, no seen
+// rows) and the next process with a working key fetches it as if nothing had
+// happened. It returns the other feeds and the skipped ids, ascending, and
+// says which it skipped and why once per run (warnAISkip).
+func skipAIFeeds(feeds []*Feed, recipes map[string]Recipe, why string) (rest []*Feed, skipped []int) {
+	rest = slices.DeleteFunc(feeds, func(ch *Feed) bool {
+		eff := effectiveRecipe(recipes, ch.Recipe, Recipe{Ingest: ch.Ingest, Pipe: ch.Pipe, Secrets: ch.Secrets})
+		if len(mod.AITransforms(eff.Pipe)) == 0 {
+			return false
+		}
+		skipped = append(skipped, ch.id)
+		return true
+	})
+	if len(skipped) > 0 {
+		slices.Sort(skipped)
+		warnAISkip(why, skipped)
+	}
+	return rest, skipped
 }
 
 // fanOut runs one worker per snapshot feed, globals.Workers at a time behind
@@ -663,6 +726,9 @@ func (o *FetchCmd) fanOut(ctx context.Context, client *http.Client, now int64, s
 		// write session.
 		seen:      snap.seen,
 		dedupDays: snap.dedupDays,
+	}
+	if snap.engine != nil {
+		run.ai = &aiRun{engine: snap.engine, transforms: snap.transforms}
 	}
 
 	// Live stats on the terminal status line while the cycle runs (feeds

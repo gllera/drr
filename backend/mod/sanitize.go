@@ -45,6 +45,7 @@ var (
 	rePreloadToken = regexp.MustCompile(`(?i)^(none|metadata|auto)$`)
 	reTTSTimes     = regexp.MustCompile(`^[0-9]+(\.[0-9]+)?(,[0-9]+(\.[0-9]+)?)*$`)
 	reTTSIndex     = regexp.MustCompile(`^[0-9]{1,4}$`)
+	reDrrHook      = regexp.MustCompile(`^(card|photo|product|prices|price|old|discount|note|where|buy|sep)$`)
 	reLangAttr     = regexp.MustCompile(`[a-zA-Z]{2,20}`)
 	reElementID    = regexp.MustCompile(`^[A-Za-z][\w:.-]{0,63}$`)
 	reMapName      = regexp.MustCompile(`^([\p{L}\p{N}_-]+)$`)
@@ -137,6 +138,12 @@ var sanitizePolicy = sync.OnceValue(func() *bluemonday.Policy {
 		"table", "tr", "td", "th", "caption", "figure", "figcaption",
 		"article", "section", "aside", "summary", "details",
 		"h1", "h2", "h3", "h4", "h5", "h6")
+
+	// D140: data-drr hooks are the styling handles of an AI transform's
+	// card (the reader styles them inside the article body, styles.css). A
+	// fixed value set on the few elements a card template uses; no markup,
+	// URL or script surface.
+	policy.AllowAttrs("data-drr").Matching(reDrrHook).OnElements("section", "img", "p", "span", "s", "hr", "a")
 
 	policy.RequireParseableURLs(true)
 	policy.AllowRelativeURLs(true)

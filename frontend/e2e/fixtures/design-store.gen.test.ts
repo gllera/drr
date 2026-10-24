@@ -132,6 +132,29 @@ const RTL_BODY =
    "<p>تتغير طريقة القراءة عندما ينتقل النص من الورق إلى الشاشة. يصبح طول السطر وحجم الخط والمسافة بين الأسطر أهم من أي زخرفة.</p>" +
    "<p>هذه المقالة موجودة لاختبار اتجاه النص من اليمين إلى اليسار، وللتأكد من أن القارئ يعلن لغة المقالة الصحيحة بدلاً من وراثة الإنجليزية.</p>"
 
+const DEAL_TITLE = "Cafetera Cecotec Power Espresso por solo 30,99 €"
+
+// D140: the card an AI transform writes, published directly (no AI step):
+// two offers split by a rule, then an in-store one (no buy link, a `where`).
+function dealBody(img: string): string {
+   const card = (price: string, old: string, off: string, note: string) =>
+      `<section data-drr="card"><img data-drr="photo" src="${img}" alt="Cafetera">` +
+      `<p data-drr="product">Cafetera Cecotec Power Espresso 20</p>` +
+      `<p data-drr="prices"><span data-drr="price">${price}</span> <s data-drr="old">${old}</s> <span data-drr="discount">${off}</span></p>` +
+      note +
+      `<a data-drr="buy" href="https://example.com/oferta" target="_blank" rel="noopener noreferrer">Comprar</a></section>`
+   return (
+      card("30,99 €", "49,99 €", "-38%", `<p data-drr="note">(Los pasos están en el artículo original)</p>`) +
+      `<hr data-drr="sep">` +
+      card("19,99 €", "34,99 €", "-43%", "") +
+      `<hr data-drr="sep">` +
+      `<section data-drr="card"><img data-drr="photo" src="${img}" alt="Pizza">` +
+      `<p data-drr="product">Pizza congelada 4 quesos</p>` +
+      `<p data-drr="prices"><span data-drr="price">1,00 €</span></p>` +
+      `<p data-drr="where">Mañana llega a Lidl, solo en tienda.</p></section>`
+   )
+}
+
 interface StateLike {
    instance: string
    last_id: number
@@ -187,6 +210,7 @@ describe("design fixture data dir", () => {
          ]),
          "/news.xml": rss("World News", [{ title: "Election results", body: "<p>News.</p>", guid: "n1", ageH: 2 }]),
          "/food.xml": rss("Cooking Weekly", [{ title: "Best bread", body: "<p>Bread.</p>", guid: "f1", ageH: 52 }]),
+         "/deal.png": { body: gradientPng(640, 480), type: "image/png" },
          "/lead.png": { body: gradientPng(960, 540), type: "image/png" },
          "/gone.xml": rss("Soon Deleted", [{ title: "Vanishing source", body: "<p>Gone.</p>", guid: "g1", ageH: 28 }]),
          // /broken.xml resolves validly (empty) at `feed add` time — the backend
@@ -203,6 +227,11 @@ describe("design fixture data dir", () => {
             { title: RICH_TITLE, body: richBody(`${feeds.url}/lead.png`), guid: "l1", ageH: 6 },
             { title: RTL_TITLE, body: RTL_BODY, guid: "l2", ageH: 9 },
          ]),
+      )
+
+      feeds.set(
+         "/deals.xml",
+         rss("Deals", [{ title: DEAL_TITLE, body: dealBody(`${feeds.url}/deal.png`), guid: "d1", ageH: 18 }]),
       )
 
       const d = await startDrr({ dir: OUT })
@@ -226,6 +255,7 @@ describe("design fixture data dir", () => {
             "-p",
             "#selfhost",
          )
+         await d.drr("feed", "add", "-t", "Deals", "-u", `${feeds.url}/deals.xml`, "-p", "#default", "-p", "#selfhost")
          await d.drr("watch", "set", WATCH_RULE, WATCH_SPEC)
          feeds.remove("/broken.xml") // now 404s → drr fetch records the ferr
          await d.drr("fetch")
@@ -238,6 +268,8 @@ describe("design fixture data dir", () => {
          const rtlPos = idOf(first.cards, RTL_TITLE)
          expect(richPos).toBeTypeOf("number")
          expect(rtlPos).toBeTypeOf("number")
+         const dealPos = idOf(first.cards, DEAL_TITLE)
+         expect(dealPos).toBeTypeOf("number")
          for (const id of [richPos!, rtlPos!]) await api(d, `api/saved?i=${first.i}`, { id, saved: true })
 
          // Removing the "gone" feed deletes its articles (spec §3.5): their ids
@@ -254,10 +286,18 @@ describe("design fixture data dir", () => {
          // Diagnostics (streamed during the gated run) so the derivation is auditable.
          console.log("[design-fixture] feeds:", JSON.stringify(st.feeds))
          console.log("[design-fixture] cards:", cards.map((c) => `${c.id}:f${c.f}:${c.t.slice(0, 18)}`).join(" | "))
-         console.log("[design-fixture] derived:", { ferrToken, goneId, longTitlePos, richPos, rtlPos, newestPos })
+         console.log("[design-fixture] derived:", {
+            ferrToken,
+            goneId,
+            longTitlePos,
+            richPos,
+            rtlPos,
+            dealPos,
+            newestPos,
+         })
 
-         expect(first.cards).toHaveLength(7)
-         expect(cards).toHaveLength(6) // the gone feed's one article left with it
+         expect(first.cards).toHaveLength(8)
+         expect(cards).toHaveLength(7) // the gone feed's one article left with it
          expect(cards.some((c) => c.f === Number(goneId))).toBe(false)
          expect(st.last_id).toBeGreaterThan(cards.length - 1) // the gap: more ids allocated than articles left
          expect(ferrToken).toBeTypeOf("string")
@@ -286,7 +326,7 @@ describe("design fixture data dir", () => {
 
          expect(await d.drr("store", "check")).toMatch(/^store check: ok/m)
 
-         const targets = { sampleTag: "topics", ferrToken, longTitlePos, richPos, rtlPos, newestPos }
+         const targets = { sampleTag: "topics", ferrToken, longTitlePos, richPos, rtlPos, dealPos, newestPos }
          writeFileSync(join(OUT, "design.json"), JSON.stringify(targets, null, 2))
          expect(JSON.parse(readFileSync(join(OUT, "design.json"), "utf8"))).toEqual(targets)
       } finally {

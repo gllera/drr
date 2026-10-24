@@ -16,6 +16,10 @@
    --border: #cbc7be; /* component edges (cards / menus) — a touch stronger than --faint */
    --hover: rgba(0, 0, 0, 0.04);
    --accent: #b35650;
+   /* The deal card's discount pill (styles.css [data-drr="discount"], D140):
+      white on a green, >=4.5:1 in every theme. */
+   --deal: #2e7d32;
+   --deal-ink: #ffffff;
    /* The row swipe's action panels (styles.css [data-swipe]): Gmail's cues, a
       blue for the read toggle and an amber for ★ Saved, both carrying a white
       glyph. Affordance colours, not palette — nothing else may use them. */
@@ -135,6 +139,7 @@
       --muted: #555;
       --faint: #999;
       --border: #777;
+      --deal: #1b5e20;
    }
 }
 @media screen and (prefers-contrast: more) and (prefers-color-scheme: dark) {
@@ -160,6 +165,8 @@
       --border: #383734;
       --hover: rgba(255, 255, 255, 0.05);
       --accent: #d4847e;
+      --deal: #81c784;
+      --deal-ink: #0c1a0d;
       --swipe-read: #1967d2;
       --swipe-save: #c47f00;
       --shadow: 0 1px 2px rgba(0, 0, 0, 0.4), 0 12px 28px rgba(0, 0, 0, 0.55);

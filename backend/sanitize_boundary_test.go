@@ -32,6 +32,9 @@ func TestSanitizeGap(t *testing.T) {
 		// #readability replaces the content with the page it fetches: after
 		// #sanitize, that page is stored as fetched.
 		{"#readability after #default", []string{"#default", "#readability"}, false, "#readability runs after #default"},
+		// #ai's card is the model's words over the post (D140).
+		{"#ai after #default", []string{"#default", "#ai name=x"}, false, "#ai runs after #default"},
+		{"#ai after #sanitize, then sanitized", []string{"#sanitize", "#ai name=x", "#sanitize"}, false, ""},
 		{"#readability after #sanitize, then sanitized", []string{"#sanitize", "#readability", "#sanitize"}, false, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -203,5 +206,21 @@ func TestFetchSnapshotWarnsOncePerStoredSanitizerGap(t *testing.T) {
 	}
 	if got := logs.String(); countGapWarnings(got) != 1 || !strings.Contains(got, "feed.title=Raw") {
 		t.Fatalf("after the pipe changed to [#unlazy]: want one load warning for feed Raw, got:\n%s", got)
+	}
+}
+
+// D140: a stored pipe `#ai name=x` with no later #sanitize gets D115's
+// WARN at write.
+func TestSanitizeGapWarnsForAI(t *testing.T) {
+	setupEmptyDB(t)
+	logs := captureLogs(t)
+	if err := transformSet(t, "x", testTransformSpec); err != nil {
+		t.Fatal(err)
+	}
+	if err := (&RecipeSetCmd{Name: "r", Pipe: []string{"#sanitize", "#ai name=x"}}).Run(); err != nil {
+		t.Fatal(err)
+	}
+	if got := logs.String(); countGapWarnings(got) != 1 || !strings.Contains(got, "#ai") {
+		t.Fatalf("want one WARN naming #ai, got:\n%s", got)
 	}
 }

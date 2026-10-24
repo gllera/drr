@@ -287,7 +287,7 @@ func loadRecipes(ctx context.Context) (map[string]Recipe, error) {
 // and the HTTP import handler; call it inside a withDB(true)/withDBCtx(…, true)
 // scope.
 func commitImportedFeeds(ctx context.Context, db *DB, feeds []*Feed) error {
-	recipes, err := db.Recipes(ctx)
+	refs, err := loadPipeRefs(ctx, db)
 	if err != nil {
 		return err
 	}
@@ -295,7 +295,7 @@ func commitImportedFeeds(ctx context.Context, db *DB, feeds []*Feed) error {
 		if err := claimURL(ctx, db, c, -1, c.URL); err != nil {
 			return fmt.Errorf("feed %q: %w", c.Title, err)
 		}
-		if err := normalizeFeed(c, recipes); err != nil {
+		if err := normalizeFeed(c, refs); err != nil {
 			return err
 		}
 		// An OPML outline carries no ingest or pipe, but the commit is a feed

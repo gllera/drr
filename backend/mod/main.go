@@ -13,7 +13,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-	"unicode"
 	"unicode/utf8"
 
 	"drr/internal/jsonx"
@@ -447,11 +446,7 @@ func Compile(pipe []string) (*Pipeline, error) {
 // or "=", is an external step with the original token as its command, which is
 // why the parameters are parsed only once a built-in name matched.
 func compileStep(token string) (*Step, error) {
-	trimmed := strings.TrimSpace(token)
-	name := trimmed
-	if end := strings.IndexFunc(trimmed, unicode.IsSpace); end >= 0 {
-		name = trimmed[:end]
-	}
+	trimmed, name := stepName(token)
 	if name == "" {
 		return nil, errors.New("empty pipeline step")
 	}

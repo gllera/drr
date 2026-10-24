@@ -100,12 +100,15 @@ func (o *RecipeRmCmd) Run() error {
 // imported clean and then dispatched as `/bin/sh -c '#feeds'` (a shell comment:
 // empty stdout, hard ingest error) on every feed of that recipe, every cycle,
 // with no signal at the command that introduced it.
-func normalizeRecipe(name string, r Recipe) (Recipe, error) {
+func normalizeRecipe(name string, r Recipe, transforms map[string]bool) (Recipe, error) {
 	if name == "" {
 		return Recipe{}, fmt.Errorf("recipe name is required")
 	}
 	pipe := filterPipe(r.Pipe)
 	if err := validatePipe(pipe, name != defaultRecipeName); err != nil {
+		return Recipe{}, err
+	}
+	if err := validateTransformRefs(pipe, transforms); err != nil {
 		return Recipe{}, err
 	}
 	secrets := filterPipe(r.Secrets)
@@ -120,7 +123,11 @@ func normalizeRecipe(name string, r Recipe) (Recipe, error) {
 }
 
 func setRecipe(ctx context.Context, db *DB, name, ingest string, pipe, secrets []string) error {
-	r, err := normalizeRecipe(name, Recipe{Ingest: ingest, Pipe: pipe, Secrets: secrets})
+	refs, err := loadPipeRefs(ctx, db)
+	if err != nil {
+		return err
+	}
+	r, err := normalizeRecipe(name, Recipe{Ingest: ingest, Pipe: pipe, Secrets: secrets}, refs.transforms)
 	if err != nil {
 		return err
 	}

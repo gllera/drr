@@ -227,7 +227,7 @@ func TestScopedFlagStructsAreListed(t *testing.T) {
 		listed[n] = true
 	}
 	declared := map[string]bool{}
-	for _, st := range []any{cycleFlags{}, netFlags{}, categorizeFlags{}} {
+	for _, st := range []any{cycleFlags{}, netFlags{}, categorizeFlags{}, aiFlags{}} {
 		rt := reflect.TypeOf(st)
 		for f := range rt.Fields() {
 			name := flagName(f)

@@ -301,7 +301,8 @@ func (o *FetchCmd) closeCycle(ctx context.Context, res *fetchResults) error {
 	// The fetch outcomes count the feeds the fan-out started (a cancelled one
 	// was cut before it recorded anything, and ran no session); the session
 	// outcomes say what each of the others left in the store, which stands
-	// whether or not the cycle end committed.
+	// whether or not the cycle end committed. skipped_ai counts the #ai feeds
+	// a keyless process never started (D140).
 	slog.Info("fetch complete",
 		"new_articles", res.newArticles.Load(),
 		"fetched", res.fetched.Load(),
@@ -310,6 +311,7 @@ func (o *FetchCmd) closeCycle(ctx context.Context, res *fetchResults) error {
 		"committed", res.committed.Load(),
 		"discarded", res.discarded.Load(),
 		"errored", res.errored.Load(),
+		"skipped_ai", len(res.skippedAI),
 		"duration_s", round1(time.Since(res.started).Seconds()),
 		"child_cpu_s", round1((childCPU() - res.cpu0).Seconds()),
 	)

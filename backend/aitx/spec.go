@@ -1,0 +1,209 @@
+// D140: spec.go parses a transform's YAML spec (spec §4.1, §4.3).
+package aitx
+
+import (
+	"fmt"
+	"html/template"
+	"regexp"
+	"strings"
+
+	"gopkg.in/yaml.v3"
+)
+
+// The caps keep a transform small enough to read in one screen and to send on
+// every call (D140, spec §4.3).
+const (
+	maxSpecBytes     = 64 << 10
+	maxPromptBytes   = 16 << 10
+	maxTemplateBytes = 16 << 10
+	maxFields        = 32
+)
+
+// systemPreamble leads every system prompt; the operator's prompt follows it.
+const systemPreamble = `You rewrite one article for a feed reader. The user message is the article: its title on the
+first line, then its body as plain text. In the body every link is written [text](lN) and every
+image [image iN: alt], where lN and iN are ids. Answer only with JSON that matches the schema.
+Set keep to true, and every other field to null or an empty list, when the instructions say the
+article should stay as it is. A link or image field takes one of the article's ids, never a URL.
+A verbatim field copies text exactly as it appears in the article.
+
+Instructions:
+`
+
+var (
+	nameRe      = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
+	fieldNameRe = regexp.MustCompile(`^[a-z][a-z0-9_]{0,31}$`)
+)
+
+// FieldType is a declared field's type.
+type FieldType string
+
+// The field types. Link and Image answer with an id from the article; Verbatim
+// must appear in it.
+const (
+	Text     FieldType = "text"
+	Verbatim FieldType = "verbatim"
+	Link     FieldType = "link"
+	Image    FieldType = "image"
+	Bool     FieldType = "bool"
+	List     FieldType = "list"
+)
+
+// Field is one declared answer field. Items is set only for List.
+type Field struct {
+	Name     string
+	Type     FieldType
+	Optional bool
+	Items    []Field
+}
+
+// Transform is a parsed, validated transform.
+type Transform struct {
+	Name     string
+	Prompt   string
+	Fields   []Field
+	schema   map[string]any
+	template string
+	tmpl     *template.Template
+}
+
+// ValidName reports whether name can name a transform.
+func ValidName(name string) error {
+	if !nameRe.MatchString(name) {
+		return fmt.Errorf("transform name %q: must match %s", name, nameRe)
+	}
+	return nil
+}
+
+// System is the system prompt: the fixed preamble, then the operator's prompt.
+func (t *Transform) System() string { return systemPreamble + t.Prompt }
+
+// Parse reads a transform's YAML spec: exactly the keys prompt, fields and
+// template, each required. Fields keep the file's order.
+func Parse(name string, spec []byte) (*Transform, error) {
+	if err := ValidName(name); err != nil {
+		return nil, err
+	}
+	if len(spec) > maxSpecBytes {
+		return nil, fmt.Errorf("transform %q: spec is %d bytes, over the %d byte cap", name, len(spec), maxSpecBytes)
+	}
+	var doc yaml.Node
+	if err := yaml.Unmarshal(spec, &doc); err != nil {
+		return nil, fmt.Errorf("transform %q: spec: %w", name, err)
+	}
+	if doc.Kind != yaml.DocumentNode || len(doc.Content) != 1 || doc.Content[0].Kind != yaml.MappingNode {
+		return nil, fmt.Errorf("transform %q: spec must be a mapping with prompt, fields and template", name)
+	}
+	t := &Transform{Name: name}
+	var fieldsNode *yaml.Node
+	seen := map[string]bool{}
+	top := doc.Content[0]
+	for i := 0; i+1 < len(top.Content); i += 2 {
+		k, v := top.Content[i].Value, top.Content[i+1]
+		if seen[k] {
+			return nil, fmt.Errorf("transform %q: key %q is given twice", name, k)
+		}
+		seen[k] = true
+		switch k {
+		case "prompt":
+			s, err := textValue(k, v, maxPromptBytes)
+			if err != nil {
+				return nil, fmt.Errorf("transform %q: %w", name, err)
+			}
+			t.Prompt = s
+		case "template":
+			s, err := textValue(k, v, maxTemplateBytes)
+			if err != nil {
+				return nil, fmt.Errorf("transform %q: %w", name, err)
+			}
+			t.template = s
+		case "fields":
+			fieldsNode = v
+		default:
+			return nil, fmt.Errorf("transform %q: unknown key %q (only prompt, fields and template)", name, k)
+		}
+	}
+	for _, k := range []string{"prompt", "fields", "template"} {
+		if !seen[k] {
+			return nil, fmt.Errorf("transform %q: key %q is required", name, k)
+		}
+	}
+	fields, err := parseFields(fieldsNode, "fields", true)
+	if err != nil {
+		return nil, fmt.Errorf("transform %q: %w", name, err)
+	}
+	t.Fields = fields
+	t.schema = buildSchema(fields)
+	if err := t.compile(); err != nil {
+		return nil, fmt.Errorf("transform %q: %w", name, err)
+	}
+	return t, nil
+}
+
+// textValue reads a required non-blank string key within its byte cap.
+func textValue(key string, n *yaml.Node, limit int) (string, error) {
+	if n.Kind != yaml.ScalarNode || n.Tag != "!!str" {
+		return "", fmt.Errorf("%s must be text", key)
+	}
+	if strings.TrimSpace(n.Value) == "" {
+		return "", fmt.Errorf("%s is empty", key)
+	}
+	if len(n.Value) > limit {
+		return "", fmt.Errorf("%s is %d bytes, over the %d byte cap", key, len(n.Value), limit)
+	}
+	return n.Value, nil
+}
+
+// parseFields reads one level of the declaration. Lists are allowed only at
+// the top, and only there is "keep" reserved (the root's own field).
+func parseFields(n *yaml.Node, where string, top bool) ([]Field, error) {
+	if n.Kind != yaml.MappingNode || len(n.Content) == 0 {
+		return nil, fmt.Errorf("%s must be a non-empty mapping of name to type", where)
+	}
+	if len(n.Content)/2 > maxFields {
+		return nil, fmt.Errorf("%s has %d fields, over the cap of %d", where, len(n.Content)/2, maxFields)
+	}
+	var out []Field
+	seen := map[string]bool{}
+	for i := 0; i+1 < len(n.Content); i += 2 {
+		name, v := n.Content[i].Value, n.Content[i+1]
+		switch {
+		case top && name == "keep":
+			return nil, fmt.Errorf("field %q is reserved: drr adds it to the schema itself", name)
+		case !fieldNameRe.MatchString(name):
+			return nil, fmt.Errorf("field %q: name must match %s", name, fieldNameRe)
+		case seen[name]:
+			return nil, fmt.Errorf("field %q is declared twice", name)
+		}
+		seen[name] = true
+		f := Field{Name: name}
+		switch {
+		case v.Kind == yaml.ScalarNode:
+			typ := v.Value
+			if base, ok := strings.CutSuffix(typ, "?"); ok {
+				f.Optional, typ = true, base
+			}
+			f.Type = FieldType(typ)
+			switch f.Type {
+			case Text, Verbatim, Link, Image, Bool:
+			case List:
+				return nil, fmt.Errorf("field %q: a list is written as {list: {name: type}} and is never optional", name)
+			default:
+				return nil, fmt.Errorf("field %q: unknown type %q (text, verbatim, link, image, bool, each optionally with ?, or a list)", name, v.Value)
+			}
+		case v.Kind == yaml.MappingNode && len(v.Content) == 2 && v.Content[0].Value == "list":
+			if !top {
+				return nil, fmt.Errorf("field %q: lists do not nest", name)
+			}
+			items, err := parseFields(v.Content[1], "field "+name+" list", false)
+			if err != nil {
+				return nil, err
+			}
+			f.Type, f.Items = List, items
+		default:
+			return nil, fmt.Errorf("field %q: a type or {list: {name: type}} is expected", name)
+		}
+		out = append(out, f)
+	}
+	return out, nil
+}

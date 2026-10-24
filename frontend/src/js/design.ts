@@ -127,6 +127,7 @@ export interface DesignTargets {
    sampleTag?: string // a tag that groups multiple feeds
    richPos?: number // the long, element-rich article (typography grounding)
    rtlPos?: number // the right-to-left (Arabic) article
+   dealPos?: number // the AI deal card: two offers and an in-store one (D140)
    newestPos?: number // the newest article
 }
 
@@ -198,6 +199,7 @@ export function buildPanel(targets: DesignTargets): HTMLElement {
    if (targets.richPos != null)
       curated.append(button("Rich article", () => go({ kind: "reader", pos: targets.richPos! })))
    if (targets.rtlPos != null) curated.append(button("RTL article", () => go({ kind: "reader", pos: targets.rtlPos! })))
+   if (targets.dealPos != null) curated.append(button("Deal card", () => go({ kind: "reader", pos: targets.dealPos! })))
    if (curated.childElementCount === 1) curated.append(disabledNote("run `make design-fixture`"))
 
    const transients = group(

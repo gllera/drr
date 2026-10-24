@@ -1037,7 +1037,7 @@ func TestTagCannotSpellAWatchToken(t *testing.T) {
 		if err := validateFeedFields(0, 0, 0, "", nil, tag); err == nil {
 			t.Errorf("validateFeedFields accepted tag %q", tag)
 		}
-		if err := normalizeFeed(&Feed{Title: "A", URL: "https://example.com/f.xml", Tag: tag}, map[string]Recipe{}); err == nil {
+		if err := normalizeFeed(&Feed{Title: "A", URL: "https://example.com/f.xml", Tag: tag}, pipeRefs{recipes: map[string]Recipe{}}); err == nil {
 			t.Errorf("normalizeFeed accepted tag %q", tag)
 		}
 	}
@@ -1145,19 +1145,19 @@ func TestFeedViewConfigIgnoresReadOnlyCounters(t *testing.T) {
 }
 
 func TestNormalizeFeedRejectsNegativeExpireDays(t *testing.T) {
-	err := normalizeFeed(&Feed{Title: "A", URL: "https://example.com/f.xml", ExpireDays: -1}, map[string]Recipe{})
+	err := normalizeFeed(&Feed{Title: "A", URL: "https://example.com/f.xml", ExpireDays: -1}, pipeRefs{recipes: map[string]Recipe{}})
 	if err == nil {
 		t.Fatal("want error for negative expire days")
 	}
 }
 
 func TestNormalizeFeedRejectsHugeExpireDays(t *testing.T) {
-	err := normalizeFeed(&Feed{Title: "A", URL: "https://example.com/f.xml", ExpireDays: 36501}, map[string]Recipe{})
+	err := normalizeFeed(&Feed{Title: "A", URL: "https://example.com/f.xml", ExpireDays: 36501}, pipeRefs{recipes: map[string]Recipe{}})
 	if err == nil {
 		t.Fatal("want error for expire days above the 36500 ceiling")
 	}
 	// The ceiling itself is accepted.
-	if err := normalizeFeed(&Feed{Title: "A", URL: "https://example.com/f.xml", ExpireDays: 36500}, map[string]Recipe{}); err != nil {
+	if err := normalizeFeed(&Feed{Title: "A", URL: "https://example.com/f.xml", ExpireDays: 36500}, pipeRefs{recipes: map[string]Recipe{}}); err != nil {
 		t.Fatalf("ExpireDays == ceiling rejected: %v", err)
 	}
 }

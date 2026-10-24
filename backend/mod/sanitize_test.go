@@ -166,3 +166,37 @@ func TestSanitizeRejectsMalformedTTSSyncAttrs(t *testing.T) {
 		t.Errorf("malformed/misplaced tts attr survived: %q", got)
 	}
 }
+
+// D140: the data-drr hooks of an AI transform's card. Every value of the
+// fixed set survives on every element a template may put it on.
+func TestSanitizeKeepsDrrHooks(t *testing.T) {
+	values := []string{"card", "photo", "product", "prices", "price", "old", "discount", "note", "where", "buy", "sep"}
+	for _, el := range []string{"section", "img", "p", "span", "s", "hr", "a"} {
+		for _, v := range values {
+			in := `<` + el + ` data-drr="` + v + `">`
+			switch el {
+			case "img":
+				in = `<img data-drr="` + v + `" src="https://example.com/a.jpg">`
+			case "a":
+				in = `<a data-drr="` + v + `" href="https://example.com/x">x</a>`
+			}
+			got := runMod(t, "#sanitize", in)
+			if !strings.Contains(got, `data-drr="`+v+`"`) {
+				t.Errorf("%s data-drr=%q dropped: %q", el, v, got)
+			}
+		}
+	}
+}
+
+func TestSanitizeRejectsBadDrrHooks(t *testing.T) {
+	got := runMod(t, "#sanitize", `<p data-drr="evil">a</p><p data-drr="card x">b</p>`+
+		`<p data-drr="card&#10;">c</p><div data-drr="card">d</div>`)
+	if strings.Contains(got, "data-drr") {
+		t.Errorf("bad data-drr survived: %q", got)
+	}
+	for _, s := range []string{"a", "b", "c", "d"} {
+		if !strings.Contains(got, ">"+s+"<") {
+			t.Errorf("element %q lost: %q", s, got)
+		}
+	}
+}

@@ -13,6 +13,7 @@ type ConfigCmd struct {
 	Net   netFlags   `embed:"" group:"Network flags:"`
 
 	Categorize categorizeFlags `embed:"" group:"Category sorting flags:"`
+	AI         aiFlags         `embed:"" group:"AI transform flags:"`
 
 	Key string `arg:"" optional:"" help:"Config key to print (omit for all)."`
 }
@@ -58,10 +59,14 @@ func (o *ConfigCmd) Run() error {
 	// command's own copy holds the resolved values. The key FILE'S PATH prints,
 	// never the key.
 	cv := reflect.ValueOf(o.Categorize)
+	// So are the AI flags (ai.go, D140): the key file's path, never
+	// the key.
+	av := reflect.ValueOf(o.AI)
 
 	if o.Key == "" {
 		printFields(gv, "", globalEnvName)
 		printFields(cv, "", globalEnvName)
+		printFields(av, "", globalEnvName)
 		if len(secrets) > 0 {
 			fmt.Println("secrets:")
 			printSecretEntries("  ")
@@ -91,7 +96,7 @@ func (o *ConfigCmd) Run() error {
 		}
 	}
 
-	if printFieldNamed(gv, o.Key) || printFieldNamed(cv, o.Key) {
+	if printFieldNamed(gv, o.Key) || printFieldNamed(cv, o.Key) || printFieldNamed(av, o.Key) {
 		return nil
 	}
 

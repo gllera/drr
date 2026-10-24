@@ -42,7 +42,7 @@ func TestRunFetchAllAndProgress(t *testing.T) {
 	// the unguarded append is safe here. A multi-feed caller (e.g. the SSE
 	// handler) must guard onFeed; it does so by pushing to a channel.
 	var seen []feedProgress
-	err := (&FetchCmd{}).runFetch(ctx, newFetchClient(1), func(p feedProgress) {
+	_, err := (&FetchCmd{}).runFetch(ctx, newFetchClient(1), func(p feedProgress) {
 		seen = append(seen, p)
 	})
 	if err != nil {

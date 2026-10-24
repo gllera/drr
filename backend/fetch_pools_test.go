@@ -30,14 +30,14 @@ func TestWorkerPoolsSurviveCycles(t *testing.T) {
 
 	o := &FetchCmd{}
 	client := newFetchClient(1)
-	if err := o.runFetch(ctx, client, nil); err != nil {
+	if _, err := o.runFetch(ctx, client, nil); err != nil {
 		t.Fatalf("cycle 1: %v", err)
 	}
 	pools := o.pools
 	if pools == nil {
 		t.Fatal("a cycle did not build the pools")
 	}
-	if err := o.runFetch(ctx, client, nil); err != nil {
+	if _, err := o.runFetch(ctx, client, nil); err != nil {
 		t.Fatalf("cycle 2: %v", err)
 	}
 	if o.pools != pools {

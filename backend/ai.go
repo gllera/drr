@@ -1,0 +1,182 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"log/slog"
+	"maps"
+	"slices"
+	"sync"
+	"time"
+
+	"drr/aitx"
+	"drr/mod"
+)
+
+// The AI transforms in the main package (D140, spec §5, §6): the
+// settings, the process's one engine, and what binds it to a fetch or a
+// preview. The engine (aitx) calls the API; the #ai step (mod) runs it
+// through the mod.Rewriter a fetch stamps on its feed's context.
+
+// aiFlags configures the process's AI engine. Its names are scoped flags
+// (scopedFlagNamesList), so drr.yaml's top-level keys configure every command
+// that embeds it: serve, fetch, mcp and preview, which run pipes, and config,
+// which prints them. Read directly, like categorizeFlags, so it needs no
+// AfterApply. Configuration only: none of it is in the store or settable over
+// /api/* or /mcp (spec §6).
+type aiFlags struct {
+	AiKeyFile     string        `name:"ai-key-file" env:"DRR_AI_KEY_FILE" type:"path" help:"File holding the Claude API key the #ai pipe step uses (not readable or writable by others; surrounding whitespace is trimmed). Unset, a fetch skips every feed whose pipe has #ai, and a preview runs #ai as a no-op. The key is read from this file only, never from ANTHROPIC_* variables or an ant profile."`
+	AiModel       string        `name:"ai-model" default:"claude-haiku-5-5" env:"DRR_AI_MODEL" help:"Claude model the #ai pipe step calls."`
+	AiEffort      string        `name:"ai-effort" default:"low" enum:"low,medium,high" env:"DRR_AI_EFFORT" help:"The model's effort for an #ai rewrite (low, medium or high)."`
+	AiThinking    string        `name:"ai-thinking" default:"off" enum:"off,adaptive" env:"DRR_AI_THINKING" help:"The model's thinking for an #ai rewrite: off, or adaptive."`
+	AiTimeout     time.Duration `name:"ai-timeout" default:"1m" env:"DRR_AI_TIMEOUT" help:"Timeout for one #ai call to the Claude API, the SDK's retries included (Go duration)."`
+	AiDailyTokens int64         `name:"ai-daily-tokens" default:"4000000" env:"DRR_AI_DAILY_TOKENS" help:"Most tokens (input and output) the #ai calls of this process spend in a UTC day; past it articles are stored unchanged until the next day. 0 means no cap."`
+	AiMaxInput    int           `name:"ai-max-input" default:"40000" env:"DRR_AI_MAX_INPUT" help:"Largest article, in bytes of the compact text sent to the model, an #ai step rewrites; a larger one is stored unchanged."`
+	AiBaseURL     string        `name:"ai-base-url" hidden:"" env:"DRR_AI_BASE_URL"`
+}
+
+// procAI is the process's AI engine, nil when it has no ai-key-file. Every
+// command that runs a pipe sets it first, before anything runs (installAI);
+// the fetch cycles, the previews and the MCP tools then read it.
+var procAI *aitx.Engine
+
+// Why a process runs no #ai step (D140): it has no ai-key-file, or a
+// configuration error stopped its engine for the life of the process.
+// Either way a fetch skips the #ai feeds and a preview keeps the posts.
+const (
+	aiOffNoKey   = "no ai-key-file"
+	aiOffStopped = "AI engine stopped by a configuration error"
+)
+
+// usableAI is the process's engine when it can run #ai steps; otherwise nil
+// and why not.
+func usableAI() (*aitx.Engine, string) {
+	switch e := procAI; {
+	case e == nil:
+		return nil, aiOffNoKey
+	case e.Stopped():
+		return nil, aiOffStopped
+	default:
+		return e, ""
+	}
+}
+
+// aiSkipWarned is the reason and feed set the skip WARN last named: the
+// process says each pair once (spec §5.5, "once per run"), and again when the
+// set or the reason changes.
+var aiSkipWarned struct {
+	sync.Mutex
+	key string
+}
+
+// warnAISkip logs the feeds a cycle skipped and why, unless that same pair was
+// the last one logged.
+func warnAISkip(why string, ids []int) {
+	key := why + " " + fmt.Sprint(ids)
+	aiSkipWarned.Lock()
+	said := aiSkipWarned.key == key
+	aiSkipWarned.key = key
+	aiSkipWarned.Unlock()
+	if !said {
+		slog.Warn("skipping feeds that use #ai: "+why, "feeds", ids)
+	}
+}
+
+// installAI builds the process's engine from f: none without a key file, and
+// a key file that is set but unusable, or a bad setting, fails the command at
+// startup (spec §6), before the store opens.
+func installAI(f aiFlags) error {
+	procAI = nil
+	if f.AiKeyFile == "" {
+		return nil
+	}
+	e, err := aitx.New(aitx.Config{
+		KeyFile: f.AiKeyFile, Model: f.AiModel, Effort: f.AiEffort, Thinking: f.AiThinking,
+		Timeout: f.AiTimeout, DailyTokens: f.AiDailyTokens, MaxInput: f.AiMaxInput, BaseURL: f.AiBaseURL,
+	})
+	if err != nil {
+		return err
+	}
+	procAI = e
+	slog.Info("AI transforms with " + e.Model())
+	return nil
+}
+
+// logAIUsage logs the process's AI usage since it started, one line per
+// transform: what a CLI process (fetch, preview, stdio mcp) reports as it
+// ends (spec §6). Nothing without an engine or before any rewrite.
+func logAIUsage() {
+	if procAI == nil {
+		return
+	}
+	st := procAI.Status()
+	for _, name := range slices.Sorted(maps.Keys(st.Since)) {
+		s := st.Since[name]
+		slog.Info("ai usage", "transform", name, "model", st.Model, "calls", s.Calls,
+			"input_tokens", s.InputTokens, "output_tokens", s.OutputTokens,
+			"cache_read_tokens", s.CacheReadTokens, "cache_write_tokens", s.CacheWriteTokens,
+			"rewritten", s.Rewritten, "kept", s.Kept, "failed", s.Failed)
+	}
+}
+
+// loadTransforms reads and parses the stored transforms, inside the caller's
+// session. A stored spec that no longer parses (a write that skipped the
+// checks, or a binary whose rules moved) is logged at ERROR and left out: the
+// feeds naming it then fail as naming an unknown transform.
+func loadTransforms(ctx context.Context, db *DB) (map[string]*aitx.Transform, error) {
+	stored, err := db.Transforms(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]*aitx.Transform, len(stored))
+	for _, s := range stored {
+		t, err := aitx.Parse(s.Name, []byte(s.Spec))
+		if err != nil {
+			slog.Error("stored AI transform does not parse; the pipes naming it fail until it is set again",
+				"transform", s.Name, "err", err)
+			continue
+		}
+		out[s.Name] = t
+	}
+	return out, nil
+}
+
+// aiRun is a fetch cycle's or a preview's AI: the process's engine and the
+// transforms the run read from the store.
+type aiRun struct {
+	engine     *aitx.Engine
+	transforms map[string]*aitx.Transform
+}
+
+// forFeed is the mod.Rewriter of feed c's #ai steps.
+func (r *aiRun) forFeed(c *Feed) mod.Rewriter { return feedRewriter{run: r, feed: c} }
+
+// feedRewriter runs a feed's #ai steps through the engine. feed is what its
+// WARN names: the *Feed of a fetch, the URL of a preview.
+type feedRewriter struct {
+	run  *aiRun
+	feed any
+}
+
+// Rewrite returns the item's card, or ok false when the item stays as it is.
+// A failure is one WARN naming the feed, the item's link, the transform and
+// the reason (spec §5.4); a call the cancellation cut logs nothing, since the
+// step then cuts the whole fetch (D102).
+func (r feedRewriter) Rewrite(ctx context.Context, name string, i *mod.RawItem) (string, bool) {
+	t := r.run.transforms[name]
+	if t == nil {
+		slog.Warn("ai transform kept the article", "feed", r.feed, "link", i.Link, "transform", name, "reason", "no-transform")
+		return "", false
+	}
+	res := r.run.engine.Rewrite(ctx, t, i.Title, i.Content)
+	if ctx.Err() != nil {
+		return "", false
+	}
+	if res.Outcome == aitx.Failed {
+		slog.Warn("ai transform kept the article", "feed", r.feed, "link", i.Link, "transform", name, "reason", res.Reason, "err", res.Err)
+	}
+	if res.Outcome != aitx.Rewritten {
+		return "", false
+	}
+	return res.Content, true
+}

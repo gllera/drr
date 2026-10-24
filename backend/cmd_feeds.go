@@ -163,11 +163,14 @@ func feedCLI(create bool) string {
 	return "drr feed upd"
 }
 
-func normalizeFeed(ch *Feed, recipes map[string]Recipe) error {
+func normalizeFeed(ch *Feed, refs pipeRefs) error {
 	if err := validateFeedFields(ch.ExpireDays, ch.DedupDays, ch.CheckMinutes, ch.Ingest, ch.Pipe, ch.Tag); err != nil {
 		return err
 	}
-	if err := validateRecipeRef(recipes, ch.Recipe); err != nil {
+	if err := validateRecipeRef(refs.recipes, ch.Recipe); err != nil {
+		return err
+	}
+	if err := validateTransformRefs(filterPipe(ch.Pipe), refs.transforms); err != nil {
 		return err
 	}
 	// Apply the normalizations the checks above validated.
@@ -660,11 +663,11 @@ func upsertView(ctx context.Context, db *DB, ch *Feed, v *feedView) (*Feed, erro
 		return nil, err
 	}
 	writeConfig(ch, v.config())
-	recipes, err := db.Recipes(ctx)
+	refs, err := loadPipeRefs(ctx, db)
 	if err != nil {
 		return nil, err
 	}
-	if err := normalizeFeed(ch, recipes); err != nil {
+	if err := normalizeFeed(ch, refs); err != nil {
 		return nil, err
 	}
 	if err := refuseNewCommands(ctx, db, feedCLI(base == nil), ch.Ingest, ch.Pipe); err != nil {

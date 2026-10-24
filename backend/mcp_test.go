@@ -533,10 +533,10 @@ func TestMCPInMemorySession(t *testing.T) {
 	slices.Sort(names)
 	want := []string{
 		"drr_add_feed", "drr_feed_health", "drr_fetch", "drr_get_article",
-		"drr_get_checkpoint", "drr_list_articles", "drr_list_categories", "drr_list_watch_rules",
+		"drr_get_checkpoint", "drr_list_articles", "drr_list_categories", "drr_list_transforms", "drr_list_watch_rules",
 		"drr_mark_lane_read", "drr_mark_read", "drr_overview",
-		"drr_preview_feed", "drr_remove_category", "drr_remove_recipe", "drr_remove_watch_rule",
-		"drr_resolve_feed", "drr_save", "drr_set_category", "drr_set_checkpoint", "drr_set_recipe", "drr_set_tree_sources",
+		"drr_preview_feed", "drr_remove_category", "drr_remove_recipe", "drr_remove_transform", "drr_remove_watch_rule",
+		"drr_resolve_feed", "drr_save", "drr_set_category", "drr_set_checkpoint", "drr_set_recipe", "drr_set_transform", "drr_set_tree_sources",
 		"drr_set_watch_rule", "drr_update_feed",
 	}
 	if !slices.Equal(names, want) {
@@ -831,8 +831,8 @@ func TestEveryMCPToolStatesItsHints(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ListTools: %v", err)
 	}
-	if len(tools.Tools) != 23 {
-		t.Errorf("registry holds %d tools, want 23", len(tools.Tools))
+	if len(tools.Tools) != 26 {
+		t.Errorf("registry holds %d tools, want 26", len(tools.Tools))
 	}
 	for _, tl := range tools.Tools {
 		a := tl.Annotations

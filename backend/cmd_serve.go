@@ -30,6 +30,9 @@ type ServeCmd struct {
 	// Categorize turns on the sorting rounds (D136) when it names
 	// a key file.
 	Categorize categorizeFlags `embed:"" group:"Category sorting flags:"`
+	// AI runs the #ai steps of the loop's, the reader's and /mcp's fetches
+	// and previews (D140).
+	AI aiFlags `embed:"" group:"AI transform flags:"`
 
 	Addr     string        `short:"a" default:"127.0.0.1:8089" env:"DRR_SERVE_ADDR" help:"Address to listen on (loopback only by default)."`
 	Interval time.Duration `help:"Also run a background fetch loop at this interval (e.g. 30m); 0 disables." default:"0" env:"DRR_SERVE_INTERVAL"`
@@ -45,6 +48,12 @@ type ServeCmd struct {
 }
 
 func (o *ServeCmd) Run() error {
+	// The AI engine is built first (D140): a bad key file fails the
+	// start before anything opens or listens. serve reports its usage in the
+	// overview, not at exit.
+	if err := installAI(o.AI); err != nil {
+		return err
+	}
 	// The exclusions bind every fetch this process runs (D13): the loop, the
 	// reader's management dialogs' fetches and anything else that reaches runFetch.
 	fetchExclusions = o.excludeFilter

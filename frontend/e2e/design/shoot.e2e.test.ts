@@ -48,7 +48,7 @@ const VIEWPORTS = [
 ] as const
 
 // The states captured in the desktop pass (a subset of surfaceShots).
-const DESKTOP_SURFACES = new Set(["list", "reader-newest", "reader-rich"])
+const DESKTOP_SURFACES = new Set(["list", "reader-newest", "reader-rich", "reader-deal"])
 
 // Surface states reached by setting the real hash (design.ts owns the grammar).
 function surfaceShots(t: DesignTargets): { name: string; state: DesignState }[] {
@@ -63,6 +63,7 @@ function surfaceShots(t: DesignTargets): { name: string; state: DesignState }[] 
    if (t.longTitlePos != null) shots.push({ name: "long-title", state: { kind: "reader", pos: t.longTitlePos } })
    if (t.richPos != null) shots.push({ name: "reader-rich", state: { kind: "reader", pos: t.richPos } })
    if (t.rtlPos != null) shots.push({ name: "reader-rtl", state: { kind: "reader", pos: t.rtlPos } })
+   if (t.dealPos != null) shots.push({ name: "reader-deal", state: { kind: "reader", pos: t.dealPos } })
    return shots
 }
 
@@ -187,7 +188,7 @@ describe("design-state screenshots", () => {
                   if (!vp.full && !DESKTOP_SURFACES.has(s.name)) continue
                   await page.goto(`${srv.baseUrl}/design.html${stateHash(s.state)}`, { waitUntil: "networkidle0" })
                   await waitReady(page)
-                  await shoot(page, `${s.name}.${sfx}`, s.name === "reader-rich")
+                  await shoot(page, `${s.name}.${sfx}`, s.name === "reader-rich" || s.name === "reader-deal")
                }
 
                // The lane sheet and the settings menu aren't hash-routed — open

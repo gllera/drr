@@ -75,6 +75,12 @@ failing: informational by the operator's decision (D77 (4)) until the store pass
   (D138): the tree itself claims tags and feeds too (sorted over the whole tree), and an
   article no source claims is never sent, holds no hit and is in no counter; with no source anywhere
   nothing is sorted. The state carries the counts, `csort` and `cgen`. Setup: `docs/SELF-HOSTING.md` §2.
+- **AI transforms** (D140; schema 9): a pipe step `#ai name=<transform>` rewrites an article
+  at fetch time through the Claude API (`--ai-key-file`): a stored transform (`drr transform`, MCP;
+  prompt, field declaration, template) answers in a schema, drr checks the ids and verbatim
+  values, and the template renders the card (`data-drr` hooks the reader styles). Failure leaves the
+  article as it was; a process without the key skips the feeds that use `#ai` and moves none of
+  their state. Settings are configuration only. Setup: `docs/SELF-HOSTING.md` "AI transforms".
 - **The read API** (spec §4): `GET /api/state` (feeds, counts, watch rules, `instance`, `gen`,
   `rgen`), `GET /api/list` (a lane's page, by `before=`/`after=`/`at=`, or the saved set;
   a search is an ordered lane of the same pages, D88), `GET /api/article/{id}` (the row's member, gzip passed through; 410 once gone),

@@ -211,3 +211,26 @@ func parseBytes(s string) (int64, error) {
 	}
 	return n * mult, nil
 }
+
+// stepName splits a pipe token into its trimmed text and its first
+// whitespace-separated word, the step's name.
+func stepName(token string) (trimmed, name string) {
+	trimmed = strings.TrimSpace(token)
+	name = trimmed
+	if end := strings.IndexFunc(trimmed, unicode.IsSpace); end >= 0 {
+		name = trimmed[:end]
+	}
+	return trimmed, name
+}
+
+// ParseStep reads a pipe token as compileStep does: the first whitespace word
+// is the name, the rest its key=value parameters (D140).
+func ParseStep(token string) (name string, p Params, err error) {
+	trimmed, name := stepName(token)
+	fields, err := splitParamFields(trimmed[len(name):])
+	if err != nil {
+		return name, nil, err
+	}
+	p, err = parseParams(fields)
+	return name, p, err
+}

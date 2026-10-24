@@ -25,6 +25,9 @@ var shutdownGrace = 30 * time.Second
 type FetchCmd struct {
 	Cycle cycleFlags `embed:"" group:"Fetch-cycle flags:"`
 	Net   netFlags   `embed:"" group:"Network flags:"`
+	// AI runs the feeds' #ai steps; without a key file the cycle skips the
+	// feeds that have one (D140).
+	AI aiFlags `embed:"" group:"AI transform flags:"`
 
 	Interval time.Duration `help:"Run fetch in a loop with this interval." default:"0" env:"DRR_FETCH_INTERVAL"`
 
@@ -100,6 +103,10 @@ func (o *FetchCmd) workerPools() *fetchPools {
 }
 
 func (o *FetchCmd) Run() error {
+	if err := installAI(o.AI); err != nil {
+		return err
+	}
+	defer logAIUsage()
 	fetchExclusions = o.excludeFilter
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()

@@ -176,6 +176,130 @@ Removing a claim (editing a sources list so it drops one, or deleting a branch t
 The tree and its sources travel in `drr store export` and `store import` (the tree's own are the top-level `category_sources`; feed sources
 are feed URLs there; in an import document an absent `tags` or `feeds` leaves the branch's list alone and `"tags": []` clears it, and an export omits empty lists); the article-to-branch sorting is derived state and is not exported.
 
+## AI transforms
+
+An AI transform rewrites an article at fetch time: an operator-written prompt, a declaration of the
+answer's fields and an HTML template (D140). A pipe step `#ai name=<transform>` sends the
+article to the Claude API, checks the answer against the declared fields, and renders the
+template over it; the output becomes the article's body. Failure is always "unchanged": whatever
+goes wrong (an API error, a timeout, a refusal, a cut-short or invalid answer, an id the article
+does not have, a `verbatim` value that is not in the article, a template error, an article over
+`ai-max-input`, the daily cap) the article is stored exactly as it came, with one WARN naming the
+feed, the article's link, the transform and the reason (`api`, `timeout`, `refusal`, `max-tokens`,
+`bad-answer`, `unknown-id`, `verbatim`, `template`, `empty`, `too-large`, `daily-cap`, `config`,
+`no-transform`). Nothing is retried: an article fetched during an outage stays as fetched. The
+title, link, date and language are never changed.
+
+**Writing a transform.** A transform is a YAML file with exactly three keys, all required, and a
+name (`a-z`, `0-9`, `_`, `-`, up to 64, starting with a letter or digit):
+
+```yaml
+prompt: |            # the instructions, up to 16 KiB; drr puts its own preamble before it
+  Say whether the post presents a concrete offer. If not, answer keep=true.
+  Otherwise list every offer …
+fields:              # the answer's shape, up to 32 fields; drr adds `keep: bool` itself
+  offers:
+    list:            # a list of objects of scalar fields; lists do not nest
+      product: text
+      image: image?
+      price: verbatim
+      link: link?
+template: |          # Go html/template, up to 16 KiB; its data is the answer
+  {{range .offers}}<section data-drr="card"><p data-drr="product">{{.product}}</p> …</section>{{end}}
+```
+
+A field type is `text`, `verbatim` (text that must occur in the article, checked after Unicode
+NFC and with every run of whitespace, no-break spaces included, as one space), `link` or `image`
+(the model answers with an id the article was given, never a URL: drr sends each link as its text plus an id
+(`l1`) and each image as its alt text plus an id (`i1`), and puts the real URL back), or `bool`; a trailing `?` makes a
+field nullable. The template runs with `missingkey=error`, escapes what the model wrote, and has
+one helper beyond the standard ones, `pct`: two price strings in, `-38%` out, empty when either
+does not parse. Its output goes through `#sanitize` (put `#ai` before `#default`). The reader
+styles a fixed set of hooks inside an article body, `data-drr` on `section`, `img`, `p`, `span`,
+`s`, `hr` and `a`: `card`, `photo`, `product`, `prices`, `price`, `old`, `discount`, `note`, `where`,
+`buy`, `sep` (the sanitizer drops any other value). A transform that does not parse, whose schema
+cannot be built, or whose template fails a dry run over sample answers (every optional field set, every one
+null, and one list item with its optional fields null) is refused, so one is never stored in a state the step cannot use. A model
+answer that renders to nothing (`keep: false` with an empty list) leaves the article as it was
+(`empty`). Put all static markup inside the `range`: a wrapper outside it renders a non-empty,
+textless body when the answer has no offers, which the `empty` guard cannot catch.
+
+```bash
+drr transform set deals -f deals.yaml   # add or replace (-f - reads stdin)
+drr transform ls                        # the names
+drr transform show deals                # the spec as stored
+drr transform rm deals                  # refused while a feed's or a recipe's pipe names it
+```
+
+Over MCP there are `drr_list_transforms`, `drr_set_transform` and `drr_remove_transform`;
+transforms also travel in `drr store export` / `import` (the top-level `transforms`, name to spec text). A pipe that
+names an unknown transform is refused when it is written, over the CLI, `/api` and MCP alike.
+There is no reader dialog.
+
+**The key and the settings.** Like categories, the key is a file read from disk and never from
+`ANTHROPIC_*` variables or an ant profile; drr refuses one that is unreadable, empty, holds
+whitespace inside, or can be read or written by others, and the command fails at startup. It
+may be the same file as the categories key. Unlike the sorter, which only `drr serve` runs, every
+process that runs a pipe needs it (`drr serve`, `drr fetch`, stdio `drr mcp`, `drr preview`), and
+on dmz the CLI runs as `drr` too, so make the file readable by the `drr` group and name it in
+`drr.yaml`, where `drr serve` and every `sudo -u drr env DRR_CONFIG=/etc/drr/drr.yaml …` command
+read it:
+
+```bash
+sudo chown root:drr /etc/drr/categorize-key && sudo chmod 0640 /etc/drr/categorize-key
+```
+
+```yaml
+# /etc/drr/drr.yaml
+ai-key-file: /etc/drr/categorize-key
+```
+
+The settings are top-level `drr.yaml` keys (or `DRR_AI_*` variables or `--ai-*` flags),
+configuration only: none of them is in the store or settable over `/api/*` or `/mcp`.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `ai-key-file` | unset | The key file above; unset, see "Without a key" |
+| `ai-model` | `claude-haiku-5-5` | The model that rewrites |
+| `ai-effort` | `low` | `low`, `medium` or `high` |
+| `ai-thinking` | `off` | `off` or `adaptive`; thinking is billed as output tokens |
+| `ai-timeout` | `1m` | One call's timeout, the SDK's retries included |
+| `ai-daily-tokens` | `4000000` | Most tokens (input and output) a process spends per UTC day; `0` is no cap |
+| `ai-max-input` | `40000` | Largest article, in bytes of the compact text, that is sent; a larger one is kept |
+
+**Without a key.** A fetching process that has no `ai-key-file` skips every feed whose effective
+pipe (its own, or its recipe's) has an `#ai` step: it does not request the feed and no fetch
+state moves (no attempt, no failure, no validators, no seen rows), so the next process with the
+key fetches it as if nothing had happened. It says once which feeds it skipped (again when the
+set changes); a fetch that names such a feed, or the reader's admin fetch, reports it as skipped
+rather than fetched. Adding `#ai` to a pipe is therefore safe before the key is in place, and a keyless
+`drr fetch` run by hand will not store those feeds' articles uncarded. `drr preview` stores
+nothing: without a key it runs the pipe with `#ai` keeping every article and says so on its
+page.
+
+**A configuration error.** A `config` failure (the API refusing the key, the account's billing or
+`ai-model`, or a transport failure no retry mends) stops the engine until the process restarts,
+with one WARN. The articles already under way in that cycle are stored unchanged; from the next
+cycle on the `#ai` feeds are skipped exactly as without a key (not fetched, nothing lost), and
+`/api/overview`'s `ai.config_error` names the cause. Fix the configuration and restart drr.
+
+**Previewing.** Try a transform on a feed's current posts before any feed uses it; the calls are
+real and count against the process's cap:
+
+```bash
+sudo -u drr env DRR_CONFIG=/etc/drr/drr.yaml /opt/drr/bin/drr -o /srv/drr preview https://example.com/feed.xml \
+  -p '#readability selector=article' -p '#ai name=deals' -p '#default'
+```
+
+**Cost and the cap.** One call per article, one article after another within a feed, so each call
+adds its few seconds to its feed's fetch. At Haiku 5.5's list price a few hundred thousand input
+tokens a day cost cents. The daily cap and the usage counters live in memory, per process:
+nothing is written to the store, a restart starts the day's count again, and each CLI process
+has its own cap. Past the cap, articles are stored unchanged until the next UTC day, with one
+WARN. `drr serve` reports the usage per transform, since it started and for today (calls, tokens
+including the cache's, rewritten, kept, failed by reason), in `/api/overview` and `drr_overview`
+under `ai` (the model is left out over MCP); a CLI process logs its totals as it ends.
+
 `MemoryDenyWriteExecute=yes` suits drr itself (pure Go, no cgo); relax it only if an external
 ingest, pipe or asset command you configure needs to map executable memory. A `MemoryMax=` above
 the service's own peak (`systemctl status drr` reports it) keeps one runaway from taking memory

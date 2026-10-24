@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -430,4 +431,66 @@ func TestServeExportJSONCarriesTheTree(t *testing.T) {
 // sameBranch compares two exported branches, sources included.
 func sameBranch(a, b categoryConfig) bool {
 	return a.Path == b.Path && a.Description == b.Description && slices.Equal(a.Tags, b.Tags) && slices.Equal(a.Feeds, b.Feeds)
+}
+
+// D140: transforms travel in the config backup, and one that does not
+// parse fails the whole import before anything is written.
+func TestTransformConfigExportRoundTrip(t *testing.T) {
+	setupTestDB(t)
+	if err := transformSet(t, "deals", testTransformSpec); err != nil {
+		t.Fatal(err)
+	}
+	var doc configDoc
+	if err := withDB(false, func(ctx context.Context, db *DB) error {
+		d, err := buildConfigDoc(ctx, db)
+		doc = d
+		return err
+	}); err != nil {
+		t.Fatalf("buildConfigDoc: %v", err)
+	}
+	if doc.Transforms["deals"] != testTransformSpec {
+		t.Fatalf("export carries transforms=%v", doc.Transforms)
+	}
+
+	setupTestDB(t)
+	captureCmdStdout(t)
+	apply := func() error {
+		return withDB(true, func(ctx context.Context, db *DB) error { return applyConfigDoc(ctx, db, &doc) })
+	}
+	if err := apply(); err != nil {
+		t.Fatalf("applyConfigDoc: %v", err)
+	}
+	stored := func() map[string]string {
+		got := map[string]string{}
+		if err := withDB(false, func(ctx context.Context, db *DB) error {
+			ts, err := db.Transforms(ctx)
+			for _, tf := range ts {
+				got[tf.Name] = tf.Spec
+			}
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	if got := stored(); len(got) != 1 || got["deals"] != testTransformSpec {
+		t.Fatalf("imported transforms = %v", got)
+	}
+
+	// A transform that will not parse refuses the import atomically.
+	setupTestDB(t)
+	doc.Transforms["broken"] = "prompt: x\n"
+	doc.Recipes = map[string]Recipe{"r": {Pipe: []string{"#sanitize"}}}
+	doc.Feeds = []feedConfig{{Title: "F", URL: "https://f.example/x"}}
+	err := apply()
+	if !errors.Is(err, errValidation) || !strings.Contains(err.Error(), "broken") {
+		t.Fatalf("import with an unparsable transform = %v, want errValidation naming it", err)
+	}
+	if got := stored(); len(got) != 0 {
+		t.Fatalf("the refused import stored transforms %v", got)
+	}
+	d := openDB(t)
+	if _, ok := d.recipes["r"]; ok || len(d.feeds) != 0 {
+		t.Fatalf("the refused import wrote recipes %v or feeds %d", d.recipes, len(d.feeds))
+	}
 }

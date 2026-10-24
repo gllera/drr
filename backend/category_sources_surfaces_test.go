@@ -518,14 +518,14 @@ func TestMCPSetTreeSources(t *testing.T) { // D138
 	if e := callConfig(t, cs, "drr_set_tree_sources", map[string]any{"tags": []string{"a//b"}}, nil); e == "" {
 		t.Fatal("a bad tag was accepted")
 	}
-	// The whole registry holds the tool: 23 tools.
+	// The whole registry holds the tool: 26 tools.
 	full := mcpSession(t)
 	tools, err := full.ListTools(t.Context(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(tools.Tools) != 23 {
-		t.Fatalf("registry holds %d tools, want 23", len(tools.Tools))
+	if len(tools.Tools) != 26 {
+		t.Fatalf("registry holds %d tools, want 26", len(tools.Tools))
 	}
 }
 

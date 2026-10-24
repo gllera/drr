@@ -116,6 +116,15 @@ export interface FeedProgress {
    new: number
 }
 
+// The SSE `done` frame that ends a clean POST /api/fetch (backend fetchDone):
+// skipped names the feeds the server did not fetch because they use #ai and
+// it runs no AI transforms: no ai-key-file, or an engine a configuration error
+// stopped (D140); absent when there are none.
+export interface FetchDone {
+   status: string
+   skipped?: number[]
+}
+
 // POST /api/resolve — the add-feed URL probe (backend resolve handler).
 export interface ResolveResult {
    url?: string

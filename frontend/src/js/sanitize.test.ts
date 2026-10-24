@@ -4,6 +4,7 @@ import {
    extractAssetKeys,
    extractPrefetchMedia,
    handleFragmentClick,
+   sanitizeFragment,
    sanitizeHtml,
    imgProxy,
    getImgProxy,
@@ -1091,5 +1092,19 @@ describe("collapseBrokenMedia audit fixes", () => {
       const div = container('<audio controls><source src="https://dead.example/a.webm"></audio>')
       div.querySelector("source")!.dispatchEvent(new Event("error"))
       expect(div.querySelector("audio")!.classList.contains("srr-broken")).toBe(true)
+   })
+})
+
+describe("data-drr hooks (D140)", () => {
+   it("keeps data-drr hooks", () => {
+      const values = ["card", "photo", "product", "prices", "price", "old", "discount", "note", "where", "buy", "sep"]
+      const html =
+         values.map((v) => `<p data-drr="${v}">x</p>`).join("") +
+         '<hr data-drr="sep"><img data-drr="photo" src="https://example.com/a.jpg"><a data-drr="buy" href="https://example.com/x">x</a>'
+      const out = document.createElement("div")
+      out.append(sanitizeFragment(html))
+      for (const v of values) expect(out.querySelector(`[data-drr="${v}"]`)).not.toBeNull()
+      expect(out.querySelector('img[data-drr="photo"]')).not.toBeNull()
+      expect(out.querySelector('a[data-drr="buy"]')).not.toBeNull()
    })
 })

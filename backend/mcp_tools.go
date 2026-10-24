@@ -240,6 +240,7 @@ func mcpOverview(ctx context.Context, _ *mcp.CallToolRequest, _ struct{}) (*mcp.
 		if out.Store.Sorting != nil {
 			out.Store.Sorting.Model = ""
 		}
+		out.Store.AI.Model = "" // D140; config_error stays, as last_error does
 		return e
 	})
 	if err != nil {
@@ -254,7 +255,7 @@ type previewFeedIn struct {
 	URL             string   `json:"url" jsonschema:"Feed or page URL to fetch and process. PERFORMS AN OUTBOUND REQUEST to this URL (and, depending on the pipeline, to the article pages it links)."`
 	Recipe          string   `json:"recipe,omitempty" jsonschema:"Preview as if the feed used this named recipe. Omit for the reserved default recipe. Names come from drr_overview's recipes."`
 	Ingest          string   `json:"ingest,omitempty" jsonschema:"Ad-hoc ingest override with feed-level semantics (wins over the recipe's): the built-in \"#feed\" or an external shell command."`
-	Pipe            []string `json:"pipe,omitempty" jsonschema:"Ad-hoc processing pipeline override with feed-level semantics (replaces the recipe's pipe), one step per entry. Built-ins start with # (#sanitize, #minify, #readability, #filter, #dedupmedia, #unlazy, #embed, #enclosure, #untrack, #selfhost); #default expands inline to the recipe's effective pipe; anything else is a shell command."`
+	Pipe            []string `json:"pipe,omitempty" jsonschema:"Ad-hoc processing pipeline override with feed-level semantics (replaces the recipe's pipe), one step per entry. Built-ins start with # (#sanitize, #minify, #readability, #ai, #filter, #dedupmedia, #unlazy, #embed, #enclosure, #untrack, #selfhost); #default expands inline to the recipe's effective pipe; anything else is a shell command."`
 	Secrets         []string `json:"secrets,omitempty" jsonschema:"Ad-hoc secret-scope grant override with feed-level semantics (wins over the recipe's): drr.yaml secret scopes whose vars the external commands may see. Values are scope NAMES, never secret values."`
 	Limit           int      `json:"limit,omitzero" jsonschema:"Maximum articles to return from the preview. Default 5. The whole feed is still fetched and processed; this bounds the reply only."`
 	MaxContentChars int      `json:"max_content_chars,omitzero" jsonschema:"Truncate each article's content to this many characters (never mid-character). Default 5000; a negative value disables truncation."`
@@ -495,9 +496,10 @@ type fetchOut struct {
 	Fetched     int            `json:"fetched" jsonschema:"How many feeds completed without an error."`
 	Failed      int            `json:"failed" jsonschema:"How many feeds reported an error: a failed fetch, which does not fail the cycle (its error is recorded on the feed); a fetched result discarded because the feed changed during the fetch or an asset file it uploaded vanished before its commit (retried next cycle); or a feed whose write failed, which fails the call and is retried next cycle."`
 	Feeds       []feedProgress `json:"feeds" jsonschema:"Per-feed outcome once the feed is committed, sorted by feed id: id, title, new (articles stored) and error (empty when the feed succeeded)."`
+	Skipped     []int          `json:"skipped,omitempty" jsonschema:"Feeds not fetched because they use #ai and this process runs no AI transforms: it has no ai-key-file, or a configuration error stopped its AI engine until restart."`
 }
 
-// mcpFetch wraps runOnDemandCycle, the very cycle the GUI's fetch button
+// mcpFetch wraps onDemandCycle, the very cycle the GUI's fetch button
 // runs: runFetch under runCycleSafe (so a bad cycle returns an error instead
 // of taking the process down), on a per-call SSRF-guarded client.
 //
@@ -512,7 +514,9 @@ type fetchOut struct {
 // does not stop it, a retry waits for it, and a shutdown gives it the loop's
 // grace; the caller's context bounds only the wait. The process's exclusions
 // apply (D13): an excluded feed is skipped, and naming one in feed_ids is a
-// tool error (D45).
+// tool error (D45). A feed that runs #ai, in a process with no ai-key-file
+// or whose AI engine a configuration error stopped,
+// is not fetched and is reported in skipped, named or not (D140).
 //
 // Each feed commits in its own session (D75), so a cycle that fails after
 // feeds reported (a feed's failed session, or the cycle end's) is not
@@ -527,7 +531,7 @@ func mcpFetch(ctx context.Context, _ *mcp.CallToolRequest, in fetchIn) (*mcp.Cal
 	var mu sync.Mutex
 	progress := []feedProgress{}
 	waited := false
-	err := runOnDemandCycle(ctx, in.FeedIDs, func() { waited = true }, func(p feedProgress) {
+	skipped, err := onDemandCycle(ctx, in.FeedIDs, func() { waited = true }, func(p feedProgress) {
 		mu.Lock()
 		progress = append(progress, p)
 		mu.Unlock()
@@ -538,7 +542,7 @@ func mcpFetch(ctx context.Context, _ *mcp.CallToolRequest, in fetchIn) (*mcp.Cal
 	}
 	slices.SortFunc(progress, func(a, b feedProgress) int { return cmp.Compare(a.ID, b.ID) })
 
-	out := fetchOut{Feeds: progress}
+	out := fetchOut{Feeds: progress, Skipped: skipped}
 	var failed, discarded, errored int
 	for _, p := range progress {
 		if p.Error != "" {

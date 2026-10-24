@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+
+	"drr/aitx"
 )
 
 // overviewView is the whole-store snapshot the reader's management dialogs
@@ -43,6 +45,33 @@ type overviewView struct {
 	// TreeSources are the tags and feeds the whole tree claims, always
 	// present, [] when none (D138).
 	TreeSources treeSourcesView `json:"tree_sources"`
+	// AI is the #ai engine's health in this process (D140): the
+	// counters since it started and for today's UTC day.
+	AI aiStatusView `json:"ai"`
+}
+
+// aiStatusView is the overview's ai block; without a key it is
+// {"enabled":false}. Over MCP the model is blanked, as sorting.model is.
+type aiStatusView struct {
+	Enabled     bool                           `json:"enabled"`
+	Model       string                         `json:"model,omitempty"`
+	ConfigError string                         `json:"config_error,omitempty"`
+	Day         int64                          `json:"day,omitzero"`
+	DayTokens   int64                          `json:"day_tokens,omitzero"`
+	DailyCap    int64                          `json:"daily_cap,omitzero"`
+	Today       map[string]aitx.TransformStats `json:"today,omitempty"`
+	Since       map[string]aitx.TransformStats `json:"since,omitempty"`
+}
+
+// viewOfAI reads the process's AI engine, when there is one.
+func viewOfAI() aiStatusView {
+	e := procAI
+	if e == nil {
+		return aiStatusView{}
+	}
+	st := e.Status()
+	return aiStatusView{Enabled: true, Model: st.Model, ConfigError: st.ConfigError,
+		Day: st.Day, DayTokens: st.DayTokens, DailyCap: st.DailyCap, Today: st.Today, Since: st.Since}
 }
 
 // buildOverview projects an already-open DB into the overview snapshot. It is
@@ -136,6 +165,7 @@ func buildOverview(ctx context.Context, db *DB) (overviewView, error) {
 		Categories:    categories,
 		Uncategorized: countsWire{Total: uTotal, Unread: uUnread},
 		Sorting:       sorting,
+		AI:            viewOfAI(),
 		TreeSources:   treeSourcesView{Tags: nonNil(treeTags), Feeds: nonNil(treeFeeds)},
 	}, nil
 }

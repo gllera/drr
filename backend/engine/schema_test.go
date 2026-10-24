@@ -631,14 +631,82 @@ func TestMigration7To8AddsCategorySources(t *testing.T) {
 		if err := tx.tx.QueryRowContext(ctx, "PRAGMA user_version").Scan(&uv); err != nil {
 			return err
 		}
-		if uv != 8 {
-			t.Errorf("user_version = %d, want 8", uv)
+		if uv != SchemaVersion {
+			t.Errorf("user_version = %d, want %d", uv, SchemaVersion)
 		}
 		if err := tx.tx.QueryRowContext(ctx, `SELECT count(*) FROM category_sources`).Scan(&n); err != nil {
 			return err
 		}
 		if n != 0 {
 			t.Errorf("category_sources has %d rows, want 0", n)
+		}
+		if err := tx.tx.QueryRowContext(ctx, `SELECT count(*) FROM categories WHERE name = 'kept'`).Scan(&n); err != nil {
+			return err
+		}
+		if n != 1 {
+			t.Errorf("the migrated store holds %d categories named kept, want 1", n)
+		}
+		return nil
+	})
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	d, err = openDB(ctx, dir, Existing)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	want, err := os.ReadFile(schemaGolden)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := schemaDump(t, d); got != string(want) {
+		t.Errorf("a migrated store's schema differs from %s\n--- got\n%s", schemaGolden, got)
+	}
+}
+
+// Migration 9 (D140) adds ai_transforms, empty, to a schema-8
+// store, leaving the categories and the golden's schema as a fresh store has.
+func TestMigration8To9AddsAITransforms(t *testing.T) {
+	dir := t.TempDir()
+	full := migrations
+	migrations = full[:4:4]
+	restored := false
+	restore := func() {
+		if !restored {
+			migrations, restored = full, true
+		}
+	}
+	t.Cleanup(restore)
+	d, err := openDB(ctx, dir, Migrate)
+	if err != nil {
+		t.Fatalf("openDB at version 8: %v", err)
+	}
+	if err := d.Write(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `INSERT INTO categories(name) VALUES ('kept')`)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Close(); err != nil {
+		t.Fatal(err)
+	}
+	restore()
+
+	s := openAt(t, dir, Options{Mode: Migrate})
+	mustRead(t, s, func(tx *Tx) error {
+		var uv, n int
+		if err := tx.tx.QueryRowContext(ctx, "PRAGMA user_version").Scan(&uv); err != nil {
+			return err
+		}
+		if uv != SchemaVersion {
+			t.Errorf("user_version = %d, want %d", uv, SchemaVersion)
+		}
+		if err := tx.tx.QueryRowContext(ctx, `SELECT count(*) FROM ai_transforms`).Scan(&n); err != nil {
+			return err
+		}
+		if n != 0 {
+			t.Errorf("ai_transforms has %d rows, want 0", n)
 		}
 		if err := tx.tx.QueryRowContext(ctx, `SELECT count(*) FROM categories WHERE name = 'kept'`).Scan(&n); err != nil {
 			return err

@@ -9,12 +9,16 @@ import (
 	"net/url"
 	"time"
 
+	"drr/aitx"
 	"drr/ingest"
 	"drr/mod"
 )
 
 type PreviewCmd struct {
 	Net netFlags `embed:"" group:"Network flags:"`
+	// AI runs the pipe's #ai steps; without a key file they keep the posts
+	// and the page says so (D140).
+	AI aiFlags `embed:"" group:"AI transform flags:"`
 
 	URL     *url.URL `arg:"" help:"URL to preview."`
 	Recipe  string   `short:"r" default:"default" help:"Preview as if the feed used this recipe."`
@@ -52,18 +56,21 @@ var previewTmpl = template.Must(template.New("preview").Funcs(template.FuncMap{
   h2 a:hover { text-decoration: underline; }
   .content { margin-top: 0.5em; line-height: 1.5; overflow-wrap: break-word; word-break: break-word; }
   .content img { max-width: 100%; height: auto; }
+  .banner { border: 1px solid #c90; background: #fff4d6; color: #5a4300; padding: 0.5em 0.8em; border-radius: 4px; }
   @media (prefers-color-scheme: dark) {
     body { background: #1a1a1a; color: #e0e0e0; }
     h2 a { color: #8ab4f8; }
     .meta { color: #999; }
     article { border-color: #444; }
+    .banner { background: #3a2f10; color: #f0d890; border-color: #806020; }
   }
 </style>
 </head>
 <body>
 <main>
-{{if not .}}<p>No articles found.</p>{{else}}
-{{range .}}
+{{with .AIOff}}<p class="banner">AI transforms are off: {{.}}. The #ai steps kept every post as it is.</p>{{end}}
+{{if not .Items}}<p>No articles found.</p>{{else}}
+{{range .Items}}
 <article>
   <h2>{{if .Link}}<a href="{{.Link}}">{{.Title}}</a>{{else}}{{.Title}}{{end}}</h2>
   <div class="meta">{{unixTime .Published}}</div>
@@ -126,34 +133,88 @@ func resolveProbe(ctx context.Context, recipeName, ingestOverride string, secret
 }
 
 // previewURL is renderPreview over the store's own recipes — the one entry
-// point `drr preview`, POST /api/preview and drr_preview_feed share. The
-// recipes are read in a short read-only scope that closes before the network
-// preview starts. A remote preview's refusal names `drr recipe set`, which
-// stores the command (a preview stores nothing, so `drr preview` would leave
-// the remote one refused).
+// point `drr preview`, POST /api/preview and drr_preview_feed share
+// (previewPageOf, which `drr preview` calls for its page, is it).
 func previewURL(ctx context.Context, recipeName string, pipeOverride []string, ingestOverride string, secretsOverride []string, rawURL string) ([]*Item, error) {
-	recipes, err := probeRecipes(ctx, "drr recipe set", ingestOverride, pipeOverride)
+	page, err := previewPageOf(ctx, recipeName, pipeOverride, ingestOverride, secretsOverride, rawURL)
+	return page.Items, err
+}
+
+// previewPage is a preview's result: the processed posts, and AIOff, why
+// the pipe's #ai steps kept every post when the process runs none (no
+// ai-key-file, or a stopped engine: spec §5.5, D140).
+type previewPage struct {
+	Items []*Item
+	AIOff string
+}
+
+// previewPageOf is renderPreview over the store's own recipes and AI
+// transforms. They are read in a short read-only scope that closes before the
+// network preview starts. A remote preview's refusal names `drr recipe set`,
+// which stores the command (a preview stores nothing, so `drr preview` would
+// leave the remote one refused). A pipe with #ai steps reads the transforms
+// in the same scope: one the store does not hold (or cannot parse) is refused
+// as a fetch refuses it, key or no key. With the process's usable AI engine the
+// steps call it; without one they keep every post and the page says why
+// (spec §5.5, D140). The calls count against the process's
+// cap.
+func previewPageOf(ctx context.Context, recipeName string, pipeOverride []string, ingestOverride string, secretsOverride []string, rawURL string) (previewPage, error) {
+	eng, why := usableAI()
+	var recipes map[string]Recipe
+	var names []string
+	var transforms map[string]*aitx.Transform
+	err := withDBCtx(ctx, false, func(ctx context.Context, db *DB) error {
+		var err error
+		if recipes, err = probeRead(ctx, db, "drr recipe set", ingestOverride, pipeOverride); err != nil {
+			return err
+		}
+		if names = mod.AITransforms(effectiveRecipe(recipes, recipeName, Recipe{Pipe: pipeOverride}).Pipe); len(names) == 0 {
+			return nil
+		}
+		transforms, err = loadTransforms(ctx, db)
+		return err
+	})
 	if err != nil {
-		return nil, err
+		return previewPage{}, err
 	}
-	return renderPreview(ctx, recipes, recipeName, pipeOverride, ingestOverride, secretsOverride, rawURL)
+	for _, name := range names {
+		if transforms[name] == nil {
+			return previewPage{}, fmt.Errorf("unknown AI transform %q", name)
+		}
+	}
+	var page previewPage
+	switch {
+	case len(names) == 0:
+	case eng == nil:
+		page.AIOff = why
+	default:
+		ctx = mod.WithRewriter(ctx, feedRewriter{run: &aiRun{engine: eng, transforms: transforms}, feed: rawURL})
+	}
+	page.Items, err = renderPreview(ctx, recipes, recipeName, pipeOverride, ingestOverride, secretsOverride, rawURL)
+	return page, err
 }
 
 // probeRecipes reads the store's recipes for a probe, in a short read-only
-// scope that closes before the probe's network I/O, refusing in the same read
-// a remote caller's override that names a new shell command (D114): the
-// probes run the ingest and pipe they are handed, exactly as given.
+// scope that closes before the probe's network I/O (probeRead).
 func probeRecipes(ctx context.Context, cli, ingestOverride string, pipeOverride []string) (map[string]Recipe, error) {
 	var recipes map[string]Recipe
 	err := withDBCtx(ctx, false, func(ctx context.Context, db *DB) error {
-		if err := refuseNewCommands(ctx, db, cli, ingestOverride, pipeOverride); err != nil {
-			return err
-		}
 		var err error
-		recipes, err = db.Recipes(ctx)
+		recipes, err = probeRead(ctx, db, cli, ingestOverride, pipeOverride)
 		return err
 	})
 	return recipes, err
+}
+
+// probeRead is a probe's read inside the caller's scope: the store's recipes,
+// refusing first a remote caller's override that names a new shell command
+// (D114): the probes run the ingest and pipe they are handed, exactly as
+// given.
+func probeRead(ctx context.Context, db *DB, cli, ingestOverride string, pipeOverride []string) (map[string]Recipe, error) {
+	if err := refuseNewCommands(ctx, db, cli, ingestOverride, pipeOverride); err != nil {
+		return nil, err
+	}
+	return db.Recipes(ctx)
 }
 
 // renderPreview fetches url through the resolved recipe's ingest, runs the
@@ -196,20 +257,33 @@ func renderPreview(ctx context.Context, recipes map[string]Recipe, recipeName st
 	return articles, nil
 }
 
-func (o *PreviewCmd) Run() error {
-	articles, err := previewURL(context.Background(), o.Recipe, o.Pipe, o.Ingest, o.Secrets, o.URL.String())
-	if err != nil {
-		return err
-	}
-
-	fmt.Printf("Serving %d articles at http://%s\n", len(articles), o.Addr)
+// previewHandler serves the preview page of page.
+func previewHandler(page previewPage) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		if err := previewTmpl.Execute(w, articles); err != nil {
+		if err := previewTmpl.Execute(w, page); err != nil {
 			log.Println("template error:", err)
 		}
 	})
+	return mux
+}
+
+func (o *PreviewCmd) Run() error {
+	if err := installAI(o.AI); err != nil {
+		return err
+	}
+	page, err := previewPageOf(context.Background(), o.Recipe, o.Pipe, o.Ingest, o.Secrets, o.URL.String())
+	if err != nil {
+		return err
+	}
+	// Every call the preview makes is behind it: report them now, as a CLI
+	// process does when it ends (spec §6), since the page server runs until
+	// the operator kills it.
+	logAIUsage()
+
+	fmt.Printf("Serving %d articles at http://%s\n", len(page.Items), o.Addr)
+	mux := previewHandler(page)
 	// No timeouts, deliberately: this is a foreground debugging server the
 	// operator starts to look at one render and stops with Ctrl-C, bound to
 	// localhost:8080. There is no untrusted client to slow-read it, and a

@@ -460,6 +460,7 @@ func TestCompileRejectsBadParamsPerBuiltin(t *testing.T) {
 		"#filter": {"unknown=x", "drop_title=x", "keep_title=/x/z", "drop_content=/[/", "keep_content=//",
 			"min_words=-1", "keep_lang=xx", "keep_title=/x/ keep_lang=xx"},
 		"#minify":      {"foo=bar"},
+		"#ai":          {"x=1", "name=", "name=a extra=1"},
 		"#readability": {"timeout=nope", "timeout=0s", "maxbody=-1", "maxbody=8XB", "ua=", "selector=[", "timout=30s"},
 		"#sanitize":    {"x=1"},
 		"#selfhost":    {"timeout=-1s", "maxbody=lots", "maxbody=0", "x=1"},

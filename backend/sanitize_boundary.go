@@ -30,8 +30,9 @@ const sanitizeGapMsg = "pipe stores content #sanitize has not passed"
 // remoteMarkupSteps are the built-ins that replace an item's content with
 // markup fetched from the network, which only a later #sanitize clamps:
 // #readability's extracted page (readability.go says to place it before
-// #sanitize).
-var remoteMarkupSteps = map[string]bool{"#readability": true}
+// #sanitize), and #ai's card, built from the post and the model's words
+// (D140).
+var remoteMarkupSteps = map[string]bool{"#readability": true, "#ai": true}
 
 // sanitizeGap judges one stored pipe, as written, and returns why it leaves
 // the boundary open, or "" when it keeps it. Three ways: no #sanitize at all,

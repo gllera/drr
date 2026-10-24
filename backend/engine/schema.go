@@ -30,6 +30,7 @@ var migrations = []migration{
 	{version: 6, from: 5, up: addCheckMinutes},
 	{version: 7, from: 6, up: addCategories},
 	{version: 8, from: 7, up: addCategorySources},
+	{version: 9, from: 8, up: addAITransforms},
 }
 
 // baselineVersion is the schema the baseline creates, and the oldest one
@@ -49,7 +50,7 @@ func latestVersion() int { return migrations[len(migrations)-1].version }
 // (D100): the quoted "articles" is migration 4's rename, and the feeds
 // and seen columns read as migration 5's DROP and ADD COLUMN left them.
 // A fresh store then runs migrations 6 (feeds.cm), 7 (the category
-// tables) and 8 (category_sources), so the golden is schema 8.
+// tables), 8 (category_sources) and 9 (ai_transforms), so the golden is schema 9.
 // TestSchemaGolden pins every object against engine/testdata/schema.sql, in
 // whose order (by table, each table before its indexes) they are written
 // here, and perfdb's cache key hashes the same text: an edit here is a
@@ -139,6 +140,13 @@ UPDATE sqlite_sequence SET seq = -1 WHERE name = 'categories';`)
 // key it lets one branch hold a source at most.
 func addCategorySources(ctx context.Context, tx *sql.Tx) error {
 	_, err := tx.ExecContext(ctx, `CREATE TABLE category_sources(src TEXT PRIMARY KEY, category INTEGER NOT NULL) WITHOUT ROWID`)
+	return err
+}
+
+// addAITransforms is migration 9 (D140): the AI transforms, one row per
+// name holding its YAML spec text.
+func addAITransforms(ctx context.Context, tx *sql.Tx) error {
+	_, err := tx.ExecContext(ctx, `CREATE TABLE ai_transforms(name TEXT PRIMARY KEY, spec TEXT NOT NULL) WITHOUT ROWID`)
 	return err
 }
 

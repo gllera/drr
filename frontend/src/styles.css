@@ -1558,6 +1558,85 @@ body.srr-playing .srr-snackbar {
    cursor: pointer;
 }
 
+/* An AI transform's deal card (D140): the writer sets data-drr hooks on
+   the card's elements (backend/mod/sanitize.go reDrrHook) and these rules give
+   them the reader's look, in the article body only. Scoped `.srr-content
+   [data-drr=…]` (0,2,0) so they beat the element rules above (`& p`, `& img`,
+   `& a`: 0,1,1); a:hover (0,2,1) needs its own rule. */
+.srr-content [data-drr="card"] {
+   display: block;
+   margin: 0 0 1.5em;
+}
+.srr-content [data-drr="photo"] {
+   display: block;
+   width: 100%;
+   aspect-ratio: 4 / 3;
+   /* Capped like `.srr-content img`: in the desktop column or the split pane a
+      full-width 4:3 would be taller than the offer's text beside it. The photo
+      letterboxes (contain) inside the capped box. */
+   max-height: 20rem;
+   object-fit: contain;
+   border-radius: var(--radius);
+   margin: 0 0 0.75em;
+}
+.srr-content [data-drr="product"] {
+   font-size: var(--text-lg);
+   line-height: 1.35;
+   margin: 0 0 0.5em;
+}
+.srr-content [data-drr="prices"] {
+   display: flex;
+   flex-wrap: wrap;
+   align-items: baseline;
+   gap: 0.25em 0.75em;
+   margin: 0 0 0.75em;
+}
+.srr-content [data-drr="price"] {
+   font-size: 1.75rem;
+   font-weight: 700;
+   line-height: 1.1;
+   color: var(--fg);
+}
+.srr-content [data-drr="old"] {
+   color: var(--fg-2);
+   text-decoration: line-through;
+}
+.srr-content [data-drr="discount"] {
+   background: var(--deal);
+   color: var(--deal-ink);
+   font-size: var(--text-sm);
+   font-weight: 600;
+   line-height: 1;
+   padding: 0.3em 0.6em;
+   border-radius: 999px;
+}
+.srr-content [data-drr="note"],
+.srr-content [data-drr="where"] {
+   font-size: var(--text-sm);
+   color: var(--fg-2);
+   margin: 0 0 0.75em;
+}
+.srr-content [data-drr="buy"],
+.srr-content [data-drr="buy"]:hover {
+   display: block;
+   box-sizing: border-box;
+   width: 100%;
+   padding: 0.7em 1em;
+   background: var(--accent);
+   color: var(--bg);
+   text-align: center;
+   font-weight: 600;
+   text-decoration: none;
+   border-radius: var(--radius);
+}
+.srr-content [data-drr="buy"]:hover {
+   filter: brightness(1.08);
+}
+.srr-content hr[data-drr="sep"] {
+   width: 100%;
+   margin: 1.5em 0;
+}
+
 /* The floating controls (D97) — iOS 26's floating, scroll-minimising bars in
    place of the full-width bottom bar. .srr-toolbar is an invisible layer fixed
    to the bottom of the screen: no fill, no border, pointer-events: none, so

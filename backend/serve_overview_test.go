@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"net/http"
+	"strings"
 	"testing"
 
 	"drr/internal/jsonx"
@@ -148,5 +149,50 @@ func TestOverviewCarriesStoreDedupDefault(t *testing.T) {
 	}
 	if got.DedupDays != 7 {
 		t.Fatalf("dedup_days = %d, want the stored 7", got.DedupDays)
+	}
+}
+
+// D140: the overview's ai block. With a key and one rewrite through the
+// fake API it reports the model and today's counters; over MCP the model is
+// blanked; with no key it is {"enabled":false}.
+func TestOverviewAIStatus(t *testing.T) {
+	db, _ := setupTestDB(t)
+	allowLoopback(t)
+
+	rec := doReq(t, newMux(), "GET", "/api/overview", "")
+	if !strings.Contains(rec.Body.String(), `"ai":{"enabled":false}`) {
+		t.Fatalf("ai without a key is not {\"enabled\":false}: %s", rec.Body)
+	}
+
+	putTransform(t, "deals", aiTestSpec)
+	api := newFakeMessages(t, dealsAnswers)
+	useAIKey(t, api.srv.URL)
+	feeds := newAIFeeds(t)
+	feeds.set("/a", rssOf(lampItem))
+	seedFeed(t, db, &Feed{Title: "A", URL: feeds.url("/a"), Pipe: []string{"#ai name=deals", "#default"}})
+	runAICycle(t)
+
+	rec = doReq(t, newMux(), "GET", "/api/overview", "")
+	var got overviewView
+	if err := jsonx.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if !got.AI.Enabled || got.AI.Model != "claude-haiku-5-5" {
+		t.Fatalf("ai = %+v, want enabled with the model", got.AI)
+	}
+	if d := got.AI.Today["deals"]; d.Calls != 1 || d.Rewritten != 1 {
+		t.Fatalf("ai.today.deals = %+v, want one call, one rewrite", d)
+	}
+	if got.AI.Since["deals"].Calls != 1 {
+		t.Fatalf("ai.since = %+v", got.AI.Since)
+	}
+
+	cs := mcpSession(t)
+	var out overviewOut
+	if e := callConfig(t, cs, "drr_overview", map[string]any{}, &out); e != "" {
+		t.Fatal(e)
+	}
+	if !out.Store.AI.Enabled || out.Store.AI.Model != "" || out.Store.AI.Today["deals"].Calls != 1 {
+		t.Fatalf("drr_overview ai = %+v, want enabled, no model, the counters", out.Store.AI)
 	}
 }

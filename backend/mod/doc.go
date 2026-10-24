@@ -1,5 +1,5 @@
 // Package mod is the content pipeline: the built-in modules (#sanitize,
-// #minify, #readability, #filter, #dedupmedia, #unlazy, #embed, #enclosure,
+// #minify, #readability, #ai, #filter, #dedupmedia, #unlazy, #embed, #enclosure,
 // #untrack, #selfhost), external (shell) steps, the subprocess environment and
 // its secret scopes (secrets.go), and the HTML parser's amplification guard.
 //

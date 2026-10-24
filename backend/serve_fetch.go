@@ -20,7 +20,10 @@ import (
 // cycle fails (an unknown or excluded ?id=, D45; a feed's session or the
 // cycle end's, the lock taken past the busy timeout among them) the stream
 // carries an in-band `event: error` (SSE has already sent 200, so none of
-// these can be a 4xx here), whose message is cycleErrMsg's.
+// these can be a 4xx here), whose message is cycleErrMsg's. A cycle that ends
+// well sends `done`, naming in skipped the feeds it did not fetch because they
+// run #ai and the process runs no #ai step: it has no ai-key-file, or a
+// configuration error stopped its engine (D140, spec §5.5).
 func handleFetch(w http.ResponseWriter, r *http.Request) {
 	flusher, ok := w.(http.Flusher)
 	if !ok {
@@ -51,24 +54,36 @@ func handleFetch(w http.ResponseWriter, r *http.Request) {
 	// w. The request's context bounds only the wait for a running cycle: the
 	// cycle itself outlives a client that leaves (runOnDemandCycle).
 	frames := make(chan sseFrame, 64)
-	done := make(chan error, 1)
+	type cycleEnd struct {
+		skipped []int
+		err     error
+	}
+	done := make(chan cycleEnd, 1)
 	go func() {
-		done <- runOnDemandCycle(r.Context(), only, func() {
+		skipped, err := onDemandCycle(r.Context(), only, func() {
 			frames <- sseFrame{"waiting", map[string]string{"status": "waiting"}}
 		}, func(p feedProgress) {
 			frames <- sseFrame{"feed", p}
 		})
+		done <- cycleEnd{skipped, err}
 		close(frames)
 	}()
 
 	for f := range frames {
 		writeSSE(w, flusher, f.event, f.data)
 	}
-	if err := <-done; err != nil {
-		writeSSE(w, flusher, "error", map[string]string{"error": cycleErrMsg(err)})
+	end := <-done
+	if end.err != nil {
+		writeSSE(w, flusher, "error", map[string]string{"error": cycleErrMsg(end.err)})
 		return
 	}
-	writeSSE(w, flusher, "done", map[string]string{"status": "ok"})
+	writeSSE(w, flusher, "done", fetchDone{Status: "ok", Skipped: end.skipped})
+}
+
+// fetchDone is the fetch stream's `done` frame.
+type fetchDone struct {
+	Status  string `json:"status"`
+	Skipped []int  `json:"skipped,omitempty"`
 }
 
 // cycleErrMsg is the fetch stream's error message: the cycle's whole error,
