@@ -160,7 +160,7 @@ describe("browser: filter picker & mark menu", () => {
 
    // The lane sheet (D97, spec §3.5): a tap on the lane capsule's name raises it
    // from the bottom at HALF height over the dimmed page, the list first and its
-   // controls strip (the title, ★, Show read, then the search) on its bottom
+   // controls strip (the title, Show read, ★, then the search) on its bottom
    // edge, under the thumb. Escape closes it without picking, and the focus
    // goes back to the capsule that opened it.
    it("the lane capsule raises the sheet at half height; Escape closes it, focus back on the capsule", async () => {

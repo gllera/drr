@@ -117,11 +117,11 @@ const SKELETON =
    `<header class="srr-picker-head"><h2 class="srr-picker-title">` +
    `<button class="srr-picker-all" type="button">All<span class="srr-picker-all-count"></span></button>` +
    `<button class="srr-picker-title-manage" type="button" hidden>Manage feeds</button></h2>` +
-   `<button class="srr-picker-saved" aria-pressed="false" hidden></button>` +
    `<button class="srr-picker-add" hidden>Add feed…</button>` +
+   `<button class="srr-picker-showread" aria-pressed="false"></button>` +
+   `<button class="srr-picker-saved" aria-pressed="false" hidden></button>` +
    `<div class="srr-picker-mode"><button class="srr-picker-mode-tags" aria-pressed="true"></button>` +
    `<button class="srr-picker-mode-cats" aria-pressed="false"></button></div>` +
-   `<button class="srr-picker-showread" aria-pressed="false"></button>` +
    `<div class="srr-picker-search">` +
    `<input type="search" class="srr-picker-search-input" />` +
    `<button class="srr-picker-search-clear" hidden></button>` +
@@ -480,15 +480,15 @@ describe("the sheet (D97)", () => {
       // A coarse pointer's open focuses the scroller: a named group, never a bare div.
       const scrollEl = sheetEl.querySelector(".srr-picker-scroll")!
       expect([scrollEl.getAttribute("role"), scrollEl.getAttribute("aria-label")]).toEqual(["group", "Feeds and tags"])
-      // The strip in visual order: the title, ★, Add feed… / the list switch and
-      // Show read (D152), the search.
+      // The strip in visual order: the title, then Add feed… / Show read, ★ and the
+      // list switch (D152) at the far end (D154), the search.
       const strip = [...sheetEl.querySelector(".srr-picker-head")!.children].map((c) => c.className)
       expect(strip).toEqual([
          "srr-picker-title",
-         "srr-picker-saved",
          "srr-picker-add",
-         "srr-picker-mode",
          "srr-picker-showread",
+         "srr-picker-saved",
+         "srr-picker-mode",
          "srr-picker-search",
       ])
       // The switch's halves are icons, so each carries its name; the pair is a named group.
@@ -695,18 +695,23 @@ describe("the sheet (D97)", () => {
       const topRules = () => [...(style.sheet as CSSStyleSheet).cssRules]
       const px = (v: string) => (v.endsWith("rem") ? parseFloat(v) * 16 : parseFloat(v || "0"))
 
-      it("the list switch takes the strip's free space and Show read follows it (D152)", async () => {
+      // The title takes the row's free space, so whichever of Show read, ★ and the
+      // list switch (D152) show sit together at the far end (D154), as
+      // Add feed… does on the Manage face: no control of the group opens it.
+      it("the title takes the strip's free space; Show read, ★ and the list switch close up at the end", async () => {
          data.categories.mockReturnValue([{ id: 1, parent: -1, name: "news", depth: 0 }])
+         nav.savedCount.mockReturnValue(2)
          const picker = await mount()
          picker.open()
-         expect(getComputedStyle($(".srr-picker-mode")).marginLeft).toBe("auto")
-         expect(getComputedStyle($(".srr-picker-showread")).marginLeft).toBe("0px")
-         // With no switch shown, Show read is the row's end again.
+         expect($(".srr-picker-saved").hidden).toBe(false)
+         expect(getComputedStyle($(".srr-picker-title")).marginRight).toBe("auto")
+         const ends = [".srr-picker-add", ".srr-picker-showread", ".srr-picker-saved", ".srr-picker-mode"]
+         expect(ends.filter((s) => getComputedStyle($(s)).marginLeft === "auto")).toEqual([])
+         // With no switch shown, it takes no room: the hidden property wins over its display.
          data.categories.mockReturnValue([])
          picker.render()
          expect($(".srr-picker-mode").hidden).toBe(true)
          expect(getComputedStyle($(".srr-picker-mode")).display).toBe("none")
-         expect(getComputedStyle($(".srr-picker-showread")).marginLeft).toBe("auto")
       })
 
       it("a short list sits on the strip: the scroller is a column and the list's top margin takes the slack", async () => {

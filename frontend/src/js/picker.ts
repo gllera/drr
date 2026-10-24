@@ -10,8 +10,8 @@
 // for the Manage face, every open starting from its face's own. The grip row
 // on its top edge drags it between them (up to full, down to half, down from
 // half closes), and nothing else does: a finger on the list scrolls the list,
-// and the controls strip on the sheet's bottom edge (the title, ★, Show read or
-// "Add feed…", the search), under the thumb, stays put. The Filter and saved
+// and the controls strip on the sheet's bottom edge (the title, Show read, ★
+// and the list switch or "Add feed…", the search), under the thumb, stays put. The Filter and saved
 // faces open scrolled so the current lane's row sits just above that strip. On
 // open a fine pointer lands in the search (type to filter at once), a coarse
 // one on the list's scroller (a keyboard would cover the list). It is a modal

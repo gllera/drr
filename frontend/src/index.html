@@ -199,9 +199,9 @@
                <div class="srr-picker-scroll" role="group" aria-label="Feeds and tags">
                   <div class="srr-picker-filter" aria-label="Filter"></div>
                </div>
-               <!-- The controls strip, in visual order: the title, ★, then "Add
-                    feed…", or the list switch and "Show read", at the row's far end;
-                    the search on its own row below. -->
+               <!-- The controls strip, in visual order: the title, then "Add feed…",
+                    or "Show read", ★ and the list switch (D154), at the
+                    row's far end; the search on its own row below. -->
                <header class="srr-picker-head">
                   <!-- The title is the All control on the Filter face (D83): "All"
                        with the store-wide unread count, a tap picking the All lane;
@@ -213,20 +213,33 @@
                      <button class="srr-picker-all" type="button" title="Show all feeds">All<span class="srr-picker-all-count"></span></button>
                      <button class="srr-picker-title-manage" type="button" hidden title="All feeds">Manage feeds</button>
                   </h2>
+                  <!-- The Manage face's one extra control (admin-integration design §4.6,
+                       D82): "Add feed…" opens the empty feed editor. picker.ts shows it
+                       with that face alone (the hidden property). -->
+                  <button class="srr-picker-add" hidden>Add feed…</button>
+                  <!-- The unread-only view toggle (was in the settings menu): an eye,
+                       icon-only like ★ and the list switch (D153), its name
+                       in aria-label and title. aria-pressed tracks the mode — pressed =
+                       read articles shown; picker.ts syncs it, and hides it on the Manage
+                       face, which lists every feed. -->
+                  <button class="srr-picker-showread" aria-pressed="false" aria-label="Show read articles" title="Show read articles">
+                     <svg class="srr-picker-icon" viewBox="0 0 24 24" aria-hidden="true">
+                        <path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z" />
+                        <circle cx="12" cy="12" r="3" />
+                     </svg>
+                  </button>
                   <!-- ★ — the saved lane as a toggle (D83, D84): pressed while the lane
                        is a saved lane; a press is a modifier on the lane shown (All ⇄ the
                        plain queue, a feed or tag lane ⇄ its saved set, app.ts composes
                        it) with the sheet staying open (like Show read). While pressed the
                        Filter face is its saved face: the feeds with saved articles and
                        their saved counts, Show read hidden. Absent while nothing is saved
-                       and on the Manage face; picker.ts syncs it on every render(). -->
+                       and on the Manage face; picker.ts syncs it on every render(). It sits
+                       in the end group between Show read and the list switch
+                       (D154; it sat by the title before). -->
                   <button class="srr-picker-saved" aria-pressed="false" aria-label="Saved articles" title="Saved articles" hidden>
                      <span class="srr-picker-saved-icon" aria-hidden="true">&#9733;</span>
                   </button>
-                  <!-- The Manage face's one extra control (admin-integration design §4.6,
-                       D82): "Add feed…" opens the empty feed editor. picker.ts shows it
-                       with that face alone (the hidden property). -->
-                  <button class="srr-picker-add" hidden>Add feed…</button>
                   <!-- The list switch (D152): what the Filter face lists, its
                        feeds and tags or the category tree, i.e. the device's category
                        mode (was the settings menu's "Categories instead of tags" row).
@@ -250,17 +263,6 @@
                         </svg>
                      </button>
                   </div>
-                  <!-- The unread-only view toggle (was in the settings menu): an eye,
-                       icon-only like ★ and the list switch (D153), its name
-                       in aria-label and title. aria-pressed tracks the mode — pressed =
-                       read articles shown; picker.ts syncs it, and hides it on the Manage
-                       face, which lists every feed. -->
-                  <button class="srr-picker-showread" aria-pressed="false" aria-label="Show read articles" title="Show read articles">
-                     <svg class="srr-picker-icon" viewBox="0 0 24 24" aria-hidden="true">
-                        <path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z" />
-                        <circle cx="12" cy="12" r="3" />
-                     </svg>
-                  </button>
                   <!-- Type-to-filter (RDR9), the strip's second row, full width.
                        picker.ts narrows the ALREADY-RENDERED rows by folded substring (a
                        visibility pass, never a rebuild — the unread badges on them

@@ -2617,10 +2617,10 @@ body.srr-view-list.srr-searching .srr-searchbar {
    margin-top: auto;
 }
 /* The controls strip on the sheet's bottom edge, under the thumb: row 1 the
-   title (All on the Filter face, "Manage feeds" on the Manage face) and ★,
-   then the list switch and "Show read", or "Add feed…", pushed to the far end; row 2 the search,
-   full width (wrapping is what puts it there). A hairline closes the list
-   above it. */
+   title (All on the Filter face, "Manage feeds" on the Manage face), then Show
+   read, ★ and the list switch, or "Add feed…", at the far end (the title's
+   margin takes the free space); row 2 the search, full width (wrapping is what
+   puts it there). A hairline closes the list above it. */
 .srr-picker-head {
    flex: none;
    display: flex;
@@ -2630,8 +2630,10 @@ body.srr-view-list.srr-searching .srr-searchbar {
    padding: 0.6rem 1rem 0.75rem;
    border-top: 1px solid var(--faint);
 }
+/* Its right margin takes the row's free space, so the controls after it close
+   up at the far end whichever of them show (D154). */
 .srr-picker-title {
-   margin: 0;
+   margin: 0 auto 0 0;
    font-size: var(--text-base);
 }
 /* The title's All control (D83), a pill: the title's own voice (not the
@@ -2715,18 +2717,6 @@ body.srr-view-list.srr-searching .srr-searchbar {
       border-color: var(--accent);
       color: var(--accent);
    }
-}
-/* Each face's end-of-row control goes to the far end; only one of the two
-   shows at a time (and neither on the saved face, which hides Show read).
-   The list switch, where it shows, opens that end group instead: it takes
-   the free space and Show read follows it. */
-.srr-picker-add,
-.srr-picker-mode,
-.srr-picker-showread {
-   margin-left: auto;
-}
-.srr-picker-mode:not([hidden]) + .srr-picker-showread {
-   margin-left: 0;
 }
 /* The list switch (D152): the strip's pill split in two icon
    halves — feeds and tags, the category tree — the half the list shows
