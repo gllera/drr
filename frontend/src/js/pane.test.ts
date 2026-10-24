@@ -278,6 +278,77 @@ describe("pane", () => {
       expect(grip.getAttribute("aria-valuenow")).toBe("396")
    })
 
+   // D148: a resize re-clamps the width, and the grip announces what
+   // it re-clamped to — its ceiling moves with the window, and so does the
+   // width a stored-wide pane is held at. The list re-lays out once, after the
+   // resize settles: not per frame of it.
+   it("republishes the grip on a resize's re-clamp, and settles once after it", async () => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "requestAnimationFrame", "cancelAnimationFrame"] })
+      try {
+         document.body.innerHTML = `<div class="srr-pane-grip"></div>`
+         document.body.classList.add("srr-split")
+         vi.stubGlobal("innerWidth", 2560)
+         localStorage.setItem(PANE_WIDTH_KEY, "896")
+         const settled: number[] = []
+         const pane = await import("./pane")
+         pane.initPane({ onSettle: () => settled.push(1) })
+         const grip = document.querySelector(".srr-pane-grip")!
+         expect(grip.getAttribute("aria-valuemax")).toBe("896")
+         expect(grip.getAttribute("aria-valuenow")).toBe("896")
+
+         // A window edge dragged in: a resize per frame.
+         vi.stubGlobal("innerWidth", 1800)
+         window.dispatchEvent(new Event("resize"))
+         vi.advanceTimersToNextFrame()
+         expect(openW()).toBe("630px")
+         expect(grip.getAttribute("aria-valuemax")).toBe("630")
+         expect(grip.getAttribute("aria-valuenow")).toBe("630")
+         vi.stubGlobal("innerWidth", 1600)
+         window.dispatchEvent(new Event("resize"))
+         // Trailing: nothing re-lays out while the window is still moving (the
+         // frames in this span do the re-clamp)…
+         vi.advanceTimersByTime(pane.RESIZE_SETTLE_MS - 1)
+         expect(openW()).toBe("560px")
+         expect(grip.getAttribute("aria-valuemax")).toBe("560")
+         expect(grip.getAttribute("aria-valuenow")).toBe("560")
+         expect(settled.length).toBe(0)
+         // …and once when it stops.
+         vi.advanceTimersByTime(1)
+         expect(settled.length).toBe(1)
+         vi.advanceTimersByTime(pane.RESIZE_SETTLE_MS * 4)
+         expect(settled.length).toBe(1)
+         // The re-clamp persisted nothing: wide again, the stored width is back.
+         expect(localStorage.getItem(PANE_WIDTH_KEY)).toBe("896")
+      } finally {
+         vi.useRealTimers()
+      }
+   })
+
+   // A tab in the background runs its timers but paints no frame: the settle
+   // must not re-lay out at the width the frame never got to re-clamp.
+   it("re-clamps before the settle when no frame ran (D148)", async () => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "requestAnimationFrame", "cancelAnimationFrame"] })
+      try {
+         document.body.innerHTML = `<div class="srr-pane-grip"></div>`
+         document.body.classList.add("srr-split")
+         vi.stubGlobal("innerWidth", 2560)
+         localStorage.setItem(PANE_WIDTH_KEY, "896")
+         const pane = await import("./pane")
+         const seen: string[] = []
+         pane.initPane({ onSettle: () => seen.push(openW()) })
+         vi.stubGlobal("innerWidth", 1600)
+         window.dispatchEvent(new Event("resize"))
+         vi.advanceTimersByTime(pane.RESIZE_SETTLE_MS) // timers only, no frame
+         expect(seen).toEqual(["560px"])
+         expect(document.querySelector(".srr-pane-grip")!.getAttribute("aria-valuenow")).toBe("560")
+         // The frame the re-clamp ran in its place is gone: it does not run again.
+         vi.advanceTimersToNextFrame()
+         expect(seen).toEqual(["560px"])
+      } finally {
+         vi.useRealTimers()
+      }
+   })
+
    // The grip reads what is ON SCREEN, never what is in storage. With storage
    // blocked (private mode, quota) lsSet silently no-ops while the LAYOUT still
    // applies, so a storage-sourced aria-valuenow announces 380 at a pane the eye

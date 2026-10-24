@@ -206,6 +206,10 @@ export function restorePane(): void {
 
 const KEY_STEP = 16
 const KEY_STEP_BIG = 64
+// How long a window resize must stay still before the list re-lays out at the
+// re-clamped width (D148): a drag of the window's edge fires a resize
+// per frame, and one re-layout is what its end needs.
+export const RESIZE_SETTLE_MS = 200
 
 interface PaneDeps {
    onSettle(): void
@@ -264,6 +268,36 @@ export function initPane(d: PaneDeps): void {
    })
    restorePane()
    const grip = document.querySelector(".srr-pane-grip") as HTMLElement | null
+   // D148: the width is clamped on every READ (storedPaneW), so a
+   // resize re-reads it — the pane narrows with the window and regrows to its
+   // stored width as it widens, and every reader of --split-pane-w (the sheet,
+   // the dock, the snackbar, body's padding) sees a width that fits. One frame
+   // at most; restorePane persists nothing. Each re-clamp republishes the grip,
+   // whose aria-valuemax and aria-valuenow both move with the window.
+   let resizeRaf = 0
+   const reclamp = () => {
+      resizeRaf = 0
+      restorePane()
+      if (grip) publish(grip)
+   }
+   // …and once the window has stopped moving, the settle's re-layout: rows
+   // re-wrap at the new width, so the list re-measures — once per resize, not
+   // once per frame of it (a no-op when the clamp moved nothing; app.ts's
+   // relayoutPane compares the geometry it built at).
+   let resizeSettle: ReturnType<typeof setTimeout> | undefined
+   window.addEventListener("resize", () => {
+      clearTimeout(resizeSettle)
+      resizeSettle = setTimeout(() => {
+         // A hidden tab runs timers but paints no frames: a re-clamp still
+         // waiting for one lands first, or the re-layout measures the old width.
+         if (resizeRaf) {
+            cancelAnimationFrame(resizeRaf)
+            reclamp()
+         }
+         deps.onSettle()
+      }, RESIZE_SETTLE_MS)
+      if (!resizeRaf) resizeRaf = requestAnimationFrame(reclamp)
+   })
    if (!grip) return
    grip.setAttribute("role", "separator")
    grip.setAttribute("aria-orientation", "vertical")

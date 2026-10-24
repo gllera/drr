@@ -4,11 +4,14 @@ import { fileURLToPath } from "node:url"
 import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from "vitest"
 import { PACK_BASE } from "./base"
 import { srcColorIndex } from "./fmt"
+import { PANE_WIDTH_KEY } from "./keys"
 import { extractAssetKeys } from "./sanitize"
 // pin.ts is NOT mocked — it's a thin localStorage registry (stateless: every
 // call reads/writes srr-pins), so the top-level instance here and the fresh one
 // app.ts imports after vi.resetModules() both see the same localStorage.
 import { listPins, pinFilter } from "./pin"
+// A constant only: the pane app.ts wires is its own fresh instance.
+import { RESIZE_SETTLE_MS } from "./pane"
 import { shimDialog } from "./testkit/dialog"
 
 // app.ts is the DOM/async orchestrator: it has no exports, runs init() at import,
@@ -5349,6 +5352,60 @@ describe("the pane's hide/show re-lays out only what moved", () => {
          expect(list.show).toHaveBeenCalledTimes(1)
       } finally {
          crossSplit(false)
+         vi.unstubAllGlobals()
+      }
+   })
+
+   // D148: a window resize re-clamps the pane's width (pane.ts), and
+   // once the resize settles the split list re-lays out at it, as after a grip
+   // settle: its rows re-wrap at the new width. Once, not per frame.
+   const openW = () => document.documentElement.style.getPropertyValue("--split-pane-open-w")
+   const resize = (w: number) => {
+      vi.stubGlobal("innerWidth", w)
+      window.dispatchEvent(new Event("resize"))
+   }
+   const settleResize = async () => {
+      await new Promise((r) => setTimeout(r, RESIZE_SETTLE_MS + 50))
+      await flush()
+   }
+
+   it("re-lays the split list out once a resize that re-clamped the pane settles", async () => {
+      stubBreakpoint(true)
+      vi.stubGlobal("innerWidth", 2560)
+      localStorage.setItem(PANE_WIDTH_KEY, "896")
+      try {
+         await boot()
+         expect(openW()).toBe("896px")
+         list.show.mockClear()
+         list.invalidate.mockClear()
+         resize(1800)
+         resize(1600)
+         await settleResize()
+         expect(openW()).toBe("560px")
+         expect(list.invalidate).toHaveBeenCalledTimes(1)
+         expect(list.show).toHaveBeenCalledTimes(1)
+      } finally {
+         crossSplit(false)
+         vi.unstubAllGlobals()
+      }
+   })
+
+   // Off split the list spans the window: the re-clamp a phone's rotation makes
+   // moves no row, so it rebuilds nothing.
+   it("rebuilds nothing off split, where the pane's width moves no row", async () => {
+      stubBreakpoint(false)
+      vi.stubGlobal("innerWidth", 390)
+      try {
+         await boot()
+         expect(openW()).toBe("280px")
+         list.show.mockClear()
+         list.invalidate.mockClear()
+         resize(844)
+         await settleResize()
+         expect(openW()).toBe("380px")
+         expect(list.invalidate).not.toHaveBeenCalled()
+         expect(list.show).not.toHaveBeenCalled()
+      } finally {
          vi.unstubAllGlobals()
       }
    })

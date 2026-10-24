@@ -133,7 +133,11 @@ async function scrollToEnd(p: Page, scroller: "pane" | "window"): Promise<{ row:
       lastH = h
    }
    await waitList(p)
-   await p.waitForFunction(() => !document.body.classList.contains("srr-list-compact"), { timeout: 20_000 })
+   // The phone's window scroller still compacts its controls; the split pane's
+   // never does (its compaction scroller is gone), so only the window waits.
+   if (scroller === "window") {
+      await p.waitForFunction(() => !document.body.classList.contains("srr-list-compact"), { timeout: 20_000 })
+   }
    await waitControlsStill(p)
    return p.evaluate(() => {
       const rows = document.querySelectorAll(".srr-list a.srr-row")
@@ -488,6 +492,8 @@ describe("browser: split pane width + visibility", () => {
       for (const width of [1600, 1000]) {
          await page.setViewport({ width, height: 900 })
          await page.waitForFunction(() => document.body.classList.contains("srr-split"), { timeout: 10_000 })
+         // Let the resize re-clamp (D148) land before the injected width.
+         await frames(page, 4)
          await setOpen(page, "500px")
          await page.evaluate(() => document.body.classList.add("srr-pane-hidden"))
          await frames(page)
@@ -687,9 +693,16 @@ describe("browser: split pane width + visibility", () => {
          await waitSheetClosed(page)
       }
       await page.evaluate(() => document.body.classList.remove("srr-pane-hidden"))
+      // A 700px pane stored on a big window, then the window narrows to 1000:
+      // the resize re-clamps it to 500 (D148), which is what keeps the
+      // sheet inside the window now that its max-width is gone.
+      await page.evaluate(() => localStorage.setItem("srr-pane-w", "700"))
       await page.setViewport({ width: 1000, height: 900 })
       await page.waitForFunction(() => document.body.classList.contains("srr-split"), { timeout: 10_000 })
-      await setOpen(page, "700px")
+      await page.waitForFunction(
+         () => parseFloat(getComputedStyle(document.body).getPropertyValue("--split-pane-w")) === 500,
+         { timeout: 10_000 },
+      )
       await frames(page)
       await waitControlsStill(page)
       await openLaneSheet(page)
@@ -698,11 +711,17 @@ describe("browser: split pane width + visibility", () => {
          return { left: r.left, right: r.right, vw: innerWidth }
       })
       expect(s.right, `the sheet inside the window (${JSON.stringify(s)})`).toBeLessThanOrEqual(s.vw)
-      expect(s.left, `the sheet clear of the pane (${JSON.stringify(s)})`).toBeGreaterThanOrEqual(700)
+      expect(s.left, `the sheet clear of the pane (${JSON.stringify(s)})`).toBeGreaterThanOrEqual(500)
       await page.keyboard.press("Escape")
       await waitSheetClosed(page)
+      await page.evaluate(() => localStorage.removeItem("srr-pane-w"))
       await setOpen(page, null)
       await page.setViewport({ width: 1600, height: 900 })
+      // The resize's re-clamp (D148) rewrites the open width a frame later.
+      await page.waitForFunction(
+         () => parseFloat(getComputedStyle(document.body).getPropertyValue("--split-pane-w")) === 380,
+         { timeout: 10_000 },
+      )
       await frames(page)
    })
 
@@ -1090,6 +1109,60 @@ describe("browser: split pane width + visibility", () => {
       await page.waitForFunction(() => document.body.classList.contains("srr-split"), { timeout: 10_000 })
       await waitList(page)
       expect(await reserved(page)).toBe(560)
+      await page.evaluate(() => localStorage.clear())
+   })
+
+   // D148: a resize re-clamps the pane live (no reload). A width
+   // stored wide must narrow with the window and regrow to the stored value as
+   // it widens, and what the page reserves must follow, so nothing reads a
+   // width wider than the window allows.
+   it("re-clamps the pane on a resize: narrows with the window, regrows to its stored width", async () => {
+      await page.evaluate(() => localStorage.clear())
+      await page.setViewport({ width: 2560, height: 900 })
+      await page.reload({ waitUntil: "load" })
+      await page.waitForFunction(() => document.body.classList.contains("srr-split"), { timeout: 10_000 })
+      await waitList(page)
+      await page.evaluate(() => (document.querySelector(".srr-pane-grip") as HTMLElement).focus())
+      await page.keyboard.press("End")
+      await page.waitForFunction(
+         () => parseFloat(getComputedStyle(document.body).getPropertyValue("--split-pane-w")) === 896,
+         { timeout: 10_000 },
+      )
+      expect(await page.evaluate(() => localStorage.getItem("srr-pane-w"))).toBe("896")
+      const gripAria = () =>
+         page.evaluate(() => {
+            const g = document.querySelector(".srr-pane-grip")!
+            return { max: g.getAttribute("aria-valuemax"), now: g.getAttribute("aria-valuenow") }
+         })
+      expect(await gripAria()).toEqual({ max: "896", now: "896" })
+
+      // Narrow: 1600 allows 560. No reload — only the resize listener can move it.
+      await page.setViewport({ width: 1600, height: 900 })
+      await page.waitForFunction(
+         () => parseFloat(getComputedStyle(document.body).getPropertyValue("--split-pane-w")) === 560,
+         { timeout: 10_000 },
+      )
+      expect((await box(page, ".srr-list"))!.width).toBe(560)
+      // The grip announces the re-clamp: its ceiling and its value both moved.
+      expect(await gripAria()).toEqual({ max: "560", now: "560" })
+      // The resize persisted nothing: the stored width is still the wide one.
+      expect(await page.evaluate(() => localStorage.getItem("srr-pane-w"))).toBe("896")
+
+      // Wide again: the pane is back at the stored 896.
+      await page.setViewport({ width: 2560, height: 900 })
+      await page.waitForFunction(
+         () => parseFloat(getComputedStyle(document.body).getPropertyValue("--split-pane-w")) === 896,
+         { timeout: 10_000 },
+      )
+      expect((await box(page, ".srr-list"))!.width).toBe(896)
+      expect(await gripAria()).toEqual({ max: "896", now: "896" })
+      // Leave the window as the next case expects it, the resize landed before
+      // the storage is cleared.
+      await page.setViewport({ width: 1600, height: 900 })
+      await page.waitForFunction(
+         () => parseFloat(getComputedStyle(document.body).getPropertyValue("--split-pane-w")) === 560,
+         { timeout: 10_000 },
+      )
       await page.evaluate(() => localStorage.clear())
    })
 

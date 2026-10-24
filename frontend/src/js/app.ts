@@ -482,11 +482,12 @@ async function renderListSurface() {
 }
 
 // The re-layout every pane geometry change ends with — the grip's settle, the
-// pane controls' toggle button, and the `L` key. It is the TAIL of the breakpoint
-// handler and nothing more: a resize or a hide crosses no breakpoint, so the
-// scroller, the surface visibility and the cursor ownership are all already
-// correct — only the list's measured row heights are stale, because rows re-wrap
-// at a new width.
+// pane controls' toggle button, the `L` key, and a window resize once it has
+// settled (pane.ts re-clamps the width, D148). It is the TAIL of the
+// breakpoint handler and nothing more: a pane resize or a hide crosses no
+// breakpoint, so the scroller, the surface visibility and the cursor ownership
+// are all already correct — only the list's measured row heights are stale,
+// because rows re-wrap at a new width.
 //
 // ONE body, because a second copy of a re-layout tail drifts: its callers differ
 // in what they have already established (the `L` key is gated on isSplit before
@@ -497,9 +498,12 @@ async function renderListSurface() {
 // the pane's width. A pure hide/show keeps both — a hidden pane stays laid out
 // at its real width, which is the whole point of hiding it with visibility
 // rather than display:none — so rebuilding there threw away the very scroll
-// position that design exists to keep.
+// position that design exists to keep. The width counts only in split: off it
+// the list spans the window and no pane width moves a row, so the re-clamp a
+// phone's rotation makes (pane.ts's resize settle, D148) rebuilds
+// nothing.
 let laidOutFor = ""
-const paneGeometry = (): string => `${isSplit()}:${appliedPaneW()}`
+const paneGeometry = (): string => (isSplit() ? `true:${appliedPaneW()}` : "false")
 function relayoutPane(): void {
    const geometry = paneGeometry()
    if (geometry === laidOutFor) return

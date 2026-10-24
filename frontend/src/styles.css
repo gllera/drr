@@ -2789,11 +2789,8 @@ body.srr-view-list.srr-searching .srr-searchbar {
    edge at the window's, the auto margins centring the list pane's open width
    between them — with the whole window dimmed. With the pane hidden the
    reserve is zero and it centres on the window.
-   max-width holds it to that column (100% is the viewport, the fixed sheet's
-   containing block): pane.ts re-clamps the open width at boot and on a drag
-   or a key, never on a resize, so a pane opened wide on a big window can
-   outgrow half of a narrowed one, and the sheet would otherwise run off the
-   window's right edge. The half detent is taller on a desktop window, capped
+   pane.ts re-clamps the open width on a resize too (D148), so the
+   width always fits the column and needs no max-width here. The half detent is taller on a desktop window, capped
    so a tall one's is not a wall of rows; full is the window less a small top
    margin. */
 body.srr-split .srr-picker-sheet {
@@ -2801,7 +2798,6 @@ body.srr-split .srr-picker-sheet {
    --sheet-h: min(70dvh, 40rem);
    left: var(--split-pane-w);
    width: var(--split-pane-open-w);
-   max-width: calc(100% - var(--split-pane-w));
 }
 /* A short viewport (a phone on its side, ~390px tall) has no room for a half
    detent: half of it shows about one row between the grip and the strip. There
