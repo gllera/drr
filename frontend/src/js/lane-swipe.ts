@@ -7,15 +7,17 @@
 // ELEMENT-LOCAL on purpose, like the player's row swipe (player/view.ts): the
 // document machine in gestures.ts owns the list and the reader surface, and the
 // capsule floats outside every one of them, so a drag here can never read as a
-// reader page turn, a row swipe or a pull. It borrows only that machine's axis
-// lock (horizontalEngage) and its fling speed (FLICK_VX), so "is this
-// horizontal?" and "is this a fling?" stay one judgement each. The module owns no lane logic: the neighbour comes from `peek`
+// reader page turn, a row swipe or a pull. It borrows only that module's
+// element-local drag (bindHorizontalDrag: the machine's axis lock,
+// horizontalEngage, and a lift that makes no click) and its fling speed
+// (FLICK_VX), so "is this horizontal?", "is this a tap?" and "is this a
+// fling?" stay one judgement each. The module owns no lane logic: the neighbour comes from `peek`
 // and the move from `step` (the app passes onCycle), so the one-writer rule on
 // the lane stays where it was. It never opens the picker either: a tap reaches
-// .srr-lane-name's own click listener, and a click that follows a drag's lift
-// is swallowed here, in the capture phase on the lane.
+// .srr-lane-name's own click listener, and a drag cancels its own lift, so no
+// click follows it (D149).
 import { stampSrc } from "./fmt"
-import { FLICK_VX, horizontalEngage, wheelPx } from "./gestures"
+import { FLICK_VX, bindHorizontalDrag, wheelPx } from "./gestures"
 
 export interface LanePeek {
    label: string
@@ -39,10 +41,6 @@ const FLICK_STALE_MS = 100
 // With no neighbour the name only gives a little, then holds.
 const RESIST = 0.25
 const SPRING_MS = 200
-// How long after a drag's lift its click guard waits for a click. Chrome sends
-// none after a drag past its tap slop, so a guard left armed would eat the next
-// keyboard, mouse or assistive-tech activation of the lane's buttons instead.
-const SWALLOW_MS = 400
 // One wheel step per gesture; a burst ends after this long without events. The
 // step is a line's worth, so one notch of a wheel that counts in lines steps.
 const WHEEL_STEP_PX = 16
@@ -51,8 +49,6 @@ const WHEEL_QUIET_MS = 400
 // (deltaMode 1, a delta of 1 to 3), and a wheel set to scroll by pages counts
 // in pages (2), here the capsule's width.
 const LINE_PX = 16
-
-type Mode = "idle" | "drag" | "veto"
 
 export function bindLaneSwipe(lane: HTMLElement, deps: LaneSwipeDeps): () => void {
    const track = lane.querySelector<HTMLElement>(".srr-lane-track")
@@ -64,16 +60,10 @@ export function bindLaneSwipe(lane: HTMLElement, deps: LaneSwipeDeps): () => voi
    countEl.className = "srr-lane-peek-count"
    peekEl.replaceChildren(labelEl, countEl)
 
-   let mode: Mode = "veto"
-   let x0 = 0
-   let y0 = 0
-   let dx = 0
    // The two latest samples of the finger (position, time), for the fling.
    let px = 0
    let vx = 0
    let vt = 0
-   // Armed while a drag's lift may still synthesize a click (SWALLOW_MS).
-   let swallowTimer: ReturnType<typeof setTimeout> | undefined
    let springTimer: ReturnType<typeof setTimeout> | undefined
    // peek(dir) is read once per direction per gesture; `undefined` = not read yet.
    let peeks: Partial<Record<"1" | "-1", LanePeek | null>> = {}
@@ -113,11 +103,6 @@ export function bindLaneSwipe(lane: HTMLElement, deps: LaneSwipeDeps): () => voi
       if (e.target === track) clean()
    }
 
-   const disarm = (): void => {
-      clearTimeout(swallowTimer)
-      swallowTimer = undefined
-   }
-
    // Home: transition the name back, then drop the swipe state; at once under
    // reduced motion. The state clears when the spring ends, so the peek stays
    // beside the name for the whole slide.
@@ -129,89 +114,41 @@ export function bindLaneSwipe(lane: HTMLElement, deps: LaneSwipeDeps): () => voi
       springTimer = setTimeout(clean, SPRING_MS + 80)
    }
 
-   const onStart = (e: TouchEvent): void => {
-      disarm()
-      clean()
-      peeks = {}
-      if (e.touches.length !== 1) {
-         mode = "veto"
-         return
-      }
-      mode = "idle"
-      dx = 0
-      vx = 0
-      x0 = px = e.touches[0].clientX
-      y0 = e.touches[0].clientY
-      vt = Date.now()
-   }
-
-   const onMove = (e: TouchEvent): void => {
-      if (mode === "veto") return
-      if (e.touches.length !== 1) {
-         mode = "veto"
-         spring()
-         return
-      }
-      dx = e.touches[0].clientX - x0
-      const dy = e.touches[0].clientY - y0
-      if (mode === "idle") {
-         // Vertical-dominant past the slop is a scroll for the gesture's life.
-         const engage = horizontalEngage(dx, dy)
-         if (engage === "wait") return
-         mode = engage
-         if (mode === "veto") return
-      }
-      // An engaged swipe owns the finger.
-      e.preventDefault()
-      const now = Date.now()
-      if (now > vt) {
-         vx = (dx - px) / (now - vt)
-         px = dx
-         vt = now
-      }
-      const dir = dx < 0 ? 1 : -1
-      paint(dir)
-      track.style.transition = "none"
-      track.style.transform = `translateX(${peekFor(dir) ? dx : dx * RESIST}px)`
-   }
-
-   const onEnd = (): void => {
-      if (mode !== "drag") return
-      mode = "veto"
-      // A click the finger's lift may still synthesize lands on a capsule
-      // button; a drag is not a tap. It comes at once if at all, so the guard
-      // lapses on its own (SWALLOW_MS).
-      disarm()
-      swallowTimer = setTimeout(disarm, SWALLOW_MS)
-      const dir = dx < 0 ? 1 : -1
-      const width = lane.offsetWidth || lane.getBoundingClientRect().width
-      const moving = Date.now() - vt <= FLICK_STALE_MS
-      const flick = moving && Math.sign(vx) === Math.sign(dx) && Math.abs(vx) >= FLICK_VX
-      if (peekFor(dir) && (Math.abs(dx) >= width * LANE_COMMIT_FRACTION || flick)) {
+   const unbindDrag = bindHorizontalDrag(lane, {
+      start(e) {
          clean()
-         deps.step(dir)
-         return
-      }
-      spring()
-   }
-
-   const onCancel = (): void => {
-      if (mode === "drag") spring()
-      mode = "veto"
-   }
-
-   // A drag is not a tap: the click that follows it never reaches the buttons.
-   const onClick = (e: Event): void => {
-      if (swallowTimer === undefined) return
-      disarm()
-      e.preventDefault()
-      e.stopPropagation()
-   }
-   // A new press or a key on the lane is a new activation, never the drag's
-   // click. A pointerdown and not a mousedown: the compatibility mousedown a
-   // touch's lift may send comes just before the very click the guard waits for,
-   // while a touch's own pointerdown fires at its start, before the drag.
-   const onPress = (): void => disarm()
+         peeks = {}
+         vx = 0
+         px = e.touches[0].clientX
+         vt = Date.now()
+         return true
+      },
+      move(dx) {
+         const now = Date.now()
+         if (now > vt) {
+            vx = (dx - px) / (now - vt)
+            px = dx
+            vt = now
+         }
+         const dir = dx < 0 ? 1 : -1
+         paint(dir)
+         track.style.transition = "none"
+         track.style.transform = `translateX(${peekFor(dir) ? dx : dx * RESIST}px)`
+      },
+      end(dx) {
+         const dir = dx < 0 ? 1 : -1
+         const width = lane.offsetWidth || lane.getBoundingClientRect().width
+         const moving = Date.now() - vt <= FLICK_STALE_MS
+         const flick = moving && Math.sign(vx) === Math.sign(dx) && Math.abs(vx) >= FLICK_VX
+         if (peekFor(dir) && (Math.abs(dx) >= width * LANE_COMMIT_FRACTION || flick)) {
+            clean()
+            deps.step(dir)
+            return
+         }
+         spring()
+      },
+      cancel: spring,
+   })
 
    let burstAt = -Infinity
    let stepped = false
@@ -232,24 +169,10 @@ export function bindLaneSwipe(lane: HTMLElement, deps: LaneSwipeDeps): () => voi
       deps.step(dir)
    }
 
-   lane.addEventListener("touchstart", onStart, { passive: true })
-   lane.addEventListener("touchmove", onMove, { passive: false })
-   lane.addEventListener("touchend", onEnd)
-   lane.addEventListener("touchcancel", onCancel)
-   lane.addEventListener("click", onClick, true)
-   lane.addEventListener("pointerdown", onPress, true)
-   lane.addEventListener("keydown", onPress, true)
    lane.addEventListener("wheel", onWheel, { passive: false })
    return () => {
-      lane.removeEventListener("touchstart", onStart)
-      lane.removeEventListener("touchmove", onMove)
-      lane.removeEventListener("touchend", onEnd)
-      lane.removeEventListener("touchcancel", onCancel)
-      lane.removeEventListener("click", onClick, true)
-      lane.removeEventListener("pointerdown", onPress, true)
-      lane.removeEventListener("keydown", onPress, true)
+      unbindDrag()
       lane.removeEventListener("wheel", onWheel)
-      disarm()
       clean()
    }
 }

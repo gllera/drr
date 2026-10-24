@@ -145,61 +145,48 @@ describe("bindLaneSwipe", () => {
       expect(lane.dataset.swipe).toBeUndefined()
    })
 
+   it("a second finger mid-drag springs back and steps nowhere", () => {
+      down(150)
+      move(60)
+      expect(lane.dataset.swipe).toBe("next")
+      expect(touch("touchmove", [pt(60), pt(20)]).defaultPrevented).toBe(false)
+      vi.runAllTimers()
+      expect(track.style.transform).toBe("")
+      expect(lane.dataset.swipe).toBeUndefined()
+      expect(up(60).defaultPrevented).toBe(false)
+      expect(deps.step).not.toHaveBeenCalled()
+   })
+
    it("prevents the scroll once engaged", () => {
       down(150)
       expect(move(110).defaultPrevented).toBe(true)
    })
 
-   it("swallows the click after a drag, and a tap opens", () => {
+   // D149: a drag cancels its own lift, so no browser makes a
+   // click of it, and the capsule keeps no guard waiting for one: an
+   // activation right after a drag (assistive tech's click, with no press or
+   // key before it) reaches the name. A tap's lift is the browser's to click.
+   it("a drag cancels its lift and leaves no click guard; a tap's lift is left alone", () => {
       const seen = vi.fn()
       name.addEventListener("click", seen)
       down(150)
       move(130)
-      up(130)
+      expect(up(130).defaultPrevented, "no click comes of a drag").toBe(true)
       name.click()
-      expect(seen).not.toHaveBeenCalled()
-      // The next touch clears the guard: a clean tap reaches the button.
+      expect(seen).toHaveBeenCalledOnce()
       down(100)
-      up(100)
-      name.click()
-      expect(seen).toHaveBeenCalledOnce()
+      expect(up(100).defaultPrevented).toBe(false)
    })
 
-   it("a click right after a committed drag is swallowed; one 500 ms later is not", () => {
+   it("a click right after a committed drag reaches the name (D149)", () => {
       const seen = vi.fn()
       name.addEventListener("click", seen)
       down(150)
       move(80)
-      up(80)
+      expect(up(80).defaultPrevented).toBe(true)
       expect(deps.step).toHaveBeenCalledExactlyOnceWith(1)
-      vi.advanceTimersByTime(50)
-      name.click()
-      expect(seen).not.toHaveBeenCalled()
-      // Chrome sends no click after a drag past its tap slop: the guard must
-      // not wait for one and eat the next activation (here, assistive tech's
-      // click with no press before it).
-      down(150)
-      move(80)
-      up(80)
-      vi.advanceTimersByTime(500)
       name.click()
       expect(seen).toHaveBeenCalledOnce()
-   })
-
-   it("a key or a press on the lane disarms the guard at once", () => {
-      const seen = vi.fn()
-      name.addEventListener("click", seen)
-      for (const press of [
-         () => name.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })),
-         () => name.dispatchEvent(new PointerEvent("pointerdown", { pointerType: "mouse", bubbles: true })),
-      ]) {
-         down(150)
-         move(80)
-         up(80)
-         press()
-         name.click()
-      }
-      expect(seen).toHaveBeenCalledTimes(2)
    })
 
    it("touchcancel springs back and steps nowhere", () => {
@@ -221,7 +208,7 @@ describe("bindLaneSwipe", () => {
       name.addEventListener("click", seen)
       down(100)
       move(104)
-      up(104)
+      expect(up(104).defaultPrevented).toBe(false)
       name.click()
       expect(seen).toHaveBeenCalledOnce()
       expect(deps.step).not.toHaveBeenCalled()

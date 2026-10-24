@@ -12,6 +12,8 @@
 //   - a short wiggle that does not pass the commit threshold springs back: no
 //     lane change, and the finger-lift does not open the sheet (review
 //     focus 1); a clean tap still opens it;
+//   - a drag cancels its own lift, so no click comes of it and no guard is
+//     left waiting for one; a tap's lift clicks (D149);
 //   - without touch, the capsule's ‹ › edges are buttons, and a horizontal
 //     wheel over it steps once per gesture.
 //
@@ -164,8 +166,9 @@ describe("browser: the lane capsule swipe", () => {
          const at = await laneBox(p)
          const hash = await p.evaluate(() => location.hash)
          // This checks the OUTCOME (no lane change, no sheet). A ±24px move is past
-         // Chrome's touch slop, so no synthetic click is generated here at all: the
-         // capsule's click-swallow guard itself is proven by lane-swipe.test.ts.
+         // Chrome's touch slop, so Chrome generates no click here at all; that the
+         // drag cancels its lift, which stops any browser making one, is the next
+         // case's (D149).
          // Past the axis slop (8px) both ways, so the capsule engages and its
          // label follows the finger, but far short of 30% — then still for
          // 200ms, so the lift is no flick.
@@ -189,6 +192,63 @@ describe("browser: the lane capsule swipe", () => {
          await p.touchscreen.tap(at.x, at.y)
          await waitSheet(p, "half")
          expect(await $label(p)).toBe("All")
+         await p.keyboard.press("Escape")
+         await waitSheetClosed(p)
+      } finally {
+         await close()
+      }
+   })
+
+   // D149: an engaged drag cancels its own lift (touchend's
+   // preventDefault), which stops any browser generating a click from it, so
+   // the capsule keeps no click guard and nothing waits for a click Chrome never
+   // sends: an activation right after a swipe (assistive tech's click, with no
+   // press or key before it, well inside the 400ms the old guard waited) reaches
+   // the name. A tap's lift is left alone, and its click opens the sheet.
+   it("a swipe's lift is cancelled and leaves no click guard behind; a tap's lift clicks (D149)", async () => {
+      const [p, close] = await openTouch("#!", waitList)
+      try {
+         const at = await laneBox(p)
+         // The browser's own clicks on the capsule (trusted, so never the
+         // assistive-tech stand-in below), counted at the window in the capture
+         // phase, before any listener of the lane's could stop one; and each
+         // lift's fate, read at the window once the lane's listeners have run.
+         await p.evaluate(() => {
+            const rec = { clicks: 0, lifts: [] as boolean[] }
+            Object.assign(window, { __rec: rec })
+            window.addEventListener(
+               "click",
+               (e) => {
+                  if (e.isTrusted && (e.target as Element).closest(".srr-lane")) rec.clicks++
+               },
+               true,
+            )
+            window.addEventListener("touchend", (e) => rec.lifts.push(e.defaultPrevented))
+         })
+         const $rec = () =>
+            p.evaluate(() => (window as unknown as { __rec: { clicks: number; lifts: boolean[] } }).__rec)
+
+         // Engaged both ways, short of 30%, then still: it springs back.
+         const touch = await p.touchscreen.touchStart(at.x, at.y)
+         for (const dx of [6, 14, 24, 14, 0, -14, -24, -16]) await touch.move(at.x + dx, at.y)
+         await sleep(200)
+         await touch.end()
+         // At once, with no pointerdown or keydown first: it reaches the name.
+         await p.$eval(".srr-lane-name", (e) => (e as HTMLElement).click())
+         await waitSheet(p, "half")
+         expect(await $label(p)).toBe("All")
+         expect(await $rec(), "the drag's lift is cancelled, and makes no click").toEqual({
+            clicks: 0,
+            lifts: [true],
+         })
+         await p.keyboard.press("Escape")
+         await waitSheetClosed(p)
+
+         // A tap: its lift is the browser's to turn into the click that opens
+         // the sheet.
+         await p.touchscreen.tap(at.x, at.y)
+         await waitSheet(p, "half")
+         expect(await $rec()).toEqual({ clicks: 1, lifts: [true, false] })
          await p.keyboard.press("Escape")
          await waitSheetClosed(p)
       } finally {

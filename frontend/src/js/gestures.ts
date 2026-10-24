@@ -124,21 +124,116 @@ const AXIS_SLOP = 8 // the element-local swipes lock at it too, through horizont
 // The axis lock's veto half, in one place for the same reason AXIS_SLOP is: a
 // gesture that has committed to the VERTICAL axis belongs to the scroll for the
 // rest of its life, and the row swipe (here), the reader pager (here) and the
-// player's own queue-row swipe (its own listeners, because the scrubber guard
-// declines every touch inside .srr-player) all have to answer that identically —
-// three copies of the comparison is one edit away from the overlapping-claim band
-// the shared slop exists to prevent.
-export const verticalDominant = (dx: number, dy: number): boolean =>
-   Math.abs(dy) > AXIS_SLOP && Math.abs(dy) >= Math.abs(dx)
+// element-local drags (the lane capsule's and the player's queue rows', their
+// own listeners) all have to answer that identically — through
+// horizontalEngage below, since three copies of the comparison is one edit
+// away from the overlapping-claim band the shared slop exists to prevent.
+const verticalDominant = (dx: number, dy: number): boolean => Math.abs(dy) > AXIS_SLOP && Math.abs(dy) >= Math.abs(dx)
 
-// The whole axis lock of an element-local horizontal swipe, for its first
-// moves (the lane capsule's, lane-swipe.ts, and the player's queue rows,
-// player/view.ts): "veto" once vertical-dominant past the slop (a scroll for
-// the gesture's life), "drag" once past the slop otherwise — then the move is
+// The whole axis lock of a horizontal swipe, for its first moves (the row
+// swipe's, the reader pager's and the element-local drags', bindHorizontalDrag
+// below): "veto" once vertical-dominant past the slop (a scroll for the
+// gesture's life), "drag" once past the slop otherwise — then the move is
 // horizontal-dominant, since |dy| is within the slop or under |dx| — and
 // "wait" until either says something.
-export const horizontalEngage = (dx: number, dy: number): "veto" | "wait" | "drag" =>
+const horizontalEngage = (dx: number, dy: number): "veto" | "wait" | "drag" =>
    verticalDominant(dx, dy) ? "veto" : Math.abs(dx) <= AXIS_SLOP ? "wait" : "drag"
+
+// ── Element-local horizontal drags (D149) ─────────────────────────
+// The one drag discipline of the swipes that keep their own listeners on their
+// own element, outside the document machine below: the lane capsule's
+// (lane-swipe.ts: it floats over every surface and inside none) and the
+// player's queue rows' (player/view.ts: the scrubber guard declines every
+// touch inside .srr-player). A one-finger touch on the element locks its axis
+// by horizontalEngage on its first moves; an engaged drag owns the finger,
+// every move preventDefaulted so nothing scrolls under it; a second finger
+// anywhere ends the gesture (a pinch, not a swipe): an engaged drag as a
+// cancel, one not yet engaged by never engaging, the same rule for the lane
+// and the rows (D149); a touchcancel ends it as a cancel too; and
+// it cancels its own LIFT. That last is what replaced these swipes' click
+// guards: a touchend whose default is prevented makes no click in any
+// browser, so nothing waits for one. (Chrome sends none after a drag past its
+// tap slop anyway, so a guard armed for that click was left waiting, and ate
+// the next keyboard or assistive-tech activation instead.) A touch that never
+// engages is left alone, and a tap clicks as ever. A mouse drag is no touch
+// and never comes here: a click guard stays only where one really makes a
+// click (the lightbox's pan).
+export interface HorizontalDrag {
+   // Every touchstart on the element, whatever its finger count: reset, and
+   // answer whether this touch may become a drag. A second finger declines it
+   // whatever the answer. A second finger landing ON the element comes here,
+   // not to cancel(), even mid-drag: so start() undoes an engaged drag's
+   // visuals itself (the lane's clean() puts the name home at once, the rows'
+   // settle() is their cancel), and nothing commits.
+   start(e: TouchEvent): boolean
+   // Each move of an engaged drag: `dx` is its signed travel from the start.
+   move(dx: number): void
+   // The lift of an engaged drag, its touchend already cancelled.
+   end(dx: number): void
+   // An engaged drag that ends without a lift: touchcancel, or a move that
+   // carries a second finger down elsewhere.
+   cancel(): void
+}
+
+// Bind `spec` to `el`'s touches; the answer unbinds.
+export function bindHorizontalDrag(el: HTMLElement, spec: HorizontalDrag): () => void {
+   let mode: "idle" | "drag" | "veto" = "veto"
+   let x0 = 0
+   let y0 = 0
+   let dx = 0
+   const onStart = (e: TouchEvent): void => {
+      const may = spec.start(e)
+      if (!may || e.touches.length !== 1) {
+         mode = "veto"
+         return
+      }
+      mode = "idle"
+      dx = 0
+      x0 = e.touches[0].clientX
+      y0 = e.touches[0].clientY
+   }
+   const onMove = (e: TouchEvent): void => {
+      if (mode === "veto") return
+      // A second finger down elsewhere (one on the element came through
+      // onStart): a pinch, never a swipe, engaged or not (D149).
+      if (e.touches.length !== 1) {
+         if (mode === "drag") spec.cancel()
+         mode = "veto"
+         return
+      }
+      dx = e.touches[0].clientX - x0
+      if (mode === "idle") {
+         const engage = horizontalEngage(dx, e.touches[0].clientY - y0)
+         if (engage === "wait") return
+         mode = engage
+         if (mode === "veto") return
+      }
+      // An engaged drag owns the finger.
+      e.preventDefault()
+      spec.move(dx)
+   }
+   const onEnd = (e: TouchEvent): void => {
+      if (mode !== "drag") return
+      mode = "veto"
+      // A drag is not a tap: no click comes of its lift (D149).
+      e.preventDefault()
+      spec.end(dx)
+   }
+   const onCancel = (): void => {
+      if (mode === "drag") spec.cancel()
+      mode = "veto"
+   }
+   el.addEventListener("touchstart", onStart, { passive: true })
+   el.addEventListener("touchmove", onMove, { passive: false })
+   el.addEventListener("touchend", onEnd, { passive: false })
+   el.addEventListener("touchcancel", onCancel, { passive: true })
+   return () => {
+      el.removeEventListener("touchstart", onStart)
+      el.removeEventListener("touchmove", onMove)
+      el.removeEventListener("touchend", onEnd)
+      el.removeEventListener("touchcancel", onCancel)
+   }
+}
 
 // "This touch began inside a registered surface that is actually on screen" —
 // the gating question all three single-finger machines ask, by the same
@@ -490,12 +585,13 @@ function rowMove(e: Event, x: number, y: number): void {
       // Axis lock, half one (mirrored): a gesture that commits to the VERTICAL
       // axis belongs to the scroll — or, at the top of the list, to the pull —
       // for the rest of its life. The row can never claim it back mid-drag.
-      if (verticalDominant(dx, dy)) {
+      const engage = horizontalEngage(dx, dy)
+      if (engage === "wait") return
+      if (engage === "veto") {
          rowEligible = false
          rowNode = null
          return
       }
-      if (Math.abs(dx) <= AXIS_SLOP) return
       rowSwiping = true
    }
    // Half two: an engaged swipe owns the gesture, which means owning the scroll
@@ -668,11 +764,12 @@ function pagerMove(e: Event, x: number, y: number): void {
    if (!pagerActive) {
       // Axis lock, half one: vertical-dominant past the slop = a scroll for the
       // rest of the gesture's life, measured against the ONE shared AXIS_SLOP.
-      if (verticalDominant(dx, dy)) {
+      const engage = horizontalEngage(dx, dy)
+      if (engage === "wait") return
+      if (engage === "veto") {
          pagerEligible = false
          return
       }
-      if (Math.abs(dx) <= AXIS_SLOP) return
       pagerSide = dx > 0 ? "prev" : "next"
       const mode = pagerSpec.engage(pagerSide)
       if (mode === "skip") {

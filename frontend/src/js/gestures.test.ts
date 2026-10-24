@@ -1487,3 +1487,100 @@ describe("reader pager (geometry)", () => {
       })
    })
 })
+
+// The element-local drag the lane capsule and the player's queue rows share
+// (D149): their own listeners on their own element, the machine's
+// axis lock, and a lift that makes no click — an engaged drag's touchend is
+// cancelled, so the element keeps no click guard; a tap's is left alone.
+describe("element-local horizontal drag (bindHorizontalDrag)", () => {
+   let el: HTMLElement
+   let spec: {
+      start: ReturnType<typeof vi.fn>
+      move: ReturnType<typeof vi.fn>
+      end: ReturnType<typeof vi.fn>
+      cancel: ReturnType<typeof vi.fn>
+   }
+   let unbind: () => void
+   const at = (x: number, y = 10): Pt => ({ clientX: x, clientY: y })
+   // Dispatched on `el` without bubbling: the helper's listeners are the
+   // element's own, and the document machines (this mount's, and the orphans
+   // of earlier mounts, whose mocked specs may still answer) never see these.
+   const fire = (type: string, touches: Pt[], changed: Pt[] = touches): Event => {
+      const e = new Event(type, { cancelable: true })
+      Object.defineProperty(e, "touches", { value: touches })
+      Object.defineProperty(e, "changedTouches", { value: changed })
+      el.dispatchEvent(e)
+      return e
+   }
+   const down = (...pts: Pt[]) => fire("touchstart", pts)
+   const drag = (...pts: Pt[]) => fire("touchmove", pts)
+   const lift = (x: number) => fire("touchend", [], [at(x)])
+
+   beforeEach(async () => {
+      const { bindHorizontalDrag } = await import("./gestures")
+      el = document.createElement("div")
+      document.body.appendChild(el)
+      spec = { start: vi.fn(() => true), move: vi.fn(), end: vi.fn(), cancel: vi.fn() }
+      unbind = bindHorizontalDrag(el, spec)
+   })
+   afterEach(() => unbind())
+
+   it("engages past the slop, owns its moves and cancels its lift; a tap's lift is left alone", () => {
+      down(at(100))
+      expect(drag(at(106)).defaultPrevented, "inside the slop: not yet a drag").toBe(false)
+      expect(spec.move).not.toHaveBeenCalled()
+      expect(drag(at(80)).defaultPrevented).toBe(true)
+      expect(spec.move).toHaveBeenLastCalledWith(-20)
+      expect(lift(80).defaultPrevented, "no click comes of a drag").toBe(true)
+      expect(spec.end).toHaveBeenCalledExactlyOnceWith(-20)
+      // A tap, and a wiggle inside the slop: the browser's to click.
+      down(at(100))
+      expect(lift(100).defaultPrevented).toBe(false)
+      down(at(100))
+      drag(at(104))
+      expect(lift(104).defaultPrevented).toBe(false)
+      expect(spec.end).toHaveBeenCalledOnce()
+      expect(spec.start).toHaveBeenCalledTimes(3)
+   })
+
+   it("a vertical start is a scroll for the gesture's life", () => {
+      down(at(100))
+      expect(drag(at(102, 40)).defaultPrevented).toBe(false)
+      expect(drag(at(30, 40)).defaultPrevented).toBe(false)
+      expect(lift(30).defaultPrevented).toBe(false)
+      expect(spec.move).not.toHaveBeenCalled()
+      expect(spec.end).not.toHaveBeenCalled()
+   })
+
+   it("start's no and a second finger decline the touch; a second finger mid-drag cancels it", () => {
+      spec.start.mockReturnValueOnce(false)
+      down(at(100))
+      expect(drag(at(60)).defaultPrevented).toBe(false)
+      expect(lift(60).defaultPrevented).toBe(false)
+      down(at(100), at(20))
+      expect(spec.start).toHaveBeenCalledTimes(2) // asked, whatever the finger count
+      expect(drag(at(60), at(20)).defaultPrevented).toBe(false)
+      down(at(100))
+      drag(at(60))
+      expect(drag(at(50), at(20)).defaultPrevented).toBe(false)
+      expect(spec.cancel).toHaveBeenCalledOnce()
+      expect(lift(50).defaultPrevented).toBe(false)
+      expect(spec.end).not.toHaveBeenCalled()
+      expect(spec.move).toHaveBeenCalledOnce()
+   })
+
+   it("touchcancel cancels an engaged drag only, and unbind removes the listeners", () => {
+      down(at(100))
+      fire("touchcancel", [], [at(100)])
+      expect(spec.cancel).not.toHaveBeenCalled()
+      down(at(100))
+      drag(at(60))
+      fire("touchcancel", [], [at(60)])
+      expect(spec.cancel).toHaveBeenCalledOnce()
+      expect(lift(60).defaultPrevented).toBe(false)
+      unbind()
+      down(at(100))
+      expect(drag(at(60)).defaultPrevented).toBe(false)
+      expect(spec.start).toHaveBeenCalledTimes(2)
+   })
+})

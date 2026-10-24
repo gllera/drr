@@ -396,7 +396,14 @@ const gestures = vi.hoisted(() => {
    // controls through it, and the list's compensations only rebase them.
    const resetScroll = vi.fn()
    const rebaseScroll = vi.fn()
-   return { resetScroll, rebaseScroll, setupGestures: vi.fn(() => ({ resetScroll, rebaseScroll })) }
+   return {
+      resetScroll,
+      rebaseScroll,
+      setupGestures: vi.fn(() => ({ resetScroll, rebaseScroll })),
+      // The player's queue rows bind their swipe through it as they render
+      // (player.test.ts drives that swipe; gestures.test.ts the helper).
+      bindHorizontalDrag: vi.fn(() => () => {}),
+   }
 })
 vi.mock("./gestures", () => gestures)
 

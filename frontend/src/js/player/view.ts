@@ -7,7 +7,7 @@ import { bindSecondaryPress, btn, svgIcon } from "../dropdown"
 import { el } from "../els"
 import { stampSrc } from "../fmt"
 import { prefersReducedMotion } from "../motion"
-import { ROW_SWIPE_TRIGGER, horizontalEngage } from "../gestures"
+import { ROW_SWIPE_TRIGGER, bindHorizontalDrag } from "../gestures"
 import { arrayEqual, diffed, effect, onChange, untracked } from "../signals"
 import {
    cycleRate,
@@ -417,71 +417,36 @@ function startDrag(e: PointerEvent, handle: HTMLButtonElement, row: HTMLElement,
 // gestures.ts registration: the document machine declines any touch starting
 // inside .srr-player (the scrubber guard), so it can never reach these rows —
 // and that is right, a drag here must never read as a reader page turn. The
-// axis lock is the machine's own three faces, engaged at the shared AXIS_SLOP
-// (gestures.ts horizontalEngage).
+// drag is gestures.ts's element-local one (bindHorizontalDrag, the lane
+// capsule's too): the axis lock engaged at the shared AXIS_SLOP, an engaged
+// drag owning the finger, and a lift that makes no click on a row button, so
+// the row keeps no click guard (D149).
 function attachRowSwipe(row: HTMLElement, entry: QueueEntry): void {
-   let x0 = 0
-   let y0 = 0
-   let dx = 0
-   let mode: "idle" | "drag" | "veto" = "veto"
-   let swallow = false
    const settle = (): void => {
       // Clearing the inline "none" first lets the CSS transition carry the
       // snap-back instead of teleporting the row home.
       row.style.transition = ""
       row.style.transform = ""
    }
-   row.addEventListener("touchstart", (e) => {
-      swallow = false
-      // The handle's touches are a reorder drag (pointer events), never a swipe.
-      if (e.touches.length !== 1 || (e.target as Element).closest?.(".srr-player-row-grip")) {
-         mode = "veto"
-         return settle()
-      }
-      mode = "idle"
-      dx = 0
-      x0 = e.touches[0].clientX
-      y0 = e.touches[0].clientY
-   })
-   row.addEventListener("touchmove", (e) => {
-      if (mode === "veto" || !e.touches.length) return
-      dx = e.touches[0].clientX - x0
-      const dy = e.touches[0].clientY - y0
-      if (mode === "idle") {
-         // Vertical-dominant past the slop is a scroll for the gesture's life.
-         const engage = horizontalEngage(dx, dy)
-         if (engage === "wait") return
-         mode = engage
-         if (mode === "veto") return
-         row.style.transition = "none"
-      }
-      // An engaged swipe owns the finger — the list must not scroll under it.
-      e.preventDefault()
-      row.style.transform = `translateX(${dx}px)`
-   })
-   row.addEventListener("touchend", () => {
-      if (mode !== "drag") return
-      mode = "veto"
-      // The finger-lift's synthesized click lands on a row button; a drag is
-      // not a tap (list.ts's swipeClickGuard, scoped to this row).
-      swallow = true
-      if (Math.abs(dx) >= ROW_SWIPE_TRIGGER) return dropEntry(entry)
-      settle()
-   })
-   row.addEventListener("touchcancel", () => {
-      mode = "veto"
-      settle()
-   })
-   row.addEventListener(
-      "click",
-      (e) => {
-         if (!swallow) return
-         swallow = false
-         e.preventDefault()
-         e.stopPropagation()
+   bindHorizontalDrag(row, {
+      start(e) {
+         // The handle's touches are a reorder drag (pointer events), never a swipe.
+         if (e.touches.length === 1 && !(e.target as Element).closest?.(".srr-player-row-grip")) return true
+         settle()
+         return false
       },
-      true,
-   )
+      move(dx) {
+         // The row follows the finger 1:1; the drag owns the move, so the list
+         // never scrolls under it.
+         row.style.transition = "none"
+         row.style.transform = `translateX(${dx}px)`
+      },
+      end(dx) {
+         if (Math.abs(dx) >= ROW_SWIPE_TRIGGER) return dropEntry(entry)
+         settle()
+      },
+      cancel: settle,
+   })
 }
 
 // ---------------------------------------------------------------------------

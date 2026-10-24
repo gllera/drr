@@ -1818,18 +1818,61 @@ describe("Playlist — reorder and swipe", () => {
       expect(saved.queue).toHaveLength(2)
    })
 
-   it("a short drag snaps back, and its finger-lift click does not play the row", () => {
+   // D149: the drag cancels its own lift, so no browser makes a
+   // click of it, and the row keeps no guard waiting for one — which, since
+   // Chrome sends none past its tap slop, used to eat the next activation of a
+   // row button (a key's, assistive tech's) instead.
+   it("a short drag snaps back, its lift makes no click, and the next activation plays the row", () => {
       queueThree()
       const row = rows()[0]
       touch(row, "touchstart", 200, 100)
       touch(row, "touchmove", 170, 101) // engaged but under the trigger
-      touch(row, "touchend", 170, 101)
+      expect(touch(row, "touchend", 170, 101).defaultPrevented, "a drag is not a tap").toBe(true)
       expect(names()).toEqual(["B", "C", "D"]) // nothing removed
+      expect(row.style.transform).toBe("")
       const play = row.querySelector(".srr-player-row-play") as HTMLButtonElement
-      play.click() // the lift's synthesized click — a drag is not a tap
-      expect(player.isActive()).toBe(false)
-      play.click() // a real tap right after still plays
+      play.click() // the next activation, with no touch before it
       expect(player.isActive()).toBe(true)
+   })
+
+   // D149: the rows keep the lane capsule's second-finger rule, the
+   // one drag discipline both bind through (gestures.ts bindHorizontalDrag): a
+   // second finger down anywhere is a pinch, never a swipe. A move that carries
+   // it (the finger landed outside the row, so the row saw no touchstart for
+   // it) ends the gesture, engaged or not.
+   const twoTouch = (t: EventTarget, type: string, a: [number, number], b: [number, number]) => {
+      const e = new Event(type, { bubbles: true, cancelable: true })
+      const pts = [a, b].map(([clientX, clientY]) => ({ clientX, clientY }))
+      Object.defineProperty(e, "touches", { value: pts, configurable: true })
+      Object.defineProperty(e, "changedTouches", { value: pts.slice(0, 1), configurable: true })
+      t.dispatchEvent(e)
+      return e
+   }
+
+   it("a second finger mid-drag settles the row and drops nothing (D149)", () => {
+      queueThree()
+      const row = rows()[0]
+      touch(row, "touchstart", 200, 100)
+      touch(row, "touchmove", 170, 101) // engaged
+      expect(row.style.transform).toBe("translateX(-30px)")
+      // Past the 64px trigger, with a second finger down outside the row.
+      expect(twoTouch(row, "touchmove", [100, 102], [20, 400]).defaultPrevented).toBe(false)
+      expect(row.style.transform).toBe("") // settled
+      expect(touch(row, "touchend", 100, 102).defaultPrevented).toBe(false)
+      expect(names()).toEqual(["B", "C", "D"])
+   })
+
+   it("a second finger before the row engages vetoes the swipe for the gesture (D149)", () => {
+      queueThree()
+      const row = rows()[0]
+      touch(row, "touchstart", 200, 100)
+      twoTouch(row, "touchmove", [198, 100], [20, 400]) // inside the slop, two fingers down
+      // The second finger lifts outside the row; one finger drags on, far past
+      // the trigger: still no swipe.
+      expect(touch(row, "touchmove", 120, 101).defaultPrevented).toBe(false)
+      expect(row.style.transform).toBe("")
+      expect(touch(row, "touchend", 120, 101).defaultPrevented).toBe(false)
+      expect(names()).toEqual(["B", "C", "D"])
    })
 
    it("a vertical drag stays a scroll — the queue is untouched, taps unharmed", () => {
@@ -1838,7 +1881,7 @@ describe("Playlist — reorder and swipe", () => {
       touch(row, "touchstart", 200, 100)
       touch(row, "touchmove", 202, 160) // vertical-dominant: vetoed for good
       touch(row, "touchmove", 120, 165) // late horizontal must not re-engage
-      touch(row, "touchend", 120, 165)
+      expect(touch(row, "touchend", 120, 165).defaultPrevented).toBe(false)
       expect(names()).toEqual(["B", "C", "D"])
       const play = row.querySelector(".srr-player-row-play") as HTMLButtonElement
       play.click() // no guard armed — a scroll's tail is not a swipe
