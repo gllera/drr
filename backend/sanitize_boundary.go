@@ -69,18 +69,18 @@ func sanitizeGap(steps []string, isDefault bool) string {
 	return ""
 }
 
-// warnRecipeSanitizeGap is the recipe axis's write-time warning: each recipe
-// writer (setRecipe, applyConfigDoc) calls it with the pipe it is about to
-// store, just before PutRecipe.
+// warnRecipeSanitizeGap is the recipe axis's write-time warning: storeRecipe,
+// the tail of every recipe writer, calls it with the pipe it is about to
+// store, after the command check, just before PutRecipe.
 func warnRecipeSanitizeGap(name string, pipe []string) {
 	if gap := sanitizeGap(pipe, name == defaultRecipeName); gap != "" {
 		slog.Warn(sanitizeGapMsg, "recipe", name, "pipe", pipe, "reason", gap)
 	}
 }
 
-// warnFeedSanitizeGap is the feed axis's: each feed writer (upsertView,
-// commitImportedFeeds, applyConfigDoc) calls it with the feed it is about to
-// store, just before AddFeed or SaveFeed. A feed being added has no id yet, so
+// warnFeedSanitizeGap is the feed axis's: storeFeed, the tail of every feed
+// writer, calls it with the feed it is about to store, after the command
+// check, just before AddFeed or SaveFeed. A feed being added has no id yet, so
 // the line names it by title and URL.
 func warnFeedSanitizeGap(ch *Feed) {
 	if gap := sanitizeGap(ch.Pipe, false); gap != "" {

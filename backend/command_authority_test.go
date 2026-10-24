@@ -303,7 +303,8 @@ func TestMCPOverStdioIntroducesCommands(t *testing.T) {
 	}
 }
 
-// The CLI introduces new commands on every writing verb and in `drr preview`.
+// The CLI introduces new commands on every writing verb (`drr store import`
+// included) and in `drr preview`.
 func TestCLIIntroducesCommands(t *testing.T) {
 	setupEmptyDB(t)
 	ingest, step, ingestRan, _ := newCommands(t)
@@ -321,6 +322,12 @@ func TestCLIIntroducesCommands(t *testing.T) {
 	if err := apply.Run(); err != nil {
 		t.Fatalf("feed apply: %v", err)
 	}
+	// store import names its own cli and is refused nothing: a local caller.
+	imp := `{"version":1,"recipes":{"imp":{"pipe":["true # import recipe","#sanitize"]}},"feeds":[{"title":"C","url":"https://c.example/feed","ingest":"true # import"}]}`
+	captureCmdStdout(t)
+	if err := importDoc(imp); err != nil {
+		t.Fatalf("store import: %v", err)
+	}
 	if _, err := previewURL(context.Background(), "", nil, ingest+" # preview", nil, "https://x.example/f"); err != nil {
 		t.Fatalf("preview: %v", err)
 	}
@@ -328,11 +335,11 @@ func TestCLIIntroducesCommands(t *testing.T) {
 		t.Error("drr preview did not run its new command")
 	}
 	got := reopenDB(t)
-	stored := []string{got.Recipes()["r"].Ingest}
+	stored := append([]string{got.Recipes()["r"].Ingest}, got.Recipes()["imp"].Pipe...)
 	for _, f := range got.Feeds() {
 		stored = append(append(stored, f.Ingest), f.Pipe...)
 	}
-	for _, want := range []string{ingest, ingest + " # add", step + " # upd", "true # apply"} {
+	for _, want := range []string{ingest, ingest + " # add", step + " # upd", "true # apply", "true # import recipe", "true # import"} {
 		if !slices.Contains(stored, want) {
 			t.Errorf("the CLI did not store %q (stored %q)", want, stored)
 		}

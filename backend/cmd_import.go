@@ -300,11 +300,7 @@ func commitImportedFeeds(ctx context.Context, db *DB, feeds []*Feed) error {
 		}
 		// An OPML outline carries no ingest or pipe, but the commit is a feed
 		// writer like any other (D114).
-		if err := refuseNewCommands(ctx, db, feedCLI(true), c.Ingest, c.Pipe); err != nil {
-			return err
-		}
-		warnFeedSanitizeGap(c) // accepted, but said (D115)
-		if err := db.AddFeed(ctx, c); err != nil {
+		if err := storeFeed(ctx, db, feedCLI(true), nil, c); err != nil {
 			return err
 		}
 	}

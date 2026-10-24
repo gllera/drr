@@ -239,6 +239,12 @@ func (o *ImportAllCmd) Run() error {
 	})
 }
 
+// storeImportCLI is the cli applyConfigDoc's recipe and feed writes name
+// (storeFeed, storeRecipe). Their command check (D114) refuses nothing
+// on this path: `drr store import` is its only caller, a local process whose
+// context no HTTP mount marks remote.
+const storeImportCLI = "drr store import"
+
 // applyConfigDoc validates the WHOLE document before mutating anything, then
 // applies it: store default → transforms → recipes → watch rules → feeds. Like applyViews, a late
 // failure returns its error, which rolls the write session back, so the store
@@ -334,8 +340,7 @@ func applyConfigDoc(ctx context.Context, db *DB, doc *configDoc) error {
 	// PutRecipe writes only a recipe that differs from the stored one (the
 	// in-memory default included), so an unchanged default stays unstored.
 	for _, name := range slices.Sorted(maps.Keys(doc.Recipes)) {
-		warnRecipeSanitizeGap(name, recipes[name].Pipe) // accepted, but said (D115)
-		if err := db.PutRecipe(ctx, name, recipes[name]); err != nil {
+		if err := storeRecipe(ctx, db, storeImportCLI, name, recipes[name]); err != nil {
 			return err
 		}
 	}
@@ -366,8 +371,7 @@ func applyConfigDoc(ctx context.Context, db *DB, doc *configDoc) error {
 			// knob the way a hand-listed literal did.
 			base := ch.clone()
 			writeConfig(ch, want.config())
-			warnFeedSanitizeGap(ch)
-			if err := db.SaveFeed(ctx, base, ch); err != nil {
+			if err := storeFeed(ctx, db, storeImportCLI, base, ch); err != nil {
 				return err
 			}
 			updated++
@@ -376,8 +380,7 @@ func applyConfigDoc(ctx context.Context, db *DB, doc *configDoc) error {
 		if err := claimURL(ctx, db, want, -1, want.URL); err != nil {
 			return fmt.Errorf("feed %q: %w", want.Title, err)
 		}
-		warnFeedSanitizeGap(want)
-		if err := db.AddFeed(ctx, want); err != nil {
+		if err := storeFeed(ctx, db, storeImportCLI, nil, want); err != nil {
 			return fmt.Errorf("add feed %q: %w", want.Title, err)
 		}
 		created++

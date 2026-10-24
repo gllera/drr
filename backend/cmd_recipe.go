@@ -132,7 +132,15 @@ func setRecipe(ctx context.Context, db *DB, name, ingest string, pipe, secrets [
 		return err
 	}
 	// Over HTTP, only a command the store already holds (D114).
-	if err := refuseNewCommands(ctx, db, "drr recipe set", r.Ingest, r.Pipe); err != nil {
+	return storeRecipe(ctx, db, "drr recipe set", name, r)
+}
+
+// storeRecipe is the tail both recipe writers share (setRecipe,
+// applyConfigDoc), in storeFeed's order: the command check naming cli
+// (D114), the sanitizer-gap warning (D115), then PutRecipe. The caller has
+// normalized r (normalizeRecipe).
+func storeRecipe(ctx context.Context, db *DB, cli, name string, r Recipe) error {
+	if err := refuseNewCommands(ctx, db, cli, r.Ingest, r.Pipe); err != nil {
 		return err
 	}
 	warnRecipeSanitizeGap(name, r.Pipe) // accepted, but said (D115)

@@ -649,8 +649,7 @@ func applyViews(ctx context.Context, db *DB, views []*feedView) error {
 
 // upsertView writes v onto the stored feed ch, or onto a new feed when ch is
 // nil, inside db's write scope: claimURL, the writable fields, normalizeFeed,
-// the command check (D114), the sanitizer-gap warning (D115), then
-// SaveFeed of the fields v changed, or AddFeed for a new one.
+// then storeFeed.
 func upsertView(ctx context.Context, db *DB, ch *Feed, v *feedView) (*Feed, error) {
 	var base *Feed // nil for a new feed
 	self := -1
@@ -670,19 +669,27 @@ func upsertView(ctx context.Context, db *DB, ch *Feed, v *feedView) (*Feed, erro
 	if err := normalizeFeed(ch, refs); err != nil {
 		return nil, err
 	}
-	if err := refuseNewCommands(ctx, db, feedCLI(base == nil), ch.Ingest, ch.Pipe); err != nil {
-		return nil, err
-	}
-	warnFeedSanitizeGap(ch) // accepted, but said (D115)
-	if base == nil {
-		err = db.AddFeed(ctx, ch)
-	} else {
-		err = db.SaveFeed(ctx, base, ch)
-	}
-	if err != nil {
+	if err := storeFeed(ctx, db, feedCLI(base == nil), base, ch); err != nil {
 		return nil, err
 	}
 	return ch, nil
+}
+
+// storeFeed is the tail every feed writer shares (upsertView,
+// commitImportedFeeds, applyConfigDoc), in its one order: the command check
+// naming cli (D114), then the sanitizer-gap warning, after every check the
+// write makes so a refused write says nothing (D115), then AddFeed for a new
+// feed (base nil) or SaveFeed of the fields ch changed from base. The caller
+// has normalized ch.
+func storeFeed(ctx context.Context, db *DB, cli string, base, ch *Feed) error {
+	if err := refuseNewCommands(ctx, db, cli, ch.Ingest, ch.Pipe); err != nil {
+		return err
+	}
+	warnFeedSanitizeGap(ch) // accepted, but said (D115)
+	if base == nil {
+		return db.AddFeed(ctx, ch)
+	}
+	return db.SaveFeed(ctx, base, ch)
 }
 
 // parseApplyInput accepts either a single feedView or an array.
