@@ -211,7 +211,8 @@ template: |          # Go html/template, up to 16 KiB; its data is the answer
 ```
 
 A field type is `text`, `verbatim` (text that must occur in the article, checked after Unicode
-NFC and with every run of whitespace, no-break spaces included, as one space), `link` or `image`
+NFC with all whitespace, no-break spaces included, ignored and every dash or minus sign read as a
+hyphen, so `-47%` matches `−47%` and `72,99€` matches `72,99 €`), `link` or `image`
 (the model answers with an id the article was given, never a URL: drr sends each link as its text plus an id
 (`l1`) and each image as its alt text plus an id (`i1`), and puts the real URL back), or `bool`; a trailing `?` makes a
 field nullable. The template runs with `missingkey=error`, escapes what the model wrote, and has

@@ -27,10 +27,21 @@ type Doc struct {
 	norm   string   // normalize(Text), what a verbatim value is checked against
 }
 
-// normalize is the comparison form of verbatim text: NFC, then every run of
-// Unicode whitespace (U+00A0 and U+202F included) as one ASCII space, trimmed.
+// normalize is the comparison form of verbatim text (D143): NFC, with
+// no Unicode whitespace at all (U+00A0 and U+202F included) and every dash
+// (Unicode Pd, and U+2212 MINUS SIGN) as an ASCII hyphen. The model writes
+// "-47%" for an article's "−47%" and "72,99€" for its "72,99 €"; the check is
+// that a value was copied, not how it was typeset.
 func normalize(s string) string {
-	return strings.Join(strings.FieldsFunc(norm.NFC.String(s), unicode.IsSpace), " ")
+	return strings.Map(func(r rune) rune {
+		switch {
+		case unicode.IsSpace(r):
+			return -1
+		case r == '\u2212' || unicode.Is(unicode.Pd, r):
+			return '-'
+		}
+		return r
+	}, norm.NFC.String(s))
 }
 
 var (

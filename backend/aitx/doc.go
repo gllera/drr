@@ -20,7 +20,8 @@
 //     token cap and the per-transform counters (in memory, per process).
 //     key.go reads the key file.
 //   - apply.go checks an answer (ids the article was given, verbatim values
-//     found in it, after NFC and whitespace folding) and renders it.
+//     found in it, after NFC, with whitespace ignored and dashes read as
+//     hyphens) and renders it.
 //
 // Every failure leaves the article as it was; Rewrite returns an Outcome, never
 // an error, and the caller (backend/ai.go) logs the reason.

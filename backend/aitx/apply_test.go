@@ -145,12 +145,15 @@ func TestRequiredTopLevelFieldNullWhenNotKept(t *testing.T) {
 	}
 }
 
+// The comparison ignores whitespace and reads every dash as a hyphen
+// (D143): the model wrote "-47%" for an article's "−47%" (U+2212) and
+// "72,99€" for its "72,99 €", and lost the whole card over one character.
 func TestVerbatimMatchesTitleAndNormalisesSpaces(t *testing.T) {
 	tr, err := Parse("v", []byte("prompt: p\nfields:\n  price: verbatim\n  shop: verbatim?\ntemplate: '<p>{{.price}}</p>'\n"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	d, err := Compact("Cafetera por sólo 10,83€ (-38%)", "<p>Ahora 27,96\u00a0€ en Amazon y 12,5\u202f€ y <b>11,00</b>  €</p>", 1000)
+	d, err := Compact("Cafetera por sólo 10,83€ (-38%)", "<p>Ahora 27,96\u00a0€ en Amazon y 12,5\u202f€ y <b>11,00</b>  €</p><p><span>\u221247%</span> y \u201310 €</p>", 1000)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -162,10 +165,17 @@ func TestVerbatimMatchesTitleAndNormalisesSpaces(t *testing.T) {
 		{"27,96 €", true},      // plain space in the answer, no-break space in the doc
 		{"27,96\u00a0€", true}, // same as the doc
 		{"12,5 €", true},       // narrow no-break space in the doc
-		{"27,96€", false},      // no space at all is a different text
+		{"27,96€", true},       // no space at all in the answer
 		{"amazon", false},      // case is kept
 		{"Amazon", true},
-		{"11,00 €", true}, // whitespace inside a line collapses
+		{"11,00 €", true},   // whitespace inside a line collapses
+		{"-47%", true},      // hyphen in the answer, minus sign in the doc
+		{"\u221238%", true}, // minus sign in the answer, hyphen in the doc
+		{"\u201447%", true}, // em dash in the answer
+		{"-10 €", true},     // en dash in the doc
+		{"-48%", false},
+		{"+47%", false},   // a plus is not a dash
+		{"\u00a0", false}, // nothing but whitespace
 	}
 	for _, c := range cases {
 		_, _, err := tr.Apply(d, []byte(`{"keep":false,"price":"`+c.price+`","shop":null}`))
