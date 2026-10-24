@@ -195,12 +195,12 @@ Spec §2.3, §3.3–§3.5 and §2.6 have the reasons; these are the rules an ord
   readable or settable over `/api/*` or `/mcp`, and `drr_overview` omits the model as it does
   `sorting.model`. The key comes from the key file only (`option.WithoutEnvironmentDefaults()`).
   The cap and the counters are in memory per process and exact under concurrency.
-- **Categories** (D136; schema 8): a sorted article holds a `category_hits` row per
+- **Categories** (D136; schema 10): a sorted article holds a `category_hits` row per
   answered branch **and per live ancestor of one**, rolled up at write, so a lane is one range
   scan and counts need no tree walk; an empty answer is one hit on the sentinel `NoCategory` = -1,
   a real row of `categories` that is the root and "No category", and an unsortable article holds
-  none. The tree's version is the setting `ctv`: every change of a name, description or the set of
-  branches moves it, and `ApplySorts`/`RecordMisses` compare the version the answer was made under
+  none. The tree's version is the setting `ctv`: every change of a name, description, `closed` flag or
+  the set of branches moves it, and `ApplySorts`/`RecordMisses` compare the version the answer was made under
   with `ctv` inside their own transaction and write nothing when it moved. **A sorting round never
   runs inside a transaction and never holds a fetch slot**: it reads, calls the API with no session
   open, then writes one short session (code placements: sessions of at most `sortBatch` verdicts, never inside a call's). `cgen` moves only when a write adds or removes a hit of an
@@ -218,6 +218,12 @@ Spec §2.3, §3.3–§3.5 and §2.6 have the reasons; these are the rules an ord
   sees the whole tree (D136's call, an empty answer is No category); a branch-scoped one is placed
   only within the scope's subtree (a leaf scope by code with no call, an empty answer in a scoped
   call is the scope itself) and never becomes unsortable (the miss limit places it on its scope).
+  **Closed branches** (D141; `categories.closed`, never the sentinel's): a closed branch and
+  its subtree are in a call's tree, prompt lines and enum only when the call's scope is that branch or
+  inside it (`callableTree`), so a whole-tree call, another branch's call and an ancestor's call never
+  offer it; leaf placement is judged on that callable tree, and a tree-scoped article whose callable
+  tree is empty (every top-level branch closed) is placed on No category by code, with no call. A
+  change of `closed` moves `ctv` and `gen`, and the same value moves neither.
   A change of any holder's sources moves `ctv` and `gen`; deleting a branch or a feed releases its
   sources; a feed's tag change sets `crel` (a release) and moves no `ctv`. **The release:** removing a claim
   (a sources edit that drops one, a branch deletion that held sources) sets the setting `crel`; each

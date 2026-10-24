@@ -68,6 +68,8 @@ export interface CategoryView {
    // The sources the branch claims (D137): tag names and feed ids, always present.
    tags: string[]
    feeds: number[]
+   // Closed (D141): only articles of its own sources may land here.
+   closed: boolean
 }
 
 // The sorter's health and usage (overviewView sorting). Timestamps are unix

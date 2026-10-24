@@ -126,6 +126,13 @@ import (
 // instead of making it unsortable. The isolation rules are blind to scope:
 // any call's success tells any lone failure from an outage.
 //
+// Closed branches (D141, category_scope.go): every call offers,
+// and every leaf placement is judged on, its scope's callableTree, which
+// leaves out each closed branch's subtree unless the scope is inside it, so
+// the articles of a scope whose children are all closed are placed at it by
+// code, and a tree-claimed article whose top-level branches are all closed
+// on No category, the same way.
+//
 // A configuration error (errCategorizeConfig: a refused key, billing, an
 // unknown model) stops the round and every later one until the process
 // restarts; nothing is marked. A cancelled round (shutdown) writes nothing and
@@ -668,6 +675,11 @@ type sortRun struct {
 	// The tree the round's calls are made under, and its version.
 	tree []treePath
 	tv   int64
+	// closed and parents are the tree's closed branches and each branch's
+	// parent (treeShape), read with it: what callableTree filters a call's
+	// tree by (D141).
+	closed  map[int64]bool
+	parents map[int64]int64
 	// scopes is the scope of each article the last plan routed to a call,
 	// resolved under tree (D137).
 	scopes map[int64]int64
@@ -752,9 +764,11 @@ func (r *sortRun) plan(ctx context.Context) (work, placed bool, err error) {
 // first, of the claimed feeds only, and each article's scope (D137), in the
 // order order gives; a carried group spanning scopes is split by scope
 // (partition). An article claimed nowhere is dropped, and an again run owes
-// it nothing more. An article whose scope has no live children is set aside
-// and placed at its scope in a write session after the read session ends
-// (place); placed is how many there were. An empty tree is no work, and then
+// it nothing more. An article whose scope has no live children a call of it
+// may see (callableTree, D141) is set aside and placed at its scope
+// in a write session after the read session ends (place), and a tree-claimed
+// one whose top-level branches are all closed on No category; placed is how
+// many there were. An empty tree is no work, and then
 // nothing is called or written (Review Focus 4); so is a tree with no claim
 // anywhere, which drops the carry.
 func (r *sortRun) planOnce(ctx context.Context) (placed int, err error) {
@@ -771,6 +785,7 @@ func (r *sortRun) planOnce(ctx context.Context) (placed int, err error) {
 		if r.tree = treePaths(cats); len(r.tree) == 0 {
 			return nil
 		}
+		r.closed, r.parents = treeShape(cats)
 		if r.tv, err = db.CategoryTreeVersion(ctx); err != nil {
 			return err
 		}
@@ -829,16 +844,25 @@ func (r *sortRun) planOnce(ctx context.Context) (placed int, err error) {
 		if srcs, err = addSources(ctx, db, cands, srcs); err != nil {
 			return err
 		}
-		parents := make(map[int64]bool, len(cats))
-		for _, c := range cats {
-			parents[c.Parent] = true
+		// callable is, per scope, whether a call of it would offer a branch
+		// (D141), judged once per scope.
+		callable := map[int64]bool{}
+		hasCall := func(sc int64) bool {
+			ok, seen := callable[sc]
+			if !seen {
+				ok = len(callableTree(r.tree, r.closed, r.parents, sc)) > 0
+				callable[sc] = ok
+			}
+			return ok
 		}
 		r.scopes = make(map[int64]int64, len(srcs))
 		// routed reports whether id goes to a call: not when it is gone
 		// since its candidacy was read (an again run's owed article), nor
 		// when no source claims it (an owed article whose claim went since
-		// a plan took it, D138), which it adds to gone, nor when its
-		// scope has no live children, which sets it aside in leaf.
+		// a plan took it, D138), which it adds to gone, nor when a call of
+		// its scope would offer nothing, which sets it aside in leaf: at its
+		// scope (D137's leaf, judged on the callable tree), or on No
+		// category for the whole tree's (an empty verdict, D141).
 		routed := func(id int64) bool {
 			src, ok := srcs[id]
 			if !ok {
@@ -850,8 +874,12 @@ func (r *sortRun) planOnce(ctx context.Context) (placed int, err error) {
 				gone = append(gone, id)
 				return false
 			}
-			if sc != engine.NoCategory && !parents[sc] {
-				leaf = append(leaf, engine.SortVerdict{ID: id, Categories: []int64{sc}})
+			if !hasCall(sc) {
+				v := engine.SortVerdict{ID: id, Categories: []int64{}}
+				if sc != engine.NoCategory {
+					v.Categories = []int64{sc}
+				}
+				leaf = append(leaf, v)
 				return false
 			}
 			r.scopes[id] = sc
@@ -897,8 +925,10 @@ func (r *sortRun) planOnce(ctx context.Context) (placed int, err error) {
 }
 
 // place writes the verdicts of the articles a plan set aside, whose scope
-// has no live children (D137): each at its scope, rolled up to the
-// scope's ancestors as any verdict is, with no call. It writes them in
+// has no live children a call of it may see (D137, D141): each at
+// its scope, rolled up to the scope's ancestors as any verdict is, or on No
+// category for a tree-claimed article whose top-level branches are all
+// closed (an empty verdict), with no call. It writes them in
 // sessions of at most sortBatch verdicts, as a call's write is, so no
 // placement holds the write lock longer however large the budget, and
 // ascending by id: ApplySorts reads the hits' top once per session, and an
@@ -1249,23 +1279,27 @@ func (r *sortRun) call(ctx context.Context, g sortGroup, first bool) (callOutcom
 	return callOK, r.write(ctx, arts, verdicts, g.scope)
 }
 
-// callTree is what a call of scope offers: the round's tree for an unscoped
-// one, else the scope's subtree and the scope's branch (D137). A plan
-// routes to a call only a scope with live children, read with the tree the
-// round's calls are made under, so a scope missing from it, or without
-// children in it, is an invariant broken: an error that fails the round,
-// never an empty-tree call whose failure isolation would count against the
-// group's articles.
+// callTree is what a call of scope offers: its callableTree (D141),
+// which for an unscoped one is the round's tree less its closed subtrees,
+// else the scope's subtree less the closed ones it is not inside, with the
+// scope's branch (D137). A plan routes to a call only a scope whose
+// callable tree holds a branch, read with the tree the round's calls are
+// made under, so a scope missing from it, or with nothing callable in it, is
+// an invariant broken: an error that fails the round, never an empty-tree
+// call whose failure isolation would count against the group's articles.
 func (r *sortRun) callTree(scope int64) ([]treePath, *treePath, error) {
+	tree := callableTree(r.tree, r.closed, r.parents, scope)
 	if scope == engine.NoCategory {
-		return r.tree, nil, nil
+		if len(tree) == 0 {
+			return nil, nil, errors.New("sorting round: the whole tree's call has no open branch in the round's tree: a group was routed under another tree")
+		}
+		return tree, nil, nil
 	}
 	b, ok := scopeBranch(r.tree, scope)
-	sub := subtree(r.tree, scope)
-	if !ok || len(sub) == 0 {
+	if !ok || len(tree) == 0 {
 		return nil, nil, fmt.Errorf("sorting round: scope %d is not a branch with children in the round's tree (present %v): a group was routed under another tree", scope, ok)
 	}
-	return sub, &b, nil
+	return tree, &b, nil
 }
 
 // claimedArticles is arts less those no source claims now, read in db's

@@ -2,7 +2,7 @@
 -- (backend/engine/schema_test.go); regenerate with `go test ./engine -run TestSchemaGolden
 -- -update` from backend/ and review the diff. Each object's sql is the text sqlite_schema
 -- stores, verbatim; a shadow table, sqlite_sequence and an automatic index are SQLite's own.
--- user_version 9, application_id 0x64727200
+-- user_version 10, application_id 0x64727200
 
 -- table ai_transforms
 CREATE TABLE ai_transforms(name TEXT PRIMARY KEY, spec TEXT NOT NULL) WITHOUT ROWID;
@@ -128,7 +128,7 @@ CREATE TABLE bodies(id INTEGER PRIMARY KEY, body BLOB NOT NULL);
 CREATE TABLE categories(id INTEGER PRIMARY KEY AUTOINCREMENT, parent INTEGER NOT NULL DEFAULT -1,
   name TEXT NOT NULL, description TEXT NOT NULL DEFAULT '', pos INTEGER NOT NULL DEFAULT 0,
   gone INTEGER NOT NULL DEFAULT 0,
-  total INTEGER NOT NULL DEFAULT 0, unread INTEGER NOT NULL DEFAULT 0);
+  total INTEGER NOT NULL DEFAULT 0, unread INTEGER NOT NULL DEFAULT 0, closed INTEGER NOT NULL DEFAULT 0);
 -- PRAGMA table_xinfo: cid|name|type|notnull|dflt_value|pk|hidden
 --   0|id|INTEGER|0||1|0
 --   1|parent|INTEGER|1|-1|0|0
@@ -138,6 +138,7 @@ CREATE TABLE categories(id INTEGER PRIMARY KEY AUTOINCREMENT, parent INTEGER NOT
 --   5|gone|INTEGER|1|0|0|0
 --   6|total|INTEGER|1|0|0|0
 --   7|unread|INTEGER|1|0|0|0
+--   8|closed|INTEGER|1|0|0|0
 
 -- index categories_sibling on categories
 CREATE UNIQUE INDEX categories_sibling ON categories(parent, name COLLATE NOCASE) WHERE gone = 0;

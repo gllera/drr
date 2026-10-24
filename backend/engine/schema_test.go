@@ -732,3 +732,66 @@ func TestMigration8To9AddsAITransforms(t *testing.T) {
 		t.Errorf("a migrated store's schema differs from %s\n--- got\n%s", schemaGolden, got)
 	}
 }
+
+// D141: migration 10 adds categories.closed by ALTER TABLE to a
+// schema-9 store, every existing branch reading open, the sentinel row
+// included, and the migrated schema is the golden's, as a fresh store's is.
+func TestMigration9To10AddsClosed(t *testing.T) {
+	dir := t.TempDir()
+	full := migrations
+	migrations = full[:5:5] // the baseline and migrations 6 to 9; cap 5 so an append cannot write into full
+	restored := false
+	restore := func() {
+		if !restored {
+			migrations, restored = full, true
+		}
+	}
+	t.Cleanup(restore)
+	d, err := openDB(ctx, dir, Migrate)
+	if err != nil {
+		t.Fatalf("openDB at version 9: %v", err)
+	}
+	if err := d.Write(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `INSERT INTO categories(name) VALUES ('kept')`)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Close(); err != nil {
+		t.Fatal(err)
+	}
+	restore()
+
+	s := openAt(t, dir, Options{Mode: Migrate})
+	mustRead(t, s, func(tx *Tx) error {
+		var uv, open, rows int
+		if err := tx.tx.QueryRowContext(ctx, "PRAGMA user_version").Scan(&uv); err != nil {
+			return err
+		}
+		if uv != 10 {
+			t.Errorf("user_version = %d, want 10", uv)
+		}
+		if err := tx.tx.QueryRowContext(ctx, `SELECT count(*), coalesce(sum(closed = 0), 0) FROM categories`).Scan(&rows, &open); err != nil {
+			return err
+		}
+		if rows != 2 || open != 2 {
+			t.Errorf("categories: %d rows, %d open; want the sentinel and kept, both open", rows, open)
+		}
+		return nil
+	})
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	d, err = openDB(ctx, dir, Existing)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	want, err := os.ReadFile(schemaGolden)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := schemaDump(t, d); got != string(want) {
+		t.Errorf("a migrated store's schema differs from %s\n--- got\n%s", schemaGolden, got)
+	}
+}

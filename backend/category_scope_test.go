@@ -111,3 +111,50 @@ func TestSubtreeIsDescendantsOnly(t *testing.T) {
 		t.Fatalf("subtree of an unknown branch = %+v, want none", got)
 	}
 }
+
+// D141: a closed branch's subtree is in a call's tree only when the
+// call's scope is that branch or inside it. The whole tree's call drops every
+// closed subtree; a scoped call drops the closed subtrees inside its own,
+// unless the scope sits in that closed branch; leaf placement is judged on
+// what is left, so a scope whose children are all closed has none.
+func TestCallableTree(t *testing.T) {
+	const offers, clothes, tech, ai int64 = 0, 1, 2, 3
+	cats := []engine.Category{
+		{ID: offers, Parent: engine.TopLevel, Name: "offers", Closed: true},
+		{ID: clothes, Parent: offers, Name: "clothes"},
+		{ID: tech, Parent: engine.TopLevel, Name: "tech"},
+		{ID: ai, Parent: tech, Name: "ai", Closed: true},
+	}
+	tree := treePaths(cats)
+	closed := map[int64]bool{offers: true, ai: true}
+	parents := map[int64]int64{offers: engine.TopLevel, clothes: offers, tech: engine.TopLevel, ai: tech}
+	paths := func(ts []treePath) []string {
+		out := []string{}
+		for _, t := range ts {
+			out = append(out, t.Path)
+		}
+		return out
+	}
+	for _, tc := range []struct {
+		name  string
+		scope int64
+		want  []string
+	}{
+		{"the whole tree", engine.NoCategory, []string{"tech"}},
+		{"offers", offers, []string{"offers/clothes"}},
+		{"offers/clothes", clothes, []string{}},
+		{"tech", tech, []string{}},
+		{"tech/ai", ai, []string{}},
+	} {
+		if got := paths(callableTree(tree, closed, parents, tc.scope)); !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("callableTree(%s) = %q, want %q", tc.name, got, tc.want)
+		}
+	}
+	// Nothing closed: the whole tree, and a scope's subtree as it is.
+	if got := callableTree(tree, nil, parents, engine.NoCategory); !reflect.DeepEqual(got, tree) {
+		t.Errorf("callableTree(whole, none closed) = %+v, want the tree", got)
+	}
+	if got := callableTree(tree, nil, parents, tech); !reflect.DeepEqual(got, subtree(tree, tech)) {
+		t.Errorf("callableTree(tech, none closed) = %+v, want its subtree", got)
+	}
+}

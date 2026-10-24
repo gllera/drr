@@ -86,6 +86,11 @@ type categoryConfig struct {
 	// branch's own alone on import.
 	Tags  []string `json:"tags,omitempty"`
 	Feeds []string `json:"feeds,omitempty"`
+	// Closed is true for a closed branch and omitted for an open one on
+	// export (D141). A pointer so that import tells an absent
+	// member, which leaves the branch as it is (as an absent list does),
+	// from false, which opens it.
+	Closed *bool `json:"closed,omitzero"`
 }
 
 // ExportAllCmd writes the whole store configuration as one JSON document.
@@ -156,6 +161,9 @@ func buildConfigDoc(ctx context.Context, db *DB) (configDoc, error) {
 	paths := engine.CategoryPaths(cats)
 	for _, c := range cats {
 		cc := categoryConfig{Path: paths[c.ID], Description: c.Description, Tags: slices.Clone(c.Tags)}
+		if c.Closed {
+			cc.Closed = new(true)
+		}
 		for _, id := range c.Feeds {
 			if f := all[int(id)]; f != nil {
 				cc.Feeds = append(cc.Feeds, f.URL)
@@ -460,26 +468,23 @@ func validateCategoryTree(want []categoryConfig, live []engine.Category) error {
 // applyCategoryTree merges the document's tree into the store by path,
 // matched ignoring ASCII case (categoryPathKey): a new branch is added after
 // its siblings under the document's name, an existing one only has its
-// description updated and keeps its stored name (nothing is written when the
-// description is unchanged). It never deletes: branches the document does
-// not name stay.
+// description and closed updated and keeps its stored name (nothing is
+// written when neither changes; an absent closed leaves it, D141).
+// It never deletes: branches the document does not name stay.
 func applyCategoryTree(ctx context.Context, db *DB, want []categoryConfig, live []engine.Category) (map[string]int64, error) {
 	paths := engine.CategoryPaths(live)
 	ids := map[string]int64{}
-	descs := map[string]string{}
 	for _, c := range live {
-		key := categoryPathKey(paths[c.ID])
-		ids[key], descs[key] = c.ID, c.Description
+		ids[categoryPathKey(paths[c.ID])] = c.ID
 	}
 	for _, c := range want {
 		segs := splitCategoryPath(c.Path)
 		key := categoryPathKey(c.Path)
 		desc := strings.TrimSpace(c.Description)
 		if id, ok := ids[key]; ok {
-			if descs[key] == desc {
-				continue
-			}
-			if _, err := db.tx.UpdateCategory(ctx, id, engine.CategoryPatch{Description: &desc}); err != nil {
+			// UpdateCategory writes, and moves ctv and gen, only for a
+			// field that differs from the stored one.
+			if _, err := db.tx.UpdateCategory(ctx, id, engine.CategoryPatch{Description: &desc, Closed: c.Closed}); err != nil {
 				return nil, fmt.Errorf("category %q: %w", c.Path, err)
 			}
 			continue
@@ -488,11 +493,11 @@ func applyCategoryTree(ctx context.Context, db *DB, want []categoryConfig, live 
 		if len(segs) > 1 {
 			parent = ids[categoryPathKey(strings.Join(segs[:len(segs)-1], "/"))]
 		}
-		id, err := db.tx.AddCategory(ctx, engine.NewCategory{Parent: parent, Name: segs[len(segs)-1], Description: desc})
+		id, err := db.tx.AddCategory(ctx, engine.NewCategory{Parent: parent, Name: segs[len(segs)-1], Description: desc, Closed: orZero(c.Closed)})
 		if err != nil {
 			return nil, fmt.Errorf("category %q: %w", c.Path, err)
 		}
-		ids[key], descs[key] = id, desc
+		ids[key] = id
 	}
 	return ids, nil
 }

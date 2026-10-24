@@ -994,3 +994,65 @@ func TestCrelRowAbsentReadsAsPending(t *testing.T) {
 		t.Errorf("after a removal: pending %v, crel %d; want true, 1", releasePending(t, s), crelOf(t, s))
 	}
 }
+
+// D141: a branch's closed flag reads back as set, false by default
+// and on a branch added open; a change of it is a tree edit, moving ctv and
+// gen by one, and setting the value a branch already has moves neither. A
+// branch may be added closed. The tree (the sentinel -1) is no branch, so it
+// is never closed: a patch naming it is fs.ErrNotExist.
+func TestCategoryClosedRoundTrip(t *testing.T) {
+	s := openT(t, Options{})
+	offers := addCat(t, s, TopLevel, "offers")
+	if catByID(t, s, offers).Closed {
+		t.Fatal("a branch added open reads closed")
+	}
+	set := func(closed bool) (changed bool, dgen, dctv int64) {
+		g0, c0 := catCounters(t, s)
+		mustWrite(t, s, func(tx *Tx) (err error) {
+			changed, err = tx.UpdateCategory(ctx, offers, CategoryPatch{Closed: &closed})
+			return err
+		})
+		g1, c1 := catCounters(t, s)
+		return changed, g1 - g0, c1 - c0
+	}
+	if ch, dg, dc := set(true); !ch || dg != 1 || dc != 1 {
+		t.Errorf("closing: changed %v gen %+d ctv %+d, want true +1 +1", ch, dg, dc)
+	}
+	if !catByID(t, s, offers).Closed {
+		t.Error("closing did not read back")
+	}
+	if ch, dg, dc := set(true); ch || dg != 0 || dc != 0 {
+		t.Errorf("closing a closed branch: changed %v gen %+d ctv %+d, want false 0 0", ch, dg, dc)
+	}
+	name := "offers"
+	g0, c0 := catCounters(t, s)
+	mustWrite(t, s, func(tx *Tx) error {
+		_, err := tx.UpdateCategory(ctx, offers, CategoryPatch{Name: &name})
+		return err
+	})
+	if g1, c1 := catCounters(t, s); g1 != g0 || c1 != c0 || !catByID(t, s, offers).Closed {
+		t.Errorf("a patch without closed: gen %+d ctv %+d, closed %v; want 0 0 and still closed", g1-g0, c1-c0, catByID(t, s, offers).Closed)
+	}
+	if ch, dg, dc := set(false); !ch || dg != 1 || dc != 1 {
+		t.Errorf("opening: changed %v gen %+d ctv %+d, want true +1 +1", ch, dg, dc)
+	}
+	if catByID(t, s, offers).Closed {
+		t.Error("opening did not read back")
+	}
+	var shut int64
+	mustWrite(t, s, func(tx *Tx) (err error) {
+		shut, err = tx.AddCategory(ctx, NewCategory{Parent: offers, Name: "shut", Closed: true})
+		return err
+	})
+	if !catByID(t, s, shut).Closed || catByID(t, s, offers).Closed {
+		t.Errorf("a branch added closed: shut %v, its parent %v; want true, false", catByID(t, s, shut).Closed, catByID(t, s, offers).Closed)
+	}
+	closed := true
+	err := writeErr(s, func(tx *Tx) error {
+		_, err := tx.UpdateCategory(ctx, NoCategory, CategoryPatch{Closed: &closed})
+		return err
+	})
+	if !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("closing the tree: %v, want fs.ErrNotExist", err)
+	}
+}

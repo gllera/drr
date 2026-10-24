@@ -28,6 +28,7 @@ type mcpCategory struct {
 	Unread      int64    `json:"unread" jsonschema:"Unread articles among them."`
 	Tags        []string `json:"tags" jsonschema:"The tags the branch claims as sources: their articles are sorted only within its subtree."`
 	Feeds       []int64  `json:"feeds" jsonschema:"The ids of the feeds the branch claims as sources."`
+	Closed      bool     `json:"closed" jsonschema:"True when only the articles of the branch's own sources (and of its sub-branches' sources) are sorted into it and its sub-branches: the sorter files no other article there."`
 }
 
 // mcpSorting is the sorter's health as the overview carries it, less the
@@ -51,7 +52,7 @@ func viewOfMCPSorting(s *sortStatusView) mcpSorting {
 }
 
 func mcpCategoryOf(c engine.Category, paths map[int64]string) mcpCategory {
-	return mcpCategory{ID: c.ID, Parent: c.Parent, Path: paths[c.ID], Name: c.Name, Description: c.Description, Pos: c.Pos, Total: c.Total, Unread: c.Unread, Tags: nonNil(c.Tags), Feeds: nonNil(c.Feeds)}
+	return mcpCategory{ID: c.ID, Parent: c.Parent, Path: paths[c.ID], Name: c.Name, Description: c.Description, Pos: c.Pos, Total: c.Total, Unread: c.Unread, Tags: nonNil(c.Tags), Feeds: nonNil(c.Feeds), Closed: c.Closed}
 }
 
 type listCategoriesIn struct{}
@@ -105,6 +106,7 @@ type setCategoryIn struct {
 	Description *string   `json:"description,omitzero" jsonschema:"What belongs in the branch: the instructions the sorter follows, at most 600 characters. Changing any name or description makes the sorter re-judge articles."`
 	Tags        *[]string `json:"tags,omitzero" jsonschema:"The tags the branch claims as sources, each claimed by at most one branch: articles of a source are sorted only within the branch's subtree. Omit to leave them, [] to clear them; at most 32 tags and feeds together."`
 	Feeds       *[]int64  `json:"feeds,omitzero" jsonschema:"The ids of the feeds the branch claims as sources, each claimed by at most one branch. Omit to leave them, [] to clear them."`
+	Closed      *bool     `json:"closed,omitzero" jsonschema:"True closes the branch: only its own sources' articles (and its sub-branches' sources') are sorted into it and its sub-branches, and the sorter files no other article there. False opens it. Omit to leave it. Changing it makes the sorter re-judge articles."`
 }
 
 type setCategoryOut struct {
@@ -142,8 +144,8 @@ func mcpSetCategory(ctx context.Context, _ *mcp.CallToolRequest, in setCategoryI
 		if in.Parent != nil {
 			return fail(errors.New("a branch cannot be moved to another parent: remove it and add it under the new parent"))
 		}
-		if name == nil && desc == nil && in.Tags == nil && in.Feeds == nil {
-			return fail(errors.New("nothing to change: give name, description, tags or feeds"))
+		if name == nil && desc == nil && in.Tags == nil && in.Feeds == nil && in.Closed == nil {
+			return fail(errors.New("nothing to change: give name, description, tags, feeds or closed"))
 		}
 		if name != nil {
 			if err := validateCategoryName(*name); err != nil {
@@ -170,12 +172,12 @@ func mcpSetCategory(ctx context.Context, _ *mcp.CallToolRequest, in setCategoryI
 				parent = *in.Parent
 			}
 			var err error
-			if id, err = db.tx.AddCategory(ctx, engine.NewCategory{Parent: parent, Name: *name, Description: orZero(desc), Tags: orZero(in.Tags), Feeds: orZero(in.Feeds)}); err != nil {
+			if id, err = db.tx.AddCategory(ctx, engine.NewCategory{Parent: parent, Name: *name, Description: orZero(desc), Tags: orZero(in.Tags), Feeds: orZero(in.Feeds), Closed: orZero(in.Closed)}); err != nil {
 				return sourceRefusal(err)
 			}
 		} else {
 			id = *in.ID
-			if _, err := db.tx.UpdateCategory(ctx, id, engine.CategoryPatch{Name: name, Description: desc, Tags: in.Tags, Feeds: in.Feeds}); err != nil {
+			if _, err := db.tx.UpdateCategory(ctx, id, engine.CategoryPatch{Name: name, Description: desc, Tags: in.Tags, Feeds: in.Feeds, Closed: in.Closed}); err != nil {
 				return sourceRefusal(err)
 			}
 		}
@@ -270,7 +272,7 @@ func addCategoryTools(s *mcp.Server) {
 	mcp.AddTool(s, &mcp.Tool{
 		Name:        "drr_set_category",
 		Title:       "Add or change a category",
-		Description: "Add a branch (no id; a name is required, parent defaults to the top level) or change one (id plus name, description, tags and/or feeds). The description is the instruction the sorter follows to decide what belongs in the branch, so write it as one. WRITES the store: changing a name or description, or adding or removing a branch, makes the sorter re-judge the articles it sorted under the old tree. A branch cannot change parent. Siblings are listed alphabetically; there is no manual order. Returns the branch as stored. Briefly takes the store lock, so it can report that the store is busy mid-fetch-cycle; retry then.",
+		Description: "Add a branch (no id; a name is required, parent defaults to the top level) or change one (id plus name, description, tags, feeds and/or closed). The description is the instruction the sorter follows to decide what belongs in the branch, so write it as one. A closed branch takes only the articles of its own sources (and of its sub-branches' sources). WRITES the store: changing a name, description or closed, or adding or removing a branch, makes the sorter re-judge the articles it sorted under the old tree. A branch cannot change parent. Siblings are listed alphabetically; there is no manual order. Returns the branch as stored. Briefly takes the store lock, so it can report that the store is busy mid-fetch-cycle; retry then.",
 		Annotations: &mcp.ToolAnnotations{
 			DestructiveHint: new(true), // overwrites a name or description
 			IdempotentHint:  false,     // an add without id adds again

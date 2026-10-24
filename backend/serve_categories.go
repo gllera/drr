@@ -77,11 +77,14 @@ func putCategory(w http.ResponseWriter, r *http.Request) {
 		// (D137).
 		Tags  *[]string `json:"tags"`
 		Feeds *[]int64  `json:"feeds"`
+		// Closed: absent leaves the branch as it is, present opens or
+		// closes it (D141).
+		Closed *bool `json:"closed"`
 	}
 	if !decodeJSON(w, r, &body, json.RejectUnknownMembers(true)) {
 		return
 	}
-	if err := updateCategory(r.Context(), id, engine.CategoryPatch{Name: body.Name, Description: body.Description, Tags: body.Tags, Feeds: body.Feeds}); err != nil {
+	if err := updateCategory(r.Context(), id, engine.CategoryPatch{Name: body.Name, Description: body.Description, Tags: body.Tags, Feeds: body.Feeds, Closed: body.Closed}); err != nil {
 		writeErr(w, r, err)
 		return
 	}

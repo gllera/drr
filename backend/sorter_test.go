@@ -1721,6 +1721,7 @@ type branchSpec struct {
 	path, desc string
 	tags       []string
 	feeds      []*Feed
+	closed     bool // D141
 }
 
 func feedIDs(feeds []*Feed) []int64 {
@@ -1789,7 +1790,7 @@ func addTreeIn(ctx context.Context, db *DB, specs []branchSpec) (map[string]int6
 			}
 			parent, name = p, s.path[i+1:]
 		}
-		id, err := db.Tx().AddCategory(ctx, engine.NewCategory{Parent: parent, Name: name, Description: s.desc, Tags: s.tags, Feeds: feedIDs(s.feeds)})
+		id, err := db.Tx().AddCategory(ctx, engine.NewCategory{Parent: parent, Name: name, Description: s.desc, Tags: s.tags, Feeds: feedIDs(s.feeds), Closed: s.closed})
 		if err != nil {
 			return nil, fmt.Errorf("add %q: %w", s.path, err)
 		}
@@ -3036,6 +3037,268 @@ func TestSortReleaseLoopsPastAnEmptyBatch(t *testing.T) {
 	hits := catHits(t)
 	if len(rows) != 6 || len(hits) != 6 {
 		t.Fatalf("%d sorts rows, %d articles with hits; want the 6 claimed ones only", len(rows), len(hits))
+	}
+	assertStoreClean(t)
+}
+
+// The closed-branch tests (D141): a closed branch's subtree is
+// offered only to calls whose scope is the branch or inside it, so no
+// article of another source can land there; leaf placement is judged on what
+// a call may see, and a tree-claimed article with nothing left to see is
+// placed on No category by code.
+
+// setClosed opens or closes a branch through the engine: a change is a tree
+// edit, which moves ctv.
+func setClosed(t *testing.T, id int64, closed bool) {
+	t.Helper()
+	if err := withDB(true, func(ctx context.Context, db *DB) error {
+		_, err := db.Tx().UpdateCategory(ctx, id, engine.CategoryPatch{Closed: &closed})
+		return err
+	}); err != nil {
+		t.Fatalf("set closed %v on %d: %v", closed, id, err)
+	}
+}
+
+// branchCounts is each live branch's total and unread, by path.
+func branchCounts(t *testing.T) map[string][2]int64 {
+	t.Helper()
+	out := map[string][2]int64{}
+	if err := withDB(false, func(ctx context.Context, db *DB) error {
+		cats, err := db.Categories(ctx)
+		if err != nil {
+			return err
+		}
+		paths := engine.CategoryPaths(cats)
+		for _, c := range cats {
+			out[paths[c.ID]] = [2]int64{c.Total, c.Unread}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+// D141: the whole tree's call never offers a closed branch: neither
+// its enum nor its prompt's tree lines hold an offers path; the closed
+// branch's own source is sorted in a call scoped to it, which offers its
+// subtree only.
+func TestClosedBranchNeverOfferedToOthers(t *testing.T) {
+	fs := optInFeeds(t)
+	br := growTree(t,
+		branchSpec{path: "news", desc: "current events"},
+		branchSpec{path: "offers", desc: "a deal", tags: []string{"ofertas"}, closed: true},
+		branchSpec{path: "offers/clothes", desc: "to wear"})
+	claimOnTree(t, []string{"english"})
+	addCycle(t, 4, fs.deals, fs.weekly) // 0 and 2 ofertas, 1 and 3 english
+	fake := newFakeMessages(t, enumAnswer(t, firstOffered))
+	s := newTestSorter(t, fake.srv.URL, 10)
+	if n, err := allRound(t, s); err != nil || n != 4 {
+		t.Fatalf("round = %d, %v; want all 4", n, err)
+	}
+	reqs := sortRequests(t, fake)
+	if len(reqs) != 2 {
+		t.Fatalf("%d requests, want one per scope: %+v", len(reqs), reqs)
+	}
+	// Newest batch first: the whole tree's, which holds 3.
+	whole, scoped := reqs[0], reqs[1]
+	if !slices.Equal(whole.ids, []int64{3, 1}) || !slices.Equal(whole.enum, []string{"news"}) ||
+		whole.system != appendixB+"\n\nnews: current events\n" {
+		t.Fatalf("the whole tree's request = %+v, want 3 and 1 over news alone, no offers line", whole)
+	}
+	for _, p := range whole.enum {
+		if strings.HasPrefix(p, "offers") {
+			t.Fatalf("the whole tree's enum offers %q, a closed branch", p)
+		}
+	}
+	if !slices.Equal(scoped.ids, []int64{2, 0}) || !slices.Equal(scoped.enum, []string{"offers/clothes"}) ||
+		scoped.system != appendixB+"\n\n  offers/clothes: to wear\n\n"+scopeLine("offers", "a deal") {
+		t.Fatalf("the scoped request = %+v, want 2 and 0 over offers' subtree", scoped)
+	}
+	hits := catHits(t)
+	for id, want := range map[int64][]int64{1: hitSet(br, "news"), 3: hitSet(br, "news"), 0: hitSet(br, "offers/clothes"), 2: hitSet(br, "offers/clothes")} {
+		if !slices.Equal(hits[id], want) {
+			t.Errorf("article %d hits %v, want %v", id, hits[id], want)
+		}
+	}
+}
+
+// D141 (review focus 1): a scope whose subtree holds a closed
+// branch never offers it, though that branch claims sources of its own and
+// has children. With no other child, the scope's articles are placed at the
+// scope by code, with no call; once it has an open child, their call offers
+// that child alone. The closed branch's own articles see its subtree.
+func TestClosedDescendantHiddenFromAncestorScope(t *testing.T) {
+	fs := optInFeeds(t)
+	br := growTree(t,
+		branchSpec{path: "tech", feeds: []*Feed{fs.weekly}},
+		branchSpec{path: "tech/ai", feeds: []*Feed{fs.docs}, closed: true},
+		branchSpec{path: "tech/ai/llm"})
+	addCycle(t, 4, fs.weekly, fs.docs) // 0 and 2 weekly (tech), 1 and 3 docs (tech/ai)
+	fake := newFakeMessages(t, enumAnswer(t, firstOffered))
+	s := newTestSorter(t, fake.srv.URL, 10)
+	if n, err := allRound(t, s); err != nil || n != 4 {
+		t.Fatalf("round = %d, %v; want all 4", n, err)
+	}
+	reqs := sortRequests(t, fake)
+	if len(reqs) != 1 {
+		t.Fatalf("%d requests, want tech/ai's alone: tech has no child its calls may see: %+v", len(reqs), reqs)
+	}
+	if r := reqs[0]; !slices.Equal(r.ids, []int64{3, 1}) || !slices.Equal(r.enum, []string{"tech/ai/llm"}) || !strings.HasSuffix(r.system, scopeLine("tech/ai", "")) {
+		t.Fatalf("request = %+v, want 3 and 1 over tech/ai's subtree", r)
+	}
+	hits := catHits(t)
+	for id, want := range map[int64][]int64{0: hitSet(br, "tech"), 2: hitSet(br, "tech"), 1: hitSet(br, "tech/ai/llm"), 3: hitSet(br, "tech/ai/llm")} {
+		if !slices.Equal(hits[id], want) {
+			t.Errorf("article %d hits %v, want %v", id, hits[id], want)
+		}
+	}
+	// An open child: tech's articles go in a call again, which offers it
+	// and nothing of tech/ai.
+	br = growTree(t, branchSpec{path: "tech/web"})
+	before := len(fake.requests())
+	if n, err := allRound(t, s); err != nil || n != 4 {
+		t.Fatalf("round after tech/web = %d, %v; want all 4 again", n, err)
+	}
+	reqs = sortRequests(t, fake)[before:]
+	if len(reqs) != 2 {
+		t.Fatalf("%d requests, want one per scope: %+v", len(reqs), reqs)
+	}
+	for _, r := range reqs {
+		switch {
+		case slices.Equal(r.ids, []int64{2, 0}):
+			if !slices.Equal(r.enum, []string{"tech/web"}) || strings.Contains(r.system, "tech/ai") {
+				t.Fatalf("tech's request = %+v, want tech/web alone and no tech/ai line", r)
+			}
+		case slices.Equal(r.ids, []int64{3, 1}):
+			if !slices.Equal(r.enum, []string{"tech/ai/llm"}) {
+				t.Fatalf("tech/ai's request = %+v, want tech/ai/llm alone", r)
+			}
+		default:
+			t.Fatalf("unexpected request %+v", r)
+		}
+	}
+	hits = catHits(t)
+	for id, want := range map[int64][]int64{0: hitSet(br, "tech/web"), 2: hitSet(br, "tech/web"), 1: hitSet(br, "tech/ai/llm"), 3: hitSet(br, "tech/ai/llm")} {
+		if !slices.Equal(hits[id], want) {
+			t.Errorf("after tech/web: article %d hits %v, want %v", id, hits[id], want)
+		}
+	}
+}
+
+// D141 (review focus 2): a scope inside a closed branch, here a
+// feed offers/clothes claims under closed offers, sees its own subtree:
+// offers' closure fences others out, never its own.
+func TestScopeInsideClosedBranchSeesItsSubtree(t *testing.T) {
+	fs := optInFeeds(t)
+	br := growTree(t,
+		branchSpec{path: "offers", tags: []string{"ofertas"}, closed: true},
+		branchSpec{path: "offers/clothes", feeds: []*Feed{fs.weekly}},
+		branchSpec{path: "offers/clothes/shoes"},
+		branchSpec{path: "offers/clothes/tops"},
+		branchSpec{path: "offers/home"})
+	addCycle(t, 2, fs.weekly)
+	fake := newFakeMessages(t, enumAnswer(t, firstOffered))
+	s := newTestSorter(t, fake.srv.URL, 10)
+	if n, err := allRound(t, s); err != nil || n != 2 {
+		t.Fatalf("round = %d, %v; want both", n, err)
+	}
+	reqs := sortRequests(t, fake)
+	if len(reqs) != 1 {
+		t.Fatalf("%d requests, want 1: %+v", len(reqs), reqs)
+	}
+	if r := reqs[0]; !slices.Equal(r.ids, []int64{1, 0}) || !slices.Equal(r.enum, []string{"offers/clothes/shoes", "offers/clothes/tops"}) ||
+		!strings.HasSuffix(r.system, scopeLine("offers/clothes", "")) {
+		t.Fatalf("request = %+v, want 1 and 0 over offers/clothes' subtree", r)
+	}
+	hits := catHits(t)
+	for id := range int64(2) {
+		if want := hitSet(br, "offers/clothes/shoes"); !slices.Equal(hits[id], want) {
+			t.Errorf("article %d hits %v, want %v", id, hits[id], want)
+		}
+	}
+}
+
+// D141 (review focus 3, the anti-goal): closing a branch is a tree
+// edit, so the window's claimed articles are sorted again, and a
+// tree-claimed article that sat in it leaves it: the whole tree's call no
+// longer offers it, and the stand-in, which picks offers whenever it is
+// offered, answers without it. The branch's own source's articles stay, and
+// every counter matches a recount.
+func TestClosingABranchMovesOthersOut(t *testing.T) {
+	fs := optInFeeds(t)
+	br := growTree(t,
+		branchSpec{path: "news"},
+		branchSpec{path: "offers", tags: []string{"ofertas"}},
+		branchSpec{path: "offers/clothes"})
+	claimOnTree(t, []string{"english"})
+	addCycle(t, 2, fs.weekly, fs.deals) // 0 english (the tree's), 1 ofertas (offers')
+	fake := newFakeMessages(t, enumAnswer(t, func(enum []string, _ sortArticle) []string {
+		if slices.Contains(enum, "offers") {
+			return []string{"offers"}
+		}
+		return enum[:1]
+	}))
+	s := newTestSorter(t, fake.srv.URL, 10)
+	if n, err := allRound(t, s); err != nil || n != 2 {
+		t.Fatalf("round = %d, %v; want both", n, err)
+	}
+	if hits := catHits(t); !slices.Equal(hits[0], hitSet(br, "offers")) || !slices.Equal(hits[1], hitSet(br, "offers/clothes")) {
+		t.Fatalf("open offers: hits %v, want 0 in offers and 1 in offers/clothes", hits)
+	}
+	if got := branchCounts(t); got["offers"] != [2]int64{2, 2} || got["news"] != [2]int64{0, 0} {
+		t.Fatalf("open offers: counts %v, want offers 2/2, news 0/0", got)
+	}
+	tv := treeVersion(t)
+	setClosed(t, br["offers"], true)
+	if treeVersion(t) == tv {
+		t.Fatal("closing offers did not move ctv")
+	}
+	if n, err := allRound(t, s); err != nil || n != 2 {
+		t.Fatalf("round after closing = %d, %v; want both sorted again", n, err)
+	}
+	hits := catHits(t)
+	if !slices.Equal(hits[0], hitSet(br, "news")) {
+		t.Fatalf("article 0 hits %v after closing offers, want news alone", hits[0])
+	}
+	if !slices.Equal(hits[1], hitSet(br, "offers/clothes")) {
+		t.Fatalf("article 1 hits %v, want offers/clothes and offers: its own source's", hits[1])
+	}
+	want := map[string][2]int64{"news": {1, 1}, "offers": {1, 1}, "offers/clothes": {1, 1}}
+	if got := branchCounts(t); !reflect.DeepEqual(got, want) {
+		t.Fatalf("counts after closing = %v, want %v", got, want)
+	}
+	if total, unread := uncategorized(t); total != 0 || unread != 0 {
+		t.Fatalf("No category = %d/%d, want 0/0", total, unread)
+	}
+	assertStoreClean(t)
+}
+
+// D141 (review focus 4): when every top-level branch is closed, a
+// tree-claimed article's whole-tree call would offer nothing, so it is
+// placed on No category by code: no request, sorted, and counted there.
+func TestAllTopLevelClosedPlacesOnNoCategory(t *testing.T) {
+	fs := optInFeeds(t)
+	growTree(t,
+		branchSpec{path: "news", closed: true},
+		branchSpec{path: "offers", tags: []string{"ofertas"}, closed: true},
+		branchSpec{path: "offers/clothes"})
+	claimOnTree(t, []string{"english"})
+	addCycle(t, 3, fs.weekly, fs.docs)
+	fake := newFakeMessages(t, enumAnswer(t, firstOffered))
+	s := newTestSorter(t, fake.srv.URL, 10)
+	if n, err := allRound(t, s); err != nil || n != 3 {
+		t.Fatalf("round = %d, %v; want the 3 placed on No category", n, err)
+	}
+	if n := len(fake.requests()); n != 0 {
+		t.Fatalf("%d requests, want none: the whole tree's call would offer nothing", n)
+	}
+	wantSorted(t, 2, 1, 0)
+	if got := catHits(t); !reflect.DeepEqual(got, map[int64][]int64{0: {engine.NoCategory}, 1: {engine.NoCategory}, 2: {engine.NoCategory}}) {
+		t.Fatalf("hits = %v, want the 3 in No category alone", got)
+	}
+	if total, unread := uncategorized(t); total != 3 || unread != 3 {
+		t.Fatalf("No category = %d/%d, want 3/3", total, unread)
 	}
 	assertStoreClean(t)
 }

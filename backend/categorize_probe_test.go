@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -13,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"drr/engine"
 	"drr/internal/jsonx"
 )
 
@@ -27,6 +29,13 @@ import (
 // their cost at Haiku 5.5's rates. The spike's files are git-ignored
 // planning material: DRR_CATEGORIZE_PROBE_DIR names their directory,
 // defaulting to the main checkout's docs/superpowers/plans/2026-10-23-categories-spike.
+//
+// DRR_CATEGORIZE_PROBE_CLOSED, <branch path>=<tag> (offers=ofertas, say),
+// simulates that branch closed with the tag as its source (D141):
+// the tag's articles go in calls scoped to the branch, over its subtree,
+// where an empty answer counts as the branch itself; every other article goes
+// over the whole tree less the branch's subtree (callableTree, as a round
+// would send them). The agreement is logged as without it.
 //
 //	cd backend && DRR_CATEGORIZE_PROBE=/path/to/key go test -run TestCategorizeEffortProbe -v -timeout 30m .
 func TestCategorizeEffortProbe(t *testing.T) {
@@ -54,6 +63,10 @@ func TestCategorizeEffortProbe(t *testing.T) {
 		pathOf[b.ID] = b.Path
 	}
 	t.Logf("sample: %d articles, %d labelled, %d branches", len(arts), len(labels), len(tree))
+	var closed *probeClosed
+	if spec := os.Getenv("DRR_CATEGORIZE_PROBE_CLOSED"); spec != "" {
+		closed = newProbeClosed(t, spec, tree, arts)
+	}
 
 	for _, effort := range efforts {
 		effort = strings.TrimSpace(effort)
@@ -73,7 +86,14 @@ func TestCategorizeEffortProbe(t *testing.T) {
 		}
 		c.noThinking = effort == "none"
 		start := time.Now()
-		got, use, failed := probeClassify(c, tree, arts)
+		var got map[int64][]int64
+		var use classifyUsage
+		var failed int
+		if closed == nil {
+			got, use, failed = probeClassify(c, tree, nil, arts)
+		} else {
+			got, use, failed = closed.classify(c, arts)
+		}
 		took := time.Since(start)
 		// Haiku 5.5 at a prompt of 100K tokens or fewer: $0.10 / $0.50 per
 		// million input / output; cache reads 0.1x, 5-minute cache writes 1.25x.
@@ -140,9 +160,106 @@ func readProbeTree(t *testing.T, path string) []treePath {
 	return tree
 }
 
+// probeClosed is DRR_CATEGORIZE_PROBE_CLOSED's closed branch (D141):
+// the branch scope, closed, whose own source is tag; scoped is what its
+// calls offer, and open what the whole tree's calls offer.
+type probeClosed struct {
+	scope        treePath
+	tag          string
+	scoped, open []treePath
+}
+
+// newProbeClosed reads spec, <branch path>=<tag>, against the spike's tree,
+// whose parents are its paths' heads, and logs the split arts will take.
+func newProbeClosed(t *testing.T, spec string, tree []treePath, arts []sortArticle) *probeClosed {
+	t.Helper()
+	path, tag, ok := strings.Cut(spec, "=")
+	if !ok || path == "" || tag == "" {
+		t.Fatalf("DRR_CATEGORIZE_PROBE_CLOSED %q: want <branch path>=<tag>", spec)
+	}
+	byPath := make(map[string]treePath, len(tree))
+	for _, b := range tree {
+		byPath[b.Path] = b
+	}
+	parents := make(map[int64]int64, len(tree))
+	for _, b := range tree {
+		parents[b.ID] = engine.TopLevel
+		if i := strings.LastIndex(b.Path, "/"); i >= 0 {
+			p, ok := byPath[b.Path[:i]]
+			if !ok {
+				t.Fatalf("the spike's branch %q has no parent %q in the tree", b.Path, b.Path[:i])
+			}
+			parents[b.ID] = p.ID
+		}
+	}
+	scope, ok := byPath[path]
+	if !ok {
+		t.Fatalf("DRR_CATEGORIZE_PROBE_CLOSED %q: the spike's tree has no branch %q", spec, path)
+	}
+	closed := map[int64]bool{scope.ID: true}
+	p := &probeClosed{
+		scope:  scope,
+		tag:    tag,
+		scoped: callableTree(tree, closed, parents, scope.ID),
+		open:   callableTree(tree, closed, parents, engine.NoCategory),
+	}
+	mine := 0
+	for _, a := range arts {
+		if a.Tag == tag {
+			mine++
+		}
+	}
+	t.Logf("closed %s: %d articles of tag %q in calls scoped to it over %d branches; the other %d over the whole tree less it, %d branches",
+		path, mine, tag, len(p.scoped), len(arts)-mine, len(p.open))
+	return p
+}
+
+// classify sorts arts as a round would with the branch closed: the tag's
+// articles in calls scoped to it (placed at it with no call when its
+// subtree is empty), the others over the open tree (on No category with no
+// call when it is empty). It returns what probeClassify returns, summed.
+func (p *probeClosed) classify(c *classifier, arts []sortArticle) (map[int64][]int64, classifyUsage, int) {
+	var mine, rest []sortArticle
+	for _, a := range arts {
+		if a.Tag == p.tag {
+			mine = append(mine, a)
+		} else {
+			rest = append(rest, a)
+		}
+	}
+	got := map[int64][]int64{}
+	var use classifyUsage
+	failed := 0
+	run := func(tree []treePath, scope *treePath, arts []sortArticle, none []int64) {
+		if len(tree) == 0 {
+			for _, a := range arts {
+				got[a.ID] = none
+			}
+			return
+		}
+		g, u, f := probeClassify(c, tree, scope, arts)
+		maps.Copy(got, g)
+		addUsage(&use, u)
+		failed += f
+	}
+	run(p.scoped, &p.scope, mine, []int64{p.scope.ID})
+	run(p.open, nil, rest, []int64{})
+	return got, use, failed
+}
+
+func addUsage(sum *classifyUsage, u classifyUsage) {
+	sum.Input += u.Input
+	sum.Output += u.Output
+	sum.CacheCreation += u.CacheCreation
+	sum.CacheRead += u.CacheRead
+}
+
 // probeClassify sorts arts in batches of sortBatch, four calls at a time,
-// and returns the verdicts, the summed usage and the failed batches.
-func probeClassify(c *classifier, tree []treePath, arts []sortArticle) (map[int64][]int64, classifyUsage, int) {
+// and returns the verdicts, the summed usage and the failed batches. A
+// non-nil scope makes each call scoped to it (tree being what it offers),
+// where an empty answer counts as the scope, as a round's write reads it
+// (D137).
+func probeClassify(c *classifier, tree []treePath, scope *treePath, arts []sortArticle) (map[int64][]int64, classifyUsage, int) {
 	var (
 		mu     sync.Mutex
 		got    = map[int64][]int64{}
@@ -157,19 +274,19 @@ func probeClassify(c *classifier, tree []treePath, arts []sortArticle) (map[int6
 		go func() {
 			defer wg.Done()
 			defer func() { <-sem }()
-			v, u, err := c.classify(context.Background(), tree, nil, batch)
+			v, u, err := c.classify(context.Background(), tree, scope, batch)
 			mu.Lock()
 			defer mu.Unlock()
-			use.Input += u.Input
-			use.Output += u.Output
-			use.CacheCreation += u.CacheCreation
-			use.CacheRead += u.CacheRead
+			addUsage(&use, u)
 			if err != nil {
 				failed++
 				fmt.Fprintf(os.Stderr, "batch from id %d failed: %v\n", batch[0].ID, err)
 				return
 			}
 			for id, cats := range v {
+				if len(cats) == 0 && scope != nil {
+					cats = []int64{scope.ID}
+				}
 				got[id] = cats
 			}
 		}()

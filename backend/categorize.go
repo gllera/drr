@@ -193,7 +193,8 @@ type classifyUsage struct {
 // when no response did.
 //
 // A nil scope is the whole tree's call. A scoped call (D137) holds
-// articles that all belong to the branch scope: tree is subtree(…, scope),
+// articles that all belong to the branch scope: tree is the scope's
+// callableTree (its subtree without the closed branches it may not see),
 // and the system text says so after the tree (categorizeSystem). The scope's
 // own path is not in the enum, so the caller reads an empty verdict as the
 // scope itself.

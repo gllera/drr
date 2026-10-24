@@ -31,6 +31,7 @@ var migrations = []migration{
 	{version: 7, from: 6, up: addCategories},
 	{version: 8, from: 7, up: addCategorySources},
 	{version: 9, from: 8, up: addAITransforms},
+	{version: 10, from: 9, up: addClosedBranches},
 }
 
 // baselineVersion is the schema the baseline creates, and the oldest one
@@ -50,7 +51,8 @@ func latestVersion() int { return migrations[len(migrations)-1].version }
 // (D100): the quoted "articles" is migration 4's rename, and the feeds
 // and seen columns read as migration 5's DROP and ADD COLUMN left them.
 // A fresh store then runs migrations 6 (feeds.cm), 7 (the category
-// tables), 8 (category_sources) and 9 (ai_transforms), so the golden is schema 9.
+// tables), 8 (category_sources), 9 (ai_transforms) and 10 (categories.closed),
+// so the golden is schema 10.
 // TestSchemaGolden pins every object against engine/testdata/schema.sql, in
 // whose order (by table, each table before its indexes) they are written
 // here, and perfdb's cache key hashes the same text: an edit here is a
@@ -147,6 +149,15 @@ func addCategorySources(ctx context.Context, tx *sql.Tx) error {
 // name holding its YAML spec text.
 func addAITransforms(ctx context.Context, tx *sql.Tx) error {
 	_, err := tx.ExecContext(ctx, `CREATE TABLE ai_transforms(name TEXT PRIMARY KEY, spec TEXT NOT NULL) WITHOUT ROWID`)
+	return err
+}
+
+// addClosedBranches is migration 10 (D141): categories.closed, a
+// branch whose subtree is offered only to calls of its own sources. An ALTER
+// TABLE ADD COLUMN, not a rebuild: every existing branch, and the sentinel
+// row, which is never closed, reads 0 (open).
+func addClosedBranches(ctx context.Context, tx *sql.Tx) error {
+	_, err := tx.ExecContext(ctx, "ALTER TABLE categories ADD COLUMN closed INTEGER NOT NULL DEFAULT 0")
 	return err
 }
 

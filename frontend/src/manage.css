@@ -1048,3 +1048,12 @@ dialog.srr-mdlg {
       overflow-wrap: anywhere;
    }
 }
+
+/* D141: the Sources popup's "only these sources" checkbox; the kit's
+   label.check lays it out and keeps the box its own size. */
+.category-sources .closed-label {
+   margin-top: 1em;
+}
+.category-sources .closed-hint {
+   margin: 0.25em 0 0;
+}

@@ -465,6 +465,34 @@ describe("browser: a branch's sources in the Categories dialog", () => {
       expect(b).toMatchObject({ name: "ofertas", parent: -1, description: "Offers and bargains", tags: ["ofertas"] })
       expect(b.feeds).toEqual([])
    })
+
+   // D141
+   it("closes the branch in its Sources popup: the row says closed after a reload and the CLI reports it", async () => {
+      const [p, close] = await openPage(browser, `${d.baseUrl}#`, { wait: waitList })
+      try {
+         await openCategories(p)
+         await clickCatRow(p, "ofertas", "sources-btn")
+         await waitOpen(p, "category-sources")
+         await p.click("dialog.srr-mdlg.category-sources input.closed-box")
+         await clickIn(p, "category-sources", "Save")
+         await waitGone(p, "category-sources")
+         await p.reload({ waitUntil: "load" })
+         await p.waitForSelector(".srr-settings")
+         await openCategories(p)
+         expect((await $catRows(p)).map((r) => [r[0], r[2]])).toContainEqual(["ofertas", "Sources (1) · closed"])
+         await clickCatRow(p, "ofertas", "sources-btn")
+         await waitOpen(p, "category-sources")
+         const ticked = await p.$eval(
+            "dialog.srr-mdlg.category-sources input.closed-box",
+            (e) => (e as HTMLInputElement).checked,
+         )
+         expect(ticked).toBe(true)
+      } finally {
+         await close()
+      }
+      const [b] = await ls(d)
+      expect(b).toMatchObject({ name: "ofertas", closed: true })
+   })
 })
 
 // D138: the Whole tree row's Sources popup claims a tag for the tree, the

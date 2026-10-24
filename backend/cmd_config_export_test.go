@@ -430,7 +430,8 @@ func TestServeExportJSONCarriesTheTree(t *testing.T) {
 
 // sameBranch compares two exported branches, sources included.
 func sameBranch(a, b categoryConfig) bool {
-	return a.Path == b.Path && a.Description == b.Description && slices.Equal(a.Tags, b.Tags) && slices.Equal(a.Feeds, b.Feeds)
+	return a.Path == b.Path && a.Description == b.Description && slices.Equal(a.Tags, b.Tags) && slices.Equal(a.Feeds, b.Feeds) &&
+		(a.Closed == nil) == (b.Closed == nil) && (a.Closed == nil || *a.Closed == *b.Closed) // D141
 }
 
 // D140: transforms travel in the config backup, and one that does not

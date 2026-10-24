@@ -23,7 +23,8 @@
 // keys and added with Enter or a click. A source another holder has is listed
 // greyed with `in <path>` (or `in the whole tree`) and can be picked neither
 // way; when every match is held, the live note under the list says so. The
-// picks live in the popup until Save, which sends both full lists (`PUT
+// picks live in the popup until Save, which sends both full lists (and, for a
+// branch, its closed checkbox, D141) (`PUT
 // /api/categories/{id}` for a branch, `PUT /api/category-sources` for the
 // tree); Cancel discards them.
 //
@@ -52,6 +53,8 @@ const BRANCH_EXPLAIN =
    "Articles of these tags and feeds are sorted only inside this branch. Anything no source claims is never sorted."
 const TREE_EXPLAIN =
    "Articles of these tags and feeds are sorted anywhere in the tree. Anything no source claims is never sorted."
+const CLOSED_LABEL = "Only articles from these sources"
+const CLOSED_HINT = "Claude won't file other articles in this branch, even when they fit its description."
 const NOTHING_SORTED = "no sources: nothing is sorted"
 
 // The open dialog's redraw, or null when none is open (a popup calls it after
@@ -128,9 +131,10 @@ function pathOf(c: CategoryView, byId: Map<number, CategoryView>): string {
 }
 
 // The Sources button's label: the count of what the row claims, plain when none.
-function sourcesLabel(tags: string[], feeds: number[]): string {
+// A closed branch (D141) adds " · closed": the sprite has no lock.
+function sourcesLabel(tags: string[], feeds: number[], closed = false): string {
    const n = tags.length + feeds.length
-   return n > 0 ? `Sources (${n})` : "Sources"
+   return (n > 0 ? `Sources (${n})` : "Sources") + (closed ? " · closed" : "")
 }
 
 // A row's Sources and ＋ buttons. `id` keys them ("root" or the branch id) so
@@ -156,7 +160,7 @@ function rowActions(
             title: "Sources of " + what,
             onclick: () => void fromRow("src:" + id, holder, openSourcesDialog),
          },
-         sourcesLabel(claims.tags, claims.feeds),
+         sourcesLabel(claims.tags, claims.feeds, holder?.closed === true),
       ),
       h(
          "button",
@@ -662,6 +666,13 @@ function openSourcesDialog(c: CategoryView | null): void {
    const feeds = [...(c === null ? tree.feeds : c.feeds)]
    const picker = sourcesPicker(snap, tags, feeds, holder)
    const what = c === null ? "the whole tree" : pathOf(c, byId)
+   const closedBox = h("input", {
+      type: "checkbox",
+      class: "closed-box",
+      id: "c_closed",
+      "aria-describedby": "c_closed_hint",
+   })
+   closedBox.checked = c?.closed === true
    const err = h("div", { class: "formerr" })
    const save = h(
       "button",
@@ -670,13 +681,13 @@ function openSourcesDialog(c: CategoryView | null): void {
          onclick: async () => {
             err.textContent = ""
             const body = { tags: [...tags], feeds: [...feeds] }
+            // A branch sends its closed flag with both lists (D141).
+            const put = c === null ? body : { ...body, closed: closedBox.checked }
             const ok = await saveDialog(
                dlg,
                err,
                () =>
-                  c === null
-                     ? mapi("PUT", "/api/category-sources", body)
-                     : mapi("PUT", "/api/categories/" + c.id, body),
+                  c === null ? mapi("PUT", "/api/category-sources", body) : mapi("PUT", "/api/categories/" + c.id, put),
                "Updated the sources of " + what,
             )
             if (ok) redraw?.()
@@ -689,6 +700,12 @@ function openSourcesDialog(c: CategoryView | null): void {
       h("h3", {}, "Sources of " + what),
       h("p", { class: "hint sources-explain" }, c === null ? TREE_EXPLAIN : BRANCH_EXPLAIN),
       picker.el,
+      ...(c === null
+         ? []
+         : [
+              h("label", { class: "check closed-label", for: "c_closed" }, closedBox, CLOSED_LABEL),
+              h("p", { class: "hint closed-hint", id: "c_closed_hint" }, CLOSED_HINT),
+           ]),
       err,
    )
    dlg.append(dialogRow(dlg, save))

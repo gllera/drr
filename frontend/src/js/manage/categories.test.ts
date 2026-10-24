@@ -45,7 +45,8 @@ const cat = (
    description = "",
    tags: string[] = [],
    feeds: number[] = [],
-): CategoryView => ({ id, parent, name, description, pos, total, unread: 0, tags, feeds })
+   closed = false,
+): CategoryView => ({ id, parent, name, description, pos, total, unread: 0, tags, feeds, closed })
 
 // Depth first, as the server orders it: ofertas (ropa), tech.
 const TREE: CategoryView[] = [
@@ -496,7 +497,7 @@ describe("adding and editing (D139)", () => {
       await settle()
       expect(writes(calls)).toEqual([
          { path: "/api/categories/0", method: "PUT", body: { name: "zero", description: "" } },
-         { path: "/api/categories/0", method: "PUT", body: { tags: ["ofertas"], feeds: [] } },
+         { path: "/api/categories/0", method: "PUT", body: { tags: ["ofertas"], feeds: [], closed: false } },
       ])
    })
 
@@ -702,7 +703,7 @@ describe("the Sources popup (D139)", () => {
       button(pop, "Save").click()
       await settle()
       expect(writes(calls)).toEqual([
-         { path: "/api/categories/3", method: "PUT", body: { tags: ["ofertas"], feeds: [] } },
+         { path: "/api/categories/3", method: "PUT", body: { tags: ["ofertas"], feeds: [], closed: false } },
       ])
       expect(pop.isConnected).toBe(false)
       expect(refresh.requestRefresh).toHaveBeenCalledTimes(1)
@@ -782,7 +783,9 @@ describe("the Sources popup (D139)", () => {
       expect(chips(pop)).toEqual(["Ofertitas"])
       button(pop, "Save").click()
       await settle()
-      expect(writes(calls)).toEqual([{ path: "/api/categories/3", method: "PUT", body: { tags: [], feeds: [7] } }])
+      expect(writes(calls)).toEqual([
+         { path: "/api/categories/3", method: "PUT", body: { tags: [], feeds: [7], closed: false } },
+      ])
    })
 
    it("when several matches are all held the note says so; a free match clears it", async () => {
@@ -832,7 +835,7 @@ describe("the Sources popup (D139)", () => {
       button(pop, "Save").click()
       await settle()
       expect(writes(calls)).toEqual([
-         { path: "/api/categories/1", method: "PUT", body: { tags: ["ofertas"], feeds: [7] } },
+         { path: "/api/categories/1", method: "PUT", body: { tags: ["ofertas"], feeds: [7], closed: false } },
       ])
    })
 
@@ -866,7 +869,9 @@ describe("the Sources popup (D139)", () => {
       cur.snap = zero([TREE[0], TREE[1], held(TREE[2], [], [0])])
       button(pop, "Save").click()
       await settle()
-      expect(writes(calls)).toEqual([{ path: "/api/categories/3", method: "PUT", body: { tags: [], feeds: [0] } }])
+      expect(writes(calls)).toEqual([
+         { path: "/api/categories/3", method: "PUT", body: { tags: [], feeds: [0], closed: false } },
+      ])
       expect(sourcesBtn(row(d, "tech")).textContent).toBe("Sources (1)")
       sourcesBtn(row(d, "tech")).click()
       expect(chips(top())).toEqual(["Zeroth"])
@@ -968,6 +973,53 @@ describe("the Sources popup (D139)", () => {
       expect(pop.querySelector(".formerr")!.textContent).toContain("tag ofertas is a source of ropa")
       expect(chips(pop)).toEqual(["ofertas"])
       expect(writes(calls)).toHaveLength(1)
+   })
+})
+
+describe("closed branches (D141)", () => {
+   it("a branch's Sources popup has the checkbox with its hint; the Whole tree's has none", async () => {
+      stubFetch({ snap: snap(TREE) })
+      await showCategoriesDialog()
+      const d = dialogs()[0]
+      sourcesBtn(row(d, "tech")).click()
+      const pop = top()
+      const box = pop.querySelector<HTMLInputElement>("input.closed-box")!
+      expect(box.type).toBe("checkbox")
+      expect(box.checked).toBe(false)
+      expect(pop.querySelector("label.closed-label")!.textContent).toContain("Only articles from these sources")
+      expect(pop.querySelector(".closed-hint")!.textContent).toBe(
+         "Claude won't file other articles in this branch, even when they fit its description.",
+      )
+      button(pop, "Cancel").click()
+      sourcesBtn(row(d, "Whole tree")).click()
+      expect(top().querySelector("input.closed-box")).toBeNull()
+   })
+
+   it("ticking it and saving PUTs closed true with both lists in one request", async () => {
+      const cur = { snap: snap(TREE) }
+      const calls = stubFetch(cur)
+      await showCategoriesDialog()
+      sourcesBtn(row(dialogs()[0], "tech")).click()
+      const pop = top()
+      set(search(pop), "giz")
+      key(search(pop), "Enter")
+      pop.querySelector<HTMLInputElement>("input.closed-box")!.click()
+      cur.snap = snap([TREE[0], TREE[1], cat(3, -1, "tech", 1, 310, "", [], [9], true)])
+      button(pop, "Save").click()
+      await settle()
+      expect(writes(calls)).toEqual([
+         { path: "/api/categories/3", method: "PUT", body: { tags: [], feeds: [9], closed: true } },
+      ])
+   })
+
+   it("reopening a closed branch shows the box ticked, and the row shows closed only then", async () => {
+      stubFetch({ snap: snap([TREE[0], TREE[1], cat(3, -1, "tech", 1, 310, "", ["gadgets"], [], true)]) })
+      await showCategoriesDialog()
+      const d = dialogs()[0]
+      expect(sourcesBtn(row(d, "tech")).textContent).toBe("Sources (1) · closed")
+      expect(sourcesBtn(row(d, "ofertas")).textContent).toBe("Sources")
+      sourcesBtn(row(d, "tech")).click()
+      expect(top().querySelector<HTMLInputElement>("input.closed-box")!.checked).toBe(true)
    })
 })
 

@@ -66,12 +66,13 @@ failing: informational by the operator's decision (D77 (4)) until the store pass
 - **The data dir** (`-o`, default `/srv/drr`): `drr.db` and `assets/<2hex>/<16hex><ext>`. An
   article is one `articles` row whose body is its gzip member, one row of `bodies` (schema 4, D77); its id is permanent and never reused,
   and id 0 is valid. Spec §3 is the storage engine.
-- **Categories** (D136; schema 8): an operator-defined topic tree (`drr category`, the
+- **Categories** (D136; schema 10): an operator-defined topic tree (`drr category`, the
   reader's Categories dialog, MCP) that `drr serve` fills in the background by sorting recent
   articles with the Claude API (`--categorize-key-file`; without it nothing is sorted). A branch is
   a lane (`c:<id>`, `c:none` for "No category"), shown in the reader instead of tags when the
   device's category mode is on; hits roll up to ancestors at write. A branch may claim tags and feeds
-  as sources (D137): their articles are sorted only within its subtree. Categorizing is opt-in
+  as sources (D137): their articles are sorted only within its subtree, and a closed branch takes no
+  other article (D141). Categorizing is opt-in
   (D138): the tree itself claims tags and feeds too (sorted over the whole tree), and an
   article no source claims is never sent, holds no hit and is in no counter; with no source anywhere
   nothing is sorted. The state carries the counts, `csort` and `cgen`. Setup: `docs/SELF-HOSTING.md` §2.

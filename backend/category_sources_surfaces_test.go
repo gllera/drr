@@ -621,3 +621,170 @@ func TestImportRefusesATreeSourceAlsoClaimedByABranch(t *testing.T) { // D138
 		t.Fatalf("cap: %v", err)
 	}
 }
+
+// ---- Closed branches (D141) ----
+
+// TestCategoryRouteSetsClosed (D141): PUT /api/categories/{id} takes closed, the
+// overview's categories[] shows it (always present), and a body without it
+// leaves it; it is a boolean.
+func TestCategoryRouteSetsClosed(t *testing.T) {
+	setupEmptyDB(t)
+	mux := newMux()
+	if rec := doReq(t, mux, "POST", "/api/categories", `{"name":"offers","tags":["ofertas"]}`); rec.Code != http.StatusOK {
+		t.Fatalf("POST = %d %s", rec.Code, rec.Body)
+	}
+	if rec := doReq(t, mux, "GET", "/api/overview", ""); !strings.Contains(rec.Body.String(), `"closed":false`) {
+		t.Fatalf("an open branch's closed is not present as false: %s", rec.Body)
+	}
+	if rec := doReq(t, mux, "PUT", "/api/categories/0", `{"tags":["ofertas"],"feeds":[],"closed":true}`); rec.Code != http.StatusOK {
+		t.Fatalf("PUT closed = %d %s", rec.Code, rec.Body)
+	}
+	if cats := overviewCategories(t); len(cats) != 1 || !cats[0].Closed || !slices.Equal(cats[0].Tags, []string{"ofertas"}) {
+		t.Fatalf("overview = %+v, want offers closed with its tag", cats)
+	}
+	_, ctv := treeStamp(t)
+	if rec := doReq(t, mux, "PUT", "/api/categories/0", `{}`); rec.Code != http.StatusOK {
+		t.Fatalf("PUT {} = %d %s", rec.Code, rec.Body)
+	}
+	if cats := overviewCategories(t); !cats[0].Closed {
+		t.Fatal("{} opened the branch")
+	}
+	if rec := doReq(t, mux, "PUT", "/api/categories/0", `{"closed":true}`); rec.Code != http.StatusOK {
+		t.Fatalf("PUT the same closed = %d %s", rec.Code, rec.Body)
+	}
+	if _, again := treeStamp(t); again != ctv {
+		t.Fatalf("setting the value it has moved ctv %d → %d", ctv, again)
+	}
+	if rec := doReq(t, mux, "PUT", "/api/categories/0", `{"closed":"yes"}`); rec.Code != http.StatusBadRequest {
+		t.Fatalf("PUT closed \"yes\" = %d %s", rec.Code, rec.Body)
+	}
+	if rec := doReq(t, mux, "PUT", "/api/categories/0", `{"closed":false}`); rec.Code != http.StatusOK {
+		t.Fatalf("PUT open = %d %s", rec.Code, rec.Body)
+	}
+	if cats := overviewCategories(t); cats[0].Closed {
+		t.Fatal("closed:false did not open the branch")
+	}
+}
+
+// TestCategoryCLIClosed (D141): `drr category set <id> --closed=true|false` sets
+// it, `ls` shows it, and a set without the flag leaves it.
+func TestCategoryCLIClosed(t *testing.T) {
+	setupEmptyDB(t)
+	if _, err := runCategory(t, "add", "offers"); err != nil {
+		t.Fatal(err)
+	}
+	if got := categoryLs(t); len(got) != 1 || got[0].Closed {
+		t.Fatalf("ls = %+v, want offers open", got)
+	}
+	if _, err := runCategory(t, "set", "0", "--closed=true"); err != nil {
+		t.Fatal(err)
+	}
+	if got := categoryLs(t); !got[0].Closed {
+		t.Fatalf("--closed=true: ls = %+v", got)
+	}
+	out, err := runCategory(t, "ls", "-f", "json")
+	if err != nil || !strings.Contains(out, `"closed":true`) {
+		t.Fatalf("ls prints %q, %v; want \"closed\":true", out, err)
+	}
+	if _, err := runCategory(t, "set", "0", "--description", "d"); err != nil {
+		t.Fatal(err)
+	}
+	if got := categoryLs(t); !got[0].Closed {
+		t.Fatal("a set without --closed opened the branch")
+	}
+	if _, err := runCategory(t, "set", "0", "--closed=false"); err != nil {
+		t.Fatal(err)
+	}
+	if got := categoryLs(t); got[0].Closed {
+		t.Fatalf("--closed=false: ls = %+v", got)
+	}
+	if _, err := runCategory(t, "set", "0", "--closed=maybe"); err == nil {
+		t.Fatal("--closed=maybe accepted")
+	}
+	if _, err := runCategory(t, "set", "0"); err == nil || !strings.Contains(err.Error(), "--closed") {
+		t.Fatalf("set with nothing = %v, want the flags named, --closed among them", err)
+	}
+}
+
+// TestMCPSetCategoryClosed (D141): drr_set_category takes closed, on an add and on
+// a change, drr_list_categories shows it, and an absent closed leaves it.
+func TestMCPSetCategoryClosed(t *testing.T) {
+	setupEmptyDB(t)
+	cs := mcpSessionWith(t, addCategoryTools)
+	var set setCategoryOut
+	if e := callConfig(t, cs, "drr_set_category", map[string]any{"name": "offers", "closed": true}, &set); e != "" {
+		t.Fatal(e)
+	}
+	if !set.Closed {
+		t.Fatalf("added closed: %+v", set.mcpCategory)
+	}
+	list := func() mcpCategory {
+		t.Helper()
+		var out listCategoriesOut
+		if e := callConfig(t, cs, "drr_list_categories", nil, &out); e != "" {
+			t.Fatal(e)
+		}
+		return out.Categories[0]
+	}
+	if c := list(); !c.Closed {
+		t.Fatalf("list = %+v, want closed", c)
+	}
+	if e := callConfig(t, cs, "drr_set_category", map[string]any{"id": set.ID, "description": "d"}, nil); e != "" {
+		t.Fatal(e)
+	}
+	if c := list(); !c.Closed {
+		t.Fatal("an absent closed opened the branch")
+	}
+	if e := callConfig(t, cs, "drr_set_category", map[string]any{"id": set.ID, "closed": false}, &set); e != "" {
+		t.Fatal(e)
+	}
+	if c := list(); c.Closed || set.Closed {
+		t.Fatalf("closed:false: list %+v, set %+v", c, set.mcpCategory)
+	}
+}
+
+// TestExportImportCarriesClosed (D141): export writes closed: true for a closed
+// branch and nothing for an open one; import applies a present member and
+// leaves the branch alone when it is absent.
+func TestExportImportCarriesClosed(t *testing.T) {
+	setupEmptyDB(t)
+	for _, args := range [][]string{{"add", "news"}, {"add", "offers"}, {"set", "1", "--closed=true"}} {
+		if _, err := runCategory(t, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	doc, raw := exportDoc(t)
+	if len(doc.Categories) != 2 || doc.Categories[0].Closed != nil || doc.Categories[1].Closed == nil || !*doc.Categories[1].Closed {
+		t.Fatalf("export = %+v", doc.Categories)
+	}
+	if strings.Count(raw, `"closed"`) != 1 || !strings.Contains(raw, `"closed": true`) {
+		t.Fatalf("export writes closed other than once, as true: %s", raw)
+	}
+	setupEmptyDB(t)
+	if err := importDoc(raw); err != nil {
+		t.Fatal(err)
+	}
+	if got := categoryLs(t); len(got) != 2 || got[0].Closed || !got[1].Closed {
+		t.Fatalf("round trip: ls = %+v, want news open and offers closed", got)
+	}
+	// An absent member leaves the branch alone; a present one applies.
+	if err := importDoc(`{"version":1,"categories":[{"path":"offers","description":"deals"}],"feeds":[]}`); err != nil {
+		t.Fatal(err)
+	}
+	if got := categoryLs(t); !got[1].Closed || got[1].Description != "deals" {
+		t.Fatalf("an absent closed: ls = %+v, want offers still closed", got)
+	}
+	gen, ctv := treeStamp(t)
+	if err := importDoc(`{"version":1,"categories":[{"path":"offers","description":"deals","closed":true}],"feeds":[]}`); err != nil {
+		t.Fatal(err)
+	}
+	if g, c := treeStamp(t); g != gen || c != ctv {
+		t.Fatalf("importing the value it has moved gen %d → %d, ctv %d → %d", gen, g, ctv, c)
+	}
+	if err := importDoc(`{"version":1,"categories":[{"path":"offers","closed":false},{"path":"shut","closed":true}],"feeds":[]}`); err != nil {
+		t.Fatal(err)
+	}
+	if got := categoryLs(t); len(got) != 3 || got[1].Closed || !got[2].Closed || got[2].Path != "shut" {
+		t.Fatalf("closed:false and a new closed branch: ls = %+v", got)
+	}
+}

@@ -55,6 +55,10 @@ type Category struct {
 	// ascending and never nil.
 	Tags  []string
 	Feeds []int64
+	// Closed: the branch's subtree is offered only to sorting calls of
+	// its own sources' articles, its own or a descendant's (D141).
+	// The tree, the sentinel, is never closed.
+	Closed bool
 }
 
 // NewCategory is a branch to add; its place is where its name sorts.
@@ -64,22 +68,25 @@ type NewCategory struct {
 	// Tags and Feeds are the sources the branch claims (D137).
 	Tags  []string
 	Feeds []int64
+	// Closed adds the branch closed (D141).
+	Closed bool
 }
 
 // CategoryPatch names the fields to change; nil leaves one alone. Tags and
 // Feeds replace the branch's sources of that kind (nil leaves them, empty
-// clears them; D137).
+// clears them; D137); Closed opens or closes the branch (D141).
 type CategoryPatch struct {
 	Name, Description *string
 	Tags              *[]string
 	Feeds             *[]int64
+	Closed            *bool
 }
 
 // Categories returns the live branches depth first: siblings by
 // (Fold(name), id), each with its place in that order as Pos (D139).
 // The stored pos column is never read; the sort is here, after the query.
 func (t *Tx) Categories(ctx context.Context) ([]Category, error) {
-	rows, err := t.tx.QueryContext(ctx, `SELECT id, parent, name, description, total, unread
+	rows, err := t.tx.QueryContext(ctx, `SELECT id, parent, name, description, total, unread, closed
 FROM categories WHERE gone = 0 AND id >= 0`)
 	if err != nil {
 		return nil, fmt.Errorf("categories: %w", err)
@@ -88,7 +95,7 @@ FROM categories WHERE gone = 0 AND id >= 0`)
 	kids := map[int64][]Category{}
 	for rows.Next() {
 		var c Category
-		if err := rows.Scan(&c.ID, &c.Parent, &c.Name, &c.Description, &c.Total, &c.Unread); err != nil {
+		if err := rows.Scan(&c.ID, &c.Parent, &c.Name, &c.Description, &c.Total, &c.Unread, &c.Closed); err != nil {
 			return nil, fmt.Errorf("categories: %w", err)
 		}
 		kids[c.Parent] = append(kids[c.Parent], c)
@@ -395,8 +402,8 @@ func (t *Tx) AddCategory(ctx context.Context, c NewCategory) (int64, error) {
 		return 0, err
 	}
 	// pos is written 0: the column is ignored (D139).
-	if _, err := t.tx.ExecContext(ctx, `INSERT INTO categories(id, parent, name, description, pos) VALUES (?, ?, ?, ?, 0)`,
-		id, c.Parent, c.Name, c.Description); err != nil {
+	if _, err := t.tx.ExecContext(ctx, `INSERT INTO categories(id, parent, name, description, pos, closed) VALUES (?, ?, ?, ?, 0, ?)`,
+		id, c.Parent, c.Name, c.Description, boolInt(c.Closed)); err != nil {
 		if strings.Contains(err.Error(), "categories.parent") || strings.Contains(err.Error(), "UNIQUE") {
 			return 0, fmt.Errorf("category %q: a sibling of that name already exists under this parent", c.Name)
 		}
@@ -414,18 +421,22 @@ func (t *Tx) AddCategory(ctx context.Context, c NewCategory) (int64, error) {
 	return id, nil
 }
 
-// UpdateCategory applies p to a live branch. A name or description change
-// moves ctv and gen, and a rename re-sorts the branch among its siblings
+// UpdateCategory applies p to a live branch. A name, description or closed
+// change moves ctv and gen (a closed change is a tree edit, D141:
+// the window's claimed articles are sorted again, so other sources' leave a
+// newly closed branch), and a rename re-sorts the branch among its siblings
 // (D139: there is no manual place). A patch that changes nothing moves
-// neither. An unknown or gone id wraps fs.ErrNotExist.
+// neither. An unknown or gone id wraps fs.ErrNotExist, the sentinel's too:
+// the tree is never closed.
 func (t *Tx) UpdateCategory(ctx context.Context, id int64, p CategoryPatch) (changed bool, err error) {
 	if err := t.mustWrite(); err != nil {
 		return false, err
 	}
 	var parent int64
 	var name, desc string
-	err = t.tx.QueryRowContext(ctx, `SELECT parent, name, description FROM categories WHERE id = ? AND id >= 0 AND gone = 0`, id).
-		Scan(&parent, &name, &desc)
+	var closed bool
+	err = t.tx.QueryRowContext(ctx, `SELECT parent, name, description, closed FROM categories WHERE id = ? AND id >= 0 AND gone = 0`, id).
+		Scan(&parent, &name, &desc, &closed)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, fmt.Errorf("category %d: %w", id, fs.ErrNotExist)
 	}
@@ -442,8 +453,11 @@ func (t *Tx) UpdateCategory(ctx context.Context, id int64, p CategoryPatch) (cha
 	if p.Description != nil && *p.Description != desc {
 		desc, meta = *p.Description, true
 	}
+	if p.Closed != nil && *p.Closed != closed {
+		closed, meta = *p.Closed, true
+	}
 	if meta {
-		if _, err := t.tx.ExecContext(ctx, `UPDATE categories SET name = ?, description = ? WHERE id = ?`, name, desc, id); err != nil {
+		if _, err := t.tx.ExecContext(ctx, `UPDATE categories SET name = ?, description = ?, closed = ? WHERE id = ?`, name, desc, boolInt(closed), id); err != nil {
 			return false, fmt.Errorf("update category %d: %w", id, err)
 		}
 	}

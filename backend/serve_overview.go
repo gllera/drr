@@ -36,8 +36,9 @@ type overviewView struct {
 	// Version is the running binary's version ("development" outside release
 	// builds — main.go's ldflags var), so the webui can label itself.
 	Version string `json:"version"`
-	// Categories are the live branches depth first, with their descriptions
-	// and counters (the state carries no description); Uncategorized is "No
+	// Categories are the live branches depth first, with their descriptions,
+	// counters, sources and closed flag (the state carries none of those but
+	// the counters; closed is D141's); Uncategorized is "No
 	// category"; Sorting is the sorter's health (D136).
 	Categories    []categoryView  `json:"categories"`
 	Uncategorized countsWire      `json:"uncategorized"`
