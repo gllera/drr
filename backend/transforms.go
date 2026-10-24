@@ -143,12 +143,8 @@ func loadPipeRefs(ctx context.Context, db *DB) (pipeRefs, error) {
 // validateTransformRefs refuses a pipe whose #ai step names a transform not in
 // transforms. Run after validatePipe, so every #ai token parses.
 func validateTransformRefs(pipe []string, transforms map[string]bool) error {
-	for _, tok := range pipe {
-		step, p, err := mod.ParseStep(tok)
-		if err != nil || step != mod.AIStep {
-			continue
-		}
-		if name := p["name"]; !transforms[name] {
+	for tok, name := range mod.AISteps(pipe) {
+		if !transforms[name] {
 			return fmt.Errorf("pipe step %q: no transform %q (drr transform ls)", strings.TrimSpace(tok), name)
 		}
 	}

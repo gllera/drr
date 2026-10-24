@@ -9,6 +9,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"drr/ingest"
+	"drr/mod"
 )
 
 // Command authority (D114). A pipe step whose first word is not a "#"
@@ -67,8 +68,8 @@ func ingestCommand(s string) bool { return s != "" && !ingest.IsBuiltin(s) }
 // word does not start with "#" (mod's dispatch; validation refuses an unknown
 // "#" token, and a blank step runs nothing).
 func pipeCommand(step string) bool {
-	f := strings.Fields(step)
-	return len(f) > 0 && !strings.HasPrefix(f[0], "#")
+	name := mod.StepName(step)
+	return name != "" && !strings.HasPrefix(name, "#")
 }
 
 // refuseNewCommands refuses, for a remote caller, any shell command among

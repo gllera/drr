@@ -13,7 +13,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-	"unicode/utf8"
 
 	"drr/internal/jsonx"
 )
@@ -102,11 +101,7 @@ func (t *tailBuffer) LastLine() string {
 			continue
 		}
 		if len(l) > stderrReasonBytes {
-			cut := stderrReasonBytes
-			for cut > 0 && !utf8.RuneStart(l[cut]) {
-				cut--
-			}
-			l = l[:cut] + "…"
+			l = truncRunes(l, stderrReasonBytes) + "…"
 		}
 		return l
 	}
@@ -377,6 +372,25 @@ func Register(name string, compile func(Params) (Processor, error)) {
 	registry[register(name)] = compile
 }
 
+// remoteMarkup holds the built-ins, by "#name", that RegisterRemoteMarkup
+// registered.
+var remoteMarkup = map[string]bool{}
+
+// RegisterRemoteMarkup is Register for a built-in whose output replaces the
+// item's content with markup from outside the feed, which only a later
+// #sanitize clamps: #readability's page, fetched from the network, and #ai's
+// card, built from the post and the model's words (D140). main's
+// sanitizer-gap check (D115) asks RemoteMarkup.
+func RegisterRemoteMarkup(name string, compile func(Params) (Processor, error)) {
+	name = register(name)
+	registry[name] = compile
+	remoteMarkup[name] = true
+}
+
+// RemoteMarkup reports whether name ("#readability") is a built-in
+// RegisterRemoteMarkup registered.
+func RemoteMarkup(name string) bool { return remoteMarkup[name] }
+
 // register is the "#name" both registries key by, refusing a name either
 // already holds: Compile looks the DOM form up first, so a name in both would
 // silently shadow the string step. That is a programming error at init time;
@@ -446,7 +460,8 @@ func Compile(pipe []string) (*Pipeline, error) {
 // or "=", is an external step with the original token as its command, which is
 // why the parameters are parsed only once a built-in name matched.
 func compileStep(token string) (*Step, error) {
-	trimmed, name := stepName(token)
+	trimmed := strings.TrimSpace(token)
+	name := StepName(trimmed)
 	if name == "" {
 		return nil, errors.New("empty pipeline step")
 	}

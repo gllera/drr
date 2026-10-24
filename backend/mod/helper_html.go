@@ -155,9 +155,10 @@ func extractTextNode(title string, body *html.Node, max int) string {
 
 // truncRunes returns the longest prefix of s that fits in n bytes without
 // splitting a rune — a partial UTF-8 sequence would be garbage to the
-// language detector. A non-positive n yields "" rather than panicking: the
-// one caller guards room > 0, but a helper that slices its argument must not
-// be a landmine for the next one.
+// language detector, and to a stderr line's reader (tailBuffer.LastLine). A
+// non-positive n yields "" rather than panicking: both callers pass n > 0,
+// but a helper that slices its argument must not be a landmine for the next
+// one.
 func truncRunes(s string, n int) string {
 	if n <= 0 {
 		return ""

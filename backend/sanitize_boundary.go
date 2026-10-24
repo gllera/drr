@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+
+	"drr/mod"
 )
 
 // The sanitizer boundary on the config side (D115). #sanitize is the
@@ -27,18 +29,12 @@ const sanitizeStep = "#sanitize"
 // sanitizeGapMsg is the warning's message, write and load alike.
 const sanitizeGapMsg = "pipe stores content #sanitize has not passed"
 
-// remoteMarkupSteps are the built-ins that replace an item's content with
-// markup fetched from the network, which only a later #sanitize clamps:
-// #readability's extracted page (readability.go says to place it before
-// #sanitize), and #ai's card, built from the post and the model's words
-// (D140).
-var remoteMarkupSteps = map[string]bool{"#readability": true, "#ai": true}
-
 // sanitizeGap judges one stored pipe, as written, and returns why it leaves
 // the boundary open, or "" when it keeps it. Three ways: no #sanitize at all,
 // an external step after the last one (an external step's stdout replaces the
 // item, content included, and drr cannot tell one that only reads it), or a
-// remoteMarkupSteps built-in after it. The other built-ins after #sanitize
+// built-in whose output is remote markup after it (mod.RemoteMarkup:
+// #readability's page, #ai's card). The other built-ins after #sanitize
 // (#minify, #selfhost) only rewrite what passed it, and pass.
 //
 // #default stands for the pipe it expands to, the next one down the chain,
@@ -55,7 +51,7 @@ func sanitizeGap(steps []string, isDefault bool) string {
 	}
 	last := -1 // the last step that sanitizes: #sanitize, or #default's pipe
 	for i, s := range steps {
-		if name := stepName(s); name == sanitizeStep || name == pipeDefault {
+		if name := mod.StepName(s); name == sanitizeStep || name == pipeDefault {
 			last = i
 		}
 	}
@@ -63,21 +59,12 @@ func sanitizeGap(steps []string, isDefault bool) string {
 		return "no #sanitize step: the feed's markup is stored as fetched"
 	}
 	for _, s := range steps[last+1:] {
-		switch name := stepName(s); {
+		switch name := mod.StepName(s); {
 		case !strings.HasPrefix(name, "#"):
-			return fmt.Sprintf("external step %q runs after %s, so what it writes is stored unsanitized", s, stepName(steps[last]))
-		case remoteMarkupSteps[name]:
-			return fmt.Sprintf("%s runs after %s, so the page it fetches is stored unsanitized", name, stepName(steps[last]))
+			return fmt.Sprintf("external step %q runs after %s, so what it writes is stored unsanitized", s, mod.StepName(steps[last]))
+		case mod.RemoteMarkup(name):
+			return fmt.Sprintf("%s runs after %s, so the page it fetches is stored unsanitized", name, mod.StepName(steps[last]))
 		}
-	}
-	return ""
-}
-
-// stepName is a pipe step's first word: the built-in's name, or the external
-// command's program.
-func stepName(step string) string {
-	if fields := strings.Fields(step); len(fields) > 0 {
-		return fields[0]
 	}
 	return ""
 }

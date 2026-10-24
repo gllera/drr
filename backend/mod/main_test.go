@@ -7,6 +7,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -550,6 +551,22 @@ func TestRegisterRefusesATakenName(t *testing.T) {
 			}()
 			tc.reg()
 		})
+	}
+}
+
+// The built-ins whose output is remote markup, which main's sanitizer-gap
+// check asks about (D115), are #readability and #ai (D140), and no other.
+func TestRemoteMarkupBuiltins(t *testing.T) {
+	if got, want := slices.Sorted(maps.Keys(remoteMarkup)), []string{"#ai", "#readability"}; !slices.Equal(got, want) {
+		t.Fatalf("remote-markup built-ins = %v, want %v", got, want)
+	}
+	for _, name := range []string{"#ai", "#readability"} {
+		if registry[name] == nil || !RemoteMarkup(name) {
+			t.Errorf("%s: not a registered remote-markup built-in", name)
+		}
+	}
+	if RemoteMarkup("#sanitize") || RemoteMarkup("#minify") || RemoteMarkup("ai") {
+		t.Error("RemoteMarkup holds a built-in it should not")
 	}
 }
 

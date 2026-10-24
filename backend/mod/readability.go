@@ -75,7 +75,7 @@ const (
 )
 
 func init() {
-	Register("readability", func(p Params) (Processor, error) {
+	RegisterRemoteMarkup("readability", func(p Params) (Processor, error) {
 		timeout, err := p.Duration("timeout", readabilityTimeout)
 		if err != nil {
 			return nil, err

@@ -3,6 +3,7 @@ package mod
 import (
 	"context"
 	"fmt"
+	"iter"
 	"log/slog"
 	"slices"
 )
@@ -11,21 +12,31 @@ import (
 // (D140).
 const AIStep = "#ai"
 
-// AITransforms returns the name parameter of every #ai token of pipe, in
-// order, duplicates removed. A token that does not parse is skipped: it is
+// AISteps yields every #ai token of pipe, in order, with its name parameter
+// ("" when it has none). A token that does not parse is skipped: it is
 // refused where the pipe is validated.
+func AISteps(pipe []string) iter.Seq2[string, string] {
+	return func(yield func(token, name string) bool) {
+		for _, tok := range pipe {
+			step, p, err := ParseStep(tok)
+			if err != nil || step != AIStep {
+				continue
+			}
+			if !yield(tok, p["name"]) {
+				return
+			}
+		}
+	}
+}
+
+// AITransforms returns the transforms pipe's #ai steps name (AISteps), in
+// order, duplicates and empty names removed.
 func AITransforms(pipe []string) []string {
 	var out []string
-	for _, tok := range pipe {
-		step, p, err := ParseStep(tok)
-		if err != nil || step != AIStep {
-			continue
+	for _, name := range AISteps(pipe) {
+		if name != "" && !slices.Contains(out, name) {
+			out = append(out, name)
 		}
-		name := p["name"]
-		if name == "" || slices.Contains(out, name) {
-			continue
-		}
-		out = append(out, name)
 	}
 	return out
 }
@@ -55,7 +66,7 @@ func rewriterFromContext(ctx context.Context) Rewriter {
 }
 
 func init() {
-	Register("ai", func(p Params) (Processor, error) {
+	RegisterRemoteMarkup("ai", func(p Params) (Processor, error) {
 		if err := p.only("name"); err != nil {
 			return nil, err
 		}
