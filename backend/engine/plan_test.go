@@ -358,6 +358,7 @@ func TestPlanSorting(t *testing.T) {
 			`SEARCH a USING COVERING INDEX articles_feed_fetched \(feed_id=\? AND fetched_at>\?\)`)},
 		{"category hits' top", categoryTopSQL, nil, wantPlan(`SEARCH category_hits USING PRIMARY KEY`)},
 		{"unsortable count", unsortableCountSQL, nil, wantPlan(`SCAN category_sorts USING COVERING INDEX category_sorts_unsortable`)},
+		{"an article's hits", sortHitsSQL, []any{1}, wantPlan(`SEARCH category_hits USING PRIMARY KEY \(article_id=\?\)`)},
 	})
 }
 
@@ -410,7 +411,8 @@ func TestPlanCategorySources(t *testing.T) {
 // claimed candidates are driven by the claimed feeds' ids: one articles_feed
 // range per feed and a category_sorts probe per article, then sorted, so an
 // unclaimed article is never read, however many are newer (no starvation).
-// The release's bounds are the four primary-key ends of category_hits and
+// The carried articles' check (SortUnsettled) is a rowid probe of articles
+// and one of category_sorts per named id. The release's bounds are the four primary-key ends of category_hits and
 // category_sorts; its window is one range of articles_id_feed alone; its hit
 // counts and its hit delete are one category_hits primary-key range per named
 // article, so it takes whole articles; its sorts delete is one rowid probe
@@ -433,6 +435,9 @@ func TestPlanCategoryOptIn(t *testing.T) {
 		{"sort candidates, claimed, again", sortClaimedCandidatesSQL, []any{"[0,2]", 0, 300, UnheldTreeVersion, 100}, wantPlan(`SCAN j VIRTUAL TABLE INDEX \d+:`,
 			`SEARCH a USING COVERING INDEX articles_feed \(feed_id=\? AND id>\? AND id<\?\)`,
 			`CORRELATED SCALAR SUBQUERY \d+`, `SEARCH s USING INTEGER PRIMARY KEY \(rowid=\?\)`).withTemp()},
+		{"sort unsettled", sortUnsettledSQL, []any{"[3,2,1]", 1}, wantPlan(`SCAN j VIRTUAL TABLE INDEX \d+:`,
+			`SEARCH a USING INTEGER PRIMARY KEY \(rowid=\?\)`,
+			`CORRELATED SCALAR SUBQUERY \d+`, `SEARCH s USING INTEGER PRIMARY KEY \(rowid=\?\)`)},
 		{"release bounds", releaseBoundsSQL, nil, wantPlan(`SCAN CONSTANT ROW`,
 			`SEARCH category_hits USING PRIMARY KEY`, `SEARCH category_hits USING PRIMARY KEY`,
 			`SEARCH category_sorts`, `SEARCH category_sorts`)},

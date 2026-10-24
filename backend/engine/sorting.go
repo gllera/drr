@@ -62,6 +62,12 @@ const (
 WHERE a.id BETWEEN ?2 AND ?3
   AND NOT EXISTS (SELECT 1 FROM category_sorts s WHERE s.article_id = a.id AND s.state <> 0 AND s.tv = ?4)
 ORDER BY a.id DESC LIMIT ?5`
+	// sortUnsettledSQL is the ids of ?1 (a JSON array) whose article exists
+	// and is not settled under ?2, sortClaimedCandidatesSQL's test for a set of
+	// known ids: one virtual-table scan of them, a rowid probe of articles and
+	// a category_sorts probe each (TestPlanCategoryOptIn).
+	sortUnsettledSQL = `SELECT a.id FROM json_each(?1) j JOIN articles a ON a.id = j.value
+WHERE NOT EXISTS (SELECT 1 FROM category_sorts s WHERE s.article_id = a.id AND s.state <> 0 AND s.tv = ?2)`
 	// claimedFeedsSQL is the feeds a source claims (D138): one scan of
 	// feeds (~600 rows), each with a category_sources primary-key probe for
 	// its feed's claim and one for its tag's, under the tree or a live
@@ -92,9 +98,12 @@ ORDER BY f.id`
 JOIN articles a ON a.id = j.value JOIN feeds f ON f.id = a.feed_id`
 
 	sortArticleReadSQL = `SELECT read FROM articles WHERE id = ?`
-	sortDeleteHitsSQL  = `DELETE FROM category_hits WHERE article_id = ? RETURNING category, read`
-	sortInsertHitSQL   = `INSERT INTO category_hits(article_id, category, read) VALUES (?, ?, ?)`
-	sortSortedSQL      = `INSERT INTO category_sorts(article_id, tv, state, misses) VALUES (?, ?, 1, 0)
+	// sortHitsSQL is an article's hits as they stand, which a verdict
+	// that leaves them so does not rewrite (writeVerdicts).
+	sortHitsSQL       = `SELECT category, read FROM category_hits WHERE article_id = ?`
+	sortDeleteHitsSQL = `DELETE FROM category_hits WHERE article_id = ? RETURNING category, read`
+	sortInsertHitSQL  = `INSERT INTO category_hits(article_id, category, read) VALUES (?, ?, ?)`
+	sortSortedSQL     = `INSERT INTO category_sorts(article_id, tv, state, misses) VALUES (?, ?, 1, 0)
 ON CONFLICT(article_id) DO UPDATE SET tv = excluded.tv, state = 1, misses = 0`
 	// sortMissSQL counts one miss: misses + 1 under the row's own tv, else a
 	// fresh count of 1 under the new one; reaching ?3 (SortMissLimit) makes
@@ -178,6 +187,21 @@ func (t *Tx) SortCandidates(ctx context.Context, from, upto, tv int64, limit int
 	return ids, nil
 }
 
+// SortUnsettled is the ids among ids whose article exists and is not settled
+// under tv (under UnheldTreeVersion, every one whose article exists), in no
+// particular order: SortCandidates' test for articles a caller already
+// knows, in one statement. A read: it runs on Store.Read.
+func (t *Tx) SortUnsettled(ctx context.Context, ids []int64, tv int64) ([]int64, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	out, err := queryAll(ctx, t.tx, func(r *sql.Rows, id *int64) error { return r.Scan(id) }, sortUnsettledSQL, jsonInts(ids), tv)
+	if err != nil {
+		return nil, fmt.Errorf("sort unsettled: %w", err)
+	}
+	return out, nil
+}
+
 // ClaimedFeeds is the feeds whose articles are sorted at all (D138),
 // ascending and never nil: each feed an f: source names and each feed whose
 // tag a t: source names, the tree's or a live branch's. A read or a write.
@@ -248,7 +272,11 @@ func (t *Tx) ApplySorts(ctx context.Context, tv int64, vs []SortVerdict) (applie
 // replaces each verdict's article's hits and sorts row, adding the counter
 // moves to d and reporting whether a hit set changed and whether one did at
 // or below top. The caller has checked tv against ctv, and applies d and
-// bumps.
+// bumps. An article whose hits already are the verdict's set, each with the
+// article's read flag, keeps them as they are: deleting and inserting the
+// same rows would move every counter by zero, change no hit set and cost each
+// index a delete and an insert, which a tree edit's re-sort, answering most
+// articles as before, would pay thousands of times under the write lock.
 func (t *Tx) writeVerdicts(ctx context.Context, tv int64, vs []SortVerdict, top catTop, d *deltas) (applied int, changed, reached bool, err error) {
 	cats, err := t.Categories(ctx)
 	if err != nil {
@@ -260,6 +288,11 @@ func (t *Tx) writeVerdicts(ctx context.Context, tv int64, vs []SortVerdict, top 
 		return 0, false, false, err
 	}
 	defer st.close()
+	hits, err := t.tx.PrepareContext(ctx, sortHitsSQL)
+	if err != nil {
+		return 0, false, false, fmt.Errorf("prepare sorting statement: %w", err)
+	}
+	defer hits.Close()
 	for _, v := range vs {
 		read, ok, err := st.articleRead(ctx, v.ID)
 		if err != nil {
@@ -268,24 +301,30 @@ func (t *Tx) writeVerdicts(ctx context.Context, tv int64, vs []SortVerdict, top 
 		if !ok {
 			continue
 		}
-		old, err := st.dropHits(ctx, v.ID, d)
+		set := verdictSet(v.Categories, anc)
+		same, err := holdsHits(ctx, hits, v.ID, set, read)
 		if err != nil {
 			return 0, false, false, err
 		}
-		set := verdictSet(v.Categories, anc)
-		for _, c := range set {
-			if _, err := st.insertHit.ExecContext(ctx, v.ID, c, boolInt(read)); err != nil {
-				return 0, false, false, fmt.Errorf("article %d: category hit %d: %w", v.ID, c, err)
+		if !same {
+			old, err := st.dropHits(ctx, v.ID, d)
+			if err != nil {
+				return 0, false, false, err
 			}
-			cd := d.cat(c)
-			cd.total++
-			if !read {
-				cd.unread++
+			for _, c := range set {
+				if _, err := st.insertHit.ExecContext(ctx, v.ID, c, boolInt(read)); err != nil {
+					return 0, false, false, fmt.Errorf("article %d: category hit %d: %w", v.ID, c, err)
+				}
+				cd := d.cat(c)
+				cd.total++
+				if !read {
+					cd.unread++
+				}
 			}
-		}
-		if !slices.Equal(old, set) {
-			changed = true
-			reached = reached || top.reaches(v.ID)
+			if !slices.Equal(old, set) {
+				changed = true
+				reached = reached || top.reaches(v.ID)
+			}
 		}
 		if _, err := st.upsert.ExecContext(ctx, v.ID, tv); err != nil {
 			return 0, false, false, fmt.Errorf("article %d: sorts row: %w", v.ID, err)
@@ -528,6 +567,38 @@ func (st *sortStmts) close() {
 			_ = s.Close()
 		}
 	}
+}
+
+// holdsHits reports whether article id's hits (hits, a prepared
+// sortHitsSQL) are exactly set, ascending, each with the read flag read. The
+// primary key holds one hit per branch, so as many rows as set, each in it,
+// is the set.
+func holdsHits(ctx context.Context, hits *sql.Stmt, id int64, set []int64, read bool) (bool, error) {
+	rows, err := hits.QueryContext(ctx, id)
+	if err != nil {
+		return false, fmt.Errorf("article %d: category hits: %w", id, err)
+	}
+	n, same := 0, true
+	for rows.Next() {
+		var (
+			c int64
+			r bool
+		)
+		if err := rows.Scan(&c, &r); err != nil {
+			rows.Close()
+			return false, err
+		}
+		_, in := slices.BinarySearch(set, c)
+		same = same && in && r == read
+		n++
+	}
+	if err := rows.Close(); err != nil {
+		return false, err
+	}
+	if err := rows.Err(); err != nil {
+		return false, err
+	}
+	return same && n == len(set), nil
 }
 
 // articleRead is article id's read flag; ok is false when it has no row.

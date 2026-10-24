@@ -549,6 +549,31 @@ func TestCgenMovesOnlyBelowTheTop(t *testing.T) {
 	requireRecount(t, s, "end")
 }
 
+// A verdict that leaves an article's hit set as it is keeps the rows only
+// when each carries the article's read flag (writeVerdicts): a hit whose flag
+// went out of step with the article's is rewritten with the article's, as
+// any changed set is.
+func TestApplySortsRewritesAnOutOfStepReadFlag(t *testing.T) {
+	s, _ := sortStore(t, 1)
+	spain := addCat(t, s, TopLevel, "spain")
+	tv := treeVersion(t, s)
+	applySorts(t, s, tv, SortVerdict{ID: 0, Categories: []int64{spain}})
+	mustWrite(t, s, func(tx *Tx) error {
+		_, err := tx.tx.ExecContext(ctx, `UPDATE category_hits SET read = 1 WHERE article_id = 0`)
+		return err
+	})
+	if n := catHitsMirrorBroken(t, s); n != 1 {
+		t.Fatalf("%d hits out of step with their article, want the planted 1", n)
+	}
+	applySorts(t, s, tv, SortVerdict{ID: 0, Categories: []int64{spain}})
+	if n := catHitsMirrorBroken(t, s); n != 0 {
+		t.Errorf("%d hits still out of step after the same verdict, want it rewritten", n)
+	}
+	if got := catHits(t, s, 0); !reflect.DeepEqual(got, map[int64]bool{spain: false}) {
+		t.Errorf("hits = %v, want spain unread, as the article is", got)
+	}
+}
+
 // A miss answered under a tree that changed while the model ran writes
 // nothing (D136): it cannot count a miss against the new tree, nor
 // turn an article unsortable and drop its hits.

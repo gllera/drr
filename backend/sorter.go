@@ -479,18 +479,23 @@ func (sc *sortScope) take(ids []int64) {
 	}
 }
 
-// keeps reports whether a carried article id of feed, which a source
-// claims (the plan checked, D138), stays a candidate under tv: inside
-// the range and, but in an again run, not settled.
-func (sc *sortScope) keeps(ctx context.Context, db *DB, id, feed, tv int64) (bool, error) {
-	if id < sc.from || id > sc.upto {
-		return false, nil
-	}
+// keeps is which of the carried ids, each of a live article a source claims
+// (the plan checked, D138), stay candidates under tv: inside the range
+// and, but in an again run, not settled. One read for them all.
+func (sc *sortScope) keeps(ctx context.Context, db *DB, ids []int64, tv int64) (map[int64]bool, error) {
+	ids = slices.DeleteFunc(slices.Clone(ids), func(id int64) bool { return id < sc.from || id > sc.upto })
 	if sc.again {
 		tv = engine.UnheldTreeVersion
 	}
-	c, err := db.SortCandidates(ctx, id, id, tv, 1, []int64{feed})
-	return len(c) == 1, err
+	got, err := db.SortUnsettled(ctx, ids, tv)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[int64]bool, len(got))
+	for _, id := range got {
+		out[id] = true
+	}
+	return out, nil
 }
 
 // addSources adds the source (SortSources) of each of ids that has an
@@ -796,28 +801,26 @@ func (r *sortRun) planOnce(ctx context.Context) (placed int, err error) {
 		if err != nil {
 			return err
 		}
+		// Gone, or claimed nowhere since it was carried (D138):
+		// dropped.
+		carriedIDs = slices.DeleteFunc(carriedIDs, func(id int64) bool {
+			src, live := srcs[id]
+			if !live {
+				return true
+			}
+			_, claimed := index.of(src)
+			return !claimed
+		})
+		keeps, err := r.scope.keeps(ctx, db, carriedIDs, r.tv)
+		if err != nil {
+			return err
+		}
 		held := map[int64]bool{}
 		var kept []sortGroup
 		for _, g := range carried {
 			var keep []int64
 			for _, id := range g.ids {
-				if held[id] {
-					continue
-				}
-				// Gone, or claimed nowhere since it was carried
-				// (D138): dropped.
-				src, live := srcs[id]
-				if !live {
-					continue
-				}
-				if _, claimed := index.of(src); !claimed {
-					continue
-				}
-				ok, err := r.scope.keeps(ctx, db, id, src.Feed, r.tv)
-				if err != nil {
-					return err
-				}
-				if ok {
+				if !held[id] && keeps[id] {
 					keep = append(keep, id)
 					held[id] = true
 				}

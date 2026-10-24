@@ -46,6 +46,12 @@ func (db *DB) SortCandidates(ctx context.Context, from, upto, tv int64, limit in
 	return db.tx.SortCandidates(ctx, from, upto, tv, limit, claimed)
 }
 
+// SortUnsettled is the ids among ids whose article exists and is not settled
+// under tv, in one read.
+func (db *DB) SortUnsettled(ctx context.Context, ids []int64, tv int64) ([]int64, error) {
+	return db.tx.SortUnsettled(ctx, ids, tv)
+}
+
 // ClaimedFeeds is the feeds a source of the tree or a live branch claims,
 // directly or through their tag, ascending: the only ones whose articles
 // are sorted (D138).
