@@ -955,6 +955,89 @@ describe("list", () => {
       }
    })
 
+   // D147: every scroll the list writes is followed at once by one
+   // of the controls' two resyncs, a rebase or a jump's reset. A write with
+   // neither is read by the gesture layer as the user scrolling down, and on a
+   // phone it shrinks the controls with no user scroll at all. The log
+   // interleaves the scroller's writes with the resyncs; a stray is a write the
+   // next entry does not resync. The scroller's position stays at 0 (as
+   // jsdom's window does), so a measured target holds still between frames.
+   function logScrolls(): { writes: () => string[]; strays: () => string[] } {
+      const log: string[] = []
+      list.setup(container, (id) => opened.push(id), {
+         reset: () => void log.push("reset"),
+         rebase: () => void log.push("rebase"),
+      })
+      const to = (v: number): void => void log.push(`to ${v}`)
+      list.setScroller({
+         y: () => 0,
+         to,
+         smoothTo: to,
+         viewportH: () => 800,
+         absTop: (t) => t,
+         extent: () => 100_000,
+         root: () => null,
+      })
+      const isWrite = (e: string): boolean => e.startsWith("to ")
+      return {
+         writes: () => log.filter(isWrite),
+         strays: () => log.filter((e, i) => isWrite(e) && log[i + 1] !== "rebase" && log[i + 1] !== "reset"),
+      }
+   }
+
+   it("the settle loop's follow resyncs the controls (D147)", async () => {
+      // The immediate anchor follows its row as the rows above it settle: here
+      // the seed measures at 100px at mount and at 1200px from the first frame.
+      seed(10)
+      await open([], { cursor: 5 }) // mid-lane + anchorNow → the immediate path
+      const { writes, strays } = logScrolls()
+      let ran = 0
+      const real = HTMLElement.prototype.getBoundingClientRect
+      HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) {
+         if (this.dataset.chron !== "5") return real.call(this)
+         return ran ? rect(1200, 1250) : rect(100, 150)
+      }
+      try {
+         await list.render(true)
+         for (let i = 0; i < 6; i++) await Promise.resolve()
+         while (frames.length) {
+            ran++
+            frames.shift()!(0)
+         }
+         // The mount's centring (clamped to the top), then the follow: 1225 − 800/2.
+         expect(writes()).toEqual(["to 0", "to 825"])
+         expect(strays()).toEqual([])
+      } finally {
+         HTMLElement.prototype.getBoundingClientRect = real
+      }
+   })
+
+   it("a skeleton fill's re-assert of the anchor resyncs the controls (D147)", async () => {
+      // An immediate anchor over ★ Saved rows born skeletons: once their cards
+      // arrive the heights change, and the anchor is re-asserted.
+      seed(9, { saved: (id) => (id < 5 ? id + 1 : null) })
+      await open(["~saved"])
+      await list.render()
+      nav.toggleSaved(6)
+      nav.toggleSaved(7) // 7 sits above 6: the seed is mid-lane
+      point(6) // the reader's article, with no card anywhere yet
+      const { writes, strays } = logScrolls()
+      await list.render(true) // the fill is awaited; no settle frame has run
+      expect($row(6).classList.contains("srr-row-skeleton")).toBe(false)
+      expect(writes()).toHaveLength(2) // the mount's centring, then the fill's re-assert
+      expect(strays()).toEqual([])
+   })
+
+   it("without animation frames the settle's one re-assert resyncs the controls too (D147)", async () => {
+      vi.stubGlobal("requestAnimationFrame", undefined)
+      seed(10)
+      await open([], { cursor: 5 })
+      const { writes, strays } = logScrolls()
+      await list.render(true)
+      expect(writes()).toHaveLength(2) // the mount's centring, then the settle's re-assert
+      expect(strays()).toEqual([])
+   })
+
    it("caps the oldest end with the end-of-wire terminus once exhausted, not before", async () => {
       seed(65, { read: () => true })
       await open()

@@ -96,20 +96,24 @@ let topSentinel: HTMLElement
 let bottomSentinel: HTMLElement
 let onOpen: (id: number) => void = () => {}
 // The gesture layer's two baseline resyncs (gestures.resetScroll and
-// rebaseScroll, for the list), called after every programmatic scroll the list
-// performs — otherwise it reads as a downward scroll and shrinks the floating
-// controls. A JUMP (the anchor positioning, the land-once commit, the reuse
-// path, the arrivals pill, a keyboard selection) moves what is on screen, so it
-// also restores the controls: reset. A COMPENSATION (a trim's or a prepend's
-// bracket, compensateAround, and the top terminus's) keeps the viewport still,
-// so the controls stay as the user's scroll left them: rebase. A steady scroll
-// down a long list meets one on every page-in once the DOM window is full.
+// rebaseScroll, for the list). Every scroll the list writes goes through
+// moveTo, which rebases (D147): a write left unsynced queues a
+// scroll event the gesture layer reads as a downward scroll, and on a phone it
+// shrinks the floating controls with no user scroll at all. A JUMP (the anchor
+// positioning, the land-once commit, the reuse path, the arrivals pill, a
+// keyboard selection) moves what is on screen, so it also restores the
+// controls: notifyScroll's reset, after its moveTo. Every other write keeps the
+// controls as the user's scroll left them: a COMPENSATION (a trim's or a
+// prepend's bracket, compensateAround, the top terminus's, a reopen's keep)
+// keeps the viewport still, and an anchored build's settle (its follow, a
+// skeleton fill's re-assert) keeps its row where the jump put it. A steady
+// scroll down a long list meets a compensation on every page-in once the DOM
+// window is full.
 export interface ScrollSync {
    reset(): void
    rebase(): void
 }
-let notifyScroll: () => void = () => {}
-let notifyRebase: () => void = () => {}
+let scrollSync: ScrollSync | null = null
 // Surfaces a scroll-paging failure (a page request that failed during fetchOlder/
 // fetchNewer). The initial render reports errors through its awaited show() chain;
 // the incremental paging fired off the IntersectionObserver has no such caller, so
@@ -123,6 +127,19 @@ let onError: (e: unknown) => void = () => {}
 let sc: Scroller = windowScroller()
 export function setScroller(s: Scroller): void {
    sc = s
+}
+
+// The one writer of the list's scroll position (D147): the
+// scroller moves, and the controls' baseline follows it (ScrollSync).
+function moveTo(y: number, smooth = false): void {
+   if (smooth) sc.smoothTo(y)
+   else sc.to(y)
+   scrollSync?.rebase()
+}
+
+// A jump's restore of the controls, after its moveTo (ScrollSync).
+function notifyScroll(): void {
+   scrollSync?.reset()
 }
 
 // "Is a LIVE reader holding the shared cursor?" — layout.ts's readerLive, injected by app.ts
@@ -192,8 +209,7 @@ export function setup(
    // A category lane's reopen anchors at the list's top visible row while the
    // list holds the reader's position (D136).
    nav.setListTop(topRow)
-   notifyScroll = scroll ? () => scroll.reset() : () => {}
-   notifyRebase = scroll ? () => scroll.rebase() : () => {}
+   scrollSync = scroll ?? null
    onError = onPageError ?? (() => {})
    container.addEventListener("click", (e) => {
       const target = e.target as HTMLElement
@@ -356,8 +372,7 @@ function paintNewPill(n: number): void {
 // (newer_unread) brings the pill back while the top sentinel pages it in.
 function jumpToNew(): void {
    resetNewPill()
-   if (prefersReducedMotion()) sc.to(0)
-   else sc.smoothTo(0)
+   moveTo(0, !prefersReducedMotion())
    notifyScroll()
 }
 
@@ -774,16 +789,13 @@ function rowBudget(rows: HTMLElement[]): number {
 // (a row actually reaching into the viewport) sits, mutate, and scroll by how
 // far it moved. Never a scrollHeight delta, which folds in changes that aren't
 // directly above the viewport and lurches it. A compensation is no jump: the
-// controls' baseline is rebased, never reset, so a list the user scrolls down
-// stays compact across its page-ins (D97 follow-up).
+// controls' baseline is rebased (moveTo), never reset, so a list the user
+// scrolls down stays compact across its page-ins (D97 follow-up).
 function compensateAround(anchor: HTMLElement | null, mutate: () => void): void {
    const before = anchor ? anchor.getBoundingClientRect().top : 0
    mutate()
    const shift = anchor ? anchor.getBoundingClientRect().top - before : 0
-   if (shift) {
-      sc.to(sc.y() + shift)
-      notifyRebase()
-   }
+   if (shift) moveTo(sc.y() + shift)
 }
 
 // Drop rows past the budget from the FAR side of the direction just paged.
@@ -940,13 +952,15 @@ function unveil(): void {
 // leaves it.
 const ANCHORING_CLASS = "srr-list-anchoring"
 
-// Re-assert the anchor after a fill changed row heights, unless the user has
-// scrolled (then their position wins). Only meaningful for a mid-lane seed (rows
-// above it can grow/shrink); a top seed is at scroll 0 and grows downward, so it
-// never needs this.
-function reassertAnchor(seed: number): void {
+// Re-assert the anchor — `settled`, a build's anchored position (render) —
+// after a fill changed row heights, unless the user has scrolled (then their
+// position wins). Only meaningful for a mid-lane seed (rows above it can
+// grow/shrink); a top seed is at scroll 0 and grows downward, so it never needs
+// this.
+function reassertAnchor(settled: () => number | null): void {
    if (userScrolled) return
-   scrollChronToView(seed)
+   const y = settled()
+   if (y !== null) moveTo(y)
 }
 
 // The day label memo. relabelDividers runs on every insertion path and again at
@@ -1053,10 +1067,7 @@ function syncTopTerminus(compensate = false): void {
    }
    if (compensate) {
       const delta = sc.extent() - before
-      if (delta) {
-         sc.to(sc.y() + delta)
-         notifyRebase()
-      }
+      if (delta) moveTo(sc.y() + delta)
    }
 }
 
@@ -1099,9 +1110,14 @@ function mountRows(rows: HTMLElement[]): void {
 // shares a lookup already in flight, and never rejects: a lookup that fails
 // leaves its skeleton, and the next refresh() asks again; one the server
 // answered with no row is not asked again in this view (5b's SavedWindow), and
-// its row stays a skeleton. `seed` ≥ 0 re-asserts an immediate anchor after the
-// heights changed.
-async function fillSkeletons(my: object, v: LaneView, ids: readonly number[], seed = -1): Promise<void> {
+// its row stays a skeleton. `reassert`, an immediate anchor's settled position
+// (render), is re-asserted after the heights changed.
+async function fillSkeletons(
+   my: object,
+   v: LaneView,
+   ids: readonly number[],
+   reassert: (() => number | null) | null = null,
+): Promise<void> {
    await v.fillCards(ids)
    if (my !== tok || !rowsEl) return
    const filled: HTMLElement[] = []
@@ -1115,7 +1131,7 @@ async function fillSkeletons(my: object, v: LaneView, ids: readonly number[], se
    if (!filled.length) return
    pinHeights(filled)
    relabelDividers()
-   if (seed >= 0) reassertAnchor(seed)
+   if (reassert !== null) reassertAnchor(reassert)
 }
 
 // Full (re)build: clears the list, asks nav for the seed (the reader's article
@@ -1290,9 +1306,13 @@ export async function render(anchorNow = false, onInteractive?: () => void): Pro
    const rows = ids.map((id) => viewRow(v, id, savedSet))
    // The immediate anchor (reader return, or a split pane's cold build beside an
    // open article — see the settle below), and a reopen's keep, which follows
-   // its row the same way at the offset it had; landOnceMode is their anchored
-   // complement.
+   // its row the same way at the offset it had. landOnceMode is their anchored
+   // complement: a FRESH anchor (boot/lane change) stays at the top during load
+   // and lands ONCE, after layout settles (below): scrolling onto pre-font rows
+   // and then correcting as they reflow taller is exactly the visible "bump". A
+   // top seed is plain top.
    const immediate = keeping || (anchoredMid && anchorNow)
+   const landOnceMode = anchoredMid && !immediate
    // A split pane built cold beside an open article (a reload of a `#pos` link)
    // takes the immediate anchor below, which scrolls onto rows whose heights are
    // still settling and follows the seed frame by frame — every one of those
@@ -1306,20 +1326,13 @@ export async function render(anchorNow = false, onInteractive?: () => void): Pro
    if (immediate && !keeping && isSplit()) veil(my)
    // Every anchored mode ends in the settle below; marked from the mount, so no
    // frame shows these rows without it before the commit clears it.
-   if (anchoredMid || keeping) container.classList.add(ANCHORING_CLASS)
+   if (landOnceMode || immediate) container.classList.add(ANCHORING_CLASS)
    mountRows(rows)
    // The rows are born filled, so their strata and their real heights are laid
    // before anything is positioned (pinHeights: one forced layout).
    relabelDividers()
    pinHeights(filledRows(rows))
 
-   // Position the surface, then hand it over (interactive). Returning from the
-   // reader (anchorNow) centers the live article immediately and re-asserts as
-   // heights settle. A FRESH anchor (boot/lane change — landOnceMode) instead
-   // stays at the top during load and lands ONCE, centered the same way, after
-   // layout settles (below): scrolling onto pre-font rows and then correcting as
-   // they reflow taller is exactly the visible "bump". A top seed is plain top.
-   const landOnceMode = anchoredMid && !anchorNow && !keeping
    // The cursor as land-once is ARMED. A normal boot never moves it again before
    // the deferred landing (the claim above already ran; a lane entry's placeholder
    // stays put), so the landing commits exactly as armed. Any reader open or
@@ -1329,14 +1342,19 @@ export async function render(anchorNow = false, onInteractive?: () => void): Pro
    // (the checkpoints below compare against this). The one move it re-arms on is
    // this build's own late claim of its seed (below).
    let armedChron = nav.currentChron()
-   // Where the seed goes: a keep's offset, else centered, else the top.
-   const target = (): number | null =>
-      kept !== undefined ? keepTarget(seed, kept.off) : immediate ? chronScrollTarget(seed) : 0
-   const first = target()
-   if (first !== null) sc.to(first)
+   // The anchor: where the seed settles — a keep's row back at the offset it
+   // had, any other seed centered (null while its row is not mounted). Every
+   // anchored position below is this one function's: the immediate anchor's
+   // first scroll, the settle loop's measurement and its follow, land-once's
+   // commit, the no-rAF settle and a skeleton fill's re-assert.
+   const settled = (): number | null => (kept !== undefined ? keepTarget(seed, kept.off) : chronScrollTarget(seed))
+   // Position the surface, then hand it over (interactive): the immediate
+   // anchor at once (it re-asserts as heights settle), land-once and a top seed
+   // at the top.
+   const first = immediate ? settled() : 0
+   if (first !== null) moveTo(first)
    // A keep moved nothing the user sees: a compensation, not a jump.
-   if (keeping) notifyRebase()
-   else notifyScroll()
+   if (!keeping) notifyScroll()
    userScrolled = false
    onInteractive?.()
    // Hold the infinite-scroll observer until the land-once scroll: at the top during
@@ -1351,7 +1369,7 @@ export async function render(anchorNow = false, onInteractive?: () => void): Pro
    if (missing.length) {
       const at = ids.indexOf(seed)
       missing.sort((a, b) => Math.abs(ids.indexOf(a) - at) - Math.abs(ids.indexOf(b) - at))
-      await fillSkeletons(my, v, missing, immediate && !keeping ? seed : -1)
+      await fillSkeletons(my, v, missing, immediate ? settled : null)
       if (my !== tok) return
       // The seed's own card arrived: claim it now, on the claim's own rules (no
       // landing since the build started, nothing holding the cursor). The
@@ -1406,7 +1424,8 @@ export async function render(anchorNow = false, onInteractive?: () => void): Pro
       // no-ops paging while hidden). A moved cursor (armedChron) bails the same
       // way: split view keeps the list visible, so it is the only tell there.
       if (!container.hidden && !userScrolled && nav.currentChron() === armedChron) {
-         scrollChronToView(seed)
+         const y = settled()
+         if (y !== null) moveTo(y)
          notifyScroll()
          userScrolled = false
       }
@@ -1424,12 +1443,12 @@ export async function render(anchorNow = false, onInteractive?: () => void): Pro
          // but still starts the observer).
          if (container.hidden || userScrolled || !rowsEl || nav.currentChron() !== armedChron) return commit()
          pinHeights(filledRows(allRows())) // re-measure true (post-paint/post-font) heights
-         const to = (keeping ? target() : chronScrollTarget(seed)) ?? -1
+         const to = settled() ?? -1
          if (to === lastTarget) stable++
          else {
             stable = 0
             lastTarget = to
-            if (immediate && to >= 0) sc.to(to)
+            if (immediate && to >= 0) moveTo(to)
          }
          if (stable >= 2 || tries++ > 20) return commit()
          requestAnimationFrame(tick)
@@ -1438,10 +1457,7 @@ export async function render(anchorNow = false, onInteractive?: () => void): Pro
       void fontsReady.then(() => requestAnimationFrame(tick))
    } else {
       pinHeights(filledRows(allRows()))
-      if (keeping) {
-         const to = target()
-         if (to !== null) sc.to(to)
-      } else if (immediate) reassertAnchor(seed)
+      if (immediate) reassertAnchor(settled)
       commit()
    }
 }
@@ -1678,7 +1694,7 @@ function findRow(id: number): HTMLElement | null {
 // on return) — the caller then keeps the current scroll.
 function scrollChronToView(id: number): void {
    const target = chronScrollTarget(id)
-   if (target !== null) sc.to(target)
+   if (target !== null) moveTo(target)
 }
 
 // The clamped scrollY that would center `id`'s row — the pure computation
@@ -2040,10 +2056,9 @@ function syncRovingTab(): void {
 }
 
 // Make `row` the cursor: move the highlight, sync model.cursor (so the selection IS
-// the reader's "current article"), and scroll it into view. notifyScroll resyncs
-// the gesture layer's compaction baseline so the programmatic scroll doesn't read
-// as a downward swipe and shrink the controls (a jump, as render's positioning is;
-// a compensation only rebases, compensateAround).
+// the reader's "current article"), and scroll it into view. A jump, as render's
+// positioning is: past moveTo's rebase, notifyScroll restores the controls
+// (ScrollSync).
 function selectRow(row: HTMLElement): void {
    if (!rowsEl) return
    rowsEl.querySelector(".srr-row-current")?.classList.remove("srr-row-current")
@@ -2117,8 +2132,8 @@ function scrollRowIntoView(row: HTMLElement): void {
    const top = topInset()
    const bottom = sc.viewportH() - controlsInset()
    const margin = 8 // snap tolerance: how close to the chrome before re-aligning flush
-   if (rect.top < top + margin || clippedAbove(row, top)) sc.to(Math.max(0, sc.y() + rect.top - top))
-   else if (rect.bottom > bottom - margin) sc.to(sc.y() + rect.bottom - bottom)
+   if (rect.top < top + margin || clippedAbove(row, top)) moveTo(Math.max(0, sc.y() + rect.top - top))
+   else if (rect.bottom > bottom - margin) moveTo(sc.y() + rect.bottom - bottom)
 }
 
 // The height the floating controls (D97) take OVER THE LIST: from their top
