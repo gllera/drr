@@ -119,7 +119,9 @@ func readerErr(w http.ResponseWriter, r *http.Request, err error) {
 
 // getState is GET /api/state (spec §4.1): the settings first, and a 304 when
 // If-None-Match matches the ETag they make, without reading the rest;
-// otherwise the whole state, from the same transaction as its ETag.
+// otherwise the whole state, from the same transaction as its ETag. The
+// process's part of the state (procState) is read once, before both, and
+// the ETag and the body are made from that one value.
 func getState(w http.ResponseWriter, r *http.Request) {
 	st, err := openStore(r.Context())
 	if err != nil {
@@ -127,6 +129,7 @@ func getState(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var (
+		proc  = currentProcState()
 		etag  string
 		fresh bool
 		state engine.State
@@ -136,7 +139,7 @@ func getState(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return err
 		}
-		etag = stateETag(s)
+		etag = stateETag(s, proc)
 		if fresh = etagMatch(strings.Join(r.Header.Values("If-None-Match"), ","), etag); fresh {
 			return nil
 		}
@@ -153,23 +156,41 @@ func getState(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNotModified)
 		return
 	}
-	writeJSON(w, http.StatusOK, stateWireOf(state))
+	writeJSON(w, http.StatusOK, stateWireOf(state, proc))
 }
 
-// stateETag is spec §4.1's `"<instance>.<gen>.<rgen>.<fetched_at>"` with a
-// fifth part, `.<0|1>`, for whether this process sorts (sortingEnabled, the
-// state's csort; D136, ruling R30): it moves on every
-// state-visible change because every such writer bumps gen (D43, D44) or rgen
-// (D52), or moves fetched_at, and csort changes only with the process, which
-// a restart that adds or removes the key file does over the same store. The
-// reader treats the tag as opaque.
-func stateETag(s engine.Settings) string {
-	csort := "0"
-	if sortingEnabled() {
-		csort = "1"
-	}
+// stateETag is spec §4.1's `"<instance>.<gen>.<rgen>.<fetched_at>"` followed
+// by the process's part, p.etagPart() (today `.<0|1>` for csort; D136, ruling
+// R30): it moves on every state-visible change because every such writer
+// bumps gen (D43, D44) or rgen (D52), or moves fetched_at, and the process's
+// part of the body changes only with the process, which a restart that adds
+// or removes the key file does over the same store. The reader treats the tag
+// as opaque.
+func stateETag(s engine.Settings, p procState) string {
 	return `"` + s.Instance + "." + strconv.FormatInt(s.Gen, 10) + "." + strconv.FormatInt(s.RGen, 10) + "." +
-		strconv.FormatInt(s.FetchedAt, 10) + "." + csort + `"`
+		strconv.FormatInt(s.FetchedAt, 10) + p.etagPart() + `"`
+}
+
+// procState is the part of GET /api/state's body that belongs to this
+// process rather than to its store: no store counter moves when it changes,
+// so the ETag carries it as parts of its own (ruling R30). getState reads it
+// once and makes both the ETag (etagPart) and the body (stateWireOf) from that
+// value, so a field added here must reach both, which
+// TestProcStateReachesTheETagAndTheBody checks field by field.
+type procState struct {
+	Sorting bool // csort: this process sorts (sortingEnabled, D136)
+}
+
+// currentProcState is this process's procState, read from what serve
+// installed at startup (procSorter).
+func currentProcState() procState { return procState{Sorting: sortingEnabled()} }
+
+// etagPart is the ETag's process part: `.<0|1>` for Sorting, R30's spelling.
+func (p procState) etagPart() string {
+	if p.Sorting {
+		return ".1"
+	}
+	return ".0"
 }
 
 // etagMatch is If-None-Match's weak comparison (RFC 9110 §13.1.2, D60): "*"

@@ -21,7 +21,7 @@ func TestWireConverters(t *testing.T) {
 		}
 		return string(b)
 	}
-	empty := enc(stateWireOf(engine.State{LastID: -1}))
+	empty := enc(stateWireOf(engine.State{LastID: -1}, procState{}))
 	if want := `{"v":2,"instance":"","gen":0,"rgen":0,"fetched_at":0,"last_id":-1,"feeds":{},"saved":[],"sf":[],"watch":{},"categories":{},"uncategorized":{"total":0,"unread":0},"csort":false,"cgen":0}`; empty != want {
 		t.Errorf("empty state = %s, want %s", empty, want)
 	}
@@ -36,7 +36,7 @@ func TestWireConverters(t *testing.T) {
 			{ID: 5, Parent: 3, Name: "shoes", Total: 1},
 		},
 		Uncategorized: engine.Category{ID: engine.NoCategory, Total: 7, Unread: 6},
-	}))
+	}, procState{}))
 	for _, frag := range []string{
 		`"feeds":{"7":{"title":"T","url":"https://x.example/f","tag":"","nt":false,"exp":0,"wm":0,"ferr":"","last_ok":0,"fail_streak":0,"last_new":0,"cb":0,"ab":0,"total":2,"unread":1}}`,
 		`"saved":[9,2]`, `"watch":{"r":{"total":2,"unread":1,"since":6}}`,

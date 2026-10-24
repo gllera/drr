@@ -169,10 +169,11 @@ type savedReq struct {
 	Saved *bool  `json:"saved" ts:"nonnull"`
 }
 
-// stateWireOf projects the engine's state onto the wire. engine.State's feeds
-// carry no config; a rule's Spec is dropped here, so no pattern an operator
-// watches for leaves the server (spec §4.1).
-func stateWireOf(s engine.State) stateWire {
+// stateWireOf projects the engine's state and the process's part of it (p,
+// procState) onto the wire. engine.State's feeds carry no config; a rule's
+// Spec is dropped here, so no pattern an operator watches for leaves the
+// server (spec §4.1).
+func stateWireOf(s engine.State, p procState) stateWire {
 	out := stateWire{
 		V: apiVersion, Instance: s.Instance, Gen: s.Gen, RGen: s.RGen, FetchedAt: s.FetchedAt, LastID: s.LastID,
 		Feeds: make(map[int]stateFeedWire, len(s.Feeds)),
@@ -180,7 +181,7 @@ func stateWireOf(s engine.State) stateWire {
 		Watch:         make(map[string]watchStateWire, len(s.Watch)),
 		Categories:    make(map[int64]categoryStateWire, len(s.Categories)),
 		Uncategorized: countsWire{Total: s.Uncategorized.Total, Unread: s.Uncategorized.Unread},
-		Sorting:       sortingEnabled(), CGen: s.CGen,
+		Sorting:       p.Sorting, CGen: s.CGen,
 	}
 	if out.Saved == nil {
 		out.Saved = []int64{}

@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -296,6 +297,42 @@ func TestStateETagCarriesCsort(t *testing.T) {
 	var v map[string]any
 	if err := jsonx.Unmarshal(rec.Body.Bytes(), &v); rec.Code != http.StatusOK || err != nil || v["csort"] != true {
 		t.Fatalf("GET /api/state with the sorterless tag = %d %s, want 200 with csort true", rec.Code, rec.Body)
+	}
+}
+
+// TestProcStateReachesTheETagAndTheBody: every field of procState, the
+// process's part of the state, moves both the ETag's process part and the
+// body, so a field added to it cannot reach one and miss the other (ruling
+// R30). The zero value and Sorting keep R30's spelling, .0 and .1.
+func TestProcStateReachesTheETagAndTheBody(t *testing.T) {
+	body := func(p procState) string {
+		t.Helper()
+		b, err := jsonx.Marshal(stateWireOf(engine.State{LastID: -1}, p))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	var zero procState
+	if got, sorting := zero.etagPart(), (procState{Sorting: true}).etagPart(); got != ".0" || sorting != ".1" {
+		t.Fatalf("etagPart = %q without a sorter, %q with one; want R30's .0 and .1", got, sorting)
+	}
+	rt := reflect.TypeFor[procState]()
+	for i := range rt.NumField() {
+		var p procState
+		f := reflect.ValueOf(&p).Elem().Field(i)
+		switch f.Kind() {
+		case reflect.Bool:
+			f.SetBool(true)
+		default:
+			t.Fatalf("procState.%s is a %s: give this test its non-zero value", rt.Field(i).Name, f.Kind())
+		}
+		if p.etagPart() == zero.etagPart() {
+			t.Errorf("procState.%s does not move the ETag's process part", rt.Field(i).Name)
+		}
+		if body(p) == body(zero) {
+			t.Errorf("procState.%s does not reach GET /api/state's body", rt.Field(i).Name)
+		}
 	}
 }
 
