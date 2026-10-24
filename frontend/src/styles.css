@@ -2140,14 +2140,14 @@ body.srr-split.srr-reader-compact .srr-tb-reader .srr-lane {
       &:hover {
          background: var(--hover);
       }
+      /* A group's header wears a row's weight, never capitals (D155):
+         a tag is a lowercase token, so it is capitalized ("english" reads
+         "English"); a category branch keeps its own case (below). */
       &.srr-tag-header {
          display: flex;
          align-items: center;
          font-size: var(--text-sm);
-         color: var(--muted);
-         text-transform: uppercase;
-         letter-spacing: 0.05em;
-         padding-top: 0.4rem;
+         text-transform: capitalize;
       }
       &.srr-tag-item {
          /* A category face's deeper branches step in (picker.ts sets --depth). */
@@ -2222,13 +2222,13 @@ body.srr-split.srr-reader-compact .srr-tb-reader .srr-lane {
    & .srr-tag-collapsed > .srr-cat-group {
       display: none;
    }
-   /* A nested category branch's header: a row's weight and case, stepped in. */
-   & a.srr-tag-header.srr-cat-sub {
-      padding-left: calc(1.25rem + var(--depth, 0) * 0.9rem);
+   /* A category branch's header, at every depth, is spelled as the operator
+      named it ("AI coding", not "AI Coding"); a nested one steps in. */
+   & .srr-cat-group > a.srr-tag-header {
       text-transform: none;
-      letter-spacing: 0;
-      color: var(--fg);
-      padding-top: 0.45rem;
+      &.srr-cat-sub {
+         padding-left: calc(1.25rem + var(--depth, 0) * 0.9rem);
+      }
    }
    & .srr-tag-collapsed .srr-tag-toggle::after {
       transform: rotate(-45deg);
@@ -2237,15 +2237,14 @@ body.srr-split.srr-reader-compact .srr-tb-reader .srr-lane {
       VIEW (a peek over a watch rule's bitmap plane), not a filter token nav
       can resolve, so a tap on it has nothing to select. It borrows the tag
       header's layout plus the row padding the `& a` rule above gives its
-      link siblings. */
+      link siblings, and is muted as a Manage-face caption is, in its own case
+      like every header (D155). */
    & .srr-watch-header {
       display: flex;
       align-items: center;
-      padding: 0.4rem 0.75rem 0.45rem;
+      padding: 0.45rem 0.75rem;
       font-size: var(--text-sm);
       color: var(--muted);
-      text-transform: uppercase;
-      letter-spacing: 0.05em;
    }
    /* A group header's rule separates it from the group ABOVE it, so the first
       group shown wears none: above it is only the sheet's grip row, and a
@@ -2337,17 +2336,17 @@ body.srr-split.srr-reader-compact .srr-tb-reader .srr-lane {
    font-size: 0.75rem;
    color: var(--muted);
 }
-/* A Manage-face caption: the tag header's muted uppercase line without its
-   chevron or badge. A tag's is a link (a tap opens the tag card, hence the
-   pointer); "Untagged" is an inert div that borrows the link's padding. */
+/* A Manage-face caption: a muted line over its feeds, the tag capitalized as
+   the Filter face's header is (D155), without its chevron or badge. A
+   tag's is a link (a tap opens the tag card, hence the pointer); "Untagged" is
+   an inert div that borrows the link's padding. */
 .srr-picker-filter .srr-manage-caption {
    display: flex;
    align-items: center;
-   padding: 0.4rem 0.75rem 0.45rem;
+   padding: 0.45rem 0.75rem;
    font-size: var(--text-sm);
    color: var(--muted);
-   text-transform: uppercase;
-   letter-spacing: 0.05em;
+   text-transform: capitalize;
 }
 .srr-picker-filter a.srr-manage-caption {
    cursor: pointer;
