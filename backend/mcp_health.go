@@ -100,9 +100,8 @@ func feedHealth(ctx context.Context, in feedHealthIn, now int64) (feedHealthOut,
 		if err != nil {
 			return err
 		}
-		if out.Unsortable, err = db.Tx().UnsortableCount(ctx); err != nil {
-			return err
-		}
+		// The overview read the store's count in this session (viewOfSorting).
+		out.Unsortable = ov.Sorting.Unsortable
 		unread := make(map[int]int, len(st.Feeds))
 		for _, f := range st.Feeds {
 			unread[f.ID] = f.Unread

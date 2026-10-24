@@ -86,7 +86,7 @@ func TestScopeIndexTreeClaims(t *testing.T) {
 // paths, in the tree's depth-first order, the scope itself excluded; a
 // branch whose name only starts like the scope's is not under it.
 func TestSubtreeIsDescendantsOnly(t *testing.T) {
-	tree := treePaths([]engine.Category{
+	cats := []engine.Category{
 		{ID: 0, Parent: engine.TopLevel, Name: "deals", Description: "offers"},
 		{ID: 1, Parent: 0, Name: "clothes", Description: "to wear"},
 		{ID: 2, Parent: 1, Name: "shoes"},
@@ -94,20 +94,21 @@ func TestSubtreeIsDescendantsOnly(t *testing.T) {
 		{ID: 4, Parent: 3, Name: "deals"},
 		{ID: 5, Parent: engine.TopLevel, Name: "dealsx"},
 		{ID: 6, Parent: 5, Name: "more"},
-	})
+	}
+	tree, anc := treePaths(cats), engine.CategoryAncestors(cats)
 	want := []treePath{{1, "deals/clothes", "to wear"}, {2, "deals/clothes/shoes", ""}}
-	if got := subtree(tree, 0); !reflect.DeepEqual(got, want) {
+	if got := subtree(tree, anc, 0); !reflect.DeepEqual(got, want) {
 		t.Fatalf("subtree(deals) = %+v, want %+v", got, want)
 	}
-	if got := subtree(tree, 1); !reflect.DeepEqual(got, want[1:]) {
+	if got := subtree(tree, anc, 1); !reflect.DeepEqual(got, want[1:]) {
 		t.Fatalf("subtree(deals/clothes) = %+v, want %+v", got, want[1:])
 	}
 	for _, leaf := range []int64{2, 4, 6} {
-		if got := subtree(tree, leaf); len(got) != 0 {
+		if got := subtree(tree, anc, leaf); len(got) != 0 {
 			t.Fatalf("subtree(%d) = %+v, want none: a leaf has no descendants", leaf, got)
 		}
 	}
-	if got := subtree(tree, 99); len(got) != 0 {
+	if got := subtree(tree, anc, 99); len(got) != 0 {
 		t.Fatalf("subtree of an unknown branch = %+v, want none", got)
 	}
 }
@@ -125,9 +126,8 @@ func TestCallableTree(t *testing.T) {
 		{ID: tech, Parent: engine.TopLevel, Name: "tech"},
 		{ID: ai, Parent: tech, Name: "ai", Closed: true},
 	}
-	tree := treePaths(cats)
+	tree, anc := treePaths(cats), engine.CategoryAncestors(cats)
 	closed := map[int64]bool{offers: true, ai: true}
-	parents := map[int64]int64{offers: engine.TopLevel, clothes: offers, tech: engine.TopLevel, ai: tech}
 	paths := func(ts []treePath) []string {
 		out := []string{}
 		for _, t := range ts {
@@ -146,15 +146,15 @@ func TestCallableTree(t *testing.T) {
 		{"tech", tech, []string{}},
 		{"tech/ai", ai, []string{}},
 	} {
-		if got := paths(callableTree(tree, closed, parents, tc.scope)); !reflect.DeepEqual(got, tc.want) {
+		if got := paths(callableTree(tree, closed, anc, tc.scope)); !reflect.DeepEqual(got, tc.want) {
 			t.Errorf("callableTree(%s) = %q, want %q", tc.name, got, tc.want)
 		}
 	}
 	// Nothing closed: the whole tree, and a scope's subtree as it is.
-	if got := callableTree(tree, nil, parents, engine.NoCategory); !reflect.DeepEqual(got, tree) {
+	if got := callableTree(tree, nil, anc, engine.NoCategory); !reflect.DeepEqual(got, tree) {
 		t.Errorf("callableTree(whole, none closed) = %+v, want the tree", got)
 	}
-	if got := callableTree(tree, nil, parents, tech); !reflect.DeepEqual(got, subtree(tree, tech)) {
+	if got := callableTree(tree, nil, anc, tech); !reflect.DeepEqual(got, subtree(tree, anc, tech)) {
 		t.Errorf("callableTree(tech, none closed) = %+v, want its subtree", got)
 	}
 }

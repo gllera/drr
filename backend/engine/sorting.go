@@ -106,7 +106,7 @@ ON CONFLICT(article_id) DO UPDATE SET
   tv = excluded.tv
 RETURNING state`
 	// sortMissFreshSQL counts an again run's first miss of an article
-	// (RecordMissesAgain): a fresh count of 1 under ?2 whatever the row held,
+	// (RecordMisses' first): a fresh count of 1 under ?2 whatever the row held,
 	// a row unsortable under ?2 included.
 	sortMissFreshSQL = `INSERT INTO category_sorts(article_id, tv, state, misses) VALUES (?1, ?2, iif(1 >= ?3, 2, 0), 1)
 ON CONFLICT(article_id) DO UPDATE SET misses = 1, state = iif(1 >= ?3, 2, 0), tv = excluded.tv
@@ -307,44 +307,38 @@ func (t *Tx) writeVerdicts(ctx context.Context, tv int64, vs []SortVerdict, top 
 // input order, for the caller's WARN. An id that reaches the limit and has an
 // entry in fallback is not unsortable: in the same transaction it is sorted as
 // the verdict [fallback[id]], the hits, roll-up and counters ApplySorts writes
-// (D137). A nil map is none.
-func (t *Tx) RecordMisses(ctx context.Context, tv int64, ids []int64, fallback map[int64]int64) (unsortable []int64, stale bool, err error) {
-	return t.recordMisses(ctx, tv, ids, nil, fallback)
-}
-
-// RecordMissesAgain is RecordMisses for `drr category sort --again`
-// (D136), whose run gives every article of its range
-// SortMissLimit chances counted from zero: each id in first is missed for the
-// first time in the run, so its count restarts at 1 under tv whatever its row
-// held. Without the restart an article already unsortable under tv would be
-// unsortable again after one miss, and a pending one would get fewer chances
-// than the limit. An id of first is restarted once; a repeat of it in ids
-// counts as RecordMisses does.
-func (t *Tx) RecordMissesAgain(ctx context.Context, tv int64, ids, first []int64, fallback map[int64]int64) (unsortable []int64, stale bool, err error) {
-	return t.recordMisses(ctx, tv, ids, first, fallback)
-}
-
-func (t *Tx) recordMisses(ctx context.Context, tv int64, ids, first []int64, fallback map[int64]int64) (unsortable []int64, stale bool, err error) {
+// (D137), and placed lists those ids, ascending, once each. A nil map
+// is none.
+//
+// first is for `drr category sort --again` (D136), whose run gives
+// every article of its range SortMissLimit chances counted from zero: each
+// id in first is missed for the first time in the run, so its count restarts
+// at 1 under tv whatever its row held. Without the restart an article already
+// unsortable under tv would be unsortable again after one miss, and a pending
+// one would get fewer chances than the limit. An id of first is restarted
+// once; a repeat of it in ids counts as any other miss. Any other run passes
+// nil.
+func (t *Tx) RecordMisses(ctx context.Context, tv int64, ids, first []int64, fallback map[int64]int64) (unsortable, placed []int64, stale bool, err error) {
 	if err := t.mustWrite(); err != nil {
-		return nil, false, err
+		return nil, nil, false, err
 	}
 	cur, err := t.CategoryTreeVersion(ctx)
 	if err != nil {
-		return nil, false, err
+		return nil, nil, false, err
 	}
 	if cur != tv {
-		return nil, true, nil
+		return nil, nil, true, nil
 	}
 	if len(ids) == 0 {
-		return nil, false, nil
+		return nil, nil, false, nil
 	}
 	top, err := t.categoryTop(ctx)
 	if err != nil {
-		return nil, false, err
+		return nil, nil, false, err
 	}
 	st, err := t.prepareSortStmts(ctx, sortMissSQL)
 	if err != nil {
-		return nil, false, err
+		return nil, nil, false, err
 	}
 	defer st.close()
 	restart := make(map[int64]bool, len(first))
@@ -354,7 +348,7 @@ func (t *Tx) recordMisses(ctx context.Context, tv int64, ids, first []int64, fal
 	var fresh *sql.Stmt
 	if len(restart) > 0 {
 		if fresh, err = t.tx.PrepareContext(ctx, sortMissFreshSQL); err != nil {
-			return nil, false, fmt.Errorf("prepare sorting statement: %w", err)
+			return nil, nil, false, fmt.Errorf("prepare sorting statement: %w", err)
 		}
 		defer fresh.Close()
 	}
@@ -363,7 +357,7 @@ func (t *Tx) recordMisses(ctx context.Context, tv int64, ids, first []int64, fal
 	var fell []SortVerdict
 	for _, id := range ids {
 		if _, ok, err := st.articleRead(ctx, id); err != nil {
-			return nil, false, err
+			return nil, nil, false, err
 		} else if !ok {
 			continue
 		}
@@ -374,7 +368,7 @@ func (t *Tx) recordMisses(ctx context.Context, tv int64, ids, first []int64, fal
 		}
 		var state int
 		if err := upsert.QueryRowContext(ctx, id, tv, SortMissLimit).Scan(&state); err != nil {
-			return nil, false, fmt.Errorf("article %d: sorts row: %w", id, err)
+			return nil, nil, false, fmt.Errorf("article %d: sorts row: %w", id, err)
 		}
 		if state != sortUnsortable {
 			continue
@@ -382,12 +376,13 @@ func (t *Tx) recordMisses(ctx context.Context, tv int64, ids, first []int64, fal
 		if branch, ok := fallback[id]; ok {
 			// Placed, not unsortable: the verdict path below replaces its hits.
 			fell = append(fell, SortVerdict{ID: id, Categories: []int64{branch}})
+			placed = append(placed, id)
 			continue
 		}
 		unsortable = append(unsortable, id)
 		old, err := st.dropHits(ctx, id, d)
 		if err != nil {
-			return nil, false, err
+			return nil, nil, false, err
 		}
 		if len(old) > 0 {
 			changed = true
@@ -397,17 +392,19 @@ func (t *Tx) recordMisses(ctx context.Context, tv int64, ids, first []int64, fal
 	if len(fell) > 0 {
 		_, c, r, err := t.writeVerdicts(ctx, tv, fell, top, d)
 		if err != nil {
-			return nil, false, err
+			return nil, nil, false, err
 		}
 		changed, reached = changed || c, reached || r
 	}
 	if err := d.apply(ctx, t.tx); err != nil {
-		return nil, false, err
+		return nil, nil, false, err
 	}
 	if err := t.bumpHitChange(ctx, changed || d.catsMoved(), reached); err != nil {
-		return nil, false, err
+		return nil, nil, false, err
 	}
-	return unsortable, false, nil
+	// An id missed twice in ids may reach the limit twice.
+	slices.Sort(placed)
+	return unsortable, slices.Compact(placed), false, nil
 }
 
 // verdictSet is the hit set a verdict's branches give, ascending: each live

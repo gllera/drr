@@ -111,6 +111,22 @@ func TestSameNameUnderDifferentParents(t *testing.T) {
 	}
 }
 
+// CategoryNameKey is the sibling index's comparison (D136): two names
+// share a key exactly when SQLite's COLLATE NOCASE calls them equal, which
+// folds ASCII letters only.
+func TestCategoryNameKeyIsCollateNocase(t *testing.T) {
+	s := openT(t, Options{})
+	for _, p := range [][2]string{
+		{"Offers", "offers"}, {"OFFERS/Clothes", "offers/clothes"}, {"a b", "A B"}, {"offers", "offer"},
+		{"Äpfel", "äpfel"}, {"STRASSE", "straße"}, {"K", "K"}, {"I", "ı"}, {"ǅ", "ǆ"},
+	} {
+		nocase := queryInt(t, s, `SELECT ? = ? COLLATE NOCASE`, p[0], p[1]) == 1
+		if keyed := CategoryNameKey(p[0]) == CategoryNameKey(p[1]); keyed != nocase {
+			t.Errorf("%q, %q: same key %v, COLLATE NOCASE equal %v", p[0], p[1], keyed, nocase)
+		}
+	}
+}
+
 func TestAddCategoryRefusesUnknownOrGoneParent(t *testing.T) {
 	s := openT(t, Options{})
 	err := s.Write(ctx, func(tx *Tx) error {
@@ -673,6 +689,21 @@ func TestCategorySourceClaimedOnce(t *testing.T) {
 		return err
 	}); err != nil {
 		t.Errorf("a branch re-claiming its own source: %v", err)
+	}
+}
+
+// D137: a stale row, held by a gone branch or by no branch at all, claims
+// nothing, so the next holder to list its source takes it over.
+func TestCategorySourceTakesOverAStaleClaim(t *testing.T) {
+	s := openT(t, Options{})
+	f := int64(addFeed(t, s, "https://src.example/stale"))
+	exec(t, s, `INSERT INTO categories(id, parent, name, gone) VALUES (50, -1, 'dead', 1)`)
+	exec(t, s, `INSERT INTO category_sources(src, category) VALUES ('t:ofertas', 50), (?, 99)`, fmt.Sprintf("f:%d", f))
+	deals := srcCat(t, s, TopLevel, "deals", []string{"ofertas"}, []int64{f})
+	for _, src := range []string{"t:ofertas", fmt.Sprintf("f:%d", f)} {
+		if got := queryInt(t, s, `SELECT category FROM category_sources WHERE src = ?`, src); got != deals {
+			t.Errorf("%s is held by %d, want deals (%d)", src, got, deals)
+		}
 	}
 }
 

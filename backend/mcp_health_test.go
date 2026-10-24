@@ -152,11 +152,11 @@ func TestFeedHealthCarriesTheUnsortableCount(t *testing.T) {
 	tv := treeVersion(t)
 	err := withDB(true, func(ctx context.Context, db *DB) error {
 		for range engine.SortMissLimit {
-			if _, _, err := db.RecordMisses(ctx, tv, []int64{2, 0}, nil); err != nil {
+			if _, _, _, err := db.RecordMisses(ctx, tv, []int64{2, 0}, nil, nil); err != nil {
 				return err
 			}
 		}
-		_, _, err := db.RecordMisses(ctx, tv, []int64{1}, nil) // one miss: pending, not unsortable
+		_, _, _, err := db.RecordMisses(ctx, tv, []int64{1}, nil, nil) // one miss: pending, not unsortable
 		return err
 	})
 	if err != nil {

@@ -87,15 +87,11 @@ func (db *DB) ApplySorts(ctx context.Context, tv int64, vs []engine.SortVerdict)
 // RecordMisses counts one miss for each id under tree version tv and lists
 // the ids now unsortable; stale, and nothing written, when the tree moved. An
 // id with a fallback entry that reaches the miss limit is placed at that
-// branch instead (D137).
-func (db *DB) RecordMisses(ctx context.Context, tv int64, ids []int64, fallback map[int64]int64) (unsortable []int64, stale bool, err error) {
-	return db.tx.RecordMisses(ctx, tv, ids, fallback)
-}
-
-// RecordMissesAgain is RecordMisses where each id in first, missed for the
-// first time in an again run, starts a fresh count (D136).
-func (db *DB) RecordMissesAgain(ctx context.Context, tv int64, ids, first []int64, fallback map[int64]int64) (unsortable []int64, stale bool, err error) {
-	return db.tx.RecordMissesAgain(ctx, tv, ids, first, fallback)
+// branch instead, and listed in placed (D137). Each id in first, missed
+// for the first time in an again run, starts a fresh count (D136); nil
+// outside one.
+func (db *DB) RecordMisses(ctx context.Context, tv int64, ids, first []int64, fallback map[int64]int64) (unsortable, placed []int64, stale bool, err error) {
+	return db.tx.RecordMisses(ctx, tv, ids, first, fallback)
 }
 
 // SortSources is each live article's feed and tag, for the sorter's scope
@@ -245,27 +241,20 @@ func setTreeSources(ctx context.Context, tags *[]string, feeds *[]int64) error {
 	return err
 }
 
-// addCategory validates, then adds a branch (c.Parent is engine.TopLevel for
-// none) in one write session and returns its id.
-func addCategory(ctx context.Context, c engine.NewCategory) (int64, error) {
+// prepareNewCategory trims c's name and description (cleanCategory) and
+// checks them and its tag sources: what every entry point that adds a branch
+// (the CLI, the admin API, MCP) does before it takes the write lock. The
+// engine checks the parent, the claims and the cap.
+func prepareNewCategory(c *engine.NewCategory) error {
 	c.Name, c.Description = cleanCategory(c.Name, c.Description)
 	if err := validateCategory(c.Name, c.Description); err != nil {
-		return 0, err
+		return err
 	}
-	if err := validateCategorySources(c.Tags); err != nil {
-		return 0, err
-	}
-	var id int64
-	err := withDBCtx(ctx, true, func(ctx context.Context, db *DB) (err error) {
-		id, err = db.tx.AddCategory(ctx, c)
-		return sourceRefusal(err)
-	})
-	return id, err
+	return validateCategorySources(c.Tags)
 }
 
-// updateCategory validates the fields p names, then applies it in one write
-// session; an unknown id wraps fs.ErrNotExist.
-func updateCategory(ctx context.Context, id int64, p engine.CategoryPatch) error {
+// prepareCategoryPatch is prepareNewCategory for the fields p names.
+func prepareCategoryPatch(p *engine.CategoryPatch) error {
 	if p.Name != nil {
 		n := strings.TrimSpace(*p.Name)
 		if err := validateCategoryName(n); err != nil {
@@ -281,13 +270,62 @@ func updateCategory(ctx context.Context, id int64, p engine.CategoryPatch) error
 		p.Description = &d
 	}
 	if p.Tags != nil {
-		if err := validateCategorySources(*p.Tags); err != nil {
-			return err
-		}
+		return validateCategorySources(*p.Tags)
 	}
-	return withDBCtx(ctx, true, func(ctx context.Context, db *DB) error {
-		_, err := db.tx.UpdateCategory(ctx, id, p)
-		return sourceRefusal(err)
+	return nil
+}
+
+// AddCategory adds a branch prepareNewCategory checked and returns its id;
+// an engine refusal of its sources is errValidation (sourceRefusal).
+func (db *DB) AddCategory(ctx context.Context, c engine.NewCategory) (int64, error) {
+	id, err := db.tx.AddCategory(ctx, c)
+	return id, sourceRefusal(err)
+}
+
+// UpdateCategory applies a patch prepareCategoryPatch checked; an unknown id
+// wraps fs.ErrNotExist, and an engine refusal of the sources is
+// errValidation (sourceRefusal).
+func (db *DB) UpdateCategory(ctx context.Context, id int64, p engine.CategoryPatch) error {
+	_, err := db.tx.UpdateCategory(ctx, id, p)
+	return sourceRefusal(err)
+}
+
+// editTree runs one edit of a branch in a write session and, once it
+// committed, asks the sorter for a round: a changed tree makes the window's
+// articles candidates again, so the re-sort starts now, not at the next fetch
+// cycle (D136). In a process without a sorter, the CLI's, the kick is a
+// no-op.
+func editTree(ctx context.Context, fn func(ctx context.Context, db *DB) error) error {
+	if err := withDBCtx(ctx, true, fn); err != nil {
+		return err
+	}
+	kickSorter()
+	return nil
+}
+
+// addCategory prepares c (prepareNewCategory), then adds the branch
+// (c.Parent is engine.TopLevel for none) in one write session (editTree)
+// and returns its id.
+func addCategory(ctx context.Context, c engine.NewCategory) (int64, error) {
+	if err := prepareNewCategory(&c); err != nil {
+		return 0, err
+	}
+	var id int64
+	err := editTree(ctx, func(ctx context.Context, db *DB) (err error) {
+		id, err = db.AddCategory(ctx, c)
+		return err
+	})
+	return id, err
+}
+
+// updateCategory prepares p (prepareCategoryPatch), then applies it in one
+// write session (editTree); an unknown id wraps fs.ErrNotExist.
+func updateCategory(ctx context.Context, id int64, p engine.CategoryPatch) error {
+	if err := prepareCategoryPatch(&p); err != nil {
+		return err
+	}
+	return editTree(ctx, func(ctx context.Context, db *DB) error {
+		return db.UpdateCategory(ctx, id, p)
 	})
 }
 
@@ -306,8 +344,13 @@ var betweenCategoryBatches func()
 // hits it removed. Its caller holds no session. An unknown id is
 // fs.ErrNotExist; a deletion interrupted between sessions (a cancelled ctx,
 // ErrBusy) leaves the branch gone from the tree and is finished by deleting it
-// again.
+// again. A finished deletion asks the sorter for a round, as editTree does.
 func removeCategory(ctx context.Context, id int64) (hits int, err error) {
+	defer func() {
+		if err == nil {
+			kickSorter()
+		}
+	}()
 	for first := true; ; first = false {
 		var b engine.CategoryBatch
 		err := withDBCtx(ctx, true, func(ctx context.Context, db *DB) (err error) {

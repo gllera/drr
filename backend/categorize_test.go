@@ -467,7 +467,7 @@ func requestEnum(t *testing.T, body []byte) []string {
 // with its parentheses when empty. The scope itself is no answer: a path
 // outside the enum is a miss, as any unknown path is.
 func TestClassifyScopedRequest(t *testing.T) {
-	tree := treePaths(testCategoryTree())
+	tree, anc := treePaths(testCategoryTree()), engine.CategoryAncestors(testCategoryTree())
 	for _, c := range []struct {
 		name  string
 		scope treePath
@@ -485,7 +485,7 @@ func TestClassifyScopedRequest(t *testing.T) {
 			`Every article below already belongs to the branch "automations". Choose among its sub-branches only; give none when no sub-branch fits.`},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			sub := subtree(tree, c.scope.ID)
+			sub := subtree(tree, anc, c.scope.ID)
 			answer := fmt.Sprintf(`{"results":[{"id":5,"paths":[%q]},{"id":6,"paths":[]},{"id":7,"paths":[%q]}]}`, sub[0].Path, c.scope.Path)
 			fake := newFakeMessages(t, replyMessage("end_turn", answer))
 			cls := newTestClassifier(t, testCategorizeFlags(t, fake.srv.URL))

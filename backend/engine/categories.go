@@ -201,81 +201,158 @@ func (t *Tx) allSources(ctx context.Context) (map[int64]sourceSet, error) {
 	return out, nil
 }
 
-// setSources makes holder id's sources exactly the tags and feeds given: a
-// branch's, or the tree's when id is NoCategory (D138). It checks the
-// holder's cap, that each feed exists and that no source is another holder's,
-// the tree or a live branch, before it writes, and reports whether the set
-// differs from the stored one: only then does it write, and the caller moves
-// ctv and gen (D137). A set that drops a stored source marks a release in
-// the same transaction (markRelease, D138): the articles the source
-// claimed may now be claimed nowhere.
-func (t *Tx) setSources(ctx context.Context, id int64, tags []string, feeds []int64) (changed bool, err error) {
-	want := make([]string, 0, len(tags)+len(feeds))
-	for _, tag := range tags {
+// SourceHolder is a holder of category sources as Claim knows it (D137,
+// D138): the tree itself (Tree), or a branch by its a/b/c path.
+type SourceHolder struct {
+	Tree bool
+	Path string
+}
+
+// String is the holder as a refusal names it: the tree as the whole tree, a
+// branch by its quoted path.
+func (h SourceHolder) String() string {
+	if h.Tree {
+		return "the whole tree"
+	}
+	return strconv.Quote(h.Path)
+}
+
+// SourceClaims is the holder of each source a check has recorded, keyed as
+// category_sources keys a source, "t:<tag>" or "f:<feed>", the feed as a
+// refusal names it: by its id in the store's own keys, and by its quoted URL
+// in store import's, whose feeds may not exist yet (D137). Its Claim is
+// the one check of a holder's sources against the cap and the other holders:
+// setSources runs it on every write of a holder's sources, and store import
+// (main's validateImportSources) once per holder of a document before it
+// writes anything, over claims that start as the ones the document leaves
+// standing.
+type SourceClaims map[string]SourceHolder
+
+// Claim checks the sources keys that holder h is to hold, then records them
+// in c. First the cap: keys and kept, the sources h keeps besides them (a
+// list the write leaves as stored), are at most MaxTreeSources for the tree
+// and MaxCategorySources for a branch. Then each key in order: one c records
+// for h is listed twice, one c records for another holder is that holder's,
+// and one c does not record is asked of standing, when given, which reports
+// its holder in the store when another holder has it, or refuses it (a feed
+// that does not exist). A refusal is a *SourceError, worded the same for
+// every caller.
+func (c SourceClaims) Claim(h SourceHolder, keys []string, kept int, standing func(key string) (SourceHolder, bool, error)) error {
+	limit, what := MaxCategorySources, "a category"
+	if h.Tree {
+		limit, what = MaxTreeSources, "the tree"
+	}
+	if len(keys)+kept > limit {
+		return sourceErrorf("%s has at most %d sources", what, limit)
+	}
+	for _, k := range keys {
+		o, taken := c[k]
+		if !taken && standing != nil {
+			var err error
+			if o, taken, err = standing(k); err != nil {
+				return err
+			}
+		}
+		if taken {
+			if o == h {
+				return sourceErrorf("%s is listed twice", describeSource(k))
+			}
+			return sourceErrorf("%s is already a source of %s", describeSource(k), o)
+		}
+		c[k] = h
+	}
+	return nil
+}
+
+// describeSource words a source key for a refusal: a tag quoted, a feed as
+// its key names it.
+func describeSource(k string) string {
+	if tag, ok := strings.CutPrefix(k, "t:"); ok {
+		return fmt.Sprintf("tag %q", tag)
+	}
+	return "feed " + k[2:]
+}
+
+// setSources makes holder id's sources exactly the tags and feeds given, a
+// nil list keeping that kind as stored: a branch's, or the tree's when id is
+// NoCategory (D138). It reports whether the set differs from the stored one,
+// and only then checks it (SourceClaims.Claim: the holder's cap, then key by
+// key that a feed exists and that no other holder, the tree or a live branch,
+// has the source) and writes it, and the caller moves ctv and gen (bumpTree,
+// D137). A set that drops a stored source marks a release in the same
+// transaction (markRelease, D138): the articles the source claimed may now
+// be claimed nowhere.
+func (t *Tx) setSources(ctx context.Context, id int64, tags *[]string, feeds *[]int64) (changed bool, err error) {
+	have, err := t.branchSources(ctx, id)
+	if err != nil {
+		return false, err
+	}
+	nt, nf := have.tags(), have.feeds()
+	if tags != nil {
+		nt = *tags
+	}
+	if feeds != nil {
+		nf = *feeds
+	}
+	want := make([]string, 0, len(nt)+len(nf))
+	for _, tag := range nt {
 		want = append(want, tagSource(tag))
 	}
-	for _, f := range feeds {
+	for _, f := range nf {
 		want = append(want, feedSource(f))
 	}
 	slices.Sort(want)
 	want = slices.Compact(want)
-	if id == NoCategory && len(want) > MaxTreeSources {
-		return false, sourceErrorf("the tree has at most %d sources", MaxTreeSources)
-	}
-	if id != NoCategory && len(want) > MaxCategorySources {
-		return false, sourceErrorf("a category has at most %d sources", MaxCategorySources)
-	}
-	have, err := queryAll(ctx, t.tx, func(r *sql.Rows, v *string) error { return r.Scan(v) }, branchSourcesSQL, id)
-	if err != nil {
-		return false, fmt.Errorf("category %d sources: %w", id, err)
-	}
 	slices.Sort(have)
 	if slices.Equal(have, want) {
 		return false, nil
 	}
 	var paths map[int64]string
-	for _, k := range want {
+	// standing is the store's holder of a key, when another holder has it,
+	// after its feed is found to exist.
+	standing := func(k string) (SourceHolder, bool, error) {
 		if f, ok := strings.CutPrefix(k, "f:"); ok {
 			n, _ := strconv.ParseInt(f, 10, 64)
 			var one int
 			err := t.tx.QueryRowContext(ctx, sourceFeedExistsSQL, n).Scan(&one)
 			if errors.Is(err, sql.ErrNoRows) {
-				return false, sourceErrorf("category source feed %d: does not exist", n)
+				return SourceHolder{}, false, sourceErrorf("category source feed %d: does not exist", n)
 			}
 			if err != nil {
-				return false, fmt.Errorf("category source feed %d: %w", n, err)
+				return SourceHolder{}, false, fmt.Errorf("category source feed %d: %w", n, err)
 			}
 		}
 		var holder int64
 		err := t.tx.QueryRowContext(ctx, sourceHolderSQL, k).Scan(&holder)
 		if errors.Is(err, sql.ErrNoRows) || (err == nil && holder == id) {
-			continue
+			return SourceHolder{}, false, nil
 		}
 		if err != nil {
-			return false, fmt.Errorf("category source %q: %w", k, err)
+			return SourceHolder{}, false, fmt.Errorf("category source %q: %w", k, err)
 		}
-		of := "the whole tree" // the tree's own source (D138)
-		if holder != NoCategory {
-			if paths == nil {
-				cats, err := t.Categories(ctx)
-				if err != nil {
-					return false, err
-				}
-				paths = CategoryPaths(cats)
+		if holder == NoCategory { // the tree's own source (D138)
+			return SourceHolder{Tree: true}, true, nil
+		}
+		if paths == nil {
+			cats, err := t.Categories(ctx)
+			if err != nil {
+				return SourceHolder{}, false, err
 			}
-			path, live := paths[holder]
-			if !live { // a row of a gone or absent branch, which store check reports: it holds nothing
-				if _, err := t.tx.ExecContext(ctx, releaseSourceSQL, k); err != nil {
-					return false, fmt.Errorf("category source %q: %w", k, err)
-				}
-				continue
+			paths = CategoryPaths(cats)
+		}
+		path, live := paths[holder]
+		if !live { // a row of a gone or absent branch, which store check reports: it holds nothing
+			if _, err := t.tx.ExecContext(ctx, releaseSourceSQL, k); err != nil {
+				return SourceHolder{}, false, fmt.Errorf("category source %q: %w", k, err)
 			}
-			of = strconv.Quote(path)
+			return SourceHolder{}, false, nil
 		}
-		if tag, ok := strings.CutPrefix(k, "t:"); ok {
-			return false, sourceErrorf("tag %q is already a source of %s", tag, of)
-		}
-		return false, sourceErrorf("feed %s is already a source of %s", k[2:], of)
+		return SourceHolder{Path: path}, true, nil
+	}
+	// want is distinct and holds the kept lists, and the holder's own path is
+	// never named: a refusal names the other holder.
+	if err := (SourceClaims{}).Claim(SourceHolder{Tree: id == NoCategory}, want, 0, standing); err != nil {
+		return false, err
 	}
 	if _, err := t.tx.ExecContext(ctx, deleteBranchSourcesSQL, id); err != nil {
 		return false, fmt.Errorf("category %d sources: %w", id, err)
@@ -316,27 +393,23 @@ func (t *Tx) SetRootSources(ctx context.Context, tags *[]string, feeds *[]int64)
 	if tags == nil && feeds == nil {
 		return false, nil
 	}
-	cur, err := t.branchSources(ctx, NoCategory)
-	if err != nil {
+	if changed, err = t.setSources(ctx, NoCategory, tags, feeds); err != nil || !changed {
 		return false, err
 	}
-	nt, nf := cur.tags(), cur.feeds()
-	if tags != nil {
-		nt = *tags
-	}
-	if feeds != nil {
-		nf = *feeds
-	}
-	if changed, err = t.setSources(ctx, NoCategory, nt, nf); err != nil || !changed {
-		return false, err
-	}
-	if _, err := t.bump(ctx, "ctv"); err != nil {
-		return false, err
-	}
-	if _, err := t.bump(ctx, "gen"); err != nil {
+	if err := t.bumpTree(ctx); err != nil {
 		return false, err
 	}
 	return true, nil
+}
+
+// bumpTree moves ctv and gen, as every tree edit does: a branch added,
+// changed or deleted, or a holder's sources changed (D136, D137).
+func (t *Tx) bumpTree(ctx context.Context) error {
+	if _, err := t.bump(ctx, "ctv"); err != nil {
+		return err
+	}
+	_, err := t.bump(ctx, "gen")
+	return err
 }
 
 // Uncategorized returns the sentinel row's counters.
@@ -355,6 +428,20 @@ func (t *Tx) CategoryTreeVersion(ctx context.Context) (int64, error) {
 		return 0, fmt.Errorf("category tree version: %w", err)
 	}
 	return v, nil
+}
+
+// CategoryNameKey is the key under which the unique index categories_sibling
+// compares sibling names (D136): name COLLATE NOCASE, which lowers every
+// ASCII letter and nothing else. Two live siblings never share a key, and a
+// caller that matches names before it writes (store import's paths) keys them
+// by it; "/" is no letter, so keying an a/b/c path keys each segment.
+func CategoryNameKey(name string) string {
+	return strings.Map(func(r rune) rune {
+		if 'A' <= r && r <= 'Z' {
+			return r + ('a' - 'A')
+		}
+		return r
+	}, name)
 }
 
 // siblingClash names the live sibling already called name under parent
@@ -409,13 +496,10 @@ func (t *Tx) AddCategory(ctx context.Context, c NewCategory) (int64, error) {
 		}
 		return 0, fmt.Errorf("insert category: %w", err)
 	}
-	if _, err := t.setSources(ctx, id, c.Tags, c.Feeds); err != nil {
+	if _, err := t.setSources(ctx, id, &c.Tags, &c.Feeds); err != nil {
 		return 0, err
 	}
-	if _, err := t.bump(ctx, "ctv"); err != nil {
-		return 0, err
-	}
-	if _, err := t.bump(ctx, "gen"); err != nil {
+	if err := t.bumpTree(ctx); err != nil {
 		return 0, err
 	}
 	return id, nil
@@ -462,32 +546,14 @@ func (t *Tx) UpdateCategory(ctx context.Context, id int64, p CategoryPatch) (cha
 		}
 	}
 	if p.Tags != nil || p.Feeds != nil {
-		cur, err := t.branchSources(ctx, id)
-		if err != nil {
+		if srcChanged, err = t.setSources(ctx, id, p.Tags, p.Feeds); err != nil {
 			return false, err
 		}
-		tags, feeds := cur.tags(), cur.feeds()
-		if p.Tags != nil {
-			tags = *p.Tags
-		}
-		if p.Feeds != nil {
-			feeds = *p.Feeds
-		}
-		changed, err := t.setSources(ctx, id, tags, feeds)
-		if err != nil {
-			return false, err
-		}
-		srcChanged = changed
 	}
 	if !meta && !srcChanged {
 		return false, nil
 	}
-	if meta || srcChanged {
-		if _, err := t.bump(ctx, "ctv"); err != nil {
-			return false, err
-		}
-	}
-	if _, err := t.bump(ctx, "gen"); err != nil {
+	if err := t.bumpTree(ctx); err != nil {
 		return false, err
 	}
 	return true, nil
@@ -646,10 +712,7 @@ func (t *Tx) DeleteCategoryBatch(ctx context.Context, id int64, budget int) (Cat
 				return b, err
 			}
 		}
-		if _, err := t.bump(ctx, "ctv"); err != nil {
-			return b, err
-		}
-		if _, err := t.bump(ctx, "gen"); err != nil {
+		if err := t.bumpTree(ctx); err != nil {
 			return b, err
 		}
 	}

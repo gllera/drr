@@ -51,8 +51,10 @@ func viewOfMCPSorting(s *sortStatusView) mcpSorting {
 		ConfigError: s.ConfigError, Unsortable: s.Unsortable, Calls: s.Calls, InputTokens: s.InputTokens, OutputTokens: s.OutputTokens}
 }
 
+// mcpCategoryOf is c as the tools return it; c's Tags and Feeds are never nil
+// (engine.Category), so each is [] when empty.
 func mcpCategoryOf(c engine.Category, paths map[int64]string) mcpCategory {
-	return mcpCategory{ID: c.ID, Parent: c.Parent, Path: paths[c.ID], Name: c.Name, Description: c.Description, Pos: c.Pos, Total: c.Total, Unread: c.Unread, Tags: nonNil(c.Tags), Feeds: nonNil(c.Feeds), Closed: c.Closed}
+	return mcpCategory{ID: c.ID, Parent: c.Parent, Path: paths[c.ID], Name: c.Name, Description: c.Description, Pos: c.Pos, Total: c.Total, Unread: c.Unread, Tags: c.Tags, Feeds: c.Feeds, Closed: c.Closed}
 }
 
 type listCategoriesIn struct{}
@@ -70,27 +72,17 @@ type listCategoriesOut struct {
 func mcpListCategories(ctx context.Context, _ *mcp.CallToolRequest, _ listCategoriesIn) (*mcp.CallToolResult, listCategoriesOut, error) {
 	out := listCategoriesOut{Categories: []mcpCategory{}}
 	err := withDBCtx(ctx, false, func(ctx context.Context, db *DB) error {
-		cats, err := db.Categories(ctx)
+		cb, err := readCategoryBlock(ctx, db)
 		if err != nil {
 			return err
 		}
-		paths := engine.CategoryPaths(cats)
-		for _, c := range cats {
+		paths := engine.CategoryPaths(cb.cats)
+		for _, c := range cb.cats {
 			out.Categories = append(out.Categories, mcpCategoryOf(c, paths))
 		}
-		if out.Uncategorized.Total, out.Uncategorized.Unread, err = db.tx.Uncategorized(ctx); err != nil {
-			return err
-		}
-		s, err := viewOfSorting(ctx, db)
-		if err != nil {
-			return err
-		}
-		out.Sorting = viewOfMCPSorting(s)
-		tags, feeds, err := db.RootSources(ctx)
-		if err != nil {
-			return err
-		}
-		out.TreeSources = treeSourcesView{Tags: nonNil(tags), Feeds: nonNil(feeds)}
+		out.Uncategorized.Total, out.Uncategorized.Unread = cb.uncategorized.Total, cb.uncategorized.Unread
+		out.Sorting = viewOfMCPSorting(cb.sorting)
+		out.TreeSources = cb.treeSources
 		return nil
 	})
 	if err != nil {
@@ -118,68 +110,48 @@ func mcpSetCategory(ctx context.Context, _ *mcp.CallToolRequest, in setCategoryI
 	fail := func(err error) (*mcp.CallToolResult, setCategoryOut, error) {
 		return nil, setCategoryOut{}, mcpToolErr("drr_set_category", err)
 	}
-	// Validated before the session, so bad input never takes the write lock.
-	var name, desc *string
-	if in.Name != nil {
-		n, _ := cleanCategory(*in.Name, "")
-		name = &n
-	}
-	if in.Description != nil {
-		_, d := cleanCategory("", *in.Description)
-		desc = &d
-	}
+	// MCP's own refusals, then the checks `drr category` and the admin
+	// API make (prepareNewCategory, prepareCategoryPatch), all before the
+	// session, so bad input never takes the write lock.
 	creating := in.ID == nil
-	if !creating && *in.ID < 0 {
-		return fail(errors.New(msgNegativeCategoryID))
-	}
-	switch {
-	case creating:
-		if name == nil {
+	var nc engine.NewCategory
+	var p engine.CategoryPatch
+	if creating {
+		if in.Name == nil {
 			return fail(errors.New("category name is required to add a branch"))
 		}
-		if err := validateCategory(*name, orZero(desc)); err != nil {
+		nc = engine.NewCategory{Parent: engine.TopLevel, Name: *in.Name, Description: orZero(in.Description),
+			Tags: orZero(in.Tags), Feeds: orZero(in.Feeds), Closed: orZero(in.Closed)}
+		if in.Parent != nil {
+			nc.Parent = *in.Parent
+		}
+		if err := prepareNewCategory(&nc); err != nil {
 			return fail(err)
 		}
-	default:
-		if in.Parent != nil {
+	} else {
+		switch {
+		case *in.ID < 0:
+			return fail(errors.New(msgNegativeCategoryID))
+		case in.Parent != nil:
 			return fail(errors.New("a branch cannot be moved to another parent: remove it and add it under the new parent"))
-		}
-		if name == nil && desc == nil && in.Tags == nil && in.Feeds == nil && in.Closed == nil {
+		case in.Name == nil && in.Description == nil && in.Tags == nil && in.Feeds == nil && in.Closed == nil:
 			return fail(errors.New("nothing to change: give name, description, tags, feeds or closed"))
 		}
-		if name != nil {
-			if err := validateCategoryName(*name); err != nil {
-				return fail(err)
-			}
-		}
-		if desc != nil {
-			if err := validateCategoryDescription(*desc); err != nil {
-				return fail(err)
-			}
-		}
-	}
-	if in.Tags != nil {
-		if err := validateCategorySources(*in.Tags); err != nil {
+		p = engine.CategoryPatch{Name: in.Name, Description: in.Description, Tags: in.Tags, Feeds: in.Feeds, Closed: in.Closed}
+		if err := prepareCategoryPatch(&p); err != nil {
 			return fail(err)
 		}
 	}
 	var out setCategoryOut
-	err := withDBCtx(ctx, true, func(ctx context.Context, db *DB) error {
+	err := editTree(ctx, func(ctx context.Context, db *DB) (err error) {
 		var id int64
 		if creating {
-			parent := engine.TopLevel
-			if in.Parent != nil {
-				parent = *in.Parent
-			}
-			var err error
-			if id, err = db.tx.AddCategory(ctx, engine.NewCategory{Parent: parent, Name: *name, Description: orZero(desc), Tags: orZero(in.Tags), Feeds: orZero(in.Feeds), Closed: orZero(in.Closed)}); err != nil {
-				return sourceRefusal(err)
-			}
+			id, err = db.AddCategory(ctx, nc)
 		} else {
-			id = *in.ID
-			if _, err := db.tx.UpdateCategory(ctx, id, engine.CategoryPatch{Name: name, Description: desc, Tags: in.Tags, Feeds: in.Feeds, Closed: in.Closed}); err != nil {
-				return sourceRefusal(err)
-			}
+			id, err = *in.ID, db.UpdateCategory(ctx, *in.ID, p)
+		}
+		if err != nil {
+			return err
 		}
 		// Read back in the same session: the branch as stored, its path included.
 		cats, err := db.Categories(ctx)
@@ -198,9 +170,6 @@ func mcpSetCategory(ctx context.Context, _ *mcp.CallToolRequest, in setCategoryI
 	if err != nil {
 		return fail(err)
 	}
-	// As the admin routes do: a changed tree makes the window's articles
-	// candidates again, so the re-sort starts now, not at the next cycle.
-	kickSorter()
 	return nil, out, nil
 }
 
@@ -220,9 +189,8 @@ func mcpSetTreeSources(ctx context.Context, _ *mcp.CallToolRequest, in setTreeSo
 		return fail(err)
 	}
 	var out treeSourcesView
-	err := withDBCtx(ctx, false, func(ctx context.Context, db *DB) error {
-		tags, feeds, err := db.RootSources(ctx)
-		out = treeSourcesView{Tags: nonNil(tags), Feeds: nonNil(feeds)}
+	err := withDBCtx(ctx, false, func(ctx context.Context, db *DB) (err error) {
+		out, err = db.treeSources(ctx)
 		return err
 	})
 	if err != nil {
@@ -256,7 +224,6 @@ func mcpRemoveCategory(ctx context.Context, _ *mcp.CallToolRequest, in removeCat
 	if err != nil {
 		return nil, removeCategoryOut{}, mcpToolErr("drr_remove_category", err)
 	}
-	kickSorter()
 	return nil, removeCategoryOut{ID: in.ID, Hits: hits}, nil
 }
 

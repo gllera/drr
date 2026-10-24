@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 
 	"drr/aitx"
@@ -410,18 +411,10 @@ func outIgnored(raw jsontext.Value) bool {
 // holds "/" (validateCategory refuses it), so the split is exact.
 func splitCategoryPath(path string) []string { return strings.Split(path, "/") }
 
-// categoryPathKey is the key import matches a path by: every ASCII letter
-// lowered, nothing else, which is how the engine's COLLATE NOCASE compares
-// sibling names (D136). Folding the whole path folds each segment,
-// since "/" is no letter; two paths with one key name one branch.
-func categoryPathKey(path string) string {
-	return strings.Map(func(r rune) rune {
-		if 'A' <= r && r <= 'Z' {
-			return r + ('a' - 'A')
-		}
-		return r
-	}, path)
-}
+// categoryPathKey is the key import matches a path by: the engine's sibling
+// name key (engine.CategoryNameKey, COLLATE NOCASE, D136) over the whole
+// path, which keys each segment; two paths with one key name one branch.
+func categoryPathKey(path string) string { return engine.CategoryNameKey(path) }
 
 // validateCategoryTree checks the document's tree against the live one before
 // anything is written: every segment passes validateCategory (the
@@ -505,26 +498,29 @@ func applyCategoryTree(ctx context.Context, db *DB, want []categoryConfig, live 
 	return ids, nil
 }
 
-// importSourceKeys is a document branch's claims as the store keys them, tag
-// then feed (t:<tag>, f:<url>), for the claimed-twice check.
-func importSourceKeys(c categoryConfig) []string {
-	keys := make([]string, 0, len(c.Tags)+len(c.Feeds))
-	for _, t := range c.Tags {
+// importSourceKeys is a holder's claims in the document as
+// engine.SourceClaims keys them, tag then feed: t:<tag>, and f:<quoted URL>,
+// so a refusal names a feed by its URL (D137).
+func importSourceKeys(tags, feedURLs []string) []string {
+	keys := make([]string, 0, len(tags)+len(feedURLs))
+	for _, t := range tags {
 		keys = append(keys, "t:"+t)
 	}
-	for _, f := range c.Feeds {
-		keys = append(keys, "f:"+f)
+	for _, u := range feedURLs {
+		keys = append(keys, "f:"+strconv.Quote(u))
 	}
 	return keys
 }
 
 // validateImportSources checks every source of the document before anything
 // is written (D137): each tag passes validateCategorySources, each feed
-// URL is a feed of the store or of the document, a branch holds at most
-// engine.MaxCategorySources, and no source is claimed twice: by two branches
-// of the document, or by a live branch the document leaves its list alone
-// for (the document may move a source off a live branch by listing the
-// branch's sources without it). staged is the URLs of the document's feeds.
+// URL is a feed of the store or of the document, and then the engine's one
+// check of a holder's sources (engine.SourceClaims.Claim) holds each holder
+// to its cap, a list the document leaves alone counting against it, and
+// refuses a source claimed twice: by two holders of the document, or by a
+// live holder the document leaves that list alone for (the document may move
+// a source off a live holder by listing the holder's sources without it).
+// staged is the URLs of the document's feeds.
 func validateImportSources(ctx context.Context, db *DB, want []categoryConfig, tree *treeSourcesConfig, live []engine.Category, staged map[string]bool) error {
 	all, err := db.Feeds(ctx)
 	if err != nil {
@@ -536,10 +532,25 @@ func validateImportSources(ctx context.Context, db *DB, want []categoryConfig, t
 		urls[f.URL] = true
 		urlOf[int64(id)] = f.URL
 	}
+	feedURLs := func(ids []int64) []string {
+		var out []string
+		for _, f := range ids {
+			if u, ok := urlOf[f]; ok {
+				out = append(out, u)
+			}
+		}
+		return out
+	}
 	paths := engine.CategoryPaths(live)
-	// owner is each source's claimant after the import: the live branches
-	// whose lists the document does not set keep theirs.
-	owner := map[string]string{}
+	// claims is each source's holder after the import, starting with the
+	// standing ones: the live branches whose lists the document does not set
+	// keep theirs.
+	claims := engine.SourceClaims{}
+	stand := func(h engine.SourceHolder, keys []string) {
+		for _, k := range keys {
+			claims[k] = h
+		}
+	}
 	liveByKey := map[string]engine.Category{}
 	set := map[string][2]bool{} // by path key: which of the lists the document sets
 	for _, c := range want {
@@ -548,119 +559,65 @@ func validateImportSources(ctx context.Context, db *DB, want []categoryConfig, t
 	for _, c := range live {
 		key := categoryPathKey(paths[c.ID])
 		liveByKey[key] = c
+		h := engine.SourceHolder{Path: paths[c.ID]}
 		if !set[key][0] {
-			for _, t := range c.Tags {
-				owner["t:"+t] = paths[c.ID]
-			}
+			stand(h, importSourceKeys(c.Tags, nil))
 		}
 		if !set[key][1] {
-			for _, f := range c.Feeds {
-				if u, ok := urlOf[f]; ok {
-					owner["f:"+u] = paths[c.ID]
-				}
-			}
+			stand(h, importSourceKeys(nil, feedURLs(c.Feeds)))
 		}
 	}
 	// The tree is a holder too (D138): the lists the document leaves
 	// alone keep their claims, and the lists it sets claim before the
 	// branches do, with the tree's own cap.
-	const treeName = "the whole tree"
-	// holder words a source's holder as the engine does: a branch quoted,
-	// the tree not (D138).
-	holder := func(o string) string {
-		if o == treeName {
-			return o
-		}
-		return fmt.Sprintf("%q", o)
-	}
+	treeHolder := engine.SourceHolder{Tree: true}
 	rootTags, rootFeeds, err := db.RootSources(ctx)
 	if err != nil {
 		return err
 	}
 	if tree == nil || tree.Tags == nil {
-		for _, t := range rootTags {
-			owner["t:"+t] = treeName
-		}
+		stand(treeHolder, importSourceKeys(rootTags, nil))
 	}
 	if tree == nil || tree.Feeds == nil {
-		for _, f := range rootFeeds {
-			if u, ok := urlOf[f]; ok {
-				owner["f:"+u] = treeName
+		stand(treeHolder, importSourceKeys(nil, feedURLs(rootFeeds)))
+	}
+	// claim checks one holder's lists and records their claims: who opens
+	// each refusal, and haveTags and haveFeeds are the holder's stored
+	// lists' lengths (a list the document leaves alone still counts against
+	// the cap).
+	claim := func(who string, h engine.SourceHolder, tags, feeds []string, haveTags, haveFeeds int) error {
+		if err := validateCategorySources(tags); err != nil {
+			return refuse("%s: %w", who, err)
+		}
+		for _, u := range feeds {
+			if !urls[u] && !staged[u] {
+				return refuse("%s: feed source %q is no feed of the store or the document", who, u)
 			}
 		}
+		kept := 0
+		if tags == nil {
+			kept += haveTags
+		}
+		if feeds == nil {
+			kept += haveFeeds
+		}
+		if err := claims.Claim(h, importSourceKeys(tags, feeds), kept, nil); err != nil {
+			return refuse("%s: %w", who, err)
+		}
+		return nil
 	}
 	if tree != nil {
-		if err := validateCategorySources(tree.Tags); err != nil {
-			return refuse("category_sources: %w", err)
-		}
-		for _, u := range tree.Feeds {
-			if !urls[u] && !staged[u] {
-				return refuse("category_sources: feed source %q is no feed of the store or the document", u)
-			}
-		}
-		keys := importSourceKeys(categoryConfig{Tags: tree.Tags, Feeds: tree.Feeds})
-		n := len(keys)
-		if tree.Tags == nil {
-			n += len(rootTags)
-		}
-		if tree.Feeds == nil {
-			n += len(rootFeeds)
-		}
-		if n > engine.MaxTreeSources {
-			return refuse("category_sources: the tree has at most %d sources", engine.MaxTreeSources)
-		}
-		for _, k := range keys {
-			if o, taken := owner[k]; taken {
-				if o == treeName {
-					return refuse("category_sources: %s is listed twice", describeSource(k))
-				}
-				return refuse("category_sources: %s is already a source of %s", describeSource(k), holder(o))
-			}
-			owner[k] = treeName
+		if err := claim("category_sources", treeHolder, tree.Tags, tree.Feeds, len(rootTags), len(rootFeeds)); err != nil {
+			return err
 		}
 	}
 	for _, c := range want {
-		if err := validateCategorySources(c.Tags); err != nil {
-			return refuse("category %q: %w", c.Path, err)
-		}
-		for _, u := range c.Feeds {
-			if !urls[u] && !staged[u] {
-				return refuse("category %q: feed source %q is no feed of the store or the document", c.Path, u)
-			}
-		}
-		keys := importSourceKeys(c)
-		// The list the document leaves alone still counts against the cap.
-		n := len(keys)
-		if lc, ok := liveByKey[categoryPathKey(c.Path)]; ok {
-			if c.Tags == nil {
-				n += len(lc.Tags)
-			}
-			if c.Feeds == nil {
-				n += len(lc.Feeds)
-			}
-		}
-		if n > engine.MaxCategorySources {
-			return refuse("category %q: a category has at most %d sources", c.Path, engine.MaxCategorySources)
-		}
-		for _, k := range keys {
-			if o, taken := owner[k]; taken {
-				if o == c.Path {
-					return refuse("category %q: %s is listed twice", c.Path, describeSource(k))
-				}
-				return refuse("category %q: %s is already a source of %s", c.Path, describeSource(k), holder(o))
-			}
-			owner[k] = c.Path
+		lc := liveByKey[categoryPathKey(c.Path)] // none for a branch the import adds
+		if err := claim(fmt.Sprintf("category %q", c.Path), engine.SourceHolder{Path: c.Path}, c.Tags, c.Feeds, len(lc.Tags), len(lc.Feeds)); err != nil {
+			return err
 		}
 	}
 	return nil
-}
-
-// describeSource words a source key for an error.
-func describeSource(k string) string {
-	if t, ok := strings.CutPrefix(k, "t:"); ok {
-		return fmt.Sprintf("tag %q", t)
-	}
-	return fmt.Sprintf("feed %q", k[2:])
 }
 
 // applyImportSources sets the sources the document lists, after its feeds are
@@ -724,18 +681,10 @@ func applyImportSources(ctx context.Context, db *DB, want []categoryConfig, tree
 			tg.tags = &tags
 		}
 		if c.Feeds != nil {
-			feeds := make([]int64, 0, len(c.Feeds))
-			for _, u := range c.Feeds {
-				id, ok, err := db.tx.FeedIDByURL(ctx, u)
-				if err != nil {
-					return err
-				}
-				if !ok {
-					return fmt.Errorf("category %q: feed source %q is no feed of the store or the document", c.Path, u)
-				}
-				feeds = append(feeds, int64(id))
+			var err error
+			if tg.feeds, err = feedIDs(fmt.Sprintf("category %q", c.Path), c.Feeds); err != nil {
+				return err
 			}
-			tg.feeds = &feeds
 		}
 		targets = append(targets, tg)
 	}

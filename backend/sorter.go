@@ -352,7 +352,7 @@ func (s *sorter) round(ctx context.Context, from, upto int64, calls int) (sorted
 // but left out of the answer, or whose write a tree edit discarded, is sent
 // again until settled, and an article the run carries is kept whatever its
 // sorts row says. An article's first miss of the run restarts its count
-// (engine.RecordMissesAgain), so each gets SortMissLimit chances in the run,
+// (engine.RecordMisses' first), so each gets SortMissLimit chances in the run,
 // counted from zero: one unsortable before the run is pending after its first
 // miss, a candidate again, not unsortable again at once behind the run's
 // cursor.
@@ -374,7 +374,8 @@ func againScope(from, upto int64) *sortScope {
 }
 
 // firstMisses is, in an again run, the ids among misses no miss of the run
-// was written for yet, whose count restarts; nil in any other run.
+// was written for yet, whose count restarts (RecordMisses' first); nil in
+// any other run.
 func (sc *sortScope) firstMisses(misses []int64) []int64 {
 	if !sc.again {
 		return nil
@@ -397,17 +398,6 @@ func (sc *sortScope) missesWritten(ids []int64) {
 	for _, id := range ids {
 		sc.counted[id] = true
 	}
-}
-
-// recordMisses counts the misses of ids in db's write session: an again
-// run's through RecordMissesAgain, each article's first miss of the run
-// starting a fresh count, any other run's through RecordMisses. fallback is
-// the scoped ids' scopes, where their last miss places them (D137).
-func (sc *sortScope) recordMisses(ctx context.Context, db *DB, tv int64, ids []int64, fallback map[int64]int64) ([]int64, bool, error) {
-	if sc.again {
-		return db.RecordMissesAgain(ctx, tv, ids, sc.firstMisses(ids), fallback)
-	}
-	return db.RecordMisses(ctx, tv, ids, fallback)
 }
 
 // candidates is up to limit of the scope's candidates under tree version
@@ -675,11 +665,11 @@ type sortRun struct {
 	// The tree the round's calls are made under, and its version.
 	tree []treePath
 	tv   int64
-	// closed and parents are the tree's closed branches and each branch's
-	// parent (treeShape), read with it: what callableTree filters a call's
+	// closed and anc are the tree's closed branches and each branch's
+	// ancestors (treeShape), read with it: what callableTree filters a call's
 	// tree by (D141).
-	closed  map[int64]bool
-	parents map[int64]int64
+	closed map[int64]bool
+	anc    map[int64][]int64
 	// scopes is the scope of each article the last plan routed to a call,
 	// resolved under tree (D137).
 	scopes map[int64]int64
@@ -785,7 +775,7 @@ func (r *sortRun) planOnce(ctx context.Context) (placed int, err error) {
 		if r.tree = treePaths(cats); len(r.tree) == 0 {
 			return nil
 		}
-		r.closed, r.parents = treeShape(cats)
+		r.closed, r.anc = treeShape(cats)
 		if r.tv, err = db.CategoryTreeVersion(ctx); err != nil {
 			return err
 		}
@@ -850,7 +840,7 @@ func (r *sortRun) planOnce(ctx context.Context) (placed int, err error) {
 		hasCall := func(sc int64) bool {
 			ok, seen := callable[sc]
 			if !seen {
-				ok = len(callableTree(r.tree, r.closed, r.parents, sc)) > 0
+				ok = len(callableTree(r.tree, r.closed, r.anc, sc)) > 0
 				callable[sc] = ok
 			}
 			return ok
@@ -1288,7 +1278,7 @@ func (r *sortRun) call(ctx context.Context, g sortGroup, first bool) (callOutcom
 // an invariant broken: an error that fails the round, never an empty-tree
 // call whose failure isolation would count against the group's articles.
 func (r *sortRun) callTree(scope int64) ([]treePath, *treePath, error) {
-	tree := callableTree(r.tree, r.closed, r.parents, scope)
+	tree := callableTree(r.tree, r.closed, r.anc, scope)
 	if scope == engine.NoCategory {
 		if len(tree) == 0 {
 			return nil, nil, errors.New("sorting round: the whole tree's call has no open branch in the round's tree: a group was routed under another tree")
@@ -1346,34 +1336,6 @@ func (r *sortRun) fallback(ids []int64) map[int64]int64 {
 	return out
 }
 
-// placedAtScope is, of the ids fallback covers, those the write session's
-// misses just placed at their scope (D137), ascending: still there
-// and settled under tv, as a placed article is (sorted) and a pending one is
-// not. It reads in the write session that counted the misses, after them:
-// the articles' feeds in one read, then one candidate probe each, on its
-// own feed (D138: candidates are read by feed).
-func placedAtScope(ctx context.Context, db *DB, tv int64, fallback map[int64]int64) ([]int64, error) {
-	if len(fallback) == 0 {
-		return nil, nil
-	}
-	srcs, err := db.SortSources(ctx, slices.Collect(maps.Keys(fallback)))
-	if err != nil {
-		return nil, err
-	}
-	var out []int64
-	for id, src := range srcs {
-		pending, err := db.SortCandidates(ctx, id, id, tv, 1, []int64{src.Feed})
-		if err != nil {
-			return nil, err
-		}
-		if len(pending) == 0 {
-			out = append(out, id)
-		}
-	}
-	slices.Sort(out)
-	return out, nil
-}
-
 // write is one answered call's write session: the verdicts, then the misses,
 // which are the articles the answer left out and the lone failures this
 // success answers for. In a call of a scope, an empty verdict is the scope
@@ -1406,10 +1368,7 @@ func (r *sortRun) write(ctx context.Context, arts []sortArticle, verdicts map[in
 		if applied, stale, err = db.ApplySorts(ctx, r.tv, vs); err != nil || stale {
 			return err
 		}
-		if unsortable, stale, err = r.scope.recordMisses(ctx, db, r.tv, misses, fallback); err != nil || stale {
-			return err
-		}
-		placed, err = placedAtScope(ctx, db, r.tv, fallback)
+		unsortable, placed, stale, err = db.RecordMisses(ctx, r.tv, misses, r.scope.firstMisses(misses), fallback)
 		return err
 	}); err != nil {
 		return err
@@ -1433,10 +1392,7 @@ func (r *sortRun) missAlone(ctx context.Context, id int64) error {
 	var unsortable, placed []int64
 	var stale bool
 	if err := withDBCtx(ctx, true, func(ctx context.Context, db *DB) (err error) {
-		if unsortable, stale, err = r.scope.recordMisses(ctx, db, r.tv, ids, fallback); err != nil || stale {
-			return err
-		}
-		placed, err = placedAtScope(ctx, db, r.tv, fallback)
+		unsortable, placed, stale, err = db.RecordMisses(ctx, r.tv, ids, r.scope.firstMisses(ids), fallback)
 		return err
 	}); err != nil {
 		return err

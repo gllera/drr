@@ -47,23 +47,25 @@ type categoryView struct {
 	Closed bool `json:"closed" yaml:"closed"`
 }
 
+// viewOfCategory is c as the overview and ls print it; c's Tags and Feeds
+// are never nil (engine.Category), so each prints [] when empty.
 func viewOfCategory(c engine.Category) categoryView {
 	return categoryView{ID: c.ID, Parent: c.Parent, Name: c.Name, Description: c.Description, Pos: c.Pos, Total: c.Total, Unread: c.Unread,
-		Tags: nonNil(c.Tags), Feeds: nonNil(c.Feeds), Closed: c.Closed}
+		Tags: c.Tags, Feeds: c.Feeds, Closed: c.Closed}
 }
 
-// treeSourcesView is the tree's own sources as the overview and `drr category
-// sources` print them (D138), always present, [] when none.
+// treeSourcesView is the tree's own sources as the overview, `drr category
+// sources` and MCP print them (D138), always present, [] when none.
 type treeSourcesView struct {
 	Tags  []string `json:"tags" yaml:"tags"`
 	Feeds []int64  `json:"feeds" yaml:"feeds"`
 }
 
-func nonNil[T any](s []T) []T {
-	if s == nil {
-		return []T{}
-	}
-	return s
+// treeSources reads the tree's own sources in db's session: RootSources'
+// lists are never nil, so each prints [] when empty.
+func (db *DB) treeSources(ctx context.Context) (treeSourcesView, error) {
+	tags, feeds, err := db.RootSources(ctx)
+	return treeSourcesView{Tags: tags, Feeds: feeds}, err
 }
 
 // categoryLsView is a branch with its a/b/c path, what ls prints.
@@ -198,11 +200,11 @@ func (o *CategorySourcesCmd) Run() error {
 		return setTreeSources(context.Background(), tp, fp)
 	}
 	return withDB(false, func(ctx context.Context, db *DB) error {
-		tags, feeds, err := db.RootSources(ctx)
+		ts, err := db.treeSources(ctx)
 		if err != nil {
 			return err
 		}
-		return printFormatted(o.Format, treeSourcesView{Tags: nonNil(tags), Feeds: nonNil(feeds)})
+		return printFormatted(o.Format, ts)
 	})
 }
 

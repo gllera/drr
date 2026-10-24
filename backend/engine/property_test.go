@@ -268,7 +268,7 @@ func TestCountersEqualRecountsUnderRandomOperations(t *testing.T) {
 					if rng.IntN(10) == 0 {
 						tv-- // misses answered for an older tree
 					}
-					_, _, err = tx.RecordMisses(ctx, tv, ids, nil)
+					_, _, _, err = tx.RecordMisses(ctx, tv, ids, nil, nil)
 					return err
 				}); err != nil {
 					return err

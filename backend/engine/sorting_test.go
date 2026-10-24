@@ -40,7 +40,7 @@ func recordMisses(t *testing.T, s *Store, tv int64, ids ...int64) []int64 {
 	t.Helper()
 	var un []int64
 	var stale bool
-	mustWrite(t, s, func(tx *Tx) (err error) { un, stale, err = tx.RecordMisses(ctx, tv, ids, nil); return err })
+	mustWrite(t, s, func(tx *Tx) (err error) { un, _, stale, err = tx.RecordMisses(ctx, tv, ids, nil, nil); return err })
 	if stale {
 		t.Fatalf("RecordMisses(tv %d): stale", tv)
 	}
@@ -361,12 +361,12 @@ func TestRecordMisses(t *testing.T) {
 	requireRecount(t, s, "end")
 }
 
-// RecordMissesAgain restarts the count of each id in first at 1 under tv
+// RecordMisses restarts the count of each id in first at 1 under tv
 // whatever its row held (D136, `drr category sort --again`): an
 // unsortable row becomes pending (it holds no hit, so no counter moves), a
 // pending one starts over, a sorted one keeps its hits as any first miss
 // does; a repeat of an id in the same call counts on from the restart, and
-// an id outside first counts as RecordMisses does.
+// an id outside first counts as any other miss.
 func TestRecordMissesAgain(t *testing.T) {
 	s, _ := sortStore(t, 4)
 	spain := addCat(t, s, TopLevel, "spain")
@@ -383,7 +383,7 @@ func TestRecordMissesAgain(t *testing.T) {
 	var got []int64
 	mustWrite(t, s, func(tx *Tx) (err error) {
 		var stale bool
-		got, stale, err = tx.RecordMissesAgain(ctx, tv, []int64{un, pending, sorted, plain, pending}, []int64{un, pending, sorted}, nil)
+		got, _, stale, err = tx.RecordMisses(ctx, tv, []int64{un, pending, sorted, plain, pending}, []int64{un, pending, sorted}, nil)
 		if stale {
 			t.Fatal("stale")
 		}
@@ -565,7 +565,10 @@ func TestRecordMissesStaleTree(t *testing.T) {
 	for range SortMissLimit {
 		var un []int64
 		var stale bool
-		mustWrite(t, s, func(tx *Tx) (err error) { un, stale, err = tx.RecordMisses(ctx, tv, []int64{0, 1}, nil); return err })
+		mustWrite(t, s, func(tx *Tx) (err error) {
+			un, _, stale, err = tx.RecordMisses(ctx, tv, []int64{0, 1}, nil, nil)
+			return err
+		})
 		if !stale || len(un) != 0 {
 			t.Fatalf("RecordMisses(stale tv) = %v, %v; want none, stale", un, stale)
 		}
@@ -583,7 +586,7 @@ func TestSortWritesRefuseAReadTransaction(t *testing.T) {
 		if _, _, err := tx.ApplySorts(ctx, tv, []SortVerdict{{ID: 0}}); !errors.Is(err, errReadOnly) {
 			t.Errorf("ApplySorts on a read: %v, want errReadOnly", err)
 		}
-		if _, _, err := tx.RecordMisses(ctx, tv, []int64{0}, nil); !errors.Is(err, errReadOnly) {
+		if _, _, _, err := tx.RecordMisses(ctx, tv, []int64{0}, nil, nil); !errors.Is(err, errReadOnly) {
 			t.Errorf("RecordMisses on a read: %v, want errReadOnly", err)
 		}
 		if n, err := tx.UnsortableCount(ctx); err != nil || n != 0 {
@@ -623,20 +626,24 @@ func TestRecordMissesFallback(t *testing.T) {
 	sub := addCat(t, s, top, "sub")
 	tv := treeVersion(t, s)
 	const a, b = int64(0), int64(1)
+	var placed []int64
 	misses := func(tv int64, fb map[int64]int64, ids ...int64) (un []int64, stale bool) {
-		mustWrite(t, s, func(tx *Tx) (err error) { un, stale, err = tx.RecordMisses(ctx, tv, ids, fb); return err })
+		mustWrite(t, s, func(tx *Tx) (err error) { un, placed, stale, err = tx.RecordMisses(ctx, tv, ids, nil, fb); return err })
 		return un, stale
 	}
 	fb := map[int64]int64{a: sub}
 	for i := range 2 {
-		if un, _ := misses(tv, fb, a, b); len(un) != 0 {
-			t.Fatalf("miss %d: unsortable %v", i+1, un)
+		if un, _ := misses(tv, fb, a, b); len(un) != 0 || len(placed) != 0 {
+			t.Fatalf("miss %d: unsortable %v, placed %v", i+1, un, placed)
 		}
 	}
 	gen0, cgen0 := settingsOf(t, s).Gen, cgenOf(t, s)
 	un, stale := misses(tv, fb, a, b)
 	if stale || !reflect.DeepEqual(un, []int64{b}) {
 		t.Fatalf("third miss: unsortable %v stale %v, want only %d", un, stale, b)
+	}
+	if !reflect.DeepEqual(placed, []int64{a}) {
+		t.Fatalf("third miss: placed %v, want only %d", placed, a)
 	}
 	if got := catHits(t, s, a); !reflect.DeepEqual(got, map[int64]bool{sub: false, top: false}) {
 		t.Errorf("hits of the fallen-back article = %v, want sub and top", got)
@@ -667,15 +674,16 @@ func TestRecordMissesFallback(t *testing.T) {
 	// A stale tv writes nothing.
 	addCat(t, s, TopLevel, "later")
 	before := sortSnapshot(t, s)
-	if un, stale := misses(tv, map[int64]int64{2: sub}, 2); !stale || len(un) != 0 {
-		t.Errorf("stale tv: %v %v, want none and stale", un, stale)
+	if un, stale := misses(tv, map[int64]int64{2: sub}, 2); !stale || len(un) != 0 || len(placed) != 0 {
+		t.Errorf("stale tv: %v %v %v, want none and stale", un, placed, stale)
 	}
 	if after := sortSnapshot(t, s); !slices.Equal(before, after) {
 		t.Errorf("a stale RecordMisses wrote:\nbefore %q\nafter  %q", before, after)
 	}
 }
 
-// D137: RecordMissesAgain falls back the same way.
+// D137: an again run's misses (RecordMisses' first) fall back the same
+// way.
 func TestRecordMissesAgainFallback(t *testing.T) {
 	s, _ := sortStore(t, 1)
 	sub := addCat(t, s, TopLevel, "sub")
@@ -686,13 +694,37 @@ func TestRecordMissesAgainFallback(t *testing.T) {
 		if i > 0 {
 			first = nil
 		}
-		mustWrite(t, s, func(tx *Tx) error { _, _, err := tx.RecordMissesAgain(ctx, tv, []int64{0}, first, fb); return err })
+		mustWrite(t, s, func(tx *Tx) error { _, _, _, err := tx.RecordMisses(ctx, tv, []int64{0}, first, fb); return err })
 	}
-	var un []int64
-	mustWrite(t, s, func(tx *Tx) (err error) { un, _, err = tx.RecordMissesAgain(ctx, tv, []int64{0}, nil, fb); return err })
-	if len(un) != 0 || sortRowOf(t, s, 0).State != 1 || len(catHits(t, s, 0)) != 1 {
-		t.Errorf("again fallback: unsortable %v, row %+v, hits %v", un, sortRowOf(t, s, 0), catHits(t, s, 0))
+	var un, placed []int64
+	mustWrite(t, s, func(tx *Tx) (err error) {
+		un, placed, _, err = tx.RecordMisses(ctx, tv, []int64{0}, nil, fb)
+		return err
+	})
+	if len(un) != 0 || sortRowOf(t, s, 0).State != 1 || len(catHits(t, s, 0)) != 1 || !slices.Equal(placed, []int64{0}) {
+		t.Errorf("again fallback: unsortable %v, placed %v, row %+v, hits %v", un, placed, sortRowOf(t, s, 0), catHits(t, s, 0))
 	}
+}
+
+// D137: an id listed past the miss limit in one call reaches it, and
+// its fallback, more than once; it is placed, and listed in placed, once,
+// with exact counters.
+func TestRecordMissesPlacesOnce(t *testing.T) {
+	s, _ := sortStore(t, 1)
+	sub := addCat(t, s, TopLevel, "sub")
+	tv := treeVersion(t, s)
+	var un, placed []int64
+	mustWrite(t, s, func(tx *Tx) (err error) {
+		un, placed, _, err = tx.RecordMisses(ctx, tv, slices.Repeat([]int64{0}, SortMissLimit+1), nil, map[int64]int64{0: sub})
+		return err
+	})
+	if len(un) != 0 || !slices.Equal(placed, []int64{0}) || sortRowOf(t, s, 0).State != 1 {
+		t.Errorf("unsortable %v, placed %v, row %+v; want placed [0], sorted", un, placed, sortRowOf(t, s, 0))
+	}
+	if got := catCount(t, s, sub); got != [2]int64{1, 1} {
+		t.Errorf("sub counters = %v, want [1 1]", got)
+	}
+	requireRecount(t, s, "after a repeated placement")
 }
 
 // Opt-in categorizing (D138): only claimed feeds' articles are

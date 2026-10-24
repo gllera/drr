@@ -202,7 +202,7 @@ func seedSortStates(t *testing.T, offers int64) {
 			return fmt.Errorf("apply: stale %v, %w", stale, err)
 		}
 		for _, ids := range [][]int64{{3, 2}, {3}, {3}} {
-			if _, stale, err := db.RecordMisses(ctx, tv, ids, nil); err != nil || stale {
+			if _, _, stale, err := db.RecordMisses(ctx, tv, ids, nil, nil); err != nil || stale {
 				return fmt.Errorf("misses: stale %v, %w", stale, err)
 			}
 		}

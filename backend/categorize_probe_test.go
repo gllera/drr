@@ -181,17 +181,19 @@ func newProbeClosed(t *testing.T, spec string, tree []treePath, arts []sortArtic
 	for _, b := range tree {
 		byPath[b.Path] = b
 	}
-	parents := make(map[int64]int64, len(tree))
+	cats := make([]engine.Category, 0, len(tree))
 	for _, b := range tree {
-		parents[b.ID] = engine.TopLevel
+		c := engine.Category{ID: b.ID, Parent: engine.TopLevel}
 		if i := strings.LastIndex(b.Path, "/"); i >= 0 {
 			p, ok := byPath[b.Path[:i]]
 			if !ok {
 				t.Fatalf("the spike's branch %q has no parent %q in the tree", b.Path, b.Path[:i])
 			}
-			parents[b.ID] = p.ID
+			c.Parent = p.ID
 		}
+		cats = append(cats, c)
 	}
+	anc := engine.CategoryAncestors(cats)
 	scope, ok := byPath[path]
 	if !ok {
 		t.Fatalf("DRR_CATEGORIZE_PROBE_CLOSED %q: the spike's tree has no branch %q", spec, path)
@@ -200,8 +202,8 @@ func newProbeClosed(t *testing.T, spec string, tree []treePath, arts []sortArtic
 	p := &probeClosed{
 		scope:  scope,
 		tag:    tag,
-		scoped: callableTree(tree, closed, parents, scope.ID),
-		open:   callableTree(tree, closed, parents, engine.NoCategory),
+		scoped: callableTree(tree, closed, anc, scope.ID),
+		open:   callableTree(tree, closed, anc, engine.NoCategory),
 	}
 	mine := 0
 	for _, a := range arts {

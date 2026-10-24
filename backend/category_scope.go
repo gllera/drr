@@ -1,7 +1,7 @@
 package main
 
 import (
-	"strings"
+	"slices"
 
 	"drr/engine"
 )
@@ -71,17 +71,13 @@ func (x scopeIndex) of(src engine.ArticleSource) (scope int64, ok bool) {
 
 // subtree is what a call scoped to the branch scope offers: its live
 // descendants with their full paths, in tree's depth-first order, the scope
-// itself excluded; none for a leaf or a branch tree does not hold. A
-// branch's name holds no "/" (validateCategoryName), so the descendants are
-// exactly the paths under the scope's path and a "/".
-func subtree(tree []treePath, scope int64) []treePath {
-	p, ok := scopeBranch(tree, scope)
-	if !ok {
-		return nil
-	}
+// itself excluded; none for a leaf or a branch tree does not hold. anc is
+// engine.CategoryAncestors of the branches tree was read from: a descendant
+// is a branch whose ancestors hold the scope.
+func subtree(tree []treePath, anc map[int64][]int64, scope int64) []treePath {
 	var out []treePath
 	for _, t := range tree {
-		if strings.HasPrefix(t.Path, p.Path+"/") {
+		if t.ID != scope && slices.Contains(anc[t.ID], scope) {
 			out = append(out, t)
 		}
 	}
@@ -99,17 +95,16 @@ func scopeBranch(tree []treePath, scope int64) (treePath, bool) {
 }
 
 // treeShape is what callableTree needs of cats (Categories' read) besides
-// its paths: the closed branches, and each branch's parent (engine.TopLevel
-// for a top-level one).
-func treeShape(cats []engine.Category) (closed map[int64]bool, parents map[int64]int64) {
-	closed, parents = map[int64]bool{}, make(map[int64]int64, len(cats))
+// its paths: the closed branches, and each branch with its live ancestors
+// (engine.CategoryAncestors: the branch first, the top-level one last).
+func treeShape(cats []engine.Category) (closed map[int64]bool, anc map[int64][]int64) {
+	closed = map[int64]bool{}
 	for _, c := range cats {
-		parents[c.ID] = c.Parent
 		if c.Closed {
 			closed[c.ID] = true
 		}
 	}
-	return closed, parents
+	return closed, engine.CategoryAncestors(cats)
 }
 
 // callableTree is the tree a call of scope may see (D141), in tree's
@@ -119,44 +114,29 @@ func treeShape(cats []engine.Category) (closed map[int64]bool, parents map[int64
 // unless the scope is C or one of C's descendants. So a closed branch is
 // offered only to its own sources' articles and those of the branches inside
 // it, a closed descendant is hidden from an ancestor's scope, and a scope
-// inside a closed branch still sees its own subtree. closed and parents are
+// inside a closed branch still sees its own subtree. closed and anc are
 // treeShape's, read with tree; nil closed is a tree with none closed. A
 // round judges leaf placement on the result: an empty one has no call.
-func callableTree(tree []treePath, closed map[int64]bool, parents map[int64]int64, scope int64) []treePath {
+func callableTree(tree []treePath, closed map[int64]bool, anc map[int64][]int64, scope int64) []treePath {
 	cands := tree
 	if scope != engine.NoCategory {
-		cands = subtree(tree, scope)
+		cands = subtree(tree, anc, scope)
 	}
 	if len(closed) == 0 {
 		return cands
 	}
 	// within is the scope and its ancestors: a closed one among them is the
 	// scope's own fence, which keeps no branch of the scope's subtree out.
-	within := map[int64]bool{}
+	var within []int64
 	if scope != engine.NoCategory {
-		walkUp(parents, scope, func(id int64) { within[id] = true })
+		within = anc[scope]
 	}
+	fence := func(id int64) bool { return closed[id] && !slices.Contains(within, id) }
 	var out []treePath
 	for _, t := range cands {
-		fenced := false
-		walkUp(parents, t.ID, func(id int64) { fenced = fenced || (closed[id] && !within[id]) })
-		if !fenced {
+		if !slices.ContainsFunc(anc[t.ID], fence) {
 			out = append(out, t)
 		}
 	}
 	return out
-}
-
-// walkUp calls visit with id and each of its ancestors in parents, up to a
-// top-level branch; at most len(parents)+1 steps, so a cycle parents could
-// never hold still ends.
-func walkUp(parents map[int64]int64, id int64, visit func(int64)) {
-	for range len(parents) + 1 {
-		visit(id)
-		p, ok := parents[id]
-		if !ok || p == engine.TopLevel {
-			return
-		}
-		id = p
-	}
 }

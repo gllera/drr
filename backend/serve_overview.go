@@ -97,25 +97,13 @@ func buildOverview(ctx context.Context, db *DB) (overviewView, error) {
 	if err != nil {
 		return overviewView{}, err
 	}
-	cats, err := db.Categories(ctx)
+	cb, err := readCategoryBlock(ctx, db)
 	if err != nil {
 		return overviewView{}, err
 	}
-	categories := make([]categoryView, 0, len(cats))
-	for _, c := range cats {
+	categories := make([]categoryView, 0, len(cb.cats))
+	for _, c := range cb.cats {
 		categories = append(categories, viewOfCategory(c))
-	}
-	uTotal, uUnread, err := db.tx.Uncategorized(ctx)
-	if err != nil {
-		return overviewView{}, err
-	}
-	sorting, err := viewOfSorting(ctx, db)
-	if err != nil {
-		return overviewView{}, err
-	}
-	treeTags, treeFeeds, err := db.RootSources(ctx)
-	if err != nil {
-		return overviewView{}, err
 	}
 	// Project feeds to the UI list shape, sorted case-insensitively by title —
 	// on one precomputed key per feed, not a ToLower per comparison (the
@@ -164,10 +152,10 @@ func buildOverview(ctx context.Context, db *DB) (overviewView, error) {
 		Version:   version,
 
 		Categories:    categories,
-		Uncategorized: countsWire{Total: uTotal, Unread: uUnread},
-		Sorting:       sorting,
+		Uncategorized: cb.uncategorized,
+		Sorting:       cb.sorting,
 		AI:            viewOfAI(),
-		TreeSources:   treeSourcesView{Tags: nonNil(treeTags), Feeds: nonNil(treeFeeds)},
+		TreeSources:   cb.treeSources,
 	}, nil
 }
 

@@ -12,8 +12,9 @@ import (
 
 // The category tree's admin routes (D136, the categories design
 // §6.1): data, not commands, so they are allowed over HTTP. Each validates
-// before it takes the write lock, and each edit asks the sorter for a round,
-// since a changed tree makes the last week's articles candidates again.
+// before it takes the write lock, and each edit asks the sorter for a round
+// (editTree, removeCategory), since a changed tree makes the last week's
+// articles candidates again.
 
 // msgNegativeCategoryID is the refusal of an id below 0 where an existing
 // branch is expected, the admin routes' and MCP's alike (D136).
@@ -57,7 +58,6 @@ func postCategory(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, r, err)
 		return
 	}
-	kickSorter()
 	writeJSON(w, http.StatusOK, map[string]int64{"id": id})
 }
 
@@ -88,7 +88,6 @@ func putCategory(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, r, err)
 		return
 	}
-	kickSorter()
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
 
@@ -122,7 +121,6 @@ func deleteCategory(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, r, err)
 		return
 	}
-	kickSorter()
 	writeJSON(w, http.StatusOK, struct {
 		Status string `json:"status"`
 		Hits   int    `json:"hits"`
@@ -145,6 +143,31 @@ type sortStatusView struct {
 	Calls        int64  `json:"calls"`
 	InputTokens  int64  `json:"input_tokens"`
 	OutputTokens int64  `json:"output_tokens"`
+}
+
+// categoryBlock is the overview's category half, which drr_list_categories
+// returns too: the live branches (Categories), No category's counters, the
+// sorter's status and the tree's own sources.
+type categoryBlock struct {
+	cats          []engine.Category
+	uncategorized countsWire
+	sorting       *sortStatusView
+	treeSources   treeSourcesView
+}
+
+// readCategoryBlock reads the category block in db's session.
+func readCategoryBlock(ctx context.Context, db *DB) (b categoryBlock, err error) {
+	if b.cats, err = db.Categories(ctx); err != nil {
+		return b, err
+	}
+	if b.uncategorized.Total, b.uncategorized.Unread, err = db.tx.Uncategorized(ctx); err != nil {
+		return b, err
+	}
+	if b.sorting, err = viewOfSorting(ctx, db); err != nil {
+		return b, err
+	}
+	b.treeSources, err = db.treeSources(ctx)
+	return b, err
 }
 
 // viewOfSorting reads the process's sorter, when there is one, and the
