@@ -73,10 +73,10 @@ are in [`backend/docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md). Read the section 
   `withDBCtx`, `errRollback`, `mergeFTSRounds`, `sweepStoreLeftovers`), and over it `art.go`,
   `watch.go`, `seen.go` (the dedup pool) and `recipes.go`.
 - **The fetch cycle** — `fetch_loop.go` (`runFetch`, `fetchCycles`, the host gate),
-  `fetch_select.go` (`filterDue`, and `filterGap` with `gapActive`: a feed's `check_minutes` gap,
-  D135), `fetch_commit.go` (`commitFeed`, `applyFetched`, `closeCycle`), `fetch_cache.go`,
-  `fetch_rusage.go`, `feed.go`, `processing.go`, `assets.go`, `notify.go`, `progress.go`,
-  `cmd_fetch.go`.
+  `fetch_select.go` (`filterDue`, one due test for the backoff and, under `gapActive`, a feed's
+  `check_minutes` gap, D135), `fetch_commit.go` (`commitFeed`, `applyFetched`, `closeCycle`),
+  `fetch_cache.go`, `fetch_rusage.go`, `feed.go`, `processing.go`, `assets.go`, `notify.go`,
+  `progress.go`, `cmd_fetch.go`.
 - **HTTP** — `cmd_serve.go` (the mux, `hostGuard`, the admin routes), `command_authority.go` (D114);
   the read API `serve_reader.go`, `serve_list.go`, `serve_article.go`, `serve_marks.go`;
   `serve_assets.go`; `serve_shell.go` and `shell_mime.go`; `/mcp` in `serve_mcp.go` and
@@ -157,7 +157,7 @@ Spec §2.3, §3.3–§3.5 and §2.6 have the reasons; these are the rules an ord
   may be another process's write in flight (D78). `/assets/` serves the type its key's extension
   names and nothing else (spec §3.6).
 - **One fetch cycle at a time per process** (D104): every cycle runner but `runFetch`
-  (`fetchLoop`, `runOnDemandCycle`) holds `fetchCycles`' slot for the whole cycle and gives it
+  (`fetchLoop`, `onDemandCycle`) holds `fetchCycles`' slot for the whole cycle and gives it
   back on every path; no cycle starts once the installed shutdown context is done.
 - **A consumed ingest-cache file goes only at its cycle's end** (D90): never at a feed's commit,
   and never one a discarded or failed record of the cycle kept; every other cache file is the age

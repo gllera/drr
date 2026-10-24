@@ -19,7 +19,7 @@ import (
 // `jsonschema:` tags are the documentation an LLM actually reads.
 //
 // Every handler WRAPS an existing function — listArticles, buildOverview,
-// previewURL, resolveProbe, saveFeedTwoPhase, runOnDemandCycle —
+// previewURL, resolveProbe, saveFeedTwoPhase, onDemandCycle —
 // rather than reimplementing it, so the tool surface and the CLI/GUI surfaces
 // can never drift. See mcp.go for the stdout-discipline rule these handlers obey.
 //

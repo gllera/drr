@@ -52,7 +52,7 @@ func handleFetch(w http.ResponseWriter, r *http.Request) {
 
 	// Every frame goes through this channel, so only this goroutine writes to
 	// w. The request's context bounds only the wait for a running cycle: the
-	// cycle itself outlives a client that leaves (runOnDemandCycle).
+	// cycle itself outlives a client that leaves (onDemandCycle).
 	frames := make(chan sseFrame, 64)
 	type cycleEnd struct {
 		skipped []int

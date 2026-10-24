@@ -41,7 +41,7 @@ func runCycleSafe(what string, cycle func() error) (err error) {
 
 // fetchCycles is the process's one fetch cycle at a time (D104). The
 // --interval loop (fetchLoop), the reader's Fetch now and Fetch all and
-// drr_fetch (runOnDemandCycle) hold its one slot for a whole cycle, so the
+// drr_fetch (onDemandCycle) hold its one slot for a whole cycle, so the
 // cycles of one process never overlap: no feed is fetched twice at once, no
 // external command runs beside itself across cycles, and a cycle's end may
 // remove the cache files its own records consumed (D90). runFetch takes no
@@ -139,7 +139,7 @@ func cycleContext(stop context.Context) (cycleCtx context.Context, end func()) {
 	}
 }
 
-// runOnDemandCycle runs the one-shot cycle the GUI's fetch button (SSE) and
+// onDemandCycle runs the one-shot cycle the GUI's fetch button (SSE) and
 // drr_fetch trigger: runFetch restricted to only (empty = every feed; an
 // unknown id fails the cycle), under runCycleSafe, reporting each finished
 // feed to onFeed. It holds the process's cycle slot (fetchCycles), so it
@@ -149,15 +149,9 @@ func cycleContext(stop context.Context) (cycleCtx context.Context, end func()) {
 // it and a shutdown gives it the grace. It owns a per-call transport and drops
 // its idle keep-alive sockets on return rather than letting them linger ~90s
 // (IdleConnTimeout), so rapid re-triggers don't pile up orphaned connections.
-func runOnDemandCycle(ctx context.Context, only []int, waiting func(), onFeed func(feedProgress)) error {
-	_, err := onDemandCycle(ctx, only, waiting, onFeed)
-	return err
-}
-
-// onDemandCycle is runOnDemandCycle that also returns the feeds the cycle
-// skipped because they run #ai and the process runs no #ai step (no
-// ai-key-file, or an engine a configuration error stopped; D140), which
-// drr_fetch and the fetch stream's `done` report.
+// It returns the feeds the cycle skipped because they run #ai and the process
+// runs no #ai step (no ai-key-file, or an engine a configuration error
+// stopped; D140), which drr_fetch and the fetch stream's `done` report.
 func onDemandCycle(ctx context.Context, only []int, waiting func(), onFeed func(feedProgress)) (skippedAI []int, err error) {
 	stop := fetchCycles.stopContext()
 	release, err := fetchCycles.acquire(ctx, stop, waiting)

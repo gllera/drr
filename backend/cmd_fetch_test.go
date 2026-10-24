@@ -322,7 +322,7 @@ func TestFilterDue(t *testing.T) {
 		// Never-polled feed (LastOK 0): due.
 		{id: 4},
 	}
-	got := selectedIDs(filterDue(feeds, nil, now, base, maxT, maxT))
+	got := selectedIDs(filterDue(feeds, nil, now, &backoff{base, maxT, maxT}))
 	want := []int{0, 2, 3, 4}
 	if fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Errorf("filterDue = %v, want %v", got, want)
@@ -352,8 +352,8 @@ func TestBackoffActive(t *testing.T) {
 }
 
 // TestFilterDueCheckGap pins D135: a feed's check_minutes only ever
-// lengthens its wait, on the healthy and the failing clock alike. The loop
-// runs filterGap after filterDue, so the pair waits max(interval, gap).
+// lengthens its wait, on the healthy and the failing clock alike: the loop
+// waits max(interval, gap).
 func TestFilterDueCheckGap(t *testing.T) {
 	const base, maxT, retryMax = 600, 3600, 86400
 	now := int64(1700000000)
@@ -375,18 +375,17 @@ func TestFilterDueCheckGap(t *testing.T) {
 	} {
 		ch := tc.feed
 		ch.id = 7
-		attempts := map[int]int64{7: tc.attempt}
-		got := len(filterGap(filterDue([]*Feed{&ch}, attempts, now, base, maxT, retryMax), attempts, now)) == 1
+		got := len(filterDue([]*Feed{&ch}, map[int]int64{7: tc.attempt}, now, &backoff{base, maxT, retryMax})) == 1
 		if got != tc.want {
 			t.Errorf("%s: due = %v, want %v", tc.name, got, tc.want)
 		}
 	}
 }
 
-// TestFilterGapAlone pins filterGap on its own (D135), as the loop runs it
-// with the backoff switched off: a feed without a gap is always kept, even
-// with its clock ahead of now, and filterDue never reads check_minutes.
-func TestFilterGapAlone(t *testing.T) {
+// TestFilterDueGapAlone pins the gap with the backoff switched off (D135): a
+// feed without a gap is always kept, even with its clock ahead of now, and a
+// gapped one waits its gap on its health's clock.
+func TestFilterDueGapAlone(t *testing.T) {
 	now := int64(1700000000)
 	feeds := []*Feed{
 		{id: 0, LastOK: now + 60},                                     // no gap, clock stepped back: kept
@@ -395,13 +394,77 @@ func TestFilterGapAlone(t *testing.T) {
 		{id: 3, CheckMinutes: 1440},                                   // never checked: kept
 		{id: 4, FailStreak: 2, LastOK: now - 86400, CheckMinutes: 60}, // failing: lastAttempt 30 min ago: dropped
 	}
-	got := selectedIDs(filterGap(feeds, map[int]int64{4: now - 1800}, now))
+	got := selectedIDs(filterDue(feeds, map[int]int64{4: now - 1800}, now, nil))
 	if fmt.Sprint(got) != "[0 2 3]" {
-		t.Errorf("filterGap = %v, want [0 2 3]", got)
+		t.Errorf("filterDue without the backoff = %v, want [0 2 3]", got)
 	}
-	gapped := []*Feed{{id: 5, LastNew: now - 60, LastOK: now - 600, CheckMinutes: 60}}
-	if got := selectedIDs(filterDue(gapped, nil, now, 600, 3600, 3600)); fmt.Sprint(got) != "[5]" {
-		t.Errorf("filterDue = %v, want [5]: the gap is filterGap's alone", got)
+}
+
+// TestFilterDueIsTheTwoPasses pins the one due test against the rule it
+// replaced (D135, b839c80b): the backoff's pass (now - clock >= cadence, when
+// the backoff is on), then the gap's (now - clock >= gap, when the feed has
+// one), both on the feed's health's clock. Over every combination of the
+// backoff on and off, the cadence below, at and above the gap, no gap, a gap
+// and a negative one, a healthy and a failing feed, and the clock's age either
+// side of each bound, ahead of now or never set, the selection is the same.
+func TestFilterDueIsTheTwoPasses(t *testing.T) {
+	const base, maxT, retryMax = 600, 3600, 86400
+	now := int64(1700000000)
+	on := &backoff{base, maxT, retryMax}
+	type state struct {
+		lastNew int64 // the healthy cadence: base, 1200 or maxT
+		streak  int   // 0 healthy; 1 → 1200, 3 → 4800, 12 → retryMax
+		minutes int   // the gap
+		age     int64 // now - clock; now - 0 for a clock never set
+	}
+	var states []state
+	for _, lastNew := range []int64{0, now - 60, now - 8*1200, now - 9*86400} {
+		for _, streak := range []int{0, 1, 3, 12} {
+			for _, minutes := range []int{-5, 0, 1, 10, 20, 60, 80, 1440} {
+				for _, age := range []int64{-60, 0, 59, 60, 599, 600, 1199, 1200, 3599, 3600, 4799, 4800, 86399, 86400, now} {
+					states = append(states, state{lastNew, streak, minutes, age})
+				}
+			}
+		}
+	}
+	twoPasses := func(ch *Feed, clock int64, b *backoff) bool {
+		if b != nil {
+			cadence := targetInterval(ch, now, b.base, b.maxT)
+			if ch.FailStreak > 0 {
+				cadence = retryInterval(ch.FailStreak, b.base, b.retryMax)
+			}
+			if now-clock < cadence {
+				return false
+			}
+		}
+		gap := int64(ch.CheckMinutes) * 60
+		return gap <= 0 || now-clock >= gap
+	}
+	kept := 0
+	for _, st := range states {
+		for _, b := range []*backoff{on, nil} {
+			ch := &Feed{id: 7, LastNew: st.lastNew, FailStreak: st.streak, CheckMinutes: st.minutes, LastOK: now - st.age}
+			attempts := map[int]int64{}
+			clock := ch.LastOK
+			if st.streak > 0 {
+				// A failing feed's LastOK is frozen a day back; its clock is
+				// this process's attempt.
+				ch.LastOK, clock = now-86400, now-st.age
+				attempts[7] = clock
+			}
+			want := twoPasses(ch, clock, b)
+			got := len(filterDue([]*Feed{ch}, attempts, now, b)) == 1
+			if got != want {
+				t.Errorf("%+v, backoff %v: due = %v, want %v as the two passes", st, b != nil, got, want)
+			}
+			if got {
+				kept++
+			}
+		}
+	}
+	// Both outcomes occur, so the grid is not trivially one-sided.
+	if kept == 0 || kept == 2*len(states) {
+		t.Fatalf("%d of %d selections kept: the grid tests nothing", kept, 2*len(states))
 	}
 }
 
@@ -545,25 +608,25 @@ func TestFilterDueFailureBackoff(t *testing.T) {
 	}
 
 	feeds, last := failing(7, 600)
-	if got := selectedIDs(filterDue(feeds, last, now, base, maxT, maxT)); len(got) != 0 {
+	if got := selectedIDs(filterDue(feeds, last, now, &backoff{base, maxT, maxT})); len(got) != 0 {
 		t.Errorf("feeds = %v, want the failing feed skipped 600s into a 1200s backoff", got)
 	}
 
 	feeds, last = failing(7, 1200)
-	if got := selectedIDs(filterDue(feeds, last, now, base, maxT, maxT)); fmt.Sprint(got) != "[7]" {
+	if got := selectedIDs(filterDue(feeds, last, now, &backoff{base, maxT, maxT})); fmt.Sprint(got) != "[7]" {
 		t.Errorf("feeds = %v, want [7] once the backoff elapsed", got)
 	}
 
 	// No recorded attempt (fresh process) → one full poll, then backoff.
 	feeds, _ = failing(7, 0)
-	if got := selectedIDs(filterDue(feeds, nil, now, base, maxT, maxT)); fmt.Sprint(got) != "[7]" {
+	if got := selectedIDs(filterDue(feeds, nil, now, &backoff{base, maxT, maxT})); fmt.Sprint(got) != "[7]" {
 		t.Errorf("feeds = %v, want [7]: a restart polls everything once", got)
 	}
 
 	// A success resets the streak, so the feed leaves the failure path entirely
 	// and is governed by dormancy again — here: polled base ago, due.
 	healthy := []*Feed{{id: 7, LastNew: now - 60, LastOK: now - base}}
-	if got := selectedIDs(filterDue(healthy, map[int]int64{7: now}, now, base, maxT, maxT)); fmt.Sprint(got) != "[7]" {
+	if got := selectedIDs(filterDue(healthy, map[int]int64{7: now}, now, &backoff{base, maxT, maxT})); fmt.Sprint(got) != "[7]" {
 		t.Errorf("feeds = %v, want [7]: streak 0 ignores lastAttempt", got)
 	}
 }
@@ -719,23 +782,23 @@ func TestFilterDueRetryCapIsSeparate(t *testing.T) {
 	// Streak 8 → 300<<8 = 76800s, under the 24h retry cap.
 	failing := []*Feed{{id: 7, FailStreak: 8, LastOK: now - 86400}}
 	last := map[int]int64{7: now - 7200} // past the old 1h cap, short of 76800
-	if got := selectedIDs(filterDue(failing, last, now, base, maxT, retryMax)); len(got) != 0 {
+	if got := selectedIDs(filterDue(failing, last, now, &backoff{base, maxT, retryMax})); len(got) != 0 {
 		t.Errorf("feeds = %v, want the failing feed skipped under the raised retry cap", got)
 	}
 	last[7] = now - 76800
-	if got := selectedIDs(filterDue(failing, last, now, base, maxT, retryMax)); fmt.Sprint(got) != "[7]" {
+	if got := selectedIDs(filterDue(failing, last, now, &backoff{base, maxT, retryMax})); fmt.Sprint(got) != "[7]" {
 		t.Errorf("feeds = %v, want [7] once the doubled interval elapsed", got)
 	}
 	// Streak 12 is capped at retryMax, not beyond.
 	failing[0].FailStreak = 12
 	last[7] = now - retryMax
-	if got := selectedIDs(filterDue(failing, last, now, base, maxT, retryMax)); fmt.Sprint(got) != "[7]" {
+	if got := selectedIDs(filterDue(failing, last, now, &backoff{base, maxT, retryMax})); fmt.Sprint(got) != "[7]" {
 		t.Errorf("feeds = %v, want [7] at the retry cap", got)
 	}
 	// The healthy branch keeps the dormancy cap: a quiet feed polled 2h ago
 	// is due at maxT=1h whatever the retry cap is.
 	healthy := []*Feed{{id: 8, LastNew: now - 9*86400, LastOK: now - 7200}}
-	if got := selectedIDs(filterDue(healthy, nil, now, base, maxT, retryMax)); fmt.Sprint(got) != "[8]" {
+	if got := selectedIDs(filterDue(healthy, nil, now, &backoff{base, maxT, retryMax})); fmt.Sprint(got) != "[8]" {
 		t.Errorf("feeds = %v, want [8]: the retry cap never lengthens a healthy feed's interval", got)
 	}
 }

@@ -71,7 +71,7 @@
 // is dropped, not the feed). --interval loops the cycle with per-feed backoff.
 //
 // One cycle runs at a time per process (fetchCycles, D104): fetchLoop and
-// runOnDemandCycle (the reader's Fetch now and Fetch all, drr_fetch) hold its
+// onDemandCycle (the reader's Fetch now and Fetch all, drr_fetch) hold its
 // one slot for a whole cycle, and runFetch takes none, so the tests that run
 // two runFetch at once stand in for two processes. An on-demand caller that
 // has to wait is told (the fetch stream's waiting frame, msgMCPFetchWaited),

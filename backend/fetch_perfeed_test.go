@@ -260,6 +260,13 @@ func eventually(t *testing.T, what string, cond func() bool) {
 	}
 }
 
+// runOnDemandCycle is onDemandCycle for the tests that want only the cycle's
+// error, not the #ai feeds it skipped.
+func runOnDemandCycle(c context.Context, only []int, waiting func(), onFeed func(feedProgress)) error {
+	_, err := onDemandCycle(c, only, waiting, onFeed)
+	return err
+}
+
 // startCycle runs runOnDemandCycle(only, onFeed) on its own goroutine and
 // returns a wait for its result. The wait runs once, and runs release first:
 // release frees whatever the test's handlers or hooks still hold, so it must
