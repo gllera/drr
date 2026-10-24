@@ -118,11 +118,13 @@ export const SRC_COLORS = 8
 // rest of the app). Feed ids are handed out sequentially, so a plain modulo
 // gives every feed a distinct color until a store exceeds SRC_COLORS feeds;
 // the double-modulo keeps a stray negative id in range.
-// Paint an element with a feed's source tint. `[data-src]` + srcColorIndex was
+// Paint an element with a feed's source tint, or clear it for null (no single
+// feed: All, a tag, ★ Saved, a search). `[data-src]` + srcColorIndex was
 // spelled out at nine sites across seven modules, every one of them already
-// importing this file.
-export function stampSrc(node: HTMLElement, feedId: number): void {
-   node.dataset.src = String(srcColorIndex(feedId))
+// importing this file, and the clear beside it at two.
+export function stampSrc(node: HTMLElement, feedId: number | null): void {
+   if (feedId === null) delete node.dataset.src
+   else node.dataset.src = String(srcColorIndex(feedId))
 }
 
 export function srcColorIndex(feedId: number): number {

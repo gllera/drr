@@ -546,9 +546,7 @@ export function paintLaneLabel() {
    el.laneLabel.textContent = label
    // A single-feed lane tints the label with that feed's source color (the
    // wire-desk identity on the capsule); All/tag/saved/search stay neutral.
-   const feedId = nav.feedIdOf(key)
-   if (feedId !== null) stampSrc(el.lane, feedId)
-   else delete el.lane.dataset.src
+   stampSrc(el.lane, nav.feedIdOf(key))
    el.lane.classList.toggle("srr-filter-on", key !== "")
    // The name is the picker's opener: its accessible name and tooltip say the
    // lane AND what a tap does (the visible label ellipsizes when long, and an

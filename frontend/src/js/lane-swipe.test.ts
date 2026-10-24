@@ -74,6 +74,26 @@ describe("bindLaneSwipe", () => {
       expect(peekEl.dataset.src).toBeUndefined()
    })
 
+   // D150: the incoming lane's count reads as the Read pill's and the
+   // picker badges do, through countBadge: none at zero, "999+" past 999.
+   it("the peek's count is the pill's: none at zero, countBadge's text otherwise", () => {
+      const count = () => peekEl.querySelector(".srr-lane-peek-count")!.textContent
+      for (const [n, want] of [
+         [0, ""],
+         [7, "7"],
+         [999, "999"],
+         [1000, "999+"],
+         [null, ""],
+      ] as const) {
+         deps.peek.mockReturnValue({ label: "Beta", count: n, feedId: 10 })
+         down(150)
+         move(110)
+         expect(count(), String(n)).toBe(want)
+         touch("touchcancel", [], [pt(110)])
+         vi.runAllTimers()
+      }
+   })
+
    it("commits past the threshold", () => {
       down(150)
       move(80)

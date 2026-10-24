@@ -8,6 +8,7 @@ import {
    readerDateline,
    srcColorIndex,
    SRC_COLORS,
+   stampSrc,
    dayLabelCtx,
    dayLabelWith,
 } from "./fmt"
@@ -179,6 +180,19 @@ describe("srcColorIndex", () => {
    it("never returns a negative slot for a negative id", () => {
       expect(srcColorIndex(-1)).toBeGreaterThanOrEqual(0)
       expect(srcColorIndex(-1)).toBeLessThan(SRC_COLORS)
+   })
+})
+
+describe("stampSrc", () => {
+   it("tints a node with its feed's slot, id 0 included, and null clears the tint", () => {
+      const n = document.createElement("span")
+      stampSrc(n, SRC_COLORS + 2)
+      expect(n.dataset.src).toBe(String(srcColorIndex(2)))
+      stampSrc(n, null)
+      expect(n.dataset.src).toBeUndefined()
+      expect(n.hasAttribute("data-src")).toBe(false)
+      stampSrc(n, 0)
+      expect(n.dataset.src).toBe(String(srcColorIndex(0)))
    })
 })
 

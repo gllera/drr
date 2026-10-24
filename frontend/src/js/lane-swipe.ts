@@ -16,7 +16,7 @@
 // the lane stays where it was. It never opens the picker either: a tap reaches
 // .srr-lane-name's own click listener, and a drag cancels its own lift, so no
 // click follows it (D149).
-import { stampSrc } from "./fmt"
+import { countBadge, el, stampSrc } from "./fmt"
 import { FLICK_VX, bindHorizontalDrag, wheelPx } from "./gestures"
 
 export interface LanePeek {
@@ -54,10 +54,8 @@ export function bindLaneSwipe(lane: HTMLElement, deps: LaneSwipeDeps): () => voi
    const track = lane.querySelector<HTMLElement>(".srr-lane-track")
    const peekEl = lane.querySelector<HTMLElement>(".srr-lane-peek")
    if (!track || !peekEl) return () => {}
-   const labelEl = document.createElement("span")
-   labelEl.className = "srr-lane-peek-label"
-   const countEl = document.createElement("span")
-   countEl.className = "srr-lane-peek-count"
+   const labelEl = el("span", "srr-lane-peek-label")
+   const countEl = el("span", "srr-lane-peek-count")
    peekEl.replaceChildren(labelEl, countEl)
 
    // The two latest samples of the finger (position, time), for the fling.
@@ -85,9 +83,10 @@ export function bindLaneSwipe(lane: HTMLElement, deps: LaneSwipeDeps): () => voi
       }
       lane.dataset.swipe = dir === 1 ? "next" : "prev"
       labelEl.textContent = p.label
-      countEl.textContent = p.count === null ? "" : String(p.count)
-      if (p.feedId === null) delete peekEl.dataset.src
-      else stampSrc(peekEl, p.feedId)
+      // The Read pill's and the picker badges' rule (D150): no count at
+      // zero, and countBadge's text ("999+" past 999) otherwise.
+      countEl.textContent = p.count !== null && p.count > 0 ? countBadge(p.count) : ""
+      stampSrc(peekEl, p.feedId)
    }
 
    const clean = (): void => {

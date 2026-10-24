@@ -361,7 +361,12 @@ vi.mock("./fmt", async (importOriginal) => {
       formatDate: () => "01/01/2020 00:00",
       readerDateline: () => ({ text: "1h ago", title: "01/01/2020 00:00" }),
       srcColorIndex: () => 0,
-      stampSrc: (n: HTMLElement) => (n.dataset.src = "0"),
+      // The real one's contract, on the stubbed palette: a feed's slot (0), or
+      // no tint at all for null.
+      stampSrc: (n: HTMLElement, feedId: number | null) => {
+         if (feedId === null) delete n.dataset.src
+         else n.dataset.src = "0"
+      },
       timeAgo: () => "1h",
       timeAgoProse: (unix: number) => (unix === 0 ? "just now" : "4 minutes ago"),
       isStale: (unix: number) => unix > 0 && unix < 1000,
