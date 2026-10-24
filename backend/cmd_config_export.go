@@ -243,7 +243,9 @@ func (o *ImportAllCmd) Run() error {
 // storeImportCLI is the cli applyConfigDoc's recipe and feed writes name
 // (storeFeed, storeRecipe). Their command check (D114) refuses nothing
 // on this path: `drr store import` is its only caller, a local process whose
-// context no HTTP mount marks remote.
+// context no HTTP mount marks remote. So the name is never printed, and the
+// -i or -p flag the refusal would append, which store import lacks, does not
+// matter.
 const storeImportCLI = "drr store import"
 
 // applyConfigDoc validates the WHOLE document before mutating anything, then
@@ -569,7 +571,8 @@ func validateImportSources(ctx context.Context, db *DB, want []categoryConfig, t
 	}
 	// The tree is a holder too (D138): the lists the document leaves
 	// alone keep their claims, and the lists it sets claim before the
-	// branches do, with the tree's own cap.
+	// branches do, with the tree's own cap. As a holder the tree is never a
+	// branch, whatever the branch is named (D144).
 	treeHolder := engine.SourceHolder{Tree: true}
 	rootTags, rootFeeds, err := db.RootSources(ctx)
 	if err != nil {

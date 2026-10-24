@@ -622,6 +622,32 @@ func TestImportRefusesATreeSourceAlsoClaimedByABranch(t *testing.T) { // D138
 	}
 }
 
+// D144: a top-level branch named "the whole tree" is another
+// holder than the tree, and the import words it as the engine does, quoted.
+// A source the tree holds is the tree's, not "listed twice" by the branch,
+// and the branch's own source is the branch's.
+func TestImportTellsTheTreeFromABranchNamedLikeIt(t *testing.T) {
+	setupEmptyDB(t)
+	if _, err := runCategory(t, "sources", "--tags=x"); err != nil {
+		t.Fatal(err)
+	}
+	gen0, ctv0 := treeStamp(t)
+	err := importDoc(`{"version":1,"categories":[{"path":"the whole tree","tags":["x"]}],"feeds":[]}`)
+	if want := `category "the whole tree": tag "x" is already a source of the whole tree`; !errors.Is(err, errValidation) || err.Error() != want {
+		t.Errorf("a branch named like the tree claiming the tree's tag: %v, want %q", err, want)
+	}
+	if gen, ctv := treeStamp(t); gen != gen0 || ctv != ctv0 || len(categoryLs(t)) != 0 {
+		t.Fatal("a refused import wrote")
+	}
+	if _, err := runCategory(t, "add", "the whole tree", "--tags=y"); err != nil {
+		t.Fatal(err)
+	}
+	err = importDoc(`{"version":1,"categories":[{"path":"b","tags":["y"]}],"feeds":[]}`)
+	if want := `category "b": tag "y" is already a source of "the whole tree"`; !errors.Is(err, errValidation) || err.Error() != want {
+		t.Errorf("claiming the tag of a branch named like the tree: %v, want %q", err, want)
+	}
+}
+
 // ---- Closed branches (D141) ----
 
 // TestCategoryRouteSetsClosed (D141): PUT /api/categories/{id} takes closed, the

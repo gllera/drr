@@ -202,7 +202,9 @@ func (t *Tx) allSources(ctx context.Context) (map[int64]sourceSet, error) {
 }
 
 // SourceHolder is a holder of category sources as Claim knows it (D137,
-// D138): the tree itself (Tree), or a branch by its a/b/c path.
+// D138): the tree itself (Tree), or a branch by its a/b/c path. Two holders
+// are one only when both kind and path match, so a branch of any name, "the
+// whole tree" included, is never the tree (D144).
 type SourceHolder struct {
 	Tree bool
 	Path string
@@ -235,8 +237,9 @@ type SourceClaims map[string]SourceHolder
 // for h is listed twice, one c records for another holder is that holder's,
 // and one c does not record is asked of standing, when given, which reports
 // its holder in the store when another holder has it, or refuses it (a feed
-// that does not exist). A refusal is a *SourceError, worded the same for
-// every caller.
+// that does not exist); setSources' standing also releases a stale row, one
+// a gone or absent branch holds, as it reports the key held by no other. A
+// refusal is a *SourceError, worded the same for every caller.
 func (c SourceClaims) Claim(h SourceHolder, keys []string, kept int, standing func(key string) (SourceHolder, bool, error)) error {
 	limit, what := MaxCategorySources, "a category"
 	if h.Tree {
@@ -254,6 +257,8 @@ func (c SourceClaims) Claim(h SourceHolder, keys []string, kept int, standing fu
 			}
 		}
 		if taken {
+			// h itself only by kind and path: a branch named "the whole
+			// tree" is another holder than the tree (D144).
 			if o == h {
 				return sourceErrorf("%s is listed twice", describeSource(k))
 			}
@@ -309,7 +314,9 @@ func (t *Tx) setSources(ctx context.Context, id int64, tags *[]string, feeds *[]
 	}
 	var paths map[int64]string
 	// standing is the store's holder of a key, when another holder has it,
-	// after its feed is found to exist.
+	// after its feed is found to exist. A row a gone or absent branch holds
+	// claims nothing: standing releases it as it reports the key held by no
+	// other, and the write below takes it over (D137).
 	standing := func(k string) (SourceHolder, bool, error) {
 		if f, ok := strings.CutPrefix(k, "f:"); ok {
 			n, _ := strconv.ParseInt(f, 10, 64)
