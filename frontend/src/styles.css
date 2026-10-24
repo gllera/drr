@@ -655,8 +655,9 @@ video {
       background: var(--hover);
    }
 }
-/* The dismiss chevron (⌄) — the close control of every FULL-SCREEN view: the
-   player and the image viewer, always at the top left (user call 2026-09-23).
+/* The dismiss chevron (⌄) — the close control of the FULL-SCREEN player, at
+   the top left (user call 2026-09-23); the image viewer took a ✕ at its top
+   right instead (user call 2026-10-24), drawn with this same stroke.
    The lane sheet, no longer full-screen, keeps the chevron (a sheet is
    dismissed downwards) at the right end of its grip row (D97). Small boxes
    over the page (the info card, the error popup) keep ✕ at their top right. */
@@ -4399,9 +4400,8 @@ dialog.srr-dialog {
    z-index: var(--z-popup);
    align-items: center;
    justify-content: center;
-   /* Room for the ✕ and a visual margin, so a full-bleed photo never runs into
-      the screen edge (or a phone's rounded corners / notch). */
-   padding: 3rem 1rem 1rem;
+   /* No padding: the picture gets the whole viewport, fitted and zoomed, and
+      the ✕ floats over it (its disc reads over any image). */
    background: var(--scrim);
    /* The viewer implements pinch-zoom and pan itself (lightbox.ts): the
       browser's native page zoom would scale the scrim and the ✕ along with the
@@ -4415,8 +4415,9 @@ dialog.srr-dialog {
    }
 }
 /* The stage is a <button> only so the zoom toggle is keyboard-operable; it must
-   look like nothing at all and hug the image exactly, or the backdrop-click
-   target (everything that ISN'T the image) would be wrong. */
+   look like nothing at all and, fitted, hug the image exactly: the backdrop
+   (everything that ISN'T the image) is the click that closes. Not fitted, it
+   takes the whole overlay, and lightbox.ts tells a click off the picture. */
 .srr-lightbox-stage {
    display: flex;
    align-items: center;
@@ -4430,31 +4431,45 @@ dialog.srr-dialog {
       reflow); clip it to the stage so it can't spill under the ✕. */
    overflow: hidden;
    cursor: zoom-in;
+   /* No tactile dip (the global button rule): the stage IS the picture, and
+      a press that shrinks it reads as the picture reacting, a drag included. */
+   &:active:not(:disabled) {
+      transform: none;
+   }
 }
 .srr-lightbox-zoomed .srr-lightbox-stage {
-   cursor: zoom-out;
+   /* Zoomed, a mouse drag pans (lightbox.ts) — a click on the picture still
+      restores fitted, one off it closes. */
+   cursor: grab;
    /* Zoomed, the stage stops hugging the fitted image and takes the whole
       overlay: the clip window grows with the picture, so the enlargement has
       somewhere to show — a 300px-wide image zoomed 3x through its own 300px
       window was pointless. The image keeps its fitted LAYOUT box (its bounds
       were the overlay's content box all along), so the transform math is
-      untouched; lightbox.ts clamps the pan against this grown box instead. */
+      untouched. */
    width: 100%;
    height: 100%;
 }
+/* The hand closes on the picture while a drag pans it, on the overlay as well:
+   past the slop the drag captures the pointer there. */
+.srr-lightbox-zoomed.srr-lightbox-dragging,
+.srr-lightbox-zoomed.srr-lightbox-dragging .srr-lightbox-stage {
+   cursor: grabbing;
+}
 .srr-lightbox-img {
    max-width: 100%;
-   /* The stage's own box is padding-free, so the image bounds the viewport
-      directly — 100dvh minus the overlay's vertical padding. */
-   max-height: calc(100dvh - 4rem);
+   /* The stage's own box is padding-free, and so is the overlay's, so the
+      image bounds the viewport directly. */
+   max-height: 100dvh;
    transition: transform 0.18s ease;
 }
-/* ⌄ at the top left — the full-screen views' shared dismiss (.srr-dismiss-icon),
-   on a raised disc so it reads over any image. */
+/* ✕ at the top right, in the dismiss icon's stroke (.srr-dismiss-icon), on a
+   raised disc so it reads over any image. Clear of a notch or a rounded corner
+   (viewport-fit=cover): the picture may run under them, the control not. */
 .srr-lightbox-close {
    position: absolute;
-   top: 0.75rem;
-   left: 0.75rem;
+   top: calc(0.75rem + env(safe-area-inset-top));
+   right: calc(0.75rem + env(safe-area-inset-right));
    width: 2.25rem;
    height: 2.25rem;
    display: flex;
