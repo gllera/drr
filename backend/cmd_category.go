@@ -22,7 +22,7 @@ import (
 type CategoryGroup struct {
 	Ls      CategoryLsCmd      `cmd:"" help:"List the category branches depth first, with their article counts."`
 	Add     CategoryAddCmd     `cmd:"" help:"Add a branch (appended after its siblings). Prints its id."`
-	Set     CategorySetCmd     `cmd:"" help:"Rename, re-describe or move (to a place among its siblings) a branch."`
+	Set     CategorySetCmd     `cmd:"" help:"Rename, re-describe or change the sources of a branch (siblings are alphabetical)."`
 	Rm      CategoryRmCmd      `cmd:"" help:"Delete a branch, its sub-branches and all of their hits."`
 	Sources CategorySourcesCmd `cmd:"" help:"Print the tree's own sources (tags and feeds sorted over the whole tree), or set them with --tags/--feeds."`
 	Sort    CategorySortCmd    `cmd:"" help:"Sort (or re-sort) the articles fetched in a time range, from this process. Needs --categorize-key-file."`
@@ -146,18 +146,17 @@ type CategorySetCmd struct {
 	Description *string `help:"New description."`
 	Tags        *string `help:"Replace the tag sources, comma separated; --tags= clears them, an absent flag leaves them."`
 	Feeds       *string `help:"Replace the feed sources (ids), comma separated; --feeds= clears them, an absent flag leaves them."`
-	Pos         *int    `help:"New place among its siblings: 0 is first, and a place past the last is the last. The siblings are renumbered 0, 1, 2… in the new order."`
 }
 
 func (o *CategorySetCmd) Run() error {
-	if o.Name == nil && o.Description == nil && o.Pos == nil && o.Tags == nil && o.Feeds == nil {
-		return errors.New("category set: nothing to change; give --name, --description, --pos, --tags or --feeds")
+	if o.Name == nil && o.Description == nil && o.Tags == nil && o.Feeds == nil {
+		return errors.New("category set: nothing to change; give --name, --description, --tags or --feeds")
 	}
 	ts, fs, err := parseSources(o.Tags, o.Feeds)
 	if err != nil {
 		return err
 	}
-	p := engine.CategoryPatch{Name: o.Name, Description: o.Description, Pos: o.Pos}
+	p := engine.CategoryPatch{Name: o.Name, Description: o.Description}
 	if o.Tags != nil {
 		p.Tags = &ts
 	}

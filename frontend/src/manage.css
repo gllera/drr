@@ -351,30 +351,6 @@ dialog.srr-mdlg {
       gap: 0.5em;
       margin-top: 0.45em;
    }
-   /* The Categories editor's sources (D137): chips and a feed checklist;
-      a source another branch holds is dimmed and cannot be picked. */
-   & .chip.choice:disabled {
-      opacity: 0.45;
-      cursor: not-allowed;
-   }
-   & .sources-feeds {
-      display: grid;
-      gap: 0.35em;
-      margin-top: 0.6em;
-      max-height: 14rem;
-      overflow-y: auto;
-   }
-   & .sources-feeds label.check:has(input:disabled) {
-      opacity: 0.45;
-      cursor: not-allowed;
-   }
-   & .tree-sources {
-      margin-bottom: 1.2em;
-   }
-   & td.branch .sources {
-      font-size: 0.78rem;
-      font-weight: normal;
-   }
    & .chip.choice {
       cursor: pointer;
       display: inline-flex;
@@ -806,18 +782,229 @@ dialog.srr-mdlg {
    }
 
    /* --- categories ---------------------------------------------------------- */
-   & .categories-table td.branch {
-      font-weight: 500;
-   }
-   & .categories-table button.btn.icon:disabled {
-      opacity: 0.35;
-      cursor: default;
-   }
+   /* The Categories dialog is one list (D139): the status line, then the
+      Whole tree row (and, with nothing claimed, its warning on a line of its
+      own), the branches stepped in by --depth, and the read-only No category
+      row. A branch's name is a button marked by a small pencil, underlined on
+      hover and focus; each row ends in Sources (n) and ＋. */
    & .sorting-status {
-      margin-top: 1.4em;
+      margin: 0 0 0.9em;
+   }
+   & .sorting-status .status-line {
+      margin: 0;
+      font-size: 0.9em;
    }
    & .sorting-status .hint {
-      margin: 0.2em 0;
+      margin: 0.2em 0 0;
+   }
+   & table.cat-tree tbody td {
+      padding-block: 0.3em;
+   }
+   & table.cat-tree td.name {
+      --step: 1.4em;
+      width: 100%;
+      padding-left: calc(0.6em + var(--depth, 0) * var(--step));
+      font-weight: 500;
+      overflow-wrap: break-word;
+   }
+   & table.cat-tree tr.root td.name {
+      font-weight: 600;
+   }
+   & table.cat-tree tr.none td.name {
+      font-weight: normal;
+      color: var(--muted);
+   }
+   /* The two fixed rows' names never break, at a phone's width either. */
+   & table.cat-tree tr.root td.name,
+   & table.cat-tree tr.none td.name {
+      white-space: nowrap;
+   }
+   & table.cat-tree tr.root:has(+ tr.note-row) td {
+      border-bottom: 0;
+   }
+   & table.cat-tree tr.note-row td {
+      padding: 0 0.55em 0.5em 0.6em;
+      font-size: 0.85em;
+      color: var(--warn);
+   }
+   & table.cat-tree tbody tr.note-row:hover td {
+      background: none;
+   }
+   & table.cat-tree td.total {
+      text-align: right;
+      white-space: nowrap;
+      font-size: 0.85em;
+      font-variant-numeric: tabular-nums;
+      color: var(--fg-2);
+   }
+   & table.cat-tree td.actions {
+      white-space: nowrap;
+      text-align: right;
+   }
+   & table.cat-tree td.actions .btn + .btn {
+      margin-left: 0.35em;
+   }
+   /* The ＋ reads at the Sources label's height in a slightly larger size. */
+   & table.cat-tree button.btn.add-btn {
+      font-size: 0.95rem;
+      line-height: 1;
+      padding: 0.32em 0.55em;
+   }
+   & button.branch-name {
+      appearance: none;
+      margin: 0 -0.25em;
+      padding: 0.15em 0.25em;
+      border: 0;
+      border-radius: var(--radius);
+      background: none;
+      font: inherit;
+      color: inherit;
+      text-align: left;
+      cursor: pointer;
+   }
+   & button.branch-name svg.icon {
+      width: 0.75em;
+      height: 0.75em;
+      margin-left: 0.4em;
+      vertical-align: -0.05em;
+      color: var(--muted);
+   }
+   & button.branch-name:hover,
+   & button.branch-name:focus-visible {
+      color: var(--signal);
+      text-decoration: underline;
+      text-underline-offset: 0.2em;
+   }
+   & button.branch-name:hover svg.icon,
+   & button.branch-name:focus-visible svg.icon {
+      color: var(--signal);
+   }
+   & button.branch-name:focus-visible {
+      outline: 2px solid var(--signal);
+      outline-offset: 1px;
+   }
+   @media (max-width: 480px) {
+      & table.cat-tree tbody td {
+         padding-inline: 0.3em;
+      }
+      & table.cat-tree td.name {
+         --step: 0.9em;
+         padding-left: calc(0.3em + var(--depth, 0) * var(--step));
+      }
+      & table.cat-tree tr.note-row td {
+         padding-left: 0.3em;
+      }
+   }
+
+   /* The Sources popup: the chosen sources as chips with a ✕ each, then the
+      search box and its suggestions in the flow beneath it (an overlay could
+      be clipped by the dialog's own scroll). A source another holder has is
+      listed dimmed with where it is held, and cannot be picked. */
+   & .source-chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.4em;
+      margin: 0.9em 0 0.6em;
+   }
+   & .source-chips:empty {
+      display: none;
+   }
+   & .none-chosen {
+      margin: 0.9em 0 0.6em;
+   }
+   & .none-chosen[hidden] {
+      display: none;
+   }
+   & .chip.source {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.4em;
+      padding: 0.1em 0.15em 0.1em 0.6em;
+      font-size: 0.78rem;
+      color: var(--fg);
+   }
+   & .chip.source .kind {
+      color: var(--muted);
+      font-size: 0.85em;
+   }
+   & .chip.source button.chip-x {
+      appearance: none;
+      border: 0;
+      border-radius: 999px;
+      background: none;
+      padding: 0.2em 0.45em;
+      font: inherit;
+      line-height: 1;
+      color: var(--muted);
+      cursor: pointer;
+   }
+   & .chip.source button.chip-x:hover {
+      color: var(--err);
+      background: var(--hover);
+   }
+   & .chip.source button.chip-x:focus-visible {
+      outline: 2px solid var(--signal);
+      outline-offset: 1px;
+   }
+   & ul.source-suggest {
+      list-style: none;
+      margin: 0.3em 0 0;
+      padding: 0.25em 0;
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      background: var(--surface-raised);
+   }
+   & ul.source-suggest[hidden] {
+      display: none;
+   }
+   /* The suggestions' live note stays in place, taking no room while empty. */
+   & p.suggest-note:empty {
+      margin: 0;
+   }
+   & ul.source-suggest li {
+      display: flex;
+      align-items: baseline;
+      flex-wrap: wrap;
+      gap: 0.2em 0.8em;
+      padding: 0.4em 0.7em;
+      cursor: pointer;
+   }
+   & ul.source-suggest li .label {
+      flex: 1 1 auto;
+      overflow-wrap: anywhere;
+   }
+   /* A long tag or path wraps rather than widening a phone's popup. */
+   & ul.source-suggest li .meta,
+   & ul.source-suggest li .held-by {
+      min-width: 0;
+      font-size: 0.82em;
+      color: var(--muted);
+      overflow-wrap: anywhere;
+   }
+   & ul.source-suggest li[aria-selected="true"],
+   & ul.source-suggest li:not(.held):hover {
+      background: var(--hover);
+   }
+   & ul.source-suggest li[aria-selected="true"] .label {
+      color: var(--signal);
+   }
+   /* A held suggestion: its name dimmed, the reason (in <path>) left legible. */
+   & ul.source-suggest li.held {
+      cursor: not-allowed;
+   }
+   & ul.source-suggest li.held .label {
+      opacity: 0.45;
+   }
+   & ul.source-suggest li.held .held-by {
+      color: var(--fg-2);
+   }
+   @media (pointer: coarse) {
+      & .chip.source button.chip-x {
+         padding: 0.55em 0.7em;
+      }
+      & ul.source-suggest li {
+         padding: 0.7em 0.8em;
+      }
    }
 
    /* --- the preview --------------------------------------------------------- */

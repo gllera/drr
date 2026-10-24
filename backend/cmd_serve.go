@@ -379,12 +379,14 @@ const maxRequestBody = 8 << 20
 // itself and reports false when the handler must stop: 415 unless the body is
 // labelled application/json (parameters such as charset ride along), 413 when
 // it is over maxRequestBody, 400 when it is not exactly one JSON value
-// (whitespace may follow it). The label is
+// (whitespace may follow it). A member v has no field for is ignored, unless
+// the route passes json.RejectUnknownMembers(true), as putCategory does so an
+// old reader's `pos` is a 400 (D139). The label is
 // the point: an HTML form can submit only text/plain, urlencoded or multipart
 // bodies, and a text/plain one can be made to parse as JSON, so a route that
 // decoded whatever arrived could be driven by a form. Every route that takes a
 // JSON body goes through here.
-func decodeJSON(w http.ResponseWriter, r *http.Request, v any) bool {
+func decodeJSON(w http.ResponseWriter, r *http.Request, v any, opts ...json.Options) bool {
 	if mt, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err != nil || mt != "application/json" {
 		writeErrStatus(w, http.StatusUnsupportedMediaType, "request body must be Content-Type: application/json")
 		return false
@@ -399,7 +401,7 @@ func decodeJSON(w http.ResponseWriter, r *http.Request, v any) bool {
 	// (D96), which the read API's vectors pin.
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxRequestBody))
 	if err == nil {
-		err = json.Unmarshal(body, v)
+		err = json.Unmarshal(body, v, opts...)
 	}
 	if err != nil {
 		// The cap answers 413, naming the cause (D55); every other failure is

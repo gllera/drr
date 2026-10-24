@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json/v2"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -60,9 +61,10 @@ func postCategory(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]int64{"id": id})
 }
 
-// putCategory changes the fields its body names. pos is the branch's place
-// among its siblings, 0 first (D136): the branch moves there and
-// the siblings are renumbered, so one PUT is a whole reorder.
+// putCategory changes the fields its body names. There is no pos: siblings are
+// alphabetical, so a pos member (any member the body does not name) is
+// refused with a 400 that changes nothing (D139): the decoder ignores
+// unknown members unless asked to reject them.
 func putCategory(w http.ResponseWriter, r *http.Request) {
 	id, ok := categoryID(w, r)
 	if !ok {
@@ -71,16 +73,15 @@ func putCategory(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Name        *string `json:"name"`
 		Description *string `json:"description"`
-		Pos         *int    `json:"pos"`
 		// Tags and Feeds: absent leaves a list alone, present replaces it
 		// (D137).
 		Tags  *[]string `json:"tags"`
 		Feeds *[]int64  `json:"feeds"`
 	}
-	if !decodeJSON(w, r, &body) {
+	if !decodeJSON(w, r, &body, json.RejectUnknownMembers(true)) {
 		return
 	}
-	if err := updateCategory(r.Context(), id, engine.CategoryPatch{Name: body.Name, Description: body.Description, Pos: body.Pos, Tags: body.Tags, Feeds: body.Feeds}); err != nil {
+	if err := updateCategory(r.Context(), id, engine.CategoryPatch{Name: body.Name, Description: body.Description, Tags: body.Tags, Feeds: body.Feeds}); err != nil {
 		writeErr(w, r, err)
 		return
 	}

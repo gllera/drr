@@ -162,17 +162,18 @@ Spec §2.3, §3.3–§3.5 and §2.6 have the reasons; these are the rules an ord
   alerts are out, so with one cycle at a time a feed's next cycle cannot overtake them. Alerts of
   different feeds are unordered. Nothing that holds a fetch slot waits on a hook.
 - **The security baseline** (spec §2.6): every route requires a loopback `Host`; `/api/*` accepts
-  only `fetch()`-shaped requests (the one exception is a `document` navigation to `GET
-  /api/export`); no GET has a side effect; JSON bodies must be `application/json` and exactly one
-  value. `decodeJSON` reads them with `encoding/json/v2` (D95): a member named twice or invalid
-  UTF-8 is a 400, and names match their fields exactly; `drr feed apply` and `feed edit` decode
-  their documents the same way. Every other read and write goes through `drr/internal/jsonx`
-  (D96), which keeps encoding/json's bytes (the API vectors pin them). Over HTTP, `/api/*` and
-  `/mcp`, a write or a probe may name a shell command only when the store already holds it
-  verbatim on a feed or recipe (`command_authority.go`'s `refuseNewCommands`, D114); a context
-  without the remote mark is local (the CLI, stdio `drr mcp`) and may add one. The srr fix's
-  attack corpus in `cmd_serve_test.go` stays byte-identical (3b-d); new reader-route cases go in
-  `serve_contract_test.go`.
+  only `fetch()`-shaped requests (the one exception is a `document` navigation to
+  `GET /api/export`); no GET has a side effect; JSON bodies must be `application/json` and exactly
+  one value. `decodeJSON` reads them with `encoding/json/v2` (D95): a member named twice or invalid
+  UTF-8 is a 400, and names match their fields exactly; an unknown member is ignored unless the
+  route passes `json.RejectUnknownMembers(true)`, as `putCategory` does (D139);
+  `drr feed apply` and `feed edit` decode their documents the same way. Every other read and write
+  goes through `drr/internal/jsonx` (D96), which keeps encoding/json's bytes (the API vectors pin
+  them). Over HTTP, `/api/*` and `/mcp`, a write or a probe may name a shell command only when the
+  store already holds it verbatim on a feed or recipe (`command_authority.go`'s `refuseNewCommands`,
+  D114); a context without the remote mark is local (the CLI, stdio `drr mcp`) and may add one. The
+  srr fix's attack corpus in `cmd_serve_test.go` stays byte-identical (3b-d); new reader-route cases
+  go in `serve_contract_test.go`.
 - **Categories** (D136; schema 8): a sorted article holds a `category_hits` row per
   answered branch **and per live ancestor of one**, rolled up at write, so a lane is one range
   scan and counts need no tree walk; an empty answer is one hit on the sentinel `NoCategory` = -1,

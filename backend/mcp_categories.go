@@ -23,7 +23,7 @@ type mcpCategory struct {
 	Path        string   `json:"path" jsonschema:"The branch's path from the top, names joined by /."`
 	Name        string   `json:"name" jsonschema:"The branch's name."`
 	Description string   `json:"description" jsonschema:"What belongs in the branch: the instructions the sorter follows."`
-	Pos         int      `json:"pos" jsonschema:"Its place among its siblings, 0 first."`
+	Pos         int      `json:"pos" jsonschema:"Its place among its siblings, 0 first: they are ordered alphabetically (computed, not settable)."`
 	Total       int64    `json:"total" jsonschema:"Articles in the branch, its sub-branches' included."`
 	Unread      int64    `json:"unread" jsonschema:"Unread articles among them."`
 	Tags        []string `json:"tags" jsonschema:"The tags the branch claims as sources: their articles are sorted only within its subtree."`
@@ -103,7 +103,6 @@ type setCategoryIn struct {
 	Parent      *int64    `json:"parent,omitzero" jsonschema:"Adding only: the parent branch's id; omit or -1 for a top-level branch. A branch cannot be moved to another parent."`
 	Name        *string   `json:"name,omitzero" jsonschema:"The branch's name: 1 to 64 bytes, no / or control characters, unique among its siblings. Required when adding."`
 	Description *string   `json:"description,omitzero" jsonschema:"What belongs in the branch: the instructions the sorter follows, at most 600 characters. Changing any name or description makes the sorter re-judge articles."`
-	Pos         *int      `json:"pos,omitzero" jsonschema:"The branch's place among its siblings, 0 first: it moves there and its siblings are renumbered 0, 1, 2… in the new order; a place past the last is the last. Omit it to append a new branch, or to keep an existing one where it is."`
 	Tags        *[]string `json:"tags,omitzero" jsonschema:"The tags the branch claims as sources, each claimed by at most one branch: articles of a source are sorted only within the branch's subtree. Omit to leave them, [] to clear them; at most 32 tags and feeds together."`
 	Feeds       *[]int64  `json:"feeds,omitzero" jsonschema:"The ids of the feeds the branch claims as sources, each claimed by at most one branch. Omit to leave them, [] to clear them."`
 }
@@ -143,8 +142,8 @@ func mcpSetCategory(ctx context.Context, _ *mcp.CallToolRequest, in setCategoryI
 		if in.Parent != nil {
 			return fail(errors.New("a branch cannot be moved to another parent: remove it and add it under the new parent"))
 		}
-		if name == nil && desc == nil && in.Pos == nil && in.Tags == nil && in.Feeds == nil {
-			return fail(errors.New("nothing to change: give name, description, pos, tags or feeds"))
+		if name == nil && desc == nil && in.Tags == nil && in.Feeds == nil {
+			return fail(errors.New("nothing to change: give name, description, tags or feeds"))
 		}
 		if name != nil {
 			if err := validateCategoryName(*name); err != nil {
@@ -174,14 +173,9 @@ func mcpSetCategory(ctx context.Context, _ *mcp.CallToolRequest, in setCategoryI
 			if id, err = db.tx.AddCategory(ctx, engine.NewCategory{Parent: parent, Name: *name, Description: orZero(desc), Tags: orZero(in.Tags), Feeds: orZero(in.Feeds)}); err != nil {
 				return sourceRefusal(err)
 			}
-			if in.Pos != nil {
-				if _, err := db.tx.UpdateCategory(ctx, id, engine.CategoryPatch{Pos: in.Pos}); err != nil {
-					return err
-				}
-			}
 		} else {
 			id = *in.ID
-			if _, err := db.tx.UpdateCategory(ctx, id, engine.CategoryPatch{Name: name, Description: desc, Pos: in.Pos, Tags: in.Tags, Feeds: in.Feeds}); err != nil {
+			if _, err := db.tx.UpdateCategory(ctx, id, engine.CategoryPatch{Name: name, Description: desc, Tags: in.Tags, Feeds: in.Feeds}); err != nil {
 				return sourceRefusal(err)
 			}
 		}
@@ -276,7 +270,7 @@ func addCategoryTools(s *mcp.Server) {
 	mcp.AddTool(s, &mcp.Tool{
 		Name:        "drr_set_category",
 		Title:       "Add or change a category",
-		Description: "Add a branch (no id; a name is required, parent defaults to the top level) or change one (id plus name, description and/or pos, its place among its siblings, 0 first). The description is the instruction the sorter follows to decide what belongs in the branch, so write it as one. WRITES the store: changing a name or description, or adding or removing a branch, makes the sorter re-judge the articles it sorted under the old tree. A branch cannot change parent. Returns the branch as stored. Briefly takes the store lock, so it can report that the store is busy mid-fetch-cycle; retry then.",
+		Description: "Add a branch (no id; a name is required, parent defaults to the top level) or change one (id plus name, description, tags and/or feeds). The description is the instruction the sorter follows to decide what belongs in the branch, so write it as one. WRITES the store: changing a name or description, or adding or removing a branch, makes the sorter re-judge the articles it sorted under the old tree. A branch cannot change parent. Siblings are listed alphabetically; there is no manual order. Returns the branch as stored. Briefly takes the store lock, so it can report that the store is busy mid-fetch-cycle; retry then.",
 		Annotations: &mcp.ToolAnnotations{
 			DestructiveHint: new(true), // overwrites a name or description
 			IdempotentHint:  false,     // an add without id adds again

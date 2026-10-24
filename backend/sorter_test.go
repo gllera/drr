@@ -2250,7 +2250,7 @@ func TestSortScopesWithAgain(t *testing.T) {
 	if err := (&CategorySortCmd{Since: "1h", Calls: 3, Again: true, Categorize: f}).Run(); err != nil || out.String() != fmt.Sprintf("sorted %d articles\n", n) {
 		t.Fatalf("category sort --again = %q, %v; want all %d re-sorted", out, err, n)
 	}
-	whole := []string{"deals", "deals/clothes", "deals/tech", "promo", "news"}
+	whole := []string{"deals", "deals/clothes", "deals/tech", "news", "promo"} // alphabetical (D139)
 	sends := map[int64]int{}
 	for _, r := range sortRequests(t, fake)[before:] {
 		k := class(r.ids[0])
@@ -2620,7 +2620,7 @@ func TestSortTreeClaimSortsOverTheWholeTree(t *testing.T) {
 	if len(reqs) != 1 {
 		t.Fatalf("%d requests, want 1: %+v", len(reqs), reqs)
 	}
-	if r := reqs[0]; !slices.Equal(r.ids, []int64{0}) || !slices.Equal(r.enum, []string{"news", "deals", "deals/clothes"}) || strings.Contains(r.system, "already belongs") {
+	if r := reqs[0]; !slices.Equal(r.ids, []int64{0}) || !slices.Equal(r.enum, []string{"deals", "deals/clothes", "news"}) || strings.Contains(r.system, "already belongs") {
 		t.Fatalf("request = %+v, want article 0 alone over the whole tree, unscoped", r)
 	}
 	wantSorted(t, 0) // and no sorts row for the ofertas article
@@ -2814,7 +2814,7 @@ func TestSortBranchFeedClaimBeatsTreeTagClaim(t *testing.T) {
 	if len(reqs) != 2 {
 		t.Fatalf("%d requests, want one per scope: %+v", len(reqs), reqs)
 	}
-	if r := reqs[0]; !slices.Equal(r.ids, []int64{4, 1}) || !slices.Equal(r.enum, []string{"tooling", "tooling/go", "news"}) || strings.Contains(r.system, "already belongs") {
+	if r := reqs[0]; !slices.Equal(r.ids, []int64{4, 1}) || !slices.Equal(r.enum, []string{"news", "tooling", "tooling/go"}) || strings.Contains(r.system, "already belongs") {
 		t.Fatalf("the tree's request = %+v, want 4 and 1 over the whole tree", r)
 	}
 	if r := reqs[1]; !slices.Equal(r.ids, []int64{3, 0}) || !slices.Equal(r.enum, []string{"tooling/go"}) || !strings.HasSuffix(r.system, "\n\n"+scopeLine("tooling", "")) {
@@ -2822,7 +2822,7 @@ func TestSortBranchFeedClaimBeatsTreeTagClaim(t *testing.T) {
 	}
 	wantSorted(t, 4, 3, 1, 0)
 	hits := catHits(t)
-	for id, want := range map[int64][]int64{0: hitSet(br, "tooling/go"), 3: hitSet(br, "tooling/go"), 1: hitSet(br, "tooling"), 4: hitSet(br, "tooling")} {
+	for id, want := range map[int64][]int64{0: hitSet(br, "tooling/go"), 3: hitSet(br, "tooling/go"), 1: hitSet(br, "news"), 4: hitSet(br, "news")} {
 		if !slices.Equal(hits[id], want) {
 			t.Errorf("article %d hits %v, want %v", id, hits[id], want)
 		}
@@ -2983,8 +2983,8 @@ func TestSortReclaimSortsAgain(t *testing.T) {
 		}
 	}
 	for id, cats := range catHits(t) {
-		if !slices.Equal(cats, []int64{br["news"]}) {
-			t.Fatalf("article %d hits %v, want news", id, cats)
+		if !slices.Equal(cats, []int64{br["deals"]}) {
+			t.Fatalf("article %d hits %v, want deals (the first offered, alphabetically)", id, cats)
 		}
 	}
 }

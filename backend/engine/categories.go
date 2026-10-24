@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
@@ -43,9 +44,8 @@ func (e *SourceError) Error() string { return e.msg }
 func sourceErrorf(format string, a ...any) error { return &SourceError{fmt.Sprintf(format, a...)} }
 
 // Category is one live branch with its counters. Pos is its 0-based place
-// among its live siblings (D136), the value CategoryPatch.Pos
-// takes: the stored column may hold gaps a deletion left, never what a
-// reader sees.
+// among its live siblings in the alphabetical order Categories computes
+// (D139): reported, never set.
 type Category struct {
 	ID, Parent        int64
 	Name, Description string
@@ -57,7 +57,7 @@ type Category struct {
 	Feeds []int64
 }
 
-// NewCategory is a branch to add, appended after its siblings.
+// NewCategory is a branch to add; its place is where its name sorts.
 type NewCategory struct {
 	Parent            int64
 	Name, Description string
@@ -66,22 +66,21 @@ type NewCategory struct {
 	Feeds []int64
 }
 
-// CategoryPatch names the fields to change; nil leaves one alone. Pos is a
-// 0-based place among the branch's live siblings (UpdateCategory). Tags and
+// CategoryPatch names the fields to change; nil leaves one alone. Tags and
 // Feeds replace the branch's sources of that kind (nil leaves them, empty
 // clears them; D137).
 type CategoryPatch struct {
 	Name, Description *string
-	Pos               *int
 	Tags              *[]string
 	Feeds             *[]int64
 }
 
-// Categories returns the live branches depth first: siblings by pos, then id,
-// each with its place among them as Pos.
+// Categories returns the live branches depth first: siblings by
+// (Fold(name), id), each with its place in that order as Pos (D139).
+// The stored pos column is never read; the sort is here, after the query.
 func (t *Tx) Categories(ctx context.Context) ([]Category, error) {
-	rows, err := t.tx.QueryContext(ctx, `SELECT id, parent, name, description, pos, total, unread
-FROM categories WHERE gone = 0 AND id >= 0 ORDER BY pos, id`)
+	rows, err := t.tx.QueryContext(ctx, `SELECT id, parent, name, description, total, unread
+FROM categories WHERE gone = 0 AND id >= 0`)
 	if err != nil {
 		return nil, fmt.Errorf("categories: %w", err)
 	}
@@ -89,7 +88,7 @@ FROM categories WHERE gone = 0 AND id >= 0 ORDER BY pos, id`)
 	kids := map[int64][]Category{}
 	for rows.Next() {
 		var c Category
-		if err := rows.Scan(&c.ID, &c.Parent, &c.Name, &c.Description, &c.Pos, &c.Total, &c.Unread); err != nil {
+		if err := rows.Scan(&c.ID, &c.Parent, &c.Name, &c.Description, &c.Total, &c.Unread); err != nil {
 			return nil, fmt.Errorf("categories: %w", err)
 		}
 		kids[c.Parent] = append(kids[c.Parent], c)
@@ -100,6 +99,18 @@ FROM categories WHERE gone = 0 AND id >= 0 ORDER BY pos, id`)
 	srcs, err := t.allSources(ctx)
 	if err != nil {
 		return nil, err
+	}
+	for _, sibs := range kids {
+		folded := make(map[int64]string, len(sibs))
+		for _, c := range sibs {
+			folded[c.ID] = Fold(c.Name)
+		}
+		slices.SortFunc(sibs, func(a, b Category) int {
+			if c := strings.Compare(folded[a.ID], folded[b.ID]); c != 0 {
+				return c
+			}
+			return cmp.Compare(a.ID, b.ID)
+		})
 	}
 	var out []Category
 	var walk func(parent int64)
@@ -383,12 +394,9 @@ func (t *Tx) AddCategory(ctx context.Context, c NewCategory) (int64, error) {
 	if err != nil {
 		return 0, err
 	}
-	var pos int
-	if err := t.tx.QueryRowContext(ctx, `SELECT coalesce(max(pos), -1) + 1 FROM categories WHERE parent = ? AND gone = 0 AND id >= 0`, c.Parent).Scan(&pos); err != nil {
-		return 0, fmt.Errorf("category position: %w", err)
-	}
-	if _, err := t.tx.ExecContext(ctx, `INSERT INTO categories(id, parent, name, description, pos) VALUES (?, ?, ?, ?, ?)`,
-		id, c.Parent, c.Name, c.Description, pos); err != nil {
+	// pos is written 0: the column is ignored (D139).
+	if _, err := t.tx.ExecContext(ctx, `INSERT INTO categories(id, parent, name, description, pos) VALUES (?, ?, ?, ?, 0)`,
+		id, c.Parent, c.Name, c.Description); err != nil {
 		if strings.Contains(err.Error(), "categories.parent") || strings.Contains(err.Error(), "UNIQUE") {
 			return 0, fmt.Errorf("category %q: a sibling of that name already exists under this parent", c.Name)
 		}
@@ -407,12 +415,9 @@ func (t *Tx) AddCategory(ctx context.Context, c NewCategory) (int64, error) {
 }
 
 // UpdateCategory applies p to a live branch. A name or description change
-// moves ctv and gen. Pos is the branch's 0-based place among its live
-// siblings (D136, ruling R29), clamped to them: the branch moves
-// there and the siblings' pos are renumbered 0..n-1 in the new order, in this
-// transaction, so no two share a place; a reorder moves gen alone (the model
-// sees no order). A patch that changes nothing, a branch set to the place it
-// holds included, moves neither. An unknown or gone id wraps fs.ErrNotExist.
+// moves ctv and gen, and a rename re-sorts the branch among its siblings
+// (D139: there is no manual place). A patch that changes nothing moves
+// neither. An unknown or gone id wraps fs.ErrNotExist.
 func (t *Tx) UpdateCategory(ctx context.Context, id int64, p CategoryPatch) (changed bool, err error) {
 	if err := t.mustWrite(); err != nil {
 		return false, err
@@ -460,13 +465,7 @@ func (t *Tx) UpdateCategory(ctx context.Context, id int64, p CategoryPatch) (cha
 		}
 		srcChanged = changed
 	}
-	moved := false
-	if p.Pos != nil {
-		if moved, err = t.placeCategory(ctx, id, parent, *p.Pos); err != nil {
-			return false, err
-		}
-	}
-	if !meta && !srcChanged && !moved {
+	if !meta && !srcChanged {
 		return false, nil
 	}
 	if meta || srcChanged {
@@ -487,41 +486,6 @@ func (t *Tx) branchSources(ctx context.Context, id int64) (sourceSet, error) {
 		return nil, fmt.Errorf("category %d sources: %w", id, err)
 	}
 	return have, nil
-}
-
-// placeCategory moves branch id to place among parent's live branches
-// (clamped to [0, n-1]) and renumbers them 0..n-1 in that order, the others
-// keeping the order the tree shows (pos, then id), so a store whose siblings
-// share a pos is normalised too. It writes only the rows whose pos changes
-// and reports whether any did.
-func (t *Tx) placeCategory(ctx context.Context, id, parent int64, place int) (bool, error) {
-	type sib struct {
-		id  int64
-		pos int
-	}
-	sibs, err := queryAll(ctx, t.tx, func(r *sql.Rows, s *sib) error { return r.Scan(&s.id, &s.pos) },
-		`SELECT id, pos FROM categories WHERE parent = ? AND gone = 0 AND id >= 0 ORDER BY pos, id`, parent)
-	if err != nil {
-		return false, fmt.Errorf("category %d siblings: %w", id, err)
-	}
-	i := slices.IndexFunc(sibs, func(s sib) bool { return s.id == id })
-	if i < 0 {
-		return false, fmt.Errorf("category %d: %w", id, fs.ErrNotExist)
-	}
-	me := sibs[i]
-	sibs = slices.Delete(sibs, i, i+1)
-	sibs = slices.Insert(sibs, min(max(place, 0), len(sibs)), me)
-	moved := false
-	for k, s := range sibs {
-		if s.pos == k {
-			continue
-		}
-		if _, err := t.tx.ExecContext(ctx, `UPDATE categories SET pos = ? WHERE id = ?`, k, s.id); err != nil {
-			return false, fmt.Errorf("category %d: position: %w", s.id, err)
-		}
-		moved = true
-	}
-	return moved, nil
 }
 
 // CategoryPaths maps each branch id to its a/b/c path.

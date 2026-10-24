@@ -28,12 +28,8 @@ func TestCategoryRoutes(t *testing.T) {
 	if rec = doReq(t, mux, "POST", "/api/categories", `{"parent":0,"name":"planets"}`); rec.Code != http.StatusOK {
 		t.Fatalf("POST second child = %d %s", rec.Code, rec.Body)
 	}
-	// pos is a place among the siblings (D136): planets to the
-	// first, then space past the end, which is the last.
-	if rec = doReq(t, mux, "PUT", "/api/categories/2", `{"pos":0}`); rec.Code != http.StatusOK {
-		t.Fatalf("PUT pos = %d %s", rec.Code, rec.Body)
-	}
-	if rec = doReq(t, mux, "PUT", "/api/categories/1", `{"description":"Telescopes","pos":3}`); rec.Code != http.StatusOK {
+	// Siblings are alphabetical (D139): planets before space.
+	if rec = doReq(t, mux, "PUT", "/api/categories/1", `{"description":"Telescopes"}`); rec.Code != http.StatusOK {
 		t.Fatalf("PUT = %d %s", rec.Code, rec.Body)
 	}
 	got := categoryLs(t)
@@ -215,5 +211,27 @@ func TestOverviewSortingUnderASorter(t *testing.T) {
 	}
 	if len(ov.Categories) != 1 || ov.Categories[0].Total != 2 || ov.Categories[0].Unread != 2 {
 		t.Fatalf("categories = %+v, want offers with its 2 hits", ov.Categories)
+	}
+}
+
+// A pos member is no longer a field of the body: the strict decoder refuses
+// it with a 400 and nothing changes, while a name still works (D139).
+func TestCategoryRouteRefusesPos(t *testing.T) {
+	setupTestDB(t)
+	mux := newMux()
+	if rec := doReq(t, mux, "POST", "/api/categories", `{"name":"a"}`); rec.Code != 200 {
+		t.Fatal(rec.Body)
+	}
+	if rec := doReq(t, mux, "PUT", "/api/categories/0", `{"pos":1}`); rec.Code != http.StatusBadRequest {
+		t.Fatalf("PUT pos = %d %s, want 400", rec.Code, rec.Body)
+	}
+	if rec := doReq(t, mux, "PUT", "/api/categories/0", `{"name":"x","pos":1}`); rec.Code != http.StatusBadRequest {
+		t.Fatalf("PUT name+pos = %d %s, want 400", rec.Code, rec.Body)
+	}
+	if got := categoryLs(t); len(got) != 1 || got[0].Name != "a" {
+		t.Fatalf("after the refusals, ls = %+v, want a unchanged", got)
+	}
+	if rec := doReq(t, mux, "PUT", "/api/categories/0", `{"name":"x"}`); rec.Code != http.StatusOK {
+		t.Fatalf("PUT name = %d %s", rec.Code, rec.Body)
 	}
 }

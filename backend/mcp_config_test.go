@@ -231,9 +231,8 @@ func TestMCPCategories(t *testing.T) {
 	if !spain.Created || spain.Parent != world.ID || spain.Path != "world/spain" {
 		t.Fatalf("add spain = %+v", spain)
 	}
-	// pos on an add places the new branch among its siblings: 0 is first
-	// (D136), ahead of world.
-	if e := callConfig(t, cs, "drr_set_category", map[string]any{"name": "tech", "pos": 0}, &tech); e != "" {
+	// Siblings are alphabetical (D139): "tech" sorts before "world".
+	if e := callConfig(t, cs, "drr_set_category", map[string]any{"name": "tech"}, &tech); e != "" {
 		t.Fatal(e)
 	}
 	if !tech.Created || tech.Pos != 0 {
@@ -249,7 +248,7 @@ func TestMCPCategories(t *testing.T) {
 		}
 	}
 	if want := []string{"tech:0", "world:1"}; !slices.Equal(top, want) {
-		t.Fatalf("after adding tech at 0, the top level = %v, want %v", top, want)
+		t.Fatalf("after adding tech, the top level = %v, want %v", top, want)
 	}
 
 	// An update changes only the fields given.
@@ -263,8 +262,10 @@ func TestMCPCategories(t *testing.T) {
 	if e := callConfig(t, cs, "drr_set_category", map[string]any{"id": spain.ID, "name": "iberia"}, &upd); e != "" || upd.Name != "iberia" || upd.Description != "Everything in Spain" || upd.Path != "world/iberia" {
 		t.Fatalf("rename = %+v %q", upd, e)
 	}
-	if e := callConfig(t, cs, "drr_set_category", map[string]any{"id": world.ID, "pos": 0}, &upd); e != "" || upd.Pos != 0 {
-		t.Fatalf("reorder = %+v %q", upd, e)
+	// pos is no member of the input any more: the SDK's schema refuses it
+	// (D139), and nothing moves.
+	if e := callConfig(t, cs, "drr_set_category", map[string]any{"id": world.ID, "pos": 0}, &upd); !strings.Contains(e, `unexpected additional properties ["pos"]`) {
+		t.Fatalf("pos: refusal %q, result %+v; want the schema's unknown-member refusal", e, upd)
 	}
 
 	if e := callConfig(t, cs, "drr_list_categories", map[string]any{}, &list); e != "" {
@@ -274,8 +275,8 @@ func TestMCPCategories(t *testing.T) {
 	for _, c := range list.Categories {
 		paths = append(paths, c.Path)
 	}
-	if want := []string{"world", "world/iberia", "tech"}; !slices.Equal(paths, want) {
-		t.Fatalf("tree = %v, want %v (depth first, by position)", paths, want)
+	if want := []string{"tech", "world", "world/iberia"}; !slices.Equal(paths, want) {
+		t.Fatalf("tree = %v, want %v (depth first, alphabetical)", paths, want)
 	}
 
 	for name, c := range map[string]struct {

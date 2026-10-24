@@ -267,7 +267,7 @@ func TestImportMergesTheTreeByPath(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, _ := exportDoc(t)
-	want := []categoryConfig{{Path: "offers", Description: "New"}, {Path: "offers/clothes", Description: "Shirts"}, {Path: "milei", Description: ""}, {Path: "spain", Description: ""}}
+	want := []categoryConfig{{Path: "milei", Description: ""}, {Path: "offers", Description: "New"}, {Path: "offers/clothes", Description: "Shirts"}, {Path: "spain", Description: ""}}
 	if !slices.EqualFunc(got.Categories, want, sameBranch) {
 		t.Fatalf("categories = %+v, want %+v", got.Categories, want)
 	}
@@ -334,7 +334,7 @@ func TestImportMatchesPathsIgnoringCase(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, _ := exportDoc(t)
-	want := []categoryConfig{{Path: "Offers", Description: "New"}, {Path: "Offers/Clothes", Description: "Shirts"}, {Path: "Äpfel", Description: ""}, {Path: "äpfel", Description: ""}}
+	want := []categoryConfig{{Path: "Äpfel", Description: ""}, {Path: "äpfel", Description: ""}, {Path: "Offers", Description: "New"}, {Path: "Offers/Clothes", Description: "Shirts"}}
 	if !slices.EqualFunc(got.Categories, want, sameBranch) {
 		t.Fatalf("categories = %+v, want %+v", got.Categories, want)
 	}

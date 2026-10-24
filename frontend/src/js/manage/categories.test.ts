@@ -1,9 +1,12 @@
 // manage/categories.ts: the Categories dialog (the settings menu's
-// "Categories…"): the branch tree depth first and indented with each branch's
-// article count, add / edit / reorder (↑/↓ among siblings) / delete (the
-// confirmation inside the dialog), the server's 400 shown as is, and the
-// sorting status. Every write ends in overview.mutated(); no model atom is
-// written.
+// "Categories…"), one list (D139): the sorter's status line, the Whole
+// tree row, the branches depth first and indented in the overview's order, and
+// a read-only No category row. Each row has Sources (n) and ＋; a branch's
+// name opens Edit (name, description, Delete), ＋ opens Add (no parent field:
+// the row is the parent). One Sources popup serves the tree and a branch: the
+// chosen tags and feeds as chips, a search box whose suggestions grey out what
+// another holder has, both full lists on Save. Every write ends in
+// overview.mutated(); no model atom is written, and no write sends `pos`.
 
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 import { shimDialog } from "../testkit/dialog"
@@ -33,25 +36,24 @@ const SORTING: SortingView = {
    output_tokens: 0,
 }
 
-const cat = (id: number, parent: number, name: string, pos: number, total: number, description = ""): CategoryView => ({
-   id,
-   parent,
-   name,
-   description,
-   pos,
-   total,
-   unread: 0,
-   tags: [],
-   feeds: [],
-})
+const cat = (
+   id: number,
+   parent: number,
+   name: string,
+   pos: number,
+   total: number,
+   description = "",
+   tags: string[] = [],
+   feeds: number[] = [],
+): CategoryView => ({ id, parent, name, description, pos, total, unread: 0, tags, feeds })
 
-// Depth first: Science (Physics, Biology), Sport.
+// Depth first, as the server orders it: ofertas (ropa), tech.
 const TREE: CategoryView[] = [
-   cat(1, -1, "Science", 0, 30, "natural science"),
-   cat(2, 1, "Physics", 0, 12),
-   cat(3, 1, "Biology", 1, 8),
-   cat(4, -1, "Sport", 1, 5),
+   cat(1, -1, "ofertas", 0, 512, "deals and offers"),
+   cat(2, 1, "ropa", 0, 96),
+   cat(3, -1, "tech", 1, 310),
 ]
+const held = (c: CategoryView, tags: string[], feeds: number[]): CategoryView => ({ ...c, tags, feeds })
 
 const feed = (id: number, title: string, tag = ""): FeedListView => ({
    id,
@@ -64,11 +66,16 @@ const feed = (id: number, title: string, tag = ""): FeedListView => ({
    total: 0,
    saved: 0,
 })
-const FEEDS: FeedListView[] = [feed(7, "Ofertitas", "ofertas"), feed(8, "Gizmo Weekly", "tech"), feed(9, "Loose")]
+const FEEDS: FeedListView[] = [
+   feed(7, "Ofertitas", "ofertas"),
+   feed(8, "Rebajas Diarias", "ofertas"),
+   feed(9, "Gizmo Daily", "gadgets"),
+   feed(10, "Loose"),
+]
 const TAGS: TagCount[] = [
    { tag: "", feeds: 1, articles: 0 },
-   { tag: "ofertas", feeds: 1, articles: 0 },
-   { tag: "tech", feeds: 1, articles: 0 },
+   { tag: "gadgets", feeds: 1, articles: 0 },
+   { tag: "ofertas", feeds: 2, articles: 0 },
 ]
 
 const snap = (
@@ -80,13 +87,13 @@ const snap = (
    tags: TAGS,
    recipes: {},
    categories,
-   uncategorized: { total: 0, unread: 0 },
+   uncategorized: { total: 87, unread: 3 },
    sorting: { ...SORTING, ...sorting },
    tree_sources: treeSources,
    gen: 1,
    last_id: -1,
    fetched_at: 0,
-   total: 0,
+   total: 118000,
    dedup_days: 30,
    version: "test",
 })
@@ -97,7 +104,11 @@ interface Call {
    body?: unknown
 }
 
-function stubFetch(current: { snap: OverviewView }, write: () => Response = () => json(200, { status: "ok" })): Call[] {
+// `current.down` makes the overview read fail (a re-read that misses after a write landed).
+function stubFetch(
+   current: { snap: OverviewView; down?: boolean },
+   write: () => Response = () => json(200, { status: "ok" }),
+): Call[] {
    const calls: Call[] = []
    vi.stubGlobal(
       "fetch",
@@ -108,7 +119,8 @@ function stubFetch(current: { snap: OverviewView }, write: () => Response = () =
             method: init?.method,
             body: typeof init?.body === "string" ? JSON.parse(init.body) : undefined,
          })
-         if (init?.method === "GET" && u.pathname === "/api/overview") return json(200, current.snap)
+         if (init?.method === "GET" && u.pathname === "/api/overview")
+            return current.down ? json(500, { error: "overview down" }) : json(200, current.snap)
          return write()
       }),
    )
@@ -116,15 +128,25 @@ function stubFetch(current: { snap: OverviewView }, write: () => Response = () =
 }
 
 const dialogs = (): HTMLDialogElement[] => [...document.querySelectorAll<HTMLDialogElement>("dialog")]
+const top = (): HTMLDialogElement => dialogs()[dialogs().length - 1]
 const button = (root: ParentNode, text: string): HTMLButtonElement => {
    const b = [...root.querySelectorAll("button")].find((x) => x.textContent === text)
    if (!b) throw new Error(`no button "${text}"`)
    return b
 }
-const rows = (d: HTMLDialogElement): HTMLTableRowElement[] =>
-   [...d.querySelectorAll("tbody tr")] as HTMLTableRowElement[]
-const rowBtn = (tr: Element, title: string): HTMLButtonElement =>
-   tr.querySelector<HTMLButtonElement>(`td.actions button[title="${title}"]`)!
+const rows = (d: HTMLElement): HTMLTableRowElement[] => [
+   ...d.querySelectorAll<HTMLTableRowElement>(".cat-tree tr[data-row]"),
+]
+const nameOf = (tr: Element): string => tr.querySelector("td.name")!.textContent!
+const countOf = (tr: Element): string => tr.querySelector("td.total")!.textContent!
+const row = (d: HTMLElement, name: string): HTMLTableRowElement => {
+   const tr = rows(d).find((r) => nameOf(r) === name)
+   if (!tr) throw new Error(`no row "${name}"`)
+   return tr
+}
+const sourcesBtn = (tr: Element): HTMLButtonElement => tr.querySelector<HTMLButtonElement>("button.sources-btn")!
+const addBtn = (tr: Element): HTMLButtonElement => tr.querySelector<HTMLButtonElement>("button.add-btn")!
+const nameBtn = (tr: Element): HTMLButtonElement => tr.querySelector<HTMLButtonElement>("button.branch-name")!
 const field = (d: HTMLElement, name: string): HTMLInputElement => d.querySelector<HTMLInputElement>(`[name="${name}"]`)!
 const set = (i: HTMLInputElement, value: string): void => {
    i.value = value
@@ -135,6 +157,32 @@ const tick = () => new Promise((r) => setTimeout(r, 0))
 const settle = async () => {
    for (let i = 0; i < 10; i++) await tick()
 }
+
+// The Sources popup's parts.
+const search = (pop: HTMLElement): HTMLInputElement => pop.querySelector<HTMLInputElement>("input.source-search")!
+const options = (pop: HTMLElement): HTMLLIElement[] => [
+   ...pop.querySelectorAll<HTMLLIElement>("ul.source-suggest li[role=option]"),
+]
+const option = (pop: HTMLElement, label: string): HTMLLIElement => {
+   const li = options(pop).find((o) => o.querySelector(".label")!.textContent === label)
+   if (!li) throw new Error(`no suggestion "${label}"`)
+   return li
+}
+const chips = (pop: HTMLElement): string[] =>
+   [...pop.querySelectorAll(".source-chips .chip.source")].map((c) => c.querySelector(".label")!.textContent!)
+const chipX = (pop: HTMLElement, label: string): HTMLButtonElement =>
+   [...pop.querySelectorAll(".source-chips .chip.source")]
+      .find((c) => c.querySelector(".label")!.textContent === label)!
+      .querySelector<HTMLButtonElement>("button.chip-x")!
+const key = (el: HTMLElement, k: string): KeyboardEvent => {
+   const e = new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true })
+   el.dispatchEvent(e)
+   return e
+}
+const active = (pop: HTMLElement): string | undefined =>
+   options(pop)
+      .find((o) => o.getAttribute("aria-selected") === "true")
+      ?.querySelector(".label")!.textContent ?? undefined
 
 let shown: string[]
 
@@ -153,27 +201,169 @@ afterEach(() => {
    vi.useRealTimers()
 })
 
-describe("showCategoriesDialog", () => {
-   it("lists the tree depth first, indented by depth, each branch with its article count", async () => {
-      stubFetch({ snap: snap(TREE) })
+describe("the list (D139)", () => {
+   it("is Whole tree, the branches depth first and indented, then No category with its count", async () => {
+      stubFetch({ snap: snap(TREE, {}, { tags: ["gadgets"], feeds: [] }) })
       await showCategoriesDialog()
       const d = dialogs()[0]
-      expect(d.className).toBe("srr-mdlg categories srr-mdlg-lg")
+      expect(d.className).toBe("srr-mdlg categories srr-mdlg-md")
       expect(d.querySelector("h3")!.textContent).toBe("Categories")
-      expect([...d.querySelectorAll("thead th")].map((th) => th.textContent)).toEqual([
-         "branch",
-         "articles",
-         "description",
-         "",
-      ])
       const r = rows(d)
-      expect(r.map((tr) => tr.querySelector("td")!.textContent)).toEqual(["Science", "Physics", "Biology", "Sport"])
-      expect(r.map((tr) => tr.querySelectorAll("td")[1].textContent)).toEqual(["30", "12", "8", "5"])
-      expect(r.map((tr) => tr.dataset.depth)).toEqual(["0", "1", "1", "0"])
-      expect(r[1].querySelector<HTMLElement>("td")!.style.paddingLeft).not.toBe("")
-      expect(r[0].querySelectorAll("td")[2].textContent).toBe("natural science")
+      expect(r.map(nameOf)).toEqual(["Whole tree", "ofertas", "ropa", "tech", "No category"])
+      expect(r.map((tr) => tr.dataset.row)).toEqual(["root", "branch", "branch", "branch", "none"])
+      expect(r.map((tr) => tr.dataset.depth)).toEqual([undefined, "0", "1", "0", undefined])
+      // Each level steps in from the Whole tree row (manage.css indents by --depth).
+      const level = (tr: Element) => tr.querySelector<HTMLElement>("td.name")!.style.getPropertyValue("--depth")
+      expect(r.map(level)).toEqual(["0", "1", "2", "1", "0"])
+      // Branch counts and No category's; the root row shows no number (D139).
+      expect(r.map(countOf)).toEqual(["", "512", "96", "310", "87"])
       button(d, "Close").click()
       expect(d.isConnected).toBe(false)
+   })
+
+   it("counts read in the reader's locale", async () => {
+      stubFetch({ snap: { ...snap([cat(1, -1, "big", 0, 1204)]), uncategorized: { total: 12345, unread: 0 } } })
+      await showCategoriesDialog()
+      const d = dialogs()[0]
+      expect(countOf(row(d, "big"))).toBe((1204).toLocaleString())
+      expect(countOf(row(d, "No category"))).toBe((12345).toLocaleString())
+   })
+
+   it("a branch's name reads as a control: an edit mark after it, named Edit <path>", async () => {
+      stubFetch({ snap: snap(TREE) })
+      await showCategoriesDialog()
+      const b = nameBtn(row(dialogs()[0], "ropa"))
+      expect(b.querySelector("svg.icon use")!.getAttribute("href")).toBe("#srr-i-edit")
+      expect(b.getAttribute("aria-label")).toBe("Edit ofertas/ropa")
+      expect(b.textContent).toBe("ropa")
+   })
+
+   it("renders the overview's order as it is: the server orders siblings, never the dialog", async () => {
+      stubFetch({ snap: snap([cat(5, -1, "zeta", 0, 1), cat(6, -1, "alpha", 1, 2)]) })
+      await showCategoriesDialog()
+      expect(rows(dialogs()[0]).map(nameOf)).toEqual(["Whole tree", "zeta", "alpha", "No category"])
+   })
+
+   it("has no toolbar, no ↑/↓, no sources text and no description column", async () => {
+      stubFetch({ snap: snap([held(TREE[0], ["ofertas"], [9]), TREE[1], TREE[2]]) })
+      await showCategoriesDialog()
+      const d = dialogs()[0]
+      expect(d.querySelector(".toolbar")).toBeNull()
+      expect(d.querySelector("thead")).toBeNull()
+      expect([...d.querySelectorAll("button")].map((b) => b.textContent)).not.toContain("Add branch")
+      expect(d.querySelector('[title="Move up"], [title="Move down"]')).toBeNull()
+      expect(d.textContent).not.toMatch(/[↑↓]/)
+      expect(d.textContent).not.toContain("tags:")
+      expect(d.textContent).not.toContain("Gizmo Daily")
+      expect(d.textContent).not.toContain("deals and offers")
+   })
+
+   it("each row has Sources (n) and ＋; n counts tags plus feeds, plain Sources for none", async () => {
+      const tree = [held(TREE[0], ["ofertas"], [9]), TREE[1], held(TREE[2], [], [0])]
+      stubFetch({ snap: snap(tree, {}, { tags: ["gadgets"], feeds: [] }) })
+      await showCategoriesDialog()
+      const r = rows(dialogs()[0])
+      expect(r.slice(0, 4).map((tr) => sourcesBtn(tr).textContent)).toEqual([
+         "Sources (1)",
+         "Sources (2)",
+         "Sources",
+         "Sources (1)",
+      ])
+      expect(r.slice(0, 4).map((tr) => addBtn(tr).textContent)).toEqual(["＋", "＋", "＋", "＋"])
+      expect(addBtn(r[0]).getAttribute("aria-label")).toBe("Add a top-level branch")
+      expect(addBtn(r[1]).getAttribute("aria-label")).toBe("Add a branch under ofertas")
+      // The Whole tree row has no Edit and no Delete; No category has no button at all.
+      expect(r[0].querySelectorAll("button")).toHaveLength(2)
+      expect(nameBtn(r[0])).toBeNull()
+      expect(r[0].querySelector('[title="Delete"], [title="Edit"]')).toBeNull()
+      expect(r[4].querySelectorAll("button")).toHaveLength(0)
+   })
+
+   it("the Whole tree row says nothing is sorted only when nothing is claimed anywhere", async () => {
+      const note = "no sources: nothing is sorted"
+      const cur = { snap: snap(TREE) }
+      stubFetch(cur)
+      await showCategoriesDialog()
+      // Its own full-width line right under the Whole tree row, whose count cell stays empty.
+      const root = row(dialogs()[0], "Whole tree")
+      expect(countOf(root)).toBe("")
+      const line = root.nextElementSibling as HTMLTableRowElement
+      expect(line.classList.contains("note-row")).toBe(true)
+      expect(line.textContent).toBe(note)
+      expect(line.querySelector("td")!.colSpan).toBe(3)
+      button(dialogs()[0], "Close").click()
+
+      invalidate()
+      cur.snap = snap(TREE, {}, { tags: ["gadgets"], feeds: [] })
+      await showCategoriesDialog()
+      expect(dialogs()[0].querySelector(".note-row")).toBeNull()
+      expect(dialogs()[0].textContent).not.toContain(note)
+      button(dialogs()[0], "Close").click()
+
+      invalidate()
+      cur.snap = snap([TREE[0], held(TREE[1], [], [0]), TREE[2]])
+      await showCategoriesDialog()
+      expect(dialogs()[0].textContent).not.toContain(note)
+   })
+
+   it("with the snapshot dropped, a row's button reads it again and redraws the rows before a popup opens", async () => {
+      const cur = { snap: snap(TREE) }
+      stubFetch(cur)
+      await showCategoriesDialog()
+      const d = dialogs()[0]
+      // A Fetch all ended meanwhile: it dropped the snapshot, and the store moved.
+      invalidate()
+      cur.snap = snap([TREE[0], TREE[1], cat(3, -1, "tech", 1, 310, "gadgets and chips", ["gadgets"], [])])
+      sourcesBtn(row(d, "tech")).click()
+      expect(dialogs()).toEqual([d])
+      await settle()
+      expect(sourcesBtn(row(d, "tech")).textContent).toBe("Sources (1)")
+      expect(top().className).toContain("category-sources")
+      expect(chips(top())).toEqual(["gadgets"])
+      button(top(), "Cancel").click()
+
+      invalidate()
+      nameBtn(row(d, "tech")).click()
+      expect(dialogs()).toEqual([d])
+      await settle()
+      expect(field(top(), "description").value).toBe("gadgets and chips")
+      button(top(), "Cancel").click()
+
+      invalidate()
+      addBtn(row(d, "ofertas")).click()
+      await settle()
+      expect(top().querySelector(".where")!.textContent).toBe("Under ofertas")
+   })
+
+   it("with the snapshot dropped, a failed read notices and opens no popup", async () => {
+      const cur: { snap: OverviewView; down?: boolean } = { snap: snap(TREE) }
+      stubFetch(cur)
+      await showCategoriesDialog()
+      const d = dialogs()[0]
+      invalidate()
+      cur.down = true
+      sourcesBtn(row(d, "tech")).click()
+      await settle()
+      expect(dialogs()).toEqual([d])
+      expect(d.querySelector(".srr-mdlg-notice")!.textContent).toContain("overview down")
+      nameBtn(row(d, "tech")).click()
+      addBtn(row(d, "Whole tree")).click()
+      await settle()
+      expect(dialogs()).toEqual([d])
+   })
+
+   it("with the snapshot dropped, a branch deleted elsewhere opens nothing and leaves the list", async () => {
+      const cur = { snap: snap(TREE) }
+      stubFetch(cur)
+      await showCategoriesDialog()
+      const d = dialogs()[0]
+      invalidate()
+      cur.snap = snap([TREE[0], TREE[1]])
+      sourcesBtn(row(d, "tech")).click()
+      await settle()
+      expect(dialogs()).toEqual([d])
+      expect(rows(d).map(nameOf)).toEqual(["Whole tree", "ofertas", "ropa", "No category"])
+      expect(d.querySelector(".srr-mdlg-notice")!.textContent).toBe('Branch "tech" is no longer in the tree')
    })
 
    it("a failed overview read notices and opens nothing", async () => {
@@ -185,48 +375,230 @@ describe("showCategoriesDialog", () => {
       expect(dialogs()).toEqual([])
       expect(shown).toHaveLength(1)
    })
+})
 
-   it("Add branch POSTs {parent, name, description}, then redraws from the re-read snapshot", async () => {
+describe("the status line (D139)", () => {
+   it("sits at the top, above the list: off, ok with the details, the error with the unsortable count", async () => {
+      const now = Math.floor(Date.now() / 1000)
+      const cur = { snap: snap(TREE, { enabled: false }) }
+      stubFetch(cur)
+      await showCategoriesDialog()
+      let d = dialogs()[0]
+      const above = d.querySelector(".sorting-status")!.compareDocumentPosition(d.querySelector(".cat-tree")!)
+      expect(above & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+      expect(d.querySelector(".sorting-status .status-line")!.textContent).toBe("Sorting: off")
+      button(d, "Close").click()
+
+      invalidate()
+      cur.snap = snap(
+         TREE,
+         { last_ok: now - 7200, model: "claude-test", calls: 3, input_tokens: 100, output_tokens: 20 },
+         { tags: ["gadgets"], feeds: [] },
+      )
+      await showCategoriesDialog()
+      d = dialogs()[0]
+      expect(d.querySelector(".sorting-status .status-line")!.textContent).toBe("Sorting: ok · last sorted 2h ago")
+      const text = d.querySelector(".sorting-status")!.textContent!
+      expect(text).toContain("claude-test")
+      expect(text).toContain("3 calls")
+      button(d, "Close").click()
+
+      invalidate()
+      cur.snap = snap(
+         TREE,
+         { last_ok: now - 7200, last_failure: now - 60, failures: 2, last_error: "overloaded", unsortable: 4 },
+         { tags: ["gadgets"], feeds: [] },
+      )
+      await showCategoriesDialog()
+      d = dialogs()[0]
+      expect(d.querySelector(".sorting-status .status-line")!.textContent).toBe("Sorting: overloaded · 4 unsortable")
+   })
+
+   it("says no sources when enabled and nothing is claimed (D138)", async () => {
+      stubFetch({ snap: snap(TREE) })
+      await showCategoriesDialog()
+      expect(dialogs()[0].querySelector(".sorting-status .status-line")!.textContent).toBe("Sorting: off · no sources")
+   })
+})
+
+describe("adding and editing (D139)", () => {
+   it("＋ on a branch opens Add with no parent field, and saving POSTs under that branch", async () => {
       const cur = { snap: snap(TREE) }
       const calls = stubFetch(cur, () => json(200, { id: 5 }))
       await showCategoriesDialog()
       const d = dialogs()[0]
-      button(d, "Add branch").click()
-      const ed = dialogs()[1]
+      addBtn(row(d, "ofertas")).click()
+      const ed = top()
+      expect(ed).not.toBe(d)
       expect(ed.querySelector("h3")!.textContent).toBe("New branch")
-      // The parent select: top level, then every branch, indented.
-      const sel = ed.querySelector("select")!
-      expect([...sel.options].map((o) => o.value)).toEqual(["-1", "1", "2", "3", "4"])
-      sel.value = "1"
-      set(field(ed, "name"), "  Chemistry ")
-      set(field(ed, "description"), "molecules")
-      cur.snap = snap([TREE[0], TREE[1], TREE[2], cat(5, 1, "Chemistry", 2, 0, "molecules"), TREE[3]])
+      expect(ed.querySelector(".where")!.textContent).toBe("Under ofertas")
+      expect(ed.querySelector("select")).toBeNull()
+      expect(ed.querySelector('[name="parent"]')).toBeNull()
+      expect([...ed.querySelectorAll("button")].map((b) => b.textContent)).not.toContain("Delete")
+      set(field(ed, "name"), "  zapatos ")
+      set(field(ed, "description"), "shoes")
+      cur.snap = snap([TREE[0], TREE[1], cat(5, 1, "zapatos", 1, 0, "shoes"), TREE[2]])
       button(ed, "Save").click()
       await settle()
       expect(writes(calls)).toEqual([
          {
             path: "/api/categories",
             method: "POST",
-            body: { parent: 1, name: "Chemistry", description: "molecules", tags: [], feeds: [] },
+            body: { parent: 1, name: "zapatos", description: "shoes", tags: [], feeds: [] },
          },
       ])
       expect(refresh.requestRefresh).toHaveBeenCalledTimes(1)
       expect(dialogs()).toEqual([d])
-      expect(rows(d).map((tr) => tr.querySelector("td")!.textContent)).toEqual([
-         "Science",
-         "Physics",
-         "Biology",
-         "Chemistry",
-         "Sport",
+      expect(rows(d).map(nameOf)).toEqual(["Whole tree", "ofertas", "ropa", "zapatos", "tech", "No category"])
+      // The redraw hands focus to the same row's ＋ in the new list.
+      expect(document.activeElement).toBe(addBtn(row(d, "ofertas")))
+   })
+
+   it("＋ on Whole tree POSTs a top-level branch (parent -1)", async () => {
+      const calls = stubFetch({ snap: snap(TREE) }, () => json(200, { id: 5 }))
+      await showCategoriesDialog()
+      addBtn(row(dialogs()[0], "Whole tree")).click()
+      const ed = top()
+      expect(ed.querySelector(".where")!.textContent).toBe("At the top level")
+      set(field(ed, "name"), "cine")
+      button(ed, "Save").click()
+      await settle()
+      expect(writes(calls)).toEqual([
+         {
+            path: "/api/categories",
+            method: "POST",
+            body: { parent: -1, name: "cine", description: "", tags: [], feeds: [] },
+         },
       ])
+   })
+
+   it("＋ on branch id 0 POSTs parent 0", async () => {
+      const calls = stubFetch({ snap: snap([cat(0, -1, "zero", 0, 1)]) }, () => json(200, { id: 1 }))
+      await showCategoriesDialog()
+      addBtn(row(dialogs()[0], "zero")).click()
+      set(field(top(), "name"), "child")
+      button(top(), "Save").click()
+      await settle()
+      expect((writes(calls)[0].body as { parent: number }).parent).toBe(0)
+   })
+
+   it("Edit and Sources on branch id 0 PUT to /api/categories/0", async () => {
+      const calls = stubFetch({ snap: snap([cat(0, -1, "zero", 0, 1)]) })
+      await showCategoriesDialog()
+      const d = dialogs()[0]
+      nameBtn(row(d, "zero")).click()
+      button(top(), "Save").click()
+      await settle()
+      sourcesBtn(row(d, "zero")).click()
+      set(search(top()), "ofer")
+      key(search(top()), "Enter")
+      button(top(), "Save").click()
+      await settle()
+      expect(writes(calls)).toEqual([
+         { path: "/api/categories/0", method: "PUT", body: { name: "zero", description: "" } },
+         { path: "/api/categories/0", method: "PUT", body: { tags: ["ofertas"], feeds: [] } },
+      ])
+   })
+
+   it("clicking a branch's name opens Edit: name, description with its hint, Delete; Save PUTs both texts only", async () => {
+      const calls = stubFetch({ snap: snap([held(TREE[0], ["ofertas"], [7]), TREE[1], TREE[2]]) })
+      await showCategoriesDialog()
+      nameBtn(row(dialogs()[0], "ofertas")).click()
+      const ed = top()
+      expect(ed.querySelector("h3")!.textContent).toBe("Edit branch")
+      expect(field(ed, "name").value).toBe("ofertas")
+      const desc = ed.querySelector<HTMLTextAreaElement>("#c_desc")!
+      expect(desc.tagName).toBe("TEXTAREA")
+      expect(desc.value).toBe("deals and offers")
+      expect(Number(desc.rows)).toBeGreaterThan(1)
+      expect(ed.querySelector('label[for="c_desc"]')).not.toBeNull()
+      expect(ed.querySelector(".desc-hint")!.textContent).toContain("Claude reads")
+      expect(button(ed, "Delete")).toBeTruthy()
+      expect(ed.querySelector("select")).toBeNull()
+      set(field(ed, "name"), "deals")
+      set(field(ed, "description"), "bargains")
+      button(ed, "Save").click()
+      await settle()
+      // The sources are the Sources popup's: Edit leaves them alone.
+      expect(writes(calls)).toEqual([
+         { path: "/api/categories/1", method: "PUT", body: { name: "deals", description: "bargains" } },
+      ])
+      expect(refresh.requestRefresh).toHaveBeenCalled()
+   })
+
+   it("Add carries the same description hint", async () => {
+      stubFetch({ snap: snap(TREE) })
+      await showCategoriesDialog()
+      addBtn(row(dialogs()[0], "tech")).click()
+      expect(top().querySelector(".desc-hint")!.textContent).toContain("Claude reads")
+   })
+
+   it("Delete in Edit asks first, naming the branch and how many articles leave, then DELETEs", async () => {
+      const calls = stubFetch({ snap: snap(TREE) }, () => json(200, { status: "deleted", hits: 512 }))
+      await showCategoriesDialog()
+      const d = dialogs()[0]
+      nameBtn(row(d, "ofertas")).click()
+      const ed = top()
+      button(ed, "Delete").click()
+      await settle()
+      let ask = top()
+      expect(ask.className).toContain("confirm-dialog")
+      expect(ask.querySelector(".confirm-msg")!.textContent).toContain("ofertas")
+      expect(ask.querySelector(".confirm-msg")!.textContent).toContain("512 articles leave this lane")
+      button(ask, "Cancel").click()
+      await settle()
+      expect(writes(calls)).toEqual([])
+      expect(ed.isConnected).toBe(true)
+
+      button(ed, "Delete").click()
+      await settle()
+      ask = top()
+      button(ask, "Delete").click()
+      await settle()
+      expect(writes(calls)).toEqual([{ path: "/api/categories/1", method: "DELETE", body: undefined }])
+      expect(ed.isConnected).toBe(false)
+      expect(dialogs()).toEqual([d])
+      expect(refresh.requestRefresh).toHaveBeenCalled()
+      expect(document.querySelector(".srr-mdlg-notice")?.textContent).toContain("ofertas")
+   })
+
+   it("after a delete the focus goes to the parent's row, else the next row, else the previous, else Whole tree's ＋", async () => {
+      const four = [
+         cat(1, -1, "ofertas", 0, 1),
+         cat(2, 1, "ropa", 0, 1),
+         cat(3, -1, "tech", 1, 1),
+         cat(4, -1, "zeta", 2, 1),
+      ]
+      const cur = { snap: snap(four) }
+      stubFetch(cur, () => json(200, { status: "deleted", hits: 0 }))
+      await showCategoriesDialog()
+      const d = dialogs()[0]
+      const del = async (name: string, left: CategoryView[]) => {
+         nameBtn(row(d, name)).click()
+         button(top(), "Delete").click()
+         await settle()
+         cur.snap = snap(left)
+         button(top(), "Delete").click()
+         await settle()
+         expect(dialogs()).toEqual([d])
+         expect(rows(d).map(nameOf)).toEqual(["Whole tree", ...left.map((c) => c.name), "No category"])
+      }
+      await del("ropa", [four[0], four[2], four[3]])
+      expect(document.activeElement).toBe(nameBtn(row(d, "ofertas")))
+      await del("ofertas", [four[2], four[3]])
+      expect(document.activeElement).toBe(nameBtn(row(d, "tech")))
+      await del("zeta", [four[2]])
+      expect(document.activeElement).toBe(nameBtn(row(d, "tech")))
+      await del("tech", [])
+      expect(document.activeElement).toBe(addBtn(row(d, "Whole tree")))
    })
 
    it("a 400 shows the server's message in the editor and keeps it open", async () => {
       const calls = stubFetch({ snap: snap(TREE) }, () => json(400, { error: "name already used here" }))
       await showCategoriesDialog()
-      button(dialogs()[0], "Add branch").click()
-      const ed = dialogs()[1]
-      set(field(ed, "name"), "Sport")
+      addBtn(row(dialogs()[0], "Whole tree")).click()
+      const ed = top()
+      set(field(ed, "name"), "tech")
       button(ed, "Save").click()
       await settle()
       expect(ed.isConnected).toBe(true)
@@ -237,8 +609,8 @@ describe("showCategoriesDialog", () => {
    it("pre-checks an empty name and a slash without a request", async () => {
       const calls = stubFetch({ snap: snap(TREE) })
       await showCategoriesDialog()
-      button(dialogs()[0], "Add branch").click()
-      const ed = dialogs()[1]
+      addBtn(row(dialogs()[0], "Whole tree")).click()
+      const ed = top()
       button(ed, "Save").click()
       await settle()
       expect(ed.querySelector(".formerr")!.textContent).not.toBe("")
@@ -252,8 +624,8 @@ describe("showCategoriesDialog", () => {
    it("counts the trimmed description in code points, as the server does", async () => {
       const calls = stubFetch({ snap: snap(TREE) })
       await showCategoriesDialog()
-      button(dialogs()[0], "Add branch").click()
-      const ed = dialogs()[1]
+      addBtn(row(dialogs()[0], "Whole tree")).click()
+      const ed = top()
       set(field(ed, "name"), "Emoji")
       // 400 code points, 800 UTF-16 units, and spaces the save trims.
       const desc = "🎉".repeat(400)
@@ -273,394 +645,329 @@ describe("showCategoriesDialog", () => {
    it("refuses a description over 600 code points without a request", async () => {
       const calls = stubFetch({ snap: snap(TREE) })
       await showCategoriesDialog()
-      button(dialogs()[0], "Add branch").click()
-      const ed = dialogs()[1]
-      set(field(ed, "name"), "Emoji")
+      nameBtn(row(dialogs()[0], "tech")).click()
+      const ed = top()
       set(field(ed, "description"), "🎉".repeat(601))
       button(ed, "Save").click()
       await settle()
       expect(ed.querySelector(".formerr")!.textContent).toContain("600")
       expect(writes(calls)).toEqual([])
    })
+})
 
-   it("editing a branch saves its name and description with a PUT", async () => {
-      const calls = stubFetch({ snap: snap(TREE) })
-      await showCategoriesDialog()
-      const d = dialogs()[0]
-      rowBtn(rows(d)[1], "Edit").click()
-      const ed = dialogs()[1]
-      expect(ed.querySelector("h3")!.textContent).toBe("Edit branch")
-      expect(field(ed, "name").value).toBe("Physics")
-      set(field(ed, "description"), "matter and energy")
-      button(ed, "Save").click()
-      await settle()
-      expect(writes(calls)).toEqual([
-         {
-            path: "/api/categories/2",
-            method: "PUT",
-            body: { name: "Physics", description: "matter and energy", tags: [], feeds: [] },
-         },
-      ])
-      expect(refresh.requestRefresh).toHaveBeenCalled()
-   })
-
-   it("the description is a several-line textarea holding the branch's description", async () => {
-      stubFetch({ snap: snap(TREE) })
-      await showCategoriesDialog()
-      rowBtn(rows(dialogs()[0])[0], "Edit").click()
-      const ed = dialogs()[1]
-      const desc = ed.querySelector<HTMLTextAreaElement>("#c_desc")!
-      expect(desc.tagName).toBe("TEXTAREA")
-      expect(desc.value).toBe("natural science")
-      expect(Number(desc.rows)).toBeGreaterThan(1)
-      expect(ed.querySelector('label[for="c_desc"]')).not.toBeNull()
-   })
-
-   it("↑ and ↓ move a branch among its siblings only, one PUT of its new place each", async () => {
-      const calls = stubFetch({ snap: snap(TREE) })
-      await showCategoriesDialog()
-      const d = dialogs()[0]
-      const r = rows(d)
-      // First of its siblings: no ↑; last: no ↓. A parent never moves into a child's level.
-      expect(rowBtn(r[1], "Move up").disabled).toBe(true)
-      expect(rowBtn(r[2], "Move down").disabled).toBe(true)
-      expect(rowBtn(r[0], "Move up").disabled).toBe(true)
-      expect(rowBtn(r[3], "Move down").disabled).toBe(true)
-      // pos is a place among the siblings, which the server renumbers around
-      // the moved branch (D136): Biology, second, goes to 0.
-      rowBtn(r[2], "Move up").click()
-      await settle()
-      expect(writes(calls)).toEqual([{ path: "/api/categories/3", method: "PUT", body: { pos: 0 } }])
-      expect(refresh.requestRefresh).toHaveBeenCalled()
-
-      calls.length = 0
-      rowBtn(rows(d)[0], "Move down").click()
-      await settle()
-      expect(writes(calls)).toEqual([{ path: "/api/categories/1", method: "PUT", body: { pos: 1 } }])
-   })
-
-   it("a failed move shows the message and redraws from the re-read snapshot", async () => {
+describe("the Sources popup (D139)", () => {
+   it("typing suggests a tag with its feed count; Enter adds it, ✕ removes it, Save PUTs both lists", async () => {
       const cur = { snap: snap(TREE) }
-      const calls = stubFetch(cur, () => json(404, { error: "no such branch" }))
-      await showCategoriesDialog()
-      const d = dialogs()[0]
-      // What the server holds meanwhile: another client put Biology first.
-      cur.snap = snap([TREE[0], cat(3, 1, "Biology", 0, 8), cat(2, 1, "Physics", 1, 12), TREE[3]])
-      rowBtn(rows(d)[2], "Move up").click()
-      await settle()
-      expect(writes(calls)).toHaveLength(1)
-      expect(document.querySelector(".srr-mdlg-notice")?.textContent).toContain("no such branch")
-      expect(refresh.requestRefresh).toHaveBeenCalledTimes(1)
-      expect(rows(d).map((tr) => tr.querySelector("td")!.textContent)).toEqual([
-         "Science",
-         "Biology",
-         "Physics",
-         "Sport",
-      ])
-   })
-
-   it("Delete asks inside the dialog, naming the branch and how many articles leave, then DELETEs", async () => {
-      const calls = stubFetch({ snap: snap(TREE) }, () => json(200, { status: "deleted", hits: 30 }))
-      await showCategoriesDialog()
-      const d = dialogs()[0]
-      rowBtn(rows(d)[0], "Delete").click()
-      await settle()
-      const ask = dialogs()[1]
-      expect(ask.className).toContain("confirm-dialog")
-      expect(ask.querySelector(".confirm-msg")!.textContent).toContain("Science")
-      expect(ask.querySelector(".confirm-msg")!.textContent).toContain("30 articles leave this lane")
-      expect(writes(calls)).toEqual([])
-      button(ask, "Cancel").click()
-      await settle()
-      expect(writes(calls)).toEqual([])
-
-      rowBtn(rows(d)[0], "Delete").click()
-      await settle()
-      button(dialogs()[1], "Delete").click()
-      await settle()
-      expect(writes(calls)).toEqual([{ path: "/api/categories/1", method: "DELETE", body: undefined }])
-      expect(refresh.requestRefresh).toHaveBeenCalled()
-      expect(document.querySelector(".srr-mdlg-notice")?.textContent).toContain("Science")
-   })
-
-   it("shows the sorting status: off, ok with last success, error with the unsortable count", async () => {
-      const now = Math.floor(Date.now() / 1000)
-      const cur = { snap: snap(TREE, { enabled: false }) }
-      stubFetch(cur)
-      await showCategoriesDialog()
-      let d = dialogs()[0]
-      expect(d.querySelector(".sorting-status")!.textContent).toContain("off")
-      button(d, "Close").click()
-
-      invalidate()
-      cur.snap = snap(TREE, {
-         last_ok: now - 7200,
-         model: "claude-test",
-         calls: 3,
-         input_tokens: 100,
-         output_tokens: 20,
-      })
-      cur.snap.tree_sources = { tags: ["tech"], feeds: [] } // sources claimed: the sorter's own health shows
-      await showCategoriesDialog()
-      d = dialogs()[0]
-      const text = d.querySelector(".sorting-status")!.textContent!
-      expect(text).toContain("ok")
-      expect(text).toContain("2h ago")
-      expect(text).toContain("claude-test")
-      expect(text).toContain("3 calls")
-      button(d, "Close").click()
-
-      invalidate()
-      cur.snap = snap(TREE, {
-         last_ok: now - 7200,
-         last_failure: now - 60,
-         failures: 2,
-         last_error: "overloaded",
-         unsortable: 4,
-      })
-      cur.snap.tree_sources = { tags: ["tech"], feeds: [] }
-      await showCategoriesDialog()
-      d = dialogs()[0]
-      const bad = d.querySelector(".sorting-status")!.textContent!
-      expect(bad).toContain("overloaded")
-      expect(bad).toContain("4 unsortable")
-   })
-})
-
-describe("category sources (D137)", () => {
-   const held = (c: CategoryView, tags: string[], feeds: number[]): CategoryView => ({ ...c, tags, feeds })
-   const chips = (ed: HTMLElement) => [...ed.querySelectorAll<HTMLButtonElement>(".sources-tags button.chip")]
-   const chip = (ed: HTMLElement, tag: string) => chips(ed).find((b) => b.textContent === tag)!
-   const feedBox = (ed: HTMLElement, title: string) =>
-      [...ed.querySelectorAll<HTMLLabelElement>(".sources-feeds label")]
-         .find((l) => l.textContent === title)!
-         .querySelector("input")!
-
-   it("saving sends the chosen tags and feeds, both lists, on POST and on PUT", async () => {
-      const calls = stubFetch({ snap: snap(TREE) })
-      await showCategoriesDialog()
-      button(dialogs()[0], "Add branch").click()
-      let ed = dialogs()[1]
-      // The untagged bucket is no chip.
-      expect(chips(ed).map((b) => b.textContent)).toEqual(["ofertas", "tech"])
-      set(field(ed, "name"), "Deals")
-      chip(ed, "ofertas").click()
-      feedBox(ed, "Loose").click()
-      button(ed, "Save").click()
-      await settle()
-      expect(writes(calls)).toEqual([
-         {
-            path: "/api/categories",
-            method: "POST",
-            body: { parent: -1, name: "Deals", description: "", tags: ["ofertas"], feeds: [9] },
-         },
-      ])
-      calls.length = 0
-      rowBtn(rows(dialogs()[0])[3], "Edit").click()
-      ed = dialogs()[1]
-      button(ed, "Save").click()
-      await settle()
-      expect(writes(calls)).toEqual([
-         { path: "/api/categories/4", method: "PUT", body: { name: "Sport", description: "", tags: [], feeds: [] } },
-      ])
-   })
-
-   it("keeps keyboard focus on a tag chip it toggles, and the other chips untouched", async () => {
-      stubFetch({ snap: snap(TREE) })
-      await showCategoriesDialog()
-      button(dialogs()[0], "Add branch").click()
-      const ed = dialogs()[1]
-      const [first, second] = chips(ed)
-      first.focus()
-      first.click()
-      expect(document.activeElement).toBe(first)
-      expect(chips(ed)[0]).toBe(first)
-      expect(chips(ed)[1]).toBe(second)
-      expect(first.classList.contains("active")).toBe(true)
-      expect(first.getAttribute("aria-pressed")).toBe("true")
-      expect(second.getAttribute("aria-pressed")).toBe("false")
-      first.click()
-      expect(first.classList.contains("active")).toBe(false)
-      expect(first.getAttribute("aria-pressed")).toBe("false")
-   })
-
-   it("feed id 0 is a source like any other: sent, shown checked, named in the table", async () => {
-      const zero = { ...snap(TREE), feeds: [feed(0, "Zeroth"), ...FEEDS] }
-      const cur = { snap: zero }
       const calls = stubFetch(cur)
       await showCategoriesDialog()
-      button(dialogs()[0], "Add branch").click()
-      let ed = dialogs()[1]
-      set(field(ed, "name"), "Deals")
-      feedBox(ed, "Zeroth").click()
-      button(ed, "Save").click()
-      await settle()
-      expect(writes(calls)[0].body).toEqual({ parent: -1, name: "Deals", description: "", tags: [], feeds: [0] })
-      button(dialogs()[0], "Close").click()
-
-      invalidate()
-      cur.snap = { ...zero, categories: [held(TREE[0], [], [0]), ...TREE.slice(1)] }
-      await showCategoriesDialog()
-      const r = rows(dialogs()[0])
-      expect(r[0].querySelector("td.branch .sources")!.textContent).toBe("feeds: Zeroth")
-      rowBtn(r[0], "Edit").click()
-      ed = dialogs()[1]
-      expect(feedBox(ed, "Zeroth").checked).toBe(true)
-      expect(feedBox(ed, "Loose").checked).toBe(false)
-   })
-
-   it("reopening shows the held sources selected, and they stay selectable", async () => {
-      stubFetch({ snap: snap([held(TREE[0], ["ofertas"], [7]), ...TREE.slice(1)]) })
-      await showCategoriesDialog()
-      rowBtn(rows(dialogs()[0])[0], "Edit").click()
-      const ed = dialogs()[1]
-      expect(chip(ed, "ofertas").getAttribute("aria-pressed")).toBe("true")
-      expect(chip(ed, "ofertas").disabled).toBe(false)
-      expect(chip(ed, "tech").getAttribute("aria-pressed")).toBe("false")
-      expect(feedBox(ed, "Ofertitas").checked).toBe(true)
-      expect(feedBox(ed, "Ofertitas").disabled).toBe(false)
-      expect(feedBox(ed, "Loose").checked).toBe(false)
-   })
-
-   it("a source another branch holds is disabled and titled with that branch's path", async () => {
-      const tree = [TREE[0], held(TREE[1], ["tech"], [8]), TREE[2], TREE[3]]
-      stubFetch({ snap: snap(tree) })
-      await showCategoriesDialog()
-      rowBtn(rows(dialogs()[0])[3], "Edit").click()
-      const ed = dialogs()[1]
-      expect(chip(ed, "tech").disabled).toBe(true)
-      expect(chip(ed, "tech").title).toBe("source of Science/Physics")
-      expect(chip(ed, "ofertas").disabled).toBe(false)
-      expect(feedBox(ed, "Gizmo Weekly").disabled).toBe(true)
-      expect(feedBox(ed, "Gizmo Weekly").title).toBe("source of Science/Physics")
-      expect(feedBox(ed, "Loose").disabled).toBe(false)
-   })
-
-   it("the table shows a muted sources line only for a branch with sources", async () => {
-      stubFetch({ snap: snap([held(TREE[0], ["ofertas"], [7]), ...TREE.slice(1)]) })
-      await showCategoriesDialog()
-      const r = rows(dialogs()[0])
-      const line = r[0].querySelector<HTMLElement>("td.branch .sources")!
-      expect(line.textContent).toBe("tags: ofertas · feeds: Ofertitas")
-      expect(line.classList.contains("muted")).toBe(true)
-      expect(r.slice(1).map((tr) => tr.querySelector(".sources"))).toEqual([null, null, null])
-   })
-})
-
-describe("the whole tree's sources (D138)", () => {
-   const held = (c: CategoryView, tags: string[], feeds: number[]): CategoryView => ({ ...c, tags, feeds })
-   const section = (d: HTMLElement) => d.querySelector<HTMLElement>(".tree-sources")!
-   const chip = (root: HTMLElement, tag: string) =>
-      [...root.querySelectorAll<HTMLButtonElement>(".sources-tags button.chip")].find((b) => b.textContent === tag)!
-
-   it("saving the section sends both lists to PUT /api/category-sources", async () => {
-      const calls = stubFetch({ snap: snap(TREE, {}, { tags: ["tech"], feeds: [] }) })
-      await showCategoriesDialog()
       const d = dialogs()[0]
-      expect(section(d).querySelector("h4")!.textContent).toBe("Sorted over the whole tree")
-      expect(chip(section(d), "tech").getAttribute("aria-pressed")).toBe("true")
-      chip(section(d), "ofertas").click()
-      const box = [...section(d).querySelectorAll<HTMLLabelElement>(".sources-feeds label")]
-         .find((l) => l.textContent === "Loose")!
-         .querySelector("input")!
-      box.click()
-      button(section(d), "Save sources").click()
-      await settle()
-      expect(writes(calls)).toEqual([
-         { path: "/api/category-sources", method: "PUT", body: { tags: ["tech", "ofertas"], feeds: [9] } },
-      ])
-   })
-
-   it("a tag a branch holds is disabled in the section, titled with the branch's path", async () => {
-      const tree = [TREE[0], held(TREE[1], ["tech"], [8]), TREE[2], TREE[3]]
-      stubFetch({ snap: snap(tree) })
-      await showCategoriesDialog()
-      const s = section(dialogs()[0])
-      expect(chip(s, "tech").disabled).toBe(true)
-      expect(chip(s, "tech").title).toBe("source of Science/Physics")
-      expect(chip(s, "ofertas").disabled).toBe(false)
-   })
-
-   it("a tag the tree holds is disabled in a branch editor, titled the whole tree", async () => {
-      stubFetch({ snap: snap(TREE, {}, { tags: ["tech"], feeds: [8] }) })
-      await showCategoriesDialog()
-      rowBtn(rows(dialogs()[0])[3], "Edit").click()
-      const ed = dialogs()[1]
-      expect(chip(ed, "tech").disabled).toBe(true)
-      expect(chip(ed, "tech").title).toBe("source of the whole tree")
-      const feed8 = [...ed.querySelectorAll<HTMLLabelElement>(".sources-feeds label")].find(
-         (l) => l.textContent === "Gizmo Weekly",
-      )!
-      expect(feed8.querySelector("input")!.disabled).toBe(true)
-      expect(feed8.title).toBe("source of the whole tree")
-   })
-
-   it("a tag ticked in the section survives a redraw (a branch move), until the section saves", async () => {
-      const calls = stubFetch({ snap: snap(TREE) })
-      await showCategoriesDialog()
-      chip(section(dialogs()[0]), "tech").click()
-      rowBtn(rows(dialogs()[0])[3], "Move up").click()
-      await settle()
-      const s = section(dialogs()[0])
-      expect(chip(s, "tech").getAttribute("aria-pressed")).toBe("true")
-      calls.length = 0
-      button(s, "Save sources").click()
-      await settle()
-      expect(writes(calls)[0].body).toEqual({ tags: ["tech"], feeds: [] })
-   })
-
-   it("feed id 0 chosen in the section is sent and shown checked after reopening", async () => {
-      const zero = { ...snap(TREE), feeds: [feed(0, "Zeroth"), ...FEEDS] }
-      const cur = { snap: zero }
-      const calls = stubFetch(cur)
-      await showCategoriesDialog()
-      const box = (d: HTMLElement) =>
-         [...section(d).querySelectorAll<HTMLLabelElement>(".sources-feeds label")]
-            .find((l) => l.textContent === "Zeroth")!
-            .querySelector("input")!
-      box(dialogs()[0]).click()
-      button(section(dialogs()[0]), "Save sources").click()
-      await settle()
-      expect(writes(calls)[0].body).toEqual({ tags: [], feeds: [0] })
-      button(dialogs()[0], "Close").click()
-      invalidate()
-      cur.snap = { ...zero, tree_sources: { tags: [], feeds: [0] } }
-      await showCategoriesDialog()
-      expect(box(dialogs()[0]).checked).toBe(true)
-   })
-
-   it("a config error stays visible with no sources; a stale last error does not", () => {
-      expect(sortingSummary({ ...SORTING, config_error: "no key" }, true)).toBe("no key · no sources")
-      expect(sortingSummary({ ...SORTING, failures: 1, last_error: "overloaded" }, true)).toBe(
-         "overloaded · no sources",
+      sourcesBtn(row(d, "tech")).click()
+      const pop = top()
+      expect(pop.className).toContain("category-sources")
+      expect(pop.querySelector("h3")!.textContent).toBe("Sources of tech")
+      expect(pop.querySelector(".sources-explain")!.textContent).toBe(
+         "Articles of these tags and feeds are sorted only inside this branch. Anything no source claims is never sorted.",
       )
-      expect(sortingSummary({ ...SORTING, failures: 1 }, true)).toBe("failing · no sources")
+      const box = search(pop)
+      expect(box.placeholder).toBe("Add a tag or feed…")
+      expect(document.activeElement).toBe(box)
+      expect(chips(pop)).toEqual([])
+      // Nothing is suggested before a letter is typed.
+      expect(options(pop)).toEqual([])
+
+      set(box, "ofer")
+      const tag = option(pop, "ofertas")
+      expect(tag.querySelector(".meta")!.textContent).toBe("tag · 2 feeds")
+      // A feed whose title matches comes with its tag.
+      expect(option(pop, "Ofertitas").querySelector(".meta")!.textContent).toBe("feed · ofertas")
+      expect(options(pop).map((o) => o.querySelector(".label")!.textContent)).toEqual(["ofertas", "Ofertitas"])
+      expect(active(pop)).toBe("ofertas")
+      const enter = key(box, "Enter")
+      expect(enter.defaultPrevented).toBe(true)
+      expect(chips(pop)).toEqual(["ofertas"])
+      // The box empties, keeps the focus, and the chosen tag is no suggestion any more.
+      expect(box.value).toBe("")
+      expect(document.activeElement).toBe(box)
+      set(box, "ofer")
+      expect(options(pop).map((o) => o.querySelector(".label")!.textContent)).toEqual(["Ofertitas"])
+      set(box, "")
+
+      set(box, "giz")
+      key(box, "Enter")
+      expect(chips(pop)).toEqual(["ofertas", "Gizmo Daily"])
+      chipX(pop, "Gizmo Daily").click()
+      expect(chips(pop)).toEqual(["ofertas"])
+
+      cur.snap = snap([TREE[0], TREE[1], held(TREE[2], ["ofertas"], [])])
+      button(pop, "Save").click()
+      await settle()
+      expect(writes(calls)).toEqual([
+         { path: "/api/categories/3", method: "PUT", body: { tags: ["ofertas"], feeds: [] } },
+      ])
+      expect(pop.isConnected).toBe(false)
+      expect(refresh.requestRefresh).toHaveBeenCalledTimes(1)
+      expect(sourcesBtn(row(d, "tech")).textContent).toBe("Sources (1)")
+      expect(document.activeElement).toBe(sourcesBtn(row(d, "tech")))
    })
 
-   it("the empty note shows only when nothing is claimed anywhere", async () => {
-      const note = "Nothing is sorted until you add a tag or feed here or to a branch."
-      const cur = { snap: snap(TREE) }
-      stubFetch(cur)
+   it("the Whole tree's popup says anywhere in the tree and saves to /api/category-sources", async () => {
+      const calls = stubFetch({ snap: snap(TREE, {}, { tags: ["gadgets"], feeds: [] }) })
       await showCategoriesDialog()
-      expect(dialogs()[0].textContent).toContain(note)
-      button(dialogs()[0], "Close").click()
-      invalidate()
-      cur.snap = snap(TREE, {}, { tags: ["tech"], feeds: [] })
-      await showCategoriesDialog()
-      expect(dialogs()[0].textContent).not.toContain(note)
-      button(dialogs()[0], "Close").click()
-      invalidate()
-      cur.snap = snap([held(TREE[0], [], [7]), ...TREE.slice(1)])
-      await showCategoriesDialog()
-      expect(dialogs()[0].textContent).not.toContain(note)
+      sourcesBtn(row(dialogs()[0], "Whole tree")).click()
+      const pop = top()
+      expect(pop.querySelector("h3")!.textContent).toBe("Sources of the whole tree")
+      expect(pop.querySelector(".sources-explain")!.textContent).toBe(
+         "Articles of these tags and feeds are sorted anywhere in the tree. Anything no source claims is never sorted.",
+      )
+      expect(chips(pop)).toEqual(["gadgets"])
+      set(search(pop), "loo")
+      option(pop, "Loose").click()
+      expect(chips(pop)).toEqual(["gadgets", "Loose"])
+      button(pop, "Save").click()
+      await settle()
+      expect(writes(calls)).toEqual([
+         { path: "/api/category-sources", method: "PUT", body: { tags: ["gadgets"], feeds: [10] } },
+      ])
    })
 
-   it("the status line says no sources when enabled and nothing is claimed", async () => {
+   it("a source another branch holds shows in <path>, greyed, and cannot be picked by click or by keyboard", async () => {
+      const tree = [TREE[0], held(TREE[1], ["gadgets"], [8]), TREE[2]]
+      const calls = stubFetch({ snap: snap(tree) })
+      await showCategoriesDialog()
+      sourcesBtn(row(dialogs()[0], "tech")).click()
+      const pop = top()
+      const box = search(pop)
+      set(box, "gadg")
+      const li = option(pop, "gadgets")
+      expect(li.textContent).toContain("in ofertas/ropa")
+      expect(li.getAttribute("aria-disabled")).toBe("true")
+      expect(li.classList.contains("held")).toBe(true)
+      li.click()
+      expect(chips(pop)).toEqual([])
+      // Every match is held: the note says where, to a screen reader too.
+      const note = pop.querySelector(".suggest-note")!
+      expect(note.getAttribute("aria-live")).toBe("polite")
+      expect(note.textContent).toBe("gadgets is a source of ofertas/ropa")
+      // The only match is held: no option is active, and Enter adds nothing.
+      expect(active(pop)).toBeUndefined()
+      key(box, "ArrowDown")
+      expect(active(pop)).toBeUndefined()
+      key(box, "Enter")
+      expect(chips(pop)).toEqual([])
+
+      // A held feed between free ones: the arrows step over it.
+      set(box, "a")
+      expect(options(pop).map((o) => o.querySelector(".label")!.textContent)).toEqual([
+         "gadgets",
+         "ofertas",
+         "Ofertitas",
+         "Rebajas Diarias",
+         "Gizmo Daily",
+      ])
+      expect(option(pop, "Rebajas Diarias").textContent).toContain("in ofertas/ropa")
+      expect(active(pop)).toBe("ofertas")
+      key(box, "ArrowDown")
+      expect(active(pop)).toBe("Ofertitas")
+      key(box, "ArrowDown")
+      expect(active(pop)).toBe("Gizmo Daily")
+      key(box, "ArrowDown")
+      expect(active(pop)).toBe("Gizmo Daily")
+      key(box, "ArrowUp")
+      expect(active(pop)).toBe("Ofertitas")
+      key(box, "ArrowUp")
+      key(box, "ArrowUp")
+      expect(active(pop)).toBe("ofertas")
+      key(box, "ArrowDown")
+      key(box, "Enter")
+      expect(chips(pop)).toEqual(["Ofertitas"])
+      button(pop, "Save").click()
+      await settle()
+      expect(writes(calls)).toEqual([{ path: "/api/categories/3", method: "PUT", body: { tags: [], feeds: [7] } }])
+   })
+
+   it("when several matches are all held the note says so; a free match clears it", async () => {
+      const tree = [TREE[0], held(TREE[1], [], [20, 21]), TREE[2]]
+      stubFetch({ snap: { ...snap(tree), feeds: [...FEEDS, feed(20, "Held One"), feed(21, "Held Two")] } })
+      await showCategoriesDialog()
+      sourcesBtn(row(dialogs()[0], "tech")).click()
+      const pop = top()
+      const note = pop.querySelector(".suggest-note")!
+      expect(note.getAttribute("aria-live")).toBe("polite")
+      expect(note.textContent).toBe("")
+      set(search(pop), "held")
+      expect(note.textContent).toBe("Every match is a source elsewhere")
+      set(search(pop), "gizmo")
+      expect(note.textContent).toBe("")
+      set(search(pop), "nothing like it")
+      expect(note.textContent).toBe("No tag or feed matches.")
+   })
+
+   it("in a branch's popup, a source of the tree shows in the whole tree; in the tree's, a branch's shows its path", async () => {
+      const tree = [TREE[0], TREE[1], held(TREE[2], [], [9])]
+      stubFetch({ snap: snap(tree, {}, { tags: ["ofertas"], feeds: [] }) })
+      await showCategoriesDialog()
+      const d = dialogs()[0]
+      sourcesBtn(row(d, "ropa")).click()
+      let pop = top()
+      set(search(pop), "ofertas")
+      expect(option(pop, "ofertas").textContent).toContain("in the whole tree")
+      expect(option(pop, "ofertas").getAttribute("aria-disabled")).toBe("true")
+      button(pop, "Cancel").click()
+
+      sourcesBtn(row(d, "Whole tree")).click()
+      pop = top()
+      set(search(pop), "gizmo")
+      expect(option(pop, "Gizmo Daily").textContent).toContain("in tech")
+      expect(option(pop, "Gizmo Daily").getAttribute("aria-disabled")).toBe("true")
+   })
+
+   it("the branch's own sources are its chips, and one the store no longer lists can still be removed", async () => {
+      const tree = [held(TREE[0], ["gone", "ofertas"], [7]), TREE[1], TREE[2]]
+      const calls = stubFetch({ snap: snap(tree) })
+      await showCategoriesDialog()
+      sourcesBtn(row(dialogs()[0], "ofertas")).click()
+      const pop = top()
+      expect(chips(pop)).toEqual(["gone", "ofertas", "Ofertitas"])
+      chipX(pop, "gone").click()
+      button(pop, "Save").click()
+      await settle()
+      expect(writes(calls)).toEqual([
+         { path: "/api/categories/1", method: "PUT", body: { tags: ["ofertas"], feeds: [7] } },
+      ])
+   })
+
+   it("✕ hands the focus to the next chip's ✕, then the previous one's, then the search box", async () => {
+      stubFetch({ snap: snap([held(TREE[0], ["gadgets", "ofertas"], [7]), TREE[1], TREE[2]]) })
+      await showCategoriesDialog()
+      sourcesBtn(row(dialogs()[0], "ofertas")).click()
+      const pop = top()
+      chipX(pop, "gadgets").focus()
+      chipX(pop, "gadgets").click()
+      expect(document.activeElement).toBe(chipX(pop, "ofertas"))
+      chipX(pop, "Ofertitas").click()
+      expect(document.activeElement).toBe(chipX(pop, "ofertas"))
+      chipX(pop, "ofertas").click()
+      expect(chips(pop)).toEqual([])
+      expect(document.activeElement).toBe(search(pop))
+   })
+
+   it("feed id 0 can be found by its title, added, saved and counted", async () => {
+      const zero = (cats: CategoryView[]) => ({ ...snap(cats), feeds: [feed(0, "Zeroth"), ...FEEDS] })
+      const cur = { snap: zero(TREE) }
+      const calls = stubFetch(cur)
+      await showCategoriesDialog()
+      const d = dialogs()[0]
+      sourcesBtn(row(d, "tech")).click()
+      const pop = top()
+      set(search(pop), "zero")
+      expect(option(pop, "Zeroth").querySelector(".meta")!.textContent).toBe("feed")
+      key(search(pop), "Enter")
+      expect(chips(pop)).toEqual(["Zeroth"])
+      cur.snap = zero([TREE[0], TREE[1], held(TREE[2], [], [0])])
+      button(pop, "Save").click()
+      await settle()
+      expect(writes(calls)).toEqual([{ path: "/api/categories/3", method: "PUT", body: { tags: [], feeds: [0] } }])
+      expect(sourcesBtn(row(d, "tech")).textContent).toBe("Sources (1)")
+      sourcesBtn(row(d, "tech")).click()
+      expect(chips(top())).toEqual(["Zeroth"])
+   })
+
+   it("Cancel discards what was picked", async () => {
+      const calls = stubFetch({ snap: snap(TREE) })
+      await showCategoriesDialog()
+      const d = dialogs()[0]
+      sourcesBtn(row(d, "tech")).click()
+      let pop = top()
+      set(search(pop), "ofer")
+      key(search(pop), "Enter")
+      expect(chips(pop)).toEqual(["ofertas"])
+      button(pop, "Cancel").click()
+      expect(pop.isConnected).toBe(false)
+      expect(writes(calls)).toEqual([])
+      sourcesBtn(row(d, "tech")).click()
+      pop = top()
+      expect(chips(pop)).toEqual([])
+   })
+
+   it("Escape closes the open suggestions first, then the popup", async () => {
       stubFetch({ snap: snap(TREE) })
       await showCategoriesDialog()
-      expect(dialogs()[0].querySelector(".sorting-status .hint")!.textContent).toBe("off · no sources")
-      expect(sortingSummary(SORTING, true)).toBe("off · no sources")
-      expect(sortingSummary({ ...SORTING, enabled: false }, true)).toBe("off")
+      sourcesBtn(row(dialogs()[0], "tech")).click()
+      const pop = top()
+      const box = search(pop)
+      set(box, "ofer")
+      expect(options(pop)).toHaveLength(2)
+      expect(box.getAttribute("aria-expanded")).toBe("true")
+      key(box, "Escape")
+      expect(pop.isConnected).toBe(true)
+      expect(options(pop)).toEqual([])
+      expect(box.getAttribute("aria-expanded")).toBe("false")
+      key(box, "Escape")
+      expect(pop.isConnected).toBe(false)
+   })
+
+   it("ArrowDown on an empty box lists everything, capped, with what is left counted", async () => {
+      const many = Array.from({ length: 30 }, (_, i) => feed(100 + i, `Feed ${String(i).padStart(2, "0")}`))
+      stubFetch({ snap: { ...snap(TREE), feeds: many, tags: [{ tag: "", feeds: 30, articles: 0 }] } })
+      await showCategoriesDialog()
+      sourcesBtn(row(dialogs()[0], "tech")).click()
+      const pop = top()
+      key(search(pop), "ArrowDown")
+      expect(options(pop)).toHaveLength(12)
+      expect(active(pop)).toBe("Feed 00")
+      expect(pop.querySelector(".suggest-note")!.textContent).toBe("18 more: keep typing")
+   })
+
+   it("matches ignoring case and accents, and never offers the untagged bucket", async () => {
+      stubFetch({ snap: { ...snap(TREE), feeds: [...FEEDS, feed(11, "Electrónica Hoy", "tecnología")] } })
+      await showCategoriesDialog()
+      sourcesBtn(row(dialogs()[0], "tech")).click()
+      const pop = top()
+      set(search(pop), "ELECTRONICA")
+      expect(options(pop).map((o) => o.querySelector(".label")!.textContent)).toEqual(["Electrónica Hoy"])
+      expect(option(pop, "Electrónica Hoy").querySelector(".meta")!.textContent).toBe("feed · tecnología")
+      // Everything, listed: the tags are the named ones only, never the untagged bucket.
+      set(search(pop), "")
+      key(search(pop), "ArrowDown")
+      expect(
+         options(pop)
+            .filter((o) => o.dataset.kind === "tag")
+            .map((o) => o.querySelector(".label")!.textContent),
+      ).toEqual(["gadgets", "ofertas"])
+   })
+
+   it("a save whose re-read fails keeps the list it had, and the notice says the write landed", async () => {
+      const cur: { snap: OverviewView; down?: boolean } = { snap: snap(TREE) }
+      stubFetch(cur)
+      await showCategoriesDialog()
+      const d = dialogs()[0]
+      sourcesBtn(row(d, "tech")).click()
+      const pop = top()
+      set(search(pop), "ofer")
+      key(search(pop), "Enter")
+      cur.down = true
+      button(pop, "Save").click()
+      await settle()
+      expect(pop.isConnected).toBe(false)
+      // Not an empty tree that says nothing is sorted: the rows it showed.
+      expect(rows(d).map(nameOf)).toEqual(["Whole tree", "ofertas", "ropa", "tech", "No category"])
+      expect(d.querySelector(".srr-mdlg-notice")!.textContent).toContain("Updated the sources of tech")
+      expect(d.querySelector(".srr-mdlg-notice")!.textContent).toContain("could not be re-read")
+   })
+
+   it("a refused save shows the server's message in the popup and keeps it open", async () => {
+      const calls = stubFetch({ snap: snap(TREE) }, () => json(400, { error: "tag ofertas is a source of ropa" }))
+      await showCategoriesDialog()
+      sourcesBtn(row(dialogs()[0], "tech")).click()
+      const pop = top()
+      set(search(pop), "ofer")
+      key(search(pop), "Enter")
+      button(pop, "Save").click()
+      await settle()
+      expect(pop.isConnected).toBe(true)
+      expect(pop.querySelector(".formerr")!.textContent).toContain("tag ofertas is a source of ropa")
+      expect(chips(pop)).toEqual(["ofertas"])
+      expect(writes(calls)).toHaveLength(1)
    })
 })
 
@@ -677,5 +984,14 @@ describe("sortingSummary (the store card's Sorting line)", () => {
          "overloaded · 2 unsortable",
       )
       expect(sortingSummary({ ...SORTING, config_error: "no key" })).toBe("no key")
+   })
+   it("with no sources: off, unless a config error or a failing round shows first (D138)", () => {
+      expect(sortingSummary(SORTING, true)).toBe("off · no sources")
+      expect(sortingSummary({ ...SORTING, enabled: false }, true)).toBe("off")
+      expect(sortingSummary({ ...SORTING, config_error: "no key" }, true)).toBe("no key · no sources")
+      expect(sortingSummary({ ...SORTING, failures: 1, last_error: "overloaded" }, true)).toBe(
+         "overloaded · no sources",
+      )
+      expect(sortingSummary({ ...SORTING, failures: 1 }, true)).toBe("failing · no sources")
    })
 })

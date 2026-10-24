@@ -168,7 +168,6 @@ func TestUpdateCategory(t *testing.T) {
 		return ch, g1 - g0, c1 - c0
 	}
 	str := func(v string) *string { return &v }
-	pos := func(v int) *int { return &v }
 
 	if ch, dg, dc := update(CategoryPatch{Name: str("a2")}); !ch || dg != 1 || dc != 1 {
 		t.Errorf("rename: changed=%v dgen=%d dctv=%d", ch, dg, dc)
@@ -176,10 +175,7 @@ func TestUpdateCategory(t *testing.T) {
 	if ch, dg, dc := update(CategoryPatch{Description: str("d")}); !ch || dg != 1 || dc != 1 {
 		t.Errorf("describe: changed=%v dgen=%d dctv=%d", ch, dg, dc)
 	}
-	if ch, dg, dc := update(CategoryPatch{Pos: pos(9)}); !ch || dg != 1 || dc != 0 {
-		t.Errorf("pos: changed=%v dgen=%d dctv=%d", ch, dg, dc)
-	}
-	if ch, dg, dc := update(CategoryPatch{Name: str("a2"), Description: str("d"), Pos: pos(9)}); ch || dg != 0 || dc != 0 {
+	if ch, dg, dc := update(CategoryPatch{Name: str("a2"), Description: str("d")}); ch || dg != 0 || dc != 0 {
 		t.Errorf("identical: changed=%v dgen=%d dctv=%d", ch, dg, dc)
 	}
 	if err := s.Write(ctx, func(tx *Tx) error {
@@ -197,90 +193,63 @@ func TestUpdateCategory(t *testing.T) {
 	}
 }
 
-// storedPos is the stored pos of parent's live branches, in the tree's order,
-// as "name:pos".
-func storedPos(t *testing.T, s *Store, parent int64) []string {
+// placed lists the live categories as "name:pos", in the order Categories
+// returns them.
+func placed(t *testing.T, s *Store) []string {
 	t.Helper()
-	return queryStrings(t, s, `SELECT name || ':' || pos FROM categories
-WHERE parent = ? AND gone = 0 AND id >= 0 ORDER BY pos, id`, parent)
+	var got []string
+	for _, x := range listCats(t, s) {
+		got = append(got, fmt.Sprintf("%s:%d", x.Name, x.Pos))
+	}
+	return got
 }
 
-// setCatPos runs one UpdateCategory of pos alone and returns whether it
-// changed anything with the moves of gen and ctv.
-func setCatPos(t *testing.T, s *Store, id int64, pos int) (changed bool, dgen, dctv int64) {
-	t.Helper()
+// Siblings are ordered by (Fold(name), id), the place in that order is Pos,
+// and each parent's children are ordered on their own (D139).
+func TestCategoriesOrderAlphabetically(t *testing.T) {
+	s := openT(t, Options{})
+	p1 := addCat(t, s, TopLevel, "p1")
+	p2 := addCat(t, s, TopLevel, "p2")
+	for _, n := range []string{"deals", "Électronique", "cine2", "Cine", "apps"} {
+		addCat(t, s, p1, n)
+	}
+	// Épsilon is the fold's to place: byte order puts É after every ASCII
+	// letter, so after zed; folded, it is epsilon, between Alef and zed.
+	for _, n := range []string{"zed", "Épsilon", "Alef"} {
+		addCat(t, s, p2, n)
+	}
+	want := []string{"p1:0", "apps:0", "Cine:1", "cine2:2", "deals:3", "Électronique:4", "p2:1", "Alef:0", "Épsilon:1", "zed:2"}
+	if got := placed(t, s); !slices.Equal(got, want) {
+		t.Fatalf("Categories = %v, want %v", got, want)
+	}
+}
+
+// A rename re-sorts the branch among its siblings and still moves ctv and gen
+// (D139); the stored pos column is never read.
+func TestCategoryRenameReorders(t *testing.T) {
+	s := openT(t, Options{})
+	addCat(t, s, TopLevel, "alpha2")
+	z := addCat(t, s, TopLevel, "zeta")
+	addCat(t, s, TopLevel, "mid")
+	if got := catNames(t, s); !slices.Equal(got, []string{"alpha2", "mid", "zeta"}) {
+		t.Fatalf("before = %v", got)
+	}
 	g0, c0 := catCounters(t, s)
-	mustWrite(t, s, func(tx *Tx) (err error) {
-		changed, err = tx.UpdateCategory(ctx, id, CategoryPatch{Pos: &pos})
+	name := "alpha"
+	mustWrite(t, s, func(tx *Tx) error {
+		_, err := tx.UpdateCategory(ctx, z, CategoryPatch{Name: &name})
 		return err
 	})
 	g1, c1 := catCounters(t, s)
-	return changed, g1 - g0, c1 - c0
-}
-
-// pos is a 0-based place among the live siblings (D136, ruling
-// R29): setting it moves the branch to that place and renumbers its
-// siblings 0..n-1 in the new order, in the same transaction, so no two
-// share one; a place past the end is the last, one below 0 the first. A
-// reorder moves gen, not ctv (the model sees no order), and setting the
-// place a branch already holds changes nothing. Another parent's branches
-// keep theirs.
-func TestUpdateCategoryPosIsAPlaceAmongSiblings(t *testing.T) {
-	s := openT(t, Options{})
-	a := addCat(t, s, TopLevel, "a")
-	b := addCat(t, s, TopLevel, "b")
-	addCat(t, s, TopLevel, "c")
-	kid := addCat(t, s, a, "kid")
-	if ch, dg, dc := setCatPos(t, s, b, 0); !ch || dg != 1 || dc != 0 {
-		t.Errorf("b to 0: changed=%v dgen=%d dctv=%d, want a change moving gen alone", ch, dg, dc)
+	if g1-g0 != 1 || c1-c0 != 1 {
+		t.Errorf("rename: dgen=%d dctv=%d, want 1 and 1", g1-g0, c1-c0)
 	}
-	if got, want := storedPos(t, s, TopLevel), []string{"b:0", "a:1", "c:2"}; !slices.Equal(got, want) {
-		t.Fatalf("b (place 1) to 0: %v, want %v", got, want)
-	}
-	if got := catNames(t, s); !slices.Equal(got, []string{"b", "a", "kid", "c"}) {
-		t.Errorf("tree = %v", got)
-	}
-	setCatPos(t, s, b, 99)
-	if got, want := storedPos(t, s, TopLevel), []string{"a:0", "c:1", "b:2"}; !slices.Equal(got, want) {
-		t.Fatalf("b past the end: %v, want %v (last)", got, want)
-	}
-	setCatPos(t, s, b, -5)
-	if got, want := storedPos(t, s, TopLevel), []string{"b:0", "a:1", "c:2"}; !slices.Equal(got, want) {
-		t.Fatalf("b below 0: %v, want %v (first)", got, want)
-	}
-	if ch, dg, dc := setCatPos(t, s, a, 1); ch || dg != 0 || dc != 0 {
-		t.Errorf("a to its own place: changed=%v dgen=%d dctv=%d, want nothing", ch, dg, dc)
-	}
-	if ch, _, _ := setCatPos(t, s, kid, 3); ch {
-		t.Error("the only child moved")
-	}
-	if got := storedPos(t, s, a); !slices.Equal(got, []string{"kid:0"}) {
-		t.Errorf("a's children = %v", got)
+	if got, want := placed(t, s), []string{"alpha:0", "alpha2:1", "mid:2"}; !slices.Equal(got, want) {
+		t.Fatalf("after rename = %v, want %v", got, want)
 	}
 }
 
-// A store whose siblings share a pos (written directly, as no write of the
-// engine leaves it) is renumbered by the next reorder: the moved branch at
-// its place, the others in the order the tree showed them (pos, then id).
-func TestReorderNormalisesTies(t *testing.T) {
-	s := openT(t, Options{})
-	addCat(t, s, TopLevel, "a")
-	addCat(t, s, TopLevel, "b")
-	c := addCat(t, s, TopLevel, "c")
-	d := addCat(t, s, TopLevel, "d")
-	exec(t, s, `UPDATE categories SET pos = 0 WHERE id >= 0`)
-	exec(t, s, `UPDATE categories SET pos = 7 WHERE id = ?`, d)
-	if ch, _, _ := setCatPos(t, s, c, 0); !ch {
-		t.Fatal("the reorder changed nothing")
-	}
-	if got, want := storedPos(t, s, TopLevel), []string{"c:0", "a:1", "b:2", "d:3"}; !slices.Equal(got, want) {
-		t.Fatalf("after the reorder: %v, want %v", got, want)
-	}
-}
-
-// Categories reports each branch's place among its live siblings, which is
-// what UpdateCategory takes: a deletion leaves a gap in the stored pos,
-// never in what a reader sees (D136).
+// A deletion leaves no gap in what a reader sees (D139).
 func TestCategoriesReportThePlace(t *testing.T) {
 	s := openT(t, Options{})
 	addCat(t, s, TopLevel, "a")
@@ -289,14 +258,7 @@ func TestCategoriesReportThePlace(t *testing.T) {
 	if got := deleteCatBatch(t, s, b, ExpireBudget); !got.Done {
 		t.Fatalf("delete b = %+v", got)
 	}
-	if got := storedPos(t, s, TopLevel); !slices.Equal(got, []string{"a:0", "c:2"}) {
-		t.Fatalf("premise: stored %v", got)
-	}
-	var got []string
-	for _, x := range listCats(t, s) {
-		got = append(got, fmt.Sprintf("%s:%d", x.Name, x.Pos))
-	}
-	if want := []string{"a:0", "c:1"}; !slices.Equal(got, want) {
+	if got, want := placed(t, s), []string{"a:0", "c:1"}; !slices.Equal(got, want) {
 		t.Fatalf("Categories = %v, want %v", got, want)
 	}
 }

@@ -106,14 +106,10 @@ func TestCategoryVerbsRoundTrip(t *testing.T) {
 	if _, err := runCategory(t, "set", "1", "--name", "astronomy", "--description", "Stars"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := runCategory(t, "set", "0", "--pos", "2"); err != nil {
-		t.Fatal(err)
-	}
+	// There is no --pos (D139): siblings are alphabetical.
 	got = categoryLs(t)
-	// --pos is a place among the siblings (D136): 2 is past the
-	// last, so science goes last and the two are numbered 0 and 1.
-	if got[0].Path != "sport" || got[1].Path != "science" || got[2].Path != "science/astronomy" || got[2].Description != "Stars" ||
-		got[0].Pos != 0 || got[1].Pos != 1 {
+	if got[0].Path != "science" || got[1].Path != "science/astronomy" || got[1].Description != "Stars" || got[2].Path != "sport" ||
+		got[0].Pos != 0 || got[2].Pos != 1 {
 		t.Fatalf("after set, ls = %+v", got)
 	}
 	_, err = runCategory(t, "set", "1")
@@ -136,6 +132,9 @@ func TestCategoryVerbsRoundTrip(t *testing.T) {
 	}
 	_, err = runCategory(t, "rm", "0")
 	wantErr(t, err, "category 0")
+	// --pos is gone (D139): an unknown flag.
+	_, err = runCategory(t, "set", "1", "--pos", "2")
+	wantErr(t, err, "pos")
 }
 
 func TestCategoryRmReportsHits(t *testing.T) {
