@@ -203,9 +203,11 @@ describe("browser: categories end to end", () => {
          await p.keyboard.press("Escape")
 
          // The setting survives a reload: the tree is still the sheet's face.
-         // (the lane is empty and read, so there is no row to wait for: the capsule is the boot signal)
+         // The lane is empty and read, so there is no row to wait for: the booted
+         // list's empty state is the signal (the capsule is static HTML, and its
+         // tap does nothing until the boot's first state binds it).
          await p.reload({ waitUntil: "load" })
-         await p.waitForSelector(".srr-lane-name")
+         await p.waitForSelector(".srr-list .srr-empty-msg")
          expect(await p.evaluate(() => localStorage.getItem("drr-category-mode"))).toBe("1")
          await openLaneSheet(p)
          await p.waitForSelector('.srr-picker [data-value="c:0"]')
@@ -282,6 +284,16 @@ interface LsBranch {
    feeds: number[]
 }
 const ls = async (d: DrrServe): Promise<LsBranch[]> => JSON.parse(await d.drr("category", "ls")) as LsBranch[]
+
+// A reload, then the reader booted and its list landed. `.srr-settings` is
+// static HTML, so it is no boot signal: app.ts binds its click only after the
+// boot's first /api/state, and the list's anchored landing scrolls a few frames
+// after the fill, which dismisses a menu opened before it. waitList covers both
+// (the settings menu then opens, and stays, every time).
+const reloadList = async (p: Page) => {
+   await p.reload({ waitUntil: "load" })
+   await waitList(p)
+}
 
 const openCategories = async (p: Page) => {
    await p.click(".srr-settings")
@@ -447,8 +459,7 @@ describe("browser: a branch's sources in the Categories dialog", () => {
          expect((await $catRows(p))[0]).toEqual(["Whole tree", "", "Sources"])
          expect(await $rootNote(p)).toBe("")
 
-         await p.reload({ waitUntil: "load" })
-         await p.waitForSelector(".srr-settings")
+         await reloadList(p)
          await openCategories(p)
          expect((await $catRows(p)).map((r) => [r[0], r[2]])).toEqual([
             ["Whole tree", "Sources"],
@@ -476,8 +487,7 @@ describe("browser: a branch's sources in the Categories dialog", () => {
          await p.click("dialog.srr-mdlg.category-sources input.closed-box")
          await clickIn(p, "category-sources", "Save")
          await waitGone(p, "category-sources")
-         await p.reload({ waitUntil: "load" })
-         await p.waitForSelector(".srr-settings")
+         await reloadList(p)
          await openCategories(p)
          expect((await $catRows(p)).map((r) => [r[0], r[2]])).toContainEqual(["ofertas", "Sources (1) · closed"])
          await clickCatRow(p, "ofertas", "sources-btn")
@@ -549,8 +559,7 @@ describe("browser: the whole tree's sources in the Categories dialog", () => {
          )
          expect(await $rootNote(p)).toBe("")
 
-         await p.reload({ waitUntil: "load" })
-         await p.waitForSelector(".srr-settings")
+         await reloadList(p)
          await openCategories(p)
          expect((await $catRows(p))[0]).toEqual(["Whole tree", "", "Sources (1)"])
          await clickCatRow(p, "Whole tree", "sources-btn")
