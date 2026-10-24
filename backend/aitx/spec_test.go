@@ -134,6 +134,12 @@ func TestParseRejects(t *testing.T) {
 		{"too big", "prompt: " + strings.Repeat("a", 65<<10) + "\nfields:\n  a: text\ntemplate: x\n", "spec"},
 		{"no fields key", "prompt: p\ntemplate: x\n", `"fields"`},
 		{"no template", "prompt: p\nfields:\n  a: text\n", `"template"`},
+		{"title not text", with("  a: text\n", "x") + "title: [a]\n", "title must be text"},
+		{"title empty", with("  a: text\n", "x") + "title: ' '\n", "title is empty"},
+		{"title too big", with("  a: text\n", "x") + "title: " + strings.Repeat("a", 5<<10) + "\n", "title is"},
+		{"title unparseable", with("  a: text\n", "x") + "title: '{{.a'\n", "title template"},
+		{"title dry run", with("  a: text\n", "x") + "title: '{{.nope}}'\n", "title template fails its dry run"},
+		{"title dry run item", with("  a:\n    list:\n      b: text?\n", "x") + "title: '{{range .a}}{{len .b}}{{end}}'\n", "title template fails its dry run"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

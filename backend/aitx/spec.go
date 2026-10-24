@@ -6,6 +6,7 @@ import (
 	"html/template"
 	"regexp"
 	"strings"
+	texttemplate "text/template"
 
 	"gopkg.in/yaml.v3"
 )
@@ -17,6 +18,10 @@ const (
 	maxPromptBytes   = 16 << 10
 	maxTemplateBytes = 16 << 10
 	maxFields        = 32
+	// The title template and its output (D151): a headline is one
+	// short line, so a longer render keeps the article's own title.
+	maxTitleTemplateBytes = 4 << 10
+	maxTitleRunes         = 200
 )
 
 // systemPreamble leads every system prompt; the operator's prompt follows it.
@@ -65,6 +70,11 @@ type Transform struct {
 	schema   map[string]any
 	template string
 	tmpl     *template.Template
+	// title is the optional title template (D151), plain text:
+	// the reader sets a title as text, so html/template's escaping would
+	// show up in it. titleTmpl is nil without one.
+	title     string
+	titleTmpl *texttemplate.Template
 }
 
 // ValidName reports whether name can name a transform.
@@ -78,8 +88,9 @@ func ValidName(name string) error {
 // System is the system prompt: the fixed preamble, then the operator's prompt.
 func (t *Transform) System() string { return systemPreamble + t.Prompt }
 
-// Parse reads a transform's YAML spec: exactly the keys prompt, fields and
-// template, each required. Fields keep the file's order.
+// Parse reads a transform's YAML spec: the keys prompt, fields and template,
+// each required, and title, optional (D151); no other. Fields keep
+// the file's order.
 func Parse(name string, spec []byte) (*Transform, error) {
 	if err := ValidName(name); err != nil {
 		return nil, err
@@ -117,10 +128,16 @@ func Parse(name string, spec []byte) (*Transform, error) {
 				return nil, fmt.Errorf("transform %q: %w", name, err)
 			}
 			t.template = s
+		case "title":
+			s, err := textValue(k, v, maxTitleTemplateBytes)
+			if err != nil {
+				return nil, fmt.Errorf("transform %q: %w", name, err)
+			}
+			t.title = s
 		case "fields":
 			fieldsNode = v
 		default:
-			return nil, fmt.Errorf("transform %q: unknown key %q (only prompt, fields and template)", name, k)
+			return nil, fmt.Errorf("transform %q: unknown key %q (only prompt, fields, template and title)", name, k)
 		}
 	}
 	for _, k := range []string{"prompt", "fields", "template"} {

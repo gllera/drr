@@ -41,11 +41,12 @@ func AITransforms(pipe []string) []string {
 	return out
 }
 
-// Rewriter turns an item into a transform's card (D140). ok is false
-// when the item stays as it is, whatever the reason: a Rewriter reports no
-// error, and #ai keeps the content on every failure.
+// Rewriter turns an item into a transform's card (D140) and, when title
+// is not empty, the item's new title (D151). ok is false when the
+// item stays as it is, whatever the reason: a Rewriter reports no error, and
+// #ai keeps the content and the title on every failure.
 type Rewriter interface {
-	Rewrite(ctx context.Context, transform string, i *RawItem) (content string, ok bool)
+	Rewrite(ctx context.Context, transform string, i *RawItem) (content, title string, ok bool)
 }
 
 type rewriterKey struct{}
@@ -83,7 +84,7 @@ func init() {
 				slog.Debug("ai step skipped: no rewriter", "transform", name, "link", i.Link)
 				return nil
 			}
-			content, ok := r.Rewrite(ctx, name, i)
+			content, title, ok := r.Rewrite(ctx, name, i)
 			// A cancelled cycle cuts the fetch and records nothing (D102); no
 			// other outcome of a rewrite is an error, a step error would drop
 			// the item for good.
@@ -92,6 +93,9 @@ func init() {
 			}
 			if ok {
 				i.Content = content
+				if title != "" {
+					i.Title = title
+				}
 			}
 			return nil
 		}, nil

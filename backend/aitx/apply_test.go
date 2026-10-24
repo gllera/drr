@@ -34,10 +34,11 @@ func offer(price, link string) string {
 
 func TestApplyRewrites(t *testing.T) {
 	answer := `{"keep":false,"offers":[{"product":"Luz LED","image":"i1","price":"10,83€","old_price":"17,59€","discount":null,"store":"Amazon","link":"l1","where":null,"steps_in_original":false}]}`
-	got, keep, err := deals(t).Apply(dealsDoc(t), []byte(answer))
+	card, keep, err := deals(t).Apply(dealsDoc(t), []byte(answer))
 	if err != nil || keep {
 		t.Fatalf("keep=%v err=%v", keep, err)
 	}
+	got := card.Content
 	for _, want := range []string{`href="https://example.com/b"`, `src="https://example.com/p.webp"`, `10,83€`, `-38%`, `Comprar en Amazon`} {
 		if !strings.Contains(got, want) {
 			t.Errorf("content lacks %q:\n%s", want, got)
@@ -47,7 +48,7 @@ func TestApplyRewrites(t *testing.T) {
 
 func TestApplyKeep(t *testing.T) {
 	got, keep, err := deals(t).Apply(dealsDoc(t), []byte(`{"keep":true,"offers":[]}`))
-	if err != nil || !keep || got != "" {
+	if err != nil || !keep || got != (Card{}) {
 		t.Fatalf("got %q keep=%v err=%v", got, keep, err)
 	}
 	if _, keep, err := deals(t).Apply(dealsDoc(t), []byte(`{"keep":true,"offers":[{"price":"junk"}]}`)); err != nil || !keep {
@@ -103,7 +104,7 @@ func TestApplyRejects(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			got, keep, err := deals(t).Apply(dealsDoc(t), []byte(c.answer))
-			if got != "" || keep || reason(err) != c.reason {
+			if got != (Card{}) || keep || reason(err) != c.reason {
 				t.Fatalf("got %q keep=%v err=%v, want reason %s", got, keep, err, c.reason)
 			}
 		})
@@ -137,7 +138,7 @@ func TestRequiredTopLevelFieldNullWhenNotKept(t *testing.T) {
 	if _, _, err := tr.Apply(d, []byte(`{"keep":false,"name":null,"note":null}`)); reason(err) != "bad-answer" {
 		t.Fatalf("err = %v, want bad-answer", err)
 	}
-	if got, _, err := tr.Apply(d, []byte(`{"keep":false,"name":"n","note":null}`)); err != nil || got != "<p>n</p>" {
+	if got, _, err := tr.Apply(d, []byte(`{"keep":false,"name":"n","note":null}`)); err != nil || got.Content != "<p>n</p>" {
 		t.Fatalf("got %q err=%v", got, err)
 	}
 	if _, keep, err := tr.Apply(d, []byte(`{"keep":true,"name":null,"note":null}`)); err != nil || !keep {
@@ -182,6 +183,60 @@ func TestVerbatimMatchesTitleAndNormalisesSpaces(t *testing.T) {
 		if c.ok && err != nil || !c.ok && reason(err) != "verbatim" {
 			t.Errorf("price %q: err = %v, want ok=%v", c.price, err, c.ok)
 		}
+	}
+}
+
+// A transform's optional title template renders the article's new title
+// from the checked answer (D151): plain text, its whitespace folded
+// to one line, and empty, which keeps the article's own title, when it
+// renders nothing or more than maxTitleRunes runes. Without one, or when the
+// model keeps the article, the card has no title.
+func TestApplyTitle(t *testing.T) {
+	tr, err := Parse("t", []byte(`prompt: p
+fields:
+  offers:
+    list:
+      product: text
+      price: verbatim
+template: '{{range .offers}}<p>{{.product}}</p>{{end}}'
+title: '{{if eq (len .offers) 1}}{{(index .offers 0).product}}{{end}}'
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, err := Compact("Luz LED por 10,83€", "<p>10,83€ y 5,00€</p>", 1000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	one := func(product string) string {
+		return `{"keep":false,"offers":[{"product":"` + product + `","price":"10,83€"}]}`
+	}
+	cases := []struct{ name, answer, title string }{
+		{"one offer", one("Luz LED"), "Luz LED"},
+		{"two offers", `{"keep":false,"offers":[{"product":"A","price":"10,83€"},{"product":"B","price":"5,00€"}]}`, ""},
+		{"whitespace folded", one(`  Luz\n LED\t E27 `), "Luz LED E27"},
+		{"plain text", one(`Tom & Jerry <3>`), "Tom & Jerry <3>"},
+		{"at the cap", one(strings.Repeat("é", 200)), strings.Repeat("é", 200)},
+		{"over the cap", one(strings.Repeat("é", 201)), ""},
+		{"only whitespace", one(" "), ""},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			card, keep, err := tr.Apply(d, []byte(c.answer))
+			if err != nil || keep || card.Content == "" {
+				t.Fatalf("card %+v keep=%v err=%v", card, keep, err)
+			}
+			if card.Title != c.title {
+				t.Fatalf("title = %q, want %q", card.Title, c.title)
+			}
+		})
+	}
+	if card, keep, err := tr.Apply(d, []byte(`{"keep":true,"offers":[]}`)); err != nil || !keep || card.Title != "" {
+		t.Fatalf("keep: card %+v keep=%v err=%v", card, keep, err)
+	}
+	card, _, err := deals(t).Apply(dealsDoc(t), []byte(offer(`"10,83€"`, `"l1"`)))
+	if err != nil || card.Content == "" || card.Title != "" {
+		t.Fatalf("no title template: card %+v err=%v", card, err)
 	}
 }
 

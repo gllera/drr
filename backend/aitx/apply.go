@@ -29,57 +29,70 @@ func fail(reason, format string, a ...any) *Failure {
 	return &Failure{Reason: reason, Err: fmt.Errorf(format, a...)}
 }
 
+// Card is an applied answer: the rendered template, and the title template's
+// output (D151), which is empty when the transform has none, or it
+// rendered nothing or over maxTitleRunes runes: the article keeps its own
+// title then.
+type Card struct {
+	Content string
+	Title   string
+}
+
 // Apply checks answer (the model's JSON) against the transform's fields and
 // the article d, and renders the template. keep reports that the model left
-// the article as it was; content is then empty. err is always a *Failure. An
+// the article as it was; the card is then empty. err is always a *Failure. An
 // answer that renders to nothing is the failure "empty", never a blank body.
-func (t *Transform) Apply(d *Doc, answer []byte) (content string, keep bool, err error) {
+func (t *Transform) Apply(d *Doc, answer []byte) (card Card, keep bool, err error) {
 	var data map[string]any
 	if e := jsonx.Unmarshal(answer, &data); e != nil {
-		return "", false, &Failure{Reason: "bad-answer", Err: fmt.Errorf("not a JSON object: %w", e)}
+		return Card{}, false, &Failure{Reason: "bad-answer", Err: fmt.Errorf("not a JSON object: %w", e)}
 	}
 	if data == nil {
-		return "", false, fail("bad-answer", "the answer is null")
+		return Card{}, false, fail("bad-answer", "the answer is null")
 	}
 	k, ok := data["keep"].(bool)
 	if !ok {
-		return "", false, fail("bad-answer", `"keep" is missing or not a boolean`)
+		return Card{}, false, fail("bad-answer", `"keep" is missing or not a boolean`)
 	}
 	delete(data, "keep")
 	if len(data) != len(t.Fields) {
-		return "", false, fail("bad-answer", "members do not match the declared fields")
+		return Card{}, false, fail("bad-answer", "members do not match the declared fields")
 	}
 	for _, f := range t.Fields {
 		v, present := data[f.Name]
 		if !present {
-			return "", false, fail("bad-answer", "field %q is missing", f.Name)
+			return Card{}, false, fail("bad-answer", "field %q is missing", f.Name)
 		}
 		if k {
 			continue // keep: the other values are not read
 		}
 		if f.Type == List {
 			if err := checkList(d, f, v, k); err != nil {
-				return "", false, err
+				return Card{}, false, err
 			}
 			continue
 		}
 		nv, err := checkScalar(d, f, v, k || f.Optional)
 		if err != nil {
-			return "", false, err
+			return Card{}, false, err
 		}
 		data[f.Name] = nv
 	}
 	if k {
-		return "", true, nil
+		return Card{}, true, nil
 	}
 	out, e := t.render(data)
 	if e != nil {
-		return "", false, &Failure{Reason: "template", Err: e}
+		return Card{}, false, &Failure{Reason: "template", Err: e}
 	}
 	if out = strings.TrimSpace(out); out == "" {
-		return "", false, fail("empty", "the template rendered nothing")
+		return Card{}, false, fail("empty", "the template rendered nothing")
 	}
-	return out, false, nil
+	title, e := t.renderTitle(data)
+	if e != nil {
+		return Card{}, false, &Failure{Reason: "template", Err: fmt.Errorf("title: %w", e)}
+	}
+	return Card{Content: out, Title: title}, false, nil
 }
 
 func checkList(d *Doc, f Field, v any, keep bool) *Failure {

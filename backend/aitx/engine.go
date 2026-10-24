@@ -40,9 +40,12 @@ const (
 	Kept
 )
 
-// Result is one Rewrite. Content is the input's on Kept and Failed.
+// Result is one Rewrite. Content is the input's on Kept and Failed. Title is
+// the card's title on Rewritten (D151), empty otherwise and when
+// the transform made none: the article keeps its own title then.
 type Result struct {
 	Content string
+	Title   string
 	Outcome Outcome
 	Reason  string // the failure reason, when Failed
 	Err     error  // the cause, when Failed
@@ -268,7 +271,7 @@ func (e *Engine) Rewrite(ctx context.Context, t *Transform, title, content strin
 	default:
 		return e.failed(t, content, "api", fmt.Errorf("aitx: the model stopped with %q", msg.StopReason), true)
 	}
-	rendered, keep, err := t.Apply(doc, []byte(AnswerText(msg)))
+	card, keep, err := t.Apply(doc, []byte(AnswerText(msg)))
 	if err != nil {
 		var f *Failure
 		if errors.As(err, &f) {
@@ -285,7 +288,7 @@ func (e *Engine) Rewrite(ctx context.Context, t *Transform, title, content strin
 	e.mu.Lock()
 	e.bump(t.Name, func(s *TransformStats) { s.Rewritten++ })
 	e.mu.Unlock()
-	return Result{Content: rendered, Outcome: Rewritten}
+	return Result{Content: card.Content, Title: card.Title, Outcome: Rewritten}
 }
 
 // callError classifies an SDK error by its status or cause, never by its

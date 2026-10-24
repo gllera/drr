@@ -9,10 +9,10 @@
 // I/O: the API call, the id substitution and the store belong to later layers.
 //
 // The files, in the order an article goes through them:
-//   - spec.go parses the YAML spec (prompt, fields, template, with size caps and
-//     the name rules); schema.go builds the strict JSON schema from the fields;
-//     render.go parses the template (with the pct helper), dry-runs it and
-//     executes it.
+//   - spec.go parses the YAML spec (prompt, fields, template and the optional
+//     title, with size caps and the name rules); schema.go builds the strict
+//     JSON schema from the fields; render.go parses the template and the title
+//     template (both with the pct helper), dry-runs them and executes them.
 //   - compact.go turns an article's HTML into the compact text the model reads,
 //     with an id for every link and image, within the byte cap.
 //   - engine.go is the process's Engine: the request (cached system prompt, no

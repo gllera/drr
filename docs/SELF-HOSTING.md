@@ -190,10 +190,12 @@ does not have, a `verbatim` value that is not in the article, a template error, 
 feed, the article's link, the transform and the reason (`api`, `timeout`, `refusal`, `max-tokens`,
 `bad-answer`, `unknown-id`, `verbatim`, `template`, `empty`, `too-large`, `daily-cap`, `config`,
 `no-transform`). Nothing is retried: an article fetched during an outage stays as fetched. The
-title, link, date and language are never changed.
+link, date and language are never changed, and the title only by a transform's `title` template
+(D151).
 
-**Writing a transform.** A transform is a YAML file with exactly three keys, all required, and a
-name (`a-z`, `0-9`, `_`, `-`, up to 64, starting with a letter or digit):
+**Writing a transform.** A transform is a YAML file with three required keys, `prompt`, `fields`
+and `template`, an optional `title`, and a name (`a-z`, `0-9`, `_`, `-`, up to 64, starting with a
+letter or digit):
 
 ```yaml
 prompt: |            # the instructions, up to 16 KiB; drr puts its own preamble before it
@@ -208,7 +210,17 @@ fields:              # the answer's shape, up to 32 fields; drr adds `keep: bool
       link: link?
 template: |          # Go html/template, up to 16 KiB; its data is the answer
   {{range .offers}}<section data-drr="card"><p data-drr="product">{{.product}}</p> …</section>{{end}}
+title: |             # optional; Go text/template, up to 4 KiB, over the same answer
+  {{if eq (len .offers) 1}}{{(index .offers 0).product}}{{end}}
 ```
+
+The `title` template, when there is one, renders the article's new title as plain text (the reader
+shows a title as text, so nothing is escaped): its whitespace is folded to one line, and an output
+that is empty or over 200 characters leaves the article's own title. It runs only when the card is
+made, so a kept or failed article keeps its title, and an error in it is the `template` failure.
+The example titles a post with one offer by its product and leaves a post with several as the
+site titled it. Dedup reads the feed's own title, before any step runs; search, watch rules and
+the category sorter see the new one.
 
 A field type is `text`, `verbatim` (text that must occur in the article, checked after Unicode
 NFC with all whitespace, no-break spaces included, ignored and every dash or minus sign read as a
@@ -221,7 +233,7 @@ does not parse. Its output goes through `#sanitize` (put `#ai` before `#default`
 styles a fixed set of hooks inside an article body, `data-drr` on `section`, `img`, `p`, `span`,
 `s`, `hr` and `a`: `card`, `photo`, `product`, `prices`, `price`, `old`, `discount`, `note`, `where`,
 `buy`, `sep` (the sanitizer drops any other value). A transform that does not parse, whose schema
-cannot be built, or whose template fails a dry run over sample answers (every optional field set, every one
+cannot be built, or whose template or title template fails a dry run over sample answers (every optional field set, every one
 null, and one list item with its optional fields null) is refused, so one is never stored in a state the step cannot use. A model
 answer that renders to nothing (`keep: false` with an empty list) leaves the article as it was
 (`empty`). Put all static markup inside the `range`: a wrapper outside it renders a non-empty,

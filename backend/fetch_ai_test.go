@@ -276,6 +276,31 @@ func TestAIFetchRewritesItems(t *testing.T) {
 	}
 }
 
+// A transform's title template titles the stored article (D151):
+// the lamp post, one offer, is stored as its product; the kept notes post
+// keeps the feed's title.
+func TestAIFetchTitlesItems(t *testing.T) {
+	db, _ := setupTestDB(t)
+	allowLoopback(t)
+	putTransform(t, "deals", aiTestSpec+"title: '{{if eq (len .offers) 1}}{{(index .offers 0).product}}{{end}}'\n")
+	api := newFakeMessages(t, dealsAnswers)
+	useAIKey(t, api.srv.URL)
+	feeds := newAIFeeds(t)
+	feeds.set("/a", rssOf(lampItem, notesItem))
+	a := &Feed{Title: "A", URL: feeds.url("/a"), Pipe: []string{"#ai name=deals", "#default"}}
+	seedFeed(t, db, a)
+
+	runAICycle(t)
+
+	got := articlesByFeed(t)[a.id]
+	if lamp := got["https://e.example/lamp"]; lamp.Title != "Lamp LED" || !strings.Contains(lamp.Content, "<section") {
+		t.Errorf("the lamp post = title %q, body %q; want the product as its title over its card", lamp.Title, lamp.Content)
+	}
+	if notes := got["https://e.example/notes"]; notes.Title != "Notes on lighting" {
+		t.Errorf("the kept notes post's title = %q, want the feed's", notes.Title)
+	}
+}
+
 // A failed call keeps the post (spec §5.4): with the API answering 500, both
 // posts are stored exactly as a feed without #ai stores them, none dropped,
 // and the WARN names the feed, the post's link, the transform and "api".

@@ -17,9 +17,9 @@ func TestAITransforms(t *testing.T) {
 }
 
 // rewriterFunc is a hand-written Rewriter test double.
-type rewriterFunc func(ctx context.Context, transform string, i *RawItem) (string, bool)
+type rewriterFunc func(ctx context.Context, transform string, i *RawItem) (string, string, bool)
 
-func (f rewriterFunc) Rewrite(ctx context.Context, transform string, i *RawItem) (string, bool) {
+func (f rewriterFunc) Rewrite(ctx context.Context, transform string, i *RawItem) (string, string, bool) {
 	return f(ctx, transform, i)
 }
 
@@ -27,9 +27,9 @@ func (f rewriterFunc) Rewrite(ctx context.Context, transform string, i *RawItem)
 // when the rewriter declines or none is on the context.
 func TestAIStepRewrites(t *testing.T) {
 	var gotName string
-	card := rewriterFunc(func(_ context.Context, name string, _ *RawItem) (string, bool) {
+	card := rewriterFunc(func(_ context.Context, name string, _ *RawItem) (string, string, bool) {
 		gotName = name
-		return "<p>card</p>", true
+		return "<p>card</p>", "", true
 	})
 	i := &RawItem{Content: "<p>post</p>"}
 	if err := Process(WithRewriter(context.Background(), card), "#ai name=deals", i); err != nil {
@@ -39,7 +39,7 @@ func TestAIStepRewrites(t *testing.T) {
 		t.Fatalf("Content = %q via %q, want the card via deals", i.Content, gotName)
 	}
 
-	decline := rewriterFunc(func(context.Context, string, *RawItem) (string, bool) { return "", false })
+	decline := rewriterFunc(func(context.Context, string, *RawItem) (string, string, bool) { return "", "", false })
 	i = &RawItem{Content: "<p>post</p>"}
 	if err := Process(WithRewriter(context.Background(), decline), "#ai name=deals", i); err != nil || i.Content != "<p>post</p>" {
 		t.Fatalf("declined: Content = %q, err = %v, want unchanged and nil", i.Content, err)
@@ -51,13 +51,41 @@ func TestAIStepRewrites(t *testing.T) {
 	}
 }
 
+// A rewrite's title replaces the item's (D151); an empty one, or
+// a declined rewrite, leaves the item's own title.
+func TestAIStepSetsTitle(t *testing.T) {
+	cases := []struct {
+		name, title string
+		ok          bool
+		want        string
+	}{
+		{"titled card", "Luz LED", true, "Luz LED"},
+		{"untitled card", "", true, "Luz LED por 10,83€"},
+		{"declined", "Ignored", false, "Luz LED por 10,83€"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			r := rewriterFunc(func(context.Context, string, *RawItem) (string, string, bool) {
+				return "<p>card</p>", c.title, c.ok
+			})
+			i := &RawItem{Title: "Luz LED por 10,83€", Content: "<p>post</p>"}
+			if err := Process(WithRewriter(context.Background(), r), "#ai name=deals", i); err != nil {
+				t.Fatal(err)
+			}
+			if i.Title != c.want {
+				t.Fatalf("Title = %q, want %q", i.Title, c.want)
+			}
+		})
+	}
+}
+
 // D140: the only error #ai returns is the cancellation of its context.
 func TestAIStepReturnsOnlyCancellation(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	cancelling := rewriterFunc(func(context.Context, string, *RawItem) (string, bool) {
+	cancelling := rewriterFunc(func(context.Context, string, *RawItem) (string, string, bool) {
 		cancel()
-		return "", false
+		return "", "", false
 	})
 	i := &RawItem{Content: "<p>post</p>"}
 	if err := Process(WithRewriter(ctx, cancelling), "#ai name=deals", i); !errors.Is(err, context.Canceled) {

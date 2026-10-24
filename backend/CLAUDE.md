@@ -183,8 +183,8 @@ Spec §2.3, §3.3–§3.5 and §2.6 have the reasons; these are the rules an ord
   srr fix's attack corpus in `cmd_serve_test.go` stays byte-identical (3b-d); new reader-route cases
   go in `serve_contract_test.go`.
 - **AI transforms** (D140; schema 9): `#ai` never returns a run-time error and never drops
-  an item: every failure (`Result.Reason`: `too-large`, `daily-cap`, `config`, `api`, `timeout`, `refusal`, `max-tokens`, `bad-answer`, `unknown-id`, `verbatim`, `template`, `empty`, `no-transform`) leaves `RawItem.Content` as it
-  was and WARNs once; the only error is `ctx.Err()`, which cuts the feed (D102), so a shutdown
+  an item: every failure (`Result.Reason`: `too-large`, `daily-cap`, `config`, `api`, `timeout`, `refusal`, `max-tokens`, `bad-answer`, `unknown-id`, `verbatim`, `template`, `empty`, `no-transform`) leaves `RawItem.Content` and `Title` as they
+  were and WARNs once; the only error is `ctx.Err()`, which cuts the feed (D102), so a shutdown
   mid-call stores nothing of it. The API call runs in the feed worker's pipeline, never inside a
   write transaction. **A process with no `ai-key-file`, or whose engine a configuration error
   stopped, skips every feed whose effective pipe

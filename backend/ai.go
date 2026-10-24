@@ -171,25 +171,26 @@ type feedRewriter struct {
 	feed any
 }
 
-// Rewrite returns the item's card, or ok false when the item stays as it is.
+// Rewrite returns the item's card and its title, or ok false when the item
+// stays as it is.
 // A failure is one WARN naming the feed, the item's link, the transform and
 // the reason (spec §5.4); a call the cancellation cut logs nothing, since the
 // step then cuts the whole fetch (D102).
-func (r feedRewriter) Rewrite(ctx context.Context, name string, i *mod.RawItem) (string, bool) {
+func (r feedRewriter) Rewrite(ctx context.Context, name string, i *mod.RawItem) (string, string, bool) {
 	t := r.run.transforms[name]
 	if t == nil {
 		slog.Warn("ai transform kept the article", "feed", r.feed, "link", i.Link, "transform", name, "reason", "no-transform")
-		return "", false
+		return "", "", false
 	}
 	res := r.run.engine.Rewrite(ctx, t, i.Title, i.Content)
 	if ctx.Err() != nil {
-		return "", false
+		return "", "", false
 	}
 	if res.Outcome == aitx.Failed {
 		slog.Warn("ai transform kept the article", "feed", r.feed, "link", i.Link, "transform", name, "reason", res.Reason, "err", res.Err)
 	}
 	if res.Outcome != aitx.Rewritten {
-		return "", false
+		return "", "", false
 	}
-	return res.Content, true
+	return res.Content, res.Title, true
 }

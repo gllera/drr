@@ -1,5 +1,5 @@
-// D140: render.go compiles a transform's template, dry-runs it and
-// renders an answer (spec §4.1, §4.3).
+// D140: render.go compiles a transform's template and its title template
+// (D151), dry-runs them and renders an answer (spec §4.1, §4.3).
 package aitx
 
 import (
@@ -8,9 +8,11 @@ import (
 	"math"
 	"strconv"
 	"strings"
+	texttemplate "text/template"
+	"unicode/utf8"
 )
 
-// compile parses the template and dry-runs it three times against sample
+// compile parses the templates and dry-runs them three times against sample
 // answers of the declared shape (every field set; every optional null and the
 // lists empty; one list item with every optional null), so a template that
 // cannot run on a valid answer is refused at save time.
@@ -21,6 +23,14 @@ func (t *Transform) compile() error {
 		return fmt.Errorf("template: %w", err)
 	}
 	t.tmpl = tm
+	if t.title != "" {
+		tt, err := texttemplate.New(t.Name + ".title").Option("missingkey=error").
+			Funcs(texttemplate.FuncMap{"pct": pct}).Parse(t.title)
+		if err != nil {
+			return fmt.Errorf("title template: %w", err)
+		}
+		t.titleTmpl = tt
+	}
 	for _, p := range []struct {
 		pass sample
 		desc string
@@ -29,8 +39,12 @@ func (t *Transform) compile() error {
 		{sampleNulls, "every optional field null and lists empty"},
 		{sampleNullItems, "one list item with every optional field null"},
 	} {
-		if _, err := t.render(sampleAnswer(t.Fields, p.pass)); err != nil {
+		data := sampleAnswer(t.Fields, p.pass)
+		if _, err := t.render(data); err != nil {
 			return fmt.Errorf("template fails its dry run with %s: %w", p.desc, err)
+		}
+		if _, err := t.renderTitle(data); err != nil {
+			return fmt.Errorf("title template fails its dry run with %s: %w", p.desc, err)
 		}
 	}
 	return nil
@@ -43,6 +57,24 @@ func (t *Transform) render(data map[string]any) (string, error) {
 		return "", err
 	}
 	return b.String(), nil
+}
+
+// renderTitle executes the title template over an answer: its output with
+// every run of whitespace as one space, trimmed, or "" without a title
+// template or over maxTitleRunes runes (D151).
+func (t *Transform) renderTitle(data map[string]any) (string, error) {
+	if t.titleTmpl == nil {
+		return "", nil
+	}
+	var b strings.Builder
+	if err := t.titleTmpl.Execute(&b, data); err != nil {
+		return "", err
+	}
+	title := strings.Join(strings.Fields(b.String()), " ")
+	if utf8.RuneCountInString(title) > maxTitleRunes {
+		return "", nil
+	}
+	return title, nil
 }
 
 // sample picks which sample answer a dry-run pass builds.

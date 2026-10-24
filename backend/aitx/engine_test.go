@@ -238,6 +238,26 @@ func TestEngineRewritesAndCounts(t *testing.T) {
 	}
 }
 
+// A rewrite carries the title template's output (D151); without a
+// title template, and on every result that is not a rewrite, Title is empty.
+func TestEngineRewriteCarriesTitle(t *testing.T) {
+	tr, err := Parse("deals", []byte(engineSpec+"title: 'Oferta: {{.name}}'\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := newTestEngine(t, testConfig(t, newFakeMessages(t, replyMessage("end_turn", answerRewrite, 10, 5, 0, 0)).srv.URL))
+	if res := e.Rewrite(context.Background(), tr, "Title", engineBody); res.Outcome != Rewritten || res.Title != "Oferta: Luz" {
+		t.Fatalf("with a title template: res = %+v", res)
+	}
+	if res := e.Rewrite(context.Background(), testTransform(t), "Title", engineBody); res.Outcome != Rewritten || res.Title != "" {
+		t.Fatalf("without one: res = %+v", res)
+	}
+	e = newTestEngine(t, testConfig(t, newFakeMessages(t, replyMessage("end_turn", answerKeep, 10, 5, 0, 0)).srv.URL))
+	if res := e.Rewrite(context.Background(), tr, "Title", engineBody); res.Outcome != Kept || res.Title != "" {
+		t.Fatalf("kept: res = %+v", res)
+	}
+}
+
 func TestEngineKeptCounts(t *testing.T) {
 	fake := newFakeMessages(t, replyMessage("end_turn", answerKeep, 10, 5, 0, 0))
 	e := newTestEngine(t, testConfig(t, fake.srv.URL))
