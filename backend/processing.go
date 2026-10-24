@@ -33,21 +33,25 @@ var titlePolicy = bluemonday.StrictPolicy()
 // (ingest.Result.Lang), the last resort of the language stamp below; "" when
 // the source declares none, which is the common case.
 func processItem(ctx context.Context, pipe *mod.Pipeline, i *mod.RawItem, feedLang string) error {
-	// Every parse below refuses content whose tree could amplify (D110),
-	// so the absolutizer, the language stamp and every DOM step would pass
-	// such an item through untouched: defuse it first, so the pipeline runs
-	// on a copy it can parse, and say so.
-	if mod.Amplifies(i.Content) {
-		slog.Warn("defusing item content that could amplify the HTML parser's tree",
-			"link", i.Link, "bytes", len(i.Content))
-		i.Content = mod.Defuse(i.Content)
-	}
 	// One content session for the whole item: the always-on steps below and
 	// every DOM-capable pipeline step share ONE parse of the content, and the
 	// string is materialized only at a boundary (a string-form step, or the
 	// normalization after the loop). See mod/session.go.
-	sess := mod.NewSession(i)
+	//
+	// Every parse below refuses content whose tree could amplify (D110),
+	// so the absolutizer, the language stamp and every DOM step would pass
+	// such an item through untouched. The session scans the content once
+	// (NewCheckedSession), before anything parses it: content that passed is
+	// parsed without a second scan, and a flagged one is defused here, so the
+	// pipeline runs on a copy it can parse (scanned at its parse, as is every
+	// string a step writes), and says so.
+	sess, passed := mod.NewCheckedSession(i)
 	defer sess.Close()
+	if !passed {
+		slog.Warn("defusing item content that could amplify the HTML parser's tree",
+			"link", i.Link, "bytes", len(i.Content))
+		i.Content = mod.Defuse(i.Content)
+	}
 
 	// Always-on URL normalization, BEFORE the pipeline: relative refs in the
 	// feed's own markup resolve against the item's link, not the reader's own

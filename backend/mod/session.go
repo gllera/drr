@@ -75,6 +75,14 @@ func RegisterDOMBody(name string, fn func(body *html.Node) bool) {
 type Session struct {
 	i *RawItem
 
+	// checked is the content string NewCheckedSession's scan passed, the
+	// parse guard's (D110); hasChecked says there is one. DOM() parses that
+	// exact string without scanning it again; any other string, a step's
+	// rewrite or the caller's replacement of content that failed, goes through
+	// ParseBodyFragment's scan.
+	checked    string
+	hasChecked bool
+
 	// body is the parse of src; parsed records that the attempt was made (body
 	// stays nil when the fragment does not parse, and a second DOM() for the
 	// same string must not retry it). dirty means some step reported a change
@@ -97,15 +105,36 @@ func NewSession(i *RawItem) *Session {
 	return &Session{i: i}
 }
 
+// NewCheckedSession is NewSession for an item whose content the parse guard
+// (D110) has not seen yet: it scans i.Content once (Amplifies) and reports
+// whether the content passed. A pass records that exact string, and DOM()
+// parses it without the second scan ParseBodyFragment would run over it; a
+// failure records nothing, so what the caller puts in its place (Defuse) is
+// scanned at its parse, as is every string a step writes later.
+func NewCheckedSession(i *RawItem) (s *Session, passed bool) {
+	s = NewSession(i)
+	if Amplifies(i.Content) {
+		return s, false
+	}
+	s.checked, s.hasChecked = i.Content, true
+	return s, true
+}
+
 // DOM returns the item's content as a parsed body node, parsing on first use
 // and re-parsing whenever the content string changed underneath (a string step
 // or an external mod rewrote it). It returns nil when the fragment does not
 // parse — every caller treats that as "pass the content through untouched".
+// The parse runs the guard's scan (ParseBodyFragment) unless the content is
+// byte for byte the string NewCheckedSession's scan passed (D110).
 func (s *Session) DOM() *html.Node {
 	if s.parsed && s.src == s.i.Content {
 		return s.body
 	}
-	s.body = parseBodyHTML(s.i.Content)
+	if s.hasChecked && s.i.Content == s.checked {
+		s.body = bodyOf(parseFragment(s.i.Content))
+	} else {
+		s.body = parseBodyHTML(s.i.Content)
+	}
 	s.src = s.i.Content
 	s.parsed = true
 	s.dirty = false

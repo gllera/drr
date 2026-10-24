@@ -14,6 +14,8 @@
 // whose tree could amplify, ParseBodyFragment (helper_assets.go), the one
 // parse, refuses it with ErrAmplifies, the fetch's processItem defuses such an
 // item before the pipeline (Defuse), and #readability refuses such a page.
+// processItem's session (NewCheckedSession) scans the item's content once and
+// parses that exact string without a second scan.
 //
 // The per-module and per-parameter catalog is backend/docs/ARCHITECTURE.md's
 // "Module System" section.

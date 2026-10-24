@@ -121,11 +121,19 @@ func RewriteAttrs(content string, fn func(marker string) (string, bool, error)) 
 // parse failure as "leave the content alone" — published content is immutable.
 // It is the one place the write path parses content, so it refuses content
 // whose tree could amplify (Amplifies) with ErrAmplifies before building any
-// (D110).
+// (D110). The one parse without that scan is a checked session's of the exact
+// string its own scan passed (NewCheckedSession).
 func ParseBodyFragment(content string) ([]*html.Node, error) {
 	if Amplifies(content) {
 		return nil, ErrAmplifies
 	}
+	return parseFragment(content)
+}
+
+// parseFragment is ParseBodyFragment's parse without its scan (D110): only
+// for a string Amplifies has already passed, which only a checked session
+// holds (Session.DOM).
+func parseFragment(content string) ([]*html.Node, error) {
 	return html.ParseFragment(strings.NewReader(content), newElem(atom.Body))
 }
 

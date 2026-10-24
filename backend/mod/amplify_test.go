@@ -14,8 +14,8 @@ import (
 
 // The write path's parse guard (D110): Amplifies on the measured repro shapes,
 // the ways around a plain count and ordinary HTML; the allocation bounds of
-// ParseBodyFragment and of a session; Defuse; and the scan's model against the
-// parser (TestScanTreeChargesEveryClone). The fuzz target is in
+// ParseBodyFragment and of a session; a checked session's one scan; Defuse;
+// and the scan's model against the parser (TestScanTreeChargesEveryClone). The fuzz target is in
 // amplify_fuzz_test.go and the limits' measurement in amplify_probe_test.go;
 // the allocation bounds skip under -race (race_test.go).
 
@@ -238,6 +238,88 @@ func TestSessionBoundsAmplifyingContent(t *testing.T) {
 			t.Errorf("%s: allocated %d bytes from %d, want at most %d", name, got, len(src), bound)
 		}
 	}
+}
+
+// cheapFlagged is content Amplifies refuses outright (markup in an svg's raw
+// text) whose parse costs next to nothing: a session that parses it ran no
+// scan over it.
+const cheapFlagged = `<svg><style><b>x</b></style></svg><p>after</p>`
+
+// TestCheckedSessionScansOnce pins the guard's one scan of an item's content
+// (D110): NewCheckedSession scans the content and records exactly the string
+// that passed, DOM() parses that string without scanning it again, and every
+// other string is scanned at its parse: content a step rewrote after the
+// check, and whatever replaced content that failed it (processItem's Defuse,
+// whose second copy is never re-checked).
+func TestCheckedSessionScansOnce(t *testing.T) {
+	if !Amplifies(cheapFlagged) {
+		t.Fatal("cheapFlagged no longer flags: pick another")
+	}
+
+	t.Run("a checked, unchanged body skips the second scan", func(t *testing.T) {
+		i := &RawItem{Content: `<p>an <b>ordinary</b> body</p>`}
+		s, passed := NewCheckedSession(i)
+		if !passed || !s.hasChecked || s.checked != i.Content {
+			t.Fatalf("NewCheckedSession = passed %v, recorded %v %q; want the content recorded", passed, s.hasChecked, s.checked)
+		}
+		if body := s.DOM(); body == nil || body.FirstChild == nil {
+			t.Fatal("the checked body did not parse")
+		}
+		// DOM() trusts the record: planted on a string the scan refuses, the
+		// parse still happens, so no scan ran over the recorded string.
+		planted := &RawItem{Content: cheapFlagged}
+		s = NewSession(planted)
+		s.checked, s.hasChecked = cheapFlagged, true
+		if s.DOM() == nil {
+			t.Fatal("DOM() scanned the string the session recorded as checked")
+		}
+	})
+
+	t.Run("content a step changed after the check is scanned", func(t *testing.T) {
+		registerStep(t, "#flagit", func(Params) (Processor, error) {
+			return func(_ context.Context, i *RawItem) error {
+				i.Content = cheapFlagged
+				return nil
+			}, nil
+		})
+		var seen []*html.Node
+		probe(t, "#before", &seen, nil)
+		probe(t, "#after", &seen, nil)
+		i := &RawItem{Content: `<p>ordinary</p>`}
+		s, passed := NewCheckedSession(i)
+		if !passed {
+			t.Fatal("ordinary content failed the check")
+		}
+		defer s.Close()
+		runAll(t, s, "#before", "#flagit", "#after")
+		if len(seen) != 1 {
+			t.Fatalf("%d DOM steps ran, want #before alone: the rewritten content was parsed unscanned", len(seen))
+		}
+		if i.Content != cheapFlagged {
+			t.Errorf("content = %q, want the step's rewrite untouched", i.Content)
+		}
+	})
+
+	t.Run("the content replacing a failed check is scanned", func(t *testing.T) {
+		i := &RawItem{Content: cheapFlagged}
+		s, passed := NewCheckedSession(i)
+		if passed || s.hasChecked {
+			t.Fatalf("NewCheckedSession = passed %v, recorded %v; want a flagged content refused and nothing recorded", passed, s.hasChecked)
+		}
+		// A replacement that still flags, as Defuse's unchecked second copy
+		// could, is refused at its parse, and so is the original string.
+		for _, content := range []string{cheapFlagged + " ", cheapFlagged} {
+			i.Content = content
+			if s.DOM() != nil {
+				t.Errorf("DOM() parsed %q unscanned", content)
+			}
+		}
+		// The defused copy itself parses (scanned and passed).
+		i.Content = Defuse(cheapFlagged)
+		if s.DOM() == nil {
+			t.Errorf("the defused copy %q did not parse", i.Content)
+		}
+	})
 }
 
 // TestDefuseYieldsContentTheGuardPasses: a defused body passes, keeps its

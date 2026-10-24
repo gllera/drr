@@ -37,10 +37,16 @@ func descend(n *html.Node) iter.Seq[*html.Node] {
 // Returns nil when the fragment does not parse — the HTML-walking modules
 // treat that as "pass the content through untouched".
 func parseBodyHTML(content string) *html.Node {
-	// ParseBodyFragment owns the fragment CONTEXT node, and it decides how a
-	// top-level <td>/<li>/<tr> in feed content parses — so the session's DOM
-	// and the asset walks must not spell it twice and drift.
-	nodes, err := ParseBodyFragment(content)
+	// ParseBodyFragment's parse (parseFragment) owns the fragment CONTEXT
+	// node, and it decides how a top-level <td>/<li>/<tr> in feed content
+	// parses — so the session's DOM and the asset walks must not spell it
+	// twice and drift.
+	return bodyOf(ParseBodyFragment(content))
+}
+
+// bodyOf moves a parsed fragment's nodes under one synthetic <body>: nil when
+// the parse failed (err), parseBodyHTML's and a checked session's shape.
+func bodyOf(nodes []*html.Node, err error) *html.Node {
 	if err != nil {
 		return nil
 	}
