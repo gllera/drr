@@ -5,6 +5,7 @@
 # Usage:
 #   sudo drr-update [toolbox|webify|uv ...]
 #   sudo drr-update drr --from FILE
+#   drr-update health VERSION
 #
 # Updates each named component, in the order given (no arguments = all three,
 # uv, webify, toolbox: uv first, the toolbox sync needs it). Installs root:root under /opt/drr, never writable by
@@ -34,6 +35,12 @@
 #              A failed poll puts drr.prev back, restarts it and exits 1,
 #              pruning nothing (D123).
 #
+#   health  -> no install, no root: polls the unit on its loopback until
+#              /api/overview names VERSION and /api/state answers (the same
+#              check `drr` ends with). Exit 0 when it does; else prints what it
+#              did answer (nothing when none) to stdout and exits 1. scripts/drr-deploy runs it on
+#              the target, so the health contract lives here only.
+#
 # Without `drr --from`, the drr binary is not touched; a first install is
 # docs/SELF-HOSTING.md, section 2.
 #
@@ -44,7 +51,7 @@
 #   DRR_UV              the uv that runs `sync` (default $DRR_PREFIX/bin/uv)
 #   DRR_UNIT            drr's systemd unit (default drr)
 #   DRR_ADDR            the address drr serve listens on (default 127.0.0.1:8089)
-#   DRR_HEALTH_TIMEOUT  seconds the drr component's poll waits (default 60)
+#   DRR_HEALTH_TIMEOUT  seconds the drr component's and `health`'s poll waits (default 60)
 #
 # Releases come from public repos via curl (the /releases/latest redirect gives
 # the tag: no API, no auth). Idempotent: a second run changes nothing.
@@ -57,7 +64,8 @@ case "${1:-}" in
    -h|--help|help) exec awk 'NR==1{next} /^#/{sub(/^# ?/,""); print; next} {exit}' "$0" ;;
 esac
 
-if [ -z "${DRR_PREFIX:-}" ]; then
+# `health` only reads the unit's loopback: no root, no prefix.
+if [ "${1:-}" != health ] && [ -z "${DRR_PREFIX:-}" ]; then
    [ "$(id -u)" -eq 0 ] || die "installs into /opt/drr: run it with sudo"
 fi
 PREFIX=${DRR_PREFIX:-/opt/drr}
@@ -112,6 +120,12 @@ field() {  # field <name> <text>: the value of drr version's `<name>: value` lin
 
 sha() { sha256sum <"$1" | cut -d' ' -f1; }
 
+health_env() {  # the unit's address, Host header and poll timeout, from the DRR_* environment
+   UNIT=${DRR_UNIT:-drr} ADDR=${DRR_ADDR:-127.0.0.1:8089} TIMEOUT=${DRR_HEALTH_TIMEOUT:-60}
+   LOOPBACK=localhost:${ADDR##*:}
+}
+
+GOT=   # what the last healthy poll saw the unit answer as
 healthy() {  # healthy <version>: until the timeout, /api/overview names <version> and /api/state answers
    local want=$1 deadline=$((SECONDS + TIMEOUT)) body got
    while :; do
@@ -119,6 +133,7 @@ healthy() {  # healthy <version>: until the timeout, /api/overview names <versio
          curl -fsS -m 5 -o /dev/null -H "Host: $LOOPBACK" "http://$ADDR/api/state" 2>/dev/null) || body=
       # The overview's own "version" is its last member; a title's quotes are escaped.
       got=$(grep -o '"version":"[^"]*"' <<<"$body" | tail -n 1 | cut -d'"' -f4) || got=
+      GOT=$got
       [ "$got" != "$want" ] || return 0
       [ "$SECONDS" -lt "$deadline" ] || return 1
       sleep 1
@@ -139,8 +154,8 @@ prune_versions() {  # prune_versions <new> <old>: keep both and the newest other
 deploy_drr() {  # deploy_drr <file>
    local from=$1 live=$BIN/drr new old nv ns ov os v
    need systemctl "the restart"; need curl "the health poll"; need sha256sum "the sha compare"
-   UNIT=${DRR_UNIT:-drr} ADDR=${DRR_ADDR:-127.0.0.1:8089} TIMEOUT=${DRR_HEALTH_TIMEOUT:-60}
-   LOOPBACK=localhost:${ADDR##*:} VERSIONS=$PREFIX/versions
+   health_env
+   VERSIONS=$PREFIX/versions
    [ -f "$from" ] || die "drr: no file $from"
    [ -f "$live" ] || die "drr: no $live to replace: a first install is docs/SELF-HOSTING.md, section 2"
    tmp=$(mktemp -d)
@@ -188,6 +203,14 @@ deploy_drr() {  # deploy_drr <file>
    healthy "$ov" || die "drr: the rollback to $ov does not answer either: see journalctl -u $UNIT"
    die "drr: rolled back to $ov ($nv did not come up: see journalctl -u $UNIT)"
 }
+
+if [ "${1:-}" = health ]; then
+   [ $# -eq 2 ] && [ -n "$2" ] || die "usage: drr-update health VERSION"
+   need curl "the health poll"
+   health_env
+   healthy "$2" || { echo "${GOT:-nothing}"; exit 1; }   # the caller words the failure
+   exit 0
+fi
 
 if [ "${1:-}" = drr ]; then
    if [ $# -ne 3 ] || [ "$2" != --from ]; then

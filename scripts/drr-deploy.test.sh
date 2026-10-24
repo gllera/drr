@@ -49,6 +49,13 @@ while [ $# -gt 0 ]; do
 done
 host=$1
 shift
+# A transport failure (255) on the next N health calls, as a dropped connection gives.
+if [ -s "$DRR_FAKE/ssh-drops" ] && [[ $* == *" health "* ]]; then
+   n=$(<"$DRR_FAKE/ssh-drops")
+   echo $((n - 1)) > "$DRR_FAKE/ssh-drops"
+   [ "$n" -le 1 ] && rm -f "$DRR_FAKE/ssh-drops"
+   exit 255
+fi
 echo "ssh$tty $host: $*" >> "$DRR_FAKE/log"
 exec bash -c "$*"
 EOF
@@ -222,6 +229,21 @@ up drr
 check "update drr without --from: exit 1" test "$rc" -eq 1
 check "update drr without --from: usage" grep -q "drr --from FILE" "$err"
 
+up health vD
+check "update health: exit 0 when the unit answers as VERSION" test "$rc" -eq 0
+check "update health: polls the state route" logged "curl http://127.0.0.1:8089/api/state"
+check "update health: installs and restarts nothing" bash -c "! grep -q systemctl '$DRR_FAKE/log'"
+up health vC
+check "update health other version: exit 1" test "$rc" -eq 1
+check "update health other version: prints what it answered" test "$(cat "$out")" = vD
+rm -f "$DRR_FAKE/running"
+up health vD
+check "update health unit down: exit 1" test "$rc" -eq 1
+check "update health unit down: prints nothing answered" test "$(cat "$out")" = nothing
+cp "$dp/bin/drr" "$DRR_FAKE/running"
+up health
+check "update health without VERSION: usage" grep -q "usage: drr-update health VERSION" "$err"
+
 mkdrr "$dp/bin/drr" vOld
 up drr --from "$work/builds/vB"
 check "update from a schema-less binary: exit 1" test "$rc" -eq 1
@@ -314,7 +336,19 @@ check "deploy same schema: staging removed" clean_stage
 deploy "$target"
 check "deploy again: exit 0" test "$rc" -eq 0
 check "deploy again: already deployed" grep -q "already runs v1" "$out"
-check "deploy again: no restart, no copy" bash -c "! grep -qE 'systemctl|^scp' '$DRR_FAKE/log'"
+check "deploy again: no restart, no artifact copy" bash -c "! grep -qE 'systemctl|^scp .*drr-linux' '$DRR_FAKE/log'"
+check "deploy again: health through the staged drr-update" logged "drr-update health v1"
+check "deploy again: staging removed" clean_stage
+
+# A dropped ssh during the poll is retried, not a failed deploy.
+host_at v0 5
+mkdrr "$artifact" v1 5
+echo 2 > "$DRR_FAKE/ssh-drops"
+DRR_DEPLOY_TIMEOUT=10 deploy "$target"
+check "deploy dropped ssh in the poll: exit 0" test "$rc" -eq 0
+check "deploy dropped ssh in the poll: both drops were hit, then it answered" bash -c "[ ! -e '$DRR_FAKE/ssh-drops' ] && grep -q 'drr-update.* health v1' '$DRR_FAKE/log'"
+check "deploy dropped ssh in the poll: the unit runs v1" running v1
+check "deploy dropped ssh in the poll: no rollback" bash -c "! grep -q 'rolled back' '$err'"
 
 host_at v0 5
 mkdrr "$artifact" v1 5
@@ -324,6 +358,16 @@ check "deploy failed health: exit 1" test "$rc" -eq 1
 check "deploy failed health: rolled back" grep -q "rolled back to v0" "$err"
 check "deploy failed health: the old binary is back" same "$prefix/bin/drr" "$work/live-before"
 check "deploy failed health: the unit runs v0" running v0
+
+# The target's unit never answers as the artifact and no rollback exists
+# (the binary is already there): drr-update's health says what it saw.
+host_at v1 5
+mkdrr "$artifact" v1 5
+rm -f "$DRR_FAKE/running"
+deploy "$target"
+check "deploy already-deployed, unit down: exit 1" test "$rc" -eq 1
+check "deploy already-deployed, unit down: the exact line" grep -qxF "drr-deploy: drr on $target answers as nothing, not v1, after 1s" "$err"
+check "deploy already-deployed, unit down: points at the journal" grep -q "journalctl -u drr" "$err"
 
 host_at v0 5
 mkdrr "$artifact" v1 6

@@ -11,12 +11,14 @@
 #   1. Provenance. Refused unless `git describe --tags --always --dirty` (the
 #      version release-bins stamps) has no -dirty, and dist/drr-linux-<arch>
 #      for the target's arch exists.
-#   2. Sha compare. The artifact's sha256 against the installed binary's: the
-#      same one is already deployed, and only the health poll (6) runs.
-#   3. The copy. The artifact and this checkout's drr-update go to a private
-#      directory on the target; the copy's sha256 is checked, and its
-#      `drr version` must print exactly that description: a build from before
-#      the last commit is refused before anything is installed.
+#   2. Sha compare. This checkout's drr-update is staged in a private directory
+#      on the target first (its `health` is the poll). The artifact's sha256
+#      against the installed binary's: the same one is already deployed, and
+#      only the health poll (6) runs.
+#   3. The copy. The artifact goes to the same directory; the copy's sha256 is
+#      checked, and its `drr version` must print exactly that description: a
+#      build from before the last commit is refused before anything is
+#      installed.
 #   4. The same schema (its Schema: line equals the running binary's): the
 #      copied `drr-update drr --from` runs under sudo. It keeps the replaced
 #      binary as drr.prev and the newest three builds under <prefix>/versions,
@@ -28,7 +30,7 @@
 #      and errors are on this terminal, start the unit. A refused migration
 #      leaves the store unchanged: the previous binary goes back and the unit
 #      starts on it. A lower schema is refused: drr has no way down.
-#   6. Health. The unit is polled over the target's loopback until
+#   6. Health. `drr-update health` on the target polls the unit's loopback until
 #      /api/overview's version is the description and /api/state answers; then
 #      the installed sha256 is checked.
 #
@@ -82,16 +84,16 @@ put_bin() {  # put_bin <path on the target>: install it as the binary (the unit 
    on "sudo install -m 0755 $(q "$1") $(q "$bin.new") && sudo mv -f $(q "$bin.new") $(q "$bin")"
 }
 
-poll() {  # poll <version>: until the timeout, /api/overview names <version> and /api/state answers
-   local want=$1 deadline=$((SECONDS + timeout)) h body got
-   h=$(q "Host: localhost:${addr##*:}")
+poll() {  # poll <version>: drr-update's health check, run on the target (one contract, D123)
+   # ssh's own failure (255: sshd restarting, a network blip) is retried until the
+   # deadline; drr-update's answer (0 healthy, 1 not) is final.
+   local want=$1 deadline=$((SECONDS + timeout)) got rc
    while :; do
-      body=$(on "curl -fsS -m 5 -H $h $(q "http://$addr/api/overview") &&
-         curl -fsS -m 5 -o /dev/null -H $h $(q "http://$addr/api/state")" 2>/dev/null) || body=
-      # The overview's own "version" is its last member; a title's quotes are escaped.
-      got=$(grep -o '"version":"[^"]*"' <<<"$body" | tail -n 1 | cut -d'"' -f4) || got=
-      [ "$got" != "$want" ] || return 0
-      if [ "$SECONDS" -ge "$deadline" ]; then
+      rc=0
+      got=$(on "env DRR_UNIT=$(q "$unit") DRR_ADDR=$(q "$addr") DRR_HEALTH_TIMEOUT=$(q "$timeout") bash $(q "$stage/drr-update") health $(q "$want")" 2>/dev/null) || rc=$?
+      [ "$rc" -ne 0 ] || return 0
+      if [ "$rc" -ne 255 ] || [ "$SECONDS" -ge "$deadline" ]; then
+         [ "$rc" -eq 255 ] && got=
          echo "drr-deploy: $unit on $target answers as ${got:-nothing}, not $want, after ${timeout}s" >&2
          return 1
       fi
@@ -114,6 +116,13 @@ artifact=$repo/dist/drr-linux-$arch
 [ -f "$artifact" ] || die "no $artifact: build it with make release-bins"
 art_sha=$(sha256sum <"$artifact" | cut -d' ' -f1)
 
+# Staged first: drr-update's `health` is the poll of the already-deployed case too.
+stage=
+cleanup() { [ -z "$stage" ] || on "rm -rf $(q "$stage")" >/dev/null 2>&1 || true; }
+trap cleanup EXIT
+stage=$(on 'mktemp -d -t drr-deploy.XXXXXX') || die "cannot make a staging directory on $target"
+scp -q "$here/drr-update" "$target:$stage/drr-update"
+
 # 2. Sha compare against what the target runs.
 live_sha=$(remote_sha "$bin") || die "no $bin on $target: a first install is docs/SELF-HOSTING.md, section 2"
 live=$(on "DRR_CONFIG_INLINE='{}' $(q "$bin") version") || die "$bin on $target fails 'version'"
@@ -126,13 +135,8 @@ if [ "$art_sha" = "$live_sha" ]; then
 fi
 
 # 3. The copy, and the provenance of what was copied.
-stage=
-cleanup() { [ -z "$stage" ] || on "rm -rf $(q "$stage")" >/dev/null 2>&1 || true; }
-trap cleanup EXIT
-stage=$(on 'mktemp -d -t drr-deploy.XXXXXX') || die "cannot make a staging directory on $target"
 echo "==> copying $artifact to $target"
 scp -q "$artifact" "$target:$stage/drr"
-scp -q "$here/drr-update" "$target:$stage/drr-update"
 [ "$(remote_sha "$stage/drr")" = "$art_sha" ] || die "the copy on $target is not $artifact"
 new=$(on "chmod 0755 $(q "$stage/drr") && DRR_CONFIG_INLINE='{}' $(q "$stage/drr") version") \
    || die "$artifact fails 'version' on $target"
