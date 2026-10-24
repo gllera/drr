@@ -12,8 +12,6 @@ const nav = vi.hoisted(() => ({
    markLaneRead: vi.fn((): typeof handle | null => handle),
    markCurrentUnread: vi.fn(),
    currentChron: vi.fn(() => 7),
-   isCategoryMode: vi.fn(() => false),
-   setCategoryMode: vi.fn<(on: boolean) => void>(),
 }))
 vi.mock("./nav", () => nav)
 
@@ -120,7 +118,6 @@ describe("the settings menu's mark all read", () => {
          "Mark all as read",
          "Reading…",
          "Image proxy…",
-         "Categories instead of tags",
          "Manage feeds…",
          "Recipes…",
          "Categories…",
@@ -144,7 +141,6 @@ describe("the settings menu's mark all read", () => {
          "—",
          "Reading…",
          "Image proxy…",
-         "Categories instead of tags",
          "—",
          "Manage feeds…",
          "Recipes…",
@@ -154,22 +150,6 @@ describe("the settings menu's mark all read", () => {
          "Shortcuts and gestures…",
       ])
       expect(menu.querySelectorAll('[role="separator"]')).toHaveLength(3)
-   })
-
-   // The per-device setting (design §6.3): a checked row after "Image proxy…",
-   // read fresh on every open, whose click flips the mode through nav.
-   it("'Categories instead of tags' is a checked row that flips the mode", () => {
-      openSettings()
-      let r = row("Categories instead of tags")
-      expect([r.getAttribute("role"), r.getAttribute("aria-checked")]).toEqual(["menuitemcheckbox", "false"])
-      r.click()
-      expect(nav.setCategoryMode).toHaveBeenCalledExactlyOnceWith(true)
-      nav.isCategoryMode.mockReturnValue(true)
-      openSettings()
-      r = row("Categories instead of tags")
-      expect(r.getAttribute("aria-checked")).toBe("true")
-      r.click()
-      expect(nav.setCategoryMode).toHaveBeenLastCalledWith(false)
    })
 
    it("'Manage feeds…' opens the picker in Manage mode", () => {

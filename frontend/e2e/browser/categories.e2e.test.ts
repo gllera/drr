@@ -2,7 +2,7 @@
 // `drr serve` whose sorter talks to a Node fake of POST /v1/messages that files
 // articles by a keyword in their title. Two branches and two feeds' articles
 // are written by the CLI, a restart runs the startup sorting round, and the
-// reader — with "Categories instead of tags" on — shows the tree with unread
+// reader — with the lane sheet's list switch on Categories (D152) — shows the tree with unread
 // badges, a branch lane that lists only its articles, an article that marks
 // itself read (branch and feed counts both drop), "Mark all as read" on the
 // lane, and a setting that survives a reload. Then `drr category sort` in a
@@ -155,14 +155,14 @@ describe("browser: categories end to end", () => {
    it("sorts at startup, lists a branch's lane, marks reads, and keeps the setting across a reload", async () => {
       const [p, close] = await openPage(browser, `${d.baseUrl}#`, { wait: waitList })
       try {
-         // The setting is per device and off: the tree is not there until it is on.
-         await p.click(".srr-settings")
-         await p.waitForSelector(".srr-ctxmenu")
-         expect(await clickMenuItem(p, "Categories instead of tags")).toBe(true)
-         await p.waitForFunction(() => localStorage.getItem("drr-category-mode") === "1", { timeout: 20_000 })
-
+         // The setting is per device and off: the tree is not there until the
+         // sheet's list switch turns it on (D152), with the sheet open.
          await openLaneSheet(p)
+         expect(await p.$('.srr-picker [data-value="c:0"]')).toBeNull()
+         await p.click(".srr-picker-mode-cats")
+         await p.waitForFunction(() => localStorage.getItem("drr-category-mode") === "1", { timeout: 20_000 })
          await p.waitForSelector('.srr-picker [data-value="c:0"]')
+         expect(await p.$eval(".srr-picker-mode-cats", (b) => b.getAttribute("aria-pressed"))).toBe("true")
          expect(await $badge(p, "c:0")).toBe("×3")
          expect(await $badge(p, "c:1")).toBe("×1")
          // "No category" closes the face (the state counts no badge for it).

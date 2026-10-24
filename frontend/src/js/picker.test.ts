@@ -61,6 +61,7 @@ const nav = vi.hoisted(() => ({
    // Category mode (design §6.3): the device setting, and the badge of a lane
    // key (`c:<id>`, `c:none`).
    isCategoryMode: vi.fn(() => false),
+   setCategoryMode: vi.fn<(on: boolean) => void>(),
    laneCount: vi.fn<(key: string) => number | null>(() => 0),
 }))
 vi.mock("./nav", () => nav)
@@ -118,6 +119,8 @@ const SKELETON =
    `<button class="srr-picker-title-manage" type="button" hidden>Manage feeds</button></h2>` +
    `<button class="srr-picker-saved" aria-pressed="false" hidden></button>` +
    `<button class="srr-picker-add" hidden>Add feed…</button>` +
+   `<div class="srr-picker-mode"><button class="srr-picker-mode-tags" aria-pressed="true"></button>` +
+   `<button class="srr-picker-mode-cats" aria-pressed="false"></button></div>` +
    `<button class="srr-picker-showread" aria-pressed="false"></button>` +
    `<div class="srr-picker-search">` +
    `<input type="search" class="srr-picker-search-input" />` +
@@ -477,14 +480,23 @@ describe("the sheet (D97)", () => {
       // A coarse pointer's open focuses the scroller: a named group, never a bare div.
       const scrollEl = sheetEl.querySelector(".srr-picker-scroll")!
       expect([scrollEl.getAttribute("role"), scrollEl.getAttribute("aria-label")]).toEqual(["group", "Feeds and tags"])
-      // The strip in visual order: the title, ★, Add feed… / Show read, the search.
+      // The strip in visual order: the title, ★, Add feed… / the list switch and
+      // Show read (D152), the search.
       const strip = [...sheetEl.querySelector(".srr-picker-head")!.children].map((c) => c.className)
       expect(strip).toEqual([
          "srr-picker-title",
          "srr-picker-saved",
          "srr-picker-add",
+         "srr-picker-mode",
          "srr-picker-showread",
          "srr-picker-search",
+      ])
+      // The switch's halves are icons, so each carries its name; the pair is a named group.
+      const mode = sheetEl.querySelector(".srr-picker-mode")!
+      expect([mode.getAttribute("role"), mode.getAttribute("aria-label")]).toEqual(["group", "List by"])
+      expect([...mode.querySelectorAll("button")].map((b) => [b.className, b.getAttribute("aria-label")])).toEqual([
+         ["srr-picker-mode-tags", "Feeds and tags"],
+         ["srr-picker-mode-cats", "Categories"],
       ])
    })
 
@@ -674,6 +686,20 @@ describe("the sheet (D97)", () => {
       afterEach(() => style.remove())
       const topRules = () => [...(style.sheet as CSSStyleSheet).cssRules]
       const px = (v: string) => (v.endsWith("rem") ? parseFloat(v) * 16 : parseFloat(v || "0"))
+
+      it("the list switch takes the strip's free space and Show read follows it (D152)", async () => {
+         data.categories.mockReturnValue([{ id: 1, parent: -1, name: "news", depth: 0 }])
+         const picker = await mount()
+         picker.open()
+         expect(getComputedStyle($(".srr-picker-mode")).marginLeft).toBe("auto")
+         expect(getComputedStyle($(".srr-picker-showread")).marginLeft).toBe("0px")
+         // With no switch shown, Show read is the row's end again.
+         data.categories.mockReturnValue([])
+         picker.render()
+         expect($(".srr-picker-mode").hidden).toBe(true)
+         expect(getComputedStyle($(".srr-picker-mode")).display).toBe("none")
+         expect(getComputedStyle($(".srr-picker-showread")).marginLeft).toBe("auto")
+      })
 
       it("a short list sits on the strip: the scroller is a column and the list's top margin takes the slack", async () => {
          await mount()
@@ -1209,6 +1235,103 @@ describe("show-read toggle (picker header)", () => {
       expect(data.groupFeedsByTag).toHaveBeenCalledWith(false) // re-rendered in unread-only mode
       expect($(".srr-picker-showread").getAttribute("aria-pressed")).toBe("false")
       hooks.onToggleShowRead.mockReset()
+   })
+})
+
+// The list switch (D152): the device's category mode, which was the
+// settings menu's "Categories instead of tags" row, as two halves of one pill
+// in the strip — feeds and tags, or the category tree. A tap on the other half
+// flips the mode through nav; the pickerRows effect re-renders the rows, which
+// these tests stand in for with render().
+describe("the list switch (D152)", () => {
+   const TREE = [{ id: 4, parent: -1, name: "sport", depth: 0 }]
+   const tags = () => $(".srr-picker-mode-tags")
+   const cats = () => $(".srr-picker-mode-cats")
+   const pressed = () => [tags().getAttribute("aria-pressed"), cats().getAttribute("aria-pressed")]
+   beforeEach(() => data.categories.mockReturnValue(TREE))
+
+   it("presses the half the list shows", async () => {
+      const picker = await mount()
+      picker.open()
+      expect(pressed()).toEqual(["true", "false"])
+      nav.isCategoryMode.mockReturnValue(true)
+      picker.render()
+      expect(pressed()).toEqual(["false", "true"])
+   })
+
+   it("a tap on the other half sets the mode; a tap on the pressed half does nothing", async () => {
+      const picker = await mount()
+      picker.open()
+      tags().click()
+      expect(nav.setCategoryMode).not.toHaveBeenCalled()
+      cats().click()
+      expect(nav.setCategoryMode).toHaveBeenCalledExactlyOnceWith(true)
+      nav.isCategoryMode.mockReturnValue(true)
+      picker.render()
+      cats().click()
+      tags().click()
+      expect(nav.setCategoryMode.mock.calls).toEqual([[true], [false]])
+      expect(picker.isOpen()).toBe(true) // the sheet stays open, as for Show read
+   })
+
+   it("shows on the Filter and saved faces, never on the Manage face", async () => {
+      const picker = await mount()
+      picker.open()
+      expect($(".srr-picker-mode").hidden).toBe(false)
+      picker.openManage()
+      expect($(".srr-picker-mode").hidden).toBe(true)
+      // The saved face lists no rows in category mode: the switch is the way back.
+      nav.getCurrentFilterKey.mockReturnValue(nav.SAVED_TOKEN)
+      nav.savedCount.mockReturnValue(1)
+      nav.isCategoryMode.mockReturnValue(true)
+      picker.open()
+      expect($(".srr-picker-mode").hidden).toBe(false)
+   })
+
+   it("with no tree it hides while the mode is off, and stays while it is on (the way back)", async () => {
+      data.categories.mockReturnValue([])
+      const picker = await mount()
+      picker.open()
+      expect($(".srr-picker-mode").hidden).toBe(true)
+      nav.isCategoryMode.mockReturnValue(true)
+      picker.render()
+      expect($(".srr-picker-mode").hidden).toBe(false)
+   })
+
+   describe("a flip on an open sheet places the list at the current lane", () => {
+      // jsdom has no layout: the active row sits at 900–940 in the list, the
+      // scroller shows 400 px of it (as "opens scrolled to the current lane").
+      const spies: { mockRestore(): void }[] = []
+      beforeEach(() => {
+         const at = (v: number) =>
+            function (this: HTMLElement) {
+               return this.classList.contains("srr-active") ? v : 0
+            }
+         spies.push(
+            vi.spyOn(HTMLElement.prototype, "offsetTop", "get").mockImplementation(at(900)),
+            vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockImplementation(at(40)),
+         )
+      })
+      afterEach(() => {
+         for (const s of spies.splice(0)) s.mockRestore()
+      })
+
+      it("re-places the scroll when the rows change face, and only then", async () => {
+         nav.getCurrentFilterKey.mockReturnValue("c:4") // a branch lane: no row on the tag face
+         const picker = await mount()
+         Object.defineProperty($(".srr-picker-scroll"), "clientHeight", { value: 400, configurable: true })
+         picker.open()
+         expect($(".srr-picker-scroll").scrollTop).toBe(0)
+         $(".srr-picker-scroll").scrollTop = 100
+         nav.isCategoryMode.mockReturnValue(true)
+         picker.render() // the pickerRows effect, after the flip
+         expect($(".srr-picker-filter .srr-active").dataset.value).toBe("c:4")
+         expect($(".srr-picker-scroll").scrollTop).toBe(900 + 40 - 400)
+         // A re-render on the same face (a count moved) leaves the scroll alone.
+         $(".srr-picker-scroll").scrollTop = 120
+         picker.render()
+         expect($(".srr-picker-scroll").scrollTop).toBe(120)
+      })
    })
 })
 

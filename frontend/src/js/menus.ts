@@ -98,11 +98,12 @@ export function bindMarkMenu(anchor: HTMLElement): void {
 
 // The ··· button's anchored settings menu — everything the retired config
 // surface owned minus the filter picker (its own overlay now, opened from the
-// lane capsule's name) and the Show-read toggle (moved to the picker's header).
+// lane capsule's name), the Show-read toggle (moved to the picker's header) and
+// the category mode (the picker's list switch, D152).
 // Four groups, separated by rules and ordered by how often each is reached for:
 //
 //   this lane     Search articles… · [Mark all as read]
-//   this device   Reading… · Image proxy… · Categories instead of tags  (device preferences)
+//   this device   Reading… · Image proxy…  (device preferences)
 //   the server    Manage feeds… · Recipes… · Maintenance…  (operator surfaces,
 //                 writes shared config — set apart from the device rows above)
 //   help          Shortcuts and gestures…, next to the status footer (freshness,
@@ -125,13 +126,6 @@ function settingsMenuItems(): MenuItem[] {
       { separator: true },
       { label: "Reading…", action: showReadingDialog },
       { label: "Image proxy…", action: showImgProxyDialog },
-      // Per device (design §6.3): the sheet and the rotation list the category
-      // tree instead of tags and feeds.
-      {
-         label: "Categories instead of tags",
-         checked: nav.isCategoryMode(),
-         action: () => nav.setCategoryMode(!nav.isCategoryMode()),
-      },
       { separator: true },
       { label: "Manage feeds…", action: () => picker.openManage() },
       { label: "Recipes…", action: () => void showRecipesDialog() },

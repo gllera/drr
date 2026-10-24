@@ -29,7 +29,9 @@
 // rows). The remaining settings live on the settings menu (menus.ts
 // openSettingsMenu), which borrows renderStatus() below for its status footer.
 //
-// CATEGORY MODE (design §6.4, D136): with the device's setting on,
+// CATEGORY MODE (design §6.4, D136): with the device's setting on (the
+// strip's list switch sets it, D152: two icon halves left of Show
+// read, feeds and tags or the tree, on the Filter and saved faces),
 // the Filter face lists the category tree instead of the tags and feeds — each
 // top branch a group folding like a tag group, its descendants depth first
 // under it, a branch's unread badge, then the Watch group and, closing the
@@ -133,6 +135,16 @@ let savedBtn: HTMLButtonElement
 // = read articles shown = unread-only OFF), synced on every render(). Filter
 // face only: the Manage face lists every feed whatever the mode.
 let showReadBtn: HTMLElement
+// The strip's list switch (D152) — the device's category mode as
+// two halves of one pill, each pressed while its face is the list's. Filter
+// and saved faces only, and absent while there is no tree with the mode off.
+let modeBox: HTMLElement
+let modeTags: HTMLButtonElement
+let modeCats: HTMLButtonElement
+// The category mode the Filter face's rows were last built in (null before
+// the first build): a render that finds it moved on an open sheet re-places
+// the scroll, the rows being another set, as setRowMode's face change does.
+let rowsMode: boolean | null = null
 // The strip's "Add feed…" button — the Manage face's one extra control.
 let addBtn: HTMLButtonElement
 // What a row tap MEANS. "pick" is the Filter face's row mode; "manage" IS the
@@ -198,6 +210,18 @@ export function setup(el: HTMLElement, h: PickerHooks): void {
    // open — you keep browsing feeds after flipping.
    showReadBtn = el.querySelector(".srr-picker-showread") as HTMLElement
    showReadBtn.addEventListener("click", () => hooks.onToggleShowRead())
+   // The list switch (D152): a press on the other half flips the
+   // device's mode through nav, and the pickerRows effect re-renders the rows
+   // (model.categoryMode moved). The lane on screen stays, so app.ts has
+   // nothing to reconcile; the pressed half does nothing; the sheet stays open.
+   modeBox = el.querySelector(".srr-picker-mode") as HTMLElement
+   modeTags = modeBox.querySelector(".srr-picker-mode-tags") as HTMLButtonElement
+   modeCats = modeBox.querySelector(".srr-picker-mode-cats") as HTMLButtonElement
+   const pickMode = (on: boolean): void => {
+      if (on !== nav.isCategoryMode()) nav.setCategoryMode(on)
+   }
+   modeTags.addEventListener("click", () => pickMode(false))
+   modeCats.addEventListener("click", () => pickMode(true))
    // "Add feed…" shows on the Manage face alone (setRowMode toggles its hidden
    // property); the editor loads the overview snapshot itself.
    addBtn = el.querySelector(".srr-picker-add") as HTMLButtonElement
@@ -458,8 +482,22 @@ export function render(): void {
    const cats = nav.isCategoryMode()
    scroller.setAttribute("aria-label", manage ? "Manage feeds" : cats ? "Categories" : "Feeds and tags")
    searchInput.placeholder = manage ? "Find a feed…" : cats ? "Filter categories…" : "Filter feeds…"
-   if (manage) renderManageList()
-   else renderFilterList()
+   // The list switch (D152) shows on the saved face too, where
+   // category mode lists no rows and the switch is the way back; with no tree
+   // there is nothing to switch to, unless the mode is on (the way back again).
+   modeTags.setAttribute("aria-pressed", String(!cats))
+   modeCats.setAttribute("aria-pressed", String(cats))
+   modeBox.hidden = manage || (!cats && data.categories().length === 0)
+   if (manage) {
+      renderManageList()
+      return
+   }
+   const moved = rowsMode !== cats
+   rowsMode = cats
+   renderFilterList()
+   // A flip on an open sheet: the rows are the other face's, placed by the
+   // Filter face's rule (an open places its own, after this render).
+   if (moved && !root.hidden) placeScroll()
 }
 
 // The row mode, and with it the face. "manage" is the other face (D82): the

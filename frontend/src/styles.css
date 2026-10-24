@@ -2618,7 +2618,7 @@ body.srr-view-list.srr-searching .srr-searchbar {
 }
 /* The controls strip on the sheet's bottom edge, under the thumb: row 1 the
    title (All on the Filter face, "Manage feeds" on the Manage face) and ★,
-   then "Show read" or "Add feed…" pushed to the far end; row 2 the search,
+   then the list switch and "Show read", or "Add feed…", pushed to the far end; row 2 the search,
    full width (wrapping is what puts it there). A hairline closes the list
    above it. */
 .srr-picker-head {
@@ -2716,10 +2716,64 @@ body.srr-view-list.srr-searching .srr-searchbar {
    }
 }
 /* Each face's end-of-row control goes to the far end; only one of the two
-   shows at a time (and neither on the saved face, which hides Show read). */
+   shows at a time (and neither on the saved face, which hides Show read).
+   The list switch, where it shows, opens that end group instead: it takes
+   the free space and Show read follows it. */
 .srr-picker-add,
+.srr-picker-mode,
 .srr-picker-showread {
    margin-left: auto;
+}
+.srr-picker-mode:not([hidden]) + .srr-picker-showread {
+   margin-left: 0;
+}
+/* The list switch (D152): the strip's pill split in two icon
+   halves — feeds and tags, the category tree — the half the list shows
+   wearing the pressed tint, as Show read does. The pill's outline is the
+   height the other pills are (its halves stretch inside it), so the row's
+   edges line up. The author display would outrank the UA's [hidden], so the
+   hidden state is restated (the same cascade trap .srr-picker-saved[hidden]
+   notes). */
+.srr-picker-mode {
+   flex-shrink: 0;
+   display: inline-flex;
+   min-height: 2.2rem;
+   border: 1px solid var(--faint);
+   border-radius: 999px;
+   & button {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 0.35rem 0.6rem;
+      border: 0;
+      border-radius: 999px;
+      background: none;
+      color: var(--muted);
+      cursor: pointer;
+      transition:
+         background 0.15s,
+         color 0.15s;
+      &:hover {
+         color: var(--fg);
+      }
+      &[aria-pressed="true"] {
+         background: color-mix(in srgb, var(--accent) 14%, transparent);
+         color: var(--accent);
+      }
+   }
+   &[hidden] {
+      display: none;
+   }
+}
+.srr-picker-mode-icon {
+   display: block;
+   width: 1.1rem;
+   height: 1.1rem;
+   fill: none;
+   stroke: currentColor;
+   stroke-width: 1.8;
+   stroke-linecap: round;
+   stroke-linejoin: round;
 }
 /* The ★ is icon-only (its label lives in aria-label/title), so its pill
    rounds up to a circle: equal padding, glyph centered. The author
@@ -2764,6 +2818,7 @@ body.srr-view-list.srr-searching .srr-searchbar {
    .srr-picker-title-manage,
    .srr-picker-saved,
    .srr-picker-add,
+   .srr-picker-mode,
    .srr-picker-showread {
       min-height: 2.75rem;
    }

@@ -4064,7 +4064,6 @@ describe("settings menu — the ··· button", () => {
          "—",
          "Reading…",
          "Image proxy…",
-         "Categories instead of tags",
          "—",
          "Manage feeds…",
          "Recipes…",
