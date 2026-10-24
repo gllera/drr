@@ -2678,8 +2678,9 @@ body.srr-view-list.srr-searching .srr-searchbar {
    }
 }
 /* The strip's pills — the Filter face's ★ (the saved lane as a
-   toggle, D83) and unread-only view toggle ("Show read", was the settings
-   menu's checkbox), and the Manage face's "Add feed…" pill. picker.ts shows
+   toggle, D83) and unread-only view toggle ("Show read", an eye since
+   D153; was the settings menu's checkbox), and the Manage face's
+   "Add feed…" pill. picker.ts shows
    each face's set through the hidden property (the base [hidden] rule). A compact
    wire-voice pill: muted outline when off, accent-tinted when pressed — the
    same vocabulary as a selected picker row. */
@@ -2731,9 +2732,7 @@ body.srr-view-list.srr-searching .srr-searchbar {
    halves — feeds and tags, the category tree — the half the list shows
    wearing the pressed tint, as Show read does. The pill's outline is the
    height the other pills are (its halves stretch inside it), so the row's
-   edges line up. The author display would outrank the UA's [hidden], so the
-   hidden state is restated (the same cascade trap .srr-picker-saved[hidden]
-   notes). */
+   edges line up. */
 .srr-picker-mode {
    flex-shrink: 0;
    display: inline-flex;
@@ -2761,11 +2760,9 @@ body.srr-view-list.srr-searching .srr-searchbar {
          color: var(--accent);
       }
    }
-   &[hidden] {
-      display: none;
-   }
 }
-.srr-picker-mode-icon {
+/* The strip's stroke icons: the list switch's tag and tree, Show read's eye. */
+.srr-picker-icon {
    display: block;
    width: 1.1rem;
    height: 1.1rem;
@@ -2775,10 +2772,11 @@ body.srr-view-list.srr-searching .srr-searchbar {
    stroke-linecap: round;
    stroke-linejoin: round;
 }
-/* The ★ is icon-only (its label lives in aria-label/title), so its pill
-   rounds up to a circle: equal padding, glyph centered. The author
-   display:flex is held off by the base [hidden] rule when it is hidden. */
-.srr-picker-saved {
+/* ★ and Show read are icon-only (their labels live in aria-label/title), so
+   their pills round up to circles: equal padding, glyph centered. The author
+   display:flex is held off by the base [hidden] rule when one is hidden. */
+.srr-picker-saved,
+.srr-picker-showread {
    display: flex;
    align-items: center;
    justify-content: center;
@@ -2822,7 +2820,8 @@ body.srr-view-list.srr-searching .srr-searchbar {
    .srr-picker-showread {
       min-height: 2.75rem;
    }
-   .srr-picker-saved {
+   .srr-picker-saved,
+   .srr-picker-showread {
       min-width: 2.75rem;
    }
    .srr-picker-filter a,

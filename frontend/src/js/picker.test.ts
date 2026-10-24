@@ -498,6 +498,14 @@ describe("the sheet (D97)", () => {
          ["srr-picker-mode-tags", "Feeds and tags"],
          ["srr-picker-mode-cats", "Categories"],
       ])
+      // Show read is a symbol too, like ★ and the switch's halves: an eye, named by its label.
+      const showRead = sheetEl.querySelector(".srr-picker-showread")!
+      expect([showRead.getAttribute("aria-label"), showRead.textContent!.trim()]).toEqual(["Show read articles", ""])
+      expect(
+         [...sheetEl.querySelectorAll(".srr-picker-mode svg, .srr-picker-showread svg")].map((i) =>
+            i.getAttribute("class"),
+         ),
+      ).toEqual(["srr-picker-icon", "srr-picker-icon", "srr-picker-icon"])
    })
 
    describe("focus on open", () => {
