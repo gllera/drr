@@ -64,8 +64,7 @@ func transformRefs(ctx context.Context, db *DB, name string) (feeds []int, recip
 		return nil, nil, err
 	}
 	for id, f := range all {
-		eff := effectiveRecipe(rs, f.Recipe, Recipe{Ingest: f.Ingest, Pipe: f.Pipe, Secrets: f.Secrets})
-		if slices.Contains(mod.AITransforms(eff.Pipe), name) {
+		if slices.Contains(mod.AITransforms(f.effective(rs).Pipe), name) {
 			feeds = append(feeds, id)
 		}
 	}

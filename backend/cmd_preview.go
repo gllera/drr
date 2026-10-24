@@ -177,10 +177,9 @@ func previewPageOf(ctx context.Context, recipeName string, pipeOverride []string
 	if err != nil {
 		return previewPage{}, err
 	}
-	for _, name := range names {
-		if transforms[name] == nil {
-			return previewPage{}, fmt.Errorf("unknown AI transform %q", name)
-		}
+	run := &aiRun{engine: eng, transforms: transforms}
+	if err := run.unknownTransform(names); err != nil {
+		return previewPage{}, err
 	}
 	var page previewPage
 	switch {
@@ -188,7 +187,7 @@ func previewPageOf(ctx context.Context, recipeName string, pipeOverride []string
 	case eng == nil:
 		page.AIOff = why
 	default:
-		ctx = mod.WithRewriter(ctx, feedRewriter{run: &aiRun{engine: eng, transforms: transforms}, feed: rawURL})
+		ctx = mod.WithRewriter(ctx, feedRewriter{run: run, feed: rawURL})
 	}
 	page.Items, err = renderPreview(ctx, recipes, recipeName, pipeOverride, ingestOverride, secretsOverride, rawURL)
 	return page, err

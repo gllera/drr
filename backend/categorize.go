@@ -8,14 +8,12 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"net/url"
 	"slices"
 	"strings"
 	"syscall"
 	"time"
 
 	"github.com/anthropics/anthropic-sdk-go"
-	"github.com/anthropics/anthropic-sdk-go/option"
 
 	"drr/aitx"
 	"drr/engine"
@@ -61,7 +59,7 @@ const categorizeSystemPrompt = `You sort RSS articles into a fixed topic tree. E
 // the batch: a refused key (401, 403), billing (402), a model the API does
 // not serve (404), or a transport failure no retry mends (a certificate
 // that does not verify, expired ones aside, a URL the transport cannot send
-// to; aitx.PermanentTransportFailure, D136). A round stops on it
+// to; aitx.ConfigFailure, D136). A round stops on it
 // and marks nothing unsortable (spec §4).
 var errCategorizeConfig = errors.New("categorize: configuration")
 
@@ -74,14 +72,6 @@ var errCategorizeConfig = errors.New("categorize: configuration")
 // refusal, a max_tokens stop, output that is not the schema's JSON, a 400)
 // is the batch's failed call, which a round isolates.
 var errCategorizeTransient = errors.New("categorize: temporary API error")
-
-// loadAPIKey reads the Claude API key from path the way loadMCPToken reads
-// the /mcp token (D91): the file must not be readable or writable by others,
-// the key is trimmed of surrounding whitespace, and an empty key or one with
-// whitespace inside is refused, since a header value can never carry it.
-func loadAPIKey(path string) (string, error) {
-	return aitx.LoadKey(path, "categorize key file")
-}
 
 // treePath is one branch as the model sees it: its a/b/c path and its
 // description.
@@ -123,11 +113,9 @@ type classifier struct {
 	noThinking bool
 }
 
-// newClassifier reads the key file and builds a client that uses that key
-// and nothing from the environment: WithoutEnvironmentDefaults keeps the
-// SDK's default chain (ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN, an ant
-// profile, ANTHROPIC_BASE_URL, ANTHROPIC_CUSTOM_HEADERS) out, so the host's
-// environment can neither swap the key nor add a credential beside it.
+// newClassifier reads the key file (aitx.LoadKey: not readable or writable
+// by others, trimmed, no whitespace inside) and builds a client that uses
+// that key and nothing from the environment (aitx.NewClient).
 func newClassifier(f categorizeFlags) (*classifier, error) {
 	if f.CategorizeKeyFile == "" {
 		return nil, errors.New("categorize: no --categorize-key-file")
@@ -135,10 +123,8 @@ func newClassifier(f categorizeFlags) (*classifier, error) {
 	if f.CategorizeModel == "" {
 		return nil, errors.New("categorize: --categorize-model is empty")
 	}
-	effort := anthropic.OutputConfigEffort(f.CategorizeEffort)
-	switch effort {
-	case anthropic.OutputConfigEffortLow, anthropic.OutputConfigEffortMedium, anthropic.OutputConfigEffortHigh:
-	default:
+	effort, ok := aitx.ParseEffort(f.CategorizeEffort)
+	if !ok {
 		return nil, fmt.Errorf("categorize: --categorize-effort %q: want low, medium or high", f.CategorizeEffort)
 	}
 	if f.CategorizeTimeout <= 0 {
@@ -146,28 +132,15 @@ func newClassifier(f categorizeFlags) (*classifier, error) {
 	}
 	// An unusable base URL is a configuration error at startup (D136),
 	// not the SDK's plain error on the first batch.
-	if f.CategorizeBaseURL != "" {
-		u, err := url.Parse(f.CategorizeBaseURL)
-		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-			return nil, fmt.Errorf("categorize: --categorize-base-url %q: want an http or https URL with a host", f.CategorizeBaseURL)
-		}
+	if !aitx.ValidBaseURL(f.CategorizeBaseURL) {
+		return nil, fmt.Errorf("categorize: --categorize-base-url %q: want an http or https URL with a host", f.CategorizeBaseURL)
 	}
-	key, err := loadAPIKey(f.CategorizeKeyFile)
+	key, err := aitx.LoadKey(f.CategorizeKeyFile, "categorize key file")
 	if err != nil {
 		return nil, err
 	}
-	opts := []option.RequestOption{
-		option.WithoutEnvironmentDefaults(),
-		option.WithAPIKey(key),
-		// A client of its own, not http.DefaultClient: the call's deadline
-		// is classify's context, and nothing else in the process shares it.
-		option.WithHTTPClient(&http.Client{}),
-	}
-	if f.CategorizeBaseURL != "" {
-		opts = append(opts, option.WithBaseURL(f.CategorizeBaseURL))
-	}
 	return &classifier{
-		client:  anthropic.NewClient(opts...),
+		client:  aitx.NewClient(key, f.CategorizeBaseURL),
 		model:   f.CategorizeModel,
 		effort:  effort,
 		timeout: f.CategorizeTimeout,
@@ -248,20 +221,11 @@ func (c *classifier) classify(ctx context.Context, tree []treePath, scope *treeP
 	case anthropic.StopReasonRefusal:
 		// No server-side fallback on Haiku 5.5: the split isolation of
 		// spec §4 finds the article behind it.
-		if cat := msg.StopDetails.Category; cat != "" {
-			return nil, use, fmt.Errorf("categorize: the model refused the batch (%s)", cat)
-		}
-		return nil, use, errors.New("categorize: the model refused the batch")
+		return nil, use, aitx.RefusalError("categorize: the model refused the batch", msg)
 	default:
 		// max_tokens leaves the JSON cut short; nothing else ends a call with
 		// no tools and no stop sequences.
 		return nil, use, fmt.Errorf("categorize: the model stopped with %q", msg.StopReason)
-	}
-	var text strings.Builder
-	for _, b := range msg.Content {
-		if t, ok := b.AsAny().(anthropic.TextBlock); ok {
-			text.WriteString(t.Text)
-		}
 	}
 	var answer struct {
 		Results []struct {
@@ -269,7 +233,7 @@ func (c *classifier) classify(ctx context.Context, tree []treePath, scope *treeP
 			Paths []string `json:"paths"`
 		} `json:"results"`
 	}
-	if err := jsonx.Unmarshal([]byte(text.String()), &answer); err != nil {
+	if err := jsonx.Unmarshal([]byte(aitx.AnswerText(msg)), &answer); err != nil {
 		return nil, use, fmt.Errorf("categorize: the answer is not the schema's JSON: %w", err)
 	}
 	byPath := make(map[string]int64, len(tree))
@@ -312,33 +276,32 @@ func (c *classifier) classify(ctx context.Context, tree []treePath, scope *treeP
 
 // callError classifies an error from the SDK by its status, with errors.As
 // into the SDK's error type, or by its cause, never by its message (spec
-// §5.1, D136). A 404 on the Messages endpoint is a model the
-// account cannot use (or a wrong base URL), and 402 (billing) joins spec
-// §5.1's 401 and 403: no batch can fix any of them, nor a transport failure
-// no retry mends (aitx.PermanentTransportFailure). The statuses the SDK retries
-// (408, 409, 429, 5xx) and the transport's other failures are temporary
-// (errCategorizeTransient). A 400 is a failed call, which a batch's split
-// isolation turns into an outage when it is not the batch's fault.
+// §5.1, D136). The configuration's failures are aitx.ConfigFailure's (a
+// refused key, billing or model, a transport failure no retry mends), each
+// worded here for its flag: no batch can fix any of them. The statuses the
+// SDK retries (408, 409, 429, 5xx) and the transport's other failures are
+// temporary (errCategorizeTransient). A 400 is a failed call, which a batch's
+// split isolation turns into an outage when it is not the batch's fault.
 func (c *classifier) callError(err error) error {
+	switch aitx.ConfigFailure(err) {
+	case aitx.NotConfig:
+	case aitx.KeyRefused:
+		return fmt.Errorf("%w: the Claude API refused the key in --categorize-key-file: %w", errCategorizeConfig, err)
+	case aitx.BillingRefused:
+		return fmt.Errorf("%w: the Claude API refused the account's billing: %w", errCategorizeConfig, err)
+	case aitx.ModelNotServed:
+		return fmt.Errorf("%w: the Claude API does not serve --categorize-model %q: %w", errCategorizeConfig, c.model, err)
+	case aitx.Unreachable:
+		return fmt.Errorf("%w: the Claude API cannot be reached as configured: %w", errCategorizeConfig, err)
+	}
 	var apiErr *anthropic.Error
-	if !errors.As(err, &apiErr) {
-		if aitx.PermanentTransportFailure(err) {
-			return fmt.Errorf("%w: the Claude API cannot be reached as configured: %w", errCategorizeConfig, err)
-		}
-		if transportFailure(err) {
+	if errors.As(err, &apiErr) {
+		switch code := apiErr.StatusCode; {
+		case code == http.StatusRequestTimeout, code == http.StatusConflict, code == http.StatusTooManyRequests,
+			code >= http.StatusInternalServerError:
 			return fmt.Errorf("%w: %w", errCategorizeTransient, err)
 		}
-		return fmt.Errorf("categorize: %w", err)
-	}
-	switch code := apiErr.StatusCode; {
-	case code == http.StatusUnauthorized, code == http.StatusForbidden:
-		return fmt.Errorf("%w: the Claude API refused the key in --categorize-key-file: %w", errCategorizeConfig, err)
-	case code == http.StatusPaymentRequired:
-		return fmt.Errorf("%w: the Claude API refused the account's billing: %w", errCategorizeConfig, err)
-	case code == http.StatusNotFound:
-		return fmt.Errorf("%w: the Claude API does not serve --categorize-model %q: %w", errCategorizeConfig, c.model, err)
-	case code == http.StatusRequestTimeout, code == http.StatusConflict, code == http.StatusTooManyRequests,
-		code >= http.StatusInternalServerError:
+	} else if transportFailure(err) {
 		return fmt.Errorf("%w: %w", errCategorizeTransient, err)
 	}
 	return fmt.Errorf("categorize: %w", err)

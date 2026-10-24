@@ -51,6 +51,7 @@ untagged binary serves the stub page instead of the reader), `go doc ./engine` f
 | `mod/` | The content pipeline: the built-in modules, compiled once per fetch into stateless steps (D125), external steps, the subprocess environment and secret scopes, and the HTML parse guard (`amplify.go`, D110). Tour: `mod/doc.go` |
 | `ingest/` | Ingest strategies: the built-in `#feed` parser and discovery, and the external-command protocol |
 | `internal/jsonx/` | encoding/json/v2 set to behave as encoding/json did (D96): `Marshal`, `MarshalIndent` and `Encode` write v1's bytes, `Unmarshal` and `NewDecoder` read with v1's leniency; `jsonx_test.go` pins both against v1's captured output |
+| `internal/secretfile/` | The one read of a key or token file (D91): a file others may read or write is refused and the value trimmed; each caller (`aitx.LoadKey`, `loadMCPToken`) checks the value's shape |
 | `internal/perfdb/` | The 1M-article perf stores and the per-CPU calibration behind `make perf`; never imported by the binary; its cache drops entries unused for 14 days (D117) |
 | `webui/` | The embedded shell: `embed_real.go` (`-tags webui`, `backend/webui/dist/` copied from `dist/drrf/`) or the committed stub |
 

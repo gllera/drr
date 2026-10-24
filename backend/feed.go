@@ -87,6 +87,12 @@ func effectiveRecipe(recipes map[string]Recipe, recipeName string, override Reci
 	}
 }
 
+// effective is effectiveRecipe for the feed itself: its own ingest, pipe and
+// secrets over its recipe's.
+func (c *Feed) effective(recipes map[string]Recipe) Recipe {
+	return effectiveRecipe(recipes, c.Recipe, Recipe{Ingest: c.Ingest, Pipe: c.Pipe, Secrets: c.Secrets})
+}
+
 type Feed struct {
 	id    int
 	Title string
@@ -313,7 +319,7 @@ func (c *Feed) Fetch(ctx context.Context, run *fetchRun, buf []byte) {
 	// via context, so a built-in can download media into it and emit upload
 	// markers. drr preview never sets it, so #selfhost no-ops there.
 	ctx = mod.WithCacheDir(ctx, run.cacheDir)
-	eff := effectiveRecipe(run.recipes, c.Recipe, Recipe{Ingest: c.Ingest, Pipe: c.Pipe, Secrets: c.Secrets})
+	eff := c.effective(run.recipes)
 	pipe := eff.Pipe
 	// Stamp the resolved secret-scope grant onto the fetch ctx: only these
 	// scopes' vars reach this feed's external ingest/pipe commands
@@ -345,13 +351,10 @@ func (c *Feed) Fetch(ctx context.Context, run *fetchRun, buf []byte) {
 	// rather than be stored without its cards. An engine that stops during
 	// the cycle keeps the posts already under way unchanged (D140).
 	if names := mod.AITransforms(pipe); len(names) > 0 {
-		for _, name := range names {
-			if run.ai == nil || run.ai.transforms[name] == nil {
-				err := fmt.Errorf("unknown AI transform %q", name)
-				slog.Error("feed pipeline invalid; skipping fetch", "feed", c, "err", err)
-				c.fail(err.Error())
-				return
-			}
+		if err := run.ai.unknownTransform(names); err != nil {
+			slog.Error("feed pipeline invalid; skipping fetch", "feed", c, "err", err)
+			c.fail(err.Error())
+			return
 		}
 		ctx = mod.WithRewriter(ctx, run.ai.forFeed(c))
 	}

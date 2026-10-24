@@ -148,6 +148,19 @@ type aiRun struct {
 	transforms map[string]*aitx.Transform
 }
 
+// unknownTransform refuses the first of names, a pipe's #ai transforms
+// (mod.AITransforms), that r does not hold, as a fetch and a preview refuse
+// it before any request (D140). A nil r, a fetch cycle's in a process with no
+// usable engine, holds none.
+func (r *aiRun) unknownTransform(names []string) error {
+	for _, name := range names {
+		if r == nil || r.transforms[name] == nil {
+			return fmt.Errorf("unknown AI transform %q", name)
+		}
+	}
+	return nil
+}
+
 // forFeed is the mod.Rewriter of feed c's #ai steps.
 func (r *aiRun) forFeed(c *Feed) mod.Rewriter { return feedRewriter{run: r, feed: c} }
 

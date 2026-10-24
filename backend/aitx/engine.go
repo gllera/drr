@@ -4,21 +4,14 @@ package aitx
 
 import (
 	"context"
-	"crypto/x509"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"maps"
-	"net"
-	"net/http"
-	"net/url"
-	"strings"
 	"sync"
 	"time"
 
 	"github.com/anthropics/anthropic-sdk-go"
-	"github.com/anthropics/anthropic-sdk-go/option"
 )
 
 // MaxTokens is the request's max_tokens: room for an answer and, with
@@ -96,9 +89,7 @@ type Engine struct {
 }
 
 // New validates cfg and builds a client that uses the key file's key and
-// nothing from the environment: WithoutEnvironmentDefaults keeps the SDK's
-// default chain (ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN, an ant profile,
-// ANTHROPIC_BASE_URL, ANTHROPIC_CUSTOM_HEADERS) out.
+// nothing from the environment (NewClient).
 func New(cfg Config) (*Engine, error) {
 	if cfg.KeyFile == "" {
 		return nil, errors.New("ai: no key file")
@@ -106,10 +97,8 @@ func New(cfg Config) (*Engine, error) {
 	if cfg.Model == "" {
 		return nil, errors.New("ai: --ai-model is empty")
 	}
-	effort := anthropic.OutputConfigEffort(cfg.Effort)
-	switch effort {
-	case anthropic.OutputConfigEffortLow, anthropic.OutputConfigEffortMedium, anthropic.OutputConfigEffortHigh:
-	default:
+	effort, ok := ParseEffort(cfg.Effort)
+	if !ok {
 		return nil, fmt.Errorf("ai: --ai-effort %q: want low, medium or high", cfg.Effort)
 	}
 	if cfg.Thinking != "off" && cfg.Thinking != "adaptive" {
@@ -124,26 +113,15 @@ func New(cfg Config) (*Engine, error) {
 	if cfg.MaxInput <= 0 {
 		return nil, fmt.Errorf("ai: --ai-max-input %d: want a positive size", cfg.MaxInput)
 	}
-	if cfg.BaseURL != "" {
-		u, err := url.Parse(cfg.BaseURL)
-		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-			return nil, fmt.Errorf("ai: --ai-base-url %q: want an http or https URL with a host", cfg.BaseURL)
-		}
+	if !ValidBaseURL(cfg.BaseURL) {
+		return nil, fmt.Errorf("ai: --ai-base-url %q: want an http or https URL with a host", cfg.BaseURL)
 	}
 	key, err := LoadKey(cfg.KeyFile, "ai key file")
 	if err != nil {
 		return nil, err
 	}
-	opts := []option.RequestOption{
-		option.WithoutEnvironmentDefaults(),
-		option.WithAPIKey(key),
-		option.WithHTTPClient(&http.Client{}),
-	}
-	if cfg.BaseURL != "" {
-		opts = append(opts, option.WithBaseURL(cfg.BaseURL))
-	}
 	return &Engine{
-		client:  anthropic.NewClient(opts...),
+		client:  NewClient(key, cfg.BaseURL),
 		model:   cfg.Model,
 		effort:  effort,
 		thinkOn: cfg.Thinking == "adaptive",
@@ -284,23 +262,13 @@ func (e *Engine) Rewrite(ctx context.Context, t *Transform, title, content strin
 	switch msg.StopReason {
 	case anthropic.StopReasonEndTurn:
 	case anthropic.StopReasonRefusal:
-		err := errors.New("aitx: the model refused")
-		if cat := msg.StopDetails.Category; cat != "" {
-			err = fmt.Errorf("aitx: the model refused (%s)", cat)
-		}
-		return e.failed(t, content, "refusal", err, true)
+		return e.failed(t, content, "refusal", RefusalError("aitx: the model refused", msg), true)
 	case anthropic.StopReasonMaxTokens:
 		return e.failed(t, content, "max-tokens", errors.New("aitx: the answer was cut at max_tokens"), true)
 	default:
 		return e.failed(t, content, "api", fmt.Errorf("aitx: the model stopped with %q", msg.StopReason), true)
 	}
-	var text strings.Builder
-	for _, b := range msg.Content {
-		if tb, ok := b.AsAny().(anthropic.TextBlock); ok {
-			text.WriteString(tb.Text)
-		}
-	}
-	rendered, keep, err := t.Apply(doc, []byte(text.String()))
+	rendered, keep, err := t.Apply(doc, []byte(AnswerText(msg)))
 	if err != nil {
 		var f *Failure
 		if errors.As(err, &f) {
@@ -321,22 +289,21 @@ func (e *Engine) Rewrite(ctx context.Context, t *Transform, title, content strin
 }
 
 // callError classifies an SDK error by its status or cause, never by its
-// message. A config failure (401, 402, 403, 404, a transport failure no retry
-// mends) stops the engine for good; everything else is "api", or "timeout"
-// for the per-call deadline.
+// message. A config failure (ConfigFailure) stops the engine for good;
+// everything else is "api", or "timeout" for the per-call deadline. An API
+// error never reads as the deadline: the SDK returns its *anthropic.Error
+// bare, and the type neither wraps nor matches another error
+// (TestAPIErrorCarriesNoDeadline), so only a call the deadline cut before an
+// answer is a timeout.
 func (e *Engine) callError(err error) (string, error) {
-	var apiErr *anthropic.Error
-	if errors.As(err, &apiErr) {
-		switch apiErr.StatusCode {
-		case http.StatusUnauthorized, http.StatusPaymentRequired, http.StatusForbidden, http.StatusNotFound:
-			return "config", e.stop(fmt.Errorf("aitx: the Claude API refused the configuration (check the key, the account's billing and --ai-model %q): %w", e.model, err))
-		}
-		return "api", err
-	}
-	switch {
-	case PermanentTransportFailure(err):
+	switch ConfigFailure(err) {
+	case NotConfig:
+	case Unreachable:
 		return "config", e.stop(fmt.Errorf("aitx: the Claude API cannot be reached as configured: %w", err))
-	case errors.Is(err, context.DeadlineExceeded):
+	default:
+		return "config", e.stop(fmt.Errorf("aitx: the Claude API refused the configuration (check the key, the account's billing and --ai-model %q): %w", e.model, err))
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
 		return "timeout", err
 	}
 	return "api", err
@@ -364,46 +331,4 @@ func (e *Engine) Stopped() bool {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	return e.configErr != nil
-}
-
-// PermanentTransportFailure reports a transport failure no retry can mend
-// and no passing condition can heal (D136), by type, never by
-// message: a server certificate that names another host or chains to no
-// trusted authority (or is invalid in another way than by its dates), or a
-// request the transport refused to send because its URL is unusable, which
-// the http.Client reports as a *url.Error whose cause is no network error and
-// whose URL does not parse, names a scheme other than http and https, or has
-// no host. The last test is the URL's own, not just the cause's type: a
-// temporary failure can surface with a cause that is no net.Error too (an
-// HTTP/2 stream's), and a configuration error stops sorting, and the AI
-// transforms, until drr restarts, so only a cause that cannot heal on its own
-// may be one. A host the resolver says does not exist (a resolver can answer
-// NXDOMAIN before the network is up), an expired or not-yet-valid certificate
-// (a host that boots with a wrong clock heals once NTP syncs), a refused
-// connection, a reset (a syscall.Errno, so a net.Error), a resolver failing or
-// timing out, a deadline and an EOF stay temporary (categorize.go's
-// transportFailure). Shared by the sorter's calls and the Engine's (D140).
-func PermanentTransportFailure(err error) bool {
-	var (
-		unknownCA x509.UnknownAuthorityError
-		badHost   x509.HostnameError
-		badCert   x509.CertificateInvalidError
-	)
-	if errors.As(err, &unknownCA) || errors.As(err, &badHost) {
-		return true
-	}
-	if errors.As(err, &badCert) {
-		return badCert.Reason != x509.Expired
-	}
-	var ue *url.Error
-	if !errors.As(err, &ue) {
-		return false
-	}
-	var netErr net.Error
-	if errors.As(ue.Err, &netErr) || errors.Is(ue.Err, io.EOF) || errors.Is(ue.Err, io.ErrUnexpectedEOF) ||
-		errors.Is(ue.Err, context.DeadlineExceeded) || errors.Is(ue.Err, context.Canceled) {
-		return false
-	}
-	u, perr := url.Parse(ue.URL)
-	return perr != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == ""
 }

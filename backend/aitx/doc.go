@@ -18,7 +18,10 @@
 //   - engine.go is the process's Engine: the request (cached system prompt, no
 //     tools, the schema as the output format), the failure reasons, the daily
 //     token cap and the per-transform counters (in memory, per process).
-//     key.go reads the key file.
+//     key.go reads the key file; client.go is what the Engine shares with the
+//     sorter's classifier (backend/categorize.go): the client, the flag
+//     checks, the answer's text, a refusal's error and the configuration's
+//     failures.
 //   - apply.go checks an answer (ids the article was given, verbatim values
 //     found in it, after NFC, with whitespace ignored and dashes read as
 //     hyphens) and renders it.

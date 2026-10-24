@@ -233,7 +233,7 @@ func (g *hostGate) acquire(u string) func() {
 // it whatever its URL's host. Only this process's fan-out is gated; previews
 // and the CLI are other processes.
 func (g *hostGate) acquireFeed(ch *Feed, recipes map[string]Recipe) func() {
-	eff := effectiveRecipe(recipes, ch.Recipe, Recipe{Ingest: ch.Ingest, Pipe: ch.Pipe, Secrets: ch.Secrets})
+	eff := ch.effective(recipes)
 	if strings.HasPrefix(eff.Ingest, "#") {
 		return g.acquire(ch.URL)
 	}
@@ -641,8 +641,7 @@ func (o *FetchCmd) snapshot(ctx context.Context, now int64) (*fetchSnapshot, err
 // says which it skipped and why once per run (warnAISkip).
 func skipAIFeeds(feeds []*Feed, recipes map[string]Recipe, why string) (rest []*Feed, skipped []int) {
 	rest = slices.DeleteFunc(feeds, func(ch *Feed) bool {
-		eff := effectiveRecipe(recipes, ch.Recipe, Recipe{Ingest: ch.Ingest, Pipe: ch.Pipe, Secrets: ch.Secrets})
-		if len(mod.AITransforms(eff.Pipe)) == 0 {
+		if len(mod.AITransforms(ch.effective(recipes).Pipe)) == 0 {
 			return false
 		}
 		skipped = append(skipped, ch.id)

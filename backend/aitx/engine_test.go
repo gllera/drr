@@ -20,6 +20,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/anthropics/anthropic-sdk-go"
+
 	"drr/internal/jsonx"
 )
 
@@ -325,6 +327,25 @@ func TestEngineFailures(t *testing.T) {
 			t.Fatalf("the stop was logged %d times, want once:\n%s", n, logs.String())
 		}
 	})
+}
+
+// TestAPIErrorCarriesNoDeadline pins the premise of callError's timeout
+// test: the SDK's API error neither wraps nor matches another error, so
+// errors.Is(err, context.DeadlineExceeded) is never true of an answer with an
+// error status, and such an answer stays "api" (the 500 case above). An SDK
+// whose *anthropic.Error grows an Unwrap or an Is fails here; callError must
+// then rule the API error out before it tests for the deadline.
+func TestAPIErrorCarriesNoDeadline(t *testing.T) {
+	var apiErr any = &anthropic.Error{}
+	if _, ok := apiErr.(interface{ Unwrap() error }); ok {
+		t.Error("*anthropic.Error has an Unwrap() error")
+	}
+	if _, ok := apiErr.(interface{ Unwrap() []error }); ok {
+		t.Error("*anthropic.Error has an Unwrap() []error")
+	}
+	if _, ok := apiErr.(interface{ Is(error) bool }); ok {
+		t.Error("*anthropic.Error has an Is(error) bool")
+	}
 }
 
 func TestEngineDailyCap(t *testing.T) {
