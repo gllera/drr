@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io/fs"
 	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
@@ -350,5 +351,273 @@ func TestImportCapCountsTheKeptList(t *testing.T) {
 	}
 	if gen, ctv := treeStamp(t); gen != gen0 || ctv != ctv0 {
 		t.Fatal("a refused import wrote")
+	}
+}
+
+// ---- The tree's own sources (D138) ----
+
+func overviewTree(t *testing.T) treeSourcesView {
+	t.Helper()
+	rec := doReq(t, newMux(), "GET", "/api/overview", "")
+	var v overviewView
+	if err := jsonx.Unmarshal(rec.Body.Bytes(), &v); err != nil {
+		t.Fatalf("decode overview: %v", err)
+	}
+	return v.TreeSources
+}
+
+func TestTreeSourcesRoute(t *testing.T) { // D138
+	seedFeeds(t, feedOf("A", "x", "https://a.example.com/feed"))
+	id := int64(feedIDOf(t, "https://a.example.com/feed"))
+	mux := newMux()
+	if rec := doReq(t, mux, "GET", "/api/overview", ""); !strings.Contains(rec.Body.String(), `"tree_sources":{"tags":[],"feeds":[]}`) {
+		t.Fatalf("an empty tree's sources are not present as []: %s", rec.Body)
+	}
+	if rec := doReq(t, mux, "PUT", "/api/category-sources", `{"tags":["english"]}`); rec.Code/100 != 2 {
+		t.Fatalf("PUT tags = %d %s", rec.Code, rec.Body)
+	}
+	if got := overviewTree(t); !slices.Equal(got.Tags, []string{"english"}) || len(got.Feeds) != 0 {
+		t.Fatalf("tree_sources = %+v", got)
+	}
+	if rec := doReq(t, mux, "PUT", "/api/category-sources", fmt.Sprintf(`{"feeds":[%d]}`, id)); rec.Code/100 != 2 {
+		t.Fatalf("PUT feeds = %d %s", rec.Code, rec.Body)
+	}
+	if rec := doReq(t, mux, "PUT", "/api/category-sources", `{}`); rec.Code/100 != 2 {
+		t.Fatalf("PUT {} = %d %s", rec.Code, rec.Body)
+	}
+	if got := overviewTree(t); !slices.Equal(got.Tags, []string{"english"}) || !slices.Equal(got.Feeds, []int64{id}) {
+		t.Fatalf("{} changed the sources: %+v", got)
+	}
+	if rec := doReq(t, mux, "PUT", "/api/category-sources", `{"feeds":[]}`); rec.Code/100 != 2 {
+		t.Fatalf("PUT feeds [] = %d %s", rec.Code, rec.Body)
+	}
+	if got := overviewTree(t); !slices.Equal(got.Tags, []string{"english"}) || len(got.Feeds) != 0 {
+		t.Fatalf("feeds [] : %+v", got)
+	}
+	// What a branch holds is refused, with D137's text.
+	if rec := doReq(t, mux, "POST", "/api/categories", `{"name":"deals","tags":["ofertas"]}`); rec.Code != 200 {
+		t.Fatal(rec.Body)
+	}
+	if rec := doReq(t, mux, "PUT", "/api/category-sources", `{"tags":["ofertas"]}`); rec.Code != 400 ||
+		!strings.Contains(rec.Body.String(), `tag \"ofertas\" is already a source of \"deals\"`) {
+		t.Fatalf("branch-held tag = %d %s", rec.Code, rec.Body)
+	}
+	// The branch side is refused for what the tree holds.
+	if rec := doReq(t, mux, "PUT", "/api/categories/0", `{"tags":["english"]}`); rec.Code != 400 ||
+		!strings.Contains(rec.Body.String(), `tag \"english\" is already a source of the whole tree`) {
+		t.Fatalf("tree-held tag = %d %s", rec.Code, rec.Body)
+	}
+	if rec := doReq(t, mux, "PUT", "/api/category-sources", `{"tags":["a//b"]}`); rec.Code != 400 {
+		t.Fatalf("bad tag = %d %s", rec.Code, rec.Body)
+	}
+	if rec := doReq(t, mux, "PUT", "/api/category-sources", `{"feeds":[99]}`); rec.Code != 400 {
+		t.Fatalf("missing feed = %d %s", rec.Code, rec.Body)
+	}
+	if rec := doRawReq(t, mux, "PUT", "/api/category-sources", "application/json", ""); rec.Code != 400 {
+		t.Fatalf("empty body = %d %s", rec.Code, rec.Body)
+	}
+	if rec := doReq(t, mux, "PUT", "/api/category-sources", `{"tags":["x","x"]}`); rec.Code != 400 ||
+		!strings.Contains(rec.Body.String(), `tag \"x\" is listed twice`) {
+		t.Fatalf("twice = %d %s", rec.Code, rec.Body)
+	}
+	req := httptest.NewRequest("PUT", "/api/category-sources", strings.NewReader(`{"tags":["z"]}`))
+	req.Host = "evil.example.com"
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("non-loopback Host = %d, want 403", rec.Code)
+	}
+	if got := overviewTree(t); !slices.Equal(got.Tags, []string{"english"}) {
+		t.Fatalf("a refused request wrote: %+v", got)
+	}
+}
+
+func TestTreeSourcesCLI(t *testing.T) { // D138
+	seedFeeds(t, feedOf("A", "x", "https://a.example.com/feed"))
+	id := feedIDOf(t, "https://a.example.com/feed")
+	print := func() treeSourcesView {
+		t.Helper()
+		out, err := runCategory(t, "sources", "--format=json")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var v treeSourcesView
+		if err := jsonx.Unmarshal([]byte(out), &v); err != nil {
+			t.Fatalf("decode %q: %v", out, err)
+		}
+		return v
+	}
+	if v := print(); v.Tags == nil || v.Feeds == nil || len(v.Tags)+len(v.Feeds) != 0 {
+		t.Fatalf("empty = %+v", v)
+	}
+	if out, err := runCategory(t, "sources", "--tags=b, a", fmt.Sprintf("--feeds=%d", id)); err != nil || out != "" {
+		t.Fatalf("set = %q, %v", out, err)
+	}
+	if v := print(); !slices.Equal(v.Tags, []string{"a", "b"}) || !slices.Equal(v.Feeds, []int64{int64(id)}) {
+		t.Fatalf("after set = %+v", v)
+	}
+	if _, err := runCategory(t, "sources", "--tags="); err != nil {
+		t.Fatal(err)
+	}
+	if v := print(); len(v.Tags) != 0 || len(v.Feeds) != 1 {
+		t.Fatalf("--tags= : %+v", v)
+	}
+	if _, err := runCategory(t, "sources", "--feeds="); err != nil {
+		t.Fatal(err)
+	}
+	if v := print(); len(v.Tags) != 0 || len(v.Feeds) != 0 {
+		t.Fatalf("--feeds= : %+v", v)
+	}
+	if _, err := runCategory(t, "add", "deals", "--tags=ofertas"); err != nil {
+		t.Fatal(err)
+	}
+	_, err := runCategory(t, "sources", "--tags=ofertas")
+	if !errors.Is(err, errValidation) || exitCodeFor(err) != 4 || !strings.Contains(err.Error(), `tag "ofertas" is already a source of "deals"`) {
+		t.Fatalf("claimed = %v (exit %d)", err, exitCodeFor(err))
+	}
+	if _, err := runCategory(t, "sources", "--feeds=x"); err == nil {
+		t.Fatal("--feeds=x accepted")
+	}
+}
+
+func TestMCPSetTreeSources(t *testing.T) { // D138
+	seedFeeds(t, feedOf("A", "x", "https://a.example.com/feed"))
+	id := int64(feedIDOf(t, "https://a.example.com/feed"))
+	cs := mcpSessionWith(t, addCategoryTools)
+	list := func() treeSourcesView {
+		t.Helper()
+		var out listCategoriesOut
+		if e := callConfig(t, cs, "drr_list_categories", nil, &out); e != "" {
+			t.Fatal(e)
+		}
+		return out.TreeSources
+	}
+	if v := list(); v.Tags == nil || v.Feeds == nil {
+		t.Fatalf("empty tree_sources must be []: %+v", v)
+	}
+	var set treeSourcesView
+	if e := callConfig(t, cs, "drr_set_tree_sources", map[string]any{"tags": []string{"english"}, "feeds": []int64{id}}, &set); e != "" {
+		t.Fatal(e)
+	}
+	if !slices.Equal(set.Tags, []string{"english"}) || !slices.Equal(set.Feeds, []int64{id}) {
+		t.Fatalf("set = %+v", set)
+	}
+	if v := list(); !slices.Equal(v.Tags, []string{"english"}) || !slices.Equal(v.Feeds, []int64{id}) {
+		t.Fatalf("list = %+v", v)
+	}
+	if e := callConfig(t, cs, "drr_set_tree_sources", map[string]any{"tags": []string{}}, nil); e != "" {
+		t.Fatal(e)
+	}
+	if v := list(); len(v.Tags) != 0 || !slices.Equal(v.Feeds, []int64{id}) {
+		t.Fatalf("[] did not clear only the tags: %+v", v)
+	}
+	if e := callConfig(t, cs, "drr_set_tree_sources", map[string]any{}, nil); e == "" {
+		t.Fatal("an empty call was accepted")
+	}
+	if e := callConfig(t, cs, "drr_set_tree_sources", map[string]any{"tags": []string{"a//b"}}, nil); e == "" {
+		t.Fatal("a bad tag was accepted")
+	}
+	// The whole registry holds the tool: 23 tools.
+	full := mcpSession(t)
+	tools, err := full.ListTools(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(tools.Tools) != 23 {
+		t.Fatalf("registry holds %d tools, want 23", len(tools.Tools))
+	}
+}
+
+func TestExportImportCarriesTreeSources(t *testing.T) { // D138
+	seedFeeds(t,
+		feedOf("A", "x", "https://a.example.com/feed"),
+		feedOf("B", "y", "https://b.example.com/feed"))
+	b := feedIDOf(t, "https://b.example.com/feed")
+	if doc, raw := exportDoc(t); doc.CategorySources != nil || strings.Contains(raw, "category_sources") {
+		t.Fatalf("an empty tree exports %q", raw)
+	}
+	if _, err := runCategory(t, "sources", "--tags=english,spanish", fmt.Sprintf("--feeds=%d", b)); err != nil {
+		t.Fatal(err)
+	}
+	doc, raw := exportDoc(t)
+	if doc.CategorySources == nil || !slices.Equal(doc.CategorySources.Tags, []string{"english", "spanish"}) ||
+		!slices.Equal(doc.CategorySources.Feeds, []string{"https://b.example.com/feed"}) {
+		t.Fatalf("export = %+v", doc.CategorySources)
+	}
+	setupEmptyDB(t)
+	if err := importDoc(raw); err != nil {
+		t.Fatal(err)
+	}
+	again, _ := exportDoc(t)
+	if again.CategorySources == nil || !slices.Equal(again.CategorySources.Tags, doc.CategorySources.Tags) ||
+		!slices.Equal(again.CategorySources.Feeds, doc.CategorySources.Feeds) {
+		t.Fatalf("round trip: %+v then %+v", doc.CategorySources, again.CategorySources)
+	}
+	// An absent member, then an absent list, leave the tree's lists alone.
+	if err := importDoc(`{"version":1,"feeds":[]}`); err != nil {
+		t.Fatal(err)
+	}
+	if err := importDoc(`{"version":1,"category_sources":{"tags":["only"]},"feeds":[]}`); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := exportDoc(t)
+	if !slices.Equal(got.CategorySources.Tags, []string{"only"}) || len(got.CategorySources.Feeds) != 1 {
+		t.Fatalf("after partial imports: %+v", got.CategorySources)
+	}
+	// A source moves from a branch to the tree, and back, in one document.
+	if _, err := runCategory(t, "add", "deals", "--tags=ofertas"); err != nil {
+		t.Fatal(err)
+	}
+	if err := importDoc(`{"version":1,"category_sources":{"tags":["ofertas"]},"categories":[{"path":"deals","tags":[]}],"feeds":[]}`); err != nil {
+		t.Fatalf("move to the tree: %v", err)
+	}
+	got, _ = exportDoc(t)
+	if !slices.Equal(got.CategorySources.Tags, []string{"ofertas"}) || len(got.Categories[0].Tags) != 0 {
+		t.Fatalf("after the move: %+v %+v", got.CategorySources, got.Categories)
+	}
+	if err := importDoc(`{"version":1,"category_sources":{"tags":[]},"categories":[{"path":"deals","tags":["ofertas"]}],"feeds":[]}`); err != nil {
+		t.Fatalf("move back: %v", err)
+	}
+	got, _ = exportDoc(t)
+	if got.CategorySources != nil && len(got.CategorySources.Tags) != 0 || !slices.Equal(got.Categories[0].Tags, []string{"ofertas"}) {
+		t.Fatalf("after the move back: %+v %+v", got.CategorySources, got.Categories)
+	}
+}
+
+func TestImportRefusesATreeSourceAlsoClaimedByABranch(t *testing.T) { // D138
+	setupEmptyDB(t)
+	gen0, ctv0 := treeStamp(t)
+	err := importDoc(`{"version":1,"category_sources":{"tags":["ofertas"]},"categories":[{"path":"deals","tags":["ofertas"]}],"feeds":[{"title":"F","url":"https://f.example.com/feed"}]}`)
+	if !errors.Is(err, errValidation) || !strings.Contains(err.Error(), `tag "ofertas" is already a source of the whole tree`) {
+		t.Fatalf("import = %v", err)
+	}
+	if gen, ctv := treeStamp(t); gen != gen0 || ctv != ctv0 || len(openDB(t).Feeds()) != 0 || len(categoryLs(t)) != 0 {
+		t.Fatal("a refused import wrote")
+	}
+	// A live branch's claim holds against a document that sets the tree's.
+	if _, err := runCategory(t, "add", "live", "--tags=t"); err != nil {
+		t.Fatal(err)
+	}
+	err = importDoc(`{"version":1,"category_sources":{"tags":["t"]},"feeds":[]}`)
+	if !errors.Is(err, errValidation) || !strings.Contains(err.Error(), `tag "t" is already a source of "live"`) {
+		t.Fatalf("import = %v", err)
+	}
+	// And the tree's live claim holds against a branch of the document.
+	if _, err := runCategory(t, "sources", "--tags=u"); err != nil {
+		t.Fatal(err)
+	}
+	err = importDoc(`{"version":1,"categories":[{"path":"live","tags":["u"]}],"feeds":[]}`)
+	if !errors.Is(err, errValidation) || !strings.Contains(err.Error(), `tag "u" is already a source of the whole tree`) {
+		t.Fatalf("import = %v", err)
+	}
+	// The cap is the tree's.
+	var tags []string
+	for i := range engine.MaxTreeSources + 1 {
+		tags = append(tags, fmt.Sprintf(`"t%03d"`, i))
+	}
+	err = importDoc(`{"version":1,"category_sources":{"tags":[` + strings.Join(tags, ",") + `]},"feeds":[]}`)
+	if !errors.Is(err, errValidation) || !strings.Contains(err.Error(), "at most 256 sources") {
+		t.Fatalf("cap: %v", err)
 	}
 }

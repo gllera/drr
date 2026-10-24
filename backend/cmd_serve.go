@@ -438,6 +438,7 @@ func registerAPI(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/categories", postCategory)
 	mux.HandleFunc("PUT /api/categories/{id}", putCategory)
 	mux.HandleFunc("DELETE /api/categories/{id}", deleteCategory)
+	mux.HandleFunc("PUT /api/category-sources", putTreeSources)
 	mux.HandleFunc("POST /api/preview", handlePreview)
 	mux.HandleFunc("POST /api/resolve", handleResolve)
 	mux.HandleFunc("PUT /api/dedup", handleDedup)

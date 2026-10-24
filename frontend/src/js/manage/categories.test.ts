@@ -71,13 +71,18 @@ const TAGS: TagCount[] = [
    { tag: "tech", feeds: 1, articles: 0 },
 ]
 
-const snap = (categories: CategoryView[], sorting: Partial<SortingView> = {}): OverviewView => ({
+const snap = (
+   categories: CategoryView[],
+   sorting: Partial<SortingView> = {},
+   treeSources: { tags: string[]; feeds: number[] } = { tags: [], feeds: [] },
+): OverviewView => ({
    feeds: FEEDS,
    tags: TAGS,
    recipes: {},
    categories,
    uncategorized: { total: 0, unread: 0 },
    sorting: { ...SORTING, ...sorting },
+   tree_sources: treeSources,
    gen: 1,
    last_id: -1,
    fetched_at: 0,
@@ -395,6 +400,7 @@ describe("showCategoriesDialog", () => {
          input_tokens: 100,
          output_tokens: 20,
       })
+      cur.snap.tree_sources = { tags: ["tech"], feeds: [] } // sources claimed: the sorter's own health shows
       await showCategoriesDialog()
       d = dialogs()[0]
       const text = d.querySelector(".sorting-status")!.textContent!
@@ -412,6 +418,7 @@ describe("showCategoriesDialog", () => {
          last_error: "overloaded",
          unsortable: 4,
       })
+      cur.snap.tree_sources = { tags: ["tech"], feeds: [] }
       await showCategoriesDialog()
       d = dialogs()[0]
       const bad = d.querySelector(".sorting-status")!.textContent!
@@ -537,6 +544,123 @@ describe("category sources (D137)", () => {
       expect(line.textContent).toBe("tags: ofertas · feeds: Ofertitas")
       expect(line.classList.contains("muted")).toBe(true)
       expect(r.slice(1).map((tr) => tr.querySelector(".sources"))).toEqual([null, null, null])
+   })
+})
+
+describe("the whole tree's sources (D138)", () => {
+   const held = (c: CategoryView, tags: string[], feeds: number[]): CategoryView => ({ ...c, tags, feeds })
+   const section = (d: HTMLElement) => d.querySelector<HTMLElement>(".tree-sources")!
+   const chip = (root: HTMLElement, tag: string) =>
+      [...root.querySelectorAll<HTMLButtonElement>(".sources-tags button.chip")].find((b) => b.textContent === tag)!
+
+   it("saving the section sends both lists to PUT /api/category-sources", async () => {
+      const calls = stubFetch({ snap: snap(TREE, {}, { tags: ["tech"], feeds: [] }) })
+      await showCategoriesDialog()
+      const d = dialogs()[0]
+      expect(section(d).querySelector("h4")!.textContent).toBe("Sorted over the whole tree")
+      expect(chip(section(d), "tech").getAttribute("aria-pressed")).toBe("true")
+      chip(section(d), "ofertas").click()
+      const box = [...section(d).querySelectorAll<HTMLLabelElement>(".sources-feeds label")]
+         .find((l) => l.textContent === "Loose")!
+         .querySelector("input")!
+      box.click()
+      button(section(d), "Save sources").click()
+      await settle()
+      expect(writes(calls)).toEqual([
+         { path: "/api/category-sources", method: "PUT", body: { tags: ["tech", "ofertas"], feeds: [9] } },
+      ])
+   })
+
+   it("a tag a branch holds is disabled in the section, titled with the branch's path", async () => {
+      const tree = [TREE[0], held(TREE[1], ["tech"], [8]), TREE[2], TREE[3]]
+      stubFetch({ snap: snap(tree) })
+      await showCategoriesDialog()
+      const s = section(dialogs()[0])
+      expect(chip(s, "tech").disabled).toBe(true)
+      expect(chip(s, "tech").title).toBe("source of Science/Physics")
+      expect(chip(s, "ofertas").disabled).toBe(false)
+   })
+
+   it("a tag the tree holds is disabled in a branch editor, titled the whole tree", async () => {
+      stubFetch({ snap: snap(TREE, {}, { tags: ["tech"], feeds: [8] }) })
+      await showCategoriesDialog()
+      rowBtn(rows(dialogs()[0])[3], "Edit").click()
+      const ed = dialogs()[1]
+      expect(chip(ed, "tech").disabled).toBe(true)
+      expect(chip(ed, "tech").title).toBe("source of the whole tree")
+      const feed8 = [...ed.querySelectorAll<HTMLLabelElement>(".sources-feeds label")].find(
+         (l) => l.textContent === "Gizmo Weekly",
+      )!
+      expect(feed8.querySelector("input")!.disabled).toBe(true)
+      expect(feed8.title).toBe("source of the whole tree")
+   })
+
+   it("a tag ticked in the section survives a redraw (a branch move), until the section saves", async () => {
+      const calls = stubFetch({ snap: snap(TREE) })
+      await showCategoriesDialog()
+      chip(section(dialogs()[0]), "tech").click()
+      rowBtn(rows(dialogs()[0])[3], "Move up").click()
+      await settle()
+      const s = section(dialogs()[0])
+      expect(chip(s, "tech").getAttribute("aria-pressed")).toBe("true")
+      calls.length = 0
+      button(s, "Save sources").click()
+      await settle()
+      expect(writes(calls)[0].body).toEqual({ tags: ["tech"], feeds: [] })
+   })
+
+   it("feed id 0 chosen in the section is sent and shown checked after reopening", async () => {
+      const zero = { ...snap(TREE), feeds: [feed(0, "Zeroth"), ...FEEDS] }
+      const cur = { snap: zero }
+      const calls = stubFetch(cur)
+      await showCategoriesDialog()
+      const box = (d: HTMLElement) =>
+         [...section(d).querySelectorAll<HTMLLabelElement>(".sources-feeds label")]
+            .find((l) => l.textContent === "Zeroth")!
+            .querySelector("input")!
+      box(dialogs()[0]).click()
+      button(section(dialogs()[0]), "Save sources").click()
+      await settle()
+      expect(writes(calls)[0].body).toEqual({ tags: [], feeds: [0] })
+      button(dialogs()[0], "Close").click()
+      invalidate()
+      cur.snap = { ...zero, tree_sources: { tags: [], feeds: [0] } }
+      await showCategoriesDialog()
+      expect(box(dialogs()[0]).checked).toBe(true)
+   })
+
+   it("a config error stays visible with no sources; a stale last error does not", () => {
+      expect(sortingSummary({ ...SORTING, config_error: "no key" }, true)).toBe("no key · no sources")
+      expect(sortingSummary({ ...SORTING, failures: 1, last_error: "overloaded" }, true)).toBe(
+         "overloaded · no sources",
+      )
+      expect(sortingSummary({ ...SORTING, failures: 1 }, true)).toBe("failing · no sources")
+   })
+
+   it("the empty note shows only when nothing is claimed anywhere", async () => {
+      const note = "Nothing is sorted until you add a tag or feed here or to a branch."
+      const cur = { snap: snap(TREE) }
+      stubFetch(cur)
+      await showCategoriesDialog()
+      expect(dialogs()[0].textContent).toContain(note)
+      button(dialogs()[0], "Close").click()
+      invalidate()
+      cur.snap = snap(TREE, {}, { tags: ["tech"], feeds: [] })
+      await showCategoriesDialog()
+      expect(dialogs()[0].textContent).not.toContain(note)
+      button(dialogs()[0], "Close").click()
+      invalidate()
+      cur.snap = snap([held(TREE[0], [], [7]), ...TREE.slice(1)])
+      await showCategoriesDialog()
+      expect(dialogs()[0].textContent).not.toContain(note)
+   })
+
+   it("the status line says no sources when enabled and nothing is claimed", async () => {
+      stubFetch({ snap: snap(TREE) })
+      await showCategoriesDialog()
+      expect(dialogs()[0].querySelector(".sorting-status .hint")!.textContent).toBe("off · no sources")
+      expect(sortingSummary(SORTING, true)).toBe("off · no sources")
+      expect(sortingSummary({ ...SORTING, enabled: false }, true)).toBe("off")
    })
 })
 

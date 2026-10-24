@@ -71,8 +71,10 @@ failing: informational by the operator's decision (D77 (4)) until the store pass
   articles with the Claude API (`--categorize-key-file`; without it nothing is sorted). A branch is
   a lane (`c:<id>`, `c:none` for "No category"), shown in the reader instead of tags when the
   device's category mode is on; hits roll up to ancestors at write. A branch may claim tags and feeds
-  as sources (D137): their articles are sorted only within its subtree. The state carries the counts,
-  `csort` and `cgen`. Setup: `docs/SELF-HOSTING.md` §2.
+  as sources (D137): their articles are sorted only within its subtree. Categorizing is opt-in
+  (D138): the tree itself claims tags and feeds too (sorted over the whole tree), and an
+  article no source claims is never sent, holds no hit and is in no counter; with no source anywhere
+  nothing is sorted. The state carries the counts, `csort` and `cgen`. Setup: `docs/SELF-HOSTING.md` §2.
 - **The read API** (spec §4): `GET /api/state` (feeds, counts, watch rules, `instance`, `gen`,
   `rgen`), `GET /api/list` (a lane's page, by `before=`/`after=`/`at=`, or the saved set;
   a search is an ordered lane of the same pages, D88), `GET /api/article/{id}` (the row's member, gzip passed through; 410 once gone),

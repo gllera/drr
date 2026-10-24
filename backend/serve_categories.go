@@ -88,6 +88,23 @@ func putCategory(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
 
+// putTreeSources sets the tree's own sources (D138): absent leaves a
+// list alone, present replaces it, as the branch route's do.
+func putTreeSources(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Tags  *[]string `json:"tags"`
+		Feeds *[]int64  `json:"feeds"`
+	}
+	if !decodeJSON(w, r, &body) {
+		return
+	}
+	if err := setTreeSources(r.Context(), body.Tags, body.Feeds); err != nil {
+		writeErr(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
 func deleteCategory(w http.ResponseWriter, r *http.Request) {
 	id, ok := categoryID(w, r)
 	if !ok {

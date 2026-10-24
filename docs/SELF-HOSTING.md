@@ -110,7 +110,7 @@ not exist.
 
 To have drr sort articles into the topic tree (categories), give it a Claude API key the same
 way: a file only the service reads, handed over as a credential. Without the key file nothing is
-sorted and nothing is sent anywhere (D136):
+sorted and nothing is sent anywhere (D136). Categorizing is also opt-in (D138): even with the key, nothing is sorted until you add a tag or feed to the tree's or a branch's sources (below):
 
 ```bash
 sudo install -m 0600 -o root -g root /dev/null /etc/drr/categorize-key
@@ -138,7 +138,7 @@ flags), configuration only: none of them is in the store or settable over `/api/
 | `categorize-calls` | `10` | Most API calls one sorting round makes, at least 3 (a probe and a split's two calls) |
 | `categorize-timeout` | `2m` | One call's timeout, the SDK's retries included |
 
-How it behaves: `drr serve` sorts the unsorted articles of the last 7 days in the background, at
+How it behaves: `drr serve` sorts the unsorted articles of the last 7 days that a source claims in the background, at
 startup and after every fetch cycle, newest first, in calls of up to 100 articles. A round never
 holds a fetch slot and never calls the API inside a write transaction. A 401, 402, 403 or 404
 answer stops sorting as a configuration error (shown in the Categories dialog and `drr_overview`),
@@ -169,23 +169,11 @@ give unsortable articles another try without editing the tree. Every article get
 afresh in the run, so one the model leaves out is sent again until it is sorted or unsortable once
 more. `--until` closes the range (default now) and `--calls` sets the calls per round.
 
-**Sources** (D137). A branch may claim tags and feeds as its sources (`drr category add|set
---tags a,b --feeds 3,7`, the Categories dialog's Sources section, `drr_set_category`); `--tags=` or
-`--feeds=` clears one list, and an absent flag leaves it. An article's scope is the branch claiming
-its feed, else the branch claiming its feed's tag (an exact match, as the reader's tag lane matches),
-else none. A scoped article is sorted only within that branch: when the branch has no sub-branches,
-the article is placed there by drr with no API call; otherwise it goes in a call that offers only
-the branch's subtree, and an empty answer places it on the branch itself, never on "No category".
-A scoped article never becomes unsortable: at its third miss it is placed on its scope. An unscoped
-article is sorted as before over the whole tree, claiming branches included (a claim routes its
-sources' articles and fences nothing, so a branch with sources stays an "open" branch the model may
-choose for any article). Each tag or feed is claimed by at most one branch (a second claim is
-refused, naming the holder), a branch holds at most 32 sources, and a feed source must exist.
-Deleting a branch or a feed releases its sources. Changing a branch's sources is a tree edit: it
-makes the recent articles candidates again. Changing a feed's tag is not: its articles are re-sorted
-only after the next tree edit or `drr category sort --again`.
+**Sources** (D137, D138). Categorizing is opt-in: an article is sorted only when a source claims it, and with no source anywhere nothing is sorted (the Categories dialog says so, and its status line reads "off · no sources"). First-time setup is therefore: set the key, build the tree, then add the tags or feeds to sort. Either the tree itself claims them (`drr category sources --tags a,b --feeds 3,7`, the dialog's "Sorted over the whole tree" section, `drr_set_tree_sources`), and their articles are sorted over the whole tree, an empty answer being "No category"; or a branch does (`drr category add|set --tags a,b --feeds 3,7`, the branch editor's Sources section, `drr_set_category`). `--tags=` or `--feeds=` clears one list, and an absent flag leaves it. An article's scope is the holder claiming its feed, else the holder claiming its feed's tag (an exact match, as the reader's tag lane matches), else none; a feed claim beats a tag claim across holders. An article with no scope is never sent to the API, holds no category and counts in no category; in category mode it shows nowhere, so read those feeds in tag mode. A branch-scoped article is sorted only within that branch: when the branch has no sub-branches, the article is placed there by drr with no API call; otherwise it goes in a call that offers only the branch's subtree, and an empty answer places it on the branch itself, never on "No category". A branch-scoped article never becomes unsortable: at its third miss it is placed on its scope. Each tag or feed is claimed by at most one holder (a second claim is refused, naming the holder), the tree holds at most 256 sources and a branch 32, and a feed source must exist. Deleting a feed releases its source.
 
-The tree and its sources travel in `drr store export` and `store import` (a branch's feed sources
+Removing a claim (editing a sources list so it drops one, or deleting a branch that held sources) releases the articles no source claims any more: each sorting round first deletes their categories in batches of about 5,000 hits, newest first, until none is left, at no API cost. A store from before this change runs one such release on its first round. No release runs while a configuration error has stopped the sorter. Changing any holder's sources is a tree edit: it makes the recent articles candidates again, so adding a source re-sorts every claimed article of the last 7 days, not only the new source's; keep the list stable, or expect one pass over the window per edit. Changing a feed's tag is not a tree edit. A tag change that leaves the feed claimed nowhere releases its articles on the next round; one that brings a feed into a claim sorts its articles only after the next tree edit or `drr category sort --again`.
+
+The tree and its sources travel in `drr store export` and `store import` (the tree's own are the top-level `category_sources`; feed sources
 are feed URLs there; in an import document an absent `tags` or `feeds` leaves the branch's list alone and `"tags": []` clears it, and an export omits empty lists); the article-to-branch sorting is derived state and is not exported.
 
 `MemoryDenyWriteExecute=yes` suits drr itself (pure Go, no cgo); relax it only if an external

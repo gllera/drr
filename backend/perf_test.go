@@ -61,9 +61,11 @@ const (
 	perfUndoCeiling   = 5 * time.Second
 	perfExpireCeiling = time.Second
 	// The category writes (D136): one sort round's ApplySorts of
-	// 100 verdicts, and one branch-deletion batch of ExpireBudget hits.
+	// 100 verdicts, and one branch-deletion batch of ExpireBudget hits;
+	// one release batch of ExpireBudget hits (D138).
 	perfSortCeiling      = 250 * time.Millisecond
 	perfCatDeleteCeiling = time.Second
+	perfReleaseCeiling   = time.Second
 )
 
 // perfGate is how a row's p95 is judged.
@@ -811,7 +813,8 @@ func perfWrites(c *perfClient, st *engine.Store, dir, dist string, sh perfdb.Sha
 	}
 	rows = append(rows, newPerfRow("mark", dist, fmt.Sprintf("lane-mark undo (%d ids, %d KB)", len(lane.Changed), len(undo)>>10), []time.Duration{d}, perfUndoCeiling, gateBudget, 0, false, enforce))
 	// The category writes: one sort round's ApplySorts of 100 verdicts (the
-	// dense branch's), then one deletion batch of ExpireBudget hits of it.
+	// dense branch's), then one deletion batch of ExpireBudget hits of it,
+	// then one release batch of ExpireBudget hits (D138).
 	if sh.DenseCategory >= 0 {
 		more, err := perfCategoryWrites(st, dir, dist, sh, enforce)
 		rows = append(rows, more...)
@@ -871,8 +874,12 @@ func perfWrites(c *perfClient, st *engine.Store, dir, dist string, sh perfdb.Sha
 
 // perfCategoryWrites is the category half of the write group (D136):
 // ApplySorts of 100 verdicts moving live articles from the deep anchor on to
-// the sparse branch, and one DeleteCategoryBatch of engine.ExpireBudget hits
-// of the dense one. It runs on the backlog clone, after the lane marks.
+// the sparse branch, one DeleteCategoryBatch of engine.ExpireBudget hits of
+// the dense one, and one ReleaseUnclaimedBatch of engine.ExpireBudget hits
+// (D138). The perf stores claim no source, so every sorted article is
+// claimed nowhere: the release's heaviest batch, its whole window unclaimed,
+// each article in it holding hits and a sorts row, the budget binding. It
+// runs on the backlog clone, after the lane marks.
 func perfCategoryWrites(st *engine.Store, dir, dist string, sh perfdb.Shapes, enforce bool) ([]perfRow, error) {
 	var rows []perfRow
 	ro, err := sql.Open("sqlite", "file:"+filepath.Join(dir, engine.FileName)+"?mode=ro")
@@ -923,7 +930,16 @@ func perfCategoryWrites(st *engine.Store, dir, dist string, sh perfdb.Shapes, en
 	}); err != nil {
 		return rows, fmt.Errorf("category writes: DeleteCategoryBatch: %w", err)
 	}
-	return append(rows, newPerfRow("mark", dist, fmt.Sprintf("branch deletion: one batch (%d hits)", batch.Hits), []time.Duration{time.Since(start)}, perfCatDeleteCeiling, gateBudget, 0, false, enforce)), nil
+	rows = append(rows, newPerfRow("mark", dist, fmt.Sprintf("branch deletion: one batch (%d hits)", batch.Hits), []time.Duration{time.Since(start)}, perfCatDeleteCeiling, gateBudget, 0, false, enforce))
+	var released int
+	start = time.Now()
+	if err := st.Write(ctx, func(tx *engine.Tx) (err error) {
+		released, _, err = tx.ReleaseUnclaimedBatch(ctx, engine.ExpireBudget)
+		return err
+	}); err != nil {
+		return rows, fmt.Errorf("category writes: ReleaseUnclaimedBatch: %w", err)
+	}
+	return append(rows, newPerfRow("mark", dist, fmt.Sprintf("release: one batch (%d hits)", released), []time.Duration{time.Since(start)}, perfReleaseCeiling, gateBudget, 0, false, enforce)), nil
 }
 
 // loadAvg is /proc/loadavg's 1, 5 and 15-minute load averages ("unknown"

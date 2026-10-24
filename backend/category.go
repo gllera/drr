@@ -40,9 +40,42 @@ func (db *DB) SortWindowStart(ctx context.Context, since int64) (id int64, ok bo
 }
 
 // SortCandidates is up to limit ids in [from, upto], newest first, that
-// have no settled verdict under tree version tv.
-func (db *DB) SortCandidates(ctx context.Context, from, upto, tv int64, limit int) ([]int64, error) {
-	return db.tx.SortCandidates(ctx, from, upto, tv, limit)
+// have no settled verdict under tree version tv, of the feeds in claimed
+// (ClaimedFeeds, D138; none for an empty or nil set).
+func (db *DB) SortCandidates(ctx context.Context, from, upto, tv int64, limit int, claimed []int64) ([]int64, error) {
+	return db.tx.SortCandidates(ctx, from, upto, tv, limit, claimed)
+}
+
+// ClaimedFeeds is the feeds a source of the tree or a live branch claims,
+// directly or through their tag, ascending: the only ones whose articles
+// are sorted (D138).
+func (db *DB) ClaimedFeeds(ctx context.Context) ([]int64, error) {
+	return db.tx.ClaimedFeeds(ctx)
+}
+
+// RootSources is the tree's own sources, sorted over the whole tree
+// (D138).
+func (db *DB) RootSources(ctx context.Context) (tags []string, feeds []int64, err error) {
+	return db.tx.RootSources(ctx)
+}
+
+// SetRootSources sets the tree's own sources (nil leaves a list alone); a
+// refusal is an *engine.SourceError (D138).
+func (db *DB) SetRootSources(ctx context.Context, tags *[]string, feeds *[]int64) (changed bool, err error) {
+	return db.tx.SetRootSources(ctx, tags, feeds)
+}
+
+// ReleasePending reports whether a claim removal left a release to run
+// (D138).
+func (db *DB) ReleasePending(ctx context.Context) (bool, error) {
+	return db.tx.ReleasePending(ctx)
+}
+
+// ReleaseUnclaimedBatch is one budgeted batch of a release: the hits and
+// sorts rows of articles claimed nowhere; done once none is left
+// (D138).
+func (db *DB) ReleaseUnclaimedBatch(ctx context.Context, budget int) (released int, done bool, err error) {
+	return db.tx.ReleaseUnclaimedBatch(ctx, budget)
 }
 
 // ApplySorts writes verdicts answered under tree version tv; stale when the
@@ -186,6 +219,28 @@ func sourceRefusal(err error) error {
 	var se *engine.SourceError
 	if errors.As(err, &se) {
 		return badRequest{se}
+	}
+	return err
+}
+
+// setTreeSources validates, then sets the tree's own sources in one write
+// session (nil leaves a list alone, an empty list clears it): the tags as a
+// branch's are checked (validateCategorySources), the claims and the cap by
+// the engine, whose refusals are errValidation. A change asks the sorter for
+// a round, as every tree edit does (D138).
+func setTreeSources(ctx context.Context, tags *[]string, feeds *[]int64) error {
+	if tags != nil {
+		if err := validateCategorySources(*tags); err != nil {
+			return err
+		}
+	}
+	var changed bool
+	err := withDBCtx(ctx, true, func(ctx context.Context, db *DB) (err error) {
+		changed, err = db.SetRootSources(ctx, tags, feeds)
+		return sourceRefusal(err)
+	})
+	if err == nil && changed {
+		kickSorter()
 	}
 	return err
 }

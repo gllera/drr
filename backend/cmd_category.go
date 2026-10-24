@@ -20,11 +20,12 @@ import (
 // takes the write lock (validateCategory), and a deletion runs in budgeted
 // sessions of its own (removeCategory), so it holds no session around it.
 type CategoryGroup struct {
-	Ls   CategoryLsCmd   `cmd:"" help:"List the category branches depth first, with their article counts."`
-	Add  CategoryAddCmd  `cmd:"" help:"Add a branch (appended after its siblings). Prints its id."`
-	Set  CategorySetCmd  `cmd:"" help:"Rename, re-describe or move (to a place among its siblings) a branch."`
-	Rm   CategoryRmCmd   `cmd:"" help:"Delete a branch, its sub-branches and all of their hits."`
-	Sort CategorySortCmd `cmd:"" help:"Sort (or re-sort) the articles fetched in a time range, from this process. Needs --categorize-key-file."`
+	Ls      CategoryLsCmd      `cmd:"" help:"List the category branches depth first, with their article counts."`
+	Add     CategoryAddCmd     `cmd:"" help:"Add a branch (appended after its siblings). Prints its id."`
+	Set     CategorySetCmd     `cmd:"" help:"Rename, re-describe or move (to a place among its siblings) a branch."`
+	Rm      CategoryRmCmd      `cmd:"" help:"Delete a branch, its sub-branches and all of their hits."`
+	Sources CategorySourcesCmd `cmd:"" help:"Print the tree's own sources (tags and feeds sorted over the whole tree), or set them with --tags/--feeds."`
+	Sort    CategorySortCmd    `cmd:"" help:"Sort (or re-sort) the articles fetched in a time range, from this process. Needs --categorize-key-file."`
 }
 
 // categoryView is one branch as the overview and `drr category ls` print it
@@ -46,6 +47,13 @@ type categoryView struct {
 func viewOfCategory(c engine.Category) categoryView {
 	return categoryView{ID: c.ID, Parent: c.Parent, Name: c.Name, Description: c.Description, Pos: c.Pos, Total: c.Total, Unread: c.Unread,
 		Tags: nonNil(c.Tags), Feeds: nonNil(c.Feeds)}
+}
+
+// treeSourcesView is the tree's own sources as the overview and `drr category
+// sources` print them (D138), always present, [] when none.
+type treeSourcesView struct {
+	Tags  []string `json:"tags" yaml:"tags"`
+	Feeds []int64  `json:"feeds" yaml:"feeds"`
 }
 
 func nonNil[T any](s []T) []T {
@@ -159,6 +167,40 @@ func (o *CategorySetCmd) Run() error {
 	return updateCategory(context.Background(), o.ID, p)
 }
 
+// CategorySourcesCmd prints the tree's own sources, or with --tags and/or
+// --feeds sets them (D138): elements trimmed, an empty value clears, an
+// absent flag leaves its list.
+type CategorySourcesCmd struct {
+	formatFlag
+	Tags  *string `help:"Replace the tags the whole tree claims, comma separated; --tags= clears them, an absent flag leaves them."`
+	Feeds *string `help:"Replace the feeds (ids) the whole tree claims, comma separated; --feeds= clears them, an absent flag leaves them."`
+}
+
+func (o *CategorySourcesCmd) Run() error {
+	if o.Tags != nil || o.Feeds != nil {
+		ts, fs, err := parseSources(o.Tags, o.Feeds)
+		if err != nil {
+			return err
+		}
+		var tp *[]string
+		var fp *[]int64
+		if o.Tags != nil {
+			tp = &ts
+		}
+		if o.Feeds != nil {
+			fp = &fs
+		}
+		return setTreeSources(context.Background(), tp, fp)
+	}
+	return withDB(false, func(ctx context.Context, db *DB) error {
+		tags, feeds, err := db.RootSources(ctx)
+		if err != nil {
+			return err
+		}
+		return printFormatted(o.Format, treeSourcesView{Tags: nonNil(tags), Feeds: nonNil(feeds)})
+	})
+}
+
 // CategoryRmCmd deletes a branch and its subtree.
 type CategoryRmCmd struct {
 	ID int64 `arg:"" help:"Branch id."`
@@ -266,16 +308,14 @@ func sortRange(ctx context.Context, s *sorter, sinceStr, untilStr string, calls 
 		if err != nil {
 			return total, err
 		}
-		// What is left is judged under the real tree: the articles not
-		// settled under it and, again, those the run has not sent yet or
-		// still carries (an article settled before the run may be one).
+		// What is left is judged under the real tree and claims: the
+		// claimed articles not settled under it and, again, those the run has
+		// not sent yet or still carries (an article settled before the run
+		// may be one). An owed id whose claim went after the last plan is left
+		// for one more round (D138).
 		var left []int64
-		if err := withDBCtx(ctx, false, func(ctx context.Context, db *DB) error {
-			tv, err := db.CategoryTreeVersion(ctx)
-			if err != nil {
-				return err
-			}
-			left, err = sc.candidates(ctx, db, tv, 1)
+		if err := withDBCtx(ctx, false, func(ctx context.Context, db *DB) (err error) {
+			left, err = sc.unsettled(ctx, db, 1)
 			return err
 		}); err != nil {
 			return total, err

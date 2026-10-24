@@ -130,8 +130,10 @@ describe("the store card's Sorting line", () => {
       unsortable: 0,
       ...over,
    })
-   const open = async (s: object | null) => {
-      overviewMod.overview.mockReturnValue(s && { sorting: s })
+   const open = async (s: object | null, treeTags = ["tech"]) => {
+      overviewMod.overview.mockReturnValue(
+         s && { sorting: s, categories: [], tree_sources: { tags: treeTags, feeds: [] } },
+      )
       seedStore()
       openStoreCard()
       await settle()
@@ -139,6 +141,9 @@ describe("the store card's Sorting line", () => {
    }
    it("reads off without a sorter", async () => {
       expect(await open(sorting({ enabled: false }))).toBe("off")
+   })
+   it("reads off · no sources with a sorter and nothing claimed (D138)", async () => {
+      expect(await open(sorting({}), [])).toBe("off · no sources")
    })
    it("reads ok with the last success's age", async () => {
       expect(await open(sorting({ last_ok: Math.floor(Date.now() / 1000) - 7200 }))).toBe("ok · last sorted 2h ago")

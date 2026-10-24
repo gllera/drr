@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"math"
 	"slices"
 	"sync"
@@ -82,10 +83,30 @@ import (
 //     carried group; one that holds a bad article fails every round until an
 //     article arrives, marking nothing.
 //
+// Opt-in (D138). Only a claimed article is sorted: one whose feed, or
+// its feed's tag, a source claims, the tree's own (sorted over the whole
+// tree, D136's call) or a branch's (below). A plan reads the claimed feeds
+// (ClaimedFeeds) and the tree's sources with the tree in its read session,
+// and takes its candidates only from those feeds (SortCandidates), so the
+// claimed articles are found however many unclaimed ones are newer; it drops
+// from the carry, and from what an again run owes, every article no source
+// claims any more; and a call reads the claims again when it reads its
+// articles and leaves out one claimed nowhere, as it does one that is gone,
+// so no request holds an unclaimed article whatever planned it (the
+// anti-goal: no hidden spend). With no claim anywhere a round has no work:
+// no call and no sorting write (a pending release still writes, below). A
+// claim's removal marks a release (the setting crel), and while it is set a
+// round first runs its batches (releaseUnclaimed): before the plan, one write
+// session per batch on a budget of releaseBatchBudget hits, with no call and
+// none of the round's budget spent, until the release is done; one a
+// shutdown cut is resumed by the next round from where its walk stood.
+// `drr category sort` runs the same rounds, so it releases first too.
+//
 // Scopes (D137, category_scope.go). A plan reads each article's feed
 // and tag (SortSources) in its read session and resolves its scope against
-// the tree read there: the branch claiming its feed, else its tag, else none.
-// Every group a round builds or carries holds one scope, so no call mixes
+// the tree and claims read there: the holder of its feed's claim, else of its
+// tag's, a branch or the tree (engine.NoCategory, sorted over the whole
+// tree). Every group a round builds or carries holds one scope, so no call mixes
 // them: fresh and held articles are batched per scope, newest first within
 // one, the batches ordered by their newest id; a split's halves keep their
 // group's scope; and a plan splits each carried group by scope (a source edit
@@ -120,6 +141,70 @@ const sortBatch = 100
 // sortMinCalls is the smallest budget a round takes (ruling R19): its probe
 // and one split's two calls.
 const sortMinCalls = 3
+
+// releaseBatchBudget is one release batch's budget of hits
+// (ReleaseUnclaimedBatch's, D138): engine.ExpireBudget, one slice of
+// the write lock, which `make perf`'s release row holds under its ceiling. A
+// var so a test reaches several batches with a handful of hits, as
+// categoryBatchBudget does.
+var releaseBatchBudget = engine.ExpireBudget
+
+// betweenReleaseBatches is a test seam: nil in production. releaseUnclaimed
+// calls it after each committed batch that was not the last.
+var betweenReleaseBatches func()
+
+// releaseUnclaimed runs a marked release to its end before a round plans
+// (D138): while the store marks one (crel), one batch on a budget of
+// releaseBatchBudget hits per write session (ReleaseUnclaimedBatch), with no
+// call. A batch may release none and still not be done (its window held only
+// claimed articles), so it loops until a batch is done, never until one
+// releases nothing. Each session reads the marker again first, so a release
+// another process finished meanwhile is not walked again from the top. A
+// cancelled context stops it between batches, and the next round resumes it
+// where the walk stood. One INFO counts the hits it released.
+func releaseUnclaimed(ctx context.Context) error {
+	var pending bool
+	if err := withDBCtx(ctx, false, func(ctx context.Context, db *DB) (err error) {
+		pending, err = db.ReleasePending(ctx)
+		return err
+	}); err != nil {
+		return fmt.Errorf("categories: release: %w", err)
+	}
+	if !pending {
+		return nil
+	}
+	released := 0
+	defer func() {
+		if released > 0 {
+			slog.Info("categories: released articles no source claims", "hits", released)
+		}
+	}()
+	for {
+		if ctx.Err() != nil {
+			return fmt.Errorf("categories: release: %w", context.Cause(ctx))
+		}
+		var n int
+		var done bool
+		if err := withDBCtx(ctx, true, func(ctx context.Context, db *DB) error {
+			owed, err := db.ReleasePending(ctx)
+			if err != nil || !owed {
+				done = true
+				return err
+			}
+			n, done, err = db.ReleaseUnclaimedBatch(ctx, releaseBatchBudget)
+			return err
+		}); err != nil {
+			return fmt.Errorf("categories: release: %w", err)
+		}
+		released += n
+		if done {
+			return nil
+		}
+		if betweenReleaseBatches != nil {
+			betweenReleaseBatches()
+		}
+	}
+}
 
 // sorter runs the sorting rounds of one process.
 type sorter struct {
@@ -319,16 +404,18 @@ func (sc *sortScope) recordMisses(ctx context.Context, db *DB, tv int64, ids []i
 }
 
 // candidates is up to limit of the scope's candidates under tree version
-// tv, newest first: the not yet settled above below and (again) the owed
-// ones, then (again) every article at or below below. It changes nothing: a
-// plan takes what it reads (take).
-func (sc *sortScope) candidates(ctx context.Context, db *DB, tv int64, limit int) ([]int64, error) {
+// tv, newest first, read from the claimed feeds only (D138): the not
+// yet settled above below and (again) the owed ones, then (again) every
+// article at or below below. An owed article is merged in unread, so it may
+// be claimed nowhere now: the plan drops it then (planOnce). It changes
+// nothing: a plan takes what it reads (take).
+func (sc *sortScope) candidates(ctx context.Context, db *DB, tv int64, limit int, claimed []int64) ([]int64, error) {
 	if !sc.again {
-		return db.SortCandidates(ctx, sc.from, sc.upto, tv, limit)
+		return db.SortCandidates(ctx, sc.from, sc.upto, tv, limit, claimed)
 	}
 	var out []int64
 	if sc.below < sc.upto {
-		ids, err := db.SortCandidates(ctx, max(sc.from, sc.below+1), sc.upto, tv, limit)
+		ids, err := db.SortCandidates(ctx, max(sc.from, sc.below+1), sc.upto, tv, limit, claimed)
 		if err != nil {
 			return nil, err
 		}
@@ -349,13 +436,28 @@ func (sc *sortScope) candidates(ctx context.Context, db *DB, tv int64, limit int
 		out = out[:min(len(out), limit)]
 	}
 	if n := limit - len(out); n > 0 && sc.below >= sc.from {
-		ids, err := db.SortCandidates(ctx, sc.from, sc.below, engine.UnheldTreeVersion, n)
+		ids, err := db.SortCandidates(ctx, sc.from, sc.below, engine.UnheldTreeVersion, n, claimed)
 		if err != nil {
 			return nil, err
 		}
 		out = append(out, ids...)
 	}
 	return out, nil
+}
+
+// unsettled is up to limit of the scope's candidates under the store's
+// current tree and claims, read in db's session: what a run over the scope
+// has left to sort (sortRange). An article claimed nowhere is never left.
+func (sc *sortScope) unsettled(ctx context.Context, db *DB, limit int) ([]int64, error) {
+	tv, err := db.CategoryTreeVersion(ctx)
+	if err != nil {
+		return nil, err
+	}
+	claimed, err := db.ClaimedFeeds(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return sc.candidates(ctx, db, tv, limit, claimed)
 }
 
 // take records, in an again run, a plan's candidates: those at or below
@@ -380,17 +482,37 @@ func (sc *sortScope) take(ids []int64) {
 	}
 }
 
-// keeps reports whether a carried article id stays a candidate under tv:
-// inside the range and, but in an again run, not settled.
-func (sc *sortScope) keeps(ctx context.Context, db *DB, id, tv int64) (bool, error) {
+// keeps reports whether a carried article id of feed, which a source
+// claims (the plan checked, D138), stays a candidate under tv: inside
+// the range and, but in an again run, not settled.
+func (sc *sortScope) keeps(ctx context.Context, db *DB, id, feed, tv int64) (bool, error) {
 	if id < sc.from || id > sc.upto {
 		return false, nil
 	}
 	if sc.again {
 		tv = engine.UnheldTreeVersion
 	}
-	c, err := db.SortCandidates(ctx, id, id, tv, 1)
+	c, err := db.SortCandidates(ctx, id, id, tv, 1, []int64{feed})
 	return len(c) == 1, err
+}
+
+// addSources adds the source (SortSources) of each of ids that has an
+// article and is not in into yet to into, a new map when into is nil, in db's
+// session: one read for them all, none for no ids.
+func addSources(ctx context.Context, db *DB, ids []int64, into map[int64]engine.ArticleSource) (map[int64]engine.ArticleSource, error) {
+	if into == nil {
+		into = map[int64]engine.ArticleSource{}
+	}
+	ids = slices.DeleteFunc(slices.Clone(ids), func(id int64) bool { _, ok := into[id]; return ok })
+	if len(ids) == 0 {
+		return into, nil
+	}
+	srcs, err := db.SortSources(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	maps.Copy(into, srcs)
+	return into, nil
 }
 
 // sent settles what an again run owes for ids: a call sent them, a plan
@@ -420,6 +542,12 @@ func (s *sorter) roundOver(ctx context.Context, sc *sortScope, calls int) (sorte
 	}
 	if calls < sortMinCalls {
 		return 0, fmt.Errorf("sorting round: a budget of %d calls, want at least %d", calls, sortMinCalls)
+	}
+	// A release goes first (D138): it spends none of the budget, and a
+	// failed one fails the round before anything is planned or sent.
+	if err := releaseUnclaimed(ctx); err != nil {
+		s.record(ctx, err)
+		return 0, err
 	}
 	r := &sortRun{s: s, scope: sc, budget: calls, carry: s.carry}
 	err = r.run(ctx)
@@ -525,7 +653,7 @@ type callOutcome int
 
 const (
 	callOK     callOutcome = iota // answered (written, or discarded as stale)
-	callEmpty                     // every article was gone: no call made
+	callEmpty                     // every article was gone or claimed nowhere: no call made
 	callFailed                    // failed; the round goes on
 	callOutage                    // failed right after another failure: the round stops
 )
@@ -618,14 +746,17 @@ func (r *sortRun) plan(ctx context.Context) (work, placed bool, err error) {
 	}
 }
 
-// planOnce reads the tree, its version and the work in one read session:
-// the carried groups (only their ids still unsorted under the tree and in
-// the range), then the other candidates, newest first, and each article's
-// scope (D137), in the order order gives; a carried group spanning
-// scopes is split by scope (partition). An article whose scope has no live
-// children is set aside and placed at its scope in a write session after
-// the read session ends (place); placed is how many there were. An empty
-// tree is no work, and then nothing is called or written (Review Focus 4).
+// planOnce reads the tree, its version, the claims and the work in one read
+// session: the carried groups (only their ids still unsorted under the tree,
+// in the range and claimed, D138), then the other candidates, newest
+// first, of the claimed feeds only, and each article's scope (D137), in the
+// order order gives; a carried group spanning scopes is split by scope
+// (partition). An article claimed nowhere is dropped, and an again run owes
+// it nothing more. An article whose scope has no live children is set aside
+// and placed at its scope in a write session after the read session ends
+// (place); placed is how many there were. An empty tree is no work, and then
+// nothing is called or written (Review Focus 4); so is a tree with no claim
+// anywhere, which drops the carry.
 func (r *sortRun) planOnce(ctx context.Context) (placed int, err error) {
 	carried := r.carry
 	r.carry, r.queue = nil, nil
@@ -643,16 +774,41 @@ func (r *sortRun) planOnce(ctx context.Context) (placed int, err error) {
 		if r.tv, err = db.CategoryTreeVersion(ctx); err != nil {
 			return err
 		}
+		rootTags, rootFeeds, err := db.RootSources(ctx)
+		if err != nil {
+			return err
+		}
+		claimed, err := db.ClaimedFeeds(ctx)
+		if err != nil {
+			return err
+		}
+		index := newScopeIndex(cats, rootTags, rootFeeds)
+		var carriedIDs []int64
+		for _, g := range carried {
+			carriedIDs = append(carriedIDs, g.ids...)
+		}
+		srcs, err := addSources(ctx, db, carriedIDs, nil)
+		if err != nil {
+			return err
+		}
 		held := map[int64]bool{}
 		var kept []sortGroup
-		var ids []int64 // every article read, for the scope lookup
 		for _, g := range carried {
 			var keep []int64
 			for _, id := range g.ids {
 				if held[id] {
 					continue
 				}
-				ok, err := r.scope.keeps(ctx, db, id, r.tv)
+				// Gone, or claimed nowhere since it was carried
+				// (D138): dropped.
+				src, live := srcs[id]
+				if !live {
+					continue
+				}
+				if _, claimed := index.of(src); !claimed {
+					continue
+				}
+				ok, err := r.scope.keeps(ctx, db, id, src.Feed, r.tv)
 				if err != nil {
 					return err
 				}
@@ -664,37 +820,36 @@ func (r *sortRun) planOnce(ctx context.Context) (placed int, err error) {
 			if len(keep) > 0 {
 				g.ids = keep
 				kept = append(kept, g)
-				ids = append(ids, keep...)
 			}
 		}
-		if took, err = r.scope.candidates(ctx, db, r.tv, r.budget*sortBatch); err != nil {
+		if took, err = r.scope.candidates(ctx, db, r.tv, r.budget*sortBatch, claimed); err != nil {
 			return err
 		}
 		cands := slices.DeleteFunc(slices.Clone(took), func(id int64) bool { return held[id] })
-		ids = append(ids, cands...)
-		var srcs map[int64]engine.ArticleSource
-		if len(ids) > 0 {
-			if srcs, err = db.SortSources(ctx, ids); err != nil {
-				return err
-			}
+		if srcs, err = addSources(ctx, db, cands, srcs); err != nil {
+			return err
 		}
-		index := newScopeIndex(cats)
 		parents := make(map[int64]bool, len(cats))
 		for _, c := range cats {
 			parents[c.Parent] = true
 		}
-		r.scopes = make(map[int64]int64, len(ids))
+		r.scopes = make(map[int64]int64, len(srcs))
 		// routed reports whether id goes to a call: not when it is gone
-		// since its candidacy was read (an again run's owed article), which
-		// it adds to gone, nor when its scope has no live children, which
-		// sets it aside in leaf.
+		// since its candidacy was read (an again run's owed article), nor
+		// when no source claims it (an owed article whose claim went since
+		// a plan took it, D138), which it adds to gone, nor when its
+		// scope has no live children, which sets it aside in leaf.
 		routed := func(id int64) bool {
 			src, ok := srcs[id]
 			if !ok {
 				gone = append(gone, id)
 				return false
 			}
-			sc := index.of(src)
+			sc, claimed := index.of(src)
+			if !claimed {
+				gone = append(gone, id)
+				return false
+			}
 			if sc != engine.NoCategory && !parents[sc] {
 				leaf = append(leaf, engine.SortVerdict{ID: id, Categories: []int64{sc}})
 				return false
@@ -1039,7 +1194,8 @@ func (r *sortRun) outage() error {
 // call sorts g's articles in one call under the round's tree, or under its
 // scope's subtree (callTree): it builds their articles in a read session,
 // calls the API with no session open, and on an answer writes it (write).
-// first marks the first half of a split, whose failure never stops the
+// It reads the claims again when it reads the articles and leaves out one
+// claimed nowhere (the call-time claim filter, D138). first marks the first half of a split, whose failure never stops the
 // round unless it is temporary. A cancelled context, a configuration error
 // and a store error are returned as errors; a failed call is an outcome, and
 // a temporary one (errCategorizeTransient) is always callOutage: it says
@@ -1054,7 +1210,10 @@ func (r *sortRun) call(ctx context.Context, g sortGroup, first bool) (callOutcom
 	}
 	var arts []sortArticle
 	if err := withDBCtx(ctx, false, func(ctx context.Context, db *DB) (err error) {
-		arts, err = db.sortArticles(ctx, g.ids)
+		if arts, err = db.sortArticles(ctx, g.ids); err != nil || len(arts) == 0 {
+			return err
+		}
+		arts, err = claimedArticles(ctx, db, arts)
 		return err
 	}); err != nil {
 		return 0, err
@@ -1109,6 +1268,34 @@ func (r *sortRun) callTree(scope int64) ([]treePath, *treePath, error) {
 	return sub, &b, nil
 }
 
+// claimedArticles is arts less those no source claims now, read in db's
+// session (D138): a call leaves out an article whose claim went since
+// its plan, as it does one that is gone, so a request never holds an
+// unclaimed article, whatever the round planned before the edit (a claim's
+// removal moves ctv, so the call's write is stale and the round plans again).
+func claimedArticles(ctx context.Context, db *DB, arts []sortArticle) ([]sortArticle, error) {
+	ids := make([]int64, len(arts))
+	for i, a := range arts {
+		ids[i] = a.ID
+	}
+	srcs, err := db.SortSources(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	claimed, err := db.ClaimedFeeds(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(arts, func(a sortArticle) bool {
+		src, ok := srcs[a.ID]
+		if !ok {
+			return true // gone since sortArticles read it
+		}
+		_, found := slices.BinarySearch(claimed, src.Feed) // ascending
+		return !found
+	}), nil
+}
+
 // fallback is the miss fallback of ids (D137): each scoped one's
 // scope, where its SortMissLimit-th miss places it instead of making it
 // unsortable; nil when none is scoped.
@@ -1128,19 +1315,24 @@ func (r *sortRun) fallback(ids []int64) map[int64]int64 {
 // placedAtScope is, of the ids fallback covers, those the write session's
 // misses just placed at their scope (D137), ascending: still there
 // and settled under tv, as a placed article is (sorted) and a pending one is
-// not. It reads in the write session that counted the misses, after them.
+// not. It reads in the write session that counted the misses, after them:
+// the articles' feeds in one read, then one candidate probe each, on its
+// own feed (D138: candidates are read by feed).
 func placedAtScope(ctx context.Context, db *DB, tv int64, fallback map[int64]int64) ([]int64, error) {
+	if len(fallback) == 0 {
+		return nil, nil
+	}
+	srcs, err := db.SortSources(ctx, slices.Collect(maps.Keys(fallback)))
+	if err != nil {
+		return nil, err
+	}
 	var out []int64
-	for id := range fallback {
-		live, err := db.SortCandidates(ctx, id, id, engine.UnheldTreeVersion, 1)
+	for id, src := range srcs {
+		pending, err := db.SortCandidates(ctx, id, id, tv, 1, []int64{src.Feed})
 		if err != nil {
 			return nil, err
 		}
-		pending, err := db.SortCandidates(ctx, id, id, tv, 1)
-		if err != nil {
-			return nil, err
-		}
-		if len(live) == 1 && len(pending) == 0 {
+		if len(pending) == 0 {
 			out = append(out, id)
 		}
 	}

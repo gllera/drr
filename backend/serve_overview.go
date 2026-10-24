@@ -40,6 +40,9 @@ type overviewView struct {
 	Categories    []categoryView  `json:"categories"`
 	Uncategorized countsWire      `json:"uncategorized"`
 	Sorting       *sortStatusView `json:"sorting"`
+	// TreeSources are the tags and feeds the whole tree claims, always
+	// present, [] when none (D138).
+	TreeSources treeSourcesView `json:"tree_sources"`
 }
 
 // buildOverview projects an already-open DB into the overview snapshot. It is
@@ -77,6 +80,10 @@ func buildOverview(ctx context.Context, db *DB) (overviewView, error) {
 		return overviewView{}, err
 	}
 	sorting, err := viewOfSorting(ctx, db)
+	if err != nil {
+		return overviewView{}, err
+	}
+	treeTags, treeFeeds, err := db.RootSources(ctx)
 	if err != nil {
 		return overviewView{}, err
 	}
@@ -129,6 +136,7 @@ func buildOverview(ctx context.Context, db *DB) (overviewView, error) {
 		Categories:    categories,
 		Uncategorized: countsWire{Total: uTotal, Unread: uUnread},
 		Sorting:       sorting,
+		TreeSources:   treeSourcesView{Tags: nonNil(treeTags), Feeds: nonNil(treeFeeds)},
 	}, nil
 }
 

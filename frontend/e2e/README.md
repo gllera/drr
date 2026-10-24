@@ -7,22 +7,22 @@ reader, runs the real `drr` binary, and drives the pair in headless Chrome.
 
 ## Layers
 
-| Layer | Where | Runner | Runs in |
-|---|---|---|---|
-| **browser** | `browser/` | vitest + Puppeteer (headless Chrome) | `make test-browser` (the merge gate; CI's `browser` job) |
-| **boot smoke** | `boot-smoke.mjs` | node, no browser | `make smoke-fe`, inside `make verify` |
-| **design** | `fixtures/design-store.gen.test.ts`, `design/shoot.e2e.test.ts` | vitest (+ Puppeteer for the shots) | `make design-fixture`, `make design-shots` (never in a gate) |
+| Layer          | Where                                                           | Runner                               | Runs in                                                      |
+| -------------- | --------------------------------------------------------------- | ------------------------------------ | ------------------------------------------------------------ |
+| **browser**    | `browser/`                                                      | vitest + Puppeteer (headless Chrome) | `make test-browser` (the merge gate; CI's `browser` job)     |
+| **boot smoke** | `boot-smoke.mjs`                                                | node, no browser                     | `make smoke-fe`, inside `make verify`                        |
+| **design**     | `fixtures/design-store.gen.test.ts`, `design/shoot.e2e.test.ts` | vitest (+ Puppeteer for the shots)   | `make design-fixture`, `make design-shots` (never in a gate) |
 
 ## The browser layer
 
 One data dir, one `drr serve` and one fault-injecting proxy **per test file** (D38):
 
 ```ts
-const d = await startDrr()            // beforeAll: a data dir, then serve, then the proxy
+const d = await startDrr() // beforeAll: a data dir, then serve, then the proxy
 await d.drr("feed", "add", "-t", "News", "-u", feeds.url + "/news")
-await d.drr("fetch")                   // CLI writes run as separate processes on the same drr.db
-await page.goto(d.baseUrl)            // the page only ever talks to the proxy
-await d.stop()                         // afterAll
+await d.drr("fetch") // CLI writes run as separate processes on the same drr.db
+await page.goto(d.baseUrl) // the page only ever talks to the proxy
+await d.stop() // afterAll
 ```
 
 - `serve` starts first (it creates and migrates `drr.db`); the file's CLI writes follow. SQLite

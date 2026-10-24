@@ -319,14 +319,14 @@ WHERE category NOT IN (SELECT id FROM categories) GROUP BY category ORDER BY cat
 	catHitReadSQL    = `SELECT count(*) FROM category_hits h JOIN articles a ON a.id = h.article_id
 WHERE h.read <> a.read`
 	orphanSortsSQL = `SELECT count(*) FROM category_sorts WHERE article_id NOT IN (SELECT id FROM articles)`
-	// orphanSourcesSQL is the category_sources rows (D137) whose branch
-	// is absent, gone or the sentinel, whose feed source names no feed, or whose
-	// key is neither a t: nor an f: one; its two flags say which of the first
-	// two legs failed. orphanSourcesWhere is the repair's own DELETE condition.
-	orphanBranchLive       = `EXISTS (SELECT 1 FROM categories c WHERE c.id = s.category AND c.gone = 0 AND c.id >= 0)`
+	// orphanSourcesSQL is the category_sources rows (D137) whose holder is
+	// neither the tree (-1, D138) nor a live branch, whose feed source
+	// names no feed, or whose key is neither a t: nor an f: one; its two flags
+	// say which of the first two legs failed. orphanSourcesWhere is the
+	// repair's own DELETE condition.
 	orphanFeedGone         = `(substr(s.src, 1, 2) = 'f:' AND NOT EXISTS (SELECT 1 FROM feeds f WHERE f.id = CAST(substr(s.src, 3) AS INTEGER)))`
-	orphanSourcesWhere     = `NOT ` + orphanBranchLive + ` OR ` + orphanFeedGone + ` OR substr(s.src, 1, 2) NOT IN ('t:', 'f:')`
-	orphanSourcesSQL       = `SELECT s.src, s.category, ` + orphanBranchLive + `, ` + orphanFeedGone + ` FROM category_sources s WHERE ` + orphanSourcesWhere + ` ORDER BY s.src`
+	orphanSourcesWhere     = `NOT ` + sourceHolderLive + ` OR ` + orphanFeedGone + ` OR substr(s.src, 1, 2) NOT IN ('t:', 'f:')`
+	orphanSourcesSQL       = `SELECT s.src, s.category, ` + sourceHolderLive + `, ` + orphanFeedGone + ` FROM category_sources s WHERE ` + orphanSourcesWhere + ` ORDER BY s.src`
 	repairOrphanSourcesSQL = `DELETE FROM category_sources AS s WHERE ` + orphanSourcesWhere
 	orphanAssetsSQL        = `SELECT count(*) FROM article_assets WHERE article_id NOT IN (SELECT id FROM articles)`
 	rowlessKeysSQL         = `SELECT key, count(*) FROM article_assets
@@ -470,12 +470,12 @@ func (t *Tx) check(ctx context.Context, r *Report) error {
 	return nil
 }
 
-// orphanSource is a category_sources row whose branch or feed is missing, or
+// orphanSource is a category_sources row whose holder or feed is missing, or
 // whose key has no known prefix.
 type orphanSource struct {
 	src      string
 	category int64
-	live     bool // its branch is live
+	live     bool // its holder is the tree or a live branch
 	feedGone bool // an f: key whose feed does not exist
 }
 

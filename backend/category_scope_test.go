@@ -1,9 +1,11 @@
 package main
 
 // The scope index and the subtree a scoped call offers (D137): an
-// article's scope is the branch claiming its feed, else the branch claiming
-// its feed's tag, else none; a scoped call chooses among the scope's live
-// descendants only.
+// article's scope is the holder of its feed's claim, else the holder of its
+// feed's tag's, else none; the holder is a branch or, since categorizing is
+// opt-in (D138), the tree itself, whose articles are sorted over the
+// whole tree, and an article claimed nowhere has no scope at all. A scoped
+// call chooses among the scope's live descendants only.
 
 import (
 	"reflect"
@@ -14,36 +16,69 @@ import (
 
 // D137: a feed claim beats a tag claim, a tag matches exactly, and an
 // empty tag (an untagged feed) is never claimed, even by a branch whose tag
-// list holds one.
+// list holds one. An article no source claims has no scope (D138).
 func TestScopeIndexFeedBeatsTag(t *testing.T) {
 	const a, b, c int64 = 0, 1, 2
 	x := newScopeIndex([]engine.Category{
 		{ID: a, Parent: engine.TopLevel, Name: "a", Tags: []string{"ofertas"}, Feeds: []int64{}},
 		{ID: b, Parent: a, Name: "b", Tags: []string{}, Feeds: []int64{5}},
 		{ID: c, Parent: engine.TopLevel, Name: "c", Tags: []string{""}, Feeds: []int64{}},
-	})
+	}, nil, nil)
 	for _, tc := range []struct {
 		src  engine.ArticleSource
 		want int64
+		ok   bool
 	}{
-		{engine.ArticleSource{Feed: 5, Tag: "ofertas"}, b},
-		{engine.ArticleSource{Feed: 5, Tag: ""}, b},
-		{engine.ArticleSource{Feed: 6, Tag: "ofertas"}, a},
-		{engine.ArticleSource{Feed: 7, Tag: ""}, engine.NoCategory},
-		{engine.ArticleSource{Feed: 8, Tag: "ofertas/x"}, engine.NoCategory},
-		{engine.ArticleSource{Feed: 8, Tag: "ofert"}, engine.NoCategory},
+		{engine.ArticleSource{Feed: 5, Tag: "ofertas"}, b, true},
+		{engine.ArticleSource{Feed: 5, Tag: ""}, b, true},
+		{engine.ArticleSource{Feed: 6, Tag: "ofertas"}, a, true},
+		{engine.ArticleSource{Feed: 7, Tag: ""}, 0, false},
+		{engine.ArticleSource{Feed: 8, Tag: "ofertas/x"}, 0, false},
+		{engine.ArticleSource{Feed: 8, Tag: "ofert"}, 0, false},
 	} {
-		if got := x.of(tc.src); got != tc.want {
-			t.Errorf("of(%+v) = %d, want %d", tc.src, got, tc.want)
+		got, ok := x.of(tc.src)
+		if ok != tc.ok || (ok && got != tc.want) {
+			t.Errorf("of(%+v) = %d, %v; want %d, %v", tc.src, got, ok, tc.want, tc.ok)
 		}
 	}
 	// Feed 0 is a feed like any other (D5).
-	x = newScopeIndex([]engine.Category{{ID: a, Parent: engine.TopLevel, Name: "a", Tags: []string{}, Feeds: []int64{0}}})
-	if got := x.of(engine.ArticleSource{Feed: 0}); got != a {
-		t.Errorf("of(feed 0) = %d, want %d", got, a)
+	x = newScopeIndex([]engine.Category{{ID: a, Parent: engine.TopLevel, Name: "a", Tags: []string{}, Feeds: []int64{0}}}, nil, nil)
+	if got, ok := x.of(engine.ArticleSource{Feed: 0}); !ok || got != a {
+		t.Errorf("of(feed 0) = %d, %v; want %d", got, ok, a)
 	}
-	if got := newScopeIndex(nil).of(engine.ArticleSource{Feed: 0, Tag: "ofertas"}); got != engine.NoCategory {
-		t.Errorf("an empty tree's index = %d, want NoCategory", got)
+	if got, ok := newScopeIndex(nil, nil, nil).of(engine.ArticleSource{Feed: 0, Tag: "ofertas"}); ok {
+		t.Errorf("an empty tree's index = %d, want no scope: nothing claims anything", got)
+	}
+}
+
+// D138: the tree's own sources scope their articles to the whole
+// tree (engine.NoCategory, with ok), under the same rules as a branch's: a
+// feed claim beats a tag claim whichever holds each, so a branch's feed claim
+// beats the tree's tag claim and the tree's feed claim beats a branch's tag
+// claim; an empty tag is never claimed, the tree's list included.
+func TestScopeIndexTreeClaims(t *testing.T) {
+	const tooling, deals int64 = 0, 1
+	x := newScopeIndex([]engine.Category{
+		{ID: tooling, Parent: engine.TopLevel, Name: "tooling", Tags: []string{}, Feeds: []int64{3}},
+		{ID: deals, Parent: engine.TopLevel, Name: "deals", Tags: []string{"ofertas"}, Feeds: []int64{}},
+	}, []string{"english", ""}, []int64{0, 4})
+	for _, tc := range []struct {
+		src  engine.ArticleSource
+		want int64
+		ok   bool
+	}{
+		{engine.ArticleSource{Feed: 0, Tag: ""}, engine.NoCategory, true},        // the tree's feed (id 0, D5)
+		{engine.ArticleSource{Feed: 9, Tag: "english"}, engine.NoCategory, true}, // the tree's tag
+		{engine.ArticleSource{Feed: 3, Tag: "english"}, tooling, true},           // a branch's feed beats the tree's tag
+		{engine.ArticleSource{Feed: 4, Tag: "ofertas"}, engine.NoCategory, true}, // the tree's feed beats a branch's tag
+		{engine.ArticleSource{Feed: 5, Tag: "ofertas"}, deals, true},             // a branch's tag
+		{engine.ArticleSource{Feed: 6, Tag: ""}, 0, false},                       // untagged and unclaimed
+		{engine.ArticleSource{Feed: 7, Tag: "englis"}, 0, false},                 // tags match exactly
+	} {
+		got, ok := x.of(tc.src)
+		if ok != tc.ok || (ok && got != tc.want) {
+			t.Errorf("of(%+v) = %d, %v; want %d, %v", tc.src, got, ok, tc.want, tc.ok)
+		}
 	}
 }
 

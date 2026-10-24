@@ -62,7 +62,8 @@ type listCategoriesOut struct {
 		Total  int64 `json:"total" jsonschema:"Articles in no branch (c:none, category_id -1)."`
 		Unread int64 `json:"unread" jsonschema:"Unread articles among them."`
 	} `json:"uncategorized" jsonschema:"The No category bucket."`
-	Sorting mcpSorting `json:"sorting" jsonschema:"The sorter's status."`
+	Sorting     mcpSorting      `json:"sorting" jsonschema:"The sorter's status."`
+	TreeSources treeSourcesView `json:"tree_sources" jsonschema:"The tags and feed ids the whole tree claims: their articles are sorted over the whole tree. An article no source claims (the tree's or a branch's) is not sorted."`
 }
 
 func mcpListCategories(ctx context.Context, _ *mcp.CallToolRequest, _ listCategoriesIn) (*mcp.CallToolResult, listCategoriesOut, error) {
@@ -84,6 +85,11 @@ func mcpListCategories(ctx context.Context, _ *mcp.CallToolRequest, _ listCatego
 			return err
 		}
 		out.Sorting = viewOfMCPSorting(s)
+		tags, feeds, err := db.RootSources(ctx)
+		if err != nil {
+			return err
+		}
+		out.TreeSources = treeSourcesView{Tags: nonNil(tags), Feeds: nonNil(feeds)}
 		return nil
 	})
 	if err != nil {
@@ -202,6 +208,33 @@ func mcpSetCategory(ctx context.Context, _ *mcp.CallToolRequest, in setCategoryI
 	return nil, out, nil
 }
 
+type setTreeSourcesIn struct {
+	Tags  *[]string `json:"tags,omitzero" jsonschema:"The tags the whole tree claims as sources, each claimed by at most one holder (the tree or a branch): their articles are sorted over the whole tree. Omit to leave them, [] to clear them; at most 256 tags and feeds together."`
+	Feeds *[]int64  `json:"feeds,omitzero" jsonschema:"The ids of the feeds the whole tree claims as sources. Omit to leave them, [] to clear them."`
+}
+
+func mcpSetTreeSources(ctx context.Context, _ *mcp.CallToolRequest, in setTreeSourcesIn) (*mcp.CallToolResult, treeSourcesView, error) {
+	fail := func(err error) (*mcp.CallToolResult, treeSourcesView, error) {
+		return nil, treeSourcesView{}, mcpToolErr("drr_set_tree_sources", err)
+	}
+	if in.Tags == nil && in.Feeds == nil {
+		return fail(errors.New("nothing to change: give tags or feeds"))
+	}
+	if err := setTreeSources(ctx, in.Tags, in.Feeds); err != nil {
+		return fail(err)
+	}
+	var out treeSourcesView
+	err := withDBCtx(ctx, false, func(ctx context.Context, db *DB) error {
+		tags, feeds, err := db.RootSources(ctx)
+		out = treeSourcesView{Tags: nonNil(tags), Feeds: nonNil(feeds)}
+		return err
+	})
+	if err != nil {
+		return fail(err)
+	}
+	return nil, out, nil
+}
+
 func orZero[T any](p *T) (v T) {
 	if p != nil {
 		v = *p
@@ -250,6 +283,17 @@ func addCategoryTools(s *mcp.Server) {
 			OpenWorldHint:   new(false),
 		},
 	}, mcpSetCategory)
+
+	mcp.AddTool(s, &mcp.Tool{
+		Name:        "drr_set_tree_sources",
+		Title:       "Set the tree's sources",
+		Description: "Set the tags and feeds the whole category tree claims as sources (tags and/or feeds; omit a list to leave it, [] clears it). Articles of a claimed source are sorted over the whole tree; an article claimed by no source of the tree or of a branch is not sorted. Each source is held by at most one holder. WRITES the store: removing a source releases its articles' sorting, and any change makes the sorter run. Returns the tree's sources as stored. Briefly takes the store lock, so it can report that the store is busy mid-fetch-cycle; retry then.",
+		Annotations: &mcp.ToolAnnotations{
+			DestructiveHint: new(true), // replaces the lists
+			IdempotentHint:  true,
+			OpenWorldHint:   new(false),
+		},
+	}, mcpSetTreeSources)
 
 	mcp.AddTool(s, &mcp.Tool{
 		Name:        "drr_remove_category",

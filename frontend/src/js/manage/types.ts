@@ -96,6 +96,8 @@ export interface OverviewView {
    // The articles in no category lane.
    uncategorized: { total: number; unread: number }
    sorting: SortingView
+   // The tags and feeds the whole tree claims (D138), always present.
+   tree_sources: { tags: string[]; feeds: number[] }
    // The store's change counter and the highest article id ever allocated
    // (-1 on an empty store), D26.
    gen: number

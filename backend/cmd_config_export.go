@@ -53,6 +53,10 @@ type configDoc struct {
 	// counters travel: an id is store-local and import matches branches by path
 	// (D136, the categories design §6.2).
 	Categories []categoryConfig `json:"categories,omitempty"`
+	// CategorySources are the tags and feeds (by URL) the whole tree claims;
+	// omitted when it claims none. An absent member, or an absent list in it,
+	// leaves the tree's list alone on import (D138).
+	CategorySources *treeSourcesConfig `json:"category_sources,omitempty"`
 	// Feeds carries every writable per-feed field, keyed by URL on import:
 	// feedConfig, the one declaration of the set (D107), so a knob cannot
 	// be left out of the document and restore as its zero value, which would
@@ -60,6 +64,12 @@ type configDoc struct {
 	// id is store-local (a restore into a fresh store assigns its own, and
 	// matching on URL is what makes import idempotent).
 	Feeds []feedConfig `json:"feeds"`
+}
+
+// treeSourcesConfig is the tree's own sources in the export document.
+type treeSourcesConfig struct {
+	Tags  []string `json:"tags,omitempty"`
+	Feeds []string `json:"feeds,omitempty"`
 }
 
 // categoryConfig is one branch of the exported tree.
@@ -138,6 +148,21 @@ func buildConfigDoc(ctx context.Context, db *DB) (configDoc, error) {
 		slices.Sort(cc.Feeds)
 		tree = append(tree, cc)
 	}
+	var treeSrc *treeSourcesConfig
+	rootTags, rootFeeds, err := db.RootSources(ctx)
+	if err != nil {
+		return configDoc{}, err
+	}
+	ts := treeSourcesConfig{Tags: slices.Clone(rootTags)}
+	for _, id := range rootFeeds {
+		if f := all[int(id)]; f != nil {
+			ts.Feeds = append(ts.Feeds, f.URL)
+		}
+	}
+	slices.Sort(ts.Feeds)
+	if len(ts.Tags) > 0 || len(ts.Feeds) > 0 {
+		treeSrc = &ts
+	}
 	recipes, err := db.Recipes(ctx)
 	if err != nil {
 		return configDoc{}, err
@@ -154,12 +179,13 @@ func buildConfigDoc(ctx context.Context, db *DB) (configDoc, error) {
 		return cmp.Or(cmp.Compare(a.URL, b.URL), cmp.Compare(a.Title, b.Title))
 	})
 	return configDoc{
-		Version:    configExportVersion,
-		DedupDays:  dd,
-		Recipes:    recipes,
-		Watch:      watch,
-		Categories: tree,
-		Feeds:      feeds,
+		Version:         configExportVersion,
+		DedupDays:       dd,
+		Recipes:         recipes,
+		Watch:           watch,
+		Categories:      tree,
+		CategorySources: treeSrc,
+		Feeds:           feeds,
 	}, nil
 }
 
@@ -253,7 +279,7 @@ func applyConfigDoc(ctx context.Context, db *DB, doc *configDoc) error {
 	for _, f := range staged {
 		stagedURLs[f.URL] = true
 	}
-	if err := validateImportSources(ctx, db, doc.Categories, cats, stagedURLs); err != nil {
+	if err := validateImportSources(ctx, db, doc.Categories, doc.CategorySources, cats, stagedURLs); err != nil {
 		return err
 	}
 
@@ -313,7 +339,7 @@ func applyConfigDoc(ctx context.Context, db *DB, doc *configDoc) error {
 		created++
 	}
 
-	if err := applyImportSources(ctx, db, doc.Categories, cats, catIDs); err != nil {
+	if err := applyImportSources(ctx, db, doc.Categories, doc.CategorySources, cats, catIDs); err != nil {
 		return err
 	}
 
@@ -455,7 +481,7 @@ func importSourceKeys(c categoryConfig) []string {
 // of the document, or by a live branch the document leaves its list alone
 // for (the document may move a source off a live branch by listing the
 // branch's sources without it). staged is the URLs of the document's feeds.
-func validateImportSources(ctx context.Context, db *DB, want []categoryConfig, live []engine.Category, staged map[string]bool) error {
+func validateImportSources(ctx context.Context, db *DB, want []categoryConfig, tree *treeSourcesConfig, live []engine.Category, staged map[string]bool) error {
 	all, err := db.Feeds(ctx)
 	if err != nil {
 		return err
@@ -491,6 +517,64 @@ func validateImportSources(ctx context.Context, db *DB, want []categoryConfig, l
 			}
 		}
 	}
+	// The tree is a holder too (D138): the lists the document leaves
+	// alone keep their claims, and the lists it sets claim before the
+	// branches do, with the tree's own cap.
+	const treeName = "the whole tree"
+	// holder words a source's holder as the engine does: a branch quoted,
+	// the tree not (D138).
+	holder := func(o string) string {
+		if o == treeName {
+			return o
+		}
+		return fmt.Sprintf("%q", o)
+	}
+	rootTags, rootFeeds, err := db.RootSources(ctx)
+	if err != nil {
+		return err
+	}
+	if tree == nil || tree.Tags == nil {
+		for _, t := range rootTags {
+			owner["t:"+t] = treeName
+		}
+	}
+	if tree == nil || tree.Feeds == nil {
+		for _, f := range rootFeeds {
+			if u, ok := urlOf[f]; ok {
+				owner["f:"+u] = treeName
+			}
+		}
+	}
+	if tree != nil {
+		if err := validateCategorySources(tree.Tags); err != nil {
+			return refuse("category_sources: %w", err)
+		}
+		for _, u := range tree.Feeds {
+			if !urls[u] && !staged[u] {
+				return refuse("category_sources: feed source %q is no feed of the store or the document", u)
+			}
+		}
+		keys := importSourceKeys(categoryConfig{Tags: tree.Tags, Feeds: tree.Feeds})
+		n := len(keys)
+		if tree.Tags == nil {
+			n += len(rootTags)
+		}
+		if tree.Feeds == nil {
+			n += len(rootFeeds)
+		}
+		if n > engine.MaxTreeSources {
+			return refuse("category_sources: the tree has at most %d sources", engine.MaxTreeSources)
+		}
+		for _, k := range keys {
+			if o, taken := owner[k]; taken {
+				if o == treeName {
+					return refuse("category_sources: %s is listed twice", describeSource(k))
+				}
+				return refuse("category_sources: %s is already a source of %s", describeSource(k), holder(o))
+			}
+			owner[k] = treeName
+		}
+	}
 	for _, c := range want {
 		if err := validateCategorySources(c.Tags); err != nil {
 			return refuse("category %q: %w", c.Path, err)
@@ -519,7 +603,7 @@ func validateImportSources(ctx context.Context, db *DB, want []categoryConfig, l
 				if o == c.Path {
 					return refuse("category %q: %s is listed twice", c.Path, describeSource(k))
 				}
-				return refuse("category %q: %s is already a source of %q", c.Path, describeSource(k), o)
+				return refuse("category %q: %s is already a source of %s", c.Path, describeSource(k), holder(o))
 			}
 			owner[k] = c.Path
 		}
@@ -540,7 +624,7 @@ func describeSource(k string) string {
 // two passes: the first trims each listed list to what it keeps, releasing
 // what moves away, and the second sets the full lists, which no live branch
 // then holds. An absent list leaves the branch's alone.
-func applyImportSources(ctx context.Context, db *DB, want []categoryConfig, live []engine.Category, ids map[string]int64) error {
+func applyImportSources(ctx context.Context, db *DB, want []categoryConfig, tree *treeSourcesConfig, live []engine.Category, ids map[string]int64) error {
 	cur := map[int64]engine.Category{}
 	for _, c := range live {
 		cur[c.ID] = c
@@ -550,6 +634,40 @@ func applyImportSources(ctx context.Context, db *DB, want []categoryConfig, live
 		path  string
 		tags  *[]string
 		feeds *[]int64
+	}
+	feedIDs := func(who string, urls []string) (*[]int64, error) {
+		ids := make([]int64, 0, len(urls))
+		for _, u := range urls {
+			id, ok, err := db.tx.FeedIDByURL(ctx, u)
+			if err != nil {
+				return nil, err
+			}
+			if !ok {
+				return nil, fmt.Errorf("%s: feed source %q is no feed of the store or the document", who, u)
+			}
+			ids = append(ids, int64(id))
+		}
+		return &ids, nil
+	}
+	// The tree's own lists, set in the same two passes (D138).
+	var treeTags *[]string
+	var treeFeeds *[]int64
+	var haveTags []string
+	var haveFeeds []int64
+	if tree != nil {
+		var err error
+		if haveTags, haveFeeds, err = db.RootSources(ctx); err != nil {
+			return err
+		}
+		if tree.Tags != nil {
+			tags := slices.Clone(tree.Tags)
+			treeTags = &tags
+		}
+		if tree.Feeds != nil {
+			if treeFeeds, err = feedIDs("category_sources", tree.Feeds); err != nil {
+				return err
+			}
+		}
 	}
 	var targets []target
 	for _, c := range want {
@@ -578,6 +696,22 @@ func applyImportSources(ctx context.Context, db *DB, want []categoryConfig, live
 		targets = append(targets, tg)
 	}
 	apply := func(trim bool) error {
+		if treeTags != nil || treeFeeds != nil {
+			tp, fp := treeTags, treeFeeds
+			if trim {
+				if tp != nil {
+					kept := keepIn(haveTags, *tp)
+					tp = &kept
+				}
+				if fp != nil {
+					kept := keepIn(haveFeeds, *fp)
+					fp = &kept
+				}
+			}
+			if _, err := db.tx.SetRootSources(ctx, tp, fp); err != nil {
+				return fmt.Errorf("category_sources: %w", sourceRefusal(err))
+			}
+		}
 		for _, tg := range targets {
 			p := engine.CategoryPatch{Tags: tg.tags, Feeds: tg.feeds}
 			if trim {

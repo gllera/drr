@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"math"
 	"slices"
 )
 
@@ -51,12 +52,25 @@ const sortUnsortable = 2
 const sortSorted = 1
 
 const (
-	// sortCandidatesSQL is a round's next batch: a rowid range on articles,
-	// newest first, with one primary-key probe of category_sorts per id
-	// (TestPlanSorting). NOT INDEXED keeps the planner off articles' indexes.
-	sortCandidatesSQL = `SELECT a.id FROM articles a NOT INDEXED WHERE a.id BETWEEN ? AND ?
-  AND NOT EXISTS (SELECT 1 FROM category_sorts s WHERE s.article_id = a.id AND s.state <> 0 AND s.tv = ?)
-ORDER BY a.id DESC LIMIT ?`
+	// sortClaimedCandidatesSQL is a round's next batch, over the claimed
+	// feeds ?1 (a JSON array, D138) and driven by them: per feed one
+	// articles_feed range, a category_sorts probe per article, then the sort
+	// for the order (TestPlanCategoryOptIn). An unclaimed article is never
+	// read, so however many are newer the claimed ones are found in the first
+	// batch.
+	sortClaimedCandidatesSQL = `SELECT a.id FROM json_each(?1) j CROSS JOIN articles a INDEXED BY articles_feed ON a.feed_id = j.value
+WHERE a.id BETWEEN ?2 AND ?3
+  AND NOT EXISTS (SELECT 1 FROM category_sorts s WHERE s.article_id = a.id AND s.state <> 0 AND s.tv = ?4)
+ORDER BY a.id DESC LIMIT ?5`
+	// claimedFeedsSQL is the feeds a source claims (D138): one scan of
+	// feeds (~600 rows), each with a category_sources primary-key probe for
+	// its feed's claim and one for its tag's, under the tree or a live
+	// branch. An empty tag is never claimed, as the sorter's scope index has
+	// it (D137).
+	claimedFeedsSQL = `SELECT f.id FROM feeds f
+WHERE EXISTS (SELECT 1 FROM category_sources s WHERE s.src = 'f:' || f.id AND ` + sourceHolderLive + `)
+  OR (f.tag <> '' AND EXISTS (SELECT 1 FROM category_sources s WHERE s.src = 't:' || f.tag AND ` + sourceHolderLive + `))
+ORDER BY f.id`
 	// sortWindowStartSQL is the lowest id fetched at or after ?1: per feed its
 	// first article that recent, by one articles_feed_fetched probe, and the
 	// least of those, with no index on fetched_at alone. As fetched_at is
@@ -145,15 +159,35 @@ func (t *Tx) SortWindowStart(ctx context.Context, since int64) (id int64, ok boo
 // SortCandidates is up to limit article ids in [from, upto], newest first,
 // that are not settled under tv: never tried, pending, or sorted or
 // unsortable under another tree version (under UnheldTreeVersion, every
-// article in the range). A read: it runs on Store.Read.
-func (t *Tx) SortCandidates(ctx context.Context, from, upto, tv int64, limit int) ([]int64, error) {
+// article in the range), of the feeds in claimed (ClaimedFeeds, D138):
+// an article no source claims is never a candidate, so an empty or nil
+// claimed set has none, and nothing is read. A read: it runs on Store.Read.
+func (t *Tx) SortCandidates(ctx context.Context, from, upto, tv int64, limit int, claimed []int64) ([]int64, error) {
 	if limit < 1 {
 		return nil, fmt.Errorf("sort candidates: a limit of %d, want at least 1", limit)
 	}
+	if len(claimed) == 0 {
+		return nil, nil
+	}
+	feeds := slices.Compact(slices.Sorted(slices.Values(claimed)))
 	ids, err := queryAll(ctx, t.tx, func(r *sql.Rows, id *int64) error { return r.Scan(id) },
-		sortCandidatesSQL, from, upto, tv, limit)
+		sortClaimedCandidatesSQL, jsonInts(feeds), from, upto, tv, limit)
 	if err != nil {
 		return nil, fmt.Errorf("sort candidates: %w", err)
+	}
+	return ids, nil
+}
+
+// ClaimedFeeds is the feeds whose articles are sorted at all (D138),
+// ascending and never nil: each feed an f: source names and each feed whose
+// tag a t: source names, the tree's or a live branch's. A read or a write.
+func (t *Tx) ClaimedFeeds(ctx context.Context) ([]int64, error) {
+	ids, err := queryAll(ctx, t.tx, func(r *sql.Rows, id *int64) error { return r.Scan(id) }, claimedFeedsSQL)
+	if err != nil {
+		return nil, fmt.Errorf("claimed feeds: %w", err)
+	}
+	if ids == nil {
+		ids = []int64{}
 	}
 	return ids, nil
 }
@@ -414,6 +448,33 @@ func (t *Tx) categoryTop(ctx context.Context) (catTop, error) {
 	return catTop{id: v.Int64, ok: v.Valid}, nil
 }
 
+// removedHit is one category hit a DELETE … RETURNING took.
+type removedHit struct {
+	article, category int64
+	read              bool
+}
+
+// deleteHits runs q, a DELETE of category_hits … RETURNING article_id,
+// category, read, and takes each hit it removed off its category's counters
+// in d: the relative moves backend/CLAUDE.md's counter rule asks for, from
+// the rows the statement itself deleted. A branch deletion's batch and a
+// release batch (D138) share it; the caller applies d.
+func (t *Tx) deleteHits(ctx context.Context, d *deltas, q string, args ...any) ([]removedHit, error) {
+	hits, err := queryAll(ctx, t.tx, func(r *sql.Rows, h *removedHit) error { return r.Scan(&h.article, &h.category, &h.read) },
+		q, args...)
+	if err != nil {
+		return nil, err
+	}
+	for _, h := range hits {
+		cd := d.cat(h.category)
+		cd.total--
+		if !h.read {
+			cd.unread--
+		}
+	}
+	return hits, nil
+}
+
 // bumpHitChange bumps gen when a write changed category hits or counters (the
 // state's counts and lanes move with gen), and cgen when it added or removed
 // a hit of an article at or below the highest article_id category_hits held
@@ -516,4 +577,252 @@ func (st *sortStmts) dropHits(ctx context.Context, id int64, d *deltas) ([]int64
 	}
 	slices.Sort(old)
 	return old, nil
+}
+
+// The release (D138). An article whose feed no source claims is never
+// sorted, holds no hit and has no sorts row. A claim removal (setSources,
+// DeleteCategoryBatch) can leave sorted articles claimed nowhere; it marks
+// a release, the setting crel = 1, and ReleaseUnclaimedBatch takes their
+// hits and sorts rows away in budgeted write sessions, as the sorter's
+// rounds run them first while crel is set. The batches walk the articles
+// newest first, a window at a time, and keep their place in the setting
+// crelpos (the walk has covered every article id at or above it): with no
+// index from a feed to its hits, a batch that searched the whole store for
+// unclaimed hits would read every claimed one each time, so a release over a
+// large store would hold the write lock for a scan per batch. A removal
+// moves the walk back to the top, since what it unclaimed may be above
+// where the walk stood. No migration writes a crel row, and a missing one
+// reads as pending: such a store was never released, and one sorted before
+// opt-in (production's, D136's hits on every recent article, where adding
+// the first sources only adds) must be. On a store that holds no hit or sorts
+// row the first batch is done after its bounds query. Every write of crel or
+// crelpos is an upsert.
+
+// releaseWindowFactor is how many budgets of articles one release batch
+// walks at most. Where every article is unclaimed and sorted, the budget
+// binds first and a batch releases about a full budget; where the window
+// holds no unclaimed hit, the batch releases none, moves on and is not done.
+const releaseWindowFactor = 4
+
+const (
+	releasePendingSQL = `SELECT value FROM settings WHERE key = 'crel'`
+	releaseMarkSQL    = `INSERT INTO settings(key, value) VALUES ('crel', 1) ON CONFLICT(key) DO UPDATE SET value = 1`
+	releaseClearSQL   = `INSERT INTO settings(key, value) VALUES ('crel', 0) ON CONFLICT(key) DO UPDATE SET value = 0`
+	// The walk's place: absent is the top.
+	releaseWalkSQL      = `SELECT value FROM settings WHERE key = 'crelpos'`
+	releaseWalkSetSQL   = `INSERT INTO settings(key, value) VALUES ('crelpos', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`
+	releaseWalkClearSQL = `DELETE FROM settings WHERE key = 'crelpos'`
+	// releaseBoundsSQL is the lowest and highest article ids holding a hit,
+	// then those holding a sorts row: the walk covers the ids between, the
+	// rest have nothing to release. Four primary-key ends.
+	releaseBoundsSQL = `SELECT (SELECT min(article_id) FROM category_hits), (SELECT max(article_id) FROM category_hits),
+  (SELECT min(article_id) FROM category_sorts), (SELECT max(article_id) FROM category_sorts)`
+	// releaseWindowSQL is the walk's next window: up to ?3 article ids in
+	// [?1, ?2), newest first, with their feeds, from articles_id_feed alone.
+	releaseWindowSQL = `SELECT id, feed_id FROM articles INDEXED BY articles_id_feed WHERE id >= ?1 AND id < ?2 ORDER BY id DESC LIMIT ?3`
+	// releaseHitCountsSQL is each named article's hit count, one
+	// category_hits primary-key range each, so a batch takes whole articles.
+	releaseHitCountsSQL = `SELECT j.value, (SELECT count(*) FROM category_hits h WHERE h.article_id = j.value) FROM json_each(?1) j`
+	// releaseHitsSQL deletes every hit of the articles ?1 names (a JSON
+	// array), returning each with its article and read flag for the
+	// counters: one category_hits primary-key range per article.
+	releaseHitsSQL = `DELETE FROM category_hits WHERE article_id IN (SELECT value FROM json_each(?1))
+RETURNING article_id, category, read`
+	// releaseSortsSQL deletes the sorts rows of the articles ?1 names that
+	// hold no hit: those releaseHitsSQL emptied, and the pending and
+	// unsortable ones, which held none.
+	releaseSortsSQL = `DELETE FROM category_sorts WHERE article_id IN (SELECT value FROM json_each(?1))
+  AND NOT EXISTS (SELECT 1 FROM category_hits h WHERE h.article_id = category_sorts.article_id)`
+)
+
+// ReleasePending reports whether a release is marked (the setting crel): a
+// claim went since the last batch that found nothing left, or the store has
+// no crel row, so was never released. A read or a write.
+func (t *Tx) ReleasePending(ctx context.Context) (bool, error) {
+	var v int64
+	switch err := t.tx.QueryRowContext(ctx, releasePendingSQL).Scan(&v); {
+	case errors.Is(err, sql.ErrNoRows):
+		return true, nil
+	case err != nil:
+		return false, fmt.Errorf("release pending: %w", err)
+	}
+	return v != 0, nil
+}
+
+// markRelease marks a release (crel = 1) and moves the walk back to the top.
+func (t *Tx) markRelease(ctx context.Context) error {
+	if _, err := t.tx.ExecContext(ctx, releaseMarkSQL); err != nil {
+		return fmt.Errorf("mark release: %w", err)
+	}
+	if _, err := t.tx.ExecContext(ctx, releaseWalkClearSQL); err != nil {
+		return fmt.Errorf("mark release: %w", err)
+	}
+	return nil
+}
+
+// ReleaseUnclaimedBatch is one batch of a release (D138): from where the
+// walk stands, a window of up to releaseWindowFactor × budget articles,
+// newest first, and of those whose feed is claimed nowhere (ClaimedFeeds,
+// read in this transaction) every hit of whole articles, newest first, while
+// their hits fit the budget (an article holding more than the budget goes
+// alone), then the sorts rows of the window's unclaimed articles left with no
+// hit, pending and unsortable ones included. An article's hits go in one
+// batch, so a feed re-claimed between two batches never keeps part of an
+// article's roll-up. The counters move by relative SQL from the deleted rows
+// (deleteHits), and gen and cgen by D136's rule (bumpHitChange): the
+// released hits are at or below the top, so a batch that released one moves
+// both, as a branch deletion's does. When the budget binds the walk stays at
+// the first unclaimed article it did not take; otherwise it moves below the
+// window. Once it passes the lowest
+// article holding a hit or a sorts row, the batch is done: crel goes to 0
+// and the walk's place is dropped. A batch may release none and not be done,
+// its window all claimed. A batch costs no API call. A budget below 1 is
+// refused.
+func (t *Tx) ReleaseUnclaimedBatch(ctx context.Context, budget int) (released int, done bool, err error) {
+	if err := t.mustWrite(); err != nil {
+		return 0, false, err
+	}
+	if budget < 1 {
+		return 0, false, fmt.Errorf("release batch of %d hits: the budget must be at least 1", budget)
+	}
+	lo, upper, held, err := t.releaseRange(ctx)
+	if err != nil {
+		return 0, false, err
+	}
+	if !held || upper <= lo {
+		return 0, true, t.finishRelease(ctx)
+	}
+	claimed, err := t.ClaimedFeeds(ctx)
+	if err != nil {
+		return 0, false, err
+	}
+	isClaimed := make(map[int64]bool, len(claimed))
+	for _, f := range claimed {
+		isClaimed[f] = true
+	}
+	type windowRow struct{ id, feed int64 }
+	window := budget * releaseWindowFactor
+	if budget > math.MaxInt/releaseWindowFactor {
+		window = math.MaxInt
+	}
+	rows, err := queryAll(ctx, t.tx, func(r *sql.Rows, w *windowRow) error { return r.Scan(&w.id, &w.feed) },
+		releaseWindowSQL, lo, upper, window)
+	if err != nil {
+		return 0, false, fmt.Errorf("release window: %w", err)
+	}
+	var unclaimed []int64
+	for _, w := range rows {
+		if !isClaimed[w.feed] {
+			unclaimed = append(unclaimed, w.id)
+		}
+	}
+	var hits []removedHit
+	var stop int64 // the first unclaimed article holding hits not taken
+	stopped := false
+	if len(unclaimed) > 0 {
+		ids := jsonInts(unclaimed)
+		type count struct {
+			id int64
+			n  int
+		}
+		counts, err := queryAll(ctx, t.tx, func(r *sql.Rows, c *count) error { return r.Scan(&c.id, &c.n) }, releaseHitCountsSQL, ids)
+		if err != nil {
+			return 0, false, fmt.Errorf("release hit counts: %w", err)
+		}
+		held := make(map[int64]int, len(counts))
+		for _, c := range counts {
+			held[c.id] = c.n
+		}
+		var take []int64
+		n := 0
+		for _, id := range unclaimed { // newest first
+			c := held[id]
+			if c == 0 {
+				continue
+			}
+			if len(take) > 0 && n+c > budget {
+				stop, stopped = id, true
+				break
+			}
+			take, n = append(take, id), n+c
+		}
+		if len(take) > 0 {
+			d := newDeltas()
+			if hits, err = t.deleteHits(ctx, d, releaseHitsSQL, jsonInts(take)); err != nil {
+				return 0, false, fmt.Errorf("release hits: %w", err)
+			}
+			if err := d.apply(ctx, t.tx); err != nil {
+				return 0, false, err
+			}
+		}
+		if _, err := t.tx.ExecContext(ctx, releaseSortsSQL, ids); err != nil {
+			return 0, false, fmt.Errorf("release sorts rows: %w", err)
+		}
+	}
+	released = len(hits)
+	if err := t.bumpHitChange(ctx, released > 0, released > 0); err != nil {
+		return 0, false, err
+	}
+	var next int64
+	switch {
+	case stopped:
+		// The next window starts at the article the budget left.
+		next = stop + 1
+	case len(rows) == window:
+		next = rows[len(rows)-1].id
+	default:
+		return released, true, t.finishRelease(ctx)
+	}
+	if _, err := t.tx.ExecContext(ctx, releaseWalkSetSQL, next); err != nil {
+		return 0, false, fmt.Errorf("release walk: %w", err)
+	}
+	return released, false, nil
+}
+
+// releaseRange is the ids the walk has left: [lo, upper), lo the lowest
+// article id holding a hit or a sorts row and upper the walk's place, or the
+// highest such id + 1 when that is lower; held is false when no article
+// holds either.
+func (t *Tx) releaseRange(ctx context.Context) (lo, upper int64, held bool, err error) {
+	var hits, sorts [2]sql.NullInt64 // each table's lowest and highest
+	if err := t.tx.QueryRowContext(ctx, releaseBoundsSQL).Scan(&hits[0], &hits[1], &sorts[0], &sorts[1]); err != nil {
+		return 0, 0, false, fmt.Errorf("release bounds: %w", err)
+	}
+	var hi int64
+	for _, b := range [][2]sql.NullInt64{hits, sorts} {
+		if !b[0].Valid {
+			continue
+		}
+		if !held || b[0].Int64 < lo {
+			lo = b[0].Int64
+		}
+		if !held || b[1].Int64 > hi {
+			hi = b[1].Int64
+		}
+		held = true
+	}
+	if !held {
+		return 0, 0, false, nil
+	}
+	upper = hi + 1
+	var at int64
+	switch err := t.tx.QueryRowContext(ctx, releaseWalkSQL).Scan(&at); {
+	case errors.Is(err, sql.ErrNoRows):
+	case err != nil:
+		return 0, 0, false, fmt.Errorf("release walk: %w", err)
+	default:
+		upper = min(upper, at)
+	}
+	return lo, upper, true, nil
+}
+
+// finishRelease ends a release: crel = 0, the walk's place dropped.
+func (t *Tx) finishRelease(ctx context.Context) error {
+	if _, err := t.tx.ExecContext(ctx, releaseClearSQL); err != nil {
+		return fmt.Errorf("finish release: %w", err)
+	}
+	if _, err := t.tx.ExecContext(ctx, releaseWalkClearSQL); err != nil {
+		return fmt.Errorf("finish release: %w", err)
+	}
+	return nil
 }

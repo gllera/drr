@@ -368,6 +368,9 @@ dialog.srr-mdlg {
       opacity: 0.45;
       cursor: not-allowed;
    }
+   & .tree-sources {
+      margin-bottom: 1.2em;
+   }
    & td.branch .sources {
       font-size: 0.78rem;
       font-weight: normal;

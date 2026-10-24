@@ -26,20 +26,36 @@ import {
    saveDialog,
 } from "./kit"
 import { loadOverview, mutated, overview } from "./overview"
-import type { CategoryView, FeedListView, SortingView } from "./types"
+import type { CategoryView, FeedListView, OverviewView, SortingView } from "./types"
 
 const NAME_MAX_BYTES = 64
 const DESCRIPTION_MAX = 600
+
+// The "Sorted over the whole tree" section's live picker and, across a redraw
+// (a move, a delete, an editor save), its unsaved selection (D138); the
+// section's own save drops both.
+let treeLive: SourcesPicker | null = null
+let treePending: { tags: string[]; feeds: number[] } | null = null
 
 // The open dialog's redraw, or null when none is open (the editor calls it
 // after a save landed).
 let redraw: (() => void) | null = null
 
-// sortingSummary is the one-line sorter health: "off" without a sorter;
+// sortingSummary is the one-line sorter health: "off" without a sorter; "off ·
+// no sources" with one but nothing claimed anywhere (noSources, D138);
 // "ok · last sorted <time ago>" when healthy; else the config error or the
-// last error, with the unsortable count. The store card shows it too.
-export function sortingSummary(s: SortingView): string {
+// last error, with the unsortable count. The store card shows it too. With
+// noSources a config error or a failing round shows as "<error> · no sources".
+export function sortingSummary(s: SortingView, noSources = false): string {
    if (!s.enabled) return "off"
+   // D138: a sorter with nothing claimed sorts nothing.
+   // A config error stays visible: it is why nothing would be sorted either way.
+   // So does a failing round: with no sources it can only be a failing release,
+   // and the status must not say "off" while one repeats.
+   if (noSources) {
+      const failing = s.config_error || (s.failures > 0 ? s.last_error || "failing" : "")
+      return failing ? failing + " · no sources" : "off · no sources"
+   }
    const unsortable = s.unsortable > 0 ? ` · ${s.unsortable} unsortable` : ""
    const error = s.config_error || (s.failures > 0 ? s.last_error || "failing" : "")
    if (error) return error + unsortable
@@ -53,10 +69,17 @@ function depthOf(c: CategoryView, byId: Map<number, CategoryView>): number {
    return depth
 }
 
-function sortingStatus(s: SortingView): HTMLElement {
+// noSourcesAnywhere: the tree and every branch claim nothing (D138).
+export function noSourcesAnywhere(snap: OverviewView | null | undefined): boolean {
+   const t = snap?.tree_sources
+   if (t && (t.tags.length > 0 || t.feeds.length > 0)) return false
+   return !(snap?.categories ?? []).some((c) => c.tags.length > 0 || c.feeds.length > 0)
+}
+
+function sortingStatus(s: SortingView, noSources: boolean): HTMLElement {
    const box = h("div", { class: "sorting-status" }, h("h3", { class: "section-head" }, "Sorting"))
    const line = (text: string) => box.append(h("p", { class: "hint" }, text))
-   line(sortingSummary(s))
+   line(sortingSummary(s, noSources))
    if (s.enabled) {
       line(`model ${s.model || "—"} · last sorted ${relTime(s.last_ok)} · last failure ${relTime(s.last_failure)}`)
       line(`${s.calls} calls · ${s.input_tokens} input tokens · ${s.output_tokens} output tokens`)
@@ -164,12 +187,17 @@ export async function showCategoriesDialog(): Promise<void> {
       notice.show(errText(e))
       return
    }
+   treeLive = null
+   treePending = null
+   const treeBox = h("div", {})
    const tableBox = h("div", { class: "categories-table" })
    const statusBox = h("div", {})
    function draw(): void {
       const snap = overview()
+      if (treeLive) treePending = { tags: [...treeLive.tagSet], feeds: [...treeLive.feedSet] }
+      treeBox.replaceChildren(treeSection())
       tableBox.replaceChildren(categoriesTable(snap?.categories ?? [], snap?.feeds ?? []))
-      if (snap?.sorting) statusBox.replaceChildren(sortingStatus(snap.sorting))
+      if (snap?.sorting) statusBox.replaceChildren(sortingStatus(snap.sorting, noSourcesAnywhere(snap)))
    }
    const dlg = openDialog(
       "categories srr-mdlg-lg",
@@ -179,6 +207,7 @@ export async function showCategoriesDialog(): Promise<void> {
          { class: "toolbar" },
          h("button", { class: "btn primary", onclick: () => openCategoryEditor(null) }, "Add branch"),
       ),
+      treeBox,
       tableBox,
       statusBox,
       h("div", { class: "row" }, h("button", { class: "btn", onclick: () => closeDialog(dlg) }, "Close")),
@@ -200,37 +229,28 @@ function checkName(name: string): string {
    return ""
 }
 
-// openCategoryEditor opens the editor: on a branch (name and description), or,
-// with null, the New branch form with a parent select (top level, then every
-// branch, indented). A save redraws the open Categories dialog.
-function openCategoryEditor(c: CategoryView | null): void {
-   const cats = overview()?.categories ?? []
-   const byId = new Map(cats.map((x) => [x.id, x]))
-   const nameIn = h("input", { id: "c_name", name: "name", value: c?.name ?? "", maxlength: "200" })
-   // Up to DESCRIPTION_MAX characters of instructions to the sorter: a few
-   // lines of text, not a one-line field.
-   const descIn = h("textarea", { id: "c_desc", name: "description", rows: "4" })
-   descIn.value = c?.description ?? ""
-   const parentSel = h("select", { id: "c_parent", name: "parent" })
-   parentSel.append(h("option", { value: "-1" }, "(top level)"))
-   for (const x of cats) parentSel.append(h("option", { value: String(x.id) }, "  ".repeat(depthOf(x, byId)) + x.name))
-   const err = h("div", { class: "formerr" })
+interface SourcesPicker {
+   tagSet: Set<string>
+   feedSet: Set<number>
+   tagChips: HTMLElement
+   feedList: HTMLElement
+}
 
-   // The sources (D137): this branch's tags and feeds, picked from every
-   // tag and feed the store has. What another branch holds is disabled and
-   // titled with its path; what this one holds is never disabled. The untagged
-   // bucket is no source. Held names the store no longer lists stay offered, so
-   // they can be let go.
-   const snap = overview()
-   const tagSet = new Set(c?.tags ?? [])
-   const feedSet = new Set(c?.feeds ?? [])
-   const tagHolder = new Map<string, string>()
-   const feedHolder = new Map<number, string>()
-   for (const x of cats) {
-      if (x.id === c?.id) continue
-      for (const t of x.tags) tagHolder.set(t, pathOf(x, byId))
-      for (const f of x.feeds) feedHolder.set(f, pathOf(x, byId))
-   }
+// sourcesPicker builds the tag chips and feed checkboxes shared by a branch's
+// editor and the "Sorted over the whole tree" section (D138): picked
+// from every tag and feed the store has, what is held elsewhere (`tagHolder` /
+// `feedHolder`: the label for its title) disabled unless this picker holds it.
+// The untagged bucket is no source. Held names the store no longer lists stay
+// offered, so they can be let go. The sets are live: they are the selection.
+function sourcesPicker(
+   snap: OverviewView | null | undefined,
+   tags: string[],
+   feeds: number[],
+   tagHolder: Map<string, string>,
+   feedHolder: Map<number, string>,
+): SourcesPicker {
+   const tagSet = new Set(tags)
+   const feedSet = new Set(feeds)
    const tagNames = (snap?.tags ?? []).map((t) => t.tag).filter((t) => t !== "")
    for (const t of tagSet) if (!tagNames.includes(t)) tagNames.push(t)
    const tagChips = h("div", { class: "tag-chips sources-tags", role: "group", "aria-label": "Tag sources" })
@@ -274,6 +294,98 @@ function openCategoryEditor(c: CategoryView | null): void {
       })
       feedList.append(h("label", { class: "check", title: box.title || null }, box, f.title))
    }
+   return { tagSet, feedSet, tagChips, feedList }
+}
+
+// treeSection is the "Sorted over the whole tree" section (D138): the
+// tags and feeds that file an article anywhere in the tree. It saves on its
+// own button, through PUT /api/category-sources with both lists.
+function treeSection(): HTMLElement {
+   const snap = overview()
+   const cats = snap?.categories ?? []
+   const byId = new Map(cats.map((x) => [x.id, x]))
+   const tagHolder = new Map<string, string>()
+   const feedHolder = new Map<number, string>()
+   for (const x of cats) {
+      for (const t of x.tags) tagHolder.set(t, pathOf(x, byId))
+      for (const f of x.feeds) feedHolder.set(f, pathOf(x, byId))
+   }
+   const tree = treePending ?? snap?.tree_sources
+   const picker = sourcesPicker(snap, tree?.tags ?? [], tree?.feeds ?? [], tagHolder, feedHolder)
+   const { tagSet, feedSet, tagChips, feedList } = picker
+   treeLive = picker
+   const err = h("div", { class: "formerr" })
+   const save = h(
+      "button",
+      {
+         class: "btn primary",
+         onclick: async () => {
+            err.textContent = ""
+            try {
+               await mapi("PUT", "/api/category-sources", { tags: [...tagSet], feeds: [...feedSet] })
+            } catch (e) {
+               err.textContent = errText(e)
+               return
+            }
+            treePending = null
+            treeLive = null
+            try {
+               await mutated()
+               notice.show("Updated the sources of the whole tree")
+            } catch (e) {
+               notice.show(`Updated the sources of the whole tree — could not be re-read: ${errText(e)}`)
+            }
+            redraw?.()
+         },
+      },
+      "Save sources",
+   )
+   const box = h(
+      "div",
+      { class: "tree-sources" },
+      h("h4", { class: "section-head" }, "Sorted over the whole tree"),
+      h("p", { class: "hint" }, "Tags and feeds whose articles are sorted into any branch."),
+   )
+   if (noSourcesAnywhere(snap)) {
+      box.append(
+         h("p", { class: "hint empty-note" }, "Nothing is sorted until you add a tag or feed here or to a branch."),
+      )
+   }
+   box.append(tagChips, feedList, err, h("div", { class: "row" }, save))
+   return box
+}
+
+// openCategoryEditor opens the editor: on a branch (name and description), or,
+// with null, the New branch form with a parent select (top level, then every
+// branch, indented). A save redraws the open Categories dialog.
+function openCategoryEditor(c: CategoryView | null): void {
+   const cats = overview()?.categories ?? []
+   const byId = new Map(cats.map((x) => [x.id, x]))
+   const nameIn = h("input", { id: "c_name", name: "name", value: c?.name ?? "", maxlength: "200" })
+   // Up to DESCRIPTION_MAX characters of instructions to the sorter: a few
+   // lines of text, not a one-line field.
+   const descIn = h("textarea", { id: "c_desc", name: "description", rows: "4" })
+   descIn.value = c?.description ?? ""
+   const parentSel = h("select", { id: "c_parent", name: "parent" })
+   parentSel.append(h("option", { value: "-1" }, "(top level)"))
+   for (const x of cats) parentSel.append(h("option", { value: String(x.id) }, "  ".repeat(depthOf(x, byId)) + x.name))
+   const err = h("div", { class: "formerr" })
+
+   // The sources (D137): this branch's tags and feeds. What another branch
+   // holds is disabled and titled with its path; what the whole tree holds,
+   // with "the whole tree" (D138).
+   const snap = overview()
+   const tagHolder = new Map<string, string>()
+   const feedHolder = new Map<number, string>()
+   for (const t of snap?.tree_sources?.tags ?? []) tagHolder.set(t, "the whole tree")
+   for (const f of snap?.tree_sources?.feeds ?? []) feedHolder.set(f, "the whole tree")
+   for (const x of cats) {
+      if (x.id === c?.id) continue
+      for (const t of x.tags) tagHolder.set(t, pathOf(x, byId))
+      for (const f of x.feeds) feedHolder.set(f, pathOf(x, byId))
+   }
+   const picker = sourcesPicker(snap, c?.tags ?? [], c?.feeds ?? [], tagHolder, feedHolder)
+   const { tagSet, feedSet, tagChips, feedList } = picker
 
    const save = h(
       "button",

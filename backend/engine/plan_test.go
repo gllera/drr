@@ -342,26 +342,17 @@ WHERE a.read = ? AND a.id < ? ORDER BY a.id DESC LIMIT ?`, 0, 50, 7)
 	}
 }
 
-// The sorting statements (D136): a round's candidates are a rowid
-// range on articles with one primary-key probe of category_sorts each, never a
-// SCAN a; its window start is one articles_feed_fetched probe per feed (the
-// outer loop has no constraint and walks every feed, ~600 rows, through the
-// narrowest covering index; SQLite labels a min() aggregate's loop SEARCH even
-// so, and NOT INDEXED only makes it a bare "SEARCH f"); the cgen rule's top is
-// one probe of category_hits' primary key; the unsortable count reads only the
-// partial index.
+// The sorting statements (D136): a round's window start is one
+// articles_feed_fetched probe per feed (the outer loop has no constraint and
+// walks every feed, ~600 rows, through the narrowest covering index; SQLite
+// labels a min() aggregate's loop SEARCH even so, and NOT INDEXED only makes
+// it a bare "SEARCH f"); the cgen rule's top is one probe of category_hits'
+// primary key; the unsortable count reads only the partial index. A round's
+// candidates come only from the claimed feeds since categorizing is opt-in
+// (D138): TestPlanCategoryOptIn pins them.
 func TestPlanSorting(t *testing.T) {
 	t.Parallel()
 	runPlanRows(t, planStore(t), []planRow{
-		{"sort candidates", sortCandidatesSQL, []any{0, 300, 1, 100}, wantPlan(
-			`SEARCH a USING INTEGER PRIMARY KEY \(rowid>\? AND rowid<\?\)`,
-			`CORRELATED SCALAR SUBQUERY \d+`,
-			`SEARCH s USING INTEGER PRIMARY KEY \(rowid=\?\)`)},
-		// --again's candidates: the same statement under UnheldTreeVersion.
-		{"sort candidates, again", sortCandidatesSQL, []any{0, 300, UnheldTreeVersion, 100}, wantPlan(
-			`SEARCH a USING INTEGER PRIMARY KEY \(rowid>\? AND rowid<\?\)`,
-			`CORRELATED SCALAR SUBQUERY \d+`,
-			`SEARCH s USING INTEGER PRIMARY KEY \(rowid=\?\)`)},
 		{"sort window start", sortWindowStartSQL, []any{1005}, wantPlan(`SEARCH f USING COVERING INDEX sqlite_autoindex_feeds_1`,
 			`CORRELATED SCALAR SUBQUERY \d+`,
 			`SEARCH a USING COVERING INDEX articles_feed_fetched \(feed_id=\? AND fetched_at>\?\)`)},
@@ -411,4 +402,59 @@ func TestPlanCategorySources(t *testing.T) {
 		{"repair orphan sources", repairOrphanSourcesSQL, nil, wantPlan(`SCAN s`, `CORRELATED SCALAR SUBQUERY \d+`, `SEARCH c USING INTEGER PRIMARY KEY \(rowid=\?\)`,
 			`CORRELATED SCALAR SUBQUERY \d+`, `SEARCH f USING INTEGER PRIMARY KEY \(rowid=\?\)`)},
 	})
+}
+
+// D138: the opt-in statements. ClaimedFeeds is one scan of feeds
+// (~600 rows) with a category_sources primary-key probe for its feed's claim
+// and one for its tag's, each holder checked by one categories probe. The
+// claimed candidates are driven by the claimed feeds' ids: one articles_feed
+// range per feed and a category_sorts probe per article, then sorted, so an
+// unclaimed article is never read, however many are newer (no starvation).
+// The release's bounds are the four primary-key ends of category_hits and
+// category_sorts; its window is one range of articles_id_feed alone; its hit
+// counts and its hit delete are one category_hits primary-key range per named
+// article, so it takes whole articles; its sorts delete is one rowid probe
+// per named article with a hits probe each. The crel and walk
+// reads and the walk's clear are settings key probes, and the upserts have no
+// plan: an INSERT … VALUES reads nothing, its conflict is the key's own
+// probe.
+func TestPlanCategoryOptIn(t *testing.T) {
+	t.Parallel()
+	s := planStore(t)
+	runPlanRows(t, s, []planRow{
+		{"claimed feeds", claimedFeedsSQL, nil, wantPlan(`SCAN f`,
+			`CORRELATED SCALAR SUBQUERY \d+`, `SEARCH s USING PRIMARY KEY \(src=\?\)`,
+			`CORRELATED SCALAR SUBQUERY \d+`, `SEARCH c USING INTEGER PRIMARY KEY \(rowid=\?\)`,
+			`CORRELATED SCALAR SUBQUERY \d+`, `SEARCH s USING PRIMARY KEY \(src=\?\)`,
+			`CORRELATED SCALAR SUBQUERY \d+`, `SEARCH c USING INTEGER PRIMARY KEY \(rowid=\?\)`)},
+		{"sort candidates, claimed", sortClaimedCandidatesSQL, []any{"[0,2]", 0, 300, 1, 100}, wantPlan(`SCAN j VIRTUAL TABLE INDEX \d+:`,
+			`SEARCH a USING COVERING INDEX articles_feed \(feed_id=\? AND id>\? AND id<\?\)`,
+			`CORRELATED SCALAR SUBQUERY \d+`, `SEARCH s USING INTEGER PRIMARY KEY \(rowid=\?\)`).withTemp()},
+		{"sort candidates, claimed, again", sortClaimedCandidatesSQL, []any{"[0,2]", 0, 300, UnheldTreeVersion, 100}, wantPlan(`SCAN j VIRTUAL TABLE INDEX \d+:`,
+			`SEARCH a USING COVERING INDEX articles_feed \(feed_id=\? AND id>\? AND id<\?\)`,
+			`CORRELATED SCALAR SUBQUERY \d+`, `SEARCH s USING INTEGER PRIMARY KEY \(rowid=\?\)`).withTemp()},
+		{"release bounds", releaseBoundsSQL, nil, wantPlan(`SCAN CONSTANT ROW`,
+			`SEARCH category_hits USING PRIMARY KEY`, `SEARCH category_hits USING PRIMARY KEY`,
+			`SEARCH category_sorts`, `SEARCH category_sorts`)},
+		{"release window", releaseWindowSQL, []any{0, 300, 20}, wantPlan(`SEARCH articles USING COVERING INDEX articles_id_feed \(id>\? AND id<\?\)`)},
+		{"release hit counts", releaseHitCountsSQL, []any{"[3,2,1]"}, wantPlan(`SCAN j VIRTUAL TABLE INDEX \d+:`,
+			`CORRELATED SCALAR SUBQUERY \d+`, `SEARCH h USING PRIMARY KEY \(article_id=\?\)`)},
+		{"release hit delete", releaseHitsSQL, []any{"[3,2,1]"}, wantPlan(`SEARCH category_hits USING PRIMARY KEY \(article_id=\?\)`)},
+		{"release sorts delete", releaseSortsSQL, []any{"[3,2,1]"}, wantPlan(`SEARCH category_sorts USING INTEGER PRIMARY KEY \(rowid=\?\)`,
+			`CORRELATED SCALAR SUBQUERY \d+`, `SEARCH h USING PRIMARY KEY \(article_id=\?\)`)},
+		{"crel read", releasePendingSQL, nil, wantPlan(`SEARCH settings USING INDEX sqlite_autoindex_settings_1 \(key=\?\)`)},
+		{"release walk read", releaseWalkSQL, nil, wantPlan(`SEARCH settings USING INDEX sqlite_autoindex_settings_1 \(key=\?\)`)},
+		{"release walk clear", releaseWalkClearSQL, nil, wantPlan(`SEARCH settings USING INDEX sqlite_autoindex_settings_1 \(key=\?\)`)},
+	})
+	for _, u := range []struct {
+		name string
+		sql  string
+		args []any
+	}{{"crel mark", releaseMarkSQL, nil}, {"crel clear", releaseClearSQL, nil}, {"release walk set", releaseWalkSetSQL, []any{7}}} {
+		for _, l := range planLines(t, s, u.sql, u.args...) {
+			if dataAccess(l) {
+				t.Errorf("%s: plan line %q, want an upsert that reads nothing", u.name, l)
+			}
+		}
+	}
 }

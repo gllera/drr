@@ -130,6 +130,8 @@ describe("browser: categories end to end", () => {
       await d.drr("category", "add", "food", "Cooking and recipes")
       await d.drr("feed", "add", "-t", "Gizmo Weekly", "-u", `${feeds.url}/gizmo.xml`)
       await d.drr("feed", "add", "-t", "Pantry Notes", "-u", `${feeds.url}/pantry.xml`)
+      // Categorizing is opt-in (D138): the tree claims both feeds, so both are sorted.
+      await d.drr("category", "sources", "--feeds=0,1")
       await fetchInTurn(d, 2)
       // The CLI's writes do not wake serve's sorter: a restart runs its startup round.
       await d.restart()
@@ -335,5 +337,75 @@ describe("browser: category sources in the Categories dialog", () => {
          await close()
       }
       expect(await d.drr("category", "ls")).toContain("ofertas")
+   })
+})
+
+// D138: the dialog's "Sorted over the whole tree" section claims a tag for
+// the tree, the claim survives a reload and `drr category sources` prints it.
+const TREE_X = '{"tags":["x"],"feeds":[]}'
+
+describe("browser: the whole tree's sources in the Categories dialog", () => {
+   let dir: string
+   let d: DrrServe
+   let browser: Browser
+   let feeds: FeedServer
+
+   beforeAll(async () => {
+      dir = makeDataDir()
+      feeds = await feedServer({ "/gizmo.xml": rssFeed("Gizmo Weekly", gizmo) })
+      d = await startDrr({ dir })
+      await d.drr("feed", "add", "-t", "Gizmo Weekly", "-g", "x", "-u", `${feeds.url}/gizmo.xml`)
+      await fetchInTurn(d, 1)
+      browser = await launchBrowser()
+   })
+
+   afterAll(async () => {
+      await browser?.close()
+      await d?.stop()
+      await feeds?.close()
+      if (dir) rmSync(dir, { recursive: true, force: true })
+   })
+
+   const openDialog = async (p: Page) => {
+      await p.click(".srr-settings")
+      await p.waitForSelector(".srr-ctxmenu")
+      expect(await clickMenuItem(p, "Categories…")).toBe(true)
+      await p.waitForSelector(".categories .tree-sources .sources-tags button.chip")
+   }
+   const pressed = (p: Page) =>
+      p.evaluate(() =>
+         [...document.querySelectorAll<HTMLElement>(".categories .tree-sources .sources-tags button.chip")]
+            .filter((b) => b.getAttribute("aria-pressed") === "true")
+            .map((b) => b.textContent),
+      )
+
+   it("claims a tag for the tree, keeps it across a reload, and the CLI prints it", async () => {
+      const [p, close] = await openPage(browser, `${d.baseUrl}#`, { wait: waitList })
+      try {
+         await openDialog(p)
+         expect(await pressed(p)).toEqual([])
+         await p.evaluate(() => {
+            const root = document.querySelector(".categories .tree-sources")!
+            const chip = [...root.querySelectorAll<HTMLElement>(".sources-tags button.chip")].find(
+               (b) => b.textContent === "x",
+            )
+            chip?.click()
+            const save = [...root.querySelectorAll<HTMLElement>("button")].find((b) => b.textContent === "Save sources")
+            save?.click()
+         })
+         for (
+            const end = Date.now() + 20_000;
+            (await d.drr("category", "sources")).replace(/\s/g, "") !== TREE_X;
+            await sleep(100)
+         )
+            if (Date.now() > end) throw new Error("the tree's sources never held x")
+         await p.reload({ waitUntil: "load" })
+         await p.waitForSelector(".srr-settings")
+         await openDialog(p)
+         expect(await pressed(p)).toEqual(["x"])
+      } finally {
+         await close()
+      }
+      expect(JSON.parse(await d.drr("category", "sources"))).toEqual({ tags: ["x"], feeds: [] })
    })
 })

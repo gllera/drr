@@ -373,6 +373,15 @@ func (t *Tx) UpdateFeed(ctx context.Context, id int, p FeedPatch) error {
 		}
 		return err
 	}
+	if p.Tag != nil && *p.Tag != row.Tag {
+		// The feed may now be claimed nowhere: the next round releases its
+		// articles' hits (D138). It deletes only unclaimed articles'
+		// hits, so marking it when the feed is still claimed is safe; no ctv
+		// moves, so a tag change into a claim waits for the next tree edit.
+		if err := t.markRelease(ctx); err != nil {
+			return err
+		}
+	}
 	if ps.gen {
 		if _, err := t.bump(ctx, "gen"); err != nil {
 			return err

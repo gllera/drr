@@ -8,50 +8,62 @@ import (
 
 // Category sources (D137): a branch may claim tags and feeds, and an
 // article of a claimed source is sorted only within the claiming branch's
-// subtree. An article's scope is the branch claiming its feed, else the
-// branch claiming its feed's tag (an exact match, as the reader's t: lane
-// matches), else none: engine.NoCategory, an article sorted over the whole
-// tree as D136 sorts every article. A claim routes a source's articles and
-// fences nothing, so an unscoped call still offers the claiming branches.
-// sorter.go's header has what a round does with a scope.
+// subtree. Categorizing is opt-in (D138): the tree itself claims tags
+// and feeds too (the sources of the sentinel engine.NoCategory), whose
+// articles are sorted over the whole tree, D136's call, and an article no
+// source claims is never sorted. An article's scope is the holder of its
+// feed's claim, else the holder of its feed's tag's claim (an exact match,
+// as the reader's t: lane matches), else none; a source has one holder, the
+// tree or one branch, so a feed claim beats a tag claim whichever holds each.
+// A claim routes a source's articles and fences nothing, so a call over the
+// whole tree still offers the claiming branches. sorter.go's header has what
+// a round does with a scope.
 
-// scopeIndex maps the sources a tree's branches claim to those branches.
+// scopeIndex maps each claimed source to its holder: a branch, or
+// engine.NoCategory for the tree's own.
 type scopeIndex struct {
 	tags  map[string]int64
 	feeds map[int64]int64
 }
 
-// newScopeIndex indexes the sources of cats (Categories' read). An empty tag
-// is never claimed: an untagged feed's articles are unscoped unless their
-// feed is claimed.
-func newScopeIndex(cats []engine.Category) scopeIndex {
+// newScopeIndex indexes the sources of cats (Categories' read) and the
+// tree's own, rootTags and rootFeeds (RootSources' read), read in one
+// session. An empty tag is never claimed, by a branch or by the tree: an
+// untagged feed's articles are claimed only through their feed.
+func newScopeIndex(cats []engine.Category, rootTags []string, rootFeeds []int64) scopeIndex {
 	x := scopeIndex{tags: map[string]int64{}, feeds: map[int64]int64{}}
-	for _, c := range cats {
-		for _, tag := range c.Tags {
+	claim := func(holder int64, tags []string, feeds []int64) {
+		for _, tag := range tags {
 			if tag != "" {
-				x.tags[tag] = c.ID
+				x.tags[tag] = holder
 			}
 		}
-		for _, f := range c.Feeds {
-			x.feeds[f] = c.ID
+		for _, f := range feeds {
+			x.feeds[f] = holder
 		}
+	}
+	claim(engine.NoCategory, rootTags, rootFeeds)
+	for _, c := range cats {
+		claim(c.ID, c.Tags, c.Feeds)
 	}
 	return x
 }
 
-// of is the scope of an article from src: the branch claiming its feed, else
-// the branch claiming its tag, else engine.NoCategory.
-func (x scopeIndex) of(src engine.ArticleSource) int64 {
+// of is the scope of an article from src: the holder of its feed's claim,
+// else of its tag's, a branch or engine.NoCategory (the whole tree). ok is
+// false when no source claims it: the article is not sorted at all, and
+// scope means nothing then (D138).
+func (x scopeIndex) of(src engine.ArticleSource) (scope int64, ok bool) {
 	if b, ok := x.feeds[src.Feed]; ok {
-		return b
+		return b, true
 	}
 	if src.Tag == "" {
-		return engine.NoCategory
+		return engine.NoCategory, false
 	}
 	if b, ok := x.tags[src.Tag]; ok {
-		return b
+		return b, true
 	}
-	return engine.NoCategory
+	return engine.NoCategory, false
 }
 
 // subtree is what a call scoped to the branch scope offers: its live

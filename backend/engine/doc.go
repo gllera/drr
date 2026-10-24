@@ -32,7 +32,10 @@
 //     statements over the deleted ids and never decode a body under the write
 //     lock (D76); a feed is deleted in budgeted batches (DeleteFeedBatch,
 //     D77), and so is a category branch (categories.go's
-//     DeleteCategoryBatch, D136).
+//     DeleteCategoryBatch, D136). Categorizing is opt-in (D138): sorting.go's
+//     candidates are the articles of ClaimedFeeds only, and ReleaseUnclaimedBatch
+//     (setting crel) deletes the hits and sorts rows of articles a removed claim
+//     left unclaimed.
 //   - Assets: the references move with the rows that hold them (append.go,
 //     delete.go); assets.go is the sweep, which unlinks a file only after the
 //     durable commit that left n = 0, and SetAssetSize (`drr asset heal`);
@@ -42,7 +45,7 @@
 //   - store check and --repair: check.go. SQL only, each body's gzip framing
 //     against its isize, an article without a body row and a body row without
 //     an article included, the category counters, hits and sorts rows
-//     (D136), then a listing of assets/ whose stranded leftovers
+//     (D136; the tree's own sources, row -1, are a live holder, D138), then a listing of assets/ whose stranded leftovers
 //     are warnings (D78), as an interrupted branch deletion is. A repair
 //     deletes an orphan body and refuses over a failing integrity_check, a
 //     damaged body or a bodiless article.

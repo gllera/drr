@@ -778,3 +778,257 @@ func TestDeleteFeedReleasesItsSource(t *testing.T) {
 		t.Errorf("Feeds after deleting feed %d = %v, want [%d]", f, c.Feeds, g)
 	}
 }
+
+// Opt-in categorizing (D138): the tree, the sentinel row -1, claims
+// tags and feeds as a branch does, and a claim removal marks a release.
+
+// rootSources reads the tree's sources in a read.
+func rootSources(t *testing.T, s *Store) (tags []string, feeds []int64) {
+	t.Helper()
+	mustRead(t, s, func(tx *Tx) (err error) { tags, feeds, err = tx.RootSources(ctx); return err })
+	return tags, feeds
+}
+
+// setRoot runs one SetRootSources in its own write.
+func setRoot(t *testing.T, s *Store, tags *[]string, feeds *[]int64) bool {
+	t.Helper()
+	var changed bool
+	mustWrite(t, s, func(tx *Tx) (err error) { changed, err = tx.SetRootSources(ctx, tags, feeds); return err })
+	return changed
+}
+
+// crelOf reads the setting crel, -1 when the row is absent (which reads as
+// pending: such a store was never released).
+func crelOf(t *testing.T, s *Store) int64 {
+	t.Helper()
+	return queryInt(t, s, `SELECT coalesce((SELECT value FROM settings WHERE key = 'crel'), -1)`)
+}
+
+// D138: the tree's sources read back sorted and never nil; a nil list
+// leaves that list alone and an empty one clears it; a changed set moves ctv
+// and gen by one, the same set neither; and no branch lists them.
+func TestRootSourcesRoundTrip(t *testing.T) {
+	s := openT(t, Options{})
+	for i := range 4 {
+		addFeed(t, s, fmt.Sprintf("https://root.example/%d", i))
+	}
+	deals := addCat(t, s, TopLevel, "deals")
+	if tags, feeds := rootSources(t, s); tags == nil || feeds == nil || len(tags) != 0 || len(feeds) != 0 {
+		t.Errorf("a fresh tree's sources = %#v %#v, want empty non-nil slices", tags, feeds)
+	}
+	set := func(tags *[]string, feeds *[]int64) (changed bool, dgen, dctv int64) {
+		g0, c0 := catCounters(t, s)
+		changed = setRoot(t, s, tags, feeds)
+		g1, c1 := catCounters(t, s)
+		return changed, g1 - g0, c1 - c0
+	}
+	if ch, dg, dc := set(&[]string{"english"}, &[]int64{3}); !ch || dg != 1 || dc != 1 {
+		t.Errorf("a new set: changed %v gen %+d ctv %+d, want true +1 +1", ch, dg, dc)
+	}
+	if tags, feeds := rootSources(t, s); !reflect.DeepEqual(tags, []string{"english"}) || !reflect.DeepEqual(feeds, []int64{3}) {
+		t.Errorf("sources = %v %v, want [english] [3]", tags, feeds)
+	}
+	if ch, dg, dc := set(&[]string{"english"}, &[]int64{3}); ch || dg != 0 || dc != 0 {
+		t.Errorf("the same set: changed %v gen %+d ctv %+d, want false 0 0", ch, dg, dc)
+	}
+	if ch, dg, dc := set(nil, &[]int64{3, 1}); !ch || dg != 1 || dc != 1 {
+		t.Errorf("new feeds: changed %v gen %+d ctv %+d, want true +1 +1", ch, dg, dc)
+	}
+	if tags, feeds := rootSources(t, s); !reflect.DeepEqual(tags, []string{"english"}) || !reflect.DeepEqual(feeds, []int64{1, 3}) {
+		t.Errorf("after a nil tags list: %v %v, want the tags kept and [1 3]", tags, feeds)
+	}
+	if ch, dg, dc := set(nil, nil); ch || dg != 0 || dc != 0 {
+		t.Errorf("two nil lists: changed %v gen %+d ctv %+d, want false 0 0", ch, dg, dc)
+	}
+	if ch, _, _ := set(&[]string{}, nil); !ch {
+		t.Error("clearing the tags: changed false")
+	}
+	if tags, feeds := rootSources(t, s); tags == nil || len(tags) != 0 || !reflect.DeepEqual(feeds, []int64{1, 3}) {
+		t.Errorf("after clearing the tags: %#v %v, want [] and the feeds kept", tags, feeds)
+	}
+	if c := catByID(t, s, deals); len(c.Tags) != 0 || len(c.Feeds) != 0 {
+		t.Errorf("a branch lists the tree's sources: %v %v", c.Tags, c.Feeds)
+	}
+	for _, c := range listCats(t, s) {
+		if c.ID == NoCategory {
+			t.Errorf("Categories lists the tree's row: %+v", c)
+		}
+	}
+}
+
+// D138: a source has one holder, the tree or one branch. A branch's
+// claim on a source the tree holds is refused with the tree's text, and the
+// tree's claim on a branch's source with D137's.
+func TestRootAndBranchClaimsExcludeEachOther(t *testing.T) {
+	s := openT(t, Options{})
+	for i := range 4 {
+		addFeed(t, s, fmt.Sprintf("https://root.example/%d", i))
+	}
+	setRoot(t, s, &[]string{"english"}, &[]int64{2})
+	deals := srcCat(t, s, TopLevel, "deals", []string{"ofertas"}, []int64{3})
+	refused := func(what string, err error, want string) {
+		t.Helper()
+		var se *SourceError
+		if !errors.As(err, &se) || err.Error() != want {
+			t.Errorf("%s: %v, want the SourceError %q", what, err, want)
+		}
+	}
+	refused("a branch edit claiming the tree's tag", writeErr(s, func(tx *Tx) error {
+		_, err := tx.UpdateCategory(ctx, deals, CategoryPatch{Tags: &[]string{"ofertas", "english"}})
+		return err
+	}), `tag "english" is already a source of the whole tree`)
+	refused("a new branch claiming the tree's feed", writeErr(s, func(tx *Tx) error {
+		_, err := tx.AddCategory(ctx, NewCategory{Parent: TopLevel, Name: "other", Feeds: []int64{2}})
+		return err
+	}), `feed 2 is already a source of the whole tree`)
+	refused("the tree claiming a branch's feed", writeErr(s, func(tx *Tx) error {
+		_, err := tx.SetRootSources(ctx, nil, &[]int64{2, 3})
+		return err
+	}), `feed 3 is already a source of "deals"`)
+	refused("the tree claiming a branch's tag", writeErr(s, func(tx *Tx) error {
+		_, err := tx.SetRootSources(ctx, &[]string{"english", "ofertas"}, nil)
+		return err
+	}), `tag "ofertas" is already a source of "deals"`)
+	if names := catNames(t, s); slices.Contains(names, "other") {
+		t.Errorf("a refused add left its branch: %v", names)
+	}
+	if tags, feeds := rootSources(t, s); !reflect.DeepEqual(tags, []string{"english"}) || !reflect.DeepEqual(feeds, []int64{2}) {
+		t.Errorf("a refused tree edit changed the tree's sources: %v %v", tags, feeds)
+	}
+	// Each holder re-claims its own sources freely.
+	setRoot(t, s, &[]string{"english", "more"}, &[]int64{2, 1})
+	mustWrite(t, s, func(tx *Tx) error {
+		_, err := tx.UpdateCategory(ctx, deals, CategoryPatch{Tags: &[]string{"ofertas", "rebajas"}})
+		return err
+	})
+}
+
+// D138: the tree holds at most 256 sources, tags and feeds together,
+// where a branch keeps D137's 32.
+func TestRootSourcesCap(t *testing.T) {
+	s := openT(t, Options{})
+	f := int64(addFeed(t, s, "https://root.example/cap"))
+	tags := make([]string, MaxTreeSources+1)
+	for i := range tags {
+		tags[i] = fmt.Sprintf("t%03d", i)
+	}
+	err := writeErr(s, func(tx *Tx) error {
+		_, err := tx.SetRootSources(ctx, &tags, nil)
+		return err
+	})
+	var se *SourceError
+	if !errors.As(err, &se) || err.Error() != "the tree has at most 256 sources" {
+		t.Errorf("257 tag sources: %v", err)
+	}
+	err = writeErr(s, func(tx *Tx) error {
+		_, err := tx.SetRootSources(ctx, new(tags[:MaxTreeSources]), &[]int64{f})
+		return err
+	})
+	if !errors.As(err, &se) || err.Error() != "the tree has at most 256 sources" {
+		t.Errorf("256 tags and a feed: %v", err)
+	}
+	if !setRoot(t, s, new(tags[:MaxTreeSources]), nil) {
+		t.Error("256 sources: unchanged")
+	}
+	if got, _ := rootSources(t, s); len(got) != MaxTreeSources {
+		t.Errorf("the tree holds %d tags, want %d", len(got), MaxTreeSources)
+	}
+}
+
+// D138: every change that removes a source marks a release (crel = 1)
+// in its own transaction: a branch's edit, the tree's edit and a branch's
+// deletion that released sources. An edit that only adds sources, a branch
+// deletion that released none, a feed's deletion and a refused edit leave it
+// at 0.
+func TestClaimRemovalSetsCrel(t *testing.T) {
+	s := openT(t, Options{})
+	f0, f1 := int64(addFeed(t, s, "https://crel.example/0")), int64(addFeed(t, s, "https://crel.example/1"))
+	reset := func() {
+		t.Helper()
+		exec(t, s, `INSERT INTO settings(key, value) VALUES ('crel', 0) ON CONFLICT(key) DO UPDATE SET value = 0`)
+	}
+	want := func(when string, v int64) {
+		t.Helper()
+		if got := crelOf(t, s); got != v {
+			t.Errorf("%s: crel = %d, want %d", when, got, v)
+		}
+	}
+	want("a fresh store, never released", -1)
+	reset()
+	deals := srcCat(t, s, TopLevel, "deals", []string{"a"}, []int64{f0})
+	want("a branch added with sources", 0)
+	update := func(p CategoryPatch) {
+		t.Helper()
+		mustWrite(t, s, func(tx *Tx) error { _, err := tx.UpdateCategory(ctx, deals, p); return err })
+	}
+	update(CategoryPatch{Tags: &[]string{"a", "b"}})
+	want("a branch edit adding a tag", 0)
+	update(CategoryPatch{Tags: &[]string{"b"}})
+	want("a branch edit removing a tag", 1)
+	reset()
+	update(CategoryPatch{Feeds: &[]int64{f1}})
+	want("a branch edit swapping a feed", 1)
+	reset()
+
+	setRoot(t, s, &[]string{"x"}, nil)
+	setRoot(t, s, &[]string{"x", "y"}, &[]int64{f0})
+	want("tree edits adding sources", 0)
+	setRoot(t, s, nil, &[]int64{})
+	want("a tree edit removing a feed", 1)
+	reset()
+
+	if err := writeErr(s, func(tx *Tx) error {
+		_, err := tx.SetRootSources(ctx, &[]string{"b"}, nil)
+		return err
+	}); err == nil {
+		t.Fatal("the tree claimed a branch's tag")
+	}
+	want("a refused tree edit", 0)
+
+	bare := addCat(t, s, TopLevel, "bare")
+	deleteCatBatch(t, s, bare, 1)
+	want("deleting a branch with no sources", 0)
+	deleteCatBatch(t, s, deals, 1)
+	want("deleting a branch with sources", 1)
+	reset()
+
+	setRoot(t, s, nil, &[]int64{f1})
+	mustWrite(t, s, func(tx *Tx) error { _, err := deleteFeedIn(tx, int(f1)); return err })
+	want("deleting a claimed feed", 0)
+	if _, feeds := rootSources(t, s); len(feeds) != 0 {
+		t.Errorf("the deleted feed's claim survived: %v", feeds)
+	}
+}
+
+// releasePending runs ReleasePending in a read.
+func releasePending(t *testing.T, s *Store) (p bool) {
+	t.Helper()
+	mustRead(t, s, func(tx *Tx) (err error) { p, err = tx.ReleasePending(ctx); return err })
+	return p
+}
+
+// D138: a store with no crel row, a fresh one or one from before the
+// marker, was never released, so it reads as pending. Where no article holds
+// a hit or a sorts row the first batch is done at once and writes crel = 0;
+// a removal marks it again.
+func TestCrelRowAbsentReadsAsPending(t *testing.T) {
+	s := openT(t, Options{})
+	exec(t, s, `DELETE FROM settings WHERE key = 'crel'`)
+	if !releasePending(t, s) {
+		t.Error("no crel row: not pending")
+	}
+	if released, done := releaseBatch(t, s, ExpireBudget); released != 0 || !done {
+		t.Errorf("the first batch of a store with nothing held = %d, %v; want 0, true", released, done)
+	}
+	if releasePending(t, s) || crelOf(t, s) != 0 {
+		t.Errorf("after the batch: pending %v, crel %d; want false, 0", releasePending(t, s), crelOf(t, s))
+	}
+	setRoot(t, s, &[]string{"a"}, nil)
+	if releasePending(t, s) {
+		t.Error("an add-only edit marked a release")
+	}
+	setRoot(t, s, &[]string{}, nil)
+	if !releasePending(t, s) || crelOf(t, s) != 1 {
+		t.Errorf("after a removal: pending %v, crel %d; want true, 1", releasePending(t, s), crelOf(t, s))
+	}
+}

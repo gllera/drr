@@ -18,7 +18,7 @@ import { closeDialog, openDialog } from "../dialog"
 import { el, formatBytes } from "../fmt"
 import * as nav from "../nav"
 import { errText } from "./api"
-import { sortingSummary } from "./categories"
+import { noSourcesAnywhere, sortingSummary } from "./categories"
 import { addRow, feedGrade, fmtTime, infoSection } from "./feed-health"
 import { fetchAll } from "./fetch"
 import { pulseMessage, storePulse, type Pulse } from "./health"
@@ -99,7 +99,7 @@ function buildGroupInfo(feeds: Feed[], storeWide: boolean, unread: number): Docu
 // failed read leaves the card without the row.
 async function addSortingRow(dl: HTMLDListElement): Promise<void> {
    const snap = overview() ?? (await loadOverview().catch(() => null))
-   if (snap?.sorting) addRow(dl, "Sorting", sortingSummary(snap.sorting))
+   if (snap?.sorting) addRow(dl, "Sorting", sortingSummary(snap.sorting, noSourcesAnywhere(snap)))
 }
 
 // The store pulse as a health chip (healthChip's vocabulary over the store's

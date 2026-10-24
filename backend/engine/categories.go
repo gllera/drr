@@ -26,11 +26,16 @@ const (
 	// MaxCategorySources caps the tags and feeds one branch claims
 	// (D137).
 	MaxCategorySources = 32
+	// MaxTreeSources caps the tags and feeds the tree itself claims, the
+	// sentinel row's sources: where a large set of feeds opts in
+	// (D138).
+	MaxTreeSources = 256
 )
 
-// SourceError is a refusal of a branch's sources: a tag or feed another branch
-// claims, more than MaxCategorySources, or a feed that does not exist
-// (D137). The caller's mistake, apart from a store failure.
+// SourceError is a refusal of a holder's sources, a branch's or the tree's: a
+// tag or feed another holder claims, more than the holder's cap
+// (MaxCategorySources, MaxTreeSources), or a feed that does not exist (D137,
+// D138). The caller's mistake, apart from a store failure.
 type SourceError struct{ msg string }
 
 func (e *SourceError) Error() string { return e.msg }
@@ -110,7 +115,7 @@ FROM categories WHERE gone = 0 AND id >= 0 ORDER BY pos, id`)
 	return out, nil
 }
 
-// sourceSet is one branch's sources, "t:tag" and "f:id" keys.
+// sourceSet is one holder's sources, "t:tag" and "f:id" keys.
 type sourceSet []string
 
 func tagSource(tag string) string  { return "t:" + tag }
@@ -154,6 +159,11 @@ const (
 	// JSON array of ids); releaseSourceSQL one source key's claim.
 	releaseSourcesSQL = `DELETE FROM category_sources WHERE category IN (SELECT value FROM json_each(?))`
 	releaseSourceSQL  = `DELETE FROM category_sources WHERE src = ?`
+	// sourceHolderLive is true when the category_sources row s is held by the
+	// tree (the sentinel -1, D138) or by a live branch: the rows that
+	// claim, which the sorter's scope index reads from the tree (D137), and the
+	// rows store check calls live. Its categories probe is by primary key.
+	sourceHolderLive = `(s.category = -1 OR EXISTS (SELECT 1 FROM categories c WHERE c.id = s.category AND c.gone = 0 AND c.id >= 0))`
 )
 
 // allSources reads every source row once, by branch.
@@ -173,10 +183,14 @@ func (t *Tx) allSources(ctx context.Context) (map[int64]sourceSet, error) {
 	return out, nil
 }
 
-// setSources makes branch id's sources exactly the tags and feeds given. It
-// checks the cap, that each feed exists and that no source is another live
-// branch's before it writes, and reports whether the set differs from the stored one: only then does it
-// write, and the caller moves ctv and gen (D137).
+// setSources makes holder id's sources exactly the tags and feeds given: a
+// branch's, or the tree's when id is NoCategory (D138). It checks the
+// holder's cap, that each feed exists and that no source is another holder's,
+// the tree or a live branch, before it writes, and reports whether the set
+// differs from the stored one: only then does it write, and the caller moves
+// ctv and gen (D137). A set that drops a stored source marks a release in
+// the same transaction (markRelease, D138): the articles the source
+// claimed may now be claimed nowhere.
 func (t *Tx) setSources(ctx context.Context, id int64, tags []string, feeds []int64) (changed bool, err error) {
 	want := make([]string, 0, len(tags)+len(feeds))
 	for _, tag := range tags {
@@ -187,7 +201,10 @@ func (t *Tx) setSources(ctx context.Context, id int64, tags []string, feeds []in
 	}
 	slices.Sort(want)
 	want = slices.Compact(want)
-	if len(want) > MaxCategorySources {
+	if id == NoCategory && len(want) > MaxTreeSources {
+		return false, sourceErrorf("the tree has at most %d sources", MaxTreeSources)
+	}
+	if id != NoCategory && len(want) > MaxCategorySources {
 		return false, sourceErrorf("a category has at most %d sources", MaxCategorySources)
 	}
 	have, err := queryAll(ctx, t.tx, func(r *sql.Rows, v *string) error { return r.Scan(v) }, branchSourcesSQL, id)
@@ -219,24 +236,28 @@ func (t *Tx) setSources(ctx context.Context, id int64, tags []string, feeds []in
 		if err != nil {
 			return false, fmt.Errorf("category source %q: %w", k, err)
 		}
-		if paths == nil {
-			cats, err := t.Categories(ctx)
-			if err != nil {
-				return false, err
+		of := "the whole tree" // the tree's own source (D138)
+		if holder != NoCategory {
+			if paths == nil {
+				cats, err := t.Categories(ctx)
+				if err != nil {
+					return false, err
+				}
+				paths = CategoryPaths(cats)
 			}
-			paths = CategoryPaths(cats)
-		}
-		path, live := paths[holder]
-		if !live { // a row of a gone or absent branch, which store check reports: it holds nothing
-			if _, err := t.tx.ExecContext(ctx, releaseSourceSQL, k); err != nil {
-				return false, fmt.Errorf("category source %q: %w", k, err)
+			path, live := paths[holder]
+			if !live { // a row of a gone or absent branch, which store check reports: it holds nothing
+				if _, err := t.tx.ExecContext(ctx, releaseSourceSQL, k); err != nil {
+					return false, fmt.Errorf("category source %q: %w", k, err)
+				}
+				continue
 			}
-			continue
+			of = strconv.Quote(path)
 		}
 		if tag, ok := strings.CutPrefix(k, "t:"); ok {
-			return false, sourceErrorf("tag %q is already a source of %q", tag, path)
+			return false, sourceErrorf("tag %q is already a source of %s", tag, of)
 		}
-		return false, sourceErrorf("feed %s is already a source of %q", k[2:], path)
+		return false, sourceErrorf("feed %s is already a source of %s", k[2:], of)
 	}
 	if _, err := t.tx.ExecContext(ctx, deleteBranchSourcesSQL, id); err != nil {
 		return false, fmt.Errorf("category %d sources: %w", id, err)
@@ -245,6 +266,57 @@ func (t *Tx) setSources(ctx context.Context, id int64, tags []string, feeds []in
 		if _, err := t.tx.ExecContext(ctx, insertSourceSQL, k, id); err != nil {
 			return false, fmt.Errorf("category source %q: %w", k, err)
 		}
+	}
+	for _, k := range have {
+		if _, kept := slices.BinarySearch(want, k); !kept {
+			return true, t.markRelease(ctx)
+		}
+	}
+	return true, nil
+}
+
+// RootSources is the tree's own sources (D138), the sentinel row's:
+// their articles are sorted over the whole tree. Each list is ascending and
+// never nil.
+func (t *Tx) RootSources(ctx context.Context) (tags []string, feeds []int64, err error) {
+	cur, err := t.branchSources(ctx, NoCategory)
+	if err != nil {
+		return nil, nil, err
+	}
+	return cur.tags(), cur.feeds(), nil
+}
+
+// SetRootSources sets the tree's own sources (D138): a nil list leaves
+// that list alone and an empty one clears it. The checks are a branch's
+// (setSources) with the tree's cap, MaxTreeSources, and a refusal is a
+// *SourceError. A changed set is a tree edit, as a branch's sources change is
+// (D137): it moves ctv and gen, and one that drops a source marks a release.
+func (t *Tx) SetRootSources(ctx context.Context, tags *[]string, feeds *[]int64) (changed bool, err error) {
+	if err := t.mustWrite(); err != nil {
+		return false, err
+	}
+	if tags == nil && feeds == nil {
+		return false, nil
+	}
+	cur, err := t.branchSources(ctx, NoCategory)
+	if err != nil {
+		return false, err
+	}
+	nt, nf := cur.tags(), cur.feeds()
+	if tags != nil {
+		nt = *tags
+	}
+	if feeds != nil {
+		nf = *feeds
+	}
+	if changed, err = t.setSources(ctx, NoCategory, nt, nf); err != nil || !changed {
+		return false, err
+	}
+	if _, err := t.bump(ctx, "ctv"); err != nil {
+		return false, err
+	}
+	if _, err := t.bump(ctx, "gen"); err != nil {
+		return false, err
 	}
 	return true, nil
 }
@@ -408,7 +480,7 @@ func (t *Tx) UpdateCategory(ctx context.Context, id int64, p CategoryPatch) (cha
 	return true, nil
 }
 
-// branchSources is branch id's stored sources.
+// branchSources is holder id's stored sources, a branch's or the tree's.
 func (t *Tx) branchSources(ctx context.Context, id int64) (sourceSet, error) {
 	have, err := queryAll(ctx, t.tx, func(r *sql.Rows, v *string) error { return r.Scan(v) }, branchSourcesSQL, id)
 	if err != nil {
@@ -538,12 +610,16 @@ type CategoryBatch struct {
 // a branch of 300,000 hits never holds the write lock for seconds. The first
 // batch marks the branch and its subtree gone, which takes them out of the
 // tree (Categories, the state, the lanes' exists, the marks' counts and every
-// later verdict) and moves ctv and gen; a later batch finds the root gone
-// and goes on, so an interrupted deletion is finished by deleting it again.
+// later verdict), releases the subtree's sources, marking a release when it
+// released one (D138), and moves ctv and gen; a later batch finds the
+// root gone and goes on, so an interrupted deletion is finished by deleting it
+// again.
 // Each batch deletes up to budget of the subtree's hits, its branches'
 // counters moving from the DELETE's RETURNING; an article whose last hit was
 // among them gets the sentinel's, "No category", in the same transaction,
-// so a sorted article is never in no lane. Its sorts row stays: ctv moved,
+// so a sorted article is never in no lane (an orphan that is also claimed
+// nowhere is in No category only until the next round's release, which the
+// edit's kick starts at once). Its sorts row stays: ctv moved,
 // so inside the window it is a candidate again. When the subtree then holds
 // no hit its rows go and the batch is Done; the probe runs after the delete,
 // in the transaction that deletes the rows. A batch that removed a hit moves
@@ -579,9 +655,18 @@ func (t *Tx) DeleteCategoryBatch(ctx context.Context, id int64, budget int) (Cat
 		if _, err := t.tx.ExecContext(ctx, categoryGoneSQL, sub); err != nil {
 			return b, fmt.Errorf("category %d: mark gone: %w", id, err)
 		}
-		// The subtree's sources are released with the mark (D137).
-		if _, err := t.tx.ExecContext(ctx, releaseSourcesSQL, sub); err != nil {
+		// The subtree's sources are released with the mark (D137), and
+		// their articles may now be claimed nowhere (D138).
+		res, err := t.tx.ExecContext(ctx, releaseSourcesSQL, sub)
+		if err != nil {
 			return b, fmt.Errorf("category %d: release sources: %w", id, err)
+		}
+		if n, err := res.RowsAffected(); err != nil {
+			return b, fmt.Errorf("category %d: release sources: %w", id, err)
+		} else if n > 0 {
+			if err := t.markRelease(ctx); err != nil {
+				return b, err
+			}
 		}
 		if _, err := t.bump(ctx, "ctv"); err != nil {
 			return b, err
@@ -590,24 +675,14 @@ func (t *Tx) DeleteCategoryBatch(ctx context.Context, id int64, budget int) (Cat
 			return b, err
 		}
 	}
-	type removed struct {
-		article, category int64
-		read              bool
-	}
-	hits, err := queryAll(ctx, t.tx, func(r *sql.Rows, h *removed) error { return r.Scan(&h.article, &h.category, &h.read) },
-		catBatchSQL, sub, budget)
+	d := newDeltas()
+	hits, err := t.deleteHits(ctx, d, catBatchSQL, sub, budget)
 	if err != nil {
 		return b, fmt.Errorf("category %d: delete hits: %w", id, err)
 	}
 	b.Hits = len(hits)
-	d := newDeltas()
 	arts := make([]int64, 0, len(hits))
 	for _, h := range hits {
-		cd := d.cat(h.category)
-		cd.total--
-		if !h.read {
-			cd.unread--
-		}
 		arts = append(arts, h.article)
 	}
 	if len(hits) > 0 {

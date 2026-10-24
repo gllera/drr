@@ -1111,3 +1111,26 @@ func TestCheckReportsSourcesOfMissingBranchOrFeed(t *testing.T) {
 		t.Errorf("a second repair found sources again: %q", rr.Repaired)
 	}
 }
+
+// D138: a category_sources row held by the tree (-1) is a live claim,
+// no store check problem, and the repair keeps it.
+func TestCheckTreatsTheTreeAsALiveHolder(t *testing.T) {
+	c := newCheckStore(t)
+	mustWrite(t, c.s, func(tx *Tx) error {
+		_, err := tx.SetRootSources(ctx, &[]string{"english"}, &[]int64{int64(c.b)})
+		return err
+	})
+	exec(t, c.s, `INSERT INTO category_sources(src, category) VALUES ('t:raw', -1)`)
+	requireClean(t, c.s)
+	r, err := c.s.Repair(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(strings.Join(r.Repaired, "\n"), "category_sources") {
+		t.Errorf("the repair deleted the tree's sources: %q", r.Repaired)
+	}
+	want := []string{fmt.Sprintf("f:%d", c.b), "t:english", "t:raw"}
+	if got := queryStrings(t, c.s, `SELECT src FROM category_sources WHERE category = -1 ORDER BY src`); !slices.Equal(got, want) {
+		t.Errorf("the tree's sources after the repair = %v, want %v", got, want)
+	}
+}

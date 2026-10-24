@@ -140,7 +140,7 @@ func sortFixture(t *testing.T, n int, branches ...string) (*Feed, map[string]int
 }
 
 // addBranches adds top-level branches in a write session of their own, each
-// moving ctv.
+// moving ctv, and opts every feed in on the tree (claimAllOnTree).
 func addBranches(t *testing.T, names ...string) map[string]int64 {
 	t.Helper()
 	out := map[string]int64{}
@@ -152,11 +152,87 @@ func addBranches(t *testing.T, names ...string) map[string]int64 {
 			}
 			out[n] = id
 		}
-		return nil
+		return claimAllOnTree(ctx, db)
 	}); err != nil {
 		t.Fatalf("add branches: %v", err)
 	}
 	return out
+}
+
+// claimAllOnTree makes the tree's feed sources exactly the store's feeds
+// that no branch claims, by feed or by tag, in db's write session
+// (D138): it moves ctv when that set changed, and marks a release when
+// it dropped one. The tests written when every article was sorted reach it
+// through their fixtures (sortFixture, addBranches, addTree, setSources), so
+// they sort every article as they did: one no branch claims over the whole
+// tree (D136), one a branch claims within its subtree (D137), since a tree
+// claim on its feed would beat the branch's on its tag. The tree's tag
+// sources are left alone. The opt-in tests build their claims themselves
+// (growTree, claimOnTree). It claims feeds one by one, so a fixture with more
+// than engine.MaxTreeSources feeds would hit the cap.
+func claimAllOnTree(ctx context.Context, db *DB) error {
+	cats, err := db.Categories(ctx)
+	if err != nil {
+		return err
+	}
+	feeds, err := db.Feeds(ctx)
+	if err != nil {
+		return err
+	}
+	branches := newScopeIndex(cats, nil, nil)
+	want := []int64{}
+	for id, f := range feeds {
+		if _, claimed := branches.of(engine.ArticleSource{Feed: int64(id), Tag: f.Tag}); !claimed {
+			want = append(want, int64(id))
+		}
+	}
+	slices.Sort(want)
+	_, err = db.SetRootSources(ctx, nil, &want)
+	return err
+}
+
+// unclaimOnTree drops feeds from the tree's feed sources in db's write
+// session, so that a branch may claim them (a source has one holder,
+// D138).
+func unclaimOnTree(ctx context.Context, db *DB, feeds []int64) error {
+	if len(feeds) == 0 {
+		return nil
+	}
+	_, have, err := db.RootSources(ctx)
+	if err != nil {
+		return err
+	}
+	keep := slices.DeleteFunc(have, func(f int64) bool { return slices.Contains(feeds, f) })
+	_, err = db.SetRootSources(ctx, nil, &keep)
+	return err
+}
+
+// claimOnTree makes the tree's own sources exactly tags and feeds through the
+// engine (D138): a change moves ctv, and one that drops a source marks
+// a release.
+func claimOnTree(t *testing.T, tags []string, feeds ...*Feed) {
+	t.Helper()
+	ids := feedIDs(feeds)
+	if err := withDB(true, func(ctx context.Context, db *DB) error {
+		_, err := db.SetRootSources(ctx, &tags, &ids)
+		return err
+	}); err != nil {
+		t.Fatalf("set the tree's sources: %v", err)
+	}
+}
+
+// releasePending reports whether the store marks a release (crel,
+// D138).
+func releasePending(t *testing.T) bool {
+	t.Helper()
+	var p bool
+	if err := withDB(false, func(ctx context.Context, db *DB) (err error) {
+		p, err = db.ReleasePending(ctx)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return p
 }
 
 // addArticles stores n articles of f fetched now, as one batch.
@@ -1656,48 +1732,86 @@ func feedIDs(feeds []*Feed) []int64 {
 }
 
 // addTree adds the branches in order through the engine, in one write
-// session, and returns the store's branch ids by path.
+// session, opts every feed no branch claims in on the tree
+// (claimAllOnTree), and returns the store's branch ids by path.
 func addTree(t *testing.T, specs ...branchSpec) map[string]int64 {
 	t.Helper()
-	out := map[string]int64{}
-	if err := withDB(true, func(ctx context.Context, db *DB) error {
-		cats, err := db.Categories(ctx)
-		if err != nil {
+	var out map[string]int64
+	if err := withDB(true, func(ctx context.Context, db *DB) (err error) {
+		var claims []int64
+		for _, s := range specs {
+			claims = append(claims, feedIDs(s.feeds)...)
+		}
+		if err := unclaimOnTree(ctx, db, claims); err != nil {
 			return err
 		}
-		for id, p := range engine.CategoryPaths(cats) {
-			out[p] = id
+		if out, err = addTreeIn(ctx, db, specs); err != nil {
+			return err
 		}
-		for _, s := range specs {
-			parent, name := engine.TopLevel, s.path
-			if i := strings.LastIndex(s.path, "/"); i >= 0 {
-				p, ok := out[s.path[:i]]
-				if !ok {
-					return fmt.Errorf("branch %q: no parent %q", s.path, s.path[:i])
-				}
-				parent, name = p, s.path[i+1:]
-			}
-			id, err := db.Tx().AddCategory(ctx, engine.NewCategory{Parent: parent, Name: name, Description: s.desc, Tags: s.tags, Feeds: feedIDs(s.feeds)})
-			if err != nil {
-				return fmt.Errorf("add %q: %w", s.path, err)
-			}
-			out[s.path] = id
-		}
-		return nil
+		return claimAllOnTree(ctx, db)
 	}); err != nil {
 		t.Fatalf("add branches: %v", err)
 	}
 	return out
 }
 
+// growTree is addTree without the tree's claims: the opt-in tests
+// (D138) make those themselves (claimOnTree).
+func growTree(t *testing.T, specs ...branchSpec) map[string]int64 {
+	t.Helper()
+	var out map[string]int64
+	if err := withDB(true, func(ctx context.Context, db *DB) (err error) {
+		out, err = addTreeIn(ctx, db, specs)
+		return err
+	}); err != nil {
+		t.Fatalf("add branches: %v", err)
+	}
+	return out
+}
+
+// addTreeIn adds the branches in order in db's write session and returns the
+// store's branch ids by path.
+func addTreeIn(ctx context.Context, db *DB, specs []branchSpec) (map[string]int64, error) {
+	out := map[string]int64{}
+	cats, err := db.Categories(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for id, p := range engine.CategoryPaths(cats) {
+		out[p] = id
+	}
+	for _, s := range specs {
+		parent, name := engine.TopLevel, s.path
+		if i := strings.LastIndex(s.path, "/"); i >= 0 {
+			p, ok := out[s.path[:i]]
+			if !ok {
+				return nil, fmt.Errorf("branch %q: no parent %q", s.path, s.path[:i])
+			}
+			parent, name = p, s.path[i+1:]
+		}
+		id, err := db.Tx().AddCategory(ctx, engine.NewCategory{Parent: parent, Name: name, Description: s.desc, Tags: s.tags, Feeds: feedIDs(s.feeds)})
+		if err != nil {
+			return nil, fmt.Errorf("add %q: %w", s.path, err)
+		}
+		out[s.path] = id
+	}
+	return out, nil
+}
+
 // setSources makes a branch's sources tags and feeds through the engine,
-// which moves ctv.
+// which moves ctv, and then the tree's (claimAllOnTree): it holds every
+// feed no branch claims.
 func setSources(t *testing.T, id int64, tags []string, feeds ...*Feed) {
 	t.Helper()
 	ids := feedIDs(feeds)
 	if err := withDB(true, func(ctx context.Context, db *DB) error {
-		_, err := db.Tx().UpdateCategory(ctx, id, engine.CategoryPatch{Tags: &tags, Feeds: &ids})
-		return err
+		if err := unclaimOnTree(ctx, db, ids); err != nil {
+			return err
+		}
+		if _, err := db.Tx().UpdateCategory(ctx, id, engine.CategoryPatch{Tags: &tags, Feeds: &ids}); err != nil {
+			return err
+		}
+		return claimAllOnTree(ctx, db)
 	}); err != nil {
 		t.Fatalf("set sources of %d: %v", id, err)
 	}
@@ -2412,4 +2526,516 @@ func TestSortAgainForgetsAnOwedArticleThatIsGone(t *testing.T) {
 	if rows := sortRows(t); len(rows) != 100 {
 		t.Fatalf("%d sorts rows, want the 100 of the feed left", len(rows))
 	}
+}
+
+// The opt-in tests (D138): an article is sorted only when a source
+// claims it, directly or by its feed's tag: the tree's own (sorted over the
+// whole tree, D136's call, an empty answer No category) or a branch's
+// (D137). One claimed nowhere is never sent, by any path, holds no hit and
+// has no sorts row; a claim's removal releases what it claimed, in budgeted
+// write sessions every round runs before its plan, at no call. These tests
+// build their claims themselves (growTree, claimOnTree), where the tests
+// above have their fixtures claim every feed on the tree (claimAllOnTree).
+
+// optInTestFeeds are the opt-in tests' invented feeds: two tagged english
+// (weekly and docs) and one tagged ofertas (deals).
+type optInTestFeeds struct {
+	weekly, docs, deals *Feed
+}
+
+func optInFeeds(t *testing.T) optInTestFeeds {
+	t.Helper()
+	db, _ := setupTestDB(t)
+	fs := optInTestFeeds{
+		weekly: &Feed{Title: "Example Weekly", URL: "https://weekly.example/feed", Tag: "english"},
+		docs:   &Feed{Title: "Example Docs", URL: "https://docs.example/feed", Tag: "english"},
+		deals:  &Feed{Title: "Example Deals", URL: "https://deals.example/feed", Tag: "ofertas"},
+	}
+	for _, f := range []*Feed{fs.weekly, fs.docs, fs.deals} {
+		seedFeed(t, db, f)
+	}
+	return fs
+}
+
+// withReleaseBatches runs a test's releases in batches of budget hits
+// (releaseBatchBudget) and calls between after each batch that was not the
+// last (betweenReleaseBatches).
+func withReleaseBatches(t *testing.T, budget int, between func()) {
+	t.Helper()
+	oldBudget, oldBetween := releaseBatchBudget, betweenReleaseBatches
+	releaseBatchBudget, betweenReleaseBatches = budget, between
+	t.Cleanup(func() { releaseBatchBudget, betweenReleaseBatches = oldBudget, oldBetween })
+}
+
+// D138: with no source anywhere, the tree's or a branch's, nothing is
+// sorted: a tree of branches over pending articles gives no call and no sorts
+// row, in serve's rounds and in `drr category sort`, with or without
+// --again, and a round with no work is no failure.
+func TestSortNothingClaimedMakesNoCall(t *testing.T) {
+	fs := optInFeeds(t)
+	growTree(t, branchSpec{path: "news"}, branchSpec{path: "deals"}, branchSpec{path: "deals/clothes"})
+	addCycle(t, 6, fs.weekly, fs.docs, fs.deals)
+	fake := newFakeMessages(t, enumAnswer(t, firstOffered))
+	s := newTestSorter(t, fake.srv.URL, 10)
+	if n, err := allRound(t, s); err != nil || n != 0 {
+		t.Fatalf("round = %d, %v; want nothing sorted, no error", n, err)
+	}
+	if n, err := s.windowRound(ctx); err != nil || n != 0 {
+		t.Fatalf("window round = %d, %v; want nothing sorted, no error", n, err)
+	}
+	f := testCategorizeFlags(t, fake.srv.URL)
+	out := captureCmdStdout(t)
+	for _, again := range []bool{false, true} {
+		out.Reset()
+		if err := (&CategorySortCmd{Since: "1h", Again: again, Categorize: f}).Run(); err != nil || out.String() != "sorted 0 articles\n" {
+			t.Fatalf("category sort (again %v) = %q, %v; want 0 sorted", again, out, err)
+		}
+	}
+	if n := len(fake.requests()); n != 0 {
+		t.Fatalf("%d requests with nothing claimed, want none", n)
+	}
+	if rows := sortRows(t); len(rows) != 0 {
+		t.Fatalf("sorts rows %v with nothing claimed, want none", rows)
+	}
+	if st := s.status(); st.Failures != 0 || st.LastOK == 0 || st.LastError != "" {
+		t.Fatalf("status = %+v, want a success: no work is no failure", st)
+	}
+}
+
+// D138: a tag the tree claims is sorted over the whole tree, D136's
+// call: the request holds only the claimed article, offers every branch with
+// no scope line, and an empty answer is No category. The article of an
+// unclaimed tag is not sent and gets no sorts row.
+func TestSortTreeClaimSortsOverTheWholeTree(t *testing.T) {
+	fs := optInFeeds(t)
+	growTree(t, branchSpec{path: "news", desc: "current events"}, branchSpec{path: "deals"}, branchSpec{path: "deals/clothes"})
+	claimOnTree(t, []string{"english"})
+	addCycle(t, 2, fs.weekly, fs.deals) // 0 english, 1 ofertas
+	fake := newFakeMessages(t, enumAnswer(t, func([]string, sortArticle) []string { return []string{} }))
+	s := newTestSorter(t, fake.srv.URL, 10)
+	if n, err := allRound(t, s); err != nil || n != 1 {
+		t.Fatalf("round = %d, %v; want the english article sorted", n, err)
+	}
+	reqs := sortRequests(t, fake)
+	if len(reqs) != 1 {
+		t.Fatalf("%d requests, want 1: %+v", len(reqs), reqs)
+	}
+	if r := reqs[0]; !slices.Equal(r.ids, []int64{0}) || !slices.Equal(r.enum, []string{"news", "deals", "deals/clothes"}) || strings.Contains(r.system, "already belongs") {
+		t.Fatalf("request = %+v, want article 0 alone over the whole tree, unscoped", r)
+	}
+	wantSorted(t, 0) // and no sorts row for the ofertas article
+	if got := catHits(t); !reflect.DeepEqual(got, map[int64][]int64{0: {engine.NoCategory}}) {
+		t.Fatalf("hits = %v, want article 0 in No category alone", got)
+	}
+	if total, unread := uncategorized(t); total != 1 || unread != 1 {
+		t.Fatalf("No category = %d total, %d unread; want 1, 1", total, unread)
+	}
+}
+
+// D138 (the anti-goal, no hidden spend): an article whose claim went is
+// never sent again, whatever path holds it: a group a round carries, `drr
+// category sort --again` over the range, or an again run's articles a plan
+// took before the claim went. In the again run the claim goes while its
+// first call is in flight: the rest of that round's calls were planned
+// before, and a call leaves out what is claimed nowhere when it reads its
+// articles (interleaved); the later plans drop the owed articles no source
+// claims and owe them nothing more, so a batch the claim emptied whole is no
+// work left and the run ends (in two stretches).
+func TestSortNeverSendsAnUnclaimedArticle(t *testing.T) {
+	// unclaimedIn fails on a request holding an article of deals, the feed
+	// whose claim went.
+	unclaimedIn := func(t *testing.T, reqs [][]int64, ofDeals func(int64) bool) {
+		t.Helper()
+		for _, ids := range reqs {
+			for _, id := range ids {
+				if ofDeals(id) {
+					t.Fatalf("request %v holds %d, whose feed no source claims", ids, id)
+				}
+			}
+		}
+	}
+	t.Run("a carried group and --again", func(t *testing.T) {
+		fs := optInFeeds(t)
+		growTree(t, branchSpec{path: "news"}, branchSpec{path: "deals"})
+		claimOnTree(t, nil, fs.weekly, fs.deals)
+		addCycle(t, 8, fs.weekly, fs.deals) // deals' are the odd ids
+		var up atomic.Bool
+		ok := enumAnswer(t, firstOffered)
+		down := replyAPIError(529, "overloaded_error", "overloaded")
+		fake := newFakeMessages(t, func(w http.ResponseWriter, r *http.Request) {
+			if up.Load() {
+				ok(w, r)
+				return
+			}
+			down(w, r)
+		})
+		s := newTestSorter(t, fake.srv.URL, 10)
+		// The batch fails and is held; the next round's probe is that group,
+		// which fails and is carried again.
+		for round := 1; round <= 2; round++ {
+			if _, err := allRound(t, s); !errors.Is(err, errCategorizeTransient) {
+				t.Fatalf("round %d = %v, want a temporary failure", round, err)
+			}
+			if got := carryShape(s); !reflect.DeepEqual(got, []string{"held 7..0/8"}) {
+				t.Fatalf("after round %d: carry = %v, want the batch held whole", round, got)
+			}
+		}
+		claimOnTree(t, nil, fs.weekly)
+		up.Store(true)
+		before := len(fake.requests())
+		if n, err := allRound(t, s); err != nil || n != 4 {
+			t.Fatalf("round after the claim went = %d, %v; want the 4 still claimed", n, err)
+		}
+		if got := roundCalls(t, fake, before); !reflect.DeepEqual(got, [][]int64{{6, 4, 2, 0}}) {
+			t.Fatalf("calls = %v, want the carried group's claimed half alone", got)
+		}
+		wantSorted(t, 6, 4, 2, 0)
+		before = len(fake.requests())
+		out := captureCmdStdout(t)
+		if err := (&CategorySortCmd{Since: "1h", Again: true, Categorize: testCategorizeFlags(t, fake.srv.URL)}).Run(); err != nil || out.String() != "sorted 4 articles\n" {
+			t.Fatalf("category sort --again = %q, %v; want the 4 claimed re-sorted", out, err)
+		}
+		if got := sentBatches(t, fake)[before:]; !reflect.DeepEqual(got, [][]int64{{6, 4, 2, 0}}) {
+			t.Fatalf("--again: batches = %v, want the claimed half once", got)
+		}
+		wantSorted(t, 6, 4, 2, 0)
+	})
+	for _, c := range []struct {
+		name   string
+		cycle  func(t *testing.T, fs optInTestFeeds) // 200 articles, ids 0..199
+		ofDeal func(id int64) bool
+	}{
+		{"interleaved", func(t *testing.T, fs optInTestFeeds) { addCycle(t, 200, fs.weekly, fs.deals) },
+			func(id int64) bool { return id%2 == 1 }},
+		{"in two stretches", func(t *testing.T, fs optInTestFeeds) {
+			addCycle(t, 100, fs.deals)
+			addCycle(t, 100, fs.weekly)
+		}, func(id int64) bool { return id < 100 }},
+	} {
+		t.Run("an again run's owed articles, "+c.name, func(t *testing.T) {
+			fs := optInFeeds(t)
+			growTree(t, branchSpec{path: "news"})
+			claimOnTree(t, nil, fs.weekly, fs.deals)
+			c.cycle(t, fs)
+			var again, unclaimed atomic.Bool
+			ok := enumAnswer(t, firstOffered)
+			fake := newFakeMessages(t, func(w http.ResponseWriter, r *http.Request) {
+				body, _ := io.ReadAll(r.Body)
+				r.Body = io.NopCloser(strings.NewReader(string(body)))
+				if !again.Load() {
+					ok(w, r)
+					return
+				}
+				if unclaimed.CompareAndSwap(false, true) {
+					// The run's plan has taken 199..0, and its first call
+					// (199..100) is in flight, holding no session: deals'
+					// claim goes now.
+					if err := withDB(true, func(ctx context.Context, db *DB) error {
+						ids := []int64{int64(fs.weekly.id)}
+						_, err := db.SetRootSources(ctx, nil, &ids)
+						return err
+					}); err != nil {
+						t.Errorf("drop the claim: %v", err)
+					}
+				}
+				if len(requestBatch(t, body)) > 50 {
+					replyMessage("refusal", "")(w, r)
+					return
+				}
+				ok(w, r)
+			})
+			f := testCategorizeFlags(t, fake.srv.URL)
+			out := captureCmdStdout(t)
+			if err := (&CategorySortCmd{Since: "1h", Calls: 3, Categorize: f}).Run(); err != nil || out.String() != "sorted 200 articles\n" {
+				t.Fatalf("category sort = %q, %v", out, err)
+			}
+			again.Store(true)
+			before := len(fake.requests())
+			out.Reset()
+			if err := (&CategorySortCmd{Since: "1h", Calls: 3, Again: true, Categorize: f}).Run(); err != nil || out.String() != "sorted 100 articles\n" {
+				t.Fatalf("category sort --again = %q, %v; want weekly's 100 re-sorted and the run ended", out, err)
+			}
+			reqs := sentBatches(t, fake)[before:]
+			if len(reqs) < 2 {
+				t.Fatalf("--again: batches %v, want calls after the claim went", reqs)
+			}
+			// The first call went out before the claim went; every later one
+			// holds only claimed articles.
+			unclaimedIn(t, reqs[1:], c.ofDeal)
+			rows, hits, tv := sortRows(t), catHits(t), treeVersion(t)
+			for id := range int64(200) {
+				r, has := rows[id]
+				switch {
+				case !c.ofDeal(id) && r != (sortRow{tv: tv, state: 1}):
+					t.Fatalf("article %d: %+v (present %v), want re-sorted under the new tree %d", id, r, has, tv)
+				case c.ofDeal(id) && (has || len(hits[id]) > 0):
+					t.Fatalf("article %d, claimed nowhere: sorts row %+v, hits %v; want both released", id, r, hits[id])
+				}
+			}
+		})
+	}
+}
+
+// D138: a round's candidates come only from the claimed feeds, so the
+// claimed articles are found however many unclaimed ones are newer: all 10
+// are sorted in the first round, in one call.
+func TestSortClaimedArticlesAreNotStarved(t *testing.T) {
+	fs := optInFeeds(t)
+	growTree(t, branchSpec{path: "news"})
+	claimOnTree(t, nil, fs.weekly)
+	addCycle(t, 10, fs.weekly)  // 0..9, claimed
+	addCycle(t, 2000, fs.deals) // 10..2009, claimed nowhere
+	fake := newFakeMessages(t, enumAnswer(t, firstOffered))
+	s := newTestSorter(t, fake.srv.URL, 3)
+	if n, err := s.windowRound(ctx); err != nil || n != 10 {
+		t.Fatalf("round = %d, %v; want the 10 claimed articles", n, err)
+	}
+	if got := sentBatches(t, fake); !reflect.DeepEqual(got, [][]int64{desc(9, 0)}) {
+		t.Fatalf("batches = %v, want 9..0 in one call", got)
+	}
+	wantSorted(t, desc(9, 0)...)
+}
+
+// D138: a feed claim beats a tag claim whichever holds each, so a
+// branch claiming one feed of a tag the tree claims gets that feed's articles,
+// in calls over its own subtree, and the tag's other feeds are sorted over the
+// whole tree; a feed of an unclaimed tag is in neither call.
+func TestSortBranchFeedClaimBeatsTreeTagClaim(t *testing.T) {
+	fs := optInFeeds(t)
+	br := growTree(t, branchSpec{path: "tooling", feeds: []*Feed{fs.docs}}, branchSpec{path: "tooling/go"}, branchSpec{path: "news"})
+	claimOnTree(t, []string{"english"})
+	addCycle(t, 6, fs.docs, fs.weekly, fs.deals) // 0 and 3 the branch's feed, 1 and 4 the tree's tag, 2 and 5 claimed nowhere
+	fake := newFakeMessages(t, enumAnswer(t, firstOffered))
+	s := newTestSorter(t, fake.srv.URL, 10)
+	if n, err := allRound(t, s); err != nil || n != 4 {
+		t.Fatalf("round = %d, %v; want the 4 claimed", n, err)
+	}
+	reqs := sortRequests(t, fake)
+	if len(reqs) != 2 {
+		t.Fatalf("%d requests, want one per scope: %+v", len(reqs), reqs)
+	}
+	if r := reqs[0]; !slices.Equal(r.ids, []int64{4, 1}) || !slices.Equal(r.enum, []string{"tooling", "tooling/go", "news"}) || strings.Contains(r.system, "already belongs") {
+		t.Fatalf("the tree's request = %+v, want 4 and 1 over the whole tree", r)
+	}
+	if r := reqs[1]; !slices.Equal(r.ids, []int64{3, 0}) || !slices.Equal(r.enum, []string{"tooling/go"}) || !strings.HasSuffix(r.system, "\n\n"+scopeLine("tooling", "")) {
+		t.Fatalf("the branch's request = %+v, want 3 and 0 over tooling's subtree", r)
+	}
+	wantSorted(t, 4, 3, 1, 0)
+	hits := catHits(t)
+	for id, want := range map[int64][]int64{0: hitSet(br, "tooling/go"), 3: hitSet(br, "tooling/go"), 1: hitSet(br, "tooling"), 4: hitSet(br, "tooling")} {
+		if !slices.Equal(hits[id], want) {
+			t.Errorf("article %d hits %v, want %v", id, hits[id], want)
+		}
+	}
+}
+
+// D138: when the claim on sorted articles goes, the next round, serve's
+// or `drr category sort`'s, first releases them: no hit, no sorts row, the
+// counters exact against store check's recount, the marker crel cleared, one
+// INFO with the hits released, and no call, since nothing is claimed.
+func TestSortReleaseOnClaimRemoval(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		run  func(t *testing.T, s *sorter, url string)
+	}{
+		{"a round", func(t *testing.T, s *sorter, _ string) {
+			if n, err := allRound(t, s); err != nil || n != 0 {
+				t.Fatalf("round = %d, %v; want nothing sorted", n, err)
+			}
+		}},
+		{"drr category sort", func(t *testing.T, _ *sorter, url string) {
+			out := captureCmdStdout(t)
+			if err := (&CategorySortCmd{Since: "1h", Categorize: testCategorizeFlags(t, url)}).Run(); err != nil || out.String() != "sorted 0 articles\n" {
+				t.Fatalf("category sort = %q, %v; want 0 sorted", out, err)
+			}
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			fs := optInFeeds(t)
+			growTree(t, branchSpec{path: "deals"}, branchSpec{path: "deals/clothes"}, branchSpec{path: "news"})
+			claimOnTree(t, []string{"english"})
+			addCycle(t, 6, fs.weekly, fs.docs)
+			// id%3: 0 deals/clothes (two hits), 1 news, 2 No category: 8 hits.
+			fake := newFakeMessages(t, enumAnswer(t, func(_ []string, a sortArticle) []string {
+				return [][]string{{"deals/clothes"}, {"news"}, {}}[a.ID%3]
+			}))
+			s := newTestSorter(t, fake.srv.URL, 10)
+			if n, err := allRound(t, s); err != nil || n != 6 {
+				t.Fatalf("round = %d, %v; want all 6", n, err)
+			}
+			markRead(t, []int64{0, 4}, true)
+			if hits := catHits(t); len(hits) != 6 {
+				t.Fatalf("%d articles hold hits, want 6", len(hits))
+			}
+			logs := captureLogs(t)
+			claimOnTree(t, nil)
+			if !releasePending(t) {
+				t.Fatal("the claim's removal marked no release")
+			}
+			before := len(fake.requests())
+			c.run(t, s, fake.srv.URL)
+			if n := len(fake.requests()) - before; n != 0 {
+				t.Fatalf("%d requests after the claim went, want none", n)
+			}
+			if hits, rows := catHits(t), sortRows(t); len(hits) != 0 || len(rows) != 0 {
+				t.Fatalf("after the release: hits %v, sorts rows %v; want none", hits, rows)
+			}
+			if releasePending(t) {
+				t.Fatal("crel is still set after the release")
+			}
+			if total, unread := uncategorized(t); total != 0 || unread != 0 {
+				t.Fatalf("No category = %d total, %d unread; want 0, 0", total, unread)
+			}
+			assertStoreClean(t)
+			if n := strings.Count(logs.String(), "categories: released articles no source claims"); n != 1 || !strings.Contains(logs.String(), "hits=8") {
+				t.Fatalf("%d release INFOs, want one with hits=8:\n%s", n, logs)
+			}
+		})
+	}
+}
+
+// D138: a release cut between two batches (a cancelled round, here
+// after its first batch, whose budget is one hit: the engine takes at least
+// one article's hits) has released that batch and no more, keeps crel set
+// and fails nothing; the next round finishes it.
+func TestSortReleaseResumes(t *testing.T) {
+	fs := optInFeeds(t)
+	growTree(t, branchSpec{path: "deals"}, branchSpec{path: "deals/clothes"})
+	claimOnTree(t, []string{"english"})
+	addCycle(t, 3, fs.weekly)
+	fake := newFakeMessages(t, enumAnswer(t, func([]string, sortArticle) []string { return []string{"deals/clothes"} }))
+	s := newTestSorter(t, fake.srv.URL, 10)
+	if n, err := allRound(t, s); err != nil || n != 3 {
+		t.Fatalf("round = %d, %v; want all 3", n, err)
+	}
+	claimOnTree(t, nil)
+	cut, cancel := context.WithCancel(ctx)
+	defer cancel()
+	batches := 0
+	withReleaseBatches(t, 1, func() {
+		if batches++; batches == 1 {
+			cancel()
+		}
+	})
+	if _, err := s.round(cut, 0, math.MaxInt64, s.calls); !errors.Is(err, context.Canceled) {
+		t.Fatalf("the cut round = %v, want the cancellation", err)
+	}
+	if batches != 1 {
+		t.Fatalf("%d batches before the cut, want 1", batches)
+	}
+	hits := 0
+	for _, cats := range catHits(t) {
+		hits += len(cats)
+	}
+	if hits == 0 || hits == 6 || !releasePending(t) {
+		t.Fatalf("after the cut: %d hits, crel %v; want the first batch's released, the rest of the 6 left and crel set", hits, releasePending(t))
+	}
+	if st := s.status(); st.Failures != 0 || st.LastError != "" {
+		t.Fatalf("status = %+v: a cancelled round is no failure", st)
+	}
+	assertStoreClean(t)
+	if n, err := allRound(t, s); err != nil || n != 0 {
+		t.Fatalf("the next round = %d, %v; want the release finished and nothing sorted", n, err)
+	}
+	if batches < 2 {
+		t.Fatalf("%d batches in all, want the next round to run its own", batches)
+	}
+	if hits, rows := catHits(t), sortRows(t); len(hits) != 0 || len(rows) != 0 || releasePending(t) {
+		t.Fatalf("after the next round: hits %v, sorts rows %v, crel %v; want none and crel 0", hits, rows, releasePending(t))
+	}
+	if n := len(fake.requests()); n != 1 {
+		t.Fatalf("%d requests, want the first round's one: a release costs no call", n)
+	}
+	assertStoreClean(t)
+}
+
+// D138: articles a release took out are candidates again once a source
+// claims them, and the next round sorts them.
+func TestSortReclaimSortsAgain(t *testing.T) {
+	fs := optInFeeds(t)
+	br := growTree(t, branchSpec{path: "news"}, branchSpec{path: "deals"})
+	claimOnTree(t, []string{"english"})
+	addCycle(t, 3, fs.weekly)
+	fake := newFakeMessages(t, enumAnswer(t, firstOffered))
+	s := newTestSorter(t, fake.srv.URL, 10)
+	if n, err := allRound(t, s); err != nil || n != 3 {
+		t.Fatalf("round = %d, %v; want all 3", n, err)
+	}
+	claimOnTree(t, nil)
+	if n, err := allRound(t, s); err != nil || n != 0 {
+		t.Fatalf("the releasing round = %d, %v", n, err)
+	}
+	if hits := catHits(t); len(hits) != 0 {
+		t.Fatalf("hits %v after the release, want none", hits)
+	}
+	claimOnTree(t, nil, fs.weekly)
+	before := len(fake.requests())
+	if n, err := allRound(t, s); err != nil || n != 3 {
+		t.Fatalf("round after the claim came back = %d, %v; want all 3 again", n, err)
+	}
+	if got := roundCalls(t, fake, before); !reflect.DeepEqual(got, [][]int64{{2, 1, 0}}) {
+		t.Fatalf("calls = %v, want the 3 released articles", got)
+	}
+	tv := treeVersion(t)
+	for id, r := range sortRows(t) {
+		if r != (sortRow{tv: tv, state: 1}) {
+			t.Fatalf("article %d: %+v, want sorted under %d", id, r, tv)
+		}
+	}
+	for id, cats := range catHits(t) {
+		if !slices.Equal(cats, []int64{br["news"]}) {
+			t.Fatalf("article %d hits %v, want news", id, cats)
+		}
+	}
+}
+
+// D138: a release batch may release no hit and not be done (its window
+// held only claimed articles), and the round keeps looping until a batch is
+// done. With a budget of one hit (a window of four articles), six claimed
+// articles sit newer than two unclaimed ones: the first batch releases
+// nothing, and the round still releases every unclaimed hit.
+func TestSortReleaseLoopsPastAnEmptyBatch(t *testing.T) {
+	fs := optInFeeds(t)
+	growTree(t, branchSpec{path: "deals"}, branchSpec{path: "deals/clothes"})
+	claimOnTree(t, nil, fs.weekly, fs.docs)
+	addCycle(t, 2, fs.docs) // the older, soon unclaimed
+	addCycle(t, 6, fs.weekly)
+	fake := newFakeMessages(t, enumAnswer(t, func([]string, sortArticle) []string { return []string{"deals/clothes"} }))
+	s := newTestSorter(t, fake.srv.URL, 10)
+	if n, err := allRound(t, s); err != nil || n != 8 {
+		t.Fatalf("round = %d, %v; want all 8", n, err)
+	}
+	claimOnTree(t, nil, fs.weekly)
+	countHits := func() (n int) {
+		for _, cats := range catHits(t) {
+			n += len(cats)
+		}
+		return n
+	}
+	full := countHits()
+	batches, afterFirst := 0, -1
+	withReleaseBatches(t, 1, func() {
+		if batches++; batches == 1 {
+			afterFirst = countHits()
+		}
+	})
+	// The edit is a tree edit, so the six claimed articles are sorted again.
+	if n, err := allRound(t, s); err != nil || n != 6 {
+		t.Fatalf("the releasing round = %d, %v; want the 6 claimed articles sorted again", n, err)
+	}
+	if afterFirst != full {
+		t.Fatalf("%d hits after the first batch, want the %d it started with: it released none", afterFirst, full)
+	}
+	if batches < 2 {
+		t.Fatalf("%d batches between, want the round to go past a batch that released nothing", batches)
+	}
+	if releasePending(t) {
+		t.Fatal("crel is still set after the round")
+	}
+	rows := sortRows(t)
+	hits := catHits(t)
+	if len(rows) != 6 || len(hits) != 6 {
+		t.Fatalf("%d sorts rows, %d articles with hits; want the 6 claimed ones only", len(rows), len(hits))
+	}
+	assertStoreClean(t)
 }

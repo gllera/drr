@@ -83,16 +83,16 @@ are in [`backend/docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md). Read the section 
   `cmd_gents.go` emits into `format.gen.ts` with the constants the reader shares (D115).
 - **MCP** — `mcp.go` (the registry and the stdout rule), `mcp_tools.go`, `mcp_marks.go`,
   `mcp_article.go` with `htmltext.go`, `mcp_health.go`, `mcp_config.go`, `mcp_checkpoint.go`,
-  `mcp_categories.go`, `cmd_mcp.go`: 22 tools over stdio and `/mcp`, each wrapping the function the
+  `mcp_categories.go`, `cmd_mcp.go`: 23 tools over stdio and `/mcp`, each wrapping the function the
   CLI and the reader's dialogs call.
 - **Categories** (D136) — `category.go` (the tree and the sorting state in the store
-  session), `cmd_category.go` (`drr category ls|add|set|rm|sort`), `categorize.go` (the Claude API
+  session), `cmd_category.go` (`drr category ls|add|set|rm|sort|sources`), `categorize.go` (the Claude API
   classifier: `categorizeFlags`, the cached system prompt, the schema-held answer, the key file,
   `errCategorizeConfig` and `errCategorizeTransient`) and `sorter.go` (the rounds `drr serve` runs
   after startup and every fetch cycle, `kickSorter`, probe-first isolation, the `--again` scope);
   `category_scope.go` (D137: the scope index and a scope's subtree); the engine's half is
   `engine/categories.go` (the tree and its sources) and `engine/sorting.go` (`ApplySorts`,
-  `RecordMisses`, the hits and counters, `SortSources`).
+  `RecordMisses`, the hits and counters, `SortSources`, `ClaimedFeeds`, the release batches).
 
 ## Invariants (preserve when editing)
 
@@ -187,13 +187,23 @@ Spec §2.3, §3.3–§3.5 and §2.6 have the reasons; these are the rules an ord
   deletion release hits and move `gen`, not `cgen`. Every write that changes hits or counters
   bumps `gen`. Categories' API settings (key, model, effort) are configuration only: neither
   `/api/*` nor MCP can read or set them, and `drr_overview` over MCP omits `sorting.model`.
-  **Sources** (D137; `category_sources`, one row per claimed tag or feed, claimed by at most
-  one branch): an article's scope is the branch claiming its feed, else the branch claiming its
-  feed's tag, else none, and a scoped article is placed only within the scope's subtree (a leaf
-  scope by code with no call, an empty answer in a scoped call is the scope itself) and never
-  becomes unsortable (the miss limit places it on its scope). An unscoped article sees the whole
-  tree, claiming branches included. A change of a branch's sources moves `ctv` and `gen`; deleting
-  a branch or a feed releases its sources; a feed's tag change moves nothing.
+  **Sources** (D137, D138; `category_sources`, one row per claimed tag or feed, claimed by at
+  most one holder: a branch, or the tree itself as the sentinel row -1, up to 256 sources against a
+  branch's 32): an article's scope is the holder of its feed's claim, else the holder of its feed's
+  tag claim, else none. **Categorizing is opt-in: an article with no scope is never a candidate**
+  (candidates are selected over `ClaimedFeeds`, so a window of unclaimed articles starves no claimed
+  one): it is never sent, holds no hit and no sorts row, and is in no counter. A tree-scoped article
+  sees the whole tree (D136's call, an empty answer is No category); a branch-scoped one is placed
+  only within the scope's subtree (a leaf scope by code with no call, an empty answer in a scoped
+  call is the scope itself) and never becomes unsortable (the miss limit places it on its scope).
+  A change of any holder's sources moves `ctv` and `gen`; deleting a branch or a feed releases its
+  sources; a feed's tag change sets `crel` (a release) and moves no `ctv`. **The release:** removing a claim
+  (a sources edit that drops one, a branch deletion that held sources) sets the setting `crel`; each
+  round first runs `ReleaseUnclaimedBatch` (whole articles, about 5,000 hits a batch, newest first,
+  resuming at `crelpos`) deleting the hits and sorts rows of articles claimed nowhere, with relative
+  counter SQL, until a batch finds nothing and clears `crel`. A missing `crel` row reads as pending
+  (a store from before the change releases once); no release runs while a configuration error
+  stops the sorter.
 - **Nothing under the MCP surface writes to stdout**: stdio `drr mcp` speaks JSON-RPC there
   (`mcp.go`).
 - **Exported names keep srr's spelling** (D24): `SRR_ASSET_DIR` for external pipe steps,
