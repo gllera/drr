@@ -16,27 +16,17 @@ import (
 // (editTree, removeCategory), since a changed tree makes the last week's
 // articles candidates again.
 
-// msgNegativeCategoryID is the refusal of an id below 0 where an existing
-// branch is expected, the admin routes' and MCP's alike (D136).
-const msgNegativeCategoryID = "category id must be 0 or greater"
-
 // categoryID parses the {id} of a branch route and answers the 400 itself
-// when it names no branch: not an integer, or below 0 (the sentinel -1 is "No
-// category", never a branch), for PUT and DELETE alike (D136).
-// Either is the client's mistake, decided before the store is touched, so it
-// goes out through writeErrStatus as the reader routes' 400s do: writeErr
-// logs every 400 it answers (D113), since it cannot tell a refusal from a
-// store failure. (A source refusal is also errValidation, so the CLI exits 4;
-// over HTTP it is the same default 400.)
+// when it is not an integer, a client's mistake decided before the store is
+// touched, so it goes out through writeErrStatus as the reader routes' 400s
+// do. A negative id parses: updateCategory and removeCategory refuse it
+// (D145, D136), and writeErr logs that 400 (D113) as it does a source
+// refusal.
 func categoryID(w http.ResponseWriter, r *http.Request) (int64, bool) {
 	raw := r.PathValue("id")
 	id, err := strconv.ParseInt(raw, 10, 64)
-	switch {
-	case err != nil:
+	if err != nil {
 		writeErrStatus(w, http.StatusBadRequest, fmt.Sprintf("invalid category id %q: %v", raw, err))
-		return 0, false
-	case id < 0:
-		writeErrStatus(w, http.StatusBadRequest, msgNegativeCategoryID)
 		return 0, false
 	}
 	return id, true

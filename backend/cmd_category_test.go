@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -146,6 +147,26 @@ func TestCategoryRmReportsHits(t *testing.T) {
 	out, err := runCategory(t, "rm", "0")
 	if br["offers"] != 0 || err != nil || out != "deleted category 0 and 5 hits\n" {
 		t.Fatalf("rm = %q, %v; want 5 hits", out, err)
+	}
+}
+
+// set and rm of a negative id refuse it with the words HTTP and MCP use,
+// before the store is touched, and the refusal is a validation error (exit 4);
+// until D145 set answered not-found and rm an untyped failure.
+func TestCategorySetAndRmRefuseANegativeID(t *testing.T) {
+	sortFixture(t, 0, "offers")
+	for _, args := range [][]string{
+		{"set", "--name", "renamed", "--", "-1"},
+		{"rm", "--", "-1"},
+	} {
+		_, err := runCategory(t, args...)
+		var br badRequest
+		if err == nil || !errors.As(err, &br) || !strings.Contains(err.Error(), msgNegativeCategoryID) {
+			t.Errorf("category %v: err = %v, want the negative-id refusal", args, err)
+		}
+	}
+	if got := categoryLs(t); len(got) != 1 || got[0].Name != "offers" {
+		t.Errorf("the tree changed: %+v", got)
 	}
 }
 

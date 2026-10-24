@@ -324,9 +324,29 @@ func addCategory(ctx context.Context, c engine.NewCategory) (int64, error) {
 	return id, err
 }
 
-// updateCategory prepares p (prepareCategoryPatch), then applies it in one
-// write session (editTree); an unknown id wraps fs.ErrNotExist.
+// msgNegativeCategoryID is the refusal of an id below 0 where an existing
+// branch is expected (the sentinel -1 is "No category", never a branch).
+const msgNegativeCategoryID = "category id must be 0 or greater"
+
+// checkCategoryID is the one place a negative branch id is refused
+// (D145), as a client's mistake decided before the store is touched:
+// updateCategory and removeCategory call it, so the CLI, the admin routes and
+// MCP all answer alike; MCP's set tool, which edits in its own session to read
+// the branch back, calls it too.
+func checkCategoryID(id int64) error {
+	if id < 0 {
+		return refuse(msgNegativeCategoryID)
+	}
+	return nil
+}
+
+// updateCategory refuses a negative id (checkCategoryID), prepares p
+// (prepareCategoryPatch), then applies it in one write session (editTree); an
+// unknown id wraps fs.ErrNotExist.
 func updateCategory(ctx context.Context, id int64, p engine.CategoryPatch) error {
+	if err := checkCategoryID(id); err != nil {
+		return err
+	}
 	if err := prepareCategoryPatch(&p); err != nil {
 		return err
 	}
@@ -351,7 +371,11 @@ var betweenCategoryBatches func()
 // fs.ErrNotExist; a deletion interrupted between sessions (a cancelled ctx,
 // ErrBusy) leaves the branch gone from the tree and is finished by deleting it
 // again. A finished deletion asks the sorter for a round, as editTree does.
+// A negative id is refused before any session (checkCategoryID).
 func removeCategory(ctx context.Context, id int64) (hits int, err error) {
+	if err := checkCategoryID(id); err != nil {
+		return 0, err
+	}
 	defer func() {
 		if err == nil {
 			kickSorter()

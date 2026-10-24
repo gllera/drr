@@ -126,9 +126,10 @@ func mcpSetCategory(ctx context.Context, _ *mcp.CallToolRequest, in setCategoryI
 			return nil, setCategoryOut{}, err
 		}
 	} else {
+		if err := checkCategoryID(*in.ID); err != nil {
+			return nil, setCategoryOut{}, err
+		}
 		switch {
-		case *in.ID < 0:
-			return nil, setCategoryOut{}, errors.New(msgNegativeCategoryID)
 		case in.Parent != nil:
 			return nil, setCategoryOut{}, errors.New("a branch cannot be moved to another parent: remove it and add it under the new parent")
 		case in.Name == nil && in.Description == nil && in.Tags == nil && in.Feeds == nil && in.Closed == nil:
@@ -210,9 +211,6 @@ type removeCategoryOut struct {
 }
 
 func mcpRemoveCategory(ctx context.Context, _ *mcp.CallToolRequest, in removeCategoryIn) (*mcp.CallToolResult, removeCategoryOut, error) {
-	if in.ID < 0 {
-		return nil, removeCategoryOut{}, errors.New(msgNegativeCategoryID)
-	}
 	// removeCategory manages its own budgeted write sessions.
 	hits, err := removeCategory(ctx, in.ID)
 	if err != nil {

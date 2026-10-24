@@ -82,9 +82,10 @@ func TestCategoryRouteStatuses(t *testing.T) {
 }
 
 // A negative id names no branch (the sentinel -1 is No category): PUT and
-// DELETE refuse it alike with a plain 400 before the store is touched, and
-// the refusal is the client's mistake, so it is not logged as an admin API
-// error (D136).
+// DELETE refuse it alike with a 400 before the store is touched (D136). The
+// refusal comes from updateCategory/removeCategory, so it goes through
+// writeErr and is logged with its path under D113, as a source refusal is
+// (D145).
 func TestCategoryRoutesRefuseANegativeID(t *testing.T) {
 	setupTestDB(t)
 	mux := newMux()
@@ -101,8 +102,10 @@ func TestCategoryRoutesRefuseANegativeID(t *testing.T) {
 			}
 		}
 	}
-	if strings.Contains(logs.String(), "admin api error") {
-		t.Errorf("a refused id was logged as an admin API error:\n%s", logs)
+	for _, want := range []string{"admin api error", "path=/api/categories/-1", "category id must be 0 or greater"} {
+		if !strings.Contains(logs.String(), want) {
+			t.Errorf("the refused id's log lacks %q:\n%s", want, logs)
+		}
 	}
 }
 
