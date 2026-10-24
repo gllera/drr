@@ -134,7 +134,7 @@ flags), configuration only: none of them is in the store or settable over `/api/
 |---|---|---|
 | `categorize-key-file` | unset | The key file above; unset, categories are not sorted |
 | `categorize-model` | `claude-haiku-5-5` | The model that sorts |
-| `categorize-effort` | `low` | `low`, `medium` or `high` |
+| `categorize-effort` | `medium` | `low`, `medium` or `high`; `medium` found clearly more of the topic articles than `low` in the effort probe, for about 20 % more (D142) |
 | `categorize-calls` | `10` | Most API calls one sorting round makes, at least 3 (a probe and a split's two calls) |
 | `categorize-timeout` | `2m` | One call's timeout, the SDK's retries included |
 

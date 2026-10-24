@@ -42,7 +42,7 @@ import (
 type categorizeFlags struct {
 	CategorizeKeyFile string        `name:"categorize-key-file" env:"DRR_CATEGORIZE_KEY_FILE" type:"path" help:"File holding the Claude API key that sorts articles into categories (not readable or writable by others; surrounding whitespace is trimmed). Unset, categories are not sorted. The key is read from this file only, never from ANTHROPIC_* variables or an ant profile."`
 	CategorizeModel   string        `name:"categorize-model" default:"claude-haiku-5-5" env:"DRR_CATEGORIZE_MODEL" help:"Claude model that sorts articles into categories."`
-	CategorizeEffort  string        `name:"categorize-effort" default:"low" enum:"low,medium,high" env:"DRR_CATEGORIZE_EFFORT" help:"The model's effort when sorting articles (low, medium or high)."`
+	CategorizeEffort  string        `name:"categorize-effort" default:"medium" enum:"low,medium,high" env:"DRR_CATEGORIZE_EFFORT" help:"The model's effort when sorting articles (low, medium or high). medium is the default: it found clearly more of the topic articles than low, for about 20% more (D142)."`
 	CategorizeCalls   int           `name:"categorize-calls" default:"10" env:"DRR_CATEGORIZE_CALLS" help:"Most Claude API calls of up to 100 articles each that one sorting round makes (at least 3); a backlog drains over successive rounds."`
 	CategorizeTimeout time.Duration `name:"categorize-timeout" default:"2m" env:"DRR_CATEGORIZE_TIMEOUT" help:"Timeout for one sorting call to the Claude API, the SDK's retries included (Go duration)."`
 	CategorizeBaseURL string        `name:"categorize-base-url" hidden:"" env:"DRR_CATEGORIZE_BASE_URL"`
@@ -117,6 +117,10 @@ type classifier struct {
 	model   string
 	effort  anthropic.OutputConfigEffort
 	timeout time.Duration
+	// noThinking turns the model's adaptive thinking off (Haiku 5.5 takes
+	// it at effort high or below). Only the effort probe sets it today
+	// (TestCategorizeEffortProbe's "none", D136).
+	noThinking bool
 }
 
 // newClassifier reads the key file and builds a client that uses that key
@@ -219,6 +223,10 @@ func (c *classifier) classify(ctx context.Context, tree []treePath, scope *treeP
 			Effort: c.effort,
 			Format: anthropic.JSONOutputFormatParam{Schema: categorizeSchema(tree)},
 		},
+	}
+	if c.noThinking {
+		off := anthropic.NewThinkingConfigDisabledParam()
+		params.Thinking = anthropic.ThinkingConfigParamUnion{OfDisabled: &off}
 	}
 	// The timeout bounds the whole call, the SDK's retries included, so a
 	// round's length is bounded by its call budget.

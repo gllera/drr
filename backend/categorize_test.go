@@ -223,9 +223,11 @@ func TestCategorizeFlagDefaults(t *testing.T) {
 	if _, err := parser.Parse(nil); err != nil {
 		t.Fatal(err)
 	}
+	// The default effort is medium (D142): the probe measured it at
+	// 90.6 % of the spike's labels against low's 87.2 %, for about 20 % more.
 	want := categorizeFlags{
 		CategorizeModel:   "claude-haiku-5-5",
-		CategorizeEffort:  "low",
+		CategorizeEffort:  "medium",
 		CategorizeCalls:   10,
 		CategorizeTimeout: 2 * time.Minute,
 	}
@@ -824,5 +826,30 @@ func TestClassifierUsesOnlyTheKeyFile(t *testing.T) {
 				t.Fatalf("a header from the environment reached the request: %q", got)
 			}
 		})
+	}
+}
+
+// TestClassifyWithoutThinking pins the probe's "none" (D136): a classifier
+// with noThinking sends thinking disabled; the default sends no thinking
+// member at all (TestClassifyRequest).
+func TestClassifyWithoutThinking(t *testing.T) {
+	fake := newFakeMessages(t, replyMessage("end_turn", `{"results":[{"id":5,"paths":[]},{"id":6,"paths":[]}]}`))
+	cls := newTestClassifier(t, testCategorizeFlags(t, fake.srv.URL))
+	cls.noThinking = true
+	if _, _, err := cls.classify(context.Background(), treePaths(testCategoryTree()), nil, testSortArticles()); err != nil {
+		t.Fatal(err)
+	}
+	reqs := fake.requests()
+	if len(reqs) != 1 {
+		t.Fatalf("%d requests, want 1", len(reqs))
+	}
+	var body struct {
+		Thinking map[string]any `json:"thinking"`
+	}
+	if err := jsonx.Unmarshal(reqs[0].body, &body); err != nil {
+		t.Fatal(err)
+	}
+	if body.Thinking["type"] != "disabled" {
+		t.Fatalf("thinking = %v, want {type: disabled}", body.Thinking)
 	}
 }
