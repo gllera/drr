@@ -228,9 +228,15 @@ export function setup(
    })
    // A genuine scroll gesture during a progressive render disables the post-fill
    // anchor re-assert (the user's position wins). A programmatic sc.to
-   // fires "scroll" but NOT these, so it never trips the flag.
-   const markScrolled = () => {
-      userScrolled = true
+   // fires "scroll" but NOT these, so it never trips the flag. Nor does an
+   // event an owner claimed (D146): the lane capsule's horizontal
+   // wheel burst and the lane sheet's page guard preventDefault theirs, which
+   // scrolls nothing, and an owner's listener sits below the document (or on
+   // its capture phase), so it has run by now.
+   // (app.ts's keymap, registered on the document after this, is no owner
+   // here: its keys still count.)
+   const markScrolled = (e: Event) => {
+      if (!e.defaultPrevented) userScrolled = true
    }
    container.ownerDocument.addEventListener("wheel", markScrolled, {
       passive: true,

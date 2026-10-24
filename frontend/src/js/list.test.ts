@@ -511,6 +511,38 @@ describe("list", () => {
       expect(container.classList.contains("srr-list-anchoring")).toBe(false) // it still committed
    })
 
+   it.each([
+      ["wheel", () => new WheelEvent("wheel", { bubbles: true, cancelable: true, deltaX: 40 })],
+      ["touchstart", () => new Event("touchstart", { bubbles: true, cancelable: true })],
+      ["keydown", () => new KeyboardEvent("keydown", { bubbles: true, cancelable: true, key: "ArrowDown" })],
+   ])("a %s an owner already claimed is not the user's scroll (D146)", async (type, make) => {
+      // An owner below the document — the lane capsule's horizontal wheel
+      // burst, the lane sheet's page guard — claims an event
+      // with preventDefault, and it scrolls nothing: the land-once commit
+      // still lands. Unclaimed, the same event is the user's, and keeps the
+      // user's position.
+      seed(10)
+      await open([], { cursor: 5 })
+      const owner = document.body.appendChild(document.createElement("div"))
+      let claim = true
+      owner.addEventListener(type, (e) => {
+         if (claim) e.preventDefault()
+      })
+      const scrollSpy = window.scrollTo as unknown as ReturnType<typeof vi.fn>
+      await list.render()
+      let afterPaint = scrollSpy.mock.calls.length
+      expect(owner.dispatchEvent(make())).toBe(false) // claimed
+      await drainFrames()
+      expect(scrollSpy.mock.calls.length).toBeGreaterThan(afterPaint)
+
+      claim = false
+      await list.render()
+      afterPaint = scrollSpy.mock.calls.length
+      expect(owner.dispatchEvent(make())).toBe(true)
+      await drainFrames()
+      expect(scrollSpy.mock.calls.length).toBe(afterPaint)
+   })
+
    it("suppresses the deferred land-once scroll once the reader is showing over the list", async () => {
       // A fresh mid-anchor render arms land-once: it holds at the top during load,
       // then commits a centered scroll after layout settles (a deferred rAF loop
