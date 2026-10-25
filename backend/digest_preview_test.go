@@ -253,3 +253,55 @@ func TestPreviewDigestCountsOpenReservations(t *testing.T) {
 		t.Errorf("%d API calls, want none", n)
 	}
 }
+
+// liveText is the user message of a live Messages call's body.
+func liveText(t *testing.T, r fakeRequest) string {
+	t.Helper()
+	var body struct {
+		Messages []struct {
+			Content []struct {
+				Text string `json:"text"`
+			} `json:"content"`
+		} `json:"messages"`
+	}
+	if err := jsonx.Unmarshal(r.body, &body); err != nil || len(body.Messages) != 1 || len(body.Messages[0].Content) != 1 {
+		t.Fatalf("live call body %s: %v", r.body, err)
+	}
+	return body.Messages[0].Content[0].Text
+}
+
+// D164: a preview's header names its period, the last 24 hours, and
+// a stored digest feed's preview carries the feed's newest edition (within
+// the 72-hour floor) as the previous one; a URL no feed holds has none.
+func TestPreviewDigestPeriodAndPrevious(t *testing.T) {
+	x, live, _ := previewFixture(t)
+	dg := x.digestFeed(t, "Resumen", "spanish")
+	putArticlesAt(t, x.base.Add(6*time.Hour).Unix(), &Item{Feed: dg, Title: "Digest — " + x.day(-1), Content: ttsEdition})
+	now := x.due(0)
+	for _, c := range []struct {
+		url, prev string
+	}{
+		{previewDigestURL, "Previous edition (Digest — " + x.day(-1) + "), already published:\n  Top: Lo esencial del día.\n"},
+		{"digest:spanish,english?lang=Spanish", ""},
+	} {
+		before := len(live.requests())
+		if _, err := previewPageOf(ctx, "default", nil, "#digest", nil, c.url, false, 0); err != nil {
+			t.Fatalf("%s: %v", c.url, err)
+		}
+		reqs := live.requests()[before:]
+		if len(reqs) != 1 {
+			t.Fatalf("%s: %d calls, want 1", c.url, len(reqs))
+		}
+		text := liveText(t, reqs[0])
+		if want := coversLine(now.Add(-24*time.Hour), now) + c.prev; !strings.Contains(text, want) || !strings.Contains(text, "\n\n[1] Uno — Alfa\n") {
+			t.Errorf("%s: request\n%s\nwant it to hold\n%s", c.url, text, want)
+		}
+		if c.prev == "" && strings.Contains(text, "Previous edition") {
+			t.Errorf("%s: a URL no feed holds has a previous edition:\n%s", c.url, text)
+		}
+		if strings.Contains(text, "audio") || strings.Contains(text, "tts") {
+			t.Errorf("%s: the narration leaks:\n%s", c.url, text)
+		}
+	}
+	x.untouched(t, dg, -1)
+}

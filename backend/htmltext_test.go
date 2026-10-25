@@ -303,6 +303,30 @@ func TestHTMLTextRendersAFullDocument(t *testing.T) {
 	}
 }
 
+// D164: htmlTextBare is htmlText's line structure with
+// htmlExcerpt's bare rendering: a link keeps its text only, whatever its
+// href, and an image renders nothing, alt text included. The digest's
+// previous edition is read this way, so its source URLs do not spend the
+// window's budget. The byte budget holds as htmlText's does.
+func TestHTMLTextBare(t *testing.T) {
+	const src = `<h3>Tech</h3><p><strong><a href="https://example.com/story">Claim one</a></strong> — Text one. ` +
+		`<img src="https://example.com/i.png" alt="A chart"></p><p>Plain <a href="http://example.com/">http://example.com/</a> tail<br>next</p>` +
+		`<ul><li><a href="./#7">Minor</a> (Feed)</li><li><img alt="only an image"></li><li>Last</li></ul>`
+	got, stopped := htmlTextBare(src, 0)
+	const want = "Tech\n\nClaim one — Text one.\n\nPlain http://example.com/ tail\nnext\n\n- Minor (Feed)\n- Last"
+	if got != want || stopped {
+		t.Fatalf("htmlTextBare =\n%q, %v\nwant\n%q", got, stopped, want)
+	}
+	full, _ := htmlText(src, 0)
+	if !strings.Contains(full, "Claim one (https://example.com/story)") || !strings.Contains(full, "[image: A chart]") {
+		t.Fatalf("htmlText lost its hrefs or images:\n%s", full)
+	}
+	cut, stopped := htmlTextBare(src, 20)
+	if !stopped || len(cut) > 20 || !strings.HasPrefix(want, cut) {
+		t.Fatalf("htmlTextBare under a 20-byte budget = %q, %v; want a stopped prefix of the whole", cut, stopped)
+	}
+}
+
 func TestHTMLTextUnchangedByBareMode(t *testing.T) {
 	got, stopped := htmlText(`<p><a href="https://example.com/x">hi</a> <img alt="pic"></p>`, 0)
 	if want := "hi (https://example.com/x) [image: pic]"; got != want || stopped {

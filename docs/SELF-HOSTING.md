@@ -1029,6 +1029,25 @@ from the `#ai` feeds in `skipped`. At each cycle:
   summary, its text cut to 600. A window of more than 5,000 articles, or whose text is over
   `digest-max-input`, is an error; a window with no article is an error too, never an empty
   edition (it means the fetch loop is broken).
+- **The header** (D164). Above the articles, drr sends:
+  - the language, the edition's date and the number of articles;
+  - the period the window covers: from the checkpoint's `at` (the previous due instant, at most
+    72 hours back) to the send. It starts earlier when the window lists an article that arrived
+    before that `at`, as after a checkpoint set by hand, so the period always holds every listed
+    article;
+  - the feed's previous edition: its newest article, if it arrived within the last 72 hours, as
+    plain text cut to 12,000 characters on a word boundary, so a whole edition fits
+    (D166). Links keep only their text and images are left out, since URLs would only
+    spend the budget; a narration step's `<audio>` element and `data-tts` marks leave nothing.
+    It counts toward `digest-max-input` and adds about 2,000 input tokens a day. A first edition
+    has none.
+
+  The rules drr puts before every digest transform's prompt tell the model to name the period by
+  its real length (a day is the day, never the week), and to leave out an article that reports
+  the same event as one of the previous edition's stories, unless it adds a real new development,
+  which it then tells, saying what changed. A different event on the same subject is new and is
+  told as usual. Without the period, an edition once called a one-day window "the week"; without
+  the previous edition, one story led three editions in a row, from three sites.
 - **The batch.** One Message Batches request, at half the price of a live call, kept in the
   store's batch ledger so a restart of `drr serve` resumes it and never sends a second. The
   edition is stored when the batch ends: usually within an hour, at worst a day. A batch that
@@ -1057,7 +1076,9 @@ from the `#ai` feeds in `skipped`. At each cycle:
 **Previewing.** `drr preview 'digest:english?lang=Spanish' -i '#digest'` (the transform must be
 stored), MCP `drr_preview_feed` and the reader's Preview button (a digest feed's, or the Recipes
 dialog's with a `digest:` URL) run the digest as one live call over the last 24 hours of the
-tagged feeds, whatever the checkpoint says, and show the edition without storing it. Each preview
+tagged feeds, whatever the checkpoint says, and show the edition without storing it. Its header
+names those 24 hours, and the previous edition is the newest one of the feed whose URL it is
+(none for a URL no feed holds). Each preview
 spends: the call is real, at the full price, and counts against `digest-daily-tokens`, even when
 the caller gives up, or `digest-timeout` cuts it, before it answers (its estimate counts then; the
 reader's Preview waits up to 10 minutes). Try a new prompt this way before storing it for the feed. It works in any process

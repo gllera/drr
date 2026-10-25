@@ -155,11 +155,26 @@ func (x *digestFixture) sent(t *testing.T, pipe ...string) (*Feed, []int64) {
 	return dg, ids
 }
 
+// header is the header of a spanish window of base's day n sent at its due
+// instant over a period from from (D164), with no previous
+// edition.
+func (x *digestFixture) header(n int, from time.Time) aitx.Header {
+	return aitx.Header{Lang: "Spanish", Date: x.day(n), From: from, To: x.due(n)}
+}
+
+// coversLine is the header's period line from from to to (D164).
+func coversLine(from, to time.Time) string {
+	const layout = "2006-01-02 15:04"
+	return fmt.Sprintf("Covers: the articles fetched from %s to %s UTC\n", from.UTC().Format(layout), to.UTC().Format(layout))
+}
+
 // end ends batch id with f's one result.
 func (x *digestFixture) end(id, result string) { x.api.set(id, "ended", result) }
 
 // estimate is the reservation of f's request over the spanish articles
-// titled titles, fed by Uno at base's day, as DigestRequest makes it.
+// titled titles, fed by Uno at base's day and sent at its due instant by a
+// feed seeded the day before (its window's period, D164), as
+// DigestRequest makes it.
 func (x *digestFixture) estimate(t *testing.T, f *Feed, titles ...string) int64 {
 	t.Helper()
 	tr, err := aitx.Parse("digest", []byte(digestSpec))
@@ -170,7 +185,7 @@ func (x *digestFixture) estimate(t *testing.T, f *Feed, titles ...string) int64 
 	for _, title := range titles {
 		arts = append(arts, aitx.WindowArticle{Feed: "Uno", Title: title, Text: title + " body"})
 	}
-	w, err := aitx.ComposeWindow("Spanish", x.day(0), arts, 0)
+	w, err := x.header(0, x.due(-1)).Compose(arts, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -401,7 +416,9 @@ func TestDigestNotDueThenSends(t *testing.T) {
 	if got := specOf(t, open[0]); !reflect.DeepEqual(got, want) {
 		t.Errorf("spec %+v\nwant %+v", got, want)
 	}
-	w, err := aitx.ComposeWindow("Spanish", x.day(0), []aitx.WindowArticle{
+	// The header names the period, from the checkpoint's at to the send
+	// (D164); a first edition has no previous one.
+	w, err := x.header(0, x.due(-1)).Compose([]aitx.WindowArticle{
 		{ID: ids[0], Feed: "Uno", Title: "Alfa", Text: "Alfa body"},
 		{ID: ids[1], Feed: "Uno", Title: "Beta", Text: "Beta body"},
 	}, 0)
@@ -1458,5 +1475,118 @@ func TestDigestMissingTransformWithOpenBatch(t *testing.T) {
 	}
 	if f := liveFeed(t, dg); !strings.Contains(f.FetchError, `no stored transform "digest"`) {
 		t.Errorf("error %q, want the missing transform", f.FetchError)
+	}
+}
+
+// D164: every send names the period its window covers, from the
+// checkpoint's at (the previous due instant) to the send, and carries the
+// feed's previous edition as plain text: none on a first edition, then the
+// edition the last batch stored, under its title, its lines indented.
+func TestDigestSendCarriesPeriodAndPrevious(t *testing.T) {
+	x := newDigestFixture(t)
+	dg, _ := x.sent(t)
+	first := requestText(t, x.api.created()[0])
+	if !strings.Contains(first, "Articles: 2\n"+coversLine(x.due(-1), x.due(0))+"\n[1] Uno — Alfa\n") {
+		t.Errorf("the first edition's request:\n%s\nwant the period from the seed's at to the send", first)
+	}
+	if strings.Contains(first, "Previous edition") {
+		t.Errorf("a first edition's request carries a previous one:\n%s", first)
+	}
+
+	x.end("msgbatch_1", digestSucceeded(t, dg, digestAnswer(t, 1, 2), 900, 40))
+	x.clock(8 * time.Hour)
+	x.cycle(t, dg)
+	eds := editionsOf(t, dg)
+	if len(eds) != 1 {
+		t.Fatalf("%d editions stored, want 1", len(eds))
+	}
+	x.put(t, x.es, 29*time.Hour, "Gamma")
+	x.clock(31 * time.Hour) // the next day's due instant
+	x.cycle(t, dg)
+	creates := x.api.created()
+	if len(creates) != 2 {
+		t.Fatalf("%d creates, want the next day's", len(creates))
+	}
+	next := requestText(t, creates[1])
+	want := "Articles: 1\n" + coversLine(x.due(0), x.due(1)) +
+		"Previous edition (Digest — " + x.day(0) + "), already published:\n" +
+		"  Lo esencial del día\n"
+	if !strings.Contains(next, want) || !strings.Contains(next, "\n\n[1] Uno — Gamma\n") {
+		t.Errorf("the next day's request:\n%s\nwant it to hold\n%s", next, want)
+	}
+	for _, line := range strings.Split(strings.TrimSpace(digestPrevText(eds[0].Content)), "\n") {
+		if line != "" && !strings.Contains(next, "\n  "+strings.Join(strings.Fields(line), " ")+"\n") {
+			t.Errorf("the request lacks the edition's line %q:\n%s", line, next)
+		}
+	}
+}
+
+// D164: the previous edition is the feed's newest article only
+// within the 72-hour floor: one fetched a second before it is no previous
+// edition, one at it is. A narrated edition (an external step's audio element
+// and data-tts attributes) reaches the request as its text alone.
+func TestDigestSendPreviousStaleOrNarrated(t *testing.T) {
+	for _, c := range []struct {
+		name    string
+		age     time.Duration // before the send at 07:00
+		content string
+		want    string // the block, "" for none
+	}{
+		{"stale", 72*time.Hour + time.Second, "<p>Lo de antes.</p>", ""},
+		{"at the floor", 72 * time.Hour, "<p>Lo de antes.</p>", "  Lo de antes.\n"},
+		{"narrated", 2 * time.Hour, ttsEdition, "  Top: Lo esencial del día.\n  Tecnología\n" +
+			"  El cierre de la planta — Cierra en marzo. (Feed One)\n  También:\n  - Una menor (Feed Two)\n"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			x := newDigestFixture(t)
+			dg := x.digestFeed(t, "Resumen", "spanish")
+			x.seeded(t, dg)
+			putArticlesAt(t, x.due(0).Add(-c.age).Unix(), &Item{Feed: dg, Title: "Ayer", Content: c.content})
+			x.put(t, x.es, 5*time.Hour, "Alfa")
+			x.clock(7 * time.Hour)
+			x.cycle(t, dg)
+			creates := x.api.created()
+			if len(creates) != 1 {
+				t.Fatalf("%d creates, want 1", len(creates))
+			}
+			text := requestText(t, creates[0])
+			block := ""
+			if c.want != "" {
+				block = "Previous edition (Ayer), already published:\n" + c.want
+			}
+			if want := coversLine(x.due(-1), x.due(0)) + block + "\n[1] Uno — Alfa\n"; !strings.Contains(text, want) {
+				t.Errorf("request:\n%s\nwant it to hold\n%s", text, want)
+			}
+			if c.want == "" && strings.Contains(text, "Previous edition") {
+				t.Errorf("request carries a previous edition:\n%s", text)
+			}
+			for _, leak := range []string{"audio", "tts", "assets"} {
+				if strings.Contains(text, leak) {
+					t.Errorf("request holds %q:\n%s", leak, text)
+				}
+			}
+		})
+	}
+}
+
+// D164: a checkpoint set by hand at a cutover stamps its at with
+// the time of the call, which may be later than the articles its id leaves in
+// the next window. The Covers line then starts at the oldest listed
+// article's fetched_at (to the minute), never after an article it lists.
+func TestDigestSendPeriodHoldsOldestArticle(t *testing.T) {
+	x := newDigestFixture(t)
+	dg := x.digestFeed(t, "Resumen", "spanish")
+	x.put(t, x.es, 5*time.Hour+30*time.Minute+45*time.Second, "Alfa")
+	x.put(t, x.es, 6*time.Hour+30*time.Minute, "Beta")
+	setDigestCheckpoint(t, dg, -1, x.base.Add(6*time.Hour)) // after Alfa, before the due instant
+	x.clock(7 * time.Hour)
+	x.cycle(t, dg)
+	creates := x.api.created()
+	if len(creates) != 1 {
+		t.Fatalf("%d creates, want 1", len(creates))
+	}
+	text := requestText(t, creates[0])
+	if want := "Articles: 2\n" + coversLine(x.base.Add(5*time.Hour+30*time.Minute), x.due(0)) + "\n[1] Uno — Alfa\n"; !strings.Contains(text, want) {
+		t.Errorf("request:\n%s\nwant it to hold\n%s", text, want)
 	}
 }

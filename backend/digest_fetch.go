@@ -215,10 +215,10 @@ func (c *Feed) fetchDigest(ctx context.Context, run *fetchRun) (ingest.Result, e
 // readDigestState reads, in one read session, the feed's open batch and its
 // stored transform and, with no open batch, its checkpoint (none: unseeded)
 // and, with a usable transform, whether day (due at due) is published, its
-// attempts at day and, when none of those rules a send out, the window. A
-// transform that is missing, does not parse or is not a digest's is trErr,
-// not an error of the read: an open batch is still received (and closed
-// unread once it has ended).
+// attempts at day and, when none of those rules a send out, the window and
+// the feed's previous edition (D164). A transform that is missing,
+// does not parse or is not a digest's is trErr, not an error of the read: an
+// open batch is still received (and closed unread once it has ended).
 func (c *Feed) readDigestState(ctx context.Context, p digestParams, now time.Time, day string, due time.Time) (digestState, error) {
 	var st digestState
 	err := withDBCtx(ctx, false, func(ctx context.Context, db *DB) error {
@@ -260,7 +260,11 @@ func (c *Feed) readDigestState(ctx context.Context, p digestParams, now time.Tim
 		if st.usedUp() {
 			return nil
 		}
-		st.window, err = readDigestWindow(ctx, db, p, now, &cp)
+		span := liveSpan(now, &cp)
+		if st.window, err = readDigestWindow(ctx, db, p, span); err != nil {
+			return err
+		}
+		st.window.Prev, err = readDigestPrev(ctx, db, c.id, span)
 		return err
 	})
 	return st, err
@@ -352,7 +356,7 @@ func digestStale(ob engine.AIBatch, now time.Time) bool {
 // which is cancelled: the estimate is counted in memory first, so the cap
 // bounds the repeats even when the store cannot be written.
 func (c *Feed) sendDigest(ctx context.Context, eng *aitx.Engine, p digestParams, st digestState, day string, due, now time.Time) error {
-	w, recorded, err := composeDigestWindow(p, day, st.window.Sources)
+	w, recorded, err := composeDigestWindow(p, day, st.window)
 	if err != nil {
 		return fmt.Errorf("digest: the %s edition: %w", day, err)
 	}
@@ -429,17 +433,19 @@ func (c *Feed) sendDigest(ctx context.Context, eng *aitx.Engine, p digestParams,
 	return nil
 }
 
-// composeDigestWindow is what the model reads of sources: the window under
-// the process's input cap, and the articles as a batch's spec records them
-// (shared by a send and a preview, so both number the stories alike).
-func composeDigestWindow(p digestParams, day string, sources []digestSource) (*aitx.Window, []digestArt, error) {
-	arts := make([]aitx.WindowArticle, len(sources))
-	recorded := make([]digestArt, len(sources))
-	for i, s := range sources {
+// composeDigestWindow is what the model reads of win: the window under the
+// process's input cap, its header naming win's period and previous edition
+// (D164), and the articles as a batch's spec records them (shared by
+// a send and a preview, so both number the stories alike).
+func composeDigestWindow(p digestParams, day string, win digestWindow) (*aitx.Window, []digestArt, error) {
+	arts := make([]aitx.WindowArticle, len(win.Sources))
+	recorded := make([]digestArt, len(win.Sources))
+	for i, s := range win.Sources {
 		arts[i] = aitx.WindowArticle{ID: s.ID, Feed: s.Feed, Title: s.Title, Link: s.Link, Text: s.Text}
 		recorded[i] = digestArt{ID: s.ID, Feed: s.Feed, Title: s.Title, Link: s.Link}
 	}
-	w, err := aitx.ComposeWindow(p.Lang, day, arts, procDigestCfg.DigestMaxInput)
+	h := aitx.Header{Lang: p.Lang, Date: day, From: win.From, To: win.To, Prev: win.Prev}
+	w, err := h.Compose(arts, procDigestCfg.DigestMaxInput)
 	return w, recorded, err
 }
 

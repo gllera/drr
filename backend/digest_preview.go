@@ -38,7 +38,11 @@ func (c *Feed) previewDigest(ctx context.Context, _ *fetchRun) (ingest.Result, e
 		if tr, unusable, err = storedDigestTransform(ctx, db, p.Transform); err != nil || unusable != nil {
 			return err
 		}
-		win, err = readDigestWindow(ctx, db, p, now, nil)
+		span := liveSpan(now, nil)
+		if win, err = readDigestWindow(ctx, db, p, span); err != nil {
+			return err
+		}
+		win.Prev, err = previewDigestPrev(ctx, db, c.URL, span)
 		return err
 	}); err != nil {
 		return ingest.Result{}, err
@@ -46,7 +50,7 @@ func (c *Feed) previewDigest(ctx context.Context, _ *fetchRun) (ingest.Result, e
 	if unusable != nil {
 		return ingest.Result{}, unusable
 	}
-	w, _, err := composeDigestWindow(p, day, win.Sources)
+	w, _, err := composeDigestWindow(p, day, win)
 	if err != nil {
 		return ingest.Result{}, fmt.Errorf("digest: the %s edition: %w", day, err)
 	}
@@ -65,4 +69,16 @@ func (c *Feed) previewDigest(ctx context.Context, _ *fetchRun) (ingest.Result, e
 	}
 	guid := ingest.Hash(fmt.Sprintf("drr-digest:preview:%s:%s:%s:%s", strings.Join(p.Tags, ","), p.Lang, p.Transform, day))
 	return ingest.Result{Items: []*mod.RawItem{digestEditionItem(guid, ed, due)}}, nil
+}
+
+// previewDigestPrev is a preview's previous edition (D164): that
+// of the stored feed whose URL is url, read over s as a send reads its own;
+// nil for a URL no feed holds. A preview's Feed is only its URL, so the feed
+// is found by it (a digest URL belongs to one feed, D92).
+func previewDigestPrev(ctx context.Context, db *DB, url string, s digestSpan) (*aitx.Previous, error) {
+	id, ok, err := db.Tx().FeedIDByURL(ctx, url)
+	if err != nil || !ok {
+		return nil, err
+	}
+	return readDigestPrev(ctx, db, id, s)
 }

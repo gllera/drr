@@ -35,10 +35,25 @@ import (
 // would: one link is open at a time, the list indent is clamped and a div
 // inside an open p ends a line where a browser would end the paragraph.
 func htmlText(src string, limit int) (text string, stopped bool) {
+	return renderText(src, limit, false)
+}
+
+// htmlTextBare is htmlText with htmlExcerpt's bare rendering (D164):
+// the same lines, but a link keeps only its text, whatever its href, and an
+// image renders nothing, its alt included. A digest's previous edition is
+// read this way: its source URLs and image alts tell the model nothing and
+// would spend the window's budget (an old generator's edition links every
+// story by absolute URL).
+func htmlTextBare(src string, limit int) (text string, stopped bool) {
+	return renderText(src, limit, true)
+}
+
+// renderText is htmlText's render, bare (htmlTextBare) or not.
+func renderText(src string, limit int, bare bool) (text string, stopped bool) {
 	if src == "" {
 		return "", false
 	}
-	w := &textWriter{limit: limit}
+	w := &textWriter{limit: limit, bare: bare}
 	w.tokens(src)
 	w.endLine()
 	return w.out.String(), w.stop
@@ -121,7 +136,7 @@ type textWriter struct {
 	limit    int
 	used     int
 	stop     bool
-	bare     bool // no image text and no link href (htmlExcerpt)
+	bare     bool // no image text and no link href (htmlExcerpt, htmlTextBare)
 }
 
 // spent is the budget's count: the stored bytes, the line in progress

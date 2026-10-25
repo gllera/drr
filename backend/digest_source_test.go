@@ -7,7 +7,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
+	"drr/aitx"
 	"drr/engine"
 	"drr/ingest"
 )
@@ -187,7 +189,7 @@ func TestReadDigestWindow(t *testing.T) {
 		var w digestWindow
 		err := withDBCtx(context.Background(), false, func(ctx context.Context, db *DB) error {
 			var err error
-			w, err = readDigestWindow(ctx, db, p, now, cp)
+			w, err = readDigestWindow(ctx, db, p, liveSpan(now, cp))
 			return err
 		})
 		return w, err
@@ -309,7 +311,7 @@ func TestReadDigestWindowTooMany(t *testing.T) {
 		t.Fatal(err)
 	}
 	err = withDBCtx(context.Background(), false, func(ctx context.Context, db *DB) error {
-		_, err := readDigestWindow(ctx, db, p, now, nil)
+		_, err := readDigestWindow(ctx, db, p, liveSpan(now, nil))
 		return err
 	})
 	if err == nil || !strings.Contains(err.Error(), "5000") {
@@ -483,7 +485,7 @@ func TestReadDigestWindowManyPages(t *testing.T) {
 	var w digestWindow
 	if err := withDBCtx(context.Background(), false, func(ctx context.Context, db *DB) error {
 		var err error
-		w, err = readDigestWindow(ctx, db, p, now, nil)
+		w, err = readDigestWindow(ctx, db, p, liveSpan(now, nil))
 		return err
 	}); err != nil {
 		t.Fatal(err)
@@ -501,5 +503,168 @@ func TestReadDigestWindowManyPages(t *testing.T) {
 			t.Fatalf("source %d = id %d feed %q, want id %d from In", i, s.ID, s.Feed, want)
 		}
 		want++
+	}
+}
+
+// D164: a window's span names the period its header prints. A
+// preview's is the last 24 hours; a send's starts at its checkpoint's at, the
+// previous due instant, floored at the 72-hour floor, and both end now. The
+// window's period never starts after the oldest article it lists.
+func TestReadDigestWindowPeriod(t *testing.T) {
+	now := time.Date(2026, 11, 10, 7, 2, 0, 0, time.UTC)
+	for _, c := range []struct {
+		name     string
+		cp       *engine.Checkpoint
+		from     time.Time
+		after    int64
+		sinceAge time.Duration
+	}{
+		{"preview", nil, now.Add(-24 * time.Hour), -1, 24 * time.Hour},
+		{"send", &engine.Checkpoint{ID: 4, At: now.Add(-24*time.Hour - 2*time.Minute).Unix()}, now.Add(-24*time.Hour - 2*time.Minute), 4, 72 * time.Hour},
+		{"send past the floor", &engine.Checkpoint{ID: -1, At: now.Add(-100 * time.Hour).Unix()}, now.Add(-72 * time.Hour), -1, 72 * time.Hour},
+	} {
+		s := liveSpan(now, c.cp)
+		if !s.From.Equal(c.from) || !s.To.Equal(now) || s.After != c.after || s.Since != now.Add(-c.sinceAge).Unix() {
+			t.Errorf("%s: span %+v; want from %s to %s, after %d, since %s back",
+				c.name, s, c.from, now, c.after, c.sinceAge)
+		}
+	}
+
+	d, _ := setupTestDB(t)
+	f := &Feed{Title: "Uno", URL: "https://example.com/1.xml", Tag: "spanish"}
+	if err := d.AddFeed(f); err != nil {
+		t.Fatal(err)
+	}
+	putArticlesAt(t, now.Add(-time.Hour).Unix(), &Item{Feed: f, Title: "a", Content: "x"})
+	p, err := parseDigestURL("digest:spanish?lang=Spanish")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var w digestWindow
+	if err := withDBCtx(context.Background(), false, func(ctx context.Context, db *DB) (err error) {
+		w, err = readDigestWindow(ctx, db, p, liveSpan(now, nil))
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if !w.From.Equal(now.Add(-24*time.Hour)) || !w.To.Equal(now) || len(w.Sources) != 1 || w.Prev != nil {
+		t.Fatalf("window from %s to %s, %d sources, prev %v", w.From, w.To, len(w.Sources), w.Prev)
+	}
+	// A checkpoint whose at is later than an article it leaves in the window
+	// (set by hand at a cutover): the period starts at the oldest listed
+	// article's fetched_at, so it holds every article it lists.
+	if err := withDBCtx(context.Background(), false, func(ctx context.Context, db *DB) (err error) {
+		w, err = readDigestWindow(ctx, db, p, liveSpan(now, &engine.Checkpoint{ID: -1, At: now.Add(-30 * time.Minute).Unix()}))
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if !w.From.Equal(now.Add(-time.Hour)) || !w.To.Equal(now) || len(w.Sources) != 1 {
+		t.Fatalf("window from %s to %s, %d sources; want the period from the article's fetched_at %s",
+			w.From, w.To, len(w.Sources), now.Add(-time.Hour))
+	}
+}
+
+// ttsEdition is an edition as the digest feed's pipe stores it after an
+// external narration step (srr-tts): an audio element carrying its timing
+// table, and data-tts on each narrated block.
+const ttsEdition = `<p><audio controls preload="none" data-tts-t="0,4.2,11.8" src="/assets/ab/0123456789abcdef.m4a"></audio></p>` +
+	`<p data-tts="1"><strong>Top:</strong> Lo esencial del día.</p>` +
+	`<h3 data-tts="2">Tecnología</h3>` +
+	`<p data-tts="3"><strong><a href="./#41">El cierre de la planta</a></strong> — Cierra en marzo. <small>(Feed One)</small></p>` +
+	`<hr><p><small>También:</small></p><ul><li data-tts="4"><small><a href="./#7">Una menor</a> (Feed Two)</small></li></ul>`
+
+// D164: the previous edition's text is its stored HTML as plain
+// text, rendered bare (htmlTextBare): the narration step's audio element and
+// data-tts attributes leave nothing in it, a link keeps its text only (an old
+// generator's edition links every story to its source by absolute URL), an
+// image renders nothing, the lines are kept, and a long edition is cut to
+// digestPrevRunes on a word boundary.
+func TestDigestPrevText(t *testing.T) {
+	got := digestPrevText(ttsEdition)
+	const want = "Top: Lo esencial del día.\n\nTecnología\n\nEl cierre de la planta — Cierra en marzo. (Feed One)\n\nTambién:\n\n- Una menor (Feed Two)"
+	if got != want {
+		t.Fatalf("digestPrevText =\n%q\nwant\n%q", got, want)
+	}
+	for _, leak := range []string{"audio", "tts", "assets", "m4a", "4.2", "#41", "./#"} {
+		if strings.Contains(got, leak) {
+			t.Errorf("the text holds %q: %q", leak, got)
+		}
+	}
+	rss := digestPrevText(`<h3>Tecnología</h3><p><b><a href="https://example.com/cierre">El cierre</a></b> — Cierra. ` +
+		`<img src="https://example.com/c.png" alt="Un gráfico"></p><ul><li><a href="./#7">Una menor</a> (Feed Two)</li></ul>`)
+	if want := "Tecnología\n\nEl cierre — Cierra.\n\n- Una menor (Feed Two)"; rss != want {
+		t.Fatalf("an edition with absolute links and an image:\n%q\nwant\n%q", rss, want)
+	}
+	// D166: an edition as long as the production ones is kept whole,
+	// its last story included: the new editions of 2026-10-24/25 ran 6,170 to
+	// 6,671 characters and the old generator's 8,725, whose repeat story sat
+	// past a 6,000 cut, so the model never saw it.
+	var stories strings.Builder
+	for i := range 25 {
+		fmt.Fprintf(&stories, "<p><strong><a href=\"./#%d\">Historia %d</a></strong> — %s</p>", i, i, strings.Repeat("dato ", 66))
+	}
+	whole := digestPrevText(stories.String())
+	if n := utf8.RuneCountInString(whole); n < 8500 || strings.HasSuffix(whole, "…") || !strings.Contains(whole, "Historia 24 —") {
+		t.Fatalf("a production-sized edition: %d runes, cut %v; want it whole, its last story included", n, strings.HasSuffix(whole, "…"))
+	}
+	long := digestPrevText("<p>" + strings.Repeat("palabra ", 2000) + "</p>")
+	if n := utf8.RuneCountInString(long); n > digestPrevRunes+1 || n < digestPrevRunes-8 || !strings.HasSuffix(long, " palabra…") {
+		t.Fatalf("a long edition: %d runes, ends %q; want at most %d on a word boundary with …", n, long[len(long)-20:], digestPrevRunes)
+	}
+	if digestPrevText("") != "" || digestPrevText(`<p><audio controls src="/assets/ab/x.m4a"></audio></p>`) != "" {
+		t.Error("an edition with no text has a text")
+	}
+}
+
+// D164: the previous edition is the digest feed's own newest
+// article fetched within the 72 hours before the span's end. An edition with
+// no text is none.
+func TestReadDigestPrev(t *testing.T) {
+	d, _ := setupTestDB(t)
+	seedDigestTransform(t, "digest", digestSpec)
+	now := time.Date(2026, 11, 10, 7, 0, 0, 0, time.UTC)
+	dg := &Feed{Title: "Resumen", URL: "digest:spanish?lang=Spanish", Tag: "digest", Ingest: ingest.Digest}
+	es := &Feed{Title: "Uno", URL: "https://example.com/1.xml", Tag: "spanish"}
+	for _, f := range []*Feed{dg, es} {
+		if err := d.AddFeed(f); err != nil {
+			t.Fatal(err)
+		}
+	}
+	read := func(s digestSpan) *aitx.Previous {
+		t.Helper()
+		var prev *aitx.Previous
+		if err := withDBCtx(context.Background(), false, func(ctx context.Context, db *DB) (err error) {
+			prev, err = readDigestPrev(ctx, db, dg.id, s)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return prev
+	}
+	edition := func(at time.Time, title string) {
+		putArticlesAt(t, at.Unix(), &Item{Feed: dg, Title: title, Content: "<p>" + title + " text</p>"})
+	}
+	live := liveSpan(now, &engine.Checkpoint{ID: -1, At: now.Add(-24 * time.Hour).Unix()})
+	if p := read(live); p != nil {
+		t.Fatalf("no edition stored: prev %+v", p)
+	}
+	edition(now.Add(-72*time.Hour-time.Second), "Stale")
+	if p := read(live); p != nil {
+		t.Fatalf("an edition past the 72-hour floor: prev %+v", p)
+	}
+	edition(now.Add(-72*time.Hour), "Floor")
+	putArticlesAt(t, now.Add(-2*time.Hour).Unix(), &Item{Feed: es, Title: "Another feed's", Content: "<p>x</p>"})
+	if p := read(live); p == nil || *p != (aitx.Previous{Title: "Floor", Text: "Floor text"}) {
+		t.Fatalf("prev %+v, want the edition at the floor", p)
+	}
+	edition(now.Add(-time.Hour), "Newest")
+	if p := read(live); p == nil || p.Title != "Newest" {
+		t.Fatalf("prev %+v, want the newest", p)
+	}
+	// The newest edition with no text is none: no older one stands in.
+	putArticlesAt(t, now.Unix(), &Item{Feed: dg, Title: "Empty", Content: `<p><audio src="/assets/ab/x.m4a"></audio></p>`})
+	if p := read(live); p != nil {
+		t.Fatalf("an edition with no text: prev %+v", p)
 	}
 }

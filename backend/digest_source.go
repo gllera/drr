@@ -49,6 +49,12 @@ const (
 	// digestSummaryRunes and digestContentRunes cut a story's text.
 	digestSummaryRunes = 400
 	digestContentRunes = 600
+	// digestPrevRunes cuts the previous edition's text in a window's header
+	// (D164): a whole edition, at most about 3k tokens. Raised from 6,000
+	// (D166): the editions of 2026-10-24/25 ran 6,170 to 6,671
+	// characters and the old generator's 8,725, so 6,000 cut their last
+	// section, and a replay repeated the story that sat past the cut.
+	digestPrevRunes = 12000
 	// digestPageSize is how many articles one engine page lists.
 	digestPageSize = 500
 )
@@ -198,37 +204,71 @@ func digestCheckpoint(ctx context.Context, db *DB, feedID int) (engine.Checkpoin
 // feed's checkpoint cp: its at is at or after due.
 func digestPublished(cp engine.Checkpoint, due time.Time) bool { return cp.At >= due.Unix() }
 
-// digestSource is one article of a window, as the model is shown it.
+// digestSource is one article of a window, as the model is shown it, and
+// its fetched_at, which bounds the window's period (D164) and is
+// not sent per article.
 type digestSource struct {
 	ID                      int64
 	Feed, Title, Link, Text string
+	FetchedAt               int64
 }
 
-// digestWindow is what an edition covers. After is the checkpoint's id (-1
-// for a preview's), Upto the store's last id read before listing, Since the
-// fetched_at floor; Sources are oldest first.
+// digestWindow is what an edition covers. After is the span's lower id
+// bound (-1 for a preview's), Upto the window's last id, Since the fetched_at
+// floor; Sources are oldest first. From and To are the period the header
+// names, From never after the oldest listed article's fetched_at, and Prev
+// the previous edition, nil with none (D164), which the caller reads
+// in the same session (readDigestPrev).
 type digestWindow struct {
 	After, Upto, Since int64
+	From, To           time.Time
+	Prev               *aitx.Previous
 	Sources            []digestSource
+}
+
+// digestSpan is what a window read covers: the articles with id above After
+// up to the store's LastID, read first, fetched at or after Since, and the
+// period From to To its header names (D164).
+type digestSpan struct {
+	After    int64
+	Since    int64
+	From, To time.Time
+}
+
+// liveSpan is the span of a window read now. With cp, a send's: (C, L] with C
+// cp's id and fetched_at within the 72-hour floor, its period from cp's at
+// (the previous due instant) floored the same way, to now. With cp nil, a
+// preview's: the last 24 hours, whatever the checkpoint says.
+func liveSpan(now time.Time, cp *engine.Checkpoint) digestSpan {
+	floor := now.Add(-digestFloor)
+	s := digestSpan{After: -1, Since: floor.Unix(), From: floor, To: now}
+	if cp == nil {
+		s.From = now.Add(-digestFresh)
+		s.Since = s.From.Unix()
+		return s
+	}
+	s.After = cp.ID
+	if at := time.Unix(cp.At, 0); at.After(floor) {
+		s.From = at
+	}
+	return s
 }
 
 // readDigestWindow reads the articles of the feeds tagged with one of p's
 // tags or listed in its feeds (D161; an id that is no feed is skipped), or of
-// every feed when p names neither (D162),
-// with id in (C, L] and fetched_at at or after the floor, oldest first,
-// inside the caller's read session. C is the feed's checkpoint cp (its id may
-// be -1: nothing covered yet) and L the store's last id; the floor is 72
-// hours back. With cp nil, a preview's, the window is the last 24 hours
-// instead of (C, L]: a fetch reads it only once the feed is seeded. Feeds
-// tagged "digest" and every feed whose effective ingest is #digest are left
-// out. More than digestMaxArticles is an error.
-func readDigestWindow(ctx context.Context, db *DB, p digestParams, now time.Time, cp *engine.Checkpoint) (digestWindow, error) {
-	w := digestWindow{After: -1, Since: now.Add(-digestFloor).Unix()}
-	if cp != nil {
-		w.After = cp.ID
-	} else {
-		w.Since = now.Add(-digestFresh).Unix()
-	}
+// every feed when p names neither (D162), with id in (C, L] and fetched_at
+// at or after the floor, oldest first, inside the caller's read session. C is
+// s's After (-1: nothing covered yet), L the store's last id and the floor
+// s's Since (liveSpan says what a send's and a preview's are). A fetch reads
+// it only once the feed is seeded. Feeds tagged "digest" and every feed whose
+// effective ingest is #digest are left out. More than digestMaxArticles is an
+// error. The window's
+// From is the earlier of s's From and the oldest listed article's fetched_at
+// (D164): a checkpoint set by hand at a cutover stamps its at with the
+// time of the call, which may be later than articles its id leaves in the
+// window, and the header's period must hold every article it lists.
+func readDigestWindow(ctx context.Context, db *DB, p digestParams, s digestSpan) (digestWindow, error) {
+	w := digestWindow{After: s.After, Since: s.Since, From: s.From, To: s.To}
 	last, err := db.Tx().LastID(ctx)
 	if err != nil {
 		return w, err
@@ -271,7 +311,13 @@ func readDigestWindow(ctx context.Context, db *DB, p digestParams, now time.Time
 		for _, a := range page.Articles {
 			newestFirst = append(newestFirst, digestSource{
 				ID: a.ID, Feed: titles[a.FeedID], Title: a.Title, Link: a.Link, Text: digestText(a.Summary, a.Content),
+				FetchedAt: a.FetchedAt,
 			})
+			// Every listed article, not only the lowest id: an imported
+			// store's fetched_at may dip.
+			if at := time.Unix(a.FetchedAt, 0); at.Before(w.From) {
+				w.From = at
+			}
 		}
 		if page.NextCursor == nil {
 			break
@@ -281,6 +327,39 @@ func readDigestWindow(ctx context.Context, db *DB, p digestParams, now time.Time
 	slices.Reverse(newestFirst)
 	w.Sources = newestFirst
 	return w, nil
+}
+
+// readDigestPrev is the previous edition a window of the digest feed feedID
+// shows over s (D164): the feed's newest article fetched within the
+// 72 hours before s's end, To; nil with none, or when its text is empty. It
+// runs inside the caller's read session, the window's.
+func readDigestPrev(ctx context.Context, db *DB, feedID int, s digestSpan) (*aitx.Previous, error) {
+	since := s.To.Add(-digestFloor).Unix()
+	q := engine.ArticleQuery{FeedIDs: []int{feedID}, Limit: 1, Since: &since}
+	page, err := db.Tx().ListArticles(ctx, q)
+	if err != nil || len(page.Articles) == 0 {
+		return nil, err
+	}
+	a := page.Articles[0]
+	text := digestPrevText(a.Content)
+	if text == "" {
+		return nil, nil
+	}
+	return &aitx.Previous{Title: a.Title, Text: text}, nil
+}
+
+// digestPrevText is the previous edition's text for the model (D164):
+// its stored HTML as plain text, cut to digestPrevRunes on a word boundary.
+// It is rendered bare (htmlTextBare): the lines drr_get_article's htmlText
+// keeps, but a link only as its text and no image, since source URLs and
+// image alts tell the model nothing about which stories were told and would
+// spend the budget (an old generator's edition links every story by absolute
+// URL). A narration step's markup leaves nothing either: no attribute is
+// printed, so data-tts and data-tts-t are dropped, and an <audio> with no
+// fallback text renders nothing.
+func digestPrevText(html string) string {
+	text, _ := htmlTextBare(html, articleTextBudget(digestPrevRunes))
+	return cutWords(strings.TrimSpace(text), digestPrevRunes)
 }
 
 // digestText is a story's text for the model: the summary as plain text cut

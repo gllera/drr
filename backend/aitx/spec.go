@@ -55,12 +55,22 @@ Instructions:
 
 // digestPreamble leads a digest's system prompt (D159): the
 // model writes one edition over a numbered window, and a ref field
-// takes an article's number.
-const digestPreamble = `You write one edition of a daily digest for a personal RSS reader. The user message lists the
-window's articles, each starting with its number in brackets, then its feed and title, then a
-short text. A field of type ref takes the number of one listed article, never a URL or a title.
-Write every text field in the output language the user message names, headings and labels
-included. Answer only through the given schema.
+// takes an article's number. Its second paragraph is the rule for the
+// header's period and previous edition (D164), in the wording a live
+// test on the operator's store settled: "same subject" dropped a different
+// event on the same subject, "same event" did not.
+const digestPreamble = `You write one edition of a daily digest for a personal RSS reader. The user message opens with a
+header (the output language, the edition's date, the article count, the period the window covers
+and, when there is one, the previous edition), then lists the window's articles, each starting
+with its number in brackets, then its feed and title, then a short text. A field of type ref
+takes the number of one listed article, never a URL or a title. Write every text field in the
+output language the user message names, headings and labels included.
+The header names the period the window covers: speak of it by its real length (a day is the
+day), never as a week. When the header carries the previous edition, an article reporting the
+same event as one of its stories is a repeat: leave it out unless it adds a real new
+development, and then tell that development and say what changed. Only the same event counts: a
+different event on the same subject (another report, incident, product or company move) is new
+and is told as usual. Answer only through the given schema.
 `
 
 // Use is what a transform's card is for (D156).

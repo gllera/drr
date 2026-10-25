@@ -409,12 +409,46 @@ title: '{{.date}} ({{.count}})'
 `
 
 // digestPreambleWant is the digest preamble, pinned byte for byte.
-const digestPreambleWant = `You write one edition of a daily digest for a personal RSS reader. The user message lists the
-window's articles, each starting with its number in brackets, then its feed and title, then a
-short text. A field of type ref takes the number of one listed article, never a URL or a title.
-Write every text field in the output language the user message names, headings and labels
-included. Answer only through the given schema.
+const digestPreambleWant = `You write one edition of a daily digest for a personal RSS reader. The user message opens with a
+header (the output language, the edition's date, the article count, the period the window covers
+and, when there is one, the previous edition), then lists the window's articles, each starting
+with its number in brackets, then its feed and title, then a short text. A field of type ref
+takes the number of one listed article, never a URL or a title. Write every text field in the
+output language the user message names, headings and labels included.
+The header names the period the window covers: speak of it by its real length (a day is the
+day), never as a week. When the header carries the previous edition, an article reporting the
+same event as one of its stories is a repeat: leave it out unless it adds a real new
+development, and then tell that development and say what changed. Only the same event counts: a
+different event on the same subject (another report, incident, product or company move) is new
+and is told as usual. Answer only through the given schema.
 `
+
+// D164: every digest transform's system prompt carries the rule
+// that a live test on the operator's store settled: the period by its real
+// length, and a repeat of the previous edition left out unless it brings a
+// real new development, where only the same event is a repeat. A first
+// wording ("same subject") dropped a different event on the same subject;
+// this one, word for word, did not.
+func TestDigestPreambleRepeatRule(t *testing.T) {
+	const rule = "The header names the period the window covers: speak of it by its real length " +
+		"(a day is the day), never as a week. When the header carries the previous edition, an article " +
+		"reporting the same event as one of its stories is a repeat: leave it out unless it adds a real " +
+		"new development, and then tell that development and say what changed. Only the same event " +
+		"counts: a different event on the same subject (another report, incident, product or company " +
+		"move) is new and is told as usual."
+	tr, err := Parse("digest", []byte(digestSpec))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(strings.Fields(tr.System()), " "); !strings.Contains(got, rule) {
+		t.Fatalf("the digest system prompt lacks the repeat rule:\n%s", tr.System())
+	}
+	for _, other := range []string{systemPreamble, summaryPreamble} {
+		if strings.Contains(other, "previous edition") {
+			t.Errorf("a non-digest preamble carries the digest's rule:\n%s", other)
+		}
+	}
+}
 
 func TestParseDigestUse(t *testing.T) {
 	tr, err := Parse("digest", []byte(digestSpec))
