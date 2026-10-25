@@ -1194,6 +1194,10 @@ async function init() {
       const target = e.target as HTMLElement
       const tag = target.tagName
       if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || target.isContentEditable) return
+      // Ctrl/⌘/Alt combinations are the browser's, never the reader's keymap:
+      // page zoom (+/-/=), reload, find, print, bookmark, the location bar
+      // on every surface (D156).
+      if (e.ctrlKey || e.metaKey || e.altKey) return
       // The two SURFACE-AGNOSTIC keys, ahead of the per-surface maps below.
       // `/` is search (RDR8): on the list it toggles the bar, and from the reader
       // it switches to the list in search mode — search is a list filter mode, so
@@ -1265,11 +1269,6 @@ async function init() {
             return
          }
       }
-      // Ctrl/⌘ with +/-/= is the browser's own page zoom — never the reader's
-      // text size, which would otherwise change both at once. Ctrl/⌘+R is its
-      // reload, never the summary switch (D156).
-      if ((e.ctrlKey || e.metaKey || e.altKey) && (e.key === "+" || e.key === "=" || e.key === "-" || e.key === "r"))
-         return
       const action = KEY_ACTIONS[e.key]
       if (action) {
          e.preventDefault()

@@ -4567,6 +4567,39 @@ describe("list cycle keys — W/S and ↑/↓ step the filter on the list too", 
       }
    })
 
+   // D156 (D157, modifiers are the browser's): on the list surface too, every Ctrl/⌘/Alt combination is the
+   // browser's: no cycle, no row step, no pane toggle, nothing prevented.
+   it("leaves Ctrl/⌘/Alt combinations to the browser on the list", async () => {
+      await boot()
+      nav.getFilterEntries.mockReturnValue(["", "news", "7"])
+      nav.cycleToken.mockClear()
+      nav.applyFilter.mockClear()
+      list.moveSelection.mockClear()
+      const combos: [string, KeyboardEventInit][] = [
+         ["w", { ctrlKey: true }],
+         ["s", { metaKey: true }],
+         ["ArrowUp", { ctrlKey: true }],
+         ["ArrowDown", { ctrlKey: true, shiftKey: true }],
+         ["a", { ctrlKey: true }],
+         ["d", { altKey: true }],
+         ["ArrowLeft", { altKey: true }],
+         ["ArrowRight", { altKey: true }],
+         ["l", { ctrlKey: true }],
+         ["/", { ctrlKey: true }],
+         ["?", { metaKey: true }],
+      ]
+      for (const [k, mods] of combos) {
+         const e = new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true, ...mods })
+         document.dispatchEvent(e)
+         expect([k, mods, e.defaultPrevented]).toEqual([k, mods, false])
+      }
+      await flush()
+      expect(nav.cycleToken).not.toHaveBeenCalled()
+      expect(nav.applyFilter).not.toHaveBeenCalled()
+      expect(list.moveSelection).not.toHaveBeenCalled()
+      expect(key("w").defaultPrevented).toBe(true)
+   })
+
    it("a single-lane rotation leaves the vertical keys to native scrolling", async () => {
       await boot()
       nav.getFilterEntries.mockReturnValue([""])
@@ -4927,6 +4960,24 @@ describe("reader keymap — + / - (text size)", () => {
       expect(key("+", { ctrlKey: true }).defaultPrevented).toBe(false)
       expect(key("-", { metaKey: true }).defaultPrevented).toBe(false)
       expect(localStorage.getItem("srr-reading")).toBeNull()
+   })
+
+   // Every Ctrl/⌘/Alt combination is the browser's (find, print, bookmark, a
+   // location bar), never the reader's single-letter keymap (D156).
+   it("leaves every Ctrl/⌘/Alt combination to the browser", async () => {
+      await boot()
+      hashTo("#3")
+      await flush()
+      const combos: [string, KeyboardEventInit][] = [
+         ["f", { ctrlKey: true }],
+         ["f", { metaKey: true }],
+         ["p", { ctrlKey: true }],
+         ["b", { ctrlKey: true }],
+         ["d", { altKey: true }],
+         ["r", { ctrlKey: true }],
+      ]
+      for (const [k, mods] of combos) expect([k, mods, key(k, mods).defaultPrevented]).toEqual([k, mods, false])
+      for (const k of ["f", "p", "b", "d"]) expect([k, key(k).defaultPrevented]).toEqual([k, true])
    })
 })
 
