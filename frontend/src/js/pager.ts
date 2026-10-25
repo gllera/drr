@@ -14,6 +14,7 @@
 import { buildContent, paintMasthead, stampContentHost, type ArticleRefs } from "./article-view"
 import { PACK_BASE } from "./base"
 import * as data from "./data"
+import * as digestRead from "./digest-read"
 import { el } from "./els"
 import { stampSrc, timeAgo } from "./fmt"
 import { setPager, type PagerSide } from "./gestures"
@@ -316,6 +317,8 @@ async function fillPage(s: PagerSide): Promise<void> {
       stampContentHost(refs.content, article)
       // inert: the preview never holds live audio/video (article-view §2).
       refs.content.replaceChildren(buildContent(article, PACK_BASE, { inert: true }))
+      // A digest edition's action, in the state the reader will paint it (D167).
+      digestRead.paint(refs.content, target)
       box.classList.add("srr-pager-filled")
    } catch {}
 }

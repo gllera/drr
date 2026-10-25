@@ -943,6 +943,19 @@ export function markLaneRead(): readstate.MarkLaneHandle | null {
    return readstate.markLane(v.spec.token, v.newestShown(), resident, (id, feed) => v.inLane(id, feed))
 }
 
+// A digest edition's window read in one op (D167): every id it covered,
+// whatever lane is open. The cards the reader knows (knownCard: the active
+// view's, else the card cache's) flip at once from their effective flags and
+// carry their feeds; the rest move with the answer's `changed`.
+export function markIdsRead(ids: readonly number[]): readstate.MarkIdsHandle {
+   const known: Array<{ id: number; f: number; read: boolean }> = []
+   for (const id of ids) {
+      const card = knownCard(id)
+      if (card !== undefined) known.push({ id, f: card.f, read: readstate.effectiveRead(card, card.rgen) })
+   }
+   return readstate.markIds(ids, known)
+}
+
 // After a refresh adopted a new gen (refresh.ts, outside the mutex): starts the
 // view's paging and returns at once (D35, §3.3). An ordered view pages newer
 // from its top range, a search's like any ordered lane's (D88: an after= page

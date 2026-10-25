@@ -903,7 +903,10 @@ drr writes the daily digest itself (D159). A **digest feed** is a feed whose ing
 `#digest`: once a day, at a time you choose, `drr serve` sends the Claude API one Message Batches
 request over a window of other feeds' articles and stores the answer as one article, the
 **edition**, in that feed. The edition is an ordinary article: it is read, saved, searched and
-kept like any other, and its story links open the cited articles in the reader. It needs the same
+kept like any other, and its story links open the cited articles in the reader. Below its body
+the reader offers "Mark the N articles of this digest read", which marks every article the edition
+was written from read in one action, cited or not, with an Undo (D167); an edition stored
+before this has no such action. It needs the same
 `ai-key-file` as the other AI features (see "AI transforms"). The toolbox script `drr-digest-gen`,
 which used to write the digest outside drr as an RSS feed, is retired: with it go its sudoers
 rule, its systemd units and the public directory it wrote.

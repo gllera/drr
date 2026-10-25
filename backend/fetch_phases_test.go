@@ -8,6 +8,7 @@ import (
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -376,7 +377,7 @@ func TestPrepareFeedEncodesEveryItemWithTheFeedStamp(t *testing.T) {
 				t.Fatalf("item %q has no prepared member", it.Title)
 			}
 			want := it.articleData(stamps[f])
-			if it.prep.Article != want {
+			if !reflect.DeepEqual(it.prep.Article, want) {
 				t.Errorf("item %q prepared as %+v, want %+v", it.Title, it.prep.Article, want)
 			}
 			raw, err := engine.EncodeMember(want)

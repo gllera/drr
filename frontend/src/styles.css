@@ -1685,6 +1685,38 @@ body.srr-playing .srr-snackbar {
    margin-top: 0;
 }
 
+/* A digest edition's action (D167): after the body, one press marks
+   every article of the edition's window read (article-view.ts digestAction,
+   digest-read.ts). Reader chrome, not prose: sans and semibold like the
+   summary switch, a thumb's height on the raised surface, a hairline between
+   it and the edition's last story. Done, it reads muted and takes no pointer;
+   it stays in the tab order (aria-disabled, not disabled). It sits below the
+   body, so no state of it moves the headline or the text above. */
+.srr-digest-read {
+   margin: 2rem 0 0;
+   padding-top: 1.4rem;
+   border-top: 1px solid var(--faint);
+   hyphens: manual;
+}
+.srr-digest-read-btn {
+   min-height: 2.5rem;
+   padding: 0.5rem 1rem;
+   border: 1px solid var(--border);
+   border-radius: 9px;
+   background: var(--surface-raised);
+   color: var(--fg);
+   font-family: var(--font-sans);
+   font-size: 0.8125rem;
+   font-weight: 600;
+   line-height: 1.25;
+   text-align: left;
+   cursor: pointer;
+   &[aria-disabled="true"] {
+      color: var(--muted);
+      cursor: default;
+   }
+}
+
 /* The summary card's hooks (D156): set by the stored `summary`
    transform's template (backend/mod/sanitize.go reDrrHook) and styled ONLY in
    the summary pane — a feed's own article can carry the same hooks through

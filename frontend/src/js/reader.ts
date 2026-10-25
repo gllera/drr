@@ -25,6 +25,7 @@ import * as data from "./data"
 import { el } from "./els"
 import { countBadge, stampSrc } from "./fmt"
 import { PACK_BASE } from "./base"
+import * as digestRead from "./digest-read"
 import { emptyStateEl } from "./empty-state"
 import * as model from "./model"
 import { restartAnimation } from "./motion"
@@ -379,6 +380,9 @@ export function render(o: IShowFeed) {
    mountedChron = nav.currentChron()
    mountedInstance = data.instance()
    mountedFeed = o.article.f
+   // A digest edition's action after the body (D167): its state and
+   // its press. A <button>, never audio/video, so no media index moves.
+   digestRead.wire(el.content, mountedChron, o.article.dw)
    if (mountedChron >= 0) {
       restoreMediaState(mountedInstance, mountedChron)
       // Tell the player what is on screen: a `play` in this article needs an

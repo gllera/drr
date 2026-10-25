@@ -3,6 +3,7 @@ package engine
 import (
 	"bytes"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -58,7 +59,7 @@ func TestAppendRowsAndMembersRoundTrip(t *testing.T) {
 	mustRead(t, s, func(tx *Tx) error {
 		for i, id := range r.IDs {
 			got, ok, err := tx.Article(ctx, id)
-			if err != nil || !ok || got != in[i] {
+			if err != nil || !ok || !reflect.DeepEqual(got, in[i]) {
 				t.Errorf("Article(%d) = %+v, %v, %v; want %+v", id, got, ok, err, in[i])
 			}
 		}

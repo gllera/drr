@@ -75,6 +75,11 @@ func (o *FetchCmd) commitFeed(ctx context.Context, res *fetchResults, pools *fet
 	for _, it := range items {
 		it.watch = res.watch.Match(it.Title, it.Content, it.Lang)
 	}
+	// A #digest edition's member records its window (D167), built
+	// here with the others, before the session begins.
+	if dd := rec.feed.digestDone; dd != nil {
+		dd.markEdition(items)
+	}
 	stamp := max(time.Now().UTC().Unix(), res.stampFloor.Load())
 	if err := o.prepareFeed(items, stamp, pools); err != nil {
 		return feedCommit{}, err

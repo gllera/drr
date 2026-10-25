@@ -11,6 +11,7 @@
 // what keeps the module graph acyclic; the shared DOM reference map lives in the
 // leaf els.ts for the same reason.
 import * as data from "./data"
+import * as digestRead from "./digest-read"
 import { closeDialog, showDialog, topDialog, type DialogOpts } from "./dialog"
 import { showShortcutsDialog } from "./dropdown"
 import { el } from "./els"
@@ -1039,6 +1040,8 @@ async function init() {
       showSnackbar,
       hideSnackbar,
    })
+   // A digest edition's action shares mark all read's Undo snackbar (D167).
+   digestRead.setup({ showSnackbar, hideSnackbar })
    // The management dialogs' outcome notice is the snackbar (no action).
    setNotice((text) => showSnackbar(text))
 

@@ -70,6 +70,8 @@ it.
 `app.ts` (boot, the command mutex `guard`, the session prompt), `effects.ts` (every paint that
 projects `model.ts` atoms), `list.ts` and `empty-state.ts`, `reader.ts` and `article-view.ts` (an article with a summary, `s` in its member, opens on
 its Summary | Original switch, `summarizedContent`; `r` toggles it, D156),
+`digest-read.ts` (a digest edition's "Mark the N articles of this digest read" after its body, `dw` in
+its member: its done state and Undo, over the outbox's id-set op, D167),
 `menus.ts` and `dropdown.ts` (the settings and mark menus, the reader's cards), `dialog.ts` (the
 one modal mechanism, D127), `picker.ts` (the lane sheet and its two faces, D82–D84, D97),
 `lane-swipe.ts`, `search-ui.ts`, `pager.ts`, `pin-ui.ts` and `pin.ts` (★ Saved articles' assets
@@ -89,7 +91,9 @@ Leaves: `model.ts` and `signals.ts` (the reactive store), `keys.ts` (every stora
 
 ## Rules
 
-- **Read state** is the server's flags, plus the overlay, plus the outbox. Cards are immutable: a
+- **Read state** is the server's flags, plus the overlay, plus the outbox. The outbox's lane queue
+  holds mark all read's lane ops and a digest's id-set ops (`{ids}`, sent alone as `POST /api/read`,
+  D167), both undone from their answer's `changed`. Cards are immutable: a
   card's effective flag is the overlay's when the card is older than the overlay entry. An
   acknowledgement lowers an entry to the response's `rgen` unless its id was marked again since;
   a dropped entry restores the previous value. Marks made offline wait in the outbox; a 401 or an

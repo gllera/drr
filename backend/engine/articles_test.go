@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"log/slog"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -66,7 +67,7 @@ func TestListArticlesReturnsFullRecords(t *testing.T) {
 	appendAt(t, s, 1000, nil, in)
 	in.FetchedAt = 1000
 	p := list(t, s, ArticleQuery{Limit: 10})
-	if len(p.Articles) != 1 || p.Articles[0].ArticleData != in || p.Articles[0].ID != 0 {
+	if len(p.Articles) != 1 || !reflect.DeepEqual(p.Articles[0].ArticleData, in) || p.Articles[0].ID != 0 {
 		t.Errorf("page = %+v, want %+v", p.Articles, in)
 	}
 }

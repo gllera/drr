@@ -259,6 +259,10 @@ type Item struct {
 	// queueSummary marks an item of a batch-mode ticked feed to be queued for
 	// a summary in its feed's session (D158).
 	queueSummary bool
+	// digestWindow is a #digest edition's window ids (D167), set by
+	// its feed's write session from the feed's digestDone (markEdition),
+	// stored as the member's "dw"; nil on every other item.
+	digestWindow []int64
 	// prep is the article's encoded and compressed member, built by its
 	// feed's worker (prepareFeed) before the feed's write session (spec §3.3
 	// step 1, D75), which appends it.
@@ -273,14 +277,15 @@ type Item struct {
 // stored as, stamped with its batch's fetched_at.
 func (it *Item) articleData(fetchedAt int64) engine.ArticleData {
 	return engine.ArticleData{
-		FeedID:    it.Feed.id,
-		FetchedAt: fetchedAt,
-		Published: it.Published,
-		Title:     it.Title,
-		Link:      it.Link,
-		Content:   it.Content,
-		Lang:      it.Lang,
-		Summary:   it.Summary,
+		FeedID:       it.Feed.id,
+		FetchedAt:    fetchedAt,
+		Published:    it.Published,
+		Title:        it.Title,
+		Link:         it.Link,
+		Content:      it.Content,
+		Lang:         it.Lang,
+		Summary:      it.Summary,
+		DigestWindow: it.digestWindow,
 	}
 }
 

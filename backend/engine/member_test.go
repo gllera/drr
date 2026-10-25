@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"io"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -91,7 +92,7 @@ func TestPrepareIsDeterministicAndDecodes(t *testing.T) {
 		t.Errorf("Keys = %v", a.Keys)
 	}
 	got, isize, err := decodeMember(a.Member)
-	if err != nil || got != ad || isize != a.ISize {
+	if err != nil || !reflect.DeepEqual(got, ad) || isize != a.ISize {
 		t.Errorf("decodeMember = %+v, %d, %v", got, isize, err)
 	}
 }
@@ -146,7 +147,7 @@ func TestMemberSummaryRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got != ad {
+	if !reflect.DeepEqual(got, ad) {
 		t.Errorf("round trip = %+v, want %+v", got, ad)
 	}
 }
@@ -177,7 +178,7 @@ func TestSummarizedMember(t *testing.T) {
 		t.Error("output differs from Prepare of the record with its summary (D158)")
 	}
 	got, _, err := decodeMember(out)
-	if err != nil || got != withSum {
+	if err != nil || !reflect.DeepEqual(got, withSum) {
 		t.Errorf("decoded = %+v, %v; want %+v", got, err, withSum)
 	}
 	raw, _ := EncodeMember(withSum)
@@ -186,5 +187,32 @@ func TestSummarizedMember(t *testing.T) {
 	}
 	if _, _, _, err := SummarizedMember([]byte("junk"), "x"); err == nil {
 		t.Error("a corrupt member was accepted")
+	}
+}
+
+// D167: a #digest edition's window rides its member as "dw", after
+// every other key, and survives a decode and a summary's re-encode (D158's
+// late write); an article without one encodes no key
+// (TestMemberWithoutSummaryUnchanged pins those bytes).
+func TestMemberDigestWindow(t *testing.T) {
+	ad := ArticleData{FeedID: 4, FetchedAt: 2, Content: "<p>d</p>", DigestWindow: []int64{0, 7, 9}}
+	b, err := EncodeMember(ad)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := `{"f":4,"a":2,"c":"<p>d</p>","dw":[0,7,9]}`; string(b) != want {
+		t.Errorf("got %s, want %s", b, want)
+	}
+	p := prepT(t, ad)
+	got, _, err := decodeMember(p.Member)
+	if err != nil || !reflect.DeepEqual(got, ad) {
+		t.Errorf("round trip = %+v, %v; want %+v", got, err, ad)
+	}
+	out, _, _, err := SummarizedMember(p.Member, "<p>s</p>")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, _, err = decodeMember(out); err != nil || !slices.Equal(got.DigestWindow, ad.DigestWindow) {
+		t.Errorf("after a summary's re-encode dw = %v, %v; want %v", got.DigestWindow, err, ad.DigestWindow)
 	}
 }

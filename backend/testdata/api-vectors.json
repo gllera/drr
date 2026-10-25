@@ -18,7 +18,7 @@
         "last_ok": 0,
         "fail_streak": 0,
         "last_new": 0,
-        "cb": 329,
+        "cb": 344,
         "ab": 0
       },
       "1": {
@@ -237,7 +237,13 @@
           "f": 0,
           "a": 1700000300,
           "t": "Late news",
-          "c": "\u003cp\u003elate\u003c/p\u003e"
+          "c": "\u003cp\u003elate\u003c/p\u003e",
+          "dw": [
+            0,
+            2,
+            5,
+            9
+          ]
         }
       },
       {
@@ -287,7 +293,7 @@
             "last_ok": 0,
             "fail_streak": 0,
             "last_new": 0,
-            "cb": 329,
+            "cb": 344,
             "ab": 0,
             "total": 5,
             "unread": 3
@@ -1374,6 +1380,23 @@
     },
     {
       "method": "GET",
+      "url": "/api/article/12?i=INSTANCE",
+      "status": 200,
+      "response": {
+        "f": 0,
+        "a": 1700000300,
+        "t": "Late news",
+        "c": "\u003cp\u003elate\u003c/p\u003e",
+        "dw": [
+          0,
+          2,
+          5,
+          9
+        ]
+      }
+    },
+    {
+      "method": "GET",
       "url": "/api/article/5?i=INSTANCE",
       "status": 410,
       "response": {
@@ -1916,7 +1939,7 @@
             "last_ok": 0,
             "fail_streak": 0,
             "last_new": 0,
-            "cb": 329,
+            "cb": 344,
             "ab": 0,
             "total": 5,
             "unread": 0

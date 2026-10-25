@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import type { LaneRecord } from "./outbox"
 import { FakeServer, type NewArticle } from "./testkit/fake-server"
 import { refreshVia } from "./testkit/refresh"
 
@@ -587,6 +588,49 @@ describe("storage and other tabs", () => {
    })
 })
 
+// An op that covers a read entry already in flight takes it over: a later
+// record's reload must not put the in-flight entry back in the queue, or a
+// kept failure of that request would send it again after the op and undo the
+// op's read on the server (D167 review; lane ops had the same edge).
+describe("an op covering a read entry in flight (D167)", () => {
+   async function coverInFlight(record: () => LaneRecord): Promise<LaneRecord> {
+      await boot()
+      outbox.recordRead([e(4, 0, true)], false) // Y = 4: unread, in flight below
+      const held = s.hold(/^POST \/api\/read\?/)
+      const done = outbox.flush()
+      await vi.waitFor(() => expect(s.requests).toHaveLength(1))
+      const rec = record()
+      expect([...rec.covered.keys()]).toEqual([4])
+      outbox.recordRead([e(1)], true) // a later record: its reload takes storage, which no longer holds Y
+      expect([...outbox.pendingRead().keys()]).toEqual([1])
+      s.failNext(/^POST \/api\/read\?/, { status: 409 }) // kept
+      held.release()
+      await done
+      expect([...outbox.pendingRead().keys()]).toEqual([1])
+      s.requests.length = 0
+      await outbox.flush()
+      return rec
+   }
+
+   it("an id-set op: the op's read is the last word on Y", async () => {
+      await coverInFlight(() => outbox.recordIds([4, 6]))
+      expect(sent()).toEqual([
+         ["POST /api/read?i=inst-1", { ids: [4, 6], read: true }],
+         ["POST /api/read?i=inst-1", { ids: [1], read: true }],
+      ])
+      expect(s.articles.find((a) => a.id === 4)?.read).toBe(true)
+   })
+
+   it("a lane op: the same", async () => {
+      await coverInFlight(() => outbox.recordLane({ lane: "f:0", upto: 9 }, (_id, f) => f === 0))
+      expect(sent()).toEqual([
+         ["POST /api/read/lane?i=inst-1", { lane: "f:0", upto: 9 }],
+         ["POST /api/read?i=inst-1", { ids: [1], read: true }],
+      ])
+      expect(s.articles.find((a) => a.id === 4)?.read).toBe(true)
+   })
+})
+
 describe("triggers and cancel", () => {
    it("flushes 1 s after the last record", async () => {
       await boot()
@@ -639,5 +683,97 @@ describe("triggers and cancel", () => {
       outbox.recordRead([e(4, 0, false)], true)
       expect(outbox.cancelLane(rec)).toBe(true)
       expect(outbox.pendingRead().get(4)).toEqual({ read: true, feed: 0, wasRead: false })
+   })
+})
+
+// D167: a digest edition's "mark these read" is an id-set op, {ids}, in
+// the lane queue: recorded, covered, persisted, flushed, cancelled and answered
+// as a lane op is, its request POST /api/read {ids, read: true} sent alone, so
+// its answer is its own.
+describe("an id-set op (D167)", () => {
+   it("covers the queued entries of exactly its ids, read and unread, keeps them on its record and persists as {ids}", async () => {
+      await boot()
+      outbox.recordRead([e(1), e(8)], true)
+      outbox.recordRead([e(4, 0, true), e(9, 1, true)], false)
+      const rec = outbox.recordIds([8, 4, 6, 4])
+      expect(rec.op).toEqual({ ids: [4, 6, 8] })
+      expect([...rec.covered]).toEqual([
+         [4, { read: false, feed: 0, wasRead: true }],
+         [8, { read: true, feed: 0, wasRead: false }],
+      ])
+      expect([...outbox.pendingRead().keys()]).toEqual([1, 9])
+      expect(outbox.pendingLaneRecords()).toEqual([rec])
+      expect(stored()).toMatchObject({ lane: [{ ids: [4, 6, 8] }] })
+   })
+
+   it("is sent alone, in the lane queue's order and before the read entries, as POST /api/read with read true", async () => {
+      await boot()
+      outbox.recordRead([e(3)], true)
+      outbox.recordLane({ lane: "all", upto: 0 }, () => true)
+      const rec = outbox.recordIds([7, 5])
+      await outbox.flush()
+      expect(sent()).toEqual([
+         ["POST /api/read/lane?i=inst-1", { lane: "all", upto: 0 }],
+         ["POST /api/read?i=inst-1", { ids: [5, 7], read: true }],
+         ["POST /api/read?i=inst-1", { ids: [3], read: true }],
+      ])
+      await expect(rec.settled()).resolves.toMatchObject({ changed: [5, 7] })
+      expect(stored()).toBeNull()
+   })
+
+   it("a keepalive round sends it whole", async () => {
+      await boot()
+      outbox.recordIds([2, 4])
+      await outbox.flush({ keepalive: true })
+      expect(s.requests.map((r) => [r.body, r.keepalive])).toEqual([[{ ids: [2, 4], read: true }, true]])
+   })
+
+   it("loads from storage beside the lane ops, skipping a malformed one, and sends it under the stored i", async () => {
+      localStorage.setItem(
+         "drr-outbox",
+         JSON.stringify({
+            i: "inst-1",
+            read: {},
+            saved: [],
+            lane: [{ ids: [3, 1] }, { ids: [-1] }, { ids: "x" }, { ids: [] }, { lane: "all", upto: 0 }],
+         }),
+      )
+      stop = outbox.init()
+      expect(outbox.pendingLaneRecords().map((r) => r.op)).toEqual([{ ids: [1, 3] }, { lane: "all", upto: 0 }])
+      await outbox.inFlight()
+      expect(sent()).toEqual([
+         ["POST /api/read?i=inst-1", { ids: [1, 3], read: true }],
+         ["POST /api/read/lane?i=inst-1", { lane: "all", upto: 0 }],
+      ])
+   })
+
+   it("another tab's write keeps our record (its covered entries and its waiters) while the op is queued", async () => {
+      await boot()
+      outbox.recordRead([e(2)], true)
+      const rec = outbox.recordIds([2, 3])
+      otherTab({ i: "inst-1", read: { "7": [true, 1, false] }, saved: [], lane: [{ ids: [2, 3] }] })
+      expect(outbox.pendingLaneRecords()).toEqual([rec])
+      expect([...rec.covered.keys()]).toEqual([2])
+      await outbox.flush()
+      await expect(rec.settled()).resolves.toMatchObject({ changed: [2, 3] })
+   })
+
+   it("cancelLane removes it unsent and restores what it covered; a dropped one re-inserts them", async () => {
+      await boot()
+      outbox.recordRead([e(4, 0, true)], false)
+      const rec = outbox.recordIds([4, 6])
+      expect(outbox.cancelLane(rec)).toBe(true)
+      await expect(rec.settled()).resolves.toBeNull()
+      expect([...outbox.pendingRead().keys()]).toEqual([4])
+      expect(stored()).toMatchObject({ lane: [] })
+
+      const rec2 = outbox.recordIds([4])
+      s.failNext(/^POST \/api\/read\?/, { status: 400 })
+      await outbox.flush()
+      await expect(rec2.settled()).resolves.toBeNull()
+      expect(sent().map(([, b]) => b)).toEqual([
+         { ids: [4], read: true },
+         { ids: [4], read: false },
+      ])
    })
 })

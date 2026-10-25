@@ -98,7 +98,8 @@ failing: informational by the operator's decision (D77 (4)) until the store pass
   Batches request at the due time over a window of the tagged and listed feeds' articles (numbered, with
   their summaries or text), through a stored `use: digest` transform, and stores the answer as
   one article when the batch ends. A story is a `ref` field, the number of a window article that
-  drr resolves, so its link is `./#<id>` and the reader opens that article in place. The `digest-*`
+  drr resolves, so its link is `./#<id>` and the reader opens that article in place. The edition's
+  member records its window's ids (`dw`), which the reader marks read in one action (D167). The `digest-*`
   settings are configuration only (own cap and model, same `ai-key-file`); at most 2 paid
   attempts a day per feed, failures through the fail streak and `notify-after`; previews are live
   calls. Setup: `docs/SELF-HOSTING.md` section 10.

@@ -2138,6 +2138,26 @@ describe("the marks (§7.4)", () => {
       expect(h.flipped).toBe(3) // 4 (its queued unread), 7 and 10
    })
 
+   // D167: a digest edition's action marks its window read in one op.
+   it("markIdsRead flips the cards it knows at once and posts exactly the window's ids, read (D167)", async () => {
+      await boot()
+      await nav.switchFilter("") // all holds every card, so each flip carries its feed
+      const badge = nav.feedUnread(0) // 3, 6 and 9
+      const h = nav.markIdsRead([9, 3, 2, 40]) // 2 is read already; no card is 40
+      expect(h.flipped).toBe(2)
+      expect([3, 9, 2].map(nav.isRead)).toEqual([true, true, true])
+      expect(nav.isRead(6)).toBe(false)
+      expect(outbox.pendingLaneRecords().map((r) => r.op)).toEqual([{ ids: [2, 3, 9, 40] }])
+      s.requests.length = 0
+      await outbox.flush()
+      expect(s.requests.filter((r) => r.method === "POST").map((r) => [r.url, r.body])).toEqual([
+         ["/api/read?i=inst-1", { ids: [2, 3, 9, 40], read: true }],
+      ])
+      expect(nav.feedUnread(0)).toBe(badge - 2) // the answer's counts
+      await expect(h.settled()).resolves.toBe(true)
+      expect([3, 9].map(nav.isRead)).toEqual([true, true])
+   })
+
    it("flips the resident cards of every range below the newest shown, a disjoint one included", async () => {
       await load(big(250))
       await boot()

@@ -110,6 +110,7 @@ are in [`backend/docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md). Read the section 
   batch request and the live call), `digestFlags`, `procDigest` and `procDigestServe` in `ai.go`
   (`digest-*`), `summary_usage.go`'s `AddDayTokens("digest", …)`, `digest_fetch.go` (`fetchDigest`:
   the first fetch's seed, the batch lifecycle, the ledger's orphan sweep, the edition item,
+  `markEdition`, which gives it its window's ids before `commitFeed` prepares it (D167),
   `commitDigest` inside `commitFeed`'s session, and `skipDigestFeeds`, which `fetch_loop.go`'s
   snapshot calls) and `engine/digest.go` (the attempts row and the seed's `LastIDFetchedBy`). The
   reader half is the `./#<id>` route link in `frontend/src/js/sanitize.ts`.
@@ -314,7 +315,12 @@ Spec §2.3, §3.3–§3.5 and §2.6 have the reasons; these are the rules an ord
   changed or was removed is not one. Summarize is refused on a `#digest` feed. Spent attempts make every cycle until the next
   due instant an error that spends nothing, so the fail streak reaches `notify-after`. The edition
   item: GUID `ingest.Hash("drr-digest:<feed id>:<D>:<batch id>")`, published at D's due instant,
-  no link, the transform's title else `Digest — <D>`. A `ref` (`ref`/`ref?`, digest transforms
+  no link, the transform's title else `Digest — <D>`. **The edition records its window**
+  (D167): its member's `dw` (`ArticleData.DigestWindow`) is every id of the spec's `Arts`,
+  cited or not, in the window's order, which the reader marks read in one action. The ids ride
+  `digestDone`, never the item through the pipe: `commitFeed` gives them to the item whose GUID is
+  the edition's (no step may change a GUID) before it prepares the members, so no external step
+  can drop or forge them, and no other article has one; an edition stored before has none. A `ref` (`ref`/`ref?`, digest transforms
   only) is the number of a window article: 0, above N, negative or a string rejects the whole answer
   (`unknown-id`) and counts an attempt; the story renders from the metadata recorded at send, so
   an article that expired meanwhile still renders, its `href` the usual `./#<id>`. The `digest-*`

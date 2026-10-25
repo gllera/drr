@@ -155,6 +155,11 @@ var vecBatches = []struct {
 	}},
 }
 
+// vecWindows are the members that carry a #digest edition's window
+// (D167): article 12 stands for an edition whose window held 0, 2, 5
+// (gone since) and 9, so GET /api/article/12 pins the wire's "dw".
+var vecWindows = map[int64][]int64{12: {0, 2, 5, 9}}
+
 // The script: GETs, then POSTs applied in order, then GETs that see them. A
 // header value's $ETAG is the ETag of the last response that carried one.
 var vecScript = []vectorRequest{
@@ -192,6 +197,7 @@ var vecScript = []vectorRequest{
 	{Method: "GET", URL: "/api/list?lane=search&q=apple&i=INSTANCE", Status: 400},
 	{Method: "GET", URL: "/api/article/0?i=INSTANCE", Status: 200},
 	{Method: "GET", URL: "/api/article/2?i=INSTANCE", Status: 200},
+	{Method: "GET", URL: "/api/article/12?i=INSTANCE", Status: 200},
 	{Method: "GET", URL: "/api/article/5?i=INSTANCE", Status: 410},
 	{Method: "GET", URL: "/api/article/14?i=INSTANCE", Status: 404},
 	{Method: "GET", URL: "/api/article/007?i=INSTANCE", Status: 400},
@@ -339,7 +345,8 @@ func buildVectorStore(t *testing.T, st *engine.Store) vectorStore {
 		gz := gzip.NewWriter(io.Discard)
 		preps := make([]*engine.Prepared, 0, len(b.arts))
 		for _, a := range b.arts {
-			ad := engine.ArticleData{FeedID: a.feed, FetchedAt: b.stamp, Published: a.published, Title: a.title, Content: a.content}
+			ad := engine.ArticleData{FeedID: a.feed, FetchedAt: b.stamp, Published: a.published, Title: a.title, Content: a.content,
+				DigestWindow: vecWindows[id]}
 			p, err := engine.Prepare(ad, gz)
 			if err != nil {
 				t.Fatal(err)

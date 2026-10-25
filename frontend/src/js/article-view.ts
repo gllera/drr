@@ -116,6 +116,9 @@ export function stampContentHost(host: HTMLElement, article: IArticleWire): void
 // so every build — the reader's next landing, a return to an article left on
 // Original, the pager's pre-rendered neighbour — opens on Summary again. One
 // without `s` is exactly the article it was before summaries existed.
+//
+// A digest edition, whose member carries its window's ids as `dw`
+// (D167), gets its action after the body (digestAction).
 export function buildContent(article: IArticleWire, base: URL, opts: { inert: boolean }): DocumentFragment {
    const frag = document.createDocumentFragment()
    // An article without `c` (absent at runtime despite its string type) gets
@@ -125,7 +128,36 @@ export function buildContent(article: IArticleWire, base: URL, opts: { inert: bo
    else if (article.s) frag.append(...summarizedContent(article.s, article.c, base))
    else frag.append(sanitizeFragment(article.c, base))
    if (opts.inert) makeMediaInert(frag)
+   if (article.dw !== undefined && article.dw.length > 0) frag.append(digestAction(article.dw.length))
    return frag
+}
+
+// The digest action's label, offered or done (D167): `n` is the
+// window's size, every article the edition was written from, cited or not.
+export function digestReadLabel(n: number, done: boolean): string {
+   const what = n === 1 ? "the 1 article" : `the ${n} articles`
+   return `${done ? "Marked" : "Mark"} ${what} of this digest read`
+}
+
+// "Mark the N articles of this digest read" (D167): the button alone,
+// offered, with no listener. digest-read.ts paints its state and wires the
+// reader's; built here so the pager's inert preview lays it out exactly as the
+// reader does. Its classes are ours: both sanitizers strip `class` from
+// article HTML, so no feed's markup can pose as it. Reader chrome inside the
+// article's host, so it declares its own lang and dir, as the summary switch
+// does.
+function digestAction(n: number): HTMLElement {
+   const box = document.createElement("div")
+   box.className = "srr-digest-read"
+   box.lang = document.documentElement.lang
+   box.dir = "ltr"
+   const btn = document.createElement("button")
+   btn.type = "button"
+   btn.className = "srr-digest-read-btn"
+   btn.dataset.n = String(n)
+   btn.textContent = digestReadLabel(n, false)
+   box.append(btn)
+   return box
 }
 
 // Show `host`'s other pane (D156): Summary ⇄ Original, the tabs'

@@ -22,36 +22,49 @@ export interface LaneOp {
    upto: number
 }
 
-// The drr-outbox value, exactly spec §5.4.
+// An id-set op (D167): mark exactly these ids read, a digest
+// edition's window. It rides the lane queue and is sent alone, as
+// POST /api/read {ids, read: true}, so its answer's `changed` is its own,
+// and its undo works from it as a lane op's does. The ids are unique and
+// ascending.
+export interface IdsOp {
+   ids: number[]
+}
+
+// What the lane queue holds: a lane op or an id-set op, in record order.
+export type QueuedOp = LaneOp | IdsOp
+
+// The drr-outbox value: spec §5.4's, its `lane` array also holding id-set
+// ops as {ids} (D167), which a build without them skips on load.
 export interface OutboxShape {
    i: string
    read: Record<string, [boolean, number, boolean]>
    saved: Array<[number, boolean]>
-   lane: LaneOp[]
+   lane: QueuedOp[]
 }
 
 export const MAX_IDS_PER_POST = 10_000 // step-3 design §8: far below decodeJSON's 8 MiB, whose 413 would drop
 export const KEEPALIVE_BODY_MAX = 60_000 // under the 64 KiB in-flight keepalive quota
 
 export interface LaneRecord {
-   readonly op: LaneOp
+   readonly op: QueuedOp
    readonly covered: ReadonlyMap<number, ReadEntry> // the queued read entries this op superseded (not persisted)
    settled(): Promise<IMarkWire | null> // the response; null when the op was dropped or cancelled
 }
 
 export type Sent =
-   | { kind: "lane"; op: LaneOp; record: LaneRecord }
+   | { kind: "lane"; op: QueuedOp; record: LaneRecord }
    | { kind: "read"; ids: number[]; read: boolean }
    | { kind: "saved"; id: number; saved: boolean }
 
 class Lane implements LaneRecord {
-   readonly op: LaneOp
+   readonly op: QueuedOp
    readonly covered = new Map<number, ReadEntry>()
    private done = false
    private resolve: (r: IMarkWire | null) => void = () => {}
    private readonly answer = new Promise<IMarkWire | null>((r) => (this.resolve = r))
 
-   constructor(op: LaneOp) {
+   constructor(op: QueuedOp) {
       this.op = op
    }
 
@@ -96,6 +109,15 @@ const droppedCbs = new Set<(sent: Sent, status: number, removed: readonly number
 
 const empty = (): boolean => q.read.size === 0 && q.saved.length === 0 && q.lane.length === 0
 const same = (a: ReadEntry, b: ReadEntry): boolean => a.read === b.read && a.feed === b.feed && a.wasRead === b.wasRead
+const isIds = (op: QueuedOp): op is IdsOp => "ids" in op
+// Two queued ops are one when they name the same lane and bound, or the same ids.
+function sameOp(a: QueuedOp, b: QueuedOp): boolean {
+   if (isIds(a) || isIds(b))
+      return isIds(a) && isIds(b) && a.ids.length === b.ids.length && a.ids.every((id, k) => id === b.ids[k])
+   return a.lane === b.lane && a.upto === b.upto
+}
+// An id-set op's ids as the queue keeps them: unique, ascending.
+const idSet = (ids: Iterable<number>): number[] => [...new Set(ids)].sort((a, b) => a - b)
 
 // ── Persistence ───────────────────────────────────────────────────────────────
 // A refused write removes the stored copy, so storage never holds a queue older
@@ -139,9 +161,16 @@ function parse(v: unknown): Queue | null {
    for (const x of o.saved as unknown[])
       if (Array.isArray(x) && Number.isInteger(x[0]) && typeof x[1] === "boolean") out.saved.push([x[0], x[1]])
    for (const x of o.lane as unknown[]) {
-      const op = x as Partial<LaneOp> | null
-      if (op !== null && typeof op === "object" && typeof op.lane === "string" && Number.isInteger(op.upto))
+      const op = x as Partial<LaneOp & IdsOp> | null
+      if (op === null || typeof op !== "object") continue
+      if (typeof op.lane === "string" && Number.isInteger(op.upto))
          out.lane.push(new Lane({ lane: op.lane, upto: op.upto as number }))
+      else if (
+         Array.isArray(op.ids) &&
+         op.ids.length > 0 &&
+         op.ids.every((id: unknown) => Number.isInteger(id) && (id as number) >= 0)
+      )
+         out.lane.push(new Lane({ ids: idSet(op.ids) }))
    }
    return out
 }
@@ -160,14 +189,20 @@ function reload(live = state.instance()): boolean {
    const flying = sending?.i === next.i ? sending.batch : null
    const pool = [...q.lane]
    next.lane = next.lane.map((l) => {
-      const k = pool.findIndex((r) => r.op.lane === l.op.lane && r.op.upto === l.op.upto)
+      const k = pool.findIndex((r) => sameOp(r.op, l.op))
       return k < 0 ? l : pool.splice(k, 1)[0]
    })
    for (const r of pool) {
       if (flying?.kind === "lane" && flying.lane === r) next.lane.unshift(r)
       else r.settle(null)
    }
-   if (flying?.kind === "read") for (const [id, e] of flying.entries) if (!next.read.has(id)) next.read.set(id, e)
+   // The read batch in flight keeps its entries queued until its answer,
+   // except an entry a pending lane or id-set op has covered since: the op
+   // took it over, and an entry put back would go out again after the op on a
+   // kept failure, undoing the op's read on the server (D167).
+   if (flying?.kind === "read")
+      for (const [id, e] of flying.entries)
+         if (!next.read.has(id) && !next.lane.some((r) => r.covered.has(id))) next.read.set(id, e)
    if (flying?.kind === "saved" && !next.saved.some(([id]) => id === flying.id))
       next.saved.unshift([flying.id, flying.saved])
    q = next
@@ -208,9 +243,21 @@ export function recordRead(
 // so a covered "mark unread" left queued would run after the op that
 // supersedes it.
 export function recordLane(op: LaneOp, covers: (id: number, feed: number) => boolean): LaneRecord {
+   return recordOp({ lane: op.lane, upto: op.upto }, (id, feed) => id <= op.upto && covers(id, feed))
+}
+
+// An id-set op (D167) covers the queued entries of its ids, as a lane
+// op covers its lane's.
+export function recordIds(ids: readonly number[]): LaneRecord {
+   const op = { ids: idSet(ids) }
+   const named = new Set(op.ids)
+   return recordOp(op, (id) => named.has(id))
+}
+
+function recordOp(op: QueuedOp, covers: (id: number, feed: number) => boolean): LaneRecord {
    reload()
-   const rec = new Lane({ lane: op.lane, upto: op.upto })
-   for (const [id, e] of q.read) if (id <= op.upto && covers(id, e.feed)) rec.covered.set(id, e)
+   const rec = new Lane(op)
+   for (const [id, e] of q.read) if (covers(id, e.feed)) rec.covered.set(id, e)
    for (const id of rec.covered.keys()) q.read.delete(id)
    q.lane.push(rec)
    recorded()
@@ -297,8 +344,9 @@ function emit<A extends unknown[]>(cbs: Set<(...a: A) => void>, ...a: A): void {
 }
 
 // ── Flushing ──────────────────────────────────────────────────────────────────
-// The next batch, in spec §5.4's order: lane ops, then one POST /api/read per
-// flag value (read first, ≤ MAX_IDS_PER_POST ids in id order), then saved ops.
+// The next batch, in spec §5.4's order: lane ops (id-set ops among them, in
+// record order), then one POST /api/read per flag value (read first,
+// ≤ MAX_IDS_PER_POST ids in id order), then saved ops.
 function next(keepalive: boolean): Batch | null {
    if (q.lane.length > 0) return { kind: "lane", lane: q.lane[0] }
    for (const read of [true, false]) {
@@ -337,11 +385,18 @@ function sentOf(b: Batch): Sent {
    return { kind: "saved", id: b.id, saved: b.saved }
 }
 
+// A queued op's request: a lane op's lane mark, an id-set op's read mark.
+function sendOp(op: QueuedOp, o: { i: string; keepalive: boolean }) {
+   return isIds(op)
+      ? apiPost<IMarkWire>("/api/read", { ids: op.ids, read: true }, o)
+      : apiPost<IMarkWire>("/api/read/lane", { lane: op.lane, upto: op.upto }, o)
+}
+
 function send(b: Batch, i: string, keepalive: boolean): Promise<IMarkWire | ISavedWire> {
    const o = { i, keepalive }
    const r =
       b.kind === "lane"
-         ? apiPost<IMarkWire>("/api/read/lane", { lane: b.lane.op.lane, upto: b.lane.op.upto }, o)
+         ? sendOp(b.lane.op, o)
          : b.kind === "read"
            ? apiPost<IMarkWire>("/api/read", { ids: b.ids, read: b.read }, o)
            : apiPost<ISavedWire>("/api/saved", { id: b.id, saved: b.saved }, o)

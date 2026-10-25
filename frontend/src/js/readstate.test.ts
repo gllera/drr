@@ -350,6 +350,80 @@ describe("mark all read and its undo (§5.3, D32)", () => {
    })
 })
 
+// D167: a digest edition's window marked read in one action is an
+// id-set op (outbox.recordIds): the known cards flip at once, and the undo is
+// mark all read's (§5.3), so it restores exactly what the op flipped.
+describe("marking a digest's window read and its undo (D167)", () => {
+   it("flips the known unread cards at once, covers the queued marks of its ids and sends them alone", async () => {
+      await boot()
+      rs.mark([card(5)], false) // X = 5, read on the server, queued unread
+      const h = rs.markIds([6, 2, 4, 5], [card(2), card(4), card(5, false)])
+      expect(h.flipped).toBe(3)
+      expect([eff(2, false, 0), eff(4, false, 0), eff(5, true, 0)]).toEqual([true, true, true])
+      expect(eff(6, false, 0)).toBe(false) // no card known: it moves with the answer
+      expect(outbox.pendingRead().size).toBe(0)
+      const before = s.rgen
+      await outbox.flush()
+      expect(s.requests.map((r) => [`${r.method} ${r.url}`, r.body])).toEqual([
+         ["POST /api/read?i=inst-1", { ids: [2, 4, 5, 6], read: true }],
+      ])
+      expect(eff(6, false, before)).toBe(true) // read on any page older than the answer
+      expect(rs.feedUnread(0)).toBe(2) // the answer's counts: 0 and 8 left
+      await expect(h.settled()).resolves.toBe(true)
+   })
+
+   it("1. not yet sent: undo cancels it and restores the cards and the covered marks", async () => {
+      await boot()
+      rs.mark([card(5)], false)
+      const h = rs.markIds([4, 5], [card(4), card(5, false)])
+      h.undo()
+      expect([eff(4, false, 0), eff(5, true, 0)]).toEqual([false, false])
+      expect(outbox.pendingLaneRecords()).toHaveLength(0)
+      expect([...outbox.pendingRead()]).toEqual([[5, { read: false, feed: 1, wasRead: true }]])
+      await expect(h.settled()).resolves.toBe(false)
+      await outbox.flush()
+      expect(s.requests.map((r) => r.body)).toEqual([{ ids: [5], read: false }])
+   })
+
+   it("2. settled: undo marks unread exactly what it flipped, never what was read before or marked read by the user", async () => {
+      await boot()
+      rs.mark([card(2)], true) // Y = 2, queued read before the op
+      const h = rs.markIds([2, 4, 5, 6], [])
+      await outbox.flush()
+      expect([2, 4, 5, 6].map((id) => s.articles.find((a) => a.id === id)?.read)).toEqual([true, true, true, true])
+      h.undo()
+      expect([...outbox.pendingRead()].filter(([, e]) => !e.read).map(([id]) => id)).toEqual([4, 6])
+      await outbox.flush()
+      expect([2, 4, 5, 6].map((id) => s.articles.find((a) => a.id === id)?.read)).toEqual([true, false, true, false])
+      expect([eff(4, true, 0), eff(6, true, 0)]).toEqual([false, false])
+   })
+
+   it("3. in flight: the undo applies once the answer arrives; a dropped op restores the rendering and needs none", async () => {
+      await boot()
+      const held = s.hold(/^POST \/api\/read\?/)
+      const h = rs.markIds([0, 1], [card(0)])
+      const done = outbox.flush()
+      await vi.waitFor(() => expect(s.requests).toHaveLength(1))
+      h.undo()
+      expect(outbox.pendingRead().size).toBe(0)
+      held.release()
+      await done
+      await vi.waitFor(() => expect(outbox.pendingRead().size).toBe(2))
+      expect([...outbox.pendingRead().keys()]).toEqual([0, 1])
+
+      await outbox.flush()
+      s.failNext(/^POST \/api\/read\?/, { status: 400 })
+      const h2 = rs.markIds([6], [card(6)])
+      expect(eff(6, false, 0)).toBe(true)
+      await outbox.flush()
+      expect(eff(6, false, 0)).toBe(false)
+      await expect(h2.settled()).resolves.toBe(false)
+      h2.undo()
+      expect(outbox.pendingLaneRecords()).toHaveLength(0)
+      expect(outbox.pendingRead().size).toBe(0)
+   })
+})
+
 describe("another tab's write (spec §5.4)", () => {
    const otherTab = (read: Record<string, [boolean, number, boolean]>): void => {
       localStorage.setItem("drr-outbox", JSON.stringify({ i: "inst-1", read, saved: [], lane: [] }))

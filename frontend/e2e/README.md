@@ -53,7 +53,9 @@ needs the Chromium that `puppeteer` installs under `~/.cache/puppeteer/`.
   between fetches; a `FeedRoute` serves a non-XML body, an image for `#selfhost` say),
   `await setSummary(dir, id, html)` (give a fetched article a summary card, `"s"` in its member,
   with its isize and its feed's cb kept in step: D156; before any page has asked for it;
-  it loads `node:sqlite` on its first call).
+  it loads `node:sqlite` on its first call) and `await setDigestWindow(dir, id, ids)` (make a
+  fetched article a digest edition of the window `ids`, `"dw"` in its member, the same way:
+  D167).
 - `fixtures.ts` — RSS builders: `rssFeed`, `nItems(count, prefix, startIdx?)` (pass a distinct
   `startIdx` per feed so published times are disjoint), `HOSTILE_HTML` (the attack corpus's
   markup), `wavBytes` (a playable audio file).

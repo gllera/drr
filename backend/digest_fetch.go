@@ -97,13 +97,29 @@ type digestArt struct {
 
 // digestDone carries an edition from fetchDigest to its feed's write
 // session: the edition's GUID hash, the batch to close, the checkpoint to
-// move to (Upto, At) and the day an attempt counts against when the edition
-// is not stored.
+// move to (Upto, At), the day an attempt counts against when the edition
+// is not stored, and the window's ids the edition's member records
+// (D167).
 type digestDone struct {
 	GUID              uint32
 	Batch, Checkpoint string
 	Upto, At          int64
 	Day               string
+	Window            []int64
+}
+
+// markEdition gives the edition's item, found by its GUID after the pipe
+// (which never changes a GUID: processItem refuses a step that does), the
+// window's ids as its member's "dw" (D167). The ids ride this carrier,
+// never the item through the pipe, so an external step (the external wire
+// has no such field) can neither drop nor forge them. Run by the feed's
+// write session before it prepares the members, outside the transaction.
+func (dd *digestDone) markEdition(items []*Item) {
+	for _, it := range items {
+		if it.guid == dd.GUID {
+			it.digestWindow = dd.Window
+		}
+	}
 }
 
 // digestCustomID is a digest batch's one custom id.
@@ -592,7 +608,7 @@ func (c *Feed) receiveDigest(ctx context.Context, eng *aitx.Engine, st digestSta
 
 	guid := ingest.Hash(fmt.Sprintf("drr-digest:%d:%s:%s", c.id, s.Day, ob.ID))
 	c.digestDone = &digestDone{GUID: guid, Batch: ob.ID, Checkpoint: digestCheckpointName(c.id),
-		Upto: s.Upto, At: s.Due, Day: s.Day}
+		Upto: s.Upto, At: s.Due, Day: s.Day, Window: s.ids()}
 	slog.Info("digest batch received", "feed", c, "day", s.Day, "batch", ob.ID, "stories", len(ed.Refs))
 	return ingest.Result{Items: []*mod.RawItem{digestEditionItem(guid, ed, time.Unix(s.Due, 0))}}, nil
 }
@@ -606,6 +622,16 @@ func (s digestBatchSpec) window() (*aitx.Window, error) {
 		arts[i] = aitx.WindowArticle{ID: a.ID, Feed: a.Feed, Title: a.Title, Link: a.Link}
 	}
 	return aitx.ComposeWindow(s.Lang, s.Day, arts, 0)
+}
+
+// ids is the window's article ids in the order the model read them: every
+// article the batch was sent with, cited by the answer or not (D167).
+func (s digestBatchSpec) ids() []int64 {
+	ids := make([]int64, len(s.Arts))
+	for i, a := range s.Arts {
+		ids[i] = a.ID
+	}
+	return ids
 }
 
 // usageName is the transform a batch's usage counts under: the spec's, else

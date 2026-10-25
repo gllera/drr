@@ -25,6 +25,11 @@ type ArticleData struct {
 	// Summary is the summary card's sanitized HTML (D156); absent
 	// means the article has no summary.
 	Summary string `json:"s,omitempty"`
+	// DigestWindow is a #digest edition's window (D167): the ids of
+	// every article its batch was sent with, in the window's order, which
+	// the reader marks read in one action. Absent on every other article,
+	// and on an edition stored before it was recorded.
+	DigestWindow []int64 `json:"dw,omitempty"`
 }
 
 // DisplayTime is the display-timestamp rule (the list's `w`): Published,

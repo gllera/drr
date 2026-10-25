@@ -7,7 +7,14 @@ vi.mock("./data", () => ({
    feedTitle: (f: number) => (f === 7 ? "The Wire" : "Other"),
 }))
 
-import { buildContent, paintMasthead, stampContentHost, toggleSummary, type ArticleRefs } from "./article-view"
+import {
+   buildContent,
+   digestReadLabel,
+   paintMasthead,
+   stampContentHost,
+   toggleSummary,
+   type ArticleRefs,
+} from "./article-view"
 
 function makeRefs(): ArticleRefs {
    const root = document.createElement("article")
@@ -457,5 +464,59 @@ describe("the Summary | Original switch (D156)", () => {
       const p = build({ f: 1, a: 1, c, s }, true)
       expect(p.querySelectorAll("audio, video")).toHaveLength(0)
       expect(p.querySelectorAll(".srr-media-stub")).toHaveLength(2)
+   })
+})
+
+// D167: an edition's member carries `dw`, its window's ids; the action
+// that marks them read follows the body, on both surfaces.
+describe("a digest edition's mark-the-window action (D167)", () => {
+   const base = new URL("https://store.example/s/")
+   const action = (frag: DocumentFragment) => frag.querySelector<HTMLButtonElement>(".srr-digest-read-btn")
+
+   it("follows the body, a button labelled with the window's size", () => {
+      const host = document.createElement("div")
+      host.append(buildContent({ f: 7, a: 1, c: "<p>stories</p>", dw: [0, 4, 9] }, base, { inert: false }))
+      expect([...host.children].map((c) => c.className)).toEqual(["", "srr-digest-read"])
+      const btn = host.querySelector<HTMLButtonElement>(".srr-digest-read-btn")!
+      expect(btn.type).toBe("button")
+      expect(btn.textContent).toBe("Mark the 3 articles of this digest read")
+      expect(btn.hasAttribute("aria-disabled")).toBe(false)
+   })
+
+   it("says one article in the singular, and id 0 counts", () => {
+      const btn = action(buildContent({ f: 7, a: 1, c: "<p>s</p>", dw: [0] }, base, { inert: false }))!
+      expect(btn.textContent).toBe("Mark the 1 article of this digest read")
+      expect(digestReadLabel(1, true)).toBe("Marked the 1 article of this digest read")
+      expect(digestReadLabel(87, true)).toBe("Marked the 87 articles of this digest read")
+   })
+
+   it("is absent without dw and with an empty one: every other article, and an edition stored before it", () => {
+      expect(action(buildContent({ f: 7, a: 1, c: "<p>s</p>" }, base, { inert: false }))).toBeNull()
+      expect(action(buildContent({ f: 7, a: 1, c: "<p>s</p>", dw: [] }, base, { inert: false }))).toBeNull()
+   })
+
+   it("is built the same for the pager's inert preview, so the handoff moves nothing", () => {
+      const live = document.createElement("div")
+      live.append(buildContent({ f: 7, a: 1, c: "<p>s</p>", dw: [1, 2] }, base, { inert: false }))
+      const preview = document.createElement("div")
+      preview.append(buildContent({ f: 7, a: 1, c: "<p>s</p>", dw: [1, 2] }, base, { inert: true }))
+      expect(preview.innerHTML).toBe(live.innerHTML)
+   })
+
+   it("declares the reader's language and ltr, out of the article's dir=auto scan", () => {
+      document.documentElement.lang = "en"
+      const box = buildContent({ f: 7, a: 1, c: "<p>שלום</p>", dw: [3] }, base, { inert: false }).querySelector(
+         ".srr-digest-read",
+      ) as HTMLElement
+      expect([box.lang, box.dir]).toEqual(["en", "ltr"])
+   })
+
+   it("no feed's markup can pose as the action: the sanitizer strips its class", () => {
+      const frag = buildContent(
+         { f: 7, a: 1, c: '<div class="srr-digest-read"><button class="srr-digest-read-btn">x</button></div>' },
+         base,
+         { inert: false },
+      )
+      expect(action(frag)).toBeNull()
    })
 })

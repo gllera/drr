@@ -22,6 +22,13 @@ export interface MarkLaneHandle {
    undo(): void // §5.3's three cases
 }
 
+// A digest window's mark (D167) is a lane mark's handle that also says
+// how the op ended: true once acknowledged, false when it was cancelled,
+// dropped or let go, so its action can be offered again.
+export interface MarkIdsHandle extends MarkLaneHandle {
+   settled(): Promise<boolean>
+}
+
 const overlay = new Map<number, Entry>()
 // A lane op's acknowledgement: every id its `changed` named, read as of rgen —
 // one set per ack, not one entry per id (a backlog mark changes ~200k ids).
@@ -114,7 +121,7 @@ export function mark(cards: ReadonlyArray<{ id: number; f: number; read: boolean
    return flips.length
 }
 
-class LaneHandle implements MarkLaneHandle {
+class LaneHandle implements MarkIdsHandle {
    readonly flipped: number
    private readonly rec: outbox.LaneRecord
    private readonly inst = state.instance() // the instance the op's ids belong to
@@ -136,6 +143,10 @@ class LaneHandle implements MarkLaneHandle {
       this.before = before
       this.ours = ours
       this.feedOf = feedOf
+   }
+
+   settled(): Promise<boolean> {
+      return this.rec.settled().then((r) => r !== null)
    }
 
    // While the op is pending, follow() leaves the entries it wrote alone.
@@ -224,8 +235,36 @@ export function markLane(
    covers: (id: number, feed: number) => boolean,
 ): MarkLaneHandle {
    const flipped = resident.filter((c) => c.id <= upto && !c.read)
+   return track(
+      () => outbox.recordLane({ lane, upto }, (id, feed) => id <= upto && covers(id, feed)),
+      flipped,
+      resident,
+   )
+}
+
+// Mark a digest edition's window read (D167): one id-set op, queued
+// and undone as a lane op is (undoAcked), from the server's answer of what
+// it flipped. `known` is every card the reader holds with its
+// effective flag; those of the ids that are unread flip at once, and the rest
+// move with the answer's `changed`.
+export function markIds(
+   ids: readonly number[],
+   known: ReadonlyArray<{ id: number; f: number; read: boolean }>,
+): MarkIdsHandle {
+   const named = new Set(ids)
+   const flipped = known.filter((c) => named.has(c.id) && !c.read)
+   return track(() => outbox.recordIds(ids), flipped, known)
+}
+
+// A queued op's local half: the flipped cards and every queued entry it
+// covered turn read now, held against follow() until the op settles.
+function track(
+   record: () => outbox.LaneRecord,
+   flipped: ReadonlyArray<{ id: number; f: number }>,
+   resident: ReadonlyArray<{ id: number; f: number }>,
+): LaneHandle {
    return step(() => {
-      const rec = outbox.recordLane({ lane, upto }, (id, feed) => id <= upto && covers(id, feed))
+      const rec = record()
       const at = outbox.clock()
       const before = new Map<number, Entry | undefined>()
       const ours = new Map<number, Entry>()

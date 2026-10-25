@@ -216,7 +216,7 @@ func TestServeImportedShape(t *testing.T) {
 	for id, want := range shapeArticles {
 		rec := readerReq(t, h, http.MethodGet, fmt.Sprintf("/api/article/%d", id), "")
 		var got engine.ArticleData
-		if rec.Code != http.StatusOK || jsonx.Unmarshal(rec.Body.Bytes(), &got) != nil || got != want {
+		if rec.Code != http.StatusOK || jsonx.Unmarshal(rec.Body.Bytes(), &got) != nil || !reflect.DeepEqual(got, want) {
 			t.Errorf("GET /api/article/%d = %d %s; want 200 with %+v", id, rec.Code, rec.Body, want)
 		}
 	}
