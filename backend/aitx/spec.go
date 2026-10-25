@@ -53,15 +53,27 @@ a code field copies it with its exact spacing and line breaks.
 Instructions:
 `
 
+// digestPreamble leads a digest's system prompt (D159): the
+// model writes one edition over a numbered window, and a ref field
+// takes an article's number.
+const digestPreamble = `You write one edition of a daily digest for a personal RSS reader. The user message lists the
+window's articles, each starting with its number in brackets, then its feed and title, then a
+short text. A field of type ref takes the number of one listed article, never a URL or a title.
+Write every text field in the output language the user message names, headings and labels
+included. Answer only through the given schema.
+`
+
 // Use is what a transform's card is for (D156).
 type Use string
 
 // The uses. A rewrite's card replaces the article (the #ai step, D140); a
 // summary's is stored beside it and the article is untouched, so it has no
-// title template.
+// title template; a digest's (D159) is a whole edition written over a
+// window of articles, with no article of its own and no keep.
 const (
 	UseRewrite Use = "rewrite"
 	UseSummary Use = "summary"
+	UseDigest  Use = "digest"
 )
 
 var (
@@ -74,13 +86,16 @@ type FieldType string
 
 // The field types. Link and Image answer with an id from the article; Verbatim
 // must appear in it, loosely (D143); Code must appear in it with its
-// whitespace exact, and only a summary declares one (D156).
+// whitespace exact, and only a summary declares one (D156). Ref answers with
+// the number of one article of a digest's window, and only a digest declares
+// one (D159).
 const (
 	Text     FieldType = "text"
 	Verbatim FieldType = "verbatim"
 	Code     FieldType = "code"
 	Link     FieldType = "link"
 	Image    FieldType = "image"
+	Ref      FieldType = "ref"
 	Bool     FieldType = "bool"
 	List     FieldType = "list"
 )
@@ -128,11 +143,17 @@ func ValidName(name string) error {
 // System is the system prompt: the use's fixed preamble, then the operator's
 // prompt.
 func (t *Transform) System() string {
-	if t.Use == UseSummary {
+	switch t.Use {
+	case UseSummary:
 		return summaryPreamble + t.Prompt
+	case UseDigest:
+		return digestPreamble + t.Prompt
 	}
 	return systemPreamble + t.Prompt
 }
+
+// IsDigest reports whether t is a digest transform (D159).
+func (t *Transform) IsDigest() bool { return t.Use == UseDigest }
 
 // Parse reads a transform's YAML spec: the keys prompt, fields and template,
 // each required, and title (D151) and use (D156; rewrite when
@@ -204,6 +225,9 @@ func Parse(name string, spec []byte) (*Transform, error) {
 	if err != nil {
 		return nil, fmt.Errorf("transform %q: %w", name, err)
 	}
+	if err := checkUseFields(t.Use, fields); err != nil {
+		return nil, fmt.Errorf("transform %q: %w", name, err)
+	}
 	// A code field is a summary's (D156): a rewrite compacts every
 	// <pre> onto one line, so its check would refuse any code that spans
 	// lines, and with it the article's whole card.
@@ -211,7 +235,7 @@ func Parse(name string, spec []byte) (*Transform, error) {
 		return nil, fmt.Errorf("transform %q: field %q: code fields are for summaries (use: summary)", name, c)
 	}
 	t.Fields = fields
-	t.schema = buildSchema(fields)
+	t.schema = buildSchema(fields, t.IsDigest())
 	if err := t.compile(); err != nil {
 		return nil, fmt.Errorf("transform %q: %w", name, err)
 	}
@@ -232,16 +256,41 @@ func codeField(fields []Field) string {
 	return ""
 }
 
-// useValue reads the use key: rewrite or summary, nothing else.
+// checkUseFields refuses the field types a use does not take (D159):
+// ref belongs to a digest alone, and a digest, which has no article, takes
+// neither the article's ids nor its text (verbatim, code, link, image); its
+// top-level date and count are the templates' own.
+func checkUseFields(u Use, fields []Field) error {
+	var walk func(fs []Field, top bool) error
+	walk = func(fs []Field, top bool) error {
+		for _, f := range fs {
+			switch {
+			case f.Type == Ref && u != UseDigest:
+				return fmt.Errorf("field %q: type ref is only for use: digest", f.Name)
+			case u == UseDigest && (f.Type == Verbatim || f.Type == Code || f.Type == Link || f.Type == Image):
+				return fmt.Errorf("field %q: type %s is not available in a digest", f.Name, f.Type)
+			case u == UseDigest && top && (f.Name == "date" || f.Name == "count"):
+				return fmt.Errorf("field %q is reserved: a digest's templates get it", f.Name)
+			}
+			if err := walk(f.Items, false); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	return walk(fields, true)
+}
+
+// useValue reads the use key: rewrite, summary or digest, nothing else.
 func useValue(n *yaml.Node) (Use, error) {
 	if n.Kind != yaml.ScalarNode || n.Tag != "!!str" {
-		return "", fmt.Errorf("use must be %s or %s", UseRewrite, UseSummary)
+		return "", fmt.Errorf("use must be %s, %s or %s", UseRewrite, UseSummary, UseDigest)
 	}
 	switch u := Use(n.Value); u {
-	case UseRewrite, UseSummary:
+	case UseRewrite, UseSummary, UseDigest:
 		return u, nil
 	}
-	return "", fmt.Errorf("use %q: want %s or %s", n.Value, UseRewrite, UseSummary)
+	return "", fmt.Errorf("use %q: want %s, %s or %s", n.Value, UseRewrite, UseSummary, UseDigest)
 }
 
 // textValue reads a required non-blank string key within its byte cap.
@@ -289,11 +338,11 @@ func parseFields(n *yaml.Node, where string, top bool) ([]Field, error) {
 			}
 			f.Type = FieldType(typ)
 			switch f.Type {
-			case Text, Verbatim, Code, Link, Image, Bool:
+			case Text, Verbatim, Code, Link, Image, Ref, Bool:
 			case List:
 				return nil, fmt.Errorf("field %q: a list is written as {list: {name: type}} and is never optional", name)
 			default:
-				return nil, fmt.Errorf("field %q: unknown type %q (text, verbatim, code, link, image, bool, each optionally with ?, or a list)", name, v.Value)
+				return nil, fmt.Errorf("field %q: unknown type %q (text, verbatim, code, link, image, ref, bool, each optionally with ?, or a list)", name, v.Value)
 			}
 		case v.Kind == yaml.MappingNode && len(v.Content) == 2 && v.Content[0].Value == "list":
 			if !top {

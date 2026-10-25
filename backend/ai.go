@@ -54,6 +54,30 @@ type summaryFlags struct {
 	SummaryBatchEvery  time.Duration `name:"summary-batch-every" default:"1h" env:"DRR_SUMMARY_BATCH_EVERY" help:"How often drr serve sends the queued summaries as a batch (Go duration, at least 1m)."`
 }
 
+// digestFlags configures the process's digest engine (D159): a third
+// engine beside the #ai and summary ones, from the same ai-key-file with its
+// own model, effort, thinking, timeout (previews only), daily cap and input
+// limit. Scoped like summaryFlags; configuration only.
+type digestFlags struct {
+	DigestModel       string        `name:"digest-model" default:"claude-opus-5-5" env:"DRR_DIGEST_MODEL" help:"Claude model that writes the daily digest (the key is ai-key-file's)."`
+	DigestEffort      string        `name:"digest-effort" default:"medium" enum:"low,medium,high" env:"DRR_DIGEST_EFFORT" help:"The model's effort for a digest (low, medium or high)."`
+	DigestThinking    string        `name:"digest-thinking" default:"adaptive" enum:"off,adaptive" env:"DRR_DIGEST_THINKING" help:"The model's thinking for a digest: off, or adaptive. claude-opus-5-5, claude-sonnet-5-5, claude-fable-5, claude-fable-5-1, claude-mythos-5 and claude-mythos-5-1 reject off."`
+	DigestTimeout     time.Duration `name:"digest-timeout" default:"5m" env:"DRR_DIGEST_TIMEOUT" help:"Timeout for one live digest call to the Claude API, the SDK's retries included (Go duration); a preview's only, since the served digest is a batch."`
+	DigestDailyTokens int64         `name:"digest-daily-tokens" default:"1000000" env:"DRR_DIGEST_DAILY_TOKENS" help:"Most tokens (input and output) the digests spend in a UTC day, previews and batches of every process together; past it a digest waits until the next day. 0 means no cap."`
+	DigestMaxInput    int           `name:"digest-max-input" default:"1000000" env:"DRR_DIGEST_MAX_INPUT" help:"Largest digest window, in bytes of text sent to the model; a larger one is an error."`
+	DigestBaseURL     string        `name:"digest-base-url" hidden:"" env:"DRR_DIGEST_BASE_URL"`
+}
+
+// procDigest is the process's digest engine, nil when it has no ai-key-file
+// (installDigest); procDigestCfg is the flags it was built from;
+// procDigestServe is true only in the process that runs drr serve, the one
+// that sends and receives digest batches.
+var (
+	procDigest      *aitx.Engine
+	procDigestCfg   digestFlags
+	procDigestServe bool
+)
+
 // procSummary is the process's summary engine, nil when it has no ai-key-file
 // (installSummary); procSummaryCfg is the flags it was built from, whose calls
 // and min-chars the fetch reads; procSummaryTrip is the process's summary
@@ -101,6 +125,19 @@ func usableAI() (*aitx.Engine, string) {
 // otherwise nil and why not (same contract as usableAI).
 func usableSummary() (*aitx.Engine, string) {
 	switch e := procSummary; {
+	case e == nil:
+		return nil, aiOffNoKey
+	case e.Stopped():
+		return nil, aiOffStopped
+	default:
+		return e, ""
+	}
+}
+
+// usableDigest is the process's digest engine when it can write a digest;
+// otherwise nil and why not (same contract as usableAI).
+func usableDigest() (*aitx.Engine, string) {
+	switch e := procDigest; {
 	case e == nil:
 		return nil, aiOffNoKey
 	case e.Stopped():
@@ -198,12 +235,36 @@ func installSummary(ai aiFlags, s summaryFlags) error {
 	return nil
 }
 
+// installDigest builds the process's digest engine from the same key file as
+// ai and the settings of d; none without a key file. A bad setting fails the
+// command at startup, as installSummary's do (D159).
+func installDigest(ai aiFlags, d digestFlags) error {
+	procDigest, procDigestCfg = nil, digestFlags{}
+	if ai.AiKeyFile == "" {
+		return nil
+	}
+	e, err := aitx.New(aitx.Config{
+		KeyFile: ai.AiKeyFile, Model: d.DigestModel, Effort: d.DigestEffort, Thinking: d.DigestThinking,
+		Timeout: d.DigestTimeout, DailyTokens: d.DigestDailyTokens, MaxInput: d.DigestMaxInput,
+		BaseURL: d.DigestBaseURL, Flag: "digest",
+	})
+	if err != nil {
+		return err
+	}
+	procDigest, procDigestCfg = e, d
+	if !e.Stopped() { // as installAI: the ERROR already said it (D157)
+		slog.Info("daily digest with " + e.Model())
+	}
+	return nil
+}
+
 // logAIUsage logs the process's AI usage since it started, one line per
 // transform: what a CLI process (fetch, preview, stdio mcp) reports as it
 // ends (spec §6). Nothing without an engine or before any rewrite.
 func logAIUsage() {
 	logEngineUsage("ai usage", procAI)
 	logEngineUsage("summary usage", procSummary)
+	logEngineUsage("digest usage", procDigest)
 }
 
 func logEngineUsage(msg string, e *aitx.Engine) {

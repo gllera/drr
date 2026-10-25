@@ -21,12 +21,13 @@ type PreviewCmd struct {
 	// and the page says so (D140).
 	AI      aiFlags      `embed:"" group:"AI transform flags:"`
 	Summary summaryFlags `embed:"" group:"Article summary flags:"`
+	Digest  digestFlags  `embed:"" group:"Daily digest flags:"`
 
 	URL       *url.URL `arg:"" help:"URL to preview."`
 	Summarize bool     `name:"summarize" help:"Also write the summaries the feed would get; spends API calls. Without it a preview never summarizes, a stored feed's Summarize tick included."`
 	Recipe    string   `short:"r" default:"default" help:"Preview as if the feed used this recipe."`
 	Pipe      []string `short:"p" sep:"none" help:"Ad-hoc pipeline override (repeat -p per step), like a feed-level pipe: overrides the recipe's pipe; #default expands to the recipe's effective pipe."`
-	Ingest    string   `short:"i" help:"Ad-hoc ingest override, like a feed-level ingest: built-in ('#feed') or shell command. Overrides the recipe's ingest."`
+	Ingest    string   `short:"i" help:"Ad-hoc ingest override, like a feed-level ingest: built-in ('#feed', '#digest') or shell command. Overrides the recipe's ingest. A '#digest' preview is one live Claude API call at the full price, counted against digest-daily-tokens."`
 	Secrets   []string `name:"secrets" sep:"none" help:"Ad-hoc secret-scope grant override (repeat per scope), like a feed-level grant: overrides the recipe's."`
 	Addr      string   `short:"a" default:"localhost:8080" env:"DRR_PREVIEW_ADDR" help:"Address to listen on."`
 }
@@ -287,7 +288,18 @@ func renderPreview(ctx context.Context, recipes map[string]Recipe, recipeName st
 		return nil, fmt.Errorf("invalid pipeline %v: %w", pipe, err)
 	}
 
-	result, err := previewFetch(ctx, recipes, recipeName, ingestOverride, rawURL)
+	var result ingest.Result
+	if effectiveRecipe(recipes, recipeName, Recipe{Ingest: ingestOverride}).Ingest == ingest.Digest {
+		// A digest is previewed live over its URL's window (D159), the
+		// URL a stored feed or not. Only a preview pays for one: a resolve
+		// probe, through previewFetch, never reaches the API.
+		result, err = (&Feed{URL: rawURL}).fetchDigest(ctx, &fetchRun{preview: true})
+		if err != nil {
+			err = fmt.Errorf("ingest %q: %w", ingest.Digest, err)
+		}
+	} else {
+		result, err = previewFetch(ctx, recipes, recipeName, ingestOverride, rawURL)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -326,6 +338,9 @@ func (o *PreviewCmd) Run() error {
 		return err
 	}
 	if err := installSummary(o.AI, o.Summary); err != nil {
+		return err
+	}
+	if err := installDigest(o.AI, o.Digest); err != nil {
 		return err
 	}
 	page, err := previewPageOf(context.Background(), o.Recipe, o.Pipe, o.Ingest, o.Secrets, o.URL.String(), o.Summarize, 0)

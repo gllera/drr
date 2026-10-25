@@ -36,6 +36,8 @@ var scopedFlagNamesList = []string{
 	"summary-model", "summary-effort", "summary-thinking", "summary-timeout",
 	"summary-daily-tokens", "summary-max-input", "summary-calls", "summary-max-calls",
 	"summary-min-chars", "summary-base-url", "summary-batch", "summary-batch-every",
+	"digest-model", "digest-effort", "digest-thinking", "digest-timeout",
+	"digest-daily-tokens", "digest-max-input", "digest-base-url",
 }
 
 // cycleFlags: read only by a fetch cycle. Embedded in fetch, serve, mcp (and

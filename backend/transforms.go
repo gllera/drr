@@ -44,6 +44,19 @@ func setTransform(ctx context.Context, db *DB, name string, spec []byte) error {
 	if err != nil {
 		return badRequest{err}
 	}
+	if t.Use != aitx.UseDigest {
+		all, err := db.Feeds(ctx)
+		if err != nil {
+			return err
+		}
+		rs, err := db.Recipes(ctx)
+		if err != nil {
+			return err
+		}
+		if ids := digestFeedsNaming(all, rs, name, nil); len(ids) > 0 {
+			return badRequest{digestMismatch(name, t.Use, ids)}
+		}
+	}
 	if t.Use != aitx.UseRewrite {
 		feeds, recipes, err := transformRefs(ctx, db, name)
 		if err != nil {
@@ -103,6 +116,17 @@ func removeTransform(ctx context.Context, db *DB, name string) error {
 	feeds, recipes, err := transformRefs(ctx, db, name)
 	if err != nil {
 		return err
+	}
+	all, err := db.Feeds(ctx)
+	if err != nil {
+		return err
+	}
+	rs, err := db.Recipes(ctx)
+	if err != nil {
+		return err
+	}
+	if ids := digestFeedsNaming(all, rs, name, nil); len(ids) > 0 {
+		return fmt.Errorf("transform %q is named by #digest %s; point them at another transform first", name, usedBy(ids, nil))
 	}
 	if u := usedBy(feeds, recipes); u != "" {
 		return fmt.Errorf("transform %q is used by %s; remove it from their pipes first", name, u)

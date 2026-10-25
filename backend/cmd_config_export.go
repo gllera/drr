@@ -358,6 +358,18 @@ func applyConfigDoc(ctx context.Context, db *DB, doc *configDoc) error {
 			return badRequest{fmt.Errorf("transform %q has use %q, but #ai runs only rewrite transforms and %s name it", name, t.Use, u)}
 		}
 	}
+	// The same for a digest transform: a #digest feed the document does not
+	// replace may not keep naming one the document sets to another use
+	// (D159). A feed the document brings was judged by normalizeFeed.
+	for _, name := range slices.Sorted(maps.Keys(doc.Transforms)) {
+		t, err := aitx.Parse(name, []byte(doc.Transforms[name]))
+		if err != nil || t.Use == aitx.UseDigest {
+			continue
+		}
+		if ids := digestFeedsNaming(storedFeeds, recipes, name, stagedURLs); len(ids) > 0 {
+			return badRequest{digestMismatch(name, t.Use, ids)}
+		}
+	}
 	if err := validateImportSources(ctx, db, doc.Categories, doc.CategorySources, cats, stagedURLs); err != nil {
 		return err
 	}

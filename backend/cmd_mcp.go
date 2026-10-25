@@ -37,6 +37,7 @@ type McpCmd struct {
 	// AI runs the #ai steps of drr_fetch and drr_preview_feed (D140).
 	AI      aiFlags      `embed:"" group:"AI transform flags:"`
 	Summary summaryFlags `embed:"" group:"Article summary flags:"`
+	Digest  digestFlags  `embed:"" group:"Daily digest flags:"`
 
 	// excludeFilter: the feeds drr_fetch never fetches in this process (D13),
 	// from the same DRR_FETCH_EXCLUDE_FEED/_TAG env as the loop.
@@ -48,6 +49,9 @@ func (o *McpCmd) Run() error {
 		return err
 	}
 	if err := installSummary(o.AI, o.Summary); err != nil {
+		return err
+	}
+	if err := installDigest(o.AI, o.Digest); err != nil {
 		return err
 	}
 	defer logAIUsage()

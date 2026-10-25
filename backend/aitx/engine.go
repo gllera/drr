@@ -28,7 +28,7 @@ type Config struct {
 	MaxInput                         int   // bytes of compact text
 	BaseURL                          string
 	// Flag names the flag family in configuration errors, New's and a
-	// stopped engine's: "ai" (the default) or "summary" (D156).
+	// stopped engine's: "ai" (the default), "summary" (D156) or "digest" (D159).
 	Flag string
 }
 
@@ -246,6 +246,10 @@ func (e *Engine) failed(t *Transform, content, reason string, err error, count b
 	return Result{Content: content, Outcome: Failed, Reason: reason, Err: err}
 }
 
+// failure is a Failed result as the *Failure the batch and digest calls
+// return.
+func (r Result) failure() *Failure { return &Failure{Reason: r.Reason, Err: r.Err} }
+
 // Rewrite sends the article to the model under t and applies the answer. It
 // never fails the article: whatever goes wrong is a Failed result whose
 // Content is content, unchanged. A ctx cancelled by the caller gives Failed
@@ -260,18 +264,31 @@ func (e *Engine) Rewrite(ctx context.Context, t *Transform, title, content strin
 	if fail != nil {
 		return *fail
 	}
-	// The timeout bounds the whole call, the SDK's retries included.
+	msg, fail := e.call(ctx, t, params, content)
+	if fail != nil {
+		return *fail
+	}
+	return e.answer(t, doc, content, msg)
+}
+
+// call sends params, the one live call (Rewrite's, and a digest preview's,
+// D159). The timeout bounds the whole call, the SDK's retries
+// included. A failure is a Failed result whose Content is content, counted
+// unless the caller cancelled ctx.
+func (e *Engine) call(ctx context.Context, t *Transform, params anthropic.MessageNewParams, content string) (*anthropic.Message, *Result) {
 	callCtx, cancel := context.WithTimeout(ctx, e.timeout)
 	defer cancel()
 	msg, err := e.client.Messages.New(callCtx, params)
 	if err != nil {
 		if ctx.Err() != nil {
-			return e.failed(t, content, "api", fmt.Errorf("aitx: %w", ctx.Err()), false)
+			r := e.failed(t, content, "api", fmt.Errorf("aitx: %w", ctx.Err()), false)
+			return nil, &r
 		}
 		reason, err := e.callError(err)
-		return e.failed(t, content, reason, err, true)
+		r := e.failed(t, content, reason, err, true)
+		return nil, &r
 	}
-	return e.answer(t, doc, content, msg)
+	return msg, nil
 }
 
 // Answer applies a model answer to an article as Rewrite does after its call
@@ -334,27 +351,40 @@ func (e *Engine) compact(t *Transform, title, content string) (*Doc, *Result) {
 	return doc, nil
 }
 
-// build is Rewrite's first half (D158): Compact, the config stop,
-// the cap check (open batches' reservations count against it) and the
-// request. A non-nil fail means do not send: it is a Failed result, already
-// counted.
+// build is Rewrite's first half (D158): Compact, then the request
+// over the compact text. A non-nil fail means do not send: it is a Failed
+// result, already counted.
 func (e *Engine) build(t *Transform, title, content string) (doc *Doc, params anthropic.MessageNewParams, fail *Result) {
 	doc, fail = e.compact(t, title, content)
 	if fail != nil {
 		return nil, params, fail
 	}
+	if params, fail = e.request(t, doc.Text, content); fail != nil {
+		return nil, params, fail
+	}
+	return doc, params, nil
+}
+
+// request is a call's admission and its params, with text as the user
+// message: the config stop, the cap check (open batches' reservations count
+// against it) and the request (the cached system prompt, the schema as the
+// output format, the effort and the thinking). An article's text is its
+// compact form (build), a digest's its window's (D159). A
+// non-nil fail means do not send: it is a Failed result whose Content is
+// content, already counted.
+func (e *Engine) request(t *Transform, text, content string) (params anthropic.MessageNewParams, fail *Result) {
 	e.mu.Lock()
 	e.rollLocked()
 	if e.configErr != nil {
 		err := e.configErr
 		e.mu.Unlock()
 		r := e.failed(t, content, "config", err, true)
-		return nil, params, &r
+		return params, &r
 	}
 	if e.cap > 0 && e.dayTokens+e.reserved >= e.cap {
 		e.mu.Unlock()
 		r := e.failed(t, content, "daily-cap", errors.New("aitx: the daily token cap is reached"), true)
-		return nil, params, &r
+		return params, &r
 	}
 	e.mu.Unlock()
 
@@ -365,7 +395,7 @@ func (e *Engine) build(t *Transform, title, content string) (doc *Doc, params an
 			Text:         t.System(),
 			CacheControl: anthropic.NewCacheControlEphemeralParam(),
 		}},
-		Messages: []anthropic.MessageParam{anthropic.NewUserMessage(anthropic.NewTextBlock(doc.Text))},
+		Messages: []anthropic.MessageParam{anthropic.NewUserMessage(anthropic.NewTextBlock(text))},
 		OutputConfig: anthropic.OutputConfigParam{
 			Effort: e.effort,
 			Format: anthropic.JSONOutputFormatParam{Schema: t.Schema()},
@@ -375,7 +405,7 @@ func (e *Engine) build(t *Transform, title, content string) (doc *Doc, params an
 	if e.thinkOn {
 		params.Thinking = anthropic.ThinkingConfigParamUnion{OfAdaptive: &anthropic.ThinkingConfigAdaptiveParam{}}
 	}
-	return doc, params, nil
+	return params, nil
 }
 
 // answer is Rewrite's second half (D158): usage, stop reason,
@@ -388,14 +418,8 @@ func (e *Engine) answer(t *Transform, doc *Doc, content string, msg *anthropic.M
 // judge is answer once the usage is counted: the stop reason, then t's
 // application of the answer.
 func (e *Engine) judge(t *Transform, doc *Doc, content string, msg *anthropic.Message) Result {
-	switch msg.StopReason {
-	case anthropic.StopReasonEndTurn:
-	case anthropic.StopReasonRefusal:
-		return e.failed(t, content, "refusal", RefusalError("aitx: the model refused", msg), true)
-	case anthropic.StopReasonMaxTokens:
-		return e.failed(t, content, "max-tokens", errors.New("aitx: the answer was cut at max_tokens"), true)
-	default:
-		return e.failed(t, content, "api", fmt.Errorf("aitx: the model stopped with %q", msg.StopReason), true)
+	if reason, err := stopFailure(msg); err != nil {
+		return e.failed(t, content, reason, err, true)
 	}
 	card, keep, err := t.Apply(doc, []byte(AnswerText(msg)))
 	if err != nil {
@@ -415,6 +439,21 @@ func (e *Engine) judge(t *Transform, doc *Doc, content string, msg *anthropic.Me
 	e.bump(t.Name, func(s *TransformStats) { s.Rewritten++ })
 	e.mu.Unlock()
 	return Result{Content: card.Content, Title: card.Title, Dropped: card.Dropped, Outcome: Rewritten}
+}
+
+// stopFailure is the failure msg's stop reason makes, a nil err when the
+// model ended its turn: a refusal, an answer cut at max_tokens, or any other
+// stop, which is "api".
+func stopFailure(msg *anthropic.Message) (reason string, err error) {
+	switch msg.StopReason {
+	case anthropic.StopReasonEndTurn:
+		return "", nil
+	case anthropic.StopReasonRefusal:
+		return "refusal", RefusalError("aitx: the model refused", msg)
+	case anthropic.StopReasonMaxTokens:
+		return "max-tokens", errors.New("aitx: the answer was cut at max_tokens")
+	}
+	return "api", fmt.Errorf("aitx: the model stopped with %q", msg.StopReason)
 }
 
 // TakeUnflushed returns the UTC day and the tokens counted since the last
@@ -502,8 +541,11 @@ func (e *Engine) stop(err error) error {
 // feature is what the engine runs, as its messages name it: "summaries" for
 // the summary engine (D156), "ai transforms" for the #ai one.
 func (e *Engine) feature() string {
-	if e.flag == "summary" {
+	switch e.flag {
+	case "summary":
 		return "summaries"
+	case "digest":
+		return "digests"
 	}
 	return "ai transforms"
 }

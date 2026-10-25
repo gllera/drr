@@ -32,6 +32,12 @@
 //     hyphens, and code values found with their whitespace exact but for
 //     no-break spaces) and renders it; a summary drops a value that fails its
 //     check instead of the answer.
+//   - A digest (D159) reads a window of articles, not one:
+//     window.go numbers them and lays out the text the model reads, and
+//     digest.go checks the answer strictly (every ref the number of one of
+//     the window's articles), renders the edition with each ref resolved
+//     to the article and its in-reader link, and makes the digest's batch
+//     request, batch answer and live call.
 //
 // Every failure leaves the article as it was; Rewrite returns an Outcome, never
 // an error, and the caller (backend/ai.go) logs the reason.

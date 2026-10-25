@@ -126,7 +126,7 @@ func TestSchemaIsACopy(t *testing.T) {
 	s := tr.Schema()
 	s["required"].([]string)[0] = "mutated"
 	delete(s["properties"].(map[string]any), "a")
-	if !reflect.DeepEqual(schemaJSON(t, tr.Schema()), schemaJSON(t, buildSchema(tr.Fields))) {
+	if !reflect.DeepEqual(schemaJSON(t, tr.Schema()), schemaJSON(t, buildSchema(tr.Fields, false))) {
 		t.Fatal("Schema() shares state with the transform")
 	}
 }
@@ -256,9 +256,9 @@ func TestParseUse(t *testing.T) {
 		t.Fatalf("the deals spec: use %q, err %v; want rewrite", tr.Use, err)
 	}
 	for _, c := range []struct{ name, spec, want string }{
-		{"digest", "use: digest\n" + base, `use "digest": want rewrite or summary`},
-		{"empty", "use: ''\n" + base, `use "": want rewrite or summary`},
-		{"not text", "use: [summary]\n" + base, "use must be rewrite or summary"},
+		{"unknown", "use: report\n" + base, `use "report": want rewrite, summary or digest`},
+		{"empty", "use: ''\n" + base, `use "": want rewrite, summary or digest`},
+		{"not text", "use: [summary]\n" + base, "use must be rewrite, summary or digest"},
 		{"twice", "use: summary\nuse: summary\n" + base, `key "use" is given twice`},
 		{"summary with a title", "use: summary\n" + base + "title: '{{.a}}'\n", "a summary keeps the article's title"},
 	} {
@@ -389,5 +389,158 @@ func TestSummaryPreambleKeepWording(t *testing.T) {
 	sys := tr.System()
 	if !strings.Contains(sys, "keep is false") || strings.Contains(sys, "Set keep to true, and every other field") {
 		t.Fatalf("System() = %s", sys)
+	}
+}
+
+// digestSpec is a digest-use transform (D159): a headline and
+// the stories, each a claim and the ref of the article it rests on.
+const digestSpec = `use: digest
+prompt: |
+  Write the digest.
+fields:
+  top: text
+  stories:
+    list:
+      claim: text
+      ref: ref
+template: |
+  <p>{{.top}}</p>{{range .stories}}<a href="{{.ref.href}}">{{.ref.title}}</a>{{end}}
+title: '{{.date}} ({{.count}})'
+`
+
+// digestPreambleWant is the digest preamble, pinned byte for byte.
+const digestPreambleWant = `You write one edition of a daily digest for a personal RSS reader. The user message lists the
+window's articles, each starting with its number in brackets, then its feed and title, then a
+short text. A field of type ref takes the number of one listed article, never a URL or a title.
+Write every text field in the output language the user message names, headings and labels
+included. Answer only through the given schema.
+`
+
+func TestParseDigestUse(t *testing.T) {
+	tr, err := Parse("digest", []byte(digestSpec))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tr.Use != UseDigest || !tr.IsDigest() {
+		t.Fatalf("use %q, IsDigest %v", tr.Use, tr.IsDigest())
+	}
+	if tr.System() != digestPreambleWant+"Write the digest.\n" || !strings.HasPrefix(tr.System(), digestPreamble) {
+		t.Fatalf("System() = %q", tr.System())
+	}
+	if tr.Fields[1].Items[1].Type != Ref {
+		t.Fatalf("stories.ref type %q, want ref", tr.Fields[1].Items[1].Type)
+	}
+	rw, _ := Parse("rw", []byte("prompt: p\nfields:\n  a: text\ntemplate: x\n"))
+	if rw.IsDigest() {
+		t.Fatal("a rewrite is not a digest")
+	}
+	// Optional forms and bools are allowed; a title template is optional.
+	const ok = "use: digest\nprompt: p\nfields:\n  a: text?\n  b: bool\n  r: ref?\n  l:\n    list:\n      x: bool?\n      y: ref?\ntemplate: '{{.a}}'\n"
+	if _, err := Parse("d", []byte(ok)); err != nil {
+		t.Fatalf("optional forms: %v", err)
+	}
+}
+
+func TestParseDigestRefusesArticleTypes(t *testing.T) {
+	for _, typ := range []string{"verbatim", "code", "link", "image"} {
+		for _, where := range []string{"top", "in a list"} {
+			fields := "  f: " + typ + "\n"
+			if where == "in a list" {
+				fields = "  l:\n    list:\n      f: " + typ + "\n"
+			}
+			spec := "use: digest\nprompt: p\nfields:\n" + fields + "template: x\n"
+			_, err := Parse("d", []byte(spec))
+			want := `field "f": type ` + typ + " is not available in a digest"
+			if err == nil || !strings.Contains(err.Error(), want) {
+				t.Errorf("%s %s: err = %v, want %q", typ, where, err, want)
+			}
+		}
+	}
+}
+
+func TestParseRefOutsideDigest(t *testing.T) {
+	for _, use := range []string{"", "use: rewrite\n", "use: summary\n"} {
+		for _, fields := range []string{"  f: ref\n", "  f: ref?\n", "  l:\n    list:\n      f: ref\n"} {
+			spec := use + "prompt: p\nfields:\n" + fields + "template: x\n"
+			_, err := Parse("t", []byte(spec))
+			if err == nil || !strings.Contains(err.Error(), `field "f": type ref is only for use: digest`) {
+				t.Errorf("%q %q: err = %v", use, fields, err)
+			}
+		}
+	}
+	// use after fields still decides.
+	if _, err := Parse("t", []byte("prompt: p\nfields:\n  f: ref\ntemplate: x\nuse: digest\n")); err != nil {
+		t.Fatalf("use: digest after fields: %v", err)
+	}
+}
+
+func TestParseDigestReservedNames(t *testing.T) {
+	for _, name := range []string{"date", "count", "keep"} {
+		spec := "use: digest\nprompt: p\nfields:\n  " + name + ": text\ntemplate: x\n"
+		_, err := Parse("d", []byte(spec))
+		if err == nil || !strings.Contains(err.Error(), `field "`+name+`" is reserved`) {
+			t.Errorf("%s: err = %v, want reserved", name, err)
+		}
+	}
+	// Inside a list the names are free, and outside a digest date/count are free.
+	for _, spec := range []string{
+		"use: digest\nprompt: p\nfields:\n  l:\n    list:\n      date: text\n      count: text\ntemplate: x\n",
+		"prompt: p\nfields:\n  date: text\n  count: text\ntemplate: x\n",
+	} {
+		if _, err := Parse("d", []byte(spec)); err != nil {
+			t.Errorf("%q: %v", spec, err)
+		}
+	}
+}
+
+func TestDigestSchema(t *testing.T) {
+	tr, err := Parse("digest", []byte(`use: digest
+prompt: p
+fields:
+  top: text
+  pick: ref?
+  must: ref
+  stories:
+    list:
+      claim: text
+      ref: ref
+      also: ref?
+template: x
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantSchema(t, `{"type":"object","additionalProperties":false,
+     "required":["top","pick","must","stories"],
+     "properties":{
+       "top":{"type":["string","null"]},
+       "pick":{"type":["integer","null"],"minimum":1},
+       "must":{"type":["integer","null"],"minimum":1},
+       "stories":{"type":"array","items":{"type":"object","additionalProperties":false,
+         "required":["claim","ref","also"],"properties":{"claim":{"type":"string"},
+           "ref":{"type":"integer","minimum":1},"also":{"type":["integer","null"],"minimum":1}}}}}}`, tr)
+}
+
+func TestDigestDryRunRendersRefs(t *testing.T) {
+	const head = "use: digest\nprompt: p\nfields:\n  r: ref\ntemplate: "
+	for name, spec := range map[string]string{
+		"template": head + `'<a href="{{.r.href}}">{{.r.title}}</a> {{.r.feed}} {{.r.link}}'` + "\n",
+		"title":    head + "x\ntitle: '{{.date}} ({{.count}}) {{.r.title}}'\n",
+	} {
+		if _, err := Parse("d", []byte(spec)); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	for name, spec := range map[string]string{
+		"template": head + "'{{.r.nope}}'\n",
+		"title":    head + "x\ntitle: '{{.nope}}'\n",
+	} {
+		if _, err := Parse("d", []byte(spec)); err == nil {
+			t.Errorf("%s: a template naming a missing key passed its dry run", name)
+		}
+	}
+	// A rewrite's title template keeps its data: date is not there.
+	if _, err := Parse("t", []byte("prompt: p\nfields:\n  a: text\ntemplate: x\ntitle: '{{.date}}'\n")); err == nil {
+		t.Error("a rewrite's title template saw .date")
 	}
 }

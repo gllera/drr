@@ -187,9 +187,9 @@ func TestAddSummaryTokens(t *testing.T) {
 	s := openT(t, Options{})
 	for _, c := range []struct{ day, n, want int64 }{{10, 5, 5}, {10, 7, 12}, {11, 3, 3}} {
 		var got int64
-		mustWrite(t, s, func(tx *Tx) (err error) { got, err = tx.AddSummaryTokens(ctx, c.day, c.n); return err })
+		mustWrite(t, s, func(tx *Tx) (err error) { got, err = tx.AddDayTokens(ctx, "summary", c.day, c.n); return err })
 		if got != c.want {
-			t.Fatalf("AddSummaryTokens(%d, %d) = %d, want %d", c.day, c.n, got, c.want)
+			t.Fatalf("AddDayTokens(%d, %d) = %d, want %d", c.day, c.n, got, c.want)
 		}
 	}
 }
@@ -379,4 +379,31 @@ func TestSetSummaryArticleGone(t *testing.T) {
 		t.Fatal("SetSummary on a gone article = true")
 	}
 	requireClean(t, s)
+}
+
+// D159: the day count is per prefix; each pair of rows is independent.
+func TestAddDayTokensPrefixes(t *testing.T) {
+	s := openT(t, Options{})
+	add := func(prefix string, day, n int64) int64 {
+		t.Helper()
+		var got int64
+		mustWrite(t, s, func(tx *Tx) (err error) { got, err = tx.AddDayTokens(ctx, prefix, day, n); return err })
+		return got
+	}
+	for _, c := range []struct {
+		prefix       string
+		day, n, want int64
+	}{
+		{"summary", 10, 5, 5}, {"digest", 10, 100, 100}, {"summary", 10, 7, 12},
+		{"digest", 10, 1, 101}, {"digest", 11, 3, 3}, {"summary", 10, 1, 13},
+	} {
+		if got := add(c.prefix, c.day, c.n); got != c.want {
+			t.Fatalf("AddDayTokens(%s, %d, %d) = %d, want %d", c.prefix, c.day, c.n, got, c.want)
+		}
+	}
+	for key, want := range map[string]int64{"summary_day": 10, "summary_tokens": 13, "digest_day": 11, "digest_tokens": 3} {
+		if got := queryInt(t, s, `SELECT value FROM settings WHERE key = '`+key+`'`); got != want {
+			t.Errorf("settings %s = %d, want %d", key, got, want)
+		}
+	}
 }

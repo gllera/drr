@@ -15,6 +15,7 @@ type ConfigCmd struct {
 	Categorize categorizeFlags `embed:"" group:"Category sorting flags:"`
 	AI         aiFlags         `embed:"" group:"AI transform flags:"`
 	Summary    summaryFlags    `embed:"" group:"Article summary flags:"`
+	Digest     digestFlags     `embed:"" group:"Daily digest flags:"`
 
 	Key string `arg:"" optional:"" help:"Config key to print (omit for all)."`
 }

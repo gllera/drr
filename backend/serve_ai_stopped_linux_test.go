@@ -28,6 +28,7 @@ func TestServeStartsWithAThinkingMismatch(t *testing.T) {
 	t.Cleanup(func() {
 		procAI = nil
 		resetSummaryProc()
+		resetDigestProc()
 	})
 	ai := testAIFlags(t, "")
 	ai.AiModel = "claude-sonnet-5-5"
@@ -51,7 +52,9 @@ func TestServeStartsWithAThinkingMismatch(t *testing.T) {
 		_, _ = io.Copy(io.Discard, r)
 	}()
 	done := make(chan error, 1)
-	go func() { done <- (&ServeCmd{Addr: "127.0.0.1:0", AI: ai, Summary: sum}).Run() }()
+	go func() {
+		done <- (&ServeCmd{Addr: "127.0.0.1:0", AI: ai, Summary: sum, Digest: testDigestFlags("")}).Run()
+	}()
 	stopped := false
 	t.Cleanup(func() {
 		if !stopped {
@@ -71,6 +74,9 @@ func TestServeStartsWithAThinkingMismatch(t *testing.T) {
 		t.Fatal("serve never announced its address")
 	}
 
+	if !procDigestServe { // D159: only drr serve sends and receives digest batches
+		t.Error("serve left procDigestServe false")
+	}
 	res, err := http.Get("http://" + host + "/api/overview")
 	if err != nil {
 		t.Fatal(err)

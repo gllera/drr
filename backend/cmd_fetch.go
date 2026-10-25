@@ -29,6 +29,7 @@ type FetchCmd struct {
 	// feeds that have one (D140).
 	AI      aiFlags      `embed:"" group:"AI transform flags:"`
 	Summary summaryFlags `embed:"" group:"Article summary flags:"`
+	Digest  digestFlags  `embed:"" group:"Daily digest flags:"`
 
 	Interval time.Duration `help:"Run fetch in a loop with this interval." default:"0" env:"DRR_FETCH_INTERVAL"`
 
@@ -108,6 +109,9 @@ func (o *FetchCmd) Run() error {
 		return err
 	}
 	if err := installSummary(o.AI, o.Summary); err != nil {
+		return err
+	}
+	if err := installDigest(o.AI, o.Digest); err != nil {
 		return err
 	}
 	defer logAIUsage()

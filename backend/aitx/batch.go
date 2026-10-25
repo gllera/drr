@@ -158,20 +158,35 @@ type BatchRequest struct {
 func (e *Engine) BatchRequest(t *Transform, customID, title, content string) (BatchRequest, error) {
 	doc, params, fail := e.build(t, title, content)
 	if fail != nil {
-		return BatchRequest{}, &Failure{Reason: fail.Reason, Err: fail.Err}
+		return BatchRequest{}, fail.failure()
 	}
+	return e.batchRequest(t, customID, doc.Text, content, params)
+}
+
+// batchRequest is params, built over the user message text, as a batch's
+// request with its reservation and its size: an article's (BatchRequest) or
+// a digest's (DigestRequest, D159). Its error is a *Failure,
+// counted.
+func (e *Engine) batchRequest(t *Transform, customID, text, content string, params anthropic.MessageNewParams) (BatchRequest, error) {
 	system := t.System()
 	schema, err := jsonx.Marshal(t.Schema())
 	if err != nil {
-		r := e.failed(t, content, "bad-answer", fmt.Errorf("aitx: schema: %w", err), true)
-		return BatchRequest{}, &Failure{Reason: r.Reason, Err: r.Err}
+		return BatchRequest{}, e.failed(t, content, "bad-answer", fmt.Errorf("aitx: schema: %w", err), true).failure()
 	}
 	return BatchRequest{
 		CustomID: customID,
-		Estimate: int64(len(system)+len(doc.Text))/3 + 2000,
-		Size:     len(system) + len(doc.Text) + len(schema) + 1024,
+		Estimate: estimate(t, text),
+		Size:     len(system) + len(text) + len(schema) + 1024,
 		params:   BatchParams(params),
 	}, nil
+}
+
+// estimate is the tokens a request under t over the user message text is
+// taken to cost when its usage is unknown: a batch request's reservation
+// (batchRequest), and a live digest call its caller cut once the request was
+// out (Digest, D159).
+func estimate(t *Transform, text string) int64 {
+	return int64(len(t.System())+len(text))/3 + 2000
 }
 
 // SendBatch sends reqs as one batch. A configuration failure stops the

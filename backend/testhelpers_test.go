@@ -38,6 +38,7 @@ func getOptional(ctx context.Context, st *engine.Store, key string) (io.ReadClos
 // process's cycle slot (D104).
 func testGlobals(t *testing.T, g Globals) string {
 	t.Helper()
+	t.Cleanup(resetDigestProc) // a ServeCmd test leaves procDigestServe set (D159)
 	if g.Store == "" {
 		g.Store = t.TempDir()
 	}
@@ -100,6 +101,14 @@ func testGlobals(t *testing.T, g Globals) string {
 func resetSummaryProc() {
 	procSummary, procSummaryCfg, procSummaryTrip, procSummaryCalls = nil, summaryFlags{}, newSummaryTrip(), nil
 	procSummaryCache = newSummaryCache()
+}
+
+// resetDigestProc gives the process what one without an ai-key-file has: no
+// digest engine, no settings, and not serve (D159). testGlobals runs it
+// at cleanup.
+func resetDigestProc() {
+	procDigest, procDigestCfg, procDigestServe = nil, digestFlags{}, false
+	digestServeOnlySaid.Store(false)
 }
 
 // setupTestDB gives a test a fresh data dir (installed as globals.Store) and

@@ -40,6 +40,11 @@ func (t *Transform) compile() error {
 		{sampleNullItems, "one list item with every optional field null"},
 	} {
 		data := sampleAnswer(t.Fields, p.pass)
+		if t.IsDigest() {
+			// A digest's templates also see the edition's day and article
+			// count, as ApplyDigest gives them (D159).
+			data["date"], data["count"] = "2026-01-02", 3
+		}
 		if _, err := t.render(data); err != nil {
 			return fmt.Errorf("template fails its dry run with %s: %w", p.desc, err)
 		}
@@ -100,6 +105,8 @@ func sampleAnswer(fields []Field, s sample) map[string]any {
 			m[f.Name] = nil
 		case f.Type == Bool:
 			m[f.Name] = true
+		case f.Type == Ref:
+			m[f.Name] = map[string]any{"title": "x", "feed": "x", "link": "https://example.com/x", "href": "./#1"}
 		case f.Type == Link || f.Type == Image:
 			m[f.Name] = "https://example.com/x"
 		default:

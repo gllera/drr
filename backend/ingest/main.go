@@ -211,6 +211,19 @@ func IsBuiltin(name string) bool {
 	return ok
 }
 
+// Digest is the token of the daily-digest ingest (D159). drr itself
+// runs it inside the fetch with the Claude batch calls, so the registered
+// function is only a placeholder that makes IsBuiltin accept the name and
+// that must never run in practice. Its parameters ride in the feed's URL
+// ("digest:<tag>?lang=…"), since the registry matches the name exactly.
+const Digest = "#digest"
+
+func init() {
+	Register("digest", func(context.Context, *http.Client, []byte, Request) (Result, error) {
+		return Result{}, errors.New("#digest runs inside drr")
+	})
+}
+
 // Select applies the caller's precedence rule: the first non-empty name wins
 // (feed-level override > feed's recipe > default recipe). Empty strings fall
 // through; all empty falls back to the built-in "#feed".

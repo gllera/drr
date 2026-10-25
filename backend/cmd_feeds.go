@@ -109,7 +109,7 @@ func printJSON(v any) error {
 func validateIngest(name string) (string, error) {
 	name = strings.TrimSpace(name)
 	if strings.HasPrefix(name, "#") && !ingest.IsBuiltin(name) {
-		return "", fmt.Errorf("unknown built-in ingest %q (the only built-in is %q; a non-# value is a shell command)", name, ingest.Builtin)
+		return "", fmt.Errorf("unknown built-in ingest %q (the built-ins are %q and %q; a non-# value is a shell command)", name, ingest.Builtin, ingest.Digest)
 	}
 	return name, nil
 }
@@ -173,10 +173,15 @@ func normalizeFeed(ch *Feed, refs pipeRefs) error {
 	if err := validateTransformRefs(filterPipe(ch.Pipe), refs.transforms); err != nil {
 		return err
 	}
-	// Apply the normalizations the checks above validated.
+	// Apply the normalizations the checks above validated, before the digest
+	// check, which reads the effective ingest: a padded " #digest" is #digest
+	// (D159).
 	ch.Ingest = strings.TrimSpace(ch.Ingest)
 	ch.Pipe = filterPipe(ch.Pipe)
 	ch.Secrets = filterPipe(ch.Secrets)
+	if err := validateDigestFeed(ch, refs); err != nil {
+		return err
+	}
 	return validateSecretScopes(ch.Secrets)
 }
 

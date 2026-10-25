@@ -349,7 +349,7 @@ func (b *summaryBatcher) receiveBatch(ctx context.Context, eng *aitx.Engine, ob 
 	}); err != nil {
 		return err
 	}
-	if tr == nil || summarySpec(tr) != ob.Spec {
+	if tr == nil || transformHash(tr) != ob.Spec {
 		return b.closeUnread(ctx, eng, ob, members, now)
 	}
 	rep := &summaryBatchReport{At: now.Unix(), Batch: ob.ID, Failed: map[string]int{}}
@@ -839,7 +839,7 @@ func (b *summaryBatcher) send(ctx context.Context, eng *aitx.Engine, now time.Ti
 	b.ok("send")
 	if err := withDBCtx(ctx, true, func(ctx context.Context, db *DB) error {
 		_, err := db.Tx().RecordBatch(ctx, engine.AIBatch{
-			ID: id, Kind: summaryBatchKind, Spec: summarySpec(tr), SentAt: now.Unix(), Reserved: est,
+			ID: id, Kind: summaryBatchKind, Spec: transformHash(tr), SentAt: now.Unix(), Reserved: est,
 		}, ids)
 		return err
 	}); err != nil {
@@ -915,8 +915,9 @@ func articleOfCustomID(s string) (int64, bool) {
 	return id, err == nil
 }
 
-// summarySpec is the ledger's spec of t: its Digest, in hex.
-func summarySpec(t *aitx.Transform) string {
+// transformHash is t's Digest in hex: a summary batch's ledger spec, and the
+// transform a digest batch was built with (its spec's t, D159).
+func transformHash(t *aitx.Transform) string {
 	d := t.Digest()
 	return hex.EncodeToString(d[:])
 }

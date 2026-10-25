@@ -55,7 +55,7 @@ func handleFetch(w http.ResponseWriter, r *http.Request) {
 	// cycle itself outlives a client that leaves (onDemandCycle).
 	frames := make(chan sseFrame, 64)
 	type cycleEnd struct {
-		skipped []int
+		skipped fetchSkips
 		err     error
 	}
 	done := make(chan cycleEnd, 1)
@@ -77,10 +77,12 @@ func handleFetch(w http.ResponseWriter, r *http.Request) {
 		writeSSE(w, flusher, "error", map[string]string{"error": cycleErrMsg(end.err)})
 		return
 	}
-	writeSSE(w, flusher, "done", fetchDone{Status: "ok", Skipped: end.skipped})
+	writeSSE(w, flusher, "done", fetchDone{Status: "ok", Skipped: end.skipped.AI})
 }
 
-// fetchDone is the fetch stream's `done` frame.
+// fetchDone is the fetch stream's `done` frame. It names no skipped #digest
+// feed: the stream runs inside drr serve, which fetches them (D159);
+// MCP drr_fetch in another process reports those.
 type fetchDone struct {
 	Status  string `json:"status"`
 	Skipped []int  `json:"skipped,omitempty"`

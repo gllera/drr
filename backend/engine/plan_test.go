@@ -276,6 +276,17 @@ func TestPlanSeenWindow(t *testing.T) {
 	})
 }
 
+// A #digest feed's seed (D159) walks the rowid down from the newest
+// article and stops at the first fetched by the due instant: no index, no
+// sort, so it passes only the articles fetched since (fetched_at is
+// non-decreasing in id, D1).
+func TestPlanDigestSeed(t *testing.T) {
+	t.Parallel()
+	runPlanRows(t, planStore(t), []planRow{
+		{"last id fetched by", lastIDFetchedBySQL, []any{1000}, wantPlan(`SCAN articles`)},
+	})
+}
+
 // Body (and Article) is one rowid lookup in bodies (D77); ListArticles' page
 // reads have their own one-row statement (listRowSQL), pinned in
 // articles_test.go.

@@ -396,8 +396,8 @@ func TestSummaryBatchSendsAndReceives(t *testing.T) {
 		t.Fatalf("creates %+v, want one of a0 and a1", creates)
 	}
 	open := openSummaryBatches(t)
-	if len(open) != 1 || open[0].ID != "msgbatch_1" || open[0].Spec != summarySpec(tr) || open[0].Reserved <= 0 {
-		t.Fatalf("ledger %+v, want msgbatch_1 with the spec %s and a reservation", open, summarySpec(tr))
+	if len(open) != 1 || open[0].ID != "msgbatch_1" || open[0].Spec != transformHash(tr) || open[0].Reserved <= 0 {
+		t.Fatalf("ledger %+v, want msgbatch_1 with the spec %s and a reservation", open, transformHash(tr))
 	}
 	if got := procSummary.Status().Reserved; got != open[0].Reserved {
 		t.Fatalf("engine reserves %d, want the ledger's %d", got, open[0].Reserved)
@@ -642,7 +642,7 @@ func TestSummaryBatchTransformChanged(t *testing.T) {
 		}
 	}
 	open := openSummaryBatches(t)
-	if len(open) != 1 || open[0].ID != "msgbatch_2" || open[0].Spec != summarySpec(parseSummarySpec(t, edited)) {
+	if len(open) != 1 || open[0].ID != "msgbatch_2" || open[0].Spec != transformHash(parseSummarySpec(t, edited)) {
 		t.Fatalf("ledger %+v, want msgbatch_2 with the edited transform's spec", open)
 	}
 	if m := batchMembers(t, "msgbatch_2"); len(m) != 2 || m[0].Sends != 2 {
@@ -751,7 +751,7 @@ func TestSummaryBatchFullDayLeavesRowsQueued(t *testing.T) {
 	x := newBatchFixture(t, func(s *summaryFlags) { s.SummaryDailyTokens = 1000 }, "Alpha", "Bravo")
 	day := time.Now().UTC().Unix() / 86400
 	if err := withDB(true, func(ctx context.Context, db *DB) error {
-		_, err := db.Tx().AddSummaryTokens(ctx, day, 1000)
+		_, err := db.Tx().AddDayTokens(ctx, "summary", day, 1000)
 		return err
 	}); err != nil {
 		t.Fatal(err)
@@ -966,7 +966,7 @@ func TestServeWaitsForSummaryBatcher(t *testing.T) {
 	sum.SummaryBatch, sum.SummaryBatchEvery = true, time.Hour
 	done := make(chan error, 1)
 	go func() {
-		done <- (&ServeCmd{Addr: "127.0.0.1:0", AI: testAIFlags(t, x.api.srv.URL), Summary: sum}).Run()
+		done <- (&ServeCmd{Addr: "127.0.0.1:0", AI: testAIFlags(t, x.api.srv.URL), Summary: sum, Digest: testDigestFlags(x.api.srv.URL)}).Run()
 	}()
 	stopped := false
 	t.Cleanup(func() {

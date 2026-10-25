@@ -206,6 +206,10 @@ func stripControlKeepWS(r rune) rune {
 }
 
 func validFeedURL(raw string) bool {
+	if isDigestURL(raw) { // a #digest feed's parameters, not a location (D159)
+		_, err := parseDigestURL(raw)
+		return err == nil
+	}
 	u, err := url.Parse(raw)
 	return err == nil && u.Scheme != "" && u.Host != ""
 }

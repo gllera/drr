@@ -227,7 +227,7 @@ NFC with all whitespace, no-break spaces included, ignored and every dash or min
 hyphen, so `-47%` matches `−47%` and `72,99€` matches `72,99 €`), `link` or `image`
 (the model answers with an id the article was given, never a URL: drr sends each link as its text plus an id
 (`l1`) and each image as its alt text plus an id (`i1`), and puts the real URL back), or `bool`; a trailing `?` makes a
-field nullable. The template runs with `missingkey=error`, escapes what the model wrote, and has
+field nullable. A `use: digest` transform (section 10) also has `ref`, an article of the digest's window. The template runs with `missingkey=error`, escapes what the model wrote, and has
 one helper beyond the standard ones, `pct`: two price strings in, `-38%` out, empty when either
 does not parse. Its output goes through `#sanitize` (put `#ai` before `#default`). The reader
 styles a fixed set of hooks inside an article body, `data-drr` on `section`, `img`, `p`, `span`,
@@ -252,6 +252,11 @@ Over MCP there are `drr_list_transforms`, `drr_set_transform` and `drr_remove_tr
 transforms also travel in `drr store export` / `import` (the top-level `transforms`, name to spec text). A pipe that
 names an unknown transform is refused when it is written, over the CLI, `/api` and MCP alike.
 There is no reader dialog.
+
+**Two more uses.** A transform's `use` is `rewrite` (the default, above), `summary` ("Article
+summaries") or `digest` (section 10, the daily digest, D159): a digest transform is read
+over a window of articles rather than one, declares `ref` fields, and is run by a `#digest` feed,
+never by an `#ai` step.
 
 **The key and the settings.** Like categories, the key is a file read from disk and never from
 `ANTHROPIC_*` variables or an ant profile; drr refuses one that is unreadable, empty, holds
@@ -753,7 +758,7 @@ service needs both paths under ONE entry, `ReadWritePaths=/srv` for `/srv/drr` a
 `ReadWritePaths=/srv/drr /srv/drr-backup` link(2) between them fails with EXDEV and the backup
 fails (it used to copy every asset silently). The snapshot is taken on a write connection to the
 live database. Give the service `OnFailure=drr-backup-failed.service`, a oneshot that alerts you as
-the digest's `drr-digest-failed.service` does (§10), so a failing backup is not silent.
+the `notify` hook does for a failing feed (§7), so a failing backup is not silent.
 
 A failure alert misses a run that never started (a stopped timer, a cron that is not running), so
 also watch the newest backup's age: as the service user (or root), `find /srv/drr-backup -mindepth
@@ -894,30 +899,186 @@ peaked at 798 MiB beside the 436 MiB file above.
 
 ## 10. The daily digest
 
-`drr-digest-gen`, from the toolbox, has `claude -p` write an editorial digest of the last day's
-articles and publishes it as an RSS feed that drr can subscribe to like any other. It needs the
-`claude` CLI logged in, so run it as a user that has that, not as `drr`. It reads the articles
-through the drr CLI and writes the feed to a directory; `--drr-cmd` names the command it runs for
-that and `--out-dir` the directory.
+drr writes the daily digest itself (D159). A **digest feed** is a feed whose ingest is
+`#digest`: once a day, at a time you choose, `drr serve` sends the Claude API one Message Batches
+request over a window of other feeds' articles and stores the answer as one article, the
+**edition**, in that feed. The edition is an ordinary article: it is read, saved, searched and
+kept like any other. It needs the same
+`ai-key-file` as the other AI features (see "AI transforms"). The toolbox script `drr-digest-gen`,
+which used to write the digest outside drr as an RSS feed, is retired: with it go its sudoers
+rule, its systemd units and the public directory it wrote.
 
-The `drr` user owns the data dir, so the digest user runs the CLI through `sudo`. A sudoers rule of
-this shape (`/etc/sudoers.d/drr-digest`) allows the two read commands the generator needs and
-nothing else (no admin or write subcommand):
-
-```
-digest ALL=(drr) NOPASSWD: NOLOG_OUTPUT: /opt/drr/bin/drr -o /srv/drr feed ls, /opt/drr/bin/drr -o /srv/drr art *
-```
-
-`NOLOG_OUTPUT` keeps article text out of the sudo log. Then pass the command to the generator
-(`feed ls` and `art` need no `DRR_CONFIG`, so no `env` wrapper, which sudo would match instead of `drr`):
+**Setup.** Store a digest transform (below), then add the feed. Its URL is not a web address but
+the digest's own parameters:
 
 ```bash
-drr-digest-gen --drr-cmd "sudo -n -u drr /opt/drr/bin/drr -o /srv/drr" --out-dir /srv/digest
+drr transform set digest -f digest.yaml
+drr feed add -t 'Daily digest' -g digest -u 'digest:english?lang=Spanish&at=07:00&tz=Europe/Madrid' -i '#digest'
 ```
 
-Serve `--out-dir` from the proxy as a public static directory (a `file_server` site in Caddy, for
-instance `https://digest.example.com/`; the feed is not secret) and subscribe drr to the feed URL.
+The tag `digest` gives the digest feeds a lane of their own; a feed tagged `digest`, and any
+feed whose ingest is `#digest`, is never part of a window. A `digest:` URL needs the `#digest`
+ingest and a `use: digest` transform (the one its `transform` parameter names), and drr refuses
+either without the other, over the CLI, `/api` and MCP alike. A digest feed cannot summarize
+(`--summarize`): the summarizer would pay to summarize its editions.
 
-Run it daily with the usual systemd trio, as the digest user's units: `drr-digest.service` (a
-oneshot running the command above), `drr-digest.timer` (`OnCalendar=*-*-* 07:00`,
-`Persistent=true`) and `drr-digest-failed.service` (`OnFailure=` of the first, to alert you).
+**The URL.**
+
+```
+digest:<tag>[,<tag>…]?lang=<Language>[&at=HH:MM][&tz=<IANA zone>][&transform=<name>]
+```
+
+| Part | Default | Meaning |
+|---|---|---|
+| `<tag>[,<tag>…]` | required | The window reads the articles of the feeds that carry one of these tags |
+| `lang` | required | The language the edition is written in, as a name the model understands (`Spanish`) |
+| `at` | `07:00` | The local time the edition is due |
+| `tz` | `UTC` | The IANA zone `at` is read in (`Europe/Madrid`); a day with a daylight-saving change still has one edition, at the local time |
+| `transform` | `digest` | The name of the stored `use: digest` transform |
+
+The URL is unique per feed, so two editions (say, Spanish and English) are two feeds with two
+URLs, and they may share one transform. Changing a feed's URL keeps its seen rows.
+
+**The digest transform.** A `use: digest` transform is written like any other (see "AI
+transforms"), with one more field type: `ref` (or `ref?`, optional), an article of the window.
+The model never writes a URL. Drr numbers the window's articles `[1]`, `[2]` … and the model
+answers a `ref` with an article's number; drr checks it and the template then gets an object
+`{title, feed, link, href}` for it, where `href` is `./#<article id>`, the reader's own route to
+that article. A ref that is 0, above the window's size, negative or not a number rejects the whole
+answer. The template's data also has `.date` (the edition's date, `YYYY-MM-DD`) and `.count` (the
+articles in the window), and so does the optional `title` template's; without one the edition
+is titled `Digest — <date>`. Neither may be a field's name. This is the first digest transform:
+
+```yaml
+use: digest
+prompt: |
+  Write the day's digest from the articles listed: the day's most relevant stories, not an
+  inventory.
+  top_label: the word "Top" in the output language. top: two or three sentences naming the day's
+  few genuinely important stories.
+  stories: at most 15, the most significant first and grouped by topic: give every story of one
+  topic the same section, keep them together, and put the most significant topic first.
+  claim: a headline-style claim of what actually happened, never the article's clickbait title.
+  text: one or two sentences of substance (the concrete facts, numbers, names, and why it
+  matters); two for a big story, one for a minor one. ref: the best article about it.
+  Fold duplicate and near-duplicate coverage of one story into one story citing the best article.
+  also_label: the word "Also" in the output language. also: at most 10 one-line minor mentions
+  worth a glance, each with its ref.
+  Prioritize significance over recency; skip promotional and deal spam unless genuinely notable.
+  Leave out everything that does not merit even an also line.
+fields:
+  top_label: text
+  top: text
+  stories:
+    list:
+      section: text
+      claim: text
+      text: text
+      ref: ref
+  also_label: text
+  also:
+    list:
+      line: text
+      ref: ref
+template: |
+  <p><strong>{{.top_label}}:</strong> {{.top}}</p>
+  {{$section := ""}}{{range .stories}}{{if ne .section $section}}{{$section = .section}}<h3>{{.section}}</h3>{{end}}
+  <p><strong><a href="{{.ref.href}}">{{.claim}}</a></strong> — {{.text}} <small>({{.ref.feed}})</small></p>
+  {{end}}{{with .also}}<hr><p><small>{{$.also_label}}:</small></p>
+  <ul>{{range .}}<li><small><a href="{{.ref.href}}">{{.line}}</a> ({{.ref.feed}})</small></li>{{end}}</ul>{{end}}
+title: "Daily Digest — {{.date}} ({{.count}} articles)"
+```
+
+The prompt sets the style and the length; edit it freely, and `drr transform set` it again. The
+sanitizer keeps `./#<id>` links in an edition (a relative URL). The edition still shows a story
+whose article has since expired, which is rendered from what the window held when it was sent.
+
+**The settings** are top-level `drr.yaml` keys (or `DRR_DIGEST_*` variables or `--digest-*`
+flags), configuration only like `ai-*` and `summary-*`, and use the same `ai-key-file`:
+
+| Key | Default | Meaning |
+|---|---|---|
+| `digest-model` | `claude-opus-5-5` | The model that writes the digest |
+| `digest-effort` | `medium` | `low`, `medium` or `high` |
+| `digest-thinking` | `adaptive` | `off` or `adaptive`; `claude-opus-5-5` and the other models that reject disabled thinking start the engine stopped with `off`, as for `summary-model` |
+| `digest-timeout` | `5m` | One live call's timeout, the SDK's retries included; previews only, since a served digest is a batch |
+| `digest-daily-tokens` | `1000000` | Most tokens (input and output) the digests spend per UTC day, previews and batches of every process together; `0` is no cap. The day's count is kept in the store, and the estimates of open digest batches count against it until their results arrive. Separate from `ai-daily-tokens` and `summary-daily-tokens` |
+| `digest-max-input` | `1000000` | Largest window, in bytes of the text sent to the model; a larger one is an error |
+
+**The lifecycle.** A digest feed is fetched by `drr serve` on its usual interval, and only by
+`drr serve`'s process: the serve loop, and the reader's admin fetch and MCP `drr_fetch` over
+`/mcp`, which run inside it. A separate process (`drr fetch`, stdio `drr mcp`) leaves the digest
+feeds out of its cycles and says so once: it sends nothing and moves none of their state, so a
+failing digest keeps its error and its streak. A `drr_fetch` that runs there names them in
+`skipped_digest` (with a `skipped_digest_why` that says editions are made by `drr serve`), apart
+from the `#ai` feeds in `skipped`. At each cycle:
+
+- **Due.** The edition's day D is the local date of the latest `at` instant at or before now, in
+  `tz`. D is published once the feed's checkpoint (`digest-<feed id>`) has an `at` at or after D's
+  due instant. So, once the feed has a checkpoint, the first cycle after `at` sends the batch.
+- **The first fetch.** A new digest feed (or one just converted) has no checkpoint: its first fetch
+  in `drr serve` sends nothing and writes one, at D's due instant with the newest article fetched
+  by then, so D counts as published. Its first edition is the next due instant after its first
+  fetch: with `at=07:00`, a feed added at 01:00 publishes at 07:00 that day, one added at 08:00 at
+  07:00 the next. Preview it to see an edition at once.
+- **The window.** The articles of the feeds tagged with one of the URL's tags that arrived since
+  the checkpoint (the last window's end), none older than 72 hours; the first edition's window
+  starts after the due instant the first fetch wrote. It is listed oldest first and numbered from 1. Each article
+  is sent as its feed's title, its title and its summary cut to 400 characters, or, with no
+  summary, its text cut to 600. A window of more than 5,000 articles, or whose text is over
+  `digest-max-input`, is an error; a window with no article is an error too, never an empty
+  edition (it means the fetch loop is broken).
+- **The batch.** One Message Batches request, at half the price of a live call, kept in the
+  store's batch ledger so a restart of `drr serve` resumes it and never sends a second. The
+  edition is stored when the batch ends: usually within an hour, at worst a day. A batch that
+  ended while `drr serve` was away still publishes, as its own day's edition. An open batch
+  reserves its estimate against `digest-daily-tokens`. A batch whose feed was removed, or is no
+  longer a digest feed, is closed by the next digest fetch once it ends (its usage counted, no
+  edition), or cancelled 25 hours after its send (its reservation counted); a ledger row that
+  cannot be read is cancelled and closed at once. None of these is an attempt.
+- **The edition.** One article in the digest feed, published at D's due instant, with no link of
+  its own. The checkpoint then moves to the end of the window, so the next window starts where
+  this one stopped. Two digest feeds due in the same minute each get their own batch, window and
+  edition.
+- **Attempts.** At most 2 paid attempts per feed per edition day. An attempt is a send that
+  fails (its estimate counts as spent, since the batch may have been created), a batch that
+  errors, expires, is cancelled or is gone, an answer that fails its checks (a bad ref included)
+  or a batch that has not ended 25 hours after its send, which is cancelled, given up and sent
+  again. A batch closed unread because the transform changed is not an attempt, and the digest
+  is sent again with the new one; so is one closed unread because the transform was removed,
+  and the feed fails until a digest transform is stored again. When the attempts are used up,
+  every cycle until the next due instant returns an error and spends nothing.
+- **Failures** are the feed's ordinary fetch errors: they count in its failure streak, show in the
+  reader as a failing feed, and fire the `notify` hook (section 7) when the streak reaches
+  `notify-after`. This replaces the `drr-digest-failed.service` unit of the old script. Past the
+  daily cap the digest waits for the next UTC day, as an error in the meantime.
+
+**Previewing.** `drr preview 'digest:english?lang=Spanish' -i '#digest'` (the transform must be
+stored), MCP `drr_preview_feed` and the reader's Preview button (a digest feed's, or the Recipes
+dialog's with a `digest:` URL) run the digest as one live call over the last 24 hours of the
+tagged feeds, whatever the checkpoint says, and show the edition without storing it. Each preview
+spends: the call is real, at the full price, and counts against `digest-daily-tokens`, even when
+the caller gives up, or `digest-timeout` cuts it, before it answers (its estimate counts then). Try a new prompt this way before storing it for the feed. It works in any process
+with a key, `drr serve`'s included, and writes nothing: no batch, no attempt, no checkpoint.
+
+**Converting a feed that read the old digest.** If a feed subscribed to the generator's RSS, point
+it at the new source; it keeps its past editions:
+
+```bash
+drr feed upd <id> -u 'digest:…' -i '#digest' --dedup-days <store default>
+```
+
+`--dedup-days` takes the store default again (`0`) if the old feed had its dedup pool switched off
+(`-1`) for the generator. Convert after the old generator's last edition: the feed's first fetch
+then marks that day as published (see "The first fetch"), and the first edition drr writes comes
+at the next `at`, over what arrived after that day's due instant. Remove the generator's units and
+public directory when that edition has arrived.
+
+**The checkpoint `digest-<feed id>`** is the digest feed's own: its `at` says which editions are
+published, its `id` where the next window starts. The feed's first fetch writes it and each edition
+moves it. Setting it by hand (MCP `drr_set_checkpoint`, `id` being the `last_id` that
+`drr_get_checkpoint` returns) marks published the edition due at or before that moment and starts
+the next window after `id`. A batch already sent still publishes, and its edition then moves the
+checkpoint to its own window's end, over the value you set. It is the cutover tool: the first
+fetch sets it for a conversion made after the old generator's last edition, and you set it to cut
+over at another moment, once that edition is out. Leave it alone otherwise.

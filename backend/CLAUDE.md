@@ -101,6 +101,16 @@ are in [`backend/docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md). Read the section 
   Batch mode (D158): `summary_batch.go` (serve's batcher: send, track, receive, requeue),
   `summary_usage.go` (the persisted day's tokens, `syncSummaryUsage`), `engine/summaries.go` (the
   queue and ledger statements) and `aitx/batch.go` (the Message Batches calls, `ErrBatchGone`).
+- **The daily digest** (D159) — `digest_source.go` (the `digest:` URL and its
+  parameters, the due instant and the window rules, the `#digest`/`use: digest` validation),
+  `digest_preview.go` (`previewDigest`: the live call of `drr preview` and `drr_preview_feed`, which
+  writes nothing), `aitx/window.go` (`ComposeWindow`: the numbered window the model reads) and `aitx/digest.go`
+  (`ApplyDigest`'s strict answer check, the `ref` field resolved to `{title, feed, link, href}`, the
+  batch request and the live call), `digestFlags`, `procDigest` and `procDigestServe` in `ai.go`
+  (`digest-*`), `summary_usage.go`'s `AddDayTokens("digest", …)`, `digest_fetch.go` (`fetchDigest`:
+  the first fetch's seed, the batch lifecycle, the ledger's orphan sweep, the edition item,
+  `commitDigest` inside `commitFeed`'s session, and `skipDigestFeeds`, which `fetch_loop.go`'s
+  snapshot calls) and `engine/digest.go` (the attempts row and the seed's `LastIDFetchedBy`).
 - **Categories** (D136) — `category.go` (the tree and the sorting state in the store
   session), `cmd_category.go` (`drr category ls|add|set|rm|sort|sources`), `categorize.go` (the Claude API
   classifier: `categorizeFlags`, the cached system prompt, the schema-held answer, the key file,
@@ -172,7 +182,11 @@ Spec §2.3, §3.3–§3.5 and §2.6 have the reasons; these are the rules an ord
   sweep's.
 - **The fetch pipeline's guards stay exact** (spec §2.4): a record is discarded, never partially
   applied. A feed's failed session writes nothing of that feed and costs no other (D11, D75). A
-  fetch the cycle's cancellation cut records nothing (D102).
+  fetch the cycle's cancellation cut records nothing (D102). The one exception is a `#digest`
+  feed's ledger (D159): a batch the API accepted is paid for, so it is recorded under
+  `WithoutCancel` (or cancelled, its estimate and an attempt counted), and the ledger, attempts and
+  seed writes run in short sessions of their own, before the feed's, so they stand when its record
+  is discarded or cut.
 - **A feed's alerts follow its commits** (D12, D104): only a session that committed owes its
   alert, delivered after the worker has given back its slots, and `runFetch` returns once its
   alerts are out, so with one cycle at a time a feed's next cycle cannot overtake them. Alerts of
@@ -244,10 +258,53 @@ Spec §2.3, §3.3–§3.5 and §2.6 have the reasons; these are the rules an ord
   its own, never inside a feed's session, with the member built outside the transaction; it moves
   the article's `isize` and its feed's `cb` by relative SQL and touches no `gen` or counter. While a
   row is queued or in a batch, `GET /api/article/{id}` is `private, no-cache`, not `immutable`. The
-  day's tokens persist in the store (`summary_usage.go`, `AddSummaryTokens`): the cap counts the
-  stored day plus the engine's `Reserved` for open batches, and a restart or a new UTC day keeps the
+  day's tokens persist in the store (`summary_usage.go`, `AddDayTokens(prefix, …)`, which the
+  digest engine shares as `digest_day`/`digest_tokens`, D159): the cap counts the stored day
+  plus the engine's `Reserved` for open batches, and a restart or a new UTC day keeps the
   reservations. `ai.summary.batch` in the overview is `SummaryQueueStats` plus the batcher's `status()`;
   it is also there with no key, as `{"enabled":false,"batch":{…}}`.
+- **The daily digest** (D159; no schema change): a feed whose effective ingest is `#digest`
+  and whose URL is `digest:<tag>[,<tag>…]?lang=…[&at=HH:MM][&tz=…][&transform=…]` (defaults
+  `07:00`, `UTC`, `digest`; the registry matches an ingest name exactly, so the parameters ride in
+  the URL, which is unique per feed and keeps its seen rows when changed, D92) writes one edition
+  a day. The edition day D is the local date of the latest `at` at or before now; D is published
+  once the checkpoint `digest-<feed id>` has an `at` at or after D's due instant (its `id` is the
+  window's upper bound, the store's `LastID` at the send). **A feed with no checkpoint sends
+  nothing**: its first fetch in serve seeds it in a short write session of its own (`seedDigest`:
+  `id` the newest article fetched by D's due instant, `LastIDFetchedBy`, else -1; `at` that
+  instant), so a new or converted feed's first edition is the next due instant after its first
+  fetch, and a preview shows one at once. Set by hand (`drr_set_checkpoint`), it is the cutover.
+  The window is the articles of feeds tagged with one of the URL's tags
+  with id in `(C, L]` (`L` the store's `LastID` read first) and `fetched_at` within 72 h, without feeds
+  tagged `digest` or ingested by `#digest`; a preview's is the last 24 h, whatever the checkpoint; oldest first,
+  numbered from 1, more than 5,000 is an error. Per-article text is the summary cut to 400 runes,
+  else the content to 600, on a word boundary with `…`. **Only the `drr serve` process
+  (`procDigestServe`) sends or receives digest batches**; any other process leaves `#digest` feeds
+  out of its fetch cycles (`skipDigestFeeds`; MCP `drr_fetch` names them in `skipped_digest`), so
+  none of their state moves, and previews call live in any: a call cut once it is on its way
+  (`aitx.OnItsWay`), by its caller or by `digest-timeout`, still counts the request's estimate
+  (`Engine.Digest`). The batch is one request recorded in `ai_batches` with its
+  reservation (the day count is `digest_day`/`digest_tokens`), resumed from the ledger after a
+  restart; it is polled before its age is judged, so one that ended while serve was away is still
+  received, as its own day's edition. Every digest fetch also sweeps the ledger's orphans (batches
+  of a feed gone or no longer `#digest`, or a spec that does not decode): closed once ended with
+  the usage counted, or cancelled 25 h after the send with the reservation counted, never an
+  attempt. At most 2 paid attempts per feed per edition day (the settings row
+  `digest_attempts:<feed id>`, JSON `{"day","n"}`): a failed send (its estimate counted, as is a
+  send a shutdown cut once on its way), a batch that errors, expires, is
+  cancelled or gone, an answer that fails its checks, a send the ledger cannot record (its estimate
+  counted), or a batch not ended 25 h after its send; a batch closed unread because its transform
+  changed or was removed is not one. Summarize is refused on a `#digest` feed. Spent attempts make every cycle until the next
+  due instant an error that spends nothing, so the fail streak reaches `notify-after`. The edition
+  item: GUID `ingest.Hash("drr-digest:<feed id>:<D>:<batch id>")`, published at D's due instant,
+  no link, the transform's title else `Digest — <D>`. A `ref` (`ref`/`ref?`, digest transforms
+  only) is the number of a window article: 0, above N, negative or a string rejects the whole answer
+  (`unknown-id`) and counts an attempt; the story renders from the metadata recorded at send, so
+  an article that expired meanwhile still renders, its `href` the usual `./#<id>`. The `digest-*`
+  settings are configuration only (`digest-model`, `-effort`, `-thinking` default `adaptive` since
+  opus-5-5 rejects `off`, `-timeout` previews only, `-daily-tokens`, `-max-input`, hidden
+  `-base-url`), never over `/api/*` or `/mcp`; the key is `ai-key-file`'s. No network call runs
+  inside a write transaction.
 - **Categories** (D136; schema 10): a sorted article holds a `category_hits` row per
   answered branch **and per live ancestor of one**, rolled up at write, so a lane is one range
   scan and counts need no tree walk; an empty answer is one hit on the sentinel `NoCategory` = -1,

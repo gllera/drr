@@ -154,7 +154,7 @@ func TestSummaryUsagePersistsAcrossRestart(t *testing.T) {
 
 // D158: concurrent syncs end with the engine's day on the store's
 // total and nothing unflushed. A smoke test, also for -race: the interleaving
-// summaryUsageMu rules out (a SyncDay of an older total running after a newer
+// dayUsageMu rules out (a SyncDay of an older total running after a newer
 // one) sits between a COMMIT and the next statement, where no real condition
 // can hold a caller, so it is not forced here.
 func TestSummaryUsageConcurrentSyncs(t *testing.T) {
@@ -187,7 +187,7 @@ func storedDayTokens(t *testing.T, day int64) int64 {
 	var total int64
 	if err := withDB(true, func(ctx context.Context, db *DB) error {
 		var err error
-		total, err = db.Tx().AddSummaryTokens(ctx, day, 0)
+		total, err = db.Tx().AddDayTokens(ctx, "summary", day, 0)
 		return err
 	}); err != nil {
 		t.Fatal(err)
@@ -265,7 +265,7 @@ func TestPreviewSyncsSummaryUsage(t *testing.T) {
 
 	// A fresh process whose store is at the cap.
 	if err := withDB(true, func(ctx context.Context, db *DB) error {
-		_, err := db.Tx().AddSummaryTokens(ctx, todayDay(), 5000)
+		_, err := db.Tx().AddDayTokens(ctx, "summary", todayDay(), 5000)
 		return err
 	}); err != nil {
 		t.Fatal(err)

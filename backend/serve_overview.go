@@ -59,6 +59,15 @@ type aiStatusView struct {
 	// unless summary-batch is on, then {"enabled":false,"batch":{…}} so a
 	// queue nothing sends is visible (D158).
 	Summary *summaryStatusView `json:"summary,omitzero"`
+	// Digest is the digest engine's block (D159): present when the
+	// process has the engine.
+	Digest *digestStatusView `json:"digest,omitzero"`
+}
+
+// digestStatusView is the digest engine's health and its open batches.
+type digestStatusView struct {
+	engineStatusView
+	OpenBatches int `json:"open_batches,omitzero"`
 }
 
 // summaryStatusView is the summary engine's health and, when it queues or
@@ -113,6 +122,13 @@ type engineStatusView struct {
 // summary queue through db.
 func viewOfAI(ctx context.Context, db *DB) (aiStatusView, error) {
 	v := aiStatusView{engineStatusView: viewOfEngine(procAI)}
+	if procDigest != nil {
+		open, err := db.Tx().OpenBatches(ctx, digestBatchKind)
+		if err != nil {
+			return v, err
+		}
+		v.Digest = &digestStatusView{engineStatusView: viewOfEngine(procDigest), OpenBatches: len(open)}
+	}
 	if procSummary == nil && !procSummaryCfg.SummaryBatch {
 		return v, nil
 	}

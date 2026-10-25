@@ -34,6 +34,7 @@ type ServeCmd struct {
 	// and previews (D140).
 	AI      aiFlags      `embed:"" group:"AI transform flags:"`
 	Summary summaryFlags `embed:"" group:"Article summary flags:"`
+	Digest  digestFlags  `embed:"" group:"Daily digest flags:"`
 
 	Addr     string        `short:"a" default:"127.0.0.1:8089" env:"DRR_SERVE_ADDR" help:"Address to listen on (loopback only by default)."`
 	Interval time.Duration `help:"Also run a background fetch loop at this interval (e.g. 30m); 0 disables." default:"0" env:"DRR_SERVE_INTERVAL"`
@@ -58,6 +59,10 @@ func (o *ServeCmd) Run() error {
 	if err := installSummary(o.AI, o.Summary); err != nil {
 		return err
 	}
+	if err := installDigest(o.AI, o.Digest); err != nil {
+		return err
+	}
+	procDigestServe = true
 	// The exclusions bind every fetch this process runs (D13): the loop, the
 	// reader's management dialogs' fetches and anything else that reaches runFetch.
 	fetchExclusions = o.excludeFilter

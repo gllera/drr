@@ -214,6 +214,11 @@ type Feed struct {
 	// fetch (Feed.Fetch's cancellation branch, D102): it records nothing,
 	// its worker runs no session and counts it cancelled (spec §3.3).
 	cut bool
+	// digestDone is the per-run carrier of a #digest feed's edition
+	// (D159): set by fetchDigest when it returns one, read by the
+	// feed's write session, which moves the checkpoint, closes the batch and
+	// clears the attempts in the edition's COMMIT.
+	digestDone *digestDone
 }
 
 // clone copies f with its writable slices (Pipe, Secrets) deep-copied and its
@@ -330,11 +335,15 @@ type fetchRun struct {
 	// worker runs on the new items of a feed with Summarize ticked, after
 	// its fetch; nil summarizes nothing. Concurrent-safe.
 	summary *summaryRun
+	// preview is a preview's run (D159): its #digest ingest makes one
+	// live call over the current window and writes nothing, in any process.
+	preview bool
 }
 
 func (c *Feed) Fetch(ctx context.Context, run *fetchRun, buf []byte) {
 	c.newItems = c.newItems[:0]
 	c.cut = false
+	c.digestDone = nil
 	// Expose the run's shared asset cache dir to pipeline mods (e.g. #selfhost)
 	// via context, so a built-in can download media into it and emit upload
 	// markers. drr preview never sets it, so #selfhost no-ops there.
@@ -444,21 +453,33 @@ func (c *Feed) fetchURL(ctx context.Context, run *fetchRun, buf []byte, pipe *mo
 	// may self-host files it leaves there: the post-pipeline upload step below
 	// scans each item for "#"-markers naming a real file in the dir and uploads
 	// them. Built-in or external, the fetcher owns the layout inside.
-	result, err := ingest.Fetch(ctx, ingestName, run.client, buf, ingest.Request{
-		URL:          c.URL,
-		ETag:         c.ETag,
-		LastModified: c.LastModified,
-		// len, not cap — the rule readBody states and the other caller
-		// (cmd_preview) already follows. Identical today (the pool hands out a
-		// buffer whose len is its cap), but MaxSize is what an EXTERNAL ingest
-		// strategy is told the limit is, and a re-sliced buffer would tell it a
-		// different number than the reader enforces.
-		MaxSize:      len(buf) - 1,
-		MaxAssetSize: run.maxAssetSize,
-		AssetDir:     run.cacheDir,
-	})
+	//
+	// A #digest feed is drr's own ingest (D159): fetchDigest makes
+	// its edition, and the item it returns takes the path every item does.
+	var result ingest.Result
+	var err error
+	if ingestName == ingest.Digest {
+		result, err = c.fetchDigest(ctx, run)
+	} else {
+		result, err = ingest.Fetch(ctx, ingestName, run.client, buf, ingest.Request{
+			URL:          c.URL,
+			ETag:         c.ETag,
+			LastModified: c.LastModified,
+			// len, not cap — the rule readBody states and the other caller
+			// (cmd_preview) already follows. Identical today (the pool hands out a
+			// buffer whose len is its cap), but MaxSize is what an EXTERNAL ingest
+			// strategy is told the limit is, and a re-sliced buffer would tell it a
+			// different number than the reader enforces.
+			MaxSize:      len(buf) - 1,
+			MaxAssetSize: run.maxAssetSize,
+			AssetDir:     run.cacheDir,
+		})
+		if err != nil {
+			err = fmt.Errorf("ingest %q: %w", ingestName, err)
+		}
+	}
 	if err != nil {
-		return nil, fmt.Errorf("ingest %q: %w", ingestName, err)
+		return nil, err
 	}
 
 	// Auto-discovery repoint: the #feed fetcher found a feed URL embedded in an

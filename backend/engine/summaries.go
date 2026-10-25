@@ -34,12 +34,13 @@ WHERE batch = ?1 AND article_id IN (SELECT value FROM json_each(?2)) AND sends <
 	requeueBatchSQL  = `UPDATE summary_queue SET batch = NULL WHERE batch = ? AND sends < ?`
 	dropBatchSQL     = `DELETE FROM summary_queue WHERE batch = ?`
 	deleteBatchSQL   = `DELETE FROM ai_batches WHERE id = ?`
+	// addDayTokensSQL: ?1 n, ?2 day, ?3 the tokens key, ?4 the day key.
 	//nolint:gosec // G101: SQL text, not a credential
-	addSummaryTokensSQL = `INSERT INTO settings(key, value) VALUES ('summary_tokens', ?1)
+	addDayTokensSQL = `INSERT INTO settings(key, value) VALUES (?3, ?1)
 ON CONFLICT(key) DO UPDATE SET value = CASE
-  WHEN (SELECT value FROM settings WHERE key = 'summary_day') IS ?2 THEN value + excluded.value
+  WHEN (SELECT value FROM settings WHERE key = ?4) IS ?2 THEN value + excluded.value
   ELSE excluded.value END RETURNING value`
-	setSummaryDaySQL = `INSERT INTO settings(key, value) VALUES ('summary_day', ?)
+	setDaySQL = `INSERT INTO settings(key, value) VALUES (?, ?)
 ON CONFLICT(key) DO UPDATE SET value = excluded.value`
 	summaryStatsSQL = `SELECT
   (SELECT count(*) FROM summary_queue WHERE batch IS NULL),
@@ -212,18 +213,19 @@ func (t *Tx) CloseBatch(ctx context.Context, batch string, maxSends int) (requeu
 	return requeued, dropped, err
 }
 
-// AddSummaryTokens adds n to the day's token count, restarting it at n when
-// day differs from the stored summary_day, and returns the total. Both
-// settings rows are lazy: a fresh store has neither.
-func (t *Tx) AddSummaryTokens(ctx context.Context, day, n int64) (int64, error) {
+// AddDayTokens adds n to the day's token count of an engine family, restarting
+// it at n when day differs from the stored day, and returns the total. The
+// rows are <prefix>_day and <prefix>_tokens ("summary", "digest": D159),
+// both lazy: a fresh store has neither.
+func (t *Tx) AddDayTokens(ctx context.Context, prefix string, day, n int64) (int64, error) {
 	if err := t.mustWrite(); err != nil {
 		return 0, err
 	}
 	var total int64
-	if err := t.tx.QueryRowContext(ctx, addSummaryTokensSQL, n, day).Scan(&total); err != nil {
+	if err := t.tx.QueryRowContext(ctx, addDayTokensSQL, n, day, prefix+"_tokens", prefix+"_day").Scan(&total); err != nil {
 		return 0, err
 	}
-	_, err := t.tx.ExecContext(ctx, setSummaryDaySQL, day)
+	_, err := t.tx.ExecContext(ctx, setDaySQL, prefix+"_day", day)
 	return total, err
 }
 

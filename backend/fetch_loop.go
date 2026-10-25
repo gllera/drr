@@ -151,12 +151,14 @@ func cycleContext(stop context.Context) (cycleCtx context.Context, end func()) {
 // (IdleConnTimeout), so rapid re-triggers don't pile up orphaned connections.
 // It returns the feeds the cycle skipped because they run #ai and the process
 // runs no #ai step (no ai-key-file, or an engine a configuration error
-// stopped; D140), which drr_fetch and the fetch stream's `done` report.
-func onDemandCycle(ctx context.Context, only []int, waiting func(), onFeed func(feedProgress)) (skippedAI []int, err error) {
+// stopped; D140), which drr_fetch and the fetch stream's `done` report, and,
+// apart, the #digest feeds it left out because the process is not drr serve
+// (D159), which only drr_fetch reports: the stream runs inside serve.
+func onDemandCycle(ctx context.Context, only []int, waiting func(), onFeed func(feedProgress)) (skipped fetchSkips, err error) {
 	stop := fetchCycles.stopContext()
 	release, err := fetchCycles.acquire(ctx, stop, waiting)
 	if err != nil {
-		return nil, err
+		return fetchSkips{}, err
 	}
 	defer release()
 	cycleCtx, end := cycleContext(stop)
@@ -165,10 +167,10 @@ func onDemandCycle(ctx context.Context, only []int, waiting func(), onFeed func(
 	defer client.CloseIdleConnections()
 	fc := &FetchCmd{only: only}
 	err = runCycleSafe("fetch cycle", func() (err error) {
-		skippedAI, err = fc.runFetch(cycleCtx, client, onFeed)
+		skipped, err = fc.runFetch(cycleCtx, client, onFeed)
 		return err
 	})
-	return skippedAI, err
+	return skipped, err
 }
 
 // runFeedFetch runs one feed's fetch and converts a panic in the (third-party,
@@ -379,6 +381,9 @@ type fetchResults struct {
 	// skippedAI is the feeds the snapshot left out because they run #ai and
 	// the process runs no #ai step (skipAIFeeds, D140), ascending.
 	skippedAI []int
+	// skippedDigest is the #digest feeds the snapshot left out because the
+	// process is not drr serve (skipDigestFeeds, D159), ascending.
+	skippedDigest []int
 	// started and cpu0 are the cycle's wall clock and the process's reaped
 	// child CPU at its start; the "fetch complete" line reports the deltas
 	// (D105). The CPU delta is process-wide, asset leader jobs included.
@@ -495,6 +500,9 @@ type fetchSnapshot struct {
 	engine     *aitx.Engine
 	transforms map[string]*aitx.Transform
 	skippedAI  []int
+	// skippedDigest is the #digest feeds left out of feeds in a process that
+	// is not drr serve (D159).
+	skippedDigest []int
 	// summary is the cycle's summarizer (D156), never nil: one
 	// with nothing to summarize with says why it is off.
 	summary *summaryRun
@@ -528,7 +536,7 @@ type fetchSnapshot struct {
 // cycle end's own. skippedAI is the feeds the snapshot left out because they
 // run #ai and the process runs no #ai step (D140), ascending, for the
 // on-demand cycles' reports; nil when the snapshot failed.
-func (o *FetchCmd) runFetch(ctx context.Context, client *http.Client, onFeed func(feedProgress)) (skippedAI []int, err error) {
+func (o *FetchCmd) runFetch(ctx context.Context, client *http.Client, onFeed func(feedProgress)) (skipped fetchSkips, err error) {
 	res := &fetchResults{started: time.Now(), cpu0: childCPU()}
 	// Deliveries never outlive the cycle, even one whose end panics: the wait
 	// below is the normal path, this one the panic's (a no-op after it).
@@ -549,15 +557,16 @@ func (o *FetchCmd) runFetch(ctx context.Context, client *http.Client, onFeed fun
 	now := time.Now().UTC().Unix()
 	snap, err := o.snapshot(ctx, now)
 	if err != nil {
-		return nil, err
+		return fetchSkips{}, err
 	}
-	res.skippedAI = snap.skippedAI
+	res.skippedAI, res.skippedDigest = snap.skippedAI, snap.skippedDigest
 	// D1/D75: no feed session stamps below the fetched_at the snapshot saw
 	// (fetched_at is non-decreasing), and each raises the floor for the next.
 	res.stampFloor.Store(snap.fetchedAt)
 	res.watch = snap.watch
+	skipped = fetchSkips{AI: res.skippedAI, Digest: res.skippedDigest}
 	if err := o.fanOut(ctx, client, now, snap, onFeed, res); err != nil {
-		return res.skippedAI, err
+		return skipped, err
 	}
 	res.progress.setSaving()
 	closeErr := o.closeCycle(ctx, res)
@@ -568,7 +577,7 @@ func (o *FetchCmd) runFetch(ctx context.Context, client *http.Client, onFeed fun
 	// Alerts still being delivered hold no slot, no lock and not the cycle
 	// end; the cycle still returns only once they are out.
 	res.alerts.Wait()
-	return res.skippedAI, errors.Join(res.err(), closeErr)
+	return skipped, errors.Join(res.err(), closeErr)
 }
 
 // snapshot is the cycle's read scope: the feed selection (the GUI single-feed
@@ -597,9 +606,13 @@ func (o *FetchCmd) snapshot(ctx context.Context, now int64) (*fetchSnapshot, err
 			return err
 		}
 		var transforms map[string]*aitx.Transform
-		var skipped []int
+		var skipped, skippedDigest []int
 		if eng == nil {
 			feeds, skipped = skipAIFeeds(feeds, recipes, why)
+		}
+		// Only drr serve makes digest editions (D159).
+		if !procDigestServe {
+			feeds, skippedDigest = skipDigestFeeds(feeds, recipes)
 		}
 		if eng != nil || seng != nil {
 			if transforms, err = loadTransforms(ctx, db); err != nil {
@@ -634,16 +647,17 @@ func (o *FetchCmd) snapshot(ctx context.Context, now int64) (*fetchSnapshot, err
 			return err
 		}
 		snap = &fetchSnapshot{
-			feeds:      feeds,
-			recipes:    recipes,
-			dedupDays:  set.DedupDays,
-			seen:       seen,
-			fetchedAt:  set.FetchedAt,
-			watch:      watch,
-			engine:     eng,
-			transforms: transforms,
-			skippedAI:  skipped,
-			summary:    summary,
+			feeds:         feeds,
+			recipes:       recipes,
+			dedupDays:     set.DedupDays,
+			seen:          seen,
+			fetchedAt:     set.FetchedAt,
+			watch:         watch,
+			engine:        eng,
+			transforms:    transforms,
+			skippedAI:     skipped,
+			skippedDigest: skippedDigest,
+			summary:       summary,
 		}
 		return nil
 	})
@@ -878,3 +892,8 @@ func (o *FetchCmd) fanOut(ctx context.Context, client *http.Client, now int64, s
 	wg.Wait() // per-feed failures ride ch.FetchError and res's first error
 	return nil
 }
+
+// fetchSkips is the feeds an on-demand cycle left out, by reason: AI, those
+// that run #ai in a process with no #ai step (D140), and Digest, the #digest
+// feeds of a process that is not drr serve (D159).
+type fetchSkips struct{ AI, Digest []int }

@@ -91,9 +91,10 @@ func (o *FetchCmd) commitFeed(ctx context.Context, res *fetchResults, pools *fet
 	}
 
 	var (
-		applied   bool
-		effective = stamp
-		out       feedCommit
+		applied       bool
+		effective     = stamp
+		out           feedCommit
+		digestAttempt int // the attempt an edition not stored counted (D159)
 	)
 	if err := withDBCtx(context.WithoutCancel(ctx), true, func(ctx context.Context, db *DB) error {
 		tx := db.Tx()
@@ -154,6 +155,13 @@ func (o *FetchCmd) commitFeed(ctx context.Context, res *fetchResults, pools *fet
 					return err
 				}
 			}
+			// A #digest edition commits with its checkpoint, the close of
+			// its batch and its attempts (D159).
+			if dd := rec.feed.digestDone; dd != nil {
+				if digestAttempt, err = commitDigest(ctx, tx, a.feed.id, dd, a.items); err != nil {
+					return err
+				}
+			}
 			// Only a record the guards kept owes its alert, and only once
 			// its COMMIT succeeds: a failed one returns below with none.
 			out.alerts = notifyAlertsFor(&rec)
@@ -161,6 +169,9 @@ func (o *FetchCmd) commitFeed(ctx context.Context, res *fetchResults, pools *fet
 		return nil
 	}); err != nil {
 		return feedCommit{}, err
+	}
+	if dd := rec.feed.digestDone; applied && dd != nil {
+		digestCommitted(ctx, rec.feed, dd, digestAttempt, rec.priorState.Watermark)
 	}
 
 	res.raiseFloor(effective)
