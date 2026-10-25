@@ -17,8 +17,9 @@
 //     template (both with the pct helper), dry-runs them and executes them.
 //   - compact.go turns an article's HTML into the compact text the model reads,
 //     with an id for every link and image with a web URL, within the byte cap;
-//     for a summary a <pre> block keeps its lines and indentation, and a
-//     self-hosted asset key is an image id too.
+//     for a summary a <pre> block keeps its lines and indentation (its links
+//     as their text, no image in it), and a self-hosted asset key is an
+//     image id too.
 //   - engine.go is the process's Engine: the request (cached system prompt, no
 //     tools, the schema as the output format), the failure reasons, the daily
 //     token cap and the per-transform counters (in memory, per process).
@@ -28,8 +29,9 @@
 //     failures.
 //   - apply.go checks an answer (ids the article was given, verbatim values
 //     found in it, after NFC, with whitespace ignored and dashes read as
-//     hyphens, and code values found with their whitespace exact) and renders
-//     it; a summary drops a value that fails its check instead of the answer.
+//     hyphens, and code values found with their whitespace exact but for
+//     no-break spaces) and renders it; a summary drops a value that fails its
+//     check instead of the answer.
 //
 // Every failure leaves the article as it was; Rewrite returns an Outcome, never
 // an error, and the caller (backend/ai.go) logs the reason.

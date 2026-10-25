@@ -359,11 +359,12 @@ are never indexed.
 **The summary transform.** `use: summary` makes a transform a summarizer: its render is stored
 beside the article instead of replacing it, it has no `title`, and the preamble asks for a
 summary (`keep` means no summary). A `code` field takes a code block, which must appear in the
-article with its spacing and line breaks exact (only the line breaks around it are ignored);
-the compact text sent to the model keeps the layout of `<pre>` blocks. A value that fails its
+article with its spacing and line breaks exact (only the line breaks around it are ignored, and a
+no-break space counts as a space); the compact text sent to the model keeps the layout of `<pre>`
+blocks, with a link inside one written as its text and no image. A value that fails its
 check (a `verbatim` or `code` value that is not in the article, an id the article does not have)
 is dropped, not the whole summary: an optional field becomes null, a list item with a failing
-required field goes; only an empty `lead` means no summary. Wrap each list in `{{with .x}}` so a
+required field, or a blank required `text`, goes; only an empty `lead` means no summary. Wrap each list in `{{with .x}}` so a
 list whose items were all dropped renders nothing.
 
 ```yaml
@@ -407,7 +408,7 @@ template: |
   </div>
 ```
 
-Store it with `drr transform set summary -f summary.yaml`. The field types are those of "AI transforms" plus `code`, a list holds objects of scalar fields (so
+Store it with `drr transform set summary -f summary.yaml`. The field types are those of "AI transforms" plus `code`, which only a `use: summary` transform may declare, a list holds objects of scalar fields (so
 `points` is a list of `{point: text}`), and the same dry run refuses a template that cannot render. The summary's `data-drr` hooks are `summary`, `lead`,
 `points`, `figures`, `steps`, `step`, `code` and `links`, on `div`, `p`, `ul`, `ol`, `li`,
 `table`, `tr`, `th`, `td`, `pre` and `code`; the sanitizer drops any other value. A transform

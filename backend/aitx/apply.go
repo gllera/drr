@@ -35,7 +35,7 @@ func fail(reason, format string, a ...any) *Failure {
 // rendered nothing or over maxTitleRunes runes: the article keeps its own
 // title then. Dropped is how many values a summary's checks took out
 // (D156): an optional value nulled counts one, and so does a list
-// item dropped for a required one; a rewrite's is always 0.
+// item dropped for a required one, failing or blank; a rewrite's is always 0.
 type Card struct {
 	Content string
 	Title   string
@@ -50,9 +50,10 @@ type Card struct {
 // A rewrite fails on any value that fails its check (D140). A summary
 // (D156, spec §4.3) loses only that value: one that fails its link,
 // image, verbatim or code check is nulled when optional, and takes its list
-// item with it when required; only a required top-level value that fails,
-// or a required top-level text that is empty (the lead), fails the answer,
-// which is then no summary. A wrong shape (bad-answer) fails either.
+// item with it when required, as a blank required text in an item does
+// (D157, emptiness on text); only a required top-level value that
+// fails, or a required top-level text that is blank (the lead), fails the
+// answer, which is then no summary. A wrong shape (bad-answer) fails either.
 func (t *Transform) Apply(d *Doc, answer []byte) (card Card, keep bool, err error) {
 	var data map[string]any
 	if e := jsonx.Unmarshal(answer, &data); e != nil {
@@ -95,7 +96,7 @@ func (t *Transform) Apply(d *Doc, answer []byte) (card Card, keep bool, err erro
 			dropped++
 		case err != nil:
 			return Card{}, false, err
-		case summary && f.Type == Text && !f.Optional && strings.TrimSpace(nv.(string)) == "":
+		case summary && blankText(f, nv):
 			return Card{}, false, fail("empty", "field %q is empty", f.Name)
 		}
 		data[f.Name] = nv
@@ -117,14 +118,21 @@ func (t *Transform) Apply(d *Doc, answer []byte) (card Card, keep bool, err erro
 	return Card{Content: out, Title: title, Dropped: dropped}, false, nil
 }
 
+// blankText reports a required text field whose value v (checked) is empty
+// or only whitespace: a summary has no use for it (D156).
+func blankText(f Field, v any) bool {
+	return f.Type == Text && !f.Optional && strings.TrimSpace(v.(string)) == ""
+}
+
 // droppable reports whether a summary may drop the value err refused: its
 // content failed a check against the article, its shape did not.
 func droppable(err *Failure) bool { return err.Reason == "unknown-id" || err.Reason == "verbatim" }
 
 // checkList checks a list's items and returns the ones the template gets. With
 // drop (a summary, D156) an item's optional value that fails its
-// check is nulled and a required one drops the item; n counts both. Every
-// item is still checked whole, so a wrong shape anywhere fails the answer.
+// check is nulled, and a required one that fails, or a required text that is
+// blank, drops the item; n counts both. Every item is still checked whole, so
+// a wrong shape anywhere fails the answer.
 func checkList(d *Doc, f Field, v any, keep, drop bool) (kept []any, n int, err *Failure) {
 	if v == nil && keep {
 		return nil, 0, nil
@@ -154,6 +162,8 @@ func checkList(d *Doc, f Field, v any, keep, drop bool) (kept []any, n int, err 
 				lost = true
 			case err != nil:
 				return nil, 0, err
+			case drop && blankText(it, nv):
+				lost = true // as an empty lead is no summary (D157)
 			}
 			row[it.Name] = nv
 		}
@@ -197,8 +207,9 @@ func checkScalar(d *Doc, f Field, v any, nullable bool) (any, *Failure) {
 			return nil, fail("verbatim", "field %q: %q is not in the article", f.Name, clip(s, 200))
 		}
 	case Code:
-		// D156: whitespace exact, never D143's fold: a command
-		// copied with a space moved is another command.
+		// D156: whitespace exact (a no-break space is a space,
+		// exactForm), never D143's fold: a command copied with a space
+		// moved is another command.
 		// The line breaks around the value are not part of it: Compact
 		// drops them around a block, and a model may add one.
 		x := strings.Trim(exactForm(s), "\n")

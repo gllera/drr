@@ -5,6 +5,8 @@ import (
 	"errors"
 	"strings"
 	"testing"
+
+	"drr/internal/jsonx"
 )
 
 const dealHTML = `<h2>Oferta</h2><p>Antes <s>17,59€</s> ahora <b>10,83€</b> <a href="https://example.com/b">Ver</a></p><ul><li>uno</li></ul><img src="https://example.com/p.webp" alt="foto"><script>x</script>`
@@ -78,6 +80,8 @@ func TestCompactKeepsPre(t *testing.T) {
 		{"crlf and cr", "<pre>a\r\n  b\rc</pre>", "a\n  b\nc"},
 		{"blank lines around, inner kept", "<pre>\n\n  a\n\n  b  \n   \n</pre>", "  a\n\n  b"},
 		{"tabs kept", "<pre>\tx\t= 1</pre>", "\tx\t= 1"},
+		// A no-break space is a space (D156): pages indent code with &nbsp;.
+		{"no-break spaces", "<pre>&nbsp;&nbsp;npm install\n\u202fa\u00a0=\u00a01</pre>", "  npm install\n a = 1"},
 		{"code inside pre", `<pre><code class="language-sh">rm -rf /tmp/x
 ls  -l</code></pre>`, "rm -rf /tmp/x\nls  -l"},
 		{"spans inside pre", "<pre><span>if</span> <b>x</b>:\n    <i>y</i>()</pre>", "if x:\n    y()"},
@@ -87,9 +91,11 @@ ls  -l</code></pre>`, "rm -rf /tmp/x\nls  -l"},
 		{"nested pre", "<pre>a\n<pre>  b</pre>\n  c</pre>", "a\n  b\n\n  c"},
 		{"escaped cr", "<pre>a&#13;\n  b&#13;c</pre>", "a\n  b\nc"},
 		{"unclosed pre", "<p>p</p><pre>  a\n    b", "p\n  a\n    b"},
+		// A link inside the block is its text, as it is laid out, and an
+		// image nothing (TestCompactPreIsTheArticlesCode).
 		{"link inside pre", `<pre>see <a href="https://example.com/d">the  docs</a>
-  done</pre>`, "see [the docs](l1)\n  done"},
-		{"image inside pre", `<pre>  <img src="https://example.com/p.png" alt="x"></pre>`, "  [image i1: x]"},
+  done</pre>`, "see the  docs\n  done"},
+		{"image inside pre", `<pre>  a<img src="https://example.com/p.png" alt="x">b</pre>`, "  ab"},
 		{"script dropped", "<pre>a<script>b\n c</script>\n  d</pre>", "a\n  d"},
 		{"empty pre", "<p>a</p><pre> \n </pre><p>b</p>", "a\nb"},
 		{"heading after pre", "<pre>  a</pre><h2>H</h2>", "  a\n## H"},
@@ -142,9 +148,9 @@ func TestCompactSelfHostedImage(t *testing.T) {
 	}
 }
 
-// Ruling R17 (D156): a rewrite (#ai) compacts as D140 did, byte for
-// byte: an asset key is no image id there, so the article with a self-hosted
-// picture reads as its text alone and names no image.
+// D156: a rewrite (#ai) compacts as D140 did, byte for byte: an asset key is no
+// image id there, so the article with a self-hosted picture reads as its text
+// alone and names no image.
 func TestCompactRewriteIgnoresAssetKeys(t *testing.T) {
 	d, err := Compact("t", selfHostedHTML, 10000, false)
 	if err != nil {
@@ -155,5 +161,51 @@ func TestCompactRewriteIgnoresAssetKeys(t *testing.T) {
 	}
 	if len(d.images) != 0 {
 		t.Fatalf("images = %q, want none", d.images)
+	}
+}
+
+// D156: inside a kept <pre> block a link is its text and an image is
+// nothing, so the block the model reads and the code check reads is the
+// article's code: godoc's and rustdoc's linked identifiers compact to
+// "func Foo(x Bar)", never "func [Foo](l2)(x [Bar](l3))", and a code value
+// that copies the code passes. A link outside the block keeps its id, and a
+// rewrite compacts as D140 did (D156).
+func TestCompactPreIsTheArticlesCode(t *testing.T) {
+	const body = `<p>See <a href="https://example.com/doc">the docs</a>.</p>` +
+		`<pre>func <a href="https://example.com/doc#Foo">Foo</a>(x <a href="https://example.com/doc#Bar">Bar</a>) {}` +
+		`<img src="https://example.com/i.png" alt="pic"></pre>`
+	d, err := Compact("T", body, 0, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "T\n\nSee [the docs](l1).\nfunc Foo(x Bar) {}"; d.Text != want {
+		t.Fatalf("Text = %q\nwant %q", d.Text, want)
+	}
+	if len(d.links) != 1 || d.links[0] != "https://example.com/doc" || len(d.images) != 0 {
+		t.Fatalf("links %q, images %q; want only the link outside the block", d.links, d.images)
+	}
+	tr, err := Parse("s", []byte("use: summary\nprompt: p\nfields:\n  lead: text\n  cmd: code?\ntemplate: '{{.lead}}{{.cmd}}'\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		cmd     string
+		dropped int
+	}{{"func Foo(x Bar) {}", 0}, {"func [Foo](l2)(x [Bar](l3)) {}", 1}} {
+		answer, err := jsonx.Marshal(map[string]any{"keep": false, "lead": "l", "cmd": c.cmd})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if card, _, err := tr.Apply(d, answer); err != nil || card.Dropped != c.dropped {
+			t.Errorf("code %q: card %+v err %v, want %d dropped", c.cmd, card, err, c.dropped)
+		}
+	}
+
+	d, err = Compact("T", body, 0, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "T\n\nSee [the docs](l1).\nfunc [Foo](l2)(x [Bar](l3)) {}[image i1: pic]"; d.Text != want {
+		t.Fatalf("rewrite: Text = %q\nwant D140's %q", d.Text, want)
 	}
 }

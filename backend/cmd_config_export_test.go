@@ -495,3 +495,45 @@ func TestTransformConfigExportRoundTrip(t *testing.T) {
 		t.Fatalf("the refused import wrote recipes %v or feeds %d", d.recipes, len(d.feeds))
 	}
 }
+
+// A document may not switch a transform to use: summary while a STORED feed or
+// recipe it leaves out still names it in #ai: setTransform refuses that, and
+// import is the same write (D156). The refusal leaves the store unchanged.
+func TestImportRefusesSummaryUseForAStoredPipeRef(t *testing.T) {
+	d, _ := setupTestDB(t)
+	if err := transformSet(t, "deals", testTransformSpec); err != nil {
+		t.Fatal(err)
+	}
+	direct := &Feed{Title: "A", URL: "https://a.example/x", Pipe: []string{"#ai name=deals"}}
+	if err := d.AddFeed(direct); err != nil {
+		t.Fatal(err)
+	}
+	if err := withDB(true, func(ctx context.Context, db *DB) error {
+		return db.PutRecipe(ctx, "offers", Recipe{Pipe: []string{"#ai name=deals"}})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	captureCmdStdout(t)
+	doc := configDoc{Transforms: map[string]string{"deals": "use: summary\n" + testTransformSpec}}
+	err := withDB(true, func(ctx context.Context, db *DB) error { return applyConfigDoc(ctx, db, &doc) })
+	want := fmt.Sprintf(`transform "deals" has use "summary", but #ai runs only rewrite transforms and feed(s) %d and recipe(s) offers name it`, direct.id)
+	if !errors.Is(err, errValidation) || err.Error() != want {
+		t.Fatalf("import = %v, want errValidation %q", err, want)
+	}
+	if err := withDB(false, func(ctx context.Context, db *DB) error {
+		ts, err := db.Transforms(ctx)
+		if err == nil && (len(ts) != 1 || ts[0].Spec != testTransformSpec) {
+			err = fmt.Errorf("stored transforms changed: %v", ts)
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// A document that replaces both (the feed by URL, the recipe by name) is fine.
+	doc.Feeds = []feedConfig{{Title: "A", URL: "https://a.example/x"}}
+	doc.Recipes = map[string]Recipe{"offers": {Pipe: []string{"#sanitize"}}}
+	if err := withDB(true, func(ctx context.Context, db *DB) error { return applyConfigDoc(ctx, db, &doc) }); err != nil {
+		t.Fatalf("import replacing every reference: %v", err)
+	}
+}

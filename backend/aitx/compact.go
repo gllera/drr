@@ -48,9 +48,16 @@ func normalize(s string) string {
 }
 
 // exactForm is the comparison form of code (D156): NFC, with every
-// line ending read as \n, and its whitespace otherwise as it is. A command
-// is checked as it would run: "rm -rf / tmp/x" is not "rm -rf /tmp/x".
-func exactForm(s string) string { return norm.NFC.String(lf(s)) }
+// line ending read as \n, every no-break space as a space (noBreak), and its
+// whitespace otherwise as it is. A command is checked as it would run:
+// "rm -rf / tmp/x" is not "rm -rf /tmp/x".
+func exactForm(s string) string { return noBreak.Replace(norm.NFC.String(lf(s))) }
+
+// noBreak reads U+00A0 and U+202F as a space (D156): a page indents
+// its code with &nbsp; and the model copies it as spaces, so a kept <pre>
+// block shows them as spaces and the code check folds them on both sides.
+// Every other whitespace character stays as it is.
+var noBreak = strings.NewReplacer("\u00a0", " ", "\u202f", " ")
 
 // lf reads \r\n and a lone \r as \n.
 func lf(s string) string {
@@ -88,13 +95,15 @@ func webURL(u string) bool {
 }
 
 // assetKey matches a self-hosted asset key as the store writes it into an
-// article (engine.AssetKeyRe's grammar). A fetch summarizes after its uploads,
-// so a self-hosting feed's pictures are keys by then, and when compacting for
-// a summary an image with one is given an id like a web URL's, so a summary
-// can show the article's own picture (D156). The id resolves only to a
-// key of the article's content, so the member's asset accounting (AssetKeys
-// of the content) still covers it. A rewrite (#ai) gives such an image no id:
-// its compact text stays D140's, byte for byte (ruling R17).
+// article: engine.AssetKeyRe, copied so that aitx does not import the store,
+// and held equal to it by TestAssetKeyIsTheEngines. A fetch summarizes after
+// its uploads, so a self-hosting feed's pictures are keys by then, and when
+// compacting for a summary an image with one is given an id like a web URL's,
+// so a summary can show the article's own picture (D156). The id
+// resolves only to a key of the article's content, so the member's asset
+// accounting (AssetKeys of the content) still covers it. A rewrite (#ai)
+// gives such an image no id: its compact text stays D140's, byte for byte
+// (D156, a rewrite compacts as D140 did).
 var assetKey = regexp.MustCompile(`^assets/[0-9a-f]{2}/[0-9a-f]{16}(\.[A-Za-z0-9]+)?$`)
 
 // compactor is one walk. Like htmlText (D111) it reads the tokenizer alone, so
@@ -117,9 +126,10 @@ type compactor struct {
 
 // Compact renders title and contentHTML for the model. It returns ErrTooLarge
 // when the text exceeds maxBytes bytes (maxBytes <= 0: no cap). For a summary
-// (D156) a <pre> block keeps its lines and their indentation (endPre)
-// and a self-hosted picture (assetKey) is given an image id; for a rewrite
-// every line is collapsed and only web URLs are ids, as D140 has it.
+// (D156) a <pre> block keeps its lines and their indentation (endPre),
+// with its links as their text and no image, and a self-hosted picture
+// (assetKey) is given an image id; for a rewrite every line is collapsed and
+// only web URLs are ids, as D140 has it.
 func Compact(title, contentHTML string, maxBytes int, summary bool) (*Doc, error) {
 	c := &compactor{max: maxBytes, summary: summary, linkIDs: map[string]string{}, imageIDs: map[string]string{}}
 	head := strings.Join(strings.Fields(title), " ")
@@ -162,6 +172,11 @@ func (c *compactor) walk(src string, used int) error {
 				if tt == html.StartTagToken {
 					skip, depth = a, 1
 				}
+			case c.pre > 0 && (a == atom.A || a == atom.Img):
+				// Inside a kept block a link is its text and an image
+				// nothing (D156): the block is the article's code, as
+				// the model reads it and the code check finds it, so a
+				// linked identifier stays "Foo", never "[Foo](l1)".
 			case a == atom.A:
 				c.closeLink()
 				if href := attr(z, hasAttr, "href"); webURL(href) {
@@ -282,24 +297,21 @@ func (c *compactor) closeLink() {
 }
 
 // preBreak is a block tag inside a kept block: it ends the line in progress,
-// as a browser lays it out, and a <br> (always) adds one. Inside a link it is
-// a space, as everywhere.
+// as a browser lays it out, and a <br> (always) adds one. No link is open
+// there: a kept block opens none, and one opened before it keeps the block
+// from being kept.
 func (c *compactor) preBreak(always bool) {
-	if c.inLink {
-		c.link.WriteString(" ")
-		return
-	}
 	if s := c.cur.String(); always || s != "" && !strings.HasSuffix(s, "\n") {
 		c.cur.WriteString("\n")
 	}
 }
 
 // endPre closes a kept block (D156): its lines as they are, with
-// line endings read as \n, each line's trailing whitespace and the blank
-// lines around the block dropped, and the cap checked as endLine checks it.
+// line endings read as \n and no-break spaces as spaces (noBreak), each
+// line's trailing whitespace and the blank lines around the block dropped,
+// and the cap checked as endLine checks it.
 func (c *compactor) endPre() error {
-	c.closeLink()
-	lines := strings.Split(lf(c.cur.String()), "\n")
+	lines := strings.Split(noBreak.Replace(lf(c.cur.String())), "\n")
 	c.cur.Reset()
 	for i, l := range lines {
 		lines[i] = strings.TrimRightFunc(l, unicode.IsSpace)

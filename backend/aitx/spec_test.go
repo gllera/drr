@@ -273,11 +273,12 @@ Instructions:
 func TestSummarySystemPrompt(t *testing.T) {
 	const want = `You summarize one article for a feed reader. The user message is the article: its title on the
 first line, then its body as plain text. In the body every link is written [text](lN) and every
-image [image iN: alt], where lN and iN are ids; code blocks keep their lines. Answer only with JSON
-that matches the schema. Set keep to true, and every other field to null or an empty list, when
-the article should have no summary. A link or image field takes one of the article's ids, never a
-URL. A verbatim field copies text exactly as it appears in the article; a code field copies it
-with its exact spacing and line breaks.
+image [image iN: alt], where lN and iN are ids; code blocks keep their lines, and inside one a
+link is plain text and an image is dropped. Answer only with JSON that matches the schema. Set keep
+to true, and every other field to null or an empty list, when the article should have no summary. A
+link or image field takes one of the article's ids, never a URL. A verbatim field copies text
+exactly as it appears in the article; a code field copies it with its exact spacing and line
+breaks.
 
 Instructions:
 `
@@ -290,7 +291,7 @@ Instructions:
 		t.Fatalf("System() =\n%s\nwant\n%s", sys, want+tr.Prompt)
 	}
 	pre := strings.TrimSuffix(sys, tr.Prompt)
-	for _, s := range []string{"You summarize one article", "takes one of the article's ids", "A verbatim field copies text exactly", "a code field copies it", "Set keep to true", "should have no summary"} {
+	for _, s := range []string{"You summarize one article", "takes one of the article's ids", "A verbatim field copies text", "a code field copies it", "Set keep", "should have no summary"} {
 		if !strings.Contains(pre, s) {
 			t.Errorf("the summary preamble lacks %q", s)
 		}
@@ -306,7 +307,8 @@ Instructions:
 // D156: code is a scalar type like verbatim, optional with ?, at the
 // top or in a list; its schema is a string.
 func TestParseCodeField(t *testing.T) {
-	tr, err := Parse("s", []byte(`prompt: p
+	tr, err := Parse("s", []byte(`use: summary
+prompt: p
 fields:
   cmd: code
   extra: code?
@@ -333,5 +335,26 @@ template: '{{.cmd}}'
          "required":["step","code"],"properties":{"step":{"type":"string"},"code":{"type":["string","null"]}}}}}}`, tr)
 	if _, err := Parse("s", []byte("prompt: p\nfields:\n  a: number\ntemplate: x\n")); err == nil || !strings.Contains(err.Error(), "code") {
 		t.Fatalf("the unknown-type error does not list code: %v", err)
+	}
+}
+
+// D156: a code field is a summary's. A rewrite's check of it would refuse
+// every article whose code spans lines (a rewrite compacts every <pre> onto
+// one line), so Parse refuses it there, at the top or in a list, whichever
+// key comes first, and names the field.
+func TestParseRefusesCodeInARewrite(t *testing.T) {
+	for name, spec := range map[string]string{
+		"top":              "prompt: p\nfields:\n  lead: text\n  cmd: code\ntemplate: x\n",
+		"optional":         "use: rewrite\nprompt: p\nfields:\n  cmd: code?\ntemplate: x\n",
+		"in a list":        "prompt: p\nfields:\n  steps:\n    list:\n      step: text\n      cmd: code?\ntemplate: x\n",
+		"use after fields": "prompt: p\nfields:\n  cmd: code\ntemplate: x\nuse: rewrite\n",
+	} {
+		_, err := Parse("t", []byte(spec))
+		if err == nil || !strings.Contains(err.Error(), `field "cmd"`) || !strings.Contains(err.Error(), "use: summary") {
+			t.Errorf("%s: err = %v, want the field named and code kept to use: summary", name, err)
+		}
+	}
+	if _, err := Parse("t", []byte("prompt: p\nfields:\n  lead: text\n  cmd: code\ntemplate: x\nuse: summary\n")); err != nil {
+		t.Fatalf("a summary with use after fields: %v", err)
 	}
 }

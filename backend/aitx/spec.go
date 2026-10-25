@@ -42,11 +42,12 @@ Instructions:
 // field copies a code block as it is laid out.
 const summaryPreamble = `You summarize one article for a feed reader. The user message is the article: its title on the
 first line, then its body as plain text. In the body every link is written [text](lN) and every
-image [image iN: alt], where lN and iN are ids; code blocks keep their lines. Answer only with JSON
-that matches the schema. Set keep to true, and every other field to null or an empty list, when
-the article should have no summary. A link or image field takes one of the article's ids, never a
-URL. A verbatim field copies text exactly as it appears in the article; a code field copies it
-with its exact spacing and line breaks.
+image [image iN: alt], where lN and iN are ids; code blocks keep their lines, and inside one a
+link is plain text and an image is dropped. Answer only with JSON that matches the schema. Set keep
+to true, and every other field to null or an empty list, when the article should have no summary. A
+link or image field takes one of the article's ids, never a URL. A verbatim field copies text
+exactly as it appears in the article; a code field copies it with its exact spacing and line
+breaks.
 
 Instructions:
 `
@@ -72,7 +73,7 @@ type FieldType string
 
 // The field types. Link and Image answer with an id from the article; Verbatim
 // must appear in it, loosely (D143); Code must appear in it with its
-// whitespace exact (D156).
+// whitespace exact, and only a summary declares one (D156).
 const (
 	Text     FieldType = "text"
 	Verbatim FieldType = "verbatim"
@@ -194,12 +195,32 @@ func Parse(name string, spec []byte) (*Transform, error) {
 	if err != nil {
 		return nil, fmt.Errorf("transform %q: %w", name, err)
 	}
+	// A code field is a summary's (D156): a rewrite compacts every
+	// <pre> onto one line, so its check would refuse any code that spans
+	// lines, and with it the article's whole card.
+	if c := codeField(fields); c != "" && t.Use != UseSummary {
+		return nil, fmt.Errorf("transform %q: field %q: code fields are for summaries (use: summary)", name, c)
+	}
 	t.Fields = fields
 	t.schema = buildSchema(fields)
 	if err := t.compile(); err != nil {
 		return nil, fmt.Errorf("transform %q: %w", name, err)
 	}
 	return t, nil
+}
+
+// codeField is the name of the first code field in fields, a list's items
+// included, or "" without one.
+func codeField(fields []Field) string {
+	for _, f := range fields {
+		if f.Type == Code {
+			return f.Name
+		}
+		if c := codeField(f.Items); c != "" {
+			return c
+		}
+	}
+	return ""
 }
 
 // useValue reads the use key: rewrite or summary, nothing else.

@@ -212,10 +212,12 @@ Spec §2.3, §3.3–§3.5 and §2.6 have the reasons; these are the rules an ord
   before the calls, which are bounded by `summary-calls`, one `summary-timeout` from the first call
   and three consecutive `api`/`timeout` failures. In a summary-use transform a failing value is
   dropped, not the answer (an optional field becomes null, a list item with a failing required
-  field goes; an empty `lead` is no summary); a `code` value must occur whitespace-exact apart
-  from surrounding line breaks, and only `<pre>` keeps its layout in the compact text. The
-  `summary-*` settings are configuration only like `ai-*` (own cap, same key); opus-5-5,
-  sonnet-5-5, fable-5 and fable-5-1 with thinking `off` are a startup configuration error. The
+  field or a blank required text goes; an empty `lead` is no summary); only a summary declares a
+  `code` field, whose value must occur whitespace-exact apart from surrounding line breaks and
+  no-break spaces, and only `<pre>` keeps its layout in the compact text (its links as their
+  text, no image). The `summary-*` settings are configuration only like `ai-*` (own cap, same
+  key); opus-5-5, sonnet-5-5, fable-5 and fable-5-1 with thinking `off` are a startup
+  configuration error. The
   rendered card goes through `mod.Sanitize` (the `data-drr` hooks `summary`, `lead`, `points`,
   `figures`, `steps`, `step`, `code`, `links` also on `ul`, `ol`, `li`, `table`, `tr`, `th`, `td`,
   `pre`, `code`, `div`). A preview summarizes only on `--summarize` / MCP `summarize: true`, never
