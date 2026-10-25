@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -20,9 +21,13 @@ import (
 // matches an ingest name exactly, so "#digest" takes no arguments: they ride
 // in the feed's URL,
 //
-//	digest:<tag>[,<tag>…]?lang=<Language>[&at=HH:MM][&transform=<name>]
+//	digest:[<tag or feed id>[,<tag or feed id>…]]?lang=<Language>[&at=HH:MM][&transform=<name>]
 //
-// with the defaults at=07:00 and transform=digest. at is UTC, always
+// with the defaults at=07:00 and transform=digest. The window reads the
+// feeds tagged with one of the tags and the feeds listed by id, together
+// (D161). An item made only of digits is a feed id, any other a tag: no tag
+// is all digits (normalizeGroupName refuses one), so the list is never
+// ambiguous; an empty list is every feed (D162). at is UTC, always
 // (D160): there is no zone parameter, so every edition day is 24 hours
 // and the due time never moves with a daylight-saving change. The URL is
 // unique per feed, and changing it keeps the feed's seen rows (D92).
@@ -33,6 +38,8 @@ const (
 	digestDefaultXform = "digest"
 	// digestMaxLang is the longest language name.
 	digestMaxLang = 32
+	// digestMaxFeeds caps the feeds a URL lists by id.
+	digestMaxFeeds = 256
 	// digestMaxArticles caps a window: more is an error, not a truncation.
 	digestMaxArticles = 5000
 	// digestFloor is how far back a window reaches whatever its checkpoint says.
@@ -49,8 +56,18 @@ const (
 // digestParams is a digest feed's parsed URL.
 type digestParams struct {
 	Tags            []string
+	Feeds           []int // listed by id, beside the tags (D161, D162)
 	Lang, Transform string
 	Hour, Min       int // at, in UTC
+}
+
+// reads reports whether a window of p takes the feed id with tag: one of
+// p's tags or feeds, or any feed when p names neither (D162).
+func (p digestParams) reads(id int, tag string) bool {
+	if len(p.Tags) == 0 && len(p.Feeds) == 0 {
+		return true
+	}
+	return slices.Contains(p.Tags, tag) || slices.Contains(p.Feeds, id)
 }
 
 // isDigestURL reports whether raw is shaped like a digest feed's URL.
@@ -63,17 +80,13 @@ func parseDigestURL(raw string) (digestParams, error) {
 		return p, fmt.Errorf("digest url %q: must start with %q", raw, digestScheme+":")
 	}
 	u, err := url.Parse(raw)
-	if err != nil || u.Opaque == "" || u.Host != "" {
-		return p, fmt.Errorf("digest url %q: want digest:<tag>[,<tag>…]?lang=<Language>", raw)
+	if err != nil || u.Host != "" || (u.Opaque == "" && u.RawQuery == "") {
+		return p, fmt.Errorf("digest url %q: want digest:[<tag or feed id>[,…]]?lang=<Language>", raw)
 	}
-	for _, tag := range strings.Split(u.Opaque, ",") {
-		if tag == "" {
-			return p, fmt.Errorf("digest url %q: tag list has an empty tag", raw)
+	if u.Opaque != "" {
+		if p.Tags, p.Feeds, err = parseDigestSources(u.Opaque); err != nil {
+			return p, err
 		}
-		if err := validateTag(tag); err != nil {
-			return p, fmt.Errorf("digest url: %w", err)
-		}
-		p.Tags = append(p.Tags, tag)
 	}
 	q, err := url.ParseQuery(u.RawQuery)
 	if err != nil {
@@ -114,6 +127,37 @@ func parseDigestURL(raw string) (digestParams, error) {
 		return p, fmt.Errorf("digest url: at %q: want HH:MM between 00:00 and 23:59", at)
 	}
 	return p, nil
+}
+
+// parseDigestSources reads the list after "digest:": an item of digits only
+// is a feed id, written as itself (no leading zero), none twice, at most
+// digestMaxFeeds; any other item is a tag (D162). An id need not name
+// a feed now: a window skips one that does not (D161).
+func parseDigestSources(list string) (tags []string, feeds []int, err error) {
+	for item := range strings.SplitSeq(list, ",") {
+		switch {
+		case item == "":
+			return nil, nil, fmt.Errorf("digest url: %q has an empty item", list)
+		case strings.Trim(item, "0123456789") == "":
+			id, err := strconv.Atoi(item)
+			if err != nil || strconv.Itoa(id) != item {
+				return nil, nil, fmt.Errorf("digest url: %q is not a feed id (no leading zero)", item)
+			}
+			if slices.Contains(feeds, id) {
+				return nil, nil, fmt.Errorf("digest url: feed %d is listed twice", id)
+			}
+			if len(feeds) == digestMaxFeeds {
+				return nil, nil, fmt.Errorf("digest url: more than %d feed ids, over %d", digestMaxFeeds, digestMaxFeeds)
+			}
+			feeds = append(feeds, id)
+		default:
+			if err := validateTag(item); err != nil {
+				return nil, nil, fmt.Errorf("digest url: %w", err)
+			}
+			tags = append(tags, item)
+		}
+	}
+	return tags, feeds, nil
 }
 
 // digestDue is the edition now belongs to: day is the UTC date of the latest
@@ -168,7 +212,9 @@ type digestWindow struct {
 	Sources            []digestSource
 }
 
-// readDigestWindow reads the articles of the feeds tagged with one of p's tags
+// readDigestWindow reads the articles of the feeds tagged with one of p's
+// tags or listed in its feeds (D161; an id that is no feed is skipped), or of
+// every feed when p names neither (D162),
 // with id in (C, L] and fetched_at at or after the floor, oldest first,
 // inside the caller's read session. C is the feed's checkpoint cp (its id may
 // be -1: nothing covered yet) and L the store's last id; the floor is 72
@@ -199,7 +245,7 @@ func readDigestWindow(ctx context.Context, db *DB, p digestParams, now time.Time
 	ids := []int{}
 	titles := map[int]string{}
 	for id, f := range feeds {
-		if f.Tag == "digest" || !slices.Contains(p.Tags, f.Tag) || f.effective(recipes).Ingest == ingest.Digest {
+		if f.Tag == "digest" || !p.reads(id, f.Tag) || f.effective(recipes).Ingest == ingest.Digest {
 			continue
 		}
 		ids = append(ids, id)

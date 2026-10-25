@@ -925,12 +925,12 @@ either without the other, over the CLI, `/api` and MCP alike. A digest feed cann
 **The URL.**
 
 ```
-digest:<tag>[,<tag>…]?lang=<Language>[&at=HH:MM][&transform=<name>]
+digest:[<tag or feed id>[,<tag or feed id>…]]?lang=<Language>[&at=HH:MM][&transform=<name>]
 ```
 
 | Part | Default | Meaning |
 |---|---|---|
-| `<tag>[,<tag>…]` | required | The window reads the articles of the feeds that carry one of these tags |
+| `<tag or feed id>[,…]` | every feed | What the window reads: the feeds that carry one of the tags, and the feeds listed by id (`drr feed ls`), together and in any order. An item made only of digits is a feed id (no tag is all digits), any other a tag: `digest:spanish,english,12,40?lang=Spanish` reads two tags and feeds 12 and 40, `digest:12?lang=Spanish` feed 12 alone, and `digest:?lang=Spanish` every feed. An id that no longer names a feed is skipped |
 | `lang` | required | The language the edition is written in, as a name the model understands (`Spanish`) |
 | `at` | `07:00` | The time the edition is due, always in UTC: `06:00` is 07:00 in Madrid in winter and 08:00 in summer. There is no zone parameter, and a URL with `tz` is refused |
 | `transform` | `digest` | The name of the stored `use: digest` transform |
@@ -1022,8 +1022,8 @@ from the `#ai` feeds in `skipped`. At each cycle:
   by then, so D counts as published. Its first edition is the next due instant after its first
   fetch: with `at=07:00`, a feed added at 01:00 publishes at 07:00 that day, one added at 08:00 at
   07:00 the next. Preview it to see an edition at once.
-- **The window.** The articles of the feeds tagged with one of the URL's tags that arrived since
-  the checkpoint (the last window's end), none older than 72 hours; the first edition's window
+- **The window.** The articles of the feeds tagged with one of the URL's tags or listed by id in
+  it (of every feed when it names none) that arrived since the checkpoint (the last window's end), none older than 72 hours; the first edition's window
   starts after the due instant the first fetch wrote. It is listed oldest first and numbered from 1. Each article
   is sent as its feed's title, its title and its summary cut to 400 characters, or, with no
   summary, its text cut to 600. A window of more than 5,000 articles, or whose text is over

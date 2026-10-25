@@ -265,7 +265,7 @@ Spec §2.3, §3.3–§3.5 and §2.6 have the reasons; these are the rules an ord
   reservations. `ai.summary.batch` in the overview is `SummaryQueueStats` plus the batcher's `status()`;
   it is also there with no key, as `{"enabled":false,"batch":{…}}`.
 - **The daily digest** (D159; no schema change): a feed whose effective ingest is `#digest`
-  and whose URL is `digest:<tag>[,<tag>…]?lang=…[&at=HH:MM][&transform=…]` (defaults
+  and whose URL is `digest:[<tag or feed id>[,…]]?lang=…[&at=HH:MM][&transform=…]` (defaults
   `07:00` and `digest`; the registry matches an ingest name exactly, so the parameters ride in
   the URL, which is unique per feed and keeps its seen rows when changed, D92) writes one edition
   a day. `at` is UTC, with no zone parameter (D160). The edition day D is the UTC date of
@@ -276,8 +276,10 @@ Spec §2.3, §3.3–§3.5 and §2.6 have the reasons; these are the rules an ord
   `id` the newest article fetched by D's due instant, `LastIDFetchedBy`, else -1; `at` that
   instant), so a new or converted feed's first edition is the next due instant after its first
   fetch, and a preview shows one at once. Set by hand (`drr_set_checkpoint`), it is the cutover.
-  The window is the articles of feeds tagged with one of the URL's tags
-  with id in `(C, L]` (`L` the store's `LastID` read first) and `fetched_at` within 72 h, without feeds
+  The window is the articles of feeds tagged with one of the URL's tags or listed in it by id
+  (D161; D162: an all-digit item is a feed id, no tag being all digits; an empty list is
+  every feed; an id that names no feed is skipped) with id
+  in `(C, L]` (`L` the store's `LastID` read first) and `fetched_at` within 72 h, without feeds
   tagged `digest` or ingested by `#digest`; a preview's is the last 24 h, whatever the checkpoint; oldest first,
   numbered from 1, more than 5,000 is an error. Per-article text is the summary cut to 400 runes,
   else the content to 600, on a word boundary with `…`. **Only the `drr serve` process

@@ -94,8 +94,8 @@ failing: informational by the operator's decision (D77 (4)) until the store pass
   summary when its batch ends, within hours (D158). Setup:
   `docs/SELF-HOSTING.md` "Article summaries".
 - **The daily digest** (D159): a feed with ingest `#digest` and a `digest:<tags>?lang=…`
-  URL (`at`, in UTC, and `transform` too) writes one edition a day: `drr serve` alone sends one Message
-  Batches request at the due time over a window of the tagged feeds' articles (numbered, with
+  URL (tags and feed ids, none for every feed; `at`, in UTC, and `transform` too) writes one edition a day: `drr serve` alone sends one Message
+  Batches request at the due time over a window of the tagged and listed feeds' articles (numbered, with
   their summaries or text), through a stored `use: digest` transform, and stores the answer as
   one article when the batch ends. A story is a `ref` field, the number of a window article that
   drr resolves, so its link is `./#<id>` and the reader opens that article in place. The `digest-*`

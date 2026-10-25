@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -46,6 +47,18 @@ func TestParseDigestURL(t *testing.T) {
 			digestParams{Tags: []string{"english"}, Lang: "English", Transform: "digest", Hour: 7}},
 		{"digest:news,tech/ai?lang=Brazilian-Portuguese&at=23:59&transform=weekly_2",
 			digestParams{Tags: []string{"news", "tech/ai"}, Lang: "Brazilian-Portuguese", Transform: "weekly_2", Hour: 23, Min: 59}},
+		// Tags and feed ids in one list, in any order, or ids alone (D161,
+		// D162): an all-digit item is a feed id, since no tag is
+		// all digits; feed 0 is a feed (D5).
+		{"digest:spanish,english,12,0?lang=Spanish",
+			digestParams{Tags: []string{"spanish", "english"}, Feeds: []int{12, 0}, Lang: "Spanish", Transform: "digest", Hour: 7}},
+		{"digest:12,news,40?lang=Spanish",
+			digestParams{Tags: []string{"news"}, Feeds: []int{12, 40}, Lang: "Spanish", Transform: "digest", Hour: 7}},
+		{"digest:7?lang=English",
+			digestParams{Feeds: []int{7}, Lang: "English", Transform: "digest", Hour: 7}},
+		// No tag and no feed: every feed (D162).
+		{"digest:?lang=Spanish",
+			digestParams{Lang: "Spanish", Transform: "digest", Hour: 7}},
 	}
 	for _, c := range ok {
 		got, err := parseDigestURL(c.raw)
@@ -53,15 +66,25 @@ func TestParseDigestURL(t *testing.T) {
 			t.Errorf("%s: %v", c.raw, err)
 			continue
 		}
-		if fmt.Sprint(got.Tags) != fmt.Sprint(c.want.Tags) || got.Lang != c.want.Lang || got.Transform != c.want.Transform ||
+		if fmt.Sprint(got.Tags) != fmt.Sprint(c.want.Tags) || fmt.Sprint(got.Feeds) != fmt.Sprint(c.want.Feeds) ||
+			got.Lang != c.want.Lang || got.Transform != c.want.Transform ||
 			got.Hour != c.want.Hour || got.Min != c.want.Min {
 			t.Errorf("%s = %+v, want %+v", c.raw, got, c.want)
 		}
 	}
+	ids := make([]string, digestMaxFeeds+1)
+	for i := range ids {
+		ids[i] = strconv.Itoa(i)
+	}
+	many := "digest:" + strings.Join(ids, ",") + "?lang=Spanish"
 	bad := map[string]string{
-		"digest:?lang=Spanish":                          "tag",
+		"digest:news,01?lang=Spanish":                   "feed id",
+		"digest:news,1,,2?lang=Spanish":                 "empty",
+		"digest:3,news,3?lang=Spanish":                  "twice",
+		many:                                            "over 256",
+		"digest:news?lang=Spanish&feeds=12":             "unknown key",
 		"digest:Bad Tag?lang=Spanish":                   "tag",
-		"digest:news,?lang=Spanish":                     "tag",
+		"digest:news,?lang=Spanish":                     "empty",
 		"digest:news":                                   "lang",
 		"digest:news?lang=":                             "lang",
 		"digest:news?lang=Span1sh":                      "lang",
@@ -224,6 +247,48 @@ func TestReadDigestWindow(t *testing.T) {
 	}
 	if got := fmt.Sprint(ids(w)); got != "[1 2 6 7]" {
 		t.Fatalf("checkpoint -1: ids %s, want [1 2 6 7] (id 0 is past 72 h)", got)
+	}
+
+	// Feeds beside the tags (D161): a listed feed's articles join the
+	// tagged ones; a listed digest feed (tagged digest or ingested by
+	// #digest) stays out, and an id that is no feed is skipped.
+	p, err = parseDigestURL(fmt.Sprintf("digest:spanish,%d,%d,%d,999?lang=Spanish", en.id, dgTag.id, self.id))
+	if err != nil {
+		t.Fatal(err)
+	}
+	w, err = read(at(1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := fmt.Sprint(ids(w)); got != "[2 3 6 7]" {
+		t.Fatalf("tags and feeds: ids %s, want [2 3 6 7]", got)
+	}
+	if w.Sources[1].Feed != "Three" {
+		t.Errorf("the listed feed's story is from %q, want Three", w.Sources[1].Feed)
+	}
+	// Feeds alone.
+	p, err = parseDigestURL(fmt.Sprintf("digest:%d?lang=English", en.id))
+	if err != nil {
+		t.Fatal(err)
+	}
+	w, err = read(at(1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := fmt.Sprint(ids(w)); got != "[3]" {
+		t.Fatalf("feeds alone: ids %s, want [3]", got)
+	}
+	// No tag and no feed: every feed but the digest ones (D162).
+	p, err = parseDigestURL("digest:?lang=Spanish")
+	if err != nil {
+		t.Fatal(err)
+	}
+	w, err = read(at(1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := fmt.Sprint(ids(w)); got != "[2 3 6 7]" {
+		t.Fatalf("all feeds: ids %s, want [2 3 6 7]", got)
 	}
 }
 
