@@ -1,11 +1,15 @@
 package main
 
 import (
+	"compress/gzip"
 	"context"
+	"drr/engine"
 	"errors"
+	"io"
 	"io/fs"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf8"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -232,5 +236,55 @@ func TestMCPGetArticleOverTheWire(t *testing.T) {
 	}
 	if !res.IsError || !strings.Contains(rawJSON(t, res.Content), "no article has this id") {
 		t.Errorf("missing id: is_error=%v %s", res.IsError, rawJSON(t, res.Content))
+	}
+}
+
+// putSummarized stores one article carrying a summary card (D156).
+func putSummarized(t *testing.T, f *Feed, content, summary string) {
+	t.Helper()
+	err := withDB(true, func(ctx context.Context, db *DB) error {
+		it := Item{Feed: f, Title: "T", Link: "l", Content: content}
+		ad := it.articleData(time.Now().UTC().Unix())
+		ad.Summary = summary
+		p, err := engine.Prepare(ad, gzip.NewWriter(io.Discard))
+		if err != nil {
+			return err
+		}
+		_, err = db.Tx().Append(ctx, ad.FetchedAt, []*engine.Prepared{p}, nil)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestGetArticleSummary pins drr_get_article's summary field (D156).
+func TestGetArticleSummary(t *testing.T) {
+	db, _ := setupTestDB(t)
+	stubPassthroughResolve()
+	f := &Feed{Title: "F", URL: "https://n.example/f", Tag: "news"}
+	seedFeed(t, db, f)
+	putSummarized(t, f, `<p>Body</p>`, `<p>Short <b>card</b></p>`)
+	putArticles(t, &Item{Feed: f, Title: "Plain", Content: `<p>Body</p>`, Link: "l2"})
+
+	_, out, err := mcpGetArticle(ctx, nil, getArticleIn{ID: 0})
+	if err != nil || out.Summary != "Short card" || out.Content != "Body" {
+		t.Errorf("text: %+v %v", out, err)
+	}
+	_, out, err = mcpGetArticle(ctx, nil, getArticleIn{ID: 0, Format: "html"})
+	if err != nil || out.Summary != `<p>Short <b>card</b></p>` {
+		t.Errorf("html: %+v %v", out, err)
+	}
+	_, out, err = mcpGetArticle(ctx, nil, getArticleIn{ID: 0, MaxChars: 5})
+	if err != nil || out.Summary != "Short" || !out.Truncated {
+		t.Errorf("cut: %+v %v", out, err)
+	}
+	_, out, err = mcpGetArticle(ctx, nil, getArticleIn{ID: 1})
+	if err != nil || out.Summary != "" {
+		t.Errorf("absent: %+v %v", out, err)
+	}
+	b, _ := jsonx.Marshal(out)
+	if strings.Contains(string(b), `"summary"`) {
+		t.Errorf("summary key present without a summary: %s", b)
 	}
 }

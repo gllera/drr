@@ -3,8 +3,11 @@ package aitx
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
+
+	"drr/internal/jsonx"
 )
 
 func deals(t *testing.T) *Transform {
@@ -18,7 +21,7 @@ func deals(t *testing.T) *Transform {
 
 func dealsDoc(t *testing.T) *Doc {
 	t.Helper()
-	d, err := Compact("Luz LED por 10,83€", dealHTML, 10000)
+	d, err := Compact("Luz LED por 10,83€", dealHTML, 10000, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -49,7 +52,7 @@ func TestApplyRewrites(t *testing.T) {
 func TestApplyKeep(t *testing.T) {
 	got, keep, err := deals(t).Apply(dealsDoc(t), []byte(`{"keep":true,"offers":[]}`))
 	if err != nil || !keep || got != (Card{}) {
-		t.Fatalf("got %q keep=%v err=%v", got, keep, err)
+		t.Fatalf("got %+v keep=%v err=%v", got, keep, err)
 	}
 	if _, keep, err := deals(t).Apply(dealsDoc(t), []byte(`{"keep":true,"offers":[{"price":"junk"}]}`)); err != nil || !keep {
 		t.Fatalf("junk values with keep: keep=%v err=%v", keep, err)
@@ -105,7 +108,7 @@ func TestApplyRejects(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			got, keep, err := deals(t).Apply(dealsDoc(t), []byte(c.answer))
 			if got != (Card{}) || keep || reason(err) != c.reason {
-				t.Fatalf("got %q keep=%v err=%v, want reason %s", got, keep, err, c.reason)
+				t.Fatalf("got %+v keep=%v err=%v, want reason %s", got, keep, err, c.reason)
 			}
 		})
 	}
@@ -134,12 +137,12 @@ func TestRequiredTopLevelFieldNullWhenNotKept(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	d, _ := Compact("t", "<p>x</p>", 1000)
+	d, _ := Compact("t", "<p>x</p>", 1000, false)
 	if _, _, err := tr.Apply(d, []byte(`{"keep":false,"name":null,"note":null}`)); reason(err) != "bad-answer" {
 		t.Fatalf("err = %v, want bad-answer", err)
 	}
 	if got, _, err := tr.Apply(d, []byte(`{"keep":false,"name":"n","note":null}`)); err != nil || got.Content != "<p>n</p>" {
-		t.Fatalf("got %q err=%v", got, err)
+		t.Fatalf("got %+v err=%v", got, err)
 	}
 	if _, keep, err := tr.Apply(d, []byte(`{"keep":true,"name":null,"note":null}`)); err != nil || !keep {
 		t.Fatalf("keep=%v err=%v", keep, err)
@@ -154,7 +157,7 @@ func TestVerbatimMatchesTitleAndNormalisesSpaces(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	d, err := Compact("Cafetera por sólo 10,83€ (-38%)", "<p>Ahora 27,96\u00a0€ en Amazon y 12,5\u202f€ y <b>11,00</b>  €</p><p><span>\u221247%</span> y \u201310 €</p>", 1000)
+	d, err := Compact("Cafetera por sólo 10,83€ (-38%)", "<p>Ahora 27,96\u00a0€ en Amazon y 12,5\u202f€ y <b>11,00</b>  €</p><p><span>\u221247%</span> y \u201310 €</p>", 1000, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -204,7 +207,7 @@ title: '{{if eq (len .offers) 1}}{{(index .offers 0).product}}{{end}}'
 	if err != nil {
 		t.Fatal(err)
 	}
-	d, err := Compact("Luz LED por 10,83€", "<p>10,83€ y 5,00€</p>", 1000)
+	d, err := Compact("Luz LED por 10,83€", "<p>10,83€ y 5,00€</p>", 1000, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -245,5 +248,278 @@ func TestFailureUnwrap(t *testing.T) {
 	var f *Failure
 	if !errors.As(err, &f) || f.Unwrap() == nil || !strings.Contains(err.Error(), "bad-answer") {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+// D156: a code value must be in the article with its whitespace
+// exact, after NFC; only line endings are forgiven (\r\n and \r read as \n),
+// and the line breaks around the value, which Compact drops around a block.
+// It is never folded as a verbatim value is: "rm -rf / tmp/x" is another
+// command. A verbatim field beside it keeps D143's loose check.
+func TestApplyCodeExact(t *testing.T) {
+	tr, err := Parse("s", []byte(`use: summary
+prompt: p
+fields:
+  cmd: code
+  quote: verbatim?
+  steps:
+    list:
+      step: text
+      code: code?
+template: '<pre>{{.cmd}}</pre>{{range .steps}}{{.step}}{{end}}'
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const body = "<p>Run this:</p><pre>rm -rf /tmp/x\nif x:\n    y()\n</pre><p>Ten  euros \u2014 ok</p><pre>caf\u00e9\tbar</pre>"
+	keepPre, err := Compact("Clean up", body, 0, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	collapsed, err := Compact("Clean up", body, 0, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	crlf, err := Compact("Clean up", "<pre>if x:\r\n    y()\r\n</pre>", 0, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	applyCard := func(d *Doc, cmd, quote any, steps []any) (Card, error) {
+		answer, err := jsonx.Marshal(map[string]any{"keep": false, "cmd": cmd, "quote": quote, "steps": steps})
+		if err != nil {
+			t.Fatal(err)
+		}
+		card, _, err := tr.Apply(d, answer)
+		return card, err
+	}
+	apply := func(d *Doc, cmd, quote any, steps []any) error {
+		_, err := applyCard(d, cmd, quote, steps)
+		return err
+	}
+	for _, c := range []struct {
+		name string
+		doc  *Doc
+		cmd  string
+		ok   bool
+	}{
+		{"exact", keepPre, "rm -rf /tmp/x", true},
+		{"exact, collapsed doc", collapsed, "rm -rf /tmp/x", true},
+		{"space moved", keepPre, "rm -rf / tmp/x", false},
+		{"space moved, collapsed doc", collapsed, "rm -rf / tmp/x", false},
+		{"space doubled", keepPre, "rm  -rf /tmp/x", false},
+		{"spaces dropped", keepPre, "rm-rf/tmp/x", false},
+		{"trailing space", keepPre, "rm -rf /tmp/x ", false},
+		{"dash not folded", keepPre, "rm \u2014rf /tmp/x", false},
+		{"lines", keepPre, "if x:\n    y()", true},
+		{"crlf value", keepPre, "if x:\r\n    y()", true},
+		{"cr value", keepPre, "if x:\r    y()", true},
+		{"crlf article", crlf, "if x:\n    y()", true},
+		{"indent changed", keepPre, "if x:\n  y()", false},
+		{"trailing line break, block ends the article", crlf, "if x:\n    y()\n", true},
+		{"line breaks around", keepPre, "\r\nif x:\r\n    y()\r\n\n", true},
+		{"leading break, indent kept", keepPre, "\n    y()", true},
+		{"blank line inserted", keepPre, "if x:\n\n    y()", false},
+		{"trailing space", keepPre, "if x:\n    y() \n", false},
+		{"lines collapsed", keepPre, "if x: y()", false},
+		{"lines collapsed, collapsed doc", collapsed, "if x: y()", true},
+		{"tab", keepPre, "caf\u00e9\tbar", true},
+		{"tab as space", keepPre, "caf\u00e9 bar", false},
+		{"NFD", keepPre, "cafe\u0301\tbar", true},
+		{"empty", keepPre, "", false},
+		{"blank", keepPre, " \n ", false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			err := apply(c.doc, c.cmd, nil, []any{})
+			if c.ok && err != nil || !c.ok && reason(err) != "verbatim" {
+				t.Fatalf("code %q: err = %v, want ok=%v", c.cmd, err, c.ok)
+			}
+		})
+	}
+	// The template gets the value without the line breaks around it.
+	if card, err := applyCard(keepPre, "if x:\r\n    y()\r\n", nil, []any{}); err != nil || card.Content != "<pre>if x:\n    y()</pre>" {
+		t.Fatalf("card %+v err %v, want the code without its trailing line break", card, err)
+	}
+	// In a list, an optional code that fails is dropped, not the step or
+	// the summary (spec §4.3).
+	t.Run("in a list", func(t *testing.T) {
+		step := func(code any) []any { return []any{map[string]any{"step": "s", "code": code}} }
+		if card, err := applyCard(keepPre, "rm -rf /tmp/x", nil, step("if x:\n    y()")); err != nil || card.Dropped != 0 {
+			t.Fatalf("card %+v err %v", card, err)
+		}
+		if card, err := applyCard(keepPre, "rm -rf /tmp/x", nil, step(nil)); err != nil || card.Dropped != 0 {
+			t.Fatalf("a null optional code: card %+v err %v", card, err)
+		}
+		card, err := applyCard(keepPre, "rm -rf /tmp/x", nil, step("if x: y()"))
+		if err != nil || card.Dropped != 1 || card.Content != "<pre>rm -rf /tmp/x</pre>s" {
+			t.Fatalf("a code not in the article: card %+v err %v, want the step kept without it", card, err)
+		}
+	})
+	// D143 stays for verbatim: whitespace ignored, dashes folded.
+	for _, quote := range []string{"Ten euros - ok", "Teneuros\u2014ok", "rm -rf / tmp/x"} {
+		if err := apply(keepPre, "rm -rf /tmp/x", quote, []any{}); err != nil {
+			t.Errorf("verbatim %q: %v", quote, err)
+		}
+	}
+	err = apply(keepPre, "rm -rf / tmp/x", nil, []any{})
+	if err == nil || !strings.Contains(err.Error(), `field "cmd"`) || !strings.Contains(err.Error(), `"rm -rf / tmp/x"`) {
+		t.Fatalf("the failure names neither the field nor the value: %v", err)
+	}
+}
+
+// dropSpec is a summary's shape (spec §4.3) with a checked value of every
+// kind, optional and required, at the top and in lists; %s is its use.
+const dropSpec = `use: %s
+prompt: p
+fields:
+  lead: text
+  source: verbatim
+  quote: verbatim?
+  image: image?
+  figures:
+    list:
+      label: text
+      value: verbatim
+  steps:
+    list:
+      step: text
+      code: code?
+  links:
+    list:
+      link: link
+      note: verbatim?
+template: |
+  <p>{{.lead}}</p><cite>{{.source}}</cite>{{with .quote}}<q>{{.}}</q>{{end}}{{with .image}}<img src="{{.}}">{{end}}{{range .figures}}<dt>{{.label}}</dt><dd>{{.value}}</dd>{{end}}{{range .steps}}<li>{{.step}}{{with .code}}<pre>{{.}}</pre>{{end}}</li>{{end}}{{range .links}}<a href="{{.link}}">{{with .note}}{{.}}{{end}}</a>{{end}}
+`
+
+const dropBody = `<p>Five steps, 5 minutes, 8 euros.</p><p>"Fast and cheap", says the author.</p><img src="https://example.com/p.png" alt="photo"><pre>make build</pre><p><a href="https://example.com/a">docs</a></p>`
+
+// dropAnswer is an answer whose every value passes its check.
+func dropAnswer() map[string]any {
+	return map[string]any{
+		"keep": false, "lead": "Five steps in five minutes.", "source": "says the author",
+		"quote": "Fast and cheap", "image": "i1",
+		"figures": []any{map[string]any{"label": "Time", "value": "5 minutes"}},
+		"steps":   []any{map[string]any{"step": "Build", "code": "make build"}},
+		"links":   []any{map[string]any{"link": "l1", "note": "docs"}},
+	}
+}
+
+// D156 (spec §4.3): a summary drops a value whose link, image,
+// verbatim or code check fails, not the summary: an optional value is
+// nulled, a required one takes its list item with it, and Dropped counts
+// each. A required top-level value that fails, or an empty lead, is no
+// summary; a wrong shape fails the answer. A rewrite fails the whole
+// answer on any of them, as D140 has it.
+func TestApplySummaryDropsFailingValues(t *testing.T) {
+	parse := func(use string) *Transform {
+		tr, err := Parse("t", fmt.Appendf(nil, dropSpec, use))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return tr
+	}
+	summary, rewrite := parse("summary"), parse("rewrite")
+	d, err := Compact("T", dropBody, 0, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	apply := func(tr *Transform, a map[string]any) (Card, error) {
+		b, err := jsonx.Marshal(a)
+		if err != nil {
+			t.Fatal(err)
+		}
+		card, keep, err := tr.Apply(d, b)
+		if keep {
+			t.Fatal("kept")
+		}
+		return card, err
+	}
+	with := func(k string, v any) map[string]any {
+		a := dropAnswer()
+		a[k] = v
+		return a
+	}
+	if card, err := apply(summary, dropAnswer()); err != nil || card.Dropped != 0 {
+		t.Fatalf("a clean answer: card %+v err %v", card, err)
+	}
+
+	for _, c := range []struct {
+		name    string
+		answer  map[string]any
+		lacks   string // what the summary's card no longer shows
+		rewrite string // the rewrite's failure
+	}{
+		{"optional top verbatim", with("quote", "Slow and dear"), "<q>", "verbatim"},
+		{"optional top image", with("image", "i9"), "<img", "unknown-id"},
+		{"required item verbatim", with("figures", []any{
+			map[string]any{"label": "Time", "value": "5 minutes"},
+			map[string]any{"label": "Steps", "value": "cinco"},
+		}), "Steps", "verbatim"},
+		{"every item dropped", with("figures", []any{map[string]any{"label": "Cost", "value": "8 €"}}), "<dt>", "verbatim"},
+		{"optional item code", with("steps", []any{map[string]any{"step": "Build", "code": "make  build"}}), "<pre>", "verbatim"},
+		{"required item link", with("links", []any{map[string]any{"link": "l7", "note": "docs"}}), "<a", "unknown-id"},
+		{"optional item verbatim", with("links", []any{map[string]any{"link": "l1", "note": "nope"}}), ">docs<", "verbatim"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			card, err := apply(summary, c.answer)
+			if err != nil || card.Dropped != 1 || card.Content == "" || strings.Contains(card.Content, c.lacks) {
+				t.Fatalf("summary: card %+v err %v, want one value dropped and no %q", card, err, c.lacks)
+			}
+			if card, err := apply(rewrite, c.answer); reason(err) != c.rewrite || card != (Card{}) {
+				t.Fatalf("rewrite: card %+v err %v, want the failure %s", card, err, c.rewrite)
+			}
+		})
+	}
+
+	// Every drop at once: each counts one.
+	a := dropAnswer()
+	a["quote"], a["image"] = "Slow and dear", "i9"
+	a["figures"] = []any{
+		map[string]any{"label": "Time", "value": "5 minutes"},
+		map[string]any{"label": "Cost", "value": "8 €"},
+		map[string]any{"label": "Steps", "value": "cinco"},
+	}
+	a["steps"] = []any{map[string]any{"step": "Build", "code": "make  build"}, map[string]any{"step": "Run", "code": "make build\n"}}
+	a["links"] = []any{
+		map[string]any{"link": "l1", "note": "docs"},
+		map[string]any{"link": "l7", "note": nil},
+		map[string]any{"link": "l1", "note": "nope"},
+	}
+	card, err := apply(summary, a)
+	want := `<p>Five steps in five minutes.</p><cite>says the author</cite><dt>Time</dt><dd>5 minutes</dd>` +
+		`<li>Build</li><li>Run<pre>make build</pre></li><a href="https://example.com/a">docs</a><a href="https://example.com/a"></a>`
+	if err != nil || card.Dropped != 7 || card.Content != want {
+		t.Fatalf("card %+v err %v\nwant %q with 7 dropped", card, err, want)
+	}
+
+	for _, c := range []struct {
+		name   string
+		answer map[string]any
+		want   string // the summary's failure
+	}{
+		{"required top verbatim", with("source", "says the editor"), "verbatim"},
+		{"empty lead", with("lead", ""), "empty"},
+		{"blank lead", with("lead", " \n "), "empty"},
+		{"item value not text", with("figures", []any{map[string]any{"label": "Time", "value": 5}}), "bad-answer"},
+		{"item value null", with("figures", []any{map[string]any{"label": "Time", "value": nil}}), "bad-answer"},
+		{"item member missing", with("figures", []any{map[string]any{"label": "Time"}}), "bad-answer"},
+		{"shape fails after a drop", with("links", []any{
+			map[string]any{"link": "l7", "note": nil},
+			map[string]any{"link": "l1", "note": 3},
+		}), "bad-answer"},
+		{"top value not text", with("quote", 5), "bad-answer"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			if card, err := apply(summary, c.answer); reason(err) != c.want || card != (Card{}) {
+				t.Fatalf("summary: card %+v err %v, want the failure %s", card, err, c.want)
+			}
+		})
+	}
+	// An empty lead is the summary's rule only: a rewrite renders it.
+	if card, err := apply(rewrite, with("lead", "")); err != nil || !strings.HasPrefix(card.Content, "<p></p>") {
+		t.Fatalf("rewrite with an empty text: card %+v err %v", card, err)
+	}
+	if _, err := apply(summary, with("lead", "")); err == nil || !strings.Contains(err.Error(), `field "lead" is empty`) {
+		t.Fatalf("the empty-lead failure does not name the field: %v", err)
 	}
 }

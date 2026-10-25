@@ -16,7 +16,7 @@ import (
 // Commands that embed nothing run on seedScopedDefaults' seeds instead.
 
 // scopedFlagNamesList names every flag the structs below, categorizeFlags
-// (categorize.go) and aiFlags (ai.go) declare. It is BOTH the yaml-resolution allowlist
+// (categorize.go), aiFlags and summaryFlags (ai.go) declare. It is BOTH the yaml-resolution allowlist
 // (configResolver routes exactly these to their bare top-level drr.yaml key,
 // so existing config files keep working at any command depth) and the
 // help-noise test's pin. Adding a field to any scoped
@@ -33,6 +33,9 @@ var scopedFlagNamesList = []string{
 	"categorize-calls", "categorize-timeout", "categorize-base-url",
 	"ai-key-file", "ai-model", "ai-effort", "ai-thinking",
 	"ai-timeout", "ai-daily-tokens", "ai-max-input", "ai-base-url",
+	"summary-model", "summary-effort", "summary-thinking", "summary-timeout",
+	"summary-daily-tokens", "summary-max-input", "summary-calls", "summary-min-chars",
+	"summary-base-url",
 }
 
 // cycleFlags: read only by a fetch cycle. Embedded in fetch, serve, mcp (and

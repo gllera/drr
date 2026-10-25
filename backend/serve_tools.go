@@ -41,13 +41,13 @@ func handlePreview(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, r, fmt.Errorf("url is required"))
 		return
 	}
-	items, err := previewURL(r.Context(), req.Recipe, req.Pipe, req.Ingest, req.Secrets, req.URL)
+	page, err := previewURL(r.Context(), req.Recipe, req.Pipe, req.Ingest, req.Secrets, req.URL, false, 0)
 	if err != nil {
 		writeErr(w, r, err)
 		return
 	}
-	out := make([]previewArticle, 0, len(items))
-	for _, i := range items {
+	out := make([]previewArticle, 0, len(page.Items))
+	for _, i := range page.Items {
 		out = append(out, previewArticle{Title: i.Title, Link: i.Link, Published: i.Published, Content: i.Content})
 	}
 	writeJSON(w, http.StatusOK, out)

@@ -167,7 +167,7 @@ func mcpRemoveRecipe(ctx context.Context, _ *mcp.CallToolRequest, in removeByNam
 
 type transformOut struct {
 	Name string `json:"name" jsonschema:"The transform's name, the one a pipe step #ai name=<name> refers to."`
-	Spec string `json:"spec" jsonschema:"The stored specification, YAML: prompt, fields, template and an optional title."`
+	Spec string `json:"spec" jsonschema:"The stored specification, YAML: prompt, fields, template, an optional title and an optional use."`
 }
 
 type listTransformsIn struct{}
@@ -196,7 +196,7 @@ func mcpListTransforms(ctx context.Context, _ *mcp.CallToolRequest, _ listTransf
 
 type setTransformIn struct {
 	Name string `json:"name" jsonschema:"Transform name: lowercase letters, digits, - and _, starting with a letter or digit, at most 64 bytes. Setting an existing name replaces it."`
-	Spec string `json:"spec" jsonschema:"The specification, YAML with prompt (what to find in a post), fields (name: text|verbatim|link|image|bool, each optionally suffixed ?, or a list of scalar fields) and template (the HTML the answer is rendered through), and optionally title (a plain-text template over the same answer whose one-line output, when not empty, replaces the article's title)."`
+	Spec string `json:"spec" jsonschema:"The specification, YAML with prompt (what to find in a post), fields (name: text|verbatim|code|link|image|bool, each optionally suffixed ?, or a list of scalar fields; a code value must appear in the article with its exact spacing and line breaks) and template (the HTML the answer is rendered through), and optionally title (a plain-text template over the same answer whose one-line output, when not empty, replaces the article's title) and use (rewrite, the default: a pipe step #ai runs it and its card replaces the article; or summary: its card is the article's summary, stored beside it, and it takes no title)."`
 }
 
 func mcpSetTransform(ctx context.Context, _ *mcp.CallToolRequest, in setTransformIn) (*mcp.CallToolResult, transformOut, error) {

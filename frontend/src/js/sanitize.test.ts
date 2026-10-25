@@ -1096,6 +1096,22 @@ describe("collapseBrokenMedia audit fixes", () => {
 })
 
 describe("data-drr hooks (D140)", () => {
+   it("keeps the summary card hooks (D156)", () => {
+      const values = ["summary", "lead", "points", "figures", "steps", "step", "code", "links"]
+      const out = document.createElement("div")
+      for (const v of values) {
+         const h = `data-drr="${v}"`
+         out.append(
+            sanitizeFragment(
+               `<div ${h}><ul ${h}><li ${h}>x</li></ul><ol ${h}><li>y</li></ol><pre ${h}><code ${h}>z</code></pre>` +
+                  `<table ${h}><tbody><tr ${h}><th ${h}>a</th><td ${h}>b</td></tr></tbody></table></div>`,
+            ),
+         )
+      }
+      for (const el of ["div", "ul", "ol", "li", "pre", "code", "table", "tr", "th", "td"])
+         for (const v of values) expect(out.querySelector(`${el}[data-drr="${v}"]`), `${el} ${v}`).not.toBeNull()
+   })
+
    it("keeps data-drr hooks", () => {
       const values = ["card", "photo", "product", "prices", "price", "old", "discount", "note", "where", "buy", "sep"]
       const html =

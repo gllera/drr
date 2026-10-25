@@ -7,6 +7,7 @@ import (
 	"log"
 	"net/http"
 	"net/url"
+	"strings"
 	"time"
 
 	"drr/aitx"
@@ -18,14 +19,16 @@ type PreviewCmd struct {
 	Net netFlags `embed:"" group:"Network flags:"`
 	// AI runs the pipe's #ai steps; without a key file they keep the posts
 	// and the page says so (D140).
-	AI aiFlags `embed:"" group:"AI transform flags:"`
+	AI      aiFlags      `embed:"" group:"AI transform flags:"`
+	Summary summaryFlags `embed:"" group:"Article summary flags:"`
 
-	URL     *url.URL `arg:"" help:"URL to preview."`
-	Recipe  string   `short:"r" default:"default" help:"Preview as if the feed used this recipe."`
-	Pipe    []string `short:"p" sep:"none" help:"Ad-hoc pipeline override (repeat -p per step), like a feed-level pipe: overrides the recipe's pipe; #default expands to the recipe's effective pipe."`
-	Ingest  string   `short:"i" help:"Ad-hoc ingest override, like a feed-level ingest: built-in ('#feed') or shell command. Overrides the recipe's ingest."`
-	Secrets []string `name:"secrets" sep:"none" help:"Ad-hoc secret-scope grant override (repeat per scope), like a feed-level grant: overrides the recipe's."`
-	Addr    string   `short:"a" default:"localhost:8080" env:"DRR_PREVIEW_ADDR" help:"Address to listen on."`
+	URL       *url.URL `arg:"" help:"URL to preview."`
+	Summarize bool     `name:"summarize" help:"Also write the summaries the feed would get; spends API calls. Without it a preview never summarizes, a stored feed's Summarize tick included."`
+	Recipe    string   `short:"r" default:"default" help:"Preview as if the feed used this recipe."`
+	Pipe      []string `short:"p" sep:"none" help:"Ad-hoc pipeline override (repeat -p per step), like a feed-level pipe: overrides the recipe's pipe; #default expands to the recipe's effective pipe."`
+	Ingest    string   `short:"i" help:"Ad-hoc ingest override, like a feed-level ingest: built-in ('#feed') or shell command. Overrides the recipe's ingest."`
+	Secrets   []string `name:"secrets" sep:"none" help:"Ad-hoc secret-scope grant override (repeat per scope), like a feed-level grant: overrides the recipe's."`
+	Addr      string   `short:"a" default:"localhost:8080" env:"DRR_PREVIEW_ADDR" help:"Address to listen on."`
 }
 
 var previewTmpl = template.Must(template.New("preview").Funcs(template.FuncMap{
@@ -69,11 +72,13 @@ var previewTmpl = template.Must(template.New("preview").Funcs(template.FuncMap{
 <body>
 <main>
 {{with .AIOff}}<p class="banner">AI transforms are off: {{.}}. The #ai steps kept every post as it is.</p>{{end}}
+{{with .SummaryOff}}<p class="banner">Summaries are off: {{.}}. The posts are shown without them.</p>{{end}}
 {{if not .Items}}<p>No articles found.</p>{{else}}
 {{range .Items}}
 <article>
   <h2>{{if .Link}}<a href="{{.Link}}">{{.Title}}</a>{{else}}{{.Title}}{{end}}</h2>
   <div class="meta">{{unixTime .Published}}</div>
+  {{with .Summary}}<div class="summary">{{rawHTML .}}</div>{{end}}
   <div class="content">{{rawHTML .Content}}</div>
 </article>
 {{end}}
@@ -135,17 +140,19 @@ func resolveProbe(ctx context.Context, recipeName, ingestOverride string, secret
 // previewURL is renderPreview over the store's own recipes — the one entry
 // point `drr preview`, POST /api/preview and drr_preview_feed share
 // (previewPageOf, which `drr preview` calls for its page, is it).
-func previewURL(ctx context.Context, recipeName string, pipeOverride []string, ingestOverride string, secretsOverride []string, rawURL string) ([]*Item, error) {
-	page, err := previewPageOf(ctx, recipeName, pipeOverride, ingestOverride, secretsOverride, rawURL)
-	return page.Items, err
+func previewURL(ctx context.Context, recipeName string, pipeOverride []string, ingestOverride string, secretsOverride []string, rawURL string, summarize bool, limit int) (previewPage, error) {
+	return previewPageOf(ctx, recipeName, pipeOverride, ingestOverride, secretsOverride, rawURL, summarize, limit)
 }
 
 // previewPage is a preview's result: the processed posts, and AIOff, why
 // the pipe's #ai steps kept every post when the process runs none (no
-// ai-key-file, or a stopped engine: spec §5.5, D140).
+// ai-key-file, or a stopped engine: spec §5.5, D140). Items carry their Summary
+// when the preview summarized, and SummaryOff says why nothing was when it was
+// asked to and could not (D156, spec §4.7).
 type previewPage struct {
-	Items []*Item
-	AIOff string
+	Items      []*Item
+	AIOff      string
+	SummaryOff string
 }
 
 // previewPageOf is renderPreview over the store's own recipes and AI
@@ -158,8 +165,19 @@ type previewPage struct {
 // steps call it; without one they keep every post and the page says why
 // (spec §5.5, D140). The calls count against the process's
 // cap.
-func previewPageOf(ctx context.Context, recipeName string, pipeOverride []string, ingestOverride string, secretsOverride []string, rawURL string) (previewPage, error) {
+//
+// Summaries (D156, spec §4.7, R14): a preview summarizes only when
+// summarize is set (`drr preview --summarize`, drr_preview_feed's summarize);
+// a stored feed's own Summarize tick does not turn it on, and POST
+// /api/preview never asks, so a preview click spends no API call. The calls
+// are the fetch's own (summaryRun), best effort, after the pipe; without an
+// engine or the stored "summary" transform the page says why (SummaryOff) and
+// previews as before. limit bounds the items summarized to the first limit
+// (the MCP tool returns only that many; 0 means all, as the CLI page shows
+// them all), so a long feed does not pay for articles nobody sees.
+func previewPageOf(ctx context.Context, recipeName string, pipeOverride []string, ingestOverride string, secretsOverride []string, rawURL string, summarize bool, limit int) (previewPage, error) {
 	eng, why := usableAI()
+	var stored *Feed
 	var recipes map[string]Recipe
 	var names []string
 	var transforms map[string]*aitx.Transform
@@ -168,7 +186,13 @@ func previewPageOf(ctx context.Context, recipeName string, pipeOverride []string
 		if recipes, err = probeRead(ctx, db, "drr recipe set", ingestOverride, pipeOverride); err != nil {
 			return err
 		}
-		if names = mod.AITransforms(effectiveRecipe(recipes, recipeName, Recipe{Pipe: pipeOverride}).Pipe); len(names) == 0 {
+		if summarize {
+			if stored, err = db.FeedByURL(ctx, rawURL); err != nil {
+				return err
+			}
+		}
+		names = mod.AITransforms(effectiveRecipe(recipes, recipeName, Recipe{Pipe: pipeOverride}).Pipe)
+		if len(names) == 0 && !summarize {
 			return nil
 		}
 		transforms, err = loadTransforms(ctx, db)
@@ -190,7 +214,45 @@ func previewPageOf(ctx context.Context, recipeName string, pipeOverride []string
 		ctx = mod.WithRewriter(ctx, feedRewriter{run: run, feed: rawURL})
 	}
 	page.Items, err = renderPreview(ctx, recipes, recipeName, pipeOverride, ingestOverride, secretsOverride, rawURL)
-	return page, err
+	if err != nil || !summarize {
+		return page, err
+	}
+	sumEng, sumWhy := usableSummary()
+	sum := newSummaryRun(sumEng, sumWhy, transforms)
+	if !sum.ready() {
+		page.SummaryOff = sum.off
+		return page, nil
+	}
+	if stored == nil {
+		stored = &Feed{URL: rawURL}
+	}
+	items := page.Items
+	if limit > 0 && limit < len(items) {
+		items = items[:limit]
+	}
+	sum.summarize(ctx, stored, items)
+	return page, nil
+}
+
+// previewText is the summaries of a page as text, what `drr preview` prints
+// when it summarized: each item's title, the summary's plain text indented
+// under it, or the reason nothing was summarized (D156).
+func previewText(page previewPage) string {
+	var b strings.Builder
+	if page.SummaryOff != "" {
+		fmt.Fprintf(&b, "Summaries are off: %s.\n", page.SummaryOff)
+	}
+	for _, it := range page.Items {
+		if it.Summary == "" {
+			continue
+		}
+		fmt.Fprintf(&b, "%s\n", it.Title)
+		text, _ := htmlText(it.Summary, 1<<16)
+		for line := range strings.SplitSeq(strings.TrimSpace(text), "\n") {
+			fmt.Fprintf(&b, "    %s\n", line)
+		}
+	}
+	return b.String()
 }
 
 // probeRecipes reads the store's recipes for a probe, in a short read-only
@@ -272,7 +334,10 @@ func (o *PreviewCmd) Run() error {
 	if err := installAI(o.AI); err != nil {
 		return err
 	}
-	page, err := previewPageOf(context.Background(), o.Recipe, o.Pipe, o.Ingest, o.Secrets, o.URL.String())
+	if err := installSummary(o.AI, o.Summary); err != nil {
+		return err
+	}
+	page, err := previewPageOf(context.Background(), o.Recipe, o.Pipe, o.Ingest, o.Secrets, o.URL.String(), o.Summarize, 0)
 	if err != nil {
 		return err
 	}
@@ -281,6 +346,7 @@ func (o *PreviewCmd) Run() error {
 	// the operator kills it.
 	logAIUsage()
 
+	fmt.Print(previewText(page))
 	fmt.Printf("Serving %d articles at http://%s\n", len(page.Items), o.Addr)
 	mux := previewHandler(page)
 	// No timeouts, deliberately: this is a foreground debugging server the

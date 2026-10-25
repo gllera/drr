@@ -1384,3 +1384,56 @@ func TestFeedCheckMinutesCLI(t *testing.T) {
 	}
 	wantErr(t, (&UpdCmd{ID: 0, CheckMinutes: new(1441)}).Run(), "check minutes must be <= 1440")
 }
+
+// D156: `feed add --summarize` stores true, an unrelated `feed set`
+// keeps it, and `--no-summarize` (kong's negatable on the *bool) stores false.
+func TestFeedAddSummarize(t *testing.T) {
+	setupEmptyDB(t)
+	if err := (&AddCmd{Title: "A", URL: "https://a.example.com/feed", Summarize: true}).Run(); err != nil {
+		t.Fatal(err)
+	}
+	if !reopenDB(t).Feeds()[0].Summarize {
+		t.Fatal("feed add --summarize stored false")
+	}
+	out := captureCmdStdout(t)
+	if err := (&LsCmd{Format: "json"}).Run(); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), `"summarize":true`) {
+		t.Errorf("feed ls missing summarize:true: %s", out)
+	}
+}
+
+func TestFeedSetSummarizeNegatable(t *testing.T) {
+	setupEmptyDB(t)
+	if err := (&AddCmd{Title: "A", URL: "https://a.example.com/feed", Summarize: true}).Run(); err != nil {
+		t.Fatal(err)
+	}
+	if err := (&UpdCmd{ID: 0, Title: new("X")}).Run(); err != nil {
+		t.Fatal(err)
+	}
+	if !reopenDB(t).Feeds()[0].Summarize {
+		t.Fatal("an unrelated feed upd cleared Summarize")
+	}
+	// The real parser: --no-summarize must reach the *bool as false.
+	saved := globals // parseCLI repoints the process globals; the run below needs the test store's
+	cli, _, err := parseCLI(t, "feed", "upd", "0", "--no-summarize")
+	globals = saved
+	if err != nil {
+		t.Fatalf("parse --no-summarize: %v", err)
+	}
+	if cli.Feed.Upd.Summarize == nil || *cli.Feed.Upd.Summarize {
+		t.Fatalf("--no-summarize parsed to %v, want false", cli.Feed.Upd.Summarize)
+	}
+	if err := (&UpdCmd{ID: 0, Summarize: cli.Feed.Upd.Summarize}).Run(); err != nil {
+		t.Fatal(err)
+	}
+	if reopenDB(t).Feeds()[0].Summarize {
+		t.Error("feed upd --no-summarize kept Summarize true")
+	}
+	cli, _, err = parseCLI(t, "feed", "upd", "0", "--summarize")
+	globals = saved
+	if err != nil || cli.Feed.Upd.Summarize == nil || !*cli.Feed.Upd.Summarize {
+		t.Errorf("--summarize parsed to %v (%v), want true", cli.Feed.Upd.Summarize, err)
+	}
+}

@@ -32,7 +32,8 @@ type ServeCmd struct {
 	Categorize categorizeFlags `embed:"" group:"Category sorting flags:"`
 	// AI runs the #ai steps of the loop's, the reader's and /mcp's fetches
 	// and previews (D140).
-	AI aiFlags `embed:"" group:"AI transform flags:"`
+	AI      aiFlags      `embed:"" group:"AI transform flags:"`
+	Summary summaryFlags `embed:"" group:"Article summary flags:"`
 
 	Addr     string        `short:"a" default:"127.0.0.1:8089" env:"DRR_SERVE_ADDR" help:"Address to listen on (loopback only by default)."`
 	Interval time.Duration `help:"Also run a background fetch loop at this interval (e.g. 30m); 0 disables." default:"0" env:"DRR_SERVE_INTERVAL"`
@@ -52,6 +53,9 @@ func (o *ServeCmd) Run() error {
 	// start before anything opens or listens. serve reports its usage in the
 	// overview, not at exit.
 	if err := installAI(o.AI); err != nil {
+		return err
+	}
+	if err := installSummary(o.AI, o.Summary); err != nil {
 		return err
 	}
 	// The exclusions bind every fetch this process runs (D13): the loop, the

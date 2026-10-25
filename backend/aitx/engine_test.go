@@ -4,6 +4,7 @@ package aitx
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"io"
@@ -147,7 +148,7 @@ func TestEngineRequestShape(t *testing.T) {
 			cfg := testConfig(t, fake.srv.URL)
 			cfg.Thinking = thinking
 			tr := testTransform(t)
-			doc, err := Compact("Title", engineBody, cfg.MaxInput)
+			doc, err := Compact("Title", engineBody, cfg.MaxInput, false)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -319,34 +320,49 @@ func TestEngineFailures(t *testing.T) {
 		}
 	})
 
-	t.Run("config stays stopped", func(t *testing.T) {
-		fake := newFakeMessages(t, replyAPIError(401))
-		e := newTestEngine(t, testConfig(t, fake.srv.URL))
-		if e.Stopped() {
-			t.Fatal("a new engine is stopped")
-		}
-		var logs bytes.Buffer
-		prev := slog.Default()
-		slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
-		t.Cleanup(func() { slog.SetDefault(prev) })
-		for i := range 3 {
-			res := e.Rewrite(context.Background(), testTransform(t), "Title", engineBody)
-			if res.Outcome != Failed || res.Reason != "config" || res.Content != engineBody {
-				t.Fatalf("call %d: res = %+v", i, res)
+	// The stop is said once, at WARN, in the sorter's wording (D140), and
+	// both it and the ConfigError the overview shows name the engine's own
+	// feature and model flag: a stopped summary engine says "summaries" and
+	// --summary-model, never the #ai engine's (D156).
+	for _, c := range []struct{ flag, stopped, check string }{
+		{"", "ai transforms stopped until drr restarts; fix the configuration", `--ai-model "claude-haiku-5-5"`},
+		{"summary", "summaries stopped until drr restarts; fix the configuration", `--summary-model "claude-haiku-5-5"`},
+	} {
+		t.Run("config stays stopped "+cmp.Or(c.flag, "ai"), func(t *testing.T) {
+			fake := newFakeMessages(t, replyAPIError(401))
+			cfg := testConfig(t, fake.srv.URL)
+			cfg.Flag = c.flag
+			e := newTestEngine(t, cfg)
+			if e.Stopped() {
+				t.Fatal("a new engine is stopped")
 			}
-		}
-		if n := len(fake.requests()); n != 1 {
-			t.Fatalf("%d requests, want 1", n)
-		}
-		if e.Status().ConfigError == "" || !e.Stopped() {
-			t.Fatalf("ConfigError %q, Stopped %v; want the stop", e.Status().ConfigError, e.Stopped())
-		}
-		// The stop is said once, at WARN, in the sorter's wording (D140).
-		const stopped = `level=WARN msg="ai transforms stopped until drr restarts; fix the configuration"`
-		if n := strings.Count(logs.String(), stopped); n != 1 {
-			t.Fatalf("the stop was logged %d times, want once:\n%s", n, logs.String())
-		}
-	})
+			var logs bytes.Buffer
+			prev := slog.Default()
+			slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+			t.Cleanup(func() { slog.SetDefault(prev) })
+			for i := range 3 {
+				res := e.Rewrite(context.Background(), testTransform(t), "Title", engineBody)
+				if res.Outcome != Failed || res.Reason != "config" || res.Content != engineBody {
+					t.Fatalf("call %d: res = %+v", i, res)
+				}
+			}
+			if n := len(fake.requests()); n != 1 {
+				t.Fatalf("%d requests, want 1", n)
+			}
+			if e.Status().ConfigError == "" || !e.Stopped() {
+				t.Fatalf("ConfigError %q, Stopped %v; want the stop", e.Status().ConfigError, e.Stopped())
+			}
+			if ce := e.Status().ConfigError; !strings.Contains(ce, "check the key, the account's billing and "+c.check) {
+				t.Errorf("ConfigError %q does not name %s", ce, c.check)
+			}
+			if n := strings.Count(logs.String(), `level=WARN msg="`+c.stopped+`"`); n != 1 {
+				t.Fatalf("the stop %q was logged %d times, want once:\n%s", c.stopped, n, logs.String())
+			}
+			if other := map[string]string{"": "summaries", "summary": "ai transforms"}[c.flag]; strings.Contains(logs.String(), other) {
+				t.Errorf("the log names the other engine's %q:\n%s", other, logs.String())
+			}
+		})
+	}
 }
 
 // TestAPIErrorCarriesNoDeadline pins the premise of callError's timeout
@@ -505,6 +521,32 @@ func TestNewValidates(t *testing.T) {
 	}
 }
 
+// D156: the models whose API rejects disabled thinking cannot be
+// configured with it; the message names the model and the way out.
+func TestEngineRefusesDisabledThinking(t *testing.T) {
+	for _, m := range []string{"claude-opus-5-5", "claude-sonnet-5-5", "claude-fable-5", "claude-fable-5-1"} {
+		cfg := testConfig(t, "")
+		cfg.Model, cfg.Thinking = m, "off"
+		_, err := New(cfg)
+		if err == nil || !strings.Contains(err.Error(), m) || !strings.Contains(err.Error(), "adaptive") {
+			t.Errorf("%s with thinking off: err = %v, want it to name the model and adaptive", m, err)
+		}
+		cfg.Thinking = "adaptive"
+		if _, err := New(cfg); err != nil {
+			t.Errorf("%s with adaptive: %v", m, err)
+		}
+	}
+	cfg := testConfig(t, "")
+	cfg.Model, cfg.Thinking = "claude-haiku-5-5", "off"
+	if _, err := New(cfg); err != nil {
+		t.Errorf("haiku with off: %v", err)
+	}
+	cfg.Model, cfg.Thinking, cfg.Flag = "claude-sonnet-5-5", "off", "summary"
+	if _, err := New(cfg); err == nil || !strings.Contains(err.Error(), "--summary-thinking") {
+		t.Errorf("summary flag family: err = %v", err)
+	}
+}
+
 func TestLoadKey(t *testing.T) {
 	write := func(content string, mode fs.FileMode) string {
 		p := filepath.Join(t.TempDir(), "key")
@@ -547,5 +589,73 @@ func TestLoadKey(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "nope")
 	if _, err := LoadKey(p, "ai key file"); !errors.Is(err, fs.ErrNotExist) || !strings.Contains(err.Error(), p) {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+// D156: Rewrite compacts with the transform's use: a summary
+// transform's request keeps the article's <pre> lines and carries the summary
+// preamble, its answer's code is checked exactly against them, and the result
+// is the summary card; a rewrite transform's request collapses them, as
+// before.
+func TestEngineSummaryKeepsPre(t *testing.T) {
+	const body = "<p>Clean  up first.</p><pre>rm -rf /tmp/x\nif x:\n    y()\n</pre>"
+	const answer = `{"keep":false,"lead":"Clean up first.","steps":[{"step":"Remove it","code":"if x:\n    y()"}],"links":[]}`
+	summary, err := Parse("summary", []byte(summarySpec))
+	if err != nil {
+		t.Fatal(err)
+	}
+	userText := func(f *fakeMessages, i int) (system, user string) {
+		t.Helper()
+		var got struct {
+			System   []struct{ Text string }
+			Messages []struct{ Content []struct{ Text string } }
+		}
+		if err := jsonx.Unmarshal(f.requests()[i].body, &got); err != nil {
+			t.Fatal(err)
+		}
+		return got.System[0].Text, got.Messages[0].Content[0].Text
+	}
+
+	fake := newFakeMessages(t, replyMessage("end_turn", answer, 10, 5, 0, 0))
+	e := newTestEngine(t, testConfig(t, fake.srv.URL))
+	res := e.Rewrite(context.Background(), summary, "Title", body)
+	if res.Outcome != Rewritten || res.Title != "" || res.Dropped != 0 {
+		t.Fatalf("res = %+v", res)
+	}
+	if want := `<p data-drr="lead">Clean up first.</p><p>Remove it</p><pre>if x:
+    y()</pre>`; res.Content != want {
+		t.Fatalf("Content = %q\nwant %q", res.Content, want)
+	}
+	sys, user := userText(fake, 0)
+	if sys != summary.System() || !strings.HasPrefix(sys, "You summarize one article") {
+		t.Fatalf("system = %q", sys)
+	}
+	if want := "Title\n\nClean up first.\nrm -rf /tmp/x\nif x:\n    y()"; user != want {
+		t.Fatalf("user message = %q\nwant %q", user, want)
+	}
+	if got := e.Status().Today["summary"]; got.Calls != 1 || got.Rewritten != 1 {
+		t.Fatalf("stats = %+v", got)
+	}
+
+	// The same answer's code, collapsed, is not in the article: the step
+	// stays without it, and Dropped counts it (spec §4.3).
+	collapsedAnswer := strings.Replace(answer, `if x:\n    y()`, `if x: y()`, 1)
+	fake = newFakeMessages(t, replyMessage("end_turn", collapsedAnswer, 10, 5, 0, 0))
+	res = newTestEngine(t, testConfig(t, fake.srv.URL)).Rewrite(context.Background(), summary, "Title", body)
+	if want := `<p data-drr="lead">Clean up first.</p><p>Remove it</p>`; res.Outcome != Rewritten || res.Content != want || res.Dropped != 1 {
+		t.Fatalf("collapsed code: res = %+v, want %q with one value dropped", res, want)
+	}
+
+	// A rewrite transform reads the block on one line (D140).
+	fake = newFakeMessages(t, replyMessage("end_turn", answerRewrite, 10, 5, 0, 0))
+	if res := newTestEngine(t, testConfig(t, fake.srv.URL)).Rewrite(context.Background(), testTransform(t), "Title", body); res.Outcome != Rewritten {
+		t.Fatalf("rewrite: res = %+v", res)
+	}
+	sys, user = userText(fake, 0)
+	if !strings.HasPrefix(sys, "You rewrite one article") {
+		t.Fatalf("rewrite system = %q", sys)
+	}
+	if want := "Title\n\nClean up first.\nrm -rf /tmp/x if x: y()"; user != want {
+		t.Fatalf("rewrite user message = %q\nwant %q", user, want)
 	}
 }

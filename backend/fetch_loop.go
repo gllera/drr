@@ -495,6 +495,9 @@ type fetchSnapshot struct {
 	engine     *aitx.Engine
 	transforms map[string]*aitx.Transform
 	skippedAI  []int
+	// summary is the cycle's summarizer (D156), never nil: one
+	// with nothing to summarize with says why it is off.
+	summary *summaryRun
 }
 
 // runFetch runs one fetch cycle over every feed, invoking onFeed (if non-nil)
@@ -571,10 +574,15 @@ func (o *FetchCmd) runFetch(ctx context.Context, client *http.Client, onFeed fun
 // scope open. A process with no usable AI engine (no ai-key-file, or one a
 // configuration error stopped, D140) drops the #ai feeds from the
 // selection before anything else of them is read (skipAIFeeds); one with an
-// engine reads the transforms its feeds' #ai steps run (D140).
+// engine reads the transforms its feeds' #ai steps run (D140). One with a
+// summary engine reads them too, for the "summary" transform the cycle's
+// summarizer runs; without one, or without that transform, the ticked feeds
+// are fetched as any other, and one WARN for the cycle names them
+// (D156).
 func (o *FetchCmd) snapshot(ctx context.Context, now int64) (*fetchSnapshot, error) {
 	var snap *fetchSnapshot
 	eng, why := usableAI()
+	seng, swhy := usableSummary()
 	err := withDBCtx(ctx, false, func(ctx context.Context, db *DB) error {
 		feeds, err := o.selectFeeds(ctx, db, now)
 		if err != nil {
@@ -588,9 +596,14 @@ func (o *FetchCmd) snapshot(ctx context.Context, now int64) (*fetchSnapshot, err
 		var skipped []int
 		if eng == nil {
 			feeds, skipped = skipAIFeeds(feeds, recipes, why)
-		} else if transforms, err = loadTransforms(ctx, db); err != nil {
-			return err
 		}
+		if eng != nil || seng != nil {
+			if transforms, err = loadTransforms(ctx, db); err != nil {
+				return err
+			}
+		}
+		summary := newSummaryRun(seng, swhy, transforms)
+		summary.warnOff(feeds)
 		ids := make([]int, len(feeds))
 		for i, ch := range feeds {
 			ids[i] = ch.id
@@ -620,6 +633,7 @@ func (o *FetchCmd) snapshot(ctx context.Context, now int64) (*fetchSnapshot, err
 			engine:     eng,
 			transforms: transforms,
 			skippedAI:  skipped,
+			summary:    summary,
 		}
 		return nil
 	})
@@ -659,7 +673,9 @@ func skipAIFeeds(feeds []*Feed, recipes map[string]Recipe, why string) (rest []*
 // (both, when both failed), or why a guard discarded the record. A session
 // that fails is logged and kept as the cycle's first error; the other workers
 // carry on. A fetch the cycle's cancellation cut records nothing, runs no
-// session and is not reported (Feed.cut, D102). The feed's notify alert
+// session and is not reported (Feed.cut, D102). Between a feed's fetch and its
+// session the worker summarizes the new items of a feed with Summarize ticked,
+// with the feed's gate slot given back (D156). The feed's notify alert
 // goes out after the worker has given back both slots, tracked by
 // res.alerts: a slow or hung hook must not keep any feed from its fetch.
 func (o *FetchCmd) fanOut(ctx context.Context, client *http.Client, now int64, snap *fetchSnapshot, onFeed func(feedProgress), res *fetchResults) error {
@@ -719,6 +735,7 @@ func (o *FetchCmd) fanOut(ctx context.Context, client *http.Client, now int64, s
 		// write session.
 		seen:      snap.seen,
 		dedupDays: snap.dedupDays,
+		summary:   snap.summary,
 	}
 	if snap.engine != nil {
 		run.ai = &aiRun{engine: snap.engine, transforms: snap.transforms}
@@ -740,7 +757,8 @@ func (o *FetchCmd) fanOut(ctx context.Context, client *http.Client, now int64, s
 	// work is one feed's slot-holding part: fetch, commit, report. It returns
 	// the alerts the commit owes, for delivery once its slots are back.
 	work := func(ch *Feed) []notifyAlert {
-		release := gate.acquireFeed(ch, snap.recipes)
+		// Once: a feed that summarizes gives its gate slot back early, below.
+		release := sync.OnceFunc(gate.acquireFeed(ch, snap.recipes))
 		defer release()
 		workers <- struct{}{}
 		defer func() { <-workers }()
@@ -770,6 +788,18 @@ func (o *FetchCmd) fanOut(ctx context.Context, client *http.Client, now int64, s
 			res.failed.Add(1)
 		} else {
 			res.fetched.Add(1)
+		}
+		// The new items of a feed with Summarize ticked, past the pipe, the
+		// dedup and the uploads, are summarized before the session prepares
+		// their members (D156, spec §4.2). The calls touch neither the
+		// feed's host nor its ingest command, which has exited, so the gate
+		// slot goes back first (D103 holds): a feed that does not summarize
+		// never waits on them. The worker slot stays, for a time summarize
+		// bounds. Best effort and never a cut: a cancellation from here on
+		// only stops the calls, and the items go to the session as they are.
+		if ch.Summarize && ch.FetchError == "" && len(ch.newItems) > 0 && run.summary.ready() {
+			release()
+			run.summary.summarize(ctx, ch, ch.newItems)
 		}
 
 		var c feedCommit

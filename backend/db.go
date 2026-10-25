@@ -539,6 +539,7 @@ func patchOf(old, cur feedValues) (p engine.FeedPatch, changed bool) {
 	set(diff(&p.DedupDays, old.DedupDays, cur.DedupDays))
 	set(diff(&p.DedupTitle, old.DedupTitle, cur.DedupTitle))
 	set(diff(&p.CheckMinutes, old.CheckMinutes, cur.CheckMinutes))
+	set(diff(&p.Summarize, old.Summarize, cur.Summarize))
 	set(diff(&p.ETag, old.ETag, cur.ETag))
 	set(diff(&p.LastModified, old.LastModified, cur.LastModified))
 	set(diff(&p.Watermark, old.Watermark, cur.Watermark))

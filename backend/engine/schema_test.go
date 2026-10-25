@@ -768,8 +768,8 @@ func TestMigration9To10AddsClosed(t *testing.T) {
 		if err := tx.tx.QueryRowContext(ctx, "PRAGMA user_version").Scan(&uv); err != nil {
 			return err
 		}
-		if uv != 10 {
-			t.Errorf("user_version = %d, want 10", uv)
+		if uv != SchemaVersion {
+			t.Errorf("user_version = %d, want %d", uv, SchemaVersion)
 		}
 		if err := tx.tx.QueryRowContext(ctx, `SELECT count(*), coalesce(sum(closed = 0), 0) FROM categories`).Scan(&rows, &open); err != nil {
 			return err
@@ -779,6 +779,63 @@ func TestMigration9To10AddsClosed(t *testing.T) {
 		}
 		return nil
 	})
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	d, err = openDB(ctx, dir, Existing)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	want, err := os.ReadFile(schemaGolden)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := schemaDump(t, d); got != string(want) {
+		t.Errorf("a migrated store's schema differs from %s\n--- got\n%s", schemaGolden, got)
+	}
+}
+
+// D156: migration 11 adds feeds.sm by ALTER TABLE to a schema-10
+// store, every existing feed reading Summarize false, and the migrated schema
+// is the golden's, as a fresh store's is.
+func TestMigrate10To11AddsSummarize(t *testing.T) {
+	dir := t.TempDir()
+	full := migrations
+	migrations = full[:6:6] // the baseline and migrations 6 to 10; cap 6 so an append cannot write into full
+	restored := false
+	restore := func() {
+		if !restored {
+			migrations, restored = full, true
+		}
+	}
+	t.Cleanup(restore)
+	d, err := openDB(ctx, dir, Migrate)
+	if err != nil {
+		t.Fatalf("openDB at version 10: %v", err)
+	}
+	if err := d.Write(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `INSERT INTO feeds(url, title) VALUES ('https://a.example/f', 'A')`)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Close(); err != nil {
+		t.Fatal(err)
+	}
+	restore()
+
+	s := openAt(t, dir, Options{Mode: Migrate})
+	var uv int
+	mustRead(t, s, func(tx *Tx) error {
+		return tx.tx.QueryRowContext(ctx, "PRAGMA user_version").Scan(&uv)
+	})
+	if uv != 11 {
+		t.Fatalf("user_version = %d, want 11", uv)
+	}
+	if feedRow(t, s, 1).Summarize {
+		t.Error("feed 1 Summarize after the migration = true, want false")
+	}
 	if err := s.Close(); err != nil {
 		t.Fatal(err)
 	}

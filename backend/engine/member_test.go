@@ -126,3 +126,39 @@ func gzipped(t *testing.T, s string) []byte {
 	}
 	return b.Bytes()
 }
+
+// TestMemberSummaryRoundTrip pins the "s" key (D156).
+func TestMemberSummaryRoundTrip(t *testing.T) {
+	sum := `<section data-drr="summary">y</section>`
+	ad := ArticleData{FeedID: 1, FetchedAt: 2, Content: "<p>x</p>", Summary: sum}
+	b, err := EncodeMember(ad)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), `"s":"<section data-drr=\"summary\">y</section>"`) {
+		t.Errorf("member lacks the s key: %s", b)
+	}
+	p, err := Prepare(ad, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, _, err := decodeMember(p.Member)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != ad {
+		t.Errorf("round trip = %+v, want %+v", got, ad)
+	}
+}
+
+// TestMemberWithoutSummaryUnchanged pins that an unsummarized article encodes
+// as before (D156).
+func TestMemberWithoutSummaryUnchanged(t *testing.T) {
+	b, err := EncodeMember(ArticleData{FeedID: 1, FetchedAt: 2, Content: "<p>x</p>"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := `{"f":1,"a":2,"c":"<p>x</p>"}`; string(b) != want {
+		t.Errorf("got %s, want %s", b, want)
+	}
+}

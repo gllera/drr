@@ -22,6 +22,9 @@ type ArticleData struct {
 	// Lang is the article's ISO 639-1 code from the fetch pipeline, omitted
 	// when detection came up empty: absent always means "unknown".
 	Lang string `json:"g,omitempty"`
+	// Summary is the summary card's sanitized HTML (D156); absent
+	// means the article has no summary.
+	Summary string `json:"s,omitempty"`
 }
 
 // DisplayTime is the display-timestamp rule (the list's `w`): Published,

@@ -341,3 +341,29 @@ func TestMCPListArticlesCategory(t *testing.T) {
 		t.Error("-2: want an error")
 	}
 }
+
+// TestListExcerptPrefersSummary pins the excerpt source rule (D156).
+func TestListExcerptPrefersSummary(t *testing.T) {
+	db, _ := setupTestDB(t)
+	stubPassthroughResolve()
+	f := &Feed{Title: "Chat", URL: "https://c.example/f", Tag: "chat"}
+	seedFeed(t, db, f)
+	putSummarized(t, f, `<p>Long original body</p>`, `<p>Card <i>opening</i></p>`)
+	putArticles(t, &Item{Feed: f, Title: "P", Content: `<p>Long original body</p>`, Link: "l2"})
+
+	_, out, err := mcpListArticles(ctx, nil, listArticlesIn{ExcerptChars: 1000})
+	if err != nil || len(out.Articles) != 2 {
+		t.Fatalf("%v %+v", err, out)
+	}
+	// Newest first: the plain article, then the summarized one.
+	if got := out.Articles[0].Excerpt; got != "Long original body" {
+		t.Errorf("plain excerpt = %q", got)
+	}
+	if got := out.Articles[1].Excerpt; got != "Card opening" {
+		t.Errorf("summarized excerpt = %q", got)
+	}
+	_, out, _ = mcpListArticles(ctx, nil, listArticlesIn{ExcerptChars: 4, IncludeContent: true})
+	if a := out.Articles[1]; a.Excerpt != "Card" || !a.ExcerptTruncated || a.Content != "<p>Long original body</p>" {
+		t.Errorf("row = %+v", a)
+	}
+}

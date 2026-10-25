@@ -93,6 +93,11 @@ are in [`backend/docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md). Read the section 
   ls|show|set|rm`), `mod/ai.go` (the `#ai` step); the fetch cycle's half is `skipAIFeeds` and the
   snapshot's `engine`/`transforms` in `fetch_loop.go`, the preview's is `previewPageOf`, and the
   engine's `engine/transforms.go` is the `ai_transforms` table (schema 9).
+- **Article summaries** (D156) — `summarize.go` (`summaryRun`, run by the feed worker's
+  `work` after `runFeedFetch`: the calls, the per-feed deadline and breaker, the process's
+  breaker `summaryTrip`, the warn-once reasons, the `"s"` sanitized by `mod.Sanitize`), the
+  `summary-*` flags, `procSummary` and `procSummaryTrip` in `ai.go`, `aitx` `use: summary` (`UseSummary`, `summaryPreamble`, the `code` field type, `Compact`'s
+  summary mode), `feeds.sm` (`addSummarize`, schema 11) and `ArticleData.Summary` (`"s"`) in `engine/`.
 - **Categories** (D136) — `category.go` (the tree and the sorting state in the store
   session), `cmd_category.go` (`drr category ls|add|set|rm|sort|sources`), `categorize.go` (the Claude API
   classifier: `categorizeFlags`, the cached system prompt, the schema-held answer, the key file,
@@ -196,6 +201,25 @@ Spec §2.3, §3.3–§3.5 and §2.6 have the reasons; these are the rules an ord
   readable or settable over `/api/*` or `/mcp`, and `drr_overview` omits the model as it does
   `sorting.model`. The key comes from the key file only (`option.WithoutEnvironmentDefaults()`).
   The cap and the counters are in memory per process and exact under concurrency.
+- **Article summaries** (D156; schema 11): a feed with `Summarize` has its new items
+  summarized after the pipe and the seen-pool dedup, before `prepareFeed`, so the calls are outside
+  the write session and the summary rides in the member as `"s"` (the `articles` row gets no
+  column; search never sees it). **Best effort, the opposite of `#ai`:** every failure (no key,
+  no `summary` transform, `api`, `timeout`, `refusal`, `max-tokens`, `bad-answer`, the model's
+  `keep`, too short or too large, `daily-cap`, the feed's budget, the breaker, a panic) stores the
+  article without `"s"`, counts it and logs once; nothing is retried or backfilled, and no process
+  skips the feed (`skipAIFeeds` is `#ai`'s). The feed's gate slot is released (a `sync.OnceFunc`)
+  before the calls, which are bounded by `summary-calls`, one `summary-timeout` from the first call
+  and three consecutive `api`/`timeout` failures. In a summary-use transform a failing value is
+  dropped, not the answer (an optional field becomes null, a list item with a failing required
+  field goes; an empty `lead` is no summary); a `code` value must occur whitespace-exact apart
+  from surrounding line breaks, and only `<pre>` keeps its layout in the compact text. The
+  `summary-*` settings are configuration only like `ai-*` (own cap, same key); opus-5-5,
+  sonnet-5-5, fable-5 and fable-5-1 with thinking `off` are a startup configuration error. The
+  rendered card goes through `mod.Sanitize` (the `data-drr` hooks `summary`, `lead`, `points`,
+  `figures`, `steps`, `step`, `code`, `links` also on `ul`, `ol`, `li`, `table`, `tr`, `th`, `td`,
+  `pre`, `code`, `div`). A preview summarizes only on `--summarize` / MCP `summarize: true`, never
+  from a stored feed's setting or `POST /api/preview`. `/api/overview` gains `ai.summary`.
 - **Categories** (D136; schema 10): a sorted article holds a `category_hits` row per
   answered branch **and per live ancestor of one**, rolled up at write, so a lane is one range
   scan and counts need no tree walk; an empty answer is one hit on the sentinel `NoCategory` = -1,
@@ -273,7 +297,8 @@ masked.
   `commitTrapWhen`, `cycleEndCommitTrap`), a planted `n = 0` row (D47), a commit hook, a read-only
   shard, a closed read pool (D50), a trigger on an article delete (D90). The hard link is the
   exception: no portable real condition refuses one, so `hardLink` and `sameDevice` (main) and
-  `linkFile` (engine) are vars a test swaps. No mocking frameworks: real SQLite, real files, real
+  `linkFile` (engine) are vars a test swaps, as are `summaryCall` and `summaryText` (the summarizer's
+  model call and text extraction, D156). No mocking frameworks: real SQLite, real files, real
   subprocesses. The fetch cycle's tests synchronise on channels, gate files, the server's request
   order and polls of the store, never on a fixed sleep.
 - **Parallel and race.** A seam-free engine test of about 0.1 s or more calls `t.Parallel`, as do
@@ -298,7 +323,8 @@ masked.
 - **AI transforms.** `aitx/*_test.go` (spec, schema, compaction, apply, render, the engine and its cap
   against an `httptest.Server` standing in for the Claude API: tests never reach the real one),
   `mod/ai_test.go`, `cmd_transform_test.go`, `fetch_ai_test.go` (a fetch with and without a key),
-  `engine/transforms_test.go`, `mcp_config_test.go`, `serve_overview_test.go`.
+  `engine/transforms_test.go`, `mcp_config_test.go`, `serve_overview_test.go`; summaries (D156):
+  `summarize_test.go`, `summary_engine_test.go`, `fetch_ai_test.go`, `engine/member_test.go`.
 - **Categories.** `engine/categories_test.go` and `sorting_test.go` (tree, hits, counters, `cgen`),
   `sorter_test.go` (rounds, isolation and outages against an `httptest.Server` standing in for
   the Claude API: tests never reach the real one), `categorize_test.go`, `cmd_category_test.go`,

@@ -188,3 +188,150 @@ template: '{{.title}}{{range .items}}{{.a}}{{end}}'
        "items":{"type":"array","items":{"type":"object","additionalProperties":false,
          "required":["a","b"],"properties":{"a":{"type":"string"},"b":{"type":["string","null"]}}}}}}`, tr)
 }
+
+// summarySpec is a summary-use transform (D156): a lead, the steps of
+// a how-to with their code, and the links.
+const summarySpec = `use: summary
+prompt: |
+  Summarize the article.
+fields:
+  lead: text
+  steps:
+    list:
+      step: text
+      code: code?
+  links:
+    list:
+      link: link
+template: |
+  <p data-drr="lead">{{.lead}}</p>{{range .steps}}<p>{{.step}}</p>{{with .code}}<pre>{{.}}</pre>{{end}}{{end}}
+`
+
+// D156: a transform's optional use: key says what its card is for.
+// Absent, it is a rewrite (every transform stored before it); summary is
+// the summarizer, whose card never replaces the article, so it has no title
+// template; any other value is refused.
+func TestParseUse(t *testing.T) {
+	const base = "prompt: p\nfields:\n  a: text\ntemplate: '{{.a}}'\n"
+	for _, c := range []struct {
+		spec string
+		want Use
+	}{
+		{base, UseRewrite},
+		{"use: rewrite\n" + base, UseRewrite},
+		{"use: summary\n" + base, UseSummary},
+		{summarySpec, UseSummary},
+	} {
+		tr, err := Parse("t", []byte(c.spec))
+		if err != nil {
+			t.Fatalf("%q: %v", c.spec, err)
+		}
+		if tr.Use != c.want {
+			t.Fatalf("%q: use %q, want %q", c.spec, tr.Use, c.want)
+		}
+	}
+	tr, err := Parse("deals", []byte(dealsSpec))
+	if err != nil || tr.Use != UseRewrite {
+		t.Fatalf("the deals spec: use %q, err %v; want rewrite", tr.Use, err)
+	}
+	for _, c := range []struct{ name, spec, want string }{
+		{"digest", "use: digest\n" + base, `use "digest": want rewrite or summary`},
+		{"empty", "use: ''\n" + base, `use "": want rewrite or summary`},
+		{"not text", "use: [summary]\n" + base, "use must be rewrite or summary"},
+		{"twice", "use: summary\nuse: summary\n" + base, `key "use" is given twice`},
+		{"summary with a title", "use: summary\n" + base + "title: '{{.a}}'\n", "a summary keeps the article's title"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			_, err := Parse("t", []byte(c.spec))
+			if err == nil || !strings.Contains(err.Error(), c.want) {
+				t.Fatalf("err = %v, want %q", err, c.want)
+			}
+		})
+	}
+	// A rewrite keeps its title template (D151).
+	if _, err := Parse("t", []byte("use: rewrite\n"+base+"title: '{{.a}}'\n")); err != nil {
+		t.Fatalf("a rewrite with a title: %v", err)
+	}
+}
+
+// rewritePreamble is the rewrite preamble as D140 wrote it: a summary
+// transform gets its own, and this one does not move by a byte
+// (D156).
+const rewritePreamble = `You rewrite one article for a feed reader. The user message is the article: its title on the
+first line, then its body as plain text. In the body every link is written [text](lN) and every
+image [image iN: alt], where lN and iN are ids. Answer only with JSON that matches the schema.
+Set keep to true, and every other field to null or an empty list, when the instructions say the
+article should stay as it is. A link or image field takes one of the article's ids, never a URL.
+A verbatim field copies text exactly as it appears in the article.
+
+Instructions:
+`
+
+// D156: the summary preamble says the model summarizes (it never
+// rewrites), keeps the id and verbatim rules, adds the code rule, and makes
+// keep mean "no summary".
+func TestSummarySystemPrompt(t *testing.T) {
+	const want = `You summarize one article for a feed reader. The user message is the article: its title on the
+first line, then its body as plain text. In the body every link is written [text](lN) and every
+image [image iN: alt], where lN and iN are ids; code blocks keep their lines. Answer only with JSON
+that matches the schema. Set keep to true, and every other field to null or an empty list, when
+the article should have no summary. A link or image field takes one of the article's ids, never a
+URL. A verbatim field copies text exactly as it appears in the article; a code field copies it
+with its exact spacing and line breaks.
+
+Instructions:
+`
+	tr, err := Parse("summary", []byte(summarySpec))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sys := tr.System()
+	if sys != want+tr.Prompt {
+		t.Fatalf("System() =\n%s\nwant\n%s", sys, want+tr.Prompt)
+	}
+	pre := strings.TrimSuffix(sys, tr.Prompt)
+	for _, s := range []string{"You summarize one article", "takes one of the article's ids", "A verbatim field copies text exactly", "a code field copies it", "Set keep to true", "should have no summary"} {
+		if !strings.Contains(pre, s) {
+			t.Errorf("the summary preamble lacks %q", s)
+		}
+	}
+	if strings.Contains(pre, "rewrite") {
+		t.Error("the summary preamble says rewrite")
+	}
+	if got := deals(t).System(); got != rewritePreamble+deals(t).Prompt {
+		t.Fatalf("the rewrite preamble moved:\n%s", got)
+	}
+}
+
+// D156: code is a scalar type like verbatim, optional with ?, at the
+// top or in a list; its schema is a string.
+func TestParseCodeField(t *testing.T) {
+	tr, err := Parse("s", []byte(`prompt: p
+fields:
+  cmd: code
+  extra: code?
+  steps:
+    list:
+      step: text
+      code: code?
+template: '{{.cmd}}'
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f := tr.Fields[0]; f.Type != Code || f.Optional {
+		t.Fatalf("cmd = %+v", f)
+	}
+	if f := tr.Fields[1]; f.Type != Code || !f.Optional {
+		t.Fatalf("extra = %+v", f)
+	}
+	wantSchema(t, `{"type":"object","additionalProperties":false,
+     "required":["keep","cmd","extra","steps"],
+     "properties":{"keep":{"type":"boolean"},
+       "cmd":{"type":["string","null"]},"extra":{"type":["string","null"]},
+       "steps":{"type":"array","items":{"type":"object","additionalProperties":false,
+         "required":["step","code"],"properties":{"step":{"type":"string"},"code":{"type":["string","null"]}}}}}}`, tr)
+	if _, err := Parse("s", []byte("prompt: p\nfields:\n  a: number\ntemplate: x\n")); err == nil || !strings.Contains(err.Error(), "code") {
+		t.Fatalf("the unknown-type error does not list code: %v", err)
+	}
+}

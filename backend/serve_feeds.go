@@ -12,10 +12,11 @@ import (
 // projection (so every writable field round-trips — the GUI's full-replace save
 // would silently wipe one it lacked) plus server-owned health fields. Writes
 // (POST/PUT) accept title/url/tag/recipe/ingest/pipe/no_title/expire_days/
-// dedup_days/dedup_title/check_minutes — full-replace semantics, like `feed
+// dedup_days/dedup_title/check_minutes/summarize — full-replace semantics, like `feed
 // apply` (the edit modal always sends the no_title checkbox, expire_days, the
 // dedup pool overrides, check_minutes, and the ingest/pipe override values).
-// A body without check_minutes resets it to 0 (D135).
+// A body without check_minutes resets it to 0 (D135), one without summarize
+// to false (D156).
 type feedListView struct {
 	feedView
 	// ID shadows feedView's *int (for jsonx and jsonschema-go alike):

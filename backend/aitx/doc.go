@@ -1,6 +1,7 @@
 // Package aitx is the AI transform: an operator-written prompt, a field
 // declaration and a Go html/template that rewrite one article at fetch time
-// (D140, spec §4).
+// (D140, spec §4), or, for a transform whose use is summary, make the summary
+// card stored beside it (D156).
 //
 // Parse turns a transform's YAML spec into a *Transform whose declaration has
 // become a strict JSON schema (Schema) and whose template has been parsed and
@@ -9,12 +10,15 @@
 // I/O: the API call, the id substitution and the store belong to later layers.
 //
 // The files, in the order an article goes through them:
-//   - spec.go parses the YAML spec (prompt, fields, template and the optional
-//     title, with size caps and the name rules); schema.go builds the strict
+//   - spec.go parses the YAML spec (prompt, fields, template, the optional
+//     title and the optional use, with size caps and the name rules) and
+//     holds each use's system preamble; schema.go builds the strict
 //     JSON schema from the fields; render.go parses the template and the title
 //     template (both with the pct helper), dry-runs them and executes them.
 //   - compact.go turns an article's HTML into the compact text the model reads,
-//     with an id for every link and image, within the byte cap.
+//     with an id for every link and image with a web URL, within the byte cap;
+//     for a summary a <pre> block keeps its lines and indentation, and a
+//     self-hosted asset key is an image id too.
 //   - engine.go is the process's Engine: the request (cached system prompt, no
 //     tools, the schema as the output format), the failure reasons, the daily
 //     token cap and the per-transform counters (in memory, per process).
@@ -24,7 +28,8 @@
 //     failures.
 //   - apply.go checks an answer (ids the article was given, verbatim values
 //     found in it, after NFC, with whitespace ignored and dashes read as
-//     hyphens) and renders it.
+//     hyphens, and code values found with their whitespace exact) and renders
+//     it; a summary drops a value that fails its check instead of the answer.
 //
 // Every failure leaves the article as it was; Rewrite returns an Outcome, never
 // an error, and the caller (backend/ai.go) logs the reason.

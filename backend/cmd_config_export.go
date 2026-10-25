@@ -266,8 +266,8 @@ func applyConfigDoc(ctx context.Context, db *DB, doc *configDoc) error {
 	recipes := refs.recipes
 	// The document's transforms count too: they are stored before the
 	// recipes and feeds that name them (D140).
-	for name := range doc.Transforms {
-		refs.transforms[name] = true
+	for name, spec := range doc.Transforms {
+		refs.transforms[name] = spec
 	}
 	for name, r := range doc.Recipes {
 		norm, err := normalizeRecipe(name, r, refs.transforms)

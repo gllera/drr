@@ -1,4 +1,5 @@
-// D140: spec.go parses a transform's YAML spec (spec §4.1, §4.3).
+// D140: spec.go parses a transform's YAML spec (spec §4.1, §4.3), its use
+// included (D156).
 package aitx
 
 import (
@@ -24,7 +25,8 @@ const (
 	maxTitleRunes         = 200
 )
 
-// systemPreamble leads every system prompt; the operator's prompt follows it.
+// systemPreamble leads a rewrite's system prompt; the operator's prompt
+// follows it.
 const systemPreamble = `You rewrite one article for a feed reader. The user message is the article: its title on the
 first line, then its body as plain text. In the body every link is written [text](lN) and every
 image [image iN: alt], where lN and iN are ids. Answer only with JSON that matches the schema.
@@ -35,6 +37,31 @@ A verbatim field copies text exactly as it appears in the article.
 Instructions:
 `
 
+// summaryPreamble leads a summary's system prompt in its place
+// (D156): the model summarizes, keep means no summary, and a code
+// field copies a code block as it is laid out.
+const summaryPreamble = `You summarize one article for a feed reader. The user message is the article: its title on the
+first line, then its body as plain text. In the body every link is written [text](lN) and every
+image [image iN: alt], where lN and iN are ids; code blocks keep their lines. Answer only with JSON
+that matches the schema. Set keep to true, and every other field to null or an empty list, when
+the article should have no summary. A link or image field takes one of the article's ids, never a
+URL. A verbatim field copies text exactly as it appears in the article; a code field copies it
+with its exact spacing and line breaks.
+
+Instructions:
+`
+
+// Use is what a transform's card is for (D156).
+type Use string
+
+// The uses. A rewrite's card replaces the article (the #ai step, D140); a
+// summary's is stored beside it and the article is untouched, so it has no
+// title template.
+const (
+	UseRewrite Use = "rewrite"
+	UseSummary Use = "summary"
+)
+
 var (
 	nameRe      = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
 	fieldNameRe = regexp.MustCompile(`^[a-z][a-z0-9_]{0,31}$`)
@@ -44,10 +71,12 @@ var (
 type FieldType string
 
 // The field types. Link and Image answer with an id from the article; Verbatim
-// must appear in it.
+// must appear in it, loosely (D143); Code must appear in it with its
+// whitespace exact (D156).
 const (
 	Text     FieldType = "text"
 	Verbatim FieldType = "verbatim"
+	Code     FieldType = "code"
 	Link     FieldType = "link"
 	Image    FieldType = "image"
 	Bool     FieldType = "bool"
@@ -65,6 +94,7 @@ type Field struct {
 // Transform is a parsed, validated transform.
 type Transform struct {
 	Name     string
+	Use      Use
 	Prompt   string
 	Fields   []Field
 	schema   map[string]any
@@ -85,12 +115,18 @@ func ValidName(name string) error {
 	return nil
 }
 
-// System is the system prompt: the fixed preamble, then the operator's prompt.
-func (t *Transform) System() string { return systemPreamble + t.Prompt }
+// System is the system prompt: the use's fixed preamble, then the operator's
+// prompt.
+func (t *Transform) System() string {
+	if t.Use == UseSummary {
+		return summaryPreamble + t.Prompt
+	}
+	return systemPreamble + t.Prompt
+}
 
 // Parse reads a transform's YAML spec: the keys prompt, fields and template,
-// each required, and title, optional (D151); no other. Fields keep
-// the file's order.
+// each required, and title (D151) and use (D156; rewrite when
+// absent), optional; no other. Fields keep the file's order.
 func Parse(name string, spec []byte) (*Transform, error) {
 	if err := ValidName(name); err != nil {
 		return nil, err
@@ -105,7 +141,7 @@ func Parse(name string, spec []byte) (*Transform, error) {
 	if doc.Kind != yaml.DocumentNode || len(doc.Content) != 1 || doc.Content[0].Kind != yaml.MappingNode {
 		return nil, fmt.Errorf("transform %q: spec must be a mapping with prompt, fields and template", name)
 	}
-	t := &Transform{Name: name}
+	t := &Transform{Name: name, Use: UseRewrite}
 	var fieldsNode *yaml.Node
 	seen := map[string]bool{}
 	top := doc.Content[0]
@@ -136,9 +172,18 @@ func Parse(name string, spec []byte) (*Transform, error) {
 			t.title = s
 		case "fields":
 			fieldsNode = v
+		case "use":
+			u, err := useValue(v)
+			if err != nil {
+				return nil, fmt.Errorf("transform %q: %w", name, err)
+			}
+			t.Use = u
 		default:
-			return nil, fmt.Errorf("transform %q: unknown key %q (only prompt, fields, template and title)", name, k)
+			return nil, fmt.Errorf("transform %q: unknown key %q (only use, prompt, fields, template and title)", name, k)
 		}
+	}
+	if t.Use == UseSummary && t.title != "" {
+		return nil, fmt.Errorf("transform %q: title: a summary keeps the article's title", name)
 	}
 	for _, k := range []string{"prompt", "fields", "template"} {
 		if !seen[k] {
@@ -155,6 +200,18 @@ func Parse(name string, spec []byte) (*Transform, error) {
 		return nil, fmt.Errorf("transform %q: %w", name, err)
 	}
 	return t, nil
+}
+
+// useValue reads the use key: rewrite or summary, nothing else.
+func useValue(n *yaml.Node) (Use, error) {
+	if n.Kind != yaml.ScalarNode || n.Tag != "!!str" {
+		return "", fmt.Errorf("use must be %s or %s", UseRewrite, UseSummary)
+	}
+	switch u := Use(n.Value); u {
+	case UseRewrite, UseSummary:
+		return u, nil
+	}
+	return "", fmt.Errorf("use %q: want %s or %s", n.Value, UseRewrite, UseSummary)
 }
 
 // textValue reads a required non-blank string key within its byte cap.
@@ -202,11 +259,11 @@ func parseFields(n *yaml.Node, where string, top bool) ([]Field, error) {
 			}
 			f.Type = FieldType(typ)
 			switch f.Type {
-			case Text, Verbatim, Link, Image, Bool:
+			case Text, Verbatim, Code, Link, Image, Bool:
 			case List:
 				return nil, fmt.Errorf("field %q: a list is written as {list: {name: type}} and is never optional", name)
 			default:
-				return nil, fmt.Errorf("field %q: unknown type %q (text, verbatim, link, image, bool, each optionally with ?, or a list)", name, v.Value)
+				return nil, fmt.Errorf("field %q: unknown type %q (text, verbatim, code, link, image, bool, each optionally with ?, or a list)", name, v.Value)
 			}
 		case v.Kind == yaml.MappingNode && len(v.Content) == 2 && v.Content[0].Value == "list":
 			if !top {

@@ -49,13 +49,13 @@ same functions the CLI and the reader's management dialogs call, so the three su
 | Tool | What it does | Network | Store |
 |---|---|---|---|
 | `drr_list_articles` | Stored articles, newest first, with feed/tag, title-query, `since`/`until`, `unread_only` and `saved_only` filters, `after` an article id, `exclude_feed_ids` and `exclude_tags`, and cursor pagination; each article carries its `read` and `saved` flags; content only with `include_content`, or a short plain-text `excerpt` with `excerpt_chars` (the page then stays near 48 KiB). | no | read |
-| `drr_get_article` | One article by id, as plain text (default) or the stored HTML, cut at `max_chars`. Never marks it read. | no | read |
+| `drr_get_article` | One article by id, as plain text (default) or the stored HTML, cut at `max_chars`. Carries the feed's AI summary beside the content when it has one. Never marks it read. | no | read |
 | `drr_mark_read` | Mark 1 to 1000 articles read or unread, as the reader does; every reader sees it on its next poll. | no | write |
 | `drr_mark_lane_read` | Mark a lane read (`all`, `f:<id>`, `t:<tag>`, `w:<rule>`) up to an article id, as the reader's mark-all does. | no | write |
 | `drr_save` | Save or unsave an article, as the reader's save button does. | no | write |
 | `drr_overview` | Whole-store snapshot: every feed with its config and health, the tags, the recipes, the store counters. Start here. | no | read |
 | `drr_feed_health` | The feeds that are failing or stale, graded like the reader's feed manager (`include_healthy` lists all), with counts per status and the count of articles the category sorter gave up on. | no | read |
-| `drr_preview_feed` | Dry-run a URL through the ingest and processing pipeline; nothing is stored. | yes | read |
+| `drr_preview_feed` | Dry-run a URL through the ingest and processing pipeline; nothing is stored. With `summarize`, also writes the summary each article would get, which spends AI API calls (one per article past the minimum length). | yes | read |
 | `drr_resolve_feed` | Probe a URL for its canonical feed URL, title and item count. | yes | none |
 | `drr_add_feed` | Subscribe to a new feed (a homepage folds to the feed it advertises). | yes | write |
 | `drr_update_feed` | Change a feed's settings. **Merge semantics**: only the fields you supply change. | on `url` change | write |

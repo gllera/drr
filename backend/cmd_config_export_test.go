@@ -36,7 +36,7 @@ func TestConfigExportImportRoundTrip(t *testing.T) {
 		Title: "Alpha", URL: "https://a.example.com/feed",
 		Tag: "news", Recipe: "read",
 		Ingest: "#feed", Pipe: []string{"#minify"}, Secrets: []string{"telegram"},
-		Expire: 30, DedupDays: 7, DedupTitle: true, CheckMinutes: 360,
+		Expire: 30, DedupDays: 7, DedupTitle: true, CheckMinutes: 360, Summarize: true,
 	})
 	mustRun(&AddCmd{Title: "Beta", URL: "https://b.example.com/feed"})
 
@@ -45,7 +45,7 @@ func TestConfigExportImportRoundTrip(t *testing.T) {
 	doc := out.String()
 	for _, want := range []string{
 		`"dedup_days": 45`, `"recipe": "read"`, `"#readability"`, `"expire_days": 30`,
-		`"dedup_title": true`, `"check_minutes": 360`, `"tag": "news"`, `"telegram"`,
+		`"dedup_title": true`, `"check_minutes": 360`, `"summarize": true`, `"tag": "news"`, `"telegram"`,
 	} {
 		if !strings.Contains(doc, want) {
 			t.Fatalf("export missing %s:\n%s", want, doc)
@@ -90,7 +90,7 @@ func TestConfigExportImportRoundTrip(t *testing.T) {
 	}
 	if alpha.Title != "Alpha" || alpha.Tag != "news" || alpha.Recipe != "read" ||
 		alpha.Ingest != "#feed" || len(alpha.Pipe) != 1 || alpha.Pipe[0] != "#minify" ||
-		alpha.ExpireDays != 30 || alpha.DedupDays != 7 || !alpha.DedupTitle || alpha.CheckMinutes != 360 {
+		alpha.ExpireDays != 30 || alpha.DedupDays != 7 || !alpha.DedupTitle || alpha.CheckMinutes != 360 || !alpha.Summarize { // D156
 		t.Errorf("Alpha restored lossily: %+v", alpha)
 	}
 	// Called out separately from the field sweep above: a missing grant is the

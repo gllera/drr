@@ -154,6 +154,9 @@ type Feed struct {
 	// of this feed (D135); 0 = drr decides. A fetch a person asks for
 	// ignores it. Backend-only.
 	CheckMinutes int
+	// Summarize asks for an AI summary of each new article of this feed
+	// (D156). Backend-only.
+	Summarize bool
 	// CreatedAt is the unix second the feed was inserted (D48; 0 = unknown,
 	// the value of every feed the srr import brought, spec §6). Engine-owned and read-only, like the counters
 	// below; exposed nowhere in step 2.
@@ -239,6 +242,10 @@ type Item struct {
 	Link      string
 	Published int64
 	Lang      string
+	// Summary is the article's summary card, sanitized, or empty: set by the
+	// feed's worker when the feed summarizes (summaryRun.summarize,
+	// D156), stored as the member's "s".
+	Summary string
 	// prep is the article's encoded and compressed member, built by its
 	// feed's worker (prepareFeed) before the feed's write session (spec §3.3
 	// step 1, D75), which appends it.
@@ -260,6 +267,7 @@ func (it *Item) articleData(fetchedAt int64) engine.ArticleData {
 		Link:      it.Link,
 		Content:   it.Content,
 		Lang:      it.Lang,
+		Summary:   it.Summary,
 	}
 }
 
@@ -310,6 +318,10 @@ type fetchRun struct {
 	// ai is the process's AI engine and the transforms the snapshot read,
 	// nil when the process runs no #ai step (D140); concurrent-safe.
 	ai *aiRun
+	// summary is the cycle's summarizer (D156), which the fan-out's
+	// worker runs on the new items of a feed with Summarize ticked, after
+	// its fetch; nil summarizes nothing. Concurrent-safe.
+	summary *summaryRun
 }
 
 func (c *Feed) Fetch(ctx context.Context, run *fetchRun, buf []byte) {

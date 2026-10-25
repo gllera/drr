@@ -232,7 +232,9 @@ one helper beyond the standard ones, `pct`: two price strings in, `-38%` out, em
 does not parse. Its output goes through `#sanitize` (put `#ai` before `#default`). The reader
 styles a fixed set of hooks inside an article body, `data-drr` on `section`, `img`, `p`, `span`,
 `s`, `hr` and `a`: `card`, `photo`, `product`, `prices`, `price`, `old`, `discount`, `note`, `where`,
-`buy`, `sep` (the sanitizer drops any other value). A transform that does not parse, whose schema
+`buy`, `sep` (the sanitizer drops any other value). A summary's cards (D156, "Article
+summaries") add `summary`, `lead`, `points`, `figures`, `steps`, `step`, `code` and `links`, on
+`ul`, `ol`, `li`, `table`, `tr`, `th`, `td`, `pre`, `code` and `div` too. A transform that does not parse, whose schema
 cannot be built, or whose template or title template fails a dry run over sample answers (every optional field set, every one
 null, and one list item with its optional fields null) is refused, so one is never stored in a state the step cannot use. A model
 answer that renders to nothing (`keep: false` with an empty list) leaves the article as it was
@@ -322,6 +324,123 @@ the box's other services need; drr refuses the feed content it knows can amplify
 parser's tree, so the cap is a backstop, not a limit drr works under. `drr serve` migrates an
 older `drr.db` at startup and does nothing else before it listens, so a restart is short; there is
 no recovery step after a crash (spec §3.3).
+
+## Article summaries
+
+A feed can have each new article summarized at fetch time (D156; schema 11, `feeds.sm`):
+a summary card the reader shows first, with the article one tap away. It is made by an AI
+transform named `summary`, stored like `deals`, through the same Claude API engine and key as
+`#ai` (`ai-key-file`), under its own settings and its own daily cap. Nothing is summarized until
+the transform exists and a feed is ticked.
+
+**Turning it on.** The CLI has
+`drr feed add --summarize` and `drr feed upd --summarize` / `--no-summarize`; MCP
+`drr_add_feed` and `drr_update_feed` take `summarize`; `drr store export` and `import` carry it
+and `drr feed ls` shows it. Only articles fetched from then on are summarized: there is no backfill.
+
+**What happens.** In the feed's fetch, after the pipe and the seen-pool dedup (a duplicate costs no
+call), each new article goes to the model, up to `summary-calls` at once per feed, and the
+summary is stored with the article's body (the member's `"s"`, sanitized by the `#sanitize`
+policy; the `articles` row is unchanged). The feed's gate slot (its host's or its ingest
+command's) is given back before the calls, so other feeds do not wait on the model, and a feed's
+summaries stop at one `summary-timeout` after its first call or after three API or timeout
+failures in a row. Across the process, three API or timeout failures in a row, whatever feeds
+they came from, pause every summary call for ten minutes (an answer from the API resets the
+count), so an API that hangs holds no fetch worker for long. **Best effort, unlike `#ai`:** with
+no key, no stored `summary` transform, an API error, a timeout, a refusal, a failed check, the
+model declining (`keep`), an article under `summary-min-chars` or over `summary-max-input`, the
+daily cap, or a stop or pause above, the article is stored without a summary, nothing is
+retried, and the feed is fetched normally by any process. A standing reason is WARNed once per
+reason and set of feeds, a pause once with the time calls resume, and one `feed summaries` INFO
+line per feed per cycle counts the outcomes (`skipped_by` says why articles got no call: `time`,
+or `breaker` for either breaker). Search is unchanged: the index keeps only the title, summaries
+are never indexed.
+
+**The summary transform.** `use: summary` makes a transform a summarizer: its render is stored
+beside the article instead of replacing it, it has no `title`, and the preamble asks for a
+summary (`keep` means no summary). A `code` field takes a code block, which must appear in the
+article with its spacing and line breaks exact (only the line breaks around it are ignored);
+the compact text sent to the model keeps the layout of `<pre>` blocks. A value that fails its
+check (a `verbatim` or `code` value that is not in the article, an id the article does not have)
+is dropped, not the whole summary: an optional field becomes null, a list item with a failing
+required field goes; only an empty `lead` means no summary. Wrap each list in `{{with .x}}` so a
+list whose items were all dropped renders nothing.
+
+```yaml
+use: summary
+prompt: |
+  Summarize the article so the reader can skip it. Open with its main fact or conclusion in
+  one or two sentences (lead); never repeat the title or begin "this article". Then give the
+  specifics a reader would open the article for: numbers, names, dates, prices and versions
+  (points, 2 to 8 bullets; figures as label and value). End with the outcome or conclusion.
+  For a how-to, list the steps with the key commands (steps). Aim for 15 to 20 % of the
+  article's length, between 300 and 2,000 characters. Copy every verbatim value and code
+  exactly as the article has it, in its own language and form, never translated or reformatted.
+  Write in the article's own language. (For one fixed language, change this line to "Write in
+  Spanish.")
+fields:
+  lead: text
+  points:
+    list:
+      point: text
+  figures:
+    list:
+      label: text
+      value: verbatim
+  steps:
+    list:
+      step: text
+      code: code?
+  image: image?
+  links:
+    list:
+      text: text
+      link: link
+template: |
+  <div data-drr="summary">
+  <p data-drr="lead">{{.lead}}</p>
+  {{with .points}}<ul data-drr="points">{{range .}}<li>{{.point}}</li>{{end}}</ul>{{end}}
+  {{with .figures}}<table data-drr="figures">{{range .}}<tr><th>{{.label}}</th><td>{{.value}}</td></tr>{{end}}</table>{{end}}
+  {{with .steps}}<ol data-drr="steps">{{range .}}<li data-drr="step">{{.step}}{{with .code}}<pre data-drr="code"><code>{{.}}</code></pre>{{end}}</li>{{end}}</ol>{{end}}
+  {{with .image}}<img src="{{.}}" alt="">{{end}}
+  {{with .links}}<ul data-drr="links">{{range .}}<li><a href="{{.link}}">{{.text}}</a></li>{{end}}</ul>{{end}}
+  </div>
+```
+
+Store it with `drr transform set summary -f summary.yaml`. The field types are those of "AI transforms" plus `code`, a list holds objects of scalar fields (so
+`points` is a list of `{point: text}`), and the same dry run refuses a template that cannot render. The summary's `data-drr` hooks are `summary`, `lead`,
+`points`, `figures`, `steps`, `step`, `code` and `links`, on `div`, `p`, `ul`, `ol`, `li`,
+`table`, `tr`, `th`, `td`, `pre` and `code`; the sanitizer drops any other value. A transform
+that a feed's or recipe's `#ai` step names cannot be switched to `use: summary`.
+
+**The settings** are top-level `drr.yaml` keys (or `DRR_SUMMARY_*` variables or `--summary-*`
+flags), configuration only like `ai-*`, and use the same `ai-key-file`:
+
+| Key | Default | Meaning |
+|---|---|---|
+| `summary-model` | `claude-haiku-5-5` | The model that writes summaries |
+| `summary-effort` | `low` | `low`, `medium` or `high` |
+| `summary-thinking` | `off` | `off` or `adaptive` |
+| `summary-timeout` | `1m` | One call's timeout, the SDK's retries included |
+| `summary-daily-tokens` | `3000000` | Most tokens a process spends on summaries per UTC day; `0` is no cap. Separate from `ai-daily-tokens`, so summaries cannot starve deal cards |
+| `summary-max-input` | `40000` | Largest article, in bytes of text, that is summarized |
+| `summary-calls` | `4` | Calls in flight at once for one feed |
+| `summary-min-chars` | `800` | Articles with less plain text are not summarized (`0`: all are) |
+
+`claude-opus-5-5`, `claude-sonnet-5-5`, `claude-fable-5` and `claude-fable-5-1` reject disabled
+thinking: naming one in `summary-model` (or `ai-model`) with thinking `off` is a startup
+configuration error; set `adaptive` or choose another model.
+
+**Previewing.** `drr preview <url> --summarize` and MCP `drr_preview_feed` with `summarize: true`
+add the summary to each previewed article, with real, capped calls. A preview summarizes only
+when asked, whatever the feed's setting; the reader's feed-editor preview never does. Try the
+transform on a sample of real articles, tutorials and a teaser-only feed included, before ticking feeds.
+
+**Seeing it.** MCP `drr_get_article` returns the summary beside the
+content, and `drr_list_articles` excerpts come from it when there is one. `/api/overview` and `drr_overview`
+report the engine under `ai.summary` (calls, tokens, summarized, kept, failed by reason, the
+cap), absent without a key. Measured on 2026-10-25 (10 real articles, Haiku 5.5, effort low),
+a summary took 2.7–4.5 s and cost about 0.06 cents.
 
 ## 3. Caddy
 
@@ -701,7 +820,8 @@ taken before the upgrade to schema 5 for one, with an error naming the tag
 `drr-schema-chain-final`: run `drr store migrate` on that file with a drr built from the tag (its
 `docs/SELF-HOSTING.md` has each step's time and disk budget), and this drr opens the result.
 
-Schema 6 adds `feeds.cm`, a feed's `check_minutes` (D135).
+Schema 6 adds `feeds.cm`, a feed's `check_minutes` (D135). Schema 11 adds `feeds.sm`, whether a
+feed's new articles are summarized (D156).
 
 A data dir migrated from schema 1 may still hold `packs/`, which nothing reads any more: remove it
 once a backup exists.

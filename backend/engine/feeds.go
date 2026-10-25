@@ -51,6 +51,9 @@ type FeedOptions struct {
 	// CheckMinutes is the least gap, in minutes, between the fetch loop's
 	// checks of this feed (0 = drr decides; D135).
 	CheckMinutes int `json:"check_minutes,omitzero" yaml:"check_minutes,omitempty"`
+	// Summarize asks the fetch pipeline to write a summary for each new
+	// article of this feed (D156).
+	Summarize bool `json:"summarize,omitzero" yaml:"summarize,omitempty"`
 }
 
 // FetchState is the fetch pipeline's per-feed state: the HTTP validators, the
@@ -101,7 +104,7 @@ type NewFeed struct {
 // (spec §3.4 rule (c)).
 type FeedPatch struct {
 	URL, Title, Tag, Recipe, Ingest, ETag, LastModified, FetchError *string
-	NoTitle, DedupTitle                                             *bool
+	NoTitle, DedupTitle, Summarize                                  *bool
 	ExpireDays, DedupDays, CheckMinutes, FailStreak                 *int
 	Pipe, Secrets                                                   *[]string
 	Watermark, LastOK, LastNew                                      *int64
@@ -110,7 +113,7 @@ type FeedPatch struct {
 // feedColumns is every feeds column feedSelect and feedRowSQL read, in
 // scanFeed's order, up to the saved count (the last scanned column).
 const feedColumns = `SELECT f.id, f.url, coalesce(f.title,''), coalesce(f.tag,''), coalesce(f.nt,0), coalesce(f.exp,0),
-       coalesce(f.recipe,''), coalesce(f.ingest,''), f.pipe, f.secrets, coalesce(f.dd,0), coalesce(f.dt,0), coalesce(f.cm,0),
+       coalesce(f.recipe,''), coalesce(f.ingest,''), f.pipe, f.secrets, coalesce(f.dd,0), coalesce(f.dt,0), coalesce(f.cm,0), coalesce(f.sm,0),
        coalesce(f.etag,''), coalesce(f.last_modified,''), coalesce(f.wm,0), coalesce(f.ferr,''),
        coalesce(f.last_ok,0), coalesce(f.fail_streak,0), coalesce(f.last_new,0),
        f.cb, f.ab, f.total, f.unread, coalesce(f.created_at,0), `
@@ -144,21 +147,21 @@ type rowScanner interface{ Scan(dest ...any) error }
 func scanFeed(sc rowScanner) (FeedRow, error) {
 	var (
 		f              FeedRow
-		nt, dt         int
+		nt, dt, sm     int
 		pipe, secrets  sql.NullString
 		total, unread  int
 		saved          int
 		cb, ab, create int64
 	)
 	if err := sc.Scan(&f.ID, &f.URL, &f.Title, &f.Tag, &nt, &f.ExpireDays,
-		&f.Recipe, &f.Ingest, &pipe, &secrets, &f.DedupDays, &dt, &f.CheckMinutes,
+		&f.Recipe, &f.Ingest, &pipe, &secrets, &f.DedupDays, &dt, &f.CheckMinutes, &sm,
 		&f.ETag, &f.LastModified, &f.Watermark, &f.FetchError,
 		&f.LastOK, &f.FailStreak, &f.LastNew,
 		&cb, &ab, &total, &unread, &create, &saved); err != nil {
 		return f, err
 	}
 	var err error
-	f.NoTitle, f.DedupTitle = nt != 0, dt != 0
+	f.NoTitle, f.DedupTitle, f.Summarize = nt != 0, dt != 0, sm != 0
 	if f.Pipe, err = decodeList(pipe); err != nil {
 		return f, fmt.Errorf("feed %d pipe: %w", f.ID, err)
 	}
@@ -263,11 +266,11 @@ func (t *Tx) InsertFeed(ctx context.Context, f NewFeed) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	if _, err := t.tx.ExecContext(ctx, `INSERT INTO feeds(id, url, title, tag, nt, exp, recipe, ingest, pipe, secrets, dd, dt, cm,
+	if _, err := t.tx.ExecContext(ctx, `INSERT INTO feeds(id, url, title, tag, nt, exp, recipe, ingest, pipe, secrets, dd, dt, cm, sm,
                   etag, last_modified, wm, ferr, last_ok, fail_streak, last_new, created_at)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		id, f.URL, f.Title, f.Tag, boolInt(f.NoTitle), f.ExpireDays, f.Recipe, f.Ingest, pipe, secrets,
-		f.DedupDays, boolInt(f.DedupTitle), f.CheckMinutes, f.ETag, f.LastModified, f.Watermark,
+		f.DedupDays, boolInt(f.DedupTitle), f.CheckMinutes, boolInt(f.Summarize), f.ETag, f.LastModified, f.Watermark,
 		f.FetchError, f.LastOK, f.FailStreak, f.LastNew, f.CreatedAt); err != nil {
 		return 0, t.mapURLConflict(ctx, err, f.URL)
 	}
@@ -342,6 +345,7 @@ func (t *Tx) UpdateFeed(ctx context.Context, id int, p FeedPatch) error {
 	ps.set("dd", p.DedupDays, row.DedupDays, false)
 	ps.setBool("dt", p.DedupTitle, row.DedupTitle, false)
 	ps.set("cm", p.CheckMinutes, row.CheckMinutes, false)
+	ps.setBool("sm", p.Summarize, row.Summarize, false)
 	ps.set("etag", p.ETag, row.ETag, false)
 	ps.set("last_modified", p.LastModified, row.LastModified, false)
 	ps.set("wm", p.Watermark, row.Watermark, false)

@@ -25,6 +25,9 @@ type Config struct {
 	DailyTokens                      int64 // 0: no cap
 	MaxInput                         int   // bytes of compact text
 	BaseURL                          string
+	// Flag names the flag family in configuration errors, New's and a
+	// stopped engine's: "ai" (the default) or "summary" (D156).
+	Flag string
 }
 
 // Outcome is what Rewrite did with an article.
@@ -42,10 +45,13 @@ const (
 
 // Result is one Rewrite. Content is the input's on Kept and Failed. Title is
 // the card's title on Rewritten (D151), empty otherwise and when
-// the transform made none: the article keeps its own title then.
+// the transform made none: the article keeps its own title then. Dropped is
+// the card's Dropped on Rewritten (D156): the values a summary's
+// checks took out, for the caller to log.
 type Result struct {
 	Content string
 	Title   string
+	Dropped int
 	Outcome Outcome
 	Reason  string // the failure reason, when Failed
 	Err     error  // the cause, when Failed
@@ -81,6 +87,7 @@ type Engine struct {
 	timeout time.Duration
 	cap     int64
 	maxIn   int
+	flag    string           // Config.Flag, defaulted: the stop's messages name it
 	now     func() time.Time // the clock; a test sets it
 
 	mu        sync.Mutex
@@ -91,33 +98,46 @@ type Engine struct {
 	today     map[string]TransformStats
 }
 
+// rejectsDisabledThinking are the models whose API answers 400 to disabled
+// thinking at every effort (D156): New refuses them with "off".
+var rejectsDisabledThinking = map[string]bool{
+	"claude-opus-5-5": true, "claude-sonnet-5-5": true, "claude-fable-5": true, "claude-fable-5-1": true,
+}
+
 // New validates cfg and builds a client that uses the key file's key and
 // nothing from the environment (NewClient).
 func New(cfg Config) (*Engine, error) {
+	fl := cfg.Flag
+	if fl == "" {
+		fl = "ai"
+	}
 	if cfg.KeyFile == "" {
 		return nil, errors.New("ai: no key file")
 	}
 	if cfg.Model == "" {
-		return nil, errors.New("ai: --ai-model is empty")
+		return nil, fmt.Errorf("ai: --%s-model is empty", fl)
 	}
 	effort, ok := ParseEffort(cfg.Effort)
 	if !ok {
-		return nil, fmt.Errorf("ai: --ai-effort %q: want low, medium or high", cfg.Effort)
+		return nil, fmt.Errorf("ai: --%s-effort %q: want low, medium or high", fl, cfg.Effort)
 	}
 	if cfg.Thinking != "off" && cfg.Thinking != "adaptive" {
-		return nil, fmt.Errorf("ai: --ai-thinking %q: want off or adaptive", cfg.Thinking)
+		return nil, fmt.Errorf("ai: --%s-thinking %q: want off or adaptive", fl, cfg.Thinking)
 	}
 	if cfg.Timeout <= 0 {
-		return nil, fmt.Errorf("ai: --ai-timeout %v: want a positive duration", cfg.Timeout)
+		return nil, fmt.Errorf("ai: --%s-timeout %v: want a positive duration", fl, cfg.Timeout)
 	}
 	if cfg.DailyTokens < 0 {
-		return nil, fmt.Errorf("ai: --ai-daily-tokens %d: want 0 (no cap) or more", cfg.DailyTokens)
+		return nil, fmt.Errorf("ai: --%s-daily-tokens %d: want 0 (no cap) or more", fl, cfg.DailyTokens)
 	}
 	if cfg.MaxInput <= 0 {
-		return nil, fmt.Errorf("ai: --ai-max-input %d: want a positive size", cfg.MaxInput)
+		return nil, fmt.Errorf("ai: --%s-max-input %d: want a positive size", fl, cfg.MaxInput)
+	}
+	if cfg.Thinking == "off" && rejectsDisabledThinking[cfg.Model] {
+		return nil, fmt.Errorf("ai: --%s-thinking off: %s rejects disabled thinking; use adaptive", fl, cfg.Model)
 	}
 	if !ValidBaseURL(cfg.BaseURL) {
-		return nil, fmt.Errorf("ai: --ai-base-url %q: want an http or https URL with a host", cfg.BaseURL)
+		return nil, fmt.Errorf("ai: --%s-base-url %q: want an http or https URL with a host", fl, cfg.BaseURL)
 	}
 	key, err := LoadKey(cfg.KeyFile, "ai key file")
 	if err != nil {
@@ -131,6 +151,7 @@ func New(cfg Config) (*Engine, error) {
 		timeout: cfg.Timeout,
 		cap:     cfg.DailyTokens,
 		maxIn:   cfg.MaxInput,
+		flag:    fl,
 		now:     time.Now,
 		since:   map[string]TransformStats{},
 		today:   map[string]TransformStats{},
@@ -197,9 +218,12 @@ func (e *Engine) failed(t *Transform, content, reason string, err error, count b
 // Rewrite sends the article to the model under t and applies the answer. It
 // never fails the article: whatever goes wrong is a Failed result whose
 // Content is content, unchanged. A ctx cancelled by the caller gives Failed
-// with Err wrapping context.Canceled, which is not counted.
+// with Err wrapping context.Canceled, which is not counted. A summary
+// transform (D156) reads the article with its <pre> blocks' lines
+// kept, and its card is Content on Rewritten, which the caller stores beside
+// the article instead of over it.
 func (e *Engine) Rewrite(ctx context.Context, t *Transform, title, content string) Result {
-	doc, err := Compact(title, content, e.maxIn)
+	doc, err := Compact(title, content, e.maxIn, t.Use == UseSummary)
 	if err != nil {
 		reason := "bad-answer"
 		if errors.Is(err, ErrTooLarge) {
@@ -288,7 +312,7 @@ func (e *Engine) Rewrite(ctx context.Context, t *Transform, title, content strin
 	e.mu.Lock()
 	e.bump(t.Name, func(s *TransformStats) { s.Rewritten++ })
 	e.mu.Unlock()
-	return Result{Content: card.Content, Title: card.Title, Outcome: Rewritten}
+	return Result{Content: card.Content, Title: card.Title, Dropped: card.Dropped, Outcome: Rewritten}
 }
 
 // callError classifies an SDK error by its status or cause, never by its
@@ -304,7 +328,7 @@ func (e *Engine) callError(err error) (string, error) {
 	case Unreachable:
 		return "config", e.stop(fmt.Errorf("aitx: the Claude API cannot be reached as configured: %w", err))
 	default:
-		return "config", e.stop(fmt.Errorf("aitx: the Claude API refused the configuration (check the key, the account's billing and --ai-model %q): %w", e.model, err))
+		return "config", e.stop(fmt.Errorf("aitx: the Claude API refused the configuration (check the key, the account's billing and --%s-model %q): %w", e.flag, e.model, err))
 	}
 	if errors.Is(err, context.DeadlineExceeded) {
 		return "timeout", err
@@ -313,8 +337,9 @@ func (e *Engine) callError(err error) (string, error) {
 }
 
 // stop makes the engine's failure sticky: no further request is sent. The
-// first stop says so once, at WARN, in the sorter's wording; until drr
-// restarts the fetch cycles skip the #ai feeds (Stopped, D140).
+// first stop says so once, at WARN, in the sorter's wording and naming the
+// engine's feature; until drr restarts the fetch cycles skip the #ai feeds
+// (Stopped, D140), or fetch the ticked feeds without summaries (D156).
 func (e *Engine) stop(err error) error {
 	e.mu.Lock()
 	first := e.configErr == nil
@@ -323,9 +348,18 @@ func (e *Engine) stop(err error) error {
 	}
 	e.mu.Unlock()
 	if first {
-		slog.Warn("ai transforms stopped until drr restarts; fix the configuration", "err", err)
+		slog.Warn(e.feature()+" stopped until drr restarts; fix the configuration", "err", err)
 	}
 	return err
+}
+
+// feature is what the engine runs, as its messages name it: "summaries" for
+// the summary engine (D156), "ai transforms" for the #ai one.
+func (e *Engine) feature() string {
+	if e.flag == "summary" {
+		return "summaries"
+	}
+	return "ai transforms"
 }
 
 // Stopped reports whether a configuration error has stopped the engine for

@@ -45,7 +45,7 @@ var (
 	rePreloadToken = regexp.MustCompile(`(?i)^(none|metadata|auto)$`)
 	reTTSTimes     = regexp.MustCompile(`^[0-9]+(\.[0-9]+)?(,[0-9]+(\.[0-9]+)?)*$`)
 	reTTSIndex     = regexp.MustCompile(`^[0-9]{1,4}$`)
-	reDrrHook      = regexp.MustCompile(`^(card|photo|product|prices|price|old|discount|note|where|buy|sep)$`)
+	reDrrHook      = regexp.MustCompile(`^(card|photo|product|prices|price|old|discount|note|where|buy|sep|summary|lead|points|figures|steps|step|code|links)$`)
 	reLangAttr     = regexp.MustCompile(`[a-zA-Z]{2,20}`)
 	reElementID    = regexp.MustCompile(`^[A-Za-z][\w:.-]{0,63}$`)
 	reMapName      = regexp.MustCompile(`^([\p{L}\p{N}_-]+)$`)
@@ -144,6 +144,11 @@ var sanitizePolicy = sync.OnceValue(func() *bluemonday.Policy {
 	// fixed value set on the few elements a card template uses; no markup,
 	// URL or script surface.
 	policy.AllowAttrs("data-drr").Matching(reDrrHook).OnElements("section", "img", "p", "span", "s", "hr", "a")
+	// D156: the same fixed value set marks a summary card (lead,
+	// points, figures table, steps, code block, links) on the list, table,
+	// code and div elements its template uses.
+	policy.AllowAttrs("data-drr").Matching(reDrrHook).OnElements(
+		"ul", "ol", "li", "table", "tr", "th", "td", "pre", "code", "div")
 
 	policy.RequireParseableURLs(true)
 	policy.AllowRelativeURLs(true)
@@ -196,6 +201,10 @@ var sanitizePolicy = sync.OnceValue(func() *bluemonday.Policy {
 
 	return policy
 })
+
+// Sanitize runs the #sanitize allowlist over html (D156: the summary
+// writer sanitizes a rendered card with the pipe step's own policy).
+func Sanitize(html string) string { return sanitizePolicy().Sanitize(html) }
 
 func init() {
 	Register("sanitize", func(p Params) (Processor, error) {

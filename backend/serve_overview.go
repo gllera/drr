@@ -54,6 +54,15 @@ type overviewView struct {
 // aiStatusView is the overview's ai block; without a key it is
 // {"enabled":false}. Over MCP the model is blanked, as sorting.model is.
 type aiStatusView struct {
+	engineStatusView
+	// Summary is the summary engine's block (D156), absent
+	// without a key.
+	Summary *engineStatusView `json:"summary,omitempty"`
+}
+
+// engineStatusView is one AI engine's health: the #ai one's, or the summary
+// one's, which counts its own tokens against its own cap.
+type engineStatusView struct {
 	Enabled     bool                           `json:"enabled"`
 	Model       string                         `json:"model,omitempty"`
 	ConfigError string                         `json:"config_error,omitempty"`
@@ -66,12 +75,20 @@ type aiStatusView struct {
 
 // viewOfAI reads the process's AI engine, when there is one.
 func viewOfAI() aiStatusView {
-	e := procAI
+	v := aiStatusView{engineStatusView: viewOfEngine(procAI)}
+	if procSummary != nil {
+		sv := viewOfEngine(procSummary)
+		v.Summary = &sv
+	}
+	return v
+}
+
+func viewOfEngine(e *aitx.Engine) engineStatusView {
 	if e == nil {
-		return aiStatusView{}
+		return engineStatusView{}
 	}
 	st := e.Status()
-	return aiStatusView{Enabled: true, Model: st.Model, ConfigError: st.ConfigError,
+	return engineStatusView{Enabled: true, Model: st.Model, ConfigError: st.ConfigError,
 		Day: st.Day, DayTokens: st.DayTokens, DailyCap: st.DailyCap, Today: st.Today, Since: st.Since}
 }
 

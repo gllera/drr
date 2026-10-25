@@ -32,6 +32,7 @@ var migrations = []migration{
 	{version: 8, from: 7, up: addCategorySources},
 	{version: 9, from: 8, up: addAITransforms},
 	{version: 10, from: 9, up: addClosedBranches},
+	{version: 11, from: 10, up: addSummarize},
 }
 
 // baselineVersion is the schema the baseline creates, and the oldest one
@@ -107,6 +108,14 @@ CREATE TABLE watch_rules(name TEXT PRIMARY KEY, spec TEXT NOT NULL, since INTEGE
 // ADD COLUMN, not a rebuild: every existing feed reads 0.
 func addCheckMinutes(ctx context.Context, tx *sql.Tx) error {
 	_, err := tx.ExecContext(ctx, "ALTER TABLE feeds ADD COLUMN cm INTEGER NOT NULL DEFAULT 0")
+	return err
+}
+
+// addSummarize is migration 11 (D156): feeds.sm, whether the feed's
+// new articles are summarized, 0 = no. An ALTER TABLE ADD COLUMN, not a
+// rebuild: every existing feed reads 0, and articles gain no column.
+func addSummarize(ctx context.Context, tx *sql.Tx) error {
+	_, err := tx.ExecContext(ctx, "ALTER TABLE feeds ADD COLUMN sm INTEGER NOT NULL DEFAULT 0")
 	return err
 }
 

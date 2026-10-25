@@ -79,7 +79,7 @@ type listArticlesIn struct {
 	After          *int     `json:"after,omitzero" jsonschema:"Only articles whose id is strictly above this one (exclusive lower bound; ids grow with ingest order, so this means ingested later). Unlike before, which is a page cursor, after bounds total too. -1 lists everything; the store's newest id lists nothing. To list what came after a summary checkpoint, pass after = the checkpoint's id and before = last_id+1, both from drr_get_checkpoint, and page with before = next_cursor until next_cursor is absent."`
 	ExcludeFeedIDs []int    `json:"exclude_feed_ids,omitempty" jsonschema:"Remove these feed ids from the selection. The selection is (feed_ids plus feeds carrying a tags tag, or every feed when both are omitted) minus these and the exclude_tags feeds; exclusion wins. An id no feed has is refused. Excluding every feed gives an empty page with total 0."`
 	ExcludeTags    []string `json:"exclude_tags,omitempty" jsonschema:"Remove every feed carrying one of these tags (exact match) from the selection; exclusion wins over feed_ids and tags. A tag no feed carries is refused. Use it to drop noise such as a chatty tag when summarising."`
-	ExcerptChars   int      `json:"excerpt_chars,omitzero" jsonschema:"Add to each article an excerpt: the first 1-1000 characters of its content as one line of plain text (links keep their text, images vanish), with excerpt_truncated set when text was cut. 0 or omitted: no excerpts. Titleless posts get their text this way. With excerpts, the page is also limited to about 48 KiB of articles: it can end early with fewer than limit articles, and next_cursor then continues right after the last one returned (total is unchanged)."`
+	ExcerptChars   int      `json:"excerpt_chars,omitzero" jsonschema:"Add to each article an excerpt: the first 1-1000 characters of its summary when it has one, else of its content, as one line of plain text (links keep their text, images vanish), with excerpt_truncated set when text was cut. 0 or omitted: no excerpts. Titleless posts get their text this way. With excerpts, the page is also limited to about 48 KiB of articles: it can end early with fewer than limit articles, and next_cursor then continues right after the last one returned (total is unchanged)."`
 	CategoryID     *int64   `json:"category_id,omitzero" jsonschema:"Only articles in this category branch (an id from drr_list_categories; its sub-branches' articles are in it), or -1 for the articles in no category. Combined with every other filter by intersection, and total counts the articles inside it. An id no branch has is refused. Omit for no category filter."`
 	IncludeContent bool     `json:"include_content,omitzero" jsonschema:"Include each article's full HTML content. Off by default: content dominates the payload, so leave it off to browse or count and turn it on only when the text is actually going to be read."`
 }
@@ -198,7 +198,13 @@ func mcpListPage(ctx context.Context, res *articlesOutput, feeds map[int]*Feed, 
 			m.Content = a.Content
 		}
 		if in.ExcerptChars > 0 {
-			m.Excerpt, m.ExcerptTruncated = htmlExcerpt(a.Content, in.ExcerptChars)
+			// A summarized article's excerpt is its summary's opening
+			// (D156); the raw summary HTML never joins the row.
+			src := a.Content
+			if a.Summary != "" {
+				src = a.Summary
+			}
+			m.Excerpt, m.ExcerptTruncated = htmlExcerpt(src, in.ExcerptChars)
 			b, err := jsonx.Marshal(m)
 			if err != nil {
 				return listArticlesOut{}, fmt.Errorf("measure article %d: %w", a.Idx, err)
@@ -241,6 +247,9 @@ func mcpOverview(ctx context.Context, _ *mcp.CallToolRequest, _ struct{}) (*mcp.
 			out.Store.Sorting.Model = ""
 		}
 		out.Store.AI.Model = "" // D140; config_error stays, as last_error does
+		if out.Store.AI.Summary != nil {
+			out.Store.AI.Summary.Model = "" // D156
+		}
 		return e
 	})
 	if err != nil {
@@ -259,6 +268,7 @@ type previewFeedIn struct {
 	Secrets         []string `json:"secrets,omitempty" jsonschema:"Ad-hoc secret-scope grant override with feed-level semantics (wins over the recipe's): drr.yaml secret scopes whose vars the external commands may see. Values are scope NAMES, never secret values."`
 	Limit           int      `json:"limit,omitzero" jsonschema:"Maximum articles to return from the preview. Default 5. The whole feed is still fetched and processed; this bounds the reply only."`
 	MaxContentChars int      `json:"max_content_chars,omitzero" jsonschema:"Truncate each article's content to this many characters (never mid-character). Default 5000; a negative value disables truncation."`
+	Summarize       bool     `json:"summarize,omitzero" jsonschema:"Also write the summary each article would get (only when true: a stored feed's Summarize tick does not turn it on). SPENDS AI API CALLS, one per article past the minimum length; needs the server's AI key. Default false."`
 }
 
 type previewArticleOut struct {
@@ -267,11 +277,13 @@ type previewArticleOut struct {
 	Published int64  `json:"published,omitzero" jsonschema:"Publisher's date, unix seconds; 0 when the source item carried no date."`
 	Content   string `json:"content,omitempty" jsonschema:"Article HTML exactly as the pipeline would store it, possibly truncated (see truncated)."`
 	Truncated bool   `json:"truncated,omitzero" jsonschema:"True when content was cut at max_content_chars."`
+	Summary   string `json:"summary,omitempty" jsonschema:"The summary the article would get, sanitized HTML; absent when it was not summarized."`
 }
 
 type previewFeedOut struct {
-	Articles []previewArticleOut `json:"articles" jsonschema:"The previewed articles, in the order the source produced them, at most limit of them."`
-	Total    int                 `json:"total" jsonschema:"How many articles the fetch+pipeline produced in total, before limit was applied."`
+	Articles   []previewArticleOut `json:"articles" jsonschema:"The previewed articles, in the order the source produced them, at most limit of them."`
+	Total      int                 `json:"total" jsonschema:"How many articles the fetch+pipeline produced in total, before limit was applied."`
+	SummaryOff string              `json:"summary_off,omitempty" jsonschema:"Why nothing was summarized although summaries were wanted (no AI key, no stored summary transform); absent otherwise."`
 }
 
 // mcpPreviewFeed wraps previewURL (cmd_preview.go) — the same code path as
@@ -286,13 +298,13 @@ func mcpPreviewFeed(ctx context.Context, _ *mcp.CallToolRequest, in previewFeedI
 		maxChars = mcpDefaultPreviewChars
 	}
 
-	items, err := previewURL(ctx, in.Recipe, in.Pipe, in.Ingest, in.Secrets, in.URL)
+	page, err := previewURL(ctx, in.Recipe, in.Pipe, in.Ingest, in.Secrets, in.URL, in.Summarize, limit)
 	if err != nil {
 		return nil, previewFeedOut{}, err
 	}
 
-	out := previewFeedOut{Articles: []previewArticleOut{}, Total: len(items)}
-	for _, i := range items {
+	out := previewFeedOut{Articles: []previewArticleOut{}, Total: len(page.Items), SummaryOff: page.SummaryOff}
+	for _, i := range page.Items {
 		if len(out.Articles) >= limit {
 			break
 		}
@@ -303,6 +315,7 @@ func mcpPreviewFeed(ctx context.Context, _ *mcp.CallToolRequest, in previewFeedI
 			Published: i.Published,
 			Content:   content,
 			Truncated: cut,
+			Summary:   i.Summary,
 		})
 	}
 	return nil, out, nil
@@ -340,7 +353,7 @@ func mcpResolveFeed(ctx context.Context, _ *mcp.CallToolRequest, in resolveFeedI
 // overviewOut it is a one-field wrapper, so listViewOf stays the single
 // definition of the feed's read shape.
 type feedOut struct {
-	Feed feedListView `json:"feed" jsonschema:"The stored feed after the write: its assigned id, title, url (already folded to the discovered feed URL if the input was a homepage), tag, recipe, per-feed ingest/pipe overrides, no_title, expire_days, dedup_days/dedup_title, check_minutes, plus the server-owned fetch-health vitals and counters."`
+	Feed feedListView `json:"feed" jsonschema:"The stored feed after the write: its assigned id, title, url (already folded to the discovered feed URL if the input was a homepage), tag, recipe, per-feed ingest/pipe overrides, no_title, expire_days, dedup_days/dedup_title, check_minutes, summarize, plus the server-owned fetch-health vitals and counters."`
 }
 
 type addFeedIn struct {
@@ -356,6 +369,7 @@ type addFeedIn struct {
 	DedupDays    int      `json:"dedup_days,omitzero" jsonschema:"Per-feed dedup horizon in days. 0 (default) inherits the store-wide default; -1 disables the persistent dedup pool for this feed."`
 	DedupTitle   bool     `json:"dedup_title,omitzero" jsonschema:"Also dedup by folded title, catching a re-publish that carries a fresh guid but the same headline."`
 	CheckMinutes int      `json:"check_minutes,omitzero" jsonschema:"Check this feed at most every N minutes in the fetch loop. 0 (default) lets drr decide; maximum 1440 (24 h). A fetch a person asks for ignores it."`
+	Summarize    bool     `json:"summarize,omitzero" jsonschema:"Write an AI summary of each new article of this feed, shown first in the reader. Needs the server's AI key. Default false."`
 }
 
 // mcpAddFeed creates one feed through the shared two-phase upsert below, which
@@ -376,6 +390,7 @@ func mcpAddFeed(ctx context.Context, _ *mcp.CallToolRequest, in addFeedIn) (*mcp
 			DedupDays:    in.DedupDays,
 			DedupTitle:   in.DedupTitle,
 			CheckMinutes: in.CheckMinutes,
+			Summarize:    in.Summarize,
 		}, nil
 	})
 }
@@ -396,6 +411,7 @@ type updateFeedIn struct {
 	DedupDays    *int      `json:"dedup_days,omitzero" jsonschema:"Per-feed dedup horizon in days; 0 inherits the store default, -1 disables the pool. Omit to keep the current value."`
 	DedupTitle   *bool     `json:"dedup_title,omitzero" jsonschema:"Also dedup by folded title. Omit to keep the current value."`
 	CheckMinutes *int      `json:"check_minutes,omitzero" jsonschema:"Check this feed at most every N minutes in the fetch loop; 0 lets drr decide, maximum 1440 (24 h). A fetch a person asks for ignores it. Omit to keep the current value."`
+	Summarize    *bool     `json:"summarize,omitzero" jsonschema:"Write an AI summary of each new article of this feed; false stops it. Omit to keep the current value."`
 }
 
 // mcpUpdateFeed runs the very same two-phase save as mcpAddFeed over the
@@ -459,6 +475,7 @@ func overlayUpdateFeed(v *feedView, in updateFeedIn) {
 	setIfPresent(&v.DedupDays, in.DedupDays)
 	setIfPresent(&v.DedupTitle, in.DedupTitle)
 	setIfPresent(&v.CheckMinutes, in.CheckMinutes)
+	setIfPresent(&v.Summarize, in.Summarize)
 }
 
 // setIfPresent is the merge-on-absent rule itself: a nil pointer is "not

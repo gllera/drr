@@ -53,13 +53,15 @@
 // whose fetched_at seeds the cycle's stamp floor (D1); the fan-out, one worker
 // per feed behind the host gate (2 feeds a host; 1 slot per external ingest
 // command and grant, D103), which fetches its feed with no transaction open
-// (feed.go's ingest, processing.go's pipeline, assets.go's uploads) and then
-// commits it at once in its own short write session (fetch_commit.go's
-// commitFeed, whose applyFetched guards discard a whole record, D92's window
-// fingerprint among them); and closeCycle, the cycle-end session (stamp, seen
-// eviction, one budgeted expiry), its one asset sweep, the removal of the
-// cache sources the cycle's committed records consumed (removeCycleSources,
-// fetch_cache.go, D90), then the merge rounds and the daily sweeps (D89).
+// (feed.go's ingest, processing.go's pipeline, assets.go's uploads and, for a
+// feed with Summarize ticked, summarize.go's best-effort summaries of its new
+// articles with its gate slot given back, D156) and then commits it at
+// once in its own short write session (fetch_commit.go's commitFeed, whose
+// applyFetched guards discard a whole record, D92's window fingerprint among
+// them); and closeCycle, the cycle-end session (stamp, seen eviction, one
+// budgeted expiry), its one asset sweep, the removal of the cache sources the
+// cycle's committed records consumed (removeCycleSources, fetch_cache.go,
+// D90), then the merge rounds and the daily sweeps (D89).
 // fetch_select.go picks the feeds and cmd_fetch.go holds the command.
 //
 // A fetch the cycle's cancellation cut (Feed.cut) records nothing and is

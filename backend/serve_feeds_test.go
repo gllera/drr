@@ -639,3 +639,19 @@ func TestServeFeedSaveCheckMinutes(t *testing.T) {
 		t.Errorf("stored check_minutes = %d, want 60", got)
 	}
 }
+
+// D156: the admin API round-trips summarize; a body without it resets it.
+func TestServeFeedSaveSummarize(t *testing.T) {
+	db, _ := setupTestDB(t)
+	stubPassthroughResolve()
+	seedFeed(t, db, &Feed{Title: "Chan", URL: "https://t.example.com/feed"})
+	rec := doReq(t, newMux(), "PUT", "/api/feeds/0",
+		`{"title":"Chan","url":"https://t.example.com/feed","summarize":true}`)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"summarize":true`) {
+		t.Fatalf("PUT summarize = %d %s", rec.Code, rec.Body)
+	}
+	rec = doReq(t, newMux(), "PUT", "/api/feeds/0", `{"title":"Chan","url":"https://t.example.com/feed"}`)
+	if rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), "summarize") {
+		t.Errorf("a body without summarize must reset it: %d %s", rec.Code, rec.Body)
+	}
+}

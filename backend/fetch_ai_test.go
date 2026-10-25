@@ -498,7 +498,7 @@ func TestAIConfigErrorSkipsUntilRestart(t *testing.T) {
 	if n := strings.Count(logs.String(), `msg="ai transforms stopped until drr restarts; fix the configuration"`); n != 1 {
 		t.Errorf("the stop was logged %d times, want once:\n%s", n, logs)
 	}
-	page, err := previewPageOf(ctx, "default", []string{"#ai name=deals", "#default"}, "", nil, feeds.url("/a2"))
+	page, err := previewPageOf(ctx, "default", []string{"#ai name=deals", "#default"}, "", nil, feeds.url("/a2"), false, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -853,7 +853,7 @@ func TestPreviewBannerWithoutKey(t *testing.T) {
 	feeds.set("/a", rssOf(lampItem))
 	const banner = "AI transforms are off: no ai-key-file"
 
-	page, err := previewPageOf(ctx, "default", []string{"#ai name=deals", "#default"}, "", nil, feeds.url("/a"))
+	page, err := previewPageOf(ctx, "default", []string{"#ai name=deals", "#default"}, "", nil, feeds.url("/a"), false, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -861,7 +861,7 @@ func TestPreviewBannerWithoutKey(t *testing.T) {
 	if page.AIOff != aiOffNoKey || !strings.Contains(body, banner) || !strings.Contains(body, "the shop") {
 		t.Errorf("preview page (AIOff %q) lacks the banner or the post kept as it was:\n%s", page.AIOff, body)
 	}
-	page, err = previewPageOf(ctx, "default", nil, "", nil, feeds.url("/a"))
+	page, err = previewPageOf(ctx, "default", nil, "", nil, feeds.url("/a"), false, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -869,7 +869,7 @@ func TestPreviewBannerWithoutKey(t *testing.T) {
 		t.Errorf("a pipe without #ai shows the banner:\n%s", body)
 	}
 	// A transform name the store does not hold is refused without a key too.
-	if _, err := previewPageOf(ctx, "default", []string{"#ai name=deal", "#default"}, "", nil, feeds.url("/a")); err == nil ||
+	if _, err := previewPageOf(ctx, "default", []string{"#ai name=deal", "#default"}, "", nil, feeds.url("/a"), false, 0); err == nil ||
 		!strings.Contains(err.Error(), `unknown AI transform "deal"`) {
 		t.Errorf("keyless preview of a mistyped transform = %v, want it refused", err)
 	}
@@ -886,15 +886,88 @@ func TestPreviewRewritesWithKey(t *testing.T) {
 	feeds := newAIFeeds(t)
 	feeds.set("/a", rssOf(lampItem))
 
-	page, err := previewPageOf(ctx, "default", []string{"#ai name=deals", "#default"}, "", nil, feeds.url("/a"))
+	page, err := previewPageOf(ctx, "default", []string{"#ai name=deals", "#default"}, "", nil, feeds.url("/a"), false, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if page.AIOff != "" || len(page.Items) != 1 || !strings.Contains(page.Items[0].Content, "<section") {
 		t.Fatalf("preview with a key = %+v, want the lamp post as its card", page)
 	}
-	if _, err := previewPageOf(ctx, "default", []string{"#ai name=nope", "#default"}, "", nil, feeds.url("/a")); err == nil ||
+	if _, err := previewPageOf(ctx, "default", []string{"#ai name=nope", "#default"}, "", nil, feeds.url("/a"), false, 0); err == nil ||
 		!strings.Contains(err.Error(), `unknown AI transform "nope"`) {
 		t.Fatalf("preview of an unknown transform = %v, want it refused", err)
+	}
+}
+
+// summaryTestSpec is an invented summary-use transform (D156).
+const summaryTestSpec = `use: summary
+prompt: |
+  Summarize the article.
+fields:
+  lead: text
+template: |
+  <p data-drr="lead">{{.lead}}</p>
+`
+
+// D156: #ai runs only rewrite transforms. A pipe whose #ai step names
+// a summary-use transform is refused where a pipe is written (a feed, a
+// recipe, over HTTP) and, when one is in the store anyway, where it runs: the
+// fetch fails that feed before any request, and a preview is refused, each
+// naming the transform and its use. A rewrite transform passes the same
+// writes and runs beside it.
+func TestAIStepRefusesSummaryTransform(t *testing.T) {
+	db, _ := setupTestDB(t)
+	allowLoopback(t)
+	putTransform(t, "summary", summaryTestSpec)
+	putTransform(t, "deals", aiTestSpec)
+	api := newFakeMessages(t, dealsAnswers)
+	useAIKey(t, api.srv.URL)
+	feeds := newAIFeeds(t)
+	feeds.set("/a", rssOf(lampItem))
+	feeds.set("/b", rssOf(lampItem))
+
+	const writeErr = `pipe step "#ai name=summary": transform "summary" has use "summary"; #ai runs only rewrite transforms`
+	if err := (&AddCmd{Title: "S", URL: "https://s.example.com/feed", Pipe: []string{"#ai name=summary", "#sanitize"}}).Run(); err == nil || !strings.Contains(err.Error(), writeErr) {
+		t.Fatalf("feed add: err = %v, want %q", err, writeErr)
+	}
+	if err := (&RecipeSetCmd{Name: "r", Pipe: []string{"#sanitize", "#ai name=deals", "#ai name=summary", "#sanitize"}}).Run(); err == nil || !strings.Contains(err.Error(), writeErr) {
+		t.Fatalf("recipe set: err = %v, want %q", err, writeErr)
+	}
+	rec := doReq(t, newMux(), "PUT", "/api/recipes/r", `{"pipe":["#ai name=summary","#sanitize"]}`)
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), `transform \"summary\" has use \"summary\"`) {
+		t.Fatalf("PUT /api/recipes/r = %d %s, want 400 naming the transform and its use", rec.Code, rec.Body)
+	}
+	if err := (&RecipeSetCmd{Name: "r", Pipe: []string{"#ai name=deals", "#sanitize"}}).Run(); err != nil {
+		t.Fatalf("recipe set with the rewrite transform: %v", err)
+	}
+
+	// Below the write check, as a store written by an older drr may hold it.
+	a := &Feed{Title: "A", URL: feeds.url("/a"), Pipe: []string{"#ai name=summary", "#default"}}
+	b := &Feed{Title: "B", URL: feeds.url("/b"), Pipe: []string{"#ai name=deals", "#default"}}
+	seedFeed(t, db, a)
+	seedFeed(t, db, b)
+	logs := captureLogs(t)
+
+	runAICycle(t)
+
+	const runErr = `AI transform "summary" has use "summary"; #ai runs only rewrite transforms`
+	got := reopenDB(t).Feeds()
+	if f := got[a.id]; f.FetchError != runErr || f.FailStreak != 1 || f.Total != 0 {
+		t.Errorf("feed A: error %q, streak %d, %d articles; want %q, 1, none", f.FetchError, f.FailStreak, f.Total, runErr)
+	}
+	if n := feeds.count("/a"); n != 0 {
+		t.Errorf("feed A's server got %d requests, want none", n)
+	}
+	if f := got[b.id]; f.FetchError != "" || f.Total != 1 {
+		t.Errorf("feed B: error %q, %d articles; want its card", f.FetchError, f.Total)
+	}
+	if n := len(api.requests()); n != 1 {
+		t.Errorf("the API got %d calls, want feed B's one", n)
+	}
+	if logLine(logs, "level=ERROR", "feed pipeline invalid", `has use \"summary\"`) == "" {
+		t.Errorf("no ERROR names the refused transform:\n%s", logs)
+	}
+	if _, err := previewPageOf(ctx, "default", []string{"#ai name=summary", "#default"}, "", nil, feeds.url("/a"), false, 0); err == nil || err.Error() != runErr {
+		t.Fatalf("preview: err = %v, want %q", err, runErr)
 	}
 }

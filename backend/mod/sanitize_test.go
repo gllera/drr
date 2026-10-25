@@ -190,7 +190,7 @@ func TestSanitizeKeepsDrrHooks(t *testing.T) {
 
 func TestSanitizeRejectsBadDrrHooks(t *testing.T) {
 	got := runMod(t, "#sanitize", `<p data-drr="evil">a</p><p data-drr="card x">b</p>`+
-		`<p data-drr="card&#10;">c</p><div data-drr="card">d</div>`)
+		`<p data-drr="card&#10;">c</p><blockquote data-drr="card">d</blockquote>`)
 	if strings.Contains(got, "data-drr") {
 		t.Errorf("bad data-drr survived: %q", got)
 	}
@@ -198,5 +198,26 @@ func TestSanitizeRejectsBadDrrHooks(t *testing.T) {
 		if !strings.Contains(got, ">"+s+"<") {
 			t.Errorf("element %q lost: %q", s, got)
 		}
+	}
+}
+
+// D156: the hooks of a summary card survive #sanitize on every element
+// a summary template puts them on; an unknown value or a script never keeps one.
+func TestSanitizeKeepsSummaryHooks(t *testing.T) {
+	values := []string{"summary", "lead", "points", "figures", "steps", "step", "code", "links"}
+	els := []string{"ul", "ol", "li", "table", "tr", "th", "td", "pre", "code", "div"}
+	for _, el := range els {
+		for _, v := range values {
+			got := Sanitize(`<` + el + ` data-drr="` + v + `">x</` + el + `>`)
+			if !strings.Contains(got, `data-drr="`+v+`"`) {
+				t.Errorf("%s data-drr=%q dropped: %q", el, v, got)
+			}
+		}
+		if got := Sanitize(`<` + el + ` data-drr="x">y</` + el + `>`); strings.Contains(got, "data-drr") {
+			t.Errorf("%s: unknown value survived: %q", el, got)
+		}
+	}
+	if got := Sanitize(`<script data-drr="summary">alert(1)</script><p>k</p>`); strings.Contains(got, "data-drr") || strings.Contains(got, "script") || strings.Contains(got, "alert") {
+		t.Errorf("script kept or carried a hook: %q", got)
 	}
 }

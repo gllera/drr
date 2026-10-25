@@ -27,7 +27,8 @@ type FetchCmd struct {
 	Net   netFlags   `embed:"" group:"Network flags:"`
 	// AI runs the feeds' #ai steps; without a key file the cycle skips the
 	// feeds that have one (D140).
-	AI aiFlags `embed:"" group:"AI transform flags:"`
+	AI      aiFlags      `embed:"" group:"AI transform flags:"`
+	Summary summaryFlags `embed:"" group:"Article summary flags:"`
 
 	Interval time.Duration `help:"Run fetch in a loop with this interval." default:"0" env:"DRR_FETCH_INTERVAL"`
 
@@ -104,6 +105,9 @@ func (o *FetchCmd) workerPools() *fetchPools {
 
 func (o *FetchCmd) Run() error {
 	if err := installAI(o.AI); err != nil {
+		return err
+	}
+	if err := installSummary(o.AI, o.Summary); err != nil {
 		return err
 	}
 	defer logAIUsage()

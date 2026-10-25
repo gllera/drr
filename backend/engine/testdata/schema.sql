@@ -2,7 +2,7 @@
 -- (backend/engine/schema_test.go); regenerate with `go test ./engine -run TestSchemaGolden
 -- -update` from backend/ and review the diff. Each object's sql is the text sqlite_schema
 -- stores, verbatim; a shadow table, sqlite_sequence and an automatic index are SQLite's own.
--- user_version 10, application_id 0x64727200
+-- user_version 11, application_id 0x64727200
 
 -- table ai_transforms
 CREATE TABLE ai_transforms(name TEXT PRIMARY KEY, spec TEXT NOT NULL) WITHOUT ROWID;
@@ -199,7 +199,7 @@ CREATE TABLE feeds(
   ab INTEGER NOT NULL DEFAULT 0,
   total INTEGER NOT NULL DEFAULT 0,
   unread INTEGER NOT NULL DEFAULT 0,
-  created_at INTEGER, cm INTEGER NOT NULL DEFAULT 0);
+  created_at INTEGER, cm INTEGER NOT NULL DEFAULT 0, sm INTEGER NOT NULL DEFAULT 0);
 -- PRAGMA table_xinfo: cid|name|type|notnull|dflt_value|pk|hidden
 --   0|id|INTEGER|0||1|0
 --   1|url|TEXT|1||0|0
@@ -226,6 +226,7 @@ CREATE TABLE feeds(
 --   22|unread|INTEGER|1|0|0|0
 --   23|created_at|INTEGER|0||0|0
 --   24|cm|INTEGER|1|0|0|0
+--   25|sm|INTEGER|1|0|0|0
 
 -- index sqlite_autoindex_feeds_1 on feeds
 -- (no sql: automatic)

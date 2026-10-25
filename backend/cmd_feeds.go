@@ -232,6 +232,7 @@ type AddCmd struct {
 	DedupDays    int  `name:"dedup-days" optional:"" help:"Dedup horizon in days for this feed (0 = store default, -1 = disable the pool)."`
 	DedupTitle   bool `name:"dedup-title" optional:"" help:"Also dedup by folded title (catches a re-promotion with a fresh guid but the same headline)."`
 	CheckMinutes int  `name:"check-minutes" optional:"" help:"Check this feed at most every N minutes in any --interval loop (0 = drr decides; max 1440). A one-shot drr fetch, Fetch now and Fetch all ignore it."`
+	Summarize    bool `name:"summarize" optional:"" help:"Write an AI summary of each new article of this feed (takes effect only on a process with an AI key, ai-key-file)."`
 }
 
 func (o *AddCmd) Run() error {
@@ -253,6 +254,7 @@ func (o *AddCmd) Run() error {
 		DedupDays:    o.DedupDays,
 		DedupTitle:   o.DedupTitle,
 		CheckMinutes: o.CheckMinutes,
+		Summarize:    o.Summarize,
 	}
 	// The upsert every writing surface shares: offline field checks, then the
 	// subscribe-time probe with no store scope open, then the write scope.
@@ -283,6 +285,7 @@ func (f *Feed) config() feedConfig {
 		Title: f.Title, URL: f.URL, Tag: f.Tag, Recipe: f.Recipe, Ingest: f.Ingest,
 		Pipe: f.Pipe, Secrets: f.Secrets, NoTitle: f.NoTitle, ExpireDays: f.ExpireDays,
 		DedupDays: f.DedupDays, DedupTitle: f.DedupTitle, CheckMinutes: f.CheckMinutes,
+		Summarize: f.Summarize,
 	}
 }
 
@@ -293,6 +296,7 @@ func (f *Feed) setConfig(c feedConfig) {
 	f.Title, f.URL, f.Tag, f.Recipe, f.Ingest = c.Title, c.URL, c.Tag, c.Recipe, c.Ingest
 	f.Pipe, f.Secrets, f.NoTitle, f.ExpireDays = c.Pipe, c.Secrets, c.NoTitle, c.ExpireDays
 	f.DedupDays, f.DedupTitle, f.CheckMinutes = c.DedupDays, c.DedupTitle, c.CheckMinutes
+	f.Summarize = c.Summarize
 }
 
 // writeConfig applies an edit's configuration onto ch. The URL goes through
@@ -359,6 +363,7 @@ type UpdCmd struct {
 	DedupDays    *int  `name:"dedup-days" optional:"" help:"Dedup horizon in days for this feed (0 = store default, -1 = disable the pool)."`
 	DedupTitle   *bool `name:"dedup-title" optional:"" help:"Also dedup by folded title (catches a re-promotion with a fresh guid but the same headline)."`
 	CheckMinutes *int  `name:"check-minutes" optional:"" help:"Check this feed at most every N minutes in any --interval loop (0 = drr decides; max 1440). A one-shot drr fetch, Fetch now and Fetch all ignore it."`
+	Summarize    *bool `name:"summarize" negatable:"" optional:"" help:"Write an AI summary of each new article of this feed; --no-summarize stops it."`
 }
 
 func (o *UpdCmd) Run() error {
@@ -377,6 +382,7 @@ func (o *UpdCmd) Run() error {
 		DedupDays:    o.DedupDays,
 		DedupTitle:   o.DedupTitle,
 		CheckMinutes: o.CheckMinutes,
+		Summarize:    o.Summarize,
 	}
 	if o.Pipe != nil {
 		in.Pipe = &o.Pipe

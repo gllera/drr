@@ -328,7 +328,7 @@ func TestCLIIntroducesCommands(t *testing.T) {
 	if err := importDoc(imp); err != nil {
 		t.Fatalf("store import: %v", err)
 	}
-	if _, err := previewURL(context.Background(), "", nil, ingest+" # preview", nil, "https://x.example/f"); err != nil {
+	if _, err := previewURL(context.Background(), "", nil, ingest+" # preview", nil, "https://x.example/f", false, 0); err != nil {
 		t.Fatalf("preview: %v", err)
 	}
 	if !ran(ingestRan) {

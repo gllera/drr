@@ -35,6 +35,32 @@ type aiFlags struct {
 	AiBaseURL     string        `name:"ai-base-url" hidden:"" env:"DRR_AI_BASE_URL"`
 }
 
+// summaryFlags configures the process's summary engine (D156): a second
+// engine beside the #ai one, built from the same ai-key-file but with its own
+// model, effort, thinking, timeout, daily cap and limits, so summaries cannot
+// starve the #ai cards. Scoped like aiFlags; configuration only.
+type summaryFlags struct {
+	SummaryModel       string        `name:"summary-model" default:"claude-haiku-5-5" env:"DRR_SUMMARY_MODEL" help:"Claude model that writes article summaries (the key is ai-key-file's)."`
+	SummaryEffort      string        `name:"summary-effort" default:"low" enum:"low,medium,high" env:"DRR_SUMMARY_EFFORT" help:"The model's effort for a summary (low, medium or high)."`
+	SummaryThinking    string        `name:"summary-thinking" default:"off" enum:"off,adaptive" env:"DRR_SUMMARY_THINKING" help:"The model's thinking for a summary: off, or adaptive. claude-opus-5-5, claude-sonnet-5-5, claude-fable-5 and claude-fable-5-1 reject off."`
+	SummaryTimeout     time.Duration `name:"summary-timeout" default:"1m" env:"DRR_SUMMARY_TIMEOUT" help:"Timeout for one summary call to the Claude API, the SDK's retries included (Go duration)."`
+	SummaryDailyTokens int64         `name:"summary-daily-tokens" default:"3000000" env:"DRR_SUMMARY_DAILY_TOKENS" help:"Most tokens (input and output) the summary calls of this process spend in a UTC day; past it articles are stored without a summary until the next day. 0 means no cap."`
+	SummaryMaxInput    int           `name:"summary-max-input" default:"40000" env:"DRR_SUMMARY_MAX_INPUT" help:"Largest article, in bytes of text sent to the model, that is summarized; a larger one is stored without a summary."`
+	SummaryCalls       int           `name:"summary-calls" default:"4" env:"DRR_SUMMARY_CALLS" help:"Summary calls in flight at once for one feed (at least 1)."`
+	SummaryMinChars    int           `name:"summary-min-chars" default:"800" env:"DRR_SUMMARY_MIN_CHARS" help:"Articles with fewer characters of plain text than this are not summarized (0: every article is)."`
+	SummaryBaseURL     string        `name:"summary-base-url" hidden:"" env:"DRR_SUMMARY_BASE_URL"`
+}
+
+// procSummary is the process's summary engine, nil when it has no ai-key-file
+// (installSummary); procSummaryCfg is the flags it was built from, whose calls
+// and min-chars the fetch reads; procSummaryTrip is the process's summary
+// breaker (summaryTrip, R16), which outlives the cycles that share it.
+var (
+	procSummary     *aitx.Engine
+	procSummaryCfg  summaryFlags
+	procSummaryTrip = newSummaryTrip()
+)
+
 // procAI is the process's AI engine, nil when it has no ai-key-file. Every
 // command that runs a pipe sets it first, before anything runs (installAI);
 // the fetch cycles, the previews and the MCP tools then read it.
@@ -52,6 +78,19 @@ const (
 // and why not.
 func usableAI() (*aitx.Engine, string) {
 	switch e := procAI; {
+	case e == nil:
+		return nil, aiOffNoKey
+	case e.Stopped():
+		return nil, aiOffStopped
+	default:
+		return e, ""
+	}
+}
+
+// usableSummary is the process's summary engine when it can summarize;
+// otherwise nil and why not (same contract as usableAI).
+func usableSummary() (*aitx.Engine, string) {
+	switch e := procSummary; {
 	case e == nil:
 		return nil, aiOffNoKey
 	case e.Stopped():
@@ -102,17 +141,49 @@ func installAI(f aiFlags) error {
 	return nil
 }
 
+// installSummary builds the process's summary engine from the same key file
+// as ai and the settings of s; none without a key file. A bad setting fails
+// the command at startup, as installAI's do (D156).
+func installSummary(ai aiFlags, s summaryFlags) error {
+	procSummary, procSummaryCfg, procSummaryTrip = nil, summaryFlags{}, newSummaryTrip()
+	if ai.AiKeyFile == "" {
+		return nil
+	}
+	if s.SummaryCalls < 1 {
+		return fmt.Errorf("ai: --summary-calls %d: want 1 or more", s.SummaryCalls)
+	}
+	if s.SummaryMinChars < 0 {
+		return fmt.Errorf("ai: --summary-min-chars %d: want 0 or more", s.SummaryMinChars)
+	}
+	e, err := aitx.New(aitx.Config{
+		KeyFile: ai.AiKeyFile, Model: s.SummaryModel, Effort: s.SummaryEffort, Thinking: s.SummaryThinking,
+		Timeout: s.SummaryTimeout, DailyTokens: s.SummaryDailyTokens, MaxInput: s.SummaryMaxInput,
+		BaseURL: s.SummaryBaseURL, Flag: "summary",
+	})
+	if err != nil {
+		return err
+	}
+	procSummary, procSummaryCfg = e, s
+	slog.Info("article summaries with "+e.Model(), "calls", procSummaryCfg.SummaryCalls, "min_chars", procSummaryCfg.SummaryMinChars)
+	return nil
+}
+
 // logAIUsage logs the process's AI usage since it started, one line per
 // transform: what a CLI process (fetch, preview, stdio mcp) reports as it
 // ends (spec §6). Nothing without an engine or before any rewrite.
 func logAIUsage() {
-	if procAI == nil {
+	logEngineUsage("ai usage", procAI)
+	logEngineUsage("summary usage", procSummary)
+}
+
+func logEngineUsage(msg string, e *aitx.Engine) {
+	if e == nil {
 		return
 	}
-	st := procAI.Status()
+	st := e.Status()
 	for _, name := range slices.Sorted(maps.Keys(st.Since)) {
 		s := st.Since[name]
-		slog.Info("ai usage", "transform", name, "model", st.Model, "calls", s.Calls,
+		slog.Info(msg, "transform", name, "model", st.Model, "calls", s.Calls,
 			"input_tokens", s.InputTokens, "output_tokens", s.OutputTokens,
 			"cache_read_tokens", s.CacheReadTokens, "cache_write_tokens", s.CacheWriteTokens,
 			"rewritten", s.Rewritten, "kept", s.Kept, "failed", s.Failed)
@@ -149,13 +220,17 @@ type aiRun struct {
 }
 
 // unknownTransform refuses the first of names, a pipe's #ai transforms
-// (mod.AITransforms), that r does not hold, as a fetch and a preview refuse
-// it before any request (D140). A nil r, a fetch cycle's in a process with no
-// usable engine, holds none.
+// (mod.AITransforms), that r does not hold, or holds with a use other than
+// rewrite (D156), as a fetch and a preview refuse it before any
+// request (D140). A nil r, a fetch cycle's in a process with no usable
+// engine, holds none.
 func (r *aiRun) unknownTransform(names []string) error {
 	for _, name := range names {
 		if r == nil || r.transforms[name] == nil {
 			return fmt.Errorf("unknown AI transform %q", name)
+		}
+		if u := r.transforms[name].Use; u != aitx.UseRewrite {
+			return fmt.Errorf("AI transform %q has use %q; #ai runs only rewrite transforms", name, u)
 		}
 	}
 	return nil

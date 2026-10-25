@@ -1,5 +1,6 @@
 // D140: apply.go checks a model's answer against the declared fields and
-// renders it (spec §5.3).
+// renders it (spec §5.3); a code value is checked exactly, and a summary
+// drops a value that fails its check instead of the answer (D156).
 package aitx
 
 import (
@@ -32,16 +33,26 @@ func fail(reason, format string, a ...any) *Failure {
 // Card is an applied answer: the rendered template, and the title template's
 // output (D151), which is empty when the transform has none, or it
 // rendered nothing or over maxTitleRunes runes: the article keeps its own
-// title then.
+// title then. Dropped is how many values a summary's checks took out
+// (D156): an optional value nulled counts one, and so does a list
+// item dropped for a required one; a rewrite's is always 0.
 type Card struct {
 	Content string
 	Title   string
+	Dropped int
 }
 
 // Apply checks answer (the model's JSON) against the transform's fields and
 // the article d, and renders the template. keep reports that the model left
 // the article as it was; the card is then empty. err is always a *Failure. An
 // answer that renders to nothing is the failure "empty", never a blank body.
+//
+// A rewrite fails on any value that fails its check (D140). A summary
+// (D156, spec §4.3) loses only that value: one that fails its link,
+// image, verbatim or code check is nulled when optional, and takes its list
+// item with it when required; only a required top-level value that fails,
+// or a required top-level text that is empty (the lead), fails the answer,
+// which is then no summary. A wrong shape (bad-answer) fails either.
 func (t *Transform) Apply(d *Doc, answer []byte) (card Card, keep bool, err error) {
 	var data map[string]any
 	if e := jsonx.Unmarshal(answer, &data); e != nil {
@@ -58,6 +69,8 @@ func (t *Transform) Apply(d *Doc, answer []byte) (card Card, keep bool, err erro
 	if len(data) != len(t.Fields) {
 		return Card{}, false, fail("bad-answer", "members do not match the declared fields")
 	}
+	summary := t.Use == UseSummary
+	dropped := 0
 	for _, f := range t.Fields {
 		v, present := data[f.Name]
 		if !present {
@@ -67,14 +80,23 @@ func (t *Transform) Apply(d *Doc, answer []byte) (card Card, keep bool, err erro
 			continue // keep: the other values are not read
 		}
 		if f.Type == List {
-			if err := checkList(d, f, v, k); err != nil {
+			rows, n, err := checkList(d, f, v, k, summary)
+			if err != nil {
 				return Card{}, false, err
 			}
+			data[f.Name] = rows
+			dropped += n
 			continue
 		}
 		nv, err := checkScalar(d, f, v, k || f.Optional)
-		if err != nil {
+		switch {
+		case err != nil && summary && f.Optional && droppable(err):
+			nv = nil
+			dropped++
+		case err != nil:
 			return Card{}, false, err
+		case summary && f.Type == Text && !f.Optional && strings.TrimSpace(nv.(string)) == "":
+			return Card{}, false, fail("empty", "field %q is empty", f.Name)
 		}
 		data[f.Name] = nv
 	}
@@ -92,39 +114,62 @@ func (t *Transform) Apply(d *Doc, answer []byte) (card Card, keep bool, err erro
 	if e != nil {
 		return Card{}, false, &Failure{Reason: "template", Err: fmt.Errorf("title: %w", e)}
 	}
-	return Card{Content: out, Title: title}, false, nil
+	return Card{Content: out, Title: title, Dropped: dropped}, false, nil
 }
 
-func checkList(d *Doc, f Field, v any, keep bool) *Failure {
+// droppable reports whether a summary may drop the value err refused: its
+// content failed a check against the article, its shape did not.
+func droppable(err *Failure) bool { return err.Reason == "unknown-id" || err.Reason == "verbatim" }
+
+// checkList checks a list's items and returns the ones the template gets. With
+// drop (a summary, D156) an item's optional value that fails its
+// check is nulled and a required one drops the item; n counts both. Every
+// item is still checked whole, so a wrong shape anywhere fails the answer.
+func checkList(d *Doc, f Field, v any, keep, drop bool) (kept []any, n int, err *Failure) {
 	if v == nil && keep {
-		return nil
+		return nil, 0, nil
 	}
 	rows, ok := v.([]any)
 	if !ok {
-		return fail("bad-answer", "field %q is not a list", f.Name)
+		return nil, 0, fail("bad-answer", "field %q is not a list", f.Name)
 	}
+	kept = rows[:0]
 	for _, r := range rows {
 		row, ok := r.(map[string]any)
 		if !ok || len(row) != len(f.Items) {
-			return fail("bad-answer", "field %q: an item does not match the declared fields", f.Name)
+			return nil, 0, fail("bad-answer", "field %q: an item does not match the declared fields", f.Name)
 		}
+		lost, nulled := false, 0
 		for _, it := range f.Items {
 			iv, present := row[it.Name]
 			if !present {
-				return fail("bad-answer", "field %q: item field %q is missing", f.Name, it.Name)
+				return nil, 0, fail("bad-answer", "field %q: item field %q is missing", f.Name, it.Name)
 			}
 			nv, err := checkScalar(d, it, iv, it.Optional)
-			if err != nil {
-				return err
+			switch {
+			case err != nil && drop && droppable(err) && it.Optional:
+				nv = nil
+				nulled++
+			case err != nil && drop && droppable(err):
+				lost = true
+			case err != nil:
+				return nil, 0, err
 			}
 			row[it.Name] = nv
 		}
+		if lost {
+			n++
+			continue
+		}
+		n += nulled
+		kept = append(kept, row)
 	}
-	return nil
+	return kept, n, nil
 }
 
 // checkScalar validates one value and returns what the template gets: the URL
-// for a link or image id, the value itself otherwise.
+// for a link or image id, a code value with its line endings read as \n and
+// without the line breaks around it, the value itself otherwise.
 func checkScalar(d *Doc, f Field, v any, nullable bool) (any, *Failure) {
 	if v == nil {
 		if nullable {
@@ -151,6 +196,16 @@ func checkScalar(d *Doc, f Field, v any, nullable bool) (any, *Failure) {
 		if n := normalize(s); n == "" || !strings.Contains(d.norm, n) {
 			return nil, fail("verbatim", "field %q: %q is not in the article", f.Name, clip(s, 200))
 		}
+	case Code:
+		// D156: whitespace exact, never D143's fold: a command
+		// copied with a space moved is another command.
+		// The line breaks around the value are not part of it: Compact
+		// drops them around a block, and a model may add one.
+		x := strings.Trim(exactForm(s), "\n")
+		if strings.TrimSpace(x) == "" || !strings.Contains(d.exact, x) {
+			return nil, fail("verbatim", "field %q: %q is not in the article exactly", f.Name, clip(s, 200))
+		}
+		return strings.Trim(lf(s), "\n"), nil
 	}
 	return s, nil
 }

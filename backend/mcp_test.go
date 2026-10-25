@@ -1047,3 +1047,36 @@ func TestMCPFeedCheckMinutes(t *testing.T) {
 		t.Errorf("CheckMinutes after an explicit 0 = %d, want cleared", cleared.Feed.CheckMinutes)
 	}
 }
+
+// D156: drr_update_feed stores summarize, shows it, and keeps it when absent.
+func TestMCPUpdateFeedSummarize(t *testing.T) {
+	setupTestDB(t)
+	stubPassthroughResolve()
+	_, added, err := mcpAddFeed(ctx, nil, addFeedIn{Title: "N", URL: "https://n.example/feed"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := added.Feed.ID
+	_, on, err := mcpUpdateFeed(ctx, nil, updateFeedIn{ID: id, Summarize: new(true)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !on.Feed.Summarize {
+		t.Fatal("summarize true not stored")
+	}
+	js, err := jsonx.Marshal(on.Feed)
+	if err != nil || !strings.Contains(string(js), `"summarize":true`) {
+		t.Errorf("feed view lacks summarize:true: %v %s", err, js)
+	}
+	_, kept, err := mcpUpdateFeed(ctx, nil, updateFeedIn{ID: id, Title: new("N2")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !kept.Feed.Summarize {
+		t.Error("an update without summarize cleared it")
+	}
+	_, off, err := mcpUpdateFeed(ctx, nil, updateFeedIn{ID: id, Summarize: new(false)})
+	if err != nil || off.Feed.Summarize {
+		t.Errorf("explicit false: %v %v", err, off.Feed.Summarize)
+	}
+}

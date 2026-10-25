@@ -100,7 +100,7 @@ func (o *RecipeRmCmd) Run() error {
 // imported clean and then dispatched as `/bin/sh -c '#feeds'` (a shell comment:
 // empty stdout, hard ingest error) on every feed of that recipe, every cycle,
 // with no signal at the command that introduced it.
-func normalizeRecipe(name string, r Recipe, transforms map[string]bool) (Recipe, error) {
+func normalizeRecipe(name string, r Recipe, transforms map[string]string) (Recipe, error) {
 	if name == "" {
 		return Recipe{}, fmt.Errorf("recipe name is required")
 	}

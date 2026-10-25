@@ -380,3 +380,18 @@ func TestFeedRowOmitsTheSavedCount(t *testing.T) {
 		return nil
 	})
 }
+
+// D156: feeds.sm round-trips through InsertFeed and UpdateFeed.
+func TestFeedSummarizeRoundTrip(t *testing.T) {
+	s := openT(t, Options{})
+	id := addFeed(t, s, "https://a.example/f", func(f *NewFeed) { f.Summarize = true })
+	if !feedRow(t, s, id).Summarize {
+		t.Fatal("Summarize after InsertFeed = false, want true")
+	}
+	mustWrite(t, s, func(tx *Tx) error {
+		return tx.UpdateFeed(ctx, id, FeedPatch{Summarize: new(false)})
+	})
+	if feedRow(t, s, id).Summarize {
+		t.Error("Summarize after UpdateFeed(false) = true, want false")
+	}
+}

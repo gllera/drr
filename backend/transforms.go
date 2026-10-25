@@ -35,11 +35,23 @@ func (db *DB) DeleteTransform(ctx context.Context, name string) error {
 }
 
 // setTransform validates and upserts. A spec aitx.Parse refuses is a
-// badRequest (errValidation, exit 4) that names the field; an unchanged one is
-// a no-op, so the session rolls back (errRollback), as setWatchRule does.
+// badRequest (errValidation, exit 4) that names the field; so is a use other
+// than rewrite for a transform an #ai step names (D156), which
+// would fail those feeds' fetches. An unchanged spec is a no-op, so the
+// session rolls back (errRollback), as setWatchRule does.
 func setTransform(ctx context.Context, db *DB, name string, spec []byte) error {
-	if _, err := aitx.Parse(name, spec); err != nil {
+	t, err := aitx.Parse(name, spec)
+	if err != nil {
 		return badRequest{err}
+	}
+	if t.Use != aitx.UseRewrite {
+		feeds, recipes, err := transformRefs(ctx, db, name)
+		if err != nil {
+			return err
+		}
+		if u := usedBy(feeds, recipes); u != "" {
+			return badRequest{fmt.Errorf("transform %q has use %q, but #ai runs only rewrite transforms and %s name it", name, t.Use, u)}
+		}
 	}
 	changed, err := db.PutTransform(ctx, name, string(spec))
 	if err != nil {
@@ -92,6 +104,21 @@ func removeTransform(ctx context.Context, db *DB, name string) error {
 	if err != nil {
 		return err
 	}
+	if u := usedBy(feeds, recipes); u != "" {
+		return fmt.Errorf("transform %q is used by %s; remove it from their pipes first", name, u)
+	}
+	if err := db.DeleteTransform(ctx, name); err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("transform %q not found", name)
+		}
+		return err
+	}
+	return nil
+}
+
+// usedBy names transformRefs' feeds and recipes, as "feed(s) 1, 2 and
+// recipe(s) r", or "" when there are none.
+func usedBy(feeds []int, recipes []string) string {
 	var used []string
 	if len(feeds) > 0 {
 		ids := make([]string, len(feeds))
@@ -103,27 +130,19 @@ func removeTransform(ctx context.Context, db *DB, name string) error {
 	if len(recipes) > 0 {
 		used = append(used, "recipe(s) "+strings.Join(recipes, ", "))
 	}
-	if len(used) > 0 {
-		return fmt.Errorf("transform %q is used by %s; remove it from their pipes first", name, strings.Join(used, " and "))
-	}
-	if err := db.DeleteTransform(ctx, name); err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			return fmt.Errorf("transform %q not found", name)
-		}
-		return err
-	}
-	return nil
+	return strings.Join(used, " and ")
 }
 
 // pipeRefs is what a pipe may name: the recipes a feed can use and the
-// transforms an #ai step can run (D140).
+// transforms an #ai step can run (D140), name to spec, which is parsed
+// only for the transforms a pipe names (validateTransformRefs).
 type pipeRefs struct {
 	recipes    map[string]Recipe
-	transforms map[string]bool
+	transforms map[string]string
 }
 
-// loadPipeRefs reads the stored recipes and transform names, inside the
-// caller's session.
+// loadPipeRefs reads the stored recipes and transforms, inside the caller's
+// session.
 func loadPipeRefs(ctx context.Context, db *DB) (pipeRefs, error) {
 	recipes, err := db.Recipes(ctx)
 	if err != nil {
@@ -133,19 +152,26 @@ func loadPipeRefs(ctx context.Context, db *DB) (pipeRefs, error) {
 	if err != nil {
 		return pipeRefs{}, err
 	}
-	names := make(map[string]bool, len(ts))
+	specs := make(map[string]string, len(ts))
 	for _, t := range ts {
-		names[t.Name] = true
+		specs[t.Name] = t.Spec
 	}
-	return pipeRefs{recipes: recipes, transforms: names}, nil
+	return pipeRefs{recipes: recipes, transforms: specs}, nil
 }
 
 // validateTransformRefs refuses a pipe whose #ai step names a transform not in
-// transforms. Run after validatePipe, so every #ai token parses.
-func validateTransformRefs(pipe []string, transforms map[string]bool) error {
+// transforms, or one whose use is not rewrite (D156): #ai replaces
+// the article with the card, and a summary's card goes beside it. A spec that
+// does not parse is left to the fetch, which refuses it as unknown (D140).
+// Run after validatePipe, so every #ai token parses.
+func validateTransformRefs(pipe []string, transforms map[string]string) error {
 	for tok, name := range mod.AISteps(pipe) {
-		if !transforms[name] {
+		spec, ok := transforms[name]
+		if !ok {
 			return fmt.Errorf("pipe step %q: no transform %q (drr transform ls)", strings.TrimSpace(tok), name)
+		}
+		if t, err := aitx.Parse(name, []byte(spec)); err == nil && t.Use != aitx.UseRewrite {
+			return fmt.Errorf("pipe step %q: transform %q has use %q; #ai runs only rewrite transforms", strings.TrimSpace(tok), name, t.Use)
 		}
 	}
 	return nil

@@ -195,3 +195,59 @@ func TestConfigImportChecksTransformRefs(t *testing.T) {
 		t.Fatalf("with the transform stored: %v", err)
 	}
 }
+
+// D156: a transform an #ai step names stays a rewrite. Setting it to
+// use: summary is refused (errValidation), naming the feeds and recipes whose
+// pipes run it, until none does; a summary transform no pipe names is stored.
+func TestSetSummaryUseRefusedWhilePipesNameIt(t *testing.T) {
+	d, _ := setupTestDB(t)
+	if err := transformSet(t, "x", testTransformSpec); err != nil {
+		t.Fatal(err)
+	}
+	direct := &Feed{Title: "A", URL: "https://a.example/x", Pipe: []string{"#ai name=x"}}
+	if err := d.AddFeed(direct); err != nil {
+		t.Fatal(err)
+	}
+	if err := withDB(true, func(ctx context.Context, db *DB) error {
+		return db.PutRecipe(ctx, "offers", Recipe{Pipe: []string{"#ai name=x"}})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	summary := "use: summary\n" + testTransformSpec
+	err := transformSet(t, "x", summary)
+	want := fmt.Sprintf(`transform "x" has use "summary", but #ai runs only rewrite transforms and feed(s) %d and recipe(s) offers name it`, direct.id)
+	if !errors.Is(err, errValidation) || !strings.Contains(err.Error(), want) {
+		t.Fatalf("set = %v\nwant errValidation with %s", err, want)
+	}
+	if err := withDB(true, func(ctx context.Context, db *DB) error {
+		return db.PutRecipe(ctx, "offers", Recipe{})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	editFeed(t, direct.id, func(f *Feed) { f.Pipe = nil })
+	if err := transformSet(t, "x", summary); err != nil {
+		t.Fatalf("set with no pipe naming it: %v", err)
+	}
+	if err := transformSet(t, "y", summary); err != nil {
+		t.Fatalf("set of a new summary transform: %v", err)
+	}
+}
+
+// D156: a config import judges an #ai step by the document's own
+// spec for the transform: a summary-use one is refused, the same name as a
+// rewrite passes.
+func TestConfigImportRefusesSummaryTransformInPipe(t *testing.T) {
+	setupEmptyDB(t)
+	doc := &configDoc{
+		Transforms: map[string]string{"s": "use: summary\n" + testTransformSpec},
+		Recipes:    map[string]Recipe{"r": {Pipe: []string{"#ai name=s", "#sanitize"}}},
+	}
+	err := withDB(true, func(ctx context.Context, db *DB) error { return applyConfigDoc(ctx, db, doc) })
+	if err == nil || !strings.Contains(err.Error(), `transform "s" has use "summary"`) {
+		t.Fatalf("err = %v, want the summary transform refused", err)
+	}
+	doc.Transforms["s"] = testTransformSpec
+	if err := withDB(true, func(ctx context.Context, db *DB) error { return applyConfigDoc(ctx, db, doc) }); err != nil {
+		t.Fatalf("as a rewrite: %v", err)
+	}
+}

@@ -33,7 +33,7 @@ func articleTextBudget(maxChars int) int { return 4*maxChars + 4096 }
 type getArticleIn struct {
 	ID       int64  `json:"id" jsonschema:"Article id, as returned by drr_list_articles (its chron_idx). Id 0 is valid."`
 	Format   string `json:"format,omitempty" jsonschema:"\"text\" (default) renders the article as plain text: paragraphs, \"- \" list items, links as \"text (url)\" and images as [image: alt]. \"html\" returns the HTML as the feed's pipeline stored it (the default recipe sanitises it)."`
-	MaxChars int    `json:"max_chars,omitzero" jsonschema:"Cut the content to at most this many characters, never mid-character; truncated reports a cut. Default 20000; values above 200000 are refused."`
+	MaxChars int    `json:"max_chars,omitzero" jsonschema:"Cut the content, and the summary when there is one, each to at most this many characters, never mid-character; truncated reports a cut of either. Default 20000; values above 200000 are refused."`
 }
 
 type getArticleOut struct {
@@ -46,7 +46,8 @@ type getArticleOut struct {
 	FetchedAt int64  `json:"fetched_at" jsonschema:"When drr ingested the article, Unix seconds."`
 	Lang      string `json:"lang,omitempty" jsonschema:"ISO 639-1 language code detected at fetch. Absent means unknown."`
 	Content   string `json:"content" jsonschema:"The article body in the requested format, cut at max_chars."`
-	Truncated bool   `json:"truncated" jsonschema:"True when content was cut at max_chars."`
+	Truncated bool   `json:"truncated" jsonschema:"True when content or the summary was cut at max_chars (each is cut on its own)."`
+	Summary   string `json:"summary,omitempty" jsonschema:"The article's summary card in the requested format, cut at max_chars like content. Absent when the article has no summary."`
 }
 
 func mcpGetArticle(ctx context.Context, _ *mcp.CallToolRequest, in getArticleIn) (*mcp.CallToolResult, getArticleOut, error) {
@@ -105,6 +106,17 @@ func mcpGetArticle(ctx context.Context, _ *mcp.CallToolRequest, in getArticleIn)
 		out.Content, out.Truncated = truncateRunes(body, maxChars)
 		// A render the budget stopped is cut even when it is short.
 		out.Truncated = out.Truncated || stopped
+		// The summary card (D156) takes the same format and budget; a
+		// cut summary also reports truncated.
+		if ad.Summary != "" {
+			sum, sstopped := ad.Summary, false
+			if in.Format != "html" {
+				sum, sstopped = htmlText(sum, articleTextBudget(maxChars))
+			}
+			var cut bool
+			out.Summary, cut = truncateRunes(sum, maxChars)
+			out.Truncated = out.Truncated || cut || sstopped
+		}
 		return nil
 	})
 	if err != nil {
