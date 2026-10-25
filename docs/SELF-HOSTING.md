@@ -377,13 +377,21 @@ list whose items were all dropped renders nothing.
 ```yaml
 use: summary
 prompt: |
-  Summarize the article so the reader can skip it. Open with its main fact or conclusion in
-  one or two sentences (lead); never repeat the title or begin "this article". Then give the
-  specifics a reader would open the article for: numbers, names, dates, prices and versions
-  (points, 2 to 8 bullets; figures as label and value). End with the outcome or conclusion.
-  For a how-to, list the steps with the key commands (steps). Aim for 15 to 20 % of the
-  article's length, between 300 and 2,000 characters. Copy every verbatim value and code
-  exactly as the article has it, in its own language and form, never translated or reformatted.
+  Summarize the article so that someone who reads only the summary knows what it says and
+  what it means for them. The reader sees the title just above the summary.
+  lead: one sentence of at most 30 words that answers what the title raises: the main
+  finding, answer or conclusion, with its key number when there is one. State it directly;
+  attribute it ("the author argues") only in an opinion piece. Never restate the title and
+  never describe the article ("this article explains", "el artículo analiza").
+  points: at most 5, fewer for a short article, the most important first: the evidence and
+  key numbers, names, versions and prices behind the lead, and what the reader should do or
+  watch for. One sentence of at most 25 words each, each stating something the lead and the
+  other points do not. Leave out background, anecdotes and examples unless they are the point.
+  When more matters than 5 points hold, drop the least important rather than lengthen the
+  lead or a point.
+  image: the article's main picture, when it has one.
+  Keep the article's certainty: what it gives as possible, expected, claimed by someone or
+  the author's view stays so ("may", "reportedly", "según"); never state it as fact.
   Write in the article's own language. (For one fixed language, change this line to "Write in
   Spanish.")
 fields:
@@ -391,31 +399,16 @@ fields:
   points:
     list:
       point: text
-  figures:
-    list:
-      label: text
-      value: verbatim
-  steps:
-    list:
-      step: text
-      code: code?
   image: image?
-  links:
-    list:
-      text: text
-      link: link
 template: |
   <div data-drr="summary">
+  {{with .image}}<img src="{{.}}" alt="">{{end}}
   <p data-drr="lead">{{.lead}}</p>
   {{with .points}}<ul data-drr="points">{{range .}}<li>{{.point}}</li>{{end}}</ul>{{end}}
-  {{with .figures}}<table data-drr="figures">{{range .}}<tr><th>{{.label}}</th><td>{{.value}}</td></tr>{{end}}</table>{{end}}
-  {{with .steps}}<ol data-drr="steps">{{range .}}<li data-drr="step">{{.step}}{{with .code}}<pre data-drr="code"><code>{{.}}</code></pre>{{end}}</li>{{end}}</ol>{{end}}
-  {{with .image}}<img src="{{.}}" alt="">{{end}}
-  {{with .links}}<ul data-drr="links">{{range .}}<li><a href="{{.link}}">{{.text}}</a></li>{{end}}</ul>{{end}}
   </div>
 ```
 
-Store it with `drr transform set summary -f summary.yaml`. The field types are those of "AI transforms" plus `code`, which only a `use: summary` transform may declare, a list holds objects of scalar fields (so
+Store it with `drr transform set summary -f summary.yaml`. The example keeps a summary to a lead, points and the main picture; a transform may add a label-and-value list (`verbatim` values), how-to steps with `code` and `links`, which the hooks below style. The field types are those of "AI transforms" plus `code`, which only a `use: summary` transform may declare, a list holds objects of scalar fields (so
 `points` is a list of `{point: text}`), and the same dry run refuses a template that cannot render. The summary's `data-drr` hooks are `summary`, `lead`,
 `points`, `figures`, `steps`, `step`, `code` and `links`, on `div`, `p`, `ul`, `ol`, `li`,
 `table`, `tr`, `th`, `td`, `pre` and `code`; the sanitizer drops any other value. A transform
