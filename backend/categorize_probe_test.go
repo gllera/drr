@@ -26,9 +26,12 @@ import (
 // (default "low,medium"; "none" is low with thinking off) through classifier.classify in batches of
 // sortBatch, and logs per effort the agreement with labels-medium.json per
 // top-level branch, the articles whose branches differ, and the tokens and
-// their cost at Haiku 5.5's rates. The spike's files are git-ignored
+// their cost at the model's rates (D158). The spike's files are git-ignored
 // planning material: DRR_CATEGORIZE_PROBE_DIR names their directory,
 // defaulting to the main checkout's docs/superpowers/plans/2026-10-23-categories-spike.
+//
+// DRR_CATEGORIZE_PROBE_MODEL names the model (default claude-haiku-5-5; the
+// price table knows it and claude-sonnet-5-5).
 //
 // DRR_CATEGORIZE_PROBE_CLOSED, <branch path>=<tag> (offers=ofertas, say),
 // simulates that branch closed with the tag as its source (D141):
@@ -50,6 +53,13 @@ func TestCategorizeEffortProbe(t *testing.T) {
 			t.Fatalf("no DRR_CATEGORIZE_PROBE_DIR and no git checkout to find the spike in: %v", err)
 		}
 		dir = filepath.Join(strings.TrimSpace(string(out)), "..", "docs", "superpowers", "plans", "2026-10-23-categories-spike")
+	}
+	model := cmpOr(os.Getenv("DRR_CATEGORIZE_PROBE_MODEL"), "claude-haiku-5-5")
+	// $ per million input / output tokens at a prompt of 100K tokens or fewer.
+	prices := map[string][2]float64{"claude-haiku-5-5": {0.10, 0.50}, "claude-sonnet-5-5": {2, 10}}
+	price, ok := prices[model]
+	if !ok {
+		t.Fatalf("DRR_CATEGORIZE_PROBE_MODEL %q has no price in the probe's table", model)
 	}
 	efforts := strings.Split(cmpOr(os.Getenv("DRR_CATEGORIZE_PROBE_EFFORTS"), "low,medium"), ",")
 
@@ -77,7 +87,7 @@ func TestCategorizeEffortProbe(t *testing.T) {
 		}
 		c, err := newClassifier(categorizeFlags{
 			CategorizeKeyFile: key,
-			CategorizeModel:   "claude-haiku-5-5",
+			CategorizeModel:   model,
 			CategorizeEffort:  level,
 			CategorizeTimeout: 5 * time.Minute,
 		})
@@ -95,11 +105,10 @@ func TestCategorizeEffortProbe(t *testing.T) {
 			got, use, failed = closed.classify(c, arts)
 		}
 		took := time.Since(start)
-		// Haiku 5.5 at a prompt of 100K tokens or fewer: $0.10 / $0.50 per
-		// million input / output; cache reads 0.1x, 5-minute cache writes 1.25x.
-		cost := (float64(use.Input)*0.10 + float64(use.CacheCreation)*0.125 + float64(use.CacheRead)*0.01 + float64(use.Output)*0.50) / 1e6
-		t.Logf("effort %s: %d of %d articles answered, %d batches failed, %s; tokens in %d (cache write %d, read %d), out %d; cost $%.4f",
-			effort, len(got), len(arts), failed, took.Round(time.Second), use.Input, use.CacheCreation, use.CacheRead, use.Output, cost)
+		// Cache reads 0.1x input, 5-minute cache writes 1.25x.
+		cost := (float64(use.Input)*price[0] + float64(use.CacheCreation)*price[0]*1.25 + float64(use.CacheRead)*price[0]*0.1 + float64(use.Output)*price[1]) / 1e6
+		t.Logf("model %s effort %s: %d of %d articles answered, %d batches failed, %s; tokens in %d (cache write %d, read %d), out %d; cost $%.4f",
+			model, effort, len(got), len(arts), failed, took.Round(time.Second), use.Input, use.CacheCreation, use.CacheRead, use.Output, cost)
 		logProbeAgreement(t, effort, arts, labels, got, pathOf)
 	}
 }
