@@ -80,6 +80,22 @@ describe("browser: data-drr deal card", () => {
             expect(Number(await css(page, '[data-drr="price"]', "font-weight", n))).toBeGreaterThanOrEqual(600)
             expect(await css(page, '[data-drr="old"]', "text-decoration-line", n)).toContain("line-through")
             expect(await css(page, '[data-drr="buy"]', "display", n)).toBe("block")
+            // D171: the buy hook is a link, not a button: no fill, the prose
+            // underline, a ↗ after it, and a tap target at least 44px tall.
+            expect(await css(page, '[data-drr="buy"]', "background-color", n)).toBe("rgba(0, 0, 0, 0)")
+            expect(await css(page, '[data-drr="buy"]', "text-decoration-line", n)).toContain("underline")
+            expect(
+               await page.evaluate(
+                  (i) => getComputedStyle(document.querySelectorAll('[data-drr="buy"]')[i], "::after").content,
+                  n,
+               ),
+            ).toBe('"↗"')
+            expect(
+               await page.evaluate(
+                  (i) => document.querySelectorAll('[data-drr="buy"]')[i].getBoundingClientRect().height,
+                  n,
+               ),
+            ).toBeGreaterThanOrEqual(44)
             expect(await css(page, '[data-drr="photo"]', "object-fit", n)).toBe("contain")
             expect(
                await page.evaluate((i) => document.querySelectorAll('[data-drr="buy"]')[i].getAttribute("rel"), n),

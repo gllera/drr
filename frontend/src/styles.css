@@ -1576,7 +1576,7 @@ body.srr-playing .srr-snackbar {
    the card's elements (backend/mod/sanitize.go reDrrHook) and these rules give
    them the reader's look, in the article body only. Scoped `.srr-content
    [data-drr=…]` (0,2,0) so they beat the element rules above (`& p`, `& img`,
-   `& a`: 0,1,1); a:hover (0,2,1) needs its own rule. */
+   `& a`: 0,1,1). */
 .srr-content [data-drr="card"] {
    display: block;
    margin: 0 0 1.5em;
@@ -1630,21 +1630,32 @@ body.srr-playing .srr-snackbar {
    color: var(--fg-2);
    margin: 0 0 0.75em;
 }
-.srr-content [data-drr="buy"],
-.srr-content [data-drr="buy"]:hover {
+/* The buy link (D171) is a link, not a button: the prose links' ink and
+   underline (`& a` above), bold in the sans voice, and a ↗ for "opens the shop
+   in a new tab". An accent button looked like the floating Next pill a thumb
+   away and fought the green discount. The vertical padding is a 44px tap
+   target and the negative margin gives that room back, so the text sits where
+   it would without it. The hover's full-ink underline is `& a:hover`'s
+   (0,2,1), which beats this rule. */
+.srr-content [data-drr="buy"] {
    display: block;
-   box-sizing: border-box;
-   width: 100%;
-   padding: 0.7em 1em;
-   background: var(--accent);
-   color: var(--bg);
-   text-align: center;
+   width: fit-content;
+   padding: 0.8rem 0;
+   margin: -0.8rem 0;
+   font-family: var(--font-sans);
+   font-size: var(--text-base);
    font-weight: 600;
-   text-decoration: none;
-   border-radius: var(--radius);
-}
-.srr-content [data-drr="buy"]:hover {
-   filter: brightness(1.08);
+   line-height: 1.2;
+   text-decoration-thickness: 1.5px;
+   text-decoration-color: color-mix(in srgb, var(--fg) 40%, transparent);
+   text-underline-offset: 0.22em;
+   &::after {
+      content: "↗";
+      display: inline-block;
+      margin-left: 0.3em;
+      font-weight: 500;
+      color: var(--fg-2);
+   }
 }
 .srr-content hr[data-drr="sep"] {
    width: 100%;
