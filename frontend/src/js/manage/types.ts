@@ -34,6 +34,8 @@ export interface FeedListView {
    dedup_title?: boolean
    // Minutes between checks, D135; absent = 0 = drr decides.
    check_minutes?: number
+   // The feed's articles get an AI summary, D156; absent = off.
+   summarize?: boolean
    content_bytes?: number
    asset_bytes?: number
 }

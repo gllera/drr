@@ -557,6 +557,21 @@ describe("keyboard shortcuts dialog", () => {
       expect(rows.get("U")).toBe("Mark unread")
       expect(rows.get("Hold the next button")).toBe("Mark all read, or mark unread")
    })
+   // D156: R flips a summarized article between its summary and its
+   // original (app.ts KEY_ACTIONS), so the card names it with the reader's keys.
+   it("names R: the summary switch", () => {
+      dropdown.showShortcutsDialog()
+      const reader = [...$dialog()!.querySelectorAll(".srr-keys-group")].find(
+         (g) => g.querySelector(".srr-keys-group-title")!.textContent === "Reader",
+      )!
+      const rows = new Map(
+         [...reader.querySelectorAll(".srr-keys-rows dt")].map((dt) => [
+            dt.textContent,
+            dt.nextElementSibling!.textContent,
+         ]),
+      )
+      expect(rows.get("R")).toBe("Summary / original, on a summarized article")
+   })
    it("is a NAMED native modal dialog (an unnamed dialog announces as a bare group)", () => {
       const modal = vi.spyOn(HTMLDialogElement.prototype, "showModal")
       dropdown.showShortcutsDialog()

@@ -17,7 +17,7 @@ import { deflateSync } from "node:zlib"
 import { describe, expect, it } from "vitest"
 
 import { startDrr, type DrrServe } from "../drr-serve"
-import { feedServer } from "../harness"
+import { feedServer, setSummary } from "../harness"
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const OUT = resolve(HERE, "design-store")
@@ -155,6 +155,48 @@ function dealBody(img: string): string {
    )
 }
 
+// D156: an article that opens on its summary card behind the Summary |
+// Original switch. Its original is a release note long enough to be worth
+// skipping; its summary is what a `summary` transform renders (a lead, the
+// article's picture, points, figures, a step with its command, links), written
+// into the member after the fetch (harness setSummary): the fixture has no
+// Claude API to summarize with.
+const SUMMARY_TITLE = "Version 3 of the build tool halves cold compiles"
+
+function summaryOriginal(img: string): string {
+   return [
+      "<p>The third major release of the build tool landed this week after eighteen months of work, and its headline number is the one every team asked about: a cold build of a large monorepo now takes about half as long as it did on version 2.</p>",
+      `<figure><img src="${img}" width="960" height="540" alt="A gradient standing in for the release's benchmark chart"></figure>`,
+      "<p>The speed comes from two changes. The scheduler now starts compiling a package as soon as the interfaces it imports are known, instead of waiting for their whole implementation, and the on-disk cache stores compiled packages by the hash of their inputs, so a branch switch reuses work instead of redoing it.</p>",
+      "<p>On the project's own benchmark, a 1,400-package repository, a cold build went from 11 minutes 40 seconds to 5 minutes 52 seconds on a 16-core machine, while peak memory rose from 24 GB to 32 GB. Incremental builds after a one-line change are unchanged at around four seconds.</p>",
+      "<p>Upgrading is a single command, though the maintainers recommend clearing the old cache first, since version 3 cannot read it and will otherwise keep both on disk.</p>",
+      "<p>Version 2 stays supported with security fixes until the end of next year. The full release notes and a migration guide are on the project's site.</p>",
+   ].join("")
+}
+
+function summaryCard(img: string): string {
+   return (
+      `<section data-drr="summary">` +
+      `<p data-drr="lead">Version 3 of the build tool cuts a cold build of a large monorepo roughly in half, by compiling packages as soon as their interfaces are known and caching them by the hash of their inputs.</p>` +
+      `<img src="${img}" alt="A gradient standing in for the release's benchmark chart">` +
+      `<ul data-drr="points">` +
+      `<li>The scheduler starts on a package once the interfaces it imports are known.</li>` +
+      `<li>The cache keys compiled packages by their inputs' hash, so a branch switch reuses work.</li>` +
+      `<li>Incremental builds after a one-line change are unchanged, at around four seconds.</li>` +
+      `</ul>` +
+      `<table data-drr="figures">` +
+      `<tr><th>Cold build</th><td>11 minutes 40 seconds → 5 minutes 52 seconds</td></tr>` +
+      `<tr><th>Benchmark</th><td>1,400-package repository</td></tr>` +
+      `<tr><th>Peak memory</th><td>24 GB → 32 GB</td></tr>` +
+      `<tr><th>Version 2</th><td>security fixes until the end of next year</td></tr>` +
+      `</table>` +
+      `<ol data-drr="steps"><li data-drr="step">Clear the old cache, then upgrade:` +
+      `<pre data-drr="code"><code>build cache clean &amp;&amp; build self-update 3</code></pre></li></ol>` +
+      `<ul data-drr="links"><li><a href="https://example.com/build/v3">Release notes and migration guide ↗</a></li></ul>` +
+      `</section>`
+   )
+}
+
 interface StateLike {
    instance: string
    last_id: number
@@ -226,6 +268,7 @@ describe("design fixture data dir", () => {
          rss("Long Reads", [
             { title: RICH_TITLE, body: richBody(`${feeds.url}/lead.png`), guid: "l1", ageH: 6 },
             { title: RTL_TITLE, body: RTL_BODY, guid: "l2", ageH: 9 },
+            { title: SUMMARY_TITLE, body: summaryOriginal(`${feeds.url}/lead.png`), guid: "l3", ageH: 12 },
          ]),
       )
 
@@ -270,6 +313,15 @@ describe("design fixture data dir", () => {
          expect(rtlPos).toBeTypeOf("number")
          const dealPos = idOf(first.cards, DEAL_TITLE)
          expect(dealPos).toBeTypeOf("number")
+         const summaryPos = idOf(first.cards, SUMMARY_TITLE)
+         expect(summaryPos).toBeTypeOf("number")
+         // The card shows the article's own picture by its self-hosted key, as
+         // a summary of a #selfhost feed does (the plan's Review Focus 5).
+         const sumKey = (await api<{ c: string }>(d, `api/article/${summaryPos}?i=${first.i}`)).c.match(
+            /src="(assets\/[0-9a-f]{2}\/[0-9a-f]{16}\.png)"/,
+         )?.[1]
+         expect(sumKey).toBeTypeOf("string")
+         await setSummary(OUT, summaryPos!, summaryCard(sumKey!))
          for (const id of [richPos!, rtlPos!]) await api(d, `api/saved?i=${first.i}`, { id, saved: true })
 
          // Removing the "gone" feed deletes its articles (spec §3.5): their ids
@@ -293,11 +345,12 @@ describe("design fixture data dir", () => {
             richPos,
             rtlPos,
             dealPos,
+            summaryPos,
             newestPos,
          })
 
-         expect(first.cards).toHaveLength(8)
-         expect(cards).toHaveLength(7) // the gone feed's one article left with it
+         expect(first.cards).toHaveLength(9)
+         expect(cards).toHaveLength(8) // the gone feed's one article left with it
          expect(cards.some((c) => c.f === Number(goneId))).toBe(false)
          expect(st.last_id).toBeGreaterThan(cards.length - 1) // the gap: more ids allocated than articles left
          expect(ferrToken).toBeTypeOf("string")
@@ -326,7 +379,21 @@ describe("design fixture data dir", () => {
 
          expect(await d.drr("store", "check")).toMatch(/^store check: ok/m)
 
-         const targets = { sampleTag: "topics", ferrToken, longTitlePos, richPos, rtlPos, dealPos, newestPos }
+         // The summarized article answers with its card (the member was rewritten
+         // before anything asked for it).
+         const sum = await api<{ s?: string }>(d, `api/article/${summaryPos}?i=${i}`)
+         expect(sum.s).toContain('data-drr="lead"')
+
+         const targets = {
+            sampleTag: "topics",
+            ferrToken,
+            longTitlePos,
+            richPos,
+            rtlPos,
+            dealPos,
+            summaryPos,
+            newestPos,
+         }
          writeFileSync(join(OUT, "design.json"), JSON.stringify(targets, null, 2))
          expect(JSON.parse(readFileSync(join(OUT, "design.json"), "utf8"))).toEqual(targets)
       } finally {

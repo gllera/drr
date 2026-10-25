@@ -870,6 +870,9 @@ const KEY_ACTIONS: Record<string, () => void> = {
    // Mark the article on screen unread (spec §5.2) — the mark menu's second
    // item, here without the pointer; nav no-ops without an article.
    u: () => nav.markCurrentUnread(),
+   // Summary ⇄ Original on a summarized article (D156), the switch
+   // under the headline without the pointer; a no-op on any other.
+   r: () => reader.flipSummary(),
    // Text size, one step of the reading preferences' scale (reading.ts; the
    // pointer home is the settings menu's Reading… dialog). `=` rides with `+`
    // because it is the same key unshifted on most layouts.
@@ -1263,8 +1266,10 @@ async function init() {
          }
       }
       // Ctrl/⌘ with +/-/= is the browser's own page zoom — never the reader's
-      // text size, which would otherwise change both at once.
-      if ((e.ctrlKey || e.metaKey || e.altKey) && (e.key === "+" || e.key === "=" || e.key === "-")) return
+      // text size, which would otherwise change both at once. Ctrl/⌘+R is its
+      // reload, never the summary switch (D156).
+      if ((e.ctrlKey || e.metaKey || e.altKey) && (e.key === "+" || e.key === "=" || e.key === "-" || e.key === "r"))
+         return
       const action = KEY_ACTIONS[e.key]
       if (action) {
          e.preventDefault()

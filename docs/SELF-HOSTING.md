@@ -333,7 +333,7 @@ transform named `summary`, stored like `deals`, through the same Claude API engi
 `#ai` (`ai-key-file`), under its own settings and its own daily cap. Nothing is summarized until
 the transform exists and a feed is ticked.
 
-**Turning it on.** The CLI has
+**Turning it on.** The feed editor has a **Summarize new articles** checkbox; the CLI has
 `drr feed add --summarize` and `drr feed upd --summarize` / `--no-summarize`; MCP
 `drr_add_feed` and `drr_update_feed` take `summarize`; `drr store export` and `import` carry it
 and `drr feed ls` shows it. Only articles fetched from then on are summarized: there is no backfill.
@@ -436,7 +436,11 @@ add the summary to each previewed article, with real, capped calls. A preview su
 when asked, whatever the feed's setting; the reader's feed-editor preview never does. Try the
 transform on a sample of real articles, tutorials and a teaser-only feed included, before ticking feeds.
 
-**Seeing it.** MCP `drr_get_article` returns the summary beside the
+**Seeing it.** An article with a summary opens in the reader on a **Summary | Original** switch
+under the headline; `r` toggles it (the arrows, Home and End move between the tabs), and
+every article opens on Summary. The original's audio and video stay live while it is hidden, as
+they are without a summary; the summary's own audio and video are always inert placeholders,
+shown or hidden (its pictures are real). MCP `drr_get_article` returns the summary beside the
 content, and `drr_list_articles` excerpts come from it when there is one. `/api/overview` and `drr_overview`
 report the engine under `ai.summary` (calls, tokens, summarized, kept, failed by reason, the
 cap), absent without a key. Measured on 2026-10-25 (10 real articles, Haiku 5.5, effort low),

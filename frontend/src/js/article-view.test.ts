@@ -7,7 +7,7 @@ vi.mock("./data", () => ({
    feedTitle: (f: number) => (f === 7 ? "The Wire" : "Other"),
 }))
 
-import { buildContent, paintMasthead, stampContentHost, type ArticleRefs } from "./article-view"
+import { buildContent, paintMasthead, stampContentHost, toggleSummary, type ArticleRefs } from "./article-view"
 
 function makeRefs(): ArticleRefs {
    const root = document.createElement("article")
@@ -231,5 +231,231 @@ describe("buildContent inert media", () => {
          (n) => n.tagName.toLowerCase() + (n.className ? "." + n.className : ""),
       )
       expect(kinds).toEqual(["p", "div.srr-media-stub srr-media-stub-audio", "div.srr-media-stub", "img", "p"])
+   })
+})
+
+// D156: an article whose member carries "s" (its summary card) opens on
+// the summary, behind a Summary | Original switch under the headline; one
+// without "s" is exactly today's article.
+describe("the Summary | Original switch (D156)", () => {
+   const base = new URL("https://store.example/")
+   const CARD =
+      '<section data-drr="summary"><p data-drr="lead">Lead sentence.</p>' +
+      '<ul data-drr="points"><li>Point one</li><li>Point two</li></ul>' +
+      '<table data-drr="figures"><tr><th>Memory</th><td>32 GB</td></tr></table>' +
+      '<ol data-drr="steps"><li data-drr="step">Run it<pre data-drr="code"><code>go build ./...</code></pre></li></ol>' +
+      "</section>"
+   const ORIGINAL = "<p>The whole original article.</p>"
+   const summarized: IArticleWire = { f: 1, a: 1, c: ORIGINAL, s: CARD }
+
+   function build(a: IArticleWire, inert = false): HTMLElement {
+      const host = document.createElement("div")
+      host.append(buildContent(a, base, { inert }))
+      return host
+   }
+   const $switch = (h: ParentNode) => h.querySelector<HTMLElement>(".srr-sumswitch")
+   const $tabs = (h: ParentNode) => [...h.querySelectorAll<HTMLButtonElement>('[role="tab"]')]
+   const $pane = (h: ParentNode, name: string) => h.querySelector<HTMLElement>(`.srr-pane[data-pane="${name}"]`)!
+   const selected = (h: ParentNode) => $tabs(h).map((t) => t.getAttribute("aria-selected"))
+
+   it("an article with s opens on Summary", () => {
+      const h = build(summarized)
+      // The switch, then the two panes, in that order: nothing else.
+      expect([...h.children].map((e) => e.className)).toEqual(["srr-sumswitch", "srr-pane", "srr-pane"])
+      expect($switch(h)!.getAttribute("role")).toBe("tablist")
+      expect($tabs(h).map((t) => t.textContent)).toEqual(["Summary", "Original"])
+      expect($tabs(h).every((t) => t.tagName === "BUTTON" && t.type === "button")).toBe(true)
+      expect(selected(h)).toEqual(["true", "false"])
+      expect($pane(h, "summary").hidden).toBe(false)
+      expect($pane(h, "summary").querySelector('[data-drr="lead"]')?.textContent).toBe("Lead sentence.")
+      expect($pane(h, "original").hidden).toBe(true)
+      expect($pane(h, "original").textContent).toBe("The whole original article.")
+   })
+
+   it("an article without s builds exactly today's nodes", () => {
+      // The pre-change fragment, captured before the switch existed: no switch,
+      // no pane, the sanitized article straight in the host — live or inert.
+      const c =
+         '<h1>Own heading</h1><p>Plain <a href="https://news.example/x">link</a></p>' +
+         '<audio src="https://cdn.example/ep.mp3"></audio><img src="assets/ab/0123456789abcdef.jpg" alt="A">'
+      const head =
+         '<h2>Own heading</h2><p>Plain <a href="https://news.example/x" rel="noopener noreferrer">link</a></p>'
+      const img =
+         '<img src="https://store.example/assets/ab/0123456789abcdef.jpg" alt="A" loading="lazy" decoding="async" referrerpolicy="no-referrer">'
+      expect(build({ f: 1, a: 1, c }).innerHTML).toBe(
+         head + '<audio src="https://cdn.example/ep.mp3" controls=""></audio>' + img,
+      )
+      expect(build({ f: 1, a: 1, c }, true).innerHTML).toBe(
+         head + '<div class="srr-media-stub srr-media-stub-audio" aria-hidden="true"></div>' + img,
+      )
+      // An empty summary is no summary.
+      expect(build({ f: 1, a: 1, c, s: "" }).innerHTML).toBe(build({ f: 1, a: 1, c }).innerHTML)
+   })
+
+   it("toggleSummary flips panes and aria-selected", () => {
+      const h = build(summarized)
+      toggleSummary(h)
+      expect(selected(h)).toEqual(["false", "true"])
+      expect([$pane(h, "summary").hidden, $pane(h, "original").hidden]).toEqual([true, false])
+      toggleSummary(h)
+      expect(selected(h)).toEqual(["true", "false"])
+      expect([$pane(h, "summary").hidden, $pane(h, "original").hidden]).toEqual([false, true])
+   })
+
+   it("toggleSummary is a no-op without a switch", () => {
+      const h = build({ f: 1, a: 1, c: ORIGINAL })
+      const before = h.innerHTML
+      toggleSummary(h)
+      expect(h.innerHTML).toBe(before)
+      toggleSummary(document.createElement("div"))
+   })
+
+   it("a click on a tab shows its pane", () => {
+      const h = build(summarized)
+      $tabs(h)[1].click()
+      expect([$pane(h, "summary").hidden, $pane(h, "original").hidden]).toEqual([true, false])
+      // Clicking the tab already shown keeps it shown (a tab, not a toggle).
+      $tabs(h)[1].click()
+      expect(selected(h)).toEqual(["false", "true"])
+      $tabs(h)[0].click()
+      expect([$pane(h, "summary").hidden, $pane(h, "original").hidden]).toEqual([false, true])
+   })
+
+   // A tablist owns ←/→, Home and End: they move between its tabs (selecting
+   // the one they land on) and are claimed with preventDefault, so app.ts's
+   // keymap, which stands down for a claimed key, never steps the article.
+   // Roving tabindex: only the selected tab is in the tab order.
+   it("arrow keys, Home and End move between the tabs and are claimed", () => {
+      const h = build(summarized)
+      document.body.append(h)
+      try {
+         const [sum, orig] = $tabs(h)
+         expect([sum.tabIndex, orig.tabIndex]).toEqual([0, -1])
+         const press = (t: HTMLElement, key: string, mods: KeyboardEventInit = {}) => {
+            const e = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...mods })
+            t.dispatchEvent(e)
+            return e.defaultPrevented
+         }
+         sum.focus()
+         expect(press(sum, "ArrowRight")).toBe(true)
+         expect([selected(h), document.activeElement]).toEqual([["false", "true"], orig])
+         expect([sum.tabIndex, orig.tabIndex]).toEqual([-1, 0])
+         expect([$pane(h, "summary").hidden, $pane(h, "original").hidden]).toEqual([true, false])
+         expect(press(orig, "ArrowLeft")).toBe(true)
+         expect([selected(h), document.activeElement]).toEqual([["true", "false"], sum])
+         // Two tabs: either arrow reaches the other one, wrapping at the ends.
+         expect(press(sum, "ArrowLeft")).toBe(true)
+         expect(document.activeElement).toBe(orig)
+         expect(press(orig, "Home")).toBe(true)
+         expect(document.activeElement).toBe(sum)
+         expect(press(sum, "End")).toBe(true)
+         expect([selected(h), document.activeElement]).toEqual([["false", "true"], orig])
+         // Not the tablist's: other keys, and a modified arrow (Alt+← is the
+         // browser's Back), go on to the page's keymap unclaimed.
+         expect(press(orig, "r")).toBe(false)
+         expect(press(orig, "ArrowLeft", { altKey: true })).toBe(false)
+         expect(selected(h)).toEqual(["false", "true"])
+      } finally {
+         h.remove()
+      }
+   })
+
+   it("a flip that hides the focused element hands focus to the selected tab", () => {
+      const h = build({ f: 1, a: 1, c: '<p>x <a href="https://news.example/x">link</a></p>', s: CARD })
+      document.body.append(h)
+      try {
+         toggleSummary(h)
+         const link = $pane(h, "original").querySelector("a")!
+         link.focus()
+         expect(document.activeElement).toBe(link)
+         toggleSummary(h)
+         expect(document.activeElement).toBe($tabs(h)[0])
+         // Focus outside the hidden pane stays where it is.
+         const outside = document.createElement("button")
+         document.body.append(outside)
+         outside.focus()
+         toggleSummary(h)
+         expect(document.activeElement).toBe(outside)
+         outside.remove()
+      } finally {
+         h.remove()
+      }
+   })
+
+   it("every build opens on Summary, whatever the last one was left on (Review Focus 4)", () => {
+      // The pager pre-renders a neighbour while the reader shows Original:
+      // nothing about the switch outlives the nodes it was built into.
+      const first = build(summarized)
+      toggleSummary(first)
+      expect(selected(build(summarized))).toEqual(["true", "false"])
+      expect(selected(build(summarized, true))).toEqual(["true", "false"])
+   })
+
+   it("the summary pane goes through sanitizeFragment", () => {
+      const s =
+         '<section data-drr="summary"><p data-drr="lead" onclick="x()">Lead</p><script>window.__pwned = 1</script>' +
+         '<a data-drr="links" href="javascript:alert(1)">bad</a><img src="assets/ab/0123456789abcdef.jpg"></section>'
+      const pane = $pane(build({ f: 1, a: 1, c: ORIGINAL, s }), "summary")
+      expect(pane.querySelector("script")).toBeNull()
+      expect(pane.querySelector("[onclick]")).toBeNull()
+      expect(pane.querySelector("a")?.hasAttribute("href")).toBe(false)
+      // A self-hosted key resolves against the store's base, as in the content.
+      expect(pane.querySelector("img")?.getAttribute("src")).toBe(`${base.href}assets/ab/0123456789abcdef.jpg`)
+      // The hooks survive: the reader styles them.
+      expect(pane.querySelector('[data-drr="lead"]')?.textContent).toBe("Lead")
+   })
+
+   it("names each tab's pane and each pane's tab, with ids unique per build", () => {
+      const a = build(summarized)
+      const b = build(summarized)
+      for (const h of [a, b]) {
+         const [sum, orig] = $tabs(h)
+         expect($pane(h, "summary").getAttribute("role")).toBe("tabpanel")
+         expect(sum.getAttribute("aria-controls")).toBe($pane(h, "summary").id)
+         expect(orig.getAttribute("aria-controls")).toBe($pane(h, "original").id)
+         expect($pane(h, "summary").getAttribute("aria-labelledby")).toBe(sum.id)
+         expect($pane(h, "original").getAttribute("aria-labelledby")).toBe(orig.id)
+         expect(sum.getAttribute("aria-keyshortcuts")).toBe("r")
+      }
+      const ids = [a, b].flatMap((h) => [...h.querySelectorAll("[id]")].map((e) => e.id))
+      expect(new Set(ids).size).toBe(ids.length)
+   })
+
+   it("keeps the switch out of the article's language and direction", () => {
+      // The host carries the article's lang and dir=auto (stampContentHost). The
+      // labels are the reader's English, and a dir of their own keeps them out of
+      // dir=auto's first-strong-character scan, which would otherwise read
+      // "Summary" and lay an Arabic article out left to right.
+      document.documentElement.lang = "en"
+      try {
+         const sw = $switch(build(summarized))!
+         expect(sw.getAttribute("dir")).toBe("ltr")
+         expect(sw.getAttribute("lang")).toBe("en")
+      } finally {
+         document.documentElement.removeAttribute("lang")
+      }
+   })
+
+   it("an expired article gets the tombstone, never a switch", () => {
+      const h = build({ f: 1, a: 1, s: CARD } as IArticleWire)
+      expect($switch(h)).toBeNull()
+      expect(h.textContent).toBe("This article is no longer stored")
+   })
+
+   // The article's live media are its original's, whichever pane shows: the
+   // summary's would be a second copy beside the reader's index-paired media
+   // (FEB2's harvest/restore, the player's adopt/rehome, the queue chips), so
+   // they are always the inert stubs the pager's preview uses.
+   it("keeps the original's media live and makes the summary's inert", () => {
+      const s = '<section data-drr="summary"><audio src="https://cdn.example/ep.mp3"></audio></section>'
+      const c = '<p>x</p><audio src="https://cdn.example/ep.mp3"></audio>'
+      const h = build({ f: 1, a: 1, c, s })
+      expect($pane(h, "summary").querySelectorAll("audio")).toHaveLength(0)
+      expect($pane(h, "summary").querySelectorAll(".srr-media-stub")).toHaveLength(1)
+      expect($pane(h, "original").querySelectorAll("audio")).toHaveLength(1)
+      // Inert (the pager's preview): both panes' media are stubs.
+      const p = build({ f: 1, a: 1, c, s }, true)
+      expect(p.querySelectorAll("audio, video")).toHaveLength(0)
+      expect(p.querySelectorAll(".srr-media-stub")).toHaveLength(2)
    })
 })

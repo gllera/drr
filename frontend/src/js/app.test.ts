@@ -4281,6 +4281,67 @@ describe("the mark menu — right-click / long-press on the reader's next pill, 
       }
    })
 
+   // D156: R flips the article on screen between its summary and its
+   // original; on an article without a summary there is nothing to flip.
+   it("R in the reader flips a summarized article between Summary and Original", async () => {
+      nav.fromHash.mockResolvedValue(
+         showFeed({ article: { f: 1, a: 0, p: 0, t: "Title", l: "", c: "<p>body</p>", s: "<p>sum</p>" } }),
+      )
+      await boot()
+      hashTo("#2")
+      await flush()
+      const shown = () =>
+         [...document.querySelectorAll<HTMLElement>(".srr-content .srr-pane")]
+            .filter((p) => !p.hidden)
+            .map((p) => p.dataset.pane)
+      expect(shown()).toEqual(["summary"])
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "r", bubbles: true }))
+      expect(shown()).toEqual(["original"])
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "r", bubbles: true }))
+      expect(shown()).toEqual(["summary"])
+      // Ctrl/⌘/Alt+R is the browser's (reload): not claimed, nothing flips.
+      for (const mod of ["ctrlKey", "metaKey", "altKey"]) {
+         const e = new KeyboardEvent("keydown", { key: "r", bubbles: true, cancelable: true, [mod]: true })
+         document.dispatchEvent(e)
+         expect([mod, e.defaultPrevented, shown()]).toEqual([mod, false, ["summary"]])
+      }
+   })
+
+   // A focused tab owns ←/→ (D156): they switch panes, and the
+   // reader's keymap stands down for the claimed key instead of stepping.
+   it("← on a focused tab selects the other tab and leaves the article where it is", async () => {
+      nav.fromHash.mockResolvedValue(
+         showFeed({
+            has_left: true,
+            has_right: true,
+            article: { f: 1, a: 0, p: 0, t: "Title", l: "", c: "<p>body</p>", s: "<p>sum</p>" },
+         }),
+      )
+      await boot()
+      hashTo("#2")
+      await flush()
+      seedCursor(2)
+      const tabs = [...document.querySelectorAll<HTMLButtonElement>('.srr-content [role="tab"]')]
+      tabs[1].click()
+      tabs[1].focus()
+      tabs[1].dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true, cancelable: true }))
+      expect(tabs.map((t) => t.getAttribute("aria-selected"))).toEqual(["true", "false"])
+      expect(document.activeElement).toBe(tabs[0])
+      expect(nav.left).not.toHaveBeenCalled()
+      expect(nav.right).not.toHaveBeenCalled()
+      expect(document.querySelector(".srr-title")!.textContent).toBe("Title")
+   })
+
+   it("R on an article without a summary changes nothing", async () => {
+      await boot()
+      hashTo("#2")
+      await flush()
+      const before = document.querySelector(".srr-content")!.innerHTML
+      expect(before).toContain("body")
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "r", bubbles: true }))
+      expect(document.querySelector(".srr-content")!.innerHTML).toBe(before)
+   })
+
    it("U in the reader marks the current article unread (the keyboard shortcut)", async () => {
       await boot()
       hashTo("#2")

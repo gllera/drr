@@ -109,15 +109,154 @@ export function stampContentHost(host: HTMLElement, article: IArticleWire): void
 
 // The content nodes. Adopting sanitized nodes directly (rather than an innerHTML
 // string round-trip) is what keeps a prev/next step from re-parsing the article.
+//
+// An article whose member carries `s` (its summary card, D156) gets the
+// Summary | Original switch and two panes instead (summarizedContent), always
+// opening on Summary: the state lives in the nodes built here and nowhere else,
+// so every build — the reader's next landing, a return to an article left on
+// Original, the pager's pre-rendered neighbour — opens on Summary again. One
+// without `s` is exactly the article it was before summaries existed.
 export function buildContent(article: IArticleWire, base: URL, opts: { inert: boolean }): DocumentFragment {
    const frag = document.createDocumentFragment()
    // An article without `c` (absent at runtime despite its string type) gets
    // the "no longer stored" state below instead of the literal "undefined"
    // sanitizeFragment(undefined) would produce.
    if (article.c == null) frag.append(expiredTombstone())
+   else if (article.s) frag.append(...summarizedContent(article.s, article.c, base))
    else frag.append(sanitizeFragment(article.c, base))
    if (opts.inert) makeMediaInert(frag)
    return frag
+}
+
+// Show `host`'s other pane (D156): Summary ⇄ Original, the tabs'
+// aria-selected with them. A no-op on a host without a switch — an article with
+// no summary, the empty state, the tombstone. `host` is the content host the
+// fragment above was adopted into.
+export function toggleSummary(host: ParentNode): void {
+   const shown = host.querySelector<HTMLElement>('.srr-sumtab[aria-selected="true"]')
+   if (shown) showPane(host, shown.dataset.pane === SUMMARY ? ORIGINAL : SUMMARY)
+}
+
+const SUMMARY = "summary"
+const ORIGINAL = "original"
+// The reader's copy is English (operator, 2026-10-25); no reading times.
+const PANES = [
+   { name: SUMMARY, label: "Summary" },
+   { name: ORIGINAL, label: "Original" },
+] as const
+
+// Each build's ids (tab ↔ panel) are its own: the reader and the pager's
+// preview can hold a switch at the same time.
+let switchSeq = 0
+
+// The classes, not the data-pane values, are what this module and the CSS
+// select on: both sanitizers strip `class` from article HTML, so no feed's
+// markup can pose as a pane or a tab.
+//
+// Roving tabindex: only the selected tab is in the tab order (the tablist's
+// arrows reach the other). A pane that hides while holding the focus (a link
+// in the original, then `r`) would drop it to <body>, out of the reader, so it
+// goes to the selected tab instead — without a scroll, which the caller owns.
+function showPane(host: ParentNode, name: string): void {
+   const active = document.activeElement
+   let lost = false
+   for (const p of host.querySelectorAll<HTMLElement>(".srr-pane")) {
+      const hide = p.dataset.pane !== name
+      if (hide && !p.hidden && active && p.contains(active)) lost = true
+      p.hidden = hide
+   }
+   for (const t of host.querySelectorAll<HTMLElement>(".srr-sumtab")) {
+      const on = t.dataset.pane === name
+      t.setAttribute("aria-selected", String(on))
+      t.tabIndex = on ? 0 : -1
+      if (on && lost) t.focus({ preventScroll: true })
+   }
+}
+
+// The tablist owns ←/→ (either reaches the other tab, wrapping) and Home/End,
+// as role="tab" promises: the key selects and focuses the tab it lands on and
+// is claimed with preventDefault, so app.ts's keymap — which stands down for a
+// claimed key — never steps the article from a focused tab. A modified arrow
+// (Alt+← is the browser's Back) and every other key go on to the page.
+function onTabKey(e: KeyboardEvent): void {
+   if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return
+   const sw = e.currentTarget as HTMLElement
+   const tabs = [...sw.querySelectorAll<HTMLElement>(".srr-sumtab")]
+   const at = tabs.indexOf(e.target as HTMLElement)
+   if (at < 0) return
+   const to =
+      e.key === "ArrowLeft"
+         ? (at + tabs.length - 1) % tabs.length
+         : e.key === "ArrowRight"
+           ? (at + 1) % tabs.length
+           : e.key === "Home"
+             ? 0
+             : e.key === "End"
+               ? tabs.length - 1
+               : -1
+   if (to < 0) return
+   e.preventDefault()
+   if (sw.parentNode) showPane(sw.parentNode, tabs[to].dataset.pane!)
+   tabs[to].focus()
+}
+
+// The switch (a tablist of two buttons) and the two panes, the original hidden.
+//
+// The switch is the reader's chrome inside the article's host, which carries
+// the article's lang and dir=auto (stampContentHost), so it declares its own:
+// the reader's language, and ltr — a dir attribute is also what keeps its
+// labels out of dir=auto's first-strong-character scan, which would read
+// "Summary" and lay a right-to-left article out left to right.
+//
+// Media: the original pane is the article as it is without a summary, live
+// media and all, whether shown or hidden — the reader's index-paired media
+// machinery (FEB2's harvest/restore, the player's adopt/rehome, the queue
+// chips, the narration) sees exactly the elements it saw before summaries, and
+// a flip moves none of them. The summary's own media would be a second copy
+// beside them, so they are the inert stubs the pager's preview uses
+// (makeMediaInert), shown or hidden.
+//
+// The two sanitizeFragment calls run one after the other on purpose: it
+// returns its shared template's content, so the first result is adopted into
+// its pane before the second parse reuses the template.
+function summarizedContent(s: string, c: string, base: URL): HTMLElement[] {
+   const n = ++switchSeq
+   const sw = document.createElement("div")
+   sw.className = "srr-sumswitch"
+   sw.setAttribute("role", "tablist")
+   sw.lang = document.documentElement.lang
+   sw.dir = "ltr"
+   sw.addEventListener("keydown", onTabKey)
+   const panes = PANES.map(({ name, label }) => {
+      const tab = document.createElement("button")
+      tab.type = "button"
+      tab.className = "srr-sumtab"
+      tab.id = `srr-sumtab-${n}-${name}`
+      tab.dataset.pane = name
+      tab.setAttribute("role", "tab")
+      tab.setAttribute("aria-controls", `srr-pane-${n}-${name}`)
+      tab.setAttribute("aria-keyshortcuts", "r")
+      tab.setAttribute("aria-selected", String(name === SUMMARY))
+      tab.tabIndex = name === SUMMARY ? 0 : -1
+      tab.textContent = label
+      // A tab, not a toggle: it shows its own pane. The host is wherever the
+      // switch was adopted, read at click time.
+      tab.addEventListener("click", () => {
+         if (sw.parentNode) showPane(sw.parentNode, name)
+      })
+      sw.append(tab)
+      const pane = document.createElement("div")
+      pane.className = "srr-pane"
+      pane.id = `srr-pane-${n}-${name}`
+      pane.dataset.pane = name
+      pane.setAttribute("role", "tabpanel")
+      pane.setAttribute("aria-labelledby", tab.id)
+      pane.hidden = name !== SUMMARY
+      pane.append(sanitizeFragment(name === SUMMARY ? s : c, base))
+      if (name === SUMMARY) makeMediaInert(pane)
+      return pane
+   })
+   return [sw, ...panes]
 }
 
 // A CSS string literal holding exactly `s`. A quote, a backslash or a newline
@@ -145,8 +284,8 @@ function cssString(s: string): string {
 // The stub takes the element's RESTING BOX, not just its place: the handoff in
 // pager.ts swaps this surface for the real one, so a stub of the wrong size would
 // reflow everything below it at exactly the moment the design exists to smooth.
-function makeMediaInert(frag: DocumentFragment): void {
-   for (const m of mediaList(frag)) {
+function makeMediaInert(root: ParentNode): void {
+   for (const m of mediaList(root)) {
       const stub = document.createElement("div")
       stub.className = "srr-media-stub"
       stub.setAttribute("aria-hidden", "true")

@@ -50,7 +50,10 @@ needs the Chromium that `puppeteer` installs under `~/.cache/puppeteer/`.
 - `drr-serve.ts` — `startDrr()`, the per-file serve and its proxy (`FaultProxy`).
 - `harness.ts` — `drr(dir, …args)` (run the binary hermetically), `makeDataDir()`, `drrBin()`,
   `feedServer(routes)` (canned feeds over HTTP at `url`, with `set` and `remove` to change a route
-  between fetches; a `FeedRoute` serves a non-XML body, an image for `#selfhost` say).
+  between fetches; a `FeedRoute` serves a non-XML body, an image for `#selfhost` say),
+  `await setSummary(dir, id, html)` (give a fetched article a summary card, `"s"` in its member,
+  with its isize and its feed's cb kept in step: D156; before any page has asked for it;
+  it loads `node:sqlite` on its first call).
 - `fixtures.ts` — RSS builders: `rssFeed`, `nItems(count, prefix, startIdx?)` (pass a distinct
   `startIdx` per feed so published times are disjoint), `HOSTILE_HTML` (the attack corpus's
   markup), `wavBytes` (a playable audio file).

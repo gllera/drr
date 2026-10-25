@@ -16,6 +16,7 @@ import {
    mediaList,
    paintMasthead,
    stampContentHost,
+   toggleSummary,
    whenMetadata,
    type ArticleRefs,
 } from "./article-view"
@@ -182,6 +183,19 @@ export function paintKeepUnread(canKeep: boolean, unread: boolean): void {
 function scrollReaderTop() {
    window.scrollTo(0, 0)
    d.resetScroll()
+}
+
+// `r` (D156): flip the article on screen between its summary and its
+// original; nothing to flip on one without a summary. Pressed deep in one pane,
+// the switch has scrolled off the top, and the other pane would open wherever
+// the old offset falls in it (past its end, in a short summary): the reader
+// goes back to the top, where the switch and the pane's start are. A tap needs
+// none of this — the switch is on screen to be tapped.
+export function flipSummary(): void {
+   const sw = el.content.querySelector(".srr-sumswitch")
+   if (!sw) return
+   toggleSummary(el.content)
+   if (sw.getBoundingClientRect().top < 0) scrollReaderTop()
 }
 
 // FEB2 — playing media survives prev/next.

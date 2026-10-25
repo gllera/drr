@@ -48,7 +48,7 @@ const VIEWPORTS = [
 ] as const
 
 // The states captured in the desktop pass (a subset of surfaceShots).
-const DESKTOP_SURFACES = new Set(["list", "reader-newest", "reader-rich", "reader-deal"])
+const DESKTOP_SURFACES = new Set(["list", "reader-newest", "reader-rich", "reader-deal", "reader-summary"])
 
 // Surface states reached by setting the real hash (design.ts owns the grammar).
 function surfaceShots(t: DesignTargets): { name: string; state: DesignState }[] {
@@ -64,6 +64,7 @@ function surfaceShots(t: DesignTargets): { name: string; state: DesignState }[] 
    if (t.richPos != null) shots.push({ name: "reader-rich", state: { kind: "reader", pos: t.richPos } })
    if (t.rtlPos != null) shots.push({ name: "reader-rtl", state: { kind: "reader", pos: t.rtlPos } })
    if (t.dealPos != null) shots.push({ name: "reader-deal", state: { kind: "reader", pos: t.dealPos } })
+   if (t.summaryPos != null) shots.push({ name: "reader-summary", state: { kind: "reader", pos: t.summaryPos } })
    return shots
 }
 

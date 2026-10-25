@@ -714,3 +714,43 @@ describe("check at most every", () => {
       }
    })
 })
+
+describe("summarize (D156)", () => {
+   const box = () => $<HTMLInputElement>("#f_summarize")!
+
+   it("saves the Summarize checkbox", async () => {
+      const f = feed({ id: 3 })
+      const fx = stubFetch(snapshot([f]), { "/api/feeds/3": () => json(200, { ok: true }) })
+      await loadOverview()
+      openFeedEditor(f)
+      expect(box().parentElement?.textContent).toBe("Summarize new articles")
+      expect(box().closest(".field")?.querySelector(".hint")?.textContent).toBe(
+         "Each new article gets an AI summary, shown first in the reader.",
+      )
+      expect(box().checked).toBe(false)
+      box().click()
+      buttonByText("Save").click()
+      await vi.waitFor(() => expect(editor()).toBeNull())
+      expect(sent(fx, 1).body.summarize).toBe(true)
+   })
+
+   it("an untouched feed keeps its setting: stored on stays on, off stays off", async () => {
+      const f = feed({ id: 3, summarize: true })
+      const fx = stubFetch(snapshot([f]), { "/api/feeds/3": () => json(200, { ok: true }) })
+      await loadOverview()
+      openFeedEditor(f)
+      expect(box().checked).toBe(true)
+      expect($<HTMLDetailsElement>("details.adv")!.open).toBe(true)
+      buttonByText("Save").click()
+      await vi.waitFor(() => expect(editor()).toBeNull())
+      expect(sent(fx, 1).body.summarize).toBe(true)
+
+      document.body.replaceChildren()
+      const g = stubFetch(snapshot([]), { "/api/feeds": () => json(200, { id: 0 }) })
+      await addFeed()
+      input("f_url").value = "https://example.com/feed"
+      buttonByText("Add feed").click()
+      await vi.waitFor(() => expect(editor()).toBeNull())
+      expect(sent(g, 1).body.summarize).toBe(false)
+   })
+})

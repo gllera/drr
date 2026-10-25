@@ -72,6 +72,44 @@ export function makeDataDir(): string {
    return mkdtempSync(join(tmpdir(), "drr-e2e-"))
 }
 
+// Give article `id` a summary card, `html` (D156): its body member is
+// rewritten with "s" set, as the fetch's summary step stores it, and the
+// row's isize and its feed's cb (Σ isize) move with it, so `drr store check`
+// stays clean. The reader's suites need a member that carries a summary, not
+// the Claude API that writes one. Safe beside a running serve (SQLite's lock),
+// as long as the article was never served: its answer is cached as immutable.
+//
+// node:sqlite (Node 22.13+, still flagged experimental: it prints a warning
+// when loaded) is imported here, on the first call, rather than at the top of
+// this module, which every browser suite loads.
+export async function setSummary(dir: string, id: number, html: string): Promise<void> {
+   const { DatabaseSync } = await import("node:sqlite")
+   const { gunzipSync, gzipSync } = await import("node:zlib")
+   const db = new DatabaseSync(join(dir, "drr.db"))
+   let open = false
+   try {
+      db.exec("PRAGMA busy_timeout = 10000")
+      db.exec("BEGIN IMMEDIATE")
+      open = true
+      const row = db
+         .prepare(
+            "SELECT b.body AS body, a.isize AS isize, a.feed_id AS feed FROM bodies b JOIN articles a USING (id) WHERE id = ?",
+         )
+         .get(id) as { body: Uint8Array; isize: number; feed: number } | undefined
+      if (row === undefined) throw new Error(`setSummary: no article ${id} in ${dir}`)
+      const member = JSON.parse(gunzipSync(row.body).toString("utf8")) as Record<string, unknown>
+      const json = Buffer.from(JSON.stringify({ ...member, s: html }), "utf8")
+      db.prepare("UPDATE bodies SET body = ? WHERE id = ?").run(gzipSync(json), id)
+      db.prepare("UPDATE articles SET isize = ? WHERE id = ?").run(json.length, id)
+      db.prepare("UPDATE feeds SET cb = cb + ? WHERE id = ?").run(json.length - row.isize, row.feed)
+      db.exec("COMMIT")
+      open = false
+   } finally {
+      if (open) db.exec("ROLLBACK")
+      db.close()
+   }
+}
+
 // A non-XML route (e.g. an image #selfhost downloads): explicit body + type.
 export interface FeedRoute {
    body: string | Buffer

@@ -50,6 +50,7 @@ interface FeedFields {
    dedup_days?: number
    dedup_title?: boolean
    check_minutes?: number
+   summarize?: boolean
 }
 
 // checkLabel names a "Check at most every" gap for its chip: whole hours as
@@ -239,6 +240,9 @@ export function openFeedEditor(f: FeedListView | null): HTMLDialogElement {
       value: v.dedup_days ? String(v.dedup_days) : "",
       placeholder: "0",
    })
+   const summarize = h("input", { id: "f_summarize", type: "checkbox" })
+   summarize.checked = !!v.summarize // D156
+   summarize.addEventListener("change", () => drawAdvChips())
    const dedupTitle = h("input", { id: "f_deduptitle", type: "checkbox" })
    dedupTitle.checked = !!v.dedup_title
    // Clamped; empty/NaN → 0 (inherit). Shared by save + the summary chips. The
@@ -334,6 +338,7 @@ export function openFeedEditor(f: FeedListView | null): HTMLDialogElement {
                dedup_days: dedupVal(),
                dedup_title: dedupTitle.checked,
                check_minutes: checkVal(),
+               summarize: summarize.checked,
             }
             save.disabled = true // save re-resolves the URL server-side — it can take a moment
             try {
@@ -362,6 +367,7 @@ export function openFeedEditor(f: FeedListView | null): HTMLDialogElement {
          pipeSteps.some((s) => s.trim()) && "pipe",
          splitScopes(secretsIn.value).length > 0 && "secrets",
          checkVal() > 0 && checkChip(checkVal()),
+         summarize.checked && "summarize",
          days > 0 && `expire ${days}d`,
          dd === -1 ? "dedup off" : dd > 0 && `dedup ${dd}d`,
          dedupTitle.checked && "dedup title",
@@ -389,6 +395,12 @@ export function openFeedEditor(f: FeedListView | null): HTMLDialogElement {
          h("label", {}, "Check at most every"),
          checkChips,
          h("p", { class: "hint" }, "drr decides is the usual schedule. Fetch all and Fetch now still check at once."),
+      ),
+      h(
+         "div",
+         { class: "field" },
+         h("label", { class: "check" }, summarize, "Summarize new articles"),
+         h("p", { class: "hint" }, "Each new article gets an AI summary, shown first in the reader."),
       ),
       h(
          "div",

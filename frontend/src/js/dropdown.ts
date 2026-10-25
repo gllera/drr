@@ -250,6 +250,7 @@ const SHORTCUT_GROUPS: ReadonlyArray<{ title: string; touch?: boolean; rows: Rea
          [["B"], "Save / unsave (★)"],
          [["P"], "Add / remove the enclosure in the playlist"],
          [["U"], "Mark unread"],
+         [["R"], "Summary / original, on a summarized article"],
          [["F"], "Open the original in a new tab"],
          [["+", "-"], "Larger / smaller text"],
       ],

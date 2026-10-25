@@ -68,7 +68,8 @@ it.
 ### The surfaces
 
 `app.ts` (boot, the command mutex `guard`, the session prompt), `effects.ts` (every paint that
-projects `model.ts` atoms), `list.ts` and `empty-state.ts`, `reader.ts` and `article-view.ts`,
+projects `model.ts` atoms), `list.ts` and `empty-state.ts`, `reader.ts` and `article-view.ts` (an article with a summary, `s` in its member, opens on
+its Summary | Original switch, `summarizedContent`; `r` toggles it, D156),
 `menus.ts` and `dropdown.ts` (the settings and mark menus, the reader's cards), `dialog.ts` (the
 one modal mechanism, D127), `picker.ts` (the lane sheet and its two faces, D82–D84, D97),
 `lane-swipe.ts`, `search-ui.ts`, `pager.ts`, `pin-ui.ts` and `pin.ts` (★ Saved articles' assets

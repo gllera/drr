@@ -128,6 +128,7 @@ export interface DesignTargets {
    richPos?: number // the long, element-rich article (typography grounding)
    rtlPos?: number // the right-to-left (Arabic) article
    dealPos?: number // the AI deal card: two offers and an in-store one (D140)
+   summaryPos?: number // an article that opens on its summary card (D156)
    newestPos?: number // the newest article
 }
 
@@ -200,6 +201,8 @@ export function buildPanel(targets: DesignTargets): HTMLElement {
       curated.append(button("Rich article", () => go({ kind: "reader", pos: targets.richPos! })))
    if (targets.rtlPos != null) curated.append(button("RTL article", () => go({ kind: "reader", pos: targets.rtlPos! })))
    if (targets.dealPos != null) curated.append(button("Deal card", () => go({ kind: "reader", pos: targets.dealPos! })))
+   if (targets.summaryPos != null)
+      curated.append(button("Summary", () => go({ kind: "reader", pos: targets.summaryPos! })))
    if (curated.childElementCount === 1) curated.append(disabledNote("run `make design-fixture`"))
 
    const transients = group(

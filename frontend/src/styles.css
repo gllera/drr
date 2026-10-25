@@ -1629,6 +1629,133 @@ body.srr-playing .srr-snackbar {
    margin: 1.5em 0;
 }
 
+/* The Summary | Original switch (D156, layout B): an article whose
+   member carries a summary opens on it, with this two-segment control under the
+   headline (article-view.ts summarizedContent builds it as the content host's
+   first child). The shown pane's segment takes the ink; sans and semibold like
+   the reader's other controls, and a thumb's height. The title row's 1.4rem is
+   the space above it, and the same below. No overflow: hidden on the track — it would clip the
+   focus ring — so each end segment rounds its own outer corners instead. */
+.srr-sumswitch {
+   display: flex;
+   margin: 0 0 1.4rem;
+   border: 1px solid var(--border);
+   border-radius: 9px;
+   font-family: var(--font-sans);
+   font-size: 0.8125rem;
+   font-weight: 600;
+   line-height: 1;
+   hyphens: manual;
+}
+/* Above the phone column a full-measure track is a 680px bar for two words:
+   it keeps a thumb-sized pair at the column's start instead. */
+@media (min-width: 501px) {
+   .srr-sumswitch {
+      max-width: 22rem;
+   }
+}
+.srr-sumtab {
+   flex: 1;
+   min-height: 2.5rem;
+   padding: 0 0.75rem;
+   border: 0;
+   background: var(--surface-raised);
+   color: var(--fg-2);
+   font: inherit;
+   cursor: pointer;
+   &:first-child {
+      border-radius: 8px 0 0 8px;
+   }
+   &:last-child {
+      border-radius: 0 8px 8px 0;
+   }
+   & + & {
+      border-left: 1px solid var(--border);
+   }
+   &[aria-selected="true"] {
+      background: var(--fg);
+      color: var(--bg);
+      cursor: default;
+   }
+}
+/* A pane's first child sits flush, as the article's own first child does in
+   the host (`.srr-content > :first-child`): Original is the article exactly as
+   it is without a summary. */
+.srr-content > .srr-pane > :first-child {
+   margin-top: 0;
+}
+
+/* The summary card's hooks (D156): set by the stored `summary`
+   transform's template (backend/mod/sanitize.go reDrrHook) and styled ONLY in
+   the summary pane — a feed's own article can carry the same hooks through
+   #sanitize, and must not turn into a summary card. Layout B is plain prose,
+   no box: the lead leads, the points and steps are the prose's lists, the
+   figures a quiet label | value table between hairlines, the links a footer.
+   Scoped `.srr-pane[data-pane="summary"] [data-drr=…]` (0,3,0), which beats the
+   prose element rules (`.srr-content p`, `& table`, `& th`: 0,1,1). */
+.srr-pane[data-pane="summary"] [data-drr="lead"] {
+   font-weight: 600;
+   margin: 0 0 1em;
+}
+.srr-pane[data-pane="summary"] [data-drr="summary"] > img {
+   display: block;
+   margin: 0 0 1em;
+}
+.srr-pane[data-pane="summary"] [data-drr="points"] {
+   margin: 0 0 1.25em;
+}
+.srr-pane[data-pane="summary"] [data-drr="points"] > li {
+   margin: 0 0 0.4em;
+}
+.srr-pane[data-pane="summary"] [data-drr="figures"] {
+   display: table;
+   width: 100%;
+   margin: 0 0 1.25em;
+   & :is(th, td) {
+      padding: 0.45rem 1rem 0.45rem 0;
+      border: 0;
+      border-top: 1px solid var(--faint);
+      background: none;
+      text-align: left;
+      vertical-align: top;
+   }
+   & tr:last-child > * {
+      border-bottom: 1px solid var(--faint);
+   }
+   /* The label column, whether the template writes it as <th> or <td>. */
+   & tr > :first-child {
+      width: 42%;
+      font-weight: 400;
+      color: var(--fg-2);
+   }
+   & tr > :not(:first-child) {
+      font-weight: 600;
+      padding-right: 0;
+   }
+}
+.srr-pane[data-pane="summary"] [data-drr="steps"] {
+   margin: 0 0 1.25em;
+}
+.srr-pane[data-pane="summary"] [data-drr="step"] {
+   margin: 0 0 0.75em;
+}
+.srr-pane[data-pane="summary"] [data-drr="step"] > [data-drr="code"] {
+   margin: 0.5em 0 0;
+}
+.srr-pane[data-pane="summary"] [data-drr="links"] {
+   font-size: 0.875em;
+   color: var(--fg-2);
+   margin: 1.25em 0 0;
+   padding: 0.75em 0 0;
+   border-top: 1px solid var(--faint);
+   &:is(ul, ol) {
+      list-style: none;
+   }
+   & li {
+      margin: 0 0 0.35em;
+   }
+}
+
 /* The floating controls (D97) — iOS 26's floating, scroll-minimising bars in
    place of the full-width bottom bar. .srr-toolbar is an invisible layer fixed
    to the bottom of the screen: no fill, no border, pointer-events: none, so
