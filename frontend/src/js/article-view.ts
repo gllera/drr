@@ -57,6 +57,10 @@ export function paintMasthead(
    // Titleless feeds (Telegram-style: the title is just the content's first line)
    // hide the <h1> so the body isn't shown twice.
    refs.root.classList.toggle("srr-reader-titleless", !!feed?.nt)
+   // An article that opens on its summary shows the kicker's Summary toggle,
+   // whose column the kicker reserves (D168): on the pager's preview
+   // too, which has no actions, so its kicker breaks where the reader's does.
+   refs.root.classList.toggle("srr-reader-summarized", hasSummary(article))
    // Key the masthead to the article's source color (same ramp as the list rails).
    stampSrc(refs.root, article.f)
    // The kicker is the source and the dateline; the feed's tag is not shown
@@ -110,12 +114,14 @@ export function stampContentHost(host: HTMLElement, article: IArticleWire): void
 // The content nodes. Adopting sanitized nodes directly (rather than an innerHTML
 // string round-trip) is what keeps a prev/next step from re-parsing the article.
 //
-// An article whose member carries `s` (its summary card, D156) gets the
-// Summary | Original switch and two panes instead (summarizedContent), always
-// opening on Summary: the state lives in the nodes built here and nowhere else,
-// so every build — the reader's next landing, a return to an article left on
-// Original, the pager's pre-rendered neighbour — opens on Summary again. One
-// without `s` is exactly the article it was before summaries existed.
+// An article whose member carries `s` (its summary card, D156) gets two panes
+// instead (summarizedContent), always opening on Summary: the state lives in
+// the nodes built here and nowhere else, so every build — the reader's next
+// landing, a return to an article left on Original, the pager's pre-rendered
+// neighbour — opens on Summary again. The switch is the kicker's Summary
+// toggle (D168), which reads and flips them through summaryShown and
+// toggleSummary. One without `s` is exactly the article it was before
+// summaries existed.
 //
 // A digest edition, whose member carries its window's ids as `dw`
 // (D167), gets its action after the body (digestAction).
@@ -144,8 +150,8 @@ export function digestReadLabel(n: number, done: boolean): string {
 // reader's; built here so the pager's inert preview lays it out exactly as the
 // reader does. Its classes are ours: both sanitizers strip `class` from
 // article HTML, so no feed's markup can pose as it. Reader chrome inside the
-// article's host, so it declares its own lang and dir, as the summary switch
-// does.
+// article's host, so it declares its own lang and dir: a dir attribute also
+// keeps its English out of the host's dir=auto scan.
 function digestAction(n: number): HTMLElement {
    const box = document.createElement("div")
    box.className = "srr-digest-read"
@@ -160,36 +166,28 @@ function digestAction(n: number): HTMLElement {
    return box
 }
 
-// Show `host`'s other pane (D156): Summary ⇄ Original, the tabs'
-// aria-selected with them. A no-op on a host without a switch — an article with
-// no summary, the empty state, the tombstone. `host` is the content host the
-// fragment above was adopted into.
-export function toggleSummary(host: ParentNode): void {
-   const shown = host.querySelector<HTMLElement>('.srr-sumtab[aria-selected="true"]')
-   if (shown) showPane(host, shown.dataset.pane === SUMMARY ? ORIGINAL : SUMMARY)
+// Whether buildContent gives the article its two panes: a summary, and the
+// original it summarizes (an expired article gets the tombstone instead).
+function hasSummary(article: IArticleWire): boolean {
+   return article.c != null && !!article.s
 }
 
-const SUMMARY = "summary"
-const ORIGINAL = "original"
-// The reader's copy is English (operator, 2026-10-25); no reading times.
-const PANES = [
-   { name: SUMMARY, label: "Summary" },
-   { name: ORIGINAL, label: "Original" },
-] as const
+// summaryShown is whether `host` shows its summary pane, or null on a host
+// without one: an article with no summary, the empty state, the tombstone.
+export function summaryShown(host: ParentNode): boolean | null {
+   const pane = host.querySelector<HTMLElement>(`.srr-pane[data-pane="${SUMMARY}"]`)
+   return pane ? !pane.hidden : null
+}
 
-// Each build's ids (tab ↔ panel) are its own: the reader and the pager's
-// preview can hold a switch at the same time.
-let switchSeq = 0
-
-// The classes, not the data-pane values, are what this module and the CSS
-// select on: both sanitizers strip `class` from article HTML, so no feed's
-// markup can pose as a pane or a tab.
-//
-// Roving tabindex: only the selected tab is in the tab order (the tablist's
-// arrows reach the other). A pane that hides while holding the focus (a link
-// in the original, then `r`) would drop it to <body>, out of the reader, so it
-// goes to the selected tab instead — without a scroll, which the caller owns.
-function showPane(host: ParentNode, name: string): void {
+// Show `host`'s other pane (D156): Summary ⇄ Original; a no-op on a host
+// without a summary. `host` is the content host the fragment above was adopted
+// into. A pane that hides while holding the focus (a link in the original,
+// then `r`) would drop it to <body>, out of the reader, so it goes to
+// `focusTo`, the toggle, instead — without a scroll, which the caller owns.
+export function toggleSummary(host: ParentNode, focusTo: HTMLElement): void {
+   const shown = summaryShown(host)
+   if (shown === null) return
+   const name = shown ? ORIGINAL : SUMMARY
    const active = document.activeElement
    let lost = false
    for (const p of host.querySelectorAll<HTMLElement>(".srr-pane")) {
@@ -197,48 +195,18 @@ function showPane(host: ParentNode, name: string): void {
       if (hide && !p.hidden && active && p.contains(active)) lost = true
       p.hidden = hide
    }
-   for (const t of host.querySelectorAll<HTMLElement>(".srr-sumtab")) {
-      const on = t.dataset.pane === name
-      t.setAttribute("aria-selected", String(on))
-      t.tabIndex = on ? 0 : -1
-      if (on && lost) t.focus({ preventScroll: true })
-   }
+   if (lost) focusTo.focus({ preventScroll: true })
 }
 
-// The tablist owns ←/→ (either reaches the other tab, wrapping) and Home/End,
-// as role="tab" promises: the key selects and focuses the tab it lands on and
-// is claimed with preventDefault, so app.ts's keymap — which stands down for a
-// claimed key — never steps the article from a focused tab. A modified arrow
-// (Alt+← is the browser's Back) and every other key go on to the page.
-function onTabKey(e: KeyboardEvent): void {
-   if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return
-   const sw = e.currentTarget as HTMLElement
-   const tabs = [...sw.querySelectorAll<HTMLElement>(".srr-sumtab")]
-   const at = tabs.indexOf(e.target as HTMLElement)
-   if (at < 0) return
-   const to =
-      e.key === "ArrowLeft"
-         ? (at + tabs.length - 1) % tabs.length
-         : e.key === "ArrowRight"
-           ? (at + 1) % tabs.length
-           : e.key === "Home"
-             ? 0
-             : e.key === "End"
-               ? tabs.length - 1
-               : -1
-   if (to < 0) return
-   e.preventDefault()
-   if (sw.parentNode) showPane(sw.parentNode, tabs[to].dataset.pane!)
-   tabs[to].focus()
-}
+const SUMMARY = "summary"
+const ORIGINAL = "original"
 
-// The switch (a tablist of two buttons) and the two panes, the original hidden.
+// The two panes, the original hidden, and nothing else: the kicker's toggle
+// says which shows, so the summary pane is the card alone (D170).
 //
-// The switch is the reader's chrome inside the article's host, which carries
-// the article's lang and dir=auto (stampContentHost), so it declares its own:
-// the reader's language, and ltr — a dir attribute is also what keeps its
-// labels out of dir=auto's first-strong-character scan, which would read
-// "Summary" and lay a right-to-left article out left to right.
+// The classes, not the data-pane values, are what this module and the CSS
+// select on: both sanitizers strip `class` from article HTML, so no feed's
+// markup can pose as a pane.
 //
 // Media: the original pane is the article as it is without a summary, live
 // media and all, whether shown or hidden — the reader's index-paired media
@@ -252,43 +220,15 @@ function onTabKey(e: KeyboardEvent): void {
 // returns its shared template's content, so the first result is adopted into
 // its pane before the second parse reuses the template.
 function summarizedContent(s: string, c: string, base: URL): HTMLElement[] {
-   const n = ++switchSeq
-   const sw = document.createElement("div")
-   sw.className = "srr-sumswitch"
-   sw.setAttribute("role", "tablist")
-   sw.lang = document.documentElement.lang
-   sw.dir = "ltr"
-   sw.addEventListener("keydown", onTabKey)
-   const panes = PANES.map(({ name, label }) => {
-      const tab = document.createElement("button")
-      tab.type = "button"
-      tab.className = "srr-sumtab"
-      tab.id = `srr-sumtab-${n}-${name}`
-      tab.dataset.pane = name
-      tab.setAttribute("role", "tab")
-      tab.setAttribute("aria-controls", `srr-pane-${n}-${name}`)
-      tab.setAttribute("aria-keyshortcuts", "r")
-      tab.setAttribute("aria-selected", String(name === SUMMARY))
-      tab.tabIndex = name === SUMMARY ? 0 : -1
-      tab.textContent = label
-      // A tab, not a toggle: it shows its own pane. The host is wherever the
-      // switch was adopted, read at click time.
-      tab.addEventListener("click", () => {
-         if (sw.parentNode) showPane(sw.parentNode, name)
-      })
-      sw.append(tab)
+   return [SUMMARY, ORIGINAL].map((name) => {
       const pane = document.createElement("div")
       pane.className = "srr-pane"
-      pane.id = `srr-pane-${n}-${name}`
       pane.dataset.pane = name
-      pane.setAttribute("role", "tabpanel")
-      pane.setAttribute("aria-labelledby", tab.id)
       pane.hidden = name !== SUMMARY
       pane.append(sanitizeFragment(name === SUMMARY ? s : c, base))
       if (name === SUMMARY) makeMediaInert(pane)
       return pane
    })
-   return [sw, ...panes]
 }
 
 // A CSS string literal holding exactly `s`. A quote, a backslash or a newline

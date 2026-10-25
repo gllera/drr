@@ -480,9 +480,10 @@ and `summary_off` say why. A preview summarizes only
 when asked, whatever the feed's setting; the reader's feed-editor preview never does. Try the
 transform on a sample of real articles, tutorials and a teaser-only feed included, before ticking feeds.
 
-**Seeing it.** An article with a summary opens in the reader on a **Summary | Original** switch
-under the headline; `r` toggles it (the arrows, Home and End move between the tabs), and
-every article opens on Summary. The original's audio and video stay live while it is hidden, as
+**Seeing it.** An article with a summary opens in the reader on its summary, with a
+**Summary** toggle first among the article's actions on the kicker line (filled while the summary
+shows); a tap or `r` shows the original and back, and every article opens on
+Summary. The original's audio and video stay live while it is hidden, as
 they are without a summary; the summary's own audio and video are always inert placeholders,
 shown or hidden (its pictures are real). MCP `drr_get_article` returns the summary beside the
 content, and `drr_list_articles` excerpts come from it when there is one. `/api/overview` and `drr_overview`

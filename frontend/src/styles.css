@@ -250,6 +250,7 @@ video {
    accent — the unread dot. The kicker's glyph is the article's state; the row's
    is the act on offer (its check on an unread row), on purpose. ↗ is the
    open-in-a-new-window arrow. */
+.srr-summary-toggle-icon,
 .srr-save-icon,
 .srr-keep-unread-icon,
 .srr-open-original-icon {
@@ -272,6 +273,27 @@ video {
 }
 .srr-keep-unread[aria-pressed="true"] .srr-keep-unread-check {
    display: none;
+}
+/* The Summary toggle (D168) leads the actions on an article with a
+   summary (the root's srr-reader-summarized, article-view.paintMasthead), and
+   the kicker reserves its column there, on the pager's preview too, so the two
+   kickers still break alike. Its glyph is the article's state like the others':
+   the card outlined on the original, filled accent with page-coloured lines
+   while the summary shows. */
+.srr-reader.srr-reader-summarized {
+   --article-actions-w: calc(4 * var(--article-actions-col));
+}
+.srr-reader:not(.srr-reader-summarized) .srr-summary-toggle {
+   display: none;
+}
+.srr-summary-toggle[aria-pressed="true"] {
+   color: var(--accent);
+   & rect {
+      fill: currentColor;
+   }
+   & path {
+      stroke: var(--bg);
+   }
 }
 
 .srr-title {
@@ -1629,55 +1651,6 @@ body.srr-playing .srr-snackbar {
    margin: 1.5em 0;
 }
 
-/* The Summary | Original switch (D156, layout B): an article whose
-   member carries a summary opens on it, with this two-segment control under the
-   headline (article-view.ts summarizedContent builds it as the content host's
-   first child). The shown pane's segment takes the ink; sans and semibold like
-   the reader's other controls, and a thumb's height. The title row's 1.4rem is
-   the space above it, and the same below. No overflow: hidden on the track — it would clip the
-   focus ring — so each end segment rounds its own outer corners instead. */
-.srr-sumswitch {
-   display: flex;
-   margin: 0 0 1.4rem;
-   border: 1px solid var(--border);
-   border-radius: 9px;
-   font-family: var(--font-sans);
-   font-size: 0.8125rem;
-   font-weight: 600;
-   line-height: 1;
-   hyphens: manual;
-}
-/* Above the phone column a full-measure track is a 680px bar for two words:
-   it keeps a thumb-sized pair at the column's start instead. */
-@media (min-width: 501px) {
-   .srr-sumswitch {
-      max-width: 22rem;
-   }
-}
-.srr-sumtab {
-   flex: 1;
-   min-height: 2.5rem;
-   padding: 0 0.75rem;
-   border: 0;
-   background: var(--surface-raised);
-   color: var(--fg-2);
-   font: inherit;
-   cursor: pointer;
-   &:first-child {
-      border-radius: 8px 0 0 8px;
-   }
-   &:last-child {
-      border-radius: 0 8px 8px 0;
-   }
-   & + & {
-      border-left: 1px solid var(--border);
-   }
-   &[aria-selected="true"] {
-      background: var(--fg);
-      color: var(--bg);
-      cursor: default;
-   }
-}
 /* A pane's first child sits flush, as the article's own first child does in
    the host (`.srr-content > :first-child`): Original is the article exactly as
    it is without a summary. */
@@ -1688,7 +1661,7 @@ body.srr-playing .srr-snackbar {
 /* A digest edition's action (D167): after the body, one press marks
    every article of the edition's window read (article-view.ts digestAction,
    digest-read.ts). Reader chrome, not prose: sans and semibold like the
-   summary switch, a thumb's height on the raised surface, a hairline between
+   reader's other controls, a thumb's height on the raised surface, a hairline between
    it and the edition's last story. Done, it reads muted and takes no pointer;
    it stays in the tab order (aria-disabled, not disabled). It sits below the
    body, so no state of it moves the headline or the text above. */

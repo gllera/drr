@@ -12,6 +12,7 @@ import {
    digestReadLabel,
    paintMasthead,
    stampContentHost,
+   summaryShown,
    toggleSummary,
    type ArticleRefs,
 } from "./article-view"
@@ -92,6 +93,18 @@ describe("paintMasthead", () => {
       paintMasthead(pager, { f: 7, a: 1, t: "Headline", l: "https://ex.com/a", c: "" }, undefined, base)
       expect(pager.title.textContent).toBe("Headline")
       expect(pager.root.querySelector("[href]")).toBeNull()
+   })
+
+   // D168: an article that opens on a summary marks the root, which
+   // shows the kicker's Summary toggle and reserves its column, on the reader
+   // and on the pager's preview alike; an expired one (no `c`) shows no summary.
+   it("marks an article with a summary on the root, and clears the mark for the next without one", () => {
+      paintMasthead(refs, { f: 7, a: 0, c: "<p>x</p>", s: "<p>sum</p>" }, undefined, base)
+      expect(refs.root.classList.contains("srr-reader-summarized")).toBe(true)
+      paintMasthead(refs, { f: 7, a: 0, c: "<p>x</p>" }, undefined, base)
+      expect(refs.root.classList.contains("srr-reader-summarized")).toBe(false)
+      paintMasthead(refs, { f: 7, a: 0, s: "<p>sum</p>" } as IArticleWire, undefined, base)
+      expect(refs.root.classList.contains("srr-reader-summarized")).toBe(false)
    })
 
    it("marks a titleless feed on the root", () => {
@@ -242,9 +255,10 @@ describe("buildContent inert media", () => {
 })
 
 // D156: an article whose member carries "s" (its summary card) opens on
-// the summary, behind a Summary | Original switch under the headline; one
-// without "s" is exactly today's article.
-describe("the Summary | Original switch (D156)", () => {
+// the summary; one without "s" is exactly today's article. The switch is the
+// kicker's Summary toggle (D168), outside the content: the content
+// holds the two panes and nothing else (D170).
+describe("the summary and original panes (D156, D168)", () => {
    const base = new URL("https://store.example/")
    const CARD =
       '<section data-drr="summary"><p data-drr="lead">Lead sentence.</p>' +
@@ -260,23 +274,21 @@ describe("the Summary | Original switch (D156)", () => {
       host.append(buildContent(a, base, { inert }))
       return host
    }
-   const $switch = (h: ParentNode) => h.querySelector<HTMLElement>(".srr-sumswitch")
-   const $tabs = (h: ParentNode) => [...h.querySelectorAll<HTMLButtonElement>('[role="tab"]')]
    const $pane = (h: ParentNode, name: string) => h.querySelector<HTMLElement>(`.srr-pane[data-pane="${name}"]`)!
-   const selected = (h: ParentNode) => $tabs(h).map((t) => t.getAttribute("aria-selected"))
+   const shown = (h: ParentNode) => [$pane(h, "summary").hidden, $pane(h, "original").hidden].map((x) => !x)
 
-   it("an article with s opens on Summary", () => {
+   it("an article with s opens on Summary: the two panes, the summary's the card alone", () => {
       const h = build(summarized)
-      // The switch, then the two panes, in that order: nothing else.
-      expect([...h.children].map((e) => e.className)).toEqual(["srr-sumswitch", "srr-pane", "srr-pane"])
-      expect($switch(h)!.getAttribute("role")).toBe("tablist")
-      expect($tabs(h).map((t) => t.textContent)).toEqual(["Summary", "Original"])
-      expect($tabs(h).every((t) => t.tagName === "BUTTON" && t.type === "button")).toBe(true)
-      expect(selected(h)).toEqual(["true", "false"])
-      expect($pane(h, "summary").hidden).toBe(false)
+      expect([...h.children].map((e) => e.className)).toEqual(["srr-pane", "srr-pane"])
+      expect([...h.children].map((e) => (e as HTMLElement).dataset.pane)).toEqual(["summary", "original"])
+      expect(h.querySelector('[role="tab"], [role="tablist"], [role="tabpanel"]')).toBeNull()
+      expect(shown(h)).toEqual([true, false])
+      // No label before the card (D170): the toggle says which pane
+      // shows, and the summary pane is the card as the transform rendered it.
+      expect([...$pane(h, "summary").children].map((e) => e.getAttribute("data-drr"))).toEqual(["summary"])
       expect($pane(h, "summary").querySelector('[data-drr="lead"]')?.textContent).toBe("Lead sentence.")
-      expect($pane(h, "original").hidden).toBe(true)
       expect($pane(h, "original").textContent).toBe("The whole original article.")
+      expect(summaryShown(h)).toBe(true)
    })
 
    it("an article without s builds exactly today's nodes", () => {
@@ -297,105 +309,59 @@ describe("the Summary | Original switch (D156)", () => {
       )
       // An empty summary is no summary.
       expect(build({ f: 1, a: 1, c, s: "" }).innerHTML).toBe(build({ f: 1, a: 1, c }).innerHTML)
+      expect(summaryShown(build({ f: 1, a: 1, c }))).toBeNull()
    })
 
-   it("toggleSummary flips panes and aria-selected", () => {
+   it("toggleSummary flips the panes, and summaryShown follows", () => {
       const h = build(summarized)
-      toggleSummary(h)
-      expect(selected(h)).toEqual(["false", "true"])
-      expect([$pane(h, "summary").hidden, $pane(h, "original").hidden]).toEqual([true, false])
-      toggleSummary(h)
-      expect(selected(h)).toEqual(["true", "false"])
-      expect([$pane(h, "summary").hidden, $pane(h, "original").hidden]).toEqual([false, true])
+      const to = document.createElement("button")
+      toggleSummary(h, to)
+      expect([shown(h), summaryShown(h)]).toEqual([[false, true], false])
+      toggleSummary(h, to)
+      expect([shown(h), summaryShown(h)]).toEqual([[true, false], true])
    })
 
-   it("toggleSummary is a no-op without a switch", () => {
+   it("toggleSummary is a no-op without a summary", () => {
       const h = build({ f: 1, a: 1, c: ORIGINAL })
       const before = h.innerHTML
-      toggleSummary(h)
+      toggleSummary(h, document.createElement("button"))
       expect(h.innerHTML).toBe(before)
-      toggleSummary(document.createElement("div"))
+      toggleSummary(document.createElement("div"), document.createElement("button"))
    })
 
-   it("a click on a tab shows its pane", () => {
-      const h = build(summarized)
-      $tabs(h)[1].click()
-      expect([$pane(h, "summary").hidden, $pane(h, "original").hidden]).toEqual([true, false])
-      // Clicking the tab already shown keeps it shown (a tab, not a toggle).
-      $tabs(h)[1].click()
-      expect(selected(h)).toEqual(["false", "true"])
-      $tabs(h)[0].click()
-      expect([$pane(h, "summary").hidden, $pane(h, "original").hidden]).toEqual([false, true])
-   })
-
-   // A tablist owns ←/→, Home and End: they move between its tabs (selecting
-   // the one they land on) and are claimed with preventDefault, so app.ts's
-   // keymap, which stands down for a claimed key, never steps the article.
-   // Roving tabindex: only the selected tab is in the tab order.
-   it("arrow keys, Home and End move between the tabs and are claimed", () => {
-      const h = build(summarized)
-      document.body.append(h)
-      try {
-         const [sum, orig] = $tabs(h)
-         expect([sum.tabIndex, orig.tabIndex]).toEqual([0, -1])
-         const press = (t: HTMLElement, key: string, mods: KeyboardEventInit = {}) => {
-            const e = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...mods })
-            t.dispatchEvent(e)
-            return e.defaultPrevented
-         }
-         sum.focus()
-         expect(press(sum, "ArrowRight")).toBe(true)
-         expect([selected(h), document.activeElement]).toEqual([["false", "true"], orig])
-         expect([sum.tabIndex, orig.tabIndex]).toEqual([-1, 0])
-         expect([$pane(h, "summary").hidden, $pane(h, "original").hidden]).toEqual([true, false])
-         expect(press(orig, "ArrowLeft")).toBe(true)
-         expect([selected(h), document.activeElement]).toEqual([["true", "false"], sum])
-         // Two tabs: either arrow reaches the other one, wrapping at the ends.
-         expect(press(sum, "ArrowLeft")).toBe(true)
-         expect(document.activeElement).toBe(orig)
-         expect(press(orig, "Home")).toBe(true)
-         expect(document.activeElement).toBe(sum)
-         expect(press(sum, "End")).toBe(true)
-         expect([selected(h), document.activeElement]).toEqual([["false", "true"], orig])
-         // Not the tablist's: other keys, and a modified arrow (Alt+← is the
-         // browser's Back), go on to the page's keymap unclaimed.
-         expect(press(orig, "r")).toBe(false)
-         expect(press(orig, "ArrowLeft", { altKey: true })).toBe(false)
-         expect(selected(h)).toEqual(["false", "true"])
-      } finally {
-         h.remove()
-      }
-   })
-
-   it("a flip that hides the focused element hands focus to the selected tab", () => {
+   // A pane that hides while holding the focus (a link in the original, then
+   // `r`) would drop it to <body>, out of the reader: it goes to the toggle.
+   it("a flip that hides the focused element hands focus to the toggle", () => {
       const h = build({ f: 1, a: 1, c: '<p>x <a href="https://news.example/x">link</a></p>', s: CARD })
-      document.body.append(h)
+      const toggle = document.createElement("button")
+      document.body.append(h, toggle)
       try {
-         toggleSummary(h)
+         toggleSummary(h, toggle)
          const link = $pane(h, "original").querySelector("a")!
          link.focus()
          expect(document.activeElement).toBe(link)
-         toggleSummary(h)
-         expect(document.activeElement).toBe($tabs(h)[0])
+         toggleSummary(h, toggle)
+         expect(document.activeElement).toBe(toggle)
          // Focus outside the hidden pane stays where it is.
          const outside = document.createElement("button")
          document.body.append(outside)
          outside.focus()
-         toggleSummary(h)
+         toggleSummary(h, toggle)
          expect(document.activeElement).toBe(outside)
          outside.remove()
       } finally {
          h.remove()
+         toggle.remove()
       }
    })
 
    it("every build opens on Summary, whatever the last one was left on (Review Focus 4)", () => {
       // The pager pre-renders a neighbour while the reader shows Original:
-      // nothing about the switch outlives the nodes it was built into.
+      // nothing about the panes outlives the nodes they were built into.
       const first = build(summarized)
-      toggleSummary(first)
-      expect(selected(build(summarized))).toEqual(["true", "false"])
-      expect(selected(build(summarized, true))).toEqual(["true", "false"])
+      toggleSummary(first, document.createElement("button"))
+      expect(summaryShown(build(summarized))).toBe(true)
+      expect(summaryShown(build(summarized, true))).toBe(true)
    })
 
    it("the summary pane goes through sanitizeFragment", () => {
@@ -412,40 +378,17 @@ describe("the Summary | Original switch (D156)", () => {
       expect(pane.querySelector('[data-drr="lead"]')?.textContent).toBe("Lead")
    })
 
-   it("names each tab's pane and each pane's tab, with ids unique per build", () => {
-      const a = build(summarized)
-      const b = build(summarized)
-      for (const h of [a, b]) {
-         const [sum, orig] = $tabs(h)
-         expect($pane(h, "summary").getAttribute("role")).toBe("tabpanel")
-         expect(sum.getAttribute("aria-controls")).toBe($pane(h, "summary").id)
-         expect(orig.getAttribute("aria-controls")).toBe($pane(h, "original").id)
-         expect($pane(h, "summary").getAttribute("aria-labelledby")).toBe(sum.id)
-         expect($pane(h, "original").getAttribute("aria-labelledby")).toBe(orig.id)
-         expect(sum.getAttribute("aria-keyshortcuts")).toBe("r")
-      }
-      const ids = [a, b].flatMap((h) => [...h.querySelectorAll("[id]")].map((e) => e.id))
-      expect(new Set(ids).size).toBe(ids.length)
+   // The host carries the article's lang and dir=auto (stampContentHost): with
+   // no reader chrome in it (D170), nothing of the reader's English
+   // declares its own lang or dir there, and dir=auto reads the article.
+   it("puts no reader chrome of its own language or direction in the host", () => {
+      expect(build(summarized).querySelectorAll("[lang], [dir]")).toHaveLength(0)
    })
 
-   it("keeps the switch out of the article's language and direction", () => {
-      // The host carries the article's lang and dir=auto (stampContentHost). The
-      // labels are the reader's English, and a dir of their own keeps them out of
-      // dir=auto's first-strong-character scan, which would otherwise read
-      // "Summary" and lay an Arabic article out left to right.
-      document.documentElement.lang = "en"
-      try {
-         const sw = $switch(build(summarized))!
-         expect(sw.getAttribute("dir")).toBe("ltr")
-         expect(sw.getAttribute("lang")).toBe("en")
-      } finally {
-         document.documentElement.removeAttribute("lang")
-      }
-   })
-
-   it("an expired article gets the tombstone, never a switch", () => {
+   it("an expired article gets the tombstone, never a pane", () => {
       const h = build({ f: 1, a: 1, s: CARD } as IArticleWire)
-      expect($switch(h)).toBeNull()
+      expect(h.querySelector(".srr-pane")).toBeNull()
+      expect(summaryShown(h)).toBeNull()
       expect(h.textContent).toBe("This article is no longer stored")
    })
 

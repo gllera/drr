@@ -89,14 +89,25 @@ describe("the skeleton placeholder (D128)", () => {
    // D132): the masthead's, beside the headline row, which is plain text
    // (no link to miss into), and out of the floating controls, whose DOM order
    // is every surface's row.
-   it("puts Keep unread, ★ and Open original beside the plain headline row, out of the floating controls", () => {
+   it("puts the Summary toggle, Keep unread, ★ and Open original beside the plain headline row, out of the floating controls", () => {
       const doc = new DOMParser().parseFromString(readFileSync(join(SRC, "index.html"), "utf8"), "text/html")
       const actions = doc.querySelector(".srr-reader > .srr-masthead > .srr-article-actions")!
       expect([...actions.children].map((b) => b.className)).toEqual([
+         "srr-summary-toggle",
          "srr-keep-unread",
          "srr-save",
          "srr-open-original",
       ])
+      // D168: the Summary toggle leads them, named for itself, its key
+      // in its title; the root's srr-reader-summarized shows it.
+      const sum = doc.querySelector(".srr-summary-toggle")!
+      expect([
+         sum.getAttribute("type"),
+         sum.getAttribute("aria-label"),
+         sum.getAttribute("title"),
+         sum.getAttribute("aria-keyshortcuts"),
+         sum.getAttribute("aria-pressed"),
+      ]).toEqual(["button", "Summary", "Summary (R)", "r", "false"])
       expect(actions.previousElementSibling?.matches("div.srr-title-row")).toBe(true)
       expect(doc.querySelector(".srr-title-row :is(a, button, [tabindex='0'])")).toBeNull()
       const open = doc.querySelector(".srr-open-original")!

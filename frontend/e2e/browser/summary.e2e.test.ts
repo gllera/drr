@@ -9,12 +9,14 @@ import { clickRow, launchBrowser, waitList, waitReader, waitTitle } from "./help
 import { api, drain, frames, openPage, sleep, waitFlag } from "./kit"
 
 // D156: the reader's Summary | Original switch, in a real browser over
-// a real serve. A summarized article opens on its summary; the switch (a click,
-// or `r`) shows the original; every article opens on Summary again, the
-// pager's pre-rendered neighbour included (Review Focus 4); an article without
-// a summary has no switch; and the switch changes nothing else (the landing's
-// mark, ★, Keep unread, ↗). The summaries are written straight into the
-// members (harness setSummary): what writes them is the backend's.
+// a real serve. The switch is the kicker's Summary toggle (D168),
+// first of the article's actions. A summarized article opens on its summary,
+// the toggle pressed; the toggle (a click, or `r`) shows the original; every
+// article opens on Summary again, the pager's pre-rendered neighbour included
+// (Review Focus 4); an article without a summary shows no toggle; and the
+// toggle changes nothing else (the landing's mark, ★, Keep unread, ↗). The
+// summaries are written straight into the members (harness setSummary): what
+// writes them is the backend's.
 
 let baseUrl = ""
 
@@ -43,11 +45,11 @@ const body = (t: string) =>
    `<p>${"More of the original. ".repeat(300)}</p>`
 const RTL_TEXT = "تتغير طريقة القراءة عندما ينتقل النص من الورق إلى الشاشة."
 
-// What the reader's surface shows: the switch's selected tab and which panes
-// are rendered (a hidden pane has no box), read in one evaluate.
+// What the reader's surface shows: the kicker's Summary toggle (its
+// aria-pressed, or null while it is not displayed) and which panes are
+// rendered (a hidden pane has no box), read in one evaluate.
 interface View {
-   tabs: string[]
-   selected: string | null
+   pressed: string | null
    summary: boolean // the summary pane is on screen
    original: boolean // the original pane is on screen
    text: string // the visible content's text
@@ -62,9 +64,10 @@ const $view = (p: Page, sel = ".srr-content"): Promise<View> =>
          const pane = host.querySelector<HTMLElement>(`.srr-pane[data-pane="${name}"]`)
          return !!pane && !pane.hidden && pane.getBoundingClientRect().height > 0
       }
+      // The pager's preview page has no actions: this is the reader's toggle.
+      const toggle = document.querySelector<HTMLElement>(".srr-summary-toggle")!
       return {
-         tabs: [...host.querySelectorAll('[role="tab"]')].map((t) => t.textContent ?? ""),
-         selected: host.querySelector('[role="tab"][aria-selected="true"]')?.textContent ?? null,
+         pressed: getComputedStyle(toggle).display === "none" ? null : toggle.getAttribute("aria-pressed"),
          summary: shown("summary"),
          original: shown("original"),
          text: (host as HTMLElement).innerText,
@@ -146,7 +149,7 @@ describe("browser: the Summary | Original switch (D156)", () => {
       await feeds?.close()
    })
 
-   it("opens on Summary; a click and `r` switch; every article opens on Summary again; no summary, no switch", async () => {
+   it("opens on Summary; a click and `r` switch; every article opens on Summary again; no summary, no toggle", async () => {
       const [p, close] = await openPage(browser, baseUrl, { wait: waitList, storage: SHOW_READ })
       try {
          await clickRow(p, TWO)
@@ -154,76 +157,65 @@ describe("browser: the Summary | Original switch (D156)", () => {
          await waitTitle(p, TWO)
          await onSummary(p)
          let v = await $view(p)
-         expect(v.tabs).toEqual(["Summary", "Original"])
-         expect(v.selected).toBe("Summary")
+         expect(v.pressed).toBe("true")
          expect([v.summary, v.original]).toEqual([true, false])
+         // The summary pane is the card alone: no label (D170).
+         expect(await p.$(".srr-content .srr-sum-label")).toBeNull()
          expect(v.text).toContain(`Lead of ${TWO}.`)
          expect(v.text).not.toContain(`The original of ${TWO}`)
 
-         // A click on Original shows the article as it is without a summary.
-         await p.click('.srr-content [role="tab"]:nth-child(2)')
+         // A click on the toggle shows the article as it is without a summary.
+         await p.click(".srr-summary-toggle")
          await frames(p, 2)
          v = await $view(p)
-         expect(v.selected).toBe("Original")
+         expect(v.pressed).toBe("false")
          expect([v.summary, v.original]).toEqual([false, true])
          expect(v.text).toContain(`The original of ${TWO}`)
          expect(v.text).not.toContain(`Lead of ${TWO}.`)
-
-         // The focused tab owns ←/→: they move between the tabs, never the
-         // article (the keymap's ← would step to ONE and mark it read).
-         const $focused = () => p.evaluate(() => document.activeElement?.textContent ?? "")
-         expect(await $focused()).toBe("Original")
-         await key(p, "ArrowLeft")
-         v = await $view(p)
-         expect([v.selected, v.summary, v.original, await $focused()]).toEqual(["Summary", true, false, "Summary"])
-         await key(p, "ArrowRight")
-         expect([(await $view(p)).selected, await $focused()]).toEqual(["Original", "Original"])
-         await sleep(300)
          expect(await p.$eval(".srr-title", (e) => e.textContent)).toBe(TWO)
 
          // `r` flips back, and again. Pressed deep in the original, with the
-         // switch scrolled off the top, it lands the summary at the top; with
-         // the focus on a link in the original, the focus moves to the tab.
+         // toggle scrolled off the top, it lands the summary at the top; with
+         // the focus on a link in the original, the focus moves to the toggle.
          await p.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight))
          await frames(p, 2)
-         expect(await p.$eval(".srr-sumswitch", (e) => e.getBoundingClientRect().top)).toBeLessThan(0)
+         expect(await p.$eval(".srr-summary-toggle", (e) => e.getBoundingClientRect().top)).toBeLessThan(0)
          await p.$eval('.srr-pane[data-pane="original"] a', (a) => (a as HTMLElement).focus({ preventScroll: true }))
          await key(p, "r")
          v = await $view(p)
-         expect([v.selected, v.summary, v.original]).toEqual(["Summary", true, false])
+         expect([v.pressed, v.summary, v.original]).toEqual(["true", true, false])
          expect(await p.evaluate(() => window.scrollY)).toBe(0)
-         expect(await $focused()).toBe("Summary")
+         expect(await p.evaluate(() => document.activeElement?.className)).toBe("srr-summary-toggle")
          await key(p, "r")
          v = await $view(p)
-         expect([v.selected, v.summary, v.original]).toEqual(["Original", false, true])
+         expect([v.pressed, v.summary, v.original]).toEqual(["false", false, true])
 
          // Left on Original, step to the older neighbour (summarized): it opens on
          // Summary. Leave it on Original too, and step back: TWO opens on Summary.
          await key(p, "a")
          await waitTitle(p, ONE)
          await onSummary(p)
-         expect((await $view(p)).selected).toBe("Summary")
+         expect((await $view(p)).pressed).toBe("true")
          await key(p, "r")
-         expect((await $view(p)).selected).toBe("Original")
+         expect((await $view(p)).pressed).toBe("false")
          await key(p, "d")
          await waitTitle(p, TWO)
          await onSummary(p)
          v = await $view(p)
-         expect([v.selected, v.summary, v.original]).toEqual(["Summary", true, false])
+         expect([v.pressed, v.summary, v.original]).toEqual(["true", true, false])
 
-         // The newest has no summary: no switch, no pane, the original as today;
+         // The newest has no summary: no toggle, no pane, the original as today;
          // `r` there is a quiet no-op.
          await key(p, "d")
          await waitTitle(p, THREE)
          await p.waitForFunction((t) => document.querySelector(".srr-content")?.textContent?.includes(t), {}, THREE)
          const plain = await p.$eval(".srr-content", (c) => ({
-            switch: c.querySelector(".srr-sumswitch") !== null,
             panes: c.querySelectorAll(".srr-pane").length,
             first: c.firstElementChild?.tagName,
          }))
-         expect(plain).toEqual({ switch: false, panes: 0, first: "P" })
+         expect([(await $view(p)).pressed, plain]).toEqual([null, { panes: 0, first: "P" }])
          await key(p, "r")
-         expect(await p.$eval(".srr-content", (c) => c.querySelector(".srr-sumswitch"))).toBeNull()
+         expect((await $view(p)).pressed).toBeNull()
          expect(await p.$eval(".srr-title", (e) => e.textContent)).toBe(THREE)
       } finally {
          await close()
@@ -239,9 +231,9 @@ describe("browser: the Summary | Original switch (D156)", () => {
          // The landing marks it read, on Summary as on any article.
          await waitFlag(d, ids[ONE], true)
          // Switching panes is not a landing, and moves no read state.
-         await p.click('.srr-content [role="tab"]:nth-child(2)')
+         await p.click(".srr-summary-toggle")
          await key(p, "r")
-         expect((await $view(p)).selected).toBe("Summary")
+         expect((await $view(p)).pressed).toBe("true")
          await drain(p)
          expect((await api(d).flags()).get(ids[ONE])).toBe(true)
          // ↗ is the article's permalink, whatever pane shows.
@@ -261,16 +253,17 @@ describe("browser: the Summary | Original switch (D156)", () => {
          )
          await waitFlag(d, ids[ONE], false)
          // And the view is still the summary the article opened on.
-         expect((await $view(p)).selected).toBe("Summary")
+         expect((await $view(p)).pressed).toBe("true")
       } finally {
          await close()
       }
    })
 
-   // The switch is hand-written ARIA (a tablist, its tabs, their panels): axe
-   // over the content host, on each pane, once the arrival's fade has settled
-   // (axe samples computed colours). Serious and critical findings fail, as in
-   // a11y.e2e.test.ts.
+   // Axe over the article's actions (the toggle among them) and the content
+   // host, on each pane, once the arrival's fade has settled (axe samples
+   // computed colours). Serious and critical findings fail, as in
+   // a11y.e2e.test.ts; the kicker's own text is --muted, a deliberate chrome
+   // token that suite defers, so it is not in this scope.
    it("passes axe on both panes", async () => {
       const [p, close] = await openPage(browser, baseUrl, { wait: waitList, storage: SHOW_READ })
       try {
@@ -281,7 +274,10 @@ describe("browser: the Summary | Original switch (D156)", () => {
          const blocking = async () => {
             await p.waitForFunction(() => getComputedStyle(document.querySelector(".srr-content")!).opacity === "1")
             const res = (await p.evaluate(() =>
-               window.axe.run(".srr-content", { resultTypes: ["violations"] }),
+               window.axe.run(
+                  { include: [[".srr-article-actions"], [".srr-content"]] },
+                  { resultTypes: ["violations"] },
+               ),
             )) as axe.AxeResults
             return res.violations
                .filter((v) => v.impact === "serious" || v.impact === "critical")
@@ -289,24 +285,24 @@ describe("browser: the Summary | Original switch (D156)", () => {
          }
          expect(await blocking()).toEqual([])
          await key(p, "r")
-         expect((await $view(p)).selected).toBe("Original")
+         expect((await $view(p)).pressed).toBe("false")
          expect(await blocking()).toEqual([])
       } finally {
          await close()
       }
    })
 
-   it("keeps a right-to-left article right to left: the switch's labels are not its first strong character", async () => {
+   it("keeps a right-to-left article right to left: no reader chrome in the host is its first strong character", async () => {
       const [p, close] = await openPage(browser, baseUrl, { wait: waitList, storage: SHOW_READ })
       try {
          await clickRow(p, RTL)
          await waitTitle(p, RTL)
          await onSummary(p)
-         const dirs = await p.$eval(".srr-content", (c) => ({
-            pane: getComputedStyle(c.querySelector('.srr-pane[data-pane="summary"]')!).direction,
-            switch: getComputedStyle(c.querySelector(".srr-sumswitch")!).direction,
-         }))
-         expect(dirs).toEqual({ pane: "rtl", switch: "ltr" })
+         const dir = await p.$eval(
+            ".srr-content",
+            (c) => getComputedStyle(c.querySelector('.srr-pane[data-pane="summary"]')!).direction,
+         )
+         expect(dir).toBe("rtl")
       } finally {
          await close()
       }
@@ -326,9 +322,9 @@ describe("browser: the Summary | Original switch (D156)", () => {
          await p.waitForFunction(() => !(document.querySelector(".srr-prev") as HTMLButtonElement).disabled, {
             timeout: 20_000,
          })
-         await p.tap('.srr-content [role="tab"]:nth-child(2)')
+         await p.tap(".srr-summary-toggle")
          await frames(p, 2)
-         expect((await $view(p)).selected).toBe("Original")
+         expect((await $view(p)).pressed).toBe("false")
 
          // A slow rightward drag on the original's prose (dx > 0 is "prev", the
          // older ONE): hold it while the neighbour's page is filled and look at it.
@@ -345,18 +341,26 @@ describe("browser: the Summary | Original switch (D156)", () => {
             timeout: 20_000,
          })
          const preview = await $view(p, ".srr-pager-page .srr-content")
-         expect(preview.selected).toBe("Summary")
          expect([preview.summary, preview.original]).toEqual([true, false])
          expect(preview.text).toContain(`Lead of ${ONE}.`)
+         // The preview's kicker reserves the toggle's column as the reader's
+         // does (D168), so the commit handoff moves nothing.
+         const room = await p.evaluate(() => ({
+            pads: [".srr-masthead .srr-kicker", ".srr-pager-page .srr-kicker"].map((s) =>
+               parseFloat(getComputedStyle(document.querySelector(s)!).paddingRight),
+            ),
+            col: document.querySelector(".srr-keep-unread")!.getBoundingClientRect().width,
+         }))
+         expect(room.pads).toEqual([4 * room.col, 4 * room.col])
          // The article under the finger is still on Original.
-         expect((await $view(p)).selected).toBe("Original")
+         expect((await $view(p)).pressed).toBe("false")
          await touch.end()
 
          // The commit lands ONE on Summary, as the preview showed it.
          await waitTitle(p, ONE)
          await onSummary(p)
          const v = await $view(p)
-         expect([v.selected, v.summary, v.original]).toEqual(["Summary", true, false])
+         expect([v.pressed, v.summary, v.original]).toEqual(["true", true, false])
       } finally {
          await close()
       }

@@ -431,6 +431,7 @@ const SKELETON = `
          <div class="srr-masthead">
             <div class="srr-title-row"><div class="srr-kicker"><span class="srr-source"></span><time class="srr-date"></time></div><h1 class="srr-title" tabindex="-1"></h1></div>
             <div class="srr-article-actions">
+               <button class="srr-summary-toggle" type="button" aria-pressed="false"></button>
                <button class="srr-keep-unread" type="button" aria-pressed="false" disabled></button>
                <button class="srr-save" type="button" aria-pressed="false" disabled></button>
                <a class="srr-open-original" rel="noreferrer" hidden></a>
@@ -4308,29 +4309,40 @@ describe("the mark menu — right-click / long-press on the reader's next pill, 
       }
    })
 
-   // A focused tab owns ←/→ (D156): they switch panes, and the
-   // reader's keymap stands down for the claimed key instead of stepping.
-   it("← on a focused tab selects the other tab and leaves the article where it is", async () => {
+   // D168: the switch is the kicker's Summary toggle, shown (by the
+   // root's srr-reader-summarized) only on an article with a summary, pressed
+   // while the summary shows; a click flips the panes, as `r` does, and either
+   // moves its pressed state.
+   it("the kicker's Summary toggle flips the panes and is pressed while the summary shows", async () => {
       nav.fromHash.mockResolvedValue(
-         showFeed({
-            has_left: true,
-            has_right: true,
-            article: { f: 1, a: 0, p: 0, t: "Title", l: "", c: "<p>body</p>", s: "<p>sum</p>" },
-         }),
+         showFeed({ article: { f: 1, a: 0, p: 0, t: "Title", l: "", c: "<p>body</p>", s: "<p>sum</p>" } }),
       )
       await boot()
       hashTo("#2")
       await flush()
-      seedCursor(2)
-      const tabs = [...document.querySelectorAll<HTMLButtonElement>('.srr-content [role="tab"]')]
-      tabs[1].click()
-      tabs[1].focus()
-      tabs[1].dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true, cancelable: true }))
-      expect(tabs.map((t) => t.getAttribute("aria-selected"))).toEqual(["true", "false"])
-      expect(document.activeElement).toBe(tabs[0])
-      expect(nav.left).not.toHaveBeenCalled()
-      expect(nav.right).not.toHaveBeenCalled()
+      const toggle = document.querySelector(".srr-summary-toggle") as HTMLButtonElement
+      const shown = () =>
+         [...document.querySelectorAll<HTMLElement>(".srr-content .srr-pane")]
+            .filter((p) => !p.hidden)
+            .map((p) => p.dataset.pane)
+      const state = () => [shown(), toggle.getAttribute("aria-pressed")]
+      expect(document.querySelector(".srr-reader")!.classList.contains("srr-reader-summarized")).toBe(true)
+      expect(state()).toEqual([["summary"], "true"])
+      toggle.click()
+      expect(state()).toEqual([["original"], "false"])
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "r", bubbles: true }))
+      expect(state()).toEqual([["summary"], "true"])
+      toggle.click()
+      expect(state()).toEqual([["original"], "false"])
       expect(document.querySelector(".srr-title")!.textContent).toBe("Title")
+   })
+
+   it("an article without a summary leaves the toggle unmarked and unpressed", async () => {
+      await boot()
+      hashTo("#2")
+      await flush()
+      expect(document.querySelector(".srr-reader")!.classList.contains("srr-reader-summarized")).toBe(false)
+      expect(document.querySelector(".srr-summary-toggle")!.getAttribute("aria-pressed")).toBe("false")
    })
 
    it("R on an article without a summary changes nothing", async () => {

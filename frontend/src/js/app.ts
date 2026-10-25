@@ -871,8 +871,8 @@ const KEY_ACTIONS: Record<string, () => void> = {
    // Mark the article on screen unread (spec §5.2) — the mark menu's second
    // item, here without the pointer; nav no-ops without an article.
    u: () => nav.markCurrentUnread(),
-   // Summary ⇄ Original on a summarized article (D156), the switch
-   // under the headline without the pointer; a no-op on any other.
+   // Summary ⇄ Original on a summarized article (D156), the kicker's
+   // Summary toggle without the pointer (D168); a no-op on any other.
    r: () => reader.flipSummary(),
    // Text size, one step of the reading preferences' scale (reading.ts; the
    // pointer home is the settings menu's Reading… dialog). `=` rides with `+`
@@ -1162,6 +1162,7 @@ async function init() {
    })
    el.save.addEventListener("click", () => !el.save.disabled && toggleSave())
    el.keepUnread.addEventListener("click", () => !el.keepUnread.disabled && toggleKeepUnread())
+   el.summaryToggle.addEventListener("click", () => reader.flipSummary())
 
    // (There was a "pins-purged" listener here. It reset the pin registry after
    // the SW's gen-change purge of the PINNED bucket — but `gen` was retired at

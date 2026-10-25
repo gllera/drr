@@ -116,7 +116,10 @@
                   <h1 class="srr-title" tabindex="-1" dir="auto"></h1>
                </div>
                <!-- Right-aligned on the kicker's line, which reserves their room:
-                    Keep unread (the article's read flag as a toggle: pressed while
+                    the Summary toggle (D168: shown by the root's
+                    srr-reader-summarized only on an article with a summary, pressed
+                    while the summary shows, its card filled accent; the r key
+                    flips it; reader.flipSummary), Keep unread (the article's read flag as a toggle: pressed while
                     it is unread; reader.paintKeepUnread), ★ (save;
                     reader.paintSaveButton), both disabled with no article, and ↗
                     Open original, the article's link (article-view.paintMasthead
@@ -127,6 +130,12 @@
                     read toggle draws the same ring for its ACTION (the check on an
                     unread row: "mark read"). Both on purpose. -->
                <div class="srr-article-actions">
+                  <button class="srr-summary-toggle" type="button" aria-label="Summary" aria-keyshortcuts="r" aria-pressed="false" title="Summary (R)">
+                     <svg class="srr-summary-toggle-icon" viewBox="0 0 24 24" aria-hidden="true">
+                        <rect x="4" y="4" width="16" height="16" rx="3" />
+                        <path d="M8 9h8M8 12.5h8M8 16h4.5" />
+                     </svg>
+                  </button>
                   <button class="srr-keep-unread" type="button" aria-label="Keep unread" aria-keyshortcuts="u" aria-pressed="false" title="Keep unread (U)" disabled>
                      <svg class="srr-keep-unread-icon" viewBox="0 0 24 24" aria-hidden="true">
                         <circle cx="12" cy="12" r="8" />
