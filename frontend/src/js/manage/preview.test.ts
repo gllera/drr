@@ -12,6 +12,7 @@ import type { FeedListView } from "./types"
 
 vi.mock("../refresh", () => ({ requestRefresh: vi.fn() }))
 
+import { LONG_TIMEOUT_MS, PROBE_TIMEOUT_MS } from "./api"
 import { openPreviewDialog, previewState, renderPreviewInto } from "./preview"
 
 const FEED: FeedListView = {
@@ -130,4 +131,59 @@ describe("/api/preview probe", () => {
    it("previewState starts on the default recipe with no URL", () => {
       expect(previewState).toEqual({ url: "", recipe: "default" })
    })
+})
+
+// The timer bound: a probe gets PROBE_TIMEOUT_MS, but a #digest preview is
+// one live Claude API call the server lets run digest-timeout (5 min by
+// default), so it gets LONG_TIMEOUT_MS: a Preview that gave up first would
+// show a timeout for an edition the server still pays for (D159). A
+// digest: URL is #digest whether the feed or its recipe names the ingest.
+describe("the preview's timer", () => {
+   afterEach(() => {
+      vi.useRealTimers()
+   })
+
+   // A fetch that never answers and rejects once its signal aborts.
+   function hungFetch(): void {
+      vi.stubGlobal(
+         "fetch",
+         vi.fn<FetchLike>(
+            (_input, init) =>
+               new Promise<Response>((_resolve, reject) => {
+                  init?.signal?.addEventListener("abort", () => reject(init.signal?.reason))
+               }),
+         ),
+      )
+   }
+
+   it("times a probe out at PROBE_TIMEOUT_MS", async () => {
+      vi.useFakeTimers()
+      hungFetch()
+      const out = document.createElement("div")
+      const done = renderPreviewInto(out, FEED.url, "tg", FEED.pipe, FEED.ingest, FEED.secrets)
+      await vi.advanceTimersByTimeAsync(PROBE_TIMEOUT_MS)
+      await done
+      expect(out.textContent).toMatch(/timed out/)
+   })
+
+   for (const [name, ingest] of [
+      ["the feed's own #digest", "#digest"],
+      ["a recipe's #digest", undefined],
+   ] as const) {
+      it(`waits LONG_TIMEOUT_MS for ${name}`, async () => {
+         vi.useFakeTimers()
+         hungFetch()
+         const out = document.createElement("div")
+         let settled = false
+         const done = renderPreviewInto(out, "digest:spanish?lang=Spanish", "default", undefined, ingest).then(() => {
+            settled = true
+         })
+         await vi.advanceTimersByTimeAsync(PROBE_TIMEOUT_MS)
+         expect(settled).toBe(false)
+         expect(out.textContent).toBe("loading…")
+         await vi.advanceTimersByTimeAsync(LONG_TIMEOUT_MS - PROBE_TIMEOUT_MS)
+         await done
+         expect(out.textContent).toMatch(/timed out/)
+      })
+   }
 })

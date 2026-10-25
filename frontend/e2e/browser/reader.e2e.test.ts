@@ -15,7 +15,7 @@ import type { Browser, Page } from "puppeteer"
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest"
 
 import { startDrr, type DrrServe } from "../drr-serve"
-import { nItems, rssFeed } from "../fixtures"
+import { nItems, pubDate, rssFeed } from "../fixtures"
 import { feedServer, type FeedServer } from "../harness"
 import { $rowTitles, $rowTop, launchBrowser, waitList, waitReader, waitTitle, withPage } from "./helpers"
 import { $controlsTop, api, drain, fetchInTurn, mark, openLaneSheet, openPage, since, sleep, waitFlag } from "./kit"
@@ -763,6 +763,83 @@ describe("browser: the reader over the read API", () => {
          })
       } finally {
          await d.drr("feed", "rm", "3", "--force") // the other cases' six-article dir again
+      }
+   })
+})
+
+// D159: a digest edition links each story to the reader's article route,
+// `./#<id>`, and a tap opens that article in this page (sanitize.ts
+// routeContentUrl keeps the link, handleRouteClick writes the hash). A store of
+// its own, so the six-article store above keeps its lists: Stories (feed 0) is
+// fetched first (ids 0, 1), then the Digest item (id 2). Its link is empty, as
+// a digest edition's is, so the writer leaves the relative refs as written.
+describe("browser: a digest story link (D159)", () => {
+   let d: DrrServe
+   let feeds: FeedServer
+   let browser: Browser
+
+   beforeAll(async () => {
+      d = await startDrr()
+      feeds = await feedServer({
+         "/stories.xml": rssFeed("Stories", nItems(2, "story", 0)),
+         "/digest.xml": rssFeed("Digest", [
+            {
+               title: "digest edition",
+               link: "",
+               guid: "digest-0",
+               pubDate: pubDate(10),
+               content: '<p>digest body</p><p><a href="./#1">story title 1</a> · <a href="./#0">story title 0</a></p>',
+            },
+         ]),
+      })
+      await d.drr("feed", "add", "-t", "Stories", "-u", `${feeds.url}/stories.xml`)
+      await d.drr("feed", "add", "-t", "Digest", "-u", `${feeds.url}/digest.xml`)
+      await fetchInTurn(d, 2)
+      // The premise, stated: the stored edition carries the route as written
+      // (#minify drops the quotes).
+      expect(((await api(d).article(2)).body as { c: string }).c).toContain("href=./#1>")
+      browser = await launchBrowser()
+   })
+
+   afterAll(async () => {
+      await browser?.close()
+      await d?.stop()
+      await feeds?.close()
+   })
+
+   it("a digest story link opens that article in place (reader)", async () => {
+      const [page, close] = await openPage(browser, d.baseUrl + "#2", { wait: waitBoot })
+      try {
+         await waitReader(page)
+         await waitTitle(page, "digest edition")
+         // Kept as the base + #id, in this tab rather than <base target=_blank>'s new one.
+         const link = ".srr-content a"
+         expect(await page.$eval(link, (e) => [e.getAttribute("href"), e.getAttribute("target")])).toEqual([
+            d.baseUrl + "#1",
+            "_self",
+         ])
+         // A marker the page keeps only while it is not reloaded, and whether
+         // the click reached the window already claimed: the reader's handler
+         // writes the hash, not the browser's own fragment navigation.
+         type Probe = { __same?: number; __claimed?: boolean }
+         await page.evaluate(() => {
+            const w = window as unknown as Probe
+            w.__same = 1
+            window.addEventListener("click", (e) => (w.__claimed = e.defaultPrevented))
+         })
+         await page.click(link)
+         await waitTitle(page, "story title 1")
+         expect(await $content(page)).toContain("story body 1")
+         expect(await page.evaluate(() => location.hash)).toBe("#1")
+         expect(await page.evaluate(() => (window as unknown as Probe).__same)).toBe(1)
+         expect(await page.evaluate(() => (window as unknown as Probe).__claimed)).toBe(true)
+         expect(await page.browserContext().pages()).toHaveLength(1)
+         // Back returns to the edition.
+         await page.evaluate(() => history.back())
+         await waitTitle(page, "digest edition")
+         expect(await page.evaluate(() => location.hash)).toBe("#2")
+      } finally {
+         await close()
       }
    })
 })

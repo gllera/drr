@@ -126,8 +126,10 @@ Leaves: `model.ts` and `signals.ts` (the reactive store), `keys.ts` (every stora
   on the kicker line (D97 addendum 2, D132), so a tap that misses an action lands on text,
   never on a link that leaves the app.
 - **Content URLs** (spec §2.6 item 4): a URL in an article that resolves to this origin is kept only
-  when it is exactly `/assets/<key>`; `ping` and `background` are dropped. Third-party media loads
-  directly.
+  when it is exactly `/assets/<key>`, or, on an `<a>`/`<area>` href only, exactly the article route
+  `/#<id>` (no path, query or `!tokens`; a digest's story link, kept with `target="_self"` and
+  opened in place by `handleRouteClick`, D159); `ping` and `background` are dropped.
+  Third-party media loads directly.
 - **The service worker** (`sw.ts` over the pure `sw-policy.ts`; `sw-grammar.ts` holds the patterns)
   never caches a redirected or non-JSON `/api/*` response, never an article body served without
   `immutable` (its summary is queued, D158), never an `/api/export` navigation, and

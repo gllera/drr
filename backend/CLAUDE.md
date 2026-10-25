@@ -110,7 +110,8 @@ are in [`backend/docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md). Read the section 
   (`digest-*`), `summary_usage.go`'s `AddDayTokens("digest", …)`, `digest_fetch.go` (`fetchDigest`:
   the first fetch's seed, the batch lifecycle, the ledger's orphan sweep, the edition item,
   `commitDigest` inside `commitFeed`'s session, and `skipDigestFeeds`, which `fetch_loop.go`'s
-  snapshot calls) and `engine/digest.go` (the attempts row and the seed's `LastIDFetchedBy`).
+  snapshot calls) and `engine/digest.go` (the attempts row and the seed's `LastIDFetchedBy`). The
+  reader half is the `./#<id>` route link in `frontend/src/js/sanitize.ts`.
 - **Categories** (D136) — `category.go` (the tree and the sorting state in the store
   session), `cmd_category.go` (`drr category ls|add|set|rm|sort|sources`), `categorize.go` (the Claude API
   classifier: `categorizeFlags`, the cached system prompt, the schema-held answer, the key file,

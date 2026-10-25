@@ -6,7 +6,7 @@
 // JS on the reader's origin (inert under the reader CSP too: no frame-src
 // restriction, sandbox="").
 
-import { errText, mapi, PROBE_TIMEOUT_MS } from "./api"
+import { errText, LONG_TIMEOUT_MS, mapi, PROBE_TIMEOUT_MS } from "./api"
 import { closeDialog, h, openDialog, overrideChip } from "./kit"
 import type { FeedListView, PreviewArticle } from "./types"
 
@@ -38,7 +38,7 @@ export async function renderPreviewInto(
          { url, recipe, pipe, ingest, secrets },
          undefined,
          {
-            timeoutMs: PROBE_TIMEOUT_MS,
+            timeoutMs: isDigestPreview(url, ingest) ? LONG_TIMEOUT_MS : PROBE_TIMEOUT_MS,
          },
       )
       out.replaceChildren(h("div", { class: "muted" }, `${arts.length} articles`))
@@ -61,6 +61,14 @@ export async function renderPreviewInto(
    } catch (e) {
       out.replaceChildren(h("div", { class: "muted" }, errText(e)))
    }
+}
+
+// isDigestPreview: the preview runs #digest, one live Claude API call the
+// server lets run digest-timeout (5 min by default), past PROBE_TIMEOUT_MS. A
+// digest: URL runs only under #digest, the feed's own ingest or its recipe's,
+// which this side may not know (D159).
+function isDigestPreview(url: string, ingest?: string): boolean {
+   return ingest?.trim() === "#digest" || url.trim().startsWith("digest:")
 }
 
 // openPreviewDialog previews a feed's URL through its effective recipe and

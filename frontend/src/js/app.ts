@@ -37,7 +37,7 @@ import * as pinUI from "./pin-ui"
 import * as player from "./player"
 import * as reader from "./reader"
 import * as refresh from "./refresh"
-import { collapseBrokenMedia, handleFragmentClick } from "./sanitize"
+import { collapseBrokenMedia, handleFragmentClick, handleRouteClick } from "./sanitize"
 import { elementScroller, windowScroller } from "./scroller"
 import * as searchUI from "./search-ui"
 import { initSplit, isSplit, onSplitChange } from "./split"
@@ -1139,10 +1139,13 @@ async function init() {
    // In-page fragment links (footnotes, ToC entries) scroll instead of
    // navigating — location.hash is the reader's router, not the article's.
    el.content.addEventListener("click", handleFragmentClick)
-   // Bare content images open in the lightbox (RDR7). Delegated, like the two
+   // A digest's story links (the article route, `#<id>`) open that article in
+   // place, through the hashchange below (D159).
+   el.content.addEventListener("click", handleRouteClick)
+   // Bare content images open in the lightbox (RDR7). Delegated, like the three
    // above: the content host's children are replaced on every navigation, so a
    // per-image handler would be re-bound on every render. Registered AFTER the
-   // fragment handler so a linked <img> is resolved as a link first — the
+   // link handlers so a linked <img> is resolved as a link first — the
    // lightbox skips anything inside an <a href> anyway.
    el.content.addEventListener("click", lightbox.handleContentClick)
    el.snackbarAction.addEventListener("click", () => snackbarAction?.())

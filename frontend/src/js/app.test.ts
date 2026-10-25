@@ -386,6 +386,7 @@ vi.mock("./sanitize", async (importOriginal) => {
       },
       collapseBrokenMedia: () => {},
       handleFragmentClick: () => {},
+      handleRouteClick: () => {},
       extractAssetKeys: vi.fn((): string[] => []),
       // The real bodies: player.safeSrc and the masthead permalink run the
       // store-base rule through them, and a stub would either reject every store

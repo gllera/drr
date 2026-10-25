@@ -4,6 +4,8 @@ import {
    extractAssetKeys,
    extractPrefetchMedia,
    handleFragmentClick,
+   handleRouteClick,
+   linkHref,
    sanitizeFragment,
    sanitizeHtml,
    imgProxy,
@@ -571,6 +573,104 @@ describe("relative refs: only an asset key resolves against the store base", () 
    it("keeps an extensionless key (the writer drops an unsafe extension)", () => {
       expect(attr('<img src="assets/ab/0123456789abcdef">', "img", "src")).toBe(HOME + "assets/ab/0123456789abcdef")
    })
+
+   // D159: the one other URL on the store's server content may name is
+   // the reader's own article route, the base plus exactly `#<id>` (route.ts
+   // isPosInt) — a digest edition's story link, written `./#<id>`. Only a link
+   // takes it: kept as the resolved URL, opening in this tab (handleRouteClick
+   // turns the click into a hash change). Media never take it, and every other
+   // spelling stays dropped.
+   describe("the article route link (D159)", () => {
+      const LINKS = SITES.filter(([s]) => s.endsWith(" href"))
+      const MEDIA = SITES.filter(([s]) => !s.endsWith(" href"))
+      const MAX = Number.MAX_SAFE_INTEGER
+      const KEPT: [string, string][] = [
+         ["./#12", HOME + "#12"],
+         ["/#12", HOME + "#12"],
+         [HOME + "#12", HOME + "#12"],
+         ["./#0", HOME + "#0"],
+         [`./#${MAX}`, HOME + `#${MAX}`],
+         // The URL parser drops a tab or newline anywhere and leading and
+         // trailing ASCII whitespace, as the browser does with the href: each
+         // of these IS base + #12, so it is kept as that canonical URL.
+         ["./#1\t2", HOME + "#12"],
+         [" ./#12 ", HOME + "#12"],
+         ["./#12 ", HOME + "#12"],
+      ]
+      const ROUTE_DROPPED = [
+         "./#12x",
+         "./#012",
+         "./#12!x",
+         "./#12!",
+         "./?x#12",
+         "./?#12",
+         "//other/#12",
+         "./api/x#12",
+         "./x/#12",
+         "./#",
+         "./#-1",
+         "./#+12",
+         "./#1.5",
+         "./#1e3",
+         "./#%31%32",
+         "./#12#3",
+         `./#${MAX + 1}`,
+         // Whitespace the parser keeps is escaped into the fragment (#1%202,
+         // #12%C2%A0), and other digits are not ASCII ones (#%EF%BC%91…).
+         "./#1 2",
+         "./#12\u00a0",
+         "./#１２",
+         // The page's own server with the other scheme: on the guarded server,
+         // but not the base, so it is not the route.
+         "https://localhost:3000/#12",
+      ]
+
+      describe.each(LINKS)("%s", (_site, wrap, sel, name) => {
+         it.each(KEPT)("keeps %s as %s, opening in this tab", (ref, want) => {
+            const t = document.createElement("template")
+            t.innerHTML = sanitizeHtml(wrap(ref))
+            const a = t.content.querySelector(sel)!
+            expect(a.getAttribute(name)).toBe(want)
+            expect(a.getAttribute("target")).toBe("_self")
+         })
+
+         it.each(ROUTE_DROPPED)("drops %s", (ref) => {
+            const t = document.createElement("template")
+            t.innerHTML = sanitizeHtml(wrap(ref))
+            const a = t.content.querySelector(sel)!
+            expect(a.getAttribute(name)).toBeNull()
+            expect(a.getAttribute("target")).toBeNull()
+         })
+
+         it("keeps no route against a peer base: only the reader's own base has one", () => {
+            // PEER + #12 would be another server's page, which handleRouteClick
+            // (judging against PACK_BASE) would leave to a same-tab navigation.
+            for (const ref of ["./#12", PEER.href + "#12", HOME + "#12"]) {
+               const t = document.createElement("template")
+               t.innerHTML = sanitizeHtml(wrap(ref), PEER)
+               const a = t.content.querySelector(sel)!
+               expect(a.getAttribute(name), ref).toBeNull()
+               expect(a.getAttribute("target"), ref).toBeNull()
+            }
+         })
+      })
+
+      describe.each(MEDIA)("%s", (_site, wrap, sel, name) => {
+         it.each(KEPT.map(([ref]) => ref))("drops %s: a route is no media", (ref) => {
+            expect(attr(wrap(ref), sel, name)).toBeNull()
+         })
+      })
+
+      it("leaves a bare #12 an in-page fragment: only a ref that names the base is the route", () => {
+         const t = document.createElement("template")
+         t.innerHTML = sanitizeHtml('<a href="#12">12</a>')
+         expect(t.content.querySelector("a")!.getAttribute("href")).toBe("#12")
+      })
+
+      it("is a content link's alone: the masthead permalink (linkHref) still drops it", () => {
+         for (const ref of ["./#12", "/#12", HOME + "#12"]) expect(linkHref(ref, new URL(HOME)), ref).toBeNull()
+      })
+   })
 })
 
 // A relative ref the reader drops used to resolve onto the store base and 404,
@@ -729,6 +829,123 @@ describe("handleFragmentClick", () => {
       const ev = new MouseEvent("click", { bubbles: true, cancelable: true })
       host.querySelector("a")!.dispatchEvent(ev)
       expect(ev.defaultPrevented).toBe(false)
+   })
+
+   it("ignores an article route link: that one is handleRouteClick's (D159)", () => {
+      const host = mount('<a href="./#12">story</a>')
+      let claimed: boolean | null = null
+      // Record the verdict, then stop jsdom following the link: it would move
+      // location.hash under the rest of the file.
+      host.addEventListener("click", (e) => {
+         claimed = e.defaultPrevented
+         e.preventDefault()
+      })
+      host.querySelector("a")!.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }))
+      expect(claimed).toBe(false)
+   })
+})
+
+// D159: the route half of the article route link. A plain click on a
+// link the sanitizer kept as the route writes the hash itself, so the router's
+// hashchange opens that article in this tab and Back returns; a modified click
+// is the browser's (a new tab boots on the same hash).
+describe("handleRouteClick (D159)", () => {
+   // Whether handleRouteClick claimed the last click. A listener after it
+   // records that, then stops jsdom following the link itself, which would
+   // move location.hash for a fragment-only change whoever claimed it.
+   let claimed: boolean | null = null
+   const mount = (html: string, raw = false) => {
+      const host = document.createElement("div")
+      host.innerHTML = raw ? html : sanitizeHtml(html)
+      host.addEventListener("click", handleRouteClick as EventListener)
+      host.addEventListener("click", (e) => {
+         claimed = e.defaultPrevented
+         e.preventDefault()
+      })
+      document.body.appendChild(host)
+      return host
+   }
+   const click = (el: Element, init: MouseEventInit = {}) => {
+      el.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, ...init }))
+   }
+   beforeEach(() => {
+      claimed = null
+      history.replaceState(null, "", "/#5!world")
+   })
+   afterEach(() => {
+      document.body.replaceChildren()
+      history.replaceState(null, "", "/")
+   })
+
+   it("a plain click on a route link sets the hash to that article and claims the click", () => {
+      const host = mount('<p>lead <a href="./#12"><b>story</b></a></p>')
+      click(host.querySelector("b")!)
+      expect(claimed).toBe(true)
+      expect(location.hash).toBe("#12")
+   })
+
+   it("an <area> route link too, and id 0 is an article", () => {
+      const host = mount('<map name="m"><area href="./#0"></map>')
+      click(host.querySelector("area")!)
+      expect(claimed).toBe(true)
+      expect(location.hash).toBe("#0")
+   })
+
+   it.each<[string, MouseEventInit]>([
+      ["ctrl", { ctrlKey: true }],
+      ["meta", { metaKey: true }],
+      ["shift", { shiftKey: true }],
+      ["alt", { altKey: true }],
+      ["middle button", { button: 1 }],
+   ])("leaves a %s click to the browser", (_name, init) => {
+      const host = mount('<a href="./#12">story</a>')
+      click(host.querySelector("a")!, init)
+      expect(claimed).toBe(false)
+      expect(location.hash).toBe("#5!world")
+   })
+
+   it("leaves a click an earlier handler claimed", () => {
+      const host = mount('<a href="./#12">story</a>')
+      const a = host.querySelector("a")!
+      a.addEventListener("click", (e) => e.preventDefault())
+      click(a)
+      expect(location.hash).toBe("#5!world")
+   })
+
+   it.each([
+      ["an in-page fragment", '<a href="#12">12</a>'],
+      ["an external link", '<a href="https://example.com/#12">x</a>'],
+      ["a dropped own-origin link", '<a href="./#12!x">x</a>'],
+   ])("ignores %s", (_name, html) => {
+      const host = mount(html)
+      click(host.querySelector("a")!)
+      expect(claimed).toBe(false)
+      expect(location.hash).toBe("#5!world")
+   })
+
+   it("acts only on the sanitizer's own spelling of the route, the resolved URL", () => {
+      // Unsanitized markup: a relative or bare spelling is not what the
+      // sanitizer leaves, so the handler does not take it for the route.
+      for (const href of ["./#12", "/#12", "#12"]) {
+         const host = mount(`<a href="${href}">x</a>`, true)
+         click(host.querySelector("a")!)
+         expect(claimed, href).toBe(false)
+         host.remove()
+      }
+      expect(location.hash).toBe("#5!world")
+   })
+
+   it("ignores a route link outside its host", () => {
+      const host = mount("<p>x</p>")
+      const outside = document.createElement("div")
+      outside.innerHTML = sanitizeHtml('<a href="./#12">x</a>')
+      document.body.appendChild(outside)
+      // Dispatched at the host with a target outside it, as a listener on an
+      // ancestor would see it: currentTarget does not contain the link.
+      const ev = new MouseEvent("click", { bubbles: true, cancelable: true })
+      Object.defineProperty(ev, "target", { value: outside.querySelector("a") })
+      host.dispatchEvent(ev)
+      expect(claimed).toBe(false)
    })
 })
 

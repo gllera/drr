@@ -81,6 +81,26 @@ describe("sanitizeHtml relative URL bounds (subpath pack base)", () => {
    it("drops a ../ traversal on an audio src too (audio takes the asset/bounds path)", () => {
       expect(attr('<audio src="../../clip.mp3"></audio>', "audio", "src")).toBeNull()
    })
+
+   // D159: the article route is the BASE plus `#<id>`, so under a subpath
+   // base the origin root's `/#12` is not it.
+   it("keeps the article route link as the subpath base + #id, in this tab", () => {
+      for (const ref of ["./#12", "../feed/#12", SUB + "#12"]) {
+         expect(attr(`<a href="${ref}">x</a>`, "a", "href"), ref).toBe(SUB + "#12")
+         expect(attr(`<a href="${ref}">x</a>`, "a", "target"), ref).toBe("_self")
+      }
+   })
+
+   it("drops a route spelled off the subpath base", () => {
+      for (const ref of ["/#12", "../#12", "http://localhost:3000/#12", "./x/#12", "../feed-evil/#12"]) {
+         expect(attr(`<a href="${ref}">x</a>`, "a", "href"), ref).toBeNull()
+         expect(attr(`<a href="${ref}">x</a>`, "a", "target"), ref).toBeNull()
+      }
+   })
+
+   it("drops the route on media under the subpath base too", () => {
+      expect(attr('<img src="./#12">', "img", "src")).toBeNull()
+   })
 })
 
 describe("extractPrefetchMedia relative URL bounds (subpath pack base)", () => {

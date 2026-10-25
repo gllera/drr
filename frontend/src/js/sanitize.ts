@@ -2,6 +2,7 @@ import { PACK_BASE } from "./base"
 import { IMG_PROXY_KEY } from "./keys"
 import { ASSET_KEY_SRC } from "./asset-key"
 import { URL_SCHEMES } from "./format.gen"
+import { isPosInt } from "./route"
 import { lsGet, lsSet } from "./storage"
 import { HTTP_RE, isValidHttpish, normalizeHttpish, URL_DENY } from "./urlish"
 
@@ -113,11 +114,14 @@ export function imgProxy(url: string, prefix: string): string {
 // routeContentUrl's verdict on one URL-bearing value from article content:
 //   asset    — this store's asset key, as the resolved base + key (never proxied)
 //   external — a third-party absolute http(s) URL, verbatim
+//   route    — the reader's article route, as the resolved base + `#<id>`:
+//              kept only by a content link (sanitizeFragment's <a>/<area>
+//              branch), dropped by every other caller (D159)
 //   scheme   — not http(s): the caller's own policy decides (the anchor
 //              allowlist; media leave it as it was)
 //   drop     — remove it
 type KeptUrl = { kind: "asset" | "external"; href: string }
-export type ContentUrl = KeptUrl | { kind: "scheme" } | { kind: "drop" }
+export type ContentUrl = KeptUrl | { kind: "route"; href: string } | { kind: "scheme" } | { kind: "drop" }
 const DROP: ContentUrl = { kind: "drop" }
 const SCHEME: ContentUrl = { kind: "scheme" }
 
@@ -153,6 +157,19 @@ function serverOf(u: { hostname: string; port: string }): string {
 // store object content can mean is an asset — and only such third-party content
 // as happens to share the reader's host.
 //
+// One exception (D159): the reader's own article route, exactly base +
+// `#<id>` with `<id>` a position route.ts's isPosInt accepts — no path after the
+// base, no query, no `!tokens`. A digest edition links each story that way
+// (`./#<id>`, stored as written: the edition has no link to resolve it
+// against), and the verdict is `route`, which only a content link keeps: it
+// names the page the reader is on and moves only its hash, so following it
+// requests at most the shell (handleRouteClick opens the article in place).
+// Only the reader's own base (PACK_BASE) has that route: against any other
+// base, base + `#<id>` would be another server's page, which handleRouteClick
+// (judging against PACK_BASE) would leave to a same-tab navigation, so it is
+// dropped. Media, the prefetch, the player's src and the masthead permalink
+// drop it like any other own-origin URL.
+//
 // An http(s) URL on any other server is third-party media or a link, kept
 // verbatim — but only when spelled with its authority ("https://host/…"), the
 // one form that resolves to the same URL against every base, so the document
@@ -162,7 +179,8 @@ function serverOf(u: { hostname: string; port: string }): string {
 //
 // The base is threaded from the caller (drr passes PACK_BASE, the origin root
 // that serves /assets/). A base is a directory; one missing its trailing slash
-// would put the key beside it rather than under it, so it keeps no key at all.
+// would put the key beside it rather than under it, so it keeps no key at all,
+// and no route either.
 export function routeContentUrl(v: string, base: URL): ContentUrl {
    let u: URL
    try {
@@ -176,21 +194,29 @@ export function routeContentUrl(v: string, base: URL): ContentUrl {
    const server = serverOf(u)
    const page = globalThis.location
    if (server === serverOf(base) || (page?.hostname && server === serverOf(page))) {
-      const key = base.href.endsWith("/") && u.href.startsWith(base.href) ? u.href.slice(base.href.length) : ""
-      return ASSET_KEY.test(key) ? { kind: "asset", href: u.href } : DROP
+      const rest = base.href.endsWith("/") && u.href.startsWith(base.href) ? u.href.slice(base.href.length) : ""
+      if (ASSET_KEY.test(rest)) return { kind: "asset", href: u.href }
+      const route = base.href === PACK_BASE.href && rest.startsWith("#") && isPosInt(rest.slice(1))
+      return route ? { kind: "route", href: u.href } : DROP
    }
    return HTTP_RE.test(v) ? { kind: "external", href: v } : DROP
 }
 
-// linkHref is the href a content-supplied link may carry, or null to drop it:
-// whatever routeContentUrl keeps of an http(s) URL, and otherwise only a
-// scheme the writer allowlists (ANCHOR_ABS_OK). Shared by the sanitizer's
-// <a>/<area> branch and the reader masthead's permalink (article-view.ts),
-// which carries the article's own `l` — content, like any href inside it.
-export function linkHref(v: string, base: URL): string | null {
-   const r = routeContentUrl(v, base)
+// The href a link keeps of routeContentUrl's verdict `r` on its value `v`, or
+// null to drop it: an asset or a third-party URL, and otherwise only a scheme
+// the writer allowlists (ANCHOR_ABS_OK). Never the article route: the content
+// link's branch takes that one itself.
+function keptHref(r: ContentUrl, v: string): string | null {
    if (r.kind === "asset" || r.kind === "external") return r.href
    return r.kind === "scheme" && ANCHOR_ABS_OK.test(v) ? v : null
+}
+
+// linkHref is the href the reader masthead's permalink (article-view.ts) may
+// carry, or null to drop it: the article's own `l` is content, like any href
+// inside it, and takes a content link's rule (keptHref) — all but the article
+// route, which is a story link's inside an article, not a permalink's.
+export function linkHref(v: string, base: URL): string | null {
+   return keptHref(routeContentUrl(v, base), v)
 }
 
 // The URL a kept media value renders as — and the prefetch warms, so the two
@@ -211,7 +237,9 @@ function resolveMediaAttr(node: Element, attr: string, base: URL, proxyPrefix: s
    if (!v) return false
    const r = routeContentUrl(v, base)
    if (r.kind === "scheme") return false
-   if (r.kind === "drop") {
+   // The article route is a link's alone (D159): as media it is the
+   // shell, fetched with the session cookie, like any other own-origin URL.
+   if (r.kind === "drop" || r.kind === "route") {
       node.removeAttribute(attr)
       return true
    }
@@ -270,10 +298,11 @@ export function sanitizeFragment(html: string, base: URL = PACK_BASE): DocumentF
          node.setAttribute("rel", "noopener noreferrer")
          // An href that resolves to http(s) is routeContentUrl's: an asset key
          // (a self-hosted "assets/…/doc.pdf") becomes base + key, a third-party
-         // link stays as written, and anything on the page's or the store's
-         // server is dropped. Any other scheme is kept only when the writer
-         // allowlists it (mailto/tel/geo/magnet — see ANCHOR_ABS_OK), so blob:,
-         // ftp:, … are dropped to mirror the backend (linkHref). URL_DENY href
+         // link stays as written, the article route becomes base + `#<id>`, and
+         // anything else on the page's or the store's server is dropped. Any
+         // other scheme is kept only when the writer allowlists it
+         // (mailto/tel/geo/magnet — see ANCHOR_ABS_OK), so blob:, ftp:, … are
+         // dropped to mirror the backend (keptHref). URL_DENY href
          // (javascript:/data:/…) was already stripped above.
          const href = node.getAttribute("href")
          if (href) {
@@ -283,12 +312,23 @@ export function sanitizeFragment(html: string, base: URL = PACK_BASE): DocumentF
                // footnote must not open a new tab. handleFragmentClick does the
                // actual scrolling; this pair is what makes the link honest even
                // before it is clicked (hover URL, middle-click, "open in new
-               // tab" all now describe an in-page jump).
+               // tab" all now describe an in-page jump). A bare "#12" stays
+               // this: only a ref that names the base is the route.
                node.setAttribute("target", "_self")
             } else {
-               const kept = linkHref(href, base)
-               if (kept) node.setAttribute("href", kept)
-               else node.removeAttribute("href")
+               const r = routeContentUrl(href, base)
+               if (r.kind === "route") {
+                  // A story link (D159): kept as the resolved URL and
+                  // opened in this tab, not <base target="_blank">'s new one;
+                  // handleRouteClick turns a plain click into the hash write,
+                  // and a modified one boots a new tab on the same hash.
+                  node.setAttribute("href", r.href)
+                  node.setAttribute("target", "_self")
+               } else {
+                  const kept = keptHref(r, href)
+                  if (kept) node.setAttribute("href", kept)
+                  else node.removeAttribute("href")
+               }
             }
          }
       } else if (tag === "IMG") {
@@ -398,6 +438,18 @@ function collapseMedia(victim: Element): void {
    victim.after(note)
 }
 
+// The content link a delegated click handler on the content host may act on:
+// the closest `selector` match to a PLAIN click (primary button, no modifier,
+// not claimed by an earlier handler) that lies inside the host the handler is
+// registered on, else null. Modified clicks (new tab/window, download) are the
+// browser's. handleFragmentClick and handleRouteClick share it, so their gates
+// cannot drift.
+function plainClickLink(e: MouseEvent, selector: string): Element | null {
+   if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return null
+   const a = (e.target as Element | null)?.closest?.(selector) ?? null
+   return a && (e.currentTarget as Element).contains(a) ? a : null
+}
+
 // The in-page half of FRAGMENT_HREF: a delegated click handler the render host
 // registers (app.ts, beside collapseBrokenMedia) so footnote round-trips work.
 //
@@ -419,11 +471,9 @@ function collapseMedia(victim: Element): void {
 // packs are immutable, so every article written before it has footnote anchors
 // with nothing to land on — and a numeric one ("#2") parses as a position.
 export function handleFragmentClick(e: MouseEvent): void {
-   if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return
-   const a = (e.target as Element | null)?.closest?.("a[href^='#']") as HTMLAnchorElement | null
+   const a = plainClickLink(e, "a[href^='#']")
    if (!a) return
    const host = e.currentTarget as Element
-   if (!host.contains(a)) return
    const raw = a.getAttribute("href")!.slice(1)
    // Browsers match a fragment against the DECODED id; a malformed escape is
    // just taken literally rather than throwing out of a click handler.
@@ -448,6 +498,30 @@ export function handleFragmentClick(e: MouseEvent): void {
    const el = target as HTMLElement
    if (!el.hasAttribute("tabindex")) el.setAttribute("tabindex", "-1")
    el.focus({ preventScroll: true })
+}
+
+// The route half of the article route link (D159): a delegated click
+// handler the render host registers beside handleFragmentClick. A digest
+// edition's story link is the one content link that is MEANT to write
+// location.hash: a plain click on it writes `#<id>` itself, so the router's
+// hashchange opens that article in this page and the history entry it pushes
+// is the one Back pops to return to the edition. Doing it here rather than
+// leaving it to the browser keeps it a hash write whatever path the page was
+// served at.
+//
+// It acts only on the spelling the sanitizer leaves, the resolved base +
+// `#<id>` against PACK_BASE, re-judged by routeContentUrl, so a bare "#12" (an
+// in-page fragment, handleFragmentClick's) or a link in markup the sanitizer
+// never saw is not taken for the route. Modified clicks (new tab/window,
+// download) are the browser's: a new tab boots on the same hash.
+export function handleRouteClick(e: MouseEvent): void {
+   const a = plainClickLink(e, "a[href], area[href]")
+   if (!a) return
+   const href = a.getAttribute("href")!
+   const r = routeContentUrl(href, PACK_BASE)
+   if (r.kind !== "route" || r.href !== href) return
+   e.preventDefault()
+   location.hash = href.slice(PACK_BASE.href.length)
 }
 
 // The neighbor-prefetch's media lists (nav.ts schedulePrefetch). Every URL is

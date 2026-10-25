@@ -903,7 +903,7 @@ drr writes the daily digest itself (D159). A **digest feed** is a feed whose ing
 `#digest`: once a day, at a time you choose, `drr serve` sends the Claude API one Message Batches
 request over a window of other feeds' articles and stores the answer as one article, the
 **edition**, in that feed. The edition is an ordinary article: it is read, saved, searched and
-kept like any other. It needs the same
+kept like any other, and its story links open the cited articles in the reader. It needs the same
 `ai-key-file` as the other AI features (see "AI transforms"). The toolbox script `drr-digest-gen`,
 which used to write the digest outside drr as an RSS feed, is retired: with it go its sudoers
 rule, its systemd units and the public directory it wrote.
@@ -990,8 +990,10 @@ title: "Daily Digest — {{.date}} ({{.count}} articles)"
 ```
 
 The prompt sets the style and the length; edit it freely, and `drr transform set` it again. The
-sanitizer keeps `./#<id>` links in an edition (a relative URL). The edition still shows a story
-whose article has since expired, which is rendered from what the window held when it was sent.
+sanitizer keeps `./#<id>` links in an edition (a relative URL), and the reader opens such a link
+in place. A story whose article has since expired lands on the lane's placeholder, as any link to
+an expired article does; the edition still shows the story, which is rendered from what the
+window held when it was sent.
 
 **The settings** are top-level `drr.yaml` keys (or `DRR_DIGEST_*` variables or `--digest-*`
 flags), configuration only like `ai-*` and `summary-*`, and use the same `ai-key-file`:
@@ -1058,7 +1060,8 @@ stored), MCP `drr_preview_feed` and the reader's Preview button (a digest feed's
 dialog's with a `digest:` URL) run the digest as one live call over the last 24 hours of the
 tagged feeds, whatever the checkpoint says, and show the edition without storing it. Each preview
 spends: the call is real, at the full price, and counts against `digest-daily-tokens`, even when
-the caller gives up, or `digest-timeout` cuts it, before it answers (its estimate counts then). Try a new prompt this way before storing it for the feed. It works in any process
+the caller gives up, or `digest-timeout` cuts it, before it answers (its estimate counts then; the
+reader's Preview waits up to 10 minutes). Try a new prompt this way before storing it for the feed. It works in any process
 with a key, `drr serve`'s included, and writes nothing: no batch, no attempt, no checkpoint.
 
 **Converting a feed that read the old digest.** If a feed subscribed to the generator's RSS, point

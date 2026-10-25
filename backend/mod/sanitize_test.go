@@ -134,6 +134,27 @@ func TestSanitizeKeepsFootnoteRoundTrip(t *testing.T) {
 	}
 }
 
+// D159: a digest edition links each story to the reader's article route,
+// `./#<id>`, which the reader keeps on a link as base + `#<id>` and opens in
+// place (sanitize.ts routeContentUrl, handleRouteClick). The writer has no
+// notion of the reader's origin; it keeps the route because the policy allows
+// relative URLs, on <a> and <area> alike, and this pins that it does.
+// A writer-side pin only: the reader drops `/#12` under a subpath base
+// (sanitize.bounds.test.ts), and the digest writes `./#<id>`, the one spelling
+// that is the route at a root base and a subpath one alike.
+func TestSanitizeKeepsRouteLink(t *testing.T) {
+	for _, href := range []string{"./#12", "/#12", "./#0"} {
+		for _, markup := range []string{
+			`<p><a href="` + href + `">story</a></p>`,
+			`<map name="m"><area href="` + href + `" alt="story"></map>`,
+		} {
+			if got := runMod(t, "#sanitize", markup); !strings.Contains(got, `href="`+href+`"`) {
+				t.Errorf("route link %q lost its href: %q", href, got)
+			}
+		}
+	}
+}
+
 // srr-tts's narration sync: data-tts stamps a narrated block with its
 // segment index, data-tts-t on the narration <audio> carries the segment
 // start-time table. Both are display hints the reader consumes; the value
