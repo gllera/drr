@@ -56,9 +56,9 @@ func fieldSchema(f Field, top bool) map[string]any {
 	if top || f.Optional {
 		out["type"] = []string{base, "null"}
 	}
-	if f.Type == Ref {
-		out["minimum"] = 1
-	}
+	// A ref is a bare integer: structured outputs refuse "minimum" on one (a
+	// 400 for the whole request, D163), and ApplyDigest refuses 0,
+	// a negative number and one above the window's size anyway (unknown-id).
 	return out
 }
 

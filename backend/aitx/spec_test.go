@@ -514,11 +514,11 @@ template: x
      "required":["top","pick","must","stories"],
      "properties":{
        "top":{"type":["string","null"]},
-       "pick":{"type":["integer","null"],"minimum":1},
-       "must":{"type":["integer","null"],"minimum":1},
+       "pick":{"type":["integer","null"]},
+       "must":{"type":["integer","null"]},
        "stories":{"type":"array","items":{"type":"object","additionalProperties":false,
          "required":["claim","ref","also"],"properties":{"claim":{"type":"string"},
-           "ref":{"type":"integer","minimum":1},"also":{"type":["integer","null"],"minimum":1}}}}}}`, tr)
+           "ref":{"type":"integer"},"also":{"type":["integer","null"]}}}}}}`, tr)
 }
 
 func TestDigestDryRunRendersRefs(t *testing.T) {
