@@ -226,11 +226,14 @@ type digestWindow struct {
 	Sources            []digestSource
 }
 
-// digestSpan is what a window read covers: the articles with id above After
-// up to the store's LastID, read first, fetched at or after Since, and the
-// period From to To its header names (D164).
+// digestSpan is what a window read covers: the articles with id in
+// (After, Upto] fetched at or after Since, and the period From to To its
+// header names (D164). Upto nil is the store's LastID, read first: a
+// live window, which ends now (To). A replay's Upto is explicit, the last
+// id fetched by its due instant (replaySpan, D165).
 type digestSpan struct {
 	After    int64
+	Upto     *int64
 	Since    int64
 	From, To time.Time
 }
@@ -254,26 +257,56 @@ func liveSpan(now time.Time, cp *engine.Checkpoint) digestSpan {
 	return s
 }
 
+// replaySpan is the span of the edition due at due, replayed by `drr preview
+// --day` (D165): the articles fetched in (due − 24 h, due], as ids
+// above the last fetched by due − 24 h (-1 with none) up to the last fetched
+// by due (-1 with none: an empty window), within the 72-hour floor before
+// due as a send's are; its period due − 24 h to due. As fetched_at is
+// non-decreasing in id (D1), the id bounds are the instants'.
+func replaySpan(ctx context.Context, db *DB, due time.Time) (digestSpan, error) {
+	from := due.Add(-digestFresh)
+	upto := int64(-1)
+	s := digestSpan{After: -1, Upto: &upto, Since: due.Add(-digestFloor).Unix(), From: from, To: due}
+	for _, b := range []struct {
+		at  time.Time
+		dst *int64
+	}{{from, &s.After}, {due, &upto}} {
+		id, ok, err := db.Tx().LastIDFetchedBy(ctx, b.at.Unix())
+		if err != nil {
+			return s, err
+		}
+		if ok {
+			*b.dst = id
+		}
+	}
+	return s, nil
+}
+
 // readDigestWindow reads the articles of the feeds tagged with one of p's
 // tags or listed in its feeds (D161; an id that is no feed is skipped), or of
 // every feed when p names neither (D162), with id in (C, L] and fetched_at
 // at or after the floor, oldest first, inside the caller's read session. C is
-// s's After (-1: nothing covered yet), L the store's last id and the floor
-// s's Since (liveSpan says what a send's and a preview's are). A fetch reads
-// it only once the feed is seeded. Feeds tagged "digest" and every feed whose
-// effective ingest is #digest are left out. More than digestMaxArticles is an
-// error. The window's
+// s's After (-1: nothing covered yet), L its Upto, the store's last id when
+// it has none, and the floor s's Since (liveSpan says what a send's and a
+// preview's are, replaySpan a replay's). A fetch reads it only once the feed
+// is seeded. Feeds tagged "digest" and every feed whose effective ingest is
+// #digest are left out. More than digestMaxArticles is an error. The window's
 // From is the earlier of s's From and the oldest listed article's fetched_at
 // (D164): a checkpoint set by hand at a cutover stamps its at with the
 // time of the call, which may be later than articles its id leaves in the
 // window, and the header's period must hold every article it lists.
 func readDigestWindow(ctx context.Context, db *DB, p digestParams, s digestSpan) (digestWindow, error) {
 	w := digestWindow{After: s.After, Since: s.Since, From: s.From, To: s.To}
-	last, err := db.Tx().LastID(ctx)
-	if err != nil {
-		return w, err
+	if s.Upto != nil {
+		w.Upto = *s.Upto
+	} else {
+		last, err := db.Tx().LastID(ctx)
+		if err != nil {
+			return w, err
+		}
+		w.Upto = last
 	}
-	w.Upto = last
+	last := w.Upto
 	feeds, err := db.Feeds(ctx)
 	if err != nil {
 		return w, err
@@ -331,11 +364,16 @@ func readDigestWindow(ctx context.Context, db *DB, p digestParams, s digestSpan)
 
 // readDigestPrev is the previous edition a window of the digest feed feedID
 // shows over s (D164): the feed's newest article fetched within the
-// 72 hours before s's end, To; nil with none, or when its text is empty. It
-// runs inside the caller's read session, the window's.
+// 72 hours before s's end, To, and, for a span with an explicit Upto (a
+// replay's, D165), at or before To; nil with none, or when its text
+// is empty. It runs inside the caller's read session, the window's.
 func readDigestPrev(ctx context.Context, db *DB, feedID int, s digestSpan) (*aitx.Previous, error) {
 	since := s.To.Add(-digestFloor).Unix()
 	q := engine.ArticleQuery{FeedIDs: []int{feedID}, Limit: 1, Since: &since}
+	if s.Upto != nil {
+		until := s.To.Unix() + 1 // Until is exclusive
+		q.Until = &until
+	}
 	page, err := db.Tx().ListArticles(ctx, q)
 	if err != nil || len(page.Articles) == 0 {
 		return nil, err

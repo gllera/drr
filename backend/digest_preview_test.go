@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -304,4 +305,138 @@ func TestPreviewDigestPeriodAndPrevious(t *testing.T) {
 		}
 	}
 	x.untouched(t, dg, -1)
+}
+
+// D165: drr preview --day D replays the edition of a past day D: its
+// due instant is D at the URL's at (UTC), its window the URL's feeds'
+// articles fetched in (due − 24 h, due] (ids above the last fetched by due −
+// 24 h up to the last fetched by due), its header's period due − 24 h to due,
+// its previous edition the stored feed's newest article fetched at or before
+// due and within the 72 hours before it, and the edition is dated D. It
+// writes nothing.
+func TestPreviewDigestReplayDay(t *testing.T) {
+	x := newDigestFixture(t)
+	live := newFakeMessages(t, replyMessage("end_turn", digestAnswer(t, 1, 2)))
+	useDigest(t, live.srv.URL)
+	procDigestServe = false
+	dg := x.digestFeed(t, "Resumen", "spanish")
+	due := x.due(0)
+	edition := func(at time.Time, title string) {
+		putArticlesAt(t, at.Unix(), &Item{Feed: dg, Title: title, Content: "<p>" + title + " text.</p>"})
+	}
+	es := func(at time.Time, title string) int64 { return x.put(t, x.es, at.Sub(x.base), title)[0] }
+	edition(due.Add(-72*time.Hour-time.Second), "Too old")
+	edition(due.Add(-30*time.Hour), "Previous")
+	es(due.Add(-24*time.Hour-time.Second), "Before the window")
+	es(due.Add(-24*time.Hour), "At the window's start")
+	first := es(due.Add(-24*time.Hour+time.Second), "Just inside")
+	x.put(t, x.en, due.Add(-time.Hour).Sub(x.base), "Another tag")
+	last := es(due, "At the due instant")
+	es(due.Add(time.Second), "Just after")
+	edition(due.Add(time.Hour), "Too new")
+	x.put(t, x.es, 30*time.Hour, "Next day", "Next day again")
+	x.clock(34 * time.Hour) // the live edition would be the next day's
+
+	dctx, err := withDigestDay(ctx, x.day(0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	page, err := previewPageOf(dctx, "default", nil, "#digest", nil, dg.URL, false, 0)
+	if err != nil || len(page.Items) != 1 {
+		t.Fatalf("page %+v, err %v; want the replayed edition", page, err)
+	}
+	it := page.Items[0]
+	if it.Title != "Digest — "+x.day(0) || it.Published != due.Unix() {
+		t.Errorf("title %q, published %d; want the edition of %s at %d", it.Title, it.Published, x.day(0), due.Unix())
+	}
+	if !linksTo(it.Content, first) || !linksTo(it.Content, last) {
+		t.Errorf("content %q does not link the window's two articles", it.Content)
+	}
+	reqs := live.requests()
+	if len(reqs) != 1 {
+		t.Fatalf("%d calls, want one live call", len(reqs))
+	}
+	text := liveText(t, reqs[0])
+	want := "Edition date: " + x.day(0) + "\nArticles: 2\n" + coversLine(due.Add(-24*time.Hour), due) +
+		"Previous edition (Previous), already published:\n  Previous text.\n\n" +
+		"[1] Uno — Just inside\n  Just inside body\n\n[2] Uno — At the due instant\n"
+	if !strings.Contains(text, want) {
+		t.Errorf("request\n%s\nwant it to hold\n%s", text, want)
+	}
+	for _, out := range []string{"Before the window", "At the window's start", "Another tag", "Just after", "Next day", "Too old", "Too new"} {
+		if strings.Contains(text, out) {
+			t.Errorf("the request holds %q:\n%s", out, text)
+		}
+	}
+	x.untouched(t, dg, -1)
+
+	// A URL no feed holds replays the same window with no previous edition.
+	dctx, err = withDigestDay(ctx, x.day(0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := previewPageOf(dctx, "default", nil, "#digest", nil, "digest:spanish?lang=Spanish", false, 0); err != nil {
+		t.Fatal(err)
+	}
+	text = liveText(t, live.requests()[1])
+	if !strings.Contains(text, coversLine(due.Add(-24*time.Hour), due)+"\n[1] Uno — Just inside\n") || strings.Contains(text, "Previous edition") {
+		t.Errorf("the URL alone:\n%s", text)
+	}
+
+	// Without --day the same preview is the live one: the next day's, over
+	// the last 24 hours.
+	if _, err := previewPageOf(ctx, "default", nil, "#digest", nil, dg.URL, false, 0); err != nil {
+		t.Fatal(err)
+	}
+	text = liveText(t, live.requests()[2])
+	if !strings.Contains(text, "Edition date: "+x.day(1)+"\n") || !strings.Contains(text, "Next day") || strings.Contains(text, "Just inside") {
+		t.Errorf("the live preview:\n%s", text)
+	}
+}
+
+// D165: --day is refused, as a validation error that calls nothing,
+// for a date that does not parse, a non-#digest ingest and an edition whose
+// due instant is still to come; a day due exactly now replays.
+func TestPreviewDigestReplayRefusals(t *testing.T) {
+	x, live, _ := previewFixture(t) // the clock at base's 07:00, the day's due instant
+	for _, day := range []string{"", "2026-13-01", "25/10/2026", "2026-10-25T07:00:00Z", " 2026-10-25", "yesterday"} {
+		if _, err := withDigestDay(ctx, day); !errors.Is(err, errValidation) || exitCodeFor(err) != 4 || !strings.Contains(err.Error(), "YYYY-MM-DD") {
+			t.Errorf("--day %q: err %v, want a validation error naming YYYY-MM-DD", day, err)
+		}
+	}
+	dctx, err := withDigestDay(ctx, x.day(0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = previewPageOf(dctx, "default", nil, "", nil, "http://127.0.0.1:1/feed.xml", false, 0)
+	if !errors.Is(err, errValidation) || !strings.Contains(err.Error(), "#digest") {
+		t.Errorf("--day on a #feed preview: err %v, want a validation error naming #digest", err)
+	}
+	for _, c := range []struct{ day, url string }{
+		{x.day(1), previewDigestURL},
+		{x.day(0), "digest:spanish?lang=Spanish&at=07:01"},
+	} {
+		dctx, err := withDigestDay(ctx, c.day)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = previewPageOf(dctx, "default", nil, "#digest", nil, c.url, false, 0)
+		if !errors.Is(err, errValidation) || !strings.Contains(err.Error(), "future") {
+			t.Errorf("--day %s on %s: err %v, want a validation error: the edition is due in the future", c.day, c.url, err)
+		}
+	}
+	if n := len(live.requests()); n != 0 {
+		t.Fatalf("%d API calls, want none", n)
+	}
+	if _, err := previewPageOf(dctx, "default", nil, "#digest", nil, previewDigestURL, false, 0); err != nil {
+		t.Fatalf("--day %s, due now: %v", x.day(0), err)
+	}
+}
+
+// D165: --day is drr preview's flag, read into PreviewCmd.Day.
+func TestPreviewDayFlag(t *testing.T) {
+	cli, _, err := parseCLI(t, "preview", "--day", "2026-10-25", "-i", "#digest", "digest:spanish?lang=Spanish")
+	if err != nil || cli.Preview.Day != "2026-10-25" {
+		t.Fatalf("parse: err %v, day %q", err, cli.Preview.Day)
+	}
 }

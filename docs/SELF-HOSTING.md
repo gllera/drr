@@ -1078,7 +1078,22 @@ stored), MCP `drr_preview_feed` and the reader's Preview button (a digest feed's
 dialog's with a `digest:` URL) run the digest as one live call over the last 24 hours of the
 tagged feeds, whatever the checkpoint says, and show the edition without storing it. Its header
 names those 24 hours, and the previous edition is the newest one of the feed whose URL it is
-(none for a URL no feed holds). Each preview
+(none for a URL no feed holds).
+
+`drr preview --day YYYY-MM-DD` replays a past day's edition instead (D165), to try a
+prompt on a day you already read: the edition is due on that day at the URL's `at` (UTC), its
+window is the articles fetched in the 24 hours up to that instant, under the window's usual
+rules, its header names those 24 hours, and its previous edition is the feed's newest one
+fetched by then (within 72 hours before it). It is dated that day:
+
+```bash
+drr preview 'digest:english?lang=Spanish&at=06:00' -i '#digest' --day 2026-10-25
+```
+
+`--day` takes only a UTC date, only with the `#digest` ingest and only for an edition already
+due; anything else is refused before any call. The window is what the store holds now: an
+article that expired since is not in it. MCP `drr_preview_feed` and the reader's Preview button
+have no such option. Each preview
 spends: the call is real, at the full price, and counts against `digest-daily-tokens`, even when
 the caller gives up, or `digest-timeout` cuts it, before it answers (its estimate counts then; the
 reader's Preview waits up to 10 minutes). Try a new prompt this way before storing it for the feed. It works in any process

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 
 	"drr/aitx"
 	"drr/ingest"
@@ -13,7 +14,11 @@ import (
 // previewDigest is the #digest ingest of a preview (D159, spec §5.6):
 // the edition the feed would make now, from one live Messages call over the
 // URL's window of the last 24 hours, whatever the feed's checkpoint says: c is
-// a stored feed or only a URL, and a preview reads no checkpoint.
+// a stored feed or only a URL, and a preview reads no checkpoint. With a day
+// on ctx (`drr preview --day`, withDigestDay) it replays that past day's
+// edition instead (replaySpan, D165): due at the day's at, over
+// the 24 hours up to it, with the previous edition as of then; a day whose
+// edition is still to come is refused.
 //
 // It runs in any process with a usable digest engine and writes nothing: no
 // batch is sent, the ledger is not swept and no attempt or checkpoint moves.
@@ -25,12 +30,22 @@ func (c *Feed) previewDigest(ctx context.Context, _ *fetchRun) (ingest.Result, e
 	if err != nil {
 		return ingest.Result{}, err
 	}
+	now := digestNow()
+	day, due := digestDue(p, now)
+	replay, replaying := digestDayOf(ctx)
+	if replaying {
+		y, m, d := replay.Date()
+		due = time.Date(y, m, d, p.Hour, p.Min, 0, 0, time.UTC)
+		day = due.Format(time.DateOnly)
+		if due.After(now) {
+			return ingest.Result{}, refuse("--day %s: its edition is due at %s, in the future: only a past edition replays",
+				day, due.Format(time.RFC3339))
+		}
+	}
 	eng, why := usableDigest()
 	if eng == nil {
 		return ingest.Result{}, fmt.Errorf("digest: %s", why)
 	}
-	now := digestNow()
-	day, due := digestDue(p, now)
 	var tr *aitx.Transform
 	var unusable error
 	var win digestWindow
@@ -39,6 +54,11 @@ func (c *Feed) previewDigest(ctx context.Context, _ *fetchRun) (ingest.Result, e
 			return err
 		}
 		span := liveSpan(now, nil)
+		if replaying {
+			if span, err = replaySpan(ctx, db, due); err != nil {
+				return err
+			}
+		}
 		if win, err = readDigestWindow(ctx, db, p, span); err != nil {
 			return err
 		}
@@ -81,4 +101,25 @@ func previewDigestPrev(ctx context.Context, db *DB, url string, s digestSpan) (*
 		return nil, err
 	}
 	return readDigestPrev(ctx, db, id, s)
+}
+
+// digestDayKey carries `drr preview --day`'s day on a context (D165).
+type digestDayKey struct{}
+
+// withDigestDay returns ctx carrying day, a UTC date as YYYY-MM-DD, for a
+// preview to replay that day's #digest edition (D165): only `drr
+// preview --day` sets it, so MCP's preview and POST /api/preview never
+// replay. A day that does not parse is refused.
+func withDigestDay(ctx context.Context, day string) (context.Context, error) {
+	d, err := time.Parse(time.DateOnly, day)
+	if err != nil {
+		return ctx, refuse("--day %q: want a UTC date as YYYY-MM-DD", day)
+	}
+	return context.WithValue(ctx, digestDayKey{}, d), nil
+}
+
+// digestDayOf is the day withDigestDay put on ctx, if any.
+func digestDayOf(ctx context.Context) (time.Time, bool) {
+	d, ok := ctx.Value(digestDayKey{}).(time.Time)
+	return d, ok
 }

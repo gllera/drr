@@ -104,7 +104,8 @@ are in [`backend/docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md). Read the section 
 - **The daily digest** (D159) — `digest_source.go` (the `digest:` URL and its
   parameters, the due instant and the window rules, the `#digest`/`use: digest` validation),
   `digest_preview.go` (`previewDigest`: the live call of `drr preview` and `drr_preview_feed`, which
-  writes nothing), `aitx/window.go` (`Header.Compose`: the numbered window the model reads, under its header) and `aitx/digest.go`
+  writes nothing, and `drr preview --day`'s replay of a past edition, `withDigestDay`; its span is
+  `digest_source.go`'s `replaySpan`), `aitx/window.go` (`Header.Compose`: the numbered window the model reads, under its header) and `aitx/digest.go`
   (`ApplyDigest`'s strict answer check, the `ref` field resolved to `{title, feed, link, href}`, the
   batch request and the live call), `digestFlags`, `procDigest` and `procDigestServe` in `ai.go`
   (`digest-*`), `summary_usage.go`'s `AddDayTokens("digest", …)`, `digest_fetch.go` (`fetchDigest`:
@@ -280,14 +281,17 @@ Spec §2.3, §3.3–§3.5 and §2.6 have the reasons; these are the rules an ord
   (D161; D162: an all-digit item is a feed id, no tag being all digits; an empty list is
   every feed; an id that names no feed is skipped) with id
   in `(C, L]` (`L` the store's `LastID` read first) and `fetched_at` within 72 h, without feeds
-  tagged `digest` or ingested by `#digest`; a preview's is the last 24 h, whatever the checkpoint; oldest first,
+  tagged `digest` or ingested by `#digest`; a preview's is the last 24 h, whatever the checkpoint,
+  and `drr preview --day D`'s (D165; the CLI only, never MCP or `/api`) is D's edition
+  replayed: due at D's `at`, ids in `(LastIDFetchedBy(due − 24 h), LastIDFetchedBy(due)]`, dated D,
+  refused as `errValidation` for another ingest, a bad date or a due instant to come; oldest first,
   numbered from 1, more than 5,000 is an error. Per-article text is the summary cut to 400 runes,
   else the content to 600, on a word boundary with `…`. The window's header (`aitx.Header`,
   D164) names its period (a send's from the checkpoint's `at`, floored at 72 h, to the
   send; a preview's the last 24 h; never starting after the oldest listed article's
   `fetched_at`, which a checkpoint set by hand can leave before its `at`) and the feed's previous
   edition: its newest article fetched within 72 h (a preview's: the stored feed with that URL,
-  none for a URL alone), rendered bare
+  none for a URL alone; a replay's: at or before its due instant), rendered bare
   (`htmlTextBare`: htmlText's lines, a link as its text only, no image) and cut to 12,000
   runes on a word (D166: a whole edition), read in the window's session, counted in
   `digest-max-input`; `digestPreamble` carries the rule for both, so every digest transform gets

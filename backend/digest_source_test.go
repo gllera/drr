@@ -618,8 +618,9 @@ func TestDigestPrevText(t *testing.T) {
 }
 
 // D164: the previous edition is the digest feed's own newest
-// article fetched within the 72 hours before the span's end. An edition with
-// no text is none.
+// article fetched within the 72 hours before the span's end; a live span
+// takes any newer one too, a replay's (an explicit Upto, D165) only
+// one fetched at or before its end. An edition with no text is none.
 func TestReadDigestPrev(t *testing.T) {
 	d, _ := setupTestDB(t)
 	seedDigestTransform(t, "digest", digestSpec)
@@ -662,9 +663,70 @@ func TestReadDigestPrev(t *testing.T) {
 	if p := read(live); p == nil || p.Title != "Newest" {
 		t.Fatalf("prev %+v, want the newest", p)
 	}
+	// A replay's span ends at its due instant: an edition fetched after it is
+	// not its previous one, one fetched at it is (D165).
+	upto := int64(99)
+	for _, c := range []struct {
+		end  time.Time
+		want string
+	}{
+		{now.Add(-time.Hour - time.Second), "Floor"},
+		{now.Add(-time.Hour), "Newest"},
+		{now.Add(time.Hour), "Newest"},
+	} {
+		if p := read(digestSpan{Upto: &upto, To: c.end}); p == nil || p.Title != c.want {
+			t.Errorf("a replay's span ending %s: prev %+v, want %s", c.end, p, c.want)
+		}
+	}
+	if p := read(digestSpan{Upto: &upto, To: now.Add(-72*time.Hour - time.Second)}); p == nil || p.Title != "Stale" {
+		t.Errorf("a replay's span ending at the stale edition: prev %+v, want it", p)
+	}
 	// The newest edition with no text is none: no older one stands in.
 	putArticlesAt(t, now.Unix(), &Item{Feed: dg, Title: "Empty", Content: `<p><audio src="/assets/ab/x.m4a"></audio></p>`})
 	if p := read(live); p != nil {
 		t.Fatalf("an edition with no text: prev %+v", p)
+	}
+}
+
+// D165: a replay's span is the articles fetched in (due − 24 h, due]
+// as id bounds, -1 where no article was fetched by the bound, so a store
+// with nothing by the due instant replays an empty window.
+func TestReplaySpan(t *testing.T) {
+	d, _ := setupTestDB(t)
+	f := &Feed{Title: "Uno", URL: "https://example.com/1.xml", Tag: "spanish"}
+	if err := d.AddFeed(f); err != nil {
+		t.Fatal(err)
+	}
+	due := time.Date(2026, 11, 10, 7, 0, 0, 0, time.UTC)
+	span := func() digestSpan {
+		t.Helper()
+		var s digestSpan
+		if err := withDBCtx(context.Background(), false, func(ctx context.Context, db *DB) (err error) {
+			s, err = replaySpan(ctx, db, due)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if !s.From.Equal(due.Add(-24*time.Hour)) || !s.To.Equal(due) || s.Since != due.Add(-72*time.Hour).Unix() || s.Upto == nil {
+			t.Fatalf("span %+v: want the period due-24h to due, the 72-hour floor and an explicit Upto", s)
+		}
+		return s
+	}
+	if s := span(); s.After != -1 || *s.Upto != -1 {
+		t.Fatalf("empty store: (%d, %d], want (-1, -1]", s.After, *s.Upto)
+	}
+	putArticlesAt(t, due.Add(time.Second).Unix(), &Item{Feed: f, Title: "after", Content: "x"})
+	if s := span(); s.After != -1 || *s.Upto != -1 {
+		t.Fatalf("only an article after due: (%d, %d], want (-1, -1]", s.After, *s.Upto)
+	}
+	d2, _ := setupTestDB(t)
+	f2 := &Feed{Title: "Dos", URL: "https://example.com/2.xml", Tag: "spanish"}
+	if err := d2.AddFeed(f2); err != nil {
+		t.Fatal(err)
+	}
+	putArticlesAt(t, due.Add(-24*time.Hour).Unix(), &Item{Feed: f2, Title: "start", Content: "x"}) // id 0
+	putArticlesAt(t, due.Unix(), &Item{Feed: f2, Title: "due", Content: "x"})                      // id 1
+	if s := span(); s.After != 0 || *s.Upto != 1 {
+		t.Fatalf("(%d, %d], want (0, 1]", s.After, *s.Upto)
 	}
 }

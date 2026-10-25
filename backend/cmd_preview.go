@@ -30,6 +30,7 @@ type PreviewCmd struct {
 	Ingest    string   `short:"i" help:"Ad-hoc ingest override, like a feed-level ingest: built-in ('#feed', '#digest') or shell command. Overrides the recipe's ingest. A '#digest' preview is one live Claude API call at the full price, counted against digest-daily-tokens."`
 	Secrets   []string `name:"secrets" sep:"none" help:"Ad-hoc secret-scope grant override (repeat per scope), like a feed-level grant: overrides the recipe's."`
 	Addr      string   `short:"a" default:"localhost:8080" env:"DRR_PREVIEW_ADDR" help:"Address to listen on."`
+	Day       string   `name:"day" placeholder:"YYYY-MM-DD" help:"Replay the #digest edition of this past UTC day: due at the URL's at on that day, over the articles fetched in the 24 hours up to then, with the feed's previous edition as of then. Only with the #digest ingest; one live call, like any digest preview."`
 }
 
 var previewTmpl = template.Must(template.New("preview").Funcs(template.FuncMap{
@@ -289,7 +290,7 @@ func renderPreview(ctx context.Context, recipes map[string]Recipe, recipeName st
 	}
 
 	var result ingest.Result
-	if effectiveRecipe(recipes, recipeName, Recipe{Ingest: ingestOverride}).Ingest == ingest.Digest {
+	if name := effectiveRecipe(recipes, recipeName, Recipe{Ingest: ingestOverride}).Ingest; name == ingest.Digest {
 		// A digest is previewed live over its URL's window (D159), the
 		// URL a stored feed or not. Only a preview pays for one: a resolve
 		// probe, through previewFetch, never reaches the API.
@@ -297,6 +298,10 @@ func renderPreview(ctx context.Context, recipes map[string]Recipe, recipeName st
 		if err != nil {
 			err = fmt.Errorf("ingest %q: %w", ingest.Digest, err)
 		}
+	} else if _, replay := digestDayOf(ctx); replay {
+		// --day replays a digest edition (D165): refused before any
+		// fetch on another ingest.
+		return nil, refuse("--day replays a %s edition: the preview's ingest is %q (pass -i %s)", ingest.Digest, name, ingest.Digest)
 	} else {
 		result, err = previewFetch(ctx, recipes, recipeName, ingestOverride, rawURL)
 	}
@@ -334,6 +339,15 @@ func previewHandler(page previewPage) http.Handler {
 }
 
 func (o *PreviewCmd) Run() error {
+	ctx := context.Background()
+	if o.Day != "" {
+		// A replay of a past #digest edition (D165): checked before
+		// anything is installed, and carried to the digest preview on ctx.
+		var err error
+		if ctx, err = withDigestDay(ctx, o.Day); err != nil {
+			return err
+		}
+	}
 	if err := installAI(o.AI); err != nil {
 		return err
 	}
@@ -343,7 +357,7 @@ func (o *PreviewCmd) Run() error {
 	if err := installDigest(o.AI, o.Digest); err != nil {
 		return err
 	}
-	page, err := previewPageOf(context.Background(), o.Recipe, o.Pipe, o.Ingest, o.Secrets, o.URL.String(), o.Summarize, 0)
+	page, err := previewPageOf(ctx, o.Recipe, o.Pipe, o.Ingest, o.Secrets, o.URL.String(), o.Summarize, 0)
 	if err != nil {
 		return err
 	}
