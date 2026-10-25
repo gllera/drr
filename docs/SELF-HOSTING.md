@@ -354,10 +354,13 @@ only briefly. **Best effort,
 unlike `#ai`:** with no key, no stored `summary` transform, an API error, a timeout, a refusal, a
 failed check, the model declining (`keep`), an article under `summary-min-chars` or over
 `summary-max-input`, the daily cap, or a stop or pause above, the article is stored without a
-summary, nothing is retried, and the feed is fetched normally by any process. A
+summary, nothing is retried, and the feed is fetched normally by any process. A summary already paid
+for is kept in memory for two hours (at most 2,000 of them), so when a fetch's result is discarded
+(another fetch of the feed committed first) the next fetch reuses its summaries without a call,
+for the articles whose title and content, and while the `summary` transform, are unchanged. A
 standing reason is WARNed once, and again only when it changes, a pause once with the time calls
-resume, and one `feed summaries` INFO line per feed per cycle counts the outcomes (`skipped_by`
-why articles got no call: `time`, or `breaker` for either breaker).
+resume, and one `feed summaries` INFO line per feed per cycle counts the outcomes (`cached` the
+summaries reused, `skipped_by` why articles got no call: `time`, or `breaker` for either breaker).
 Search is unchanged: the index keeps only the title, summaries are never indexed.
 
 **The summary transform.** `use: summary` makes a transform a summarizer: its render is stored

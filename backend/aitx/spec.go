@@ -3,6 +3,7 @@
 package aitx
 
 import (
+	"crypto/sha256"
 	"fmt"
 	"html/template"
 	"regexp"
@@ -106,7 +107,15 @@ type Transform struct {
 	// show up in it. titleTmpl is nil without one.
 	title     string
 	titleTmpl *texttemplate.Template
+	// digest is the sha256 of the spec Parse read (Digest).
+	digest [sha256.Size]byte
 }
+
+// Digest is the sha256 of the spec t was parsed from, the zero array for a
+// Transform no Parse built: the process's summary cache keys a card by it,
+// so an edit of the summary transform makes every card it holds a miss
+// (D157, the summary cache).
+func (t *Transform) Digest() [sha256.Size]byte { return t.digest }
 
 // ValidName reports whether name can name a transform.
 func ValidName(name string) error {
@@ -142,7 +151,7 @@ func Parse(name string, spec []byte) (*Transform, error) {
 	if doc.Kind != yaml.DocumentNode || len(doc.Content) != 1 || doc.Content[0].Kind != yaml.MappingNode {
 		return nil, fmt.Errorf("transform %q: spec must be a mapping with prompt, fields and template", name)
 	}
-	t := &Transform{Name: name, Use: UseRewrite}
+	t := &Transform{Name: name, Use: UseRewrite, digest: sha256.Sum256(spec)}
 	var fieldsNode *yaml.Node
 	seen := map[string]bool{}
 	top := doc.Content[0]

@@ -1,7 +1,10 @@
 package main
 
 import (
+	"container/list"
 	"context"
+	"crypto/sha256"
+	"encoding/binary"
 	"fmt"
 	"log/slog"
 	"maps"
@@ -164,6 +167,121 @@ func (b *summaryTrip) note(sig apiSignal) {
 		"calls", summaryBreaker, "until", until.UTC().Format(time.RFC3339))
 }
 
+// summaryCacheTTL and summaryCacheMax bound the process's summary cache
+// (summaryCache, D157): an entry lives two hours, and past 2,000 the
+// oldest goes first.
+const (
+	summaryCacheTTL = 2 * time.Hour
+	summaryCacheMax = 2000
+)
+
+// summaryKey names a summary across fetches: the article (its feed's id and
+// the item's dedup GUID hash, mod.RawItem.GUID, the identity the seen pool
+// dedups on), what the call was sent of it (input: the sha256 of its title and
+// content) and the transform that wrote it (spec: its aitx Digest). A
+// same-GUID item fetched again with other content, or any item once the
+// operator has edited the summary transform, is another key, so a miss and
+// a new call (D157, the summary cache).
+type summaryKey struct {
+	feed        int
+	guid        uint32
+	input, spec [sha256.Size]byte
+}
+
+// summaryKeyOf is it's key under the transform t.
+func summaryKeyOf(it *Item, t *aitx.Transform) summaryKey {
+	h := sha256.New()
+	// The title's length first, so no title and content split the same
+	// bytes another way.
+	h.Write(binary.BigEndian.AppendUint64(nil, uint64(len(it.Title))))
+	h.Write([]byte(it.Title))
+	h.Write([]byte(it.Content))
+	k := summaryKey{feed: it.Feed.id, guid: it.guid, spec: t.Digest()}
+	h.Sum(k.input[:0])
+	return k
+}
+
+// summaryCache is the process's summaries by summaryKey (D157):
+// a record a guard discards (spec §2.4; a peer fetch committed the feed
+// first, say) took its paid summaries with it, and the next cycle fetches the
+// same articles again; a summary found here, of the same content by the same
+// transform, costs no call. Every summary a
+// fetch makes is put here, before its record is stored or discarded; entries
+// live summaryCacheTTL, at most summaryCacheMax of them, the oldest evicted
+// first. In memory only, per process, concurrent-safe. A preview neither
+// reads nor fills it: its posts have no feed id or GUID hash.
+type summaryCache struct {
+	// now is the cache's clock; a test sets it.
+	now func() time.Time
+
+	mu    sync.Mutex
+	byKey map[summaryKey]*list.Element // of *cachedSummary
+	order *list.List                   // oldest first
+}
+
+type cachedSummary struct {
+	key  summaryKey
+	card string
+	at   time.Time
+}
+
+func newSummaryCache() *summaryCache {
+	return &summaryCache{now: time.Now, byKey: map[summaryKey]*list.Element{}, order: list.New()}
+}
+
+// get is k's summary, while it is younger than summaryCacheTTL.
+func (c *summaryCache) get(k summaryKey) (string, bool) {
+	now := c.now()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.expire(now)
+	e, ok := c.byKey[k]
+	if !ok {
+		return "", false
+	}
+	return e.Value.(*cachedSummary).card, true
+}
+
+// put keeps card as k's summary from now, evicting what has expired and,
+// past summaryCacheMax entries, the oldest.
+func (c *summaryCache) put(k summaryKey, card string) {
+	now := c.now()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if e, ok := c.byKey[k]; ok {
+		c.order.Remove(e)
+	}
+	c.byKey[k] = c.order.PushBack(&cachedSummary{key: k, card: card, at: now})
+	c.expire(now)
+	for c.order.Len() > summaryCacheMax {
+		c.drop(c.order.Front())
+	}
+}
+
+// expire drops the entries summaryCacheTTL old at now: the oldest are first.
+// The caller holds c.mu.
+func (c *summaryCache) expire(now time.Time) {
+	for e := c.order.Front(); e != nil; e = c.order.Front() {
+		if now.Before(e.Value.(*cachedSummary).at.Add(summaryCacheTTL)) {
+			return
+		}
+		c.drop(e)
+	}
+}
+
+// drop removes e. The caller holds c.mu.
+func (c *summaryCache) drop(e *list.Element) {
+	delete(c.byKey, e.Value.(*cachedSummary).key)
+	c.order.Remove(e)
+}
+
+// len is how many entries c holds.
+func (c *summaryCache) len() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.order.Len()
+}
+
 // summaryCall and summaryText are the summarizer's call and its plain-text
 // render, vars only so a test can make them panic (no real input does): a
 // panic there must cost one article's summary, or the feed's, never the
@@ -174,8 +292,9 @@ var (
 )
 
 // summaryRun is a fetch cycle's summarizer: the process's summary engine,
-// breaker and call slots (procSummaryCalls), the stored "summary" transform as
-// the cycle's snapshot read it, and the summary-calls, summary-min-chars and
+// breaker and call slots (procSummaryCalls), its summary cache (a fetch's
+// only; nil in a preview), the stored "summary" transform as the cycle's
+// snapshot read it, and the summary-calls, summary-min-chars and
 // summary-timeout settings (budget is a feed's time to start calls). A nil
 // transform means nothing to summarize with, and off says why.
 // Concurrent-safe: one run serves every feed worker.
@@ -183,6 +302,7 @@ type summaryRun struct {
 	engine          *aitx.Engine
 	trip            *summaryTrip
 	slots           chan struct{}
+	cache           *summaryCache
 	transform       *aitx.Transform
 	off             string
 	calls, minChars int
@@ -259,18 +379,21 @@ func (r *summaryRun) warnOff(feeds []*Feed) {
 }
 
 // summaryStats is one feed's summaries in a cycle: the INFO line's counts.
-// skipped counts the articles no call was started
+// cached counts the articles whose summary the process's cache held (no
+// call, not in summarized). skipped counts the articles no call was started
 // for, by why: the feed's time ran out ("time") or the breaker stopped it
 // ("breaker"). streak is the breaker's count, api and timeout failures in a
 // row, not logged.
 type summaryStats struct {
-	summarized, kept, short, dropped, cancelled int
-	failed, skipped                             map[string]int
-	streak                                      int
+	summarized, cached, kept, short, dropped, cancelled int
+	failed, skipped                                     map[string]int
+	streak                                              int
 }
 
 // summarize sets the Summary of each of a feed's new items it can summarize:
-// at most r.calls calls are in flight at once for the feed, each holding one of the process's call slots
+// from the process's cache when it holds the item's summary (r.cache,
+// D157), with no call, else by a call. At most r.calls calls are in
+// flight at once for the feed, each holding one of the process's call slots
 // (r.slots) while it runs; none is made for an item whose plain text is under
 // r.minChars characters, and none once ctx is done, summaryBreaker api or
 // timeout failures came in a row (the feed's, or the process's while its
@@ -296,9 +419,12 @@ func (r *summaryRun) summarize(ctx context.Context, feed any, items []*Item) (st
 	st = summaryStats{failed: map[string]int{}, skipped: map[string]int{}}
 	queue := make([]*Item, 0, len(items))
 	for _, it := range items {
-		if r.isShort(it.Content) {
+		switch {
+		case r.cached(it):
+			st.cached++
+		case r.isShort(it.Content):
 			st.short++
-		} else {
+		default:
 			queue = append(queue, it)
 		}
 	}
@@ -477,11 +603,16 @@ func (r *summaryRun) record(ctx context.Context, st *summaryStats, feed any, it 
 	r.trip.note(sig)
 	switch {
 	case res.Outcome == aitx.Rewritten:
-		// A card with no text (blankText) is no summary.
+		// A card with no text (blankText) is no summary. A summary is
+		// cached before its record is stored or discarded (D157,
+		// the summary cache).
 		if card != "" {
 			it.Summary = card
 			st.summarized++
 			st.dropped += res.Dropped
+			if r.cache != nil {
+				r.cache.put(summaryKeyOf(it, r.transform), card)
+			}
 		} else {
 			st.failed["empty"]++
 		}
@@ -498,6 +629,20 @@ func (r *summaryRun) record(ctx context.Context, st *summaryStats, feed any, it 
 			slog.Debug("article not summarized", "feed", feed, "link", it.Link, "reason", res.Reason, "err", res.Err)
 		}
 	}
+}
+
+// cached sets it.Summary from the process's cache when the cache holds one
+// for it (D157): a summary its feed paid for in a record a guard
+// discarded. Only a fetch's run has a cache.
+func (r *summaryRun) cached(it *Item) bool {
+	if r.cache == nil {
+		return false
+	}
+	card, ok := r.cache.get(summaryKeyOf(it, r.transform))
+	if ok {
+		it.Summary = card
+	}
+	return ok
 }
 
 // blankText reports that card has no text a reader would see (D156;
@@ -530,7 +675,7 @@ func (r *summaryRun) isShort(content string) bool {
 
 // log is the feed's one INFO line for the cycle: its articles summarized,
 // kept by the model, too short to send, failed (and by reason), skipped (and
-// why), left by the cycle's cancellation, and the values
+// why), found in the cache, left by the cycle's cancellation, and the values
 // the summaries' checks dropped.
 func (r *summaryRun) log(feed any, st summaryStats) {
 	failed, failedBy := countBy(st.failed)
@@ -542,6 +687,9 @@ func (r *summaryRun) log(feed any, st summaryStats) {
 	}
 	if skipped > 0 {
 		attrs = append(attrs, "skipped", skipped, "skipped_by", skippedBy)
+	}
+	if st.cached > 0 {
+		attrs = append(attrs, "cached", st.cached)
 	}
 	if st.cancelled > 0 {
 		attrs = append(attrs, "cancelled", st.cancelled)

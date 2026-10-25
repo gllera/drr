@@ -2,6 +2,7 @@
 package aitx
 
 import (
+	"crypto/sha256"
 	"reflect"
 	"strings"
 	"testing"
@@ -94,6 +95,26 @@ func TestParseDealsShapedSpec(t *testing.T) {
 	    "steps_in_original":{"type":"boolean"}}}}}}`, tr)
 	if !strings.HasPrefix(tr.System(), systemPreamble) || !strings.HasSuffix(tr.System(), tr.Prompt) {
 		t.Fatal("System is not preamble + prompt")
+	}
+}
+
+// D157 (the summary cache): Digest is the sha256 of the spec
+// Parse read, the same for the same bytes and another for any edit.
+func TestParseDigest(t *testing.T) {
+	const spec = "use: summary\nprompt: p\nfields:\n  a: text\ntemplate: '{{.a}}'\n"
+	digest := func(spec string) [sha256.Size]byte {
+		t.Helper()
+		tr, err := Parse("summary", []byte(spec))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return tr.Digest()
+	}
+	if d := digest(spec); d != sha256.Sum256([]byte(spec)) || d != digest(spec) {
+		t.Fatalf("Digest = %x, want the spec's sha256", d)
+	}
+	if digest(spec) == digest(strings.Replace(spec, "prompt: p", "prompt: q", 1)) {
+		t.Fatal("an edited prompt has the same Digest")
 	}
 }
 

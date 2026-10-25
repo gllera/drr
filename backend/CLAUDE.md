@@ -208,7 +208,10 @@ Spec §2.3, §3.3–§3.5 and §2.6 have the reasons; these are the rules an ord
   no `summary` transform, `api`, `timeout`, `refusal`, `max-tokens`, `bad-answer`, the model's
   `keep`, too short or too large, `daily-cap`, the feed's budget, the breaker, a panic) stores the
   article without `"s"`, counts it and logs once; nothing is retried or backfilled, and no process
-  skips the feed (`skipAIFeeds` is `#ai`'s). The
+  skips the feed (`skipAIFeeds` is `#ai`'s). A summary a fetch made is kept in process
+  (`procSummaryCache`: feed id, GUID hash, and the sha256 of the item's title and content and of
+  the transform's spec, 2 h, 2,000 entries) and reused with no call when a
+  guard discarded its record and the next cycle fetches the article again (D157). The
   feed's gate and worker slots are released (`sync.OnceFunc`s) before the calls, and its write
   session after them holds no fetch slot
   (D157); the calls are bounded by `summary-calls` per feed and `summary-max-calls` per

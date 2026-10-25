@@ -58,12 +58,15 @@ type summaryFlags struct {
 // breaker (summaryTrip, D156), which outlives the cycles that share it;
 // procSummaryCalls is the process's summary calls in flight, summary-max-calls
 // slots that every feed's and preview's calls share (D157, the
-// process's call slots), nil without an engine.
+// process's call slots), nil without an engine; procSummaryCache is the
+// summaries the fetches made, by article, content and transform, which a
+// refetch of a discarded record reuses (summaryCache, D157).
 var (
 	procSummary      *aitx.Engine
 	procSummaryCfg   summaryFlags
 	procSummaryTrip  = newSummaryTrip()
 	procSummaryCalls chan struct{}
+	procSummaryCache = newSummaryCache()
 )
 
 // procAI is the process's AI engine, nil when it has no ai-key-file. Every
@@ -156,6 +159,7 @@ func installAI(f aiFlags) error {
 // the command at startup, as installAI's do (D156).
 func installSummary(ai aiFlags, s summaryFlags) error {
 	procSummary, procSummaryCfg, procSummaryTrip, procSummaryCalls = nil, summaryFlags{}, newSummaryTrip(), nil
+	procSummaryCache = newSummaryCache()
 	if ai.AiKeyFile == "" {
 		return nil
 	}

@@ -70,9 +70,9 @@ func testGlobals(t *testing.T, g Globals) string {
 	fetchCycles.setStop(context.Background())
 	// A serve test with a key file installs the process's sorter, and a
 	// command with an ai-key-file its AI engine (D140) and its summary
-	// engine, whose breaker and call slots would otherwise carry a
-	// trip or a held slot into the next test (D156, the process
-	// breaker; D157, the call slots).
+	// engine, whose breaker, cache and call slots would otherwise carry a
+	// trip, a card or a held slot into the next test (D156, the process
+	// breaker; D157, the call slots and the cache).
 	procSorter = nil
 	procAI = nil
 	resetSummaryProc()
@@ -93,11 +93,12 @@ func testGlobals(t *testing.T, g Globals) string {
 
 // resetSummaryProc uninstalls the process's summary engine and gives it what
 // a process without an ai-key-file has (installSummary's reset): no engine,
-// settings or call slots and a fresh breaker. testGlobals
+// settings or call slots, a fresh breaker and an empty cache. testGlobals
 // runs it before each test, and a test that installs an engine runs it again
 // at cleanup (D156, D157).
 func resetSummaryProc() {
 	procSummary, procSummaryCfg, procSummaryTrip, procSummaryCalls = nil, summaryFlags{}, newSummaryTrip(), nil
+	procSummaryCache = newSummaryCache()
 }
 
 // setupTestDB gives a test a fresh data dir (installed as globals.Store) and

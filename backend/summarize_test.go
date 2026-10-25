@@ -1223,6 +1223,154 @@ func TestSummaryProcessBreaker(t *testing.T) {
 	}
 }
 
+// D157 (the summary cache): a record a guard discards after its
+// summaries were paid for does not pay again. While the ticked feed's one
+// call runs, another writer commits the feed first (a CLI drr fetch, here an
+// edit of its fetch state), so applyFetched discards the cycle's record. The
+// next cycle fetches the same article again, finds its summary in the
+// process's cache (the same feed, GUID, content and transform), makes no
+// call and stores it, counted as cached.
+func TestSummaryCacheReusesDiscardedRecord(t *testing.T) {
+	db, _ := setupTestDB(t)
+	allowLoopback(t)
+	putTransform(t, "summary", summarizeSpec)
+	feeds := newAIFeeds(t)
+	feeds.set("/t", rssOf(sumItem("Alpha", 1000, 10)))
+	ticked := &Feed{Title: "Ticked", URL: feeds.url("/t"), Summarize: true}
+	seedFeed(t, db, ticked)
+	var peer sync.Once
+	api := newFakeMessages(t, func(w http.ResponseWriter, r *http.Request) {
+		peer.Do(func() { editFeed(t, ticked.id, func(f *Feed) { f.ETag = `"peer"` }) })
+		summaryAnswers(w, r)
+	})
+	useSummaryWith(t, api.srv.URL, nil)
+	logs := captureLogs(t)
+
+	runAICycle(t)
+	if !strings.Contains(logs.String(), "another fetch advanced this feed during the fan-out") {
+		t.Fatalf("the first cycle's record was not discarded:\n%s", logs)
+	}
+	if got := articlesByFeed(t)[ticked.id]; len(got) != 0 {
+		t.Fatalf("the discarded record stored %d articles", len(got))
+	}
+	if n := len(api.requests()); n != 1 {
+		t.Fatalf("the API got %d calls in the first cycle, want 1", n)
+	}
+
+	logs.Reset()
+	runAICycle(t)
+
+	if s := articlesByFeed(t)[ticked.id]["https://e.example/Alpha"].Summary; s != storedSummary {
+		t.Errorf("the refetched article has s %q, want the cached %q", s, storedSummary)
+	}
+	if n := len(api.requests()); n != 1 {
+		t.Errorf("the API got %d calls in all, want 1: the refetch costs none", n)
+	}
+	if logLine(logs, `msg="feed summaries"`, "summarized=0", "failed=0", "cached=1") == "" {
+		t.Errorf("the INFO line does not count the cached summary:\n%s", logs)
+	}
+}
+
+// D157: the summary cache keeps an entry for
+// summaryCacheTTL (2 h) and at most summaryCacheMax (2,000) entries, the
+// oldest evicted first; the same GUID hash of another feed is another
+// entry.
+func TestSummaryCacheBounds(t *testing.T) {
+	clock := newTestClock()
+	t0 := clock.now()
+	c := newSummaryCache()
+	c.now = clock.now
+	c.put(summaryKey{feed: 0, guid: 7}, "zero")
+	c.put(summaryKey{feed: 1, guid: 7}, "one")
+	for k, want := range map[summaryKey]string{{feed: 0, guid: 7}: "zero", {feed: 1, guid: 7}: "one"} {
+		if got, ok := c.get(k); !ok || got != want {
+			t.Errorf("get(%v) = %q, %v; want %q", k, got, ok, want)
+		}
+	}
+	if _, ok := c.get(summaryKey{feed: 2, guid: 7}); ok {
+		t.Error("a key never put is found")
+	}
+	clock.set(summaryCacheTTL-time.Nanosecond, t0)
+	if _, ok := c.get(summaryKey{feed: 0, guid: 7}); !ok {
+		t.Error("an entry is gone before its TTL")
+	}
+	clock.set(summaryCacheTTL, t0)
+	if _, ok := c.get(summaryKey{feed: 0, guid: 7}); ok {
+		t.Error("an entry is found once its TTL has passed")
+	}
+
+	c = newSummaryCache()
+	c.now = clock.now
+	for i := range summaryCacheMax + 1 {
+		c.put(summaryKey{feed: 3, guid: uint32(i)}, fmt.Sprint(i))
+	}
+	if _, ok := c.get(summaryKey{feed: 3, guid: 0}); ok {
+		t.Error("the oldest entry was kept past summaryCacheMax")
+	}
+	for _, i := range []int{1, summaryCacheMax} {
+		if got, ok := c.get(summaryKey{feed: 3, guid: uint32(i)}); !ok || got != fmt.Sprint(i) {
+			t.Errorf("entry %d: %q, %v; want kept", i, got, ok)
+		}
+	}
+	if n := c.len(); n != summaryCacheMax {
+		t.Errorf("the cache holds %d entries, want %d", n, summaryCacheMax)
+	}
+}
+
+// D157 (the summary cache): a cached card is reused only for the
+// same article sent the same, under the same transform. The same item again
+// is a hit with no call; the same GUID with changed content is a miss and a
+// new call, and so is the unchanged item once the summary transform's spec is
+// edited. Each is a key of its own: the first card still answers the first
+// content under the first spec.
+func TestSummaryCacheKeyHoldsContentAndTransform(t *testing.T) {
+	var calls atomic.Int32
+	orig := summaryCall
+	summaryCall = func(_ *aitx.Engine, _ context.Context, _ *aitx.Transform, _, content string) aitx.Result {
+		n := calls.Add(1)
+		return aitx.Result{Outcome: aitx.Rewritten, Content: fmt.Sprintf("<p>card %d, %d bytes</p>", n, len(content))}
+	}
+	t.Cleanup(func() { summaryCall = orig })
+	parse := func(spec string) *aitx.Transform {
+		t.Helper()
+		tr, err := aitx.Parse(summaryTransform, []byte(spec))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return tr
+	}
+	cache := newSummaryCache()
+	v1 := &summaryRun{trip: newSummaryTrip(), cache: cache, transform: parse(summarizeSpec), calls: 1}
+	v2 := &summaryRun{trip: newSummaryTrip(), cache: cache, calls: 1,
+		transform: parse(strings.Replace(summarizeSpec, "Summarize the article.", "Summarize the article briefly.", 1))}
+	feed := &Feed{id: 4}
+	body := "<p>" + strings.Repeat("word ", 40) + "</p>"
+	edited := "<p>" + strings.Repeat("word ", 41) + "</p>"
+	for _, c := range []struct {
+		name    string
+		run     *summaryRun
+		content string
+		calls   int32 // the calls in all, after the step
+		want    string
+	}{
+		{"first fetch", v1, body, 1, "<p>card 1, 207 bytes</p>"},
+		{"unchanged refetch", v1, body, 1, "<p>card 1, 207 bytes</p>"},
+		{"same GUID, changed content", v1, edited, 2, "<p>card 2, 212 bytes</p>"},
+		{"edited transform", v2, body, 3, "<p>card 3, 207 bytes</p>"},
+		{"edited transform, refetch", v2, body, 3, "<p>card 3, 207 bytes</p>"},
+		{"first spec and content again", v1, body, 3, "<p>card 1, 207 bytes</p>"},
+	} {
+		it := &Item{Feed: feed, guid: 9, Title: "Alpha post", Link: "https://example.com/a", Content: c.content}
+		st := c.run.summarize(t.Context(), feed, []*Item{it})
+		if n := calls.Load(); n != c.calls || it.Summary != c.want {
+			t.Errorf("%s: %d calls in all, summary %q (cached %d); want %d, %q", c.name, n, it.Summary, st.cached, c.calls, c.want)
+		}
+	}
+	if n := cache.len(); n != 3 {
+		t.Errorf("the cache holds %d entries, want 3", n)
+	}
+}
+
 // A panic in a summary call costs that article's summary, never the process
 // or the fetch (D125's rule for a step's panic): the worker recovers it, logs
 // it at ERROR with its stack, counts it and goes on to the next article.

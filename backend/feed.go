@@ -246,6 +246,11 @@ type Item struct {
 	// feed's worker when the feed summarizes (summaryRun.summarize,
 	// D156), stored as the member's "s".
 	Summary string
+	// guid is the item's dedup GUID hash (mod.RawItem.GUID), set by the
+	// fetch: with the feed's id it names the article in the process's
+	// summary cache (summaryKey, D157). Zero on an item no fetch
+	// made (a preview's).
+	guid uint32
 	// prep is the article's encoded and compressed member, built by its
 	// feed's worker (prepareFeed) before the feed's write session (spec §3.3
 	// step 1, D75), which appends it.
@@ -661,6 +666,7 @@ func (c *Feed) fetchURL(ctx context.Context, run *fetchRun, buf []byte, pipe *mo
 			Link:      i.Link,
 			Published: cand.pub,
 			Lang:      i.Lang,
+			guid:      i.GUID,
 		})
 	}
 

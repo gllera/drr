@@ -603,6 +603,10 @@ func (o *FetchCmd) snapshot(ctx context.Context, now int64) (*fetchSnapshot, err
 			}
 		}
 		summary := newSummaryRun(seng, swhy, transforms)
+		// A fetch's items have a feed id and a GUID hash, so its summaries
+		// go through the process's cache (D157, the summary
+		// cache); a preview's never do.
+		summary.cache = procSummaryCache
 		summary.warnOff(feeds)
 		ids := make([]int, len(feeds))
 		for i, ch := range feeds {
