@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"drr/aitx"
@@ -24,17 +25,24 @@ import (
 // calls run outside every transaction and the summary is stored once, with
 // the body, as the member's "s" (spec §4.4).
 //
-// A feed that does not summarize never waits on them (spec §4.2): the worker
-// gives back the feed's gate slot (its host's, or its ingest command's, D103)
-// before the calls, which touch neither, and the time it keeps its worker
-// slot is bounded: no call starts once one summary-timeout has passed since
-// the feed's first, nor after summaryBreaker failures in a row that say the
-// API is struggling (api, timeout). Those bounds are one feed's; an API that
-// hangs instead of failing would still hold a worker slot per summarizing
-// feed for a timeout at a time, so the process has a breaker of its own
-// (summaryTrip, ruling R16): summaryBreaker such failures in a row across
-// every feed and cycle stop every summary call from starting for
-// summaryCooldown.
+// A feed that does not summarize never waits on them within a cycle (spec
+// §4.2): the worker gives back both of the feed's fetch slots before the calls,
+// which touch neither, the gate slot (its host's, or its ingest command's,
+// D103) and its worker slot (D157, the worker slot is given back),
+// and the feed's write session after them needs neither. The next cycle does
+// wait on them, as D104 runs one at a time: a reader's Fetch now (event:
+// waiting), an MCP drr_fetch or the loop's next tick starts once a running
+// cycle's ticked feeds are done, about one summary-timeout at most under an API
+// that hangs (the bounds below). The calls are bounded by summary-calls for one
+// feed and by summary-max-calls across the process (procSummaryCalls, every
+// feed's and preview's), and a feed's summaries, so its commit, take a bounded
+// time: no call starts once one summary-timeout has passed since the feed's
+// first, nor after summaryBreaker failures in a row that say the API is
+// struggling (api, timeout). Those bounds are one feed's; an API that hangs
+// instead of failing would still hold the process's call slots for a timeout at
+// a time, so the process has a breaker of its own (summaryTrip, D156, the
+// process breaker): summaryBreaker such failures in a row across every feed and
+// cycle stop every summary call from starting for summaryCooldown.
 //
 // Best effort, unlike #ai (D140): a summarizing feed is fetched by any
 // process, with a key or without. No engine, no stored "summary" transform,
@@ -55,7 +63,7 @@ const summaryTransform = "summary"
 const summaryBreaker = 3
 
 // summaryCooldown is how long the process's breaker, once tripped, keeps
-// every summary call from starting (D156, ruling R16).
+// every summary call from starting (D156, the process breaker).
 const summaryCooldown = 10 * time.Minute
 
 // apiSignal is what one call's result says about the API, for the breakers:
@@ -90,7 +98,7 @@ func signalOf(ctx context.Context, res aitx.Result) apiSignal {
 	return signalAnswered
 }
 
-// summaryTrip is the process's summary breaker (D156, ruling R16):
+// summaryTrip is the process's summary breaker (D156, the process breaker):
 // summaryBreaker api or timeout failures in a row, counted across every feed
 // and every cycle of the process in the order the calls end, keep every
 // summary call from starting for summaryCooldown, and the articles not
@@ -112,11 +120,18 @@ type summaryTrip struct {
 func newSummaryTrip() *summaryTrip { return &summaryTrip{now: time.Now} }
 
 // tripped reports that no summary call may start now.
-func (b *summaryTrip) tripped() bool {
+func (b *summaryTrip) tripped() bool { return !b.pausedUntil().IsZero() }
+
+// pausedUntil is when summary calls start again while the breaker stands, and
+// the zero time when they may start now.
+func (b *summaryTrip) pausedUntil() time.Time {
 	now := b.now()
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return now.Before(b.until)
+	if now.Before(b.until) {
+		return b.until
+	}
+	return time.Time{}
 }
 
 // note counts one call's signal, and trips the breaker on the
@@ -158,15 +173,16 @@ var (
 	summaryText = htmlText
 )
 
-// summaryRun is a fetch cycle's summarizer: the process's summary engine and
-// breaker, the stored "summary" transform as the cycle's snapshot read it,
-// and the summary-calls, summary-min-chars and summary-timeout settings
-// (budget is a feed's time to start calls). A nil transform means nothing to
-// summarize with, and off says why. Concurrent-safe: one run serves every
-// feed worker.
+// summaryRun is a fetch cycle's summarizer: the process's summary engine,
+// breaker and call slots (procSummaryCalls), the stored "summary" transform as
+// the cycle's snapshot read it, and the summary-calls, summary-min-chars and
+// summary-timeout settings (budget is a feed's time to start calls). A nil
+// transform means nothing to summarize with, and off says why.
+// Concurrent-safe: one run serves every feed worker.
 type summaryRun struct {
 	engine          *aitx.Engine
 	trip            *summaryTrip
+	slots           chan struct{}
 	transform       *aitx.Transform
 	off             string
 	calls, minChars int
@@ -178,7 +194,7 @@ type summaryRun struct {
 // the run read from the store.
 func newSummaryRun(eng *aitx.Engine, why string, transforms map[string]*aitx.Transform) *summaryRun {
 	r := &summaryRun{
-		trip:  procSummaryTrip,
+		trip: procSummaryTrip, slots: procSummaryCalls,
 		calls: max(procSummaryCfg.SummaryCalls, 1), minChars: procSummaryCfg.SummaryMinChars,
 		budget: procSummaryCfg.SummaryTimeout,
 	}
@@ -200,19 +216,22 @@ func newSummaryRun(eng *aitx.Engine, why string, transforms map[string]*aitx.Tra
 // with, does not.
 func (r *summaryRun) ready() bool { return r != nil && r.transform != nil }
 
-// summaryOffWarned is the reason and feed set the "not summarized" WARN last
-// named: a standing condition is said once, and again when the reason or the
-// set changes (like warnAISkip), or when it comes back after the summarizer
-// worked.
+// summaryOffWarned is the reason the "not summarized" WARN last named: a
+// standing condition is said once, and again when the reason changes or when
+// it comes back after the summarizer worked. Unlike warnAISkip's, the key
+// holds no feed set (D156): the ticked feeds a cycle has due come and go with
+// the loop's backoff while the reason stands, and a set in the key said the
+// same reason every few cycles.
 var summaryOffWarned struct {
 	sync.Mutex
 	key string
 }
 
 // warnOff WARNs, naming the ticked feeds among feeds, that they are not
-// summarized and why, when r has nothing to summarize with: one line for the
-// cycle, and none while the same reason and set stand. A cycle that can
-// summarize forgets the last one.
+// summarized and why, when r has nothing to summarize with: one line, and
+// none while the same reason stands, whatever ticked feeds later cycles have.
+// A cycle with no ticked feed says nothing and keeps the reason; a cycle that
+// can summarize forgets it.
 func (r *summaryRun) warnOff(feeds []*Feed) {
 	if r.ready() {
 		summaryOffWarned.Lock()
@@ -230,10 +249,9 @@ func (r *summaryRun) warnOff(feeds []*Feed) {
 		return
 	}
 	slices.Sort(ids)
-	key := r.off + " " + fmt.Sprint(ids)
 	summaryOffWarned.Lock()
-	said := summaryOffWarned.key == key
-	summaryOffWarned.key = key
+	said := summaryOffWarned.key == r.off
+	summaryOffWarned.key = r.off
 	summaryOffWarned.Unlock()
 	if !said {
 		slog.Warn("ticked feeds are not summarized: "+r.off, "feeds", ids)
@@ -241,29 +259,33 @@ func (r *summaryRun) warnOff(feeds []*Feed) {
 }
 
 // summaryStats is one feed's summaries in a cycle: the INFO line's counts.
-// skipped counts the articles no call was started for, by why: the feed's
-// time ran out ("time") or the breaker stopped it ("breaker"). streak is the
-// breaker's count, api and timeout failures in a row, not logged.
+// skipped counts the articles no call was started
+// for, by why: the feed's time ran out ("time") or the breaker stopped it
+// ("breaker"). streak is the breaker's count, api and timeout failures in a
+// row, not logged.
 type summaryStats struct {
 	summarized, kept, short, dropped, cancelled int
 	failed, skipped                             map[string]int
 	streak                                      int
 }
 
-// summarize sets the Summary of each of feed's new items it can summarize: at
-// most r.calls calls in flight at once, none for an item whose plain text is
-// under r.minChars characters, and none once ctx is done, summaryBreaker api
-// or timeout failures came in a row (the feed's, or the process's while its
+// summarize sets the Summary of each of a feed's new items it can summarize:
+// at most r.calls calls are in flight at once for the feed, each holding one of the process's call slots
+// (r.slots) while it runs; none is made for an item whose plain text is under
+// r.minChars characters, and none once ctx is done, summaryBreaker api or
+// timeout failures came in a row (the feed's, or the process's while its
 // breaker stands) or the feed's budget has passed since its first call. A
-// summary is the card the engine rendered, sanitized like
-// article content (mod.Sanitize); a kept or failed call leaves the item's
-// Summary empty. It never fails, and a panic in it is logged and costs the
-// summaries, not the fetch: the items go to the feed's session either way. A
-// nil r, or one with nothing to summarize with, does nothing (warnOff has
-// said why).
-func (r *summaryRun) summarize(ctx context.Context, feed *Feed, items []*Item) {
+// summary is the card the engine rendered, sanitized like article content
+// (mod.Sanitize); a kept or failed call leaves the item's Summary empty. It
+// never fails, and a panic in it is logged and costs the summaries, not the
+// fetch: the items go to the feed's session either way. A nil r, or one with
+// nothing to summarize with, does nothing (warnOff has said why). feed is what
+// the log lines name, like feedRewriter's: the *Feed of a fetch, the URL of a
+// preview, which reads no stored feed to label them. st is the counts its INFO
+// line logged, for a preview to say why it summarized nothing (stoppedBy).
+func (r *summaryRun) summarize(ctx context.Context, feed any, items []*Item) (st summaryStats) {
 	if !r.ready() || len(items) == 0 {
-		return
+		return st
 	}
 	defer func() {
 		if p := recover(); p != nil {
@@ -271,7 +293,7 @@ func (r *summaryRun) summarize(ctx context.Context, feed *Feed, items []*Item) {
 				"feed", feed, "panic", p, "stack", string(debug.Stack()))
 		}
 	}()
-	st := summaryStats{failed: map[string]int{}, skipped: map[string]int{}}
+	st = summaryStats{failed: map[string]int{}, skipped: map[string]int{}}
 	queue := make([]*Item, 0, len(items))
 	for _, it := range items {
 		if r.isShort(it.Content) {
@@ -300,8 +322,12 @@ func (r *summaryRun) summarize(ctx context.Context, feed *Feed, items []*Item) {
 			var card string
 			if res.Outcome == aitx.Rewritten {
 				// The sanitizer takes out whatever the template wrote that
-				// article content may not hold (spec §4.4).
-				card = mod.Sanitize(res.Content)
+				// article content may not hold (spec §4.4), and a card with
+				// no text left is no summary, whatever markup wraps the
+				// nothing (D157, emptiness on text).
+				if card = mod.Sanitize(res.Content); blankText(card) {
+					card = ""
+				}
 			}
 			mu.Lock()
 			defer mu.Unlock()
@@ -312,21 +338,28 @@ func (r *summaryRun) summarize(ctx context.Context, feed *Feed, items []*Item) {
 	// breaker has tripped or the budget has run out. The breakers come
 	// first: when the API hangs the budget runs out too, and the breaker is
 	// the reason worth naming.
+	//
+	// verdict is the stop reason the checks give now, "" when a call may
+	// start; the caller holds mu.
+	verdict := func(now time.Time) string {
+		switch {
+		case ctx.Err() != nil:
+			return "cancelled"
+		case st.streak >= summaryBreaker || r.trip.tripped():
+			return "breaker"
+		case !start.IsZero() && r.budget > 0 && !now.Before(start.Add(r.budget)):
+			return "time"
+		}
+		return ""
+	}
 	take := func() *Item {
 		mu.Lock()
 		defer mu.Unlock()
 		now := r.trip.now()
-		switch {
-		case next == len(queue) || stop != "":
+		if next == len(queue) || stop != "" {
 			return nil
-		case ctx.Err() != nil:
-			stop = "cancelled"
-			return nil
-		case st.streak >= summaryBreaker || r.trip.tripped():
-			stop = "breaker"
-			return nil
-		case !start.IsZero() && r.budget > 0 && !now.Before(start.Add(r.budget)):
-			stop = "time"
+		}
+		if stop = verdict(now); stop != "" {
 			return nil
 		}
 		if start.IsZero() {
@@ -335,10 +368,40 @@ func (r *summaryRun) summarize(ctx context.Context, feed *Feed, items []*Item) {
 		next++
 		return queue[next-1]
 	}
+	// wanted reports that a caller may still start a call, so it is worth a
+	// process call slot: a feed whose queue is used up or whose checks say
+	// stop (its budget out, a breaker tripped, ctx done) lets its callers exit
+	// with no turn on the process semaphore, which other feeds hold. A stop
+	// it finds is the feed's, set here as take sets its own: a caller turned
+	// away never asks take, so no call starts without a slot even when the
+	// checks would pass a moment later (an answer resets the streak, the
+	// process's pause ends; D157, a call holds a slot). take
+	// makes the checks again once a slot is held.
+	wanted := func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		if next == len(queue) || stop != "" {
+			return false
+		}
+		stop = verdict(r.trip.now())
+		return stop == ""
+	}
+	// Each of the feed's callers takes one of the process's call slots before
+	// it asks take for an article, so the checks take makes (the breakers,
+	// the budget) see the moment a call really starts, not the start of a
+	// wait for a slot other feeds hold. A slot wait the cycle's cancellation
+	// ends holds nothing, and take then stops the feed for "cancelled".
 	for range min(r.calls, len(queue)) {
 		wg.Go(func() {
-			for it := take(); it != nil; it = take() {
+			for wanted() {
+				free := r.slot(ctx)
+				it := take()
+				if it == nil {
+					free()
+					return
+				}
 				process(it)
+				free()
 			}
 		})
 	}
@@ -351,15 +414,59 @@ func (r *summaryRun) summarize(ctx context.Context, feed *Feed, items []*Item) {
 		}
 	}
 	r.log(feed, st)
+	return st
+}
+
+// slot waits for one of the process's call slots and returns what gives it
+// back. Once ctx is done it waits no more and holds nothing: take then
+// stops the feed for "cancelled". A run without slots (a test's) is
+// unbounded.
+func (r *summaryRun) slot(ctx context.Context) (free func()) {
+	if r.slots == nil {
+		return func() {}
+	}
+	select {
+	case r.slots <- struct{}{}:
+		return func() { <-r.slots }
+	case <-ctx.Done():
+		return func() {}
+	}
+}
+
+// stoppedBy is why a run that summarized nothing, st, was stopped by the
+// process rather than by its articles (D156): a configuration error that
+// stopped the engine during the run (a 401, 402 or 404 on its first call,
+// after which every article fails for "config"; D157, a preview
+// says why), the breaker, with the time calls resume while the process's
+// stands, or the daily cap. "" when something was summarized, or nothing
+// stopped it (every article short, kept by the model or failed its checks).
+// A preview shows it as its SummaryOff: without it, a preview after the
+// fetch loop tripped the breaker returned no summary and no reason.
+func (r *summaryRun) stoppedBy(st summaryStats) string {
+	switch {
+	case st.summarized > 0:
+		return ""
+	case st.failed["config"] > 0 && r.engine != nil && r.engine.Stopped():
+		return aiOffStopped + ": " + r.engine.Status().ConfigError
+	case st.skipped["breaker"] > 0:
+		why := fmt.Sprintf("paused after %d Claude API failures or timeouts in a row", summaryBreaker)
+		if until := r.trip.pausedUntil(); !until.IsZero() {
+			why += " until " + until.UTC().Format(time.RFC3339)
+		}
+		return why
+	case st.failed["daily-cap"] > 0:
+		return "the daily token cap (summary-daily-tokens) is reached until the next UTC day"
+	}
+	return ""
 }
 
 // record applies one call's result to its item and counts it in st; card is
 // the sanitized card of a rewritten one. The caller holds the lock on st.
-func (r *summaryRun) record(ctx context.Context, st *summaryStats, feed *Feed, it *Item, res aitx.Result, card string) {
+func (r *summaryRun) record(ctx context.Context, st *summaryStats, feed any, it *Item, res aitx.Result, card string) {
 	// The breakers count the failures that say the API is struggling; an
 	// answer resets them, and a call the cancellation cut, or an article
 	// that failed before any request, says nothing. The feed's counts this
-	// feed's calls, the process's every feed's (R16).
+	// feed's calls, the process's every feed's (D156, the process breaker).
 	sig := signalOf(ctx, res)
 	switch sig {
 	case signalStruggling:
@@ -370,8 +477,8 @@ func (r *summaryRun) record(ctx context.Context, st *summaryStats, feed *Feed, i
 	r.trip.note(sig)
 	switch {
 	case res.Outcome == aitx.Rewritten:
-		// A card the sanitizer emptied is no summary.
-		if strings.TrimSpace(card) != "" {
+		// A card with no text (blankText) is no summary.
+		if card != "" {
 			it.Summary = card
 			st.summarized++
 			st.dropped += res.Dropped
@@ -393,6 +500,23 @@ func (r *summaryRun) record(ctx context.Context, st *summaryStats, feed *Feed, i
 	}
 }
 
+// blankText reports that card has no text a reader would see (D156;
+// D157, emptiness on text): its plain text (summaryText, whole: a
+// card is one model answer, bounded by its output tokens) holds only white
+// space and format characters (the zero-width space and joiners, the byte order
+// mark), which TrimSpace keeps. Emptiness is judged on that text, never on the
+// HTML: a template's wrapper around a nulled or invisible lead is markup with
+// nothing to read.
+func blankText(card string) bool {
+	text, _ := summaryText(card, 0)
+	for _, r := range text {
+		if !unicode.IsSpace(r) && !unicode.Is(unicode.Cf, r) {
+			return false
+		}
+	}
+	return true
+}
+
 // isShort reports that content has under r.minChars characters of plain text
 // (htmlText). The render is bounded at four bytes a character: one the bound
 // stops has more text than that, so it is not short.
@@ -406,9 +530,9 @@ func (r *summaryRun) isShort(content string) bool {
 
 // log is the feed's one INFO line for the cycle: its articles summarized,
 // kept by the model, too short to send, failed (and by reason), skipped (and
-// why), left by the cycle's cancellation, and the values the summaries'
-// checks dropped.
-func (r *summaryRun) log(feed *Feed, st summaryStats) {
+// why), left by the cycle's cancellation, and the values
+// the summaries' checks dropped.
+func (r *summaryRun) log(feed any, st summaryStats) {
 	failed, failedBy := countBy(st.failed)
 	skipped, skippedBy := countBy(st.skipped)
 	attrs := []any{"feed", feed, "summarized", st.summarized, "kept", st.kept, "short", st.short,

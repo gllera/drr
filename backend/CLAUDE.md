@@ -208,16 +208,19 @@ Spec §2.3, §3.3–§3.5 and §2.6 have the reasons; these are the rules an ord
   no `summary` transform, `api`, `timeout`, `refusal`, `max-tokens`, `bad-answer`, the model's
   `keep`, too short or too large, `daily-cap`, the feed's budget, the breaker, a panic) stores the
   article without `"s"`, counts it and logs once; nothing is retried or backfilled, and no process
-  skips the feed (`skipAIFeeds` is `#ai`'s). The feed's gate slot is released (a `sync.OnceFunc`)
-  before the calls, which are bounded by `summary-calls`, one `summary-timeout` from the first call
-  and three consecutive `api`/`timeout` failures. In a summary-use transform a failing value is
+  skips the feed (`skipAIFeeds` is `#ai`'s). The
+  feed's gate and worker slots are released (`sync.OnceFunc`s) before the calls, and its write
+  session after them holds no fetch slot
+  (D157); the calls are bounded by `summary-calls` per feed and `summary-max-calls` per
+  process (`procSummaryCalls`), one `summary-timeout` from the first call and three consecutive
+  `api`/`timeout` failures. In a summary-use transform a failing value is
   dropped, not the answer (an optional field becomes null, a list item with a failing required
   field or a blank required text goes; an empty `lead` is no summary); only a summary declares a
   `code` field, whose value must occur whitespace-exact apart from surrounding line breaks and
   no-break spaces, and only `<pre>` keeps its layout in the compact text (its links as their
   text, no image). The `summary-*` settings are configuration only like `ai-*` (own cap, same
-  key); opus-5-5, sonnet-5-5, fable-5 and fable-5-1 with thinking `off` are a startup
-  configuration error. The
+  key); opus-5-5, sonnet-5-5, fable-5 and mythos-5 (by prefix, so their -5-1 and dated ids too)
+  with thinking `off` start their engine stopped, never fail startup (D157). The
   rendered card goes through `mod.Sanitize` (the `data-drr` hooks `summary`, `lead`, `points`,
   `figures`, `steps`, `step`, `code`, `links` also on `ul`, `ol`, `li`, `table`, `tr`, `th`, `td`,
   `pre`, `code`, `div`). A preview summarizes only on `--summarize` / MCP `summarize: true`, never
@@ -325,8 +328,7 @@ masked.
 - **AI transforms.** `aitx/*_test.go` (spec, schema, compaction, apply, render, the engine and its cap
   against an `httptest.Server` standing in for the Claude API: tests never reach the real one),
   `mod/ai_test.go`, `cmd_transform_test.go`, `fetch_ai_test.go` (a fetch with and without a key),
-  `engine/transforms_test.go`, `mcp_config_test.go`, `serve_overview_test.go`; summaries (D156):
-  `summarize_test.go`, `summary_engine_test.go`, `fetch_ai_test.go`, `engine/member_test.go`.
+  `engine/transforms_test.go`, `mcp_config_test.go`, `serve_overview_test.go`.
 - **Categories.** `engine/categories_test.go` and `sorting_test.go` (tree, hits, counters, `cgen`),
   `sorter_test.go` (rounds, isolation and outages against an `httptest.Server` standing in for
   the Claude API: tests never reach the real one), `categorize_test.go`, `cmd_category_test.go`,

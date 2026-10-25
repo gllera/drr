@@ -341,20 +341,24 @@ and `drr feed ls` shows it. Only articles fetched from then on are summarized: t
 **What happens.** In the feed's fetch, after the pipe and the seen-pool dedup (a duplicate costs no
 call), each new article goes to the model, up to `summary-calls` at once per feed, and the
 summary is stored with the article's body (the member's `"s"`, sanitized by the `#sanitize`
-policy; the `articles` row is unchanged). The feed's gate slot (its host's or its ingest
-command's) is given back before the calls, so other feeds do not wait on the model, and a feed's
-summaries stop at one `summary-timeout` after its first call or after three API or timeout
-failures in a row. Across the process, three API or timeout failures in a row, whatever feeds
-they came from, pause every summary call for ten minutes (an answer from the API resets the
-count), so an API that hangs holds no fetch worker for long. **Best effort, unlike `#ai`:** with
-no key, no stored `summary` transform, an API error, a timeout, a refusal, a failed check, the
-model declining (`keep`), an article under `summary-min-chars` or over `summary-max-input`, the
-daily cap, or a stop or pause above, the article is stored without a summary, nothing is
-retried, and the feed is fetched normally by any process. A standing reason is WARNed once per
-reason and set of feeds, a pause once with the time calls resume, and one `feed summaries` INFO
-line per feed per cycle counts the outcomes (`skipped_by` says why articles got no call: `time`,
-or `breaker` for either breaker). Search is unchanged: the index keeps only the title, summaries
-are never indexed.
+policy; the `articles` row is unchanged). The feed's fetch slots (its worker's, and its host's or
+its ingest command's) are given back before the calls, so the cycle's other feeds never wait on
+the model; but drr runs one cycle at a time (D104), so a reader's Fetch now (shown as waiting), an
+MCP `drr_fetch` or the next tick waits for a running cycle's ticked feeds, about one
+`summary-timeout` at most under an API that hangs. At most `summary-max-calls` summary calls are
+in flight across the process. A feed's summaries stop at one `summary-timeout` after its first
+call or after three API or timeout failures in a row. Across the process, three API or timeout
+failures in a row, whatever feeds they came from, pause every summary call for ten minutes (an
+answer from the API resets the count), so an API that hangs ties up the process's summary calls
+only briefly. **Best effort,
+unlike `#ai`:** with no key, no stored `summary` transform, an API error, a timeout, a refusal, a
+failed check, the model declining (`keep`), an article under `summary-min-chars` or over
+`summary-max-input`, the daily cap, or a stop or pause above, the article is stored without a
+summary, nothing is retried, and the feed is fetched normally by any process. A
+standing reason is WARNed once, and again only when it changes, a pause once with the time calls
+resume, and one `feed summaries` INFO line per feed per cycle counts the outcomes (`skipped_by`
+why articles got no call: `time`, or `breaker` for either breaker).
+Search is unchanged: the index keeps only the title, summaries are never indexed.
 
 **The summary transform.** `use: summary` makes a transform a summarizer: its render is stored
 beside the article instead of replacing it, it has no `title`, and the preamble asks for a
@@ -426,14 +430,20 @@ flags), configuration only like `ai-*`, and use the same `ai-key-file`:
 | `summary-daily-tokens` | `3000000` | Most tokens a process spends on summaries per UTC day; `0` is no cap. Separate from `ai-daily-tokens`, so summaries cannot starve deal cards |
 | `summary-max-input` | `40000` | Largest article, in bytes of text, that is summarized |
 | `summary-calls` | `4` | Calls in flight at once for one feed |
+| `summary-max-calls` | `8` | Calls in flight at once across the process, every feed's and preview's together |
 | `summary-min-chars` | `800` | Articles with less plain text are not summarized (`0`: all are) |
 
-`claude-opus-5-5`, `claude-sonnet-5-5`, `claude-fable-5` and `claude-fable-5-1` reject disabled
-thinking: naming one in `summary-model` (or `ai-model`) with thinking `off` is a startup
-configuration error; set `adaptive` or choose another model.
+`claude-opus-5-5`, `claude-sonnet-5-5`, `claude-fable-5`, `claude-fable-5-1`, `claude-mythos-5`
+and `claude-mythos-5-1` reject disabled thinking: naming one (or a dated id of one) in `summary-model` (or `ai-model`) with thinking
+`off` starts that engine stopped. drr still starts; it logs an ERROR, `/api/overview`'s
+`ai.summary.config_error` (or `ai.config_error`) names the setting, and the summaries (or the
+`#ai` feeds) are off until you set `adaptive` or choose another model and restart drr.
 
 **Previewing.** `drr preview <url> --summarize` and MCP `drr_preview_feed` with `summarize: true`
-add the summary to each previewed article, with real, capped calls. A preview summarizes only
+add the summary to each previewed article, with real, capped calls; when none could be written
+(no key, no `summary` transform, a configuration error that stopped the engine, before the
+preview or at its first call, the pause, with the time calls resume, or the daily cap) the page
+and `summary_off` say why. A preview summarizes only
 when asked, whatever the feed's setting; the reader's feed-editor preview never does. Try the
 transform on a sample of real articles, tutorials and a teaser-only feed included, before ticking feeds.
 

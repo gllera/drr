@@ -19,7 +19,7 @@ import (
 // `jsonschema:` tags are the documentation an LLM actually reads.
 //
 // Every handler WRAPS an existing function — listArticles, buildOverview,
-// previewURL, resolveProbe, saveFeedTwoPhase, onDemandCycle —
+// previewPageOf, resolveProbe, saveFeedTwoPhase, onDemandCycle —
 // rather than reimplementing it, so the tool surface and the CLI/GUI surfaces
 // can never drift. See mcp.go for the stdout-discipline rule these handlers obey.
 //
@@ -283,10 +283,10 @@ type previewArticleOut struct {
 type previewFeedOut struct {
 	Articles   []previewArticleOut `json:"articles" jsonschema:"The previewed articles, in the order the source produced them, at most limit of them."`
 	Total      int                 `json:"total" jsonschema:"How many articles the fetch+pipeline produced in total, before limit was applied."`
-	SummaryOff string              `json:"summary_off,omitempty" jsonschema:"Why nothing was summarized although summaries were wanted (no AI key, no stored summary transform); absent otherwise."`
+	SummaryOff string              `json:"summary_off,omitempty" jsonschema:"Why nothing was summarized although summaries were wanted (no AI key, no stored summary transform, the summary engine stopped by a configuration error, with the error when the preview's own call met it, summaries paused after API failures until the time it names, the daily token cap reached); absent otherwise."`
 }
 
-// mcpPreviewFeed wraps previewURL (cmd_preview.go) — the same code path as
+// mcpPreviewFeed wraps previewPageOf (cmd_preview.go) — the same code path as
 // `drr preview` and POST /api/preview. Nothing is stored: this is a dry run.
 func mcpPreviewFeed(ctx context.Context, _ *mcp.CallToolRequest, in previewFeedIn) (*mcp.CallToolResult, previewFeedOut, error) {
 	limit := in.Limit
@@ -298,7 +298,7 @@ func mcpPreviewFeed(ctx context.Context, _ *mcp.CallToolRequest, in previewFeedI
 		maxChars = mcpDefaultPreviewChars
 	}
 
-	page, err := previewURL(ctx, in.Recipe, in.Pipe, in.Ingest, in.Secrets, in.URL, in.Summarize, limit)
+	page, err := previewPageOf(ctx, in.Recipe, in.Pipe, in.Ingest, in.Secrets, in.URL, in.Summarize, limit)
 	if err != nil {
 		return nil, previewFeedOut{}, err
 	}

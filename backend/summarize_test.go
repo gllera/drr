@@ -70,7 +70,7 @@ func useSummaryWith(t *testing.T, baseURL string, edit func(*summaryFlags)) {
 	if err := installSummary(testAIFlags(t, baseURL), s); err != nil {
 		t.Fatalf("installSummary: %v", err)
 	}
-	t.Cleanup(func() { procSummary, procSummaryCfg = nil, summaryFlags{} })
+	t.Cleanup(resetSummaryProc)
 }
 
 // requestsWith counts the API requests whose body holds s.
@@ -141,6 +141,58 @@ func TestFetchSummarizesTickedFeed(t *testing.T) {
 	}
 	if line := logLine(logs, `msg="feed summaries"`, fmt.Sprintf("feed.id=%d", plain.id)); line != "" {
 		t.Errorf("the unticked feed logged %s", line)
+	}
+}
+
+// D156 (D157, emptiness on text): a summary is judged empty on its
+// card's text, not its HTML. An answer that leaves the card no text (an
+// optional lead nulled, or a lead of zero-width characters that TrimSpace
+// keeps) renders the template's wrapper markup around nothing: the article is
+// stored without "s", counted as failed for "empty", and the reader never opens
+// it on a blank Summary pane.
+func TestSummaryBlankCardNotStored(t *testing.T) {
+	const wrapperSpec = `use: summary
+prompt: |
+  Summarize the article.
+fields:
+  lead: text?
+template: |
+  <div data-drr="summary"><p data-drr="lead">{{.lead}}</p></div>
+`
+	for _, c := range []struct{ name, spec, answer string }{
+		{"null optional lead", wrapperSpec, `{"keep":false,"lead":null}`},
+		{"zero-width lead", summarizeSpec, "{\"keep\":false,\"lead\":\"\\u200b\\u200b\\ufeff\",\"image\":null}"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			db, _ := setupTestDB(t)
+			allowLoopback(t)
+			putTransform(t, "summary", c.spec)
+			api := newFakeMessages(t, func(w http.ResponseWriter, r *http.Request) {
+				replyMessage("end_turn", c.answer)(w, r)
+			})
+			useSummaryWith(t, api.srv.URL, nil)
+			feeds := newAIFeeds(t)
+			feeds.set("/t", rssOf(sumItem("Alpha", 1000, 10)))
+			ticked := &Feed{Title: "Ticked", URL: feeds.url("/t"), Summarize: true}
+			seedFeed(t, db, ticked)
+			logs := captureLogs(t)
+
+			runAICycle(t)
+
+			a, ok := articlesByFeed(t)[ticked.id]["https://e.example/Alpha"]
+			if !ok {
+				t.Fatal("the article was not stored")
+			}
+			if a.Summary != "" {
+				t.Errorf("s = %q, want none: the card has no text", a.Summary)
+			}
+			if n := len(api.requests()); n != 1 {
+				t.Errorf("the API got %d calls, want 1", n)
+			}
+			if logLine(logs, `msg="feed summaries"`, "summarized=0", "failed=1", "failed_by=empty:1") == "" {
+				t.Errorf("the INFO line does not count the blank card as empty:\n%s", logs)
+			}
+		})
 	}
 }
 
@@ -254,7 +306,7 @@ func TestSummaryWithoutAIEngine(t *testing.T) {
 // rewrite transform) is fetched and stored as an unticked one, with no call
 // and no fetch error, and the cycle says why in exactly one WARN, however
 // many ticked feeds and articles it has. The next cycle, with the same
-// reason and feeds, says nothing new (ruling R13).
+// reason and feeds, says nothing new (D156, the WARN is said once).
 func TestSummaryNothingToSummarizeWith(t *testing.T) {
 	for _, c := range []struct {
 		name, why string
@@ -323,12 +375,14 @@ func TestSummaryNothingToSummarizeWith(t *testing.T) {
 	}
 }
 
-// Ruling R13: the "not summarized" WARN is said once for a reason and a set
-// of ticked feeds (like the #ai skip's, D140): the same pair again is
-// silent, as is a cycle with no ticked feed, a changed set or reason is said
-// again, and a cycle that can summarize forgets the last pair, so the
-// condition coming back is said again.
-func TestSummaryOffWarnsOncePerReasonAndSet(t *testing.T) {
+// D157 (the WARN's key, which held the feed set under D156): the
+// "not summarized" WARN is said once for a reason, whatever ticked feeds each
+// cycle has due: the loop's due sets come and go ({3,5}, {5}, {3,5}) while the
+// reason stands, so a key holding the set said it every few cycles. A cycle
+// with no ticked feed says nothing and keeps the key, a changed reason is said
+// again, and a cycle that can summarize forgets it, so the condition coming
+// back is said again. The line still names the cycle's ticked feeds.
+func TestSummaryOffWarnsOncePerReason(t *testing.T) {
 	testGlobals(t, Globals{})
 	logs := captureLogs(t)
 	ticked := func(ids ...int) []*Feed {
@@ -344,14 +398,15 @@ func TestSummaryOffWarnsOncePerReasonAndSet(t *testing.T) {
 		feeds []*Feed
 		says  string
 	}{
-		{&summaryRun{off: "x"}, ticked(3, 0), `x" feeds="[0 3]"`},
-		{&summaryRun{off: "x"}, ticked(0, 3), ""},
+		{&summaryRun{off: "x"}, ticked(5, 3), `x" feeds="[3 5]"`},
+		{&summaryRun{off: "x"}, ticked(5), ""},
+		{&summaryRun{off: "x"}, ticked(3, 5), ""},
 		{&summaryRun{off: "x"}, ticked(), ""},
-		{&summaryRun{off: "x"}, ticked(3), `x" feeds=[3]`},
+		{&summaryRun{off: "x"}, ticked(0), ""},
 		{&summaryRun{off: "y"}, ticked(3), `y" feeds=[3]`},
-		{&summaryRun{off: "y"}, ticked(3), ""},
+		{&summaryRun{off: "y"}, ticked(3, 5), ""},
 		{working, ticked(3), ""},
-		{&summaryRun{off: "y"}, ticked(3), `y" feeds=[3]`},
+		{&summaryRun{off: "y"}, ticked(5), `y" feeds=[5]`},
 	} {
 		logs.Reset()
 		c.run.warnOff(c.feeds)
@@ -590,14 +645,14 @@ func TestSummaryImageUsesArticleAsset(t *testing.T) {
 	assertStoreClean(t)
 }
 
-// Ruling R11 (spec §4.2, "a feed that does not summarize never waits on
-// them"): a feed gives its gate slot back before its summaries, so a feed of
-// the same host fetches while they run. Ticked T1 and T2 and unticked U share
-// one feed server, so one host and its 2 slots (perHostConns). U's response
-// waits until both ticked feeds' summary calls are in flight, and those calls
-// wait until U is served: with the slots held through the summaries, U could
-// never be fetched, whichever feed took a slot first, and the waits' bounds
-// would run out.
+// D156 (the gate slot is given back; spec §4.2, "a feed that does not summarize
+// never waits on them"): a feed gives its gate slot back before its summaries,
+// so a feed of the same host fetches while they run. Ticked T1 and T2 and
+// unticked U share one feed server, so one host and its 2 slots (perHostConns).
+// U's response waits until both ticked feeds' summary calls are in flight, and
+// those calls wait until U is served: with the slots held through the
+// summaries, U could never be fetched, whichever feed took a slot first, and
+// the waits' bounds would run out.
 func TestSummaryGivesBackGateSlot(t *testing.T) {
 	db, _ := setupTestDB(t)
 	allowLoopback(t)
@@ -669,9 +724,169 @@ func TestSummaryGivesBackGateSlot(t *testing.T) {
 	}
 }
 
-// Ruling R12: a feed's worker slot is held for a bounded time. No call
-// starts once one summary-timeout has passed since the feed's first: with one
-// call at a time and a 300 ms timeout, the first call runs into it, and the
+// D157 (the worker slot is given back; spec §4.2, "a feed that does
+// not summarize never waits on them"): a feed gives its worker slot back before
+// its summaries too, and its write session needs none, so with every worker
+// taken by feeds whose calls hang an unticked feed still fetches and commits in
+// its own time. --workers 2; ticked T1 and T2 and unticked U. U's response
+// waits until both ticked feeds' summary calls are in flight, and those calls
+// hang until U's commit is reported. With the worker slot held through the
+// summaries, the two ticked feeds would hold both workers (or U one and T1 the
+// other, so T2 could never fetch), and the waits' bounds would run out.
+func TestSummaryGivesBackWorkerSlot(t *testing.T) {
+	db, _ := setupTestDB(t)
+	allowLoopback(t)
+	globals.Workers = 2
+	putTransform(t, "summary", summarizeSpec)
+	var (
+		summaryIn = make(chan struct{}, 4)
+		uDone     = make(chan struct{})
+		done      sync.Once
+		mu        sync.Mutex
+		ranOut    []string
+	)
+	// A bound on each wait, not a synchronisation: it only turns a deadlock
+	// into a failure.
+	wait := func(c <-chan struct{}, what string) {
+		select {
+		case <-c:
+		case <-time.After(5 * time.Second):
+			mu.Lock()
+			ranOut = append(ranOut, what)
+			mu.Unlock()
+		}
+	}
+	docs := map[string]string{
+		"/t1": rssOf(sumItem("Alpha", 1000, 10)),
+		"/t2": rssOf(sumItem("Beta", 1000, 11)),
+		"/u":  rssOf(sumItem("Gamma", 1000, 12)),
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/u" {
+			wait(summaryIn, "U waiting for the first summary call")
+			wait(summaryIn, "U waiting for the second summary call")
+		}
+		w.Header().Set("Content-Type", "application/rss+xml")
+		io.WriteString(w, docs[r.URL.Path])
+	}))
+	t.Cleanup(srv.Close)
+	api := newFakeMessages(t, func(w http.ResponseWriter, r *http.Request) {
+		summaryIn <- struct{}{}
+		wait(uDone, "a summary call waiting for U's commit")
+		summaryAnswers(w, r)
+	})
+	useSummaryWith(t, api.srv.URL, nil)
+	t1 := &Feed{Title: "T1", URL: srv.URL + "/t1", Summarize: true}
+	t2 := &Feed{Title: "T2", URL: srv.URL + "/t2", Summarize: true}
+	u := &Feed{Title: "U", URL: srv.URL + "/u"}
+	seedFeed(t, db, t1)
+	seedFeed(t, db, t2)
+	seedFeed(t, db, u)
+	onFeed := func(p feedProgress) {
+		if p.ID == u.id {
+			done.Do(func() { close(uDone) })
+		}
+	}
+
+	if _, err := (&FetchCmd{}).runFetch(ctx, newFetchClient(2), onFeed); err != nil {
+		t.Fatalf("fetch cycle: %v", err)
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(ranOut) > 0 {
+		t.Errorf("waits ran out: %q; a summarizing feed kept its worker slot", ranOut)
+	}
+	got := articlesByFeed(t)
+	if len(got[u.id]) != 1 {
+		t.Errorf("U stored %d articles, want 1", len(got[u.id]))
+	}
+	for _, f := range []*Feed{t1, t2} {
+		if len(got[f.id]) != 1 {
+			t.Errorf("%s stored %d articles, want 1", f.Title, len(got[f.id]))
+		}
+		for link, a := range got[f.id] {
+			if a.Summary != storedSummary {
+				t.Errorf("%s: s = %q, want %q", link, a.Summary, storedSummary)
+			}
+		}
+	}
+}
+
+// D157 (the process's call slots): summary-max-calls bounds the
+// calls in flight across the process, every feed's together, beside each feed's
+// summary-calls. Two ticked feeds of three articles each, four calls a feed and
+// two for the process: the fake API never holds more than 2 at once, and it
+// does hold 2. Each call waits for a second one to be in flight (or for every
+// call to have arrived), then the pair is held for a moment, and each leaves
+// the count before its answer is written.
+func TestSummaryProcessCallBound(t *testing.T) {
+	db, _ := setupTestDB(t)
+	allowLoopback(t)
+	globals.Workers = max(globals.Workers, 2)
+	putTransform(t, "summary", summarizeSpec)
+	var (
+		mu                      sync.Mutex
+		cond                    = sync.NewCond(&mu)
+		inFlight, most, arrived int
+		gaveUp                  bool
+	)
+	const calls = 6
+	api := newFakeMessages(t, func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		inFlight++
+		arrived++
+		most = max(most, inFlight)
+		cond.Broadcast()
+		// A bound on the wait, not a synchronisation: an implementation that
+		// never overlaps two calls fails below instead of hanging here.
+		giveUp := time.AfterFunc(5*time.Second, func() {
+			mu.Lock()
+			defer mu.Unlock()
+			gaveUp = true
+			cond.Broadcast()
+		})
+		for inFlight < 2 && arrived < calls && !gaveUp {
+			cond.Wait()
+		}
+		giveUp.Stop()
+		mu.Unlock()
+		// A detection window, not a synchronisation (as in
+		// TestSummaryConcurrencyBound).
+		time.Sleep(50 * time.Millisecond)
+		mu.Lock()
+		inFlight--
+		mu.Unlock()
+		summaryAnswers(w, r)
+	})
+	useSummaryWith(t, api.srv.URL, func(s *summaryFlags) { s.SummaryCalls, s.SummaryMaxCalls = 4, 2 })
+	feeds := newAIFeeds(t)
+	feeds.set("/a", rssOf(sumItem("Alpha", 1000, 10), sumItem("Beta", 1000, 11), sumItem("Gamma", 1000, 12)))
+	feeds.set("/b", rssOf(sumItem("Delta", 1000, 13), sumItem("Epsilon", 1000, 14), sumItem("Zeta", 1000, 15)))
+	a := &Feed{Title: "A", URL: feeds.url("/a"), Summarize: true}
+	b := &Feed{Title: "B", URL: feeds.url("/b"), Summarize: true}
+	seedFeed(t, db, a)
+	seedFeed(t, db, b)
+
+	runAICycle(t)
+
+	mu.Lock()
+	defer mu.Unlock()
+	if most != 2 {
+		t.Errorf("the API held at most %d calls at once, want 2 (summary-max-calls)", most)
+	}
+	for _, f := range []*Feed{a, b} {
+		for link, art := range articlesByFeed(t)[f.id] {
+			if art.Summary != storedSummary {
+				t.Errorf("%s: s = %q, want %q", link, art.Summary, storedSummary)
+			}
+		}
+	}
+}
+
+// D156 (the feed's time budget): a feed's summaries take a bounded time. No
+// call starts once one summary-timeout has passed since the feed's first: with
+// one call at a time and a 300 ms timeout, the first call runs into it, and the
 // two articles after it are stored without "s", with no call, counted as
 // skipped for time.
 func TestSummaryFeedTimeBudget(t *testing.T) {
@@ -712,9 +927,10 @@ func TestSummaryFeedTimeBudget(t *testing.T) {
 	}
 }
 
-// Ruling R12: summaryBreaker (3) api or timeout failures in a row stop the
-// feed's calls; any other answer resets the count. One call at a time: two
-// failures, a summary, three failures, and the seventh article gets no call.
+// D156 (the feed's breaker): summaryBreaker (3) api or timeout failures in a
+// row stop the feed's calls; any other answer resets the count. One call at a
+// time: two failures, a summary, three failures, and the seventh article gets
+// no call.
 func TestSummaryBreaker(t *testing.T) {
 	db, _ := setupTestDB(t)
 	allowLoopback(t)
@@ -787,13 +1003,13 @@ func (c *testClock) set(d time.Duration, from time.Time) {
 	c.t = from.Add(d)
 }
 
-// Ruling R16: the process's breaker trips on summaryBreaker (3) struggling
-// calls in a row, from any feed; an answer resets the count, and so nothing
-// trips on two failures, an answer and two more; a call cut by the
-// cancellation or failed before any request (signalNone) neither counts nor
-// resets. Once tripped no call starts for summaryCooldown, the calls ending
-// meanwhile are not counted, and after it the count starts from zero. Notes
-// from many goroutines at once are race-free and count each one.
+// D156: the process's breaker trips on summaryBreaker (3) struggling calls in a
+// row, from any feed; an answer resets the count, and so nothing trips on two
+// failures, an answer and two more; a call cut by the cancellation or failed
+// before any request (signalNone) neither counts nor resets. Once tripped no
+// call starts for summaryCooldown, the calls ending meanwhile are not counted,
+// and after it the count starts from zero. Notes from many goroutines at once
+// are race-free and count each one.
 func TestSummaryTripStreak(t *testing.T) {
 	clock := newTestClock()
 	t0 := clock.now()
@@ -889,16 +1105,16 @@ func TestSummarySignalOf(t *testing.T) {
 	}
 }
 
-// Ruling R16: an API that hangs instead of failing stops every feed's
-// summaries, not only the feed that met it. Two ticked feeds of four
-// articles each, one call at a time each, against an API that holds every
-// call until its timeout: each feed's own breaker would let it make three
-// calls (six in all), but the third timeout in a row, whichever feed's, trips
-// the process's breaker, so at most one more call (the other feed's, already
-// in flight) runs and both feeds skip the rest for "breaker". The clock
-// stands still, so no feed's time budget runs out. The next cycle, nine
-// minutes on, starts no call either; once the cooldown has passed the calls
-// start again and the new articles are summarized.
+// D156 (the process breaker): an API that hangs instead of failing stops every
+// feed's summaries, not only the feed that met it. Two ticked feeds of four
+// articles each, one call at a time each, against an API that holds every call
+// until its timeout: each feed's own breaker would let it make three calls (six
+// in all), but the third timeout in a row, whichever feed's, trips the
+// process's breaker, so at most one more call (the other feed's, already in
+// flight) runs and both feeds skip the rest for "breaker". The clock stands
+// still, so no feed's time budget runs out. The next cycle, nine minutes on,
+// starts no call either; once the cooldown has passed the calls start again and
+// the new articles are summarized.
 func TestSummaryProcessBreaker(t *testing.T) {
 	db, _ := setupTestDB(t)
 	allowLoopback(t)
@@ -1089,5 +1305,91 @@ func TestSummaryPanicOutsideCallsRecovered(t *testing.T) {
 	}
 	if f := reopenDB(t).Feeds()[ticked.id]; f.FetchError != "" || f.FailStreak != 0 {
 		t.Errorf("feed: error %q, streak %d; want a clean fetch", f.FetchError, f.FailStreak)
+	}
+}
+
+// D157: a feed whose summaries are stopped (here: its breaker
+// stands) lets its callers exit without a turn on the process's call
+// semaphore. Another feed holds every slot for the whole test, so a caller
+// that waited for one would hang; a feed with its queue used up is the same
+// path (wanted is false once next == len(queue)).
+func TestSummaryStoppedFeedTakesNoSlot(t *testing.T) {
+	trip := newSummaryTrip()
+	for range summaryBreaker {
+		trip.note(signalStruggling)
+	}
+	slots := make(chan struct{}, 1)
+	slots <- struct{}{} // held by another feed
+	r := &summaryRun{trip: trip, slots: slots, transform: &aitx.Transform{}, calls: 3, minChars: 1}
+	items := []*Item{
+		{Title: "a", Link: "https://example.com/a", Content: "<p>" + strings.Repeat("word ", 40) + "</p>"},
+		{Title: "b", Link: "https://example.com/b", Content: "<p>" + strings.Repeat("text ", 40) + "</p>"},
+	}
+	done := make(chan summaryStats, 1)
+	go func() { done <- r.summarize(t.Context(), 1, items) }()
+	select {
+	case st := <-done:
+		if st.skipped["breaker"] != 2 {
+			t.Errorf("skipped = %v, want 2 for the breaker", st.skipped)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("a stopped feed waited for a process call slot")
+	}
+}
+
+// D157 (a call holds a slot): a caller the pre-slot check turned
+// away never starts a call, even when the checks would pass a moment later.
+// The process's breaker stands at the check and its pause ends right after:
+// the clock reads the paused time for the check's two readings (its own and
+// the breaker's) and the cooldown's end from then on. Another feed holds the
+// only process slot for the whole test, so a call that started anyway ran
+// with no slot held, past summary-max-calls; the stub then cancels the run,
+// so such a caller's later wait for a slot ends. Run before the fix, the
+// check's "no" was forgotten, take found the pause over and handed out the
+// article, and the stub was called.
+func TestSummaryTurnedAwayCallerStartsNoCall(t *testing.T) {
+	trip := newSummaryTrip()
+	clock := newTestClock()
+	t0 := clock.now()
+	trip.now = clock.now
+	for range summaryBreaker {
+		trip.note(signalStruggling)
+	}
+	var reads atomic.Int32
+	trip.now = func() time.Time {
+		if reads.Add(1) <= 2 {
+			return t0
+		}
+		return t0.Add(summaryCooldown)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	var calls atomic.Int32
+	orig := summaryCall
+	summaryCall = func(*aitx.Engine, context.Context, *aitx.Transform, string, string) aitx.Result {
+		calls.Add(1)
+		cancel()
+		return aitx.Result{Outcome: aitx.Kept}
+	}
+	t.Cleanup(func() { summaryCall = orig })
+	slots := make(chan struct{}, 1)
+	slots <- struct{}{} // held by another feed
+	r := &summaryRun{trip: trip, slots: slots, transform: &aitx.Transform{}, calls: 1}
+	items := []*Item{
+		{Title: "a", Link: "https://example.com/a", Content: "<p>" + strings.Repeat("word ", 40) + "</p>"},
+		{Title: "b", Link: "https://example.com/b", Content: "<p>" + strings.Repeat("text ", 40) + "</p>"},
+	}
+	done := make(chan summaryStats, 1)
+	go func() { done <- r.summarize(ctx, 1, items) }()
+	select {
+	case st := <-done:
+		if n := calls.Load(); n != 0 {
+			t.Fatalf("%d calls started with every process slot held, want none", n)
+		}
+		if st.skipped["breaker"] != 2 {
+			t.Errorf("skipped = %v, want 2 for the breaker", st.skipped)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("summarize did not return")
 	}
 }

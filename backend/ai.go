@@ -42,11 +42,12 @@ type aiFlags struct {
 type summaryFlags struct {
 	SummaryModel       string        `name:"summary-model" default:"claude-haiku-5-5" env:"DRR_SUMMARY_MODEL" help:"Claude model that writes article summaries (the key is ai-key-file's)."`
 	SummaryEffort      string        `name:"summary-effort" default:"low" enum:"low,medium,high" env:"DRR_SUMMARY_EFFORT" help:"The model's effort for a summary (low, medium or high)."`
-	SummaryThinking    string        `name:"summary-thinking" default:"off" enum:"off,adaptive" env:"DRR_SUMMARY_THINKING" help:"The model's thinking for a summary: off, or adaptive. claude-opus-5-5, claude-sonnet-5-5, claude-fable-5 and claude-fable-5-1 reject off."`
+	SummaryThinking    string        `name:"summary-thinking" default:"off" enum:"off,adaptive" env:"DRR_SUMMARY_THINKING" help:"The model's thinking for a summary: off, or adaptive. claude-opus-5-5, claude-sonnet-5-5, claude-fable-5, claude-fable-5-1, claude-mythos-5 and claude-mythos-5-1 reject off."`
 	SummaryTimeout     time.Duration `name:"summary-timeout" default:"1m" env:"DRR_SUMMARY_TIMEOUT" help:"Timeout for one summary call to the Claude API, the SDK's retries included (Go duration)."`
 	SummaryDailyTokens int64         `name:"summary-daily-tokens" default:"3000000" env:"DRR_SUMMARY_DAILY_TOKENS" help:"Most tokens (input and output) the summary calls of this process spend in a UTC day; past it articles are stored without a summary until the next day. 0 means no cap."`
 	SummaryMaxInput    int           `name:"summary-max-input" default:"40000" env:"DRR_SUMMARY_MAX_INPUT" help:"Largest article, in bytes of text sent to the model, that is summarized; a larger one is stored without a summary."`
 	SummaryCalls       int           `name:"summary-calls" default:"4" env:"DRR_SUMMARY_CALLS" help:"Summary calls in flight at once for one feed (at least 1)."`
+	SummaryMaxCalls    int           `name:"summary-max-calls" default:"8" env:"DRR_SUMMARY_MAX_CALLS" help:"Summary calls in flight at once across the process, every feed's and preview's together (at least 1)."`
 	SummaryMinChars    int           `name:"summary-min-chars" default:"800" env:"DRR_SUMMARY_MIN_CHARS" help:"Articles with fewer characters of plain text than this are not summarized (0: every article is)."`
 	SummaryBaseURL     string        `name:"summary-base-url" hidden:"" env:"DRR_SUMMARY_BASE_URL"`
 }
@@ -54,11 +55,15 @@ type summaryFlags struct {
 // procSummary is the process's summary engine, nil when it has no ai-key-file
 // (installSummary); procSummaryCfg is the flags it was built from, whose calls
 // and min-chars the fetch reads; procSummaryTrip is the process's summary
-// breaker (summaryTrip, R16), which outlives the cycles that share it.
+// breaker (summaryTrip, D156), which outlives the cycles that share it;
+// procSummaryCalls is the process's summary calls in flight, summary-max-calls
+// slots that every feed's and preview's calls share (D157, the
+// process's call slots), nil without an engine.
 var (
-	procSummary     *aitx.Engine
-	procSummaryCfg  summaryFlags
-	procSummaryTrip = newSummaryTrip()
+	procSummary      *aitx.Engine
+	procSummaryCfg   summaryFlags
+	procSummaryTrip  = newSummaryTrip()
+	procSummaryCalls chan struct{}
 )
 
 // procAI is the process's AI engine, nil when it has no ai-key-file. Every
@@ -137,7 +142,12 @@ func installAI(f aiFlags) error {
 		return err
 	}
 	procAI = e
-	slog.Info("AI transforms with " + e.Model())
+	// An engine stopped from the start (a disabled-thinking mismatch) has
+	// already said so at ERROR; an INFO line would read as if it runs
+	// (D157).
+	if !e.Stopped() {
+		slog.Info("AI transforms with " + e.Model())
+	}
 	return nil
 }
 
@@ -145,12 +155,15 @@ func installAI(f aiFlags) error {
 // as ai and the settings of s; none without a key file. A bad setting fails
 // the command at startup, as installAI's do (D156).
 func installSummary(ai aiFlags, s summaryFlags) error {
-	procSummary, procSummaryCfg, procSummaryTrip = nil, summaryFlags{}, newSummaryTrip()
+	procSummary, procSummaryCfg, procSummaryTrip, procSummaryCalls = nil, summaryFlags{}, newSummaryTrip(), nil
 	if ai.AiKeyFile == "" {
 		return nil
 	}
 	if s.SummaryCalls < 1 {
 		return fmt.Errorf("ai: --summary-calls %d: want 1 or more", s.SummaryCalls)
+	}
+	if s.SummaryMaxCalls < 1 {
+		return fmt.Errorf("ai: --summary-max-calls %d: want 1 or more", s.SummaryMaxCalls)
 	}
 	if s.SummaryMinChars < 0 {
 		return fmt.Errorf("ai: --summary-min-chars %d: want 0 or more", s.SummaryMinChars)
@@ -163,8 +176,11 @@ func installSummary(ai aiFlags, s summaryFlags) error {
 	if err != nil {
 		return err
 	}
-	procSummary, procSummaryCfg = e, s
-	slog.Info("article summaries with "+e.Model(), "calls", procSummaryCfg.SummaryCalls, "min_chars", procSummaryCfg.SummaryMinChars)
+	procSummary, procSummaryCfg, procSummaryCalls = e, s, make(chan struct{}, s.SummaryMaxCalls)
+	if !e.Stopped() { // as installAI: the ERROR already said it (D157)
+		slog.Info("article summaries with "+e.Model(), "calls", s.SummaryCalls, "max_calls", s.SummaryMaxCalls,
+			"min_chars", s.SummaryMinChars)
+	}
 	return nil
 }
 

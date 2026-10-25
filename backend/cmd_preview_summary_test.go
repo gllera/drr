@@ -55,7 +55,9 @@ func TestPreviewSummarize(t *testing.T) {
 }
 
 // A stored feed with Summarize ticked previewed without summarize gets no
-// summaries and costs no API call (R14); with summarize it does.
+// summaries and costs no API call (D156, previews summarize only when asked);
+// with summarize it does. The summaries' INFO line names the previewed URL: a
+// preview reads no stored feed to label it (D156).
 func TestPreviewSummarizeStoredFeed(t *testing.T) {
 	db, _ := setupTestDB(t)
 	allowLoopback(t)
@@ -70,9 +72,14 @@ func TestPreviewSummarizeStoredFeed(t *testing.T) {
 	if err != nil || len(page.Items) != 1 || page.Items[0].Summary != "" || page.SummaryOff != "" || len(api.requests()) != 0 {
 		t.Fatalf("ticked feed, no flag: err %v, page %+v, calls %d", err, page, len(api.requests()))
 	}
+	logs := captureLogs(t)
 	page, err = previewPageOf(ctx, "default", nil, "", nil, feeds.url("/t"), true, 0)
 	if err != nil || page.Items[0].Summary != storedSummary {
 		t.Fatalf("ticked feed, flag: err %v, page %+v", err, page)
+	}
+	if line := logLine(logs, `msg="feed summaries"`); !strings.Contains(line, "feed="+feeds.url("/t")+" ") ||
+		strings.Contains(line, "feed.id=") {
+		t.Errorf("the INFO line does not name the previewed URL alone: %q", line)
 	}
 }
 
@@ -100,6 +107,113 @@ func TestPreviewSummarizeOff(t *testing.T) {
 	page, err = previewPageOf(ctx, "default", nil, "", nil, feeds.url("/a"), true, 0)
 	if err != nil || !strings.Contains(page.SummaryOff, `no stored transform "summary"`) {
 		t.Fatalf("no transform: err %v, page %+v", err, page)
+	}
+}
+
+// D156 (stoppedBy): a preview that summarized nothing because the process's
+// breaker stands says so, with the time calls resume, on the page, in the
+// text output and in drr_preview_feed's summary_off; the posts are shown
+// without summaries and no call is made.
+func TestPreviewSummaryOffWhilePaused(t *testing.T) {
+	setupTestDB(t)
+	allowLoopback(t)
+	putTransform(t, "summary", summarizeSpec)
+	api := newFakeMessages(t, summaryAnswers)
+	useSummaryWith(t, api.srv.URL, nil)
+	clock := newTestClock()
+	procSummaryTrip.now = clock.now
+	for range summaryBreaker {
+		procSummaryTrip.note(signalStruggling) // three timeouts in the fetch loop
+	}
+	feeds := newAIFeeds(t)
+	feeds.set("/a", rssOf(sumItem("Alpha", 1000, 10), sumItem("Beta", 1000, 11)))
+	const want = "paused after 3 Claude API failures or timeouts in a row until 2026-10-25T12:10:00Z"
+
+	page, err := previewPageOf(ctx, "default", nil, "", nil, feeds.url("/a"), true, 0)
+	if err != nil || len(page.Items) != 2 || page.Items[0].Summary != "" || page.SummaryOff != want {
+		t.Fatalf("err %v, page %+v; want no summary and SummaryOff %q", err, page, want)
+	}
+	if body := previewBody(t, page); !strings.Contains(body, "Summaries are off: "+want+".") {
+		t.Errorf("page lacks the banner:\n%s", body)
+	}
+	if text := previewText(page); !strings.Contains(text, want) {
+		t.Errorf("text lacks the reason: %q", text)
+	}
+	_, out, err := mcpPreviewFeed(ctx, nil, previewFeedIn{URL: feeds.url("/a"), Summarize: true})
+	if err != nil || out.SummaryOff != want || out.Articles[0].Summary != "" {
+		t.Fatalf("drr_preview_feed: err %v, out %+v; want summary_off %q", err, out, want)
+	}
+	if n := len(api.requests()); n != 0 {
+		t.Errorf("the API got %d calls while paused, want none", n)
+	}
+}
+
+// D156 (stoppedBy): a preview that summarized nothing because the daily cap
+// is reached says so; one that summarized something before the cap does
+// not. Each fake answer spends 1,708 tokens, so a 1,000-token cap lets one
+// call through: the first preview summarizes Alpha, the second nothing.
+func TestPreviewSummaryOffAtDailyCap(t *testing.T) {
+	setupTestDB(t)
+	allowLoopback(t)
+	putTransform(t, "summary", summarizeSpec)
+	api := newFakeMessages(t, summaryAnswers)
+	useSummaryWith(t, api.srv.URL, func(s *summaryFlags) { s.SummaryCalls, s.SummaryDailyTokens = 1, 1000 })
+	feeds := newAIFeeds(t)
+	feeds.set("/a", rssOf(sumItem("Alpha", 1000, 10), sumItem("Beta", 1000, 11)))
+	const want = "the daily token cap (summary-daily-tokens) is reached until the next UTC day"
+
+	page, err := previewPageOf(ctx, "default", nil, "", nil, feeds.url("/a"), true, 0)
+	if err != nil || page.Items[0].Summary != storedSummary || page.SummaryOff != "" {
+		t.Fatalf("first preview: err %v, page %+v; want Alpha summarized and no SummaryOff", err, page)
+	}
+	page, err = previewPageOf(ctx, "default", nil, "", nil, feeds.url("/a"), true, 0)
+	if err != nil || page.Items[0].Summary != "" || page.SummaryOff != want {
+		t.Fatalf("second preview: err %v, page %+v; want no summary and SummaryOff %q", err, page, want)
+	}
+	if body := previewBody(t, page); !strings.Contains(body, "Summaries are off: "+want+".") {
+		t.Errorf("page lacks the banner:\n%s", body)
+	}
+	_, out, err := mcpPreviewFeed(ctx, nil, previewFeedIn{URL: feeds.url("/a"), Summarize: true})
+	if err != nil || out.SummaryOff != want {
+		t.Fatalf("drr_preview_feed: err %v, out %+v; want summary_off %q", err, out, want)
+	}
+	if n := len(api.requests()); n != 1 {
+		t.Errorf("the API got %d calls, want 1", n)
+	}
+}
+
+// D157 (a preview says why): a configuration error met during the
+// preview itself (the first call answered 401, so the engine stopped and
+// every later article failed for "config" with no request) is named on the
+// page, as the engine's own error after the stopped engine's reason. A
+// preview after it sees the engine stopped from the start and says the
+// reason alone. One call at a time, so the first call is the only request.
+func TestPreviewSummaryOffOnConfigStop(t *testing.T) {
+	setupTestDB(t)
+	allowLoopback(t)
+	putTransform(t, "summary", summarizeSpec)
+	api := newFakeMessages(t, replyAPIError(http.StatusUnauthorized, "authentication_error", "invalid x-api-key"))
+	useSummaryWith(t, api.srv.URL, func(s *summaryFlags) { s.SummaryCalls = 1 })
+	feeds := newAIFeeds(t)
+	feeds.set("/a", rssOf(sumItem("Alpha", 1000, 10), sumItem("Beta", 1000, 11)))
+
+	page, err := previewPageOf(ctx, "default", nil, "", nil, feeds.url("/a"), true, 0)
+	if err != nil || len(page.Items) != 2 || page.Items[0].Summary != "" || page.Items[1].Summary != "" {
+		t.Fatalf("err %v, page %+v; want both posts without a summary", err, page)
+	}
+	if !strings.HasPrefix(page.SummaryOff, aiOffStopped+": ") || !strings.Contains(page.SummaryOff, "refused the configuration") ||
+		!strings.Contains(page.SummaryOff, "--summary-model") || !strings.Contains(page.SummaryOff, "401") {
+		t.Errorf("SummaryOff = %q, want the stopped engine's reason and its configuration error", page.SummaryOff)
+	}
+	if body := previewBody(t, page); !strings.Contains(body, "Summaries are off: "+aiOffStopped+": ") {
+		t.Errorf("page lacks the banner:\n%s", body)
+	}
+	if n := len(api.requests()); n != 1 {
+		t.Errorf("the API got %d calls, want 1: the stopped engine sends nothing more", n)
+	}
+	_, out, err := mcpPreviewFeed(ctx, nil, previewFeedIn{URL: feeds.url("/a"), Summarize: true})
+	if err != nil || out.SummaryOff != aiOffStopped || out.Articles[0].Summary != "" {
+		t.Fatalf("drr_preview_feed after the stop: err %v, out %+v; want summary_off %q", err, out, aiOffStopped)
 	}
 }
 
@@ -149,8 +263,9 @@ func TestMCPPreviewFeedSummarizeLimit(t *testing.T) {
 	}
 }
 
-// POST /api/preview never summarizes (R14, R15): not for a ticked stored feed
-// with a key configured, nor for a body that says "summarize":true.
+// POST /api/preview never summarizes (D156, the reader's preview never asks):
+// not for a ticked stored feed with a key configured, nor for a body that says
+// "summarize":true.
 func TestAPIPreviewNeverSummarizes(t *testing.T) {
 	db, _ := setupTestDB(t)
 	allowLoopback(t)

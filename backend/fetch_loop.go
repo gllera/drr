@@ -667,7 +667,7 @@ func skipAIFeeds(feeds []*Feed, recipes map[string]Recipe, why string) (rest []*
 // only store writes of that half are content-hash assets/ files — so every
 // result (new items, fetch state, seen stamps) lands on the snapshot Feed,
 // whose guard record the worker captures first; then it commits the feed in
-// its own write session (commitFeed, D75), holding its slots, and only then
+// its own write session (commitFeed, D75), holding its slots unless it summarized, and only then
 // reports the feed to the progress line and onFeed, with what the session
 // left: the articles it stored, and as the error the fetch's, the session's
 // (both, when both failed), or why a guard discarded the record. A session
@@ -675,9 +675,12 @@ func skipAIFeeds(feeds []*Feed, recipes map[string]Recipe, why string) (rest []*
 // carry on. A fetch the cycle's cancellation cut records nothing, runs no
 // session and is not reported (Feed.cut, D102). Between a feed's fetch and its
 // session the worker summarizes the new items of a feed with Summarize ticked,
-// with the feed's gate slot given back (D156). The feed's notify alert
-// goes out after the worker has given back both slots, tracked by
-// res.alerts: a slow or hung hook must not keep any feed from its fetch.
+// with both of the feed's slots given back first (D156; D157, the
+// worker slot is given back too): its summaries and its session then hold no
+// fetch slot, and the process's call slots bound the calls (summary-max-calls).
+// Either way the feed's notify alert goes out after the worker has given back
+// both slots, tracked by res.alerts: a slow or hung hook must not keep any feed
+// from its fetch.
 func (o *FetchCmd) fanOut(ctx context.Context, client *http.Client, now int64, snap *fetchSnapshot, onFeed func(feedProgress), res *fetchResults) error {
 	st, err := openStore(ctx)
 	if err != nil {
@@ -757,11 +760,18 @@ func (o *FetchCmd) fanOut(ctx context.Context, client *http.Client, now int64, s
 	// work is one feed's slot-holding part: fetch, commit, report. It returns
 	// the alerts the commit owes, for delivery once its slots are back.
 	work := func(ch *Feed) []notifyAlert {
-		// Once: a feed that summarizes gives its gate slot back early, below.
+		// Once each: a feed that summarizes gives both slots back early,
+		// below. The read buffer is the worker slot's: only the fetch reads
+		// into it, and it goes back with the slot.
 		release := sync.OnceFunc(gate.acquireFeed(ch, snap.recipes))
 		defer release()
 		workers <- struct{}{}
-		defer func() { <-workers }()
+		buf := pools.buf.Get().(*[]byte)
+		freeWorker := sync.OnceFunc(func() {
+			pools.buf.Put(buf)
+			<-workers
+		})
+		defer freeWorker()
 		if ctx.Err() != nil {
 			return nil // cancelled before this feed started: it is not fetched
 		}
@@ -770,8 +780,6 @@ func (o *FetchCmd) fanOut(ctx context.Context, client *http.Client, now int64, s
 		// the live store should still hold when the result folds back.
 		rec := fetchedFeed{feed: ch, priorURL: ch.URL, priorState: ch.FetchState, priorWindow: run.seen.window(ch.id)}
 
-		buf := pools.buf.Get().(*[]byte)
-		defer pools.buf.Put(buf)
 		fctx, cpu := mod.WithCPUMeter(ctx)
 		began := time.Now()
 		runFeedFetch(ch, func() { ch.Fetch(fctx, run, *buf) })
@@ -793,12 +801,19 @@ func (o *FetchCmd) fanOut(ctx context.Context, client *http.Client, now int64, s
 		// dedup and the uploads, are summarized before the session prepares
 		// their members (D156, spec §4.2). The calls touch neither the
 		// feed's host nor its ingest command, which has exited, so the gate
-		// slot goes back first (D103 holds): a feed that does not summarize
-		// never waits on them. The worker slot stays, for a time summarize
-		// bounds. Best effort and never a cut: a cancellation from here on
-		// only stops the calls, and the items go to the session as they are.
+		// slot goes back first (D103 holds), and so does the worker slot
+		// (D157, the worker slot is given back): a feed that does
+		// not summarize never waits on them, though every worker's feed
+		// summarizes against an API that hangs. The process's call slots bound
+		// the calls instead (summary-max-calls), and the session below needs no
+		// fetch slot: the write lock serialises it. The cycle still waits for
+		// it (runFetch's fan-out, so the cycle slot of D104 covers it), and its
+		// alert still goes out after it. Best effort and never a cut: a
+		// cancellation from here on only stops the calls, and the items go to
+		// the session as they are.
 		if ch.Summarize && ch.FetchError == "" && len(ch.newItems) > 0 && run.summary.ready() {
 			release()
+			freeWorker()
 			run.summary.summarize(ctx, ch, ch.newItems)
 		}
 

@@ -521,29 +521,86 @@ func TestNewValidates(t *testing.T) {
 	}
 }
 
-// D156: the models whose API rejects disabled thinking cannot be
-// configured with it; the message names the model and the way out.
-func TestEngineRefusesDisabledThinking(t *testing.T) {
-	for _, m := range []string{"claude-opus-5-5", "claude-sonnet-5-5", "claude-fable-5", "claude-fable-5-1"} {
+// D157 (a thinking mismatch starts the engine stopped): a model
+// whose API rejects disabled thinking, configured with thinking off, is no
+// startup error: New builds an engine stopped from the start, whose ConfigError
+// (the overview's) names the model, the flag and adaptive, says so once at
+// ERROR, and sends nothing. A dated or suffixed id of such a model is caught by
+// its prefix, a longer version number is not; with adaptive, or another model,
+// the engine runs.
+func TestEngineStoppedByDisabledThinking(t *testing.T) {
+	logs := func(t *testing.T) *bytes.Buffer {
+		var b bytes.Buffer
+		prev := slog.Default()
+		slog.SetDefault(slog.New(slog.NewTextHandler(&b, nil)))
+		t.Cleanup(func() { slog.SetDefault(prev) })
+		return &b
+	}
+	for _, c := range []struct{ model, flag, feature string }{
+		{"claude-opus-5-5", "", "ai transforms"},
+		{"claude-sonnet-5-5", "", "ai transforms"},
+		{"claude-fable-5", "", "ai transforms"},
+		{"claude-fable-5-1", "", "ai transforms"},
+		{"claude-mythos-5", "", "ai transforms"},
+		{"claude-mythos-5-1", "summary", "summaries"},
+		{"claude-sonnet-5-5-20261001", "", "ai transforms"},
+		{"claude-opus-5-5@20261101", "", "ai transforms"},
+		{"claude-fable-5-1-20261015", "summary", "summaries"},
+		{"claude-sonnet-5-5", "summary", "summaries"},
+	} {
+		t.Run(c.model+" "+cmp.Or(c.flag, "ai"), func(t *testing.T) {
+			b := logs(t)
+			fake := newFakeMessages(t, replyMessage("end_turn", answerRewrite, 1, 1, 0, 0))
+			cfg := testConfig(t, fake.srv.URL)
+			cfg.Model, cfg.Thinking, cfg.Flag = c.model, "off", c.flag
+			e, err := New(cfg)
+			if err != nil {
+				t.Fatalf("New = %v, want a stopped engine", err)
+			}
+			if !e.Stopped() {
+				t.Fatal("the engine is not stopped")
+			}
+			ce := e.Status().ConfigError
+			for _, want := range []string{c.model, "--" + cmp.Or(c.flag, "ai") + "-thinking", "adaptive"} {
+				if !strings.Contains(ce, want) {
+					t.Errorf("ConfigError %q does not name %q", ce, want)
+				}
+			}
+			res := e.Rewrite(context.Background(), testTransform(t), "Title", engineBody)
+			if res.Outcome != Failed || res.Reason != "config" || res.Content != engineBody {
+				t.Fatalf("res = %+v, want Failed config with the content unchanged", res)
+			}
+			if n := len(fake.requests()); n != 0 {
+				t.Fatalf("%d requests, want none", n)
+			}
+			want := `level=ERROR msg="` + c.feature + ` stopped until drr restarts; fix the configuration"`
+			if n := strings.Count(b.String(), "level="); n != 1 || !strings.Contains(b.String(), want) || !strings.Contains(b.String(), c.model) {
+				t.Fatalf("logs:\n%s\nwant one line, %s, naming the model", b.String(), want)
+			}
+		})
+	}
+	for _, c := range []struct{ model, thinking string }{
+		{"claude-sonnet-5-5", "adaptive"},
+		{"claude-fable-5-1-20261015", "adaptive"},
+		{"claude-haiku-5-5", "off"},
+		{"claude-haiku-5-5-20261001", "off"},
+		{"claude-sonnet-5-50", "off"},
+		{"claude-fable-51", "off"},
+		{"claude-mythos-50", "off"},
+		{"claude-mythos-5-1", "adaptive"},
+	} {
+		b := logs(t)
 		cfg := testConfig(t, "")
-		cfg.Model, cfg.Thinking = m, "off"
-		_, err := New(cfg)
-		if err == nil || !strings.Contains(err.Error(), m) || !strings.Contains(err.Error(), "adaptive") {
-			t.Errorf("%s with thinking off: err = %v, want it to name the model and adaptive", m, err)
-		}
-		cfg.Thinking = "adaptive"
-		if _, err := New(cfg); err != nil {
-			t.Errorf("%s with adaptive: %v", m, err)
+		cfg.Model, cfg.Thinking = c.model, c.thinking
+		if e, err := New(cfg); err != nil || e.Stopped() || b.Len() != 0 {
+			t.Errorf("%s with %s: err %v, stopped %v, logs %q; want a running engine", c.model, c.thinking, err, e != nil && e.Stopped(), b.String())
 		}
 	}
+	// Every other setting is still checked first: a bad key file fails New.
 	cfg := testConfig(t, "")
-	cfg.Model, cfg.Thinking = "claude-haiku-5-5", "off"
-	if _, err := New(cfg); err != nil {
-		t.Errorf("haiku with off: %v", err)
-	}
-	cfg.Model, cfg.Thinking, cfg.Flag = "claude-sonnet-5-5", "off", "summary"
-	if _, err := New(cfg); err == nil || !strings.Contains(err.Error(), "--summary-thinking") {
-		t.Errorf("summary flag family: err = %v", err)
+	cfg.Model, cfg.Thinking, cfg.KeyFile = "claude-sonnet-5-5", "off", filepath.Join(t.TempDir(), "nope")
+	if _, err := New(cfg); err == nil || !strings.Contains(err.Error(), "ai key file") {
+		t.Fatalf("a bad key file beside the mismatch: err = %v", err)
 	}
 }
 

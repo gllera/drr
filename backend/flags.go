@@ -34,8 +34,8 @@ var scopedFlagNamesList = []string{
 	"ai-key-file", "ai-model", "ai-effort", "ai-thinking",
 	"ai-timeout", "ai-daily-tokens", "ai-max-input", "ai-base-url",
 	"summary-model", "summary-effort", "summary-thinking", "summary-timeout",
-	"summary-daily-tokens", "summary-max-input", "summary-calls", "summary-min-chars",
-	"summary-base-url",
+	"summary-daily-tokens", "summary-max-input", "summary-calls", "summary-max-calls",
+	"summary-min-chars", "summary-base-url",
 }
 
 // cycleFlags: read only by a fetch cycle. Embedded in fetch, serve, mcp (and

@@ -137,18 +137,13 @@ func resolveProbe(ctx context.Context, recipeName, ingestOverride string, secret
 	return out, nil
 }
 
-// previewURL is renderPreview over the store's own recipes — the one entry
-// point `drr preview`, POST /api/preview and drr_preview_feed share
-// (previewPageOf, which `drr preview` calls for its page, is it).
-func previewURL(ctx context.Context, recipeName string, pipeOverride []string, ingestOverride string, secretsOverride []string, rawURL string, summarize bool, limit int) (previewPage, error) {
-	return previewPageOf(ctx, recipeName, pipeOverride, ingestOverride, secretsOverride, rawURL, summarize, limit)
-}
-
 // previewPage is a preview's result: the processed posts, and AIOff, why
 // the pipe's #ai steps kept every post when the process runs none (no
 // ai-key-file, or a stopped engine: spec §5.5, D140). Items carry their Summary
 // when the preview summarized, and SummaryOff says why nothing was when it was
-// asked to and could not (D156, spec §4.7).
+// asked to and could not (D156, spec §4.7): no engine, no stored
+// "summary" transform, the breaker's pause (with the time calls resume) or
+// the daily cap.
 type previewPage struct {
 	Items      []*Item
 	AIOff      string
@@ -156,28 +151,30 @@ type previewPage struct {
 }
 
 // previewPageOf is renderPreview over the store's own recipes and AI
-// transforms. They are read in a short read-only scope that closes before the
-// network preview starts. A remote preview's refusal names `drr recipe set`,
-// which stores the command (a preview stores nothing, so `drr preview` would
-// leave the remote one refused). A pipe with #ai steps reads the transforms
+// transforms: the one entry point `drr preview`, POST /api/preview and
+// drr_preview_feed share. They are read in a short read-only scope that
+// closes before the network preview starts. A remote preview's refusal names
+// `drr recipe set`, which stores the command (a preview stores nothing, so
+// `drr preview` would leave the remote one refused). A pipe with #ai steps reads the transforms
 // in the same scope: one the store does not hold (or cannot parse) is refused
 // as a fetch refuses it, key or no key. With the process's usable AI engine the
 // steps call it; without one they keep every post and the page says why
 // (spec §5.5, D140). The calls count against the process's
 // cap.
 //
-// Summaries (D156, spec §4.7, R14): a preview summarizes only when
-// summarize is set (`drr preview --summarize`, drr_preview_feed's summarize);
-// a stored feed's own Summarize tick does not turn it on, and POST
-// /api/preview never asks, so a preview click spends no API call. The calls
-// are the fetch's own (summaryRun), best effort, after the pipe; without an
-// engine or the stored "summary" transform the page says why (SummaryOff) and
-// previews as before. limit bounds the items summarized to the first limit
-// (the MCP tool returns only that many; 0 means all, as the CLI page shows
-// them all), so a long feed does not pay for articles nobody sees.
+// Summaries (D156, spec §4.7): a preview summarizes only when summarize is set
+// (`drr preview --summarize`, drr_preview_feed's summarize); a stored feed's
+// own Summarize tick does not turn it on, and POST /api/preview never asks, so
+// a preview click spends no API call. The calls are the fetch's own
+// (summaryRun), best effort, after the pipe; without an engine or the stored
+// "summary" transform, or when the breaker or the daily cap stopped every call,
+// the page says why (SummaryOff) and previews as before. limit bounds the items
+// summarized to the first limit (the MCP tool returns only that many; 0 means
+// all, as the CLI page shows them all), so a long feed does not pay for
+// articles nobody sees. Their log lines name rawURL: a preview is of a URL,
+// stored feed or not.
 func previewPageOf(ctx context.Context, recipeName string, pipeOverride []string, ingestOverride string, secretsOverride []string, rawURL string, summarize bool, limit int) (previewPage, error) {
 	eng, why := usableAI()
-	var stored *Feed
 	var recipes map[string]Recipe
 	var names []string
 	var transforms map[string]*aitx.Transform
@@ -185,11 +182,6 @@ func previewPageOf(ctx context.Context, recipeName string, pipeOverride []string
 		var err error
 		if recipes, err = probeRead(ctx, db, "drr recipe set", ingestOverride, pipeOverride); err != nil {
 			return err
-		}
-		if summarize {
-			if stored, err = db.FeedByURL(ctx, rawURL); err != nil {
-				return err
-			}
 		}
 		names = mod.AITransforms(effectiveRecipe(recipes, recipeName, Recipe{Pipe: pipeOverride}).Pipe)
 		if len(names) == 0 && !summarize {
@@ -223,14 +215,11 @@ func previewPageOf(ctx context.Context, recipeName string, pipeOverride []string
 		page.SummaryOff = sum.off
 		return page, nil
 	}
-	if stored == nil {
-		stored = &Feed{URL: rawURL}
-	}
 	items := page.Items
 	if limit > 0 && limit < len(items) {
 		items = items[:limit]
 	}
-	sum.summarize(ctx, stored, items)
+	page.SummaryOff = sum.stoppedBy(sum.summarize(ctx, rawURL, items))
 	return page, nil
 }
 
@@ -279,7 +268,7 @@ func probeRead(ctx context.Context, db *DB, cli, ingestOverride string, pipeOver
 }
 
 // renderPreview fetches url through the resolved recipe's ingest, runs the
-// module pipeline, and returns the processed articles (previewURL is its
+// module pipeline, and returns the processed articles (previewPageOf is its
 // entry point over the store's recipes). Optional ad-hoc overrides with
 // feed-level semantics (the same resolution Feed.Fetch applies to a feed's
 // own Ingest/Pipe/Secrets): a non-empty pipeOverride replaces the recipe's

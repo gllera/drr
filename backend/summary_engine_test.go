@@ -1,7 +1,9 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"log/slog"
 	"strings"
 	"testing"
 	"time"
@@ -16,7 +18,7 @@ func testSummaryFlags(baseURL string) summaryFlags {
 	return summaryFlags{
 		SummaryModel: "claude-haiku-5-5", SummaryEffort: "low", SummaryThinking: "off",
 		SummaryTimeout: time.Minute, SummaryDailyTokens: 3000000, SummaryMaxInput: 40000,
-		SummaryCalls: 4, SummaryMinChars: 800, SummaryBaseURL: baseURL,
+		SummaryCalls: 4, SummaryMaxCalls: 8, SummaryMinChars: 800, SummaryBaseURL: baseURL,
 	}
 }
 
@@ -26,7 +28,7 @@ func useSummary(t *testing.T, baseURL string) {
 	if err := installSummary(testAIFlags(t, baseURL), testSummaryFlags(baseURL)); err != nil {
 		t.Fatalf("installSummary: %v", err)
 	}
-	t.Cleanup(func() { procSummary, procSummaryCfg = nil, summaryFlags{} })
+	t.Cleanup(resetSummaryProc)
 }
 
 func TestInstallSummaryNoKey(t *testing.T) {
@@ -62,8 +64,8 @@ func TestInstallSummaryValidates(t *testing.T) {
 	ai := testAIFlags(t, "")
 	for name, mod := range map[string]func(*summaryFlags){
 		"calls":    func(s *summaryFlags) { s.SummaryCalls = 0 },
+		"maxcalls": func(s *summaryFlags) { s.SummaryMaxCalls = 0 },
 		"minchars": func(s *summaryFlags) { s.SummaryMinChars = -1 },
-		"thinking": func(s *summaryFlags) { s.SummaryModel = "claude-sonnet-5-5" },
 	} {
 		s := testSummaryFlags("")
 		mod(&s)
@@ -75,10 +77,10 @@ func TestInstallSummaryValidates(t *testing.T) {
 
 func TestSummaryFlagsReachEveryPipeCommand(t *testing.T) {
 	testGlobals(t, Globals{})
-	const src = "summary-model: claude-test-model\nsummary-calls: 2\n"
+	const src = "summary-model: claude-test-model\nsummary-calls: 2\nsummary-max-calls: 3\n"
 	want := summaryFlags{SummaryModel: "claude-test-model", SummaryEffort: "low", SummaryThinking: "off",
 		SummaryTimeout: time.Minute, SummaryDailyTokens: 3000000, SummaryMaxInput: 40000,
-		SummaryCalls: 2, SummaryMinChars: 800}
+		SummaryCalls: 2, SummaryMaxCalls: 3, SummaryMinChars: 800}
 	for _, c := range []struct {
 		args []string
 		f    func(*CLI) summaryFlags
@@ -114,5 +116,47 @@ func TestOverviewSummaryBlock(t *testing.T) {
 	}
 	if got.AI.DailyCap != 4000000 {
 		t.Fatalf("ai.daily_cap = %d, want the #ai cap", got.AI.DailyCap)
+	}
+}
+
+// D157: an engine stopped from the start logs its ERROR and no
+// "running" INFO line; a normal engine logs its INFO as before.
+func TestInstallEngineStoppedLogsNoInfo(t *testing.T) {
+	var buf bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+	t.Cleanup(func() {
+		procAI = nil
+		resetSummaryProc()
+	})
+
+	ai, sf := testAIFlags(t, ""), testSummaryFlags("")
+	if err := installAI(ai); err != nil {
+		t.Fatal(err)
+	}
+	if err := installSummary(ai, sf); err != nil {
+		t.Fatal(err)
+	}
+	out := buf.String()
+	if !strings.Contains(out, "AI transforms with claude-haiku-5-5") || !strings.Contains(out, "article summaries with claude-haiku-5-5") {
+		t.Fatalf("a normal engine lacks its INFO lines:\n%s", out)
+	}
+
+	buf.Reset()
+	ai.AiModel, ai.AiThinking = "claude-sonnet-5-5", "off"
+	sf.SummaryModel, sf.SummaryThinking = "claude-sonnet-5-5", "off"
+	if err := installAI(ai); err != nil {
+		t.Fatal(err)
+	}
+	if err := installSummary(ai, sf); err != nil {
+		t.Fatal(err)
+	}
+	out = buf.String()
+	if n := strings.Count(out, "level=ERROR"); n != 2 {
+		t.Fatalf("want 2 ERROR lines (ai, summary), got %d:\n%s", n, out)
+	}
+	if strings.Contains(out, "AI transforms with") || strings.Contains(out, "article summaries with") {
+		t.Fatalf("a stopped engine logged a running INFO line:\n%s", out)
 	}
 }

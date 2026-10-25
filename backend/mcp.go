@@ -24,7 +24,7 @@ import (
 // the service's output instead.
 // Enforced by construction: every handler returns a typed value the SDK
 // marshals, and every wrapped helper (listArticles, buildOverview,
-// previewURL, resolveProbe, saveFeed, onDemandCycle) is a value-returning
+// previewPageOf, resolveProbe, saveFeed, onDemandCycle) is a value-returning
 // function — the printing lives in the CLI Run() methods, which the tool layer
 // never calls. Logging stays on slog (stderr).
 

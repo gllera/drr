@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"strings"
 	"sync"
 	"time"
 
@@ -98,14 +99,34 @@ type Engine struct {
 	today     map[string]TransformStats
 }
 
-// rejectsDisabledThinking are the models whose API answers 400 to disabled
-// thinking at every effort (D156): New refuses them with "off".
-var rejectsDisabledThinking = map[string]bool{
-	"claude-opus-5-5": true, "claude-sonnet-5-5": true, "claude-fable-5": true, "claude-fable-5-1": true,
+// thinkingRequired are the model families whose API answers 400 to disabled
+// thinking at every effort (D156, D157); claude-fable-5 covers
+// claude-fable-5-1, and claude-mythos-5 claude-mythos-5-1. A model missing
+// here is not caught at startup: its first call's 400 is an api failure
+// (ConfigFailure's NotConfig), which trips the breakers on every cycle
+// instead of stopping the engine.
+var thinkingRequired = []string{"claude-opus-5-5", "claude-sonnet-5-5", "claude-fable-5", "claude-mythos-5"}
+
+// rejectsDisabledThinking reports whether model is of a thinkingRequired
+// family, by prefix, so a dated or suffixed id is caught
+// (claude-sonnet-5-5-20261001); a digit after the prefix is another version
+// (claude-sonnet-5-50) and is not (D157).
+func rejectsDisabledThinking(model string) bool {
+	for _, p := range thinkingRequired {
+		if rest, ok := strings.CutPrefix(model, p); ok && (rest == "" || rest[0] < '0' || rest[0] > '9') {
+			return true
+		}
+	}
+	return false
 }
 
 // New validates cfg and builds a client that uses the key file's key and
-// nothing from the environment (NewClient).
+// nothing from the environment (NewClient). A bad setting is an error, and
+// fails the command at startup; a model that rejects disabled thinking,
+// configured with thinking off, is not: the engine is stopped from the start
+// (Stopped, Status().ConfigError) and says so once at ERROR, so a drr.yaml
+// that names one keeps the reader up (D157, a thinking mismatch
+// starts the engine stopped).
 func New(cfg Config) (*Engine, error) {
 	fl := cfg.Flag
 	if fl == "" {
@@ -133,9 +154,6 @@ func New(cfg Config) (*Engine, error) {
 	if cfg.MaxInput <= 0 {
 		return nil, fmt.Errorf("ai: --%s-max-input %d: want a positive size", fl, cfg.MaxInput)
 	}
-	if cfg.Thinking == "off" && rejectsDisabledThinking[cfg.Model] {
-		return nil, fmt.Errorf("ai: --%s-thinking off: %s rejects disabled thinking; use adaptive", fl, cfg.Model)
-	}
 	if !ValidBaseURL(cfg.BaseURL) {
 		return nil, fmt.Errorf("ai: --%s-base-url %q: want an http or https URL with a host", fl, cfg.BaseURL)
 	}
@@ -143,7 +161,7 @@ func New(cfg Config) (*Engine, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Engine{
+	e := &Engine{
 		client:  NewClient(key, cfg.BaseURL),
 		model:   cfg.Model,
 		effort:  effort,
@@ -155,7 +173,12 @@ func New(cfg Config) (*Engine, error) {
 		now:     time.Now,
 		since:   map[string]TransformStats{},
 		today:   map[string]TransformStats{},
-	}, nil
+	}
+	if !e.thinkOn && rejectsDisabledThinking(cfg.Model) {
+		e.configErr = fmt.Errorf("aitx: --%s-thinking off: %s rejects disabled thinking; use adaptive", fl, cfg.Model)
+		slog.Error(e.feature()+" stopped until drr restarts; fix the configuration", "err", e.configErr)
+	}
+	return e, nil
 }
 
 // Model is the configured model.
@@ -363,7 +386,8 @@ func (e *Engine) feature() string {
 }
 
 // Stopped reports whether a configuration error has stopped the engine for
-// the life of the process: Status().ConfigError names it.
+// the life of the process, at a call or from the start (New):
+// Status().ConfigError names it.
 func (e *Engine) Stopped() bool {
 	e.mu.Lock()
 	defer e.mu.Unlock()

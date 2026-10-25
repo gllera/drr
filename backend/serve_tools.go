@@ -41,7 +41,7 @@ func handlePreview(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, r, fmt.Errorf("url is required"))
 		return
 	}
-	page, err := previewURL(r.Context(), req.Recipe, req.Pipe, req.Ingest, req.Secrets, req.URL, false, 0)
+	page, err := previewPageOf(r.Context(), req.Recipe, req.Pipe, req.Ingest, req.Secrets, req.URL, false, 0)
 	if err != nil {
 		writeErr(w, r, err)
 		return
